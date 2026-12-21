@@ -1,0 +1,1613 @@
+{
+ "schema": 1,
+ "meta": {
+  "label": "base",
+  "engine": "this checkout",
+  "commit": "6a232b37322f9359713b1e7685db0046e7506f02",
+  "machine": "cloud",
+  "cpu": "Intel(R) Xeon(R) Processor @ 2.30GHz",
+  "os": "Ubuntu 24.04.5 LTS",
+  "allocator": "system",
+  "logical_cores": 2,
+  "rustc": "rustc 1.97.0 (2d8144b78 2026-07-07)",
+  "date": "2026-12-21 09:36 UTC",
+  "cases": [
+   "create",
+   "store-create",
+   "create-writer",
+   "mesh-create",
+   "hub-drop",
+   "store"
+  ],
+  "cpus": [
+   1,
+   2
+  ],
+  "repeats": 3,
+  "stages": [
+   "layout",
+   "allocations",
+   "times"
+  ],
+  "skipped": {},
+  "bench": "this checkout's"
+ },
+ "cases": {
+  "create": {
+   "times": {
+    "1": {
+     "median_ns": 2132809.8333333335,
+     "min_ns": 1713076.8,
+     "max_ns": 2977684.1666666665,
+     "p99_ns": 2979214.0,
+     "allocations": 13026.0,
+     "bytes": 1795120.0
+    },
+    "2": {
+     "median_ns": 1792382.1666666667,
+     "min_ns": 1686710.4,
+     "max_ns": 2598954.6,
+     "p99_ns": 3876220.0,
+     "allocations": 13026.0,
+     "bytes": 1795120.0
+    }
+   },
+   "allocations": {
+    "new<lithia_bench::workloads::graphs::follow::{closure_env#0}> (library/alloc/src/sync.rs:427)": {
+     "allocations": 1.0,
+     "bytes": 72.0
+    },
+    "with_capacity<lithia::engine::graph::ids::EpochId> (library/alloc/src/vec/mod.rs:524)": {
+     "allocations": 1.0,
+     "bytes": 32.0
+    },
+    "try_with<core::cell::RefCell<lithia::engine::lifetime::op::OperationState>, lithia::engine::lifetime::op::settle_later::{closure_env#0}, bool> (library/std/src/thread/local.rs:462)": {
+     "allocations": 1.0,
+     "bytes": 96.0
+    },
+    "new<lithia::engine::graph::sub_nodes::Slots<[lithia::engine::graph::ids::Atomic<lithia::engine::graph::ids::Stamp>; 4]>> (library/alloc/src/sync.rs:427)": {
+     "allocations": 1001.0,
+     "bytes": 88088.0
+    },
+    "lithia_bench::harness::write::<lithia_bench::main::{closure#0}, lithia_bench::main::{closure#1}> (harness.rs:128)": {
+     "allocations": -0.05,
+     "bytes": -0.8
+    },
+    "new<lithia::engine::graph::node::Body<u64>> (library/alloc/src/boxed.rs:286)": {
+     "allocations": 1000.0,
+     "bytes": 24000.0
+    },
+    "new<lithia::engine::graph::node::Node<u64>> (library/alloc/src/sync.rs:427)": {
+     "allocations": 1001.0,
+     "bytes": 1041040.0
+    },
+    "new<lithia::engine::graph::epoch::Epoch> (library/alloc/src/sync.rs:427)": {
+     "allocations": 1.0,
+     "bytes": 160.0
+    },
+    "lithia::engine::lifetime::support::counts::apply (counts.rs:201)": {
+     "allocations": 1000.0,
+     "bytes": 96000.0
+    },
+    "lithia::expand::create::new_node::<u64> (src/expand/create.rs:115)": {
+     "allocations": 1000.0,
+     "bytes": 16000.0
+    },
+    "lithia::engine::protocol::propagate::frame (propagate.rs:41)": {
+     "allocations": 1.0,
+     "bytes": 224.0
+    },
+    "record_in<lithia::engine::protocol::batch::record_creation::{closure#0}::{closure_env#1}> (batch.rs:180)": {
+     "allocations": 9.0,
+     "bytes": 32704.0
+    },
+    "try_with<core::cell::RefCell<lithia::engine::lifetime::op::OperationState>, lithia::engine::lifetime::op::keep_to_end::{closure_env#0}, ()> (library/std/src/thread/local.rs:462)": {
+     "allocations": 1000.0,
+     "bytes": 64000.0
+    },
+    "lithia::expand::create::new_node::<u64> (src/expand/create.rs:88)": {
+     "allocations": 1000.0,
+     "bytes": 8000.0
+    },
+    "lithia::engine::protocol::lifecycle::end_unsuperseded (lifecycle.rs:388)": {
+     "allocations": 1000.0,
+     "bytes": 64000.0
+    },
+    "<lithia::engine::lifetime::support::counts::Change>::finish (counts.rs:154)": {
+     "allocations": 1000.0,
+     "bytes": 16000.0
+    },
+    "<lithia::engine::graph::sched::entries::Entries>::get_or_insert_with::<<lithia::engine::graph::sched::Sched>::open_entry::{closure#3}> (entries.rs:45)": {
+     "allocations": 1000.0,
+     "bytes": 88000.0
+    },
+    "lithia::engine::protocol::propagate::frame (propagate.rs:54)": {
+     "allocations": 9.0,
+     "bytes": 32704.0
+    },
+    "new<lithia::engine::graph::sub_nodes::SubNodeRecord> (library/alloc/src/boxed.rs:286)": {
+     "allocations": 1000.0,
+     "bytes": 48000.0
+    },
+    "lithia::engine::protocol::deliver::deliver_framed (deliver.rs:212)": {
+     "allocations": 1.0,
+     "bytes": 64.0
+    },
+    "new<lithia_bench::workloads::graphs::chain_with::{closure#0}::{closure_env#0}<lithia_bench::workloads::graphs::chain::{closure_env#0}>> (library/alloc/src/sync.rs:427)": {
+     "allocations": 999.0,
+     "bytes": 63936.0
+    },
+    "lithia::engine::protocol::deliver::upgrade_nodes (deliver.rs:86)": {
+     "allocations": 1.0,
+     "bytes": 16000.0
+    },
+    "try_with<core::cell::RefCell<lithia::engine::lifetime::op::OperationState>, lithia::engine::lifetime::op::run::{closure_env#2}, ()> (library/std/src/thread/local.rs:462)": {
+     "allocations": 1000.0,
+     "bytes": 96000.0
+    }
+   }
+  },
+  "store-create": {
+   "times": {
+    "1": {
+     "median_ns": 227839.39534883722,
+     "min_ns": 215912.0625,
+     "max_ns": 330137.375,
+     "p99_ns": 437516.0,
+     "allocations": 1453.0,
+     "bytes": 240024.0
+    },
+    "2": {
+     "median_ns": 365684.55555555556,
+     "min_ns": 280661.4482758621,
+     "max_ns": 606002.2258064516,
+     "p99_ns": 794457.0,
+     "allocations": 1466.1290322580646,
+     "bytes": 244622.70967741936
+    }
+   },
+   "allocations": {
+    "try_grow<[(lithia::engine::graph::ids::NodeId, core::option::Option<lithia::engine::graph::sched::subscribers::Subscriber>); 2]> (src/lib.rs:1350)": {
+     "allocations": 6.0,
+     "bytes": 8064.0
+    },
+    "with_capacity<lithia::engine::graph::ids::EpochId> (library/alloc/src/vec/mod.rs:524)": {
+     "allocations": 128.0,
+     "bytes": 4096.0
+    },
+    "try_with<core::cell::RefCell<lithia::engine::lifetime::op::OperationState>, lithia::engine::lifetime::op::settle_later::{closure_env#0}, bool> (library/std/src/thread/local.rs:462)": {
+     "allocations": 1.0,
+     "bytes": 96.0
+    },
+    "new<lithia_bench::workloads::sub_nodes::sub_node_readers::{closure#1}::{closure_env#0}<32, lithia::api::handle::SourceNode<[u64; 32]>>> (library/alloc/src/sync.rs:427)": {
+     "allocations": 128.0,
+     "bytes": 10240.0
+    },
+    "new<lithia::engine::graph::sub_nodes::Slots<[lithia::engine::graph::ids::Atomic<lithia::engine::graph::ids::Stamp>; 4]>> (library/alloc/src/sync.rs:427)": {
+     "allocations": 128.0,
+     "bytes": 11264.0
+    },
+    "with_capacity<lithia::api::handle::DerivedNode<u64>> (library/alloc/src/vec/mod.rs:524)": {
+     "allocations": 6.0,
+     "bytes": 12096.0
+    },
+    "new<lithia::engine::graph::node::Body<u64>> (library/alloc/src/boxed.rs:286)": {
+     "allocations": 128.0,
+     "bytes": 3072.0
+    },
+    "try_with<core::cell::RefCell<lithia::engine::exec::fast_path::Inline>, lithia::engine::exec::fast_path::keep::{closure_env#0}, bool> (library/std/src/thread/local.rs:462)": {
+     "allocations": 1.0,
+     "bytes": 2048.0
+    },
+    "new<lithia::engine::graph::node::Node<u64>> (library/alloc/src/sync.rs:427)": {
+     "allocations": 128.0,
+     "bytes": 133120.0
+    },
+    "new<lithia::engine::graph::epoch::Epoch> (library/alloc/src/sync.rs:427)": {
+     "allocations": 1.0,
+     "bytes": 160.0
+    },
+    "lithia::engine::lifetime::support::counts::apply (counts.rs:201)": {
+     "allocations": 6.0,
+     "bytes": 6048.0
+    },
+    "<lithia::engine::graph::sched::subscribers::Subscribers>::live (subscribers.rs:105)": {
+     "allocations": 1.0,
+     "bytes": 2048.0
+    },
+    "lithia::expand::create::new_node::<u64> (src/expand/create.rs:115)": {
+     "allocations": 128.0,
+     "bytes": 2048.0
+    },
+    "record_in<lithia::engine::protocol::batch::record_creation::{closure#0}::{closure_env#1}> (batch.rs:180)": {
+     "allocations": 6.0,
+     "bytes": 4032.0
+    },
+    "new<lithia::engine::graph::sub_nodes::Slots<[lithia::engine::graph::ids::Atomic<lithia::engine::graph::ids::Stamp>; 48]>> (library/alloc/src/sync.rs:427)": {
+     "allocations": 1.0,
+     "bytes": 440.0
+    },
+    "new<lithia::engine::graph::node::Node<[u64; 32]>> (library/alloc/src/sync.rs:427)": {
+     "allocations": 1.0,
+     "bytes": 1040.0
+    },
+    "try_with<core::cell::RefCell<lithia::engine::lifetime::op::OperationState>, lithia::engine::lifetime::op::keep_to_end::{closure_env#0}, ()> (library/std/src/thread/local.rs:462)": {
+     "allocations": 6.0,
+     "bytes": 4032.0
+    },
+    "lithia::expand::create::new_node::<u64> (src/expand/create.rs:88)": {
+     "allocations": 128.0,
+     "bytes": 1024.0
+    },
+    "lithia::engine::protocol::lifecycle::end_unsuperseded (lifecycle.rs:388)": {
+     "allocations": 128.0,
+     "bytes": 8192.0
+    },
+    "<lithia::engine::lifetime::support::counts::Change>::finish (counts.rs:154)": {
+     "allocations": 128.0,
+     "bytes": 2048.0
+    },
+    "<lithia::engine::graph::sched::entries::Entries>::get_or_insert_with::<<lithia::engine::graph::sched::Sched>::open_entry::{closure#3}> (entries.rs:45)": {
+     "allocations": 128.0,
+     "bytes": 11264.0
+    },
+    "new<lithia::engine::graph::sub_nodes::SubNodeRecord> (library/alloc/src/boxed.rs:286)": {
+     "allocations": 128.0,
+     "bytes": 6144.0
+    },
+    "lithia::engine::protocol::propagate::evaluate (propagate.rs:474)": {
+     "allocations": 7.0,
+     "bytes": 4064.0
+    },
+    "lithia::expand::create::new_node::<[u64; 32]> (src/expand/create.rs:159)": {
+     "allocations": 1.0,
+     "bytes": 272.0
+    },
+    "try_with<core::cell::RefCell<lithia::engine::lifetime::op::OperationState>, lithia::engine::lifetime::op::run::{closure_env#2}, ()> (library/std/src/thread/local.rs:462)": {
+     "allocations": 1.0,
+     "bytes": 3072.0
+    }
+   }
+  },
+  "create-writer": {
+   "times": {
+    "1": {
+     "median_ns": 2407623.8,
+     "min_ns": 1721629.8333333333,
+     "max_ns": 2675803.0,
+     "p99_ns": 2658839.0,
+     "allocations": 13026.0,
+     "bytes": 1795120.0
+    },
+    "2": {
+     "median_ns": 2517865.25,
+     "min_ns": 1721910.2,
+     "max_ns": 3371581.5,
+     "p99_ns": 2693275.0,
+     "allocations": 13026.0,
+     "bytes": 1795120.0
+    }
+   },
+   "allocations": {
+    "new<lithia_bench::workloads::graphs::follow::{closure_env#0}> (library/alloc/src/sync.rs:427)": {
+     "allocations": 1.0,
+     "bytes": 72.0
+    },
+    "try_with<core::cell::RefCell<lithia::engine::lifetime::op::OperationState>, lithia::engine::lifetime::op::settle_later::{closure_env#0}, bool> (library/std/src/thread/local.rs:462)": {
+     "allocations": 1.0,
+     "bytes": 96.0
+    },
+    "new<lithia::engine::graph::node::Body<u64>> (library/alloc/src/boxed.rs:286)": {
+     "allocations": 1000.0,
+     "bytes": 24000.0
+    },
+    "new<lithia::engine::graph::epoch::Epoch> (library/alloc/src/sync.rs:427)": {
+     "allocations": 1.0,
+     "bytes": 160.0
+    },
+    "lithia::engine::lifetime::support::counts::apply (counts.rs:201)": {
+     "allocations": 1000.0,
+     "bytes": 96000.0
+    },
+    "lithia::expand::create::new_node::<u64> (src/expand/create.rs:88)": {
+     "allocations": 1000.0,
+     "bytes": 8000.0
+    },
+    "lithia::engine::protocol::lifecycle::end_unsuperseded (lifecycle.rs:388)": {
+     "allocations": 1000.0,
+     "bytes": 64000.0
+    },
+    "<lithia::engine::lifetime::support::counts::Change>::finish (counts.rs:154)": {
+     "allocations": 1000.0,
+     "bytes": 16000.0
+    },
+    "<lithia::engine::graph::sched::entries::Entries>::get_or_insert_with::<<lithia::engine::graph::sched::Sched>::open_entry::{closure#3}> (entries.rs:45)": {
+     "allocations": 1000.0,
+     "bytes": 88000.0
+    },
+    "new<lithia::engine::graph::sub_nodes::SubNodeRecord> (library/alloc/src/boxed.rs:286)": {
+     "allocations": 1000.0,
+     "bytes": 48000.0
+    },
+    "lithia::engine::protocol::deliver::upgrade_nodes (deliver.rs:86)": {
+     "allocations": 1.0,
+     "bytes": 16000.0
+    },
+    "try_with<core::cell::RefCell<lithia::engine::lifetime::op::OperationState>, lithia::engine::lifetime::op::run::{closure_env#2}, ()> (library/std/src/thread/local.rs:462)": {
+     "allocations": 1000.0,
+     "bytes": 96000.0
+    },
+    "with_capacity<lithia::engine::graph::ids::EpochId> (library/alloc/src/vec/mod.rs:524)": {
+     "allocations": 1.0,
+     "bytes": 32.0
+    },
+    "new<lithia::engine::graph::sub_nodes::Slots<[lithia::engine::graph::ids::Atomic<lithia::engine::graph::ids::Stamp>; 4]>> (library/alloc/src/sync.rs:427)": {
+     "allocations": 1001.0,
+     "bytes": 88088.0
+    },
+    "new<lithia::engine::graph::node::Node<u64>> (library/alloc/src/sync.rs:427)": {
+     "allocations": 1001.0,
+     "bytes": 1041040.0
+    },
+    "lithia::expand::create::new_node::<u64> (src/expand/create.rs:115)": {
+     "allocations": 1000.0,
+     "bytes": 16000.0
+    },
+    "lithia::engine::protocol::propagate::frame (propagate.rs:41)": {
+     "allocations": 1.0,
+     "bytes": 224.0
+    },
+    "record_in<lithia::engine::protocol::batch::record_creation::{closure#0}::{closure_env#1}> (batch.rs:180)": {
+     "allocations": 9.0,
+     "bytes": 32704.0
+    },
+    "try_with<core::cell::RefCell<lithia::engine::lifetime::op::OperationState>, lithia::engine::lifetime::op::keep_to_end::{closure_env#0}, ()> (library/std/src/thread/local.rs:462)": {
+     "allocations": 1000.0,
+     "bytes": 64000.0
+    },
+    "lithia::engine::protocol::propagate::frame (propagate.rs:54)": {
+     "allocations": 9.0,
+     "bytes": 32704.0
+    },
+    "lithia::engine::protocol::deliver::deliver_framed (deliver.rs:212)": {
+     "allocations": 1.0,
+     "bytes": 64.0
+    },
+    "new<lithia_bench::workloads::graphs::chain_with::{closure#0}::{closure_env#0}<lithia_bench::workloads::graphs::chain::{closure_env#0}>> (library/alloc/src/sync.rs:427)": {
+     "allocations": 999.0,
+     "bytes": 63936.0
+    }
+   }
+  },
+  "mesh-create": {
+   "times": {
+    "1": {
+     "median_ns": 870138.25,
+     "min_ns": 828425.75,
+     "max_ns": 1474506.0,
+     "p99_ns": 1538088.0,
+     "allocations": 5453.25,
+     "bytes": 771070.0
+    },
+    "2": {
+     "median_ns": 2687966.0,
+     "min_ns": 1108928.8333333333,
+     "max_ns": 4374184.0,
+     "p99_ns": 5029857.0,
+     "allocations": 6162.75,
+     "bytes": 867144.5
+    }
+   },
+   "allocations": {
+    "lithia::engine::protocol::propagate::rerun_cut (propagate.rs:89)": {
+     "allocations": 46.23,
+     "bytes": 2328.0
+    },
+    "lithia::engine::lifetime::support::edges::add_writer (edges.rs:66)": {
+     "allocations": 48.0,
+     "bytes": 7168.0
+    },
+    "try_with<core::cell::RefCell<lithia::engine::lifetime::op::OperationState>, lithia::engine::lifetime::op::settle_later::{closure_env#0}, bool> (library/std/src/thread/local.rs:462)": {
+     "allocations": 39.0,
+     "bytes": 15264.0
+    },
+    "lithia::engine::lifetime::support::marks::spread (marks.rs:68)": {
+     "allocations": 273.0,
+     "bytes": 7776.0
+    },
+    "lithia::engine::protocol::propagate::decide (propagate.rs:280)": {
+     "allocations": 33.0,
+     "bytes": 8320.0
+    },
+    "new<lithia::engine::lifetime::support::trial::Trial> (library/alloc/src/sync.rs:427)": {
+     "allocations": 32.0,
+     "bytes": 2048.0
+    },
+    "<lithia_bench::workloads::graphs::Mesh>::new (graphs.rs:239)": {
+     "allocations": 19.0,
+     "bytes": 12864.0
+    },
+    "new<lithia::engine::graph::epoch::Epoch> (library/alloc/src/sync.rs:427)": {
+     "allocations": 121.0,
+     "bytes": 19360.0
+    },
+    "lithia::engine::protocol::lifecycle::start_run (lifecycle.rs:116)": {
+     "allocations": 360.0,
+     "bytes": 26880.0
+    },
+    "lithia::expand::create::new_node::<()> (src/expand/create.rs:159)": {
+     "allocations": 16.0,
+     "bytes": 256.0
+    },
+    "lithia::engine::lifetime::support::trial::trials (trial.rs:99)": {
+     "allocations": 32.0,
+     "bytes": 512.0
+    },
+    "<lithia::engine::graph::epoch::held::Held>::add (epoch.rs:68)": {
+     "allocations": 29.11,
+     "bytes": 3560.32
+    },
+    "lithia::engine::protocol::deliver::deliver_framed (deliver.rs:179)": {
+     "allocations": 7.0,
+     "bytes": 8128.0
+    },
+    "<lithia_bench::workloads::graphs::Mesh>::new (graphs.rs:228)": {
+     "allocations": 1.0,
+     "bytes": 24.0
+    },
+    "lithia::engine::protocol::deliver::deliver_framed (deliver.rs:151)": {
+     "allocations": 16.0,
+     "bytes": 7680.0
+    },
+    "new<lithia::engine::run::control::RunControl> (library/alloc/src/sync.rs:427)": {
+     "allocations": 30.13,
+     "bytes": 5784.96
+    },
+    "record_in<lithia::engine::protocol::batch::record_write::{closure#0}::{closure_env#0}> (batch.rs:180)": {
+     "allocations": 64.0,
+     "bytes": 19200.0
+    },
+    "<lithia::engine::lifetime::support::counts::Change>::finish (counts.rs:154)": {
+     "allocations": 16.0,
+     "bytes": 256.0
+    },
+    "lithia::engine::protocol::lifecycle::start_run (lifecycle.rs:118)": {
+     "allocations": 90.39,
+     "bytes": 6749.12
+    },
+    "lithia::expand::create::targets_of (create.rs:267)": {
+     "allocations": 48.0,
+     "bytes": 7168.0
+    },
+    "<tokio::runtime::scheduler::multi_thread::handle::Handle>::bind_new_task::<lithia::engine::run::future::RunFuture<()>> (src/runtime/scheduler/multi_thread/handle.rs:91)": {
+     "allocations": 30.13,
+     "bytes": 11569.92
+    },
+    "<lithia::engine::graph::sched::entries::Entries>::get_or_insert_with::<<lithia::engine::graph::sched::Sched>::open_entry::{closure#3}> (entries.rs:45)": {
+     "allocations": 46.19,
+     "bytes": 21316.24
+    },
+    "new<lithia::engine::graph::sub_nodes::SubNodeRecord> (library/alloc/src/boxed.rs:286)": {
+     "allocations": 16.0,
+     "bytes": 768.0
+    },
+    "lithia::engine::protocol::lifecycle::after_poll (lifecycle.rs:235)": {
+     "allocations": 16.0,
+     "bytes": 512.0
+    },
+    "lithia::engine::lifetime::support::marks::spread (marks.rs:74)": {
+     "allocations": 64.0,
+     "bytes": 15360.0
+    },
+    "{closure#0}<lithia::engine::lifetime::handles::new_ref::{closure_env#0}<lithia::engine::graph::place::Place<u64>>> (src/expand/capture.rs:83)": {
+     "allocations": 48.0,
+     "bytes": 7168.0
+    },
+    "lithia::expand::create::new_node::<()> (src/expand/create.rs:115)": {
+     "allocations": 16.0,
+     "bytes": 256.0
+    },
+    "<lithia::engine::graph::sets::WriterSet>::with (sets.rs:44)": {
+     "allocations": 2.0,
+     "bytes": 64.0
+    },
+    "lithia::expand::create::new_node::<()> (src/expand/create.rs:88)": {
+     "allocations": 16.0,
+     "bytes": 128.0
+    },
+    "lithia::engine::lifetime::support::trial::trials (trial.rs:102)": {
+     "allocations": 48.0,
+     "bytes": 7168.0
+    },
+    "new<lithia_bench::workloads::graphs::{impl#4}::new::{closure_env#3}> (library/alloc/src/sync.rs:427)": {
+     "allocations": 16.0,
+     "bytes": 1536.0
+    },
+    "try_with<core::cell::RefCell<lithia::engine::lifetime::op::OperationState>, lithia::engine::lifetime::op::run::{closure_env#2}, ()> (library/std/src/thread/local.rs:462)": {
+     "allocations": 32.0,
+     "bytes": 2048.0
+    },
+    "lithia::expand::create::new_node::<()> (src/expand/create.rs:143)": {
+     "allocations": 16.0,
+     "bytes": 3840.0
+    },
+    "with_capacity<lithia::engine::graph::ids::EpochId> (library/alloc/src/vec/mod.rs:524)": {
+     "allocations": 135.0,
+     "bytes": 4320.0
+    },
+    "new<lithia::engine::graph::sub_nodes::Slots<[lithia::engine::graph::ids::Atomic<lithia::engine::graph::ids::Stamp>; 4]>> (library/alloc/src/sync.rs:427)": {
+     "allocations": 32.0,
+     "bytes": 2816.0
+    },
+    "<lithia::engine::graph::epoch::Epoch>::on_settle (epoch.rs:336)": {
+     "allocations": 6.0,
+     "bytes": 4032.0
+    },
+    "lithia::engine::lifetime::support::marks::spread (marks.rs:85)": {
+     "allocations": 1.0,
+     "bytes": 64.0
+    },
+    "new<lithia::engine::graph::node::Node<u64>> (library/alloc/src/sync.rs:427)": {
+     "allocations": 16.0,
+     "bytes": 16640.0
+    },
+    "lithia::engine::lifetime::op::run (op.rs:225)": {
+     "allocations": 32.0,
+     "bytes": 2048.0
+    },
+    "new<lithia::engine::protocol::work::drain_deferred::{closure_env#0}> (library/alloc/src/boxed.rs:286)": {
+     "allocations": 120.0,
+     "bytes": 5760.0
+    },
+    "lithia::engine::protocol::propagate::frame (propagate.rs:41)": {
+     "allocations": 120.0,
+     "bytes": 26880.0
+    },
+    "from_iter<usize, core::iter::adapters::filter::Filter<core::ops::range::Range<usize>, lithia::engine::lifetime::support::trial::keep_reached::{closure_env#0}>> (library/alloc/src/vec/spec_from_iter.rs:33)": {
+     "allocations": 75.0,
+     "bytes": 7456.0
+    },
+    "lithia::engine::lifetime::support::edges::add_writer (edges.rs:69)": {
+     "allocations": 48.0,
+     "bytes": 7168.0
+    },
+    "record_in<lithia::engine::protocol::batch::record_creation::{closure#0}::{closure_env#1}> (batch.rs:180)": {
+     "allocations": 3.0,
+     "bytes": 448.0
+    },
+    "lithia::engine::lifetime::support::marks::spread (marks.rs:89)": {
+     "allocations": 16.0,
+     "bytes": 1024.0
+    },
+    "new<lithia::engine::graph::node::Body<()>> (library/alloc/src/boxed.rs:286)": {
+     "allocations": 16.0,
+     "bytes": 384.0
+    },
+    "from_iter<bool, core::iter::adapters::map::Map<core::iter::adapters::zip::Zip<core::slice::iter::Iter<lithia::engine::lifetime::support::trial::Member>, core::slice::iter::Iter<i64>>, lithia::engine::lifetime::support::trial::attempt::{closure_env#0}>> (library/alloc/src/vec/spec_from_iter.rs:33)": {
+     "allocations": 32.0,
+     "bytes": 543.0
+    },
+    "try_grow<[lithia::engine::graph::sched::run_slot::Served; 1]> (src/lib.rs:1350)": {
+     "allocations": 107.34,
+     "bytes": 35087.04
+    },
+    "try_with<core::cell::RefCell<lithia::engine::lifetime::op::OperationState>, lithia::engine::lifetime::op::keep_to_end::{closure_env#0}, ()> (library/std/src/thread/local.rs:462)": {
+     "allocations": 3.0,
+     "bytes": 448.0
+    },
+    "lithia::engine::lifetime::support::rise::rise (rise.rs:70)": {
+     "allocations": 16.0,
+     "bytes": 3840.0
+    },
+    "<lithia::engine::graph::sets::WriterSet>::union (sets.rs:36)": {
+     "allocations": 667.0,
+     "bytes": 46432.0
+    },
+    "lithia::engine::protocol::propagate::rerun_cut (propagate.rs:94)": {
+     "allocations": 120.0,
+     "bytes": 7680.0
+    },
+    "lithia::engine::protocol::propagate::decide (propagate.rs:281)": {
+     "allocations": 33.0,
+     "bytes": 12480.0
+    },
+    "lithia::engine::lifetime::support::trial::release (trial.rs:289)": {
+     "allocations": 32.0,
+     "bytes": 543.0
+    },
+    "new<lithia::engine::graph::node::Node<()>> (library/alloc/src/sync.rs:427)": {
+     "allocations": 16.0,
+     "bytes": 16640.0
+    },
+    "lithia::engine::lifetime::support::counts::apply (counts.rs:218)": {
+     "allocations": 7.0,
+     "bytes": 12192.0
+    },
+    "reserve<[lithia::engine::graph::ids::WriterId; 2]> (src/lib.rs:1382)": {
+     "allocations": 424.0,
+     "bytes": 45792.0
+    },
+    "lithia::engine::protocol::propagate::frame (propagate.rs:54)": {
+     "allocations": 33.0,
+     "bytes": 4160.0
+    },
+    "lithia::engine::protocol::propagate::evaluate (propagate.rs:474)": {
+     "allocations": 4.0,
+     "bytes": 480.0
+    },
+    "with_capacity<lithia::api::handle::SourceNode<u64>> (library/alloc/src/vec/mod.rs:524)": {
+     "allocations": 49.0,
+     "bytes": 22272.0
+    },
+    "spec_to_string<lithia::api::site::Site> (library/alloc/src/string.rs:2928)": {
+     "allocations": 360.0,
+     "bytes": 24360.0
+    },
+    "lithia::engine::lifetime::support::trial::trials (trial.rs:110)": {
+     "allocations": 987.0,
+     "bytes": 203960.0
+    }
+   }
+  },
+  "hub-drop": {
+   "times": {
+    "1": {
+     "median_ns": 20979256.0,
+     "min_ns": 18109990.0,
+     "max_ns": 33832793.0,
+     "p99_ns": 24588236.0,
+     "allocations": 120075.0,
+     "bytes": 19408872.0
+    },
+    "2": {
+     "median_ns": 21688954.0,
+     "min_ns": 17479149.0,
+     "max_ns": 30995743.0,
+     "p99_ns": 27999092.0,
+     "allocations": 121161.33333333333,
+     "bytes": 20255325.333333332
+    }
+   },
+   "allocations": {
+    "try_grow<[(lithia::engine::graph::ids::NodeId, core::option::Option<lithia::engine::graph::sched::subscribers::Subscriber>); 2]> (src/lib.rs:1350)": {
+     "allocations": 13.0,
+     "bytes": 1048448.0
+    },
+    "with_capacity<lithia::engine::graph::ids::EpochId> (library/alloc/src/vec/mod.rs:524)": {
+     "allocations": 10000.0,
+     "bytes": 320000.0
+    },
+    "try_with<core::cell::RefCell<lithia::engine::lifetime::op::OperationState>, lithia::engine::lifetime::op::settle_later::{closure_env#0}, bool> (library/std/src/thread/local.rs:462)": {
+     "allocations": 1.0,
+     "bytes": 96.0
+    },
+    "new<lithia::engine::graph::sub_nodes::Slots<[lithia::engine::graph::ids::Atomic<lithia::engine::graph::ids::Stamp>; 4]>> (library/alloc/src/sync.rs:427)": {
+     "allocations": 10001.0,
+     "bytes": 880088.0
+    },
+    "try_with<core::cell::RefCell<lithia::engine::exec::fast_path::Inline>, lithia::engine::exec::fast_path::keep::{closure_env#0}, bool> (library/std/src/thread/local.rs:462)": {
+     "allocations": 1.0,
+     "bytes": 160000.0
+    },
+    "new<lithia::engine::graph::node::Node<u64>> (library/alloc/src/sync.rs:427)": {
+     "allocations": 1.0,
+     "bytes": 1040.0
+    },
+    "new<lithia::engine::graph::epoch::Epoch> (library/alloc/src/sync.rs:427)": {
+     "allocations": 1.0,
+     "bytes": 160.0
+    },
+    "lithia::engine::lifetime::support::counts::apply (counts.rs:201)": {
+     "allocations": 13.0,
+     "bytes": 786336.0
+    },
+    "<lithia::engine::graph::sched::subscribers::Subscribers>::live (subscribers.rs:105)": {
+     "allocations": 1.0,
+     "bytes": 160000.0
+    },
+    "lithia::expand::create::new_node::<()> (src/expand/create.rs:159)": {
+     "allocations": 10000.0,
+     "bytes": 160000.0
+    },
+    "record_in<lithia::engine::protocol::batch::record_creation::{closure#0}::{closure_env#1}> (batch.rs:180)": {
+     "allocations": 13.0,
+     "bytes": 524224.0
+    },
+    "new<lithia::engine::graph::node::Body<()>> (library/alloc/src/boxed.rs:286)": {
+     "allocations": 10000.0,
+     "bytes": 240000.0
+    },
+    "lithia::engine::protocol::work::drain_deferred (work.rs:281)": {
+     "allocations": 1.0,
+     "bytes": 160000.0
+    },
+    "try_with<core::cell::RefCell<lithia::engine::lifetime::op::OperationState>, lithia::engine::lifetime::op::keep_to_end::{closure_env#0}, ()> (library/std/src/thread/local.rs:462)": {
+     "allocations": 13.0,
+     "bytes": 524224.0
+    },
+    "lithia::engine::protocol::lifecycle::end_unsuperseded (lifecycle.rs:388)": {
+     "allocations": 10000.0,
+     "bytes": 640000.0
+    },
+    "<lithia::engine::lifetime::support::counts::Change>::finish (counts.rs:154)": {
+     "allocations": 10000.0,
+     "bytes": 160000.0
+    },
+    "new<lithia::engine::graph::node::Node<()>> (library/alloc/src/sync.rs:427)": {
+     "allocations": 10000.0,
+     "bytes": 10400000.0
+    },
+    "<lithia::engine::graph::sched::entries::Entries>::get_or_insert_with::<<lithia::engine::graph::sched::Sched>::open_entry::{closure#3}> (entries.rs:45)": {
+     "allocations": 10000.0,
+     "bytes": 880000.0
+    },
+    "new<lithia::engine::graph::sub_nodes::SubNodeRecord> (library/alloc/src/boxed.rs:286)": {
+     "allocations": 10000.0,
+     "bytes": 480000.0
+    },
+    "lithia::engine::protocol::propagate::evaluate (propagate.rs:474)": {
+     "allocations": 14.0,
+     "bytes": 524256.0
+    },
+    "new<lithia_bench::workloads::lifetimes::hub_drop::{async_fn#0}::{closure#0}::{async_closure#0}::{closure_env#0}> (library/alloc/src/sync.rs:427)": {
+     "allocations": 10000.0,
+     "bytes": 720000.0
+    },
+    "lithia::expand::create::new_node::<()> (src/expand/create.rs:115)": {
+     "allocations": 10000.0,
+     "bytes": 160000.0
+    },
+    "lithia::engine::protocol::deliver::upgrade_nodes (deliver.rs:86)": {
+     "allocations": 1.0,
+     "bytes": 160000.0
+    },
+    "lithia::expand::create::new_node::<()> (src/expand/create.rs:88)": {
+     "allocations": 10000.0,
+     "bytes": 80000.0
+    },
+    "try_with<core::cell::RefCell<lithia::engine::lifetime::op::OperationState>, lithia::engine::lifetime::op::run::{closure_env#2}, ()> (library/std/src/thread/local.rs:462)": {
+     "allocations": 1.0,
+     "bytes": 240000.0
+    }
+   }
+  },
+  "store": {
+   "times": {
+    "1": {
+     "median_ns": 4501.5165511932255,
+     "min_ns": 3263.5599864819196,
+     "max_ns": 4878.156653992395,
+     "p99_ns": 7106.0,
+     "allocations": 4.0,
+     "bytes": 320.0
+    },
+    "2": {
+     "median_ns": 3671.121987951807,
+     "min_ns": 3264.9883843717002,
+     "max_ns": 5467.971385542169,
+     "p99_ns": 4658.0,
+     "allocations": 4.0,
+     "bytes": 320.0
+    }
+   },
+   "allocations": {
+    "new<lithia::engine::graph::epoch::Epoch> (library/alloc/src/sync.rs:427)": {
+     "allocations": 1.0,
+     "bytes": 160.0
+    },
+    "lithia::engine::protocol::propagate::release_children (propagate.rs:174)": {
+     "allocations": 2.0,
+     "bytes": 96.0
+    },
+    "<lithia::engine::graph::sched::subscribers::Subscribers>::reading (subscribers.rs:132)": {
+     "allocations": 1.0,
+     "bytes": 64.0
+    }
+   }
+  }
+ },
+ "compile": {},
+ "layout": {
+  "types": {
+   "ArcInner<Node<u64>>": {
+    "size": 1040,
+    "align": 8,
+    "padding": 0,
+    "fields": [
+     [
+      "strong",
+      8
+     ],
+     [
+      "weak",
+      8
+     ],
+     [
+      "data",
+      1024
+     ]
+    ],
+    "name": "ArcInner<Node<u64>>",
+    "what": "a node's allocation: its record and the Arc's counts"
+   },
+   "Node<u64>": {
+    "size": 1024,
+    "align": 8,
+    "padding": 0,
+    "fields": [
+     [
+      "value",
+      24
+     ],
+     [
+      "header",
+      944
+     ],
+     [
+      "code",
+      56
+     ]
+    ],
+    "name": "Node<u64>",
+    "what": "the node record"
+   },
+   "Header": {
+    "size": 944,
+    "align": 8,
+    "padding": 1,
+    "fields": [
+     [
+      "runtime",
+      16
+     ],
+     [
+      "chain_root",
+      24
+     ],
+     [
+      "keyed",
+      64
+     ],
+     [
+      "lifetime",
+      152
+     ],
+     [
+      "id",
+      8
+     ],
+     [
+      "site",
+      8
+     ],
+     [
+      "parent_ids",
+      16
+     ],
+     [
+      "stamps",
+      16
+     ],
+     [
+      "targets",
+      16
+     ],
+     [
+      "scope",
+      8
+     ],
+     [
+      "creator",
+      8
+     ],
+     [
+      "value_type",
+      16
+     ],
+     [
+      "version",
+      8
+     ],
+     [
+      "error",
+      16
+     ],
+     [
+      "runs",
+      8
+     ],
+     [
+      "block_run",
+      8
+     ],
+     [
+      "sched",
+      464
+     ],
+     [
+      "parents",
+      32
+     ],
+     [
+      "sub_nodes",
+      8
+     ],
+     [
+      "writer",
+      8
+     ],
+     [
+      "lineage",
+      8
+     ],
+     [
+      "changes",
+      16
+     ],
+     [
+      "phase",
+      4
+     ],
+     [
+      "diag",
+      2
+     ],
+     [
+      "is_unit",
+      1
+     ],
+     [
+      "shape",
+      3
+     ],
+     [
+      "sync_body",
+      1
+     ],
+     [
+      "kind",
+      1
+     ],
+     [
+      "write",
+      1
+     ],
+     [
+      "heavy",
+      1
+     ],
+     [
+      "streamed",
+      1
+     ]
+    ],
+    "name": "Header",
+    "what": "the record's header"
+   },
+   "Sched": {
+    "size": 456,
+    "align": 8,
+    "padding": 4,
+    "fields": [
+     [
+      "entries",
+      24
+     ],
+     [
+      "generation",
+      24
+     ],
+     [
+      "gated",
+      24
+     ],
+     [
+      "suppress_in",
+      24
+     ],
+     [
+      "waves",
+      24
+     ],
+     [
+      "rate",
+      24
+     ],
+     [
+      "run",
+      80
+     ],
+     [
+      "handover",
+      56
+     ],
+     [
+      "ran_at",
+      8
+     ],
+     [
+      "subscribers",
+      80
+     ],
+     [
+      "keyed",
+      24
+     ],
+     [
+      "holdover",
+      24
+     ],
+     [
+      "root_lineage",
+      8
+     ],
+     [
+      "waves_floor",
+      8
+     ],
+     [
+      "claim",
+      8
+     ],
+     [
+      "whole_deferred",
+      4
+     ],
+     [
+      "queued",
+      1
+     ],
+     [
+      "unseeded",
+      1
+     ],
+     [
+      "closed",
+      1
+     ],
+     [
+      "releasing",
+      1
+     ],
+     [
+      "failed_by_parents",
+      1
+     ],
+     [
+      "solo",
+      1
+     ],
+     [
+      "registered",
+      1
+     ],
+     [
+      "trace",
+      0
+     ],
+     [
+      "owed",
+      1
+     ]
+    ],
+    "name": "Sched",
+    "what": "scheduling state, under the node's scheduling lock"
+   },
+   "Lifetime": {
+    "size": 152,
+    "align": 8,
+    "padding": 2,
+    "fields": [
+     [
+      "writers",
+      32
+     ],
+     [
+      "trial",
+      16
+     ],
+     [
+      "lease",
+      16
+     ],
+     [
+      "anchors",
+      8
+     ],
+     [
+      "captured",
+      8
+     ],
+     [
+      "support",
+      24
+     ],
+     [
+      "edges",
+      8
+     ],
+     [
+      "blocked",
+      8
+     ],
+     [
+      "held_by",
+      24
+     ],
+     [
+      "flags",
+      4
+     ],
+     [
+      "scoped",
+      1
+     ],
+     [
+      "supportable",
+      1
+     ]
+    ],
+    "name": "Lifetime",
+    "what": "counts, support and disposal"
+   },
+   "Entry": {
+    "size": 80,
+    "align": 8,
+    "padding": 6,
+    "fields": [
+     [
+      "waiting",
+      16
+     ],
+     [
+      "writers",
+      24
+     ],
+     [
+      "newest",
+      8
+     ],
+     [
+      "carry",
+      8
+     ],
+     [
+      "origin",
+      8
+     ],
+     [
+      "epoch",
+      8
+     ],
+     [
+      "due",
+      1
+     ],
+     [
+      "framed",
+      1
+     ]
+    ],
+    "name": "Entry",
+    "what": "one epoch's entry in the scheduling state"
+   },
+   "Release": {
+    "size": 120,
+    "align": 8,
+    "padding": 0,
+    "fields": [
+     [
+      "from",
+      8
+     ],
+     [
+      "hold",
+      16
+     ],
+     [
+      "children",
+      40
+     ],
+     [
+      "epoch",
+      8
+     ],
+     [
+      "carry",
+      8
+     ],
+     [
+      "writers",
+      24
+     ],
+     [
+      "origin",
+      8
+     ],
+     [
+      "uncounted",
+      8
+     ]
+    ],
+    "name": "Release",
+    "what": "a release one node hands another"
+   },
+   "stamp record": {
+    "size": 72,
+    "align": 8,
+    "padding": 1,
+    "fields": [
+     [
+      "told_error",
+      16
+     ],
+     [
+      "watchers",
+      16
+     ],
+     [
+      "told_kind",
+      4
+     ],
+     [
+      "own",
+      1
+     ],
+     [
+      "count",
+      1
+     ],
+     [
+      "told",
+      1
+     ],
+     [
+      "stamps",
+      32
+     ]
+    ],
+    "name": "Slots<[Atomic<Stamp>; 4]>",
+    "what": "a plain node's stamp record, the smallest size"
+   },
+   "SourceNode<u64>": {
+    "size": 48,
+    "align": 8,
+    "padding": 0,
+    "fields": [
+     [
+      "node",
+      48
+     ]
+    ],
+    "name": "SourceNode<u64>",
+    "what": "a source node's handle"
+   },
+   "DerivedNode<u64>": {
+    "size": 48,
+    "align": 8,
+    "padding": 0,
+    "fields": [
+     [
+      "node",
+      48
+     ]
+    ],
+    "name": "DerivedNode<u64>",
+    "what": "a derived node's handle"
+   },
+   "Accessor<u64>": {
+    "size": 48,
+    "align": 8,
+    "padding": 0,
+    "fields": [
+     [
+      "node",
+      48
+     ]
+    ],
+    "name": "Accessor<u64>",
+    "what": "a read-only handle"
+   },
+   "Ref<u64>": {
+    "size": 16,
+    "align": 8,
+    "padding": 0,
+    "fields": [
+     [
+      "repr",
+      16
+     ]
+    ],
+    "name": "Ref<u64>",
+    "what": "a value read"
+   },
+   "HandleCount": {
+    "size": 24,
+    "align": 8,
+    "padding": 7,
+    "fields": [
+     [
+      "lease",
+      16
+     ],
+     [
+      "internal",
+      1
+     ]
+    ],
+    "name": "HandleCount",
+    "what": "a handle's share of its node's count"
+   }
+  },
+  "held": {
+   "source": {
+    "what": "a source node of a u64, its handle kept",
+    "allocations": 2.0,
+    "bytes": 1128.0,
+    "sites": {
+     "new<lithia::engine::graph::sub_nodes::Slots<[lithia::engine::graph::ids::Atomic<lithia::engine::graph::ids::Stamp>; 4]>> (library/alloc/src/sync.rs:427)": {
+      "allocations": 1.0,
+      "bytes": 88.0
+     },
+     "new<lithia::engine::graph::node::Node<u64>> (library/alloc/src/sync.rs:427)": {
+      "allocations": 1.0,
+      "bytes": 1040.0
+     }
+    }
+   },
+   "derived": {
+    "what": "a derived node of one parent, run once, its handle kept",
+    "allocations": 7.0,
+    "bytes": 1384.0,
+    "sites": {
+     "lithia::expand::create::new_node::<u64> (src/expand/create.rs:88)": {
+      "allocations": 1.0,
+      "bytes": 8.0
+     },
+     "new<lithia::engine::graph::sub_nodes::Slots<[lithia::engine::graph::ids::Atomic<lithia::engine::graph::ids::Stamp>; 4]>> (library/alloc/src/sync.rs:427)": {
+      "allocations": 1.0,
+      "bytes": 88.0
+     },
+     "new<lithia::engine::graph::node::Node<u64>> (library/alloc/src/sync.rs:427)": {
+      "allocations": 1.0,
+      "bytes": 1040.0
+     },
+     "lithia::expand::create::new_node::<u64> (src/expand/create.rs:115)": {
+      "allocations": 1.0,
+      "bytes": 16.0
+     },
+     "<lithia::engine::graph::sched::entries::Entries>::get_or_insert_with::<<lithia::engine::graph::sched::Sched>::open_entry::{closure#3}> (entries.rs:45)": {
+      "allocations": 1.0,
+      "bytes": 88.0
+     },
+     "new<lithia::engine::graph::sub_nodes::SubNodeRecord> (library/alloc/src/boxed.rs:286)": {
+      "allocations": 1.0,
+      "bytes": 48.0
+     },
+     "new<hold::main::{async_block#0}::{async_block#0}::{closure_env#2}> (library/alloc/src/sync.rs:427)": {
+      "allocations": 1.0,
+      "bytes": 64.0
+     },
+     "try_grow<[(lithia::engine::graph::ids::NodeId, core::option::Option<lithia::engine::graph::sched::subscribers::Subscriber>); 2]> (src/lib.rs:1309)": {
+      "allocations": 0.0,
+      "bytes": 32.0
+     }
+    }
+   },
+   "rerun": {
+    "what": "a derived node of one parent, run again by a write to it, its handle kept",
+    "allocations": 7.0,
+    "bytes": 1384.0,
+    "sites": {
+     "lithia::expand::create::new_node::<u64> (src/expand/create.rs:88)": {
+      "allocations": 1.0,
+      "bytes": 8.0
+     },
+     "new<lithia::engine::graph::sub_nodes::Slots<[lithia::engine::graph::ids::Atomic<lithia::engine::graph::ids::Stamp>; 4]>> (library/alloc/src/sync.rs:427)": {
+      "allocations": 1.0,
+      "bytes": 88.0
+     },
+     "new<lithia::engine::graph::node::Node<u64>> (library/alloc/src/sync.rs:427)": {
+      "allocations": 1.0,
+      "bytes": 1040.0
+     },
+     "lithia::expand::create::new_node::<u64> (src/expand/create.rs:115)": {
+      "allocations": 1.0,
+      "bytes": 16.0
+     },
+     "<lithia::engine::graph::sched::entries::Entries>::get_or_insert_with::<<lithia::engine::graph::sched::Sched>::open_entry::{closure#3}> (entries.rs:45)": {
+      "allocations": 1.0,
+      "bytes": 88.0
+     },
+     "new<lithia::engine::graph::sub_nodes::SubNodeRecord> (library/alloc/src/boxed.rs:286)": {
+      "allocations": 1.0,
+      "bytes": 48.0
+     },
+     "new<hold::main::{async_block#0}::{async_block#0}::{closure_env#2}> (library/alloc/src/sync.rs:427)": {
+      "allocations": 1.0,
+      "bytes": 64.0
+     },
+     "try_grow<[(lithia::engine::graph::ids::NodeId, core::option::Option<lithia::engine::graph::sched::subscribers::Subscriber>); 2]> (src/lib.rs:1309)": {
+      "allocations": 0.0,
+      "bytes": 32.0
+     }
+    }
+   },
+   "effect": {
+    "what": "an effect of one parent, run once and held by support",
+    "allocations": 8.0,
+    "bytes": 1400.0,
+    "sites": {
+     "new<hold::main::{async_block#0}::{async_block#0}::{closure_env#4}> (library/alloc/src/sync.rs:427)": {
+      "allocations": 1.0,
+      "bytes": 64.0
+     },
+     "new<lithia::engine::graph::sub_nodes::Slots<[lithia::engine::graph::ids::Atomic<lithia::engine::graph::ids::Stamp>; 4]>> (library/alloc/src/sync.rs:427)": {
+      "allocations": 1.0,
+      "bytes": 88.0
+     },
+     "new<lithia::engine::graph::node::Node<()>> (library/alloc/src/sync.rs:427)": {
+      "allocations": 1.0,
+      "bytes": 1040.0
+     },
+     "<lithia::engine::graph::sched::entries::Entries>::get_or_insert_with::<<lithia::engine::graph::sched::Sched>::open_entry::{closure#3}> (entries.rs:45)": {
+      "allocations": 1.0,
+      "bytes": 88.0
+     },
+     "new<lithia::engine::graph::sub_nodes::SubNodeRecord> (library/alloc/src/boxed.rs:286)": {
+      "allocations": 1.0,
+      "bytes": 48.0
+     },
+     "lithia::expand::create::new_node::<()> (src/expand/create.rs:159)": {
+      "allocations": 1.0,
+      "bytes": 16.0
+     },
+     "lithia::expand::create::new_node::<()> (src/expand/create.rs:115)": {
+      "allocations": 1.0,
+      "bytes": 16.0
+     },
+     "lithia::expand::create::new_node::<()> (src/expand/create.rs:88)": {
+      "allocations": 1.0,
+      "bytes": 8.0
+     },
+     "try_grow<[(lithia::engine::graph::ids::NodeId, core::option::Option<lithia::engine::graph::sched::subscribers::Subscriber>); 2]> (src/lib.rs:1309)": {
+      "allocations": 0.0,
+      "bytes": 32.0
+     }
+    }
+   },
+   "outputs": {
+    "what": "a derived host-node with two outputs it emits, run once, kept",
+    "allocations": 11.0,
+    "bytes": 1664.0,
+    "sites": {
+     "new<lithia::engine::graph::outputs::OutputCell<u64>> (library/alloc/src/sync.rs:427)": {
+      "allocations": 2.0,
+      "bytes": 192.0
+     },
+     "new<hold::main::{async_block#0}::{async_block#0}::{closure_env#6}> (library/alloc/src/sync.rs:427)": {
+      "allocations": 1.0,
+      "bytes": 72.0
+     },
+     "lithia::expand::create::new_node::<()> (src/expand/create.rs:159)": {
+      "allocations": 1.0,
+      "bytes": 16.0
+     },
+     "new_uninit<[lithia::expand::outputs::OutputDecl; 2]> (library/alloc/src/boxed.rs:317)": {
+      "allocations": 1.0,
+      "bytes": 32.0
+     },
+     "new<lithia::engine::graph::sub_nodes::Slots<[lithia::engine::graph::ids::Atomic<lithia::engine::graph::ids::Stamp>; 8]>> (library/alloc/src/sync.rs:427)": {
+      "allocations": 1.0,
+      "bytes": 120.0
+     },
+     "new<lithia::engine::graph::node::Node<()>> (library/alloc/src/sync.rs:427)": {
+      "allocations": 1.0,
+      "bytes": 1040.0
+     },
+     "<lithia::engine::graph::sched::entries::Entries>::get_or_insert_with::<<lithia::engine::graph::sched::Sched>::open_entry::{closure#3}> (entries.rs:45)": {
+      "allocations": 1.0,
+      "bytes": 88.0
+     },
+     "new<lithia::engine::graph::sub_nodes::SubNodeRecord> (library/alloc/src/boxed.rs:286)": {
+      "allocations": 1.0,
+      "bytes": 48.0
+     },
+     "lithia::expand::create::new_node::<()> (src/expand/create.rs:115)": {
+      "allocations": 1.0,
+      "bytes": 16.0
+     },
+     "lithia::expand::create::new_node::<()> (src/expand/create.rs:88)": {
+      "allocations": 1.0,
+      "bytes": 8.0
+     },
+     "try_grow<[(lithia::engine::graph::ids::NodeId, core::option::Option<lithia::engine::graph::sched::subscribers::Subscriber>); 2]> (src/lib.rs:1309)": {
+      "allocations": 0.0,
+      "bytes": 32.0
+     }
+    }
+   },
+   "fields": {
+    "what": "a sub-graph of two source fields and a derived one, run once, kept",
+    "allocations": 15.0,
+    "bytes": 4872.0,
+    "sites": {
+     "lithia::expand::create::new_node::<u64> (src/expand/create.rs:88)": {
+      "allocations": 1.0,
+      "bytes": 16.0
+     },
+     "new<lithia::engine::graph::sub_nodes::Slots<[lithia::engine::graph::ids::Atomic<lithia::engine::graph::ids::Stamp>; 4]>> (library/alloc/src/sync.rs:427)": {
+      "allocations": 4.0,
+      "bytes": 352.0
+     },
+     "new<hold::main::{async_block#0}::{async_block#0}::{closure_env#12}> (library/alloc/src/sync.rs:427)": {
+      "allocations": 1.0,
+      "bytes": 112.0
+     },
+     "new<lithia::engine::graph::node::Node<u64>> (library/alloc/src/sync.rs:427)": {
+      "allocations": 3.0,
+      "bytes": 3120.0
+     },
+     "new<lithia::engine::graph::node::Node<()>> (library/alloc/src/sync.rs:427)": {
+      "allocations": 1.0,
+      "bytes": 1040.0
+     },
+     "lithia::expand::create::new_node::<u64> (src/expand/create.rs:115)": {
+      "allocations": 1.0,
+      "bytes": 32.0
+     },
+     "<lithia::engine::graph::sched::entries::Entries>::get_or_insert_with::<<lithia::engine::graph::sched::Sched>::open_entry::{closure#3}> (entries.rs:45)": {
+      "allocations": 1.0,
+      "bytes": 88.0
+     },
+     "new<lithia::engine::graph::sub_nodes::SubNodeRecord> (library/alloc/src/boxed.rs:286)": {
+      "allocations": 1.0,
+      "bytes": 48.0
+     },
+     "reserve<[core::option::Option<lithia::engine::graph::sub_nodes::Read>; 1]> (src/lib.rs:1338)": {
+      "allocations": 1.0,
+      "bytes": 48.0
+     },
+     "lithia::expand::create::new_node::<()> (src/expand/create.rs:159)": {
+      "allocations": 1.0,
+      "bytes": 16.0
+     }
+    }
+   }
+  }
+ },
+ "derived": {
+  "phases": {},
+  "kinds": {},
+  "functions": [],
+  "per_case": {
+   "create": {
+    "median_ns": 2132809.8333333335,
+    "allocations": 13026.0
+   },
+   "store-create": {
+    "median_ns": 227839.39534883722,
+    "allocations": 1453.0
+   },
+   "create-writer": {
+    "median_ns": 2407623.8,
+    "allocations": 13026.0
+   },
+   "mesh-create": {
+    "median_ns": 870138.25,
+    "allocations": 5453.25
+   },
+   "hub-drop": {
+    "median_ns": 20979256.0,
+    "allocations": 120075.0
+   },
+   "store": {
+    "median_ns": 4501.5165511932255,
+    "allocations": 4.0
+   }
+  },
+  "look_here": [
+   "Bytes each kind of node keeps allocated while it lives, and in how many allocations: source 1 128 in 2, derived 1 384 in 7, rerun 1 384 in 7, effect 1 400 in 8, outputs 1 664 in 11, fields 4 872 in 15. A node's record, with its Arc's counts, is 1 040 bytes, 16 over 1 KiB."
+  ]
+ }
+}
