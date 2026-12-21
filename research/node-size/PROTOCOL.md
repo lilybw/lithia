@@ -33,8 +33,9 @@ too.
   `ab8d61f`, so its report lacks the sub-node box's row; the second has it.
 - The baseline (step 5.1), on `d9373ff` with the frozen suite: `run.py --label base-renamed --stages
   layout,allocations --cases create,store-create,create-writer,hub-drop,mesh-create --publish
-  research/node-size/survey/profile/cloud-renamed`; still to be taken. Until then the survey's figures
-  stand for it, `d9373ff` having renamed identifiers only.
+  research/node-size/survey/profile/cloud-renamed`, in [survey/profile/cloud-renamed](survey/profile/cloud-renamed/report.md):
+  every type and every kind the survey measured as on `2571147`, and the four kinds added at `24c1392`
+  measured for the first time.
 - An experiment (step 6) runs the hub's suite from a checkout of the hub on its branch's engine:
   `run.py --engine <branch> --against <BASE> --stages layout,allocations,compile --cases
   create,store-create,create-writer,hub-drop,mesh-create`, publishing into its folder; the trace and times

@@ -29,9 +29,10 @@ made and freed.
   performance gains, if any, are incidental.[^cores]
 - **Project boundaries and guard variables:** lithia's, in the protocol's [In lithia](../OPTIMIZATION_PROTOCOL.md#in-lithia),
   with this round's in [PROTOCOL.md](PROTOCOL.md).
-- **Base:** `2571147` (`BASE`), moving to `d9373ff`, `research-and-development` once the rename pass was
-  merged, which is merged into the hub at `9765133`, once the layout stage on it shows no size changed
-  (the run is pending).
+- **Base:** `d9373ff` (`BASE`), `research-and-development` once the rename pass was merged, which is merged
+  into the hub at `9765133`. Its layout stage ([survey/profile/cloud-renamed](survey/profile/cloud-renamed/report.md))
+  gives every type the size and every kind the bytes, allocations and sites they had on `2571147`, the survey's
+  base; the stamp record's fields differ only by name.
 
 ## The maintainer's decisions (2026-12-21)
 
@@ -39,8 +40,8 @@ made and freed.
   `Sustainers`, `Shape` to `Policies`, `Code` to `BodyAndComparator`, the told protocol to flicker
   suppression): comparing the engine's, the macro's and the parser's code token by token, without comments
   and strings, 87 identifiers were renamed one to one, and nothing else changed but imports, module names
-  and rustfmt's punctuation, so no size can have moved. `BASE` moves there once the layout stage on it
-  confirms that every kind keeps the same bytes and every type the same size as on `2571147`.
+  and rustfmt's punctuation, so no size can have moved. The layout stage on it confirmed that every kind
+  keeps the same bytes and every type the same size as on `2571147`, and `BASE` moved there.
 - **Goal:** the structure and the bytes each kind of node keeps; performance is incidental, and many-core
   effects are not a priority.
 - **One role per field:** each field of the record has one role. Hypothesis 1, which had the run slot and
