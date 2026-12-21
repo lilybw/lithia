@@ -8,43 +8,19 @@ exclude_globs = ["crates/lithia/src/engine/exec/model.rs"]
 
 exclude_re = [
     # Loom builds only (`#[cfg(lithia_loom)]`): sync.rs's loom mutex and the fast path's loom configuration.
-    "exec/fast_path\\.rs:354:5: replace\\ enabled\\ \\->\\ bool\\ with\\ false$",
     "exec/fast_path\\.rs:\\d+:\\d+: replace\\ enabled\\ \\->\\ bool\\ with\\ true$",
     "exec/fast_path\\.rs:\\d+:\\d+: replace\\ !=\\ with\\ ==\\ in\\ enabled$",
-    "exec/fast_path\\.rs:381:5: replace\\ runtime_key\\ \\->\\ RuntimeKey\\ with\\ Default::default\\(\\)$",
-    "exec/fast_path\\.rs:391:5: replace\\ same_runtime\\ \\->\\ bool\\ with\\ false$",
-    "exec/fast_path\\.rs:402:5: replace\\ workers\\ \\->\\ usize\\ with\\ 0$",
-    "exec/fast_path\\.rs:402:5: replace\\ workers\\ \\->\\ usize\\ with\\ 1$",
-    "sync\\.rs:189:9: replace\\ Mutex<T>::lock\\ \\->\\ MutexGuard<'_,\\ T>\\ with\\ MutexGuard::from\\(Default::default\\(\\)\\)$",
-    "sync\\.rs:189:9: replace\\ Mutex<T>::lock\\ \\->\\ MutexGuard<'_,\\ T>\\ with\\ MutexGuard::from_iter\\(\\[Default::default\\(\\)\\]\\)$",
-    "sync\\.rs:189:9: replace\\ Mutex<T>::lock\\ \\->\\ MutexGuard<'_,\\ T>\\ with\\ MutexGuard::new\\(\\)$",
-    "sync\\.rs:189:9: replace\\ Mutex<T>::lock\\ \\->\\ MutexGuard<'_,\\ T>\\ with\\ MutexGuard::new\\(Default::default\\(\\)\\)$",
-    "sync\\.rs:193:9: replace\\ Mutex<T>::get_mut\\ \\->\\ \\&mut\\ T\\ with\\ Box::leak\\(Box::new\\(Default::default\\(\\)\\)\\)$",
     # The fast path only chooses where a ready run is polled: every route polls each run once, the loom
     # models check both, and a synchronous body's run ends in its first poll, so none is left to spawn.
-    "exec/fast_path\\.rs:\\d+:\\d+: replace\\ \\&\\&\\ with\\ \\|\\|\\ in\\ Open::run$",
-    "exec/fast_path\\.rs:\\d+:77: replace\\ >=\\ with\\ <\\ in\\ Open::run$",
-    "exec/fast_path\\.rs:\\d+:\\d+: replace\\ \\|\\|\\ with\\ \\&\\&\\ in\\ Open::run$",
-    "exec/fast_path\\.rs:\\d+:29: replace\\ >=\\ with\\ <\\ in\\ Open::run$",
-    "exec/fast_path\\.rs:\\d+:\\d+: replace\\ \\+=\\ with\\ \\*=\\ in\\ Open::run$",
     "exec/fast_path\\.rs:\\d+:87: replace\\ ==\\ with\\ !=\\ in\\ dispatch$",
-    "exec/fast_path\\.rs:210:12: delete\\ !\\ in\\ dispatch$",
     "exec/fast_path\\.rs:\\d+:\\d+: replace\\ keep\\ \\->\\ bool\\ with\\ false$",
     "exec/fast_path\\.rs:\\d+:\\d+: delete\\ !\\ in\\ keep$",
-    "exec/fast_path\\.rs:\\d+:\\d+: replace\\ \\+\\ with\\ \\*\\ in\\ keep$",
-    "exec/fast_path\\.rs:\\d+:\\d+: replace\\ <=\\ with\\ >\\ in\\ keep$",
     "exec/fast_path\\.rs:\\d+:\\d+: replace\\ take_next\\ \\->\\ Option<WeakNodeRef>\\ with\\ None$",
-    "exec/fast_path\\.rs:\\d+:13: replace\\ ==\\ with\\ !=\\ in\\ pack$",
     "exec/fast_path\\.rs:\\d+:\\d+: replace\\ \\|\\|\\ with\\ \\&\\&\\ in\\ pack$",
-    "exec/fast_path\\.rs:\\d+:21: delete\\ !\\ in\\ pack$",
-    "exec/fast_path\\.rs:\\d+:24: replace\\ ==\\ with\\ !=\\ in\\ pack$",
-    "exec/fast_path\\.rs:\\d+:\\d+: replace\\ \\|\\|\\ with\\ \\&\\&\\ in\\ hand_on$",
     "exec/fast_path\\.rs:\\d+:\\d+: replace\\ ==\\ with\\ !=\\ in\\ hand_on$",
     "exec/fast_path\\.rs:\\d+:\\d+: replace\\ <impl\\ Future\\ for\\ Runner>::poll\\ \\->\\ Poll<\\(\\)>\\ with\\ Poll::from\\(\\(\\)\\)$",
     "exec/fast_path\\.rs:\\d+:\\d+: replace\\ spawn_task\\ with\\ \\(\\)$",
     "exec/fast_path\\.rs:\\d+:\\d+: replace\\ spawn_runner\\ with\\ \\(\\)$",
-    "exec/fast_path\\.rs:361:5: replace\\ enabled\\ \\->\\ bool\\ with\\ false$",
-    "exec/fast_path\\.rs:386:5: replace\\ same_runtime\\ \\->\\ bool\\ with\\ false$",
     "exec/fast_path\\.rs:\\d+:\\d+: replace\\ open\\ \\->\\ Option<Open>\\ with\\ None$",
     "exec/fast_path\\.rs:\\d+:\\d+: replace\\ Open::run\\ with\\ \\(\\)$",
     # Hash quality only: maps compare their keys, and reclaiming compares site, type and value itself.
@@ -58,12 +34,10 @@ exclude_re = [
     "graph/lineage\\.rs:\\d+:\\d+: replace\\ <impl\\ Hasher\\ for\\ Mix>::write_u64\\ with\\ \\(\\)$",
     "graph/lineage\\.rs:\\d+:\\d+: replace\\ <impl\\ Hasher\\ for\\ Mix>::write_usize\\ with\\ \\(\\)$",
     # Buffers kept for reuse, consecutive tokens of one epoch merged, duplicate spawns removed: work only.
-    "graph/epoch\\.rs:\\d+:\\d+: replace\\ match\\ guard\\ Arc::ptr_eq\\(last,\\ \\&epoch\\)\\ with\\ false\\ in\\ Tokens::add$",
     "graph/sched/entries\\.rs:\\d+:\\d+: replace\\ >\\ with\\ <\\ in\\ Entries::shrink$",
     "graph/sched/entries\\.rs:\\d+:\\d+: replace\\ >\\ with\\ ==\\ in\\ Entries::shrink$",
     "graph/sched/entries\\.rs:\\d+:\\d+: replace\\ >\\ with\\ >=\\ in\\ Entries::shrink$",
     "graph/sched/entries\\.rs:\\d+:\\d+: replace\\ Entries::shrink\\ with\\ \\(\\)$",
-    "lifetime/drops\\.rs:\\d+:\\d+: replace\\ >=\\ with\\ <\\ in\\ drop_on_pool$",
     "protocol/work\\.rs:\\d+:\\d+: replace\\ >\\ with\\ <\\ in\\ <impl\\ Drop\\ for\\ Work>::drop$",
     "protocol/work\\.rs:\\d+:\\d+: replace\\ >\\ with\\ ==\\ in\\ <impl\\ Drop\\ for\\ Work>::drop$",
     "protocol/work\\.rs:\\d+:\\d+: replace\\ >\\ with\\ >=\\ in\\ <impl\\ Drop\\ for\\ Work>::drop$",
@@ -78,13 +52,6 @@ exclude_re = [
     "protocol/work\\.rs:\\d+:\\d+: replace\\ <=\\ with\\ >\\ in\\ keep_spare$",
     "protocol/work\\.rs:\\d+:\\d+: replace\\ keep_spare\\ with\\ \\(\\)$",
     # A failure record is read only while the failed bit is set: clearing it early, late or twice changes no status.
-    "graph/header\\.rs:\\d+:19: replace\\ \\&\\ with\\ \\^\\ in\\ Header::begin_run$",
-    "graph/header\\.rs:\\d+:19: replace\\ \\&\\ with\\ \\|\\ in\\ Header::begin_run$",
-    "graph/header\\.rs:\\d+:\\d+: replace\\ !=\\ with\\ ==\\ in\\ Header::begin_run$",
-    "graph/header\\.rs:\\d+:\\d+: replace\\ !=\\ with\\ ==\\ in\\ Header::clear_pending_failed$",
-    "graph/header\\.rs:\\d+:\\d+: replace\\ \\|\\ with\\ \\^\\ in\\ Header::clear_pending_failed$",
-    "graph/header\\.rs:\\d+:\\d+: replace\\ \\&\\ with\\ \\^\\ in\\ Header::clear_pending_failed$",
-    "graph/header\\.rs:\\d+:\\d+: replace\\ \\&\\ with\\ \\|\\ in\\ Header::clear_pending_failed$",
     # Unread-memo checks look at the memo itself, so an extra one finds nothing new, and the handles a lease hands
     # on at its end anchor the memo, so a check there finds it read.
     "lifetime/handles\\.rs:\\d+:\\d+: replace\\ ==\\ with\\ !=\\ in\\ Lease::end$",
@@ -95,10 +62,6 @@ exclude_re = [
     "run/control\\.rs:\\d+:\\d+: replace\\ match\\ guard\\ existing\\.will_wake\\(waker\\)\\ with\\ true\\ in\\ RunControl::set_waker$",
     "run/control\\.rs:\\d+:\\d+: replace\\ RunControl::begin_poll\\ with\\ \\(\\)$",
     # Hints that only skip work: a walk or a sweep that finds nothing to do changes nothing.
-    "lifetime/support/\\w+\\.rs:\\d+:\\d+: replace\\ freed\\ with\\ \\(\\)$",
-    "lifetime/support/\\w+\\.rs:\\d+:\\d+: replace\\ needs_sweep\\ \\->\\ bool\\ with\\ true$",
-    "lifetime/support/\\w+\\.rs:\\d+:\\d+: delete\\ !\\ in\\ needs_sweep$",
-    "lifetime/support/\\w+\\.rs:\\d+:\\d+: replace\\ any_let_go\\ \\->\\ bool\\ with\\ true$",
     # Debug builds' invariant checks, which hold, and the clean-up of a node being freed, whose state goes with it.
     "graph/sched/mod\\.rs:\\d+:\\d+: replace\\ Sched::check\\ with\\ \\(\\)$",
     "graph/sched/subscribers\\.rs:\\d+:\\d+: replace\\ Subscribers::clear\\ with\\ \\(\\)$",
@@ -107,17 +70,8 @@ exclude_re = [
     "testing/trace\\.rs:\\d+:\\d+: replace\\ Trace::clear\\ with\\ \\(\\)$",
     # Safety nets for a protocol step a panic leaves undrained, and for tokens dropped unclosed; no correct run reaches them.
     "graph/epoch\\.rs:\\d+:\\d+: replace\\ Tokens::is_empty\\ \\->\\ bool\\ with\\ true$",
-    "graph/epoch\\.rs:\\d+:34: delete\\ !\\ in\\ <impl\\ Drop\\ for\\ Tokens>::drop$",
     "graph/epoch\\.rs:\\d+:\\d+: replace\\ <impl\\ Drop\\ for\\ Tokens>::drop\\ with\\ \\(\\)$",
     "protocol/work\\.rs:\\d+:\\d+: replace\\ Work::is_drained\\ \\->\\ bool\\ with\\ true$",
-    "protocol/work\\.rs:132:13: replace\\ \\&\\&\\ with\\ \\|\\|\\ in\\ Work::is_drained$",
-    "protocol/work\\.rs:133:13: replace\\ \\&\\&\\ with\\ \\|\\|\\ in\\ Work::is_drained$",
-    "protocol/work\\.rs:134:13: replace\\ \\&\\&\\ with\\ \\|\\|\\ in\\ Work::is_drained$",
-    "protocol/work\\.rs:135:13: replace\\ \\&\\&\\ with\\ \\|\\|\\ in\\ Work::is_drained$",
-    "protocol/work\\.rs:136:13: replace\\ \\&\\&\\ with\\ \\|\\|\\ in\\ Work::is_drained$",
-    "protocol/work\\.rs:137:13: replace\\ \\&\\&\\ with\\ \\|\\|\\ in\\ Work::is_drained$",
-    "protocol/work\\.rs:138:13: replace\\ \\&\\&\\ with\\ \\|\\|\\ in\\ Work::is_drained$",
-    "protocol/work\\.rs:139:13: replace\\ \\&\\&\\ with\\ \\|\\|\\ in\\ Work::is_drained$",
     "protocol/work\\.rs:\\d+:\\d+: replace\\ <impl\\ Drop\\ for\\ Work>::drop\\ with\\ \\(\\)$",
     # Internal ids print only in debug assertions and internal Debug output.
     "graph/ids\\.rs:\\d+:\\d+: replace\\ <impl\\ fmt::Display\\ for\\ EpochId>::fmt\\ \\->\\ fmt::Result\\ with\\ Ok\\(Default::default\\(\\)\\)$",
@@ -126,6 +80,7 @@ exclude_re = [
     "api/task\\.rs:\\d+:\\d+: replace\\ <impl\\ fmt::Debug\\ for\\ Task<F>>::fmt\\ \\->\\ fmt::Result\\ with\\ Ok\\(Default::default\\(\\)\\)$",
     # The same value either way: lineage numbers never set the top bit, and `T::default()` is `Default::default()`.
     "expand/traits\\.rs:\\d+:\\d+: replace\\ <impl\\ InitDefault\\ for\\ T>::__lithia_init\\ \\->\\ Self\\ with\\ Default::default\\(\\)$",
+    "expand/traits\\.rs:\\d+:\\d+: replace\\ <impl\\ OutputDefault\\ for\\ T>::__lithia_output_init\\ ->\\ Self\\ with\\ Default::default\\(\\)$",
     "graph/ids\\.rs:\\d+:\\d+: replace\\ \\|\\ with\\ \\^\\ in\\ WriterId::lineage$",
     # A `Setter` always writes, so a body moving it or reaching it by a field path records the same edge, and its
     # anchor and the body's writer edge hold the same nodes for as long as the body lives.
@@ -157,7 +112,6 @@ exclude_re = [
     # nothing, as `Tokens::add` returns at a count of 0 (a guard that only saves the epoch's clone).
     "protocol/lifecycle\\.rs:\\d+:\\d+: replace\\ >\\ with\\ >=\\ in\\ close_served$",
     "protocol/lifecycle\\.rs:\\d+:\\d+: replace\\ >\\ with\\ >=\\ in\\ after_poll$",
-    "protocol/lifecycle\\.rs:\\d+:\\d+: replace\\ >\\ with\\ >=\\ in\\ finalize$",
     # A run's first poll that ended with nothing to deliver ends in one section unless `end_first_poll` declines,
     # and then `after_poll` and `finalize` end it as they end every other run: declining always, or for every run
     # that published an item, only costs time.
@@ -185,7 +139,6 @@ exclude_re = [
     # nothing returns a none stamp, which its one caller drops.
     "graph/node\\.rs:\\d+:(26|16): delete\\ !\\ in\\ Node<K>::replace$",
     "graph/node\\.rs:\\d+:(62|52): replace\\ <=\\ with\\ >\\ in\\ Node<K>::replace$",
-    "graph/node\\.rs:\\d+:(24|70): replace\\ \\&\\&\\ with\\ \\|\\|\\ in\\ Node<K>::replace$",
     "graph/node\\.rs:\\d+:\\d+: replace\\ match\\ guard\\ changed\\.is_empty\\(\\)\\ with\\ false\\ in\\ Node<K>::land_item$",
     # A sequence lock's count bits are set or cleared where `|` and `^` agree: `WRITING` is clear in what `begin` found,
     # and `EMPTY` is cleared before it is set.
@@ -203,9 +156,9 @@ exclude_re = [
     # `node!` refuses `yield` in a body with outputs, so no poll of a host-node ends a generator's item stream: an end
     # with emits, and the guard that tells it from one without, are out of its reach.
     "run/future\\.rs:\\d+:38: replace\\ match\\ guard\\ emits\\.is_empty\\(\\)\\ with\\ (true|false)\\ in\\ poll_body$",
-    # The test helper that names the tests' site; the module is `cfg(all(test, not(lithia_loom)))`, which cargo-mutants
-    # does not read as a test module.
-    "run/future\\.rs:\\d+:\\d+: replace\\ tests::here\\ ",
+    # The test helpers that name the tests' site; their modules are `cfg(all(test, not(lithia_loom)))`, which cargo-mutants
+    # does not read as test modules.
+    "\\d+:\\d+: replace\\ tests::here\\ ",
     # `LIVE` and `LOOPED` are distinct bits, so `LIVE | LOOPED` and `LIVE ^ LOOPED` are one mask; trial ages are unique
     # (`fetch_add`) and a trial that holds a node is told apart from its own before they are compared.
     "lifetime/support/trial\\.rs:\\d+:(22|40): replace\\ \\|\\ with\\ \\^\\ in\\ needs_trial$",
@@ -224,4 +177,126 @@ exclude_re = [
     # `settle_one`'s owed-settling bits `OWED_SETTLE | OWED_FALL` and its flags `LIVE | LOOPED` are distinct bits:
     # `|` and `^` agree.
     "lifetime/support/counts\\.rs:\\d+:(38|39|56): replace\\ \\|\\ with\\ \\^\\ in\\ settle_one$",
+    # Loom builds only (`#[cfg(lithia_loom)]`): the fast path's loom configuration, which the loom models run and
+    # cargo-mutants does not.
+    "exec/fast_path\\.rs:286:17: replace\\ >=\\ with\\ <\\ in\\ Budget::read$",
+    "exec/fast_path\\.rs:286:9: replace\\ Budget::read\\ ->\\ Option<usize>\\ with\\ None$",
+    "exec/fast_path\\.rs:286:9: replace\\ Budget::read\\ ->\\ Option<usize>\\ with\\ Some\\(0\\)$",
+    "exec/fast_path\\.rs:286:9: replace\\ Budget::read\\ ->\\ Option<usize>\\ with\\ Some\\(1\\)$",
+    "exec/fast_path\\.rs:311:12: replace\\ >\\ with\\ <\\ in\\ proceed$",
+    "exec/fast_path\\.rs:311:12: replace\\ >\\ with\\ ==\\ in\\ proceed$",
+    "exec/fast_path\\.rs:311:12: replace\\ >\\ with\\ >=\\ in\\ proceed$",
+    "exec/fast_path\\.rs:311:5: replace\\ proceed\\ ->\\ bool\\ with\\ false$",
+    "exec/fast_path\\.rs:311:5: replace\\ proceed\\ ->\\ bool\\ with\\ true$",
+    "exec/fast_path\\.rs:314:9: replace\\ ==\\ with\\ !=\\ in\\ proceed$",
+    "exec/fast_path\\.rs:491:5: replace\\ current_runtime\\ ->\\ Option<RuntimeKey>\\ with\\ None$",
+    "exec/fast_path\\.rs:491:5: replace\\ current_runtime\\ ->\\ Option<RuntimeKey>\\ with\\ Some\\(Default::default\\(\\)\\)$",
+    "exec/fast_path\\.rs:705:5: replace\\ enabled\\ ->\\ bool\\ with\\ false$",
+    "exec/fast_path\\.rs:732:5: replace\\ runtime_key\\ ->\\ RuntimeKey\\ with\\ Default::default\\(\\)$",
+    "exec/fast_path\\.rs:742:5: replace\\ same_runtime\\ ->\\ bool\\ with\\ false$",
+    "exec/fast_path\\.rs:753:5: replace\\ workers\\ ->\\ usize\\ with\\ 0$",
+    "exec/fast_path\\.rs:753:5: replace\\ workers\\ ->\\ usize\\ with\\ 1$",
+    # The fast path only chooses where a ready run is polled, how long a worker keeps polling before it hands on, and
+    # which thread takes the next: every route polls each run once, the loom models check them, and the tests see no
+    # difference but time.
+    "exec/fast_path\\.rs:\\d+:\\d+: replace\\ match\\ guard\\ budget\\.ran\\ ==\\ 1\\ with\\ false\\ in\\ Open::run_each$",
+    "exec/fast_path\\.rs:\\d+:\\d+: replace\\ match\\ guard\\ budget\\.ran\\ ==\\ 1\\ with\\ true\\ in\\ Open::run_each$",
+    "exec/fast_path\\.rs:\\d+:\\d+: replace\\ ==\\ with\\ !=\\ in\\ Open::run_each$",
+    "exec/fast_path\\.rs:\\d+:\\d+: replace\\ >=\\ with\\ <\\ in\\ Open::run_each$",
+    "exec/fast_path\\.rs:251:24: replace\\ ==\\ with\\ !=\\ in\\ Budget::stop$",
+    "exec/fast_path\\.rs:\\d+:\\d+: replace\\ \\|\\|\\ with\\ &&\\ in\\ Budget::stop$",
+    "exec/fast_path\\.rs:251:77: replace\\ ==\\ with\\ !=\\ in\\ Budget::stop$",
+    "exec/fast_path\\.rs:251:91: replace\\ &&\\ with\\ \\|\\|\\ in\\ Budget::stop$",
+    "exec/fast_path\\.rs:\\d+:\\d+: replace\\ >=\\ with\\ <\\ in\\ Budget::stop$",
+    "exec/fast_path\\.rs:\\d+:\\d+: replace\\ \\+\\ with\\ \\*\\ in\\ Budget::stop$",
+    "exec/fast_path\\.rs:\\d+:\\d+: replace\\ \\+=\\ with\\ \\*=\\ in\\ Budget::stop$",
+    "exec/fast_path\\.rs:270:9: replace\\ Budget::read\\ ->\\ Option<usize>\\ with\\ None$",
+    "exec/fast_path\\.rs:271:17: replace\\ >=\\ with\\ <\\ in\\ Budget::read$",
+    "exec/fast_path\\.rs:\\d+:\\d+: replace\\ \\*\\ with\\ \\+\\ in\\ Budget::read$",
+    "exec/fast_path\\.rs:\\d+:\\d+: replace\\ \\*\\ with\\ /\\ in\\ Budget::read$",
+    "exec/fast_path\\.rs:\\d+:\\d+: replace\\ /\\ with\\ \\%\\ in\\ Budget::read$",
+    "exec/fast_path\\.rs:\\d+:\\d+: replace\\ /\\ with\\ \\*\\ in\\ Budget::read$",
+    "exec/fast_path\\.rs:274:22: replace\\ >=\\ with\\ <\\ in\\ Budget::read$",
+    "exec/fast_path\\.rs:280:46: replace\\ >=\\ with\\ <\\ in\\ Budget::read$",
+    "exec/fast_path\\.rs:\\d+:\\d+: replace\\ \\|\\|\\ with\\ &&\\ in\\ Budget::read$",
+    "exec/fast_path\\.rs:280:62: replace\\ >=\\ with\\ <\\ in\\ Budget::read$",
+    "exec/fast_path\\.rs:291:20: replace\\ ==\\ with\\ !=\\ in\\ Budget::read$",
+    "exec/fast_path\\.rs:291:34: replace\\ &&\\ with\\ \\|\\|\\ in\\ Budget::read$",
+    "exec/fast_path\\.rs:291:41: replace\\ >=\\ with\\ <\\ in\\ Budget::read$",
+    "exec/fast_path\\.rs:\\d+:\\d+: replace\\ since\\ ->\\ std::time::Duration\\ with\\ Default::default\\(\\)$",
+    "exec/fast_path\\.rs:\\d+:\\d+: replace\\ spread\\ ->\\ Option<usize>\\ with\\ None$",
+    "exec/fast_path\\.rs:\\d+:\\d+: replace\\ spread\\ ->\\ Option<usize>\\ with\\ Some\\(0\\)$",
+    "exec/fast_path\\.rs:\\d+:\\d+: replace\\ spread\\ ->\\ Option<usize>\\ with\\ Some\\(1\\)$",
+    "exec/fast_path\\.rs:\\d+:\\d+: replace\\ >=\\ with\\ <\\ in\\ spread$",
+    "exec/fast_path\\.rs:\\d+:\\d+: replace\\ <=\\ with\\ >\\ in\\ <impl\\ Drop\\ for\\ Open>::drop$",
+    "exec/fast_path\\.rs:\\d+:\\d+: replace\\ &&\\ with\\ \\|\\|\\ in\\ <impl\\ Drop\\ for\\ Open>::drop$",
+    "exec/fast_path\\.rs:\\d+:\\d+: replace\\ match\\ guard\\ this\\.held\\.is_empty\\(\\)\\ with\\ false\\ in\\ <impl\\ Future\\ for\\ Writer>::poll$",
+    "exec/fast_path\\.rs:528:12: delete\\ !\\ in\\ dispatch$",
+    "exec/fast_path\\.rs:\\d+:\\d+: delete\\ match\\ arm\\ \\[node\\]\\ in\\ keep$",
+    "exec/fast_path\\.rs:\\d+:\\d+: replace\\ Heavy::get\\ ->\\ bool\\ with\\ false$",
+    "exec/fast_path\\.rs:\\d+:\\d+: replace\\ Heavy::get\\ ->\\ bool\\ with\\ true$",
+    "exec/fast_path\\.rs:\\d+:\\d+: replace\\ held_next\\ ->\\ usize\\ with\\ 0$",
+    "exec/fast_path\\.rs:\\d+:\\d+: replace\\ <=\\ with\\ >\\ in\\ pack$",
+    "exec/fast_path\\.rs:\\d+:\\d+: replace\\ &&\\ with\\ \\|\\|\\ in\\ pack$",
+    "exec/fast_path\\.rs:\\d+:\\d+: replace\\ ==\\ with\\ !=\\ in\\ pack$",
+    "exec/fast_path\\.rs:\\d+:\\d+: delete\\ !\\ in\\ pack$",
+    "exec/fast_path\\.rs:607:8: delete\\ !\\ in\\ spread_now$",
+    "exec/fast_path\\.rs:\\d+:\\d+: replace\\ ==\\ with\\ !=\\ in\\ spread_now$",
+    "exec/fast_path\\.rs:\\d+:\\d+: replace\\ !=\\ with\\ ==\\ in\\ Heavy::set$",
+    "exec/fast_path\\.rs:\\d+:\\d+: replace\\ Heavy::set\\ with\\ \\(\\)$",
+    "exec/fast_path\\.rs:\\d+:\\d+: replace\\ >\\ with\\ <\\ in\\ hand_on$",
+    "exec/fast_path\\.rs:\\d+:\\d+: replace\\ >\\ with\\ ==\\ in\\ hand_on$",
+    "exec/fast_path\\.rs:\\d+:\\d+: replace\\ >\\ with\\ >=\\ in\\ hand_on$",
+    "exec/fast_path\\.rs:748:5: replace\\ workers\\ ->\\ usize\\ with\\ 1$",
+    # Loom builds only: sync.rs's loom mutex.
+    "engine/sync\\.rs:195:9: replace\\ Mutex<T>::lock\\ ->\\ MutexGuard<'_,\\ T>\\ with\\ MutexGuard::from\\(Default::default\\(\\)\\)$",
+    "engine/sync\\.rs:195:9: replace\\ Mutex<T>::lock\\ ->\\ MutexGuard<'_,\\ T>\\ with\\ MutexGuard::from_iter\\(\\[Default::default\\(\\)\\]\\)$",
+    "engine/sync\\.rs:195:9: replace\\ Mutex<T>::lock\\ ->\\ MutexGuard<'_,\\ T>\\ with\\ MutexGuard::new\\(\\)$",
+    "engine/sync\\.rs:195:9: replace\\ Mutex<T>::lock\\ ->\\ MutexGuard<'_,\\ T>\\ with\\ MutexGuard::new\\(Default::default\\(\\)\\)$",
+    "engine/sync\\.rs:199:9: replace\\ Mutex<T>::get_mut\\ ->\\ &mut\\ T\\ with\\ Box::leak\\(Box::new\\(Default::default\\(\\)\\)\\)$",
+    # Status words built from bits that are clear or distinct where `|` and `^` agree, and a failure record that is
+    # read only while the failed bit is set: clearing it early, late or twice changes no status.
+    "graph/header\\.rs:356:76: replace\\ \\|\\ with\\ \\^\\ in\\ Header::show_pending$",
+    "graph/header\\.rs:364:62: replace\\ \\|\\ with\\ \\^\\ in\\ Header::succeed$",
+    "graph/header\\.rs:367:16: replace\\ &\\ with\\ \\|\\ in\\ Header::succeed$",
+    "graph/header\\.rs:367:46: replace\\ &\\ with\\ \\|\\ in\\ Header::succeed$",
+    "graph/header\\.rs:367:46: replace\\ &\\ with\\ \\^\\ in\\ Header::succeed$",
+    "graph/header\\.rs:367:62: replace\\ ==\\ with\\ !=\\ in\\ Header::succeed$",
+    "graph/header\\.rs:368:20: replace\\ &\\ with\\ \\|\\ in\\ Header::succeed$",
+    "graph/header\\.rs:407:43: replace\\ \\|\\ with\\ \\^\\ in\\ Header::fail$",
+    "graph/header\\.rs:407:76: replace\\ \\|\\ with\\ \\^\\ in\\ Header::fail$",
+    # Flag constants that name distinct bits, so `|` and `^` build one mask, and `&` against a word whose other
+    # bits are clear: a told word's kind and error bits, a told kind's, an entry's flags, a decision's, a commit's.
+    "graph/told\\.rs:53:30: replace\\ \\|\\ with\\ \\^\\ in\\ Told::word$",
+    "graph/told\\.rs:81:64: replace\\ &\\ with\\ \\|\\ in\\ Header::tell$",
+    "graph/told\\.rs:106:42: replace\\ \\|\\ with\\ \\^\\ in\\ Header::told_kind$",
+    "graph/told\\.rs:106:84: replace\\ \\|\\ with\\ \\^\\ in\\ Header::told_kind$",
+    "sched/entries\\.rs:156:71: replace\\ \\|\\ with\\ \\^\\ in\\ Entry::is_undecided$",
+    "protocol/propagate\\.rs:323:42: replace\\ \\|\\ with\\ \\^\\ in\\ decide$",
+    "protocol/propagate\\.rs:323:55: replace\\ \\|\\ with\\ \\^\\ in\\ decide$",
+    "graph/node\\.rs:296:47: replace\\ \\|\\ with\\ \\^\\ in\\ Node<K>::commit$",
+    "protocol/lifecycle\\.rs:369:31: replace\\ &\\ with\\ \\|\\ in\\ end_unsuperseded$",
+    # Hints and fast paths that only skip or do work: a pre-sized buffer, the interval of a prune, a scan that finds a
+    # set empty either way, and a store in place that `overwrite_unique_then` and `replace_unique_then` refuse for a
+    # value a reader holds.
+    "sched/entries\\.rs:44:38: replace\\ ==\\ with\\ !=\\ in\\ Entries::get_or_insert_with$",
+    "sched/subscribers\\.rs:131:18: replace\\ >\\ with\\ >=\\ in\\ Subscribers::reading$",
+    "graph/scope\\.rs:175:57: replace\\ \\*\\ with\\ \\+\\ in\\ task_scope$",
+    "graph/scope\\.rs:175:57: replace\\ \\*\\ with\\ /\\ in\\ task_scope$",
+    "graph/keyed\\.rs:154:9: replace\\ KeyedSet::is_empty\\ ->\\ bool\\ with\\ false$",
+    "graph/node\\.rs:332:13: replace\\ &&\\ with\\ \\|\\|\\ in\\ Node<K>::replace$",
+    "graph/node\\.rs:332:41: replace\\ <=\\ with\\ >\\ in\\ Node<K>::replace$",
+    "graph/node\\.rs:333:13: replace\\ &&\\ with\\ \\|\\|\\ in\\ Node<K>::replace$",
+    # Guards whose other side already holds: a failed call always carries a stamp, a lookup that finds a reclaimed node
+    # compares the read masks itself before `reusable` does, and `after_poll` copies the served epochs and makes its
+    # own item only where something is delivered, which `failed` and an empty own item already rule out.
+    "protocol/deliver\\.rs:342:52: delete\\ !\\ in\\ deliver_children$",
+    "expand/create\\.rs:205:50: replace\\ \\|\\|\\ with\\ &&\\ in\\ reusable$",
+    "protocol/lifecycle\\.rs:168:34: replace\\ \\+\\ with\\ \\*\\ in\\ address_releases$",
+    "protocol/lifecycle\\.rs:227:43: replace\\ \\|\\|\\ with\\ &&\\ in\\ after_poll$",
+    "protocol/lifecycle\\.rs:227:62: replace\\ &&\\ with\\ \\|\\|\\ in\\ after_poll$",
+    "protocol/lifecycle\\.rs:229:67: replace\\ &&\\ with\\ \\|\\|\\ in\\ after_poll$",
+    "protocol/lifecycle\\.rs:236:55: replace\\ &&\\ with\\ \\|\\|\\ in\\ after_poll$",
+    # The rate variable is read once per process, and a rate of 0 falls back to the default: no test starts a process with it set.
+    "engine/diag\\.rs:29:36: replace\\ >\\ with\\ >=$",
 ]
