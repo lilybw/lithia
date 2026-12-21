@@ -573,4 +573,23 @@ mod tests {
             assert_eq!(*second.get(), 7, "the suspended body's item was published");
         });
     }
+
+    #[test]
+    fn a_frame_gives_back_its_runs_control_for_the_next_run_only_if_nothing_else_holds_it() {
+        let scope: std::sync::Arc<crate::engine::graph::scope::Scope> = crate::engine::graph::scope::Scope::new();
+        let fresh = || -> Arc<RunControl> {
+            Arc::new(RunControl::new(std::sync::Weak::<Node<u32>>::new(), None, scope.clone(), RunId::NONE))
+        };
+        let control: Arc<RunControl> = fresh();
+        let address: *const RunControl = Arc::as_ptr(&control);
+        let back: Option<Arc<RunControl>> = reusable(Frame::new(Target::Run(control)));
+        assert_eq!(
+            back.map(|shared: Arc<RunControl>| Arc::as_ptr(&shared)),
+            Some(address),
+            "the sole holder gets it back"
+        );
+        let held: Arc<RunControl> = fresh();
+        assert!(reusable(Frame::new(Target::Run(held.clone()))).is_none(), "a control another holds is not reused");
+        assert!(reusable(Frame::new(Target::Scope(scope.clone()))).is_none(), "a scope's frame has no run");
+    }
 }
