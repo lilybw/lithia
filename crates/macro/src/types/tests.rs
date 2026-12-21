@@ -512,3 +512,40 @@ fn attributes_go_on_the_views_they_name_and_the_ecosystems_on_its_view_and_no_al
     // An alias carries its doc and no attribute given or the ecosystem's.
     assert!(defined.contains("\"]#[allow(dead_code)]pubtypeBarDto=u32;"), "{defined}");
 }
+
+#[test]
+fn a_visibility_given_goes_on_every_type_trait_module_and_re_export_as_spelled_where_each_stands() {
+    let source: &str = "lithia::types!();\nfn a() {\n    let p: Pos = node!(pub x: u32 = 1, pub n: node!(pub w: u16 = 3, \
+                        pub i: node!(pub z: u8 = 1)));\n    let c: Count = node!(1u8);\n}\n";
+    let sites: FileSites = FileSites::parse_file(source, "src/a.rs").expect("the file parses");
+    let given = |input: TokenStream| -> String {
+        let (carried, errors): (Carried, TokenStream) = carried::given(input);
+        assert!(errors.is_empty(), "{errors}");
+        of_sites(&sites, &[], 1, 1, &carried).to_string().replace(' ', "")
+    };
+    let restricted: String = given(quote!(pub(super), #[doc(hidden)]));
+    for item in ["structPos{", "structPosDto{", "trait__lithia_Pos__NFields", "typeCount=", "typeCountDto="] {
+        assert!(restricted.contains(&format!("pub(insuper::super){item}")), "{item}");
+    }
+    // A nested type's module stands in the types' module, and its re-exports, and the module nested in it, below.
+    assert!(restricted.contains("pub(insuper::super)modpos{"));
+    assert!(restricted.contains("pub(insuper::super::super)usesuper::__lithia_Pos__NasN;"));
+    assert!(restricted.contains("pub(insuper::super::super)modn{"));
+    assert!(restricted.contains("pub(insuper::super::super::super)usesuper::super::__lithia_Pos__N_IasI;"));
+    assert!(restricted.contains("pub(super)useself::lithia_types::*;"));
+    assert!(!restricted.contains("pubstruct") && !restricted.contains("pubtrait"));
+    let crate_wide: String = given(quote!(pub(crate)));
+    assert!(crate_wide.contains("pub(crate)structPosAccessor{") && crate_wide.contains("pub(crate)modpos{"));
+    assert!(crate_wide.contains("pub(crate)useself::lithia_types::*;"));
+    // None given is `pub`, and a field keeps its own visibility.
+    let public: String = given(TokenStream::new());
+    assert!(public.contains("pubstructPos{") && public.contains("pubuseself::lithia_types::*;"));
+}
+
+#[test]
+fn a_visibility_takes_a_comma_before_the_attributes_after_it() {
+    let refused = |input: TokenStream| -> String { carried::given(input).1.to_string() };
+    assert!(refused(quote!(pub(crate) #[doc(hidden)])).contains("takes a comma after its types' visibility"));
+    assert!(refused(quote!(pub(crate),)).is_empty() && refused(quote!(pub)).is_empty());
+    assert!(refused(quote!(#[doc(hidden)], pub(crate))).contains("takes its types' visibility first"));
+}

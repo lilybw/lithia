@@ -779,8 +779,8 @@ MUTATIONS: list[Mutation] = [
     Mutation(
         "N32", "A named type's private field private to the types' module, which the module it was written in cannot reach",
         "crates/macro/src/types/define.rs",
-        "        Visibility::Inherited => quote!(pub(super)),\n",
-        "        Visibility::Inherited => TokenStream::new(),\n",
+        "        Visibility::Inherited => syn::parse_quote!(self),\n",
+        "        Visibility::Inherited => return TokenStream::new(),\n",
         # The validation crate's own `hidden` reads such a field, so none of its suites builds under this mutation.
         "macro", "types_and_visibilities_are_spelled_for_the_types_module_inside_the_site_module",
     ),
@@ -1471,6 +1471,13 @@ MUTATIONS: list[Mutation] = [
         ".and_then(|rest: &str| rest.strip_prefix(\"@L\"))",
         ".and_then(|rest: &str| rest.strip_prefix(\"L\"))",
         "lib", "only_the_fallbacks_node_path_is_positional",
+    ),
+    Mutation(
+        "N96", "The glob that brings a module's named types in always `pub`, whatever visibility `types!(…)` gives",
+        "crates/macro/src/types/mod.rs",
+        "        #vis use self::#module::*;\n",
+        "        pub use self::#module::*;\n",
+        "macro", "a_visibility_given_goes_on_every_type_trait_module_and_re_export_as_spelled_where_each_stands",
     ),
     Mutation(
         "T8", "A test's timer thread sleeping out its whole limit, one sleeping thread kept per test that ended",

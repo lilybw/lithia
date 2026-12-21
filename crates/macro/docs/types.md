@@ -59,9 +59,34 @@ A site is read from its file, so its type must resolve at module level: a generi
 type declared inside a function does not. A field given a name, `y: doubled`, takes the handle that name
 was bound to, which the file says if the binding's type is written or its value says it.
 
+# Visibility
+
+The types are `pub` unless `types!(…)` names another visibility first, as written for its module and before
+any attribute: `types!(pub(crate), Dto: #[derive(PartialEq)])`. The structs, their traits, a leaf's aliases,
+the modules of nested types and the glob that brings them in all take it, so a library's own named sub-graph
+need not be part of its API.
+
+```rust
+mod shop {
+    # use lithia::node;
+    lithia::types!(pub(crate));
+
+    pub(crate) fn make() -> Pos {
+        let pos: Pos = node!(pub x: u32 = 1);
+        pos
+    }
+}
+
+# #[lithia::main]
+# async fn main() {
+let pos: shop::Pos = shop::make();
+assert_eq!(*pos.x.get(), 1);
+# }
+```
+
 # Attributes
 
-`types!(…)` takes groups of outer attributes, separated by commas, each labelled by the view it goes on,
+After the visibility, if any, `types!(…)` takes groups of outer attributes, separated by commas, each labelled by the view it goes on,
 `Own:`, `Accessor:`, `Setter:` or `Dto:`, or by none for every view. Each view's structs, nested ones
 too, carry the attributes of the unlabelled groups and of their label's. An alias takes none.
 

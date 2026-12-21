@@ -1,0 +1,81 @@
+error[E0365]: `Open` is only public within the crate, and cannot be re-exported outside
+  --> tests/compile_errors/named_types/types_visibility.rs:27:9
+   |
+27 | pub use open::Open as Visible;
+   |         ^^^^^^^^^^^^^^^^^^^^^ re-export of crate public `Open`
+   |
+   = note: consider declaring type or module `Open` with `pub`
+
+error[E0603]: struct import `Pos` is private
+  --> tests/compile_errors/named_types/types_visibility.rs:32:27
+   |
+32 |     let _: Option<hidden::Pos> = None;
+   |                           ^^^ private struct import
+   |
+note: the struct import `Pos` is defined here...
+  --> tests/compile_errors/named_types/types_visibility.rs:9:5
+   |
+ 9 |     lithia::types!(pub(self));
+   |     ^^^^^^^^^^^^^^^^^^^^^^^^^
+note: ...and refers to the struct `Pos` which is defined here
+  --> tests/compile_errors/named_types/types_visibility.rs:9:5
+   |
+ 9 |     lithia::types!(pub(self));
+   |     ^^^^^^^^^^^^^^^^^^^^^^^^^
+   = note: this error originates in the macro `lithia::types` (in Nightly builds, run with -Z macro-backtrace for more info)
+help: import `Pos` directly
+   |
+32 -     let _: Option<hidden::Pos> = None;
+32 +     let _: Option<self::lithia_types::Pos> = None;
+   |
+
+error[E0603]: module import `pos` is private
+  --> tests/compile_errors/named_types/types_visibility.rs:33:27
+   |
+33 |     let _: Option<hidden::pos::Size> = None;
+   |                           ^^^  ---- struct `Size` is not publicly re-exported
+   |                           |
+   |                           private module import
+   |
+note: the module import `pos` is defined here...
+  --> tests/compile_errors/named_types/types_visibility.rs:9:5
+   |
+ 9 |     lithia::types!(pub(self));
+   |     ^^^^^^^^^^^^^^^^^^^^^^^^^
+note: ...and refers to the module `pos` which is defined here
+  --> tests/compile_errors/named_types/types_visibility.rs:9:5
+   |
+ 9 |     lithia::types!(pub(self));
+   |     ^^^^^^^^^^^^^^^^^^^^^^^^^
+   = note: this error originates in the macro `lithia::types` (in Nightly builds, run with -Z macro-backtrace for more info)
+
+error[E0603]: type alias import `Count` is private
+  --> tests/compile_errors/named_types/types_visibility.rs:34:27
+   |
+34 |     let _: Option<hidden::Count> = None;
+   |                           ^^^^^ private type alias import
+   |
+note: the type alias import `Count` is defined here...
+  --> tests/compile_errors/named_types/types_visibility.rs:9:5
+   |
+ 9 |     lithia::types!(pub(self));
+   |     ^^^^^^^^^^^^^^^^^^^^^^^^^
+note: ...and refers to the type alias `Count` which is defined here
+  --> tests/compile_errors/named_types/types_visibility.rs:9:5
+   |
+ 9 |     lithia::types!(pub(self));
+   |     ^^^^^^^^^^^^^^^^^^^^^^^^^
+   = note: this error originates in the macro `lithia::types` (in Nightly builds, run with -Z macro-backtrace for more info)
+help: import `Count` directly
+   |
+34 -     let _: Option<hidden::Count> = None;
+34 +     let _: Option<self::lithia_types::Count> = None;
+   |
+
+warning: unused import: `open::Open as Visible`
+  --> tests/compile_errors/named_types/types_visibility.rs:27:9
+   |
+27 | pub use open::Open as Visible;
+   |         ^^^^^^^^^^^^^^^^^^^^^
+   |
+   = note: `#[warn(unused_imports)]` (part of `#[warn(unused)]`) on by default

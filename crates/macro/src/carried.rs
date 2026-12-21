@@ -10,12 +10,17 @@ use proc_macro2::TokenStream;
 use quote::{ToTokens, quote};
 use syn::parse::{ParseStream, Parser};
 use syn::punctuated::Punctuated;
-use syn::{Attribute, Ident, Meta, Path, Token};
+use syn::{Attribute, Ident, Meta, Path, Token, Visibility};
 
 /// Why `types!(…)` refuses input that is not attributes.
-pub(crate) const NOT_ATTRIBUTES: &str = "lithia::types!() takes only attributes, which it puts on every type it \
-                                         defines, as `#[doc(hidden)]`, or on one view's where a label names it, as \
+pub(crate) const NOT_ATTRIBUTES: &str = "lithia::types!() takes its types' visibility first, as `pub(crate)`, then \
+                                         only attributes, which it puts on every type it defines, as \
+                                         `#[doc(hidden)]`, or on one view's where a label names it, as \
                                          `Dto: #[derive(PartialEq)]`; it reads the module it stands in";
+
+/// Why `types!(…)` refuses a visibility that no comma ends.
+const VISIBILITY_COMMA: &str = "lithia::types!() takes a comma after its types' visibility, before their \
+                                attributes, as `pub(crate), #[doc(hidden)]`";
 
 /// Why `types!(…)` refuses a label after attributes that no comma ends.
 const NO_COMMA: &str = "lithia::types!() takes a comma before a label, which starts a group of attributes of its \
@@ -29,16 +34,37 @@ const CFG: &str = "lithia::types!() puts no `#[cfg]` on its types, whose impls i
 const DEFAULT: &str = "the views of handles lithia::types!() defines cannot derive `Default`, as no handle has a \
                        default; label it for the values' view, `Dto: #[derive(Default)]`";
 
-/// The attributes each view's structs carry, in the order given.
-#[derive(Clone, Default)]
+/// What each view's structs carry: their visibility, `pub` unless `types!(…)` gives another, and their attributes,
+/// in the order given (spec §4.3).
+#[derive(Clone)]
 pub(crate) struct Carried {
+    vis: Visibility,
     own: TokenStream,
     accessor: TokenStream,
     setter: TokenStream,
     dto: TokenStream,
 }
 
+/// `pub`, and no attribute.
+impl Default for Carried {
+    fn default() -> Carried {
+        Carried {
+            vis: syn::parse_quote!(pub),
+            own: TokenStream::new(),
+            accessor: TokenStream::new(),
+            setter: TokenStream::new(),
+            dto: TokenStream::new(),
+        }
+    }
+}
+
 impl Carried {
+    /// The visibility of the types, their trait and module, and of their re-export, as written for the module
+    /// `types!()` stands in.
+    pub(crate) fn vis(&self) -> &Visibility {
+        &self.vis
+    }
+
     /// The attributes `view`'s structs carry.
     pub(crate) fn on(&self, view: ViewKind) -> &TokenStream {
         match view {
@@ -108,8 +134,24 @@ struct Group {
     attributes: Vec<Attribute>,
 }
 
-/// `types!(…)`'s input: groups of outer attributes, each but the first after a comma, each labelled `Own:`,
-/// `Accessor:`, `Setter:` or `Dto:` or not, a trailing comma allowed (spec §4.3).
+/// `types!(…)`'s input: a visibility, then a comma unless nothing follows, and the groups of attributes; `pub`
+/// where none is given (spec §4.3).
+fn visibility_and_groups(input: ParseStream<'_>) -> syn::Result<(Visibility, Vec<Group>)> {
+    if !input.peek(Token![pub]) {
+        return Ok((syn::parse_quote!(pub), groups(input)?));
+    }
+    let vis: Visibility = input.parse()?;
+    if !input.is_empty() {
+        if !input.peek(Token![,]) {
+            return Err(input.error(VISIBILITY_COMMA));
+        }
+        let _: Token![,] = input.parse()?;
+    }
+    Ok((vis, groups(input)?))
+}
+
+/// Groups of outer attributes, each but the first after a comma, each labelled `Own:`, `Accessor:`, `Setter:` or
+/// `Dto:` or not, a trailing comma allowed (spec §4.3).
 fn groups(input: ParseStream<'_>) -> syn::Result<Vec<Group>> {
     let mut groups: Vec<Group> = Vec::new();
     while !input.is_empty() {
@@ -157,14 +199,14 @@ fn groups(input: ParseStream<'_>) -> syn::Result<Vec<Group>> {
     Ok(groups)
 }
 
-/// The attributes `types!(…)` is given, by view, and an error for each `#[cfg]` and derive of `Default` on a view of
-/// handles, which leaves out the `Clone` and `Debug` it has; the values' view keeps every derive (spec §4.3).
+/// The visibility and attributes `types!(…)` is given, by view, and an error for each `#[cfg]` and derive of `Default`
+/// on a view of handles, which leaves out the `Clone` and `Debug` it has; the values' view keeps every derive (spec §4.3).
 pub(crate) fn given(input: TokenStream) -> (Carried, TokenStream) {
-    let groups: Vec<Group> = match groups.parse2(input) {
-        Ok(groups) => groups,
+    let (vis, groups): (Visibility, Vec<Group>) = match visibility_and_groups.parse2(input) {
+        Ok(given) => given,
         Err(error) => return (Carried::default(), error.to_compile_error()),
     };
-    let (mut kept, mut refused): (Carried, Vec<syn::Error>) = (Carried::default(), Vec::new());
+    let (mut kept, mut refused): (Carried, Vec<syn::Error>) = (Carried { vis, ..Carried::default() }, Vec::new());
     for Group { view, attributes } in groups {
         for attribute in attributes {
             let meta: &Meta = &attribute.meta;

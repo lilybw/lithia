@@ -24,7 +24,13 @@ use super::{Context, Defined, cfgs_of, error};
 
 /// The aliases a named leaf's `let` names, `pub type Bar = ::lithia::SourceNode<u32>;` and its views', `BarAccessor`,
 /// `BarSetter` and `BarDto`, defined in the types' module; errors go to `out`, and its names to `defined` (spec §4.3).
-pub(super) fn leaf(site: &Site, place: &str, defined: &mut Vec<Defined>, out: &mut TokenStream) -> Option<TokenStream> {
+pub(super) fn leaf(
+    site: &Site,
+    place: &str,
+    vis: &Visibility,
+    defined: &mut Vec<Defined>,
+    out: &mut TokenStream,
+) -> Option<TokenStream> {
     let name: String = site.name();
     let found: Option<&Inferred> = site.inferred.iter().find(|leaf: &&Inferred| leaf.path.is_empty());
     let ty: Option<Type> =
@@ -58,6 +64,7 @@ pub(super) fn leaf(site: &Site, place: &str, defined: &mut Vec<Defined>, out: &m
         Some(Handle::Source) | None => Held::Node(Role::Source, value),
     };
     let cfgs: TokenStream = cfgs_of(site);
+    let vis: TokenStream = rebased_vis_by(vis, 1);
     let aliases: Vec<TokenStream> = VIEWS
         .into_iter()
         .map(|view: ViewKind| {
@@ -76,7 +83,7 @@ pub(super) fn leaf(site: &Site, place: &str, defined: &mut Vec<Defined>, out: &m
                 #[doc = #doc]
                 #cfgs
                 #[allow(dead_code)]
-                pub type #alias = #handle;
+                #vis type #alias = #handle;
             }
         })
         .collect();
@@ -212,18 +219,26 @@ pub(super) fn rebased(mut ty: Type) -> Type {
 /// A visibility written in the module `types!()` stands in, as the types' module inside it spells it, so a field
 /// is visible where it was written to be: private is `pub(super)`, `pub(super)` is `pub(in super::super)`.
 pub(super) fn rebased_vis(vis: &Visibility) -> TokenStream {
-    match vis {
-        Visibility::Public(_) => quote!(pub),
-        Visibility::Inherited => quote!(pub(super)),
-        Visibility::Restricted(restricted) if restricted.path.is_ident("crate") => vis.to_token_stream(),
-        Visibility::Restricted(restricted) => {
-            let mut path: syn::Path = (*restricted.path).clone();
-            if path.segments.first().is_some_and(|first: &syn::PathSegment| first.ident == "crate") {
-                return vis.to_token_stream();
-            }
-            Rebase.visit_path_mut(&mut path);
-            quote!(pub(in #path))
-        }
+    rebased_vis_by(vis, 1)
+}
+
+/// A visibility written in the module `types!()` stands in, as a module `levels` below it spells it: `pub(self)`
+/// two below is `pub(in super::super)`; `pub`, `pub(crate)` and `pub(in crate::…)` are the same at every depth.
+pub(super) fn rebased_vis_by(vis: &Visibility, levels: usize) -> TokenStream {
+    let mut path: syn::Path = match vis {
+        Visibility::Public(_) => return quote!(pub),
+        Visibility::Inherited => syn::parse_quote!(self),
+        Visibility::Restricted(restricted) => (*restricted.path).clone(),
+    };
+    if path.segments.first().is_some_and(|first: &syn::PathSegment| first.ident == "crate") {
+        return vis.to_token_stream();
+    }
+    for _ in 0..levels {
+        Rebase.visit_path_mut(&mut path);
+    }
+    match matches!(vis, Visibility::Inherited) && path.is_ident("super") {
+        true => quote!(pub(super)),
+        false => quote!(pub(in #path)),
     }
 }
 
@@ -237,7 +252,8 @@ pub(super) struct Tree<'a> {
 }
 
 /// Defines `tree`'s type, views and trait, and those nested in it under hidden names, in `items`, their impls in
-/// `impls`; returns the module that re-exports the nested ones, `pub mod pos { pub use … as Size; }`.
+/// `impls`; returns the module that re-exports the nested ones, `pub mod pos { pub use … as Size; }`, each at the
+/// visibility `types!(…)` gives.
 pub(super) fn define(
     layout: &Layout,
     tree: &Tree<'_>,
@@ -249,6 +265,9 @@ pub(super) fn define(
     let lithia: TokenStream = crate::krate::lithia();
     let Context { cfgs, attributes, .. }: &Context<'_> = context;
     let Tree { ident, chain, shown, depth }: &Tree<'_> = tree;
+    // The structs and traits stand in the types' module, a nested type's module's items one module further each.
+    let (vis, inner_vis): (TokenStream, TokenStream) =
+        (rebased_vis_by(attributes.vis(), 1), rebased_vis_by(attributes.vis(), depth + 2));
     let last: &String = chain.last().unwrap_or(&chain[0]);
     let module: Ident = module_name(last);
     let up: TokenStream = supers(depth + 1);
@@ -273,7 +292,7 @@ pub(super) fn define(
                 // A nested type, its views and its trait are named in its module by re-exports (spec §4.3).
                 for suffix in VIEWS.map(ViewKind::suffix).into_iter().chain([TRAIT_SUFFIX]) {
                     let (hidden, named): (Ident, Ident) = (suffixed(&inner_ident, suffix), suffixed(&nested, suffix));
-                    reexports.push(quote!(#[doc(inline)] pub use #up::#hidden as #named;));
+                    reexports.push(quote!(#[doc(inline)] #inner_vis use #up::#hidden as #named;));
                 }
                 reexports.push(inner_module);
                 (Held::Nested(inner_ident.clone()), Held::Nested(inner_ident))
@@ -350,13 +369,13 @@ pub(super) fn define(
             #hidden_attrs
             #[allow(dead_code)]
             #carried
-            pub struct #view_ident {
+            #vis struct #view_ident {
                 #host
                 #(#view_fields)*
             }
         });
     }
-    items.extend(view_trait(ident, name, &fields, cfgs, &hidden_attrs));
+    items.extend(view_trait(ident, name, &fields, cfgs, &hidden_attrs, &vis));
     let path = |view: ViewKind| -> TokenStream {
         let view_ident: Ident = suffixed(ident, view.suffix());
         quote!(#types #view_ident)
@@ -373,10 +392,12 @@ pub(super) fn define(
     // A module inside another takes its `cfg`s from it.
     let none: TokenStream = TokenStream::new();
     let cfgs: &TokenStream = if *depth == 0 { cfgs } else { &none };
+    // The module stands where its outer type's re-exports do: in the types' module, or a nested type's module.
+    let module_vis: TokenStream = rebased_vis_by(attributes.vis(), depth + 1);
     quote! {
         #[doc = #module_doc]
         #cfgs
-        pub mod #module {
+        #module_vis mod #module {
             #(#reexports)*
         }
     }
@@ -390,6 +411,7 @@ fn view_trait(
     fields: &[Field<'_>],
     cfgs: &TokenStream,
     hidden_attrs: &TokenStream,
+    vis: &TokenStream,
 ) -> TokenStream {
     let lithia: TokenStream = crate::krate::lithia();
     let trait_ident: Ident = suffixed(ident, TRAIT_SUFFIX);
@@ -423,7 +445,7 @@ fn view_trait(
         #cfgs
         #hidden_attrs
         #[allow(dead_code)]
-        pub trait #trait_ident: #lithia::Views + #lithia::SubGraphType {
+        #vis trait #trait_ident: #lithia::Views + #lithia::SubGraphType {
             #(#members)*
         }
     }
