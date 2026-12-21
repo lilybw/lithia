@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 lithia Authors
 // SPDX-License-Identifier: MPL-2.0
 
-//! Case CQ: a node its parents keep failing keeps its failure while the causes stay the same failures, so its error
+//! Case CR: a node its parents keep failing keeps its failure while the causes stay the same failures, so its error
 //! does not change and no reader of it reruns (spec §9.2).
 
 use std::sync::Arc;
@@ -10,7 +10,7 @@ use std::sync::atomic::{AtomicU32, Ordering};
 use lithia::{DerivedNode, Failure, SourceNode, State, node};
 
 #[lithia::test]
-async fn case_cq_failure_kept_while_causes_stay() {
+async fn case_cr_failure_kept_while_causes_stay() {
     let n: SourceNode<u32> = node!(1);
     let q: SourceNode<u32> = node!(0);
     let failing: DerivedNode<u32> = node!(|n| {

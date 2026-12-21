@@ -8,7 +8,7 @@ commands to run them, and [`known_bugs.md`](known_bugs.md) lists what they have 
 
 | Check | Where | Runs |
 | --- | --- | --- |
-| Validation cases A–CQ (spec §13): one file per case, named for its letter and subject, but AH and CI, whose programs compile or fail to compile, CJ, whose named types span real modules and a library, and CM, a crate that names lithia-core `reactive` | `crates/validation/tests/validation`; `crates/validation/tests/compiles`, `compile_errors` and `named_types`; `crates/validation/renamed` | `ci.yml`, on every platform |
+| Validation cases A–CR (spec §13): one file per case, named for its letter and subject, but AH and CI, whose programs compile or fail to compile, CJ, whose named types span real modules and a library, and CM, a crate that names lithia-core `reactive` | `crates/validation/tests/validation`; `crates/validation/tests/compiles`, `compile_errors` and `named_types`; `crates/validation/renamed` | `ci.yml`, on every platform |
 | Compile errors (spec §4.6), one case per row, grouped by what the error is about; `node!`'s expansions, one snapshot per body form | `crates/validation/tests/compile_errors`; `crates/macro/snapshots` | `ci.yml` |
 | Compile errors of lithia without its features (spec §4.6), from a workspace of their own, where no other crate turns them on | `crates/validation/features-off` | `ci.yml` on Linux, `check.py` |
 | Edge-case tests, one module per area, and the random differential test | `crates/test/tests/edge` | `ci.yml` |
@@ -189,7 +189,7 @@ the test named for it, which must fail; `--list` names them.
   emit stabilized for the readers of its state, the `Pending` a phase lets be stabilized, and flicker
   suppression's loom models: a stabilization under way marked busy until its stamp is set, and the state
   and error read under the stabilization lock.
-- N1–N101 but N61, `node!` and named types:
+- N1–N110 but N61, `node!` and named types:
   - N1–N2, what `node!` keeps of a value and its field paths; N3–N5, the reads it leaves undereferenced;
     N6, a field's value;
   - N7–N33, how sites are named and how the names and types written at them resolve: raw names, `cfg`
@@ -218,7 +218,10 @@ the test named for it, which must fail; `--list` names them.
     cannot read; N95, the node path of the positional fallback;
   - N96–N99, the visibility of the glob that brings named types in, the read-only view's `Accessor` for a derived
     sub-node, the handles' views that deref to their nodes without `DerefMut`, and `set_values` in one batch;
-  - N100–N101, an unnamed sub-graph's `Debug` and a keyed node whose crate gave masks.
+  - N100–N101, an unnamed sub-graph's `Debug` and a keyed node whose crate gave masks;
+  - N103–N110, the bodies that are async without `async |…|`: an `.await` seen, one in a nested closure not, the
+    macros that await, an async block as the body, parentheses that keep a future, the probe of a body's value, and
+    which of its outputs are never pending.
 - M1–M6, the reading of a manifest for the ecosystem's attributes.
 - A1–A3, what the public API costs: a reader counted only once it is kept, polled or not, and the trace of a
   run's writes pruned by a floor.

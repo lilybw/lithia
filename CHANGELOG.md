@@ -19,6 +19,9 @@ verification details, benchmark history and this changelog kept beside it. Versi
 
 | Section | Change | Found by |
 | --- | --- | --- |
+| 1 | A design principle, Effectively Monochrome: the public API is indifferent towards whether a provided node body is sync or async | maintainer |
+| 3.1, 3.6, 3.7, 4.5, 8, 13 | A derived body is async without `async \|…\|`: one that awaits (an `.await` outside its closures, async blocks and items, in a macro's arguments too, or a `select!`, `join!` or `try_join!`) or that is an async block runs as `async \|…\|` does, and one whose value is a future, its type known where the body ends, awaits it in an async body, its outputs pending until emitted; a body in parentheses keeps a future as its value, and a written type stays the value's. A synchronous body's creation is the same call as before. A body whose type only the annotation fixed, such as `collect()` under `let doubled: DerivedNode<Vec<u32>>`, now needs the type named, and one whose value was a future, such as a `JoinHandle`, now awaits it unless it is in parentheses (Case CN) | maintainer |
+| 4.6 | `node!(\|c\| async move { … })` is an async body instead of the error "a closure that returns an async block makes a node whose value is a future"; rows for rustc's errors where a body's value type is not known, where a returned future borrows a capture, and where a body of a written type returns a future, each with a compile-fail test | maintainer |
 | 2, 3.4, 7.6, 9.2, 11.4, 14 | Named: readers of a node's state and error see the stabilized state and error, those the node last released to its children, by flicker suppression; the spec called them what the children were last told. In the code the told protocol is `graph/flicker.rs`, and its TLA+ constants `ToldState`, `ReadsTold`, `ToldAtRest` and `CausesTold` are `FlickerSuppression`, `ReadsStabilized`, `StabilizedAtRest` and `CausesStabilized`, with the `MCTold…` models renamed `MCFlicker…` | review |
 | 3, 3.3 | `Observable`, the sealed trait through which generic code reaches a node's state, error and site, is renamed `Metadata` | review |
 | 3.2, 4.6, 4.7 | `KeyValue`, the trait a key's type implements, is renamed `NodeKey` | review |
@@ -271,7 +274,7 @@ verification details, benchmark history and this changelog kept beside it. Versi
 | 1 | lithia needs tokio 1.47 or newer, whose `task::coop::poll_proceed` a waiting `flush` spends its budget through. | review |
 | 4.6 | Every message names a place as `file:line:column`, which editors follow: `node!`'s messages, and the reasons a field's or a named leaf's type is not known, said `line 11, column 8` or `at line 11, column 20 of this file`, while `types!()`'s already wrote `file:line:column` | review |
 | 10.1, 12 | A key a run creates twice at one site is reported once for the run: a fresh duplicate was reported by the lookup that found it and again as the node joined its creator, so the warning came twice | cargo-mutants |
-| 13 | Cases CN to CQ: a keyed creation reclaims by what a node reads of each parent, a run its runtime drops is told failed and never ready, an output's first emit moves its state, and a failure kept while its causes stay; 95 cases, A to CQ | review |
+| 13 | Cases CO to CR: a keyed creation reclaims by what a node reads of each parent, a run its runtime drops is told failed and never ready, an output's first emit moves its state, and a failure kept while its causes stay; 96 cases, A to CR | review |
 
 ## 0.4.0
 

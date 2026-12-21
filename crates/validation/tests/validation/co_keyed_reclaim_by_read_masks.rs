@@ -1,13 +1,13 @@
 // SPDX-FileCopyrightText: 2026 lithia Authors
 // SPDX-License-Identifier: MPL-2.0
 
-//! Case CN: a keyed creation reclaims a node only if it reads the same sub-nodes of each parent, so a dependency
+//! Case CO: a keyed creation reclaims a node only if it reads the same sub-nodes of each parent, so a dependency
 //! moved to another output of one host-node makes a new node, which reruns on the output it reads (spec §10.1).
 
 use lithia::{DerivedNode, SourceNode, node};
 
 #[lithia::test]
-async fn case_cn_keyed_reclaim_by_read_masks() {
+async fn case_co_keyed_reclaim_by_read_masks() {
     let pair = node!((low, high) { emit { low: 1u32, high: 2u32 } });
     let use_low: SourceNode<bool> = node!(true);
     let shown: DerivedNode<Option<DerivedNode<u32>>> = node!(|use_low| {

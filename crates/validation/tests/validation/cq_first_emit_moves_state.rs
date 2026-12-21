@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 lithia Authors
 // SPDX-License-Identifier: MPL-2.0
 
-//! Case CP: an output's first emit moves its state from `Pending` to `Ready`, whatever its host-node's state, so a
+//! Case CQ: an output's first emit moves its state from `Pending` to `Ready`, whatever its host-node's state, so a
 //! reader of the output's state reruns then (spec §3.4, §4.7).
 
 use lithia::{DerivedNode, SourceNode, State, node};
@@ -11,7 +11,7 @@ fn nonzero(value: u32) -> Option<u32> {
 }
 
 #[lithia::test]
-async fn case_cp_first_emit_moves_state() {
+async fn case_cq_first_emit_moves_state() {
     let n: SourceNode<u32> = node!(0);
     let host = node!(|n| (len) {
         let value: u32 = nonzero(*n.get())?;
