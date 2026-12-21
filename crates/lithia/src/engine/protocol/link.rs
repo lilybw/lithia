@@ -180,3 +180,82 @@ pub(super) fn standing(node: &NodeRef, creator: Option<&NodeRef>) -> Standing {
     }
     Standing::Gated
 }
+
+#[cfg(all(test, not(lithia_loom)))]
+mod tests {
+    use super::*;
+    use crate::access::sub_nodes::SubNodeSet;
+    use crate::api::handle::SourceNode;
+    use crate::engine::fixtures::{reader_with, source};
+    use crate::engine::graph::scope::Scope;
+
+    /// A write of `root` delivered without framing in a new epoch, whose epoch is under way while it lives.
+    fn wave_in(root: &NodeRef, epoch: &Arc<Epoch>, stamp: Stamp) {
+        root.header().lock_sched().add_wave(Wave {
+            epoch: Arc::downgrade(epoch),
+            id: epoch.id,
+            stamp,
+            sub_nodes: SubNodeSet::ALL,
+            reframed: false,
+        });
+    }
+
+    #[test]
+    fn an_unframed_write_under_way_is_framed_again_for_a_reader_its_epoch_has_met() {
+        let input: SourceNode<u32> = source();
+        let (reader, runtime): (crate::api::handle::DerivedNode<u32>, tokio::runtime::Runtime) =
+            reader_with(&input, crate::api::options::resilience::COMPLETE);
+        let _guard: tokio::runtime::EnterGuard<'_> = runtime.enter();
+        let (root, child): (NodeRef, NodeRef) = (input.node.erased(), reader.node.erased());
+        input.set(1);
+        let stamp: Stamp = root.header().version.load(std::sync::atomic::Ordering::SeqCst);
+        child.header().lock_sched().queued = false;
+        let epoch: Arc<Epoch> = Epoch::root(&Scope::new());
+        // A seed landing in the epoch takes the write's wave, and frames the reader under it.
+        wave_in(&root, &epoch, stamp);
+        let mut work: Work = Work::default();
+        let framed: Vec<(NodeRef, Children, Stamp)> = reframe_for_seed(&child, &epoch, &mut work);
+        assert_eq!(framed.len(), 1);
+        assert_eq!((framed[0].1.len(), framed[0].2), (1, stamp));
+        assert!(child.header().lock_sched().entries.get(&epoch.id).is_some(), "the reader waits in the epoch");
+        let again: Vec<(NodeRef, Children, Stamp)> = reframe_for_seed(&child, &epoch, &mut work);
+        assert!(again.is_empty(), "once");
+        // The delivery releases it counted, as it would.
+        let carry: Carry<'_> = Carry { stamp, uncounted: None };
+        release_children(root.header().id, framed[0].1.clone(), epoch.id, carry, &WriterSet::new(), None, &mut work);
+        work.spawns.clear();
+        drain(work);
+        // A link taking the wave frames the reader again and releases it counted: it is queued to run.
+        let other: Arc<Epoch> = Epoch::root(&Scope::new());
+        wave_in(&root, &other, stamp);
+        let children: Children = root.header().subscribers();
+        let wave: Wave = root.header().lock_sched().take_waves(Some(other.id)).pop().expect("the wave");
+        reframe(&root, &children, wave);
+        assert!(child.header().lock_sched().entries.get(&other.id).is_some());
+        assert!(child.header().lock_sched().queued, "released with the write's stamp");
+    }
+
+    #[test]
+    fn a_node_of_two_parents_ends_the_cut_off_of_their_roots_and_one_of_a_parent_does_not() {
+        let runtime: tokio::runtime::Runtime =
+            tokio::runtime::Builder::new_current_thread().enable_all().build().expect("a runtime");
+        let _guard: tokio::runtime::EnterGuard<'_> = runtime.enter();
+        let (a, b): (SourceNode<u32>, SourceNode<u32>) = (source(), source());
+        let (a_node, b_node): (NodeRef, NodeRef) = (a.node.erased(), b.node.erased());
+        assert!(a_node.header().lock_sched().solo && b_node.header().lock_sched().solo);
+        let (one, _runtime): (crate::api::handle::DerivedNode<u32>, tokio::runtime::Runtime) =
+            reader_with(&a, crate::api::options::resilience::COMPLETE);
+        assert!(a_node.header().lock_sched().solo, "a node of one parent leaves its root solo");
+        let two = crate::expand::create::derived(
+            &crate::engine::fixtures::SITE,
+            &[crate::expand::create::node_ref(&a), crate::expand::create::node_ref(&b)],
+            &crate::expand::capture::Captured::default(),
+            0,
+            || 0,
+            crate::api::options::Options::new(crate::api::options::Shape::new()),
+            |_: crate::expand::options::Implicit<u32>| None,
+        );
+        assert!(!a_node.header().lock_sched().solo && !b_node.header().lock_sched().solo, "a join does not");
+        drop((one, two));
+    }
+}

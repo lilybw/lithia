@@ -763,36 +763,7 @@ mod tests {
         }
     }
 
-    /// A node reading `input`, under a runtime that lives while the guard does.
-    fn reader_of(input: &SourceNode<u32>) -> (DerivedNode<u32>, tokio::runtime::Runtime) {
-        reader_with(input, crate::api::options::resilience::NONE)
-    }
-
-    fn reader_with(
-        input: &SourceNode<u32>,
-        resilience: crate::api::options::resilience::Resilience,
-    ) -> (DerivedNode<u32>, tokio::runtime::Runtime) {
-        let runtime: tokio::runtime::Runtime =
-            tokio::runtime::Builder::new_current_thread().enable_all().build().expect("a runtime");
-        let reader: DerivedNode<u32> = {
-            let _guard: tokio::runtime::EnterGuard<'_> = runtime.enter();
-            derived(
-                &SITE,
-                &[node_ref(input)],
-                &Captured::default(),
-                0,
-                || 0,
-                Options::new(Shape::new().resilience(resilience)),
-                |_: Implicit<u32>| None,
-            )
-        };
-        // Its seed is not delivered here: it is decided as any node is.
-        let erased: NodeRef = reader.node.erased();
-        let mut sched: SchedGuard<'_> = erased.header().lock_sched();
-        (sched.unseeded, sched.queued) = (false, false);
-        drop(sched);
-        (reader, runtime)
-    }
+    use crate::engine::fixtures::{reader_of, reader_with};
 
     #[test]
     fn a_node_whose_parent_failed_is_failed_and_its_run_in_flight_restarts_once() {
