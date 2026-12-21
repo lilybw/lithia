@@ -19,6 +19,7 @@ verification details, benchmark history and this changelog kept beside it. Versi
 
 | Section | Change | Found by |
 | --- | --- | --- |
+| 3.3, 3.7, 4.3 | A sub-graph's and a named type's `Debug` shows its name, its host-node's id and each subtle's id by name, and no value, where it showed `SubGraph` or the name with the host-node's handle; `PosAccessor` and `PosSetter` convert `From<&Pos>`, and an unnamed sub-graph's read-only view from a reference to it | review |
 | 4.3, 6.2 | A named type's `values()`, of `Pos` and `PosAccessor`, clones each `pub` sub-node's value into a `PosDto` where every one is `Clone`, and `PosSetter::set_values(dto)` writes the `pub` source sub-nodes back in one batch, where lithia neither filled the values nor wrote them back | review |
 | 4.3 | Only `node!` builds a named type's views of handles: each holds its `node` and sub-nodes in a hidden struct it derefs to, so `pos.x` still reads as a field while a struct literal, record update, pattern, `pos.x = node!(5)` or a swap of `node`, which parted a sub-node from its host, no longer compile; a sub-node is taken out by `clone()` | review |
 | 3.3, 3.7, 4.3 | A read-only view holds a derived node by its `Accessor`: `pos.accessor()`, `PosAccessor`, a derived leaf's `BarAccessor` and an unnamed sub-graph's `accessor()` held it as a `DerivedNode`, so the view could dispose, reflow and scope the node, an upgrade §3.3 rules out; the table's Derived row is `DerivedNode<T>`, `Accessor<T>`, `Unsettable<T>`, `T` | review |

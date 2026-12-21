@@ -711,3 +711,51 @@ async fn set_values_writes_outside_a_lithia_task_too() {
     lithia::flush().await;
     assert_eq!((*both.get(), runs.load(std::sync::atomic::Ordering::SeqCst) - before), (304, 1));
 }
+
+#[lithia::test]
+async fn a_sub_graphs_debug_shows_its_name_and_its_nodes_ids_and_no_value() {
+    let seen: SourceNode<String> = node!("4242424".to_owned());
+    let sheet: values::Sheet = values::sheet(&seen);
+    let ids = |names: &[(&str, NodeId)]| -> String {
+        names.iter().map(|(name, id): &(&str, NodeId)| format!("{name}: {id:?}")).collect::<Vec<String>>().join(", ")
+    };
+    let own: String = ids(&[
+        ("node", sheet.node.id()),
+        ("a", sheet.a.id()),
+        ("b", sheet.b.id()),
+        ("sum", sheet.sum.id()),
+        ("seen", sheet.seen.id()),
+        ("size", sheet.size.node.id()),
+        ("tag", sheet.tag.node.id()),
+        ("hidden", values::hidden_id(&sheet)),
+    ]);
+    let (read, set): (values::SheetAccessor, values::SheetSetter) = (sheet.accessor(), sheet.setter());
+    assert_eq!(format!("{sheet:?}"), format!("Sheet {{ {own} }}"));
+    assert_eq!((format!("{read:?}"), format!("{set:?}")), (format!("Sheet {{ {own} }}"), format!("Sheet {{ {own} }}")));
+    assert!(!format!("{sheet:?}{read:?}").contains("4242424"));
+    let rect = node!(w: 4242424u32, h: 3u32);
+    let shown: String = format!(
+        "{} {{ node: {:?}, w: {:?}, h: {:?} }}",
+        rect.node.site().name,
+        rect.node.id(),
+        rect.w.id(),
+        rect.h.id()
+    );
+    assert_eq!((format!("{rect:?}"), format!("{:?}", rect.setter())), (shown.clone(), shown));
+}
+
+#[lithia::test]
+async fn a_sub_graphs_views_convert_from_a_reference_to_it() {
+    let seen: SourceNode<String> = node!(String::new());
+    let sheet: values::Sheet = values::sheet(&seen);
+    let read: values::SheetAccessor = (&sheet).into();
+    let set: values::SheetSetter = values::SheetSetter::from(&sheet);
+    set.a.set(5);
+    lithia::flush().await;
+    assert_eq!((*read.a.get(), read.node.id(), set.node.id()), (5, sheet.node.id(), sheet.node.id()));
+    let rect = node!(w: 2u32, area: |w| *w.get() * 2);
+    let view: lithia::SubGraph<_, _> = (&rect).into();
+    let _: &Accessor<u32> = &view.area;
+    lithia::flush().await;
+    assert_eq!(*view.area.get(), 4);
+}

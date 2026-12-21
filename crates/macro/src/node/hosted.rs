@@ -333,6 +333,7 @@ fn sub_graph_of(vis: &[&Visibility], names: &[&Ident], values: &[TokenStream], t
     let handle: TokenStream =
         quote!(#lithia::Readable + ::core::clone::Clone + ::core::marker::Send + ::core::marker::Sync + 'static);
     let generated: TokenStream = generated(&params, names, naming);
+    let labels: Vec<String> = names.iter().map(|name: &&Ident| name.unraw().to_string()).collect();
     quote! {
         #[allow(non_camel_case_types)]
         #attributes
@@ -360,6 +361,11 @@ fn sub_graph_of(vis: &[&Visibility], names: &[&Ident], values: &[TokenStream], t
             }
             fn setters(&self) -> Self::Setters {
                 __lithia_Subs { #(#names: #lithia::__private::HandleViews::setter_view(&self.#names),)* }
+            }
+        }
+        impl<#(#params: #lithia::__private::HandleId),*> #lithia::__private::SubtleIds for __lithia_Subs<#(#params),*> {
+            fn __lithia_ids(&self, each: &mut dyn ::core::ops::FnMut(&'static str, #lithia::NodeId)) {
+                #(each(#labels, #lithia::__private::HandleId::__lithia_node_id(&self.#names));)*
             }
         }
         #generated

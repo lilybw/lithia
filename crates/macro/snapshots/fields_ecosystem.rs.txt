@@ -50,6 +50,11 @@
                 w : :: lithia :: __private :: HandleViews :: setter_view (& self . w ) , h : :: lithia :: __private :: HandleViews :: setter_view (& self . h ) ,
             }
         }
+    } impl < __lithia_T0 : :: lithia :: __private :: HandleId , __lithia_T1 : :: lithia :: __private :: HandleId > :: lithia :: __private :: SubtleIds for __lithia_Subs < __lithia_T0 , __lithia_T1 > {
+        fn __lithia_ids (& self , each : & mut dyn :: core :: ops :: FnMut (& 'static str , :: lithia :: NodeId ) ) {
+            each ("w" , :: lithia :: __private :: HandleId :: __lithia_node_id (& self . w ) ) ;
+            each ("h" , :: lithia :: __private :: HandleId :: __lithia_node_id (& self . h ) ) ;
+        }
     } impl < __lithia_T0 , __lithia_T1 > :: lithia :: SubGraphType for __lithia_Subs < __lithia_T0 , __lithia_T1 > {
         const NAME : & 'static str = "NodeL1C1" ;
         const PATH : & 'static str = :: core :: concat ! (:: core :: module_path ! () , "" , "@L1C1" ) ;

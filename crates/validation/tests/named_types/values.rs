@@ -60,3 +60,8 @@ pub fn watched(sheet: &Sheet) -> (DerivedNode<u32>, Arc<AtomicU32>) {
     });
     (both, runs)
 }
+
+/// The id of `sheet`'s sub-node that is not `pub`, which only its module reads.
+pub fn hidden_id(sheet: &Sheet) -> lithia::NodeId {
+    sheet.hidden.id()
+}

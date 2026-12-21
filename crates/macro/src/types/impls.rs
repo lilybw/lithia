@@ -373,6 +373,7 @@ impl Handles<'_> {
     fn clone_and_debug(&self) -> TokenStream {
         let lithia: TokenStream = crate::krate::lithia();
         let Handles { this, nodes, host_ref, names, shown, cfgs, .. }: &Handles<'_> = self;
+        let labels: Vec<String> = names.iter().map(|name: &&Ident| name.unraw().to_string()).collect();
         quote! {
             #cfgs
             impl ::core::clone::Clone for #this {
@@ -386,10 +387,14 @@ impl Handles<'_> {
                 }
             }
 
+            // Its name, and its host-node's id and each subtle's, never a value (spec §4.3).
             #cfgs
             impl ::core::fmt::Debug for #this {
                 fn fmt(&self, f: &mut ::core::fmt::Formatter<'_>) -> ::core::fmt::Result {
-                    f.debug_struct(#shown).field("node", #host_ref).finish_non_exhaustive()
+                    f.debug_struct(#shown)
+                        .field("node", &#lithia::__private::HandleId::__lithia_node_id(#host_ref))
+                        #(.field(#labels, &#lithia::__private::HandleId::__lithia_node_id(&self.#names)))*
+                        .finish()
                 }
             }
         }
@@ -654,7 +659,8 @@ impl Handles<'_> {
         }
     }
 
-    /// The hidden link from the type's own view to its other views of handles, which a sub-graph holding it reads.
+    /// The hidden link from the type's own view to its other views of handles, which a sub-graph holding it reads, and
+    /// the conversions to them.
     fn view_impl(&self, accessor: &TokenStream, setter: &TokenStream) -> TokenStream {
         let lithia: TokenStream = crate::krate::lithia();
         let Handles { view, this, cfgs, .. }: &Handles<'_> = self;
@@ -673,6 +679,22 @@ impl Handles<'_> {
 
                 fn setter_view(&self) -> Self::Setter {
                     self.setter()
+                }
+            }
+
+            /// The read-only view, as `accessor()` makes it.
+            #cfgs
+            impl ::core::convert::From<&#this> for #accessor {
+                fn from(own: &#this) -> #accessor {
+                    own.accessor()
+                }
+            }
+
+            /// The set-only view, as `setter()` makes it.
+            #cfgs
+            impl ::core::convert::From<&#this> for #setter {
+                fn from(own: &#this) -> #setter {
+                    own.setter()
                 }
             }
         }

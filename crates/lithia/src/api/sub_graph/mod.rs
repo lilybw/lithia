@@ -212,9 +212,31 @@ impl<N: Clone, F: Clone> Clone for SubGraph<N, F> {
     }
 }
 
-impl<N: fmt::Debug, F> fmt::Debug for SubGraph<N, F> {
+/// The ids of a sub-graph's subtles, each by its name, as its `Debug` shows them; implemented by `node!`'s expansion.
+#[doc(hidden)]
+pub trait SubtleIds {
+    /// Calls `each` with each subtle's name and id, in the order they are declared.
+    fn __lithia_ids(&self, each: &mut dyn FnMut(&'static str, NodeId));
+}
+
+/// Shows the sub-graph's name, its host-node's id and each subtle's, and no value (spec §4.3):
+/// `MakeRect { node: NodeId(3), w: NodeId(4), h: NodeId(5) }`.
+impl<N: crate::expand::keyed::HandleId, F: SubGraphType + SubtleIds> fmt::Debug for SubGraph<N, F> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.debug_struct("SubGraph").field("node", &self.node.inner).finish_non_exhaustive()
+        let mut shown: fmt::DebugStruct<'_, '_> = f.debug_struct(F::NAME);
+        shown.field("node", &self.node.inner.__lithia_node_id());
+        self.subs.__lithia_ids(&mut |name: &'static str, id: NodeId| {
+            shown.field(name, &id);
+        });
+        shown.finish()
+    }
+}
+
+/// A sub-graph's read-only view from the sub-graph, as its `accessor()` makes it (spec §3.7).
+/// `let view: SubGraph<_, _> = (&rect).into();` is `rect.accessor()`.
+impl<N: HandleViews, F: SubViews> From<&SubGraph<N, F>> for SubGraph<N::Accessor, F::Accessors> {
+    fn from(graph: &SubGraph<N, F>) -> Self {
+        graph.accessor()
     }
 }
 

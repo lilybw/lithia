@@ -73,6 +73,10 @@
                 low : :: lithia :: __private :: HandleViews :: setter_view (& self . low ) ,
             }
         }
+    } impl < __lithia_T0 : :: lithia :: __private :: HandleId > :: lithia :: __private :: SubtleIds for __lithia_Subs < __lithia_T0 > {
+        fn __lithia_ids (& self , each : & mut dyn :: core :: ops :: FnMut (& 'static str , :: lithia :: NodeId ) ) {
+            each ("low" , :: lithia :: __private :: HandleId :: __lithia_node_id (& self . low ) ) ;
+        }
     } impl < __lithia_T0 > :: lithia :: SubGraphType for __lithia_Subs < __lithia_T0 > {
         const NAME : & 'static str = "NodeL1C1" ;
         const PATH : & 'static str = :: core :: concat ! (:: core :: module_path ! () , "" , "@L1C1" ) ;

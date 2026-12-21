@@ -537,8 +537,14 @@ impl ::core::clone::Clone for self::lithia_types::__lithia_Pos__Size_Inner {
 impl ::core::fmt::Debug for self::lithia_types::__lithia_Pos__Size_Inner {
     fn fmt(&self, f: &mut ::core::fmt::Formatter<'_>) -> ::core::fmt::Result {
         f.debug_struct("pos::size::Inner")
-            .field("node", ::lithia::NodeOf::__lithia_inner(&self.node))
-            .finish_non_exhaustive()
+            .field(
+                "node",
+                &::lithia::__private::HandleId::__lithia_node_id(
+                    ::lithia::NodeOf::__lithia_inner(&self.node),
+                ),
+            )
+            .field("d", &::lithia::__private::HandleId::__lithia_node_id(&self.d))
+            .finish()
     }
 }
 #[allow(dead_code)]
@@ -674,6 +680,24 @@ impl ::lithia::__private::HandleViews for self::lithia_types::__lithia_Pos__Size
         self.setter()
     }
 }
+/// The read-only view, as `accessor()` makes it.
+impl ::core::convert::From<&self::lithia_types::__lithia_Pos__Size_Inner>
+for self::lithia_types::__lithia_Pos__Size_InnerAccessor {
+    fn from(
+        own: &self::lithia_types::__lithia_Pos__Size_Inner,
+    ) -> self::lithia_types::__lithia_Pos__Size_InnerAccessor {
+        own.accessor()
+    }
+}
+/// The set-only view, as `setter()` makes it.
+impl ::core::convert::From<&self::lithia_types::__lithia_Pos__Size_Inner>
+for self::lithia_types::__lithia_Pos__Size_InnerSetter {
+    fn from(
+        own: &self::lithia_types::__lithia_Pos__Size_Inner,
+    ) -> self::lithia_types::__lithia_Pos__Size_InnerSetter {
+        own.setter()
+    }
+}
 impl ::lithia::__private::Subtles for self::lithia_types::__lithia_Pos__Size_Inner {
     fn visit_subtles_at<__V: ::lithia::__private::SubtleVisitor>(
         &self,
@@ -738,8 +762,14 @@ impl ::core::clone::Clone for self::lithia_types::__lithia_Pos__Size_InnerAccess
 impl ::core::fmt::Debug for self::lithia_types::__lithia_Pos__Size_InnerAccessor {
     fn fmt(&self, f: &mut ::core::fmt::Formatter<'_>) -> ::core::fmt::Result {
         f.debug_struct("pos::size::Inner")
-            .field("node", ::lithia::NodeOf::__lithia_inner(&self.node))
-            .finish_non_exhaustive()
+            .field(
+                "node",
+                &::lithia::__private::HandleId::__lithia_node_id(
+                    ::lithia::NodeOf::__lithia_inner(&self.node),
+                ),
+            )
+            .field("d", &::lithia::__private::HandleId::__lithia_node_id(&self.d))
+            .finish()
     }
 }
 #[allow(dead_code)]
@@ -881,8 +911,14 @@ impl ::core::clone::Clone for self::lithia_types::__lithia_Pos__Size_InnerSetter
 impl ::core::fmt::Debug for self::lithia_types::__lithia_Pos__Size_InnerSetter {
     fn fmt(&self, f: &mut ::core::fmt::Formatter<'_>) -> ::core::fmt::Result {
         f.debug_struct("pos::size::Inner")
-            .field("node", ::lithia::NodeOf::__lithia_inner(&self.node))
-            .finish_non_exhaustive()
+            .field(
+                "node",
+                &::lithia::__private::HandleId::__lithia_node_id(
+                    ::lithia::NodeOf::__lithia_inner(&self.node),
+                ),
+            )
+            .field("d", &::lithia::__private::HandleId::__lithia_node_id(&self.d))
+            .finish()
     }
 }
 impl ::lithia::__private::Sealed for self::lithia_types::__lithia_Pos__Size_InnerSetter {}
@@ -1011,8 +1047,18 @@ impl ::core::clone::Clone for self::lithia_types::__lithia_Pos__Size {
 impl ::core::fmt::Debug for self::lithia_types::__lithia_Pos__Size {
     fn fmt(&self, f: &mut ::core::fmt::Formatter<'_>) -> ::core::fmt::Result {
         f.debug_struct("pos::Size")
-            .field("node", ::lithia::NodeOf::__lithia_inner(&self.node))
-            .finish_non_exhaustive()
+            .field(
+                "node",
+                &::lithia::__private::HandleId::__lithia_node_id(
+                    ::lithia::NodeOf::__lithia_inner(&self.node),
+                ),
+            )
+            .field("w", &::lithia::__private::HandleId::__lithia_node_id(&self.w))
+            .field(
+                "inner",
+                &::lithia::__private::HandleId::__lithia_node_id(&self.inner),
+            )
+            .finish()
     }
 }
 #[allow(dead_code)]
@@ -1152,6 +1198,24 @@ impl ::lithia::__private::HandleViews for self::lithia_types::__lithia_Pos__Size
         self.setter()
     }
 }
+/// The read-only view, as `accessor()` makes it.
+impl ::core::convert::From<&self::lithia_types::__lithia_Pos__Size>
+for self::lithia_types::__lithia_Pos__SizeAccessor {
+    fn from(
+        own: &self::lithia_types::__lithia_Pos__Size,
+    ) -> self::lithia_types::__lithia_Pos__SizeAccessor {
+        own.accessor()
+    }
+}
+/// The set-only view, as `setter()` makes it.
+impl ::core::convert::From<&self::lithia_types::__lithia_Pos__Size>
+for self::lithia_types::__lithia_Pos__SizeSetter {
+    fn from(
+        own: &self::lithia_types::__lithia_Pos__Size,
+    ) -> self::lithia_types::__lithia_Pos__SizeSetter {
+        own.setter()
+    }
+}
 impl ::lithia::__private::Subtles for self::lithia_types::__lithia_Pos__Size {
     fn visit_subtles_at<__V: ::lithia::__private::SubtleVisitor>(
         &self,
@@ -1232,8 +1296,18 @@ impl ::core::clone::Clone for self::lithia_types::__lithia_Pos__SizeAccessor {
 impl ::core::fmt::Debug for self::lithia_types::__lithia_Pos__SizeAccessor {
     fn fmt(&self, f: &mut ::core::fmt::Formatter<'_>) -> ::core::fmt::Result {
         f.debug_struct("pos::Size")
-            .field("node", ::lithia::NodeOf::__lithia_inner(&self.node))
-            .finish_non_exhaustive()
+            .field(
+                "node",
+                &::lithia::__private::HandleId::__lithia_node_id(
+                    ::lithia::NodeOf::__lithia_inner(&self.node),
+                ),
+            )
+            .field("w", &::lithia::__private::HandleId::__lithia_node_id(&self.w))
+            .field(
+                "inner",
+                &::lithia::__private::HandleId::__lithia_node_id(&self.inner),
+            )
+            .finish()
     }
 }
 #[allow(dead_code)]
@@ -1384,8 +1458,18 @@ impl ::core::clone::Clone for self::lithia_types::__lithia_Pos__SizeSetter {
 impl ::core::fmt::Debug for self::lithia_types::__lithia_Pos__SizeSetter {
     fn fmt(&self, f: &mut ::core::fmt::Formatter<'_>) -> ::core::fmt::Result {
         f.debug_struct("pos::Size")
-            .field("node", ::lithia::NodeOf::__lithia_inner(&self.node))
-            .finish_non_exhaustive()
+            .field(
+                "node",
+                &::lithia::__private::HandleId::__lithia_node_id(
+                    ::lithia::NodeOf::__lithia_inner(&self.node),
+                ),
+            )
+            .field("w", &::lithia::__private::HandleId::__lithia_node_id(&self.w))
+            .field(
+                "inner",
+                &::lithia::__private::HandleId::__lithia_node_id(&self.inner),
+            )
+            .finish()
     }
 }
 impl ::lithia::__private::Sealed for self::lithia_types::__lithia_Pos__SizeSetter {}
@@ -1514,8 +1598,17 @@ impl ::core::clone::Clone for self::lithia_types::__lithia_Pos__Label {
 impl ::core::fmt::Debug for self::lithia_types::__lithia_Pos__Label {
     fn fmt(&self, f: &mut ::core::fmt::Formatter<'_>) -> ::core::fmt::Result {
         f.debug_struct("pos::Label")
-            .field("node", ::lithia::NodeOf::__lithia_inner(&self.node))
-            .finish_non_exhaustive()
+            .field(
+                "node",
+                &::lithia::__private::HandleId::__lithia_node_id(
+                    ::lithia::NodeOf::__lithia_inner(&self.node),
+                ),
+            )
+            .field(
+                "upper",
+                &::lithia::__private::HandleId::__lithia_node_id(&self.upper),
+            )
+            .finish()
     }
 }
 /// Formats the host-node's value as its handle does.
@@ -1651,6 +1744,24 @@ impl ::lithia::__private::HandleViews for self::lithia_types::__lithia_Pos__Labe
         self.setter()
     }
 }
+/// The read-only view, as `accessor()` makes it.
+impl ::core::convert::From<&self::lithia_types::__lithia_Pos__Label>
+for self::lithia_types::__lithia_Pos__LabelAccessor {
+    fn from(
+        own: &self::lithia_types::__lithia_Pos__Label,
+    ) -> self::lithia_types::__lithia_Pos__LabelAccessor {
+        own.accessor()
+    }
+}
+/// The set-only view, as `setter()` makes it.
+impl ::core::convert::From<&self::lithia_types::__lithia_Pos__Label>
+for self::lithia_types::__lithia_Pos__LabelSetter {
+    fn from(
+        own: &self::lithia_types::__lithia_Pos__Label,
+    ) -> self::lithia_types::__lithia_Pos__LabelSetter {
+        own.setter()
+    }
+}
 impl ::lithia::__private::Subtles for self::lithia_types::__lithia_Pos__Label {
     fn visit_subtles_at<__V: ::lithia::__private::SubtleVisitor>(
         &self,
@@ -1712,8 +1823,17 @@ impl ::core::clone::Clone for self::lithia_types::__lithia_Pos__LabelAccessor {
 impl ::core::fmt::Debug for self::lithia_types::__lithia_Pos__LabelAccessor {
     fn fmt(&self, f: &mut ::core::fmt::Formatter<'_>) -> ::core::fmt::Result {
         f.debug_struct("pos::Label")
-            .field("node", ::lithia::NodeOf::__lithia_inner(&self.node))
-            .finish_non_exhaustive()
+            .field(
+                "node",
+                &::lithia::__private::HandleId::__lithia_node_id(
+                    ::lithia::NodeOf::__lithia_inner(&self.node),
+                ),
+            )
+            .field(
+                "upper",
+                &::lithia::__private::HandleId::__lithia_node_id(&self.upper),
+            )
+            .finish()
     }
 }
 /// Formats the host-node's value as its handle does.
@@ -1856,8 +1976,17 @@ impl ::core::clone::Clone for self::lithia_types::__lithia_Pos__LabelSetter {
 impl ::core::fmt::Debug for self::lithia_types::__lithia_Pos__LabelSetter {
     fn fmt(&self, f: &mut ::core::fmt::Formatter<'_>) -> ::core::fmt::Result {
         f.debug_struct("pos::Label")
-            .field("node", ::lithia::NodeOf::__lithia_inner(&self.node))
-            .finish_non_exhaustive()
+            .field(
+                "node",
+                &::lithia::__private::HandleId::__lithia_node_id(
+                    ::lithia::NodeOf::__lithia_inner(&self.node),
+                ),
+            )
+            .field(
+                "upper",
+                &::lithia::__private::HandleId::__lithia_node_id(&self.upper),
+            )
+            .finish()
     }
 }
 impl ::lithia::__private::Sealed for self::lithia_types::__lithia_Pos__LabelSetter {}
@@ -1963,8 +2092,20 @@ impl ::core::clone::Clone for self::lithia_types::Pos {
 impl ::core::fmt::Debug for self::lithia_types::Pos {
     fn fmt(&self, f: &mut ::core::fmt::Formatter<'_>) -> ::core::fmt::Result {
         f.debug_struct("Pos")
-            .field("node", ::lithia::NodeOf::__lithia_inner(&self.node))
-            .finish_non_exhaustive()
+            .field(
+                "node",
+                &::lithia::__private::HandleId::__lithia_node_id(
+                    ::lithia::NodeOf::__lithia_inner(&self.node),
+                ),
+            )
+            .field("x", &::lithia::__private::HandleId::__lithia_node_id(&self.x))
+            .field("y", &::lithia::__private::HandleId::__lithia_node_id(&self.y))
+            .field("size", &::lithia::__private::HandleId::__lithia_node_id(&self.size))
+            .field(
+                "label",
+                &::lithia::__private::HandleId::__lithia_node_id(&self.label),
+            )
+            .finish()
     }
 }
 #[allow(dead_code)]
@@ -2112,6 +2253,19 @@ impl ::lithia::__private::HandleViews for self::lithia_types::Pos {
         self.setter()
     }
 }
+/// The read-only view, as `accessor()` makes it.
+impl ::core::convert::From<&self::lithia_types::Pos>
+for self::lithia_types::PosAccessor {
+    fn from(own: &self::lithia_types::Pos) -> self::lithia_types::PosAccessor {
+        own.accessor()
+    }
+}
+/// The set-only view, as `setter()` makes it.
+impl ::core::convert::From<&self::lithia_types::Pos> for self::lithia_types::PosSetter {
+    fn from(own: &self::lithia_types::Pos) -> self::lithia_types::PosSetter {
+        own.setter()
+    }
+}
 impl ::lithia::__private::Subtles for self::lithia_types::Pos {
     fn visit_subtles_at<__V: ::lithia::__private::SubtleVisitor>(
         &self,
@@ -2191,8 +2345,20 @@ impl ::core::clone::Clone for self::lithia_types::PosAccessor {
 impl ::core::fmt::Debug for self::lithia_types::PosAccessor {
     fn fmt(&self, f: &mut ::core::fmt::Formatter<'_>) -> ::core::fmt::Result {
         f.debug_struct("Pos")
-            .field("node", ::lithia::NodeOf::__lithia_inner(&self.node))
-            .finish_non_exhaustive()
+            .field(
+                "node",
+                &::lithia::__private::HandleId::__lithia_node_id(
+                    ::lithia::NodeOf::__lithia_inner(&self.node),
+                ),
+            )
+            .field("x", &::lithia::__private::HandleId::__lithia_node_id(&self.x))
+            .field("y", &::lithia::__private::HandleId::__lithia_node_id(&self.y))
+            .field("size", &::lithia::__private::HandleId::__lithia_node_id(&self.size))
+            .field(
+                "label",
+                &::lithia::__private::HandleId::__lithia_node_id(&self.label),
+            )
+            .finish()
     }
 }
 #[allow(dead_code)]
@@ -2345,8 +2511,20 @@ impl ::core::clone::Clone for self::lithia_types::PosSetter {
 impl ::core::fmt::Debug for self::lithia_types::PosSetter {
     fn fmt(&self, f: &mut ::core::fmt::Formatter<'_>) -> ::core::fmt::Result {
         f.debug_struct("Pos")
-            .field("node", ::lithia::NodeOf::__lithia_inner(&self.node))
-            .finish_non_exhaustive()
+            .field(
+                "node",
+                &::lithia::__private::HandleId::__lithia_node_id(
+                    ::lithia::NodeOf::__lithia_inner(&self.node),
+                ),
+            )
+            .field("x", &::lithia::__private::HandleId::__lithia_node_id(&self.x))
+            .field("y", &::lithia::__private::HandleId::__lithia_node_id(&self.y))
+            .field("size", &::lithia::__private::HandleId::__lithia_node_id(&self.size))
+            .field(
+                "label",
+                &::lithia::__private::HandleId::__lithia_node_id(&self.label),
+            )
+            .finish()
     }
 }
 impl ::lithia::__private::Sealed for self::lithia_types::PosSetter {}
@@ -2480,8 +2658,17 @@ impl ::core::clone::Clone for self::lithia_types::Till {
 impl ::core::fmt::Debug for self::lithia_types::Till {
     fn fmt(&self, f: &mut ::core::fmt::Formatter<'_>) -> ::core::fmt::Result {
         f.debug_struct("Till")
-            .field("node", ::lithia::NodeOf::__lithia_inner(&self.node))
-            .finish_non_exhaustive()
+            .field(
+                "node",
+                &::lithia::__private::HandleId::__lithia_node_id(
+                    ::lithia::NodeOf::__lithia_inner(&self.node),
+                ),
+            )
+            .field(
+                "coins",
+                &::lithia::__private::HandleId::__lithia_node_id(&self.coins),
+            )
+            .finish()
     }
 }
 /// Formats the host-node's value as its handle does.
@@ -2615,6 +2802,20 @@ impl ::lithia::__private::HandleViews for self::lithia_types::Till {
         self.setter()
     }
 }
+/// The read-only view, as `accessor()` makes it.
+impl ::core::convert::From<&self::lithia_types::Till>
+for self::lithia_types::TillAccessor {
+    fn from(own: &self::lithia_types::Till) -> self::lithia_types::TillAccessor {
+        own.accessor()
+    }
+}
+/// The set-only view, as `setter()` makes it.
+impl ::core::convert::From<&self::lithia_types::Till>
+for self::lithia_types::TillSetter {
+    fn from(own: &self::lithia_types::Till) -> self::lithia_types::TillSetter {
+        own.setter()
+    }
+}
 impl ::lithia::__private::Subtles for self::lithia_types::Till {
     fn visit_subtles_at<__V: ::lithia::__private::SubtleVisitor>(
         &self,
@@ -2693,8 +2894,17 @@ impl ::core::clone::Clone for self::lithia_types::TillAccessor {
 impl ::core::fmt::Debug for self::lithia_types::TillAccessor {
     fn fmt(&self, f: &mut ::core::fmt::Formatter<'_>) -> ::core::fmt::Result {
         f.debug_struct("Till")
-            .field("node", ::lithia::NodeOf::__lithia_inner(&self.node))
-            .finish_non_exhaustive()
+            .field(
+                "node",
+                &::lithia::__private::HandleId::__lithia_node_id(
+                    ::lithia::NodeOf::__lithia_inner(&self.node),
+                ),
+            )
+            .field(
+                "coins",
+                &::lithia::__private::HandleId::__lithia_node_id(&self.coins),
+            )
+            .finish()
     }
 }
 /// Formats the host-node's value as its handle does.
@@ -2849,8 +3059,17 @@ impl ::core::clone::Clone for self::lithia_types::TillSetter {
 impl ::core::fmt::Debug for self::lithia_types::TillSetter {
     fn fmt(&self, f: &mut ::core::fmt::Formatter<'_>) -> ::core::fmt::Result {
         f.debug_struct("Till")
-            .field("node", ::lithia::NodeOf::__lithia_inner(&self.node))
-            .finish_non_exhaustive()
+            .field(
+                "node",
+                &::lithia::__private::HandleId::__lithia_node_id(
+                    ::lithia::NodeOf::__lithia_inner(&self.node),
+                ),
+            )
+            .field(
+                "coins",
+                &::lithia::__private::HandleId::__lithia_node_id(&self.coins),
+            )
+            .finish()
     }
 }
 impl ::lithia::__private::Sealed for self::lithia_types::TillSetter {}

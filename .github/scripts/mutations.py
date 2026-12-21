@@ -1506,6 +1506,13 @@ MUTATIONS: list[Mutation] = [
         "lib", "one_batch_collects_the_writes_made_outside_a_task_into_one_batch",
     ),
     Mutation(
+        "N100", "An unnamed sub-graph's `Debug` showing its host-node alone, none of its subtles' ids",
+        "crates/lithia/src/api/sub_graph/mod.rs",
+        "        self.subs.__lithia_ids(&mut |name: &'static str, id: NodeId| {\n",
+        "        let _ = &self.subs;\n        (|_: &mut dyn FnMut(&'static str, NodeId)| {})(&mut |name: &'static str, id: NodeId| {\n",
+        "named", "a_sub_graphs_debug_shows_its_name_and_its_nodes_ids_and_no_value",
+    ),
+    Mutation(
         "T8", "A test's timer thread sleeping out its whole limit, one sleeping thread kept per test that ended",
         "crates/lithia/src/expand/entry.rs",
         "            if ended.recv_timeout(limit) == Err(std::sync::mpsc::RecvTimeoutError::Timeout) {\n",
