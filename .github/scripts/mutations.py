@@ -1535,6 +1535,13 @@ MUTATIONS: list[Mutation] = [
         "edge", "a_keyed_node_with_equal_captures_a_crate_gives_other_masks_is_made_anew",
     ),
     Mutation(
+        "N110", "A duplicate key reported by the lookup and again as the fresh node joins its creator",
+        "crates/lithia/src/engine/protocol/reclaim.rs",
+        "        if duplicate && found.is_some() {\n",
+        "        if duplicate {\n",
+        "edge", "a_run_that_makes_two_nodes_with_one_key_at_one_site_is_warned_once",
+    ),
+    Mutation(
         "T8", "A test's timer thread sleeping out its whole limit, one sleeping thread kept per test that ended",
         "crates/lithia/src/expand/entry.rs",
         "            if ended.recv_timeout(limit) == Err(std::sync::mpsc::RecvTimeoutError::Timeout) {\n",

@@ -530,7 +530,7 @@ async fn a_cut_at_a_seed_names_the_node_written() {
 /// A run that makes two nodes with equal keys at one site is warned, and one that makes them with distinct keys is not
 /// (spec §10.1, Keyed nodes).
 #[lithia::test]
-async fn a_run_that_makes_two_nodes_with_one_key_at_one_site_is_warned() {
+async fn a_run_that_makes_two_nodes_with_one_key_at_one_site_is_warned_once() {
     let _ = events();
     let trigger: SourceNode<u32> = node!(0);
     let same_line: String = format!("diagnostics.rs:{}", line!() + 3);
@@ -546,5 +546,22 @@ async fn a_run_that_makes_two_nodes_with_one_key_at_one_site_is_warned() {
     lithia::flush().await;
     let text: &str = "created two nodes with the same key";
     assert!(find(Level::WARN, &[text, &same_line], Duration::from_secs(2)).await.is_some());
+    let reports: usize = events()
+        .lock()
+        .unwrap()
+        .iter()
+        .filter(|event: &&Captured| event.text.contains(text) && event.text.contains(&same_line))
+        .count();
+    assert_eq!(reports, 1, "a duplicate is reported once, not by the lookup and again as it joins its creator");
+    // A rerun reclaims both, and reports the second as a duplicate as well.
+    trigger.set(1);
+    lithia::flush().await;
+    let reports: usize = events()
+        .lock()
+        .unwrap()
+        .iter()
+        .filter(|event: &&Captured| event.text.contains(text) && event.text.contains(&same_line))
+        .count();
+    assert_eq!(reports, 2);
     assert!(find(Level::WARN, &[text, &apart_line], Duration::from_millis(100)).await.is_none());
 }
