@@ -247,7 +247,7 @@ fn entry(scope: &Arc<Scope>, due: RunReason, framed: bool) -> (Arc<Epoch>, Entry
 #[test]
 fn a_creator_decides_a_child_while_an_entry_is_undecided_or_a_run_is_coming() {
     let scope: Arc<Scope> = Scope::new();
-    let child: crate::api::handle::SourceNode<u32> = source();
+    let child: crate::api::handle::SourceNode<u32> = crate::expand::create::source_as_creation(&SITE);
     let header: &Header = child.node.header();
     let sched = |setup: &dyn Fn(&mut Sched)| -> Box<Sched> {
         let mut sched: Box<Sched> = new_sched();
@@ -282,7 +282,7 @@ fn a_creator_decides_a_child_while_an_entry_is_undecided_or_a_run_is_coming() {
 
 #[test]
 fn a_generation_released_takes_its_creation_edges_back_and_tells_a_trial() {
-    let member: crate::api::handle::SourceNode<u32> = source();
+    let member: crate::api::handle::SourceNode<u32> = crate::expand::create::source_as_creation(&SITE);
     let m: NodeRef = member.node.erased();
     let header: &Header = m.header();
     let before: (u32, u64, bool) = (

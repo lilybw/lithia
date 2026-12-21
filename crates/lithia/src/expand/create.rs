@@ -133,7 +133,7 @@ pub(super) fn new_node<K: NodeValue, P: PartsOfKind>(
     let supportable: bool = top_level && !parents.is_empty() && kind != Kind::Source;
     let warn_first_run: bool = kind != Kind::Source && (top_level || (!held && !closed));
     scope.node_created();
-    let created: Option<Box<CreatedInRun>> = run.is_some().then(|| {
+    let created: Option<Box<CreatedInRun>> = keeps_creation(run.is_some()).then(|| {
         Box::new(CreatedInRun {
             creator,
             lineage,
@@ -221,6 +221,36 @@ pub(super) fn new_node<K: NodeValue, P: PartsOfKind>(
     if orphan {
         crate::engine::lifetime::dispose::dispose_unchecked(&erased);
     }
+    node
+}
+
+#[cfg(test)]
+std::thread_local! {
+    /// Makes this thread's creations keep what a node created in a run keeps, for the tests of that part.
+    static AS_IF_CREATED_IN_RUN: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// Whether a new node keeps what a node created in a run keeps: it was, or a test asks for it.
+fn keeps_creation(in_run: bool) -> bool {
+    #[cfg(test)]
+    if AS_IF_CREATED_IN_RUN.with(std::cell::Cell::get) {
+        return true;
+    }
+    in_run
+}
+
+/// A plain source that keeps what a node created in a run keeps, though none created it: for the tests of a
+/// generation's members, which need no runtime.
+#[cfg(test)]
+pub(crate) fn source_as_creation(site: &'static Site) -> SourceNode<u32> {
+    AS_IF_CREATED_IN_RUN.with(|flag: &std::cell::Cell<bool>| flag.set(true));
+    let node: SourceNode<u32> = source(
+        site,
+        0,
+        Options::new(crate::api::options::Policies::new()),
+        |_: crate::expand::options::DefaultComparator<u32>| None,
+    );
+    AS_IF_CREATED_IN_RUN.with(|flag: &std::cell::Cell<bool>| flag.set(false));
     node
 }
 
