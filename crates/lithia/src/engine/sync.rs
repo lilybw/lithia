@@ -168,6 +168,14 @@ pub(crate) use loom::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, AtomicUsiz
 #[cfg(not(lithia_loom))]
 pub(crate) use std::sync::atomic::fence;
 
+/// Orders a `SeqCst` write of this thread before its `SeqCst` read of another location, as their single total order
+/// does; a fence under loom alone, which treats `SeqCst` accesses as `AcqRel` and checks only fences.
+#[inline(always)]
+pub(crate) fn seq_cst_handshake() {
+    #[cfg(lithia_loom)]
+    fence(std::sync::atomic::Ordering::SeqCst);
+}
+
 /// A static on cache lines of its own, so writes to its neighbours do not stall its readers on
 /// other cores; 128 bytes, as adjacent-line prefetchers fetch lines in pairs.
 #[repr(align(128))]

@@ -38,6 +38,9 @@ pub(crate) fn start_run(node: &NodeRef, shared: &Arc<RunControl>) -> (bool, Toke
     // Epochs a cut rerun read its writes from, dropped once the lock is released.
     let mut suppress_from: Epochs = Vec::new();
     let mut too_fast: Option<u64> = None;
+    // An async source's start is decided under its write lock too: a write that stops the block lands before it, and
+    // the start finds the block stopped, or after its `Pending`, which the write's success clears (spec §7.3 item 5).
+    let write: Option<MutexGuard<'_, ()>> = (header.kind == Kind::AsyncSource).then(|| header.write.lock());
     let started: bool = {
         let mut guard: SchedGuard<'_> = header.lock_sched();
         let sched: &mut Sched = &mut guard;
@@ -129,6 +132,7 @@ pub(crate) fn start_run(node: &NodeRef, shared: &Arc<RunControl>) -> (bool, Toke
         wake_gated(sched, &mut work);
         started
     };
+    drop(write);
     drop(creator);
     drop(suppress_from);
     if let Some(observed) = too_fast {

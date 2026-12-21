@@ -270,6 +270,59 @@ impl ModelScope {
     }
 }
 
+/// A node's told protocol, for models of tells racing its phase's changes and its readers (spec §7.6, §11.4 step 1).
+pub struct ToldModel(NodeRef);
+
+impl ToldModel {
+    /// The protocol of `node`, a node no run or write changes meanwhile.
+    pub fn of<N: Readable>(node: &N) -> ToldModel {
+        ToldModel(node.__lithia_node().0)
+    }
+
+    /// Fails the node with a new failure, as a panicking run does.
+    pub fn fail(&self) {
+        let header: &crate::engine::graph::header::Header = self.0.header();
+        header.fail(crate::Failure::new("model", *header.site));
+    }
+
+    /// Ends a run with an item or a write's success: leaves `Pending` and `Failed`, and clears the error.
+    pub fn succeed(&self) {
+        use crate::engine::graph::header::phase;
+        self.0.header().succeed(phase::PENDING | phase::FAILED);
+    }
+
+    /// Enters `Pending` for a starting run and leaves `Failed`; the error stays.
+    pub fn begin_run(&self) {
+        self.0.header().begin_run();
+    }
+
+    /// Shows a suspended run's `Pending`, if it is still pending.
+    pub fn show_pending(&self) {
+        self.0.header().show_pending();
+    }
+
+    /// Tells what the node holds; the stamp the tell took, or 0 if it changed nothing.
+    pub fn tell(&self) -> u64 {
+        crate::engine::graph::ids::Bits::to_bits(self.0.header().tell())
+    }
+
+    /// The state and error its readers were last told.
+    pub fn told(&self) -> (crate::State, Option<Arc<crate::Failure>>) {
+        let header: &crate::engine::graph::header::Header = self.0.header();
+        (header.state(), header.told_error())
+    }
+
+    /// The state and error a tell would tell now.
+    pub fn held(&self) -> (crate::State, Option<Arc<crate::Failure>>) {
+        self.0.header().held()
+    }
+
+    /// The newest stamp the state or the error stamp took, or 0.
+    pub fn told_stamp(&self) -> u64 {
+        crate::engine::graph::ids::Bits::to_bits(self.0.header().stamps.told_stamp())
+    }
+}
+
 /// A word cell, as a node's value of a word type holds it, for models of its orderings (spec §11.4 step 5).
 pub struct WordModel(crate::engine::sync::WordCell);
 
