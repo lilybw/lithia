@@ -238,7 +238,8 @@ async fn a_chain_a_body_made_frees_without_recursion() {
 /// A value a node's body captures drops on the node's runtime when the node is freed from another (spec §10.3).
 #[test]
 fn a_value_a_nodes_body_captures_drops_on_its_nodes_runtime() {
-    let (rt_a, rt_b): (tokio::runtime::Runtime, tokio::runtime::Runtime) = two_runtimes();
+    let rt_b: tokio::runtime::Runtime =
+        tokio::runtime::Builder::new_multi_thread().worker_threads(2).enable_all().build().unwrap();
     let b_id: tokio::runtime::Id = rt_b.handle().id();
     let seen: Seen = Seen::default();
     let input: SourceNode<u32> = rt_b.block_on(async { node!(1) });
@@ -254,12 +255,11 @@ fn a_value_a_nodes_body_captures_drops_on_its_nodes_runtime() {
     drop(captured);
     assert_eq!(*child.get(), 2);
     assert!(seen.lock().unwrap().is_empty(), "the node's body still holds it");
-    rt_a.block_on(async { lithia::dispose(&child) });
-    // The last handle goes on this thread, which is in no runtime.
+    // Neither disposed nor kept by a parent: the last handle goes on this thread, which is in no runtime.
+    drop(input);
     drop(child);
     until_blocking(|| !seen.lock().unwrap().is_empty());
     assert_eq!(seen.lock().unwrap().clone(), vec![Some(b_id)]);
-    drop(input);
 }
 
 /// Waits for a drop another thread has gathered and not yet run.
