@@ -2,7 +2,10 @@
 // SPDX-License-Identifier: MPL-2.0
 
 //! What a sub-graph's named type holds, read from its `node!` input: the host-node's handle and each
-//! sub-node's, by what its form makes (spec §3.7, §4.3).
+//! sub-node's, by what its form makes ([spec §3.7], [§4.3]).
+//!
+//! [spec §3.7]: https://lilybw.com/lithia/spec/#37-outputs-and-fields
+//! [§4.3]: https://lilybw.com/lithia/spec/#43-site
 
 use proc_macro2::{Delimiter, Span, TokenStream, TokenTree};
 use syn::ext::IdentExt;
@@ -13,7 +16,8 @@ use crate::input::{Form, NodeInput};
 use crate::site::{Handle, Inferred};
 use crate::syntax::ungroup_all;
 
-/// Which handle a node is held by in a named type, `Pos`, which decides what each of its views holds (spec §3.3).
+/// Which handle a node is held by in a named type, `Pos`, which decides what each of its views holds
+/// ([spec §3.3](https://lilybw.com/lithia/spec/#33-nodes-and-views)).
 #[derive(Clone)]
 pub enum Role {
     /// A source node, `SourceNode<T>`.
@@ -25,7 +29,7 @@ pub enum Role {
     /// A nested sub-graph, a named type of its own; the tokens of the `node!` input that makes it.
     Graph(TokenStream),
     /// A named sub-graph bound elsewhere, `Size`, by its type's path from the site's module, `Size` or
-    /// `other::Size` (spec §4.3).
+    /// `other::Size` ([spec §4.3](https://lilybw.com/lithia/spec/#43-site)).
     Named(syn::Path),
 }
 
@@ -41,7 +45,8 @@ pub struct Sub {
     pub role: Role,
     /// A nested sub-graph's own layout, where its input parses.
     pub nested: Option<Layout>,
-    /// Why its file does not say its handle or its type, which `node!` reports at it (spec §4.6).
+    /// Why its file does not say its handle or its type, which `node!` reports at it
+    /// ([spec §4.6](https://lilybw.com/lithia/spec/#46-compile-errors)).
     pub error: Option<String>,
 }
 
@@ -107,7 +112,9 @@ fn nested(tokens: &TokenStream) -> Option<Layout> {
 
 impl Layout {
     /// Takes each field's handle, and its type where none is written, from `inferred`, what its site's file
-    /// says of its fields (spec §4.3); a field the file says too little of keeps the error saying why.
+    /// says of its fields ([spec §4.3]); a field the file says too little of keeps the error saying why.
+    ///
+    /// [spec §4.3]: https://lilybw.com/lithia/spec/#43-site
     pub fn infer(&mut self, inferred: &[Inferred]) {
         self.infer_under(&mut Vec::new(), inferred);
     }
@@ -192,13 +199,15 @@ fn names_node(error: &syn::Error) -> bool {
 }
 
 /// `tokens`, a `node!` input, with the hidden option `__lithia_type: path` added to its options, so the
-/// `node!` it is given to builds the named type at `path` (spec §4.3).
+/// `node!` it is given to builds the named type at `path` ([spec §4.3](https://lilybw.com/lithia/spec/#43-site)).
 pub fn with_type(tokens: TokenStream, path: &TokenStream) -> TokenStream {
     with_option(tokens, quote::quote!(__lithia_type: #path))
 }
 
-/// `tokens`, a `node!` input, with `option`, as `name: value`, first among its options (spec §3.2).
+/// `tokens`, a `node!` input, with `option`, as `name: value`, first among its options ([spec §3.2]).
 /// `with_option(quote!(a: 1), quote!(__layer: l))` is `a: 1, { __layer: l }`.
+///
+/// [spec §3.2]: https://lilybw.com/lithia/spec/#32-options
 pub fn with_option(tokens: TokenStream, option: TokenStream) -> TokenStream {
     let mut trees: Vec<TokenTree> = tokens.into_iter().collect();
     let len: usize = trees.len();

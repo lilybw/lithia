@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: MPL-2.0
 
 //! Every rule that names what lithia generates: a named type's views, trait, nested types and their module, the
-//! module `types!()` defines them in, and the fallback's name (spec §4.3).
+//! module `types!()` defines them in, and the fallback's name ([spec §4.3](https://lilybw.com/lithia/spec/#43-site)).
 
 use proc_macro2::Span;
 use quote::format_ident;
@@ -12,17 +12,18 @@ use syn::ext::IdentExt;
 use lithia_ecosystem::ViewKind;
 
 /// The module `types!()` defines its types in, which `pub use self::lithia_types::*;` brings into its own
-/// (spec §4.3).
+/// ([spec §4.3](https://lilybw.com/lithia/spec/#43-site)).
 pub const TYPES_MODULE: &str = "lithia_types";
 
 /// The views, in the order a named type's structs are defined.
 pub const VIEWS: [ViewKind; 4] = [ViewKind::Own, ViewKind::Accessor, ViewKind::Setter, ViewKind::Dto];
 
-/// The name of a named sub-graph's trait after its type's, `PosFields` (spec §4.3).
+/// The name of a named sub-graph's trait after its type's, `PosFields`
+/// ([spec §4.3](https://lilybw.com/lithia/spec/#43-site)).
 pub const TRAIT_SUFFIX: &str = "Fields";
 
 /// The name of the hidden struct a named type's view of handles holds its nodes in, `Pos__lithia_Nodes` after
-/// `Pos`, which the view derefs to (spec §4.3).
+/// `Pos`, which the view derefs to ([spec §4.3](https://lilybw.com/lithia/spec/#43-site)).
 pub const NODES_SUFFIX: &str = "__lithia_Nodes";
 
 /// The name of the struct of the named type `ty` in `view`: `Pos`, `PosAccessor`, `PosSetter` or `PosDto`.
@@ -36,7 +37,9 @@ pub fn trait_name(ty: &str) -> String {
 }
 
 /// The names the types of a site named `ty` take in its module: its type's and its views', and a sub-graph's trait's.
-/// `type_names("Pos", true)` is `Pos`, `PosAccessor`, `PosSetter`, `PosDto` and `PosFields` (spec §4.3).
+/// `type_names("Pos", true)` is `Pos`, `PosAccessor`, `PosSetter`, `PosDto` and `PosFields` ([spec §4.3]).
+///
+/// [spec §4.3]: https://lilybw.com/lithia/spec/#43-site
 pub fn type_names(ty: &str, sub_graph: bool) -> Vec<String> {
     let mut names: Vec<String> = VIEWS.into_iter().map(|view: ViewKind| view_name(ty, view)).collect();
     if sub_graph {
@@ -85,7 +88,9 @@ fn nested_text(field: &str) -> Result<String, String> {
 }
 
 /// The name of the type nested in the named type `outer` for its field `field`, without `r#`, as its `NAME`
-/// shows it: `pos::Size` for `Pos`'s `size`, `pos::size::Inner` for `pos::Size`'s `inner` (spec §4.3).
+/// shows it: `pos::Size` for `Pos`'s `size`, `pos::size::Inner` for `pos::Size`'s `inner` ([spec §4.3]).
+///
+/// [spec §4.3]: https://lilybw.com/lithia/spec/#43-site
 pub fn nested_shown(outer: &str, field: &str) -> Result<String, String> {
     let nested: String = nested_text(field)?;
     Ok(match outer.rsplit_once("::") {
@@ -101,7 +106,7 @@ pub fn hidden_name(chain: &[String]) -> Ident {
 }
 
 /// The identifier of the type a `let` names `name`, given without `r#`: raw where `name` is a keyword, as
-/// `let p: r#match = node!(…)` names `r#match` (spec §4.3).
+/// `let p: r#match = node!(…)` names `r#match` ([spec §4.3](https://lilybw.com/lithia/spec/#43-site)).
 pub fn type_ident(name: &str, span: Span) -> Ident {
     match syn::parse_str::<Ident>(name) {
         Ok(mut ident) => {
@@ -140,12 +145,14 @@ pub fn module_name(ty: &str) -> Ident {
     }
 }
 
-/// The name of a call whose site is not found, by its position: `NodeL12C5` (spec §4.3).
+/// The name of a call whose site is not found, by its position: `NodeL12C5`
+/// ([spec §4.3](https://lilybw.com/lithia/spec/#43-site)).
 pub fn fallback_name(line: usize, column: usize) -> String {
     format!("NodeL{line}C{column}")
 }
 
-/// The node path of a call whose site is not found, by its position and with no item: `@L12C5` (spec §4.3).
+/// The node path of a call whose site is not found, by its position and with no item: `@L12C5`
+/// ([spec §4.3](https://lilybw.com/lithia/spec/#43-site)).
 pub fn fallback_path(line: usize, column: usize) -> String {
     format!("@L{line}C{column}")
 }

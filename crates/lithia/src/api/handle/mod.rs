@@ -110,8 +110,11 @@ impl<T: Readable + ?Sized> Readable for &T {
     }
 }
 
-/// The node's identity, through any handle, view, reader or sub-graph of it (spec §3.3, §5.1).
+/// The node's identity, through any handle, view, reader or sub-graph of it ([spec §3.3], [§5.1]).
 /// `fn same<A: Identified, B: Identified>(a: &A, b: &B) -> bool { a.id() == b.id() }`
+///
+/// [spec §3.3]: https://lilybw.com/lithia/spec/#33-nodes-and-views
+/// [§5.1]: https://lilybw.com/lithia/spec/#51-identity-and-site
 pub trait Identified {
     /// The node's identity, the same through every handle and view of it; an output has its own.
     fn id(&self) -> NodeId {
@@ -121,8 +124,10 @@ pub trait Identified {
     fn __lithia_node_id(&self) -> NodeId;
 }
 
-/// A readable node's state, error and site, for code generic over handles; implemented by every `Readable` (spec §3.4).
-/// `fn failed(n: &impl Observable) -> bool { n.state().get() == State::Failed }`
+/// A readable node's state, error and site, for code generic over handles; implemented by every `Readable`
+/// ([spec §3.4]). `fn failed(n: &impl Observable) -> bool { n.state().get() == State::Failed }`
+///
+/// [spec §3.4]: https://lilybw.com/lithia/spec/#34-state-and-error
 pub trait Observable: Readable {
     /// The node's state, as a reader that reruns a child only when it changes; an output's is its host-node's.
     #[must_use = "a reader does nothing unless it is read, depended on or polled"]
@@ -130,7 +135,8 @@ pub trait Observable: Readable {
     /// The node's error, its latest failure until its next success, as a reader as `state()` gives.
     #[must_use = "a reader does nothing unless it is read, depended on or polled"]
     fn error(&self) -> ErrorReader;
-    /// Where the node was created, with its name and node path; an output's is its host-node's (spec §4.3).
+    /// Where the node was created, with its name and node path; an output's is its host-node's
+    /// ([spec §4.3](https://lilybw.com/lithia/spec/#43-site)).
     fn site(&self) -> &'static Site;
 }
 
@@ -308,7 +314,8 @@ macro_rules! readable {
 /// `let count: SourceNode<u32> = node!(0); count.set(3);`
 #[non_exhaustive]
 pub struct SourceNode<K: NodeValue> {
-    /// The node itself, the handle's reserved sub-node: its state, error, site, identity and value (spec §3.3).
+    /// The node itself, the handle's reserved sub-node: its state, error, site, identity and value
+    /// ([spec §3.3](https://lilybw.com/lithia/spec/#33-nodes-and-views)).
     pub node: NodeOf<SourceNode<K>>,
 }
 
@@ -316,7 +323,8 @@ pub struct SourceNode<K: NodeValue> {
 /// `let doubled: DerivedNode<u32> = node!(|count| count.get() * 2);`
 #[non_exhaustive]
 pub struct DerivedNode<K: NodeValue> {
-    /// The node itself, the handle's reserved sub-node: its state, error, site, identity and value (spec §3.3).
+    /// The node itself, the handle's reserved sub-node: its state, error, site, identity and value
+    /// ([spec §3.3](https://lilybw.com/lithia/spec/#33-nodes-and-views)).
     pub node: NodeOf<DerivedNode<K>>,
 }
 
@@ -324,7 +332,8 @@ pub struct DerivedNode<K: NodeValue> {
 /// `let reader: Accessor<u32> = count.accessor(); let view: PosAccessor = pos.accessor();`
 #[non_exhaustive]
 pub struct Accessor<K: NodeValue> {
-    /// The node itself, the handle's reserved sub-node: its state, error, site, identity and value (spec §3.3).
+    /// The node itself, the handle's reserved sub-node: its state, error, site, identity and value
+    /// ([spec §3.3](https://lilybw.com/lithia/spec/#33-nodes-and-views)).
     pub node: NodeOf<Accessor<K>>,
 }
 
@@ -357,14 +366,17 @@ macro_rules! leaf_handle {
                 &self.node.inner.internal
             }
 
-            /// The node's identity, the same through every handle and view of it; an output has its own (spec §5.1).
+            /// The node's identity, the same through every handle and view of it; an output has its own ([spec §5.1]).
             /// `assert_eq!(count.accessor().id(), count.id());`
+            ///
+            /// [spec §5.1]: https://lilybw.com/lithia/spec/#51-identity-and-site
             pub fn id(&self) -> NodeId {
                 self.place().id()
             }
         }
 
-        /// A probe compares by `id()`, so two outputs of one host-node are two inputs (spec §4.7).
+        /// A probe compares by `id()`, so two outputs of one host-node are two inputs
+        /// ([spec §4.7](https://lilybw.com/lithia/spec/#47-keyed-creation)).
         impl<K: NodeValue> Identified for $ty<K> {
             fn __lithia_node_id(&self) -> NodeId {
                 self.place().id()
@@ -398,8 +410,10 @@ pub(crate) fn debug_node<K: NodeValue>(f: &mut fmt::Formatter<'_>, name: &str, p
 }
 
 impl<K: NodeValue> Setter<K> {
-    /// The node's identity, the same through every handle and view of it (spec §5.1).
+    /// The node's identity, the same through every handle and view of it ([spec §5.1]).
     /// `assert_eq!(count.setter().id(), count.id());`
+    ///
+    /// [spec §5.1]: https://lilybw.com/lithia/spec/#51-identity-and-site
     pub fn id(&self) -> NodeId {
         self.place().id()
     }
@@ -574,8 +588,10 @@ impl<K: NodeValue> SourceNode<K> {
         Setter { place: self.place().clone(), internal: HandleCount::new(false) }
     }
 
-    /// Lets this node live by its handles alone; nodes hanging off it stop with it (spec §10.2).
+    /// Lets this node live by its handles alone; nodes hanging off it stop with it ([spec §10.2]).
     /// Marks the node for every holder, for good. `let input: SourceNode<Req> = node!(req).scoped();`
+    ///
+    /// [spec §10.2]: https://lilybw.com/lithia/spec/#102-keeping-effects-alive-and-stopping-them-early
     #[must_use = "a scoped node lives only while its handles do; bind this one"]
     pub fn scoped(self) -> Self {
         let erased: NodeRef = self.place().erased();
@@ -591,8 +607,10 @@ impl<K: NodeValue> DerivedNode<K> {
         Accessor::outside(self.place())
     }
 
-    /// Lets this node live by its handles alone; nodes hanging off it stop with it (spec §10.2).
-    /// Marks the node for every holder, for good. `let price: DerivedNode<f64> = node!(|input| calc(&input.get())).scoped();`
+    /// Lets this node live by its handles alone; nodes hanging off it stop with it ([spec §10.2]). Marks the node for
+    /// every holder, for good. `let price: DerivedNode<f64> = node!(|input| calc(&input.get())).scoped();`
+    ///
+    /// [spec §10.2]: https://lilybw.com/lithia/spec/#102-keeping-effects-alive-and-stopping-them-early
     #[must_use = "a scoped node lives only while its handles do; bind this one"]
     pub fn scoped(self) -> Self {
         let erased: NodeRef = self.place().erased();

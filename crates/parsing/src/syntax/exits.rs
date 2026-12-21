@@ -1,8 +1,11 @@
 // SPDX-FileCopyrightText: 2026 lithia Authors
 // SPDX-License-Identifier: MPL-2.0
 
-//! What may leave a body's code: the one scan behind never-pending outputs (spec §3.7 rule 5) and bodies that
-//! never complete (spec §4.2), which reads macro calls as conservatively as it can.
+//! What may leave a body's code: the one scan behind never-pending outputs ([spec §3.7] rule 5) and bodies that
+//! never complete ([spec §4.2]), which reads macro calls as conservatively as it can.
+//!
+//! [spec §3.7]: https://lilybw.com/lithia/spec/#37-outputs-and-fields
+//! [spec §4.2]: https://lilybw.com/lithia/spec/#42-automatic-capture
 
 use proc_macro2::{TokenStream, TokenTree};
 use syn::visit::Visit;
@@ -30,7 +33,8 @@ pub struct Exits {
 }
 
 impl Exits {
-    /// A scan for any way out of a statement: `return`, `?`, `break` or `continue` (spec §3.7 rule 5).
+    /// A scan for any way out of a statement: `return`, `?`, `break` or `continue`
+    /// ([spec §3.7](https://lilybw.com/lithia/spec/#37-outputs-and-fields) rule 5).
     pub fn statement() -> Exits {
         Exits { leaving: Leaving::Early, depth: 0, found: false }
     }
@@ -138,8 +142,8 @@ impl<'ast> Visit<'ast> for Exits {
     }
 }
 
-/// Whether a body ends in a `loop` it can never leave, so its future never completes; its output is then typed
-/// `()` rather than left to the never-type fallback (spec §4.2).
+/// Whether a body ends in a `loop` it can never leave, so its future never completes; its output is then typed `()`
+/// rather than left to the never-type fallback ([spec §4.2](https://lilybw.com/lithia/spec/#42-automatic-capture)).
 pub fn never_completes(stmts: &[syn::Stmt]) -> bool {
     let Some(syn::Stmt::Expr(Expr::Loop(tail), None)) = stmts.last() else {
         return false;

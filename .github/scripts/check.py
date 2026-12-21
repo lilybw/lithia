@@ -71,6 +71,7 @@ STEPS: list[Step] = [
          {**LOOM, "LITHIA_LOOM_FAST_PATH": "off"}),
     Step("tools", [sys.executable, "-m", "unittest", "discover", "-s", "tools", "-q"]),
     Step("profiling", [sys.executable, "-m", "unittest", "discover", "-s", "research/profiling", "-q"]),
+    # The sections the code cites, and the links to the site of the citations rustdoc shows (spec_links.py).
     Step("spec-refs", [sys.executable, ".github/scripts/spec_refs.py", "--check"]),
     Step("access", [sys.executable, ".github/scripts/access.py", "--check"]),
     Step("mutations", [sys.executable, ".github/scripts/mutations.py", "--check"]),

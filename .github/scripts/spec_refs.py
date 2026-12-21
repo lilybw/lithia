@@ -7,9 +7,11 @@
   spec_refs.py SECTION...   where the code cites each section or its subsections (7 covers 7.1-7.5)
   spec_refs.py --file PATH  which sections a file or folder cites
   spec_refs.py --coverage   every section with its count of citations; uncited ones of §3-§12 marked
-  spec_refs.py --check      exits 1 if the code cites a section the spec does not have
+  spec_refs.py --check      exits 1 if the code cites a section the spec does not have, or if spec_links.py
+                            --check fails: a link to a missing anchor, or a plain citation in rendered docs
 
-Reads the newest docs/spec/LITHIA_design_spec_v*.md and the Rust files under crates/.
+Reads the newest docs/spec/LITHIA_design_spec_v*.md and the Rust files under crates/. A citation counts plain,
+`spec §7.4`, or as a link to the spec on the site (spec_links.py); a reference link's definition is not one.
 """
 
 from __future__ import annotations
@@ -25,6 +27,8 @@ ROOT: Path = Path(__file__).resolve().parents[2]
 SPEC: Path = ROOT / "docs/spec"
 HEADING: re.Pattern[str] = re.compile(r"^(#{2,3}) (\d+(?:\.\d+)?)\.? (.+)$")
 CITATION: re.Pattern[str] = re.compile(r"§ ?(\d+(?:\.\d+)*)")
+# A comment line defining a reference link, `/// [spec §7.4]: https://...`, which a citation above it uses.
+DEFINITION: re.Pattern[str] = re.compile(r"^\s*//[/!]?\s{0,4}\[[^\]]+\]:\s*\S")
 IMPLEMENTED: range = range(3, 13)  # §3 (the API) to §12 (diagnostics) describe code
 
 
@@ -64,6 +68,8 @@ def citations() -> list[Citation]:
         if not path.is_file():
             continue
         for number, text in enumerate(path.read_text(encoding="utf-8", errors="replace").splitlines(), 1):
+            if DEFINITION.match(text):
+                continue
             for cited in CITATION.findall(text):
                 found.append(Citation(cited.rstrip("."), name, number, text.strip()))
     return found
@@ -83,7 +89,8 @@ def main(argv: list[str]) -> int:
         for c in unknown:
             print(f"{c.path}:{c.line}: cites §{c.section}, which {spec_file().name} does not have")
         print(f"{len(cited)} citations of {len({c.section for c in cited})} sections; {len(unknown)} unknown")
-        return 1 if unknown else 0
+        from spec_links import check  # imports this module, so not at the top
+        return 1 if check() or unknown else 0
     if argv == ["--coverage"]:
         for section, title in known.items():
             count: int = sum(1 for c in cited if c.section == section)
