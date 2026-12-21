@@ -78,11 +78,15 @@ let channels = node!(|color| (r_chan, g_chan, b_chan) {
 ```rust
 use lithia::{DerivedNode, SourceNode, node};
 
+async fn halve(n: u32) -> u32 { n / 2 }
+
 #[lithia::main]
 async fn main() {
     let count: SourceNode<u32> = node!(0);                           // source node
     let doubled: DerivedNode<u32> = node!(|count| count.get() * 2); // derived node
     let log: DerivedNode<()> = node!(|doubled| println!("{}", doubled.get())); // effect
+    // A body that awaits, or returns a future, is async: pending with `init` until the future resolves.
+    let _half: DerivedNode<u32> = node!(|count| halve(*count.get()), { init: 0 });
 
     // Fields: a host-node with any number of sub-nodes, reached as the fields of a struct.
     let user = node!(x: 4u32, y: 1u32, name: "hiiii", sum: node!(|x, y| x.get() + y.get()));
@@ -161,6 +165,7 @@ Other design decisions:
 3. Async first: every node body is an async iterable, which may produce any number of values at any time.
 4. Immediate visibility: a write to a node from within a node body is visible at once to the writing body itself. Other engines make the change visible only once the epoch concludes.
 5. New nodes everywhere: a node body may create any number of new nodes at any time. It could even emit generated nodes to subtles, or to siblings keyed on itself.
+6. Effectively monochrome: the public API is indifferent towards whether a provided node body is sync or async. A body that awaits, or returns a future, is async without being marked.
 
 
 ## What it does
@@ -170,9 +175,10 @@ Other design decisions:
 - Handles are `Send + Sync`, and bodies run on tokio's worker threads. Within one batch of writes,
   propagation is glitch-free: a node reached along two paths runs once, with both inputs updated.
   Batches written concurrently can still meet at such a node; `{ batches: WHOLE }` makes it wait for both.
-- Bodies can `.await` and can `yield` several values in turn. Pending and failed are states of a node,
-  and a panic fails its node, not the program: `foo.node.state()` and `foo.node.error()` read its state
-  and its last failure apart, and a body that depends on one reruns only when it changes.
+- Bodies can `.await` and can `yield` several values in turn, and one that awaits or returns a future is
+  async without `async`. Pending and failed are states of a node, and a panic fails its node, not the
+  program: `foo.node.state()` and `foo.node.error()` read its state and its last failure apart, and a body
+  that depends on one reruns only when it changes.
 - No owners: a node lives while something outside lithia can still make it run. Nodes created inside
   a body are rebuilt on each run, or kept with `{ key: … }`, which reruns only those whose inputs changed.
 - Every release passes the tests on Linux, macOS and Windows, the loom models, and TLC on

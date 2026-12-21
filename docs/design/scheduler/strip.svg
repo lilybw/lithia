@@ -164,8 +164,8 @@
 <text class="codeline" x="20" y="104" xml:space="preserve"></text>
 <text class="codekey" x="20" y="118" xml:space="preserve">let region = node!(Region::Eu);</text>
 <text class="codekey" x="20" y="132" xml:space="preserve">let user = node!(current_user, { init: User::guest() });</text>
-<text class="codekey" x="20" y="146" xml:space="preserve">let profile = node!(async |user, region|</text>
-<text class="codeline" x="20" y="160" xml:space="preserve">    fetch_profile(user.get().id, *region.get()).await);</text>
+<text class="codekey" x="20" y="146" xml:space="preserve">let profile = node!(|user, region|</text>
+<text class="codeline" x="20" y="160" xml:space="preserve">    fetch_profile(user.get().id, *region.get()));</text>
 <text class="codekey" x="20" y="174" xml:space="preserve">let screen = node!(|user, profile,</text>
 <text class="codeline" x="20" y="188" xml:space="preserve">        profile.node.state() as loading|</text>
 <text class="codeline" x="20" y="202" xml:space="preserve">    greet(&amp;user.get(), &amp;profile.get(), *loading.get()));</text>
