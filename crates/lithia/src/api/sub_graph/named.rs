@@ -5,7 +5,9 @@
 //! (spec §3.7, §4.3).
 
 /// The views of a named type, which each of them implements alike: `<PosAccessor as Views>::Dto` is `PosDto`
-/// (spec §4.3). `fn blank<V: Views<Dto: Default>>() -> V::Dto { V::Dto::default() }`
+/// ([spec §4.3]). `fn blank<V: Views<Dto: Default>>() -> V::Dto { V::Dto::default() }`
+///
+/// [spec §4.3]: https://lilybw.com/lithia/spec/#43-site
 pub trait Views {
     /// The type that holds the nodes, `Pos`.
     type Own;

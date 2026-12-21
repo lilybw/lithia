@@ -37,8 +37,10 @@ pub(super) struct Found {
     pub(super) locals: Vec<Local>,
 }
 
-/// The `node!` call a field's form is, whole, as in `x: node!(5u32)`: lithia's, by its path (spec §4.3).
+/// The `node!` call a field's form is, whole, as in `x: node!(5u32)`: lithia's, by its path ([spec §4.3]).
 /// `field_call(&quote!(node!(5u32)))` is that call, and `field_call(&quote!(node!(5u32) + 1))` is `None`.
+///
+/// [spec §4.3]: https://lilybw.com/lithia/spec/#43-site
 pub fn field_call(form: &proc_macro2::TokenStream) -> Option<syn::Macro> {
     match syn::parse2::<Expr>(form.clone()).ok()? {
         Expr::Macro(call) if is_node_macro(&call.mac.path) && call.attrs.is_empty() => Some(call.mac),
@@ -356,7 +358,8 @@ impl Site {
         name
     }
 
-    /// A leaf's handle's type as its file says it, `DerivedNode<u64>`, else `SourceNode<T>` (spec §4.3).
+    /// A leaf's handle's type as its file says it, `DerivedNode<u64>`, else `SourceNode<T>`
+    /// ([spec §4.3](https://lilybw.com/lithia/spec/#43-site)).
     pub fn handle(&self) -> String {
         let leaf: Option<&super::Inferred> = self.inferred.iter().find(|leaf: &&super::Inferred| leaf.path.is_empty());
         match leaf {
@@ -369,19 +372,23 @@ impl Site {
     }
 
     /// What names the site's type, as a message says it after "whose": "`let`", or "function's return type" for
-    /// the value its function returns (spec §4.3).
+    /// the value its function returns ([spec §4.3](https://lilybw.com/lithia/spec/#43-site)).
     pub fn namer(&self) -> &'static str {
         if matches!(self.binding, Binding::Returned) { RETURN } else { LET }
     }
 
     /// The names a named site's types take in its module: its type's, `Pos`, its views', `PosAccessor`, `PosSetter`
-    /// and `PosDto`, and a sub-graph's trait's, `PosFields`; none for an unnamed site (spec §4.3).
+    /// and `PosDto`, and a sub-graph's trait's, `PosFields`; none for an unnamed site ([spec §4.3]).
+    ///
+    /// [spec §4.3]: https://lilybw.com/lithia/spec/#43-site
     pub fn type_names(&self) -> Vec<String> {
         self.named.as_deref().map_or_else(Vec::new, |name: &str| names::type_names(name, self.sub_graph))
     }
 
     /// The site's node path below its module: its item path in Rust's syntax, then `@` and its binding.
-    /// `let todos = node!(…)` in `fn make_store` is `make_store@todos`, whatever module it is in (spec §4.3).
+    /// `let todos = node!(…)` in `fn make_store` is `make_store@todos`, whatever module it is in ([spec §4.3]).
+    ///
+    /// [spec §4.3]: https://lilybw.com/lithia/spec/#43-site
     pub fn path(&self) -> String {
         let binding: String = match &self.binding {
             Binding::Let { name, ordinal: 1 } => name.clone(),
@@ -440,7 +447,7 @@ fn comparable(tokens: &str) -> String {
 }
 
 /// A named site whose call's tokens are not the file's at its position, which `node!` reports rather
-/// than build the sub-graph unnamed (spec §4.3).
+/// than build the sub-graph unnamed ([spec §4.3](https://lilybw.com/lithia/spec/#43-site)).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Mismatch {
     /// The type the site's `let` names.
@@ -451,7 +458,8 @@ pub struct Mismatch {
     pub returned: bool,
 }
 
-/// What a `node!` call and its sub-graph's type are known by: its name, and its node path below its module (spec §4.3).
+/// What a `node!` call and its sub-graph's type are known by: its name, and its node path below its module
+/// ([spec §4.3](https://lilybw.com/lithia/spec/#43-site)).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Naming {
     /// The type's name: `Site::name()`, or the fallback's.
@@ -463,7 +471,7 @@ pub struct Naming {
 }
 
 /// A site named by its `let`, `let pos: Pos = node!(…)`, or its function's return type, and whether its module's
-/// `types!()` defines `Pos` (spec §4.3).
+/// `types!()` defines `Pos` ([spec §4.3](https://lilybw.com/lithia/spec/#43-site)).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Named {
     /// The type's name, `Pos`.
@@ -476,7 +484,7 @@ pub struct Named {
     pub missing: Missing,
     /// What takes one of its types before the site: an item the module declares, or an earlier named site.
     pub taken: Option<Taken>,
-    /// What each of its fields holds, as its file says (spec §4.3).
+    /// What each of its fields holds, as its file says ([spec §4.3](https://lilybw.com/lithia/spec/#43-site)).
     pub fields: Vec<super::Inferred>,
     /// Where the site shares its `let` with an earlier one whose type differs: the first difference.
     pub differs: Option<String>,
@@ -489,7 +497,7 @@ pub struct Named {
     pub handle: Option<String>,
 }
 
-/// One of a named site's types, which something takes before it (spec §4.3).
+/// One of a named site's types, which something takes before it ([spec §4.3](https://lilybw.com/lithia/spec/#43-site)).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Taken {
     /// The type taken: the site's own, `Pos`, or one of its views' or its trait's, `PosDto`.
@@ -504,7 +512,8 @@ pub struct Taken {
     pub declaration: Option<Declaration>,
 }
 
-/// What declares a name in a module's type namespace, as a message tells it (spec §4.6).
+/// What declares a name in a module's type namespace, as a message tells it
+/// ([spec §4.6](https://lilybw.com/lithia/spec/#46-compile-errors)).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Declaration {
     /// A type alias, `type Count = SourceNode<u32>;`, and the type it names as written.
@@ -572,7 +581,9 @@ impl Naming {
     }
 
     /// The naming of a site found in `sites`, the sites of `file`: a site of the file's root that calls no
-    /// `types!()` takes its types from the module that `include!`s the file, where one does (spec §4.3).
+    /// `types!()` takes its types from the module that `include!`s the file, where one does ([spec §4.3]).
+    ///
+    /// [spec §4.3]: https://lilybw.com/lithia/spec/#43-site
     pub fn of_in(file: Option<&std::path::Path>, sites: &super::FileSites, site: &Site) -> Naming {
         let named: Option<Named> = site.named.as_ref().map(|name: &String| {
             let mut declared: bool = sites.declares_types(&site.module);
@@ -654,7 +665,9 @@ impl Naming {
     }
 
     /// Names the leaf at `line` and `column` of `file` with the type its `let` names, as `of_call` does a sub-graph
-    /// (spec §4.3): falls back where its tokens differ, and is `Mismatch` where a `macro_rules!` body names it.
+    /// ([spec §4.3]): falls back where its tokens differ, and is `Mismatch` where a `macro_rules!` body names it.
+    ///
+    /// [spec §4.3]: https://lilybw.com/lithia/spec/#43-site
     pub fn of_leaf(
         file: Option<&std::path::Path>,
         line: usize,

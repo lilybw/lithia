@@ -1,8 +1,10 @@
 // SPDX-FileCopyrightText: 2026 lithia Authors
 // SPDX-License-Identifier: MPL-2.0
 
-//! What tests wait on and count, with lithia's `test-util` feature (spec §11.3); unstable, may change in any release.
+//! What tests wait on and count, with lithia's `test-util` feature ([spec §11.3]); unstable, may change in any release.
 //! `lithia::testing::settled(&user).await;`
+//!
+//! [spec §11.3]: https://lilybw.com/lithia/spec/#113-scopes
 
 pub(crate) mod progress;
 #[cfg(feature = "test-util")]

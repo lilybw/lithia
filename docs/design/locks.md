@@ -3,6 +3,8 @@
 
 # Locks
 
+Status: current; it describes the locks of the code as it stands, and a change to them updates it.
+
 Every lock lithia's engine takes, what it guards, and what may be held around it or taken inside it. Spec §11.4
 step 1 states the same order in prose; this table is the one to check a change against. It replaces
 `locking.md`, the record of the sweep lock that rc.3's counted support removed.

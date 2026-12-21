@@ -1,7 +1,8 @@
 // SPDX-FileCopyrightText: 2026 lithia Authors
 // SPDX-License-Identifier: MPL-2.0
 
-//! Host-node forms: outputs, dependencies on outputs, and nodes of fields (spec §3.7).
+//! Host-node forms: outputs, dependencies on outputs, and nodes of fields
+//! ([spec §3.7](https://lilybw.com/lithia/spec/#37-outputs-and-fields)).
 
 use std::collections::HashSet;
 
@@ -22,7 +23,8 @@ fn refuse_reserved(name: &Ident, what: &str) -> Option<syn::Error> {
     (name.unraw() == "node").then(|| syn::Error::new_spanned(name, diagnostics::reserved_name(what)))
 }
 
-/// What a dependency path reads of the node it names, after `.node`: its state or its error (spec §3.4).
+/// What a dependency path reads of the node it names, after `.node`: its state or its error
+/// ([spec §3.4](https://lilybw.com/lithia/spec/#34-state-and-error)).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum DepPart {
     /// `.node.state()`.
@@ -32,7 +34,10 @@ pub enum DepPart {
 }
 
 /// A dependency on an output, `|b.c|` or `|b.c as color|`, or on a node's state or error, as written in Rust:
-/// `|b.node.state()|`, `|b.c.node.error() as failure|` (spec §3.4, §3.7).
+/// `|b.node.state()|`, `|b.c.node.error() as failure|` ([spec §3.4], [§3.7]).
+///
+/// [spec §3.4]: https://lilybw.com/lithia/spec/#34-state-and-error
+/// [§3.7]: https://lilybw.com/lithia/spec/#37-outputs-and-fields
 #[derive(Clone)]
 pub struct DepPath {
     /// The handle's name, `b`.
@@ -105,7 +110,7 @@ pub struct OutputSpec {
 }
 
 /// One field of a node of fields: `name: form`, where the form is any of `node!`'s own, or
-/// `name: Type = form` (spec §3.7).
+/// `name: Type = form` ([spec §3.7](https://lilybw.com/lithia/spec/#37-outputs-and-fields)).
 pub struct FieldSpec {
     /// Its visibility as a field of the sub-graph; `Inherited`, private, where none is written.
     pub vis: Visibility,
@@ -117,7 +122,7 @@ pub struct FieldSpec {
     pub form: TokenStream,
 }
 
-/// What a host-node form adds to the parsed input (spec §3.7).
+/// What a host-node form adds to the parsed input ([spec §3.7](https://lilybw.com/lithia/spec/#37-outputs-and-fields)).
 pub enum Hosted {
     /// A derived node with outputs; its closure is the input's value.
     Derived(Vec<OutputSpec>),

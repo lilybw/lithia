@@ -16,8 +16,10 @@ pub(crate) trait Bits: Copy {
     fn from_bits(bits: u64) -> Self;
 }
 
-/// A node's process-unique identity, as its handles' `id()` gives it; displays as its number (spec §5.1).
+/// A node's process-unique identity, as its handles' `id()` gives it; displays as its number ([spec §5.1]).
 /// `let seen: HashSet<NodeId> = [count.id(), count.accessor().id()].into(); assert_eq!(seen.len(), 1);`
+///
+/// [spec §5.1]: https://lilybw.com/lithia/spec/#51-identity-and-site
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct NodeId(NonZeroU64);
 

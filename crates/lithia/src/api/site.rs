@@ -96,7 +96,9 @@ impl Site {
     }
 
     /// Whether the node path is the fallback's, `app::shop@L3C9`, which holds only while nothing above the call moves:
-    /// its site could not be read from its file, and code keying state by node paths may refuse it (spec §4.3).
+    /// its site could not be read from its file, and code keying state by node paths may refuse it ([spec §4.3]).
+    ///
+    /// [spec §4.3]: https://lilybw.com/lithia/spec/#43-site
     pub fn is_positional(&self) -> bool {
         // A path read from the file has an item between its module and `@`; the fallback's has none, and its site,
         // up to a field's `.`, is `L` and `C` with the line and the column.
@@ -124,8 +126,10 @@ impl fmt::Debug for Site {
     }
 }
 
-/// Two sites are equal where their calls are: the same file, line, column, name and node path (spec §3.4).
+/// Two sites are equal where their calls are: the same file, line, column, name and node path ([spec §3.4]).
 /// `let mut runs: HashMap<Site, u32> = HashMap::new(); *runs.entry(failure.site).or_default() += 1;`
+///
+/// [spec §3.4]: https://lilybw.com/lithia/spec/#34-state-and-error
 impl PartialEq for Site {
     fn eq(&self, other: &Site) -> bool {
         (self.file, self.line, self.column, self.name, self.path)

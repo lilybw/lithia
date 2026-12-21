@@ -38,7 +38,7 @@ None.
   lithia lock. It is not profiled yet (`docs/BENCHMARKS.md`).
 - A node's record is 1 040 bytes with its `Arc` counts on a 64-bit target, 1 048 with `test-util`, past
   the 1 000 that glibc's allocator serves as a small request. The test that holds it to that
-  (`a_node_record_stays_below_the_allocators_large_requests`, in `graph/node.rs`) is ignored.
+  (`a_node_record_stays_below_the_allocators_large_requests`, in `engine/graph/node.rs`) is ignored.
 
 ## Gaps in verification
 
@@ -57,7 +57,7 @@ None.
   `LITHIA_TEST_TIMEOUT_MS` set to 0, a lineage's copy of a key or a keyed node's kept inputs dropped
   inline, place counts of unkeyed creations at one site, drops grouped by runtime, and parents released
   without the worklist (the 20 002-node chain frees without recursion either way).
-- The rc.3 review of `lifetime/drops.rs` and `lifetime/op.rs` leaves 19 mutants alive. `release_parents`
+- The rc.3 review of `engine/lifetime/drops.rs` and `engine/lifetime/op.rs` leaves 19 mutants alive. `release_parents`
   replaced by dropping the list at once: a chain of nodes a body made frees on a 256 KiB stack without it,
   because the nodes' other references go first. `Operation::drop` settling when a nested operation ends,
   `note_marked` (the walks that pass a mark lift it), `keep_to_end` (6: a support's reference dropped at once
@@ -65,7 +65,7 @@ None.
   nodes, and its run-now branch is reached only outside an operation, which both callers hold) change when a
   node is freed or started, which only an interleaving or a lock held shows. `note_candidate` (6) is reached
   only when a trial hands on a fall a claimed node owes. The TLA+ and loom models check those paths.
-- The rc.3 review of `expand/create.rs`, `graph/node.rs`, `word.rs` and `sync.rs` leaves four mutants alive, all
+- The rc.3 review of `expand/create.rs`, `engine/graph/node.rs`, `engine/word.rs` and `engine/sync.rs` leaves four mutants alive, all
   in `new_node` and `refresh`. A reclaimed keyed node keeps its lineage in its creator's record (`keep_lineage`),
   which only a third run of the creator finds, and which names no writer any test sees. A refreshed async node's old
   block also stops by another way, so skipping the kill (`==` to `!=` in `refresh`) changes no test's result. The
@@ -76,7 +76,7 @@ None.
   count of runs shows it. The first-run warning of a node made in a body (`delete !` in `held`) changes only a
   diagnostic, on paths where a creator and its child interleave. Those from `sync.rs` that only the loom shim or a
   weak-memory interleaving shows are left out in `.cargo/mutants.toml`, or checked by the loom models.
-- The rc.3 review of `run/future.rs` leaves two mutants alive, both in `publish_host`: the `&&` before and after
+- The rc.3 review of `engine/run/future.rs` leaves two mutants alive, both in `publish_host`: the `&&` before and after
   `header.runs.load(..) == run.id()` in the check that a run still current publishes its emits. A write made inside
   a poll supersedes the run only once the poll has ended, so the run is still current when its emits publish;
   that a run another thread superseded or a disposal cancelled meanwhile loses its emits shows only in that
@@ -84,17 +84,17 @@ None.
   A third, `delete !` in `end_poll`, sends a first poll's end through `after_poll` and `finalize` instead of
   `end_first_poll`, which does both in one lock section and stands aside for any run they must treat otherwise; no
   test tells the two routes apart, and their equivalence rests on reading the code, so it stays listed here.
-- The rc.3 review of support leaves three mutants alive in `attempt` (`lifetime/support/trial.rs`): the test of `BLOCKS` that gives
+- The rc.3 review of support leaves three mutants alive in `attempt` (`engine/lifetime/support/trial.rs`): the test of `BLOCKS` that gives
   `apply` the blocking a trial's let-go keeps (`!=` to `==`, `&` to `|` and to `^`). A wrong value there changes
   the let-go member's mark and its children's blocked counts only until `release` settles every claimed node
   from its counts, which no test reads between the two.
-- The rc.3 review of the first 250 lines of support leaves six mutants alive, now in `lifetime/support/rise.rs`,
+- The rc.3 review of the first 250 lines of support leaves six mutants alive, now in `engine/lifetime/support/rise.rs`,
   which no test tells apart. A walk's memory of the nodes it visited (`Seen::insert`, `<` against `==`, `>` and `<=`) keeps them in an
   inline list or a set, and both find a node already visited. The count of anchors a rise from zero starts with
   (`count | RISING` against `count ^ RISING`) differs only for a count of the top bit. The two in `rise_walk`'s
   test of a node's flags (`&&` to `||`, and `|` to `&` in the mask `LIVE | CLAIMED`) differ only for a node a
   trial has claimed that lags its counts, which exists only while another thread's trial runs.
-- `lifetime/support/counts.rs`, `settle_later`: `delete !` in `if !candidates.is_empty()` survives. The branch is the
+- `engine/lifetime/support/counts.rs`, `settle_later`: `delete !` in `if !candidates.is_empty()` survives. The branch is the
   one for a thread whose operation state has already been destroyed (a thread shutting down), where the settling runs
   inline instead of in the operation. With the `!` gone, it asks `trials` for nothing and leaves the candidates of a
   fall untried. No test runs code at that point of a thread's teardown.

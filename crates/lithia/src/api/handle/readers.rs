@@ -125,12 +125,16 @@ macro_rules! reader {
             }
 
             /// The one its children were last told, current once they are released; an output's is its host-node's
-            /// (spec §3.4, §3.7 rule 5).
+            /// ([spec §3.4], [§3.7] rule 5).
+            ///
+            /// [spec §3.4]: https://lilybw.com/lithia/spec/#34-state-and-error
+            /// [§3.7]: https://lilybw.com/lithia/spec/#37-outputs-and-fields
             pub fn get(&self) -> Ref<$value> {
                 $read(&self.watch.handle)
             }
 
-            /// The identity of the node it reads, as its handle's `id()` gives it (spec §5.1).
+            /// The identity of the node it reads, as its handle's `id()` gives it
+            /// ([spec §5.1](https://lilybw.com/lithia/spec/#51-identity-and-site)).
             pub fn id(&self) -> NodeId {
                 self.watch.id()
             }
@@ -181,7 +185,10 @@ macro_rules! reader {
 
         impl crate::api::handle::sealed::Sealed for $ty {}
 
-        /// A reader is a dependency that reruns its child only when what it reads changes (spec §3.4, §7.6).
+        /// A reader is a dependency that reruns its child only when what it reads changes ([spec §3.4], [§7.6]).
+        ///
+        /// [spec §3.4]: https://lilybw.com/lithia/spec/#34-state-and-error
+        /// [§7.6]: https://lilybw.com/lithia/spec/#76-outputs-and-sub-nodes
         impl Readable for $ty {
             type Value = $value;
             fn get(&self) -> Ref<$value> {
@@ -214,7 +221,8 @@ macro_rules! reader {
             }
         }
 
-        /// Ended once it has returned `None`, so `select!` can poll it without `fuse()` (spec §3.6).
+        /// Ended once it has returned `None`, so `select!` can poll it without `fuse()`
+        /// ([spec §3.6](https://lilybw.com/lithia/spec/#36-items-yield-and-changes)).
         impl FusedStream for $ty {
             fn is_terminated(&self) -> bool {
                 self.stream.as_ref().is_some_and(FusedStream::is_terminated)

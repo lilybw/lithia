@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: MPL-2.0
 
 //! Where a body yields: its direct `yield`s make it a generator, and those nested in a closure, an async block, an
-//! item or a macro call are refused (spec §4.6).
+//! item or a macro call are refused ([spec §4.6](https://lilybw.com/lithia/spec/#46-compile-errors)).
 
 use proc_macro2::{Span, TokenStream, TokenTree};
 use syn::visit::Visit;
@@ -12,7 +12,8 @@ use crate::diagnostics;
 use crate::macros::{is_node_macro, node_call_at};
 use crate::syntax::combine;
 
-/// Finds `yield` in a body: direct ones make a generator, nested ones are errors (spec §4.6).
+/// Finds `yield` in a body: direct ones make a generator, nested ones are errors
+/// ([spec §4.6](https://lilybw.com/lithia/spec/#46-compile-errors)).
 #[derive(Default)]
 pub struct YieldScan {
     depth: usize,
@@ -83,7 +84,7 @@ fn yield_in(tokens: TokenStream) -> Option<Span> {
 }
 
 /// Where a body first yields directly, which makes it a generator, or `None`; a `yield` nested in a closure, an async
-/// block, an item or a macro call is an error (spec §4.6).
+/// block, an item or a macro call is an error ([spec §4.6](https://lilybw.com/lithia/spec/#46-compile-errors)).
 pub fn scan_yields(visit: impl FnOnce(&mut YieldScan)) -> syn::Result<Option<Span>> {
     let mut scan: YieldScan = YieldScan::default();
     visit(&mut scan);
