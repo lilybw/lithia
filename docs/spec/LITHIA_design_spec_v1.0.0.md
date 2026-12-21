@@ -1,6 +1,6 @@
 # LITHIA design spec v1.0.0
 
-2026-12-20 · Lily
+2026-12-21 · Lily
 
 What changed in each version is in [`CHANGELOG.md`](https://github.com/lilybw/lithia/blob/nightly/CHANGELOG.md). This spec states the design as it
 stands; the validation cases it names live in `crates/validation`, the details of how lithia is verified in
