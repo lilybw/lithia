@@ -1680,7 +1680,7 @@ Every node carries its `Site` (4.3): file, line, column, module, function and th
 | A cycle cut a writer that holds a value | warn | the writer's site and the written node's, at the head of the chain; for a cut decided as a node is seeded (a creation, a reflow, a rerun), the seeded node |
 | A dropped value or body panicked | warn | panic message |
 | A deferred function panicked | warn | panic message |
-| A run created a key twice at one site | warn | the site; the nodes are matched in creation order (10.1) |
+| A run created a key twice at one site | warn, once for the run | the site; the nodes are matched in creation order (10.1) |
 | A `batches: WHOLE` node ran before every epoch reached it whole, after 64 became ready while it waited | warn | the bound; once per site (7.2) |
 | Node failed through its parents | debug | the first parent failure |
 | A key outside any body, which has nothing to reclaim | debug | the site; the node is created as usual (3.2) |
@@ -1702,7 +1702,7 @@ Devtools are out of scope and on the roadmap (16).
 
 ## 13. Validation cases
 
-Case A is the agreed acceptance case. Cases B to CM pin down the rules above, and most rules cite the cases that pin them; where a case and the rules disagree, the rules win and the case is corrected.
+Case A is the agreed acceptance case. Cases B to CQ pin down the rules above, and most rules cite the cases that pin them; where a case and the rules disagree, the rules win and the case is corrected.
 
 Each case is a test in the `lithia-validation` crate (`crates/validation`), written as the rules require, in a file of its own in `tests/validation` named for its letter and subject; together they build one test binary, `tests/validation/main.rs`. `tests/compile.rs` compiles the programs of Cases AH and CI and Case CF's refused form, beside the compile errors of 4.6. Case CJ is a test binary of its own, `tests/named_types`, with its programs in `compiles` and `compile_errors/named_types`; the crate's library is the other crate whose types it names, with sites in files it includes, one its build script writes, and doctests of its own. Case CM is the crate `renamed` (`crates/validation/renamed`), which names lithia-core `reactive`.
 
@@ -1801,6 +1801,10 @@ All 91 cases pass on Linux (x86-64 and ARM), macOS and Windows, repeatedly, in d
 | CK | `#[lithia::main]` and `#[lithia::test]` take tokio's attribute, arguments and all: the entry task's writes of one poll form one batch on a multi-threaded runtime, a current-thread one and one tokio names, and the bare attributes reach tokio through lithia in a crate whose `tokio` is not tokio, a bare test on a multi-threaded runtime | `ck_entry_takes_tokios_attribute.rs` |
 | CL | A node's state and error are read, depended on and streamed apart: a reader of either reruns only when it changes, a reader of the value for neither, and the error is kept while a rerun is pending | `cl_state_and_error.rs` |
 | CM | A crate that depends on lithia-core as `reactive`, with no crate named `lithia`, builds every form, named types, outputs, keyed and async nodes and the entry attributes, through `::reactive`, and its calls written `reactive::node!` are sites named by their `let`s | `crates/validation/renamed` |
+| CN | A keyed creation reclaims a node only if it reads the same sub-nodes of each parent: a dependency moved to another output of one host-node makes a new node, which reruns on the output it reads | `cn_keyed_reclaim_by_read_masks.rs` |
+| CO | A run its runtime drops while it waits is told as a failure, `Pending` then `Failed`, and never `Ready` first, to a reader on another runtime | `co_runtime_shutdown_told_failed.rs` |
+| CP | An output's first emit moves its state from `Pending` to `Ready` though its host-node stays `Ready`, and a reader of the output's state reruns then | `cp_first_emit_moves_state.rs` |
+| CQ | A node its parents keep failing keeps its failure while the causes stay the same failures: its error does not change and no reader of it reruns | `cq_failure_kept_while_causes_stay.rs` |
 
 ## 14. Temporarily tolerated behavioural inconsistencies
 
