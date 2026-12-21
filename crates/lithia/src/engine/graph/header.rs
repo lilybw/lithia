@@ -461,21 +461,7 @@ impl Header {
 mod tests {
     use super::*;
     use crate::api::handle::SourceNode;
-    use crate::api::options::Options;
-    use crate::api::site::SiteCounter;
-    use crate::expand::options::Implicit;
-
-    fn here() -> &'static str {
-        "tests"
-    }
-
-    static HELD: SiteCounter = SiteCounter::new();
-    static SITE: Site = Site::__new(file!(), line!(), column!(), module_path!(), here, "source", "", "", &HELD);
-
-    /// A source node, which needs no runtime.
-    fn source() -> SourceNode<u32> {
-        crate::expand::create::source(&SITE, 0, Options::new(Shape::new()), |_: Implicit<u32>| None)
-    }
+    use crate::engine::fixtures::{SITE, source};
 
     /// Puts `header` in the phase `bits`, with an error record if `record`.
     fn put(header: &Header, bits: u32, record: bool) {
@@ -518,7 +504,9 @@ mod tests {
         let node: SourceNode<u32> = source();
         let erased: NodeRef = node.node.erased();
         let header: &Header = erased.header();
-        for (was, then) in [(0, 0), (PENDING, PENDING | SHOWN_PENDING), (FAILED | ERRORED, FAILED | ERRORED), (GHOST, GHOST)] {
+        for (was, then) in
+            [(0, 0), (PENDING, PENDING | SHOWN_PENDING), (FAILED | ERRORED, FAILED | ERRORED), (GHOST, GHOST)]
+        {
             put(header, was, false);
             header.show_pending();
             assert_eq!(header.phase(), then, "from phase {was}");

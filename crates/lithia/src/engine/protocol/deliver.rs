@@ -402,3 +402,59 @@ fn deliver_for_run(run: &Arc<RunControl>, batch: Batch) -> Epochs {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::engine::fixtures::source;
+    use crate::engine::graph::ids::stamp;
+    use crate::engine::graph::node::WeakNodeRef;
+
+    #[test]
+    fn upgraded_nodes_are_live_ones_once_each_by_id_with_their_newest_stamp() {
+        let (handle_a, handle_b, handle_gone): (crate::api::handle::SourceNode<u32>, _, _) =
+            (source(), source(), source());
+        let (a, b, gone): (NodeRef, NodeRef, NodeRef) =
+            (handle_a.node.erased(), handle_b.node.erased(), handle_gone.node.erased());
+        let (first, second, third): (Stamp, Stamp, Stamp) = (stamp(), stamp(), stamp());
+        let weak_gone: WeakNodeRef = Arc::downgrade(&gone);
+        let gone_id: NodeId = gone.header().id;
+        drop((gone, handle_gone));
+        let entries: Vec<(WeakNodeRef, NodeId, Stamp)> = vec![
+            (Arc::downgrade(&b), b.header().id, second),
+            (Arc::downgrade(&a), a.header().id, third),
+            (weak_gone, gone_id, first),
+            (Arc::downgrade(&a), a.header().id, first),
+            (Arc::downgrade(&b), b.header().id, first),
+        ];
+        let up: Upgraded = upgrade_sorted(entries);
+        let seen: Vec<(NodeId, Stamp)> =
+            up.iter().map(|(node, newest): &(NodeRef, Stamp)| (node.header().id, *newest)).collect();
+        assert_eq!(seen, vec![(a.header().id, third), (b.header().id, second)]);
+    }
+
+    #[test]
+    fn written_nodes_are_live_ones_once_each_with_the_newest_stamp_and_every_sub_node_changed() {
+        let (handle_a, handle_b, handle_gone): (crate::api::handle::SourceNode<u32>, _, _) =
+            (source(), source(), source());
+        let (a, b, gone): (NodeRef, NodeRef, NodeRef) =
+            (handle_a.node.erased(), handle_b.node.erased(), handle_gone.node.erased());
+        let (first, second): (Stamp, Stamp) = (stamp(), stamp());
+        let (one, two): (SubNodeSet, SubNodeSet) = (SubNode::value(0).into(), SubNode::STATE.into());
+        let weak_gone: WeakNodeRef = Arc::downgrade(&gone);
+        let gone_id: NodeId = gone.header().id;
+        drop((gone, handle_gone));
+        let changed: Changed = smallvec::smallvec![
+            (Arc::downgrade(&b), b.header().id, first, one),
+            (Arc::downgrade(&a), a.header().id, second, one),
+            (weak_gone, gone_id, first, one),
+            (Arc::downgrade(&a), a.header().id, first, two),
+        ];
+        let up: Written = upgrade_writes(changed);
+        let seen: Vec<(NodeId, Stamp, SubNodeSet)> = up
+            .iter()
+            .map(|(node, newest, sub_nodes): &(NodeRef, Stamp, SubNodeSet)| (node.header().id, *newest, *sub_nodes))
+            .collect();
+        assert_eq!(seen, vec![(a.header().id, second, one.union(two)), (b.header().id, first, one)]);
+    }
+}

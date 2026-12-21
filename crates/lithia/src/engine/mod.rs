@@ -6,6 +6,8 @@
 pub(crate) mod context;
 pub(crate) mod diag;
 pub(crate) mod exec;
+#[cfg(test)]
+pub(crate) mod fixtures;
 pub(crate) mod graph;
 pub(crate) mod lifetime;
 pub(crate) mod protocol;

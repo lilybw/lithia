@@ -238,6 +238,25 @@ fn entry(scope: &Arc<Scope>, due: Due, framed: bool) -> (Arc<Epoch>, Entry) {
 }
 
 #[test]
+fn an_entry_waits_to_be_decided_until_it_is_runnable_or_framed_or_waits_on_a_parent() {
+    let scope: Arc<Scope> = Scope::new();
+    for (due, framed, undecided) in [
+        (Due::empty(), true, true),
+        (Due::FIRST, true, true),
+        (Due::FIRST | Due::REFLOW | Due::FORCE, true, true),
+        (Due::RUNNABLE, true, false),
+        (Due::FRAMING, true, false),
+        (Due::RUNNABLE | Due::FRAMING, true, false),
+    ] {
+        let (_epoch, entry): (Arc<Epoch>, Entry) = entry(&scope, due, framed);
+        assert_eq!(entry.is_undecided(), undecided, "due {due:?}");
+    }
+    let (_epoch, mut waiting): (Arc<Epoch>, Entry) = entry(&scope, Due::empty(), true);
+    waiting.waiting.add(0);
+    assert!(!waiting.is_undecided(), "waiting on a parent");
+}
+
+#[test]
 fn a_creator_decides_a_child_while_an_entry_is_undecided_or_a_run_is_coming() {
     let scope: Arc<Scope> = Scope::new();
     let child: crate::api::handle::SourceNode<u32> = source();

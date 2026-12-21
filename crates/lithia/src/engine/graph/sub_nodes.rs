@@ -234,6 +234,13 @@ mod tests {
         for count in 1..=SubNode::VALUES {
             let versions: Arc<SubNodeStamps> = SubNodeStamps::new(count, false);
             assert!(versions.stamps.len() >= needed(count, true), "{count} sub-nodes");
+            // At the smallest of a few sizes that holds them: a larger one costs every such node its memory.
+            let slack: usize = needed(count, true) / 2 + 3;
+            assert!(
+                versions.stamps.len() <= needed(count, true) + slack,
+                "{count} sub-nodes in {} slots",
+                versions.stamps.len()
+            );
             let stamp: Stamp = crate::engine::graph::ids::stamp();
             versions.set(SubNodeSet::values(count).union(SubNodeSet::STATE_AND_ERROR), stamp);
             assert_eq!(versions.newest(SubNode::value(count - 1).into()), stamp);

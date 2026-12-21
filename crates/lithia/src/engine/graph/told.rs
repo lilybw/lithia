@@ -192,3 +192,50 @@ impl NodeHandle {
         self.0.header().told_error()
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::engine::fixtures::{SITE, source};
+
+    #[test]
+    fn a_failed_node_tells_each_new_error_though_its_kind_stays() {
+        let node: crate::api::handle::SourceNode<u32> = source();
+        let erased: crate::engine::graph::node::NodeRef = node.node.erased();
+        let header: &Header = erased.header();
+        let fail = |message: &str| {
+            header.phase.store(phase::FAILED | phase::ERRORED, Ordering::SeqCst);
+            header.error.update(|slot: &mut Option<Arc<Failure>>| *slot = Some(Arc::new(Failure::new(message, SITE))));
+        };
+        assert!(!header.tell().is_some(), "ready, as it was told");
+        fail("first");
+        assert!(header.tell().is_some());
+        assert!(!header.tell().is_some(), "told already");
+        fail("second");
+        assert!(header.tell().is_some(), "another error of the same kind");
+        assert!(!header.tell().is_some());
+        header.phase.store(0, Ordering::SeqCst);
+        header.error.update(|slot: &mut Option<Arc<Failure>>| *slot = None);
+        assert!(header.tell().is_some(), "ready again, with no error");
+    }
+
+    #[test]
+    fn a_node_is_told_the_kind_its_phase_names() {
+        let node: crate::api::handle::SourceNode<u32> = source();
+        let erased: crate::engine::graph::node::NodeRef = node.node.erased();
+        let header: &Header = erased.header();
+        let (pending, shown): (u32, u32) = (phase::PENDING, phase::SHOWN_PENDING);
+        for (bits, kind) in [
+            (0, Told::READY),
+            (pending, Told::READY),
+            (shown, Told::READY),
+            (pending | shown, Told::PENDING),
+            (phase::FAILED, Told::FAILED),
+            (phase::FAILED | pending | shown, Told::FAILED),
+            (phase::GHOST, Told::GHOST),
+            (phase::GHOST | phase::FAILED | pending | shown, Told::GHOST),
+        ] {
+            assert_eq!(header.told_kind(bits), kind, "phase {bits}");
+        }
+    }
+}
