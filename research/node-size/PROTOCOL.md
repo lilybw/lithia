@@ -8,31 +8,36 @@ experiment's result exists.
 
 ## Instrument
 
-The [profiling suite](../profiling/README.md) as it stands on the hub at `ab8d61f`, frozen from there on.
-That commit changed one thing in it: the layout stage's list of reported types finds the sub-node box by
-its current name, `SubNodeRecord`, which it had missed since the box was renamed, and finds `Lifetime` as
-`Sustainers` too, so that it still reports it if the base moves to the renamed head (README). The same
-change belongs on `research-and-development`.
+The [profiling suite](../profiling/README.md) as it stands on the hub at `24c1392`, frozen from there on. Two
+commits on the hub changed it, before any experiment: `ab8d61f` has the layout stage's list of reported
+types find the sub-node box by its current name, `SubNodeRecord`, which it had missed since the box was
+renamed, and `Lifetime` as `Sustainers` too; `24c1392` adds four kinds to the stage's `hold` program (a
+keyed source and a derived node created in a run, a finished async source block, an effect that writes a
+source), the kinds a record per kind gives parts of their own. Both belong on `research-and-development`
+too.
 
 | stage | measures | used for |
 |---|---|---|
-| `layout` | every reported type's size, alignment and padding (rustc's `-Z print-type-sizes`); the bytes and allocations one node of each of six kinds keeps while it lives (DHAT, `hold` at 128 and 1 024 nodes) | the goal variable |
+| `layout` | every reported type's size, alignment and padding (rustc's `-Z print-type-sizes`); the bytes and allocations one node of each of ten kinds keeps while it lives, by the line that asked (DHAT, `hold` at 128 and 1 024 nodes) | the goal variable |
 | `allocations` | DHAT on the creation and letting-go cases: allocations and bytes by site, one iteration | where a creation's allocations go, kept and transient |
-| `times` | each case natively at 1 and 2 CPUs, repeats interleaved with the base's | guard: time |
-| `trace` | callgrind on one CPU: instructions, L1 misses and locked instructions by phase | guard: instructions and cache misses |
+| `compile` | `node!`'s time to check and build one invocation, and what it expands to | guard: compile time |
+| `times` | each case natively at 1 and 2 CPUs, repeats interleaved with the base's | guard, incidental: time |
+| `trace` | callgrind on one CPU: instructions, L1 misses and locked instructions by phase | guard, incidental: instructions |
 
-- The survey (step 1): `run.py --label base --stages layout,allocations,times --cases
+- The survey (step 1), on `2571147`: `run.py --label base --stages layout,allocations,times --cases
   create,store-create,create-writer,mesh-create,hub-drop,store --cpus 1,2 --repeats 3`, published in
   [survey/profile/cloud](survey/profile/cloud/report.md); and the base against itself,
   `run.py --label base-self --against 6a232b3 --stages times,layout --cases
   create,store-create,mesh-create,hub-drop --cpus 1,2 --repeats 5`, in
   [survey/profile/cloud-self](survey/profile/cloud-self/diff.md). The first ran on the suite before
   `ab8d61f`, so its report lacks the sub-node box's row; the second has it.
-- An experiment (step 6): `run.py --against <BASE> --stages layout,allocations,times --cases
-  create,store-create,create-writer,mesh-create,hub-drop,store --cpus 1,2 --repeats 5 --publish
-  research/node-size/<name>/profile/cloud`, and `run.py --against <BASE> --stages trace --cases
-  deep,broad,avoidable,create,store,cell-outputs,hub-drop,mesh-create` for its instructions. An experiment
-  that moves fields a run reads (hypotheses 1, 3, 4 and 7) runs the trace stage on every case.
+- The baseline (step 5.1), on `d9373ff` with the frozen suite: `run.py --label base-renamed --stages
+  layout,allocations --cases create,store-create,create-writer,hub-drop,mesh-create`, in
+  [survey/profile/cloud-renamed](survey/profile/cloud-renamed/report.md).
+- An experiment (step 6) runs the hub's suite from a checkout of the hub on its branch's engine:
+  `run.py --engine <branch> --against <BASE> --stages layout,allocations,compile --cases
+  create,store-create,create-writer,hub-drop,mesh-create`, publishing into its folder; the trace and times
+  stages are optional, their figures incidental. Each experiment's bundle gives its exact commands.
 - The machine, `cloud`: an Intel Xeon at 2.30 GHz with two cores that other work shares, Ubuntu 24.04.5,
   glibc 2.39, rustc 1.97.0, the system allocator. glibc 2.39 keeps requests up to 1 032 bytes in a
   per-thread cache of 7 blocks for each size (`glibc.malloc.tcache_max`, `tcache_count`).
@@ -49,38 +54,42 @@ change belongs on `research-and-development`.
   [cloud-self](survey/profile/cloud-self/diff.md), whose two engines are separate checkouts). A change in a
   kind's bytes counts at any size, once the experiment's layout stage gives the same figure twice.
 - **A result** lowers at least one kind's bytes and raises no kind's bytes or allocations, or names each
-  rise and weighs it. The record's allocation, `ArcInner<Node<u64>>`, is read against two thresholds:
-  1 032 bytes, the largest request glibc keeps in its per-thread cache, and 1 024 bytes, the top of
-  mimalloc's class below 1 280. The record-size test is re-enabled at 1 008 bytes for
-  `Node<u64>` with `test-util`, which keeps the record's allocation within 1 024 bytes in every build.
-- **Instructions** under callgrind count when a case moves by more than 1%; they don't depend on the
-  machine's load, so they are the measure of what a change costs a run or a creation on one core.
-- **Allocations and bytes per iteration** at 1 CPU are exact for `create`, `store-create`, `create-writer`,
-  `hub-drop` and `store` (the same in every repeat and both builds); `mesh-create` varies by about 0.3%
-  (5 436 to 5 453), with the order its trials run in.
-- **Times** count only where the fastest-to-slowest ranges of the two engines don't overlap, the suite's
-  rule. On this machine one engine's range spans 20-140% of its median, and two builds of the same engine
-  gave medians up to 9% apart, with their fastest repeats within 2%. A time effect smaller than about 40%
-  therefore can't be seen here; such effects are read from instructions, and an effect expected only on
-  many cores (memory touched per creation, spec §15) is **awaiting** until a 16-core machine runs the
-  `scaling` bench's `create-source` rows.
+  rise and weighs it. The record's allocation is read against the allocators' classes: 1 032 bytes, the
+  largest request glibc keeps in its per-thread cache, and mimalloc's classes (1 024, 768, 640, 512, 448,
+  384 bytes, …). The record-size test is re-enabled with whatever limit the adopted structure holds each
+  kind to.
+- **Guard variables are reported and weighed, not deciding.** This is not a performance round. Instructions
+  under callgrind (exact; a move beyond 1% is reported), allocations and bytes per iteration (exact at 1 CPU
+  but in `mesh-create`, which varies by about 0.3% with the order its trials run in) and `node!`'s compile
+  time are put to the maintainer beside the bytes. Times on this machine spread 20-140% within one
+  engine's repeats and can show only effects of about 40% or more; they are reported where measured and
+  read with that noise.[^cores]
+
+[^cores]: Effects expected only on many cores, such as the memory each creation touches (spec §15), would
+    need a 16-core machine; they are not a priority of this round.
 
 ## Project boundaries and guard variables
 
-lithia's, as the optimization protocol lists them, and these of the round's own:
+The maintainer's rule for this round (2026-12-21): **behaviour and the public API are the hard guards.**
 
-- **Boundary: public types keep their shape.** Handles keep their public fields' types (`SourceNode<K>`'s
-  `node: NodeOf<SourceNode<K>>` and the like), `Send + Sync`, and `Ref`'s size assertion. A handle's
-  size is not API, so its inside may change.
-- **Boundary: no global allocator or arena.** lithia doesn't choose the program's allocator, and a pool of
-  node records shared by the process would be new global state.
-- **Guard: no type in the layout table grows** unless the experiment names it and the bytes it saves
-  elsewhere.
-- **Guard: allocations per node created and freed**, 13.0 in `create` and 12.0 in `hub-drop`, and bytes
-  allocated per node created, 1 793 in `create`: a split that saves bytes kept but adds an allocation to
-  a common creation counts against itself.
-- **Guard: a run's instructions** on the cases that create nothing (`deep`, `broad`, `avoidable`, `store`,
-  `cell-outputs`): a field moved out of the record costs a pointer's load wherever it is read.
+- **Behaviour:** the validation cases (A–CL, spec §13), the spec's stated behaviour, the compile-error tests
+  of the misuses spec §4.6 lists, and that nothing leaks (`live_nodes`).
+- **The public API:** the public outline of lithia and of lithia-macro (`tools/outline.py show … --pub`) is
+  the base's, and `access.py --check` passes; handles keep their public fields' types and stay
+  `Send + Sync`.
+- **lithia's standing rules:** stable Rust on the pinned toolchain; no new global state, so no process-wide
+  pool or arena of records; no constraints on `node!`; the same rule everywhere; unsafe code only by
+  named exception, with its reason, checked by Miri at adoption.
+- **Free to rewrite:** loom models, TLA+ models and their recorded counts, unit and edge tests that reach
+  the engine's insides, kept mutations, mutants exclusions and internal tooling (not the instrument). An
+  experiment may disable those that no longer compile against a new structure, listing each in its
+  write-up; they are rewritten for adoption (step 9), where the full verification runs. Their rewriting
+  counts against no design.
+- **One role per field:** no field of the record serves two roles, such as two states that exclude each
+  other.
+- **Guard variables** (reported, weighed at step 8): no type grows unless the experiment names it and what
+  it saves elsewhere; allocations per node created (13.0 in `create`, 12.0 in `hub-drop`); `node!`'s
+  compile time per invocation; instructions on the cases that create nothing.
 
 ## Shared resources
 
@@ -94,6 +103,6 @@ lithia's, as the optimization protocol lists them, and these of the round's own:
 
 | experiment | status | verdict | hypothesis |
 |---|---|---|---|
-| `record-under-1k` | planned, wave 1; waits for the cull's approval | | 1, 2 |
-| `fewer-allocations` | planned, wave 1; waits for the cull's approval | | 6 |
-| `cold-parts` | planned, wave 2, after wave 1 reports | | 3 |
+| [`parts-per-kind`](parts-per-kind/README.md) | bundle written (step 5); not started | | 3, widened |
+| `record-under-1k` | dropped before it started: hypothesis 1 gives a field two roles; 2 waits for `parts-per-kind` | | 1, 2 |
+| `fewer-allocations` | waits for `parts-per-kind` | | 6 |

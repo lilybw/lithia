@@ -5,7 +5,8 @@
 
 Step 3's hypotheses, from [the survey](survey/README.md) of the base `2571147` and the sources in
 [design](design/README.md), each with its idea, evidence, expected effect and disproof, what it puts at risk
-and its cost; then step 4's cull. Figures are bytes asked unless they say "served", which is as glibc 2.39
+and its cost; then step 4's cull, as proposed and as [the maintainer decided it](#maintainers-decisions-2026-12-21).
+Figures are bytes asked unless they say "served", which is as glibc 2.39
 or mimalloc would serve them ([PROTOCOL](PROTOCOL.md#instrument)). The reference kinds are a source (1 128
 bytes asked, 1 152 served by glibc, 1 376 by mimalloc) and a derived node run once (1 384, 1 488, 1 640).
 
@@ -52,31 +53,35 @@ body's captures.
   Framing), whose tests and validation cases cover both empty cases.
 - **Cost:** small: `header.rs`, `reclaim.rs`, `create.rs`.
 
-## 3. Cold state in parts made only for the nodes that use it
+## 3. A record composed of the parts each kind of node needs
 
-- **Idea:** move the header's rarely used fields into two parts the record points to, made only for nodes
-  that need them. (a) Decided at creation, `Option<Box<…>>` made by `new_node`: the keyed state but its
-  `undecided` flag (64), `creator` and `lineage` (16), `targets` (16), `held_by` (24), `lease` (16) and
-  `block_run` (8), about 140 bytes. (b) Under the scheduling lock, made by a node's first creation:
-  `generation`, `keyed`, `holdover`, `root_lineage`, `gated` and `suppress_in`, 128 bytes. `writers` and
-  `changes`, which arise after creation, may follow (a) behind a lazily set pointer if the measurements
-  favour it.
+As proposed, this hypothesis moved the header's rarely used fields into two boxed parts (about 250 bytes). The
+maintainer widened it (2026-12-21): different headers for different kinds of node, built as a record composed
+at compile time of the parts each kind needs.
+
+- **Idea:** split the record into a core every node has (identity, state and the read path, its children,
+  the counts that keep it alive, the scheduling lock) and parts, each present only in the kinds that need it.
+  Parts the `node!` form decides are chosen at compile time and take no bytes where absent: a body and its
+  run state (derived nodes, async blocks, a source with outputs; a plain source is never framed or seeded,
+  `write.rs`), parents and their edges, a comparator, a keyed identity, the targets a body writes, an async
+  block's run and lease, outputs. Parts only a run can decide (created in a run, a creator's generations,
+  the writers of a target, change streams) are made when they arise, since deciding them at compile time
+  would restrict bodies. Each field has one role.
 - **Evidence:** survey, [who uses what](survey/README.md#who-uses-what): about 360 bytes of the header serve
-  keyed nodes, creators, writers, streams and async blocks; a plain source or derived node uses none of
-  them. Structure splitting by measured use cut cache misses 10-27% in Chilimbi et al., PLDI 1999; Vue
-  3.5's reactivity rewrite cut its memory 56% ([design](design/README.md#fields-few-nodes-use-in-every-node)).
-- **Expected effect:** a plain node's record about 250 bytes less. From the base alone, its allocation about
-  790, mimalloc's 896-byte class (384 bytes less served); with hypotheses 1 and 2, about 710, the
-  768-byte class: 512 bytes less served than the base, 31% of a derived node, and 336 with glibc.
-  A keyed node, a node created in a run, a writer or an async block gains one allocation for (a); a
-  creator one for (b), once. **Disproved** if a plain source's or derived node's bytes fall by less than
-  200, or creating in a run (`create-writer`, `rerun-children`, the keyed-rows benchmark) takes more than one allocation
-  more per created node or 2% more instructions, or a run that creates nothing takes 1% more.
-- **At risk:** creator order and generations (spec §7.2, §10.1) and their models (`Lifetimes.tla`'s H1 has
-  creations take back their edges under the creator's lock, which (b) keeps); keyed reclaim; the guard
-  on allocations per node created. A pointer's load is added wherever a moved field is read.
-- **Cost:** large: `header.rs`, `sched/mod.rs`, `create.rs`, `keyed.rs`, `reclaim.rs`, the lifetime and
-  generation code.
+  keyed nodes, creators, writers, streams and async blocks, and 178 of run state, 72 of parent edges and the
+  body's 56 serve nothing in a plain source. Structure splitting by measured use (Chilimbi et al., PLDI
+  1999); an ECS keeps entities with the same set of components together, one archetype for each
+  combination ([design](design/README.md#fields-few-nodes-use-in-every-node); the bundle's sources).
+- **Expected effect:** a plain source's record allocation about 400 bytes (mimalloc's 448-byte class or
+  below, from 1 280), a plain derived node's about 700 (the 768-byte class); every kind keeps no more bytes
+  than at the base, and a keyed node, a node created in a run, a creator or a writer target gains at most
+  one allocation for the parts made when they arise. **Disproved** if a plain source's record allocation
+  stays above 512 bytes or a plain derived node's above 768, or any kind keeps more bytes than at the base.
+- **At risk:** nothing the maintainer guards beyond behaviour and the public API: a typed handle must reach
+  its node's value without naming the parts, and the engine must reach every part through the nodes it
+  holds type-erased. Loom and TLA+ models, tests and kept mutations may be rewritten to follow.
+- **Cost:** large: the record, the header, the scheduling state, node creation and the macro's choice of
+  parts; the [bundle](parts-per-kind/README.md) lays out the designs.
 
 ## 4. One word for the stamp record's pointer
 
@@ -184,7 +189,9 @@ body's captures.
   "test-util")]` already, so a release build pays nothing for them (8 bytes with the feature, spec §15).
 - **Expected effect:** none in release builds.
 
-## Cull (step 4)
+## Cull (step 4), as proposed
+
+The [maintainer's decisions](#maintainers-decisions-2026-12-21) below replace its waves.
 
 Each hypothesis's worth if it succeeded and were adopted: the share of the goal variable it addresses
 times the part it removes, against its cost and what it puts at risk. Derived node, run once:
@@ -229,4 +236,23 @@ times the part it removes, against its cost and what it puts at risk. Derived no
 - **12** has nothing left to do: both test-only fields are gated already: dropped.
 
 Waves: the first runs `record-under-1k` (1, 2) and `fewer-allocations` (6) in parallel; the second runs
-`cold-parts` (3) once the first has reported. The maintainer approves this cull before either starts.
+`cold-parts` (3) once the first has reported. The maintainer approves this cull before either starts; she
+decided it with the changes below.
+
+## Maintainer's decisions (2026-12-21)
+
+The maintainer decided the cull with these changes, which replace the waves above:
+
+| # | decision | reason |
+|---|---|---|
+| 1 | **dropped** | each field of the record has one role; the run slot and the handover sharing a field gives one field two |
+| 3 | **go first**, widened to a record per kind, experiment [`parts-per-kind`](parts-per-kind/README.md) | different headers for different kinds, composed at compile time; this restructuring changes what every other hypothesis would touch, so it comes first |
+| 2, 6 | **after 3**, if they still apply | `value_type`, `chain_root`, the parent lists and the effect's value may land in parts of their own, which would change or settle them |
+| 4, 5, 7, 8 | later, as above | |
+| 9-12 | dropped, as above | |
+
+- This is not a performance round: the goal is the record's structure and the bytes each kind keeps, and
+  performance gains are incidental. Many-core effects (hypothesis 7's, the memory a creation touches) are
+  not a priority.
+- Rewriting tests, loom and TLA+ models, kept mutations or internal tooling counts against no hypothesis;
+  behaviour and the public API are the hard guards.
