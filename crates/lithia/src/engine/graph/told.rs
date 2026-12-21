@@ -48,6 +48,16 @@ impl Told {
         if error { state.with(SubNode::ERROR) } else { state }
     }
 
+    /// The state a told kind names.
+    fn state_of(kind: u8) -> State {
+        match kind {
+            Told::PENDING => State::Pending,
+            Told::FAILED => State::Failed,
+            Told::GHOST => State::Ghost,
+            _ => State::Ready,
+        }
+    }
+
     /// The copy of this read without the lock: the kind, and whether an error was told.
     pub(super) fn word(&self) -> u32 {
         u32::from(self.kind) | if self.error.is_some() { Told::ERRORED } else { 0 }
@@ -58,12 +68,13 @@ impl Header {
     /// The node's state as its children were last told it, which its readers see: never one it passes through
     /// untold, such as a synchronous run's `Pending`; a ghost shows what its `disposed` option names (spec §3.4, §5.3).
     pub(crate) fn state(&self) -> State {
-        match self.stamps.last_told_kind() {
-            Told::PENDING => State::Pending,
-            Told::FAILED => State::Failed,
-            Told::GHOST => State::Ghost,
-            _ => State::Ready,
-        }
+        Told::state_of(self.stamps.last_told_kind())
+    }
+
+    /// The state and error a tell would tell now: the kind its phase decides, and its error (spec §7.6).
+    #[cfg(lithia_loom)]
+    pub(crate) fn held(&self) -> (State, Option<Arc<Failure>>) {
+        (Told::state_of(self.told_kind(self.phase())), self.error())
     }
 
     /// The error its children were last told, which its readers see (spec §3.4, §7.6).
@@ -76,6 +87,8 @@ impl Header {
     #[inline(always)]
     pub(crate) fn tell(&self) -> Stamp {
         // The caller wakes their streams, once it holds no scheduling lock (spec §11.4 step 1).
+        // After the caller's change of the phase, before the copy of what was told is read (spec §11.4 step 1).
+        crate::engine::sync::seq_cst_handshake();
         let bits: u32 = self.phase();
         // A state of the kind last told, with no error now or then, is tested without the lock.
         if self.stamps.told_already(self.told_kind(bits), bits & phase::ERRORED != 0) {
@@ -138,6 +151,7 @@ impl SubNodeStamps {
         // Busy before the state is read: a tell whose change this read misses finds it busy, takes the lock after this
         // one and tells its change, where finding it told already it would leave this one's record (spec §11.4 step 1).
         let word: u32 = self.told_kind.fetch_or(Told::BUSY, Ordering::SeqCst);
+        crate::engine::sync::seq_cst_handshake();
         let now: Told = now();
         let kind: u8 = u8::try_from(word & Told::KIND).unwrap_or(Told::READY);
         let changed: SubNodeSet = self.told_error.with(|error: Option<&Failure>| Told::changed(kind, error, &now));
@@ -147,12 +161,13 @@ impl SubNodeStamps {
         }
         // What is told first, its stamp after, as a value before its version: a run whose `ran_at` is at or above
         // the stamp reads it (spec §11.4 step 5). Under the lock, so the copy changes only where a locked compare would
-        // see the change.
+        // see the change, and busy until the stamp is set: a tell that finds it told already then finds its stamp too.
         let (now_word, error): (u32, Option<Arc<Failure>>) = (now.word(), now.error);
         let (was, ()): (Option<Arc<Failure>>, ()) = self.told_error.swap_then(error, || ());
-        self.told_kind.store(now_word, Ordering::SeqCst);
+        self.told_kind.store(now_word | Told::BUSY, Ordering::SeqCst);
         let stamp: Stamp = ids::stamp();
         self.set(changed, stamp);
+        self.told_kind.store(now_word, Ordering::SeqCst);
         drop(told);
         drop(was);
         stamp

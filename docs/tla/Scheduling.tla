@@ -65,7 +65,9 @@ CONSTANTS
     Feeds,      \* blocks with outputs (spec 3.7): a write changes one output and stops nothing; {} without
     Unemitted,  \* {<<node, x>>}: outputs not emitted when their node is made (spec 3.7 rule 5); {} without
     Items,      \* TRUE: a run notes the items of its parents it may have read part of (spec 3.7 rule 2)
-    ParentFilter \* TRUE: a write frames and releases only the readers of the sub-nodes it changed (spec 7.6)
+    ParentFilter, \* TRUE: a write frames and releases only the readers of the sub-nodes it changed (spec 7.6)
+    ToldState,  \* TRUE: each node's told state (told) is recorded where the engine tells it (graph/told.rs)
+    ReadsTold   \* TRUE: resilience reads its parents' told state, not their live one (parent_failures)
 
 Node == 1..N
 Derived == Node \ Sources
@@ -89,6 +91,9 @@ Procs == {<<"W", i>> : i \in 1..Len(Batches)}
 NoBodyWrites == \A n \in Node : Targets[n] \subseteq {n}
 Resilient == FailAny \cup FailAll = {}
 
+\* A write to a block clears its failure, which ToldState leaves out (README): no block fails there.
+ASSUME ReadsTold => ToldState
+ASSUME ToldState => Blocks \cap Panics = {}
 ASSUME /\ Creations \subseteq Derived /\ Blocks \subseteq Creations \cap Async /\ Keyed \subseteq {x[2] : x \in CreatedBy}
        /\ \A b \in Blocks : Parents[b] = {} /\ Creator(b) = 0
        /\ \A c \in Creations : Parents[c] \cap MadeBy(Creator(c)) = {}
@@ -142,13 +147,14 @@ VARIABLES
     hookFree, anomaly, glitch, uw,
     ghost, retired, reflowAt, dueAt, broken,
     made, unseeded, linkAt, started, undecided, refreshDue, killed, spent, down, shut, dwait,
-    sver, schg
+    sver, schg,
+    told
 
 \* Sub-nodes (spec 7.6): each one's change stamp (sver), and the sub-nodes each change changed (schg,
 \* <<node, stamp, sub-nodes>>, a history for the checks). Both stay empty without SubNodes.
 stampV == <<sver, schg>>
 timeV == <<clock, version, ranAt, relAt, readAt, stampV>>
-nodeX == <<wdef, failed, byPar, gated>>
+nodeX == <<wdef, failed, byPar, gated, told>>
 nodeV == <<ent, run, inh, queued, nodeX>>
 epV == <<epOn, epPar, own, sub, settled, wlog, hooks, scope, nextE>>
 workV == <<fr, plan, rl, sp, hk, cl, cd, sd, ev, rs>>
@@ -261,13 +267,14 @@ Solo(s) == \A c \in Desc(s) : Root(c) = s
 (* Node and work records, so Decide and Settle can be composed in one step. *)
 
 NS(n) == [ent |-> ent[n], run |-> run[n], inh |-> inh[n], q |-> queued[n], wd |-> wdef[n],
-          fd |-> failed[n], bp |-> byPar[n], gt |-> gated[n]]
+          fd |-> failed[n], bp |-> byPar[n], gt |-> gated[n], tk |-> told[n]]
 WK(p) == [rl |-> rl[p], sp |-> sp[p], hk |-> hk[p], cl |-> cl[p], rs |-> rs[p]]
 SetNS(n, s) ==
     /\ ent' = [ent EXCEPT ![n] = s.ent] /\ run' = [run EXCEPT ![n] = s.run]
     /\ inh' = [inh EXCEPT ![n] = s.inh] /\ queued' = [queued EXCEPT ![n] = s.q]
     /\ wdef' = [wdef EXCEPT ![n] = s.wd] /\ failed' = [failed EXCEPT ![n] = s.fd]
     /\ byPar' = [byPar EXCEPT ![n] = s.bp] /\ gated' = [gated EXCEPT ![n] = s.gt]
+    /\ told' = [told EXCEPT ![n] = s.tk]
 SetWK(p, w) ==
     /\ rl' = [rl EXCEPT ![p] = w.rl] /\ sp' = [sp EXCEPT ![p] = w.sp]
     /\ hk' = [hk EXCEPT ![p] = w.hk] /\ cl' = [cl EXCEPT ![p] = w.cl] /\ rs' = [rs EXCEPT ![p] = w.rs]
@@ -291,9 +298,20 @@ ReflowOnly(en, n) == en.rf /\ ~en.fo /\ en.nw <= ranAt[n]
 WholeDue(n, s) == /\ n \in Whole /\ ~s.run.on /\ ~s.q /\ ~WholeWait(n, s)
                   /\ (s.inh # EmptyF \/ \E x \in DOMAIN s.ent : s.ent[x].rn)
 
+\* With ToldState, the state a node's readers and children are told (graph/told.rs told_kind): a ghost's
+\* is what its disposed option names, failed under FAIL, else not; any other node's is failed or not.
+\* Pending is left out, as no step reads it, and an error is its failure's (README, the told state).
+KindOf(n, fd) == IF n \in ghost THEN IF n \in GhostFails THEN "ghost" ELSE "ready"
+                 ELSE IF fd THEN "failed" ELSE "ready"
+StateOf(n) == KindOf(n, failed[n])
+\* Header::tell, at a release site or a run's poll or end: the kind n's phase decides, read now, is told;
+\* fd is whether n is failed then, tk what was told before.
+TellTk(n, fd, tk) == IF ToldState THEN KindOf(n, fd) ELSE tk
+ToldNow(n, fd) == [told EXCEPT ![n] = TellTk(n, fd, @)]
+
 \* settle (protocol/propagate.rs): close the entry, wake the nodes it gated, queue a whole node's run
-\* once nothing it waits for is left; release the children unless a run still owes them. A join queues
-\* a whole node's run the same way.
+\* once nothing it waits for is left; release the children unless a run still owes them, telling them
+\* its state first. A join queues a whole node's run the same way.
 Settle(n, e, s, w) ==
     LET en == s.ent[e]
         Merge(r) == [r EXCEPT !.ca = Max(@, en.ca), !.wr = @ \cup en.wr, !.fm = @ \/ en.fm]
@@ -307,7 +325,8 @@ Settle(n, e, s, w) ==
         w0 == [w EXCEPT !.rs = @ \cup s.gt, !.sp = IF due THEN @ \cup {n} ELSE @]
         w1 == IF RunOwes(s, e) \/ InhOwes(s, e) THEN w0
               ELSE [w0 EXCEPT !.rl = @ \cup RelToC(n, e, en.ca, en.wr, en.fm)]
-    IN <<s2, [w1 EXCEPT !.cl[e] = @ + 1]>>
+        s3 == IF RunOwes(s, e) \/ InhOwes(s, e) THEN s2 ELSE [s2 EXCEPT !.tk = TellTk(n, s.fd, @)]
+    IN <<s3, [w1 EXCEPT !.cl[e] = @ + 1]>>
 
 \* entry_carry (protocol/propagate.rs): what a run taking or joined by an entry releases it with: its
 \* carry, raised to the node's version if that was published after the entry's change, by a run that
@@ -334,12 +353,15 @@ Join(n, e, s, w) ==
 Unreleased(s) ==
     IF s.run.on THEN \E f \in DOMAIN s.run.sv : ~s.run.sv[f].rel ELSE \E f \in DOMAIN s.inh : ~s.inh[f].rel
 
-\* parent_failures (protocol/propagate.rs): a ghost parent counts as failed under disposed: FAIL.
-FailedSeen(q) == IF q \in ghost THEN q \in GhostFails ELSE failed[q]
+\* parent_failures (protocol/propagate.rs): a ghost parent counts as failed under disposed: FAIL; with
+\* ReadsTold, as the engine does, a parent counts as its children were told it (Header::state).
+FailedLive(q) == IF q \in ghost THEN q \in GhostFails ELSE failed[q]
+FailedSeen(q) == IF ReadsTold THEN told[q] # "ready" ELSE FailedLive(q)
 \* A child sees its parent's failure through whatever sub-nodes it reads, emitted or not (3.7 rule 5).
 FailedFor(c, q) == FailedSeen(q)
-GivesWay(n) ==
-    LET F == {q \in Parents[n] : FailedFor(n, q)} IN F # {} /\ (n \in FailAny \/ (n \in FailAll /\ F = Parents[n]))
+\* n's resilience gives way to the failures of its parents in F.
+GivesWayTo(n, F) == F # {} /\ (n \in FailAny \/ (n \in FailAll /\ F = Parents[n]))
+GivesWay(n) == GivesWayTo(n, {q \in Parents[n] : FailedFor(n, q)})
 Supersede(r) == IF r.on /\ ~r.restart THEN [r EXCEPT !.restart = TRUE, !.cx = TRUE] ELSE r
 
 \* decide (protocol/propagate.rs): a ready entry is cut, fails its node through its parents, settles
@@ -396,6 +418,7 @@ SettleAll(n, es, s, w) ==
     IF es = <<>> THEN <<s, w>> ELSE LET r == Settle(n, Head(es), s, w) IN SettleAll(n, Tail(es), r[1], r[2])
 
 \* close_served (protocol/lifecycle.rs): unreleased records release their children unchanged; tokens close.
+\* It tells the node's state first, whether or not a record is left (its callers' ToldNow and TellTk).
 CloseServed(n, sv, w) ==
     [w EXCEPT !.rl = @ \cup UNION {RelToC(n, e, sv[e].ca, sv[e].wr, sv[e].fm) : e \in {x \in DOMAIN sv : ~sv[x].rel}},
               !.cl = [e \in Epoch |-> @[e] + (IF e \in DOMAIN sv THEN sv[e].tok ELSE 0)]]
@@ -406,7 +429,8 @@ Retire(n, s, w) ==
         s1 == r1[1]
         w1 == CloseServed(n, s1.inh, r1[2])
         w2 == IF s1.run.on THEN CloseServed(n, s1.run.sv, w1) ELSE w1
-    IN <<[s1 EXCEPT !.inh = EmptyF, !.q = FALSE, !.gt = {}, !.run = NoRun], [w2 EXCEPT !.rs = @ \cup s1.gt]>>
+    IN <<[s1 EXCEPT !.inh = EmptyF, !.q = FALSE, !.gt = {}, !.run = NoRun, !.tk = TellTk(n, s1.fd, @)],
+         [w2 EXCEPT !.rs = @ \cup s1.gt]>>
 
 \* Sched::decides (graph/sched.rs): the creator may still replace or keep what it created, or a keyed
 \* node is still to be reclaimed by the run under way.
@@ -1058,17 +1082,18 @@ T_Start(p) ==
                                         ![p].blk = n \in Blocks /\ n \notin spent, ![p].part = {},
                                         ![p].tk = IF CutOff THEN @ \cup DOMAIN served ELSE @]
                   /\ pc' = [pc EXCEPT ![p] = IF wake THEN "t_sdrain" ELSE "t_poll"]
-                  /\ UNCHANGED <<rl, cl>>
+                  /\ UNCHANGED <<rl, cl, told>>
              ELSE IF try
              THEN /\ ent' = [ent EXCEPT ![n] = [e \in DOMAIN s.ent \ take |-> s.ent[e]]]
                   /\ inh' = [inh EXCEPT ![n] = EmptyF]
                   /\ failed' = IF fails THEN [failed EXCEPT ![n] = TRUE] ELSE failed
                   /\ byPar' = IF fails THEN [byPar EXCEPT ![n] = TRUE] ELSE byPar
                   /\ LET w == CloseServed(n, served, WK(p)) IN rl' = [rl EXCEPT ![p] = w.rl] /\ cl' = [cl EXCEPT ![p] = w.cl]
+                  /\ told' = ToldNow(n, fails \/ failed[n])
                   /\ pc' = [pc EXCEPT ![p] = "t_fdrain"]
                   /\ UNCHANGED <<run, suppIn, ranAt, wdef, glitch, uw, broken, started, undecided, refreshDue, spent, loc>>
              ELSE /\ pc' = [pc EXCEPT ![p] = IF wake THEN "t_fdrain" ELSE "idle"]
-                  /\ UNCHANGED <<ent, inh, run, suppIn, ranAt, failed, byPar, wdef, glitch, uw, broken, rl, cl, loc>>
+                  /\ UNCHANGED <<ent, inh, run, suppIn, ranAt, failed, byPar, wdef, glitch, uw, broken, rl, cl, loc, told>>
                   /\ UNCHANGED <<started, undecided, refreshDue, spent>>
     /\ UNCHANGED <<clock, version, relAt, readAt, stampV, epV, fr, plan, sp, hk, cd, sd, ev, spawned, undelivered, hookFree, anomaly, uw>>
     /\ UNCHANGED <<ghost, retired, reflowAt, dueAt, made, unseeded, linkAt, killed, down, shut, dwait>>
@@ -1152,7 +1177,7 @@ T_Fail(p) ==
        /\ failed' = IF cur THEN [failed EXCEPT ![n] = TRUE] ELSE failed
        /\ loc' = [loc EXCEPT ![p].fl = cur /\ ~loc[p].first]
     /\ pc' = [pc EXCEPT ![p] = "t_snap"]
-    /\ UNCHANGED <<timeV, ent, run, inh, queued, wdef, byPar, gated, epV, workV, miscV, lifeV, newV>>
+    /\ UNCHANGED <<timeV, ent, run, inh, queued, wdef, byPar, gated, told, epV, workV, miscV, lifeV, newV>>
 
 \* With Landing, the item T_Poll landed takes its stamp (run/future.rs publish, graph/node.rs commit),
 \* after any link frames of the poll, which do not read it.
@@ -1198,6 +1223,7 @@ T_End(p) ==
           /\ relAt' = [relAt EXCEPT ![n] = ranAt[n]]
           /\ gated' = [gated EXCEPT ![n] = {}]
           /\ queued' = [queued EXCEPT ![n] = s.q \/ follow]
+          /\ told' = ToldNow(n, s.fd)
           /\ loc' = [loc EXCEPT ![p].snap = {<<e, sv[e].wr>> : e \in DOMAIN sv},
                                 ![p].rel = {<<e, sv[e].wr>> : e \in {x \in DOMAIN sv : sv[x].rel}},
                                 ![p].cx = FALSE, ![p].done = FALSE, ![p].prot = FALSE, ![p].live = FALSE]
@@ -1227,7 +1253,10 @@ T_Snap(p) ==
                           ELSE anomaly \cup {"poll without a run"}
             /\ loc' = [loc EXCEPT ![p].live = FALSE]
             /\ pc' = [pc EXCEPT ![p] = Closing("t_end", cl[p], cd[p], loc'[p])]
-    /\ UNCHANGED <<timeV, nodeV, epV, workV, spawned, suppIn, undelivered, hookFree, glitch, uw, lifeV, newV>>
+    \* Told either way: under the node's lock, or for a run torn down meanwhile.
+    /\ told' = ToldNow(loc[p].n, failed[loc[p].n])
+    /\ UNCHANGED <<timeV, ent, run, inh, queued, wdef, failed, byPar, gated, epV, workV, spawned, suppIn, undelivered>>
+    /\ UNCHANGED <<hookFree, glitch, uw, lifeV, newV>>
 
 \* deliver_into for the first poll: writes, reflows, creations and refreshes go to the served epochs,
 \* the writes and reflows routed with the writer added. With nothing to deliver, T_Snap goes past it.
@@ -1371,7 +1400,7 @@ Fin(n, p, sh) ==
             THEN /\ inh' = [inh EXCEPT ![n] = r.sv]
                  /\ queued' = [queued EXCEPT ![n] = TRUE]
                  /\ sp' = [sp EXCEPT ![p] = IF s.q THEN @ ELSE @ \cup {n}]
-                 /\ UNCHANGED <<ent, rl, cl>>
+                 /\ UNCHANGED <<ent, rl, cl, told>>
             ELSE LET unrel == {e \in DOMAIN r.sv : ~r.sv[e].rel} IN
                  \E ent2 \in {[e \in DOMAIN s.ent |->
                                 IF e \in unrel
@@ -1384,6 +1413,8 @@ Fin(n, p, sh) ==
                     /\ cl' = [cl EXCEPT ![p] = [e \in Epoch |-> @[e] + (IF e \in DOMAIN r.sv THEN r.sv[e].tok ELSE 0)]]
                     /\ queued' = [queued EXCEPT ![n] = s.q \/ follow]
                     /\ sp' = [sp EXCEPT ![p] = IF follow /\ ~s.q THEN @ \cup {n} ELSE @]
+                    \* end_unsuperseded tells; at a shutdown, the failure abandon records (T_Abandon).
+                    /\ told' = ToldNow(n, s.fd \/ sh)
                     /\ UNCHANGED inh
          /\ UNCHANGED <<wdef, failed, byPar>>
 T_Fin(p) ==
@@ -1432,7 +1463,7 @@ T_Abandon(p) ==
        ELSE \E r1 \in {SettleAll(n, SetToSeq({e \in DOMAIN s.ent : s.ent[e].rn}), [s EXCEPT !.q = FALSE], WK(p))} :
             LET s1 == r1[1] IN
             \E w1 \in {CloseServed(n, s1.inh, r1[2])} :
-               /\ SetNS(n, [s1 EXCEPT !.inh = EmptyF, !.fd = @ \/ n \notin ghost])
+               /\ SetNS(n, [s1 EXCEPT !.inh = EmptyF, !.fd = @ \/ n \notin ghost, !.tk = TellTk(n, s1.fd \/ n \notin ghost, @)])
                /\ SetWK(p, w1)
                /\ shut' = IF n \in ghost THEN shut ELSE shut \cup {n}
                /\ ChildDelTo(p, IF n \in ghost THEN {} ELSE loc[p].snap, {}, {}, 0, TRUE, "t_shframe", "t_shdrain2", schg)
@@ -1585,6 +1616,7 @@ Init ==
     /\ undecided = {} /\ refreshDue = {} /\ killed = {} /\ spent = {} /\ down = FALSE /\ shut = {}
     /\ dwait = [j \in DeferJ |-> 0]
     /\ sver = [x \in AllStamps |-> 0] /\ schg = {}
+    /\ told = [n \in Node |-> "ready"]
 
 \* SubNodeStamps::tell (graph/sub_nodes.rs) at a release site of a node that tells: when the state or
 \* error its children were told changes, the stamps of what changed take a new stamp, which raises the
@@ -1685,11 +1717,13 @@ WholeTogether == "whole" \notin broken
 \* A created node's run never starts while its creator may still replace or keep it.
 CreatorFirst == "creator" \notin broken
 
-\* A run failed, or a disposal made ghosts, and has not yet opened the epochs that tell the children.
+\* A run failed, or a disposal made ghosts, and has not yet opened the epochs that tell the children;
+\* with ToldState, also a run a shutdown dropped, told failed as it ended (Fin) until abandon opens them.
 FailUndelivered ==
     \E p \in Procs :
         \/ p[1] = "T" /\ loc[p].out = "panic" /\ pc[p] \in {"t_fail", "t_snap", "t_child", "t_lframe", "t_ldrain", "t_lclose"}
         \/ p[1] = "D" /\ pc[p] \in {"d_mark", "d_retire", "d_rdrain", "d_rclose", "d_rerun"}
+        \/ ToldState /\ p[1] = "T" /\ pc[p] \in {"t_shdrain", "t_shab"}
 
 \* When the scope's count is zero, a node is failed through its parents exactly when its resilience
 \* gives way to their failures, except while a failure is not yet delivered.
@@ -1766,6 +1800,14 @@ Quiet ==
     /\ \A p \in Procs : pc[p] \in {"idle", "done", "free"}
     /\ \A n \in Node : ~run[n].on /\ ~queued[n] /\ ent[n] = EmptyF /\ inh[n] = EmptyF
 Terminates == <>Quiet
+
+\* With ToldState, once no work is left, every node's readers and children were told the state it holds:
+\* each change of it is followed by a tell before the node's work ends (spec 3.4, 7.6).
+ToldAtRest == ToldState /\ Quiet => \A n \in Node : told[n] = StateOf(n)
+\* With ToldState, a node fails through its parents only on failures they told it, as their readers
+\* see them (spec 9.2): every step that fails a node through its parents finds them told failing.
+CausesTold == [][\A c \in Derived : ToldState /\ byPar'[c] /\ ~byPar[c] =>
+                    GivesWayTo(c, {q \in Parents[c] : told[q] # "ready"})]_vars
 
 \* Terminates without fairness. Every state is quiet or has a step a fair process must take, and no
 \* behaviour changes the state forever (no cycle): a fair behaviour then ends, and ends quiet.

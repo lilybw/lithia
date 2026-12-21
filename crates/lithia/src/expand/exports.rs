@@ -52,5 +52,5 @@ pub mod linbo {
 /// Executor and harness for loom models; only under `--cfg lithia_loom`.
 #[cfg(lithia_loom)]
 pub mod model {
-    pub use crate::engine::exec::model::{ModelScope, WordModel, quiet, reset, run_one, work_until};
+    pub use crate::engine::exec::model::{ModelScope, ToldModel, WordModel, quiet, reset, run_one, work_until};
 }

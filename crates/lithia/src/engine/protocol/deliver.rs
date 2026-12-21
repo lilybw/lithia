@@ -156,11 +156,12 @@ fn deliver_framed(
     for (node, stamp, sub_nodes) in writes.iter_mut() {
         let header: &Header = node.header();
         if header.kind != Kind::Source {
-            let told: Stamp = header.tell();
-            if told.is_some() {
+            if header.tell().is_some() {
                 header.stamps.wake();
             }
-            *stamp = (*stamp).max(told);
+            // A tell on another thread, such as a run's end with nothing left to release, may have told the write's
+            // change first: the release carries the newest told stamp, which that tell set before letting go of it.
+            *stamp = (*stamp).max(header.stamps.told_stamp());
             *sub_nodes = SubNodeSet::ALL;
         } else {
             *sub_nodes = sub_nodes.intersection(SubNodeSet::VALUES.with(SubNode::STATE));

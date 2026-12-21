@@ -13,8 +13,9 @@ step 1 states the same order in prose; this table is the one to check a change a
 
 1. A lease's lock, then scheduling locks. Ending a lease holds its lock while the anchors it counts settle.
 2. A write lock, then scheduling locks. No thread takes a write lock while it holds a scheduling lock, and the
-   protocol takes none: only writes, publishes, disposal's ghost mark and settling inside an `update`,
-   `modify` or `equals` closure hold one.
+   protocol takes one only around its own node's scheduling lock, where a panicking run fails its node or an
+   async source's run starts: otherwise only writes, publishes, disposal's ghost mark and settling inside an
+   `update`, `modify` or `equals` closure hold one.
 3. Scheduling locks one at a time, except two cases, where a node takes a lock of a node with a smaller
    `NodeId` inside its own: a creation takes each parent's and its creator's (step 7), and a run start
    takes its creator's (spec §7.2, Creator order). Parents and creators have smaller ids (spec §5.1), so every
@@ -31,7 +32,7 @@ side. What any of them lets go of drops once the lock is released (spec §10.3).
 | Lock | Guards | Taken under | Takes inside | Leaf |
 | --- | --- | --- | --- | --- |
 | Lease (`capture::Lease`) | the handles a `move` body took over, and whether the lease ended | nothing | scheduling locks, one at a time, while the anchors it ends settle | no |
-| Write lock (`Header::write`) | the order of commits to one node: a write, a publish, a ghost mark | a lease's lock, or nothing | the code lock (a source write's comparator), the value cell, the stream sender, an output's cell; settling's scheduling locks inside a closure | no |
+| Write lock (`Header::write`) | the order of commits to one node: a write, a publish, a ghost mark; a panicking run's failure and an async source's run start against its writes | a lease's lock, or nothing | the code lock (a source write's comparator), the value cell, the stream sender, an output's cell; the node's own scheduling lock (a panicking run's failure, an async source's run start); settling's scheduling locks inside a closure | no |
 | Scheduling lock (`Header::sched`) | entries, run slot and served epochs, last run's stamp, subscribers, generation and holdover, waves | a write lock, a lease's lock, or a larger node's scheduling lock (creation, run start) | a smaller node's scheduling lock (creation, run start), and the leaves below marked so | no |
 | Told lock (`Slots::told`) | what the children were last told: the state's kind and the error | a scheduling lock, or nothing | the error's lock | no |
 | Code lock (`Node::code`) | a node's body and comparator, which disposal and a keyed refresh replace | nothing, or a write lock (a source write reads the comparator) | nothing; a run start copies both and lets go | yes |

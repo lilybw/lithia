@@ -370,6 +370,22 @@ MUTATIONS: list[Mutation] = [
         "loom", "concurrent_reflows_of_one_node_settle",
     ),
     Mutation(
+        "W24", "A write's delivery carrying only a change its own tell made, so one another thread's tell made first, "
+        "with nothing to release, reaches no reader of the state",
+        "crates/lithia/src/engine/protocol/deliver.rs",
+        "            *stamp = (*stamp).max(header.stamps.told_stamp());\n",
+        "            *stamp = (*stamp).max(Stamp::NONE);\n",
+        "loom", "a_block_failing_while_written_ends_told_as_it_holds",
+    ),
+    Mutation(
+        "W25", "An async source's run start decided outside its write lock, so it enters `Pending` after the success "
+        "of the write that stops it, and its end tells `Ready` to no child",
+        "crates/lithia/src/engine/protocol/lifecycle.rs",
+        "    let write: Option<MutexGuard<'_, ()>> = (header.kind == Kind::AsyncSource).then(|| header.write.lock());\n",
+        "    let write: Option<MutexGuard<'_, ()>> = None;\n",
+        "loom", "a_block_failing_while_written_ends_told_as_it_holds",
+    ),
+    Mutation(
         "P1", "A release of a derived node to a sub-node reader carrying the parent's change whatever sub-nodes it changed "
         "(spec §7.6)",
         "crates/lithia/src/engine/graph/sub_nodes.rs",
@@ -470,19 +486,19 @@ MUTATIONS: list[Mutation] = [
         "told before (spec §7.6, §11.4 step 5)",
         "crates/lithia/src/engine/graph/told.rs",
         "        let (was, ()): (Option<Arc<Failure>>, ()) = self.told_error.swap_then(error, || ());\n"
-        "        self.told_kind.store(now_word, Ordering::SeqCst);\n"
+        "        self.told_kind.store(now_word | Told::BUSY, Ordering::SeqCst);\n"
         "        let stamp: Stamp = ids::stamp();\n        self.set(changed, stamp);\n",
         "        let stamp: Stamp = ids::stamp();\n        self.set(changed, stamp);\n"
         "        let (was, ()): (Option<Arc<Failure>>, ()) = self.told_error.swap_then(error, || ());\n"
-        "        self.told_kind.store(now_word, Ordering::SeqCst);\n",
+        "        self.told_kind.store(now_word | Told::BUSY, Ordering::SeqCst);\n",
         "loom", "a_reader_of_an_outputs_state_is_told_its_hosts_last_state",
     ),
     Mutation(
         "P15", "A reader of a node's state reading its phase, so it sees a synchronous run's passing `Pending`, which "
         "is never told, and is not rerun when the run ends as it began (spec §3.4)",
         "crates/lithia/src/engine/graph/told.rs",
-        "        match self.stamps.last_told_kind() {\n",
-        "        match self.told_kind(self.phase() | phase::SHOWN_PENDING) {\n",
+        "        Told::state_of(self.stamps.last_told_kind())\n",
+        "        Told::state_of(self.told_kind(self.phase() | phase::SHOWN_PENDING))\n",
         "loom", "a_reader_of_an_outputs_state_is_told_its_hosts_last_state",
     ),
     Mutation(
@@ -560,6 +576,30 @@ MUTATIONS: list[Mutation] = [
         "        let bits: u32 = if bits & phase::PENDING != 0 { bits | phase::SHOWN_PENDING } else { bits };\n",
         "        let bits: u32 = bits;\n",
         "lib", "what_a_node_tells_follows_its_phase_alone",
+    ),
+    Mutation(
+        "P25", "P17 against the loom model: a tell under way not marked busy (spec §11.4 step 1)",
+        "crates/lithia/src/engine/graph/told.rs",
+        "        let word: u32 = self.told_kind.fetch_or(Told::BUSY, Ordering::SeqCst);\n",
+        "        let word: u32 = self.told_kind.load(Ordering::SeqCst);\n",
+        "loom", "a_tell_racing_a_success_ends_told_what_the_node_holds",
+    ),
+    Mutation(
+        "P26", "A tell reading the state and error before it takes the told lock, so it records an error another tell "
+        "replaced meanwhile (spec §11.4 step 1)",
+        "crates/lithia/src/engine/graph/told.rs",
+        "        self.stamps.tell(|| Told { kind: self.told_kind(self.phase()), error: self.error() })\n",
+        "        let now: Told = Told { kind: self.told_kind(self.phase()), error: self.error() };\n"
+        "        self.stamps.tell(|| now)\n",
+        "loom", "two_failures_told_at_once_end_told_the_error_held",
+    ),
+    Mutation(
+        "P27", "A tell clearing its busy mark before it takes its stamp, so a tell finding the state told already "
+        "carries a told stamp not yet set (spec §7.6)",
+        "crates/lithia/src/engine/graph/told.rs",
+        "        self.told_kind.store(now_word | Told::BUSY, Ordering::SeqCst);\n",
+        "        self.told_kind.store(now_word, Ordering::SeqCst);\n",
+        "loom", "a_tell_that_finds_the_state_told_already_sees_its_stamp",
     ),
     Mutation(
         "N1", "A value in parentheses passed on with them, so `unused_parens` fires in the caller's code",
