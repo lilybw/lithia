@@ -1015,7 +1015,8 @@ mod tests {
     fn an_uncounted_release_takes_the_entry_framing_opened_and_keeps_what_it_waits_for() {
         let epoch: Arc<Epoch> = Epoch::root(&Scope::new());
         let input: SourceNode<u32> = source();
-        let (reader, _runtime): (DerivedNode<u32>, tokio::runtime::Runtime) = reader_of(&input);
+        let (reader, _runtime): (DerivedNode<u32>, tokio::runtime::Runtime) =
+            reader_with(&input, crate::api::options::resilience::COMPLETE);
         let (parent, child): (NodeRef, NodeRef) = (input.node.erased(), reader.node.erased());
         drop(frame_child(parent.header(), &child, &epoch));
         input.set(1);
