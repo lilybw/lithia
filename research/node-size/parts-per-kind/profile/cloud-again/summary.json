@@ -1,0 +1,791 @@
+{
+ "schema": 1,
+ "meta": {
+  "label": "parts-per-kind-again",
+  "engine": "rc4/research/node-size/parts-per-kind",
+  "commit": "d5ca4732fa5071d548d3aece7c5f3e33147b2bcf",
+  "machine": "cloud",
+  "cpu": "x86_64",
+  "os": "Linux-6.18.44-fc-v3140-x86_64-with-glibc2.39",
+  "allocator": "system",
+  "logical_cores": 2,
+  "rustc": "",
+  "date": "2026-12-21 13:52 UTC",
+  "cases": [
+   "deep",
+   "broad",
+   "diamonds",
+   "tree",
+   "avoidable",
+   "create",
+   "parallel",
+   "store",
+   "store-all",
+   "store-split",
+   "store-projections",
+   "store-create",
+   "cell",
+   "store-outputs",
+   "cell-outputs",
+   "write-loop",
+   "hub-drop",
+   "rerun-children",
+   "create-writer",
+   "mesh-create"
+  ],
+  "cpus": [
+   1,
+   2
+  ],
+  "repeats": 3,
+  "stages": [
+   "layout"
+  ],
+  "skipped": {},
+  "bench": "this checkout's"
+ },
+ "cases": {
+  "deep": {},
+  "broad": {},
+  "diamonds": {},
+  "tree": {},
+  "avoidable": {},
+  "create": {},
+  "parallel": {},
+  "store": {},
+  "store-all": {},
+  "store-split": {},
+  "store-projections": {},
+  "store-create": {},
+  "cell": {},
+  "store-outputs": {},
+  "cell-outputs": {},
+  "write-loop": {},
+  "hub-drop": {},
+  "rerun-children": {},
+  "create-writer": {},
+  "mesh-create": {}
+ },
+ "compile": {},
+ "layout": {
+  "types": {
+   "Header": {
+    "size": 32,
+    "align": 8,
+    "padding": 0,
+    "fields": [
+     [
+      "state",
+      8
+     ],
+     [
+      "queue_next",
+      8
+     ],
+     [
+      "vtable",
+      8
+     ],
+     [
+      "owner_id",
+      8
+     ],
+     [
+      "scheduled_at",
+      0
+     ]
+    ],
+    "name": "Header",
+    "what": "the record's header"
+   },
+   "Lifetime": {
+    "size": 96,
+    "align": 8,
+    "padding": 2,
+    "fields": [
+     [
+      "trial",
+      16
+     ],
+     [
+      "writers",
+      16
+     ],
+     [
+      "anchors",
+      8
+     ],
+     [
+      "captured",
+      8
+     ],
+     [
+      "support",
+      24
+     ],
+     [
+      "edges",
+      8
+     ],
+     [
+      "blocked",
+      8
+     ],
+     [
+      "flags",
+      4
+     ],
+     [
+      "scoped",
+      1
+     ],
+     [
+      "supportable",
+      1
+     ]
+    ],
+    "name": "Sustainers",
+    "what": "counts, support and disposal (Sustainers once renamed)"
+   },
+   "Entry": {
+    "size": 80,
+    "align": 8,
+    "padding": 6,
+    "fields": [
+     [
+      "waiting",
+      16
+     ],
+     [
+      "writers",
+      24
+     ],
+     [
+      "newest",
+      8
+     ],
+     [
+      "carry",
+      8
+     ],
+     [
+      "origin",
+      8
+     ],
+     [
+      "epoch",
+      8
+     ],
+     [
+      "due",
+      1
+     ],
+     [
+      "framed",
+      1
+     ]
+    ],
+    "name": "Entry",
+    "what": "one epoch's entry in the scheduling state"
+   },
+   "Release": {
+    "size": 120,
+    "align": 8,
+    "padding": 0,
+    "fields": [
+     [
+      "from",
+      8
+     ],
+     [
+      "hold",
+      16
+     ],
+     [
+      "children",
+      40
+     ],
+     [
+      "epoch",
+      8
+     ],
+     [
+      "carry",
+      8
+     ],
+     [
+      "writers",
+      24
+     ],
+     [
+      "origin",
+      8
+     ],
+     [
+      "uncounted",
+      8
+     ]
+    ],
+    "name": "Release",
+    "what": "a release one node hands another"
+   },
+   "SubNodes": {
+    "size": 48,
+    "align": 8,
+    "padding": 0,
+    "fields": [
+     [
+      "outputs",
+      16
+     ],
+     [
+      "reads",
+      32
+     ]
+    ],
+    "name": "SubNodeRecord",
+    "what": "the sub-node box: reads of parents' sub-nodes and outputs (Ports before 1.0.0-rc.4, SubNodeRecord since)"
+   },
+   "stamp record": {
+    "size": 72,
+    "align": 8,
+    "padding": 1,
+    "fields": [
+     [
+      "stabilized_error",
+      16
+     ],
+     [
+      "watchers",
+      16
+     ],
+     [
+      "stabilized_kind",
+      4
+     ],
+     [
+      "own",
+      1
+     ],
+     [
+      "count",
+      1
+     ],
+     [
+      "stabilized",
+      1
+     ],
+     [
+      "stamps",
+      32
+     ]
+    ],
+    "name": "Slots<[Atomic<Stamp>; 4]>",
+    "what": "a plain node's stamp record, the smallest size"
+   },
+   "SourceNode<u64>": {
+    "size": 48,
+    "align": 8,
+    "padding": 0,
+    "fields": [
+     [
+      "node",
+      48
+     ]
+    ],
+    "name": "SourceNode<u64>",
+    "what": "a source node's handle"
+   },
+   "DerivedNode<u64>": {
+    "size": 48,
+    "align": 8,
+    "padding": 0,
+    "fields": [
+     [
+      "node",
+      48
+     ]
+    ],
+    "name": "DerivedNode<u64>",
+    "what": "a derived node's handle"
+   },
+   "Accessor<u64>": {
+    "size": 48,
+    "align": 8,
+    "padding": 0,
+    "fields": [
+     [
+      "node",
+      48
+     ]
+    ],
+    "name": "Accessor<u64>",
+    "what": "a read-only handle"
+   },
+   "Ref<u64>": {
+    "size": 16,
+    "align": 8,
+    "padding": 0,
+    "fields": [
+     [
+      "repr",
+      16
+     ]
+    ],
+    "name": "Ref<u64>",
+    "what": "a value read"
+   },
+   "HandleCount": {
+    "size": 24,
+    "align": 8,
+    "padding": 7,
+    "fields": [
+     [
+      "lease",
+      16
+     ],
+     [
+      "internal",
+      1
+     ]
+    ],
+    "name": "HandleCount",
+    "what": "a handle's share of its node's count"
+   }
+  },
+  "held": {
+   "source": {
+    "what": "a source node of a u64, its handle kept",
+    "allocations": 2.0,
+    "bytes": 552.0,
+    "sites": {
+     "new<lithia::engine::graph::sub_nodes::Slots<[lithia::engine::graph::ids::Atomic<lithia::engine::graph::ids::Stamp>; 4]>> (library/alloc/src/sync.rs:427)": {
+      "allocations": 1.0,
+      "bytes": 88.0
+     },
+     "new<lithia::engine::graph::node::Node<u64, lithia::engine::graph::parts::PlainSourceParts>> (library/alloc/src/sync.rs:427)": {
+      "allocations": 1.0,
+      "bytes": 464.0
+     }
+    }
+   },
+   "derived": {
+    "what": "a derived node of one parent, run once, its handle kept",
+    "allocations": 7.0,
+    "bytes": 1128.0,
+    "sites": {
+     "new_node<u64, lithia::engine::graph::parts::DerivedParts> (create.rs:94)": {
+      "allocations": 1.0,
+      "bytes": 8.0
+     },
+     "<lithia::engine::graph::sched::entries::Entries>::get_or_insert_with::<<lithia::engine::graph::sched::RunSchedule>::open_unframed::{closure#2}> (entries.rs:45)": {
+      "allocations": 1.0,
+      "bytes": 88.0
+     },
+     "new<lithia::engine::graph::sub_nodes::Slots<[lithia::engine::graph::ids::Atomic<lithia::engine::graph::ids::Stamp>; 4]>> (library/alloc/src/sync.rs:427)": {
+      "allocations": 1.0,
+      "bytes": 88.0
+     },
+     "new<lithia::engine::graph::sub_nodes::SubNodeRecord> (library/alloc/src/boxed.rs:286)": {
+      "allocations": 1.0,
+      "bytes": 48.0
+     },
+     "try_grow<[(lithia::engine::graph::ids::NodeId, core::option::Option<lithia::engine::graph::sched::subscribers::Subscriber>); 2]> (src/lib.rs:1309)": {
+      "allocations": 0.0,
+      "bytes": 32.0
+     },
+     "new<lithia::engine::graph::node::Node<u64, lithia::engine::graph::parts::DerivedParts>> (library/alloc/src/sync.rs:427)": {
+      "allocations": 1.0,
+      "bytes": 784.0
+     },
+     "new<hold::main::{async_block#0}::{async_block#0}::{closure_env#11}> (library/alloc/src/sync.rs:427)": {
+      "allocations": 1.0,
+      "bytes": 64.0
+     },
+     "new_node<u64, lithia::engine::graph::parts::DerivedParts> (create.rs:121)": {
+      "allocations": 1.0,
+      "bytes": 16.0
+     }
+    }
+   },
+   "rerun": {
+    "what": "a derived node of one parent, run again by a write to it, its handle kept",
+    "allocations": 7.0,
+    "bytes": 1128.0,
+    "sites": {
+     "new_node<u64, lithia::engine::graph::parts::DerivedParts> (create.rs:94)": {
+      "allocations": 1.0,
+      "bytes": 8.0
+     },
+     "<lithia::engine::graph::sched::entries::Entries>::get_or_insert_with::<<lithia::engine::graph::sched::RunSchedule>::open_unframed::{closure#2}> (entries.rs:45)": {
+      "allocations": 1.0,
+      "bytes": 88.0
+     },
+     "new<lithia::engine::graph::sub_nodes::Slots<[lithia::engine::graph::ids::Atomic<lithia::engine::graph::ids::Stamp>; 4]>> (library/alloc/src/sync.rs:427)": {
+      "allocations": 1.0,
+      "bytes": 88.0
+     },
+     "new<lithia::engine::graph::sub_nodes::SubNodeRecord> (library/alloc/src/boxed.rs:286)": {
+      "allocations": 1.0,
+      "bytes": 48.0
+     },
+     "try_grow<[(lithia::engine::graph::ids::NodeId, core::option::Option<lithia::engine::graph::sched::subscribers::Subscriber>); 2]> (src/lib.rs:1309)": {
+      "allocations": 0.0,
+      "bytes": 32.0
+     },
+     "new<lithia::engine::graph::node::Node<u64, lithia::engine::graph::parts::DerivedParts>> (library/alloc/src/sync.rs:427)": {
+      "allocations": 1.0,
+      "bytes": 784.0
+     },
+     "new<hold::main::{async_block#0}::{async_block#0}::{closure_env#11}> (library/alloc/src/sync.rs:427)": {
+      "allocations": 1.0,
+      "bytes": 64.0
+     },
+     "new_node<u64, lithia::engine::graph::parts::DerivedParts> (create.rs:121)": {
+      "allocations": 1.0,
+      "bytes": 16.0
+     }
+    }
+   },
+   "effect": {
+    "what": "an effect of one parent, run once and held by support",
+    "allocations": 8.0,
+    "bytes": 1144.0,
+    "sites": {
+     "new<hold::main::{async_block#0}::{async_block#0}::{closure_env#13}> (library/alloc/src/sync.rs:427)": {
+      "allocations": 1.0,
+      "bytes": 64.0
+     },
+     "<lithia::engine::graph::sched::entries::Entries>::get_or_insert_with::<<lithia::engine::graph::sched::RunSchedule>::open_unframed::{closure#2}> (entries.rs:45)": {
+      "allocations": 1.0,
+      "bytes": 88.0
+     },
+     "new<lithia::engine::graph::node::Node<(), lithia::engine::graph::parts::DerivedParts>> (library/alloc/src/sync.rs:427)": {
+      "allocations": 1.0,
+      "bytes": 784.0
+     },
+     "new_node<(), lithia::engine::graph::parts::DerivedParts> (create.rs:94)": {
+      "allocations": 1.0,
+      "bytes": 8.0
+     },
+     "new<lithia::engine::graph::sub_nodes::Slots<[lithia::engine::graph::ids::Atomic<lithia::engine::graph::ids::Stamp>; 4]>> (library/alloc/src/sync.rs:427)": {
+      "allocations": 1.0,
+      "bytes": 88.0
+     },
+     "new<lithia::engine::graph::sub_nodes::SubNodeRecord> (library/alloc/src/boxed.rs:286)": {
+      "allocations": 1.0,
+      "bytes": 48.0
+     },
+     "try_grow<[(lithia::engine::graph::ids::NodeId, core::option::Option<lithia::engine::graph::sched::subscribers::Subscriber>); 2]> (src/lib.rs:1309)": {
+      "allocations": 0.0,
+      "bytes": 32.0
+     },
+     "new_node<(), lithia::engine::graph::parts::DerivedParts> (create.rs:192)": {
+      "allocations": 1.0,
+      "bytes": 16.0
+     },
+     "new_node<(), lithia::engine::graph::parts::DerivedParts> (create.rs:121)": {
+      "allocations": 1.0,
+      "bytes": 16.0
+     }
+    }
+   },
+   "outputs": {
+    "what": "a derived host-node with two outputs it emits, run once, kept",
+    "allocations": 11.0,
+    "bytes": 1408.0,
+    "sites": {
+     "<lithia::engine::graph::sched::entries::Entries>::get_or_insert_with::<<lithia::engine::graph::sched::RunSchedule>::open_unframed::{closure#2}> (entries.rs:45)": {
+      "allocations": 1.0,
+      "bytes": 88.0
+     },
+     "new<lithia::engine::graph::outputs::OutputCell<u64>> (library/alloc/src/sync.rs:427)": {
+      "allocations": 2.0,
+      "bytes": 192.0
+     },
+     "new_node<(), lithia::engine::graph::parts::DerivedParts> (create.rs:94)": {
+      "allocations": 1.0,
+      "bytes": 8.0
+     },
+     "new_uninit<[lithia::expand::outputs::OutputDecl; 2]> (library/alloc/src/boxed.rs:317)": {
+      "allocations": 1.0,
+      "bytes": 32.0
+     },
+     "try_grow<[(lithia::engine::graph::ids::NodeId, core::option::Option<lithia::engine::graph::sched::subscribers::Subscriber>); 2]> (src/lib.rs:1309)": {
+      "allocations": 0.0,
+      "bytes": 32.0
+     },
+     "new_node<(), lithia::engine::graph::parts::DerivedParts> (create.rs:192)": {
+      "allocations": 1.0,
+      "bytes": 16.0
+     },
+     "new<lithia::engine::graph::sub_nodes::Slots<[lithia::engine::graph::ids::Atomic<lithia::engine::graph::ids::Stamp>; 8]>> (library/alloc/src/sync.rs:427)": {
+      "allocations": 1.0,
+      "bytes": 120.0
+     },
+     "new<lithia::engine::graph::node::Node<(), lithia::engine::graph::parts::DerivedParts>> (library/alloc/src/sync.rs:427)": {
+      "allocations": 1.0,
+      "bytes": 784.0
+     },
+     "new<hold::main::{async_block#0}::{async_block#0}::{closure_env#15}> (library/alloc/src/sync.rs:427)": {
+      "allocations": 1.0,
+      "bytes": 72.0
+     },
+     "new<lithia::engine::graph::sub_nodes::SubNodeRecord> (library/alloc/src/boxed.rs:286)": {
+      "allocations": 1.0,
+      "bytes": 48.0
+     },
+     "new_node<(), lithia::engine::graph::parts::DerivedParts> (create.rs:121)": {
+      "allocations": 1.0,
+      "bytes": 16.0
+     }
+    }
+   },
+   "fields": {
+    "what": "a sub-graph of two source fields and a derived one, run once, kept",
+    "allocations": 15.0,
+    "bytes": 2888.0,
+    "sites": {
+     "new_node<u64, lithia::engine::graph::parts::DerivedParts> (create.rs:94)": {
+      "allocations": 1.0,
+      "bytes": 16.0
+     },
+     "<lithia::engine::graph::sched::entries::Entries>::get_or_insert_with::<<lithia::engine::graph::sched::RunSchedule>::open_unframed::{closure#2}> (entries.rs:45)": {
+      "allocations": 1.0,
+      "bytes": 88.0
+     },
+     "new_node<(), lithia::engine::graph::parts::PlainSourceParts> (create.rs:192)": {
+      "allocations": 1.0,
+      "bytes": 16.0
+     },
+     "new<lithia::engine::graph::node::Node<(), lithia::engine::graph::parts::PlainSourceParts>> (library/alloc/src/sync.rs:427)": {
+      "allocations": 1.0,
+      "bytes": 464.0
+     },
+     "new<hold::main::{async_block#0}::{async_block#0}::{closure_env#21}> (library/alloc/src/sync.rs:427)": {
+      "allocations": 1.0,
+      "bytes": 112.0
+     },
+     "new<lithia::engine::graph::sub_nodes::Slots<[lithia::engine::graph::ids::Atomic<lithia::engine::graph::ids::Stamp>; 4]>> (library/alloc/src/sync.rs:427)": {
+      "allocations": 4.0,
+      "bytes": 352.0
+     },
+     "new<lithia::engine::graph::sub_nodes::SubNodeRecord> (library/alloc/src/boxed.rs:286)": {
+      "allocations": 1.0,
+      "bytes": 48.0
+     },
+     "reserve<[core::option::Option<lithia::engine::graph::sub_nodes::Read>; 1]> (src/lib.rs:1338)": {
+      "allocations": 1.0,
+      "bytes": 48.0
+     },
+     "new<lithia::engine::graph::node::Node<u64, lithia::engine::graph::parts::PlainSourceParts>> (library/alloc/src/sync.rs:427)": {
+      "allocations": 2.0,
+      "bytes": 928.0
+     },
+     "new<lithia::engine::graph::node::Node<u64, lithia::engine::graph::parts::DerivedParts>> (library/alloc/src/sync.rs:427)": {
+      "allocations": 1.0,
+      "bytes": 784.0
+     },
+     "new_node<u64, lithia::engine::graph::parts::DerivedParts> (create.rs:121)": {
+      "allocations": 1.0,
+      "bytes": 32.0
+     }
+    }
+   },
+   "keyed": {
+    "what": "a keyed source created in a run, kept by its creator",
+    "allocations": 7.1328125,
+    "bytes": 1068.482142857143,
+    "sites": {
+     "<lithia::engine::graph::lineage::Lineage>::keep_keyed (lineage.rs:133)": {
+      "allocations": 0.0,
+      "bytes": 82.0
+     },
+     "<<lithia::expand::keyed::KeyArg<u64>>::new::{closure#1} as core::ops::function::FnOnce<(u64,)>>::call_once (library/core/src/ops/function.rs:250)": {
+      "allocations": 1.0,
+      "bytes": 24.0
+     },
+     "new<lithia::engine::graph::header::CreatedInRun> (library/alloc/src/boxed.rs:286)": {
+      "allocations": 1.0,
+      "bytes": 48.0
+     },
+     "new<lithia::engine::graph::header::KeyedIdentity> (library/alloc/src/boxed.rs:286)": {
+      "allocations": 1.0,
+      "bytes": 80.0
+     },
+     "new<lithia::engine::graph::sub_nodes::Slots<[lithia::engine::graph::ids::Atomic<lithia::engine::graph::ids::Stamp>; 4]>> (library/alloc/src/sync.rs:427)": {
+      "allocations": 1.0,
+      "bytes": 88.0
+     },
+     "<lithia::engine::graph::keyed::KeyedSet>::insert (keyed.rs:150)": {
+      "allocations": 1.1328125,
+      "bytes": 114.48214285714286
+     },
+     "new<lithia::engine::graph::lineage::Lineage> (library/alloc/src/sync.rs:427)": {
+      "allocations": 1.0,
+      "bytes": 168.0
+     },
+     "new<lithia::engine::graph::node::Node<u64, lithia::engine::graph::parts::PlainSourceParts>> (library/alloc/src/sync.rs:427)": {
+      "allocations": 1.0,
+      "bytes": 464.0
+     }
+    }
+   },
+   "created": {
+    "what": "a derived node of one parent created in a run, run once, kept by its creator",
+    "allocations": 9.0,
+    "bytes": 1400.0,
+    "sites": {
+     "<lithia::engine::graph::sched::entries::Entries>::get_or_insert_with::<<lithia::engine::graph::sched::RunSchedule>::open_unframed::{closure#2}> (entries.rs:45)": {
+      "allocations": 1.0,
+      "bytes": 88.0
+     },
+     "new<lithia::engine::graph::header::CreatedInRun> (library/alloc/src/boxed.rs:286)": {
+      "allocations": 1.0,
+      "bytes": 48.0
+     },
+     "new<hold::main::{async_block#0}::{async_block#0}::{closure#4}::{closure_env#0}> (library/alloc/src/sync.rs:427)": {
+      "allocations": 1.0,
+      "bytes": 64.0
+     },
+     "new<lithia::engine::graph::sub_nodes::Slots<[lithia::engine::graph::ids::Atomic<lithia::engine::graph::ids::Stamp>; 4]>> (library/alloc/src/sync.rs:427)": {
+      "allocations": 1.0,
+      "bytes": 88.0
+     },
+     "new<lithia::engine::graph::lineage::Lineage> (library/alloc/src/sync.rs:427)": {
+      "allocations": 1.0,
+      "bytes": 168.0
+     },
+     "try_grow<[(lithia::engine::graph::ids::NodeId, core::option::Option<lithia::engine::graph::sched::subscribers::Subscriber>); 2]> (src/lib.rs:1309)": {
+      "allocations": 0.0,
+      "bytes": 64.0
+     },
+     "new_node<u64, lithia::engine::graph::parts::DerivedParts> (create.rs:94)": {
+      "allocations": 1.0,
+      "bytes": 8.0
+     },
+     "new<lithia::engine::graph::sub_nodes::SubNodeRecord> (library/alloc/src/boxed.rs:286)": {
+      "allocations": 1.0,
+      "bytes": 48.0
+     },
+     "<lithia::engine::graph::lineage::Lineage>::nth (lineage.rs:108)": {
+      "allocations": 0.0,
+      "bytes": 8.0
+     },
+     "new<lithia::engine::graph::node::Node<u64, lithia::engine::graph::parts::DerivedParts>> (library/alloc/src/sync.rs:427)": {
+      "allocations": 1.0,
+      "bytes": 784.0
+     },
+     "lithia::expand::create::join_creator (create.rs:364)": {
+      "allocations": 0.0,
+      "bytes": 16.0
+     },
+     "new_node<u64, lithia::engine::graph::parts::DerivedParts> (create.rs:121)": {
+      "allocations": 1.0,
+      "bytes": 16.0
+     }
+    }
+   },
+   "async": {
+    "what": "an async source block that has finished, its handle kept",
+    "allocations": 3.0,
+    "bytes": 912.0,
+    "sites": {
+     "new<lithia::engine::graph::node::Node<u64, lithia::engine::graph::parts::AsyncSourceParts>> (library/alloc/src/sync.rs:427)": {
+      "allocations": 1.0,
+      "bytes": 736.0
+     },
+     "<lithia::engine::graph::sched::entries::Entries>::get_or_insert_with::<<lithia::engine::graph::sched::RunSchedule>::open_unframed::{closure#2}> (entries.rs:45)": {
+      "allocations": 1.0,
+      "bytes": 88.0
+     },
+     "new<lithia::engine::graph::sub_nodes::Slots<[lithia::engine::graph::ids::Atomic<lithia::engine::graph::ids::Stamp>; 4]>> (library/alloc/src/sync.rs:427)": {
+      "allocations": 1.0,
+      "bytes": 88.0
+     }
+    }
+   },
+   "writer": {
+    "what": "an effect of one parent whose body writes a source, run once, held by support",
+    "allocations": 9.0,
+    "bytes": 1224.0,
+    "sites": {
+     "<lithia::engine::graph::sched::entries::Entries>::get_or_insert_with::<<lithia::engine::graph::sched::RunSchedule>::open_unframed::{closure#2}> (entries.rs:45)": {
+      "allocations": 1.0,
+      "bytes": 88.0
+     },
+     "new_node<(), lithia::engine::graph::parts::DerivedParts> (create.rs:94)": {
+      "allocations": 1.0,
+      "bytes": 8.0
+     },
+     "new<lithia::engine::graph::sub_nodes::Slots<[lithia::engine::graph::ids::Atomic<lithia::engine::graph::ids::Stamp>; 4]>> (library/alloc/src/sync.rs:427)": {
+      "allocations": 1.0,
+      "bytes": 88.0
+     },
+     "try_grow<[(lithia::engine::graph::ids::NodeId, core::option::Option<lithia::engine::graph::sched::subscribers::Subscriber>); 2]> (src/lib.rs:1309)": {
+      "allocations": 0.0,
+      "bytes": 32.0
+     },
+     "new_node<(), lithia::engine::graph::parts::DerivedParts> (create.rs:192)": {
+      "allocations": 1.0,
+      "bytes": 16.0
+     },
+     "lithia::engine::lifetime::support::edges::add_writer (edges.rs:66)": {
+      "allocations": 0.0,
+      "bytes": 16.0
+     },
+     "new<lithia::engine::graph::node::Node<(), lithia::engine::graph::parts::DerivedParts>> (library/alloc/src/sync.rs:427)": {
+      "allocations": 1.0,
+      "bytes": 784.0
+     },
+     "new<lithia::engine::graph::sub_nodes::SubNodeRecord> (library/alloc/src/boxed.rs:286)": {
+      "allocations": 1.0,
+      "bytes": 48.0
+     },
+     "new<hold::main::{async_block#0}::{async_block#0}::{closure_env#8}> (library/alloc/src/sync.rs:427)": {
+      "allocations": 1.0,
+      "bytes": 112.0
+     },
+     "new_node<(), lithia::engine::graph::parts::DerivedParts> (create.rs:121)": {
+      "allocations": 1.0,
+      "bytes": 16.0
+     },
+     "{closure#9}<(), lithia::engine::graph::parts::DerivedParts> (create.rs:177)": {
+      "allocations": 1.0,
+      "bytes": 16.0
+     }
+    }
+   }
+  }
+ },
+ "derived": {
+  "phases": {},
+  "kinds": {},
+  "functions": [],
+  "per_case": {
+   "deep": {},
+   "broad": {},
+   "diamonds": {},
+   "tree": {},
+   "avoidable": {},
+   "create": {},
+   "parallel": {},
+   "store": {},
+   "store-all": {},
+   "store-split": {},
+   "store-projections": {},
+   "store-create": {},
+   "cell": {},
+   "store-outputs": {},
+   "cell-outputs": {},
+   "write-loop": {},
+   "hub-drop": {},
+   "rerun-children": {},
+   "create-writer": {},
+   "mesh-create": {}
+  },
+  "look_here": [
+   "Bytes each kind of node keeps allocated while it lives, and in how many allocations: source 552 in 2, derived 1 128 in 7, rerun 1 128 in 7, effect 1 144 in 8, outputs 1 408 in 11, fields 2 888 in 15, keyed 1 068 in 7, created 1 400 in 9, async 912 in 3, writer 1 224 in 9."
+  ]
+ }
+}
