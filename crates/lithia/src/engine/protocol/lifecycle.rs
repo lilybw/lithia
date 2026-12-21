@@ -1019,4 +1019,45 @@ mod tests {
             node.header().lock_sched().entries = Default::default();
         }
     }
+
+    #[test]
+    fn a_panic_fails_the_node_only_if_its_run_is_the_current_one() {
+        // (cancelled, a ghost, the node's run count, the slot's run id) -> failed; the run's own id is the first
+        let table: [(bool, bool, RunId, RunId, bool); 5] = [
+            (false, false, RunId::NONE, RunId::NONE, true),
+            (true, false, RunId::NONE, RunId::NONE, false),
+            (false, true, RunId::NONE, RunId::NONE, false),
+            (false, false, RunId::FIRST, RunId::NONE, false),
+            (false, false, RunId::NONE, RunId::FIRST, false),
+        ];
+        for (cancelled, ghost, runs, slot_id, fails) in table {
+            let node: NodeRef = source(&SITE, 0, Options::new(Shape::new()), |_: Implicit<u32>| None).node.erased();
+            let (slot, shared): (RunSlot, Arc<RunControl>) = slot_of(&node, slot_id, &[(true, 0)]);
+            if cancelled {
+                shared.cancel();
+            }
+            if ghost {
+                node.header().phase.fetch_or(phase::GHOST, Ordering::SeqCst);
+            }
+            node.header().runs.store(runs, Ordering::SeqCst);
+            node.header().lock_sched().run = Some(slot);
+            after_poll(&node, &shared, Batch::default(), &Outcome::Panicked("boom".into()), Stamp::NONE).close();
+            let case: String = format!("{cancelled} {ghost} {runs:?} {slot_id:?}");
+            assert_eq!(node.header().phase() & phase::FAILED != 0, fails, "{case}");
+            node.header().lock_sched().run = None;
+        }
+    }
+
+    #[test]
+    fn a_yielding_run_shows_its_pending_only_while_it_is_the_one_in_its_nodes_slot() {
+        for (slot_id, shown) in [(RunId::NONE, true), (RunId::FIRST, false)] {
+            let node: NodeRef = source(&SITE, 0, Options::new(Shape::new()), |_: Implicit<u32>| None).node.erased();
+            let (slot, shared): (RunSlot, Arc<RunControl>) = slot_of(&node, slot_id, &[(true, 0)]);
+            node.header().phase.store(phase::PENDING, Ordering::SeqCst);
+            node.header().lock_sched().run = Some(slot);
+            after_poll(&node, &shared, Batch::default(), &Outcome::Yielded, Stamp::NONE).close();
+            assert_eq!(node.header().phase() & phase::SHOWN_PENDING != 0, shown, "{slot_id:?}");
+            node.header().lock_sched().run = None;
+        }
+    }
 }
