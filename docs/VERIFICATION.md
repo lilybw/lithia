@@ -265,6 +265,14 @@ node.rs and sync.rs 33 (6, 23, 4); run/future.rs 8 (0, 5, 3); support.rs lines 1
 hangs the tests catch (a seqlock `load`, `begin` or `store_then` that spins, a create or node path that never
 ends a run, a `wait_flagged` that waits for ever). A second run confirmed every range.
 
+The run of 2026-12-21 (a07bcef, after the engine and api re-layout; cargo-mutants 27.1.0) tested about 2 960 mutants
+and left 355 alive, 340 distinct, and timed out 236, which are hangs the tests catch. New tests caught 139 of the
+340, 115 are left out in `.cargo/mutants.toml`, and 86 are alive, listed in `known_bugs.md`: the fast path's loom
+twins and routing, `|` against `^` on distinct flag bits in the status words, the stabilized word, a decision's
+mask and an entry's flags, buffer and prune hints, and guards whose other side already holds. The pins of the
+exclusions that the re-layout had moved were found again, and 48 patterns of functions that no longer exist were
+dropped. One bug came out of it: a key a run created twice at one site was reported twice.
+
 ## Stress
 
 `.github/scripts/stress.sh <release runs> <debug runs> <one-core runs>` runs every test binary that
