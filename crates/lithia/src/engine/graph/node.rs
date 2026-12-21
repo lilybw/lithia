@@ -348,9 +348,8 @@ impl<K: NodeValue> Node<K> {
         taken
     }
 
-    /// Lands an item of a host-node: the outputs it emits first, then its own value if it has one, compared with
-    /// `equals`, each stamped before a reader can see it; the newest stamp, or none if nothing changed (spec §3.7
-    /// rule 2, §7.6).
+    /// Lands a host-node's item, the outputs it emits and then its own value unless `equals` finds it unchanged; the
+    /// newest stamp, or none if nothing changed (spec §3.7 rule 2, §7.6).
     pub(crate) fn land_item(
         &self,
         own: Option<K>,

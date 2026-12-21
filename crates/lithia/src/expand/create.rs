@@ -234,9 +234,7 @@ fn needs_runtime<K: NodeValue>(kind: Kind, outputs: &Outputs, keyed: bool, equal
         || equals.is_some_and(Equals::owns_data)
 }
 
-/// A new node's stamp record, and the box of what it reads of its parents and of its outputs: a host-node has a change
-/// stamp for its own value and one per output, any other node one per sub-node, and every node its state and error
-/// stamps (spec §7.6).
+/// A new node's stamp record, and the box of what it reads of its parents and of its outputs (spec §7.6).
 fn stamps_of(
     kind: Kind,
     masks: ReadMasks<'_>,
@@ -249,6 +247,8 @@ fn stamps_of(
             read.map(|(mask, versions): (SubNodeSet, &Arc<SubNodeStamps>)| Read { mask, versions: versions.clone() })
         })
         .collect();
+    // A host-node has a change stamp for its own value and one per output, any other node one per sub-node, and every
+    // node its state and error stamps.
     let value_count: Option<u8> =
         if outputs.is_empty() { sub_nodes } else { Some(crate::engine::graph::outputs::value_count(outputs.len())) };
     let starts_pending: bool = kind != Kind::Source;
