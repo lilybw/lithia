@@ -3,14 +3,14 @@
 
 //! Case AO: an idle child on its creator's parent runs exactly once per change (spec §10.1).
 
-use lithia::{SourceNode, node};
+use lithia::{SourceHandle, node};
 
 use crate::common::bump;
 
 #[lithia::test]
 async fn case_ao_an_idle_old_child_never_runs_again() {
-    let a: SourceNode<u32> = node!(0);
-    let inner_runs: SourceNode<u32> = node!(0);
+    let a: SourceHandle<u32> = node!(0);
+    let inner_runs: SourceHandle<u32> = node!(0);
     node!(|a| {
         let _ = a.get();
         node!(|a| {

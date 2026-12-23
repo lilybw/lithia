@@ -7,16 +7,16 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::time::Duration;
 
-use lithia::{DerivedNode, Ref, SourceNode, node};
+use lithia::{DerivedHandle, Ref, SourceHandle, node};
 
 use crate::common::{Row, row};
 
 #[lithia::test]
 async fn case_bh_keyed_async_nodes() {
-    let rows: SourceNode<Vec<Row>> = node!(vec![row(1, "a")]);
-    let tick: SourceNode<u32> = node!(0);
+    let rows: SourceHandle<Vec<Row>> = node!(vec![row(1, "a")]);
+    let tick: SourceHandle<u32> = node!(0);
     let starts: Arc<AtomicU32> = Arc::new(AtomicU32::new(0));
-    let blocks: DerivedNode<Vec<SourceNode<String>>> = node!(|rows| {
+    let blocks: DerivedHandle<Vec<SourceHandle<String>>> = node!(|rows| {
         rows.get()
             .iter()
             .map(|row: &Row| {
@@ -29,9 +29,9 @@ async fn case_bh_keyed_async_nodes() {
                     { key: row.id },
                 )
             })
-            .collect::<Vec<SourceNode<String>>>()
+            .collect::<Vec<SourceHandle<String>>>()
     });
-    let derived: DerivedNode<Vec<DerivedNode<String>>> = node!(|rows| {
+    let derived: DerivedHandle<Vec<DerivedHandle<String>>> = node!(|rows| {
         rows.get()
             .iter()
             .map(|row: &Row| {
@@ -43,11 +43,11 @@ async fn case_bh_keyed_async_nodes() {
                     { key: row.id },
                 )
             })
-            .collect::<Vec<DerivedNode<String>>>()
+            .collect::<Vec<DerivedHandle<String>>>()
     });
     lithia::flush().await;
-    let block: SourceNode<String> = blocks.get()[0].clone();
-    let item: DerivedNode<String> = derived.get()[0].clone();
+    let block: SourceHandle<String> = blocks.get()[0].clone();
+    let item: DerivedHandle<String> = derived.get()[0].clone();
     lithia::testing::settled(&block).await;
     lithia::testing::settled(&item).await;
     assert_eq!((block.get().as_str(), item.get().as_str(), starts.load(Ordering::SeqCst)), ("A", "a0", 1));

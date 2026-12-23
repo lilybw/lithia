@@ -9,20 +9,20 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::time::Duration;
 
-use lithia::{Accessor, DerivedNode, SourceNode, node};
+use lithia::{Accessor, DerivedHandle, SourceHandle, node};
 use tracing::Level;
 
 #[lithia::test]
 async fn a_wide_join_runs_once_per_change() {
-    let a: SourceNode<i64> = node!(1);
-    let runs: SourceNode<u32> = node!(0);
-    let b1: DerivedNode<i64> = node!(|a| *a.get() + 1);
-    let b2: DerivedNode<i64> = node!(|a| *a.get() + 2);
-    let b3: DerivedNode<i64> = node!(|a| *a.get() + 3);
-    let b4: DerivedNode<i64> = node!(|a| *a.get() + 4);
-    let c1: DerivedNode<i64> = node!(|b1, b2| *b1.get() + *b2.get());
-    let c2: DerivedNode<i64> = node!(|b3, b4| *b3.get() + *b4.get());
-    let join: DerivedNode<i64> = node!(|c1, c2, a| {
+    let a: SourceHandle<i64> = node!(1);
+    let runs: SourceHandle<u32> = node!(0);
+    let b1: DerivedHandle<i64> = node!(|a| *a.get() + 1);
+    let b2: DerivedHandle<i64> = node!(|a| *a.get() + 2);
+    let b3: DerivedHandle<i64> = node!(|a| *a.get() + 3);
+    let b4: DerivedHandle<i64> = node!(|a| *a.get() + 4);
+    let c1: DerivedHandle<i64> = node!(|b1, b2| *b1.get() + *b2.get());
+    let c2: DerivedHandle<i64> = node!(|b3, b4| *b3.get() + *b4.get());
+    let join: DerivedHandle<i64> = node!(|c1, c2, a| {
         runs.update(|n: &u32| n + 1);
         *c1.get() + *c2.get() + *a.get()
     });
@@ -38,10 +38,10 @@ async fn a_wide_join_runs_once_per_change() {
 
 #[lithia::test]
 async fn one_node_through_two_handles_is_one_dependency() {
-    let a: SourceNode<u32> = node!(1);
+    let a: SourceHandle<u32> = node!(1);
     let view: Accessor<u32> = a.accessor();
-    let runs: SourceNode<u32> = node!(0);
-    let both: DerivedNode<u32> = node!(|a, view| {
+    let runs: SourceHandle<u32> = node!(0);
+    let both: DerivedHandle<u32> = node!(|a, view| {
         runs.update(|n: &u32| n + 1);
         *a.get() + *view.get()
     });
@@ -53,26 +53,26 @@ async fn one_node_through_two_handles_is_one_dependency() {
 
 #[lithia::test]
 async fn a_four_way_binding_mesh_terminates_and_agrees() {
-    let a: SourceNode<i32> = node!(0, { equals: lithia::eq });
-    let b: SourceNode<i32> = node!(0, { equals: lithia::eq });
-    let c: SourceNode<i32> = node!(0, { equals: lithia::eq });
-    let d: SourceNode<i32> = node!(0, { equals: lithia::eq });
-    let _ab: DerivedNode<()> = node!(|a| {
+    let a: SourceHandle<i32> = node!(0, { equals: lithia::eq });
+    let b: SourceHandle<i32> = node!(0, { equals: lithia::eq });
+    let c: SourceHandle<i32> = node!(0, { equals: lithia::eq });
+    let d: SourceHandle<i32> = node!(0, { equals: lithia::eq });
+    let _ab: DerivedHandle<()> = node!(|a| {
         b.set(*a.get());
         c.set(*a.get());
         d.set(*a.get());
     });
-    let _bc: DerivedNode<()> = node!(|b| {
+    let _bc: DerivedHandle<()> = node!(|b| {
         a.set(*b.get());
         c.set(*b.get());
         d.set(*b.get());
     });
-    let _cd: DerivedNode<()> = node!(|c| {
+    let _cd: DerivedHandle<()> = node!(|c| {
         a.set(*c.get());
         b.set(*c.get());
         d.set(*c.get());
     });
-    let _da: DerivedNode<()> = node!(|d| {
+    let _da: DerivedHandle<()> = node!(|d| {
         a.set(*d.get());
         b.set(*d.get());
         c.set(*d.get());
@@ -88,12 +88,12 @@ async fn a_four_way_binding_mesh_terminates_and_agrees() {
 
 #[lithia::test]
 async fn an_unconditional_mesh_still_terminates() {
-    let a: SourceNode<u64> = node!(0);
-    let b: SourceNode<u64> = node!(0);
-    let c: SourceNode<u64> = node!(0);
-    let _ab: DerivedNode<()> = node!(|a| b.set(*a.get() + 1));
-    let _bc: DerivedNode<()> = node!(|b| c.set(*b.get() + 1));
-    let _ca: DerivedNode<()> = node!(|c| a.set(*c.get() + 1));
+    let a: SourceHandle<u64> = node!(0);
+    let b: SourceHandle<u64> = node!(0);
+    let c: SourceHandle<u64> = node!(0);
+    let _ab: DerivedHandle<()> = node!(|a| b.set(*a.get() + 1));
+    let _bc: DerivedHandle<()> = node!(|b| c.set(*b.get() + 1));
+    let _ca: DerivedHandle<()> = node!(|c| a.set(*c.get() + 1));
     let done: Result<(), tokio::time::error::Elapsed> = tokio::time::timeout(Duration::from_secs(5), async {
         lithia::flush().await;
         a.set(10);
@@ -105,11 +105,11 @@ async fn an_unconditional_mesh_still_terminates() {
 
 #[lithia::test]
 async fn flush_inside_a_body_waits_for_what_it_caused() {
-    let target: SourceNode<u32> = node!(0);
-    let doubled: DerivedNode<u32> = node!(|target| *target.get() * 2);
-    let trigger: SourceNode<u32> = node!(0);
-    let seen: SourceNode<u32> = node!(0);
-    let _writer: DerivedNode<()> = node!(async |trigger| {
+    let target: SourceHandle<u32> = node!(0);
+    let doubled: DerivedHandle<u32> = node!(|target| *target.get() * 2);
+    let trigger: SourceHandle<u32> = node!(0);
+    let seen: SourceHandle<u32> = node!(0);
+    let _writer: DerivedHandle<()> = node!(async |trigger| {
         let value: u32 = *trigger.get();
         if value > 0 {
             target.set(value);
@@ -125,15 +125,15 @@ async fn flush_inside_a_body_waits_for_what_it_caused() {
 
 #[lithia::test]
 async fn a_lithia_task_batches_each_poll() {
-    let a: SourceNode<u32> = node!(0);
-    let b: SourceNode<u32> = node!(0);
-    let runs: SourceNode<u32> = node!(0);
-    let _sum: DerivedNode<u32> = node!(|a, b| {
+    let a: SourceHandle<u32> = node!(0);
+    let b: SourceHandle<u32> = node!(0);
+    let runs: SourceHandle<u32> = node!(0);
+    let _sum: DerivedHandle<u32> = node!(|a, b| {
         runs.update(|n: &u32| n + 1);
         *a.get() + *b.get()
     });
     lithia::flush().await;
-    let (a2, b2): (SourceNode<u32>, SourceNode<u32>) = (a.clone(), b.clone());
+    let (a2, b2): (SourceHandle<u32>, SourceHandle<u32>) = (a.clone(), b.clone());
     lithia::spawn(async move {
         a2.set(1);
         b2.set(2); // same poll, same batch: the join runs once
@@ -146,11 +146,11 @@ async fn a_lithia_task_batches_each_poll() {
 
 #[lithia::test]
 async fn a_plain_tokio_task_writes_one_batch_per_write() {
-    let a: SourceNode<u32> = node!(0);
-    let b: SourceNode<u32> = node!(0);
-    let sum: DerivedNode<u32> = node!(|a, b| *a.get() + *b.get());
+    let a: SourceHandle<u32> = node!(0);
+    let b: SourceHandle<u32> = node!(0);
+    let sum: DerivedHandle<u32> = node!(|a, b| *a.get() + *b.get());
     lithia::flush().await;
-    let (a2, b2): (SourceNode<u32>, SourceNode<u32>) = (a.clone(), b.clone());
+    let (a2, b2): (SourceHandle<u32>, SourceHandle<u32>) = (a.clone(), b.clone());
     tokio::spawn(async move {
         a2.set(1);
         b2.set(2);
@@ -163,12 +163,12 @@ async fn a_plain_tokio_task_writes_one_batch_per_write() {
 
 #[lithia::test]
 async fn defer_runs_after_the_epoch_and_flush_waits_for_it() {
-    let x: SourceNode<u32> = node!(1);
-    let doubled: DerivedNode<u32> = node!(|x| *x.get() * 2);
-    let seen: SourceNode<u32> = node!(0);
+    let x: SourceHandle<u32> = node!(1);
+    let doubled: DerivedHandle<u32> = node!(|x| *x.get() * 2);
+    let seen: SourceHandle<u32> = node!(0);
     lithia::flush().await;
     x.set(5);
-    let (doubled2, seen2): (DerivedNode<u32>, SourceNode<u32>) = (doubled.clone(), seen.clone());
+    let (doubled2, seen2): (DerivedHandle<u32>, SourceHandle<u32>) = (doubled.clone(), seen.clone());
     lithia::defer(move || seen2.set(*doubled2.get()));
     lithia::flush().await;
     assert_eq!(*seen.get(), 10, "the deferred function saw the settled epoch");
@@ -178,11 +178,11 @@ async fn defer_runs_after_the_epoch_and_flush_waits_for_it() {
 fn defer_outside_lithia_tasks_follows_the_latest_write() {
     let runtime: tokio::runtime::Runtime = tokio::runtime::Runtime::new().unwrap();
     runtime.block_on(async {
-        let x: SourceNode<u32> = node!(1);
-        let doubled: DerivedNode<u32> = node!(|x| *x.get() * 2);
-        let seen: SourceNode<u32> = node!(0);
+        let x: SourceHandle<u32> = node!(1);
+        let doubled: DerivedHandle<u32> = node!(|x| *x.get() * 2);
+        let seen: SourceHandle<u32> = node!(0);
         x.set(4);
-        let (doubled2, seen2): (DerivedNode<u32>, SourceNode<u32>) = (doubled.clone(), seen.clone());
+        let (doubled2, seen2): (DerivedHandle<u32>, SourceHandle<u32>) = (doubled.clone(), seen.clone());
         lithia::defer(move || seen2.set(*doubled2.get()));
         lithia::flush().await;
         assert_eq!(*seen.get(), 8);
@@ -193,18 +193,18 @@ fn defer_outside_lithia_tasks_follows_the_latest_write() {
 fn defer_outside_lithia_tasks_waits_for_a_slow_run_of_the_latest_write() {
     let runtime: tokio::runtime::Runtime = tokio::runtime::Runtime::new().unwrap();
     runtime.block_on(async {
-        let x: SourceNode<u32> = node!(1);
-        let doubled: DerivedNode<u32> = node!(|x| {
+        let x: SourceHandle<u32> = node!(1);
+        let doubled: DerivedHandle<u32> = node!(|x| {
             let value: u32 = *x.get();
             if value == 4 {
                 std::thread::sleep(Duration::from_millis(50));
             }
             value * 2
         });
-        let seen: SourceNode<u32> = node!(0);
+        let seen: SourceHandle<u32> = node!(0);
         lithia::flush().await;
         x.set(4);
-        let (doubled2, seen2): (DerivedNode<u32>, SourceNode<u32>) = (doubled.clone(), seen.clone());
+        let (doubled2, seen2): (DerivedHandle<u32>, SourceHandle<u32>) = (doubled.clone(), seen.clone());
         lithia::defer(move || seen2.set(*doubled2.get())); // after the write's epoch, not at once
         lithia::flush().await;
         assert_eq!(*seen.get(), 8);
@@ -214,8 +214,8 @@ fn defer_outside_lithia_tasks_waits_for_a_slow_run_of_the_latest_write() {
 #[lithia::test]
 async fn flush_returns_after_a_deferred_function_panics() {
     let _ = lithia_test::events();
-    let written: SourceNode<bool> = node!(false);
-    let writer: SourceNode<bool> = written.clone();
+    let written: SourceHandle<bool> = node!(false);
+    let writer: SourceHandle<bool> = written.clone();
     lithia::defer(move || {
         writer.set(true);
         panic!("deferred function panics");
@@ -235,10 +235,10 @@ async fn flush_returns_after_a_deferred_function_panics() {
 
 #[lithia::test(tokio::test(flavor = "multi_thread", worker_threads = 4))]
 async fn flush_waits_for_the_run_that_absorbed_its_write() {
-    let x: SourceNode<u32> = node!(1);
-    let y: SourceNode<u32> = node!(0);
+    let x: SourceHandle<u32> = node!(1);
+    let y: SourceHandle<u32> = node!(0);
     let started: Arc<AtomicBool> = Arc::new(AtomicBool::new(false));
-    let doubled: DerivedNode<u32> = node!(|x, y| {
+    let doubled: DerivedHandle<u32> = node!(|x, y| {
         let _ = y.get();
         let value: u32 = *x.get() * 2;
         started.store(true, Ordering::SeqCst);
@@ -250,7 +250,7 @@ async fn flush_waits_for_the_run_that_absorbed_its_write() {
     // `x`'s batch waits for this poll to end; meanwhile a write from another thread starts a run,
     // which reads `x` = 4 before `x`'s epoch reaches the node.
     x.set(4);
-    let y2: SourceNode<u32> = y.clone();
+    let y2: SourceHandle<u32> = y.clone();
     std::thread::spawn(move || y2.set(1));
     while !started.load(Ordering::SeqCst) {
         std::hint::spin_loop();
@@ -261,16 +261,16 @@ async fn flush_waits_for_the_run_that_absorbed_its_write() {
 
 #[lithia::test(tokio::test(flavor = "multi_thread", worker_threads = 4))]
 async fn concurrent_writers_reach_eventual_consistency() {
-    let sources: Vec<SourceNode<u64>> = (0..8).map(|_| node!(0u64)).collect();
+    let sources: Vec<SourceHandle<u64>> = (0..8).map(|_| node!(0u64)).collect();
     let (s0, s1, s2, s3, s4, s5, s6, s7): (
-        SourceNode<u64>,
-        SourceNode<u64>,
-        SourceNode<u64>,
-        SourceNode<u64>,
-        SourceNode<u64>,
-        SourceNode<u64>,
-        SourceNode<u64>,
-        SourceNode<u64>,
+        SourceHandle<u64>,
+        SourceHandle<u64>,
+        SourceHandle<u64>,
+        SourceHandle<u64>,
+        SourceHandle<u64>,
+        SourceHandle<u64>,
+        SourceHandle<u64>,
+        SourceHandle<u64>,
     ) = (
         sources[0].clone(),
         sources[1].clone(),
@@ -281,13 +281,13 @@ async fn concurrent_writers_reach_eventual_consistency() {
         sources[6].clone(),
         sources[7].clone(),
     );
-    let left: DerivedNode<u64> = node!(|s0, s1, s2, s3| *s0.get() + *s1.get() + *s2.get() + *s3.get());
-    let right: DerivedNode<u64> = node!(|s4, s5, s6, s7| *s4.get() + *s5.get() + *s6.get() + *s7.get());
-    let total: DerivedNode<u64> = node!(|left, right| *left.get() + *right.get());
+    let left: DerivedHandle<u64> = node!(|s0, s1, s2, s3| *s0.get() + *s1.get() + *s2.get() + *s3.get());
+    let right: DerivedHandle<u64> = node!(|s4, s5, s6, s7| *s4.get() + *s5.get() + *s6.get() + *s7.get());
+    let total: DerivedHandle<u64> = node!(|left, right| *left.get() + *right.get());
     lithia::flush().await;
     let mut tasks: Vec<lithia::JoinHandle<()>> = Vec::new();
     for (index, source) in sources.iter().enumerate() {
-        let source: SourceNode<u64> = source.clone();
+        let source: SourceHandle<u64> = source.clone();
         tasks.push(lithia::spawn(async move {
             for step in 1..=200u64 {
                 source.set(step * (index as u64 + 1));
@@ -311,10 +311,10 @@ async fn concurrent_writers_reach_eventual_consistency() {
 
 #[lithia::test]
 async fn siblings_from_one_site_write_as_separate_lineages() {
-    let go: SourceNode<u32> = node!(0);
-    let shared: SourceNode<u32> = node!(0);
-    let out: SourceNode<u32> = node!(0);
-    let _creator: DerivedNode<()> = node!(|go| {
+    let go: SourceHandle<u32> = node!(0);
+    let shared: SourceHandle<u32> = node!(0);
+    let out: SourceHandle<u32> = node!(0);
+    let _creator: DerivedHandle<()> = node!(|go| {
         let _ = go.get();
         for first in [true, false] {
             // One site, two places in each run: the second reruns on the first's write.
@@ -335,9 +335,9 @@ async fn siblings_from_one_site_write_as_separate_lineages() {
 
 #[lithia::test]
 async fn a_loop_through_creation_is_cut_at_the_lineage() {
-    let n: SourceNode<u32> = node!(0);
+    let n: SourceHandle<u32> = node!(0);
     let runs: Arc<AtomicU32> = Arc::new(AtomicU32::new(0));
-    let _holder: DerivedNode<()> = node!(|n| {
+    let _holder: DerivedHandle<()> = node!(|n| {
         runs.fetch_add(1, Ordering::SeqCst);
         node!(|n| n.update(|v: &u32| v + 1));
     });
@@ -349,9 +349,9 @@ async fn a_loop_through_creation_is_cut_at_the_lineage() {
 
 #[lithia::test]
 async fn a_loop_through_two_levels_of_creation_is_cut_at_the_lineage() {
-    let n: SourceNode<u32> = node!(0);
+    let n: SourceHandle<u32> = node!(0);
     let runs: Arc<AtomicU32> = Arc::new(AtomicU32::new(0));
-    let _holder: DerivedNode<()> = node!(|n| {
+    let _holder: DerivedHandle<()> = node!(|n| {
         runs.fetch_add(1, Ordering::SeqCst);
         node!(|n| {
             let _ = n.get();
@@ -366,9 +366,9 @@ async fn a_loop_through_two_levels_of_creation_is_cut_at_the_lineage() {
 
 #[lithia::test]
 async fn a_loop_through_a_keyed_creation_is_cut_when_a_new_node_takes_the_key() {
-    let n: SourceNode<u32> = node!(0);
+    let n: SourceHandle<u32> = node!(0);
     let runs: Arc<AtomicU32> = Arc::new(AtomicU32::new(0));
-    let _holder: DerivedNode<()> = node!(|n| {
+    let _holder: DerivedHandle<()> = node!(|n| {
         runs.fetch_add(1, Ordering::SeqCst);
         let strict: bool = (*n.get()).is_multiple_of(2);
         // Another shape on every run, so a new node takes the key, under the key's lineage.
@@ -380,10 +380,10 @@ async fn a_loop_through_a_keyed_creation_is_cut_when_a_new_node_takes_the_key() 
 
 #[lithia::test]
 async fn a_cut_writer_reruns_once_its_epoch_settles() {
-    let x: SourceNode<i32> = node!(0, { no_equals });
-    let doubled: DerivedNode<i32> = node!(|x| *x.get() * 2);
+    let x: SourceHandle<i32> = node!(0, { no_equals });
+    let doubled: DerivedHandle<i32> = node!(|x| *x.get() * 2);
     let runs: Arc<AtomicU32> = Arc::new(AtomicU32::new(0));
-    let over: DerivedNode<bool> = node!(|doubled| {
+    let over: DerivedHandle<bool> = node!(|doubled| {
         runs.fetch_add(1, Ordering::SeqCst);
         let over: bool = *doubled.get() > 20;
         if over {
@@ -401,9 +401,9 @@ async fn a_cut_writer_reruns_once_its_epoch_settles() {
 
 #[lithia::test]
 async fn a_cut_writer_s_rerun_leaves_alone_what_it_wrote() {
-    let x: SourceNode<i32> = node!(0);
+    let x: SourceHandle<i32> = node!(0);
     let writes: Arc<AtomicU32> = Arc::new(AtomicU32::new(0));
-    let bump: DerivedNode<i32> = node!(|x| {
+    let bump: DerivedHandle<i32> = node!(|x| {
         let seen: i32 = *x.get();
         if seen > 0 {
             writes.fetch_add(1, Ordering::SeqCst);
@@ -419,12 +419,12 @@ async fn a_cut_writer_s_rerun_leaves_alone_what_it_wrote() {
 }
 
 async fn reads_of_a_join(batches: lithia::batches::Batches) -> Vec<(u32, u32)> {
-    let a: SourceNode<u32> = node!(0);
-    let b: SourceNode<u32> = node!(0);
+    let a: SourceHandle<u32> = node!(0);
+    let b: SourceHandle<u32> = node!(0);
     // `slow` holds `b`'s epoch at the gate until `a`'s epoch has reached the join.
     let (open, gate): (std::sync::mpsc::Sender<()>, std::sync::mpsc::Receiver<()>) = std::sync::mpsc::channel();
     let gate: Arc<std::sync::Mutex<std::sync::mpsc::Receiver<()>>> = Arc::new(std::sync::Mutex::new(gate));
-    let slow: DerivedNode<u32> = node!(|b| {
+    let slow: DerivedHandle<u32> = node!(|b| {
         let value: u32 = *b.get();
         if value > 0 {
             // Blocking hands the worker's queue on, or a run tokio queued behind this one waits too.
@@ -435,7 +435,7 @@ async fn reads_of_a_join(batches: lithia::batches::Batches) -> Vec<(u32, u32)> {
         value * 10
     });
     let seen: Arc<std::sync::Mutex<Vec<(u32, u32)>>> = Arc::new(std::sync::Mutex::new(Vec::new()));
-    let _join: DerivedNode<()> = node!(
+    let _join: DerivedHandle<()> = node!(
         |a, slow| {
             let pair: (u32, u32) = (*a.get(), *slow.get());
             seen.lock().unwrap().push(pair);
@@ -476,12 +476,12 @@ async fn a_join_reads_across_batches_unless_it_takes_whole_batches() {
 async fn a_node_written_twice_in_one_batch_carries_its_newest_stamp() {
     // A run of `c` starts between the batch's two writes of `s` and reads the first: the batch
     // must carry the second write's stamp, or `c` looks up to date and keeps the stale read.
-    let s: SourceNode<u32> = node!(0);
-    let t: SourceNode<u32> = node!(0);
-    let c: DerivedNode<(u32, u32)> = node!(|s, t| (*s.get(), *t.get()));
+    let s: SourceHandle<u32> = node!(0);
+    let t: SourceHandle<u32> = node!(0);
+    let c: DerivedHandle<(u32, u32)> = node!(|s, t| (*s.get(), *t.get()));
     lithia::flush().await;
     let (go, started): (std::sync::mpsc::Sender<()>, std::sync::mpsc::Receiver<()>) = std::sync::mpsc::channel();
-    let other: SourceNode<u32> = t.clone();
+    let other: SourceHandle<u32> = t.clone();
     // A plain thread, so its wake-up does not wait in the writing worker's own queue.
     let poke: std::thread::JoinHandle<()> = std::thread::spawn(move || {
         started.recv().unwrap();
@@ -504,12 +504,12 @@ async fn a_cut_rerun_leaves_alone_what_its_run_recorded_after_the_cut() {
     // Case AA with the race made certain: the blocking write is cut and its epoch settles while the
     // first poll still holds the `runs` write, which it records only when the poll ends. The cut
     // rerun still leaves `runs` alone, since it reads what to leave alone when it starts (spec §7.4).
-    let input: SourceNode<u32> = node!(3);
-    let result: SourceNode<u32> = node!(0);
-    let runs: SourceNode<u32> = node!(0);
-    let work: DerivedNode<()> = node!(async |input, result| {
+    let input: SourceHandle<u32> = node!(3);
+    let result: SourceHandle<u32> = node!(0);
+    let runs: SourceHandle<u32> = node!(0);
+    let work: DerivedHandle<()> = node!(async |input, result| {
         runs.update(|n: &u32| n + 1);
-        let (n, out): (u32, SourceNode<u32>) = (*input.get(), result.clone());
+        let (n, out): (u32, SourceHandle<u32>) = (*input.get(), result.clone());
         let blocking: lithia::JoinHandle<()> = lithia::spawn_blocking(move || out.set(n * n));
         std::thread::sleep(Duration::from_millis(100)); // the poll goes on while the write lands
         blocking.await.unwrap();
@@ -520,23 +520,23 @@ async fn a_cut_rerun_leaves_alone_what_its_run_recorded_after_the_cut() {
 
 #[lithia::test]
 async fn settled_follows_every_node_a_run_writes() {
-    let input: SourceNode<u32> = node!(0);
-    let first: SourceNode<u32> = node!(0);
-    let second: SourceNode<u32> = node!(0);
+    let input: SourceHandle<u32> = node!(0);
+    let first: SourceHandle<u32> = node!(0);
+    let second: SourceHandle<u32> = node!(0);
     // Handles the body finds in a value, not captures: its writes through them have no edge.
-    let outlets: SourceNode<Vec<SourceNode<u32>>> = node!(vec![first.clone(), second.clone()]);
-    let _writer: DerivedNode<()> = node!(|input, outlets| {
+    let outlets: SourceHandle<Vec<SourceHandle<u32>>> = node!(vec![first.clone(), second.clone()]);
+    let _writer: DerivedHandle<()> = node!(|input, outlets| {
         let value: u32 = *input.get();
         for outlet in outlets.get().iter() {
             outlet.set(value);
         }
     });
-    let slow: DerivedNode<u32> = node!(async |first| {
+    let slow: DerivedHandle<u32> = node!(async |first| {
         let value: u32 = *first.get();
         tokio::time::sleep(Duration::from_millis(60)).await;
         value
     });
-    let quick: DerivedNode<u32> = node!(async |second| {
+    let quick: DerivedHandle<u32> = node!(async |second| {
         let value: u32 = *second.get();
         tokio::time::sleep(Duration::from_millis(1)).await;
         value
@@ -554,7 +554,7 @@ async fn tasks_lithia_did_not_start_keep_scopes_of_their_own() {
     let (done, done_rx): (tokio::sync::oneshot::Sender<()>, tokio::sync::oneshot::Receiver<()>) =
         tokio::sync::oneshot::channel();
     let first: tokio::task::JoinHandle<usize> = tokio::spawn(async move {
-        let nodes: Vec<SourceNode<u32>> = (0..3).map(|i: u32| node!(i)).collect();
+        let nodes: Vec<SourceHandle<u32>> = (0..3).map(|i: u32| node!(i)).collect();
         made.send(()).unwrap();
         let _ = done_rx.await;
         let live: usize = lithia::testing::live_nodes().await;
@@ -578,10 +578,10 @@ async fn tasks_lithia_did_not_start_keep_scopes_of_their_own() {
 
 #[lithia::test(tokio::test(flavor = "multi_thread", worker_threads = 2))]
 async fn a_run_counts_in_the_scope_of_the_write_it_serves() {
-    let x: SourceNode<u32> = node!(0);
-    let y: SourceNode<u32> = node!(0);
-    let _mirror: DerivedNode<()> = node!(|x| y.set(*x.get()));
-    let slow: DerivedNode<u32> = node!(|y| {
+    let x: SourceHandle<u32> = node!(0);
+    let y: SourceHandle<u32> = node!(0);
+    let _mirror: DerivedHandle<()> = node!(|x| y.set(*x.get()));
+    let slow: DerivedHandle<u32> = node!(|y| {
         let value: u32 = *y.get();
         if value > 0 {
             std::thread::sleep(Duration::from_millis(50));
@@ -590,7 +590,7 @@ async fn a_run_counts_in_the_scope_of_the_write_it_serves() {
     });
     lithia::flush().await;
     let seen: Arc<AtomicU32> = Arc::new(AtomicU32::new(0));
-    let (writer, reader, out): (SourceNode<u32>, DerivedNode<u32>, Arc<AtomicU32>) =
+    let (writer, reader, out): (SourceHandle<u32>, DerivedHandle<u32>, Arc<AtomicU32>) =
         (x.clone(), slow.clone(), seen.clone());
     // The task's write starts runs of nodes made in this test's scope; they count in the task's.
     lithia::spawn(async move {
@@ -606,8 +606,8 @@ async fn a_run_counts_in_the_scope_of_the_write_it_serves() {
 #[lithia::test]
 async fn settled_follows_every_node_a_run_creates() {
     const MADE: u64 = 24;
-    let input: SourceNode<u64> = node!(1);
-    let creator: DerivedNode<Vec<DerivedNode<u64>>> = node!(|input| {
+    let input: SourceHandle<u64> = node!(1);
+    let creator: DerivedHandle<Vec<DerivedHandle<u64>>> = node!(|input| {
         let value: u64 = *input.get();
         // More than the trace keeps before it prunes, the first made the slowest.
         (0..MADE)
@@ -620,23 +620,23 @@ async fn settled_follows_every_node_a_run_creates() {
                     { init: value },
                 )
             })
-            .collect::<Vec<DerivedNode<u64>>>()
+            .collect::<Vec<DerivedHandle<u64>>>()
     });
     lithia::testing::settled(&creator).await;
-    let values: Vec<u64> = creator.get().iter().map(|child: &DerivedNode<u64>| *child.get()).collect();
+    let values: Vec<u64> = creator.get().iter().map(|child: &DerivedHandle<u64>| *child.get()).collect();
     assert_eq!(values, (0..MADE).map(|i: u64| 10 + i).collect::<Vec<u64>>());
 }
 
 #[lithia::test(tokio::test(flavor = "multi_thread", worker_threads = 2))]
 async fn a_superseded_run_publishes_nothing() {
     let _ = lithia_test::events();
-    let n: SourceNode<u32> = node!(0);
+    let n: SourceHandle<u32> = node!(0);
     let started: Arc<AtomicBool> = Arc::new(AtomicBool::new(false));
     let release_first: Arc<AtomicBool> = Arc::new(AtomicBool::new(false));
     let first_returned: Arc<AtomicBool> = Arc::new(AtomicBool::new(false));
     let release_second: Arc<AtomicBool> = Arc::new(AtomicBool::new(false));
     let site: String = format!("propagation.rs:{}", line!() + 1);
-    let slow: DerivedNode<u32> = node!(|n| {
+    let slow: DerivedHandle<u32> = node!(|n| {
         let value: u32 = *n.get();
         let gate: Option<&AtomicBool> = match value {
             1 => Some(release_first),
@@ -679,13 +679,13 @@ async fn a_superseded_run_publishes_nothing() {
 async fn the_run_after_a_superseded_one_publishes() {
     // The superseded run's control serves its successor on the same thread; its cancel flag must not
     // come with it (spec §7.3 item 4).
-    let n: SourceNode<u32> = node!(0);
-    let writer: SourceNode<u32> = n.clone();
-    let slow: DerivedNode<u32> = node!(|n| {
+    let n: SourceHandle<u32> = node!(0);
+    let writer: SourceHandle<u32> = n.clone();
+    let slow: DerivedHandle<u32> = node!(|n| {
         let value: u32 = *n.get();
         if value == 1 {
             // A write from a plain thread is detached work, so it supersedes this run under way.
-            let writer: SourceNode<u32> = writer.clone();
+            let writer: SourceHandle<u32> = writer.clone();
             std::thread::spawn(move || writer.set(2)).join().expect("the writing thread panicked");
         }
         value * 10
@@ -703,16 +703,16 @@ async fn the_run_after_a_superseded_one_publishes() {
 async fn settled_waits_for_an_unframed_write_still_above_the_node() {
     // A write to a solo chain goes unframed, so `c` has no entry until the runs above it reach it;
     // `settled` delivers the write and waits for it all the same (spec §7.2, Framing).
-    let s: SourceNode<u32> = node!(0);
-    let a: DerivedNode<u32> = node!(|s| *s.get() + 1);
-    let b: DerivedNode<u32> = node!(|a| *a.get() + 1);
-    let c: DerivedNode<u32> = node!(|b| *b.get() + 1);
+    let s: SourceHandle<u32> = node!(0);
+    let a: DerivedHandle<u32> = node!(|s| *s.get() + 1);
+    let b: DerivedHandle<u32> = node!(|a| *a.get() + 1);
+    let c: DerivedHandle<u32> = node!(|b| *b.get() + 1);
     lithia::flush().await;
     s.set(1);
     lithia::testing::settled(&c).await;
     assert_eq!(*c.get(), 4, "settled before the write reached it");
     // Delivered by a plain thread, before the call, it is waited for too.
-    let writer: SourceNode<u32> = s.clone();
+    let writer: SourceHandle<u32> = s.clone();
     std::thread::spawn(move || writer.set(2)).join().expect("the writing thread panicked");
     lithia::testing::settled(&c).await;
     assert_eq!(*c.get(), 5, "settled before the detached write reached it");
@@ -722,11 +722,11 @@ async fn settled_waits_for_an_unframed_write_still_above_the_node() {
 async fn a_reflow_waiting_on_a_synchronous_run_runs_once_that_run_ends() {
     // The reflow's entry waits for the run in flight, whose end at its first poll queues the next
     // run (spec §7.3 items 1–2, §11.4 step 3).
-    let n: SourceNode<u32> = node!(0);
+    let n: SourceHandle<u32> = node!(0);
     let started: Arc<AtomicBool> = Arc::new(AtomicBool::new(false));
     let release: Arc<AtomicBool> = Arc::new(AtomicBool::new(false));
     let runs: Arc<AtomicU32> = Arc::new(AtomicU32::new(0));
-    let slow: DerivedNode<u32> = node!(|n| {
+    let slow: DerivedHandle<u32> = node!(|n| {
         let value: u32 = *n.get();
         runs.fetch_add(1, Ordering::SeqCst);
         if value == 1 && !started.swap(true, Ordering::SeqCst) {
@@ -742,7 +742,7 @@ async fn a_reflow_waiting_on_a_synchronous_run_runs_once_that_run_ends() {
     n.set(1);
     lithia_test::until(|| started.load(Ordering::SeqCst)).await;
     // From a plain thread, the reflow is delivered before `join` returns, while the run is blocked.
-    let reflowed: DerivedNode<u32> = slow.clone();
+    let reflowed: DerivedHandle<u32> = slow.clone();
     std::thread::spawn(move || lithia::reflow(&reflowed)).join().expect("the reflowing thread panicked");
     release.store(true, Ordering::SeqCst);
     lithia::testing::settled(&slow).await;
@@ -752,9 +752,9 @@ async fn a_reflow_waiting_on_a_synchronous_run_runs_once_that_run_ends() {
 
 #[lithia::test(tokio::test(flavor = "multi_thread", worker_threads = 2))]
 async fn a_function_a_body_defers_counts_in_the_scope_of_the_write_it_serves() {
-    let x: SourceNode<u32> = node!(0);
+    let x: SourceHandle<u32> = node!(0);
     let done: Arc<AtomicBool> = Arc::new(AtomicBool::new(false));
-    let _deferring: DerivedNode<()> = node!(|x| {
+    let _deferring: DerivedHandle<()> = node!(|x| {
         if *x.get() > 0 {
             let done: Arc<AtomicBool> = done.clone();
             lithia::defer(move || {
@@ -765,7 +765,7 @@ async fn a_function_a_body_defers_counts_in_the_scope_of_the_write_it_serves() {
     });
     lithia::flush().await;
     let seen: Arc<AtomicBool> = Arc::new(AtomicBool::new(false));
-    let (writer, flag, out): (SourceNode<u32>, Arc<AtomicBool>, Arc<AtomicBool>) =
+    let (writer, flag, out): (SourceHandle<u32>, Arc<AtomicBool>, Arc<AtomicBool>) =
         (x.clone(), done.clone(), seen.clone());
     lithia::spawn(async move {
         writer.set(1);
@@ -779,10 +779,10 @@ async fn a_function_a_body_defers_counts_in_the_scope_of_the_write_it_serves() {
 
 #[lithia::test(tokio::test(flavor = "multi_thread", worker_threads = 2))]
 async fn children_linked_while_a_parent_runs_wait_for_it_wherever_it_sits() {
-    let y: SourceNode<u32> = node!(1);
-    let a: SourceNode<u32> = node!(0);
+    let y: SourceHandle<u32> = node!(1);
+    let a: SourceHandle<u32> = node!(0);
     let started: Arc<AtomicBool> = Arc::new(AtomicBool::new(false));
-    let slow: DerivedNode<u32> = node!(|a| {
+    let slow: DerivedHandle<u32> = node!(|a| {
         let value: u32 = *a.get();
         if value > 0 {
             started.store(true, Ordering::SeqCst);
@@ -790,29 +790,29 @@ async fn children_linked_while_a_parent_runs_wait_for_it_wherever_it_sits() {
         }
         value
     });
-    let x: SourceNode<u32> = node!(1);
+    let x: SourceHandle<u32> = node!(1);
     lithia::flush().await;
     a.set(5);
     lithia_test::until(|| started.load(Ordering::SeqCst)).await;
     // Made while `slow` runs, each child waits for it: its first parent in one, its second in the other.
-    let first: DerivedNode<u32> = node!(|slow, x| *slow.get() + *x.get());
-    let second: DerivedNode<u32> = node!(|y, slow| *y.get() + *slow.get());
+    let first: DerivedHandle<u32> = node!(|slow, x| *slow.get() + *x.get());
+    let second: DerivedHandle<u32> = node!(|y, slow| *y.get() + *slow.get());
     lithia::flush().await;
     assert_eq!((*first.get(), *second.get()), (6, 6));
 }
 
 #[lithia::test]
 async fn a_cut_writers_rerun_leaves_alone_the_reflow_it_made_in_its_cut_epoch() {
-    let x: SourceNode<i32> = node!(0);
-    let target: SourceNode<u32> = node!(0);
-    let doubled: DerivedNode<i32> = node!(|x| *x.get() * 2);
+    let x: SourceHandle<i32> = node!(0);
+    let target: SourceHandle<u32> = node!(0);
+    let doubled: DerivedHandle<i32> = node!(|x| *x.get() * 2);
     let child_runs: Arc<AtomicU32> = Arc::new(AtomicU32::new(0));
     let counted: Arc<AtomicU32> = child_runs.clone();
-    let _child: DerivedNode<u32> = node!(|target| {
+    let _child: DerivedHandle<u32> = node!(|target| {
         counted.fetch_add(1, Ordering::SeqCst);
         *target.get()
     });
-    let writer: DerivedNode<i32> = node!(|doubled| {
+    let writer: DerivedHandle<i32> = node!(|doubled| {
         let seen: i32 = *doubled.get();
         if seen > 20 {
             x.set(10);

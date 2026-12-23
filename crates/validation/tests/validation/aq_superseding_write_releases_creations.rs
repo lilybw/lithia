@@ -3,14 +3,14 @@
 
 //! Case AQ: a write that supersedes an async block releases what the block created (spec §8, §10.1).
 
-use lithia::{SourceNode, node};
+use lithia::{SourceHandle, node};
 use lithia_test::until;
 
 #[lithia::test]
 async fn case_aq_a_superseding_write_releases_the_blocks_creations() {
-    let started: SourceNode<bool> = node!(false);
+    let started: SourceHandle<bool> = node!(false);
     let base: usize = lithia::testing::live_nodes().await;
-    let block: SourceNode<u32> = node!(async {
+    let block: SourceHandle<u32> = node!(async {
         node!(1u32); // held by the block's run
         started.set(true);
         std::future::pending::<u32>().await

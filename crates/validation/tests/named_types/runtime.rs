@@ -4,7 +4,7 @@
 //! Named types at run time: one site made many times into collections, moved to tasks and threads with its views, types
 //! nested three deep written by path from another module, and the sites their nodes' failures tell.
 
-use lithia::{SourceNode, node};
+use lithia::{SourceHandle, node};
 
 lithia::types!();
 
@@ -42,8 +42,8 @@ fn fails(n: u32) -> u32 {
 
 /// A named sub-graph whose host-node, a field's node and a nested type's host-node fail once `n` is above zero,
 /// and a named leaf that does too.
-pub fn failing(n: &SourceNode<u32>) -> (Failing, Held, Leafy) {
-    let n: SourceNode<u32> = n.clone();
+pub fn failing(n: &SourceHandle<u32>) -> (Failing, Held, Leafy) {
+    let n: SourceHandle<u32> = n.clone();
     let failing: Failing = node!(|n|: u32 (pub low: u32) {
         emit { low: 0 };
         fails(*n.get())

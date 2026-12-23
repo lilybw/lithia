@@ -4,7 +4,7 @@
 //! The value a function, method or associated function returns, by its tail or a `return`, named by its return type: a
 //! sub-graph or a leaf, and a field written as a `node!`, named by its outer and its field.
 
-use lithia::{SourceNode, node};
+use lithia::{SourceHandle, node};
 
 lithia::types!();
 
@@ -46,7 +46,7 @@ fn fails(n: u32) -> u32 {
 }
 
 /// A named sub-graph whose fields written as a `node!`, its own and its nested type's, fail once `n` is above zero.
-pub fn probe(n: &SourceNode<u32>) -> Probe {
-    let n: SourceNode<u32> = n.clone();
+pub fn probe(n: &SourceHandle<u32>) -> Probe {
+    let n: SourceHandle<u32> = n.clone();
     node!(pub x: u32 = node!(|n| fails(*n.get())), pub size: node!(pub w: u32 = node!(|n| fails(*n.get()))))
 }

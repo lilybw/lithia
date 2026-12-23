@@ -6,7 +6,7 @@
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU32, Ordering};
 
-use lithia::{DerivedNode, SourceNode, node};
+use lithia::{DerivedHandle, SourceHandle, node};
 use tracing::Level;
 
 use crate::common::{Row, row, texts};
@@ -14,9 +14,9 @@ use crate::common::{Row, row, texts};
 #[lithia::test]
 async fn case_bg_duplicate_keys_match_in_order() {
     let _ = lithia_test::events();
-    let rows: SourceNode<Vec<Row>> = node!(vec![row(1, "a"), row(1, "b")]);
+    let rows: SourceHandle<Vec<Row>> = node!(vec![row(1, "a"), row(1, "b")]);
     let runs: Arc<AtomicU32> = Arc::new(AtomicU32::new(0));
-    let list: DerivedNode<Vec<DerivedNode<String>>> = node!(|rows| {
+    let list: DerivedHandle<Vec<DerivedHandle<String>>> = node!(|rows| {
         rows.get()
             .iter()
             .map(|row: &Row| {
@@ -29,7 +29,7 @@ async fn case_bg_duplicate_keys_match_in_order() {
                     { key: row.id },
                 )
             })
-            .collect::<Vec<DerivedNode<String>>>()
+            .collect::<Vec<DerivedHandle<String>>>()
     });
     lithia::flush().await;
     // Each run of `list` reruns the two rows too, since they depend on `rows`; equal captures add nothing.

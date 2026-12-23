@@ -1,4 +1,4 @@
-error: unused return value of `DerivedNode::<K>::scoped` that must be used
+error: unused return value of `DerivedHandle::<K>::scoped` that must be used
   --> tests/compile_errors/values_and_handles/must_use.rs:11:5
    |
 11 |     node!(|count| println!("{}", count.get())).scoped(); // error: unused return value of `scoped`

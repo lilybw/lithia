@@ -7,7 +7,7 @@
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU32, Ordering};
 
-use lithia::{DerivedNode, SourceNode, node};
+use lithia::{DerivedHandle, SourceHandle, node};
 
 lithia::types!(Dto: #[derive(Clone, Debug, PartialEq)]);
 
@@ -18,8 +18,8 @@ pub fn tag(code: u8) -> Tag {
 }
 
 /// A sub-graph of every role, a nested sub-graph, another named type and a sub-node that is not `pub`.
-pub fn sheet(seen: &SourceNode<String>) -> Sheet {
-    let seen: SourceNode<String> = seen.clone();
+pub fn sheet(seen: &SourceHandle<String>) -> Sheet {
+    let seen: SourceHandle<String> = seen.clone();
     let tag: Tag = tag(7);
     let sheet: Sheet = node!(
         pub a: u32 = 1,
@@ -51,10 +51,10 @@ pub mod plain {
 }
 
 /// A derived node reading `sheet`'s `a` and `b`, and how many times it has run.
-pub fn watched(sheet: &Sheet) -> (DerivedNode<u32>, Arc<AtomicU32>) {
+pub fn watched(sheet: &Sheet) -> (DerivedHandle<u32>, Arc<AtomicU32>) {
     let runs: Arc<AtomicU32> = Arc::new(AtomicU32::new(0));
     let counted: Arc<AtomicU32> = runs.clone();
-    let both: DerivedNode<u32> = node!(|sheet.a as a, sheet.b as b| {
+    let both: DerivedHandle<u32> = node!(|sheet.a as a, sheet.b as b| {
         counted.fetch_add(1, Ordering::SeqCst);
         *a.get() * 100 + *b.get()
     });

@@ -12,8 +12,8 @@ fn a_creator_reclaims_its_keyed_child_before_it_runs() {
         with_worker(|| {
             let scope: ModelScope = ModelScope::new();
             let seen: std::sync::Arc<std::sync::Mutex<Vec<(u32, u32)>>> = Default::default();
-            let input: SourceNode<u32> = scope.batch(|| {
-                let input: SourceNode<u32> = node!(0);
+            let input: SourceHandle<u32> = scope.batch(|| {
+                let input: SourceHandle<u32> = node!(0);
                 node!(|input| {
                     let label: u32 = *input.get();
                     node!(
@@ -43,15 +43,15 @@ fn a_keyed_child_is_reclaimed_while_its_handle_drops() {
         with_worker(|| {
             let scope: ModelScope = ModelScope::new();
             let (tick, k, runs, list): (
-                SourceNode<u32>,
-                SourceNode<u32>,
-                SourceNode<u32>,
-                DerivedNode<Option<DerivedNode<u32>>>,
+                SourceHandle<u32>,
+                SourceHandle<u32>,
+                SourceHandle<u32>,
+                DerivedHandle<Option<DerivedHandle<u32>>>,
             ) = scope.batch(|| {
-                let tick: SourceNode<u32> = node!(0);
-                let k: SourceNode<u32> = node!(1);
-                let runs: SourceNode<u32> = node!(0);
-                let list: DerivedNode<Option<DerivedNode<u32>>> = node!(|tick| {
+                let tick: SourceHandle<u32> = node!(0);
+                let k: SourceHandle<u32> = node!(1);
+                let runs: SourceHandle<u32> = node!(0);
+                let list: DerivedHandle<Option<DerivedHandle<u32>>> = node!(|tick| {
                     let _ = tick.get();
                     Some(node!(
                         |k| {
@@ -64,7 +64,7 @@ fn a_keyed_child_is_reclaimed_while_its_handle_drops() {
                 (tick, k, runs, list)
             });
             scope.flush();
-            let child: DerivedNode<u32> = (*list.get()).clone().expect("child");
+            let child: DerivedHandle<u32> = (*list.get()).clone().expect("child");
             scope.batch(|| tick.set(1));
             drop(child);
             scope.flush();
@@ -82,10 +82,10 @@ fn a_creator_is_disposed_while_its_run_reclaims() {
     check(|| {
         with_worker(|| {
             let scope: ModelScope = ModelScope::new();
-            let (tick, k, creator): (SourceNode<u32>, SourceNode<u32>, DerivedNode<()>) = scope.batch(|| {
-                let tick: SourceNode<u32> = node!(0);
-                let k: SourceNode<u32> = node!(1);
-                let creator: DerivedNode<()> = node!(|tick| {
+            let (tick, k, creator): (SourceHandle<u32>, SourceHandle<u32>, DerivedHandle<()>) = scope.batch(|| {
+                let tick: SourceHandle<u32> = node!(0);
+                let k: SourceHandle<u32> = node!(1);
+                let creator: DerivedHandle<()> = node!(|tick| {
                     let _ = tick.get();
                     node!(
                         |k| {
@@ -120,12 +120,12 @@ fn a_superseded_creator_hands_its_keyed_child_on() {
         with_worker(|| {
             let scope: ModelScope = ModelScope::new();
             let created: Arc<AtomicBool> = Arc::new(AtomicBool::new(false));
-            let (id, k, runs, _loader): (SourceNode<u32>, SourceNode<u32>, SourceNode<u32>, DerivedNode<()>) = scope
-                .batch(|| {
-                    let id: SourceNode<u32> = node!(7);
-                    let k: SourceNode<u32> = node!(1);
-                    let runs: SourceNode<u32> = node!(0);
-                    let loader: DerivedNode<()> = node!(|id| {
+            let (id, k, runs, _loader): (SourceHandle<u32>, SourceHandle<u32>, SourceHandle<u32>, DerivedHandle<()>) =
+                scope.batch(|| {
+                    let id: SourceHandle<u32> = node!(7);
+                    let k: SourceHandle<u32> = node!(1);
+                    let runs: SourceHandle<u32> = node!(0);
+                    let loader: DerivedHandle<()> = node!(|id| {
                         let _ = id.get();
                         node!(
                             |k| {

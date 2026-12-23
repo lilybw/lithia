@@ -9,7 +9,7 @@ use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use lithia::{DerivedNode, Readable, Setter, SourceNode, node};
+use lithia::{DerivedHandle, Readable, Setter, SourceHandle, node};
 use tokio::sync::oneshot;
 use tracing::Level;
 
@@ -26,11 +26,11 @@ fn bump(n: &u32) -> u32 {
 
 /// Whether a handle-less watcher on `t` outlives `t`'s handle beside the node `make` starts on `k`
 /// capturing `t`: exactly when that node may write `t`.
-async fn keeps_watcher(make: impl FnOnce(&SourceNode<u32>, &SourceNode<u32>)) -> bool {
-    let k: SourceNode<u32> = node!(0);
-    let seen: SourceNode<u32> = node!(0);
+async fn keeps_watcher(make: impl FnOnce(&SourceHandle<u32>, &SourceHandle<u32>)) -> bool {
+    let k: SourceHandle<u32> = node!(0);
+    let seen: SourceHandle<u32> = node!(0);
     let base: usize = lithia::testing::live_nodes().await;
-    let t: SourceNode<u32> = node!(1);
+    let t: SourceHandle<u32> = node!(1);
     node!(|t| seen.set(*t.get()));
     make(&k, &t);
     lithia::flush().await;
@@ -41,7 +41,7 @@ async fn keeps_watcher(make: impl FnOnce(&SourceNode<u32>, &SourceNode<u32>)) ->
     live == base + 3
 }
 
-fn pass_along(n: &SourceNode<u32>) {
+fn pass_along(n: &SourceHandle<u32>) {
     let _ = n.get();
 }
 
@@ -54,8 +54,8 @@ macro_rules! touch {
 #[lithia::test]
 async fn reads_make_no_edge_and_other_uses_do() {
     assert!(
-        !keeps_watcher(|k: &SourceNode<u32>, t: &SourceNode<u32>| {
-            let (k, t): (SourceNode<u32>, SourceNode<u32>) = (k.clone(), t.clone());
+        !keeps_watcher(|k: &SourceHandle<u32>, t: &SourceHandle<u32>| {
+            let (k, t): (SourceHandle<u32>, SourceHandle<u32>) = (k.clone(), t.clone());
             node!(|k| {
                 let _ = (k.get(), t.get(), t.try_get(), t.accessor(), t.node.state(), t.node.error().get());
                 println!("{t:?} {:?}", t.get());
@@ -65,8 +65,8 @@ async fn reads_make_no_edge_and_other_uses_do() {
         "reads"
     );
     assert!(
-        keeps_watcher(|k: &SourceNode<u32>, t: &SourceNode<u32>| {
-            let (k, t): (SourceNode<u32>, SourceNode<u32>) = (k.clone(), t.clone());
+        keeps_watcher(|k: &SourceHandle<u32>, t: &SourceHandle<u32>| {
+            let (k, t): (SourceHandle<u32>, SourceHandle<u32>) = (k.clone(), t.clone());
             node!(|k| {
                 let _ = k.get();
                 pass_along(t); // a function may write it
@@ -76,8 +76,8 @@ async fn reads_make_no_edge_and_other_uses_do() {
         "passed to a function"
     );
     assert!(
-        keeps_watcher(|k: &SourceNode<u32>, t: &SourceNode<u32>| {
-            let (k, t): (SourceNode<u32>, SourceNode<u32>) = (k.clone(), t.clone());
+        keeps_watcher(|k: &SourceHandle<u32>, t: &SourceHandle<u32>| {
+            let (k, t): (SourceHandle<u32>, SourceHandle<u32>) = (k.clone(), t.clone());
             node!(|k| {
                 let _ = k.get();
                 touch!(t); // a user macro may write it
@@ -87,19 +87,19 @@ async fn reads_make_no_edge_and_other_uses_do() {
         "a user macro"
     );
     assert!(
-        keeps_watcher(|k: &SourceNode<u32>, t: &SourceNode<u32>| {
-            let (k, t): (SourceNode<u32>, SourceNode<u32>) = (k.clone(), t.clone());
+        keeps_watcher(|k: &SourceHandle<u32>, t: &SourceHandle<u32>| {
+            let (k, t): (SourceHandle<u32>, SourceHandle<u32>) = (k.clone(), t.clone());
             node!(|k| println!("{:?} {:?}", k.get(), t.set(1)));
         })
         .await,
         "a write inside a formatting argument"
     );
     assert!(
-        keeps_watcher(|k: &SourceNode<u32>, t: &SourceNode<u32>| {
-            let (k, items): (SourceNode<u32>, Vec<SourceNode<u32>>) = (k.clone(), vec![t.clone()]);
+        keeps_watcher(|k: &SourceHandle<u32>, t: &SourceHandle<u32>| {
+            let (k, items): (SourceHandle<u32>, Vec<SourceHandle<u32>>) = (k.clone(), vec![t.clone()]);
             node!(|k| {
                 let _ = k.get();
-                let _ = items.get(0).map(|item: &SourceNode<u32>| *item.get()); // not a handle's `get`
+                let _ = items.get(0).map(|item: &SourceHandle<u32>| *item.get()); // not a handle's `get`
             });
         })
         .await,
@@ -108,16 +108,16 @@ async fn reads_make_no_edge_and_other_uses_do() {
 }
 
 /// A generic helper: `n` is not a dependency, so its capture may write.
-fn generic_reader<R: Readable<Value = u32> + Clone + Send + Sync + 'static>(k: &SourceNode<u32>, n: &R) {
-    let (k, n): (SourceNode<u32>, R) = (k.clone(), n.clone());
+fn generic_reader<R: Readable<Value = u32> + Clone + Send + Sync + 'static>(k: &SourceHandle<u32>, n: &R) {
+    let (k, n): (SourceHandle<u32>, R) = (k.clone(), n.clone());
     node!(|k| {
         let _ = (k.get(), n.get());
     });
 }
 
 /// A generic dependency only read is a read-only capture.
-fn generic_dependency<R: Readable<Value = u32> + Clone + Send + Sync + 'static>(k: &SourceNode<u32>, n: &R) {
-    let (k, n): (SourceNode<u32>, R) = (k.clone(), n.clone());
+fn generic_dependency<R: Readable<Value = u32> + Clone + Send + Sync + 'static>(k: &SourceHandle<u32>, n: &R) {
+    let (k, n): (SourceHandle<u32>, R) = (k.clone(), n.clone());
     node!(|k, n| {
         let _ = (k.get(), n.get());
     });
@@ -125,23 +125,23 @@ fn generic_dependency<R: Readable<Value = u32> + Clone + Send + Sync + 'static>(
 
 #[derive(Clone)]
 struct Pair {
-    t: SourceNode<u32>,
+    t: SourceHandle<u32>,
     label: String,
 }
 
 #[lithia::test]
 async fn generic_code_self_and_field_paths() {
     assert!(
-        keeps_watcher(|k: &SourceNode<u32>, t: &SourceNode<u32>| generic_reader(k, t)).await,
+        keeps_watcher(|k: &SourceHandle<u32>, t: &SourceHandle<u32>| generic_reader(k, t)).await,
         "generic non-dependency"
     );
     assert!(
-        !keeps_watcher(|k: &SourceNode<u32>, t: &SourceNode<u32>| generic_dependency(k, t)).await,
+        !keeps_watcher(|k: &SourceHandle<u32>, t: &SourceHandle<u32>| generic_dependency(k, t)).await,
         "generic dependency"
     );
     assert!(
-        !keeps_watcher(|k: &SourceNode<u32>, t: &SourceNode<u32>| {
-            let (k, pair): (SourceNode<u32>, Pair) = (k.clone(), Pair { t: t.clone(), label: "p".to_string() });
+        !keeps_watcher(|k: &SourceHandle<u32>, t: &SourceHandle<u32>| {
+            let (k, pair): (SourceHandle<u32>, Pair) = (k.clone(), Pair { t: t.clone(), label: "p".to_string() });
             node!(|k| {
                 let _ = (k.get(), pair.t.get());
             });
@@ -150,8 +150,8 @@ async fn generic_code_self_and_field_paths() {
         "a field path only read"
     );
     assert!(
-        keeps_watcher(|k: &SourceNode<u32>, t: &SourceNode<u32>| {
-            let (k, pair): (SourceNode<u32>, Pair) = (k.clone(), Pair { t: t.clone(), label: "p".to_string() });
+        keeps_watcher(|k: &SourceHandle<u32>, t: &SourceHandle<u32>| {
+            let (k, pair): (SourceHandle<u32>, Pair) = (k.clone(), Pair { t: t.clone(), label: "p".to_string() });
             node!(|k| {
                 let _ = (k.get(), pair.t.get(), pair.label.len()); // `label` is not a handle
             });
@@ -160,8 +160,8 @@ async fn generic_code_self_and_field_paths() {
         "a field path that is not a handle"
     );
     assert!(
-        keeps_watcher(|k: &SourceNode<u32>, t: &SourceNode<u32>| {
-            let (k, pair): (SourceNode<u32>, Pair) = (k.clone(), Pair { t: t.clone(), label: "p".to_string() });
+        keeps_watcher(|k: &SourceHandle<u32>, t: &SourceHandle<u32>| {
+            let (k, pair): (SourceHandle<u32>, Pair) = (k.clone(), Pair { t: t.clone(), label: "p".to_string() });
             node!(|k| {
                 let _ = k.get();
                 let held: &Pair = pair; // a use of the name itself
@@ -176,8 +176,8 @@ async fn generic_code_self_and_field_paths() {
 #[lithia::test]
 async fn move_bodies_classify_field_paths_too() {
     assert!(
-        !keeps_watcher(|k: &SourceNode<u32>, t: &SourceNode<u32>| {
-            let (k, pair): (SourceNode<u32>, Pair) = (k.clone(), Pair { t: t.clone(), label: "p".to_string() });
+        !keeps_watcher(|k: &SourceHandle<u32>, t: &SourceHandle<u32>| {
+            let (k, pair): (SourceHandle<u32>, Pair) = (k.clone(), Pair { t: t.clone(), label: "p".to_string() });
             node!(move |k| {
                 let _ = (k.get(), pair.t.get());
             });
@@ -186,8 +186,8 @@ async fn move_bodies_classify_field_paths_too() {
         "a field path only read"
     );
     assert!(
-        keeps_watcher(|k: &SourceNode<u32>, t: &SourceNode<u32>| {
-            let (k, pair): (SourceNode<u32>, Pair) = (k.clone(), Pair { t: t.clone(), label: "p".to_string() });
+        keeps_watcher(|k: &SourceHandle<u32>, t: &SourceHandle<u32>| {
+            let (k, pair): (SourceHandle<u32>, Pair) = (k.clone(), Pair { t: t.clone(), label: "p".to_string() });
             node!(move |k| {
                 let _ = k.get();
                 pair.t.set(1);
@@ -197,8 +197,8 @@ async fn move_bodies_classify_field_paths_too() {
         "a field path written"
     );
     assert!(
-        keeps_watcher(|k: &SourceNode<u32>, t: &SourceNode<u32>| {
-            let (k, pair): (SourceNode<u32>, Pair) = (k.clone(), Pair { t: t.clone(), label: "p".to_string() });
+        keeps_watcher(|k: &SourceHandle<u32>, t: &SourceHandle<u32>| {
+            let (k, pair): (SourceHandle<u32>, Pair) = (k.clone(), Pair { t: t.clone(), label: "p".to_string() });
             node!(move |k| {
                 let _ = (k.get(), pair.t.get(), pair.label.len()); // `label` is not a handle
             });
@@ -225,8 +225,8 @@ struct AppState {
 async fn a_field_through_an_arc_compiles_and_its_guard_lives_with_the_effect() {
     let dropped: Arc<AtomicBool> = Arc::new(AtomicBool::new(false));
     let state: Arc<AppState> = Arc::new(AppState { hits: AtomicU32::new(0), _guard: Guard(dropped.clone()) });
-    let k: SourceNode<u32> = node!(0);
-    let counter: DerivedNode<()> = node!(|k| {
+    let k: SourceHandle<u32> = node!(0);
+    let counter: DerivedHandle<()> = node!(|k| {
         let _ = k.get();
         state.hits.fetch_add(1, Ordering::SeqCst);
     });
@@ -244,13 +244,13 @@ async fn a_field_through_an_arc_compiles_and_its_guard_lives_with_the_effect() {
 
 #[lithia::test]
 async fn handles_cloned_out_of_a_body_are_outside_handles() {
-    let k: SourceNode<u32> = node!(0);
-    let seen: SourceNode<u32> = node!(0);
-    let slot: Arc<Mutex<Option<SourceNode<u32>>>> = Arc::new(Mutex::new(None));
+    let k: SourceHandle<u32> = node!(0);
+    let seen: SourceHandle<u32> = node!(0);
+    let slot: Arc<Mutex<Option<SourceHandle<u32>>>> = Arc::new(Mutex::new(None));
     let base: usize = lithia::testing::live_nodes().await;
-    let t: SourceNode<u32> = node!(4);
+    let t: SourceHandle<u32> = node!(4);
     node!(|t| seen.set(*t.get()));
-    let copier: DerivedNode<()> = node!(|k| {
+    let copier: DerivedHandle<()> = node!(|k| {
         let _ = k.get();
         *slot.lock().unwrap() = Some(t.clone());
     });
@@ -265,15 +265,15 @@ async fn handles_cloned_out_of_a_body_are_outside_handles() {
 
 #[lithia::test]
 async fn a_handle_moved_out_of_an_async_move_block_counts_once_the_block_ends() {
-    let seen: SourceNode<u32> = node!(0);
+    let seen: SourceHandle<u32> = node!(0);
     let base: usize = lithia::testing::live_nodes().await;
-    let (tx, rx): (oneshot::Sender<SourceNode<u32>>, oneshot::Receiver<SourceNode<u32>>) = oneshot::channel();
-    let t: SourceNode<u32> = node!(3);
-    let block: SourceNode<()> = node!(async move {
+    let (tx, rx): (oneshot::Sender<SourceHandle<u32>>, oneshot::Receiver<SourceHandle<u32>>) = oneshot::channel();
+    let t: SourceHandle<u32> = node!(3);
+    let block: SourceHandle<()> = node!(async move {
         let _ = tx.send(t);
     });
-    let moved: SourceNode<u32> = rx.await.unwrap(); // out of the block, which has ended
-    let watcher: DerivedNode<()> = node!(|moved| seen.set(*moved.get()));
+    let moved: SourceHandle<u32> = rx.await.unwrap(); // out of the block, which has ended
+    let watcher: DerivedHandle<()> = node!(|moved| seen.set(*moved.get()));
     lithia::flush().await;
     assert_eq!(*seen.get(), 3);
     drop(block);
@@ -288,14 +288,14 @@ async fn a_handle_moved_out_of_an_async_move_block_counts_once_the_block_ends() 
 
 #[lithia::test]
 async fn a_handle_moved_out_of_a_finished_move_block_anchors_a_scoped_node() {
-    let seen: SourceNode<u32> = node!(0);
-    let (tx, rx): (oneshot::Sender<SourceNode<u32>>, oneshot::Receiver<SourceNode<u32>>) = oneshot::channel();
+    let seen: SourceHandle<u32> = node!(0);
+    let (tx, rx): (oneshot::Sender<SourceHandle<u32>>, oneshot::Receiver<SourceHandle<u32>>) = oneshot::channel();
     // Scoped: only its own handles support it, not the block that writes it.
-    let t: SourceNode<u32> = node!(3).scoped();
-    let block: SourceNode<()> = node!(async move {
+    let t: SourceHandle<u32> = node!(3).scoped();
+    let block: SourceHandle<()> = node!(async move {
         let _ = tx.send(t);
     });
-    let back: SourceNode<u32> = rx.await.unwrap();
+    let back: SourceHandle<u32> = rx.await.unwrap();
     lithia::testing::settled(&block).await;
     node!(|back| seen.set(*back.get()));
     lithia::flush().await;
@@ -310,15 +310,15 @@ async fn a_handle_moved_out_of_a_finished_move_block_anchors_a_scoped_node() {
 // One thread, so the block's run task cannot end the lease before disposal does.
 #[lithia::test(tokio::test(flavor = "current_thread"))]
 async fn a_handle_moved_out_of_a_disposed_move_block_counts_at_once() {
-    let seen: SourceNode<u32> = node!(0);
+    let seen: SourceHandle<u32> = node!(0);
     let base: usize = lithia::testing::live_nodes().await;
-    let (tx, rx): (oneshot::Sender<SourceNode<u32>>, oneshot::Receiver<SourceNode<u32>>) = oneshot::channel();
-    let t: SourceNode<u32> = node!(3);
-    let block: SourceNode<()> = node!(async move {
+    let (tx, rx): (oneshot::Sender<SourceHandle<u32>>, oneshot::Receiver<SourceHandle<u32>>) = oneshot::channel();
+    let t: SourceHandle<u32> = node!(3);
+    let block: SourceHandle<()> = node!(async move {
         let _ = tx.send(t);
         std::future::pending::<()>().await;
     });
-    let moved: SourceNode<u32> = rx.await.unwrap(); // out of the block, which still runs
+    let moved: SourceHandle<u32> = rx.await.unwrap(); // out of the block, which still runs
     node!(|moved| seen.set(*moved.get()));
     lithia::flush().await;
     // Disposal ends the block's lease before support is recomputed, so `moved` anchors `t` in time.
@@ -334,19 +334,19 @@ async fn a_handle_moved_out_of_a_disposed_move_block_counts_at_once() {
 
 #[lithia::test]
 async fn an_anchor_that_returns_holds_again_what_support_let_go_of() {
-    let go: SourceNode<u32> = node!(0);
+    let go: SourceHandle<u32> = node!(0);
     let slot: Arc<Mutex<Option<lithia::Accessor<u32>>>> = Arc::new(Mutex::new(None));
     let runs: Arc<AtomicU32> = Arc::new(AtomicU32::new(0));
     let base: usize = lithia::testing::live_nodes().await;
-    let p: SourceNode<u32> = node!(1);
-    let d: DerivedNode<u32> = node!(|p| *p.get());
-    let e: DerivedNode<()> = node!(|d| {
+    let p: SourceHandle<u32> = node!(1);
+    let d: DerivedHandle<u32> = node!(|p| *p.get());
+    let e: DerivedHandle<()> = node!(|d| {
         let _ = d.get();
         runs.fetch_add(1, Ordering::SeqCst);
     });
     // `w` keeps `d` and `e` alive through what its body reads, and can hand out `d` again;
     // scoped, it goes with its handle.
-    let w: DerivedNode<()> = node!(|go| {
+    let w: DerivedHandle<()> = node!(|go| {
         if *go.get() > 0 {
             *slot.lock().unwrap() = Some(d.accessor());
         }
@@ -369,24 +369,24 @@ async fn an_anchor_that_returns_holds_again_what_support_let_go_of() {
 #[lithia::test]
 async fn a_new_writer_holds_again_what_support_let_go_of() {
     let base: usize = lithia::testing::live_nodes().await;
-    let go: SourceNode<u32> = node!(2);
-    let x: SourceNode<u32> = node!(0);
+    let go: SourceHandle<u32> = node!(2);
+    let x: SourceHandle<u32> = node!(0);
     let seen: Arc<AtomicU32> = Arc::new(AtomicU32::new(0));
-    let e: DerivedNode<()> = node!(|x| seen.store(*x.get(), Ordering::SeqCst));
+    let e: DerivedHandle<()> = node!(|x| seen.store(*x.get(), Ordering::SeqCst));
     let (tx, rx): (oneshot::Sender<()>, oneshot::Receiver<()>) = oneshot::channel();
-    let parent: SourceNode<u32> = go.clone();
+    let parent: SourceHandle<u32> = go.clone();
     // Holds `x` only inside its body; once told to, its run creates a writer of `x` on `go`.
-    let block: SourceNode<()> = node!(async move {
+    let block: SourceHandle<()> = node!(async move {
         let _ = rx.await;
         node!(|parent| x.set(*parent.get() * 10));
         std::future::pending::<()>().await;
     });
     // Scoped, so each lives by its handle; their bodies keep `block` and `e` alive.
-    let keep_block: DerivedNode<()> = node!(|go| {
+    let keep_block: DerivedHandle<()> = node!(|go| {
         let _ = (go.get(), block.get());
     })
     .scoped();
-    let keep_e: DerivedNode<()> = node!(|go| {
+    let keep_e: DerivedHandle<()> = node!(|go| {
         let _ = (go.get(), e.get());
     })
     .scoped();
@@ -408,10 +408,10 @@ async fn a_new_writer_holds_again_what_support_let_go_of() {
 #[lithia::test]
 async fn a_writer_cycle_is_let_go_once_its_source_loses_its_last_handle() {
     let base: usize = lithia::testing::live_nodes().await;
-    let x: SourceNode<u32> = node!(0);
-    let d: DerivedNode<u32> = node!(|x| *x.get() + 1);
+    let x: SourceHandle<u32> = node!(0);
+    let d: DerivedHandle<u32> = node!(|x| *x.get() + 1);
     // Writes `x`: support flows round `x`, `d`, `w`, so the check at `x` meets `w`, which `x` supports.
-    let w: DerivedNode<()> = node!(|d| {
+    let w: DerivedHandle<()> = node!(|d| {
         if *d.get() > 5 {
             x.set(0);
         }
@@ -426,13 +426,13 @@ async fn a_writer_cycle_is_let_go_once_its_source_loses_its_last_handle() {
 #[lithia::test]
 async fn a_scoped_node_that_is_an_anchor_again_holds_what_depends_on_it() {
     let base: usize = lithia::testing::live_nodes().await;
-    let a: SourceNode<u32> = node!(1);
-    let s: DerivedNode<u32> = node!(|a| *a.get()).scoped();
+    let a: SourceHandle<u32> = node!(1);
+    let s: DerivedHandle<u32> = node!(|a| *a.get()).scoped();
     let seen: Arc<AtomicU32> = Arc::new(AtomicU32::new(0));
-    let d: DerivedNode<()> = node!(|s| seen.store(*s.get(), Ordering::SeqCst));
-    let slot: Arc<Mutex<Option<DerivedNode<u32>>>> = Arc::new(Mutex::new(None));
+    let d: DerivedHandle<()> = node!(|s| seen.store(*s.get(), Ordering::SeqCst));
+    let slot: Arc<Mutex<Option<DerivedHandle<u32>>>> = Arc::new(Mutex::new(None));
     // Its body keeps `d` alive, and hands out `s` once `a` passes 1; scoped, it goes with its handle.
-    let w: DerivedNode<()> = node!(|a| {
+    let w: DerivedHandle<()> = node!(|a| {
         if *a.get() > 1 {
             *slot.lock().unwrap() = Some(s.clone());
         }
@@ -456,18 +456,18 @@ async fn a_scoped_node_that_is_an_anchor_again_holds_what_depends_on_it() {
 #[lithia::test]
 async fn scoped_on_a_node_support_let_go_of() {
     let base: usize = lithia::testing::live_nodes().await;
-    let x: SourceNode<u32> = node!(1);
-    let m: DerivedNode<u32> = node!(|x| *x.get() * 2);
-    let (tx, rx): (oneshot::Sender<DerivedNode<u32>>, oneshot::Receiver<DerivedNode<u32>>) = oneshot::channel();
-    let block: SourceNode<()> = node!(async move {
+    let x: SourceHandle<u32> = node!(1);
+    let m: DerivedHandle<u32> = node!(|x| *x.get() * 2);
+    let (tx, rx): (oneshot::Sender<DerivedHandle<u32>>, oneshot::Receiver<DerivedHandle<u32>>) = oneshot::channel();
+    let block: SourceHandle<()> = node!(async move {
         let _ = tx.send(m);
     });
-    let m: DerivedNode<u32> = rx.await.unwrap(); // internal, so `m` anchors nothing
+    let m: DerivedHandle<u32> = rx.await.unwrap(); // internal, so `m` anchors nothing
     drop(block);
     lithia::flush().await;
     drop(x); // support lets go of `m`; the internal handle still holds it
     assert_eq!(lithia::testing::live_nodes().await, base + 2);
-    let m: DerivedNode<u32> = m.scoped();
+    let m: DerivedHandle<u32> = m.scoped();
     assert_eq!(*m.get(), 2);
     drop(m);
     assert_eq!(lithia::testing::live_nodes().await, base);
@@ -475,16 +475,16 @@ async fn scoped_on_a_node_support_let_go_of() {
 
 #[lithia::test]
 async fn a_let_go_inside_an_update_closure() {
-    let x: SourceNode<u32> = node!(0);
-    let seen: SourceNode<u32> = node!(0);
+    let x: SourceHandle<u32> = node!(0);
+    let seen: SourceHandle<u32> = node!(0);
     let base: usize = lithia::testing::live_nodes().await;
-    let t: SourceNode<u32> = node!(1);
-    let watch_x: DerivedNode<()> = node!(|x| {
+    let t: SourceHandle<u32> = node!(1);
+    let watch_x: DerivedHandle<()> = node!(|x| {
         let _ = x.get();
     });
     node!(|t| seen.set(*t.get()));
     lithia::flush().await;
-    let held: Mutex<Option<(SourceNode<u32>, DerivedNode<()>)>> = Mutex::new(Some((t, watch_x)));
+    let held: Mutex<Option<(SourceHandle<u32>, DerivedHandle<()>)>> = Mutex::new(Some((t, watch_x)));
     x.update(|v: &u32| {
         drop(held.lock().unwrap().take()); // last handles drop with `x`'s write lock held
         v + 1
@@ -496,9 +496,9 @@ async fn a_let_go_inside_an_update_closure() {
 #[lithia::test]
 async fn a_temporary_anchor_on_a_supported_node_walks_little() {
     let _ = events();
-    let s: SourceNode<u32> = node!(0);
-    let trigger: SourceNode<u32> = node!(0);
-    let hub: DerivedNode<u32> = node!(|s| *s.get());
+    let s: SourceHandle<u32> = node!(0);
+    let trigger: SourceHandle<u32> = node!(0);
+    let hub: DerivedHandle<u32> = node!(|s| *s.get());
     let children: usize = if cfg!(miri) { 2_000 } else { 20_000 }; // 20 000 take Miri hours
     for _ in 0..children {
         node!(|hub| {
@@ -537,14 +537,17 @@ async fn blocking_work_creating_after_its_node_was_freed_warns() {
     let (go_tx, go_rx): (std::sync::mpsc::Sender<()>, std::sync::mpsc::Receiver<()>) = std::sync::mpsc::channel();
     let go_rx: Arc<Mutex<std::sync::mpsc::Receiver<()>>> = Arc::new(Mutex::new(go_rx));
     let created: Arc<AtomicBool> = Arc::new(AtomicBool::new(false));
-    let other: SourceNode<u32> = node!(0);
-    let line: u32 = line!() + 9;
+    let other: SourceHandle<u32> = node!(0);
+    let line: u32 = line!() + 12;
     {
-        let k: SourceNode<u32> = node!(0);
+        let k: SourceHandle<u32> = node!(0);
         node!(|k| {
             let _ = k.get();
-            let (go_rx, created, other): (Arc<Mutex<std::sync::mpsc::Receiver<()>>>, Arc<AtomicBool>, SourceNode<u32>) =
-                (go_rx.clone(), created.clone(), other.clone());
+            let (go_rx, created, other): (
+                Arc<Mutex<std::sync::mpsc::Receiver<()>>>,
+                Arc<AtomicBool>,
+                SourceHandle<u32>,
+            ) = (go_rx.clone(), created.clone(), other.clone());
             lithia::spawn_blocking(move || {
                 let _ = go_rx.lock().unwrap().recv();
                 node!(|other| {
@@ -563,7 +566,7 @@ async fn blocking_work_creating_after_its_node_was_freed_warns() {
 #[lithia::test]
 async fn the_growth_warning_names_the_site() {
     let _ = events();
-    let k: SourceNode<u32> = node!(0);
+    let k: SourceHandle<u32> = node!(0);
     let line: u32 = line!() + 2;
     for _ in 0..1_000 {
         node!(|k| {
@@ -576,13 +579,13 @@ async fn the_growth_warning_names_the_site() {
 
 #[lithia::test]
 async fn live_nodes_drains_the_drops_it_raised() {
-    let rows: SourceNode<Vec<DerivedNode<()>>> = node!(Vec::new());
-    let n: SourceNode<u32> = node!(0);
+    let rows: SourceHandle<Vec<DerivedHandle<()>>> = node!(Vec::new());
+    let n: SourceHandle<u32> = node!(0);
     let base: usize = lithia::testing::live_nodes().await;
     rows.set(
         (0..20)
             .map(|_| {
-                let n: SourceNode<u32> = n.clone();
+                let n: SourceHandle<u32> = n.clone();
                 node!(|n| {
                     let _ = n.get();
                 })
@@ -599,15 +602,15 @@ async fn live_nodes_drains_the_drops_it_raised() {
 #[lithia::test(tokio::test(flavor = "multi_thread", worker_threads = 4))]
 async fn a_last_handle_drop_races_a_creation_on_the_same_node() {
     let base: usize = lithia::testing::live_nodes().await;
-    let seen: SourceNode<u32> = node!(0);
+    let seen: SourceHandle<u32> = node!(0);
     for _ in 0..200 {
-        let n: SourceNode<u32> = node!(1);
-        let other: SourceNode<u32> = n.clone();
-        let seen_there: SourceNode<u32> = seen.clone();
+        let n: SourceHandle<u32> = node!(1);
+        let other: SourceHandle<u32> = n.clone();
+        let seen_there: SourceHandle<u32> = seen.clone();
         let runtime: tokio::runtime::Handle = tokio::runtime::Handle::current();
         let creator: std::thread::JoinHandle<()> = std::thread::spawn(move || {
             let _entered: tokio::runtime::EnterGuard<'_> = runtime.enter();
-            let made: DerivedNode<()> = node!(|other| seen_there.update(bump));
+            let made: DerivedHandle<()> = node!(|other| seen_there.update(bump));
             drop(other);
             drop(made);
         });
@@ -621,9 +624,9 @@ async fn a_last_handle_drop_races_a_creation_on_the_same_node() {
 
 #[lithia::test]
 async fn a_setter_anchors_what_its_node_feeds_until_it_drops() {
-    let seen: SourceNode<u32> = node!(0);
+    let seen: SourceHandle<u32> = node!(0);
     let base: usize = lithia::testing::live_nodes().await;
-    let t: SourceNode<u32> = node!(1);
+    let t: SourceHandle<u32> = node!(1);
     node!(|t| seen.set(*t.get()));
     let writer: Setter<u32> = t.setter();
     let debug: String = format!("{writer:?}");
@@ -649,8 +652,8 @@ struct Outlet {
 #[lithia::test]
 async fn a_setter_reached_by_a_field_path_may_write() {
     assert!(
-        keeps_watcher(|k: &SourceNode<u32>, t: &SourceNode<u32>| {
-            let (k, out): (SourceNode<u32>, Outlet) = (k.clone(), Outlet { w: t.setter(), label: "o".to_string() });
+        keeps_watcher(|k: &SourceHandle<u32>, t: &SourceHandle<u32>| {
+            let (k, out): (SourceHandle<u32>, Outlet) = (k.clone(), Outlet { w: t.setter(), label: "o".to_string() });
             node!(|k| {
                 let _ = k.get();
                 out.w.set(1);
@@ -660,8 +663,8 @@ async fn a_setter_reached_by_a_field_path_may_write() {
         "a field path"
     );
     assert!(
-        keeps_watcher(|k: &SourceNode<u32>, t: &SourceNode<u32>| {
-            let (k, out): (SourceNode<u32>, Outlet) = (k.clone(), Outlet { w: t.setter(), label: "o".to_string() });
+        keeps_watcher(|k: &SourceHandle<u32>, t: &SourceHandle<u32>| {
+            let (k, out): (SourceHandle<u32>, Outlet) = (k.clone(), Outlet { w: t.setter(), label: "o".to_string() });
             node!(move |k| {
                 let _ = (k.get(), out.label.len());
                 out.w.set(1);
@@ -674,13 +677,13 @@ async fn a_setter_reached_by_a_field_path_may_write() {
 
 #[lithia::test]
 async fn a_static_reference_as_a_moved_dependency_leaves_its_handle_outside() {
-    let seen: SourceNode<u32> = node!(0);
-    let t: SourceNode<u32> = node!(1);
-    let leaked: &'static SourceNode<u32> = Box::leak(Box::new(t.clone()));
+    let seen: SourceHandle<u32> = node!(0);
+    let t: SourceHandle<u32> = node!(1);
+    let leaked: &'static SourceHandle<u32> = Box::leak(Box::new(t.clone()));
     node!(|t| seen.set(*t.get()));
     drop(t);
     // The body moves the reference, not the handle it points to, which stays outside.
-    let child: DerivedNode<u32> = node!(move |leaked| *leaked.get() + 1);
+    let child: DerivedHandle<u32> = node!(move |leaked| *leaked.get() + 1);
     lithia::flush().await;
     assert_eq!(*child.get(), 2);
     let _ = lithia::testing::live_nodes().await;
@@ -690,8 +693,8 @@ async fn a_static_reference_as_a_moved_dependency_leaves_its_handle_outside() {
 }
 
 /// Makes a handle-less watcher of `k`, held by support; returns the line of its one site.
-fn held_watcher(k: &SourceNode<u32>) -> u32 {
-    let k: SourceNode<u32> = k.clone();
+fn held_watcher(k: &SourceHandle<u32>) -> u32 {
+    let k: SourceHandle<u32> = k.clone();
     let line: u32 = line!() + 1;
     node!(|k| {
         let _ = k.get();
@@ -715,7 +718,7 @@ fn growth_warnings(line: u32) -> usize {
 #[lithia::test]
 async fn the_growth_warning_counts_what_support_holds_at_one_site() {
     let _ = events();
-    let first: SourceNode<u32> = node!(0);
+    let first: SourceHandle<u32> = node!(0);
     let mut line: u32 = 0;
     for _ in 0..600 {
         line = held_watcher(&first);
@@ -723,7 +726,7 @@ async fn the_growth_warning_counts_what_support_holds_at_one_site() {
     lithia::flush().await;
     drop(first); // support lets go of all 600: the site's count falls back to 0
     let _ = lithia::testing::live_nodes().await;
-    let second: SourceNode<u32> = node!(0);
+    let second: SourceHandle<u32> = node!(0);
     for _ in 0..400 {
         held_watcher(&second);
     }
@@ -746,24 +749,25 @@ async fn the_growth_warning_counts_what_support_holds_at_one_site() {
 
 #[lithia::test]
 async fn two_handles_of_one_node_moved_into_a_block_are_counted_apart() {
-    let seen: SourceNode<u32> = node!(0);
-    let other_seen: SourceNode<u32> = node!(0);
+    let seen: SourceHandle<u32> = node!(0);
+    let other_seen: SourceHandle<u32> = node!(0);
     let base: usize = lithia::testing::live_nodes().await;
     let (tx, rx): (
-        oneshot::Sender<(SourceNode<u32>, SourceNode<u32>)>,
-        oneshot::Receiver<(SourceNode<u32>, SourceNode<u32>)>,
+        oneshot::Sender<(SourceHandle<u32>, SourceHandle<u32>)>,
+        oneshot::Receiver<(SourceHandle<u32>, SourceHandle<u32>)>,
     ) = oneshot::channel();
-    let t: SourceNode<u32> = node!(3);
-    let u: SourceNode<u32> = node!(30);
+    let t: SourceHandle<u32> = node!(3);
+    let u: SourceHandle<u32> = node!(30);
     node!(|t| seen.set(*t.get()));
     node!(|u| other_seen.set(*u.get()));
-    let (kept, dropped, also): (SourceNode<u32>, SourceNode<u32>, SourceNode<u32>) = (t.clone(), t.clone(), u.clone());
+    let (kept, dropped, also): (SourceHandle<u32>, SourceHandle<u32>, SourceHandle<u32>) =
+        (t.clone(), t.clone(), u.clone());
     drop((t, u));
-    let block: SourceNode<()> = node!(async move {
+    let block: SourceHandle<()> = node!(async move {
         drop(dropped); // one of the two leased handles of `t` goes while the block runs
         let _ = tx.send((kept, also));
     });
-    let (moved, moved_other): (SourceNode<u32>, SourceNode<u32>) = rx.await.unwrap();
+    let (moved, moved_other): (SourceHandle<u32>, SourceHandle<u32>) = rx.await.unwrap();
     lithia::testing::settled(&block).await;
     drop(block);
     // The block has ended: the handles it moved out anchor their nodes, once each.
@@ -778,14 +782,14 @@ async fn two_handles_of_one_node_moved_into_a_block_are_counted_apart() {
 
 #[lithia::test]
 async fn the_last_anchor_moved_into_a_body_that_only_reads_lets_go_at_once() {
-    let k: SourceNode<u32> = node!(0);
-    let seen: SourceNode<u32> = node!(0);
-    let t: SourceNode<u32> = node!(1);
+    let k: SourceHandle<u32> = node!(0);
+    let seen: SourceHandle<u32> = node!(0);
+    let t: SourceHandle<u32> = node!(1);
     node!(|t| seen.set(*t.get()));
     lithia::flush().await;
     let base: usize = lithia::testing::live_nodes().await;
     // `t`'s only handle moves into a body that only reads it: nothing outside can change `t` now.
-    let reader: DerivedNode<u32> = node!(move |k| *k.get() + *t.get());
+    let reader: DerivedHandle<u32> = node!(move |k| *k.get() + *t.get());
     lithia::flush().await;
     assert_eq!(lithia::testing::live_nodes().await, base, "the reader came, `t`'s watcher went");
     assert_eq!(*reader.get(), 1);
@@ -803,19 +807,19 @@ impl Clone for Brittle {
 
 #[lithia::test]
 async fn a_capture_that_panics_while_cloned_leaves_later_handles_outside() {
-    let seen: SourceNode<u32> = node!(0);
-    let k: SourceNode<u32> = node!(0);
+    let seen: SourceHandle<u32> = node!(0);
+    let k: SourceHandle<u32> = node!(0);
     let brittle: Brittle = Brittle;
-    let failed: std::thread::Result<DerivedNode<()>> = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+    let failed: std::thread::Result<DerivedHandle<()>> = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
         node!(|k| {
             let _ = (k.get(), &brittle);
         })
     }));
     assert!(failed.is_err(), "the expansion panicked while it took its captures");
-    let t: SourceNode<u32> = node!(1);
+    let t: SourceHandle<u32> = node!(1);
     node!(|t| seen.set(*t.get()));
     // A clone made now is an outside handle again, so it anchors `t` once `t` itself goes.
-    let copy: SourceNode<u32> = t.clone();
+    let copy: SourceHandle<u32> = t.clone();
     drop(t);
     copy.set(5);
     lithia::flush().await;
@@ -826,15 +830,15 @@ async fn a_capture_that_panics_while_cloned_leaves_later_handles_outside() {
 /// while something else can change it, though a body keeps the writer itself in memory (spec §10.2).
 #[lithia::test]
 async fn a_scoped_writer_without_handles_supports_none_of_its_targets() {
-    let input: SourceNode<u32> = node!(0);
-    let held: SourceNode<u32> = node!(0);
+    let input: SourceHandle<u32> = node!(0);
+    let held: SourceHandle<u32> = node!(0);
     let base: usize = lithia::testing::live_nodes().await;
-    let target: SourceNode<u32> = node!(0);
+    let target: SourceHandle<u32> = node!(0);
     node!(|target| {
         let _ = target.get();
     });
-    let written: SourceNode<u32> = target.clone();
-    let writer: DerivedNode<()> = node!(|input| written.set(*input.get())).scoped();
+    let written: SourceHandle<u32> = target.clone();
+    let writer: DerivedHandle<()> = node!(|input| written.set(*input.get())).scoped();
     // Its body reads the writer, which keeps it in memory without anchoring it.
     node!(|held| {
         let _ = (held.get(), writer.get());

@@ -6,23 +6,23 @@
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU32, Ordering};
 
-use lithia::{DerivedNode, SourceNode, node};
+use lithia::{DerivedHandle, SourceHandle, node};
 
 use crate::common::{Row, row};
 
 #[lithia::test]
 async fn case_be_keyed_source_nodes_take_new_values() {
-    let rows: SourceNode<Vec<Row>> = node!(vec![row(1, "a"), row(2, "b")]);
-    let items: DerivedNode<Vec<SourceNode<String>>> = node!(|rows| {
+    let rows: SourceHandle<Vec<Row>> = node!(vec![row(1, "a"), row(2, "b")]);
+    let items: DerivedHandle<Vec<SourceHandle<String>>> = node!(|rows| {
         rows.get()
             .iter()
             .map(|row: &Row| node!(row.title.clone(), { key: |row| row.id }))
-            .collect::<Vec<SourceNode<String>>>()
+            .collect::<Vec<SourceHandle<String>>>()
     });
     lithia::flush().await;
-    let first: SourceNode<String> = items.get()[0].clone();
+    let first: SourceHandle<String> = items.get()[0].clone();
     let seen: Arc<AtomicU32> = Arc::new(AtomicU32::new(0));
-    let _watch: DerivedNode<()> = node!(|first| {
+    let _watch: DerivedHandle<()> = node!(|first| {
         let _ = first.get();
         seen.fetch_add(1, Ordering::SeqCst);
     });

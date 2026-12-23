@@ -1,11 +1,11 @@
 error[E0277]: options apply to a node `node!` makes; a node given as the value is that node, with its own options
-  --> tests/compile_errors/options/node_value_with_options.rs:10:34
+  --> tests/compile_errors/options/node_value_with_options.rs:10:36
    |
-10 |     let _same: SourceNode<u32> = node!(a.clone(), { equals: |x: &u32, y: &u32| x == y });
-   |                                  ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
-   |                                  |
-   |                                  this value is a node
-   |                                  required by a bound introduced by this call
+10 |     let _same: SourceHandle<u32> = node!(a.clone(), { equals: |x: &u32, y: &u32| x == y });
+   |                                    ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   |                                    |
+   |                                    this value is a node
+   |                                    required by a bound introduced by this call
    |
    = help: the trait `lithia::__private::HasNoNodeOptions` is not implemented for `lithia::__private::GivenOptions`
    = note: to store the node as a value, put it in parentheses: `node!((handle), …)`

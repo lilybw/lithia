@@ -3,13 +3,13 @@
 
 //! Case C: clamping cycle: the write-back stops at the node it writes (spec §7.4).
 
-use lithia::{DerivedNode, SourceNode, node};
+use lithia::{DerivedHandle, SourceHandle, node};
 
 #[lithia::test]
 async fn case_c_clamp_cycle() {
-    let x: SourceNode<i32> = node!(0);
-    let runs: SourceNode<u32> = node!(0);
-    let _clamp: DerivedNode<()> = node!(|x| {
+    let x: SourceHandle<i32> = node!(0);
+    let runs: SourceHandle<u32> = node!(0);
+    let _clamp: DerivedHandle<()> = node!(|x| {
         runs.update(|n: &u32| n + 1);
         if *x.get() > 10 {
             x.set(10);

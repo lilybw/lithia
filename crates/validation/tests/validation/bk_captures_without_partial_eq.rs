@@ -6,7 +6,7 @@
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU32, Ordering};
 
-use lithia::{DerivedNode, SourceNode, node};
+use lithia::{DerivedHandle, SourceHandle, node};
 
 use crate::common::{Row, row};
 
@@ -17,9 +17,9 @@ async fn case_bk_captures_without_partial_eq() {
     struct Opaque(u32);
     let service: Arc<Service> = Arc::new(Service(AtomicU32::new(0)));
     let opaque: Opaque = Opaque(0);
-    let rows: SourceNode<Vec<Row>> = node!(vec![row(1, "a")], { no_equals });
-    let tick: SourceNode<u32> = node!(0);
-    let by_arc: DerivedNode<Vec<DerivedNode<u32>>> = node!(|rows| {
+    let rows: SourceHandle<Vec<Row>> = node!(vec![row(1, "a")], { no_equals });
+    let tick: SourceHandle<u32> = node!(0);
+    let by_arc: DerivedHandle<Vec<DerivedHandle<u32>>> = node!(|rows| {
         rows.get()
             .iter()
             .map(|row: &Row| {
@@ -31,10 +31,10 @@ async fn case_bk_captures_without_partial_eq() {
                     { key: row.id },
                 )
             })
-            .collect::<Vec<DerivedNode<u32>>>()
+            .collect::<Vec<DerivedHandle<u32>>>()
     });
     let opaque_runs: Arc<AtomicU32> = Arc::new(AtomicU32::new(0));
-    let by_value: DerivedNode<Vec<DerivedNode<u32>>> = node!(|rows| {
+    let by_value: DerivedHandle<Vec<DerivedHandle<u32>>> = node!(|rows| {
         rows.get()
             .iter()
             .map(|row: &Row| {
@@ -46,7 +46,7 @@ async fn case_bk_captures_without_partial_eq() {
                     { key: row.id },
                 )
             })
-            .collect::<Vec<DerivedNode<u32>>>()
+            .collect::<Vec<DerivedHandle<u32>>>()
     });
     lithia::flush().await;
     rows.set(vec![row(1, "a")]);

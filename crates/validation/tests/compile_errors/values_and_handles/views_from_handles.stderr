@@ -1,27 +1,27 @@
-error[E0277]: the trait bound `Setter<_>: From<&DerivedNode<u32>>` is not satisfied
+error[E0277]: the trait bound `Setter<_>: From<&DerivedHandle<u32>>` is not satisfied
   --> tests/compile_errors/values_and_handles/views_from_handles.rs:11:32
    |
 11 |     let _writer: Setter<u32> = Setter::from(&doubled);
-   |                                ^^^^^^ the trait `From<&DerivedNode<u32>>` is not implemented for `Setter<_>`
+   |                                ^^^^^^ the trait `From<&DerivedHandle<u32>>` is not implemented for `Setter<_>`
    |
 help: `Setter<K>` implements trait `From<T>`
   --> $WORKSPACE/crates/lithia/src/api/handle/mod.rs
    |
-   | impl<K: NodeValue> From<SourceNode<K>> for Setter<K> {
-   | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ `From<SourceNode<K>>`
+   | impl<K: NodeValue> From<SourceHandle<K>> for Setter<K> {
+   | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ `From<SourceHandle<K>>`
 ...
-   | impl<K: NodeValue> From<&SourceNode<K>> for Setter<K> {
-   | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ `From<&SourceNode<K>>`
+   | impl<K: NodeValue> From<&SourceHandle<K>> for Setter<K> {
+   | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ `From<&SourceHandle<K>>`
 
 error[E0308]: mismatched types
-  --> tests/compile_errors/values_and_handles/views_from_handles.rs:13:51
+  --> tests/compile_errors/values_and_handles/views_from_handles.rs:13:55
    |
-13 |     let _node: SourceNode<u32> = SourceNode::from(reader);
-   |                                  ---------------- ^^^^^^ expected `SourceNode<u32>`, found `Accessor<u32>`
-   |                                  |
-   |                                  arguments to this function are incorrect
+13 |     let _node: SourceHandle<u32> = SourceHandle::from(reader);
+   |                                    ------------------ ^^^^^^ expected `SourceHandle<u32>`, found `Accessor<u32>`
+   |                                    |
+   |                                    arguments to this function are incorrect
    |
-   = note: expected struct `SourceNode<u32>`
+   = note: expected struct `SourceHandle<u32>`
               found struct `Accessor<u32>`
 note: associated function defined here
   --> $RUST/core/src/convert/mod.rs

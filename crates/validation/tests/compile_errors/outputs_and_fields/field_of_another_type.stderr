@@ -1,4 +1,4 @@
-error[E0271]: type mismatch resolving `<SourceNode<{float}> as Readable>::Value == u32`
+error[E0271]: type mismatch resolving `<SourceHandle<{float}> as Readable>::Value == u32`
  --> tests/compile_errors/outputs_and_fields/field_of_another_type.rs:8:32
   |
 8 |     let _rect = node!(w: u32 = 2.5, h: 3u32);

@@ -3,7 +3,7 @@
 
 //! Another module, which names the types of `shapes` in its signatures.
 
-use lithia::{Accessor, SourceNode, Unsettable};
+use lithia::{Accessor, SourceHandle, Unsettable};
 
 use crate::leaves::{BarAccessor, BarDto};
 use crate::shapes::{PosAccessor, PosDto, PosFields, PosSetter, Rect, rect};
@@ -30,7 +30,7 @@ pub fn x_of<V: PosFields>(pos: &V) -> &V::X {
 /// A nested sub-graph's type, `rect::Size`, from another module.
 pub fn size() -> crate::shapes::rect::Size {
     let rect: Rect = rect();
-    let w: &SourceNode<u32> = &rect.size.w;
+    let w: &SourceHandle<u32> = &rect.size.w;
     assert_eq!(*w.get(), 3);
     rect.size.clone()
 }

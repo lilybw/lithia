@@ -6,7 +6,7 @@
 
 use std::sync::LazyLock;
 
-use lithia::{NodeValue, SourceNode, State, node};
+use lithia::{NodeValue, SourceHandle, State, node};
 use tokio::sync::Notify;
 
 /// Holds `loaded` until the case has seen its node pending.
@@ -26,29 +26,29 @@ async fn doubled(n: u32) -> u32 {
 }
 
 /// A source node in generic code, where the value's type says nothing of functions or futures.
-fn kept<T: NodeValue + PartialEq>(value: T) -> SourceNode<T> {
+fn kept<T: NodeValue + PartialEq>(value: T) -> SourceHandle<T> {
     node!(value)
 }
 
 #[lithia::test]
 async fn case_by_functions_and_futures_make_sources() {
-    let called: SourceNode<u32> = node!(answer);
+    let called: SourceHandle<u32> = node!(answer);
     assert_eq!(*called.get(), 42);
 
-    let user: SourceNode<String> = node!(loaded, { init: "guest".to_string() });
+    let user: SourceHandle<String> = node!(loaded, { init: "guest".to_string() });
     assert!(user.node.state().get() == State::Pending);
     assert_eq!(user.get().as_str(), "guest"); // the initial value while pending
     GATE.notify_one();
     lithia::testing::settled(&user).await;
     assert_eq!(user.get().as_str(), "loaded");
 
-    let awaited: SourceNode<u32> = node!(doubled(7));
+    let awaited: SourceHandle<u32> = node!(doubled(7));
     lithia::testing::settled(&awaited).await;
     assert_eq!(*awaited.get(), 14);
 
-    let stored: SourceNode<fn() -> u32> = node!((answer));
+    let stored: SourceHandle<fn() -> u32> = node!((answer));
     assert_eq!((*stored.get())(), 42);
 
-    let generic: SourceNode<u32> = kept(5);
+    let generic: SourceHandle<u32> = kept(5);
     assert_eq!(*generic.get(), 5);
 }

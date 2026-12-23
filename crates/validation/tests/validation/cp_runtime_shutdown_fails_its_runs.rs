@@ -6,24 +6,24 @@
 
 use std::sync::{Arc, Mutex};
 
-use lithia::{DerivedNode, SourceNode, State, node};
+use lithia::{DerivedHandle, SourceHandle, State, node};
 
 #[test]
 fn case_cp_runtime_shutdown_fails_its_runs() {
     let rt_a: tokio::runtime::Runtime = tokio::runtime::Runtime::new().unwrap();
     let rt_b: tokio::runtime::Runtime = tokio::runtime::Runtime::new().unwrap();
-    let input: SourceNode<u32> = rt_a.block_on(async { node!(1) });
+    let input: SourceHandle<u32> = rt_a.block_on(async { node!(1) });
     // Waits for good, on the runtime that goes.
-    let waiting: DerivedNode<u32> = rt_a.block_on(async {
+    let waiting: DerivedHandle<u32> = rt_a.block_on(async {
         node!(async |input| {
             std::future::pending::<()>().await;
             *input.get()
         })
     });
     let seen: Arc<Mutex<Vec<State>>> = Arc::new(Mutex::new(Vec::new()));
-    let recorder: DerivedNode<()> = rt_b.block_on(async {
+    let recorder: DerivedHandle<()> = rt_b.block_on(async {
         let seen: Arc<Mutex<Vec<State>>> = seen.clone();
-        let recorder: DerivedNode<()> = node!(|waiting.node.state() as state| {
+        let recorder: DerivedHandle<()> = node!(|waiting.node.state() as state| {
             seen.lock().unwrap().push(*state.get());
         });
         lithia::flush().await;

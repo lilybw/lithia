@@ -11,7 +11,7 @@ error[E0308]: mismatched types
    |                     ^^^---
    |                     |  |
    |                     |  expected due to this
-   |                     expected `&u32`, found `&SourceNode<u32>`
+   |                     expected `&u32`, found `&SourceHandle<u32>`
    |
    = note: expected reference `&u32`
-              found reference `&SourceNode<u32>`
+              found reference `&SourceHandle<u32>`

@@ -3,21 +3,21 @@
 
 //! Case T: a refused writer releases its children, and reruns once its epoch settles (spec §7.2, §7.4).
 
-use lithia::{DerivedNode, SourceNode, node};
+use lithia::{DerivedHandle, SourceHandle, node};
 
 #[lithia::test]
 async fn case_t_cut_writer_releases_children() {
-    let x: SourceNode<i32> = node!(0);
-    let y: SourceNode<i32> = node!(0);
-    let doubled: DerivedNode<i32> = node!(|x| *x.get() * 2);
-    let clamp: DerivedNode<bool> = node!(|doubled| {
+    let x: SourceHandle<i32> = node!(0);
+    let y: SourceHandle<i32> = node!(0);
+    let doubled: DerivedHandle<i32> = node!(|x| *x.get() * 2);
+    let clamp: DerivedHandle<bool> = node!(|doubled| {
         let over: bool = *doubled.get() > 20;
         if over {
             x.set(10);
         }
         over
     });
-    let shown: DerivedNode<i32> = node!(|clamp, y| *y.get());
+    let shown: DerivedHandle<i32> = node!(|clamp, y| *y.get());
     x.set(15);
     lithia::flush().await; // returns only because the refused `clamp` settles unchanged
     assert!(!*clamp.get()); // then it reran once the epoch settled, on doubled = 20 (spec §7.4)

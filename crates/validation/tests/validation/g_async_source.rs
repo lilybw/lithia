@@ -5,11 +5,11 @@
 
 use std::time::Duration;
 
-use lithia::{SourceNode, State, node};
+use lithia::{SourceHandle, State, node};
 
 #[lithia::test]
 async fn case_g_async_source() {
-    let user: SourceNode<String> = node!(
+    let user: SourceHandle<String> = node!(
         async {
             tokio::time::sleep(Duration::from_millis(10)).await;
             "loaded".to_string()
@@ -21,7 +21,7 @@ async fn case_g_async_source() {
     lithia::testing::settled(&user).await;
     assert_eq!(user.get().as_str(), "loaded");
 
-    let slow: SourceNode<u32> = node!(async {
+    let slow: SourceHandle<u32> = node!(async {
         tokio::time::sleep(Duration::from_millis(10)).await;
         1
     });

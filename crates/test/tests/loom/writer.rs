@@ -10,10 +10,10 @@ use super::*;
 fn a_writer_runs_its_own_chain() {
     check(|| {
         let scope: ModelScope = ModelScope::new();
-        let (a, c): (SourceNode<i32>, DerivedNode<i32>) = scope.batch(|| {
-            let a: SourceNode<i32> = node!(1);
-            let b: DerivedNode<i32> = node!(|a| *a.get() + 1);
-            let c: DerivedNode<i32> = node!(|b| *b.get() * 10);
+        let (a, c): (SourceHandle<i32>, DerivedHandle<i32>) = scope.batch(|| {
+            let a: SourceHandle<i32> = node!(1);
+            let b: DerivedHandle<i32> = node!(|a| *a.get() + 1);
+            let c: DerivedHandle<i32> = node!(|b| *b.get() * 10);
             (a, c)
         });
         scope.flush();
@@ -30,9 +30,9 @@ fn a_writer_runs_beside_a_worker() {
     check(|| {
         with_worker(|| {
             let scope: ModelScope = ModelScope::new();
-            let (a, doubled): (SourceNode<i32>, DerivedNode<i32>) = scope.batch(|| {
-                let a: SourceNode<i32> = node!(1);
-                let doubled: DerivedNode<i32> = node!(|a| *a.get() * 2);
+            let (a, doubled): (SourceHandle<i32>, DerivedHandle<i32>) = scope.batch(|| {
+                let a: SourceHandle<i32> = node!(1);
+                let doubled: DerivedHandle<i32> = node!(|a| *a.get() * 2);
                 (a, doubled)
             });
             scope.flush();
@@ -53,10 +53,10 @@ fn a_writer_keeps_both_siblings_beside_a_worker() {
     check(|| {
         with_worker(|| {
             let scope: ModelScope = ModelScope::new();
-            let (a, left, right): (SourceNode<i32>, DerivedNode<i32>, DerivedNode<i32>) = scope.batch(|| {
-                let a: SourceNode<i32> = node!(1);
-                let left: DerivedNode<i32> = node!(|a| *a.get() + 1);
-                let right: DerivedNode<i32> = node!(|a| *a.get() * 10);
+            let (a, left, right): (SourceHandle<i32>, DerivedHandle<i32>, DerivedHandle<i32>) = scope.batch(|| {
+                let a: SourceHandle<i32> = node!(1);
+                let left: DerivedHandle<i32> = node!(|a| *a.get() + 1);
+                let right: DerivedHandle<i32> = node!(|a| *a.get() * 10);
                 (a, left, right)
             });
             scope.flush();
@@ -74,15 +74,15 @@ fn a_writer_keeps_both_siblings_beside_a_worker() {
 fn two_writers_run_one_join() {
     check(|| {
         let scope: ModelScope = ModelScope::new();
-        let (a, b, sum): (SourceNode<i32>, SourceNode<i32>, DerivedNode<i32>) = scope.batch(|| {
-            let a: SourceNode<i32> = node!(0);
-            let b: SourceNode<i32> = node!(0);
-            let sum: DerivedNode<i32> = node!(|a, b| *a.get() + *b.get());
+        let (a, b, sum): (SourceHandle<i32>, SourceHandle<i32>, DerivedHandle<i32>) = scope.batch(|| {
+            let a: SourceHandle<i32> = node!(0);
+            let b: SourceHandle<i32> = node!(0);
+            let sum: DerivedHandle<i32> = node!(|a, b| *a.get() + *b.get());
             (a, b, sum)
         });
         scope.flush();
         let other: loom::thread::JoinHandle<()> = {
-            let b: SourceNode<i32> = b.clone();
+            let b: SourceHandle<i32> = b.clone();
             loom::thread::spawn(move || {
                 let scope: ModelScope = ModelScope::new();
                 scope.flush_batch(|| b.set(20));
@@ -109,23 +109,23 @@ fn a_change_absorbed_by_a_released_run_reaches_the_end_of_the_chain() {
     check(|| {
         let scope: ModelScope = ModelScope::new();
         let read: Arc<AtomicBool> = Arc::new(AtomicBool::new(false));
-        let (s, d): (SourceNode<i32>, DerivedNode<i32>) = scope.batch(|| {
-            let s: SourceNode<i32> = node!(0);
+        let (s, d): (SourceHandle<i32>, DerivedHandle<i32>) = scope.batch(|| {
+            let s: SourceHandle<i32> = node!(0);
             let read: Arc<AtomicBool> = read.clone();
-            let c: DerivedNode<i32> = node!(|s| {
+            let c: DerivedHandle<i32> = node!(|s| {
                 let value: i32 = *s.get() * 2;
                 if value == 2 {
                     read.store(true, Ordering::SeqCst);
                 }
                 value
             });
-            let d: DerivedNode<i32> = node!(|c| *c.get() + 1);
+            let d: DerivedHandle<i32> = node!(|c| *c.get() + 1);
             (s, d)
         });
         scope.flush();
         let written: Arc<AtomicBool> = Arc::new(AtomicBool::new(false));
         let other: loom::thread::JoinHandle<()> = {
-            let (s, d, written): (SourceNode<i32>, DerivedNode<i32>, Arc<AtomicBool>) =
+            let (s, d, written): (SourceHandle<i32>, DerivedHandle<i32>, Arc<AtomicBool>) =
                 (s.clone(), d.clone(), written.clone());
             loom::thread::spawn(move || {
                 let scope: ModelScope = ModelScope::new();
@@ -158,11 +158,11 @@ fn a_change_read_after_its_run_started_reaches_the_end_of_the_chain() {
         let started: Arc<AtomicBool> = Arc::new(AtomicBool::new(true));
         let written: Arc<AtomicBool> = Arc::new(AtomicBool::new(false));
         let read: Arc<AtomicBool> = Arc::new(AtomicBool::new(false));
-        let (s, d): (SourceNode<i32>, DerivedNode<i32>) = scope.batch(|| {
-            let s: SourceNode<i32> = node!(0);
+        let (s, d): (SourceHandle<i32>, DerivedHandle<i32>) = scope.batch(|| {
+            let s: SourceHandle<i32> = node!(0);
             let (started, written, read): (Arc<AtomicBool>, Arc<AtomicBool>, Arc<AtomicBool>) =
                 (started.clone(), written.clone(), read.clone());
-            let c: DerivedNode<i32> = node!(|s| {
+            let c: DerivedHandle<i32> = node!(|s| {
                 // The run for `s = 1`, the first since the mark was cleared, reads its source only
                 // once `s = 2` is committed.
                 let first: bool = !started.swap(true, Ordering::SeqCst);
@@ -175,7 +175,7 @@ fn a_change_read_after_its_run_started_reaches_the_end_of_the_chain() {
                 }
                 value
             });
-            let d: DerivedNode<i32> = node!(|c| *c.get() + 1);
+            let d: DerivedHandle<i32> = node!(|c| *c.get() + 1);
             (s, d)
         });
         scope.flush();
@@ -183,8 +183,8 @@ fn a_change_read_after_its_run_started_reaches_the_end_of_the_chain() {
         started.store(false, Ordering::SeqCst);
         let other: loom::thread::JoinHandle<()> = {
             let (s, d, started, written, read): (
-                SourceNode<i32>,
-                DerivedNode<i32>,
+                SourceHandle<i32>,
+                DerivedHandle<i32>,
                 Arc<AtomicBool>,
                 Arc<AtomicBool>,
                 Arc<AtomicBool>,
@@ -218,11 +218,11 @@ fn a_change_absorbed_by_a_superseded_run_waits_for_its_successor() {
         let started: Arc<AtomicBool> = Arc::new(AtomicBool::new(false));
         let superseded: Arc<AtomicBool> = Arc::new(AtomicBool::new(false));
         let runs: Arc<loom::sync::atomic::AtomicUsize> = Arc::new(loom::sync::atomic::AtomicUsize::new(0));
-        let (x, y, joined): (SourceNode<i32>, SourceNode<i32>, DerivedNode<i32>) = scope.batch(|| {
-            let x: SourceNode<i32> = node!(1);
-            let y: SourceNode<i32> = node!(0);
+        let (x, y, joined): (SourceHandle<i32>, SourceHandle<i32>, DerivedHandle<i32>) = scope.batch(|| {
+            let x: SourceHandle<i32> = node!(1);
+            let y: SourceHandle<i32> = node!(0);
             let (started, superseded): (Arc<AtomicBool>, Arc<AtomicBool>) = (started.clone(), superseded.clone());
-            let joined: DerivedNode<i32> = node!(|x, y| {
+            let joined: DerivedHandle<i32> = node!(|x, y| {
                 let value: i32 = *x.get() + *y.get() * 10;
                 // The run for `y = 1` waits, in flight, until `y = 2` has superseded it.
                 if runs.fetch_add(1, Ordering::SeqCst) == 1 {
@@ -236,7 +236,7 @@ fn a_change_absorbed_by_a_superseded_run_waits_for_its_successor() {
         scope.flush();
         let written: Arc<AtomicBool> = Arc::new(AtomicBool::new(false));
         let other: loom::thread::JoinHandle<()> = {
-            let (y, written): (SourceNode<i32>, Arc<AtomicBool>) = (y.clone(), written.clone());
+            let (y, written): (SourceHandle<i32>, Arc<AtomicBool>) = (y.clone(), written.clone());
             loom::thread::spawn(move || {
                 wait_for(&written);
                 ModelScope::new().flush_batch(|| y.set(1));
@@ -265,10 +265,10 @@ fn a_change_read_as_it_lands_reaches_the_end_of_the_chain() {
         let scope: ModelScope = ModelScope::new();
         // Set until the first runs are done, so they do not wait.
         let started: Arc<AtomicBool> = Arc::new(AtomicBool::new(true));
-        let (s, d): (SourceNode<i32>, DerivedNode<i32>) = scope.batch(|| {
-            let s: SourceNode<i32> = node!(0);
+        let (s, d): (SourceHandle<i32>, DerivedHandle<i32>) = scope.batch(|| {
+            let s: SourceHandle<i32> = node!(0);
             let started: Arc<AtomicBool> = started.clone();
-            let c: DerivedNode<i32> = node!(|s| {
+            let c: DerivedHandle<i32> = node!(|s| {
                 // The run for `s = 1`, the first since the mark was cleared, waits to read `s = 2`.
                 if !started.swap(true, Ordering::SeqCst) {
                     while *s.get() != 2 {
@@ -277,14 +277,14 @@ fn a_change_read_as_it_lands_reaches_the_end_of_the_chain() {
                 }
                 *s.get() * 2
             });
-            let d: DerivedNode<i32> = node!(|c| *c.get() + 1);
+            let d: DerivedHandle<i32> = node!(|c| *c.get() + 1);
             (s, d)
         });
         scope.flush();
         // Cleared for the run the first write starts.
         started.store(false, Ordering::SeqCst);
         let other: loom::thread::JoinHandle<()> = {
-            let (s, d, started): (SourceNode<i32>, DerivedNode<i32>, Arc<AtomicBool>) =
+            let (s, d, started): (SourceHandle<i32>, DerivedHandle<i32>, Arc<AtomicBool>) =
                 (s.clone(), d.clone(), started.clone());
             loom::thread::spawn(move || {
                 // Written once that run has started.

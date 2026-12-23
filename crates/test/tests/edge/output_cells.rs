@@ -7,7 +7,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::time::Duration;
 
-use lithia::{DerivedNode, SourceNode, node};
+use lithia::{DerivedHandle, SourceHandle, node};
 use lithia_test::until;
 
 use super::drops::Flags;
@@ -32,7 +32,7 @@ async fn an_emit_equal_to_the_output_changes_nothing() {
     });
     let runs: Arc<AtomicU32> = Arc::default();
     let counted: Arc<AtomicU32> = runs.clone();
-    let reader: DerivedNode<u32> = node!(|fed.last| {
+    let reader: DerivedHandle<u32> = node!(|fed.last| {
         counted.fetch_add(1, Ordering::SeqCst);
         *fed.last.get()
     });
@@ -58,7 +58,7 @@ async fn a_write_equal_to_the_output_changes_nothing() {
     let host = node!((x { init: 0u32 }) {});
     let runs: Arc<AtomicU32> = Arc::default();
     let counted: Arc<AtomicU32> = runs.clone();
-    let reader: DerivedNode<u32> = node!(|host.x| {
+    let reader: DerivedHandle<u32> = node!(|host.x| {
         counted.fetch_add(1, Ordering::SeqCst);
         *host.x.get()
     });
@@ -100,7 +100,7 @@ async fn emit_outside_a_body_panics_after_a_body_ran_on_the_thread() {
 /// Emits of an output past the sixty-fourth are all kept: the last of a body's emits is the one that lands.
 #[lithia::test]
 async fn the_last_emit_of_an_output_past_the_sixty_fourth_lands() {
-    let n: SourceNode<u32> = node!(0);
+    let n: SourceHandle<u32> = node!(0);
     let wide = node!(|n| (o0 { init: 0u32 }, o1 { init: 0u32 }, o2 { init: 0u32 }, o3 { init: 0u32 }, o4 { init: 0u32 }, o5 { init: 0u32 }, o6 { init: 0u32 }, o7 { init: 0u32 }, o8 { init: 0u32 }, o9 { init: 0u32 }, o10 { init: 0u32 }, o11 { init: 0u32 }, o12 { init: 0u32 }, o13 { init: 0u32 }, o14 { init: 0u32 }, o15 { init: 0u32 }, o16 { init: 0u32 }, o17 { init: 0u32 }, o18 { init: 0u32 }, o19 { init: 0u32 }, o20 { init: 0u32 }, o21 { init: 0u32 }, o22 { init: 0u32 }, o23 { init: 0u32 }, o24 { init: 0u32 }, o25 { init: 0u32 }, o26 { init: 0u32 }, o27 { init: 0u32 }, o28 { init: 0u32 }, o29 { init: 0u32 }, o30 { init: 0u32 }, o31 { init: 0u32 }, o32 { init: 0u32 }, o33 { init: 0u32 }, o34 { init: 0u32 }, o35 { init: 0u32 }, o36 { init: 0u32 }, o37 { init: 0u32 }, o38 { init: 0u32 }, o39 { init: 0u32 }, o40 { init: 0u32 }, o41 { init: 0u32 }, o42 { init: 0u32 }, o43 { init: 0u32 }, o44 { init: 0u32 }, o45 { init: 0u32 }, o46 { init: 0u32 }, o47 { init: 0u32 }, o48 { init: 0u32 }, o49 { init: 0u32 }, o50 { init: 0u32 }, o51 { init: 0u32 }, o52 { init: 0u32 }, o53 { init: 0u32 }, o54 { init: 0u32 }, o55 { init: 0u32 }, o56 { init: 0u32 }, o57 { init: 0u32 }, o58 { init: 0u32 }, o59 { init: 0u32 }, o60 { init: 0u32 }, o61 { init: 0u32 }, o62 { init: 0u32 }, o63 { init: 0u32 }, o64 { init: 0u32 }) {
         let _ = n.get();
         emit { o64: 5 };
@@ -128,7 +128,7 @@ impl Drop for PanicsOnDrop {
 #[lithia::test]
 async fn a_displaced_emit_whose_drop_panics_is_reported_not_raised() {
     let _ = lithia_test::events();
-    let n: SourceNode<u32> = node!(0);
+    let n: SourceHandle<u32> = node!(0);
     let host = node!(|n| (out { equals: |_: &PanicsOnDrop, _: &PanicsOnDrop| false }) {
         emit { out: PanicsOnDrop(*n.get() == 0) };
     });

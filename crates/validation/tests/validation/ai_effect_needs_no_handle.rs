@@ -3,14 +3,14 @@
 
 //! Case AI: the motivating example: an effect needs no handle, and lives while its parent can change (spec §10.1).
 
-use lithia::{SourceNode, node};
+use lithia::{SourceHandle, node};
 
 use crate::common::bump;
 
 #[lithia::test]
 async fn case_ai_an_effect_needs_no_handle() {
-    let printed: SourceNode<u32> = node!(0);
-    let parent: SourceNode<i32> = node!(5);
+    let printed: SourceHandle<u32> = node!(0);
+    let parent: SourceHandle<i32> = node!(5);
     node!(|parent| {
         println!("Value is: {}", parent.get());
         printed.update(bump);
@@ -24,8 +24,8 @@ async fn case_ai_an_effect_needs_no_handle() {
 // The same under a runtime lithia did not start.
 #[tokio::test]
 async fn case_ai_under_a_plain_tokio_runtime() {
-    let printed: SourceNode<u32> = node!(0);
-    let parent: SourceNode<i32> = node!(5);
+    let printed: SourceHandle<u32> = node!(0);
+    let parent: SourceHandle<i32> = node!(5);
     node!(|parent| {
         println!("Value is: {}", parent.get());
         printed.update(bump);

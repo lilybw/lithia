@@ -4,7 +4,7 @@
 //! A field written bare is read as `node!` reads its own input: sub-node paths, renames, plain parameters
 //! and outputs, with a closure in parentheses stored as the value (spec §3.7).
 
-use lithia::{DerivedNode, node};
+use lithia::{DerivedHandle, node};
 
 #[lithia::main]
 async fn main() {
@@ -18,9 +18,9 @@ async fn main() {
         },
         kept: (|n: u32| n + 1),
     );
-    let x1: &DerivedNode<u32> = &bare.x1;
-    let both: &DerivedNode<u32> = &bare.both;
-    let low: &DerivedNode<u32> = &bare.split.low;
+    let x1: &DerivedHandle<u32> = &bare.x1;
+    let both: &DerivedHandle<u32> = &bare.both;
+    let low: &DerivedHandle<u32> = &bare.split.low;
     let _ = (x1, both, low, bare.kept.clone());
 }
 
@@ -29,8 +29,8 @@ async fn main() {
 async fn renames_take_any_name() {
     let pair = node!(x: 1u32, y: 2u32);
     let other = node!(z: 3u32);
-    let same: DerivedNode<u32> = node!(|pair.x as pair| *pair.get() + 1);
-    let crossed: DerivedNode<u32> = node!(|pair.y as other, other.z as pair| *other.get() + *pair.get());
+    let same: DerivedHandle<u32> = node!(|pair.x as pair| *pair.get() + 1);
+    let crossed: DerivedHandle<u32> = node!(|pair.y as other, other.z as pair| *other.get() + *pair.get());
     let _ = (same, crossed);
 }
 

@@ -14,12 +14,12 @@ help: consider dereferencing the type
    |                      +
 
 error[E0308]: mismatched types
-  --> tests/compile_errors/values_and_handles/read_is_a_ref.rs:19:58
+  --> tests/compile_errors/values_and_handles/read_is_a_ref.rs:19:60
    |
-19 |     let _passed: DerivedNode<u32> = node!(|count| double(count.get()));
-   |                                                   ------ ^^^^^^^^^^^ expected `u32`, found `Ref<u32>`
-   |                                                   |
-   |                                                   arguments to this function are incorrect
+19 |     let _passed: DerivedHandle<u32> = node!(|count| double(count.get()));
+   |                                                     ------ ^^^^^^^^^^^ expected `u32`, found `Ref<u32>`
+   |                                                     |
+   |                                                     arguments to this function are incorrect
    |
    = note: expected type `u32`
             found struct `lithia::Ref<u32>`
@@ -30,5 +30,5 @@ note: function defined here
    |    ^^^^^^ ----------
 help: consider dereferencing the type
    |
-19 |     let _passed: DerivedNode<u32> = node!(|count| double(*count.get()));
-   |                                                          +
+19 |     let _passed: DerivedHandle<u32> = node!(|count| double(*count.get()));
+   |                                                            +

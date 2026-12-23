@@ -10,7 +10,7 @@ use std::collections::HashSet;
 use std::fmt::Debug;
 use std::hash::Hash;
 
-use lithia::{SourceNode, node};
+use lithia::{SourceHandle, node};
 
 lithia::types!(
     #[derive(Debug)] #[derive(Clone)],
@@ -23,8 +23,8 @@ lithia::types!(
 pub struct Plain;
 
 /// A sub-graph with a sub-node of each role, a nested one, and a named leaf.
-fn make(n: &SourceNode<u32>) -> (Order, Level) {
-    let n: SourceNode<u32> = n.clone();
+fn make(n: &SourceHandle<u32>) -> (Order, Level) {
+    let n: SourceHandle<u32> = n.clone();
     let level: Level = node!(4u8);
     let order: Order = node!(
         pub id: u32 = 1,
@@ -44,7 +44,7 @@ fn derived<T: PartialEq + Eq + Hash + Debug + Clone + Default>() {}
 
 #[lithia::main]
 async fn main() {
-    let n: SourceNode<u32> = node!(2);
+    let n: SourceHandle<u32> = node!(2);
     let (order, level): (Order, Level) = make(&n);
     derived::<OrderDto>();
     derived::<order::SizeDto>();

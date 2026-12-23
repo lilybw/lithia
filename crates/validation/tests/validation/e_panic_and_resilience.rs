@@ -3,14 +3,14 @@
 
 //! Case E: panic, recovery and resilience (spec §9).
 
-use lithia::{DerivedNode, SourceNode, State, node};
+use lithia::{DerivedHandle, SourceHandle, State, node};
 
 #[lithia::test]
 async fn case_e_panic_and_resilience() {
-    let n: SourceNode<i32> = node!(1);
-    let inv: DerivedNode<i32> = node!(|n| 100 / *n.get());
-    let strict: DerivedNode<i32> = node!(|inv| *inv.get() + 1, { resilience: NONE });
-    let lenient: DerivedNode<i32> = node!(|inv| *inv.get() + 2);
+    let n: SourceHandle<i32> = node!(1);
+    let inv: DerivedHandle<i32> = node!(|n| 100 / *n.get());
+    let strict: DerivedHandle<i32> = node!(|inv| *inv.get() + 1, { resilience: NONE });
+    let lenient: DerivedHandle<i32> = node!(|inv| *inv.get() + 2);
     lithia::flush().await;
 
     n.set(0); // integer division by zero panics

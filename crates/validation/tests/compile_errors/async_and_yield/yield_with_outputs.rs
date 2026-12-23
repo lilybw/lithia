@@ -2,10 +2,10 @@
 // SPDX-License-Identifier: MPL-2.0
 
 // `yield` in a body with outputs: derived, async source and source (spec §4.6).
-use lithia::{SourceNode, node};
+use lithia::{SourceHandle, node};
 
 fn main() {
-    let n: SourceNode<u32> = node!(1);
+    let n: SourceHandle<u32> = node!(1);
     let _split = node!(|n| (low, high) {
         yield 0;
         emit { low: *n.get() % 10, high: *n.get() / 10 };
