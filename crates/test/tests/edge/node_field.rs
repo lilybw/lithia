@@ -286,15 +286,13 @@ async fn a_writes_change_of_state_shows_once_delivered_and_its_value_at_once() {
 }
 
 #[lithia::test]
-async fn a_run_that_ends_without_an_item_stabilizes_the_error_it_cleared() {
+async fn a_run_whose_item_changes_nothing_stabilizes_the_error_it_cleared() {
     let n: SourceHandle<u32> = node!(2);
-    // Fails at one, and yields nothing at zero: a run that ends without an item, a success all the same.
+    // Fails at one, and gives its value again at zero: an item that changes nothing, a success all the same.
     let cell: DerivedHandle<u32> = node!(|n| {
         let input: u32 = *n.get();
         assert!(input != 1, "one");
-        if input > 1 {
-            yield input;
-        }
+        input.max(2)
     });
     let failed: DerivedHandle<bool> = node!(|cell.node.error() as error| error.get().is_some());
     lithia::flush().await;

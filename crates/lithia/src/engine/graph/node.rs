@@ -20,7 +20,6 @@ use crate::engine::context::ClosureGuard;
 use crate::engine::graph::header::{Header, phase};
 use crate::engine::graph::ids::Stamp;
 use crate::engine::graph::outputs::{AnyOutput, Emits};
-use crate::engine::run::yielder::Yielder;
 use crate::{NodeValue, Ref};
 
 /// Strong, type-erased reference to a node.
@@ -46,10 +45,6 @@ pub(crate) type BoxFut<T> = Pin<Box<dyn Future<Output = T> + Send + 'static>>;
 pub(crate) type SyncFn<K> = Arc<dyn Fn() -> K + Send + Sync>;
 /// An async body: makes one future per run.
 pub(crate) type AsyncFn<K> = Arc<dyn Fn() -> BoxFut<K> + Send + Sync>;
-/// A generator body: makes one future per run, which yields items through its yielder.
-pub(crate) type GenFn<K> = Arc<dyn Fn(Yielder<K>) -> BoxFut<()> + Send + Sync>;
-/// An async source block that yields, made once.
-pub(crate) type OnceGenFn<K> = Box<dyn FnOnce(Yielder<K>) -> BoxFut<()> + Send>;
 /// A node's body, empty for source nodes and once taken on disposal.
 pub(crate) type BodySlot<K> = Option<Body<K>>;
 
@@ -59,12 +54,8 @@ pub(crate) enum Body<K: NodeValue> {
     Sync(SyncFn<K>),
     /// An async body producing one item.
     Async(AsyncFn<K>),
-    /// A generator body producing items through its yielder.
-    Gen(GenFn<K>),
     /// An async source block, run once.
     Once(BoxFut<K>),
-    /// An async source block that yields, run once.
-    OnceGen(OnceGenFn<K>),
 }
 
 /// What a node runs and compares with, behind one lock that a run start takes once (spec §11.4 step 1).

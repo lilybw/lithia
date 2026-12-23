@@ -44,7 +44,6 @@ let count: SourceHandle<u32> = node!(0);
 let id: SourceHandle<u32> = node!(7);
 let doubled: DerivedHandle<u32> = node!(|count| count.get() * 2);
 let log: DerivedHandle<()> = node!(|count| println!("count = {}", count.get())); // an effect
-let tick: DerivedHandle<u32> = node!(|count| { for i in 1..=count.get() { yield i; } }); // a generator
 let user: DerivedHandle<String> = node!(|id| load(*id.get()), { init: String::new() }); // awaits the future
 let again: DerivedHandle<String> = node!(|id| load(*id.get()).await); // a body that awaits is async too
 let marked: DerivedHandle<String> = node!(async |id| load(*id.get()).await); // `async` says it outright
@@ -57,8 +56,9 @@ let marked: DerivedHandle<String> = node!(async |id| load(*id.get()).await); // 
   pattern, `ref`, `mut` or `_`.
 - In the body, `count.get()` is a `Ref`. The macro adds the `*` where a `Ref` may not stand, as in `count.get() * 2`;
   elsewhere write it, `*id.get()`.
-- A body returns its single value, or `yield`s several in turn, and a body that returns `()` makes an effect.
-  A derived node starts with `init`, or its type's default, until its first run.
+- A body returns its single value, and a body that returns `()` makes an effect; to publish values as it goes, it
+  declares outputs and emits them (below). A derived node starts with `init`, or its type's default, until its first
+  run.
 - A body is async by what it does, with or without `async`: one that `.await`s (a `select!` or `join!` too) or is an
   async block, `|id| async move { … }`, and one whose value is a future, which it awaits. Such a future owns what it
   uses, as a source node's does; to borrow a capture, `.await` it in the body.
@@ -98,7 +98,8 @@ let twice: DerivedHandle<u32> = node!(|rect.area as area| area.get() * 2);
 - `|x| (a, b) { … }` makes a derived node with the outputs `a` and `b`, `(a, b) { … }` a source node whose
   body runs when it is created. A name or a parenthesised list followed by a block is an output list; a
   struct literal returned from a body is written in parentheses, `|x| (Point { x: 1, y: 2 })`.
-- `emit { a: v, … }` publishes the outputs it names, in the same step as the body's value. An output not
+- `emit { a: v, … }` publishes the outputs it names, in the same step as the body's value; an async body's emits
+  publish at the end of each poll, so an emit before an `.await` lands while the run waits there. An output not
   emitted keeps its value.
 - An output or a field takes a visibility before its name, which goes on its field of the sub-graph's
   struct, and a type, `name: T`. A field also takes `name: T = form`.

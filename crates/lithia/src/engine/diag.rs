@@ -76,7 +76,7 @@ impl RateWindow {
 pub(crate) struct DiagState {
     /// Warn if freed before its first run got under way.
     pub(crate) warn_first_run: bool,
-    /// The first run finished, yielded an item or was polled a second time.
+    /// The first run finished or was polled a second time.
     pub(crate) under_way: AtomicBool,
 }
 

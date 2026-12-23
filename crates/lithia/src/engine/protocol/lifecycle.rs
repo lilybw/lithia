@@ -177,15 +177,13 @@ pub(super) fn address_releases(sched: &mut Sched, work: &mut AfterUnlock, count:
 pub(crate) enum PollOutcome {
     /// The body returned.
     Ended,
-    /// The body yielded and is rescheduled.
-    Yielded,
-    /// The body awaits something else.
+    /// The body awaits something.
     Suspended,
     /// The body panicked.
     Panicked(String),
 }
 
-/// Delivers a poll's batch and, at the first yield or suspension, releases the children.
+/// Delivers a poll's batch and, at the run's first poll, releases the children.
 /// Returns tokens for the caller to close once it holds no strong reference to the node.
 pub(crate) fn after_poll(
     node: &NodeRef,
@@ -220,9 +218,9 @@ pub(crate) fn after_poll(
         let guard: SchedGuard<'_> = header.lock_sched();
         match &guard.run {
             Some(slot) if slot.id == shared.id() => {
-                // A run's passing `Pending` is no state unless the poll leaves the run suspended or between items,
-                // which only the current run shows (spec §7.6).
-                if matches!(outcome, PollOutcome::Yielded | PollOutcome::Suspended) {
+                // A run's passing `Pending` is no state unless the poll leaves the run suspended, which only the
+                // current run shows (spec §7.6).
+                if matches!(outcome, PollOutcome::Suspended) {
                     header.show_pending();
                 }
                 // A node stabilizes a changed state or error with its release, or through child epochs after its first
@@ -275,19 +273,16 @@ pub(crate) fn after_poll(
         // A published item is delivered even if the run was superseded since it published.
         pending.append(deliver_children(node, &served, batch, own_stamp.max(stabilized), stabilizes));
     }
-    // An item ends a run's protection whether it yields or publishes a suspending poll's emits
-    // (spec §3.7 rule 2, §7.3 item 4).
-    let published: bool =
-        matches!(outcome, PollOutcome::Yielded) || (matches!(outcome, PollOutcome::Suspended) && own_stamp.is_some());
+    // The emits a suspending poll publishes are an item, which ends a run's protection (spec §3.7 rule 2, §7.3 item 4).
+    let published: bool = matches!(outcome, PollOutcome::Suspended) && own_stamp.is_some();
     if published && !cancelled {
         protect_ends(node, shared);
     }
-    let closes_tokens: bool = !matches!(outcome, PollOutcome::Yielded);
     if cancelled {
         if first && own_stamp.is_some() {
             carry_published(node, shared, own_stamp);
         }
-        if !matches!(outcome, PollOutcome::Yielded | PollOutcome::Suspended) {
+        if !matches!(outcome, PollOutcome::Suspended) {
             pending.append(finalize(node, shared, RunEnd::Finished));
         }
         return pending;
@@ -305,7 +300,7 @@ pub(crate) fn after_poll(
                     record.carry = record.carry.max(own_stamp).max(stabilized);
                     released += usize::from(release_or_fold(entries, node, record, &mut work));
                 }
-                if closes_tokens && record.tokens > 0 {
+                if record.tokens > 0 {
                     work.closes.add(record.epoch.clone(), record.tokens);
                     record.tokens = 0;
                 }
@@ -384,8 +379,8 @@ fn end_unsuperseded(
             }
         }
     }
-    // Each record not yet released is released, or folded into an entry opened meanwhile; a poll that did not yield
-    // has closed its tokens already.
+    // Each record not yet released is released, or folded into an entry opened meanwhile; a poll before this end has
+    // closed its tokens already.
     let mut released: usize = 0;
     let stabilized: Stamp = header.stabilize();
     work.stabilized(header, stabilized);
@@ -576,7 +571,7 @@ pub(crate) fn abandon(node: &NodeRef, shared: &Arc<RunControl>) -> Tokens {
     pending
 }
 
-/// Stops the async block or generator feeding a source node after a write (spec §7.3 item 5).
+/// Stops the async block feeding a source node after a write (spec §7.3 item 5).
 pub(crate) fn kill_run(node: &NodeRef) {
     let shared: Option<Arc<RunControl>> = {
         let guard: SchedGuard<'_> = node.header().lock_sched();
@@ -1071,14 +1066,14 @@ mod tests {
     }
 
     #[test]
-    fn a_yielding_run_shows_its_pending_only_while_it_is_the_one_in_its_nodes_slot() {
+    fn a_suspending_run_shows_its_pending_only_while_it_is_the_one_in_its_nodes_slot() {
         for (slot_id, shown) in [(RunId::NONE, true), (RunId::FIRST, false)] {
             let node: NodeRef =
                 source(&SITE, 0, Options::new(Policies::new()), |_: DefaultComparator<u32>| None).node.erased();
             let (slot, shared): (RunSlot, Arc<RunControl>) = slot_of(&node, slot_id, &[(true, 0)]);
             node.header().phase.store(phase::PENDING, Ordering::SeqCst);
             node.header().lock_sched().run = Some(slot);
-            after_poll(&node, &shared, Batch::default(), &PollOutcome::Yielded, Stamp::NONE).close();
+            after_poll(&node, &shared, Batch::default(), &PollOutcome::Suspended, Stamp::NONE).close();
             assert_eq!(node.header().phase() & phase::STABILIZED_PENDING != 0, shown, "{slot_id:?}");
             node.header().lock_sched().run = None;
         }

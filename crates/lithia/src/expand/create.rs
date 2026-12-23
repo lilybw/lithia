@@ -29,7 +29,6 @@ use crate::engine::lifetime::support;
 use crate::engine::protocol::batch;
 use crate::engine::protocol::reclaim::{decided, keep_lineage, refresh, unclaim};
 use crate::engine::run::control::RunControl;
-use crate::engine::run::yielder::Yielder;
 use crate::engine::sync::{Mutex, MutexGuard};
 use crate::expand::capture::Captured;
 use crate::expand::keyed::{self, Keyed};
@@ -461,33 +460,6 @@ where
     source_node(site, Kind::AsyncSource, captured, init, Some(body), options, implicit, Box::new([]))
 }
 
-/// Creates a source node fed by an async block that yields (spec §3.6).
-#[doc(hidden)]
-#[inline]
-pub fn source_gen<K, G, F>(
-    site: &'static Site,
-    captured: &Captured,
-    init: K,
-    block: G,
-    options: Options<K>,
-    implicit: PickEquals<K>,
-) -> SourceHandle<K>
-where
-    K: NodeValue,
-    G: FnOnce(Yielder<K>) -> F + Send + 'static,
-    F: Future<Output = ()> + Send + 'static,
-{
-    let lease: Option<SharedLease> = captured.2.clone();
-    let start: Box<dyn FnOnce(Yielder<K>) -> BoxFut<()> + Send> = Box::new(move |yielder: Yielder<K>| -> BoxFut<()> {
-        match lease {
-            Some(lease) => Box::pin(LeasedBlock { block: block(yielder), lease: EndsLease(lease) }),
-            None => Box::pin(block(yielder)),
-        }
-    });
-    let body: Body<K> = Body::OnceGen(start);
-    source_node(site, Kind::AsyncSource, captured, init, Some(body), options, implicit, Box::new([]))
-}
-
 /// Creates a derived node with a synchronous body (spec §3.1).
 #[doc(hidden)]
 #[inline]
@@ -526,27 +498,6 @@ where
     F: Future<Output = K> + Send + 'static,
 {
     let body: Body<K> = Body::Async(Arc::new(move || -> BoxFut<K> { Box::pin(body()) }));
-    derived_node(site, deps, captured, init, body, options, implicit, Box::new([]))
-}
-
-/// Creates a derived node with a generator body (spec §3.6).
-#[doc(hidden)]
-#[inline]
-pub fn derived_gen<K, B, F>(
-    site: &'static Site,
-    deps: &[NodeHandle],
-    captured: &Captured,
-    init: K,
-    body: B,
-    options: Options<K>,
-    implicit: PickEquals<K>,
-) -> DerivedHandle<K>
-where
-    K: NodeValue,
-    B: Fn(Yielder<K>) -> F + Send + Sync + 'static,
-    F: Future<Output = ()> + Send + 'static,
-{
-    let body: Body<K> = Body::Gen(Arc::new(move |yielder: Yielder<K>| -> BoxFut<()> { Box::pin(body(yielder)) }));
     derived_node(site, deps, captured, init, body, options, implicit, Box::new([]))
 }
 

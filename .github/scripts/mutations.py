@@ -443,7 +443,7 @@ MUTATIONS: list[Mutation] = [
         "P8", "A suspended async run's pending never stabilized, so a reader of the state never sees an async cell "
         "pending",
         "crates/lithia/src/engine/protocol/lifecycle.rs",
-        "                if matches!(outcome, PollOutcome::Yielded | PollOutcome::Suspended) {\n                    header.show_pending();\n",
+        "                if matches!(outcome, PollOutcome::Suspended) {\n                    header.show_pending();\n",
         "                if false {\n                    header.show_pending();\n",
         "edge", "a_reader_of_the_state_sees_an_async_cell_pending_then_ready",
     ),
@@ -1240,8 +1240,8 @@ MUTATIONS: list[Mutation] = [
     Mutation(
         "E1", "A suspending poll's emits leave a run that took over epochs protected",
         "crates/lithia/src/engine/protocol/lifecycle.rs",
-        "matches!(outcome, PollOutcome::Yielded) || (matches!(outcome, PollOutcome::Suspended) && own_stamp.is_some())",
-        "matches!(outcome, PollOutcome::Yielded)",
+        "let published: bool = matches!(outcome, PollOutcome::Suspended) && own_stamp.is_some();",
+        "let published: bool = false;",
         "edge", "an_emit_ends_the_protection_of_a_run_that_took_over",
     ),
     Mutation(

@@ -22,11 +22,11 @@ async fn main() {
     let failed: DerivedHandle<bool> =
         node!(|split.high.node.error() as error, n| error.get().is_some() && *n.get() > 0);
     let state: DerivedHandle<u8> = node!(|n.node.state() as n| if *n.get() == State::Pending { 1 } else { 0 });
-    // Every body form takes them: async, generator and `move`.
+    // Every body form takes them: async, with outputs and `move`.
     let later: DerivedHandle<bool> = node!(async |n.node.error() as error| error.get().is_none());
-    let items: DerivedHandle<u32> = node!(|n.node.state() as state| {
+    let items = node!(|n.node.state() as state| one {
         if *state.get() == State::Ready {
-            yield 1;
+            emit { one: 1u32 };
         }
     });
     let moved: DerivedHandle<bool> = node!(move |n.node.state() as state| *state.get() == State::Ready);
