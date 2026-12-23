@@ -199,7 +199,7 @@ impl<K: NodeValue> Reclaimed<K> {
 
     fn adopt(&self, options: Options<K>) {
         if let Some(old) = self.0.adopt_equals(options.equals) {
-            old.release(self.0.header().runtime.as_ref());
+            old.release(self.0.header().runtime());
         }
         decided(&self.0);
     }

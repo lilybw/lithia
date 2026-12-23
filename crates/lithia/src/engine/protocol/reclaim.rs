@@ -131,7 +131,7 @@ pub(crate) fn refresh<K: NodeValue>(
 ) {
     let header: &Header = node.header();
     support::rise::add_anchors(header, 1, || -> NodeRef { node.clone() });
-    let runtime: Option<&Handle> = header.runtime.as_ref();
+    let runtime: Option<&Handle> = header.runtime();
     if let Some(old) = node.adopt_equals(equals) {
         old.release(runtime);
     }

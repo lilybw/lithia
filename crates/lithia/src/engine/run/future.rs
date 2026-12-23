@@ -491,10 +491,10 @@ pub(crate) fn publish_host<K: NodeValue>(
         }
     }
     if let Some(superseded) = superseded {
-        crate::engine::lifetime::drops::drop_later(superseded, header.runtime.as_ref());
+        crate::engine::lifetime::drops::drop_later(superseded, header.runtime());
     }
-    displaced.release(header.runtime.as_ref());
-    crate::engine::graph::outputs::release(header.outputs(), left, header.runtime.as_ref());
+    displaced.release(header.runtime());
+    crate::engine::graph::outputs::release(header.outputs(), left, header.runtime());
 }
 
 /// Publishes an item of `run` into `cell`, compared with `equals`, unless the run was superseded (spec §6.4, §7.3
@@ -516,7 +516,7 @@ pub(crate) fn publish<K: NodeValue>(
             displaced.discarded = Some(value);
         }
     }
-    displaced.release(header.runtime.as_ref());
+    displaced.release(header.runtime());
 }
 
 #[cfg(all(test, not(lithia_loom)))]

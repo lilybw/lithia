@@ -10,7 +10,7 @@ use crate::api::handle::{DerivedNode, NodeHandle, SourceNode};
 use crate::api::options::{KeyOption, Options};
 use crate::engine::graph::node::{Body, BoxFut, NodeRef};
 use crate::engine::graph::outputs::{DisplacedOutputs, Emits, OutputCell, Outputs, typed_cell};
-use crate::engine::graph::parts::{AsyncDerivedRecord, AsyncSourceRecord, PlainSourceRecord, SyncDerivedRecord};
+use crate::engine::graph::parts::{AsyncDerivedForm, AsyncSourceForm, PlainSourceForm, SyncDerivedForm};
 use crate::engine::graph::place::Place;
 use crate::engine::run::emit::Sink;
 use crate::expand::capture::Captured;
@@ -41,9 +41,7 @@ where
 {
     let body: Body<K> = Body::Sync(Arc::new(body));
     let outputs: Outputs = outputs_of(outputs());
-    derived_node::<K, SyncDerivedRecord<K, Key::IdentityPart>, Key>(
-        site, deps, captured, init, body, options, implicit, outputs,
-    )
+    derived_node::<K, SyncDerivedForm, Key>(site, deps, captured, init, body, options, implicit, outputs)
 }
 
 /// Creates a derived host-node with an async body; each poll's emits publish at its end (spec §3.7 rule 2).
@@ -69,9 +67,7 @@ where
 {
     let body: Body<K> = Body::Async(Arc::new(move || -> BoxFut<K> { Box::pin(body()) }));
     let outputs: Outputs = outputs_of(outputs());
-    derived_node::<K, AsyncDerivedRecord<K, Key::IdentityPart>, Key>(
-        site, deps, captured, init, body, options, implicit, outputs,
-    )
+    derived_node::<K, AsyncDerivedForm, Key>(site, deps, captured, init, body, options, implicit, outputs)
 }
 
 /// Creates a source host-node, running its synchronous body now: its value and emits are where
@@ -121,15 +117,7 @@ fn source_host_node<K: NodeValue, Key: KeyOption>(
     for cell in outputs.iter() {
         cell.settle_first();
     }
-    source_node::<K, PlainSourceRecord<K, Key::IdentityPart>, Key>(
-        site,
-        &Captured::default(),
-        own,
-        None,
-        options,
-        implicit,
-        outputs,
-    )
+    source_node::<K, PlainSourceForm, Key>(site, &Captured::default(), own, None, options, implicit, outputs)
 }
 
 /// Creates a source host-node fed by an async block: its first run, which writes from outside
@@ -153,15 +141,7 @@ where
 {
     let body: Body<K> = Body::Once(crate::expand::create::leased(captured, block));
     let outputs: Outputs = outputs_of(outputs());
-    source_node::<K, AsyncSourceRecord<K, Key::IdentityPart>, Key>(
-        site,
-        captured,
-        init,
-        Some(body),
-        options,
-        implicit,
-        outputs,
-    )
+    source_node::<K, AsyncSourceForm, Key>(site, captured, init, Some(body), options, implicit, outputs)
 }
 
 /// The output cell `out` of the host-node `host` refers to.

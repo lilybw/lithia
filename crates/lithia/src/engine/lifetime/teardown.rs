@@ -12,7 +12,7 @@ use crate::engine::diag;
 use crate::engine::graph::epoch::Tokens;
 use crate::engine::graph::header::{Header, phase};
 use crate::engine::graph::node::{BodySlot, NodeRef, Parents};
-use crate::engine::graph::parts::{AsyncBlock, ParentEdges};
+use crate::engine::graph::parts::{AsyncBlock, ParentEdges, RuntimeHandle};
 use crate::engine::graph::sched::{LetGo, Sched};
 use crate::engine::lifetime::handles::SharedLease;
 use crate::engine::lifetime::op::{self, Operation};
@@ -95,7 +95,8 @@ crate::engine::graph::parts::impl_for_every_record!(
             let registered: bool = sched.registered;
             tokens.close();
             // Taken, not cloned: its count is one every thread on the runtime changes.
-            let runtime: Option<Handle> = header.runtime.take();
+            let runtime: Option<Handle> =
+                self.header.parts.runtime.get_mut().and_then(|runtime: &mut RuntimeHandle| runtime.0.take());
             if let Some(value) = self.typed.value.replace(None) {
                 drops::drop_value(value, runtime.as_ref());
             }

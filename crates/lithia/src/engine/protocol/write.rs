@@ -94,7 +94,7 @@ impl<K: NodeValue> Place<K> {
             };
             self.land(current, next, &mut displaced)
         };
-        displaced.release(header.runtime.as_ref());
+        displaced.release(header.runtime());
         if let Some((stamp, changed)) = change {
             self.announce(stamp, changed);
         }

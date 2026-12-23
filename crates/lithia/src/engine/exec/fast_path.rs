@@ -211,7 +211,7 @@ impl FastPathOpen {
             // The run takes over the queue's weak reference and the control the run before it left, and
             // borrows for its poll this strong one, held until after it (spec §10.1); boxed only if unfinished.
             if let Some(task) = node.run_here(&node, weak, cx, kept) {
-                spawn_task(node.header().runtime.as_ref(), task);
+                spawn_task(node.header().runtime(), task);
             }
             #[cfg(not(lithia_loom))]
             if let Some(at) = timed
@@ -592,7 +592,7 @@ fn pack(nodes: Vec<NodeRef>) {
         }
         return;
     }
-    let runtime: Option<tokio::runtime::Handle> = nodes[0].header().runtime.clone();
+    let runtime: Option<tokio::runtime::Handle> = nodes[0].header().runtime().cloned();
     let key: RuntimeKey = runtime_of(&nodes[0]);
     let queue: VecDeque<WeakNodeRef> = nodes.iter().map(Arc::downgrade).collect();
     drop(nodes);
@@ -617,7 +617,7 @@ fn spread_now(mut nodes: Vec<NodeRef>) {
         }
         return;
     }
-    let runtime: Option<tokio::runtime::Handle> = nodes[0].header().runtime.clone();
+    let runtime: Option<tokio::runtime::Handle> = nodes[0].header().runtime().cloned();
     let key: RuntimeKey = runtime_of(&nodes[0]);
     let mut queue: VecDeque<WeakNodeRef> = VecDeque::with_capacity(size);
     for node in nodes {
@@ -636,7 +636,7 @@ fn spread_now(mut nodes: Vec<NodeRef>) {
 /// evenly into `shares` runner tasks, or a task of its own for a single run.
 fn hand_on(node: NodeRef, weak: WeakNodeRef, shares: usize) {
     // Spawned from a worker, all runners but the last can be stolen at once.
-    let runtime: Option<tokio::runtime::Handle> = node.header().runtime.clone();
+    let runtime: Option<tokio::runtime::Handle> = node.header().runtime().cloned();
     let key: RuntimeKey = runtime_of(&node);
     // Moved, not copied, since a wide step hands on most of itself at every slice.
     let mut left: VecDeque<WeakNodeRef> =
@@ -731,7 +731,7 @@ pub(crate) fn runtime_of(node: &NodeRef) -> RuntimeKey {
 
 #[cfg(not(lithia_loom))]
 pub(crate) fn runtime_key(header: &crate::engine::graph::header::Header) -> RuntimeKey {
-    header.runtime.as_ref().map(tokio::runtime::Handle::id)
+    header.runtime().map(tokio::runtime::Handle::id)
 }
 
 #[cfg(lithia_loom)]
@@ -752,7 +752,7 @@ fn same_runtime(_: RuntimeKey, _: RuntimeKey) -> bool {
 /// Worker threads of the node's runtime; loom models count two, so a split is explored.
 #[cfg(not(lithia_loom))]
 fn workers(node: &NodeRef) -> usize {
-    node.header().runtime.as_ref().map_or(1, |handle: &tokio::runtime::Handle| handle.metrics().num_workers().max(1))
+    node.header().runtime().map_or(1, |handle: &tokio::runtime::Handle| handle.metrics().num_workers().max(1))
 }
 
 #[cfg(lithia_loom)]

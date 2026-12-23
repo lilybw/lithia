@@ -75,7 +75,6 @@ pub(crate) struct HeaderRecord<T: ?Sized> {
     /// The identity it writes under in writer sets: its id, or for a node created in a run, its
     /// lineage, which the same creation in the creator's next run shares (spec §7.4).
     pub(crate) writer: WriterId,
-    pub(crate) runtime: Option<Handle>,
     pub(crate) scope: Arc<Scope>,
     /// The `changes()` channel, made by the first stream.
     pub(crate) changes: Mutex<Option<ChangeSender>>,
@@ -85,8 +84,6 @@ pub(crate) struct HeaderRecord<T: ?Sized> {
     pub(crate) lifetime: Sustainers,
     /// What its diagnostics track (spec §12).
     pub(crate) diag: crate::engine::diag::DiagState,
-    /// For a node created in a run, what it keeps of its creation, made with it (spec §7.2, §7.4).
-    pub(crate) created: Option<Box<CreatedInRun>>,
     /// The parts of its kind, ending in its scheduling lock (spec §11.4 step 1).
     pub(crate) parts: T,
 }
@@ -194,7 +191,7 @@ pub struct KeyedIdentity {
     pub(crate) value_type: TypeId,
 }
 
-/// What a node created in a run keeps of its creation (spec §7.2, §7.4, §10.1).
+/// What a node created in a run keeps of its creation, a part of its record (spec §7.2, §7.4, §10.1).
 pub(crate) struct CreatedInRun {
     /// The node whose run created it.
     pub(crate) creator: Option<NodeId>,
@@ -217,13 +214,11 @@ pub(crate) struct HeaderInit {
     pub(crate) stamps: Arc<SubNodeStamps>,
     pub(crate) sub_nodes: Option<Box<SubNodeRecord>>,
     pub(crate) writer: WriterId,
-    pub(crate) runtime: Option<Handle>,
     pub(crate) scope: Arc<Scope>,
     /// Its support flags to start with.
     pub(crate) flags: u32,
     pub(crate) supportable: bool,
     pub(crate) warn_first_run: bool,
-    pub(crate) created: Option<Box<CreatedInRun>>,
 }
 
 impl<T> HeaderRecord<T> {
@@ -240,12 +235,10 @@ impl<T> HeaderRecord<T> {
             stamps,
             sub_nodes,
             writer,
-            runtime,
             scope,
             flags,
             supportable,
             warn_first_run,
-            created,
         }: HeaderInit = init;
         let pending: bool = kind != Kind::Source;
         let first_run: RunId = if kind == Kind::AsyncSource { RunId::FIRST } else { RunId::NONE };
@@ -263,7 +256,6 @@ impl<T> HeaderRecord<T> {
             runs: Atomic::new(first_run),
             write: Mutex::new(()),
             writer,
-            runtime,
             scope,
             changes: Mutex::new(None),
             streamed: AtomicBool::new(false),
@@ -282,7 +274,6 @@ impl<T> HeaderRecord<T> {
                 writers: Mutex::new(None),
             },
             diag: crate::engine::diag::DiagState::new(warn_first_run),
-            created,
             parts,
         }
     }
@@ -338,45 +329,51 @@ impl Header {
         self.parts.block()
     }
 
+    /// The runtime its runs and deferred drops go to, if it has one.
+    #[inline]
+    pub(crate) fn runtime(&self) -> Option<&Handle> {
+        self.parts.runtime()
+    }
+
     /// The node whose run created it, if a run did.
     #[inline]
     pub(crate) fn creator(&self) -> Option<NodeId> {
-        self.created.as_deref().and_then(|created: &CreatedInRun| created.creator)
+        self.parts.created_in_run().and_then(|created: &CreatedInRun| created.creator)
     }
 
     /// For a node created in a run, its lineage, which `writer` names.
     #[inline]
     pub(crate) fn lineage(&self) -> Option<&Arc<Lineage>> {
-        self.created.as_deref().and_then(|created: &CreatedInRun| created.lineage.as_ref())
+        self.parts.created_in_run().and_then(|created: &CreatedInRun| created.lineage.as_ref())
     }
 
     /// The node whose run's generation holds this node, if one does and it is alive.
     pub(crate) fn holder(&self) -> Option<NodeRef> {
-        let created: &CreatedInRun = self.created.as_deref()?;
+        let created: &CreatedInRun = self.parts.created_in_run()?;
         created.held_by.lock().as_ref().and_then(WeakNodeRef::upgrade)
     }
 
     /// Whether a run's generation holds this node.
     pub(crate) fn is_held(&self) -> bool {
-        self.created.as_deref().is_some_and(|created: &CreatedInRun| created.held_by.lock().is_some())
+        self.parts.created_in_run().is_some_and(|created: &CreatedInRun| created.held_by.lock().is_some())
     }
 
     /// Lets the generation `holder` belongs to hold this node, which a run created; `None` lets go of it, and
     /// returns who held it.
     pub(crate) fn hold_in(&self, holder: Option<WeakNodeRef>) -> Option<WeakNodeRef> {
-        let created: &CreatedInRun = self.created.as_deref()?;
+        let created: &CreatedInRun = self.parts.created_in_run()?;
         std::mem::replace(&mut *created.held_by.lock(), holder)
     }
 
     /// Whether its creator has yet to finish deciding it (spec §7.2, Creator order).
     #[inline]
     pub(crate) fn is_undecided(&self) -> bool {
-        self.created.as_deref().is_some_and(|created: &CreatedInRun| created.undecided.load(Ordering::SeqCst))
+        self.parts.created_in_run().is_some_and(|created: &CreatedInRun| created.undecided.load(Ordering::SeqCst))
     }
 
     /// Marks it decided or not by its creator; a node no run created has nothing to decide (spec §7.2).
     pub(crate) fn set_undecided(&self, undecided: bool) {
-        if let Some(created) = self.created.as_deref() {
+        if let Some(created) = self.parts.created_in_run() {
             created.undecided.store(undecided, Ordering::SeqCst);
         }
     }

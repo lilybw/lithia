@@ -18,11 +18,11 @@ use crate::access::sub_nodes::SubNodeSet;
 use crate::api::options::Equals;
 use crate::engine::context::ClosureGuard;
 use crate::engine::exec::fast_path::SlowRunHint;
-use crate::engine::graph::header::{Header, HeaderRecord, KeyedIdentity, phase};
+use crate::engine::graph::header::{CreatedInRun, Header, HeaderRecord, KeyedIdentity, phase};
 use crate::engine::graph::ids::Stamp;
 use crate::engine::graph::outputs::{AnyOutput, Emits};
 use crate::engine::graph::parts::{
-    AsyncBlock, CodePart, KindTail, OptionalPart, ParentEdges, PartAbsent, WriteTargets,
+    AsyncBlock, CodePart, KindTail, OptionalPart, ParentEdges, PartAbsent, RuntimeHandle, WriteTargets,
 };
 use crate::engine::graph::sched::RunSchedule;
 use crate::engine::run::yielder::Yielder;
@@ -102,10 +102,13 @@ pub(crate) struct Node<
     Writes: OptionalPart<WriteTargets> + Sync = PartAbsent,
     Block: OptionalPart<AsyncBlock> + Sync = PartAbsent,
     Keyed: OptionalPart<KeyedIdentity> + Sync = PartAbsent,
+    InRun: OptionalPart<CreatedInRun> + Sync = PartAbsent,
+    Runtime: OptionalPart<RuntimeHandle> + Sync = PartAbsent,
 > {
     pub(crate) typed: Typed<K, Code>,
     /// The state every kind shares, ending in the parts of its own kind (spec §5).
-    pub(crate) header: HeaderRecord<KindTail<Parents, Run, FastPathHint, Writes, Block, Keyed>>,
+    #[allow(clippy::type_complexity)] // one parameter per part, as the record's own are
+    pub(crate) header: HeaderRecord<KindTail<Parents, Run, FastPathHint, Writes, Block, Keyed, InRun, Runtime>>,
 }
 
 /// Operations the scheduler needs on a node of any value type and kind.
@@ -181,7 +184,7 @@ crate::engine::graph::parts::impl_for_every_record!(impl AnyNode {
     }
 
     fn spawn_run(self: Arc<Self>) {
-        let runtime: Option<Handle> = self.header.runtime.clone();
+        let runtime: Option<Handle> = self.header().runtime().cloned();
         let weak: Weak<Self> = Arc::downgrade(&self);
         let weak: WeakNodeRef = weak;
         let future: crate::engine::run::future::RunFuture<K> =
@@ -218,15 +221,15 @@ crate::engine::graph::parts::impl_for_every_record!(impl AnyNode {
         if header.shape.ghost_fails()
             && let Some(value) = self.typed.value.replace(None)
         {
-            crate::engine::lifetime::drops::drop_value(value, header.runtime.as_ref());
+            crate::engine::lifetime::drops::drop_value(value, header.runtime());
         }
         let body: BodySlot<K> =
             self.typed.code.with_body().and_then(|code: &Mutex<BodyAndComparator<K>>| code.lock().body.take());
         if let Some(body) = body {
-            crate::engine::lifetime::drops::drop_later(body, header.runtime.as_ref());
+            crate::engine::lifetime::drops::drop_later(body, header.runtime());
         }
         for output in header.outputs() {
-            output.release(header.shape.ghost_fails(), header.runtime.as_ref());
+            output.release(header.shape.ghost_fails(), header.runtime());
         }
     }
 });
@@ -478,7 +481,12 @@ pub(crate) fn is_unit<K: NodeValue>() -> bool {
 
 #[cfg(all(test, target_pointer_width = "64", not(lithia_loom)))]
 mod tests {
-    use crate::engine::graph::parts::{AsyncDerivedRecord, AsyncSourceRecord, PlainSourceRecord, SyncDerivedRecord};
+    use crate::engine::exec::fast_path::SlowRunHint;
+    use crate::engine::graph::header::{CreatedInRun, KeyedIdentity};
+    use crate::engine::graph::parts::{
+        AsyncDerivedRecord, AsyncSourceRecord, PartAbsent, PartPresent, PlainSourceRecord, RuntimeHandle,
+        SyncDerivedRecord, WriteTargets,
+    };
     use std::mem::size_of;
 
     /// What a record of type `R` asks the allocator for: the record and its `Arc`'s two counts.
@@ -486,17 +494,36 @@ mod tests {
         size_of::<R>() + 2 * size_of::<usize>()
     }
 
-    /// Every kind of node's record is a small request to glibc's allocator, which keeps requests of 1 032 bytes or
-    /// less in its per-thread cache: at most 1 040 bytes with the `Arc`'s counts, for now (research/node-size).
+    /// The allocations of `$alias<u64, A, B, C>` for each of A, B and C absent or present as `$a`, `$b`, `$c`.
+    macro_rules! every_variant {
+        ($alias:ident, $a:ty, $b:ty, $c:ty) => {
+            [
+                (stringify!($alias), allocation::<$alias<u64, PartAbsent, PartAbsent, PartAbsent>>()),
+                (stringify!($alias), allocation::<$alias<u64, PartAbsent, PartAbsent, $c>>()),
+                (stringify!($alias), allocation::<$alias<u64, PartAbsent, $b, PartAbsent>>()),
+                (stringify!($alias), allocation::<$alias<u64, PartAbsent, $b, $c>>()),
+                (stringify!($alias), allocation::<$alias<u64, $a, PartAbsent, PartAbsent>>()),
+                (stringify!($alias), allocation::<$alias<u64, $a, PartAbsent, $c>>()),
+                (stringify!($alias), allocation::<$alias<u64, $a, $b, PartAbsent>>()),
+                (stringify!($alias), allocation::<$alias<u64, $a, $b, $c>>()),
+            ]
+        };
+    }
+
+    /// Every kind of node's record, in every variant a creation picks, is a small request to glibc's allocator, which
+    /// keeps requests of 1 032 bytes or less in its per-thread cache: at most 1 040 bytes with the `Arc`'s counts.
     #[test]
     fn every_record_stays_within_the_allocators_cached_requests() {
-        let records: [(&str, usize); 4] = [
-            ("PlainSourceRecord", allocation::<PlainSourceRecord<u64>>()),
-            ("AsyncSourceRecord", allocation::<AsyncSourceRecord<u64>>()),
-            ("SyncDerivedRecord", allocation::<SyncDerivedRecord<u64>>()),
-            ("AsyncDerivedRecord", allocation::<AsyncDerivedRecord<u64>>()),
+        type Keyed = PartPresent<KeyedIdentity>;
+        type InRun = PartPresent<CreatedInRun>;
+        type Writes = PartPresent<WriteTargets>;
+        let records: [[(&str, usize); 8]; 4] = [
+            every_variant!(PlainSourceRecord, Keyed, InRun, PartPresent<RuntimeHandle>),
+            every_variant!(AsyncSourceRecord, Writes, Keyed, InRun),
+            every_variant!(SyncDerivedRecord, Writes, Keyed, InRun),
+            every_variant!(AsyncDerivedRecord, Writes, Keyed, InRun),
         ];
-        for (name, bytes) in records {
+        for (name, bytes) in records.into_iter().flatten() {
             assert!(bytes <= 1_040, "a {name}'s allocation is {bytes} bytes, above the 1 040 allowed");
         }
     }
@@ -506,9 +533,8 @@ mod tests {
     #[test]
     #[ignore = "prints sizes; asserts nothing"]
     fn record_sizes() {
-        use crate::engine::exec::fast_path::SlowRunHint;
-        use crate::engine::graph::header::{CreatedInRun, KeyedIdentity, Sustainers};
-        use crate::engine::graph::parts::{AsyncBlock, ParentEdges, PartAbsent, PartPresent, WriteTargets};
+        use crate::engine::graph::header::Sustainers;
+        use crate::engine::graph::parts::{AsyncBlock, ParentEdges};
         use crate::engine::graph::sched::{CreatorState, RunSchedule, SchedRecord};
         let arc: usize = 2 * size_of::<usize>();
         println!("PlainSourceRecord<u64> {} (+{arc})", size_of::<PlainSourceRecord<u64>>());
@@ -521,6 +547,7 @@ mod tests {
         println!("ParentEdges {}", size_of::<ParentEdges>());
         println!("SlowRunHint {}", size_of::<SlowRunHint>());
         println!("WriteTargets {}", size_of::<WriteTargets>());
+        println!("RuntimeHandle {}", size_of::<RuntimeHandle>());
         println!("AsyncBlock {}", size_of::<AsyncBlock>());
         println!("Sustainers {}", size_of::<Sustainers>());
         println!("CreatedInRun {}", size_of::<CreatedInRun>());
