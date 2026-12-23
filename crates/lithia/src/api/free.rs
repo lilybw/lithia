@@ -97,7 +97,7 @@ pub fn defer(f: impl FnOnce() + Send + 'static) {
 }
 
 /// Comparator for the `equals` option, using `PartialEq`.
-/// `let n: SourceNode<i32> = node!(0, { equals: lithia::eq });`
+/// `let n: SourceHandle<i32> = node!(0, { equals: lithia::eq });`
 pub fn eq<K: PartialEq>(old: &K, new: &K) -> bool {
     old == new
 }

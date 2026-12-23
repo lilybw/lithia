@@ -8,7 +8,7 @@ use std::future::Future;
 use std::marker::PhantomData;
 use std::pin::Pin;
 
-use crate::api::handle::{Readable, SourceNode};
+use crate::api::handle::{Readable, SourceHandle};
 use crate::api::options::Options;
 use crate::expand::capture::Captured;
 use crate::expand::create::{source, source_async};
@@ -243,7 +243,7 @@ impl<K> SourceStart<K> {
         _given: O,
         options: Options<K>,
         implicit: PickEquals<K>,
-    ) -> SourceNode<K>
+    ) -> SourceHandle<K>
     where
         K: NodeValue,
     {
@@ -297,7 +297,7 @@ pub fn source_made<K: NodeValue>(
     made: SourceStart<K>,
     options: Options<K>,
     implicit: PickEquals<K>,
-) -> SourceNode<K> {
+) -> SourceHandle<K> {
     match made {
         SourceStart::Ready(value) => source(site, value, options, implicit),
         SourceStart::Later(start, future) => source_async(site, &Captured::default(), start, future, options, implicit),

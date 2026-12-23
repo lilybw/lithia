@@ -82,7 +82,7 @@ fn make(start: u32) -> Pos {
     pos
 }
 
-fn till(n: &SourceNode<u32>) -> Till {
+fn till(n: &SourceHandle<u32>) -> Till {
     let till: Till = node!(|n|: u64 (pub coins: u32) { emit { coins: *n.get() }; u64::from(*n.get()) });
     till
 }

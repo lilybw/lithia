@@ -5,29 +5,29 @@
 //! when its last handle drops, last-handle drops on supported nodes, and freeing.
 
 use super::graphs::{Mesh, copy};
-use super::{Node, source};
+use super::{Handle, source};
 use crate::cases::{self, Case, HUB, MESH, STORES};
 use crate::measure::{self, Stats};
-use lithia::{DerivedNode, SourceNode, node};
+use lithia::{DerivedHandle, SourceHandle, node};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 /// An effect reading `hub`: its handle anchors it, and without one support holds it while `hub` lives.
-pub fn watcher(hub: &SourceNode<u64>) -> DerivedNode<()> {
+pub fn watcher(hub: &SourceHandle<u64>) -> DerivedHandle<()> {
     node!(|hub| {
         let _ = hub.get();
     })
 }
 
 /// `count` effects reading `hub`, with their handles.
-pub fn watchers(hub: &SourceNode<u64>, count: u64) -> Vec<DerivedNode<()>> {
+pub fn watchers(hub: &SourceHandle<u64>, count: u64) -> Vec<DerivedHandle<()>> {
     (0..count).map(|_: u64| watcher(hub)).collect()
 }
 
 /// `count` effects reading `hub`, and `keep` if given, whose handles are dropped at once, so support
 /// holds them: dropping `hub` lets go of them, unless an anchored `keep` holds them.
-pub fn supported(hub: &SourceNode<u64>, keep: Option<&SourceNode<u64>>, count: u64) {
+pub fn supported(hub: &SourceHandle<u64>, keep: Option<&SourceHandle<u64>>, count: u64) {
     match keep {
         Some(keep) => {
             for _ in 0..count {
@@ -45,7 +45,7 @@ pub fn supported(hub: &SourceNode<u64>, keep: Option<&SourceNode<u64>>, count: u
 }
 
 /// `count` sources holding `0..count`, which link to nothing; dropping them frees them.
-pub fn sources(count: u64) -> Vec<SourceNode<u64>> {
+pub fn sources(count: u64) -> Vec<SourceHandle<u64>> {
     (0..count).map(source).collect()
 }
 
@@ -53,12 +53,12 @@ pub fn sources(count: u64) -> Vec<SourceNode<u64>> {
 /// bodies at once: `helper(&x.accessor())`, a rise that visits `x` alone and a fall that settles nothing.
 pub async fn last_handle_drops(bodies: usize, drops: u64) -> Duration {
     let total: Arc<AtomicU64> = Arc::new(AtomicU64::new(0));
-    let mut triggers: Vec<SourceNode<u64>> = Vec::new();
-    let mut sources: Vec<SourceNode<u64>> = Vec::new();
+    let mut triggers: Vec<SourceHandle<u64>> = Vec::new();
+    let mut sources: Vec<SourceHandle<u64>> = Vec::new();
     for _ in 0..bodies {
-        let s: SourceNode<u64> = source(1);
-        let m: Node = copy(&s);
-        let trigger: SourceNode<u64> = source(0);
+        let s: SourceHandle<u64> = source(1);
+        let m: Handle = copy(&s);
+        let trigger: SourceHandle<u64> = source(0);
         let total: Arc<AtomicU64> = total.clone();
         node!(|trigger| {
             if *trigger.get() > 0 {
@@ -102,8 +102,8 @@ pub async fn hubs(tasks: usize, watchers: u64, kept: bool, drops: Drops) -> (Vec
             let turns: Arc<tokio::sync::Mutex<()>> = turns.clone();
             let times: Arc<Mutex<Vec<(Duration, Duration)>>> = times.clone();
             lithia::spawn(async move {
-                let hub: SourceNode<u64> = source(0);
-                let keep: SourceNode<u64> = source(0);
+                let hub: SourceHandle<u64> = source(0);
+                let keep: SourceHandle<u64> = source(0);
                 barrier.wait().await;
                 let start: Instant = Instant::now();
                 supported(&hub, kept.then_some(&keep), watchers);
@@ -137,7 +137,7 @@ pub async fn hubs(tasks: usize, watchers: u64, kept: bool, drops: Drops) -> (Vec
 /// which lets go of them and frees them.
 pub async fn churn(cycles: u64) {
     for _ in 0..cycles {
-        let hub: SourceNode<u64> = source(0);
+        let hub: SourceHandle<u64> = source(0);
         supported(&hub, None, 10);
         lithia::flush().await;
         drop(hub);
@@ -183,7 +183,7 @@ pub async fn write_loop(case: &'static Case) -> Stats {
 pub async fn hub_drop(case: &'static Case) -> Stats {
     let seen: Arc<AtomicU64> = Arc::new(AtomicU64::new(0));
     measure::asynchronous(case.name, case.expected, async |i: u64| -> u64 {
-        let hub: SourceNode<u64> = source(i);
+        let hub: SourceHandle<u64> = source(i);
         for _ in 0..HUB {
             let seen: Arc<AtomicU64> = seen.clone();
             node!(|hub| {
@@ -219,7 +219,7 @@ pub async fn mesh_create(case: &'static Case) -> Stats {
         let mesh: Mesh = Mesh::new(MESH as usize);
         mesh.nodes[0].set(i);
         lithia::flush().await;
-        mesh.nodes.iter().map(|node: &SourceNode<u64>| *node.get()).sum()
+        mesh.nodes.iter().map(|node: &SourceHandle<u64>| *node.get()).sum()
     })
     .await
 }

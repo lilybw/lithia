@@ -8,12 +8,12 @@ use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Barrier, Mutex};
 use std::time::{Duration, Instant};
 
-use lithia::SourceNode;
+use lithia::SourceHandle;
 use lithia_bench::measure::per;
 use lithia_bench::workloads::baselines::{self, NodeBlocks};
 use lithia_bench::workloads::graphs::{Chain, FanIn, copies};
 use lithia_bench::workloads::lifetimes::{self, Drops};
-use lithia_bench::workloads::{self, Node, creation, lithia_task, write_and_flush, write_each};
+use lithia_bench::workloads::{self, Handle, creation, lithia_task, write_and_flush, write_each};
 
 #[cfg(feature = "mimalloc")]
 #[global_allocator]
@@ -316,7 +316,7 @@ fn made_and_freed(threads: usize, made: Made, rounds: Rounds) -> String {
                 Made::Sources => (rounds.nodes, 0),
                 Made::Blocks { .. } => (0, rounds.nodes),
             };
-            let mut kept: Vec<SourceNode<u64>> = Vec::with_capacity(sources as usize);
+            let mut kept: Vec<SourceHandle<u64>> = Vec::with_capacity(sources as usize);
             let mut blocks: NodeBlocks = NodeBlocks::new(lithia::__private::NODE_ALLOCATIONS, shaped);
             let (mut making, mut freeing): (Duration, Duration) = (Duration::ZERO, Duration::ZERO);
             for round in 0..rounds.warm + rounds.timed {
@@ -366,10 +366,10 @@ fn create_source_small(threads: usize) -> String {
 fn create_shared(threads: usize) -> String {
     const WATCHERS: u64 = 2_000;
     let barrier: Arc<tokio::sync::Barrier> = Arc::new(tokio::sync::Barrier::new(threads));
-    let hub: SourceNode<u64> = workloads::source(0);
+    let hub: SourceHandle<u64> = workloads::source(0);
     let each: Vec<Duration> = on_tasks(threads, move |_: usize| {
         let barrier: Arc<tokio::sync::Barrier> = barrier.clone();
-        let hub: SourceNode<u64> = hub.clone();
+        let hub: SourceHandle<u64> = hub.clone();
         async move {
             barrier.wait().await;
             let start: Instant = Instant::now();
@@ -439,7 +439,7 @@ fn clock(threads: usize) -> String {
             .map(|_| {
                 let barrier: Arc<tokio::sync::Barrier> = barrier.clone();
                 tokio::spawn(async move {
-                    let node: SourceNode<u64> = workloads::source(0);
+                    let node: SourceHandle<u64> = workloads::source(0);
                     barrier.wait().await;
                     let start: Instant = Instant::now();
                     write_each(&node, 1..=WRITES);
@@ -499,8 +499,8 @@ fn fan_out(threads: usize) -> String {
     const WRITES: u64 = 100;
     let rt: tokio::runtime::Runtime = runtime(threads);
     let elapsed: Duration = rt.block_on(lithia_task(async {
-        let source: SourceNode<u64> = workloads::source(0);
-        let children: Vec<Node> = copies(&source, WIDTH);
+        let source: SourceHandle<u64> = workloads::source(0);
+        let children: Vec<Handle> = copies(&source, WIDTH);
         lithia::flush().await;
         let start: Instant = Instant::now();
         write_and_flush(&source, 1..=WRITES).await;
@@ -531,8 +531,8 @@ fn rebuild(threads: usize) -> String {
     const ROUNDS: u64 = 50;
     let rt: tokio::runtime::Runtime = runtime(threads);
     let elapsed: Duration = rt.block_on(lithia_task(async {
-        let tick: SourceNode<u64> = workloads::source(0);
-        let k: SourceNode<u64> = workloads::source(0);
+        let tick: SourceHandle<u64> = workloads::source(0);
+        let k: SourceHandle<u64> = workloads::source(0);
         creation::rebuilder(&tick, &k, CHILDREN);
         lithia::flush().await;
         let start: Instant = Instant::now();

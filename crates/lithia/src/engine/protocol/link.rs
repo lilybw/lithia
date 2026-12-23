@@ -189,7 +189,7 @@ pub(super) fn standing(node: &NodeRef, creator: Option<&NodeRef>) -> Standing {
 mod tests {
     use super::*;
     use crate::access::sub_nodes::SubNodeSet;
-    use crate::api::handle::SourceNode;
+    use crate::api::handle::SourceHandle;
     use crate::engine::fixtures::{reader_with, source};
     use crate::engine::graph::scope::Scope;
 
@@ -206,8 +206,8 @@ mod tests {
 
     #[test]
     fn an_unframed_write_under_way_is_framed_again_for_a_reader_its_epoch_has_met() {
-        let input: SourceNode<u32> = source();
-        let (reader, runtime): (crate::api::handle::DerivedNode<u32>, tokio::runtime::Runtime) =
+        let input: SourceHandle<u32> = source();
+        let (reader, runtime): (crate::api::handle::DerivedHandle<u32>, tokio::runtime::Runtime) =
             reader_with(&input, crate::api::options::resilience::COMPLETE);
         let _guard: tokio::runtime::EnterGuard<'_> = runtime.enter();
         let (root, child): (NodeRef, NodeRef) = (input.node.erased(), reader.node.erased());
@@ -244,10 +244,10 @@ mod tests {
         let runtime: tokio::runtime::Runtime =
             tokio::runtime::Builder::new_current_thread().enable_all().build().expect("a runtime");
         let _guard: tokio::runtime::EnterGuard<'_> = runtime.enter();
-        let (a, b): (SourceNode<u32>, SourceNode<u32>) = (source(), source());
+        let (a, b): (SourceHandle<u32>, SourceHandle<u32>) = (source(), source());
         let (a_node, b_node): (NodeRef, NodeRef) = (a.node.erased(), b.node.erased());
         assert!(a_node.header().lock_sched().solo && b_node.header().lock_sched().solo);
-        let (one, _runtime): (crate::api::handle::DerivedNode<u32>, tokio::runtime::Runtime) =
+        let (one, _runtime): (crate::api::handle::DerivedHandle<u32>, tokio::runtime::Runtime) =
             reader_with(&a, crate::api::options::resilience::COMPLETE);
         assert!(a_node.header().lock_sched().solo, "a node of one parent leaves its root solo");
         let two = crate::expand::create::derived(

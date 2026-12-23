@@ -40,8 +40,8 @@ fn written(sites: &FileSites, source: &str, name: &str, marker: &str) -> Option<
 
 const SCOPES: &str = r#"
 fn shadow() {
-    let d: SourceNode<u32> = node!(1);
-    let d: DerivedNode<u32> = node!(|d| */*own*/d.get() * 2);
+    let d: SourceHandle<u32> = node!(1);
+    let d: DerivedHandle<u32> = node!(|d| */*own*/d.get() * 2);
     take(/*shadowed*/d);
     let d = /*before*/d.clone();
     {
@@ -59,11 +59,11 @@ fn other() {
     fn nested() {
         take(/*nested_fn*/n);
     }
-    let c = |d: DerivedNode<u8>, u| (/*closure*/d, /*untyped*/u);
+    let c = |d: DerivedHandle<u8>, u| (/*closure*/d, /*untyped*/u);
     take(/*outside_closure*/c);
 }
 
-fn params(d: &DerivedNode<u32>, e: impl Readable<Value = u32>, (f, g): (u8, u8)) {
+fn params(d: &DerivedHandle<u32>, e: impl Readable<Value = u32>, (f, g): (u8, u8)) {
     take((/*ref*/d, /*impl*/e, /*tuple*/f));
 }
 "#;
@@ -73,9 +73,9 @@ fn a_name_resolves_to_the_latest_binding_before_it_in_its_scopes() {
     let sites: FileSites = FileSites::parse(SCOPES).expect("parses");
     let ty = |name: &str, marker: &str| -> Option<String> { written(&sites, SCOPES, name, marker) };
     // A `let` shadows the one before it; its own initializer still reads the one before.
-    assert_eq!(ty("d", "shadowed").as_deref(), Some("DerivedNode<u32>"));
-    assert_eq!(ty("d", "own").as_deref(), Some("SourceNode<u32>"));
-    assert_eq!(ty("d", "before").as_deref(), Some("DerivedNode<u32>"));
+    assert_eq!(ty("d", "shadowed").as_deref(), Some("DerivedHandle<u32>"));
+    assert_eq!(ty("d", "own").as_deref(), Some("SourceHandle<u32>"));
+    assert_eq!(ty("d", "before").as_deref(), Some("DerivedHandle<u32>"));
     // A block's bindings are seen in it and not after it.
     assert_eq!(ty("d", "inner").as_deref(), Some("Accessor<u32>"));
     let after: Bound = bound(resolved(&sites, SCOPES, "d", "after_block"));
@@ -89,20 +89,20 @@ fn a_name_resolves_to_the_latest_binding_before_it_in_its_scopes() {
     assert_eq!(resolved(&sites, SCOPES, "n", "nested_fn"), Resolution::Unbound);
     // A closure's parameters are seen in it alone, typed or not.
     let closure: Bound = bound(resolved(&sites, SCOPES, "d", "closure"));
-    assert_eq!((closure.by, closure.ty.as_deref()), (BoundBy::Param, Some("DerivedNode<u8>")));
+    assert_eq!((closure.by, closure.ty.as_deref()), (BoundBy::Param, Some("DerivedHandle<u8>")));
     let untyped: Bound = bound(resolved(&sites, SCOPES, "u", "untyped"));
     assert_eq!((untyped.by, untyped.ty), (BoundBy::Param, None));
     assert_eq!(bound(resolved(&sites, SCOPES, "c", "outside_closure")).by, BoundBy::Let);
     // A function's parameters keep their written types, a reference's and `impl`'s included; a pattern's
     // names are bound by a pattern.
-    assert_eq!(ty("d", "ref").as_deref(), Some("&DerivedNode<u32>"));
+    assert_eq!(ty("d", "ref").as_deref(), Some("&DerivedHandle<u32>"));
     assert_eq!(ty("e", "impl").as_deref(), Some("impl Readable<Value = u32>"));
     assert_eq!(bound(resolved(&sites, SCOPES, "f", "tuple")).by, BoundBy::Pattern);
 }
 
 const PATTERNS: &str = r#"
 fn patterns(opt: Option<u8>, v: Vec<u8>) {
-    let d: DerivedNode<u32> = make();
+    let d: DerivedHandle<u32> = make();
     if let Some(d) = opt {
         take(/*if_let*/d);
     } else {
@@ -140,7 +140,7 @@ fn a_pattern_binds_names_that_say_nothing_where_it_binds_them() {
 
 const NODES: &str = r#"
 fn nodes(b: Split) {
-    let n: SourceNode<u32> = node!(1);
+    let n: SourceHandle<u32> = node!(1);
     let made = node!(|n| /*dependency*/n.get() + 1);
     let renamed = node!(|b.low as low| /*rename*/low.get());
     let fields = node!(a: u32 = 1, b: /*field*/a, c: |a| (o) { emit { o: 1 } }, d: /*before_own*/d);
@@ -178,7 +178,7 @@ fn a_node_call_binds_its_fields_and_renames_and_its_dependencies_are_the_names_a
 
 const CHAIN: &str = r#"
 fn chain() {
-    let a: DerivedNode<u32> = make();
+    let a: DerivedHandle<u32> = make();
     let b = a.clone();
     let c = &b;
     let d = c.accessor();
@@ -212,7 +212,7 @@ fn following_goes_through_clones_borrows_moves_and_accessors_to_a_depth() {
         })
         .collect();
     assert_eq!(vias, [BindingRoute::Move, BindingRoute::Accessor, BindingRoute::Borrow, BindingRoute::Clone]);
-    assert_eq!(bound(hops[4].resolution.clone()).ty.as_deref(), Some("DerivedNode<u32>"));
+    assert_eq!(bound(hops[4].resolution.clone()).ty.as_deref(), Some("DerivedHandle<u32>"));
     // Following stops after `DEPTH` bindings, the last still naming another.
     let deep: Vec<BindingStep> = sites.follow("l9", marked(CHAIN, "deep"));
     assert_eq!(deep.len(), DEPTH);
@@ -244,8 +244,8 @@ fn holds(source: &str, name: &str) -> Vec<String> {
 
 const FIELDS: &str = r#"
 fn make(start: u32, a: &Accessor<u8>, view: SizeAccessor) -> Pos {
-    let n: SourceNode<u32> = node!(1);
-    let doubled: DerivedNode<u32> = node!(|n| *n.get() * 2);
+    let n: SourceHandle<u32> = node!(1);
+    let doubled: DerivedHandle<u32> = node!(|n| *n.get() * 2);
     let read = n.accessor();
     let five = node!(5u32);
     let size: Size = node!(w: 1u32);
@@ -305,7 +305,7 @@ fn make(view: SizeAccessor) -> Pos {
     let pos: Pos = node!(
         a: made,
         b: u32 = made,
-        c: DerivedNode<u32> = made,
+        c: DerivedHandle<u32> = made,
         d: doubled,
         e: u32 = doubled,
         f: plain,
@@ -313,7 +313,7 @@ fn make(view: SizeAccessor) -> Pos {
         h: nowhere,
         i: |n| *n.get(),
         j: make_node(),
-        k: DerivedNode<_> = doubled,
+        k: DerivedHandle<_> = doubled,
         l: view,
         m: vec![made],
     );
@@ -331,7 +331,7 @@ fn a_field_its_file_says_too_little_of_names_why_and_the_fix() {
     let expected: Vec<String> = vec![
         format!(
             "`made` does not say which node the field `a` holds: `made`, at {made}:9, is bound to a value \
-             lithia does not read; write its handle's type, as `a: DerivedNode<T> = made`, or for a source node its \
+             lithia does not read; write its handle's type, as `a: DerivedHandle<T> = made`, or for a source node its \
              value's, `a: T = made`"
         ),
         "Source u32".to_owned(),
@@ -350,7 +350,7 @@ fn a_field_its_file_says_too_little_of_names_why_and_the_fix() {
              without a suffix, whose type rustc infers; write it, as `g: T = five`"
         ),
         "`nowhere` does not say which node the field `h` holds: no `let`, parameter or field before it binds \
-         `nowhere` in its item; write its handle's type, as `h: DerivedNode<T> = nowhere`, or for a source node its \
+         `nowhere` in its item; write its handle's type, as `h: DerivedHandle<T> = nowhere`, or for a source node its \
          value's, `h: T = nowhere`"
             .to_owned(),
         // A form that names nothing to follow is left to the form rule, and its message to `node!`.
@@ -358,11 +358,11 @@ fn a_field_its_file_says_too_little_of_names_why_and_the_fix() {
         "Source ?".to_owned(),
         format!(
             "`doubled` does not say the type of the field `k`'s value: `doubled`, at {doubled}:9, is a \
-             derived node whose value's type is not written; write it, as `k: DerivedNode<T> = doubled`"
+             derived node whose value's type is not written; write it, as `k: DerivedHandle<T> = doubled`"
         ),
         format!(
             "`view` does not say which node the field `l` holds: `view`, at {}:9, is of type \
-             `SizeAccessor`, which is no handle lithia knows; write its handle's type, as `l: DerivedNode<T> = \
+             `SizeAccessor`, which is no handle lithia knows; write its handle's type, as `l: DerivedHandle<T> = \
              view`, or for a source node its value's, `l: T = view`",
             line("fn make")
         ),
@@ -404,7 +404,7 @@ fn a_cast_and_a_typed_init_say_their_types_and_a_named_leaf_is_its_handle() {
 }
 
 const LEAVES: &str = r#"
-fn leaves(n: SourceNode<u32>, d: DerivedNode<u8>, plain: Pos) {
+fn leaves(n: SourceHandle<u32>, d: DerivedHandle<u8>, plain: Pos) {
     let made = make();
     let five = 5;
     let a: A = node!(5u8);
@@ -466,21 +466,21 @@ fn a_named_leaf_is_its_handle_of_the_type_its_value_says_or_an_error_naming_the_
     assert_eq!(
         leaf("M"),
         "this async block does not say the type of `M`'s value; give it an `init` that says it, as `{ init: 0u32 }`, \
-         or write the node's handle in place of `M`, as `let m: SourceNode<T> = …`"
+         or write the node's handle in place of `M`, as `let m: SourceHandle<T> = …`"
     );
     assert_eq!(
         leaf("O"),
         format!(
             "`made` does not say the type of `O`'s value: `made`, at {}:9, is bound to a value lithia \
              does not read; write its type where `made` is bound, as `let made: u32 = …` for a value or `let made: \
-             DerivedNode<u32> = …` for a node",
+             DerivedHandle<u32> = …` for a node",
             line("let made")
         )
     );
     assert_eq!(
         leaf("P"),
         "this value does not say the type of `P`'s value, as a literal with a suffix, a cast or a typed closure does; \
-         write one, as `5u32` or `x as u32`, or the node's handle in place of `P`, as `let p: SourceNode<T> = …`"
+         write one, as `5u32` or `x as u32`, or the node's handle in place of `P`, as `let p: SourceHandle<T> = …`"
     );
     assert!(leaf("Q").contains("`five`, at 4:9, is a number without a suffix"), "{}", leaf("Q"));
 }
@@ -536,7 +536,7 @@ fn a_named_type_of_an_inline_module_is_held_by_its_path() {
 }
 
 const UNSAID_MORE: &str = r#"
-fn pattern(pair: (DerivedNode<u32>, u8)) -> APattern {
+fn pattern(pair: (DerivedHandle<u32>, u8)) -> APattern {
     let (d, _) = pair;
     let a: APattern = node!(d: d);
     a
@@ -549,15 +549,15 @@ fn untyped_closure_param() {
     };
 }
 
-fn in_a_macro(n: &SourceNode<u32>) -> Vec<AMacro> {
+fn in_a_macro(n: &SourceHandle<u32>) -> Vec<AMacro> {
     vec![{
         let a: AMacro = node!(n: n);
         a
     }]
 }
 
-fn deep(n: &SourceNode<u32>) -> ADeep {
-    let l0: SourceNode<u32> = n.clone();
+fn deep(n: &SourceHandle<u32>) -> ADeep {
+    let l0: SourceHandle<u32> = n.clone();
     let l1 = l0.clone();
     let l2 = l1.clone();
     let l3 = l2.clone();
@@ -612,7 +612,7 @@ fn every_reason_a_field_says_too_little_names_the_value_and_the_fix() {
     let handle = |value: &str, field: &str, why: String| -> String {
         format!(
             "`{value}` does not say which node the field `{field}` holds: {why}; write its handle's type, as \
-             `{field}: DerivedNode<T> = {value}`, or for a source node its value's, `{field}: T = {value}`"
+             `{field}: DerivedHandle<T> = {value}`, or for a source node its value's, `{field}: T = {value}`"
         )
     };
     let typed = |value: &str, field: &str, why: String| -> String {

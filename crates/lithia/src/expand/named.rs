@@ -92,7 +92,7 @@ mod tests {
     use crate::api::options::{Options, Policies};
     use crate::api::site::SiteCounter;
     use crate::expand::options::DefaultComparator;
-    use crate::{Site, SourceNode};
+    use crate::{Site, SourceHandle};
 
     fn here() -> &'static str {
         "tests"
@@ -103,7 +103,7 @@ mod tests {
 
     #[test]
     fn one_batch_collects_the_writes_made_outside_a_task_into_one_batch() {
-        let n: SourceNode<u32> =
+        let n: SourceHandle<u32> =
             crate::expand::create::source(&SITE, 0, Options::new(Policies::new()), |_: DefaultComparator<u32>| None);
         let pending = || -> Option<usize> {
             context::with_frame(|frame: Option<&Frame>| frame.map(|frame: &Frame| frame.batch_mut().writes.len()))

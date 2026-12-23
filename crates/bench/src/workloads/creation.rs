@@ -6,18 +6,18 @@
 
 use super::graphs::{chain, follow};
 use super::lifetimes::watcher;
-use super::{Node, source};
+use super::{Handle, source};
 use crate::cases::{CHILDREN, CREATE, Case};
 use crate::measure::{self, Stats};
-use lithia::{DerivedNode, SourceNode, node};
+use lithia::{DerivedHandle, SourceHandle, node};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 /// Case `create`: a source and a chain of 1 000 nodes created, the end read, and all of it dropped.
 pub async fn create(case: &'static Case) -> Stats {
     measure::asynchronous(case.name, case.expected, async |i: u64| -> u64 {
-        let fresh: SourceNode<u64> = node!(i);
-        let tail: Node = chain(follow(&fresh, 1), CREATE - 1);
+        let fresh: SourceHandle<u64> = node!(i);
+        let tail: Handle = chain(follow(&fresh, 1), CREATE - 1);
         lithia::flush().await;
         *tail.get()
     })
@@ -26,7 +26,7 @@ pub async fn create(case: &'static Case) -> Stats {
 
 /// Makes a node, held by support alone, that creates `children` effects reading `k` on every run of
 /// `tick`: each write releases the last run's generation of children, which frees them.
-pub fn rebuilder(tick: &SourceNode<u64>, k: &SourceNode<u64>, children: usize) {
+pub fn rebuilder(tick: &SourceHandle<u64>, k: &SourceHandle<u64>, children: usize) {
     node!(|tick| {
         let _ = tick.get();
         for _ in 0..*children {
@@ -57,26 +57,26 @@ pub const EDITS: [(&str, Edit); 4] = [
 /// every row's node, or reclaims each by key and reruns only those whose row changed.
 pub struct KeyedList {
     data: Vec<Item>,
-    rows: SourceNode<Vec<Item>>,
-    _k: SourceNode<u64>,
-    _list: DerivedNode<Vec<Node>>,
+    rows: SourceHandle<Vec<Item>>,
+    _k: SourceHandle<u64>,
+    _list: DerivedHandle<Vec<Handle>>,
 }
 
 impl KeyedList {
     /// A list of `rows` rows, the `i`-th with id and value `i`.
     pub fn new(rows: u64, keyed: bool) -> KeyedList {
         let data: Vec<Item> = (0..rows).map(|id: u64| Item { id, value: id }).collect();
-        let rows: SourceNode<Vec<Item>> = node!(data.clone());
-        let k: SourceNode<u64> = source(1);
-        let list: DerivedNode<Vec<Node>> = if keyed {
+        let rows: SourceHandle<Vec<Item>> = node!(data.clone());
+        let k: SourceHandle<u64> = source(1);
+        let list: DerivedHandle<Vec<Handle>> = if keyed {
             node!(|rows| {
                 rows.get()
                     .iter()
                     .map(|item: &Item| node!(|k| item.value * *k.get(), { key: item.id }))
-                    .collect::<Vec<Node>>()
+                    .collect::<Vec<Handle>>()
             })
         } else {
-            node!(|rows| rows.get().iter().map(|item: &Item| node!(|k| item.value * *k.get())).collect::<Vec<Node>>())
+            node!(|rows| rows.get().iter().map(|item: &Item| node!(|k| item.value * *k.get())).collect::<Vec<Handle>>())
         };
         KeyedList { data, rows, _k: k, _list: list }
     }
@@ -92,28 +92,28 @@ impl KeyedList {
 /// Rows of text, and a node that creates an effect per row on every write of its version: each write
 /// drops a generation of effects and their values.
 pub struct Printers {
-    pub version: SourceNode<u64>,
-    _printers: DerivedNode<Vec<DerivedNode<()>>>,
+    pub version: SourceHandle<u64>,
+    _printers: DerivedHandle<Vec<DerivedHandle<()>>>,
 }
 
 impl Printers {
     /// `rows` rows and their printers, under a version holding 0.
     pub fn new(rows: usize) -> Printers {
-        let version: SourceNode<u64> = source(0);
-        let rows: Vec<SourceNode<String>> =
-            (0..rows).map(|i: usize| -> SourceNode<String> { node!(format!("row {i}")) }).collect();
-        let shared: Arc<Vec<SourceNode<String>>> = Arc::new(rows);
-        let printers: DerivedNode<Vec<DerivedNode<()>>> = node!(|version| {
+        let version: SourceHandle<u64> = source(0);
+        let rows: Vec<SourceHandle<String>> =
+            (0..rows).map(|i: usize| -> SourceHandle<String> { node!(format!("row {i}")) }).collect();
+        let shared: Arc<Vec<SourceHandle<String>>> = Arc::new(rows);
+        let printers: DerivedHandle<Vec<DerivedHandle<()>>> = node!(|version| {
             let _ = version.get();
             shared
                 .iter()
-                .map(|row: &SourceNode<String>| {
-                    let row: SourceNode<String> = row.clone();
+                .map(|row: &SourceHandle<String>| {
+                    let row: SourceHandle<String> = row.clone();
                     node!(|row| {
                         std::hint::black_box(row.get().len());
                     })
                 })
-                .collect::<Vec<DerivedNode<()>>>()
+                .collect::<Vec<DerivedHandle<()>>>()
         });
         Printers { version, _printers: printers }
     }
@@ -122,11 +122,11 @@ impl Printers {
 /// Case `rerun-children`: a write to the parent of a node whose every run creates 10 000 handle-less
 /// children reading `k`, which releases the last run's; the new children's first runs are counted.
 pub async fn rerun_children(case: &'static Case) -> Stats {
-    let tick: SourceNode<u64> = node!(0u64);
-    let k: SourceNode<u64> = node!(0u64);
+    let tick: SourceHandle<u64> = node!(0u64);
+    let k: SourceHandle<u64> = node!(0u64);
     let runs: Arc<AtomicU64> = Arc::new(AtomicU64::new(0));
     let counter: Arc<AtomicU64> = runs.clone();
-    let _creator: DerivedNode<()> = node!(|tick| {
+    let _creator: DerivedHandle<()> = node!(|tick| {
         let _ = tick.get();
         for _ in 0..CHILDREN {
             let counter: Arc<AtomicU64> = counter.clone();

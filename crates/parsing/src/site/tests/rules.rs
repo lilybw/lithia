@@ -72,7 +72,7 @@ fn make_store() {
 
 const LIMIT: Limit = Limit(node!(3));
 
-static POOL_SIZE: LazyLock<SourceNode<u32>> = LazyLock::new(|| node!(8));
+static POOL_SIZE: LazyLock<SourceHandle<u32>> = LazyLock::new(|| node!(8));
 
 fn r#type() {
     let r#loop = node!(1);

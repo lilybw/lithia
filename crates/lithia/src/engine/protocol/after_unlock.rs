@@ -338,7 +338,7 @@ pub(super) fn wake_gated(sched: &mut Sched, work: &mut AfterUnlock) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::api::handle::SourceNode;
+    use crate::api::handle::SourceHandle;
     use crate::api::options::{Options, Policies};
     use crate::api::site::SiteCounter;
     use crate::engine::graph::ids::RunId;
@@ -357,7 +357,7 @@ mod tests {
     static SITE: Site = Site::__new(file!(), line!(), column!(), module_path!(), here, "source", "", "", &HELD);
 
     /// A source node, which needs no runtime, whose references the tests count.
-    fn source() -> SourceNode<u32> {
+    fn source() -> SourceHandle<u32> {
         crate::expand::create::source(&SITE, 0, Options::new(Policies::new()), |_: DefaultComparator<u32>| None)
     }
 
@@ -369,7 +369,7 @@ mod tests {
 
     /// What a step holds references to: a node, two run controls and three epochs of one scope.
     struct Counted {
-        node: SourceNode<u32>,
+        node: SourceHandle<u32>,
         controls: [Arc<RunControl>; 2],
         scope: Arc<Scope>,
         epochs: [Arc<Epoch>; 3],
@@ -564,7 +564,7 @@ mod tests {
 
     #[test]
     fn a_node_is_kept_only_where_the_step_holds_its_last_reference() {
-        let handle: SourceNode<u32> = source();
+        let handle: SourceHandle<u32> = source();
         let shared: NodeRef = handle.node.erased();
         let mut work: AfterUnlock = AfterUnlock::default();
         work.keep(shared.clone());

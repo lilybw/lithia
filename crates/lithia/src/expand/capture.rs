@@ -216,7 +216,7 @@ mod tests {
 
     /// The sub-nodes of a test sub-graph: one source node.
     #[derive(Clone)]
-    struct Subs(crate::SourceNode<u32>);
+    struct Subs(crate::SourceHandle<u32>);
 
     impl crate::api::sub_graph::SubNodes for Subs {
         fn __lithia_move_dep(&self, read_only: bool) {
@@ -231,7 +231,7 @@ mod tests {
     #[test]
     fn a_sub_graph_reached_by_a_field_path_or_moved_records_its_host_node_and_its_sub_nodes() {
         use crate::api::sub_graph::SubGraph;
-        let graph: SubGraph<crate::SourceNode<u32>, Subs> = SubGraph::from_parts(source(), Subs(source()));
+        let graph: SubGraph<crate::SourceHandle<u32>, Subs> = SubGraph::from_parts(source(), Subs(source()));
         assert!(graph.__lithia_is_handle());
         // Outside a capture, nothing is recorded.
         graph.__lithia_field();
@@ -239,7 +239,7 @@ mod tests {
         graph.__lithia_field();
         assert_eq!(capturing.finish().0.len(), 2, "the host-node and its sub-node, as nodes it may write");
         for read_only in [false, true] {
-            let graph: SubGraph<crate::SourceNode<u32>, Subs> = SubGraph::from_parts(source(), Subs(source()));
+            let graph: SubGraph<crate::SourceHandle<u32>, Subs> = SubGraph::from_parts(source(), Subs(source()));
             let capturing: Capturing = Capturing::begin();
             if read_only {
                 graph.__lithia_move_ro();
@@ -251,7 +251,7 @@ mod tests {
             assert_eq!(captured.1.len(), 2, "read-only: {read_only}");
             drop(captured);
         }
-        let graph: SubGraph<crate::SourceNode<u32>, Subs> = SubGraph::from_parts(source(), Subs(source()));
+        let graph: SubGraph<crate::SourceHandle<u32>, Subs> = SubGraph::from_parts(source(), Subs(source()));
         let capturing: Capturing = Capturing::begin();
         crate::Readable::__lithia_move_dep(&graph, false);
         assert_eq!(capturing.finish().1.len(), 2);

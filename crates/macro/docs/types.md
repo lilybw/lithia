@@ -46,7 +46,7 @@ For each site, in a module of its own, `lithia_types`, which `types!()` brings i
 
 - A sub-graph's struct, `Pos`, and three structs beside it, its views: `PosAccessor` and `PosSetter`, which
   `accessor()` and `setter()` of a `Pos` give, and `PosDto`, the values of its `pub` sub-nodes. Each field
-  has the sub-node's name, its visibility and the handle that view holds: `x: SourceNode<u32>` in `Pos`,
+  has the sub-node's name, its visibility and the handle that view holds: `x: SourceHandle<u32>` in `Pos`,
   `x: Accessor<u32>` in `PosAccessor`, `x: u32` in `PosDto`. A sub-node that is not `pub` is left out of
   `PosDto`. A nested sub-graph gets types of its own, `pos::Size` and its views. Only `node!` builds the views
   of handles: their fields are read, `pos.x.get()`, and never assigned, so a sub-node stays with its host-node;

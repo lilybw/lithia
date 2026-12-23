@@ -578,7 +578,7 @@ fn frame_held(header: &Header, created: Option<Children>, epoch: &Arc<Epoch>, wo
 #[cfg(all(test, not(lithia_loom)))]
 mod tests {
     use super::*;
-    use crate::api::handle::{DerivedNode, SourceNode};
+    use crate::api::handle::{DerivedHandle, SourceHandle};
     use crate::api::options::batches;
     use crate::api::options::{Options, Policies};
     use crate::engine::fixtures::source_with;
@@ -611,7 +611,7 @@ mod tests {
 
     #[test]
     fn a_failure_through_the_parents_is_kept_while_its_causes_stay_the_same() {
-        let node: SourceNode<u32> = source();
+        let node: SourceHandle<u32> = source();
         let erased: NodeRef = node.node.erased();
         let header: &Header = erased.header();
         let mut sched: Sched = Sched::new(false);
@@ -645,8 +645,8 @@ mod tests {
         let runtime: tokio::runtime::Runtime =
             tokio::runtime::Builder::new_current_thread().enable_all().build().expect("a runtime");
         let _guard: tokio::runtime::EnterGuard<'_> = runtime.enter();
-        let input: SourceNode<u32> = source();
-        let reader: DerivedNode<u32> = derived(
+        let input: SourceHandle<u32> = source();
+        let reader: DerivedHandle<u32> = derived(
             &SITE,
             &[node_ref(&input)],
             &Captured::default(),
@@ -667,7 +667,7 @@ mod tests {
 
     #[test]
     fn an_entry_carries_the_nodes_version_only_if_a_run_published_it_after_the_entry_changed() {
-        let node: SourceNode<u32> = source();
+        let node: SourceHandle<u32> = source();
         let erased: NodeRef = node.node.erased();
         let header: &Header = erased.header();
         let scope: Arc<Scope> = Scope::new();
@@ -687,8 +687,8 @@ mod tests {
 
     #[test]
     fn a_whole_batches_node_starts_once_an_epoch_is_ready_and_none_it_waited_for_is_left() {
-        let whole: SourceNode<u32> = source_with(Policies::new().batches(batches::WHOLE));
-        let partial: SourceNode<u32> = source();
+        let whole: SourceHandle<u32> = source_with(Policies::new().batches(batches::WHOLE));
+        let partial: SourceHandle<u32> = source();
         let (whole, partial): (NodeRef, NodeRef) = (whole.node.erased(), partial.node.erased());
         let scope: Arc<Scope> = Scope::new();
         let entry = |sched: &mut Sched, due: RunReason, waiting: bool| {
@@ -776,8 +776,8 @@ mod tests {
 
     #[test]
     fn a_node_whose_parent_failed_is_failed_and_its_run_in_flight_restarts_once() {
-        let input: SourceNode<u32> = source();
-        let (reader, _runtime): (DerivedNode<u32>, tokio::runtime::Runtime) = reader_of(&input);
+        let input: SourceHandle<u32> = source();
+        let (reader, _runtime): (DerivedHandle<u32>, tokio::runtime::Runtime) = reader_of(&input);
         let (input_node, node): (NodeRef, NodeRef) = (input.node.erased(), reader.node.erased());
         input_node.header().fail(Failure::new("parent", SITE));
         assert!(input_node.header().stabilize().is_some());
@@ -799,8 +799,8 @@ mod tests {
 
     #[test]
     fn a_node_whose_parents_recovered_reruns_only_if_it_never_ran_or_a_parent_changed_since() {
-        let input: SourceNode<u32> = source();
-        let (reader, _runtime): (DerivedNode<u32>, tokio::runtime::Runtime) = reader_of(&input);
+        let input: SourceHandle<u32> = source();
+        let (reader, _runtime): (DerivedHandle<u32>, tokio::runtime::Runtime) = reader_of(&input);
         let node: NodeRef = reader.node.erased();
         let ran: Stamp = ids::now();
         input.set(1);
@@ -836,7 +836,7 @@ mod tests {
 
     #[test]
     fn a_change_no_newer_than_the_start_of_the_last_run_does_not_make_a_node_due() {
-        let input: SourceNode<u32> = source();
+        let input: SourceHandle<u32> = source();
         let node: NodeRef = input.node.erased();
         let at: Stamp = ids::stamp();
         for (newest, due) in [(at, false), (ids::stamp(), true)] {
@@ -853,7 +853,7 @@ mod tests {
 
     #[test]
     fn a_whole_batches_node_waits_for_an_epoch_on_its_way_only_while_it_has_no_run_and_for_a_bounded_time() {
-        let whole: SourceNode<u32> = source_with(Policies::new().batches(batches::WHOLE));
+        let whole: SourceHandle<u32> = source_with(Policies::new().batches(batches::WHOLE));
         let node: NodeRef = whole.node.erased();
         let decided = |sched: &mut Sched| -> (bool, usize) {
             let epoch: EpochId = open(sched, RunReason::FIRST, Stamp::NONE, false);
@@ -887,7 +887,7 @@ mod tests {
 
     #[test]
     fn a_failure_by_a_ghost_parent_is_the_one_its_error_names_for_that_parents_site_alone() {
-        let node: SourceNode<u32> = source();
+        let node: SourceHandle<u32> = source();
         let erased: NodeRef = node.node.erased();
         let header: &Header = erased.header();
         let (site, other): (&'static Site, &'static Site) = (&SITE, &crate::engine::fixtures::OTHER_SITE);
@@ -920,8 +920,8 @@ mod tests {
     fn framing_opens_an_entry_in_a_child_of_the_parent_unless_either_is_a_ghost() {
         let epoch: Arc<Epoch> = Epoch::root(&Scope::new());
         for (ghost_parent, ghost_child) in [(false, false), (true, false), (false, true), (true, true)] {
-            let input: SourceNode<u32> = source();
-            let (reader, _runtime): (DerivedNode<u32>, tokio::runtime::Runtime) = reader_of(&input);
+            let input: SourceHandle<u32> = source();
+            let (reader, _runtime): (DerivedHandle<u32>, tokio::runtime::Runtime) = reader_of(&input);
             let (parent, child): (NodeRef, NodeRef) = (input.node.erased(), reader.node.erased());
             if ghost_parent {
                 parent.header().phase.fetch_or(phase::GHOST, Ordering::SeqCst);
@@ -963,8 +963,9 @@ mod tests {
         use crate::api::options::resilience;
         let epoch = || -> Arc<Epoch> { Epoch::root(&Scope::new()) };
         // A change newer than the child's last run starts it.
-        let input: SourceNode<u32> = source();
-        let (reader, _runtime): (DerivedNode<u32>, tokio::runtime::Runtime) = reader_with(&input, resilience::COMPLETE);
+        let input: SourceHandle<u32> = source();
+        let (reader, _runtime): (DerivedHandle<u32>, tokio::runtime::Runtime) =
+            reader_with(&input, resilience::COMPLETE);
         let (parent, child): (NodeRef, NodeRef) = (input.node.erased(), reader.node.erased());
         input.set(1);
         let newer: Stamp = parent.header().version.load(Ordering::SeqCst);
@@ -981,8 +982,8 @@ mod tests {
         drop(reader);
         // A child that fails through its parents sees a parent's failure with no change to carry.
         for (resilience, fails) in [(resilience::COMPLETE, false), (resilience::NONE, true)] {
-            let input: SourceNode<u32> = source();
-            let (reader, _runtime): (DerivedNode<u32>, tokio::runtime::Runtime) = reader_with(&input, resilience);
+            let input: SourceHandle<u32> = source();
+            let (reader, _runtime): (DerivedHandle<u32>, tokio::runtime::Runtime) = reader_with(&input, resilience);
             let (parent, child): (NodeRef, NodeRef) = (input.node.erased(), reader.node.erased());
             parent.header().fail(Failure::new("parent", SITE));
             assert!(parent.header().stabilize().is_some());
@@ -994,8 +995,8 @@ mod tests {
     #[test]
     fn an_uncounted_release_takes_the_entry_framing_opened_and_keeps_what_it_waits_for() {
         let epoch: Arc<Epoch> = Epoch::root(&Scope::new());
-        let input: SourceNode<u32> = source();
-        let (reader, _runtime): (DerivedNode<u32>, tokio::runtime::Runtime) =
+        let input: SourceHandle<u32> = source();
+        let (reader, _runtime): (DerivedHandle<u32>, tokio::runtime::Runtime) =
             reader_with(&input, crate::api::options::resilience::COMPLETE);
         let (parent, child): (NodeRef, NodeRef) = (input.node.erased(), reader.node.erased());
         drop(frame_child(parent.header(), &child, &epoch));

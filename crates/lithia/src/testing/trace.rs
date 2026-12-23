@@ -106,7 +106,7 @@ mod tests {
     use std::cell::Cell;
 
     use super::{Trace, note_wrote};
-    use crate::api::handle::SourceNode;
+    use crate::api::handle::SourceHandle;
     use crate::api::options::{Options, Policies};
     use crate::api::site::{Site, SiteCounter};
     use crate::engine::graph::node::NodeRef;
@@ -131,7 +131,7 @@ mod tests {
 
     #[test]
     fn a_run_writing_many_nodes_looks_at_each_a_few_times() {
-        let nodes: Vec<SourceNode<u32>> = (0..2_000)
+        let nodes: Vec<SourceHandle<u32>> = (0..2_000)
             .map(|_| {
                 crate::expand::create::source(&SITE, 0, Options::new(Policies::new()), |_: DefaultComparator<u32>| None)
             })

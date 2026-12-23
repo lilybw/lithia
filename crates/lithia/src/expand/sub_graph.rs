@@ -5,7 +5,7 @@
 //! field holds, and recording a field path a body reaches (spec §3.7, §4.2, §4.3).
 
 use crate::NodeValue;
-use crate::api::handle::{Accessor, DerivedNode, Readable, SourceNode};
+use crate::api::handle::{Accessor, DerivedHandle, Readable, SourceHandle};
 use crate::api::sub_graph::{SubGraph, SubNodes};
 
 /// Makes the sub-graph of `host` and its sub-nodes `subs`.
@@ -15,7 +15,7 @@ pub fn sub_graph<N, F: SubNodes>(host: N, subs: F) -> SubGraph<N, F> {
 }
 
 /// A typed field's node, checked to hold `T`, whatever node its form makes (spec §3.7).
-/// `let w: SourceNode<u64> = typed_field::<u64, _>(node!(2));`
+/// `let w: SourceHandle<u64> = typed_field::<u64, _>(node!(2));`
 #[doc(hidden)]
 pub fn typed_field<T: NodeValue, R: Readable<Value = T>>(node: R) -> R {
     node
@@ -26,7 +26,7 @@ pub fn typed_field<T: NodeValue, R: Readable<Value = T>>(node: R) -> R {
 #[diagnostic::on_unimplemented(
     message = "a named sub-graph's field holds a node's handle, and `{Self}` is neither a handle nor a reference to one",
     label = "not a handle",
-    note = "a field takes a `SourceNode`, a `DerivedNode`, an `Accessor` or a sub-graph, or a reference to one, which it clones"
+    note = "a field takes a `SourceHandle`, a `DerivedHandle`, an `Accessor` or a sub-graph, or a reference to one, which it clones"
 )]
 pub trait HasHandle {
     /// The handle the field holds.
@@ -47,7 +47,7 @@ macro_rules! owned_handle {
     )*};
 }
 
-owned_handle!(SourceNode, DerivedNode, Accessor);
+owned_handle!(SourceHandle, DerivedHandle, Accessor);
 
 #[diagnostic::do_not_recommend]
 impl<N, F> HasHandle for SubGraph<N, F> {
@@ -68,7 +68,7 @@ impl<H: HasHandle + Clone> HasHandle for &H {
 }
 
 /// The handle a named sub-graph's field holds for `value`, a handle or a reference to one (spec §4.3).
-/// `let y: DerivedNode<u32> = owned(&doubled);`
+/// `let y: DerivedHandle<u32> = owned(&doubled);`
 #[doc(hidden)]
 pub fn owned<H: HasHandle>(value: H) -> H::Handle {
     value.__lithia_owned()

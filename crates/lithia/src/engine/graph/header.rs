@@ -461,7 +461,7 @@ impl Header {
 #[cfg(all(test, not(lithia_loom)))]
 mod tests {
     use super::*;
-    use crate::api::handle::SourceNode;
+    use crate::api::handle::SourceHandle;
     use crate::engine::fixtures::{SITE, source};
 
     /// Puts `header` in the phase `bits`, with an error record if `record`.
@@ -481,7 +481,7 @@ mod tests {
 
     #[test]
     fn an_error_shows_only_while_its_bit_is_set() {
-        let node: SourceNode<u32> = source();
+        let node: SourceHandle<u32> = source();
         let erased: NodeRef = node.node.erased();
         let header: &Header = erased.header();
         // The bit and the record each decide, and the bit decides first.
@@ -502,7 +502,7 @@ mod tests {
 
     #[test]
     fn a_suspended_run_shows_pending_only_while_it_is_pending() {
-        let node: SourceNode<u32> = source();
+        let node: SourceHandle<u32> = source();
         let erased: NodeRef = node.node.erased();
         let header: &Header = erased.header();
         for (was, then) in
@@ -517,7 +517,7 @@ mod tests {
 
     #[test]
     fn succeeding_clears_its_bits_and_the_error_unless_the_node_stays_failed() {
-        let node: SourceNode<u32> = source();
+        let node: SourceHandle<u32> = source();
         let erased: NodeRef = node.node.erased();
         let header: &Header = erased.header();
         let shown: u32 = PENDING | STABILIZED_PENDING;
@@ -552,7 +552,7 @@ mod tests {
 
     #[test]
     fn failing_sets_the_failure_and_the_error_and_ends_the_pending() {
-        let node: SourceNode<u32> = source();
+        let node: SourceHandle<u32> = source();
         let erased: NodeRef = node.node.erased();
         let header: &Header = erased.header();
         for before in [0, PENDING | STABILIZED_PENDING, PENDING, GHOST | PENDING] {
@@ -567,7 +567,7 @@ mod tests {
 
     #[test]
     fn a_node_tells_the_newer_of_its_version_and_its_told_stamps() {
-        let node: SourceNode<u32> = source();
+        let node: SourceHandle<u32> = source();
         let erased: NodeRef = node.node.erased();
         let header: &Header = erased.header();
         let before: Stamp = header.changed_or_stabilized();

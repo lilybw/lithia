@@ -175,7 +175,7 @@ fn count() -> Count { node!(0u32) }
 
 fn wrapped() -> Option<Pos> { Some(node!(w: u32 = 4)) }
 
-fn generic() -> SourceNode<u32> { node!(5u32) }
+fn generic() -> SourceHandle<u32> { node!(5u32) }
 
 fn path() -> other::Pos { node!(w: u32 = 6) }
 
@@ -281,14 +281,14 @@ fn a_functions_values_that_differ_or_share_a_name_with_a_let_are_refused() {
     let called: FileSites = FileSites::parse("lithia::types!();\nfn h() -> R { node!(make()) }\n").expect("parses");
     let error: Option<String> =
         called.sites()[0].inferred.first().and_then(|leaf: &crate::site::Inferred| leaf.error.clone());
-    assert!(error.is_some_and(|error: String| error.ends_with("in place of `R`, as `-> SourceNode<T>`")));
+    assert!(error.is_some_and(|error: String| error.ends_with("in place of `R`, as `-> SourceHandle<T>`")));
 }
 
 #[test]
 fn a_name_its_module_declares_or_imports_says_what_it_is_and_how_to_mend_it() {
-    let body: &str = "use other::{Bar, Point as Spot};\ntype Counter = DerivedNode<u64>;\nfn make(n: &N) -> Counter { \
-                      node!(|n| -> u64 { 1 }) }\nfn bar() { let bar: Bar = node!(5u32); }\nfn spot() -> Spot { \
-                      node!(a: 1u8) }\n";
+    let body: &str = "use other::{Bar, Point as Spot};\ntype Counter = DerivedHandle<u64>;\n\
+                      fn make(n: &N) -> Counter { node!(|n| -> u64 { 1 }) }\nfn bar() { let bar: Bar = node!(5u32); }\n\
+                      fn spot() -> Spot { node!(a: 1u8) }\n";
     let told = |source: &str| -> Vec<Option<String>> {
         let file: FileSites = FileSites::parse_file(source, "src/a.rs").expect("parses");
         file.sites()
@@ -301,9 +301,9 @@ fn a_name_its_module_declares_or_imports_says_what_it_is_and_how_to_mend_it() {
             })
             .collect()
     };
-    let alias: &str = "`Counter` is this module's own type alias of `DerivedNode<u64>`, at src/a.rs:2:6, and the \
+    let alias: &str = "`Counter` is this module's own type alias of `DerivedHandle<u64>`, at src/a.rs:2:6, and the \
                        return type of the function whose value is this `node!` names it: lithia defines the types of \
-                       nodes itself, so write the handle in place of `Counter`, as `-> DerivedNode<u64>`, or remove \
+                       nodes itself, so write the handle in place of `Counter`, as `-> DerivedHandle<u64>`, or remove \
                        the alias";
     let found: Vec<Option<String>> = told(body);
     assert_eq!(
@@ -312,7 +312,7 @@ fn a_name_its_module_declares_or_imports_says_what_it_is_and_how_to_mend_it() {
     );
     let bar: &str = "`Bar` is a name this module imports, `other::Bar`, at src/a.rs:1:13, and the `let` of this \
                      `node!` names it: lithia defines the types of nodes itself, so write the handle in place of `Bar`, \
-                     as `let bar: SourceNode<u32> = …`, or give the `node!` a name of its own";
+                     as `let bar: SourceHandle<u32> = …`, or give the `node!` a name of its own";
     assert_eq!(
         found[1].as_deref().and_then(|told: &str| told.strip_prefix(bar)),
         Some(" and add `lithia::types!();` among this module's items, which defines its type")

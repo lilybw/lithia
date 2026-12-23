@@ -210,7 +210,7 @@ mod tests {
         let runtime: tokio::runtime::Runtime =
             tokio::runtime::Builder::new_current_thread().enable_all().build().expect("a runtime");
         let _enter: tokio::runtime::EnterGuard<'_> = runtime.enter();
-        let input: crate::api::handle::SourceNode<u32> = source();
+        let input: crate::api::handle::SourceHandle<u32> = source();
         let creations: ClosureCreations = ClosureCreations::new();
         let closure: ClosureGuard = ClosureGuard::enter();
         let reader = derived(

@@ -11,7 +11,7 @@ fn make(start: u32) -> Pos {
     pos
 }
 
-fn till(n: &SourceNode<u32>) -> Till {
+fn till(n: &SourceHandle<u32>) -> Till {
     let till: Till = node!(|n|: u64 (pub coins: u32) { emit { coins: *n.get() }; u64::from(*n.get()) });
     till
 }
@@ -43,7 +43,7 @@ mod lithia_types {
         ///The host-node, the type's reserved sub-node: everything about the node itself.
         pub node: ::lithia::NodeOf<__lithia_Pos__Size_Inner>,
         ///The sub-node `d`.
-        pub(super) d: ::lithia::SourceNode<u8>,
+        pub(super) d: ::lithia::SourceHandle<u8>,
     }
     ///The read-only view of `Inner`, which its `accessor()` gives: each node as its `Accessor`, each sub-graph as its read-only view.
     #[doc(hidden)]
@@ -110,7 +110,7 @@ mod lithia_types {
         ///The host-node, the type's reserved sub-node: everything about the node itself.
         pub node: ::lithia::NodeOf<__lithia_Pos__Size>,
         ///The sub-node `w`.
-        pub w: ::lithia::SourceNode<u32>,
+        pub w: ::lithia::SourceHandle<u32>,
         ///The sub-graph `inner`.
         pub(super) inner: __lithia_Pos__Size_Inner,
     }
@@ -191,7 +191,7 @@ mod lithia_types {
         ///The host-node, the type's reserved sub-node: everything about the node itself.
         pub node: ::lithia::NodeOf<__lithia_Pos__Label>,
         ///The sub-node `upper`.
-        pub(super) upper: ::lithia::DerivedNode<String>,
+        pub(super) upper: ::lithia::DerivedHandle<String>,
     }
     ///The read-only view of `Label`, which its `accessor()` gives: each node as its `Accessor`, each sub-graph as its read-only view.
     #[doc(hidden)]
@@ -256,9 +256,9 @@ mod lithia_types {
         ///The host-node, the type's reserved sub-node: everything about the node itself.
         pub node: ::lithia::NodeOf<Pos>,
         ///The sub-node `x`.
-        pub x: ::lithia::SourceNode<u32>,
+        pub x: ::lithia::SourceHandle<u32>,
         ///The sub-node `y`.
-        pub(super) y: ::lithia::DerivedNode<u32>,
+        pub(super) y: ::lithia::DerivedHandle<u32>,
         ///The sub-graph `size`.
         pub(super) size: __lithia_Pos__Size,
         ///The sub-graph `label`.
@@ -393,7 +393,7 @@ mod lithia_types {
         ///The host-node, the type's reserved sub-node: everything about the node itself.
         pub node: ::lithia::NodeOf<Till>,
         ///The sub-node `coins`.
-        pub coins: ::lithia::DerivedNode<u32>,
+        pub coins: ::lithia::DerivedHandle<u32>,
     }
     ///The read-only view of `Till`, which its `accessor()` gives: each node as its `Accessor`, each sub-graph as its read-only view.
     #[allow(dead_code)]
@@ -446,7 +446,7 @@ mod lithia_types {
     }
     ///A named node's handle, as its `node!` makes it; `CountAccessor` and `CountSetter` are its views, and `CountDto` its value.
     #[allow(dead_code)]
-    pub type Count = ::lithia::SourceNode<u64>;
+    pub type Count = ::lithia::SourceHandle<u64>;
     ///The read-only view of `Count`, as `accessor()` gives it.
     #[allow(dead_code)]
     pub type CountAccessor = ::lithia::Accessor<u64>;
@@ -458,7 +458,7 @@ mod lithia_types {
     pub type CountDto = u64;
     ///A named node's handle, as its `node!` makes it; `DoubledAccessor` and `DoubledSetter` are its views, and `DoubledDto` its value.
     #[allow(dead_code)]
-    pub type Doubled = ::lithia::DerivedNode<u64>;
+    pub type Doubled = ::lithia::DerivedHandle<u64>;
     ///The read-only view of `Doubled`, as `accessor()` gives it.
     #[allow(dead_code)]
     pub type DoubledAccessor = ::lithia::Accessor<u64>;
@@ -511,8 +511,8 @@ impl self::lithia_types::__lithia_Pos__Size_Inner {
 }
 ::lithia::__private::named_view! {
     handles self::lithia_types::__lithia_Pos__Size_Inner,
-    self::lithia_types::__lithia_Pos__Size_Inner__lithia_Nodes, ::lithia::SourceNode < ()
-    >, "pos::size::Inner", [d "d"]
+    self::lithia_types::__lithia_Pos__Size_Inner__lithia_Nodes, ::lithia::SourceHandle <
+    () >, "pos::size::Inner", [d "d"]
 }
 ::lithia::__private::named_view! {
     reads self::lithia_types::__lithia_Pos__Size_Inner, (), [d]
@@ -635,8 +635,8 @@ for self::lithia_types::__lithia_Pos__Size_InnerDto {}
 }
 impl self::lithia_types::__lithia_Pos__SizeFields
 for self::lithia_types::__lithia_Pos__Size {
-    type W = ::lithia::SourceNode<u32>;
-    fn w(&self) -> &::lithia::SourceNode<u32> {
+    type W = ::lithia::SourceHandle<u32>;
+    fn w(&self) -> &::lithia::SourceHandle<u32> {
         &self.w
     }
 }
@@ -662,7 +662,7 @@ impl self::lithia_types::__lithia_Pos__Size {
 }
 ::lithia::__private::named_view! {
     handles self::lithia_types::__lithia_Pos__Size,
-    self::lithia_types::__lithia_Pos__Size__lithia_Nodes, ::lithia::SourceNode < () >,
+    self::lithia_types::__lithia_Pos__Size__lithia_Nodes, ::lithia::SourceHandle < () >,
     "pos::Size", [w "w", inner "inner"]
 }
 ::lithia::__private::named_view! {
@@ -820,14 +820,14 @@ impl self::lithia_types::__lithia_Pos__Label {
 }
 ::lithia::__private::named_view! {
     handles self::lithia_types::__lithia_Pos__Label,
-    self::lithia_types::__lithia_Pos__Label__lithia_Nodes, ::lithia::DerivedNode < Label
-    >, "pos::Label", [upper "upper"]
+    self::lithia_types::__lithia_Pos__Label__lithia_Nodes, ::lithia::DerivedHandle <
+    Label >, "pos::Label", [upper "upper"]
 }
 ::lithia::__private::named_view! {
     reads self::lithia_types::__lithia_Pos__Label, Label, [upper]
 }
 ::lithia::__private::named_view! {
-    display self::lithia_types::__lithia_Pos__Label, ::lithia::DerivedNode < Label >
+    display self::lithia_types::__lithia_Pos__Label, ::lithia::DerivedHandle < Label >
 }
 ::lithia::__private::named_view! {
     reflow self::lithia_types::__lithia_Pos__Label
@@ -933,8 +933,8 @@ for self::lithia_types::__lithia_Pos__LabelDto {}
     self::lithia_types::PosDto
 }
 impl self::lithia_types::PosFields for self::lithia_types::Pos {
-    type X = ::lithia::SourceNode<u32>;
-    fn x(&self) -> &::lithia::SourceNode<u32> {
+    type X = ::lithia::SourceHandle<u32>;
+    fn x(&self) -> &::lithia::SourceHandle<u32> {
         &self.x
     }
 }
@@ -960,7 +960,7 @@ impl self::lithia_types::Pos {
 }
 ::lithia::__private::named_view! {
     handles self::lithia_types::Pos, self::lithia_types::Pos__lithia_Nodes,
-    ::lithia::SourceNode < () >, "Pos", [x "x", y "y", size "size", label "label"]
+    ::lithia::SourceHandle < () >, "Pos", [x "x", y "y", size "size", label "label"]
 }
 ::lithia::__private::named_view! {
     reads self::lithia_types::Pos, (), [x, y, size, label]
@@ -1083,8 +1083,8 @@ impl self::lithia_types::PosFields for self::lithia_types::PosDto {
     self::lithia_types::TillDto
 }
 impl self::lithia_types::TillFields for self::lithia_types::Till {
-    type Coins = ::lithia::DerivedNode<u32>;
-    fn coins(&self) -> &::lithia::DerivedNode<u32> {
+    type Coins = ::lithia::DerivedHandle<u32>;
+    fn coins(&self) -> &::lithia::DerivedHandle<u32> {
         &self.coins
     }
 }
@@ -1110,13 +1110,13 @@ impl self::lithia_types::Till {
 }
 ::lithia::__private::named_view! {
     handles self::lithia_types::Till, self::lithia_types::Till__lithia_Nodes,
-    ::lithia::DerivedNode < u64 >, "Till", [coins "coins"]
+    ::lithia::DerivedHandle < u64 >, "Till", [coins "coins"]
 }
 ::lithia::__private::named_view! {
     reads self::lithia_types::Till, u64, [coins]
 }
 ::lithia::__private::named_view! {
-    display self::lithia_types::Till, ::lithia::DerivedNode < u64 >
+    display self::lithia_types::Till, ::lithia::DerivedHandle < u64 >
 }
 ::lithia::__private::named_view! {
     reflow self::lithia_types::Till

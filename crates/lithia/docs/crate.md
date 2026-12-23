@@ -7,12 +7,12 @@ node reruns exactly the nodes that depend on it, on tokio's worker threads. The 
 code names it `lithia`, or whatever name a crate's `Cargo.toml` gives it, which the macros' expansions follow.
 
 ```rust
-use lithia::{DerivedNode, SourceNode, node};
+use lithia::{DerivedHandle, SourceHandle, node};
 
 #[lithia::main]
 async fn main() {
-    let count: SourceNode<u32> = node!(0);
-    let doubled: DerivedNode<u32> = node!(|count| count.get() * 2);
+    let count: SourceHandle<u32> = node!(0);
+    let doubled: DerivedHandle<u32> = node!(|count| count.get() * 2);
 
     count.set(4);
     lithia::flush().await;
@@ -35,8 +35,8 @@ use lithia from inside any tokio runtime.
 
 # Handles and views
 
-- [`SourceNode`] and [`DerivedNode`] are the two kinds of node, handles that are cheap to clone and
-  `Send + Sync`.
+- [`SourceHandle`] and [`DerivedHandle`] are handles to the two kinds of node, source and derived, cheap to
+  clone and `Send + Sync`.
 - [`Accessor`] is a read-only view of a node and [`Setter`] a write-only view of a source node, made by
   `accessor()` and `setter()`. A named sub-graph has views of its own, `PosAccessor` and `PosSetter`.
 - [`Readable`], [`Writable`], [`Reflow`] and [`Dispose`] are the sealed traits that say what a handle may

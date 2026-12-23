@@ -773,9 +773,9 @@ MUTATIONS: list[Mutation] = [
         "parsing", "a_field_its_file_says_too_little_of_names_why_and_the_fix",
     ),
     Mutation(
-        "N25", "`DerivedNode<T>` written at a field taken for its value's type", "crates/parsing/src/layout.rs",
-        "        \"DerivedNode\" => Role::Derived,\n",
-        "        \"DerivedNode\" => return None,\n",
+        "N25", "`DerivedHandle<T>` written at a field taken for its value's type", "crates/parsing/src/layout.rs",
+        "        \"DerivedHandle\" => Role::Derived,\n",
+        "        \"DerivedHandle\" => return None,\n",
         "parsing", "a_field_its_file_says_too_little_of_names_why_and_the_fix",
     ),
     Mutation(
@@ -938,7 +938,7 @@ MUTATIONS: list[Mutation] = [
         "N48", "The values' view holding a derived sub-node as its node, as the read-only view does, not as its value",
         "crates/macro/src/types/define.rs",
         "        (ViewKind::Dto, _) => value.clone(),\n",
-        "        (ViewKind::Dto, Role::Derived) => quote!(::lithia::DerivedNode<#value>),\n        (ViewKind::Dto, _) => value.clone(),\n",
+        "        (ViewKind::Dto, Role::Derived) => quote!(::lithia::DerivedHandle<#value>),\n        (ViewKind::Dto, _) => value.clone(),\n",
         "macro", "every_view_holds_each_sub_node_as_its_role_takes_it_there",
     ),
     Mutation(
@@ -1540,10 +1540,10 @@ MUTATIONS: list[Mutation] = [
         "macro", "a_visibility_given_goes_on_every_type_trait_module_and_re_export_as_spelled_where_each_stands",
     ),
     Mutation(
-        "N97", "A named type's read-only view holding a derived sub-node as its `DerivedNode`, which disposes, reflows "
-        "and scopes it", "crates/macro/src/types/define.rs",
-        "        (ViewKind::Own, Role::Derived) => quote!(#lithia::DerivedNode<#value>),\n",
-        "        (ViewKind::Own | ViewKind::Accessor, Role::Derived) => quote!(#lithia::DerivedNode<#value>),\n",
+        "N97", "A named type's read-only view holding a derived sub-node as its `DerivedHandle`, which disposes, "
+        "reflows and scopes it", "crates/macro/src/types/define.rs",
+        "        (ViewKind::Own, Role::Derived) => quote!(#lithia::DerivedHandle<#value>),\n",
+        "        (ViewKind::Own | ViewKind::Accessor, Role::Derived) => quote!(#lithia::DerivedHandle<#value>),\n",
         "macro", "every_view_holds_each_sub_node_as_its_role_takes_it_there",
     ),
     Mutation(

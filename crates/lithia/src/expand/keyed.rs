@@ -8,7 +8,7 @@ use std::hash::Hash;
 use std::sync::Arc;
 
 use crate::access::sub_nodes::SubNodeSet;
-use crate::api::handle::{DerivedNode, NodeHandle, SourceNode};
+use crate::api::handle::{DerivedHandle, NodeHandle, SourceHandle};
 use crate::api::options::{Options, Policies};
 use crate::engine::graph::header::Kind;
 use crate::engine::graph::ids::NodeId;
@@ -186,15 +186,15 @@ pub struct Reclaimed<K: NodeValue>(pub(crate) TypedNodeRef<K>);
 
 impl<K: NodeValue> Reclaimed<K> {
     /// A new outside handle to the reclaimed derived node, which takes the creation's comparator.
-    pub fn derived(self, options: Options<K>, implicit: PickEquals<K>) -> DerivedNode<K> {
+    pub fn derived(self, options: Options<K>, implicit: PickEquals<K>) -> DerivedHandle<K> {
         self.adopt(options.or_implicit(implicit));
-        DerivedNode::outside(&Place::Node(self.0.clone()))
+        DerivedHandle::outside(&Place::Node(self.0.clone()))
     }
 
     /// A new outside handle to the reclaimed source node, which takes the creation's comparator.
-    pub fn source(self, options: Options<K>, implicit: PickEquals<K>) -> SourceNode<K> {
+    pub fn source(self, options: Options<K>, implicit: PickEquals<K>) -> SourceHandle<K> {
         self.adopt(options.or_implicit(implicit));
-        SourceNode::outside(&Place::Node(self.0.clone()))
+        SourceHandle::outside(&Place::Node(self.0.clone()))
     }
 
     fn adopt(&self, options: Options<K>) {

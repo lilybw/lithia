@@ -3,7 +3,7 @@
 
 //! Nodes for the engine's unit tests, which need no runtime.
 
-use crate::api::handle::SourceNode;
+use crate::api::handle::SourceHandle;
 use crate::api::options::{Options, Policies};
 use crate::api::site::SiteCounter;
 use crate::expand::options::DefaultComparator;
@@ -23,24 +23,24 @@ pub(crate) static OTHER_SITE: crate::Site =
     crate::Site::__new(file!(), line!(), column!(), module_path!(), here, "other", "", "", &HELD);
 
 /// A source node, anchored by its handle.
-pub(crate) fn source() -> SourceNode<u32> {
+pub(crate) fn source() -> SourceHandle<u32> {
     crate::expand::create::source(&SITE, 0, Options::new(Policies::new()), |_: DefaultComparator<u32>| None)
 }
 
 /// A source node with the shape `shape`, anchored by its handle.
-pub(crate) fn source_with(shape: Policies) -> SourceNode<u32> {
+pub(crate) fn source_with(shape: Policies) -> SourceHandle<u32> {
     crate::expand::create::source(&SITE, 0, Options::new(shape), |_: DefaultComparator<u32>| None)
 }
 
 /// A node reading `input` that fails through its parents as `resilience` says, with the runtime it lives under; its
 /// seed is not delivered, so it is decided as any node is.
 pub(crate) fn reader_with(
-    input: &SourceNode<u32>,
+    input: &SourceHandle<u32>,
     resilience: crate::api::options::resilience::Resilience,
-) -> (crate::api::handle::DerivedNode<u32>, tokio::runtime::Runtime) {
+) -> (crate::api::handle::DerivedHandle<u32>, tokio::runtime::Runtime) {
     let runtime: tokio::runtime::Runtime =
         tokio::runtime::Builder::new_current_thread().enable_all().build().expect("a runtime");
-    let reader: crate::api::handle::DerivedNode<u32> = {
+    let reader: crate::api::handle::DerivedHandle<u32> = {
         let _guard: tokio::runtime::EnterGuard<'_> = runtime.enter();
         crate::expand::create::derived(
             &SITE,
@@ -60,6 +60,8 @@ pub(crate) fn reader_with(
 }
 
 /// Like `reader_with`, failing through any parent that fails.
-pub(crate) fn reader_of(input: &SourceNode<u32>) -> (crate::api::handle::DerivedNode<u32>, tokio::runtime::Runtime) {
+pub(crate) fn reader_of(
+    input: &SourceHandle<u32>,
+) -> (crate::api::handle::DerivedHandle<u32>, tokio::runtime::Runtime) {
     reader_with(input, crate::api::options::resilience::NONE)
 }
