@@ -7,23 +7,23 @@
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU32, Ordering};
 
-use lithia::{DerivedNode, SourceNode, node};
+use lithia::{DerivedHandle, SourceHandle, node};
 
 use crate::common::{counter, runs};
 
 #[lithia::test]
 async fn case_cd_a_dependency_on_an_output_reads_that_output_alone() {
-    let n: SourceNode<u32> = node!(1);
+    let n: SourceHandle<u32> = node!(1);
     let b = node!(|n| (parity, whole) {
         emit { parity: *n.get() % 2, whole: *n.get() };
         *n.get() * 10
     });
     let (direct, renamed): (Arc<AtomicU32>, Arc<AtomicU32>) = (counter(), counter());
-    let x: DerivedNode<u32> = node!(|b.parity| {
+    let x: DerivedHandle<u32> = node!(|b.parity| {
         direct.fetch_add(1, Ordering::SeqCst);
         *b.parity.get()
     });
-    let y: DerivedNode<u32> = node!(|b.parity as odd| {
+    let y: DerivedHandle<u32> = node!(|b.parity as odd| {
         renamed.fetch_add(1, Ordering::SeqCst);
         *odd.get() + 1
     });
@@ -41,7 +41,7 @@ async fn case_cd_a_dependency_on_an_output_reads_that_output_alone() {
         *n.get() / 100
     });
     let whole: Arc<AtomicU32> = counter();
-    let _z: DerivedNode<u32> = node!(|hundreds| {
+    let _z: DerivedHandle<u32> = node!(|hundreds| {
         whole.fetch_add(1, Ordering::SeqCst);
         *hundreds.node.get()
     });

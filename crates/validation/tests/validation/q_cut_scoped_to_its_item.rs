@@ -5,25 +5,25 @@
 
 use std::time::Duration;
 
-use lithia::{DerivedNode, SourceNode, node};
+use lithia::{DerivedHandle, SourceHandle, node};
 
 #[lithia::test]
 async fn case_q_cut_scoped_to_its_item() {
-    let tick: SourceNode<u32> = node!(async {
+    let tick: SourceHandle<u32> = node!(async {
         for i in 1..=2u32 {
             tokio::time::sleep(Duration::from_millis(10)).await;
             yield i;
         }
     });
-    let prefs: SourceNode<u32> = node!(0);
-    let audit: SourceNode<u32> = node!(0);
-    let login: DerivedNode<u32> = node!(|tick, prefs| {
+    let prefs: SourceHandle<u32> = node!(0);
+    let audit: SourceHandle<u32> = node!(0);
+    let login: DerivedHandle<u32> = node!(|tick, prefs| {
         if *tick.get() == 1 {
             audit.set(1);
         } // writes on item 1 only
         *prefs.get()
     });
-    let _sync: DerivedNode<()> = node!(|login, tick| if *tick.get() == 2 {
+    let _sync: DerivedHandle<()> = node!(|login, tick| if *tick.get() == 2 {
         prefs.set(42);
     });
     lithia::testing::settled(&tick).await;

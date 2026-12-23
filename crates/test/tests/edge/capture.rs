@@ -5,7 +5,7 @@
 
 use std::sync::Arc;
 
-use lithia::{DerivedNode, NodeValue, SourceNode, node};
+use lithia::{DerivedHandle, NodeValue, SourceHandle, node};
 
 #[derive(Clone, Debug)]
 struct Scaler {
@@ -13,14 +13,14 @@ struct Scaler {
 }
 
 impl Scaler {
-    fn scale(&self, n: &SourceNode<u32>) -> DerivedNode<u32> {
-        let n: SourceNode<u32> = n.clone();
+    fn scale(&self, n: &SourceHandle<u32>) -> DerivedHandle<u32> {
+        let n: SourceHandle<u32> = n.clone();
         node!(|n| *n.get() * self.factor)
     }
 
     /// `self` inline in a format string, beside a nested item and a `use` that have their own `self`.
-    fn describe(&self, n: &SourceNode<u32>) -> DerivedNode<String> {
-        let n: SourceNode<u32> = n.clone();
+    fn describe(&self, n: &SourceHandle<u32>) -> DerivedHandle<String> {
+        let n: SourceHandle<u32> = n.clone();
         node!(|n| {
             use std::fmt::{self, Write as _};
             struct Twice(u32);
@@ -35,8 +35,8 @@ impl Scaler {
         })
     }
 
-    fn scale_later(&self, n: &SourceNode<u32>) -> DerivedNode<u32> {
-        let n: SourceNode<u32> = n.clone();
+    fn scale_later(&self, n: &SourceHandle<u32>) -> DerivedHandle<u32> {
+        let n: SourceHandle<u32> = n.clone();
         node!(async |n| {
             tokio::task::yield_now().await;
             *n.get() * self.factor
@@ -46,18 +46,18 @@ impl Scaler {
 
 #[lithia::test]
 async fn self_in_a_format_string_is_the_clone_and_nested_items_keep_theirs() {
-    let n: SourceNode<u32> = node!(2);
-    let described: DerivedNode<String> = Scaler { factor: 10 }.describe(&n);
+    let n: SourceHandle<u32> = node!(2);
+    let described: DerivedHandle<String> = Scaler { factor: 10 }.describe(&n);
     lithia::testing::settled(&n).await;
     assert_eq!(*described.get(), "Scaler { factor: 10 } 4");
 }
 
 #[lithia::test]
 async fn self_is_captured_as_a_clone() {
-    let n: SourceNode<u32> = node!(2);
+    let n: SourceHandle<u32> = node!(2);
     let scaler: Scaler = Scaler { factor: 10 };
-    let now: DerivedNode<u32> = scaler.scale(&n);
-    let later: DerivedNode<u32> = scaler.scale_later(&n);
+    let now: DerivedHandle<u32> = scaler.scale(&n);
+    let later: DerivedHandle<u32> = scaler.scale_later(&n);
     let _done_with: Scaler = scaler; // the nodes hold their own clones
     lithia::testing::settled(&n).await;
     assert_eq!((*now.get(), *later.get()), (20, 20));
@@ -65,63 +65,63 @@ async fn self_is_captured_as_a_clone() {
 
 #[lithia::test]
 async fn inline_format_arguments_are_captured() {
-    let n: SourceNode<u32> = node!(3);
+    let n: SourceHandle<u32> = node!(3);
     let prefix: String = "n".to_string();
-    let label: DerivedNode<String> = node!(|n| format!("{prefix}={value}", value = n.get()));
+    let label: DerivedHandle<String> = node!(|n| format!("{prefix}={value}", value = n.get()));
     let width: usize = 4;
-    let padded: DerivedNode<String> = node!(|n| format!("{:>width$}", n.get()));
+    let padded: DerivedHandle<String> = node!(|n| format!("{:>width$}", n.get()));
     lithia::flush().await;
     assert_eq!(label.get().as_str(), "n=3");
     assert_eq!(padded.get().as_str(), "   3");
     assert_eq!(prefix, "n", "the outer value stays usable");
 }
 
-fn store<K: NodeValue>(value: K) -> SourceNode<K> {
+fn store<K: NodeValue>(value: K) -> SourceHandle<K> {
     node!(value)
 }
 
 fn mapped<K: NodeValue + Clone + Default, F: Fn(&K) -> K + Send + Sync + Clone + 'static>(
-    input: &SourceNode<K>,
+    input: &SourceHandle<K>,
     f: F,
-) -> DerivedNode<K> {
-    let input: SourceNode<K> = input.clone();
+) -> DerivedHandle<K> {
+    let input: SourceHandle<K> = input.clone();
     node!(|input| f(&input.get()))
 }
 
 #[lithia::test]
 async fn effect_works_in_generic_functions() {
-    let n: SourceNode<u32> = store(5u32);
-    let plus_one: DerivedNode<u32> = mapped(&n, |v: &u32| v + 1);
+    let n: SourceHandle<u32> = store(5u32);
+    let plus_one: DerivedHandle<u32> = mapped(&n, |v: &u32| v + 1);
     lithia::flush().await;
     assert_eq!(*plus_one.get(), 6);
 }
 
 #[lithia::test]
 async fn every_body_sees_its_captures_by_reference() {
-    let n: SourceNode<u32> = node!(1);
+    let n: SourceHandle<u32> = node!(1);
     let offset: u32 = 10;
-    let sync_body: DerivedNode<u32> = node!(|n| {
+    let sync_body: DerivedHandle<u32> = node!(|n| {
         let seen: &u32 = offset;
         *n.get() + *seen
     });
-    let moved_n: SourceNode<u32> = n.clone();
-    let sync_move: DerivedNode<u32> = node!(move |moved_n| {
+    let moved_n: SourceHandle<u32> = n.clone();
+    let sync_move: DerivedHandle<u32> = node!(move |moved_n| {
         let seen: &u32 = offset;
         *moved_n.get() + *seen
     });
-    let async_body: DerivedNode<u32> = node!(async |n| {
+    let async_body: DerivedHandle<u32> = node!(async |n| {
         let seen: &u32 = offset;
         *n.get() + *seen
     });
-    let generator: DerivedNode<u32> = node!(|n| {
+    let generator: DerivedHandle<u32> = node!(|n| {
         let seen: &u32 = offset;
         yield *n.get() + *seen;
     });
-    let block: SourceNode<u32> = node!(async {
+    let block: SourceHandle<u32> = node!(async {
         let seen: &u32 = offset;
         *seen
     });
-    let moved_block: SourceNode<u32> = node!(async move {
+    let moved_block: SourceHandle<u32> = node!(async move {
         let owned: u32 = offset; // a block that runs once owns what it moved in
         owned
     });
@@ -135,17 +135,17 @@ async fn every_body_sees_its_captures_by_reference() {
 
 #[lithia::test]
 async fn move_closures_see_moved_values_by_reference() {
-    let n: SourceNode<u32> = node!(4);
+    let n: SourceHandle<u32> = node!(4);
     let offset: Arc<u32> = Arc::new(100);
-    let moved: DerivedNode<u32> = node!(move |n| *n.get() + **offset);
+    let moved: DerivedHandle<u32> = node!(move |n| *n.get() + **offset);
     lithia::flush().await;
     assert_eq!(*moved.get(), 104);
 }
 
 #[lithia::test]
 async fn shadowing_and_closures_inside_bodies_are_not_captured() {
-    let n: SourceNode<u32> = node!(2);
-    let total: DerivedNode<u32> = node!(|n| {
+    let n: SourceHandle<u32> = node!(2);
+    let total: DerivedHandle<u32> = node!(|n| {
         let n_value: u32 = *n.get();
         let add = |x: u32, y: u32| x + y;
         let items: Vec<u32> = (1..=n_value).collect();
@@ -157,8 +157,8 @@ async fn shadowing_and_closures_inside_bodies_are_not_captured() {
 
 #[lithia::test]
 async fn options_accept_bare_constants_and_paths() {
-    let n: SourceNode<i32> = node!(1, { disposed: lithia::disposed::MASK });
-    let m: SourceNode<i32> = node!(1, { disposed: PEND, equals: |a: &i32, b: &i32| a == b });
+    let n: SourceHandle<i32> = node!(1, { disposed: lithia::disposed::MASK });
+    let m: SourceHandle<i32> = node!(1, { disposed: PEND, equals: |a: &i32, b: &i32| a == b });
     lithia::dispose(&n);
     lithia::dispose(&m);
     assert_eq!((*n.get(), *m.get()), (1, 1));
@@ -168,20 +168,20 @@ const _LIMIT: u32 = 7;
 
 #[lithia::test]
 async fn bodies_with_constants_use_items_and_statement_macros_compile() {
-    let n: SourceNode<u32> = node!(9);
-    let limited: DerivedNode<u32> = node!(|n| (*n.get()).min(_LIMIT));
-    let circle: DerivedNode<f64> = node!(|n| {
+    let n: SourceHandle<u32> = node!(9);
+    let limited: DerivedHandle<u32> = node!(|n| (*n.get()).min(_LIMIT));
+    let circle: DerivedHandle<f64> = node!(|n| {
         use std::f64::consts::PI as pi;
         f64::from(*n.get()) * pi
     });
-    let pinned: DerivedNode<u32> = node!(async |n| {
+    let pinned: DerivedHandle<u32> = node!(async |n| {
         let value: u32 = *n.get();
         tokio::pin! {
             let next = std::future::ready(value + 1);
         }
         next.await
     });
-    let checked: DerivedNode<u32> = node!(|n| {
+    let checked: DerivedHandle<u32> = node!(|n| {
         assert_ne!(n.get().to_string(), "{name}");
         tracing::trace!(value = %n.get(), seen = ?n.get(), "{} seen", n.get());
         *n.get()
@@ -194,9 +194,9 @@ async fn bodies_with_constants_use_items_and_statement_macros_compile() {
 
 #[lithia::test]
 async fn a_write_inside_a_match_guard_is_a_writer_edge() {
-    let seen: SourceNode<u32> = node!(0);
-    let a: SourceNode<u32> = node!(1);
-    let x: SourceNode<u32> = node!(0);
+    let seen: SourceHandle<u32> = node!(0);
+    let a: SourceHandle<u32> = node!(1);
+    let x: SourceHandle<u32> = node!(0);
     // The only write of `x` sits in a `matches!` guard; the edge keeps `x`'s watcher alive.
     node!(|a| {
         let _ = matches!(Some(*a.get()), Some(v) if { x.set(v * 10); true });
@@ -220,9 +220,9 @@ macro_rules! derived_from {
 
 #[lithia::test]
 async fn a_body_passed_through_a_macro_captures_and_yields() {
-    let n: SourceNode<u32> = node!(2);
+    let n: SourceHandle<u32> = node!(2);
     let factor: u32 = 10;
-    let items: DerivedNode<u32> = derived_from!(n => {
+    let items: DerivedHandle<u32> = derived_from!(n => {
         yield *n.get() * factor;
         yield *n.get() * factor + 1;
     });
@@ -234,7 +234,7 @@ async fn a_body_passed_through_a_macro_captures_and_yields() {
 /// it writes `name` alone, so `id`'s watcher lives no longer than `id` can change (spec §4.2).
 #[lithia::test]
 async fn a_dependency_on_a_field_path_writes_only_the_fields_the_body_writes() {
-    let other: SourceNode<u32> = node!(0);
+    let other: SourceHandle<u32> = node!(0);
     let base: usize = lithia::testing::live_nodes().await;
     let user = node!(id: 1u32, name: 0u32);
     node!(|user.id, other| {
@@ -257,8 +257,8 @@ async fn a_dependency_on_a_field_path_writes_only_the_fields_the_body_writes() {
 /// capture from outside (spec §3.7, §4.2).
 #[lithia::test]
 async fn a_node_of_fields_in_a_body_sees_its_own_fields() {
-    let n: SourceNode<u32> = node!(3);
-    let outer: DerivedNode<u32> = node!(|n| {
+    let n: SourceHandle<u32> = node!(3);
+    let outer: DerivedHandle<u32> = node!(|n| {
         let rect = node!(w: *n.get(), h: 2u32, area: |w, h| *w.get() * *h.get());
         *rect.w.get() * 2
     });

@@ -1,4 +1,4 @@
-error: `Counter` is this module's own type alias of `DerivedNode<u64>`, at $DIR/tests/compile_errors/named_types/own_alias_without_types_call.rs:15:6, and the return type of the function whose value is this `node!` names it: lithia defines the types of nodes itself, so write the handle in place of `Counter`, as `-> DerivedNode<u64>`, or remove the alias and add `lithia::types!();` among this module's items, which defines `Counter`
+error: `Counter` is this module's own type alias of `DerivedHandle<u64>`, at $DIR/tests/compile_errors/named_types/own_alias_without_types_call.rs:15:6, and the return type of the function whose value is this `node!` names it: lithia defines the types of nodes itself, so write the handle in place of `Counter`, as `-> DerivedHandle<u64>`, or remove the alias and add `lithia::types!();` among this module's items, which defines `Counter`
   --> tests/compile_errors/named_types/own_alias_without_types_call.rs:18:5
    |
 18 |     node!(|n| -> u64 { *n.get() * 2 })
@@ -6,7 +6,7 @@ error: `Counter` is this module's own type alias of `DerivedNode<u64>`, at $DIR/
    |
    = note: this error originates in the macro `node` (in Nightly builds, run with -Z macro-backtrace for more info)
 
-error: `Shared` is a name this module imports, `aliases::Shared`, at $DIR/tests/compile_errors/named_types/own_alias_without_types_call.rs:13:14, and the return type of the function whose value is this `node!` names it: lithia defines the types of nodes itself, so write the handle in place of `Shared`, as `-> DerivedNode<u64>`, or give the `node!` a name of its own and add `lithia::types!();` among this module's items, which defines its type
+error: `Shared` is a name this module imports, `aliases::Shared`, at $DIR/tests/compile_errors/named_types/own_alias_without_types_call.rs:13:14, and the return type of the function whose value is this `node!` names it: lithia defines the types of nodes itself, so write the handle in place of `Shared`, as `-> DerivedHandle<u64>`, or give the `node!` a name of its own and add `lithia::types!();` among this module's items, which defines its type
   --> tests/compile_errors/named_types/own_alias_without_types_call.rs:22:5
    |
 22 |     node!(|n| -> u64 { *n.get() + 1 })
@@ -14,7 +14,7 @@ error: `Shared` is a name this module imports, `aliases::Shared`, at $DIR/tests/
    |
    = note: this error originates in the macro `node` (in Nightly builds, run with -Z macro-backtrace for more info)
 
-error: `Count` names this node's type, which `lithia::types!()` defines for its module; add `lithia::types!();` among this module's items, or write the handle in place of `Count`, as `-> SourceNode<u32>`
+error: `Count` names this node's type, which `lithia::types!()` defines for its module; add `lithia::types!();` among this module's items, or write the handle in place of `Count`, as `-> SourceHandle<u32>`
   --> tests/compile_errors/named_types/own_alias_without_types_call.rs:26:5
    |
 26 |     node!(0u32)

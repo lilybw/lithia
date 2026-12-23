@@ -9,7 +9,7 @@ mod tokio {}
 
 #[lithia::main]
 async fn main() {
-    let n: lithia::SourceNode<u32> = lithia::node!(1);
+    let n: lithia::SourceHandle<u32> = lithia::node!(1);
     lithia::flush().await;
     assert_eq!(*n.get(), 1);
 }

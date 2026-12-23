@@ -154,7 +154,7 @@ impl<T: Readable + ?Sized> Metadata for T {
     }
 }
 
-/// Write access; implemented by `SourceNode`, `Setter`, and every sub-graph, named type and named view that holds
+/// Write access; implemented by `SourceHandle`, `Setter`, and every sub-graph, named type and named view that holds
 /// one of them. `fn reset(n: &impl Writable<Value = u32>) { n.set(0); }`
 pub trait Writable: sealed::Sealed + Send + Sync {
     /// The node's value type.
@@ -165,14 +165,14 @@ pub trait Writable: sealed::Sealed + Send + Sync {
     fn try_set(&self, value: Self::Value) -> Result<(), SetError<Self::Value>>;
 }
 
-/// May be passed to `lithia::reflow`; implemented by `SourceNode`, `DerivedNode`, `Setter`, and every `node`,
+/// May be passed to `lithia::reflow`; implemented by `SourceHandle`, `DerivedHandle`, `Setter`, and every `node`,
 /// sub-graph, named type and named view that holds one of them.
 pub trait Reflow: sealed::Sealed + Send + Sync {
     #[doc(hidden)]
     fn __lithia_reflow_node(&self) -> NodeHandle;
 }
 
-/// May be passed to `lithia::dispose`; implemented by `SourceNode`, `DerivedNode`, and every `node`, sub-graph and
+/// May be passed to `lithia::dispose`; implemented by `SourceHandle`, `DerivedHandle`, and every `node`, sub-graph and
 /// named type that holds one of them.
 pub trait Dispose: sealed::Sealed + Send + Sync {
     #[doc(hidden)]
@@ -299,7 +299,7 @@ macro_rules! readable {
         }
 
         /// Formats the value as `try_get` reads it, or the `DisposedError` where it returns one.
-        /// `let count: SourceNode<u32> = node!(3); assert_eq!(format!("{count:>3}"), "  3");`
+        /// `let count: SourceHandle<u32> = node!(3); assert_eq!(format!("{count:>3}"), "  3");`
         impl<K: NodeValue + fmt::Display> fmt::Display for $ty<K> {
             fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
                 // One read, as `try_get`'s: a ghost under `disposed: FAIL` formats, not panics (spec §3.3, §10.5).
@@ -313,22 +313,22 @@ macro_rules! readable {
     };
 }
 
-/// Node with no dependencies whose value is set directly; cheap to clone, `Send + Sync`.
-/// `let count: SourceNode<u32> = node!(0); count.set(3);`
+/// Handle to a node with no dependencies whose value is set directly; cheap to clone, `Send + Sync`.
+/// `let count: SourceHandle<u32> = node!(0); count.set(3);`
 #[non_exhaustive]
-pub struct SourceNode<K: NodeValue> {
+pub struct SourceHandle<K: NodeValue> {
     /// The node itself, the handle's reserved sub-node: its state, error, site, identity and value
     /// ([spec §3.3](https://lilybw.com/lithia/spec/#33-nodes-and-views)).
-    pub node: NodeOf<SourceNode<K>>,
+    pub node: NodeOf<SourceHandle<K>>,
 }
 
-/// Node whose body produces its value from its dependencies; `DerivedNode<()>` is an effect.
-/// `let doubled: DerivedNode<u32> = node!(|count| count.get() * 2);`
+/// Handle to a node whose body produces its value from its dependencies, an effect where the value is `()`.
+/// `let doubled: DerivedHandle<u32> = node!(|count| count.get() * 2);`
 #[non_exhaustive]
-pub struct DerivedNode<K: NodeValue> {
+pub struct DerivedHandle<K: NodeValue> {
     /// The node itself, the handle's reserved sub-node: its state, error, site, identity and value
     /// ([spec §3.3](https://lilybw.com/lithia/spec/#33-nodes-and-views)).
-    pub node: NodeOf<DerivedNode<K>>,
+    pub node: NodeOf<DerivedHandle<K>>,
 }
 
 /// Read-only view of a node, as a named sub-graph's `PosAccessor` is of its nodes.
@@ -388,7 +388,7 @@ macro_rules! leaf_handle {
     )+};
 }
 
-leaf_handle!(SourceNode: true, DerivedNode: true, Accessor: false);
+leaf_handle!(SourceHandle: true, DerivedHandle: true, Accessor: false);
 
 impl<K: NodeValue> Setter<K> {
     /// Where the value lives.
@@ -428,8 +428,8 @@ impl<K: NodeValue> Identified for Setter<K> {
     }
 }
 
-readable!(SourceNode);
-readable!(DerivedNode);
+readable!(SourceHandle);
+readable!(DerivedHandle);
 readable!(Accessor);
 
 impl<K: NodeValue> sealed::Sealed for Setter<K> {}
@@ -535,10 +535,10 @@ macro_rules! writable {
     };
 }
 
-writable!(SourceNode);
+writable!(SourceHandle);
 writable!(Setter);
 
-impl<K: NodeValue> SourceNode<K> {
+impl<K: NodeValue> SourceHandle<K> {
     /// Replaces the value with `f(&old)` under the node's write lock. Panics on a ghost.
     #[track_caller]
     pub fn update(&self, f: impl FnOnce(&K) -> K) {
@@ -592,7 +592,7 @@ impl<K: NodeValue> SourceNode<K> {
     }
 
     /// Lets this node live by its handles alone; nodes hanging off it stop with it ([spec §10.2]).
-    /// Marks the node for every holder, for good. `let input: SourceNode<Req> = node!(req).scoped();`
+    /// Marks the node for every holder, for good. `let input: SourceHandle<Req> = node!(req).scoped();`
     ///
     /// [spec §10.2]: https://lilybw.com/lithia/spec/#102-keeping-effects-alive-and-stopping-them-early
     #[must_use = "a scoped node lives only while its handles do; bind this one"]
@@ -603,7 +603,7 @@ impl<K: NodeValue> SourceNode<K> {
     }
 }
 
-impl<K: NodeValue> DerivedNode<K> {
+impl<K: NodeValue> DerivedHandle<K> {
     /// Read-only view of this node.
     #[must_use = "an accessor dropped at once anchors and lets go of the node for nothing"]
     pub fn accessor(&self) -> Accessor<K> {
@@ -611,7 +611,7 @@ impl<K: NodeValue> DerivedNode<K> {
     }
 
     /// Lets this node live by its handles alone; nodes hanging off it stop with it ([spec §10.2]). Marks the node for
-    /// every holder, for good. `let price: DerivedNode<f64> = node!(|input| calc(&input.get())).scoped();`
+    /// every holder, for good. `let price: DerivedHandle<f64> = node!(|input| calc(&input.get())).scoped();`
     ///
     /// [spec §10.2]: https://lilybw.com/lithia/spec/#102-keeping-effects-alive-and-stopping-them-early
     #[must_use = "a scoped node lives only while its handles do; bind this one"]
@@ -624,38 +624,38 @@ impl<K: NodeValue> DerivedNode<K> {
 
 // A view from the handle that grants it, by value or by reference, as its `accessor()` or `setter()` makes
 // it (spec §3.3). Written out, so a compile error lists them as they are.
-impl<K: NodeValue> From<SourceNode<K>> for Accessor<K> {
-    fn from(node: SourceNode<K>) -> Accessor<K> {
+impl<K: NodeValue> From<SourceHandle<K>> for Accessor<K> {
+    fn from(node: SourceHandle<K>) -> Accessor<K> {
         node.accessor()
     }
 }
 
-impl<K: NodeValue> From<&SourceNode<K>> for Accessor<K> {
-    fn from(node: &SourceNode<K>) -> Accessor<K> {
+impl<K: NodeValue> From<&SourceHandle<K>> for Accessor<K> {
+    fn from(node: &SourceHandle<K>) -> Accessor<K> {
         node.accessor()
     }
 }
 
-impl<K: NodeValue> From<DerivedNode<K>> for Accessor<K> {
-    fn from(node: DerivedNode<K>) -> Accessor<K> {
+impl<K: NodeValue> From<DerivedHandle<K>> for Accessor<K> {
+    fn from(node: DerivedHandle<K>) -> Accessor<K> {
         node.accessor()
     }
 }
 
-impl<K: NodeValue> From<&DerivedNode<K>> for Accessor<K> {
-    fn from(node: &DerivedNode<K>) -> Accessor<K> {
+impl<K: NodeValue> From<&DerivedHandle<K>> for Accessor<K> {
+    fn from(node: &DerivedHandle<K>) -> Accessor<K> {
         node.accessor()
     }
 }
 
-impl<K: NodeValue> From<SourceNode<K>> for Setter<K> {
-    fn from(node: SourceNode<K>) -> Setter<K> {
+impl<K: NodeValue> From<SourceHandle<K>> for Setter<K> {
+    fn from(node: SourceHandle<K>) -> Setter<K> {
         node.setter()
     }
 }
 
-impl<K: NodeValue> From<&SourceNode<K>> for Setter<K> {
-    fn from(node: &SourceNode<K>) -> Setter<K> {
+impl<K: NodeValue> From<&SourceHandle<K>> for Setter<K> {
+    fn from(node: &SourceHandle<K>) -> Setter<K> {
         node.setter()
     }
 }
@@ -672,5 +672,5 @@ macro_rules! capability {
     };
 }
 
-capability!(Reflow, __lithia_reflow_node, SourceNode, DerivedNode, Setter);
-capability!(Dispose, __lithia_dispose_node, SourceNode, DerivedNode);
+capability!(Reflow, __lithia_reflow_node, SourceHandle, DerivedHandle, Setter);
+capability!(Dispose, __lithia_dispose_node, SourceHandle, DerivedHandle);

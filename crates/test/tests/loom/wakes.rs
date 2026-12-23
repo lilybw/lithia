@@ -23,12 +23,12 @@ fn a_write_wakes_the_parked_block_it_stops() {
     check(|| {
         with_worker(|| {
             let scope: ModelScope = ModelScope::new();
-            let (fed, copy): (SourceNode<u32>, DerivedNode<u32>) = scope.batch(|| {
-                let fed: SourceNode<u32> = node!(async {
+            let (fed, copy): (SourceHandle<u32>, DerivedHandle<u32>) = scope.batch(|| {
+                let fed: SourceHandle<u32> = node!(async {
                     Parked.await;
                     1
                 });
-                let copy: DerivedNode<u32> = node!(|fed| *fed.get());
+                let copy: DerivedHandle<u32> = node!(|fed| *fed.get());
                 (fed, copy)
             });
             model::run_one();
@@ -47,9 +47,9 @@ fn disposal_wakes_a_parked_run() {
     check(|| {
         with_worker(|| {
             let scope: ModelScope = ModelScope::new();
-            let (a, waiting): (SourceNode<u32>, DerivedNode<u32>) = scope.batch(|| {
-                let a: SourceNode<u32> = node!(1);
-                let waiting: DerivedNode<u32> = node!(async |a| {
+            let (a, waiting): (SourceHandle<u32>, DerivedHandle<u32>) = scope.batch(|| {
+                let a: SourceHandle<u32> = node!(1);
+                let waiting: DerivedHandle<u32> = node!(async |a| {
                     let value: u32 = *a.get();
                     Parked.await;
                     value
@@ -73,9 +73,9 @@ fn freeing_a_node_wakes_its_parked_run() {
     check(|| {
         with_worker(|| {
             let scope: ModelScope = ModelScope::new();
-            let (a, waiting): (SourceNode<u32>, DerivedNode<u32>) = scope.batch(|| {
-                let a: SourceNode<u32> = node!(1);
-                let waiting: DerivedNode<u32> = node!(async |a| {
+            let (a, waiting): (SourceHandle<u32>, DerivedHandle<u32>) = scope.batch(|| {
+                let a: SourceHandle<u32> = node!(1);
+                let waiting: DerivedHandle<u32> = node!(async |a| {
                     let value: u32 = *a.get();
                     Parked.await;
                     value

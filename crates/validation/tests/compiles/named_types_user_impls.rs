@@ -13,8 +13,8 @@ use lithia::node;
 
 lithia::types!();
 
-fn bytes(n: &lithia::SourceNode<u32>) -> Bytes {
-    let n: lithia::SourceNode<u32> = n.clone();
+fn bytes(n: &lithia::SourceHandle<u32>) -> Bytes {
+    let n: lithia::SourceHandle<u32> = n.clone();
     let bytes: Bytes = node!(|n|: Vec<u8> (pub len: u32) { emit { len: *n.get() }; vec![0; *n.get() as usize] });
     bytes
 }
@@ -83,7 +83,7 @@ impl RectDto {
 fn main() {
     let rect: Rect = make();
     let _ = (rect.view_name(), rect.accessor().view_name(), rect == make(), rect.to_string());
-    let _: fn(&lithia::SourceNode<u32>) -> Bytes = bytes;
+    let _: fn(&lithia::SourceHandle<u32>) -> Bytes = bytes;
     let values: RectDto = RectDto { w: 2, h: 3 };
     let _ = (values.view_name(), values.clone(), format!("{values:?} {values}"), values.name(), values.area());
 }

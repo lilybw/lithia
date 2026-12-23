@@ -3,10 +3,10 @@
 
 // A field or an output named `node`, raw or not, in every form that declares one, which every handle reserves for
 // its node (spec §3.3, §4.6).
-use lithia::{SourceNode, node};
+use lithia::{SourceHandle, node};
 
 fn main() {
-    let n: SourceNode<u32> = node!(1);
+    let n: SourceHandle<u32> = node!(1);
     let _fields = node!(node: 1u32, w: 2u32);
     let _raw = node!(w: 2u32, r#node: 3u32);
     let _outputs = node!(|n| (low, node) { emit { low: *n.get(), node: 2 } });

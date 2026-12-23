@@ -3,15 +3,15 @@
 
 //! Case B: diamond: the join runs once per change, never on one new parent and one old (spec §8).
 
-use lithia::{DerivedNode, SourceNode, node};
+use lithia::{DerivedHandle, SourceHandle, node};
 
 #[lithia::test]
 async fn case_b_diamond() {
-    let a: SourceNode<i32> = node!(1);
-    let b: DerivedNode<i32> = node!(|a| *a.get() + 1);
-    let c: DerivedNode<i32> = node!(|a| *a.get() * 10);
-    let runs: SourceNode<u32> = node!(0);
-    let d: DerivedNode<i32> = node!(|b, c| {
+    let a: SourceHandle<i32> = node!(1);
+    let b: DerivedHandle<i32> = node!(|a| *a.get() + 1);
+    let c: DerivedHandle<i32> = node!(|a| *a.get() * 10);
+    let runs: SourceHandle<u32> = node!(0);
+    let d: DerivedHandle<i32> = node!(|b, c| {
         runs.update(|n: &u32| n + 1);
         *b.get() + *c.get()
     });

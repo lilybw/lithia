@@ -3,12 +3,12 @@
 
 //! Case O: a run that yields nothing keeps the latest item (spec §3.6).
 
-use lithia::{DerivedNode, SourceNode, State, node};
+use lithia::{DerivedHandle, SourceHandle, State, node};
 
 #[lithia::test]
 async fn case_o_yield_nothing() {
-    let on: SourceNode<bool> = node!(true);
-    let last: DerivedNode<u32> = node!(
+    let on: SourceHandle<bool> = node!(true);
+    let last: DerivedHandle<u32> = node!(
         |on| {
             if *on.get() {
                 yield 7;

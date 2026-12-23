@@ -11,15 +11,15 @@ use super::*;
 fn concurrent_outside_writes_converge() {
     check(|| {
         let scope: ModelScope = ModelScope::new();
-        let (a, b, sum): (SourceNode<i32>, SourceNode<i32>, DerivedNode<i32>) = scope.batch(|| {
-            let a: SourceNode<i32> = node!(0);
-            let b: SourceNode<i32> = node!(0);
-            let sum: DerivedNode<i32> = node!(|a, b| *a.get() + *b.get());
+        let (a, b, sum): (SourceHandle<i32>, SourceHandle<i32>, DerivedHandle<i32>) = scope.batch(|| {
+            let a: SourceHandle<i32> = node!(0);
+            let b: SourceHandle<i32> = node!(0);
+            let sum: DerivedHandle<i32> = node!(|a, b| *a.get() + *b.get());
             (a, b, sum)
         });
         scope.flush();
         let other: loom::thread::JoinHandle<()> = {
-            let b: SourceNode<i32> = b.clone();
+            let b: SourceHandle<i32> = b.clone();
             loom::thread::spawn(move || {
                 let scope: ModelScope = ModelScope::new();
                 scope.batch(|| b.set(20));
@@ -46,9 +46,9 @@ fn a_write_during_a_run_is_never_lost() {
     check(|| {
         with_worker(|| {
             let scope: ModelScope = ModelScope::new();
-            let (a, doubled): (SourceNode<i32>, DerivedNode<i32>) = scope.batch(|| {
-                let a: SourceNode<i32> = node!(1);
-                let doubled: DerivedNode<i32> = node!(|a| *a.get() * 2);
+            let (a, doubled): (SourceHandle<i32>, DerivedHandle<i32>) = scope.batch(|| {
+                let a: SourceHandle<i32> = node!(1);
+                let doubled: DerivedHandle<i32> = node!(|a| *a.get() * 2);
                 (a, doubled)
             });
             scope.batch(|| a.set(2));
@@ -66,10 +66,10 @@ fn an_inline_chain_races_a_second_write() {
     check(|| {
         with_worker(|| {
             let scope: ModelScope = ModelScope::new();
-            let (a, m1, m2): (SourceNode<i32>, DerivedNode<i32>, DerivedNode<i32>) = scope.batch(|| {
-                let a: SourceNode<i32> = node!(1);
-                let m1: DerivedNode<i32> = node!(|a| *a.get() + 1);
-                let m2: DerivedNode<i32> = node!(|m1| *m1.get() * 10);
+            let (a, m1, m2): (SourceHandle<i32>, DerivedHandle<i32>, DerivedHandle<i32>) = scope.batch(|| {
+                let a: SourceHandle<i32> = node!(1);
+                let m1: DerivedHandle<i32> = node!(|a| *a.get() + 1);
+                let m2: DerivedHandle<i32> = node!(|m1| *m1.get() * 10);
                 (a, m1, m2)
             });
             scope.batch(|| a.set(2));
@@ -89,13 +89,13 @@ fn two_runs_write_one_source_in_one_epoch() {
     check(|| {
         with_worker(|| {
             let scope: ModelScope = ModelScope::new();
-            let (a, f): (SourceNode<i32>, DerivedNode<i32>) = scope.batch(|| {
-                let a: SourceNode<i32> = node!(0);
-                let t: SourceNode<i32> = node!(0, { no_equals }); // both writes must change it
-                let _b: DerivedNode<()> = node!(|a| t.set(*a.get()));
-                let _c: DerivedNode<()> = node!(|a| t.set(*a.get()));
-                let d: DerivedNode<i32> = node!(|t| *t.get() + 1);
-                let f: DerivedNode<i32> = node!(|d| *d.get() * 10);
+            let (a, f): (SourceHandle<i32>, DerivedHandle<i32>) = scope.batch(|| {
+                let a: SourceHandle<i32> = node!(0);
+                let t: SourceHandle<i32> = node!(0, { no_equals }); // both writes must change it
+                let _b: DerivedHandle<()> = node!(|a| t.set(*a.get()));
+                let _c: DerivedHandle<()> = node!(|a| t.set(*a.get()));
+                let d: DerivedHandle<i32> = node!(|t| *t.get() + 1);
+                let f: DerivedHandle<i32> = node!(|d| *d.get() * 10);
                 (a, f)
             });
             scope.flush();
@@ -114,10 +114,10 @@ fn a_change_published_before_a_supersede_reaches_the_children() {
     check(|| {
         with_worker(|| {
             let scope: ModelScope = ModelScope::new();
-            let (a, c): (SourceNode<i32>, DerivedNode<i32>) = scope.batch(|| {
-                let a: SourceNode<i32> = node!(0);
-                let b: DerivedNode<i32> = node!(|a| *a.get() % 2, { equals: lithia::eq });
-                let c: DerivedNode<i32> = node!(|b| *b.get() + 100);
+            let (a, c): (SourceHandle<i32>, DerivedHandle<i32>) = scope.batch(|| {
+                let a: SourceHandle<i32> = node!(0);
+                let b: DerivedHandle<i32> = node!(|a| *a.get() % 2, { equals: lithia::eq });
+                let c: DerivedHandle<i32> = node!(|b| *b.get() + 100);
                 (a, c)
             });
             scope.flush();
@@ -136,15 +136,15 @@ fn a_generator_child_ends_on_the_last_item() {
     check(|| {
         with_worker(|| {
             let scope: ModelScope = ModelScope::new();
-            let (tick, last, _log): (DerivedNode<u32>, SourceNode<u32>, DerivedNode<()>) = scope.batch(|| {
-                let count_to: SourceNode<u32> = node!(2);
-                let tick: DerivedNode<u32> = node!(|count_to| {
+            let (tick, last, _log): (DerivedHandle<u32>, SourceHandle<u32>, DerivedHandle<()>) = scope.batch(|| {
+                let count_to: SourceHandle<u32> = node!(2);
+                let tick: DerivedHandle<u32> = node!(|count_to| {
                     for i in 1..=*count_to.get() {
                         yield i;
                     }
                 });
-                let last: SourceNode<u32> = node!(0);
-                let log: DerivedNode<()> = node!(|tick| last.set(*tick.get()));
+                let last: SourceHandle<u32> = node!(0);
+                let log: DerivedHandle<()> = node!(|tick| last.set(*tick.get()));
                 (tick, last, log)
             });
             scope.flush();
@@ -161,9 +161,9 @@ fn a_replacement_run_is_not_replaced_before_its_item() {
     check(|| {
         with_worker(|| {
             let scope: ModelScope = ModelScope::new();
-            let (input, slow): (SourceNode<u32>, DerivedNode<u32>) = scope.batch(|| {
-                let input: SourceNode<u32> = node!(0);
-                let slow: DerivedNode<u32> = node!(async |input| {
+            let (input, slow): (SourceHandle<u32>, DerivedHandle<u32>) = scope.batch(|| {
+                let input: SourceHandle<u32> = node!(0);
+                let slow: DerivedHandle<u32> = node!(async |input| {
                     let value: u32 = *input.get();
                     SuspendOnce(false).await;
                     value * 10
@@ -185,10 +185,10 @@ fn a_cut_writer_reruns_after_its_epoch() {
     check(|| {
         with_worker(|| {
             let scope: ModelScope = ModelScope::new();
-            let (x, over): (SourceNode<i32>, DerivedNode<bool>) = scope.batch(|| {
-                let x: SourceNode<i32> = node!(0);
-                let doubled: DerivedNode<i32> = node!(|x| *x.get() * 2);
-                let over: DerivedNode<bool> = node!(|doubled| {
+            let (x, over): (SourceHandle<i32>, DerivedHandle<bool>) = scope.batch(|| {
+                let x: SourceHandle<i32> = node!(0);
+                let doubled: DerivedHandle<i32> = node!(|x| *x.get() * 2);
+                let over: DerivedHandle<bool> = node!(|doubled| {
                     let over: bool = *doubled.get() > 20;
                     if over {
                         x.set(10);
@@ -214,15 +214,15 @@ fn a_cut_writer_reruns_after_its_epoch() {
 fn concurrent_reflows_of_one_node_settle() {
     check(|| {
         let scope: ModelScope = ModelScope::new();
-        let (n, child): (DerivedNode<i32>, DerivedNode<i32>) = scope.batch(|| {
-            let s: SourceNode<i32> = node!(1);
-            let n: DerivedNode<i32> = node!(|s| *s.get());
-            let child: DerivedNode<i32> = node!(|n| *n.get() + 1);
+        let (n, child): (DerivedHandle<i32>, DerivedHandle<i32>) = scope.batch(|| {
+            let s: SourceHandle<i32> = node!(1);
+            let n: DerivedHandle<i32> = node!(|s| *s.get());
+            let child: DerivedHandle<i32> = node!(|n| *n.get() + 1);
             (n, child)
         });
         scope.flush();
         let other: loom::thread::JoinHandle<bool> = {
-            let n: DerivedNode<i32> = n.clone();
+            let n: DerivedHandle<i32> = n.clone();
             loom::thread::spawn(move || {
                 let scope: ModelScope = ModelScope::new();
                 scope.flush_batch(|| lithia::reflow(&n));
@@ -245,11 +245,11 @@ fn a_whole_batches_join_converges_under_concurrent_writes() {
     check(|| {
         let scope: ModelScope = ModelScope::new();
         let seen: std::sync::Arc<std::sync::Mutex<Vec<(i32, i32)>>> = Default::default();
-        let (s, join): (SourceNode<i32>, DerivedNode<()>) = scope.batch(|| {
-            let s: SourceNode<i32> = node!(0);
-            let ones: DerivedNode<i32> = node!(|s| *s.get());
-            let tens: DerivedNode<i32> = node!(|s| *s.get() * 10);
-            let join: DerivedNode<()> = node!(
+        let (s, join): (SourceHandle<i32>, DerivedHandle<()>) = scope.batch(|| {
+            let s: SourceHandle<i32> = node!(0);
+            let ones: DerivedHandle<i32> = node!(|s| *s.get());
+            let tens: DerivedHandle<i32> = node!(|s| *s.get() * 10);
+            let join: DerivedHandle<()> = node!(
                 |ones, tens| {
                     let pair: (i32, i32) = (*ones.get(), *tens.get());
                     seen.lock().unwrap().push(pair);
@@ -260,7 +260,7 @@ fn a_whole_batches_join_converges_under_concurrent_writes() {
         });
         scope.flush();
         let other: loom::thread::JoinHandle<()> = {
-            let s: SourceNode<i32> = s.clone();
+            let s: SourceHandle<i32> = s.clone();
             loom::thread::spawn(move || {
                 let scope: ModelScope = ModelScope::new();
                 scope.batch(|| s.set(2));
@@ -290,24 +290,24 @@ type Own<N> = std::sync::Arc<std::sync::Mutex<Option<N>>>;
 fn a_comparator_reads_its_own_node() {
     check(|| {
         let scope: ModelScope = ModelScope::new();
-        let own_s: Own<SourceNode<i32>> = Default::default();
-        let own_d: Own<DerivedNode<i32>> = Default::default();
-        let (s, d): (SourceNode<i32>, DerivedNode<i32>) = scope.batch(|| {
-            let slot: Own<SourceNode<i32>> = own_s.clone();
-            let s: SourceNode<i32> = node!(
+        let own_s: Own<SourceHandle<i32>> = Default::default();
+        let own_d: Own<DerivedHandle<i32>> = Default::default();
+        let (s, d): (SourceHandle<i32>, DerivedHandle<i32>) = scope.batch(|| {
+            let slot: Own<SourceHandle<i32>> = own_s.clone();
+            let s: SourceHandle<i32> = node!(
                 0,
                 {
                     equals: move |_: &i32, new: &i32| {
-                        slot.lock().unwrap().as_ref().is_some_and(|s: &SourceNode<i32>| *s.get() == *new)
+                        slot.lock().unwrap().as_ref().is_some_and(|s: &SourceHandle<i32>| *s.get() == *new)
                     },
                 },
             );
-            let slot: Own<DerivedNode<i32>> = own_d.clone();
-            let d: DerivedNode<i32> = node!(
+            let slot: Own<DerivedHandle<i32>> = own_d.clone();
+            let d: DerivedHandle<i32> = node!(
                 |s| *s.get() / 2,
                 {
                     equals: move |_: &i32, new: &i32| {
-                        slot.lock().unwrap().as_ref().is_some_and(|d: &DerivedNode<i32>| *d.get() == *new)
+                        slot.lock().unwrap().as_ref().is_some_and(|d: &DerivedHandle<i32>| *d.get() == *new)
                     },
                 },
             );

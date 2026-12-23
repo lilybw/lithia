@@ -513,7 +513,7 @@ impl<K: NodeValue> Node<K> {
 mod tests {
     use super::*;
     use crate::Readable;
-    use crate::api::handle::{DerivedNode, SourceNode};
+    use crate::api::handle::{DerivedHandle, SourceHandle};
     use crate::api::options::{Options, Policies};
     use crate::api::site::{Site, SiteCounter};
     use crate::engine::graph::node::TypedNodeRef;
@@ -530,7 +530,7 @@ mod tests {
     static SITE: Site = Site::__new(file!(), line!(), column!(), module_path!(), here, "node", "", "", &HELD);
 
     /// A child of `parent` with the synchronous body `body`.
-    fn child<R: Readable>(parent: &R, body: impl Fn() -> u32 + Send + Sync + 'static) -> DerivedNode<u32> {
+    fn child<R: Readable>(parent: &R, body: impl Fn() -> u32 + Send + Sync + 'static) -> DerivedHandle<u32> {
         derived(
             &SITE,
             &[node_ref(parent)],
@@ -547,16 +547,16 @@ mod tests {
         let runtime: tokio::runtime::Runtime =
             tokio::runtime::Builder::new_multi_thread().worker_threads(1).enable_all().build().expect("a runtime");
         runtime.block_on(async {
-            let input: SourceNode<u32> =
+            let input: SourceHandle<u32> =
                 source(&SITE, 0, Options::new(Policies::new()), |_: DefaultComparator<u32>| None);
             let runs: Arc<Mutex<u32>> = Arc::new(Mutex::new(0));
             let counted: Arc<Mutex<u32>> = runs.clone();
-            let first: DerivedNode<u32> = child(&input, move || {
+            let first: DerivedHandle<u32> = child(&input, move || {
                 let mut count: MutexGuard<'_, u32> = counted.lock();
                 *count += 1;
                 *count
             });
-            let second: DerivedNode<u32> = child(&first, || 0);
+            let second: DerivedHandle<u32> = child(&first, || 0);
             crate::api::free::flush().await;
             // Its header still says synchronous, so `first`'s run hands it to the fast path, which
             // calls it plainly until it finds the body suspends.

@@ -3,21 +3,21 @@
 
 //! Case BF: a keyed node is reclaimed only with the same parents; otherwise a new one is created (spec §10.1).
 
-use lithia::{DerivedNode, SourceNode, node};
+use lithia::{DerivedHandle, SourceHandle, node};
 
 #[lithia::test]
 async fn case_bf_new_parents_make_a_new_node() {
-    let a: SourceNode<u32> = node!(1);
-    let b: SourceNode<u32> = node!(10);
-    let use_a: SourceNode<bool> = node!(true);
+    let a: SourceHandle<u32> = node!(1);
+    let b: SourceHandle<u32> = node!(10);
+    let use_a: SourceHandle<bool> = node!(true);
     let base: usize = lithia::testing::live_nodes().await;
-    let made: DerivedNode<Option<DerivedNode<u32>>> = node!(|use_a| {
-        let dep: SourceNode<u32> = if *use_a.get() { a.clone() } else { b.clone() };
+    let made: DerivedHandle<Option<DerivedHandle<u32>>> = node!(|use_a| {
+        let dep: SourceHandle<u32> = if *use_a.get() { a.clone() } else { b.clone() };
         Some(node!(|dep| *dep.get(), { key: 0u8 }))
     });
-    let current = || -> DerivedNode<u32> { (*made.get()).clone().expect("made") };
+    let current = || -> DerivedHandle<u32> { (*made.get()).clone().expect("made") };
     lithia::flush().await;
-    let first: DerivedNode<u32> = current();
+    let first: DerivedHandle<u32> = current();
     assert_eq!(*first.get(), 1);
     use_a.set(false);
     lithia::flush().await;

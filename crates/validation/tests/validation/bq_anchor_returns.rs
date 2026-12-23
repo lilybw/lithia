@@ -5,20 +5,20 @@
 
 use std::sync::{Arc, Mutex};
 
-use lithia::{Accessor, DerivedNode, SourceNode, node};
+use lithia::{Accessor, DerivedHandle, SourceHandle, node};
 
 #[lithia::test]
 async fn case_bq_an_anchor_returns() {
-    let go: SourceNode<u32> = node!(0);
+    let go: SourceHandle<u32> = node!(0);
     let slot: Arc<Mutex<Option<Accessor<u32>>>> = Arc::new(Mutex::new(None));
     let base: usize = lithia::testing::live_nodes().await;
-    let p: SourceNode<u32> = node!(1);
-    let d: DerivedNode<u32> = node!(|p| *p.get());
-    let e: DerivedNode<()> = node!(|d| {
+    let p: SourceHandle<u32> = node!(1);
+    let d: DerivedHandle<u32> = node!(|p| *p.get());
+    let e: DerivedHandle<()> = node!(|d| {
         let _ = d.get();
     });
     // `w`'s body keeps `d` and `e` alive without anchoring them, and can hand out `d` again.
-    let w: DerivedNode<()> = node!(|go| {
+    let w: DerivedHandle<()> = node!(|go| {
         if *go.get() > 0 {
             *slot.lock().unwrap() = Some(d.accessor());
         }

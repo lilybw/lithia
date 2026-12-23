@@ -4,10 +4,10 @@
 //! Heap allocations per operation, counted by a global allocator; steadier than wall time on a
 //! shared host. Run with `cargo bench -p lithia-bench --bench allocs`.
 
-use lithia::SourceNode;
+use lithia::SourceHandle;
 use lithia_bench::measure::{ALLOCATOR, Allocator, allocations};
 use lithia_bench::workloads::graphs::{Chain, copies};
-use lithia_bench::workloads::{self, Node, current_thread, lithia_task, write_and_flush, write_yielding};
+use lithia_bench::workloads::{self, Handle, current_thread, lithia_task, write_and_flush, write_yielding};
 
 #[global_allocator]
 static GLOBAL: Allocator = ALLOCATOR;
@@ -49,8 +49,8 @@ fn fan_out() -> String {
     const WIDTH: usize = 1_000;
     const ROUNDS: u64 = 20;
     let allocations: u64 = run(async {
-        let source: SourceNode<u64> = workloads::source(0);
-        let children: Vec<Node> = copies(&source, WIDTH);
+        let source: SourceHandle<u64> = workloads::source(0);
+        let children: Vec<Handle> = copies(&source, WIDTH);
         lithia::flush().await;
         allocations::start();
         write_and_flush(&source, 1..=ROUNDS).await;
@@ -67,8 +67,8 @@ fn detached_write() -> String {
     // A task lithia did not start: each write is its own batch in the task's scope.
     let allocations: u64 = rt
         .block_on(rt.spawn(async {
-            let source: SourceNode<u64> = workloads::source(0);
-            let child: Vec<Node> = copies(&source, 1);
+            let source: SourceHandle<u64> = workloads::source(0);
+            let child: Vec<Handle> = copies(&source, 1);
             lithia::flush().await;
             allocations::start();
             write_yielding(&source, 1..=WRITES).await;
@@ -83,10 +83,10 @@ fn detached_write() -> String {
 fn creation() -> String {
     const COUNT: usize = 2_000;
     let allocations: u64 = run(async {
-        let a: SourceNode<u64> = workloads::source(0);
+        let a: SourceHandle<u64> = workloads::source(0);
         lithia::flush().await;
         allocations::start();
-        let kept: Vec<Node> = copies(&a, COUNT);
+        let kept: Vec<Handle> = copies(&a, COUNT);
         lithia::flush().await;
         let allocations: u64 = counted();
         drop(kept);

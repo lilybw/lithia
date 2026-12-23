@@ -7,20 +7,20 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::time::Duration;
 
-use lithia::{DerivedNode, Ref, SourceNode, node};
+use lithia::{DerivedHandle, Ref, SourceHandle, node};
 
 use crate::common::{Row, row, texts};
 
 #[lithia::test]
 async fn case_bi_a_superseded_run_hands_its_keyed_nodes_on() {
-    let rows: SourceNode<Vec<Row>> = node!(vec![row(1, "a"), row(2, "b")]);
-    let seed: SourceNode<u32> = node!(0);
+    let rows: SourceHandle<Vec<Row>> = node!(vec![row(1, "a"), row(2, "b")]);
+    let seed: SourceHandle<u32> = node!(0);
     let gate: Arc<tokio::sync::Notify> = Arc::new(tokio::sync::Notify::new());
     let runs: Arc<AtomicU32> = Arc::new(AtomicU32::new(0));
-    let list: DerivedNode<Vec<DerivedNode<String>>> = node!(async |rows| {
+    let list: DerivedHandle<Vec<DerivedHandle<String>>> = node!(async |rows| {
         let current: Ref<Vec<Row>> = rows.get();
-        let seed: SourceNode<u32> = seed.clone();
-        let made: Vec<DerivedNode<String>> = current
+        let seed: SourceHandle<u32> = seed.clone();
+        let made: Vec<DerivedHandle<String>> = current
             .iter()
             .map(|row: &Row| {
                 node!(

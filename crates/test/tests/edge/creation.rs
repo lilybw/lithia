@@ -3,7 +3,7 @@
 
 //! What creating a node reports and keeps (spec §4.3, §7.4).
 
-use lithia::{DerivedNode, SourceNode, node};
+use lithia::{DerivedHandle, SourceHandle, node};
 use lithia_test::{events, reported};
 use tracing::Level;
 
@@ -16,17 +16,17 @@ fn key_note(line: u32) -> bool {
 async fn only_a_key_outside_a_body_is_noted() {
     let _ = events();
     let line: u32 = line!() + 1;
-    let plain: SourceNode<u32> = node!(1);
+    let plain: SourceHandle<u32> = node!(1);
     assert!(!key_note(line), "a node without a key was noted as keyed");
     let line: u32 = line!() + 1;
-    let keyed: SourceNode<u32> = node!(1, { key: 0u8 });
+    let keyed: SourceHandle<u32> = node!(1, { key: 0u8 });
     assert!(key_note(line), "a keyed node outside a body was not noted");
     let (inner, seen): (u32, std::sync::Arc<std::sync::atomic::AtomicU32>) = (line!() + 5, Default::default());
     let marked: std::sync::Arc<std::sync::atomic::AtomicU32> = seen.clone();
-    let trigger: SourceNode<u32> = node!(0);
-    let _maker: DerivedNode<()> = node!(|trigger| {
+    let trigger: SourceHandle<u32> = node!(0);
+    let _maker: DerivedHandle<()> = node!(|trigger| {
         let _ = trigger.get();
-        let _: SourceNode<u32> = node!(2, { key: 0u8 });
+        let _: SourceHandle<u32> = node!(2, { key: 0u8 });
         marked.store(1, std::sync::atomic::Ordering::SeqCst);
     });
     lithia::flush().await;
@@ -39,11 +39,11 @@ async fn only_a_key_outside_a_body_is_noted() {
 #[lithia::test]
 async fn a_node_freed_inside_a_body_before_its_first_run_is_not_warned_about() {
     let _ = events();
-    let trigger: SourceNode<u32> = node!(0);
+    let trigger: SourceHandle<u32> = node!(0);
     let line: u32 = line!() + 3;
-    let _maker: DerivedNode<()> = node!(|trigger| {
+    let _maker: DerivedHandle<()> = node!(|trigger| {
         let _ = trigger.get();
-        let _: DerivedNode<u32> = node!(|trigger| *trigger.get());
+        let _: DerivedHandle<u32> = node!(|trigger| *trigger.get());
     });
     lithia::flush().await;
     let at: String = format!("creation.rs:{line}:");
@@ -63,9 +63,9 @@ async fn a_refreshed_async_node_stops_its_old_block() {
     }
     let stopped: Stopped = Stopped::default();
     let made: std::sync::Arc<std::sync::atomic::AtomicU32> = Default::default();
-    let trigger: SourceNode<u32> = node!(0);
+    let trigger: SourceHandle<u32> = node!(0);
     let noted: Stopped = stopped.clone();
-    let _maker: DerivedNode<Option<SourceNode<u32>>> = node!(|trigger| {
+    let _maker: DerivedHandle<Option<SourceHandle<u32>>> = node!(|trigger| {
         let _ = trigger.get();
         let run: u32 = made.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
         let held: Stops = Stops(noted.clone(), run);

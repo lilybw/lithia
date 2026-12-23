@@ -22,7 +22,7 @@ pub use api::handle::node_of::NodeOf;
 pub use api::handle::readers::{ErrorReader, StateReader};
 pub use api::handle::reference::Ref;
 pub use api::handle::{
-    Accessor, DerivedNode, Dispose, Identified, Metadata, Readable, Reflow, Setter, SourceNode, Writable,
+    Accessor, DerivedHandle, Dispose, Identified, Metadata, Readable, Reflow, Setter, SourceHandle, Writable,
 };
 pub use api::site::Site;
 pub use api::state::{DisposedError, Failure, SetError, State};
@@ -74,7 +74,7 @@ pub mod traits {
 }
 
 /// The errors lithia returns: a node's failure, a disposed node's, a rejected write's and a task's.
-/// `fn read(n: &SourceNode<u32>) -> Result<u32, lithia::error::DisposedError> { Ok(*n.try_get()?) }`
+/// `fn read(n: &SourceHandle<u32>) -> Result<u32, lithia::error::DisposedError> { Ok(*n.try_get()?) }`
 pub mod error {
     pub use crate::api::state::{DisposedError, Failure, SetError};
     pub use crate::api::task::JoinError;
@@ -93,7 +93,7 @@ pub mod task {
 pub mod prelude {
     pub use crate::api::handle::reference::Ref;
     pub use crate::api::handle::{
-        Accessor, DerivedNode, Dispose, Identified, Metadata, Readable, Reflow, Setter, SourceNode, Writable,
+        Accessor, DerivedHandle, Dispose, Identified, Metadata, Readable, Reflow, Setter, SourceHandle, Writable,
     };
     pub use crate::api::state::State;
     pub use lithia_macro::{node, types};

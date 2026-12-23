@@ -7,7 +7,7 @@
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU32, Ordering};
 
-use lithia::{DerivedNode, SourceNode, State, node};
+use lithia::{DerivedHandle, SourceHandle, State, node};
 
 lithia::__lita_access!("a9db1e1b");
 use lithia_access::{Options, SubNode, SubNodeSet};
@@ -24,8 +24,8 @@ fn halves(old: &(u32, u32), new: &(u32, u32)) -> SubNodeSet {
 // A plain child reads the values whole.
 #[lithia::test]
 async fn case_bx_a_sub_node_reader_reruns_for_its_sub_node() {
-    let n: SourceNode<i32> = node!(1);
-    let cell: DerivedNode<(u32, u32)> = node!(
+    let n: SourceHandle<i32> = node!(1);
+    let cell: DerivedHandle<(u32, u32)> = node!(
         |n| {
             let input: i32 = *n.get();
             assert!(input > 0, "not positive");
@@ -34,21 +34,21 @@ async fn case_bx_a_sub_node_reader_reruns_for_its_sub_node() {
         { __layer: |o: Options<(u32, u32)>| lithia_access::sub_nodes(o, 2, halves) },
     );
     let (parity, state, plain): (Arc<AtomicU32>, Arc<AtomicU32>, Arc<AtomicU32>) = Default::default();
-    let _parity: DerivedNode<u32> = node!(
+    let _parity: DerivedHandle<u32> = node!(
         |cell| {
             parity.fetch_add(1, Ordering::SeqCst);
             cell.get().1
         },
         { __layer: |o: Options<u32>| lithia_access::reads(o, &[PARITY.into()]) },
     );
-    let failed: DerivedNode<bool> = node!(
+    let failed: DerivedHandle<bool> = node!(
         |cell| {
             state.fetch_add(1, Ordering::SeqCst);
             cell.node.state().get() == State::Failed
         },
         { __layer: |o: Options<bool>| lithia_access::reads(o, &[SubNode::STATE.into()]) },
     );
-    let _plain: DerivedNode<u32> = node!(|cell| {
+    let _plain: DerivedHandle<u32> = node!(|cell| {
         plain.fetch_add(1, Ordering::SeqCst);
         cell.get().0
     });

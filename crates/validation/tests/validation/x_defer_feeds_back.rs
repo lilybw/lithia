@@ -3,16 +3,16 @@
 
 //! Case X: defer feeds a value back on purpose (spec §6.3).
 
-use lithia::{Changes, DerivedNode, SourceNode, node};
+use lithia::{Changes, DerivedHandle, SourceHandle, node};
 
 #[lithia::test]
 async fn case_x_defer_feeds_back_on_purpose() {
-    let x: SourceNode<u32> = node!(0);
-    let runs: SourceNode<u32> = node!(0);
-    let _bump: DerivedNode<()> = node!(|x| {
+    let x: SourceHandle<u32> = node!(0);
+    let runs: SourceHandle<u32> = node!(0);
+    let _bump: DerivedHandle<()> = node!(|x| {
         runs.update(|n: &u32| n + 1);
         if *x.get() == 0 {
-            let later: SourceNode<u32> = x.clone();
+            let later: SourceHandle<u32> = x.clone();
             lithia::defer(move || later.set(1)); // runs after this epoch settles, in a fresh one (spec §6.3)
         }
     });

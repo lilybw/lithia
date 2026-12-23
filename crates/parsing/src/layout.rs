@@ -20,9 +20,9 @@ use crate::syntax::ungroup_all;
 /// ([spec §3.3](https://lilybw.com/lithia/spec/#33-nodes-and-views)).
 #[derive(Clone)]
 pub enum Role {
-    /// A source node, `SourceNode<T>`.
+    /// A source node's handle, `SourceHandle<T>`.
     Source,
-    /// A derived node, `DerivedNode<T>`.
+    /// A derived node's handle, `DerivedHandle<T>`.
     Derived,
     /// An accessor, `Accessor<T>`.
     Accessor,
@@ -71,7 +71,7 @@ impl NodeInput {
                 let subs: Vec<SubNodeSpec> = fields
                     .iter()
                     .map(|field: &crate::hosted::FieldSpec| -> SubNodeSpec {
-                        // A handle's type written at a field, `x: DerivedNode<u32> = d`, is its role and value's type.
+                        // A handle's type at a field, `x: DerivedHandle<u32> = d`, is its role and value's type.
                         let (role, ty): (Role, Option<Type>) =
                             match (role_of(&field.form), field.ty.as_ref().and_then(handle_type)) {
                                 (Role::Graph(tokens), _) => (Role::Graph(tokens), field.ty.clone()),
@@ -146,14 +146,14 @@ impl Layout {
     }
 }
 
-/// The handle a type names and its value's type, for `SourceNode<T>`, `DerivedNode<T>` and `Accessor<T>` by their
-/// last segment: `lithia::DerivedNode<u32>` is `Derived` of `u32`; the value's type is `None` where it is `_`.
+/// The handle a type names and its value's type, for `SourceHandle<T>`, `DerivedHandle<T>` and `Accessor<T>` by their
+/// last segment: `lithia::DerivedHandle<u32>` is `Derived` of `u32`; the value's type is `None` where it is `_`.
 pub fn handle_type(ty: &Type) -> Option<(Role, Option<Type>)> {
     let Type::Path(path) = ty else { return None };
     let last: &syn::PathSegment = path.path.segments.last().filter(|_: &&syn::PathSegment| path.qself.is_none())?;
     let role: Role = match last.ident.to_string().as_str() {
-        "SourceNode" => Role::Source,
-        "DerivedNode" => Role::Derived,
+        "SourceHandle" => Role::Source,
+        "DerivedHandle" => Role::Derived,
         "Accessor" => Role::Accessor,
         _ => return None,
     };

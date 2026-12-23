@@ -38,8 +38,10 @@ TYPES: list[tuple[str, str, str]] = [
     ("SubNodes", r"SubNodes|Ports|SubNodeRecord",
      "the sub-node box: reads of parents' sub-nodes and outputs (Ports before 1.0.0-rc.4, SubNodeRecord since)"),
     ("stamp record", r"Slots<\[Atomic<Stamp>; \d+\]>", "a plain node's stamp record, the smallest size"),
-    ("SourceNode<u64>", r"SourceNode<u64>", "a source node's handle"),
-    ("DerivedNode<u64>", r"DerivedNode<u64>", "a derived node's handle"),
+    ("SourceHandle<u64>", r"SourceHandle<u64>|SourceNode<u64>",
+     "a source node's handle (SourceNode before 1.0.0-rc.4)"),
+    ("DerivedHandle<u64>", r"DerivedHandle<u64>|DerivedNode<u64>",
+     "a derived node's handle (DerivedNode before 1.0.0-rc.4)"),
     ("Accessor<u64>", r"Accessor<u64>", "a read-only handle"),
     ("Ref<u64>", r"Ref<u64>", "a value read"),
     ("HandleCount", r"HandleCount", "a handle's share of its node's count"),
@@ -101,7 +103,7 @@ pub fn probe() {
 # Frames the heap is charged to: lithia's and the hold program's own.
 OURS: str = r"lithia|\bhold::"
 HOLD: str = """#![allow(warnings)]
-use lithia::{SourceNode, node};
+use lithia::node;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 /// How many nodes a creator's run makes, read in its body rather than captured.
@@ -114,8 +116,9 @@ async fn main() {
     let kind: String = args[1].clone();
     let count: u64 = args[2].parse::<u64>().unwrap();
     COUNT.store(count, Ordering::SeqCst);
-    let parent: SourceNode<u64> = node!(0u64);
-    let target: SourceNode<u64> = node!(0u64);
+    // Untyped, as the handle's name differs across the versions profiled (SourceNode before 1.0.0-rc.4).
+    let parent = node!(0u64);
+    let target = node!(0u64);
     // One creator whose run makes every node, for the kinds that only a run creates.
     match kind.as_str() {
         "keyed" => std::mem::forget(node!(|parent| {

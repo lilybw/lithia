@@ -8,12 +8,12 @@ use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
 use futures_core::stream::FusedStream;
-use lithia::{Accessor, Changes, DerivedNode, NodeId, Ref, Setter, Site, SourceNode, State, Unsettable, node};
+use lithia::{Accessor, Changes, DerivedHandle, NodeId, Ref, Setter, Site, SourceHandle, State, Unsettable, node};
 
 #[lithia::test]
 async fn every_handle_and_view_of_a_node_shares_its_id() {
-    let count: SourceNode<u32> = node!(3);
-    let doubled: DerivedNode<u32> = node!(|count| *count.get() * 2);
+    let count: SourceHandle<u32> = node!(3);
+    let doubled: DerivedHandle<u32> = node!(|count| *count.get() * 2);
     let ids: [NodeId; 4] = [count.id(), count.clone().id(), count.accessor().id(), count.setter().id()];
     assert!(ids.iter().all(|id: &NodeId| *id == count.id()));
     assert_eq!(doubled.accessor().id(), doubled.id());
@@ -26,7 +26,7 @@ async fn every_handle_and_view_of_a_node_shares_its_id() {
 
 #[lithia::test]
 async fn each_output_has_an_id_of_its_own_and_a_sub_graph_its_host_nodes() {
-    let count: SourceNode<u32> = node!(3);
+    let count: SourceHandle<u32> = node!(3);
     let split = node!(|count| (low, high) {
         emit { low: *count.get() % 10, high: *count.get() / 10 };
     });
@@ -46,8 +46,8 @@ async fn each_output_has_an_id_of_its_own_and_a_sub_graph_its_host_nodes() {
 
 #[lithia::test]
 async fn views_convert_from_the_handles_that_grant_them() {
-    let count: SourceNode<u32> = node!(3);
-    let doubled: DerivedNode<u32> = node!(|count| *count.get() * 2);
+    let count: SourceHandle<u32> = node!(3);
+    let doubled: DerivedHandle<u32> = node!(|count| *count.get() * 2);
     let reader: Accessor<u32> = Accessor::from(&count);
     let writer: Setter<u32> = (&count).into();
     let derived_reader: Accessor<u32> = doubled.clone().into();
@@ -64,11 +64,11 @@ async fn views_convert_from_the_handles_that_grant_them() {
 
 #[lithia::test]
 async fn a_read_computes_iterates_and_converts_as_its_value() {
-    let count: SourceNode<u32> = node!(6);
-    let step: SourceNode<u32> = node!(4);
-    let flag: SourceNode<bool> = node!(true);
-    let rows: SourceNode<Vec<u32>> = node!(vec![1, 2, 3]);
-    let shift: SourceNode<i64> = node!(-3);
+    let count: SourceHandle<u32> = node!(6);
+    let step: SourceHandle<u32> = node!(4);
+    let flag: SourceHandle<bool> = node!(true);
+    let rows: SourceHandle<Vec<u32>> = node!(vec![1, 2, 3]);
+    let shift: SourceHandle<i64> = node!(-3);
     assert_eq!(count.get() + 1, 7);
     assert_eq!(count.get() - step.get(), 2);
     assert_eq!(count.get() * &step.get(), 24);
@@ -93,7 +93,7 @@ async fn a_read_computes_iterates_and_converts_as_its_value() {
 
 #[lithia::test]
 async fn a_stream_is_terminated_once_it_has_ended() {
-    let count: SourceNode<u32> = node!(3);
+    let count: SourceHandle<u32> = node!(3);
     let mut stream: Changes<u32> = count.changes();
     assert!(!stream.is_terminated());
     assert_eq!(stream.next().await.as_deref(), Some(&3));
@@ -104,14 +104,14 @@ async fn a_stream_is_terminated_once_it_has_ended() {
 }
 
 /// A node that fails once `n` is set above zero, for its `Failure`'s site.
-fn failing(n: &SourceNode<u32>) -> DerivedNode<u32> {
+fn failing(n: &SourceHandle<u32>) -> DerivedHandle<u32> {
     node!(|n| {
         assert!(*n.get() == 0, "failed on purpose");
         0
     })
 }
 
-fn failure_site(node: &DerivedNode<u32>) -> Site {
+fn failure_site(node: &DerivedHandle<u32>) -> Site {
     assert_eq!(node.node.state().get(), State::Failed);
     match &*node.node.error().get() {
         Some(failure) => failure.site,
@@ -121,9 +121,9 @@ fn failure_site(node: &DerivedNode<u32>) -> Site {
 
 #[lithia::test]
 async fn sites_compare_and_hash_by_where_their_calls_are() {
-    let n: SourceNode<u32> = node!(0);
-    let (first, second): (DerivedNode<u32>, DerivedNode<u32>) = (failing(&n), failing(&n));
-    let elsewhere: DerivedNode<u32> = node!(|n| {
+    let n: SourceHandle<u32> = node!(0);
+    let (first, second): (DerivedHandle<u32>, DerivedHandle<u32>) = (failing(&n), failing(&n));
+    let elsewhere: DerivedHandle<u32> = node!(|n| {
         assert!(*n.get() == 0, "failed on purpose");
         0
     });

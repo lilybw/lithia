@@ -213,7 +213,7 @@ mod tests {
     /// Each attribute's expansion, given no attribute, tokio's with arguments, one that pauses the clock
     /// and one through a re-export, in `snapshots/` beside its input.
     const CASES: &[(&str, Entry, &str, &str)] = &[
-        ("attr_main", Entry::Main, "", "async fn main() { let n: SourceNode<u32> = node!(0); }"),
+        ("attr_main", Entry::Main, "", "async fn main() { let n: SourceHandle<u32> = node!(0); }"),
         (
             "attr_main_tokio",
             Entry::Main,

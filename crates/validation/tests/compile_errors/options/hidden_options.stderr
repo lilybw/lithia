@@ -1,14 +1,14 @@
 error: names starting with `__lithia` are node!'s own
-  --> tests/compile_errors/options/hidden_options.rs:16:45
+  --> tests/compile_errors/options/hidden_options.rs:16:47
    |
-16 |     let _a: SourceNode<u32> = node!(5u32, { __lithia_name: ("Spoofed", "app@spoofed") });
-   |                                             ^^^^^^^^^^^^^
+16 |     let _a: SourceHandle<u32> = node!(5u32, { __lithia_name: ("Spoofed", "app@spoofed") });
+   |                                               ^^^^^^^^^^^^^
 
 error: names starting with `__lithia` are node!'s own
-  --> tests/compile_errors/options/hidden_options.rs:17:45
+  --> tests/compile_errors/options/hidden_options.rs:17:47
    |
-17 |     let _b: SourceNode<u32> = node!(5u32, { __lithia_holds: ::core::marker::PhantomData::<u32> });
-   |                                             ^^^^^^^^^^^^^^
+17 |     let _b: SourceHandle<u32> = node!(5u32, { __lithia_holds: ::core::marker::PhantomData::<u32> });
+   |                                               ^^^^^^^^^^^^^^
 
 error: names starting with `__lithia` are node!'s own
   --> tests/compile_errors/options/hidden_options.rs:18:38
@@ -22,13 +22,13 @@ error: names starting with `__lithia` are node!'s own
 11 |         node!(5u32, { __lithia_name: ("Spoofed", "app@spoofed") })
    |                       ^^^^^^^^^^^^^
 ...
-19 |     let _d: SourceNode<u32> = spoofed!();
-   |                               ---------- in this macro invocation
+19 |     let _d: SourceHandle<u32> = spoofed!();
+   |                                 ---------- in this macro invocation
    |
    = note: this error originates in the macro `spoofed` (in Nightly builds, run with -Z macro-backtrace for more info)
 
 error: unknown option `__name`; expected one of init, equals, no_equals, key, batches, resilience, disposed
-  --> tests/compile_errors/options/hidden_options.rs:20:45
+  --> tests/compile_errors/options/hidden_options.rs:20:47
    |
-20 |     let _e: SourceNode<u32> = node!(5u32, { __name: ("Spoofed", "app@spoofed") });
-   |                                             ^^^^^^
+20 |     let _e: SourceHandle<u32> = node!(5u32, { __name: ("Spoofed", "app@spoofed") });
+   |                                               ^^^^^^

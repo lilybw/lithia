@@ -4,7 +4,7 @@
 //! Case CB: a source output is a source node: a write never stops the body, the body's next emit replaces it, the later
 //! of the two is kept, and a write after creation replaces the creation run's emits (spec §3.7).
 
-use lithia::{Readable, SourceNode, node};
+use lithia::{Readable, SourceHandle, node};
 use tokio::sync::mpsc;
 
 /// Waits for `node` to hold `want`, through its stream: a body that keeps running never settles.
@@ -33,7 +33,7 @@ async fn case_cb_a_write_to_an_output_never_stops_the_body() {
     meter.level.set(1); // written from outside: the body keeps running
     lithia::flush().await;
     assert_eq!((*meter.level.get(), *meter.peak.get()), (1, 4));
-    let level: SourceNode<u32> = meter.level.clone(); // an output is a source node
+    let level: SourceHandle<u32> = meter.level.clone(); // an output is a source node
     level.update(|v: &u32| v + 1);
     lithia::flush().await;
     assert_eq!(*meter.level.get(), 2);

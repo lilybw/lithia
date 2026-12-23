@@ -6,7 +6,7 @@
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use lithia::{Changes, DerivedNode, ErrorReader, Failure, Site, SourceNode, State, node};
+use lithia::{Changes, DerivedHandle, ErrorReader, Failure, Site, SourceHandle, State, node};
 use tracing::Level;
 
 use lithia_test::{Captured, events, find};
@@ -17,9 +17,9 @@ fn site_of(error: ErrorReader) -> Option<Site> {
 
 #[lithia::test]
 async fn a_site_records_where_the_node_was_created() {
-    let n: SourceNode<u32> = node!(1);
+    let n: SourceHandle<u32> = node!(1);
     let line: u32 = line!() + 1;
-    let failing: DerivedNode<u32> = node!(|n| {
+    let failing: DerivedHandle<u32> = node!(|n| {
         if *n.get() > 0 {
             panic!("site probe")
         }
@@ -41,8 +41,8 @@ async fn a_site_records_where_the_node_was_created() {
 #[lithia::test]
 async fn a_panicking_run_warns_with_its_site_and_message() {
     let _ = events();
-    let n: SourceNode<u32> = node!(0);
-    let _boom: DerivedNode<u32> = node!(|n| if *n.get() == 1 { panic!("warn-probe-7781") } else { 0 });
+    let n: SourceHandle<u32> = node!(0);
+    let _boom: DerivedHandle<u32> = node!(|n| if *n.get() == 1 { panic!("warn-probe-7781") } else { 0 });
     lithia::flush().await;
     n.set(1);
     lithia::flush().await;
@@ -65,9 +65,9 @@ async fn a_node_freed_before_its_first_run_warns() {
 #[lithia::test]
 async fn cuts_warn_for_value_holders_and_debug_for_effects() {
     let _ = events();
-    let x: SourceNode<i32> = node!(0);
+    let x: SourceHandle<i32> = node!(0);
     let line: String = format!("diagnostics.rs:{}", line!() + 1);
-    let clamp: DerivedNode<bool> = node!(|x| {
+    let clamp: DerivedHandle<bool> = node!(|x| {
         let over: bool = *x.get() > 10;
         if over {
             x.set(10);
@@ -82,9 +82,9 @@ async fn cuts_warn_for_value_holders_and_debug_for_effects() {
     assert!(event.is_some());
     drop(clamp);
 
-    let y: SourceNode<i32> = node!(0);
+    let y: SourceHandle<i32> = node!(0);
     let line: String = format!("diagnostics.rs:{}", line!() + 1);
-    let _effect: DerivedNode<()> = node!(|y| if *y.get() > 10 {
+    let _effect: DerivedHandle<()> = node!(|y| if *y.get() > 10 {
         y.set(10);
     });
     y.set(15);
@@ -96,11 +96,11 @@ async fn cuts_warn_for_value_holders_and_debug_for_effects() {
 #[lithia::test]
 async fn an_unattributed_loop_triggers_the_rerun_rate_warning() {
     let _ = events();
-    let n: SourceNode<u32> = node!(0);
+    let n: SourceHandle<u32> = node!(0);
     // A task the body spawns writes with an empty writer set, so nothing attributes this loop.
     let line: String = format!("diagnostics.rs:{}", line!() + 1);
-    let holder: DerivedNode<()> = node!(|n| {
-        let again: SourceNode<u32> = (*n).clone();
+    let holder: DerivedHandle<()> = node!(|n| {
+        let again: SourceHandle<u32> = (*n).clone();
         lithia::spawn(async move { again.update(|v: &u32| v + 1) });
     });
     let _ = tokio::time::timeout(Duration::from_millis(100), lithia::flush()).await;
@@ -115,12 +115,12 @@ async fn an_unattributed_loop_triggers_the_rerun_rate_warning() {
 #[lithia::test(tokio::test(flavor = "multi_thread", worker_threads = 2))]
 async fn a_whole_batches_join_runs_once_input_has_kept_it_waiting_too_long() {
     let _ = events();
-    let a: SourceNode<u32> = node!(0);
-    let b: SourceNode<u32> = node!(0);
+    let a: SourceHandle<u32> = node!(0);
+    let b: SourceHandle<u32> = node!(0);
     // `slow` holds `b`'s epoch at the gate, so the join keeps waiting for it.
     let (open, gate): (std::sync::mpsc::Sender<()>, std::sync::mpsc::Receiver<()>) = std::sync::mpsc::channel();
     let gate: Arc<Mutex<std::sync::mpsc::Receiver<()>>> = Arc::new(Mutex::new(gate));
-    let slow: DerivedNode<u32> = node!(|b| {
+    let slow: DerivedHandle<u32> = node!(|b| {
         let value: u32 = *b.get();
         if value > 0 {
             // Blocking hands the worker's queue on, or a run tokio queued behind this one waits too.
@@ -132,7 +132,7 @@ async fn a_whole_batches_join_runs_once_input_has_kept_it_waiting_too_long() {
     });
     let runs: Arc<std::sync::atomic::AtomicU32> = Arc::new(std::sync::atomic::AtomicU32::new(0));
     let line: String = format!("diagnostics.rs:{}", line!() + 1);
-    let join: DerivedNode<u32> = node!(
+    let join: DerivedHandle<u32> = node!(
         |a, slow| {
             runs.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
             *a.get() + *slow.get()
@@ -169,10 +169,10 @@ const UNREAD: &str = "nothing reads it";
 #[lithia::test]
 async fn a_memo_that_loses_its_last_child_warns_that_nothing_reads_it() {
     let _ = events();
-    let input: SourceNode<u32> = node!(0);
+    let input: SourceHandle<u32> = node!(0);
     let line: String = format!("diagnostics.rs:{}", line!() + 1);
-    let memo: DerivedNode<u32> = node!(|input| *input.get() + 1);
-    let reader: DerivedNode<()> = node!(|memo| {
+    let memo: DerivedHandle<u32> = node!(|input| *input.get() + 1);
+    let reader: DerivedHandle<()> = node!(|memo| {
         let _ = memo.get();
     });
     lithia::flush().await;
@@ -189,9 +189,9 @@ async fn a_memo_that_loses_its_last_child_warns_that_nothing_reads_it() {
 #[lithia::test]
 async fn a_memo_that_loses_its_last_stream_warns_that_nothing_reads_it() {
     let _ = events();
-    let input: SourceNode<u32> = node!(0);
+    let input: SourceHandle<u32> = node!(0);
     let line: String = format!("diagnostics.rs:{}", line!() + 1);
-    let memo: DerivedNode<u32> = node!(|input| *input.get() + 1);
+    let memo: DerivedHandle<u32> = node!(|input| *input.get() + 1);
     let stream: Changes<u32> = memo.changes();
     lithia::flush().await;
     drop(memo);
@@ -205,11 +205,11 @@ async fn a_memo_that_loses_its_last_stream_warns_that_nothing_reads_it() {
 #[lithia::test]
 async fn a_memo_that_loses_its_last_child_by_edge_alone_warns_too() {
     let _ = events();
-    let input: SourceNode<u32> = node!(0);
+    let input: SourceHandle<u32> = node!(0);
     let line: String = format!("diagnostics.rs:{}", line!() + 1);
-    let memo: DerivedNode<u32> = node!(|input| *input.get() + 1);
+    let memo: DerivedHandle<u32> = node!(|input| *input.get() + 1);
     // Its body never reads the memo, so only the edge makes it a reader.
-    let child: DerivedNode<()> = node!(|memo| {});
+    let child: DerivedHandle<()> = node!(|memo| {});
     lithia::flush().await;
     drop(memo);
     lithia::flush().await;
@@ -234,8 +234,8 @@ async fn a_panicking_subscriber_leaves_lithia_working() {
     let subscriber: tracing_subscriber::layer::Layered<PanickingLayer, tracing_subscriber::Registry> =
         tracing_subscriber::registry().with(PanickingLayer);
     let _default: tracing::subscriber::DefaultGuard = tracing::subscriber::set_default(subscriber);
-    let n: SourceNode<u32> = node!(0);
-    let checked: DerivedNode<u32> = node!(|n| {
+    let n: SourceHandle<u32> = node!(0);
+    let checked: DerivedHandle<u32> = node!(|n| {
         let value: u32 = *n.get();
         assert_ne!(value, 1, "the body refuses 1");
         value
@@ -263,9 +263,9 @@ impl Drop for PanicsOnDrop {
 #[lithia::test]
 async fn a_comparator_whose_drop_panics_is_reported_not_raised() {
     let _ = events();
-    let input: SourceNode<u32> = node!(1);
+    let input: SourceHandle<u32> = node!(1);
     let state: PanicsOnDrop = PanicsOnDrop;
-    let node: DerivedNode<u32> = node!(
+    let node: DerivedHandle<u32> = node!(
         |input| *input.get(),
         {
             equals: move |a: &u32, b: &u32| {
@@ -288,10 +288,10 @@ async fn a_comparator_whose_drop_panics_is_reported_not_raised() {
 
 #[lithia::test]
 async fn failures_and_sites_format_their_parts() {
-    let root: SourceNode<u32> = node!(0);
+    let root: SourceHandle<u32> = node!(0);
     let line: u32 = line!() + 1;
-    let failing: DerivedNode<u32> = node!(|root| if *root.get() == 0 { panic!("format-probe-7784") } else { 0 });
-    let through: DerivedNode<u32> = node!(|failing| *failing.get(), { resilience: NONE });
+    let failing: DerivedHandle<u32> = node!(|root| if *root.get() == 0 { panic!("format-probe-7784") } else { 0 });
+    let through: DerivedHandle<u32> = node!(|failing| *failing.get(), { resilience: NONE });
     lithia::flush().await;
     let Some(own) = (*failing.node.error().get()).clone() else { panic!("the body panicked") };
     assert_eq!(own.to_string(), format!("{} ({})", own.message, own.site));
@@ -311,10 +311,10 @@ async fn failures_and_sites_format_their_parts() {
 #[lithia::test]
 async fn parent_failures_and_ghost_reads_report_at_debug() {
     let _ = events();
-    let root: SourceNode<u32> = node!(0);
-    let failing: DerivedNode<u32> = node!(|root| if *root.get() == 0 { panic!("parent-probe-7785") } else { 0 });
+    let root: SourceHandle<u32> = node!(0);
+    let failing: DerivedHandle<u32> = node!(|root| if *root.get() == 0 { panic!("parent-probe-7785") } else { 0 });
     let line: String = format!("diagnostics.rs:{}", line!() + 1);
-    let through: DerivedNode<u32> = node!(|failing| *failing.get(), { resilience: NONE });
+    let through: DerivedHandle<u32> = node!(|failing| *failing.get(), { resilience: NONE });
     lithia::flush().await;
     assert!(through.node.state().get() == State::Failed);
     let event: Option<Captured> =
@@ -323,7 +323,7 @@ async fn parent_failures_and_ghost_reads_report_at_debug() {
     assert!(event.is_some());
 
     let line: String = format!("diagnostics.rs:{}", line!() + 1);
-    let masked: SourceNode<u32> = node!(7, { disposed: MASK });
+    let masked: SourceHandle<u32> = node!(7, { disposed: MASK });
     lithia::dispose(&masked);
     assert_eq!(*masked.get(), 7);
     let event: Option<Captured> =
@@ -334,9 +334,9 @@ async fn parent_failures_and_ghost_reads_report_at_debug() {
 #[lithia::test]
 async fn superseded_runs_and_falls_of_support_report_at_trace() {
     let _ = events();
-    let input: SourceNode<u32> = node!(0);
+    let input: SourceHandle<u32> = node!(0);
     let line: String = format!("diagnostics.rs:{}", line!() + 1);
-    let slow: DerivedNode<u32> = node!(async |input| {
+    let slow: DerivedHandle<u32> = node!(async |input| {
         let value: u32 = *input.get();
         tokio::time::sleep(Duration::from_millis(if value == 1 { 500 } else { 0 })).await;
         value
@@ -354,7 +354,7 @@ async fn superseded_runs_and_falls_of_support_report_at_trace() {
     assert!(run.starts_with(|c: char| c.is_ascii_digit()), "the run counter: {}", event.text);
 
     const WATCHERS: usize = 23;
-    let hub: SourceNode<u32> = node!(0);
+    let hub: SourceHandle<u32> = node!(0);
     for _ in 0..WATCHERS {
         node!(|hub| {
             let _ = hub.get();
@@ -394,9 +394,9 @@ async fn the_rerun_rate_warns_once_a_window_passes_the_threshold() {
     let _ = events();
     let Some(threshold) = test_rerun_rate() else { return };
     let started: std::time::Instant = std::time::Instant::now();
-    let n: SourceNode<u32> = node!(0);
+    let n: SourceHandle<u32> = node!(0);
     let line: String = format!("diagnostics.rs:{}", line!() + 1);
-    let watcher: DerivedNode<u32> = node!(|n| *n.get());
+    let watcher: DerivedHandle<u32> = node!(|n| *n.get());
     lithia::flush().await; // run 1
     for value in 1..threshold {
         n.set(value);
@@ -423,9 +423,9 @@ async fn the_rerun_rate_warns_once_a_window_passes_the_threshold() {
 async fn the_rerun_rate_counts_runs_within_one_second() {
     let _ = events();
     let Some(threshold) = test_rerun_rate() else { return };
-    let n: SourceNode<u32> = node!(0);
+    let n: SourceHandle<u32> = node!(0);
     let line: String = format!("diagnostics.rs:{}", line!() + 1);
-    let _watcher: DerivedNode<u32> = node!(|n| *n.get());
+    let _watcher: DerivedHandle<u32> = node!(|n| *n.get());
     lithia::flush().await;
     for value in 1..threshold * 6 / 10 {
         n.set(value);
@@ -446,11 +446,11 @@ async fn the_rerun_rate_threshold_comes_from_the_environment() {
     if test_rerun_rate().is_none() {
         return;
     }
-    let n: SourceNode<u32> = node!(0);
+    let n: SourceHandle<u32> = node!(0);
     // A few thousand runs a second: over the tests' threshold, far under the default.
     let line: String = format!("diagnostics.rs:{}", line!() + 1);
-    let holder: DerivedNode<()> = node!(|n| {
-        let again: SourceNode<u32> = (*n).clone();
+    let holder: DerivedHandle<()> = node!(|n| {
+        let again: SourceHandle<u32> = (*n).clone();
         lithia::spawn(async move {
             let until: std::time::Instant = std::time::Instant::now() + Duration::from_micros(250);
             while std::time::Instant::now() < until {
@@ -467,15 +467,15 @@ async fn the_rerun_rate_threshold_comes_from_the_environment() {
 #[lithia::test]
 async fn a_memo_whose_last_reader_was_a_finished_block_warns_that_nothing_reads_it() {
     let _ = events();
-    let input: SourceNode<u32> = node!(0);
+    let input: SourceHandle<u32> = node!(0);
     let line: String = format!("diagnostics.rs:{}", line!() + 1);
-    let memo: DerivedNode<u32> = node!(|input| *input.get() + 1);
-    let held: DerivedNode<u32> = memo.clone();
+    let memo: DerivedHandle<u32> = node!(|input| *input.get() + 1);
+    let held: DerivedHandle<u32> = memo.clone();
     drop(memo);
     let (done, finished): (tokio::sync::oneshot::Sender<u32>, tokio::sync::oneshot::Receiver<u32>) =
         tokio::sync::oneshot::channel();
     // A one-shot block takes the memo's last handle; once it ends, nothing reads the memo.
-    let block: SourceNode<()> = node!(async move {
+    let block: SourceHandle<()> = node!(async move {
         let _ = done.send(*held.get());
     });
     let _ = finished.await.unwrap();
@@ -488,13 +488,13 @@ async fn a_memo_whose_last_reader_was_a_finished_block_warns_that_nothing_reads_
 async fn a_block_polled_twice_or_yielding_was_under_way_and_never_warns_when_freed() {
     let _ = events();
     let line: String = format!("diagnostics.rs:{}", line!() + 1);
-    let twice: SourceNode<u32> = node!(async {
+    let twice: SourceHandle<u32> = node!(async {
         tokio::time::sleep(Duration::from_millis(2)).await;
         tokio::time::sleep(Duration::from_millis(2)).await;
         std::future::pending::<u32>().await
     });
     let yield_line: String = format!("diagnostics.rs:{}", line!() + 1);
-    let yielding: SourceNode<u32> = node!(async {
+    let yielding: SourceHandle<u32> = node!(async {
         yield 1;
         std::future::pending::<()>().await;
     });
@@ -510,8 +510,8 @@ async fn a_block_polled_twice_or_yielding_was_under_way_and_never_warns_when_fre
 #[lithia::test]
 async fn a_cut_at_a_seed_names_the_node_written() {
     events(); // collects from here on
-    let n: SourceNode<u32> = node!(0);
-    let _holder: DerivedNode<Option<DerivedNode<()>>> = node!(|n| { Some(node!(|n| n.update(|v: &u32| v + 1))) });
+    let n: SourceHandle<u32> = node!(0);
+    let _holder: DerivedHandle<Option<DerivedHandle<()>>> = node!(|n| { Some(node!(|n| n.update(|v: &u32| v + 1))) });
     lithia::flush().await;
     assert_eq!(*n.get(), 1);
     let here: &str = "a_cut_at_a_seed_names_the_node_written";
@@ -532,16 +532,16 @@ async fn a_cut_at_a_seed_names_the_node_written() {
 #[lithia::test]
 async fn a_run_that_makes_two_nodes_with_one_key_at_one_site_is_warned_once() {
     let _ = events();
-    let trigger: SourceNode<u32> = node!(0);
+    let trigger: SourceHandle<u32> = node!(0);
     let same_line: String = format!("diagnostics.rs:{}", line!() + 3);
-    let _same: DerivedNode<Vec<SourceNode<u32>>> = node!(|trigger| {
+    let _same: DerivedHandle<Vec<SourceHandle<u32>>> = node!(|trigger| {
         let t: u32 = *trigger.get();
-        (0..2).map(|_: u32| node!(t, { key: 0u8 })).collect::<Vec<SourceNode<u32>>>()
+        (0..2).map(|_: u32| node!(t, { key: 0u8 })).collect::<Vec<SourceHandle<u32>>>()
     });
     let apart_line: String = format!("diagnostics.rs:{}", line!() + 3);
-    let _apart: DerivedNode<Vec<SourceNode<u32>>> = node!(|trigger| {
+    let _apart: DerivedHandle<Vec<SourceHandle<u32>>> = node!(|trigger| {
         let t: u32 = *trigger.get();
-        (0..2u8).map(|key: u8| node!(t, { key: key })).collect::<Vec<SourceNode<u32>>>()
+        (0..2u8).map(|key: u8| node!(t, { key: key })).collect::<Vec<SourceHandle<u32>>>()
     });
     lithia::flush().await;
     let text: &str = "created two nodes with the same key";

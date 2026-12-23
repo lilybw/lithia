@@ -7,20 +7,20 @@
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU32, Ordering};
 
-use lithia::{DerivedNode, Failure, SourceNode, State, node};
+use lithia::{DerivedHandle, Failure, SourceHandle, State, node};
 
 #[lithia::test]
 async fn case_cr_failure_kept_while_causes_stay() {
-    let n: SourceNode<u32> = node!(1);
-    let q: SourceNode<u32> = node!(0);
-    let failing: DerivedNode<u32> = node!(|n| {
+    let n: SourceHandle<u32> = node!(1);
+    let q: SourceHandle<u32> = node!(0);
+    let failing: DerivedHandle<u32> = node!(|n| {
         let value: u32 = *n.get();
         assert!(value == 0, "the parent refuses {value}");
         value
     });
-    let strict: DerivedNode<u32> = node!(|failing, q| *failing.get() + *q.get(), { resilience: NONE });
+    let strict: DerivedHandle<u32> = node!(|failing, q| *failing.get() + *q.get(), { resilience: NONE });
     let runs: Arc<AtomicU32> = Arc::new(AtomicU32::new(0));
-    let reader: DerivedNode<bool> = node!(|strict.node.error() as error| {
+    let reader: DerivedHandle<bool> = node!(|strict.node.error() as error| {
         runs.fetch_add(1, Ordering::SeqCst);
         error.get().is_some()
     });

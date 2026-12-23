@@ -3,13 +3,13 @@
 
 //! Case AC: a ghost with a surviving child (spec §10.4).
 
-use lithia::{DerivedNode, SourceNode, State, node};
+use lithia::{DerivedHandle, SourceHandle, State, node};
 
 #[lithia::test]
 async fn case_ac_ghost_with_a_surviving_child() {
-    let kept: SourceNode<i32> = node!(1);
-    let doomed: SourceNode<i32> = node!(10, { disposed: PEND });
-    let both: DerivedNode<i32> = node!(|kept, doomed| *kept.get() + *doomed.get());
+    let kept: SourceHandle<i32> = node!(1);
+    let doomed: SourceHandle<i32> = node!(10, { disposed: PEND });
+    let both: DerivedHandle<i32> = node!(|kept, doomed| *kept.get() + *doomed.get());
     lithia::flush().await;
     lithia::dispose(&doomed); // `both` survives through `kept` (spec §10.4)
     lithia::flush().await;

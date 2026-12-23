@@ -49,7 +49,7 @@
 //! # let _ = node!(b: 2u32);
 //! ```
 
-use lithia::{DerivedNode, SourceNode, node};
+use lithia::{DerivedHandle, SourceHandle, node};
 
 lithia::types!();
 
@@ -65,8 +65,8 @@ pub fn plot(start: u32) -> Plot {
 }
 
 /// A derived host-node of its own type, with an output.
-pub fn till(n: &SourceNode<u32>) -> Till {
-    let n: SourceNode<u32> = n.clone();
+pub fn till(n: &SourceHandle<u32>) -> Till {
+    let n: SourceHandle<u32> = n.clone();
     let till: Till = node!(|n|: u64 (pub coins: u32) { emit { coins: *n.get() }; u64::from(*n.get()) * 100 });
     till
 }
@@ -88,7 +88,7 @@ pub fn values(x: u32) -> PlotDto {
 }
 
 /// The area of a plot's size, derived from the nested type's fields.
-pub fn area(plot: &Plot) -> DerivedNode<u32> {
+pub fn area(plot: &Plot) -> DerivedHandle<u32> {
     let size: plot::Size = plot.size.clone();
     node!(|size.w as w, size.h as h| *w.get() * *h.get())
 }

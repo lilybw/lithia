@@ -6,15 +6,15 @@
 
 use std::sync::{Arc, Mutex};
 
-use lithia::{DerivedNode, SourceNode, State, node};
+use lithia::{DerivedHandle, SourceHandle, State, node};
 use tokio::sync::oneshot;
 
 #[lithia::test]
 async fn case_l_yield() {
     let (tx, rx): (oneshot::Sender<()>, oneshot::Receiver<()>) = oneshot::channel();
     let gate: Arc<Mutex<Option<oneshot::Receiver<()>>>> = Arc::new(Mutex::new(Some(rx)));
-    let url: SourceNode<String> = node!("a".to_string());
-    let status: DerivedNode<String> = node!(async |url| {
+    let url: SourceHandle<String> = node!("a".to_string());
+    let status: DerivedHandle<String> = node!(async |url| {
         yield "loading".to_string();
         let rx: Option<oneshot::Receiver<()>> = gate.lock().unwrap().take();
         if let Some(rx) = rx {

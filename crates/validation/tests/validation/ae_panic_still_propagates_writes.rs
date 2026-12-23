@@ -3,13 +3,13 @@
 
 //! Case AE: a panicking body still propagates its writes (spec §6.2, §9.1).
 
-use lithia::{DerivedNode, SourceNode, State, node};
+use lithia::{DerivedHandle, SourceHandle, State, node};
 
 #[lithia::test]
 async fn case_ae_panic_still_propagates_writes() {
-    let go: SourceNode<bool> = node!(false);
-    let log: SourceNode<Vec<&'static str>> = node!(Vec::new());
-    let faulty: DerivedNode<()> = node!(|go| {
+    let go: SourceHandle<bool> = node!(false);
+    let log: SourceHandle<Vec<&'static str>> = node!(Vec::new());
+    let faulty: DerivedHandle<()> = node!(|go| {
         if *go.get() {
             log.update(|v: &Vec<&'static str>| {
                 let mut w: Vec<&'static str> = v.clone();
@@ -19,8 +19,8 @@ async fn case_ae_panic_still_propagates_writes() {
             panic!("boom");
         }
     });
-    let seen: SourceNode<usize> = node!(0);
-    let _reader: DerivedNode<()> = node!(|log| seen.set(log.get().len()));
+    let seen: SourceHandle<usize> = node!(0);
+    let _reader: DerivedHandle<()> = node!(|log| seen.set(log.get().len()));
     lithia::flush().await;
     go.set(true);
     lithia::flush().await;

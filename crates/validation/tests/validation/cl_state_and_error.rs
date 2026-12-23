@@ -7,13 +7,13 @@
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU32, Ordering};
 
-use lithia::{DerivedNode, Failure, SourceNode, State, StateReader, node};
+use lithia::{DerivedHandle, Failure, SourceHandle, State, StateReader, node};
 
 #[lithia::test(tokio::test(flavor = "multi_thread", worker_threads = 2))]
 async fn case_cl_state_and_error() {
-    let n: SourceNode<u32> = node!(4);
+    let n: SourceHandle<u32> = node!(4);
     let gate: Arc<tokio::sync::Notify> = Arc::new(tokio::sync::Notify::new());
-    let quotient: DerivedNode<u32> = node!(async |n| {
+    let quotient: DerivedHandle<u32> = node!(async |n| {
         let input: u32 = *n.get();
         assert!(input != 0, "divided by zero");
         if input == 5 {
@@ -22,15 +22,15 @@ async fn case_cl_state_and_error() {
         100 / input
     });
     let (states, errors, values): (Arc<AtomicU32>, Arc<AtomicU32>, Arc<AtomicU32>) = Default::default();
-    let state: DerivedNode<State> = node!(|quotient.node.state() as state| {
+    let state: DerivedHandle<State> = node!(|quotient.node.state() as state| {
         states.fetch_add(1, Ordering::SeqCst);
         *state.get()
     }, { init: State::Pending });
-    let failed: DerivedNode<bool> = node!(|quotient.node.error()| {
+    let failed: DerivedHandle<bool> = node!(|quotient.node.error()| {
         errors.fetch_add(1, Ordering::SeqCst);
         quotient.node.error().get().is_some()
     });
-    let value: DerivedNode<u32> = node!(|quotient| {
+    let value: DerivedHandle<u32> = node!(|quotient| {
         values.fetch_add(1, Ordering::SeqCst);
         *quotient.get()
     });

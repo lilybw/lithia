@@ -9,7 +9,7 @@ use std::sync::Arc;
 use tokio::runtime::Handle;
 
 use crate::access::sub_nodes::SubNodeSet;
-use crate::api::handle::{DerivedNode, NodeHandle, SourceNode};
+use crate::api::handle::{DerivedHandle, NodeHandle, SourceHandle};
 use crate::api::options::{Equals, Options};
 use crate::api::site::SiteKey;
 use crate::engine::context;
@@ -366,7 +366,7 @@ pub(super) fn source_node<K: NodeValue>(
     options: Options<K>,
     implicit: PickEquals<K>,
     outputs: Outputs,
-) -> SourceNode<K> {
+) -> SourceHandle<K> {
     let place: crate::engine::graph::place::Place<K> = crate::engine::graph::place::Place::Node(new_node(
         site,
         kind,
@@ -377,7 +377,7 @@ pub(super) fn source_node<K: NodeValue>(
         options.or_implicit(implicit),
         outputs,
     ));
-    SourceNode {
+    SourceHandle {
         node: crate::api::handle::node_of::NodeOf {
             inner: crate::api::handle::node_of::PlainNode::new(place, HandleCount::new(false)),
         },
@@ -396,7 +396,7 @@ pub(super) fn derived_node<K: NodeValue>(
     options: Options<K>,
     implicit: PickEquals<K>,
     outputs: Outputs,
-) -> DerivedNode<K> {
+) -> DerivedHandle<K> {
     let place: crate::engine::graph::place::Place<K> = crate::engine::graph::place::Place::Node(new_node(
         site,
         Kind::Derived,
@@ -407,7 +407,7 @@ pub(super) fn derived_node<K: NodeValue>(
         options.or_implicit(implicit),
         outputs,
     ));
-    DerivedNode {
+    DerivedHandle {
         node: crate::api::handle::node_of::NodeOf {
             inner: crate::api::handle::node_of::PlainNode::new(place, HandleCount::new(false)),
         },
@@ -421,13 +421,13 @@ pub fn source<K: NodeValue>(
     value: K,
     options: Options<K>,
     implicit: PickEquals<K>,
-) -> SourceNode<K> {
+) -> SourceHandle<K> {
     source_node(site, Kind::Source, &Captured::default(), value, None, options, implicit, Box::new([]))
 }
 
 /// A source node whose body may write `targets`, for the tests of support's counts.
 #[cfg(test)]
-pub(crate) fn source_writing(site: &'static Site, targets: &[NodeRef]) -> SourceNode<u32> {
+pub(crate) fn source_writing(site: &'static Site, targets: &[NodeRef]) -> SourceHandle<u32> {
     let mut captured: Captured = Captured::default();
     captured.0.extend(targets.iter().cloned());
     source_node(
@@ -452,7 +452,7 @@ pub fn source_async<K, F>(
     block: F,
     options: Options<K>,
     implicit: PickEquals<K>,
-) -> SourceNode<K>
+) -> SourceHandle<K>
 where
     K: NodeValue,
     F: Future<Output = K> + Send + 'static,
@@ -471,7 +471,7 @@ pub fn source_gen<K, G, F>(
     block: G,
     options: Options<K>,
     implicit: PickEquals<K>,
-) -> SourceNode<K>
+) -> SourceHandle<K>
 where
     K: NodeValue,
     G: FnOnce(Yielder<K>) -> F + Send + 'static,
@@ -499,7 +499,7 @@ pub fn derived<K, B>(
     body: B,
     options: Options<K>,
     implicit: PickEquals<K>,
-) -> DerivedNode<K>
+) -> DerivedHandle<K>
 where
     K: NodeValue,
     B: Fn() -> K + Send + Sync + 'static,
@@ -519,7 +519,7 @@ pub fn derived_async<K, B, F>(
     body: B,
     options: Options<K>,
     implicit: PickEquals<K>,
-) -> DerivedNode<K>
+) -> DerivedHandle<K>
 where
     K: NodeValue,
     B: Fn() -> F + Send + Sync + 'static,
@@ -540,7 +540,7 @@ pub fn derived_gen<K, B, F>(
     body: B,
     options: Options<K>,
     implicit: PickEquals<K>,
-) -> DerivedNode<K>
+) -> DerivedHandle<K>
 where
     K: NodeValue,
     B: Fn(Yielder<K>) -> F + Send + Sync + 'static,

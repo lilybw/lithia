@@ -59,7 +59,7 @@ pub fn types(input: TokenStream) -> TokenStream {
 }
 
 /// Runs `async fn main` under tokio's attribute, given or `tokio::main`, as a lithia task whose polls form batches.
-/// `#[lithia::main(tokio::main(flavor = "current_thread"))] async fn main() { let n: SourceNode<u32> = node!(0); }`
+/// `#[lithia::main(tokio::main(flavor = "current_thread"))] async fn main() { let n: SourceHandle<u32> = node!(0); }`
 #[proc_macro_attribute]
 pub fn main(args: TokenStream, item: TokenStream) -> TokenStream {
     krate::enter();

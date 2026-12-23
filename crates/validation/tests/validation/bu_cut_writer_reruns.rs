@@ -3,13 +3,13 @@
 
 //! Case BU: a cut writer reruns once its epoch has settled, leaving alone what it wrote (spec §7.4).
 
-use lithia::{DerivedNode, SourceNode, node};
+use lithia::{DerivedHandle, SourceHandle, node};
 
 #[lithia::test]
 async fn case_bu_a_cut_writer_reruns() {
-    let x: SourceNode<i32> = node!(0);
-    let doubled: DerivedNode<i32> = node!(|x| *x.get() * 2);
-    let over: DerivedNode<bool> = node!(|doubled| {
+    let x: SourceHandle<i32> = node!(0);
+    let doubled: DerivedHandle<i32> = node!(|x| *x.get() * 2);
+    let over: DerivedHandle<bool> = node!(|doubled| {
         let over: bool = *doubled.get() > 20;
         if over {
             x.set(10);

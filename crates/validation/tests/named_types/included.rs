@@ -4,7 +4,7 @@
 //! Sites in files the library `include!`s, one of the crate's and two its build script writes: names and node paths
 //! from the file, below the including module's, whose `types!()` defines the named ones unless the file calls its own.
 
-use lithia::{SourceNode, SubGraphType};
+use lithia::{SourceHandle, SubGraphType};
 use lithia_validation::{generated, generated_own, included};
 
 /// `SubGraphType`'s name and node path of a type, through a bound.
@@ -27,7 +27,7 @@ async fn an_included_files_sites_are_named_from_the_file_and_typed_by_the_includ
 async fn a_build_scripts_files_sites_are_typed_by_the_module_that_includes_them() {
     let made: generated::Made = generated::made();
     let level: generated::Level = generated::level();
-    let held: &SourceNode<u8> = &level;
+    let held: &SourceHandle<u8> = &level;
     lithia::flush().await;
     assert_eq!((*made.a.get(), *held.get()), (1, 2));
     assert_eq!(named(&made), ("Made", "lithia_validation::generated::made@made"));

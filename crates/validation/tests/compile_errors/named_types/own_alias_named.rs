@@ -4,7 +4,7 @@
 // lithia defines the types of nodes itself: a function's return type that is the module's own alias, or a name it
 // imports, names the `node!` it returns as a `let` would, and each is an error at `types!()` and at the `node!`
 // saying what the name is and how to mend it (spec §4.3, §4.6).
-use lithia::{DerivedNode, SourceNode, node};
+use lithia::{DerivedHandle, SourceHandle, node};
 
 lithia::types!();
 
@@ -15,9 +15,9 @@ mod shapes {
 #[allow(unused_imports)]
 use shapes::Spot;
 
-type Counter = DerivedNode<u64>;
+type Counter = DerivedHandle<u64>;
 
-fn counter(n: &SourceNode<u64>) -> Counter {
+fn counter(n: &SourceHandle<u64>) -> Counter {
     node!(|n| -> u64 { *n.get() * 2 })
 }
 
@@ -26,6 +26,6 @@ fn spot() -> Spot {
 }
 
 fn main() {
-    let n: SourceNode<u64> = node!(1u64);
+    let n: SourceHandle<u64> = node!(1u64);
     let _ = (counter(&n), spot());
 }

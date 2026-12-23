@@ -4,7 +4,7 @@
 //! The `lithia: falls` trace event: what an operation reports of the support counts that fell, the candidates
 //! they made and the rises it walked (spec §10.1). In a binary of its own, so no other test's operations count.
 
-use lithia::{DerivedNode, SourceNode, node};
+use lithia::{DerivedHandle, SourceHandle, node};
 use lithia_test::{Captured, events};
 use std::sync::{Arc, Mutex};
 
@@ -77,7 +77,7 @@ async fn an_operation_reports_the_falls_the_candidates_and_the_rises_it_had() {
 
     // Nothing fell and nothing rose: no report.
     let from: usize = mark();
-    let plain: SourceNode<u32> = node!(1);
+    let plain: SourceHandle<u32> = node!(1);
     plain.set(2);
     lithia::flush().await;
     let _ = lithia::testing::live_nodes().await;
@@ -86,7 +86,7 @@ async fn an_operation_reports_the_falls_the_candidates_and_the_rises_it_had() {
 
     // A hub's last anchor goes: its support falls, and each watcher's with it.
     const WATCHERS: u64 = 5;
-    let hub: SourceNode<u32> = node!(0);
+    let hub: SourceHandle<u32> = node!(0);
     for _ in 0..WATCHERS {
         node!(|hub| {
             let _ = hub.get();
@@ -102,9 +102,9 @@ async fn an_operation_reports_the_falls_the_candidates_and_the_rises_it_had() {
     assert_eq!(sum(&fell, |r: &Report| r.rises), 0, "{fell:?}");
 
     // A cycle only its own members support: the fall of its source makes candidates, which trials settle.
-    let x: SourceNode<u32> = node!(0);
-    let d: DerivedNode<u32> = node!(|x| *x.get() + 1);
-    let w: DerivedNode<()> = node!(|d| {
+    let x: SourceHandle<u32> = node!(0);
+    let d: DerivedHandle<u32> = node!(|x| *x.get() + 1);
+    let w: DerivedHandle<()> = node!(|d| {
         if *d.get() > 5 {
             x.set(0);
         }
@@ -120,9 +120,9 @@ async fn an_operation_reports_the_falls_the_candidates_and_the_rises_it_had() {
     assert_eq!(trials(from), vec![(1, 3, 3, false)], "one trial claims the cycle and lets all of it go");
 
     // A cycle one of whose nodes still has a handle: the trial claims it and keeps all of it.
-    let x: SourceNode<u32> = node!(0);
-    let d: DerivedNode<u32> = node!(|x| *x.get() + 1);
-    let w: DerivedNode<()> = node!(|d| {
+    let x: SourceHandle<u32> = node!(0);
+    let d: DerivedHandle<u32> = node!(|x| *x.get() + 1);
+    let w: DerivedHandle<()> = node!(|d| {
         if *d.get() > 5 {
             x.set(0);
         }
@@ -138,9 +138,9 @@ async fn an_operation_reports_the_falls_the_candidates_and_the_rises_it_had() {
     let _ = lithia::testing::live_nodes().await;
 
     // A temporary anchor on a supported node rises from zero, and its walk visits what is below.
-    let s: SourceNode<u32> = node!(0);
-    let trigger: SourceNode<u32> = node!(0);
-    let hub: DerivedNode<u32> = node!(|s| *s.get());
+    let s: SourceHandle<u32> = node!(0);
+    let trigger: SourceHandle<u32> = node!(0);
+    let hub: DerivedHandle<u32> = node!(|s| *s.get());
     for _ in 0..20 {
         node!(|hub| {
             let _ = hub.get();
@@ -169,13 +169,13 @@ async fn an_operation_reports_the_falls_the_candidates_and_the_rises_it_had() {
     );
     drop(s);
     // An anchor that returns to a node support let go of makes it live again, and its walk visits what is below.
-    let go: SourceNode<u32> = node!(0);
+    let go: SourceHandle<u32> = node!(0);
     let slot: Arc<Mutex<Option<lithia::Accessor<u32>>>> = Arc::new(Mutex::new(None));
-    let p: SourceNode<u32> = node!(1);
-    let d: DerivedNode<u32> = node!(|p| *p.get());
-    let r0: DerivedNode<u32> = node!(|d| *d.get());
-    let r1: DerivedNode<u32> = node!(|d| *d.get());
-    let w: DerivedNode<()> = node!(|go| {
+    let p: SourceHandle<u32> = node!(1);
+    let d: DerivedHandle<u32> = node!(|p| *p.get());
+    let r0: DerivedHandle<u32> = node!(|d| *d.get());
+    let r1: DerivedHandle<u32> = node!(|d| *d.get());
+    let w: DerivedHandle<()> = node!(|go| {
         if *go.get() > 0 {
             *slot.lock().unwrap() = Some(d.accessor());
         }
@@ -196,13 +196,13 @@ async fn an_operation_reports_the_falls_the_candidates_and_the_rises_it_had() {
     slot.lock().unwrap().take();
 
     // The same where what is below was live already, through another parent: the walk goes no further.
-    let go: SourceNode<u32> = node!(0);
+    let go: SourceHandle<u32> = node!(0);
     let slot: Arc<Mutex<Option<lithia::Accessor<u32>>>> = Arc::new(Mutex::new(None));
-    let p: SourceNode<u32> = node!(1);
-    let other: SourceNode<u32> = node!(2);
-    let d: DerivedNode<u32> = node!(|p| *p.get());
-    let join: DerivedNode<u32> = node!(|d, other| *d.get() + *other.get());
-    let w: DerivedNode<()> = node!(|go| {
+    let p: SourceHandle<u32> = node!(1);
+    let other: SourceHandle<u32> = node!(2);
+    let d: DerivedHandle<u32> = node!(|p| *p.get());
+    let join: DerivedHandle<u32> = node!(|d, other| *d.get() + *other.get());
+    let w: DerivedHandle<()> = node!(|go| {
         if *go.get() > 0 {
             *slot.lock().unwrap() = Some(d.accessor());
         }

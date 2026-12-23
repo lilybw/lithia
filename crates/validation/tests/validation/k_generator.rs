@@ -3,18 +3,18 @@
 
 //! Case K: generator body: the last item always lands, and a rerun replaces the generator (spec §3.6, §8).
 
-use lithia::{DerivedNode, SourceNode, node};
+use lithia::{DerivedHandle, SourceHandle, node};
 
 #[lithia::test]
 async fn case_k_generator() {
-    let count_to: SourceNode<u32> = node!(3);
-    let tick: DerivedNode<u32> = node!(|count_to| {
+    let count_to: SourceHandle<u32> = node!(3);
+    let tick: DerivedHandle<u32> = node!(|count_to| {
         for i in 1..=*count_to.get() {
             yield i;
         }
     });
-    let seen: SourceNode<Vec<u32>> = node!(Vec::new());
-    let _log: DerivedNode<()> = node!(|tick| {
+    let seen: SourceHandle<Vec<u32>> = node!(Vec::new());
+    let _log: DerivedHandle<()> = node!(|tick| {
         let t: u32 = *tick.get();
         seen.update(|old: &Vec<u32>| {
             let mut v: Vec<u32> = old.clone();

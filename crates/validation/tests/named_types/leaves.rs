@@ -1,11 +1,11 @@
 // SPDX-FileCopyrightText: 2026 lithia Authors
 // SPDX-License-Identifier: MPL-2.0
 
-//! Leaves named by their `let`, each its handle's type, `Bar` a `SourceNode<u32>`, `BarAccessor` and `BarSetter` its
+//! Leaves named by their `let`, each its handle's type, `Bar` a `SourceHandle<u32>`, `BarAccessor` and `BarSetter` its
 //! views and `BarDto` its value; the value's type is read from a suffix, cast, typed closure, typed `init` or binding.
 // Fields are given a cast or a named leaf.
 
-use lithia::{DerivedNode, SourceNode, node};
+use lithia::{DerivedHandle, SourceHandle, node};
 
 lithia::types!();
 
@@ -23,14 +23,14 @@ pub fn counted(start: u64) -> (Count, Doubled) {
 }
 
 /// Leaves whose types come from an arrow, an `init`, an accessor, a key's value and a binding.
-pub fn others(n: &SourceNode<u32>) -> (Arrowed, Initial, Fetched, Seen, Keyed, Followed) {
-    let n: SourceNode<u32> = n.clone();
+pub fn others(n: &SourceHandle<u32>) -> (Arrowed, Initial, Fetched, Seen, Keyed, Followed) {
+    let n: SourceHandle<u32> = n.clone();
     let arrowed: Arrowed = node!(|n| -> u32 { *n.get() + 1 });
     let initial: Initial = node!(|n| *n.get() + 2, { init: 0u32 });
     let fetched: Fetched = node!(async { 7u8 }, { init: 0u8 });
     let seen: Seen = node!(n.accessor());
     let keyed: Keyed = node!(3i64, { key: 1u8 });
-    let tripled: DerivedNode<u32> = node!(|n| *n.get() * 3);
+    let tripled: DerivedHandle<u32> = node!(|n| *n.get() * 3);
     let followed: Followed = node!(tripled);
     (arrowed, initial, fetched, seen, keyed, followed)
 }

@@ -1,10 +1,10 @@
 // SPDX-FileCopyrightText: 2026 lithia Authors
 // SPDX-License-Identifier: MPL-2.0
 
-use lithia::{node, SourceNode};
+use lithia::{node, SourceHandle};
 
 #[lithia::main]
 async fn main() {
     let id: u32 = 1;
-    let _n: SourceNode<u32> = node!(1, { key: async |id| *id });
+    let _n: SourceHandle<u32> = node!(1, { key: async |id| *id });
 }

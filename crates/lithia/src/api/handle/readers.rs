@@ -272,7 +272,7 @@ impl fmt::Debug for ErrorReader {
 mod tests {
     use std::sync::atomic::Ordering;
 
-    use crate::api::handle::{DerivedNode, Metadata, SourceNode};
+    use crate::api::handle::{DerivedHandle, Metadata, SourceHandle};
     use crate::api::options::{Options, Policies};
     use crate::api::site::{Site, SiteCounter};
     use crate::engine::graph::header::Header;
@@ -297,9 +297,9 @@ mod tests {
         let runtime: tokio::runtime::Runtime =
             tokio::runtime::Builder::new_current_thread().enable_all().build().expect("a runtime");
         runtime.block_on(async {
-            let input: SourceNode<u32> =
+            let input: SourceHandle<u32> =
                 source(&SITE, 0, Options::new(Policies::new()), |_: DefaultComparator<u32>| None);
-            let node: DerivedNode<u32> = derived(
+            let node: DerivedHandle<u32> = derived(
                 &SITE,
                 &[node_ref(&input)],
                 &Captured::default(),

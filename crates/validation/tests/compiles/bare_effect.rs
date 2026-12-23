@@ -3,11 +3,11 @@
 
 // Case AH: a bare `node!(…);` statement compiles without warnings.
 #![deny(warnings)]
-use lithia::{node, SourceNode};
+use lithia::{node, SourceHandle};
 
 #[lithia::main]
 async fn main() {
-    let count: SourceNode<u32> = node!(0);
+    let count: SourceHandle<u32> = node!(0);
     node!(|count| println!("{}", count.get()));
     node!(async |count| println!("{}", count.get()));
     node!(async |count| loop {

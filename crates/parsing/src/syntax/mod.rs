@@ -168,7 +168,7 @@ mod tests {
         ("(A , B ,)", "(A, B,)"),
         ("dyn Fn (u32) -> bool + Send", "dyn Fn(u32) -> bool + Send"),
         ("< Shop as From < u32 > > :: from", "<Shop as From<u32>>::from"),
-        ("lithia :: DerivedNode < u32 >", "lithia::DerivedNode<u32>"),
+        ("lithia :: DerivedHandle < u32 >", "lithia::DerivedHandle<u32>"),
         ("flavor = \"current_thread\" , start_paused = true", "flavor = \"current_thread\", start_paused = true"),
         ("a == - b", "a == -b"),
         ("vec ! [1 , 2]", "vec![1, 2]"),

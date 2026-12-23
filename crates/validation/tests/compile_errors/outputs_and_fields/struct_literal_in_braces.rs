@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: MPL-2.0
 
 // A struct literal returned from a body in braces reads as an output with a body (spec §4.6).
-use lithia::{SourceNode, node};
+use lithia::{SourceHandle, node};
 
 #[derive(Clone, Default)]
 struct Point {
@@ -11,6 +11,6 @@ struct Point {
 }
 
 fn main() {
-    let n: SourceNode<u32> = node!(1);
+    let n: SourceHandle<u32> = node!(1);
     let _p = node!(|n| Point { x: *n.get(), y: 0 });
 }

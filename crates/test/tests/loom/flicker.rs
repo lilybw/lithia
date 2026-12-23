@@ -21,8 +21,8 @@ fn same(a: &Seen, b: &Seen) -> bool {
 }
 
 /// A node's flicker suppression on its own: a settled source, which no run or write changes meanwhile.
-fn flicker_model(scope: &ModelScope) -> (SourceNode<u32>, Arc<FlickerModel>) {
-    let node: SourceNode<u32> = scope.batch(|| node!(0));
+fn flicker_model(scope: &ModelScope) -> (SourceHandle<u32>, Arc<FlickerModel>) {
+    let node: SourceHandle<u32> = scope.batch(|| node!(0));
     let flicker: Arc<FlickerModel> = Arc::new(FlickerModel::of(&node));
     (node, flicker)
 }
@@ -33,7 +33,7 @@ fn flicker_model(scope: &ModelScope) -> (SourceNode<u32>, Arc<FlickerModel>) {
 fn a_stabilization_racing_a_success_ends_stabilized_as_the_node_holds() {
     check(|| {
         let scope: ModelScope = ModelScope::new();
-        let (_node, flicker): (SourceNode<u32>, Arc<FlickerModel>) = flicker_model(&scope);
+        let (_node, flicker): (SourceHandle<u32>, Arc<FlickerModel>) = flicker_model(&scope);
         flicker.fail();
         let other: loom::thread::JoinHandle<()> = {
             let flicker: Arc<FlickerModel> = flicker.clone();
@@ -60,7 +60,7 @@ fn a_stabilization_racing_a_success_ends_stabilized_as_the_node_holds() {
 fn two_failures_stabilized_at_once_end_stabilized_on_the_error_held() {
     check(|| {
         let scope: ModelScope = ModelScope::new();
-        let (_node, flicker): (SourceNode<u32>, Arc<FlickerModel>) = flicker_model(&scope);
+        let (_node, flicker): (SourceHandle<u32>, Arc<FlickerModel>) = flicker_model(&scope);
         let other: loom::thread::JoinHandle<()> = {
             let flicker: Arc<FlickerModel> = flicker.clone();
             loom::thread::spawn(move || {
@@ -83,7 +83,7 @@ fn two_failures_stabilized_at_once_end_stabilized_on_the_error_held() {
 fn a_stabilized_pending_racing_an_item_ends_stabilized_as_the_phase_says() {
     check(|| {
         let scope: ModelScope = ModelScope::new();
-        let (_node, flicker): (SourceNode<u32>, Arc<FlickerModel>) = flicker_model(&scope);
+        let (_node, flicker): (SourceHandle<u32>, Arc<FlickerModel>) = flicker_model(&scope);
         flicker.fail();
         flicker.stabilize();
         let other: loom::thread::JoinHandle<()> = {
@@ -109,7 +109,7 @@ fn a_stabilized_pending_racing_an_item_ends_stabilized_as_the_phase_says() {
 fn a_reader_that_sees_a_stabilizations_stamp_reads_what_it_stabilized() {
     check(|| {
         let scope: ModelScope = ModelScope::new();
-        let (_node, flicker): (SourceNode<u32>, Arc<FlickerModel>) = flicker_model(&scope);
+        let (_node, flicker): (SourceHandle<u32>, Arc<FlickerModel>) = flicker_model(&scope);
         flicker.fail();
         let other: loom::thread::JoinHandle<u64> = {
             let flicker: Arc<FlickerModel> = flicker.clone();
@@ -133,7 +133,7 @@ fn a_reader_that_sees_a_stabilizations_stamp_reads_what_it_stabilized() {
 fn a_stabilization_that_finds_the_state_stabilized_already_sees_its_stamp() {
     check(|| {
         let scope: ModelScope = ModelScope::new();
-        let (_node, flicker): (SourceNode<u32>, Arc<FlickerModel>) = flicker_model(&scope);
+        let (_node, flicker): (SourceHandle<u32>, Arc<FlickerModel>) = flicker_model(&scope);
         flicker.begin_run();
         flicker.show_pending();
         let other: loom::thread::JoinHandle<(u64, u64)> = {
@@ -160,16 +160,18 @@ fn a_superseded_run_and_its_successor_leave_the_state_stabilized() {
     check(|| {
         with_worker(|| {
             let scope: ModelScope = ModelScope::new();
-            let (input, slow, seen): (SourceNode<u32>, DerivedNode<u32>, DerivedNode<State>) = scope.batch(|| {
-                let input: SourceNode<u32> = node!(1);
-                let slow: DerivedNode<u32> = node!(async |input| {
-                    let value: u32 = *input.get();
-                    SuspendOnce(false).await;
-                    value
+            let (input, slow, seen): (SourceHandle<u32>, DerivedHandle<u32>, DerivedHandle<State>) =
+                scope.batch(|| {
+                    let input: SourceHandle<u32> = node!(1);
+                    let slow: DerivedHandle<u32> = node!(async |input| {
+                        let value: u32 = *input.get();
+                        SuspendOnce(false).await;
+                        value
+                    });
+                    let seen: DerivedHandle<State> =
+                        node!(|slow.node.state() as state| *state.get(), { init: State::Ghost });
+                    (input, slow, seen)
                 });
-                let seen: DerivedNode<State> = node!(|slow.node.state() as state| *state.get(), { init: State::Ghost });
-                (input, slow, seen)
-            });
             model::run_one();
             scope.batch(|| input.set(2));
             scope.settle(&input);
@@ -197,12 +199,12 @@ fn a_block_failing_while_written_ends_stabilized_as_it_holds() {
     check(|| {
         with_worker(|| {
             let scope: ModelScope = ModelScope::new();
-            let (block, seen): (SourceNode<u32>, DerivedNode<(State, bool)>) = scope.batch(|| {
-                let block: SourceNode<u32> = node!(async {
+            let (block, seen): (SourceHandle<u32>, DerivedHandle<(State, bool)>) = scope.batch(|| {
+                let block: SourceHandle<u32> = node!(async {
                     SuspendOnce(false).await;
                     100 / std::hint::black_box(0_u32)
                 });
-                let seen: DerivedNode<(State, bool)> = node!(
+                let seen: DerivedHandle<(State, bool)> = node!(
                     |block.node.state() as state, block.node.error() as error| (*state.get(), error.get().is_some()),
                     { init: (State::Ghost, true) },
                 );

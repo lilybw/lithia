@@ -3,14 +3,14 @@
 
 //! Case AZ: an `Accessor` to a plain source node anchors nothing (spec §10.1).
 
-use lithia::{Accessor, SourceNode, node};
+use lithia::{Accessor, SourceHandle, node};
 
 #[lithia::test]
 async fn case_az_an_escaping_accessor_anchors_nothing() {
-    let seen: SourceNode<u32> = node!(0);
+    let seen: SourceHandle<u32> = node!(0);
     let base: usize = lithia::testing::live_nodes().await;
     let view: Accessor<u32> = {
-        let local: SourceNode<u32> = node!(5);
+        let local: SourceHandle<u32> = node!(5);
         node!(|local| seen.set(*local.get()));
         lithia::flush().await;
         local.accessor()

@@ -2,10 +2,10 @@
 // SPDX-License-Identifier: MPL-2.0
 
 // A body whose value is not the node's own type, `|…|: T`, synchronous or async (spec §3.7).
-use lithia::{SourceNode, node};
+use lithia::{SourceHandle, node};
 
 fn main() {
-    let n: SourceNode<u32> = node!(1);
+    let n: SourceHandle<u32> = node!(1);
     let _sync = node!(|n|: u32 (low) {
         emit { low: *n.get() };
         "hi"

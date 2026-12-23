@@ -6,15 +6,15 @@
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use lithia::{DerivedNode, SourceNode, node};
+use lithia::{DerivedHandle, SourceHandle, node};
 
 async fn reads_of_a_join(batches: lithia::batches::Batches) -> Vec<(u32, u32)> {
-    let a: SourceNode<u32> = node!(0);
-    let b: SourceNode<u32> = node!(0);
+    let a: SourceHandle<u32> = node!(0);
+    let b: SourceHandle<u32> = node!(0);
     // `slow` holds `b`'s epoch at the gate until `a`'s epoch has reached the join.
     let (open, gate): (std::sync::mpsc::Sender<()>, std::sync::mpsc::Receiver<()>) = std::sync::mpsc::channel();
     let gate: Arc<Mutex<std::sync::mpsc::Receiver<()>>> = Arc::new(Mutex::new(gate));
-    let slow: DerivedNode<u32> = node!(|b| {
+    let slow: DerivedHandle<u32> = node!(|b| {
         let value: u32 = *b.get();
         if value > 0 {
             // Blocking hands the worker's queue on, or a run tokio queued behind this one waits too.
@@ -25,7 +25,7 @@ async fn reads_of_a_join(batches: lithia::batches::Batches) -> Vec<(u32, u32)> {
         value * 10
     });
     let seen: Arc<Mutex<Vec<(u32, u32)>>> = Arc::new(Mutex::new(Vec::new()));
-    let _join: DerivedNode<()> = node!(
+    let _join: DerivedHandle<()> = node!(
         |a, slow| {
             let pair: (u32, u32) = (*a.get(), *slow.get());
             seen.lock().unwrap().push(pair);

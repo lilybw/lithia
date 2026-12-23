@@ -7,13 +7,13 @@
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Arc, Mutex};
 
-use lithia::{DerivedNode, SourceNode, node};
+use lithia::{DerivedHandle, SourceHandle, node};
 
 use crate::common::{counter, runs};
 
 #[lithia::test]
 async fn case_bz_emit_changes_only_the_outputs_it_names() {
-    let n: SourceNode<u32> = node!(1);
+    let n: SourceHandle<u32> = node!(1);
     let split = node!(|n| (low, high) {
         let v: u32 = *n.get();
         emit { low: v % 10 };
@@ -24,15 +24,15 @@ async fn case_bz_emit_changes_only_the_outputs_it_names() {
     let (low_runs, high_runs, pair_runs): (Arc<AtomicU32>, Arc<AtomicU32>, Arc<AtomicU32>) =
         (counter(), counter(), counter());
     let seen: Arc<Mutex<Vec<(u32, u32)>>> = Arc::default();
-    let _low: DerivedNode<u32> = node!(|split.low| {
+    let _low: DerivedHandle<u32> = node!(|split.low| {
         low_runs.fetch_add(1, Ordering::SeqCst);
         *split.low.get()
     });
-    let _high: DerivedNode<u32> = node!(|split.high| {
+    let _high: DerivedHandle<u32> = node!(|split.high| {
         high_runs.fetch_add(1, Ordering::SeqCst);
         *split.high.get()
     });
-    let _pair: DerivedNode<()> = node!(|split.low, split.high| {
+    let _pair: DerivedHandle<()> = node!(|split.low, split.high| {
         pair_runs.fetch_add(1, Ordering::SeqCst);
         seen.lock().unwrap().push((*split.low.get(), *split.high.get()));
     });

@@ -7,7 +7,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Duration;
 
-use lithia::{Changes, DerivedNode, SourceNode, State, node};
+use lithia::{Changes, DerivedHandle, SourceHandle, State, node};
 
 /// A value that counts its drops; every two compare equal.
 struct Counted(Arc<AtomicUsize>);
@@ -26,7 +26,7 @@ impl PartialEq for Counted {
 
 #[lithia::test]
 async fn changes_end_when_the_node_is_freed() {
-    let n: SourceNode<u32> = node!(1);
+    let n: SourceHandle<u32> = node!(1);
     let mut stream: Changes<u32> = n.changes();
     assert_eq!(*stream.next().await.unwrap(), 1);
     drop(n);
@@ -35,7 +35,7 @@ async fn changes_end_when_the_node_is_freed() {
 
 #[lithia::test]
 async fn changes_on_a_ghost_end_at_once() {
-    let n: SourceNode<u32> = node!(1, { disposed: MASK });
+    let n: SourceHandle<u32> = node!(1, { disposed: MASK });
     lithia::dispose(&n);
     let mut stream: Changes<u32> = n.changes();
     assert!(stream.next().await.is_none());
@@ -44,9 +44,9 @@ async fn changes_on_a_ghost_end_at_once() {
 
 #[lithia::test]
 async fn children_of_a_masked_ghost_keep_working() {
-    let frozen: SourceNode<i32> = node!(5, { disposed: MASK });
-    let k: SourceNode<i32> = node!(1);
-    let child: DerivedNode<i32> = node!(|frozen, k| *frozen.get() + *k.get());
+    let frozen: SourceHandle<i32> = node!(5, { disposed: MASK });
+    let k: SourceHandle<i32> = node!(1);
+    let child: DerivedHandle<i32> = node!(|frozen, k| *frozen.get() + *k.get());
     lithia::flush().await;
     lithia::dispose(&frozen);
     lithia::flush().await;
@@ -55,14 +55,14 @@ async fn children_of_a_masked_ghost_keep_working() {
     lithia::flush().await;
     assert_eq!(*child.get(), 15);
     // A new child behaves as the surviving one does.
-    let late: DerivedNode<i32> = node!(|frozen, k| *frozen.get() * *k.get());
+    let late: DerivedHandle<i32> = node!(|frozen, k| *frozen.get() * *k.get());
     lithia::flush().await;
     assert_eq!(*late.get(), 50);
     k.set(2);
     lithia::flush().await;
     assert_eq!((*child.get(), *late.get()), (7, 10));
     // With only the ghost for a parent, it is disposed at once, as disposal would have done.
-    let orphan: DerivedNode<i32> = node!(|frozen| *frozen.get());
+    let orphan: DerivedHandle<i32> = node!(|frozen| *frozen.get());
     assert!(orphan.node.state().get() == State::Ghost);
     lithia::flush().await;
     assert!(orphan.try_get().is_err());
@@ -70,10 +70,10 @@ async fn children_of_a_masked_ghost_keep_working() {
 
 #[lithia::test]
 async fn a_failing_ghost_fails_non_resilient_children() {
-    let doomed: SourceNode<i32> = node!(1);
-    let k: SourceNode<i32> = node!(1);
-    let strict: DerivedNode<i32> = node!(|doomed, k| *k.get(), { resilience: NONE });
-    let lenient: DerivedNode<i32> = node!(|doomed, k| *k.get());
+    let doomed: SourceHandle<i32> = node!(1);
+    let k: SourceHandle<i32> = node!(1);
+    let strict: DerivedHandle<i32> = node!(|doomed, k| *k.get(), { resilience: NONE });
+    let lenient: DerivedHandle<i32> = node!(|doomed, k| *k.get());
     lithia::flush().await;
     lithia::dispose(&doomed);
     lithia::flush().await;
@@ -88,9 +88,9 @@ async fn a_failing_ghost_fails_non_resilient_children() {
     }
     assert!(lenient.node.state().get() == State::Ready, "the body never reads the ghost");
     // New children behave as the surviving ones do.
-    let late_strict: DerivedNode<i32> = node!(|doomed, k| *k.get(), { resilience: NONE });
-    let late_lenient: DerivedNode<i32> = node!(|doomed, k| *k.get());
-    let late_reader: DerivedNode<i32> = node!(|doomed, k| *doomed.get() + *k.get());
+    let late_strict: DerivedHandle<i32> = node!(|doomed, k| *k.get(), { resilience: NONE });
+    let late_lenient: DerivedHandle<i32> = node!(|doomed, k| *k.get());
+    let late_reader: DerivedHandle<i32> = node!(|doomed, k| *doomed.get() + *k.get());
     lithia::flush().await;
     assert_eq!(late_strict.node.state().get(), State::Failed);
     match &*late_strict.node.error().get() {
@@ -104,9 +104,9 @@ async fn a_failing_ghost_fails_non_resilient_children() {
 #[lithia::test]
 async fn live_nodes_counts_disposals_and_drops() {
     let base: usize = lithia::testing::live_nodes().await;
-    let root: SourceNode<u32> = node!(1);
-    let a: DerivedNode<u32> = node!(|root| *root.get());
-    let b: DerivedNode<u32> = node!(|a| *a.get());
+    let root: SourceHandle<u32> = node!(1);
+    let a: DerivedHandle<u32> = node!(|root| *root.get());
+    let b: DerivedHandle<u32> = node!(|a| *a.get());
     lithia::flush().await;
     assert_eq!(lithia::testing::live_nodes().await, base + 3);
     lithia::dispose(&root);
@@ -119,10 +119,10 @@ async fn live_nodes_counts_disposals_and_drops() {
 
 #[lithia::test]
 async fn a_node_created_in_a_body_is_freed_when_the_value_lets_go() {
-    let n: SourceNode<u32> = node!(1);
+    let n: SourceHandle<u32> = node!(1);
     let base: usize = lithia::testing::live_nodes().await;
-    let holder: DerivedNode<Option<SourceNode<u32>>> = node!(|n| {
-        let inner: SourceNode<u32> = node!(*n.get());
+    let holder: DerivedHandle<Option<SourceHandle<u32>>> = node!(|n| {
+        let inner: SourceHandle<u32> = node!(*n.get());
         if *n.get() == 1 { Some(inner) } else { None }
     });
     lithia::flush().await;
@@ -138,21 +138,21 @@ async fn a_node_created_in_a_body_is_freed_when_the_value_lets_go() {
 
 #[lithia::test]
 async fn effects_held_in_a_value_stop_with_it() {
-    let rows: SourceNode<Vec<SourceNode<String>>> = node!(Vec::new());
-    let printed: SourceNode<u32> = node!(0);
-    let _printers: DerivedNode<Vec<DerivedNode<()>>> = node!(|rows| {
+    let rows: SourceHandle<Vec<SourceHandle<String>>> = node!(Vec::new());
+    let printed: SourceHandle<u32> = node!(0);
+    let _printers: DerivedHandle<Vec<DerivedHandle<()>>> = node!(|rows| {
         rows.get()
             .iter()
-            .map(|row: &SourceNode<String>| {
-                let row: SourceNode<String> = row.clone();
+            .map(|row: &SourceHandle<String>| {
+                let row: SourceHandle<String> = row.clone();
                 node!(|row| {
                     let _ = row.get();
                     printed.update(|n: &u32| n + 1);
                 })
             })
-            .collect::<Vec<DerivedNode<()>>>()
+            .collect::<Vec<DerivedHandle<()>>>()
     });
-    let first: SourceNode<String> = node!("a".to_string());
+    let first: SourceHandle<String> = node!("a".to_string());
     rows.set(vec![first.clone()]);
     lithia::flush().await;
     assert_eq!(*printed.get(), 1);
@@ -166,20 +166,20 @@ async fn effects_held_in_a_value_stop_with_it() {
 
 #[lithia::test]
 async fn a_returned_node_keeps_its_parents_alive() {
-    fn make() -> DerivedNode<Arc<str>> {
-        let name: SourceNode<String> = node!("lithia".to_string());
+    fn make() -> DerivedHandle<Arc<str>> {
+        let name: SourceHandle<String> = node!("lithia".to_string());
         node!(|name| Arc::from(name.get().as_str()))
     }
-    let made: DerivedNode<Arc<str>> = make();
+    let made: DerivedHandle<Arc<str>> = make();
     lithia::flush().await;
     assert_eq!(&**made.get(), "lithia");
 }
 
 #[lithia::test]
 async fn a_creator_decides_its_children_before_they_run() {
-    let input: SourceNode<u32> = node!(0);
+    let input: SourceHandle<u32> = node!(0);
     let seen: Arc<std::sync::Mutex<Vec<(u32, u32)>>> = Arc::new(std::sync::Mutex::new(Vec::new()));
-    let _creator: DerivedNode<()> = node!(|input| {
+    let _creator: DerivedHandle<()> = node!(|input| {
         let made_at: u32 = *input.get();
         // Rebuilt on every run: the old child must not see the input that replaces it.
         node!(|input| seen.lock().unwrap().push((*made_at, *input.get())));
@@ -196,9 +196,9 @@ async fn a_creator_decides_its_children_before_they_run() {
 
 #[lithia::test]
 async fn a_keyed_child_never_runs_with_the_captures_its_creator_replaces() {
-    let input: SourceNode<u32> = node!(0);
+    let input: SourceHandle<u32> = node!(0);
     let seen: Arc<std::sync::Mutex<Vec<(u32, u32)>>> = Arc::new(std::sync::Mutex::new(Vec::new()));
-    let _creator: DerivedNode<()> = node!(|input| {
+    let _creator: DerivedHandle<()> = node!(|input| {
         let label: u32 = *input.get();
         node!(|input| seen.lock().unwrap().push((*label, *input.get())), { key: 0u8 });
     });
@@ -217,8 +217,8 @@ async fn replaced_values_from_one_step_all_drop_once() {
     // More nodes than one gathered parcel holds, all replaced in the same propagation.
     const NODES: usize = 150;
     let dropped: Arc<AtomicUsize> = Arc::new(AtomicUsize::new(0));
-    let tick: SourceNode<u64> = node!(0);
-    let nodes: Vec<DerivedNode<Counted>> = (0..NODES)
+    let tick: SourceHandle<u64> = node!(0);
+    let nodes: Vec<DerivedHandle<Counted>> = (0..NODES)
         .map(|_| {
             let counter: Arc<AtomicUsize> = dropped.clone();
             node!(
@@ -246,11 +246,11 @@ async fn replaced_values_from_one_step_all_drop_once() {
 #[lithia::test]
 async fn values_equals_discards_drop_once() {
     let dropped: Arc<AtomicUsize> = Arc::new(AtomicUsize::new(0));
-    let kept: SourceNode<Counted> = node!(Counted(dropped.clone()), { equals: lithia::eq });
+    let kept: SourceHandle<Counted> = node!(Counted(dropped.clone()), { equals: lithia::eq });
     for _ in 0..100 {
         kept.set(Counted(dropped.clone())); // equal: discarded, and dropped here once the write's lock is gone
     }
-    let plain: SourceNode<u64> = node!(5, { equals: lithia::eq });
+    let plain: SourceHandle<u64> = node!(5, { equals: lithia::eq });
     for _ in 0..100 {
         plain.set(5); // no drop glue: dropped at once
     }
@@ -264,7 +264,7 @@ async fn values_equals_discards_drop_once() {
 
 #[lithia::test]
 async fn a_stream_started_late_or_across_disposal_sees_the_right_values() {
-    let n: SourceNode<u32> = node!(1);
+    let n: SourceHandle<u32> = node!(1);
     for value in 2..=5 {
         n.set(value); // no stream yet: nothing to notify
     }
@@ -283,8 +283,8 @@ async fn a_stream_started_late_or_across_disposal_sees_the_right_values() {
 #[lithia::test]
 async fn disposal_ends_a_run_parked_on_a_future_that_never_wakes_it() {
     let base: usize = lithia::testing::live_nodes().await;
-    let a: SourceNode<u32> = node!(1);
-    let waiting: DerivedNode<u32> = node!(async |a| {
+    let a: SourceHandle<u32> = node!(1);
+    let waiting: DerivedHandle<u32> = node!(async |a| {
         let value: u32 = *a.get();
         std::future::pending::<()>().await;
         value
@@ -304,9 +304,9 @@ async fn disposal_ends_a_run_parked_on_a_future_that_never_wakes_it() {
 
 #[lithia::test]
 async fn a_ghost_reports_the_state_its_disposed_option_names() {
-    let failing: SourceNode<u32> = node!(1);
-    let masked: SourceNode<u32> = node!(2, { disposed: MASK });
-    let pending: SourceNode<u32> = node!(3, { disposed: PEND });
+    let failing: SourceHandle<u32> = node!(1);
+    let masked: SourceHandle<u32> = node!(2, { disposed: MASK });
+    let pending: SourceHandle<u32> = node!(3, { disposed: PEND });
     for node in [&failing, &masked, &pending] {
         lithia::dispose(node);
     }
@@ -331,14 +331,14 @@ impl Drop for DropsWhere {
 #[lithia::test(tokio::test(flavor = "current_thread"))]
 async fn a_replaced_value_drops_on_the_thread_that_let_it_go() {
     let threads: Arc<std::sync::Mutex<Vec<std::thread::ThreadId>>> = Arc::new(std::sync::Mutex::new(Vec::new()));
-    let n: SourceNode<DropsWhere> = node!(DropsWhere(threads.clone()));
+    let n: SourceHandle<DropsWhere> = node!(DropsWhere(threads.clone()));
     n.set(DropsWhere(threads.clone()));
-    let same: SourceNode<DropsWhere> =
+    let same: SourceHandle<DropsWhere> =
         node!(DropsWhere(threads.clone()), { equals: |_: &DropsWhere, _: &DropsWhere| true });
     same.set(DropsWhere(threads.clone())); // equal: the new value is discarded
-    let input: SourceNode<u32> = node!(0);
+    let input: SourceHandle<u32> = node!(0);
     let made: Arc<std::sync::Mutex<Vec<std::thread::ThreadId>>> = threads.clone();
-    let derived: DerivedNode<DropsWhere> = node!(
+    let derived: DerivedHandle<DropsWhere> = node!(
         |input| {
             let _ = input.get();
             DropsWhere(made.clone())
@@ -377,9 +377,9 @@ impl Drop for Blocks {
 #[lithia::test]
 async fn a_drop_that_blocks_holds_up_no_drop_on_another_thread() {
     let gate: Gate = Arc::new((std::sync::Mutex::new(false), std::sync::Condvar::new()));
-    let blocked: SourceNode<Blocks> = node!(Blocks(gate.clone()));
+    let blocked: SourceHandle<Blocks> = node!(Blocks(gate.clone()));
     let drops: Arc<AtomicUsize> = Arc::new(AtomicUsize::new(0));
-    let later: SourceNode<Counted> = node!(Counted(drops.clone()));
+    let later: SourceHandle<Counted> = node!(Counted(drops.clone()));
     let started: Arc<AtomicUsize> = Arc::new(AtomicUsize::new(0));
     let entered: Arc<AtomicUsize> = started.clone();
     // Its value's drop blocks that thread until the gate opens.
@@ -398,7 +398,7 @@ async fn a_drop_that_blocks_holds_up_no_drop_on_another_thread() {
 }
 
 /// A value whose drop writes 7 to the node it holds.
-struct WritesOnDrop(SourceNode<u32>);
+struct WritesOnDrop(SourceHandle<u32>);
 
 impl Drop for WritesOnDrop {
     fn drop(&mut self) {
@@ -416,8 +416,8 @@ impl PartialEq for WritesOnDrop {
 /// its `Drop` may write the node being updated (spec §10.3).
 #[lithia::test]
 async fn a_drop_inside_an_update_closure_runs_once_its_write_lock_is_released() {
-    let x: SourceNode<u32> = node!(0);
-    let mut holder: Option<SourceNode<WritesOnDrop>> = Some(node!(WritesOnDrop(x.clone())));
+    let x: SourceHandle<u32> = node!(0);
+    let mut holder: Option<SourceHandle<WritesOnDrop>> = Some(node!(WritesOnDrop(x.clone())));
     x.update(move |v: &u32| {
         drop(holder.take()); // the last handle: its value's drop writes `x`
         *v + 1
@@ -432,8 +432,8 @@ async fn a_drop_inside_an_update_closure_runs_once_its_write_lock_is_released() 
 async fn a_state_reader_that_was_polled_holds_its_node_until_it_drops() {
     use futures_core::Stream;
     let base: usize = lithia::testing::live_nodes().await;
-    let src: SourceNode<u32> = node!(0);
-    let effect: DerivedNode<()> = node!(|src| {
+    let src: SourceHandle<u32> = node!(0);
+    let effect: DerivedHandle<()> = node!(|src| {
         let _ = src.get();
     });
     lithia::flush().await;

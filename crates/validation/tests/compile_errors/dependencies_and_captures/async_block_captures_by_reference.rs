@@ -2,11 +2,11 @@
 // SPDX-License-Identifier: MPL-2.0
 
 // An async source block sees its captures by reference: moving a handle out takes a clone.
-use lithia::{node, SourceNode};
+use lithia::{node, SourceHandle};
 
 fn main() {
-    let n: SourceNode<u32> = node!(1);
-    let _block: SourceNode<()> = node!(async {
-        let _owned: SourceNode<u32> = n; // error: expected `SourceNode<u32>`, found `&SourceNode<u32>`
+    let n: SourceHandle<u32> = node!(1);
+    let _block: SourceHandle<()> = node!(async {
+        let _owned: SourceHandle<u32> = n; // error: expected `SourceHandle<u32>`, found `&SourceHandle<u32>`
     });
 }

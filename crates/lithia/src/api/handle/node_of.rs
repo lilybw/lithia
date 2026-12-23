@@ -9,7 +9,7 @@ use std::marker::PhantomData;
 
 use crate::api::handle::readers::{ErrorReader, StateReader};
 use crate::api::handle::{
-    DerivedNode, Dispose, Identified, Metadata, NodeHandle, Readable, Reflow, SourceNode, Writable, sealed, set_at,
+    DerivedHandle, Dispose, Identified, Metadata, NodeHandle, Readable, Reflow, SourceHandle, Writable, sealed, set_at,
     try_set_at,
 };
 use crate::api::sub_graph::SubGraphType;
@@ -31,7 +31,7 @@ pub trait TraceableOrigin {
     type Inner;
 }
 
-/// A node's own handle, whose `node` holds a `PlainNode`: a `SourceNode`, a `DerivedNode` or an `Accessor`.
+/// A node's own handle, whose `node` holds a `PlainNode`: a `SourceHandle`, a `DerivedHandle` or an `Accessor`.
 #[doc(hidden)]
 pub trait PlainHostHandle {
     /// The node's value type.
@@ -60,14 +60,14 @@ impl<H: PlainHostHandle> PlainNode<H> {
     }
 }
 
-/// A host-node's handle whose node a `node` scopes: a `SourceNode` or a `DerivedNode` (spec §10.2).
+/// A host-node's handle whose node a `node` scopes: a `SourceHandle` or a `DerivedHandle` (spec §10.2).
 #[doc(hidden)]
 pub trait Scopable {
     /// Marks the node to live by its handles alone.
     fn __lithia_scope(&self);
 }
 
-/// A host-node's handle whose value a `node` updates in place: a `SourceNode` (spec §3.3).
+/// A host-node's handle whose value a `node` updates in place: a `SourceHandle` (spec §3.3).
 #[doc(hidden)]
 pub trait InPlaceMutable: Writable {
     /// Replaces the value with `f` of the current one, or returns `Err(DisposedError)`.
@@ -124,7 +124,7 @@ impl<H: PlainHostHandle> Identified for PlainNode<H> {
     }
 }
 
-impl<K: NodeValue> Writable for PlainNode<SourceNode<K>> {
+impl<K: NodeValue> Writable for PlainNode<SourceHandle<K>> {
     type Value = K;
 
     #[track_caller]
@@ -138,7 +138,7 @@ impl<K: NodeValue> Writable for PlainNode<SourceNode<K>> {
     }
 }
 
-impl<K: NodeValue> InPlaceMutable for PlainNode<SourceNode<K>> {
+impl<K: NodeValue> InPlaceMutable for PlainNode<SourceHandle<K>> {
     #[track_caller]
     fn __lithia_try_update(&self, f: impl FnOnce(&K) -> K) -> Result<(), DisposedError> {
         self.place.write(true, f)
@@ -150,7 +150,7 @@ impl<K: NodeValue> InPlaceMutable for PlainNode<SourceNode<K>> {
     }
 }
 
-impl<K: NodeValue> InPlaceMutable for SourceNode<K> {
+impl<K: NodeValue> InPlaceMutable for SourceHandle<K> {
     #[track_caller]
     fn __lithia_try_update(&self, f: impl FnOnce(&K) -> K) -> Result<(), DisposedError> {
         self.node.inner.__lithia_try_update(f)
@@ -190,7 +190,7 @@ macro_rules! node_capabilities {
     )+};
 }
 
-node_capabilities!(SourceNode, DerivedNode);
+node_capabilities!(SourceHandle, DerivedHandle);
 
 impl<T: TraceableOrigin> NodeOf<T> {
     /// The `node` of a handle that holds `inner`; only lithia's expansions build one.
@@ -384,8 +384,8 @@ impl<T: TraceableOrigin> NodeOf<T> {
         self.inner.__lithia_scope();
     }
 
-    /// The host-node's handle, which this node holds: a `DerivedNode<T>` for a derived host-node ([spec §3.7]).
-    /// `let host: DerivedNode<u32> = split.node.handle().clone();`
+    /// The host-node's handle, which this node holds: a `DerivedHandle<T>` for a derived host-node ([spec §3.7]).
+    /// `let host: DerivedHandle<u32> = split.node.handle().clone();`
     ///
     /// [spec §3.7]: https://lilybw.com/lithia/spec/#37-outputs-and-fields
     pub fn handle(&self) -> &T::Inner

@@ -1,5 +1,5 @@
 error: names starting with `__lithia` are node!'s own
- --> tests/compile_errors/forms/reserved_name.rs:7:40
+ --> tests/compile_errors/forms/reserved_name.rs:7:42
   |
-7 |     let _line: SourceNode<u32> = node!(__LITHIA_SITE.line);
-  |                                        ^^^^^^^^^^^^^
+7 |     let _line: SourceHandle<u32> = node!(__LITHIA_SITE.line);
+  |                                          ^^^^^^^^^^^^^

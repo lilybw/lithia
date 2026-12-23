@@ -199,7 +199,7 @@ fn a_typed_fields_value_is_given_the_type_its_field_writes() {
     // The type a field writes, at the field or in its handle's type, is its node's `__lithia_holds`, which a value takes
     // before its kind is read; a field with no type, `_` or a named type held as written has none (spec §3.7).
     let built: String = expanded(
-        r#"a: String = "a".into(), b: SourceNode<u8> = 1.into(), c: DerivedNode<_> = |a| a.get().len(), d: 4u8"#,
+        r#"a: String = "a".into(), b: SourceHandle<u8> = 1.into(), c: DerivedHandle<_> = |a| a.get().len(), d: 4u8"#,
         crate::tests::fixed_naming,
     )
     .expect("expands");

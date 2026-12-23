@@ -4,7 +4,7 @@
 //! Case CC: a node of fields: each field any `node!` form, written bare or in `node!(…)`, a field naming the fields
 //! before it, and `node!(node!(b: 5))` the same as `node!(b: 5)` (spec §3.7).
 
-use lithia::{SourceNode, node};
+use lithia::{SourceHandle, node};
 
 /// A future for a field of Case CC.
 async fn fetch(id: u32) -> u32 {
@@ -14,7 +14,7 @@ async fn fetch(id: u32) -> u32 {
 #[lithia::test]
 async fn case_cc_fields_are_nodes_naming_the_fields_before_them() {
     let w: u32 = 100; // shadowed inside the fields by the field `w`
-    let shared: SourceNode<u32> = node!(9);
+    let shared: SourceHandle<u32> = node!(9);
     let rect = node!(
         w: 2u32,
         h: 3u32,

@@ -6,7 +6,7 @@
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU32, Ordering};
 
-use lithia::DerivedNode;
+use lithia::DerivedHandle;
 
 /// The warning for a node freed before its first run got under way.
 pub const FIRST_RUN: &str = "freed before its first run";
@@ -29,8 +29,8 @@ pub fn row(id: u32, title: &str) -> Row {
 }
 
 /// The values of the nodes in `list`, in order.
-pub fn texts(list: &DerivedNode<Vec<DerivedNode<String>>>) -> Vec<String> {
-    list.get().iter().map(|node: &DerivedNode<String>| (*node.get()).clone()).collect()
+pub fn texts(list: &DerivedHandle<Vec<DerivedHandle<String>>>) -> Vec<String> {
+    list.get().iter().map(|node: &DerivedHandle<String>| (*node.get()).clone()).collect()
 }
 
 /// Counts the runs of a body.

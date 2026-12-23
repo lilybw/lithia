@@ -5,7 +5,7 @@ use std::collections::HashMap;
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
 
-use crate::api::handle::SourceNode;
+use crate::api::handle::SourceHandle;
 use crate::api::options::{Options, Policies};
 use crate::api::site::SiteCounter;
 use crate::engine::graph::header::Header;
@@ -37,7 +37,7 @@ static SITE: crate::Site =
     crate::Site::__new(file!(), line!(), column!(), module_path!(), here, "source", "", "", &HELD);
 
 /// A source node, which needs no runtime, anchored by its handle.
-fn source() -> SourceNode<u32> {
+fn source() -> SourceHandle<u32> {
     crate::expand::create::source(&SITE, 0, Options::new(Policies::new()), |_: DefaultComparator<u32>| None)
 }
 
@@ -76,7 +76,7 @@ fn reset(header: &Header, flags: u32) {
 
 #[test]
 fn a_new_edge_counts_what_its_parent_is_and_passes_on_its_marks() {
-    let (parent, child): (SourceNode<u32>, SourceNode<u32>) = (source(), source());
+    let (parent, child): (SourceHandle<u32>, SourceHandle<u32>) = (source(), source());
     let (p, c): (NodeRef, NodeRef) = (parent.node.erased(), child.node.erased());
     let (before_p, before_c): (Counts, Counts) = (Counts::of(p.header()), Counts::of(c.header()));
     let marked: u32 = ABOVE | ABOVE_DONE;
@@ -103,7 +103,7 @@ fn a_new_edge_counts_what_its_parent_is_and_passes_on_its_marks() {
 
 #[test]
 fn a_new_member_counts_what_its_creator_is_and_passes_on_its_marks() {
-    let (creator, member): (SourceNode<u32>, SourceNode<u32>) = (source(), source());
+    let (creator, member): (SourceHandle<u32>, SourceHandle<u32>) = (source(), source());
     let (k, m): (NodeRef, NodeRef) = (creator.node.erased(), member.node.erased());
     let (before_k, before_m): (Counts, Counts) = (Counts::of(k.header()), Counts::of(m.header()));
     let marked: u32 = ABOVE | ABOVE_DONE;
@@ -128,7 +128,7 @@ fn a_new_member_counts_what_its_creator_is_and_passes_on_its_marks() {
 
 #[test]
 fn a_creation_its_creator_lets_go_of_takes_back_its_edge_once() {
-    let member: SourceNode<u32> = source();
+    let member: SourceHandle<u32> = source();
     let m: NodeRef = member.node.erased();
     let before: Counts = Counts::of(m.header());
     let header: &Header = m.header();
@@ -147,7 +147,7 @@ fn a_creation_its_creator_lets_go_of_takes_back_its_edge_once() {
 
 #[test]
 fn a_node_its_creator_let_go_of_settles_the_edge_it_lost_once() {
-    let member: SourceNode<u32> = source();
+    let member: SourceHandle<u32> = source();
     let m: NodeRef = member.node.erased();
     let before: Counts = Counts::of(m.header());
     let header: &Header = m.header();
@@ -181,7 +181,7 @@ fn a_trial_notes_that_a_claimed_creator_let_go_of_creations() {
 
 #[test]
 fn a_new_writer_counts_an_edge_on_its_targets_only_while_it_is_supported() {
-    let (writer, target): (SourceNode<u32>, SourceNode<u32>) = (source(), source());
+    let (writer, target): (SourceHandle<u32>, SourceHandle<u32>) = (source(), source());
     let (w, t): (NodeRef, NodeRef) = (writer.node.erased(), target.node.erased());
     let (before_w, before_t): (Counts, Counts) = (Counts::of(w.header()), Counts::of(t.header()));
     for (writer_flags, edges) in [(0, 0), (LIVE, 1), (LIVE | BLOCKS, 1), (BLOCKS, 0)] {
@@ -198,9 +198,9 @@ fn a_new_writer_counts_an_edge_on_its_targets_only_while_it_is_supported() {
 
 #[test]
 fn a_freed_writer_takes_back_its_edges_only_if_it_registered_supported() {
-    let target: SourceNode<u32> = source();
+    let target: SourceHandle<u32> = source();
     let t: NodeRef = target.node.erased();
-    let writer: SourceNode<u32> = crate::expand::create::source_writing(&SITE, std::slice::from_ref(&t));
+    let writer: SourceHandle<u32> = crate::expand::create::source_writing(&SITE, std::slice::from_ref(&t));
     let w: NodeRef = writer.node.erased();
     let (before_w, before_t): (Counts, Counts) = (Counts::of(w.header()), Counts::of(t.header()));
     let _op: Operation = crate::engine::lifetime::op::enter();
@@ -226,7 +226,7 @@ fn a_freed_writer_takes_back_its_edges_only_if_it_registered_supported() {
 
 #[test]
 fn support_holds_a_node_while_it_keeps_a_reference_to_it() {
-    let node: SourceNode<u32> = source();
+    let node: SourceHandle<u32> = source();
     let n: NodeRef = node.node.erased();
     assert!(!is_held(n.header()));
     *n.header().lifetime.support.lock() = Some(n.clone());
@@ -251,7 +251,7 @@ fn unmemo(node: &NodeRef, before: &Counts) {
 
 #[test]
 fn a_memo_nothing_reads_is_found_only_if_support_alone_keeps_it() {
-    let node: SourceNode<u32> = source();
+    let node: SourceHandle<u32> = source();
     let n: NodeRef = node.node.erased();
     let before: Counts = memo(&n);
     let header: &Header = n.header();
@@ -269,16 +269,16 @@ fn a_memo_nothing_reads_is_found_only_if_support_alone_keeps_it() {
     assert!(unread(header).is_none(), "not held");
     unmemo(&n, &before);
 
-    let unit: SourceNode<()> =
+    let unit: SourceHandle<()> =
         crate::expand::create::source(&SITE, (), Options::new(Policies::new()), |_: DefaultComparator<()>| None);
     let u: NodeRef = unit.node.erased();
     let before_unit: Counts = memo(&u);
     assert!(unread(u.header()).is_none(), "a unit node has no value to read");
     unmemo(&u, &before_unit);
 
-    let target: SourceNode<u32> = source();
+    let target: SourceHandle<u32> = source();
     let t: NodeRef = target.node.erased();
-    let writer: SourceNode<u32> = crate::expand::create::source_writing(&SITE, std::slice::from_ref(&t));
+    let writer: SourceHandle<u32> = crate::expand::create::source_writing(&SITE, std::slice::from_ref(&t));
     let w: NodeRef = writer.node.erased();
     let before_writer: Counts = memo(&w);
     assert!(unread(w.header()).is_none(), "a writer is read through its targets");
@@ -322,7 +322,8 @@ fn gives_way_to(node: &NodeRef, trial: &Arc<Trial>, other: &Arc<Trial>) -> bool 
 
 #[test]
 fn a_trial_claims_a_supported_node_once_and_reads_its_counts_and_looped_out_edges() {
-    let (target, other, writer): (SourceNode<u32>, SourceNode<u32>, SourceNode<u32>) = (source(), source(), source());
+    let (target, other, writer): (SourceHandle<u32>, SourceHandle<u32>, SourceHandle<u32>) =
+        (source(), source(), source());
     let (t, o, w): (NodeRef, NodeRef, NodeRef) = (target.node.erased(), other.node.erased(), writer.node.erased());
     let (before_t, before_o, before_w): (Counts, Counts, Counts) =
         (Counts::of(t.header()), Counts::of(o.header()), Counts::of(w.header()));
@@ -343,7 +344,7 @@ fn a_trial_claims_a_supported_node_once_and_reads_its_counts_and_looped_out_edge
     unclaim(&t);
 
     // A node that writes looped nodes reaches them, unless an anchor keeps it anyway.
-    let writer_of: SourceNode<u32> = crate::expand::create::source_writing(&SITE, std::slice::from_ref(&o));
+    let writer_of: SourceHandle<u32> = crate::expand::create::source_writing(&SITE, std::slice::from_ref(&o));
     let x: NodeRef = writer_of.node.erased();
     let before_x: Counts = Counts::of(x.header());
     reset(o.header(), LOOPED);
@@ -362,7 +363,7 @@ fn a_trial_claims_a_supported_node_once_and_reads_its_counts_and_looped_out_edge
     unclaim(&x);
 
     // The nodes its runs created, that it counts an edge to, are reached; others are not.
-    let (held, free): (SourceNode<u32>, SourceNode<u32>) = (source(), source());
+    let (held, free): (SourceHandle<u32>, SourceHandle<u32>) = (source(), source());
     let (h, f): (NodeRef, NodeRef) = (held.node.erased(), free.node.erased());
     let (before_h, before_f): (Counts, Counts) = (Counts::of(h.header()), Counts::of(f.header()));
     reset(h.header(), LOOPED | BY_CREATOR);
@@ -385,7 +386,7 @@ fn a_trial_claims_a_supported_node_once_and_reads_its_counts_and_looped_out_edge
 
 #[test]
 fn a_trial_gives_way_to_an_older_one_that_holds_a_node() {
-    let node: SourceNode<u32> = source();
+    let node: SourceHandle<u32> = source();
     let n: NodeRef = node.node.erased();
     let before: Counts = Counts::of(n.header());
     reset(n.header(), LIVE);
@@ -406,7 +407,8 @@ fn candidate(node: &NodeRef) -> Counts {
 
 #[test]
 fn a_candidate_needs_a_trial_only_while_the_loops_alone_count_it() {
-    let (node, writer, creator): (SourceNode<u32>, SourceNode<u32>, SourceNode<u32>) = (source(), source(), source());
+    let (node, writer, creator): (SourceHandle<u32>, SourceHandle<u32>, SourceHandle<u32>) =
+        (source(), source(), source());
     let (n, w, c): (NodeRef, NodeRef, NodeRef) = (node.node.erased(), writer.node.erased(), creator.node.erased());
     let (before_w, before_c): (Counts, Counts) = (Counts::of(w.header()), Counts::of(c.header()));
     let before: Counts = candidate(&n);
@@ -450,7 +452,7 @@ fn a_candidate_needs_a_trial_only_while_the_loops_alone_count_it() {
 
 #[test]
 fn what_a_kept_member_reaches_is_kept() {
-    let (a, b, c, d): (SourceNode<u32>, SourceNode<u32>, SourceNode<u32>, SourceNode<u32>) =
+    let (a, b, c, d): (SourceHandle<u32>, SourceHandle<u32>, SourceHandle<u32>, SourceHandle<u32>) =
         (source(), source(), source(), source());
     let nodes: [NodeRef; 4] = [a.node.erased(), b.node.erased(), c.node.erased(), d.node.erased()];
     let member = |at: usize, out: &[usize]| -> Member {
@@ -474,17 +476,18 @@ fn what_a_kept_member_reaches_is_kept() {
 }
 
 /// A node that writes `to`, with the counts a trial reads: on a loop, held by nothing outside it.
-fn writes_into(to: &NodeRef) -> (SourceNode<u32>, NodeRef) {
-    let writer: SourceNode<u32> = crate::expand::create::source_writing(&SITE, std::slice::from_ref(to));
+fn writes_into(to: &NodeRef) -> (SourceHandle<u32>, NodeRef) {
+    let writer: SourceHandle<u32> = crate::expand::create::source_writing(&SITE, std::slice::from_ref(to));
     let node: NodeRef = writer.node.erased();
     (writer, node)
 }
 
 #[test]
 fn trials_let_go_of_every_candidate_that_needs_one_and_of_no_other() {
-    let (first, second, lone): (SourceNode<u32>, SourceNode<u32>, SourceNode<u32>) = (source(), source(), source());
+    let (first, second, lone): (SourceHandle<u32>, SourceHandle<u32>, SourceHandle<u32>) =
+        (source(), source(), source());
     let (b1, b2, l): (NodeRef, NodeRef, NodeRef) = (first.node.erased(), second.node.erased(), lone.node.erased());
-    let ((_w1, a1), (_w2, a2)): ((SourceNode<u32>, NodeRef), (SourceNode<u32>, NodeRef)) =
+    let ((_w1, a1), (_w2, a2)): ((SourceHandle<u32>, NodeRef), (SourceHandle<u32>, NodeRef)) =
         (writes_into(&b1), writes_into(&b2));
     let all: [&NodeRef; 5] = [&a1, &b1, &a2, &b2, &l];
     let before: Vec<Counts> = all.iter().map(|node: &&NodeRef| Counts::of(node.header())).collect();
@@ -519,7 +522,7 @@ fn counted(header: &Header, anchors: usize, edges: i64, blocked: i64, scoped: bo
 
 #[test]
 fn support_reaches_a_node_an_anchor_or_an_unblocked_edge_holds_and_blocks_what_is_scoped_or_blocked() {
-    let node: SourceNode<u32> = source();
+    let node: SourceHandle<u32> = source();
     let n: NodeRef = node.node.erased();
     let header: &Header = n.header();
     let before: Counts = Counts::of(header);
@@ -565,7 +568,7 @@ fn support_reaches_a_node_an_anchor_or_an_unblocked_edge_holds_and_blocks_what_i
 
 #[test]
 fn a_ghost_is_no_anchor_and_reached_by_no_support() {
-    let node: SourceNode<u32> = source();
+    let node: SourceHandle<u32> = source();
     let n: NodeRef = node.node.erased();
     let header: &Header = n.header();
     counted(header, 1, 1, 0, false, 0);
@@ -576,7 +579,7 @@ fn a_ghost_is_no_anchor_and_reached_by_no_support() {
 
 #[test]
 fn a_rise_from_zero_marks_the_count_until_it_is_done() {
-    let node: SourceNode<u32> = source();
+    let node: SourceHandle<u32> = source();
     let n: NodeRef = node.node.erased();
     let header: &Header = n.header();
     let before: Counts = Counts::of(header);
@@ -613,9 +616,10 @@ fn a_walk_remembers_every_node_it_visited_however_many() {
 
 #[test]
 fn a_walk_goes_below_a_node_only_through_the_nodes_support_can_reach() {
-    let (target, scoped, writer): (SourceNode<u32>, SourceNode<u32>, SourceNode<u32>) = (source(), source(), source());
+    let (target, scoped, writer): (SourceHandle<u32>, SourceHandle<u32>, SourceHandle<u32>) =
+        (source(), source(), source());
     let (t, s): (NodeRef, NodeRef) = (target.node.erased(), scoped.node.erased());
-    let w_handle: SourceNode<u32> = crate::expand::create::source_writing(&SITE, &[t.clone(), s.clone()]);
+    let w_handle: SourceHandle<u32> = crate::expand::create::source_writing(&SITE, &[t.clone(), s.clone()]);
     let w: NodeRef = w_handle.node.erased();
     let _ = writer;
     let (before_t, before_s, before_w): (Counts, Counts, Counts) =
@@ -638,9 +642,9 @@ fn a_walk_goes_below_a_node_only_through_the_nodes_support_can_reach() {
 
 #[test]
 fn a_cascade_mark_lifts_once_nothing_below_it_lags_or_is_marked() {
-    let (target, other): (SourceNode<u32>, SourceNode<u32>) = (source(), source());
+    let (target, other): (SourceHandle<u32>, SourceHandle<u32>) = (source(), source());
     let (t, o): (NodeRef, NodeRef) = (target.node.erased(), other.node.erased());
-    let w_handle: SourceNode<u32> = crate::expand::create::source_writing(&SITE, std::slice::from_ref(&t));
+    let w_handle: SourceHandle<u32> = crate::expand::create::source_writing(&SITE, std::slice::from_ref(&t));
     let w: NodeRef = w_handle.node.erased();
     let _ = &o;
     let (before_t, before_w): (Counts, Counts) = (Counts::of(t.header()), Counts::of(w.header()));
@@ -671,7 +675,7 @@ fn a_cascade_mark_lifts_once_nothing_below_it_lags_or_is_marked() {
 
 #[test]
 fn a_lease_ending_counts_its_anchors_like_any_other() {
-    let node: SourceNode<u32> = source();
+    let node: SourceHandle<u32> = source();
     let n: NodeRef = node.node.erased();
     let header: &Header = n.header();
     let before: Counts = Counts::of(header);
@@ -682,7 +686,7 @@ fn a_lease_ending_counts_its_anchors_like_any_other() {
 
 #[test]
 fn a_node_lags_its_counts_only_while_unflagged_and_counted_live() {
-    let node: SourceNode<u32> = source();
+    let node: SourceHandle<u32> = source();
     let n: NodeRef = node.node.erased();
     let header: &Header = n.header();
     let before: Counts = Counts::of(header);
@@ -705,7 +709,7 @@ fn a_node_lags_its_counts_only_while_unflagged_and_counted_live() {
 
 #[test]
 fn settling_a_node_brings_its_flags_in_line_and_names_a_candidate_only_after_a_fall_on_a_loop() {
-    let node: SourceNode<u32> = source();
+    let node: SourceHandle<u32> = source();
     let n: NodeRef = node.node.erased();
     let header: &Header = n.header();
     let before: Counts = Counts::of(header);
@@ -732,7 +736,7 @@ fn settling_a_node_brings_its_flags_in_line_and_names_a_candidate_only_after_a_f
 
 #[test]
 fn a_trial_a_node_is_flagged_by_is_waited_for_once_and_not_again() {
-    let node: SourceNode<u32> = source();
+    let node: SourceHandle<u32> = source();
     let n: NodeRef = node.node.erased();
     let header: &Header = n.header();
     let before: Counts = Counts::of(header);
@@ -769,9 +773,9 @@ fn a_trial_a_node_is_flagged_by_is_waited_for_once_and_not_again() {
 
 #[test]
 fn lifting_marks_goes_on_to_the_marked_nodes_that_waited_for_the_one_lifted() {
-    let (target, other): (SourceNode<u32>, SourceNode<u32>) = (source(), source());
+    let (target, other): (SourceHandle<u32>, SourceHandle<u32>) = (source(), source());
     let (t, o): (NodeRef, NodeRef) = (target.node.erased(), other.node.erased());
-    let w_handle: SourceNode<u32> = crate::expand::create::source_writing(&SITE, std::slice::from_ref(&t));
+    let w_handle: SourceHandle<u32> = crate::expand::create::source_writing(&SITE, std::slice::from_ref(&t));
     let w: NodeRef = w_handle.node.erased();
     let (before_t, before_w, before_o): (Counts, Counts, Counts) =
         (Counts::of(t.header()), Counts::of(w.header()), Counts::of(o.header()));
@@ -784,7 +788,7 @@ fn lifting_marks_goes_on_to_the_marked_nodes_that_waited_for_the_one_lifted() {
     assert_eq!(flags_of(w.header()), 0, "and the one that waited for it");
     assert_eq!(flags_of(o.header()), LIVE | INFLIGHT, "no other");
     // A mark that cannot lift yet stays, and holds back those above it.
-    let below: SourceNode<u32> = crate::expand::create::source_writing(&SITE, std::slice::from_ref(&t));
+    let below: SourceHandle<u32> = crate::expand::create::source_writing(&SITE, std::slice::from_ref(&t));
     let b: NodeRef = below.node.erased();
     let before_b: Counts = Counts::of(b.header());
     reset(w.header(), LIVE | INFLIGHT);
@@ -801,7 +805,7 @@ fn lifting_marks_goes_on_to_the_marked_nodes_that_waited_for_the_one_lifted() {
 
 #[test]
 fn a_claimed_node_leaves_its_settling_and_its_fall_to_its_trial() {
-    let node: SourceNode<u32> = source();
+    let node: SourceHandle<u32> = source();
     let n: NodeRef = node.node.erased();
     let header: &Header = n.header();
     let before: Counts = Counts::of(header);
@@ -820,10 +824,11 @@ fn a_claimed_node_leaves_its_settling_and_its_fall_to_its_trial() {
 
 #[test]
 fn a_crossing_counts_every_node_it_reaches_and_tells_which_of_them_it_let_fall() {
-    let target: SourceNode<u32> = source();
+    let target: SourceHandle<u32> = source();
     let t: NodeRef = target.node.erased();
-    let (writer, p): (SourceNode<u32>, NodeRef) = writes_into(&t);
-    let (child, member, other): (SourceNode<u32>, SourceNode<u32>, SourceNode<u32>) = (source(), source(), source());
+    let (writer, p): (SourceHandle<u32>, NodeRef) = writes_into(&t);
+    let (child, member, other): (SourceHandle<u32>, SourceHandle<u32>, SourceHandle<u32>) =
+        (source(), source(), source());
     let (c, m, o): (NodeRef, NodeRef, NodeRef) = (child.node.erased(), member.node.erased(), other.node.erased());
     let all: [&NodeRef; 5] = [&p, &t, &c, &m, &o];
     let before: Vec<Counts> = all.iter().map(|node: &&NodeRef| Counts::of(node.header())).collect();
@@ -882,7 +887,7 @@ fn a_crossing_counts_every_node_it_reaches_and_tells_which_of_them_it_let_fall()
 
 #[test]
 fn a_node_that_blocks_or_unblocks_alone_is_never_marked_for_what_it_reaches() {
-    let (node, child): (SourceNode<u32>, SourceNode<u32>) = (source(), source());
+    let (node, child): (SourceHandle<u32>, SourceHandle<u32>) = (source(), source());
     let (p, c): (NodeRef, NodeRef) = (node.node.erased(), child.node.erased());
     let (before_p, before_c): (Counts, Counts) = (Counts::of(p.header()), Counts::of(c.header()));
     {

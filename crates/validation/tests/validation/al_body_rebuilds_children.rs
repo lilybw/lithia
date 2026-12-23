@@ -3,15 +3,15 @@
 
 //! Case AL: a body rebuilds its children on every run (spec §10.1).
 
-use lithia::{SourceNode, node};
+use lithia::{SourceHandle, node};
 
 use crate::common::bump;
 
 #[lithia::test]
 async fn case_al_a_body_rebuilds_its_children() {
-    let outer: SourceNode<u32> = node!(0);
-    let other: SourceNode<u32> = node!(0);
-    let inner_runs: SourceNode<u32> = node!(0);
+    let outer: SourceHandle<u32> = node!(0);
+    let other: SourceHandle<u32> = node!(0);
+    let inner_runs: SourceHandle<u32> = node!(0);
     let base: usize = lithia::testing::live_nodes().await;
     node!(|outer| {
         let _ = outer.get();

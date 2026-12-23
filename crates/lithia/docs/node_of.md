@@ -10,8 +10,8 @@ value. It is borrowed, never cloned or built outside lithia. What `T` holds deci
 
 | `T` | `get`, `try_get`, `with`, `changes`, `state`, `error`, `site` | `id` | `set`, `try_set` | `update`, `modify` and their `try_` forms | `scope` | `handle`, `subtle_names` | `lithia::reflow` | `lithia::dispose` |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| [`SourceNode<K>`](crate::SourceNode) | yes | yes | yes | yes | yes | no | yes | yes |
-| [`DerivedNode<K>`](crate::DerivedNode) | yes | yes | no | no | yes | no | yes | yes |
+| [`SourceHandle<K>`](crate::SourceHandle) | yes | yes | yes | yes | yes | no | yes | yes |
+| [`DerivedHandle<K>`](crate::DerivedHandle) | yes | yes | no | no | yes | no | yes | yes |
 | [`Accessor<K>`](crate::Accessor) | yes | yes | no | no | no | no | no | no |
 | a sub-graph or named type of a source host-node, `Pos` | yes | yes | yes | yes | yes | yes | yes | yes |
 | a sub-graph or named type of a derived host-node | yes | yes | no | no | yes | yes | yes | yes |
@@ -25,12 +25,12 @@ too, `count.get()` beside `count.node.get()`; a sub-graph keeps none, so a subtl
 never hidden.
 
 ```rust
-use lithia::{DerivedNode, SourceNode, State, node};
+use lithia::{DerivedHandle, SourceHandle, State, node};
 
 #[lithia::main]
 async fn main() {
-    let count: SourceNode<u32> = node!(3);
-    let doubled: DerivedNode<u32> = node!(|count| *count.get() * 2);
+    let count: SourceHandle<u32> = node!(3);
+    let doubled: DerivedHandle<u32> = node!(|count| *count.get() * 2);
     count.node.set(4);
     lithia::flush().await;
     assert_eq!(doubled.node.state().get(), State::Ready);

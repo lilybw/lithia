@@ -7,9 +7,9 @@ error[E0277]: the trait bound `Accessor<u64>: Dispose` is not satisfied
    |     required by a bound introduced by this call
    |
    = help: the following other types implement trait `Dispose`:
-             DerivedNode<K>
+             DerivedHandle<K>
              NodeOf<T>
-             SourceNode<K>
+             SourceHandle<K>
              SubGraph<N, F>
              lithia_types::Order
              lithia_types::Till
@@ -28,11 +28,11 @@ error[E0277]: the trait bound `Accessor<u64>: Reflow` is not satisfied
    |     required by a bound introduced by this call
    |
    = help: the following other types implement trait `Reflow`:
-             DerivedNode<K>
+             DerivedHandle<K>
              NodeOf<T>
              OrderSetter
              Setter<K>
-             SourceNode<K>
+             SourceHandle<K>
              SubGraph<N, F>
              SubGraph<Setter<K>, F>
              lithia_types::Order
@@ -44,10 +44,10 @@ note: required by a bound in `reflow`
    |                  ^^^^^^ required by this bound in `reflow`
 
 error[E0599]: no method named `scoped` found for struct `Accessor<K>` in the current scope
-  --> tests/compile_errors/named_types/read_only_view_of_a_derived_node.rs:26:50
+  --> tests/compile_errors/named_types/read_only_view_of_a_derived_node.rs:26:52
    |
-26 |     let _: DerivedNode<u64> = view.total.clone().scoped();
-   |                                                  ^^^^^^ method not found in `Accessor<u64>`
+26 |     let _: DerivedHandle<u64> = view.total.clone().scoped();
+   |                                                    ^^^^^^ method not found in `Accessor<u64>`
 
 error[E0277]: the trait bound `Accessor<u32>: Dispose` is not satisfied
   --> tests/compile_errors/named_types/read_only_view_of_a_derived_node.rs:28:21
@@ -58,9 +58,9 @@ error[E0277]: the trait bound `Accessor<u32>: Dispose` is not satisfied
    |     required by a bound introduced by this call
    |
    = help: the following other types implement trait `Dispose`:
-             DerivedNode<K>
+             DerivedHandle<K>
              NodeOf<T>
-             SourceNode<K>
+             SourceHandle<K>
              SubGraph<N, F>
              lithia_types::Order
              lithia_types::Till
@@ -84,9 +84,9 @@ help: the trait `Dispose` is not implemented for `lithia_types::TillAccessor`
  9 | lithia::types!();
    | ^^^^^^^^^^^^^^^^
    = help: the following other types implement trait `Dispose`:
-             DerivedNode<K>
+             DerivedHandle<K>
              NodeOf<T>
-             SourceNode<K>
+             SourceHandle<K>
              SubGraph<N, F>
              lithia_types::Order
              lithia_types::Till
@@ -106,11 +106,11 @@ error[E0277]: the trait bound `Accessor<u32>: Reflow` is not satisfied
    |     required by a bound introduced by this call
    |
    = help: the following other types implement trait `Reflow`:
-             DerivedNode<K>
+             DerivedHandle<K>
              NodeOf<T>
              OrderSetter
              Setter<K>
-             SourceNode<K>
+             SourceHandle<K>
              SubGraph<N, F>
              SubGraph<Setter<K>, F>
              lithia_types::Order

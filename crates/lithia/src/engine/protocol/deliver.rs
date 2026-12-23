@@ -414,7 +414,7 @@ mod tests {
 
     #[test]
     fn upgraded_nodes_are_live_ones_once_each_by_id_with_their_newest_stamp() {
-        let (handle_a, handle_b, handle_gone): (crate::api::handle::SourceNode<u32>, _, _) =
+        let (handle_a, handle_b, handle_gone): (crate::api::handle::SourceHandle<u32>, _, _) =
             (source(), source(), source());
         let (a, b, gone): (NodeRef, NodeRef, NodeRef) =
             (handle_a.node.erased(), handle_b.node.erased(), handle_gone.node.erased());
@@ -437,7 +437,7 @@ mod tests {
 
     #[test]
     fn written_nodes_are_live_ones_once_each_with_the_newest_stamp_and_every_sub_node_changed() {
-        let (handle_a, handle_b, handle_gone): (crate::api::handle::SourceNode<u32>, _, _) =
+        let (handle_a, handle_b, handle_gone): (crate::api::handle::SourceHandle<u32>, _, _) =
             (source(), source(), source());
         let (a, b, gone): (NodeRef, NodeRef, NodeRef) =
             (handle_a.node.erased(), handle_b.node.erased(), handle_gone.node.erased());

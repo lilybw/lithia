@@ -6,7 +6,7 @@
 
 use std::sync::{Arc, Mutex};
 
-use lithia::{DerivedNode, ErrorReader, Readable, Site, SourceNode, SubGraph, SubGraphType, node};
+use lithia::{DerivedHandle, ErrorReader, Readable, Site, SourceHandle, SubGraph, SubGraphType, node};
 
 /// A sub-graph's `SubGraphType` constants, read through its `node`, and where its call is written.
 #[derive(Debug, PartialEq, Eq)]
@@ -68,14 +68,14 @@ trait Tell<T> {
 
 impl Shop {
     /// A derived host-node of its own type `u32`, in a method.
-    async fn stock(&self, n: &SourceNode<u32>) -> Told {
-        let n: SourceNode<u32> = n.clone();
+    async fn stock(&self, n: &SourceHandle<u32>) -> Told {
+        let n: SourceHandle<u32> = n.clone();
         let shelves = node!(|n|: u32 (low, r#high) {
             emit { low: *n.get() % 10, r#high: *n.get() / 10 };
             *n.get() + 1
         });
         lithia::flush().await;
-        let host: &DerivedNode<u32> = shelves.node.handle();
+        let host: &DerivedHandle<u32> = shelves.node.handle();
         assert_eq!(*host.get(), 43);
         assert_eq!(*shelves.high.get(), 4);
         told(&shelves)
@@ -98,7 +98,7 @@ impl Tell<String> for Shop {
 
 #[lithia::test]
 async fn a_sub_graph_in_a_method_is_named_by_its_impl_and_method() {
-    let n: SourceNode<u32> = node!(42);
+    let n: SourceHandle<u32> = node!(42);
     let stock: Told = Shop.stock(&n).await;
     assert_eq!(
         (stock.name, stock.path, stock.subtles),
@@ -127,7 +127,7 @@ async fn views_and_forms_tell_the_same() {
 
     let source = node!((a { init: 0u8 }, b) { emit { a: 1, b: 2u8 } });
     let later = node!((c: u8 { init: 0 }) async { emit { c: 3 } });
-    let n: SourceNode<u32> = node!(1);
+    let n: SourceHandle<u32> = node!(1);
     let typed = node!(async |n|: u32 (d) { emit { d: *n.get() }; 7 });
     let names: [&str; 3] = [told(&source).name, told(&later).name, told(&typed).name];
     assert_eq!(
@@ -164,8 +164,8 @@ async fn sub_graphs_without_a_site_of_their_own_fall_back() {
 
     // A nested call in a body is a call of the file, named where it stands.
     let seen: Arc<Mutex<Vec<&'static str>>> = Arc::default();
-    let n: SourceNode<u32> = node!(1);
-    let outer: DerivedNode<u32> = node!(|n| {
+    let n: SourceHandle<u32> = node!(1);
+    let outer: DerivedHandle<u32> = node!(|n| {
         let inner = node!(|n| (x) { emit { x: *n.get() } });
         seen.lock().expect("unpoisoned").push(inner.node.site().name);
         *n.get()
@@ -191,7 +191,7 @@ fn fails(n: u32) -> u32 {
 
 #[lithia::test]
 async fn every_site_carries_its_name_and_node_path() {
-    let n: SourceNode<u32> = node!(1);
+    let n: SourceHandle<u32> = node!(1);
     let module: &str = module_path!();
     let item: &str = "every_site_carries_its_name_and_node_path";
     let named = |site: &Site| -> (&'static str, &'static str) { (site.name, site.path) };
@@ -207,15 +207,15 @@ async fn every_site_carries_its_name_and_node_path() {
         fails(*w.get())
     }, leaf: node!(|w| fails(*w.get())));
     // Leaves, bound by a `let` and by none; a field's `node!` before them takes no ordinal of the item.
-    let probe: DerivedNode<u32> = node!(|n| fails(*n.get()));
-    let (unbound,): (DerivedNode<u32>,) = (node!(|n| fails(*n.get())),);
+    let probe: DerivedHandle<u32> = node!(|n| fails(*n.get()));
+    let (unbound,): (DerivedHandle<u32>,) = (node!(|n| fails(*n.get())),);
     // A call a `macro_rules!` writes stands at no call of the file, and falls back.
     macro_rules! failing {
         ($n:ident) => {
             node!(|$n| fails(*$n.get()))
         };
     }
-    let written: DerivedNode<u32> = failing!(n);
+    let written: DerivedHandle<u32> = failing!(n);
     lithia::flush().await;
 
     let of_type =

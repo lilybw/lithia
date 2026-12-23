@@ -152,9 +152,9 @@ mod tests {
 
     #[test]
     fn a_ghost_parent_is_found_among_a_nodes_parents_by_its_id() {
-        let input: crate::api::handle::SourceNode<u32> = source();
-        let other: crate::api::handle::SourceNode<u32> = source();
-        let (reader, _runtime): (crate::api::handle::DerivedNode<u32>, tokio::runtime::Runtime) =
+        let input: crate::api::handle::SourceHandle<u32> = source();
+        let other: crate::api::handle::SourceHandle<u32> = source();
+        let (reader, _runtime): (crate::api::handle::DerivedHandle<u32>, tokio::runtime::Runtime) =
             reader_with(&input, crate::api::options::resilience::COMPLETE);
         let (parent, child): (NodeRef, NodeRef) = (input.node.erased(), reader.node.erased());
         let stranger: NodeRef = other.node.erased();

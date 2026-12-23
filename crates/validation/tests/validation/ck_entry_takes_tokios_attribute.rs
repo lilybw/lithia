@@ -7,7 +7,7 @@
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
-use lithia::{DerivedNode, SourceNode, node};
+use lithia::{DerivedHandle, SourceHandle, node};
 
 /// The most runs of any of 100 nodes, each created, and its parents written, in one poll of the entry task,
 /// which one batch delivers, so each runs once. Without the batch a multi-threaded runtime may run it between.
@@ -15,9 +15,9 @@ async fn most_runs_of_one_poll() -> usize {
     let mut most: usize = 0;
     for _ in 0..100 {
         let runs: Arc<AtomicUsize> = Arc::new(AtomicUsize::new(0));
-        let a: SourceNode<u32> = node!(0);
-        let b: SourceNode<u32> = node!(0);
-        let sum: DerivedNode<u32> = node!(|a, b| {
+        let a: SourceHandle<u32> = node!(0);
+        let b: SourceHandle<u32> = node!(0);
+        let sum: DerivedHandle<u32> = node!(|a, b| {
             runs.fetch_add(1, Ordering::SeqCst);
             *a.get() + *b.get()
         });
@@ -67,7 +67,7 @@ fn case_ck_main_batches_on_the_runtime_tokio_starts() {
 
 /// Here `tokio` is a module of the crate's own, as it is nothing in a crate that does not depend on tokio.
 mod bare {
-    use lithia::{SourceNode, node};
+    use lithia::{SourceHandle, node};
 
     mod tokio {}
 
@@ -80,7 +80,7 @@ mod bare {
 
     #[lithia::main]
     async fn main() -> usize {
-        let n: SourceNode<u32> = node!(2);
+        let n: SourceHandle<u32> = node!(2);
         lithia::flush().await;
         assert_eq!(*n.get(), 2);
         super::most_runs_of_one_poll().await

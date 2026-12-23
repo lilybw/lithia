@@ -127,7 +127,7 @@ fn collisions_name_both_places() {
                 "5:13",
                 "13:19",
                 "lithia defines the types of nodes itself, so write the handle in place of `Used`, as \
-                 `let u: SourceNode<u8> = …`",
+                 `let u: SourceHandle<u8> = …`",
             ),
             imported(
                 "Renamed",
@@ -280,7 +280,7 @@ fn types_and_visibilities_are_spelled_for_the_types_module_inside_the_site_modul
 
 #[test]
 fn a_named_leaf_is_an_alias_of_its_handle_and_of_each_views() {
-    let source: &str = "lithia::types!();\n\nfn a(n: SourceNode<u32>, p: Pos) {\n    \
+    let source: &str = "lithia::types!();\n\nfn a(n: SourceHandle<u32>, p: Pos) {\n    \
                         let b: Bar = node!(5u32);\n    let d: Doubled = node!(|n|: Vec<K> { Vec::new() });\n    \
                         let s: Seen = node!(n.accessor());\n    let u: Unknown = node!(5);\n    \
                         let l: Leafy = node!(p);\n}\n\nfn b() {\n    let p: Pos = node!(x: u8 = 1);\n}\n";
@@ -292,24 +292,24 @@ fn a_named_leaf_is_an_alias_of_its_handle_and_of_each_views() {
             .all(|(suffix, ty): (&&str, &str)| defined.contains(&format!("pubtype{name}{suffix}={ty};")))
     };
     let source_views: [&str; 4] =
-        ["::lithia::SourceNode<u32>", "::lithia::Accessor<u32>", "::lithia::Setter<u32>", "u32"];
+        ["::lithia::SourceHandle<u32>", "::lithia::Accessor<u32>", "::lithia::Setter<u32>", "u32"];
     assert!(aliases("Bar", source_views), "{defined}");
     let derived: [&str; 4] =
-        ["::lithia::DerivedNode<Vec<K>>", "::lithia::Accessor<Vec<K>>", "::lithia::Unsettable<Vec<K>>", "Vec<K>"];
+        ["::lithia::DerivedHandle<Vec<K>>", "::lithia::Accessor<Vec<K>>", "::lithia::Unsettable<Vec<K>>", "Vec<K>"];
     assert!(aliases("Doubled", derived), "{defined}");
     let seen: [&str; 4] = ["::lithia::Accessor<u32>", "::lithia::Accessor<u32>", "::lithia::Unsettable<u32>", "u32"];
     assert!(aliases("Seen", seen), "{defined}");
     // A leaf of a named sub-graph given by name is that type's views.
     assert!(aliases("Leafy", ["Pos", "PosAccessor", "PosSetter", "PosDto"]), "{defined}");
     // A leaf whose value says no type is defined with the stand-in, which its `node!` reports.
-    assert!(defined.contains("pubtypeUnknown=::lithia::SourceNode<::lithia::__private::Untyped>;"), "{defined}");
+    assert!(defined.contains("pubtypeUnknown=::lithia::SourceHandle<::lithia::__private::Untyped>;"), "{defined}");
     assert!(defined.contains("modlithia_types{#[allow(unused_imports)]usesuper::*;"), "{defined}");
     assert!(defined.contains("pubuseself::lithia_types::*;"), "{defined}");
 }
 
 #[test]
 fn only_a_view_whose_host_node_reads_a_value_of_another_type_than_unit_is_display() {
-    let source: &str = "lithia::types!();\n\nfn a(n: SourceNode<u32>) {\n    let r: Rect = node!(w: u32 = 1);\n    \
+    let source: &str = "lithia::types!();\n\nfn a(n: SourceHandle<u32>) {\n    let r: Rect = node!(w: u32 = 1);\n    \
                         let t: Till = node!(|n|: u32 (c: u32) { emit { c: 1 }; 1 });\n    \
                         let u: Unit = node!(|n|: () (c: u32) { emit { c: 1 }; });\n}\n";
     let defined: String = expanded_at(source, 0).to_string().replace(' ', "");
@@ -320,7 +320,7 @@ fn only_a_view_whose_host_node_reads_a_value_of_another_type_than_unit_is_displa
     // It holds where the host-node's handle is `Display`, which a set-only view's never is, nor the values'.
     let views: [bool; 3] = [display("TillAccessor"), display("TillSetter"), display("TillDto")];
     assert_eq!(views, [true, false, false]);
-    assert!(defined.contains("{displayself::lithia_types::Till,::lithia::DerivedNode<u32>}"));
+    assert!(defined.contains("{displayself::lithia_types::Till,::lithia::DerivedHandle<u32>}"));
 }
 
 #[test]
@@ -334,7 +334,7 @@ fn a_field_of_another_modules_named_type_is_held_by_its_path_in_each_view() {
     for view in ["", "Accessor", "Setter", "Dto"] {
         assert!(defined.contains(&format!("pubm:other::Elsewhere{view},")), "{view} in {defined}");
     }
-    assert!(defined.contains("pub(super)l:::lithia::SourceNode<u16>,"), "{defined}");
+    assert!(defined.contains("pub(super)l:::lithia::SourceHandle<u16>,"), "{defined}");
     assert!(defined.contains("pub(super)s:::lithia::Accessor<super::super::x::Y>,"), "{defined}");
     // The trait's associated type is bound by the other type's trait.
     assert!(defined.contains("typeM:other::ElsewhereFields;"), "{defined}");
@@ -365,14 +365,14 @@ fn fields_of(tokens: &TokenStream, name: &str) -> Vec<String> {
 
 #[test]
 fn every_view_holds_each_sub_node_as_its_role_takes_it_there() {
-    let source: &str = "lithia::types!();\n\nfn a(c: SourceNode<u8>) {\n    let size: Size = node!(w: 1u8);\n    \
+    let source: &str = "lithia::types!();\n\nfn a(c: SourceHandle<u8>) {\n    let size: Size = node!(w: 1u8);\n    \
                         let p: Pos = node!(pub x: u32 = 1, pub d: u8 = |x| 2, pub a: c.accessor(), \
                         pub n: node!(w: u16 = 3), pub s: size);\n}\n";
     let expanded: TokenStream = expanded_at(source, 0);
     let table: [(&str, [&str; 4]); 6] = [
         ("pubnode", ["::lithia::NodeOf<Pos>", "::lithia::NodeOf<PosAccessor>", "::lithia::NodeOf<PosSetter>", ""]),
-        ("pubx", ["::lithia::SourceNode<u32>", "::lithia::Accessor<u32>", "::lithia::Setter<u32>", "u32"]),
-        ("pubd", ["::lithia::DerivedNode<u8>", "::lithia::Accessor<u8>", "::lithia::Unsettable<u8>", "u8"]),
+        ("pubx", ["::lithia::SourceHandle<u32>", "::lithia::Accessor<u32>", "::lithia::Setter<u32>", "u32"]),
+        ("pubd", ["::lithia::DerivedHandle<u8>", "::lithia::Accessor<u8>", "::lithia::Unsettable<u8>", "u8"]),
         ("puba", ["::lithia::Accessor<u8>", "::lithia::Accessor<u8>", "::lithia::Unsettable<u8>", "u8"]),
         ("pubn", ["__lithia_Pos__N", "__lithia_Pos__NAccessor", "__lithia_Pos__NSetter", "__lithia_Pos__NDto"]),
         ("pubs", ["Size", "SizeAccessor", "SizeSetter", "SizeDto"]),
@@ -399,15 +399,18 @@ fn every_view_holds_each_sub_node_as_its_role_takes_it_there() {
 
 #[test]
 fn the_values_view_holds_only_pub_sub_nodes_and_no_host_nodes_value() {
-    let source: &str = "lithia::types!();\n\nfn a(n: SourceNode<u32>) {\n    \
+    let source: &str = "lithia::types!();\n\nfn a(n: SourceHandle<u32>) {\n    \
                         let t: Till = node!(|n|: u64 (pub c: u32, d: u32) { emit { c: 1, d: 2 }; 1 });\n    \
                         let p: Pos = node!(pub x: u8 = 1, y: u8 = 2, pub(crate) z: u8 = 3, pub(super) v: u8 = 4, \
                         pub(in crate::a) w: u8 = 5, pub(self) u: u8 = 6, pub s: node!(pub h: u8 = 7, i: u8 = 8), \
                         m: node!(pub k: u8 = 9));\n}\n";
     let expanded: TokenStream = expanded_at(source, 0);
     // A host-node's value has no visibility of its own, so only its views of handles hold it, by its handle.
-    let till: [&str; 3] =
-        ["pubnode:::lithia::NodeOf<Till>", "pubc:::lithia::DerivedNode<u32>", "pub(super)d:::lithia::DerivedNode<u32>"];
+    let till: [&str; 3] = [
+        "pubnode:::lithia::NodeOf<Till>",
+        "pubc:::lithia::DerivedHandle<u32>",
+        "pub(super)d:::lithia::DerivedHandle<u32>",
+    ];
     assert_eq!(
         (fields_of(&expanded, "Till__lithia_Nodes"), fields_of(&expanded, "TillDto")),
         (till.map(String::from).to_vec(), vec!["pubc:u32".to_owned()])
@@ -511,7 +514,7 @@ fn attributes_go_on_the_views_they_name_and_the_ecosystems_on_its_view_and_no_al
     }
     assert_eq!(defined.matches("derive(PartialEq,Default)").count(), 3, "{defined}");
     assert_eq!(defined.matches("::schema::Schema").count(), 3, "{defined}");
-    assert!(defined.contains("pubtypeBar=::lithia::SourceNode<u32>;"), "{defined}");
+    assert!(defined.contains("pubtypeBar=::lithia::SourceHandle<u32>;"), "{defined}");
     // An alias carries its doc and no attribute given or the ecosystem's.
     assert!(defined.contains("\"]#[allow(dead_code)]pubtypeBarDto=u32;"), "{defined}");
 }

@@ -5,19 +5,19 @@
 
 use std::sync::{Arc, Mutex};
 
-use lithia::{DerivedNode, SourceNode, node};
+use lithia::{DerivedHandle, SourceHandle, node};
 
 use crate::common::bump;
 
-type Slot = Arc<Mutex<Option<DerivedNode<()>>>>;
+type Slot = Arc<Mutex<Option<DerivedHandle<()>>>>;
 
 #[lithia::test]
 async fn case_ba_a_scoped_child_lives_as_long_as_the_value() {
-    let tick: SourceNode<u32> = node!(0);
-    let other: SourceNode<u32> = node!(0);
-    let runs: SourceNode<u32> = node!(0);
+    let tick: SourceHandle<u32> = node!(0);
+    let other: SourceHandle<u32> = node!(0);
+    let runs: SourceHandle<u32> = node!(0);
     let base: usize = lithia::testing::live_nodes().await;
-    let holder: DerivedNode<Slot> = node!(|tick| {
+    let holder: DerivedHandle<Slot> = node!(|tick| {
         let _ = tick.get();
         Arc::new(Mutex::new(Some(
             node!(|other| {

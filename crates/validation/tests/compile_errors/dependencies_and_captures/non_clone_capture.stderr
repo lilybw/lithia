@@ -1,8 +1,8 @@
 error[E0277]: `Token` is captured by a node! body but is not `Clone`
-  --> tests/compile_errors/dependencies_and_captures/non_clone_capture.rs:17:56
+  --> tests/compile_errors/dependencies_and_captures/non_clone_capture.rs:17:58
    |
-17 |     let _uses: DerivedNode<u32> = node!(|n| *n.get() + token.id());
-   |                                                        ^^^^^ captured here
+17 |     let _uses: DerivedHandle<u32> = node!(|n| *n.get() + token.id());
+   |                                                          ^^^^^ captured here
    |
 help: the trait `lithia::__private::IsCapturable` is not implemented for `Token`
   --> tests/compile_errors/dependencies_and_captures/non_clone_capture.rs:6:1

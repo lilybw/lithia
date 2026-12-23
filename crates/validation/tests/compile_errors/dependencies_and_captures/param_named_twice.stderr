@@ -1,5 +1,5 @@
 error: dependencies are named by plain identifiers, outputs' paths, and a node's `.node.state()` or `.node.error()`, each once
- --> tests/compile_errors/dependencies_and_captures/param_named_twice.rs:8:46
+ --> tests/compile_errors/dependencies_and_captures/param_named_twice.rs:8:48
   |
-8 |     let _twice: DerivedNode<i32> = node!(|a, a| *a.get());
-  |                                              ^
+8 |     let _twice: DerivedHandle<i32> = node!(|a, a| *a.get());
+  |                                                ^

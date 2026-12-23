@@ -219,7 +219,7 @@ mod tests {
 
     #[test]
     fn a_failed_node_stabilizes_each_new_error_though_its_kind_stays() {
-        let node: crate::api::handle::SourceNode<u32> = source();
+        let node: crate::api::handle::SourceHandle<u32> = source();
         let erased: crate::engine::graph::node::NodeRef = node.node.erased();
         let header: &Header = erased.header();
         let fail = |message: &str| {
@@ -240,7 +240,7 @@ mod tests {
 
     #[test]
     fn an_error_that_comes_with_a_kind_stabilized_without_one_is_stabilized() {
-        let node: crate::api::handle::SourceNode<u32> = source();
+        let node: crate::api::handle::SourceHandle<u32> = source();
         let erased: crate::engine::graph::node::NodeRef = node.node.erased();
         let header: &Header = erased.header();
         let error = |bits: u32| {
@@ -261,7 +261,7 @@ mod tests {
 
     #[test]
     fn a_node_stabilizes_the_kind_its_phase_names() {
-        let node: crate::api::handle::SourceNode<u32> = source();
+        let node: crate::api::handle::SourceHandle<u32> = source();
         let erased: crate::engine::graph::node::NodeRef = node.node.erased();
         let header: &Header = erased.header();
         let (pending, shown): (u32, u32) = (phase::PENDING, phase::STABILIZED_PENDING);

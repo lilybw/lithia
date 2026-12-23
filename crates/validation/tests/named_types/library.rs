@@ -4,7 +4,7 @@
 //! Another crate's named types: `lithia_validation`'s library names them, and this crate writes them, their views
 //! and their nested types in its signatures, reads `SubGraphType` of them, and depends on them.
 
-use lithia::{DerivedNode, SourceNode, SubGraphType, Views, node};
+use lithia::{DerivedHandle, SourceHandle, SubGraphType, Views, node};
 use lithia_validation::{Count, CountAccessor, Plot, PlotAccessor, PlotDto, PlotFields, PlotSetter, Till};
 
 /// `SubGraphType`'s name and node path of a type, through a bound.
@@ -35,16 +35,16 @@ fn counted(count: &CountAccessor) -> u32 {
 #[lithia::test]
 async fn another_crate_writes_named_types_their_views_and_nested_types() {
     let plot: Plot = lithia_validation::plot(1);
-    let n: SourceNode<u32> = node!(3);
+    let n: SourceHandle<u32> = node!(3);
     let till: Till = lithia_validation::till(&n);
     let count: Count = lithia_validation::count(7);
     lithia::flush().await;
     assert_eq!((read(&plot.accessor()), counted(&count.accessor())), (4, 7));
     write(&plot.setter());
-    let area: DerivedNode<u32> = lithia_validation::area(&plot);
+    let area: DerivedHandle<u32> = lithia_validation::area(&plot);
     lithia::flush().await;
     assert_eq!((size_of(&plot.accessor().size), *area.get(), lithia_validation::hidden(&plot)), (11, 110, 1));
-    let depends: DerivedNode<u64> = node!(|till| *till.node.get() + 1);
+    let depends: DerivedHandle<u64> = node!(|till| *till.node.get() + 1);
     lithia::flush().await;
     assert_eq!((*depends.get(), *till.coins.get()), (301, 3));
     assert_eq!(named(&plot), ("Plot", "lithia_validation::plot@plot"));

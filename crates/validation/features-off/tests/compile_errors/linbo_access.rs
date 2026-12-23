@@ -12,7 +12,7 @@ fn make() -> Pos {
     pos
 }
 
-lithia::__linbo_access!("f7dbae09");
+lithia::__linbo_access!("b025d7c6");
 
 fn main() {
     let _: fn() -> Pos = make;

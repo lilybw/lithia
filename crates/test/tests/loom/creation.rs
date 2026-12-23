@@ -13,8 +13,8 @@ fn a_creator_decides_its_child_before_it_runs() {
         with_worker(|| {
             let scope: ModelScope = ModelScope::new();
             let seen: std::sync::Arc<std::sync::Mutex<Vec<(u32, u32)>>> = Default::default();
-            let input: SourceNode<u32> = scope.batch(|| {
-                let input: SourceNode<u32> = node!(0);
+            let input: SourceHandle<u32> = scope.batch(|| {
+                let input: SourceHandle<u32> = node!(0);
                 node!(|input| {
                     let made_at: u32 = *input.get();
                     node!(|input| {
@@ -43,8 +43,8 @@ fn a_superseded_runs_creation_waits_for_the_restart() {
         with_worker(|| {
             let scope: ModelScope = ModelScope::new();
             let seen: std::sync::Arc<std::sync::Mutex<Vec<(u32, u32, u32)>>> = Default::default();
-            let input: SourceNode<u32> = scope.batch(|| {
-                let input: SourceNode<u32> = node!(0);
+            let input: SourceHandle<u32> = scope.batch(|| {
+                let input: SourceHandle<u32> = node!(0);
                 node!(async |input| {
                     let made_at: u32 = *input.get();
                     let runs: std::sync::Arc<std::sync::atomic::AtomicU32> = Default::default();
@@ -76,9 +76,9 @@ fn case_ao_an_idle_old_child_never_runs() {
     check(|| {
         with_worker(|| {
             let scope: ModelScope = ModelScope::new();
-            let (a, inner_runs): (SourceNode<u32>, SourceNode<u32>) = scope.batch(|| {
-                let a: SourceNode<u32> = node!(0);
-                let inner_runs: SourceNode<u32> = node!(0);
+            let (a, inner_runs): (SourceHandle<u32>, SourceHandle<u32>) = scope.batch(|| {
+                let a: SourceHandle<u32> = node!(0);
+                let inner_runs: SourceHandle<u32> = node!(0);
                 node!(|a| {
                     let _ = a.get();
                     node!(|a| {
@@ -105,11 +105,11 @@ fn a_superseded_run_keeps_its_creations_until_it_stops() {
             let scope: ModelScope = ModelScope::new();
             let created: Arc<AtomicBool> = Arc::new(AtomicBool::new(false));
             let lost: Arc<AtomicBool> = Arc::new(AtomicBool::new(false));
-            let (id, _loader): (SourceNode<u32>, DerivedNode<()>) = scope.batch(|| {
-                let id: SourceNode<u32> = node!(7);
-                let k: SourceNode<u32> = node!(1);
+            let (id, _loader): (SourceHandle<u32>, DerivedHandle<()>) = scope.batch(|| {
+                let id: SourceHandle<u32> = node!(7);
+                let k: SourceHandle<u32> = node!(1);
                 let sc: ModelScope = scope.clone();
-                let loader: DerivedNode<()> = node!(|id| {
+                let loader: DerivedHandle<()> = node!(|id| {
                     if *id.get() == 7 {
                         let before: usize = sc.live();
                         node!(|k| {
@@ -143,16 +143,16 @@ fn case_ar_creations_under_a_disposed_body() {
             let started: Arc<AtomicBool> = Arc::new(AtomicBool::new(false));
             let disposed: Arc<AtomicBool> = Arc::new(AtomicBool::new(false));
             let (free_runs, held_runs, slot, body): (
-                SourceNode<u32>,
-                SourceNode<u32>,
-                SourceNode<Option<DerivedNode<()>>>,
-                DerivedNode<()>,
+                SourceHandle<u32>,
+                SourceHandle<u32>,
+                SourceHandle<Option<DerivedHandle<()>>>,
+                DerivedHandle<()>,
             ) = scope.batch(|| {
-                let k: SourceNode<u32> = node!(1);
-                let free_runs: SourceNode<u32> = node!(0);
-                let held_runs: SourceNode<u32> = node!(0);
-                let slot: SourceNode<Option<DerivedNode<()>>> = node!(None);
-                let body: DerivedNode<()> = node!(|k| {
+                let k: SourceHandle<u32> = node!(1);
+                let free_runs: SourceHandle<u32> = node!(0);
+                let held_runs: SourceHandle<u32> = node!(0);
+                let slot: SourceHandle<Option<DerivedHandle<()>>> = node!(None);
+                let body: DerivedHandle<()> = node!(|k| {
                     let _ = k.get();
                     started.store(true, Ordering::SeqCst);
                     wait_for(disposed);
@@ -192,7 +192,7 @@ fn case_aq_a_write_releases_a_superseded_blocks_creations() {
         with_worker(|| {
             let scope: ModelScope = ModelScope::new();
             let go: Arc<AtomicBool> = Arc::new(AtomicBool::new(false));
-            let block: SourceNode<u32> = scope.batch(|| {
+            let block: SourceHandle<u32> = scope.batch(|| {
                 node!(async {
                     node!(1u32);
                     WaitFor(go.clone()).await;

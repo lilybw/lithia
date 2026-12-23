@@ -8,7 +8,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::time::Duration;
 
-use lithia::{Accessor, DerivedNode, SourceNode, node};
+use lithia::{Accessor, DerivedHandle, SourceHandle, node};
 
 /// xorshift64*: deterministic, so a seed names one graph and one sequence of writes per task.
 struct Rng(u64);
@@ -92,12 +92,12 @@ struct Derived {
     /// A creator's child's last value.
     child: Option<Arc<AtomicU64>>,
     /// A writer's target, and the last value of the reader watching it.
-    out: Option<(SourceNode<u64>, Arc<AtomicU64>)>,
-    handle: Option<DerivedNode<u64>>,
+    out: Option<(SourceHandle<u64>, Arc<AtomicU64>)>,
+    handle: Option<DerivedHandle<u64>>,
 }
 
 struct Graph {
-    sources: Vec<SourceNode<u64>>,
+    sources: Vec<SourceHandle<u64>>,
     derived: Vec<Derived>,
     /// Bodies alive: every derived node's and every creator's current child's.
     alive: Arc<AtomicUsize>,
@@ -125,7 +125,7 @@ impl Graph {
     }
 
     fn build(rng: &mut Rng) -> Graph {
-        let sources: Vec<SourceNode<u64>> = (0..2 + rng.below(3)).map(|_| node!(rng.below(64))).collect();
+        let sources: Vec<SourceHandle<u64>> = (0..2 + rng.below(3)).map(|_| node!(rng.below(64))).collect();
         let mut graph: Graph = Graph { sources, derived: Vec::new(), alive: Arc::new(AtomicUsize::new(0)) };
         for _ in 0..6 + rng.below(9) {
             let count: usize = graph.sources.len() + graph.derived.len();
@@ -154,8 +154,8 @@ impl Graph {
             let slot: Arc<AtomicU64> = Arc::new(AtomicU64::new(u64::MAX));
             let child: Option<Arc<AtomicU64>> =
                 matches!(kind, Kind::Creator { .. }).then(|| Arc::new(AtomicU64::new(u64::MAX)));
-            let out: Option<(SourceNode<u64>, Arc<AtomicU64>)> = matches!(kind, Kind::Writer).then(|| {
-                let target: SourceNode<u64> = node!(u64::MAX);
+            let out: Option<(SourceHandle<u64>, Arc<AtomicU64>)> = matches!(kind, Kind::Writer).then(|| {
+                let target: SourceHandle<u64> = node!(u64::MAX);
                 let seen: Arc<AtomicU64> = Arc::new(AtomicU64::new(u64::MAX));
                 let (o, mine, last): (Accessor<u64>, Arc<Token>, Arc<AtomicU64>) =
                     (target.accessor(), Token::new(&graph.alive), seen.clone());
@@ -165,9 +165,9 @@ impl Graph {
                 });
                 (target, seen)
             });
-            let target: Option<SourceNode<u64>> =
-                out.as_ref().map(|(t, _): &(SourceNode<u64>, Arc<AtomicU64>)| t.clone());
-            let handle: DerivedNode<u64> = graph.node(&parents, &kind, slot.clone(), child.clone(), target);
+            let target: Option<SourceHandle<u64>> =
+                out.as_ref().map(|(t, _): &(SourceHandle<u64>, Arc<AtomicU64>)| t.clone());
+            let handle: DerivedHandle<u64> = graph.node(&parents, &kind, slot.clone(), child.clone(), target);
             graph.derived.push(Derived { parents, kind: kind.name(), slot, child, out, handle: Some(handle) });
         }
         graph
@@ -179,8 +179,8 @@ impl Graph {
         kind: &Kind,
         slot: Arc<AtomicU64>,
         child: Option<Arc<AtomicU64>>,
-        target: Option<SourceNode<u64>>,
-    ) -> DerivedNode<u64> {
+        target: Option<SourceHandle<u64>>,
+    ) -> DerivedHandle<u64> {
         let p: Vec<Accessor<u64>> = parents.iter().map(|&at: &usize| self.accessor(at)).collect();
         let token: Arc<Token> = Token::new(&self.alive);
         let alive: Arc<AtomicUsize> = self.alive.clone();
@@ -348,10 +348,10 @@ async fn expect_bodies(alive: &AtomicUsize, want: usize, seed: u64, phase: &str)
 
 /// Writes from `tasks` lithia tasks at once, each its own sequence from `seed`, and waits until every
 /// run they caused has ended, async ones included (`flush` does not wait for those).
-async fn write(sources: &[SourceNode<u64>], seed: u64, tasks: u64) {
+async fn write(sources: &[SourceHandle<u64>], seed: u64, tasks: u64) {
     let mut joins: Vec<lithia::JoinHandle<()>> = Vec::new();
     for task in 0..tasks {
-        let sources: Vec<SourceNode<u64>> = sources.to_vec();
+        let sources: Vec<SourceHandle<u64>> = sources.to_vec();
         joins.push(lithia::spawn(async move {
             let mut rng: Rng = Rng::new(seed ^ (task + 1).wrapping_mul(0xA24B_AED4_963E_E407));
             for _ in 0..10 + rng.below(30) {
@@ -371,7 +371,7 @@ async fn write(sources: &[SourceNode<u64>], seed: u64, tasks: u64) {
 }
 
 /// Gives every source a new value, so every node downstream runs again.
-async fn rewrite(sources: &[SourceNode<u64>]) {
+async fn rewrite(sources: &[SourceHandle<u64>]) {
     for source in sources {
         source.update(|v: &u64| (v + 1) % 64);
     }
@@ -379,7 +379,7 @@ async fn rewrite(sources: &[SourceNode<u64>]) {
 }
 
 /// Waits until every run downstream of `sources` has ended.
-async fn settle(sources: &[SourceNode<u64>]) {
+async fn settle(sources: &[SourceHandle<u64>]) {
     lithia::flush().await;
     for source in sources {
         lithia::testing::settled(source).await;
