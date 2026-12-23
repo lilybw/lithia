@@ -113,8 +113,9 @@ crate::engine::graph::parts::impl_for_every_record!(
                     inputs.release(runtime.as_ref());
                 }
             }
-            // The body last, which most nodes that need their runtime defer: it hands the handle on to its parcel. A run
-            // holds a clone of it only during a poll, which holds the node too, so here it is the body's last reference.
+            // The body last, which most nodes that need their runtime defer: it hands the handle on to its parcel. A
+            // run holds a clone of it only during a poll, which holds the node too, so here it is the body's last
+            // reference.
             match body {
                 Some(body) => drops::drop_later_taking(body, runtime),
                 None => drop(runtime),

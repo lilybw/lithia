@@ -99,7 +99,9 @@ macro_rules! impl_for_every_record {
             Code: $crate::engine::graph::parts::CodePart<K>,
             Parents: $crate::engine::graph::parts::OptionalPart<$crate::engine::graph::parts::ParentEdges> + Sync,
             Run: $crate::engine::graph::parts::OptionalPart<$crate::engine::graph::sched::RunSchedule>,
-            FastPathHint: $crate::engine::graph::parts::OptionalPart<$crate::engine::exec::fast_path::SlowRunHint> + Sync,
+            FastPathHint: $crate::engine::graph::parts::OptionalPart<
+                $crate::engine::exec::fast_path::SlowRunHint,
+            > + Sync,
             Writes: $crate::engine::graph::parts::OptionalPart<$crate::engine::graph::parts::WriteTargets> + Sync,
             Block: $crate::engine::graph::parts::OptionalPart<$crate::engine::graph::parts::AsyncBlock> + Sync,
             Keyed: $crate::engine::graph::parts::OptionalPart<$crate::engine::graph::header::KeyedIdentity> + Sync,
@@ -117,8 +119,8 @@ pub(crate) use impl_for_every_record;
 /// What a body's run needs, of a kind with a body: its comparator and body behind their lock.
 pub(crate) type LockedBody<K> = Mutex<BodyAndComparator<K>>;
 
-/// `node!(value)` and a source host-node: a value written from outside and compared, never run, framed or seeded
-/// (spec §3.1, §3.7). `type KeyedSourceInRun = PlainSourceRecord<u64, PartPresent<KeyedIdentity>, PartPresent<CreatedInRun>>;`
+/// `node!(value)` and a source host-node: written from outside and compared, never run (spec §3.1, §3.7).
+/// `type KeyedSource = PlainSourceRecord<u64, PartPresent<KeyedIdentity>>;`
 pub(crate) type PlainSourceRecord<K, Keyed = PartAbsent, InRun = PartAbsent, Runtime = PartAbsent> =
     Node<K, ComparatorOnly<K>, PartAbsent, PartAbsent, PartAbsent, PartAbsent, PartAbsent, Keyed, InRun, Runtime>;
 
@@ -136,7 +138,7 @@ pub(crate) type AsyncSourceRecord<K, Writes = PartAbsent, Keyed = PartAbsent, In
     PartPresent<RuntimeHandle>,
 >;
 
-/// `node!(|deps| …)` of a synchronous body, a host-node's too: it may run on the fast path (spec §3.1, §11.4 step 4).
+/// `node!(|deps| …)` of a synchronous body, a host-node's too: it may run on the fast path (spec §11.4 step 4).
 pub(crate) type SyncDerivedRecord<K, Writes = PartAbsent, Keyed = PartAbsent, InRun = PartAbsent> = Node<
     K,
     LockedBody<K>,
@@ -150,7 +152,7 @@ pub(crate) type SyncDerivedRecord<K, Writes = PartAbsent, Keyed = PartAbsent, In
     PartPresent<RuntimeHandle>,
 >;
 
-/// `node!(|deps| …)` of an async or generator body, a host-node's too: each run is a task of its own (spec §3.6, §8).
+/// `node!(|deps| …)` of an async or generator body, a host-node's too: each run is a task of its own (spec §8).
 pub(crate) type AsyncDerivedRecord<K, Writes = PartAbsent, Keyed = PartAbsent, InRun = PartAbsent> = Node<
     K,
     LockedBody<K>,
@@ -179,8 +181,8 @@ pub(crate) type WritingSourceRecord<K, InRun = PartAbsent, Runtime = PartAbsent>
     Runtime,
 >;
 
-/// The record of a `node!` form, given the parts its creation decides; a form whose records never have one of them,
-/// or always do, ignores that parameter (spec §4.5, §5). `type Made = <SyncDerivedForm as RecordOfForm<u32>>::Record<…>;`
+/// The record of a `node!` form, given the parts its creation decides; a form ignores a part its records always or
+/// never have (spec §4.5, §5). `type Made = <SyncDerivedForm as RecordOfForm<u32>>::Record<…>;`
 pub(crate) trait RecordOfForm<K: NodeValue>: 'static {
     /// What a node of this form is.
     const KIND: Kind;
@@ -264,10 +266,10 @@ pub(crate) struct AsyncDerivedForm;
 #[cfg(test)]
 pub(crate) struct WritingSourceForm;
 
-/// Writes `RecordOfForm`'s `impl` for a form: `record_of_form!(PlainSourceForm, Source, |Writes, Keyed, InRun,
-/// Runtime| PlainSourceRecord<K, Keyed, InRun, Runtime>);`
+/// Writes `RecordOfForm`'s `impl` for a form, naming the record each choice of the parts a creation decides makes:
+/// `record_of_form!(PlainSourceForm, Source, |Writes, Keyed, InRun, Runtime| { PlainSourceRecord<K, …> });`
 macro_rules! record_of_form {
-    ($form:ty, $kind:ident, |$writes:ident, $keyed:ident, $in_run:ident, $runtime:ident| $record:ty) => {
+    ($form:ty, $kind:ident, |$writes:ident, $keyed:ident, $in_run:ident, $runtime:ident| { $record:ty }) => {
         impl<K: NodeValue> RecordOfForm<K> for $form {
             const KIND: Kind = Kind::$kind;
             type Record<$writes, $keyed, $in_run, $runtime>
@@ -281,12 +283,22 @@ macro_rules! record_of_form {
     };
 }
 
-record_of_form!(PlainSourceForm, Source, |Writes, Keyed, InRun, Runtime| PlainSourceRecord<K, Keyed, InRun, Runtime>);
-record_of_form!(AsyncSourceForm, AsyncSource, |Writes, Keyed, InRun, Runtime| AsyncSourceRecord<K, Writes, Keyed, InRun>);
-record_of_form!(SyncDerivedForm, Derived, |Writes, Keyed, InRun, Runtime| SyncDerivedRecord<K, Writes, Keyed, InRun>);
-record_of_form!(AsyncDerivedForm, Derived, |Writes, Keyed, InRun, Runtime| AsyncDerivedRecord<K, Writes, Keyed, InRun>);
+record_of_form!(PlainSourceForm, Source, |Writes, Keyed, InRun, Runtime| {
+    PlainSourceRecord<K, Keyed, InRun, Runtime>
+});
+record_of_form!(AsyncSourceForm, AsyncSource, |Writes, Keyed, InRun, Runtime| {
+    AsyncSourceRecord<K, Writes, Keyed, InRun>
+});
+record_of_form!(SyncDerivedForm, Derived, |Writes, Keyed, InRun, Runtime| {
+    SyncDerivedRecord<K, Writes, Keyed, InRun>
+});
+record_of_form!(AsyncDerivedForm, Derived, |Writes, Keyed, InRun, Runtime| {
+    AsyncDerivedRecord<K, Writes, Keyed, InRun>
+});
 #[cfg(test)]
-record_of_form!(WritingSourceForm, Source, |Writes, Keyed, InRun, Runtime| WritingSourceRecord<K, InRun, Runtime>);
+record_of_form!(WritingSourceForm, Source, |Writes, Keyed, InRun, Runtime| {
+    WritingSourceRecord<K, InRun, Runtime>
+});
 
 /// A node's edges to its parents (spec §5, §7.2).
 pub(crate) struct ParentEdges {
