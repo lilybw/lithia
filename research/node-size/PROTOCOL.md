@@ -77,12 +77,15 @@ stood in the `Header` row for parts-per-kind's engine, which has no type of that
   largest request glibc keeps in its per-thread cache, and mimalloc's classes (1 024, 768, 640, 512, 448,
   384 bytes, …). The record-size test is re-enabled with whatever limit the adopted structure holds each
   kind to.
-- **Guard variables are reported and weighed, not deciding.** This is not a performance round. Instructions
-  under callgrind (exact; a move beyond 1% is reported), allocations and bytes per iteration (exact at 1 CPU
-  but in `mesh-create`, which varies by about 0.3% with the order its trials run in) and `node!`'s compile
-  time are put to the maintainer beside the bytes. Times on this machine spread 20-140% within one
-  engine's repeats and can show only effects of about 40% or more; they are reported where measured and
-  read with that noise.[^cores]
+- **Guard variables are held to the significance threshold** (maintainer, 2026-12-23): runtime, build time
+  and code size are each compared with the base, and a slowdown beyond 5-10% in any of them is not adopted
+  without her word. Build time is a release build of each `node!` form and the checking of a `node!` call;
+  code size is the `.text` of the bench runner and the hold program; runtime is lithia-bench, the median of
+  at least three alternated runs per engine, naming the rows that swing as much within one engine. Instructions
+  under callgrind (exact; a move beyond 1% is reported) and allocations and bytes per iteration (exact at 1 CPU
+  but in `mesh-create`, which varies by about 0.3% with the order its trials run in) are reported beside them.
+  Times on this machine spread 20-140% within one engine's repeats; a runtime move is read only where it
+  exceeds what the same engine's repeats show.[^cores]
 
 [^cores]: Effects expected only on many cores, such as the memory each creation touches (spec §15), would
     need a 16-core machine; they are not a priority of this round.
