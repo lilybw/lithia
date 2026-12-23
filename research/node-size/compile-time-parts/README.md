@@ -322,8 +322,11 @@ its record and sites are exact.
   - beside these, `impl` lines of crate-private traits for crate-private types, as in parts-per-kind.
 - `access.py --check` passes.
 - Kept mutations rewritten for the moved code, each the same change: K3 (teardown, now inside
-  `impl_for_every_record!`), W12, W16 and W17 (the waves' box). `mutations.py W16 W17 W18`: each is still caught. K3
-  and W12 are caught by loom models (below).
+  `impl_for_every_record!`), W12, W16 and W17 (the waves' box). `mutations.py K3 W12 W16 W17 W18`: each is still
+  caught.
+- `check.py`'s loom steps, which the bundle did not require: clippy under `--cfg lithia_loom`, and the loom models with
+  the fast path (88 passed) and without it (88 passed). Not run: `tlc.py` (no field changed its lock or atomicity, so
+  no model's state did) and Miri, which wait for adoption.
 - **Disabled:** nothing. **Rewritten:** `engine/graph/node.rs`'s record-size test, re-enabled over every alias and
   variant with the 1 040-byte cap, its size printer and its same-size test; `engine/graph/sched/tests.rs` (waves
   through `Sched::waves()`, a dangling `Weak<SyncDerivedRecord<u32>>`) and `engine/protocol/after_unlock.rs`'s test
