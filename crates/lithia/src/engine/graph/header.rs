@@ -134,7 +134,7 @@ pub(crate) fn wave_under_way(node: &NodeRef) -> bool {
     chain_root(node).is_some_and(|root: NodeRef| {
         root.header()
             .lock_sched()
-            .waves
+            .waves()
             .iter()
             .any(|wave: &crate::engine::graph::sched::waves::Wave| wave.under_way().is_some())
     })

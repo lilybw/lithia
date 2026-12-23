@@ -61,18 +61,18 @@ fn a_burst_of_unframed_writes_checks_each_wave_a_few_times() {
     let epochs: Vec<Arc<Epoch>> = written(&mut sched, &scope, WRITES);
     let spent: usize = checks() - before;
     assert!(spent <= 4 * WRITES, "{spent} checks for {WRITES} writes");
-    assert_eq!(sched.waves.len(), WRITES, "a wave under way went");
+    assert_eq!(sched.waves().len(), WRITES, "a wave under way went");
     // A seed takes its epoch's wave, a link every other one; each once, and listed while under way.
     assert_eq!(sched.take_waves(Some(epochs[WRITES / 2].id)).len(), 1);
     assert_eq!(sched.take_waves(None).len(), WRITES - 1);
     assert!(sched.take_waves(None).is_empty());
-    assert_eq!(sched.waves.len(), WRITES, "a wave taken went while under way");
+    assert_eq!(sched.waves().len(), WRITES, "a wave taken went while under way");
     // Settled, they go at the next write.
     for epoch in &epochs {
         epoch.close_token();
     }
     let last: Vec<Arc<Epoch>> = written(&mut sched, &scope, 1);
-    assert_eq!(sched.waves.len(), 1);
+    assert_eq!(sched.waves().len(), 1);
     last[0].close_token();
     assert!(scope.is_settled());
 }
@@ -85,8 +85,8 @@ fn settled_waves_behind_one_under_way_go() {
     for _ in 0..1_000 {
         written(&mut sched, &scope, 1)[0].close_token();
     }
-    assert!(sched.waves.len() <= 8, "{} waves listed", sched.waves.len());
-    assert!(sched.waves[0].under_way().is_some_and(|epoch: Arc<Epoch>| Arc::ptr_eq(&epoch, &stuck[0])));
+    assert!(sched.waves().len() <= 8, "{} waves listed", sched.waves().len());
+    assert!(sched.waves()[0].under_way().is_some_and(|epoch: Arc<Epoch>| Arc::ptr_eq(&epoch, &stuck[0])));
     stuck[0].close_token();
     assert!(scope.is_settled());
 }

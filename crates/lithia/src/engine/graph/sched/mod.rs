@@ -24,7 +24,7 @@ use crate::engine::graph::parts::OptionalPart;
 use crate::engine::graph::sched::entries::{Entries, Entry, RunReason};
 use crate::engine::graph::sched::run_slot::{RunSlot, Served, ServedList};
 use crate::engine::graph::sched::subscribers::Subscribers;
-use crate::engine::graph::sched::waves::Wave;
+use crate::engine::graph::sched::waves::UnframedWaves;
 
 /// Scheduler state of one node, guarded by its scheduling lock; it ends in its kind's run part, `R`: `Sched` as the
 /// engine reaches it (spec §7, §11.4).
@@ -48,10 +48,8 @@ pub(crate) struct SchedRecord<R: ?Sized> {
     /// On a chain root: no node below has two parents or `batches: WHOLE`, so a write may go
     /// unframed (spec §7.2, Framing).
     pub(crate) solo: bool,
-    /// On a chain root: writes delivered unframed whose epochs may still be under way.
-    pub(crate) waves: Vec<Wave>,
-    /// Length of `waves` after its last prune; it is pruned whole again once twice as long.
-    waves_floor: usize,
+    /// On a chain root: writes delivered unframed whose epochs may still be under way, made by the first.
+    pub(crate) waves: Option<Box<UnframedWaves>>,
     /// The trial deletion that has claimed the node; its settling waits for the trial (spec §10.1).
     pub(crate) claim: Option<std::sync::Arc<crate::engine::lifetime::support::trial::Trial>>,
     /// What a claimed node's settling left for its trial: `crate::engine::lifetime::support::OWED_*`.
@@ -170,8 +168,7 @@ impl<R> SchedRecord<R> {
             releasing: false,
             failed_by_parents: false,
             solo: true,
-            waves: Vec::new(),
-            waves_floor: 0,
+            waves: None,
             claim: None,
             owed: 0,
             registered: false,

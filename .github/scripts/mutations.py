@@ -143,8 +143,8 @@ MUTATIONS: list[Mutation] = [
     ),
     Mutation(
         "K3", "A freed node cancelling its run without waking it", "crates/lithia/src/engine/lifetime/teardown.rs",
-        "                slot.shared.cancel();\n                slot.shared.wake();\n",
-        "                slot.shared.cancel();\n",
+        "                    slot.shared.cancel();\n                    slot.shared.wake();\n",
+        "                    slot.shared.cancel();\n",
         "loom", "freeing_a_node_wakes_its_parked_run",
     ),
     Mutation(
@@ -288,7 +288,7 @@ MUTATIONS: list[Mutation] = [
         "W12", "A wave framed again leaving its root's list, so `settled` misses the write while the link frames it",
         "crates/lithia/src/engine/graph/sched/waves.rs",
         "        taken\n    }\n",
-        "        self.waves.retain(|wave: &Wave| !wave.reframed);\n        taken\n    }\n",
+        "        unframed.waves.retain(|wave: &Wave| !wave.reframed);\n        taken\n    }\n",
         "loom", "a_node_an_unframed_write_has_yet_to_reach_is_not_quiet",
     ),
     Mutation(
@@ -315,15 +315,15 @@ MUTATIONS: list[Mutation] = [
     Mutation(
         "W16", "Every unframed write pruning its root's whole wave list, so a burst checks waves a quadratic number of times",
         "crates/lithia/src/engine/graph/sched/waves.rs",
-        "        self.prune_waves();\n        self.waves.push(wave);\n",
-        "        self.waves.retain(|wave: &Wave| wave.under_way().is_some());\n        self.waves.push(wave);\n",
+        "        unframed.prune();\n        unframed.waves.push(wave);\n",
+        "        unframed.waves.retain(|wave: &Wave| wave.under_way().is_some());\n        unframed.waves.push(wave);\n",
         "lib", "a_burst_of_unframed_writes_checks_each_wave_a_few_times",
     ),
     Mutation(
         "W17", "Settled waves left listed behind one still under way",
         "crates/lithia/src/engine/graph/sched/waves.rs",
-        "        if self.waves.len() >= 2 * self.waves_floor.max(4) {\n",
-        "        if false && self.waves.len() >= 2 * self.waves_floor.max(4) {\n",
+        "        if self.waves.len() >= 2 * self.floor.max(4) {\n",
+        "        if false && self.waves.len() >= 2 * self.floor.max(4) {\n",
         "lib", "settled_waves_behind_one_under_way_go",
     ),
     Mutation(
