@@ -46,7 +46,7 @@ pub(crate) fn reclaim(
     let fits = |candidate: &Header| -> bool {
         std::ptr::eq(candidate.site, site)
             && candidate.kind == kind
-            && candidate.keyed.as_deref().is_some_and(|keyed: &KeyedIdentity| keyed.value_type == value_type)
+            && candidate.keyed_identity().is_some_and(|keyed: &KeyedIdentity| keyed.value_type == value_type)
             && candidate.shape == *shape
             && !candidate.is_ghost()
             && *candidate.parent_ids() == *parent_ids
@@ -155,7 +155,7 @@ pub(crate) fn refresh<K: NodeValue>(
         Some(code) => std::mem::replace(&mut code.lock().body, body),
         None => body,
     };
-    let old_inputs: Option<Inputs> = match header.keyed.as_deref() {
+    let old_inputs: Option<Inputs> = match header.keyed_identity() {
         Some(keyed) => keyed.inputs.lock().replace(inputs),
         None => Some(inputs),
     };

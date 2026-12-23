@@ -87,8 +87,6 @@ pub(crate) struct HeaderRecord<T: ?Sized> {
     pub(crate) diag: crate::engine::diag::DiagState,
     /// For a node created in a run, what it keeps of its creation, made with it (spec §7.2, §7.4).
     pub(crate) created: Option<Box<CreatedInRun>>,
-    /// A keyed node's identity, made with it (spec §10.1, Keyed nodes).
-    pub(crate) keyed: Option<Box<KeyedIdentity>>,
     /// The parts of its kind, ending in its scheduling lock (spec §11.4 step 1).
     pub(crate) parts: T,
 }
@@ -183,10 +181,11 @@ impl Sustainers {
     }
 }
 
-/// A keyed node's identity beyond its policies (spec §10.1, Keyed nodes).
-pub(crate) struct KeyedIdentity {
-    /// The `key` option's value; set at creation, never changed.
-    pub(crate) key: Key,
+/// A keyed node's identity beyond its policies, a part of its record (spec §10.1, Keyed nodes).
+// `pub` where nothing outside the crate can name it: `KeyOption::IdentityPart`, of the macro's surface, names it.
+pub struct KeyedIdentity {
+    /// The `key` option's value; set at creation, taken only as the node is freed.
+    pub(crate) key: Option<Key>,
     /// What a keyed node's body last captured, to compare a reclaiming creation against.
     pub(crate) inputs: Mutex<Option<Inputs>>,
     /// A crate named what it reads of each parent, which a keyed lookup does not compare (spec §7.6, Access).
@@ -225,7 +224,6 @@ pub(crate) struct HeaderInit {
     pub(crate) supportable: bool,
     pub(crate) warn_first_run: bool,
     pub(crate) created: Option<Box<CreatedInRun>>,
-    pub(crate) keyed: Option<Box<KeyedIdentity>>,
 }
 
 impl<T> HeaderRecord<T> {
@@ -248,7 +246,6 @@ impl<T> HeaderRecord<T> {
             supportable,
             warn_first_run,
             created,
-            keyed,
         }: HeaderInit = init;
         let pending: bool = kind != Kind::Source;
         let first_run: RunId = if kind == Kind::AsyncSource { RunId::FIRST } else { RunId::NONE };
@@ -286,7 +283,6 @@ impl<T> HeaderRecord<T> {
             },
             diag: crate::engine::diag::DiagState::new(warn_first_run),
             created,
-            keyed,
             parts,
         }
     }
@@ -385,16 +381,22 @@ impl Header {
         }
     }
 
+    /// A keyed node's identity, for a node whose options gave a key (spec §10.1, Keyed nodes).
+    #[inline]
+    pub(crate) fn keyed_identity(&self) -> Option<&KeyedIdentity> {
+        self.parts.keyed()
+    }
+
     /// A keyed node's key.
     #[inline]
     pub(crate) fn key(&self) -> Option<&Key> {
-        self.keyed.as_deref().map(|keyed: &KeyedIdentity| &keyed.key)
+        self.keyed_identity().and_then(|keyed: &KeyedIdentity| keyed.key.as_ref())
     }
 
     /// Whether a crate named what this keyed node reads of each parent (spec §7.6, Access).
     #[inline]
     pub(crate) fn reads_given(&self) -> bool {
-        self.keyed.as_deref().is_some_and(|keyed: &KeyedIdentity| keyed.reads_given)
+        self.keyed_identity().is_some_and(|keyed: &KeyedIdentity| keyed.reads_given)
     }
 }
 

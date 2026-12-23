@@ -7,7 +7,7 @@
 use crate::NodeValue;
 use crate::api::options::Equals;
 use crate::engine::exec::fast_path::SlowRunHint;
-use crate::engine::graph::header::ChainRoot;
+use crate::engine::graph::header::{ChainRoot, KeyedIdentity};
 use crate::engine::graph::ids::{Atomic, NodeId, RunId};
 use crate::engine::graph::node::{BodyAndComparator, BodySlot, Node, Parents, WeakNodeRef};
 use crate::engine::graph::sched::{RunSchedule, Sched, SchedRecord};
@@ -16,7 +16,8 @@ use crate::engine::sync::{Mutex, MutexGuard};
 
 /// A part a kind of node may have: `PartPresent` holds it, `PartAbsent` takes no bytes; whether it is present is
 /// constant per type. `let parents: Option<&ParentEdges> = tail.parents.get();`
-pub(crate) trait OptionalPart<T>: Send + 'static {
+// `pub` where nothing outside the crate can name it: `KeyOption::IdentityPart`, of the macro's surface, names it.
+pub trait OptionalPart<T>: Send + 'static {
     /// Whether a record of this type has the part.
     fn is_present() -> bool
     where
@@ -25,15 +26,17 @@ pub(crate) trait OptionalPart<T>: Send + 'static {
     fn made(make: impl FnOnce() -> T) -> Self
     where
         Self: Sized;
+    /// The part, if the record has it.
     fn get(&self) -> Option<&T>;
+    /// The part, if the record has it, to change.
     fn get_mut(&mut self) -> Option<&mut T>;
 }
 
 /// A part a kind of node has.
-pub(crate) struct PartPresent<T>(pub(crate) T);
+pub struct PartPresent<T>(pub(crate) T);
 
 /// A part a kind of node lacks: zero bytes.
-pub(crate) struct PartAbsent;
+pub struct PartAbsent;
 
 impl<T: Send + 'static> OptionalPart<T> for PartPresent<T> {
     #[inline]
@@ -79,8 +82,8 @@ impl<T> OptionalPart<T> for PartAbsent {
     }
 }
 
-/// Writes an `impl` over every record, `Node<K, Code, Parents, Run, FastPathHint, Writes, Block>`, with the bounds
-/// its parameters have: `impl_for_every_record!(impl AnyNode { … });`
+/// Writes an `impl` over every record, `Node<K, Code, Parents, Run, FastPathHint, Writes, Block, Keyed>`, with the
+/// bounds its parameters have: `impl_for_every_record!(impl AnyNode { … });`
 macro_rules! impl_for_every_record {
     ($(#[$attr:meta])* impl $($trait:path)? { $($body:tt)* }) => {
         $(#[$attr])*
@@ -92,7 +95,8 @@ macro_rules! impl_for_every_record {
             FastPathHint: $crate::engine::graph::parts::OptionalPart<$crate::engine::exec::fast_path::SlowRunHint> + Sync,
             Writes: $crate::engine::graph::parts::OptionalPart<$crate::engine::graph::parts::WriteTargets> + Sync,
             Block: $crate::engine::graph::parts::OptionalPart<$crate::engine::graph::parts::AsyncBlock> + Sync,
-        > $($trait for)? $crate::engine::graph::node::Node<K, Code, Parents, Run, FastPathHint, Writes, Block> {
+            Keyed: $crate::engine::graph::parts::OptionalPart<$crate::engine::graph::header::KeyedIdentity> + Sync,
+        > $($trait for)? $crate::engine::graph::node::Node<K, Code, Parents, Run, FastPathHint, Writes, Block, Keyed> {
             $($body)*
         }
     };
@@ -103,11 +107,12 @@ pub(crate) use impl_for_every_record;
 pub(crate) type LockedBody<K> = Mutex<BodyAndComparator<K>>;
 
 /// `node!(value)` and a source host-node: a value written from outside and compared, never run, framed or seeded
-/// (spec §3.1, §3.7).
-pub(crate) type PlainSourceRecord<K> = Node<K, ComparatorOnly<K>>;
+/// (spec §3.1, §3.7). `type KeyedSource = PlainSourceRecord<u64, PartPresent<KeyedIdentity>>;`
+pub(crate) type PlainSourceRecord<K, Keyed = PartAbsent> =
+    Node<K, ComparatorOnly<K>, PartAbsent, PartAbsent, PartAbsent, PartAbsent, PartAbsent, Keyed>;
 
 /// `node!(async { … })` and an async source host-node: a source fed by one async block, which runs (spec §8).
-pub(crate) type AsyncSourceRecord<K> = Node<
+pub(crate) type AsyncSourceRecord<K, Keyed = PartAbsent> = Node<
     K,
     LockedBody<K>,
     PartAbsent,
@@ -115,10 +120,11 @@ pub(crate) type AsyncSourceRecord<K> = Node<
     PartAbsent,
     PartPresent<WriteTargets>,
     PartPresent<AsyncBlock>,
+    Keyed,
 >;
 
 /// `node!(|deps| …)` of a synchronous body, a host-node's too: it may run on the fast path (spec §3.1, §11.4 step 4).
-pub(crate) type SyncDerivedRecord<K> = Node<
+pub(crate) type SyncDerivedRecord<K, Keyed = PartAbsent> = Node<
     K,
     LockedBody<K>,
     PartPresent<ParentEdges>,
@@ -126,11 +132,20 @@ pub(crate) type SyncDerivedRecord<K> = Node<
     PartPresent<SlowRunHint>,
     PartPresent<WriteTargets>,
     PartAbsent,
+    Keyed,
 >;
 
 /// `node!(|deps| …)` of an async or generator body, a host-node's too: each run is a task of its own (spec §3.6, §8).
-pub(crate) type AsyncDerivedRecord<K> =
-    Node<K, LockedBody<K>, PartPresent<ParentEdges>, PartPresent<RunSchedule>, PartAbsent, PartPresent<WriteTargets>>;
+pub(crate) type AsyncDerivedRecord<K, Keyed = PartAbsent> = Node<
+    K,
+    LockedBody<K>,
+    PartPresent<ParentEdges>,
+    PartPresent<RunSchedule>,
+    PartAbsent,
+    PartPresent<WriteTargets>,
+    PartAbsent,
+    Keyed,
+>;
 
 /// A source whose body may write other nodes, which no `node!` form makes: for the tests of support's counts.
 #[cfg(test)]
@@ -159,11 +174,12 @@ pub(crate) struct AsyncBlock {
 }
 
 /// The parts of a kind of node that end its header, its scheduling lock last (spec §5, §11.4 step 1).
-pub(crate) struct KindTail<Parents, Run, FastPathHint, Writes, Block> {
+pub(crate) struct KindTail<Parents, Run, FastPathHint, Writes, Block, Keyed> {
     pub(crate) parents: Parents,
     pub(crate) fast_path_hint: FastPathHint,
     pub(crate) writes: Writes,
     pub(crate) block: Block,
+    pub(crate) keyed: Keyed,
     /// The node's scheduling lock, whose state ends in the kind's run part.
     pub(crate) sched: Mutex<SchedRecord<Run>>,
 }
@@ -181,15 +197,19 @@ pub(crate) trait HeaderTail: Send + Sync + 'static {
     /// The nodes its body may write; none for a kind whose body writes nothing.
     fn write_targets(&self) -> &[WeakNodeRef];
     fn block(&self) -> Option<&AsyncBlock>;
+    /// A keyed node's identity (spec §10.1, Keyed nodes).
+    fn keyed(&self) -> Option<&KeyedIdentity>;
 }
 
-impl<Parents, Run, FastPathHint, Writes, Block> HeaderTail for KindTail<Parents, Run, FastPathHint, Writes, Block>
+impl<Parents, Run, FastPathHint, Writes, Block, Keyed> HeaderTail
+    for KindTail<Parents, Run, FastPathHint, Writes, Block, Keyed>
 where
     Parents: OptionalPart<ParentEdges> + Sync,
     Run: OptionalPart<RunSchedule>,
     FastPathHint: OptionalPart<SlowRunHint> + Sync,
     Writes: OptionalPart<WriteTargets> + Sync,
     Block: OptionalPart<AsyncBlock> + Sync,
+    Keyed: OptionalPart<KeyedIdentity> + Sync,
 {
     #[inline]
     fn sched(&self) -> &Mutex<Sched> {
@@ -224,6 +244,11 @@ where
     #[inline]
     fn block(&self) -> Option<&AsyncBlock> {
         self.block.get()
+    }
+
+    #[inline]
+    fn keyed(&self) -> Option<&KeyedIdentity> {
+        self.keyed.get()
     }
 }
 

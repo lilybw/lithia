@@ -18,7 +18,7 @@ use crate::access::sub_nodes::SubNodeSet;
 use crate::api::options::Equals;
 use crate::engine::context::ClosureGuard;
 use crate::engine::exec::fast_path::SlowRunHint;
-use crate::engine::graph::header::{Header, HeaderRecord, phase};
+use crate::engine::graph::header::{Header, HeaderRecord, KeyedIdentity, phase};
 use crate::engine::graph::ids::Stamp;
 use crate::engine::graph::outputs::{AnyOutput, Emits};
 use crate::engine::graph::parts::{
@@ -101,10 +101,11 @@ pub(crate) struct Node<
     FastPathHint: OptionalPart<SlowRunHint> + Sync = PartAbsent,
     Writes: OptionalPart<WriteTargets> + Sync = PartAbsent,
     Block: OptionalPart<AsyncBlock> + Sync = PartAbsent,
+    Keyed: OptionalPart<KeyedIdentity> + Sync = PartAbsent,
 > {
     pub(crate) typed: Typed<K, Code>,
     /// The state every kind shares, ending in the parts of its own kind (spec §5).
-    pub(crate) header: HeaderRecord<KindTail<Parents, Run, FastPathHint, Writes, Block>>,
+    pub(crate) header: HeaderRecord<KindTail<Parents, Run, FastPathHint, Writes, Block, Keyed>>,
 }
 
 /// Operations the scheduler needs on a node of any value type and kind.

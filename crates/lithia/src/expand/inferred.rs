@@ -9,7 +9,7 @@ use std::marker::PhantomData;
 use std::sync::Arc;
 
 use crate::api::handle::{DerivedNode, NodeHandle};
-use crate::api::options::Options;
+use crate::api::options::{KeyOption, Options};
 use crate::expand::capture::Captured;
 use crate::expand::create::{derived, derived_async};
 use crate::expand::hosts::{derived_host, derived_host_async};
@@ -106,18 +106,19 @@ impl KeepsReturnedValue {
     /// The derived node of a synchronous body, as `derived` makes it.
     #[allow(clippy::too_many_arguments)]
     #[inline(always)]
-    pub fn __lithia_derived<K, B>(
+    pub fn __lithia_derived<K, B, Key>(
         self,
         site: &'static Site,
         deps: &[NodeHandle],
         captured: &Captured,
         init: K,
         body: B,
-        options: Options<K>,
+        options: Options<K, Key>,
         implicit: PickEquals<K>,
     ) -> DerivedNode<K>
     where
         K: NodeValue,
+        Key: KeyOption,
         B: Fn() -> K + Send + Sync + 'static,
     {
         derived(site, deps, captured, init, body, options, implicit)
@@ -126,19 +127,20 @@ impl KeepsReturnedValue {
     /// The derived host-node of a synchronous body, whose outputs it emits on every path are never pending.
     #[allow(clippy::too_many_arguments)]
     #[inline(always)]
-    pub fn __lithia_derived_host<K, B, O>(
+    pub fn __lithia_derived_host<K, B, O, Key>(
         self,
         site: &'static Site,
         deps: &[NodeHandle],
         captured: &Captured,
         init: K,
         body: B,
-        options: Options<K>,
+        options: Options<K, Key>,
         implicit: PickEquals<K>,
         outputs: O,
     ) -> DerivedNode<K>
     where
         K: NodeValue,
+        Key: KeyOption,
         B: Fn() -> K + Send + Sync + 'static,
         O: FnOnce(bool) -> Vec<OutputDecl>,
     {
@@ -150,18 +152,19 @@ impl AwaitsReturnedFuture {
     /// The derived node of an async body that awaits the future its body's value is.
     #[allow(clippy::too_many_arguments)]
     #[inline]
-    pub fn __lithia_derived<K, B, F>(
+    pub fn __lithia_derived<K, B, F, Key>(
         self,
         site: &'static Site,
         deps: &[NodeHandle],
         captured: &Captured,
         init: K,
         body: B,
-        options: Options<K>,
+        options: Options<K, Key>,
         implicit: PickEquals<K>,
     ) -> DerivedNode<K>
     where
         K: NodeValue,
+        Key: KeyOption,
         B: Fn() -> F + Send + Sync + 'static,
         F: Future<Output = K> + Send + 'static,
     {
@@ -177,19 +180,20 @@ impl AwaitsReturnedFuture {
     /// The derived host-node of such a body, whose outputs are pending until emitted, as an async body's are.
     #[allow(clippy::too_many_arguments)]
     #[inline]
-    pub fn __lithia_derived_host<K, B, F, O>(
+    pub fn __lithia_derived_host<K, B, F, O, Key>(
         self,
         site: &'static Site,
         deps: &[NodeHandle],
         captured: &Captured,
         init: K,
         body: B,
-        options: Options<K>,
+        options: Options<K, Key>,
         implicit: PickEquals<K>,
         outputs: O,
     ) -> DerivedNode<K>
     where
         K: NodeValue,
+        Key: KeyOption,
         B: Fn() -> F + Send + Sync + 'static,
         F: Future<Output = K> + Send + 'static,
         O: FnOnce(bool) -> Vec<OutputDecl>,

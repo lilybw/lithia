@@ -269,7 +269,7 @@ fn reclaim_or_create<K: NodeValue>(
             probes.iter().all(|probe: &&dyn KeyedChangeDetector| probe.matches(&*current))
         })
     } else {
-        node.header().keyed.as_deref().is_some_and(|keyed: &crate::engine::graph::header::KeyedIdentity| {
+        node.header().keyed_identity().is_some_and(|keyed: &crate::engine::graph::header::KeyedIdentity| {
             keyed.inputs.lock().as_ref().is_some_and(|inputs: &Inputs| inputs.matches(probes))
         })
     };

@@ -10,7 +10,7 @@ use tokio::runtime::Handle;
 use crate::api::options::Equals;
 use crate::engine::diag;
 use crate::engine::graph::epoch::Tokens;
-use crate::engine::graph::header::{Header, KeyedIdentity, phase};
+use crate::engine::graph::header::{Header, phase};
 use crate::engine::graph::node::{BodySlot, NodeRef, Parents};
 use crate::engine::graph::parts::{AsyncBlock, ParentEdges};
 use crate::engine::graph::sched::{LetGo, Sched};
@@ -104,10 +104,11 @@ crate::engine::graph::parts::impl_for_every_record!(
             if let Some(equals) = equals {
                 equals.release(runtime.as_ref());
             }
-            if let Some(keyed) = self.header.keyed.take() {
-                let KeyedIdentity { key, mut inputs, .. } = *keyed;
-                drops::drop_later(key, runtime.as_ref());
-                if let Some(inputs) = inputs.get_mut().take() {
+            if let Some(keyed) = self.header.parts.keyed.get_mut() {
+                if let Some(key) = keyed.key.take() {
+                    drops::drop_later(key, runtime.as_ref());
+                }
+                if let Some(inputs) = keyed.inputs.get_mut().take() {
                     inputs.release(runtime.as_ref());
                 }
             }
