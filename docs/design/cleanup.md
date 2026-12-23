@@ -81,7 +81,7 @@ Each is a move or a split, with no change to what the code does.
 
 ## Looked at and left
 
-- Inherent methods beside the capability traits. `SourceNode::get` and the like repeat the trait
+- Inherent methods beside the capability traits. `SourceHandle::get` and the like repeat the trait
   methods so that callers need no `use`; the macro generates both from one definition.
 - `drop_value` and `drop_owned` differ only in taking an `Arc<K>` or a `K`, and each is a few lines.
 - `Header::status`, `NodeHandle::status` and `lithia::status` were one implementation and two
