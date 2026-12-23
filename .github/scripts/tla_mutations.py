@@ -15,7 +15,7 @@ that should be caught is not caught by its own model. The jar is TLA_TOOLS, else
 fetched if missing; TLC runs with one worker.
 
 IDs follow the tables: S1-S22 the 2026-12-01 table of Scheduling (which supersedes the two before
-it), S23-S31 the OneEnd and CutOff table, S32-S36 the absorbed-change table, S37-S45 the sub-node
+it; no S9: the yield it undid is gone), S23-S31 the OneEnd and CutOff table, S32-S36 the absorbed-change table, S37-S45 the sub-node
 tables, L1-L9 the three tables of Lifetimes, S46-S59 and L10-L20 the tables of rules for the models
 none of those names (no S56: it duplicated S42), S60-S63 the outputs table, S64-S70 the ParentFilter
 table, S71 the self-reflow table, S72 the seed-hold table, S73 the stamped-apart table, S74-S81 the
@@ -119,12 +119,6 @@ MUTATIONS: list[SpecMutation] = [
         "S8", "A whole node's run waits while an entry of it does", "Scheduling.tla",
         r"try == ~s.run.on /\ ~WholeWait(n, s) /\ st", r"try == ~s.run.on /\ st",
         "MCWhole", "WholeTogether",
-    ),
-    SpecMutation(
-        "S9", "A yield keeps the run's tokens", "Scheduling.tla",
-        r"!.tok = IF yld THEN @ ELSE 0]]", r"!.tok = 0]]",
-        "MCGenerator", "YieldsHeld",
-        more=((r"IF e \in DOMAIN sv /\ ~yld THEN sv[e].tok ELSE 0", r"IF e \in DOMAIN sv THEN sv[e].tok ELSE 0"),),
     ),
     SpecMutation(
         "S10", "A gated node does not start", "Scheduling.tla",
