@@ -30,7 +30,6 @@ FORMS: dict[str, tuple[str, str, int]] = {
                 "let n{i} = node!(|s| *s.get() + {i}, {{ equals: |a: &u64, b: &u64| a == b }});", 1),
     "async": ("an async derived node",
               "let n{i} = node!(async |s| {{ let x: u64 = *s.get(); std::future::ready(x + {i}).await }});", 1),
-    "generator": ("a generator", "let n{i} = node!(|s| -> u64 {{ yield *s.get() + {i}; }});", 1),
     "keyed": ("a keyed node made in a body",
               "let n{i} = node!(|s| {{ let k = node!(|s| *s.get() + {i}, {{ key: {i}u64 }}); let _ = k; *s.get() }});", 2),
     "outputs": ("a derived node with two outputs it emits",

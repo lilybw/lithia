@@ -426,7 +426,7 @@ async fn a_flush_yields_once_its_budget_is_spent_and_keeps_its_runs() {
     assert_eq!(*tail.get(), 301);
     let here: std::thread::ThreadId = std::thread::current().id();
     let ran: Vec<std::thread::ThreadId> = threads.lock().unwrap().clone();
-    assert_eq!(ran, vec![here; 300], "the writer goes on with the runs it keeps across a yield");
+    assert_eq!(ran, vec![here; 300], "the writer goes on with the runs it keeps once it has yielded");
     // Dropped while it holds a run, it hands the run on.
     a.set(2);
     let mut dropped: Flush = Box::pin(lithia::flush());
