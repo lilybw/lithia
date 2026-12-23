@@ -1,0 +1,3785 @@
+{
+ "schema": 1,
+ "meta": {
+  "label": "compile-time-parts-again",
+  "engine": "ea19f0d",
+  "commit": "ea19f0db1ba6ad499cd0ae6cef61c6df9fda5ddb",
+  "machine": "cloud",
+  "cpu": "x86_64",
+  "os": "Linux-6.18.44-fc-v5705-x86_64-with-glibc2.39",
+  "allocator": "system",
+  "logical_cores": 2,
+  "rustc": "",
+  "date": "2026-12-23 18:56 UTC",
+  "cases": [
+   "create"
+  ],
+  "cpus": [
+   1,
+   2
+  ],
+  "repeats": 3,
+  "stages": [
+   "layout"
+  ],
+  "skipped": {},
+  "bench": "this checkout's"
+ },
+ "cases": {
+  "create": {}
+ },
+ "compile": {},
+ "layout": {
+  "types": {
+   "Lifetime": {
+    "size": 96,
+    "align": 8,
+    "padding": 2,
+    "fields": [
+     [
+      "trial",
+      16
+     ],
+     [
+      "writers",
+      16
+     ],
+     [
+      "anchors",
+      8
+     ],
+     [
+      "captured",
+      8
+     ],
+     [
+      "support",
+      24
+     ],
+     [
+      "edges",
+      8
+     ],
+     [
+      "blocked",
+      8
+     ],
+     [
+      "flags",
+      4
+     ],
+     [
+      "scoped",
+      1
+     ],
+     [
+      "supportable",
+      1
+     ]
+    ],
+    "name": "Sustainers",
+    "what": "counts, support and disposal (Sustainers once renamed)"
+   },
+   "Entry": {
+    "size": 80,
+    "align": 8,
+    "padding": 6,
+    "fields": [
+     [
+      "waiting",
+      16
+     ],
+     [
+      "writers",
+      24
+     ],
+     [
+      "newest",
+      8
+     ],
+     [
+      "carry",
+      8
+     ],
+     [
+      "origin",
+      8
+     ],
+     [
+      "epoch",
+      8
+     ],
+     [
+      "due",
+      1
+     ],
+     [
+      "framed",
+      1
+     ]
+    ],
+    "name": "Entry",
+    "what": "one epoch's entry in the scheduling state"
+   },
+   "Release": {
+    "size": 120,
+    "align": 8,
+    "padding": 0,
+    "fields": [
+     [
+      "from",
+      8
+     ],
+     [
+      "hold",
+      16
+     ],
+     [
+      "children",
+      40
+     ],
+     [
+      "epoch",
+      8
+     ],
+     [
+      "carry",
+      8
+     ],
+     [
+      "writers",
+      24
+     ],
+     [
+      "origin",
+      8
+     ],
+     [
+      "uncounted",
+      8
+     ]
+    ],
+    "name": "Release",
+    "what": "a release one node hands another"
+   },
+   "SubNodes": {
+    "size": 48,
+    "align": 8,
+    "padding": 0,
+    "fields": [
+     [
+      "outputs",
+      16
+     ],
+     [
+      "reads",
+      32
+     ]
+    ],
+    "name": "SubNodeRecord",
+    "what": "the sub-node box: reads of parents' sub-nodes and outputs (Ports before 1.0.0-rc.4, SubNodeRecord since)"
+   },
+   "stamp record": {
+    "size": 72,
+    "align": 8,
+    "padding": 1,
+    "fields": [
+     [
+      "stabilized_error",
+      16
+     ],
+     [
+      "watchers",
+      16
+     ],
+     [
+      "stabilized_kind",
+      4
+     ],
+     [
+      "own",
+      1
+     ],
+     [
+      "count",
+      1
+     ],
+     [
+      "stabilized",
+      1
+     ],
+     [
+      "stamps",
+      32
+     ]
+    ],
+    "name": "Slots<[Atomic<Stamp>; 4]>",
+    "what": "a plain node's stamp record, the smallest size"
+   },
+   "SourceNode<u64>": {
+    "size": 48,
+    "align": 8,
+    "padding": 0,
+    "fields": [
+     [
+      "node",
+      48
+     ]
+    ],
+    "name": "SourceNode<u64>",
+    "what": "a source node's handle"
+   },
+   "DerivedNode<u64>": {
+    "size": 48,
+    "align": 8,
+    "padding": 0,
+    "fields": [
+     [
+      "node",
+      48
+     ]
+    ],
+    "name": "DerivedNode<u64>",
+    "what": "a derived node's handle"
+   },
+   "Accessor<u64>": {
+    "size": 48,
+    "align": 8,
+    "padding": 0,
+    "fields": [
+     [
+      "node",
+      48
+     ]
+    ],
+    "name": "Accessor<u64>",
+    "what": "a read-only handle"
+   },
+   "Ref<u64>": {
+    "size": 16,
+    "align": 8,
+    "padding": 0,
+    "fields": [
+     [
+      "repr",
+      16
+     ]
+    ],
+    "name": "Ref<u64>",
+    "what": "a value read"
+   },
+   "HandleCount": {
+    "size": 24,
+    "align": 8,
+    "padding": 7,
+    "fields": [
+     [
+      "lease",
+      16
+     ],
+     [
+      "internal",
+      1
+     ]
+    ],
+    "name": "HandleCount",
+    "what": "a handle's share of its node's count"
+   },
+   "ArcInner<Node<u64, ComparatorOnly<u64>, PartAbsent, PartAbsent, PartAbsent, PartAbsent, PartAbsent, PartAbsent, PartAbsent, PartPresent<RuntimeHandle>>>": {
+    "size": 424,
+    "align": 8,
+    "padding": 0,
+    "fields": [
+     [
+      "strong",
+      8
+     ],
+     [
+      "weak",
+      8
+     ],
+     [
+      "data",
+      408
+     ]
+    ],
+    "name": "ArcInner<Node<u64, ComparatorOnly<u64>, PartAbsent, PartAbsent, PartAbsent, PartAbsent, PartAbsent, PartAbsent, PartAbsent, PartPresent<RuntimeHandle>>>",
+    "what": "one kind's allocation: its record and the Arc's counts"
+   },
+   "ArcInner<Node<u64, ComparatorOnly<u64>, PartAbsent, PartAbsent, PartAbsent, PartAbsent, PartAbsent, PartAbsent, PartPresent<CreatedInRun>, PartPresent<RuntimeHandle>>>": {
+    "size": 472,
+    "align": 8,
+    "padding": 0,
+    "fields": [
+     [
+      "strong",
+      8
+     ],
+     [
+      "weak",
+      8
+     ],
+     [
+      "data",
+      456
+     ]
+    ],
+    "name": "ArcInner<Node<u64, ComparatorOnly<u64>, PartAbsent, PartAbsent, PartAbsent, PartAbsent, PartAbsent, PartAbsent, PartPresent<CreatedInRun>, PartPresent<RuntimeHandle>>>",
+    "what": "one kind's allocation: its record and the Arc's counts"
+   },
+   "ArcInner<Node<u64, ComparatorOnly<u64>, PartAbsent, PartAbsent, PartAbsent, PartAbsent, PartAbsent, PartAbsent, PartPresent<CreatedInRun>>>": {
+    "size": 456,
+    "align": 8,
+    "padding": 0,
+    "fields": [
+     [
+      "strong",
+      8
+     ],
+     [
+      "weak",
+      8
+     ],
+     [
+      "data",
+      440
+     ]
+    ],
+    "name": "ArcInner<Node<u64, ComparatorOnly<u64>, PartAbsent, PartAbsent, PartAbsent, PartAbsent, PartAbsent, PartAbsent, PartPresent<CreatedInRun>>>",
+    "what": "one kind's allocation: its record and the Arc's counts"
+   },
+   "ArcInner<Node<u64, ComparatorOnly<u64>, PartAbsent, PartAbsent, PartAbsent, PartAbsent, PartAbsent, PartPresent<KeyedIdentity>, PartAbsent, PartPresent<RuntimeHandle>>>": {
+    "size": 504,
+    "align": 8,
+    "padding": 0,
+    "fields": [
+     [
+      "strong",
+      8
+     ],
+     [
+      "weak",
+      8
+     ],
+     [
+      "data",
+      488
+     ]
+    ],
+    "name": "ArcInner<Node<u64, ComparatorOnly<u64>, PartAbsent, PartAbsent, PartAbsent, PartAbsent, PartAbsent, PartPresent<KeyedIdentity>, PartAbsent, PartPresent<RuntimeHandle>>>",
+    "what": "one kind's allocation: its record and the Arc's counts"
+   },
+   "ArcInner<Node<u64, ComparatorOnly<u64>, PartAbsent, PartAbsent, PartAbsent, PartAbsent, PartAbsent, PartPresent<KeyedIdentity>, PartPresent<CreatedInRun>, PartPresent<RuntimeHandle>>>": {
+    "size": 552,
+    "align": 8,
+    "padding": 0,
+    "fields": [
+     [
+      "strong",
+      8
+     ],
+     [
+      "weak",
+      8
+     ],
+     [
+      "data",
+      536
+     ]
+    ],
+    "name": "ArcInner<Node<u64, ComparatorOnly<u64>, PartAbsent, PartAbsent, PartAbsent, PartAbsent, PartAbsent, PartPresent<KeyedIdentity>, PartPresent<CreatedInRun>, PartPresent<RuntimeHandle>>>",
+    "what": "one kind's allocation: its record and the Arc's counts"
+   },
+   "ArcInner<Node<u64, ComparatorOnly<u64>, PartAbsent, PartAbsent, PartAbsent, PartAbsent, PartAbsent, PartPresent<KeyedIdentity>, PartPresent<CreatedInRun>>>": {
+    "size": 536,
+    "align": 8,
+    "padding": 0,
+    "fields": [
+     [
+      "strong",
+      8
+     ],
+     [
+      "weak",
+      8
+     ],
+     [
+      "data",
+      520
+     ]
+    ],
+    "name": "ArcInner<Node<u64, ComparatorOnly<u64>, PartAbsent, PartAbsent, PartAbsent, PartAbsent, PartAbsent, PartPresent<KeyedIdentity>, PartPresent<CreatedInRun>>>",
+    "what": "one kind's allocation: its record and the Arc's counts"
+   },
+   "ArcInner<Node<u64, ComparatorOnly<u64>, PartAbsent, PartAbsent, PartAbsent, PartAbsent, PartAbsent, PartPresent<KeyedIdentity>>>": {
+    "size": 488,
+    "align": 8,
+    "padding": 0,
+    "fields": [
+     [
+      "strong",
+      8
+     ],
+     [
+      "weak",
+      8
+     ],
+     [
+      "data",
+      472
+     ]
+    ],
+    "name": "ArcInner<Node<u64, ComparatorOnly<u64>, PartAbsent, PartAbsent, PartAbsent, PartAbsent, PartAbsent, PartPresent<KeyedIdentity>>>",
+    "what": "one kind's allocation: its record and the Arc's counts"
+   },
+   "ArcInner<Node<u64, ComparatorOnly<u64>>>": {
+    "size": 408,
+    "align": 8,
+    "padding": 0,
+    "fields": [
+     [
+      "strong",
+      8
+     ],
+     [
+      "weak",
+      8
+     ],
+     [
+      "data",
+      392
+     ]
+    ],
+    "name": "ArcInner<Node<u64, ComparatorOnly<u64>>>",
+    "what": "one kind's allocation: its record and the Arc's counts"
+   },
+   "ArcInner<Node<u64, Mutex<BodyAndComparator<u64>>, PartAbsent, PartPresent<RunSchedule>, PartAbsent, PartAbsent, PartPresent<AsyncBlock>, PartAbsent, PartAbsent, PartPresent<RuntimeHandle>>>": {
+    "size": 672,
+    "align": 8,
+    "padding": 0,
+    "fields": [
+     [
+      "strong",
+      8
+     ],
+     [
+      "weak",
+      8
+     ],
+     [
+      "data",
+      656
+     ]
+    ],
+    "name": "ArcInner<Node<u64, Mutex<BodyAndComparator<u64>>, PartAbsent, PartPresent<RunSchedule>, PartAbsent, PartAbsent, PartPresent<AsyncBlock>, PartAbsent, PartAbsent, PartPresent<RuntimeHandle>>>",
+    "what": "one kind's allocation: its record and the Arc's counts"
+   },
+   "ArcInner<Node<u64, Mutex<BodyAndComparator<u64>>, PartAbsent, PartPresent<RunSchedule>, PartAbsent, PartAbsent, PartPresent<AsyncBlock>, PartAbsent, PartPresent<CreatedInRun>, PartPresent<RuntimeHandle>>>": {
+    "size": 720,
+    "align": 8,
+    "padding": 0,
+    "fields": [
+     [
+      "strong",
+      8
+     ],
+     [
+      "weak",
+      8
+     ],
+     [
+      "data",
+      704
+     ]
+    ],
+    "name": "ArcInner<Node<u64, Mutex<BodyAndComparator<u64>>, PartAbsent, PartPresent<RunSchedule>, PartAbsent, PartAbsent, PartPresent<AsyncBlock>, PartAbsent, PartPresent<CreatedInRun>, PartPresent<RuntimeHandle>>>",
+    "what": "one kind's allocation: its record and the Arc's counts"
+   },
+   "ArcInner<Node<u64, Mutex<BodyAndComparator<u64>>, PartAbsent, PartPresent<RunSchedule>, PartAbsent, PartPresent<WriteTargets>, PartPresent<AsyncBlock>, PartAbsent, PartAbsent, PartPresent<RuntimeHandle>>>": {
+    "size": 688,
+    "align": 8,
+    "padding": 0,
+    "fields": [
+     [
+      "strong",
+      8
+     ],
+     [
+      "weak",
+      8
+     ],
+     [
+      "data",
+      672
+     ]
+    ],
+    "name": "ArcInner<Node<u64, Mutex<BodyAndComparator<u64>>, PartAbsent, PartPresent<RunSchedule>, PartAbsent, PartPresent<WriteTargets>, PartPresent<AsyncBlock>, PartAbsent, PartAbsent, PartPresent<RuntimeHandle>>>",
+    "what": "one kind's allocation: its record and the Arc's counts"
+   },
+   "ArcInner<Node<u64, Mutex<BodyAndComparator<u64>>, PartAbsent, PartPresent<RunSchedule>, PartAbsent, PartPresent<WriteTargets>, PartPresent<AsyncBlock>, PartAbsent, PartPresent<CreatedInRun>, PartPresent<RuntimeHandle>>>": {
+    "size": 736,
+    "align": 8,
+    "padding": 0,
+    "fields": [
+     [
+      "strong",
+      8
+     ],
+     [
+      "weak",
+      8
+     ],
+     [
+      "data",
+      720
+     ]
+    ],
+    "name": "ArcInner<Node<u64, Mutex<BodyAndComparator<u64>>, PartAbsent, PartPresent<RunSchedule>, PartAbsent, PartPresent<WriteTargets>, PartPresent<AsyncBlock>, PartAbsent, PartPresent<CreatedInRun>, PartPresent<RuntimeHandle>>>",
+    "what": "one kind's allocation: its record and the Arc's counts"
+   },
+   "ArcInner<Node<u64, Mutex<BodyAndComparator<u64>>, PartPresent<ParentEdges>, PartPresent<RunSchedule>, PartPresent<SlowRunHint>, PartAbsent, PartAbsent, PartAbsent, PartAbsent, PartPresent<RuntimeHandle>>>": {
+    "size": 728,
+    "align": 8,
+    "padding": 0,
+    "fields": [
+     [
+      "strong",
+      8
+     ],
+     [
+      "weak",
+      8
+     ],
+     [
+      "data",
+      712
+     ]
+    ],
+    "name": "ArcInner<Node<u64, Mutex<BodyAndComparator<u64>>, PartPresent<ParentEdges>, PartPresent<RunSchedule>, PartPresent<SlowRunHint>, PartAbsent, PartAbsent, PartAbsent, PartAbsent, PartPresent<RuntimeHandle>>>",
+    "what": "one kind's allocation: its record and the Arc's counts"
+   },
+   "ArcInner<Node<u64, Mutex<BodyAndComparator<u64>>, PartPresent<ParentEdges>, PartPresent<RunSchedule>, PartPresent<SlowRunHint>, PartAbsent, PartAbsent, PartAbsent, PartPresent<CreatedInRun>, PartPresent<RuntimeHandle>>>": {
+    "size": 776,
+    "align": 8,
+    "padding": 0,
+    "fields": [
+     [
+      "strong",
+      8
+     ],
+     [
+      "weak",
+      8
+     ],
+     [
+      "data",
+      760
+     ]
+    ],
+    "name": "ArcInner<Node<u64, Mutex<BodyAndComparator<u64>>, PartPresent<ParentEdges>, PartPresent<RunSchedule>, PartPresent<SlowRunHint>, PartAbsent, PartAbsent, PartAbsent, PartPresent<CreatedInRun>, PartPresent<RuntimeHandle>>>",
+    "what": "one kind's allocation: its record and the Arc's counts"
+   },
+   "ArcInner<Node<u64, Mutex<BodyAndComparator<u64>>, PartPresent<ParentEdges>, PartPresent<RunSchedule>, PartPresent<SlowRunHint>, PartPresent<WriteTargets>, PartAbsent, PartAbsent, PartAbsent, PartPresent<RuntimeHandle>>>": {
+    "size": 744,
+    "align": 8,
+    "padding": 0,
+    "fields": [
+     [
+      "strong",
+      8
+     ],
+     [
+      "weak",
+      8
+     ],
+     [
+      "data",
+      728
+     ]
+    ],
+    "name": "ArcInner<Node<u64, Mutex<BodyAndComparator<u64>>, PartPresent<ParentEdges>, PartPresent<RunSchedule>, PartPresent<SlowRunHint>, PartPresent<WriteTargets>, PartAbsent, PartAbsent, PartAbsent, PartPresent<RuntimeHandle>>>",
+    "what": "one kind's allocation: its record and the Arc's counts"
+   },
+   "ArcInner<Node<u64, Mutex<BodyAndComparator<u64>>, PartPresent<ParentEdges>, PartPresent<RunSchedule>, PartPresent<SlowRunHint>, PartPresent<WriteTargets>, PartAbsent, PartAbsent, PartPresent<CreatedInRun>, PartPresent<RuntimeHandle>>>": {
+    "size": 792,
+    "align": 8,
+    "padding": 0,
+    "fields": [
+     [
+      "strong",
+      8
+     ],
+     [
+      "weak",
+      8
+     ],
+     [
+      "data",
+      776
+     ]
+    ],
+    "name": "ArcInner<Node<u64, Mutex<BodyAndComparator<u64>>, PartPresent<ParentEdges>, PartPresent<RunSchedule>, PartPresent<SlowRunHint>, PartPresent<WriteTargets>, PartAbsent, PartAbsent, PartPresent<CreatedInRun>, PartPresent<RuntimeHandle>>>",
+    "what": "one kind's allocation: its record and the Arc's counts"
+   },
+   "Node<u64, ComparatorOnly<u64>, PartAbsent, PartAbsent, PartAbsent, PartAbsent, PartAbsent, PartAbsent, PartAbsent, PartPresent<RuntimeHandle>>": {
+    "size": 408,
+    "align": 8,
+    "padding": 0,
+    "fields": [
+     [
+      "typed",
+      56
+     ],
+     [
+      "header",
+      352
+     ]
+    ],
+    "name": "Node<u64, ComparatorOnly<u64>, PartAbsent, PartAbsent, PartAbsent, PartAbsent, PartAbsent, PartAbsent, PartAbsent, PartPresent<RuntimeHandle>>",
+    "what": "one kind's node record"
+   },
+   "Node<u64, ComparatorOnly<u64>, PartAbsent, PartAbsent, PartAbsent, PartAbsent, PartAbsent, PartAbsent, PartPresent<CreatedInRun>, PartPresent<RuntimeHandle>>": {
+    "size": 456,
+    "align": 8,
+    "padding": 0,
+    "fields": [
+     [
+      "typed",
+      56
+     ],
+     [
+      "header",
+      400
+     ]
+    ],
+    "name": "Node<u64, ComparatorOnly<u64>, PartAbsent, PartAbsent, PartAbsent, PartAbsent, PartAbsent, PartAbsent, PartPresent<CreatedInRun>, PartPresent<RuntimeHandle>>",
+    "what": "one kind's node record"
+   },
+   "Node<u64, ComparatorOnly<u64>, PartAbsent, PartAbsent, PartAbsent, PartAbsent, PartAbsent, PartAbsent, PartPresent<CreatedInRun>>": {
+    "size": 440,
+    "align": 8,
+    "padding": 0,
+    "fields": [
+     [
+      "typed",
+      56
+     ],
+     [
+      "header",
+      384
+     ]
+    ],
+    "name": "Node<u64, ComparatorOnly<u64>, PartAbsent, PartAbsent, PartAbsent, PartAbsent, PartAbsent, PartAbsent, PartPresent<CreatedInRun>>",
+    "what": "one kind's node record"
+   },
+   "Node<u64, ComparatorOnly<u64>, PartAbsent, PartAbsent, PartAbsent, PartAbsent, PartAbsent, PartPresent<KeyedIdentity>, PartAbsent, PartPresent<RuntimeHandle>>": {
+    "size": 488,
+    "align": 8,
+    "padding": 0,
+    "fields": [
+     [
+      "typed",
+      56
+     ],
+     [
+      "header",
+      432
+     ]
+    ],
+    "name": "Node<u64, ComparatorOnly<u64>, PartAbsent, PartAbsent, PartAbsent, PartAbsent, PartAbsent, PartPresent<KeyedIdentity>, PartAbsent, PartPresent<RuntimeHandle>>",
+    "what": "one kind's node record"
+   },
+   "Node<u64, ComparatorOnly<u64>, PartAbsent, PartAbsent, PartAbsent, PartAbsent, PartAbsent, PartPresent<KeyedIdentity>, PartPresent<CreatedInRun>, PartPresent<RuntimeHandle>>": {
+    "size": 536,
+    "align": 8,
+    "padding": 0,
+    "fields": [
+     [
+      "typed",
+      56
+     ],
+     [
+      "header",
+      480
+     ]
+    ],
+    "name": "Node<u64, ComparatorOnly<u64>, PartAbsent, PartAbsent, PartAbsent, PartAbsent, PartAbsent, PartPresent<KeyedIdentity>, PartPresent<CreatedInRun>, PartPresent<RuntimeHandle>>",
+    "what": "one kind's node record"
+   },
+   "Node<u64, ComparatorOnly<u64>, PartAbsent, PartAbsent, PartAbsent, PartAbsent, PartAbsent, PartPresent<KeyedIdentity>, PartPresent<CreatedInRun>>": {
+    "size": 520,
+    "align": 8,
+    "padding": 0,
+    "fields": [
+     [
+      "typed",
+      56
+     ],
+     [
+      "header",
+      464
+     ]
+    ],
+    "name": "Node<u64, ComparatorOnly<u64>, PartAbsent, PartAbsent, PartAbsent, PartAbsent, PartAbsent, PartPresent<KeyedIdentity>, PartPresent<CreatedInRun>>",
+    "what": "one kind's node record"
+   },
+   "Node<u64, ComparatorOnly<u64>, PartAbsent, PartAbsent, PartAbsent, PartAbsent, PartAbsent, PartPresent<KeyedIdentity>>": {
+    "size": 472,
+    "align": 8,
+    "padding": 0,
+    "fields": [
+     [
+      "typed",
+      56
+     ],
+     [
+      "header",
+      416
+     ]
+    ],
+    "name": "Node<u64, ComparatorOnly<u64>, PartAbsent, PartAbsent, PartAbsent, PartAbsent, PartAbsent, PartPresent<KeyedIdentity>>",
+    "what": "one kind's node record"
+   },
+   "Node<u64, ComparatorOnly<u64>>": {
+    "size": 392,
+    "align": 8,
+    "padding": 0,
+    "fields": [
+     [
+      "typed",
+      56
+     ],
+     [
+      "header",
+      336
+     ]
+    ],
+    "name": "Node<u64, ComparatorOnly<u64>>",
+    "what": "one kind's node record"
+   },
+   "Node<u64, Mutex<BodyAndComparator<u64>>, PartAbsent, PartPresent<RunSchedule>, PartAbsent, PartAbsent, PartPresent<AsyncBlock>, PartAbsent, PartAbsent, PartPresent<RuntimeHandle>>": {
+    "size": 656,
+    "align": 8,
+    "padding": 0,
+    "fields": [
+     [
+      "typed",
+      80
+     ],
+     [
+      "header",
+      576
+     ]
+    ],
+    "name": "Node<u64, Mutex<BodyAndComparator<u64>>, PartAbsent, PartPresent<RunSchedule>, PartAbsent, PartAbsent, PartPresent<AsyncBlock>, PartAbsent, PartAbsent, PartPresent<RuntimeHandle>>",
+    "what": "one kind's node record"
+   },
+   "Node<u64, Mutex<BodyAndComparator<u64>>, PartAbsent, PartPresent<RunSchedule>, PartAbsent, PartAbsent, PartPresent<AsyncBlock>, PartAbsent, PartPresent<CreatedInRun>, PartPresent<RuntimeHandle>>": {
+    "size": 704,
+    "align": 8,
+    "padding": 0,
+    "fields": [
+     [
+      "typed",
+      80
+     ],
+     [
+      "header",
+      624
+     ]
+    ],
+    "name": "Node<u64, Mutex<BodyAndComparator<u64>>, PartAbsent, PartPresent<RunSchedule>, PartAbsent, PartAbsent, PartPresent<AsyncBlock>, PartAbsent, PartPresent<CreatedInRun>, PartPresent<RuntimeHandle>>",
+    "what": "one kind's node record"
+   },
+   "Node<u64, Mutex<BodyAndComparator<u64>>, PartAbsent, PartPresent<RunSchedule>, PartAbsent, PartPresent<WriteTargets>, PartPresent<AsyncBlock>, PartAbsent, PartAbsent, PartPresent<RuntimeHandle>>": {
+    "size": 672,
+    "align": 8,
+    "padding": 0,
+    "fields": [
+     [
+      "typed",
+      80
+     ],
+     [
+      "header",
+      592
+     ]
+    ],
+    "name": "Node<u64, Mutex<BodyAndComparator<u64>>, PartAbsent, PartPresent<RunSchedule>, PartAbsent, PartPresent<WriteTargets>, PartPresent<AsyncBlock>, PartAbsent, PartAbsent, PartPresent<RuntimeHandle>>",
+    "what": "one kind's node record"
+   },
+   "Node<u64, Mutex<BodyAndComparator<u64>>, PartAbsent, PartPresent<RunSchedule>, PartAbsent, PartPresent<WriteTargets>, PartPresent<AsyncBlock>, PartAbsent, PartPresent<CreatedInRun>, PartPresent<RuntimeHandle>>": {
+    "size": 720,
+    "align": 8,
+    "padding": 0,
+    "fields": [
+     [
+      "typed",
+      80
+     ],
+     [
+      "header",
+      640
+     ]
+    ],
+    "name": "Node<u64, Mutex<BodyAndComparator<u64>>, PartAbsent, PartPresent<RunSchedule>, PartAbsent, PartPresent<WriteTargets>, PartPresent<AsyncBlock>, PartAbsent, PartPresent<CreatedInRun>, PartPresent<RuntimeHandle>>",
+    "what": "one kind's node record"
+   },
+   "Node<u64, Mutex<BodyAndComparator<u64>>, PartPresent<ParentEdges>, PartPresent<RunSchedule>, PartPresent<SlowRunHint>, PartAbsent, PartAbsent, PartAbsent, PartAbsent, PartPresent<RuntimeHandle>>": {
+    "size": 712,
+    "align": 8,
+    "padding": 0,
+    "fields": [
+     [
+      "typed",
+      80
+     ],
+     [
+      "header",
+      632
+     ]
+    ],
+    "name": "Node<u64, Mutex<BodyAndComparator<u64>>, PartPresent<ParentEdges>, PartPresent<RunSchedule>, PartPresent<SlowRunHint>, PartAbsent, PartAbsent, PartAbsent, PartAbsent, PartPresent<RuntimeHandle>>",
+    "what": "one kind's node record"
+   },
+   "Node<u64, Mutex<BodyAndComparator<u64>>, PartPresent<ParentEdges>, PartPresent<RunSchedule>, PartPresent<SlowRunHint>, PartAbsent, PartAbsent, PartAbsent, PartPresent<CreatedInRun>, PartPresent<RuntimeHandle>>": {
+    "size": 760,
+    "align": 8,
+    "padding": 0,
+    "fields": [
+     [
+      "typed",
+      80
+     ],
+     [
+      "header",
+      680
+     ]
+    ],
+    "name": "Node<u64, Mutex<BodyAndComparator<u64>>, PartPresent<ParentEdges>, PartPresent<RunSchedule>, PartPresent<SlowRunHint>, PartAbsent, PartAbsent, PartAbsent, PartPresent<CreatedInRun>, PartPresent<RuntimeHandle>>",
+    "what": "one kind's node record"
+   },
+   "Node<u64, Mutex<BodyAndComparator<u64>>, PartPresent<ParentEdges>, PartPresent<RunSchedule>, PartPresent<SlowRunHint>, PartPresent<WriteTargets>, PartAbsent, PartAbsent, PartAbsent, PartPresent<RuntimeHandle>>": {
+    "size": 728,
+    "align": 8,
+    "padding": 0,
+    "fields": [
+     [
+      "typed",
+      80
+     ],
+     [
+      "header",
+      648
+     ]
+    ],
+    "name": "Node<u64, Mutex<BodyAndComparator<u64>>, PartPresent<ParentEdges>, PartPresent<RunSchedule>, PartPresent<SlowRunHint>, PartPresent<WriteTargets>, PartAbsent, PartAbsent, PartAbsent, PartPresent<RuntimeHandle>>",
+    "what": "one kind's node record"
+   },
+   "Node<u64, Mutex<BodyAndComparator<u64>>, PartPresent<ParentEdges>, PartPresent<RunSchedule>, PartPresent<SlowRunHint>, PartPresent<WriteTargets>, PartAbsent, PartAbsent, PartPresent<CreatedInRun>, PartPresent<RuntimeHandle>>": {
+    "size": 776,
+    "align": 8,
+    "padding": 0,
+    "fields": [
+     [
+      "typed",
+      80
+     ],
+     [
+      "header",
+      696
+     ]
+    ],
+    "name": "Node<u64, Mutex<BodyAndComparator<u64>>, PartPresent<ParentEdges>, PartPresent<RunSchedule>, PartPresent<SlowRunHint>, PartPresent<WriteTargets>, PartAbsent, PartAbsent, PartPresent<CreatedInRun>, PartPresent<RuntimeHandle>>",
+    "what": "one kind's node record"
+   },
+   "Typed<u64, ComparatorOnly<u64>>": {
+    "size": 56,
+    "align": 8,
+    "padding": 0,
+    "fields": [
+     [
+      "value",
+      24
+     ],
+     [
+      "code",
+      32
+     ]
+    ],
+    "name": "Typed<u64, ComparatorOnly<u64>>",
+    "what": "one kind's value and code"
+   },
+   "Typed<u64, Mutex<BodyAndComparator<u64>>>": {
+    "size": 80,
+    "align": 8,
+    "padding": 0,
+    "fields": [
+     [
+      "value",
+      24
+     ],
+     [
+      "code",
+      56
+     ]
+    ],
+    "name": "Typed<u64, Mutex<BodyAndComparator<u64>>>",
+    "what": "one kind's value and code"
+   },
+   "HeaderRecord<KindTail<PartAbsent, PartAbsent, PartAbsent, PartAbsent, PartAbsent, PartAbsent, PartAbsent, PartAbsent>>": {
+    "size": 336,
+    "align": 8,
+    "padding": 3,
+    "fields": [
+     [
+      "lifetime",
+      96
+     ],
+     [
+      "id",
+      8
+     ],
+     [
+      "site",
+      8
+     ],
+     [
+      "stamps",
+      16
+     ],
+     [
+      "scope",
+      8
+     ],
+     [
+      "version",
+      8
+     ],
+     [
+      "error",
+      16
+     ],
+     [
+      "runs",
+      8
+     ],
+     [
+      "sub_nodes",
+      8
+     ],
+     [
+      "writer",
+      8
+     ],
+     [
+      "changes",
+      16
+     ],
+     [
+      "phase",
+      4
+     ],
+     [
+      "diag",
+      2
+     ],
+     [
+      "is_unit",
+      1
+     ],
+     [
+      "shape",
+      3
+     ],
+     [
+      "kind",
+      1
+     ],
+     [
+      "write",
+      1
+     ],
+     [
+      "streamed",
+      1
+     ],
+     [
+      "parts",
+      120
+     ]
+    ],
+    "name": "HeaderRecord<KindTail<PartAbsent, PartAbsent, PartAbsent, PartAbsent, PartAbsent, PartAbsent, PartAbsent, PartAbsent>>",
+    "what": "a header: the core every node has, and one kind's tail (none for dyn HeaderTail)"
+   },
+   "HeaderRecord<KindTail<PartAbsent, PartAbsent, PartAbsent, PartAbsent, PartAbsent, PartAbsent, PartAbsent, PartPresent<RuntimeHandle>>>": {
+    "size": 352,
+    "align": 8,
+    "padding": 3,
+    "fields": [
+     [
+      "lifetime",
+      96
+     ],
+     [
+      "id",
+      8
+     ],
+     [
+      "site",
+      8
+     ],
+     [
+      "stamps",
+      16
+     ],
+     [
+      "scope",
+      8
+     ],
+     [
+      "version",
+      8
+     ],
+     [
+      "error",
+      16
+     ],
+     [
+      "runs",
+      8
+     ],
+     [
+      "sub_nodes",
+      8
+     ],
+     [
+      "writer",
+      8
+     ],
+     [
+      "changes",
+      16
+     ],
+     [
+      "phase",
+      4
+     ],
+     [
+      "diag",
+      2
+     ],
+     [
+      "is_unit",
+      1
+     ],
+     [
+      "shape",
+      3
+     ],
+     [
+      "kind",
+      1
+     ],
+     [
+      "write",
+      1
+     ],
+     [
+      "streamed",
+      1
+     ],
+     [
+      "parts",
+      136
+     ]
+    ],
+    "name": "HeaderRecord<KindTail<PartAbsent, PartAbsent, PartAbsent, PartAbsent, PartAbsent, PartAbsent, PartAbsent, PartPresent<RuntimeHandle>>>",
+    "what": "a header: the core every node has, and one kind's tail (none for dyn HeaderTail)"
+   },
+   "HeaderRecord<KindTail<PartAbsent, PartAbsent, PartAbsent, PartAbsent, PartAbsent, PartAbsent, PartPresent<CreatedInRun>, PartAbsent>>": {
+    "size": 384,
+    "align": 8,
+    "padding": 3,
+    "fields": [
+     [
+      "lifetime",
+      96
+     ],
+     [
+      "id",
+      8
+     ],
+     [
+      "site",
+      8
+     ],
+     [
+      "stamps",
+      16
+     ],
+     [
+      "scope",
+      8
+     ],
+     [
+      "version",
+      8
+     ],
+     [
+      "error",
+      16
+     ],
+     [
+      "runs",
+      8
+     ],
+     [
+      "sub_nodes",
+      8
+     ],
+     [
+      "writer",
+      8
+     ],
+     [
+      "changes",
+      16
+     ],
+     [
+      "phase",
+      4
+     ],
+     [
+      "diag",
+      2
+     ],
+     [
+      "is_unit",
+      1
+     ],
+     [
+      "shape",
+      3
+     ],
+     [
+      "kind",
+      1
+     ],
+     [
+      "write",
+      1
+     ],
+     [
+      "streamed",
+      1
+     ],
+     [
+      "parts",
+      168
+     ]
+    ],
+    "name": "HeaderRecord<KindTail<PartAbsent, PartAbsent, PartAbsent, PartAbsent, PartAbsent, PartAbsent, PartPresent<CreatedInRun>, PartAbsent>>",
+    "what": "a header: the core every node has, and one kind's tail (none for dyn HeaderTail)"
+   },
+   "HeaderRecord<KindTail<PartAbsent, PartAbsent, PartAbsent, PartAbsent, PartAbsent, PartAbsent, PartPresent<CreatedInRun>, PartPresent<RuntimeHandle>>>": {
+    "size": 400,
+    "align": 8,
+    "padding": 3,
+    "fields": [
+     [
+      "lifetime",
+      96
+     ],
+     [
+      "id",
+      8
+     ],
+     [
+      "site",
+      8
+     ],
+     [
+      "stamps",
+      16
+     ],
+     [
+      "scope",
+      8
+     ],
+     [
+      "version",
+      8
+     ],
+     [
+      "error",
+      16
+     ],
+     [
+      "runs",
+      8
+     ],
+     [
+      "sub_nodes",
+      8
+     ],
+     [
+      "writer",
+      8
+     ],
+     [
+      "changes",
+      16
+     ],
+     [
+      "phase",
+      4
+     ],
+     [
+      "diag",
+      2
+     ],
+     [
+      "is_unit",
+      1
+     ],
+     [
+      "shape",
+      3
+     ],
+     [
+      "kind",
+      1
+     ],
+     [
+      "write",
+      1
+     ],
+     [
+      "streamed",
+      1
+     ],
+     [
+      "parts",
+      184
+     ]
+    ],
+    "name": "HeaderRecord<KindTail<PartAbsent, PartAbsent, PartAbsent, PartAbsent, PartAbsent, PartAbsent, PartPresent<CreatedInRun>, PartPresent<RuntimeHandle>>>",
+    "what": "a header: the core every node has, and one kind's tail (none for dyn HeaderTail)"
+   },
+   "HeaderRecord<KindTail<PartAbsent, PartAbsent, PartAbsent, PartAbsent, PartAbsent, PartPresent<KeyedIdentity>, PartAbsent, PartAbsent>>": {
+    "size": 416,
+    "align": 8,
+    "padding": 3,
+    "fields": [
+     [
+      "lifetime",
+      96
+     ],
+     [
+      "id",
+      8
+     ],
+     [
+      "site",
+      8
+     ],
+     [
+      "stamps",
+      16
+     ],
+     [
+      "scope",
+      8
+     ],
+     [
+      "version",
+      8
+     ],
+     [
+      "error",
+      16
+     ],
+     [
+      "runs",
+      8
+     ],
+     [
+      "sub_nodes",
+      8
+     ],
+     [
+      "writer",
+      8
+     ],
+     [
+      "changes",
+      16
+     ],
+     [
+      "phase",
+      4
+     ],
+     [
+      "diag",
+      2
+     ],
+     [
+      "is_unit",
+      1
+     ],
+     [
+      "shape",
+      3
+     ],
+     [
+      "kind",
+      1
+     ],
+     [
+      "write",
+      1
+     ],
+     [
+      "streamed",
+      1
+     ],
+     [
+      "parts",
+      200
+     ]
+    ],
+    "name": "HeaderRecord<KindTail<PartAbsent, PartAbsent, PartAbsent, PartAbsent, PartAbsent, PartPresent<KeyedIdentity>, PartAbsent, PartAbsent>>",
+    "what": "a header: the core every node has, and one kind's tail (none for dyn HeaderTail)"
+   },
+   "HeaderRecord<KindTail<PartAbsent, PartAbsent, PartAbsent, PartAbsent, PartAbsent, PartPresent<KeyedIdentity>, PartAbsent, PartPresent<RuntimeHandle>>>": {
+    "size": 432,
+    "align": 8,
+    "padding": 3,
+    "fields": [
+     [
+      "lifetime",
+      96
+     ],
+     [
+      "id",
+      8
+     ],
+     [
+      "site",
+      8
+     ],
+     [
+      "stamps",
+      16
+     ],
+     [
+      "scope",
+      8
+     ],
+     [
+      "version",
+      8
+     ],
+     [
+      "error",
+      16
+     ],
+     [
+      "runs",
+      8
+     ],
+     [
+      "sub_nodes",
+      8
+     ],
+     [
+      "writer",
+      8
+     ],
+     [
+      "changes",
+      16
+     ],
+     [
+      "phase",
+      4
+     ],
+     [
+      "diag",
+      2
+     ],
+     [
+      "is_unit",
+      1
+     ],
+     [
+      "shape",
+      3
+     ],
+     [
+      "kind",
+      1
+     ],
+     [
+      "write",
+      1
+     ],
+     [
+      "streamed",
+      1
+     ],
+     [
+      "parts",
+      216
+     ]
+    ],
+    "name": "HeaderRecord<KindTail<PartAbsent, PartAbsent, PartAbsent, PartAbsent, PartAbsent, PartPresent<KeyedIdentity>, PartAbsent, PartPresent<RuntimeHandle>>>",
+    "what": "a header: the core every node has, and one kind's tail (none for dyn HeaderTail)"
+   },
+   "HeaderRecord<KindTail<PartAbsent, PartAbsent, PartAbsent, PartAbsent, PartAbsent, PartPresent<KeyedIdentity>, PartPresent<CreatedInRun>, PartAbsent>>": {
+    "size": 464,
+    "align": 8,
+    "padding": 3,
+    "fields": [
+     [
+      "lifetime",
+      96
+     ],
+     [
+      "id",
+      8
+     ],
+     [
+      "site",
+      8
+     ],
+     [
+      "stamps",
+      16
+     ],
+     [
+      "scope",
+      8
+     ],
+     [
+      "version",
+      8
+     ],
+     [
+      "error",
+      16
+     ],
+     [
+      "runs",
+      8
+     ],
+     [
+      "sub_nodes",
+      8
+     ],
+     [
+      "writer",
+      8
+     ],
+     [
+      "changes",
+      16
+     ],
+     [
+      "phase",
+      4
+     ],
+     [
+      "diag",
+      2
+     ],
+     [
+      "is_unit",
+      1
+     ],
+     [
+      "shape",
+      3
+     ],
+     [
+      "kind",
+      1
+     ],
+     [
+      "write",
+      1
+     ],
+     [
+      "streamed",
+      1
+     ],
+     [
+      "parts",
+      248
+     ]
+    ],
+    "name": "HeaderRecord<KindTail<PartAbsent, PartAbsent, PartAbsent, PartAbsent, PartAbsent, PartPresent<KeyedIdentity>, PartPresent<CreatedInRun>, PartAbsent>>",
+    "what": "a header: the core every node has, and one kind's tail (none for dyn HeaderTail)"
+   },
+   "HeaderRecord<KindTail<PartAbsent, PartAbsent, PartAbsent, PartAbsent, PartAbsent, PartPresent<KeyedIdentity>, PartPresent<CreatedInRun>, PartPresent<RuntimeHandle>>>": {
+    "size": 480,
+    "align": 8,
+    "padding": 3,
+    "fields": [
+     [
+      "lifetime",
+      96
+     ],
+     [
+      "id",
+      8
+     ],
+     [
+      "site",
+      8
+     ],
+     [
+      "stamps",
+      16
+     ],
+     [
+      "scope",
+      8
+     ],
+     [
+      "version",
+      8
+     ],
+     [
+      "error",
+      16
+     ],
+     [
+      "runs",
+      8
+     ],
+     [
+      "sub_nodes",
+      8
+     ],
+     [
+      "writer",
+      8
+     ],
+     [
+      "changes",
+      16
+     ],
+     [
+      "phase",
+      4
+     ],
+     [
+      "diag",
+      2
+     ],
+     [
+      "is_unit",
+      1
+     ],
+     [
+      "shape",
+      3
+     ],
+     [
+      "kind",
+      1
+     ],
+     [
+      "write",
+      1
+     ],
+     [
+      "streamed",
+      1
+     ],
+     [
+      "parts",
+      264
+     ]
+    ],
+    "name": "HeaderRecord<KindTail<PartAbsent, PartAbsent, PartAbsent, PartAbsent, PartAbsent, PartPresent<KeyedIdentity>, PartPresent<CreatedInRun>, PartPresent<RuntimeHandle>>>",
+    "what": "a header: the core every node has, and one kind's tail (none for dyn HeaderTail)"
+   },
+   "HeaderRecord<KindTail<PartAbsent, PartPresent<RunSchedule>, PartAbsent, PartAbsent, PartPresent<AsyncBlock>, PartAbsent, PartAbsent, PartPresent<RuntimeHandle>>>": {
+    "size": 576,
+    "align": 8,
+    "padding": 3,
+    "fields": [
+     [
+      "lifetime",
+      96
+     ],
+     [
+      "id",
+      8
+     ],
+     [
+      "site",
+      8
+     ],
+     [
+      "stamps",
+      16
+     ],
+     [
+      "scope",
+      8
+     ],
+     [
+      "version",
+      8
+     ],
+     [
+      "error",
+      16
+     ],
+     [
+      "runs",
+      8
+     ],
+     [
+      "sub_nodes",
+      8
+     ],
+     [
+      "writer",
+      8
+     ],
+     [
+      "changes",
+      16
+     ],
+     [
+      "phase",
+      4
+     ],
+     [
+      "diag",
+      2
+     ],
+     [
+      "is_unit",
+      1
+     ],
+     [
+      "shape",
+      3
+     ],
+     [
+      "kind",
+      1
+     ],
+     [
+      "write",
+      1
+     ],
+     [
+      "streamed",
+      1
+     ],
+     [
+      "parts",
+      360
+     ]
+    ],
+    "name": "HeaderRecord<KindTail<PartAbsent, PartPresent<RunSchedule>, PartAbsent, PartAbsent, PartPresent<AsyncBlock>, PartAbsent, PartAbsent, PartPresent<RuntimeHandle>>>",
+    "what": "a header: the core every node has, and one kind's tail (none for dyn HeaderTail)"
+   },
+   "HeaderRecord<KindTail<PartAbsent, PartPresent<RunSchedule>, PartAbsent, PartAbsent, PartPresent<AsyncBlock>, PartAbsent, PartPresent<CreatedInRun>, PartPresent<RuntimeHandle>>>": {
+    "size": 624,
+    "align": 8,
+    "padding": 3,
+    "fields": [
+     [
+      "lifetime",
+      96
+     ],
+     [
+      "id",
+      8
+     ],
+     [
+      "site",
+      8
+     ],
+     [
+      "stamps",
+      16
+     ],
+     [
+      "scope",
+      8
+     ],
+     [
+      "version",
+      8
+     ],
+     [
+      "error",
+      16
+     ],
+     [
+      "runs",
+      8
+     ],
+     [
+      "sub_nodes",
+      8
+     ],
+     [
+      "writer",
+      8
+     ],
+     [
+      "changes",
+      16
+     ],
+     [
+      "phase",
+      4
+     ],
+     [
+      "diag",
+      2
+     ],
+     [
+      "is_unit",
+      1
+     ],
+     [
+      "shape",
+      3
+     ],
+     [
+      "kind",
+      1
+     ],
+     [
+      "write",
+      1
+     ],
+     [
+      "streamed",
+      1
+     ],
+     [
+      "parts",
+      408
+     ]
+    ],
+    "name": "HeaderRecord<KindTail<PartAbsent, PartPresent<RunSchedule>, PartAbsent, PartAbsent, PartPresent<AsyncBlock>, PartAbsent, PartPresent<CreatedInRun>, PartPresent<RuntimeHandle>>>",
+    "what": "a header: the core every node has, and one kind's tail (none for dyn HeaderTail)"
+   },
+   "HeaderRecord<KindTail<PartAbsent, PartPresent<RunSchedule>, PartAbsent, PartPresent<WriteTargets>, PartPresent<AsyncBlock>, PartAbsent, PartAbsent, PartPresent<RuntimeHandle>>>": {
+    "size": 592,
+    "align": 8,
+    "padding": 3,
+    "fields": [
+     [
+      "lifetime",
+      96
+     ],
+     [
+      "id",
+      8
+     ],
+     [
+      "site",
+      8
+     ],
+     [
+      "stamps",
+      16
+     ],
+     [
+      "scope",
+      8
+     ],
+     [
+      "version",
+      8
+     ],
+     [
+      "error",
+      16
+     ],
+     [
+      "runs",
+      8
+     ],
+     [
+      "sub_nodes",
+      8
+     ],
+     [
+      "writer",
+      8
+     ],
+     [
+      "changes",
+      16
+     ],
+     [
+      "phase",
+      4
+     ],
+     [
+      "diag",
+      2
+     ],
+     [
+      "is_unit",
+      1
+     ],
+     [
+      "shape",
+      3
+     ],
+     [
+      "kind",
+      1
+     ],
+     [
+      "write",
+      1
+     ],
+     [
+      "streamed",
+      1
+     ],
+     [
+      "parts",
+      376
+     ]
+    ],
+    "name": "HeaderRecord<KindTail<PartAbsent, PartPresent<RunSchedule>, PartAbsent, PartPresent<WriteTargets>, PartPresent<AsyncBlock>, PartAbsent, PartAbsent, PartPresent<RuntimeHandle>>>",
+    "what": "a header: the core every node has, and one kind's tail (none for dyn HeaderTail)"
+   },
+   "HeaderRecord<KindTail<PartAbsent, PartPresent<RunSchedule>, PartAbsent, PartPresent<WriteTargets>, PartPresent<AsyncBlock>, PartAbsent, PartPresent<CreatedInRun>, PartPresent<RuntimeHandle>>>": {
+    "size": 640,
+    "align": 8,
+    "padding": 3,
+    "fields": [
+     [
+      "lifetime",
+      96
+     ],
+     [
+      "id",
+      8
+     ],
+     [
+      "site",
+      8
+     ],
+     [
+      "stamps",
+      16
+     ],
+     [
+      "scope",
+      8
+     ],
+     [
+      "version",
+      8
+     ],
+     [
+      "error",
+      16
+     ],
+     [
+      "runs",
+      8
+     ],
+     [
+      "sub_nodes",
+      8
+     ],
+     [
+      "writer",
+      8
+     ],
+     [
+      "changes",
+      16
+     ],
+     [
+      "phase",
+      4
+     ],
+     [
+      "diag",
+      2
+     ],
+     [
+      "is_unit",
+      1
+     ],
+     [
+      "shape",
+      3
+     ],
+     [
+      "kind",
+      1
+     ],
+     [
+      "write",
+      1
+     ],
+     [
+      "streamed",
+      1
+     ],
+     [
+      "parts",
+      424
+     ]
+    ],
+    "name": "HeaderRecord<KindTail<PartAbsent, PartPresent<RunSchedule>, PartAbsent, PartPresent<WriteTargets>, PartPresent<AsyncBlock>, PartAbsent, PartPresent<CreatedInRun>, PartPresent<RuntimeHandle>>>",
+    "what": "a header: the core every node has, and one kind's tail (none for dyn HeaderTail)"
+   },
+   "HeaderRecord<KindTail<PartPresent<ParentEdges>, PartPresent<RunSchedule>, PartPresent<SlowRunHint>, PartAbsent, PartAbsent, PartAbsent, PartAbsent, PartPresent<RuntimeHandle>>>": {
+    "size": 632,
+    "align": 8,
+    "padding": 3,
+    "fields": [
+     [
+      "lifetime",
+      96
+     ],
+     [
+      "id",
+      8
+     ],
+     [
+      "site",
+      8
+     ],
+     [
+      "stamps",
+      16
+     ],
+     [
+      "scope",
+      8
+     ],
+     [
+      "version",
+      8
+     ],
+     [
+      "error",
+      16
+     ],
+     [
+      "runs",
+      8
+     ],
+     [
+      "sub_nodes",
+      8
+     ],
+     [
+      "writer",
+      8
+     ],
+     [
+      "changes",
+      16
+     ],
+     [
+      "phase",
+      4
+     ],
+     [
+      "diag",
+      2
+     ],
+     [
+      "is_unit",
+      1
+     ],
+     [
+      "shape",
+      3
+     ],
+     [
+      "kind",
+      1
+     ],
+     [
+      "write",
+      1
+     ],
+     [
+      "streamed",
+      1
+     ],
+     [
+      "parts",
+      416
+     ]
+    ],
+    "name": "HeaderRecord<KindTail<PartPresent<ParentEdges>, PartPresent<RunSchedule>, PartPresent<SlowRunHint>, PartAbsent, PartAbsent, PartAbsent, PartAbsent, PartPresent<RuntimeHandle>>>",
+    "what": "a header: the core every node has, and one kind's tail (none for dyn HeaderTail)"
+   },
+   "HeaderRecord<KindTail<PartPresent<ParentEdges>, PartPresent<RunSchedule>, PartPresent<SlowRunHint>, PartAbsent, PartAbsent, PartAbsent, PartPresent<CreatedInRun>, PartPresent<RuntimeHandle>>>": {
+    "size": 680,
+    "align": 8,
+    "padding": 3,
+    "fields": [
+     [
+      "lifetime",
+      96
+     ],
+     [
+      "id",
+      8
+     ],
+     [
+      "site",
+      8
+     ],
+     [
+      "stamps",
+      16
+     ],
+     [
+      "scope",
+      8
+     ],
+     [
+      "version",
+      8
+     ],
+     [
+      "error",
+      16
+     ],
+     [
+      "runs",
+      8
+     ],
+     [
+      "sub_nodes",
+      8
+     ],
+     [
+      "writer",
+      8
+     ],
+     [
+      "changes",
+      16
+     ],
+     [
+      "phase",
+      4
+     ],
+     [
+      "diag",
+      2
+     ],
+     [
+      "is_unit",
+      1
+     ],
+     [
+      "shape",
+      3
+     ],
+     [
+      "kind",
+      1
+     ],
+     [
+      "write",
+      1
+     ],
+     [
+      "streamed",
+      1
+     ],
+     [
+      "parts",
+      464
+     ]
+    ],
+    "name": "HeaderRecord<KindTail<PartPresent<ParentEdges>, PartPresent<RunSchedule>, PartPresent<SlowRunHint>, PartAbsent, PartAbsent, PartAbsent, PartPresent<CreatedInRun>, PartPresent<RuntimeHandle>>>",
+    "what": "a header: the core every node has, and one kind's tail (none for dyn HeaderTail)"
+   },
+   "HeaderRecord<KindTail<PartPresent<ParentEdges>, PartPresent<RunSchedule>, PartPresent<SlowRunHint>, PartPresent<WriteTargets>, PartAbsent, PartAbsent, PartAbsent, PartPresent<RuntimeHandle>>>": {
+    "size": 648,
+    "align": 8,
+    "padding": 3,
+    "fields": [
+     [
+      "lifetime",
+      96
+     ],
+     [
+      "id",
+      8
+     ],
+     [
+      "site",
+      8
+     ],
+     [
+      "stamps",
+      16
+     ],
+     [
+      "scope",
+      8
+     ],
+     [
+      "version",
+      8
+     ],
+     [
+      "error",
+      16
+     ],
+     [
+      "runs",
+      8
+     ],
+     [
+      "sub_nodes",
+      8
+     ],
+     [
+      "writer",
+      8
+     ],
+     [
+      "changes",
+      16
+     ],
+     [
+      "phase",
+      4
+     ],
+     [
+      "diag",
+      2
+     ],
+     [
+      "is_unit",
+      1
+     ],
+     [
+      "shape",
+      3
+     ],
+     [
+      "kind",
+      1
+     ],
+     [
+      "write",
+      1
+     ],
+     [
+      "streamed",
+      1
+     ],
+     [
+      "parts",
+      432
+     ]
+    ],
+    "name": "HeaderRecord<KindTail<PartPresent<ParentEdges>, PartPresent<RunSchedule>, PartPresent<SlowRunHint>, PartPresent<WriteTargets>, PartAbsent, PartAbsent, PartAbsent, PartPresent<RuntimeHandle>>>",
+    "what": "a header: the core every node has, and one kind's tail (none for dyn HeaderTail)"
+   },
+   "HeaderRecord<KindTail<PartPresent<ParentEdges>, PartPresent<RunSchedule>, PartPresent<SlowRunHint>, PartPresent<WriteTargets>, PartAbsent, PartAbsent, PartPresent<CreatedInRun>, PartPresent<RuntimeHandle>>>": {
+    "size": 696,
+    "align": 8,
+    "padding": 3,
+    "fields": [
+     [
+      "lifetime",
+      96
+     ],
+     [
+      "id",
+      8
+     ],
+     [
+      "site",
+      8
+     ],
+     [
+      "stamps",
+      16
+     ],
+     [
+      "scope",
+      8
+     ],
+     [
+      "version",
+      8
+     ],
+     [
+      "error",
+      16
+     ],
+     [
+      "runs",
+      8
+     ],
+     [
+      "sub_nodes",
+      8
+     ],
+     [
+      "writer",
+      8
+     ],
+     [
+      "changes",
+      16
+     ],
+     [
+      "phase",
+      4
+     ],
+     [
+      "diag",
+      2
+     ],
+     [
+      "is_unit",
+      1
+     ],
+     [
+      "shape",
+      3
+     ],
+     [
+      "kind",
+      1
+     ],
+     [
+      "write",
+      1
+     ],
+     [
+      "streamed",
+      1
+     ],
+     [
+      "parts",
+      480
+     ]
+    ],
+    "name": "HeaderRecord<KindTail<PartPresent<ParentEdges>, PartPresent<RunSchedule>, PartPresent<SlowRunHint>, PartPresent<WriteTargets>, PartAbsent, PartAbsent, PartPresent<CreatedInRun>, PartPresent<RuntimeHandle>>>",
+    "what": "a header: the core every node has, and one kind's tail (none for dyn HeaderTail)"
+   },
+   "HeaderRecord<dyn HeaderTail>": {
+    "size": 216,
+    "align": 8,
+    "padding": 3,
+    "fields": [
+     [
+      "lifetime",
+      96
+     ],
+     [
+      "id",
+      8
+     ],
+     [
+      "site",
+      8
+     ],
+     [
+      "stamps",
+      16
+     ],
+     [
+      "scope",
+      8
+     ],
+     [
+      "version",
+      8
+     ],
+     [
+      "error",
+      16
+     ],
+     [
+      "runs",
+      8
+     ],
+     [
+      "sub_nodes",
+      8
+     ],
+     [
+      "writer",
+      8
+     ],
+     [
+      "changes",
+      16
+     ],
+     [
+      "phase",
+      4
+     ],
+     [
+      "diag",
+      2
+     ],
+     [
+      "is_unit",
+      1
+     ],
+     [
+      "shape",
+      3
+     ],
+     [
+      "kind",
+      1
+     ],
+     [
+      "write",
+      1
+     ],
+     [
+      "streamed",
+      1
+     ],
+     [
+      "parts",
+      0
+     ]
+    ],
+    "name": "HeaderRecord<dyn HeaderTail>",
+    "what": "a header: the core every node has, and one kind's tail (none for dyn HeaderTail)"
+   },
+   "KindTail<PartAbsent, PartAbsent, PartAbsent, PartAbsent, PartAbsent, PartAbsent, PartAbsent, PartAbsent>": {
+    "size": 120,
+    "align": 8,
+    "padding": 0,
+    "fields": [
+     [
+      "sched",
+      120
+     ],
+     [
+      "parents",
+      0
+     ],
+     [
+      "fast_path_hint",
+      0
+     ],
+     [
+      "writes",
+      0
+     ],
+     [
+      "block",
+      0
+     ],
+     [
+      "keyed",
+      0
+     ],
+     [
+      "in_run",
+      0
+     ],
+     [
+      "runtime",
+      0
+     ]
+    ],
+    "name": "KindTail<PartAbsent, PartAbsent, PartAbsent, PartAbsent, PartAbsent, PartAbsent, PartAbsent, PartAbsent>",
+    "what": "the parts that end one kind's header, its scheduling lock last"
+   },
+   "KindTail<PartAbsent, PartAbsent, PartAbsent, PartAbsent, PartAbsent, PartAbsent, PartAbsent, PartPresent<RuntimeHandle>>": {
+    "size": 136,
+    "align": 8,
+    "padding": 0,
+    "fields": [
+     [
+      "runtime",
+      16
+     ],
+     [
+      "sched",
+      120
+     ],
+     [
+      "parents",
+      0
+     ],
+     [
+      "fast_path_hint",
+      0
+     ],
+     [
+      "writes",
+      0
+     ],
+     [
+      "block",
+      0
+     ],
+     [
+      "keyed",
+      0
+     ],
+     [
+      "in_run",
+      0
+     ]
+    ],
+    "name": "KindTail<PartAbsent, PartAbsent, PartAbsent, PartAbsent, PartAbsent, PartAbsent, PartAbsent, PartPresent<RuntimeHandle>>",
+    "what": "the parts that end one kind's header, its scheduling lock last"
+   },
+   "KindTail<PartAbsent, PartAbsent, PartAbsent, PartAbsent, PartAbsent, PartAbsent, PartPresent<CreatedInRun>, PartAbsent>": {
+    "size": 168,
+    "align": 8,
+    "padding": 0,
+    "fields": [
+     [
+      "in_run",
+      48
+     ],
+     [
+      "sched",
+      120
+     ],
+     [
+      "parents",
+      0
+     ],
+     [
+      "fast_path_hint",
+      0
+     ],
+     [
+      "writes",
+      0
+     ],
+     [
+      "block",
+      0
+     ],
+     [
+      "keyed",
+      0
+     ],
+     [
+      "runtime",
+      0
+     ]
+    ],
+    "name": "KindTail<PartAbsent, PartAbsent, PartAbsent, PartAbsent, PartAbsent, PartAbsent, PartPresent<CreatedInRun>, PartAbsent>",
+    "what": "the parts that end one kind's header, its scheduling lock last"
+   },
+   "KindTail<PartAbsent, PartAbsent, PartAbsent, PartAbsent, PartAbsent, PartAbsent, PartPresent<CreatedInRun>, PartPresent<RuntimeHandle>>": {
+    "size": 184,
+    "align": 8,
+    "padding": 0,
+    "fields": [
+     [
+      "runtime",
+      16
+     ],
+     [
+      "in_run",
+      48
+     ],
+     [
+      "sched",
+      120
+     ],
+     [
+      "parents",
+      0
+     ],
+     [
+      "fast_path_hint",
+      0
+     ],
+     [
+      "writes",
+      0
+     ],
+     [
+      "block",
+      0
+     ],
+     [
+      "keyed",
+      0
+     ]
+    ],
+    "name": "KindTail<PartAbsent, PartAbsent, PartAbsent, PartAbsent, PartAbsent, PartAbsent, PartPresent<CreatedInRun>, PartPresent<RuntimeHandle>>",
+    "what": "the parts that end one kind's header, its scheduling lock last"
+   },
+   "KindTail<PartAbsent, PartAbsent, PartAbsent, PartAbsent, PartAbsent, PartPresent<KeyedIdentity>, PartAbsent, PartAbsent>": {
+    "size": 200,
+    "align": 8,
+    "padding": 0,
+    "fields": [
+     [
+      "sched",
+      120
+     ],
+     [
+      "keyed",
+      80
+     ],
+     [
+      "parents",
+      0
+     ],
+     [
+      "fast_path_hint",
+      0
+     ],
+     [
+      "writes",
+      0
+     ],
+     [
+      "block",
+      0
+     ],
+     [
+      "in_run",
+      0
+     ],
+     [
+      "runtime",
+      0
+     ]
+    ],
+    "name": "KindTail<PartAbsent, PartAbsent, PartAbsent, PartAbsent, PartAbsent, PartPresent<KeyedIdentity>, PartAbsent, PartAbsent>",
+    "what": "the parts that end one kind's header, its scheduling lock last"
+   },
+   "KindTail<PartAbsent, PartAbsent, PartAbsent, PartAbsent, PartAbsent, PartPresent<KeyedIdentity>, PartAbsent, PartPresent<RuntimeHandle>>": {
+    "size": 216,
+    "align": 8,
+    "padding": 0,
+    "fields": [
+     [
+      "runtime",
+      16
+     ],
+     [
+      "keyed",
+      80
+     ],
+     [
+      "sched",
+      120
+     ],
+     [
+      "parents",
+      0
+     ],
+     [
+      "fast_path_hint",
+      0
+     ],
+     [
+      "writes",
+      0
+     ],
+     [
+      "block",
+      0
+     ],
+     [
+      "in_run",
+      0
+     ]
+    ],
+    "name": "KindTail<PartAbsent, PartAbsent, PartAbsent, PartAbsent, PartAbsent, PartPresent<KeyedIdentity>, PartAbsent, PartPresent<RuntimeHandle>>",
+    "what": "the parts that end one kind's header, its scheduling lock last"
+   },
+   "KindTail<PartAbsent, PartAbsent, PartAbsent, PartAbsent, PartAbsent, PartPresent<KeyedIdentity>, PartPresent<CreatedInRun>, PartAbsent>": {
+    "size": 248,
+    "align": 8,
+    "padding": 0,
+    "fields": [
+     [
+      "in_run",
+      48
+     ],
+     [
+      "sched",
+      120
+     ],
+     [
+      "keyed",
+      80
+     ],
+     [
+      "parents",
+      0
+     ],
+     [
+      "fast_path_hint",
+      0
+     ],
+     [
+      "writes",
+      0
+     ],
+     [
+      "block",
+      0
+     ],
+     [
+      "runtime",
+      0
+     ]
+    ],
+    "name": "KindTail<PartAbsent, PartAbsent, PartAbsent, PartAbsent, PartAbsent, PartPresent<KeyedIdentity>, PartPresent<CreatedInRun>, PartAbsent>",
+    "what": "the parts that end one kind's header, its scheduling lock last"
+   },
+   "KindTail<PartAbsent, PartAbsent, PartAbsent, PartAbsent, PartAbsent, PartPresent<KeyedIdentity>, PartPresent<CreatedInRun>, PartPresent<RuntimeHandle>>": {
+    "size": 264,
+    "align": 8,
+    "padding": 0,
+    "fields": [
+     [
+      "runtime",
+      16
+     ],
+     [
+      "keyed",
+      80
+     ],
+     [
+      "in_run",
+      48
+     ],
+     [
+      "sched",
+      120
+     ],
+     [
+      "parents",
+      0
+     ],
+     [
+      "fast_path_hint",
+      0
+     ],
+     [
+      "writes",
+      0
+     ],
+     [
+      "block",
+      0
+     ]
+    ],
+    "name": "KindTail<PartAbsent, PartAbsent, PartAbsent, PartAbsent, PartAbsent, PartPresent<KeyedIdentity>, PartPresent<CreatedInRun>, PartPresent<RuntimeHandle>>",
+    "what": "the parts that end one kind's header, its scheduling lock last"
+   },
+   "KindTail<PartAbsent, PartPresent<RunSchedule>, PartAbsent, PartAbsent, PartPresent<AsyncBlock>, PartAbsent, PartAbsent, PartPresent<RuntimeHandle>>": {
+    "size": 360,
+    "align": 8,
+    "padding": 0,
+    "fields": [
+     [
+      "runtime",
+      16
+     ],
+     [
+      "block",
+      24
+     ],
+     [
+      "sched",
+      320
+     ],
+     [
+      "parents",
+      0
+     ],
+     [
+      "fast_path_hint",
+      0
+     ],
+     [
+      "writes",
+      0
+     ],
+     [
+      "keyed",
+      0
+     ],
+     [
+      "in_run",
+      0
+     ]
+    ],
+    "name": "KindTail<PartAbsent, PartPresent<RunSchedule>, PartAbsent, PartAbsent, PartPresent<AsyncBlock>, PartAbsent, PartAbsent, PartPresent<RuntimeHandle>>",
+    "what": "the parts that end one kind's header, its scheduling lock last"
+   },
+   "KindTail<PartAbsent, PartPresent<RunSchedule>, PartAbsent, PartAbsent, PartPresent<AsyncBlock>, PartAbsent, PartPresent<CreatedInRun>, PartPresent<RuntimeHandle>>": {
+    "size": 408,
+    "align": 8,
+    "padding": 0,
+    "fields": [
+     [
+      "runtime",
+      16
+     ],
+     [
+      "block",
+      24
+     ],
+     [
+      "in_run",
+      48
+     ],
+     [
+      "sched",
+      320
+     ],
+     [
+      "parents",
+      0
+     ],
+     [
+      "fast_path_hint",
+      0
+     ],
+     [
+      "writes",
+      0
+     ],
+     [
+      "keyed",
+      0
+     ]
+    ],
+    "name": "KindTail<PartAbsent, PartPresent<RunSchedule>, PartAbsent, PartAbsent, PartPresent<AsyncBlock>, PartAbsent, PartPresent<CreatedInRun>, PartPresent<RuntimeHandle>>",
+    "what": "the parts that end one kind's header, its scheduling lock last"
+   },
+   "KindTail<PartAbsent, PartPresent<RunSchedule>, PartAbsent, PartPresent<WriteTargets>, PartPresent<AsyncBlock>, PartAbsent, PartAbsent, PartPresent<RuntimeHandle>>": {
+    "size": 376,
+    "align": 8,
+    "padding": 0,
+    "fields": [
+     [
+      "runtime",
+      16
+     ],
+     [
+      "writes",
+      16
+     ],
+     [
+      "block",
+      24
+     ],
+     [
+      "sched",
+      320
+     ],
+     [
+      "parents",
+      0
+     ],
+     [
+      "fast_path_hint",
+      0
+     ],
+     [
+      "keyed",
+      0
+     ],
+     [
+      "in_run",
+      0
+     ]
+    ],
+    "name": "KindTail<PartAbsent, PartPresent<RunSchedule>, PartAbsent, PartPresent<WriteTargets>, PartPresent<AsyncBlock>, PartAbsent, PartAbsent, PartPresent<RuntimeHandle>>",
+    "what": "the parts that end one kind's header, its scheduling lock last"
+   },
+   "KindTail<PartAbsent, PartPresent<RunSchedule>, PartAbsent, PartPresent<WriteTargets>, PartPresent<AsyncBlock>, PartAbsent, PartPresent<CreatedInRun>, PartPresent<RuntimeHandle>>": {
+    "size": 424,
+    "align": 8,
+    "padding": 0,
+    "fields": [
+     [
+      "runtime",
+      16
+     ],
+     [
+      "writes",
+      16
+     ],
+     [
+      "block",
+      24
+     ],
+     [
+      "in_run",
+      48
+     ],
+     [
+      "sched",
+      320
+     ],
+     [
+      "parents",
+      0
+     ],
+     [
+      "fast_path_hint",
+      0
+     ],
+     [
+      "keyed",
+      0
+     ]
+    ],
+    "name": "KindTail<PartAbsent, PartPresent<RunSchedule>, PartAbsent, PartPresent<WriteTargets>, PartPresent<AsyncBlock>, PartAbsent, PartPresent<CreatedInRun>, PartPresent<RuntimeHandle>>",
+    "what": "the parts that end one kind's header, its scheduling lock last"
+   },
+   "KindTail<PartPresent<ParentEdges>, PartPresent<RunSchedule>, PartPresent<SlowRunHint>, PartAbsent, PartAbsent, PartAbsent, PartAbsent, PartPresent<RuntimeHandle>>": {
+    "size": 416,
+    "align": 8,
+    "padding": 7,
+    "fields": [
+     [
+      "parents",
+      72
+     ],
+     [
+      "runtime",
+      16
+     ],
+     [
+      "sched",
+      320
+     ],
+     [
+      "fast_path_hint",
+      1
+     ],
+     [
+      "writes",
+      0
+     ],
+     [
+      "block",
+      0
+     ],
+     [
+      "keyed",
+      0
+     ],
+     [
+      "in_run",
+      0
+     ]
+    ],
+    "name": "KindTail<PartPresent<ParentEdges>, PartPresent<RunSchedule>, PartPresent<SlowRunHint>, PartAbsent, PartAbsent, PartAbsent, PartAbsent, PartPresent<RuntimeHandle>>",
+    "what": "the parts that end one kind's header, its scheduling lock last"
+   },
+   "KindTail<PartPresent<ParentEdges>, PartPresent<RunSchedule>, PartPresent<SlowRunHint>, PartAbsent, PartAbsent, PartAbsent, PartPresent<CreatedInRun>, PartPresent<RuntimeHandle>>": {
+    "size": 464,
+    "align": 8,
+    "padding": 7,
+    "fields": [
+     [
+      "parents",
+      72
+     ],
+     [
+      "runtime",
+      16
+     ],
+     [
+      "in_run",
+      48
+     ],
+     [
+      "sched",
+      320
+     ],
+     [
+      "fast_path_hint",
+      1
+     ],
+     [
+      "writes",
+      0
+     ],
+     [
+      "block",
+      0
+     ],
+     [
+      "keyed",
+      0
+     ]
+    ],
+    "name": "KindTail<PartPresent<ParentEdges>, PartPresent<RunSchedule>, PartPresent<SlowRunHint>, PartAbsent, PartAbsent, PartAbsent, PartPresent<CreatedInRun>, PartPresent<RuntimeHandle>>",
+    "what": "the parts that end one kind's header, its scheduling lock last"
+   },
+   "KindTail<PartPresent<ParentEdges>, PartPresent<RunSchedule>, PartPresent<SlowRunHint>, PartPresent<WriteTargets>, PartAbsent, PartAbsent, PartAbsent, PartPresent<RuntimeHandle>>": {
+    "size": 432,
+    "align": 8,
+    "padding": 7,
+    "fields": [
+     [
+      "parents",
+      72
+     ],
+     [
+      "runtime",
+      16
+     ],
+     [
+      "writes",
+      16
+     ],
+     [
+      "sched",
+      320
+     ],
+     [
+      "fast_path_hint",
+      1
+     ],
+     [
+      "block",
+      0
+     ],
+     [
+      "keyed",
+      0
+     ],
+     [
+      "in_run",
+      0
+     ]
+    ],
+    "name": "KindTail<PartPresent<ParentEdges>, PartPresent<RunSchedule>, PartPresent<SlowRunHint>, PartPresent<WriteTargets>, PartAbsent, PartAbsent, PartAbsent, PartPresent<RuntimeHandle>>",
+    "what": "the parts that end one kind's header, its scheduling lock last"
+   },
+   "KindTail<PartPresent<ParentEdges>, PartPresent<RunSchedule>, PartPresent<SlowRunHint>, PartPresent<WriteTargets>, PartAbsent, PartAbsent, PartPresent<CreatedInRun>, PartPresent<RuntimeHandle>>": {
+    "size": 480,
+    "align": 8,
+    "padding": 7,
+    "fields": [
+     [
+      "parents",
+      72
+     ],
+     [
+      "runtime",
+      16
+     ],
+     [
+      "writes",
+      16
+     ],
+     [
+      "in_run",
+      48
+     ],
+     [
+      "sched",
+      320
+     ],
+     [
+      "fast_path_hint",
+      1
+     ],
+     [
+      "block",
+      0
+     ],
+     [
+      "keyed",
+      0
+     ]
+    ],
+    "name": "KindTail<PartPresent<ParentEdges>, PartPresent<RunSchedule>, PartPresent<SlowRunHint>, PartPresent<WriteTargets>, PartAbsent, PartAbsent, PartPresent<CreatedInRun>, PartPresent<RuntimeHandle>>",
+    "what": "the parts that end one kind's header, its scheduling lock last"
+   },
+   "SchedRecord<PartAbsent>": {
+    "size": 112,
+    "align": 8,
+    "padding": 0,
+    "fields": [
+     [
+      "subscribers",
+      80
+     ],
+     [
+      "creations",
+      8
+     ],
+     [
+      "waves",
+      8
+     ],
+     [
+      "claim",
+      8
+     ],
+     [
+      "queued",
+      1
+     ],
+     [
+      "unseeded",
+      1
+     ],
+     [
+      "closed",
+      1
+     ],
+     [
+      "releasing",
+      1
+     ],
+     [
+      "failed_by_parents",
+      1
+     ],
+     [
+      "solo",
+      1
+     ],
+     [
+      "registered",
+      1
+     ],
+     [
+      "trace",
+      0
+     ],
+     [
+      "owed",
+      1
+     ],
+     [
+      "run_part",
+      0
+     ]
+    ],
+    "name": "SchedRecord<PartAbsent>",
+    "what": "scheduling state under the lock, and one kind's run part"
+   },
+   "SchedRecord<PartPresent<RunSchedule>>": {
+    "size": 312,
+    "align": 8,
+    "padding": 0,
+    "fields": [
+     [
+      "subscribers",
+      80
+     ],
+     [
+      "creations",
+      8
+     ],
+     [
+      "waves",
+      8
+     ],
+     [
+      "claim",
+      8
+     ],
+     [
+      "queued",
+      1
+     ],
+     [
+      "unseeded",
+      1
+     ],
+     [
+      "closed",
+      1
+     ],
+     [
+      "releasing",
+      1
+     ],
+     [
+      "failed_by_parents",
+      1
+     ],
+     [
+      "solo",
+      1
+     ],
+     [
+      "registered",
+      1
+     ],
+     [
+      "trace",
+      0
+     ],
+     [
+      "owed",
+      1
+     ],
+     [
+      "run_part",
+      200
+     ]
+    ],
+    "name": "SchedRecord<PartPresent<RunSchedule>>",
+    "what": "scheduling state under the lock, and one kind's run part"
+   },
+   "SchedRecord<dyn OptionalPart<RunSchedule>>": {
+    "size": 112,
+    "align": 8,
+    "padding": 0,
+    "fields": [
+     [
+      "subscribers",
+      80
+     ],
+     [
+      "creations",
+      8
+     ],
+     [
+      "waves",
+      8
+     ],
+     [
+      "claim",
+      8
+     ],
+     [
+      "queued",
+      1
+     ],
+     [
+      "unseeded",
+      1
+     ],
+     [
+      "closed",
+      1
+     ],
+     [
+      "releasing",
+      1
+     ],
+     [
+      "failed_by_parents",
+      1
+     ],
+     [
+      "solo",
+      1
+     ],
+     [
+      "registered",
+      1
+     ],
+     [
+      "trace",
+      0
+     ],
+     [
+      "owed",
+      1
+     ],
+     [
+      "run_part",
+      0
+     ]
+    ],
+    "name": "SchedRecord<dyn OptionalPart<RunSchedule>>",
+    "what": "scheduling state under the lock, and one kind's run part"
+   },
+   "ParentEdges": {
+    "size": 72,
+    "align": 8,
+    "padding": 0,
+    "fields": [
+     [
+      "chain_root",
+      24
+     ],
+     [
+      "parent_ids",
+      16
+     ],
+     [
+      "parents",
+      32
+     ]
+    ],
+    "name": "ParentEdges",
+    "what": "a part: the parents, their ids and the chain root"
+   },
+   "RunSchedule": {
+    "size": 200,
+    "align": 8,
+    "padding": 4,
+    "fields": [
+     [
+      "entries",
+      24
+     ],
+     [
+      "rate",
+      24
+     ],
+     [
+      "run",
+      80
+     ],
+     [
+      "handover",
+      56
+     ],
+     [
+      "ran_at",
+      8
+     ],
+     [
+      "whole_deferred",
+      4
+     ]
+    ],
+    "name": "RunSchedule",
+    "what": "a part: the run state under the scheduling lock"
+   },
+   "AsyncBlock": {
+    "size": 24,
+    "align": 8,
+    "padding": 0,
+    "fields": [
+     [
+      "lease",
+      16
+     ],
+     [
+      "block_run",
+      8
+     ]
+    ],
+    "name": "AsyncBlock",
+    "what": "a part: an async source block's run id and lease"
+   },
+   "CreatedInRun": {
+    "size": 48,
+    "align": 8,
+    "padding": 7,
+    "fields": [
+     [
+      "creator",
+      8
+     ],
+     [
+      "lineage",
+      8
+     ],
+     [
+      "held_by",
+      24
+     ],
+     [
+      "undecided",
+      1
+     ]
+    ],
+    "name": "CreatedInRun",
+    "what": "a part: a node created in a run, its creator, lineage and holder"
+   },
+   "KeyedIdentity": {
+    "size": 80,
+    "align": 8,
+    "padding": 7,
+    "fields": [
+     [
+      "key",
+      24
+     ],
+     [
+      "inputs",
+      32
+     ],
+     [
+      "value_type",
+      16
+     ],
+     [
+      "reads_given",
+      1
+     ]
+    ],
+    "name": "KeyedIdentity",
+    "what": "a part: a keyed node's key, inputs and value type"
+   },
+   "CreatorState": {
+    "size": 128,
+    "align": 8,
+    "padding": 0,
+    "fields": [
+     [
+      "generation",
+      24
+     ],
+     [
+      "gated",
+      24
+     ],
+     [
+      "suppress_in",
+      24
+     ],
+     [
+      "keyed",
+      24
+     ],
+     [
+      "holdover",
+      24
+     ],
+     [
+      "root_lineage",
+      8
+     ]
+    ],
+    "name": "CreatorState",
+    "what": "a part: a creator's generations, under its scheduling lock"
+   }
+  },
+  "held": {
+   "source": {
+    "what": "a source node of a u64, its handle kept",
+    "allocations": 2.0,
+    "bytes": 496.0,
+    "sites": {
+     "new<lithia::engine::graph::sub_nodes::Slots<[lithia::engine::graph::ids::Atomic<lithia::engine::graph::ids::Stamp>; 4]>> (library/alloc/src/sync.rs:427)": {
+      "allocations": 1.0,
+      "bytes": 88.0
+     },
+     "new<lithia::engine::graph::node::Node<u64, lithia::engine::graph::parts::ComparatorOnly<u64>, lithia::engine::graph::parts::PartAbsent, lithia::engine::graph::parts::PartAbsent, lithia::engine::graph::parts::PartAbsent, lithia::engine::graph::parts::PartAbsent, lithia::engine::graph::parts::PartAbsent, lithia::engine::graph::parts::PartAbsent, lithia::engine::graph::parts::PartAbsent, lithia::engine::graph::parts::PartAbsent>> (library/alloc/src/sync.rs:427)": {
+      "allocations": 1.0,
+      "bytes": 408.0
+     }
+    }
+   },
+   "derived": {
+    "what": "a derived node of one parent, run once, its handle kept",
+    "allocations": 7.0,
+    "bytes": 1072.0,
+    "sites": {
+     "new<lithia::engine::graph::sub_nodes::SubNodeRecord> (library/alloc/src/boxed.rs:286)": {
+      "allocations": 1.0,
+      "bytes": 48.0
+     },
+     "try_grow<[(lithia::engine::graph::ids::NodeId, core::option::Option<lithia::engine::graph::sched::subscribers::Subscriber>); 2]> (src/lib.rs:1309)": {
+      "allocations": 0.0,
+      "bytes": 32.0
+     },
+     "new<lithia::engine::graph::node::Node<u64, lithia::engine::sync::Mutex<lithia::engine::graph::node::BodyAndComparator<u64>>, lithia::engine::graph::parts::PartPresent<lithia::engine::graph::parts::ParentEdges>, lithia::engine::graph::parts::PartPresent<lithia::engine::graph::sched::RunSchedule>, lithia::engine::graph::parts::PartPresent<lithia::engine::exec::fast_path::SlowRunHint>, lithia::engine::graph::parts::PartAbsent, lithia::engine::graph::parts::PartAbsent, lithia::engine::graph::parts::PartAbsent, lithia::engine::graph::parts::PartAbsent, lithia::engine::graph::parts::PartPresent<lithia::engine::graph::parts::RuntimeHandle>>> (library/alloc/src/sync.rs:427)": {
+      "allocations": 1.0,
+      "bytes": 728.0
+     },
+     "new_node<u64, lithia::engine::graph::parts::SyncDerivedForm, lithia::api::options::NoKey> (create.rs:118)": {
+      "allocations": 1.0,
+      "bytes": 16.0
+     },
+     "new<hold::main::{async_block#0}::{async_block#0}::{closure_env#11}> (library/alloc/src/sync.rs:427)": {
+      "allocations": 1.0,
+      "bytes": 64.0
+     },
+     "new<lithia::engine::graph::sub_nodes::Slots<[lithia::engine::graph::ids::Atomic<lithia::engine::graph::ids::Stamp>; 4]>> (library/alloc/src/sync.rs:427)": {
+      "allocations": 1.0,
+      "bytes": 88.0
+     },
+     "<lithia::engine::graph::sched::entries::Entries>::get_or_insert_with::<<lithia::engine::graph::sched::RunSchedule>::open_unframed::{closure#2}> (entries.rs:45)": {
+      "allocations": 1.0,
+      "bytes": 88.0
+     },
+     "new_node<u64, lithia::engine::graph::parts::SyncDerivedForm, lithia::api::options::NoKey> (create.rs:92)": {
+      "allocations": 1.0,
+      "bytes": 8.0
+     }
+    }
+   },
+   "rerun": {
+    "what": "a derived node of one parent, run again by a write to it, its handle kept",
+    "allocations": 7.0,
+    "bytes": 1072.0,
+    "sites": {
+     "new<lithia::engine::graph::node::Node<u64, lithia::engine::sync::Mutex<lithia::engine::graph::node::BodyAndComparator<u64>>, lithia::engine::graph::parts::PartPresent<lithia::engine::graph::parts::ParentEdges>, lithia::engine::graph::parts::PartPresent<lithia::engine::graph::sched::RunSchedule>, lithia::engine::graph::parts::PartPresent<lithia::engine::exec::fast_path::SlowRunHint>, lithia::engine::graph::parts::PartAbsent, lithia::engine::graph::parts::PartAbsent, lithia::engine::graph::parts::PartAbsent, lithia::engine::graph::parts::PartAbsent, lithia::engine::graph::parts::PartPresent<lithia::engine::graph::parts::RuntimeHandle>>> (library/alloc/src/sync.rs:427)": {
+      "allocations": 1.0,
+      "bytes": 728.0
+     },
+     "new<lithia::engine::graph::sub_nodes::Slots<[lithia::engine::graph::ids::Atomic<lithia::engine::graph::ids::Stamp>; 4]>> (library/alloc/src/sync.rs:427)": {
+      "allocations": 1.0,
+      "bytes": 88.0
+     },
+     "new_node<u64, lithia::engine::graph::parts::SyncDerivedForm, lithia::api::options::NoKey> (create.rs:92)": {
+      "allocations": 1.0,
+      "bytes": 8.0
+     },
+     "new<lithia::engine::graph::sub_nodes::SubNodeRecord> (library/alloc/src/boxed.rs:286)": {
+      "allocations": 1.0,
+      "bytes": 48.0
+     },
+     "try_grow<[(lithia::engine::graph::ids::NodeId, core::option::Option<lithia::engine::graph::sched::subscribers::Subscriber>); 2]> (src/lib.rs:1309)": {
+      "allocations": 0.0,
+      "bytes": 32.0
+     },
+     "new_node<u64, lithia::engine::graph::parts::SyncDerivedForm, lithia::api::options::NoKey> (create.rs:118)": {
+      "allocations": 1.0,
+      "bytes": 16.0
+     },
+     "new<hold::main::{async_block#0}::{async_block#0}::{closure_env#11}> (library/alloc/src/sync.rs:427)": {
+      "allocations": 1.0,
+      "bytes": 64.0
+     },
+     "<lithia::engine::graph::sched::entries::Entries>::get_or_insert_with::<<lithia::engine::graph::sched::RunSchedule>::open_unframed::{closure#2}> (entries.rs:45)": {
+      "allocations": 1.0,
+      "bytes": 88.0
+     }
+    }
+   },
+   "effect": {
+    "what": "an effect of one parent, run once and held by support",
+    "allocations": 8.0,
+    "bytes": 1088.0,
+    "sites": {
+     "new<lithia::engine::graph::sub_nodes::SubNodeRecord> (library/alloc/src/boxed.rs:286)": {
+      "allocations": 1.0,
+      "bytes": 48.0
+     },
+     "new_node<(), lithia::engine::graph::parts::SyncDerivedForm, lithia::api::options::NoKey> (create.rs:92)": {
+      "allocations": 1.0,
+      "bytes": 8.0
+     },
+     "try_grow<[(lithia::engine::graph::ids::NodeId, core::option::Option<lithia::engine::graph::sched::subscribers::Subscriber>); 2]> (src/lib.rs:1309)": {
+      "allocations": 0.0,
+      "bytes": 32.0
+     },
+     "<lithia::engine::graph::node::Node<(), lithia::engine::sync::Mutex<lithia::engine::graph::node::BodyAndComparator<()>>, lithia::engine::graph::parts::PartPresent<lithia::engine::graph::parts::ParentEdges>, lithia::engine::graph::parts::PartPresent<lithia::engine::graph::sched::RunSchedule>, lithia::engine::graph::parts::PartPresent<lithia::engine::exec::fast_path::SlowRunHint>, lithia::engine::graph::parts::PartAbsent, lithia::engine::graph::parts::PartAbsent, lithia::engine::graph::parts::PartAbsent, lithia::engine::graph::parts::PartAbsent, lithia::engine::graph::parts::PartPresent<lithia::engine::graph::parts::RuntimeHandle>> as lithia::engine::graph::parts::AssembledRecord<()>>::assemble (parts.rs:246)": {
+      "allocations": 1.0,
+      "bytes": 16.0
+     },
+     "new_node<(), lithia::engine::graph::parts::SyncDerivedForm, lithia::api::options::NoKey> (create.rs:118)": {
+      "allocations": 1.0,
+      "bytes": 16.0
+     },
+     "new<lithia::engine::graph::node::Node<(), lithia::engine::sync::Mutex<lithia::engine::graph::node::BodyAndComparator<()>>, lithia::engine::graph::parts::PartPresent<lithia::engine::graph::parts::ParentEdges>, lithia::engine::graph::parts::PartPresent<lithia::engine::graph::sched::RunSchedule>, lithia::engine::graph::parts::PartPresent<lithia::engine::exec::fast_path::SlowRunHint>, lithia::engine::graph::parts::PartAbsent, lithia::engine::graph::parts::PartAbsent, lithia::engine::graph::parts::PartAbsent, lithia::engine::graph::parts::PartAbsent, lithia::engine::graph::parts::PartPresent<lithia::engine::graph::parts::RuntimeHandle>>> (library/alloc/src/sync.rs:427)": {
+      "allocations": 1.0,
+      "bytes": 728.0
+     },
+     "new<lithia::engine::graph::sub_nodes::Slots<[lithia::engine::graph::ids::Atomic<lithia::engine::graph::ids::Stamp>; 4]>> (library/alloc/src/sync.rs:427)": {
+      "allocations": 1.0,
+      "bytes": 88.0
+     },
+     "<lithia::engine::graph::sched::entries::Entries>::get_or_insert_with::<<lithia::engine::graph::sched::RunSchedule>::open_unframed::{closure#2}> (entries.rs:45)": {
+      "allocations": 1.0,
+      "bytes": 88.0
+     },
+     "new<hold::main::{async_block#0}::{async_block#0}::{closure_env#13}> (library/alloc/src/sync.rs:427)": {
+      "allocations": 1.0,
+      "bytes": 64.0
+     }
+    }
+   },
+   "outputs": {
+    "what": "a derived host-node with two outputs it emits, run once, kept",
+    "allocations": 11.0,
+    "bytes": 1352.0,
+    "sites": {
+     "new_node<(), lithia::engine::graph::parts::SyncDerivedForm, lithia::api::options::NoKey> (create.rs:92)": {
+      "allocations": 1.0,
+      "bytes": 8.0
+     },
+     "<lithia::engine::graph::node::Node<(), lithia::engine::sync::Mutex<lithia::engine::graph::node::BodyAndComparator<()>>, lithia::engine::graph::parts::PartPresent<lithia::engine::graph::parts::ParentEdges>, lithia::engine::graph::parts::PartPresent<lithia::engine::graph::sched::RunSchedule>, lithia::engine::graph::parts::PartPresent<lithia::engine::exec::fast_path::SlowRunHint>, lithia::engine::graph::parts::PartAbsent, lithia::engine::graph::parts::PartAbsent, lithia::engine::graph::parts::PartAbsent, lithia::engine::graph::parts::PartAbsent, lithia::engine::graph::parts::PartPresent<lithia::engine::graph::parts::RuntimeHandle>> as lithia::engine::graph::parts::AssembledRecord<()>>::assemble (parts.rs:246)": {
+      "allocations": 1.0,
+      "bytes": 16.0
+     },
+     "new<lithia::engine::graph::outputs::OutputCell<u64>> (library/alloc/src/sync.rs:427)": {
+      "allocations": 2.0,
+      "bytes": 192.0
+     },
+     "new_node<(), lithia::engine::graph::parts::SyncDerivedForm, lithia::api::options::NoKey> (create.rs:118)": {
+      "allocations": 1.0,
+      "bytes": 16.0
+     },
+     "new<lithia::engine::graph::sub_nodes::SubNodeRecord> (library/alloc/src/boxed.rs:286)": {
+      "allocations": 1.0,
+      "bytes": 48.0
+     },
+     "new_uninit<[lithia::expand::outputs::OutputDecl; 2]> (library/alloc/src/boxed.rs:317)": {
+      "allocations": 1.0,
+      "bytes": 32.0
+     },
+     "try_grow<[(lithia::engine::graph::ids::NodeId, core::option::Option<lithia::engine::graph::sched::subscribers::Subscriber>); 2]> (src/lib.rs:1309)": {
+      "allocations": 0.0,
+      "bytes": 32.0
+     },
+     "new<lithia::engine::graph::sub_nodes::Slots<[lithia::engine::graph::ids::Atomic<lithia::engine::graph::ids::Stamp>; 8]>> (library/alloc/src/sync.rs:427)": {
+      "allocations": 1.0,
+      "bytes": 120.0
+     },
+     "new<hold::main::{async_block#0}::{async_block#0}::{closure_env#15}> (library/alloc/src/sync.rs:427)": {
+      "allocations": 1.0,
+      "bytes": 72.0
+     },
+     "new<lithia::engine::graph::node::Node<(), lithia::engine::sync::Mutex<lithia::engine::graph::node::BodyAndComparator<()>>, lithia::engine::graph::parts::PartPresent<lithia::engine::graph::parts::ParentEdges>, lithia::engine::graph::parts::PartPresent<lithia::engine::graph::sched::RunSchedule>, lithia::engine::graph::parts::PartPresent<lithia::engine::exec::fast_path::SlowRunHint>, lithia::engine::graph::parts::PartAbsent, lithia::engine::graph::parts::PartAbsent, lithia::engine::graph::parts::PartAbsent, lithia::engine::graph::parts::PartAbsent, lithia::engine::graph::parts::PartPresent<lithia::engine::graph::parts::RuntimeHandle>>> (library/alloc/src/sync.rs:427)": {
+      "allocations": 1.0,
+      "bytes": 728.0
+     },
+     "<lithia::engine::graph::sched::entries::Entries>::get_or_insert_with::<<lithia::engine::graph::sched::RunSchedule>::open_unframed::{closure#2}> (entries.rs:45)": {
+      "allocations": 1.0,
+      "bytes": 88.0
+     }
+    }
+   },
+   "fields": {
+    "what": "a sub-graph of two source fields and a derived one, run once, kept",
+    "allocations": 15.0,
+    "bytes": 2664.0,
+    "sites": {
+     "new<lithia::engine::graph::sub_nodes::SubNodeRecord> (library/alloc/src/boxed.rs:286)": {
+      "allocations": 1.0,
+      "bytes": 48.0
+     },
+     "<lithia::engine::graph::node::Node<(), lithia::engine::graph::parts::ComparatorOnly<()>> as lithia::engine::graph::parts::AssembledRecord<()>>::assemble (parts.rs:246)": {
+      "allocations": 1.0,
+      "bytes": 16.0
+     },
+     "new<lithia::engine::graph::node::Node<u64, lithia::engine::sync::Mutex<lithia::engine::graph::node::BodyAndComparator<u64>>, lithia::engine::graph::parts::PartPresent<lithia::engine::graph::parts::ParentEdges>, lithia::engine::graph::parts::PartPresent<lithia::engine::graph::sched::RunSchedule>, lithia::engine::graph::parts::PartPresent<lithia::engine::exec::fast_path::SlowRunHint>, lithia::engine::graph::parts::PartAbsent, lithia::engine::graph::parts::PartAbsent, lithia::engine::graph::parts::PartAbsent, lithia::engine::graph::parts::PartAbsent, lithia::engine::graph::parts::PartPresent<lithia::engine::graph::parts::RuntimeHandle>>> (library/alloc/src/sync.rs:427)": {
+      "allocations": 1.0,
+      "bytes": 728.0
+     },
+     "new<hold::main::{async_block#0}::{async_block#0}::{closure_env#21}> (library/alloc/src/sync.rs:427)": {
+      "allocations": 1.0,
+      "bytes": 112.0
+     },
+     "new_node<u64, lithia::engine::graph::parts::SyncDerivedForm, lithia::api::options::NoKey> (create.rs:118)": {
+      "allocations": 1.0,
+      "bytes": 32.0
+     },
+     "reserve<[core::option::Option<lithia::engine::graph::sub_nodes::Read>; 1]> (src/lib.rs:1338)": {
+      "allocations": 1.0,
+      "bytes": 48.0
+     },
+     "new<lithia::engine::graph::sub_nodes::Slots<[lithia::engine::graph::ids::Atomic<lithia::engine::graph::ids::Stamp>; 4]>> (library/alloc/src/sync.rs:427)": {
+      "allocations": 4.0,
+      "bytes": 352.0
+     },
+     "<lithia::engine::graph::sched::entries::Entries>::get_or_insert_with::<<lithia::engine::graph::sched::RunSchedule>::open_unframed::{closure#2}> (entries.rs:45)": {
+      "allocations": 1.0,
+      "bytes": 88.0
+     },
+     "new_node<u64, lithia::engine::graph::parts::SyncDerivedForm, lithia::api::options::NoKey> (create.rs:92)": {
+      "allocations": 1.0,
+      "bytes": 16.0
+     },
+     "new<lithia::engine::graph::node::Node<(), lithia::engine::graph::parts::ComparatorOnly<()>, lithia::engine::graph::parts::PartAbsent, lithia::engine::graph::parts::PartAbsent, lithia::engine::graph::parts::PartAbsent, lithia::engine::graph::parts::PartAbsent, lithia::engine::graph::parts::PartAbsent, lithia::engine::graph::parts::PartAbsent, lithia::engine::graph::parts::PartAbsent, lithia::engine::graph::parts::PartAbsent>> (library/alloc/src/sync.rs:427)": {
+      "allocations": 1.0,
+      "bytes": 408.0
+     },
+     "new<lithia::engine::graph::node::Node<u64, lithia::engine::graph::parts::ComparatorOnly<u64>, lithia::engine::graph::parts::PartAbsent, lithia::engine::graph::parts::PartAbsent, lithia::engine::graph::parts::PartAbsent, lithia::engine::graph::parts::PartAbsent, lithia::engine::graph::parts::PartAbsent, lithia::engine::graph::parts::PartAbsent, lithia::engine::graph::parts::PartAbsent, lithia::engine::graph::parts::PartAbsent>> (library/alloc/src/sync.rs:427)": {
+      "allocations": 2.0,
+      "bytes": 816.0
+     }
+    }
+   },
+   "keyed": {
+    "what": "a keyed source created in a run, kept by its creator",
+    "allocations": 5.131696428571429,
+    "bytes": 1028.0714285714287,
+    "sites": {
+     "<<lithia::expand::keyed::KeyArg<u64>>::new::{closure#1} as core::ops::function::FnOnce<(u64,)>>::call_once (library/core/src/ops/function.rs:250)": {
+      "allocations": 1.0,
+      "bytes": 24.0
+     },
+     "new<lithia::engine::graph::lineage::Lineage> (library/alloc/src/sync.rs:427)": {
+      "allocations": 1.0,
+      "bytes": 168.0
+     },
+     "<lithia::engine::graph::lineage::Lineage>::keep_keyed (lineage.rs:133)": {
+      "allocations": 0.0,
+      "bytes": 82.0
+     },
+     "new<lithia::engine::graph::node::Node<u64, lithia::engine::graph::parts::ComparatorOnly<u64>, lithia::engine::graph::parts::PartAbsent, lithia::engine::graph::parts::PartAbsent, lithia::engine::graph::parts::PartAbsent, lithia::engine::graph::parts::PartAbsent, lithia::engine::graph::parts::PartAbsent, lithia::engine::graph::parts::PartPresent<lithia::engine::graph::header::KeyedIdentity>, lithia::engine::graph::parts::PartPresent<lithia::engine::graph::header::CreatedInRun>, lithia::engine::graph::parts::PartPresent<lithia::engine::graph::parts::RuntimeHandle>>> (library/alloc/src/sync.rs:427)": {
+      "allocations": 1.0,
+      "bytes": 552.0
+     },
+     "<lithia::engine::graph::keyed::KeyedSet>::insert (keyed.rs:150)": {
+      "allocations": 1.1316964285714286,
+      "bytes": 114.07142857142857
+     },
+     "new<lithia::engine::graph::sub_nodes::Slots<[lithia::engine::graph::ids::Atomic<lithia::engine::graph::ids::Stamp>; 4]>> (library/alloc/src/sync.rs:427)": {
+      "allocations": 1.0,
+      "bytes": 88.0
+     }
+    }
+   },
+   "created": {
+    "what": "a derived node of one parent created in a run, run once, kept by its creator",
+    "allocations": 8.0,
+    "bytes": 1344.0,
+    "sites": {
+     "new<lithia::engine::graph::lineage::Lineage> (library/alloc/src/sync.rs:427)": {
+      "allocations": 1.0,
+      "bytes": 168.0
+     },
+     "<lithia::engine::graph::lineage::Lineage>::nth (lineage.rs:108)": {
+      "allocations": 0.0,
+      "bytes": 8.0
+     },
+     "new<lithia::engine::graph::sub_nodes::Slots<[lithia::engine::graph::ids::Atomic<lithia::engine::graph::ids::Stamp>; 4]>> (library/alloc/src/sync.rs:427)": {
+      "allocations": 1.0,
+      "bytes": 88.0
+     },
+     "new_node<u64, lithia::engine::graph::parts::SyncDerivedForm, lithia::api::options::NoKey> (create.rs:92)": {
+      "allocations": 1.0,
+      "bytes": 8.0
+     },
+     "new<lithia::engine::graph::sub_nodes::SubNodeRecord> (library/alloc/src/boxed.rs:286)": {
+      "allocations": 1.0,
+      "bytes": 48.0
+     },
+     "try_grow<[(lithia::engine::graph::ids::NodeId, core::option::Option<lithia::engine::graph::sched::subscribers::Subscriber>); 2]> (src/lib.rs:1309)": {
+      "allocations": 0.0,
+      "bytes": 64.0
+     },
+     "new<lithia::engine::graph::node::Node<u64, lithia::engine::sync::Mutex<lithia::engine::graph::node::BodyAndComparator<u64>>, lithia::engine::graph::parts::PartPresent<lithia::engine::graph::parts::ParentEdges>, lithia::engine::graph::parts::PartPresent<lithia::engine::graph::sched::RunSchedule>, lithia::engine::graph::parts::PartPresent<lithia::engine::exec::fast_path::SlowRunHint>, lithia::engine::graph::parts::PartAbsent, lithia::engine::graph::parts::PartAbsent, lithia::engine::graph::parts::PartAbsent, lithia::engine::graph::parts::PartPresent<lithia::engine::graph::header::CreatedInRun>, lithia::engine::graph::parts::PartPresent<lithia::engine::graph::parts::RuntimeHandle>>> (library/alloc/src/sync.rs:427)": {
+      "allocations": 1.0,
+      "bytes": 776.0
+     },
+     "new_node<u64, lithia::engine::graph::parts::SyncDerivedForm, lithia::api::options::NoKey> (create.rs:118)": {
+      "allocations": 1.0,
+      "bytes": 16.0
+     },
+     "new<hold::main::{async_block#0}::{async_block#0}::{closure#4}::{closure_env#0}> (library/alloc/src/sync.rs:427)": {
+      "allocations": 1.0,
+      "bytes": 64.0
+     },
+     "<lithia::engine::graph::sched::entries::Entries>::get_or_insert_with::<<lithia::engine::graph::sched::RunSchedule>::open_unframed::{closure#2}> (entries.rs:45)": {
+      "allocations": 1.0,
+      "bytes": 88.0
+     },
+     "<lithia::engine::graph::sched::SchedRecord<dyn lithia::engine::graph::parts::OptionalPart<lithia::engine::graph::sched::RunSchedule>>>::note_created (mod.rs:371)": {
+      "allocations": 0.0,
+      "bytes": 16.0
+     }
+    }
+   },
+   "async": {
+    "what": "an async source block that has finished, its handle kept",
+    "allocations": 3.0,
+    "bytes": 848.0,
+    "sites": {
+     "new<lithia::engine::graph::node::Node<u64, lithia::engine::sync::Mutex<lithia::engine::graph::node::BodyAndComparator<u64>>, lithia::engine::graph::parts::PartAbsent, lithia::engine::graph::parts::PartPresent<lithia::engine::graph::sched::RunSchedule>, lithia::engine::graph::parts::PartAbsent, lithia::engine::graph::parts::PartAbsent, lithia::engine::graph::parts::PartPresent<lithia::engine::graph::parts::AsyncBlock>, lithia::engine::graph::parts::PartAbsent, lithia::engine::graph::parts::PartAbsent, lithia::engine::graph::parts::PartPresent<lithia::engine::graph::parts::RuntimeHandle>>> (library/alloc/src/sync.rs:427)": {
+      "allocations": 1.0,
+      "bytes": 672.0
+     },
+     "new<lithia::engine::graph::sub_nodes::Slots<[lithia::engine::graph::ids::Atomic<lithia::engine::graph::ids::Stamp>; 4]>> (library/alloc/src/sync.rs:427)": {
+      "allocations": 1.0,
+      "bytes": 88.0
+     },
+     "<lithia::engine::graph::sched::entries::Entries>::get_or_insert_with::<<lithia::engine::graph::sched::RunSchedule>::open_unframed::{closure#2}> (entries.rs:45)": {
+      "allocations": 1.0,
+      "bytes": 88.0
+     }
+    }
+   },
+   "writer": {
+    "what": "an effect of one parent whose body writes a source, run once, held by support",
+    "allocations": 9.0,
+    "bytes": 1184.0,
+    "sites": {
+     "<lithia::engine::graph::node::Node<(), lithia::engine::sync::Mutex<lithia::engine::graph::node::BodyAndComparator<()>>, lithia::engine::graph::parts::PartPresent<lithia::engine::graph::parts::ParentEdges>, lithia::engine::graph::parts::PartPresent<lithia::engine::graph::sched::RunSchedule>, lithia::engine::graph::parts::PartPresent<lithia::engine::exec::fast_path::SlowRunHint>, lithia::engine::graph::parts::PartPresent<lithia::engine::graph::parts::WriteTargets>, lithia::engine::graph::parts::PartAbsent, lithia::engine::graph::parts::PartAbsent, lithia::engine::graph::parts::PartAbsent, lithia::engine::graph::parts::PartPresent<lithia::engine::graph::parts::RuntimeHandle>> as lithia::engine::graph::parts::AssembledRecord<()>>::assemble (parts.rs:246)": {
+      "allocations": 1.0,
+      "bytes": 16.0
+     },
+     "new_node<(), lithia::engine::graph::parts::SyncDerivedForm, lithia::api::options::NoKey> (create.rs:92)": {
+      "allocations": 1.0,
+      "bytes": 8.0
+     },
+     "new<lithia::engine::graph::node::Node<(), lithia::engine::sync::Mutex<lithia::engine::graph::node::BodyAndComparator<()>>, lithia::engine::graph::parts::PartPresent<lithia::engine::graph::parts::ParentEdges>, lithia::engine::graph::parts::PartPresent<lithia::engine::graph::sched::RunSchedule>, lithia::engine::graph::parts::PartPresent<lithia::engine::exec::fast_path::SlowRunHint>, lithia::engine::graph::parts::PartPresent<lithia::engine::graph::parts::WriteTargets>, lithia::engine::graph::parts::PartAbsent, lithia::engine::graph::parts::PartAbsent, lithia::engine::graph::parts::PartAbsent, lithia::engine::graph::parts::PartPresent<lithia::engine::graph::parts::RuntimeHandle>>> (library/alloc/src/sync.rs:427)": {
+      "allocations": 1.0,
+      "bytes": 744.0
+     },
+     "new_node<(), lithia::engine::graph::parts::SyncDerivedForm, lithia::api::options::NoKey> (create.rs:118)": {
+      "allocations": 1.0,
+      "bytes": 16.0
+     },
+     "new<lithia::engine::graph::sub_nodes::Slots<[lithia::engine::graph::ids::Atomic<lithia::engine::graph::ids::Stamp>; 4]>> (library/alloc/src/sync.rs:427)": {
+      "allocations": 1.0,
+      "bytes": 88.0
+     },
+     "new<hold::main::{async_block#0}::{async_block#0}::{closure_env#8}> (library/alloc/src/sync.rs:427)": {
+      "allocations": 1.0,
+      "bytes": 112.0
+     },
+     "new<lithia::engine::graph::sub_nodes::SubNodeRecord> (library/alloc/src/boxed.rs:286)": {
+      "allocations": 1.0,
+      "bytes": 48.0
+     },
+     "try_grow<[(lithia::engine::graph::ids::NodeId, core::option::Option<lithia::engine::graph::sched::subscribers::Subscriber>); 2]> (src/lib.rs:1309)": {
+      "allocations": 0.0,
+      "bytes": 32.0
+     },
+     "new_node<(), lithia::engine::graph::parts::SyncDerivedForm, lithia::api::options::NoKey> (create.rs:165)": {
+      "allocations": 1.0,
+      "bytes": 16.0
+     },
+     "<lithia::engine::graph::sched::entries::Entries>::get_or_insert_with::<<lithia::engine::graph::sched::RunSchedule>::open_unframed::{closure#2}> (entries.rs:45)": {
+      "allocations": 1.0,
+      "bytes": 88.0
+     },
+     "lithia::engine::lifetime::support::edges::add_writer (edges.rs:66)": {
+      "allocations": 0.0,
+      "bytes": 16.0
+     }
+    }
+   }
+  }
+ },
+ "derived": {
+  "phases": {},
+  "kinds": {},
+  "functions": [],
+  "per_case": {
+   "create": {}
+  },
+  "look_here": [
+   "Bytes each kind of node keeps allocated while it lives, and in how many allocations: source 496 in 2, derived 1 072 in 7, rerun 1 072 in 7, effect 1 088 in 8, outputs 1 352 in 11, fields 2 664 in 15, keyed 1 028 in 5, created 1 344 in 8, async 848 in 3, writer 1 184 in 9. Each kind's record, with its Arc's counts: ComparatorOnly<u64>  PartAbsent  PartAbsent  PartAbsent  PartAbsent  PartAbsent  PartAbsent  PartAbsent  PartPresent<RuntimeHandle> 424, ComparatorOnly<u64>  PartAbsent  PartAbsent  PartAbsent  PartAbsent  PartAbsent  PartAbsent  PartPresent<CreatedInRun>  PartPresent<RuntimeHandle> 472, ComparatorOnly<u64>  PartAbsent  PartAbsent  PartAbsent  PartAbsent  PartAbsent  PartAbsent  PartPresent<CreatedInRun> 456, ComparatorOnly<u64>  PartAbsent  PartAbsent  PartAbsent  PartAbsent  PartAbsent  PartPresent<KeyedIdentity>  PartAbsent  PartPresent<RuntimeHandle> 504, ComparatorOnly<u64>  PartAbsent  PartAbsent  PartAbsent  PartAbsent  PartAbsent  PartPresent<KeyedIdentity>  PartPresent<CreatedInRun>  PartPresent<RuntimeHandle> 552, ComparatorOnly<u64>  PartAbsent  PartAbsent  PartAbsent  PartAbsent  PartAbsent  PartPresent<KeyedIdentity>  PartPresent<CreatedInRun> 536, ComparatorOnly<u64>  PartAbsent  PartAbsent  PartAbsent  PartAbsent  PartAbsent  PartPresent<KeyedIdentity> 488, ComparatorOnly<u64> 408, Mutex<BodyAndComparator<u64>>  PartAbsent  PartPresent<RunSchedule>  PartAbsent  PartAbsent  PartPresent<AsyncBlock>  PartAbsent  PartAbsent  PartPresent<RuntimeHandle> 672, Mutex<BodyAndComparator<u64>>  PartAbsent  PartPresent<RunSchedule>  PartAbsent  PartAbsent  PartPresent<AsyncBlock>  PartAbsent  PartPresent<CreatedInRun>  PartPresent<RuntimeHandle> 720, Mutex<BodyAndComparator<u64>>  PartAbsent  PartPresent<RunSchedule>  PartAbsent  PartPresent<WriteTargets>  PartPresent<AsyncBlock>  PartAbsent  PartAbsent  PartPresent<RuntimeHandle> 688, Mutex<BodyAndComparator<u64>>  PartAbsent  PartPresent<RunSchedule>  PartAbsent  PartPresent<WriteTargets>  PartPresent<AsyncBlock>  PartAbsent  PartPresent<CreatedInRun>  PartPresent<RuntimeHandle> 736, Mutex<BodyAndComparator<u64>>  PartPresent<ParentEdges>  PartPresent<RunSchedule>  PartPresent<SlowRunHint>  PartAbsent  PartAbsent  PartAbsent  PartAbsent  PartPresent<RuntimeHandle> 728, Mutex<BodyAndComparator<u64>>  PartPresent<ParentEdges>  PartPresent<RunSchedule>  PartPresent<SlowRunHint>  PartAbsent  PartAbsent  PartAbsent  PartPresent<CreatedInRun>  PartPresent<RuntimeHandle> 776, Mutex<BodyAndComparator<u64>>  PartPresent<ParentEdges>  PartPresent<RunSchedule>  PartPresent<SlowRunHint>  PartPresent<WriteTargets>  PartAbsent  PartAbsent  PartAbsent  PartPresent<RuntimeHandle> 744, Mutex<BodyAndComparator<u64>>  PartPresent<ParentEdges>  PartPresent<RunSchedule>  PartPresent<SlowRunHint>  PartPresent<WriteTargets>  PartAbsent  PartAbsent  PartPresent<CreatedInRun>  PartPresent<RuntimeHandle> 792 bytes."
+  ]
+ }
+}
