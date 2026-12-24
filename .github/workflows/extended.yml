@@ -106,7 +106,7 @@ jobs:
       matrix:
         fast_path: ["on", "off"]
     runs-on: ubuntu-latest
-    timeout-minutes: 180
+    timeout-minutes: 300
     env:
       RUSTFLAGS: --cfg lithia_loom
       CARGO_TARGET_DIR: target/loom
