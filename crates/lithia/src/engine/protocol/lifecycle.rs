@@ -23,7 +23,7 @@ use crate::engine::protocol::batch::Batch;
 use crate::engine::protocol::deliver::{ServedEpochs, deliver_children, deliver_into, deliver_outside_deferred};
 use crate::engine::protocol::link::{Standing, standing};
 use crate::engine::protocol::propagate::{
-    Causes, entry_carry, fail_by_parents, parent_failures, settle, whole_epochs_wait,
+    Causes, brought_since, entry_carry, fail_by_parents, parent_failures, settle, whole_epochs_wait,
 };
 use crate::engine::run::control::RunControl;
 use crate::engine::sync::MutexGuard;
@@ -147,8 +147,9 @@ pub(super) fn close_served(node: &NodeRef, sched: &mut Sched, served: ServedList
     for mut record in served {
         if !record.released {
             released += 1;
+            let since: Stamp = brought_since(record.carry, stabilized);
             record.carry = record.carry.max(stabilized);
-            work.release(Release::unaddressed(node, &record));
+            work.release(Release::unaddressed(node, &record, since));
         }
         if record.tokens > 0 {
             work.closes.add(record.epoch.clone(), record.tokens);
@@ -264,11 +265,12 @@ pub(crate) fn after_poll(
         deliver_into(batch, &served, Some(header.writer), None);
         if !released.is_empty() {
             // A published item reaches the children of epochs released already as a later item does.
-            pending.append(deliver_children(node, &released, Batch::default(), own_stamp, false));
+            pending.append(deliver_children(node, &released, Batch::default(), own_stamp, shared.polled_at(), false));
         }
     } else {
         // A published item is delivered even if the run was superseded since it published.
-        pending.append(deliver_children(node, &served, batch, own_stamp.max(stabilized), stabilizes));
+        let stamp: Stamp = own_stamp.max(stabilized);
+        pending.append(deliver_children(node, &served, batch, stamp, shared.polled_at(), stabilizes));
     }
     if cancelled {
         let handed_over: Stamp = own_stamp.max(stabilized);
@@ -290,8 +292,9 @@ pub(crate) fn after_poll(
             for record in slot.served.iter_mut() {
                 if first && !record.released {
                     record.released = true;
+                    let since: Stamp = brought_since(record.carry, shared.polled_at());
                     record.carry = record.carry.max(own_stamp).max(stabilized);
-                    released += usize::from(release_or_fold(entries, node, record, &mut work));
+                    released += usize::from(release_or_fold(entries, node, record, since, &mut work));
                 }
                 if record.tokens > 0 {
                     work.closes.add(record.epoch.clone(), record.tokens);
@@ -342,21 +345,30 @@ pub(crate) fn end_first_poll(node: &NodeRef, shared: &Arc<RunControl>, own_stamp
         };
         shared.set_first_done();
         // As `after_poll` at a first item, each record is released with the item's stamp (spec §7.3 item 2).
-        let_go = end_unsuperseded(node, sched, slot.id, slot.served, own_stamp, RunEnd::Finished, &mut work);
+        let_go = end_unsuperseded(
+            node,
+            sched,
+            slot.id,
+            slot.served,
+            (own_stamp, shared.polled_at()),
+            RunEnd::Finished,
+            &mut work,
+        );
     }
     // The children are released before the tokens close, which the caller does (spec §11.4 step 6).
     Some(drain_end(header, work, let_go))
 }
 
 /// Ends, under its node's lock `sched`, the run `run` with no successor in its slot: a success unless its node's run id
-/// has moved past it, or a failure for a shutdown, stabilized with the releases of `served` raised to `own_stamp`; the
+/// has moved past it, or a failure for a shutdown, stabilized with the releases of `served` raised to `own_stamp`, taken
+/// after `polled_at`; the
 /// places it let go of, to drop unlocked (spec §7.3, §7.4, §8).
 fn end_unsuperseded(
     node: &NodeRef,
     sched: &mut Sched,
     run: RunId,
     served: ServedList,
-    own_stamp: Stamp,
+    (own_stamp, polled_at): (Stamp, Stamp),
     end: RunEnd,
     work: &mut AfterUnlock,
 ) -> Option<Places> {
@@ -388,8 +400,9 @@ fn end_unsuperseded(
     work.stabilized(header, stabilized);
     for mut record in served {
         if !record.released {
+            let since: Stamp = brought_since(record.carry, polled_at);
             record.carry = record.carry.max(own_stamp).max(stabilized);
-            released += usize::from(release_or_fold(&mut sched.body_run_state().entries, node, &record, work));
+            released += usize::from(release_or_fold(&mut sched.body_run_state().entries, node, &record, since, work));
         }
         if record.tokens > 0 {
             work.closes.add(record.epoch, record.tokens);
@@ -504,7 +517,8 @@ fn end_run(node: &NodeRef, shared: &Arc<RunControl>, end: RunEnd) -> Option<Toke
             wake_gated(sched, &mut work);
             header.diag.under_way.store(true, Ordering::Release);
         } else {
-            let_go = end_unsuperseded(node, sched, slot.id, slot.served, Stamp::NONE, end, &mut work);
+            let_go =
+                end_unsuperseded(node, sched, slot.id, slot.served, (Stamp::NONE, shared.polled_at()), end, &mut work);
         }
     }
     Some(drain_end(header, work, let_go))
@@ -566,7 +580,7 @@ pub(crate) fn abandon(node: &NodeRef, shared: &Arc<RunControl>) -> Tokens {
     };
     if !ghost && !served.is_empty() {
         // They were released before the node failed: the failure reaches them as an item that changed nothing.
-        pending.append(deliver_children(node, &served, Batch::default(), stabilized, true));
+        pending.append(deliver_children(node, &served, Batch::default(), stabilized, stabilized, true));
     }
     pending
 }
@@ -1040,7 +1054,15 @@ mod tests {
                     sched.body_run_state().entries.get_or_insert_with(epoch, || entry);
                 }
                 let run: RunId = node.header().runs.load(Ordering::SeqCst);
-                drop(end_unsuperseded(&node, &mut sched, run, ServedList::new(), Stamp::NONE, end, &mut work));
+                drop(end_unsuperseded(
+                    &node,
+                    &mut sched,
+                    run,
+                    ServedList::new(),
+                    (Stamp::NONE, Stamp::NONE),
+                    end,
+                    &mut work,
+                ));
             }
             let case: String = format!("{whole} {queued} {ghost} {}", end == RunEnd::Finished);
             assert_eq!(work.spawns.len(), usize::from(follows), "{case}");
@@ -1069,7 +1091,7 @@ mod tests {
                     &mut sched,
                     run,
                     ServedList::new(),
-                    Stamp::NONE,
+                    (Stamp::NONE, Stamp::NONE),
                     RunEnd::Finished,
                     &mut work,
                 );

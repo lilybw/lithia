@@ -55,11 +55,12 @@ impl SubNodesChanged {
     }
 }
 
-/// The change a release carrying `carry` hands a reader of a sub-node changed at `changed`, last run at `ran_at`: that
-/// change capped at `carry`, or none if older than `carry` and seen, or if the release carries none (spec §7.6).
+/// The change a release of what changed after `since`, up to `carry`, hands a reader of a sub-node last changed at
+/// `changed`, last run at `ran_at`: that change capped at `carry`, or none if the release is not its and it was seen.
 #[inline]
-pub(crate) fn change_for(changed: Stamp, carry: Stamp, ran_at: Stamp) -> Stamp {
-    if !carry.is_some() || (changed < carry && changed <= ran_at) { Stamp::NONE } else { changed.min(carry) }
+pub(crate) fn change_for(changed: Stamp, since: Stamp, carry: Stamp, ran_at: Stamp) -> Stamp {
+    // One the release brings is handed over though seen, for `decide` to join the run that saw it (spec §7.2, §7.6).
+    if changed < carry && changed <= since && changed <= ran_at { Stamp::NONE } else { changed.min(carry) }
 }
 
 /// A node's stamp record, sized by `S`: its count of parts, the stabilized state and error, the state's and the
@@ -223,24 +224,28 @@ mod tests {
     }
 
     #[test]
-    fn a_release_hands_a_reader_only_changes_it_has_not_seen() {
+    fn a_release_hands_a_reader_only_changes_it_brings_or_the_reader_has_not_seen() {
         let (one, two, three): (Stamp, Stamp, Stamp) = (
             crate::engine::graph::ids::stamp(),
             crate::engine::graph::ids::stamp(),
             crate::engine::graph::ids::stamp(),
         );
         // The sub-node's change at `one`, not yet seen: handed over, though the release carries `two`.
-        assert_eq!(change_for(one, two, Stamp::NONE), one);
-        // Seen, and older than the release's change: nothing.
-        assert_eq!(change_for(one, two, one), Stamp::NONE);
+        assert_eq!(change_for(one, one, two, Stamp::NONE), one);
+        // Seen, and before what the release brings: nothing.
+        assert_eq!(change_for(one, one, two, one), Stamp::NONE);
+        assert_eq!(change_for(one, two, three, two), Stamp::NONE);
+        // Seen, and one of the changes the release brings, as a poll's first emit is: handed over, to join the run.
+        assert_eq!(change_for(two, one, three, two), two);
+        assert_eq!(change_for(one, Stamp::NONE, two, one), one);
         // A later change of the sub-node is capped at the release's own.
-        assert_eq!(change_for(three, two, three), two);
+        assert_eq!(change_for(three, one, two, three), two);
         // A release carrying nothing hands nothing.
-        assert_eq!(change_for(one, Stamp::NONE, Stamp::NONE), Stamp::NONE);
+        assert_eq!(change_for(one, one, Stamp::NONE, Stamp::NONE), Stamp::NONE);
         // The release's own change, seen by the last run: its reader's version may be newer than it, which settles the
-        // reader's children, so only a change strictly older than the release is dropped.
-        assert_eq!(change_for(one, one, one), one);
-        assert_eq!(change_for(one, one, two), one);
+        // reader's children.
+        assert_eq!(change_for(one, one, one, one), one);
+        assert_eq!(change_for(one, one, one, two), one);
     }
 
     #[test]

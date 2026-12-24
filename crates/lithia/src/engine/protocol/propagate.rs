@@ -104,6 +104,8 @@ pub(super) fn rerun_cut(rerun: CutRerun) {
 pub(super) struct Carry<'a> {
     /// Change stamp to compare against each child's last run, or 0.
     pub(super) stamp: Stamp,
+    /// The release brings the changes after it, up to `stamp` (spec §7.6).
+    pub(super) since: Stamp,
     /// `None` if each child waits on it; else its epoch, in which an uncounted release opens entries
     /// only for a change, so it holds the epoch where a counted one names it by id.
     pub(super) uncounted: Option<&'a Arc<Epoch>>,
@@ -127,7 +129,8 @@ pub(super) fn release_children(
             let sched: &mut Sched = &mut guard;
             let index: Option<usize> = header.edge_index(from.id, sub_node);
             // An edge takes the change of the sub-node it reads (spec §7.6).
-            let stamp: Stamp = change_for(from.sub_node_stamp(sub_node), carry.stamp, sched.body_run_state().ran_at);
+            let ran_at: Stamp = sched.body_run_state().ran_at;
+            let stamp: Stamp = change_for(from.sub_node_stamp(sub_node), carry.since, carry.stamp, ran_at);
             let entry: Option<&mut Entry> =
                 match (index, carry.uncounted) {
                     (None, _) => None,
@@ -430,6 +433,12 @@ pub(super) fn entry_carry(header: &Header, entry: &Entry) -> Stamp {
     if entry.newest.is_some() && version > entry.newest { entry.carry.max(version) } else { entry.carry }
 }
 
+/// What a release brings the changes after (spec §7.6): those after `own`, before the first change its step adds, unless
+/// it hands on `carried`, whose changes of several sub-nodes only the newest names, so any may be among them.
+pub(super) fn brought_since(carried: Stamp, own: Stamp) -> Stamp {
+    if carried.is_some() { Stamp::NONE } else { own }
+}
+
 /// Closes an entry without running; its children are released unless a run still owes them.
 pub(super) fn settle(node: &NodeRef, sched: &mut Sched, epoch: EpochId, work: &mut AfterUnlock) {
     let Some(entry) = sched.body_run_state().entries.remove(&epoch) else {
@@ -455,6 +464,7 @@ pub(super) fn settle(node: &NodeRef, sched: &mut Sched, epoch: EpochId, work: &m
                 from: node.clone(),
                 readers: sched.readers(&SubNodesChanged::Every),
                 epoch: entry.epoch.id,
+                since: brought_since(entry.carry, stabilized),
                 carry: entry.carry.max(stabilized),
                 writers: entry.writers,
                 origin: entry.origin,
@@ -956,7 +966,7 @@ mod tests {
     /// Releases `parent`'s children in `epoch` with `stamp`, counted or not, and says what started and what opened.
     fn release(parent: &NodeRef, child: &NodeRef, epoch: &Arc<Epoch>, stamp: Stamp, counted: bool) -> (usize, bool) {
         let mut work: AfterUnlock = AfterUnlock::default();
-        let carry: Carry<'_> = Carry { stamp, uncounted: (!counted).then_some(epoch) };
+        let carry: Carry<'_> = Carry { stamp, since: stamp, uncounted: (!counted).then_some(epoch) };
         let readers: Readers = parent.header().readers(&SubNodesChanged::Every);
         release_children(parent.header(), readers, epoch.id, carry, &WriterSet::new(), None, &mut work);
         let started: usize = work.spawns.len();
@@ -1017,7 +1027,7 @@ mod tests {
         // Its writers join the entry's, though no change comes with them.
         let writer: crate::engine::graph::ids::WriterId = crate::engine::graph::ids::WriterId::node(parent.header().id);
         let mut work: AfterUnlock = AfterUnlock::default();
-        let carry: Carry<'_> = Carry { stamp: Stamp::NONE, uncounted: Some(&epoch) };
+        let carry: Carry<'_> = Carry { stamp: Stamp::NONE, since: Stamp::NONE, uncounted: Some(&epoch) };
         let writers: WriterSet = WriterSet::new().with(Some(writer));
         let readers: Readers = parent.header().readers(&SubNodesChanged::Every);
         release_children(parent.header(), readers, epoch.id, carry, &writers, None, &mut work);

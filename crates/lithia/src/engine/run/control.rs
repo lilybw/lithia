@@ -48,6 +48,8 @@ pub(crate) struct RunControl {
     pub(super) first_done: AtomicBool,
     /// Newest change stamp of the node's own items during the current poll.
     pub(super) stamp: Atomic<Stamp>,
+    /// The version clock as the current poll began: the node's own items of the poll changed after it.
+    pub(super) polled_at: Atomic<Stamp>,
     /// Creations so far at each site, by site address: an unkeyed node's place in its lineage.
     pub(super) creations: Mutex<Creations>,
     /// Nodes this run's writes and reflows leave alone: a cut writer's rerun (spec §7.4). Set under
@@ -70,6 +72,7 @@ impl RunControl {
             waker: Mutex::new(None),
             first_done: AtomicBool::new(false),
             stamp: Atomic::new(Stamp::NONE),
+            polled_at: Atomic::new(Stamp::NONE),
             creations: Mutex::new(Creations::default()),
             suppress: std::sync::OnceLock::new(),
         }
@@ -119,6 +122,7 @@ impl RunControl {
             waker,
             first_done,
             stamp,
+            polled_at,
             creations,
             suppress,
         }: &mut RunControl = self;
@@ -132,6 +136,7 @@ impl RunControl {
         cancelled.store(false, Ordering::Relaxed);
         first_done.store(false, Ordering::Relaxed);
         stamp.store(Stamp::NONE, Ordering::Relaxed);
+        polled_at.store(Stamp::NONE, Ordering::Relaxed);
         true
     }
 
@@ -260,6 +265,12 @@ impl RunControl {
     /// Only the run's own task touches it, during its poll, so the store needs no ordering.
     pub(super) fn begin_poll(&self) {
         self.stamp.store(Stamp::NONE, Ordering::Relaxed);
+        self.polled_at.store(crate::engine::graph::ids::now(), Ordering::Relaxed);
+    }
+
+    /// The version clock as the current poll began; only the run's own task reads it.
+    pub(crate) fn polled_at(&self) -> Stamp {
+        self.polled_at.load(Ordering::Relaxed)
     }
 }
 

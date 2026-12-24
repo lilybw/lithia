@@ -62,8 +62,8 @@ MUTATIONS: list[Mutation] = [
         "(equivalent: a child linked in between waits on the written node only through an entry, run or "
         "handover that releases it too; the early release reads the same value, and the later one is ignored)",
         "crates/lithia/src/engine/protocol/deliver.rs",
-        "        for (node, stamp, _) in &writes {\n            let (readers, framed): (Readers, bool) = counted.next().unwrap_or_default();\n",
-        "        for (node, stamp, _) in &writes {\n            let (_, framed): (Readers, bool) = counted.next().unwrap_or_default();\n"
+        "        for ((node, stamp, _), since) in writes.iter().zip(&since) {\n            let (readers, framed): (Readers, bool) = counted.next().unwrap_or_default();\n",
+        "        for ((node, stamp, _), since) in writes.iter().zip(&since) {\n            let (_, framed): (Readers, bool) = counted.next().unwrap_or_default();\n"
         "            let readers: Readers = node.header().readers(&SubNodesChanged::Every);\n",
         "edge", "", caught=False,
     ),
@@ -405,16 +405,16 @@ MUTATIONS: list[Mutation] = [
         "P1", "A release of a derived node to a sub-node reader carrying the parent's change whatever sub-nodes it changed "
         "(spec §7.6)",
         "crates/lithia/src/engine/graph/sub_nodes.rs",
-        "    if !carry.is_some() || (changed < carry && changed <= ran_at) { Stamp::NONE } else { changed.min(carry) }\n",
-        "    if !carry.is_some() || (changed < carry && changed <= ran_at) { carry } else { carry }\n",
+        "    if changed < carry && changed <= since && changed <= ran_at { Stamp::NONE } else { changed.min(carry) }\n",
+        "    if changed < carry && changed <= since && changed <= ran_at { carry } else { carry }\n",
         "edge", "a_child_of_a_derived_node_with_sub_nodes_reruns_only_when_its_sub_node_changes",
     ),
     Mutation(
         "P2", "Racing writes into a derived node with two sub-nodes, the same: each sub-node's reader runs again for the "
         "other's change",
         "crates/lithia/src/engine/graph/sub_nodes.rs",
-        "    if !carry.is_some() || (changed < carry && changed <= ran_at) { Stamp::NONE } else { changed.min(carry) }\n",
-        "    if !carry.is_some() || (changed < carry && changed <= ran_at) { carry } else { carry }\n",
+        "    if changed < carry && changed <= since && changed <= ran_at { Stamp::NONE } else { changed.min(carry) }\n",
+        "    if changed < carry && changed <= since && changed <= ran_at { carry } else { carry }\n",
         "loom", "racing_writes_into_a_derived_node_with_sub_nodes_run_each_reader_once",
     ),
     Mutation(
@@ -428,8 +428,8 @@ MUTATIONS: list[Mutation] = [
         "P4", "A derived node's release that changed no sub-node a reader reads handing it the older change it saw, so its "
         "epoch joins the reader's run",
         "crates/lithia/src/engine/graph/sub_nodes.rs",
-        "    if !carry.is_some() || (changed < carry && changed <= ran_at) { Stamp::NONE } else { changed.min(carry) }\n",
-        "    if !carry.is_some() { Stamp::NONE } else { changed.min(carry) }\n",
+        "    if changed < carry && changed <= since && changed <= ran_at { Stamp::NONE } else { changed.min(carry) }\n",
+        "    let _ = (since, ran_at);\n    changed.min(carry)\n",
         "edge", "a_change_of_one_sub_node_of_a_derived_node_does_not_wait_for_a_reader_of_another",
     ),
     Mutation(
@@ -450,8 +450,8 @@ MUTATIONS: list[Mutation] = [
         "P7", "A first poll's release not raised to the state it stabilizes, so a failure reaches no reader of the "
         "state",
         "crates/lithia/src/engine/protocol/lifecycle.rs",
-        "                    record.carry = record.carry.max(own_stamp).max(stabilized);\n                    released += usize::from(release_or_fold(entries, node, record, &mut work));\n",
-        "                    record.carry = record.carry.max(own_stamp);\n                    released += usize::from(release_or_fold(entries, node, record, &mut work));\n",
+        "                    record.carry = record.carry.max(own_stamp).max(stabilized);\n                    released += usize::from(release_or_fold(entries, node, record, since, &mut work));\n",
+        "                    record.carry = record.carry.max(own_stamp);\n                    released += usize::from(release_or_fold(entries, node, record, since, &mut work));\n",
         "edge", "readers_of_the_state_and_error_stamps_run_when_either_changes",
     ),
     Mutation(
@@ -1381,6 +1381,14 @@ MUTATIONS: list[Mutation] = [
         "                (&*self).$method(&*other)\n",
         "                (&*other).$method(&*self)\n",
         "edge", "a_read_computes_iterates_and_converts_as_its_value",
+    ),
+    Mutation(
+        "P29", "A release dropping the change of a sub-node its reader's last run started after, so the reader settles "
+        "beside that run and a join runs on its old value (spec §7.2, §7.6)",
+        "crates/lithia/src/engine/graph/sub_nodes.rs",
+        "    if changed < carry && changed <= since && changed <= ran_at {",
+        "    let _ = since;\n    if changed < carry && changed <= ran_at {",
+        "edge", "a_join_waits_for_a_run_in_flight_that_read_an_emit_before_its_poll_ended",
     ),
     Mutation(
         "P28", "An output's readers taking its host-node's version for the output's own stamp, so they rerun for any "

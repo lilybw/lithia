@@ -56,7 +56,8 @@ pub(super) fn reframe(root: &NodeRef, readers: &Readers, wave: Wave) {
     let stamp: Stamp = wave.stamp;
     let mut work: AfterUnlock = AfterUnlock::default();
     frame(root.header(), readers, &epoch, &mut work);
-    let carry: Carry<'_> = Carry { stamp, uncounted: None };
+    // The wave's list of sub-nodes said whom it reaches: any change of theirs may be the write's (spec §7.6).
+    let carry: Carry<'_> = Carry { stamp, since: Stamp::NONE, uncounted: None };
     let origin: Option<&'static Site> = Some(root.header().site);
     // The caller holds `root` until the step is drained (spec §10.1).
     release_children(root.header(), readers.clone(), epoch.id, carry, &WriterSet::new(), origin, &mut work);
@@ -227,7 +228,7 @@ mod tests {
         let again: Vec<(NodeRef, Readers, Stamp)> = reframe_for_seed(&child, &epoch, &mut work);
         assert!(again.is_empty(), "once");
         // The delivery releases it counted, as it would.
-        let carry: Carry<'_> = Carry { stamp, uncounted: None };
+        let carry: Carry<'_> = Carry { stamp, since: Stamp::NONE, uncounted: None };
         release_children(root.header(), framed[0].1.clone(), epoch.id, carry, &WriterSet::new(), None, &mut work);
         work.spawns.clear();
         drain(work);

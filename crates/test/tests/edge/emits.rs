@@ -151,3 +151,60 @@ fn a_reader_of_a_state_sees_ready_though_the_run_whose_item_ended_pending_was_su
         assert_eq!(states.try_iter().last(), Some(State::Ready), "the reader saw the node `Ready`");
     }));
 }
+
+/// A reader's run in flight that read an emit owes the epoch the host-node's run releases later, so a join of that
+/// reader and another output waits for it (spec §7.2, §7.6).
+#[test]
+fn a_join_waits_for_a_run_in_flight_that_read_an_emit_before_its_poll_ended() {
+    let main: tokio::runtime::Runtime = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
+    let beside: tokio::runtime::Runtime =
+        tokio::runtime::Builder::new_multi_thread().worker_threads(1).enable_all().build().unwrap();
+    let (reading, read): (std::sync::mpsc::Sender<()>, std::sync::mpsc::Receiver<()>) = std::sync::mpsc::channel();
+    let (go_on, may_go_on): (std::sync::mpsc::Sender<()>, std::sync::mpsc::Receiver<()>) = std::sync::mpsc::channel();
+    let read: Arc<Mutex<std::sync::mpsc::Receiver<()>>> = Arc::new(Mutex::new(read));
+    let may_go_on: Arc<Mutex<std::sync::mpsc::Receiver<()>>> = Arc::new(Mutex::new(may_go_on));
+    main.block_on(lithia::task::scope(async {
+        let input: SourceHandle<u32> = node!(0);
+        let kick: SourceHandle<u32> = node!(0);
+        let kicked: SourceHandle<u32> = kick.clone();
+        let host = node!(|input| (first: u32 { init: 0 }, then: u32 { init: 0 }) {
+            let value: u32 = *input.get();
+            emit { first: value };
+            if value == 1 {
+                write_from_outside(kicked, 1); // starts a run of `slow`, which reads this run's first emit
+                read.lock().unwrap().recv().unwrap();
+            }
+            emit { then: value };
+        });
+        let slow: DerivedHandle<u32> = {
+            let _entered: tokio::runtime::EnterGuard<'_> = beside.enter();
+            node!(|host.first, kick| {
+                let value: u32 = *host.first.get();
+                if *kick.get() == 1 && value == 1 {
+                    reading.send(()).unwrap();
+                    may_go_on.lock().unwrap().recv().unwrap();
+                }
+                value
+            })
+        };
+        let pairs: Arc<Mutex<Vec<(u32, u32)>>> = Arc::default();
+        let joined: Arc<Mutex<Vec<(u32, u32)>>> = pairs.clone();
+        let join: DerivedHandle<()> =
+            node!(|slow, host.then| joined.lock().unwrap().push((*slow.get(), *host.then.get())));
+        let passed: Arc<AtomicU32> = Arc::default();
+        let passing: Arc<AtomicU32> = passed.clone();
+        // Nodes in a row below the output alone: the last runs after a join that did not wait would have.
+        let one: DerivedHandle<u32> = node!(|host.then| *host.then.get());
+        let two: DerivedHandle<u32> = node!(|one| *one.get());
+        let _three: DerivedHandle<()> = node!(|two| passing.store(*two.get(), Ordering::SeqCst));
+        lithia::flush().await;
+        lithia::testing::settled(&join).await;
+        input.set(1);
+        lithia_test::until(|| count(&passed) == 1).await;
+        let waited: Vec<(u32, u32)> = pairs.lock().unwrap().clone();
+        go_on.send(()).unwrap();
+        lithia::flush().await;
+        assert_eq!(waited, vec![(0, 0)], "the join ran on the reader's old value");
+        assert_eq!(*pairs.lock().unwrap(), vec![(0, 0), (1, 1)], "and it ran before `flush` returned");
+    }));
+}

@@ -35,6 +35,8 @@ pub(crate) struct Release {
     pub(super) epoch: EpochId,
     /// Change stamp to compare against each child's last run, or 0.
     pub(super) carry: Stamp,
+    /// The release brings the changes after it, up to `carry` (spec §7.6).
+    pub(super) since: Stamp,
     pub(super) writers: WriterSet,
     pub(super) origin: Option<&'static Site>,
     /// `None` if the children were counted for it; else its epoch, held, as an uncounted release
@@ -43,13 +45,14 @@ pub(crate) struct Release {
 }
 
 impl Release {
-    /// A run's record released as it stands; `address_releases` fills in the edges.
-    pub(super) fn unaddressed(from: &NodeRef, record: &Served) -> Release {
+    /// A run's record released as it stands, bringing the changes after `since`; `address_releases` fills in the edges.
+    pub(super) fn unaddressed(from: &NodeRef, record: &Served, since: Stamp) -> Release {
         Release {
             from: from.clone(),
             readers: Readers::new(),
             epoch: record.epoch.id,
             carry: record.carry,
+            since,
             writers: record.writers.clone(),
             origin: None,
             uncounted: (!record.framed).then(|| record.epoch.clone()),
@@ -57,9 +60,15 @@ impl Release {
     }
 }
 
-/// Folds an unreleased record into its epoch's open entry, whose close releases it, or else releases
-/// it now; true if released, for `address_releases` to count.
-pub(super) fn release_or_fold(entries: &mut Entries, from: &NodeRef, record: &Served, work: &mut AfterUnlock) -> bool {
+/// Folds an unreleased record into its epoch's open entry, whose close releases it, or else releases it now, bringing
+/// the changes after `since`; true if released, for `address_releases` to count.
+pub(super) fn release_or_fold(
+    entries: &mut Entries,
+    from: &NodeRef,
+    record: &Served,
+    since: Stamp,
+    work: &mut AfterUnlock,
+) -> bool {
     match entries.get_mut(&record.epoch.id) {
         Some(entry) => {
             entry.carry = entry.carry.max(record.carry);
@@ -68,7 +77,7 @@ pub(super) fn release_or_fold(entries: &mut Entries, from: &NodeRef, record: &Se
             false
         }
         None => {
-            work.release(Release::unaddressed(from, record));
+            work.release(Release::unaddressed(from, record, since));
             true
         }
     }
@@ -238,8 +247,8 @@ pub(crate) fn drain_deferred(mut work: AfterUnlock) -> Tokens {
         let mut batch: Vec<Release> = Vec::new();
         while !work.releases.is_empty() {
             std::mem::swap(&mut batch, &mut work.releases);
-            for Release { from, readers, epoch, carry, writers, origin, uncounted } in batch.drain(..) {
-                let carry: Carry<'_> = Carry { stamp: carry, uncounted: uncounted.as_ref() };
+            for Release { from, readers, epoch, carry, since, writers, origin, uncounted } in batch.drain(..) {
+                let carry: Carry<'_> = Carry { stamp: carry, since, uncounted: uncounted.as_ref() };
                 release_children(from.header(), readers, epoch, carry, &writers, origin, &mut work);
                 work.keep(from);
             }
@@ -401,6 +410,7 @@ mod tests {
                 readers: Readers::new(),
                 epoch: self.epochs[0].id,
                 carry: Stamp::NONE,
+                since: Stamp::NONE,
                 writers: WriterSet::default(),
                 origin: None,
                 uncounted: None,
@@ -678,13 +688,13 @@ mod tests {
         };
         let mut entries: Entries = Entries::default();
         let mut work: AfterUnlock = AfterUnlock::default();
-        assert!(release_or_fold(&mut entries, &node, &record(true), &mut work), "no entry: released");
+        assert!(release_or_fold(&mut entries, &node, &record(true), Stamp::NONE, &mut work), "no entry: released");
         assert_eq!(work.releases.len(), 1);
         let mut entry: Entry = Entry::new(counted.epochs[0].clone());
         entry.framed = false;
         entries.get_or_insert_with(counted.epochs[0].id, || entry);
         let later: Served = record(true);
-        assert!(!release_or_fold(&mut entries, &node, &later, &mut work), "an entry: folded");
+        assert!(!release_or_fold(&mut entries, &node, &later, Stamp::NONE, &mut work), "an entry: folded");
         let folded: &Entry = entries.get(&counted.epochs[0].id).expect("kept");
         assert_eq!((folded.framed, folded.carry), (true, later.carry), "it counts for the entry's release");
         assert_eq!(work.releases.len(), 1);
