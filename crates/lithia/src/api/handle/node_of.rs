@@ -13,7 +13,6 @@ use crate::api::handle::{
     try_set_at,
 };
 use crate::api::sub_graph::SubGraphType;
-use crate::engine::graph::header::Kind;
 use crate::engine::graph::ids::NodeId;
 use crate::engine::graph::place::Place;
 use crate::engine::lifetime::handles::{HandleCount, take_moved};
@@ -56,7 +55,7 @@ impl<H: PlainHostHandle> PlainNode<H> {
 
     /// Whether a handle of this kind anchors the node at `place`: all but an `Accessor` to a plain source node.
     pub(crate) fn anchoring(place: &Place<H::Value>) -> bool {
-        H::WRITES || place.header().kind != Kind::Source
+        H::WRITES || place.header().has_body()
     }
 }
 

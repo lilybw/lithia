@@ -13,10 +13,11 @@ use tokio::runtime::Handle;
 use crate::NodeValue;
 use crate::api::options::{Equals, Policies};
 use crate::engine::context;
-use crate::engine::graph::header::{Header, KeyedIdentity, Kind};
+use crate::engine::graph::header::Header;
 use crate::engine::graph::ids::{NodeId, RunId};
 use crate::engine::graph::keyed::{Inputs, KeyDetector, ReadMasks, has_key, same_reads};
 use crate::engine::graph::node::{BodySlot, NodeRef, TypedNodeRef};
+use crate::engine::graph::parts::Keyed;
 use crate::engine::graph::place::Place;
 use crate::engine::graph::sched::{CreatorState, SchedGuard};
 use crate::engine::lifetime::handles::SharedLease;
@@ -30,11 +31,10 @@ pub(crate) fn creator() -> Option<NodeRef> {
     run.node.upgrade()
 }
 
-/// Reclaims the creator's held-over node with this key, site, kind, value type, policies, parents and reads of them
-/// (`masks`) into the current generation's keyed set (spec §10.1, Keyed nodes).
+/// Reclaims the creator's held-over node with this key, site, value type, policies, parents and reads of them
+/// (`masks`) into the current generation's keyed set; the site decides its parts (spec §10.1, Keyed nodes).
 pub(crate) fn reclaim(
     key: KeyDetector<'_>,
-    kind: Kind,
     value_type: TypeId,
     shape: &Policies,
     parent_ids: &[NodeId],
@@ -45,8 +45,7 @@ pub(crate) fn reclaim(
     let header: &Header = creator.header();
     let fits = |candidate: &Header| -> bool {
         std::ptr::eq(candidate.site, site)
-            && candidate.kind == kind
-            && candidate.keyed_identity().is_some_and(|keyed: &KeyedIdentity| keyed.value_type == value_type)
+            && candidate.keyed().is_some_and(|keyed: &Keyed| keyed.value_type == value_type)
             && candidate.shape == *shape
             && !candidate.is_ghost()
             && *candidate.parent_ids() == *parent_ids
@@ -136,32 +135,27 @@ pub(crate) fn refresh<K: NodeValue>(
     if let Some(old) = node.adopt_equals(equals) {
         old.release(runtime);
     }
-    match header.kind {
-        Kind::Source => {
-            // A write the node's `equals` may still find equal; a ghost is left alone.
-            let _ = Place::Node(node.clone()).write(false, move |_: &K| value);
-            inputs.release(runtime);
-            return;
-        }
-        Kind::Derived => {}
-        Kind::AsyncSource => {
-            // The running block stops, and the new one runs under the next run id.
-            let next: RunId = header.runs.advance(Ordering::SeqCst);
-            if let Some(block) = header.block() {
-                block.block_run.store(next, Ordering::SeqCst);
-            }
-        }
+    if !header.has_body() {
+        // A write the node's `equals` may still find equal; a ghost is left alone.
+        let _ = Place::Node(node.clone()).write(false, move |_: &K| value);
+        inputs.release(runtime);
+        return;
     }
-    let old: BodySlot<K> = match node.code().with_body() {
+    if let Some(block) = header.block() {
+        // An async source's running block stops, and the new one runs under the next run id.
+        let next: RunId = header.runs.advance(Ordering::SeqCst);
+        block.block_run.store(next, Ordering::SeqCst);
+    }
+    let old: BodySlot<K> = match node.code() {
         Some(code) => std::mem::replace(&mut code.lock().body, body),
         None => body,
     };
-    let old_inputs: Option<Inputs> = match header.keyed_identity() {
-        Some(keyed) => keyed.inputs.lock().replace(inputs),
+    let old_inputs: Option<Inputs> = match header.keyed() {
+        Some(keyed) => keyed.captured.lock().replace(inputs),
         None => Some(inputs),
     };
     let erased: NodeRef = node.clone();
-    if header.kind == Kind::AsyncSource {
+    if header.is_async_source() {
         lifecycle::kill_run(&erased);
         // The old block stops: what it moved out counts from now on.
         let old: Option<SharedLease> = match header.block() {
@@ -173,7 +167,7 @@ pub(crate) fn refresh<K: NodeValue>(
         }
     }
     // A run the node owes already, gated until now, runs the new body: no rerun is needed for it.
-    let owed: bool = header.kind == Kind::Derived
+    let owed: bool = header.is_derived()
         && header.lock_sched().run_state().is_some_and(crate::engine::graph::sched::RunSchedule::owes_a_run);
     if !owed {
         batch::record_refresh(&erased);

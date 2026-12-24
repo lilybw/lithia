@@ -8,7 +8,7 @@ use std::sync::Arc;
 
 use crate::NodeValue;
 use crate::api::options::Options;
-use crate::engine::graph::outputs::{AnyOutput, OutputCell, Outputs};
+use crate::engine::graph::outputs::{AnyOutput, OutputCell, OutputCells};
 use crate::expand::options::PickEquals;
 
 /// One output of a host-node, by its index among the outputs; `T` is the output's value type.
@@ -56,7 +56,7 @@ pub fn output_decl<T: NodeValue>(
 }
 
 /// Orders declared outputs by index; each index is declared once, from zero up.
-pub(crate) fn outputs_of(decls: Vec<OutputDecl>) -> Outputs {
+pub(crate) fn outputs_of(decls: Vec<OutputDecl>) -> OutputCells {
     let mut decls: Vec<OutputDecl> = decls;
     decls.sort_by_key(|decl: &OutputDecl| decl.1);
     debug_assert!(

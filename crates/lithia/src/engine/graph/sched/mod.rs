@@ -26,7 +26,7 @@ use crate::engine::graph::sched::run_slot::{RunSlot, Served, ServedList};
 use crate::engine::graph::sched::subscribers::Subscribers;
 use crate::engine::graph::sched::waves::UnframedWaves;
 
-/// Scheduler state of one node, guarded by its scheduling lock; it ends in its kind's run part, `R`: `Sched` as the
+/// Scheduler state of one node, guarded by its scheduling lock; it ends in its run state, `R`: `Sched` as the
 /// engine reaches it (spec §7, §11.4).
 pub(crate) struct SchedRecord<R: ?Sized> {
     /// A run task was spawned and has not started yet.
@@ -56,11 +56,11 @@ pub(crate) struct SchedRecord<R: ?Sized> {
     pub(crate) owed: u8,
     /// Its writer edges count on its targets: set once it registered as their writer.
     pub(crate) registered: bool,
-    /// Its run state, for a kind with a body.
+    /// Its run state, for a node with a body.
     pub(crate) run_part: R,
 }
 
-/// A node's scheduling state, of whichever kind, as the engine reaches it.
+/// A node's scheduling state, whatever its parts, as the engine reaches it.
 pub(crate) type Sched = SchedRecord<dyn OptionalPart<RunSchedule>>;
 
 /// The run state of a node with a body: its open entries, the run in flight and the epochs it owes (spec §7, §11.4).
@@ -156,7 +156,7 @@ impl Drop for SchedGuard<'_> {
 }
 
 impl<R> SchedRecord<R> {
-    /// A node's scheduling state, ending in its kind's run part.
+    /// A node's scheduling state, ending in its run state.
     pub(crate) fn new(unseeded: bool, run_part: R) -> SchedRecord<R> {
         SchedRecord {
             queued: false,
@@ -208,13 +208,13 @@ impl Sched {
         Box::new(SchedRecord::new(false, crate::engine::graph::parts::PartPresent(RunSchedule::new())))
     }
 
-    /// Its run state, for a kind with a body.
+    /// Its run state, for a node with a body.
     #[inline]
     pub(crate) fn run_state(&self) -> Option<&RunSchedule> {
         self.run_part.get()
     }
 
-    /// Its run state, for a kind with a body, to change.
+    /// Its run state, for a node with a body, to change.
     #[inline]
     pub(crate) fn run_state_mut(&mut self) -> Option<&mut RunSchedule> {
         self.run_part.get_mut()

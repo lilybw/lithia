@@ -8,10 +8,9 @@ use std::marker::PhantomData;
 use std::sync::Arc;
 
 use crate::NodeValue;
-use crate::engine::graph::header::KeyedIdentity;
 use crate::engine::graph::keyed::Inputs;
-use crate::engine::graph::parts::{OptionalPart, PartAbsent, PartPresent};
-use crate::expand::keyed::{KeyArg, Keyed, Reclaim};
+use crate::engine::graph::parts::{Keyed, NotKeyed, OptionalPart};
+use crate::expand::keyed::{GivenKey, KeyArg, Reclaim};
 use crate::expand::options::{DefaultComparator, PickEquals};
 
 /// Defines an option's module: its opaque policy type, the constants that are its only values, and
@@ -229,20 +228,20 @@ pub struct NoKey;
 
 /// Options with the `key` option: the key, and what the lookup by it found (spec §4.7).
 #[doc(hidden)]
-pub struct KeyGiven(pub(crate) Keyed);
+pub struct KeyGiven(pub(crate) GivenKey);
 
-/// Whether a node's options give the `key` option, as a type, so its record holds a keyed identity only if they do
-/// (spec §4.7, §5). `fn create<K, Key: KeyOption>(options: Options<K, Key>)`
+/// Whether a node's options give the `key` option, as a type: the record's `Keyed` part or `NotKeyed` (spec §4.7, §5).
+/// `fn create<K, Key: KeyOption>(options: Options<K, Key>)`
 #[doc(hidden)]
 pub trait KeyOption: Send + 'static {
-    /// The record's keyed identity: present with a key, absent without.
-    type IdentityPart: OptionalPart<KeyedIdentity> + Sync;
+    /// The record's key part: `Keyed` with a key, `NotKeyed` without.
+    type RecordPart: OptionalPart<Keyed> + Sync;
     /// The key and what the lookup by it found, if given.
     fn into_given(self) -> Option<KeyGiven>;
 }
 
 impl KeyOption for NoKey {
-    type IdentityPart = PartAbsent;
+    type RecordPart = NotKeyed;
 
     #[inline]
     fn into_given(self) -> Option<KeyGiven> {
@@ -251,7 +250,7 @@ impl KeyOption for NoKey {
 }
 
 impl KeyOption for KeyGiven {
-    type IdentityPart = PartPresent<KeyedIdentity>;
+    type RecordPart = Keyed;
 
     #[inline]
     fn into_given(self) -> Option<KeyGiven> {
@@ -271,7 +270,7 @@ impl<K> Options<K> {
         K: NodeValue,
     {
         let Options { equals, shape, keyed: NoKey, sub_nodes, reads }: Options<K> = self;
-        Options { equals, shape, keyed: KeyGiven(Keyed::new(reclaim, key, inputs)), sub_nodes, reads }
+        Options { equals, shape, keyed: KeyGiven(GivenKey::new(reclaim, key, inputs)), sub_nodes, reads }
     }
 }
 

@@ -8,7 +8,7 @@ use crate::access::sub_nodes::{SubNode, SubNodeSet};
 use crate::api::state::Failure;
 use crate::engine::graph::flicker::Stabilized;
 use crate::engine::graph::ids::{Atomic, Stamp};
-use crate::engine::graph::outputs::Outputs;
+use crate::engine::graph::outputs::OutputCells;
 use crate::engine::sync::{ArcCell, AtomicU32, Mutex};
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
@@ -19,7 +19,7 @@ pub(crate) struct SubNodeRecord {
     /// By parent index: the sub-nodes read of a parent with sub-nodes; one parent's inline.
     pub(crate) reads: Reads,
     /// A host-node's outputs, sub-nodes 1 and up of its value; empty for any other node (spec §3.7, §7.6).
-    pub(crate) outputs: Outputs,
+    pub(crate) outputs: OutputCells,
 }
 
 /// The sub-nodes a node reads of each parent, by parent index; one parent's kept inline.
@@ -33,7 +33,7 @@ pub(crate) struct Read {
 
 impl SubNodeRecord {
     /// The box for a node with `reads` or `outputs`, or none when it has neither: a source without outputs.
-    pub(crate) fn boxed(reads: Reads, outputs: Outputs) -> Option<Box<SubNodeRecord>> {
+    pub(crate) fn boxed(reads: Reads, outputs: OutputCells) -> Option<Box<SubNodeRecord>> {
         (reads.iter().any(Option::is_some) || !outputs.is_empty()).then(|| Box::new(SubNodeRecord { reads, outputs }))
     }
 

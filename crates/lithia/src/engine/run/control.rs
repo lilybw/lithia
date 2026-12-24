@@ -270,12 +270,7 @@ mod tests {
     use crate::engine::graph::ids::WriterId;
 
     fn control(scope: &Arc<Scope>) -> RunControl {
-        RunControl::new(
-            std::sync::Weak::<crate::engine::graph::parts::SyncDerivedRecord<u32>>::new(),
-            None,
-            scope.clone(),
-            RunId::NONE,
-        )
+        RunControl::new(crate::engine::fixtures::dangling(), None, scope.clone(), RunId::NONE)
     }
 
     #[test]

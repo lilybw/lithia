@@ -288,7 +288,7 @@ pub(super) fn decide(node: &NodeRef, sched: &mut Sched, epoch: EpochId, work: &m
         return false;
     };
     if entry.due.contains(RunReason::CUT) {
-        work.diags.push(Diag::Cut { writer: header.site, is_unit: header.is_unit, written: entry.origin });
+        work.diags.push(Diag::Cut { writer: header.site, is_effect: node.is_effect(), written: entry.origin });
         work.cut_reruns.push(CutRerun {
             node: Arc::downgrade(node),
             epoch: Arc::downgrade(&entry.epoch),

@@ -18,9 +18,10 @@ use crate::engine::graph::epoch::Tokens;
 use crate::engine::graph::header::Header;
 use crate::engine::graph::ids::{RunId, Stamp};
 use crate::engine::graph::node::{
-    AsyncFn, Body, BodyAndComparator, BoxFut, CommitOrigin, Displaced, NodeRef, RunnableTyped, SyncFn, WeakNodeRef,
-    commit, land_item,
+    AsyncFn, BodyAndComparator, BodyCode, BoxFut, CommitOrigin, Displaced, NodeRef, SyncFn, WeakNodeRef, commit,
+    land_item,
 };
+use crate::engine::graph::parts::Body;
 use crate::engine::protocol::batch::Batch;
 use crate::engine::protocol::lifecycle::{PollOutcome, RunEnd};
 use crate::engine::run::control::RunControl;
@@ -92,8 +93,8 @@ fn reusable(frame: Frame) -> Option<Arc<RunControl>> {
 /// What `node`, a node with a body of value type `K`, keeps of its value type; `None` for a node of another type, or
 /// one without a body, which never runs.
 #[inline]
-pub(super) fn typed<K: NodeValue>(node: &NodeRef) -> Option<&RunnableTyped<K>> {
-    node.typed_any().downcast_ref::<RunnableTyped<K>>()
+pub(super) fn typed<K: NodeValue>(node: &NodeRef) -> Option<&Body<K>> {
+    node.typed_any().downcast_ref::<Body<K>>()
 }
 
 /// Ends a run's state, dropping its body's future.
@@ -104,13 +105,13 @@ fn stop<K: NodeValue>(state: &mut RunState<K>) {
 
 /// Builds the run's state from the node's body, and takes its comparator, both under one lock; a keyed refresh
 /// replacing them afterwards reaches the next run (spec §10.1, Keyed nodes).
-fn prepare<K: NodeValue>(node: &RunnableTyped<K>, equals: &mut Option<Equals<K>>) -> RunState<K> {
+fn prepare<K: NodeValue>(node: &Body<K>, equals: &mut Option<Equals<K>>) -> RunState<K> {
     let mut code: MutexGuard<'_, BodyAndComparator<K>> = node.code.lock();
     equals.clone_from(&code.equals);
     match code.body.as_ref() {
-        Some(Body::Sync(f)) => return RunState::Sync(f.clone()),
+        Some(BodyCode::Sync(f)) => return RunState::Sync(f.clone()),
         // The bodies' futures are boxed already; their output is mapped as they are polled.
-        Some(Body::Async(f)) => {
+        Some(BodyCode::Async(f)) => {
             let f: AsyncFn<K> = f.clone();
             drop(code);
             return RunState::Item(f());
@@ -118,7 +119,7 @@ fn prepare<K: NodeValue>(node: &RunnableTyped<K>, equals: &mut Option<Equals<K>>
         _ => {}
     }
     match code.body.take() {
-        Some(Body::Once(future)) => RunState::Item(future),
+        Some(BodyCode::Once(future)) => RunState::Item(future),
         _ => RunState::Done,
     }
 }
@@ -297,19 +298,19 @@ fn end_poll(
 fn poll_body<K: NodeValue>(
     frame: &Frame,
     node: &NodeRef,
-    typed: &RunnableTyped<K>,
+    typed: &Body<K>,
     shared: &RunControl,
     equals: Option<&Equals<K>>,
     poll: impl FnOnce() -> Polled<K>,
 ) -> PollOutcome {
     let header: &Header = node.header();
-    let host: bool = !header.outputs().is_empty();
+    let host: bool = header.has_outputs();
     context::entered(frame, || {
         // A host-node's emits are collected over the poll and publish at its end (spec §3.7 rule 2).
         // A derived host-node's emits are compared as they are made, a source host-node's at the land,
         // where a write from outside may have come before them (spec §3.7 rules 3, 4).
         let sink: Option<crate::engine::run::emit::Sink> = host.then(|| -> crate::engine::run::emit::Sink {
-            let derived: bool = header.kind == crate::engine::graph::header::Kind::Derived;
+            let derived: bool = header.is_derived();
             crate::engine::run::emit::Sink::enter(derived.then(|| node.clone()))
         });
         let polled: Result<Polled<K>, PanicPayload> = {
@@ -364,10 +365,7 @@ pub(crate) fn run_plain<K: NodeValue>(
         unreachable!("lithia: a node with a synchronous body keeps its value type as a runnable one");
     };
     // Only an async source block waits for a run id of its own, and its body is never synchronous.
-    debug_assert!(
-        header.kind != crate::engine::graph::header::Kind::AsyncSource,
-        "lithia: an async source ran as a plain call"
-    );
+    debug_assert!(!header.is_async_source(), "lithia: an async source ran as a plain call");
     let frame: Frame = Frame::new(Target::Run(RunControl::for_run(kept.take(), weak, header, RunId::NONE)));
     let shared: &Arc<RunControl> = control(&frame);
     let (started, mut closes): (bool, Tokens) = protocol::lifecycle::start_run(node, shared);
@@ -377,7 +375,7 @@ pub(crate) fn run_plain<K: NodeValue>(
         let (body, equals): (PlainBody<K>, Option<Equals<K>>) = {
             let code: MutexGuard<'_, BodyAndComparator<K>> = typed.code.lock();
             let body: PlainBody<K> = match code.body.as_ref() {
-                Some(Body::Sync(f)) => Some(Ok(f.clone())),
+                Some(BodyCode::Sync(f)) => Some(Ok(f.clone())),
                 Some(_) => Some(Err(())),
                 None => None,
             };
@@ -552,7 +550,7 @@ mod tests {
                     7
                 })
             });
-            node.code().with_body().expect("a derived node's body").lock().body = Some(Body::Async(body));
+            node.code().expect("a derived node's body").lock().body = Some(BodyCode::Async(body));
             input.set(1);
             // A suspended run's item comes after `flush` returns; this waits for it.
             let mut items: crate::Changes<u32> = second.changes();
@@ -566,12 +564,7 @@ mod tests {
     fn a_frame_gives_back_its_runs_control_for_the_next_run_only_if_nothing_else_holds_it() {
         let scope: std::sync::Arc<crate::engine::graph::scope::Scope> = crate::engine::graph::scope::Scope::new();
         let fresh = || -> Arc<RunControl> {
-            Arc::new(RunControl::new(
-                std::sync::Weak::<crate::engine::graph::parts::SyncDerivedRecord<u32>>::new(),
-                None,
-                scope.clone(),
-                RunId::NONE,
-            ))
+            Arc::new(RunControl::new(crate::engine::fixtures::dangling(), None, scope.clone(), RunId::NONE))
         };
         let control: Arc<RunControl> = fresh();
         let address: *const RunControl = Arc::as_ptr(&control);

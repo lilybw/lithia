@@ -9,7 +9,7 @@ use std::sync::atomic::Ordering;
 use crate::Failure;
 use crate::engine::diag;
 use crate::engine::graph::epoch::{Epochs, Tokens};
-use crate::engine::graph::header::{Header, Kind, phase};
+use crate::engine::graph::header::{Header, phase};
 use crate::engine::graph::ids;
 use crate::engine::graph::ids::{EpochId, NodeId, RunId, Stamp};
 use crate::engine::graph::lineage::{Lineage, Places};
@@ -38,7 +38,7 @@ pub(crate) fn start_run(node: &NodeRef, shared: &Arc<RunControl>) -> (bool, Toke
     let mut too_fast: Option<u64> = None;
     // An async source's start is decided under its write lock too: a write that stops the block lands before it, and
     // the start finds the block stopped, or after its `Pending`, which the write's success clears (spec §7.3 item 5).
-    let write: Option<MutexGuard<'_, ()>> = (header.kind == Kind::AsyncSource).then(|| header.write.lock());
+    let write: Option<MutexGuard<'_, ()>> = header.is_async_source().then(|| header.write.lock());
     let started: bool = {
         let mut guard: SchedGuard<'_> = header.lock_sched();
         let sched: &mut Sched = &mut guard;
@@ -71,8 +71,7 @@ pub(crate) fn start_run(node: &NodeRef, shared: &Arc<RunControl>) -> (bool, Toke
                     merge_served(&mut served, record);
                 },
             );
-            let killed: bool =
-                header.kind == Kind::AsyncSource && header.runs.load(Ordering::SeqCst) != shared.expected();
+            let killed: bool = header.is_async_source() && header.runs.load(Ordering::SeqCst) != shared.expected();
             let failing: Option<Causes> = if !served.is_empty() && !header.is_ghost() && !killed {
                 parent_failures(node, header.shape.resilience)
             } else {
@@ -98,11 +97,8 @@ pub(crate) fn start_run(node: &NodeRef, shared: &Arc<RunControl>) -> (bool, Toke
             } else {
                 sched.body_run_state().ran_at = ids::now();
                 sched.body_run_state().whole_deferred = 0;
-                let id: RunId = if header.kind == Kind::AsyncSource {
-                    shared.expected()
-                } else {
-                    header.runs.advance(Ordering::SeqCst)
-                };
+                let id: RunId =
+                    if header.is_async_source() { shared.expected() } else { header.runs.advance(Ordering::SeqCst) };
                 shared.set_id(id);
                 shared.set_scope(&served[0].epoch.scope);
                 if sched.creations.as_deref().is_some_and(|creations: &CreatorState| !creations.suppress_in.is_empty())
@@ -887,7 +883,8 @@ mod tests {
 
     #[test]
     fn a_first_poll_ends_its_run_in_one_section_only_if_nothing_else_must_deliver_it() {
-        let node: NodeRef = crate::expand::create::source_with_run_state(&SITE, Policies::new()).node.erased();
+        let node: NodeRef =
+            crate::expand::create::node_with_body_and_no_code(&SITE, &[], Policies::new()).node.erased();
         let stamp: Stamp = ids::stamp();
         // (the slot's run id, restarting, cancelled, an item's stamp, an epoch released already) -> ended here
         let table: [(RunId, bool, bool, Stamp, bool, bool); 8] = [
@@ -920,7 +917,8 @@ mod tests {
 
     #[test]
     fn a_published_first_item_raises_the_carry_of_the_unreleased_epochs_of_its_own_run_only() {
-        let node: NodeRef = crate::expand::create::source_with_run_state(&SITE, Policies::new()).node.erased();
+        let node: NodeRef =
+            crate::expand::create::node_with_body_and_no_code(&SITE, &[], Policies::new()).node.erased();
         let stamp: Stamp = ids::stamp();
         let (slot, shared): (RunSlot, Arc<RunControl>) = slot_of(&node, RunId::FIRST, &[(false, 0), (true, 0)]);
         node.header().lock_sched().body_run_state().run = Some(slot);
@@ -946,7 +944,8 @@ mod tests {
 
     #[test]
     fn an_input_that_waited_for_a_protected_run_supersedes_it_once_its_first_item_is_out() {
-        let node: NodeRef = crate::expand::create::source_with_run_state(&SITE, Policies::new()).node.erased();
+        let node: NodeRef =
+            crate::expand::create::node_with_body_and_no_code(&SITE, &[], Policies::new()).node.erased();
         let scope: Arc<crate::engine::graph::scope::Scope> = crate::engine::graph::scope::Scope::new();
         let ran: Stamp = ids::stamp();
         // (what the entry ready is due for, the slot's run id, restarting, protected) -> superseded
@@ -1025,7 +1024,7 @@ mod tests {
         for (whole, entries, queued, ghost, end, follows) in table {
             let shape: Policies =
                 if whole { Policies::new().batches(crate::api::options::batches::WHOLE) } else { Policies::new() };
-            let node: NodeRef = crate::expand::create::source_with_run_state(&SITE, shape).node.erased();
+            let node: NodeRef = crate::expand::create::node_with_body_and_no_code(&SITE, &[], shape).node.erased();
             node.header().phase.store(phase::PENDING, Ordering::SeqCst);
             if ghost {
                 node.header().phase.fetch_or(phase::GHOST, Ordering::SeqCst);
@@ -1062,7 +1061,8 @@ mod tests {
             (false, false, RunId::NONE, RunId::FIRST, false),
         ];
         for (cancelled, ghost, runs, slot_id, fails) in table {
-            let node: NodeRef = crate::expand::create::source_with_run_state(&SITE, Policies::new()).node.erased();
+            let node: NodeRef =
+                crate::expand::create::node_with_body_and_no_code(&SITE, &[], Policies::new()).node.erased();
             let (slot, shared): (RunSlot, Arc<RunControl>) = slot_of(&node, slot_id, &[(true, 0)]);
             if cancelled {
                 shared.cancel();
@@ -1082,7 +1082,8 @@ mod tests {
     #[test]
     fn a_suspending_run_shows_its_pending_only_while_it_is_the_one_in_its_nodes_slot() {
         for (slot_id, shown) in [(RunId::NONE, true), (RunId::FIRST, false)] {
-            let node: NodeRef = crate::expand::create::source_with_run_state(&SITE, Policies::new()).node.erased();
+            let node: NodeRef =
+                crate::expand::create::node_with_body_and_no_code(&SITE, &[], Policies::new()).node.erased();
             let (slot, shared): (RunSlot, Arc<RunControl>) = slot_of(&node, slot_id, &[(true, 0)]);
             node.header().phase.store(phase::PENDING, Ordering::SeqCst);
             node.header().lock_sched().body_run_state().run = Some(slot);

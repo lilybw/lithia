@@ -3,7 +3,6 @@
 
 //! A node's header: its identity, policies and the state every value type shares (spec §5).
 
-use std::any::TypeId;
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
 
@@ -12,11 +11,11 @@ use tokio::runtime::Handle;
 
 use crate::api::options::Policies;
 use crate::engine::graph::ids::{Atomic, NodeId, RunId, Stamp, WriterId};
-use crate::engine::graph::keyed::{Inputs, Key};
+use crate::engine::graph::keyed::Key;
 use crate::engine::graph::lineage::Lineage;
 #[allow(unused_imports)]
 use crate::engine::graph::node::{ChangeSender, ChangeSeq, Children, NodeRef, Parents, WeakNodeRef};
-use crate::engine::graph::parts::{AsyncBlock, HeaderTail, ParentEdges};
+use crate::engine::graph::parts::{AsyncBlock, HeaderTail, Inputs, Keyed};
 use crate::engine::graph::sched::{Sched, SchedGuard};
 use crate::engine::graph::scope::Scope;
 use crate::engine::graph::sub_nodes::{SubNodeRecord, SubNodeStamps};
@@ -37,25 +36,11 @@ pub(crate) mod phase {
     pub(crate) const STABILIZED_PENDING: u32 = 16;
 }
 
-/// What created the node.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum Kind {
-    /// `node!(value)`: written directly, no runs of its own.
-    Source,
-    /// `node!(async { … })`: a source fed by one async run.
-    AsyncSource,
-    /// `node!(|deps| …)`: runs a body on its parents.
-    Derived,
-}
-
-/// Type-independent part of a node, ending in the parts of its kind, `T`: `KindTail` as it is made, and `dyn
+/// Type-independent part of a node, ending in the parts of its syntax, `T`: `HeaderParts` as it is made, and `dyn
 /// HeaderTail` as the engine reaches it, through `Header` (spec §5).
 pub(crate) struct HeaderRecord<T: ?Sized> {
     pub(crate) id: NodeId,
     pub(crate) site: &'static Site,
-    pub(crate) kind: Kind,
-    /// Whether the value type is `()`: the node is an effect.
-    pub(crate) is_unit: bool,
     /// The options that shape its behaviour; part of a keyed node's identity.
     pub(crate) shape: Policies,
     pub(crate) version: Atomic<Stamp>,
@@ -84,6 +69,8 @@ pub(crate) struct HeaderRecord<T: ?Sized> {
     /// A node its creator has yet to finish deciding: being let go of, in the holdover, or being
     /// reclaimed until its refresh is done (spec §7.2, Creator order).
     pub(crate) undecided: AtomicBool,
+    /// Whether its last run timed on the fast path was slow; read for a node whose body is synchronous alone.
+    pub(crate) last_run_was_slow: crate::engine::exec::fast_path::SlowRunHint,
     /// The `changes()` channel, made by the first stream.
     pub(crate) changes: Mutex<Option<ChangeSender>>,
     /// Set once a change stream exists, so a change on a node without one takes no lock.
@@ -92,11 +79,11 @@ pub(crate) struct HeaderRecord<T: ?Sized> {
     pub(crate) lifetime: Sustainers,
     /// What its diagnostics track (spec §12).
     pub(crate) diag: crate::engine::diag::DiagState,
-    /// The parts of its kind, ending in its scheduling lock (spec §11.4 step 1).
+    /// The parts of its syntax, ending in its scheduling lock (spec §11.4 step 1).
     pub(crate) parts: T,
 }
 
-/// A node's header, of whichever kind, as the engine reaches it.
+/// A node's header, whatever its parts, as the engine reaches it.
 pub(crate) type Header = HeaderRecord<dyn HeaderTail>;
 
 /// Where a node's chain of single parents begins: a write there may go unframed (spec §7.2, Framing).
@@ -186,19 +173,6 @@ impl Sustainers {
     }
 }
 
-/// A keyed node's identity beyond its policies, a part of its record (spec §10.1, Keyed nodes).
-// `pub` where nothing outside the crate can name it: `KeyOption::IdentityPart`, of the macro's surface, names it.
-pub struct KeyedIdentity {
-    /// The `key` option's value; set at creation, taken only as the node is freed.
-    pub(crate) key: Option<Key>,
-    /// What a keyed node's body last captured, to compare a reclaiming creation against.
-    pub(crate) inputs: Mutex<Option<Inputs>>,
-    /// A crate named what it reads of each parent, which a keyed lookup does not compare (spec §7.6, Access).
-    pub(crate) reads_given: bool,
-    /// The value type, which a reclaiming creation's must match.
-    pub(crate) value_type: TypeId,
-}
-
 /// What a node created in a run keeps of its creation, inline in every node (spec §7.2, §7.4, §10.1).
 pub(crate) struct CreatedInRun {
     /// The node whose run created it.
@@ -213,8 +187,6 @@ pub(crate) struct CreatedInRun {
 pub(crate) struct HeaderInit {
     pub(crate) id: NodeId,
     pub(crate) site: &'static Site,
-    pub(crate) kind: Kind,
-    pub(crate) is_unit: bool,
     pub(crate) shape: Policies,
     pub(crate) stamps: Arc<SubNodeStamps>,
     pub(crate) sub_nodes: Option<Box<SubNodeRecord>>,
@@ -228,16 +200,14 @@ pub(crate) struct HeaderInit {
     pub(crate) warn_first_run: bool,
 }
 
-impl<T> HeaderRecord<T> {
-    /// A new node's header ending in `parts`: pending unless it is a plain source, anchored once by the handle its
-    /// creation returns.
+impl<T: HeaderTail> HeaderRecord<T> {
+    /// A new node's header ending in `parts`: pending if it has a body, anchored once by the handle its creation
+    /// returns; an async source's first run is its block's (spec §8).
     #[inline]
     pub(crate) fn new(init: HeaderInit, parts: T) -> HeaderRecord<T> {
         let HeaderInit {
             id,
             site,
-            kind,
-            is_unit,
             shape,
             stamps,
             sub_nodes,
@@ -249,13 +219,11 @@ impl<T> HeaderRecord<T> {
             supportable,
             warn_first_run,
         }: HeaderInit = init;
-        let pending: bool = kind != Kind::Source;
-        let first_run: RunId = if kind == Kind::AsyncSource { RunId::FIRST } else { RunId::NONE };
+        let pending: bool = parts.has_body();
+        let first_run: RunId = if parts.block().is_some() { RunId::FIRST } else { RunId::NONE };
         HeaderRecord {
             id,
             site,
-            kind,
-            is_unit,
             shape,
             version: Atomic::new(Stamp::NONE),
             stamps,
@@ -269,6 +237,7 @@ impl<T> HeaderRecord<T> {
             runtime,
             created,
             undecided: AtomicBool::new(false),
+            last_run_was_slow: Default::default(),
             changes: Mutex::new(None),
             streamed: AtomicBool::new(false),
             lifetime: Sustainers {
@@ -298,32 +267,56 @@ impl Header {
         self.parts.sched()
     }
 
-    /// Its edges to its parents, if its kind has parents.
+    /// Its edges to its parents, for a node with inputs: a derived node.
     #[inline]
-    pub(crate) fn parent_edges(&self) -> Option<&ParentEdges> {
-        self.parts.parents()
+    pub(crate) fn inputs(&self) -> Option<&Inputs> {
+        self.parts.inputs()
     }
 
-    /// Its parents, under their lock, if its kind has parents; `None` inside once disposal took them.
+    /// Whether it has inputs: a derived node (spec §3.1).
+    #[inline]
+    pub(crate) fn is_derived(&self) -> bool {
+        self.inputs().is_some()
+    }
+
+    /// Whether it has a body, which runs: a node without one is a plain source (spec §3.1).
+    #[inline]
+    pub(crate) fn has_body(&self) -> bool {
+        self.parts.has_body()
+    }
+
+    /// Whether it has an async body and no inputs: an async source, fed by its block (spec §8).
+    #[inline]
+    pub(crate) fn is_async_source(&self) -> bool {
+        self.block().is_some()
+    }
+
+    /// Whether it has named outputs: a host-node (spec §3.7).
+    #[inline]
+    pub(crate) fn has_outputs(&self) -> bool {
+        self.parts.has_outputs()
+    }
+
+    /// Its parents, under their lock, for a node with inputs; `None` inside once disposal took them.
     #[inline]
     pub(crate) fn lock_parents(&self) -> Option<MutexGuard<'_, Option<Parents>>> {
-        self.parent_edges().map(|edges: &ParentEdges| edges.parents.lock())
+        self.inputs().map(|inputs: &Inputs| inputs.parents.lock())
     }
 
-    /// Its parents' ids, sorted; empty for a kind without parents.
+    /// Its parents' ids, sorted; empty for a node without inputs.
     #[inline]
     pub(crate) fn parent_ids(&self) -> &[NodeId] {
-        self.parent_edges().map_or(&[], |edges: &ParentEdges| &edges.parent_ids)
+        self.inputs().map_or(&[], |inputs: &Inputs| &inputs.parent_ids)
     }
 
-    /// Where its chain of single parents begins: its own, for a kind without parents (spec §7.2, Framing).
+    /// Where its chain of single parents begins: its own, for a node without inputs (spec §7.2, Framing).
     #[inline]
     pub(crate) fn chain_root(&self) -> &ChainRoot {
         static OWN: ChainRoot = ChainRoot::Own;
-        self.parent_edges().map_or(&OWN, |edges: &ParentEdges| &edges.chain_root)
+        self.inputs().map_or(&OWN, |inputs: &Inputs| &inputs.chain_root)
     }
 
-    /// The nodes its body may write; none for a kind whose body writes nothing (spec §7.4).
+    /// The nodes its body may write; none for a node without a body (spec §7.4).
     #[inline]
     pub(crate) fn targets(&self) -> &[WeakNodeRef] {
         self.parts.write_targets()
@@ -335,7 +328,7 @@ impl Header {
         self.parts.body_is_sync()
     }
 
-    /// An async source block's run id and lease, for that kind alone.
+    /// An async source block's run id and lease, for an async source alone.
     #[inline]
     pub(crate) fn block(&self) -> Option<&AsyncBlock> {
         self.parts.block()
@@ -386,22 +379,22 @@ impl Header {
         self.undecided.store(undecided, Ordering::SeqCst);
     }
 
-    /// A keyed node's identity, for a node whose options gave a key (spec §10.1, Keyed nodes).
+    /// A keyed node's key and what a reclaiming creation is compared against (spec §10.1, Keyed nodes).
     #[inline]
-    pub(crate) fn keyed_identity(&self) -> Option<&KeyedIdentity> {
+    pub(crate) fn keyed(&self) -> Option<&Keyed> {
         self.parts.keyed()
     }
 
     /// A keyed node's key.
     #[inline]
     pub(crate) fn key(&self) -> Option<&Key> {
-        self.keyed_identity().and_then(|keyed: &KeyedIdentity| keyed.key.as_ref())
+        self.keyed().and_then(|keyed: &Keyed| keyed.key.as_ref())
     }
 
     /// Whether a crate named what this keyed node reads of each parent (spec §7.6, Access).
     #[inline]
     pub(crate) fn reads_given(&self) -> bool {
-        self.keyed_identity().is_some_and(|keyed: &KeyedIdentity| keyed.reads_given)
+        self.keyed().is_some_and(|keyed: &Keyed| keyed.reads_given)
     }
 }
 

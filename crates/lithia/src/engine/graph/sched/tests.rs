@@ -91,8 +91,7 @@ fn settled_waves_behind_one_under_way_go() {
 }
 
 fn dangling() -> WeakNodeRef {
-    let weak: std::sync::Weak<crate::engine::graph::parts::SyncDerivedRecord<u32>> = std::sync::Weak::new();
-    weak
+    crate::engine::fixtures::dangling()
 }
 
 /// The ids the list holds, removed ones not yet dropped included.

@@ -143,8 +143,8 @@ MUTATIONS: list[Mutation] = [
     ),
     Mutation(
         "K3", "A freed node cancelling its run without waking it", "crates/lithia/src/engine/lifetime/teardown.rs",
-        "                    slot.shared.cancel();\n                    slot.shared.wake();\n",
-        "                    slot.shared.cancel();\n",
+        "                slot.shared.cancel();\n                slot.shared.wake();\n",
+        "                slot.shared.cancel();\n",
         "loom", "freeing_a_node_wakes_its_parked_run",
     ),
     Mutation(
@@ -358,8 +358,8 @@ MUTATIONS: list[Mutation] = [
     Mutation(
         "W22", "A node reflowed from its own body seeded like any derived node, so it reruns as a cut writer",
         "crates/lithia/src/engine/protocol/deliver.rs",
-        "    node.header().kind == Kind::Derived && writer != Some(node.header().writer)\n",
-        "    node.header().kind == Kind::Derived\n",
+        "    node.header().is_derived() && writer != Some(node.header().writer)\n",
+        "    node.header().is_derived()\n",
         "validation", "case_w_reflow_from_its_own_body",
     ),
     Mutation(
@@ -382,7 +382,7 @@ MUTATIONS: list[Mutation] = [
         "W25", "An async source's run start decided outside its write lock, so it enters `Pending` after the success "
         "of the write that stops it, and its end stabilizes `Ready` for no child",
         "crates/lithia/src/engine/protocol/lifecycle.rs",
-        "    let write: Option<MutexGuard<'_, ()>> = (header.kind == Kind::AsyncSource).then(|| header.write.lock());\n",
+        "    let write: Option<MutexGuard<'_, ()>> = header.is_async_source().then(|| header.write.lock());\n",
         "    let write: Option<MutexGuard<'_, ()>> = None;\n",
         "loom", "a_block_failing_while_written_ends_stabilized_as_it_holds",
     ),
@@ -1269,7 +1269,7 @@ MUTATIONS: list[Mutation] = [
     Mutation(
         "E5", "A source host-node comparing an emit as it is made, before a write that commits ahead of it",
         "crates/lithia/src/engine/run/future.rs",
-        "            let derived: bool = header.kind == crate::engine::graph::header::Kind::Derived;\n",
+        "            let derived: bool = header.is_derived();\n",
         "            let derived: bool = true;\n",
         "edge", "an_emit_replaces_a_write_made_before_its_poll_ended",
     ),

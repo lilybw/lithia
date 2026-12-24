@@ -8,9 +8,9 @@ use std::sync::Arc;
 
 use crate::api::handle::{DerivedHandle, NodeHandle, SourceHandle};
 use crate::api::options::{KeyOption, Options};
-use crate::engine::graph::node::{Body, BoxFut, NodeRef};
-use crate::engine::graph::outputs::{DisplacedOutputs, Emits, OutputCell, Outputs, typed_cell};
-use crate::engine::graph::parts::{AsyncDerivedForm, AsyncSourceForm, PlainSourceForm, SyncDerivedForm};
+use crate::engine::graph::node::{BodyCode, BoxFut, NodeRef};
+use crate::engine::graph::outputs::{DisplacedOutputs, Emits, OutputCell, OutputCells, typed_cell};
+use crate::engine::graph::parts::{Body, NoBody, Outputs, chroma};
 use crate::engine::graph::place::Place;
 use crate::engine::run::emit::Sink;
 use crate::expand::capture::Captured;
@@ -39,9 +39,9 @@ where
     B: Fn() -> K + Send + Sync + 'static,
     O: FnOnce() -> Vec<OutputDecl>,
 {
-    let body: Body<K> = Body::Sync(Arc::new(body));
-    let outputs: Outputs = outputs_of(outputs());
-    derived_node::<K, SyncDerivedForm, Key>(site, deps, captured, init, body, options, implicit, outputs)
+    let code: BodyCode<K> = BodyCode::Sync(Arc::new(body));
+    let outputs: OutputCells = outputs_of(outputs());
+    derived_node::<K, chroma::Sync, Outputs, Key>(site, deps, captured, init, code, options, implicit, outputs)
 }
 
 /// Creates a derived host-node with an async body; each poll's emits publish at its end (spec §3.7 rule 2).
@@ -65,9 +65,9 @@ where
     F: Future<Output = K> + Send + 'static,
     O: FnOnce() -> Vec<OutputDecl>,
 {
-    let body: Body<K> = Body::Async(Arc::new(move || -> BoxFut<K> { Box::pin(body()) }));
-    let outputs: Outputs = outputs_of(outputs());
-    derived_node::<K, AsyncDerivedForm, Key>(site, deps, captured, init, body, options, implicit, outputs)
+    let code: BodyCode<K> = BodyCode::Async(Arc::new(move || -> BoxFut<K> { Box::pin(body()) }));
+    let outputs: OutputCells = outputs_of(outputs());
+    derived_node::<K, chroma::Async, Outputs, Key>(site, deps, captured, init, code, options, implicit, outputs)
 }
 
 /// Creates a source host-node, running its synchronous body now: its value and emits are where
@@ -87,7 +87,7 @@ where
     B: FnOnce() -> K,
     O: FnOnce() -> Vec<OutputDecl>,
 {
-    let outputs: Outputs = outputs_of(outputs());
+    let outputs: OutputCells = outputs_of(outputs());
     let (own, emits): (K, Emits) = {
         let sink: Sink = Sink::enter(None);
         let own: K = body();
@@ -102,7 +102,7 @@ fn source_host_node<K: NodeValue, Key: KeyOption>(
     site: &'static Site,
     own: K,
     emits: Emits,
-    outputs: Outputs,
+    outputs: OutputCells,
     options: Options<K, Key>,
     implicit: PickEquals<K>,
 ) -> SourceHandle<K> {
@@ -117,7 +117,15 @@ fn source_host_node<K: NodeValue, Key: KeyOption>(
     for cell in outputs.iter() {
         cell.settle_first();
     }
-    source_node::<K, PlainSourceForm, Key>(site, &Captured::default(), own, None, options, implicit, outputs)
+    source_node::<K, chroma::Sync, Outputs, NoBody<K>, Key>(
+        site,
+        &Captured::default(),
+        own,
+        None,
+        options,
+        implicit,
+        outputs,
+    )
 }
 
 /// Creates a source host-node fed by an async block: its first run, which writes from outside
@@ -139,9 +147,9 @@ where
     F: Future<Output = K> + Send + 'static,
     O: FnOnce() -> Vec<OutputDecl>,
 {
-    let body: Body<K> = Body::Once(crate::expand::create::leased(captured, block));
-    let outputs: Outputs = outputs_of(outputs());
-    source_node::<K, AsyncSourceForm, Key>(site, captured, init, Some(body), options, implicit, outputs)
+    let code: BodyCode<K> = BodyCode::Once(crate::expand::create::leased(captured, block));
+    let outputs: OutputCells = outputs_of(outputs());
+    source_node::<K, chroma::Async, Outputs, Body<K>, Key>(site, captured, init, Some(code), options, implicit, outputs)
 }
 
 /// The output cell `out` of the host-node `host` refers to.

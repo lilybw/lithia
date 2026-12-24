@@ -177,7 +177,7 @@ fn power_of_ten(mut n: usize) -> bool {
 
 /// A diagnostic gathered under a scheduling lock, emitted once it is released.
 pub(crate) enum Diag {
-    Cut { writer: &'static Site, is_unit: bool, written: Option<&'static Site> },
+    Cut { writer: &'static Site, is_effect: bool, written: Option<&'static Site> },
     ParentsFailed { site: &'static Site, parent: String },
     Superseded { site: &'static Site, run: RunId },
     WholeEpochsBound { site: &'static Site },
@@ -186,7 +186,7 @@ pub(crate) enum Diag {
 impl Diag {
     pub(crate) fn emit(self) {
         match self {
-            Diag::Cut { writer, is_unit, written } => cut(writer, is_unit, written),
+            Diag::Cut { writer, is_effect, written } => cut(writer, is_effect, written),
             Diag::ParentsFailed { site, parent } => parents_failed(site, &parent),
             Diag::Superseded { site, run } => superseded(site, run),
             Diag::WholeEpochsBound { site } => whole_epochs_bound(site),
@@ -194,10 +194,10 @@ impl Diag {
     }
 }
 
-fn cut(writer: &Site, is_unit: bool, written: Option<&'static Site>) {
+fn cut(writer: &Site, is_effect: bool, written: Option<&'static Site>) {
     let written: String = written.map_or_else(|| "<unknown>".to_string(), |site: &Site| site.to_string());
     emit(|| {
-        if is_unit {
+        if is_effect {
             tracing::debug!(writer = %writer, written = %written, "lithia: a cycle cut an effect");
         } else {
             tracing::warn!(writer = %writer, written = %written, "lithia: a cycle cut a writer that holds a value");

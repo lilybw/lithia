@@ -50,9 +50,9 @@ const QUEUE_KEPT: usize = 64;
 #[allow(clippy::disallowed_types)] // a scheduling hint, never protocol state
 pub(crate) struct SlowRunHint(std::sync::atomic::AtomicBool);
 
-/// Whether a node's runs proved heavy on the fast path; a node without a body never runs.
+/// Whether a node's runs proved heavy on the fast path; only a synchronous body's are timed.
 fn is_heavy(header: &crate::engine::graph::header::Header) -> bool {
-    header.parts.slow_run_hint().is_some_and(SlowRunHint::get)
+    header.last_run_was_slow.get()
 }
 
 impl SlowRunHint {
@@ -213,11 +213,12 @@ impl FastPathOpen {
             if let Some(task) = node.run_here(&node, weak, cx, kept) {
                 spawn_task(node.header().runtime(), task);
             }
+            // Only a synchronous body's run ends within its call, so only its time is the run's.
             #[cfg(not(lithia_loom))]
             if let Some(at) = timed
-                && let Some(hint) = node.header().parts.slow_run_hint()
+                && node.header().sync_body()
             {
-                hint.set(at.elapsed() >= HEAVY);
+                node.header().last_run_was_slow.set(at.elapsed() >= HEAVY);
             }
             drop(node);
         }

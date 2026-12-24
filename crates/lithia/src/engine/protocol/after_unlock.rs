@@ -368,14 +368,14 @@ mod tests {
         crate::expand::create::source(&SITE, 0, Options::new(Policies::new()), |_: DefaultComparator<u32>| None)
     }
 
-    /// A source node with a run state, which needs no runtime, whose references the tests count.
-    fn source_with_run_state() -> SourceHandle<u32> {
-        crate::expand::create::source_with_run_state(&SITE, Policies::new())
+    /// A node with a body but no code, which needs no runtime, whose references the tests count.
+    fn node_with_body_and_no_code() -> SourceHandle<u32> {
+        crate::expand::create::node_with_body_and_no_code(&SITE, &[], Policies::new())
     }
 
     /// A run's control for no node, whose references the tests count.
     fn control() -> Arc<RunControl> {
-        let node: WeakNodeRef = std::sync::Weak::<crate::engine::graph::parts::SyncDerivedRecord<u32>>::new();
+        let node: WeakNodeRef = crate::engine::fixtures::dangling();
         Arc::new(RunControl::new(node, None, Scope::new(), RunId::NONE))
     }
 
@@ -391,7 +391,7 @@ mod tests {
         fn new() -> Counted {
             let scope: Arc<Scope> = Scope::new();
             let epochs: [Arc<Epoch>; 3] = std::array::from_fn(|_: usize| Epoch::root(&scope));
-            Counted { node: source_with_run_state(), controls: [control(), control()], scope, epochs }
+            Counted { node: node_with_body_and_no_code(), controls: [control(), control()], scope, epochs }
         }
 
         fn node(&self) -> NodeRef {

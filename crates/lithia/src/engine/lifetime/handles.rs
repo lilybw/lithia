@@ -9,7 +9,7 @@ use std::sync::atomic::Ordering;
 
 use crate::NodeValue;
 use crate::api::handle::NodeHandle;
-use crate::engine::graph::header::{Header, Kind};
+use crate::engine::graph::header::Header;
 use crate::engine::graph::ids::NodeId;
 use crate::engine::graph::node::NodeRef;
 use crate::engine::graph::place::Place;
@@ -76,7 +76,7 @@ pub(crate) fn new_ref<P: Held>(node: &P, writes: bool) -> bool {
 /// Counts an outside handle, which anchors its node unless it only reads a plain source node; returns false.
 pub(crate) fn anchor_outside<P: Held>(node: &P, writes: bool) -> bool {
     // `writes` is false only for `Accessor` and a state or error reader, which anchor only a node with a body.
-    if writes || node.header().kind != Kind::Source {
+    if writes || node.header().has_body() {
         support::rise::add_anchors(node.header(), 1, || node.erased());
     }
     false
@@ -116,7 +116,7 @@ pub(crate) fn drop_ref<P: Held>(node: &P, count: &HandleCount, anchoring: bool) 
             let before: usize = header.lifetime.captured.fetch_sub(1, Ordering::SeqCst);
             debug_assert!(before > 0, "lithia: a captured handle dropped a count it did not hold");
             if before == 1 {
-                support::counts::check_unread(header);
+                support::counts::check_unread(&*node.erased());
             }
             return;
         }
@@ -197,7 +197,7 @@ impl Lease {
             let before: usize = header.lifetime.captured.fetch_sub(count, Ordering::SeqCst);
             debug_assert!(before >= count, "lithia: a lease uncounted {count} of {before} captures");
             if before == count {
-                support::counts::check_unread(header);
+                support::counts::check_unread(&*node);
             }
         }
     }

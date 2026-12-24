@@ -27,6 +27,14 @@ pub(crate) fn source() -> SourceHandle<u32> {
     crate::expand::create::source(&SITE, 0, Options::new(Policies::new()), |_: DefaultComparator<u32>| None)
 }
 
+/// A reference to no node: what is left of a freed one.
+pub(crate) fn dangling() -> crate::engine::graph::node::WeakNodeRef {
+    use crate::engine::graph::parts::{Body, Inputs, NoOutputs, NotKeyed, chroma};
+    let weak: std::sync::Weak<crate::engine::graph::node::Node<chroma::Sync, Inputs, NoOutputs, Body<u32>, NotKeyed>> =
+        std::sync::Weak::new();
+    weak
+}
+
 /// A source node with the shape `shape`, anchored by its handle.
 pub(crate) fn source_with(shape: Policies) -> SourceHandle<u32> {
     crate::expand::create::source(&SITE, 0, Options::new(shape), |_: DefaultComparator<u32>| None)

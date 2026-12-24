@@ -201,7 +201,7 @@ impl<K: NodeValue> Drop for Changes<K> {
         if self.inner.take().is_some()
             && let Some(node) = self.watched.node()
         {
-            crate::engine::lifetime::support::counts::check_unread(node.header());
+            crate::engine::lifetime::support::counts::check_unread(&*node);
         }
     }
 }

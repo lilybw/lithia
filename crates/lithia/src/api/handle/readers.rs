@@ -14,7 +14,6 @@ use futures_core::stream::FusedStream;
 
 use crate::api::handle::changes::Changes;
 use crate::api::handle::{NodeHandle, Part, Readable};
-use crate::engine::graph::header::Kind;
 use crate::engine::graph::ids::NodeId;
 use crate::engine::lifetime::handles::{HandleCount, anchor_outside, drop_ref, new_ref, record_field, take_moved};
 use crate::{DisposedError, Failure, Ref, State};
@@ -58,7 +57,7 @@ impl Watch {
 
     /// Whether it anchors its node: a reader reads, so it anchors only a node with a body, as an `Accessor` does.
     fn anchoring(&self) -> bool {
-        self.handle.0.header().kind != Kind::Source
+        self.handle.0.header().has_body()
     }
 
     /// The id of the node its handle named: an output's own (spec §5.1).

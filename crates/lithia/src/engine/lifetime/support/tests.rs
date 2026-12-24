@@ -200,7 +200,11 @@ fn a_new_writer_counts_an_edge_on_its_targets_only_while_it_is_supported() {
 fn a_freed_writer_takes_back_its_edges_only_if_it_registered_supported() {
     let target: SourceHandle<u32> = source();
     let t: NodeRef = target.node.erased();
-    let writer: SourceHandle<u32> = crate::expand::create::source_writing(&SITE, std::slice::from_ref(&t));
+    let writer: SourceHandle<u32> = crate::expand::create::node_with_body_and_no_code(
+        &SITE,
+        std::slice::from_ref(&t),
+        crate::api::options::Policies::new(),
+    );
     let w: NodeRef = writer.node.erased();
     let (before_w, before_t): (Counts, Counts) = (Counts::of(w.header()), Counts::of(t.header()));
     let _op: Operation = crate::engine::lifetime::op::enter();
@@ -255,33 +259,37 @@ fn a_memo_nothing_reads_is_found_only_if_support_alone_keeps_it() {
     let n: NodeRef = node.node.erased();
     let before: Counts = memo(&n);
     let header: &Header = n.header();
-    assert_eq!(unread(header).map(|site: &crate::Site| site.line), Some(SITE.line), "kept by support alone");
+    assert_eq!(unread(&*n).map(|site: &crate::Site| site.line), Some(SITE.line), "kept by support alone");
     // An anchor or a rise under way that is not one, a capture, or a hold it lacks.
     header.lifetime.anchors.store(RISING, Ordering::SeqCst);
-    assert!(unread(header).is_some(), "a rise not done anchors nothing yet");
+    assert!(unread(&*n).is_some(), "a rise not done anchors nothing yet");
     header.lifetime.anchors.store(1, Ordering::SeqCst);
-    assert!(unread(header).is_none(), "an anchor");
+    assert!(unread(&*n).is_none(), "an anchor");
     header.lifetime.anchors.store(0, Ordering::SeqCst);
     header.lifetime.captured.store(1, Ordering::SeqCst);
-    assert!(unread(header).is_none(), "a capture");
+    assert!(unread(&*n).is_none(), "a capture");
     header.lifetime.captured.store(0, Ordering::SeqCst);
     header.lifetime.support.lock().take();
-    assert!(unread(header).is_none(), "not held");
+    assert!(unread(&*n).is_none(), "not held");
     unmemo(&n, &before);
 
     let unit: SourceHandle<()> =
         crate::expand::create::source(&SITE, (), Options::new(Policies::new()), |_: DefaultComparator<()>| None);
     let u: NodeRef = unit.node.erased();
     let before_unit: Counts = memo(&u);
-    assert!(unread(u.header()).is_none(), "a unit node has no value to read");
+    assert!(unread(&*u).is_none(), "an effect has no value to read");
     unmemo(&u, &before_unit);
 
     let target: SourceHandle<u32> = source();
     let t: NodeRef = target.node.erased();
-    let writer: SourceHandle<u32> = crate::expand::create::source_writing(&SITE, std::slice::from_ref(&t));
+    let writer: SourceHandle<u32> = crate::expand::create::node_with_body_and_no_code(
+        &SITE,
+        std::slice::from_ref(&t),
+        crate::api::options::Policies::new(),
+    );
     let w: NodeRef = writer.node.erased();
     let before_writer: Counts = memo(&w);
-    assert!(unread(w.header()).is_none(), "a writer is read through its targets");
+    assert!(unread(&*w).is_none(), "a writer is read through its targets");
     unmemo(&w, &before_writer);
 }
 
@@ -344,7 +352,11 @@ fn a_trial_claims_a_supported_node_once_and_reads_its_counts_and_looped_out_edge
     unclaim(&t);
 
     // A node that writes looped nodes reaches them, unless an anchor keeps it anyway.
-    let writer_of: SourceHandle<u32> = crate::expand::create::source_writing(&SITE, std::slice::from_ref(&o));
+    let writer_of: SourceHandle<u32> = crate::expand::create::node_with_body_and_no_code(
+        &SITE,
+        std::slice::from_ref(&o),
+        crate::api::options::Policies::new(),
+    );
     let x: NodeRef = writer_of.node.erased();
     let before_x: Counts = Counts::of(x.header());
     reset(o.header(), LOOPED);
@@ -477,7 +489,11 @@ fn what_a_kept_member_reaches_is_kept() {
 
 /// A node that writes `to`, with the counts a trial reads: on a loop, held by nothing outside it.
 fn writes_into(to: &NodeRef) -> (SourceHandle<u32>, NodeRef) {
-    let writer: SourceHandle<u32> = crate::expand::create::source_writing(&SITE, std::slice::from_ref(to));
+    let writer: SourceHandle<u32> = crate::expand::create::node_with_body_and_no_code(
+        &SITE,
+        std::slice::from_ref(to),
+        crate::api::options::Policies::new(),
+    );
     let node: NodeRef = writer.node.erased();
     (writer, node)
 }
@@ -619,7 +635,11 @@ fn a_walk_goes_below_a_node_only_through_the_nodes_support_can_reach() {
     let (target, scoped, writer): (SourceHandle<u32>, SourceHandle<u32>, SourceHandle<u32>) =
         (source(), source(), source());
     let (t, s): (NodeRef, NodeRef) = (target.node.erased(), scoped.node.erased());
-    let w_handle: SourceHandle<u32> = crate::expand::create::source_writing(&SITE, &[t.clone(), s.clone()]);
+    let w_handle: SourceHandle<u32> = crate::expand::create::node_with_body_and_no_code(
+        &SITE,
+        &[t.clone(), s.clone()],
+        crate::api::options::Policies::new(),
+    );
     let w: NodeRef = w_handle.node.erased();
     let _ = writer;
     let (before_t, before_s, before_w): (Counts, Counts, Counts) =
@@ -644,7 +664,11 @@ fn a_walk_goes_below_a_node_only_through_the_nodes_support_can_reach() {
 fn a_cascade_mark_lifts_once_nothing_below_it_lags_or_is_marked() {
     let (target, other): (SourceHandle<u32>, SourceHandle<u32>) = (source(), source());
     let (t, o): (NodeRef, NodeRef) = (target.node.erased(), other.node.erased());
-    let w_handle: SourceHandle<u32> = crate::expand::create::source_writing(&SITE, std::slice::from_ref(&t));
+    let w_handle: SourceHandle<u32> = crate::expand::create::node_with_body_and_no_code(
+        &SITE,
+        std::slice::from_ref(&t),
+        crate::api::options::Policies::new(),
+    );
     let w: NodeRef = w_handle.node.erased();
     let _ = &o;
     let (before_t, before_w): (Counts, Counts) = (Counts::of(t.header()), Counts::of(w.header()));
@@ -775,7 +799,11 @@ fn a_trial_a_node_is_flagged_by_is_waited_for_once_and_not_again() {
 fn lifting_marks_goes_on_to_the_marked_nodes_that_waited_for_the_one_lifted() {
     let (target, other): (SourceHandle<u32>, SourceHandle<u32>) = (source(), source());
     let (t, o): (NodeRef, NodeRef) = (target.node.erased(), other.node.erased());
-    let w_handle: SourceHandle<u32> = crate::expand::create::source_writing(&SITE, std::slice::from_ref(&t));
+    let w_handle: SourceHandle<u32> = crate::expand::create::node_with_body_and_no_code(
+        &SITE,
+        std::slice::from_ref(&t),
+        crate::api::options::Policies::new(),
+    );
     let w: NodeRef = w_handle.node.erased();
     let (before_t, before_w, before_o): (Counts, Counts, Counts) =
         (Counts::of(t.header()), Counts::of(w.header()), Counts::of(o.header()));
@@ -788,7 +816,11 @@ fn lifting_marks_goes_on_to_the_marked_nodes_that_waited_for_the_one_lifted() {
     assert_eq!(flags_of(w.header()), 0, "and the one that waited for it");
     assert_eq!(flags_of(o.header()), LIVE | INFLIGHT, "no other");
     // A mark that cannot lift yet stays, and holds back those above it.
-    let below: SourceHandle<u32> = crate::expand::create::source_writing(&SITE, std::slice::from_ref(&t));
+    let below: SourceHandle<u32> = crate::expand::create::node_with_body_and_no_code(
+        &SITE,
+        std::slice::from_ref(&t),
+        crate::api::options::Policies::new(),
+    );
     let b: NodeRef = below.node.erased();
     let before_b: Counts = Counts::of(b.header());
     reset(w.header(), LIVE | INFLIGHT);
