@@ -14,7 +14,12 @@ pub const NODE_ALLOCATIONS: &[usize] = {
             Err(_) => panic!("an Arc's layout overflows"),
         }
     }
-    &[in_arc(Layout::new::<node::Node<u64>>()), in_arc(Layout::new::<sub_nodes::Slots<[ids::Atomic<ids::Stamp>; 4]>>())]
+    &[
+        in_arc(Layout::new::<
+            node::Node<parts::chroma::Sync, parts::NoInputs, parts::NoOutputs, parts::NoBody<u64>, parts::NotKeyed>,
+        >()),
+        in_arc(Layout::new::<sub_nodes::Slots<[ids::Atomic<ids::Stamp>; 4]>>()),
+    ]
 };
 
 pub(crate) mod epoch;
@@ -25,6 +30,7 @@ pub(crate) mod keyed;
 pub(crate) mod lineage;
 pub(crate) mod node;
 pub(crate) mod outputs;
+pub(crate) mod parts;
 pub(crate) mod place;
 pub(crate) mod sched;
 pub(crate) mod scope;
@@ -39,7 +45,9 @@ mod tests {
     fn each_allocation_of_a_plain_source_node_holds_its_record_and_an_arcs_two_counts() {
         let counts: usize = 2 * std::mem::size_of::<usize>();
         let sizes: [usize; 2] = [
-            std::mem::size_of::<node::Node<u64>>(),
+            std::mem::size_of::<
+                node::Node<parts::chroma::Sync, parts::NoInputs, parts::NoOutputs, parts::NoBody<u64>, parts::NotKeyed>,
+            >(),
             std::mem::size_of::<sub_nodes::Slots<[ids::Atomic<ids::Stamp>; 4]>>(),
         ];
         assert_eq!(NODE_ALLOCATIONS.len(), 2);

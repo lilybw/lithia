@@ -51,13 +51,15 @@ pub(crate) fn lift_marks(marked: Vec<WeakNodeRef>) {
         }
         let header: &Header = node.header();
         let mut above: Vec<NodeRef> = Vec::new();
-        if let Some(parents) = header.parents.lock().as_ref() {
+        if let Some(parents) = header.lock_parents()
+            && let Some(parents) = parents.as_ref()
+        {
             above.extend(parents.iter().cloned());
         }
-        if let Some(creator) = header.lifetime.held_by.lock().as_ref().and_then(WeakNodeRef::upgrade) {
+        if let Some(creator) = header.holder() {
             above.push(creator);
         }
-        above.extend(header.lifetime.writers.lock().iter().filter_map(WeakNodeRef::upgrade));
+        header.lifetime.live_writers_into(&mut above);
         stack.extend(above.into_iter().filter(|up: &NodeRef| flags_of(up.header()) & INFLIGHT != 0));
     }
 }
@@ -85,10 +87,12 @@ pub(super) fn spread(from: &NodeRef, mark: u32, done: u32, seen: &mut Vec<NodeRe
             next.extend(sched.children());
             next.extend(sched.creations().cloned());
         } else {
-            if let Some(parents) = header.parents.lock().as_ref() {
+            if let Some(parents) = header.lock_parents()
+                && let Some(parents) = parents.as_ref()
+            {
                 next.extend(parents.iter().cloned());
             }
-            if let Some(creator) = header.lifetime.held_by.lock().as_ref().and_then(WeakNodeRef::upgrade) {
+            if let Some(creator) = header.holder() {
                 next.push(creator);
             }
         }

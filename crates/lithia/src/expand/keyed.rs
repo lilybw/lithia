@@ -10,12 +10,11 @@ use std::sync::Arc;
 use crate::access::sub_nodes::SubNodeSet;
 use crate::api::handle::{DerivedHandle, NodeHandle, SourceHandle};
 use crate::api::options::{Options, Policies};
-use crate::engine::graph::header::Kind;
 use crate::engine::graph::ids::NodeId;
 use crate::engine::graph::keyed::{
     DynKey, Inputs, Key, KeyDetector, KeyedChangeDetector, ReadMasks, StoredInput, parent_ids, read_masks, same_reads,
 };
-use crate::engine::graph::node::{Node, NodeRef, TypedNodeRef};
+use crate::engine::graph::node::{NodeRef, TypedNodeRef};
 use crate::engine::graph::place::Place;
 use crate::engine::protocol::reclaim::{decided, reclaim};
 use crate::expand::options::PickEquals;
@@ -199,7 +198,7 @@ impl<K: NodeValue> Reclaimed<K> {
 
     fn adopt(&self, options: Options<K>) {
         if let Some(old) = self.0.adopt_equals(options.equals) {
-            old.release(self.0.header.runtime.as_ref());
+            old.release(self.0.header().runtime());
         }
         decided(&self.0);
     }
@@ -217,19 +216,19 @@ pub enum Reclaim<K: NodeValue> {
 }
 
 /// What `Options::keyed` carries to node creation.
-pub(crate) struct Keyed {
+pub(crate) struct GivenKey {
     pub(crate) reclaimed: Option<NodeRef>,
     value: Arc<dyn DynKey>,
     pub(crate) inputs: Inputs,
 }
 
-impl Keyed {
-    pub(crate) fn new<K: NodeValue, T>(reclaim_or_create: Reclaim<K>, key: KeyArg<T>, inputs: Inputs) -> Keyed {
+impl GivenKey {
+    pub(crate) fn new<K: NodeValue, T>(reclaim_or_create: Reclaim<K>, key: KeyArg<T>, inputs: Inputs) -> GivenKey {
         let reclaimed: Option<NodeRef> = match reclaim_or_create {
             Reclaim::Same(Reclaimed(node)) | Reclaim::Changed(Reclaimed(node)) => Some(node),
             Reclaim::Fresh => None,
         };
-        Keyed { reclaimed, value: key.into_shared(), inputs }
+        GivenKey { reclaimed, value: key.into_shared(), inputs }
     }
 
     pub(crate) fn key(self, site: &'static Site) -> (Key, Inputs) {
@@ -237,36 +236,43 @@ impl Keyed {
     }
 }
 
+/// A reclaimed node, typed: the lookup matched its value type.
 pub(crate) fn typed<K: NodeValue>(node: NodeRef) -> TypedNodeRef<K> {
-    match node.into_any().downcast::<Node<K>>() {
-        Ok(node) => node,
-        Err(_) => unreachable!("lithia: a reclaimed node of the wrong value type"),
+    let mut slot: Option<TypedNodeRef<K>> = None;
+    node.into_typed_slot(&mut slot);
+    match slot {
+        Some(node) => node,
+        None => unreachable!("lithia: a reclaimed node of the wrong value type"),
     }
 }
 
+/// Looks up a keyed node by `key`; a plain source, `by_value`, is the same if its value matches `probes`, any other node
+/// if what its body captured does (spec §10.1, Keyed nodes).
 fn reclaim_or_create<K: NodeValue>(
     key: &KeyRef<'_>,
-    kind: Kind,
+    by_value: bool,
     shape: &Policies,
     parent_ids: &[NodeId],
     masks: &ReadMasks<'_>,
     probes: &[&dyn KeyedChangeDetector],
 ) -> Reclaim<K> {
-    let Some(node) = reclaim(key.0, kind, TypeId::of::<K>(), shape, parent_ids, masks) else {
+    let Some(node) = reclaim(key.0, TypeId::of::<K>(), shape, parent_ids, masks) else {
         return Reclaim::Fresh;
     };
     let node: TypedNodeRef<K> = typed(node);
     // A node a crate gave masks passes the lookup without them; where they differ from these, the refresh lets it
     // go and makes the node anew, whatever its captures (spec §7.6, Access; §10.1, Keyed nodes).
-    if node.header.keyed.reads_given && !same_reads(&node.header, masks) {
+    if node.header().reads_given() && !same_reads(node.header(), masks) {
         return Reclaim::Changed(Reclaimed(node));
     }
-    let same: bool = if kind == Kind::Source {
-        node.value.load().is_some_and(|current: crate::Ref<K>| {
+    let same: bool = if by_value {
+        node.value().load().is_some_and(|current: crate::Ref<K>| {
             probes.iter().all(|probe: &&dyn KeyedChangeDetector| probe.matches(&*current))
         })
     } else {
-        node.header.keyed.inputs.lock().as_ref().is_some_and(|inputs: &Inputs| inputs.matches(probes))
+        node.header().keyed().is_some_and(|keyed: &crate::engine::graph::parts::Keyed| {
+            keyed.captured.lock().as_ref().is_some_and(|captured: &Inputs| captured.matches(probes))
+        })
     };
     if same { Reclaim::Same(Reclaimed(node)) } else { Reclaim::Changed(Reclaimed(node)) }
 }
@@ -283,7 +289,7 @@ pub fn reclaim_derived<K: NodeValue>(
     let parent_ids: smallvec::SmallVec<[NodeId; 4]> = parent_ids(deps);
     // What the dependencies read of each parent, or the masks a crate's layer gives (spec §7.6, Access).
     let masks: ReadMasks<'_> = read_masks(&parent_ids, deps, reads);
-    reclaim_or_create(key, Kind::Derived, shape, &parent_ids, &masks, probes)
+    reclaim_or_create(key, false, shape, &parent_ids, &masks, probes)
 }
 
 /// Looks up a keyed async source block; `probes` are its captures. Called by `node!`.
@@ -293,11 +299,11 @@ pub fn reclaim_source_async<K: NodeValue>(
     shape: &Policies,
     probes: &[&dyn KeyedChangeDetector],
 ) -> Reclaim<K> {
-    reclaim_or_create(key, Kind::AsyncSource, shape, &[], &ReadMasks::new(), probes)
+    reclaim_or_create(key, false, shape, &[], &ReadMasks::new(), probes)
 }
 
 /// Looks up a keyed source node; `probe` is its new value. Called by `node!`.
 #[doc(hidden)]
 pub fn reclaim_source<K: NodeValue>(key: &KeyRef<'_>, shape: &Policies, probe: &dyn KeyedChangeDetector) -> Reclaim<K> {
-    reclaim_or_create(key, Kind::Source, shape, &[], &ReadMasks::new(), &[probe])
+    reclaim_or_create(key, true, shape, &[], &ReadMasks::new(), &[probe])
 }

@@ -34,35 +34,54 @@ impl Wave {
     }
 }
 
-impl Sched {
-    /// Lists the wave of a write delivered unframed (spec §7.2, Framing).
-    pub(crate) fn add_wave(&mut self, wave: Wave) {
-        self.prune_waves();
-        self.waves.push(wave);
-    }
+/// A chain root's writes delivered unframed whose epochs may still be under way, boxed by the first such write
+/// (spec §7.2, Framing).
+#[derive(Default)]
+pub(crate) struct UnframedWaves {
+    pub(crate) waves: Vec<Wave>,
+    /// Length of `waves` after its last prune; it is pruned whole again once twice as long.
+    floor: usize,
+}
 
+impl UnframedWaves {
     /// Drops settled waves from the front, and from the whole list once it has doubled since its
     /// last prune, so a burst of writes no run has caught up with checks each wave a few times.
-    fn prune_waves(&mut self) {
+    fn prune(&mut self) {
         // Epochs mostly settle in the order they were written in.
         let settled: usize = self.waves.iter().take_while(|wave: &&Wave| wave.under_way().is_none()).count();
         self.waves.drain(..settled);
-        if self.waves.len() >= 2 * self.waves_floor.max(4) {
+        if self.waves.len() >= 2 * self.floor.max(4) {
             self.waves.retain(|wave: &Wave| wave.under_way().is_some());
-            self.waves_floor = self.waves.len();
+            self.floor = self.waves.len();
         } else {
-            self.waves_floor = self.waves_floor.min(self.waves.len());
+            self.floor = self.floor.min(self.waves.len());
         }
+    }
+}
+
+impl Sched {
+    /// The writes delivered unframed at this chain root whose epochs may still be under way.
+    pub(crate) fn waves(&self) -> &[Wave] {
+        self.waves.as_deref().map_or(&[], |unframed: &UnframedWaves| unframed.waves.as_slice())
+    }
+
+    /// Lists the wave of a write delivered unframed (spec §7.2, Framing).
+    pub(crate) fn add_wave(&mut self, wave: Wave) {
+        let unframed: &mut UnframedWaves = self.waves.get_or_insert_with(Box::default);
+        unframed.prune();
+        unframed.waves.push(wave);
     }
 
     /// Takes the waves under way in `epoch`, or in any epoch if `epoch` is `None`, that were not taken before.
     pub(crate) fn take_waves(&mut self, epoch: Option<EpochId>) -> Vec<Wave> {
-        if self.waves.is_empty() {
+        let Some(unframed) =
+            self.waves.as_deref_mut().filter(|unframed: &&mut UnframedWaves| !unframed.waves.is_empty())
+        else {
             return Vec::new();
-        }
-        self.prune_waves();
+        };
+        unframed.prune();
         let mut taken: Vec<Wave> = Vec::new();
-        for wave in &mut self.waves {
+        for wave in &mut unframed.waves {
             if !wave.reframed && epoch.is_none_or(|id: EpochId| wave.id == id) && wave.under_way().is_some() {
                 // Taken once; still listed until its epoch settles, so `settled` waits for the write
                 // while it is framed again (spec §7.2, Framing).

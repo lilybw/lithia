@@ -10,7 +10,7 @@ use crate::access::sub_nodes::{SubNode, SubNodeSet};
 use crate::engine::context;
 use crate::engine::context::{Frame, Target};
 use crate::engine::graph::epoch::{Epoch, Epochs, Tokens};
-use crate::engine::graph::header::{Header, Kind};
+use crate::engine::graph::header::Header;
 use crate::engine::graph::ids::{EpochId, NodeId, Stamp, WriterId};
 use crate::engine::graph::node::{Children, NodeRef};
 use crate::engine::graph::sched::SchedGuard;
@@ -119,7 +119,7 @@ fn written_children(
 /// Whether a reflow reruns `node`: a derived node does, but not from its own body, where it is in
 /// the chain and only its children rerun, as for a source (spec §7.4, Case W).
 fn reruns_on_reflow(node: &NodeRef, writer: Option<WriterId>) -> bool {
-    node.header().kind == Kind::Derived && writer != Some(node.header().writer)
+    node.header().is_derived() && writer != Some(node.header().writer)
 }
 
 /// Delivers a batch into `targets`, each an epoch with its base writer set (spec §7.1, §7.4);
@@ -155,7 +155,7 @@ fn deliver_framed(
     // stamp (spec §3.7 rule 5). Any other node's write stabilizes, and reaches every child.
     for (node, stamp, sub_nodes) in writes.iter_mut() {
         let header: &Header = node.header();
-        if header.kind != Kind::Source {
+        if header.has_body() {
             if header.stabilize().is_some() {
                 header.stamps.wake();
             }
@@ -378,7 +378,7 @@ fn served_by(run: &Arc<RunControl>) -> Option<(NodeRef, ServedEpochs)> {
     let node: NodeRef = run.node.upgrade()?;
     let served: Option<ServedEpochs> = {
         let guard: SchedGuard<'_> = node.header().lock_sched();
-        match &guard.run {
+        match guard.run_slot() {
             Some(slot) if slot.id == run.id() && !run.is_cancelled() => {
                 Some(slot.served.iter().map(|s: &Served| (s.epoch.clone(), s.writers.clone())).collect())
             }

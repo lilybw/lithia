@@ -227,7 +227,7 @@ impl<T: NodeValue> AnyOutput for OutputCell<T> {
 }
 
 /// A host-node's outputs, in the order it declares them.
-pub(crate) type Outputs = Box<[Arc<dyn AnyOutput>]>;
+pub(crate) type OutputCells = Box<[Arc<dyn AnyOutput>]>;
 
 /// The typed cell of the output at `index` among `outputs`.
 pub(crate) fn typed_cell<T: NodeValue>(outputs: &[Arc<dyn AnyOutput>], index: u32) -> Arc<OutputCell<T>> {

@@ -9,7 +9,7 @@ use std::sync::Arc;
 use crate::engine::context;
 use crate::engine::graph::header::{Header, phase};
 use crate::engine::graph::ids::NodeId;
-use crate::engine::graph::node::{ChangeSender, NodeRef, Parents, WeakNodeRef};
+use crate::engine::graph::node::{ChangeSender, NodeRef, WeakNodeRef};
 use crate::engine::graph::sched::{LetGo, SchedGuard};
 use crate::engine::lifetime::support;
 use crate::engine::lifetime::teardown::detach;
@@ -53,7 +53,7 @@ pub(crate) fn dispose_unchecked(root: &NodeRef) {
             continue;
         }
         let all_freed: bool = header
-            .parent_ids
+            .parent_ids()
             .iter()
             .all(|parent: &NodeId| freed_ids.contains(parent) || is_ghost_parent(node, *parent));
         if all_freed {
@@ -83,14 +83,14 @@ pub(crate) fn dispose_unchecked(root: &NodeRef) {
     }
     let (orphans, late): (Vec<NodeRef>, Vec<NodeRef>) = late.into_iter().partition(|node: &NodeRef| {
         node.header()
-            .parent_ids
+            .parent_ids()
             .iter()
             .all(|parent: &NodeId| freed_ids.contains(parent) || is_ghost_parent(node, *parent))
     });
     survivors.extend(late);
     let reruns: Vec<WeakNodeRef> = survivors
         .iter()
-        .filter(|node: &&NodeRef| node.header().parent_ids.iter().any(|parent: &NodeId| freed_ids.contains(parent)))
+        .filter(|node: &&NodeRef| node.header().parent_ids().iter().any(|parent: &NodeId| freed_ids.contains(parent)))
         .map(Arc::downgrade)
         .collect();
     drop(closure);
@@ -103,7 +103,9 @@ pub(crate) fn dispose_unchecked(root: &NodeRef) {
 }
 
 fn is_ghost_parent(node: &NodeRef, parent: NodeId) -> bool {
-    let parents: MutexGuard<'_, Option<Parents>> = node.header().parents.lock();
+    let Some(parents) = node.header().lock_parents() else {
+        return false;
+    };
     parents
         .as_ref()
         .and_then(|list: &Vec<NodeRef>| list.iter().find(|p: &&NodeRef| p.header().id == parent))

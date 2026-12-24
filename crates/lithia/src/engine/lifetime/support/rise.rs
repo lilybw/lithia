@@ -150,7 +150,7 @@ pub(super) fn out_edges(header: &Header, sched: &mut SchedGuard<'_>, out: &mut V
     out.extend(sched.children());
     out.extend(sched.creations().cloned());
     if sched.registered {
-        out.extend(header.targets.iter().filter_map(WeakNodeRef::upgrade));
+        out.extend(header.targets().iter().filter_map(WeakNodeRef::upgrade));
     }
     let mut at: usize = from;
     while at < out.len() {

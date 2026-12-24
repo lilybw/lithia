@@ -77,7 +77,7 @@ fn subtree_quiet(root: &NodeRef) -> bool {
         let reached: Vec<NodeRef> = header.lock_sched().trace.reached();
         stack.extend(header.subscribers());
         stack.extend(reached);
-        stack.extend(header.targets.iter().filter_map(WeakNodeRef::upgrade));
+        stack.extend(header.targets().iter().filter_map(WeakNodeRef::upgrade));
         closure.insert(header.id, node);
     }
     // A settled wave synchronizes with nothing a word's reader loads, so the nodes' locks come after.

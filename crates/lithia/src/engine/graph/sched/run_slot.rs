@@ -7,7 +7,7 @@ use std::sync::Arc;
 
 use crate::engine::graph::epoch::Epoch;
 use crate::engine::graph::ids::{EpochId, RunId, Stamp};
-use crate::engine::graph::sched::Sched;
+use crate::engine::graph::sched::RunSchedule;
 use crate::engine::graph::sets::WriterSet;
 use crate::engine::run::control::RunControl;
 
@@ -54,7 +54,7 @@ pub(crate) fn merge_served(list: &mut ServedList, incoming: Served) {
     }
 }
 
-impl Sched {
+impl RunSchedule {
     /// The unreleased record a run, or the handover to the next run, holds for `epoch`.
     pub(crate) fn owed_mut(&mut self, epoch: EpochId) -> Option<&mut Served> {
         if let Some(slot) = self.run.as_mut()
