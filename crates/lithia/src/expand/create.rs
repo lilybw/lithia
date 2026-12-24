@@ -122,7 +122,7 @@ where
     };
     // Every node has its state and error stamps, and a node a crate gives parts their stamps too; it starts `Pending`
     // if it has a body. A host-node's outputs keep their own stamps, so its parts are its outputs (spec §7.6).
-    let parts: u8 = if outputs.is_empty() { options.sub_nodes.unwrap_or(0) } else { 0 };
+    let parts: u8 = if outputs.is_empty() { options.parts.unwrap_or(0) } else { 0 };
     let stamps: Arc<SubNodeStamps> = SubNodeStamps::new(parts, has_body);
     let owned: Parents = parents.iter().map(|p: &&NodeRef| (*p).clone()).collect();
     let chain_root: ChainRoot = ChainRoot::of(&owned, edges.len() > 1 || options.shape.whole_batches());
