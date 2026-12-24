@@ -67,12 +67,13 @@ jobs:
         if: matrix.suite == 'tests' && matrix.os == 'ubuntu-latest'
         run: cargo fmt --all --check
 
-      - name: Harness tools, the code's citations of the spec, and the kept mutations' targets
+      - name: Harness tools, the code's citations of the spec, and the kept and TLA+ mutations' targets
         if: matrix.suite == 'tests' && matrix.os == 'ubuntu-latest'
         run: |
           python3 -m unittest discover -s tools -q
           python3 .github/scripts/spec_refs.py --check
           python3 .github/scripts/mutations.py --check
+          python3 .github/scripts/tla_mutations.py --check
 
       - name: The Solid runner's TypeScript, and the cases it reads
         if: matrix.suite == 'tests' && matrix.os == 'ubuntu-latest'

@@ -5,8 +5,9 @@
 """Replays the rules the mutation tables of docs/tla/README.md undo, each in a copy of docs/tla, and
 checks that TLC finds a violation on the row's model. The working tree is never changed.
 
-  tla_mutations.py [--list] [--minutes M] [--models MODEL... | --tier TIER --jobs N] [ID ...]
+  tla_mutations.py [--check] [--list] [--minutes M] [--models MODEL... | --tier TIER --jobs N] [ID ...]
 
+`--check` names each mutation whose text a spec no longer holds once, and exits 1 if there is one;
 `--list` checks that every mutation applies and prints it; `--models` checks each mutation against those
 models instead of its own (an argument naming a mutation is an ID wherever it stands); `--tier` runs each
 mutation on the models of counts.tsv's tiers until one catches it, its own model's rows first, N mutations
@@ -287,17 +288,18 @@ MUTATIONS: list[SpecMutation] = [
     # error stamps, which were status stamps then.
     SpecMutation(
         "S37", "A release to a sub-node reader carries the change of the sub-nodes it reads", "Scheduling.tla",
-        r"Seen(c, q, ca) == IF Filtered(c, q) /\ ca > 0", r"Seen(c, q, ca) == IF FALSE /\ ca > 0",
+        lines("Seen(c, q, ca, si) ==", r"    IF Filtered(c, q) /\ ca > 0"),
+        lines("Seen(c, q, ca, si) ==", r"    IF FALSE /\ ca > 0"),
         "MCSubNodesDerived", "SubNodesPrecise",
     ),
     SpecMutation(
         "S38", "The same, but no change at all reaches a sub-node reader", "Scheduling.tla",
-        r"IF nw < ca /\ nw <= ranAt[c] THEN 0 ELSE Min(nw, ca)", r"IF TRUE THEN 0 ELSE Min(nw, ca)",
+        r"IF ~brings /\ nw <= ranAt[c] THEN 0 ELSE Min(nw, ca)", r"IF TRUE THEN 0 ELSE Min(nw, ca)",
         "MCSubNodesDerived", "AbsorbedReleased",
     ),
     SpecMutation(
         "S39", "The same", "Scheduling.tla",
-        r"IF nw < ca /\ nw <= ranAt[c] THEN 0 ELSE Min(nw, ca)", r"IF TRUE THEN 0 ELSE Min(nw, ca)",
+        r"IF ~brings /\ nw <= ranAt[c] THEN 0 ELSE Min(nw, ca)", r"IF TRUE THEN 0 ELSE Min(nw, ca)",
         "MCSubNodes", "AbsorbedReleased",
     ),
     SpecMutation(
@@ -309,7 +311,7 @@ MUTATIONS: list[SpecMutation] = [
     SpecMutation(
         "S41", "A release hands none only if the read sub-nodes' change is older than its own, as well as seen",
         "Scheduling.tla",
-        r"IF nw < ca /\ nw <= ranAt[c] THEN 0", r"IF nw <= ranAt[c] THEN 0",
+        r"IF ~brings /\ nw <= ranAt[c] THEN 0", r"IF nw <= ranAt[c] THEN 0",
         "MCSubNodesAsync", "AbsorbedReleased",
     ),
     SpecMutation(
@@ -324,12 +326,12 @@ MUTATIONS: list[SpecMutation] = [
     ),
     SpecMutation(
         "S44", "A child naming no sub-nodes of a node that stabilizes reads its sub-nodes alone", "Scheduling.tla",
-        r"THEN LET nw == Newest(q, EffReads(c, q)) IN", r"THEN LET nw == Newest(q, ReadsOf(c, q)) IN",
+        r"THEN LET nw == Newest(q, EffReads(c, q))", r"THEN LET nw == Newest(q, ReadsOf(c, q))",
         "MCSubNodesFlickerFail", "ScopeConsistent",
     ),
     SpecMutation(
         "S45", "The same", "Scheduling.tla",
-        r"THEN LET nw == Newest(q, EffReads(c, q)) IN", r"THEN LET nw == Newest(q, ReadsOf(c, q)) IN",
+        r"THEN LET nw == Newest(q, EffReads(c, q))", r"THEN LET nw == Newest(q, ReadsOf(c, q))",
         "MCSubNodesFlickerSource", "AbsorbedReleased",
     ),
     SpecMutation(
@@ -403,7 +405,8 @@ MUTATIONS: list[SpecMutation] = [
     ),
     SpecMutation(
         "S49", "A release to a sub-node reader carries the change of the sub-nodes it reads (S37)", "Scheduling.tla",
-        r"Seen(c, q, ca) == IF Filtered(c, q) /\ ca > 0", r"Seen(c, q, ca) == IF FALSE /\ ca > 0",
+        lines("Seen(c, q, ca, si) ==", r"    IF Filtered(c, q) /\ ca > 0"),
+        lines("Seen(c, q, ca, si) ==", r"    IF FALSE /\ ca > 0"),
         "MCSubNodesCut", "SubNodesPrecise",
     ),
     SpecMutation(
@@ -532,8 +535,8 @@ MUTATIONS: list[SpecMutation] = [
     SpecMutation(
         "S73", "A reader of a node's state or error takes from a release only the change of the stamp it reads",
         "Scheduling.tla",
-        r"THEN LET nw == Newest(q, EffReads(c, q)) IN",
-        r"THEN LET nw == Newest(q, IF EffReads(c, q) \subseteq StabilizedStamps THEN StabilizedStamps ELSE EffReads(c, q)) IN",
+        r"THEN LET nw == Newest(q, EffReads(c, q))",
+        r"THEN LET nw == Newest(q, IF EffReads(c, q) \subseteq StabilizedStamps THEN StabilizedStamps ELSE EffReads(c, q))",
         "MCFlickerApart", "SubNodesPrecise",
     ),
     # Scheduling: flicker suppression (FlickerSuppression, ReadsStabilized; spec 3.4, 7.6, 9.2).
@@ -897,7 +900,27 @@ def tier_main(chosen: list[SpecMutation], tiers: list[str], jobs: int, minutes: 
     return 0
 
 
+def stale() -> list[str]:
+    """Each mutation that no longer applies to its spec, or whose id repeats."""
+    seen: set[str] = set()
+    found: list[str] = []
+    for m in MUTATIONS:
+        try:
+            apply(m, (TLA / m.file).read_text(encoding="utf-8"))
+        except ValueError as error:
+            found.append(str(error))
+        if m.id in seen:
+            found.append(f"{m.id}: the id repeats")
+        seen.add(m.id)
+    return found
+
+
 def main(argv: list[str]) -> int:
+    if "--check" in argv:
+        problems: list[str] = stale()
+        for problem in problems:
+            print(f"stale mutation {problem}")
+        return 1 if problems else 0
     known: set[str] = {m.id for m in MUTATIONS}
     ids: list[str] = []
     models: list[str] = []
