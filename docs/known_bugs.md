@@ -59,7 +59,8 @@ None.
   inline, place counts of unkeyed creations at one site, drops grouped by runtime, and parents released
   without the worklist (the 20 002-node chain frees without recursion either way).
 - The cargo-mutants review of 2026-12-21 (the extended run of a07bcef, which left 340 distinct mutants alive of about 2 960
-  tested) caught 139 of them with new tests, left out 115 as unable to change what lithia does and leaves 86 alive.
+  tested) caught 139 of them with new tests, left out 115 as unable to change what lithia does and leaves 85 alive;
+  `refresh`'s kill, alive then, is caught by the test of a keyed block restarted while it runs.
   The alive ones need an interleaving, a state a test cannot make, or a code path that two routes share:
   `deliver_framed` and `served_by` (an unframed write under way beside a seed, Case N, and a run another thread
   superseded, which loom's `creation` model and the TLA+ models check), the carry of `release_children` to the
@@ -70,7 +71,7 @@ None.
   partition of children linked while a parent is disposed, which they find the parent closed for anyway;
   `SharedKey::drop` and `Inputs::release`, which hand a key's copies to the drop gather, and `Detached::release`,
   whose chain frees without recursion at any depth a test builds; `link`'s `standing` for a child whose creator is
-  let go of, `AfterUnlock::resume`, `refresh`'s kill and `keep_lineage` above, `publish_host` below, and the `open` of the
+  let go of, `AfterUnlock::resume`, `keep_lineage` above, `publish_host` below, and the `open` of the
   fast path, whose guards a second thread's run reaches. A key a run creates twice at one site was reported twice,
   by the lookup that found the first and again as the second joined its creator; it is reported once now. The groups
   of `op.rs`, `rise.rs`, `trial.rs` and `counts.rs` below are as the rc.3 reviews left them.
@@ -82,10 +83,9 @@ None.
   nodes, and its run-now branch is reached only outside an operation, which both callers hold) change when a
   node is freed or started, which only an interleaving or a lock held shows. `note_candidate` (6) is reached
   only when a trial hands on a fall a claimed node owes. The TLA+ and loom models check those paths.
-- The rc.3 review of `expand/create.rs`, `engine/graph/node.rs`, `engine/word.rs` and `engine/sync.rs` leaves four mutants alive, all
+- The rc.3 review of `expand/create.rs`, `engine/graph/node.rs`, `engine/word.rs` and `engine/sync.rs` leaves three mutants alive, all
   in `new_node` and `refresh`. A reclaimed keyed node keeps its lineage in its creator's record (`keep_lineage`),
-  which only a third run of the creator finds, and which names no writer any test sees. A refreshed async node's old
-  block also stops by another way, so skipping the kill (`==` to `!=` in `refresh`) changes no test's result. The
+  which only a third run of the creator finds, and which names no writer any test sees. The
   initial stabilized state of a node (`!=` to `==` beside `SubNodeStamps::new`) matters only to the first comparison
   of what the node stabilizes for its children. A derived or async node makes that comparison during its creation, before any
   reader of its state exists, so no reader sees the stamp it takes or skips. A source makes it at its disposal,
