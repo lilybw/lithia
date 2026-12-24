@@ -195,16 +195,33 @@ MUTATIONS: list[Mutation] = [
     Mutation(
         "K11", "A cut rerun of a block that has started leaving what it wrote for the next block to leave alone",
         "crates/lithia/src/engine/protocol/propagate.rs",
-        "        if header.is_async_source() && !node.has_unstarted_block() {\n            return;\n",
+        "        if header.is_async_source() && !(node.has_unstarted_block() && current == rerun.run_at_cut) {\n"
+        "            return;\n",
         "        if false {\n            return;\n",
-        "edge", "a_block_refused_in_one_propagation_window_and_started_from_another_costs_the_next_block_no_write",
+        "lib", "a_cut_rerun_that_comes_once_its_block_was_replaced_starts_nothing_and_leaves_nothing",
     ),
     Mutation(
         "K12", "A write overtaking a block keeping what its cut rerun was to leave alone for the next block",
         "crates/lithia/src/engine/protocol/lifecycle.rs",
-        "            Some(creations) if !node.has_unstarted_block() => Some(std::mem::take(&mut creations.suppress_in)),\n",
-        "",
+        "            .map(|creations: &mut CreatorState| creations.cut_rerun_windows.take_overtaken(current));\n",
+        "            .map(|_: &mut CreatorState| Vec::new());\n        let _ = current;\n",
         "lib", "a_write_that_overtakes_a_block_drops_what_the_blocks_cut_rerun_was_to_leave_alone",
+    ),
+    Mutation(
+        "K13", "What a cut rerun was to leave alone taken by a run it was not left for, as a block that replaced the "
+        "one refused, whose writes there are then dropped (spec §7.4, §8)",
+        "crates/lithia/src/engine/graph/scheduling/mod.rs",
+        "        (std::mem::take(&mut self.windows), id.follows(self.after))\n",
+        "        (std::mem::take(&mut self.windows), id != self.after)\n",
+        "lib", "what_a_blocks_cut_rerun_was_to_leave_alone_is_no_later_blocks",
+    ),
+    Mutation(
+        "K14", "A cut rerun seeded for the block a keyed refresh brought after the one refused, and leaving it what "
+        "that one's rerun was to leave alone (spec §7.4, §8)",
+        "crates/lithia/src/engine/protocol/propagate.rs",
+        "        if header.is_async_source() && !(node.has_unstarted_block() && current == rerun.run_at_cut) {\n",
+        "        if header.is_async_source() && !node.has_unstarted_block() {\n",
+        "lib", "a_cut_rerun_that_comes_once_its_block_was_replaced_starts_nothing_and_leaves_nothing",
     ),
     Mutation(
         "K6", "A refresh delivered after its block started superseding that block's run, whose item is lost",

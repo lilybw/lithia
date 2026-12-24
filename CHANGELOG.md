@@ -306,6 +306,7 @@ verification details, benchmark history and this changelog kept beside it. Versi
 | 7 | The section opens with the six rules that sum up how lithia runs: items, framed writes and their propagation windows, one run per window once every framed parent has settled, equal items, supersession, and the end of a write cycle. Its parts name the rule they serve | maintainer |
 | 4.7, 7.3, 8 | Corrected: a block that had emitted and is then replaced by a keyed refresh leaves its node `Ready` with its last value until the new block's run suspends, as any rerun of a `Ready` node does, and a node that was `Pending` stays `Pending`; the text said `Pending` for both | review |
 | 11.4 | Corrected: an emit ends a replacement run's protection after the release of the poll that made it, as 7.3 says, where the summary of the models and `docs/tla/README.md` still said as it commits | review |
+| 7.4, 8 | Fixed: a keyed async source block could take what the cut rerun of the block before it was to leave alone, and its writes to those nodes were dropped as if equal. The rerun, started once the propagation window of the cut had settled, took any block that had not started for the one refused, the next refresh's too, and a write that overtook the refused block left the list to a block a refresh brought before the writer stopped the first. A rerun and what it leaves alone now belong to the run that follows the node's run id at the cut, which a start, a write and a keyed refresh each move | the stress run of the edge tests (1 run in 700), review |
 
 ## 0.4.0
 

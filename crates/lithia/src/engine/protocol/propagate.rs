@@ -10,10 +10,10 @@ use crate::access::sub_nodes::SubNode;
 use crate::api::options::resilience::{Fails, Resilience};
 use crate::engine::diag::DiagnosticAfterUnlock;
 use crate::engine::graph::header::{Header, phase};
-use crate::engine::graph::ids::{NodeId, PropagationWindowId, Stamp};
+use crate::engine::graph::ids::{NodeId, PropagationWindowId, RunId, Stamp};
 use crate::engine::graph::node::{NodeRef, Parents, Readers};
 use crate::engine::graph::parts::Edge;
-use crate::engine::graph::propagation_window::PropagationWindow;
+use crate::engine::graph::propagation_window::{PropagationWindow, PropagationWindows};
 use crate::engine::graph::scheduling::entries::{OpenEntry, RunReason};
 use crate::engine::graph::scheduling::run_slot::{ServedList, ServedPropagationWindow, merge_served};
 use crate::engine::graph::scheduling::{RunSchedule, SchedulingLockGuard, SchedulingState};
@@ -32,6 +32,8 @@ pub(super) struct CutRerun {
     pub(super) node: crate::engine::graph::node::WeakNodeRef,
     pub(super) window: std::sync::Weak<PropagationWindow>,
     pub(super) writers: WriterSet,
+    /// The node's run id as it was cut: an async source's block is the one refused only while it has not moved.
+    pub(super) run_at_cut: RunId,
 }
 
 /// Opens an entry on every node downstream of `root` in `window`, through `readers`, the edges to its sub-nodes its
@@ -97,15 +99,17 @@ pub(super) fn rerun_cut(rerun: CutRerun) {
     if header.is_ghost() {
         return;
     }
-    {
+    let overtaken: PropagationWindows = {
         let mut guard: SchedulingLockGuard<'_> = header.lock_scheduling();
-        // A block runs once: one that started from another propagation window, or that a write overtook, has no rerun
-        // to take what it would leave alone, and the next block would (spec §8).
-        if header.is_async_source() && !node.has_unstarted_block() {
+        let current: RunId = header.current_run.load(Ordering::SeqCst);
+        // A block runs once: one that started from another propagation window, or that a write or a keyed refresh
+        // overtook, has no rerun, and the block that replaced it is not the one refused (spec §8).
+        if header.is_async_source() && !(node.has_unstarted_block() && current == rerun.run_at_cut) {
             return;
         }
-        guard.creations_mut().suppress_in.push(parent.clone());
-    }
+        guard.creations_mut().cut_rerun_windows.leave(parent.clone(), current)
+    };
+    drop(overtaken);
     let window: Arc<PropagationWindow> = PropagationWindow::child(&parent);
     let mut work: AfterUnlock = AfterUnlock::default();
     let held: bool = seed(&node, &window, &rerun.writers.without(Some(header.writer)), Seed::Rerun, &mut work);
@@ -324,6 +328,7 @@ pub(super) fn decide(
             node: Arc::downgrade(node),
             window: Arc::downgrade(&entry.window),
             writers: entry.writers.clone(),
+            run_at_cut: header.current_run.load(Ordering::SeqCst),
         });
         settle(node, sched, window, work);
         return false;

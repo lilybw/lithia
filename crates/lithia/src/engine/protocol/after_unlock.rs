@@ -535,7 +535,7 @@ mod tests {
             |work: &mut AfterUnlock, counted: &Counted| {
                 let (node, window): (WeakNodeRef, std::sync::Weak<PropagationWindow>) =
                     (Arc::downgrade(&counted.node()), Arc::downgrade(&counted.windows[0]));
-                work.cut_reruns.push(CutRerun { node, window, writers: WriterSet::default() });
+                work.cut_reruns.push(CutRerun { node, window, writers: WriterSet::default(), run_at_cut: RunId::NONE });
             },
             |work: &mut AfterUnlock, counted: &Counted| work.stabilized.push(counted.node().header().stamps.clone()),
         ];
@@ -589,6 +589,7 @@ mod tests {
                         node: Arc::downgrade(&node),
                         window: std::sync::Weak::new(),
                         writers: WriterSet::default(),
+                        run_at_cut: RunId::NONE,
                     });
                 }),
             ),

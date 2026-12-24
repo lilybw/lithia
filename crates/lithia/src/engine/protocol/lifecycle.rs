@@ -104,11 +104,16 @@ pub(crate) fn start_run(
                 sched.body_run_state().whole_deferred = 0;
                 control.set_id(id);
                 control.set_scope(&served[0].window.scope);
-                if sched.creations.as_deref().is_some_and(|creations: &CreatorState| !creations.suppress_in.is_empty())
-                {
+                let cut_rerun: bool;
+                (suppress_from, cut_rerun) = match sched.creations.as_deref_mut() {
+                    Some(creations) => creations.cut_rerun_windows.take_for(id),
+                    None => (Vec::new(), false),
+                };
+                // Only the run a cut rerun was left for leaves anything alone: a block that replaced the one refused
+                // writes as any first run (spec §7.4, §8).
+                if cut_rerun && !suppress_from.is_empty() {
                     // What the lineage wrote there by now: a run cut by a write from its own task
                     // may record its earlier writes only after the cut (spec §7.4, Case AA).
-                    suppress_from = std::mem::take(&mut sched.creations_mut().suppress_in);
                     let mut suppress: Vec<NodeId> = Vec::new();
                     for window in &suppress_from {
                         for written in window.written_by(header.writer) {
@@ -616,10 +621,11 @@ pub(crate) fn kill_overtaken_run(node: &NodeRef) {
     let (control, unsuppressed): (Option<Arc<RunControl>>, Option<PropagationWindows>) = {
         let mut guard: SchedulingLockGuard<'_> = node.header().lock_scheduling();
         // The block a cut rerun was to start may be the one overtaken: what that run was to leave alone goes with it.
-        let unsuppressed: Option<PropagationWindows> = match guard.creations.as_deref_mut() {
-            Some(creations) if !node.has_unstarted_block() => Some(std::mem::take(&mut creations.suppress_in)),
-            _ => None,
-        };
+        let current: RunId = node.header().current_run.load(Ordering::SeqCst);
+        let unsuppressed: Option<PropagationWindows> = guard
+            .creations
+            .as_deref_mut()
+            .map(|creations: &mut CreatorState| creations.cut_rerun_windows.take_overtaken(current));
         let control: Option<Arc<RunControl>> = guard
             .run_slot()
             .filter(|slot: &&RunSlot| is_overtaken(node.header(), slot.id))
@@ -1190,11 +1196,95 @@ mod tests {
             crate::engine::graph::propagation_window::PropagationWindow::root(
                 &crate::engine::graph::scope::Scope::new(),
             );
-        node.header().lock_scheduling().creations_mut().suppress_in.push(cut_in);
+        let unstarted: RunId = node.header().current_run.load(Ordering::SeqCst);
+        drop(node.header().lock_scheduling().creations_mut().cut_rerun_windows.leave(cut_in, unstarted));
         assert!(node.has_unstarted_block());
         fed.set(1);
         assert!(!node.has_unstarted_block(), "the write took the block");
-        assert!(node.header().lock_scheduling().creations_mut().suppress_in.is_empty());
+        assert!(node.header().lock_scheduling().creations_mut().cut_rerun_windows.is_empty());
+    }
+
+    /// An async source with a block that nothing starts, and the runtime that would.
+    fn fed_by_an_unstarted_block() -> (tokio::runtime::Runtime, SourceHandle<u32>) {
+        let runtime: tokio::runtime::Runtime =
+            tokio::runtime::Builder::new_current_thread().enable_all().build().expect("a runtime");
+        // Nothing polls the runtime, so no block starts.
+        let fed: SourceHandle<u32> = {
+            let _guard: tokio::runtime::EnterGuard<'_> = runtime.enter();
+            crate::expand::create::source_async(
+                &SITE,
+                &Captured::default(),
+                0,
+                std::future::pending::<u32>(),
+                Options::new(Policies::new()),
+                |_: DefaultComparator<u32>| None,
+            )
+        };
+        (runtime, fed)
+    }
+
+    fn a_window() -> Arc<crate::engine::graph::propagation_window::PropagationWindow> {
+        crate::engine::graph::propagation_window::PropagationWindow::root(&crate::engine::graph::scope::Scope::new())
+    }
+
+    #[test]
+    fn what_a_blocks_cut_rerun_was_to_leave_alone_is_no_later_blocks() {
+        let (_runtime, fed): (tokio::runtime::Runtime, SourceHandle<u32>) = fed_by_an_unstarted_block();
+        let node: NodeRef = fed.node.erased();
+        let header: &Header = node.header();
+        let unstarted: RunId = header.current_run.load(Ordering::SeqCst);
+        drop(header.lock_scheduling().creations_mut().cut_rerun_windows.leave(a_window(), unstarted));
+        // A write took the block, and a keyed refresh brought the next before the writer came to stop the first: each
+        // moved the node's run id, and the block in place, not started yet, is the refresh's.
+        header.current_run.advance(Ordering::SeqCst);
+        header.current_run.advance(Ordering::SeqCst);
+        assert!(node.has_unstarted_block());
+        let starting: RunId = header.current_run.advance(Ordering::SeqCst);
+        let (windows, cut_rerun): (PropagationWindows, bool) =
+            header.lock_scheduling().creations_mut().cut_rerun_windows.take_for(starting);
+        assert!(!cut_rerun && windows.len() == 1, "the refresh's block would drop the writes its lineage made there");
+        // The run they were left for takes them, and the writer that comes late to stop a block drops them.
+        drop(header.lock_scheduling().creations_mut().cut_rerun_windows.leave(a_window(), starting));
+        let next: RunId = header.current_run.advance(Ordering::SeqCst);
+        assert!(header.lock_scheduling().creations_mut().cut_rerun_windows.take_for(next).1);
+        drop(header.lock_scheduling().creations_mut().cut_rerun_windows.leave(a_window(), next));
+        header.current_run.advance(Ordering::SeqCst);
+        kill_overtaken_run(&node);
+        assert!(header.lock_scheduling().creations_mut().cut_rerun_windows.is_empty());
+    }
+
+    #[test]
+    fn a_cut_rerun_that_comes_once_its_block_was_replaced_starts_nothing_and_leaves_nothing() {
+        let (_runtime, fed): (tokio::runtime::Runtime, SourceHandle<u32>) = fed_by_an_unstarted_block();
+        let node: NodeRef = fed.node.erased();
+        let header: &Header = node.header();
+        let cut_in: Arc<crate::engine::graph::propagation_window::PropagationWindow> = a_window();
+        let rerun = |run_at_cut: RunId| -> crate::engine::protocol::propagate::CutRerun {
+            crate::engine::protocol::propagate::CutRerun {
+                node: Arc::downgrade(&node),
+                window: Arc::downgrade(&cut_in),
+                writers: crate::engine::graph::sets::WriterSet::default(),
+                run_at_cut,
+            }
+        };
+        let refused: RunId = header.current_run.load(Ordering::SeqCst);
+        // The block refused started from another propagation window, and a keyed refresh has brought the next, which
+        // has not started, by the time the window it was refused in settles: each moved the node's run id.
+        header.current_run.advance(Ordering::SeqCst);
+        header.current_run.advance(Ordering::SeqCst);
+        assert!(node.has_unstarted_block());
+        crate::engine::protocol::propagate::rerun_cut(rerun(refused));
+        assert!(
+            header
+                .lock_scheduling()
+                .creations
+                .as_deref()
+                .is_none_or(|creations: &CreatorState| creations.cut_rerun_windows.is_empty()),
+            "the refresh's block would leave alone what the refused block's rerun was to, and drop its writes"
+        );
+        // The block refused, still not started, has its rerun.
+        crate::engine::protocol::propagate::rerun_cut(rerun(header.current_run.load(Ordering::SeqCst)));
+        assert!(!header.lock_scheduling().creations_mut().cut_rerun_windows.is_empty());
     }
 
     #[test]
