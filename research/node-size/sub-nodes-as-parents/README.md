@@ -11,7 +11,7 @@ nodes, and so are sub-nodes; every body is an async iterator, and an emit is a w
 | | |
 |---|---|
 | parent | `1d20236`, syntax-parts adopted: `Node<Chroma, Inputs, Outputs, Body<K>, Keyed>` |
-| branch | `a7100ad` (sub-nodes as parents), `67dd371` (emits as writes), `e82f95b` (`research-and-development` with the killed-block fix merged), `d69faa1` (doc comments of two lines, explicit names) |
+| branch | `a7100ad` (sub-nodes as parents), `67dd371` (emits as writes), `e82f95b` (`research-and-development` with the killed-block fix merged), `d69faa1` (doc comments of two lines, explicit names), `868a3a7` to `521889f` (the own value as an output), `98231bd` (the emit corrections merged), `792fbf2` (`rc4/fix/keyed-block-refresh` merged), `6f70179` (measured last) |
 | instrument | the profiling suite on the adopted line (`27c4d30`), `run.py --engine 67dd371 --against 1d20236 --own-bench --stages layout,allocations,compile`, in [profile/](profile/) |
 
 The bundle's four changes are built in three steps, each compiled, checked and committed with its spec, changelog
@@ -108,7 +108,7 @@ failed first (`crates/test/tests/edge/emits.rs`, Case BS):
 (235 974 states), whose polls emit twice, with `EmitsReachReaders` for fault 3, and `MCEmitterStarved` (791 452 states), under
 three writes, with `EmittedPollReleases` for fault 1. Undoing each fix fails its property (S85, S84).
 
-The measurements below are of `67dd371`, before these corrections.
+The tables under Measurements are of `67dd371`, before these corrections; what differs with them is given after.
 
 ## Step 3: the own value is an output, and a run may publish nothing
 
@@ -161,6 +161,17 @@ bound moves nothing. `MCEmitterTwice`, whose polls may now emit twice and return
 block that feeds its own node under a write, 33 343 states; `SupersededDiscarded` covers a stopped block's emits,
 and mutation S86 undoes that.
 
+## The two fix branches, merged
+
+- **Emit corrections** (`98231bd`): the values one emit names, `node` among them, are all compared before any lands
+  (kept mutation O9), each change's stamp noted; an emit of the own value ends a replacement run's protection once its
+  poll has released, as an output's does.
+- **`rc4/fix/keyed-block-refresh`** (`792fbf2`): a start takes its code, whether the body emits its own value, and its run
+  id together under the code's lock. A block that feeds its own node lands no emit once a refresh has replaced it, but
+  for the race `docs/known_bugs.md` names. Both branches made an empty output list no list; the parser's reading stays.
+- A run superseded within its first poll now stabilizes nothing where the poll ended it, so E11 is live only where the
+  poll suspended, and has a test of that.
+
 ## Spec
 
 §2 (change stamp), §3.1, §3.6 (now "Bodies, items and changes()", opening with the maintainer's sentence and the
@@ -206,7 +217,14 @@ cells, 24) where the box held the cells. `Release` grows from 120 to 128 bytes, 
 
 A derived node now fits mimalloc's 768-byte class, the 8 bytes syntax-parts left as a candidate.
 
-**Guard variables** (they do not decide; maintainer, 2026-12-24):
+**With step 3 and both fixes** (`6f70179`, [profile/step-3/diff.md](profile/step-3/diff.md), layout and allocations alone):
+every kind keeps the bytes and allocations above, but a finished async source block 888 (−16 against `1d20236`), whose
+run id went, and a keyed source created in a run 1 006 (−17). `Release` is 136 bytes, for the stamp a release brings its
+changes after. The `hold` program's `.text` is 1 645 731, +2.3% against `1d20236`. The runner's code size, `node!`'s
+compile time and the runtime are not measured at this head: they follow in the performance pass, against `526dc97` and
+`1d20236`.
+
+**Guard variables at `67dd371`** (they do not decide; maintainer, 2026-12-24):
 
 - **Code size,** `.text`: lithia-bench's runner 2 795 262 → 2 789 762 (−0.2%); the layout stage's `hold` program
   1 608 059 → 1 628 111 (+1.2%). Against the base, by syntax-parts' own figures (runner −0.7%, `hold` +1.7%), about
@@ -218,7 +236,7 @@ A derived node now fits mimalloc's 768-byte class, the 8 bytes syntax-parts left
   Moves both ways, up to ±30%, in forms whose expansion is the same line for line (only `outputs` grew, 220 → 222
   lines, the emit's one call): the spread of single runs here, not a trend; repeated runs would be needed to read
   a 5-10% move.
-- **Runtime:** not measured yet (lithia-bench's `spec` table, alternated with the parent, is the next step). Expected costs: a run's release builds `Readers` pairs and each edge reads its sub-node's stamp through its
+- **Runtime:** not measured (above). Expected costs: a run's release builds `Readers` pairs and each edge reads its sub-node's stamp through its
   parent's header, and each emit takes its host-node's write lock where a poll took it once.
 
 ## Bars
@@ -243,6 +261,12 @@ A derived node now fits mimalloc's 768-byte class, the 8 bytes syntax-parts left
   quick tier, 94 of 94 models; `MCEmitter` and `MCOutputsFeed` whole, recorded. Not run: the other `ci` and
   `extended` models whole (the quick tier holds their depth-bounded rows, and step 1 moves no count), Miri.
 
+- **Checks on the merged head** (`792fbf2`): `check.py full`, 823 tests, 0 failed, 1 ignored, and the loom models with the
+  fast path and without it, 90 passed each; the TLC quick tier, 97 of 97; the `MCEmitter…` models and `MCOwnFeed` whole;
+  `tla_mutations.py` S82–S86, all caught. Of the kept mutations whose code moved, W2, F1, K1–K12, E11 and W21 ran and were
+  caught; K11's test catches it in 73 runs of 200, for a reason not found yet. The other E, all O, P and N86 ones are
+  left to `extended.yml`, with every model whole, Miri and loom at bound 4.
+
 ## Decisions for the maintainer
 
 1. **Where the outputs' stamps and subscribers live.** The bundle puts a host's stamps and subscribers in its
@@ -257,3 +281,13 @@ A derived node now fits mimalloc's 768-byte class, the 8 bytes syntax-parts left
    used to be left out before it landed, so it did not.
 4. **The model's edges:** the TLA+ spec keeps one wait per parent, by the left-mover argument above, instead of
    modelling edges one by one; its counts did not move for step 1.
+5. **A completed run that emitted nothing leaves its node `Ready` with its `init`,** where an output not emitted yet
+   reads `Pending`: the node's state is its runs' state.
+6. **In a body of a written type** (`|x|: T`) that emits `node`, a unit call at the end needs its `;`, as the value a
+   body ends with is taken as a `T` first.
+7. **A write to the own value of a feed with outputs does not stop its block,** as §3.7 rule 4 has it for a host-node; a
+   feed without outputs is stopped (§7.3 item 5). A test pins each.
+8. **`emit { node }` where there is no body or no type for it:** `node!({ emit { node: 1 } })` is a compile error, as a
+   source node's value is no body; so is one in a named sub-graph whose host-node's type is not written, and a named
+   source host-node has no place to write one.
+9. **`init` is an option of a source host-node** whose body emits `node`.
