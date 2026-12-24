@@ -77,9 +77,10 @@ stood in the `Header` row for parts-per-kind's engine, which has no type of that
   largest request glibc keeps in its per-thread cache, and mimalloc's classes (1 024, 768, 640, 512, 448,
   384 bytes, …). The record-size test is re-enabled with whatever limit the adopted structure holds each
   kind to.
-- **Guard variables are held to the significance threshold** (maintainer, 2026-12-23): runtime, build time
-  and code size are each compared with the base, and a slowdown beyond 5-10% in any of them is not adopted
-  without her word. Build time is a release build of each `node!` form and the checking of a `node!` call;
+- **Guard variables are measured against the significance threshold** (maintainer, 2026-12-23): runtime,
+  build time and code size are each compared with the base, a difference beyond 5-10% is significant, and
+  until the hardening and performance rounds before 1.0.0 none of them decides (maintainer, 2026-12-24):
+  simplicity and consistency come first. Build time is a release build of each `node!` form and the checking of a `node!` call;
   code size is the `.text` of the bench runner and the hold program; runtime is lithia-bench, the median of
   at least three alternated runs per engine, naming the rows that swing as much within one engine. Instructions
   under callgrind (exact; a move beyond 1% is reported) and allocations and bytes per iteration (exact at 1 CPU

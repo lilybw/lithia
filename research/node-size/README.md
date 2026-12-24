@@ -105,3 +105,10 @@ check; they added `expand/inferred.rs` and left every engine type as it was.
 
 [^cores]: Whether the memory each creation touches is what creations on many cores wait for (spec §15) would
     need a 16-core machine; it is not a priority of this round.
+
+## Decisions
+
+- 2026-12-24, syntax-parts adopted (maintainer): the record `Node<Chroma, Inputs, Outputs, Body<K>, Keyed>`,
+  with its 13.7% slower protocol overhead against the base accepted. Performance does not decide until the
+  hardening and performance rounds before 1.0.0. The creation data stays inline, a candidate for boxing.
+  sub-nodes-as-parents follows on the adopted record.
