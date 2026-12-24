@@ -162,6 +162,27 @@ MUTATIONS: list[Mutation] = [
         "edge", "a_block_replaced_within_its_first_poll_leaves_its_node_pending",
     ),
     Mutation(
+        "K10", "A run superseded within its first poll stabilizing `Ready`, with the error the node had",
+        "crates/lithia/src/engine/protocol/lifecycle.rs",
+        "                    if superseded && first && !suspended { Stamp::NONE } else { header.stabilize() };\n",
+        "                    header.stabilize();\n",
+        "lib", "a_block_replaced_within_its_first_poll_is_stabilized_pending_and_never_ready_first",
+    ),
+    Mutation(
+        "K11", "A cut rerun of a block that has started leaving what it wrote for the next block to leave alone",
+        "crates/lithia/src/engine/protocol/propagate.rs",
+        "        if header.is_async_source() && !node.has_unstarted_block() {\n            return;\n",
+        "        if false {\n            return;\n",
+        "edge", "a_block_refused_in_one_epoch_and_started_from_another_costs_the_next_block_no_write",
+    ),
+    Mutation(
+        "K12", "A write overtaking a block keeping what its cut rerun was to leave alone for the next block",
+        "crates/lithia/src/engine/protocol/lifecycle.rs",
+        "            Some(creations) if !node.has_unstarted_block() => Some(std::mem::take(&mut creations.suppress_in)),\n",
+        "",
+        "lib", "a_write_that_overtakes_a_block_drops_what_the_blocks_cut_rerun_was_to_leave_alone",
+    ),
+    Mutation(
         "K6", "A refresh delivered after its block started superseding that block's run, whose item is lost",
         "crates/lithia/src/engine/protocol/propagate.rs",
         "        node.has_unstarted_block()\n",
@@ -176,13 +197,13 @@ MUTATIONS: list[Mutation] = [
         "edge", "a_stalled_writer_stops_only_the_block_its_write_overtook",
     ),
     Mutation(
-        "K8", "A keyed refresh moving the run id past the running block apart from bringing the new one",
+        "K8", "A keyed refresh moving the run id apart from bringing the new block, past the run that took it",
         "crates/lithia/src/engine/protocol/reclaim.rs",
-        "            let mut code: MutexGuard<'_, BodyAndComparator<K>> = code.lock();\n"
-        "            if header.is_async_source() {\n",
+        "            std::mem::replace(&mut code.body, body)\n",
+        "            let old: BodySlot<K> = std::mem::replace(&mut code.body, body);\n            drop(code);\n"
         "            if header.is_async_source() {\n                header.runs.advance(Ordering::SeqCst);\n            }\n"
-        "            let mut code: MutexGuard<'_, BodyAndComparator<K>> = code.lock();\n            if false {\n",
-        "loom", "a_refreshed_block_runs_once_and_delivers_whenever_it_starts",
+        "            old\n",
+        "loom", "a_block_refreshed_as_its_run_starts_is_not_overtaken_by_its_own_refresh",
     ),
     Mutation(
         "K9", "A write leaving the block it overtook before its start to run", "crates/lithia/src/engine/graph/node.rs",
@@ -487,8 +508,8 @@ MUTATIONS: list[Mutation] = [
         "P8", "A suspended async run's pending never stabilized, so a reader of the state never sees an async cell "
         "pending",
         "crates/lithia/src/engine/protocol/lifecycle.rs",
-        "                if matches!(outcome, PollOutcome::Suspended { .. }) || is_overtaken(header, shared.id()) {\n",
-        "                if is_overtaken(header, shared.id()) {\n",
+        "                if suspended {\n                    header.show_pending();\n",
+        "                if false {\n                    header.show_pending();\n",
         "edge", "a_reader_of_the_state_sees_an_async_cell_pending_then_ready",
     ),
     Mutation(

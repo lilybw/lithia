@@ -85,8 +85,16 @@ pub(super) fn rerun_cut(rerun: CutRerun) {
     if header.is_ghost() {
         return;
     }
+    {
+        let mut guard: SchedGuard<'_> = header.lock_sched();
+        // A block runs once: one that started from another epoch, or that a write overtook, has no rerun to take what
+        // it would leave alone, and the next block would (spec §8).
+        if header.is_async_source() && !node.has_unstarted_block() {
+            return;
+        }
+        guard.creations_mut().suppress_in.push(parent.clone());
+    }
     let epoch: Arc<Epoch> = Epoch::child(&parent);
-    header.lock_sched().creations_mut().suppress_in.push(parent.clone());
     let mut work: AfterUnlock = AfterUnlock::default();
     let held: bool = seed(&node, &epoch, &rerun.writers.without(Some(header.writer)), Seed::Rerun, &mut work);
     let holds: [(NodeId, EpochId); 1] = [(header.id, epoch.id)];

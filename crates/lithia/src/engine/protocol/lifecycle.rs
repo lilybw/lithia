@@ -219,14 +219,19 @@ pub(crate) fn after_poll(
         match guard.run_slot() {
             Some(slot) if slot.id == shared.id() => {
                 // A run's passing `Pending` is no state unless the poll leaves the run suspended, which only the
-                // current run shows, or the run was a block a refresh replaced, whose item is still owed (spec §7.6, §8).
-                if matches!(outcome, PollOutcome::Suspended { .. }) || is_overtaken(header, shared.id()) {
+                // current run shows (spec §7.6).
+                let suspended: bool = matches!(outcome, PollOutcome::Suspended { .. });
+                if suspended {
                     header.show_pending();
                 }
+                let superseded: bool =
+                    slot.restart || shared.is_cancelled() || (!suspended && is_overtaken(header, shared.id()));
                 // A node stabilizes a changed state or error with its release, or through child epochs after its first
                 // poll; a run that fails after releasing its epochs reaches its children through child epochs (spec
-                // §9.2).
-                let stabilized: Stamp = header.stabilize();
+                // §9.2). One superseded within its first poll leaves both to its end or its successor: until then the node
+                // holds neither what it last stabilized nor `Ready`, and may still hold an error.
+                let stabilized: Stamp =
+                    if superseded && first && !suspended { Stamp::NONE } else { header.stabilize() };
                 let stabilizes: bool = (failed || stabilized.is_some()) && !first;
                 // The served epochs are copied only when there is something to deliver into them.
                 let delivers: bool = !batch.is_empty() || (!first && (own_stamp.is_some() || stabilizes));
@@ -245,7 +250,7 @@ pub(crate) fn after_poll(
                 } else {
                     Vec::new()
                 };
-                Some((served, released, slot.restart || shared.is_cancelled(), stabilized, stabilizes))
+                Some((served, released, superseded, stabilized, stabilizes))
             }
             _ => None,
         }
@@ -587,13 +592,20 @@ pub(crate) fn abandon(node: &NodeRef, shared: &Arc<RunControl>) -> Tokens {
 /// Stops an async source's running block if a write or a keyed refresh has overtaken it; a block started since is left
 /// alone, however late the caller comes (spec §7.3 item 5, §8).
 pub(crate) fn kill_overtaken_run(node: &NodeRef) {
-    let shared: Option<Arc<RunControl>> = {
-        let guard: SchedGuard<'_> = node.header().lock_sched();
-        guard
+    let (shared, unsuppressed): (Option<Arc<RunControl>>, Option<Epochs>) = {
+        let mut guard: SchedGuard<'_> = node.header().lock_sched();
+        // The block a cut rerun was to start may be the one overtaken: what that run was to leave alone goes with it.
+        let unsuppressed: Option<Epochs> = match guard.creations.as_deref_mut() {
+            Some(creations) if !node.has_unstarted_block() => Some(std::mem::take(&mut creations.suppress_in)),
+            _ => None,
+        };
+        let shared: Option<Arc<RunControl>> = guard
             .run_slot()
             .filter(|slot: &&RunSlot| is_overtaken(node.header(), slot.id))
-            .map(|slot: &RunSlot| slot.shared.clone())
+            .map(|slot: &RunSlot| slot.shared.clone());
+        (shared, unsuppressed)
     };
+    drop(unsuppressed);
     if let Some(shared) = shared {
         shared.cancel();
         diag::Diag::Superseded { site: node.header().site, run: shared.id() }.emit();
@@ -1092,6 +1104,8 @@ mod tests {
             }
             drain(work);
             assert_eq!(node.header().phase() & phase::PENDING == 0, ended, "{run:?} of {runs:?}");
+            let shown: bool = node.header().phase() & phase::STABILIZED_PENDING != 0;
+            assert_eq!(shown, !ended, "a pending it leaves shows, though the run never suspended: {run:?} of {runs:?}");
         }
     }
 
@@ -1112,6 +1126,30 @@ mod tests {
         assert_eq!(header.state(), State::Pending);
         assert!(header.stabilized_error().is_some(), "the error stands until the next success");
         assert_eq!(*stabilizes.borrow(), 1, "its end stabilized a state between `Failed` and `Pending`");
+    }
+
+    #[test]
+    fn a_write_that_overtakes_a_block_drops_what_the_blocks_cut_rerun_was_to_leave_alone() {
+        let runtime: tokio::runtime::Runtime =
+            tokio::runtime::Builder::new_current_thread().enable_all().build().expect("a runtime");
+        // Nothing polls the runtime, so the block does not start.
+        let _guard: tokio::runtime::EnterGuard<'_> = runtime.enter();
+        let fed: SourceHandle<u32> = crate::expand::create::source_async(
+            &SITE,
+            &Captured::default(),
+            0,
+            std::future::pending::<u32>(),
+            Options::new(Policies::new()),
+            |_: DefaultComparator<u32>| None,
+        );
+        let node: NodeRef = fed.node.erased();
+        let cut_in: Arc<crate::engine::graph::epoch::Epoch> =
+            crate::engine::graph::epoch::Epoch::root(&crate::engine::graph::scope::Scope::new());
+        node.header().lock_sched().creations_mut().suppress_in.push(cut_in);
+        assert!(node.has_unstarted_block());
+        fed.set(1);
+        assert!(!node.has_unstarted_block(), "the write took the block");
+        assert!(node.header().lock_sched().creations_mut().suppress_in.is_empty());
     }
 
     #[test]

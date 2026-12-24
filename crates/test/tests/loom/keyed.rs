@@ -185,6 +185,40 @@ fn a_refreshed_block_runs_once_and_delivers_whenever_it_starts() {
     });
 }
 
+/// The run queued for a keyed async source's first block starts on one thread while the creator's rerun refreshes the
+/// block on another: whichever block the run takes, the new one is not overtaken by its own refresh (spec §8).
+#[test]
+fn a_block_refreshed_as_its_run_starts_is_not_overtaken_by_its_own_refresh() {
+    check(|| {
+        let scope: ModelScope = ModelScope::new();
+        let (version, creator): (SourceHandle<u32>, DerivedHandle<Option<SourceHandle<u32>>>) = scope.batch(|| {
+            let version: SourceHandle<u32> = node!(0);
+            let creator: DerivedHandle<Option<SourceHandle<u32>>> = node!(|version| {
+                let number: u32 = *version.get();
+                Some(node!(
+                    async {
+                        SuspendOnce(false).await;
+                        number * 10
+                    },
+                    { key: 0u8 },
+                ))
+            });
+            (version, creator)
+        });
+        assert!(model::run_one(), "the creator's run, which queues the block's");
+        let starter: loom::thread::JoinHandle<()> = loom::thread::spawn(|| {
+            let _: bool = model::run_one();
+        });
+        scope.batch(|| version.set(1));
+        scope.flush();
+        starter.join().unwrap();
+        let block: SourceHandle<u32> = (*creator.get()).clone().expect("block");
+        scope.settle(&block);
+        assert!(block.node.state().get() == State::Ready, "the new block ran to its end");
+        assert_eq!(*block.get(), 10, "and its item landed");
+    });
+}
+
 /// A write lands on a keyed async source whose block has not started, or has suspended, and once its value shows, the
 /// creator's rerun refreshes the block, maybe before the writer has stopped the old one: the new block's item lands
 /// last (spec §7.3 item 5, §8).

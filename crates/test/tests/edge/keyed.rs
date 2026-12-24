@@ -873,6 +873,36 @@ async fn a_block_replaced_within_its_first_poll_leaves_its_node_pending() {
     assert_eq!(*block.get(), 20);
 }
 
+/// A failed node whose rerun is superseded within its first poll shows its failure until the run after it ends, never
+/// `Ready` with an error (spec §3.4, §7.6).
+#[lithia::test(tokio::test(flavor = "multi_thread", worker_threads = 4))]
+async fn a_failed_nodes_superseded_rerun_never_shows_it_ready_with_its_error() {
+    let input: SourceHandle<u32> = node!(0);
+    let polled: Arc<tokio::sync::Notify> = Arc::new(tokio::sync::Notify::new());
+    let (first, second): (Arc<Latch>, Arc<Latch>) = (Arc::default(), Arc::default());
+    let _exits: (OpenOnDrop, OpenOnDrop) = (OpenOnDrop(first.clone()), OpenOnDrop(second.clone()));
+    let failing: DerivedHandle<u32> = node!(|input| {
+        let value: u32 = *input.get();
+        assert!(value != 0, "the first run fails");
+        polled.notify_one();
+        tokio::task::block_in_place(|| if value == 1 { first.wait() } else { second.wait() });
+        value
+    });
+    lithia::testing::settled(&failing).await;
+    assert!(failing.node.state().get() == lithia::State::Failed);
+    input.set(1);
+    polled.notified().await;
+    input.set(2);
+    tokio::task::yield_now().await; // delivers the write, which supersedes the run
+    first.open();
+    polled.notified().await;
+    let seen: (lithia::State, bool) = (*failing.node.state().get(), failing.node.error().get().is_some());
+    second.open();
+    lithia::testing::settled(&failing).await;
+    assert!(seen == (lithia::State::Failed, true), "the superseded run showed {seen:?}");
+    assert!(failing.node.state().get() == lithia::State::Ready && failing.node.error().get().is_none());
+}
+
 /// A value that notes its drop, then blocks the thread dropping it on a latch, if it has them.
 struct StallsWhenDropped(u32, Option<(Arc<tokio::sync::Notify>, Arc<Latch>)>);
 
@@ -926,6 +956,60 @@ async fn a_stalled_writer_stops_only_the_block_its_write_overtook() {
     lithia::testing::settled(&block).await;
     assert!(block.node.state().get() == lithia::State::Ready);
     assert_eq!(block.get().0, 10, "the block's item landed");
+}
+
+/// A block that started from one epoch while the writer check refused it in another is not rerun once the other has
+/// settled, and leaves nothing for the next refresh's block, whose writes all land (spec §7.4; §8).
+#[lithia::test(tokio::test(flavor = "multi_thread", worker_threads = 4))]
+async fn a_block_refused_in_one_epoch_and_started_from_another_costs_the_next_block_no_write() {
+    let written: SourceHandle<u32> = node!(0);
+    let step: SourceHandle<u32> = node!(0);
+    let hold: SourceHandle<bool> = node!(false);
+    let write: Arc<tokio::sync::Notify> = Arc::new(tokio::sync::Notify::new());
+    let delivered: Arc<tokio::sync::Notify> = Arc::new(tokio::sync::Notify::new());
+    let held: Arc<tokio::sync::Notify> = Arc::new(tokio::sync::Notify::new());
+    let resume: Arc<Latch> = Arc::new(Latch::default());
+    let _resume_on_exit: OpenOnDrop = OpenOnDrop(resume.clone());
+    let blocks: Arc<std::sync::Mutex<Vec<u32>>> = Arc::default();
+    let creator: DerivedHandle<Vec<SourceHandle<()>>> = node!(|written, step, hold| {
+        let _ = written.get();
+        let number: u32 = *step.get();
+        let block: SourceHandle<()> = node!(
+            async {
+                blocks.lock().unwrap().push(*number);
+                if *number == 0 {
+                    write.notified().await;
+                    written.set(1);
+                    tokio::task::yield_now().await; // the poll's end delivers the write
+                    delivered.notify_one();
+                } else if *number == 2 {
+                    written.set(7);
+                }
+            },
+            { key: 0u8 },
+        );
+        if *hold.get() && number == 0 {
+            held.notify_one();
+            tokio::task::block_in_place(|| resume.wait());
+        }
+        vec![block]
+    });
+    lithia::flush().await;
+    // One rerun of the creator serves the epoch of the first block's write, which refuses the refreshed block, and
+    // that of the step, which starts it: both supersede a run held meanwhile.
+    hold.set(true);
+    held.notified().await;
+    write.notify_one();
+    delivered.notified().await;
+    step.set(1);
+    tokio::task::yield_now().await; // delivers the step
+    resume.open();
+    lithia::testing::settled(&creator).await;
+    assert_eq!(*blocks.lock().unwrap(), [0, 1], "the refused block ran once");
+    step.set(2);
+    lithia::testing::settled(&creator).await;
+    assert_eq!(*blocks.lock().unwrap(), [0, 1, 2]);
+    assert_eq!(*written.get(), 7, "the next block's write landed");
 }
 
 /// A value with no `PartialEq`: a reclaimed keyed source node always takes the new one.
