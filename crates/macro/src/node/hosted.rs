@@ -115,10 +115,12 @@ impl VisitMut for LowerEmit<'_> {
             let value: TokenStream = typed_value(self.outputs[index].ty.as_ref(), &field.expr);
             calls.push({
                 let lithia: TokenStream = crate::krate::lithia_at(name.span());
-                quote_spanned!(name.span()=> #lithia::__private::emit(#token, #value))
+                quote_spanned!(name.span()=> #lithia::__private::emitted(#token, #value))
             });
         }
-        *expr = syn::parse_quote!({ #(#calls;)* });
+        // One write of every output it names, together (spec §3.7 rule 2, §6.1).
+        let lithia: TokenStream = crate::krate::lithia_at(syn::spanned::Spanned::span(&lit.path));
+        *expr = syn::parse_quote!({ #lithia::__private::emit([#(#calls),*]); });
     }
 }
 

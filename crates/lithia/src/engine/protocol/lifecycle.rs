@@ -270,11 +270,6 @@ pub(crate) fn after_poll(
         // A published item is delivered even if the run was superseded since it published.
         pending.append(deliver_children(node, &served, batch, own_stamp.max(stabilized), stabilizes));
     }
-    // A suspending poll's emits end a run's protection, whether or not they changed a value (spec §7.3 item 4).
-    let published: bool = matches!(outcome, PollOutcome::Suspended { emitted: true });
-    if published && !cancelled {
-        protect_ends(node, shared);
-    }
     if cancelled {
         if first && own_stamp.is_some() {
             carry_published(node, shared, own_stamp);
@@ -435,8 +430,9 @@ pub(super) fn carry_published(node: &NodeRef, shared: &Arc<RunControl>, stamp: S
     }
 }
 
-/// A run that protected another produced its first item: input that waited for it supersedes it now.
-pub(super) fn protect_ends(node: &NodeRef, shared: &Arc<RunControl>) {
+/// A run that protected another made its first emit, changed or not: input that waited for it supersedes it now
+/// (spec §7.3 item 4).
+pub(crate) fn protect_ends(node: &NodeRef, shared: &Arc<RunControl>) {
     let header: &Header = node.header();
     let mut work: AfterUnlock = AfterUnlock::default();
     {

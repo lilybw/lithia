@@ -484,7 +484,7 @@ async fn an_output_emitted_its_init_stays_pending() {
 /// An emit commits at the end of its poll, so it replaces a write made after it in the same poll,
 /// even an emit equal to the output's value when made (spec §3.7 rule 4, Case CB).
 #[lithia::test]
-async fn an_emit_replaces_a_write_made_before_its_poll_ended() {
+async fn an_emit_commits_when_made_so_a_write_after_it_is_kept() {
     let (to_writer, at_writer): (std::sync::mpsc::Sender<()>, std::sync::mpsc::Receiver<()>) =
         std::sync::mpsc::channel();
     let (to_body, at_body): (std::sync::mpsc::Sender<()>, std::sync::mpsc::Receiver<()>) = std::sync::mpsc::channel();
@@ -495,6 +495,7 @@ async fn an_emit_replaces_a_write_made_before_its_poll_ended() {
         std::thread::spawn(move || {
             at_writer.recv().unwrap();
             let x: SourceHandle<u32> = slot.lock().unwrap().clone().expect("set before the body emits");
+            assert_eq!(*x.get(), 1, "the emit is visible at once, before its poll ends");
             x.set(3);
             to_body.send(()).unwrap();
         })
@@ -502,7 +503,7 @@ async fn an_emit_replaces_a_write_made_before_its_poll_ended() {
     let started: Arc<Notify> = go.clone();
     let fed = node!((x { init: 0u32 }) async move {
         started.notified().await;
-        emit { x: 0 }; // equal to the output's value now; the write below comes before it commits
+        emit { x: 1 }; // a write: it commits here, so the write below comes after it
         to_writer.send(()).unwrap();
         at_body.recv().unwrap();
     });
@@ -513,7 +514,76 @@ async fn an_emit_replaces_a_write_made_before_its_poll_ended() {
     }
     writer.join().unwrap();
     lithia::testing::settled(&fed.x).await;
-    assert_eq!(*fed.x.get(), 0, "the emit, committed after the write, is kept");
+    assert_eq!(*fed.x.get(), 3, "the write, committed after the emit, is kept");
+}
+
+#[lithia::test]
+async fn a_synchronous_bodys_emits_are_visible_one_by_one() {
+    let n: SourceHandle<u32> = node!(1);
+    let slot: Arc<Mutex<Option<DerivedHandle<u32>>>> = Arc::default();
+    let seen: Arc<Mutex<Vec<(u32, u32)>>> = Arc::default();
+    let host = node!(|n| (first: u32, second: u32) {
+        emit { first: *n.get() };
+        // The first emit is a write, visible to every read before the body goes on.
+        if let Some(first) = slot.lock().unwrap().as_ref() {
+            seen.lock().unwrap().push((*n.get(), *first.get()));
+        }
+        emit { second: *n.get() * 2 };
+    });
+    *slot.lock().unwrap() = Some(host.first.clone());
+    lithia::flush().await;
+    n.set(4);
+    lithia::testing::settled(&host.second).await;
+    // Its first run comes after the slot is filled, at the batch boundary: both runs read their own emit.
+    assert_eq!(*seen.lock().unwrap(), vec![(1, 1), (4, 4)]);
+    assert_eq!((*host.first.get(), *host.second.get()), (4, 8));
+}
+
+#[lithia::test]
+async fn an_emit_before_a_panic_lands_as_a_write_does() {
+    let n: SourceHandle<u32> = node!(0);
+    let g = node!(|n| (out { init: 0u32 }) {
+        let v: u32 = *n.get();
+        emit { out: v };
+        assert!(v != 5, "five");
+    });
+    lithia::flush().await;
+    n.set(5); // the emit commits, then the body panics: the output keeps the value and fails with its node
+    lithia::flush().await;
+    assert_eq!(*g.out.get(), 5);
+    assert_eq!(g.out.node.state().get(), State::Failed);
+}
+
+#[lithia::test]
+async fn an_emit_from_a_superseded_run_is_refused_when_made() {
+    let n: SourceHandle<u32> = node!(0);
+    let (to_writer, at_writer): (std::sync::mpsc::Sender<()>, std::sync::mpsc::Receiver<()>) =
+        std::sync::mpsc::channel();
+    let (to_body, at_body): (std::sync::mpsc::Sender<()>, std::sync::mpsc::Receiver<()>) = std::sync::mpsc::channel();
+    let to_writer: Arc<Mutex<std::sync::mpsc::Sender<()>>> = Arc::new(Mutex::new(to_writer));
+    let at_body: Arc<Mutex<std::sync::mpsc::Receiver<()>>> = Arc::new(Mutex::new(at_body));
+    let input: SourceHandle<u32> = n.clone();
+    let writer: std::thread::JoinHandle<()> = std::thread::spawn(move || {
+        at_writer.recv().unwrap();
+        input.set(2); // supersedes the run in flight, mid-poll
+        to_body.send(()).unwrap();
+    });
+    let b = node!(async |n| (out { init: 100u32 }) {
+        let v: u32 = *n.get();
+        if v == 1 {
+            to_writer.lock().unwrap().send(()).unwrap();
+            at_body.lock().unwrap().recv().unwrap();
+            emit { out: 7 }; // made after its run was superseded: refused
+        }
+    });
+    lithia::testing::settled(&b.out).await;
+    n.set(1);
+    while !writer.is_finished() {
+        tokio::task::yield_now().await;
+    }
+    writer.join().unwrap();
+    lithia::testing::settled(&b.out).await;
+    assert_eq!(*b.out.get(), 100, "the superseded run's emit never landed");
 }
 
 /// A sub-graph's `accessor()` reads its own nodes and `setter()` writes them, nested sub-graphs alike;

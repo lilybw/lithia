@@ -19,7 +19,7 @@ use crate::engine::graph::header::Header;
 use crate::engine::graph::ids::{RunId, Stamp};
 use crate::engine::graph::node::{
     AsyncFn, BodyAndComparator, BodyCode, BoxFut, CommitOrigin, Displaced, NodeRef, SyncFn, WeakNodeRef, commit,
-    land_item,
+    land_own,
 };
 use crate::engine::graph::parts::Body;
 use crate::engine::protocol::batch::Batch;
@@ -300,51 +300,39 @@ fn poll_body<K: NodeValue>(
     frame: &Frame,
     node: &NodeRef,
     typed: &Body<K>,
-    shared: &RunControl,
+    shared: &Arc<RunControl>,
     equals: Option<&Equals<K>>,
     poll: impl FnOnce() -> Polled<K>,
 ) -> PollOutcome {
     let header: &Header = node.header();
     let host: bool = header.has_outputs();
     context::entered(frame, || {
-        // A host-node's emits are collected over the poll and publish at its end (spec §3.7 rule 2).
-        // A derived host-node's emits are compared as they are made, a source host-node's at the land,
-        // where a write from outside may have come before them (spec §3.7 rules 3, 4).
-        let sink: Option<crate::engine::run::emit::Sink> = host.then(|| -> crate::engine::run::emit::Sink {
-            let derived: bool = header.is_derived();
-            crate::engine::run::emit::Sink::enter(derived.then(|| node.clone()))
-        });
+        // A host-node's emits are writes, each committed as it is made (spec §3.7 rule 2, §6.1).
+        let sink: Option<crate::engine::run::emit::Sink> =
+            host.then(|| crate::engine::run::emit::Sink::run(node.clone(), shared.clone()));
         let polled: Result<Polled<K>, PanicPayload> = {
             let _paused: crate::engine::exec::fast_path::FastPathPaused = crate::engine::exec::fast_path::pause();
             // A panic in the body ends the run and fails its node (spec §9.1).
             catch_unwind(AssertUnwindSafe(poll))
         };
         let emitted: bool = sink.as_ref().is_some_and(crate::engine::run::emit::Sink::emitted);
-        let emits: crate::engine::graph::outputs::Emits =
-            sink.as_ref().map(crate::engine::run::emit::Sink::take).unwrap_or_default();
         drop(sink);
-        let published = |own: Option<K>, emits: crate::engine::graph::outputs::Emits| -> Result<(), PanicPayload> {
+        let published = |own: K| -> Result<(), PanicPayload> {
             catch_unwind(AssertUnwindSafe(|| {
                 if host {
-                    publish_host(header, &typed.value, shared, own, emits, equals)
-                } else if let Some(own) = own {
+                    publish_host(header, &typed.value, shared, own, equals)
+                } else {
                     publish(header, &typed.value, shared, own, equals)
                 }
             }))
         };
         match polled {
-            Ok(Poll::Ready(Some(value))) => match published(Some(value), emits) {
+            Ok(Poll::Ready(Some(value))) => match published(value) {
                 Ok(()) => PollOutcome::Ended,
                 Err(panic) => PollOutcome::Panicked(panic_message(&*panic)),
             },
-            // Only a run with no body left polls without an item, and it emits nothing.
+            // Only a run with no body left polls without an item.
             Ok(Poll::Ready(None)) => PollOutcome::Ended,
-            // Emits of a poll that suspends publish at its end, as a later item of an async
-            // body does, in the epochs the run serves then (spec §3.7 rule 2, §8).
-            Ok(Poll::Pending) if !emits.is_empty() => match published(None, emits) {
-                Ok(()) => PollOutcome::Suspended { emitted: true },
-                Err(panic) => PollOutcome::Panicked(panic_message(&*panic)),
-            },
             Ok(Poll::Pending) => PollOutcome::Suspended { emitted },
             Err(panic) => PollOutcome::Panicked(panic_message(&*panic)),
         }
@@ -439,33 +427,25 @@ impl<K: NodeValue> Drop for RunFuture<K> {
     }
 }
 
-/// Publishes an item of a host-node's `run`, its own value, into `cell`, if it has one, compared with `equals`, and the
-/// outputs it emitted, unless the run was superseded, whose emits are discarded (spec §3.7 rule 2).
+/// Publishes the own value a host-node's `run` returned into `cell`, compared with `equals`, unless the run was
+/// superseded: its last item, after the emits it committed as it went (spec §3.7 rule 2).
 pub(crate) fn publish_host<K: NodeValue>(
     header: &Header,
     cell: &ValueCell<K>,
     run: &RunControl,
-    own: Option<K>,
-    emits: crate::engine::graph::outputs::Emits,
+    own: K,
     equals: Option<&Equals<K>>,
 ) {
     let mut displaced: Displaced<K> = Displaced::default();
-    let mut left: crate::engine::graph::outputs::DisplacedOutputs = Vec::new();
-    let mut superseded: Option<crate::engine::graph::outputs::Emits> = None;
     {
         let _write: MutexGuard<'_, ()> = header.write.lock();
         if !run.is_cancelled() && header.runs.load(Ordering::SeqCst) == run.id() && !header.is_ghost() {
-            let _ = land_item(header, cell, own, emits, CommitOrigin::Item(run), equals, &mut displaced, &mut left);
+            let _ = land_own(header, cell, own, run, equals, &mut displaced);
         } else {
-            displaced.discarded = own;
-            superseded = Some(emits);
+            displaced.discarded = Some(own);
         }
     }
-    if let Some(superseded) = superseded {
-        crate::engine::lifetime::drops::drop_later(superseded, header.runtime());
-    }
     displaced.release(header.runtime());
-    crate::engine::graph::outputs::release(header.outputs(), left, header.runtime());
 }
 
 /// Publishes an item of `run` into `cell`, compared with `equals`, unless the run was superseded (spec §6.4, §7.3

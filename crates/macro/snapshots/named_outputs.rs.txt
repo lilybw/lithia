@@ -24,10 +24,10 @@
     let __lithia_host = :: lithia :: __private :: derived_host (& __LITHIA_SITE , & __lithia_deps , & __lithia_captured , < _ as :: lithia :: __private :: InitDefault > :: __lithia_init () , move || -> u64 {
         # [allow (unused_variables , clippy :: shadow_reuse , clippy :: shadow_same , clippy :: shadow_unrelated ) ] let n = & n ;
         {
-            :: lithia :: __private :: emit (__lithia_out_0 , {
+            :: lithia :: __private :: emit ([:: lithia :: __private :: emitted (__lithia_out_0 , {
                 let __lithia_typed : u32 = * n . get () ;
                 __lithia_typed
-            } ) ;
+            } ) ] ) ;
         } ;
         u64 :: from (* n . get () )
     } , :: lithia :: __private :: Options :: new (:: lithia :: __private :: Policies :: new () ) , | __lithia_p : :: lithia :: __private :: DefaultComparator < _ > | {

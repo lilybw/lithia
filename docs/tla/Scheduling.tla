@@ -134,7 +134,7 @@ NewEntry(w, wr, fo) ==
 Undecided(en) == Ready(en.w) /\ ~en.rn /\ ~en.hd
 InitLoc(p) == [n |-> IF p[1] \in {"T", "D", "C"} THEN p[2] ELSE 0, todo |-> IF p[1] = "W" THEN Batches[p[2]] ELSE {},
                ws |-> {}, own |-> 0, out |-> "end", polls |-> 0, first |-> TRUE, live |-> FALSE, em |-> FALSE,
-               snap |-> {}, rel |-> {}, cx |-> FALSE, done |-> FALSE, prot |-> FALSE, fl |-> FALSE,
+               snap |-> {}, rel |-> {}, cx |-> FALSE, done |-> FALSE, fl |-> FALSE,
                e |-> 0, par |-> 0, wr |-> {}, dl |-> {}, rr |-> {}, cs |-> {}, blk |-> FALSE, tk |-> {},
                lw |-> 0, lp |-> FALSE, part |-> {}, hd |-> {}]
 
@@ -1101,8 +1101,10 @@ T_Start(p) ==
     /\ UNCHANGED <<ghost, retired, reflowAt, dueAt, made, unseeded, linkAt, killed, down, shut, dwait>>
 
 \* One poll of the body: it may write or reflow its targets and, when it ends (a feed or an emitter: when it
-\* suspends, its emits landing at the end of the poll, spec 3.7 rule 2), publish a changed value, which is
-\* discarded if the run was superseded by then (run/future.rs publish). A body may panic instead of
+\* suspends, after the emit it made, spec 3.7 rule 2), publish a changed value, which is discarded if the run was
+\* superseded by then (run/emit.rs, run/future.rs publish). An emit is a write: it commits when made, and ends a
+\* replacement run's protection as it commits, changed or not, so input that waited for the run's first item
+\* supersedes it there, before its poll's batch is delivered (spec 7.3 item 4, Case BS); the model's poll emits once. A body may panic instead of
 \* ending. A node without children never changes: nothing could observe it, so the model saves those
 \* states; nor does a node outside Changing. A block's later run finds its body taken and ends at once.
 \* A first poll creates the creator's nodes not made yet, linking each to its parents, and reclaims its
@@ -1132,6 +1134,9 @@ T_Poll(p) ==
              lands == Landing /\ pub
              k == Cardinality(wr) + (IF pub THEN 1 ELSE 0)
              St(t) == clock + Cardinality({u \in wr : u <= t})
+             emits == em \/ (pub /\ out = "susp")
+             waiting == \E e \in DOMAIN ent[n] : ent[n][e].rn /\ Ready(ent[n][e].w) /\ ~ReflowOnly(ent[n][e], n)
+             ends == emits /\ r.on /\ ~r.cx /\ r.replaced
          IN \E mine \in {IF pub /\ ~lands THEN clock + k ELSE 0}, res \in {{x \in re : Resumes(x)}} :
             /\ chg => /\ out = IF n \in Feeds \cup Emitters THEN "susp" ELSE "end"
                       /\ Children(n) # {} /\ n \in Changing
@@ -1153,7 +1158,9 @@ T_Poll(p) ==
             \* Its own reflow does not rerun it (Case W): no reflowAt for n.
             /\ reflowAt' = [x \in Node |-> IF x \in wr /\ x \in Derived \ Blocks /\ x # n THEN St(x) ELSE reflowAt[x]]
             /\ killed' = killed \cup (wr \cap Stops)
-            /\ run' = [x \in Node |-> IF x \in wr /\ x \in Stops /\ run[x].on THEN [run[x] EXCEPT !.cx = TRUE] ELSE run[x]]
+            /\ run' = [x \in Node |-> IF x = n /\ ends
+                                     THEN [r EXCEPT !.replaced = FALSE, !.restart = @ \/ waiting, !.cx = @ \/ waiting]
+                                     ELSE IF x \in wr /\ x \in Stops /\ run[x].on THEN [run[x] EXCEPT !.cx = TRUE] ELSE run[x]]
             \* Items from a superseded run are discarded (3.6), and the emits in them (3.7 rule 2).
             /\ broken' = IF pub /\ r.restart THEN broken \cup {"superseded"} ELSE broken
             /\ made' = made \cup newN
@@ -1232,7 +1239,7 @@ T_End(p) ==
           /\ stabilized' = StabilizedNow(n, s.fd)
           /\ loc' = [loc EXCEPT ![p].snap = {<<e, sv[e].wr>> : e \in DOMAIN sv},
                                 ![p].rel = {<<e, sv[e].wr>> : e \in {x \in DOMAIN sv : sv[x].rel}},
-                                ![p].cx = FALSE, ![p].done = FALSE, ![p].prot = FALSE, ![p].live = FALSE]
+                                ![p].cx = FALSE, ![p].done = FALSE, ![p].live = FALSE]
           /\ \E w \in {[WK(p) EXCEPT !.rl = @ \cup (UNION {RelToC(n, e, sv2[e].ca, sv[e].wr, sv[e].fm) : e \in toRel}),
                                      !.cl = [e \in Epoch |-> @[e] + (IF e \in DOMAIN sv THEN sv[e].tok ELSE 0)],
                                      !.rs = @ \cup s.gt,
@@ -1250,7 +1257,7 @@ T_Snap(p) ==
        IF r.on
        THEN /\ loc' = [loc EXCEPT ![p].snap = {<<e, r.sv[e].wr>> : e \in DOMAIN r.sv},
                                   ![p].rel = {<<e, r.sv[e].wr>> : e \in {x \in DOMAIN r.sv : r.sv[x].rel}},
-                                  ![p].cx = r.restart \/ r.cx, ![p].done = FALSE, ![p].prot = FALSE]
+                                  ![p].cx = r.restart \/ r.cx, ![p].done = FALSE]
             \* A first poll with nothing to deliver goes past deliver_into at once (T_Rec, merged).
             /\ pc' = [pc EXCEPT ![p] = IF ~loc[p].first THEN "t_child"
                                       ELSE IF loc[p].ws = {} /\ loc[p].cs = {} THEN "t_mark" ELSE "t_rec"]
@@ -1339,27 +1346,18 @@ T_Child(p) ==
     /\ UNCHANGED <<version, ranAt, relAt, readAt, nodeV, rl, sp, hk, cl, rs, spawned, suppIn, hookFree, glitch, uw, lifeV, newV, loc>>
 
 \* after_poll once the batch is delivered: a first item reaches the epochs released already through
-\* child epochs; a suspending poll that emitted, changed values or not, ends a replacement run's
-\* protection, so input that waited for its first item supersedes it; a superseded run hands its item's
+\* child epochs; a superseded run, one its own emit's end of protection superseded among them, hands its item's
 \* stamp to the run replacing it; otherwise, under the node's lock, the first poll releases the children
 \* (or hands the release to an entry that took it over), and every poll closes the run's tokens.
 T_Mark(p) ==
     /\ pc[p] = "t_mark"
     \* Values bound by \E over a singleton, not LET: TLC evaluates an action's LET at every use.
     /\ \E n \in {loc[p].n} : \E s \in {NS(n)} :
-       LET sv == s.run.sv  it == loc[p].own  first == loc[p].first
-           pubs == loc[p].out = "susp" /\ (it > 0 \/ loc[p].em) IN
+       LET sv == s.run.sv  it == loc[p].own  first == loc[p].first IN
        IF first /\ it > 0 /\ loc[p].rel # {} /\ ~loc[p].done
        THEN /\ ChildDel(p, loc[p].rel, {}, {}, it, FALSE, schg)
             /\ loc' = [loc EXCEPT ![p].done = TRUE]
             /\ UNCHANGED <<timeV, nodeV, rl, sp, hk, cl, rs, spawned, suppIn, undelivered, hookFree, glitch, uw, lifeV, newV>>
-       ELSE IF pubs /\ ~loc[p].cx /\ ~loc[p].prot
-       THEN LET waiting == \E e \in DOMAIN s.ent : s.ent[e].rn /\ Ready(s.ent[e].w) /\ ~ReflowOnly(s.ent[e], n)
-            IN /\ run' = IF s.run.on /\ s.run.replaced
-                         THEN [run EXCEPT ![n].replaced = FALSE, ![n].restart = @ \/ waiting, ![n].cx = @ \/ waiting]
-                         ELSE run
-               /\ loc' = [loc EXCEPT ![p].prot = TRUE]
-               /\ UNCHANGED <<timeV, ent, inh, queued, nodeX, epV, workV, miscV, lifeV, newV, pc>>
        ELSE IF loc[p].cx
        THEN /\ run' = [run EXCEPT ![n].sv = [e \in DOMAIN sv |->
                      IF first /\ it > 0 /\ ~sv[e].rel THEN [sv[e] EXCEPT !.ca = Max(@, it)] ELSE sv[e]]]

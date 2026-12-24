@@ -66,12 +66,22 @@ pub(crate) fn outputs_of(decls: Vec<OutputDecl>) -> OutputCells {
     decls.into_iter().map(|decl: OutputDecl| decl.0).collect()
 }
 
-/// Emits `value` to output `out` of the host-node whose body is running (spec §3.7 rule 2).
-/// `emit(Out::<u32>::new(0), 3);`
+/// One output's new value in an `emit { … }`, before it commits with the others it names.
+#[doc(hidden)]
+pub struct Emitted(pub(crate) crate::engine::graph::outputs::Emit);
+
+/// `value` for output `out`, as `emit { … }` names it. `let e: Emitted = emitted(Out::<u32>::new(0), 3);`
+#[doc(hidden)]
+pub fn emitted<T: NodeValue>(out: Out<T>, value: T) -> Emitted {
+    Emitted(crate::engine::graph::outputs::Emit { index: out.index(), value: Arc::new(value) })
+}
+
+/// Commits one `emit { … }`, the outputs it names together, to the host-node whose body is running: a write,
+/// visible at once (spec §3.7 rule 2, §6.1). `emit([emitted(Out::<u32>::new(0), 3)]);`
 #[doc(hidden)]
 #[track_caller]
-pub fn emit<T: NodeValue>(out: Out<T>, value: T) {
-    crate::engine::run::emit::emit(out.index(), value);
+pub fn emit<const N: usize>(emits: [Emitted; N]) {
+    crate::engine::run::emit::emit(emits.into_iter().map(|emitted: Emitted| emitted.0).collect());
 }
 
 #[cfg(test)]

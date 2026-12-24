@@ -1233,10 +1233,10 @@ MUTATIONS: list[Mutation] = [
         "ecosystem", "a_target_table_adds_its_attributes_under_its_cfg",
     ),
     Mutation(
-        "E1", "A suspending poll's emits leave a run that took over epochs protected",
-        "crates/lithia/src/engine/protocol/lifecycle.rs",
-        "let published: bool = matches!(outcome, PollOutcome::Suspended { emitted: true });",
-        "let published: bool = false;",
+        "E1", "An emit leaving a run that took over epochs protected",
+        "crates/lithia/src/engine/run/emit.rs",
+        "    crate::engine::protocol::lifecycle::protect_ends(host, run);\n",
+        "    let _ = run;\n",
         "edge", "an_emit_ends_the_protection_of_a_run_that_took_over",
     ),
     Mutation(
@@ -1254,18 +1254,12 @@ MUTATIONS: list[Mutation] = [
         "edge", "an_emit_after_a_macro_that_may_leave_early_is_pending_until_reached",
     ),
     Mutation(
-        "E4", "A second emit of an output in one poll compared with the output's value, not with the emit before it",
+        "E5", "An emit from a run superseded already landing, so a body that lost its run still writes its outputs "
+        "(spec §3.7 rule 2)",
         "crates/lithia/src/engine/run/emit.rs",
-        "            && collected.recorded & bit == 0\n",
-        "",
-        "edge", "the_later_of_two_emits_of_an_output_in_a_run_is_kept",
-    ),
-    Mutation(
-        "E5", "A source host-node comparing an emit as it is made, before a write that commits ahead of it",
-        "crates/lithia/src/engine/run/future.rs",
-        "            let derived: bool = header.is_derived();\n",
-        "            let derived: bool = true;\n",
-        "edge", "an_emit_replaces_a_write_made_before_its_poll_ended",
+        "        if !run.is_cancelled()\n            && header.runs.load(std::sync::atomic::Ordering::SeqCst) == run.id()\n",
+        "        if true\n            && header.runs.load(std::sync::atomic::Ordering::SeqCst) >= run.id()\n",
+        "edge", "an_emit_from_a_superseded_run_is_refused_when_made",
     ),
     Mutation(
         "E6", "A stream of an output flagging its host-node's own streams, so the host's changes take their sender's lock",
@@ -1282,11 +1276,12 @@ MUTATIONS: list[Mutation] = [
         "loom", "a_write_to_an_output_read_as_it_lands_reaches_the_end_of_the_chain",
     ),
     Mutation(
-        "E8", "A suspending poll whose emits all equal its outputs' values leaving a run that took over epochs "
-        "protected, so a body that never ends is never superseded again (spec §7.3 item 4)",
-        "crates/lithia/src/engine/protocol/lifecycle.rs",
-        "let published: bool = matches!(outcome, PollOutcome::Suspended { emitted: true });",
-        "let published: bool = matches!(outcome, PollOutcome::Suspended { .. }) && own_stamp.is_some();",
+        "E8", "An emit equal to its output's value leaving a run that took over epochs protected, so a body that never "
+        "ends is never superseded again (spec §7.3 item 4)",
+        "crates/lithia/src/engine/run/emit.rs",
+        "    landed.announce(header);\n    crate::engine::protocol::lifecycle::protect_ends(host, run);\n",
+        "    let changed: bool = landed.newest.is_some();\n    landed.announce(header);\n"
+        "    if changed {\n        crate::engine::protocol::lifecycle::protect_ends(host, run);\n    }\n",
         "edge", "an_emit_of_its_outputs_own_value_ends_the_protection_of_a_run_that_took_over",
     ),
     Mutation(

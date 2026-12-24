@@ -104,23 +104,6 @@ impl<T: NodeValue> OutputCell<T> {
         (Some(taken), previous)
     }
 
-    /// Whether an emit of `next` would change nothing: its comparator finds it equal to the value,
-    /// and the output's first emit, which lands whatever it holds, has landed (spec §3.7 rules 3, 5).
-    pub(crate) fn unchanged_by(&self, next: &T) -> bool {
-        let Some(equals) = &self.equals else {
-            return false;
-        };
-        if self.first.load(Ordering::Acquire) {
-            return false;
-        }
-        // Compared on a clone, as the land compares, so no user code runs under the cell's lock (spec §11.4 step 1).
-        let Some(current) = self.value.load() else {
-            return false;
-        };
-        let _guard: crate::engine::context::ClosureGuard = crate::engine::context::ClosureGuard::enter();
-        equals.differs(&current, next).is_none()
-    }
-
     /// Wakes the output's change streams.
     pub(crate) fn notify(&self) {
         if let Some(sender) = self.changes.lock().as_ref() {
@@ -138,8 +121,6 @@ impl<T: NodeValue> OutputCell<T> {
 pub(crate) trait AnyOutput: Send + Sync + 'static {
     /// The cell as `Any`, to recover its value type.
     fn into_any(self: Arc<Self>) -> Arc<dyn Any + Send + Sync>;
-    /// The cell as `Any`, borrowed, to reach its value type.
-    fn as_any(&self) -> &(dyn Any + Send + Sync);
     /// Lands an emitted value, stamped with `stamp` before any reader can see it; the stamp, or none if
     /// it changed nothing. The value it displaced, or the emitted one when equal, goes to `displaced`.
     fn land_any(&self, value: AnyValue, displaced: &mut DisplacedOutputs, stamp: &dyn Fn() -> Stamp) -> Option<Stamp>;
@@ -161,10 +142,6 @@ pub(crate) trait AnyOutput: Send + Sync + 'static {
 
 impl<T: NodeValue> AnyOutput for OutputCell<T> {
     fn into_any(self: Arc<Self>) -> Arc<dyn Any + Send + Sync> {
-        self
-    }
-
-    fn as_any(&self) -> &(dyn Any + Send + Sync) {
         self
     }
 

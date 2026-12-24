@@ -19,7 +19,7 @@ use crate::api::options::Equals;
 use crate::engine::context::ClosureGuard;
 use crate::engine::graph::header::{Header, HeaderRecord, phase};
 use crate::engine::graph::ids::Stamp;
-use crate::engine::graph::outputs::{AnyOutput, Emits};
+use crate::engine::graph::outputs::{AnyOutput, DisplacedOutputs, Emits};
 use crate::engine::graph::parts::{BodyPart, ChromaPart, HeaderParts, InputsPart, KeyedPart, OutputsPart};
 use crate::engine::graph::sub_nodes::SubNodesChanged;
 use crate::{NodeValue, Ref};
@@ -394,79 +394,79 @@ fn replace<K: NodeValue>(
     taken
 }
 
-/// Lands a host-node's item, the outputs it emits and then its own value unless `equals` finds it unchanged; the
-/// newest stamp, or none if nothing changed (spec §3.7 rule 2, §7.6).
-#[allow(clippy::too_many_arguments)]
-pub(crate) fn land_item<K: NodeValue>(
-    header: &Header,
-    cell: &ValueCell<K>,
-    own: Option<K>,
-    emits: Emits,
-    commit: CommitOrigin<'_>,
-    equals: Option<&Equals<K>>,
-    displaced: &mut Displaced<K>,
-    left: &mut crate::engine::graph::outputs::DisplacedOutputs,
-) -> Option<Stamp> {
+/// What landing an emit's outputs changed: the newest stamp, if any, the outputs whose streams to wake, and whether one
+/// was emitted for the first time, which wakes the streams of its host-node's state (spec §3.7 rule 5).
+pub(crate) struct LandedOutputs {
+    pub(crate) newest: Stamp,
+    touched: smallvec::SmallVec<[u32; 4]>,
+    shown: bool,
+}
+
+impl LandedOutputs {
+    /// Wakes the streams of what changed, once the write lock is released.
+    pub(crate) fn announce(self, header: &Header) {
+        let outputs: &[Arc<dyn AnyOutput>] = header.outputs();
+        for index in self.touched {
+            outputs[index as usize].notify();
+        }
+        if self.shown {
+            header.stamps.wake();
+        }
+    }
+}
+
+/// Lands an emit's outputs, `emits`, under `header`'s node's write lock, each stamped under its cell's lock before any
+/// reader sees it and compared by its own `equals`; what they displaced goes to `left` (spec §3.7 rules 2, 3, §11.4
+/// step 5).
+pub(crate) fn land_outputs(header: &Header, emits: Emits, left: &mut DisplacedOutputs) -> LandedOutputs {
     let outputs: &[Arc<dyn AnyOutput>] = header.outputs();
-    let mut changed: bool = false;
-    let mut newest: Stamp = Stamp::NONE;
-    let mut touched: smallvec::SmallVec<[u32; 4]> = smallvec::SmallVec::new();
-    let mut shown: bool = false;
+    let mut landed: LandedOutputs =
+        LandedOutputs { newest: Stamp::NONE, touched: smallvec::SmallVec::new(), shown: false };
     for emit in emits {
         let Some(cell) = outputs.get(emit.index as usize) else {
             continue;
         };
-        // Each output's value is stamped under its cell's lock, as a node's own is, so no reader sees
-        // it before its stamp exists (spec §11.4 step 5). Every land holds the write lock, as this one does.
         let sub_node: SubNode = SubNode::part_at(emit.index);
         let first: bool = !cell.is_emitted();
         if let Some(stamp) = cell.land_any(emit.value, left, &|| stamp_output(header, sub_node, first)) {
-            changed = true;
-            newest = stamp;
-            touched.push(emit.index);
-            shown |= first;
+            landed.newest = stamp;
+            landed.touched.push(emit.index);
+            landed.shown |= first;
         }
     }
-    if let CommitOrigin::Item(_) = commit {
-        header.succeed(phase::PENDING);
-    }
-    let stamp: Stamp = match own {
-        Some(next) => {
-            let (equal, shared): (bool, bool) = match equals {
-                Some(equals) => match cell.load() {
-                    Some(current) => {
-                        let _guard: ClosureGuard = ClosureGuard::enter();
-                        let equal: bool = equals.differs(&current, &next).is_none();
-                        (equal, Ref::shared(&current))
-                    }
-                    None => (false, true),
-                },
-                None => (false, false),
-            };
-            if equal {
-                displaced.discarded = Some(next);
-                if !changed {
-                    return None;
-                }
-                newest
-            } else {
-                let stamp: Stamp = replace(cell, next, shared, displaced, || stamp_version(header, &[SubNode::NODE]));
-                header.notify_changes();
-                stamp
+    landed
+}
+
+/// Lands a host-node run's own value at its end unless `equals` finds it unchanged; its stamp, or none (spec §3.7
+/// rule 2, §7.6).
+pub(crate) fn land_own<K: NodeValue>(
+    header: &Header,
+    cell: &ValueCell<K>,
+    own: K,
+    run: &crate::engine::run::control::RunControl,
+    equals: Option<&Equals<K>>,
+    displaced: &mut Displaced<K>,
+) -> Option<Stamp> {
+    // An item is a success, equal or not: it ends `Pending` (spec §3.4).
+    header.succeed(phase::PENDING);
+    let (equal, shared): (bool, bool) = match equals {
+        Some(equals) => match cell.load() {
+            Some(current) => {
+                let _guard: ClosureGuard = ClosureGuard::enter();
+                let equal: bool = equals.differs(&current, &own).is_none();
+                (equal, Ref::shared(&current))
             }
-        }
-        None if !changed => return None,
-        None => newest,
+            None => (false, true),
+        },
+        None => (false, false),
     };
-    if let CommitOrigin::Item(run) = commit {
-        run.note_stamp(stamp);
+    if equal {
+        displaced.discarded = Some(own);
+        return None;
     }
-    for index in touched {
-        outputs[index as usize].notify();
-    }
-    if shown {
-        header.stamps.wake();
-    }
+    let stamp: Stamp = replace(cell, own, shared, displaced, || stamp_version(header, &[SubNode::NODE]));
+    header.notify_changes();
+    run.note_stamp(stamp);
     Some(stamp)
 }
 

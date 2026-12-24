@@ -39,7 +39,7 @@ pub use crate::expand::named::{HasUnitHost, SetValues, Untyped, Values, one_batc
 pub use crate::expand::options::{
     DefaultComparator, EqualsByDefault, ImplicitViaEq, ImplicitViaNone, layer, layer_reads, no_implicit,
 };
-pub use crate::expand::outputs::{Out, OutputDecl, emit, output_decl};
+pub use crate::expand::outputs::{Emitted, Out, OutputDecl, emit, emitted, output_decl};
 pub use crate::expand::site::fn_path;
 pub use crate::expand::sub_graph::{HasHandle, field_of, owned, sub_graph, typed_field};
 pub use crate::expand::traits::{

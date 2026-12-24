@@ -37,9 +37,9 @@ pub fn no_type_name(field: &str, pascal: &str) -> String {
 ///
 /// [spec §3.7]: https://lilybw.com/lithia/spec/#37-outputs-and-fields
 /// [§4.6]: https://lilybw.com/lithia/spec/#46-compile-errors
-pub const YIELD_NOT_SUPPORTED: &str = "node! does not support `yield`: a body publishes one value per run, the one it \
-                                       returns; to publish values as it goes, declare outputs and `emit` them, which \
-                                       an async body publishes at the end of each poll";
+pub const YIELD_NOT_SUPPORTED: &str = "node! does not support `yield`: a body publishes the value it returns as its \
+                                       last item; to publish values as it goes, declare outputs and `emit` them, each \
+                                       emit a write, visible at once";
 
 /// Who reports a name a named site's types take: `types!()`, of the `node!` at a place, or that `node!` itself.
 #[derive(Clone, Copy, Debug)]

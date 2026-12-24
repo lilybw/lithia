@@ -13,10 +13,10 @@
     let __lithia_out_0 = :: lithia :: __private :: Out :: < u32 > :: new (0u32 ) ;
     let __lithia_host = :: lithia :: __private :: source_host (& __LITHIA_SITE , || -> () {
         {
-            :: lithia :: __private :: emit (__lithia_out_0 , {
+            :: lithia :: __private :: emit ([:: lithia :: __private :: emitted (__lithia_out_0 , {
                 let __lithia_typed : u32 = 1 ;
                 __lithia_typed
-            } ) ;
+            } ) ] ) ;
         }
     } , :: lithia :: __private :: Options :: new (:: lithia :: __private :: Policies :: new () ) , | __lithia_p : :: lithia :: __private :: DefaultComparator < _ > | {
         # [allow (unused_imports ) ] use :: lithia :: __private :: {

@@ -38,7 +38,7 @@ figures it then prints for `--record`; a TLC that stops early fails, with its ex
   targets, its own node among them, change its value or not, suspend to poll again, for a feed or an
   emitter with the emits it made, or panic),
   the poll's delivery, releasing or handing over its epochs, supersession, protection of a replacement
-  run and its end at a suspending poll that emitted, and the fast path's task boundaries;
+  run and its end at an emit, as it commits, and the fast path's task boundaries;
 - cut reruns, started when their epoch settles;
 - framing, seeding reflowed nodes, releases, deciding and settling entries, counted waits, and the
   epoch tree's token accounting;
@@ -120,19 +120,21 @@ figures it then prints for `--record`; a TLC that stops early fails, with its ex
   model but the `MCSubNodesFlicker…`, `MCSubNodesReachFlicker…` and `MCFlicker…` ones, and `Apart`
   `FALSE` in every model but the `MCFlicker…` ones.
 - outputs (constants `Feeds`, `Unemitted` and `Items`, spec 3.7, rc.3): a node's outputs are its
-  sub-nodes, so an emit is an item that changes the sub-nodes it names, published in one step with the run's
-  value, or discarded with the run's other items once it is superseded; a feed, an async source block
-  with outputs, is written one output at a time and a write stops nothing (`Stops` leaves feeds out),
-  so the block keeps running and its later items, the emits each suspending poll publishes, replace what
-  was written; an output is pending until an item or a write first changes it, unless its node was made
+  sub-nodes, so an emit is an item and a write that changes the sub-nodes it names, committed when made, or
+  refused once its run is superseded; a feed, an async source block with outputs, is written one output at
+  a time and a write stops nothing (`Stops` leaves feeds out), so the block keeps running and its later
+  items, its emits, replace what was written; the model's poll emits once, publishing in the step of the
+  poll; an output is pending until an item or a write first changes it, unless its node was made
   with it emitted (`Emitted`), and it takes its node's failure and disposal first (`OutState`), so a
   reader under `resilience: NONE` fails with the node through any output; with `Items`, a run notes each
   item of a parent published while it ran that changed two or more of the sub-nodes it reads, of which its
   body may have read part (`PartRead`). All three are off (`{}`, `FALSE`) in every model but the
   `MCOutputs…` ones.
 - emitters (constant `Emitters`, spec 3.7 rule 2, 7.3 item 4): async derived host-nodes whose polls emit
-  and suspend, the values changed or not (`em`), so an emitter publishes its items as its polls suspend,
-  and a poll that emitted ends a replacement run's protection whether its values changed or not. `{}` in
+  and suspend, the values changed or not (`em`). An emit is a write, committed when made, and ends a
+  replacement run's protection as it commits, whether its values changed or not: in the poll that emits,
+  before its batch is delivered, so a run its own emit superseded hands its epochs over with the emit's
+  stamp (`T_Poll`, then `T_Mark`). The model's poll emits once, so the poll's emit is its last item. `{}` in
   every model but `MCEmitter`.
 - writes filtered at the parent (constant `ParentFilter`, spec 7.6; research/rc3-optimizations,
   subnode-readers): a source keeps each subscriber's read mask, and a write frames and releases only the
@@ -313,9 +315,9 @@ too. `CutsNeedCycles` runs on those and on every model with a body that writes o
 | `MCSubNodesFlickerAsync` | An async node with one sub-node that stabilizes, whose runs suspend: a reader of its state stamp and a reader of its value and state stamp. | 110 908 |
 | `MCFlickerPlain` | Plain nodes stabilize their state and error, each through its own stamp: a plain source under a write, read by its state's reader alone, and a plain derived node of it that may panic, read by its state's reader and its error's, with `ParentFilter`: each reader reruns only for a change of the stamp it reads, and a write whose delivery stabilizes nothing reaches no reader of the source's state. | 464 916 |
 | `MCFlickerApart` | `MCSubNodesFlickerAsync` with `Apart`, a reader of its state and one of its error: a stabilization between polls moves either stamp or both, and each reader reruns only for its own. | 403 082 |
-| `MCOutputsFeed` | A feed with two outputs, created from outside, and a reader of each, under a write to one output: the block keeps running and emitting, and each write or item reruns only the readers of what it names. | 600 984 |
+| `MCOutputsFeed` | A feed with two outputs, created from outside, and a reader of each, under a write to one output: the block keeps running and emitting, and each write or item reruns only the readers of what it names. | 597 654 |
 | `MCOutputsWhole` | A derived node with two outputs over a source, and a reader of both, under two racing writes: each run's emits publish as one item, a superseded run's are discarded, and a reader's run that may have read part of an item is never its last. | 45 073 |
-| `MCEmitter` | An async derived host-node on a source, under two writes, whose suspending polls emit, changing its value or not: a replacement run's emits end its protection. | 53 593 |
+| `MCEmitter` | An async derived host-node on a source, under two writes, whose suspending polls emit, changing its value or not: a replacement run's emits end its protection. | 52 469 |
 | `MCOutputsFail` | A derived node with two outputs that may panic and is disposed of under `disposed: FAIL`, and a reader under `resilience: NONE` of the output its runs may never emit, under a write: the reader fails with the node. | 2 352 |
 | `MCFlickerFail` | `MCCutFail` with `FlickerSuppression` and `ReadsStabilized`: a failure, a failure through parents and a recovery without a run are each stabilized, and the child and grandchild fail on what was stabilized. | 4 177 |
 | `MCFlickerRecover` | `MCRecover` with both: an async node's failure in a later poll is stabilized as the poll ends, before the child epochs that carry it. | 117 357 |
@@ -801,8 +803,8 @@ each rule:
 
 | Undone | Fails | Model | States, time |
 | --- | --- | --- | --- |
-| A suspending poll's emits end a replacement run's protection | `EmitEndsProtection` | `MCEmitter` | 24 954, 13 s |
-| Emits equal to the outputs' values end it too | `EmitEndsProtection` | `MCEmitter` | 22 290, 13 s |
+| An emit ends a replacement run's protection as it commits | `EmitEndsProtection` | `MCEmitter` | 24 954, 13 s |
+| Emits equal to the outputs' values end it too | `EmitEndsProtection` | `MCEmitter` | 24 884, 12 s |
 
 ## Lifetimes
 

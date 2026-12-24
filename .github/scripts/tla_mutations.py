@@ -585,13 +585,13 @@ MUTATIONS: list[SpecMutation] = [
         "releases carry",
     ),
     SpecMutation(
-        "S82", "A suspending poll's emits end a replacement run's protection", "Scheduling.tla",
-        r"ELSE IF pubs /\ ~loc[p].cx /\ ~loc[p].prot", r"ELSE IF FALSE /\ ~loc[p].cx /\ ~loc[p].prot",
+        "S82", "An emit ends a replacement run's protection as it commits", "Scheduling.tla",
+        r"ends == emits /\ r.on /\ ~r.cx /\ r.replaced", r"ends == FALSE /\ emits /\ r.on /\ ~r.cx /\ r.replaced",
         "MCEmitter", "EmitEndsProtection",
     ),
     SpecMutation(
         "S83", "Emits equal to the outputs' values end it too", "Scheduling.tla",
-        r'pubs == loc[p].out = "susp" /\ (it > 0 \/ loc[p].em) IN', r'pubs == loc[p].out = "susp" /\ it > 0 IN',
+        r'emits == em \/ (pub /\ out = "susp")', r'emits == pub /\ out = "susp"',
         "MCEmitter", "EmitEndsProtection",
     ),
     SpecMutation(

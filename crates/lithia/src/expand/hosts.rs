@@ -9,7 +9,7 @@ use std::sync::Arc;
 use crate::api::handle::{DerivedHandle, NodeHandle, SourceHandle};
 use crate::api::options::{KeyOption, Options};
 use crate::engine::graph::node::{BodyCode, BoxFut, NodeRef};
-use crate::engine::graph::outputs::{DisplacedOutputs, Emits, OutputCell, OutputCells, typed_cell};
+use crate::engine::graph::outputs::{OutputCell, OutputCells, typed_cell};
 use crate::engine::graph::parts::{Body, NoBody, Outputs, chroma};
 use crate::engine::graph::place::Place;
 use crate::engine::run::emit::Sink;
@@ -44,7 +44,7 @@ where
     derived_node::<K, chroma::Sync, Outputs, Key>(site, deps, captured, init, code, options, implicit, outputs)
 }
 
-/// Creates a derived host-node with an async body; each poll's emits publish at its end (spec §3.7 rule 2).
+/// Creates a derived host-node with an async body; each emit is a write, committed when made (spec §3.7 rule 2).
 #[doc(hidden)]
 #[allow(clippy::too_many_arguments)]
 #[inline]
@@ -88,32 +88,23 @@ where
     O: FnOnce() -> Vec<OutputDecl>,
 {
     let outputs: OutputCells = outputs_of(outputs());
-    let (own, emits): (K, Emits) = {
-        let sink: Sink = Sink::enter(None);
-        let own: K = body();
-        (own, sink.take())
+    // Its emits land in the outputs' cells as they are made, before the node exists (spec §3.7 rule 4).
+    let own: K = {
+        let _sink: Sink = Sink::creation(outputs.clone());
+        body()
     };
-    source_host_node(site, own, emits, outputs, options, implicit)
+    source_host_node(site, own, outputs, options, implicit)
 }
 
-/// The rest of `source_host` once its body has run: its emits land, then the node is made.
+/// The rest of `source_host` once its body has run: the node is made.
 #[inline(never)]
 fn source_host_node<K: NodeValue, Key: KeyOption>(
     site: &'static Site,
     own: K,
-    emits: Emits,
     outputs: OutputCells,
     options: Options<K, Key>,
     implicit: PickEquals<K>,
 ) -> SourceHandle<K> {
-    let mut displaced: DisplacedOutputs = Vec::new();
-    for emit in emits {
-        if let Some(cell) = outputs.get(emit.index as usize) {
-            // Before the node exists, so no reader can see it yet and no stamp is due.
-            cell.land_any(emit.value, &mut displaced, &|| crate::engine::graph::ids::Stamp::NONE);
-        }
-    }
-    crate::engine::graph::outputs::release(&outputs, displaced, None);
     for cell in outputs.iter() {
         cell.settle_first();
     }

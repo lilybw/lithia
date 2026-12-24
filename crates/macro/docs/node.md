@@ -98,9 +98,9 @@ let twice: DerivedHandle<u32> = node!(|rect.area as area| area.get() * 2);
 - `|x| (a, b) { … }` makes a derived node with the outputs `a` and `b`, `(a, b) { … }` a source node whose
   body runs when it is created. A name or a parenthesised list followed by a block is an output list; a
   struct literal returned from a body is written in parentheses, `|x| (Point { x: 1, y: 2 })`.
-- `emit { a: v, … }` publishes the outputs it names, in the same step as the body's value; an async body's emits
-  publish at the end of each poll, so an emit before an `.await` lands while the run waits there. An output not
-  emitted keeps its value.
+- `emit { a: v, … }` is a write of the outputs it names, together, visible at once, so an emit before an `.await`
+  lands while the run waits there; the body's returned value is its last item. An output not emitted keeps its
+  value.
 - An output or a field takes a visibility before its name, which goes on its field of the sub-graph's
   struct, and a type, `name: T`. A field also takes `name: T = form`.
 - An output takes `init`, `equals` and `no_equals` in braces after its name and type. Every handle reserves
