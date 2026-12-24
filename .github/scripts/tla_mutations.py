@@ -20,7 +20,7 @@ tables, L1-L9 the three tables of Lifetimes, S46-S59 and L10-L20 the tables of r
 none of those names (no S56: it duplicated S42), S60-S63 the outputs table, S64-S70 the ParentFilter
 table, S71 the self-reflow table, S72 the seed-hold table, S73 the stamped-apart table, S74-S81 the
 flicker-suppression table, L21-L22 the TrustStarts table, L23-L31 the counted-support table (no L24 or
-L25: the fall's help they undid is gone) and L32-L35 the cascade mark's.
+L25: the fall's help they undid is gone), L32-L35 the cascade mark's and S82-S83 the emitters table.
 """
 
 from __future__ import annotations
@@ -583,6 +583,16 @@ MUTATIONS: list[SpecMutation] = [
         caught=False, reason="redundant at this grain: the run's last poll stabilized the same state, and at a shutdown abandon "
         "stabilizes the failure before its child epochs reach the children; the stabilization's own effect is the stamp its "
         "releases carry",
+    ),
+    SpecMutation(
+        "S82", "A suspending poll's emits end a replacement run's protection", "Scheduling.tla",
+        r"ELSE IF pubs /\ ~loc[p].cx /\ ~loc[p].prot", r"ELSE IF FALSE /\ ~loc[p].cx /\ ~loc[p].prot",
+        "MCEmitter", "EmitEndsProtection",
+    ),
+    SpecMutation(
+        "S83", "Emits equal to the outputs' values end it too", "Scheduling.tla",
+        r'pubs == loc[p].out = "susp" /\ (it > 0 \/ loc[p].em) IN', r'pubs == loc[p].out = "susp" /\ it > 0 IN',
+        "MCEmitter", "EmitEndsProtection",
     ),
     SpecMutation(
         "L10", "A rise walks from its node when support has let go of a node alive", "Lifetimes.tla",

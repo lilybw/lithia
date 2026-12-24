@@ -62,6 +62,7 @@ CONSTANTS
     Stabilizes, \* nodes whose stabilized state and error move their state and error stamps; {} without
     Apart,      \* TRUE: a stabilization moves either stamp or both (spec 3.4); FALSE: both together
     Feeds,      \* blocks with outputs (spec 3.7): a write changes one output and stops nothing; {} without
+    Emitters,   \* async derived host-nodes whose suspending polls emit, a value changed or not (spec 3.7 rule 2); {} without
     Unemitted,  \* {<<node, x>>}: outputs not emitted when their node is made (spec 3.7 rule 5); {} without
     Items,      \* TRUE: a run notes the items of its parents it may have read part of (spec 3.7 rule 2)
     ParentFilter, \* TRUE: a write frames and releases only the readers of the sub-nodes it changed (spec 7.6)
@@ -97,7 +98,7 @@ ASSUME /\ Creations \subseteq Derived /\ Blocks \subseteq Creations \cap Async /
        /\ \A b \in Blocks : Parents[b] = {} /\ Creator(b) = 0
        /\ \A c \in Creations : Parents[c] \cap MadeBy(Creator(c)) = {}
        /\ \A x \in DeferredBy : x[1] # x[2] /\ x[2] \notin {y[1] : y \in DeferredBy}
-       /\ Feeds \subseteq Blocks /\ \A n \in Node : Targets[n] \cap Feeds = {}
+       /\ Feeds \subseteq Blocks /\ \A n \in Node : Targets[n] \cap Feeds = {} /\ Emitters \subseteq Async \ Blocks
        /\ Unemitted \subseteq SubNodes /\ (Items => Slots = 1)
        /\ Stabilizes \subseteq {x[1] : x \in SubNodes}
 
@@ -132,7 +133,7 @@ NewEntry(w, wr, fo) ==
 \* Decidable: waiting on no parent, not runnable yet, and held by no seed (Entry::is_undecided).
 Undecided(en) == Ready(en.w) /\ ~en.rn /\ ~en.hd
 InitLoc(p) == [n |-> IF p[1] \in {"T", "D", "C"} THEN p[2] ELSE 0, todo |-> IF p[1] = "W" THEN Batches[p[2]] ELSE {},
-               ws |-> {}, own |-> 0, out |-> "end", polls |-> 0, first |-> TRUE, live |-> FALSE,
+               ws |-> {}, own |-> 0, out |-> "end", polls |-> 0, first |-> TRUE, live |-> FALSE, em |-> FALSE,
                snap |-> {}, rel |-> {}, cx |-> FALSE, done |-> FALSE, prot |-> FALSE, fl |-> FALSE,
                e |-> 0, par |-> 0, wr |-> {}, dl |-> {}, rr |-> {}, cs |-> {}, blk |-> FALSE, tk |-> {},
                lw |-> 0, lp |-> FALSE, part |-> {}, hd |-> {}]
@@ -1099,8 +1100,8 @@ T_Start(p) ==
     /\ UNCHANGED <<clock, version, relAt, readAt, stampV, epV, fr, plan, sp, hk, cd, sd, ev, spawned, undelivered, hookFree, anomaly, uw>>
     /\ UNCHANGED <<ghost, retired, reflowAt, dueAt, made, unseeded, linkAt, killed, down, shut, dwait>>
 
-\* One poll of the body: it may write or reflow its targets and, when it ends (a feed: when it suspends,
-\* its emits landing at the end of the poll, spec 3.7 rule 2), publish a changed value, which is
+\* One poll of the body: it may write or reflow its targets and, when it ends (a feed or an emitter: when it
+\* suspends, its emits landing at the end of the poll, spec 3.7 rule 2), publish a changed value, which is
 \* discarded if the run was superseded by then (run/future.rs publish). A body may panic instead of
 \* ending. A node without children never changes: nothing could observe it, so the model saves those
 \* states; nor does a node outside Changing. A block's later run finds its body taken and ends at once.
@@ -1123,7 +1124,8 @@ T_Poll(p) ==
        IN
        \E newN \in {IF here THEN {k \in MadeBy(n) : k \notin made} ELSE {}},
           re \in {IF here THEN {k \in KeyedOf(n) : k \in made} ELSE {}} :
-       \E chg \in BOOLEAN, wr \in SUBSET ((Targets[n] \cap made) \ (r.sup \cup ghost)), out \in Outs(n, loc[p].polls),
+       \E chg \in BOOLEAN, em \in (IF n \in Emitters THEN BOOLEAN ELSE {FALSE}),
+          wr \in SUBSET ((Targets[n] \cap made) \ (r.sup \cup ghost)), out \in Outs(n, loc[p].polls),
           chd \in SUBSET re, pch \in SubNodeChanges(n) :
          LET pub == chg /\ r.on /\ ~r.cx /\ n \notin ghost
              \* With Landing, the item lands here and T_Stamp stamps it.
@@ -1131,8 +1133,11 @@ T_Poll(p) ==
              k == Cardinality(wr) + (IF pub THEN 1 ELSE 0)
              St(t) == clock + Cardinality({u \in wr : u <= t})
          IN \E mine \in {IF pub /\ ~lands THEN clock + k ELSE 0}, res \in {{x \in re : Resumes(x)}} :
-            /\ chg => /\ out = IF n \in Feeds THEN "susp" ELSE "end"
+            /\ chg => /\ out = IF n \in Feeds \cup Emitters THEN "susp" ELSE "end"
                       /\ Children(n) # {} /\ n \in Changing
+            \* An emitter's poll may emit values equal to its outputs', publishing nothing (spec 3.7 rule 3).
+            /\ em => out = "susp"
+            /\ chg /\ n \in Emitters => em
             /\ idle => ~chg /\ wr = {} /\ out = "end"
             /\ k = 0 \/ clock + k <= MaxClock
             /\ clock' = clock + k - (IF lands THEN 1 ELSE 0)
@@ -1161,7 +1166,7 @@ T_Poll(p) ==
             /\ queued' = [x \in Node |-> queued[x] \/ x \in res]
             /\ spawned' = [x \in Node |-> spawned[x] \/ x \in res]
             /\ loc' = [loc EXCEPT ![p].ws = {<<t, St(t)>> : t \in wr}, ![p].own = mine, ![p].lp = lands,
-                                  ![p].out = out, ![p].polls = @ + 1,
+                                  ![p].out = out, ![p].polls = @ + 1, ![p].em = em,
                                   ![p].part = @ \cup PartRead(n),
                                   ![p].cs = {<<x, "first">> : x \in newN} \cup {<<x, "refresh">> : x \in {y \in chd : ~OwesRun(y)}}]
             \* Waves under way at the new nodes' parents' roots are framed again, in the poll (reframe).
@@ -1334,16 +1339,16 @@ T_Child(p) ==
     /\ UNCHANGED <<version, ranAt, relAt, readAt, nodeV, rl, sp, hk, cl, rs, spawned, suppIn, hookFree, glitch, uw, lifeV, newV, loc>>
 
 \* after_poll once the batch is delivered: a first item reaches the epochs released already through
-\* child epochs; the emits a suspending poll published end a replacement run's protection, so input that
-\* waited for its first item supersedes it; a superseded run hands its item's stamp to the run replacing
-\* it; otherwise, under the node's lock, the first poll releases the children (or hands the release to
-\* an entry that took it over), and every poll closes the run's tokens.
+\* child epochs; a suspending poll that emitted, changed values or not, ends a replacement run's
+\* protection, so input that waited for its first item supersedes it; a superseded run hands its item's
+\* stamp to the run replacing it; otherwise, under the node's lock, the first poll releases the children
+\* (or hands the release to an entry that took it over), and every poll closes the run's tokens.
 T_Mark(p) ==
     /\ pc[p] = "t_mark"
     \* Values bound by \E over a singleton, not LET: TLC evaluates an action's LET at every use.
     /\ \E n \in {loc[p].n} : \E s \in {NS(n)} :
        LET sv == s.run.sv  it == loc[p].own  first == loc[p].first
-           pubs == loc[p].out = "susp" /\ it > 0 IN
+           pubs == loc[p].out = "susp" /\ (it > 0 \/ loc[p].em) IN
        IF first /\ it > 0 /\ loc[p].rel # {} /\ ~loc[p].done
        THEN /\ ChildDel(p, loc[p].rel, {}, {}, it, FALSE, schg)
             /\ loc' = [loc EXCEPT ![p].done = TRUE]
@@ -1741,6 +1746,12 @@ ReflowRan == scope = 0 => \A n \in Derived \cap Live : ~byPar[n] =>
 \* own body cuts nothing (Case W).
 CutsNeedCycles == \A h \in (UNION {hk[p] : p \in Procs}) \cup (UNION {hooks[e] : e \in Epoch}) :
     \E m \in h.wr : \E t \in Targets[m] \ {m} : h.n \in {t} \cup Desc(t)
+
+\* A suspended run that emitted in its last poll, changed values or not, is protected no more, unless it is being
+\* superseded already (spec 7.3 item 4, Case BS).
+EmitEndsProtection == \A p \in Procs :
+    p[1] = "T" /\ pc[p] = "t_susp" /\ loc[p].live /\ loc[p].out = "susp" /\ (loc[p].own > 0 \/ loc[p].em) =>
+        LET r == run[loc[p].n] IN r.on /\ ~r.cx /\ ~r.restart => ~r.replaced
 
 \* A retired ghost never has an entry, a handover, a run or a queued run again.
 GhostsRetired == \A n \in retired : ent[n] = EmptyF /\ inh[n] = EmptyF /\ ~run[n].on /\ ~queued[n]

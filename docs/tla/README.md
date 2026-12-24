@@ -35,10 +35,10 @@ figures it then prints for `--record`; a TLC that stops early fails, with its ex
 - outside writers, each delivering one batch as a root epoch: it writes the sources in it and
   reflows the derived nodes in it;
 - run tasks (`Slots` per node): starting a run, polling its body (which may write or reflow its
-  targets, its own node among them, change its value or not, suspend to poll again, for a feed with
-  the emits it published, or panic),
+  targets, its own node among them, change its value or not, suspend to poll again, for a feed or an
+  emitter with the emits it made, or panic),
   the poll's delivery, releasing or handing over its epochs, supersession, protection of a replacement
-  run and its end at an item a suspending poll publishes, and the fast path's task boundaries;
+  run and its end at a suspending poll that emitted, and the fast path's task boundaries;
 - cut reruns, started when their epoch settles;
 - framing, seeding reflowed nodes, releases, deciding and settling entries, counted waits, and the
   epoch tree's token accounting;
@@ -125,6 +125,10 @@ figures it then prints for `--record`; a TLC that stops early fails, with its ex
   item of a parent published while it ran that changed two or more of the sub-nodes it reads, of which its
   body may have read part (`PartRead`). All three are off (`{}`, `FALSE`) in every model but the
   `MCOutputs…` ones.
+- emitters (constant `Emitters`, spec 3.7 rule 2, 7.3 item 4): async derived host-nodes whose polls emit
+  and suspend, the values changed or not (`em`), so an emitter publishes its items as its polls suspend,
+  and a poll that emitted ends a replacement run's protection whether its values changed or not. `{}` in
+  every model but `MCEmitter`.
 - writes filtered at the parent (constant `ParentFilter`, spec 7.6; research/rc3-optimizations,
   subnode-readers): a source keeps each subscriber's read mask, and a write frames and releases only the
   children reading a sub-node it changed (`Reach`, `Kids`), through the same list for its framing and
@@ -222,6 +226,7 @@ reaches, at the same depth, every state the unmerged row reached or its twin, an
 | `SurvivorsRerun` | When the scope's count is zero, every survivor of a disposal has run since. |
 | `SeededFirst` | A created node never starts a run before its creation is delivered. |
 | `FeedsRun` | A write to an output of a feed never stops its block: the block is never stopped, and its run is cancelled only by its disposal (3.7 rule 4). |
+| `EmitEndsProtection` | A suspended run that emitted in its last poll, its values changed or not, is protected no more, unless it is being superseded already (7.3 item 4, Case BS). |
 | `SupersededDiscarded` | No item of a superseded run is published, nor the emits in it (3.6, 3.7 rule 2). |
 | `ReadsWhole` | With `Items`, when the scope's count is zero, no node's last run may have read part of a parent's item, unless that item is still to be delivered: a run that may have is always followed by another (3.7 rule 2). |
 | `OutputsFail` | When the scope's count is zero and every failure is delivered, a reader under `resilience: NONE` of any output of a failed node, or of a node disposed of under `disposed: FAIL`, is failed through it, the output emitted or not (3.7 rule 5). |
@@ -305,6 +310,7 @@ too. `CutsNeedCycles` runs on those and on every model with a body that writes o
 | `MCFlickerApart` | `MCSubNodesFlickerAsync` with `Apart`, a reader of its state and one of its error: a stabilization between polls moves either stamp or both, and each reader reruns only for its own. | 403 082 |
 | `MCOutputsFeed` | A feed with two outputs, created from outside, and a reader of each, under a write to one output: the block keeps running and emitting, and each write or item reruns only the readers of what it names. | 600 984 |
 | `MCOutputsWhole` | A derived node with two outputs over a source, and a reader of both, under two racing writes: each run's emits publish as one item, a superseded run's are discarded, and a reader's run that may have read part of an item is never its last. | 45 073 |
+| `MCEmitter` | An async derived host-node on a source, under two writes, whose suspending polls emit, changing its value or not: a replacement run's emits end its protection. | 53 593 |
 | `MCOutputsFail` | A derived node with two outputs that may panic and is disposed of under `disposed: FAIL`, and a reader under `resilience: NONE` of the output its runs may never emit, under a write: the reader fails with the node. | 2 352 |
 | `MCFlickerFail` | `MCCutFail` with `FlickerSuppression` and `ReadsStabilized`: a failure, a failure through parents and a recovery without a run are each stabilized, and the child and grandchild fail on what was stabilized. | 4 177 |
 | `MCFlickerRecover` | `MCRecover` with both: an async node's failure in a later poll is stabilized as the poll ends, before the child epochs that carry it. | 117 357 |
@@ -358,8 +364,8 @@ Extending the model to generators, `batches: WHOLE`, creator order, resilience, 
    `resilience: NONE` or `PARTIAL` stayed `Ready` until the next change reached it.
    `ResilienceConsistent` fails on `MCRecover` in 28 seconds. Such a run now tells its children through
    child epochs, as an item that changed nothing would. Edge tests:
-   `a_failure_after_the_first_suspension_reaches_strict_children` and, since generators were dropped,
-   `a_host_failing_after_an_emit_fails_its_strict_children`.
+   `a_failure_after_the_first_suspension_reaches_strict_children`, and, for a run that fails after its
+   emits, `a_host_failing_after_an_emit_fails_its_strict_children`.
 2. The absorbed change of the fourth finding had a second form: when the run that read it was
    superseded and had handed its epochs over before the write's entry was decided, the entry settled,
    and `flush` could return before any value that includes the write. `AbsorbedReleased` fails on
@@ -780,6 +786,19 @@ stabilizes it, and a run end's with no successor, since its last poll stabilized
 shutdown, abandon stabilizes the failure before its child epochs reach the children. Each still carries
 its stabilized stamp to the releases it makes, which `Stabilizes` models; `tla_mutations.py` keeps both as rows not caught (S77, S81).
 
+Emitters (2026-12-24) model what yield's generators did for protection: a derived host-node's poll that
+emits and suspends ends a replacement run's protection, so a body that never ends is superseded by
+later input, and does so even when every value it emitted equals its output's, which publishes nothing.
+The engine missed the second (found in review): its sink leaves such an emit out, so the poll published
+nothing and the run stayed protected. Edge test
+`an_emit_of_its_outputs_own_value_ends_the_protection_of_a_run_that_took_over`, kept mutation E8. Undoing
+each rule:
+
+| Undone | Fails | Model | States, time |
+| --- | --- | --- | --- |
+| A suspending poll's emits end a replacement run's protection | `EmitEndsProtection` | `MCEmitter` | 24 954, 13 s |
+| Emits equal to the outputs' values end it too | `EmitEndsProtection` | `MCEmitter` | 22 290, 13 s |
+
 ## Lifetimes
 
 ### What it models
@@ -1052,8 +1071,8 @@ the small models whole and every larger one as `MODEL/D`: searched to depth D wi
 states each time. Most of these searches reach 5 to 40 thousand states in under a minute.
 
 The tables' rules are kept as code in [`.github/scripts/tla_mutations.py`](../../.github/scripts/tla_mutations.py)
-(S1–S81 but S9, whose yield is gone, and S56, which went into S42 with `MCPortsTold`, and L1–L35 but L24 and L25: 80
-of the 100 models have at least one),
+(S1–S83 but S9, whose yield is gone, and S56, which went into S42 with `MCPortsTold`, and L1–L35 but L24 and L25: 81
+of the 101 models have at least one),
 which `extended.yml` runs against their own models; `tla_mutations.py --tier quick` runs each against
 the quick tier. On 2026-12-03 every one of the first 78 failed its own model by the property its row names, and the
 quick tier caught 70. Those include all it caught before the merged steps, and, through `Progress`, the
