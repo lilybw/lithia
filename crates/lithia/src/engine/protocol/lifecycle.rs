@@ -271,8 +271,9 @@ pub(crate) fn after_poll(
         pending.append(deliver_children(node, &served, batch, own_stamp.max(stabilized), stabilizes));
     }
     if cancelled {
-        if first && own_stamp.is_some() {
-            carry_published(node, shared, own_stamp);
+        let handed_over: Stamp = own_stamp.max(stabilized);
+        if first && handed_over.is_some() {
+            carry_published(node, shared, handed_over);
         }
         if !matches!(outcome, PollOutcome::Suspended { .. }) {
             pending.append(finalize(node, shared, RunEnd::Finished));
@@ -428,8 +429,8 @@ fn drain_end(header: &Header, work: AfterUnlock, let_go: Option<Places>) -> Toke
     closes
 }
 
-/// A superseded run published its first item: the run that takes its epochs over releases them
-/// with the item's stamp, so the children see the change even if the new run's item is equal.
+/// A superseded run's first poll published an item or stabilized a state or error, the newest at `stamp`: the run that
+/// takes its epochs over releases them with it, so the children see the change even if that run changes nothing.
 pub(super) fn carry_published(node: &NodeRef, shared: &Arc<RunControl>, stamp: Stamp) {
     let mut guard: SchedGuard<'_> = node.header().lock_sched();
     if let Some(slot) = guard.body_run_state().run.as_mut().filter(|slot: &&mut RunSlot| slot.id == shared.id()) {

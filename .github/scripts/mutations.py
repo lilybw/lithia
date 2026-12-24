@@ -45,9 +45,17 @@ MUTATIONS: list[Mutation] = [
     ),
     Mutation(
         "W2", "A superseded run's published first item not carried to its successor", "crates/lithia/src/engine/protocol/lifecycle.rs",
-        "            carry_published(node, shared, own_stamp);\n",
-        "            let _ = (node, shared, own_stamp);\n",
+        "            carry_published(node, shared, handed_over);\n",
+        "            let _ = (node, shared, handed_over);\n",
         "loom", "a_change_published_before_a_supersede_reaches_the_children",
+    ),
+    Mutation(
+        "E11", "A superseded run's first poll dropping the state it stabilized, so its readers keep the one before "
+        "(spec §7.3 item 4, §7.6)",
+        "crates/lithia/src/engine/protocol/lifecycle.rs",
+        "        let handed_over: Stamp = own_stamp.max(stabilized);\n",
+        "        let handed_over: Stamp = own_stamp;\n",
+        "edge", "a_reader_of_a_state_sees_ready_though_the_run_whose_item_ended_pending_was_superseded",
     ),
     Mutation(
         "W3", "A written node's release reaching its subscribers at release time, not those it framed "

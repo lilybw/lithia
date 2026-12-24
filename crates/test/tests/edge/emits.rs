@@ -7,7 +7,7 @@
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Arc, Mutex};
 
-use lithia::{DerivedHandle, SourceHandle, node};
+use lithia::{DerivedHandle, SourceHandle, State, node};
 
 fn count(runs: &AtomicU32) -> u32 {
     runs.load(Ordering::SeqCst)
@@ -110,4 +110,44 @@ async fn a_run_that_took_over_lands_its_whole_poll_with_input_waiting() {
         assert_eq!((*host.first.get(), *host.then.get(), *host.node.get()), (3, 3, 3));
         own.lock().unwrap().clear();
     }
+}
+
+/// A run superseded in its first poll hands over the change of state its item stabilized: a reader that saw the node
+/// `Pending` runs again though neither run changed a value (spec §7.3 item 4, §7.6).
+#[test]
+fn a_reader_of_a_state_sees_ready_though_the_run_whose_item_ended_pending_was_superseded() {
+    let main: tokio::runtime::Runtime = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
+    // The reader runs here while the host-node's creation is still undelivered.
+    let beside: tokio::runtime::Runtime =
+        tokio::runtime::Builder::new_multi_thread().worker_threads(1).enable_all().build().unwrap();
+    let (sent, states): (std::sync::mpsc::Sender<State>, std::sync::mpsc::Receiver<State>) = std::sync::mpsc::channel();
+    main.block_on(lithia::task::scope(async {
+        let input: SourceHandle<u32> = node!(0);
+        let feed: SourceHandle<u32> = input.clone();
+        let host = node!(|input| (out: u32 { init: 0 }) {
+            // Not emitted by every run, so equal to its `init`: an item, which ends `Pending` and changes no value.
+            if *input.get() < 2 {
+                emit { out: 0 };
+            }
+            if *input.get() == 0 {
+                write_from_outside(feed, 1);
+            }
+            0u32
+        });
+        let reader: DerivedHandle<()> = std::thread::scope(|threads: &std::thread::Scope<'_, '_>| {
+            threads
+                .spawn(|| {
+                    let _entered: tokio::runtime::EnterGuard<'_> = beside.enter();
+                    node!(|host.node.state() as state| sent.send(*state.get()).unwrap())
+                })
+                .join()
+                .unwrap()
+        });
+        assert_eq!(states.recv().unwrap(), State::Pending, "read before the host-node's first run");
+        lithia::flush().await;
+        lithia::testing::settled(&host).await;
+        lithia::testing::settled(&reader).await;
+        assert_eq!(*host.node.state().get(), State::Ready);
+        assert_eq!(states.try_iter().last(), Some(State::Ready), "the reader saw the node `Ready`");
+    }));
 }
