@@ -201,6 +201,12 @@ pub(crate) fn assert_not_in_closure(operation: &str) {
     refuse_in_closure(closure_depth(), operation);
 }
 
+/// Panics if called inside an `update`, `modify` or `equals` closure entered since this thread was inside `outside`.
+#[track_caller]
+pub(crate) fn assert_no_closure_since(outside: u32, operation: &str) {
+    refuse_in_closure(closure_depth() - outside, operation);
+}
+
 #[track_caller]
 fn refuse_in_closure(depth: u32, operation: &str) {
     if depth > 0 {

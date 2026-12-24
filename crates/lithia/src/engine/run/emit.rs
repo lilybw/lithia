@@ -11,7 +11,7 @@ use std::sync::Arc;
 use crate::engine::graph::header::{Header, phase};
 use crate::engine::graph::ids::Stamp;
 use crate::engine::graph::node::{Comparison, DisplacedOwn, LandedOutputs, NodeRef, RunComparator, land_outputs};
-use crate::engine::graph::outputs::{AnyOutput, AnyValue, DisplacedOutputs, Emits, OutputCells};
+use crate::engine::graph::outputs::{AnyOutput, AnyValue, DisplacedOutputs, Emit, Emits, OutputCells, land_together};
 use crate::engine::run::control::RunControl;
 use crate::engine::sync::MutexGuard;
 
@@ -29,6 +29,13 @@ enum EmitTarget {
 /// of the one called in the other.
 const ANOTHER_BODYS_NODE: &str = "lithia: `emit` of another body's node";
 
+/// The emits of one body: where they go, and how many closures that may not write the thread was inside as the body
+/// started, as a source host-node made in such a closure may emit (spec §6.1).
+struct DirectedEmits {
+    target: EmitTarget,
+    closures: u32,
+}
+
 /// What an emit commits to, taken out of the thread's targets before any comparator runs.
 enum EmitDestination {
     Run(NodeRef, Arc<RunControl>, Option<RunComparator>),
@@ -37,7 +44,7 @@ enum EmitDestination {
 
 crate::engine::sync::thread_local! {
     /// Where the bodies being polled on this thread that may emit do, innermost last.
-    static TARGETS: RefCell<Vec<EmitTarget>> = const { RefCell::new(Vec::new()) };
+    static TARGETS: RefCell<Vec<DirectedEmits>> = const { RefCell::new(Vec::new()) };
 }
 
 /// Directs a body's emits while it is polled or called; a body run inside another's, as a source host-node's creation
@@ -59,33 +66,39 @@ impl Sink {
     }
 
     fn enter(target: EmitTarget) -> Sink {
-        TARGETS.with(|targets: &RefCell<Vec<EmitTarget>>| targets.borrow_mut().push(target));
+        let entered: DirectedEmits = DirectedEmits { target, closures: crate::engine::context::closure_depth() };
+        TARGETS.with(|targets: &RefCell<Vec<DirectedEmits>>| targets.borrow_mut().push(entered));
         Sink(PhantomData)
     }
 
     /// Whether the body has emitted since the sink was entered, whether or not a value changed (spec §7.3 item 4).
     pub(crate) fn emitted(&self) -> bool {
-        TARGETS.with(|targets: &RefCell<Vec<EmitTarget>>| {
-            matches!(targets.borrow().last(), Some(EmitTarget::Run { emitted: true, .. }))
+        TARGETS.with(|targets: &RefCell<Vec<DirectedEmits>>| {
+            matches!(targets.borrow().last(), Some(DirectedEmits { target: EmitTarget::Run { emitted: true, .. }, .. }))
         })
     }
 }
 
 impl Drop for Sink {
     fn drop(&mut self) {
-        let left: Option<EmitTarget> = TARGETS.with(|targets: &RefCell<Vec<EmitTarget>>| targets.borrow_mut().pop());
+        let left: Option<DirectedEmits> =
+            TARGETS.with(|targets: &RefCell<Vec<DirectedEmits>>| targets.borrow_mut().pop());
         drop(left);
     }
 }
 
 /// Commits the values one `emit { … }` names, `own` the node's own, to the running node: a write, visible at once,
-/// refused once its run is superseded, which ends a replacement run's protection (spec §3.6, §3.7 rule 2, §7.3 item 4).
+/// refused once its run is superseded (spec §3.6, §3.7 rule 2, §6.1).
 #[track_caller]
-pub(crate) fn emit(own: Option<AnyValue>, emits: Emits) {
-    // An emit takes its node's write lock, as a write does (spec §6.1).
-    crate::engine::context::assert_not_in_closure("`emit`");
+pub(crate) fn emit(own: Option<AnyValue>, mut emits: Emits) {
+    // An emit takes its node's write lock, as a write does, so a closure its body entered may not emit; one the
+    // node was made in may, as its creation run takes no lock (spec §6.1).
+    let outside: u32 = TARGETS.with(|targets: &RefCell<Vec<DirectedEmits>>| {
+        targets.borrow().last().map_or(0, |body: &DirectedEmits| body.closures)
+    });
+    crate::engine::context::assert_no_closure_since(outside, "`emit`");
     let destination: Option<EmitDestination> =
-        TARGETS.with(|targets: &RefCell<Vec<EmitTarget>>| match targets.borrow_mut().last_mut()? {
+        TARGETS.with(|targets: &RefCell<Vec<DirectedEmits>>| match &mut targets.borrow_mut().last_mut()?.target {
             EmitTarget::Run { node, run, equals, emitted } => {
                 *emitted = true;
                 Some(EmitDestination::Run(node.clone(), run.clone(), equals.clone()))
@@ -99,61 +112,73 @@ pub(crate) fn emit(own: Option<AnyValue>, emits: Emits) {
         }
         Some(EmitDestination::Creation(outputs, own_cell)) => {
             assert!(own.is_none() || own_cell.is_some(), "{ANOTHER_BODYS_NODE}");
-            if let (Some(value), Some(cell)) = (own, own_cell) {
-                let mut displaced: DisplacedOutputs = Vec::new();
-                cell.land_any(value, &mut displaced, &|| Stamp::NONE);
-                for (_, value) in displaced {
-                    cell.drop_displaced(value, None);
-                }
-            }
+            let own: Option<(AnyValue, Arc<dyn AnyOutput>)> = own.zip(own_cell);
+            // Compared before any output lands, as they are with one another (spec §3.7 rule 2).
+            let differs: bool =
+                own.as_ref().is_some_and(|(value, cell): &(AnyValue, Arc<dyn AnyOutput>)| cell.differs_any(value));
             let mut displaced: DisplacedOutputs = Vec::new();
-            for emit in emits {
-                if let Some(cell) = outputs.get(emit.index as usize) {
+            land_together(
+                &outputs,
+                &mut emits,
+                &mut displaced,
+                |cell: &dyn AnyOutput, emit: Emit, displaced: &mut DisplacedOutputs| {
                     // Before the node exists, so no reader can see it yet and no stamp is due.
-                    cell.land_any(emit.value, &mut displaced, &|| Stamp::NONE);
-                }
-            }
+                    cell.land_any(emit.value, displaced, &|| Stamp::NONE);
+                },
+            );
             crate::engine::graph::outputs::release(&outputs, displaced, None);
+            if let Some((value, cell)) = own {
+                let mut displaced: DisplacedOutputs = Vec::new();
+                if differs {
+                    cell.land_any(value, &mut displaced, &|| Stamp::NONE);
+                } else {
+                    displaced.push((0, value));
+                }
+                // The cell's index is 0, as a node's own value is no output's.
+                crate::engine::graph::outputs::release(std::slice::from_ref(&cell), displaced, None);
+            }
         }
         None => panic!("lithia: `emit` works only in the body of a node!, while a run of it polls it"),
     }
 }
 
-/// Commits `own`, with the comparator it is compared by, and `emits` of `run` to `node`, unless the run was superseded;
-/// then ends the run's protection, if it took over a superseded run's epochs, changed or not (spec §7.3 item 4).
-fn commit(node: &NodeRef, run: &Arc<RunControl>, own: Option<(AnyValue, RunComparator)>, emits: Emits) {
+/// Commits `own`, with the comparator it is compared by, and `emits` of `run` to `node`, under its write lock, unless
+/// the run was superseded (spec §3.6, §7.3 item 4).
+fn commit(node: &NodeRef, run: &RunControl, own: Option<(AnyValue, RunComparator)>, mut emits: Emits) {
     let header: &Header = node.header();
+    let (mut own, equals): (Option<AnyValue>, Option<RunComparator>) = own.unzip();
     let mut left: DisplacedOutputs = Vec::new();
     let mut left_own: Option<DisplacedOwn> = None;
-    let mut refused: Option<(Option<AnyValue>, Emits)> = None;
     let landed: Option<LandedOutputs> = {
         let _write: MutexGuard<'_, ()> = header.write.lock();
         if !run.is_cancelled()
             && header.runs.load(std::sync::atomic::Ordering::SeqCst) == run.id()
             && !header.is_ghost()
         {
-            // Compared before anything lands, so a comparator that panics leaves every value as it was.
-            let own: Option<(AnyValue, Comparison)> = own.map(|(value, equals): (AnyValue, RunComparator)| {
-                let comparison: Comparison = node.compare_own(&value, &equals);
-                (value, comparison)
-            });
-            let landed: LandedOutputs = land_outputs(header, emits, &mut left);
-            left_own = own.map(|(value, comparison): (AnyValue, Comparison)| node.land_own(value, comparison, run));
-            // An emit is an item, changed or not: a success, which ends `Pending` (spec §3.4).
-            header.succeed(phase::PENDING);
+            // Compared before any output lands, as they are with one another, so a comparator that panics leaves
+            // every value as it was (spec §3.7 rule 2).
+            let comparison: Option<Comparison> = own
+                .as_ref()
+                .zip(equals.as_ref())
+                .map(|(value, equals): (&AnyValue, &RunComparator)| node.compare_own(value, equals));
+            let landed: LandedOutputs = land_outputs(header, &mut emits, &mut left);
             if landed.newest.is_some() {
                 run.note_stamp(landed.newest);
             }
+            left_own = own
+                .take()
+                .zip(comparison)
+                .map(|(value, comparison): (AnyValue, Comparison)| node.land_own(value, comparison, run));
+            // An emit is an item, changed or not: a success, which ends `Pending` (spec §3.4).
+            header.succeed(phase::PENDING);
             Some(landed)
         } else {
-            refused = Some((own.map(|(value, _): (AnyValue, RunComparator)| value), emits));
             None
         }
     };
-    if let Some(refused) = refused {
-        crate::engine::lifetime::drops::drop_later(refused, header.runtime());
-    }
     let Some(landed) = landed else {
+        // Refused, so nothing took them.
+        crate::engine::lifetime::drops::drop_later((own, emits), header.runtime());
         return;
     };
     if let Some(release) = left_own {
@@ -161,5 +186,4 @@ fn commit(node: &NodeRef, run: &Arc<RunControl>, own: Option<(AnyValue, RunCompa
     }
     crate::engine::graph::outputs::release(header.outputs(), left, header.runtime());
     landed.announce(header);
-    crate::engine::protocol::lifecycle::protect_ends(node, run);
 }

@@ -6,6 +6,7 @@
 use std::sync::Arc;
 
 use crate::Site;
+use crate::access::sub_nodes::SubNode;
 use crate::engine::context;
 use crate::engine::context::{Frame, Target};
 use crate::engine::graph::epoch::{Epoch, Epochs, Tokens};
@@ -35,6 +36,8 @@ pub(super) type Targets = Vec<(Arc<Epoch>, WriterSet)>;
 pub(crate) struct OwnItem<'a> {
     pub(crate) node: &'a NodeRef,
     pub(crate) stamp: Stamp,
+    /// It brings the changes after it, up to `stamp` (spec §7.6).
+    pub(crate) since: Stamp,
 }
 
 /// Reflowed nodes, live, each with its newest stamp; one is held inline.
@@ -155,9 +158,17 @@ fn deliver_framed(
     // source is `Ready`, with no error, until its disposal, which stabilizes it: its writes stabilize nothing and reach
     // the readers of the values they changed alone, and of its state where an output's first write moved its state
     // stamp (spec §3.7 rule 5). Any other node's write stabilizes, and reaches every edge.
-    for (node, stamp, sub_nodes) in writes.iter_mut() {
+    // What each release brings the changes after (spec §7.6), so a reader of what a write left alone, which every edge's
+    // release visits too, takes no older change.
+    let mut since: smallvec::SmallVec<[Stamp; 1]> = smallvec::smallvec![Stamp::NONE; writes.len()];
+    for ((node, stamp, sub_nodes), since) in writes.iter_mut().zip(&mut since) {
         let header: &Header = node.header();
         if header.has_body() {
+            if let SubNodesChanged::Listed(listed) = &*sub_nodes {
+                let oldest: Option<Stamp> =
+                    listed.iter().map(|sub_node: &SubNode| header.sub_node_stamp(*sub_node)).min();
+                *since = oldest.unwrap_or(Stamp::NONE).before();
+            }
             if header.stabilize().is_some() {
                 header.stamps.wake();
             }
@@ -251,29 +262,29 @@ fn deliver_framed(
     let mut counted: smallvec::IntoIter<[(Readers, bool); 1]> = counted.into_iter();
     for (epoch, base) in targets {
         let chain: WriterSet = base.with(writer);
-        for (node, stamp, _) in &writes {
+        for ((node, stamp, _), since) in writes.iter().zip(&since) {
             let (readers, framed): (Readers, bool) = counted.next().unwrap_or_default();
             // Unframed, the release holds its epoch, to open the entries its change needs (spec §7.2).
-            let carry: Carry<'_> = Carry { stamp: *stamp, uncounted: (!framed).then_some(epoch) };
+            let carry: Carry<'_> = Carry { stamp: *stamp, since: *since, uncounted: (!framed).then_some(epoch) };
             release_children(node.header(), readers, epoch.id, carry, &chain, Some(node.header().site), &mut work);
         }
         for (node, stamp) in &reflows {
             if !reruns_on_reflow(node, writer) {
                 let (readers, _): (Readers, bool) = counted.next().unwrap_or_default();
-                let carry: Carry<'_> = Carry { stamp: *stamp, uncounted: None };
+                let carry: Carry<'_> = Carry { stamp: *stamp, since: *stamp, uncounted: None };
                 release_children(node.header(), readers, epoch.id, carry, &chain, Some(node.header().site), &mut work);
             }
         }
         if let Some(item) = &own {
             let (readers, _): (Readers, bool) = counted.next().unwrap_or_default();
-            let carry: Carry<'_> = Carry { stamp: item.stamp, uncounted: None };
+            let carry: Carry<'_> = Carry { stamp: item.stamp, since: item.since, uncounted: None };
             release_children(item.node.header(), readers, epoch.id, carry, base, None, &mut work);
         }
     }
     // The root of an unframed write a seed landed under releases again, counted, with its stamp; an
     // outside batch's writer set is empty.
     for (root, readers, stamp, epoch) in reframed {
-        let carry: Carry<'_> = Carry { stamp, uncounted: None };
+        let carry: Carry<'_> = Carry { stamp, since: Stamp::NONE, uncounted: None };
         let origin: Option<&'static Site> = Some(root.header().site);
         // `root` is held until the step's drain, in `keep` (spec §10.1).
         release_children(root.header(), readers, epoch.id, carry, &WriterSet::new(), origin, &mut work);
@@ -323,13 +334,14 @@ pub(crate) fn deliver_outside_deferred(batch: Batch, scope: &Arc<Scope>) -> Toke
     tokens
 }
 
-/// Delivers a run's later batch as one child epoch per epoch it serves, with the node's item if it
-/// has a stamp or the node failed; returns them still holding their guard token, which the caller closes.
+/// Delivers a run's later batch as one child epoch per epoch it serves, with the node's item, what changed after `since`,
+/// if it has a stamp or the node failed; returns them still holding their guard token, which the caller closes.
 pub(crate) fn deliver_children(
     node: &NodeRef,
     served: &[(Arc<Epoch>, WriterSet)],
     batch: Batch,
     own_stamp: Stamp,
+    since: Stamp,
     failed: bool,
 ) -> Tokens {
     let mut tokens: Tokens = Tokens::new();
@@ -341,7 +353,7 @@ pub(crate) fn deliver_children(
         .map(|(epoch, writers): &(Arc<Epoch>, WriterSet)| (Epoch::child(epoch), writers.clone()))
         .collect();
     // A failure reaches the children as an item that changed nothing: each checks its resilience.
-    let own: Option<OwnItem<'_>> = (own_stamp.is_some() || failed).then_some(OwnItem { node, stamp: own_stamp });
+    let own: Option<OwnItem<'_>> = (own_stamp.is_some() || failed).then_some(OwnItem { node, stamp: own_stamp, since });
     deliver_framed(batch, &children, Some(node.header().writer), own, Framing::Fresh);
     for (epoch, _) in children {
         tokens.push(epoch);
@@ -384,7 +396,7 @@ fn served_by(run: &Arc<RunControl>) -> Option<(NodeRef, ServedEpochs)> {
 fn deliver_for_run(run: &Arc<RunControl>, batch: Batch) -> Epochs {
     match served_by(run) {
         Some((node, served)) => {
-            let tokens: Tokens = deliver_children(&node, &served, batch, Stamp::NONE, false);
+            let tokens: Tokens = deliver_children(&node, &served, batch, Stamp::NONE, Stamp::NONE, false);
             drop(node);
             let epochs: Epochs = tokens.epochs();
             tokens.close();
@@ -400,7 +412,6 @@ fn deliver_for_run(run: &Arc<RunControl>, batch: Batch) -> Epochs {
 #[cfg(all(test, not(lithia_loom)))]
 mod tests {
     use super::*;
-    use crate::access::sub_nodes::SubNode;
     use crate::engine::fixtures::source;
     use crate::engine::graph::ids::stamp;
     use crate::engine::graph::node::WeakNodeRef;

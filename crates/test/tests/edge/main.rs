@@ -9,6 +9,7 @@ mod capture;
 mod creation;
 mod diagnostics;
 mod drops;
+mod emits;
 mod formatting;
 mod generated;
 mod inferred_async;

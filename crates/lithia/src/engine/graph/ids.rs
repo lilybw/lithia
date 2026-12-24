@@ -85,6 +85,11 @@ impl Stamp {
     pub(crate) fn is_some(self) -> bool {
         self.0 != 0
     }
+
+    /// The clock's reading just before it handed this stamp out.
+    pub(crate) fn before(self) -> Stamp {
+        Stamp(self.0.saturating_sub(1))
+    }
 }
 
 impl RunId {

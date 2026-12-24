@@ -45,17 +45,25 @@ MUTATIONS: list[Mutation] = [
     ),
     Mutation(
         "W2", "A superseded run's published first item not carried to its successor", "crates/lithia/src/engine/protocol/lifecycle.rs",
-        "            carry_published(node, shared, own_stamp);\n",
-        "            let _ = (node, shared, own_stamp);\n",
+        "            carry_published(node, shared, handed_over);\n",
+        "            let _ = (node, shared, handed_over);\n",
         "loom", "a_change_published_before_a_supersede_reaches_the_children",
+    ),
+    Mutation(
+        "E11", "A superseded run's first poll dropping the state it stabilized, so its readers keep the one before "
+        "(spec §7.3 item 4, §7.6)",
+        "crates/lithia/src/engine/protocol/lifecycle.rs",
+        "        let handed_over: Stamp = own_stamp.max(stabilized);\n",
+        "        let handed_over: Stamp = own_stamp;\n",
+        "edge", "a_reader_of_a_state_sees_ready_though_the_run_whose_item_ended_pending_was_superseded",
     ),
     Mutation(
         "W3", "A written node's release reaching its subscribers at release time, not those it framed "
         "(equivalent: a child linked in between waits on the written node only through an entry, run or "
         "handover that releases it too; the early release reads the same value, and the later one is ignored)",
         "crates/lithia/src/engine/protocol/deliver.rs",
-        "        for (node, stamp, _) in &writes {\n            let (readers, framed): (Readers, bool) = counted.next().unwrap_or_default();\n",
-        "        for (node, stamp, _) in &writes {\n            let (_, framed): (Readers, bool) = counted.next().unwrap_or_default();\n"
+        "        for ((node, stamp, _), since) in writes.iter().zip(&since) {\n            let (readers, framed): (Readers, bool) = counted.next().unwrap_or_default();\n",
+        "        for ((node, stamp, _), since) in writes.iter().zip(&since) {\n            let (_, framed): (Readers, bool) = counted.next().unwrap_or_default();\n"
         "            let readers: Readers = node.header().readers(&SubNodesChanged::Every);\n",
         "edge", "", caught=False,
     ),
@@ -397,16 +405,16 @@ MUTATIONS: list[Mutation] = [
         "P1", "A release of a derived node to a sub-node reader carrying the parent's change whatever sub-nodes it changed "
         "(spec §7.6)",
         "crates/lithia/src/engine/graph/sub_nodes.rs",
-        "    if !carry.is_some() || (changed < carry && changed <= ran_at) { Stamp::NONE } else { changed.min(carry) }\n",
-        "    if !carry.is_some() || (changed < carry && changed <= ran_at) { carry } else { carry }\n",
+        "    if changed < carry && changed <= since && changed <= ran_at { Stamp::NONE } else { changed.min(carry) }\n",
+        "    if changed < carry && changed <= since && changed <= ran_at { carry } else { carry }\n",
         "edge", "a_child_of_a_derived_node_with_sub_nodes_reruns_only_when_its_sub_node_changes",
     ),
     Mutation(
         "P2", "Racing writes into a derived node with two sub-nodes, the same: each sub-node's reader runs again for the "
         "other's change",
         "crates/lithia/src/engine/graph/sub_nodes.rs",
-        "    if !carry.is_some() || (changed < carry && changed <= ran_at) { Stamp::NONE } else { changed.min(carry) }\n",
-        "    if !carry.is_some() || (changed < carry && changed <= ran_at) { carry } else { carry }\n",
+        "    if changed < carry && changed <= since && changed <= ran_at { Stamp::NONE } else { changed.min(carry) }\n",
+        "    if changed < carry && changed <= since && changed <= ran_at { carry } else { carry }\n",
         "loom", "racing_writes_into_a_derived_node_with_sub_nodes_run_each_reader_once",
     ),
     Mutation(
@@ -420,8 +428,8 @@ MUTATIONS: list[Mutation] = [
         "P4", "A derived node's release that changed no sub-node a reader reads handing it the older change it saw, so its "
         "epoch joins the reader's run",
         "crates/lithia/src/engine/graph/sub_nodes.rs",
-        "    if !carry.is_some() || (changed < carry && changed <= ran_at) { Stamp::NONE } else { changed.min(carry) }\n",
-        "    if !carry.is_some() { Stamp::NONE } else { changed.min(carry) }\n",
+        "    if changed < carry && changed <= since && changed <= ran_at { Stamp::NONE } else { changed.min(carry) }\n",
+        "    let _ = (since, ran_at);\n    changed.min(carry)\n",
         "edge", "a_change_of_one_sub_node_of_a_derived_node_does_not_wait_for_a_reader_of_another",
     ),
     Mutation(
@@ -442,8 +450,8 @@ MUTATIONS: list[Mutation] = [
         "P7", "A first poll's release not raised to the state it stabilizes, so a failure reaches no reader of the "
         "state",
         "crates/lithia/src/engine/protocol/lifecycle.rs",
-        "                    record.carry = record.carry.max(own_stamp).max(stabilized);\n                    released += usize::from(release_or_fold(entries, node, record, &mut work));\n",
-        "                    record.carry = record.carry.max(own_stamp);\n                    released += usize::from(release_or_fold(entries, node, record, &mut work));\n",
+        "                    record.carry = record.carry.max(own_stamp).max(stabilized);\n                    released += usize::from(release_or_fold(entries, node, record, since, &mut work));\n",
+        "                    record.carry = record.carry.max(own_stamp);\n                    released += usize::from(release_or_fold(entries, node, record, since, &mut work));\n",
         "edge", "readers_of_the_state_and_error_stamps_run_when_either_changes",
     ),
     Mutation(
@@ -1240,10 +1248,10 @@ MUTATIONS: list[Mutation] = [
         "ecosystem", "a_target_table_adds_its_attributes_under_its_cfg",
     ),
     Mutation(
-        "E1", "An emit leaving a run that took over epochs protected",
-        "crates/lithia/src/engine/run/emit.rs",
-        "    crate::engine::protocol::lifecycle::protect_ends(node, run);\n",
-        "    let _ = run;\n",
+        "E1", "A poll that emitted leaving a run that took over epochs protected",
+        "crates/lithia/src/engine/protocol/lifecycle.rs",
+        "        if matches!(outcome, PollOutcome::Suspended { emitted: true }) {\n",
+        "        if false {\n",
         "edge", "an_emit_ends_the_protection_of_a_run_that_took_over",
     ),
     Mutation(
@@ -1285,11 +1293,40 @@ MUTATIONS: list[Mutation] = [
     Mutation(
         "E8", "An emit equal to its output's value leaving a run that took over epochs protected, so a body that never "
         "ends is never superseded again (spec §7.3 item 4)",
-        "crates/lithia/src/engine/run/emit.rs",
-        "    landed.announce(header);\n    crate::engine::protocol::lifecycle::protect_ends(node, run);\n",
-        "    let changed: bool = landed.newest.is_some();\n    landed.announce(header);\n"
-        "    if changed {\n        crate::engine::protocol::lifecycle::protect_ends(node, run);\n    }\n",
+        "crates/lithia/src/engine/protocol/lifecycle.rs",
+        "        if matches!(outcome, PollOutcome::Suspended { emitted: true }) {\n",
+        "        if matches!(outcome, PollOutcome::Suspended { emitted: true }) && own_stamp.is_some() {\n",
         "edge", "an_emit_of_its_outputs_own_value_ends_the_protection_of_a_run_that_took_over",
+    ),
+    Mutation(
+        "E12", "An emit of a source host-node's creation run refused inside a closure the node was made in (spec §6.1)",
+        "crates/lithia/src/engine/run/emit.rs",
+        "assert_no_closure_since(outside, ",
+        "assert_no_closure_since(0 * outside, ",
+        "edge", "a_source_host_node_is_created_inside_closures_that_may_not_write",
+    ),
+    Mutation(
+        "E13", "An emit comparing each output as it lands, so a comparator that panics leaves the ones before it landed "
+        "(spec §3.7 rule 2)",
+        "crates/lithia/src/engine/graph/outputs.rs",
+        "            outputs.get(emit.index as usize).is_some_and(|cell: &Arc<dyn AnyOutput>| cell.differs_any(&emit.value))\n"
+        "        })\n        .collect();\n    for (emit, differs) in emits.drain(..).zip(differs) {\n        if differs {\n",
+        "            (emit.index as usize) < outputs.len()\n"
+        "        })\n        .collect();\n    for (emit, differs) in emits.drain(..).zip(differs) {\n"
+        "        if differs && outputs[emit.index as usize].differs_any(&emit.value) {\n",
+        "edge", "an_emit_whose_second_comparison_panics_lands_none_of_its_outputs",
+    ),
+    Mutation(
+        "E10", "Input that waits for a run that took over superseding it before the poll that emitted has released, so "
+        "input that never pauses starves the readers and `flush` (spec §7.3 item 4)",
+        "crates/lithia/src/engine/protocol/lifecycle.rs",
+        "    let first: bool = !shared.first_done();\n    let snapshot:",
+        "    let first: bool = !shared.first_done();\n"
+        "    if matches!(outcome, PollOutcome::Suspended { emitted: true }) {\n"
+        "        let mut work: AfterUnlock = AfterUnlock::default();\n"
+        "        protection_ends(header, &mut header.lock_sched(), shared.id(), &mut work);\n"
+        "        drain(work);\n    }\n    let snapshot:",
+        "edge", "a_host_node_that_suspends_under_input_that_never_pauses_reaches_its_readers",
     ),
     Mutation(
         "E9", "A first poll that emits and suspends leaving its run not under way, so a block freed then warns",
@@ -1357,6 +1394,22 @@ MUTATIONS: list[Mutation] = [
         "macro", "expansions_match_their_snapshots",
     ),
     Mutation(
+        "O9", "An emit landing its outputs before it compares the node's own value, so a comparator that panics leaves "
+        "them landed alone (spec §3.7 rule 2)",
+        "crates/lithia/src/engine/run/emit.rs",
+        "            let comparison: Option<Comparison> = own\n"
+        "                .as_ref()\n"
+        "                .zip(equals.as_ref())\n"
+        "                .map(|(value, equals): (&AnyValue, &RunComparator)| node.compare_own(value, equals));\n"
+        "            let landed: LandedOutputs = land_outputs(header, &mut emits, &mut left);\n",
+        "            let landed: LandedOutputs = land_outputs(header, &mut emits, &mut left);\n"
+        "            let comparison: Option<Comparison> = own\n"
+        "                .as_ref()\n"
+        "                .zip(equals.as_ref())\n"
+        "                .map(|(value, equals): (&AnyValue, &RunComparator)| node.compare_own(value, equals));\n",
+        "edge", "an_emit_whose_comparison_panics_lands_neither_the_nodes_value_nor_an_output",
+    ),
+    Mutation(
         "V1", "A word cell's write leaving its count even, so a reader takes the word before its stamp",
         "crates/lithia/src/engine/sync.rs",
         "                        before | WRITING,\n",
@@ -1420,6 +1473,14 @@ MUTATIONS: list[Mutation] = [
         "                (&*self).$method(&*other)\n",
         "                (&*other).$method(&*self)\n",
         "edge", "a_read_computes_iterates_and_converts_as_its_value",
+    ),
+    Mutation(
+        "P29", "A release dropping the change of a sub-node its reader's last run started after, so the reader settles "
+        "beside that run and a join runs on its old value (spec §7.2, §7.6)",
+        "crates/lithia/src/engine/graph/sub_nodes.rs",
+        "    if changed < carry && changed <= since && changed <= ran_at {",
+        "    let _ = since;\n    if changed < carry && changed <= ran_at {",
+        "edge", "a_join_waits_for_a_run_in_flight_that_read_an_emit_before_its_poll_ended",
     ),
     Mutation(
         "P28", "An output's readers taking its host-node's version for the output's own stamp, so they rerun for any "

@@ -67,9 +67,10 @@ releases only raise its newest change and add writers, which commute: a left mov
   end into the emit); one made before a panic stays, as a write does (Case AE). An emit is compared where it
   commits, so derived and source host-nodes compare alike, and an emit equal to its output's value is an item all
   the same: it ends `Pending`.
-- An emit ends a replacement run's protection as it commits (`protect_ends` from `run/emit.rs`). A run its own
-  first emit supersedes hands its epochs over with the emit's stamp (`carry_published`), where the poll's end
-  released them first.
+- An emit ended a replacement run's protection as it committed, which review found wrong: input that waited
+  superseded the run in the middle of its poll, so it released nothing, and under input that never paused no
+  reader ran. The protection ends in the lock section that releases a poll which emitted, after the release
+  (`protection_ends`), so a run that took over lands and releases its whole poll (Corrections, below).
 - A source host-node's creation run emits straight into its outputs' cells (`Sink::creation`), before the node
   exists.
 
@@ -77,11 +78,37 @@ releases only raise its newest change and add writers, which commute: a left mov
 `AnyOutput::as_any`, `land_item` (now `land_outputs` and `land_own`), and the poll-end protection branch of
 `after_poll`.
 
-**TLA+:** the protection's end moves from `T_Mark` into `T_Poll`, and the `prot` field goes. `MCEmitter` 53 593 →
-52 469 states (depth 50 → 49), `MCEmitter/25` 22 039 → 24 301, `MCOutputsFeed` 600 984 → 597 654 (depth 49 →
-48), `MCOutputsFeed/25` 46 254 → 60 155: a run its own emit superseded now hands its epochs over instead of
-releasing them first. They are the only models with emitters or feeds; S82 and S83 moved to the new rule and are
-caught (24 954 and 24 884 states on `MCEmitter`).
+**TLA+:** the protection's end moved from a step of `T_Mark` of its own into `T_Poll`, and the `prot` field went.
+`MCOutputsFeed` 600 984 → 597 654 (depth 49 → 48), `MCOutputsFeed/25` 46 254 → 60 155: its one block has no parents
+and no key, so nothing ever replaces a run there, and only the step went, which every suspending poll that emitted
+took between its delivery and its release. `MCEmitter` 53 593 → 52 469 states (depth 50 → 49), `MCEmitter/25` 22 039 →
+24 301, by that step too and by runs that handed their epochs over instead of releasing them, the fault above;
+its counts since the correction are below.
+
+## Corrections after review
+
+Review of steps 1 and 2 found five faults, each fixed on `rc4/research/node-size/emit-review-fixes` with a test that
+failed first (`crates/test/tests/edge/emits.rs`, Case BS):
+
+1. Input that waited for a run that took over superseded it at its first emit: readers starved and `flush` waited
+   under input that never paused, and the run's later emits and its value were refused. It is superseded after the
+   release of the poll that emitted (kept mutations E1, E8, E10).
+2. A run superseded in its first poll handed over its item's stamp and dropped the stamp of the state the poll had
+   stabilized, so a reader of the state could stay on `Pending`. The newer goes over (E11).
+3. A release dropped the change of a poll's first emit for a child whose run in flight had read it, as the release
+   carries the last emit's stamp: the child settled beside that run. A release now says after which stamp it
+   brings the changes (`Release::since`, `Carry::since`, from `RunControl::polled_at`), so the child joins its run; a
+   change from before the release is dropped still (P29, P4). `Release` holds one stamp more, and a run's control one.
+4. A source host-node made inside an `update`, `modify` or `equals` closure panicked at its body's first emit (E12).
+5. A comparator that panicked at an emit's second output left the first landed, neither noted nor announced. All are
+   compared before any lands (E13).
+
+**TLA+:** the protection ends in `T_Mark`'s release, `MCEmitter` 53 525 states (depth 49), `MCEmitter/25` 24 465;
+`MCOutputsFeed` keeps 597 654, which shows its count had moved with the removed step alone. New: `MCEmitterTwice`
+(235 974 states), whose polls emit twice, with `EmitsReachReaders` for fault 3, and `MCEmitterStarved` (791 452 states), under
+three writes, with `EmittedPollReleases` for fault 1. Undoing each fix fails its property (S85, S84).
+
+The measurements below are of `67dd371`, before these corrections.
 
 ## Step 3: the own value is an output, and a run may publish nothing
 
@@ -127,10 +154,12 @@ sits in an output's cell of its own, so its emits compare and land as an output'
 **Removed:** `publish_host`, `land_own` as a function of its own, the macro's `NoEmit`.
 
 **TLA+:** an emitter may return a changed value after its emits, and may be an async source block, which a write
-stops. `MCEmitter` 52 469 → 168 233 states (depth 49 → 57), `MCEmitter/25` 24 301 → 37 483; `MaxEpochs` went from 3 to 4
-for the epochs that later item opens, and the old rule at 4 gives 52 469 again, so the bound moves nothing. New:
-`MCOwnFeed`, a block that feeds its own node under a write, 33 343 states; `SupersededDiscarded` covers a stopped
-block's emits, and mutation S84 undoes that.
+stops. With the corrections above, `MCEmitter` 53 525 → 170 153 states (depth 49 → 57), `MCEmitter/25` 24 465 → 37 735;
+`MaxEpochs` went from 3 to 4 for the epochs that later item opens, and the old rule at 4 gives 53 525 again, so the
+bound moves nothing. `MCEmitterTwice`, whose polls may now emit twice and return one more, 235 974 → 1 131 004 (depth
+41 → 50, 12 minutes of one worker, the largest of the ci tier), `MCEmitterTwice/20` 23 222 → 35 162. New: `MCOwnFeed`, a
+block that feeds its own node under a write, 33 343 states; `SupersededDiscarded` covers a stopped block's emits,
+and mutation S86 undoes that.
 
 ## Spec
 

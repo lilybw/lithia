@@ -91,17 +91,11 @@ impl<T: NodeValue> OutputCell<T> {
         (Some(taken), previous)
     }
 
-    /// `land` for a value already in its `Arc`, as an emit boxes it: it lands in that box.
-    fn land_shared(&self, next: Arc<T>, stamp: impl FnOnce() -> Stamp) -> (Option<Stamp>, Option<Arc<T>>) {
-        let current: Option<Ref<T>> = self.value.load();
-        let first: bool = self.first.swap(false, Ordering::AcqRel);
-        if !first && !self.differs(current.as_ref(), &next) {
-            return (None, Some(next));
-        }
-        drop(current);
+    /// Lands `next`, found to differ already, in the box an emit made it in; its stamp and the value it displaced.
+    fn land_shared(&self, next: Arc<T>, stamp: impl FnOnce() -> Stamp) -> (Option<Arc<T>>, Stamp) {
+        self.first.store(false, Ordering::Release);
         self.emitted.store(true, Ordering::Release);
-        let (previous, taken): (Option<Arc<T>>, Stamp) = self.value.replace_shared_then(next, stamp);
-        (Some(taken), previous)
+        self.value.replace_shared_then(next, stamp)
     }
 
     /// Its value, taken out: a source host-node's own, once its creation run has ended (spec §3.7 rule 4).
@@ -126,9 +120,11 @@ impl<T: NodeValue> OutputCell<T> {
 pub(crate) trait AnyOutput: Send + Sync + 'static {
     /// The cell as `Any`, to recover its value type.
     fn into_any(self: Arc<Self>) -> Arc<dyn Any + Send + Sync>;
-    /// Lands an emitted value, stamped with `stamp` before any reader can see it; the stamp, or none if
-    /// it changed nothing. The value it displaced, or the emitted one when equal, goes to `displaced`.
-    fn land_any(&self, value: AnyValue, displaced: &mut DisplacedOutputs, stamp: &dyn Fn() -> Stamp) -> Option<Stamp>;
+    /// Whether landing the emitted `value` would change the output, by its comparator (spec §6.4).
+    fn differs_any(&self, value: &AnyValue) -> bool;
+    /// Lands an emitted value `differs_any` found to change the output, stamped with `stamp` before any reader can see
+    /// it; the stamp. The value it displaced goes to `displaced`.
+    fn land_any(&self, value: AnyValue, displaced: &mut DisplacedOutputs, stamp: &dyn Fn() -> Stamp) -> Stamp;
     /// Drops a value `land_any` displaced, off the protocol where its drop may run user code.
     fn drop_displaced(&self, value: AnyValue, runtime: Option<&Handle>);
     /// Lands the value a creation run emitted, or the output's init when it emitted none.
@@ -150,15 +146,22 @@ impl<T: NodeValue> AnyOutput for OutputCell<T> {
         self
     }
 
-    fn land_any(&self, value: AnyValue, displaced: &mut DisplacedOutputs, stamp: &dyn Fn() -> Stamp) -> Option<Stamp> {
+    fn differs_any(&self, value: &AnyValue) -> bool {
+        let Some(value) = value.downcast_ref::<T>() else {
+            panic!("lithia: an emit of output {} has the wrong type", self.index);
+        };
+        self.first.load(Ordering::Acquire) || self.differs(self.value.load().as_ref(), value)
+    }
+
+    fn land_any(&self, value: AnyValue, displaced: &mut DisplacedOutputs, stamp: &dyn Fn() -> Stamp) -> Stamp {
         // The emit's box is the output's from now on: it is not unwrapped and boxed again.
         let value: Arc<T> = match value.downcast::<T>() {
             Ok(value) => value,
             Err(_) => panic!("lithia: an emit of output {} has the wrong type", self.index),
         };
-        let (taken, left): (Option<Stamp>, Option<Arc<T>>) = self.land_shared(value, stamp);
-        if let Some(left) = left {
-            displaced.push((self.index, left));
+        let (previous, taken): (Option<Arc<T>>, Stamp) = self.land_shared(value, stamp);
+        if let Some(previous) = previous {
+            displaced.push((self.index, previous));
         }
         taken
     }
@@ -218,5 +221,28 @@ pub(crate) struct Emit {
     pub(crate) value: AnyValue,
 }
 
-/// The emits of one poll of a host-node's body; empty for a body that emitted nothing.
+/// What one `emit { … }` names, each output once.
 pub(crate) type Emits = Vec<Emit>;
+
+/// Hands each of `emits` that changes its output to `land`, and the others' values to `displaced`: all are compared
+/// before any lands, so a comparator that panics leaves every output as it was (spec §3.7 rule 2).
+pub(crate) fn land_together(
+    outputs: &[Arc<dyn AnyOutput>],
+    emits: &mut Emits,
+    displaced: &mut DisplacedOutputs,
+    mut land: impl FnMut(&dyn AnyOutput, Emit, &mut DisplacedOutputs),
+) {
+    let differs: smallvec::SmallVec<[bool; 4]> = emits
+        .iter()
+        .map(|emit: &Emit| {
+            outputs.get(emit.index as usize).is_some_and(|cell: &Arc<dyn AnyOutput>| cell.differs_any(&emit.value))
+        })
+        .collect();
+    for (emit, differs) in emits.drain(..).zip(differs) {
+        if differs {
+            land(&*outputs[emit.index as usize], emit, displaced);
+        } else {
+            displaced.push((emit.index, emit.value));
+        }
+    }
+}

@@ -23,7 +23,7 @@ use crate::engine::protocol::batch::Batch;
 use crate::engine::protocol::deliver::{ServedEpochs, deliver_children, deliver_into, deliver_outside_deferred};
 use crate::engine::protocol::link::{Standing, standing};
 use crate::engine::protocol::propagate::{
-    Causes, entry_carry, fail_by_parents, parent_failures, settle, whole_epochs_wait,
+    Causes, brought_since, entry_carry, fail_by_parents, parent_failures, settle, whole_epochs_wait,
 };
 use crate::engine::run::control::RunControl;
 use crate::engine::sync::MutexGuard;
@@ -147,8 +147,9 @@ pub(super) fn close_served(node: &NodeRef, sched: &mut Sched, served: ServedList
     for mut record in served {
         if !record.released {
             released += 1;
+            let since: Stamp = brought_since(record.carry, stabilized);
             record.carry = record.carry.max(stabilized);
-            work.release(Release::unaddressed(node, &record));
+            work.release(Release::unaddressed(node, &record, since));
         }
         if record.tokens > 0 {
             work.closes.add(record.epoch.clone(), record.tokens);
@@ -264,15 +265,17 @@ pub(crate) fn after_poll(
         deliver_into(batch, &served, Some(header.writer), None);
         if !released.is_empty() {
             // A published item reaches the children of epochs released already as a later item does.
-            pending.append(deliver_children(node, &released, Batch::default(), own_stamp, false));
+            pending.append(deliver_children(node, &released, Batch::default(), own_stamp, shared.polled_at(), false));
         }
     } else {
         // A published item is delivered even if the run was superseded since it published.
-        pending.append(deliver_children(node, &served, batch, own_stamp.max(stabilized), stabilizes));
+        let stamp: Stamp = own_stamp.max(stabilized);
+        pending.append(deliver_children(node, &served, batch, stamp, shared.polled_at(), stabilizes));
     }
     if cancelled {
-        if first && own_stamp.is_some() {
-            carry_published(node, shared, own_stamp);
+        let handed_over: Stamp = own_stamp.max(stabilized);
+        if first && handed_over.is_some() {
+            carry_published(node, shared, handed_over);
         }
         if !matches!(outcome, PollOutcome::Suspended { .. }) {
             pending.append(finalize(node, shared, RunEnd::Finished));
@@ -289,8 +292,9 @@ pub(crate) fn after_poll(
             for record in slot.served.iter_mut() {
                 if first && !record.released {
                     record.released = true;
+                    let since: Stamp = brought_since(record.carry, shared.polled_at());
                     record.carry = record.carry.max(own_stamp).max(stabilized);
-                    released += usize::from(release_or_fold(entries, node, record, &mut work));
+                    released += usize::from(release_or_fold(entries, node, record, since, &mut work));
                 }
                 if record.tokens > 0 {
                     work.closes.add(record.epoch.clone(), record.tokens);
@@ -299,6 +303,9 @@ pub(crate) fn after_poll(
             }
         }
         address_releases(sched, &mut work, released);
+        if matches!(outcome, PollOutcome::Suspended { emitted: true }) {
+            protection_ends(header, sched, shared.id(), &mut work);
+        }
     }
     pending.append(drain_deferred(work));
     if matches!(outcome, PollOutcome::Ended | PollOutcome::Panicked(_)) {
@@ -338,21 +345,30 @@ pub(crate) fn end_first_poll(node: &NodeRef, shared: &Arc<RunControl>, own_stamp
         };
         shared.set_first_done();
         // As `after_poll` at a first item, each record is released with the item's stamp (spec §7.3 item 2).
-        let_go = end_unsuperseded(node, sched, slot.id, slot.served, own_stamp, RunEnd::Finished, &mut work);
+        let_go = end_unsuperseded(
+            node,
+            sched,
+            slot.id,
+            slot.served,
+            (own_stamp, shared.polled_at()),
+            RunEnd::Finished,
+            &mut work,
+        );
     }
     // The children are released before the tokens close, which the caller does (spec §11.4 step 6).
     Some(drain_end(header, work, let_go))
 }
 
 /// Ends, under its node's lock `sched`, the run `run` with no successor in its slot: a success unless its node's run id
-/// has moved past it, or a failure for a shutdown, stabilized with the releases of `served` raised to `own_stamp`; the
+/// has moved past it, or a failure for a shutdown, stabilized with the releases of `served` raised to `own_stamp`, taken
+/// after `polled_at`; the
 /// places it let go of, to drop unlocked (spec §7.3, §7.4, §8).
 fn end_unsuperseded(
     node: &NodeRef,
     sched: &mut Sched,
     run: RunId,
     served: ServedList,
-    own_stamp: Stamp,
+    (own_stamp, polled_at): (Stamp, Stamp),
     end: RunEnd,
     work: &mut AfterUnlock,
 ) -> Option<Places> {
@@ -384,8 +400,9 @@ fn end_unsuperseded(
     work.stabilized(header, stabilized);
     for mut record in served {
         if !record.released {
+            let since: Stamp = brought_since(record.carry, polled_at);
             record.carry = record.carry.max(own_stamp).max(stabilized);
-            released += usize::from(release_or_fold(&mut sched.body_run_state().entries, node, &record, work));
+            released += usize::from(release_or_fold(&mut sched.body_run_state().entries, node, &record, since, work));
         }
         if record.tokens > 0 {
             work.closes.add(record.epoch, record.tokens);
@@ -425,8 +442,8 @@ fn drain_end(header: &Header, work: AfterUnlock, let_go: Option<Places>) -> Toke
     closes
 }
 
-/// A superseded run published its first item: the run that takes its epochs over releases them
-/// with the item's stamp, so the children see the change even if the new run's item is equal.
+/// A superseded run's first poll published an item or stabilized a state or error, the newest at `stamp`: the run that
+/// takes its epochs over releases them with it, so the children see the change even if that run changes nothing.
 pub(super) fn carry_published(node: &NodeRef, shared: &Arc<RunControl>, stamp: Stamp) {
     let mut guard: SchedGuard<'_> = node.header().lock_sched();
     if let Some(slot) = guard.body_run_state().run.as_mut().filter(|slot: &&mut RunSlot| slot.id == shared.id()) {
@@ -436,29 +453,20 @@ pub(super) fn carry_published(node: &NodeRef, shared: &Arc<RunControl>, stamp: S
     }
 }
 
-/// A run that protected another made its first emit, changed or not: input that waited for it supersedes it now
-/// (spec §7.3 item 4).
-pub(crate) fn protect_ends(node: &NodeRef, shared: &Arc<RunControl>) {
-    let header: &Header = node.header();
-    let mut work: AfterUnlock = AfterUnlock::default();
-    {
-        let mut guard: SchedGuard<'_> = header.lock_sched();
-        let sched: &mut Sched = &mut guard;
-        let ran_at: Stamp = sched.body_run_state().ran_at;
-        // As in `decide`: an entry runnable only for a reflow waits for the run to end.
-        let waiting: bool =
-            sched.body_run_state().entries.values().any(|entry: &Entry| entry.is_ready() && !entry.reflow_only(ran_at));
-        if let Some(slot) =
-            sched.body_run_state().run.as_mut().filter(|slot: &&mut RunSlot| slot.id == shared.id() && slot.protected)
-        {
-            slot.protected = false;
-            // The run itself is polling, so it needs no wake.
-            if waiting && !slot.restart {
-                slot.supersede(header.site, &mut work);
-            }
-        }
+/// Ends the protection of the run `run` that took over another's epochs, whose poll emitted, changed or not, and has
+/// released them: input that waited for it supersedes it now (spec §7.3 item 4).
+fn protection_ends(header: &Header, sched: &mut Sched, run: RunId, work: &mut AfterUnlock) {
+    let RunSchedule { run: slot, entries, ran_at, .. } = sched.body_run_state();
+    let Some(slot) = slot.as_mut().filter(|slot: &&mut RunSlot| slot.id == run && slot.protected) else {
+        return;
+    };
+    slot.protected = false;
+    // As in `decide`: an entry runnable only for a reflow waits for the run to end.
+    let waiting: bool = entries.values().any(|entry: &Entry| entry.is_ready() && !entry.reflow_only(*ran_at));
+    // The run itself is polling, so it needs no wake.
+    if waiting && !slot.restart {
+        slot.supersede(header.site, work);
     }
-    drain(work);
 }
 
 /// Why a run stopped.
@@ -509,7 +517,8 @@ fn end_run(node: &NodeRef, shared: &Arc<RunControl>, end: RunEnd) -> Option<Toke
             wake_gated(sched, &mut work);
             header.diag.under_way.store(true, Ordering::Release);
         } else {
-            let_go = end_unsuperseded(node, sched, slot.id, slot.served, Stamp::NONE, end, &mut work);
+            let_go =
+                end_unsuperseded(node, sched, slot.id, slot.served, (Stamp::NONE, shared.polled_at()), end, &mut work);
         }
     }
     Some(drain_end(header, work, let_go))
@@ -571,7 +580,7 @@ pub(crate) fn abandon(node: &NodeRef, shared: &Arc<RunControl>) -> Tokens {
     };
     if !ghost && !served.is_empty() {
         // They were released before the node failed: the failure reaches them as an item that changed nothing.
-        pending.append(deliver_children(node, &served, Batch::default(), stabilized, true));
+        pending.append(deliver_children(node, &served, Batch::default(), stabilized, stabilized, true));
     }
     pending
 }
@@ -946,7 +955,7 @@ mod tests {
     }
 
     #[test]
-    fn an_input_that_waited_for_a_protected_run_supersedes_it_once_its_first_item_is_out() {
+    fn an_input_that_waited_for_a_protected_run_supersedes_it_once_a_poll_that_emitted_has_released() {
         let node: NodeRef =
             crate::expand::create::node_with_body_and_no_code(&SITE, &[], Policies::new()).node.erased();
         let scope: Arc<crate::engine::graph::scope::Scope> = crate::engine::graph::scope::Scope::new();
@@ -975,22 +984,26 @@ mod tests {
                     sched.body_run_state().entries.get_or_insert_with(epoch, || entry);
                 }
             }
-            protect_ends(&node, &shared);
+            let mut work: AfterUnlock = AfterUnlock::default();
+            protection_ends(node.header(), &mut node.header().lock_sched(), shared.id(), &mut work);
+            drain(work);
             let sched: SchedGuard<'_> = node.header().lock_sched();
             let slot: &RunSlot = sched.run_slot().expect("run");
             let case: String = format!("{due:?} {restart} {protected}");
             assert_eq!(slot.restart, restart || superseded, "{case}");
-            assert!(!slot.protected, "its first item ended the protection: {case}");
+            assert!(!slot.protected, "the poll ended the protection: {case}");
             drop(sched);
             close_run(&node);
             node.header().lock_sched().body_run_state().entries = Default::default();
         }
-        // Another run's first item protects nothing of this one.
+        // Another run's poll leaves this one protected.
         let (mut slot, _): (RunSlot, Arc<RunControl>) = slot_of(&node, RunId::FIRST, &[(false, 0)]);
         slot.protected = true;
         node.header().lock_sched().body_run_state().run = Some(slot);
         let (_, other): (RunSlot, Arc<RunControl>) = slot_of(&node, RunId::NONE, &[]);
-        protect_ends(&node, &other);
+        let mut work: AfterUnlock = AfterUnlock::default();
+        protection_ends(node.header(), &mut node.header().lock_sched(), other.id(), &mut work);
+        drain(work);
         assert!(node.header().lock_sched().body_run_state().run.as_ref().expect("run").protected);
         close_run(&node);
     }
@@ -1041,7 +1054,15 @@ mod tests {
                     sched.body_run_state().entries.get_or_insert_with(epoch, || entry);
                 }
                 let run: RunId = node.header().runs.load(Ordering::SeqCst);
-                drop(end_unsuperseded(&node, &mut sched, run, ServedList::new(), Stamp::NONE, end, &mut work));
+                drop(end_unsuperseded(
+                    &node,
+                    &mut sched,
+                    run,
+                    ServedList::new(),
+                    (Stamp::NONE, Stamp::NONE),
+                    end,
+                    &mut work,
+                ));
             }
             let case: String = format!("{whole} {queued} {ghost} {}", end == RunEnd::Finished);
             assert_eq!(work.spawns.len(), usize::from(follows), "{case}");
@@ -1070,7 +1091,7 @@ mod tests {
                     &mut sched,
                     run,
                     ServedList::new(),
-                    Stamp::NONE,
+                    (Stamp::NONE, Stamp::NONE),
                     RunEnd::Finished,
                     &mut work,
                 );

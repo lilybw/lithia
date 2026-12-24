@@ -217,7 +217,7 @@ pub struct Options<K, Key = NoKey> {
     /// The key and what the lookup by it found, if the `key` option was given (spec §4.7).
     pub(crate) keyed: Key,
     /// The node's count of parts; its comparator tells them apart (spec §7.6).
-    pub(crate) sub_nodes: Option<u8>,
+    pub(crate) parts: Option<u8>,
     /// The sub-nodes read of each dependency, in the order the dependencies are given, each an edge (spec §7.6).
     pub(crate) reads: Option<Vec<Vec<SubNode>>>,
 }
@@ -261,7 +261,7 @@ impl KeyOption for KeyGiven {
 impl<K> Options<K> {
     /// Starts from `shape`, with no comparator and no key.
     pub fn new(shape: Policies) -> Self {
-        Options { equals: None, shape, keyed: NoKey, sub_nodes: None, reads: None }
+        Options { equals: None, shape, keyed: NoKey, parts: None, reads: None }
     }
 
     /// Sets the key, with what the lookup by key found and the captures to keep (spec §4.7).
@@ -269,19 +269,19 @@ impl<K> Options<K> {
     where
         K: NodeValue,
     {
-        let Options { equals, shape, keyed: NoKey, sub_nodes, reads }: Options<K> = self;
-        Options { equals, shape, keyed: KeyGiven(GivenKey::new(reclaim, key, inputs)), sub_nodes, reads }
+        let Options { equals, shape, keyed: NoKey, parts, reads }: Options<K> = self;
+        Options { equals, shape, keyed: KeyGiven(GivenKey::new(reclaim, key, inputs)), parts, reads }
     }
 }
 
 impl<K, Key> Options<K, Key> {
     /// Gives the node `count` parts, told apart by `diff` (spec §7.6; `access::lita::sub_nodes`).
-    pub(crate) fn sub_nodes(mut self, count: u8, diff: crate::access::lita::Diff<K>) -> Self
+    pub(crate) fn parts(mut self, count: u8, diff: crate::access::lita::Diff<K>) -> Self
     where
         K: 'static,
     {
         assert!(count <= SubNode::PARTS, "lithia: a node has at most SubNode::PARTS parts");
-        self.sub_nodes = Some(count);
+        self.parts = Some(count);
         self.equals = Some(Equals::sub_nodes(diff));
         self
     }

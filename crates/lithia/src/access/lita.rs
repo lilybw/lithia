@@ -14,7 +14,7 @@ pub type Diff<K> = fn(&K, &K) -> SubNodeSet;
 /// `node!((0, 0), { __layer: |o: Options<(u32, u32)>| lithia_access::sub_nodes(o, 2, pair_diff) })`
 #[inline]
 pub fn sub_nodes<K: 'static>(options: Options<K>, count: u8, diff: Diff<K>) -> Options<K> {
-    options.sub_nodes(count, diff)
+    options.parts(count, diff)
 }
 
 /// Reads the sub-nodes `reads[i]` names of the `i`-th dependency, each an edge; its own value where it names none.

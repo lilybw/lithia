@@ -139,6 +139,27 @@ async fn a_node_emit_equal_to_the_value_changes_nothing() {
     assert_eq!((*tens.get(), count(&runs)), (15, 2));
 }
 
+/// Whichever of the values an emit names has a comparator that panics, the node's own or an output's, none lands.
+#[lithia::test]
+async fn an_emit_whose_comparison_panics_lands_neither_the_nodes_value_nor_an_output() {
+    let n: SourceHandle<u32> = node!(1);
+    let at_node = node!(|n| (out: u32 { init: 0 }) {
+        emit { node: *n.get(), out: *n.get() };
+    }, { init: 0, equals: |old: &u32, new: &u32| { assert!(*new != 2, "two"); old == new } });
+    let at_output = node!(|n| (out: u32 { init: 0, equals: |old: &u32, new: &u32| { assert!(*new != 2, "two"); old == new } }) {
+        emit { node: *n.get(), out: *n.get() };
+    });
+    lithia::flush().await;
+    assert_eq!((*at_node.node.get(), *at_node.out.get()), (1, 1));
+    assert_eq!((*at_output.node.get(), *at_output.out.get()), (1, 1));
+    n.set(2);
+    lithia::testing::settled(&at_node).await;
+    lithia::testing::settled(&at_output).await;
+    assert_eq!((*at_node.node.state().get(), *at_output.node.state().get()), (State::Failed, State::Failed));
+    assert_eq!((*at_node.node.get(), *at_node.out.get()), (1, 1), "the output did not land alone");
+    assert_eq!((*at_output.node.get(), *at_output.out.get()), (1, 1), "the node's value did not land alone");
+}
+
 /// Where a body waits, mid-poll, for a write from another thread to supersede its run.
 struct Superseded {
     to_writer: std::sync::mpsc::Sender<()>,
