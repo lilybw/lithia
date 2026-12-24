@@ -1,7 +1,7 @@
 <!-- SPDX-FileCopyrightText: 2026 lithia Authors -->
 <!-- SPDX-License-Identifier: MPL-2.0 -->
 
-# sub-nodes-as-parents: sub-nodes are nodes, and an emit is a write
+# sub-nodes-as-parents: sub-nodes are nodes, an emit is a write, and the own value is an output
 
 The fourth experiment of the [node-size round](../README.md), on `rc4/research/node-size/sub-nodes-as-parents`, on
 the adopted record (`rc4/refactor/node-record-syntax-parts`, `1d20236`). Its bundle is the hub's
@@ -14,9 +14,9 @@ nodes, and so are sub-nodes; every body is an async iterator, and an emit is a w
 | branch | `a7100ad` (sub-nodes as parents), `67dd371` (emits as writes), `e82f95b` (`research-and-development` with the killed-block fix merged), `d69faa1` (doc comments of two lines, explicit names) |
 | instrument | the profiling suite on the adopted line (`27c4d30`), `run.py --engine 67dd371 --against 1d20236 --own-bench --stages layout,allocations,compile`, in [profile/](profile/) |
 
-Of the bundle's four changes, the first two are built, each a step that compiled, passed `check.py` and was
-committed with its spec, changelog rows, models and kept mutations. The third, the own value as an output, and
-the fourth, which rests on it, are not built (below).
+The bundle's four changes are built in three steps, each compiled, checked and committed with its spec, changelog
+rows, models and kept mutations: sub-nodes as parents, emits as writes, and the own value as an output, which
+carries the fourth, a run that publishes nothing.
 
 ## Step 1: sub-nodes are parents (`a7100ad`)
 
@@ -83,13 +83,61 @@ releases only raise its newest change and add writers, which commute: a left mov
 releasing them first. They are the only models with emitters or feeds; S82 and S83 moved to the new rule and are
 caught (24 954 and 24 884 states on `MCEmitter`).
 
+## Step 3: the own value is an output, and a run may publish nothing
+
+`emit { node: v }` writes the node's own value, anywhere in any body of either chroma, with outputs or without, any
+number of times, and beside outputs in one emit, which commits them together. A returned value is short for that emit
+as the body's last act, so a body may do both: `{ emit { node: 1 }; work().await; 2 }` gives 1, then 2.
+
+**How the two tails are typed.** The node's type `K` and the type `R` the body returns are apart, and only a body that
+emits `node` takes this path; any other expands, and is typed, as before (no snapshot of an existing form changed, and
+no test or case needed an annotation).
+
+- `K` is held by a token bound before the body, `Out::<_>::node()`, as an output's is: every `emit { node: v }` writes
+  through it, so the emits fix `K`, or the type written, `|x|: T`, or a typed field's does.
+- The body is bound as its closure (a block as its future), so `R` is known where the body ends. A body that plainly
+  returns nothing by its syntax (a statement, an `emit`, a `while`, an `if` without `else`, every arm of a `match`
+  alike) ends with no item, and `K` may then stay open for an annotation outside to fix.
+- Otherwise `R` and `K` are probed together through layered references, as comparators are: `R = K` ends with the
+  value as the run's last item, `R = ()` with none, and any other `R` fails the bound of `IsNodesValue`, whose message
+  points at the value: "this body emits its node's value as `u32`, and returns `&str`". The first layer is
+  `R = K = ()`, so an effect that emits its `()` itself emits no second one.
+- `-> R` keeps Rust's reading: it types what the body returns, where `|x|: T` types the node.
+
+**In the engine** every body's code gives its run's last item or none (`Option<K>`), a returned value as `Some`. An
+emit's own value goes through `AnyNode::compare_own` and `land_own` under the same write lock as the outputs beside it,
+compared first and landed after them, by the comparator the run started with, as a returned value is. `commit` is split
+into its comparison and its landing for this, and is the one path every own item takes: `publish_host` and `land_own`,
+its copy for host-nodes, are gone. Whether a body emits its node sits in its code's enum, whose padding holds it, so
+no record grew. A block's own emits are items of its run, not writes, so they stop nothing; a write from outside does.
+
+**A run that emits nothing** completes: it ends `Pending`, clears an earlier error and changes nothing, so
+`node!(|x| if x.get() > 3 { emit { node: *x.get() } })` is a filter. The engine already ended such a run so; the change
+is that a body can now be one.
+
+**A source host-node's own value** starts as an output does: with what the body emits where it does on every path, or
+returns; else with `init`, which its options now take, or the type's default. During its creation run the own value
+sits in an output's cell of its own, so its emits compare and land as an output's.
+
+**An empty output list** is dropped as the input is parsed, so `node!(() async { … })` is `node!(async { … })`.
+
+**Removed:** `publish_host`, `land_own` as a function of its own, the macro's `NoEmit`.
+
+**TLA+:** an emitter may return a changed value after its emits, and may be an async source block, which a write
+stops. `MCEmitter` 52 469 → 168 233 states (depth 49 → 57), `MCEmitter/25` 24 301 → 37 483; `MaxEpochs` went from 3 to 4
+for the epochs that later item opens, and the old rule at 4 gives 52 469 again, so the bound moves nothing. New:
+`MCOwnFeed`, a block that feeds its own node under a write, 33 343 states; `SupersededDiscarded` covers a stopped
+block's emits, and mutation S84 undoes that.
+
 ## Spec
 
 §2 (change stamp), §3.1, §3.6 (now "Bodies, items and changes()", opening with the maintainer's sentence and the
 async-iterator baseline and the filter case), §3.7 (intro, rules 2-7), §4.6 (the `yield` row's message), §4.7, §5,
 §5.1, §6.1, §7.2 (framing and releasing by edge, the solo cut-off by edges), §7.3 items 1 and 4, §7.6 (rewritten:
 sub-nodes are parents, edges, releases, state and error stamps, access), §8, §10.1 (keyed lookups compare edges),
-§11.4 (the TLA+ sentence). Four CHANGELOG rows; the PDF reprinted at each step.
+§11.4 (the TLA+ sentence). Step 3: §1 (Explicit First, Shorthand Second), §2, §3.1, §3.2 (`init`), §3.6, §3.7 (forms,
+rules 2 and 5), §4.4, §4.5, §4.6, §6.1, §7.3 item 1, §8, §11.4, §13 (Cases CS, a filter, and CT, a feed). CHANGELOG rows
+with each; the PDF reprinted at each step.
 
 ## Measurements
 
@@ -177,22 +225,3 @@ A derived node now fits mimalloc's 768-byte class, the 8 bytes syntax-parts left
    used to be left out before it landed, so it did not.
 4. **The model's edges:** the TLA+ spec keeps one wait per parent, by the left-mover argument above, instead of
    modelling edges one by one; its counts did not move for step 1.
-
-## Not built: the own value as an output (change 3) and the empty run (change 4)
-
-Left for the next step, with the design worked out:
-
-- Every body's code returns `Option<K>`: `Some(v)` for the shorthand, a returned value as the last emit; `None`
-  where a run emits nothing. `RunState::Item` already ends with `Poll::Ready(None)` for a run with no item, and
-  `end_unsuperseded` already completes such a run (clears `Pending` and its error), so change 4 follows from it.
-- `emit { node: v }` lands the own value through a type-erased `AnyNode::land_own_any`, beside the outputs,
-  under the same write lock; it is allowed in any body, outputs or not.
-- `node!` takes a body containing `emit { node: … }` as one that returns nothing: its closure ends in
-  `__private::nothing(__lithia_node_out)`, whose `Out<K>` ties the node's type to the emits'; a body with both
-  explicit node emits and a returned value is rustc's mismatched-types error. A body without them returns its
-  value as now, so an effect still publishes `()` each run.
-- The own value takes `init` and "no value yet" as an output does, and the spec's §1 gains the "explicit first,
-  shorthand second" bullet with it.
-- A run superseded or killed is not a completed one, as `research-and-development`'s killed-block fix states
-  (`end_unsuperseded`, K4); a run that ends without emitting is.
-- `node!(() async { … })`, an empty output list, has no outputs and is the same node as without the list.
