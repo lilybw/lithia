@@ -264,7 +264,7 @@ fn an_entry_waits_to_be_decided_until_it_is_runnable_or_framed_or_waits_on_a_par
 #[test]
 fn a_creator_decides_a_child_while_an_entry_is_undecided_or_a_run_is_coming() {
     let scope: Arc<Scope> = Scope::new();
-    let child: crate::api::handle::SourceHandle<u32> = crate::expand::create::source_as_creation(&SITE);
+    let child: crate::api::handle::SourceHandle<u32> = source();
     let header: &Header = child.node.header();
     let sched = |setup: &dyn Fn(&mut Sched)| -> Box<Sched> {
         let mut sched: Box<Sched> = new_sched();
@@ -299,7 +299,7 @@ fn a_creator_decides_a_child_while_an_entry_is_undecided_or_a_run_is_coming() {
 
 #[test]
 fn a_generation_released_takes_its_creation_edges_back_and_tells_a_trial() {
-    let member: crate::api::handle::SourceHandle<u32> = crate::expand::create::source_as_creation(&SITE);
+    let member: crate::api::handle::SourceHandle<u32> = source();
     let m: NodeRef = member.node.erased();
     let header: &Header = m.header();
     let before: (u32, u64, bool) = (

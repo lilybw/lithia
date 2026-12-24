@@ -23,7 +23,7 @@ use crate::engine::graph::node::{Body, BodySlot, BoxFut, NodeRef, Parents, Typed
 use crate::engine::graph::outputs::Outputs;
 use crate::engine::graph::parts::{
     AssembledRecord, AsyncDerivedForm, AsyncSourceForm, OptionalPart, ParentEdges, PartAbsent, PartPresent,
-    PartsMadeOf, PlainSourceForm, RecordOfForm, RuntimeHandle, SyncDerivedForm, WriteTargets,
+    PartsMadeOf, PlainSourceForm, RecordOfForm, SyncDerivedForm, WriteTargets,
 };
 use crate::engine::graph::sched::SchedGuard;
 use crate::engine::graph::scope::Scope;
@@ -129,12 +129,7 @@ pub(super) fn new_node<K: NodeValue, F: RecordOfForm<K>, Key: KeyOption>(
     let supportable: bool = top_level && !parents.is_empty() && kind != Kind::Source;
     let warn_first_run: bool = kind != Kind::Source && (top_level || (!held && !closed));
     scope.node_created();
-    let created: Option<CreatedInRun> = keeps_creation(run.is_some()).then(|| CreatedInRun {
-        creator,
-        lineage,
-        held_by: Mutex::new(None),
-        undecided: crate::engine::sync::AtomicBool::new(false),
-    });
+    let created: CreatedInRun = CreatedInRun { creator, lineage, held_by: Mutex::new(None) };
     let keyed: Option<KeyedIdentity> = key.map(|key: KeyValue| KeyedIdentity {
         key: Some(key),
         inputs: Mutex::new(inputs),
@@ -151,6 +146,8 @@ pub(super) fn new_node<K: NodeValue, F: RecordOfForm<K>, Key: KeyOption>(
         sub_nodes,
         writer,
         scope,
+        runtime,
+        created,
         // Its handle anchors it until `node!` returns.
         flags: support::flags::LIVE,
         supportable,
@@ -164,8 +161,6 @@ pub(super) fn new_node<K: NodeValue, F: RecordOfForm<K>, Key: KeyOption>(
         targets: targets.iter().map(Arc::downgrade).collect(),
         lease: captured.2.clone(),
         keyed,
-        created,
-        runtime,
     };
     let node: TypedNodeRef<K> = assemble_variant::<K, F, Key::IdentityPart>(init, made);
     let erased: NodeRef = node.clone();
@@ -203,50 +198,10 @@ fn assemble_variant<K: NodeValue, F: RecordOfForm<K>, Keyed: OptionalPart<KeyedI
     init: HeaderInit,
     made: PartsMadeOf<K>,
 ) -> TypedNodeRef<K> {
-    type Writing = PartPresent<WriteTargets>;
-    type InRun = PartPresent<CreatedInRun>;
-    type WithRuntime = PartPresent<RuntimeHandle>;
-    type Absent = PartAbsent;
-    match (!made.targets.is_empty(), made.created.is_some(), made.runtime.is_some()) {
-        (false, false, false) => F::Record::<Absent, Keyed, Absent, Absent>::assemble(init, made),
-        (false, false, true) => F::Record::<Absent, Keyed, Absent, WithRuntime>::assemble(init, made),
-        (false, true, false) => F::Record::<Absent, Keyed, InRun, Absent>::assemble(init, made),
-        (false, true, true) => F::Record::<Absent, Keyed, InRun, WithRuntime>::assemble(init, made),
-        (true, false, false) => F::Record::<Writing, Keyed, Absent, Absent>::assemble(init, made),
-        (true, false, true) => F::Record::<Writing, Keyed, Absent, WithRuntime>::assemble(init, made),
-        (true, true, false) => F::Record::<Writing, Keyed, InRun, Absent>::assemble(init, made),
-        (true, true, true) => F::Record::<Writing, Keyed, InRun, WithRuntime>::assemble(init, made),
+    match made.targets.is_empty() {
+        true => F::Record::<PartAbsent, Keyed>::assemble(init, made),
+        false => F::Record::<PartPresent<WriteTargets>, Keyed>::assemble(init, made),
     }
-}
-
-#[cfg(test)]
-std::thread_local! {
-    /// Makes this thread's creations keep what a node created in a run keeps, for the tests of that part.
-    static AS_IF_CREATED_IN_RUN: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
-}
-
-/// Whether a new node keeps what a node created in a run keeps: it was, or a test asks for it.
-fn keeps_creation(in_run: bool) -> bool {
-    #[cfg(test)]
-    if AS_IF_CREATED_IN_RUN.with(std::cell::Cell::get) {
-        return true;
-    }
-    in_run
-}
-
-/// A plain source that keeps what a node created in a run keeps, though none created it: for the tests of a
-/// generation's members, which need no runtime.
-#[cfg(test)]
-pub(crate) fn source_as_creation(site: &'static Site) -> SourceHandle<u32> {
-    AS_IF_CREATED_IN_RUN.with(|flag: &std::cell::Cell<bool>| flag.set(true));
-    let node: SourceHandle<u32> = source(
-        site,
-        0,
-        Options::new(crate::api::options::Policies::new()),
-        |_: crate::expand::options::DefaultComparator<u32>| None,
-    );
-    AS_IF_CREATED_IN_RUN.with(|flag: &std::cell::Cell<bool>| flag.set(false));
-    node
 }
 
 /// The nodes `deps` depend on, sorted by id and distinct, borrowed from `deps`, which hold them for the whole

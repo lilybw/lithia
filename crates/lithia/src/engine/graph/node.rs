@@ -18,11 +18,11 @@ use crate::access::sub_nodes::SubNodeSet;
 use crate::api::options::Equals;
 use crate::engine::context::ClosureGuard;
 use crate::engine::exec::fast_path::SlowRunHint;
-use crate::engine::graph::header::{CreatedInRun, Header, HeaderRecord, KeyedIdentity, phase};
+use crate::engine::graph::header::{Header, HeaderRecord, KeyedIdentity, phase};
 use crate::engine::graph::ids::Stamp;
 use crate::engine::graph::outputs::{AnyOutput, Emits};
 use crate::engine::graph::parts::{
-    AsyncBlock, CodePart, KindTail, OptionalPart, ParentEdges, PartAbsent, RuntimeHandle, WriteTargets,
+    AsyncBlock, CodePart, KindTail, OptionalPart, ParentEdges, PartAbsent, WriteTargets,
 };
 use crate::engine::graph::sched::RunSchedule;
 use crate::{NodeValue, Ref};
@@ -93,13 +93,11 @@ pub(crate) struct Node<
     Writes: OptionalPart<WriteTargets> + Sync = PartAbsent,
     Block: OptionalPart<AsyncBlock> + Sync = PartAbsent,
     Keyed: OptionalPart<KeyedIdentity> + Sync = PartAbsent,
-    InRun: OptionalPart<CreatedInRun> + Sync = PartAbsent,
-    Runtime: OptionalPart<RuntimeHandle> + Sync = PartAbsent,
 > {
     pub(crate) typed: Typed<K, Code>,
     /// The state every kind shares, ending in the parts of its own kind (spec §5).
     #[allow(clippy::type_complexity)] // one parameter per part, as the record's own are
-    pub(crate) header: HeaderRecord<KindTail<Parents, Run, FastPathHint, Writes, Block, Keyed, InRun, Runtime>>,
+    pub(crate) header: HeaderRecord<KindTail<Parents, Run, FastPathHint, Writes, Block, Keyed>>,
 }
 
 /// Operations the scheduler needs on a node of any value type and kind.
@@ -473,10 +471,10 @@ pub(crate) fn is_unit<K: NodeValue>() -> bool {
 #[cfg(all(test, target_pointer_width = "64", not(lithia_loom)))]
 mod tests {
     use crate::engine::exec::fast_path::SlowRunHint;
-    use crate::engine::graph::header::{CreatedInRun, KeyedIdentity};
+    use crate::engine::graph::header::KeyedIdentity;
     use crate::engine::graph::parts::{
-        AsyncDerivedRecord, AsyncSourceRecord, PartAbsent, PartPresent, PlainSourceRecord, RuntimeHandle,
-        SyncDerivedRecord, WriteTargets,
+        AsyncDerivedRecord, AsyncSourceRecord, PartAbsent, PartPresent, PlainSourceRecord, SyncDerivedRecord,
+        WriteTargets,
     };
     use std::mem::size_of;
 
@@ -485,18 +483,14 @@ mod tests {
         size_of::<R>() + 2 * size_of::<usize>()
     }
 
-    /// The allocations of `$alias<u64, A, B, C>` for each of A, B and C absent or present as `$a`, `$b`, `$c`.
+    /// The allocations of `$alias<u64, A, B>` for each of A and B absent or present as `$a`, `$b`.
     macro_rules! every_variant {
-        ($alias:ident, $a:ty, $b:ty, $c:ty) => {
+        ($alias:ident, $a:ty, $b:ty) => {
             [
-                (stringify!($alias), allocation::<$alias<u64, PartAbsent, PartAbsent, PartAbsent>>()),
-                (stringify!($alias), allocation::<$alias<u64, PartAbsent, PartAbsent, $c>>()),
-                (stringify!($alias), allocation::<$alias<u64, PartAbsent, $b, PartAbsent>>()),
-                (stringify!($alias), allocation::<$alias<u64, PartAbsent, $b, $c>>()),
-                (stringify!($alias), allocation::<$alias<u64, $a, PartAbsent, PartAbsent>>()),
-                (stringify!($alias), allocation::<$alias<u64, $a, PartAbsent, $c>>()),
-                (stringify!($alias), allocation::<$alias<u64, $a, $b, PartAbsent>>()),
-                (stringify!($alias), allocation::<$alias<u64, $a, $b, $c>>()),
+                (stringify!($alias), allocation::<$alias<u64, PartAbsent, PartAbsent>>()),
+                (stringify!($alias), allocation::<$alias<u64, PartAbsent, $b>>()),
+                (stringify!($alias), allocation::<$alias<u64, $a, PartAbsent>>()),
+                (stringify!($alias), allocation::<$alias<u64, $a, $b>>()),
             ]
         };
     }
@@ -506,15 +500,17 @@ mod tests {
     #[test]
     fn every_record_stays_within_the_allocators_cached_requests() {
         type Keyed = PartPresent<KeyedIdentity>;
-        type InRun = PartPresent<CreatedInRun>;
         type Writes = PartPresent<WriteTargets>;
-        let records: [[(&str, usize); 8]; 4] = [
-            every_variant!(PlainSourceRecord, Keyed, InRun, PartPresent<RuntimeHandle>),
-            every_variant!(AsyncSourceRecord, Writes, Keyed, InRun),
-            every_variant!(SyncDerivedRecord, Writes, Keyed, InRun),
-            every_variant!(AsyncDerivedRecord, Writes, Keyed, InRun),
+        let plain: [(&str, usize); 2] = [
+            ("PlainSourceRecord", allocation::<PlainSourceRecord<u64>>()),
+            ("PlainSourceRecord", allocation::<PlainSourceRecord<u64, Keyed>>()),
         ];
-        for (name, bytes) in records.into_iter().flatten() {
+        let records: [[(&str, usize); 4]; 3] = [
+            every_variant!(AsyncSourceRecord, Writes, Keyed),
+            every_variant!(SyncDerivedRecord, Writes, Keyed),
+            every_variant!(AsyncDerivedRecord, Writes, Keyed),
+        ];
+        for (name, bytes) in plain.into_iter().chain(records.into_iter().flatten()) {
             assert!(bytes <= 1_040, "a {name}'s allocation is {bytes} bytes, above the 1 040 allowed");
         }
     }
@@ -524,7 +520,7 @@ mod tests {
     #[test]
     #[ignore = "prints sizes; asserts nothing"]
     fn record_sizes() {
-        use crate::engine::graph::header::Sustainers;
+        use crate::engine::graph::header::{CreatedInRun, Sustainers};
         use crate::engine::graph::parts::{AsyncBlock, ParentEdges};
         use crate::engine::graph::sched::{CreatorState, RunSchedule, SchedRecord};
         let arc: usize = 2 * size_of::<usize>();
@@ -538,7 +534,6 @@ mod tests {
         println!("ParentEdges {}", size_of::<ParentEdges>());
         println!("SlowRunHint {}", size_of::<SlowRunHint>());
         println!("WriteTargets {}", size_of::<WriteTargets>());
-        println!("RuntimeHandle {}", size_of::<RuntimeHandle>());
         println!("AsyncBlock {}", size_of::<AsyncBlock>());
         println!("Sustainers {}", size_of::<Sustainers>());
         println!("CreatedInRun {}", size_of::<CreatedInRun>());

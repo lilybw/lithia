@@ -6,12 +6,10 @@
 
 use std::sync::Arc;
 
-use tokio::runtime::Handle;
-
 use crate::NodeValue;
 use crate::api::options::Equals;
 use crate::engine::exec::fast_path::SlowRunHint;
-use crate::engine::graph::header::{ChainRoot, CreatedInRun, HeaderInit, HeaderRecord, KeyedIdentity, Kind};
+use crate::engine::graph::header::{ChainRoot, HeaderInit, HeaderRecord, KeyedIdentity, Kind};
 use crate::engine::graph::ids::{Atomic, NodeId, RunId};
 use crate::engine::graph::node::{
     BodyAndComparator, BodySlot, Node, Parents, Typed, TypedNode, TypedNodeRef, WeakNodeRef,
@@ -89,8 +87,8 @@ impl<T> OptionalPart<T> for PartAbsent {
     }
 }
 
-/// Writes an `impl` over every record, `Node<K, Code, Parents, Run, FastPathHint, Writes, Block, Keyed, InRun,
-/// Runtime>`, with the bounds its parameters have: `impl_for_every_record!(impl AnyNode { … });`
+/// Writes an `impl` over every record, `Node<K, Code, Parents, Run, FastPathHint, Writes, Block, Keyed>`, with the
+/// bounds its parameters have: `impl_for_every_record!(impl AnyNode { … });`
 macro_rules! impl_for_every_record {
     ($(#[$attr:meta])* impl $($trait:path)? { $($body:tt)* }) => {
         $(#[$attr])*
@@ -105,11 +103,7 @@ macro_rules! impl_for_every_record {
             Writes: $crate::engine::graph::parts::OptionalPart<$crate::engine::graph::parts::WriteTargets> + Sync,
             Block: $crate::engine::graph::parts::OptionalPart<$crate::engine::graph::parts::AsyncBlock> + Sync,
             Keyed: $crate::engine::graph::parts::OptionalPart<$crate::engine::graph::header::KeyedIdentity> + Sync,
-            InRun: $crate::engine::graph::parts::OptionalPart<$crate::engine::graph::header::CreatedInRun> + Sync,
-            Runtime: $crate::engine::graph::parts::OptionalPart<$crate::engine::graph::parts::RuntimeHandle> + Sync,
-        > $($trait for)? $crate::engine::graph::node::Node<
-            K, Code, Parents, Run, FastPathHint, Writes, Block, Keyed, InRun, Runtime,
-        > {
+        > $($trait for)? $crate::engine::graph::node::Node<K, Code, Parents, Run, FastPathHint, Writes, Block, Keyed> {
             $($body)*
         }
     };
@@ -121,25 +115,15 @@ pub(crate) type LockedBody<K> = Mutex<BodyAndComparator<K>>;
 
 /// `node!(value)` and a source host-node: written from outside and compared, never run (spec §3.1, §3.7).
 /// `type KeyedSource = PlainSourceRecord<u64, PartPresent<KeyedIdentity>>;`
-pub(crate) type PlainSourceRecord<K, Keyed = PartAbsent, InRun = PartAbsent, Runtime = PartAbsent> =
-    Node<K, ComparatorOnly<K>, PartAbsent, PartAbsent, PartAbsent, PartAbsent, PartAbsent, Keyed, InRun, Runtime>;
+pub(crate) type PlainSourceRecord<K, Keyed = PartAbsent> =
+    Node<K, ComparatorOnly<K>, PartAbsent, PartAbsent, PartAbsent, PartAbsent, PartAbsent, Keyed>;
 
 /// `node!(async { … })` and an async source host-node: a source fed by one async block, which runs (spec §8).
-pub(crate) type AsyncSourceRecord<K, Writes = PartAbsent, Keyed = PartAbsent, InRun = PartAbsent> = Node<
-    K,
-    LockedBody<K>,
-    PartAbsent,
-    PartPresent<RunSchedule>,
-    PartAbsent,
-    Writes,
-    PartPresent<AsyncBlock>,
-    Keyed,
-    InRun,
-    PartPresent<RuntimeHandle>,
->;
+pub(crate) type AsyncSourceRecord<K, Writes = PartAbsent, Keyed = PartAbsent> =
+    Node<K, LockedBody<K>, PartAbsent, PartPresent<RunSchedule>, PartAbsent, Writes, PartPresent<AsyncBlock>, Keyed>;
 
 /// `node!(|deps| …)` of a synchronous body, a host-node's too: it may run on the fast path (spec §11.4 step 4).
-pub(crate) type SyncDerivedRecord<K, Writes = PartAbsent, Keyed = PartAbsent, InRun = PartAbsent> = Node<
+pub(crate) type SyncDerivedRecord<K, Writes = PartAbsent, Keyed = PartAbsent> = Node<
     K,
     LockedBody<K>,
     PartPresent<ParentEdges>,
@@ -148,71 +132,31 @@ pub(crate) type SyncDerivedRecord<K, Writes = PartAbsent, Keyed = PartAbsent, In
     Writes,
     PartAbsent,
     Keyed,
-    InRun,
-    PartPresent<RuntimeHandle>,
 >;
 
 /// `node!(|deps| …)` of an async or generator body, a host-node's too: each run is a task of its own (spec §8).
-pub(crate) type AsyncDerivedRecord<K, Writes = PartAbsent, Keyed = PartAbsent, InRun = PartAbsent> = Node<
-    K,
-    LockedBody<K>,
-    PartPresent<ParentEdges>,
-    PartPresent<RunSchedule>,
-    PartAbsent,
-    Writes,
-    PartAbsent,
-    Keyed,
-    InRun,
-    PartPresent<RuntimeHandle>,
->;
+pub(crate) type AsyncDerivedRecord<K, Writes = PartAbsent, Keyed = PartAbsent> =
+    Node<K, LockedBody<K>, PartPresent<ParentEdges>, PartPresent<RunSchedule>, PartAbsent, Writes, PartAbsent, Keyed>;
 
 /// A source whose body may write other nodes, which no `node!` form makes: for the tests of support's counts.
 #[cfg(test)]
-pub(crate) type WritingSourceRecord<K, InRun = PartAbsent, Runtime = PartAbsent> = Node<
-    K,
-    ComparatorOnly<K>,
-    PartAbsent,
-    PartAbsent,
-    PartAbsent,
-    PartPresent<WriteTargets>,
-    PartAbsent,
-    PartAbsent,
-    InRun,
-    Runtime,
->;
+pub(crate) type WritingSourceRecord<K> =
+    Node<K, ComparatorOnly<K>, PartAbsent, PartAbsent, PartAbsent, PartPresent<WriteTargets>, PartAbsent, PartAbsent>;
 
 /// A source with a run state, which no `node!` form makes: for the tests of the run protocol, which need no runtime.
 #[cfg(test)]
-pub(crate) type RunningSourceRecord<
-    K,
-    Writes = PartAbsent,
-    Keyed = PartAbsent,
-    InRun = PartAbsent,
-    Runtime = PartAbsent,
-> = Node<
-    K,
-    ComparatorOnly<K>,
-    PartAbsent,
-    PartPresent<RunSchedule>,
-    PartAbsent,
-    Writes,
-    PartAbsent,
-    Keyed,
-    InRun,
-    Runtime,
->;
+pub(crate) type RunningSourceRecord<K, Writes = PartAbsent, Keyed = PartAbsent> =
+    Node<K, ComparatorOnly<K>, PartAbsent, PartPresent<RunSchedule>, PartAbsent, Writes, PartAbsent, Keyed>;
 
 /// The record of a `node!` form, given the parts its creation decides; a form ignores a part its records always or
 /// never have (spec §4.5, §5). `type Made = <SyncDerivedForm as RecordOfForm<u32>>::Record<…>;`
 pub(crate) trait RecordOfForm<K: NodeValue>: 'static {
     /// What a node of this form is.
     const KIND: Kind;
-    type Record<Writes, Keyed, InRun, Runtime>: AssembledRecord<K>
+    type Record<Writes, Keyed>: AssembledRecord<K>
     where
         Writes: OptionalPart<WriteTargets> + Sync,
-        Keyed: OptionalPart<KeyedIdentity> + Sync,
-        InRun: OptionalPart<CreatedInRun> + Sync,
-        Runtime: OptionalPart<RuntimeHandle> + Sync;
+        Keyed: OptionalPart<KeyedIdentity> + Sync;
 }
 
 /// What a new record's parts are made of; a part the record lacks is dropped unmade (spec §5).
@@ -226,9 +170,6 @@ pub(crate) struct PartsMadeOf<K: NodeValue> {
     pub(crate) lease: Option<SharedLease>,
     /// A keyed node's identity, for a record with the part.
     pub(crate) keyed: Option<KeyedIdentity>,
-    /// What a node created in a run keeps of its creation.
-    pub(crate) created: Option<CreatedInRun>,
-    pub(crate) runtime: Option<Handle>,
 }
 
 /// A record creation makes: any `Node` (spec §4.5, §5).
@@ -241,13 +182,10 @@ pub(crate) trait AssembledRecord<K: NodeValue>: TypedNode<K> + Sized {
 impl_for_every_record!(impl AssembledRecord<K> {
     #[inline]
     fn assemble(init: HeaderInit, made: PartsMadeOf<K>) -> TypedNodeRef<K> {
-        let PartsMadeOf { value, body, equals, parents, targets, lease, keyed, created, runtime }: PartsMadeOf<K> =
-            made;
+        let PartsMadeOf { value, body, equals, parents, targets, lease, keyed }: PartsMadeOf<K> = made;
         debug_assert!(Writes::is_present() || targets.is_empty(), "lithia: write targets for a record without them");
-        debug_assert!(InRun::is_present() || created.is_none(), "lithia: a creation part for a record without it");
-        debug_assert!(Runtime::is_present() || runtime.is_none(), "lithia: a runtime for a record without one");
         let unseeded: bool = init.kind != Kind::Source;
-        let parts: KindTail<Parents, Run, FastPathHint, Writes, Block, Keyed, InRun, Runtime> = KindTail {
+        let parts: KindTail<Parents, Run, FastPathHint, Writes, Block, Keyed> = KindTail {
             parents: Parents::made(|| parents),
             fast_path_hint: FastPathHint::made(Default::default),
             writes: Writes::made(|| WriteTargets(targets)),
@@ -256,11 +194,6 @@ impl_for_every_record!(impl AssembledRecord<K> {
                 Some(identity) => identity,
                 None => unreachable!("lithia: a keyed record made without its key"),
             }),
-            in_run: InRun::made(|| match created {
-                Some(created) => created,
-                None => unreachable!("lithia: a record of a node created in a run made without its creation"),
-            }),
-            runtime: Runtime::made(|| RuntimeHandle(runtime)),
             sched: Mutex::new(SchedRecord::new(unseeded, Run::made(RunSchedule::new))),
         };
         let node: Arc<Self> = Arc::new(Node {
@@ -292,41 +225,39 @@ pub(crate) struct WritingSourceForm;
 pub(crate) struct RunningSourceForm;
 
 /// Writes `RecordOfForm`'s `impl` for a form, naming the record each choice of the parts a creation decides makes:
-/// `record_of_form!(PlainSourceForm, Source, |Writes, Keyed, InRun, Runtime| { PlainSourceRecord<K, …> });`
+/// `record_of_form!(PlainSourceForm, Source, |Writes, Keyed| { PlainSourceRecord<K, …> });`
 macro_rules! record_of_form {
-    ($form:ty, $kind:ident, |$writes:ident, $keyed:ident, $in_run:ident, $runtime:ident| { $record:ty }) => {
+    ($form:ty, $kind:ident, |$writes:ident, $keyed:ident| { $record:ty }) => {
         impl<K: NodeValue> RecordOfForm<K> for $form {
             const KIND: Kind = Kind::$kind;
-            type Record<$writes, $keyed, $in_run, $runtime>
+            type Record<$writes, $keyed>
                 = $record
             where
                 $writes: OptionalPart<WriteTargets> + Sync,
-                $keyed: OptionalPart<KeyedIdentity> + Sync,
-                $in_run: OptionalPart<CreatedInRun> + Sync,
-                $runtime: OptionalPart<RuntimeHandle> + Sync;
+                $keyed: OptionalPart<KeyedIdentity> + Sync;
         }
     };
 }
 
-record_of_form!(PlainSourceForm, Source, |Writes, Keyed, InRun, Runtime| {
-    PlainSourceRecord<K, Keyed, InRun, Runtime>
+record_of_form!(PlainSourceForm, Source, |Writes, Keyed| {
+    PlainSourceRecord<K, Keyed>
 });
-record_of_form!(AsyncSourceForm, AsyncSource, |Writes, Keyed, InRun, Runtime| {
-    AsyncSourceRecord<K, Writes, Keyed, InRun>
+record_of_form!(AsyncSourceForm, AsyncSource, |Writes, Keyed| {
+    AsyncSourceRecord<K, Writes, Keyed>
 });
-record_of_form!(SyncDerivedForm, Derived, |Writes, Keyed, InRun, Runtime| {
-    SyncDerivedRecord<K, Writes, Keyed, InRun>
+record_of_form!(SyncDerivedForm, Derived, |Writes, Keyed| {
+    SyncDerivedRecord<K, Writes, Keyed>
 });
-record_of_form!(AsyncDerivedForm, Derived, |Writes, Keyed, InRun, Runtime| {
-    AsyncDerivedRecord<K, Writes, Keyed, InRun>
-});
-#[cfg(test)]
-record_of_form!(WritingSourceForm, Source, |Writes, Keyed, InRun, Runtime| {
-    WritingSourceRecord<K, InRun, Runtime>
+record_of_form!(AsyncDerivedForm, Derived, |Writes, Keyed| {
+    AsyncDerivedRecord<K, Writes, Keyed>
 });
 #[cfg(test)]
-record_of_form!(RunningSourceForm, Source, |Writes, Keyed, InRun, Runtime| {
-    RunningSourceRecord<K, Writes, Keyed, InRun, Runtime>
+record_of_form!(WritingSourceForm, Source, |Writes, Keyed| {
+    WritingSourceRecord<K>
+});
+#[cfg(test)]
+record_of_form!(RunningSourceForm, Source, |Writes, Keyed| {
+    RunningSourceRecord<K, Writes, Keyed>
 });
 
 /// A node's edges to its parents (spec §5, §7.2).
@@ -342,10 +273,6 @@ pub(crate) struct ParentEdges {
 /// The nodes a node's body may write, of a kind whose body writes (spec §7.4).
 pub(crate) struct WriteTargets(pub(crate) Box<[WeakNodeRef]>);
 
-/// The runtime a node's runs and deferred drops go to, taken as it is freed; none under loom, whose models run every
-/// task on their own executor. A plain source has it only if it needs it (`expand/create.rs`, `needs_runtime`).
-pub(crate) struct RuntimeHandle(pub(crate) Option<Handle>);
-
 /// An async source block's run id and lease (spec §4.2, §8).
 pub(crate) struct AsyncBlock {
     /// The run id the block may run under; a write or a new block moves the node's `runs` past it.
@@ -355,14 +282,12 @@ pub(crate) struct AsyncBlock {
 }
 
 /// The parts of a kind of node that end its header, its scheduling lock last (spec §5, §11.4 step 1).
-pub(crate) struct KindTail<Parents, Run, FastPathHint, Writes, Block, Keyed, InRun, Runtime> {
+pub(crate) struct KindTail<Parents, Run, FastPathHint, Writes, Block, Keyed> {
     pub(crate) parents: Parents,
     pub(crate) fast_path_hint: FastPathHint,
     pub(crate) writes: Writes,
     pub(crate) block: Block,
     pub(crate) keyed: Keyed,
-    pub(crate) in_run: InRun,
-    pub(crate) runtime: Runtime,
     /// The node's scheduling lock, whose state ends in the kind's run part.
     pub(crate) sched: Mutex<SchedRecord<Run>>,
 }
@@ -382,14 +307,10 @@ pub(crate) trait HeaderTail: Send + Sync + 'static {
     fn block(&self) -> Option<&AsyncBlock>;
     /// A keyed node's identity (spec §10.1, Keyed nodes).
     fn keyed(&self) -> Option<&KeyedIdentity>;
-    /// What a node created in a run keeps of its creation (spec §7.2, §7.4).
-    fn created_in_run(&self) -> Option<&CreatedInRun>;
-    /// The runtime its runs and deferred drops go to, if it has one.
-    fn runtime(&self) -> Option<&Handle>;
 }
 
-impl<Parents, Run, FastPathHint, Writes, Block, Keyed, InRun, Runtime> HeaderTail
-    for KindTail<Parents, Run, FastPathHint, Writes, Block, Keyed, InRun, Runtime>
+impl<Parents, Run, FastPathHint, Writes, Block, Keyed> HeaderTail
+    for KindTail<Parents, Run, FastPathHint, Writes, Block, Keyed>
 where
     Parents: OptionalPart<ParentEdges> + Sync,
     Run: OptionalPart<RunSchedule>,
@@ -397,8 +318,6 @@ where
     Writes: OptionalPart<WriteTargets> + Sync,
     Block: OptionalPart<AsyncBlock> + Sync,
     Keyed: OptionalPart<KeyedIdentity> + Sync,
-    InRun: OptionalPart<CreatedInRun> + Sync,
-    Runtime: OptionalPart<RuntimeHandle> + Sync,
 {
     #[inline]
     fn sched(&self) -> &Mutex<Sched> {
@@ -438,16 +357,6 @@ where
     #[inline]
     fn keyed(&self) -> Option<&KeyedIdentity> {
         self.keyed.get()
-    }
-
-    #[inline]
-    fn created_in_run(&self) -> Option<&CreatedInRun> {
-        self.in_run.get()
-    }
-
-    #[inline]
-    fn runtime(&self) -> Option<&Handle> {
-        self.runtime.get().and_then(|runtime: &RuntimeHandle| runtime.0.as_ref())
     }
 }
 

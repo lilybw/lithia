@@ -407,9 +407,8 @@ fn candidate(node: &NodeRef) -> Counts {
 
 #[test]
 fn a_candidate_needs_a_trial_only_while_the_loops_alone_count_it() {
-    // The node keeps what a creation in a run keeps, so a creator can hold it.
     let (node, writer, creator): (SourceHandle<u32>, SourceHandle<u32>, SourceHandle<u32>) =
-        (crate::expand::create::source_as_creation(&SITE), source(), source());
+        (source(), source(), source());
     let (n, w, c): (NodeRef, NodeRef, NodeRef) = (node.node.erased(), writer.node.erased(), creator.node.erased());
     let (before_w, before_c): (Counts, Counts) = (Counts::of(w.header()), Counts::of(c.header()));
     let before: Counts = candidate(&n);
