@@ -1342,6 +1342,21 @@ MUTATIONS: list[Mutation] = [
         "edge", "a_run_that_emits_nothing_leaves_the_value_and_ends_pending_and_an_error",
     ),
     Mutation(
+        "O7", "An emit of a node's own value inside another node's creation run lost without a word",
+        "crates/lithia/src/engine/run/emit.rs",
+        "            assert!(own.is_none() || own_cell.is_some(), \"{ANOTHER_BODYS_NODE}\");\n",
+        "",
+        "edge", "a_node_emit_inside_another_nodes_creation_fails_loudly",
+    ),
+    Mutation(
+        "O8", "The value a body that emits `node` ends with not taken as the node's written type, so it does not coerce "
+        "to it (spec §3.6, §3.7)",
+        "crates/macro/src/node/derived.rs",
+        "        syn::ReturnType::Default => typed_value_of(host, true, &body.written),\n",
+        "        syn::ReturnType::Default => None,\n",
+        "macro", "expansions_match_their_snapshots",
+    ),
+    Mutation(
         "V1", "A word cell's write leaving its count even, so a reader takes the word before its stamp",
         "crates/lithia/src/engine/sync.rs",
         "                        before | WRITING,\n",
@@ -1510,8 +1525,8 @@ MUTATIONS: list[Mutation] = [
     Mutation(
         "N86", "A `select!` not read arm by arm, so one whose arms only `continue` is taken as leaving its loop",
         "crates/parsing/src/syntax/exits.rs",
-        "        if name == \"select\"\n",
-        "        if name == \"select\" && false\n",
+        "        \"select\" => {\n",
+        "        \"select\" if false => {\n",
         "parsing", "a_body_never_completes_only_where_nothing_can_leave_its_loop",
     ),
     Mutation(
