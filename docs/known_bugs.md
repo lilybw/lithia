@@ -36,9 +36,10 @@ None.
 - A creation costs seven to ten times as much on each of 32 threads as on one (3.3 µs against 0.47 µs
   with the system allocator, 4.5 against 0.45 with mimalloc, on a 16-core desktop), though it takes no
   lithia lock. It is not profiled yet (`docs/BENCHMARKS.md`).
-- A node's record is 1 040 bytes with its `Arc` counts on a 64-bit target, 1 048 with `test-util`, past
-  the 1 000 that glibc's allocator serves as a small request. The test that holds it to that
-  (`a_node_record_stays_below_the_allocators_large_requests`, in `engine/graph/node.rs`) is ignored.
+- Each `node!` form makes a record of its own, whose tail (spec §5) the header reaches through a vtable, so
+  every read of a node's scheduling lock, parents' ids or write targets is an indirect call: against the one
+  record it replaced, lithia-bench's protocol overhead is 13.7% higher a node run, spawn overhead 9.1% and a
+  last-handle drop 9.2% (medians of three runs on one machine, 2026-12-24). Left for the rounds before 1.0.0.
 
 ## Gaps in verification
 
