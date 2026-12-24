@@ -208,3 +208,36 @@ fn a_join_waits_for_a_run_in_flight_that_read_an_emit_before_its_poll_ended() {
         assert_eq!(*pairs.lock().unwrap(), vec![(0, 0), (1, 1)], "and it ran before `flush` returned");
     }));
 }
+
+/// Creating a source host-node is allowed where reading is, inside `update`, `modify`, `equals` and `with` closures: its
+/// emits land in outputs no other thread can reach yet (spec §6.1).
+#[lithia::test]
+async fn a_source_host_node_is_created_inside_closures_that_may_not_write() {
+    fn made(value: u32) -> u32 {
+        let host = node!((out) { emit { out: value + 1 } });
+        *host.out.get()
+    }
+    let n: SourceHandle<u32> = node!(1, { equals: |old: &u32, new: &u32| made(*old) == made(*new) });
+    n.update(|old: &u32| made(*old));
+    assert_eq!(*n.get(), 2);
+    n.modify(|value: &mut u32| *value = made(*value));
+    assert_eq!(*n.get(), 3);
+    assert_eq!(n.with(|value: &u32| made(*value)), 4);
+}
+
+/// The body of a source host-node's creation run may not emit inside an `update` closure either (spec §3.7 rule 3).
+#[lithia::test]
+async fn an_emit_of_a_creation_run_inside_an_update_closure_panics() {
+    let n: SourceHandle<u32> = node!(1);
+    let writes: SourceHandle<u32> = n.clone();
+    let made: std::thread::Result<()> = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        let _host = node!((out: u32) {
+            writes.update(|old: &u32| {
+                emit { out: *old };
+                *old + 1
+            });
+        });
+    }));
+    assert!(made.is_err());
+    assert_eq!(*n.get(), 1, "the update did not land");
+}

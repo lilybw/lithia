@@ -24,6 +24,13 @@ enum EmitTarget {
     Creation(OutputCells),
 }
 
+/// The emits of one body: where they go, and how many closures that may not write the thread was inside as the body
+/// started, as a source host-node made in such a closure may emit (spec §6.1).
+struct DirectedEmits {
+    target: EmitTarget,
+    closures: u32,
+}
+
 /// What an emit commits to, taken out of the thread's targets before any comparator runs.
 enum EmitDestination {
     Run(NodeRef, Arc<RunControl>),
@@ -32,7 +39,7 @@ enum EmitDestination {
 
 crate::engine::sync::thread_local! {
     /// Where the host-node bodies being polled on this thread emit, innermost last.
-    static TARGETS: RefCell<Vec<EmitTarget>> = const { RefCell::new(Vec::new()) };
+    static TARGETS: RefCell<Vec<DirectedEmits>> = const { RefCell::new(Vec::new()) };
 }
 
 /// Directs a host-node body's emits while it is polled or called; a body run inside another's, as a source host-node's
@@ -52,21 +59,23 @@ impl Sink {
     }
 
     fn enter(target: EmitTarget) -> Sink {
-        TARGETS.with(|targets: &RefCell<Vec<EmitTarget>>| targets.borrow_mut().push(target));
+        let entered: DirectedEmits = DirectedEmits { target, closures: crate::engine::context::closure_depth() };
+        TARGETS.with(|targets: &RefCell<Vec<DirectedEmits>>| targets.borrow_mut().push(entered));
         Sink(PhantomData)
     }
 
     /// Whether the body has emitted since the sink was entered, whether or not a value changed (spec §7.3 item 4).
     pub(crate) fn emitted(&self) -> bool {
-        TARGETS.with(|targets: &RefCell<Vec<EmitTarget>>| {
-            matches!(targets.borrow().last(), Some(EmitTarget::Run { emitted: true, .. }))
+        TARGETS.with(|targets: &RefCell<Vec<DirectedEmits>>| {
+            matches!(targets.borrow().last(), Some(DirectedEmits { target: EmitTarget::Run { emitted: true, .. }, .. }))
         })
     }
 }
 
 impl Drop for Sink {
     fn drop(&mut self) {
-        let left: Option<EmitTarget> = TARGETS.with(|targets: &RefCell<Vec<EmitTarget>>| targets.borrow_mut().pop());
+        let left: Option<DirectedEmits> =
+            TARGETS.with(|targets: &RefCell<Vec<DirectedEmits>>| targets.borrow_mut().pop());
         drop(left);
     }
 }
@@ -75,10 +84,14 @@ impl Drop for Sink {
 /// is superseded (spec §3.7 rule 2, §6.1).
 #[track_caller]
 pub(crate) fn emit(emits: Emits) {
-    // An emit takes its host-node's write lock, as a write does (spec §6.1).
-    crate::engine::context::assert_not_in_closure("`emit`");
+    // An emit takes its host-node's write lock, as a write does, so a closure its body entered may not emit; one the
+    // host-node was made in may, as its creation run takes no lock (spec §6.1).
+    let outside: u32 = TARGETS.with(|targets: &RefCell<Vec<DirectedEmits>>| {
+        targets.borrow().last().map_or(0, |body: &DirectedEmits| body.closures)
+    });
+    crate::engine::context::assert_no_closure_since(outside, "`emit`");
     let destination: Option<EmitDestination> =
-        TARGETS.with(|targets: &RefCell<Vec<EmitTarget>>| match targets.borrow_mut().last_mut()? {
+        TARGETS.with(|targets: &RefCell<Vec<DirectedEmits>>| match &mut targets.borrow_mut().last_mut()?.target {
             EmitTarget::Run { host, run, emitted } => {
                 *emitted = true;
                 Some(EmitDestination::Run(host.clone(), run.clone()))

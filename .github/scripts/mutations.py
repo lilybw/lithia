@@ -1299,6 +1299,13 @@ MUTATIONS: list[Mutation] = [
         "edge", "an_emit_of_its_outputs_own_value_ends_the_protection_of_a_run_that_took_over",
     ),
     Mutation(
+        "E12", "An emit of a source host-node's creation run refused inside a closure the node was made in (spec §6.1)",
+        "crates/lithia/src/engine/run/emit.rs",
+        "assert_no_closure_since(outside, ",
+        "assert_no_closure_since(0 * outside, ",
+        "edge", "a_source_host_node_is_created_inside_closures_that_may_not_write",
+    ),
+    Mutation(
         "E10", "Input that waits for a run that took over superseding it before the poll that emitted has released, so "
         "input that never pauses starves the readers and `flush` (spec §7.3 item 4)",
         "crates/lithia/src/engine/protocol/lifecycle.rs",
