@@ -274,6 +274,20 @@ pub(super) fn declarations_by_kind(outputs: &[OutputSpec], never: &HashSet<Strin
     quote!(|#sync: bool| -> ::std::vec::Vec<#lithia::__private::OutputDecl> { ::std::vec![#(#decls),*] })
 }
 
+/// What creates a node written with `outputs`, and its last argument: `host` and their declarations `decls`; or `plain`
+/// alone for an empty list, which is no outputs, as for the same node written without one (spec §3.7).
+pub(super) fn host_constructor(
+    outputs: &[OutputSpec],
+    plain: &str,
+    host: &str,
+    decls: TokenStream,
+    span: Span,
+) -> (Ident, TokenStream) {
+    let (name, decls): (&str, TokenStream) =
+        if outputs.is_empty() { (plain, TokenStream::new()) } else { (host, quote!(#decls,)) };
+    (Ident::new(name, span), decls)
+}
+
 /// Each output's declaration; one the body emits on every path is never pending, where `sync` holds if given.
 fn declared(
     outputs: &[OutputSpec],
@@ -456,10 +470,20 @@ pub(super) fn expand_source_host(
     let stmts: &[syn::Stmt] = &body.stmts;
     // A named type's source host-node holds `()`, which its body's value must be (spec §4.3).
     let ty: TokenStream = if target.is_named() { quote!(-> ()) } else { TokenStream::new() };
+    let body: TokenStream = quote!(|| #ty { #(#stmts)* });
+    // An empty list is no outputs: the body's value is a plain source node's (spec §3.7).
+    let host: TokenStream = if outputs.is_empty() {
+        quote! {
+            #[allow(clippy::redundant_closure_call)]
+            let __lithia_host = #lithia::__private::source(&__LITHIA_SITE, (#body)(), #options);
+        }
+    } else {
+        quote!(let __lithia_host = #lithia::__private::source_host(&__LITHIA_SITE, #body, #options, #decls);)
+    };
     Ok(quote! {{
         #site
         #tokens
-        let __lithia_host = #lithia::__private::source_host(&__LITHIA_SITE, || #ty { #(#stmts)* }, #options, #decls);
+        #host
         #sub_graph
     }})
 }

@@ -173,9 +173,9 @@ Not modelled: lifetimes (in `Lifetimes.tla`) and the rerun rate, a diagnostic th
 and warns without changing any step. A created node stays held by its creator, a node is created at
 most once, and every run of a keyed node's creator reclaims it at its first poll. After a shutdown no
 run starts on the fast path either, though a poll under way may still start one. A block has no
-creator, so none is keyed: a refresh that stops a running block, whose node stays `Pending` until the new
-block's item (spec §8), changes only that `Pending`, left out above. The loom models and the edge tests
-cover those.
+creator, so none is keyed: that a refreshed block runs once and delivers, whenever its run starts and
+its refresh is delivered, and that its node stays `Pending` until then (spec §8; §10.1, Keyed nodes),
+the loom models (`crates/test/tests/loom/keyed.rs`) and the edge tests check.
 
 ### Merged steps
 

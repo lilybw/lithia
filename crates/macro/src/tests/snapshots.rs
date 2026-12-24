@@ -50,6 +50,10 @@ const CASES: &[(&str, &str)] = &[
     ("fields_typed", "pub w: u64 = 2, h: 3u64, pub(crate) area: |w, h| *w.get() * *h.get()"),
     ("outputs_host_typed", "|n|: u64 (low) { emit { low: *n.get() % 10 }; u64::from(*n.get()) }"),
     ("outputs_host_typed_async", "async |n|: u64 (low) { emit { low: *n.get() % 10 }; u64::from(*n.get()) }"),
+    // An empty output list is no outputs: the constructor is the one of the same node without a list (spec §3.7).
+    ("outputs_empty", "|n| () { *n.get() }"),
+    ("outputs_empty_source", "() { 3 }"),
+    ("outputs_empty_source_async", "() async { lookup().await }"),
 ];
 
 /// Sites a `let` names, `let pos: Pos = node!(…)`, whose sub-graphs are built as the type `types!()` defines.

@@ -41,8 +41,6 @@ pub(crate) struct RunControl {
     pub(super) scope: std::sync::OnceLock<Arc<Scope>>,
     pub(super) home: Arc<Scope>,
     pub(super) id: Atomic<RunId>,
-    /// Run id an async source block was registered under at creation, or none.
-    pub(super) expected: RunId,
     pub(super) cancelled: AtomicBool,
     pub(super) waker: Mutex<Option<Waker>>,
     pub(super) first_done: AtomicBool,
@@ -58,14 +56,13 @@ pub(crate) struct RunControl {
 
 impl RunControl {
     #[allow(clippy::disallowed_types)]
-    pub(crate) fn new(node: WeakNodeRef, node_id: Option<NodeId>, scope: Arc<Scope>, expected: RunId) -> RunControl {
+    pub(crate) fn new(node: WeakNodeRef, node_id: Option<NodeId>, scope: Arc<Scope>) -> RunControl {
         RunControl {
             node,
             node_id,
             scope: std::sync::OnceLock::new(),
             home: scope,
             id: Atomic::new(RunId::NONE),
-            expected,
             cancelled: AtomicBool::new(false),
             waker: Mutex::new(None),
             first_done: AtomicBool::new(false),
@@ -77,12 +74,7 @@ impl RunControl {
 
     /// A control for a new run of the node `node` refers to, which takes `node` over: `kept`, which
     /// an ended run left, or a new one.
-    pub(crate) fn for_run(
-        kept: Option<Arc<RunControl>>,
-        node: WeakNodeRef,
-        header: &Header,
-        expected: RunId,
-    ) -> Arc<RunControl> {
+    pub(crate) fn for_run(kept: Option<Arc<RunControl>>, node: WeakNodeRef, header: &Header) -> Arc<RunControl> {
         // Without one, a spare this thread kept, so a run spawned by a write allocates no control.
         let kept: Option<Arc<RunControl>> = kept.or_else(|| {
             SPARE.try_with(|spare: &std::cell::RefCell<Option<Arc<RunControl>>>| spare.take()).ok().flatten()
@@ -90,10 +82,10 @@ impl RunControl {
         if let Some(mut kept) = kept
             && let Some(control) = Arc::get_mut(&mut kept)
         {
-            control.renew(node, header, expected);
+            control.renew(node, header);
             return kept;
         }
-        Arc::new(RunControl::new(node, Some(header.id), header.scope.clone(), expected))
+        Arc::new(RunControl::new(node, Some(header.id), header.scope.clone()))
     }
 
     /// Keeps `kept`, a reset control no run took (`reset`), for the next run made on this thread.
@@ -112,7 +104,6 @@ impl RunControl {
             node: _,
             node_id: _,
             home: _,
-            expected: _,
             scope,
             id,
             cancelled,
@@ -137,14 +128,13 @@ impl RunControl {
 
     /// Gives a reset control to a run of the node `node` refers to, keeping the scope it shares with
     /// the last run; the run's only reference to its node is `node`, which it takes over.
-    pub(crate) fn renew(&mut self, node: WeakNodeRef, header: &Header, expected: RunId) {
+    pub(crate) fn renew(&mut self, node: WeakNodeRef, header: &Header) {
         self.node = node;
         self.node_id = Some(header.id);
         // The node's own scope, unless it is the one kept (spec §11.3).
         if !Arc::ptr_eq(&self.home, &header.scope) {
             self.home = header.scope.clone();
         }
-        self.expected = expected;
     }
 
     /// Sets, once, the nodes this run leaves alone.
@@ -199,10 +189,6 @@ impl RunControl {
     /// Set under the node's scheduling lock before the run's first poll; a release store suffices.
     pub(crate) fn set_id(&self, id: RunId) {
         self.id.store(id, Ordering::Release);
-    }
-
-    pub(crate) fn expected(&self) -> RunId {
-        self.expected
     }
 
     pub(crate) fn scope(&self) -> Arc<Scope> {
@@ -270,7 +256,7 @@ mod tests {
     use crate::engine::graph::ids::WriterId;
 
     fn control(scope: &Arc<Scope>) -> RunControl {
-        RunControl::new(crate::engine::graph::node::dangling(), None, scope.clone(), RunId::NONE)
+        RunControl::new(crate::engine::graph::node::dangling(), None, scope.clone())
     }
 
     #[test]
@@ -342,15 +328,14 @@ mod tests {
         let node: crate::engine::graph::node::NodeRef = source().node.erased();
         let header: &Header = node.header();
         let mut control: RunControl = control(&Scope::new());
-        control.renew(Arc::downgrade(&node), header, RunId::FIRST);
+        control.renew(Arc::downgrade(&node), header);
         assert!(Arc::ptr_eq(&control.home, &header.scope), "the node's own scope");
-        assert_eq!((control.node_id, control.expected), (Some(header.id), RunId::FIRST));
+        assert_eq!(control.node_id, Some(header.id));
         // A control kept is the one the next run takes, renewed; one something else holds is not taken over.
         let marked: Stamp = crate::engine::graph::ids::stamp();
         control.stamp.store(marked, Ordering::Relaxed);
         RunControl::spare(Some(Arc::new(control)));
-        let next: Arc<RunControl> = RunControl::for_run(None, Arc::downgrade(&node), header, RunId::NONE);
+        let next: Arc<RunControl> = RunControl::for_run(None, Arc::downgrade(&node), header);
         assert_eq!(next.stamp.load(Ordering::Relaxed), marked, "the spare");
-        assert_eq!(next.expected, RunId::NONE);
     }
 }

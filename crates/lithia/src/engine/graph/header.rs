@@ -31,8 +31,8 @@ pub(crate) mod phase {
     pub(crate) const GHOST: u32 = 4;
     /// The node holds an error: its latest failure, until its next success (spec §3.4).
     pub(crate) const ERRORED: u32 = 8;
-    /// Beside `PENDING`, and cleared with it: the node's `Pending` is stabilized, as it is from its creation until its
-    /// first item and once a poll leaves a run suspended; a synchronous run's passing `Pending` never is (spec §7.6).
+    /// Beside `PENDING`, and cleared with it: `Pending` is stabilized, as from the node's creation to its first item, once
+    /// a poll leaves a run suspended or a refresh replaces its block; a synchronous run's never is (spec §7.6).
     pub(crate) const STABILIZED_PENDING: u32 = 16;
 }
 
@@ -202,7 +202,7 @@ pub(crate) struct HeaderInit {
 
 impl<T: HeaderTail> HeaderRecord<T> {
     /// A new node's header ending in `parts`: pending if it has a body, anchored once by the handle its creation
-    /// returns; an async source's first run is its block's (spec §8).
+    /// returns.
     #[inline]
     pub(crate) fn new(init: HeaderInit, parts: T) -> HeaderRecord<T> {
         let HeaderInit {
@@ -220,7 +220,6 @@ impl<T: HeaderTail> HeaderRecord<T> {
             warn_first_run,
         }: HeaderInit = init;
         let pending: bool = parts.has_body();
-        let first_run: RunId = if parts.block().is_some() { RunId::FIRST } else { RunId::NONE };
         HeaderRecord {
             id,
             site,
@@ -230,7 +229,7 @@ impl<T: HeaderTail> HeaderRecord<T> {
             sub_nodes,
             phase: AtomicU32::new(if pending { phase::PENDING | phase::STABILIZED_PENDING } else { 0 }),
             error: ArcCell::new(None),
-            runs: Atomic::new(first_run),
+            runs: Atomic::new(RunId::NONE),
             write: Mutex::new(()),
             writer,
             scope,
@@ -328,7 +327,7 @@ impl Header {
         self.parts.body_is_sync()
     }
 
-    /// An async source block's run id and lease, for an async source alone.
+    /// What an async source keeps of its block beside its code, for an async source alone.
     #[inline]
     pub(crate) fn block(&self) -> Option<&AsyncBlock> {
         self.parts.block()

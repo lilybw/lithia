@@ -5,7 +5,7 @@
 
 use std::collections::HashSet;
 
-use proc_macro2::TokenStream;
+use proc_macro2::{Span, TokenStream};
 use quote::{ToTokens, format_ident, quote};
 use syn::visit::Visit;
 use syn::visit_mut::VisitMut;
@@ -16,7 +16,7 @@ use lithia_parsing::input::{NodeInput, OptionArg};
 use lithia_parsing::syntax::{YieldScan, never_completes, refuse_yield, ungroup_all, unparen_one};
 
 use super::emit::{Analysis, analyse_block, by_reference, capture_take, self_clone, session_begin, session_end};
-use super::hosted::{declarations, out_tokens, output_sub_graph};
+use super::hosted::{declarations, host_constructor, out_tokens, output_sub_graph};
 use super::keyed::{KeyArg, lookup_or_create, probes};
 use super::lower_emits;
 use super::options::{Chains, Resolved};
@@ -73,16 +73,18 @@ pub(super) fn expand_async_source(
         let future: TokenStream = typed_future(ty, quote!(async move { #rebind #body_tokens }));
         let tokens: TokenStream = out_tokens(outputs);
         let decls: TokenStream = declarations(outputs, &HashSet::new(), true);
+        let (constructor, decls): (Ident, TokenStream) =
+            host_constructor(outputs, "source_async", "source_host_async", decls, Span::call_site());
         let sub_graph: TokenStream = output_sub_graph(outputs, true, target);
         quote! {
             #tokens
-            let __lithia_host = #lithia::__private::source_host_async(
+            let __lithia_host = #lithia::__private::#constructor(
                 &__LITHIA_SITE,
                 &__lithia_captured,
                 #init,
                 #future,
                 #options,
-                #decls,
+                #decls
             );
             #sub_graph
         }

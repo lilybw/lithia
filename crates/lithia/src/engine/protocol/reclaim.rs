@@ -14,9 +14,9 @@ use crate::NodeValue;
 use crate::api::options::{Equals, Policies};
 use crate::engine::context;
 use crate::engine::graph::header::Header;
-use crate::engine::graph::ids::{NodeId, RunId};
+use crate::engine::graph::ids::NodeId;
 use crate::engine::graph::keyed::{Inputs, KeyDetector, ReadMasks, has_key, same_reads};
-use crate::engine::graph::node::{BodySlot, NodeRef, TypedNodeRef};
+use crate::engine::graph::node::{BodyAndComparator, BodySlot, NodeRef, TypedNodeRef};
 use crate::engine::graph::parts::Keyed;
 use crate::engine::graph::place::Place;
 use crate::engine::graph::sched::{CreatorState, SchedGuard};
@@ -24,6 +24,7 @@ use crate::engine::lifetime::handles::SharedLease;
 use crate::engine::lifetime::{drops, support};
 use crate::engine::protocol::{after_unlock, batch, lifecycle};
 use crate::engine::run::control::RunControl;
+use crate::engine::sync::MutexGuard;
 
 /// The creator of keyed creations made here: the node whose run is being polled, unless disposed.
 pub(crate) fn creator() -> Option<NodeRef> {
@@ -141,13 +142,16 @@ pub(crate) fn refresh<K: NodeValue>(
         inputs.release(runtime);
         return;
     }
-    if let Some(block) = header.block() {
-        // An async source's running block stops, and the new one runs under the next run id.
-        let next: RunId = header.runs.advance(Ordering::SeqCst);
-        block.block_run.store(next, Ordering::SeqCst);
-    }
     let old: BodySlot<K> = match node.code() {
-        Some(code) => std::mem::replace(&mut code.lock().body, body),
+        Some(code) => {
+            let mut code: MutexGuard<'_, BodyAndComparator<K>> = code.lock();
+            if header.is_async_source() {
+                // Overtakes the running block. Under the lock a run start takes its code and run id under, so a run
+                // that has the old block is overtaken, and one that takes the new block is not (spec §8).
+                header.runs.advance(Ordering::SeqCst);
+            }
+            std::mem::replace(&mut code.body, body)
+        }
         None => body,
     };
     let old_inputs: Option<Inputs> = match header.keyed() {
@@ -156,7 +160,7 @@ pub(crate) fn refresh<K: NodeValue>(
     };
     let erased: NodeRef = node.clone();
     if header.is_async_source() {
-        lifecycle::kill_run(&erased);
+        lifecycle::kill_overtaken_run(&erased);
         // The old block stops: what it moved out counts from now on.
         let old: Option<SharedLease> = match header.block() {
             Some(block) => std::mem::replace(&mut *block.lease.lock(), lease),

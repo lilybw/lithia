@@ -95,6 +95,11 @@ where
     Key: KeyOption,
 {
     let has_body: bool = <Body::RunState as OptionalPart<RunSchedule>>::is_present();
+    debug_assert_eq!(
+        <Outputs as OptionalPart<crate::engine::graph::parts::Outputs>>::is_present(),
+        !outputs.is_empty(),
+        "lithia: a host-node has outputs, and no other node does"
+    );
     let parents: smallvec::SmallVec<[&NodeRef; 4]> = sorted_parents(deps);
     let parent_ids: Box<[NodeId]> = parents.iter().map(|p: &&NodeRef| p.header().id).collect();
     let masks: ReadMasks<'_> = read_masks(&parent_ids, deps, options.reads.as_deref());

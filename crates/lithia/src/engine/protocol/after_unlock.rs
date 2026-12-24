@@ -376,7 +376,7 @@ mod tests {
     /// A run's control for no node, whose references the tests count.
     fn control() -> Arc<RunControl> {
         let node: WeakNodeRef = crate::engine::graph::node::dangling();
-        Arc::new(RunControl::new(node, None, Scope::new(), RunId::NONE))
+        Arc::new(RunControl::new(node, None, Scope::new()))
     }
 
     /// What a step holds references to: a node, two run controls and three epochs of one scope.

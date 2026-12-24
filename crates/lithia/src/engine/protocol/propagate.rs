@@ -330,9 +330,15 @@ pub(super) fn decide(node: &NodeRef, sched: &mut Sched, epoch: EpochId, work: &m
         return false;
     };
     entry.due.set(RunReason::FORCE, force || entry.due.contains(RunReason::FORCE));
-    let changed: bool = entry.newest > ran_at;
-    if !(entry.due.intersects(RunReason::FIRST | RunReason::FORCE | RunReason::REFLOW) || changed) {
-        if entry.newest.is_some() {
+    // An async source is due for a block that has yet to start, which runs once: the run that took it absorbed the
+    // seed that brings it, as a refresh's delivered after the block started (spec §8; §10.1, Keyed nodes).
+    let due: bool = if header.is_async_source() {
+        node.has_unstarted_block()
+    } else {
+        entry.due.intersects(RunReason::FIRST | RunReason::FORCE | RunReason::REFLOW) || entry.newest > ran_at
+    };
+    if !due {
+        if entry.newest.is_some() || header.is_async_source() {
             // A run started after this change absorbed it: the epoch waits for its item, or its successor's.
             if join_run(node, sched, epoch, work) {
                 return false;
@@ -732,7 +738,7 @@ mod tests {
                 ready(s);
                 s.body_run_state().run = Some(RunSlot {
                     id: RunId::NONE,
-                    shared: Arc::new(RunControl::new(Arc::downgrade(&whole), None, Scope::new(), RunId::NONE)),
+                    shared: Arc::new(RunControl::new(Arc::downgrade(&whole), None, Scope::new())),
                     served: ServedList::new(),
                     restart: false,
                     protected: false,
@@ -777,7 +783,7 @@ mod tests {
     fn a_run(node: &NodeRef) -> RunSlot {
         RunSlot {
             id: RunId::NONE,
-            shared: Arc::new(RunControl::new(Arc::downgrade(node), None, Scope::new(), RunId::NONE)),
+            shared: Arc::new(RunControl::new(Arc::downgrade(node), None, Scope::new())),
             served: ServedList::new(),
             restart: false,
             protected: false,

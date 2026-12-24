@@ -90,7 +90,8 @@ impl Stamp {
 impl RunId {
     /// The count before a node's first run.
     pub(crate) const NONE: RunId = RunId(0);
-    /// An async source's block, registered at creation, runs under this id.
+    /// The id of a node's first run.
+    #[cfg(all(test, not(lithia_loom)))]
     pub(crate) const FIRST: RunId = RunId(1);
 }
 

@@ -216,7 +216,7 @@ fn live_children_are_gathered_into_a_list_sized_once() {
 
 fn control() -> Arc<RunControl> {
     let node: WeakNodeRef = dangling();
-    Arc::new(RunControl::new(node, None, Scope::new(), RunId::NONE))
+    Arc::new(RunControl::new(node, None, Scope::new()))
 }
 
 fn slot(served: ServedList, restart: bool) -> RunSlot {

@@ -148,3 +148,81 @@ fn a_superseded_creator_hands_its_keyed_child_on() {
         });
     });
 }
+
+/// A creator is superseded by a write, or reruns after it, while the task of its keyed async source block is queued,
+/// gated or under way: the block the last run brought runs once and delivers (spec §8; §10.1, Keyed nodes).
+#[test]
+fn a_refreshed_block_runs_once_and_delivers_whenever_it_starts() {
+    check(|| {
+        with_worker(|| {
+            let scope: ModelScope = ModelScope::new();
+            // A `std` one, which captures compare by pointer: with loom's, every creation would refresh the block.
+            let started: std::sync::Arc<std::sync::Mutex<Vec<u32>>> = Default::default();
+            let (version, creator): (SourceHandle<u32>, DerivedHandle<Option<SourceHandle<u32>>>) = scope.batch(|| {
+                let version: SourceHandle<u32> = node!(0);
+                let creator: DerivedHandle<Option<SourceHandle<u32>>> = node!(|version| {
+                    let number: u32 = *version.get();
+                    Some(node!(
+                        async {
+                            started.lock().unwrap().push(*number);
+                            SuspendOnce(false).await;
+                            number * 10
+                        },
+                        { key: 0u8 },
+                    ))
+                });
+                (version, creator)
+            });
+            scope.batch(|| version.set(1));
+            scope.flush();
+            let block: SourceHandle<u32> = (*creator.get()).clone().expect("block");
+            scope.settle(&block);
+            assert!(block.node.state().get() == State::Ready, "the new block ran to its end");
+            assert_eq!(*block.get(), 10, "and its item landed");
+            let started: Vec<u32> = started.lock().unwrap().clone();
+            assert!(started == [1] || started == [0, 1], "each block at most once, the new one last: {started:?}");
+        });
+    });
+}
+
+/// A write lands on a keyed async source whose block has not started, or has suspended, and once its value shows, the
+/// creator's rerun refreshes the block, maybe before the writer has stopped the old one: the new block's item lands
+/// last (spec §7.3 item 5, §8).
+#[test]
+fn a_block_refreshed_after_a_write_landed_outlives_its_writer() {
+    for started in [false, true] {
+        check(move || {
+            let scope: ModelScope = ModelScope::new();
+            let (version, creator): (SourceHandle<u32>, DerivedHandle<Option<SourceHandle<u32>>>) = scope.batch(|| {
+                let version: SourceHandle<u32> = node!(0);
+                let creator: DerivedHandle<Option<SourceHandle<u32>>> = node!(|version| {
+                    let number: u32 = *version.get();
+                    Some(node!(
+                        async {
+                            SuspendOnce(false).await;
+                            number * 10
+                        },
+                        { key: 0u8 },
+                    ))
+                });
+                (version, creator)
+            });
+            // The creator's run, which queues the block's, then the block's first poll.
+            assert!(model::run_one() && (!started || model::run_one()));
+            let block: SourceHandle<u32> = (*creator.get()).clone().expect("block");
+            let writer: loom::thread::JoinHandle<()> = {
+                let block: SourceHandle<u32> = block.clone();
+                loom::thread::spawn(move || ModelScope::new().batch(|| block.set(5)))
+            };
+            while *block.get() != 5 {
+                loom::thread::yield_now();
+            }
+            scope.batch(|| version.set(1));
+            scope.settle(&block);
+            writer.join().unwrap();
+            scope.settle(&block);
+            assert!(block.node.state().get() == State::Ready);
+            assert_eq!(*block.get(), 10, "the refreshed block's item landed after the write");
+        });
+    }
+}

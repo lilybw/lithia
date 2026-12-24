@@ -16,6 +16,8 @@ const FORMS: &[(&str, &str)] = &[
     ("async derived outputs", "async |n| (out { init: 0 }) { tokio::task::yield_now().await; emit { out: *n.get() } }"),
     ("node options after outputs", "|n| (low) { emit { low: *n.get() } }, { disposed: MASK }"),
     ("struct literal in parentheses", "|n| (Point { x: *n.get(), y: 0 })"),
+    ("an empty output list", "|n| () { *n.get() }"),
+    ("an empty output list of a source", "() { 3 }"),
     ("source outputs", "(out_a { init: 0 }, out_b) { emit { out_a: 3, out_b: 4 } }"),
     ("async source outputs", "(x { init: 1 }) async { gate.notified().await; emit { x: 2 } }"),
     (

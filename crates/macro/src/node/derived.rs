@@ -18,7 +18,8 @@ use lithia_parsing::syntax::{YieldScan, awaits, body_stmts, combine, never_compl
 
 use super::emit::{Analysis, analyse, by_reference, capture_take, self_clone, session_begin, session_end, unpack};
 use super::hosted::{
-    declarations, declarations_by_kind, never_pending, out_tokens, output_sub_graph, top_stmts, typed_value,
+    declarations, declarations_by_kind, host_constructor, never_pending, out_tokens, output_sub_graph, top_stmts,
+    typed_value,
 };
 use super::keyed::{KeyArg, lookup_or_create, probes};
 use super::lower_emits_expr;
@@ -333,11 +334,13 @@ fn sync_call(
         Some(outputs) => {
             let tokens: TokenStream = out_tokens(outputs);
             let decls: TokenStream = declarations(outputs, &body.never, true);
+            let (constructor, decls): (Ident, TokenStream) =
+                host_constructor(outputs, "derived", "derived_host", decls, Span::call_site());
             let sub_graph: TokenStream = output_sub_graph(outputs, false, target);
             quote! {
                 #tokens
-                let __lithia_host = #lithia::__private::derived_host(
-                    &__LITHIA_SITE, &__lithia_deps, &__lithia_captured, #init, #closure_tokens, #options, #decls,
+                let __lithia_host = #lithia::__private::#constructor(
+                    &__LITHIA_SITE, &__lithia_deps, &__lithia_captured, #init, #closure_tokens, #options, #decls
                 );
                 #sub_graph
             }
@@ -386,10 +389,12 @@ fn by_type_call(
         Some(outputs) => {
             let tokens: TokenStream = out_tokens(outputs);
             let decls: TokenStream = declarations_by_kind(outputs, &body.never);
+            let (constructor, decls): (Ident, TokenStream) =
+                host_constructor(outputs, "__lithia_derived", "__lithia_derived_host", decls, span);
             let sub_graph: TokenStream = output_sub_graph(outputs, false, target);
             let create: TokenStream = quote_spanned! {span=>
-                __lithia_kind.__lithia_derived_host(
-                    &__LITHIA_SITE, &__lithia_deps, &__lithia_captured, #init, __lithia_body, #options, #decls,
+                __lithia_kind.#constructor(
+                    &__LITHIA_SITE, &__lithia_deps, &__lithia_captured, #init, __lithia_body, #options, #decls
                 )
             };
             quote! {
@@ -436,10 +441,12 @@ fn async_call(
         let future: TokenStream = typed_future(ty, quote!(async move { #unpacked #body_tokens }));
         let tokens: TokenStream = out_tokens(outputs);
         let decls: TokenStream = declarations(outputs, &HashSet::new(), true);
+        let (constructor, decls): (Ident, TokenStream) =
+            host_constructor(outputs, "derived_async", "derived_host_async", decls, Span::call_site());
         let sub_graph: TokenStream = output_sub_graph(outputs, false, target);
         return quote! {
             #tokens
-            let __lithia_host = #lithia::__private::derived_host_async(
+            let __lithia_host = #lithia::__private::#constructor(
                 &__LITHIA_SITE,
                 &__lithia_deps,
                 &__lithia_captured,
@@ -449,7 +456,7 @@ fn async_call(
                     #future
                 },
                 #options,
-                #decls,
+                #decls
             );
             #sub_graph
         };
