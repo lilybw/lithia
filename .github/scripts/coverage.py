@@ -33,7 +33,7 @@ ROOT: Path = Path(__file__).resolve().parents[2]
 # benchmarks and the harness's cases, the validation cases and the test helpers. A crate in neither
 # list fails the run, so a new one is never counted or left out unnoticed.
 REPORTED: list[str] = ["lithia-core", "lithia-macro", "lithia-parsing", "lithia-ecosystem"]
-UNREPORTED: list[str] = ["lithia-bench", "lithia-validation", "lithia-test"]
+UNREPORTED: list[str] = ["lithia-bench", "lithia-validation", "lithia-test", "lithia-renamed"]
 METRICS: list[str] = ["lines", "regions", "functions"]
 COMMAND: list[str] = [
     "cargo", "llvm-cov", "--workspace", "--features", "lithia-bench/counters", "--locked",
