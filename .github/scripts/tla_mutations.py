@@ -20,7 +20,7 @@ tables, L1-L9 the three tables of Lifetimes, S46-S59 and L10-L20 the tables of r
 none of those names (no S56: it duplicated S42), S60-S63 the outputs table, S64-S70 the ParentFilter
 table, S71 the self-reflow table, S72 the seed-hold table, S73 the stamped-apart table, S74-S81 the
 flicker-suppression table, L21-L22 the TrustStarts table, L23-L31 the counted-support table (no L24 or
-L25: the fall's help they undid is gone), L32-L35 the cascade mark's and S82-S85 the emitters table.
+L25: the fall's help they undid is gone), L32-L35 the cascade mark's and S82-S86 the emitters table.
 """
 
 from __future__ import annotations

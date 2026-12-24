@@ -112,15 +112,40 @@ async fn a_run_that_took_over_lands_its_whole_poll_with_input_waiting() {
     }
 }
 
-/// A run superseded in its first poll hands over the change of state its item stabilized: a reader that saw the node
-/// `Pending` runs again though neither run changed a value (spec §7.3 item 4, §7.6).
+/// Reads `node`'s state from the runtime `beside` before `node`'s first run, runs `node`, and checks that the reader
+/// ends on `Ready`.
+async fn its_reader_ends_ready(node: DerivedHandle<u32>, beside: &tokio::runtime::Runtime) {
+    let (sent, states): (std::sync::mpsc::Sender<State>, std::sync::mpsc::Receiver<State>) = std::sync::mpsc::channel();
+    let reader: DerivedHandle<()> = std::thread::scope(|threads: &std::thread::Scope<'_, '_>| {
+        threads
+            .spawn(|| {
+                let _entered: tokio::runtime::EnterGuard<'_> = beside.enter();
+                node!(|node.node.state() as state| sent.send(*state.get()).unwrap())
+            })
+            .join()
+            .unwrap()
+    });
+    assert_eq!(states.recv().unwrap(), State::Pending, "read before the node's first run");
+    lithia::flush().await;
+    lithia::testing::settled(&node).await;
+    lithia::testing::settled(&reader).await;
+    assert_eq!(*node.node.state().get(), State::Ready);
+    assert_eq!(states.try_iter().last(), Some(State::Ready), "the reader saw the node `Ready`");
+}
+
+/// The runtime whose thread runs the test, and another, where a reader runs while the test's nodes wait for the first.
+fn two_runtimes() -> (tokio::runtime::Runtime, tokio::runtime::Runtime) {
+    (
+        tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap(),
+        tokio::runtime::Builder::new_multi_thread().worker_threads(1).enable_all().build().unwrap(),
+    )
+}
+
+/// A run superseded in its first poll, whose item ended the node's `Pending`: a reader that saw the node `Pending` runs
+/// again though neither run changed a value (spec §7.3 item 4, §7.6).
 #[test]
 fn a_reader_of_a_state_sees_ready_though_the_run_whose_item_ended_pending_was_superseded() {
-    let main: tokio::runtime::Runtime = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
-    // The reader runs here while the host-node's creation is still undelivered.
-    let beside: tokio::runtime::Runtime =
-        tokio::runtime::Builder::new_multi_thread().worker_threads(1).enable_all().build().unwrap();
-    let (sent, states): (std::sync::mpsc::Sender<State>, std::sync::mpsc::Receiver<State>) = std::sync::mpsc::channel();
+    let (main, beside): (tokio::runtime::Runtime, tokio::runtime::Runtime) = two_runtimes();
     main.block_on(lithia::task::scope(async {
         let input: SourceHandle<u32> = node!(0);
         let feed: SourceHandle<u32> = input.clone();
@@ -134,21 +159,27 @@ fn a_reader_of_a_state_sees_ready_though_the_run_whose_item_ended_pending_was_su
             }
             0u32
         });
-        let reader: DerivedHandle<()> = std::thread::scope(|threads: &std::thread::Scope<'_, '_>| {
-            threads
-                .spawn(|| {
-                    let _entered: tokio::runtime::EnterGuard<'_> = beside.enter();
-                    node!(|host.node.state() as state| sent.send(*state.get()).unwrap())
-                })
-                .join()
-                .unwrap()
+        its_reader_ends_ready(host.node.handle().clone(), &beside).await;
+    }));
+}
+
+/// The same run suspending after its item: the poll stabilizes the `Ready` it leaves, and the run that takes over
+/// releases that change (spec §7.3 item 4, §7.6).
+#[test]
+fn a_reader_of_a_state_sees_ready_though_the_run_that_stabilized_it_was_superseded_as_it_suspended() {
+    let (main, beside): (tokio::runtime::Runtime, tokio::runtime::Runtime) = two_runtimes();
+    main.block_on(lithia::task::scope(async {
+        let input: SourceHandle<u32> = node!(0);
+        let feed: SourceHandle<u32> = input.clone();
+        let host = node!(async |input| (out: u32 { init: 0 }) {
+            emit { out: 0 };
+            if *input.get() == 0 {
+                write_from_outside(feed, 1);
+                std::future::pending::<()>().await;
+            }
+            0u32
         });
-        assert_eq!(states.recv().unwrap(), State::Pending, "read before the host-node's first run");
-        lithia::flush().await;
-        lithia::testing::settled(&host).await;
-        lithia::testing::settled(&reader).await;
-        assert_eq!(*host.node.state().get(), State::Ready);
-        assert_eq!(states.try_iter().last(), Some(State::Ready), "the reader saw the node `Ready`");
+        its_reader_ends_ready(host.node.handle().clone(), &beside).await;
     }));
 }
 

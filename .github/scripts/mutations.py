@@ -55,7 +55,7 @@ MUTATIONS: list[Mutation] = [
         "crates/lithia/src/engine/protocol/lifecycle.rs",
         "        let handed_over: Stamp = own_stamp.max(stabilized);\n",
         "        let handed_over: Stamp = own_stamp;\n",
-        "edge", "a_reader_of_a_state_sees_ready_though_the_run_whose_item_ended_pending_was_superseded",
+        "edge", "a_reader_of_a_state_sees_ready_though_the_run_that_stabilized_it_was_superseded_as_it_suspended",
     ),
     Mutation(
         "W3", "A written node's release reaching its subscribers at release time, not those it framed "
