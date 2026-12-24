@@ -360,12 +360,6 @@ MUTATIONS: list[Mutation] = [
         "edge", "a_reflow_waiting_on_a_synchronous_run_runs_once_that_run_ends",
     ),
     Mutation(
-        "B1", "A drained step forgotten though its tokens, held inline, were never taken", "crates/lithia/src/engine/protocol/after_unlock.rs",
-        "            && closes.owns_nothing()\n",
-        "            && { let _ = closes; true }\n",
-        "lib", "only_a_step_that_holds_nothing_allocates_nothing",
-    ),
-    Mutation(
         "B2", "Tokens held inline left undropped, so a list dropped unclosed leaks its propagation windows", "crates/lithia/src/engine/graph/propagation_window.rs",
         "            self.0.is_empty() && !self.0.spilled()\n",
         "            self.0.is_empty() || !self.0.spilled()\n",

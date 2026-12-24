@@ -37,19 +37,9 @@ exclude_re = [
     "graph/scheduling/entries\\.rs:\\d+:\\d+: replace\\ >\\ with\\ ==\\ in\\ OpenEntriesByPropagationWindow::shrink$",
     "graph/scheduling/entries\\.rs:\\d+:\\d+: replace\\ >\\ with\\ >=\\ in\\ OpenEntriesByPropagationWindow::shrink$",
     "graph/scheduling/entries\\.rs:\\d+:\\d+: replace\\ OpenEntriesByPropagationWindow::shrink\\ with\\ \\(\\)$",
-    "protocol/after_unlock\\.rs:\\d+:\\d+: replace\\ >\\ with\\ <\\ in\\ <impl\\ Drop\\ for\\ AfterUnlock>::drop$",
-    "protocol/after_unlock\\.rs:\\d+:\\d+: replace\\ >\\ with\\ ==\\ in\\ <impl\\ Drop\\ for\\ AfterUnlock>::drop$",
-    "protocol/after_unlock\\.rs:\\d+:\\d+: replace\\ >\\ with\\ >=\\ in\\ <impl\\ Drop\\ for\\ AfterUnlock>::drop$",
     "protocol/after_unlock\\.rs:\\d+:\\d+: replace\\ >\\ with\\ <\\ in\\ drain_returning_tokens$",
     "protocol/after_unlock\\.rs:\\d+:\\d+: replace\\ >\\ with\\ ==\\ in\\ drain_returning_tokens$",
     "protocol/after_unlock\\.rs:\\d+:\\d+: replace\\ >\\ with\\ >=\\ in\\ drain_returning_tokens$",
-    "protocol/after_unlock\\.rs:\\d+:\\d+: replace\\ spare_releases\\ \\->\\ Vec<Release>\\ with\\ vec!\\[\\]$",
-    "protocol/after_unlock\\.rs:\\d+:\\d+: replace\\ >\\ with\\ <\\ in\\ keep_spare$",
-    "protocol/after_unlock\\.rs:\\d+:\\d+: replace\\ >\\ with\\ ==\\ in\\ keep_spare$",
-    "protocol/after_unlock\\.rs:\\d+:\\d+: replace\\ >\\ with\\ >=\\ in\\ keep_spare$",
-    "protocol/after_unlock\\.rs:\\d+:\\d+: replace\\ \\&\\&\\ with\\ \\|\\|\\ in\\ keep_spare$",
-    "protocol/after_unlock\\.rs:\\d+:\\d+: replace\\ <=\\ with\\ >\\ in\\ keep_spare$",
-    "protocol/after_unlock\\.rs:\\d+:\\d+: replace\\ keep_spare\\ with\\ \\(\\)$",
     # A failure record is read only while the failed bit is set: clearing it early, late or twice changes no status.
     # Unread-memo checks look at the memo itself, so an extra one finds nothing new, and the handles a lease hands
     # on at its end anchor the memo, so a check there finds it read.

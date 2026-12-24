@@ -111,25 +111,6 @@ pub(crate) struct AfterUnlock {
     pub(super) stabilized: Vec<Arc<crate::engine::graph::sub_nodes::SubNodeStamps>>,
 }
 
-crate::engine::sync::thread_local! {
-    /// An empty release buffer kept for this thread's next step, so most steps allocate none.
-    static SPARE: std::cell::Cell<Vec<Release>> = const { std::cell::Cell::new(Vec::new()) };
-}
-
-/// Largest release buffer kept for reuse.
-const SPARE_LIMIT: usize = 16;
-
-fn spare_releases() -> Vec<Release> {
-    SPARE.try_with(std::cell::Cell::take).unwrap_or_default()
-}
-
-fn keep_spare(mut releases: Vec<Release>) {
-    if releases.capacity() > 0 && releases.capacity() <= SPARE_LIMIT {
-        releases.clear();
-        let _ = SPARE.try_with(|spare: &std::cell::Cell<Vec<Release>>| spare.set(releases));
-    }
-}
-
 impl Default for AfterUnlock {
     fn default() -> AfterUnlock {
         AfterUnlock {
@@ -148,11 +129,8 @@ impl Default for AfterUnlock {
 }
 
 impl AfterUnlock {
-    /// Queues a release, in this thread's spare buffer if the step has none yet.
+    /// Queues a release.
     pub(super) fn release(&mut self, release: Release) {
-        if self.releases.capacity() == 0 {
-            self.releases = spare_releases();
-        }
         self.releases.push(release);
     }
 
@@ -182,35 +160,6 @@ impl AfterUnlock {
         if Arc::strong_count(&node) == 1 {
             self.drop_after_unlock.push(node);
         }
-    }
-
-    /// Whether no part holds anything or has a buffer, so that forgetting it frees nothing.
-    fn allocates_nothing(&self) -> bool {
-        // Every part is named, so a part added later does not compile until it is weighed here.
-        let AfterUnlock {
-            releases,
-            spawns,
-            wakes,
-            closes,
-            diags,
-            drop_after_unlock,
-            released,
-            resumes,
-            cut_reruns,
-            stabilized,
-        }: &AfterUnlock = self;
-        releases.capacity() == 0
-            // Held inline, a run readied would be forgotten with it, as tokens would.
-            && spawns.is_empty()
-            && !spawns.spilled()
-            && wakes.capacity() == 0
-            && closes.owns_nothing()
-            && diags.capacity() == 0
-            && drop_after_unlock.capacity() == 0
-            && released.capacity() == 0
-            && resumes.capacity() == 0
-            && cut_reruns.capacity() == 0
-            && stabilized.capacity() == 0
     }
 
     fn is_drained(&self) -> bool {
@@ -243,9 +192,6 @@ impl Drop for AfterUnlock {
     /// Carries out what it still holds, so a panic through a step cannot leave a scope unsettled.
     fn drop(&mut self) {
         if self.is_drained() {
-            if self.releases.capacity() > 0 {
-                keep_spare(std::mem::take(&mut self.releases));
-            }
             return;
         }
         debug_assert!(std::thread::panicking(), "lithia: protocol work dropped undrained");
@@ -273,7 +219,6 @@ pub(crate) fn drain_returning_tokens(mut work: AfterUnlock) -> PropagationWindow
                 work.drop_after_unlock(from);
             }
         }
-        keep_spare(batch);
     }
     if !work.diags.is_empty() {
         for diag in std::mem::take(&mut work.diags) {
@@ -323,11 +268,6 @@ pub(crate) fn drain_returning_tokens(mut work: AfterUnlock) -> PropagationWindow
     }
     let closes: PropagationWindowTokens = std::mem::take(&mut work.closes);
     progress::bump();
-    if work.allocates_nothing() {
-        // Drained, its tokens taken and no buffer made: dropping it would only test empty parts.
-        std::mem::forget(work);
-    }
-    // Otherwise it drops in place, which moving it into `drop` would copy first.
     closes
 }
 
@@ -485,7 +425,6 @@ mod tests {
             let counted: Counted = Counted::new();
             let mut work: AfterUnlock = AfterUnlock::default();
             counted.fill(&mut work, spill);
-            assert!(!work.allocates_nothing());
             drain(work);
             counted.returned();
         }
@@ -503,58 +442,6 @@ mod tests {
             assert!(filled.is_err());
             counted.returned();
         }
-    }
-
-    #[test]
-    fn only_a_step_that_holds_nothing_allocates_nothing() {
-        let counted: Counted = Counted::new();
-        assert!(AfterUnlock::default().allocates_nothing());
-        // Tokens held inline allocate nothing, but forgetting them would leave them open.
-        let mut work: AfterUnlock = AfterUnlock::default();
-        counted.windows[0].open_token();
-        work.closes.push(counted.windows[0].clone());
-        assert!(!work.allocates_nothing());
-        drain(work);
-        // One run readied is held inline, and forgetting it would leak the node.
-        let mut work: AfterUnlock = AfterUnlock::default();
-        work.spawns.push(counted.node());
-        assert!(!work.allocates_nothing());
-        work.spawns.clear();
-        drop(work);
-        // A part that has held something keeps its buffer, which forgetting the step would leak.
-        let parts: [fn(&mut AfterUnlock, &Counted); 9] = [
-            |work: &mut AfterUnlock, counted: &Counted| work.release(counted.release()),
-            |work: &mut AfterUnlock, counted: &Counted| work.spawns.extend([counted.node(), counted.node()]),
-            |work: &mut AfterUnlock, counted: &Counted| work.wakes.push(counted.controls[0].clone()),
-            |work: &mut AfterUnlock, _: &Counted| {
-                work.diags.push(DiagnosticAfterUnlock::Superseded { site: &SITE, run: RunId::NONE })
-            },
-            |work: &mut AfterUnlock, counted: &Counted| work.drop_after_unlock.push(counted.node()),
-            |work: &mut AfterUnlock, counted: &Counted| work.released.push(counted.node()),
-            |work: &mut AfterUnlock, counted: &Counted| work.resumes.push(Arc::downgrade(&counted.node())),
-            |work: &mut AfterUnlock, counted: &Counted| {
-                let (node, window): (WeakNodeRef, std::sync::Weak<PropagationWindow>) =
-                    (Arc::downgrade(&counted.node()), Arc::downgrade(&counted.windows[0]));
-                work.cut_reruns.push(CutRerun { node, window, writers: WriterSet::default(), run_at_cut: RunId::NONE });
-            },
-            |work: &mut AfterUnlock, counted: &Counted| work.stabilized.push(counted.node().header().stamps.clone()),
-        ];
-        for part in parts {
-            let mut work: AfterUnlock = AfterUnlock::default();
-            part(&mut work, &counted);
-            assert!(!work.allocates_nothing());
-            work.releases.clear();
-            work.spawns.clear();
-            work.wakes.clear();
-            work.diags.clear();
-            work.drop_after_unlock.clear();
-            work.released.clear();
-            work.resumes.clear();
-            work.cut_reruns.clear();
-            work.stabilized.clear();
-            assert!(!work.allocates_nothing(), "an emptied part keeps its buffer");
-        }
-        counted.returned();
     }
 
     #[test]
