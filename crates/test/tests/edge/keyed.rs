@@ -211,7 +211,7 @@ async fn a_dependency_moved_to_another_output_of_one_host_node_makes_a_new_node(
     drop(first);
 }
 
-lithia::__lita_access!("c68d54d8");
+lithia::__lita_access!("15fc9ad9");
 
 /// Two sub-nodes of a pair: value 0 for `.0`, value 1 for `.1`.
 fn pair_diff(old: &(u32, u32), new: &(u32, u32)) -> lithia_access::SubNodeSet {

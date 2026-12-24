@@ -1,4 +1,4 @@
-error: lithia's lita access is now "c68d54d8", not "00000000": review what changed in lithia's src/access, then name the new hash
+error: lithia's lita access is now "15fc9ad9", not "00000000": review what changed in lithia's src/access, then name the new hash
  --> tests/compile_errors/access/stale.rs:5:1
   |
 5 | lithia::__lita_access!("00000000");

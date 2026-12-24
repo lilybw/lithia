@@ -287,9 +287,8 @@ pub(crate) fn stamp_output(header: &Header, sub_node: SubNode, first: bool) -> S
     stamp
 }
 
-/// Lands `next` over `cell`'s value, `held` if the caller loaded it, under `header`'s node's write lock, unless
-/// `equals`, the comparator, finds them equal; returns the change's stamp and the sub-nodes it changed: the own value,
-/// and the parts a crate's diff names (spec §6.1, §6.4, §7.6).
+/// Lands `next` over `cell`'s value, `held` if loaded, under the write lock unless `equals` finds them equal; the
+/// change's stamp and the sub-nodes it changed, the own value and the parts a diff names (spec §6.1, §6.4, §7.6).
 pub(crate) fn commit<K: NodeValue>(
     header: &Header,
     cell: &ValueCell<K>,
@@ -416,9 +415,8 @@ impl LandedOutputs {
     }
 }
 
-/// Lands an emit's outputs, `emits`, under `header`'s node's write lock, each stamped under its cell's lock before any
-/// reader sees it and compared by its own `equals`; what they displaced goes to `left` (spec §3.7 rules 2, 3, §11.4
-/// step 5).
+/// Lands an emit's outputs under the node's write lock, each compared by its `equals` and stamped under its cell's
+/// lock; what they displaced goes to `left` (spec §3.7 rules 2, 3, §11.4 step 5).
 pub(crate) fn land_outputs(header: &Header, emits: Emits, left: &mut DisplacedOutputs) -> LandedOutputs {
     let outputs: &[Arc<dyn AnyOutput>] = header.outputs();
     let mut landed: LandedOutputs =

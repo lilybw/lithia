@@ -55,9 +55,8 @@ impl SubNodesChanged {
     }
 }
 
-/// The change a release carrying `carry` hands a reader of a sub-node last changed at `changed`, whose last run started
-/// at `ran_at`: that change, capped at `carry`, or none if older than `carry` and seen; nothing of a release carrying
-/// nothing (spec §7.6).
+/// The change a release carrying `carry` hands a reader of a sub-node changed at `changed`, last run at `ran_at`: that
+/// change capped at `carry`, or none if older than `carry` and seen, or if the release carries none (spec §7.6).
 #[inline]
 pub(crate) fn change_for(changed: Stamp, carry: Stamp, ran_at: Stamp) -> Stamp {
     if !carry.is_some() || (changed < carry && changed <= ran_at) { Stamp::NONE } else { changed.min(carry) }

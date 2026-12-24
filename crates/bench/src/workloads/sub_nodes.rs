@@ -10,7 +10,7 @@ use crate::cases::{self, Case, READERS};
 use crate::measure::{self, Stats};
 use lithia::{DerivedHandle, Readable, SourceHandle, node};
 
-lithia::__lita_access!("c68d54d8");
+lithia::__lita_access!("15fc9ad9");
 use lithia_access::{Options, SubNode, SubNodeSet};
 
 /// The parts in which two stores differ: one per field.

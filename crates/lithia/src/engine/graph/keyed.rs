@@ -256,7 +256,10 @@ pub(crate) fn edges_of(deps: &[NodeHandle], given: Option<&[Vec<SubNode>]>) -> E
         match given {
             Some(lists) if !lists[at].is_empty() => {
                 edges.extend(
-                    lists[at].iter().map(|sub_node: &SubNode| Edge { parent, sub_node: known(header, *sub_node) }),
+                    lists[at].iter().map(|sub_node: &SubNode| Edge {
+                        parent,
+                        sub_node: sub_node_the_parent_has(header, *sub_node),
+                    }),
                 );
             }
             Some(_) => edges.push(Edge { parent, sub_node: SubNode::NODE }),
@@ -277,7 +280,7 @@ pub(crate) fn edges_of(deps: &[NodeHandle], given: Option<&[Vec<SubNode>]>) -> E
 }
 
 /// `sub_node` as `header`'s node has it: a part it lacks is its own value.
-fn known(header: &Header, sub_node: SubNode) -> SubNode {
+fn sub_node_the_parent_has(header: &Header, sub_node: SubNode) -> SubNode {
     let parts: u32 = match header.outputs() {
         [] => u32::from(header.stamps.parts()),
         outputs => u32::try_from(outputs.len()).unwrap_or(u32::MAX),

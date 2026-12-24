@@ -9,9 +9,8 @@ use crate::engine::graph::node::{Children, NodeRef, Readers, WeakNodeRef};
 use crate::engine::graph::sched::Sched;
 use crate::engine::graph::sub_nodes::SubNodesChanged;
 
-/// The subscribers of a node's sub-nodes: one entry per edge, a child and the sub-node it reads, each sub-node's
-/// subscribers those of its entries. Kept in child id order in one list, which a release walks densely. A removal
-/// marks its entries; marks are dropped at once when they reach half the list.
+/// The subscribers of a node's sub-nodes, one entry per edge, in child id order in one list a release walks densely;
+/// a removal marks its entries, dropped once marks reach half the list.
 pub(crate) struct Subscribers {
     /// In order of child id, then sub-node; `None` marks a removed edge.
     pub(super) list: smallvec::SmallVec<[(Subscription, Option<WeakNodeRef>); 2]>,

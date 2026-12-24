@@ -109,9 +109,8 @@ pub(super) struct Carry<'a> {
     pub(super) uncounted: Option<&'a Arc<Epoch>>,
 }
 
-/// Releases each edge of `readers` that waits on `from` in `epoch`, once; an uncounted release reaches every child it
-/// carries a change to, or that still owes an epoch through a run (spec §7.2, Releasing). A child with several edges to
-/// `from` is released on each, and runs once, as with several parents.
+/// Releases each edge of `readers` that waits on `from` in `epoch`, once, a child with several edges on each; an
+/// uncounted release reaches a child it carries a change to, or that owes an epoch through a run (spec §7.2, §7.6).
 pub(super) fn release_children(
     from: &Header,
     readers: Readers,

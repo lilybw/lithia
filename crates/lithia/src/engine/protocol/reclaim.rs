@@ -32,9 +32,8 @@ pub(crate) fn creator() -> Option<NodeRef> {
     run.node.upgrade()
 }
 
-/// Reclaims the creator's held-over node with this key, site, value type, policies and edges, the parents and the
-/// sub-nodes it reads of them, into the current generation's keyed set; the site decides its parts (spec §10.1, Keyed
-/// nodes).
+/// Reclaims the creator's held-over node with this key, site, value type, policies and edges into the current
+/// generation's keyed set; the site decides its parts (spec §10.1, Keyed nodes).
 pub(crate) fn reclaim(key: KeyDetector<'_>, value_type: TypeId, shape: &Policies, edges: &[Edge]) -> Option<NodeRef> {
     let KeyDetector { site, hash, value } = key;
     let creator: NodeRef = creator()?;

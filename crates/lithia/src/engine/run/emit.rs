@@ -25,7 +25,7 @@ enum EmitTarget {
 }
 
 /// What an emit commits to, taken out of the thread's targets before any comparator runs.
-enum Committing {
+enum EmitDestination {
     Run(NodeRef, Arc<RunControl>),
     Creation(OutputCells),
 }
@@ -71,24 +71,23 @@ impl Drop for Sink {
     }
 }
 
-/// Commits `emits`, the outputs one `emit { … }` names, to the host-node whose body is running: a write, visible to
-/// every read at once, refused once its run is superseded; it ends a replacement run's protection (spec §3.7 rule 2,
-/// §6.1, §7.3 item 4).
+/// Commits the outputs one `emit { … }` names to the running host-node: a write, visible at once, refused once its run
+/// is superseded, which ends a replacement run's protection (spec §3.7 rule 2, §6.1, §7.3 item 4).
 #[track_caller]
 pub(crate) fn emit(emits: Emits) {
     // An emit takes its host-node's write lock, as a write does (spec §6.1).
     crate::engine::context::assert_not_in_closure("`emit`");
-    let committing: Option<Committing> =
+    let destination: Option<EmitDestination> =
         TARGETS.with(|targets: &RefCell<Vec<EmitTarget>>| match targets.borrow_mut().last_mut()? {
             EmitTarget::Run { host, run, emitted } => {
                 *emitted = true;
-                Some(Committing::Run(host.clone(), run.clone()))
+                Some(EmitDestination::Run(host.clone(), run.clone()))
             }
-            EmitTarget::Creation(outputs) => Some(Committing::Creation(outputs.clone())),
+            EmitTarget::Creation(outputs) => Some(EmitDestination::Creation(outputs.clone())),
         });
-    match committing {
-        Some(Committing::Run(host, run)) => commit(&host, &run, emits),
-        Some(Committing::Creation(outputs)) => {
+    match destination {
+        Some(EmitDestination::Run(host, run)) => commit(&host, &run, emits),
+        Some(EmitDestination::Creation(outputs)) => {
             let mut displaced: DisplacedOutputs = Vec::new();
             for emit in emits {
                 if let Some(cell) = outputs.get(emit.index as usize) {
