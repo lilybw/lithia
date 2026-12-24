@@ -148,6 +148,13 @@ MUTATIONS: list[Mutation] = [
         "loom", "freeing_a_node_wakes_its_parked_run",
     ),
     Mutation(
+        "K4", "A block a keyed refresh stopped ending as a completed run, its node `Ready` before the new block delivers",
+        "crates/lithia/src/engine/protocol/lifecycle.rs",
+        "            let replaced: bool = header.runs.load(Ordering::SeqCst) != run;\n",
+        "            let replaced: bool = false;\n",
+        "edge", "a_restarted_block_leaves_its_node_pending_until_the_new_block_delivers",
+    ),
+    Mutation(
         "W5", "A run failing after its release telling no child", "crates/lithia/src/engine/protocol/lifecycle.rs",
         "                let stabilizes: bool = (failed || stabilized.is_some()) && !first;\n",
         "                let stabilizes: bool = stabilized.is_some() && !failed && !first;\n",
