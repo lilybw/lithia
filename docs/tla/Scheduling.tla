@@ -521,7 +521,7 @@ SelfCa(ws, n) == IF SelfOf(ws, n) = {} THEN 0 ELSE (CHOOSE x \in SelfOf(ws, n) :
 \* link (protocol/link.rs): a new node opens an entry, with one token, in each propagation window a parent still owes
 \* a release in; it waits on each parent that owes it there, once.
 OwesPropagationWindow(q, e) == \/ e \in DOMAIN ent[q] /\ ent[q][e].fm
-                   \/ (RunOwes(NS(q), e) \/ InhOwes(NS(q), e)) /\ OwedFm(NS(q), e)
+                               \/ (RunOwes(NS(q), e) \/ InhOwes(NS(q), e)) /\ OwedFm(NS(q), e)
 LinkEps(c) == {e \in PropagationWindow : \E q \in Parents[c] : OwesPropagationWindow(q, e)}
 LinkEnt(c) ==
     [e \in LinkEps(c) |-> NewEntry([x \in Node |-> IF x \in Parents[c] /\ OwesPropagationWindow(x, e) THEN 1 ELSE 0], {}, FALSE)]
