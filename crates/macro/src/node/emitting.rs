@@ -4,13 +4,14 @@
 //! A body that emits its node's own value itself, `emit { node: value }`: the token those emits write through, whose
 //! type is the node's, and how its runs end, by what the body returns (spec §3.6).
 
-use proc_macro2::{Span, TokenStream};
+use proc_macro2::{Span, TokenStream, TokenTree};
 use quote::{format_ident, quote, quote_spanned};
 use syn::spanned::Spanned;
 use syn::visit::Visit;
 use syn::{Expr, Ident, Stmt, Type};
 
-use lithia_parsing::syntax::{never_completes, unparen_all};
+use lithia_parsing::macros::is_node_macro;
+use lithia_parsing::syntax::{never_completes, unparen_all, visit_as_code};
 
 use super::hosted::as_emit;
 
@@ -31,8 +32,8 @@ pub(super) fn own_token(host: Option<&Type>, holds: Option<&Expr>) -> TokenStrea
     }
 }
 
-/// How the runs of a body with the statements `stmts` end: with nothing where it plainly returns none, else by the type
-/// `returned` gives beside the node's, an error of which points at the value the body ends with (spec §3.6).
+/// How the runs of a body with the statements `stmts` end: with nothing where it plainly `returns_nothing`, else by the
+/// type `returned` gives beside the node's, an error of which points at the value the body ends with (spec §3.6).
 pub(super) fn run_end(stmts: &[Stmt], returned: &TokenStream) -> TokenStream {
     if returns_nothing(stmts) {
         let lithia: TokenStream = crate::krate::lithia();
@@ -42,10 +43,8 @@ pub(super) fn run_end(stmts: &[Stmt], returned: &TokenStream) -> TokenStream {
     let lithia: TokenStream = crate::krate::lithia_at(at);
     quote_spanned! {at=> {
         #[allow(unused_imports)]
-        use #lithia::__private::{
-            RunEndViaAnotherType as _, RunEndViaEffect as _, RunEndViaItem as _, RunEndViaNothing as _,
-        };
-        (&&&&#returned).__lithia_end()
+        use #lithia::__private::{RunEndViaAnotherType as _, RunEndViaItem as _, RunEndViaNothing as _};
+        (&&&#returned).__lithia_end()
     }}
 }
 
@@ -62,7 +61,7 @@ pub(super) fn start(always_emitted: bool, init: Option<&Expr>) -> TokenStream {
 
 /// Whether a body with the statements `stmts` plainly returns `()`, or never completes: it ends in no value, and no
 /// `return` of its own gives one. A value whose type alone says so, as a call of a unit function, does not.
-fn returns_nothing(stmts: &[Stmt]) -> bool {
+pub(super) fn returns_nothing(stmts: &[Stmt]) -> bool {
     let mut returns: ReturnsValue = ReturnsValue(false);
     stmts.iter().for_each(|stmt: &Stmt| returns.visit_stmt(stmt));
     never_completes(stmts) || (!returns.0 && block_is_unit(stmts))
@@ -109,6 +108,33 @@ impl<'ast> Visit<'ast> for ReturnsValue {
     fn visit_expr_async(&mut self, _: &'ast syn::ExprAsync) {}
 
     fn visit_item(&mut self, _: &'ast syn::Item) {}
+
+    /// A `select!` or a `matches!` that parses is the body's code, as `Exits` reads it; any other macro but a `node!`
+    /// returns a value where its tokens say `return` before one.
+    fn visit_macro(&mut self, mac: &'ast syn::Macro) {
+        if !visit_as_code(mac, &mut |expr: &Expr| self.visit_expr(expr)) && !is_node_macro(&mac.path) {
+            self.0 |= returns_in(mac.tokens.clone());
+        }
+    }
+}
+
+/// Whether tokens hold a `return` with something after it before the next `;` or `,`.
+fn returns_in(tokens: TokenStream) -> bool {
+    let mut trees: std::iter::Peekable<proc_macro2::token_stream::IntoIter> = tokens.into_iter().peekable();
+    while let Some(tree) = trees.next() {
+        let found: bool = match tree {
+            TokenTree::Ident(word) if word == "return" => match trees.peek() {
+                Some(TokenTree::Punct(next)) => !matches!(next.as_char(), ';' | ','),
+                next => next.is_some(),
+            },
+            TokenTree::Group(group) => returns_in(group.stream()),
+            _ => false,
+        };
+        if found {
+            return true;
+        }
+    }
+    false
 }
 
 #[cfg(test)]
@@ -138,6 +164,16 @@ mod tests {
         ("a returned value", "{ if c { return 1; } emit { node: 2 }; }", false),
         ("a plain return", "{ if c { return; } emit { node: 2 }; }", true),
         ("a closure's return", "{ let f = || { return 1; }; emit { node: f() }; }", true),
+        (
+            "a value returned from an arm",
+            "{ tokio::select! { v = a => return v, _ = b => {} } emit { node: 2 }; }",
+            false,
+        ),
+        ("a plain return in an arm", "{ tokio::select! { _ = a => { return; } _ = b => {} } emit { node: 2 }; }", true),
+        ("a value returned in matches!", "{ if matches!(return 1, _) {} emit { node: 2 }; }", false),
+        ("a value returned in an unknown macro", "{ my_macro!(x => return 1); emit { node: 2 }; }", false),
+        ("a plain return in an unknown macro", "{ my_macro!(x => { return; }, y => return); emit { node: 2 }; }", true),
+        ("a nested node!'s return", "{ let n = node!(|a| { return 1; }); emit { node: 2 }; }", true),
     ];
 
     #[test]

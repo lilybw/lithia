@@ -1085,8 +1085,8 @@ the small models whole and every larger one as `MODEL/D`: searched to depth D wi
 states each time. Most of these searches reach 5 to 40 thousand states in under a minute.
 
 The tables' rules are kept as code in [`.github/scripts/tla_mutations.py`](../../.github/scripts/tla_mutations.py)
-(S1–S83 but S9, whose yield is gone, and S56, which went into S42 with `MCPortsTold`, and L1–L35 but L24 and L25: 81
-of the 101 models have at least one),
+(S1–S84 but S9, whose yield is gone, and S56, which went into S42 with `MCPortsTold`, and L1–L35 but L24 and L25: 82
+of the 102 models have at least one),
 which `extended.yml` runs against their own models; `tla_mutations.py --tier quick` runs each against
 the quick tier. On 2026-12-03 every one of the first 78 failed its own model by the property its row names, and the
 quick tier caught 70. Those include all it caught before the merged steps, and, through `Progress`, the

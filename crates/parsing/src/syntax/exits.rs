@@ -113,26 +113,7 @@ impl<'ast> Visit<'ast> for Exits {
     /// A macro may leave unless one that never does by itself, as `KNOWN` says or lithia's `node!`, holds no way
     /// out in its tokens; a `select!` and a `matches!` that parse are read as the body's code.
     fn visit_macro(&mut self, mac: &'ast syn::Macro) {
-        let name: String = macro_name(&mac.path);
-        if name == "select"
-            && let Ok(select) = syn::parse2::<Select>(mac.tokens.clone())
-        {
-            for arm in &select.arms {
-                arm.future.iter().for_each(|future: &Expr| self.visit_expr(future));
-                if let Some((_, _, condition)) = &arm.condition {
-                    self.visit_expr(condition);
-                }
-                self.visit_expr(&arm.handler);
-            }
-            return;
-        }
-        if name == "matches"
-            && let Ok(matches) = syn::parse2::<Matches>(mac.tokens.clone())
-        {
-            self.visit_expr(&matches.value);
-            if let Some((_, guard)) = &matches.guard {
-                self.visit_expr(guard);
-            }
+        if visit_as_code(mac, &mut |expr: &Expr| self.visit_expr(expr)) {
             return;
         }
         let stays: bool =
@@ -141,6 +122,32 @@ impl<'ast> Visit<'ast> for Exits {
             self.found = true;
         }
     }
+}
+
+/// Gives `visit` each expression a `select!` or a `matches!` holds, its arms' handlers included, which run as the code
+/// around the call does; false, visiting none, for any other macro or one whose arguments do not parse.
+pub fn visit_as_code(mac: &syn::Macro, visit: &mut dyn FnMut(&Expr)) -> bool {
+    match macro_name(&mac.path).as_str() {
+        "select" => {
+            let Ok(select) = syn::parse2::<Select>(mac.tokens.clone()) else { return false };
+            for arm in &select.arms {
+                arm.future.iter().for_each(&mut *visit);
+                if let Some((_, _, condition)) = &arm.condition {
+                    visit(condition);
+                }
+                visit(&arm.handler);
+            }
+        }
+        "matches" => {
+            let Ok(matches) = syn::parse2::<Matches>(mac.tokens.clone()) else { return false };
+            visit(&matches.value);
+            if let Some((_, guard)) = &matches.guard {
+                visit(guard);
+            }
+        }
+        _ => return false,
+    }
+    true
 }
 
 /// Whether a body ends in a `loop` it can never leave, so its future never completes; its output is then typed `()`

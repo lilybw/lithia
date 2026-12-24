@@ -18,8 +18,8 @@ pub use crate::engine::graph::keyed::{Inputs, KeyedChangeDetector};
 pub use crate::expand::capture::{Captured, Capturing, ReadOnly};
 pub use crate::expand::create::{derived, derived_async, move_dep, node_ref, output, source, source_async};
 pub use crate::expand::emitting::{
-    EndsWithAnotherType, EndsWithItem, EndsWithNothing, IsNodesValue, LastItem, RunEndTarget, RunEndViaAnotherType,
-    RunEndViaEffect, RunEndViaItem, RunEndViaNothing, block_returned, source_async_emitting, source_host_emitting,
+    EndsWithAnotherType, EndsWithItem, EndsWithNothing, IsNodesValue, LastItem, ReturnsNothing, RunEndTarget,
+    RunEndViaAnotherType, RunEndViaItem, RunEndViaNothing, block_returned, source_async_emitting, source_host_emitting,
 };
 pub use crate::expand::entry::{HasTestUtil, MethodResolutionStartPaused, entry, entry_test};
 pub use crate::expand::hosts::{

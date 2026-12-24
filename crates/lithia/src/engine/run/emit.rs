@@ -25,6 +25,10 @@ enum EmitTarget {
     Creation { outputs: OutputCells, own: Option<Arc<dyn AnyOutput>> },
 }
 
+/// The panic of an emit of a node's own value inside the body of another node, which does not emit its own: a closure
+/// of the one called in the other.
+const ANOTHER_BODYS_NODE: &str = "lithia: `emit` of another body's node";
+
 /// What an emit commits to, taken out of the thread's targets before any comparator runs.
 enum EmitDestination {
     Run(NodeRef, Arc<RunControl>, Option<RunComparator>),
@@ -90,10 +94,11 @@ pub(crate) fn emit(own: Option<AnyValue>, emits: Emits) {
         });
     match destination {
         Some(EmitDestination::Run(node, run, equals)) => {
-            assert!(own.is_none() || equals.is_some(), "lithia: `emit` of another body's node");
+            assert!(own.is_none() || equals.is_some(), "{ANOTHER_BODYS_NODE}");
             commit(&node, &run, own.zip(equals), emits);
         }
         Some(EmitDestination::Creation(outputs, own_cell)) => {
+            assert!(own.is_none() || own_cell.is_some(), "{ANOTHER_BODYS_NODE}");
             if let (Some(value), Some(cell)) = (own, own_cell) {
                 let mut displaced: DisplacedOutputs = Vec::new();
                 cell.land_any(value, &mut displaced, &|| Stamp::NONE);

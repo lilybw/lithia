@@ -259,6 +259,83 @@ async fn a_block_that_emits_its_node_feeds_it_until_a_write_from_outside_stops_i
     assert_eq!(*feed.get(), 100, "the block stopped, and its receiver went with it");
 }
 
+/// A feed that is a host-node: a write to its own value stops no body, as one to an output does not (spec §3.7 rule 4).
+#[lithia::test]
+async fn a_write_never_stops_a_feed_of_its_own_value_that_has_outputs() {
+    let (tx, mut rx): (mpsc::UnboundedSender<u32>, mpsc::UnboundedReceiver<u32>) = mpsc::unbounded_channel();
+    let feed = node!((last: u32) async move {
+        while let Some(x) = rx.recv().await {
+            emit { node: x, last: x }
+        }
+    });
+    tx.send(1).unwrap();
+    until(|| *feed.node.get() == 1).await;
+    feed.node.set(100);
+    lithia::flush().await;
+    assert_eq!((*feed.node.get(), *feed.last.get(), tx.is_closed()), (100, 1, false));
+    tx.send(2).unwrap();
+    until(|| *feed.node.get() == 2 && *feed.last.get() == 2).await;
+}
+
+#[lithia::test]
+async fn a_feed_that_ends_without_emitting_is_ready_with_its_init() {
+    let (tx, mut rx): (mpsc::UnboundedSender<u32>, mpsc::UnboundedReceiver<u32>) = mpsc::unbounded_channel();
+    let feed: SourceHandle<u32> = node!(async move {
+        while let Some(x) = rx.recv().await {
+            emit { node: x }
+        }
+    }, { init: 7 });
+    lithia::flush().await;
+    assert!(feed.node.state().get() == State::Pending);
+    drop(tx);
+    until(|| feed.node.state().get() == State::Ready).await;
+    assert_eq!((*feed.get(), feed.node.error().get().is_none()), (7, true));
+}
+
+/// What a run emitted before it was superseded stays, and reaches the children though the run after emits nothing
+/// (spec §3.6, §7.3 item 4).
+#[lithia::test]
+async fn children_see_a_superseded_runs_emit_though_the_next_run_emits_nothing() {
+    let n: SourceHandle<u32> = node!(0);
+    let (writer, superseded): (std::thread::JoinHandle<()>, Arc<Mutex<Superseded>>) = supersede(n.clone(), 2);
+    let b: DerivedHandle<u32> = node!(async |n| {
+        if *n.get() == 1 {
+            emit { node: 7 };
+            superseded.lock().unwrap().wait(); // mid-poll, after its emit
+        }
+    });
+    let seen: Arc<Mutex<Vec<u32>>> = Arc::default();
+    let reader: DerivedHandle<()> = node!(|b| seen.lock().unwrap().push(*b.get()));
+    lithia::testing::settled(&reader).await;
+    n.set(1);
+    while !writer.is_finished() {
+        tokio::task::yield_now().await;
+    }
+    writer.join().unwrap();
+    lithia::testing::settled(&b).await;
+    lithia::testing::settled(&reader).await;
+    assert_eq!((*b.get(), seen.lock().unwrap().last().copied()), (7, Some(7)));
+}
+
+/// An emit called inside another node's body, by a closure of the body that writes it, has no node to land in: it fails
+/// the run rather than be lost.
+#[lithia::test]
+async fn a_node_emit_inside_another_nodes_creation_fails_loudly() {
+    let n: SourceHandle<u32> = node!(1);
+    let b: DerivedHandle<u32> = node!(|n| {
+        let send = |v: u32| emit { node: v };
+        let inner = node!((a: u32) {
+            emit { a: 1 };
+            send(*n.get());
+        });
+        drop(inner);
+    });
+    lithia::testing::settled(&b).await;
+    let error: Option<Arc<lithia::Failure>> = (*b.node.error().get()).clone();
+    let message: Option<String> = error.map(|error: Arc<lithia::Failure>| error.message.clone());
+    assert_eq!(message.as_deref(), Some("lithia: `emit` of another body's node"));
+}
+
 #[lithia::test]
 async fn a_source_host_nodes_value_starts_with_what_its_body_emits() {
     // Emitted on every path, or returned: neither `init` nor a default is needed.
@@ -391,7 +468,7 @@ async fn a_nodes_type_comes_from_its_emits_its_returned_value_or_a_written_type(
     settles(&literal, 1i64).await;
     // Written: after the parameters it is the node's, after an arrow the body's.
     settles(&node!(|n|: u64 { emit { node: (*n.get()).into() }; }), 7).await;
-    settles(&node!(|n|: u64 { emit { node: 1 }; log(1) }), 1).await;
+    settles(&node!(|n|: u64 { emit { node: 1 }; log(1); }), 1).await;
     settles(&node!(|n|: u64 { emit { node: 1 }; (*n.get()).into() }), 7).await;
     settles(
         &node!(|n| -> u64 {
@@ -417,6 +494,78 @@ async fn a_nodes_type_comes_from_its_emits_its_returned_value_or_a_written_type(
         (),
     )
     .await;
+}
+
+/// A boxed function, which a value coerces to where its type is written.
+type Doubling = Box<dyn Fn(u32) -> u32 + Send + Sync>;
+
+/// A `Doubling` that a node starts with.
+fn nothing() -> Doubling {
+    Box::new(|_: u32| 0)
+}
+
+#[lithia::test]
+async fn a_type_the_emits_leave_open_is_never_fixed_by_a_body_that_returns_nothing() {
+    let n: SourceHandle<u32> = node!(7);
+    // Only the type of `log(1)` says the body returns nothing; the annotation fixes the node's.
+    let wide: DerivedHandle<u64> = node!(|n| {
+        emit { node: (*n.get()).into() };
+        log(1)
+    });
+    settles(&wide, 7u64).await;
+    let awaited: DerivedHandle<u64> = node!(|n| {
+        emit { node: (*n.get()).into() };
+        logged(1).await
+    });
+    settles(&awaited, 7u64).await;
+}
+
+#[lithia::test]
+async fn a_returned_value_coerces_to_the_written_type_as_an_emits_does() {
+    let n: SourceHandle<u32> = node!(7);
+    let gate: Arc<Notify> = Arc::new(Notify::new());
+    let both: DerivedHandle<Doubling> = node!(|n|: Doubling {
+        let by: u32 = *n.get();
+        emit { node: Box::new(move |v: u32| v * by) };
+        Box::new(move |v: u32| v + by)
+    }, { init: nothing() });
+    lithia::testing::settled(&both).await;
+    assert_eq!(both.get()(3), 10);
+    let waits: DerivedHandle<Doubling> = node!(async |n|: Doubling {
+        let by: u32 = *n.get();
+        emit { node: Box::new(move |v: u32| v * by) };
+        gate.notified().await;
+        Box::new(move |v: u32| v + by)
+    }, { init: nothing() });
+    until(|| waits.get()(3) == 21).await;
+    gate.notify_one();
+    until(|| waits.get()(3) == 10).await;
+}
+
+#[lithia::test]
+async fn a_value_returned_from_a_macros_arm_is_the_runs_last_item() {
+    let n: SourceHandle<u32> = node!(7);
+    let early: DerivedHandle<u32> = node!(|n| {
+        tokio::select! {
+            biased;
+            _ = async {} => return *n.get() + 1,
+            _ = std::future::pending::<()>() => {}
+        }
+        emit { node: 1 };
+        2
+    });
+    settles(&early, 8).await;
+    // A `return` without a value in an arm, of a body of a written type that returns nothing.
+    let plain: DerivedHandle<u32> = node!(|n|: u32 {
+        emit { node: *n.get() };
+        tokio::select! {
+            biased;
+            _ = async {} => { return; }
+            _ = std::future::pending::<()>() => {}
+        }
+        emit { node: 1 };
+    });
+    settles(&plain, 7).await;
 }
 
 #[lithia::test]

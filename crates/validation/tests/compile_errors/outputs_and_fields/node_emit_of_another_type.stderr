@@ -38,23 +38,17 @@ note: required by a bound in `lithia::__private::RunEndViaAnotherType::__lithia_
    |            ^^^^^^^^^^^^^^^ required by this bound in `RunEndViaAnotherType::__lithia_end`
    = note: this error originates in the macro `node` (in Nightly builds, run with -Z macro-backtrace for more info)
 
-error[E0277]: this body emits its node's value as `u32`, and returns `Option<u32>`
+error[E0308]: mismatched types
   --> tests/compile_errors/outputs_and_fields/node_emit_of_another_type.rs:24:9
    |
+22 |     let _ends_async = node!(async |n|: u32 {
+   |                                        --- expected due to this
+23 |         emit { node: *n.get() };
 24 |         Some(3u32)
-   |         ^^^^ expected `u32` or `()`, found `Option<u32>`
+   |         ^^^^^^^^^^ expected `u32`, found `Option<u32>`
    |
-   = help: the trait `lithia::__private::IsNodesValue<u32>` is not implemented for `Option<u32>`
-   = note: a body that emits `node` ends with a last value of the node's type, as `emit { node: value }` does, or returns nothing
-note: required by a bound in `lithia::__private::RunEndViaAnotherType::__lithia_end`
-  --> $WORKSPACE/crates/lithia/src/expand/emitting.rs
-   |
-   |     fn __lithia_end(&self) -> EndsWithAnotherType
-   |        ------------ required by a bound in this associated function
-   |     where
-   |         R: IsNodesValue<K>,
-   |            ^^^^^^^^^^^^^^^ required by this bound in `RunEndViaAnotherType::__lithia_end`
-   = note: this error originates in the macro `node` (in Nightly builds, run with -Z macro-backtrace for more info)
+   = note: expected type `u32`
+              found enum `Option<u32>`
 
 error[E0277]: this body emits its node's value as `u32`, and returns `&str`
   --> tests/compile_errors/outputs_and_fields/node_emit_of_another_type.rs:28:9

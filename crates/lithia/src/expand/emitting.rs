@@ -20,6 +20,7 @@ use crate::expand::capture::Captured;
 use crate::expand::create::{derived_node, leased, source_node};
 use crate::expand::hosts::source_host_node;
 use crate::expand::inferred::{AwaitsReturnedFuture, KeepsReturnedValue};
+use crate::expand::named::Never;
 use crate::expand::options::PickEquals;
 use crate::expand::outputs::{Out, OutputDecl, outputs_of};
 use crate::expand::traits::InitDefault;
@@ -28,6 +29,10 @@ use crate::{NodeValue, Site};
 /// The last item of a run whose body returned an `R`, for a node of value type `K`.
 /// `let last: Option<u32> = EndsWithItem.last_item(3u32);`
 #[doc(hidden)]
+#[diagnostic::on_unimplemented(
+    message = "this body emits its node's value as `{K}`, and returns `{R}`",
+    label = "a body that emits `node` returns `{K}` or nothing"
+)]
 pub trait LastItem<R, K>: Copy + Send + Sync + 'static {
     /// The item, or none where the body returned nothing.
     fn last_item(self, returned: R) -> Option<K>;
@@ -55,9 +60,9 @@ impl<K> LastItem<K, K> for EndsWithItem {
     }
 }
 
-impl<K> LastItem<(), K> for EndsWithNothing {
+impl<R: ReturnsNothing, K> LastItem<R, K> for EndsWithNothing {
     #[inline(always)]
-    fn last_item(self, (): ()) -> Option<K> {
+    fn last_item(self, _: R) -> Option<K> {
         None
     }
 }
@@ -68,8 +73,24 @@ impl<R, K> LastItem<R, K> for EndsWithAnotherType {
     }
 }
 
+/// The type of a body that returns nothing: `()`, or `!` where it never returns. A type still open is neither, so it
+/// is rustc's "type annotations needed" rather than taken for `()`.
+#[doc(hidden)]
+#[diagnostic::on_unimplemented(
+    message = "this body emits its node's value and ends in none, and returns `{Self}` from within",
+    label = "a `return` in this body gives `{Self}`",
+    note = "end the body with a value of the node's type too, or write `emit {{ node: value }}; return;` in place of `return value`"
+)]
+pub trait ReturnsNothing {}
+
+#[diagnostic::do_not_recommend]
+impl ReturnsNothing for () {}
+
+#[diagnostic::do_not_recommend]
+impl ReturnsNothing for Never {}
+
 /// What a body that emits its node's value itself returns, `R`, beside the node's value type `K`, for the probes
-/// below. `(&&&&RunEndTarget::<(), u32>::of()).__lithia_end()`
+/// below. `(&&&RunEndTarget::<(), u32>::of()).__lithia_end()`
 #[doc(hidden)]
 pub struct RunEndTarget<R, K>(PhantomData<fn() -> (R, K)>);
 
@@ -80,27 +101,8 @@ impl<R, K> RunEndTarget<R, K> {
     }
 }
 
-/// First choice: an effect that emits its `()` itself and returns `()` emits nothing more.
-#[doc(hidden)]
-pub trait RunEndViaEffect {
-    fn __lithia_end(&self) -> EndsWithNothing {
-        EndsWithNothing
-    }
-}
-
-impl RunEndViaEffect for &&&RunEndTarget<(), ()> {}
-
-/// Second choice: a body that returns the node's type, which a value whose type is still open takes.
-#[doc(hidden)]
-pub trait RunEndViaItem {
-    fn __lithia_end(&self) -> EndsWithItem {
-        EndsWithItem
-    }
-}
-
-impl<K> RunEndViaItem for &&RunEndTarget<K, K> {}
-
-/// Third choice: a body that returns `()`.
+/// First choice: a body that returns nothing, whatever the node's type, which it may leave open; an effect that emits
+/// its `()` itself emits no second one.
 #[doc(hidden)]
 pub trait RunEndViaNothing {
     fn __lithia_end(&self) -> EndsWithNothing {
@@ -108,7 +110,17 @@ pub trait RunEndViaNothing {
     }
 }
 
-impl<K> RunEndViaNothing for &RunEndTarget<(), K> {}
+impl<R: ReturnsNothing, K> RunEndViaNothing for &&RunEndTarget<R, K> {}
+
+/// Second choice: a body that returns a value of the node's type.
+#[doc(hidden)]
+pub trait RunEndViaItem {
+    fn __lithia_end(&self) -> EndsWithItem {
+        EndsWithItem
+    }
+}
+
+impl<K> RunEndViaItem for &RunEndTarget<K, K> {}
 
 /// Last choice: a body that returns another type, which `IsNodesValue` refuses.
 #[doc(hidden)]
@@ -384,9 +396,9 @@ mod tests {
     #[test]
     #[allow(clippy::needless_borrow)] // the probes' layers, as `node!` writes them
     fn a_run_ends_with_a_value_of_its_nodes_type_and_with_nothing_for_unit() {
-        assert_eq!((&&&&RunEndTarget::<u32, u32>::of()).__lithia_end().last_item(3u32), Some(3u32));
-        assert_eq!(LastItem::<(), u32>::last_item((&&&&RunEndTarget::<(), u32>::of()).__lithia_end(), ()), None);
+        assert_eq!((&&&RunEndTarget::<u32, u32>::of()).__lithia_end().last_item(3u32), Some(3u32));
+        assert_eq!(LastItem::<(), u32>::last_item((&&&RunEndTarget::<(), u32>::of()).__lithia_end(), ()), None);
         // An effect that emits its `()` itself returns nothing more.
-        assert_eq!(LastItem::<(), ()>::last_item((&&&&RunEndTarget::<(), ()>::of()).__lithia_end(), ()), None);
+        assert_eq!(LastItem::<(), ()>::last_item((&&&RunEndTarget::<(), ()>::of()).__lithia_end(), ()), None);
     }
 }

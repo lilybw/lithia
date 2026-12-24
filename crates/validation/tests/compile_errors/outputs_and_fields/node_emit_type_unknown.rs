@@ -12,3 +12,13 @@ fn main() {
         }
     });
 }
+
+/// Nor does a body that returns `()`, which only its value's type says.
+fn beside_a_returned_unit(n: &SourceHandle<u32>) {
+    let _b = node!(|n| {
+        emit { node: Default::default() };
+        log(*n.get())
+    });
+}
+
+fn log(_: u32) {}

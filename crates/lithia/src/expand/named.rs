@@ -21,7 +21,7 @@ pub fn read_only_clone<T: Clone>(value: &T) -> T {
 pub enum Untyped {}
 
 /// A function pointer's output, through which stable Rust names `!`, the type of what never completes.
-trait TypeofNever {
+pub(super) trait TypeofNever {
     /// The function's output.
     type Output;
 }
@@ -31,7 +31,7 @@ impl<T> TypeofNever for fn() -> T {
 }
 
 /// `!`, the value of a body that never completes, such as one ending in `loop {}` or `panic!()`.
-type Never = <fn() -> ! as TypeofNever>::Output;
+pub(super) type Never = <fn() -> ! as TypeofNever>::Output;
 
 /// The value a named sub-graph's body ends with where its host-node holds `()`: `()`, or none (spec §4.3).
 #[doc(hidden)]

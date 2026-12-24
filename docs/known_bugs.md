@@ -22,6 +22,11 @@ None.
 ## Follows from the design, not seen
 
 - A cut writer's rerun and a host-node's outputs: design spec §14.
+- An emit goes to the body running on the thread, not to the one it is written in. A closure of one body that emits,
+  called inside another node's body, as a source host-node's made in the first is, emits into that node: an output of
+  the same index, or the node's own value where that body emits its own, takes the value if the types agree. If they
+  do not, the emit panics and fails the run, as it does for an own value where that body emits none; an output's
+  emit is lost where that node has no output of its index.
 - rust-analyzer expands a macro again only when its call changes or the server reloads, and `types!()` has no
   input to change. A type a new `let pos: Pos = node!(…)` names stays unresolved in the editor, and the names
   and node paths a hover shows stay as they were, until the call itself is edited or the server restarts
@@ -94,10 +99,11 @@ None.
   diagnostic, on paths where a creator and its child interleave. Those from `sync.rs` that only the loom shim or a
   weak-memory interleaving shows are left out in `.cargo/mutants.toml`, or checked by the loom models.
 - The rc.3 review of `engine/run/future.rs` leaves two mutants alive, both in `publish`: the `&&` before and after
-  `header.runs.load(..) == run.id()` in the check that a run still current publishes its emits. A write made inside
-  a poll supersedes the run only once the poll has ended, so the run is still current when its emits publish;
-  that a run another thread superseded or a disposal cancelled meanwhile loses its emits shows only in that
-  interleaving, which the TLA+ models check (a superseded run's emits are never published).
+  `header.runs.load(..) == run.id()` in the check that a run still current publishes the value its body returned. A
+  write made inside a poll supersedes the run only once the poll has ended, so the run is still current when that
+  value publishes; that a run another thread superseded or a disposal cancelled meanwhile loses it shows only in
+  that interleaving, which the TLA+ models check (a superseded run's items are never published). The same check of
+  an emit, in `engine/run/emit.rs`, has edge tests that supersede the run mid-poll (kept mutation E5).
   A third, `delete !` in `end_poll`, sends a first poll's end through `after_poll` and `finalize` instead of
   `end_first_poll`, which does both in one lock section and stands aside for any run they must treat otherwise; no
   test tells the two routes apart, and their equivalence rests on reading the code, so it stays listed here.

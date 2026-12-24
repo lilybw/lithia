@@ -1323,8 +1323,8 @@ MUTATIONS: list[Mutation] = [
     Mutation(
         "O4", "An effect that emits its `()` itself emitting one more as it returns (spec §3.6)",
         "crates/lithia/src/expand/emitting.rs",
-        "impl RunEndViaEffect for &&&RunEndTarget<(), ()> {}\n",
-        "impl RunEndViaEffect for &&&RunEndTarget<u8, ()> {}\n",
+        "impl<R: ReturnsNothing, K> RunEndViaNothing for &&RunEndTarget<R, K> {}\n",
+        "impl RunEndViaNothing for &&RunEndTarget<(), u32> {}\n",
         "lib", "a_run_ends_with_a_value_of_its_nodes_type_and_with_nothing_for_unit",
     ),
     Mutation(

@@ -38,9 +38,9 @@
         } ;
         let __lithia_end = {
             # [allow (unused_imports ) ] use :: lithia :: __private :: {
-                RunEndViaAnotherType as _ , RunEndViaEffect as _ , RunEndViaItem as _ , RunEndViaNothing as _ ,
+                RunEndViaAnotherType as _ , RunEndViaItem as _ , RunEndViaNothing as _
             } ;
-            (&& && __lithia_kind . __lithia_returned (& __lithia_body , __lithia_out_node ) ) . __lithia_end ()
+            (&& & __lithia_kind . __lithia_returned (& __lithia_body , __lithia_out_node ) ) . __lithia_end ()
         } ;
         __lithia_kind . __lithia_derived_emitting (& __LITHIA_SITE , & __lithia_deps , & __lithia_captured , < _ as :: lithia :: __private :: InitDefault > :: __lithia_init () , __lithia_out_node , (__lithia_body , __lithia_end ) , :: lithia :: __private :: Options :: new (:: lithia :: __private :: Policies :: new () ) , | __lithia_p : :: lithia :: __private :: DefaultComparator < _ > | {
             # [allow (unused_imports ) ] use :: lithia :: __private :: {

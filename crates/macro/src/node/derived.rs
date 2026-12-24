@@ -17,7 +17,7 @@ use lithia_parsing::hosted::{DepPath, OutputSpec};
 use lithia_parsing::syntax::{YieldScan, awaits, body_stmts, combine, never_completes, refuse_yield, ungroup_all};
 
 use super::emit::{Analysis, analyse, by_reference, capture_take, self_clone, session_begin, session_end, unpack};
-use super::emitting::{node_token, own_token, run_end};
+use super::emitting::{node_token, own_token, returns_nothing, run_end};
 use super::hosted::{
     declarations, declarations_by_kind, never_pending, out_tokens, output_sub_graph, top_stmts, typed_value,
 };
@@ -184,9 +184,8 @@ fn body(
         RewriteSelf.visit_expr_mut(&mut body);
     }
     // An async body's value is its future's output, which the closure's type cannot name: it is
-    // taken as the node's own type where it stands, so a mismatch points at it (spec §3.7). A body that emits its
-    // node's value itself may return none, so its value is checked with its end (spec §3.6).
-    if let (Some(ty), true, false) = (host, is_async, emits_node) {
+    // taken as the node's own type where it stands, so a mismatch points at it (spec §3.7).
+    if let (Some(ty), true) = (typed_value_of(host, emits_node, &written), is_async) {
         typed_tail(&mut body, ty);
     }
     if target.unit_host()
@@ -385,14 +384,15 @@ fn emitting_call(
     let lithia: TokenStream = crate::krate::lithia();
     let stmts: Vec<syn::Stmt> = body_stmts(ungroup_all(&body.written));
     let body_tokens: &TokenStream = &body.tokens;
-    let arrow: Option<&Type> = match &closure.output {
+    // What the body returns is of the type its arrow writes, or the node's, unless it plainly returns nothing.
+    let returned: Option<&Type> = match &closure.output {
         syn::ReturnType::Type(_, ty) => Some(ty),
-        syn::ReturnType::Default => None,
+        syn::ReturnType::Default => typed_value_of(host, true, &body.written),
     };
     let closure_tokens: TokenStream = if body.is_async {
         let unpacked: TokenStream = unpack(kept);
         let unit: Option<TokenStream> = never_completes(&stmts).then(|| quote!(()));
-        let ty: Option<TokenStream> = arrow.map(ToTokens::to_token_stream).or(unit);
+        let ty: Option<TokenStream> = returned.map(ToTokens::to_token_stream).or(unit);
         let future: TokenStream = typed_future(ty, quote!(async move { #unpacked #body_tokens }));
         quote!(move || {
             let __lithia_caps = ::std::sync::Arc::clone(&__lithia_caps);
@@ -400,7 +400,7 @@ fn emitting_call(
         })
     } else {
         let rebind: TokenStream = by_reference(kept);
-        let output: &syn::ReturnType = &closure.output;
+        let output: Option<TokenStream> = returned.map(|ty: &Type| quote!(-> #ty));
         quote!(move || #output { #rebind #body_tokens })
     };
     let kind: TokenStream = match (body.is_async, body.by_type) {
@@ -564,6 +564,12 @@ fn async_call(
             #options,
         )
     }
+}
+
+/// The type the value a body returns is written to have, the node's own type `host`: none for a body that emits its
+/// node's value itself and plainly returns nothing (spec §3.6, §3.7).
+fn typed_value_of<'a>(host: Option<&'a Type>, emits_node: bool, written: &Expr) -> Option<&'a Type> {
+    host.filter(|_: &&Type| !(emits_node && returns_nothing(&body_stmts(ungroup_all(written)))))
 }
 
 /// Takes the value a block body ends in as `ty`, as a typed output takes its emits.
