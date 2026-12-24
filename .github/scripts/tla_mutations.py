@@ -20,7 +20,7 @@ tables, L1-L9 the three tables of Lifetimes, S46-S59 and L10-L20 the tables of r
 none of those names (no S56: it duplicated S42), S60-S63 the outputs table, S64-S70 the ParentFilter
 table, S71 the self-reflow table, S72 the seed-hold table, S73 the stamped-apart table, S74-S81 the
 flicker-suppression table, L21-L22 the TrustStarts table, L23-L31 the counted-support table (no L24 or
-L25: the fall's help they undid is gone), L32-L35 the cascade mark's and S82-S83 the emitters table.
+L25: the fall's help they undid is gone), L32-L35 the cascade mark's and S82-S85 the emitters table.
 """
 
 from __future__ import annotations
@@ -585,14 +585,28 @@ MUTATIONS: list[SpecMutation] = [
         "releases carry",
     ),
     SpecMutation(
-        "S82", "An emit ends a replacement run's protection as it commits", "Scheduling.tla",
-        r"ends == emits /\ r.on /\ ~r.cx /\ r.replaced", r"ends == FALSE /\ emits /\ r.on /\ ~r.cx /\ r.replaced",
+        "S82", "A suspending poll's emits end a replacement run's protection", "Scheduling.tla",
+        r"ends == emits /\ s.run.on /\ s.run.replaced", r"ends == FALSE /\ emits /\ s.run.on /\ s.run.replaced",
         "MCEmitter", "EmitEndsProtection",
     ),
     SpecMutation(
         "S83", "Emits equal to the outputs' values end it too", "Scheduling.tla",
-        r'emits == em \/ (pub /\ out = "susp")', r'emits == pub /\ out = "susp"',
+        r'emits == loc[p].out = "susp" /\ (it > 0 \/ loc[p].em)', r'emits == loc[p].out = "susp" /\ it > 0',
         "MCEmitter", "EmitEndsProtection",
+    ),
+    SpecMutation(
+        "S84", "The protection ends after the poll's release, not as the emit commits", "Scheduling.tla",
+        r"/\ run' = [x \in Node |-> IF x \in wr /\ x \in Stops",
+        r"""/\ run' = [x \in Node |-> IF x = n /\ (em \/ (pub /\ out = "susp")) /\ r.on /\ ~r.cx /\ r.replaced
+                                     THEN LET w == \E e \in DOMAIN ent[n] : ent[n][e].rn /\ Ready(ent[n][e].w)
+                                          IN [r EXCEPT !.replaced = FALSE, !.restart = @ \/ w, !.cx = @ \/ w]
+                                     ELSE IF x \in wr /\ x \in Stops""",
+        "MCEmitterStarved", "EmittedPollReleases",
+    ),
+    SpecMutation(
+        "S85", "A release hands a child every change it brings, one its run in flight read too", "Scheduling.tla",
+        r"brings == nw >= ca \/ (q \in TwoEmits /\ nw > si)", r"brings == nw >= ca",
+        "MCEmitterTwice", "EmitsReachReaders",
     ),
     SpecMutation(
         "L10", "A rise walks from its node when support has let go of a node alive", "Lifetimes.tla",

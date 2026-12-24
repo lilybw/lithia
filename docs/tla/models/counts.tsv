@@ -55,8 +55,11 @@ MCDisposalFast/6	3981	6	quick
 MCDisposalTrust	93074	24	ci
 MCDispose	39329	55	ci
 MCDispose/30	12155	30	quick
-MCEmitter	52469	49	ci
-MCEmitter/25	24301	25	quick
+MCEmitter	53525	49	ci
+MCEmitter/25	24465	25	quick
+MCEmitterStarved	791452	44	ci
+MCEmitterTwice	235974	41	ci
+MCEmitterTwice/20	23222	20	quick
 MCFastRise	1211	15	quick
 MCFastRiseCounted	1496	16	quick
 MCFlickerApart	403082	51	ci
