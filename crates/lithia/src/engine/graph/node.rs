@@ -185,7 +185,8 @@ impl<Chroma: ChromaPart, Inputs: InputsPart, Outputs: OutputsPart, Body: BodyPar
     ) -> Option<crate::engine::exec::fast_path::RunTask> {
         // A synchronous body runs as a plain call; only other bodies are polled as futures (spec §11.4, step 4).
         if self.header().sync_body() {
-            return crate::engine::run::future::run_plain::<Body::Value>(node, weak, cx, kept);
+            crate::engine::run::future::run_plain::<Body::Value>(node, weak, kept);
+            return None;
         }
         let mut future: crate::engine::run::future::RunFuture<Body::Value> =
             crate::engine::run::future::RunFuture::new(weak, &self.header, kept.take());

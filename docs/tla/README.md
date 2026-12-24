@@ -179,8 +179,10 @@ clock stays within `MaxClock`, and changes its value or not; a node outside `Cha
 Not modelled: lifetimes (in `Lifetimes.tla`) and the rerun rate, a diagnostic that counts run starts
 and warns without changing any step. A created node stays held by its creator, a node is created at
 most once, and every run of a keyed node's creator reclaims it at its first poll. After a shutdown no
-run starts on the fast path either, though a poll under way may still start one. The loom models and
-the edge tests cover those.
+run starts on the fast path either, though a poll under way may still start one. A block has no
+creator, so none is keyed: a refresh that stops a running block, whose node stays `Pending` until the new
+block's item (spec §8), changes only that `Pending`, left out above. The loom models and the edge tests
+cover those.
 
 ### Merged steps
 

@@ -179,8 +179,8 @@ the test named for it, which must fail; `--list` names them.
   inline.
 - S1–S4, counted support: a rise's settling, a writer's marks, candidates and scoped nodes. R1–R6, its
   fences, trials that meet, a rise's walk and the cascade marks that bound it.
-- K1–K3, the wakes that end a stopped, retired or freed run; Q1–Q3, the comparator a node takes by
-  default; D1–D2, where drops run and the runtime they run in.
+- K1–K3, the wakes that end a stopped, retired or freed run, and K4, a block a keyed refresh stopped, whose node stays
+  `Pending`; Q1–Q3, the comparator a node takes by default; D1–D2, where drops run and the runtime they run in.
 - P1–P27, sub-nodes: the filtered releases, readers of some sub-nodes, the state and error their stamps
   tell apart, an error kept while a rerun is pending and cleared by a success, a state dependency that
   reads no value, plain nodes' stamps, readers that read what was stabilized, a stabilization's busy mark,

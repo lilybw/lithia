@@ -338,17 +338,19 @@ pub(crate) fn end_first_poll(node: &NodeRef, shared: &Arc<RunControl>, own_stamp
         };
         shared.set_first_done();
         // As `after_poll` at a first item, each record is released with the item's stamp (spec §7.3 item 2).
-        let_go = end_unsuperseded(node, sched, slot.served, own_stamp, RunEnd::Finished, &mut work);
+        let_go = end_unsuperseded(node, sched, slot.id, slot.served, own_stamp, RunEnd::Finished, &mut work);
     }
     // The children are released before the tokens close, which the caller does (spec §11.4 step 6).
     Some(drain_end(header, work, let_go))
 }
 
-/// Ends, under its node's lock `sched`, a run with no successor: a success, or a failure for a shutdown, stabilized
-/// with the releases of `served` raised to `own_stamp`; the places it let go of, to drop unlocked (spec §7.3, §7.4).
+/// Ends, under its node's lock `sched`, the run `run` with no successor in its slot: a success unless its node's run id
+/// has moved past it, or a failure for a shutdown, stabilized with the releases of `served` raised to `own_stamp`; the
+/// places it let go of, to drop unlocked (spec §7.3, §7.4, §8).
 fn end_unsuperseded(
     node: &NodeRef,
     sched: &mut Sched,
+    run: RunId,
     served: ServedList,
     own_stamp: Stamp,
     end: RunEnd,
@@ -356,10 +358,14 @@ fn end_unsuperseded(
 ) -> Option<Places> {
     let header: &Header = node.header();
     match end {
-        // `commit` cleared it already unless the run published nothing; only a run start, under this lock, sets it,
-        // so it is tested first. The success clears the error before the release stabilizes it (spec §3.4).
+        // A run that ends is a success even if it published nothing, as a filter's is; `commit` cleared `Pending`
+        // already unless it published nothing. Only a run start, under this lock, sets it, so it is tested first. The
+        // success clears the error before the release stabilizes it (spec §3.4). A block a write or a keyed refresh
+        // stopped did not end but was replaced, as its node's run id says: the write succeeded for itself, and the
+        // refreshed block's item is still owed, so the node stays `Pending` until it lands (spec §7.3 item 5, §8).
         RunEnd::Finished => {
-            if header.phase() & phase::PENDING != 0 {
+            let replaced: bool = header.runs.load(Ordering::SeqCst) != run;
+            if !replaced && header.phase() & phase::PENDING != 0 {
                 header.succeed(phase::PENDING);
             }
         }
@@ -503,7 +509,7 @@ fn end_run(node: &NodeRef, shared: &Arc<RunControl>, end: RunEnd) -> Option<Toke
             wake_gated(sched, &mut work);
             header.diag.under_way.store(true, Ordering::Release);
         } else {
-            let_go = end_unsuperseded(node, sched, slot.served, Stamp::NONE, end, &mut work);
+            let_go = end_unsuperseded(node, sched, slot.id, slot.served, Stamp::NONE, end, &mut work);
         }
     }
     Some(drain_end(header, work, let_go))
@@ -1034,7 +1040,8 @@ mod tests {
                     let epoch: EpochId = entry.epoch.id;
                     sched.body_run_state().entries.get_or_insert_with(epoch, || entry);
                 }
-                drop(end_unsuperseded(&node, &mut sched, ServedList::new(), Stamp::NONE, end, &mut work));
+                let run: RunId = node.header().runs.load(Ordering::SeqCst);
+                drop(end_unsuperseded(&node, &mut sched, run, ServedList::new(), Stamp::NONE, end, &mut work));
             }
             let case: String = format!("{whole} {queued} {ghost} {}", end == RunEnd::Finished);
             assert_eq!(work.spawns.len(), usize::from(follows), "{case}");
@@ -1044,6 +1051,33 @@ mod tests {
             work.spawns.clear();
             drain(work);
             node.header().lock_sched().body_run_state().entries = Default::default();
+        }
+    }
+
+    #[test]
+    fn a_run_its_node_has_moved_past_ends_with_its_node_still_pending() {
+        // (the node's run id, the ending run's id) -> its pending ended
+        for (runs, run, ended) in [(RunId::FIRST, RunId::FIRST, true), (RunId::FIRST, RunId::NONE, false)] {
+            let node: NodeRef =
+                crate::expand::create::node_with_body_and_no_code(&SITE, &[], Policies::new()).node.erased();
+            node.header().phase.store(phase::PENDING, Ordering::SeqCst);
+            node.header().runs.store(runs, Ordering::SeqCst);
+            let mut work: AfterUnlock = AfterUnlock::default();
+            {
+                let mut sched: SchedGuard<'_> = node.header().lock_sched();
+                let let_go: Option<Places> = end_unsuperseded(
+                    &node,
+                    &mut sched,
+                    run,
+                    ServedList::new(),
+                    Stamp::NONE,
+                    RunEnd::Finished,
+                    &mut work,
+                );
+                drop(let_go);
+            }
+            drain(work);
+            assert_eq!(node.header().phase() & phase::PENDING == 0, ended, "{run:?} of {runs:?}");
         }
     }
 
