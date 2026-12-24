@@ -9,16 +9,17 @@ use std::sync::atomic::Ordering;
 use crate::engine::sync::{ArcCell, AtomicBool, AtomicU32, AtomicU64, AtomicUsize, Mutex, MutexGuard};
 use tokio::runtime::Handle;
 
+use crate::access::sub_nodes::SubNode;
 use crate::api::options::Policies;
 use crate::engine::graph::ids::{Atomic, NodeId, RunId, Stamp, WriterId};
 use crate::engine::graph::keyed::Key;
 use crate::engine::graph::lineage::Lineage;
 #[allow(unused_imports)]
-use crate::engine::graph::node::{ChangeSender, ChangeSeq, Children, NodeRef, Parents, WeakNodeRef};
-use crate::engine::graph::parts::{AsyncBlock, HeaderTail, Inputs, Keyed};
+use crate::engine::graph::node::{ChangeSender, ChangeSeq, Children, NodeRef, Parents, Readers, WeakNodeRef};
+use crate::engine::graph::parts::{AsyncBlock, Edge, HeaderTail, Inputs, Keyed, Outputs};
 use crate::engine::graph::sched::{Sched, SchedGuard};
 use crate::engine::graph::scope::Scope;
-use crate::engine::graph::sub_nodes::{SubNodeRecord, SubNodeStamps};
+use crate::engine::graph::sub_nodes::SubNodeStamps;
 use crate::{Failure, Site};
 
 /// Bits of a node's phase word; its `State` derives from it, and whether it holds an error (spec §5.3).
@@ -52,11 +53,9 @@ pub(crate) struct HeaderRecord<T: ?Sized> {
     pub(crate) runs: Atomic<RunId>,
     /// Serializes writers; never poisons.
     pub(crate) write: Mutex<()>,
-    /// Its change stamps, `version` the newest of them, and its state and error stamps, which the children reading
-    /// some of them share (spec §7.6).
+    /// Its state and error stamps, what it stabilized, and the stamps of the parts a crate gives it; `version` is the
+    /// newest change of its own value or a part, and a host-node's outputs keep their own stamps (spec §7.6).
     pub(crate) stamps: Arc<crate::engine::graph::sub_nodes::SubNodeStamps>,
-    /// The stamps it reads of its parents and a host-node's outputs, if it has either (spec §3.7, §7.6).
-    pub(crate) sub_nodes: Option<Box<crate::engine::graph::sub_nodes::SubNodeRecord>>,
     /// The identity it writes under in writer sets: its id, or for a node created in a run, its
     /// lineage, which the same creation in the creator's next run shares (spec §7.4).
     pub(crate) writer: WriterId,
@@ -92,16 +91,17 @@ pub(crate) enum ChainRoot {
     Own,
     /// Its one parent's chain begins at this node.
     Of(WeakNodeRef),
-    /// It has two parents or `batches: WHOLE`: no unframed write reaches it.
+    /// It has two edges or `batches: WHOLE`: no unframed write reaches it.
     Joined,
 }
 
 impl ChainRoot {
-    /// The chain root of a node with `parents`, sorted and distinct.
-    pub(crate) fn of(parents: &[NodeRef], whole: bool) -> ChainRoot {
+    /// The chain root of a node with `parents`, sorted and distinct, which `joins` where it has two edges or `batches:
+    /// WHOLE`.
+    pub(crate) fn of(parents: &[NodeRef], joins: bool) -> ChainRoot {
         match parents {
             [] => ChainRoot::Own,
-            [parent] if !whole => match parent.header().chain_root() {
+            [parent] if !joins => match parent.header().chain_root() {
                 ChainRoot::Own => ChainRoot::Of(Arc::downgrade(parent)),
                 ChainRoot::Of(root) => ChainRoot::Of(root.clone()),
                 ChainRoot::Joined => ChainRoot::Joined,
@@ -189,7 +189,6 @@ pub(crate) struct HeaderInit {
     pub(crate) site: &'static Site,
     pub(crate) shape: Policies,
     pub(crate) stamps: Arc<SubNodeStamps>,
-    pub(crate) sub_nodes: Option<Box<SubNodeRecord>>,
     pub(crate) writer: WriterId,
     pub(crate) scope: Arc<Scope>,
     pub(crate) runtime: Option<Handle>,
@@ -210,7 +209,6 @@ impl<T: HeaderTail> HeaderRecord<T> {
             site,
             shape,
             stamps,
-            sub_nodes,
             writer,
             scope,
             runtime,
@@ -227,7 +225,6 @@ impl<T: HeaderTail> HeaderRecord<T> {
             shape,
             version: Atomic::new(Stamp::NONE),
             stamps,
-            sub_nodes,
             phase: AtomicU32::new(if pending { phase::PENDING | phase::STABILIZED_PENDING } else { 0 }),
             error: ArcCell::new(None),
             runs: Atomic::new(first_run),
@@ -303,10 +300,16 @@ impl Header {
         self.inputs().map(|inputs: &Inputs| inputs.parents.lock())
     }
 
-    /// Its parents' ids, sorted; empty for a node without inputs.
+    /// Its parents' ids, in order, once per edge; empty for a node without inputs.
     #[inline]
-    pub(crate) fn parent_ids(&self) -> &[NodeId] {
-        self.inputs().map_or(&[], |inputs: &Inputs| &inputs.parent_ids)
+    pub(crate) fn parent_ids(&self) -> impl Iterator<Item = NodeId> + '_ {
+        self.edges().iter().map(|edge: &Edge| edge.parent)
+    }
+
+    /// Its edges to its parents, sorted; empty for a node without inputs (spec §7.6).
+    #[inline]
+    pub(crate) fn edges(&self) -> &[Edge] {
+        self.inputs().map_or(&[], |inputs: &Inputs| &inputs.edges)
     }
 
     /// Where its chain of single parents begins: its own, for a node without inputs (spec §7.2, Framing).
@@ -389,12 +392,6 @@ impl Header {
     #[inline]
     pub(crate) fn key(&self) -> Option<&Key> {
         self.keyed().and_then(|keyed: &Keyed| keyed.key.as_ref())
-    }
-
-    /// Whether a crate named what this keyed node reads of each parent (spec §7.6, Access).
-    #[inline]
-    pub(crate) fn reads_given(&self) -> bool {
-        self.keyed().is_some_and(|keyed: &Keyed| keyed.reads_given)
     }
 }
 
@@ -494,24 +491,72 @@ impl Header {
     /// Its outputs, empty unless it is a host-node (spec §3.7, §7.6).
     #[inline]
     pub(crate) fn outputs(&self) -> &[std::sync::Arc<dyn crate::engine::graph::outputs::AnyOutput>] {
-        match self.sub_nodes.as_deref() {
-            Some(sub_nodes) => &sub_nodes.outputs,
-            None => &[],
+        self.parts.outputs().map_or(&[], |outputs: &Outputs| &outputs.cells)
+    }
+
+    /// The stamp of the last change of its sub-node `sub_node`: its own value's, which is its version unless it is a
+    /// host-node, its state's or error's, or a part's; none for a part it lacks (spec §7.6).
+    pub(crate) fn sub_node_stamp(&self, sub_node: SubNode) -> Stamp {
+        let outputs: Option<&Outputs> = self.parts.outputs();
+        match (sub_node, sub_node.part_index(), outputs) {
+            (SubNode::NODE, _, Some(outputs)) => outputs.own.load(Ordering::Acquire),
+            (SubNode::NODE, _, None) => self.version.load(Ordering::Acquire),
+            (_, Some(index), Some(outputs)) => outputs.cells.get(index as usize).map_or(
+                Stamp::NONE,
+                |cell: &std::sync::Arc<dyn crate::engine::graph::outputs::AnyOutput>| {
+                    cell.stamp().load(Ordering::Acquire)
+                },
+            ),
+            _ => self.stamps.stamp(sub_node),
         }
     }
 
-    /// Its version, or the newest stamp its state or error took if that is newer: what a release of every change
-    /// it stabilized carries (spec §7.6).
-    pub(crate) fn changed_or_stabilized(&self) -> Stamp {
-        self.version.load(Ordering::SeqCst).max(self.stamps.stabilized_stamp())
+    /// Records `stamp` as the last change of `sub_node`, one of its values: a host-node's own value or a part; a node
+    /// that is no host-node keeps its own value's in its version alone (spec §7.6). Called under its write lock.
+    pub(crate) fn stamp_value(&self, sub_node: SubNode, stamp: Stamp) {
+        let outputs: Option<&Outputs> = self.parts.outputs();
+        match (sub_node, sub_node.part_index(), outputs) {
+            (SubNode::NODE, _, Some(outputs)) => outputs.own.store(stamp, Ordering::Release),
+            (SubNode::NODE, _, None) => {}
+            (_, Some(index), Some(outputs)) => {
+                if let Some(cell) = outputs.cells.get(index as usize) {
+                    cell.stamp().store(stamp, Ordering::Release);
+                }
+            }
+            (_, Some(_), None) => self.stamps.set_part(sub_node, stamp),
+            _ => self.stamps.set_state_or_error(sub_node, stamp),
+        }
     }
 
-    /// Index of `parent` in this node's parent list.
-    pub(crate) fn parent_index(&self, parent: NodeId) -> Option<usize> {
-        self.parent_ids().binary_search(&parent).ok()
+    /// Every part a crate gave it, as a change it cannot tell apart changes them all (spec §7.6).
+    pub(crate) fn every_part(&self) -> crate::access::sub_nodes::SubNodeSet {
+        crate::access::sub_nodes::SubNodeSet::first(self.stamps.parts())
     }
 
-    /// Strong references to the live children, pruning freed ones.
+    /// Records `stamp` as the last change of every value it has, as a reflow moves them all (spec §7.6, Reflow).
+    pub(crate) fn stamp_every_value(&self, stamp: Stamp) {
+        self.stamp_value(SubNode::NODE, stamp);
+        let parts: u32 = match self.parts.outputs() {
+            Some(outputs) => u32::try_from(outputs.cells.len()).unwrap_or(u32::MAX),
+            None => u32::from(self.stamps.parts()),
+        };
+        for index in 0..parts {
+            self.stamp_value(SubNode::part_at(index), stamp);
+        }
+    }
+
+    /// The index of its edge to `parent`'s sub-node `sub_node`, if it reads it (spec §7.6).
+    pub(crate) fn edge_index(&self, parent: NodeId, sub_node: SubNode) -> Option<usize> {
+        self.edges().binary_search(&Edge { parent, sub_node }).ok()
+    }
+
+    /// The live edges to its sub-nodes that a change of `changed` reaches, pruning freed children (spec §7.6).
+    pub(crate) fn readers(&self, changed: &crate::engine::graph::sub_nodes::SubNodesChanged) -> Readers {
+        let readers: Readers = self.lock_sched().readers(changed);
+        readers
+    }
+
+    /// Strong references to the live children, once each, pruning freed ones.
     pub(crate) fn subscribers(&self) -> Children {
         let children: Children = self.lock_sched().children();
         children
@@ -646,15 +691,16 @@ mod tests {
     }
 
     #[test]
-    fn a_node_tells_the_newer_of_its_version_and_its_told_stamps() {
+    fn the_own_value_of_a_node_without_outputs_is_stamped_by_its_version() {
         let node: SourceHandle<u32> = source();
         let erased: NodeRef = node.node.erased();
         let header: &Header = erased.header();
-        let before: Stamp = header.changed_or_stabilized();
-        let newer: Stamp = crate::engine::graph::ids::stamp();
-        header.version.store(newer, Ordering::SeqCst);
-        assert_eq!(header.changed_or_stabilized(), newer);
-        assert!(header.changed_or_stabilized() > before);
-        header.version.store(before, Ordering::SeqCst);
+        node.set(1);
+        let written: Stamp = header.version.load(Ordering::SeqCst);
+        assert!(written.is_some());
+        assert_eq!(header.sub_node_stamp(SubNode::NODE), written);
+        // Neither its state nor its error moved, and a part it lacks has no stamp.
+        assert_eq!(header.sub_node_stamp(SubNode::STATE), Stamp::NONE);
+        assert_eq!(header.sub_node_stamp(SubNode::part_at(0)), Stamp::NONE);
     }
 }

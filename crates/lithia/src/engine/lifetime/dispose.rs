@@ -52,10 +52,8 @@ pub(crate) fn dispose_unchecked(root: &NodeRef) {
         if header.is_ghost() {
             continue;
         }
-        let all_freed: bool = header
-            .parent_ids()
-            .iter()
-            .all(|parent: &NodeId| freed_ids.contains(parent) || is_ghost_parent(node, *parent));
+        let all_freed: bool =
+            header.parent_ids().all(|parent: NodeId| freed_ids.contains(&parent) || is_ghost_parent(node, parent));
         if all_freed {
             freed_ids.insert(*id);
             freed.push(node.clone());
@@ -82,15 +80,12 @@ pub(crate) fn dispose_unchecked(root: &NodeRef) {
         }
     }
     let (orphans, late): (Vec<NodeRef>, Vec<NodeRef>) = late.into_iter().partition(|node: &NodeRef| {
-        node.header()
-            .parent_ids()
-            .iter()
-            .all(|parent: &NodeId| freed_ids.contains(parent) || is_ghost_parent(node, *parent))
+        node.header().parent_ids().all(|parent: NodeId| freed_ids.contains(&parent) || is_ghost_parent(node, parent))
     });
     survivors.extend(late);
     let reruns: Vec<WeakNodeRef> = survivors
         .iter()
-        .filter(|node: &&NodeRef| node.header().parent_ids().iter().any(|parent: &NodeId| freed_ids.contains(parent)))
+        .filter(|node: &&NodeRef| node.header().parent_ids().any(|parent: NodeId| freed_ids.contains(&parent)))
         .map(Arc::downgrade)
         .collect();
     drop(closure);

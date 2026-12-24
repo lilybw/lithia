@@ -8,11 +8,13 @@ use std::any::TypeId;
 use std::sync::Arc;
 
 use crate::NodeValue;
+use crate::access::sub_nodes::SubNode;
 use crate::api::options::Equals;
 use crate::engine::graph::header::{ChainRoot, HeaderInit, HeaderRecord};
-use crate::engine::graph::ids::{Atomic, NodeId, RunId};
+use crate::engine::graph::ids::{Atomic, NodeId, RunId, Stamp};
 use crate::engine::graph::keyed::{self, Key};
 use crate::engine::graph::node::{BodyAndComparator, BodySlot, Node, Parents, TypedNodeRef, WeakNodeRef};
+use crate::engine::graph::outputs::OutputCells;
 use crate::engine::graph::sched::{RunSchedule, Sched, SchedRecord};
 use crate::engine::lifetime::handles::SharedLease;
 use crate::engine::sync::{Mutex, MutexGuard};
@@ -164,12 +166,20 @@ impl ChromaPart for chroma::Async {
 
 /// The inputs of `node!(|a, b| …)`: the node's edges to its parents (spec §5, §7.2).
 pub(crate) struct Inputs {
-    /// Strong references to the parents; taken on disposal.
+    /// Strong references to the parents, one per parent node, in id order; taken on disposal.
     pub(crate) parents: Mutex<Option<Parents>>,
-    /// Parent ids, sorted; a parent's index is its position here.
-    pub(crate) parent_ids: Box<[NodeId]>,
+    /// Its edges, each a parent and the sub-node it reads of it, sorted; an edge's index is its position here, and a
+    /// node reading three sub-nodes of one parent has three edges to it (spec §7.6).
+    pub(crate) edges: Box<[Edge]>,
     /// Where its chain of single parents begins; fixed, as its parents are.
     pub(crate) chain_root: ChainRoot,
+}
+
+/// An edge to a parent: the parent, and the sub-node of it read, its own value unless the dependency names another.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub(crate) struct Edge {
+    pub(crate) parent: NodeId,
+    pub(crate) sub_node: SubNode,
 }
 
 /// No inputs: a source.
@@ -191,8 +201,12 @@ impl InputsPart for NoInputs {
     type BlockOfAsyncBody = PartPresent<AsyncBlock>;
 }
 
-/// The named outputs of a host-node, which its sub-node record holds (spec §3.7).
-pub(crate) struct Outputs;
+/// The named outputs of a host-node: each output's cell, which holds its value and its change stamp, and the stamp of
+/// the host-node's own value, a sub-node apart from its outputs (spec §3.7, §7.6).
+pub(crate) struct Outputs {
+    pub(crate) own: Atomic<Stamp>,
+    pub(crate) cells: OutputCells,
+}
 
 /// No named outputs.
 pub(crate) struct NoOutputs;
@@ -326,8 +340,6 @@ pub struct Keyed {
     pub(crate) key: Option<Key>,
     /// What its body last captured, to compare a reclaiming creation against.
     pub(crate) captured: Mutex<Option<keyed::Inputs>>,
-    /// A crate named what it reads of each parent, which a keyed lookup does not compare (spec §7.6, Access).
-    pub(crate) reads_given: bool,
     /// The value type, which a reclaiming creation's must match.
     pub(crate) value_type: TypeId,
 }
@@ -378,6 +390,8 @@ pub(crate) trait HeaderTail: Send + Sync + 'static {
     fn body_is_sync(&self) -> bool;
     /// Whether it has named outputs: it is a host-node (spec §3.7).
     fn has_outputs(&self) -> bool;
+    /// Its outputs, for a host-node.
+    fn outputs(&self) -> Option<&Outputs>;
     /// The nodes its body may write; none for a node without a body.
     fn write_targets(&self) -> &[WeakNodeRef];
     fn block(&self) -> Option<&AsyncBlock>;
@@ -426,6 +440,11 @@ where
     }
 
     #[inline]
+    fn outputs(&self) -> Option<&crate::engine::graph::parts::Outputs> {
+        self.outputs.get()
+    }
+
+    #[inline]
     fn write_targets(&self) -> &[WeakNodeRef] {
         self.write_targets.get().map_or(&[], |targets: &WriteTargets| &targets.0)
     }
@@ -447,6 +466,8 @@ pub(crate) struct PartsMadeOf<K: NodeValue> {
     pub(crate) body: BodySlot<K>,
     pub(crate) equals: Option<Equals<K>>,
     pub(crate) inputs: Inputs,
+    /// A host-node's outputs' cells, for a record with the part.
+    pub(crate) outputs: OutputCells,
     pub(crate) targets: Box<[WeakNodeRef]>,
     /// The lease of an async source block's `move` captures.
     pub(crate) lease: Option<SharedLease>,
@@ -460,16 +481,21 @@ impl<Chroma: ChromaPart, Inputs: InputsPart, Outputs: OutputsPart, Body: BodyPar
     /// The record made of `init` and `made`, behind its handle's pointer (spec §4.5, §5).
     #[inline]
     pub(crate) fn assemble(init: HeaderInit, made: PartsMadeOf<Body::Value>) -> TypedNodeRef<Body::Value> {
-        let PartsMadeOf { value, body, equals, inputs, targets, lease, keyed }: PartsMadeOf<Body::Value> = made;
+        let PartsMadeOf { value, body, equals, inputs, outputs, targets, lease, keyed }: PartsMadeOf<Body::Value> =
+            made;
         // A node with a body is seeded once its creation is delivered (spec §11.4 step 7).
         let unseeded: bool = <Body::RunState as OptionalPart<RunSchedule>>::is_present();
         debug_assert!(
             <Body::WriteTargets as OptionalPart<WriteTargets>>::is_present() || targets.is_empty(),
             "lithia: write targets for a node without a body"
         );
+        debug_assert!(Outputs::is_present() || outputs.is_empty(), "lithia: outputs for a node without the part");
         let parts: HeaderParts<Chroma, Inputs, Outputs, Keyed, Body::WriteTargets, Body::RunState> = HeaderParts {
             inputs: OptionalPart::made(|| inputs),
-            outputs: OptionalPart::made(|| crate::engine::graph::parts::Outputs),
+            outputs: OptionalPart::made(|| crate::engine::graph::parts::Outputs {
+                own: Atomic::new(Stamp::NONE),
+                cells: outputs,
+            }),
             keyed: OptionalPart::made(|| match keyed {
                 Some(keyed) => keyed,
                 None => unreachable!("lithia: a keyed record made without its key"),

@@ -6,15 +6,16 @@
 
 use std::sync::Arc;
 
-use crate::access::sub_nodes::{SubNode, SubNodeSet};
+use crate::access::sub_nodes::SubNode;
 use crate::api::handle::changes::Changes;
 use crate::api::options::Equals;
 use crate::engine::context::{self, ClosureGuard};
 use crate::engine::graph::header::Header;
 use crate::engine::graph::ids::Stamp;
 use crate::engine::graph::node::{CommitOrigin, Displaced, NodeRef, stamp_output};
-use crate::engine::graph::outputs::{OutputCell, sub_node_of};
+use crate::engine::graph::outputs::OutputCell;
 use crate::engine::graph::place::Place;
+use crate::engine::graph::sub_nodes::SubNodesChanged;
 use crate::engine::lifetime::drops;
 use crate::engine::protocol::batch::{self, ClosureCreations};
 use crate::engine::sync::MutexGuard;
@@ -78,7 +79,7 @@ impl<K: NodeValue> Place<K> {
         }
         let _creations: ClosureCreations = ClosureCreations::new();
         let mut displaced: Displaced<K> = Displaced::default();
-        let change: Option<(Stamp, SubNodeSet)> = {
+        let change: Option<(Stamp, SubNodesChanged)> = {
             let _write: MutexGuard<'_, ()> = header.write.lock();
             if header.is_ghost() {
                 return Err(DisposedError);
@@ -103,7 +104,7 @@ impl<K: NodeValue> Place<K> {
 
     /// Lands `next` over `current` in the node's own value, unless its comparator finds them equal, or in the output's
     /// cell; the change's stamp and the sub-nodes it changed, if any.
-    fn land(&self, current: Ref<K>, next: K, displaced: &mut Displaced<K>) -> Option<(Stamp, SubNodeSet)> {
+    fn land(&self, current: Ref<K>, next: K, displaced: &mut Displaced<K>) -> Option<(Stamp, SubNodesChanged)> {
         // Under the write lock, stamped before any reader can see it (spec §11.4 step 5).
         match self {
             Place::Node(node) => {
@@ -122,14 +123,15 @@ impl<K: NodeValue> Place<K> {
             Place::Output(host, cell) => {
                 drop(current);
                 let header: &Header = host.header();
-                let sub_node: SubNodeSet = sub_node_of(cell.index);
+                let sub_node: SubNode = SubNode::part_at(cell.index);
                 // Its first change ends the output's own `Pending`, which moves its host-node's state stamp (spec §3.7
                 // rule 5); the output changes alone, under its own change stamp.
                 let first: bool = !cell.emitted();
                 let (stamp, previous): (Option<Stamp>, Option<Arc<K>>) =
                     cell.land(next, || -> Stamp { stamp_output(header, sub_node, first) });
                 displaced.previous = previous;
-                let changed: SubNodeSet = if first { sub_node.with(SubNode::STATE) } else { sub_node };
+                let changed: SubNodesChanged = SubNodesChanged::one(sub_node);
+                let changed: SubNodesChanged = if first { changed.with(SubNode::STATE) } else { changed };
                 stamp.map(|stamp: Stamp| (stamp, changed))
             }
         }
@@ -137,7 +139,7 @@ impl<K: NodeValue> Place<K> {
 
     /// Records a change that landed, once the write lock is released: a node's run stops, but a host-node's body
     /// keeps running and its failure stays (spec §3.7 rule 4); an output wakes its streams.
-    fn announce(&self, stamp: Stamp, changed: SubNodeSet) {
+    fn announce(&self, stamp: Stamp, changed: SubNodesChanged) {
         match self {
             Place::Node(node) => {
                 let erased: NodeRef = node.clone();

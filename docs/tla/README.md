@@ -100,6 +100,11 @@ figures it then prints for `--record`; a TLC that stops early fails, with its ex
   child reading only some sub-nodes of a parent takes, from each release of that parent, the newest
   change of those sub-nodes capped at the release's carry, where it records the entry's newest change and
   where an uncounted release decides whether to open an entry; the recovery test compares the same.
+  The engine gives the child an edge to each sub-node it reads, waits on each and releases each apart,
+  each taking its sub-node's change under the child's lock; the model holds one wait per parent and
+  releases a child's edges to one parent as one, with the newest of those changes. The entry waits on
+  every edge, so no step decides it while some are released and others not, and the releases only raise
+  its newest change and add writers, which commute: the edges' releases are a left mover into one.
   Both constants are `{}` in every model but the `MCSubNodes…` ones, which explore exactly the states
   they did without them.
 - state and error stamps (constants `Stabilizes` and `Apart`, spec 3.4, 7.6, State and error stamps): a

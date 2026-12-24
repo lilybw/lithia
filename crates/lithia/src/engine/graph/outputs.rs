@@ -10,10 +10,9 @@ use std::sync::atomic::Ordering;
 use tokio::runtime::Handle;
 
 use crate::Ref;
-use crate::access::sub_nodes::{SubNode, SubNodeSet};
 use crate::api::options::Equals;
 use crate::api::value::NodeValue;
-use crate::engine::graph::ids::{NodeId, Stamp};
+use crate::engine::graph::ids::{Atomic, NodeId, Stamp};
 use crate::engine::graph::node::ChangeSender;
 use crate::engine::sync::{AtomicBool, Mutex};
 use crate::engine::word::ValueCell;
@@ -33,23 +32,6 @@ pub(crate) fn release(outputs: &[Arc<dyn AnyOutput>], displaced: DisplacedOutput
     }
 }
 
-/// The sub-node of the output at `index`: sub-node 0 is the host-node's own value (spec §7.6).
-pub(crate) fn sub_node_of(index: u32) -> SubNodeSet {
-    let sub_node: u8 = u8::try_from(index + 1).unwrap_or(SubNode::VALUES - 1).min(SubNode::VALUES - 1);
-    SubNodeSet::from(SubNode::value(sub_node))
-}
-
-/// The sub-node bit of a host-node's own value.
-pub(crate) fn own_value() -> SubNodeSet {
-    SubNodeSet::from(SubNode::value(0))
-}
-
-/// The change stamps a host-node with `outputs` outputs has: its own value's and one per output,
-/// outputs past the last stamp sharing it (spec §3.7 rule 6).
-pub(crate) fn value_count(outputs: usize) -> u8 {
-    u8::try_from(outputs + 1).unwrap_or(SubNode::VALUES).min(SubNode::VALUES)
-}
-
 /// One output's cell: its value in an `Arc` of its own, its comparator, its streams and whether it
 /// has been emitted yet (spec §3.7 rules 1, 3, 5).
 pub(crate) struct OutputCell<T: NodeValue> {
@@ -62,6 +44,8 @@ pub(crate) struct OutputCell<T: NodeValue> {
     pub(crate) index: u32,
     /// The output's own identity, as its handles' `id()` gives it: a node to whoever uses it (spec §3.7 rule 1).
     pub(crate) id: NodeId,
+    /// The stamp of its last change, a sub-node's of its host-node (spec §7.6).
+    pub(crate) stamp: Atomic<Stamp>,
 }
 
 impl<T: NodeValue> OutputCell<T> {
@@ -76,6 +60,7 @@ impl<T: NodeValue> OutputCell<T> {
             first: AtomicBool::new(never_pending),
             index,
             id: crate::engine::graph::ids::next_node_id(),
+            stamp: Atomic::new(Stamp::NONE),
         }
     }
 
@@ -84,7 +69,7 @@ impl<T: NodeValue> OutputCell<T> {
         match (current, &self.equals) {
             (Some(current), Some(equals)) => {
                 let _guard: crate::engine::context::ClosureGuard = crate::engine::context::ClosureGuard::enter();
-                !equals.changed(current, next).is_empty()
+                equals.differs(current, next).is_some()
             }
             _ => true,
         }
@@ -133,7 +118,7 @@ impl<T: NodeValue> OutputCell<T> {
             return false;
         };
         let _guard: crate::engine::context::ClosureGuard = crate::engine::context::ClosureGuard::enter();
-        equals.changed(&current, next).is_empty()
+        equals.differs(&current, next).is_none()
     }
 
     /// Wakes the output's change streams.
@@ -168,6 +153,8 @@ pub(crate) trait AnyOutput: Send + Sync + 'static {
     fn is_emitted(&self) -> bool;
     /// The output's own identity (spec §5.1).
     fn id(&self) -> crate::engine::graph::ids::NodeId;
+    /// The stamp of its last change (spec §7.6).
+    fn stamp(&self) -> &Atomic<Stamp>;
     /// Ends the output's streams and drops its value off the protocol, as its host-node's disposal does.
     fn release(&self, drop_value: bool, runtime: Option<&Handle>);
 }
@@ -216,6 +203,10 @@ impl<T: NodeValue> AnyOutput for OutputCell<T> {
 
     fn id(&self) -> crate::engine::graph::ids::NodeId {
         self.id
+    }
+
+    fn stamp(&self) -> &Atomic<Stamp> {
+        &self.stamp
     }
 
     fn release(&self, drop_value: bool, runtime: Option<&Handle>) {

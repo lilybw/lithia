@@ -868,7 +868,7 @@ fn a_crossing_counts_every_node_it_reaches_and_tells_which_of_them_it_let_fall()
     {
         let mut sched: SchedGuard<'_> = p.header().lock_sched();
         sched.registered = true;
-        sched.subscribers.insert(c.header().id, Arc::downgrade(&c), crate::access::sub_nodes::SubNodeSet::ALL);
+        sched.subscribers.insert(c.header().id, crate::access::sub_nodes::SubNode::NODE, Arc::downgrade(&c));
         sched.creations_mut().generation.push(m.clone());
     }
     let ids = |reached: &[(NodeRef, bool)]| -> Vec<(NodeId, bool)> {
@@ -924,7 +924,7 @@ fn a_node_that_blocks_or_unblocks_alone_is_never_marked_for_what_it_reaches() {
     let (before_p, before_c): (Counts, Counts) = (Counts::of(p.header()), Counts::of(c.header()));
     {
         let mut sched: SchedGuard<'_> = p.header().lock_sched();
-        sched.subscribers.insert(c.header().id, Arc::downgrade(&c), crate::access::sub_nodes::SubNodeSet::ALL);
+        sched.subscribers.insert(c.header().id, crate::access::sub_nodes::SubNode::NODE, Arc::downgrade(&c));
     }
     // The child is down and not scoped: a rise would mark the node, a change of blocking does not.
     for was_live in [false, true] {

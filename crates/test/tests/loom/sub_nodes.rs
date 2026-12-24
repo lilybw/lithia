@@ -4,12 +4,12 @@
 //! Sub-nodes: writes to different sub-nodes of one node, racing, rerun each one's readers once (spec §7.6).
 
 use super::*;
-lithia::__lita_access!("a9db1e1b");
+lithia::__lita_access!("c68d54d8");
 use lithia_access::{Options, SubNode, SubNodeSet};
 
 fn pair_diff(old: &(i32, i32), new: &(i32, i32)) -> SubNodeSet {
-    let first: SubNodeSet = if old.0 != new.0 { SubNode::value(0).into() } else { SubNodeSet::EMPTY };
-    if old.1 != new.1 { first.with(SubNode::value(1)) } else { first }
+    let first: SubNodeSet = if old.0 != new.0 { SubNode::part(0).into() } else { SubNodeSet::EMPTY };
+    if old.1 != new.1 { first.with(SubNode::part(1)) } else { first }
 }
 
 /// Two writers in two scopes change one sub-node each of a pair: whichever commits or releases first,
@@ -29,7 +29,7 @@ fn racing_writes_to_two_sub_nodes_run_each_reader_once() {
                         counts.0.fetch_add(1, Ordering::SeqCst);
                         pair.get().0
                     },
-                    { __layer: |o: Options<i32>| lithia_access::reads(o, &[SubNode::value(0).into()]) },
+                    { __layer: |o: Options<i32>| lithia_access::reads(o, &[&[SubNode::part(0)]]) },
                 );
                 let counts: Arc<(loom::sync::atomic::AtomicUsize, loom::sync::atomic::AtomicUsize)> = runs.clone();
                 let second: DerivedHandle<i32> = node!(
@@ -37,7 +37,7 @@ fn racing_writes_to_two_sub_nodes_run_each_reader_once() {
                         counts.1.fetch_add(1, Ordering::SeqCst);
                         pair.get().1
                     },
-                    { __layer: |o: Options<i32>| lithia_access::reads(o, &[SubNode::value(1).into()]) },
+                    { __layer: |o: Options<i32>| lithia_access::reads(o, &[&[SubNode::part(1)]]) },
                 );
                 (pair, first, second)
             });
@@ -83,7 +83,7 @@ fn racing_writes_into_a_derived_node_with_sub_nodes_run_each_reader_once() {
                         counts.0.fetch_add(1, Ordering::SeqCst);
                         pair.get().0
                     },
-                    { __layer: |o: Options<i32>| lithia_access::reads(o, &[SubNode::value(0).into()]) },
+                    { __layer: |o: Options<i32>| lithia_access::reads(o, &[&[SubNode::part(0)]]) },
                 );
                 let counts: Arc<(loom::sync::atomic::AtomicUsize, loom::sync::atomic::AtomicUsize)> = runs.clone();
                 let second: DerivedHandle<i32> = node!(
@@ -91,7 +91,7 @@ fn racing_writes_into_a_derived_node_with_sub_nodes_run_each_reader_once() {
                         counts.1.fetch_add(1, Ordering::SeqCst);
                         pair.get().1
                     },
-                    { __layer: |o: Options<i32>| lithia_access::reads(o, &[SubNode::value(1).into()]) },
+                    { __layer: |o: Options<i32>| lithia_access::reads(o, &[&[SubNode::part(1)]]) },
                 );
                 (input, first, second)
             });

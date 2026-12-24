@@ -89,7 +89,7 @@ impl<K: NodeValue> StabilizedWatch<K> {
     fn value(&mut self) -> Found<K> {
         let Some(node) = self.node.upgrade() else { return Found::End };
         let stamp: SubNode = if self.part == Part::Error { SubNode::ERROR } else { SubNode::STATE };
-        let now: Stamp = node.header().stamps.newest(stamp.into());
+        let now: Stamp = node.header().stamps.stamp(stamp);
         if self.last == Some(now) {
             // Its disposal stabilized the state alone; a stream of the error ends with it.
             return if node.header().is_ghost() { Found::End } else { Found::Same };

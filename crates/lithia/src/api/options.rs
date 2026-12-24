@@ -3,7 +3,7 @@
 
 //! Option values for `node!`: each option's constants live in a module of its name (spec §3.2).
 
-use crate::access::sub_nodes::SubNodeSet;
+use crate::access::sub_nodes::{SubNode, SubNodeSet};
 use std::marker::PhantomData;
 use std::sync::Arc;
 
@@ -141,13 +141,14 @@ impl<K: 'static> Equals<K> {
         Equals(Compare::SubNodes(diff))
     }
 
-    /// The sub-nodes in which `new` differs from `old`: every bit for a node without sub-nodes, none if equal.
-    pub(crate) fn changed(&self, old: &K, new: &K) -> SubNodeSet {
-        let differ = |equal: bool| -> SubNodeSet { if equal { SubNodeSet::EMPTY } else { SubNodeSet::ALL } };
+    /// Whether `new` differs from `old`, and the parts in which it does: none for a node without parts, and
+    /// `None` if equal, as a diff naming no part is (spec §7.6).
+    pub(crate) fn differs(&self, old: &K, new: &K) -> Option<SubNodeSet> {
+        let differ = |equal: bool| -> Option<SubNodeSet> { (!equal).then_some(SubNodeSet::EMPTY) };
         match &self.0 {
             Compare::Plain(f) => differ(f(old, new)),
             Compare::Shared(f, _) => differ(f(old, new)),
-            Compare::SubNodes(f) => f(old, new),
+            Compare::SubNodes(f) => Some(f(old, new)).filter(|parts: &SubNodeSet| !parts.is_empty()),
         }
     }
 
@@ -215,11 +216,10 @@ pub struct Options<K, Key = NoKey> {
     pub(crate) shape: Policies,
     /// The key and what the lookup by it found, if the `key` option was given (spec §4.7).
     pub(crate) keyed: Key,
-    /// The node's sub-node count; its comparator tells them apart (spec §7.6).
+    /// The node's count of parts; its comparator tells them apart (spec §7.6).
     pub(crate) sub_nodes: Option<u8>,
-    /// The sub-nodes read of each dependency, in the order the dependencies are given (spec §7.6); two
-    /// kept inline, so a reader of one or two dependencies copies them without allocating.
-    pub(crate) reads: Option<smallvec::SmallVec<[SubNodeSet; 2]>>,
+    /// The sub-nodes read of each dependency, in the order the dependencies are given, each an edge (spec §7.6).
+    pub(crate) reads: Option<Vec<Vec<SubNode>>>,
 }
 
 /// Options without the `key` option.
@@ -275,19 +275,20 @@ impl<K> Options<K> {
 }
 
 impl<K, Key> Options<K, Key> {
-    /// Gives the node `count` sub-nodes, told apart by `diff` (spec §7.6; `access::lita::sub_nodes`).
+    /// Gives the node `count` parts, told apart by `diff` (spec §7.6; `access::lita::sub_nodes`).
     pub(crate) fn sub_nodes(mut self, count: u8, diff: crate::access::lita::Diff<K>) -> Self
     where
         K: 'static,
     {
+        assert!(count <= SubNode::PARTS, "lithia: a node has at most SubNode::PARTS parts");
         self.sub_nodes = Some(count);
         self.equals = Some(Equals::sub_nodes(diff));
         self
     }
 
-    /// Reads only the sub-nodes in `reads[i]` of the `i`-th dependency (spec §7.6; `access::lita::reads`).
-    pub(crate) fn reads(mut self, reads: &[SubNodeSet]) -> Self {
-        self.reads = Some(smallvec::SmallVec::from_slice(reads));
+    /// Reads the sub-nodes `reads[i]` names of the `i`-th dependency (spec §7.6; `access::lita::reads`).
+    pub(crate) fn reads(mut self, reads: &[&[SubNode]]) -> Self {
+        self.reads = Some(reads.iter().map(|read: &&[SubNode]| read.to_vec()).collect());
         self
     }
 
@@ -320,7 +321,7 @@ mod tests {
         // A closure would cost every node an allocation, and every freed node a deferred drop.
         let picked: Option<Equals<u64>> = (&&DefaultComparator::<u64>(PhantomData)).__lithia_implicit();
         assert!(matches!(picked, Some(Equals(Compare::Plain(_)))));
-        assert!(picked.is_some_and(|eq: Equals<u64>| eq.changed(&1, &1).is_empty() && !eq.changed(&1, &2).is_empty()));
+        assert!(picked.is_some_and(|eq: Equals<u64>| eq.differs(&1, &1).is_none() && eq.differs(&1, &2).is_some()));
     }
 
     #[test]

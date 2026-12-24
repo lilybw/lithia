@@ -10,10 +10,10 @@ use crate::cases::{self, Case, READERS};
 use crate::measure::{self, Stats};
 use lithia::{DerivedHandle, Readable, SourceHandle, node};
 
-lithia::__lita_access!("a9db1e1b");
+lithia::__lita_access!("c68d54d8");
 use lithia_access::{Options, SubNode, SubNodeSet};
 
-/// The sub-nodes in which two stores differ: one per field.
+/// The parts in which two stores differ: one per field.
 fn differs<const N: usize>(old: &[u64; N], new: &[u64; N]) -> SubNodeSet {
     (0..N)
         .filter(|f: &usize| old[*f] != new[*f])
@@ -21,14 +21,14 @@ fn differs<const N: usize>(old: &[u64; N], new: &[u64; N]) -> SubNodeSet {
 }
 
 fn field(f: usize) -> SubNode {
-    SubNode::value(u8::try_from(f).expect("at most 62 fields"))
+    SubNode::part(u8::try_from(f).expect("at most 64 fields"))
 }
 
 fn with_sub_nodes<const N: usize>(options: Options<[u64; N]>) -> Options<[u64; N]> {
-    lithia_access::sub_nodes(options, u8::try_from(N).expect("at most 62 fields"), differs::<N>)
+    lithia_access::sub_nodes(options, u8::try_from(N).expect("at most 64 fields"), differs::<N>)
 }
 
-/// A store of `N` fields: a source node with a sub-node per field.
+/// A store of `N` fields: a source node with a part per field.
 pub fn new_store<const N: usize>(value: [u64; N]) -> SourceHandle<[u64; N]> {
     node!(value, { __layer: with_sub_nodes::<N> })
 }
@@ -42,8 +42,8 @@ where
     (0..N)
         .flat_map(|f: usize| (0..readers).map(move |r: u64| (f, r)))
         .map(|(f, r): (usize, u64)| -> Handle {
-            let reads: [SubNodeSet; 1] = [field(f).into()];
-            node!(|store| store.get()[*f] + *r, { __layer: move |o: Options<u64>| lithia_access::reads(o, &reads) })
+            let reads: [SubNode; 1] = [field(f)];
+            node!(|store| store.get()[*f] + *r, { __layer: move |o: Options<u64>| lithia_access::reads(o, &[&reads]) })
         })
         .collect()
 }

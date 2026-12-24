@@ -1,63 +1,72 @@
 // SPDX-FileCopyrightText: 2026 lithia Authors
 // SPDX-License-Identifier: MPL-2.0
 
-//! Sub-nodes: named parts of one node's value, each with the stamp of its own last change, and the
-//! node's state and error stamps (spec §7.6).
+//! Sub-nodes: a node's own value, its state, its error and its parts, each with the stamp of its own last change,
+//! each a parent of its own to the children that read it (spec §7.6).
 
-use crate::access::sub_nodes::{SubNode, SubNodeSet};
+use crate::access::sub_nodes::SubNode;
 use crate::api::state::Failure;
 use crate::engine::graph::flicker::Stabilized;
 use crate::engine::graph::ids::{Atomic, Stamp};
-use crate::engine::graph::outputs::OutputCells;
 use crate::engine::sync::{ArcCell, AtomicU32, Mutex};
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
 
-/// The stamps a node reads of its parents, and a host-node's outputs, boxed apart from its header so a node with
-/// neither pays one pointer there.
-pub(crate) struct SubNodeRecord {
-    /// By parent index: the sub-nodes read of a parent with sub-nodes; one parent's inline.
-    pub(crate) reads: Reads,
-    /// A host-node's outputs, sub-nodes 1 and up of its value; empty for any other node (spec §3.7, §7.6).
-    pub(crate) outputs: OutputCells,
+/// The sub-nodes one change changed, whose readers its release reaches: every one, or those listed (spec §7.6).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum SubNodesChanged {
+    /// Every sub-node: a run's change, or a change of a node with a body, which may have changed any.
+    Every,
+    /// The sub-nodes listed, in ascending order, each once.
+    Listed(smallvec::SmallVec<[SubNode; 2]>),
 }
 
-/// The sub-nodes a node reads of each parent, by parent index; one parent's kept inline.
-pub(crate) type Reads = smallvec::SmallVec<[Option<Read>; 1]>;
-
-/// The sub-nodes a child reads of one parent, and that parent's stamps.
-pub(crate) struct Read {
-    pub(crate) mask: SubNodeSet,
-    pub(crate) versions: Arc<SubNodeStamps>,
-}
-
-impl SubNodeRecord {
-    /// The box for a node with `reads` or `outputs`, or none when it has neither: a source without outputs.
-    pub(crate) fn boxed(reads: Reads, outputs: OutputCells) -> Option<Box<SubNodeRecord>> {
-        (reads.iter().any(Option::is_some) || !outputs.is_empty()).then(|| Box::new(SubNodeRecord { reads, outputs }))
+impl SubNodesChanged {
+    /// The one sub-node `sub_node`.
+    pub(crate) fn one(sub_node: SubNode) -> SubNodesChanged {
+        SubNodesChanged::Listed(smallvec::smallvec![sub_node])
     }
 
-    /// The change a release carrying `carry` from the parent at `index` hands this node, last run at
-    /// `ran_at`: the newest change of the sub-nodes it reads there, capped at `carry`, or none if it saw it.
-    #[inline(never)]
-    pub(crate) fn stamp_for(&self, index: usize, carry: Stamp, ran_at: Stamp) -> Stamp {
-        match self.reads.get(index).and_then(Option::as_ref) {
-            Some(read) if carry.is_some() => {
-                let newest: Stamp = read.versions.newest(read.mask);
-                // Older than the release's change and seen: none of its sub-nodes changed for this node.
-                if newest < carry && newest <= ran_at { Stamp::NONE } else { newest.min(carry) }
-            }
-            _ => carry,
+    /// Whether a change of these reaches a reader of `sub_node`.
+    #[inline]
+    pub(crate) fn contains(&self, sub_node: SubNode) -> bool {
+        match self {
+            SubNodesChanged::Every => true,
+            SubNodesChanged::Listed(listed) => listed.binary_search(&sub_node).is_ok(),
+        }
+    }
+
+    /// These and `sub_node`.
+    pub(crate) fn with(mut self, sub_node: SubNode) -> SubNodesChanged {
+        if let SubNodesChanged::Listed(listed) = &mut self
+            && let Err(at) = listed.binary_search(&sub_node)
+        {
+            listed.insert(at, sub_node);
+        }
+        self
+    }
+
+    /// These and `other`.
+    pub(crate) fn union(self, other: SubNodesChanged) -> SubNodesChanged {
+        match other {
+            SubNodesChanged::Every => SubNodesChanged::Every,
+            SubNodesChanged::Listed(listed) => listed.into_iter().fold(self, SubNodesChanged::with),
         }
     }
 }
 
-/// A node's stamp record, sized by `S`: its sub-node count and whether they are its own, the stabilized state and
-/// error, each sub-node's change stamp, the state and error stamps, the version (unless shared) and the newest one.
+/// The change a release carrying `carry` hands a reader of a sub-node last changed at `changed`, whose last run started
+/// at `ran_at`: that change, capped at `carry`, or none if older than `carry` and seen; nothing of a release carrying
+/// nothing (spec §7.6).
+#[inline]
+pub(crate) fn change_for(changed: Stamp, carry: Stamp, ran_at: Stamp) -> Stamp {
+    if !carry.is_some() || (changed < carry && changed <= ran_at) { Stamp::NONE } else { changed.min(carry) }
+}
+
+/// A node's stamp record, sized by `S`: its count of parts, the stabilized state and error, the state's and the
+/// error's change stamps, the newest of them, and the stamp of each part a crate gives it (spec §7.6).
 pub(crate) struct Slots<S: ?Sized> {
-    count: u8,
-    /// Whether the node has sub-nodes of its own, outputs or a crate's, rather than its value alone.
-    own: bool,
+    parts: u8,
     /// Held by a stabilization while it compares and records what is stabilized.
     pub(super) stabilized: Mutex<()>,
     /// The kind of state stabilized and whether an error was, read without the lock; written under it.
@@ -73,23 +82,22 @@ pub(crate) struct Slots<S: ?Sized> {
 /// changed holds `Stamp::NONE`.
 pub(crate) type SubNodeStamps = Slots<[Atomic<Stamp>]>;
 
-/// Slots after the sub-nodes': the state and error stamps', the version's unless the node has no sub-nodes of its
-/// own, and the newest stabilized stamp's.
-const EXTRA: usize = 4;
+/// The slots before the parts': the state's, the error's and the newest of the two.
+const BEFORE_PARTS: usize = 3;
+/// The state stamp's slot.
+const STATE: usize = 0;
+/// The error stamp's slot.
+const ERROR: usize = 1;
+/// The newest stabilized stamp's slot.
+const STABILIZED: usize = 2;
 
-/// The slots a record with `count` sub-nodes needs, whether they are its `own` or its value alone.
-fn needed(count: u8, own: bool) -> usize {
-    usize::from(count) + if own { EXTRA } else { EXTRA - 1 }
-}
-
-/// The record built with `N` stamp slots, `N` at least those `needed`.
-fn sized<const N: usize>(count: u8, own: bool, stabilized: Stabilized) -> Arc<SubNodeStamps> {
+/// The record built with `N` stamp slots, `N` at least those `parts` needs.
+fn sized<const N: usize>(parts: u8, stabilized: Stabilized) -> Arc<SubNodeStamps> {
     let stamps: [Atomic<Stamp>; N] = std::array::from_fn(|_: usize| Atomic::new(Stamp::NONE));
     let stabilized_kind: AtomicU32 = AtomicU32::new(stabilized.word());
     let stabilized_error: ArcCell<Failure> = ArcCell::new(stabilized.error);
     Arc::new(Slots {
-        count,
-        own,
+        parts,
         stabilized: Mutex::new(()),
         stabilized_kind,
         stabilized_error,
@@ -98,124 +106,69 @@ fn sized<const N: usize>(count: u8, own: bool, stabilized: Stabilized) -> Arc<Su
     })
 }
 
-/// The mask of a read of every sub-node and neither the state nor the error stamp, which tests the version alone:
-/// every sub-node a node may have, so no mask a crate names for fewer of its sub-nodes equals it.
-pub(crate) const WHOLE: SubNodeSet = SubNodeSet::VALUES;
-
 impl SubNodeStamps {
-    /// The record of a node whose value is its one sub-node, stabilized `Pending` if it starts `pending` (spec §7.6).
-    pub(crate) fn plain(pending: bool) -> Arc<SubNodeStamps> {
-        SubNodeStamps::with(1, false, pending)
-    }
-
-    /// The record of a node with `count` sub-nodes of its own, stabilized `Pending` if it starts `pending`.
-    pub(crate) fn new(count: u8, pending: bool) -> Arc<SubNodeStamps> {
-        SubNodeStamps::with(count, true, pending)
-    }
-
-    fn with(count: u8, own: bool, pending: bool) -> Arc<SubNodeStamps> {
-        assert!(
-            (1..=SubNode::VALUES).contains(&count),
-            "lithia: a node has 1 to {} sub-nodes, not {count}",
-            SubNode::VALUES
-        );
+    /// The record of a node with `parts` parts a crate gives it, none for most, stabilized `Pending` if it starts
+    /// `pending` (spec §7.6).
+    pub(crate) fn new(parts: u8, pending: bool) -> Arc<SubNodeStamps> {
+        assert!(parts <= SubNode::PARTS, "lithia: a node has at most {} parts, not {parts}", SubNode::PARTS);
         let stabilized: Stabilized =
             Stabilized { kind: if pending { Stabilized::PENDING } else { Stabilized::READY }, error: None };
         // Built at the smallest of a few fixed sizes that holds every slot, so it unsizes into one `Arc`.
-        match needed(count, own) {
-            0..=4 => sized::<4>(count, own, stabilized),
-            5..=8 => sized::<8>(count, own, stabilized),
-            9..=12 => sized::<12>(count, own, stabilized),
-            13..=16 => sized::<16>(count, own, stabilized),
-            17..=24 => sized::<24>(count, own, stabilized),
-            25..=32 => sized::<32>(count, own, stabilized),
-            33..=48 => sized::<48>(count, own, stabilized),
-            _ => sized::<{ SubNode::VALUES as usize + EXTRA }>(count, own, stabilized),
+        match BEFORE_PARTS + usize::from(parts) {
+            0..=4 => sized::<4>(parts, stabilized),
+            5..=8 => sized::<8>(parts, stabilized),
+            9..=16 => sized::<16>(parts, stabilized),
+            17..=32 => sized::<32>(parts, stabilized),
+            33..=48 => sized::<48>(parts, stabilized),
+            _ => sized::<{ SubNode::PARTS as usize + BEFORE_PARTS }>(parts, stabilized),
         }
     }
 
-    /// Every sub-node's bit.
-    pub(crate) fn all(&self) -> SubNodeSet {
-        SubNodeSet::values(self.count)
+    /// How many parts a crate gave the node.
+    pub(crate) fn parts(&self) -> u8 {
+        self.parts
     }
 
-    /// Whether the node has sub-nodes of its own, rather than its value alone.
-    pub(crate) fn own(&self) -> bool {
-        self.own
-    }
-
-    /// The slot of `sub_node`'s stamp: a sub-node's own, the state and error stamps' after them.
-    fn slot(&self, sub_node: SubNode) -> usize {
-        if sub_node.is_state_or_error() {
-            usize::from(self.count) + usize::from(sub_node.index() - SubNode::VALUES)
-        } else {
-            usize::from(sub_node.index())
+    /// The slot of `sub_node`'s stamp: the state's, the error's or a part's; none for another or a part it lacks.
+    fn slot(&self, sub_node: SubNode) -> Option<&Atomic<Stamp>> {
+        match sub_node {
+            SubNode::STATE => Some(&self.stamps[STATE]),
+            SubNode::ERROR => Some(&self.stamps[ERROR]),
+            _ => sub_node
+                .part_index()
+                .filter(|index: &u32| *index < u32::from(self.parts))
+                .map(|index: u32| &self.stamps[BEFORE_PARTS + index as usize]),
         }
-    }
-
-    /// The version's slot: after the state and error stamps', or the value's own for a node whose value is its one
-    /// sub-node.
-    fn version(&self) -> &Atomic<Stamp> {
-        &self.stamps[if self.own { usize::from(self.count) + 2 } else { 0 }]
-    }
-
-    /// The newest stabilized stamp's slot, the last.
-    fn stabilized(&self) -> &Atomic<Stamp> {
-        &self.stamps[needed(self.count, self.own) - 1]
-    }
-
-    /// The sub-nodes and state and error stamps among `sub_nodes` that this node has.
-    fn known(&self, sub_nodes: SubNodeSet) -> SubNodeSet {
-        sub_nodes.intersection(self.all().union(SubNodeSet::STATE_AND_ERROR))
     }
 
     /// The newest stamp the state or the error stamp took, or `Stamp::NONE`.
     pub(crate) fn stabilized_stamp(&self) -> Stamp {
-        self.stabilized().load(Ordering::Acquire)
+        self.stamps[STABILIZED].load(Ordering::Acquire)
     }
 
-    /// Records `stamp` as the last change of every sub-node in `changed`, in time linear in their number,
-    /// as the version if it names a sub-node, and as the newest stabilized stamp if it names a state or error stamp.
-    pub(crate) fn set(&self, changed: SubNodeSet, stamp: Stamp) {
-        let known: SubNodeSet = self.known(changed);
-        for sub_node in known.iter() {
-            let slot: &Atomic<Stamp> = &self.stamps[self.slot(sub_node)];
+    /// The last change of `sub_node`, the state, the error or a part, or `Stamp::NONE`.
+    pub(crate) fn stamp(&self, sub_node: SubNode) -> Stamp {
+        self.slot(sub_node).map_or(Stamp::NONE, |slot: &Atomic<Stamp>| slot.load(Ordering::Acquire))
+    }
+
+    /// Records `stamp` as the last change of the state or the error, `sub_node`, and as the newest stabilized stamp.
+    pub(crate) fn set_state_or_error(&self, sub_node: SubNode, stamp: Stamp) {
+        debug_assert!(sub_node.is_state_or_error(), "lithia: the state or the error");
+        if let Some(slot) = self.slot(sub_node) {
             // A stabilization moves the state and error stamps under its lock, and an output's first emit the state
             // stamp under its host-node's write lock, each with a stamp taken there: the newer stays.
-            if sub_node.is_state_or_error() {
-                slot.fetch_max(stamp, Ordering::Release);
-            } else {
-                slot.store(stamp, Ordering::Release);
-            }
-        }
-        // After the sub-nodes, as the header's version is (spec §11.4 step 5). Every change of a sub-node
-        // comes here under the node's write lock with a stamp taken under it, so the slot only rises.
-        if self.own && !known.intersection(SubNodeSet::VALUES).is_empty() {
-            self.version().store(stamp, Ordering::Release);
-        }
-        // After the state and error stamps' own, rising as they do.
-        if !known.intersection(SubNodeSet::STATE_AND_ERROR).is_empty() {
-            self.stabilized().fetch_max(stamp, Ordering::Release);
+            slot.fetch_max(stamp, Ordering::Release);
+            // After the stamp's own, rising as it does.
+            self.stamps[STABILIZED].fetch_max(stamp, Ordering::Release);
         }
     }
 
-    /// The newest change among the sub-nodes in `reads`, or `Stamp::NONE`: a whole read's (`WHOLE`) from the
-    /// version, the state and error stamps' together from the stabilized stamp, any other's from its slot (spec §7.6).
-    pub(crate) fn newest(&self, reads: SubNodeSet) -> Stamp {
-        if reads == WHOLE {
-            return self.version().load(Ordering::Acquire);
+    /// Records `stamp` as the last change of the part `sub_node`; every change of a part comes under the node's write
+    /// lock with a stamp taken under it, so the slot only rises.
+    pub(crate) fn set_part(&self, sub_node: SubNode, stamp: Stamp) {
+        if let Some(slot) = self.slot(sub_node) {
+            slot.store(stamp, Ordering::Release);
         }
-        let known: SubNodeSet = self.known(reads);
-        let mut newest: Stamp = Stamp::NONE;
-        for sub_node in known.iter() {
-            // The state and error stamps come last, state first; tested only there, so a read of sub-nodes
-            // alone pays nothing for it.
-            if sub_node.is_state_or_error() && sub_node == SubNode::STATE && known.contains(SubNode::ERROR) {
-                return newest.max(self.stabilized().load(Ordering::Acquire));
-            }
-            newest = newest.max(self.stamps[self.slot(sub_node)].load(Ordering::Acquire));
-        }
-        newest
     }
 }
 
@@ -225,7 +178,7 @@ mod tests {
 
     #[test]
     fn a_stabilization_under_way_is_never_found_stabilized_already_without_the_lock() {
-        let versions: Arc<SubNodeStamps> = SubNodeStamps::new(1, false);
+        let versions: Arc<SubNodeStamps> = SubNodeStamps::new(0, false);
         assert!(versions.stabilized_already(Stabilized::READY, false));
         let stabilized: Stamp = versions.stabilize(|| {
             // Another stabilization's change lands while this one reads: its compare without the lock must take the
@@ -244,24 +197,26 @@ mod tests {
 
     #[test]
     fn stamp_records_hold_every_stamp_in_one_allocation() {
-        for count in 1..=SubNode::VALUES {
-            let versions: Arc<SubNodeStamps> = SubNodeStamps::new(count, false);
-            assert!(versions.stamps.len() >= needed(count, true), "{count} sub-nodes");
+        for parts in 0..=SubNode::PARTS {
+            let versions: Arc<SubNodeStamps> = SubNodeStamps::new(parts, false);
+            let needed: usize = BEFORE_PARTS + usize::from(parts);
+            assert!(versions.stamps.len() >= needed, "{parts} parts");
             // At the smallest of a few sizes that holds them: a larger one costs every such node its memory.
-            let slack: usize = needed(count, true) / 2 + 3;
-            assert!(
-                versions.stamps.len() <= needed(count, true) + slack,
-                "{count} sub-nodes in {} slots",
-                versions.stamps.len()
-            );
+            assert!(versions.stamps.len() <= needed * 2, "{parts} parts in {} slots", versions.stamps.len());
             let stamp: Stamp = crate::engine::graph::ids::stamp();
-            versions.set(SubNodeSet::values(count).union(SubNodeSet::STATE_AND_ERROR), stamp);
-            assert_eq!(versions.newest(SubNode::value(count - 1).into()), stamp);
-            assert_eq!(versions.newest(SubNode::ERROR.into()), stamp);
-            assert_eq!(versions.newest(WHOLE), stamp);
-            // Slots past the stabilized stamp's are never written.
+            for index in 0..parts {
+                versions.set_part(SubNode::part(index), stamp);
+            }
+            versions.set_state_or_error(SubNode::ERROR, stamp);
+            if let Some(last) = parts.checked_sub(1) {
+                assert_eq!(versions.stamp(SubNode::part(last)), stamp);
+            }
+            assert_eq!(versions.stamp(SubNode::ERROR), stamp);
+            // A part the node lacks has no stamp, and moves nothing.
+            versions.set_part(SubNode::part_at(u32::from(parts)), stamp);
+            assert_eq!(versions.stamp(SubNode::part_at(u32::from(parts))), Stamp::NONE);
             assert!(
-                versions.stamps[needed(count, true)..]
+                versions.stamps[needed..]
                     .iter()
                     .all(|slot: &Atomic<Stamp>| { slot.load(Ordering::Relaxed) == Stamp::NONE })
             );
@@ -269,61 +224,37 @@ mod tests {
     }
 
     #[test]
-    fn a_release_hands_a_reader_only_changes_of_its_sub_nodes() {
-        let versions: Arc<SubNodeStamps> = SubNodeStamps::new(2, false);
-        let read: Read = Read { mask: SubNode::value(1).into(), versions: versions.clone() };
-        let sub_nodes: SubNodeRecord = SubNodeRecord { reads: smallvec::smallvec![Some(read)], outputs: Box::new([]) };
+    fn a_release_hands_a_reader_only_changes_it_has_not_seen() {
         let (one, two, three): (Stamp, Stamp, Stamp) = (
             crate::engine::graph::ids::stamp(),
             crate::engine::graph::ids::stamp(),
             crate::engine::graph::ids::stamp(),
         );
-        versions.set(SubNode::value(1).into(), one);
-        versions.set(SubNode::value(0).into(), two);
-        // The second sub-node's change at `one`, not yet seen: handed over, though the release carries `two`.
-        assert_eq!(sub_nodes.stamp_for(0, two, Stamp::NONE), one);
+        // The sub-node's change at `one`, not yet seen: handed over, though the release carries `two`.
+        assert_eq!(change_for(one, two, Stamp::NONE), one);
         // Seen, and older than the release's change: nothing.
-        assert_eq!(sub_nodes.stamp_for(0, two, one), Stamp::NONE);
-        // A later change of the sub-node read is capped at the release's own.
-        versions.set(SubNode::value(1).into(), three);
-        assert_eq!(sub_nodes.stamp_for(0, two, three), two);
+        assert_eq!(change_for(one, two, one), Stamp::NONE);
+        // A later change of the sub-node is capped at the release's own.
+        assert_eq!(change_for(three, two, three), two);
         // A release carrying nothing hands nothing.
-        assert_eq!(sub_nodes.stamp_for(0, Stamp::NONE, Stamp::NONE), Stamp::NONE);
+        assert_eq!(change_for(one, Stamp::NONE, Stamp::NONE), Stamp::NONE);
+        // The release's own change, seen by the last run: its reader's version may be newer than it, which settles the
+        // reader's children, so only a change strictly older than the release is dropped.
+        assert_eq!(change_for(one, one, one), one);
+        assert_eq!(change_for(one, one, two), one);
     }
 
     #[test]
-    fn only_a_node_that_reads_a_parent_or_has_outputs_has_a_box() {
-        // A source without outputs reads nothing; a child keeps a read of each parent.
-        assert!(SubNodeRecord::boxed(smallvec::smallvec![], Box::new([])).is_none());
-        let read: Read = Read { mask: WHOLE, versions: SubNodeStamps::plain(false) };
-        assert!(SubNodeRecord::boxed(smallvec::smallvec![Some(read)], Box::new([])).is_some());
-    }
-
-    #[test]
-    fn a_plain_record_keeps_its_version_in_its_values_slot() {
-        let plain: Arc<SubNodeStamps> = SubNodeStamps::plain(false);
-        assert_eq!(plain.stamps.len(), 4, "its value, the state and error stamps and the newest stabilized stamp");
-        let (value, stabilized): (Stamp, Stamp) =
-            (crate::engine::graph::ids::stamp(), crate::engine::graph::ids::stamp());
-        plain.set(plain.all(), value);
-        plain.set(SubNode::STATE.into(), stabilized);
-        assert_eq!((plain.newest(WHOLE), plain.newest(SubNode::value(0).into())), (value, value));
-        assert_eq!((plain.newest(SubNode::STATE.into()), plain.stabilized_stamp()), (stabilized, stabilized));
-        assert_eq!(plain.newest(SubNode::ERROR.into()), Stamp::NONE);
-    }
-
-    #[test]
-    fn a_release_of_a_change_the_reader_has_seen_is_still_handed_over() {
-        // The release's own change, seen by the last run: its reader's version may be newer than it, which
-        // settles the reader's children, so only a change strictly older than the release is dropped.
-        let versions: Arc<SubNodeStamps> = SubNodeStamps::new(1, false);
-        let read: Read = Read { mask: SubNode::value(0).into(), versions: versions.clone() };
-        let sub_nodes: SubNodeRecord = SubNodeRecord { reads: smallvec::smallvec![Some(read)], outputs: Box::new([]) };
-        let (one, two): (Stamp, Stamp) = (crate::engine::graph::ids::stamp(), crate::engine::graph::ids::stamp());
-        versions.set(SubNode::value(0).into(), one);
-        assert_eq!(sub_nodes.stamp_for(0, one, one), one);
-        assert_eq!(sub_nodes.stamp_for(0, one, two), one);
-        assert_eq!(sub_nodes.stamp_for(0, two, two), Stamp::NONE);
+    fn a_change_of_listed_sub_nodes_reaches_their_readers_alone() {
+        let output: SubNode = SubNode::part_at(4);
+        let first: SubNodesChanged = SubNodesChanged::one(output).with(SubNode::STATE);
+        assert!(first.contains(output) && first.contains(SubNode::STATE));
+        assert!(!first.contains(SubNode::NODE) && !first.contains(SubNode::ERROR));
+        assert_eq!(first.clone().with(output), first, "a sub-node listed once");
+        let both: SubNodesChanged = first.union(SubNodesChanged::one(SubNode::NODE));
+        assert_eq!(both, SubNodesChanged::Listed(smallvec::smallvec![SubNode::NODE, SubNode::STATE, output]));
+        assert!(SubNodesChanged::Every.contains(SubNode::ERROR));
+        assert_eq!(both.union(SubNodesChanged::Every), SubNodesChanged::Every);
     }
 
     /// A failure for the tests, at a site of its own.
@@ -335,7 +266,7 @@ mod tests {
 
     #[test]
     fn a_state_stabilized_already_is_stabilized_again_only_where_an_error_may_differ() {
-        let versions: Arc<SubNodeStamps> = SubNodeStamps::new(1, false);
+        let versions: Arc<SubNodeStamps> = SubNodeStamps::new(0, false);
         assert!(versions.stabilized_already(Stabilized::READY, false));
         assert!(!versions.stabilized_already(Stabilized::PENDING, false));
         versions.stabilize(|| Stabilized { kind: Stabilized::GHOST, error: None });
@@ -359,73 +290,21 @@ mod tests {
 
     #[test]
     fn the_state_and_error_stamps_move_apart() {
-        let versions: Arc<SubNodeStamps> = SubNodeStamps::plain(false);
+        let versions: Arc<SubNodeStamps> = SubNodeStamps::new(0, false);
         let error: Arc<Failure> = failure();
         let failed: Stamp = versions.stabilize(|| Stabilized { kind: Stabilized::FAILED, error: Some(error.clone()) });
-        assert_eq!((versions.newest(SubNode::STATE.into()), versions.newest(SubNode::ERROR.into())), (failed, failed));
+        assert_eq!((versions.stamp(SubNode::STATE), versions.stamp(SubNode::ERROR)), (failed, failed));
         // A rerun keeps the error: the state alone moves.
         let pending: Stamp =
             versions.stabilize(|| Stabilized { kind: Stabilized::PENDING, error: Some(error.clone()) });
-        assert_eq!((versions.newest(SubNode::STATE.into()), versions.newest(SubNode::ERROR.into())), (pending, failed));
+        assert_eq!((versions.stamp(SubNode::STATE), versions.stamp(SubNode::ERROR)), (pending, failed));
+        assert_eq!(versions.stabilized_stamp(), pending);
         // Failing anew from `Failed`, with no `Pending` stabilized between: the error alone moves.
         versions.stabilize(|| Stabilized { kind: Stabilized::FAILED, error: Some(error) });
         let anew: Stamp = versions.stabilize(|| Stabilized { kind: Stabilized::FAILED, error: Some(failure()) });
-        assert!(versions.newest(SubNode::STATE.into()) < anew);
-        assert_eq!(versions.newest(SubNode::ERROR.into()), anew);
-        // Neither stamp moves the version, which a reader of the value tests.
-        assert_eq!(versions.newest(WHOLE), Stamp::NONE);
-        assert!(!versions.own() && SubNodeStamps::new(1, false).own());
-    }
-
-    #[test]
-    fn a_whole_reader_takes_the_newest_value_stamp_from_the_version() {
-        let versions: Arc<SubNodeStamps> = SubNodeStamps::new(3, false);
-        let all: SubNodeSet = WHOLE;
-        let (one, two, three): (Stamp, Stamp, Stamp) = (
-            crate::engine::graph::ids::stamp(),
-            crate::engine::graph::ids::stamp(),
-            crate::engine::graph::ids::stamp(),
-        );
-        versions.set(SubNode::value(2).into(), one);
-        versions.set(SubNode::value(0).into(), two);
-        assert_eq!(versions.newest(all), two);
-        // A stabilized state or error moves its stamps, not the version: a reader of the value sees no change.
-        versions.set(SubNodeSet::STATE_AND_ERROR, three);
-        assert_eq!(versions.newest(all), two);
-        assert_eq!(versions.newest(all.union(SubNodeSet::STATE_AND_ERROR)), three);
-        // Some of the sub-nodes: their own slots.
-        assert_eq!(versions.newest(SubNode::value(2).into()), one);
-        assert_eq!(versions.newest(SubNode::value(1).into()), Stamp::NONE);
-    }
-
-    #[test]
-    fn a_reader_of_both_the_state_and_error_stamps_takes_the_newest_stabilized_stamp() {
-        let versions: Arc<SubNodeStamps> = SubNodeStamps::new(2, false);
-        let output: SubNodeSet = SubNodeSet::from(SubNode::value(1)).union(SubNodeSet::STATE_AND_ERROR);
-        let (one, two, three, four): (Stamp, Stamp, Stamp, Stamp) = (
-            crate::engine::graph::ids::stamp(),
-            crate::engine::graph::ids::stamp(),
-            crate::engine::graph::ids::stamp(),
-            crate::engine::graph::ids::stamp(),
-        );
-        versions.set(SubNode::value(1).into(), one);
-        assert_eq!(versions.newest(output), one);
-        versions.set(SubNode::STATE.into(), two);
-        versions.set(SubNode::ERROR.into(), three);
-        assert_eq!(versions.newest(output), three);
-        // The state or the error stamp alone loads its own slot.
-        assert_eq!(versions.newest(SubNode::STATE.into()), two);
-        assert_eq!(versions.newest(SubNode::ERROR.into()), three);
-        // The error stamp's own slot, not the newest stabilized stamp's, which the state stamp moved after it.
-        let later: Arc<SubNodeStamps> = SubNodeStamps::new(1, false);
-        let (early, late): (Stamp, Stamp) = (crate::engine::graph::ids::stamp(), crate::engine::graph::ids::stamp());
-        later.set(SubNode::ERROR.into(), early);
-        later.set(SubNode::STATE.into(), late);
-        assert_eq!(later.newest(SubNode::ERROR.into()), early);
-        // A sub-node newer than the stabilized stamp, and one the read does not name.
-        versions.set(SubNode::value(1).into(), four);
-        assert_eq!(versions.newest(output), four);
-        versions.set(SubNode::value(0).into(), crate::engine::graph::ids::stamp());
-        assert_eq!(versions.newest(output), four);
+        assert!(versions.stamp(SubNode::STATE) < anew);
+        assert_eq!(versions.stamp(SubNode::ERROR), anew);
+        // Neither moves the own value, which the record does not stamp.
+        assert_eq!(versions.stamp(SubNode::NODE), Stamp::NONE);
     }
 }

@@ -211,13 +211,13 @@ async fn a_dependency_moved_to_another_output_of_one_host_node_makes_a_new_node(
     drop(first);
 }
 
-lithia::__lita_access!("a9db1e1b");
+lithia::__lita_access!("c68d54d8");
 
 /// Two sub-nodes of a pair: value 0 for `.0`, value 1 for `.1`.
 fn pair_diff(old: &(u32, u32), new: &(u32, u32)) -> lithia_access::SubNodeSet {
     let first: lithia_access::SubNodeSet =
-        if old.0 != new.0 { lithia_access::SubNode::value(0).into() } else { lithia_access::SubNodeSet::EMPTY };
-    if old.1 != new.1 { first.with(lithia_access::SubNode::value(1)) } else { first }
+        if old.0 != new.0 { lithia_access::SubNode::part(0).into() } else { lithia_access::SubNodeSet::EMPTY };
+    if old.1 != new.1 { first.with(lithia_access::SubNode::part(1)) } else { first }
 }
 
 /// Masks a crate gives a keyed node are compared when a creation refreshes it: told to read another sub-node of its
@@ -233,7 +233,7 @@ async fn a_keyed_node_a_crate_gives_other_masks_is_made_anew() {
         let at: u8 = if first { 0 } else { 1 };
         Some(node!(
             |pair| if *first { pair.get().0 } else { pair.get().1 },
-            { key: 0u8, __layer: move |o: Options<u32>| lithia_access::reads(o, &[SubNode::value(at).into()]) },
+            { key: 0u8, __layer: move |o: Options<u32>| lithia_access::reads(o, &[&[SubNode::part(at)]]) },
         ))
     });
     lithia::flush().await;
@@ -261,7 +261,7 @@ async fn a_keyed_node_is_reclaimed_only_where_a_crate_reads_for_it_as_before() {
             |pair| pair.get().0,
             // No masks given at 9, and a mask of that value's sub-node otherwise.
             { key: 0u8, __layer: move |o: Options<u32>| {
-                if at == 9 { o } else { lithia_access::reads(o, &[SubNode::value(at).into()]) }
+                if at == 9 { o } else { lithia_access::reads(o, &[&[SubNode::part(at)]]) }
             } },
         ))
     });
@@ -698,7 +698,7 @@ async fn a_keyed_node_with_equal_captures_a_crate_gives_other_masks_is_made_anew
         let at: u8 = if *use_first.get() { 0 } else { 1 };
         Some(node!(
             |pair| pair.get().0 + pair.get().1,
-            { key: 0u8, __layer: move |o: Options<u32>| lithia_access::reads(o, &[SubNode::value(at).into()]) },
+            { key: 0u8, __layer: move |o: Options<u32>| lithia_access::reads(o, &[&[SubNode::part(at)]]) },
         ))
     });
     lithia::flush().await;

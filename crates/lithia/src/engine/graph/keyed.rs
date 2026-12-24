@@ -10,14 +10,13 @@ use std::hash::{DefaultHasher, Hash, Hasher};
 use std::sync::Arc;
 
 use crate::Site;
-use crate::access::sub_nodes::{SubNode, SubNodeSet};
+use crate::access::sub_nodes::SubNode;
 use crate::api::handle::{NodeHandle, Part};
 use crate::engine::graph::header::Header;
 use crate::engine::graph::ids::NodeId;
 use crate::engine::graph::node::{NodeRef, WeakNodeRef};
-use crate::engine::graph::outputs::{own_value, sub_node_of};
+use crate::engine::graph::parts::Edge;
 use crate::engine::graph::sched::Sched;
-use crate::engine::graph::sub_nodes::{Read, SubNodeRecord, SubNodeStamps, WHOLE};
 
 /// A key's hash, mixed with its site's address; equal keys at one site hash alike.
 pub(crate) type KeyHash = u64;
@@ -238,73 +237,55 @@ pub(crate) fn is_duplicate(node: &NodeRef, alike: &[NodeRef]) -> bool {
     alike.iter().any(|other: &NodeRef| has_key(other, key.hash, &*key.value))
 }
 
-/// One parent's read: the sub-nodes a creation reads of it, and that parent's stamps.
-pub(crate) type ParentRead<'a> = Option<(SubNodeSet, &'a Arc<SubNodeStamps>)>;
-/// What a creation reads of each parent, by parent index; four parents inline.
-pub(crate) type ReadMasks<'a> = smallvec::SmallVec<[ParentRead<'a>; 4]>;
+/// A creation's edges, sorted; four inline.
+pub(crate) type Edges = smallvec::SmallVec<[Edge; 4]>;
 
-/// The ids of the nodes `deps` depend on, sorted and distinct: a new node's parents, by index.
-pub(crate) fn parent_ids(deps: &[NodeHandle]) -> smallvec::SmallVec<[NodeId; 4]> {
-    let mut ids: smallvec::SmallVec<[NodeId; 4]> = deps.iter().map(|dep: &NodeHandle| dep.0.header().id).collect();
-    ids.sort_unstable();
-    ids.dedup();
-    ids
-}
-
-/// The sub-nodes `deps` read of each parent in `parent_ids`, or those `given` names, one mask per dependency
-/// (spec §7.6); node creation and a keyed lookup both use it (spec §10.1, Keyed nodes).
-pub(crate) fn read_masks<'a>(
-    parent_ids: &[NodeId],
-    deps: &'a [NodeHandle],
-    given: Option<&[SubNodeSet]>,
-) -> ReadMasks<'a> {
-    // Dependencies on one parent merge into its read. Every node has stamps, so a child keeps those of each parent and
-    // filters each release on its own side. A dependency reads its parent's value, an output's if it names one, unless
-    // it reads the parent's state or error: a state or error stabilized with a raised carry is no change to a reader of
-    // values, and a change of value none to a reader of the state or the error (spec §3.4, §7.6, State and error
-    // stamps). A crate's masks name what each dependency reads; any value they name of a parent without sub-nodes of
-    // its own is its value.
-    if let Some(masks) = given {
-        assert_eq!(masks.len(), deps.len(), "lithia: one sub-node mask per dependency");
+/// The edges `deps` make, each a parent and the sub-node read of it, sorted and distinct, or those `given` names, a
+/// list per dependency (spec §7.6); node creation and a keyed lookup both use it (spec §10.1, Keyed nodes).
+pub(crate) fn edges_of(deps: &[NodeHandle], given: Option<&[Vec<SubNode>]>) -> Edges {
+    // A dependency reads its parent's own value, an output's if it names one, its state or its error: each is an edge
+    // of its own, and two dependencies on one sub-node are one edge. A crate's lists name what each dependency reads;
+    // a part they name that the parent lacks is its own value, as is a list naming nothing.
+    if let Some(lists) = given {
+        assert_eq!(lists.len(), deps.len(), "lithia: one list of sub-nodes per dependency");
     }
-    let mut reads: ReadMasks<'a> = smallvec::smallvec![None; parent_ids.len()];
+    let mut edges: Edges = Edges::new();
     for (at, dep) in deps.iter().enumerate() {
-        let header: &'a Header = dep.0.header();
-        let Ok(index) = parent_ids.binary_search(&header.id) else { continue };
-        let versions: &'a Arc<SubNodeStamps> = &header.stamps;
-        let mask: SubNodeSet = match (given, dep.2, dep.1) {
-            (Some(masks), _, _) => masks[at],
-            (None, Part::State, _) => SubNode::STATE.into(),
-            (None, Part::Error, _) => SubNode::ERROR.into(),
-            (None, Part::Value, Some(output)) => sub_node_of(output),
-            (None, Part::Value, None) if !header.outputs().is_empty() => own_value(),
-            (None, Part::Value, None) => versions.all(),
-        };
-        let mask: SubNodeSet = if !versions.own() && !mask.intersection(SubNodeSet::VALUES).is_empty() {
-            mask.union(versions.all())
-        } else {
-            mask
-        };
-        let read: &mut (SubNodeSet, &'a Arc<SubNodeStamps>) = reads[index].get_or_insert((SubNodeSet::EMPTY, versions));
-        read.0 = read.0.union(mask.intersection(versions.all().union(SubNodeSet::STATE_AND_ERROR)));
-    }
-    // Every sub-node and neither the state nor the error stamp: a whole read, which tests the version alone.
-    for (mask, versions) in reads.iter_mut().flatten() {
-        if *mask == versions.all() {
-            *mask = WHOLE;
+        let header: &Header = dep.0.header();
+        let parent: NodeId = header.id;
+        match given {
+            Some(lists) if !lists[at].is_empty() => {
+                edges.extend(
+                    lists[at].iter().map(|sub_node: &SubNode| Edge { parent, sub_node: known(header, *sub_node) }),
+                );
+            }
+            Some(_) => edges.push(Edge { parent, sub_node: SubNode::NODE }),
+            None => {
+                let sub_node: SubNode = match (dep.2, dep.1) {
+                    (Part::State, _) => SubNode::STATE,
+                    (Part::Error, _) => SubNode::ERROR,
+                    (Part::Value, Some(output)) => SubNode::part_at(output),
+                    (Part::Value, None) => SubNode::NODE,
+                };
+                edges.push(Edge { parent, sub_node });
+            }
         }
     }
-    reads
+    edges.sort_unstable();
+    edges.dedup();
+    edges
 }
 
-/// Whether `header` reads of each of its parents what `masks` name: a node that would read other sub-nodes of one
-/// is never reclaimed, as its parents' subscriber entries hold what it reads (spec §10.1, Keyed nodes).
-pub(crate) fn same_reads(header: &Header, masks: &ReadMasks<'_>) -> bool {
-    let reads: &[Option<Read>] = header.sub_nodes.as_deref().map_or(&[], |sub_nodes: &SubNodeRecord| &sub_nodes.reads);
-    reads.len() == masks.len()
-        && reads.iter().zip(masks).all(|(read, mask): (&Option<Read>, &ParentRead<'_>)| {
-            read.as_ref().map(|read: &Read| read.mask) == mask.map(|(mask, _): (SubNodeSet, &Arc<SubNodeStamps>)| mask)
-        })
+/// `sub_node` as `header`'s node has it: a part it lacks is its own value.
+fn known(header: &Header, sub_node: SubNode) -> SubNode {
+    let parts: u32 = match header.outputs() {
+        [] => u32::from(header.stamps.parts()),
+        outputs => u32::try_from(outputs.len()).unwrap_or(u32::MAX),
+    };
+    match sub_node.part_index() {
+        Some(index) if index >= parts => SubNode::NODE,
+        _ => sub_node,
+    }
 }
 
 /// Whether a reclaimed node's body may write the same nodes, `captured`, as the new creation's would.

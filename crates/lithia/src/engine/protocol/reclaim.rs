@@ -14,9 +14,10 @@ use crate::NodeValue;
 use crate::api::options::{Equals, Policies};
 use crate::engine::context;
 use crate::engine::graph::header::Header;
-use crate::engine::graph::ids::{NodeId, RunId};
-use crate::engine::graph::keyed::{Inputs, KeyDetector, ReadMasks, has_key, same_reads};
+use crate::engine::graph::ids::RunId;
+use crate::engine::graph::keyed::{Inputs, KeyDetector, has_key};
 use crate::engine::graph::node::{BodySlot, NodeRef, TypedNodeRef};
+use crate::engine::graph::parts::Edge;
 use crate::engine::graph::parts::Keyed;
 use crate::engine::graph::place::Place;
 use crate::engine::graph::sched::{CreatorState, SchedGuard};
@@ -31,15 +32,10 @@ pub(crate) fn creator() -> Option<NodeRef> {
     run.node.upgrade()
 }
 
-/// Reclaims the creator's held-over node with this key, site, value type, policies, parents and reads of them
-/// (`masks`) into the current generation's keyed set; the site decides its parts (spec §10.1, Keyed nodes).
-pub(crate) fn reclaim(
-    key: KeyDetector<'_>,
-    value_type: TypeId,
-    shape: &Policies,
-    parent_ids: &[NodeId],
-    masks: &ReadMasks<'_>,
-) -> Option<NodeRef> {
+/// Reclaims the creator's held-over node with this key, site, value type, policies and edges, the parents and the
+/// sub-nodes it reads of them, into the current generation's keyed set; the site decides its parts (spec §10.1, Keyed
+/// nodes).
+pub(crate) fn reclaim(key: KeyDetector<'_>, value_type: TypeId, shape: &Policies, edges: &[Edge]) -> Option<NodeRef> {
     let KeyDetector { site, hash, value } = key;
     let creator: NodeRef = creator()?;
     let header: &Header = creator.header();
@@ -48,9 +44,8 @@ pub(crate) fn reclaim(
             && candidate.keyed().is_some_and(|keyed: &Keyed| keyed.value_type == value_type)
             && candidate.shape == *shape
             && !candidate.is_ghost()
-            && *candidate.parent_ids() == *parent_ids
             // Its parents' subscriber entries hold what it reads of each, so a refresh cannot change it.
-            && (candidate.reads_given() || same_reads(candidate, masks))
+            && *candidate.edges() == *edges
     };
     loop {
         let (candidates, created): (Vec<NodeRef>, Vec<NodeRef>) = {

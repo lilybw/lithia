@@ -7,18 +7,19 @@ use std::sync::Arc;
 use std::sync::atomic::Ordering;
 
 use crate::Site;
-use crate::access::sub_nodes::SubNodeSet;
+use crate::access::sub_nodes::SubNode;
 use crate::engine::graph::epoch::Epoch;
 use crate::engine::graph::header::Header;
 use crate::engine::graph::ids::{EpochId, NodeId, RunId, Stamp};
-use crate::engine::graph::node::{Children, NodeRef, WeakNodeRef};
+use crate::engine::graph::node::{Children, NodeRef, Readers, WeakNodeRef};
 use crate::engine::graph::sched::entries::{Entries, Entry, RunReason};
 use crate::engine::graph::sched::run_slot::{RunSlot, Served, ServedList, merge_served};
-use crate::engine::graph::sched::subscribers::{Subscriber, Subscribers};
+use crate::engine::graph::sched::subscribers::{Subscribers, Subscription};
 use crate::engine::graph::sched::waves::Wave;
 use crate::engine::graph::sched::{LetGo, Sched};
 use crate::engine::graph::scope::Scope;
 use crate::engine::graph::sets::WriterSet;
+use crate::engine::graph::sub_nodes::SubNodesChanged;
 use crate::engine::run::control::RunControl;
 
 std::thread_local! {
@@ -43,7 +44,7 @@ fn written(sched: &mut Sched, scope: &Arc<Scope>, count: usize) -> Vec<Arc<Epoch
             epoch: Arc::downgrade(epoch),
             id: epoch.id,
             stamp: Stamp::NONE,
-            sub_nodes: SubNodeSet::ALL,
+            sub_nodes: SubNodesChanged::Every,
             reframed: false,
         });
     }
@@ -94,9 +95,9 @@ fn dangling() -> WeakNodeRef {
     crate::engine::graph::node::dangling()
 }
 
-/// The ids the list holds, removed ones not yet dropped included.
+/// The ids the list holds, once per edge, removed ones not yet dropped included.
 fn ids(subscribers: &Subscribers) -> Vec<NodeId> {
-    subscribers.list.iter().map(|(id, _): &(NodeId, Option<Subscriber>)| *id).collect()
+    subscribers.list.iter().map(|(key, _): &(Subscription, Option<WeakNodeRef>)| key.child).collect()
 }
 
 #[test]
@@ -105,7 +106,7 @@ fn subscribers_freed_in_any_order_leave_a_short_list() {
     let mut subscribers: Subscribers = Subscribers::new();
     let ids: Vec<NodeId> = (0..COUNT).map(|_: usize| crate::engine::graph::ids::next_node_id()).collect();
     for id in &ids {
-        subscribers.insert(*id, dangling(), SubNodeSet::ALL);
+        subscribers.insert(*id, SubNode::NODE, dangling());
     }
     // Every other one, from the end: marked, and compacted before marks outnumber the rest.
     for id in ids.iter().rev().step_by(2) {
@@ -115,7 +116,7 @@ fn subscribers_freed_in_any_order_leave_a_short_list() {
     assert!(!subscribers.remove(ids[COUNT - 1]), "removed twice");
     assert!(subscribers.list.len() <= COUNT, "{} entries", subscribers.list.len());
     // A removed id linked again takes its place back.
-    subscribers.insert(ids[COUNT - 1], dangling(), SubNodeSet::ALL);
+    subscribers.insert(ids[COUNT - 1], SubNode::NODE, dangling());
     assert!(subscribers.remove(ids[COUNT - 1]));
     assert!(!subscribers.is_empty());
     // Freed children are pruned as the live ones are taken.
@@ -124,21 +125,39 @@ fn subscribers_freed_in_any_order_leave_a_short_list() {
 }
 
 #[test]
-fn a_change_visits_only_the_subscribers_reading_it() {
-    use crate::access::sub_nodes::SubNode;
+fn a_change_visits_only_the_edges_to_the_sub_nodes_it_changed() {
     let mut subscribers: Subscribers = Subscribers::new();
     let [a, b, c, d]: [NodeId; 4] = std::array::from_fn(|_: usize| crate::engine::graph::ids::next_node_id());
-    subscribers.insert(a, dangling(), SubNode::value(0).into());
-    subscribers.insert(b, dangling(), SubNode::value(1).into());
-    subscribers.insert(c, dangling(), SubNodeSet::ALL);
-    subscribers.insert(d, dangling(), SubNode::value(1).into());
+    let (first, second): (SubNode, SubNode) = (SubNode::part_at(0), SubNode::part_at(1));
+    subscribers.insert(a, first, dangling());
+    subscribers.insert(b, second, dangling());
+    subscribers.insert(c, first, dangling());
+    subscribers.insert(c, second, dangling());
+    subscribers.insert(d, second, dangling());
     assert!(subscribers.remove(d) && ids(&subscribers).contains(&d), "marked, not yet dropped");
-    // Visiting prunes a freed subscriber; one reading only unchanged sub-nodes is not visited, so it stays;
+    // Visiting prunes a freed child's edges; an edge to an unchanged sub-node is not visited, so it stays;
     // a removed one goes in the same walk.
-    assert!(subscribers.reading(SubNode::value(0).into()).is_empty());
-    assert_eq!(ids(&subscribers), vec![b]);
+    assert!(subscribers.reading(&SubNodesChanged::one(first)).is_empty());
+    assert_eq!(ids(&subscribers), vec![b, c]);
     assert!(!subscribers.is_empty());
     assert!(subscribers.live().is_empty() && subscribers.is_empty());
+}
+
+#[test]
+fn a_child_reading_several_sub_nodes_has_an_edge_to_each_and_is_one_child() {
+    use crate::api::handle::Readable;
+    let node: crate::api::handle::SourceHandle<u32> = source();
+    let strong: NodeRef = node.__lithia_node().0;
+    let mut subscribers: Subscribers = Subscribers::new();
+    let id: NodeId = crate::engine::graph::ids::next_node_id();
+    for sub_node in [SubNode::part_at(2), SubNode::STATE, SubNode::part_at(0)] {
+        subscribers.insert(id, sub_node, Arc::downgrade(&strong));
+    }
+    let every: Readers = subscribers.reading(&SubNodesChanged::Every);
+    let reached: Vec<SubNode> = every.iter().map(|(_, sub_node): &(NodeRef, SubNode)| *sub_node).collect();
+    assert_eq!(reached, vec![SubNode::STATE, SubNode::part_at(0), SubNode::part_at(2)], "in sub-node order");
+    assert_eq!(subscribers.live().len(), 1, "one child");
+    assert!(subscribers.remove(id) && subscribers.is_empty(), "removed with every edge");
 }
 
 #[test]
@@ -150,7 +169,7 @@ fn subscribers_stay_in_id_order() {
         crate::engine::graph::ids::next_node_id(),
     );
     for id in [c, a, b] {
-        subscribers.insert(id, dangling(), SubNodeSet::ALL);
+        subscribers.insert(id, SubNode::NODE, dangling());
     }
     assert_eq!(ids(&subscribers), vec![a, b, c]);
     assert!(subscribers.remove(b) && !subscribers.remove(b));
@@ -178,11 +197,11 @@ fn readers_of_a_change_are_gathered_into_a_list_sized_once() {
     let nodes: Vec<crate::api::handle::SourceHandle<u32>> = (0..MOST).map(|_: usize| source()).collect();
     let mut subscribers: Subscribers = Subscribers::new();
     for (at, node) in nodes.iter().enumerate() {
-        let reads: SubNodeSet = if at % 3 == 0 { SubNodeSet::ALL } else { SubNodeSet::STATE_AND_ERROR };
-        subscribers.insert(crate::engine::graph::ids::next_node_id(), Arc::downgrade(&node.__lithia_node().0), reads);
+        let reads: SubNode = if at % 3 == 0 { SubNode::NODE } else { SubNode::STATE };
+        subscribers.insert(crate::engine::graph::ids::next_node_id(), reads, Arc::downgrade(&node.__lithia_node().0));
     }
-    // A third read values, 22 of 64: exactly that many, never a doubled guess of 32.
-    let readers: Children = subscribers.reading(SubNodeSet::VALUES);
+    // A third read the value, 22 of 64: exactly that many, never a doubled guess of 32.
+    let readers: Readers = subscribers.reading(&SubNodesChanged::one(SubNode::NODE));
     assert_eq!((readers.len(), readers.capacity()), (22, 22));
 }
 
@@ -195,7 +214,7 @@ fn live_children_are_gathered_into_a_list_sized_once() {
         let mut subscribers: Subscribers = Subscribers::new();
         for node in &nodes[..count] {
             let strong: NodeRef = node.__lithia_node().0;
-            subscribers.insert(crate::engine::graph::ids::next_node_id(), Arc::downgrade(&strong), SubNodeSet::ALL);
+            subscribers.insert(crate::engine::graph::ids::next_node_id(), SubNode::NODE, Arc::downgrade(&strong));
         }
         let live: Children = subscribers.live();
         assert_eq!(live.len(), count);
@@ -206,7 +225,7 @@ fn live_children_are_gathered_into_a_list_sized_once() {
     let mut subscribers: Subscribers = Subscribers::new();
     let linked: Vec<NodeId> = (0..8).map(|_: usize| crate::engine::graph::ids::next_node_id()).collect();
     for (id, node) in linked.iter().zip(&nodes) {
-        subscribers.insert(*id, Arc::downgrade(&node.__lithia_node().0), SubNodeSet::ALL);
+        subscribers.insert(*id, SubNode::NODE, Arc::downgrade(&node.__lithia_node().0));
     }
     assert!(linked[..3].iter().all(|id: &NodeId| subscribers.remove(*id)));
     assert_eq!((subscribers.list.len(), subscribers.len()), (8, 5));
@@ -381,21 +400,26 @@ fn the_unreleased_record_for_an_epoch_is_a_runs_or_the_handovers() {
 }
 
 #[test]
-fn children_reading_a_change_are_those_that_read_a_sub_node_it_changed() {
-    use crate::access::sub_nodes::SubNode;
+fn the_readers_of_a_change_are_the_edges_to_a_sub_node_it_changed() {
     let nodes: Vec<crate::api::handle::SourceHandle<u32>> = (0..3).map(|_: usize| source()).collect();
     let mut sched: Box<Sched> = new_sched();
-    let reads: [SubNodeSet; 3] = [SubNode::value(0).into(), SubNode::value(1).into(), SubNodeSet::ALL];
+    let (first, second): (SubNode, SubNode) = (SubNode::part_at(0), SubNode::part_at(1));
+    let reads: [&[SubNode]; 3] = [&[first], &[second], &[first, second]];
     let ids: Vec<NodeId> =
         nodes.iter().map(|node: &crate::api::handle::SourceHandle<u32>| node.node.header().id).collect();
     for ((node, id), reads) in nodes.iter().zip(&ids).zip(reads) {
-        sched.subscribers.insert(*id, Arc::downgrade(&node.node.erased()), reads);
+        for sub_node in reads {
+            sched.subscribers.insert(*id, *sub_node, Arc::downgrade(&node.node.erased()));
+        }
     }
-    let of = |children: Children| -> Vec<NodeId> { children.iter().map(|child: &NodeRef| child.header().id).collect() };
-    assert_eq!(of(sched.children_reading(SubNodeSet::ALL)), ids);
-    assert_eq!(of(sched.children_reading(SubNode::value(0).into())), vec![ids[0], ids[2]]);
-    assert_eq!(of(sched.children_reading(SubNode::value(1).into())), vec![ids[1], ids[2]]);
-    assert_eq!(of(sched.children()), ids);
+    let of = |readers: Readers| -> Vec<NodeId> {
+        readers.iter().map(|(child, _): &(NodeRef, SubNode)| child.header().id).collect()
+    };
+    assert_eq!(of(sched.readers(&SubNodesChanged::Every)), vec![ids[0], ids[1], ids[2], ids[2]]);
+    assert_eq!(of(sched.readers(&SubNodesChanged::one(first))), vec![ids[0], ids[2]]);
+    assert_eq!(of(sched.readers(&SubNodesChanged::one(second))), vec![ids[1], ids[2]]);
+    let children: Children = sched.children();
+    assert_eq!(children.iter().map(|child: &NodeRef| child.header().id).collect::<Vec<NodeId>>(), ids);
 }
 
 #[test]
@@ -445,18 +469,18 @@ fn opening_an_entry_frames_it_and_decides_an_upgraded_one_again() {
     // An entry an uncounted release opened and a run decided: framing it takes its ready mark back.
     let (unframed, entry_unframed): (Arc<Epoch>, Entry) = entry(&scope, RunReason::RUNNABLE, false);
     sched.body_run_state().entries.get_or_insert_with(unframed.id, || entry_unframed);
-    let (opened_entry, children): (&mut Entry, Option<Children>) = sched.open_entry(&unframed);
+    let (opened_entry, children): (&mut Entry, Option<Readers>) = sched.open_entry(&unframed);
     assert!(opened_entry.framed && !opened_entry.due.contains(RunReason::RUNNABLE));
     assert!(children.is_some(), "its children were not counted");
     // An entry already framed keeps what it was decided.
     let (framed, entry_framed): (Arc<Epoch>, Entry) = entry(&scope, RunReason::RUNNABLE, true);
     sched.body_run_state().entries.get_or_insert_with(framed.id, || entry_framed);
-    let (kept, children): (&mut Entry, Option<Children>) = sched.open_entry(&framed);
+    let (kept, children): (&mut Entry, Option<Readers>) = sched.open_entry(&framed);
     assert!(kept.framed && kept.due.contains(RunReason::RUNNABLE));
     assert!(children.is_none());
     // A new entry is opened framed, counted for its children, with no ready mark.
     let fresh: Arc<Epoch> = Epoch::root(&scope);
-    let (opened, children): (&mut Entry, Option<Children>) = sched.open_entry(&fresh);
+    let (opened, children): (&mut Entry, Option<Readers>) = sched.open_entry(&fresh);
     assert!(opened.framed && !opened.due.contains(RunReason::RUNNABLE));
     assert!(children.is_some());
     // A run owing the epoch that counted its children leaves none to count.
@@ -464,7 +488,7 @@ fn opening_an_entry_frames_it_and_decides_an_upgraded_one_again() {
     let mut record: Served = owed(&counted, false);
     record.framed = true;
     sched.body_run_state().run = Some(slot(list(vec![record]), false));
-    let (_, children): (&mut Entry, Option<Children>) = sched.open_entry(&counted);
+    let (_, children): (&mut Entry, Option<Readers>) = sched.open_entry(&counted);
     assert!(children.is_none());
 }
 
@@ -567,21 +591,21 @@ fn a_subscriber_linked_again_replaces_its_entry_and_takes_back_its_mark() {
     let mut subscribers: Subscribers = Subscribers::new();
     let [a, b, c]: [NodeId; 3] = std::array::from_fn(|_: usize| crate::engine::graph::ids::next_node_id());
     for id in [a, b, c] {
-        subscribers.insert(id, dangling(), SubNodeSet::ALL);
+        subscribers.insert(id, SubNode::NODE, dangling());
     }
-    // The last id again is the same subscriber, not a second one.
-    subscribers.insert(c, dangling(), SubNodeSet::ALL);
+    // The last edge again is the same, not a second one.
+    subscribers.insert(c, SubNode::NODE, dangling());
     assert_eq!((ids(&subscribers), subscribers.len()), (vec![a, b, c], 3));
     // One marked removed, linked again: no longer removed.
     assert!(subscribers.remove(a));
     assert_eq!((subscribers.list.len(), subscribers.len()), (3, 2));
-    subscribers.insert(a, dangling(), SubNodeSet::ALL);
+    subscribers.insert(a, SubNode::NODE, dangling());
     assert_eq!((subscribers.list.len(), subscribers.len(), subscribers.removed), (3, 3, 0));
     // An id that sorts between two is placed there.
     let mut sparse: Subscribers = Subscribers::new();
-    sparse.insert(a, dangling(), SubNodeSet::ALL);
-    sparse.insert(c, dangling(), SubNodeSet::ALL);
-    sparse.insert(b, dangling(), SubNodeSet::ALL);
+    sparse.insert(a, SubNode::NODE, dangling());
+    sparse.insert(c, SubNode::NODE, dangling());
+    sparse.insert(b, SubNode::NODE, dangling());
     assert_eq!(ids(&sparse), vec![a, b, c]);
 }
 

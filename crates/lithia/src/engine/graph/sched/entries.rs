@@ -8,10 +8,11 @@ use std::sync::Arc;
 use crate::Site;
 use crate::engine::graph::epoch::Epoch;
 use crate::engine::graph::ids::{EpochId, Stamp};
-use crate::engine::graph::node::Children;
+use crate::engine::graph::node::Readers;
 use crate::engine::graph::sched::run_slot::Served;
 use crate::engine::graph::sched::{RunSchedule, Sched};
 use crate::engine::graph::sets::{ParentMask, WriterSet};
+use crate::engine::graph::sub_nodes::SubNodesChanged;
 
 /// A node's open entries in ascending epoch order; most nodes hold none or one at a time.
 #[derive(Default)]
@@ -169,9 +170,9 @@ impl Entry {
 }
 
 impl Sched {
-    /// The entry for `epoch`, framed, opened with one of its tokens if there is none; with the children
-    /// to frame in it unless an entry or a run owing the epoch counted them already (spec §7.2).
-    pub(crate) fn open_entry(&mut self, epoch: &Arc<Epoch>) -> (&mut Entry, Option<Children>) {
+    /// The entry for `epoch`, framed, opened with one of its tokens if there is none; with the edges of its children
+    /// to frame in it, to every sub-node, unless an entry or a run owing the epoch counted them already (spec §7.2).
+    pub(crate) fn open_entry(&mut self, epoch: &Arc<Epoch>) -> (&mut Entry, Option<Readers>) {
         let opened: bool = !self.body_run_state().entries.contains_key(&epoch.id);
         if opened {
             epoch.open_token();
@@ -179,13 +180,13 @@ impl Sched {
         // An entry an uncounted release opened, and a run owing the epoch through one, counted no
         // child: framing marks them framed and goes on below (spec §7.2, Framing).
         let upgrade: bool = self.body_run_state().entries.get(&epoch.id).is_none_or(|entry: &Entry| !entry.framed);
-        let framed: Option<Children> = if upgrade {
+        let framed: Option<Readers> = if upgrade {
             let counted: Option<bool> = self.body_run_state().owed_mut(epoch.id).map(|record: &mut Served| {
                 let was: bool = record.framed;
                 record.framed = true;
                 was
             });
-            (counted != Some(true)).then(|| self.children())
+            (counted != Some(true)).then(|| self.readers(&SubNodesChanged::Every))
         } else {
             None
         };

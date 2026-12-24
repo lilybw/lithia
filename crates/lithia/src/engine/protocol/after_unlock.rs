@@ -10,7 +10,7 @@ use crate::engine::diag::Diag;
 use crate::engine::graph::epoch::{Epoch, Tokens};
 use crate::engine::graph::header::Header;
 use crate::engine::graph::ids::{EpochId, NodeId, Stamp};
-use crate::engine::graph::node::{Children, NodeRef};
+use crate::engine::graph::node::{NodeRef, Readers};
 use crate::engine::graph::sched::entries::{Entries, Entry};
 use crate::engine::graph::sched::run_slot::{RunSlot, Served};
 use crate::engine::graph::sched::{LetGo, RunSchedule, Sched, SchedGuard};
@@ -27,11 +27,10 @@ pub(crate) type Spawns = smallvec::SmallVec<[NodeRef; 1]>;
 
 /// A parent telling its waiting children that it settled an epoch.
 pub(crate) struct Release {
-    pub(super) from: NodeId,
-    /// The parent, held until the release is carried out unless the step's caller holds it (spec §10.1).
-    pub(super) hold: Option<NodeRef>,
-    /// The parent's subscribers when the release was gathered: those its obligation counted.
-    pub(super) children: Children,
+    /// The parent, held until the release is carried out, whose sub-nodes' stamps each edge takes (spec §7.6, §10.1).
+    pub(super) from: NodeRef,
+    /// The edges to the parent's sub-nodes when the release was gathered: those its obligation counted.
+    pub(super) readers: Readers,
     /// The epoch released; the entries a counted release reaches hold it.
     pub(super) epoch: EpochId,
     /// Change stamp to compare against each child's last run, or 0.
@@ -44,13 +43,11 @@ pub(crate) struct Release {
 }
 
 impl Release {
-    /// A run's record released as it stands; `address_releases` fills in the children. The step
-    /// that gathers it is its node's own, whose caller holds the node until the step is drained.
+    /// A run's record released as it stands; `address_releases` fills in the edges.
     pub(super) fn unaddressed(from: &NodeRef, record: &Served) -> Release {
         Release {
-            from: from.header().id,
-            hold: None,
-            children: Children::new(),
+            from: from.clone(),
+            readers: Readers::new(),
             epoch: record.epoch.id,
             carry: record.carry,
             writers: record.writers.clone(),
@@ -241,12 +238,10 @@ pub(crate) fn drain_deferred(mut work: AfterUnlock) -> Tokens {
         let mut batch: Vec<Release> = Vec::new();
         while !work.releases.is_empty() {
             std::mem::swap(&mut batch, &mut work.releases);
-            for Release { from, hold, children, epoch, carry, writers, origin, uncounted } in batch.drain(..) {
+            for Release { from, readers, epoch, carry, writers, origin, uncounted } in batch.drain(..) {
                 let carry: Carry<'_> = Carry { stamp: carry, uncounted: uncounted.as_ref() };
-                release_children(from, children, epoch, carry, &writers, origin, &mut work);
-                if let Some(node) = hold {
-                    work.keep(node);
-                }
+                release_children(from.header(), readers, epoch, carry, &writers, origin, &mut work);
+                work.keep(from);
             }
         }
         keep_spare(batch);
@@ -402,9 +397,8 @@ mod tests {
         fn release(&self) -> Release {
             let node: NodeRef = self.node();
             Release {
-                from: node.header().id,
-                hold: Some(node),
-                children: Children::new(),
+                from: node,
+                readers: Readers::new(),
                 epoch: self.epochs[0].id,
                 carry: Stamp::NONE,
                 writers: WriterSet::default(),

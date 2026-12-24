@@ -7,7 +7,7 @@
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
 
-use crate::access::sub_nodes::{SubNode, SubNodeSet};
+use crate::access::sub_nodes::SubNode;
 use crate::api::handle::NodeHandle;
 use crate::api::options::disposed::Ghost;
 use crate::api::state::{Failure, State};
@@ -37,15 +37,14 @@ impl Stabilized {
     /// Beside them while a stabilization holds the lock, so no compare without it finds the state stabilized already.
     const BUSY: u32 = 8;
 
-    /// The stamps in which `now` differs from a state of kind `kind` with the error `error`: the state stamp for its
-    /// kind, the error stamp for its error, compared by identity.
-    fn changed(kind: u8, error: Option<&Failure>, now: &Stabilized) -> SubNodeSet {
+    /// Whether `now` differs from a state of kind `kind` with the error `error` in its state's kind and in its error,
+    /// compared by identity: the state's and the error's sub-nodes it changes.
+    fn changed(kind: u8, error: Option<&Failure>, now: &Stabilized) -> (bool, bool) {
         let error: bool = match (error, now.error.as_deref()) {
             (Some(was), Some(is)) => !std::ptr::eq(was, is),
             (was, is) => was.is_some() != is.is_some(),
         };
-        let state: SubNodeSet = if kind != now.kind { SubNode::STATE.into() } else { SubNodeSet::EMPTY };
-        if error { state.with(SubNode::ERROR) } else { state }
+        (kind != now.kind, error)
     }
 
     /// The state a stabilized kind names.
@@ -156,9 +155,9 @@ impl SubNodeStamps {
         crate::engine::sync::seq_cst_handshake();
         let now: Stabilized = now();
         let kind: u8 = u8::try_from(word & Stabilized::KIND).unwrap_or(Stabilized::READY);
-        let changed: SubNodeSet =
+        let (state, error): (bool, bool) =
             self.stabilized_error.with(|error: Option<&Failure>| Stabilized::changed(kind, error, &now));
-        if changed.is_empty() {
+        if !state && !error {
             self.stabilized_kind.store(word, Ordering::SeqCst);
             return Stamp::NONE;
         }
@@ -166,11 +165,15 @@ impl SubNodeStamps {
         // the stamp reads it (spec §11.4 step 5). Under the lock, so the copy changes only where a locked compare would
         // see the change, and busy until the stamp is set: a stabilization that finds it stabilized already then finds
         // its stamp too.
-        let (now_word, error): (u32, Option<Arc<Failure>>) = (now.word(), now.error);
-        let (was, ()): (Option<Arc<Failure>>, ()) = self.stabilized_error.swap_then(error, || ());
+        let (now_word, now_error): (u32, Option<Arc<Failure>>) = (now.word(), now.error);
+        let (was, ()): (Option<Arc<Failure>>, ()) = self.stabilized_error.swap_then(now_error, || ());
         self.stabilized_kind.store(now_word | Stabilized::BUSY, Ordering::SeqCst);
         let stamp: Stamp = ids::stamp();
-        self.set(changed, stamp);
+        for (changed, sub_node) in [(state, SubNode::STATE), (error, SubNode::ERROR)] {
+            if changed {
+                self.set_state_or_error(sub_node, stamp);
+            }
+        }
         self.stabilized_kind.store(now_word, Ordering::SeqCst);
         drop(stabilized);
         drop(was);

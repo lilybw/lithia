@@ -6,10 +6,10 @@
 
 use std::sync::Arc;
 
-use crate::access::sub_nodes::SubNodeSet;
 use crate::engine::graph::epoch::Epoch;
 use crate::engine::graph::ids::{EpochId, Stamp};
 use crate::engine::graph::sched::Sched;
+use crate::engine::graph::sub_nodes::SubNodesChanged;
 
 /// A write delivered without framing: its epoch and the stamp its release carried (spec §7.2).
 pub(crate) struct Wave {
@@ -17,7 +17,7 @@ pub(crate) struct Wave {
     pub(crate) id: EpochId,
     pub(crate) stamp: Stamp,
     /// The sub-nodes the write changed: framed again, it reaches the readers its release reached.
-    pub(crate) sub_nodes: SubNodeSet,
+    pub(crate) sub_nodes: SubNodesChanged,
     /// A link or a seed framed it again: never again, though it stays listed while under way.
     pub(crate) reframed: bool,
 }
@@ -90,7 +90,7 @@ impl Sched {
                     epoch: wave.epoch.clone(),
                     id: wave.id,
                     stamp: wave.stamp,
-                    sub_nodes: wave.sub_nodes,
+                    sub_nodes: wave.sub_nodes.clone(),
                     reframed: true,
                 });
             }

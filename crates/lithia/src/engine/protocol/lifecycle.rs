@@ -13,10 +13,11 @@ use crate::engine::graph::header::{Header, phase};
 use crate::engine::graph::ids;
 use crate::engine::graph::ids::{EpochId, NodeId, RunId, Stamp};
 use crate::engine::graph::lineage::{Lineage, Places};
-use crate::engine::graph::node::{Children, NodeRef};
+use crate::engine::graph::node::{NodeRef, Readers};
 use crate::engine::graph::sched::entries::{Entry, RunReason};
 use crate::engine::graph::sched::run_slot::{RunSlot, Served, ServedList, merge_served};
 use crate::engine::graph::sched::{CreatorState, RunSchedule, Sched, SchedGuard};
+use crate::engine::graph::sub_nodes::SubNodesChanged;
 use crate::engine::protocol::after_unlock::{AfterUnlock, Release, drain, drain_deferred, release_or_fold, wake_gated};
 use crate::engine::protocol::batch::Batch;
 use crate::engine::protocol::deliver::{ServedEpochs, deliver_children, deliver_into, deliver_outside_deferred};
@@ -156,16 +157,16 @@ pub(super) fn close_served(node: &NodeRef, sched: &mut Sched, served: ServedList
     address_releases(sched, work, released);
 }
 
-/// Gives the last `count` releases in `work`, gathered under the lock of `sched`'s node, that
-/// node's live subscribers: the children those obligations counted (spec §11.4, step 4).
+/// Gives the last `count` releases in `work`, gathered under the lock of `sched`'s node, the live edges to that node's
+/// sub-nodes: those its obligations counted (spec §11.4, step 4; §7.6).
 pub(super) fn address_releases(sched: &mut Sched, work: &mut AfterUnlock, count: usize) {
     if count == 0 {
         return;
     }
-    let mut children: Children = sched.children();
+    let mut readers: Readers = sched.readers(&SubNodesChanged::Every);
     let first: usize = work.releases.len() - count;
     for (at, release) in work.releases[first..].iter_mut().enumerate() {
-        release.children = if at + 1 == count { std::mem::take(&mut children) } else { children.clone() };
+        release.readers = if at + 1 == count { std::mem::take(&mut readers) } else { readers.clone() };
     }
 }
 
@@ -843,7 +844,7 @@ mod tests {
             close_served(&node, &mut sched, served, &mut work);
         }
         assert_eq!(work.releases.len(), 2, "one for each epoch not released yet");
-        assert!(work.releases.iter().all(|release: &Release| release.children.len() == 1), "to its one child");
+        assert!(work.releases.iter().all(|release: &Release| release.readers.len() == 1), "to its one child");
         work.spawns.clear();
         drain(work);
         drop(reader);

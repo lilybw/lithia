@@ -7,12 +7,12 @@
 use std::cell::RefCell;
 use std::sync::Arc;
 
-use crate::access::sub_nodes::SubNodeSet;
 use crate::engine::context::{self, Frame, ThreadContext};
 use crate::engine::graph::epoch::Epoch;
 use crate::engine::graph::ids::{NodeId, Stamp};
 use crate::engine::graph::node::{NodeRef, WeakNodeRef};
 use crate::engine::graph::scope::{self, ScopeToken};
+use crate::engine::graph::sub_nodes::SubNodesChanged;
 #[cfg(feature = "test-util")]
 use crate::engine::run::control::RunControl;
 
@@ -26,7 +26,7 @@ pub(crate) struct Deferred {
 
 /// Nodes a batch wrote, each with the stamp it took and the sub-nodes it changed; one is held inline, so
 /// a write from outside lithia, a batch of its own, allocates nothing for it.
-pub(crate) type Changed = smallvec::SmallVec<[(WeakNodeRef, NodeId, Stamp, SubNodeSet); 1]>;
+pub(crate) type Changed = smallvec::SmallVec<[(WeakNodeRef, NodeId, Stamp, SubNodesChanged); 1]>;
 
 /// Writes, node creations, reflows and deferrals made between two batch boundaries.
 #[derive(Default)]
@@ -86,8 +86,9 @@ impl Drop for ClosureCreations {
 }
 
 /// Records a change to a source node, and the sub-nodes it changed, in the current batch, or delivers it at once.
-pub(crate) fn record_write(node: &NodeRef, stamp: Stamp, sub_nodes: SubNodeSet) {
-    let write: (WeakNodeRef, NodeId, Stamp, SubNodeSet) = (Arc::downgrade(node), node.header().id, stamp, sub_nodes);
+pub(crate) fn record_write(node: &NodeRef, stamp: Stamp, sub_nodes: SubNodesChanged) {
+    let write: (WeakNodeRef, NodeId, Stamp, SubNodesChanged) =
+        (Arc::downgrade(node), node.header().id, stamp, sub_nodes);
     let detached: Option<Batch> = context::with_here(|here: ThreadContext<'_>| {
         #[cfg(feature = "test-util")]
         note_written(here, node);

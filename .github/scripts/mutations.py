@@ -54,9 +54,9 @@ MUTATIONS: list[Mutation] = [
         "(equivalent: a child linked in between waits on the written node only through an entry, run or "
         "handover that releases it too; the early release reads the same value, and the later one is ignored)",
         "crates/lithia/src/engine/protocol/deliver.rs",
-        "        for (node, stamp, _) in &writes {\n            let (children, framed): (Children, bool) = counted.next().unwrap_or_default();\n",
-        "        for (node, stamp, _) in &writes {\n            let (_, framed): (Children, bool) = counted.next().unwrap_or_default();\n"
-        "            let children: Children = node.header().subscribers();\n",
+        "        for (node, stamp, _) in &writes {\n            let (readers, framed): (Readers, bool) = counted.next().unwrap_or_default();\n",
+        "        for (node, stamp, _) in &writes {\n            let (_, framed): (Readers, bool) = counted.next().unwrap_or_default();\n"
+        "            let readers: Readers = node.header().readers(&SubNodesChanged::Every);\n",
         "edge", "", caught=False,
     ),
     Mutation(
@@ -273,7 +273,7 @@ MUTATIONS: list[Mutation] = [
     Mutation(
         "W9", "A link under an unframed write not framing it again (Case N under the walk cut-off)",
         "crates/lithia/src/engine/protocol/link.rs",
-        "        for (wave, children) in waves {\n            reframe(&root, &children, wave);\n        }\n",
+        "        for (wave, readers) in waves {\n            reframe(&root, &readers, wave);\n        }\n",
         "        let _ = waves;\n",
         "loom", "case_n_a_join_created_under_an_unframed_write",
     ),
@@ -351,8 +351,8 @@ MUTATIONS: list[Mutation] = [
     Mutation(
         "W21", "A commit taking its stamp after the cell's lock is released, so a run reads the value before it",
         "crates/lithia/src/engine/graph/node.rs",
-        "    let stamp: Stamp = replace(cell, next, shared, displaced, || stamp_version(header, changed));\n",
-        "    let stamp: Stamp = { replace(cell, next, shared, displaced, || Stamp::NONE); stamp_version(header, changed) };\n",
+        "    let stamp: Stamp = replace(cell, next, shared, displaced, || stamp_version(header, &changed));\n",
+        "    let stamp: Stamp = { replace(cell, next, shared, displaced, || Stamp::NONE); stamp_version(header, &changed) };\n",
         "loom", "a_change_read_as_it_lands_reaches_the_end_of_the_chain",
     ),
     Mutation(
@@ -390,46 +390,45 @@ MUTATIONS: list[Mutation] = [
         "P1", "A release of a derived node to a sub-node reader carrying the parent's change whatever sub-nodes it changed "
         "(spec §7.6)",
         "crates/lithia/src/engine/graph/sub_nodes.rs",
-        "                if newest < carry && newest <= ran_at { Stamp::NONE } else { newest.min(carry) }\n",
-        "                if newest < carry && newest <= ran_at { carry } else { carry }\n",
+        "    if !carry.is_some() || (changed < carry && changed <= ran_at) { Stamp::NONE } else { changed.min(carry) }\n",
+        "    if !carry.is_some() || (changed < carry && changed <= ran_at) { carry } else { carry }\n",
         "edge", "a_child_of_a_derived_node_with_sub_nodes_reruns_only_when_its_sub_node_changes",
     ),
     Mutation(
         "P2", "Racing writes into a derived node with two sub-nodes, the same: each sub-node's reader runs again for the "
         "other's change",
         "crates/lithia/src/engine/graph/sub_nodes.rs",
-        "                if newest < carry && newest <= ran_at { Stamp::NONE } else { newest.min(carry) }\n",
-        "                if newest < carry && newest <= ran_at { carry } else { carry }\n",
+        "    if !carry.is_some() || (changed < carry && changed <= ran_at) { Stamp::NONE } else { changed.min(carry) }\n",
+        "    if !carry.is_some() || (changed < carry && changed <= ran_at) { carry } else { carry }\n",
         "loom", "racing_writes_into_a_derived_node_with_sub_nodes_run_each_reader_once",
     ),
     Mutation(
         "P3", "A sub-node reader recovering from its parents' failure rerunning for a change of a sub-node it does not read",
         "crates/lithia/src/engine/protocol/propagate.rs",
-        "            sub_nodes.map_or(changed, |sub_nodes: &SubNodeRecord| sub_nodes.stamp_for(index, changed, ran_at)) > ran_at\n",
-        "            sub_nodes.map_or(changed, |_: &SubNodeRecord| changed) > ran_at\n",
+        "                .any(|edge: &Edge| parent.sub_node_stamp(edge.sub_node) > ran_at)\n",
+        "                .any(|_: &Edge| parent.version.load(Ordering::SeqCst).max(parent.stamps.stabilized_stamp()) > ran_at)\n",
         "edge", "a_recovered_child_ignores_changes_to_sub_nodes_it_does_not_read",
     ),
     Mutation(
         "P4", "A derived node's release that changed no sub-node a reader reads handing it the older change it saw, so its "
         "epoch joins the reader's run",
         "crates/lithia/src/engine/graph/sub_nodes.rs",
-        "                if newest < carry && newest <= ran_at { Stamp::NONE } else { newest.min(carry) }\n",
-        "                newest.min(carry)\n",
+        "    if !carry.is_some() || (changed < carry && changed <= ran_at) { Stamp::NONE } else { changed.min(carry) }\n",
+        "    if !carry.is_some() { Stamp::NONE } else { changed.min(carry) }\n",
         "edge", "a_change_of_one_sub_node_of_a_derived_node_does_not_wait_for_a_reader_of_another",
     ),
     Mutation(
         "P5", "A node never moving its state and error stamps, so no state or error reaches their readers",
         "crates/lithia/src/engine/graph/flicker.rs",
-        "        if changed.is_empty() {\n            self.stabilized_kind.store(word, Ordering::SeqCst);\n",
-        "        if changed.is_empty() || !changed.is_empty() {\n            self.stabilized_kind.store(word, Ordering::SeqCst);\n",
+        "        if !state && !error {\n            self.stabilized_kind.store(word, Ordering::SeqCst);\n",
+        "        if true {\n            self.stabilized_kind.store(word, Ordering::SeqCst);\n",
         "edge", "readers_of_the_state_and_error_stamps_run_when_either_changes",
     ),
     Mutation(
-        "P6", "A reader of a node's value reading its state and error stamps too, so a stabilized state or error reruns "
-        "it",
+        "P6", "A reader of a node's value reading its state and error too, so a stabilized state or error reruns it",
         "crates/lithia/src/engine/graph/keyed.rs",
-        "            (None, Part::Value, None) => versions.all(),\n",
-        "            (None, Part::Value, None) => versions.all().union(SubNodeSet::STATE_AND_ERROR),\n",
+        "                edges.push(Edge { parent, sub_node });\n",
+        "                edges.extend([sub_node, SubNode::STATE, SubNode::ERROR].map(|sub_node: SubNode| Edge { parent, sub_node }));\n",
         "edge", "readers_of_the_state_and_error_stamps_run_when_either_changes",
     ),
     Mutation(
@@ -474,26 +473,31 @@ MUTATIONS: list[Mutation] = [
         "P12", "A dependency on a node's state reading its value, so its reader reruns for each change of the value "
         "(spec §7.6)",
         "crates/lithia/src/engine/graph/keyed.rs",
-        "            (None, Part::State, _) => SubNode::STATE.into(),\n",
-        "            (None, Part::State, _) => versions.all(),\n",
+        "                    (Part::State, _) => SubNode::STATE,\n",
+        "                    (Part::State, _) => SubNode::NODE,\n",
         "edge", "a_reader_of_the_state_reruns_only_when_it_changes_and_one_of_the_error_only_when_that_does",
     ),
     Mutation(
-        "P13", "A plain node's version read from a slot of its own, which a change of its value never stamps (spec §7.6)",
-        "crates/lithia/src/engine/graph/sub_nodes.rs",
-        "        &self.stamps[if self.own { usize::from(self.count) + 2 } else { 0 }]\n",
-        "        &self.stamps[usize::from(self.count) + 2]\n",
-        "lib", "a_plain_record_keeps_its_version_in_its_values_slot",
+        "P13", "The own value's stamp of a node that is no host-node read from a slot of its own, which a change of its "
+        "value never stamps (spec §7.6)",
+        "crates/lithia/src/engine/graph/header.rs",
+        "            (SubNode::NODE, _, None) => self.version.load(Ordering::Acquire),\n",
+        "            (SubNode::NODE, _, None) => self.stamps.stamp(sub_node),\n",
+        "lib", "the_own_value_of_a_node_without_outputs_is_stamped_by_its_version",
     ),
     Mutation(
         "P14", "What a node stabilizes stored after its stamp, so a run whose `ran_at` is past the stamp may read the "
         "state stabilized before (spec §7.6, §11.4 step 5)",
         "crates/lithia/src/engine/graph/flicker.rs",
-        "        let (was, ()): (Option<Arc<Failure>>, ()) = self.stabilized_error.swap_then(error, || ());\n"
+        "        let (was, ()): (Option<Arc<Failure>>, ()) = self.stabilized_error.swap_then(now_error, || ());\n"
         "        self.stabilized_kind.store(now_word | Stabilized::BUSY, Ordering::SeqCst);\n"
-        "        let stamp: Stamp = ids::stamp();\n        self.set(changed, stamp);\n",
-        "        let stamp: Stamp = ids::stamp();\n        self.set(changed, stamp);\n"
-        "        let (was, ()): (Option<Arc<Failure>>, ()) = self.stabilized_error.swap_then(error, || ());\n"
+        "        let stamp: Stamp = ids::stamp();\n"
+        "        for (changed, sub_node) in [(state, SubNode::STATE), (error, SubNode::ERROR)] {\n"
+        "            if changed {\n                self.set_state_or_error(sub_node, stamp);\n            }\n        }\n",
+        "        let stamp: Stamp = ids::stamp();\n"
+        "        for (changed, sub_node) in [(state, SubNode::STATE), (error, SubNode::ERROR)] {\n"
+        "            if changed {\n                self.set_state_or_error(sub_node, stamp);\n            }\n        }\n"
+        "        let (was, ()): (Option<Arc<Failure>>, ()) = self.stabilized_error.swap_then(now_error, || ());\n"
         "        self.stabilized_kind.store(now_word | Stabilized::BUSY, Ordering::SeqCst);\n",
         "loom", "a_reader_of_an_outputs_state_reads_its_hosts_stabilized_state",
     ),
@@ -551,16 +555,16 @@ MUTATIONS: list[Mutation] = [
         "P22", "An output's first emit leaving its host-node's state stamp, so a reader of the output's state sees it "
         "`Pending` until something else reruns it (spec §3.7 rule 5)",
         "crates/lithia/src/engine/graph/node.rs",
-        "    if first {\n        header.stamps.set(",
-        "    if false {\n        header.stamps.set(",
+        "    if first {\n        header.stamps.set_state_or_error(",
+        "    if false {\n        header.stamps.set_state_or_error(",
         "edge", "a_reader_of_an_outputs_state_reruns_at_its_first_emit",
     ),
     Mutation(
         "P23", "A source output's first write released to the readers of its value alone, so a reader of its state "
         "never sees it emitted (spec §3.7 rule 5, §7.6)",
-        "crates/lithia/src/engine/protocol/deliver.rs",
-        "            *sub_nodes = sub_nodes.intersection(SubNodeSet::VALUES.with(SubNode::STATE));\n",
-        "            *sub_nodes = sub_nodes.intersection(SubNodeSet::VALUES);\n",
+        "crates/lithia/src/engine/protocol/write.rs",
+        "                let changed: SubNodesChanged = if first { changed.with(SubNode::STATE) } else { changed };\n",
+        "                let changed: SubNodesChanged = if false { changed.with(SubNode::STATE) } else { changed };\n",
         "edge", "a_reader_of_a_source_outputs_state_reruns_at_its_first_write",
     ),
     Mutation(
@@ -1358,18 +1362,20 @@ MUTATIONS: list[Mutation] = [
         "edge", "a_read_computes_iterates_and_converts_as_its_value",
     ),
     Mutation(
-        "I7", "A keyed lookup ignoring what the creation reads of each parent, so a node reading one output of a "
-        "host-node is refreshed to read another and never reruns on it", "crates/lithia/src/engine/protocol/reclaim.rs",
-        "            && (candidate.reads_given() || same_reads(candidate, masks))\n",
-        "            && (candidate.reads_given() || true)\n",
-        "edge", "a_dependency_moved_to_another_output_of_one_host_node_makes_a_new_node",
+        "P28", "An output's readers taking its host-node's version for the output's own stamp, so they rerun for any "
+        "output's change, as outputs past the sixtieth once did (spec §3.7 rule 6, §7.6)",
+        "crates/lithia/src/engine/graph/header.rs",
+        "                    cell.stamp().load(Ordering::Acquire)\n",
+        "                    self.version.load(Ordering::Acquire).max(cell.stamp().load(Ordering::Acquire))\n",
+        "edge", "a_reader_of_one_output_of_a_derived_host_node_runs_for_its_changes_alone",
     ),
     Mutation(
-        "I8", "A refresh ignoring the masks a crate gives, so a keyed node told to read another sub-node keeps "
-        "reading the first", "crates/lithia/src/expand/create.rs",
-        "    same_targets(header, &captured.0) && (!given || same_reads(header, masks))\n",
-        "    same_targets(header, &captured.0) && (!given || true)\n",
-        "edge", "a_keyed_node_a_crate_gives_other_masks_is_made_anew",
+        "I7", "A keyed lookup comparing parents alone, not what the creation reads of each, so a node reading one output "
+        "of a host-node is refreshed to read another and never reruns on it",
+        "crates/lithia/src/engine/protocol/reclaim.rs",
+        "            && *candidate.edges() == *edges\n",
+        "            && candidate.parent_ids().eq(edges.iter().map(|edge: &Edge| edge.parent))\n",
+        "edge", "a_dependency_moved_to_another_output_of_one_host_node_makes_a_new_node",
     ),
     Mutation(
         "A1", "A reader counted as it is taken, so `node.state().get()` anchors its node and lets it go for nothing "
@@ -1577,10 +1583,11 @@ MUTATIONS: list[Mutation] = [
         "named", "a_sub_graphs_debug_shows_its_name_and_its_nodes_ids_and_no_value",
     ),
     Mutation(
-        "N101", "A keyed node a crate gave masks reclaimed unchanged when its captures are equal and its masks are not",
-        "crates/lithia/src/expand/keyed.rs",
-        "    if node.header().reads_given() && !same_reads(node.header(), masks) {\n",
-        "    if false && node.header().reads_given() && !same_reads(node.header(), masks) {\n",
+        "N101", "What a crate names for each dependency ignored, so a keyed node told to read another part is reclaimed "
+        "unchanged when its captures are equal",
+        "crates/lithia/src/engine/graph/keyed.rs",
+        "            Some(lists) if !lists[at].is_empty() => {\n",
+        "            Some(lists) if false && !lists[at].is_empty() => {\n",
         "edge", "a_keyed_node_with_equal_captures_a_crate_gives_other_masks_is_made_anew",
     ),
     Mutation(

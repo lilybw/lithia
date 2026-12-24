@@ -6,17 +6,19 @@
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
 
+use crate::access::sub_nodes::SubNode;
 use crate::api::options::resilience::{Fails, Resilience};
 use crate::engine::diag::Diag;
 use crate::engine::graph::epoch::Epoch;
 use crate::engine::graph::header::{Header, phase};
 use crate::engine::graph::ids::{EpochId, NodeId, Stamp};
-use crate::engine::graph::node::{Children, NodeRef, Parents};
+use crate::engine::graph::node::{NodeRef, Parents, Readers};
+use crate::engine::graph::parts::Edge;
 use crate::engine::graph::sched::entries::{Entry, RunReason};
 use crate::engine::graph::sched::run_slot::{Served, ServedList, merge_served};
 use crate::engine::graph::sched::{RunSchedule, Sched, SchedGuard};
 use crate::engine::graph::sets::WriterSet;
-use crate::engine::graph::sub_nodes::SubNodeRecord;
+use crate::engine::graph::sub_nodes::{SubNodesChanged, change_for};
 use crate::engine::protocol::after_unlock::{AfterUnlock, Release, drain, wake_gated};
 use crate::engine::sync::MutexGuard;
 use crate::{Failure, Site, State};
@@ -32,21 +34,21 @@ pub(super) struct CutRerun {
     pub(super) writers: WriterSet,
 }
 
-/// Opens an entry on every node downstream of `root` in `epoch`, through `children`, the subscribers
-/// its obligation captured, so each wait counted here is one its parent's release will meet.
-pub(crate) fn frame(root: &Header, children: &[NodeRef], epoch: &Arc<Epoch>, work: &mut AfterUnlock) {
-    let mut stack: Vec<(NodeRef, Children)> = Vec::new();
-    for child in children {
-        if let Some(grandchildren) = frame_child(root, child, epoch) {
+/// Opens an entry on every node downstream of `root` in `epoch`, through `readers`, the edges to its sub-nodes its
+/// obligation captured, so each wait counted here is one its parent's release will meet.
+pub(crate) fn frame(root: &Header, readers: &[(NodeRef, SubNode)], epoch: &Arc<Epoch>, work: &mut AfterUnlock) {
+    let mut stack: Vec<(NodeRef, Readers)> = Vec::new();
+    for (child, sub_node) in readers {
+        if let Some(grandchildren) = frame_child(root, *sub_node, child, epoch) {
             stack.push((child.clone(), grandchildren));
         }
     }
-    // Below the first level each node is held once, taken from its parent's subscriber list: on
+    // Below the first level each node is held once per edge, taken from its parent's subscriber list: on
     // the stack while its children are framed, then in `keep` until the step's drain, after every
     // lock is released (spec §11.4, step 4).
-    while let Some((parent, children)) = stack.pop() {
-        for child in children {
-            match frame_child(parent.header(), &child, epoch) {
+    while let Some((parent, readers)) = stack.pop() {
+        for (child, sub_node) in readers {
+            match frame_child(parent.header(), sub_node, &child, epoch) {
                 Some(grandchildren) => stack.push((child, grandchildren)),
                 None => work.keep.push(child),
             }
@@ -55,19 +57,19 @@ pub(crate) fn frame(root: &Header, children: &[NodeRef], epoch: &Arc<Epoch>, wor
     }
 }
 
-/// Frames `child` of `parent` in `epoch` unless either is a ghost; the child's subscribers, to frame
-/// next, if this opened its entry and no run of its own still owes the epoch.
+/// Frames `child`'s edge to `parent`'s sub-node `sub_node` in `epoch` unless either is a ghost; the edges to the
+/// child's sub-nodes, to frame next, if this opened its entry and no run of its own still owes the epoch.
 #[inline(always)]
-pub(super) fn frame_child(parent: &Header, child: &NodeRef, epoch: &Arc<Epoch>) -> Option<Children> {
+pub(super) fn frame_child(parent: &Header, sub_node: SubNode, child: &NodeRef, epoch: &Arc<Epoch>) -> Option<Readers> {
     let header: &Header = child.header();
     let mut guard: SchedGuard<'_> = header.lock_sched();
     let sched: &mut Sched = &mut guard;
-    match header.parent_index(parent.id) {
+    match header.edge_index(parent.id, sub_node) {
         None => None,
         // A ghost parent's release may have gone by already; disposal reruns its survivors.
         Some(_) if header.is_ghost() || parent.is_ghost() => None,
         Some(index) => {
-            let (entry, framed): (&mut Entry, Option<Children>) = sched.open_entry(epoch);
+            let (entry, framed): (&mut Entry, Option<Readers>) = sched.open_entry(epoch);
             entry.waiting.add(index);
             entry.due.remove(RunReason::RUNNABLE);
             framed
@@ -107,30 +109,26 @@ pub(super) struct Carry<'a> {
     pub(super) uncounted: Option<&'a Arc<Epoch>>,
 }
 
-/// Releases each of `children` that waits on `from` in `epoch`, once; an uncounted release reaches
-/// every child it carries a change to, or that still owes an epoch through a run (spec §7.2, Releasing).
+/// Releases each edge of `readers` that waits on `from` in `epoch`, once; an uncounted release reaches every child it
+/// carries a change to, or that still owes an epoch through a run (spec §7.2, Releasing). A child with several edges to
+/// `from` is released on each, and runs once, as with several parents.
 pub(super) fn release_children(
-    from: NodeId,
-    children: Children,
+    from: &Header,
+    readers: Readers,
     epoch: EpochId,
     carry: Carry<'_>,
     writers: &WriterSet,
     origin: Option<&'static Site>,
     work: &mut AfterUnlock,
 ) {
-    for child in children {
+    for (child, sub_node) in readers {
         let queued: bool = {
             let header: &Header = child.header();
             let mut guard: SchedGuard<'_> = header.lock_sched();
             let sched: &mut Sched = &mut guard;
-            let index: Option<usize> = header.parent_index(from);
-            // A child that reads only some of a parent's sub-nodes takes only their change (spec §7.6).
-            let stamp: Stamp = match (header.sub_nodes.as_deref(), index) {
-                (Some(sub_nodes), Some(index)) => {
-                    sub_nodes.stamp_for(index, carry.stamp, sched.body_run_state().ran_at)
-                }
-                _ => carry.stamp,
-            };
+            let index: Option<usize> = header.edge_index(from.id, sub_node);
+            // An edge takes the change of the sub-node it reads (spec §7.6).
+            let stamp: Stamp = change_for(from.sub_node_stamp(sub_node), carry.stamp, sched.body_run_state().ran_at);
             let entry: Option<&mut Entry> =
                 match (index, carry.uncounted) {
                     (None, _) => None,
@@ -229,17 +227,20 @@ fn disposed(header: &Header, site: &'static Site) -> Arc<Failure> {
     kept.unwrap_or_else(|| Arc::new(Failure::new(DISPOSED, *site)))
 }
 
-/// Whether a parent's version or stabilized state or error, as the node reads it of that parent, is newer than
-/// `ran_at`, the start of the node's last run (spec §7.6).
+/// Whether a sub-node the node reads of a parent, its value, its state or its error, changed after `ran_at`, the start
+/// of the node's last run (spec §7.6).
 pub(super) fn parents_changed_since(node: &NodeRef, ran_at: Stamp) -> bool {
     let Some(parents) = node.header().lock_parents() else {
         return false;
     };
-    let sub_nodes: Option<&SubNodeRecord> = node.header().sub_nodes.as_deref();
+    let edges: &[Edge] = node.header().edges();
     parents.as_ref().is_some_and(|list: &Parents| {
-        list.iter().enumerate().any(|(index, parent): (usize, &NodeRef)| {
-            let changed: Stamp = parent.header().changed_or_stabilized();
-            sub_nodes.map_or(changed, |sub_nodes: &SubNodeRecord| sub_nodes.stamp_for(index, changed, ran_at)) > ran_at
+        list.iter().any(|parent: &NodeRef| {
+            let parent: &Header = parent.header();
+            edges
+                .iter()
+                .filter(|edge: &&Edge| edge.parent == parent.id)
+                .any(|edge: &Edge| parent.sub_node_stamp(edge.sub_node) > ran_at)
         })
     })
 }
@@ -451,10 +452,9 @@ pub(super) fn settle(node: &NodeRef, sched: &mut Sched, epoch: EpochId, work: &m
             let stabilized: Stamp = node.header().stabilize();
             work.stabilized(node.header(), stabilized);
             work.release(Release {
-                from: node.header().id,
                 // The walk's reference may be the last; the release holds the node until it is carried out.
-                hold: Some(node.clone()),
-                children: sched.children(),
+                from: node.clone(),
+                readers: sched.readers(&SubNodesChanged::Every),
                 epoch: entry.epoch.id,
                 carry: entry.carry.max(stabilized),
                 writers: entry.writers,
@@ -513,7 +513,7 @@ pub(super) fn seed(
     // The writer check: a node whose lineage already wrote on the chain does not run on it, so a
     // loop through creation is cut like any other (spec §7.4).
     let cut: bool = writers.contains(header.writer);
-    let created: Option<Children> = {
+    let created: Option<Readers> = {
         let mut guard: SchedGuard<'_> = header.lock_sched();
         let sched: &mut Sched = &mut guard;
         if header.is_ghost() {
@@ -522,7 +522,7 @@ pub(super) fn seed(
         if kind == Seed::First {
             sched.unseeded = false;
         }
-        let (entry, framed): (&mut Entry, Option<Children>) = sched.open_entry(epoch);
+        let (entry, framed): (&mut Entry, Option<Readers>) = sched.open_entry(epoch);
         entry.due.insert(match kind {
             Seed::First => RunReason::FIRST,
             Seed::Rerun => RunReason::FORCE,
@@ -547,14 +547,14 @@ pub(super) fn seed_reflow(
     work: &mut AfterUnlock,
 ) -> bool {
     let header: &Header = node.header();
-    let created: Option<Children> = {
+    let created: Option<Readers> = {
         let mut guard: SchedGuard<'_> = header.lock_sched();
         let sched: &mut Sched = &mut guard;
         if header.is_ghost() {
             return false;
         }
         let cut: bool = chain.contains(header.writer);
-        let (entry, framed): (&mut Entry, Option<Children>) = sched.open_entry(epoch);
+        let (entry, framed): (&mut Entry, Option<Readers>) = sched.open_entry(epoch);
         entry.due.insert(RunReason::REFLOW);
         entry.carry = entry.carry.max(stamp);
         entry.writers.union(chain);
@@ -569,8 +569,8 @@ pub(super) fn seed_reflow(
 
 /// Holds a seeded entry whose children are still to be framed: framing comes after the node's lock
 /// is released, and a run taking the entry before then would release children not waiting yet.
-fn hold(entry: &mut Entry, framed: Option<Children>) -> Option<Children> {
-    let framed: Option<Children> = framed.filter(|children: &Children| !children.is_empty());
+fn hold(entry: &mut Entry, framed: Option<Readers>) -> Option<Readers> {
+    let framed: Option<Readers> = framed.filter(|readers: &Readers| !readers.is_empty());
     if framed.is_some() {
         entry.due.insert(RunReason::FRAMING);
     }
@@ -578,12 +578,12 @@ fn hold(entry: &mut Entry, framed: Option<Children>) -> Option<Children> {
 }
 
 /// Frames the children a seed holds its entry for; true if it held it.
-fn frame_held(header: &Header, created: Option<Children>, epoch: &Arc<Epoch>, work: &mut AfterUnlock) -> bool {
-    let Some(children) = created else {
+fn frame_held(header: &Header, created: Option<Readers>, epoch: &Arc<Epoch>, work: &mut AfterUnlock) -> bool {
+    let Some(readers) = created else {
         return false;
     };
-    frame(header, &children, epoch, work);
-    work.keep.extend(children);
+    frame(header, &readers, epoch, work);
+    work.keep.extend(readers.into_iter().map(|(child, _): (NodeRef, SubNode)| child));
     true
 }
 
@@ -944,12 +944,12 @@ mod tests {
             if ghost_child {
                 child.header().phase.fetch_or(phase::GHOST, Ordering::SeqCst);
             }
-            let framed: Option<Children> = frame_child(parent.header(), &child, &epoch);
+            let framed: Option<Readers> = frame_child(parent.header(), SubNode::NODE, &child, &epoch);
             let opened: bool = child.header().lock_sched().body_run_state().entries.get(&epoch.id).is_some();
             assert_eq!(opened, !ghost_parent && !ghost_child, "parent a ghost: {ghost_parent}, child: {ghost_child}");
             assert_eq!(framed.is_some(), opened);
             // Not a parent of the other way round.
-            assert!(frame_child(child.header(), &parent, &epoch).is_none());
+            assert!(frame_child(child.header(), SubNode::NODE, &parent, &epoch).is_none());
             drop(framed);
         }
     }
@@ -958,15 +958,8 @@ mod tests {
     fn release(parent: &NodeRef, child: &NodeRef, epoch: &Arc<Epoch>, stamp: Stamp, counted: bool) -> (usize, bool) {
         let mut work: AfterUnlock = AfterUnlock::default();
         let carry: Carry<'_> = Carry { stamp, uncounted: (!counted).then_some(epoch) };
-        release_children(
-            parent.header().id,
-            parent.header().subscribers(),
-            epoch.id,
-            carry,
-            &WriterSet::new(),
-            None,
-            &mut work,
-        );
+        let readers: Readers = parent.header().readers(&SubNodesChanged::Every);
+        release_children(parent.header(), readers, epoch.id, carry, &WriterSet::new(), None, &mut work);
         let started: usize = work.spawns.len();
         work.spawns.clear();
         drain(work);
@@ -1014,7 +1007,7 @@ mod tests {
         let (reader, _runtime): (DerivedHandle<u32>, tokio::runtime::Runtime) =
             reader_with(&input, crate::api::options::resilience::COMPLETE);
         let (parent, child): (NodeRef, NodeRef) = (input.node.erased(), reader.node.erased());
-        drop(frame_child(parent.header(), &child, &epoch));
+        drop(frame_child(parent.header(), SubNode::NODE, &child, &epoch));
         input.set(1);
         let newer: Stamp = parent.header().version.load(Ordering::SeqCst);
         child.header().lock_sched().queued = false; // the write queued it
@@ -1027,7 +1020,8 @@ mod tests {
         let mut work: AfterUnlock = AfterUnlock::default();
         let carry: Carry<'_> = Carry { stamp: Stamp::NONE, uncounted: Some(&epoch) };
         let writers: WriterSet = WriterSet::new().with(Some(writer));
-        release_children(parent.header().id, parent.header().subscribers(), epoch.id, carry, &writers, None, &mut work);
+        let readers: Readers = parent.header().readers(&SubNodesChanged::Every);
+        release_children(parent.header(), readers, epoch.id, carry, &writers, None, &mut work);
         work.spawns.clear();
         drain(work);
         assert!(

@@ -14,13 +14,14 @@ use crate::engine::word::ValueCell;
 use tokio::runtime::Handle;
 use tokio::sync::watch;
 
-use crate::access::sub_nodes::SubNodeSet;
+use crate::access::sub_nodes::SubNode;
 use crate::api::options::Equals;
 use crate::engine::context::ClosureGuard;
 use crate::engine::graph::header::{Header, HeaderRecord, phase};
 use crate::engine::graph::ids::Stamp;
 use crate::engine::graph::outputs::{AnyOutput, Emits};
 use crate::engine::graph::parts::{BodyPart, ChromaPart, HeaderParts, InputsPart, KeyedPart, OutputsPart};
+use crate::engine::graph::sub_nodes::SubNodesChanged;
 use crate::{NodeValue, Ref};
 
 /// Strong, type-erased reference to a node.
@@ -31,10 +32,13 @@ pub(crate) type WeakNodeRef = Weak<dyn AnyNode>;
 pub(crate) type TypedNodeRef<K> = Arc<dyn TypedNode<K>>;
 /// Weak reference to a node of a known value type, whatever its parts.
 pub(crate) type WeakTypedNodeRef<K> = Weak<dyn TypedNode<K>>;
-/// A node's parents, in parameter order.
+/// A node's parents, once each, in id order.
 pub(crate) type Parents = Vec<NodeRef>;
-/// A node's subscribers, as one release or framing walk reaches them; inline while few.
+/// A node's children, once each; inline while few.
 pub(crate) type Children = smallvec::SmallVec<[NodeRef; 2]>;
+/// The edges to a node's sub-nodes that one release or framing walk reaches, each a child and the sub-node it reads;
+/// inline while few (spec §7.6).
+pub(crate) type Readers = smallvec::SmallVec<[(NodeRef, SubNode); 2]>;
 /// Counts a node's published changes; its change streams watch the count.
 pub(crate) type ChangeSeq = u64;
 /// Wakes a node's change streams.
@@ -256,14 +260,16 @@ impl<K: NodeValue> Displaced<K> {
 /// `Arc` costs outside it, and cover a store of 62 `u64` fields (spec §6.1, §11.4 step 1).
 const IN_PLACE_LIMIT: usize = 1024;
 
-/// Takes a change's stamp and makes it the version of the node and of its `changed` sub-nodes; called
-/// with the value cell's lock held, so no reader sees the new value before its stamp exists (spec §11.4 step 5).
+/// Takes a change's stamp and makes it the version of the node and the stamp of each of its values `changed` lists;
+/// called with the value cell's lock held, so no reader sees the new value before its stamp exists (spec §11.4 step 5).
 #[inline]
-pub(crate) fn stamp_version(header: &Header, changed: SubNodeSet) -> Stamp {
+pub(crate) fn stamp_version(header: &Header, changed: &[SubNode]) -> Stamp {
     let stamp: Stamp = crate::engine::graph::ids::stamp();
     debug_assert!(stamp > header.version.load(Ordering::Relaxed), "lithia: a node's version went back");
     // A sub-node's change stamp lands before the node's, which releases read after it (spec §7.6).
-    header.stamps.set(changed.intersection(header.stamps.all()), stamp);
+    for sub_node in changed {
+        header.stamp_value(*sub_node, stamp);
+    }
     // Readers load it with at least acquire ordering.
     header.version.store(stamp, Ordering::Release);
     stamp
@@ -272,16 +278,17 @@ pub(crate) fn stamp_version(header: &Header, changed: SubNodeSet) -> Stamp {
 /// `stamp_version` for a change of an output, `sub_node`: its `first`, which ends the output's own `Pending`, moves the
 /// host-node's state stamp too, which a reader of the output's state reads (spec §3.7 rule 5, §7.6).
 #[inline]
-pub(crate) fn stamp_output(header: &Header, sub_node: SubNodeSet, first: bool) -> Stamp {
-    let stamp: Stamp = stamp_version(header, sub_node);
+pub(crate) fn stamp_output(header: &Header, sub_node: SubNode, first: bool) -> Stamp {
+    let stamp: Stamp = stamp_version(header, &[sub_node]);
     if first {
-        header.stamps.set(crate::access::sub_nodes::SubNode::STATE.into(), stamp);
+        header.stamps.set_state_or_error(SubNode::STATE, stamp);
     }
     stamp
 }
 
 /// Lands `next` over `cell`'s value, `held` if the caller loaded it, under `header`'s node's write lock, unless
-/// `equals`, the comparator, finds them equal; returns the change's stamp and sub-nodes (spec §6.1, §6.4).
+/// `equals`, the comparator, finds them equal; returns the change's stamp and the sub-nodes it changed: the own value,
+/// and the parts a crate's diff names (spec §6.1, §6.4, §7.6).
 pub(crate) fn commit<K: NodeValue>(
     header: &Header,
     cell: &ValueCell<K>,
@@ -290,23 +297,23 @@ pub(crate) fn commit<K: NodeValue>(
     commit: CommitOrigin<'_>,
     equals: Option<&Equals<K>>,
     displaced: &mut Displaced<K>,
-) -> Option<(Stamp, SubNodeSet)> {
+) -> Option<(Stamp, SubNodesChanged)> {
     // Compared on a clone, as the value cell's lock is held only for a clone, or a swap and its
     // stamp (spec §11.4 step 1); the clone goes before the value is replaced, which may then reuse its `Arc`.
-    // A node with sub-nodes learns which changed, and a value is equal when none did (spec §7.6).
-    let (equal, shared, changed): (bool, bool, SubNodeSet) = match equals {
+    // A node with parts learns which changed, and a value is equal when none did (spec §7.6).
+    let (equal, shared, parts): (bool, bool, crate::access::sub_nodes::SubNodeSet) = match equals {
         Some(equals) => match held.or_else(|| cell.load()) {
             Some(current) => {
                 let _guard: ClosureGuard = ClosureGuard::enter();
-                let changed: SubNodeSet = equals.changed(&current, &next);
+                let differs: Option<crate::access::sub_nodes::SubNodeSet> = equals.differs(&current, &next);
                 // Held by the cell and this clone, unless a reader shares it.
-                (changed.is_empty(), Ref::shared(&current), changed)
+                (differs.is_none(), Ref::shared(&current), differs.unwrap_or_default())
             }
-            None => (false, true, SubNodeSet::ALL),
+            None => (false, true, header.every_part()),
         },
         None => {
             drop(held);
-            (false, false, SubNodeSet::ALL)
+            (false, false, header.every_part())
         }
     };
     // An item is a success, equal or not: it ends `Pending` and clears the error (spec §3.4).
@@ -317,9 +324,13 @@ pub(crate) fn commit<K: NodeValue>(
         displaced.discarded = Some(next);
         return None;
     }
-    // A host-node's own value has a change stamp of its own, its outputs the others (spec §7.6).
+    // A host-node's own value has a change stamp of its own, its outputs the others; a node a crate gives parts changes
+    // its own value and the parts its diff names (spec §7.6).
     let host: bool = header.has_outputs();
-    let changed: SubNodeSet = if host { crate::engine::graph::outputs::own_value() } else { changed };
+    let mut changed: smallvec::SmallVec<[SubNode; 2]> = smallvec::smallvec![SubNode::NODE];
+    if !host {
+        changed.extend(parts.iter());
+    }
     if let CommitOrigin::Write = commit {
         if !host {
             // A write is a run whose only item is the new value: a success, which clears the error.
@@ -331,13 +342,12 @@ pub(crate) fn commit<K: NodeValue>(
             header.succeed(phase::PENDING);
         }
     }
-    let stamp: Stamp = replace(cell, next, shared, displaced, || stamp_version(header, changed));
+    let stamp: Stamp = replace(cell, next, shared, displaced, || stamp_version(header, &changed));
     if let CommitOrigin::Item(run) = commit {
         run.note_stamp(stamp);
     }
     header.notify_changes();
-    // Its values alone: only an output's first change moves a state stamp.
-    Some((stamp, changed.intersection(SubNodeSet::VALUES)))
+    Some((stamp, SubNodesChanged::Listed(changed)))
 }
 
 /// Stores `next` as the value, in place when no reader holds the current `Arc` and the old value
@@ -398,7 +408,7 @@ pub(crate) fn land_item<K: NodeValue>(
     left: &mut crate::engine::graph::outputs::DisplacedOutputs,
 ) -> Option<Stamp> {
     let outputs: &[Arc<dyn AnyOutput>] = header.outputs();
-    let mut changed: SubNodeSet = SubNodeSet::EMPTY;
+    let mut changed: bool = false;
     let mut newest: Stamp = Stamp::NONE;
     let mut touched: smallvec::SmallVec<[u32; 4]> = smallvec::SmallVec::new();
     let mut shown: bool = false;
@@ -408,10 +418,10 @@ pub(crate) fn land_item<K: NodeValue>(
         };
         // Each output's value is stamped under its cell's lock, as a node's own is, so no reader sees
         // it before its stamp exists (spec §11.4 step 5). Every land holds the write lock, as this one does.
-        let sub_node: SubNodeSet = crate::engine::graph::outputs::sub_node_of(emit.index);
+        let sub_node: SubNode = SubNode::part_at(emit.index);
         let first: bool = !cell.is_emitted();
         if let Some(stamp) = cell.land_any(emit.value, left, &|| stamp_output(header, sub_node, first)) {
-            changed = changed.union(sub_node);
+            changed = true;
             newest = stamp;
             touched.push(emit.index);
             shown |= first;
@@ -426,7 +436,7 @@ pub(crate) fn land_item<K: NodeValue>(
                 Some(equals) => match cell.load() {
                     Some(current) => {
                         let _guard: ClosureGuard = ClosureGuard::enter();
-                        let equal: bool = equals.changed(&current, &next).is_empty();
+                        let equal: bool = equals.differs(&current, &next).is_none();
                         (equal, Ref::shared(&current))
                     }
                     None => (false, true),
@@ -435,18 +445,17 @@ pub(crate) fn land_item<K: NodeValue>(
             };
             if equal {
                 displaced.discarded = Some(next);
-                if changed.is_empty() {
+                if !changed {
                     return None;
                 }
                 newest
             } else {
-                let own: SubNodeSet = crate::engine::graph::outputs::own_value();
-                let stamp: Stamp = replace(cell, next, shared, displaced, || stamp_version(header, own));
+                let stamp: Stamp = replace(cell, next, shared, displaced, || stamp_version(header, &[SubNode::NODE]));
                 header.notify_changes();
                 stamp
             }
         }
-        None if changed.is_empty() => return None,
+        None if !changed => return None,
         None => newest,
     };
     if let CommitOrigin::Item(run) = commit {

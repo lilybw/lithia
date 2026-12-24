@@ -9,11 +9,11 @@ use std::sync::atomic::{AtomicU32, Ordering};
 
 use lithia::{DerivedHandle, SourceHandle, State, node};
 
-lithia::__lita_access!("a9db1e1b");
+lithia::__lita_access!("c68d54d8");
 use lithia_access::{Options, SubNode, SubNodeSet};
 
-const QUOTIENT: SubNode = SubNode::value(0);
-const PARITY: SubNode = SubNode::value(1);
+const QUOTIENT: SubNode = SubNode::part(0);
+const PARITY: SubNode = SubNode::part(1);
 
 /// The sub-nodes of a quotient and a parity: those in which a new pair differs from the old.
 fn halves(old: &(u32, u32), new: &(u32, u32)) -> SubNodeSet {
@@ -39,14 +39,14 @@ async fn case_bx_a_sub_node_reader_reruns_for_its_sub_node() {
             parity.fetch_add(1, Ordering::SeqCst);
             cell.get().1
         },
-        { __layer: |o: Options<u32>| lithia_access::reads(o, &[PARITY.into()]) },
+        { __layer: |o: Options<u32>| lithia_access::reads(o, &[&[PARITY]]) },
     );
     let failed: DerivedHandle<bool> = node!(
         |cell| {
             state.fetch_add(1, Ordering::SeqCst);
             cell.node.state().get() == State::Failed
         },
-        { __layer: |o: Options<bool>| lithia_access::reads(o, &[SubNode::STATE.into()]) },
+        { __layer: |o: Options<bool>| lithia_access::reads(o, &[&[SubNode::STATE]]) },
     );
     let _plain: DerivedHandle<u32> = node!(|cell| {
         plain.fetch_add(1, Ordering::SeqCst);

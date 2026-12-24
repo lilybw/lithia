@@ -6,18 +6,18 @@
 use std::sync::Arc;
 
 use crate::Site;
-use crate::access::sub_nodes::{SubNode, SubNodeSet};
 use crate::engine::context;
 use crate::engine::context::{Frame, Target};
 use crate::engine::graph::epoch::{Epoch, Epochs, Tokens};
 use crate::engine::graph::header::Header;
 use crate::engine::graph::ids::{EpochId, NodeId, Stamp, WriterId};
-use crate::engine::graph::node::{Children, NodeRef};
+use crate::engine::graph::node::{NodeRef, Readers};
 use crate::engine::graph::sched::SchedGuard;
 use crate::engine::graph::sched::run_slot::Served;
 use crate::engine::graph::sched::waves::Wave;
 use crate::engine::graph::scope::Scope;
 use crate::engine::graph::sets::WriterSet;
+use crate::engine::graph::sub_nodes::SubNodesChanged;
 use crate::engine::protocol::after_unlock::{AfterUnlock, drain};
 use crate::engine::protocol::batch::{Batch, Changed};
 use crate::engine::protocol::defer::attach_defers;
@@ -41,7 +41,7 @@ pub(crate) struct OwnItem<'a> {
 pub(super) type Upgraded = smallvec::SmallVec<[(NodeRef, Stamp); 1]>;
 
 /// Written nodes, live, each with its newest stamp and the sub-nodes its writes changed; one is held inline.
-type Written = smallvec::SmallVec<[(NodeRef, Stamp, SubNodeSet); 1]>;
+type Written = smallvec::SmallVec<[(NodeRef, Stamp, SubNodesChanged); 1]>;
 
 /// Live nodes of `list` by id, once each, with the newest stamp recorded for each.
 pub(super) fn upgrade_sorted(mut list: Vec<(crate::engine::graph::node::WeakNodeRef, NodeId, Stamp)>) -> Upgraded {
@@ -62,13 +62,13 @@ pub(super) fn upgrade_sorted(mut list: Vec<(crate::engine::graph::node::WeakNode
 
 /// Live written nodes of `list` by id, once each, with the newest stamp and every sub-node their writes changed.
 fn upgrade_writes(mut list: Changed) -> Written {
-    list.sort_by_key(|(_, id, _, _): &(crate::engine::graph::node::WeakNodeRef, NodeId, Stamp, SubNodeSet)| *id);
+    list.sort_by_key(|(_, id, _, _): &(crate::engine::graph::node::WeakNodeRef, NodeId, Stamp, SubNodesChanged)| *id);
     let mut out: Written = Written::with_capacity(list.len());
     for (weak, id, stamp, sub_nodes) in list {
         match out.last_mut() {
             Some((last, newest, changed)) if last.header().id == id => {
                 *newest = (*newest).max(stamp);
-                *changed = changed.union(sub_nodes);
+                *changed = std::mem::replace(changed, SubNodesChanged::Every).union(sub_nodes);
             }
             _ => {
                 if let Some(node) = weak.upgrade() {
@@ -99,21 +99,23 @@ enum Framing {
     CutOff,
 }
 
-/// The children of a written node that read a sub-node in `sub_nodes`, and whether its write goes unframed: a solo
+/// The edges to the sub-nodes of a written node that `sub_nodes` lists, and whether its write goes unframed: a solo
 /// region's root, written in a new root epoch, registers the wave in the same lock section (spec §7.2, Framing; §7.6).
-fn written_children(
+fn written_readers(
     node: &NodeRef,
     epoch: &Arc<Epoch>,
     stamp: Stamp,
-    sub_nodes: SubNodeSet,
+    sub_nodes: &SubNodesChanged,
     framing: Framing,
-) -> (Children, bool) {
+) -> (Readers, bool) {
     let mut guard: SchedGuard<'_> = node.header().lock_sched();
     let unframed: bool = framing == Framing::CutOff && guard.solo;
     if unframed {
-        guard.add_wave(Wave { epoch: Arc::downgrade(epoch), id: epoch.id, stamp, sub_nodes, reframed: false });
+        let wave: Wave =
+            Wave { epoch: Arc::downgrade(epoch), id: epoch.id, stamp, sub_nodes: sub_nodes.clone(), reframed: false };
+        guard.add_wave(wave);
     }
-    (guard.children_reading(sub_nodes), unframed)
+    (guard.readers(sub_nodes), unframed)
 }
 
 /// Whether a reflow reruns `node`: a derived node does, but not from its own body, where it is in
@@ -152,7 +154,7 @@ fn deliver_framed(
     // A written node stabilizes a changed state or error with its release (spec §7.6, State and error stamps). A plain
     // source is `Ready`, with no error, until its disposal, which stabilizes it: its writes stabilize nothing and reach
     // the readers of the values they changed alone, and of its state where an output's first write moved its state
-    // stamp (spec §3.7 rule 5). Any other node's write stabilizes, and reaches every child.
+    // stamp (spec §3.7 rule 5). Any other node's write stabilizes, and reaches every edge.
     for (node, stamp, sub_nodes) in writes.iter_mut() {
         let header: &Header = node.header();
         if header.has_body() {
@@ -163,9 +165,7 @@ fn deliver_framed(
             // the write's change first: the release carries the newest stabilized stamp, which that stabilization set
             // before letting go of it.
             *stamp = (*stamp).max(header.stamps.stabilized_stamp());
-            *sub_nodes = SubNodeSet::ALL;
-        } else {
-            *sub_nodes = sub_nodes.intersection(SubNodeSet::VALUES.with(SubNode::STATE));
+            *sub_nodes = SubNodesChanged::Every;
         }
     }
     // Rare, so kept in a plain list; the live ones are held inline.
@@ -176,7 +176,7 @@ fn deliver_framed(
     let mut work: AfterUnlock = AfterUnlock::default();
     if let Some(writer) = writer {
         for (epoch, _) in targets {
-            for node in writes.iter().map(|(node, _, _): &(NodeRef, Stamp, SubNodeSet)| node) {
+            for node in writes.iter().map(|(node, _, _): &(NodeRef, Stamp, SubNodesChanged)| node) {
                 epoch.log_write(writer, node.header().id);
             }
             for (node, _) in &reflows {
@@ -189,8 +189,8 @@ fn deliver_framed(
     // write goes unframed. Each written node's release reaches the subscribers its framing counted,
     // or that it read as it registered its wave, in the same order (spec §7.2, §11.4 step 4).
     // Most deliveries count one written node's children, held inline.
-    let mut counted: smallvec::SmallVec<[(Children, bool); 1]> = smallvec::SmallVec::new();
-    let mut reframed: Vec<(NodeRef, Children, Stamp, Arc<Epoch>)> = Vec::new();
+    let mut counted: smallvec::SmallVec<[(Readers, bool); 1]> = smallvec::SmallVec::new();
+    let mut reframed: Vec<(NodeRef, Readers, Stamp, Arc<Epoch>)> = Vec::new();
     // Entries the seeds hold until their nodes are evaluated, their children framed (spec §7.2, Framing).
     let mut held: Vec<(NodeId, EpochId)> = Vec::new();
     for (epoch, base) in targets {
@@ -199,8 +199,8 @@ fn deliver_framed(
         let mut seeded = |node: &NodeRef, work: &mut AfterUnlock| {
             // A seed under an unframed write waits for it as framing would have made it (Case N).
             if framing == Framing::Served {
-                for (root, children, stamp) in reframe_for_seed(node, epoch, work) {
-                    reframed.push((root, children, stamp, epoch.clone()));
+                for (root, readers, stamp) in reframe_for_seed(node, epoch, work) {
+                    reframed.push((root, readers, stamp, epoch.clone()));
                 }
             }
         };
@@ -224,67 +224,59 @@ fn deliver_framed(
             seeded(node, &mut work);
         }
         for (node, stamp, sub_nodes) in &writes {
-            let (children, unframed): (Children, bool) = written_children(node, epoch, *stamp, *sub_nodes, framing);
+            let (readers, unframed): (Readers, bool) = written_readers(node, epoch, *stamp, sub_nodes, framing);
             if !unframed {
-                frame(node.header(), &children, epoch, &mut work);
+                frame(node.header(), &readers, epoch, &mut work);
             }
-            counted.push((children, !unframed));
+            counted.push((readers, !unframed));
         }
         for (node, stamp) in &reflows {
             if reruns_on_reflow(node, writer) {
                 note(node, seed_reflow(node, epoch, &chain, *stamp, &mut work));
                 seeded(node, &mut work);
             } else {
-                let children: Children = node.header().subscribers();
-                frame(node.header(), &children, epoch, &mut work);
-                counted.push((children, true));
+                let readers: Readers = node.header().readers(&SubNodesChanged::Every);
+                frame(node.header(), &readers, epoch, &mut work);
+                counted.push((readers, true));
             }
         }
         if let Some(item) = &own {
-            let children: Children = item.node.header().subscribers();
-            frame(item.node.header(), &children, epoch, &mut work);
-            counted.push((children, true));
+            let readers: Readers = item.node.header().readers(&SubNodesChanged::Every);
+            frame(item.node.header(), &readers, epoch, &mut work);
+            counted.push((readers, true));
         }
     }
 
     // Releases.
-    let mut counted: smallvec::IntoIter<[(Children, bool); 1]> = counted.into_iter();
+    let mut counted: smallvec::IntoIter<[(Readers, bool); 1]> = counted.into_iter();
     for (epoch, base) in targets {
         let chain: WriterSet = base.with(writer);
         for (node, stamp, _) in &writes {
-            let (children, framed): (Children, bool) = counted.next().unwrap_or_default();
+            let (readers, framed): (Readers, bool) = counted.next().unwrap_or_default();
             // Unframed, the release holds its epoch, to open the entries its change needs (spec §7.2).
             let carry: Carry<'_> = Carry { stamp: *stamp, uncounted: (!framed).then_some(epoch) };
-            release_children(node.header().id, children, epoch.id, carry, &chain, Some(node.header().site), &mut work);
+            release_children(node.header(), readers, epoch.id, carry, &chain, Some(node.header().site), &mut work);
         }
         for (node, stamp) in &reflows {
             if !reruns_on_reflow(node, writer) {
-                let (children, _): (Children, bool) = counted.next().unwrap_or_default();
+                let (readers, _): (Readers, bool) = counted.next().unwrap_or_default();
                 let carry: Carry<'_> = Carry { stamp: *stamp, uncounted: None };
-                release_children(
-                    node.header().id,
-                    children,
-                    epoch.id,
-                    carry,
-                    &chain,
-                    Some(node.header().site),
-                    &mut work,
-                );
+                release_children(node.header(), readers, epoch.id, carry, &chain, Some(node.header().site), &mut work);
             }
         }
         if let Some(item) = &own {
-            let (children, _): (Children, bool) = counted.next().unwrap_or_default();
+            let (readers, _): (Readers, bool) = counted.next().unwrap_or_default();
             let carry: Carry<'_> = Carry { stamp: item.stamp, uncounted: None };
-            release_children(item.node.header().id, children, epoch.id, carry, base, None, &mut work);
+            release_children(item.node.header(), readers, epoch.id, carry, base, None, &mut work);
         }
     }
     // The root of an unframed write a seed landed under releases again, counted, with its stamp; an
     // outside batch's writer set is empty.
-    for (root, children, stamp, epoch) in reframed {
+    for (root, readers, stamp, epoch) in reframed {
         let carry: Carry<'_> = Carry { stamp, uncounted: None };
         let origin: Option<&'static Site> = Some(root.header().site);
-        // Named by id: `root` is held until the step's drain, in `keep` (spec §10.1).
-        release_children(root.header().id, children, epoch.id, carry, &WriterSet::new(), origin, &mut work);
+        // `root` is held until the step's drain, in `keep` (spec §10.1).
+        release_children(root.header(), readers, epoch.id, carry, &WriterSet::new(), origin, &mut work);
         work.keep.push(root);
     }
     for node in creations.iter().chain(reruns.iter()).chain(refreshes.iter()) {
@@ -408,6 +400,7 @@ fn deliver_for_run(run: &Arc<RunControl>, batch: Batch) -> Epochs {
 #[cfg(all(test, not(lithia_loom)))]
 mod tests {
     use super::*;
+    use crate::access::sub_nodes::SubNode;
     use crate::engine::fixtures::source;
     use crate::engine::graph::ids::stamp;
     use crate::engine::graph::node::WeakNodeRef;
@@ -442,21 +435,24 @@ mod tests {
         let (a, b, gone): (NodeRef, NodeRef, NodeRef) =
             (handle_a.node.erased(), handle_b.node.erased(), handle_gone.node.erased());
         let (first, second): (Stamp, Stamp) = (stamp(), stamp());
-        let (one, two): (SubNodeSet, SubNodeSet) = (SubNode::value(0).into(), SubNode::STATE.into());
+        let (one, two): (SubNodesChanged, SubNodesChanged) =
+            (SubNodesChanged::one(SubNode::part_at(0)), SubNodesChanged::one(SubNode::STATE));
         let weak_gone: WeakNodeRef = Arc::downgrade(&gone);
         let gone_id: NodeId = gone.header().id;
         drop((gone, handle_gone));
         let changed: Changed = smallvec::smallvec![
-            (Arc::downgrade(&b), b.header().id, first, one),
-            (Arc::downgrade(&a), a.header().id, second, one),
-            (weak_gone, gone_id, first, one),
-            (Arc::downgrade(&a), a.header().id, first, two),
+            (Arc::downgrade(&b), b.header().id, first, one.clone()),
+            (Arc::downgrade(&a), a.header().id, second, one.clone()),
+            (weak_gone, gone_id, first, one.clone()),
+            (Arc::downgrade(&a), a.header().id, first, two.clone()),
         ];
         let up: Written = upgrade_writes(changed);
-        let seen: Vec<(NodeId, Stamp, SubNodeSet)> = up
+        let seen: Vec<(NodeId, Stamp, SubNodesChanged)> = up
             .iter()
-            .map(|(node, newest, sub_nodes): &(NodeRef, Stamp, SubNodeSet)| (node.header().id, *newest, *sub_nodes))
+            .map(|(node, newest, sub_nodes): &(NodeRef, Stamp, SubNodesChanged)| {
+                (node.header().id, *newest, sub_nodes.clone())
+            })
             .collect();
-        assert_eq!(seen, vec![(a.header().id, second, one.union(two)), (b.header().id, first, one)]);
+        assert_eq!(seen, vec![(a.header().id, second, one.clone().union(two)), (b.header().id, first, one)]);
     }
 }
