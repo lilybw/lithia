@@ -98,10 +98,13 @@ no test or case needed an annotation).
 - The body is bound as its closure (a block as its future), so `R` is known where the body ends. A body that plainly
   returns nothing by its syntax (a statement, an `emit`, a `while`, an `if` without `else`, every arm of a `match`
   alike) ends with no item, and `K` may then stay open for an annotation outside to fix.
-- Otherwise `R` and `K` are probed together through layered references, as comparators are: `R = K` ends with the
-  value as the run's last item, `R = ()` with none, and any other `R` fails the bound of `IsNodesValue`, whose message
-  points at the value: "this body emits its node's value as `u32`, and returns `&str`". The first layer is
-  `R = K = ()`, so an effect that emits its `()` itself emits no second one.
+- Otherwise `R` and `K` are probed together through layered references, as comparators are: a body that returns nothing,
+  `R = ()`, ends with no item and leaves `K` as open as the emits do; `R = K` ends with the value as the run's last
+  item; and any other `R` fails the bound of `IsNodesValue`, whose message points at the value: "this body emits its
+  node's value as `u32`, and returns `&str`". An `R` still open is "type annotations needed", never taken for `()`.
+- Where the node's type is written, the value a body ends with is taken as that type first, as in a body without
+  emits, so it coerces to it and a mismatch is rustc's, beside the type. So such a body returns nothing only by ending
+  in no value: a call of a unit function there ends in `;`.
 - `-> R` keeps Rust's reading: it types what the body returns, where `|x|: T` types the node.
 
 **In the engine** every body's code gives its run's last item or none (`Option<K>`), a returned value as `Some`. An
