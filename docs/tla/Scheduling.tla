@@ -62,7 +62,7 @@ CONSTANTS
     Stabilizes, \* nodes whose stabilized state and error move their state and error stamps; {} without
     Apart,      \* TRUE: a stabilization moves either stamp or both (spec 3.4); FALSE: both together
     Feeds,      \* blocks with outputs (spec 3.7): a write changes one output and stops nothing; {} without
-    Emitters,   \* async derived host-nodes whose suspending polls emit, a value changed or not (spec 3.7 rule 2); {} without
+    Emitters,   \* async nodes, no feeds, whose suspending polls emit, a value changed or not (spec 3.6, 3.7 rule 2); {} without
     Unemitted,  \* {<<node, x>>}: outputs not emitted when their node is made (spec 3.7 rule 5); {} without
     Items,      \* TRUE: a run notes the items of its parents it may have read part of (spec 3.7 rule 2)
     ParentFilter, \* TRUE: a write frames and releases only the readers of the sub-nodes it changed (spec 7.6)
@@ -98,7 +98,7 @@ ASSUME /\ Creations \subseteq Derived /\ Blocks \subseteq Creations \cap Async /
        /\ \A b \in Blocks : Parents[b] = {} /\ Creator(b) = 0
        /\ \A c \in Creations : Parents[c] \cap MadeBy(Creator(c)) = {}
        /\ \A x \in DeferredBy : x[1] # x[2] /\ x[2] \notin {y[1] : y \in DeferredBy}
-       /\ Feeds \subseteq Blocks /\ \A n \in Node : Targets[n] \cap Feeds = {} /\ Emitters \subseteq Async \ Blocks
+       /\ Feeds \subseteq Blocks /\ \A n \in Node : Targets[n] \cap Feeds = {} /\ Emitters \subseteq Async \ Feeds
        /\ Unemitted \subseteq SubNodes /\ (Items => Slots = 1)
        /\ Stabilizes \subseteq {x[1] : x \in SubNodes}
 
@@ -1100,9 +1100,10 @@ T_Start(p) ==
     /\ UNCHANGED <<clock, version, relAt, readAt, stampV, epV, fr, plan, sp, hk, cd, sd, ev, spawned, undelivered, hookFree, anomaly, uw>>
     /\ UNCHANGED <<ghost, retired, reflowAt, dueAt, made, unseeded, linkAt, killed, down, shut, dwait>>
 
-\* One poll of the body: it may write or reflow its targets and, when it ends (a feed or an emitter: when it
-\* suspends, after the emit it made, spec 3.7 rule 2), publish a changed value, which is discarded if the run was
-\* superseded by then (run/emit.rs, run/future.rs publish). An emit is a write: it commits when made, and ends a
+\* One poll of the body: it may write or reflow its targets and publish a changed value: the one it returns as it ends,
+\* or for a feed the emit it made before it suspends, and for an emitter either, as a body emits its node's own value
+\* and returns one more (spec 3.6, 3.7 rule 2). It is discarded if the run was superseded by then, or its block
+\* stopped by a write (run/emit.rs, run/future.rs publish); a poll that publishes none is a filter's. An emit is a write: it commits when made, and ends a
 \* replacement run's protection as it commits, changed or not, so input that waited for the run's first item
 \* supersedes it there, before its poll's batch is delivered (spec 7.3 item 4, Case BS); the model's poll emits once. A body may panic instead of
 \* ending. A node without children never changes: nothing could observe it, so the model saves those
@@ -1138,11 +1139,11 @@ T_Poll(p) ==
              waiting == \E e \in DOMAIN ent[n] : ent[n][e].rn /\ Ready(ent[n][e].w) /\ ~ReflowOnly(ent[n][e], n)
              ends == emits /\ r.on /\ ~r.cx /\ r.replaced
          IN \E mine \in {IF pub /\ ~lands THEN clock + k ELSE 0}, res \in {{x \in re : Resumes(x)}} :
-            /\ chg => /\ out = IF n \in Feeds \cup Emitters THEN "susp" ELSE "end"
+            /\ chg => /\ out \in IF n \in Emitters THEN {"susp", "end"} ELSE IF n \in Feeds THEN {"susp"} ELSE {"end"}
                       /\ Children(n) # {} /\ n \in Changing
             \* An emitter's poll may emit values equal to its outputs', publishing nothing (spec 3.7 rule 3).
             /\ em => out = "susp"
-            /\ chg /\ n \in Emitters => em
+            /\ chg /\ n \in Emitters /\ out = "susp" => em
             /\ idle => ~chg /\ wr = {} /\ out = "end"
             /\ k = 0 \/ clock + k <= MaxClock
             /\ clock' = clock + k - (IF lands THEN 1 ELSE 0)
@@ -1162,7 +1163,7 @@ T_Poll(p) ==
                                      THEN [r EXCEPT !.replaced = FALSE, !.restart = @ \/ waiting, !.cx = @ \/ waiting]
                                      ELSE IF x \in wr /\ x \in Stops /\ run[x].on THEN [run[x] EXCEPT !.cx = TRUE] ELSE run[x]]
             \* Items from a superseded run are discarded (3.6), and the emits in them (3.7 rule 2).
-            /\ broken' = IF pub /\ r.restart THEN broken \cup {"superseded"} ELSE broken
+            /\ broken' = IF pub /\ (r.restart \/ n \in killed) THEN broken \cup {"superseded"} ELSE broken
             /\ made' = made \cup newN
             /\ unseeded' = unseeded \cup newN
             /\ linkAt' = [x \in Node |-> IF x \in newN THEN clock ELSE linkAt[x]]
@@ -1783,7 +1784,7 @@ BlocksStop == \A n \in killed : run[n].on => run[n].cx
 \* stopped, and its run is cancelled only by its disposal.
 FeedsRun == \A n \in Feeds \ ghost : n \notin killed /\ (run[n].on => ~run[n].cx)
 
-\* An item from a superseded run is never published (3.6), nor the emits in it (rule 2).
+\* An item from a superseded run, or of a block a write stopped, is never published (3.6), nor the emits in it (rule 2).
 SupersededDiscarded == "superseded" \notin broken
 
 \* A run's item changes its sub-nodes in one step (rule 2), so a run reads part of an item only if the item

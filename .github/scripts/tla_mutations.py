@@ -595,6 +595,11 @@ MUTATIONS: list[SpecMutation] = [
         "MCEmitter", "EmitEndsProtection",
     ),
     SpecMutation(
+        "S84", "An emit of a block a write stopped is refused", "Scheduling.tla",
+        r"pub == chg /\ r.on /\ ~r.cx /\ n \notin ghost", r"pub == chg /\ r.on /\ n \notin ghost",
+        "MCOwnFeed", "SupersededDiscarded",
+    ),
+    SpecMutation(
         "L10", "A rise walks from its node when support has let go of a node alive", "Lifetimes.tla",
         r"\E re \in {IF letGo # {} THEN UNION {Rehold(n, A) : n \in R} ELSE {}}", r"\E re \in {{}}",
         "MCReturn", "SupportHolds",

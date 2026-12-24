@@ -55,8 +55,8 @@ MCDisposalFast/6	3981	6	quick
 MCDisposalTrust	93074	24	ci
 MCDispose	39329	55	ci
 MCDispose/30	12155	30	quick
-MCEmitter	52469	49	ci
-MCEmitter/25	24301	25	quick
+MCEmitter	168233	57	ci
+MCEmitter/25	37483	25	quick
 MCFastRise	1211	15	quick
 MCFastRiseCounted	1496	16	quick
 MCFlickerApart	403082	51	ci
@@ -99,6 +99,8 @@ MCOutputsFeed	597654	48	ci
 MCOutputsFeed/25	60155	25	quick
 MCOutputsWhole	45073	33	ci
 MCOutputsWhole/25	31609	25	quick
+MCOwnFeed	33343	48	ci
+MCOwnFeed/30	13752	30	quick
 MCRecover	117693	69	ci
 MCRecover/25	18491	25	quick
 MCReflow	220005	60	ci
