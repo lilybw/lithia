@@ -27,6 +27,10 @@ on:
       mutants_re:
         description: "With mutants: only the mutants matching this regex"
         default: ""
+      mutant_shards:
+        description: "Run the 16 cargo-mutants shards with every other job"
+        type: boolean
+        default: true
 
 permissions:
   contents: read
@@ -273,7 +277,7 @@ jobs:
   # listed for review, not failed on: many are equivalent.
   cargo-mutants:
     name: cargo-mutants (shard ${{ matrix.shard }}/16)
-    if: ${{ (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && !inputs.tlc && !inputs.mutants }}
+    if: ${{ (github.event_name == 'schedule' || inputs.mutant_shards) && !inputs.tlc && !inputs.mutants }}
     strategy:
       fail-fast: false
       matrix:
