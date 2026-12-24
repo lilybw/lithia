@@ -1,40 +1,40 @@
-error: node! does not support `yield`: a body publishes the value it returns as its last item; to publish values as it goes, declare outputs and `emit` them, each emit a write, visible at once
+error: node! does not support `yield`: to publish values as a body goes, write `emit { node: value }`, or name the node's outputs in it; the value a body returns is its last item
   --> tests/compile_errors/async_and_yield/yield_not_supported.rs:12:13
    |
 12 |             yield i;
    |             ^^^^^
 
-error: node! does not support `yield`: a body publishes the value it returns as its last item; to publish values as it goes, declare outputs and `emit` them, each emit a write, visible at once
+error: node! does not support `yield`: to publish values as a body goes, write `emit { node: value }`, or name the node's outputs in it; the value a body returns is its last item
   --> tests/compile_errors/async_and_yield/yield_not_supported.rs:16:9
    |
 16 |         yield *n.get();
    |         ^^^^^
 
-error: node! does not support `yield`: a body publishes the value it returns as its last item; to publish values as it goes, declare outputs and `emit` them, each emit a write, visible at once
+error: node! does not support `yield`: to publish values as a body goes, write `emit { node: value }`, or name the node's outputs in it; the value a body returns is its last item
   --> tests/compile_errors/async_and_yield/yield_not_supported.rs:19:9
    |
 19 |         yield 1;
    |         ^^^^^
 
-error: node! does not support `yield`: a body publishes the value it returns as its last item; to publish values as it goes, declare outputs and `emit` them, each emit a write, visible at once
+error: node! does not support `yield`: to publish values as a body goes, write `emit { node: value }`, or name the node's outputs in it; the value a body returns is its last item
   --> tests/compile_errors/async_and_yield/yield_not_supported.rs:22:9
    |
 22 |         yield 0;
    |         ^^^^^
 
-error: node! does not support `yield`: a body publishes the value it returns as its last item; to publish values as it goes, declare outputs and `emit` them, each emit a write, visible at once
+error: node! does not support `yield`: to publish values as a body goes, write `emit { node: value }`, or name the node's outputs in it; the value a body returns is its last item
   --> tests/compile_errors/async_and_yield/yield_not_supported.rs:26:9
    |
 26 |         yield 1;
    |         ^^^^^
 
-error: node! does not support `yield`: a body publishes the value it returns as its last item; to publish values as it goes, declare outputs and `emit` them, each emit a write, visible at once
+error: node! does not support `yield`: to publish values as a body goes, write `emit { node: value }`, or name the node's outputs in it; the value a body returns is its last item
   --> tests/compile_errors/async_and_yield/yield_not_supported.rs:30:9
    |
 30 |         yield 2;
    |         ^^^^^
 
-error: node! does not support `yield`: a body publishes the value it returns as its last item; to publish values as it goes, declare outputs and `emit` them, each emit a write, visible at once
+error: node! does not support `yield`: to publish values as a body goes, write `emit { node: value }`, or name the node's outputs in it; the value a body returns is its last item
   --> tests/compile_errors/async_and_yield/yield_not_supported.rs:34:9
    |
 34 |         yield *w.get();

@@ -49,6 +49,12 @@ const CASES: &[(&str, &str)] = &[
     ("outputs_typed", "|n| (pub low: u32 { init: 0 }, high) { emit { low: *n.get() % 10, high: *n.get() / 10 } }"),
     ("fields_typed", "pub w: u64 = 2, h: 3u64, pub(crate) area: |w, h| *w.get() * *h.get()"),
     ("outputs_host_typed", "|n|: u64 (low) { emit { low: *n.get() % 10 }; u64::from(*n.get()) }"),
+    // A body that emits its node's own value itself: its emits, and what it returns, say how its runs end (spec §3.6).
+    ("node_emit", "|n| { if n.get() > 3 { emit { node: *n.get() } } }"),
+    ("node_emit_and_value", "|n| (low) { emit { node: 1, low: 2u32 }; doubled(*n.get()) }"),
+    ("node_emit_async", "async |n|: u64 { emit { node: 1 }; u64::from(*n.get()) }"),
+    ("node_emit_source", "async move { while let Some(x) = rx.recv().await { emit { node: x } } }"),
+    ("node_emit_source_host", "(low) { if c { emit { node: 1u32 } } emit { low: 1u32 } }, { init: 7 }"),
     ("outputs_host_typed_async", "async |n|: u64 (low) { emit { low: *n.get() % 10 }; u64::from(*n.get()) }"),
 ];
 

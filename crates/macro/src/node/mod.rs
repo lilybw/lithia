@@ -6,8 +6,9 @@
 use crate::captures::Captures;
 use derived::{expand_derived, param_ident};
 use emit::site;
-use hosted::{LowerEmit, NoEmit, expand_fields, expand_source_host};
+use hosted::{EmitScan, LowerEmit, expand_fields, expand_source_host};
 use keyed::KeyArg;
+use lithia_parsing::diagnostics;
 use lithia_parsing::hosted::{DepPath, Hosted, OutputSpec};
 use lithia_parsing::input::{Form, is_internal};
 use lithia_parsing::site::{Mismatch, Naming};
@@ -16,7 +17,6 @@ use proc_macro2::{Span, TokenStream};
 use quote::{ToTokens, quote};
 use source::{expand_async_source, expand_source};
 use std::collections::HashSet;
-use syn::visit::Visit;
 use syn::visit_mut::VisitMut;
 use syn::{Expr, Ident, Type};
 use target::{Target, leaf_naming, target_of};
@@ -25,6 +25,7 @@ pub(crate) use lithia_parsing::input::NodeInput;
 
 mod derived;
 mod emit;
+mod emitting;
 mod hosted;
 mod keyed;
 mod options;
@@ -74,18 +75,27 @@ pub(crate) fn expand(input: NodeInput, name: NameOf, ecosystem: Ecosystem) -> sy
     };
     let key: Option<&KeyArg> = resolved.key.as_ref();
     let expansion: TokenStream = match (form, key) {
-        (Form::Source(value), key) => expand_source(value, key, &input, &resolved, &site, &chains),
+        (Form::Source(value), key) => {
+            // A source node's value is no body, which alone emits (spec §3.6).
+            if let Some(emit) = EmitScan::of(value).first {
+                return Err(syn::Error::new_spanned(emit, diagnostics::EMIT_OUTSIDE_A_BODY));
+            }
+            expand_source(value, key, &input, &resolved, &site, &chains)
+        }
         (Form::SourceHost(..) | Form::Fields(_), Some(key)) => {
             return Err(syn::Error::new_spanned(
                 key.span_token(),
                 "`key` does not apply to a node with outputs or fields yet",
             ));
         }
-        (Form::SourceHost(outputs, block), None) => expand_source_host(outputs, block, &site, &chains, target)?,
+        (Form::SourceHost(outputs, block), None) => {
+            expand_source_host(outputs, block, &site, resolved.init.as_ref(), &chains, target)?
+        }
         (Form::Fields(fields), None) => expand_fields(fields, &site, &chains, target)?,
         (Form::AsyncSource(block), key) => {
             let outputs: Option<&[OutputSpec]> = input.hosted.as_ref().and_then(Hosted::outputs);
-            expand_async_source(block, &site, &init, &chains, key, outputs, target)?
+            let holds: Option<&Expr> = resolved.holds.as_ref();
+            expand_async_source(block, &site, &init, &chains, key, outputs, holds, target)?
         }
         (Form::Derived(closure), key) => {
             let outputs: Option<&[OutputSpec]> = input.hosted.as_ref().and_then(Hosted::outputs);
@@ -127,33 +137,42 @@ fn typed_future(ty: Option<TokenStream>, future: TokenStream) -> TokenStream {
     }
 }
 
-/// Lowers a block body's emits to its outputs, or refuses an `emit` in a body without outputs and a key on one
-/// with outputs (spec §3.7).
-fn lower_emits(body: &mut syn::Block, outputs: Option<&[OutputSpec]>, key: Option<&KeyArg>) -> syn::Result<()> {
+/// What a body's emits may write: its node's `outputs`, and its own value, of the type `host` where one is written,
+/// unless `no_node` says why not (spec §3.6, §3.7).
+struct EmitTargets<'a> {
+    outputs: Option<&'a [OutputSpec]>,
+    host: Option<&'a Type>,
+    no_node: Option<&'static str>,
+}
+
+/// Lowers a block body's emits, or refuses one its node does not take and a key on a node with outputs (spec §3.7);
+/// whether it emits its node's own value.
+fn lower_emits(body: &mut syn::Block, targets: &EmitTargets<'_>, key: Option<&KeyArg>) -> syn::Result<bool> {
     let mut expr: Expr = Expr::Block(syn::ExprBlock { attrs: Vec::new(), label: None, block: body.clone() });
-    lower_emits_expr(&mut expr, outputs, key)?;
+    let emits_node: bool = lower_emits_expr(&mut expr, targets, key)?;
     if let Expr::Block(block) = expr {
         *body = block.block;
     }
-    Ok(())
+    Ok(emits_node)
 }
 
 /// `lower_emits` for an expression body.
-fn lower_emits_expr(body: &mut Expr, outputs: Option<&[OutputSpec]>, key: Option<&KeyArg>) -> syn::Result<()> {
-    let Some(outputs) = outputs else {
-        let mut scan: NoEmit = NoEmit(None);
-        scan.visit_expr(body);
-        return scan.0.map_or(Ok(()), Err);
-    };
-    if let Some(key) = key {
+fn lower_emits_expr(body: &mut Expr, targets: &EmitTargets<'_>, key: Option<&KeyArg>) -> syn::Result<bool> {
+    let &EmitTargets { outputs, host, no_node }: &EmitTargets<'_> = targets;
+    if let (Some(_), Some(key)) = (outputs, key) {
         return Err(syn::Error::new_spanned(
             key.span_token(),
             "`key` does not apply to a node with outputs or fields yet",
         ));
     }
-    let mut lower: LowerEmit<'_> = LowerEmit { outputs, errors: None };
+    let scan: EmitScan = EmitScan::of(body);
+    // A body that emits nothing is left as it is written.
+    if scan.first.is_none() {
+        return Ok(false);
+    }
+    let mut lower: LowerEmit<'_> = LowerEmit { outputs: outputs.unwrap_or_default(), host, no_node, errors: None };
     lower.visit_expr_mut(body);
-    lower.errors.map_or(Ok(()), Err)
+    lower.errors.map_or(Ok(scan.node), Err)
 }
 
 /// Records the identifiers a nested `node!` captures from the enclosing body (spec §4.2).

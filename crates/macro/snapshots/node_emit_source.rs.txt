@@ -1,0 +1,39 @@
+// node!(async move { while let Some(x) = rx.recv().await { emit { node: x } } })
+
+{
+    fn __lithia_scope () {
+    } fn __lithia_path () -> & 'static str {
+        :: lithia :: __private :: fn_path (:: core :: any :: type_name_of_val (& __lithia_scope ) )
+    } static __LITHIA_HELD : :: lithia :: __private :: SiteCounter = :: lithia :: __private :: SiteCounter :: new () ;
+    static __LITHIA_SITE : :: lithia :: Site = :: lithia :: Site :: __new (:: core :: file ! () , :: core :: line ! () , :: core :: column ! () , :: core :: module_path ! () , __lithia_path , if :: core :: cfg ! (debug_assertions ) {
+        "async move { while let Some (x) = rx . recv () . await { emit { node : x } } }"
+    } else {
+        ""
+    } , "NodeL1C1" , :: core :: concat ! (:: core :: module_path ! () , "" , "@L1C1" ) , & __LITHIA_HELD , ) ;
+    # [allow (unused_imports ) ] use :: lithia :: __private :: {
+        MethodResolutionCapture as _ , MethodResolutionField as _ , MethodResolutionMove as _
+    } ;
+    let __lithia_cap = :: lithia :: __private :: Capturing :: begin () ;
+    (& rx ) . __lithia_move () ;
+    let __lithia_captured : :: lithia :: __private :: Captured = __lithia_cap . finish () ;
+    let __lithia_out_node = :: lithia :: __private :: Out :: node () ;
+    let __lithia_host = {
+        let __lithia_block = async move {
+            while let Some (x ) = rx . recv () . await {
+                {
+                    :: lithia :: __private :: emit ([:: lithia :: __private :: emitted (__lithia_out_node , x ) ] ) ;
+                }
+            }
+        } ;
+        let __lithia_end = :: lithia :: __private :: EndsWithNothing ;
+        :: lithia :: __private :: source_async_emitting (& __LITHIA_SITE , & __lithia_captured , < _ as :: lithia :: __private :: InitDefault > :: __lithia_init () , __lithia_out_node , (__lithia_block , __lithia_end ) , :: lithia :: __private :: Options :: new (:: lithia :: __private :: Policies :: new () ) , | __lithia_p : :: lithia :: __private :: DefaultComparator < _ > | {
+            # [allow (unused_imports ) ] use :: lithia :: __private :: {
+                ImplicitViaEq as _ , ImplicitViaNone as _
+            } ;
+            (&& __lithia_p ) . __lithia_implicit ()
+        } , | __lithia_sync : bool | -> :: std :: vec :: Vec < :: lithia :: __private :: OutputDecl > {
+            :: std :: vec ! []
+        } , )
+    } ;
+    __lithia_host
+}

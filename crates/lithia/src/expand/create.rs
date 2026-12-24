@@ -33,6 +33,7 @@ use crate::engine::protocol::reclaim::{decided, keep_lineage, refresh, unclaim};
 use crate::engine::run::control::RunControl;
 use crate::engine::sync::{Mutex, MutexGuard};
 use crate::expand::capture::Captured;
+use crate::expand::emitting::returned_last;
 use crate::expand::keyed::{self, GivenKey};
 use crate::expand::options::PickEquals;
 use crate::{NodeValue, Readable, Site, engine::protocol, testing::progress};
@@ -302,7 +303,7 @@ fn hold_by_support(node: &NodeRef, site: &'static Site) {
 }
 
 /// `block` boxed, ending the lease of the handles it took over when it ends (spec §4.2).
-pub(super) fn leased<K: NodeValue, F: Future<Output = K> + Send + 'static>(captured: &Captured, block: F) -> BoxFut<K> {
+pub(super) fn leased<T: 'static, F: Future<Output = T> + Send + 'static>(captured: &Captured, block: F) -> BoxFut<T> {
     match captured.2.clone() {
         Some(lease) => Box::pin(LeasedBlock { block, lease: EndsLease(lease) }),
         None => Box::pin(block),
@@ -479,7 +480,7 @@ where
     Key: KeyOption,
     F: Future<Output = K> + Send + 'static,
 {
-    let code: BodyCode<K> = BodyCode::Once(leased(captured, block));
+    let code: BodyCode<K> = BodyCode::Once { block: leased(captured, returned_last(block)), emits_node: false };
     source_node::<K, chroma::Async, NoOutputs, Body<K>, Key>(
         site,
         captured,
@@ -508,7 +509,7 @@ where
     Key: KeyOption,
     B: Fn() -> K + Send + Sync + 'static,
 {
-    let code: BodyCode<K> = BodyCode::Sync(Arc::new(body));
+    let code: BodyCode<K> = BodyCode::Sync { call: Arc::new(move || -> Option<K> { Some(body()) }), emits_node: false };
     derived_node::<K, chroma::Sync, NoOutputs, Key>(site, deps, captured, init, code, options, implicit, Box::new([]))
 }
 
@@ -530,7 +531,10 @@ where
     B: Fn() -> F + Send + Sync + 'static,
     F: Future<Output = K> + Send + 'static,
 {
-    let code: BodyCode<K> = BodyCode::Async(Arc::new(move || -> BoxFut<K> { Box::pin(body()) }));
+    let code: BodyCode<K> = BodyCode::Async {
+        future: Arc::new(move || -> BoxFut<Option<K>> { Box::pin(returned_last(body())) }),
+        emits_node: false,
+    };
     derived_node::<K, chroma::Async, NoOutputs, Key>(site, deps, captured, init, code, options, implicit, Box::new([]))
 }
 

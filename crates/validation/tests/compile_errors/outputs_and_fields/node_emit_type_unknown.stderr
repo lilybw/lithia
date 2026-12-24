@@ -1,0 +1,19 @@
+error[E0283]: type annotations needed for `T`
+  --> tests/compile_errors/outputs_and_fields/node_emit_type_unknown.rs:9:9
+   |
+ 9 |     let _b = node!(|n| {
+   |         ^^
+10 |         if n.get() > 3 {
+11 |             emit { node: Default::default() };
+   |                    ---- type must be known at this point
+   |
+   = note: the type must implement `NodeValue`
+note: required by a bound in `lithia::__private::emitted`
+  --> $WORKSPACE/crates/lithia/src/expand/outputs.rs
+   |
+   | pub fn emitted<T: NodeValue>(out: Out<T>, value: T) -> Emitted {
+   |                   ^^^^^^^^^ required by this bound in `emitted`
+help: consider giving `_b` an explicit type, where the type for type parameter `T` is specified
+   |
+ 9 |     let _b: T = node!(|n| {
+   |           +++

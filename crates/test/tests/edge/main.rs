@@ -18,6 +18,7 @@ mod lifetime;
 mod node_field;
 mod output_cells;
 mod outputs;
+mod own_value;
 mod propagation;
 mod random;
 mod runtime;

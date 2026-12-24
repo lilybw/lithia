@@ -345,7 +345,7 @@ pub(super) fn parse_derived(input: ParseStream<'_>) -> syn::Result<Derived> {
     } {
         let content: ParseBuffer<'_>;
         syn::parenthesized!(content in input);
-        outputs = Some(parse_outputs(&content, false)?);
+        outputs = given_outputs(parse_outputs(&content, false)?);
         Expr::Block(syn::ExprBlock { attrs: Vec::new(), label: None, block: input.parse()? })
     } else if bare && input.peek(Ident) && input.peek2(syn::token::Brace) {
         let ahead: ParseBuffer<'_> = input.fork();
@@ -523,18 +523,24 @@ impl Parse for OutputOption {
     }
 }
 
-/// A source host-node: its outputs, then `async [move]` and the input's value, or a block.
-pub(super) fn parse_source_host(input: ParseStream<'_>) -> syn::Result<(Expr, Hosted)> {
+/// The outputs a list declares; an empty list declares none, so its node is the one without the list (spec §3.7).
+fn given_outputs(outputs: Vec<OutputSpec>) -> Option<Vec<OutputSpec>> {
+    (!outputs.is_empty()).then_some(outputs)
+}
+
+/// A source host-node: its outputs, then `async [move]` and the input's value, or a block; no `Hosted` for an empty
+/// list, whose node is the one without it (spec §3.7).
+pub(super) fn parse_source_host(input: ParseStream<'_>) -> syn::Result<(Expr, Option<Hosted>)> {
     let content: ParseBuffer<'_>;
     syn::parenthesized!(content in input);
-    let outputs: Vec<OutputSpec> = parse_outputs(&content, true)?;
+    let outputs: Option<Vec<OutputSpec>> = given_outputs(parse_outputs(&content, true)?);
     if input.peek(Token![async]) {
         let block: ExprAsync = input.parse()?;
-        return Ok((Expr::Async(block), Hosted::AsyncSource(outputs)));
+        return Ok((Expr::Async(block), outputs.map(Hosted::AsyncSource)));
     }
     let block: syn::Block = input.parse()?;
     let value: Expr = Expr::Block(syn::ExprBlock { attrs: Vec::new(), label: None, block: block.clone() });
-    Ok((value, Hosted::Source(outputs, block)))
+    Ok((value, outputs.map(|outputs: Vec<OutputSpec>| Hosted::Source(outputs, block))))
 }
 
 /// A field's form, read as `node!` reads its own input but without options: a derived node's closure,

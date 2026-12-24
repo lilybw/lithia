@@ -1242,7 +1242,7 @@ MUTATIONS: list[Mutation] = [
     Mutation(
         "E1", "An emit leaving a run that took over epochs protected",
         "crates/lithia/src/engine/run/emit.rs",
-        "    crate::engine::protocol::lifecycle::protect_ends(host, run);\n",
+        "    crate::engine::protocol::lifecycle::protect_ends(node, run);\n",
         "    let _ = run;\n",
         "edge", "an_emit_ends_the_protection_of_a_run_that_took_over",
     ),
@@ -1286,9 +1286,9 @@ MUTATIONS: list[Mutation] = [
         "E8", "An emit equal to its output's value leaving a run that took over epochs protected, so a body that never "
         "ends is never superseded again (spec §7.3 item 4)",
         "crates/lithia/src/engine/run/emit.rs",
-        "    landed.announce(header);\n    crate::engine::protocol::lifecycle::protect_ends(host, run);\n",
+        "    landed.announce(header);\n    crate::engine::protocol::lifecycle::protect_ends(node, run);\n",
         "    let changed: bool = landed.newest.is_some();\n    landed.announce(header);\n"
-        "    if changed {\n        crate::engine::protocol::lifecycle::protect_ends(host, run);\n    }\n",
+        "    if changed {\n        crate::engine::protocol::lifecycle::protect_ends(node, run);\n    }\n",
         "edge", "an_emit_of_its_outputs_own_value_ends_the_protection_of_a_run_that_took_over",
     ),
     Mutation(
@@ -1297,6 +1297,49 @@ MUTATIONS: list[Mutation] = [
         "if ended || *polls >= 2 || matches!(outcome, PollOutcome::Suspended { emitted: true }) {",
         "if ended || *polls >= 2 {",
         "edge", "a_block_polled_twice_or_emitting_was_under_way_and_never_warns_when_freed",
+    ),
+    Mutation(
+        "O1", "An emit's own value lost: a node's value left as it was by `emit { node: value }` (spec §3.6)",
+        "crates/lithia/src/engine/run/emit.rs",
+        "node.land_own(value, comparison, run));\n",
+        "{\n                let _ = (value, comparison);\n                Box::new(|_: Option<&tokio::runtime::Handle>| {}) as DisplacedOwn\n            });\n",
+        "edge", "a_node_emit_is_visible_at_once_and_a_returned_value_follows_it",
+    ),
+    Mutation(
+        "O2", "An emit of a source node's own value landing as a write from outside does, so a block stops itself "
+        "(spec §3.6, §8)",
+        "crates/lithia/src/engine/graph/node.rs",
+        "next, comparison, CommitOrigin::Item(run), &mut displaced);\n",
+        "next, comparison, CommitOrigin::Write, &mut displaced);\n        let _ = run;\n",
+        "edge", "a_block_that_emits_its_node_feeds_it_until_a_write_from_outside_stops_it",
+    ),
+    Mutation(
+        "O3", "An emit of a node's own value not compared by the node's `equals`, as a returned value is (spec §3.6, §6.4)",
+        "crates/lithia/src/engine/graph/node.rs",
+        "        compare(&self.header, self.body.value(), None, next, equals.as_ref())\n",
+        "        let _ = equals;\n        compare(&self.header, self.body.value(), None, next, None)\n",
+        "edge", "a_node_emit_equal_to_the_value_changes_nothing",
+    ),
+    Mutation(
+        "O4", "An effect that emits its `()` itself emitting one more as it returns (spec §3.6)",
+        "crates/lithia/src/expand/emitting.rs",
+        "impl RunEndViaEffect for &&&RunEndTarget<(), ()> {}\n",
+        "impl RunEndViaEffect for &&&RunEndTarget<u8, ()> {}\n",
+        "lib", "a_run_ends_with_a_value_of_its_nodes_type_and_with_nothing_for_unit",
+    ),
+    Mutation(
+        "O5", "An empty output list taken as outputs, so a write no longer stops its node's block (spec §3.7)",
+        "crates/parsing/src/hosted.rs",
+        "    (!outputs.is_empty()).then_some(outputs)\n",
+        "    Some(outputs)\n",
+        "macro", "an_empty_output_list_makes_the_node_without_one",
+    ),
+    Mutation(
+        "O6", "A run that ends without an item leaving its node `Pending`, with the error it had (spec §3.4, §3.6)",
+        "crates/lithia/src/engine/protocol/lifecycle.rs",
+        "            if !replaced && header.phase() & phase::PENDING != 0 {\n",
+        "            if false && !replaced && header.phase() & phase::PENDING != 0 {\n",
+        "edge", "a_run_that_emits_nothing_leaves_the_value_and_ends_pending_and_an_error",
     ),
     Mutation(
         "V1", "A word cell's write leaving its count even, so a reader takes the word before its stamp",

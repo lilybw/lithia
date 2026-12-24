@@ -71,7 +71,7 @@ None.
   partition of children linked while a parent is disposed, which they find the parent closed for anyway;
   `SharedKey::drop` and `Inputs::release`, which hand a key's copies to the drop gather, and `Detached::release`,
   whose chain frees without recursion at any depth a test builds; `link`'s `standing` for a child whose creator is
-  let go of, `AfterUnlock::resume`, `keep_lineage` above, `publish_host` below, and the `open` of the
+  let go of, `AfterUnlock::resume`, `keep_lineage` above, `publish` below, and the `open` of the
   fast path, whose guards a second thread's run reaches. A key a run creates twice at one site was reported twice,
   by the lookup that found the first and again as the second joined its creator; it is reported once now. The groups
   of `op.rs`, `rise.rs`, `trial.rs` and `counts.rs` below are as the rc.3 reviews left them.
@@ -93,7 +93,7 @@ None.
   count of runs shows it. The first-run warning of a node made in a body (`delete !` in `held`) changes only a
   diagnostic, on paths where a creator and its child interleave. Those from `sync.rs` that only the loom shim or a
   weak-memory interleaving shows are left out in `.cargo/mutants.toml`, or checked by the loom models.
-- The rc.3 review of `engine/run/future.rs` leaves two mutants alive, both in `publish_host`: the `&&` before and after
+- The rc.3 review of `engine/run/future.rs` leaves two mutants alive, both in `publish`: the `&&` before and after
   `header.runs.load(..) == run.id()` in the check that a run still current publishes its emits. A write made inside
   a poll supersedes the run only once the poll has ended, so the run is still current when its emits publish;
   that a run another thread superseded or a disposal cancelled meanwhile loses its emits shows only in that

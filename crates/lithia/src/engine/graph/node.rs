@@ -19,7 +19,7 @@ use crate::api::options::Equals;
 use crate::engine::context::ClosureGuard;
 use crate::engine::graph::header::{Header, HeaderRecord, phase};
 use crate::engine::graph::ids::Stamp;
-use crate::engine::graph::outputs::{AnyOutput, DisplacedOutputs, Emits};
+use crate::engine::graph::outputs::{AnyOutput, AnyValue, DisplacedOutputs, Emits};
 use crate::engine::graph::parts::{BodyPart, ChromaPart, HeaderParts, InputsPart, KeyedPart, OutputsPart};
 use crate::engine::graph::sub_nodes::SubNodesChanged;
 use crate::{NodeValue, Ref};
@@ -46,21 +46,22 @@ pub(crate) type ChangeSender = watch::Sender<ChangeSeq>;
 
 /// Boxed future of one run.
 pub(crate) type BoxFut<T> = Pin<Box<dyn Future<Output = T> + Send + 'static>>;
-/// A synchronous body: produces one item per run.
-pub(crate) type SyncFn<K> = Arc<dyn Fn() -> K + Send + Sync>;
-/// An async body: makes one future per run.
-pub(crate) type AsyncFn<K> = Arc<dyn Fn() -> BoxFut<K> + Send + Sync>;
+/// A synchronous body: a run is one call, which returns the run's last item, or none.
+pub(crate) type SyncFn<K> = Arc<dyn Fn() -> Option<K> + Send + Sync>;
+/// An async body: makes one future per run, which gives the run's last item, or none.
+pub(crate) type AsyncFn<K> = Arc<dyn Fn() -> BoxFut<Option<K>> + Send + Sync>;
 /// A node's code, once taken on disposal.
 pub(crate) type BodySlot<K> = Option<BodyCode<K>>;
 
-/// The code a node's body runs.
+/// The code a node's body runs. The value it returns is its run's last item; one that emits its node's own value
+/// itself, as `emits_node` says, may return none (spec §3.6).
 pub(crate) enum BodyCode<K: NodeValue> {
-    /// A synchronous body producing one item.
-    Sync(SyncFn<K>),
-    /// An async body producing one item.
-    Async(AsyncFn<K>),
+    /// A synchronous body.
+    Sync { call: SyncFn<K>, emits_node: bool },
+    /// An async body.
+    Async { future: AsyncFn<K>, emits_node: bool },
     /// An async source block, run once.
-    Once(BoxFut<K>),
+    Once { block: BoxFut<Option<K>>, emits_node: bool },
 }
 
 /// What a node runs and compares with, behind one lock that a run start takes once (spec §11.4 step 1).
@@ -99,6 +100,15 @@ pub(crate) trait AnyNode: Send + Sync + 'static {
     ) -> Option<crate::engine::exec::fast_path::RunTask>;
     /// Its body, as `Any`: a node with a body's is a `Body<K>`, which its runs reach.
     fn typed_any(&self) -> &(dyn std::any::Any + Send + Sync);
+    /// Compares `next`, emitted as its own value, with the current one by `equals`, its run's comparator (spec §6.4).
+    fn compare_own(&self, next: &AnyValue, equals: &RunComparator) -> Comparison;
+    /// Lands `next`, compared so, as an item of `run`, under the write lock; what it displaced, to drop after the lock.
+    fn land_own(
+        &self,
+        next: AnyValue,
+        comparison: Comparison,
+        run: &crate::engine::run::control::RunControl,
+    ) -> DisplacedOwn;
     /// Drops the value where the `disposed` option says so, and the code.
     fn release_payload(&self);
     /// Puts the node, typed, into `slot` if `slot` is an `Option<TypedNodeRef<K>>` of its value type `K`; a keyed
@@ -164,6 +174,31 @@ impl<Chroma: ChromaPart, Inputs: InputsPart, Outputs: OutputsPart, Body: BodyPar
     #[inline]
     fn typed_any(&self) -> &(dyn std::any::Any + Send + Sync) {
         &self.body
+    }
+
+    fn compare_own(&self, next: &AnyValue, equals: &RunComparator) -> Comparison {
+        let Some(next) = next.downcast_ref::<Body::Value>() else {
+            panic!("lithia: an emit of a node's own value has the wrong type");
+        };
+        let Some(equals) = equals.downcast_ref::<Option<Equals<Body::Value>>>() else {
+            unreachable!("lithia: a run compares its node's values with another node's comparator");
+        };
+        compare(&self.header, self.body.value(), None, next, equals.as_ref())
+    }
+
+    fn land_own(
+        &self,
+        next: AnyValue,
+        comparison: Comparison,
+        run: &crate::engine::run::control::RunControl,
+    ) -> DisplacedOwn {
+        // The emit made its box, and nothing else holds it.
+        let Some(next) = next.downcast::<Body::Value>().ok().and_then(Arc::into_inner) else {
+            unreachable!("lithia: an emitted value compared, and shared before it landed");
+        };
+        let mut displaced: Displaced<Body::Value> = Displaced::default();
+        let _ = land(&self.header, self.body.value(), next, comparison, CommitOrigin::Item(run), &mut displaced);
+        Box::new(move |runtime: Option<&Handle>| displaced.release(runtime))
     }
 
     fn spawn_run(self: Arc<Self>) {
@@ -257,6 +292,12 @@ impl<K: NodeValue> Displaced<K> {
     }
 }
 
+/// What an emit of a node's own value displaced, of any value type; called to drop it once the write lock is released.
+pub(crate) type DisplacedOwn = Box<dyn FnOnce(Option<&Handle>)>;
+
+/// The comparator a run took as it started, an `Option<Equals<K>>`, for the emits of a node of any value type `K`.
+pub(crate) type RunComparator = std::rc::Rc<dyn std::any::Any>;
+
 /// Largest value replaced inside its `Arc`: two moves of 1 KiB under the cell's lock cost about what a new
 /// `Arc` costs outside it, and cover a store of 62 `u64` fields (spec §6.1, §11.4 step 1).
 const IN_PLACE_LIMIT: usize = 1024;
@@ -287,7 +328,40 @@ pub(crate) fn stamp_output(header: &Header, sub_node: SubNode, first: bool) -> S
     stamp
 }
 
-/// Lands `next` over `cell`'s value, `held` if loaded, under the write lock unless `equals` finds them equal; the
+/// How a value compares with the one it would replace: whether they are equal, the parts in which they differ, and
+/// whether a reader shares the current one, which is then not replaced in place (spec §6.1, §6.4, §7.6).
+pub(crate) struct Comparison {
+    equal: bool,
+    shared: bool,
+    parts: crate::access::sub_nodes::SubNodeSet,
+}
+
+/// Compares `next` with `cell`'s value, `held` if loaded, by `equals`; without a comparator they always differ
+/// (spec §6.4).
+fn compare<K: NodeValue>(
+    header: &Header,
+    cell: &ValueCell<K>,
+    held: Option<Ref<K>>,
+    next: &K,
+    equals: Option<&Equals<K>>,
+) -> Comparison {
+    let Some(equals) = equals else {
+        drop(held);
+        return Comparison { equal: false, shared: false, parts: header.every_part() };
+    };
+    // Compared on a clone, as the value cell's lock is held only for a clone, or a swap and its
+    // stamp (spec §11.4 step 1); the clone goes before the value is replaced, which may then reuse its `Arc`.
+    let Some(current) = held.or_else(|| cell.load()) else {
+        return Comparison { equal: false, shared: true, parts: header.every_part() };
+    };
+    let _guard: ClosureGuard = ClosureGuard::enter();
+    // A node with parts learns which changed, and a value is equal when none did (spec §7.6).
+    let differs: Option<crate::access::sub_nodes::SubNodeSet> = equals.differs(&current, next);
+    // Held by the cell and this clone, unless a reader shares it.
+    Comparison { equal: differs.is_none(), shared: Ref::shared(&current), parts: differs.unwrap_or_default() }
+}
+
+/// Commits `next` over `cell`'s value, `held` if loaded, under the write lock unless `equals` finds them equal; the
 /// change's stamp and the sub-nodes it changed, the own value and the parts a diff names (spec §6.1, §6.4, §7.6).
 pub(crate) fn commit<K: NodeValue>(
     header: &Header,
@@ -298,24 +372,20 @@ pub(crate) fn commit<K: NodeValue>(
     equals: Option<&Equals<K>>,
     displaced: &mut Displaced<K>,
 ) -> Option<(Stamp, SubNodesChanged)> {
-    // Compared on a clone, as the value cell's lock is held only for a clone, or a swap and its
-    // stamp (spec §11.4 step 1); the clone goes before the value is replaced, which may then reuse its `Arc`.
-    // A node with parts learns which changed, and a value is equal when none did (spec §7.6).
-    let (equal, shared, parts): (bool, bool, crate::access::sub_nodes::SubNodeSet) = match equals {
-        Some(equals) => match held.or_else(|| cell.load()) {
-            Some(current) => {
-                let _guard: ClosureGuard = ClosureGuard::enter();
-                let differs: Option<crate::access::sub_nodes::SubNodeSet> = equals.differs(&current, &next);
-                // Held by the cell and this clone, unless a reader shares it.
-                (differs.is_none(), Ref::shared(&current), differs.unwrap_or_default())
-            }
-            None => (false, true, header.every_part()),
-        },
-        None => {
-            drop(held);
-            (false, false, header.every_part())
-        }
-    };
+    let comparison: Comparison = compare(header, cell, held, &next, equals);
+    land(header, cell, next, comparison, commit, displaced)
+}
+
+/// Lands `next`, compared with `cell`'s value as `comparison` says, under the write lock; runs no user code, so what
+/// is compared first lands whole.
+fn land<K: NodeValue>(
+    header: &Header,
+    cell: &ValueCell<K>,
+    next: K,
+    Comparison { equal, shared, parts }: Comparison,
+    commit: CommitOrigin<'_>,
+    displaced: &mut Displaced<K>,
+) -> Option<(Stamp, SubNodesChanged)> {
     // An item is a success, equal or not: it ends `Pending` and clears the error (spec §3.4).
     if let CommitOrigin::Item(_) = commit {
         header.succeed(phase::PENDING);
@@ -352,7 +422,7 @@ pub(crate) fn commit<K: NodeValue>(
 
 /// Stores `next` as the value, in place when no reader holds the current `Arc` and the old value
 /// drops inline (spec §10.3), and calls `stamp` before the cell's lock is released (§11.4 step 5).
-// Inlined into `commit`, its one caller, so the stamp's closure costs no call.
+// Inlined into `land`, its one caller, so the stamp's closure costs no call.
 #[inline(always)]
 fn replace<K: NodeValue>(
     value: &ValueCell<K>,
@@ -434,39 +504,6 @@ pub(crate) fn land_outputs(header: &Header, emits: Emits, left: &mut DisplacedOu
         }
     }
     landed
-}
-
-/// Lands a host-node run's own value at its end unless `equals` finds it unchanged; its stamp, or none (spec §3.7
-/// rule 2, §7.6).
-pub(crate) fn land_own<K: NodeValue>(
-    header: &Header,
-    cell: &ValueCell<K>,
-    own: K,
-    run: &crate::engine::run::control::RunControl,
-    equals: Option<&Equals<K>>,
-    displaced: &mut Displaced<K>,
-) -> Option<Stamp> {
-    // An item is a success, equal or not: it ends `Pending` (spec §3.4).
-    header.succeed(phase::PENDING);
-    let (equal, shared): (bool, bool) = match equals {
-        Some(equals) => match cell.load() {
-            Some(current) => {
-                let _guard: ClosureGuard = ClosureGuard::enter();
-                let equal: bool = equals.differs(&current, &own).is_none();
-                (equal, Ref::shared(&current))
-            }
-            None => (false, true),
-        },
-        None => (false, false),
-    };
-    if equal {
-        displaced.discarded = Some(own);
-        return None;
-    }
-    let stamp: Stamp = replace(cell, own, shared, displaced, || stamp_version(header, &[SubNode::NODE]));
-    header.notify_changes();
-    run.note_stamp(stamp);
-    Some(stamp)
 }
 
 #[cfg(all(test, target_pointer_width = "64", not(lithia_loom)))]

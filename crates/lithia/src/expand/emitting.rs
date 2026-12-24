@@ -1,0 +1,392 @@
+// SPDX-FileCopyrightText: 2026 lithia Authors
+// SPDX-License-Identifier: MPL-2.0
+
+//! How a run ends: with the value its body returns as its last item, or, for a body that emits its node's value
+//! itself, with that or nothing, as the returned type says; and the creation of such bodies' nodes (spec §3.6).
+
+use std::future::Future;
+use std::marker::PhantomData;
+use std::pin::Pin;
+use std::sync::Arc;
+use std::task::{Context, Poll};
+
+use crate::api::handle::{DerivedHandle, NodeHandle, SourceHandle};
+use crate::api::options::{KeyOption, Options};
+use crate::engine::graph::node::{BodyCode, BoxFut};
+use crate::engine::graph::outputs::{OutputCell, OutputCells};
+use crate::engine::graph::parts::{Body, ChromaPart, NoOutputs, Outputs, chroma};
+use crate::engine::run::emit::{Sink, emit};
+use crate::expand::capture::Captured;
+use crate::expand::create::{derived_node, leased, source_node};
+use crate::expand::hosts::source_host_node;
+use crate::expand::inferred::{AwaitsReturnedFuture, KeepsReturnedValue};
+use crate::expand::options::PickEquals;
+use crate::expand::outputs::{Out, OutputDecl, outputs_of};
+use crate::expand::traits::InitDefault;
+use crate::{NodeValue, Site};
+
+/// The last item of a run whose body returned an `R`, for a node of value type `K`.
+/// `let last: Option<u32> = EndsWithItem.last_item(3u32);`
+#[doc(hidden)]
+pub trait LastItem<R, K>: Copy + Send + Sync + 'static {
+    /// The item, or none where the body returned nothing.
+    fn last_item(self, returned: R) -> Option<K>;
+}
+
+/// The end of a body that returns a value of its node's type: `emit { node: value }` as its last act.
+#[doc(hidden)]
+#[derive(Clone, Copy)]
+pub struct EndsWithItem;
+
+/// The end of a body that emits its node's value itself and returns `()`: nothing more.
+#[doc(hidden)]
+#[derive(Clone, Copy)]
+pub struct EndsWithNothing;
+
+/// The end of a body that emits its node's value itself and returns another type, which does not compile.
+#[doc(hidden)]
+#[derive(Clone, Copy)]
+pub struct EndsWithAnotherType;
+
+impl<K> LastItem<K, K> for EndsWithItem {
+    #[inline(always)]
+    fn last_item(self, returned: K) -> Option<K> {
+        Some(returned)
+    }
+}
+
+impl<K> LastItem<(), K> for EndsWithNothing {
+    #[inline(always)]
+    fn last_item(self, (): ()) -> Option<K> {
+        None
+    }
+}
+
+impl<R, K> LastItem<R, K> for EndsWithAnotherType {
+    fn last_item(self, _: R) -> Option<K> {
+        None
+    }
+}
+
+/// What a body that emits its node's value itself returns, `R`, beside the node's value type `K`, for the probes
+/// below. `(&&&&RunEndTarget::<(), u32>::of()).__lithia_end()`
+#[doc(hidden)]
+pub struct RunEndTarget<R, K>(PhantomData<fn() -> (R, K)>);
+
+impl<R, K> RunEndTarget<R, K> {
+    /// The target of these two types.
+    pub fn of() -> RunEndTarget<R, K> {
+        RunEndTarget(PhantomData)
+    }
+}
+
+/// First choice: an effect that emits its `()` itself and returns `()` emits nothing more.
+#[doc(hidden)]
+pub trait RunEndViaEffect {
+    fn __lithia_end(&self) -> EndsWithNothing {
+        EndsWithNothing
+    }
+}
+
+impl RunEndViaEffect for &&&RunEndTarget<(), ()> {}
+
+/// Second choice: a body that returns the node's type, which a value whose type is still open takes.
+#[doc(hidden)]
+pub trait RunEndViaItem {
+    fn __lithia_end(&self) -> EndsWithItem {
+        EndsWithItem
+    }
+}
+
+impl<K> RunEndViaItem for &&RunEndTarget<K, K> {}
+
+/// Third choice: a body that returns `()`.
+#[doc(hidden)]
+pub trait RunEndViaNothing {
+    fn __lithia_end(&self) -> EndsWithNothing {
+        EndsWithNothing
+    }
+}
+
+impl<K> RunEndViaNothing for &RunEndTarget<(), K> {}
+
+/// Last choice: a body that returns another type, which `IsNodesValue` refuses.
+#[doc(hidden)]
+pub trait RunEndViaAnotherType<R, K> {
+    fn __lithia_end(&self) -> EndsWithAnotherType
+    where
+        R: IsNodesValue<K>,
+    {
+        EndsWithAnotherType
+    }
+}
+
+impl<R, K> RunEndViaAnotherType<R, K> for RunEndTarget<R, K> {}
+
+/// What a body that emits its node's value itself may return: a value of the node's type `K`, or `()`.
+#[doc(hidden)]
+#[diagnostic::on_unimplemented(
+    message = "this body emits its node's value as `{K}`, and returns `{Self}`",
+    label = "expected `{K}` or `()`, found `{Self}`",
+    note = "a body that emits `node` ends with a last value of the node's type, as `emit {{ node: value }}` does, or returns nothing"
+)]
+pub trait IsNodesValue<K> {}
+
+#[diagnostic::do_not_recommend]
+impl<K> IsNodesValue<K> for K {}
+
+impl KeepsReturnedValue {
+    /// What `body` returns, beside the type of its node's own value, `out`.
+    pub fn __lithia_returned<B: FnOnce() -> R, R, K>(self, _body: &B, _out: Out<K>) -> RunEndTarget<R, K> {
+        RunEndTarget::of()
+    }
+
+    /// The derived node of a synchronous body that emits its node's value itself, whose runs end as `end` says.
+    #[allow(clippy::too_many_arguments)]
+    #[inline]
+    pub fn __lithia_derived_emitting<K, B, R, E, O, Key>(
+        self,
+        site: &'static Site,
+        deps: &[NodeHandle],
+        captured: &Captured,
+        init: K,
+        _out: Out<K>,
+        (body, end): (B, E),
+        options: Options<K, Key>,
+        implicit: PickEquals<K>,
+        outputs: O,
+    ) -> DerivedHandle<K>
+    where
+        K: NodeValue,
+        Key: KeyOption,
+        B: Fn() -> R + Send + Sync + 'static,
+        E: LastItem<R, K>,
+        O: FnOnce(bool) -> Vec<OutputDecl>,
+    {
+        let code: BodyCode<K> =
+            BodyCode::Sync { call: Arc::new(move || -> Option<K> { end.last_item(body()) }), emits_node: true };
+        let outputs: OutputCells = outputs_of(outputs(true));
+        derived_emitting::<K, chroma::Sync, Key>(site, deps, captured, init, code, options, implicit, outputs)
+    }
+}
+
+impl AwaitsReturnedFuture {
+    /// What the future `body` returns gives, beside the type of its node's own value, `out`.
+    pub fn __lithia_returned<B, F, K>(self, _body: &B, _out: Out<K>) -> RunEndTarget<F::Output, K>
+    where
+        B: FnOnce() -> F,
+        F: Future,
+    {
+        RunEndTarget::of()
+    }
+
+    /// The derived node of an async body that emits its node's value itself, whose runs end as `end` says.
+    #[allow(clippy::too_many_arguments)]
+    #[inline]
+    pub fn __lithia_derived_emitting<K, B, F, E, O, Key>(
+        self,
+        site: &'static Site,
+        deps: &[NodeHandle],
+        captured: &Captured,
+        init: K,
+        _out: Out<K>,
+        (body, end): (B, E),
+        options: Options<K, Key>,
+        implicit: PickEquals<K>,
+        outputs: O,
+    ) -> DerivedHandle<K>
+    where
+        K: NodeValue,
+        Key: KeyOption,
+        B: Fn() -> F + Send + Sync + 'static,
+        F: Future + Send + 'static,
+        E: LastItem<F::Output, K>,
+        O: FnOnce(bool) -> Vec<OutputDecl>,
+    {
+        // The body runs in the run's first poll, as an async body's code before its first `.await` does (spec §8).
+        let body: Arc<B> = Arc::new(body);
+        let future = move || -> BoxFut<Option<K>> {
+            let body: Arc<B> = Arc::clone(&body);
+            Box::pin(ending(async move { body().await }, end))
+        };
+        let code: BodyCode<K> = BodyCode::Async { future: Arc::new(future), emits_node: true };
+        let outputs: OutputCells = outputs_of(outputs(false));
+        derived_emitting::<K, chroma::Async, Key>(site, deps, captured, init, code, options, implicit, outputs)
+    }
+}
+
+/// The derived node of a body that emits its node's value itself, a host-node where it has outputs.
+#[allow(clippy::too_many_arguments)]
+fn derived_emitting<K: NodeValue, Chroma: ChromaPart, Key: KeyOption>(
+    site: &'static Site,
+    deps: &[NodeHandle],
+    captured: &Captured,
+    init: K,
+    code: BodyCode<K>,
+    options: Options<K, Key>,
+    implicit: PickEquals<K>,
+    outputs: OutputCells,
+) -> DerivedHandle<K> {
+    if outputs.is_empty() {
+        derived_node::<K, Chroma, NoOutputs, Key>(site, deps, captured, init, code, options, implicit, outputs)
+    } else {
+        derived_node::<K, Chroma, Outputs, Key>(site, deps, captured, init, code, options, implicit, outputs)
+    }
+}
+
+/// What the async block `block` gives, beside the type of its node's own value, `out`.
+#[doc(hidden)]
+pub fn block_returned<F: Future, K>(_block: &F, _out: Out<K>) -> RunEndTarget<F::Output, K> {
+    RunEndTarget::of()
+}
+
+/// Creates a source node fed by an async block that emits its node's value itself, as a stream's loop does, a
+/// host-node where it has outputs; pending with `init` until its first item (spec §3.6, §8).
+#[doc(hidden)]
+#[allow(clippy::too_many_arguments)]
+#[inline]
+pub fn source_async_emitting<K, F, E, O, Key>(
+    site: &'static Site,
+    captured: &Captured,
+    init: K,
+    _out: Out<K>,
+    (block, end): (F, E),
+    options: Options<K, Key>,
+    implicit: PickEquals<K>,
+    outputs: O,
+) -> SourceHandle<K>
+where
+    K: NodeValue,
+    Key: KeyOption,
+    F: Future + Send + 'static,
+    E: LastItem<F::Output, K>,
+    O: FnOnce(bool) -> Vec<OutputDecl>,
+{
+    let code: BodyCode<K> = BodyCode::Once { block: leased(captured, ending(block, end)), emits_node: true };
+    let outputs: OutputCells = outputs_of(outputs(false));
+    if outputs.is_empty() {
+        source_node::<K, chroma::Async, NoOutputs, Body<K>, Key>(
+            site,
+            captured,
+            init,
+            Some(code),
+            options,
+            implicit,
+            outputs,
+        )
+    } else {
+        source_node::<K, chroma::Async, Outputs, Body<K>, Key>(
+            site,
+            captured,
+            init,
+            Some(code),
+            options,
+            implicit,
+            outputs,
+        )
+    }
+}
+
+/// Creates a source host-node whose body emits its node's value itself, running it now: its own value starts as an
+/// output does, with what the body emits, or `start` until then (spec §3.7 rules 4, 5).
+#[doc(hidden)]
+#[allow(clippy::too_many_arguments)]
+#[inline]
+pub fn source_host_emitting<K, B, R, E, O>(
+    site: &'static Site,
+    start: Option<K>,
+    _out: Out<K>,
+    (body, end): (B, E),
+    options: Options<K>,
+    implicit: PickEquals<K>,
+    outputs: O,
+) -> SourceHandle<K>
+where
+    K: NodeValue,
+    B: FnOnce() -> R,
+    E: LastItem<R, K>,
+    O: FnOnce() -> Vec<OutputDecl>,
+{
+    let options: Options<K> = options.or_implicit(implicit);
+    // An output's cell until the node exists: the emits compare and land there as an output's do.
+    let always_emitted: bool = start.is_none();
+    let own: Arc<OutputCell<K>> = Arc::new(OutputCell::new(0, start, always_emitted, options.equals.clone()));
+    let outputs: OutputCells = outputs_of(outputs());
+    {
+        let _sink: Sink = Sink::creation(outputs.clone(), Some(own.clone()));
+        if let Some(last) = end.last_item(body()) {
+            emit(Some(Arc::new(last)), Vec::new());
+        }
+    }
+    let Some(own) = own.take_value() else {
+        unreachable!("lithia: a source host-node's body emitted no value for it, and it was given none")
+    };
+    source_host_node(site, own, outputs, options, implicit)
+}
+
+impl EndsWithItem {
+    /// What a source host-node starts with until its body returns its value: nothing, as it always does.
+    pub fn __lithia_start<K>(self, _out: Out<K>) -> Option<K> {
+        None
+    }
+}
+
+impl EndsWithNothing {
+    /// What a source host-node starts with where its body may emit it no value: its type's default (spec §4.4).
+    pub fn __lithia_start<K: InitDefault>(self, _out: Out<K>) -> Option<K> {
+        Some(K::__lithia_init())
+    }
+}
+
+impl EndsWithAnotherType {
+    /// Nothing: its body does not compile.
+    pub fn __lithia_start<K>(self, _out: Out<K>) -> Option<K> {
+        None
+    }
+}
+
+/// `body` ending with the value it gives as its run's last item: what a body that emits nothing of its node's own
+/// value itself is short for (spec §3.6).
+pub(super) fn returned_last<F: Future>(body: F) -> Ending<F, EndsWithItem, F::Output> {
+    ending(body, EndsWithItem)
+}
+
+/// `body` ending as `end` says.
+fn ending<F: Future, E: LastItem<F::Output, K>, K>(body: F, end: E) -> Ending<F, E, K> {
+    Ending { body, end, item: PhantomData }
+}
+
+pin_project_lite::pin_project! {
+    /// A body's future, whose output is its run's last item, or none.
+    pub(super) struct Ending<F, E, K> {
+        #[pin]
+        body: F,
+        end: E,
+        item: PhantomData<fn() -> K>,
+    }
+}
+
+impl<F: Future, E: LastItem<F::Output, K>, K> Future for Ending<F, E, K> {
+    type Output = Option<K>;
+
+    #[inline]
+    fn poll(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Option<K>> {
+        let ending = self.project();
+        let end: E = *ending.end;
+        ending.body.poll(cx).map(|returned: F::Output| -> Option<K> { end.last_item(returned) })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    #[allow(clippy::needless_borrow)] // the probes' layers, as `node!` writes them
+    fn a_run_ends_with_a_value_of_its_nodes_type_and_with_nothing_for_unit() {
+        assert_eq!((&&&&RunEndTarget::<u32, u32>::of()).__lithia_end().last_item(3u32), Some(3u32));
+        assert_eq!(LastItem::<(), u32>::last_item((&&&&RunEndTarget::<(), u32>::of()).__lithia_end(), ()), None);
+        // An effect that emits its `()` itself returns nothing more.
+        assert_eq!(LastItem::<(), ()>::last_item((&&&&RunEndTarget::<(), ()>::of()).__lithia_end(), ()), None);
+    }
+}

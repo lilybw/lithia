@@ -15,6 +15,7 @@ use crate::engine::graph::place::Place;
 use crate::engine::run::emit::Sink;
 use crate::expand::capture::Captured;
 use crate::expand::create::{derived_node, source_node};
+use crate::expand::emitting::returned_last;
 use crate::expand::options::PickEquals;
 use crate::expand::outputs::{Out, OutputDecl, outputs_of};
 use crate::{NodeValue, Site};
@@ -39,7 +40,7 @@ where
     B: Fn() -> K + Send + Sync + 'static,
     O: FnOnce() -> Vec<OutputDecl>,
 {
-    let code: BodyCode<K> = BodyCode::Sync(Arc::new(body));
+    let code: BodyCode<K> = BodyCode::Sync { call: Arc::new(move || -> Option<K> { Some(body()) }), emits_node: false };
     let outputs: OutputCells = outputs_of(outputs());
     derived_node::<K, chroma::Sync, Outputs, Key>(site, deps, captured, init, code, options, implicit, outputs)
 }
@@ -65,7 +66,10 @@ where
     F: Future<Output = K> + Send + 'static,
     O: FnOnce() -> Vec<OutputDecl>,
 {
-    let code: BodyCode<K> = BodyCode::Async(Arc::new(move || -> BoxFut<K> { Box::pin(body()) }));
+    let code: BodyCode<K> = BodyCode::Async {
+        future: Arc::new(move || -> BoxFut<Option<K>> { Box::pin(returned_last(body())) }),
+        emits_node: false,
+    };
     let outputs: OutputCells = outputs_of(outputs());
     derived_node::<K, chroma::Async, Outputs, Key>(site, deps, captured, init, code, options, implicit, outputs)
 }
@@ -90,7 +94,7 @@ where
     let outputs: OutputCells = outputs_of(outputs());
     // Its emits land in the outputs' cells as they are made, before the node exists (spec §3.7 rule 4).
     let own: K = {
-        let _sink: Sink = Sink::creation(outputs.clone());
+        let _sink: Sink = Sink::creation(outputs.clone(), None);
         body()
     };
     source_host_node(site, own, outputs, options, implicit)
@@ -98,7 +102,7 @@ where
 
 /// The rest of `source_host` once its body has run: the node is made.
 #[inline(never)]
-fn source_host_node<K: NodeValue, Key: KeyOption>(
+pub(super) fn source_host_node<K: NodeValue, Key: KeyOption>(
     site: &'static Site,
     own: K,
     outputs: OutputCells,
@@ -138,7 +142,8 @@ where
     F: Future<Output = K> + Send + 'static,
     O: FnOnce() -> Vec<OutputDecl>,
 {
-    let code: BodyCode<K> = BodyCode::Once(crate::expand::create::leased(captured, block));
+    let code: BodyCode<K> =
+        BodyCode::Once { block: crate::expand::create::leased(captured, returned_last(block)), emits_node: false };
     let outputs: OutputCells = outputs_of(outputs());
     source_node::<K, chroma::Async, Outputs, Body<K>, Key>(site, captured, init, Some(code), options, implicit, outputs)
 }
@@ -146,7 +151,8 @@ where
 /// The output cell `out` of the host-node `host` refers to.
 fn cell_of<K: NodeValue, T: NodeValue>(host: &Place<K>, out: Out<T>) -> (NodeRef, Arc<OutputCell<T>>) {
     let erased: NodeRef = host.erased();
-    let cell: Arc<OutputCell<T>> = typed_cell(erased.header().outputs(), out.index());
+    let Some(index) = out.index() else { unreachable!("lithia: a node's own value is read by its own handle") };
+    let cell: Arc<OutputCell<T>> = typed_cell(erased.header().outputs(), index);
     (erased, cell)
 }
 

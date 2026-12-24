@@ -5,6 +5,7 @@
 
 pub(crate) mod capture;
 pub(crate) mod create;
+pub(crate) mod emitting;
 pub(crate) mod entry;
 pub(crate) mod exports;
 pub(crate) mod hosts;

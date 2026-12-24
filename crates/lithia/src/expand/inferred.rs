@@ -31,10 +31,12 @@ pub struct DerivedBodyTarget<'a, B>(pub &'a B);
 
 /// The kind of a body whose value is a future: an async body that awaits it.
 #[doc(hidden)]
+#[derive(Clone, Copy)]
 pub struct AwaitsReturnedFuture;
 
 /// The kind of a body whose value is no future: a synchronous body that keeps it.
 #[doc(hidden)]
+#[derive(Clone, Copy)]
 pub struct KeepsReturnedValue;
 
 /// First choice: a body whose value is a future.

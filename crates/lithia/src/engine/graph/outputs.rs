@@ -104,6 +104,11 @@ impl<T: NodeValue> OutputCell<T> {
         (Some(taken), previous)
     }
 
+    /// Its value, taken out: a source host-node's own, once its creation run has ended (spec §3.7 rule 4).
+    pub(crate) fn take_value(&self) -> Option<T> {
+        self.value.take()
+    }
+
     /// Wakes the output's change streams.
     pub(crate) fn notify(&self) {
         if let Some(sender) = self.changes.lock().as_ref() {

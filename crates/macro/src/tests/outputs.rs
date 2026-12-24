@@ -39,6 +39,13 @@ const FORMS: &[(&str, &str)] = &[
     ("own type alone", "|n|: u32 { *n.get() }"),
     ("own type of an async body", "async move |n|: u32 (low) { emit { low: 1 }; 3 }"),
     ("own type in a field's form", "w: 2, h: |w|: u32 (twice) { emit { twice: *w.get() * 2 }; *w.get() }"),
+    ("the node's own value", "|n| { emit { node: *n.get() } }"),
+    ("the node's own value beside outputs", "|n| (low) { emit { node: *n.get(), low: 1 }; 2 }"),
+    ("the node's own value of a typed node", "|n|: u32 (low) { if c { emit { node: 1 } } emit { low: 1 } }"),
+    ("the node's own value of a source host-node", "(low) { if c { emit { node: 1 } } emit { low: 1 } }, { init: 0 }"),
+    ("the node's own value from a block", "async move { while let Some(x) = rx.recv().await { emit { node: x } } }"),
+    ("the node's own value of a keyed node", "|n| { emit { node: *n.get() } }, { key: 1u8 }"),
+    ("an empty output list", "() async { 5 }"),
     ("raw outputs emitted by their plain names", "|n| (r#high, r#low) { emit { high: 1, r#low: 2 } }"),
 ];
 
@@ -52,7 +59,19 @@ const ERRORS: &[(&str, &str, &str)] = &[
     (
         "emit without outputs",
         "|n| { emit { low: 0 }; *n.get() }",
-        "`emit` writes a node's outputs and works only in the body of a node! that declares them",
+        "`low` is not an output of this node, which declares none; `emit { node: value }` writes its own value",
+    ),
+    ("emit in a value", "{ emit { node: 0 }; 1 }", lithia_parsing::diagnostics::EMIT_OUTSIDE_A_BODY),
+    (
+        "emit in a value after an empty list",
+        "() { emit { node: 0 } }",
+        lithia_parsing::diagnostics::EMIT_OUTSIDE_A_BODY,
+    ),
+    ("the node's own value named twice in an emit", "|n| { emit { node: 1, node: 2 } }", "`node` is named twice"),
+    (
+        "`init` on a source host-node that returns its value",
+        "(low) { emit { low: 1 }; 2 }, { init: 0 }",
+        "a source node starts with its value",
     ),
     ("output named twice in the list", "|n| (low, low) { emit { low: 1 } }", "output `low` is named twice"),
     ("output named twice in an emit", "|n| (low) { emit { low: 1, low: 2 } }", "output `low` is named twice"),
@@ -125,6 +144,27 @@ fn errors_of_outputs_carry_the_specs_messages() {
         }
     }
     assert!(failed.is_empty(), "errors not given:\n{}", failed.join("\n"));
+}
+
+#[test]
+fn an_empty_output_list_makes_the_node_without_one() {
+    for (with, without) in [
+        ("() async { 5 }", "async { 5 }"),
+        ("() async move { emit { node: 5 } }", "async move { emit { node: 5 } }"),
+        ("() { 5 }", "{ 5 }"),
+        ("|n| () { *n.get() }", "|n| { *n.get() }"),
+        ("|n|: u32 () { *n.get() }", "|n|: u32 { *n.get() }"),
+    ] {
+        let [with, without]: [String; 2] = [with, without].map(|input: &str| -> String {
+            let mut parsed: crate::node::NodeInput = syn::parse_str(input).expect("the input parses");
+            // The site keeps the input as it is written.
+            parsed.tokens = String::new();
+            crate::node::expand(parsed, crate::tests::fixed_naming, crate::tests::no_ecosystem)
+                .expect("the input expands")
+                .to_string()
+        });
+        assert_eq!(with, without);
+    }
 }
 
 /// What `node!` of `input` gives, its naming from `name`: its expansion, or its error's message.

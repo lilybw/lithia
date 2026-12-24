@@ -18,8 +18,8 @@ use crate::engine::graph::epoch::Tokens;
 use crate::engine::graph::header::Header;
 use crate::engine::graph::ids::{RunId, Stamp};
 use crate::engine::graph::node::{
-    AsyncFn, BodyAndComparator, BodyCode, BoxFut, CommitOrigin, Displaced, NodeRef, SyncFn, WeakNodeRef, commit,
-    land_own,
+    AsyncFn, BodyAndComparator, BodyCode, BoxFut, CommitOrigin, Displaced, NodeRef, RunComparator, SyncFn, WeakNodeRef,
+    commit,
 };
 use crate::engine::graph::parts::Body;
 use crate::engine::protocol::batch::Batch;
@@ -32,7 +32,7 @@ use crate::engine::{context, protocol};
 /// A panic's payload, as `catch_unwind` returns it.
 pub(crate) type PanicPayload = Box<dyn Any + Send>;
 
-/// One poll of a body: its item, its end without one, or not yet.
+/// One poll of a body: its end with a last item or without one, or not yet.
 pub(super) type Polled<K> = Poll<Option<K>>;
 
 /// Extracts the message of a caught panic.
@@ -51,8 +51,8 @@ pub(super) enum RunState<K: NodeValue> {
     Init,
     /// A synchronous body, called within one poll.
     Sync(SyncFn<K>),
-    /// An async body or an async source block, which ends with its item.
-    Item(BoxFut<K>),
+    /// An async body or an async source block, which ends with its run's last item, or none.
+    Item(BoxFut<Option<K>>),
     /// Ended, aborted or never started.
     Done,
 }
@@ -67,6 +67,8 @@ pub(crate) struct RunFuture<K: NodeValue> {
     pub(super) state: RunState<K>,
     /// The comparator the node had when the run started, which its items are compared with (spec §10.1).
     pub(super) equals: Option<Equals<K>>,
+    /// Whether the body emits its node's own value itself (spec §3.6).
+    pub(super) emits_node: bool,
     pub(super) polls: u32,
 }
 
@@ -99,24 +101,24 @@ fn stop<K: NodeValue>(state: &mut RunState<K>) {
     drop(ended);
 }
 
-/// Builds the run's state from the node's body, and takes its comparator, both under one lock; a keyed refresh
-/// replacing them afterwards reaches the next run (spec §10.1, Keyed nodes).
-fn prepare<K: NodeValue>(node: &Body<K>, equals: &mut Option<Equals<K>>) -> RunState<K> {
+/// Builds the run's state from the node's body, with whether it emits its node's own value, and takes its comparator,
+/// all under one lock; a keyed refresh replacing them afterwards reaches the next run (spec §10.1, Keyed nodes).
+fn prepare<K: NodeValue>(node: &Body<K>, equals: &mut Option<Equals<K>>) -> (RunState<K>, bool) {
     let mut code: MutexGuard<'_, BodyAndComparator<K>> = node.code.lock();
     equals.clone_from(&code.equals);
     match code.body.as_ref() {
-        Some(BodyCode::Sync(f)) => return RunState::Sync(f.clone()),
-        // The bodies' futures are boxed already; their output is mapped as they are polled.
-        Some(BodyCode::Async(f)) => {
-            let f: AsyncFn<K> = f.clone();
+        Some(BodyCode::Sync { call, emits_node }) => return (RunState::Sync(call.clone()), *emits_node),
+        // The bodies' futures are boxed already.
+        Some(BodyCode::Async { future, emits_node }) => {
+            let (future, emits_node): (AsyncFn<K>, bool) = (future.clone(), *emits_node);
             drop(code);
-            return RunState::Item(f());
+            return (RunState::Item(future()), emits_node);
         }
         _ => {}
     }
     match code.body.take() {
-        Some(BodyCode::Once(future)) => RunState::Item(future),
-        _ => RunState::Done,
+        Some(BodyCode::Once { block, emits_node }) => (RunState::Item(block), emits_node),
+        _ => (RunState::Done, false),
     }
 }
 
@@ -134,6 +136,7 @@ impl<K: NodeValue> RunFuture<K> {
             frame: Some(Frame::new(Target::Run(shared))),
             state: RunState::Init,
             equals: None,
+            emits_node: false,
             polls: 0,
         }
     }
@@ -184,7 +187,7 @@ impl<K: NodeValue> Future for RunFuture<K> {
 
 impl<K: NodeValue> RunFuture<K> {
     fn poll_run(&mut self, cx: &mut Context<'_>, held: Option<&NodeRef>) -> (Poll<()>, Tokens) {
-        let RunFuture { frame, state, equals, polls, .. } = self;
+        let RunFuture { frame, state, equals, emits_node, polls, .. } = self;
         // A run that left its control to the next one has ended too.
         let (false, Some(frame)) = (matches!(state, RunState::Done), frame.as_ref()) else {
             return (Poll::Ready(()), Tokens::new());
@@ -209,10 +212,10 @@ impl<K: NodeValue> RunFuture<K> {
                 stop(state);
                 return (Poll::Ready(()), closes);
             }
-            let prepared: Result<RunState<K>, PanicPayload> =
+            let prepared: Result<(RunState<K>, bool), PanicPayload> =
                 context::entered(frame, || catch_unwind(AssertUnwindSafe(|| prepare(typed, equals))));
             match prepared {
-                Ok(prepared) => *state = prepared,
+                Ok(prepared) => (*state, *emits_node) = prepared,
                 Err(panic) => {
                     let batch: Batch = frame.take_batch();
                     let outcome: PollOutcome = PollOutcome::Panicked(panic_message(&*panic));
@@ -238,11 +241,12 @@ impl<K: NodeValue> RunFuture<K> {
         }
 
         shared.begin_poll();
-        let outcome: PollOutcome = poll_body(frame, node, typed, shared, equals.as_ref(), || match &mut *state {
-            RunState::Sync(f) => Poll::Ready(Some(f())),
-            RunState::Item(future) => future.as_mut().poll(cx).map(Some),
-            RunState::Init | RunState::Done => Poll::Ready(None),
-        });
+        let outcome: PollOutcome =
+            poll_body(frame, node, typed, shared, (equals.as_ref(), *emits_node), || match &mut *state {
+                RunState::Sync(f) => Poll::Ready(f()),
+                RunState::Item(future) => future.as_mut().poll(cx),
+                RunState::Init | RunState::Done => Poll::Ready(None),
+            });
         let mut batch: Option<Batch> = frame.take_recorded();
         *polls = polls.saturating_add(1);
         let ended: bool = matches!(outcome, PollOutcome::Ended | PollOutcome::Panicked(_));
@@ -289,21 +293,23 @@ fn end_poll(
 }
 
 /// Polls a body once with `frame` current and the fast path paused, catching a panic, and publishes what the poll
-/// produced, compared with `equals`; returns how the poll ended (spec §3.7 rule 2, §9.1, §11.4 step 4).
+/// produced, compared with `equals`, `emits_node` where the body emits its node's own value itself; returns how the
+/// poll ended (spec §3.6, §9.1, §11.4 step 4).
 fn poll_body<K: NodeValue>(
     frame: &Frame,
     node: &NodeRef,
     typed: &Body<K>,
     shared: &Arc<RunControl>,
-    equals: Option<&Equals<K>>,
+    (equals, emits_node): (Option<&Equals<K>>, bool),
     poll: impl FnOnce() -> Polled<K>,
 ) -> PollOutcome {
     let header: &Header = node.header();
-    let host: bool = header.has_outputs();
     context::entered(frame, || {
-        // A host-node's emits are writes, each committed as it is made (spec §3.7 rule 2, §6.1).
-        let sink: Option<crate::engine::run::emit::Sink> =
-            host.then(|| crate::engine::run::emit::Sink::run(node.clone(), shared.clone()));
+        // A body's emits are writes, each committed as it is made; one of its node's own value is compared as the value
+        // it returns is, by the comparator the run started with (spec §3.6, §3.7 rule 2, §6.1).
+        let own: Option<RunComparator> = emits_node.then(|| -> RunComparator { std::rc::Rc::new(equals.cloned()) });
+        let sink: Option<crate::engine::run::emit::Sink> = (own.is_some() || header.has_outputs())
+            .then(|| crate::engine::run::emit::Sink::run(node.clone(), shared.clone(), own));
         let polled: Result<Polled<K>, PanicPayload> = {
             let _paused: crate::engine::exec::fast_path::FastPathPaused = crate::engine::exec::fast_path::pause();
             // A panic in the body ends the run and fails its node (spec §9.1).
@@ -311,21 +317,15 @@ fn poll_body<K: NodeValue>(
         };
         let emitted: bool = sink.as_ref().is_some_and(crate::engine::run::emit::Sink::emitted);
         drop(sink);
-        let published = |own: K| -> Result<(), PanicPayload> {
-            catch_unwind(AssertUnwindSafe(|| {
-                if host {
-                    publish_host(header, &typed.value, shared, own, equals)
-                } else {
-                    publish(header, &typed.value, shared, own, equals)
-                }
-            }))
-        };
         match polled {
-            Ok(Poll::Ready(Some(value))) => match published(value) {
-                Ok(()) => PollOutcome::Ended,
-                Err(panic) => PollOutcome::Panicked(panic_message(&*panic)),
-            },
-            // Only a run with no body left polls without an item.
+            // The value a body returns is its run's last item, after the emits it committed as it went (spec §3.6).
+            Ok(Poll::Ready(Some(value))) => {
+                match catch_unwind(AssertUnwindSafe(|| publish(header, &typed.value, shared, value, equals))) {
+                    Ok(()) => PollOutcome::Ended,
+                    Err(panic) => PollOutcome::Panicked(panic_message(&*panic)),
+                }
+            }
+            // A run may end without a last item, and one that emitted nothing at all is a filter's (spec §3.6).
             Ok(Poll::Ready(None)) => PollOutcome::Ended,
             Ok(Poll::Pending) => PollOutcome::Suspended { emitted },
             Err(panic) => PollOutcome::Panicked(panic_message(&*panic)),
@@ -348,24 +348,28 @@ pub(crate) fn run_plain<K: NodeValue>(node: &NodeRef, weak: WeakNodeRef, kept: &
     if started {
         // Taken after the start, so a run a keyed reclaim gated until now calls the new body; its comparator
         // comes with it.
-        let (body, equals): (Option<SyncFn<K>>, Option<Equals<K>>) = {
+        let mut equals: Option<Equals<K>> = None;
+        let mut emits_node: bool = false;
+        let body: Option<SyncFn<K>> = {
             let code: MutexGuard<'_, BodyAndComparator<K>> = typed.code.lock();
-            let body: Option<SyncFn<K>> = match code.body.as_ref() {
-                Some(BodyCode::Sync(f)) => Some(f.clone()),
+            match code.body.as_ref() {
+                Some(BodyCode::Sync { call, emits_node: emits }) => {
+                    emits_node = *emits;
+                    equals.clone_from(&code.equals);
+                    Some(call.clone())
+                }
                 // Each creation function fixes the chroma and the code together; a refresh brings its site's code.
-                Some(BodyCode::Async(_) | BodyCode::Once(_)) => {
+                Some(BodyCode::Async { .. } | BodyCode::Once { .. }) => {
                     unreachable!("lithia: a node with a synchronous body holds code of another kind")
                 }
                 None => None,
-            };
-            let equals: Option<Equals<K>> = if body.is_some() { code.equals.clone() } else { None };
-            (body, equals)
+            }
         };
         match body {
             Some(f) => {
                 shared.begin_poll();
                 let outcome: PollOutcome =
-                    poll_body(&frame, node, typed, shared, equals.as_ref(), || Poll::Ready(Some(f())));
+                    poll_body(&frame, node, typed, shared, (equals.as_ref(), emits_node), || Poll::Ready(f()));
                 let mut batch: Option<Batch> = frame.take_recorded();
                 header.diag.under_way.store(true, Ordering::Release);
                 drop(f);
@@ -398,27 +402,6 @@ impl<K: NodeValue> Drop for RunFuture<K> {
         crate::engine::lifetime::drops::drop_later(state, None);
         closes.close();
     }
-}
-
-/// Publishes the own value a host-node's `run` returned into `cell`, compared with `equals`, unless the run was
-/// superseded: its last item, after the emits it committed as it went (spec §3.7 rule 2).
-pub(crate) fn publish_host<K: NodeValue>(
-    header: &Header,
-    cell: &ValueCell<K>,
-    run: &RunControl,
-    own: K,
-    equals: Option<&Equals<K>>,
-) {
-    let mut displaced: Displaced<K> = Displaced::default();
-    {
-        let _write: MutexGuard<'_, ()> = header.write.lock();
-        if !run.is_cancelled() && header.runs.load(Ordering::SeqCst) == run.id() && !header.is_ghost() {
-            let _ = land_own(header, cell, own, run, equals, &mut displaced);
-        } else {
-            displaced.discarded = Some(own);
-        }
-    }
-    displaced.release(header.runtime());
 }
 
 /// Publishes an item of `run` into `cell`, compared with `equals`, unless the run was superseded (spec §6.4, §7.3

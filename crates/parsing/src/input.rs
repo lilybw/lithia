@@ -156,8 +156,8 @@ impl Parse for NodeInput {
             ty = derived.host;
             (Expr::Closure(derived.closure), derived.outputs.map(Hosted::Derived), derived.paths)
         } else if source_host_ahead(input) {
-            let (value, hosted): (Expr, Hosted) = parse_source_host(input)?;
-            (value, Some(hosted), Vec::new())
+            let (value, hosted): (Expr, Option<Hosted>) = parse_source_host(input)?;
+            (value, hosted, Vec::new())
         } else {
             (input.parse()?, None, Vec::new())
         };

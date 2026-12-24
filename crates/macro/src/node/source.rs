@@ -11,19 +11,23 @@ use syn::visit::Visit;
 use syn::visit_mut::VisitMut;
 use syn::{Expr, ExprAsync, Ident};
 
+use lithia_parsing::diagnostics;
 use lithia_parsing::hosted::OutputSpec;
 use lithia_parsing::input::{NodeInput, OptionArg};
 use lithia_parsing::syntax::{YieldScan, never_completes, refuse_yield, ungroup_all, unparen_one};
 
 use super::emit::{Analysis, analyse_block, by_reference, capture_take, self_clone, session_begin, session_end};
-use super::hosted::{declarations, out_tokens, output_sub_graph};
+use super::emitting::{node_token, own_token, run_end};
+use super::hosted::{declarations, declarations_by_kind, out_tokens, output_sub_graph};
 use super::keyed::{KeyArg, lookup_or_create, probes};
-use super::lower_emits;
 use super::options::{Chains, Resolved};
 use super::target::{Target, unit_tail};
-use super::typed_future;
+use super::{EmitTargets, lower_emits, typed_future};
 use crate::captures::{CaptureClass, RewriteSelf};
 
+/// A source node fed by an async block, keyed or not, a host-node where it has `outputs`; `holds` is the type a typed
+/// field gives a body that emits its node's own value itself (spec §3.6, §3.7, §8).
+#[allow(clippy::too_many_arguments)]
 pub(super) fn expand_async_source(
     block: &ExprAsync,
     site: &TokenStream,
@@ -31,6 +35,7 @@ pub(super) fn expand_async_source(
     chains: &Chains,
     key: Option<&KeyArg>,
     outputs: Option<&[OutputSpec]>,
+    holds: Option<&Expr>,
     target: &Target,
 ) -> syn::Result<TokenStream> {
     let lithia: TokenStream = crate::krate::lithia();
@@ -38,7 +43,8 @@ pub(super) fn expand_async_source(
     refuse_yield(|scan: &mut YieldScan| scan.visit_block(&block.block))?;
     let moved: bool = block.capture.is_some();
     let mut body: syn::Block = block.block.clone();
-    lower_emits(&mut body, outputs, key)?;
+    let no_node: Option<&'static str> = target.is_named().then(|| diagnostics::emit_of_a_unit_host(true));
+    let emits_node: bool = lower_emits(&mut body, &EmitTargets { outputs, host: None, no_node }, key)?;
     let Analysis { names, classes, self_class }: Analysis = analyse_block(&block.block);
     let probed: TokenStream = probes(&names, self_class.is_some());
     let self_class: Option<CaptureClass> = self_class.filter(|_: &CaptureClass| !moved);
@@ -67,7 +73,36 @@ pub(super) fn expand_async_source(
     let rebind: TokenStream = by_reference(&shared);
     let begin: TokenStream = session_begin();
     let end: TokenStream = session_end();
-    let call: TokenStream = if let Some(outputs) = outputs {
+    let call: TokenStream = if emits_node {
+        let ty: Option<TokenStream> = never_completes(&block.block.stmts).then(|| quote!(()));
+        let future: TokenStream = typed_future(ty, quote!(async move { #rebind #body_tokens }));
+        let (own, out): (TokenStream, Ident) = (own_token(None, holds), node_token());
+        let returned: TokenStream = quote!(#lithia::__private::block_returned(&__lithia_block, #out));
+        let end: TokenStream = run_end(&block.block.stmts, &returned);
+        let (outs, sub_graph): (TokenStream, TokenStream) = match outputs {
+            Some(outputs) => (out_tokens(outputs), output_sub_graph(outputs, true, target)),
+            None => (TokenStream::new(), quote!(__lithia_host)),
+        };
+        let decls: TokenStream = declarations_by_kind(outputs.unwrap_or_default(), &HashSet::new());
+        quote! {
+            #outs
+            #own
+            let __lithia_host = {
+                let __lithia_block = #future;
+                let __lithia_end = #end;
+                #lithia::__private::source_async_emitting(
+                    &__LITHIA_SITE,
+                    &__lithia_captured,
+                    #init,
+                    #out,
+                    (__lithia_block, __lithia_end),
+                    #options,
+                    #decls,
+                )
+            };
+            #sub_graph
+        }
+    } else if let Some(outputs) = outputs {
         // A named type's source host-node holds `()`, which its block's output must be (spec §4.3).
         let ty: Option<TokenStream> = (target.is_named() || never_completes(&block.block.stmts)).then(|| quote!(()));
         let future: TokenStream = typed_future(ty, quote!(async move { #rebind #body_tokens }));

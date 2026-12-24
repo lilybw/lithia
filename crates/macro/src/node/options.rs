@@ -13,6 +13,7 @@ use lithia_parsing::input::{Form, HIDDEN_OPTIONS, NodeInput};
 use lithia_parsing::site::Naming;
 use lithia_parsing::syntax::{combine, ungroup_all};
 
+use super::hosted::EmitScan;
 use super::keyed::KeyArg;
 
 pub(super) const OPTIONS: &[&str] = &["init", "equals", "no_equals", "key", "batches", "resilience", "disposed"];
@@ -124,7 +125,10 @@ pub(super) fn resolve_options(input: &NodeInput, form: &Form<'_>) -> syn::Result
                     );
                     continue;
                 }
-                if matches!(form, Form::SourceHost(..) | Form::Fields(_)) {
+                // A source host-node whose body emits its own value itself starts with `init`, as an output does, until
+                // it does (spec §3.7 rule 5).
+                let emits_node: bool = matches!(form, Form::SourceHost(_, block) if EmitScan::of_block(block).node);
+                if matches!(form, Form::SourceHost(..) | Form::Fields(_)) && !emits_node {
                     combine(
                         &mut errors,
                         syn::Error::new_spanned(

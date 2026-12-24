@@ -99,13 +99,13 @@ pub mod prelude {
     pub use lithia_macro::{node, types};
 }
 
-/// `emit` writes a host-node's outputs, and works only inside the body of a `node!` that
-/// declares them; written anywhere else, this macro says so.
+/// `emit` writes a node's own value, `node`, and its outputs, and works only inside the body of its
+/// `node!`; written anywhere else, this macro says so.
 #[macro_export]
 macro_rules! emit {
     ($($tokens:tt)*) => {
         ::core::compile_error!(
-            "`emit` writes a node's outputs and works only in the body of a node! that declares them"
+            "`emit` writes a node's own value, `node`, and its outputs, and works only in the body of its node!"
         )
     };
 }
