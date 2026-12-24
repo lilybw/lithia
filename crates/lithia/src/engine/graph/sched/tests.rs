@@ -8,10 +8,10 @@ use std::sync::atomic::Ordering;
 
 use crate::Site;
 use crate::access::sub_nodes::SubNode;
-use crate::engine::graph::epoch::Epoch;
 use crate::engine::graph::header::Header;
-use crate::engine::graph::ids::{EpochId, NodeId, RunId, Stamp};
+use crate::engine::graph::ids::{NodeId, PropagationWindowId, RunId, Stamp};
 use crate::engine::graph::node::{Children, NodeRef, Readers, WeakNodeRef};
+use crate::engine::graph::propagation_window::PropagationWindow;
 use crate::engine::graph::sched::entries::{Entries, Entry, RunReason};
 use crate::engine::graph::sched::run_slot::{RunSlot, Served, ServedList, merge_served};
 use crate::engine::graph::sched::subscribers::{Subscribers, Subscription};
@@ -23,7 +23,7 @@ use crate::engine::graph::sub_nodes::SubNodesChanged;
 use crate::engine::run::control::RunControl;
 
 std::thread_local! {
-    /// Checks of a wave's epoch on this thread.
+    /// Checks of a wave's propagation window on this thread.
     pub(super) static CHECKS: Cell<usize> = const { Cell::new(0) };
 }
 
@@ -36,19 +36,19 @@ fn checks() -> usize {
     CHECKS.with(Cell::get)
 }
 
-/// Lists the waves of `count` writes whose epochs stay under way until the caller closes them.
-fn written(sched: &mut Sched, scope: &Arc<Scope>, count: usize) -> Vec<Arc<Epoch>> {
-    let epochs: Vec<Arc<Epoch>> = (0..count).map(|_: usize| Epoch::root(scope)).collect();
-    for epoch in &epochs {
+/// Lists the waves of `count` writes whose propagation windows stay under way until the caller closes them.
+fn written(sched: &mut Sched, scope: &Arc<Scope>, count: usize) -> Vec<Arc<PropagationWindow>> {
+    let windows: Vec<Arc<PropagationWindow>> = (0..count).map(|_: usize| PropagationWindow::root(scope)).collect();
+    for window in &windows {
         sched.add_wave(Wave {
-            epoch: Arc::downgrade(epoch),
-            id: epoch.id,
+            window: Arc::downgrade(window),
+            id: window.id,
             stamp: Stamp::NONE,
             sub_nodes: SubNodesChanged::Every,
             reframed: false,
         });
     }
-    epochs
+    windows
 }
 
 #[test]
@@ -56,22 +56,22 @@ fn a_burst_of_unframed_writes_checks_each_wave_a_few_times() {
     const WRITES: usize = 2_000;
     let scope: Arc<Scope> = Scope::new();
     let mut sched: Box<Sched> = new_sched();
-    // No run has caught up: every epoch is under way.
+    // No run has caught up: every propagation window is under way.
     let before: usize = checks();
-    let epochs: Vec<Arc<Epoch>> = written(&mut sched, &scope, WRITES);
+    let windows: Vec<Arc<PropagationWindow>> = written(&mut sched, &scope, WRITES);
     let spent: usize = checks() - before;
     assert!(spent <= 4 * WRITES, "{spent} checks for {WRITES} writes");
     assert_eq!(sched.waves().len(), WRITES, "a wave under way went");
-    // A seed takes its epoch's wave, a link every other one; each once, and listed while under way.
-    assert_eq!(sched.take_waves(Some(epochs[WRITES / 2].id)).len(), 1);
+    // A seed takes its propagation window's wave, a link every other one; each once, and listed while under way.
+    assert_eq!(sched.take_waves(Some(windows[WRITES / 2].id)).len(), 1);
     assert_eq!(sched.take_waves(None).len(), WRITES - 1);
     assert!(sched.take_waves(None).is_empty());
     assert_eq!(sched.waves().len(), WRITES, "a wave taken went while under way");
     // Settled, they go at the next write.
-    for epoch in &epochs {
-        epoch.close_token();
+    for window in &windows {
+        window.close_token();
     }
-    let last: Vec<Arc<Epoch>> = written(&mut sched, &scope, 1);
+    let last: Vec<Arc<PropagationWindow>> = written(&mut sched, &scope, 1);
     assert_eq!(sched.waves().len(), 1);
     last[0].close_token();
     assert!(scope.is_settled());
@@ -81,12 +81,12 @@ fn a_burst_of_unframed_writes_checks_each_wave_a_few_times() {
 fn settled_waves_behind_one_under_way_go() {
     let scope: Arc<Scope> = Scope::new();
     let mut sched: Box<Sched> = new_sched();
-    let stuck: Vec<Arc<Epoch>> = written(&mut sched, &scope, 1);
+    let stuck: Vec<Arc<PropagationWindow>> = written(&mut sched, &scope, 1);
     for _ in 0..1_000 {
         written(&mut sched, &scope, 1)[0].close_token();
     }
     assert!(sched.waves().len() <= 8, "{} waves listed", sched.waves().len());
-    assert!(sched.waves()[0].under_way().is_some_and(|epoch: Arc<Epoch>| Arc::ptr_eq(&epoch, &stuck[0])));
+    assert!(sched.waves()[0].under_way().is_some_and(|window: Arc<PropagationWindow>| Arc::ptr_eq(&window, &stuck[0])));
     stuck[0].close_token();
     assert!(scope.is_settled());
 }
@@ -242,22 +242,22 @@ fn slot(served: ServedList, restart: bool) -> RunSlot {
     RunSlot { id: RunId::NONE, shared: control(), served, restart, protected: false }
 }
 
-/// An obligation to `epoch`, unreleased unless `released`.
-fn owed(epoch: &Arc<Epoch>, released: bool) -> Served {
-    Served { epoch: epoch.clone(), writers: WriterSet::new(), tokens: 1, released, carry: Stamp::NONE, framed: false }
+/// An obligation to `window`, unreleased unless `released`.
+fn owed(window: &Arc<PropagationWindow>, released: bool) -> Served {
+    Served { window: window.clone(), writers: WriterSet::new(), tokens: 1, released, carry: Stamp::NONE, framed: false }
 }
 
 fn list(records: Vec<Served>) -> ServedList {
     records.into_iter().collect()
 }
 
-/// An entry for a new epoch of `scope`, due as `due`.
-fn entry(scope: &Arc<Scope>, due: RunReason, framed: bool) -> (Arc<Epoch>, Entry) {
-    let epoch: Arc<Epoch> = Epoch::root(scope);
-    let mut entry: Entry = Entry::new(epoch.clone());
+/// An entry for a new propagation window of `scope`, due as `due`.
+fn entry(scope: &Arc<Scope>, due: RunReason, framed: bool) -> (Arc<PropagationWindow>, Entry) {
+    let window: Arc<PropagationWindow> = PropagationWindow::root(scope);
+    let mut entry: Entry = Entry::new(window.clone());
     entry.due = due;
     entry.framed = framed;
-    (epoch, entry)
+    (window, entry)
 }
 
 #[test]
@@ -271,10 +271,10 @@ fn an_entry_waits_to_be_decided_until_it_is_runnable_or_framed_or_waits_on_a_par
         (RunReason::FRAMING, true, false),
         (RunReason::RUNNABLE | RunReason::FRAMING, true, false),
     ] {
-        let (_epoch, entry): (Arc<Epoch>, Entry) = entry(&scope, due, framed);
+        let (_window, entry): (Arc<PropagationWindow>, Entry) = entry(&scope, due, framed);
         assert_eq!(entry.is_undecided(), undecided, "due {due:?}");
     }
-    let (_epoch, mut waiting): (Arc<Epoch>, Entry) = entry(&scope, RunReason::empty(), true);
+    let (_window, mut waiting): (Arc<PropagationWindow>, Entry) = entry(&scope, RunReason::empty(), true);
     waiting.waiting.add(0);
     assert!(!waiting.is_undecided(), "waiting on a parent");
 }
@@ -290,8 +290,8 @@ fn a_creator_decides_a_child_while_an_entry_is_undecided_or_a_run_is_coming() {
         sched
     };
     let put = |sched: &mut Sched, due: RunReason| {
-        let (epoch, entry): (Arc<Epoch>, Entry) = entry(&scope, due, true);
-        sched.body_run_state().entries.get_or_insert_with(epoch.id, || entry);
+        let (window, entry): (Arc<PropagationWindow>, Entry) = entry(&scope, due, true);
+        sched.body_run_state().entries.get_or_insert_with(window.id, || entry);
     };
     assert!(!sched(&|_: &mut Sched| {}).decides(header), "nothing in flight");
     assert!(sched(&|s: &mut Sched| put(s, RunReason::FIRST)).decides(header), "an entry not decided");
@@ -302,9 +302,9 @@ fn a_creator_decides_a_child_while_an_entry_is_undecided_or_a_run_is_coming() {
     running.body_run_state().run = Some(slot(ServedList::new(), true));
     assert!(running.decides(header), "a run to restart");
     assert!(sched(&|s: &mut Sched| s.queued = true).decides(header), "a run spawned");
-    let epoch: Arc<Epoch> = Epoch::root(&scope);
+    let window: Arc<PropagationWindow> = PropagationWindow::root(&scope);
     assert!(
-        sched(&|s: &mut Sched| s.body_run_state().handover.push(owed(&epoch, false))).decides(header),
+        sched(&|s: &mut Sched| s.body_run_state().handover.push(owed(&window, false))).decides(header),
         "a run to take over a handover"
     );
     let mut queued_behind_run: Box<Sched> = sched(&|s: &mut Sched| s.queued = true);
@@ -362,14 +362,14 @@ fn losing_creations_tells_the_trial_that_claimed_the_node_and_no_other() {
 }
 
 #[test]
-fn the_unreleased_record_for_an_epoch_is_a_runs_or_the_handovers() {
+fn the_unreleased_record_for_an_propagation_window_is_a_runs_or_the_handovers() {
     let scope: Arc<Scope> = Scope::new();
-    let (e1, e2, e3): (Arc<Epoch>, Arc<Epoch>, Arc<Epoch>) =
-        (Epoch::root(&scope), Epoch::root(&scope), Epoch::root(&scope));
+    let (e1, e2, e3): (Arc<PropagationWindow>, Arc<PropagationWindow>, Arc<PropagationWindow>) =
+        (PropagationWindow::root(&scope), PropagationWindow::root(&scope), PropagationWindow::root(&scope));
     let mut sched: Box<Sched> = new_sched();
     sched.body_run_state().handover = list(vec![owed(&e1, false), owed(&e3, true)]);
     assert_eq!(
-        sched.body_run_state().owed_mut(e1.id).map(|record: &mut Served| record.epoch.id),
+        sched.body_run_state().owed_mut(e1.id).map(|record: &mut Served| record.window.id),
         Some(e1.id),
         "the handover's"
     );
@@ -378,10 +378,10 @@ fn the_unreleased_record_for_an_epoch_is_a_runs_or_the_handovers() {
     sched.body_run_state().handover = ServedList::new();
     sched.body_run_state().run = Some(slot(list(vec![owed(&e1, true), owed(&e2, false), owed(&e3, false)]), false));
     assert!(sched.body_run_state().owed_mut(e1.id).is_none(), "released");
-    assert_eq!(sched.body_run_state().owed_mut(e2.id).map(|record: &mut Served| record.epoch.id), Some(e2.id));
-    assert_eq!(sched.body_run_state().owed_mut(e3.id).map(|record: &mut Served| record.epoch.id), Some(e3.id));
-    // A run that owes nothing for the epoch leaves it to the handover, which a run in flight does not have;
-    // the record found is the one for that epoch, not the first unreleased.
+    assert_eq!(sched.body_run_state().owed_mut(e2.id).map(|record: &mut Served| record.window.id), Some(e2.id));
+    assert_eq!(sched.body_run_state().owed_mut(e3.id).map(|record: &mut Served| record.window.id), Some(e3.id));
+    // A run that owes nothing for the propagation window leaves it to the handover, which a run in flight does not
+    // have; the record found is the one for that propagation window, not the first unreleased.
     let owes: Option<bool> =
         sched.body_run_state().owed_mut(e2.id).map(|record: &mut Served| std::mem::replace(&mut record.framed, true));
     assert_eq!(owes, Some(false));
@@ -425,25 +425,30 @@ fn the_readers_of_a_change_are_the_edges_to_a_sub_node_it_changed() {
 #[test]
 fn a_node_is_busy_while_a_run_is_in_flight_queued_handed_over_or_releasing() {
     let scope: Arc<Scope> = Scope::new();
-    let epoch: Arc<Epoch> = Epoch::root(&scope);
-    let (ep, entry): (Arc<Epoch>, Entry) = entry(&scope, RunReason::empty(), true);
-    type Setup = fn(&mut Sched, &Arc<Epoch>);
+    let window: Arc<PropagationWindow> = PropagationWindow::root(&scope);
+    let (ep, entry): (Arc<PropagationWindow>, Entry) = entry(&scope, RunReason::empty(), true);
+    type Setup = fn(&mut Sched, &Arc<PropagationWindow>);
     let cases: [(&str, Setup, bool, bool); 8] = [
-        ("idle", |_: &mut Sched, _: &Arc<Epoch>| {}, false, false),
+        ("idle", |_: &mut Sched, _: &Arc<PropagationWindow>| {}, false, false),
         (
             "run",
-            |s: &mut Sched, _: &Arc<Epoch>| s.body_run_state().run = Some(slot(ServedList::new(), false)),
+            |s: &mut Sched, _: &Arc<PropagationWindow>| s.body_run_state().run = Some(slot(ServedList::new(), false)),
             true,
             true,
         ),
-        ("queued", |s: &mut Sched, _: &Arc<Epoch>| s.queued = true, true, true),
-        ("handover", |s: &mut Sched, e: &Arc<Epoch>| s.body_run_state().handover.push(owed(e, false)), true, true),
-        ("releasing", |s: &mut Sched, _: &Arc<Epoch>| s.releasing = true, true, true),
-        ("unseeded", |s: &mut Sched, _: &Arc<Epoch>| s.unseeded = true, false, true),
-        ("closed", |s: &mut Sched, _: &Arc<Epoch>| s.closed = true, false, false),
+        ("queued", |s: &mut Sched, _: &Arc<PropagationWindow>| s.queued = true, true, true),
+        (
+            "handover",
+            |s: &mut Sched, e: &Arc<PropagationWindow>| s.body_run_state().handover.push(owed(e, false)),
+            true,
+            true,
+        ),
+        ("releasing", |s: &mut Sched, _: &Arc<PropagationWindow>| s.releasing = true, true, true),
+        ("unseeded", |s: &mut Sched, _: &Arc<PropagationWindow>| s.unseeded = true, false, true),
+        ("closed", |s: &mut Sched, _: &Arc<PropagationWindow>| s.closed = true, false, false),
         (
             "both",
-            |s: &mut Sched, _: &Arc<Epoch>| {
+            |s: &mut Sched, _: &Arc<PropagationWindow>| {
                 s.queued = true;
                 s.releasing = true
             },
@@ -453,7 +458,7 @@ fn a_node_is_busy_while_a_run_is_in_flight_queued_handed_over_or_releasing() {
     ];
     for (name, setup, busy, not_quiet) in cases {
         let mut sched: Box<Sched> = new_sched();
-        setup(&mut sched, &epoch);
+        setup(&mut sched, &window);
         assert_eq!((sched.busy(), !sched.is_quiet()), (busy, not_quiet), "{name}");
     }
     let mut sched: Box<Sched> = new_sched();
@@ -467,24 +472,24 @@ fn opening_an_entry_frames_it_and_decides_an_upgraded_one_again() {
     let scope: Arc<Scope> = Scope::new();
     let mut sched: Box<Sched> = new_sched();
     // An entry an uncounted release opened and a run decided: framing it takes its ready mark back.
-    let (unframed, entry_unframed): (Arc<Epoch>, Entry) = entry(&scope, RunReason::RUNNABLE, false);
+    let (unframed, entry_unframed): (Arc<PropagationWindow>, Entry) = entry(&scope, RunReason::RUNNABLE, false);
     sched.body_run_state().entries.get_or_insert_with(unframed.id, || entry_unframed);
     let (opened_entry, children): (&mut Entry, Option<Readers>) = sched.open_entry(&unframed);
     assert!(opened_entry.framed && !opened_entry.due.contains(RunReason::RUNNABLE));
     assert!(children.is_some(), "its children were not counted");
     // An entry already framed keeps what it was decided.
-    let (framed, entry_framed): (Arc<Epoch>, Entry) = entry(&scope, RunReason::RUNNABLE, true);
+    let (framed, entry_framed): (Arc<PropagationWindow>, Entry) = entry(&scope, RunReason::RUNNABLE, true);
     sched.body_run_state().entries.get_or_insert_with(framed.id, || entry_framed);
     let (kept, children): (&mut Entry, Option<Readers>) = sched.open_entry(&framed);
     assert!(kept.framed && kept.due.contains(RunReason::RUNNABLE));
     assert!(children.is_none());
     // A new entry is opened framed, counted for its children, with no ready mark.
-    let fresh: Arc<Epoch> = Epoch::root(&scope);
+    let fresh: Arc<PropagationWindow> = PropagationWindow::root(&scope);
     let (opened, children): (&mut Entry, Option<Readers>) = sched.open_entry(&fresh);
     assert!(opened.framed && !opened.due.contains(RunReason::RUNNABLE));
     assert!(children.is_some());
-    // A run owing the epoch that counted its children leaves none to count.
-    let counted: Arc<Epoch> = Epoch::root(&scope);
+    // A run owing the propagation window that counted its children leaves none to count.
+    let counted: Arc<PropagationWindow> = PropagationWindow::root(&scope);
     let mut record: Served = owed(&counted, false);
     record.framed = true;
     sched.body_run_state().run = Some(slot(list(vec![record]), false));
@@ -493,12 +498,12 @@ fn opening_an_entry_frames_it_and_decides_an_upgraded_one_again() {
 }
 
 #[test]
-fn entries_are_found_changed_and_removed_by_their_epoch() {
+fn entries_are_found_changed_and_removed_by_their_propagation_window() {
     let scope: Arc<Scope> = Scope::new();
     let mut entries: Entries = Entries::default();
-    let (a, entry_a): (Arc<Epoch>, Entry) = entry(&scope, RunReason::FIRST, true);
-    let (b, entry_b): (Arc<Epoch>, Entry) = entry(&scope, RunReason::REFLOW, true);
-    let c: Arc<Epoch> = Epoch::root(&scope);
+    let (a, entry_a): (Arc<PropagationWindow>, Entry) = entry(&scope, RunReason::FIRST, true);
+    let (b, entry_b): (Arc<PropagationWindow>, Entry) = entry(&scope, RunReason::REFLOW, true);
+    let c: Arc<PropagationWindow> = PropagationWindow::root(&scope);
     entries.get_or_insert_with(b.id, || entry_b);
     entries.get_or_insert_with(a.id, || entry_a);
     assert!(entries.contains_key(&a.id) && entries.contains_key(&b.id) && !entries.contains_key(&c.id));
@@ -507,7 +512,11 @@ fn entries_are_found_changed_and_removed_by_their_epoch() {
     entries.get_mut(&b.id).expect("an entry").due = RunReason::FORCE;
     assert!(entries.get(&b.id).is_some_and(|found: &Entry| found.due == RunReason::FORCE));
     assert!(entries.get_mut(&c.id).is_none());
-    assert_eq!(entries.keys().copied().collect::<Vec<EpochId>>(), vec![a.id, b.id], "in epoch order");
+    assert_eq!(
+        entries.keys().copied().collect::<Vec<PropagationWindowId>>(),
+        vec![a.id, b.id],
+        "in propagation window order"
+    );
     assert!(entries.remove(&a.id).is_some() && entries.remove(&a.id).is_none());
     assert!(!entries.contains_key(&a.id) && !entries.is_empty());
 }
@@ -521,7 +530,7 @@ fn an_entry_is_ready_when_runnable_and_waiting_on_no_parent() {
         (RunReason::FIRST, false, false),
         (RunReason::empty(), true, false),
     ] {
-        let (_, mut entry): (Arc<Epoch>, Entry) = entry(&scope, due, true);
+        let (_, mut entry): (Arc<PropagationWindow>, Entry) = entry(&scope, due, true);
         if waits {
             entry.waiting.add(0);
         }
@@ -547,36 +556,41 @@ fn an_entry_due_only_for_a_reflow_has_no_newer_change() {
     ];
     // Whether a change at `newest` is newer than what the run that started at `ran_at` saw.
     for (due, newest, ran_at, only) in cases {
-        let (_, mut entry): (Arc<Epoch>, Entry) = entry(&scope, due, true);
+        let (_, mut entry): (Arc<PropagationWindow>, Entry) = entry(&scope, due, true);
         entry.newest = newest;
         assert_eq!(entry.reflow_only(ran_at), only, "{due:?} newest {newest:?} ran {ran_at:?}");
     }
 }
 
 #[test]
-fn records_for_one_epoch_merge_into_one() {
+fn records_for_one_propagation_window_merge_into_one() {
     let scope: Arc<Scope> = Scope::new();
-    let (e1, e2): (Arc<Epoch>, Arc<Epoch>) = (Epoch::root(&scope), Epoch::root(&scope));
+    let (e1, e2): (Arc<PropagationWindow>, Arc<PropagationWindow>) =
+        (PropagationWindow::root(&scope), PropagationWindow::root(&scope));
     let (low, high): (Stamp, Stamp) = (crate::engine::graph::ids::stamp(), crate::engine::graph::ids::stamp());
     let writer = |n: u64| -> WriterSet {
         let mut set: WriterSet = WriterSet::new();
         set.insert(crate::engine::graph::ids::WriterId::lineage(n));
         set
     };
-    let record = |epoch: &Arc<Epoch>, tokens: u32, released: bool, carry: Stamp, framed: bool, n: u64| -> Served {
-        Served { epoch: epoch.clone(), writers: writer(n), tokens, released, carry, framed }
-    };
+    let record =
+        |window: &Arc<PropagationWindow>, tokens: u32, released: bool, carry: Stamp, framed: bool, n: u64| -> Served {
+            Served { window: window.clone(), writers: writer(n), tokens, released, carry, framed }
+        };
     let mut served: ServedList = ServedList::new();
     merge_served(&mut served, record(&e1, 1, true, low, false, 1));
     merge_served(&mut served, record(&e2, 5, false, low, true, 2));
-    assert_eq!(served.len(), 2, "one record per epoch");
+    assert_eq!(served.len(), 2, "one record per propagation window");
     merge_served(&mut served, record(&e1, 2, true, high, true, 3));
     assert_eq!(served.len(), 2);
     let merged: &Served = &served[0];
     assert_eq!((merged.tokens, merged.released, merged.carry, merged.framed), (3, true, high, true));
     assert!(merged.writers.contains(crate::engine::graph::ids::WriterId::lineage(1)));
     assert!(merged.writers.contains(crate::engine::graph::ids::WriterId::lineage(3)));
-    assert!(!merged.writers.contains(crate::engine::graph::ids::WriterId::lineage(2)), "another epoch's writers");
+    assert!(
+        !merged.writers.contains(crate::engine::graph::ids::WriterId::lineage(2)),
+        "another propagation window's writers"
+    );
     // Released only if both were; framed if either was.
     merge_served(&mut served, record(&e1, 1, false, Stamp::NONE, false, 4));
     let merged: &Served = &served[0];
@@ -614,21 +628,26 @@ fn entries_know_whether_they_are_empty_and_list_what_they_hold() {
     let scope: Arc<Scope> = Scope::new();
     let mut entries: Entries = Entries::default();
     assert!(entries.is_empty() && entries.iter().next().is_none() && entries.keys().next().is_none());
-    let made: Vec<(Arc<Epoch>, Entry)> = (0..3).map(|_: usize| entry(&scope, RunReason::FIRST, true)).collect();
-    let epochs: Vec<EpochId> = made.iter().map(|(epoch, _): &(Arc<Epoch>, Entry)| epoch.id).collect();
-    for (epoch, entry) in made {
-        entries.get_or_insert_with(epoch.id, || entry);
+    let made: Vec<(Arc<PropagationWindow>, Entry)> =
+        (0..3).map(|_: usize| entry(&scope, RunReason::FIRST, true)).collect();
+    let windows: Vec<PropagationWindowId> =
+        made.iter().map(|(window, _): &(Arc<PropagationWindow>, Entry)| window.id).collect();
+    for (window, entry) in made {
+        entries.get_or_insert_with(window.id, || entry);
     }
     assert!(!entries.is_empty());
-    assert_eq!(entries.iter().map(|(id, _): (&EpochId, &Entry)| *id).collect::<Vec<EpochId>>(), epochs);
-    assert_eq!(entries.keys().copied().collect::<Vec<EpochId>>(), epochs);
+    assert_eq!(
+        entries.iter().map(|(id, _): (&PropagationWindowId, &Entry)| *id).collect::<Vec<PropagationWindowId>>(),
+        windows
+    );
+    assert_eq!(entries.keys().copied().collect::<Vec<PropagationWindowId>>(), windows);
     assert_eq!(entries.values().count(), 3);
-    // Taking removes what is accepted, in epoch order, and leaves the rest.
-    let mut taken: Vec<EpochId> = Vec::new();
-    entries.take_where(|entry: &Entry| entry.epoch.id != epochs[1], |entry: Entry| taken.push(entry.epoch.id));
-    assert_eq!(taken, vec![epochs[0], epochs[2]]);
-    assert_eq!(entries.keys().copied().collect::<Vec<EpochId>>(), vec![epochs[1]]);
-    assert!(entries.remove(&epochs[1]).is_some());
+    // Taking removes what is accepted, in propagation window order, and leaves the rest.
+    let mut taken: Vec<PropagationWindowId> = Vec::new();
+    entries.take_where(|entry: &Entry| entry.window.id != windows[1], |entry: Entry| taken.push(entry.window.id));
+    assert_eq!(taken, vec![windows[0], windows[2]]);
+    assert_eq!(entries.keys().copied().collect::<Vec<PropagationWindowId>>(), vec![windows[1]]);
+    assert!(entries.remove(&windows[1]).is_some());
     assert!(entries.is_empty());
 }
 
@@ -637,11 +656,11 @@ fn a_run_is_owed_while_none_is_in_flight_and_an_entry_is_ready() {
     let scope: Arc<Scope> = Scope::new();
     let mut sched: Box<Sched> = new_sched();
     assert!(!sched.body_run_state().owes_a_run(), "no entry");
-    let (waiting, mut entry_waiting): (Arc<Epoch>, Entry) = entry(&scope, RunReason::RUNNABLE, true);
+    let (waiting, mut entry_waiting): (Arc<PropagationWindow>, Entry) = entry(&scope, RunReason::RUNNABLE, true);
     entry_waiting.waiting.add(0);
     sched.body_run_state().entries.get_or_insert_with(waiting.id, || entry_waiting);
     assert!(!sched.body_run_state().owes_a_run(), "an entry waiting on a parent");
-    let (ready, entry_ready): (Arc<Epoch>, Entry) = entry(&scope, RunReason::RUNNABLE, true);
+    let (ready, entry_ready): (Arc<PropagationWindow>, Entry) = entry(&scope, RunReason::RUNNABLE, true);
     sched.body_run_state().entries.get_or_insert_with(ready.id, || entry_ready);
     assert!(sched.body_run_state().owes_a_run());
     sched.body_run_state().run = Some(slot(ServedList::new(), false));

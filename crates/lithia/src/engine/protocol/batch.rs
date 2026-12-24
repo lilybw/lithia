@@ -8,15 +8,15 @@ use std::cell::RefCell;
 use std::sync::Arc;
 
 use crate::engine::context::{self, Frame, ThreadContext};
-use crate::engine::graph::epoch::Epoch;
 use crate::engine::graph::ids::{NodeId, Stamp};
 use crate::engine::graph::node::{NodeRef, WeakNodeRef};
+use crate::engine::graph::propagation_window::PropagationWindow;
 use crate::engine::graph::scope::{self, ScopeToken};
 use crate::engine::graph::sub_nodes::SubNodesChanged;
 #[cfg(feature = "test-util")]
 use crate::engine::run::control::RunControl;
 
-/// A function deferred until an epoch settles.
+/// A function deferred until a propagation window settles.
 pub(crate) struct Deferred {
     pub(crate) f: Box<dyn FnOnce() + Send>,
     /// Held until the function has run, or until it is dropped unrun.
@@ -151,7 +151,7 @@ pub(crate) fn record_reruns(nodes: Vec<WeakNodeRef>) {
     record(move |batch: &mut Batch| batch.reruns.extend(nodes));
 }
 
-/// Records a deferred function in the current batch, or attaches it to the latest epoch.
+/// Records a deferred function in the current batch, or attaches it to the latest propagation window.
 pub(crate) fn record_defer(deferred: Deferred) {
     let pending: Option<Deferred> = context::with_frame(move |frame: Option<&Frame>| match frame {
         Some(frame) => {
@@ -161,9 +161,9 @@ pub(crate) fn record_defer(deferred: Deferred) {
         None => Some(deferred),
     });
     if let Some(deferred) = pending {
-        let epoch: Option<Arc<Epoch>> = deferred.token.scope().last();
-        match epoch {
-            Some(epoch) => crate::engine::protocol::defer::attach_defers(vec![epoch], vec![deferred]),
+        let window: Option<Arc<PropagationWindow>> = deferred.token.scope().last();
+        match window {
+            Some(window) => crate::engine::protocol::defer::attach_defers(vec![window], vec![deferred]),
             None => crate::engine::protocol::defer::fire_deferred(deferred),
         }
     }

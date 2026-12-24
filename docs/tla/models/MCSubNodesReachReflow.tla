@@ -2,7 +2,7 @@
 \* SPDX-License-Identifier: MPL-2.0
 ---- MODULE MCSubNodesReachReflow ----
 \* MCCutReflow with sub-nodes and ParentFilter: a source with two sub-nodes, a reader of each, and a child of
-\* the first reader; the second reader's body reflows the first in the epoch of an unframed write.
+\* the first reader; the second reader's body reflows the first in the propagation window of an unframed write.
 \* The seed frames the write's wave again through the readers it reached, which may leave out the
 \* node it seeds.
 EXTENDS Scheduling

@@ -681,7 +681,7 @@ built, and three after the fixes below.
   - Last-handle drops on a supported node: 605–641 ns, against 499–528 ns. The temporary anchor's arrival
     walks downstream to re-hold what support let go of (spec §10.1), which stops at once at a held node.
     Still within the 1 µs budget.
-  - Writer sets in meshes run more, since cut writers rerun once their epoch settles (spec §7.4):
+  - Writer sets in meshes run more, since cut writers rerun once their propagation window settles (spec §7.4):
     n=2: 3 runs; 3: 5; 4: 7; 6: 11; 8: 15–22 (v0.3.1: 2, 3, 4–5, 7–10, 9–16), all far below n².
 - Found by the first v0.4.0 runs and removed: `arc_swap` cells in every handle (lease) and node (lease,
   comparator), whose drop scans every thread's debt slots, so a handle's clone and drop took 1.2 µs (now
@@ -719,7 +719,7 @@ named rows.
   O(n²) (31% of instructions at 2 000 children in callgrind); subscribers are now a `BTreeMap` by id.
   The creator's `created` list is pruned when it doubles.
 - Allocation diet: `ParentMask` keeps 64 bits inline; `Sched::entries` is a sorted `Vec` instead of a
-  `BTreeMap` (whose first insert keeps a ~1 KB leaf per framed node); empty polls skip the served-epoch
+  `BTreeMap` (whose first insert keeps a ~1 KB leaf per framed node); empty polls skip the served-window
   copy and `deliver_into`; token lists are moved, not extended; `start_run` takes ready entries in place.
 - Locks: the run waker is set only for futures; `failure` is swapped only when `FAILED` was set, and a
   run start updates the phase in one step; writes to plain source nodes skip `kill_run`; `changes()`
@@ -741,8 +741,8 @@ loop, up to 32 runs or 50 µs; then cheap leftovers go on in one runner task and
 gets its own task. A step readying several synchronous runs of one runtime packs them into runner tasks,
 `ceil(n / workers)` clamped to 1..=16 each, the dispatching task keeping the first share when its fast
 path is open for that runtime. Async runs and generators keep their own tasks. Fast-path runs close their
-tokens when the task's poll ends, coalesced per epoch (`Epoch::close_tokens`). Hot statics (`CLOCK`,
-`NEXT_NODE`, `NEXT_EPOCH`, `WAITERS`, `QUEUED`, `SWEEP`, `ANY_SCOPED`) are 128-byte aligned: `nm` showed
+tokens when the task's poll ends, coalesced per propagation window (`PropagationWindow::close_tokens`). Hot statics (`CLOCK`,
+`NEXT_NODE`, `NEXT_PROPAGATION_WINDOW`, `WAITERS`, `QUEUED`, `SWEEP`, `ANY_SCOPED`) are 128-byte aligned: `nm` showed
 the clock and both id counters on one line, and the settle signal, sweep lock and drop count on another.
 
 Five runs alternated with five of 60b5ba8 (the performance pass), medians:
@@ -765,7 +765,7 @@ Five runs alternated with five of 60b5ba8 (the performance pass), medians:
 - Meshes, n=8 over five runs each: 26–38 before, 15–24 after.
 - Not measurable on two cores: the padding and the coalesced closes, which cut cross-core traffic on
   8–64 cores. Batched token opens (review item 2.8) were not done: the opens of a framing walk hit a
-  fresh epoch no other thread touches yet, and deferring them would let a concurrent disposal close an
-  entry's token first and settle the epoch early.
+  fresh propagation window no other thread touches yet, and deferring them would let a concurrent disposal close an
+  entry's token first and settle the propagation window early.
 - Loom: 45 models; bound 3 explores ~390 000 interleavings with the fast path and ~654 000 without
   (`LITHIA_LOOM_FAST_PATH=off`), bound 4 ~5.6 million and ~10.2 million; all pass. CI runs both at bound 3.

@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 lithia Authors
 // SPDX-License-Identifier: MPL-2.0
 
-//! The epoch tree and its progress accounting (spec §7.1, §11.4 step 6).
+//! The propagation window tree and its progress accounting (spec §7.1, §11.4 step 6).
 
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
@@ -10,26 +10,26 @@ use crate::engine::sync::{AtomicUsize, Mutex, MutexGuard};
 use tokio::sync::Notify;
 use tokio::sync::futures::Notified;
 
-use crate::engine::graph::ids::{EpochId, NodeId, WriterId, next_epoch_id};
+use crate::engine::graph::ids::{NodeId, PropagationWindowId, WriterId, next_propagation_window_id};
 use crate::engine::graph::scope::Scope;
 
-/// A function waiting for an epoch to settle.
+/// A function waiting for a propagation window to settle.
 pub(crate) type SettleHook = Box<dyn FnOnce() + Send>;
-/// Epoch tokens a caller holds, counted by epoch, closed with [`Tokens::close`] once it holds no
+/// Propagation window tokens a caller holds, counted by window, closed with [`Tokens::close`] once it holds no
 /// node reference (spec §10.1); dropping them unclosed is a bug, caught in debug builds.
-#[must_use = "epoch tokens must be closed with `Tokens::close`"]
+#[must_use = "propagation window tokens must be closed with `Tokens::close`"]
 #[derive(Default)]
 pub(crate) struct Tokens(held::Held);
 
-/// Tokens by epoch; most steps hold one or two epochs' worth, inline.
+/// Tokens by propagation window; most steps hold one or two windows' worth, inline.
 type TokenList = smallvec::SmallVec<TokenSlots>;
 /// The inline part of a `TokenList`.
-type TokenSlots = [(Arc<Epoch>, u32); 2];
+type TokenSlots = [(Arc<PropagationWindow>, u32); 2];
 
 mod held {
     use std::mem::ManuallyDrop;
 
-    use super::{Arc, Epoch, TokenList};
+    use super::{Arc, PropagationWindow, TokenList};
 
     /// How many of a list's last entries an appended entry may join; a bounded scan per entry.
     const MERGE_WINDOW: usize = 4;
@@ -61,27 +61,27 @@ mod held {
             self.0.is_empty() && !self.0.spilled()
         }
 
-        /// Adds `count` tokens of `epoch`, to the last entry if it is `epoch`'s.
-        pub(super) fn add(&mut self, epoch: Arc<Epoch>, count: u32) {
+        /// Adds `count` tokens of `window`, to the last entry if it is `window`'s.
+        pub(super) fn add(&mut self, window: Arc<PropagationWindow>, count: u32) {
             match self.0.last_mut() {
-                Some((last, held)) if Arc::ptr_eq(last, &epoch) => *held += count,
-                _ => self.0.push((epoch, count)),
+                Some((last, held)) if Arc::ptr_eq(last, &window) => *held += count,
+                _ => self.0.push((window, count)),
             }
         }
 
-        /// Moves every entry of `other` to this list, adding each to an entry of its epoch among the
-        /// last few here, so a step's list holds an entry per epoch and stays inline (spec §11.4 step 6).
+        /// Moves every entry of `other` to this list, adding each to an entry of its propagation window among the
+        /// last few here, so a step's list holds an entry per propagation window and stays inline (spec §11.4 step 6).
         pub(super) fn append(&mut self, other: &mut Held) {
-            for (epoch, count) in other.0.drain(..) {
+            for (window, count) in other.0.drain(..) {
                 let recent: usize = self.0.len().saturating_sub(MERGE_WINDOW);
                 match self.0[recent..]
                     .iter_mut()
                     .rev()
-                    .find(|(held, _): &&mut (Arc<Epoch>, u32)| Arc::ptr_eq(held, &epoch))
+                    .find(|(held, _): &&mut (Arc<PropagationWindow>, u32)| Arc::ptr_eq(held, &window))
                 {
                     // The entry's own reference outlives the one dropped here.
                     Some((_, held)) => *held += count,
-                    None => self.0.push((epoch, count)),
+                    None => self.0.push((window, count)),
                 }
             }
         }
@@ -99,17 +99,17 @@ impl Tokens {
         Tokens(held::Held::new())
     }
 
-    /// Adds one token of `epoch`.
-    pub(crate) fn push(&mut self, epoch: Arc<Epoch>) {
-        self.add(epoch, 1);
+    /// Adds one token of `window`.
+    pub(crate) fn push(&mut self, window: Arc<PropagationWindow>) {
+        self.add(window, 1);
     }
 
-    /// Adds `count` tokens of `epoch`; consecutive tokens of one epoch share an entry.
-    pub(crate) fn add(&mut self, epoch: Arc<Epoch>, count: u32) {
+    /// Adds `count` tokens of `window`; consecutive tokens of one propagation window share an entry.
+    pub(crate) fn add(&mut self, window: Arc<PropagationWindow>, count: u32) {
         if count == 0 {
             return;
         }
-        self.0.add(epoch, count);
+        self.0.add(window, count);
     }
 
     /// Takes over `other`'s tokens.
@@ -133,12 +133,12 @@ impl Tokens {
         self.0.owns_nothing()
     }
 
-    /// The epochs these tokens are held in, to wait on once they are closed.
-    pub(crate) fn epochs(&self) -> Epochs {
-        self.0.list().iter().map(|(epoch, _): &(Arc<Epoch>, u32)| epoch.clone()).collect()
+    /// The propagation windows these tokens are held in, to wait on once they are closed.
+    pub(crate) fn windows(&self) -> PropagationWindows {
+        self.0.list().iter().map(|(window, _): &(Arc<PropagationWindow>, u32)| window.clone()).collect()
     }
 
-    /// Closes every token; the tokens of one epoch close in one step, so fewer writes hit its
+    /// Closes every token; the tokens of one propagation window close in one step, so fewer writes hit its
     /// shared counters, in id order, so loom models stay deterministic.
     pub(crate) fn close(mut self) {
         close_list(self.0.take());
@@ -150,13 +150,14 @@ fn close_list(mut list: TokenList) {
     if list.is_empty() {
         return;
     }
-    list.sort_by_key(|(epoch, _): &(Arc<Epoch>, u32)| epoch.id);
+    list.sort_by_key(|(window, _): &(Arc<PropagationWindow>, u32)| window.id);
     let mut list: std::iter::Peekable<smallvec::IntoIter<TokenSlots>> = list.into_iter().peekable();
-    while let Some((epoch, mut count)) = list.next() {
-        while let Some((_, more)) = list.next_if(|(next, _): &(Arc<Epoch>, u32)| Arc::ptr_eq(next, &epoch)) {
+    while let Some((window, mut count)) = list.next() {
+        while let Some((_, more)) = list.next_if(|(next, _): &(Arc<PropagationWindow>, u32)| Arc::ptr_eq(next, &window))
+        {
             count += more;
         }
-        epoch.close_tokens(count as usize);
+        window.close_tokens(count as usize);
     }
     crate::testing::progress::bump();
 }
@@ -169,52 +170,52 @@ impl Drop for Tokens {
         }
         let list: TokenList = self.0.take();
         if !list.is_empty() && !std::thread::panicking() {
-            debug_assert!(false, "lithia: epoch tokens dropped unclosed");
+            debug_assert!(false, "lithia: propagation window tokens dropped unclosed");
             // A release build closes them late rather than leave the scope unsettled for good.
             close_list(list);
         }
     }
 }
 
-/// Epochs referred to without holding a token.
-pub(crate) type Epochs = Vec<Arc<Epoch>>;
+/// Propagation windows referred to without holding a token.
+pub(crate) type PropagationWindows = Vec<Arc<PropagationWindow>>;
 
 struct Hooks {
     settled: bool,
     list: Vec<SettleHook>,
 }
 
-/// One propagation: an outside batch, or one later delivery of a run for one epoch it serves.
-pub(crate) struct Epoch {
-    pub(crate) id: EpochId,
-    parent: Option<Arc<Epoch>>,
+/// One propagation: an outside batch, or one later delivery of a run for one propagation window it serves.
+pub(crate) struct PropagationWindow {
+    pub(crate) id: PropagationWindowId,
+    parent: Option<Arc<PropagationWindow>>,
     pub(crate) scope: Arc<Scope>,
-    /// Open entries of this epoch, including those runs hold.
+    /// Open entries of this propagation window, including those runs hold.
     own: AtomicUsize,
-    /// `own`, plus child epochs whose subtree has open work.
+    /// `own`, plus child windows whose subtree has open work.
     sub: AtomicUsize,
     notify: Notify,
     hooks: Mutex<Hooks>,
-    /// Writes runs delivered into this epoch, as (writer, written node), for cut reruns (spec §7.4).
+    /// Writes runs delivered into this propagation window, as (writer, written node), for cut reruns (spec §7.4).
     writes: Mutex<Vec<(WriterId, NodeId)>>,
 }
 
-impl Epoch {
-    /// Opens a root epoch of `scope`, holding one guard token for the delivery.
-    pub(crate) fn root(scope: &Arc<Scope>) -> Arc<Epoch> {
+impl PropagationWindow {
+    /// Opens a root window of `scope`, holding one guard token for the delivery.
+    pub(crate) fn root(scope: &Arc<Scope>) -> Arc<PropagationWindow> {
         scope.inc();
         Self::with(None, scope.clone())
     }
 
-    /// Opens a child epoch of `parent`, holding one guard token for the delivery.
-    pub(crate) fn child(parent: &Arc<Epoch>) -> Arc<Epoch> {
+    /// Opens a child window of `parent`, holding one guard token for the delivery.
+    pub(crate) fn child(parent: &Arc<PropagationWindow>) -> Arc<PropagationWindow> {
         parent.sub_inc();
         Self::with(Some(parent.clone()), parent.scope.clone())
     }
 
-    fn with(parent: Option<Arc<Epoch>>, scope: Arc<Scope>) -> Arc<Epoch> {
-        Arc::new(Epoch {
-            id: next_epoch_id(),
+    fn with(parent: Option<Arc<PropagationWindow>>, scope: Arc<Scope>) -> Arc<PropagationWindow> {
+        Arc::new(PropagationWindow {
+            id: next_propagation_window_id(),
             parent,
             scope,
             own: AtomicUsize::new(1),
@@ -225,7 +226,7 @@ impl Epoch {
         })
     }
 
-    /// Records that `writer`'s run wrote `written` in this epoch.
+    /// Records that `writer`'s run wrote `written` in this propagation window.
     pub(crate) fn log_write(&self, writer: WriterId, written: NodeId) {
         let mut guard: MutexGuard<'_, Vec<(WriterId, NodeId)>> = self.writes.lock();
         if !guard.contains(&(writer, written)) {
@@ -233,17 +234,17 @@ impl Epoch {
         }
     }
 
-    /// The nodes `writer` wrote in this epoch and the epochs it descends from.
+    /// The nodes `writer` wrote in this propagation window and the windows it descends from.
     pub(crate) fn written_by(&self, writer: WriterId) -> Vec<NodeId> {
         let mut out: Vec<NodeId> = Vec::new();
-        let mut at: Option<&Epoch> = Some(self);
-        while let Some(epoch) = at {
-            for (by, written) in epoch.writes.lock().iter() {
+        let mut at: Option<&PropagationWindow> = Some(self);
+        while let Some(window) = at {
+            for (by, written) in window.writes.lock().iter() {
                 if *by == writer && !out.contains(written) {
                     out.push(*written);
                 }
             }
-            at = epoch.parent.as_deref();
+            at = window.parent.as_deref();
         }
         out
     }
@@ -254,7 +255,7 @@ impl Epoch {
         self.sub_inc();
     }
 
-    /// Counts one more open entry unless the epoch has settled; true if it did.
+    /// Counts one more open entry unless the propagation window has settled; true if it did.
     pub(crate) fn try_open_token(&self) -> bool {
         let mut seen: usize = self.own.load(Ordering::SeqCst);
         loop {
@@ -270,12 +271,12 @@ impl Epoch {
         true
     }
 
-    /// Whether every open entry has closed; a settled epoch never opens one again.
+    /// Whether every open entry has closed; a settled propagation window never opens one again.
     pub(crate) fn has_settled(&self) -> bool {
         self.own.load(Ordering::SeqCst) == 0
     }
 
-    /// Closes one open entry; the last one settles the epoch.
+    /// Closes one open entry; the last one settles the propagation window.
     pub(crate) fn close_token(&self) {
         self.close_tokens(1);
     }
@@ -283,7 +284,7 @@ impl Epoch {
     /// Closes `count` open entries at once, as `count` closes in a row would.
     pub(crate) fn close_tokens(&self, count: usize) {
         let before: usize = self.own.fetch_sub(count, Ordering::SeqCst);
-        debug_assert!(before >= count, "lithia: epoch {} closed {count} of its {before} tokens", self.id);
+        debug_assert!(before >= count, "lithia: propagation window {} closed {count} of its {before} tokens", self.id);
         if before == count {
             self.on_settled();
         }
@@ -305,7 +306,11 @@ impl Epoch {
 
     fn sub_dec_by(&self, count: usize) {
         let before: usize = self.sub.fetch_sub(count, Ordering::SeqCst);
-        debug_assert!(before >= count, "lithia: epoch {} closed {count} of its {before} open subtrees", self.id);
+        debug_assert!(
+            before >= count,
+            "lithia: propagation window {} closed {count} of its {before} open subtrees",
+            self.id
+        );
         if before == count {
             self.notify.notify_waiters();
             match &self.parent {
@@ -326,7 +331,7 @@ impl Epoch {
         }
     }
 
-    /// Runs `hook` once this epoch's own entries have all closed, or at once if they have.
+    /// Runs `hook` once this propagation window's own entries have all closed, or at once if they have.
     pub(crate) fn on_settle(&self, hook: SettleHook) {
         let run_now: Option<SettleHook> = {
             let mut guard: MutexGuard<'_, Hooks> = self.hooks.lock();
@@ -342,7 +347,7 @@ impl Epoch {
         }
     }
 
-    /// Waits until this epoch and every child epoch have no open work.
+    /// Waits until this propagation window and every child window have no open work.
     pub(crate) async fn wait_subtree(&self) {
         loop {
             let notified: Notified<'_> = self.notify.notified();
@@ -361,27 +366,27 @@ mod tests {
     use super::*;
     use crate::engine::graph::ids::next_node_id;
 
-    /// A root epoch with `open` tokens opened beyond its guard.
-    fn epoch(open: u32) -> Arc<Epoch> {
-        let epoch: Arc<Epoch> = Epoch::root(&Scope::new());
+    /// A root window with `open` tokens opened beyond its guard.
+    fn window(open: u32) -> Arc<PropagationWindow> {
+        let window: Arc<PropagationWindow> = PropagationWindow::root(&Scope::new());
         for _ in 0..open {
-            epoch.open_token();
+            window.open_token();
         }
-        epoch
+        window
     }
 
-    /// Asserts that `epochs` are referred to only by the caller and hold only their guard token.
-    fn returned(epochs: &[Arc<Epoch>]) {
-        for epoch in epochs {
-            assert_eq!(Arc::strong_count(epoch), 1, "epoch {} still referred to", epoch.id);
-            assert_eq!(epoch.own.load(Ordering::SeqCst), 1, "epoch {} has tokens open", epoch.id);
+    /// Asserts that `windows` are referred to only by the caller and hold only their guard token.
+    fn returned(windows: &[Arc<PropagationWindow>]) {
+        for window in windows {
+            assert_eq!(Arc::strong_count(window), 1, "propagation window {} still referred to", window.id);
+            assert_eq!(window.own.load(Ordering::SeqCst), 1, "propagation window {} has tokens open", window.id);
         }
     }
 
     #[test]
-    fn a_writer_wrote_the_nodes_of_its_epoch_and_the_epochs_it_descends_from_once_each() {
-        let parent: Arc<Epoch> = epoch(0);
-        let child: Arc<Epoch> = Epoch::child(&parent);
+    fn a_writer_wrote_the_nodes_of_its_propagation_window_and_the_propagation_windows_it_descends_from_once_each() {
+        let parent: Arc<PropagationWindow> = window(0);
+        let child: Arc<PropagationWindow> = PropagationWindow::child(&parent);
         let (a, b): (WriterId, WriterId) = (WriterId::lineage(1), WriterId::lineage(2));
         let (n1, n2, n3): (NodeId, NodeId, NodeId) = (next_node_id(), next_node_id(), next_node_id());
         parent.log_write(a, n1);
@@ -397,19 +402,19 @@ mod tests {
     }
 
     #[test]
-    fn a_settled_epoch_opens_no_token() {
-        let epoch: Arc<Epoch> = epoch(0);
-        assert!(epoch.try_open_token() && !epoch.has_settled());
-        assert_eq!(epoch.own.load(Ordering::SeqCst), 2);
-        epoch.close_token();
-        epoch.close_token();
-        assert!(epoch.has_settled());
-        assert!(!epoch.try_open_token());
-        assert_eq!(epoch.own.load(Ordering::SeqCst), 0, "a refused token is not counted");
+    fn a_settled_propagation_window_opens_no_token() {
+        let window: Arc<PropagationWindow> = window(0);
+        assert!(window.try_open_token() && !window.has_settled());
+        assert_eq!(window.own.load(Ordering::SeqCst), 2);
+        window.close_token();
+        window.close_token();
+        assert!(window.has_settled());
+        assert!(!window.try_open_token());
+        assert_eq!(window.own.load(Ordering::SeqCst), 0, "a refused token is not counted");
     }
 
     #[test]
-    fn a_settle_hook_runs_once_its_epoch_has_no_open_entry_and_at_once_after() {
+    fn a_settle_hook_runs_once_its_propagation_window_has_no_open_entry_and_at_once_after() {
         let ran: Arc<AtomicUsize> = Arc::default();
         let hook = |ran: &Arc<AtomicUsize>| -> SettleHook {
             let ran: Arc<AtomicUsize> = ran.clone();
@@ -417,112 +422,116 @@ mod tests {
                 ran.fetch_add(1, Ordering::SeqCst);
             })
         };
-        let epoch: Arc<Epoch> = epoch(1);
-        epoch.on_settle(hook(&ran));
-        epoch.close_token();
+        let window: Arc<PropagationWindow> = window(1);
+        window.on_settle(hook(&ran));
+        window.close_token();
         assert_eq!(ran.load(Ordering::SeqCst), 0, "an entry is open");
-        epoch.close_token();
+        window.close_token();
         assert_eq!(ran.load(Ordering::SeqCst), 1);
-        epoch.on_settle(hook(&ran));
+        window.on_settle(hook(&ran));
         assert_eq!(ran.load(Ordering::SeqCst), 2, "settled already");
-        // An entry opened again past a settling (by hand: a settled epoch takes none) holds the hook back.
-        epoch.open_token();
-        epoch.on_settle(hook(&ran));
+        // An entry opened again past a settling (by hand: a settled propagation window takes none) holds the hook back.
+        window.open_token();
+        window.on_settle(hook(&ran));
         assert_eq!(ran.load(Ordering::SeqCst), 2);
-        epoch.close_token();
+        window.close_token();
         assert_eq!(ran.load(Ordering::SeqCst), 3);
     }
 
     #[test]
     fn inline_and_spilled_tokens_close_every_count() {
-        let epochs: Vec<Arc<Epoch>> = (0..4).map(|_: usize| epoch(3)).collect();
+        let windows: Vec<Arc<PropagationWindow>> = (0..4).map(|_: usize| window(3)).collect();
         let mut inline: Tokens = Tokens::new();
-        inline.push(epochs[0].clone());
-        inline.add(epochs[0].clone(), 2);
-        inline.add(epochs[1].clone(), 0);
+        inline.push(windows[0].clone());
+        inline.add(windows[0].clone(), 2);
+        inline.add(windows[1].clone(), 0);
         assert!(!inline.owns_nothing() && inline.0.list().len() == 1);
         let mut spilled: Tokens = Tokens::new();
-        for epoch in &epochs[1..] {
-            spilled.add(epoch.clone(), 3);
+        for window in &windows[1..] {
+            spilled.add(window.clone(), 3);
         }
         assert!(spilled.0.list().spilled());
         inline.close();
         spilled.close();
-        returned(&epochs);
+        returned(&windows);
     }
 
     #[test]
     fn appended_tokens_close_every_count() {
-        let epochs: Vec<Arc<Epoch>> = (0..6).map(|_: usize| epoch(1)).collect();
+        let windows: Vec<Arc<PropagationWindow>> = (0..6).map(|_: usize| window(1)).collect();
         // Into an empty list, which takes the other's over; then from an empty one.
         let mut tokens: Tokens = Tokens::new();
         let mut inline: Tokens = Tokens::new();
-        inline.push(epochs[0].clone());
+        inline.push(windows[0].clone());
         tokens.append(inline);
         tokens.append(Tokens::new());
         // A spilled list into one that holds tokens, and inline into spilled, then spilled into empty.
         let mut spilled: Tokens = Tokens::new();
-        for epoch in &epochs[1..4] {
-            spilled.push(epoch.clone());
+        for window in &windows[1..4] {
+            spilled.push(window.clone());
         }
         tokens.append(spilled);
         assert!(tokens.0.list().spilled() && tokens.0.list().len() == 4);
         let mut more: Tokens = Tokens::new();
-        more.push(epochs[4].clone());
+        more.push(windows[4].clone());
         tokens.append(more);
         let mut last: Tokens = Tokens::new();
         last.append(tokens);
-        last.push(epochs[5].clone());
-        assert_eq!(last.epochs().len(), 6);
+        last.push(windows[5].clone());
+        assert_eq!(last.windows().len(), 6);
         last.close();
-        returned(&epochs);
+        returned(&windows);
     }
 
     #[test]
-    fn appended_tokens_of_one_epoch_share_an_entry() {
-        let epochs: Vec<Arc<Epoch>> = (0..2).map(|_: usize| epoch(50)).collect();
+    fn appended_tokens_of_one_propagation_window_share_an_entry() {
+        let windows: Vec<Arc<PropagationWindow>> = (0..2).map(|_: usize| window(50)).collect();
         let mut tokens: Tokens = Tokens::new();
         for round in 0..100 {
             let mut run: Tokens = Tokens::new();
-            run.push(epochs[round % 2].clone());
+            run.push(windows[round % 2].clone());
             tokens.append(run);
         }
-        assert!(tokens.0.list().len() == 2 && !tokens.0.list().spilled(), "an entry per epoch, inline");
-        assert_eq!(tokens.0.list().iter().map(|(_, count): &(Arc<Epoch>, u32)| *count).sum::<u32>(), 100);
+        assert!(tokens.0.list().len() == 2 && !tokens.0.list().spilled(), "an entry per propagation window, inline");
+        assert_eq!(tokens.0.list().iter().map(|(_, count): &(Arc<PropagationWindow>, u32)| *count).sum::<u32>(), 100);
         tokens.close();
-        returned(&epochs);
+        returned(&windows);
     }
 
     #[test]
     fn dropped_tokens_return_every_reference() {
-        let epochs: Vec<Arc<Epoch>> = (0..3).map(|_: usize| epoch(1)).collect();
-        epochs[0].open_token();
+        let windows: Vec<Arc<PropagationWindow>> = (0..3).map(|_: usize| window(1)).collect();
+        windows[0].open_token();
         drop(Tokens::new());
         // Spilled, then emptied: its buffer is freed, though it holds no token.
         let mut spilled: Tokens = Tokens::new();
-        for epoch in &epochs {
-            spilled.push(epoch.clone());
+        for window in &windows {
+            spilled.push(window.clone());
         }
         let mut holder: Tokens = Tokens::new();
-        holder.push(epochs[0].clone());
+        holder.push(windows[0].clone());
         let mut emptied: Tokens = Tokens::new();
         emptied.0.swap(&mut spilled.0);
         holder.0.append(&mut emptied.0);
         assert!(emptied.0.list().is_empty() && emptied.0.list().spilled() && !emptied.owns_nothing());
         drop(emptied);
         drop(spilled);
-        // Dropped unclosed: a debug build reports it and lets go of the epochs, a release build closes them.
+        // Dropped unclosed: a debug build reports it and lets go of the propagation windows, a release build closes
+        // them.
         let dropped: std::thread::Result<()> =
             std::panic::catch_unwind(std::panic::AssertUnwindSafe(move || drop(holder)));
         assert_eq!(dropped.is_err(), cfg!(debug_assertions));
-        for epoch in &epochs {
-            assert_eq!(Arc::strong_count(epoch), 1, "epoch {} still referred to", epoch.id);
+        for window in &windows {
+            assert_eq!(Arc::strong_count(window), 1, "propagation window {} still referred to", window.id);
         }
         if cfg!(debug_assertions) {
             // The four tokens the dropped list held were never closed.
-            assert_eq!(epochs.iter().map(|epoch: &Arc<Epoch>| epoch.own.load(Ordering::SeqCst)).sum::<usize>(), 3 + 4);
+            assert_eq!(
+                windows.iter().map(|window: &Arc<PropagationWindow>| window.own.load(Ordering::SeqCst)).sum::<usize>(),
+                3 + 4
+            );
         } else {
-            returned(&epochs);
+            returned(&windows);
         }
     }
 }

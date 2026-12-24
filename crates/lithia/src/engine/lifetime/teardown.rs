@@ -9,10 +9,10 @@ use tokio::runtime::Handle;
 
 use crate::api::options::Equals;
 use crate::engine::diag;
-use crate::engine::graph::epoch::Tokens;
 use crate::engine::graph::header::{Header, phase};
 use crate::engine::graph::node::{BodySlot, Node, NodeRef, Parents};
 use crate::engine::graph::parts::{AsyncBlock, BodyPart, ChromaPart, Inputs, InputsPart, KeyedPart, OutputsPart};
+use crate::engine::graph::propagation_window::Tokens;
 use crate::engine::graph::sched::{LetGo, Sched};
 use crate::engine::lifetime::handles::SharedLease;
 use crate::engine::lifetime::op::{self, Operation};
@@ -74,18 +74,18 @@ impl<Chroma: ChromaPart, Inputs: InputsPart, Outputs: OutputsPart, Body: BodyPar
         let mut tokens: Tokens = Tokens::new();
         if let Some(runs) = sched.run_state_mut() {
             for (_, entry) in std::mem::take(&mut runs.entries) {
-                tokens.push(entry.epoch);
+                tokens.push(entry.window);
             }
             if let Some(slot) = runs.run.take() {
                 // Woken, a parked run finds its node gone and drops its future, captures included.
                 slot.shared.cancel();
                 slot.shared.wake();
                 for served in slot.served {
-                    tokens.add(served.epoch, served.tokens);
+                    tokens.add(served.window, served.tokens);
                 }
             }
             for served in std::mem::take(&mut runs.handover) {
-                tokens.add(served.epoch, served.tokens);
+                tokens.add(served.window, served.tokens);
             }
         }
         sched.subscribers.clear();

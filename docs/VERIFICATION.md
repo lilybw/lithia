@@ -67,7 +67,7 @@ scope's live count.
   `LOOM_MAX_PREEMPTIONS` sets it.
 - Determinism: trials and rises walk in an order the graph fixes, support's one process-wide counter
   orders trials by age and only the order of ages is compared, and tokens that close together close in
-  epoch order. Models running side by side in one process therefore explore the same interleavings.
+  propagation window order. Models running side by side in one process therefore explore the same interleavings.
 - Fences: loom treats `SeqCst` accesses as `AcqRel` but checks `SeqCst` fences, so the store-then-load
   handshakes between a count's change and the reads that decide whether to settle use fences (spec §10.1).
   Flicker suppression's handshake, a phase change against a stabilization's busy mark (spec §7.6), rests
@@ -81,7 +81,7 @@ scope's live count.
 - What loom sees: `crates/lithia/clippy.toml` forbids std's and parking_lot's locks, atomics and lazy
   cells outside `sync.rs`. A use loom need not see, such as an id counter, a diagnostics table or a
   handle's own flag, is allowed where it stands, with the reason beside it.
-- Debug checks: every release of a scheduling lock checks its invariants (`Sched::check`), and epoch
+- Debug checks: every release of a scheduling lock checks its invariants (`Sched::check`), and propagation window
   tokens dropped unclosed fail a debug build.
 - Not modelled: reference counts (`Arc`, `Weak`) and tokio's internals. A race that lies entirely
   between two operations loom sees is collapsed. Every path that depends on a reference count is
@@ -145,7 +145,7 @@ Each of these made the named test fail. Newer mutations are kept as code (next s
 | Drop batches that never hand their drops on | the 20 000-node chain test |
 | A freed child left in its parent's subscribers | the unread-memo edge tests |
 | No waker for a run's first poll of a future | Case BI |
-| A node's entries kept out of epoch order | the concurrent-writers edge test |
+| A node's entries kept out of propagation window order | the concurrent-writers edge test |
 | A node written twice in one batch carrying its older stamp | the twice-written edge test |
 | No delivery for a later poll's emits when the poll wrote nothing else | the edge test of a feed's later emits |
 | Writes to an async source node not stopping its block | Case AQ |
@@ -153,7 +153,7 @@ Each of these made the named test fail. Newer mutations are kept as code (next s
 | The fast path keeping runs of another runtime | the runtime edge test of bodies on their own runtime |
 | Runs left past a task's budget dropped instead of handed on | the wide fan-out and drop edge tests |
 | A runner task dropped before its poll dropping its runs | the edge test of runs packed for a runtime that shuts down |
-| Tokens of one epoch closed together counted as one | the 20 000-node chain test |
+| Tokens of one propagation window closed together counted as one | the 20 000-node chain test |
 | A parent framed again before its release arrived counted once | the two-writers model |
 | A superseded run's published item not carried to its successor | the published-item model |
 

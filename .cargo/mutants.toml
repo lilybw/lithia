@@ -32,7 +32,7 @@ exclude_re = [
     "graph/lineage\\.rs:\\d+:\\d+: replace\\ \\^\\ with\\ \\|\\ in\\ <impl\\ Hasher\\ for\\ Mix>::write_u64$",
     "graph/lineage\\.rs:\\d+:\\d+: replace\\ <impl\\ Hasher\\ for\\ Mix>::write_u64\\ with\\ \\(\\)$",
     "graph/lineage\\.rs:\\d+:\\d+: replace\\ <impl\\ Hasher\\ for\\ Mix>::write_usize\\ with\\ \\(\\)$",
-    # Buffers kept for reuse, consecutive tokens of one epoch merged, duplicate spawns removed: work only.
+    # Buffers kept for reuse, consecutive tokens of one propagation window merged, duplicate spawns removed: work only.
     "graph/sched/entries\\.rs:\\d+:\\d+: replace\\ >\\ with\\ <\\ in\\ Entries::shrink$",
     "graph/sched/entries\\.rs:\\d+:\\d+: replace\\ >\\ with\\ ==\\ in\\ Entries::shrink$",
     "graph/sched/entries\\.rs:\\d+:\\d+: replace\\ >\\ with\\ >=\\ in\\ Entries::shrink$",
@@ -68,12 +68,12 @@ exclude_re = [
     "graph/sched/mod\\.rs:\\d+:\\d+: delete\\ !\\ in\\ <impl\\ Drop\\ for\\ SchedGuard<'_>>::drop$",
     "testing/trace\\.rs:\\d+:\\d+: replace\\ Trace::clear\\ with\\ \\(\\)$",
     # Safety nets for a protocol step a panic leaves undrained, and for tokens dropped unclosed; no correct run reaches them.
-    "graph/epoch\\.rs:\\d+:\\d+: replace\\ Tokens::is_empty\\ \\->\\ bool\\ with\\ true$",
-    "graph/epoch\\.rs:\\d+:\\d+: replace\\ <impl\\ Drop\\ for\\ Tokens>::drop\\ with\\ \\(\\)$",
+    "graph/propagation_window\\.rs:\\d+:\\d+: replace\\ Tokens::is_empty\\ \\->\\ bool\\ with\\ true$",
+    "graph/propagation_window\\.rs:\\d+:\\d+: replace\\ <impl\\ Drop\\ for\\ Tokens>::drop\\ with\\ \\(\\)$",
     "protocol/after_unlock\\.rs:\\d+:\\d+: replace\\ AfterUnlock::is_drained\\ \\->\\ bool\\ with\\ true$",
     "protocol/after_unlock\\.rs:\\d+:\\d+: replace\\ <impl\\ Drop\\ for\\ AfterUnlock>::drop\\ with\\ \\(\\)$",
     # Internal ids print only in debug assertions and internal Debug output.
-    "graph/ids\\.rs:\\d+:\\d+: replace\\ <impl\\ fmt::Display\\ for\\ EpochId>::fmt\\ \\->\\ fmt::Result\\ with\\ Ok\\(Default::default\\(\\)\\)$",
+    "graph/ids\\.rs:\\d+:\\d+: replace\\ <impl\\ fmt::Display\\ for\\ PropagationWindowId>::fmt\\ \\->\\ fmt::Result\\ with\\ Ok\\(Default::default\\(\\)\\)$",
     "graph/ids\\.rs:\\d+:\\d+: replace\\ <impl\\ fmt::Display\\ for\\ ScopeId>::fmt\\ \\->\\ fmt::Result\\ with\\ Ok\\(Default::default\\(\\)\\)$",
     "handle/mod\\.rs:\\d+:\\d+: replace\\ <impl\\ fmt::Debug\\ for\\ NodeHandle>::fmt\\ \\->\\ fmt::Result\\ with\\ Ok\\(Default::default\\(\\)\\)$",
     "api/task\\.rs:\\d+:\\d+: replace\\ <impl\\ fmt::Debug\\ for\\ Task<F>>::fmt\\ \\->\\ fmt::Result\\ with\\ Ok\\(Default::default\\(\\)\\)$",
@@ -108,7 +108,7 @@ exclude_re = [
     "graph/scope\\.rs:\\d+:\\d+: replace\\ >\\ with\\ >=\\ in\\ task_scope$",
     "protocol/batch\\.rs:\\d+:\\d+: replace\\ Batch::is_empty\\ \\->\\ bool\\ with\\ false$",
     # A served record's tokens are added to a step's closes only if it holds some: always adding them adds
-    # nothing, as `Tokens::add` returns at a count of 0 (a guard that only saves the epoch's clone).
+    # nothing, as `Tokens::add` returns at a count of 0 (a guard that only saves the propagation window's clone).
     "protocol/lifecycle\\.rs:\\d+:\\d+: replace\\ >\\ with\\ >=\\ in\\ close_served$",
     "protocol/lifecycle\\.rs:\\d+:\\d+: replace\\ >\\ with\\ >=\\ in\\ after_poll$",
     # A run's first poll that ended with nothing to deliver ends in one section unless `end_first_poll` declines,
@@ -282,7 +282,7 @@ exclude_re = [
     "graph/node\\.rs:332:41: replace\\ <=\\ with\\ >\\ in\\ Node<K>::replace$",
     "graph/node\\.rs:333:13: replace\\ &&\\ with\\ \\|\\|\\ in\\ Node<K>::replace$",
     # Guards whose other side already holds: a failed call always carries a stamp, a lookup that finds a reclaimed node
-    # compares the read masks itself before `reusable` does, and `after_poll` copies the served epochs and makes its
+    # compares the read masks itself before `reusable` does, and `after_poll` copies the served propagation windows and makes its
     # own item only where something is delivered, which `failed` and an empty own item already rule out.
     "protocol/deliver\\.rs:344:52: delete\\ !\\ in\\ deliver_children$",
     "expand/create\\.rs:205:50: replace\\ \\|\\|\\ with\\ &&\\ in\\ reusable$",

@@ -20,15 +20,15 @@ lithia::flush().await;
 
 ![The scheduler comic](scheduler/strip.svg)
 
-- Act 1, startup: the nodes are created in one poll, `flush()` delivers the batch and seeds an epoch whose framing
+- Act 1, startup: the nodes are created in one poll, `flush()` delivers the batch and seeds a propagation window whose framing
   reaches every node below it, `user`'s and `profile`'s runs each get a task of their own and suspend, and `screen`
-  shows what is known. The epoch settles and `flush()` returns while both awaits are open.
-- Act 2, the database answers: `user` publishes Lily in a child epoch, the fetch for Guest is superseded, and its
+  shows what is known. The propagation window settles and `flush()` returns while both awaits are open.
+- Act 2, the database answers: `user` publishes Lily in a child window, the fetch for Guest is superseded, and its
   replacement suspends while `screen` reruns.
-- Act 3, the fetch completes: `profile` publishes in a child epoch, `screen`'s entries coalesce into one run, and
+- Act 3, the fetch completes: `profile` publishes in a child window, `screen`'s entries coalesce into one run, and
   `lithia::testing::settled` returns.
 
-Each panel names its epoch; the lanes under each act show which task polled what, and where each run waits. The band
+Each panel names its propagation window; the lanes under each act show which task polled what, and where each run waits. The band
 at the bottom gives the rules for where a ready run is polled, and where `equals`, `batches`, `resilience` and
 `disposed` act in this story. Every caption's spec sections are cited beside it in the generator.
 

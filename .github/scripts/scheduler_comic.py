@@ -71,8 +71,8 @@ RULES: str = """
 .packet.none { fill:{quiet}; }
 .packettext { font:700 10px "JetBrains Mono", ui-monospace, monospace; fill:{surface}; }
 .packettext.small { font:700 8px "JetBrains Mono", ui-monospace, monospace; }
-.epoch { fill:{surface}; stroke:{lithia}; stroke-width:1.2; }
-.epochtext { font:600 10px Inter, system-ui, sans-serif; fill:{lithia}; }
+.window { fill:{surface}; stroke:{lithia}; stroke-width:1.2; }
+.windowtext { font:600 10px Inter, system-ui, sans-serif; fill:{lithia}; }
 .lanesep { stroke:{line}; stroke-width:1; stroke-dasharray:2 3; }
 .lanename { font:600 10px Inter, system-ui, sans-serif; fill:{muted}; }
 .lanesub { font:400 9px Inter, system-ui, sans-serif; fill:{quiet}; }
@@ -195,7 +195,7 @@ class Panel:
     packets: list[Packet] = field(default_factory=list)
     hot: set[tuple[NodeName, NodeName]] = field(default_factory=set)
     bubbles: list[Bubble] = field(default_factory=list)
-    epoch: str = ""
+    window: str = ""
 
 
 @dataclass
@@ -285,12 +285,12 @@ def state_tab(x: float, y: float, state: StateName) -> list[str]:
     ]
 
 
-def epoch_pill(text: str, width_of_panel: float) -> list[str]:
-    """A pill at a panel's top right naming the epoch the panel is in."""
+def window_pill(text: str, width_of_panel: float) -> list[str]:
+    """A pill at a panel's top right naming the window the panel is in."""
     width: float = 16 + 5.6 * len(text)
     return [
-        f'<rect class="epoch" x="{width_of_panel - 18 - width}" y="20" width="{width}" height="20" rx="10"/>',
-        f'<text class="epochtext" x="{width_of_panel - 18 - width / 2}" y="33.5" text-anchor="middle">'
+        f'<rect class="window" x="{width_of_panel - 18 - width}" y="20" width="{width}" height="20" rx="10"/>',
+        f'<text class="windowtext" x="{width_of_panel - 18 - width / 2}" y="33.5" text-anchor="middle">'
         f'{esc(text)}</text>',
     ]
 
@@ -352,7 +352,7 @@ def draw_graph(panel: Panel) -> list[str]:
                        f'v {esc(panel.stamps[name])}</text>')
         pills: list[list[Dot]] = panel.entries.get(name, [])
         for i, dots in enumerate(pills):
-            # Two entries of one node, in two epochs, sit side by side.
+            # Two entries of one node, in two windows, sit side by side.
             offset: float = (i - (len(pills) - 1) / 2) * 62
             out.extend(entry_pill(box.x + offset, top + box.height + 4, dots))
     for bubble in panel.bubbles:
@@ -373,8 +373,8 @@ def draw(panel: Panel, ox: float = 0, oy: float = 0) -> str:
     check_caption(panel.number, panel.caption)
     out: list[str] = [f'<g transform="translate({ox},{oy})">']
     out.extend(frame(panel.number, panel.title, W, H))
-    if panel.epoch:
-        out.extend(epoch_pill(panel.epoch, W))
+    if panel.window:
+        out.extend(window_pill(panel.window, W))
     out.extend(draw_graph(panel))
     out.extend(narration(panel.caption, H - 100, W))
     out.append("</g>")
@@ -481,11 +481,11 @@ def act_startup() -> Row:
         # spec §6.2 item 3 (flush delivers the batch), §7.1 (it seeds new nodes' first runs), §7.2 Framing ("A seed
         # opens its node's entry, then frames the node's children"), §11.4 step 2.
         Panel("2", "flush() seeds and frames", CREATED, ALL_PENDING, [
-            "flush() delivers the batch, seeding a startup epoch with three first",
-            "runs. Each seed opens its node's entry, then frames its children:",
+            "flush() delivers the batch. It seeds a propagation window with three",
+            "first runs: a seed opens its node's entry, then frames its children:",
             "profile waits on user, screen on both. region has no body, no run.",
         ], entries={"user": [[]], "profile": [["waiting"]], "screen": [["waiting", "waiting"]]},
-            epoch="startup epoch"),
+            window="startup window"),
         # spec §11.4 step 4 (async runs get tasks of their own), §7.3 item 2 (at the first suspension a run releases its
         # children; no item, no change), §7.2 Running (a first run is runnable whatever the stamps), §7.6.
         Panel("3", "Two tasks, two waits", CREATED, ALL_PENDING, [
@@ -496,21 +496,21 @@ def act_startup() -> Row:
             entries={"screen": [["released", "released"]]},
             packets=[Packet(("user", "profile"), None), Packet(("user", "screen"), None),
                      Packet(("profile", "screen"), None)],
-            epoch="startup epoch"),
+            window="startup window"),
         # spec §7.2 Running, §11.4 step 4 (a run task keeps the runs its step readies and runs them after its poll),
-        # §8 (a pending node never blocks the graph), §7.1 and §11.3 (suspended runs hold no entry; the epoch settles;
+        # §8 (a pending node never blocks the graph), §7.1 and §11.3 (suspended runs hold no entry; the window settles;
         # flush returns, never waiting for async results).
         Panel("4", "screen shows what is known", GUEST_SCREEN, SCREEN_READY, [
             "screen's first run is due and its entry is full, so profile's task",
             "runs it right after its poll: Hello, Guest, loading. Suspended runs",
-            "hold no entry, so the startup epoch settles and flush() returns.",
+            "hold no entry, so the startup window settles and flush() returns.",
         ], looks={"user": "running", "profile": "running", "screen": "changed"}, stamps={"screen": "t1"},
-            epoch="startup epoch"),
+            window="startup window"),
     ]
     lanes: list[Lane] = [
         Lane("main task", "the main thread", [
             LaneItem("flush(): deliver, frame", "event", 1, 0.06),
-            LaneItem("waits for the epoch", "note", 1, 0.5),
+            LaneItem("waits for the window", "note", 1, 0.5),
             LaneItem("flush() returns", "newest", 3, 0.6),
         ]),
         Lane("user's run", "current_user(), a task of its own", [
@@ -529,35 +529,35 @@ def act_startup() -> Row:
 def act_logged_in() -> Row:
     """Act 2: the db answers, the Guest fetch is superseded, and screen reruns for Lily."""
     beats: list[Panel] = [
-        # spec §7.1 and §7.3 item 3 (a later poll's delivery opens a child epoch, where the item is framed and released
+        # spec §7.1 and §7.3 item 3 (a later poll's delivery opens a child window, where the item is framed and released
         # like a write), §11.4 step 5 (its stamp), §8 and §7.6 (an async source is Pending until its item; stabilized Ready).
         Panel("5", "The db answers: Lily", LOGGED_IN, USER_READY, [
             "The db answers: Lily. user's task is woken, and its second poll",
             "completes current_user(), publishing Lily as t2: user reads Ready.",
-            "A later poll delivers into a child epoch, user's epoch, like a write.",
+            "A later poll delivers into a child window, user's, like a write.",
         ], looks={"user": "changed", "profile": "running"}, stamps={"user": "t2", "screen": "t1"},
             entries={"profile": [["released"]], "screen": [["released", "waiting"]]},
             packets=[Packet(("user", "profile"), "t2"), Packet(("user", "screen"), "t2")],
-            hot={("user", "profile"), ("user", "screen")}, epoch="user's epoch"),
+            hot={("user", "profile"), ("user", "screen")}, window="user's window"),
         # spec §7.2 During a run (an entry runnable with a change supersedes the run in flight), §7.3 item 4 (cancel flag
-        # and wake; an async run is aborted when its poll returns; its epochs pass to the new run, which starts once the
+        # and wake; an async run is aborted when its poll returns; its windows pass to the new run, which starts once the
         # old one has stopped).
         Panel("6", "The Guest fetch is superseded", LOGGED_IN, USER_READY, [
             "profile's entry is runnable with a change while its Guest fetch is in",
             "flight, so that run is superseded: woken, and dropped before its body",
-            "polls again. A new run takes over its epochs and fetches for Lily.",
+            "polls again. A new run takes over its windows and fetches for Lily.",
         ], looks={"user": "changed", "profile": "running"}, stamps={"user": "t2", "screen": "t1"},
             entries={"screen": [["released", "waiting"]]},
-            bubbles=[Bubble("now for Lily", (214, 56), (278, 125))], epoch="user's epoch"),
+            bubbles=[Bubble("now for Lily", (214, 56), (278, 125))], window="user's window"),
         # spec §7.3 item 2 (the new run's first suspension releases its children), §7.2 Running (screen runnable for
-        # user's change), §11.4 step 4 (kept by the run task), §11.3 (nothing waits for the child epoch).
+        # user's change), §11.4 step 4 (kept by the run task), §11.3 (nothing waits for the child window).
         Panel("7", "screen: Hello, Lily", LILY_LOADING, USER_READY, [
             "The new run suspends, releasing screen with no change. screen holds",
             "both releases, user's with a change, so it reruns: Hello, Lily,",
-            "loading. user's epoch settles, though nothing was waiting for it.",
+            "loading. user's window settles, though nothing was waiting for it.",
         ], looks={"user": "changed", "profile": "running", "screen": "changed"},
             stamps={"user": "t2", "screen": "t3"}, packets=[Packet(("profile", "screen"), None)],
-            epoch="user's epoch"),
+            window="user's window"),
     ]
     lanes: list[Lane] = [
         Lane("user's run", "woken on any worker", [
@@ -580,25 +580,25 @@ def act_logged_in() -> Row:
 
 
 def act_fetched() -> Row:
-    """Act 3: the fetch answers in two child epochs, and screen runs once on both."""
+    """Act 3: the fetch answers in two child windows, and screen runs once on both."""
     beats: list[Panel] = [
-        # spec §7.3 item 4 (the new run took over the old run's epochs), §7.1 (a later delivery opens one child epoch per
-        # epoch the run serves), §7.3 item 3, §11.4 step 5, §7.6 (the run's end tells Ready).
+        # spec §7.3 item 4 (the new run took over the old run's windows), §7.1 (a later delivery opens one child window per
+        # window the run serves), §7.3 item 3, §11.4 step 5, §7.6 (the run's end tells Ready).
         Panel("8", "The fetch completes", FETCHED, ALL_READY, [
             "The fetch completes: profile publishes Lily's data as t4, and reads",
-            "Ready. Its run serves both earlier epochs, so the answer opens a child",
-            "epoch under each, and screen gets an entry in both.",
+            "Ready. Its run serves both earlier windows, so the answer opens a",
+            "child window under each, and screen gets an entry in both.",
         ], looks={"profile": "changed"}, stamps={"profile": "t4", "screen": "t3"},
             entries={"screen": [["released"], ["released"]]}, packets=[Packet(("profile", "screen"), "t4 \u00d72")],
-            hot={("profile", "screen")}, epoch="two child epochs"),
+            hot={("profile", "screen")}, window="two child windows"),
         # spec §7.2 Running ("All entries runnable at once coalesce into one run"), §11.4 step 4, §11.3 (flush never
         # waits for async results; lithia::testing::settled waits until a node's descendants hold no entry or run).
         Panel("9", "screen runs once", DONE, ALL_READY, [
             "Both of screen's entries are runnable at once, so they coalesce into",
-            "one run, on settled inputs: Hello, Lily, 3 orders. Every epoch",
+            "one run, on settled inputs: Hello, Lily, 3 orders. Every window",
             "settles: testing::settled(&user) returns. flush() did long ago.",
         ], looks={"profile": "changed", "screen": "changed"}, stamps={"profile": "t4", "screen": "t5"},
-            epoch="two child epochs"),
+            window="two child windows"),
     ]
     lanes: list[Lane] = [
         Lane("profile, run 2", "woken on any worker", [
@@ -664,9 +664,9 @@ SUMMARY_CAPTION: list[str] = [
 ]
 SUMMARY_COLUMNS: list[tuple[str, str]] = [
     ("created", ""),
-    ("startup epoch settled", "\u2191 flush() returns"),
-    ("user's epoch settled", ""),
-    ("child epochs settled", "\u2191 testing::settled(&user) returns"),
+    ("startup window settled", "\u2191 flush() returns"),
+    ("user's window settled", ""),
+    ("child windows settled", "\u2191 testing::settled(&user) returns"),
 ]
 SUMMARY_ROWS: list[tuple[str, list[tuple[StateName, str]]]] = [
     ("user", [("Pending", "Guest"), ("Pending", "Guest"), ("Ready", "Lily"), ("Ready", "Lily")]),
@@ -679,7 +679,7 @@ SUMMARY_WAITS: list[str] = ["", "the db answers", "the fetch completes"]
 
 
 def draw_summary(ox: float, oy: float, width: float, height: float) -> str:
-    """What every reader saw, from creation to the last epoch settling."""
+    """What every reader saw, from creation to the last window settling."""
     check_caption("10", SUMMARY_CAPTION, width)
     out: list[str] = [f'<g transform="translate({ox},{oy})">']
     out.extend(frame("10", "What readers saw", width, height))
@@ -726,10 +726,10 @@ POLICY_CARDS: list[PolicyCard] = [
         "one, user's Guest would equal its init: no new version, so the Guest",
         "fetch would go on, and screen would not rerun.",
     ]),
-    # spec §7.2 batches: WHOLE, §8 (no run while an epoch that has reached the node is still on its way), §3.2.
+    # spec §7.2 batches: WHOLE, §8 (no run while a window that has reached the node is still on its way), §3.2.
     PolicyCard("batches", "\u00a77.2, \u00a78", "Acts as an entry becomes ready: screen in 4, 7, 9", [
-        "PARTIAL, the default, runs screen on each epoch as it becomes ready.",
-        "WHOLE would start no run while an epoch that has reached it still waits;",
+        "PARTIAL, the default, runs screen on each window as it becomes ready.",
+        "WHOLE would start no run while a window that has reached it still waits;",
         "in 9 its two entries are ready at once and coalesce either way.",
     ]),
     # spec §9.1 (a panic fails the node, which keeps its last value), §9.2 (COMPLETE, PARTIAL, NONE; a pending parent

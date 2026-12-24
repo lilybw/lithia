@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 lithia Authors
 // SPDX-License-Identifier: MPL-2.0
 
-//! Deferred functions: attached to the epochs they wait for, fired once the last settles (spec §6.3).
+//! Deferred functions: attached to the propagation windows they wait for, fired once the last settles (spec §6.3).
 
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::Arc;
@@ -9,30 +9,30 @@ use std::sync::atomic::Ordering;
 
 use crate::api::task::Task;
 use crate::engine::diag;
-use crate::engine::graph::epoch::Epochs;
+use crate::engine::graph::propagation_window::PropagationWindows;
 use crate::engine::graph::scope::{Scope, ScopeToken};
 use crate::engine::protocol::batch::Deferred;
 use crate::engine::sync::{AtomicUsize, Mutex};
 
-/// Deferred functions shared by the epochs they wait for; the last epoch to settle fires them.
+/// Deferred functions shared by the propagation windows they wait for; the last window to settle fires them.
 pub(super) type SharedDefers = Arc<Mutex<Option<Vec<Deferred>>>>;
 
-/// Runs the deferred functions once every one of `epochs` has settled (spec §6.3).
-pub(crate) fn attach_defers(epochs: Epochs, defers: Vec<Deferred>) {
-    if epochs.is_empty() {
+/// Runs the deferred functions once every one of `windows` has settled (spec §6.3).
+pub(crate) fn attach_defers(windows: PropagationWindows, defers: Vec<Deferred>) {
+    if windows.is_empty() {
         for deferred in defers {
             fire_deferred(deferred);
         }
         return;
     }
-    let remaining: Arc<AtomicUsize> = Arc::new(AtomicUsize::new(epochs.len()));
+    let remaining: Arc<AtomicUsize> = Arc::new(AtomicUsize::new(windows.len()));
     let pending: SharedDefers = Arc::new(Mutex::new(Some(defers)));
-    for epoch in epochs {
+    for window in windows {
         let remaining: Arc<AtomicUsize> = remaining.clone();
         let pending: SharedDefers = pending.clone();
-        epoch.on_settle(Box::new(move || {
+        window.on_settle(Box::new(move || {
             let before: usize = remaining.fetch_sub(1, Ordering::SeqCst);
-            debug_assert!(before > 0, "lithia: more epochs settled than deferred functions waited for");
+            debug_assert!(before > 0, "lithia: more propagation windows settled than deferred functions waited for");
             if before == 1 {
                 let list: Option<Vec<Deferred>> = pending.lock().take();
                 for deferred in list.into_iter().flatten() {

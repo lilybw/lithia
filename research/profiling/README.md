@@ -103,7 +103,7 @@ quarter of that.
 
 Phases are lithia's own steps: a function that a rule in `suite/config.py` names takes that phase, any
 other shares its cost among its callers' phases by what each call cost, and code inlined from a file
-such as `graph/epoch.rs` takes that file's phase. The rules name lithia's functions, so they follow the
+such as `graph/propagation_window.rs` takes that file's phase. The rules name lithia's functions, so they follow the
 engine: when the report says too much falls in no phase, update them, and `run.py report DIR` draws the
 earlier results again with the new rules.
 

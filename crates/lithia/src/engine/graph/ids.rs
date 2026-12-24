@@ -23,9 +23,9 @@ pub(crate) trait Bits: Copy {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct NodeId(NonZeroU64);
 
-/// Process-unique epoch identity.
+/// Process-unique propagation window identity.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub(crate) struct EpochId(u64);
+pub(crate) struct PropagationWindowId(u64);
 
 /// Process-unique identity of a scope.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -59,7 +59,7 @@ impl fmt::Display for NodeId {
     }
 }
 
-impl fmt::Display for EpochId {
+impl fmt::Display for PropagationWindowId {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         self.0.fmt(f)
     }
@@ -166,7 +166,7 @@ impl Atomic<RunId> {
 #[allow(clippy::disallowed_types)]
 static NEXT_NODE: Padded<std::sync::atomic::AtomicU64> = Padded(std::sync::atomic::AtomicU64::new(1));
 #[allow(clippy::disallowed_types)]
-static NEXT_EPOCH: Padded<std::sync::atomic::AtomicU64> = Padded(std::sync::atomic::AtomicU64::new(1));
+static NEXT_PROPAGATION_WINDOW: Padded<std::sync::atomic::AtomicU64> = Padded(std::sync::atomic::AtomicU64::new(1));
 #[allow(clippy::disallowed_types)]
 static NEXT_SCOPE: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
 #[allow(clippy::disallowed_types)]
@@ -193,9 +193,9 @@ pub(crate) fn next_lineage() -> WriterId {
     WriterId::lineage(NEXT_LINEAGE.fetch_add(1, Ordering::Relaxed))
 }
 
-/// Allocates the next epoch id.
-pub(crate) fn next_epoch_id() -> EpochId {
-    EpochId(NEXT_EPOCH.fetch_add(1, Ordering::Relaxed))
+/// Allocates the next propagation window id.
+pub(crate) fn next_propagation_window_id() -> PropagationWindowId {
+    PropagationWindowId(NEXT_PROPAGATION_WINDOW.fetch_add(1, Ordering::Relaxed))
 }
 
 /// Allocates the next scope id.

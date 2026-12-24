@@ -110,14 +110,14 @@ async fn an_unattributed_loop_triggers_the_rerun_rate_warning() {
     assert!(event.is_some(), "loop count {}", *n.get());
 }
 
-/// A `batches: WHOLE` join whose input never pauses runs on the ready epochs once 64 of them have
+/// A `batches: WHOLE` join whose input never pauses runs on the ready propagation windows once 64 of them have
 /// become ready while it waited, and warns once.
 #[lithia::test(tokio::test(flavor = "multi_thread", worker_threads = 2))]
 async fn a_whole_batches_join_runs_once_input_has_kept_it_waiting_too_long() {
     let _ = events();
     let a: SourceHandle<u32> = node!(0);
     let b: SourceHandle<u32> = node!(0);
-    // `slow` holds `b`'s epoch at the gate, so the join keeps waiting for it.
+    // `slow` holds `b`'s propagation window at the gate, so the join keeps waiting for it.
     let (open, gate): (std::sync::mpsc::Sender<()>, std::sync::mpsc::Receiver<()>) = std::sync::mpsc::channel();
     let gate: Arc<Mutex<std::sync::mpsc::Receiver<()>>> = Arc::new(Mutex::new(gate));
     let slow: DerivedHandle<u32> = node!(|b| {
@@ -143,7 +143,7 @@ async fn a_whole_batches_join_runs_once_input_has_kept_it_waiting_too_long() {
     let before: u32 = runs.load(std::sync::atomic::Ordering::SeqCst);
     b.set(1);
     tokio::task::yield_now().await;
-    // Each write is an epoch of its own that becomes ready at the join while `b`'s waits.
+    // Each write is a propagation window of its own that becomes ready at the join while `b`'s waits.
     for value in 1..64u32 {
         a.set(value);
         tokio::task::yield_now().await;
@@ -156,7 +156,7 @@ async fn a_whole_batches_join_runs_once_input_has_kept_it_waiting_too_long() {
     while *join.get() == 0 && tokio::time::Instant::now() < deadline {
         tokio::time::sleep(Duration::from_millis(1)).await;
     }
-    assert_eq!(*join.get(), 64, "ran on the ready epochs, without `b`'s");
+    assert_eq!(*join.get(), 64, "ran on the ready propagation windows, without `b`'s");
     let event: Option<Captured> = find(Level::WARN, &["batches: WHOLE", &line], Duration::from_secs(2)).await;
     assert!(event.is_some());
     open.send(()).unwrap();

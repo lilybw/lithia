@@ -142,7 +142,7 @@ MUTATIONS: list[SpecMutation] = [
         "MCReflowBack", "ReflowRan",
     ),
     SpecMutation(
-        "S13", "A shutdown tells the children of the dropped run's epochs", "Scheduling.tla",
+        "S13", "A shutdown tells the children of the dropped run's propagation windows", "Scheduling.tla",
         r"ChildDelTo(p, IF n \in ghost THEN {} ELSE loc[p].snap,", r"ChildDelTo(p, {},",
         "MCShutdown", "ResilienceConsistent",
     ),
@@ -152,8 +152,8 @@ MUTATIONS: list[SpecMutation] = [
         "MCCreate", "SeededFirst",
     ),
     SpecMutation(
-        "S15", "Linking opens entries in the epochs a parent still owes", "Scheduling.tla",
-        r"LinkEps(c) == {e \in Epoch : \E q \in Parents[c] : OwesEpoch(q, e)}", r"LinkEps(c) == {}",
+        "S15", "Linking opens entries in the propagation windows a parent still owes", "Scheduling.tla",
+        r"LinkEps(c) == {e \in PropagationWindow : \E q \in Parents[c] : OwesPropagationWindow(q, e)}", r"LinkEps(c) == {}",
         "MCCreateFramed", "ScopeConsistent",
     ),
     SpecMutation(
@@ -177,12 +177,12 @@ MUTATIONS: list[SpecMutation] = [
         "MCBlock", "BlocksStop",
     ),
     SpecMutation(
-        "S20", "A run start closes a stopped block's epochs", "Scheduling.tla",
+        "S20", "A run start closes a stopped block's propagation windows", "Scheduling.tla",
         r"stop == n \in ghost \/ n \in killed", r"stop == n \in ghost",
         "MCBlock", "BlocksStop",
     ),
     SpecMutation(
-        "S21", "A deferred function fires once its epoch has settled", "Scheduling.tla",
+        "S21", "A deferred function fires once its propagation window has settled", "Scheduling.tla",
         r"Fire(q) == o = 0 /\ \E j", r"Fire(q) == \E j",
         "MCDefer", "DeferAfterChanges",
     ),
@@ -234,11 +234,11 @@ MUTATIONS: list[SpecMutation] = [
     ),
     SpecMutation(
         "S29", "A link counts only counted obligations", "Scheduling.tla",
-        lines(r"LinkEps(c) == {e \in Epoch : \E q \in Parents[c] : OwesEpoch(q, e)}",
+        lines(r"LinkEps(c) == {e \in PropagationWindow : \E q \in Parents[c] : OwesPropagationWindow(q, e)}",
               r"LinkEnt(c) ==",
-              r"    [e \in LinkEps(c) |-> NewEntry([x \in Node |-> IF x \in Parents[c] /\ OwesEpoch(x, e) THEN 1 ELSE 0], {}, FALSE)]"),
+              r"    [e \in LinkEps(c) |-> NewEntry([x \in Node |-> IF x \in Parents[c] /\ OwesPropagationWindow(x, e) THEN 1 ELSE 0], {}, FALSE)]"),
         lines(r"OwesAny(q, e) == e \in DOMAIN ent[q] \/ RunOwes(NS(q), e) \/ InhOwes(NS(q), e)",
-              r"LinkEps(c) == {e \in Epoch : \E q \in Parents[c] : OwesAny(q, e)}",
+              r"LinkEps(c) == {e \in PropagationWindow : \E q \in Parents[c] : OwesAny(q, e)}",
               r"LinkEnt(c) ==",
               r"    [e \in LinkEps(c) |-> NewEntry([x \in Node |-> IF x \in Parents[c] /\ OwesAny(x, e) THEN 1 ELSE 0], {}, FALSE)]"),
         "MCCutJoin", "WaitsCounted",
@@ -268,7 +268,7 @@ MUTATIONS: list[SpecMutation] = [
         "MCCutChain", "AbsorbedReleased",
     ),
     SpecMutation(
-        "S34", "An uncounted release opens an entry while a run or handover of the child owes an epoch",
+        "S34", "An uncounted release opens an entry while a run or handover of the child owes a propagation window",
         "Scheduling.tla",
         r"(ca > 0 /\ (Unreleased(NS(c)) \/ version[c] > ca))", r"(ca > 0 /\ version[c] > ca)",
         "MCCutChain", "AbsorbedReleased",
@@ -398,7 +398,7 @@ MUTATIONS: list[SpecMutation] = [
         "MCReflow", "ReflowRan",
     ),
     SpecMutation(
-        "S48", "A later poll's item reaches the epochs the run served through child epochs", "Scheduling.tla",
+        "S48", "A later poll's item reaches the propagation windows the run served through child windows", "Scheduling.tla",
         r"/\ ChildDel(p, loc[p].snap, Raised(loc[p].ws, TS, t), loc[p].cs, loc[p].own, loc[p].fl, ch)",
         r"/\ ChildDel(p, loc[p].snap, Raised(loc[p].ws, TS, t), loc[p].cs, 0, loc[p].fl, ch)",
         "MCAsyncChain", "ScopeConsistent",
@@ -441,17 +441,17 @@ MUTATIONS: list[SpecMutation] = [
         "MCResilience", "ResilienceConsistent",
     ),
     SpecMutation(
-        "S57", "A settled epoch starts its cut reruns", "Scheduling.tla",
+        "S57", "A settled propagation window starts its cut reruns", "Scheduling.tla",
         r"\E L \in {IF o = 0 THEN SetToSeq(hooks[e]) ELSE <<>>}", r"\E L \in {<<>>}",
         "MCWriteBack", "ScopeConsistent",
     ),
     SpecMutation(
-        "S58", "A settled epoch starts its cut reruns", "Scheduling.tla",
+        "S58", "A settled propagation window starts its cut reruns", "Scheduling.tla",
         r"\E L \in {IF o = 0 THEN SetToSeq(hooks[e]) ELSE <<>>}", r"\E L \in {<<>>}",
         "MCBinding", "ScopeConsistent",
     ),
     SpecMutation(
-        "S59", "A settled epoch starts its cut reruns", "Scheduling.tla",
+        "S59", "A settled propagation window starts its cut reruns", "Scheduling.tla",
         r"\E L \in {IF o = 0 THEN SetToSeq(hooks[e]) ELSE <<>>}", r"\E L \in {<<>>}",
         "MCCutWriteBack", "ScopeConsistent",
     ),
@@ -584,7 +584,7 @@ MUTATIONS: list[SpecMutation] = [
         r"/\ stabilized' = StabilizedNow(n, s.fd \/ sh)", r"/\ stabilized' = stabilized",
         "MCFlickerShutdown", "-",
         caught=False, reason="redundant at this grain: the run's last poll stabilized the same state, and at a shutdown abandon "
-        "stabilizes the failure before its child epochs reach the children; the stabilization's own effect is the stamp its "
+        "stabilizes the failure before its child windows reach the children; the stabilization's own effect is the stamp its "
         "releases carry",
     ),
     SpecMutation(

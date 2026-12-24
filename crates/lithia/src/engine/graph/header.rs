@@ -32,8 +32,8 @@ pub(crate) mod phase {
     pub(crate) const GHOST: u32 = 4;
     /// The node holds an error: its latest failure, until its next success (spec §3.4).
     pub(crate) const ERRORED: u32 = 8;
-    /// Beside `PENDING`, and cleared with it: `Pending` is stabilized, as from the node's creation to its first item, once
-    /// a poll leaves a run suspended or a refresh replaces its block; a synchronous run's never is (spec §7.6).
+    /// Beside `PENDING`, and cleared with it: `Pending` is stabilized, as from the node's creation to its first item,
+    /// once a poll leaves a run suspended or a refresh replaces its block; a synchronous run's never is (spec §7.6).
     pub(crate) const STABILIZED_PENDING: u32 = 16;
 }
 
@@ -121,10 +121,10 @@ pub(crate) fn chain_root(node: &NodeRef) -> Option<NodeRef> {
 }
 
 /// Whether an unframed write may still be on its way to `node`: its chain root holds a wave whose
-/// epoch has not settled. Framed, the write would show as `node`'s entry (spec §7.2, Framing).
+/// propagation window has not settled. Framed, the write would show as `node`'s entry (spec §7.2, Framing).
 #[cfg_attr(not(any(feature = "test-util", lithia_loom)), allow(dead_code))]
 pub(crate) fn wave_under_way(node: &NodeRef) -> bool {
-    // The wave's epoch keeps a token open from the write's delivery until the last release it
+    // The wave's propagation window keeps a token open from the write's delivery until the last release it
     // causes has opened its child's entry (spec §11.4 step 6), so no part of the write is missed.
     chain_root(node).is_some_and(|root: NodeRef| {
         root.header()

@@ -8,28 +8,30 @@ use std::sync::atomic::Ordering;
 
 use crate::Failure;
 use crate::engine::diag;
-use crate::engine::graph::epoch::{Epochs, Tokens};
 use crate::engine::graph::header::{Header, phase};
 use crate::engine::graph::ids;
-use crate::engine::graph::ids::{EpochId, NodeId, RunId, Stamp};
+use crate::engine::graph::ids::{NodeId, PropagationWindowId, RunId, Stamp};
 use crate::engine::graph::lineage::{Lineage, Places};
 use crate::engine::graph::node::{NodeRef, Readers};
+use crate::engine::graph::propagation_window::{PropagationWindows, Tokens};
 use crate::engine::graph::sched::entries::{Entry, RunReason};
 use crate::engine::graph::sched::run_slot::{RunSlot, Served, ServedList, merge_served};
 use crate::engine::graph::sched::{CreatorState, RunSchedule, Sched, SchedGuard};
 use crate::engine::graph::sub_nodes::SubNodesChanged;
 use crate::engine::protocol::after_unlock::{AfterUnlock, Release, drain, drain_deferred, release_or_fold, wake_gated};
 use crate::engine::protocol::batch::Batch;
-use crate::engine::protocol::deliver::{ServedEpochs, deliver_children, deliver_into, deliver_outside_deferred};
+use crate::engine::protocol::deliver::{
+    ServedPropagationWindows, deliver_children, deliver_into, deliver_outside_deferred,
+};
 use crate::engine::protocol::link::{Standing, standing};
 use crate::engine::protocol::propagate::{
-    Causes, brought_since, entry_carry, fail_by_parents, parent_failures, settle, whole_epochs_wait,
+    Causes, brought_since, entry_carry, fail_by_parents, parent_failures, settle, whole_propagation_windows_wait,
 };
 use crate::engine::run::control::RunControl;
 use crate::engine::sync::MutexGuard;
 
-/// Starts a queued run, unless it must wait or nothing is left to run: takes over the runnable entries and the handover,
-/// and its code and run id by `take_code`; returns tokens for the caller to close (spec §7.3 item 1).
+/// Starts a queued run, unless it must wait or nothing is left to run: takes over the runnable entries and the
+/// handover, and its code and run id by `take_code`; returns tokens for the caller to close (spec §7.3 item 1).
 pub(crate) fn start_run(
     node: &NodeRef,
     shared: &Arc<RunControl>,
@@ -38,8 +40,8 @@ pub(crate) fn start_run(
     let header: &Header = node.header();
     let mut work: AfterUnlock = AfterUnlock::default();
     let creator: Option<NodeRef> = header.creator().and_then(|_: NodeId| header.holder());
-    // Epochs a cut rerun read its writes from, dropped once the lock is released.
-    let mut suppress_from: Epochs = Vec::new();
+    // Propagation windows a cut rerun read its writes from, dropped once the lock is released.
+    let mut suppress_from: PropagationWindows = Vec::new();
     let mut too_fast: Option<u64> = None;
     // An async source's start is decided under its write lock too: a write lands before it and takes the block, so the
     // start finds none, or after its `Pending`, which the write's success clears (spec §7.3 item 5).
@@ -53,10 +55,11 @@ pub(crate) fn start_run(
         } else {
             standing(node, creator.as_ref())
         };
-        // A `batches: WHOLE` node framed again meanwhile starts once that epoch is ready too; a gated one, which its
-        // creator decides first, once the creator has moved on.
-        let waits: bool =
-            sched.body_run_state().run.is_some() || whole_epochs_wait(header, sched) || standing == Standing::Gated;
+        // A `batches: WHOLE` node framed again meanwhile starts once that propagation window is ready too; a gated one,
+        // which its creator decides first, once the creator has moved on.
+        let waits: bool = sched.body_run_state().run.is_some()
+            || whole_propagation_windows_wait(header, sched)
+            || standing == Standing::Gated;
         if !waits {
             let protected: bool = !sched.body_run_state().handover.is_empty();
             let mut served: ServedList = std::mem::take(&mut sched.body_run_state().handover);
@@ -65,7 +68,7 @@ pub(crate) fn start_run(
                 |entry: Entry| {
                     let record: Served = Served {
                         carry: entry_carry(header, &entry),
-                        epoch: entry.epoch,
+                        window: entry.window,
                         writers: entry.writers,
                         tokens: 1,
                         released: false,
@@ -98,15 +101,15 @@ pub(crate) fn start_run(
                 sched.body_run_state().ran_at = ids::now();
                 sched.body_run_state().whole_deferred = 0;
                 shared.set_id(id);
-                shared.set_scope(&served[0].epoch.scope);
+                shared.set_scope(&served[0].window.scope);
                 if sched.creations.as_deref().is_some_and(|creations: &CreatorState| !creations.suppress_in.is_empty())
                 {
                     // What the lineage wrote there by now: a run cut by a write from its own task
                     // may record its earlier writes only after the cut (spec §7.4, Case AA).
                     suppress_from = std::mem::take(&mut sched.creations_mut().suppress_in);
                     let mut suppress: Vec<NodeId> = Vec::new();
-                    for epoch in &suppress_from {
-                        for written in epoch.written_by(header.writer) {
+                    for window in &suppress_from {
+                        for written in window.written_by(header.writer) {
                             if !suppress.contains(&written) {
                                 suppress.push(written);
                             }
@@ -156,7 +159,7 @@ pub(super) fn close_served(node: &NodeRef, sched: &mut Sched, served: ServedList
             work.release(Release::unaddressed(node, &record, since));
         }
         if record.tokens > 0 {
-            work.closes.add(record.epoch.clone(), record.tokens);
+            work.closes.add(record.window.clone(), record.tokens);
         }
     }
     address_releases(sched, work, released);
@@ -216,7 +219,7 @@ pub(crate) fn after_poll(
         }
     }
     let first: bool = !shared.first_done();
-    let snapshot: Option<(ServedEpochs, ServedEpochs, bool, Stamp, bool)> = {
+    let snapshot: Option<(ServedPropagationWindows, ServedPropagationWindows, bool, Stamp, bool)> = {
         let guard: SchedGuard<'_> = header.lock_sched();
         match guard.run_slot() {
             Some(slot) if slot.id == shared.id() => {
@@ -228,26 +231,26 @@ pub(crate) fn after_poll(
                 }
                 let superseded: bool =
                     slot.restart || shared.is_cancelled() || (!suspended && is_overtaken(header, shared.id()));
-                // A node stabilizes a changed state or error with its release, or through child epochs after its first
-                // poll; a run that fails after releasing its epochs reaches its children through child epochs (spec
-                // §9.2). One superseded within its first poll leaves both to its end or its successor: until then the node
-                // holds neither what it last stabilized nor `Ready`, and may still hold an error.
+                // A node stabilizes a changed state or error with its release, or through child windows after its first
+                // poll; a run that fails after releasing its propagation windows reaches its children through child
+                // windows (spec §9.2). One superseded within its first poll leaves both to its end or its successor:
+                // until then the node holds neither what it last stabilized nor `Ready`, and may still hold an error.
                 let stabilized: Stamp =
                     if superseded && first && !suspended { Stamp::NONE } else { header.stabilize() };
                 let stabilizes: bool = (failed || stabilized.is_some()) && !first;
-                // The served epochs are copied only when there is something to deliver into them.
+                // The served propagation windows are copied only when there is something to deliver into them.
                 let delivers: bool = !batch.is_empty() || (!first && (own_stamp.is_some() || stabilizes));
-                let served: ServedEpochs = if delivers {
-                    slot.served.iter().map(|s: &Served| (s.epoch.clone(), s.writers.clone())).collect()
+                let served: ServedPropagationWindows = if delivers {
+                    slot.served.iter().map(|s: &Served| (s.window.clone(), s.writers.clone())).collect()
                 } else {
                     Vec::new()
                 };
-                // A first item's epochs an earlier run released already; usually none.
-                let released: ServedEpochs = if first && own_stamp.is_some() {
+                // A first item's propagation windows an earlier run released already; usually none.
+                let released: ServedPropagationWindows = if first && own_stamp.is_some() {
                     slot.served
                         .iter()
                         .filter(|s: &&Served| s.released)
-                        .map(|s: &Served| (s.epoch.clone(), s.writers.clone()))
+                        .map(|s: &Served| (s.window.clone(), s.writers.clone()))
                         .collect()
                 } else {
                     Vec::new()
@@ -273,7 +276,7 @@ pub(crate) fn after_poll(
         shared.set_first_done();
         deliver_into(batch, &served, Some(header.writer), None);
         if !released.is_empty() {
-            // A published item reaches the children of epochs released already as a later item does.
+            // A published item reaches the children of propagation windows released already as a later item does.
             pending.append(deliver_children(node, &released, Batch::default(), own_stamp, shared.polled_at(), false));
         }
     } else {
@@ -306,7 +309,7 @@ pub(crate) fn after_poll(
                     released += usize::from(release_or_fold(entries, node, record, since, &mut work));
                 }
                 if record.tokens > 0 {
-                    work.closes.add(record.epoch.clone(), record.tokens);
+                    work.closes.add(record.window.clone(), record.tokens);
                     record.tokens = 0;
                 }
             }
@@ -336,8 +339,8 @@ pub(crate) fn end_first_poll(node: &NodeRef, shared: &Arc<RunControl>, own_stamp
     {
         let mut guard: SchedGuard<'_> = header.lock_sched();
         let sched: &mut Sched = &mut guard;
-        // A superseded, cancelled or torn-down run, or an item owed to epochs an earlier run released
-        // (delivered through child epochs), goes through `after_poll`.
+        // A superseded, cancelled or torn-down run, or an item owed to propagation windows an earlier run released
+        // (delivered through child windows), goes through `after_poll`.
         let slot: RunSlot = match sched.body_run_state().run.take() {
             Some(slot)
                 if slot.id == shared.id()
@@ -415,7 +418,7 @@ fn end_unsuperseded(
             released += usize::from(release_or_fold(&mut sched.body_run_state().entries, node, &record, since, work));
         }
         if record.tokens > 0 {
-            work.closes.add(record.epoch, record.tokens);
+            work.closes.add(record.window, record.tokens);
         }
     }
     address_releases(sched, work, released);
@@ -428,7 +431,7 @@ fn end_unsuperseded(
     if !work.released.is_empty() {
         sched.releasing = true;
     }
-    let follow_up: bool = !whole_epochs_wait(header, sched)
+    let follow_up: bool = !whole_propagation_windows_wait(header, sched)
         && sched.body_run_state().entries.values().any(|entry: &Entry| entry.is_ready());
     if end == RunEnd::Finished && follow_up && !sched.queued && !header.is_ghost() {
         sched.queued = true;
@@ -453,7 +456,7 @@ fn drain_end(header: &Header, work: AfterUnlock, let_go: Option<Places>) -> Toke
 }
 
 /// A superseded run's first poll published an item or stabilized a state or error, the newest at `stamp`: the run that
-/// takes its epochs over releases them with it, so the children see the change even if that run changes nothing.
+/// takes its windows over releases them with it, so the children see the change even if that run changes nothing.
 pub(super) fn carry_published(node: &NodeRef, shared: &Arc<RunControl>, stamp: Stamp) {
     let mut guard: SchedGuard<'_> = node.header().lock_sched();
     if let Some(slot) = guard.body_run_state().run.as_mut().filter(|slot: &&mut RunSlot| slot.id == shared.id()) {
@@ -463,8 +466,8 @@ pub(super) fn carry_published(node: &NodeRef, shared: &Arc<RunControl>, stamp: S
     }
 }
 
-/// Ends the protection of the run `run` that took over another's epochs, whose poll emitted, changed or not, and has
-/// released them: input that waited for it supersedes it now (spec §7.3 item 4).
+/// Ends the protection of the run `run` that took over another's propagation windows, whose poll emitted, changed or
+/// not, and has released them: input that waited for it supersedes it now (spec §7.3 item 4).
 fn protection_ends(header: &Header, sched: &mut Sched, run: RunId, work: &mut AfterUnlock) {
     let RunSchedule { run: slot, entries, ran_at, .. } = sched.body_run_state();
     let Some(slot) = slot.as_mut().filter(|slot: &&mut RunSlot| slot.id == run && slot.protected) else {
@@ -488,7 +491,7 @@ pub(crate) enum RunEnd {
     Shutdown,
 }
 
-/// Ends a run: hands its epochs to the next run if superseded, otherwise closes them.
+/// Ends a run: hands its propagation windows to the next run if superseded, otherwise closes them.
 /// Returns tokens for the caller to close once it holds no strong reference to the node.
 pub(crate) fn finalize(node: &NodeRef, shared: &Arc<RunControl>, end: RunEnd) -> Tokens {
     end_run(node, shared, end).unwrap_or_default()
@@ -537,12 +540,12 @@ fn end_run(node: &NodeRef, shared: &Arc<RunControl>, end: RunEnd) -> Option<Toke
 /// Gives up on a node whose run task was dropped because its runtime shut down (spec §11.3).
 pub(crate) fn abandon(node: &NodeRef, shared: &Arc<RunControl>) -> Tokens {
     let header: &Header = node.header();
-    // The epochs the dropped run served: their children are told of the failure (spec §9.2).
-    let served: ServedEpochs = {
+    // The propagation windows the dropped run served: their children are told of the failure (spec §9.2).
+    let served: ServedPropagationWindows = {
         let guard: SchedGuard<'_> = header.lock_sched();
         match guard.run_slot() {
             Some(slot) if slot.id == shared.id() => {
-                slot.served.iter().map(|s: &Served| (s.epoch.clone(), s.writers.clone())).collect()
+                slot.served.iter().map(|s: &Served| (s.window.clone(), s.writers.clone())).collect()
             }
             _ => Vec::new(),
         }
@@ -563,23 +566,23 @@ pub(crate) fn abandon(node: &NodeRef, shared: &Arc<RunControl>) -> Tokens {
         if !failed && !header.is_ghost() {
             header.fail(Failure::new("runtime shut down", *header.site));
         }
-        let ready: Vec<EpochId> = sched
+        let ready: Vec<PropagationWindowId> = sched
             .body_run_state()
             .entries
             .iter()
-            .filter(|(_, entry): &(&EpochId, &Entry)| entry.due.contains(RunReason::RUNNABLE))
-            .map(|(id, _): (&EpochId, &Entry)| *id)
+            .filter(|(_, entry): &(&PropagationWindowId, &Entry)| entry.due.contains(RunReason::RUNNABLE))
+            .map(|(id, _): (&PropagationWindowId, &Entry)| *id)
             .collect();
-        for epoch in ready {
-            settle(node, sched, epoch, &mut work);
+        for window in ready {
+            settle(node, sched, window, &mut work);
         }
         let handover: ServedList = std::mem::take(&mut sched.body_run_state().handover);
         close_served(node, sched, handover, &mut work);
     }
     let ghost: bool = header.is_ghost();
     pending.append(drain_deferred(work));
-    // Stabilized whether or not a child is left to reach, so its readers see the failure (spec §3.4); the epochs
-    // released before it carry the stamp that stabilized it, which their children's readers of the state test.
+    // Stabilized whether or not a child is left to reach, so its readers see the failure (spec §3.4); the propagation
+    // windows released before it carry the stamp that stabilized it, which their children's readers of the state test.
     let stabilized: Stamp = if ghost {
         Stamp::NONE
     } else {
@@ -598,10 +601,10 @@ pub(crate) fn abandon(node: &NodeRef, shared: &Arc<RunControl>) -> Tokens {
 /// Stops an async source's running block if a write or a keyed refresh has overtaken it; a block started since is left
 /// alone, however late the caller comes (spec §7.3 item 5, §8).
 pub(crate) fn kill_overtaken_run(node: &NodeRef) {
-    let (shared, unsuppressed): (Option<Arc<RunControl>>, Option<Epochs>) = {
+    let (shared, unsuppressed): (Option<Arc<RunControl>>, Option<PropagationWindows>) = {
         let mut guard: SchedGuard<'_> = node.header().lock_sched();
         // The block a cut rerun was to start may be the one overtaken: what that run was to leave alone goes with it.
-        let unsuppressed: Option<Epochs> = match guard.creations.as_deref_mut() {
+        let unsuppressed: Option<PropagationWindows> = match guard.creations.as_deref_mut() {
             Some(creations) if !node.has_unstarted_block() => Some(std::mem::take(&mut creations.suppress_in)),
             _ => None,
         };
@@ -627,10 +630,10 @@ pub(crate) fn retire(node: &NodeRef) {
         let mut guard: SchedGuard<'_> = header.lock_sched();
         let sched: &mut Sched = &mut guard;
         // A plain source has no run state: it never runs, and nothing frames or seeds it.
-        let epochs: Vec<EpochId> =
+        let windows: Vec<PropagationWindowId> =
             sched.run_state().map_or_else(Vec::new, |runs: &RunSchedule| runs.entries.keys().copied().collect());
-        for epoch in epochs {
-            settle(node, sched, epoch, &mut work);
+        for window in windows {
+            settle(node, sched, window, &mut work);
         }
         let handover: ServedList =
             sched.run_state_mut().map(|runs: &mut RunSchedule| std::mem::take(&mut runs.handover)).unwrap_or_default();
@@ -723,7 +726,7 @@ mod tests {
         let (input, node): (SourceHandle<u32>, DerivedHandle<u32>) = doomed.block_on(async {
             let input: SourceHandle<u32> =
                 source(&SITE, 0, Options::new(Policies::new()), |_: DefaultComparator<u32>| None);
-            // Suspended for good once its first poll has released its epochs.
+            // Suspended for good once its first poll has released its propagation windows.
             let node: DerivedHandle<u32> = crate::expand::create::derived_async(
                 &SITE,
                 &[node_ref(&input)],
@@ -840,7 +843,7 @@ mod tests {
     }
 
     #[test]
-    fn closing_served_epochs_releases_the_unreleased_ones_to_the_children_and_closes_the_tokens_of_all() {
+    fn closing_served_propagation_windows_releases_the_unreleased_ones_to_the_children_and_closes_the_tokens_of_all() {
         let runtime: tokio::runtime::Runtime =
             tokio::runtime::Builder::new_current_thread().enable_all().build().expect("a runtime");
         let _guard: tokio::runtime::EnterGuard<'_> = runtime.enter();
@@ -859,12 +862,13 @@ mod tests {
         let scope: Arc<crate::engine::graph::scope::Scope> = crate::engine::graph::scope::Scope::new();
         let mut served: ServedList = ServedList::new();
         for (released, tokens) in [(true, 1), (false, 0), (false, 1)] {
-            let epoch: Arc<crate::engine::graph::epoch::Epoch> = crate::engine::graph::epoch::Epoch::root(&scope);
+            let window: Arc<crate::engine::graph::propagation_window::PropagationWindow> =
+                crate::engine::graph::propagation_window::PropagationWindow::root(&scope);
             for _ in 0..tokens {
-                epoch.open_token();
+                window.open_token();
             }
             served.push(Served {
-                epoch,
+                window,
                 writers: crate::engine::graph::sets::WriterSet::new(),
                 tokens,
                 released,
@@ -877,14 +881,15 @@ mod tests {
             let mut sched: SchedGuard<'_> = node.header().lock_sched();
             close_served(&node, &mut sched, served, &mut work);
         }
-        assert_eq!(work.releases.len(), 2, "one for each epoch not released yet");
+        assert_eq!(work.releases.len(), 2, "one for each propagation window not released yet");
         assert!(work.releases.iter().all(|release: &Release| release.readers.len() == 1), "to its one child");
         work.spawns.clear();
         drain(work);
         drop(reader);
     }
 
-    /// A run slot of `node` with the id `id`, serving one epoch per `(released, tokens)`; its control is returned too.
+    /// A run slot of `node` with the id `id`, serving one propagation window per `(released, tokens)`; its control is
+    /// returned too.
     fn slot_of(node: &NodeRef, id: RunId, served: &[(bool, u32)]) -> (RunSlot, Arc<RunControl>) {
         let scope: Arc<crate::engine::graph::scope::Scope> = crate::engine::graph::scope::Scope::new();
         let shared: Arc<RunControl> = Arc::new(RunControl::new(Arc::downgrade(node), None, scope.clone()));
@@ -892,12 +897,13 @@ mod tests {
         for &(released, tokens) in served {
             // An unreleased obligation holds a token.
             let tokens: u32 = if released { tokens } else { tokens.max(1) };
-            let epoch: Arc<crate::engine::graph::epoch::Epoch> = crate::engine::graph::epoch::Epoch::root(&scope);
+            let window: Arc<crate::engine::graph::propagation_window::PropagationWindow> =
+                crate::engine::graph::propagation_window::PropagationWindow::root(&scope);
             for _ in 0..tokens {
-                epoch.open_token();
+                window.open_token();
             }
             list.push(Served {
-                epoch,
+                window,
                 writers: crate::engine::graph::sets::WriterSet::new(),
                 tokens,
                 released,
@@ -912,7 +918,7 @@ mod tests {
     fn close_run(node: &NodeRef) {
         let slot: Option<RunSlot> = node.header().lock_sched().body_run_state().run.take();
         for record in slot.into_iter().flat_map(|slot: RunSlot| slot.served) {
-            record.epoch.close_tokens(record.tokens as usize);
+            record.window.close_tokens(record.tokens as usize);
         }
     }
 
@@ -921,7 +927,8 @@ mod tests {
         let node: NodeRef =
             crate::expand::create::node_with_body_and_no_code(&SITE, &[], Policies::new()).node.erased();
         let stamp: Stamp = ids::stamp();
-        // (the slot's run id, restarting, cancelled, an item's stamp, an epoch released already) -> ended here
+        // (the slot's run id, restarting, cancelled, an item's stamp, a propagation window released already) -> ended
+        // here
         let table: [(RunId, bool, bool, Stamp, bool, bool); 8] = [
             (RunId::NONE, false, false, Stamp::NONE, false, true),
             (RunId::FIRST, false, false, Stamp::NONE, false, false),
@@ -951,7 +958,7 @@ mod tests {
     }
 
     #[test]
-    fn a_published_first_item_raises_the_carry_of_the_unreleased_epochs_of_its_own_run_only() {
+    fn a_published_first_item_raises_the_carry_of_the_unreleased_propagation_windows_of_its_own_run_only() {
         let node: NodeRef =
             crate::expand::create::node_with_body_and_no_code(&SITE, &[], Policies::new()).node.erased();
         let stamp: Stamp = ids::stamp();
@@ -973,7 +980,11 @@ mod tests {
         assert_eq!(carries(), [Stamp::NONE, Stamp::NONE], "another run's item changes nothing");
         node.header().lock_sched().body_run_state().run.as_mut().expect("run").id = RunId::NONE;
         carry_published(&node, &shared, stamp);
-        assert_eq!(carries(), [stamp, Stamp::NONE], "the unreleased epoch carries it, the released one not");
+        assert_eq!(
+            carries(),
+            [stamp, Stamp::NONE],
+            "the unreleased propagation window carries it, the released one not"
+        );
         close_run(&node);
     }
 
@@ -1001,10 +1012,11 @@ mod tests {
                 sched.body_run_state().ran_at = ran;
                 sched.body_run_state().run = Some(slot);
                 if let Some(due) = due {
-                    let mut entry: Entry = Entry::new(crate::engine::graph::epoch::Epoch::root(&scope));
+                    let mut entry: Entry =
+                        Entry::new(crate::engine::graph::propagation_window::PropagationWindow::root(&scope));
                     entry.due = due;
-                    let epoch: EpochId = entry.epoch.id;
-                    sched.body_run_state().entries.get_or_insert_with(epoch, || entry);
+                    let window: PropagationWindowId = entry.window.id;
+                    sched.body_run_state().entries.get_or_insert_with(window, || entry);
                 }
             }
             let mut work: AfterUnlock = AfterUnlock::default();
@@ -1035,7 +1047,8 @@ mod tests {
     fn a_run_that_ends_clears_its_pending_and_queues_a_follow_up_only_where_an_entry_is_ready_and_none_waits() {
         let scope: Arc<crate::engine::graph::scope::Scope> = crate::engine::graph::scope::Scope::new();
         let entry = |due: RunReason, waiting: bool| -> Entry {
-            let mut entry: Entry = Entry::new(crate::engine::graph::epoch::Epoch::root(&scope));
+            let mut entry: Entry =
+                Entry::new(crate::engine::graph::propagation_window::PropagationWindow::root(&scope));
             entry.due = due;
             if waiting {
                 entry.waiting.add(0);
@@ -1073,8 +1086,8 @@ mod tests {
                 let mut sched: SchedGuard<'_> = node.header().lock_sched();
                 sched.queued = queued;
                 for entry in entries {
-                    let epoch: EpochId = entry.epoch.id;
-                    sched.body_run_state().entries.get_or_insert_with(epoch, || entry);
+                    let window: PropagationWindowId = entry.window.id;
+                    sched.body_run_state().entries.get_or_insert_with(window, || entry);
                 }
                 let run: RunId = node.header().runs.load(Ordering::SeqCst);
                 drop(end_unsuperseded(
@@ -1161,8 +1174,10 @@ mod tests {
             |_: DefaultComparator<u32>| None,
         );
         let node: NodeRef = fed.node.erased();
-        let cut_in: Arc<crate::engine::graph::epoch::Epoch> =
-            crate::engine::graph::epoch::Epoch::root(&crate::engine::graph::scope::Scope::new());
+        let cut_in: Arc<crate::engine::graph::propagation_window::PropagationWindow> =
+            crate::engine::graph::propagation_window::PropagationWindow::root(
+                &crate::engine::graph::scope::Scope::new(),
+            );
         node.header().lock_sched().creations_mut().suppress_in.push(cut_in);
         assert!(node.has_unstarted_block());
         fed.set(1);

@@ -1,7 +1,8 @@
 // SPDX-FileCopyrightText: 2026 lithia Authors
 // SPDX-License-Identifier: MPL-2.0
 
-//! Scopes: the root of a subtree of epochs, and the scope of each task or thread lithia did not start (spec §11.3).
+//! Scopes: the root of a subtree of propagation windows, and the scope of each task or thread lithia did not start
+//! (spec §11.3).
 
 use std::cell::RefCell;
 use std::collections::BTreeMap;
@@ -11,21 +12,21 @@ use std::sync::{Arc, Weak};
 use tokio::sync::Notify;
 use tokio::sync::futures::Notified;
 
-use crate::engine::graph::epoch::Epoch;
 use crate::engine::graph::ids::{ScopeId, next_scope_id};
+use crate::engine::graph::propagation_window::PropagationWindow;
 use crate::engine::sync::{AtomicUsize, Mutex};
 
-/// Root of a subtree of epochs: a lithia task, or any other task or thread.
+/// Root of a subtree of propagation windows: a lithia task, or any other task or thread.
 pub(crate) struct Scope {
     pub(crate) id: ScopeId,
-    /// Root epochs with open work, plus deferred functions not yet delivered.
+    /// Root windows with open work, plus deferred functions not yet delivered.
     open: AtomicUsize,
     notify: Notify,
     /// Live nodes created in this scope, which only `lithia::testing` reads.
     #[cfg(feature = "test-util")]
     live: AtomicUsize,
-    /// Most recent root epoch, which `defer` attaches to outside lithia tasks.
-    last: Mutex<Weak<Epoch>>,
+    /// Most recent root window, which `defer` attaches to outside lithia tasks.
+    last: Mutex<Weak<PropagationWindow>>,
 }
 
 impl Scope {
@@ -56,7 +57,7 @@ impl Scope {
         self.open.load(Ordering::SeqCst) == 0
     }
 
-    /// Waits until no epoch of this scope has open work.
+    /// Waits until no propagation window of this scope has open work.
     pub(crate) async fn wait_settled(&self) {
         loop {
             let notified: Notified<'_> = self.notify.notified();
@@ -89,11 +90,11 @@ impl Scope {
         self.live.load(Ordering::SeqCst)
     }
 
-    pub(crate) fn set_last(&self, epoch: &Arc<Epoch>) {
-        *self.last.lock() = Arc::downgrade(epoch);
+    pub(crate) fn set_last(&self, window: &Arc<PropagationWindow>) {
+        *self.last.lock() = Arc::downgrade(window);
     }
 
-    pub(crate) fn last(&self) -> Option<Arc<Epoch>> {
+    pub(crate) fn last(&self) -> Option<Arc<PropagationWindow>> {
         self.last.lock().upgrade()
     }
 }
@@ -174,7 +175,7 @@ fn task_scope(id: tokio::task::Id) -> Arc<Scope> {
                     scopes.map.retain(|_, weak: &mut Weak<Scope>| weak.strong_count() > 0);
                     scopes.prune_at = (scopes.map.len() * 2).max(64);
                 }
-                // Open epochs hold their scope, so a flush finds it while work remains; once the
+                // Open propagation windows hold their scope, so a flush finds it while work remains; once the
                 // scope is gone there is nothing left to wait for, and a fresh one is equivalent.
                 let scope: Arc<Scope> = Scope::new();
                 scopes.map.insert(id, Arc::downgrade(&scope));

@@ -74,7 +74,7 @@ impl<K: NodeValue> Place<K> {
     pub(crate) fn write(&self, guarded: bool, compute: impl FnOnce(&K) -> K) -> Result<(), DisposedError> {
         let header: &Header = self.header();
         if context::begin_write(header.id, "a lithia write") {
-            // A cut writer's rerun: it wrote this node already in the epoch it was cut in.
+            // A cut writer's rerun: it wrote this node already in the propagation window it was cut in.
             return if header.is_ghost() { Err(DisposedError) } else { Ok(()) };
         }
         let _creations: ClosureCreations = ClosureCreations::new();

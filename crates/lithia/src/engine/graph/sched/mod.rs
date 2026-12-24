@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 lithia Authors
 // SPDX-License-Identifier: MPL-2.0
 
-//! A node's scheduling state and its lock: entries, the run slot, the epochs it owes (spec §7, §11.4).
+//! A node's scheduling state and its lock: entries, the run slot, the propagation windows it owes (spec §7, §11.4).
 
 pub(crate) mod entries;
 pub(crate) mod run_slot;
@@ -14,13 +14,13 @@ use std::sync::Arc;
 
 use crate::engine::sync::MutexGuard;
 
-use crate::engine::graph::epoch::Epochs;
 use crate::engine::graph::header::Header;
 use crate::engine::graph::ids::{NodeId, Stamp};
 use crate::engine::graph::keyed::{self, KeyedSet};
 use crate::engine::graph::lineage::Lineage;
 use crate::engine::graph::node::{NodeRef, WeakNodeRef};
 use crate::engine::graph::parts::OptionalPart;
+use crate::engine::graph::propagation_window::PropagationWindows;
 use crate::engine::graph::sched::entries::{Entries, Entry, RunReason};
 use crate::engine::graph::sched::run_slot::{RunSlot, Served, ServedList};
 use crate::engine::graph::sched::subscribers::Subscribers;
@@ -48,7 +48,7 @@ pub(crate) struct SchedRecord<R: ?Sized> {
     /// On a chain root: no node below has two parents or `batches: WHOLE`, so a write may go
     /// unframed (spec §7.2, Framing).
     pub(crate) solo: bool,
-    /// On a chain root: writes delivered unframed whose epochs may still be under way, made by the first.
+    /// On a chain root: writes delivered unframed whose propagation windows may still be under way, made by the first.
     pub(crate) waves: Option<Box<UnframedWaves>>,
     /// The trial deletion that has claimed the node; its settling waits for the trial (spec §10.1).
     pub(crate) claim: Option<std::sync::Arc<crate::engine::lifetime::support::trial::Trial>>,
@@ -63,17 +63,18 @@ pub(crate) struct SchedRecord<R: ?Sized> {
 /// A node's scheduling state, whatever its parts, as the engine reaches it.
 pub(crate) type Sched = SchedRecord<dyn OptionalPart<RunSchedule>>;
 
-/// The run state of a node with a body: its open entries, the run in flight and the epochs it owes (spec §7, §11.4).
+/// The run state of a node with a body: its open entries, the run in flight and the propagation windows it owes (spec
+/// §7, §11.4).
 pub(crate) struct RunSchedule {
-    /// Open entries not taken by a run, one per epoch the node is framed in.
+    /// Open entries not taken by a run, one per propagation window the node is framed in.
     pub(crate) entries: Entries,
     /// The run in flight, if any.
     pub(crate) run: Option<RunSlot>,
-    /// Epochs a superseded run served, handed to the next run.
+    /// Propagation windows a superseded run served, handed to the next run.
     pub(crate) handover: ServedList,
     /// Clock stamp when the last run started.
     pub(crate) ran_at: Stamp,
-    /// Epochs that became ready while a `batches: WHOLE` node waited, since its last run started.
+    /// Propagation windows that became ready while a `batches: WHOLE` node waited, since its last run started.
     pub(crate) whole_deferred: u32,
     /// Run starts in the current window, for the rerun-rate warning (spec §12).
     pub(crate) rate: crate::engine::diag::RateWindow,
@@ -92,7 +93,8 @@ impl RunSchedule {
     }
 }
 
-/// What a creator's runs created and hold, and the epochs a cut writer's next run leaves alone (spec §7.4, §10.1).
+/// What a creator's runs created and hold, and the propagation windows a cut writer's next run leaves alone (spec §7.4,
+/// §10.1).
 #[derive(Default)]
 pub(crate) struct CreatorState {
     /// The generation: nodes the runs created without a key, held until the next run is decided.
@@ -105,9 +107,9 @@ pub(crate) struct CreatorState {
     pub(crate) root_lineage: Option<Arc<Lineage>>,
     /// Nodes this node created that wait for it to decide them before they run.
     pub(crate) gated: Vec<(NodeId, WeakNodeRef)>,
-    /// Epochs whose writes by this node's lineage its next run leaves alone, as a cut writer's
+    /// Propagation windows whose writes by this node's lineage its next run leaves alone, as a cut writer's
     /// rerun does (spec §7.4); read when that run starts, so writes recorded after the cut count.
-    pub(crate) suppress_in: Epochs,
+    pub(crate) suppress_in: PropagationWindows,
 }
 
 /// Creations a creator let go of, by their place in the list a release appended them to; each takes back its
@@ -178,18 +180,21 @@ impl<R> SchedRecord<R> {
 }
 
 impl Sched {
-    /// Panics unless the lock's invariants hold: entries in epoch order, a runnable entry waiting on
+    /// Panics unless the lock's invariants hold: entries in propagation window order, a runnable entry waiting on
     /// no parent, an unreleased obligation holding a token, and a handover only while no run is in flight.
     #[cfg(debug_assertions)]
     fn check(&self) {
         let Some(runs) = self.run_state() else {
             return;
         };
-        use crate::engine::graph::ids::EpochId;
-        let mut previous: Option<EpochId> = None;
+        use crate::engine::graph::ids::PropagationWindowId;
+        let mut previous: Option<PropagationWindowId> = None;
         for (id, entry) in runs.entries.iter() {
-            assert!(previous.is_none_or(|before: EpochId| before < *id), "lithia: entries out of epoch order");
-            assert_eq!(*id, entry.epoch.id, "lithia: an entry filed under another epoch");
+            assert!(
+                previous.is_none_or(|before: PropagationWindowId| before < *id),
+                "lithia: entries out of propagation window order"
+            );
+            assert_eq!(*id, entry.window.id, "lithia: an entry filed under another propagation window");
             assert!(
                 !entry.due.contains(RunReason::RUNNABLE) || entry.waiting.is_empty(),
                 "lithia: a runnable entry still waits on a parent"
@@ -237,7 +242,7 @@ impl Sched {
         self.run_state()?.run.as_ref()
     }
 
-    /// Epochs a superseded run served, handed to the next run.
+    /// Propagation windows a superseded run served, handed to the next run.
     #[inline]
     pub(crate) fn handover(&self) -> &[Served] {
         self.run_state().map_or(&[], |runs: &RunSchedule| runs.handover.as_slice())

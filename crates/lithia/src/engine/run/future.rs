@@ -14,7 +14,6 @@ use std::task::{Context, Poll};
 use crate::NodeValue;
 use crate::api::options::Equals;
 use crate::engine::context::{Frame, Target};
-use crate::engine::graph::epoch::Tokens;
 use crate::engine::graph::header::Header;
 use crate::engine::graph::ids::{RunId, Stamp};
 use crate::engine::graph::node::{
@@ -22,6 +21,7 @@ use crate::engine::graph::node::{
     WeakNodeRef, commit,
 };
 use crate::engine::graph::parts::Body;
+use crate::engine::graph::propagation_window::Tokens;
 use crate::engine::protocol::batch::Batch;
 use crate::engine::protocol::lifecycle::{PollOutcome, RunEnd};
 use crate::engine::run::control::RunControl;

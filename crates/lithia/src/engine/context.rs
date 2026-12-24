@@ -18,7 +18,7 @@ use crate::engine::run::control::RunControl;
 pub(crate) enum Target {
     /// An outside batch in this scope: a lithia task, or blocking work it started.
     Scope(Arc<Scope>),
-    /// A node's run, polled or doing blocking work: child epochs while in flight, an outside batch after.
+    /// A node's run, polled or doing blocking work: child windows while in flight, an outside batch after.
     Run(Arc<RunControl>),
 }
 

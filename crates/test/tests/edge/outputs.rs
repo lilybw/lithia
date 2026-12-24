@@ -271,8 +271,8 @@ async fn an_emit_ends_the_protection_of_a_run_that_took_over() {
     lithia::dispose(&b);
 }
 
-/// A run that took over epochs is unprotected by an emit its output's value equals as well, so a body that never ends
-/// is superseded by the next input once it has emitted (spec §7.3 item 4, Case BS).
+/// A run that took over propagation windows is unprotected by an emit its output's value equals as well, so a body that
+/// never ends is superseded by the next input once it has emitted (spec §7.3 item 4, Case BS).
 #[lithia::test]
 async fn an_emit_of_its_outputs_own_value_ends_the_protection_of_a_run_that_took_over() {
     let n: SourceHandle<u32> = node!(0);

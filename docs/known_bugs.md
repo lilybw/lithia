@@ -5,7 +5,7 @@
 
 Everything known to be wrong or missing in lithia, most frequent first. A frequency is what has been
 seen, or what follows from the design where nothing has been seen. Fixed bugs are in
-[`CHANGELOG.md`](../CHANGELOG.md). What the design chooses is in the spec instead: the 64-epoch bound
+[`CHANGELOG.md`](../CHANGELOG.md). What the design chooses is in the spec instead: the 64-window bound
 on a `batches: WHOLE` node's wait (§7.2), and the nodes that self-support, a value cycle or overlapping
 generations keep alive until they are scoped, disposed or dropped (§10.1, §10.2).
 

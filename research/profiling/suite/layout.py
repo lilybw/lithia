@@ -33,7 +33,7 @@ TYPES: list[tuple[str, str, str]] = [
     ("Header", r"Header", "the record's header"),
     ("Sched", r"Sched", "scheduling state, under the node's scheduling lock"),
     ("Lifetime", r"Lifetime|Sustainers", "counts, support and disposal (Sustainers once renamed)"),
-    ("Entry", r"Entry", "one epoch's entry in the scheduling state"),
+    ("Entry", r"Entry", "one propagation window's entry in the scheduling state"),
     ("Release", r"Release", "a release one node hands another"),
     ("SubNodes", r"SubNodes|Ports|SubNodeRecord",
      "the sub-node box: reads of parents' sub-nodes and outputs (Ports before 1.0.0-rc.4, SubNodeRecord since)"),

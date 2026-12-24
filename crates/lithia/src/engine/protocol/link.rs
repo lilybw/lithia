@@ -6,11 +6,11 @@
 use std::sync::Arc;
 
 use crate::Site;
-use crate::engine::graph::epoch::{Epoch, Epochs};
 use crate::engine::graph::header::{Header, chain_root};
 use crate::engine::graph::ids::{NodeId, Stamp};
 use crate::engine::graph::node::{NodeRef, Readers};
 use crate::engine::graph::parts::Edge;
+use crate::engine::graph::propagation_window::{PropagationWindow, PropagationWindows};
 use crate::engine::graph::sched::entries::Entry;
 use crate::engine::graph::sched::run_slot::Served;
 use crate::engine::graph::sched::waves::Wave;
@@ -50,26 +50,26 @@ pub(crate) fn link(node: &NodeRef, parents: &[&NodeRef]) -> bool {
 /// Frames `wave` of `root` again, through `readers`, and releases them counted with its stamp.
 pub(super) fn reframe(root: &NodeRef, readers: &Readers, wave: Wave) {
     // Settled already: nothing of the write is under way any more.
-    let Some(epoch) = wave.under_way().filter(|epoch: &Arc<Epoch>| epoch.try_open_token()) else {
+    let Some(window) = wave.under_way().filter(|window: &Arc<PropagationWindow>| window.try_open_token()) else {
         return;
     };
     let stamp: Stamp = wave.stamp;
     let mut work: AfterUnlock = AfterUnlock::default();
-    frame(root.header(), readers, &epoch, &mut work);
+    frame(root.header(), readers, &window, &mut work);
     // The wave's list of sub-nodes said whom it reaches: any change of theirs may be the write's (spec §7.6).
     let carry: Carry<'_> = Carry { stamp, since: Stamp::NONE, uncounted: None };
     let origin: Option<&'static Site> = Some(root.header().site);
     // The caller holds `root` until the step is drained (spec §10.1).
-    release_children(root.header(), readers.clone(), epoch.id, carry, &WriterSet::new(), origin, &mut work);
+    release_children(root.header(), readers.clone(), window.id, carry, &WriterSet::new(), origin, &mut work);
     drain(work);
-    epoch.close_token();
+    window.close_token();
 }
 
-/// Frames again the unframed writes of `node`'s chain root under way in `epoch`, which a seed on
+/// Frames again the unframed writes of `node`'s chain root under way in `window`, which a seed on
 /// `node` lands in; returns them, to release counted with the delivery's own releases.
 pub(super) fn reframe_for_seed(
     node: &NodeRef,
-    epoch: &Arc<Epoch>,
+    window: &Arc<PropagationWindow>,
     work: &mut AfterUnlock,
 ) -> Vec<(NodeRef, Readers, Stamp)> {
     let Some(root) = chain_root(node) else {
@@ -77,12 +77,12 @@ pub(super) fn reframe_for_seed(
     };
     let waves: Vec<(Wave, Readers)> = {
         let mut guard: SchedGuard<'_> = root.header().lock_sched();
-        let waves: Vec<Wave> = guard.take_waves(Some(epoch.id));
+        let waves: Vec<Wave> = guard.take_waves(Some(window.id));
         with_readers(&mut guard, waves)
     };
     let mut out: Vec<(NodeRef, Readers, Stamp)> = Vec::new();
     for (wave, readers) in waves {
-        frame(root.header(), &readers, epoch, work);
+        frame(root.header(), &readers, window, work);
         out.push((root.clone(), readers, wave.stamp));
     }
     out
@@ -111,7 +111,7 @@ fn link_entries(node: &NodeRef, parents: &[&NodeRef]) -> bool {
         let first: usize = edges.partition_point(|edge: &Edge| edge.parent < parent_header.id);
         let to_parent: &[Edge] = &edges
             [first..first + edges[first..].iter().take_while(|edge: &&Edge| edge.parent == parent_header.id).count()];
-        let epochs: Epochs = {
+        let windows: PropagationWindows = {
             let mut parent_guard: SchedGuard<'_> = parent_header.lock_sched();
             let parent_sched: &mut Sched = &mut parent_guard;
             all_closed &= parent_sched.closed;
@@ -121,28 +121,29 @@ fn link_entries(node: &NodeRef, parents: &[&NodeRef]) -> bool {
             crate::engine::lifetime::support::edges::linked(header, parent_header);
             // An uncounted obligation releases this node anyway; the write's wave is framed again.
             // A plain source parent has no run state: no entry, run or handover to reach this node through.
-            let mut list: Epochs = Epochs::new();
+            let mut list: PropagationWindows = PropagationWindows::new();
             if let Some(runs) = parent_sched.run_state() {
                 list.extend(
                     runs.entries
                         .values()
                         .filter(|entry: &&Entry| entry.framed)
-                        .map(|entry: &Entry| entry.epoch.clone()),
+                        .map(|entry: &Entry| entry.window.clone()),
                 );
                 let owed = |s: &&Served| !s.released && s.framed;
                 if let Some(slot) = &runs.run {
-                    list.extend(slot.served.iter().filter(owed).map(|s: &Served| s.epoch.clone()));
+                    list.extend(slot.served.iter().filter(owed).map(|s: &Served| s.window.clone()));
                 }
-                list.extend(runs.handover.iter().filter(owed).map(|s: &Served| s.epoch.clone()));
+                list.extend(runs.handover.iter().filter(owed).map(|s: &Served| s.window.clone()));
             }
             list
         };
-        for epoch in epochs {
-            let entry: &mut Entry = guard.body_run_state().entries.get_or_insert_with(epoch.id, || {
-                epoch.open_token();
-                Entry::new(epoch.clone())
+        for window in windows {
+            let entry: &mut Entry = guard.body_run_state().entries.get_or_insert_with(window.id, || {
+                window.open_token();
+                Entry::new(window.clone())
             });
-            // One release per epoch and edge: an entry and a run owing the epoch release once between them.
+            // One release per propagation window and edge: an entry and a run owing the window release once between
+            // them.
             for index in first..first + to_parent.len() {
                 entry.waiting.ensure(index);
             }
@@ -193,11 +194,12 @@ mod tests {
     use crate::engine::graph::scope::Scope;
     use crate::engine::graph::sub_nodes::SubNodesChanged;
 
-    /// A write of `root` delivered without framing in a new epoch, whose epoch is under way while it lives.
-    fn wave_in(root: &NodeRef, epoch: &Arc<Epoch>, stamp: Stamp) {
+    /// A write of `root` delivered without framing in a new propagation window, whose window is under way while it
+    /// lives.
+    fn wave_in(root: &NodeRef, window: &Arc<PropagationWindow>, stamp: Stamp) {
         root.header().lock_sched().add_wave(Wave {
-            epoch: Arc::downgrade(epoch),
-            id: epoch.id,
+            window: Arc::downgrade(window),
+            id: window.id,
             stamp,
             sub_nodes: SubNodesChanged::Every,
             reframed: false,
@@ -205,7 +207,7 @@ mod tests {
     }
 
     #[test]
-    fn an_unframed_write_under_way_is_framed_again_for_a_reader_its_epoch_has_met() {
+    fn an_unframed_write_under_way_is_framed_again_for_a_reader_its_propagation_window_has_met() {
         let input: SourceHandle<u32> = source();
         let (reader, runtime): (crate::api::handle::DerivedHandle<u32>, tokio::runtime::Runtime) =
             reader_with(&input, crate::api::options::resilience::COMPLETE);
@@ -214,26 +216,26 @@ mod tests {
         input.set(1);
         let stamp: Stamp = root.header().version.load(std::sync::atomic::Ordering::SeqCst);
         child.header().lock_sched().queued = false;
-        let epoch: Arc<Epoch> = Epoch::root(&Scope::new());
-        // A seed landing in the epoch takes the write's wave, and frames the reader under it.
-        wave_in(&root, &epoch, stamp);
+        let window: Arc<PropagationWindow> = PropagationWindow::root(&Scope::new());
+        // A seed landing in the propagation window takes the write's wave, and frames the reader under it.
+        wave_in(&root, &window, stamp);
         let mut work: AfterUnlock = AfterUnlock::default();
-        let framed: Vec<(NodeRef, Readers, Stamp)> = reframe_for_seed(&child, &epoch, &mut work);
+        let framed: Vec<(NodeRef, Readers, Stamp)> = reframe_for_seed(&child, &window, &mut work);
         assert_eq!(framed.len(), 1);
         assert_eq!((framed[0].1.len(), framed[0].2), (1, stamp));
         assert!(
-            child.header().lock_sched().body_run_state().entries.get(&epoch.id).is_some(),
-            "the reader waits in the epoch"
+            child.header().lock_sched().body_run_state().entries.get(&window.id).is_some(),
+            "the reader waits in the propagation window"
         );
-        let again: Vec<(NodeRef, Readers, Stamp)> = reframe_for_seed(&child, &epoch, &mut work);
+        let again: Vec<(NodeRef, Readers, Stamp)> = reframe_for_seed(&child, &window, &mut work);
         assert!(again.is_empty(), "once");
         // The delivery releases it counted, as it would.
         let carry: Carry<'_> = Carry { stamp, since: Stamp::NONE, uncounted: None };
-        release_children(root.header(), framed[0].1.clone(), epoch.id, carry, &WriterSet::new(), None, &mut work);
+        release_children(root.header(), framed[0].1.clone(), window.id, carry, &WriterSet::new(), None, &mut work);
         work.spawns.clear();
         drain(work);
         // A link taking the wave frames the reader again and releases it counted: it is queued to run.
-        let other: Arc<Epoch> = Epoch::root(&Scope::new());
+        let other: Arc<PropagationWindow> = PropagationWindow::root(&Scope::new());
         wave_in(&root, &other, stamp);
         let readers: Readers = root.header().readers(&SubNodesChanged::Every);
         let wave: Wave = root.header().lock_sched().take_waves(Some(other.id)).pop().expect("the wave");

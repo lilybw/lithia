@@ -11,9 +11,9 @@ them from the repository root.
 - [`audit.py`](audit.py) (T5): the bounds a Scheduling model reaches, over every reachable state:
   `TLA_TOOLS=JAR python3 research/tla-performance/tools/audit.py TREE MODEL...` prints states, depth,
   the largest `nextE` and clock, and whether a cut-rerun hook was ever made. States and depth must equal
-  `counts.tsv`; then `MaxEpochs` is the largest `nextE` less one, and `MaxHooks` 0 where no hook was made.
+  `counts.tsv`; then `MaxPropagationWindows` is the largest `nextE` less one, and `MaxHooks` 0 where no hook was made.
   Rerun when a change alters a model's behaviours; to find a bound a model now needs, raise its
-  `MaxEpochs` first (`NoAnomaly` fails a run that runs out of ids). Bounded models never finish.
+  `MaxPropagationWindows` first (`NoAnomaly` fails a run that runs out of ids). Bounded models never finish.
 - [`probe.py`](probe.py) with [`count.tla`](count.tla) (T3): appends definitions to a scratch
   `Scheduling.tla` and checks them on models, `PROPERTIES` dropped:
   `TLA_TOOLS=JAR python3 research/tla-performance/tools/probe.py TREE research/tla-performance/tools/count.tla Count,HooksHeld,SpawnOnce MODEL...`

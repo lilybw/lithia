@@ -154,7 +154,7 @@ async fn a_plain_tokio_task_writes_one_batch_per_write() {
     tokio::spawn(async move {
         a2.set(1);
         b2.set(2);
-        lithia::flush().await; // waits for this task's own epochs
+        lithia::flush().await; // waits for this task's own propagation windows
     })
     .await
     .unwrap();
@@ -162,7 +162,7 @@ async fn a_plain_tokio_task_writes_one_batch_per_write() {
 }
 
 #[lithia::test]
-async fn defer_runs_after_the_epoch_and_flush_waits_for_it() {
+async fn defer_runs_after_the_propagation_window_and_flush_waits_for_it() {
     let x: SourceHandle<u32> = node!(1);
     let doubled: DerivedHandle<u32> = node!(|x| *x.get() * 2);
     let seen: SourceHandle<u32> = node!(0);
@@ -171,7 +171,7 @@ async fn defer_runs_after_the_epoch_and_flush_waits_for_it() {
     let (doubled2, seen2): (DerivedHandle<u32>, SourceHandle<u32>) = (doubled.clone(), seen.clone());
     lithia::defer(move || seen2.set(*doubled2.get()));
     lithia::flush().await;
-    assert_eq!(*seen.get(), 10, "the deferred function saw the settled epoch");
+    assert_eq!(*seen.get(), 10, "the deferred function saw the settled propagation window");
 }
 
 #[test]
@@ -205,7 +205,7 @@ fn defer_outside_lithia_tasks_waits_for_a_slow_run_of_the_latest_write() {
         lithia::flush().await;
         x.set(4);
         let (doubled2, seen2): (DerivedHandle<u32>, SourceHandle<u32>) = (doubled.clone(), seen.clone());
-        lithia::defer(move || seen2.set(*doubled2.get())); // after the write's epoch, not at once
+        lithia::defer(move || seen2.set(*doubled2.get())); // after the write's propagation window, not at once
         lithia::flush().await;
         assert_eq!(*seen.get(), 8);
     });
@@ -248,7 +248,7 @@ async fn flush_waits_for_the_run_that_absorbed_its_write() {
     lithia::flush().await;
     started.store(false, Ordering::SeqCst);
     // `x`'s batch waits for this poll to end; meanwhile a write from another thread starts a run,
-    // which reads `x` = 4 before `x`'s epoch reaches the node.
+    // which reads `x` = 4 before `x`'s propagation window reaches the node.
     x.set(4);
     let y2: SourceHandle<u32> = y.clone();
     std::thread::spawn(move || y2.set(1));
@@ -379,7 +379,7 @@ async fn a_loop_through_a_keyed_creation_is_cut_when_a_new_node_takes_the_key() 
 }
 
 #[lithia::test]
-async fn a_cut_writer_reruns_once_its_epoch_settles() {
+async fn a_cut_writer_reruns_once_its_propagation_window_settles() {
     let x: SourceHandle<i32> = node!(0, { no_equals });
     let doubled: DerivedHandle<i32> = node!(|x| *x.get() * 2);
     let runs: Arc<AtomicU32> = Arc::new(AtomicU32::new(0));
@@ -394,7 +394,7 @@ async fn a_cut_writer_reruns_once_its_epoch_settles() {
     lithia::flush().await;
     x.set(15);
     lithia::flush().await;
-    // Cut on its own write, it reran once the epoch settled, saw 20, and wrote nothing.
+    // Cut on its own write, it reran once the propagation window settled, saw 20, and wrote nothing.
     assert_eq!((*x.get(), *doubled.get(), *over.get()), (10, 20, false));
     assert_eq!(runs.load(Ordering::SeqCst), 3);
 }
@@ -421,7 +421,7 @@ async fn a_cut_writer_s_rerun_leaves_alone_what_it_wrote() {
 async fn reads_of_a_join(batches: lithia::batches::Batches) -> Vec<(u32, u32)> {
     let a: SourceHandle<u32> = node!(0);
     let b: SourceHandle<u32> = node!(0);
-    // `slow` holds `b`'s epoch at the gate until `a`'s epoch has reached the join.
+    // `slow` holds `b`'s propagation window at the gate until `a`'s window has reached the join.
     let (open, gate): (std::sync::mpsc::Sender<()>, std::sync::mpsc::Receiver<()>) = std::sync::mpsc::channel();
     let gate: Arc<std::sync::Mutex<std::sync::mpsc::Receiver<()>>> = Arc::new(std::sync::Mutex::new(gate));
     let slow: DerivedHandle<u32> = node!(|b| {
@@ -444,22 +444,22 @@ async fn reads_of_a_join(batches: lithia::batches::Batches) -> Vec<(u32, u32)> {
     );
     lithia::flush().await;
     b.set(1);
-    tokio::task::yield_now().await; // delivers `b`'s epoch, which frames the join and waits in `slow`
+    tokio::task::yield_now().await; // delivers `b`'s propagation window, which frames the join and waits in `slow`
     a.set(1);
     tokio::task::yield_now().await;
     if batches == lithia::batches::PARTIAL {
-        // `a`'s epoch runs the join while `b`'s is still held. Bounded below the harness timeout, so
+        // `a`'s propagation window runs the join while `b`'s is still held. Bounded below the harness timeout, so
         // a stall says which step it was, and that timers still ran.
         let deadline: tokio::time::Instant = tokio::time::Instant::now() + Duration::from_secs(10);
         while seen.lock().unwrap().len() < 2 {
-            assert!(tokio::time::Instant::now() < deadline, "the join never ran on `a`'s epoch: {seen:?}");
+            assert!(tokio::time::Instant::now() < deadline, "the join never ran on `a`'s propagation window: {seen:?}");
             tokio::time::sleep(Duration::from_millis(1)).await;
         }
     }
     open.send(()).unwrap();
     let settled: Result<(), tokio::time::error::Elapsed> =
         tokio::time::timeout(Duration::from_secs(10), lithia::flush()).await;
-    assert!(settled.is_ok(), "`b`'s epoch never settled once `slow` was let go: {seen:?}");
+    assert!(settled.is_ok(), "`b`'s propagation window never settled once `slow` was let go: {seen:?}");
     let reads: Vec<(u32, u32)> = seen.lock().unwrap().clone();
     reads
 }
@@ -501,7 +501,7 @@ async fn a_node_written_twice_in_one_batch_carries_its_newest_stamp() {
 
 #[lithia::test(tokio::test(flavor = "multi_thread", worker_threads = 2))]
 async fn a_cut_rerun_leaves_alone_what_its_run_recorded_after_the_cut() {
-    // Case AA with the race made certain: the blocking write is cut and its epoch settles while the
+    // Case AA with the race made certain: the blocking write is cut and its propagation window settles while the
     // first poll still holds the `runs` write, which it records only when the poll ends. The cut
     // rerun still leaves `runs` alone, since it reads what to leave alone when it starts (spec §7.4).
     let input: SourceHandle<u32> = node!(3);
@@ -802,7 +802,7 @@ async fn children_linked_while_a_parent_runs_wait_for_it_wherever_it_sits() {
 }
 
 #[lithia::test]
-async fn a_cut_writers_rerun_leaves_alone_the_reflow_it_made_in_its_cut_epoch() {
+async fn a_cut_writers_rerun_leaves_alone_the_reflow_it_made_in_its_cut_propagation_window() {
     let x: SourceHandle<i32> = node!(0);
     let target: SourceHandle<u32> = node!(0);
     let doubled: DerivedHandle<i32> = node!(|x| *x.get() * 2);

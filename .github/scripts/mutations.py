@@ -46,7 +46,7 @@ MUTATIONS: list[Mutation] = [
         "W1", "A parent framed again before its release arrived counted once", "crates/lithia/src/engine/protocol/propagate.rs",
         "            entry.waiting.add(index);\n            entry.due.remove(RunReason::RUNNABLE);",
         "            entry.waiting.ensure(index);\n            entry.due.remove(RunReason::RUNNABLE);",
-        "loom", "two_runs_write_one_source_in_one_epoch",
+        "loom", "two_runs_write_one_source_in_one_propagation_window",
     ),
     Mutation(
         "W2", "A superseded run's published first item not carried to its successor", "crates/lithia/src/engine/protocol/lifecycle.rs",
@@ -74,7 +74,7 @@ MUTATIONS: list[Mutation] = [
     ),
     Mutation(
         "W4", "A `batches: WHOLE` node never running past its bound", "crates/lithia/src/engine/protocol/propagate.rs",
-        "        if sched.body_run_state().whole_deferred >= WHOLE_EPOCHS_BOUND {\n",
+        "        if sched.body_run_state().whole_deferred >= WHOLE_PROPAGATION_WINDOWS_BOUND {\n",
         "        if sched.body_run_state().whole_deferred >= u32::MAX {\n",
         "edge", "a_whole_batches_join_runs_once_input_has_kept_it_waiting_too_long",
     ),
@@ -104,9 +104,9 @@ MUTATIONS: list[Mutation] = [
         "edge", "a_flush_yields_once_its_budget_is_spent_and_keeps_its_runs",
     ),
     Mutation(
-        "F4", "Tokens of one epoch closed together counted as one", "crates/lithia/src/engine/graph/epoch.rs",
-        "        epoch.close_tokens(count as usize);\n",
-        "        epoch.close_tokens(1);\n",
+        "F4", "Tokens of one propagation window closed together counted as one", "crates/lithia/src/engine/graph/propagation_window.rs",
+        "        window.close_tokens(count as usize);\n",
+        "        window.close_tokens(1);\n",
         "deep_chain", "",
     ),
     Mutation(
@@ -186,7 +186,7 @@ MUTATIONS: list[Mutation] = [
         "crates/lithia/src/engine/protocol/propagate.rs",
         "        if header.is_async_source() && !node.has_unstarted_block() {\n            return;\n",
         "        if false {\n            return;\n",
-        "edge", "a_block_refused_in_one_epoch_and_started_from_another_costs_the_next_block_no_write",
+        "edge", "a_block_refused_in_one_propagation_window_and_started_from_another_costs_the_next_block_no_write",
     ),
     Mutation(
         "K12", "A write overtaking a block keeping what its cut rerun was to leave alone for the next block",
@@ -243,7 +243,7 @@ MUTATIONS: list[Mutation] = [
         "loom", "a_write_frames_through_a_node_being_disposed",
     ),
     Mutation(
-        "W8", "A shutdown not telling the children of the dropped run's epochs", "crates/lithia/src/engine/protocol/lifecycle.rs",
+        "W8", "A shutdown not telling the children of the dropped run's propagation windows", "crates/lithia/src/engine/protocol/lifecycle.rs",
         "    if !ghost && !served.is_empty() {\n",
         "    if false && !served.is_empty() {\n",
         "edge", "a_runtime_shutting_down_fails_the_strict_children_of_its_runs",
@@ -342,7 +342,7 @@ MUTATIONS: list[Mutation] = [
         "lib", "only_a_step_that_holds_nothing_allocates_nothing",
     ),
     Mutation(
-        "B2", "Tokens held inline left undropped, so a list dropped unclosed leaks its epochs", "crates/lithia/src/engine/graph/epoch.rs",
+        "B2", "Tokens held inline left undropped, so a list dropped unclosed leaks its propagation windows", "crates/lithia/src/engine/graph/propagation_window.rs",
         "            self.0.is_empty() && !self.0.spilled()\n",
         "            self.0.is_empty() || !self.0.spilled()\n",
         "lib", "dropped_tokens_return_every_reference",
@@ -371,8 +371,8 @@ MUTATIONS: list[Mutation] = [
     Mutation(
         "W13", "Framing that meets an entry an uncounted release opened stopping there instead of upgrading it",
         "crates/lithia/src/engine/graph/sched/entries.rs",
-        "        let upgrade: bool = self.body_run_state().entries.get(&epoch.id).is_none_or(|entry: &Entry| !entry.framed);\n",
-        "        let upgrade: bool = self.body_run_state().entries.get(&epoch.id).is_none();\n",
+        "        let upgrade: bool = self.body_run_state().entries.get(&window.id).is_none_or(|entry: &Entry| !entry.framed);\n",
+        "        let upgrade: bool = self.body_run_state().entries.get(&window.id).is_none();\n",
         "loom", "case_n_a_join_created_under_an_unframed_write",
     ),
     Mutation(
@@ -488,7 +488,7 @@ MUTATIONS: list[Mutation] = [
     ),
     Mutation(
         "P4", "A derived node's release that changed no sub-node a reader reads handing it the older change it saw, so its "
-        "epoch joins the reader's run",
+        "propagation window joins the reader's run",
         "crates/lithia/src/engine/graph/sub_nodes.rs",
         "    if changed < carry && changed <= since && changed <= ran_at { Stamp::NONE } else { changed.min(carry) }\n",
         "    let _ = (since, ran_at);\n    changed.min(carry)\n",
@@ -613,7 +613,7 @@ MUTATIONS: list[Mutation] = [
         "lib", "a_stabilization_wakes_state_and_error_streams_with_no_scheduling_lock_held",
     ),
     Mutation(
-        "P20", "A node its parents keep failing failed anew at each epoch, so its error's readers rerun though its "
+        "P20", "A node its parents keep failing failed anew at each propagation window, so its error's readers rerun though its "
         "causes are the same (spec §9.2)",
         "crates/lithia/src/engine/protocol/propagate.rs",
         "    if sched.failed_by_parents && header.phase() & phase::FAILED != 0 && header.error().is_some_and(same) {\n",
@@ -621,7 +621,7 @@ MUTATIONS: list[Mutation] = [
         "edge", "a_node_failed_by_a_parent_that_stays_failed_keeps_its_failure",
     ),
     Mutation(
-        "P21", "A disposed parent contributing a new failure at each epoch, so a node it keeps failing is failed anew "
+        "P21", "A disposed parent contributing a new failure at each propagation window, so a node it keeps failing is failed anew "
         "(spec §9.2)",
         "crates/lithia/src/engine/protocol/propagate.rs",
         "    kept.unwrap_or_else(|| Arc::new(Failure::new(DISPOSED, *site)))\n",
@@ -1310,7 +1310,7 @@ MUTATIONS: list[Mutation] = [
         "ecosystem", "a_target_table_adds_its_attributes_under_its_cfg",
     ),
     Mutation(
-        "E1", "A poll that emitted leaving a run that took over epochs protected",
+        "E1", "A poll that emitted leaving a run that took over propagation windows protected",
         "crates/lithia/src/engine/protocol/lifecycle.rs",
         "        if matches!(outcome, PollOutcome::Suspended { emitted: true }) {\n",
         "        if false {\n",
@@ -1353,7 +1353,7 @@ MUTATIONS: list[Mutation] = [
         "loom", "a_write_to_an_output_read_as_it_lands_reaches_the_end_of_the_chain",
     ),
     Mutation(
-        "E8", "An emit equal to its output's value leaving a run that took over epochs protected, so a body that never "
+        "E8", "An emit equal to its output's value leaving a run that took over propagation windows protected, so a body that never "
         "ends is never superseded again (spec §7.3 item 4)",
         "crates/lithia/src/engine/protocol/lifecycle.rs",
         "        if matches!(outcome, PollOutcome::Suspended { emitted: true }) {\n",

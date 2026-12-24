@@ -11,8 +11,8 @@ use std::pin::Pin;
 use std::sync::Arc;
 use std::task::{Context, Poll};
 
-use crate::engine::graph::epoch::Tokens;
 use crate::engine::graph::node::{NodeRef, WeakNodeRef};
+use crate::engine::graph::propagation_window::Tokens;
 use crate::engine::graph::scope::Scope;
 use crate::engine::protocol::after_unlock::Spawns;
 use crate::engine::protocol::batch::Batch;

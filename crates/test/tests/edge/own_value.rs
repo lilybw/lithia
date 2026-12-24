@@ -207,8 +207,8 @@ async fn a_node_emit_from_a_superseded_run_is_refused() {
     assert_eq!(*b.get(), 100, "the superseded run's emit never landed");
 }
 
-/// A run that took over epochs is unprotected by an emit of its node's own value, equal ones too, so a body that never
-/// ends is superseded by the next input once it has emitted (spec §7.3 item 4).
+/// A run that took over propagation windows is unprotected by an emit of its node's own value, equal ones too, so a
+/// body that never ends is superseded by the next input once it has emitted (spec §7.3 item 4).
 #[lithia::test]
 async fn a_node_emit_ends_the_protection_of_a_run_that_took_over() {
     let n: SourceHandle<u32> = node!(0);

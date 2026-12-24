@@ -273,7 +273,8 @@ async fn a_keyed_node_is_reclaimed_only_where_a_crate_reads_for_it_as_before() {
         lithia::flush().await;
         ids.push((*shown.get()).as_ref().expect("shown").id());
     }
-    // Nothing given again, masks given where there were none, the same masks again, none where some were given, none again, other ones.
+    // Nothing given again, masks given where there were none, the same masks again, none where some were given, none
+    // again, other ones.
     let renewed: Vec<bool> = ids.windows(2).map(|ids: &[lithia::NodeId]| ids[0] != ids[1]).collect();
     assert_eq!(renewed, [false, true, false, true, false, true]);
 }
@@ -1005,10 +1006,10 @@ async fn a_stalled_writer_stops_only_the_block_its_write_overtook() {
     assert_eq!(block.get().0, 10, "the block's item landed");
 }
 
-/// A block that started from one epoch while the writer check refused it in another is not rerun once the other has
-/// settled, and leaves nothing for the next refresh's block, whose writes all land (spec §7.4; §8).
+/// A block that started from one propagation window while the writer check refused it in another is not rerun once the
+/// other has settled, and leaves nothing for the next refresh's block, whose writes all land (spec §7.4; §8).
 #[lithia::test(tokio::test(flavor = "multi_thread", worker_threads = 4))]
-async fn a_block_refused_in_one_epoch_and_started_from_another_costs_the_next_block_no_write() {
+async fn a_block_refused_in_one_propagation_window_and_started_from_another_costs_the_next_block_no_write() {
     let written: SourceHandle<u32> = node!(0);
     let step: SourceHandle<u32> = node!(0);
     let hold: SourceHandle<bool> = node!(false);
@@ -1042,8 +1043,8 @@ async fn a_block_refused_in_one_epoch_and_started_from_another_costs_the_next_bl
         vec![block]
     });
     lithia::flush().await;
-    // One rerun of the creator serves the epoch of the first block's write, which refuses the refreshed block, and
-    // that of the step, which starts it: both supersede a run held meanwhile.
+    // One rerun of the creator serves the propagation window of the first block's write, which refuses the refreshed
+    // block, and that of the step, which starts it: both supersede a run held meanwhile.
     hold.set(true);
     held.notified().await;
     write.notify_one();

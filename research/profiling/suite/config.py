@@ -53,8 +53,9 @@ PHASES: list[tuple[str, str]] = [
                   r"|(Told|Stabilized)>::changed|lithia_bench::workloads::sub_nodes::differs"),
     ("lifetime and support", r"lithia::(engine::)?lifetime::|take_generation|KeyedSet>::(merge|drain_into)|wake_gated|link::standing"
                              r"|Lineage|lineage|drop_glue::<lithia::(api::handle|handles)::|DropBatch"),
-    ("epoch tokens", r"lithia::(engine::)?graph::epoch::Tokens|<lithia::(engine::)?graph::epoch::Epoch>::(close|open|sub)|fast_path::close_later"
-                     r"|SmallVec<\[\(alloc::sync::Arc<lithia::(engine::)?graph::epoch::Epoch>, u32\); 2\]>"),
+    ("propagation window tokens", r"lithia::(engine::)?graph::(epoch|propagation_window)::(PropagationWindow)?Tokens"
+                                  r"|<lithia::(engine::)?graph::(epoch::Epoch|propagation_window::PropagationWindow)>::(close|open|sub)|fast_path::close_later"
+                                  r"|SmallVec<\[\(alloc::sync::Arc<lithia::(engine::)?graph::(epoch::Epoch|propagation_window::PropagationWindow)>, u32\); 2\]>"),
     ("flush and scope wait", r"lithia::api::(free::)?flush|Scope>::wait_settled|wait_subtree|tokio::sync::notify"),
     ("write: delivery and framing walk", r"(handles|api::handle)::(SourceNode|SourceHandle)<.*>>::(set|modify|try_modify|update)|(Node|Place)<.*?>>::write|deliver::deliver_outside|deliver::deliver$"
                                          r"|deliver::deliver_into|propagate::frame|Sched>::open_entry|deliver::deliver_framed|frame_child"
@@ -76,7 +77,7 @@ PHASES: list[tuple[str, str]] = [
 
 # Phases by the lithia file that inlined code came from, which win over the function's phase.
 FILE_PHASES: list[tuple[str, str]] = [
-    ("epoch tokens", r"^lithia/src/(engine/)?graph/epoch\.rs"),
+    ("propagation window tokens", r"^lithia/src/(engine/)?graph/(epoch|propagation_window)\.rs"),
     ("sub-nodes", r"^lithia/src/((engine/)?graph|access)/sub_nodes\.rs|^lithia/src/engine/graph/(told|flicker)\.rs"),
     ("outputs: emit and land", r"^lithia/src/((engine/)?graph/outputs|engine/run/emit|expand/outputs)\.rs"),
     ("lifetime and support", r"^lithia/src/(engine/)?lifetime/"),

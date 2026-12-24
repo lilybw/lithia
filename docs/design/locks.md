@@ -33,7 +33,7 @@ side. What any of them lets go of drops once the lock is released (spec §10.3).
 | --- | --- | --- | --- | --- |
 | Lease (`capture::Lease`) | the handles a `move` body took over, and whether the lease ended | nothing | scheduling locks, one at a time, while the anchors it ends settle | no |
 | Write lock (`Header::write`) | the order of commits to one node: a write, a publish, a ghost mark; a panicking run's failure and an async source's run start against its writes | a lease's lock, or nothing | the body and comparator lock (a source write's comparator, and the block it overtakes), the value cell, the stream sender, an output's cell; the node's own scheduling lock (a panicking run's failure, an async source's run start); settling's scheduling locks inside a closure | no |
-| Scheduling lock (`Header::sched`) | entries, run slot and served epochs, last run's stamp, subscribers, generation and holdover, waves | a write lock, a lease's lock, or a larger node's scheduling lock (creation, run start) | a smaller node's scheduling lock (creation, run start), and the leaves below marked so | no |
+| Scheduling lock (`Header::sched`) | entries, run slot and served propagation windows, last run's stamp, subscribers, generation and holdover, waves | a write lock, a lease's lock, or a larger node's scheduling lock (creation, run start) | a smaller node's scheduling lock (creation, run start), and the leaves below marked so | no |
 | Stabilization lock (`Slots::stabilized`) | the stabilized state's kind and the stabilized error (flicker suppression) | a scheduling lock, or nothing | the error's lock | no |
 | Body and comparator lock (`Node::code`, a `BodyAndComparator`) | a node's body and comparator, which disposal and a keyed refresh replace, and the run id a run start and an async source's refresh move with them | nothing; a write lock (a source write reads the comparator and takes a block that has not started); or a scheduling lock (a run start, a seed of an async source) | nothing; a run start copies both, or takes a block, and lets go | yes |
 | Value cell (`ArcCell`, or a `WordCell`'s sequence count) | a node's or an output's value and the stamp it takes | a write lock, or nothing (a read) | nothing: held for a clone, a swap or a store of at most 1 KiB, and the stamp after it | yes |
@@ -48,13 +48,13 @@ side. What any of them lets go of drops once the lock is released (spec §10.3).
 | A node's lease (`Sustainers::lease`) | the lease of an async source block's running block | nothing | nothing | yes |
 | Kept inputs (`KeyedState::inputs`) | what a keyed node's body last captured | nothing | nothing | yes |
 | Handed (`Trial::handed`) | the roots a later trial handed to an older one | nothing | nothing | yes |
-| Epoch's writes (`Epoch::writes`) | the writers and nodes an epoch's batches wrote | nothing | nothing | yes |
-| Epoch's hooks (`Epoch::hooks`) | what runs once an epoch settles | nothing | nothing; hooks run after it | yes |
-| Scope's last epoch (`Scope::last`) | the scope's newest epoch | nothing | nothing | yes |
+| Propagation window's writes (`PropagationWindow::writes`) | the writers and nodes a propagation window's batches wrote | nothing | nothing | yes |
+| Propagation window's hooks (`PropagationWindow::hooks`) | what runs once a propagation window settles | nothing | nothing; hooks run after it | yes |
+| Scope's last propagation window (`Scope::last`) | the scope's newest propagation window | nothing | nothing | yes |
 | Lineage's creations (`Lineage::created`) | the lineages a run's creations descend into | a scheduling lock (a run's end), or nothing | nothing; keys compare after it | yes |
 | Run's creations (`RunControl::creations`) | a run's lineage and its count of creations per site | nothing | nothing: it lets go to take the creator's scheduling lock | yes |
 | Run's waker (`RunControl::waker`) | the waker of a parked run | nothing | nothing | yes |
-| Deferred functions (`protocol::defer`) | the functions waiting for several epochs to settle | nothing | nothing | yes |
+| Deferred functions (`protocol::defer`) | the functions waiting for several propagation windows to settle | nothing | nothing | yes |
 | Task scopes (`TASK_SCOPES`) | the scope of each plain task that wrote | nothing | nothing | yes |
 | Diagnostic sets (`UNREAD_WARNED`, `WHOLE_WARNED`) | the sites already warned about | nothing | nothing | yes |
 

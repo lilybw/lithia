@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 lithia Authors
 // SPDX-License-Identifier: MPL-2.0
 
-//! The node graph: identities and the clock, nodes, their scheduling state, writer sets and epochs.
+//! The node graph: identities and the clock, nodes, their scheduling state, writer sets and propagation windows.
 
 /// The bytes a plain source node of `u64` asks the allocator for, one entry an allocation: its record and
 /// its stamp record, each with its `Arc`'s counts. For lithia-bench's baselines.
@@ -22,7 +22,6 @@ pub const NODE_ALLOCATIONS: &[usize] = {
     ]
 };
 
-pub(crate) mod epoch;
 pub(crate) mod flicker;
 pub(crate) mod header;
 pub(crate) mod ids;
@@ -32,6 +31,7 @@ pub(crate) mod node;
 pub(crate) mod outputs;
 pub(crate) mod parts;
 pub(crate) mod place;
+pub(crate) mod propagation_window;
 pub(crate) mod sched;
 pub(crate) mod scope;
 pub(crate) mod sets;

@@ -1,12 +1,12 @@
 // SPDX-FileCopyrightText: 2026 lithia Authors
 // SPDX-License-Identifier: MPL-2.0
 
-//! Writes, runs and epochs racing each other (spec §7, §8).
+//! Writes, runs and propagation windows racing each other (spec §7, §8).
 
 use super::*;
 
 /// Two scopes write the two inputs of one join concurrently: each settles, and once both have,
-/// the join matches its inputs (eventual consistency between concurrent epochs, spec §8).
+/// the join matches its inputs (eventual consistency between concurrent propagation windows, spec §8).
 #[test]
 fn concurrent_outside_writes_converge() {
     check(|| {
@@ -82,10 +82,10 @@ fn an_inline_chain_races_a_second_write() {
     });
 }
 
-/// Two runs serving one epoch write one source on two threads: the source's region waits on one
+/// Two runs serving one propagation window write one source on two threads: the source's region waits on one
 /// release per write, so every node below settles (found by TLC, `docs/tla`).
 #[test]
-fn two_runs_write_one_source_in_one_epoch() {
+fn two_runs_write_one_source_in_one_propagation_window() {
     check(|| {
         with_worker(|| {
             let scope: ModelScope = ModelScope::new();
@@ -154,10 +154,10 @@ fn a_replacement_run_is_not_replaced_before_its_item() {
     });
 }
 
-/// A writer cut on its own write reruns once the epoch has settled, wherever its runs land: it
+/// A writer cut on its own write reruns once the propagation window has settled, wherever its runs land: it
 /// ends on the settled value and writes nothing more (spec §7.4).
 #[test]
-fn a_cut_writer_reruns_after_its_epoch() {
+fn a_cut_writer_reruns_after_its_propagation_window() {
     check(|| {
         with_worker(|| {
             let scope: ModelScope = ModelScope::new();
@@ -182,7 +182,7 @@ fn a_cut_writer_reruns_after_its_epoch() {
     });
 }
 
-/// Two threads reflow one derived node at once: each epoch settles, as a seed's entry waits for its
+/// Two threads reflow one derived node at once: each propagation window settles, as a seed's entry waits for its
 /// children to be framed before any run may take it (spec §7.2, Framing).
 // The first seed opens its entry and frames the child after unlocking; the second delivery's
 // evaluation of the node may decide both entries, and its run release the child, in between.
@@ -208,14 +208,17 @@ fn concurrent_reflows_of_one_node_settle() {
         scope.batch(|| lithia::reflow(&n));
         let other_settled: bool = other.join().unwrap();
         while model::run_one() {}
-        assert!(other_settled && scope.settled(), "an epoch's child waits on a release that went before it was framed");
+        assert!(
+            other_settled && scope.settled(),
+            "a propagation window's child waits on a release that went before it was framed"
+        );
         assert!(model::quiet(&child));
         assert_eq!(*child.get(), 2);
     });
 }
 
 /// Two threads write one source at once: a `batches: WHOLE` join of its two paths holds its runs
-/// while an epoch is on its way to it, and ends on the final value.
+/// while a propagation window is on its way to it, and ends on the final value.
 #[test]
 fn a_whole_batches_join_converges_under_concurrent_writes() {
     check(|| {

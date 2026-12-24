@@ -185,7 +185,7 @@ impl ModelScope {
         result
     }
 
-    /// Whether every epoch of the scope has settled.
+    /// Whether every propagation window of the scope has settled.
     pub fn settled(&self) -> bool {
         self.0.is_settled()
     }

@@ -7,10 +7,10 @@ use std::sync::Arc;
 
 use crate::Site;
 use crate::engine::diag::Diag;
-use crate::engine::graph::epoch::{Epoch, Tokens};
 use crate::engine::graph::header::Header;
-use crate::engine::graph::ids::{EpochId, NodeId, Stamp};
+use crate::engine::graph::ids::{NodeId, PropagationWindowId, Stamp};
 use crate::engine::graph::node::{NodeRef, Readers};
+use crate::engine::graph::propagation_window::{PropagationWindow, Tokens};
 use crate::engine::graph::sched::entries::{Entries, Entry};
 use crate::engine::graph::sched::run_slot::{RunSlot, Served};
 use crate::engine::graph::sched::{LetGo, RunSchedule, Sched, SchedGuard};
@@ -25,23 +25,23 @@ pub(super) type Wakes = Vec<Arc<RunControl>>;
 /// Runs a step readies; most ready one, held inline, so they allocate nothing.
 pub(crate) type Spawns = smallvec::SmallVec<[NodeRef; 1]>;
 
-/// A parent telling its waiting children that it settled an epoch.
+/// A parent telling its waiting children that it settled a propagation window.
 pub(crate) struct Release {
     /// The parent, held until the release is carried out, whose sub-nodes' stamps each edge takes (spec §7.6, §10.1).
     pub(super) from: NodeRef,
     /// The edges to the parent's sub-nodes when the release was gathered: those its obligation counted.
     pub(super) readers: Readers,
-    /// The epoch released; the entries a counted release reaches hold it.
-    pub(super) epoch: EpochId,
+    /// The propagation window released; the entries a counted release reaches hold it.
+    pub(super) window: PropagationWindowId,
     /// Change stamp to compare against each child's last run, or 0.
     pub(super) carry: Stamp,
     /// The release brings the changes after it, up to `carry` (spec §7.6).
     pub(super) since: Stamp,
     pub(super) writers: WriterSet,
     pub(super) origin: Option<&'static Site>,
-    /// `None` if the children were counted for it; else its epoch, held, as an uncounted release
+    /// `None` if the children were counted for it; else its propagation window, held, as an uncounted release
     /// opens the entries a change needs there (spec §7.2, Releasing).
-    pub(super) uncounted: Option<Arc<Epoch>>,
+    pub(super) uncounted: Option<Arc<PropagationWindow>>,
 }
 
 impl Release {
@@ -50,18 +50,18 @@ impl Release {
         Release {
             from: from.clone(),
             readers: Readers::new(),
-            epoch: record.epoch.id,
+            window: record.window.id,
             carry: record.carry,
             since,
             writers: record.writers.clone(),
             origin: None,
-            uncounted: (!record.framed).then(|| record.epoch.clone()),
+            uncounted: (!record.framed).then(|| record.window.clone()),
         }
     }
 }
 
-/// Folds an unreleased record into its epoch's open entry, whose close releases it, or else releases it now, bringing
-/// the changes after `since`; true if released, for `address_releases` to count.
+/// Folds an unreleased record into its propagation window's open entry, whose close releases it, or else releases it
+/// now, bringing the changes after `since`; true if released, for `address_releases` to count.
 pub(super) fn release_or_fold(
     entries: &mut Entries,
     from: &NodeRef,
@@ -69,7 +69,7 @@ pub(super) fn release_or_fold(
     since: Stamp,
     work: &mut AfterUnlock,
 ) -> bool {
-    match entries.get_mut(&record.epoch.id) {
+    match entries.get_mut(&record.window.id) {
         Some(entry) => {
             entry.carry = entry.carry.max(record.carry);
             entry.writers.union(&record.writers);
@@ -105,7 +105,7 @@ pub(crate) struct AfterUnlock {
     pub(super) released: Vec<NodeRef>,
     /// Created nodes their creator gated, to start again once it has moved on.
     pub(super) resumes: Vec<crate::engine::graph::node::WeakNodeRef>,
-    /// Writers cut in an epoch, to rerun once it has settled.
+    /// Writers cut in a propagation window, to rerun once it has settled.
     pub(super) cut_reruns: Vec<CutRerun>,
     /// Stamp records whose state or error a stabilization changed, to wake their streams (spec §11.4, step 1).
     pub(super) stabilized: Vec<Arc<crate::engine::graph::sub_nodes::SubNodeStamps>>,
@@ -247,9 +247,9 @@ pub(crate) fn drain_deferred(mut work: AfterUnlock) -> Tokens {
         let mut batch: Vec<Release> = Vec::new();
         while !work.releases.is_empty() {
             std::mem::swap(&mut batch, &mut work.releases);
-            for Release { from, readers, epoch, carry, since, writers, origin, uncounted } in batch.drain(..) {
+            for Release { from, readers, window, carry, since, writers, origin, uncounted } in batch.drain(..) {
                 let carry: Carry<'_> = Carry { stamp: carry, since, uncounted: uncounted.as_ref() };
-                release_children(from.header(), readers, epoch, carry, &writers, origin, &mut work);
+                release_children(from.header(), readers, window, carry, &writers, origin, &mut work);
                 work.keep(from);
             }
         }
@@ -262,8 +262,8 @@ pub(crate) fn drain_deferred(mut work: AfterUnlock) -> Tokens {
     }
     if !work.cut_reruns.is_empty() {
         for rerun in std::mem::take(&mut work.cut_reruns) {
-            if let Some(epoch) = rerun.epoch.upgrade() {
-                epoch.on_settle(Box::new(move || rerun_cut(rerun)));
+            if let Some(window) = rerun.window.upgrade() {
+                window.on_settle(Box::new(move || rerun_cut(rerun)));
             }
         }
     }
@@ -383,19 +383,19 @@ mod tests {
         Arc::new(RunControl::new(node, None, Scope::new()))
     }
 
-    /// What a step holds references to: a node, two run controls and three epochs of one scope.
+    /// What a step holds references to: a node, two run controls and three propagation windows of one scope.
     struct Counted {
         node: SourceHandle<u32>,
         controls: [Arc<RunControl>; 2],
         scope: Arc<Scope>,
-        epochs: [Arc<Epoch>; 3],
+        windows: [Arc<PropagationWindow>; 3],
     }
 
     impl Counted {
         fn new() -> Counted {
             let scope: Arc<Scope> = Scope::new();
-            let epochs: [Arc<Epoch>; 3] = std::array::from_fn(|_: usize| Epoch::root(&scope));
-            Counted { node: node_with_body_and_no_code(), controls: [control(), control()], scope, epochs }
+            let windows: [Arc<PropagationWindow>; 3] = std::array::from_fn(|_: usize| PropagationWindow::root(&scope));
+            Counted { node: node_with_body_and_no_code(), controls: [control(), control()], scope, windows }
         }
 
         fn node(&self) -> NodeRef {
@@ -408,7 +408,7 @@ mod tests {
             Release {
                 from: node,
                 readers: Readers::new(),
-                epoch: self.epochs[0].id,
+                window: self.windows[0].id,
                 carry: Stamp::NONE,
                 since: Stamp::NONE,
                 writers: WriterSet::default(),
@@ -419,11 +419,11 @@ mod tests {
 
         /// Fills `work`'s parts with references, its tokens spilled if `spill`, else inline.
         fn fill(&self, work: &mut AfterUnlock, spill: bool) {
-            let held: &[Arc<Epoch>] = if spill { &self.epochs } else { &self.epochs[..1] };
-            for epoch in held {
-                epoch.open_token();
-                epoch.open_token();
-                work.closes.add(epoch.clone(), 2);
+            let held: &[Arc<PropagationWindow>] = if spill { &self.windows } else { &self.windows[..1] };
+            for window in held {
+                window.open_token();
+                window.open_token();
+                work.closes.add(window.clone(), 2);
             }
             work.release(self.release());
             work.wakes.extend(self.controls.iter().cloned());
@@ -446,9 +446,9 @@ mod tests {
             for control in &self.controls {
                 assert_eq!(Arc::strong_count(control), 1, "a run's control is still referred to");
             }
-            for epoch in &self.epochs {
-                assert_eq!(Arc::strong_count(epoch), 1, "epoch {} is still referred to", epoch.id);
-                epoch.close_token();
+            for window in &self.windows {
+                assert_eq!(Arc::strong_count(window), 1, "propagation window {} is still referred to", window.id);
+                window.close_token();
             }
             assert!(self.scope.is_settled(), "a token the step held was left open");
         }
@@ -486,8 +486,8 @@ mod tests {
         assert!(AfterUnlock::default().allocates_nothing());
         // Tokens held inline allocate nothing, but forgetting them would leave them open.
         let mut work: AfterUnlock = AfterUnlock::default();
-        counted.epochs[0].open_token();
-        work.closes.push(counted.epochs[0].clone());
+        counted.windows[0].open_token();
+        work.closes.push(counted.windows[0].clone());
         assert!(!work.allocates_nothing());
         drain(work);
         // One run readied is held inline, and forgetting it would leak the node.
@@ -506,9 +506,9 @@ mod tests {
             |work: &mut AfterUnlock, counted: &Counted| work.released.push(counted.node()),
             |work: &mut AfterUnlock, counted: &Counted| work.resumes.push(Arc::downgrade(&counted.node())),
             |work: &mut AfterUnlock, counted: &Counted| {
-                let (node, epoch): (WeakNodeRef, std::sync::Weak<Epoch>) =
-                    (Arc::downgrade(&counted.node()), Arc::downgrade(&counted.epochs[0]));
-                work.cut_reruns.push(CutRerun { node, epoch, writers: WriterSet::default() });
+                let (node, window): (WeakNodeRef, std::sync::Weak<PropagationWindow>) =
+                    (Arc::downgrade(&counted.node()), Arc::downgrade(&counted.windows[0]));
+                work.cut_reruns.push(CutRerun { node, window, writers: WriterSet::default() });
             },
             |work: &mut AfterUnlock, counted: &Counted| work.stabilized.push(counted.node().header().stamps.clone()),
         ];
@@ -542,8 +542,8 @@ mod tests {
             (
                 "closes",
                 Box::new(|work: &mut AfterUnlock| {
-                    counted.epochs[0].open_token();
-                    work.closes.add(counted.epochs[0].clone(), 1);
+                    counted.windows[0].open_token();
+                    work.closes.add(counted.windows[0].clone(), 1);
                 }),
             ),
             (
@@ -558,7 +558,7 @@ mod tests {
                 Box::new(|work: &mut AfterUnlock| {
                     work.cut_reruns.push(CutRerun {
                         node: Arc::downgrade(&node),
-                        epoch: std::sync::Weak::new(),
+                        window: std::sync::Weak::new(),
                         writers: WriterSet::default(),
                     });
                 }),
@@ -599,7 +599,7 @@ mod tests {
         use crate::engine::graph::sched::entries::{Entry, RunReason};
         let scope: Arc<Scope> = Scope::new();
         let ready = |due: RunReason| -> Entry {
-            let mut entry: Entry = Entry::new(Epoch::root(&scope));
+            let mut entry: Entry = Entry::new(PropagationWindow::root(&scope));
             entry.due = due;
             entry
         };
@@ -621,12 +621,12 @@ mod tests {
                 sched.queued = queued;
                 if let Some(due) = due {
                     let entry: Entry = ready(due);
-                    let epoch: EpochId = entry.epoch.id;
-                    sched.body_run_state().entries.get_or_insert_with(epoch, || entry);
+                    let window: PropagationWindowId = entry.window.id;
+                    sched.body_run_state().entries.get_or_insert_with(window, || entry);
                 }
                 if handover {
                     sched.body_run_state().handover.push(Served {
-                        epoch: Epoch::root(&scope),
+                        window: PropagationWindow::root(&scope),
                         writers: WriterSet::default(),
                         tokens: 0,
                         released: true,
@@ -678,7 +678,7 @@ mod tests {
         let node: NodeRef = counted.node();
         let record = |framed: bool| -> Served {
             Served {
-                epoch: counted.epochs[0].clone(),
+                window: counted.windows[0].clone(),
                 writers: WriterSet::default(),
                 tokens: 0,
                 released: false,
@@ -690,12 +690,12 @@ mod tests {
         let mut work: AfterUnlock = AfterUnlock::default();
         assert!(release_or_fold(&mut entries, &node, &record(true), Stamp::NONE, &mut work), "no entry: released");
         assert_eq!(work.releases.len(), 1);
-        let mut entry: Entry = Entry::new(counted.epochs[0].clone());
+        let mut entry: Entry = Entry::new(counted.windows[0].clone());
         entry.framed = false;
-        entries.get_or_insert_with(counted.epochs[0].id, || entry);
+        entries.get_or_insert_with(counted.windows[0].id, || entry);
         let later: Served = record(true);
         assert!(!release_or_fold(&mut entries, &node, &later, Stamp::NONE, &mut work), "an entry: folded");
-        let folded: &Entry = entries.get(&counted.epochs[0].id).expect("kept");
+        let folded: &Entry = entries.get(&counted.windows[0].id).expect("kept");
         assert_eq!((folded.framed, folded.carry), (true, later.carry), "it counts for the entry's release");
         assert_eq!(work.releases.len(), 1);
         work.releases.clear();

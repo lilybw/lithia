@@ -183,8 +183,8 @@ fn a_reader_of_a_state_sees_ready_though_the_run_that_stabilized_it_was_supersed
     }));
 }
 
-/// A reader's run in flight that read an emit owes the epoch the host-node's run releases later, so a join of that
-/// reader and another output waits for it (spec §7.2, §7.6).
+/// A reader's run in flight that read an emit owes the propagation window the host-node's run releases later, so a join
+/// of that reader and another output waits for it (spec §7.2, §7.6).
 #[test]
 fn a_join_waits_for_a_run_in_flight_that_read_an_emit_before_its_poll_ended() {
     let main: tokio::runtime::Runtime = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
@@ -240,8 +240,8 @@ fn a_join_waits_for_a_run_in_flight_that_read_an_emit_before_its_poll_ended() {
     }));
 }
 
-/// Creating a source host-node is allowed where reading is, inside `update`, `modify`, `equals` and `with` closures: its
-/// emits land in outputs no other thread can reach yet (spec §6.1).
+/// Creating a source host-node is allowed where reading is, inside `update`, `modify`, `equals` and `with` closures:
+/// its emits land in outputs no other thread can reach yet (spec §6.1).
 #[lithia::test]
 async fn a_source_host_node_is_created_inside_closures_that_may_not_write() {
     fn made(value: u32) -> u32 {
