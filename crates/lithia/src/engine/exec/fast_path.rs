@@ -21,9 +21,6 @@ use crate::engine::run::control::RunControl;
 /// Ready synchronous runs grouped by runtime, to pack into runner tasks.
 type Packs = Vec<(RuntimeKey, Vec<NodeRef>)>;
 
-/// One run, type-erased, to poll here or to spawn.
-pub(crate) type RunTask = Pin<Box<dyn Future<Output = ()> + Send>>;
-
 /// Most runs one task runs back to back before it hands the rest on.
 const RUNS: u32 = 32;
 
@@ -209,15 +206,10 @@ impl FastPathOpen {
                 _ => is_heavy(node.header()).then(std::time::Instant::now),
             };
             // The run takes over the queue's weak reference and the control the run before it left, and
-            // borrows for its poll this strong one, held until after it (spec §10.1); boxed only if unfinished.
-            if let Some(task) = node.run_here(&node, weak, cx, kept) {
-                spawn_task(node.header().runtime(), task);
-            }
-            // Only a synchronous body's run ends within its call, so only its time is the run's.
+            // borrows for its call this strong one, held until after it (spec §10.1).
+            node.run_here(&node, weak, kept);
             #[cfg(not(lithia_loom))]
-            if let Some(at) = timed
-                && node.header().sync_body()
-            {
+            if let Some(at) = timed {
                 node.header().last_run_was_slow.set(at.elapsed() >= HEAVY);
             }
             drop(node);
@@ -696,10 +688,6 @@ impl Drop for Runner {
             }
         }
     }
-}
-
-fn spawn_task(runtime: Option<&tokio::runtime::Handle>, task: RunTask) {
-    crate::engine::exec::spawn::spawn(runtime, task, crate::engine::exec::spawn::RuntimeOrphan::Drop);
 }
 
 /// Spawns a runner as it is, so the runtime boxes it once.

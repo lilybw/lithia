@@ -119,10 +119,9 @@ fn take_code<K: NodeValue>(
 }
 
 impl<K: NodeValue> RunFuture<K> {
-    /// A run of the node `node` refers to, made with that node's header and the control `kept` an
-    /// ended run left, if any; the run takes `node` over.
-    pub(crate) fn new(node: WeakNodeRef, header: &Header, kept: Option<Arc<RunControl>>) -> RunFuture<K> {
-        let shared: Arc<RunControl> = RunControl::for_run(kept, node, header);
+    /// A run of the node `node` refers to, made with that node's header; the run takes `node` over.
+    pub(crate) fn new(node: WeakNodeRef, header: &Header) -> RunFuture<K> {
+        let shared: Arc<RunControl> = RunControl::for_run(None, node, header);
         RunFuture {
             runtime: crate::engine::exec::fast_path::runtime_key(header),
             frame: Some(Frame::new(Target::Run(shared))),
@@ -133,33 +132,32 @@ impl<K: NodeValue> RunFuture<K> {
     }
 
     /// The control of the ended run, reset for the next one, if nothing else holds it (spec §7.3 item 4).
-    pub(crate) fn ended_control(&mut self) -> Option<Arc<RunControl>> {
+    fn ended_control(&mut self) -> Option<Arc<RunControl>> {
         if !matches!(self.state, RunState::Done) {
             return None;
         }
         reusable(self.frame.take()?)
     }
+}
 
-    /// Polls the run once; `held`, a strong reference to its node that the caller holds across the
-    /// poll, spares it an upgrade (spec §10.1).
-    pub(crate) fn poll_with(&mut self, cx: &mut Context<'_>, held: Option<&NodeRef>) -> Poll<()> {
+impl<K: NodeValue> Future for RunFuture<K> {
+    type Output = ();
+
+    fn poll(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<()> {
+        let this: &mut RunFuture<K> = self.get_mut();
         // The poll's deferred drops run together when it ends (spec §10.3).
         let _drops: crate::engine::lifetime::drops::DropBatch = crate::engine::lifetime::drops::gather();
-        // A run task runs the ready runs its step hands it next (spec §11.4, step 4); a run it
-        // polls that way opens nothing of its own.
+        // A run task runs the ready runs its step hands it next (spec §11.4, step 4).
         let open: Option<crate::engine::exec::fast_path::FastPathOpen> =
-            crate::engine::exec::fast_path::open(self.runtime);
-        // Only a run loop, whose fast path is open, lends its reference: it closes these tokens
-        // after dropping that reference.
-        debug_assert!(held.is_none() || open.is_none(), "lithia: a run lent a reference opened the fast path");
+            crate::engine::exec::fast_path::open(this.runtime);
         // Every strong reference to the node is gone before any token closes, so a settled
         // scope never finds the node alive only because its run task is finishing (spec §10.1).
-        let (polled, closes): (Poll<()>, Tokens) = self.poll_run(cx, held);
+        let (polled, closes): (Poll<()>, Tokens) = this.poll_run(cx);
         match &open {
             Some(open) => {
                 closes.close();
                 // An ended run's control serves the first run polled after it here.
-                let kept: Option<Arc<RunControl>> = self.ended_control();
+                let kept: Option<Arc<RunControl>> = this.ended_control();
                 open.run(cx, &mut std::collections::VecDeque::new(), kept);
             }
             None => crate::engine::exec::fast_path::close_later(closes),
@@ -168,16 +166,8 @@ impl<K: NodeValue> RunFuture<K> {
     }
 }
 
-impl<K: NodeValue> Future for RunFuture<K> {
-    type Output = ();
-
-    fn poll(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<()> {
-        self.get_mut().poll_with(cx, None)
-    }
-}
-
 impl<K: NodeValue> RunFuture<K> {
-    fn poll_run(&mut self, cx: &mut Context<'_>, held: Option<&NodeRef>) -> (Poll<()>, Tokens) {
+    fn poll_run(&mut self, cx: &mut Context<'_>) -> (Poll<()>, Tokens) {
         let RunFuture { frame, state, equals, polls, .. } = self;
         // A run that left its control to the next one has ended too.
         let (false, Some(frame)) = (matches!(state, RunState::Done), frame.as_ref()) else {
@@ -188,10 +178,9 @@ impl<K: NodeValue> RunFuture<K> {
         if matches!(state, RunState::Item(_)) {
             shared.set_waker(cx.waker());
         }
-        // A lent reference outlives this poll; an upgraded one drops as it returns (spec §10.1).
-        let upgraded: Option<NodeRef> = if held.is_some() { None } else { shared.node.upgrade() };
-        let Some((node, typed)) = held.or(upgraded.as_ref()).and_then(|node: &NodeRef| Some((node, typed::<K>(node)?)))
-        else {
+        // Dropped as this poll returns (spec §10.1).
+        let upgraded: Option<NodeRef> = shared.node.upgrade();
+        let Some((node, typed)) = upgraded.as_ref().and_then(|node: &NodeRef| Some((node, typed::<K>(node)?))) else {
             stop(state);
             return (Poll::Ready(()), Tokens::new());
         };
@@ -344,8 +333,7 @@ fn poll_body<K: NodeValue>(
     })
 }
 
-/// Runs a run of `node`, whose body is synchronous, as a plain call in the fast path's loop, as
-/// `run_here` does (spec §11.4, step 4).
+/// Runs a run of `node`, whose body is synchronous, as a plain call in the fast path's loop (spec §11.4, step 4).
 pub(crate) fn run_plain<K: NodeValue>(node: &NodeRef, weak: WeakNodeRef, kept: &mut Option<Arc<RunControl>>) {
     let header: &Header = node.header();
     let Some(typed) = typed::<K>(node) else {

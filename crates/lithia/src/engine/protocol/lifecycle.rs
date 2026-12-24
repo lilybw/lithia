@@ -352,9 +352,8 @@ pub(crate) fn end_first_poll(node: &NodeRef, shared: &Arc<RunControl>, own_stamp
     Some(drain_end(header, work, let_go))
 }
 
-/// Ends, under its node's lock `sched`, the run `run` with no successor in its slot: a success unless its node's run id
-/// has moved past it, or a failure for a shutdown, stabilized with the releases of `served` raised to `own_stamp`; the
-/// places it let go of, to drop unlocked (spec §7.3, §7.4, §8).
+/// Ends, under its node's lock `sched`, the run `run` with no successor in its slot, stabilizing how it ended with the
+/// releases of `served`, raised to `own_stamp`; the places it let go of, to drop unlocked (spec §7.3, §7.4, §8).
 fn end_unsuperseded(
     node: &NodeRef,
     sched: &mut Sched,

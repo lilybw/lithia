@@ -36,6 +36,8 @@ use crate::engine::run::control::RunControl;
 use crate::engine::sync::{Mutex, MutexGuard};
 use crate::expand::capture::Captured;
 use crate::expand::keyed::{self, GivenKey};
+#[cfg(test)]
+use crate::expand::options::DefaultComparator;
 use crate::expand::options::PickEquals;
 use crate::{NodeValue, Readable, Site, engine::protocol, testing::progress};
 
@@ -486,7 +488,7 @@ pub(crate) fn node_with_body_and_no_code(
             0,
             None,
             Options::new(shape),
-            |_| None,
+            |_: DefaultComparator<u32>| None,
             Box::new([]),
         )
     });

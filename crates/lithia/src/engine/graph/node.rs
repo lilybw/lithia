@@ -84,15 +84,14 @@ pub(crate) trait AnyNode: Send + Sync + 'static {
     fn is_effect(&self) -> bool;
     /// Spawns a run task on the node's runtime.
     fn spawn_run(self: Arc<Self>);
-    /// Polls the node's next run once here, borrowing `node`, this node, and taking over `weak` and the
-    /// control `kept`, where it leaves its own; the run, boxed, if it did not finish (spec §10.1, §11.4 step 4).
+    /// Runs the next run of a node whose body is synchronous here, as a plain call: borrows `node`, this node, and
+    /// takes over `weak` and the control `kept`, where it leaves its own (spec §10.1, §11.4 step 4).
     fn run_here(
         &self,
         node: &NodeRef,
         weak: WeakNodeRef,
-        cx: &mut std::task::Context<'_>,
         kept: &mut Option<Arc<crate::engine::run::control::RunControl>>,
-    ) -> Option<crate::engine::exec::fast_path::RunTask>;
+    );
     /// Whether it holds an async source block that has not started, and that no write has overtaken (spec §8).
     fn has_unstarted_block(&self) -> bool;
     /// Its body, as `Any`: a node with a body's is a `Body<K>`, which its runs reach.
@@ -175,7 +174,7 @@ impl<Chroma: ChromaPart, Inputs: InputsPart, Outputs: OutputsPart, Body: BodyPar
         let weak: Weak<Self> = Arc::downgrade(&self);
         let weak: WeakNodeRef = weak;
         let future: crate::engine::run::future::RunFuture<Body::Value> =
-            crate::engine::run::future::RunFuture::new(weak, &self.header, None);
+            crate::engine::run::future::RunFuture::new(weak, &self.header);
         drop(self);
         crate::engine::exec::spawn::spawn(runtime.as_ref(), future, crate::engine::exec::spawn::RuntimeOrphan::Drop);
     }
@@ -184,24 +183,9 @@ impl<Chroma: ChromaPart, Inputs: InputsPart, Outputs: OutputsPart, Body: BodyPar
         &self,
         node: &NodeRef,
         weak: WeakNodeRef,
-        cx: &mut std::task::Context<'_>,
         kept: &mut Option<Arc<crate::engine::run::control::RunControl>>,
-    ) -> Option<crate::engine::exec::fast_path::RunTask> {
-        // A synchronous body runs as a plain call; only other bodies are polled as futures (spec §11.4, step 4).
-        if self.header().sync_body() {
-            crate::engine::run::future::run_plain::<Body::Value>(node, weak, kept);
-            return None;
-        }
-        let mut future: crate::engine::run::future::RunFuture<Body::Value> =
-            crate::engine::run::future::RunFuture::new(weak, &self.header, kept.take());
-        // `RunFuture` is `Unpin`, so it may move into a box after this poll.
-        match future.poll_with(cx, Some(node)) {
-            std::task::Poll::Ready(()) => {
-                *kept = future.ended_control();
-                None
-            }
-            std::task::Poll::Pending => Some(Box::pin(future)),
-        }
+    ) {
+        crate::engine::run::future::run_plain::<Body::Value>(node, weak, kept);
     }
 
     fn release_payload(&self) {
