@@ -672,6 +672,81 @@ async fn a_keyed_child_ready_before_its_creator_decides_runs_once_its_creator_ke
     assert_eq!(count(&runs), 2, "it waited for its creator, then ran once");
 }
 
+/// A latch a synchronous body blocks its worker on until the test opens it, or drops its `OpenOnDrop`.
+#[derive(Default)]
+struct Latch(std::sync::Mutex<bool>, std::sync::Condvar);
+
+impl Latch {
+    fn wait(&self) {
+        let mut open: std::sync::MutexGuard<'_, bool> = self.0.lock().unwrap();
+        while !*open {
+            open = self.1.wait(open).unwrap();
+        }
+    }
+
+    fn open(&self) {
+        *self.0.lock().unwrap() = true;
+        self.1.notify_all();
+    }
+}
+
+/// Opens its latch when dropped, so a failing test leaves no worker blocked on it.
+struct OpenOnDrop(Arc<Latch>);
+
+impl Drop for OpenOnDrop {
+    fn drop(&mut self) {
+        self.0.open();
+    }
+}
+
+/// A keyed async source refreshed while its block runs stays `Pending` once the old block has stopped, until the new
+/// block delivers: the stopped block was replaced, not completed (spec §8; §10.1, Keyed nodes).
+#[lithia::test(tokio::test(flavor = "multi_thread", worker_threads = 4))]
+async fn a_restarted_block_leaves_its_node_pending_until_the_new_block_delivers() {
+    let version: SourceHandle<u32> = node!(0);
+    let started: Arc<tokio::sync::Notify> = Arc::new(tokio::sync::Notify::new());
+    let deliver: Arc<tokio::sync::Notify> = Arc::new(tokio::sync::Notify::new());
+    let refreshed: Arc<tokio::sync::Notify> = Arc::new(tokio::sync::Notify::new());
+    let resume: Arc<Latch> = Arc::new(Latch::default());
+    let _resume_on_exit: OpenOnDrop = OpenOnDrop(resume.clone());
+    let creator: DerivedHandle<Vec<SourceHandle<u32>>> = node!(|version| {
+        let number: u32 = *version.get();
+        let block: SourceHandle<u32> = node!(
+            async {
+                started.notify_one();
+                deliver.notified().await;
+                number * 10
+            },
+            { key: 0u8 },
+        );
+        if number == 1 {
+            // The refresh has stopped the old block; the new one is seeded once this poll ends.
+            refreshed.notify_one();
+            // Blocking hands this worker's queue to another thread, so the stopped block, woken here, still ends.
+            tokio::task::block_in_place(|| resume.wait());
+        }
+        vec![block]
+    });
+    lithia::flush().await;
+    started.notified().await;
+    let block: SourceHandle<u32> = creator.get()[0].clone();
+    assert!(block.node.state().get() == lithia::State::Pending);
+    version.set(1);
+    refreshed.notified().await;
+    // The old block's run has ended, and the new block has not started.
+    lithia::testing::settled(&block).await;
+    assert!(block.node.state().get() == lithia::State::Pending, "the stopped block completed nothing");
+    assert_eq!(*block.get(), 0);
+    resume.open();
+    started.notified().await;
+    assert!(block.node.state().get() == lithia::State::Pending);
+    deliver.notify_one();
+    lithia::testing::settled(&block).await;
+    assert!(block.node.state().get() == lithia::State::Ready);
+    assert_eq!(*block.get(), 10);
+    assert_eq!(creator.get()[0].id(), block.id(), "the block was refreshed in place");
+}
+
 /// A value with no `PartialEq`: a reclaimed keyed source node always takes the new one.
 struct Opaque(u32);
 
