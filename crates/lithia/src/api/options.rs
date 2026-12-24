@@ -308,9 +308,9 @@ impl<K, Key> Options<K, Key> {
 
     /// Takes the comparator `pick` chooses by type when no `equals` was given (spec §6.4).
     pub(crate) fn or_implicit(mut self, pick: PickDefaultComparator<K>) -> Self {
-        let implicit: Option<Equals<K>> = pick(DefaultComparator(PhantomData));
+        let default_comparator: Option<Equals<K>> = pick(DefaultComparator(PhantomData));
         if self.equals.is_none() {
-            self.equals = implicit;
+            self.equals = default_comparator;
         }
         self
     }

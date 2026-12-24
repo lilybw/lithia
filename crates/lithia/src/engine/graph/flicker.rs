@@ -193,11 +193,11 @@ impl NodeHandle {
     /// The node's stabilized state; an output's is its host-node's, and `Pending` until it is first emitted (spec §3.4,
     /// §3.7 rule 5).
     pub(crate) fn state(&self) -> State {
-        let state: State = self.0.header().state();
-        match (self.1, state) {
+        let state: State = self.node.header().state();
+        match (self.output_index, state) {
             (Some(index), State::Ready)
                 if self
-                    .0
+                    .node
                     .header()
                     .outputs()
                     .get(index as usize)
@@ -211,7 +211,7 @@ impl NodeHandle {
 
     /// The node's stabilized error, an output's its host-node's (spec §3.4, §3.7 rule 5).
     pub(crate) fn error(&self) -> Option<Arc<Failure>> {
-        self.0.header().stabilized_error()
+        self.node.header().stabilized_error()
     }
 }
 

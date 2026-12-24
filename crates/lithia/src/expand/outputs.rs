@@ -60,10 +60,10 @@ pub fn output_decl<T: NodeValue>(
     init: Option<T>,
     never_pending: bool,
     options: Options<T>,
-    implicit: PickDefaultComparator<T>,
+    default_comparator: PickDefaultComparator<T>,
 ) -> OutputDecl {
     let Some(index) = out.index() else { unreachable!("lithia: a node's own value declared as an output") };
-    let options: Options<T> = options.or_implicit(implicit);
+    let options: Options<T> = options.or_implicit(default_comparator);
     let cell: OutputCell<T> = OutputCell::new(index, init, never_pending, options.equals);
     OutputDecl(Arc::new(cell), index)
 }

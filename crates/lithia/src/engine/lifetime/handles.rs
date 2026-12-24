@@ -56,11 +56,11 @@ impl<K: NodeValue> Held for ValueLocation<K> {
 
 impl Held for NodeHandle {
     fn header(&self) -> &Header {
-        self.0.header()
+        self.node.header()
     }
 
     fn erased(&self) -> NodeRef {
-        self.0.clone()
+        self.node.clone()
     }
 }
 

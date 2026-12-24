@@ -110,7 +110,7 @@ where
             if let Some(reclaimed) = keyed.reclaimed.take() {
                 let node: TypedNodeRef<K> = keyed::typed(reclaimed);
                 // The lookup matched its edges, so it reads what this creation would.
-                if same_targets(node.header(), &captured.0) {
+                if same_targets(node.header(), &captured.write_targets) {
                     reuse(&node, site, keyed, value, body, options.equals, captured);
                     return node;
                 }
@@ -175,7 +175,7 @@ where
         inputs: InputEdges { parents: Mutex::new(Some(owned)), edges: edges.into_iter().collect(), chain_root },
         outputs,
         write_targets: targets.iter().map(Arc::downgrade).collect(),
-        lease: captured.2.clone(),
+        lease: captured.lease.clone(),
         keyed,
     };
     let node: TypedNodeRef<K> = Node::<Chroma, Inputs, Outputs, Body, Key::RecordPart>::assemble(init, made);
@@ -211,7 +211,7 @@ where
 /// The nodes `deps` depend on, sorted by id and distinct, borrowed from `deps`, which hold them for the whole
 /// creation; the header clones them once.
 fn sorted_parents(deps: &[NodeHandle]) -> smallvec::SmallVec<[&NodeRef; 4]> {
-    let mut parents: smallvec::SmallVec<[&NodeRef; 4]> = deps.iter().map(|dep: &NodeHandle| &dep.0).collect();
+    let mut parents: smallvec::SmallVec<[&NodeRef; 4]> = deps.iter().map(|dep: &NodeHandle| &dep.node).collect();
     parents.sort_by_key(|p: &&NodeRef| p.header().id);
     parents.dedup_by_key(|p: &mut &NodeRef| p.header().id);
     parents
@@ -229,7 +229,7 @@ fn reuse<K: NodeValue>(
     captured: &Captured,
 ) {
     let (key, captures): (KeyValue, CapturedInputs) = keyed.key(site);
-    refresh(node, value, body, captures, equals, captured.2.clone());
+    refresh(node, value, body, captures, equals, captured.lease.clone());
     keep_lineage(node.header());
     mark_decided(node);
     // The node keeps the key it was created with; this copy may carry user drop glue.
@@ -248,7 +248,7 @@ fn needs_runtime<K: NodeValue>(runs: bool, outputs: &OutputCells, keyed: bool, e
 /// The distinct nodes a new node's captures may write: its targets (spec §7.4).
 fn targets_of(captured: &Captured) -> Vec<NodeRef> {
     let mut targets: Vec<NodeRef> = Vec::new();
-    for node in &captured.0 {
+    for node in &captured.write_targets {
         if !targets.iter().any(|known: &NodeRef| known.header().id == node.header().id) {
             targets.push(node.clone());
         }
@@ -307,7 +307,7 @@ fn hold_by_support(node: &NodeRef, site: &'static Site) {
 
 /// `block` boxed, ending the lease of the handles it took over when it ends (spec §4.2).
 pub(super) fn leased<T: 'static, F: Future<Output = T> + Send + 'static>(captured: &Captured, block: F) -> BoxFut<T> {
-    match captured.2.clone() {
+    match captured.lease.clone() {
         Some(lease) => Box::pin(LeasedBlock { block, lease: EndsLease(lease) }),
         None => Box::pin(block),
     }
@@ -349,7 +349,7 @@ pub(super) fn source_node<K, Chroma, Outputs, Body, Key>(
     value: K,
     body: BodySlot<K>,
     options: Options<K, Key>,
-    implicit: PickDefaultComparator<K>,
+    default_comparator: PickDefaultComparator<K>,
     outputs: OutputCells,
 ) -> SourceHandle<K>
 where
@@ -365,7 +365,7 @@ where
         captured,
         value,
         body,
-        options.or_implicit(implicit),
+        options.or_implicit(default_comparator),
         outputs,
     );
     SourceHandle {
@@ -388,7 +388,7 @@ pub(super) fn derived_node<K, Chroma, Outputs, Key>(
     init: K,
     code: BodyCode<K>,
     options: Options<K, Key>,
-    implicit: PickDefaultComparator<K>,
+    default_comparator: PickDefaultComparator<K>,
     outputs: OutputCells,
 ) -> DerivedHandle<K>
 where
@@ -403,7 +403,7 @@ where
         captured,
         init,
         Some(code),
-        options.or_implicit(implicit),
+        options.or_implicit(default_comparator),
         outputs,
     );
     DerivedHandle {
@@ -422,7 +422,7 @@ pub fn source<K: NodeValue, Key: KeyOption>(
     site: &'static Site,
     value: K,
     options: Options<K, Key>,
-    implicit: PickDefaultComparator<K>,
+    default_comparator: PickDefaultComparator<K>,
 ) -> SourceHandle<K> {
     source_node::<K, chroma::Sync, NoOutputs, NoBody<K>, Key>(
         site,
@@ -430,7 +430,7 @@ pub fn source<K: NodeValue, Key: KeyOption>(
         value,
         None,
         options,
-        implicit,
+        default_comparator,
         Box::new([]),
     )
 }
@@ -444,7 +444,7 @@ pub(crate) fn node_with_body_and_no_code(
     shape: crate::api::options::Policies,
 ) -> SourceHandle<u32> {
     let mut captured: Captured = Captured::default();
-    captured.0.extend(targets.iter().cloned());
+    captured.write_targets.extend(targets.iter().cloned());
     // Made in a frame whose batch is dropped, so its creation is never delivered: it has no code to run.
     let frame: crate::engine::context::Frame =
         crate::engine::context::Frame::new(crate::engine::context::BatchTarget::Scope(Scope::new()));
@@ -476,7 +476,7 @@ pub fn source_async<K, F, Key>(
     init: K,
     block: F,
     options: Options<K, Key>,
-    implicit: PickDefaultComparator<K>,
+    default_comparator: PickDefaultComparator<K>,
 ) -> SourceHandle<K>
 where
     K: NodeValue,
@@ -490,7 +490,7 @@ where
         init,
         Some(code),
         options,
-        implicit,
+        default_comparator,
         Box::new([]),
     )
 }
@@ -505,7 +505,7 @@ pub fn derived<K, B, Key>(
     init: K,
     body: B,
     options: Options<K, Key>,
-    implicit: PickDefaultComparator<K>,
+    default_comparator: PickDefaultComparator<K>,
 ) -> DerivedHandle<K>
 where
     K: NodeValue,
@@ -513,7 +513,16 @@ where
     B: Fn() -> K + Send + Sync + 'static,
 {
     let code: BodyCode<K> = BodyCode::Sync { call: Arc::new(move || -> Option<K> { Some(body()) }), emits_node: false };
-    derived_node::<K, chroma::Sync, NoOutputs, Key>(site, deps, captured, init, code, options, implicit, Box::new([]))
+    derived_node::<K, chroma::Sync, NoOutputs, Key>(
+        site,
+        deps,
+        captured,
+        init,
+        code,
+        options,
+        default_comparator,
+        Box::new([]),
+    )
 }
 
 /// Creates a derived node with an async body (spec §8).
@@ -526,7 +535,7 @@ pub fn derived_async<K, B, F, Key>(
     init: K,
     body: B,
     options: Options<K, Key>,
-    implicit: PickDefaultComparator<K>,
+    default_comparator: PickDefaultComparator<K>,
 ) -> DerivedHandle<K>
 where
     K: NodeValue,
@@ -538,7 +547,16 @@ where
         future: Arc::new(move || -> BoxFut<Option<K>> { Box::pin(returned_last(body())) }),
         emits_node: false,
     };
-    derived_node::<K, chroma::Async, NoOutputs, Key>(site, deps, captured, init, code, options, implicit, Box::new([]))
+    derived_node::<K, chroma::Async, NoOutputs, Key>(
+        site,
+        deps,
+        captured,
+        init,
+        code,
+        options,
+        default_comparator,
+        Box::new([]),
+    )
 }
 
 #[cfg(test)]

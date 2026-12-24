@@ -25,7 +25,12 @@ use crate::{DisposedError, NodeValue, Ref, SetError, Site};
 /// a dependency on it reads.
 #[doc(hidden)]
 #[derive(Clone)]
-pub struct NodeHandle(pub(crate) NodeRef, pub(crate) Option<u32>, pub(crate) HandlePart);
+pub struct NodeHandle {
+    pub(crate) node: NodeRef,
+    /// The output named, if the handle is an output's.
+    pub(crate) output_index: Option<u32>,
+    pub(crate) part: HandlePart,
+}
 
 /// What a dependency reads of its node: its value, an output's if the handle names one, its state or its error
 /// (spec §3.4, §7.6).
@@ -38,7 +43,7 @@ pub(crate) enum HandlePart {
 
 impl fmt::Debug for NodeHandle {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "NodeHandle({})", self.0.header().id)
+        write!(f, "NodeHandle({})", self.node.header().id)
     }
 }
 
@@ -81,7 +86,7 @@ pub trait Readable: sealed::Sealed + Send + Sync {
     /// Where the node was created, read without cloning a handle where the type can.
     #[doc(hidden)]
     fn __lithia_site(&self) -> &'static Site {
-        self.__lithia_node().0.header().site
+        self.__lithia_node().node.header().site
     }
 }
 

@@ -242,12 +242,12 @@ impl<K> SourceStart<K> {
         site: &'static Site,
         _given: O,
         options: Options<K>,
-        implicit: PickDefaultComparator<K>,
+        default_comparator: PickDefaultComparator<K>,
     ) -> SourceHandle<K>
     where
         K: NodeValue,
     {
-        source_made(site, self, options, implicit)
+        source_made(site, self, options, default_comparator)
     }
 }
 
@@ -296,10 +296,12 @@ pub fn source_made<K: NodeValue>(
     site: &'static Site,
     made: SourceStart<K>,
     options: Options<K>,
-    implicit: PickDefaultComparator<K>,
+    default_comparator: PickDefaultComparator<K>,
 ) -> SourceHandle<K> {
     match made {
-        SourceStart::Ready(value) => source(site, value, options, implicit),
-        SourceStart::Later(start, future) => source_async(site, &Captured::default(), start, future, options, implicit),
+        SourceStart::Ready(value) => source(site, value, options, default_comparator),
+        SourceStart::Later(start, future) => {
+            source_async(site, &Captured::default(), start, future, options, default_comparator)
+        }
     }
 }

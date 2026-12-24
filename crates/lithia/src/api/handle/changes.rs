@@ -95,7 +95,7 @@ impl<K: NodeValue> StabilizedWatch<K> {
             return if node.header().is_ghost() { Found::End } else { Found::Same };
         }
         self.last = Some(now);
-        Found::Value((self.read)(&NodeHandle(node, self.output, self.part)))
+        Found::Value((self.read)(&NodeHandle { node, output_index: self.output, part: self.part }))
     }
 }
 
@@ -137,15 +137,15 @@ impl<K: NodeValue> Changes<K> {
 
     /// A stream of the state or the error of `handle`'s node, as `read` reads it, current first (spec §3.4).
     pub(crate) fn stabilized(handle: &NodeHandle, read: fn(&NodeHandle) -> Ref<K>) -> Changes<K> {
-        let header: &Header = handle.0.header();
+        let header: &Header = handle.node.header();
         let receiver: Option<tokio::sync::watch::Receiver<ChangeSeq>> = (!header.is_ghost()).then(|| {
             let mut slot: crate::engine::sync::MutexGuard<'_, Option<ChangeSender>> = header.stamps.watchers.lock();
             slot.get_or_insert_with(|| tokio::sync::watch::channel(0).0).subscribe()
         });
         let stabilized: StabilizedWatch<K> = StabilizedWatch {
-            node: std::sync::Arc::downgrade(&handle.0),
-            output: handle.1,
-            part: handle.2,
+            node: std::sync::Arc::downgrade(&handle.node),
+            output: handle.output_index,
+            part: handle.part,
             read,
             last: None,
         };

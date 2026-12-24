@@ -49,7 +49,7 @@ pub async fn flush() {
 pub fn reflow<N: Reflow>(node: &N) {
     let handle: NodeHandle = node.__lithia_reflow_node();
     if try_reflow(node).is_err() {
-        panic!("lithia: reflow of a disposed node ({})", handle.0.header().site);
+        panic!("lithia: reflow of a disposed node ({})", handle.node.header().site);
     }
 }
 
@@ -59,7 +59,7 @@ pub fn reflow<N: Reflow>(node: &N) {
 pub fn try_reflow<N: Reflow>(node: &N) -> Result<(), DisposedError> {
     context::assert_not_in_closure("lithia::reflow");
     let handle: NodeHandle = node.__lithia_reflow_node();
-    let header: &Header = handle.0.header();
+    let header: &Header = handle.node.header();
     if context::suppressed(header.id) {
         // A cut writer's rerun: it reflowed this node already in the propagation window it was cut in.
         return if header.is_ghost() { Err(DisposedError) } else { Ok(()) };
@@ -76,7 +76,7 @@ pub fn try_reflow<N: Reflow>(node: &N) -> Result<(), DisposedError> {
         header.version.store(stamp, Ordering::Release);
         stamp
     };
-    batch::record_reflow(&handle.0, stamp);
+    batch::record_reflow(&handle.node, stamp);
     Ok(())
 }
 
@@ -85,7 +85,7 @@ pub fn try_reflow<N: Reflow>(node: &N) -> Result<(), DisposedError> {
 #[track_caller]
 pub fn dispose<N: Dispose>(node: &N) {
     let handle: NodeHandle = node.__lithia_dispose_node();
-    disposal::dispose(&handle.0);
+    disposal::dispose(&handle.node);
 }
 
 /// Runs `f` once the current batch's propagation window has settled:

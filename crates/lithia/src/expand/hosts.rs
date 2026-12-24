@@ -31,7 +31,7 @@ pub fn derived_host<K, B, O, Key>(
     init: K,
     body: B,
     options: Options<K, Key>,
-    implicit: PickDefaultComparator<K>,
+    default_comparator: PickDefaultComparator<K>,
     outputs: O,
 ) -> DerivedHandle<K>
 where
@@ -42,7 +42,16 @@ where
 {
     let code: BodyCode<K> = BodyCode::Sync { call: Arc::new(move || -> Option<K> { Some(body()) }), emits_node: false };
     let outputs: OutputCells = outputs_of(outputs());
-    derived_node::<K, chroma::Sync, NamedOutputs, Key>(site, deps, captured, init, code, options, implicit, outputs)
+    derived_node::<K, chroma::Sync, NamedOutputs, Key>(
+        site,
+        deps,
+        captured,
+        init,
+        code,
+        options,
+        default_comparator,
+        outputs,
+    )
 }
 
 /// Creates a derived host-node with an async body; each emit is a write, committed when made (spec §3.7 rule 2).
@@ -56,7 +65,7 @@ pub fn derived_host_async<K, B, F, O, Key>(
     init: K,
     body: B,
     options: Options<K, Key>,
-    implicit: PickDefaultComparator<K>,
+    default_comparator: PickDefaultComparator<K>,
     outputs: O,
 ) -> DerivedHandle<K>
 where
@@ -71,7 +80,16 @@ where
         emits_node: false,
     };
     let outputs: OutputCells = outputs_of(outputs());
-    derived_node::<K, chroma::Async, NamedOutputs, Key>(site, deps, captured, init, code, options, implicit, outputs)
+    derived_node::<K, chroma::Async, NamedOutputs, Key>(
+        site,
+        deps,
+        captured,
+        init,
+        code,
+        options,
+        default_comparator,
+        outputs,
+    )
 }
 
 /// Creates a source host-node, running its synchronous body now: its value and emits are where
@@ -82,7 +100,7 @@ pub fn source_host<K, B, O, Key>(
     site: &'static Site,
     body: B,
     options: Options<K, Key>,
-    implicit: PickDefaultComparator<K>,
+    default_comparator: PickDefaultComparator<K>,
     outputs: O,
 ) -> SourceHandle<K>
 where
@@ -97,7 +115,7 @@ where
         let _sink: EmitCollector = EmitCollector::creation(outputs.clone(), None);
         body()
     };
-    source_host_node(site, own, outputs, options, implicit)
+    source_host_node(site, own, outputs, options, default_comparator)
 }
 
 /// The rest of `source_host` once its body has run: the node is made.
@@ -107,7 +125,7 @@ pub(super) fn source_host_node<K: NodeValue, Key: KeyOption>(
     own: K,
     outputs: OutputCells,
     options: Options<K, Key>,
-    implicit: PickDefaultComparator<K>,
+    default_comparator: PickDefaultComparator<K>,
 ) -> SourceHandle<K> {
     for cell in outputs.iter() {
         cell.settle_first();
@@ -118,7 +136,7 @@ pub(super) fn source_host_node<K: NodeValue, Key: KeyOption>(
         own,
         None,
         options,
-        implicit,
+        default_comparator,
         outputs,
     )
 }
@@ -133,7 +151,7 @@ pub fn source_host_async<K, F, O, Key>(
     init: K,
     block: F,
     options: Options<K, Key>,
-    implicit: PickDefaultComparator<K>,
+    default_comparator: PickDefaultComparator<K>,
     outputs: O,
 ) -> SourceHandle<K>
 where
@@ -151,7 +169,7 @@ where
         init,
         Some(code),
         options,
-        implicit,
+        default_comparator,
         outputs,
     )
 }

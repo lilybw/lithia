@@ -23,7 +23,7 @@ pub async fn settled<N: Readable>(node: &N) {
     if let Some((batch, target)) = crate::engine::protocol::deliver::take_pending() {
         crate::engine::protocol::deliver::deliver(&target, batch);
     }
-    let root: NodeRef = node.__lithia_node().0;
+    let root: NodeRef = node.__lithia_node().node;
     let waiter: progress::Waiter = progress::Waiter::new();
     loop {
         let notified: Notified<'_> = waiter.notify().notified();

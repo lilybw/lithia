@@ -169,7 +169,7 @@ impl KeepsReturnedValue {
         _out: OutputIndex<K>,
         (body, end): (B, E),
         options: Options<K, Key>,
-        implicit: PickDefaultComparator<K>,
+        default_comparator: PickDefaultComparator<K>,
         outputs: O,
     ) -> DerivedHandle<K>
     where
@@ -182,7 +182,7 @@ impl KeepsReturnedValue {
         let code: BodyCode<K> =
             BodyCode::Sync { call: Arc::new(move || -> Option<K> { end.last_item(body()) }), emits_node: true };
         let outputs: OutputCells = outputs_of(outputs(true));
-        derived_emitting::<K, chroma::Sync, Key>(site, deps, captured, init, code, options, implicit, outputs)
+        derived_emitting::<K, chroma::Sync, Key>(site, deps, captured, init, code, options, default_comparator, outputs)
     }
 }
 
@@ -208,7 +208,7 @@ impl AwaitsReturnedFuture {
         _out: OutputIndex<K>,
         (body, end): (B, E),
         options: Options<K, Key>,
-        implicit: PickDefaultComparator<K>,
+        default_comparator: PickDefaultComparator<K>,
         outputs: O,
     ) -> DerivedHandle<K>
     where
@@ -227,7 +227,16 @@ impl AwaitsReturnedFuture {
         };
         let code: BodyCode<K> = BodyCode::Async { future: Arc::new(future), emits_node: true };
         let outputs: OutputCells = outputs_of(outputs(false));
-        derived_emitting::<K, chroma::Async, Key>(site, deps, captured, init, code, options, implicit, outputs)
+        derived_emitting::<K, chroma::Async, Key>(
+            site,
+            deps,
+            captured,
+            init,
+            code,
+            options,
+            default_comparator,
+            outputs,
+        )
     }
 }
 
@@ -240,13 +249,31 @@ fn derived_emitting<K: NodeValue, Chroma: ChromaPart, Key: KeyOption>(
     init: K,
     code: BodyCode<K>,
     options: Options<K, Key>,
-    implicit: PickDefaultComparator<K>,
+    default_comparator: PickDefaultComparator<K>,
     outputs: OutputCells,
 ) -> DerivedHandle<K> {
     if outputs.is_empty() {
-        derived_node::<K, Chroma, NoOutputs, Key>(site, deps, captured, init, code, options, implicit, outputs)
+        derived_node::<K, Chroma, NoOutputs, Key>(
+            site,
+            deps,
+            captured,
+            init,
+            code,
+            options,
+            default_comparator,
+            outputs,
+        )
     } else {
-        derived_node::<K, Chroma, NamedOutputs, Key>(site, deps, captured, init, code, options, implicit, outputs)
+        derived_node::<K, Chroma, NamedOutputs, Key>(
+            site,
+            deps,
+            captured,
+            init,
+            code,
+            options,
+            default_comparator,
+            outputs,
+        )
     }
 }
 
@@ -268,7 +295,7 @@ pub fn source_async_emitting<K, F, E, O, Key>(
     _out: OutputIndex<K>,
     (block, end): (F, E),
     options: Options<K, Key>,
-    implicit: PickDefaultComparator<K>,
+    default_comparator: PickDefaultComparator<K>,
     outputs: O,
 ) -> SourceHandle<K>
 where
@@ -287,7 +314,7 @@ where
             init,
             Some(code),
             options,
-            implicit,
+            default_comparator,
             outputs,
         )
     } else {
@@ -297,7 +324,7 @@ where
             init,
             Some(code),
             options,
-            implicit,
+            default_comparator,
             outputs,
         )
     }
@@ -323,7 +350,7 @@ pub fn source_host_emitting<K, B, R, E, O>(
     _out: OutputIndex<K>,
     (body, end): (B, E),
     options: Options<K>,
-    implicit: PickDefaultComparator<K>,
+    default_comparator: PickDefaultComparator<K>,
     outputs: O,
 ) -> SourceHandle<K>
 where
@@ -332,7 +359,7 @@ where
     E: LastItem<R, K>,
     O: FnOnce() -> Vec<OutputDecl>,
 {
-    let options: Options<K> = options.or_implicit(implicit);
+    let options: Options<K> = options.or_implicit(default_comparator);
     // An output's cell until the node exists: the emits compare and land there as an output's do.
     let (start, always_emitted): (Option<K>, bool) = match start {
         OwnValueStart::EmittedOnEveryPath => (None, true),
@@ -349,7 +376,7 @@ where
     let Some(own) = own.take_value() else {
         unreachable!("lithia: a source host-node's body emitted no value for it, and it was given none")
     };
-    source_host_node(site, own, outputs, options, implicit)
+    source_host_node(site, own, outputs, options, default_comparator)
 }
 
 impl EndsWithItem {

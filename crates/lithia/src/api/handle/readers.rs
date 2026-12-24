@@ -34,7 +34,7 @@ impl PartReader {
     /// A reader of `part` of `handle`'s node, counted as a new handle is.
     #[allow(clippy::disallowed_types)]
     fn new(handle: &NodeHandle, part: HandlePart) -> PartReader {
-        let handle: NodeHandle = NodeHandle(handle.0.clone(), handle.1, part);
+        let handle: NodeHandle = NodeHandle { node: handle.node.clone(), output_index: handle.output_index, part };
         let internal: bool = count_new_handle(&handle, false);
         PartReader { handle, count: HandleAnchoring::new(internal), counted: std::sync::atomic::AtomicBool::new(true) }
     }
@@ -43,7 +43,7 @@ impl PartReader {
     /// capture session it is a capture, counted at once.
     #[allow(clippy::disallowed_types)]
     fn lazy(handle: NodeHandle, part: HandlePart) -> PartReader {
-        let handle: NodeHandle = NodeHandle(handle.0, handle.1, part);
+        let handle: NodeHandle = NodeHandle { node: handle.node, output_index: handle.output_index, part };
         let counted: bool = crate::expand::capture::active();
         let internal: bool = counted && count_new_handle(&handle, false);
         PartReader {
@@ -63,21 +63,21 @@ impl PartReader {
 
     /// Whether it anchors its node: a reader reads, so it anchors only a node with a body, as an `Accessor` does.
     fn anchoring(&self) -> bool {
-        self.handle.0.header().has_body()
+        self.handle.node.header().has_body()
     }
 
     /// The id of the node its handle named: an output's own (spec §5.1).
     fn id(&self) -> NodeId {
-        match self.handle.1 {
-            Some(index) => self.handle.0.header().outputs()[index as usize].id(),
-            None => self.handle.0.header().id,
+        match self.handle.output_index {
+            Some(index) => self.handle.node.header().outputs()[index as usize].id(),
+            None => self.handle.node.header().id,
         }
     }
 }
 
 impl Clone for PartReader {
     fn clone(&self) -> PartReader {
-        PartReader::new(&self.handle, self.handle.2)
+        PartReader::new(&self.handle, self.handle.part)
     }
 }
 

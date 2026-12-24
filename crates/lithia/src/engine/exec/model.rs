@@ -235,7 +235,7 @@ pub fn work_until(stop: &loom::sync::atomic::AtomicBool) {
 /// Whether `node` and its descendants hold no open entry, no run, queued or in flight, and no unframed
 /// write on its way; waves first, then nodes parents first, so each lock sees the run that idled it.
 pub fn quiet<N: Readable>(node: &N) -> bool {
-    let root: NodeRef = node.__lithia_node().0;
+    let root: NodeRef = node.__lithia_node().node;
     let mut closure: BTreeMap<NodeId, NodeRef> = BTreeMap::new();
     let mut stack: Vec<NodeRef> = vec![root];
     while let Some(node) = stack.pop() {
@@ -277,7 +277,7 @@ pub struct FlickerModel(NodeRef);
 impl FlickerModel {
     /// The protocol of `node`, a node no run or write changes meanwhile.
     pub fn of<N: Readable>(node: &N) -> FlickerModel {
-        FlickerModel(node.__lithia_node().0)
+        FlickerModel(node.__lithia_node().node)
     }
 
     /// Fails the node with a new failure, as a panicking run does.

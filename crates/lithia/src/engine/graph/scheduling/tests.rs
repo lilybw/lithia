@@ -147,7 +147,7 @@ fn a_change_visits_only_the_edges_to_the_sub_nodes_it_changed() {
 fn a_child_reading_several_sub_nodes_has_an_edge_to_each_and_is_one_child() {
     use crate::api::handle::Readable;
     let node: crate::api::handle::SourceHandle<u32> = source();
-    let strong: NodeRef = node.__lithia_node().0;
+    let strong: NodeRef = node.__lithia_node().node;
     let mut subscribers: Subscribers = Subscribers::new();
     let id: NodeId = crate::engine::graph::ids::next_node_id();
     for sub_node in [SubNode::part_at(2), SubNode::STATE, SubNode::part_at(0)] {
@@ -198,7 +198,11 @@ fn readers_of_a_change_are_gathered_into_a_list_sized_once() {
     let mut subscribers: Subscribers = Subscribers::new();
     for (at, node) in nodes.iter().enumerate() {
         let reads: SubNode = if at % 3 == 0 { SubNode::NODE } else { SubNode::STATE };
-        subscribers.insert(crate::engine::graph::ids::next_node_id(), reads, Arc::downgrade(&node.__lithia_node().0));
+        subscribers.insert(
+            crate::engine::graph::ids::next_node_id(),
+            reads,
+            Arc::downgrade(&node.__lithia_node().node),
+        );
     }
     // A third read the value, 22 of 64: exactly that many, never a doubled guess of 32.
     let readers: Readers = subscribers.reading(&SubNodesChanged::one(SubNode::NODE));
@@ -213,7 +217,7 @@ fn live_children_are_gathered_into_a_list_sized_once() {
     for count in [1, 2, 3, MOST / 2, MOST] {
         let mut subscribers: Subscribers = Subscribers::new();
         for node in &nodes[..count] {
-            let strong: NodeRef = node.__lithia_node().0;
+            let strong: NodeRef = node.__lithia_node().node;
             subscribers.insert(crate::engine::graph::ids::next_node_id(), SubNode::NODE, Arc::downgrade(&strong));
         }
         let live: Children = subscribers.live();
@@ -225,7 +229,7 @@ fn live_children_are_gathered_into_a_list_sized_once() {
     let mut subscribers: Subscribers = Subscribers::new();
     let linked: Vec<NodeId> = (0..8).map(|_: usize| crate::engine::graph::ids::next_node_id()).collect();
     for (id, node) in linked.iter().zip(&nodes) {
-        subscribers.insert(*id, SubNode::NODE, Arc::downgrade(&node.__lithia_node().0));
+        subscribers.insert(*id, SubNode::NODE, Arc::downgrade(&node.__lithia_node().node));
     }
     assert!(linked[..3].iter().all(|id: &NodeId| subscribers.remove(*id)));
     assert_eq!((subscribers.list.len(), subscribers.len()), (8, 5));

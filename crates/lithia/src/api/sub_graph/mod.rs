@@ -324,7 +324,7 @@ impl<N: Readable, F: SubNodes> SubGraph<N, F> {
     #[doc(hidden)]
     pub fn __lithia_field(&self) {
         if crate::expand::capture::active() {
-            crate::expand::capture::record(self.node.inner.__lithia_node().0, true);
+            crate::expand::capture::record(self.node.inner.__lithia_node().node, true);
         }
         self.subs.__lithia_field();
     }

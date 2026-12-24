@@ -183,14 +183,14 @@ pub struct Reclaimed<K: NodeValue>(pub(crate) TypedNodeRef<K>);
 
 impl<K: NodeValue> Reclaimed<K> {
     /// A new outside handle to the reclaimed derived node, which takes the creation's comparator.
-    pub fn derived(self, options: Options<K>, implicit: PickDefaultComparator<K>) -> DerivedHandle<K> {
-        self.adopt(options.or_implicit(implicit));
+    pub fn derived(self, options: Options<K>, default_comparator: PickDefaultComparator<K>) -> DerivedHandle<K> {
+        self.adopt(options.or_implicit(default_comparator));
         DerivedHandle::outside(&ValueLocation::Node(self.0.clone()))
     }
 
     /// A new outside handle to the reclaimed source node, which takes the creation's comparator.
-    pub fn source(self, options: Options<K>, implicit: PickDefaultComparator<K>) -> SourceHandle<K> {
-        self.adopt(options.or_implicit(implicit));
+    pub fn source(self, options: Options<K>, default_comparator: PickDefaultComparator<K>) -> SourceHandle<K> {
+        self.adopt(options.or_implicit(default_comparator));
         SourceHandle::outside(&ValueLocation::Node(self.0.clone()))
     }
 

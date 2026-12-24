@@ -65,8 +65,10 @@ impl<K: NodeValue> ValueLocation<K> {
     /// The handle `node!` takes as a dependency: an output's names its sub-node (spec §3.7 rule 7).
     pub(crate) fn handle(&self) -> NodeHandle {
         match self {
-            ValueLocation::Node(node) => NodeHandle(node.clone(), None, HandlePart::Value),
-            ValueLocation::Output(host, cell) => NodeHandle(host.clone(), Some(cell.index), HandlePart::Value),
+            ValueLocation::Node(node) => NodeHandle { node: node.clone(), output_index: None, part: HandlePart::Value },
+            ValueLocation::Output(host, cell) => {
+                NodeHandle { node: host.clone(), output_index: Some(cell.index), part: HandlePart::Value }
+            }
         }
     }
 

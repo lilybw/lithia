@@ -251,7 +251,7 @@ pub(crate) fn edges_of(deps: &[NodeHandle], given: Option<&[Vec<SubNode>]>) -> E
     }
     let mut edges: Edges = Edges::new();
     for (at, dep) in deps.iter().enumerate() {
-        let header: &Header = dep.0.header();
+        let header: &Header = dep.node.header();
         let parent: NodeId = header.id;
         match given {
             Some(lists) if !lists[at].is_empty() => {
@@ -264,7 +264,7 @@ pub(crate) fn edges_of(deps: &[NodeHandle], given: Option<&[Vec<SubNode>]>) -> E
             }
             Some(_) => edges.push(Edge { parent, sub_node: SubNode::NODE }),
             None => {
-                let sub_node: SubNode = match (dep.2, dep.1) {
+                let sub_node: SubNode = match (dep.part, dep.output_index) {
                     (HandlePart::State, _) => SubNode::STATE,
                     (HandlePart::Error, _) => SubNode::ERROR,
                     (HandlePart::Value, Some(output)) => SubNode::part_at(output),
