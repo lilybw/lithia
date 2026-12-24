@@ -17,7 +17,7 @@ use crate::engine::lifetime::support::counts::{
     Change, apply, count, flags_of, hold, is_anchor, looped, settle_later, settle_now,
 };
 use crate::engine::lifetime::support::flags::{BLOCKS, BY_CREATOR, CLAIMED, LIVE, LOOPED};
-use crate::engine::sync::{AtomicBool, Mutex};
+use crate::engine::sync::{AtomicBool, Mutex, MutexGuard};
 
 // Ages of trials, which decide which of two that meet goes on. Unique and only compared, never
 // waited on, so loom need not see them.
@@ -135,21 +135,19 @@ pub(super) fn needs_trial(node: &NodeRef) -> bool {
     }
     let outside = |other: &NodeRef| -> bool { flags_of(other.header()) & (LIVE | LOOPED) != LIVE | LOOPED };
     let supported = |other: &NodeRef| -> bool { flags_of(other.header()) & LIVE != 0 };
-    if header
-        .parents
-        .lock()
-        .as_ref()
-        .is_some_and(|parents: &Parents| parents.iter().any(|p: &NodeRef| supported(p) && outside(p)))
-    {
+    if header.lock_parents().is_some_and(|parents: MutexGuard<'_, Option<Parents>>| {
+        parents.as_ref().is_some_and(|parents: &Parents| parents.iter().any(|p: &NodeRef| supported(p) && outside(p)))
+    }) {
         return false;
     }
     if flags & BY_CREATOR != 0
-        && let Some(creator) = header.lifetime.held_by.lock().as_ref().and_then(WeakNodeRef::upgrade)
+        && let Some(creator) = header.holder()
         && outside(&creator)
     {
         return false;
     }
-    let writers: Vec<NodeRef> = header.lifetime.writers.lock().iter().filter_map(WeakNodeRef::upgrade).collect();
+    let mut writers: Vec<NodeRef> = Vec::new();
+    header.lifetime.live_writers_into(&mut writers);
     !writers.iter().any(|w: &NodeRef| supported(w) && outside(w))
 }
 
@@ -267,7 +265,7 @@ pub(super) fn claim(node: &NodeRef, trial: &Arc<Trial>) -> Claim {
                         sched.creations().filter(|m: &&NodeRef| flags_of(m.header()) & BY_CREATOR != 0).cloned(),
                     );
                     if sched.registered {
-                        out.extend(header.targets.iter().filter_map(WeakNodeRef::upgrade));
+                        out.extend(header.targets().iter().filter_map(WeakNodeRef::upgrade));
                     }
                     out.retain(|after: &NodeRef| looped(after.header()));
                 }

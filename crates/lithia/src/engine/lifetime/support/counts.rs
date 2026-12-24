@@ -9,7 +9,7 @@ use std::sync::atomic::Ordering;
 
 use crate::engine::graph::header::Header;
 
-use crate::engine::graph::node::{ChangeSender, NodeRef, WeakNodeRef};
+use crate::engine::graph::node::{AnyNode, ChangeSender, NodeRef, WeakNodeRef};
 
 use crate::engine::graph::sched::SchedGuard;
 use crate::engine::lifetime::support::flags::{BLOCKS, BY_CREATOR, INFLIGHT, LIVE, LOOPED};
@@ -91,7 +91,7 @@ pub(crate) fn raise_fallen(node: NodeRef) {
     let header: &Header = node.header();
     if !stale(header) && !looped(header) {
         // A fall that changes nothing still warns of a memo support keeps running unread.
-        check_unread(header);
+        check_unread(&*node);
         return;
     }
     settle_later(node, true);
@@ -213,7 +213,7 @@ pub(super) fn apply(
             }
         }
         if sched.registered {
-            for target in header.targets.iter().filter_map(WeakNodeRef::upgrade) {
+            for target in header.targets().iter().filter_map(WeakNodeRef::upgrade) {
                 add(&target.header().lifetime.edges, delta);
                 reached.push((target, !live));
             }
@@ -263,20 +263,22 @@ pub(crate) fn is_held(header: &Header) -> bool {
 }
 
 /// Warns if support keeps the node running as a memo that nothing reads; for when it loses a reader.
-pub(crate) fn check_unread(header: &Header) {
+pub(crate) fn check_unread(node: &dyn AnyNode) {
+    let header: &Header = node.header();
     // A node support cannot hold is never such a memo, and is answered without a lock (spec §10.1).
     if !header.lifetime.supportable {
         return;
     }
-    if let Some(site) = unread(header) {
+    if let Some(site) = unread(node) {
         crate::engine::diag::unread_memo(site);
     }
 }
 
 /// The site of a memo that support keeps running though nothing reads it, for the warning.
-pub(super) fn unread(header: &Header) -> Option<&'static crate::Site> {
-    if header.is_unit
-        || !header.targets.is_empty()
+pub(super) fn unread(node: &dyn AnyNode) -> Option<&'static crate::Site> {
+    let header: &Header = node.header();
+    if node.is_effect()
+        || !header.targets().is_empty()
         || header.lifetime.anchors.load(Ordering::SeqCst) & !RISING > 0
         || header.lifetime.captured.load(Ordering::SeqCst) > 0
         || !is_held(header)

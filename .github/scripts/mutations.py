@@ -61,8 +61,8 @@ MUTATIONS: list[Mutation] = [
     ),
     Mutation(
         "W4", "A `batches: WHOLE` node never running past its bound", "crates/lithia/src/engine/protocol/propagate.rs",
-        "        if sched.whole_deferred >= WHOLE_EPOCHS_BOUND {\n",
-        "        if sched.whole_deferred >= u32::MAX {\n",
+        "        if sched.body_run_state().whole_deferred >= WHOLE_EPOCHS_BOUND {\n",
+        "        if sched.body_run_state().whole_deferred >= u32::MAX {\n",
         "edge", "a_whole_batches_join_runs_once_input_has_kept_it_waiting_too_long",
     ),
     Mutation(
@@ -143,8 +143,8 @@ MUTATIONS: list[Mutation] = [
     ),
     Mutation(
         "K3", "A freed node cancelling its run without waking it", "crates/lithia/src/engine/lifetime/teardown.rs",
-        "            slot.shared.cancel();\n            slot.shared.wake();\n",
-        "            slot.shared.cancel();\n",
+        "                slot.shared.cancel();\n                slot.shared.wake();\n",
+        "                slot.shared.cancel();\n",
         "loom", "freeing_a_node_wakes_its_parked_run",
     ),
     Mutation(
@@ -155,7 +155,7 @@ MUTATIONS: list[Mutation] = [
     ),
     Mutation(
         "W6", "An absorbed change settling beside a superseded run's handover", "crates/lithia/src/engine/protocol/propagate.rs",
-        "        None => &sched.handover,\n",
+        "        None => &runs.handover,\n",
         "        None => return false,\n",
         "loom", "a_change_absorbed_by_a_superseded_run_waits_for_its_successor",
     ),
@@ -288,14 +288,14 @@ MUTATIONS: list[Mutation] = [
         "W12", "A wave framed again leaving its root's list, so `settled` misses the write while the link frames it",
         "crates/lithia/src/engine/graph/sched/waves.rs",
         "        taken\n    }\n",
-        "        self.waves.retain(|wave: &Wave| !wave.reframed);\n        taken\n    }\n",
+        "        unframed.waves.retain(|wave: &Wave| !wave.reframed);\n        taken\n    }\n",
         "loom", "a_node_an_unframed_write_has_yet_to_reach_is_not_quiet",
     ),
     Mutation(
         "W13", "Framing that meets an entry an uncounted release opened stopping there instead of upgrading it",
         "crates/lithia/src/engine/graph/sched/entries.rs",
-        "        let upgrade: bool = self.entries.get(&epoch.id).is_none_or(|entry: &Entry| !entry.framed);\n",
-        "        let upgrade: bool = self.entries.get(&epoch.id).is_none();\n",
+        "        let upgrade: bool = self.body_run_state().entries.get(&epoch.id).is_none_or(|entry: &Entry| !entry.framed);\n",
+        "        let upgrade: bool = self.body_run_state().entries.get(&epoch.id).is_none();\n",
         "loom", "case_n_a_join_created_under_an_unframed_write",
     ),
     Mutation(
@@ -315,15 +315,15 @@ MUTATIONS: list[Mutation] = [
     Mutation(
         "W16", "Every unframed write pruning its root's whole wave list, so a burst checks waves a quadratic number of times",
         "crates/lithia/src/engine/graph/sched/waves.rs",
-        "        self.prune_waves();\n        self.waves.push(wave);\n",
-        "        self.waves.retain(|wave: &Wave| wave.under_way().is_some());\n        self.waves.push(wave);\n",
+        "        unframed.prune();\n        unframed.waves.push(wave);\n",
+        "        unframed.waves.retain(|wave: &Wave| wave.under_way().is_some());\n        unframed.waves.push(wave);\n",
         "lib", "a_burst_of_unframed_writes_checks_each_wave_a_few_times",
     ),
     Mutation(
         "W17", "Settled waves left listed behind one still under way",
         "crates/lithia/src/engine/graph/sched/waves.rs",
-        "        if self.waves.len() >= 2 * self.waves_floor.max(4) {\n",
-        "        if false && self.waves.len() >= 2 * self.waves_floor.max(4) {\n",
+        "        if self.waves.len() >= 2 * self.floor.max(4) {\n",
+        "        if false && self.waves.len() >= 2 * self.floor.max(4) {\n",
         "lib", "settled_waves_behind_one_under_way_go",
     ),
     Mutation(
@@ -336,8 +336,9 @@ MUTATIONS: list[Mutation] = [
     Mutation(
         "W19", "An uncounted release dropped at a child whose last run absorbed its change and has released",
         "crates/lithia/src/engine/protocol/propagate.rs",
-        "                                && (sched.owes_any() || header.version.load(Ordering::SeqCst) > stamp))\n",
-        "                                && sched.owes_any())\n",
+        "                                    && (sched.body_run_state().owes_any()\n"
+        "                                        || header.version.load(Ordering::SeqCst) > stamp))\n",
+        "                                    && sched.body_run_state().owes_any())\n",
         "loom", "a_change_absorbed_by_a_released_run_reaches_the_end_of_the_chain",
     ),
     Mutation(
@@ -350,15 +351,15 @@ MUTATIONS: list[Mutation] = [
     Mutation(
         "W21", "A commit taking its stamp after the cell's lock is released, so a run reads the value before it",
         "crates/lithia/src/engine/graph/node.rs",
-        "        let stamp: Stamp = self.replace(next, shared, displaced, || stamp_version(header, changed));\n",
-        "        let stamp: Stamp = { self.replace(next, shared, displaced, || Stamp::NONE); stamp_version(header, changed) };\n",
+        "    let stamp: Stamp = replace(cell, next, shared, displaced, || stamp_version(header, changed));\n",
+        "    let stamp: Stamp = { replace(cell, next, shared, displaced, || Stamp::NONE); stamp_version(header, changed) };\n",
         "loom", "a_change_read_as_it_lands_reaches_the_end_of_the_chain",
     ),
     Mutation(
         "W22", "A node reflowed from its own body seeded like any derived node, so it reruns as a cut writer",
         "crates/lithia/src/engine/protocol/deliver.rs",
-        "    node.header().kind == Kind::Derived && writer != Some(node.header().writer)\n",
-        "    node.header().kind == Kind::Derived\n",
+        "    node.header().is_derived() && writer != Some(node.header().writer)\n",
+        "    node.header().is_derived()\n",
         "validation", "case_w_reflow_from_its_own_body",
     ),
     Mutation(
@@ -381,7 +382,7 @@ MUTATIONS: list[Mutation] = [
         "W25", "An async source's run start decided outside its write lock, so it enters `Pending` after the success "
         "of the write that stops it, and its end stabilizes `Ready` for no child",
         "crates/lithia/src/engine/protocol/lifecycle.rs",
-        "    let write: Option<MutexGuard<'_, ()>> = (header.kind == Kind::AsyncSource).then(|| header.write.lock());\n",
+        "    let write: Option<MutexGuard<'_, ()>> = header.is_async_source().then(|| header.write.lock());\n",
         "    let write: Option<MutexGuard<'_, ()>> = None;\n",
         "loom", "a_block_failing_while_written_ends_stabilized_as_it_holds",
     ),
@@ -465,8 +466,8 @@ MUTATIONS: list[Mutation] = [
     Mutation(
         "P11", "An item ending `Pending` but keeping the error, so an equal item after a failure clears none (spec §3.4)",
         "crates/lithia/src/engine/graph/node.rs",
-        "        if let CommitOrigin::Item(_) = commit {\n            header.succeed(phase::PENDING);\n        }\n        if equal {",
-        "        if let CommitOrigin::Item(_) = commit {\n            header.clear_bits(phase::PENDING);\n        }\n        if equal {",
+        "    if let CommitOrigin::Item(_) = commit {\n        header.succeed(phase::PENDING);\n    }\n    if equal {",
+        "    if let CommitOrigin::Item(_) = commit {\n        header.clear_bits(phase::PENDING);\n    }\n    if equal {",
         "edge", "an_equal_item_and_a_write_are_successes_that_clear_the_error",
     ),
     Mutation(
@@ -1237,8 +1238,8 @@ MUTATIONS: list[Mutation] = [
     Mutation(
         "E2", "A write to a host-node's own value is a run that supersedes its body",
         "crates/lithia/src/engine/graph/node.rs",
-        "            if !host {\n                // A write is a run whose only item is the new value: a success",
-        "            if true {\n                // A write is a run whose only item is the new value: a success",
+        "        if !host {\n            // A write is a run whose only item is the new value: a success",
+        "        if true {\n            // A write is a run whose only item is the new value: a success",
         "edge", "a_write_to_a_feeds_own_value_never_stops_it",
     ),
     Mutation(
@@ -1258,7 +1259,7 @@ MUTATIONS: list[Mutation] = [
     Mutation(
         "E5", "A source host-node comparing an emit as it is made, before a write that commits ahead of it",
         "crates/lithia/src/engine/run/future.rs",
-        "            let derived: bool = typed.header.kind == crate::engine::graph::header::Kind::Derived;\n",
+        "            let derived: bool = header.is_derived();\n",
         "            let derived: bool = true;\n",
         "edge", "an_emit_replaces_a_write_made_before_its_poll_ended",
     ),
@@ -1359,8 +1360,8 @@ MUTATIONS: list[Mutation] = [
     Mutation(
         "I7", "A keyed lookup ignoring what the creation reads of each parent, so a node reading one output of a "
         "host-node is refreshed to read another and never reruns on it", "crates/lithia/src/engine/protocol/reclaim.rs",
-        "            && (candidate.keyed.reads_given || same_reads(candidate, masks))\n",
-        "            && (candidate.keyed.reads_given || true)\n",
+        "            && (candidate.reads_given() || same_reads(candidate, masks))\n",
+        "            && (candidate.reads_given() || true)\n",
         "edge", "a_dependency_moved_to_another_output_of_one_host_node_makes_a_new_node",
     ),
     Mutation(
@@ -1578,8 +1579,8 @@ MUTATIONS: list[Mutation] = [
     Mutation(
         "N101", "A keyed node a crate gave masks reclaimed unchanged when its captures are equal and its masks are not",
         "crates/lithia/src/expand/keyed.rs",
-        "    if node.header.keyed.reads_given && !same_reads(&node.header, masks) {\n",
-        "    if false && node.header.keyed.reads_given && !same_reads(&node.header, masks) {\n",
+        "    if node.header().reads_given() && !same_reads(node.header(), masks) {\n",
+        "    if false && node.header().reads_given() && !same_reads(node.header(), masks) {\n",
         "edge", "a_keyed_node_with_equal_captures_a_crate_gives_other_masks_is_made_anew",
     ),
     Mutation(

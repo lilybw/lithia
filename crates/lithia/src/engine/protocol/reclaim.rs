@@ -13,12 +13,13 @@ use tokio::runtime::Handle;
 use crate::NodeValue;
 use crate::api::options::{Equals, Policies};
 use crate::engine::context;
-use crate::engine::graph::header::{Header, Kind};
+use crate::engine::graph::header::Header;
 use crate::engine::graph::ids::{NodeId, RunId};
 use crate::engine::graph::keyed::{Inputs, KeyDetector, ReadMasks, has_key, same_reads};
 use crate::engine::graph::node::{BodySlot, NodeRef, TypedNodeRef};
+use crate::engine::graph::parts::Keyed;
 use crate::engine::graph::place::Place;
-use crate::engine::graph::sched::SchedGuard;
+use crate::engine::graph::sched::{CreatorState, SchedGuard};
 use crate::engine::lifetime::handles::SharedLease;
 use crate::engine::lifetime::{drops, support};
 use crate::engine::protocol::{after_unlock, batch, lifecycle};
@@ -30,11 +31,10 @@ pub(crate) fn creator() -> Option<NodeRef> {
     run.node.upgrade()
 }
 
-/// Reclaims the creator's held-over node with this key, site, kind, value type, policies, parents and reads of them
-/// (`masks`) into the current generation's keyed set (spec §10.1, Keyed nodes).
+/// Reclaims the creator's held-over node with this key, site, value type, policies, parents and reads of them
+/// (`masks`) into the current generation's keyed set; the site decides its parts (spec §10.1, Keyed nodes).
 pub(crate) fn reclaim(
     key: KeyDetector<'_>,
-    kind: Kind,
     value_type: TypeId,
     shape: &Policies,
     parent_ids: &[NodeId],
@@ -45,13 +45,12 @@ pub(crate) fn reclaim(
     let header: &Header = creator.header();
     let fits = |candidate: &Header| -> bool {
         std::ptr::eq(candidate.site, site)
-            && candidate.kind == kind
-            && candidate.value_type == value_type
+            && candidate.keyed().is_some_and(|keyed: &Keyed| keyed.value_type == value_type)
             && candidate.shape == *shape
             && !candidate.is_ghost()
-            && *candidate.parent_ids == *parent_ids
+            && *candidate.parent_ids() == *parent_ids
             // Its parents' subscriber entries hold what it reads of each, so a refresh cannot change it.
-            && (candidate.keyed.reads_given || same_reads(candidate, masks))
+            && (candidate.reads_given() || same_reads(candidate, masks))
     };
     loop {
         let (candidates, created): (Vec<NodeRef>, Vec<NodeRef>) = {
@@ -59,7 +58,12 @@ pub(crate) fn reclaim(
             if guard.closed {
                 return None;
             }
-            (guard.holdover.bucket(hash, fits), guard.keyed.bucket(hash, |_: &Header| true))
+            match guard.creations.as_deref() {
+                Some(creations) => {
+                    (creations.holdover.bucket(hash, fits), creations.keyed.bucket(hash, |_: &Header| true))
+                }
+                None => (Vec::new(), Vec::new()),
+            }
         };
         // Keys are compared with the scheduling lock released, as they run user code.
         let duplicate: bool = created.iter().any(|node: &NodeRef| has_key(node, hash, value));
@@ -72,10 +76,11 @@ pub(crate) fn reclaim(
                     return None;
                 }
                 // A candidate gone meanwhile is looked for again.
-                let Some(taken) = guard.holdover.take(hash, node.header().id) else {
+                let creations: &mut CreatorState = guard.creations_mut();
+                let Some(taken) = creations.holdover.take(hash, node.header().id) else {
                     continue;
                 };
-                guard.keyed.insert(taken.clone());
+                creations.keyed.insert(taken.clone());
                 Some(taken)
             }
         };
@@ -93,7 +98,10 @@ pub(crate) fn unclaim(node: &NodeRef) {
     let released: Option<NodeRef> = creator.as_ref().and_then(|creator: &NodeRef| {
         let mut guard: SchedGuard<'_> = creator.header().lock_sched();
         guard.lose_creations();
-        let removed: Option<NodeRef> = guard.keyed.remove(node.header().id);
+        let removed: Option<NodeRef> = guard
+            .creations
+            .as_deref_mut()
+            .and_then(|creations: &mut CreatorState| creations.keyed.remove(node.header().id));
         if let Some(removed) = removed.as_ref() {
             support::edges::creation_lost(removed.header());
         }
@@ -106,7 +114,7 @@ pub(crate) fn unclaim(node: &NodeRef) {
 
 /// Its creator's run has reclaimed `node`, refreshed if need be: it may run again (spec §7.2).
 pub(crate) fn decided<K: NodeValue>(node: &TypedNodeRef<K>) {
-    node.header.keyed.undecided.store(false, std::sync::atomic::Ordering::SeqCst);
+    node.header().set_undecided(false);
     let erased: NodeRef = node.clone();
     after_unlock::resume(&erased);
 }
@@ -121,39 +129,46 @@ pub(crate) fn refresh<K: NodeValue>(
     equals: Option<Equals<K>>,
     lease: Option<SharedLease>,
 ) {
-    let header: &Header = &node.header;
-    support::rise::add_anchors(header, 1, || node.clone());
-    let runtime: Option<&Handle> = header.runtime.as_ref();
+    let header: &Header = node.header();
+    support::rise::add_anchors(header, 1, || -> NodeRef { node.clone() });
+    let runtime: Option<&Handle> = header.runtime();
     if let Some(old) = node.adopt_equals(equals) {
         old.release(runtime);
     }
-    match header.kind {
-        Kind::Source => {
-            // A write the node's `equals` may still find equal; a ghost is left alone.
-            let _ = Place::Node(node.clone()).write(false, move |_: &K| value);
-            inputs.release(runtime);
-            return;
-        }
-        Kind::Derived => {}
-        Kind::AsyncSource => {
-            // The running block stops, and the new one runs under the next run id.
-            let next: RunId = header.runs.advance(Ordering::SeqCst);
-            header.block_run.store(next, Ordering::SeqCst);
-        }
+    if !header.has_body() {
+        // A write the node's `equals` may still find equal; a ghost is left alone.
+        let _ = Place::Node(node.clone()).write(false, move |_: &K| value);
+        inputs.release(runtime);
+        return;
     }
-    let old: BodySlot<K> = std::mem::replace(&mut node.code.lock().body, body);
-    let old_inputs: Option<Inputs> = header.keyed.inputs.lock().replace(inputs);
+    if let Some(block) = header.block() {
+        // An async source's running block stops, and the new one runs under the next run id.
+        let next: RunId = header.runs.advance(Ordering::SeqCst);
+        block.block_run.store(next, Ordering::SeqCst);
+    }
+    let old: BodySlot<K> = match node.code() {
+        Some(code) => std::mem::replace(&mut code.lock().body, body),
+        None => body,
+    };
+    let old_inputs: Option<Inputs> = match header.keyed() {
+        Some(keyed) => keyed.captured.lock().replace(inputs),
+        None => Some(inputs),
+    };
     let erased: NodeRef = node.clone();
-    if header.kind == Kind::AsyncSource {
+    if header.is_async_source() {
         lifecycle::kill_run(&erased);
         // The old block stops: what it moved out counts from now on.
-        let old: Option<SharedLease> = std::mem::replace(&mut *header.lifetime.lease.lock(), lease);
+        let old: Option<SharedLease> = match header.block() {
+            Some(block) => std::mem::replace(&mut *block.lease.lock(), lease),
+            None => lease,
+        };
         if let Some(old) = old {
             old.end();
         }
     }
     // A run the node owes already, gated until now, runs the new body: no rerun is needed for it.
-    let owed: bool = header.kind == Kind::Derived && header.lock_sched().owes_a_run();
+    let owed: bool = header.is_derived()
+        && header.lock_sched().run_state().is_some_and(crate::engine::graph::sched::RunSchedule::owes_a_run);
     if !owed {
         batch::record_refresh(&erased);
     }
@@ -170,7 +185,7 @@ pub(crate) fn refresh<K: NodeValue>(
 /// A reclaimed node keeps its lineage, which the creator's next run then finds too.
 pub(crate) fn keep_lineage(header: &Header) {
     let creator: Option<NodeRef> = creator();
-    if let (Some(creator), Some(lineage), Some(key)) = (creator, &header.lineage, &header.keyed.key) {
+    if let (Some(creator), Some(lineage), Some(key)) = (creator, header.lineage(), header.key()) {
         creator.header().lineage_root().keep_keyed(std::ptr::from_ref(header.site).addr(), key.hash, lineage);
     }
 }

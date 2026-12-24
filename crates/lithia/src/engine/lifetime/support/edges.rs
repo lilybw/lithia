@@ -63,7 +63,7 @@ pub(crate) fn add_writer(node: &NodeRef, targets: &[NodeRef]) {
         sched.registered = true;
         let live: bool = flags_of(node.header()) & LIVE != 0;
         for target in targets {
-            target.header().lifetime.writers.lock().push(Arc::downgrade(node));
+            target.header().lifetime.writers.lock().get_or_insert_with(Box::default).push(Arc::downgrade(node));
             if live {
                 add(&target.header().lifetime.edges, 1);
                 reached.push(target.clone());
@@ -81,7 +81,7 @@ pub(crate) fn writer_freed(header: &Header, registered: bool) {
     if !registered || flags_of(header) & LIVE == 0 {
         return;
     }
-    for target in header.targets.iter().filter_map(WeakNodeRef::upgrade) {
+    for target in header.targets().iter().filter_map(WeakNodeRef::upgrade) {
         add(&target.header().lifetime.edges, -1);
         crate::engine::lifetime::op::count_falls(1);
         settle_later(target, true);
@@ -94,7 +94,7 @@ pub(crate) fn scope(node: &NodeRef) {
     let _op: Operation = crate::engine::lifetime::op::enter();
     let header: &Header = node.header();
     header.lifetime.scoped.store(true, Ordering::SeqCst);
-    let creator: Option<NodeRef> = header.lifetime.held_by.lock().take().and_then(|weak: WeakNodeRef| weak.upgrade());
+    let creator: Option<NodeRef> = header.hold_in(None).and_then(|weak: WeakNodeRef| weak.upgrade());
     let released: Option<NodeRef> = creator.as_ref().and_then(|creator: &NodeRef| {
         let mut sched: SchedGuard<'_> = creator.header().lock_sched();
         let removed: Option<NodeRef> = sched.remove_creation(header.id);
@@ -149,7 +149,7 @@ pub(crate) fn release_generation(members: Vec<NodeRef>) {
     }
     let _op: Operation = crate::engine::lifetime::op::enter();
     for member in members {
-        *member.header().lifetime.held_by.lock() = None;
+        let _: Option<WeakNodeRef> = member.header().hold_in(None);
         crate::engine::lifetime::op::defer_resume(&member);
         if lost_creator(member.header()) {
             settle_later(member, true);

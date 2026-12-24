@@ -13,7 +13,7 @@ use crate::engine::graph::ids::{EpochId, NodeId, Stamp};
 use crate::engine::graph::node::{Children, NodeRef};
 use crate::engine::graph::sched::entries::{Entries, Entry};
 use crate::engine::graph::sched::run_slot::{RunSlot, Served};
-use crate::engine::graph::sched::{LetGo, Sched, SchedGuard};
+use crate::engine::graph::sched::{LetGo, RunSchedule, Sched, SchedGuard};
 use crate::engine::graph::sets::WriterSet;
 use crate::engine::protocol::propagate::{Carry, CutRerun, release_children, rerun_cut};
 use crate::engine::run::control::RunControl;
@@ -310,8 +310,11 @@ pub(crate) fn drain_deferred(mut work: AfterUnlock) -> Tokens {
 /// Queues a run of an idle node that has work left, as one its creator gated; true if it did.
 pub(super) fn queue_if_runnable(node: &NodeRef) -> bool {
     let mut guard: SchedGuard<'_> = node.header().lock_sched();
-    let ready: bool = !guard.handover.is_empty() || guard.entries.values().any(|entry: &Entry| entry.is_ready());
-    let queue: bool = ready && guard.run.is_none() && !guard.queued && !node.header().is_ghost();
+    // A plain source has no run state, and nothing to run.
+    let ready: bool = guard.run_state().is_some_and(|runs: &RunSchedule| {
+        runs.run.is_none() && (!runs.handover.is_empty() || runs.entries.values().any(|entry: &Entry| entry.is_ready()))
+    });
+    let queue: bool = ready && !guard.queued && !node.header().is_ghost();
     if queue {
         guard.queued = true;
     }
@@ -329,10 +332,14 @@ pub(crate) fn resume(node: &NodeRef) {
 
 /// Hands the nodes this creator gated to `work`, to start again; they gate again if it still decides them.
 pub(super) fn wake_gated(sched: &mut Sched, work: &mut AfterUnlock) {
-    if sched.gated.is_empty() {
+    let Some(creations) = sched.creations.as_deref_mut() else {
+        return;
+    };
+    if creations.gated.is_empty() {
         return;
     }
-    work.resumes.extend(sched.gated.drain(..).map(|(_, weak): (NodeId, crate::engine::graph::node::WeakNodeRef)| weak));
+    work.resumes
+        .extend(creations.gated.drain(..).map(|(_, weak): (NodeId, crate::engine::graph::node::WeakNodeRef)| weak));
 }
 
 #[cfg(test)]
@@ -342,7 +349,7 @@ mod tests {
     use crate::api::options::{Options, Policies};
     use crate::api::site::SiteCounter;
     use crate::engine::graph::ids::RunId;
-    use crate::engine::graph::node::{Node, WeakNodeRef};
+    use crate::engine::graph::node::WeakNodeRef;
     use crate::engine::graph::sched::run_slot::ServedList;
     use crate::engine::graph::scope::Scope;
     use crate::expand::options::DefaultComparator;
@@ -361,9 +368,14 @@ mod tests {
         crate::expand::create::source(&SITE, 0, Options::new(Policies::new()), |_: DefaultComparator<u32>| None)
     }
 
+    /// A node with a body but no code, which needs no runtime, whose references the tests count.
+    fn node_with_body_and_no_code() -> SourceHandle<u32> {
+        crate::expand::create::node_with_body_and_no_code(&SITE, &[], Policies::new())
+    }
+
     /// A run's control for no node, whose references the tests count.
     fn control() -> Arc<RunControl> {
-        let node: WeakNodeRef = std::sync::Weak::<Node<u32>>::new();
+        let node: WeakNodeRef = crate::engine::graph::node::dangling();
         Arc::new(RunControl::new(node, None, Scope::new(), RunId::NONE))
     }
 
@@ -379,7 +391,7 @@ mod tests {
         fn new() -> Counted {
             let scope: Arc<Scope> = Scope::new();
             let epochs: [Arc<Epoch>; 3] = std::array::from_fn(|_: usize| Epoch::root(&scope));
-            Counted { node: source(), controls: [control(), control()], scope, epochs }
+            Counted { node: node_with_body_and_no_code(), controls: [control(), control()], scope, epochs }
         }
 
         fn node(&self) -> NodeRef {
@@ -606,10 +618,10 @@ mod tests {
                 if let Some(due) = due {
                     let entry: Entry = ready(due);
                     let epoch: EpochId = entry.epoch.id;
-                    sched.entries.get_or_insert_with(epoch, || entry);
+                    sched.body_run_state().entries.get_or_insert_with(epoch, || entry);
                 }
                 if handover {
-                    sched.handover.push(Served {
+                    sched.body_run_state().handover.push(Served {
                         epoch: Epoch::root(&scope),
                         writers: WriterSet::default(),
                         tokens: 0,
@@ -619,7 +631,7 @@ mod tests {
                     });
                 }
                 if run {
-                    sched.run = Some(RunSlot {
+                    sched.body_run_state().run = Some(RunSlot {
                         id: RunId::NONE,
                         shared: counted.controls[0].clone(),
                         served: ServedList::new(),
@@ -634,8 +646,8 @@ mod tests {
             assert_eq!(queue_if_runnable(&node), queues, "{due:?} {handover} {run} {queued} {ghost}");
             assert_eq!(node.header().lock_sched().queued, queued || queues);
             let mut sched: SchedGuard<'_> = node.header().lock_sched();
-            sched.run = None;
-            sched.entries = Default::default();
+            sched.body_run_state().run = None;
+            sched.body_run_state().entries = Default::default();
         }
     }
 
@@ -643,14 +655,14 @@ mod tests {
     fn the_nodes_a_creator_gated_are_handed_on_to_start_again() {
         let counted: Counted = Counted::new();
         let node: NodeRef = counted.node();
-        let mut sched: Sched = Sched::new(false);
+        let mut sched: Box<Sched> = Sched::with_run_state();
         let mut work: AfterUnlock = AfterUnlock::default();
         wake_gated(&mut sched, &mut work);
         assert!(work.resumes.is_empty());
-        sched.gated.push((node.header().id, Arc::downgrade(&node)));
+        sched.creations_mut().gated.push((node.header().id, Arc::downgrade(&node)));
         wake_gated(&mut sched, &mut work);
         assert_eq!(work.resumes.len(), 1);
-        assert!(sched.gated.is_empty());
+        assert!(sched.creations_mut().gated.is_empty());
         work.resumes.clear();
         drain(work);
     }

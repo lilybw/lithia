@@ -27,7 +27,7 @@ pub(crate) fn link(node: &NodeRef, parents: &[&NodeRef]) -> bool {
     // A join or a `batches: WHOLE` node ends its roots' cut-off; a write already under way there is
     // framed again, so this node waits for its parents in it as framing would have made it (Case N).
     let header: &Header = node.header();
-    let joins: bool = header.parent_ids.len() > 1 || header.shape.whole_batches();
+    let joins: bool = header.parent_ids().len() > 1 || header.shape.whole_batches();
     for parent in parents {
         let Some(root) = chain_root(parent) else {
             continue;
@@ -124,24 +124,28 @@ fn link_entries(node: &NodeRef, parents: &[&NodeRef]) -> bool {
             parent_sched.subscribers.insert(header.id, weak.clone(), reads_of(header, parent_header.id));
             crate::engine::lifetime::support::edges::linked(header, parent_header);
             // An uncounted obligation releases this node anyway; the write's wave is framed again.
-            let mut list: Epochs = parent_sched
-                .entries
-                .values()
-                .filter(|entry: &&Entry| entry.framed)
-                .map(|entry: &Entry| entry.epoch.clone())
-                .collect();
-            let owed = |s: &&Served| !s.released && s.framed;
-            if let Some(slot) = &parent_sched.run {
-                list.extend(slot.served.iter().filter(owed).map(|s: &Served| s.epoch.clone()));
+            // A plain source parent has no run state: no entry, run or handover to reach this node through.
+            let mut list: Epochs = Epochs::new();
+            if let Some(runs) = parent_sched.run_state() {
+                list.extend(
+                    runs.entries
+                        .values()
+                        .filter(|entry: &&Entry| entry.framed)
+                        .map(|entry: &Entry| entry.epoch.clone()),
+                );
+                let owed = |s: &&Served| !s.released && s.framed;
+                if let Some(slot) = &runs.run {
+                    list.extend(slot.served.iter().filter(owed).map(|s: &Served| s.epoch.clone()));
+                }
+                list.extend(runs.handover.iter().filter(owed).map(|s: &Served| s.epoch.clone()));
             }
-            list.extend(parent_sched.handover.iter().filter(owed).map(|s: &Served| s.epoch.clone()));
             list
         };
         let Some(index) = header.parent_index(parent_header.id) else {
             continue;
         };
         for epoch in epochs {
-            let entry: &mut Entry = guard.entries.get_or_insert_with(epoch.id, || {
+            let entry: &mut Entry = guard.body_run_state().entries.get_or_insert_with(epoch.id, || {
                 epoch.open_token();
                 Entry::new(epoch.clone())
             });
@@ -173,14 +177,15 @@ pub(super) fn standing(node: &NodeRef, creator: Option<&NodeRef>) -> Standing {
     };
     let header: &Header = node.header();
     let mut guard: SchedGuard<'_> = creator.header().lock_sched();
-    if header.lifetime.held_by.lock().is_none() {
+    if !header.is_held() {
         return Standing::Free;
     }
     if header.is_ghost() || !guard.decides(header) {
         return Standing::Kept;
     }
-    if !guard.gated.iter().any(|(id, _): &(NodeId, crate::engine::graph::node::WeakNodeRef)| *id == header.id) {
-        guard.gated.push((header.id, Arc::downgrade(node)));
+    let gated: &mut Vec<(NodeId, crate::engine::graph::node::WeakNodeRef)> = &mut guard.creations_mut().gated;
+    if !gated.iter().any(|(id, _): &(NodeId, crate::engine::graph::node::WeakNodeRef)| *id == header.id) {
+        gated.push((header.id, Arc::downgrade(node)));
     }
     Standing::Gated
 }
@@ -221,7 +226,10 @@ mod tests {
         let framed: Vec<(NodeRef, Children, Stamp)> = reframe_for_seed(&child, &epoch, &mut work);
         assert_eq!(framed.len(), 1);
         assert_eq!((framed[0].1.len(), framed[0].2), (1, stamp));
-        assert!(child.header().lock_sched().entries.get(&epoch.id).is_some(), "the reader waits in the epoch");
+        assert!(
+            child.header().lock_sched().body_run_state().entries.get(&epoch.id).is_some(),
+            "the reader waits in the epoch"
+        );
         let again: Vec<(NodeRef, Children, Stamp)> = reframe_for_seed(&child, &epoch, &mut work);
         assert!(again.is_empty(), "once");
         // The delivery releases it counted, as it would.
@@ -235,7 +243,7 @@ mod tests {
         let children: Children = root.header().subscribers();
         let wave: Wave = root.header().lock_sched().take_waves(Some(other.id)).pop().expect("the wave");
         reframe(&root, &children, wave);
-        assert!(child.header().lock_sched().entries.get(&other.id).is_some());
+        assert!(child.header().lock_sched().body_run_state().entries.get(&other.id).is_some());
         assert!(child.header().lock_sched().queued, "released with the write's stamp");
     }
 

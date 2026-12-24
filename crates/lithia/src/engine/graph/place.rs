@@ -32,7 +32,7 @@ impl<K: NodeValue> Place<K> {
     /// The header of the node that schedules it: the node, or the output's host-node.
     pub(crate) fn header(&self) -> &Header {
         match self {
-            Place::Node(node) => &node.header,
+            Place::Node(node) => node.header(),
             Place::Output(host, _) => host.header(),
         }
     }
@@ -40,7 +40,7 @@ impl<K: NodeValue> Place<K> {
     /// Its identity: the node's, or the output's own, since an output is a node to whoever uses it (spec §3.7 rule 1).
     pub(crate) fn id(&self) -> NodeId {
         match self {
-            Place::Node(node) => node.header.id,
+            Place::Node(node) => node.header().id,
             Place::Output(_, cell) => cell.id,
         }
     }
@@ -73,7 +73,7 @@ impl<K: NodeValue> Place<K> {
     /// The cell that holds the value: the node's own, or the output's.
     pub(crate) fn cell(&self) -> &ValueCell<K> {
         match self {
-            Place::Node(node) => &node.value,
+            Place::Node(node) => node.value(),
             Place::Output(_, cell) => &cell.value,
         }
     }

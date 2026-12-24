@@ -9,8 +9,8 @@ use crate::Site;
 use crate::engine::graph::epoch::Epoch;
 use crate::engine::graph::ids::{EpochId, Stamp};
 use crate::engine::graph::node::Children;
-use crate::engine::graph::sched::Sched;
 use crate::engine::graph::sched::run_slot::Served;
+use crate::engine::graph::sched::{RunSchedule, Sched};
 use crate::engine::graph::sets::{ParentMask, WriterSet};
 
 /// A node's open entries in ascending epoch order; most nodes hold none or one at a time.
@@ -172,15 +172,15 @@ impl Sched {
     /// The entry for `epoch`, framed, opened with one of its tokens if there is none; with the children
     /// to frame in it unless an entry or a run owing the epoch counted them already (spec §7.2).
     pub(crate) fn open_entry(&mut self, epoch: &Arc<Epoch>) -> (&mut Entry, Option<Children>) {
-        let opened: bool = !self.entries.contains_key(&epoch.id);
+        let opened: bool = !self.body_run_state().entries.contains_key(&epoch.id);
         if opened {
             epoch.open_token();
         }
         // An entry an uncounted release opened, and a run owing the epoch through one, counted no
         // child: framing marks them framed and goes on below (spec §7.2, Framing).
-        let upgrade: bool = self.entries.get(&epoch.id).is_none_or(|entry: &Entry| !entry.framed);
+        let upgrade: bool = self.body_run_state().entries.get(&epoch.id).is_none_or(|entry: &Entry| !entry.framed);
         let framed: Option<Children> = if upgrade {
-            let counted: Option<bool> = self.owed_mut(epoch.id).map(|record: &mut Served| {
+            let counted: Option<bool> = self.body_run_state().owed_mut(epoch.id).map(|record: &mut Served| {
                 let was: bool = record.framed;
                 record.framed = true;
                 was
@@ -189,7 +189,8 @@ impl Sched {
         } else {
             None
         };
-        let entry: &mut Entry = self.entries.get_or_insert_with(epoch.id, || Entry::new(epoch.clone()));
+        let entry: &mut Entry =
+            self.body_run_state().entries.get_or_insert_with(epoch.id, || Entry::new(epoch.clone()));
         if upgrade && !opened {
             // Decided again once its children are framed, so no run releases them before.
             entry.due.remove(RunReason::RUNNABLE);
@@ -197,7 +198,9 @@ impl Sched {
         entry.framed = true;
         (entry, framed)
     }
+}
 
+impl RunSchedule {
     /// The entry for `epoch`, opened by an uncounted release with one of its tokens if there is none;
     /// framed only if a run owing the epoch counted its children (spec §7.2, Releasing).
     pub(crate) fn open_unframed(&mut self, epoch: &Arc<Epoch>) -> &mut Entry {

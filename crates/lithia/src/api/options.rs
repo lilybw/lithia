@@ -9,7 +9,8 @@ use std::sync::Arc;
 
 use crate::NodeValue;
 use crate::engine::graph::keyed::Inputs;
-use crate::expand::keyed::{KeyArg, Keyed, Reclaim};
+use crate::engine::graph::parts::{Keyed, NotKeyed, OptionalPart};
+use crate::expand::keyed::{GivenKey, KeyArg, Reclaim};
 use crate::expand::options::{DefaultComparator, PickEquals};
 
 /// Defines an option's module: its opaque policy type, the constants that are its only values, and
@@ -207,12 +208,13 @@ impl Policies {
     }
 }
 
-/// Options of one node, as resolved by `node!`.
+/// Options of one node, as resolved by `node!`; `Key` says by its type whether the `key` option was given.
 #[doc(hidden)]
-pub struct Options<K> {
+pub struct Options<K, Key = NoKey> {
     pub(crate) equals: Option<Equals<K>>,
     pub(crate) shape: Policies,
-    pub(crate) keyed: Option<Keyed>,
+    /// The key and what the lookup by it found, if the `key` option was given (spec §4.7).
+    pub(crate) keyed: Key,
     /// The node's sub-node count; its comparator tells them apart (spec §7.6).
     pub(crate) sub_nodes: Option<u8>,
     /// The sub-nodes read of each dependency, in the order the dependencies are given (spec §7.6); two
@@ -220,12 +222,59 @@ pub struct Options<K> {
     pub(crate) reads: Option<smallvec::SmallVec<[SubNodeSet; 2]>>,
 }
 
+/// Options without the `key` option.
+#[doc(hidden)]
+pub struct NoKey;
+
+/// Options with the `key` option: the key, and what the lookup by it found (spec §4.7).
+#[doc(hidden)]
+pub struct KeyGiven(pub(crate) GivenKey);
+
+/// Whether a node's options give the `key` option, as a type: the record's `Keyed` part or `NotKeyed` (spec §4.7, §5).
+/// `fn create<K, Key: KeyOption>(options: Options<K, Key>)`
+#[doc(hidden)]
+pub trait KeyOption: Send + 'static {
+    /// The record's key part: `Keyed` with a key, `NotKeyed` without.
+    type RecordPart: OptionalPart<Keyed> + Sync;
+    /// The key and what the lookup by it found, if given.
+    fn into_given(self) -> Option<KeyGiven>;
+}
+
+impl KeyOption for NoKey {
+    type RecordPart = NotKeyed;
+
+    #[inline]
+    fn into_given(self) -> Option<KeyGiven> {
+        None
+    }
+}
+
+impl KeyOption for KeyGiven {
+    type RecordPart = Keyed;
+
+    #[inline]
+    fn into_given(self) -> Option<KeyGiven> {
+        Some(self)
+    }
+}
+
 impl<K> Options<K> {
     /// Starts from `shape`, with no comparator and no key.
     pub fn new(shape: Policies) -> Self {
-        Options { equals: None, shape, keyed: None, sub_nodes: None, reads: None }
+        Options { equals: None, shape, keyed: NoKey, sub_nodes: None, reads: None }
     }
 
+    /// Sets the key, with what the lookup by key found and the captures to keep (spec §4.7).
+    pub fn keyed<T>(self, reclaim: Reclaim<K>, key: KeyArg<T>, inputs: Inputs) -> Options<K, KeyGiven>
+    where
+        K: NodeValue,
+    {
+        let Options { equals, shape, keyed: NoKey, sub_nodes, reads }: Options<K> = self;
+        Options { equals, shape, keyed: KeyGiven(GivenKey::new(reclaim, key, inputs)), sub_nodes, reads }
+    }
+}
+
+impl<K, Key> Options<K, Key> {
     /// Gives the node `count` sub-nodes, told apart by `diff` (spec §7.6; `access::lita::sub_nodes`).
     pub(crate) fn sub_nodes(mut self, count: u8, diff: crate::access::lita::Diff<K>) -> Self
     where
@@ -248,15 +297,6 @@ impl<K> Options<K> {
         K: 'static,
     {
         self.equals = Some(Equals::shared(equals));
-        self
-    }
-
-    /// Sets the key, with what the lookup by key found and the captures to keep (spec §4.7).
-    pub fn keyed<T>(mut self, reclaim: Reclaim<K>, key: KeyArg<T>, inputs: Inputs) -> Self
-    where
-        K: NodeValue,
-    {
-        self.keyed = Some(Keyed::new(reclaim, key, inputs));
         self
     }
 
