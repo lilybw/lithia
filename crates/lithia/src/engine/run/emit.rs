@@ -11,7 +11,7 @@ use std::sync::Arc;
 use crate::engine::graph::header::{Header, phase};
 use crate::engine::graph::ids::Stamp;
 use crate::engine::graph::node::{LandedOutputs, NodeRef, land_outputs};
-use crate::engine::graph::outputs::{DisplacedOutputs, Emits, OutputCells};
+use crate::engine::graph::outputs::{AnyOutput, DisplacedOutputs, Emit, Emits, OutputCells, land_together};
 use crate::engine::run::control::RunControl;
 use crate::engine::sync::MutexGuard;
 
@@ -83,7 +83,7 @@ impl Drop for Sink {
 /// Commits the outputs one `emit { … }` names to the running host-node: a write, visible at once, refused once its run
 /// is superseded (spec §3.7 rule 2, §6.1).
 #[track_caller]
-pub(crate) fn emit(emits: Emits) {
+pub(crate) fn emit(mut emits: Emits) {
     // An emit takes its host-node's write lock, as a write does, so a closure its body entered may not emit; one the
     // host-node was made in may, as its creation run takes no lock (spec §6.1).
     let outside: u32 = TARGETS.with(|targets: &RefCell<Vec<DirectedEmits>>| {
@@ -102,12 +102,15 @@ pub(crate) fn emit(emits: Emits) {
         Some(EmitDestination::Run(host, run)) => commit(host.header(), &run, emits),
         Some(EmitDestination::Creation(outputs)) => {
             let mut displaced: DisplacedOutputs = Vec::new();
-            for emit in emits {
-                if let Some(cell) = outputs.get(emit.index as usize) {
+            land_together(
+                &outputs,
+                &mut emits,
+                &mut displaced,
+                |cell: &dyn AnyOutput, emit: Emit, displaced: &mut DisplacedOutputs| {
                     // Before the node exists, so no reader can see it yet and no stamp is due.
-                    cell.land_any(emit.value, &mut displaced, &|| Stamp::NONE);
-                }
-            }
+                    cell.land_any(emit.value, displaced, &|| Stamp::NONE);
+                },
+            );
             crate::engine::graph::outputs::release(&outputs, displaced, None);
         }
         None => panic!("lithia: `emit` works only in the body of a node! that declares outputs"),
@@ -115,16 +118,15 @@ pub(crate) fn emit(emits: Emits) {
 }
 
 /// Commits `emits` of `run` to `header`'s node, under its write lock, unless the run was superseded (spec §7.3 item 4).
-fn commit(header: &Header, run: &RunControl, emits: Emits) {
+fn commit(header: &Header, run: &RunControl, mut emits: Emits) {
     let mut left: DisplacedOutputs = Vec::new();
-    let mut refused: Option<Emits> = None;
     let landed: Option<LandedOutputs> = {
         let _write: MutexGuard<'_, ()> = header.write.lock();
         if !run.is_cancelled()
             && header.runs.load(std::sync::atomic::Ordering::SeqCst) == run.id()
             && !header.is_ghost()
         {
-            let landed: LandedOutputs = land_outputs(header, emits, &mut left);
+            let landed: LandedOutputs = land_outputs(header, &mut emits, &mut left);
             // An emit is an item, changed or not: a success, which ends `Pending` (spec §3.4).
             header.succeed(phase::PENDING);
             if landed.newest.is_some() {
@@ -132,14 +134,12 @@ fn commit(header: &Header, run: &RunControl, emits: Emits) {
             }
             Some(landed)
         } else {
-            refused = Some(emits);
             None
         }
     };
-    if let Some(refused) = refused {
-        crate::engine::lifetime::drops::drop_later(refused, header.runtime());
-    }
     let Some(landed) = landed else {
+        // Refused, so nothing took them.
+        crate::engine::lifetime::drops::drop_later(emits, header.runtime());
         return;
     };
     crate::engine::graph::outputs::release(header.outputs(), left, header.runtime());

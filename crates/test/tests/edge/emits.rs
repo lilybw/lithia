@@ -241,3 +241,22 @@ async fn an_emit_of_a_creation_run_inside_an_update_closure_panics() {
     assert!(made.is_err());
     assert_eq!(*n.get(), 1, "the update did not land");
 }
+
+/// The outputs one emit names commit together or not at all: a comparator that panics leaves every one of them as it
+/// was (spec §3.7 rule 2, §6.4).
+#[lithia::test]
+async fn an_emit_whose_second_comparison_panics_lands_none_of_its_outputs() {
+    let n: SourceHandle<u32> = node!(1);
+    let host = node!(|n| (
+        first: u32 { init: 0 },
+        then: u32 { init: 0, equals: |old: &u32, new: &u32| { assert!(*new != 2, "two"); old == new } }
+    ) {
+        emit { first: *n.get(), then: *n.get() };
+    });
+    lithia::flush().await;
+    assert_eq!((*host.first.get(), *host.then.get()), (1, 1));
+    n.set(2);
+    lithia::testing::settled(&host).await;
+    assert_eq!(*host.node.state().get(), State::Failed);
+    assert_eq!((*host.first.get(), *host.then.get()), (1, 1), "the first output did not land alone");
+}

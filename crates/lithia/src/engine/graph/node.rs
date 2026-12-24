@@ -19,7 +19,7 @@ use crate::api::options::Equals;
 use crate::engine::context::ClosureGuard;
 use crate::engine::graph::header::{Header, HeaderRecord, phase};
 use crate::engine::graph::ids::Stamp;
-use crate::engine::graph::outputs::{AnyOutput, DisplacedOutputs, Emits};
+use crate::engine::graph::outputs::{AnyOutput, DisplacedOutputs, Emit, Emits, land_together};
 use crate::engine::graph::parts::{BodyPart, ChromaPart, HeaderParts, InputsPart, KeyedPart, OutputsPart};
 use crate::engine::graph::sub_nodes::SubNodesChanged;
 use crate::{NodeValue, Ref};
@@ -415,24 +415,18 @@ impl LandedOutputs {
     }
 }
 
-/// Lands an emit's outputs under the node's write lock, each compared by its `equals` and stamped under its cell's
-/// lock; what they displaced goes to `left` (spec §3.7 rules 2, 3, §11.4 step 5).
-pub(crate) fn land_outputs(header: &Header, emits: Emits, left: &mut DisplacedOutputs) -> LandedOutputs {
-    let outputs: &[Arc<dyn AnyOutput>] = header.outputs();
+/// Lands an emit's outputs together under the node's write lock, each stamped under its cell's lock; what they
+/// displaced goes to `left` (spec §3.7 rules 2, 3, §11.4 step 5).
+pub(crate) fn land_outputs(header: &Header, emits: &mut Emits, left: &mut DisplacedOutputs) -> LandedOutputs {
     let mut landed: LandedOutputs =
         LandedOutputs { newest: Stamp::NONE, touched: smallvec::SmallVec::new(), shown: false };
-    for emit in emits {
-        let Some(cell) = outputs.get(emit.index as usize) else {
-            continue;
-        };
+    land_together(header.outputs(), emits, left, |cell: &dyn AnyOutput, emit: Emit, left: &mut DisplacedOutputs| {
         let sub_node: SubNode = SubNode::part_at(emit.index);
         let first: bool = !cell.is_emitted();
-        if let Some(stamp) = cell.land_any(emit.value, left, &|| stamp_output(header, sub_node, first)) {
-            landed.newest = stamp;
-            landed.touched.push(emit.index);
-            landed.shown |= first;
-        }
-    }
+        landed.newest = cell.land_any(emit.value, left, &|| stamp_output(header, sub_node, first));
+        landed.touched.push(emit.index);
+        landed.shown |= first;
+    });
     landed
 }
 

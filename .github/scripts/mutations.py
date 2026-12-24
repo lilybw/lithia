@@ -1306,6 +1306,17 @@ MUTATIONS: list[Mutation] = [
         "edge", "a_source_host_node_is_created_inside_closures_that_may_not_write",
     ),
     Mutation(
+        "E13", "An emit comparing each output as it lands, so a comparator that panics leaves the ones before it landed "
+        "(spec §3.7 rule 2)",
+        "crates/lithia/src/engine/graph/outputs.rs",
+        "            outputs.get(emit.index as usize).is_some_and(|cell: &Arc<dyn AnyOutput>| cell.differs_any(&emit.value))\n"
+        "        })\n        .collect();\n    for (emit, differs) in emits.drain(..).zip(differs) {\n        if differs {\n",
+        "            (emit.index as usize) < outputs.len()\n"
+        "        })\n        .collect();\n    for (emit, differs) in emits.drain(..).zip(differs) {\n"
+        "        if differs && outputs[emit.index as usize].differs_any(&emit.value) {\n",
+        "edge", "an_emit_whose_second_comparison_panics_lands_none_of_its_outputs",
+    ),
+    Mutation(
         "E10", "Input that waits for a run that took over superseding it before the poll that emitted has released, so "
         "input that never pauses starves the readers and `flush` (spec §7.3 item 4)",
         "crates/lithia/src/engine/protocol/lifecycle.rs",
