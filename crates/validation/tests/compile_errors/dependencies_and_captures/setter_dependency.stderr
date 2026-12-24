@@ -13,8 +13,8 @@ error[E0277]: `Setter<i32>` cannot be read: it is not `Readable`
             SourceHandle<K>
             StateReader
             SubGraph<N, F>
-note: required by a bound in `lithia::__private::node_ref`
+note: required by a bound in `lithia::__private::node_handle_of`
  --> $WORKSPACE/crates/lithia/src/expand/create.rs
   |
-  | pub fn node_ref<R: Readable>(handle: &R) -> NodeHandle {
-  |                    ^^^^^^^^ required by this bound in `node_ref`
+  | pub fn node_handle_of<R: Readable>(handle: &R) -> NodeHandle {
+  |                          ^^^^^^^^ required by this bound in `node_handle_of`

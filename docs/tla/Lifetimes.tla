@@ -322,7 +322,7 @@ Scope(t, n) ==
                    keep, lock, snap, ghost, disposing, late, rising, dipped>>
 
 \* A creator's next run releases its generation: each unkeyed member loses its creation edge and is a
-\* starting point; keyed members join the holdover, still held (graph/sched.rs take_generation).
+\* starting point; keyed members join the holdover, still held (graph/scheduling take_generation).
 CreatorRun(t, c) ==
     /\ Outside(t)
     /\ gen[c] \ hover[c] # {} /\ c \notin ghost /\ Visible(c)

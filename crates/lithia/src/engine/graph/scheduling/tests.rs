@@ -180,7 +180,7 @@ fn here() -> &'static str {
     "tests"
 }
 
-static HELD: crate::api::site::SiteCounter = crate::api::site::SiteCounter::new();
+static HELD: crate::api::site::SupportHeldCounter = crate::api::site::SupportHeldCounter::new();
 static SITE: Site = Site::__new(file!(), line!(), column!(), module_path!(), here, "source", "", "", &HELD);
 
 /// A source node, which needs no runtime.

@@ -13,7 +13,7 @@ use crate::api::options::{KeyOption, Options};
 use crate::expand::capture::Captured;
 use crate::expand::create::{derived, derived_async};
 use crate::expand::hosts::{derived_host, derived_host_async};
-use crate::expand::options::PickEquals;
+use crate::expand::options::PickDefaultComparator;
 use crate::expand::outputs::OutputDecl;
 use crate::{NodeValue, Site};
 
@@ -116,7 +116,7 @@ impl KeepsReturnedValue {
         init: K,
         body: B,
         options: Options<K, Key>,
-        implicit: PickEquals<K>,
+        implicit: PickDefaultComparator<K>,
     ) -> DerivedHandle<K>
     where
         K: NodeValue,
@@ -137,7 +137,7 @@ impl KeepsReturnedValue {
         init: K,
         body: B,
         options: Options<K, Key>,
-        implicit: PickEquals<K>,
+        implicit: PickDefaultComparator<K>,
         outputs: O,
     ) -> DerivedHandle<K>
     where
@@ -162,7 +162,7 @@ impl AwaitsReturnedFuture {
         init: K,
         body: B,
         options: Options<K, Key>,
-        implicit: PickEquals<K>,
+        implicit: PickDefaultComparator<K>,
     ) -> DerivedHandle<K>
     where
         K: NodeValue,
@@ -190,7 +190,7 @@ impl AwaitsReturnedFuture {
         init: K,
         body: B,
         options: Options<K, Key>,
-        implicit: PickEquals<K>,
+        implicit: PickDefaultComparator<K>,
         outputs: O,
     ) -> DerivedHandle<K>
     where

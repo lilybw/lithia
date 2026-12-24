@@ -25,12 +25,12 @@ use crate::{DisposedError, NodeValue, Ref, SetError, Site};
 /// a dependency on it reads.
 #[doc(hidden)]
 #[derive(Clone)]
-pub struct NodeHandle(pub(crate) NodeRef, pub(crate) Option<u32>, pub(crate) Part);
+pub struct NodeHandle(pub(crate) NodeRef, pub(crate) Option<u32>, pub(crate) HandlePart);
 
 /// What a dependency reads of its node: its value, an output's if the handle names one, its state or its error
 /// (spec §3.4, §7.6).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum Part {
+pub(crate) enum HandlePart {
     Value,
     State,
     Error,
@@ -346,7 +346,7 @@ pub struct Accessor<K: NodeValue> {
 /// `let writer: Setter<u32> = count.setter(); let view: PosSetter = pos.setter();`
 pub struct Setter<K: NodeValue> {
     pub(crate) place: ValueLocation<K>,
-    pub(crate) internal: HandleAnchoring,
+    pub(crate) count: HandleAnchoring,
 }
 
 macro_rules! leaf_handle {
@@ -368,7 +368,7 @@ macro_rules! leaf_handle {
 
             /// How the handle counts.
             fn count(&self) -> &HandleAnchoring {
-                &self.node.inner.internal
+                &self.node.inner.count
             }
 
             /// The node's identity, the same through every handle and view of it; an output has its own ([spec §5.1]).
@@ -400,7 +400,7 @@ impl<K: NodeValue> Setter<K> {
 
     /// How the handle counts.
     fn count(&self) -> &HandleAnchoring {
-        &self.internal
+        &self.count
     }
 }
 
@@ -442,7 +442,7 @@ impl<K: NodeValue> sealed::Sealed for Setter<K> {}
 
 impl<K: NodeValue> Clone for Setter<K> {
     fn clone(&self) -> Self {
-        Setter { internal: HandleAnchoring::new(count_new_handle(self.place(), true)), place: self.place().clone() }
+        Setter { count: HandleAnchoring::new(count_new_handle(self.place(), true)), place: self.place().clone() }
     }
 }
 
@@ -594,7 +594,7 @@ impl<K: NodeValue> SourceHandle<K> {
     #[must_use = "a setter dropped at once anchors and lets go of the node for nothing"]
     pub fn setter(&self) -> Setter<K> {
         crate::engine::lifetime::support::rise::add_anchors(self.place().header(), 1, || self.place().erased());
-        Setter { place: self.place().clone(), internal: HandleAnchoring::new(false) }
+        Setter { place: self.place().clone(), count: HandleAnchoring::new(false) }
     }
 
     /// Lets this node live by its handles alone; nodes hanging off it stop with it ([spec §10.2]).

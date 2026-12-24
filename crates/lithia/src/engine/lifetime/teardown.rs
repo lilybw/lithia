@@ -11,7 +11,7 @@ use crate::api::options::Equals;
 use crate::engine::diag;
 use crate::engine::graph::header::{Header, phase};
 use crate::engine::graph::node::{BodySlot, Node, NodeRef, Parents};
-use crate::engine::graph::parts::{AsyncBlock, BodyPart, ChromaPart, Inputs, InputsPart, KeyedPart, OutputsPart};
+use crate::engine::graph::parts::{AsyncBlock, BodyPart, ChromaPart, InputEdges, InputsPart, KeyedPart, OutputsPart};
 use crate::engine::graph::propagation_window::PropagationWindowTokens;
 use crate::engine::graph::scheduling::{LetGo, SchedulingState};
 use crate::engine::lifetime::handles::SharedLease;
@@ -31,7 +31,7 @@ pub(crate) fn detach(header: &Header) -> Detached {
     if header.lifetime.counted.swap(false, Ordering::SeqCst) {
         header.scope.node_freed();
     }
-    let parents: Option<Parents> = header.inputs().and_then(|inputs: &Inputs| inputs.parents.lock().take());
+    let parents: Option<Parents> = header.inputs().and_then(|inputs: &InputEdges| inputs.parents.lock().take());
     if let Some(list) = parents.as_ref() {
         for parent in list {
             // The last reader leaving may leave a memo unread (spec §12).

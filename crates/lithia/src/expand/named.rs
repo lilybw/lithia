@@ -90,7 +90,7 @@ pub fn one_batch(f: impl FnOnce()) {
 mod tests {
     use super::*;
     use crate::api::options::{Options, Policies};
-    use crate::api::site::SiteCounter;
+    use crate::api::site::SupportHeldCounter;
     use crate::expand::options::DefaultComparator;
     use crate::{Site, SourceHandle};
 
@@ -98,7 +98,7 @@ mod tests {
         "tests"
     }
 
-    static HELD: SiteCounter = SiteCounter::new();
+    static HELD: SupportHeldCounter = SupportHeldCounter::new();
     static SITE: Site = Site::__new(file!(), line!(), column!(), module_path!(), here, "source", "", "", &HELD);
 
     #[test]

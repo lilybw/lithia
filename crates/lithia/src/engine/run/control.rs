@@ -7,7 +7,7 @@ use std::sync::Arc;
 use std::sync::atomic::Ordering;
 use std::task::Waker;
 
-use crate::api::site::SiteKey;
+use crate::api::site::SiteAddress;
 use crate::engine::graph::header::Header;
 use crate::engine::graph::ids::{AtomicBitsCell, NodeId, RunId, Stamp};
 use crate::engine::graph::lineage::Lineage;
@@ -16,7 +16,7 @@ use crate::engine::graph::scope::Scope;
 use crate::engine::sync::{AtomicBool, Mutex, MutexGuard};
 
 /// Creations so far at each site in one run: an unkeyed node's place in its lineage.
-pub(super) type SiteCounts = Vec<(SiteKey, u64)>;
+pub(super) type SiteCounts = Vec<(SiteAddress, u64)>;
 
 crate::engine::sync::thread_local! {
     /// A reset control the last run a fast path ran here left, for the next run made on this thread.
@@ -158,7 +158,7 @@ impl RunControl {
     /// run's creations at `site`; `root` gives the lineage at the run's first creation.
     pub(crate) fn creation(
         &self,
-        site: SiteKey,
+        site: SiteAddress,
         keyed: bool,
         root: impl FnOnce() -> Arc<Lineage>,
     ) -> (Arc<Lineage>, u64) {
@@ -176,7 +176,7 @@ impl RunControl {
         if keyed {
             return (lineage, 0);
         }
-        let place: u64 = match guard.counts.iter_mut().find(|(known, _): &&mut (SiteKey, u64)| *known == site) {
+        let place: u64 = match guard.counts.iter_mut().find(|(known, _): &&mut (SiteAddress, u64)| *known == site) {
             Some((_, count)) => {
                 *count += 1;
                 *count - 1

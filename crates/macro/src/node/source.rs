@@ -16,12 +16,14 @@ use lithia_parsing::hosted::OutputSpec;
 use lithia_parsing::input::{NodeInput, OptionArg};
 use lithia_parsing::syntax::{YieldScan, never_completes, refuse_yield, ungroup_all, unparen_one};
 
-use super::emit::{Analysis, analyse_block, by_reference, capture_take, self_clone, session_begin, session_end};
-use super::emitting::{node_token, own_token, run_end};
+use super::emitted_pieces::{
+    Analysis, analyse_block, by_reference, capture_take, self_clone, session_begin, session_end,
+};
+use super::emitting::{node_token, own_token, returned_value_end};
 use super::hosted::{declarations, declarations_by_kind, out_tokens, output_sub_graph};
-use super::keyed::{KeyArg, lookup_or_create, probes};
-use super::options::{Chains, Resolved};
-use super::target::{Target, unit_tail};
+use super::keyed::{KeyArg, detectors, lookup_or_create};
+use super::options::{OptionChains, ResolvedOptions};
+use super::target::{SubGraphTarget, unit_tail};
 use super::{EmitTargets, lower_emits, typed_future};
 use crate::captures::{CaptureClass, RewriteSelf};
 
@@ -32,21 +34,21 @@ pub(super) fn expand_async_source(
     block: &ExprAsync,
     site: &TokenStream,
     init: &TokenStream,
-    chains: &Chains,
+    chains: &OptionChains,
     key: Option<&KeyArg>,
     outputs: Option<&[OutputSpec]>,
     holds: Option<&Expr>,
-    target: &Target,
+    target: &SubGraphTarget,
 ) -> syn::Result<TokenStream> {
     let lithia: TokenStream = crate::krate::lithia();
-    let options: &TokenStream = &chains.create;
+    let options: &TokenStream = &chains.creation;
     refuse_yield(|scan: &mut YieldScan| scan.visit_block(&block.block))?;
     let moved: bool = block.capture.is_some();
     let mut body: syn::Block = block.block.clone();
     let no_node: Option<&'static str> = target.is_named().then(|| diagnostics::emit_of_a_unit_host(true));
     let emits_node: bool = lower_emits(&mut body, &EmitTargets { outputs, host: None, no_node }, key)?;
     let Analysis { names, classes, self_class }: Analysis = analyse_block(&block.block);
-    let probed: TokenStream = probes(&names, self_class.is_some());
+    let probed: TokenStream = detectors(&names, self_class.is_some());
     let self_class: Option<CaptureClass> = self_class.filter(|_: &CaptureClass| !moved);
     let uses_self: bool = self_class.is_some();
     let takes: Vec<TokenStream> = names
@@ -78,7 +80,7 @@ pub(super) fn expand_async_source(
         let future: TokenStream = typed_future(ty, quote!(async move { #rebind #body_tokens }));
         let (own, out): (TokenStream, Ident) = (own_token(None, holds), node_token());
         let returned: TokenStream = quote!(#lithia::__private::block_returned(&__lithia_block, #out));
-        let end: TokenStream = run_end(&block.block.stmts, &returned);
+        let end: TokenStream = returned_value_end(&block.block.stmts, &returned);
         let (outs, sub_graph): (TokenStream, TokenStream) = match outputs {
             Some(outputs) => (out_tokens(outputs), output_sub_graph(outputs, true, target)),
             None => (TokenStream::new(), quote!(__lithia_host)),
@@ -152,10 +154,10 @@ pub(super) fn expand_async_source(
     let body: TokenStream = lookup_or_create(
         quote!(#lithia::__private::reclaim_source_async(#key_ref, &__lithia_shape, &__lithia_probes)),
         quote!(source),
-        &chains.same,
+        &chains.reclaim,
         create,
     );
-    let bind: &TokenStream = &chains.bind;
+    let bind: &TokenStream = &chains.binding;
     Ok(quote! {{
         #site
         let __lithia_key = #key_value;
@@ -171,16 +173,16 @@ pub(super) fn expand_source(
     value: &Expr,
     key: Option<&KeyArg>,
     input: &NodeInput,
-    resolved: &Resolved,
+    resolved: &ResolvedOptions,
     site: &TokenStream,
-    chains: &Chains,
+    chains: &OptionChains,
 ) -> TokenStream {
     let lithia: TokenStream = crate::krate::lithia();
-    let Chains { bind, create: options, same: same_options, .. }: &Chains = chains;
+    let OptionChains { binding, creation: options, reclaim: same_options, .. }: &OptionChains = chains;
     // The value's type decides between a function and a future (spec §3.1).
     let probe: Option<TokenStream> = match ungroup_all(value) {
         Expr::Paren(_) => None,
-        Expr::Path(_) => Some(quote!(#lithia::__private::Named)),
+        Expr::Path(_) => Some(quote!(#lithia::__private::BareNameCandidate)),
         _ => Some(quote!(#lithia::__private::LiteralCandidate)),
     };
     // A node given as the value keeps its own options, so giving it options is refused (spec §3.1); the name and the
@@ -250,7 +252,7 @@ pub(super) fn expand_source(
             quote! {{
                 #site
                 let __lithia_key = #key_value;
-                #bind
+                #binding
                 let __lithia_value = #value;
                 let __lithia_probe = {
                     #[allow(unused_imports)]

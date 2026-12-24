@@ -44,13 +44,13 @@ pub trait PlainHostHandle {
 #[doc(hidden)]
 pub struct PlainNode<H: PlainHostHandle> {
     pub(crate) place: ValueLocation<H::Value>,
-    pub(crate) internal: HandleAnchoring,
+    pub(crate) count: HandleAnchoring,
     handle: PhantomData<fn() -> H>,
 }
 
 impl<H: PlainHostHandle> PlainNode<H> {
-    pub(crate) fn new(place: ValueLocation<H::Value>, internal: HandleAnchoring) -> PlainNode<H> {
-        PlainNode { place, internal, handle: PhantomData }
+    pub(crate) fn new(place: ValueLocation<H::Value>, count: HandleAnchoring) -> PlainNode<H> {
+        PlainNode { place, count, handle: PhantomData }
     }
 
     /// Whether a handle of this kind anchors the node at `place`: all but an `Accessor` to a plain source node.
@@ -106,9 +106,9 @@ impl<H: PlainHostHandle> Readable for PlainNode<H> {
     fn __lithia_move_dep(&self, read_only: bool) {
         let anchoring: bool = PlainNode::<H>::anchoring(&self.place);
         if read_only {
-            crate::expand::capture::read_only(|| take_moved(&self.place, &self.internal, H::WRITES, anchoring))
+            crate::expand::capture::read_only(|| take_moved(&self.place, &self.count, H::WRITES, anchoring))
         } else {
-            take_moved(&self.place, &self.internal, H::WRITES, anchoring)
+            take_moved(&self.place, &self.count, H::WRITES, anchoring)
         }
     }
 

@@ -5,14 +5,14 @@
 
 use crate::api::handle::SourceHandle;
 use crate::api::options::{Options, Policies};
-use crate::api::site::SiteCounter;
+use crate::api::site::SupportHeldCounter;
 use crate::expand::options::DefaultComparator;
 
 fn here() -> &'static str {
     "tests"
 }
 
-static HELD: SiteCounter = SiteCounter::new();
+static HELD: SupportHeldCounter = SupportHeldCounter::new();
 
 /// The site every fixture node is made at.
 pub(crate) static SITE: crate::Site =
@@ -44,7 +44,7 @@ pub(crate) fn reader_with(
         let _guard: tokio::runtime::EnterGuard<'_> = runtime.enter();
         crate::expand::create::derived(
             &SITE,
-            &[crate::expand::create::node_ref(input)],
+            &[crate::expand::create::node_handle_of(input)],
             &crate::expand::capture::Captured::default(),
             0,
             || 0,

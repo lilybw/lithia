@@ -9,9 +9,9 @@ use std::sync::Arc;
 
 use crate::NodeValue;
 use crate::engine::graph::keyed::CapturedComparisonInputs;
-use crate::engine::graph::parts::{Keyed, NotKeyed, OptionalPart};
-use crate::expand::keyed::{GivenKey, KeyArg, Reclaim};
-use crate::expand::options::{DefaultComparator, PickEquals};
+use crate::engine::graph::parts::{KeyAndCapturedInputs, NotKeyed, OptionalPart};
+use crate::expand::keyed::{GivenKey, KeyArg, KeyedLookupOutcome};
+use crate::expand::options::{DefaultComparator, PickDefaultComparator};
 
 /// Defines an option's module: its opaque policy type, the constants that are its only values, and
 /// a `Debug` that prints the constant's path.
@@ -230,12 +230,12 @@ pub struct NoKey;
 #[doc(hidden)]
 pub struct KeyGiven(pub(crate) GivenKey);
 
-/// Whether a node's options give the `key` option, as a type: the record's `Keyed` part or `NotKeyed` (spec §4.7, §5).
+/// Whether a node's options give the `key` option, as a type: the record's `KeyAndCapturedInputs` part or `NotKeyed` (spec §4.7, §5).
 /// `fn create<K, Key: KeyOption>(options: Options<K, Key>)`
 #[doc(hidden)]
 pub trait KeyOption: Send + 'static {
-    /// The record's key part: `Keyed` with a key, `NotKeyed` without.
-    type RecordPart: OptionalPart<Keyed> + Sync;
+    /// The record's key part: `KeyAndCapturedInputs` with a key, `NotKeyed` without.
+    type RecordPart: OptionalPart<KeyAndCapturedInputs> + Sync;
     /// The key and what the lookup by it found, if given.
     fn into_given(self) -> Option<KeyGiven>;
 }
@@ -250,7 +250,7 @@ impl KeyOption for NoKey {
 }
 
 impl KeyOption for KeyGiven {
-    type RecordPart = Keyed;
+    type RecordPart = KeyAndCapturedInputs;
 
     #[inline]
     fn into_given(self) -> Option<KeyGiven> {
@@ -265,7 +265,12 @@ impl<K> Options<K> {
     }
 
     /// Sets the key, with what the lookup by key found and the captures to keep (spec §4.7).
-    pub fn keyed<T>(self, reclaim: Reclaim<K>, key: KeyArg<T>, inputs: CapturedComparisonInputs) -> Options<K, KeyGiven>
+    pub fn keyed<T>(
+        self,
+        reclaim: KeyedLookupOutcome<K>,
+        key: KeyArg<T>,
+        inputs: CapturedComparisonInputs,
+    ) -> Options<K, KeyGiven>
     where
         K: NodeValue,
     {
@@ -302,7 +307,7 @@ impl<K, Key> Options<K, Key> {
     }
 
     /// Takes the comparator `pick` chooses by type when no `equals` was given (spec §6.4).
-    pub(crate) fn or_implicit(mut self, pick: PickEquals<K>) -> Self {
+    pub(crate) fn or_implicit(mut self, pick: PickDefaultComparator<K>) -> Self {
         let implicit: Option<Equals<K>> = pick(DefaultComparator(PhantomData));
         if self.equals.is_none() {
             self.equals = implicit;

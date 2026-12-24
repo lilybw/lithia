@@ -261,7 +261,7 @@ mod tests {
         assert!(a_node.header().lock_scheduling().unframed_writes_allowed, "a node of one parent leaves its root solo");
         let two = crate::expand::create::derived(
             &crate::engine::fixtures::SITE,
-            &[crate::expand::create::node_ref(&a), crate::expand::create::node_ref(&b)],
+            &[crate::expand::create::node_handle_of(&a), crate::expand::create::node_handle_of(&b)],
             &crate::expand::capture::Captured::default(),
             0,
             || 0,

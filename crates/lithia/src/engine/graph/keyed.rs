@@ -11,7 +11,7 @@ use std::sync::Arc;
 
 use crate::Site;
 use crate::access::sub_nodes::SubNode;
-use crate::api::handle::{NodeHandle, Part};
+use crate::api::handle::{HandlePart, NodeHandle};
 use crate::engine::graph::header::Header;
 use crate::engine::graph::ids::NodeId;
 use crate::engine::graph::node::{NodeRef, WeakNodeRef};
@@ -118,7 +118,7 @@ pub trait KeyedChangeDetector {
 pub struct CapturedComparisonInputs(Vec<Option<StoredInput>>);
 
 impl CapturedComparisonInputs {
-    /// Keeps a copy of each change detector's value. `Inputs::of(&[&__lithia_p0])`
+    /// Keeps a copy of each change detector's value. `CapturedComparisonInputs::of(&[&__lithia_p0])`
     pub fn of(probes: &[&dyn KeyedChangeDetector]) -> CapturedComparisonInputs {
         CapturedComparisonInputs(probes.iter().map(|probe: &&dyn KeyedChangeDetector| probe.keep()).collect())
     }
@@ -265,10 +265,10 @@ pub(crate) fn edges_of(deps: &[NodeHandle], given: Option<&[Vec<SubNode>]>) -> E
             Some(_) => edges.push(Edge { parent, sub_node: SubNode::NODE }),
             None => {
                 let sub_node: SubNode = match (dep.2, dep.1) {
-                    (Part::State, _) => SubNode::STATE,
-                    (Part::Error, _) => SubNode::ERROR,
-                    (Part::Value, Some(output)) => SubNode::part_at(output),
-                    (Part::Value, None) => SubNode::NODE,
+                    (HandlePart::State, _) => SubNode::STATE,
+                    (HandlePart::Error, _) => SubNode::ERROR,
+                    (HandlePart::Value, Some(output)) => SubNode::part_at(output),
+                    (HandlePart::Value, None) => SubNode::NODE,
                 };
                 edges.push(Edge { parent, sub_node });
             }

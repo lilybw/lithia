@@ -11,9 +11,9 @@ use proc_macro2::{Delimiter, Span, TokenStream, TokenTree};
 use syn::ext::IdentExt;
 use syn::{Expr, GenericArgument, Ident, PathArguments, Type, Visibility};
 
-use crate::hosted::Hosted;
+use crate::hosted::HostForm;
 use crate::input::{Form, NodeInput};
-use crate::site::{Handle, Inferred};
+use crate::site::{Inferred, InferredHandle};
 use crate::syntax::ungroup_all;
 
 /// Which handle a node is held by in a named type, `Pos`, which decides what each of its views holds
@@ -67,7 +67,7 @@ impl NodeInput {
     pub fn layout(&self) -> Option<Layout> {
         let unit: Type = syn::parse_quote!(());
         let (host, outputs): (Role, &[crate::hosted::OutputSpec]) = match self.hosted.as_ref()? {
-            Hosted::Fields(fields) => {
+            HostForm::Fields(fields) => {
                 let subs: Vec<SubNodeSpec> = fields
                     .iter()
                     .map(|field: &crate::hosted::FieldSpec| -> SubNodeSpec {
@@ -87,8 +87,8 @@ impl NodeInput {
                     .collect();
                 return Some(Layout { host: Role::Source, host_ty: unit, subs, fields: true });
             }
-            Hosted::Derived(outputs) => (Role::Derived, outputs),
-            Hosted::Source(outputs, _) | Hosted::AsyncSource(outputs) => (Role::Source, outputs),
+            HostForm::Derived(outputs) => (Role::Derived, outputs),
+            HostForm::Source(outputs, _) | HostForm::AsyncSource(outputs) => (Role::Source, outputs),
         };
         let subs: Vec<SubNodeSpec> = outputs
             .iter()
@@ -127,10 +127,10 @@ impl Layout {
                 nested.infer_under(path, inferred);
             } else if let Some(found) = inferred.iter().find(|found: &&Inferred| found.path == *path) {
                 sub.role = match &found.handle {
-                    Handle::Source => Role::Source,
-                    Handle::Derived => Role::Derived,
-                    Handle::Accessor => Role::Accessor,
-                    Handle::Named(name) => Role::Named(
+                    InferredHandle::Source => Role::Source,
+                    InferredHandle::Derived => Role::Derived,
+                    InferredHandle::Accessor => Role::Accessor,
+                    InferredHandle::Named(name) => Role::Named(
                         syn::parse_str::<syn::Path>(name)
                             .unwrap_or_else(|_: syn::Error| syn::Path::from(Ident::new_raw(name, Span::call_site()))),
                     ),

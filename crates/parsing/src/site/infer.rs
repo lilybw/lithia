@@ -13,18 +13,18 @@ use quote::ToTokens;
 use syn::ext::IdentExt;
 use syn::{Expr, Lit, Type};
 
-use super::bindings::{self, BindingRoute, Bound, BoundBy, DEPTH, Init, NodeShape, Resolution};
+use super::bindings::{self, BindingInit, BindingRoute, Bound, BoundBy, BoundNodeForm, MAX_FOLLOW_DEPTH, Resolution};
 use super::walk::type_text;
-use super::{Binding, FileSites, Position};
+use super::{FileSites, Position, SiteBinding};
 use crate::diagnostics::place;
-use crate::hosted::{FieldSpec, Hosted};
+use crate::hosted::{FieldSpec, HostForm};
 use crate::input::{Form, NodeInput};
 use crate::layout::{Role, handle_type, role_of};
 use crate::syntax::{spell, ungroup_all, unparen_all};
 
 /// The handle a field's node is held by in a named type, `Pos`.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub enum Handle {
+pub enum InferredHandle {
     /// A source node's handle, `SourceHandle<T>`.
     Source,
     /// A derived node's handle, `DerivedHandle<T>`.
@@ -44,7 +44,7 @@ pub struct Inferred {
     /// for a named leaf, which is the site's node itself.
     pub path: Vec<String>,
     /// The handle its node is held by.
-    pub handle: Handle,
+    pub handle: InferredHandle,
     /// Its value's type, as written at the field or where its value is bound; `None` where neither says it.
     pub ty: Option<String>,
     /// The error for a field whose handle or type its file does not say, naming why and the fix.
@@ -58,9 +58,9 @@ pub struct Inferred {
 type Found = Result<String, Option<String>>;
 
 /// What following a value finds.
-enum Says {
+enum InferenceResult {
     /// A node, by its handle, and its value's type.
-    Node(Handle, Found),
+    Node(InferredHandle, Found),
     /// A plain value, of which `node!` makes a source node, and its type.
     Value(Found),
     /// The unnamed sub-graph a name is bound to, at a position.
@@ -111,14 +111,15 @@ pub(super) fn fill(sites: &mut FileSites, streams: &HashMap<Position, TokenStrea
     for (index, site) in sites.sites.iter().enumerate() {
         let Some(stream) = streams.get(&site.position) else { continue };
         let Ok(input) = syn::parse2::<NodeInput>(stream.clone()) else { continue };
-        let reader: Reader<'_> = Reader { sites, module: &site.module, streams, origin: RefCell::new(String::new()) };
+        let reader: FieldInferrer<'_> =
+            FieldInferrer { sites, module: &site.module, streams, origin: RefCell::new(String::new()) };
         let mut found: Vec<Inferred> = Vec::new();
         match (&site.named, &site.binding) {
-            (Some(name), Binding::Let { name: bound, .. }) if !site.sub_graph => {
+            (Some(name), SiteBinding::Let { name: bound, .. }) if !site.sub_graph => {
                 found.push(reader.leaf(&input, name, &format!("let {bound}: SourceHandle<T> = …")));
             }
             // The value its function returns writes the handle as the function's return type (spec §4.3).
-            (Some(name), Binding::Returned) if !site.sub_graph => {
+            (Some(name), SiteBinding::Returned) if !site.sub_graph => {
                 found.push(reader.leaf(&input, name, "-> SourceHandle<T>"));
             }
             _ => reader.fields(&input, &mut Vec::new(), &mut found),
@@ -131,7 +132,7 @@ pub(super) fn fill(sites: &mut FileSites, streams: &HashMap<Position, TokenStrea
 }
 
 /// Reads the fields of the sites of one module.
-struct Reader<'a> {
+struct FieldInferrer<'a> {
     sites: &'a FileSites,
     module: &'a [String],
     /// Each named site's tokens, by its position, from which a named leaf's type is read where a binding names it.
@@ -141,10 +142,10 @@ struct Reader<'a> {
     origin: RefCell<String>,
 }
 
-impl Reader<'_> {
+impl FieldInferrer<'_> {
     /// What each field of `input` holds, and of the nested sub-graphs' fields, each under its `path`.
     fn fields(&self, input: &NodeInput, path: &mut Vec<String>, out: &mut Vec<Inferred>) {
-        let Some(Hosted::Fields(fields)) = &input.hosted else { return };
+        let Some(HostForm::Fields(fields)) = &input.hosted else { return };
         for field in fields {
             path.push(field.name.unraw().to_string());
             match role_of(&field.form) {
@@ -167,14 +168,14 @@ impl Reader<'_> {
             Some(Ok(Form::Source(value))) => spelled(value),
             _ => "…".to_owned(),
         };
-        let shape: Option<NodeShape> = input.as_ref().map(bindings::shape);
+        let shape: Option<BoundNodeForm> = input.as_ref().map(bindings::shape);
         *self.origin.borrow_mut() = shape.as_ref().and_then(shape_root).unwrap_or_else(|| value.clone());
         // The field's form is its value given by name, which its binding decides, unless it is a `node!` itself.
-        let says: Says = match &shape {
+        let says: InferenceResult = match &shape {
             Some(shape) => self.shape(shape, None, 0, false),
-            None => Says::Unread,
+            None => InferenceResult::Unread,
         };
-        let inferred = |handle: Handle, ty: Option<String>, error: Option<String>| -> Inferred {
+        let inferred = |handle: InferredHandle, ty: Option<String>, error: Option<String>| -> Inferred {
             Inferred { path: path.clone(), handle, ty, error, named: false }
         };
         let missing = |why: Option<String>, fix: &str| -> Option<String> {
@@ -194,8 +195,8 @@ impl Reader<'_> {
             )
         {
             let found: Option<Inferred> = match named {
-                Says::Node(handle, Ok(ty)) => Some(inferred(handle, Some(ty), None)),
-                Says::Node(handle, Err(why)) => Some(inferred(handle, None, missing(why, "T"))),
+                InferenceResult::Node(handle, Ok(ty)) => Some(inferred(handle, Some(ty), None)),
+                InferenceResult::Node(handle, Err(why)) => Some(inferred(handle, None, missing(why, "T"))),
                 _ => None,
             };
             if let Some(found) = found {
@@ -205,7 +206,7 @@ impl Reader<'_> {
         if let Some(written) = &field.ty
             && let Some((role, param)) = handle_type(written)
         {
-            let handle: Handle = handle_of(&role);
+            let handle: InferredHandle = handle_of(&role);
             let found: Found = match param {
                 Some(param) => Ok(type_text(&param)),
                 None => found_in(says),
@@ -218,22 +219,22 @@ impl Reader<'_> {
         }
         let written: Option<String> = field.ty.as_ref().map(type_text);
         match (written, says) {
-            (written, Says::Unnamed(bound, at)) => {
+            (written, InferenceResult::Unnamed(bound, at)) => {
                 let message: String = format!(
                     "the field `{name}` holds `{value}`, the sub-graph at {}, whose type has no name; name it by its \
                      `let`, as `let {bound}: Name = node!(…)`",
                     self.sites.place(at)
                 );
-                inferred(Handle::Source, written, Some(message))
+                inferred(InferredHandle::Source, written, Some(message))
             }
-            (Some(ty), Says::Node(handle, _)) => inferred(handle, Some(ty), None),
+            (Some(ty), InferenceResult::Node(handle, _)) => inferred(handle, Some(ty), None),
             // A value, a binding that says nothing, or a form the rule takes for a source node.
-            (Some(ty), _) => inferred(Handle::Source, Some(ty), None),
-            (None, Says::Node(handle, Ok(ty))) => inferred(handle, Some(ty), None),
-            (None, Says::Node(handle, Err(why))) => inferred(handle, None, missing(why, "T")),
-            (None, Says::Value(Ok(ty))) => inferred(Handle::Source, Some(ty), None),
-            (None, Says::Value(Err(why))) => inferred(Handle::Source, None, missing(why, "T")),
-            (None, Says::Unsaid(why, fix)) => {
+            (Some(ty), _) => inferred(InferredHandle::Source, Some(ty), None),
+            (None, InferenceResult::Node(handle, Ok(ty))) => inferred(handle, Some(ty), None),
+            (None, InferenceResult::Node(handle, Err(why))) => inferred(handle, None, missing(why, "T")),
+            (None, InferenceResult::Value(Ok(ty))) => inferred(InferredHandle::Source, Some(ty), None),
+            (None, InferenceResult::Value(Err(why))) => inferred(InferredHandle::Source, None, missing(why, "T")),
+            (None, InferenceResult::Unsaid(why, fix)) => {
                 let fix: String = match fix {
                     Fix::Handle => format!(
                         "write its handle's type, as `{name}: DerivedHandle<T> = {value}`, or for a source node its \
@@ -249,31 +250,31 @@ impl Reader<'_> {
                 };
                 let message: String =
                     format!("`{value}` does not say which node the field `{name}` holds: {why}; {fix}");
-                inferred(Handle::Source, None, Some(message))
+                inferred(InferredHandle::Source, None, Some(message))
             }
-            (None, Says::Typed(_, why)) => {
+            (None, InferenceResult::Typed(_, why)) => {
                 let message: String = format!(
                     "`{value}` does not say which node the field `{name}` holds: {why}; write its handle's type, \
                      as `{name}: DerivedHandle<T> = {value}`, or for a source node its value's, `{name}: T = {value}`"
                 );
-                inferred(Handle::Source, None, Some(message))
+                inferred(InferredHandle::Source, None, Some(message))
             }
-            (None, Says::Unread) => inferred(Handle::Source, None, None),
+            (None, InferenceResult::Unread) => inferred(InferredHandle::Source, None, None),
         }
     }
 
     /// What the named leaf `input`, whose type is named `name` and whose handle `handle` would write in its place, is:
     /// its handle and its value's type, as its value says, or why it says no type and the fix (spec §4.3, §4.6).
     fn leaf(&self, input: &NodeInput, name: &str, handle: &str) -> Inferred {
-        let shape: NodeShape = bindings::shape(input);
+        let shape: BoundNodeForm = bindings::shape(input);
         *self.origin.borrow_mut() = shape_root(&shape).unwrap_or_default();
-        let says: Says = self.shape(&shape, None, 0, true);
-        let inferred = |handle: Handle, ty: Option<String>, error: Option<String>| -> Inferred {
+        let says: InferenceResult = self.shape(&shape, None, 0, true);
+        let inferred = |handle: InferredHandle, ty: Option<String>, error: Option<String>| -> Inferred {
             Inferred { path: Vec::new(), handle, ty, error, named: false }
         };
         let unsaid: String = match (input.form(), says) {
-            (_, Says::Node(handle, Ok(ty))) => return inferred(handle, Some(ty), None),
-            (_, Says::Value(Ok(ty))) => return inferred(Handle::Source, Some(ty), None),
+            (_, InferenceResult::Node(handle, Ok(ty))) => return inferred(handle, Some(ty), None),
+            (_, InferenceResult::Value(Ok(ty))) => return inferred(InferredHandle::Source, Some(ty), None),
             (Ok(Form::Derived(closure)), _) => {
                 let mut params: String = spell(closure.inputs.to_token_stream());
                 if closure.asyncness.is_some() {
@@ -310,15 +311,15 @@ impl Reader<'_> {
                         spelled => format!("`{spelled}`"),
                     };
                     match says {
-                        Says::Unnamed(bound, at) => format!(
+                        InferenceResult::Unnamed(bound, at) => format!(
                             "{spelled} is the sub-graph at {}, whose type has no name for `{name}` to name; name it \
                              by its `let`, as `let {bound}: Name = node!(…)`",
                             self.sites.place(at)
                         ),
-                        Says::Node(_, Err(Some(why)))
-                        | Says::Value(Err(Some(why)))
-                        | Says::Unsaid(why, _)
-                        | Says::Typed(_, why) => {
+                        InferenceResult::Node(_, Err(Some(why)))
+                        | InferenceResult::Value(Err(Some(why)))
+                        | InferenceResult::Unsaid(why, _)
+                        | InferenceResult::Typed(_, why) => {
                             let root: String = root(&bindings::init_of(value)).unwrap_or_else(|| "d".to_owned());
                             format!(
                                 "{spelled} does not say the type of `{name}`'s value: {why}; write its type where \
@@ -335,45 +336,57 @@ impl Reader<'_> {
                 }
             }
             // A host-node form is a sub-graph, and an input `node!` refuses is reported by its `node!`.
-            (_, _) => return inferred(Handle::Source, None, None),
+            (_, _) => return inferred(InferredHandle::Source, None, None),
         };
-        inferred(Handle::Source, None, Some(unsaid))
+        inferred(InferredHandle::Source, None, Some(unsaid))
     }
 
     /// What a `node!` of `shape` makes; `subject` is the binding it is bound to, which a reason names. A `node!`
     /// written out, `explicit`, of a value of a type that is no handle is a source node of that type.
-    fn shape(&self, shape: &NodeShape, subject: Option<&Subject<'_>>, depth: usize, explicit: bool) -> Says {
+    fn shape(
+        &self,
+        shape: &BoundNodeForm,
+        subject: Option<&Subject<'_>>,
+        depth: usize,
+        explicit: bool,
+    ) -> InferenceResult {
         let because =
             |what: &str| -> Option<String> { subject.map(|subject: &Subject<'_>| format!("{subject} {what}")) };
         match shape {
-            NodeShape::Derived(Some(ty)) => Says::Node(Handle::Derived, Ok(ty.clone())),
-            NodeShape::Derived(None) => {
-                Says::Node(Handle::Derived, Err(because("is a derived node whose value's type is not written")))
+            BoundNodeForm::Derived(Some(ty)) => InferenceResult::Node(InferredHandle::Derived, Ok(ty.clone())),
+            BoundNodeForm::Derived(None) => InferenceResult::Node(
+                InferredHandle::Derived,
+                Err(because("is a derived node whose value's type is not written")),
+            ),
+            BoundNodeForm::Async(Some(ty)) => InferenceResult::Node(InferredHandle::Source, Ok(ty.clone())),
+            BoundNodeForm::Async(None) => InferenceResult::Node(
+                InferredHandle::Source,
+                Err(because("is an async source node whose value's type is not written")),
+            ),
+            BoundNodeForm::Graph(Some(name)) => {
+                InferenceResult::Node(InferredHandle::Named(name.clone()), Ok(name.clone()))
             }
-            NodeShape::Async(Some(ty)) => Says::Node(Handle::Source, Ok(ty.clone())),
-            NodeShape::Async(None) => {
-                Says::Node(Handle::Source, Err(because("is an async source node whose value's type is not written")))
-            }
-            NodeShape::Graph(Some(name)) => Says::Node(Handle::Named(name.clone()), Ok(name.clone())),
-            NodeShape::Graph(None) => match subject {
-                Some(subject) => Says::Unnamed(subject.name.to_owned(), subject.position),
-                None => Says::Unread,
+            BoundNodeForm::Graph(None) => match subject {
+                Some(subject) => InferenceResult::Unnamed(subject.name.to_owned(), subject.position),
+                None => InferenceResult::Unread,
             },
-            NodeShape::Value { value, kept: true } => match value.as_ref() {
-                Init::Literal(Some(ty)) | Init::Cast(ty) => Says::Node(Handle::Source, Ok(ty.clone())),
-                _ => Says::Node(
-                    Handle::Source,
+            BoundNodeForm::Value { value, kept: true } => match value.as_ref() {
+                BindingInit::Literal(Some(ty)) | BindingInit::Cast(ty) => {
+                    InferenceResult::Node(InferredHandle::Source, Ok(ty.clone()))
+                }
+                _ => InferenceResult::Node(
+                    InferredHandle::Source,
                     Err(because("is a source node of a value in parentheses, whose type lithia does not read")),
                 ),
             },
-            NodeShape::Value { value, kept: false } => match self.init(value, subject, depth) {
+            BoundNodeForm::Value { value, kept: false } => match self.init(value, subject, depth) {
                 // `node!` of a value makes a source node of it; of a node, it is that node (spec §3.1).
-                Says::Value(found) => Says::Node(Handle::Source, found),
+                InferenceResult::Value(found) => InferenceResult::Node(InferredHandle::Source, found),
                 // A value of a type that is no handle is such a value, of that type (spec §4.3).
-                Says::Typed(ty, _) if explicit => Says::Node(Handle::Source, Ok(ty)),
-                Says::Unread => match because("is a `node!` of a value lithia does not read") {
-                    Some(why) => Says::Unsaid(why, Fix::Handle),
-                    None => Says::Unread,
+                InferenceResult::Typed(ty, _) if explicit => InferenceResult::Node(InferredHandle::Source, Ok(ty)),
+                InferenceResult::Unread => match because("is a `node!` of a value lithia does not read") {
+                    Some(why) => InferenceResult::Unsaid(why, Fix::Handle),
+                    None => InferenceResult::Unread,
                 },
                 other => other,
             },
@@ -381,15 +394,15 @@ impl Reader<'_> {
     }
 
     /// What a value read as `init` is; `subject` is the binding it is bound to, which a reason names.
-    fn init(&self, init: &Init, subject: Option<&Subject<'_>>, depth: usize) -> Says {
+    fn init(&self, init: &BindingInit, subject: Option<&Subject<'_>>, depth: usize) -> InferenceResult {
         match init {
-            Init::Unread => Says::Unread,
-            Init::Literal(Some(ty)) | Init::Cast(ty) => Says::Value(Ok(ty.clone())),
-            Init::Literal(None) => Says::Value(Err(subject.map(|subject: &Subject<'_>| {
+            BindingInit::Unread => InferenceResult::Unread,
+            BindingInit::Literal(Some(ty)) | BindingInit::Cast(ty) => InferenceResult::Value(Ok(ty.clone())),
+            BindingInit::Literal(None) => InferenceResult::Value(Err(subject.map(|subject: &Subject<'_>| {
                 format!("{subject} is a number without a suffix, whose type rustc infers")
             }))),
-            Init::Name { name, at, via } => {
-                let says: Says = self.name(name, *at, depth + 1);
+            BindingInit::Name { name, at, via } => {
+                let says: InferenceResult = self.name(name, *at, depth + 1);
                 match via {
                     BindingRoute::Accessor => accessor(says, name),
                     BindingRoute::Clone => cloned(says),
@@ -397,26 +410,30 @@ impl Reader<'_> {
                     BindingRoute::Move => says,
                 }
             }
-            Init::Node(shape) => self.shape(shape, subject, depth + 1, true),
+            BindingInit::Node(shape) => self.shape(shape, subject, depth + 1, true),
         }
     }
 
-    /// What the name `name`, used at `at`, is bound to, followed at most `DEPTH` bindings deep.
-    fn name(&self, name: &str, at: Position, depth: usize) -> Says {
-        if depth > DEPTH {
+    /// What the name `name`, used at `at`, is bound to, followed at most `MAX_FOLLOW_DEPTH` bindings deep.
+    fn name(&self, name: &str, at: Position, depth: usize) -> InferenceResult {
+        if depth > MAX_FOLLOW_DEPTH {
             // The reason names the value the field or leaf is given, where following began (spec §4.6).
             let origin: String = self.origin.borrow().clone();
             let origin: &str = if origin.is_empty() { name } else { &origin };
-            return Says::Unsaid(format!("`{origin}` is followed through more than {DEPTH} bindings"), Fix::Handle);
+            return InferenceResult::Unsaid(
+                format!("`{origin}` is followed through more than {MAX_FOLLOW_DEPTH} bindings"),
+                Fix::Handle,
+            );
         }
         match self.sites.resolve(name, at) {
-            Resolution::InMacro(call) => Says::Unsaid(
+            Resolution::InMacro(call) => InferenceResult::Unsaid(
                 format!("`{name}` is used inside `{call}!`, whose bindings lithia does not read"),
                 Fix::Handle,
             ),
-            Resolution::Unbound => {
-                Says::Unsaid(format!("no `let`, parameter or field before it binds `{name}` in its item"), Fix::Handle)
-            }
+            Resolution::Unbound => InferenceResult::Unsaid(
+                format!("no `let`, parameter or field before it binds `{name}` in its item"),
+                Fix::Handle,
+            ),
             Resolution::Bound(bound) => {
                 self.bound(&Subject { name, position: bound.position, file: self.sites.file() }, &bound, depth)
             }
@@ -424,10 +441,12 @@ impl Reader<'_> {
     }
 
     /// What a binding says: its written type, if lithia knows it, else its value.
-    fn bound(&self, subject: &Subject<'_>, bound: &Bound, depth: usize) -> Says {
+    fn bound(&self, subject: &Subject<'_>, bound: &Bound, depth: usize) -> InferenceResult {
         let written: Option<Type> = bound.ty.as_deref().and_then(|ty: &str| syn::parse_str(ty).ok());
         match bound.by {
-            BoundBy::Pattern => return Says::Unsaid(format!("{subject} is bound by a pattern"), Fix::Handle),
+            BoundBy::Pattern => {
+                return InferenceResult::Unsaid(format!("{subject} is bound by a pattern"), Fix::Handle);
+            }
             BoundBy::Field => return self.field(subject, written.as_ref(), &bound.init, depth),
             BoundBy::Let | BoundBy::Param => {}
         }
@@ -437,15 +456,16 @@ impl Reader<'_> {
             return says;
         }
         match (&bound.ty, bound.by, &bound.init) {
-            (Some(ty), _, Init::Unread) => {
-                Says::Typed(ty.clone(), format!("{subject} is of type `{ty}`, which is no handle lithia knows"))
-            }
+            (Some(ty), _, BindingInit::Unread) => InferenceResult::Typed(
+                ty.clone(),
+                format!("{subject} is of type `{ty}`, which is no handle lithia knows"),
+            ),
             (None, BoundBy::Param, _) => {
-                Says::Unsaid(format!("{subject} is a parameter whose type is not written"), Fix::Handle)
+                InferenceResult::Unsaid(format!("{subject} is a parameter whose type is not written"), Fix::Handle)
             }
             (_, _, init) => match self.init(init, Some(subject), depth) {
-                Says::Unread => {
-                    Says::Unsaid(format!("{subject} is bound to a value lithia does not read"), Fix::Handle)
+                InferenceResult::Unread => {
+                    InferenceResult::Unsaid(format!("{subject} is bound to a value lithia does not read"), Fix::Handle)
                 }
                 other => other,
             },
@@ -453,9 +473,9 @@ impl Reader<'_> {
     }
 
     /// What a binding's written type says: a handle's, a named sub-graph's, or a primitive value's.
-    fn written(&self, ty: &Type, init: &Init, subject: &Subject<'_>, depth: usize) -> Option<Says> {
+    fn written(&self, ty: &Type, init: &BindingInit, subject: &Subject<'_>, depth: usize) -> Option<InferenceResult> {
         if primitive(ty) {
-            return Some(Says::Value(Ok(type_text(ty))));
+            return Some(InferenceResult::Value(Ok(type_text(ty))));
         }
         let mut ty: &Type = ty;
         while let Type::Reference(reference) = ty {
@@ -468,14 +488,14 @@ impl Reader<'_> {
                     why.or_else(|| Some(format!("{subject} is of type `{}`", type_text(ty))))
                 }),
             };
-            return Some(Says::Node(handle_of(&role), found));
+            return Some(InferenceResult::Node(handle_of(&role), found));
         }
         self.named_type(ty, subject, depth)
     }
 
     /// What a named type, written bare or by a path through the file's inline modules, holds: the sub-graph, or a
     /// named leaf's handle of the type its value says; `None` for any other type (spec §4.3).
-    fn named_type(&self, ty: &Type, subject: &Subject<'_>, depth: usize) -> Option<Says> {
+    fn named_type(&self, ty: &Type, subject: &Subject<'_>, depth: usize) -> Option<InferenceResult> {
         let Type::Path(path) = ty else { return None };
         if path.qself.is_some() || path.path.leading_colon.is_some() {
             return None;
@@ -502,14 +522,20 @@ impl Reader<'_> {
         let name: String = last.ident.unraw().to_string();
         if self.names_graph(&module, &name) {
             let written: String = type_text(ty);
-            return Some(Says::Node(Handle::Named(written.clone()), Ok(written)));
+            return Some(InferenceResult::Node(InferredHandle::Named(written.clone()), Ok(written)));
         }
         // A named leaf's type is its handle's, of the value its `node!` says (spec §4.3).
         self.named_leaf(&module, &name, subject, depth)
     }
 
     /// What the node of the named leaf of `module` whose `let` names `name` is, as its `node!` says.
-    fn named_leaf(&self, module: &[String], name: &str, subject: &Subject<'_>, depth: usize) -> Option<Says> {
+    fn named_leaf(
+        &self,
+        module: &[String],
+        name: &str,
+        subject: &Subject<'_>,
+        depth: usize,
+    ) -> Option<InferenceResult> {
         let site: &super::Site = self.sites.sites.iter().find(|site: &&super::Site| {
             site.module == module && !site.sub_graph && site.named.as_deref() == Some(name)
         })?;
@@ -517,9 +543,9 @@ impl Reader<'_> {
             self.streams.get(&site.position).and_then(|s: &TokenStream| syn::parse2(s.clone()).ok())?;
         let leaf: Subject<'_> = Subject { name, position: site.position, file: self.sites.file() };
         Some(match self.shape(&bindings::shape(&input), Some(&leaf), depth + 1, true) {
-            Says::Node(handle, found) => Says::Node(handle, found),
-            Says::Value(found) => Says::Node(Handle::Source, found),
-            _ => Says::Unsaid(
+            InferenceResult::Node(handle, found) => InferenceResult::Node(handle, found),
+            InferenceResult::Value(found) => InferenceResult::Node(InferredHandle::Source, found),
+            _ => InferenceResult::Unsaid(
                 format!("{subject} is of type `{name}`, a named node whose value's type is not said"),
                 Fix::Handle,
             ),
@@ -528,10 +554,16 @@ impl Reader<'_> {
 
     /// What an earlier field of the same node of fields holds: a handle written at it, else what its form
     /// makes, of the type written at it.
-    fn field(&self, subject: &Subject<'_>, written: Option<&Type>, init: &Init, depth: usize) -> Says {
+    fn field(
+        &self,
+        subject: &Subject<'_>,
+        written: Option<&Type>,
+        init: &BindingInit,
+        depth: usize,
+    ) -> InferenceResult {
         // A field written `inner: node!(…)` holds the sub-graph of the `node!` its value is, as one written bare.
         if holds_graph(init) {
-            return Says::Unsaid(
+            return InferenceResult::Unsaid(
                 format!("{subject} is a field that holds a sub-graph, which no other field can hold"),
                 Fix::Bind(subject.name.to_owned()),
             );
@@ -543,21 +575,22 @@ impl Reader<'_> {
                 Some(param) => Ok(type_text(&param)),
                 None => found_in(self.init(init, Some(subject), depth)),
             };
-            return Says::Node(handle_of(&role), found);
+            return InferenceResult::Node(handle_of(&role), found);
         }
         let written: Option<String> = written.map(type_text);
         match (self.init(init, Some(subject), depth), written) {
-            (Says::Node(handle, _), Some(ty)) => Says::Node(handle, Ok(ty)),
-            (Says::Node(handle, found), None) => Says::Node(handle, found),
+            (InferenceResult::Node(handle, _), Some(ty)) => InferenceResult::Node(handle, Ok(ty)),
+            (InferenceResult::Node(handle, found), None) => InferenceResult::Node(handle, found),
             // A field's form that says nothing is a source node of its type, as the field's rule takes it.
-            (_, Some(ty)) => Says::Node(Handle::Source, Ok(ty)),
-            (Says::Value(found), None) => Says::Node(Handle::Source, found),
-            (Says::Typed(ty, _), None) => Says::Node(Handle::Source, Ok(ty)),
-            (Says::Unsaid(why, fix), None) => Says::Unsaid(why, fix),
-            (Says::Unnamed(name, at), None) => Says::Unnamed(name, at),
-            (Says::Unread, None) => {
-                Says::Node(Handle::Source, Err(Some(format!("{subject} is a field whose type is not written"))))
-            }
+            (_, Some(ty)) => InferenceResult::Node(InferredHandle::Source, Ok(ty)),
+            (InferenceResult::Value(found), None) => InferenceResult::Node(InferredHandle::Source, found),
+            (InferenceResult::Typed(ty, _), None) => InferenceResult::Node(InferredHandle::Source, Ok(ty)),
+            (InferenceResult::Unsaid(why, fix), None) => InferenceResult::Unsaid(why, fix),
+            (InferenceResult::Unnamed(name, at), None) => InferenceResult::Unnamed(name, at),
+            (InferenceResult::Unread, None) => InferenceResult::Node(
+                InferredHandle::Source,
+                Err(Some(format!("{subject} is a field whose type is not written"))),
+            ),
         }
     }
 
@@ -571,78 +604,84 @@ impl Reader<'_> {
 }
 
 /// Whether a field's value, as read, is a sub-graph: one written bare, or `node!` of one.
-fn holds_graph(init: &Init) -> bool {
+fn holds_graph(init: &BindingInit) -> bool {
     match init {
-        Init::Node(NodeShape::Graph(_)) => true,
-        Init::Node(NodeShape::Value { value, kept: false }) => holds_graph(value),
+        BindingInit::Node(BoundNodeForm::Graph(_)) => true,
+        BindingInit::Node(BoundNodeForm::Value { value, kept: false }) => holds_graph(value),
         _ => false,
     }
 }
 
 /// The name a `node!` input's value is given by, `d` in `node!(d)` or `d.clone()`, where it is one.
-fn shape_root(shape: &NodeShape) -> Option<String> {
+fn shape_root(shape: &BoundNodeForm) -> Option<String> {
     match shape {
-        NodeShape::Value { value, .. } => root(value),
+        BoundNodeForm::Value { value, .. } => root(value),
         _ => None,
     }
 }
 
 /// What `x.accessor()` is, where `x`, spelled `receiver`, is what `says` says: an accessor of its value's type.
-fn accessor(says: Says, receiver: &str) -> Says {
+fn accessor(says: InferenceResult, receiver: &str) -> InferenceResult {
     match says {
-        Says::Node(Handle::Named(name), _) => Says::Unsaid(
+        InferenceResult::Node(InferredHandle::Named(name), _) => InferenceResult::Unsaid(
             format!("the sub-graph of type `{name}` gives its `accessor()` view, which no field holds"),
             Fix::Whole(receiver.to_owned()),
         ),
-        Says::Node(_, found) | Says::Value(found) => Says::Node(Handle::Accessor, found),
-        Says::Unsaid(why, _) | Says::Typed(_, why) => Says::Node(Handle::Accessor, Err(Some(why))),
-        Says::Unnamed(name, at) => Says::Unnamed(name, at),
-        Says::Unread => Says::Node(Handle::Accessor, Err(None)),
+        InferenceResult::Node(_, found) | InferenceResult::Value(found) => {
+            InferenceResult::Node(InferredHandle::Accessor, found)
+        }
+        InferenceResult::Unsaid(why, _) | InferenceResult::Typed(_, why) => {
+            InferenceResult::Node(InferredHandle::Accessor, Err(Some(why)))
+        }
+        InferenceResult::Unnamed(name, at) => InferenceResult::Unnamed(name, at),
+        InferenceResult::Unread => InferenceResult::Node(InferredHandle::Accessor, Err(None)),
     }
 }
 
 /// What `x.clone()` is, where `x` is what `says` says: the same, a value of a type behind a reference as owned.
-fn cloned(says: Says) -> Says {
+fn cloned(says: InferenceResult) -> InferenceResult {
     match says {
-        Says::Typed(ty, why) => Says::Typed(ty.strip_prefix('&').map_or_else(|| ty.clone(), str::to_owned), why),
+        InferenceResult::Typed(ty, why) => {
+            InferenceResult::Typed(ty.strip_prefix('&').map_or_else(|| ty.clone(), str::to_owned), why)
+        }
         other => other,
     }
 }
 
 /// What `&x` is, where `x` is what `says` says: the same for a handle, which a field clones, and no value of a
 /// type that is no handle, whose reference no node can hold.
-fn borrowed(says: Says) -> Says {
+fn borrowed(says: InferenceResult) -> InferenceResult {
     match says {
-        Says::Typed(_, why) => Says::Unsaid(why, Fix::Handle),
+        InferenceResult::Typed(_, why) => InferenceResult::Unsaid(why, Fix::Handle),
         other => other,
     }
 }
 
 /// The type `says` finds, or why it finds none.
-fn found_in(says: Says) -> Found {
+fn found_in(says: InferenceResult) -> Found {
     match says {
-        Says::Node(_, found) | Says::Value(found) => found,
-        Says::Unsaid(why, _) | Says::Typed(_, why) => Err(Some(why)),
-        Says::Unnamed(..) | Says::Unread => Err(None),
+        InferenceResult::Node(_, found) | InferenceResult::Value(found) => found,
+        InferenceResult::Unsaid(why, _) | InferenceResult::Typed(_, why) => Err(Some(why)),
+        InferenceResult::Unnamed(..) | InferenceResult::Unread => Err(None),
     }
 }
 
 /// The handle a role written at a field or binding names.
-fn handle_of(role: &Role) -> Handle {
+fn handle_of(role: &Role) -> InferredHandle {
     match role {
-        Role::Derived => Handle::Derived,
-        Role::Accessor => Handle::Accessor,
-        _ => Handle::Source,
+        Role::Derived => InferredHandle::Derived,
+        Role::Accessor => InferredHandle::Accessor,
+        _ => InferredHandle::Source,
     }
 }
 
 /// A handle's type as a fix spells it, `DerivedHandle`.
-pub(super) fn spelled_handle(handle: &Handle) -> &str {
+pub(super) fn spelled_handle(handle: &InferredHandle) -> &str {
     match handle {
-        Handle::Source => "SourceHandle",
-        Handle::Derived => "DerivedHandle",
-        Handle::Accessor => "Accessor",
-        Handle::Named(name) => name,
+        InferredHandle::Source => "SourceHandle",
+        InferredHandle::Derived => "DerivedHandle",
+        InferredHandle::Accessor => "Accessor",
+        InferredHandle::Named(name) => name,
     }
 }
 
@@ -697,10 +736,10 @@ fn unsuffixed(expr: &Expr) -> Option<String> {
 }
 
 /// The name a value given by name is reached from: `d` in `d`, `&d`, `d.clone()` or `node!(d)`.
-fn root(init: &Init) -> Option<String> {
+fn root(init: &BindingInit) -> Option<String> {
     match init {
-        Init::Name { name, .. } => Some(name.clone()),
-        Init::Node(NodeShape::Value { value, .. }) => root(value),
+        BindingInit::Name { name, .. } => Some(name.clone()),
+        BindingInit::Node(BoundNodeForm::Value { value, .. }) => root(value),
         _ => None,
     }
 }

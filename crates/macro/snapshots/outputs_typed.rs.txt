@@ -4,13 +4,13 @@
     fn __lithia_scope () {
     } fn __lithia_path () -> & 'static str {
         :: lithia :: __private :: fn_path (:: core :: any :: type_name_of_val (& __lithia_scope ) )
-    } static __LITHIA_HELD : :: lithia :: __private :: SiteCounter = :: lithia :: __private :: SiteCounter :: new () ;
+    } static __LITHIA_HELD : :: lithia :: __private :: SupportHeldCounter = :: lithia :: __private :: SupportHeldCounter :: new () ;
     static __LITHIA_SITE : :: lithia :: Site = :: lithia :: Site :: __new (:: core :: file ! () , :: core :: line ! () , :: core :: column ! () , :: core :: module_path ! () , __lithia_path , if :: core :: cfg ! (debug_assertions ) {
         "| n | (pub low : u32 { init : 0 } , high) { emit { low : * n . get () % 10 , hig…"
     } else {
         ""
     } , "NodeL1C1" , :: core :: concat ! (:: core :: module_path ! () , "" , "@L1C1" ) , & __LITHIA_HELD , ) ;
-    let __lithia_deps : [:: lithia :: __private :: NodeHandle ; 1usize ] = [:: lithia :: __private :: node_ref (& n ) ] ;
+    let __lithia_deps : [:: lithia :: __private :: NodeHandle ; 1usize ] = [:: lithia :: __private :: node_handle_of (& n ) ] ;
     # [allow (unused_imports ) ] use :: lithia :: __private :: {
         MethodResolutionCapture as _ , MethodResolutionField as _ , MethodResolutionMove as _
     } ;
@@ -20,8 +20,8 @@
         (n ) . __lithia_capture ()
     } ;
     let __lithia_captured : :: lithia :: __private :: Captured = __lithia_cap . finish () ;
-    let __lithia_out_0 = :: lithia :: __private :: Out :: < u32 > :: new (0u32 ) ;
-    let __lithia_out_1 = :: lithia :: __private :: Out :: new (1u32 ) ;
+    let __lithia_out_0 = :: lithia :: __private :: OutputIndex :: < u32 > :: new (0u32 ) ;
+    let __lithia_out_1 = :: lithia :: __private :: OutputIndex :: new (1u32 ) ;
     let __lithia_host = {
         let __lithia_body = :: lithia :: __private :: as_fn_body (move || {
             # [allow (unused_variables , clippy :: shadow_reuse , clippy :: shadow_same , clippy :: shadow_unrelated ) ] let n = & n ;
@@ -88,10 +88,10 @@
                 low : :: lithia :: __private :: HandleViews :: setter_view (& self . low ) , high : :: lithia :: __private :: HandleViews :: setter_view (& self . high ) ,
             }
         }
-    } impl < __lithia_T0 : :: lithia :: __private :: HandleId , __lithia_T1 : :: lithia :: __private :: HandleId > :: lithia :: __private :: SubtleIds for __lithia_Subs < __lithia_T0 , __lithia_T1 > {
+    } impl < __lithia_T0 : :: lithia :: __private :: Identified , __lithia_T1 : :: lithia :: __private :: Identified > :: lithia :: __private :: SubtleIds for __lithia_Subs < __lithia_T0 , __lithia_T1 > {
         fn __lithia_ids (& self , each : & mut dyn :: core :: ops :: FnMut (& 'static str , :: lithia :: NodeId ) ) {
-            each ("low" , :: lithia :: __private :: HandleId :: __lithia_node_id (& self . low ) ) ;
-            each ("high" , :: lithia :: __private :: HandleId :: __lithia_node_id (& self . high ) ) ;
+            each ("low" , :: lithia :: __private :: Identified :: __lithia_node_id (& self . low ) ) ;
+            each ("high" , :: lithia :: __private :: Identified :: __lithia_node_id (& self . high ) ) ;
         }
     } impl < __lithia_T0 , __lithia_T1 > :: lithia :: SubGraphType for __lithia_Subs < __lithia_T0 , __lithia_T1 > {
         const NAME : & 'static str = "NodeL1C1" ;

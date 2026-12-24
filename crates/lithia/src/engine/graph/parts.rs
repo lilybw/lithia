@@ -21,7 +21,7 @@ use crate::engine::sync::{Mutex, MutexGuard};
 use crate::engine::value_cell::ValueCell;
 
 /// A part a node may have or lack: `PartPresent` holds it, `PartAbsent` takes no bytes, and a part of the syntax that
-/// holds itself, as `Inputs` does, is present by its type; constant per type. `let edges = tail.inputs.get();`
+/// holds itself, as `InputEdges` does, is present by its type; constant per type. `let edges = tail.inputs.get();`
 // `pub` where nothing outside the crate can name it: `KeyOption::RecordPart`, of the macro's surface, names it.
 pub trait OptionalPart<T>: Send + 'static {
     /// Whether a record of this type has the part.
@@ -165,7 +165,7 @@ impl ChromaPart for chroma::Async {
 }
 
 /// The inputs of `node!(|a, b| …)`: the node's edges to its parents (spec §5, §7.2).
-pub(crate) struct Inputs {
+pub(crate) struct InputEdges {
     /// Strong references to the parents, one per parent node, in id order; taken on disposal.
     pub(crate) parents: Mutex<Option<Parents>>,
     /// Its edges, each a parent and the sub-node it reads of it, sorted; an edge's index is its position here, and a
@@ -185,15 +185,15 @@ pub(crate) struct Edge {
 /// No inputs: a source.
 pub(crate) struct NoInputs;
 
-present_by_type!(Inputs, NoInputs);
+present_by_type!(InputEdges, NoInputs);
 
-/// A node's inputs, `Inputs` or `NoInputs`. `fn derived<I: InputsPart>() -> bool { I::is_present() }`
-pub(crate) trait InputsPart: OptionalPart<Inputs> + Sync {
+/// A node's inputs, `InputEdges` or `NoInputs`. `fn derived<I: InputsPart>() -> bool { I::is_present() }`
+pub(crate) trait InputsPart: OptionalPart<InputEdges> + Sync {
     /// The block part of an `async` body with these inputs: an async source's, without inputs alone.
     type BlockOfAsyncBody: OptionalPart<AsyncBlock> + Sync;
 }
 
-impl InputsPart for Inputs {
+impl InputsPart for InputEdges {
     type BlockOfAsyncBody = PartAbsent;
 }
 
@@ -203,7 +203,7 @@ impl InputsPart for NoInputs {
 
 /// The named outputs of a host-node: each output's cell, which holds its value and its change stamp, and the stamp of
 /// the host-node's own value, a sub-node apart from its outputs (spec §3.7, §7.6).
-pub(crate) struct Outputs {
+pub(crate) struct NamedOutputs {
     pub(crate) own: AtomicBitsCell<Stamp>,
     pub(crate) cells: OutputCells,
 }
@@ -211,16 +211,16 @@ pub(crate) struct Outputs {
 /// No named outputs.
 pub(crate) struct NoOutputs;
 
-present_by_type!(Outputs, NoOutputs);
+present_by_type!(NamedOutputs, NoOutputs);
 
-/// A node's outputs, `Outputs` or `NoOutputs`.
-pub(crate) trait OutputsPart: OptionalPart<Outputs> + Sync {}
+/// A node's outputs, `NamedOutputs` or `NoOutputs`.
+pub(crate) trait OutputsPart: OptionalPart<NamedOutputs> + Sync {}
 
-impl<T: OptionalPart<Outputs> + Sync> OutputsPart for T {}
+impl<T: OptionalPart<NamedOutputs> + Sync> OutputsPart for T {}
 
 /// `node!`'s body and the value it makes: the value, the comparator and the code, behind the lock a run start takes
 /// once (spec §6.4, §11.4 step 1).
-pub(crate) struct Body<K: NodeValue> {
+pub(crate) struct BodyAndValue<K: NodeValue> {
     /// Emptied only by disposal under `disposed: FAIL` (spec §5.2, §10.5).
     pub(crate) value: ValueCell<K>,
     pub(crate) code: Mutex<BodyAndComparator<K>>,
@@ -264,14 +264,14 @@ fn adopt_into<K: NodeValue>(current: &mut Option<Equals<K>>, equals: Option<Equa
     }
 }
 
-impl<K: NodeValue> BodyPart for Body<K> {
+impl<K: NodeValue> BodyPart for BodyAndValue<K> {
     type Value = K;
     type RunState = PartPresent<RunSchedule>;
     type WriteTargets = PartPresent<WriteTargets>;
 
     #[inline]
     fn new(value: K, body: BodySlot<K>, equals: Option<Equals<K>>) -> Self {
-        Body { value: ValueCell::new(Some(value)), code: Mutex::new(BodyAndComparator { body, equals }) }
+        BodyAndValue { value: ValueCell::new(Some(value)), code: Mutex::new(BodyAndComparator { body, equals }) }
     }
 
     #[inline]
@@ -335,7 +335,7 @@ impl<K: NodeValue> BodyPart for NoBody<K> {
 
 /// `.keyed(…)`: the node's key, and what a reclaiming creation is compared against (spec §10.1, Keyed nodes).
 // `pub` where nothing outside the crate can name it: `KeyOption::RecordPart`, of the macro's surface, names it.
-pub struct Keyed {
+pub struct KeyAndCapturedInputs {
     /// The `key` option's value; set at creation, taken only as the node is freed.
     pub(crate) key: Option<Key>,
     /// What its body last captured, to compare a reclaiming creation against.
@@ -345,15 +345,15 @@ pub struct Keyed {
 }
 
 /// Not keyed.
-// `pub` where nothing outside the crate can name it, as `Keyed` is.
+// `pub` where nothing outside the crate can name it, as `KeyAndCapturedInputs` is.
 pub struct NotKeyed;
 
-present_by_type!(Keyed, NotKeyed);
+present_by_type!(KeyAndCapturedInputs, NotKeyed);
 
-/// A node's key, `Keyed` or `NotKeyed`.
-pub(crate) trait KeyedPart: OptionalPart<Keyed> + Sync {}
+/// A node's key, `KeyAndCapturedInputs` or `NotKeyed`.
+pub(crate) trait KeyedPart: OptionalPart<KeyAndCapturedInputs> + Sync {}
 
-impl<T: OptionalPart<Keyed> + Sync> KeyedPart for T {}
+impl<T: OptionalPart<KeyAndCapturedInputs> + Sync> KeyedPart for T {}
 
 /// The nodes a node's body may write (spec §7.4).
 pub(crate) struct WriteTargets(pub(crate) Box<[WeakNodeRef]>);
@@ -381,7 +381,7 @@ pub(crate) trait HeaderTail: Send + Sync + 'static {
     fn scheduling(&self) -> &Mutex<SchedulingState>;
     fn sched_mut(&mut self) -> &mut SchedulingState;
     /// Its edges to its parents, for a node with inputs.
-    fn inputs(&self) -> Option<&Inputs>;
+    fn inputs(&self) -> Option<&InputEdges>;
     /// Whether it has a body, which runs: a node without one is a plain source.
     fn has_body(&self) -> bool;
     /// Whether its body runs to its end in one call, so its runs may take the fast path (spec §11.4, step 4).
@@ -389,12 +389,12 @@ pub(crate) trait HeaderTail: Send + Sync + 'static {
     /// Whether it has named outputs: it is a host-node (spec §3.7).
     fn has_outputs(&self) -> bool;
     /// Its outputs, for a host-node.
-    fn outputs(&self) -> Option<&Outputs>;
+    fn outputs(&self) -> Option<&NamedOutputs>;
     /// The nodes its body may write; none for a node without a body.
     fn write_targets(&self) -> &[WeakNodeRef];
     fn block(&self) -> Option<&AsyncBlock>;
     /// A keyed node's key (spec §10.1, Keyed nodes).
-    fn keyed(&self) -> Option<&Keyed>;
+    fn keyed(&self) -> Option<&KeyAndCapturedInputs>;
 }
 
 impl<Chroma, Inputs, Outputs, Keyed, Writes, RunState> HeaderTail
@@ -418,7 +418,7 @@ where
     }
 
     #[inline]
-    fn inputs(&self) -> Option<&crate::engine::graph::parts::Inputs> {
+    fn inputs(&self) -> Option<&InputEdges> {
         self.inputs.get()
     }
 
@@ -438,7 +438,7 @@ where
     }
 
     #[inline]
-    fn outputs(&self) -> Option<&crate::engine::graph::parts::Outputs> {
+    fn outputs(&self) -> Option<&NamedOutputs> {
         self.outputs.get()
     }
 
@@ -453,7 +453,7 @@ where
     }
 
     #[inline]
-    fn keyed(&self) -> Option<&crate::engine::graph::parts::Keyed> {
+    fn keyed(&self) -> Option<&KeyAndCapturedInputs> {
         self.keyed.get()
     }
 }
@@ -463,14 +463,14 @@ pub(crate) struct PartsMadeOf<K: NodeValue> {
     pub(crate) value: K,
     pub(crate) body: BodySlot<K>,
     pub(crate) equals: Option<Equals<K>>,
-    pub(crate) inputs: Inputs,
+    pub(crate) inputs: InputEdges,
     /// A host-node's outputs' cells, for a record with the part.
     pub(crate) outputs: OutputCells,
     pub(crate) write_targets: Box<[WeakNodeRef]>,
     /// The lease of an async source block's `move` captures.
     pub(crate) lease: Option<SharedLease>,
     /// A keyed node's key, for a record with the part.
-    pub(crate) keyed: Option<Keyed>,
+    pub(crate) keyed: Option<KeyAndCapturedInputs>,
 }
 
 impl<Chroma: ChromaPart, Inputs: InputsPart, Outputs: OutputsPart, Body: BodyPart, Keyed: KeyedPart>
@@ -491,10 +491,7 @@ impl<Chroma: ChromaPart, Inputs: InputsPart, Outputs: OutputsPart, Body: BodyPar
         debug_assert!(Outputs::is_present() || outputs.is_empty(), "lithia: outputs for a node without the part");
         let parts: HeaderParts<Chroma, Inputs, Outputs, Keyed, Body::WriteTargets, Body::RunState> = HeaderParts {
             inputs: OptionalPart::made(|| inputs),
-            outputs: OptionalPart::made(|| crate::engine::graph::parts::Outputs {
-                own: AtomicBitsCell::new(Stamp::NONE),
-                cells: outputs,
-            }),
+            outputs: OptionalPart::made(|| NamedOutputs { own: AtomicBitsCell::new(Stamp::NONE), cells: outputs }),
             keyed: OptionalPart::made(|| match keyed {
                 Some(keyed) => keyed,
                 None => unreachable!("lithia: a keyed record made without its key"),

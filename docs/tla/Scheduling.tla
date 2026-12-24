@@ -214,7 +214,7 @@ PverAfter(cs) == [x \in AllStamps |-> IF \E y \in cs : y[1] = x[1] /\ x[2] \in y
 PchgAfter(cs) == schg \cup {y \in cs : y[3] # {}}
 \* A change of q at stamp t that c sees: one to a sub-node it reads, or any for a child reading all.
 SeesChange(c, q, t) == ~Filtered(c, q) \/ \E y \in schg : y[1] = q /\ y[2] = t /\ y[3] \cap EffReads(c, q) # {}
-\* With ParentFilter, a source's subscribers name the sub-node each reads (graph/sched Subscribers), and the
+\* With ParentFilter, a source's subscribers name the sub-node each reads (graph/scheduling Subscribers), and the
 \* write with stamp t frames and releases only the children reading a sub-node it changed:
 \* framing and its release go through the same list, first or again (deliver.rs written_readers,
 \* link.rs reframe). A delivery that stabilized a state or error first (Header::stabilize in deliver_framed,
@@ -449,7 +449,7 @@ Retire(n, s, w) ==
     IN <<[s1 EXCEPT !.inh = EmptyF, !.q = FALSE, !.gt = {}, !.run = NoRun, !.sk = StabilizeSk(n, s1.fd, @)],
          [w2 EXCEPT !.rs = @ \cup s1.gt]>>
 
-\* Sched::decides (graph/sched.rs): the creator may still replace or keep what it created, or a keyed
+\* SchedulingState::decides (graph/scheduling): the creator may still replace or keep what it created, or a keyed
 \* node is still to be reclaimed by the run under way.
 Decides(c) ==
     \/ \E e \in DOMAIN ent[c] : ~ent[c][e].rn

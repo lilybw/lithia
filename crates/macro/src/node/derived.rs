@@ -16,15 +16,17 @@ use lithia_parsing::diagnostics::{PARAM, emit_of_a_unit_host};
 use lithia_parsing::hosted::{DepPath, OutputSpec};
 use lithia_parsing::syntax::{YieldScan, awaits, body_stmts, combine, never_completes, refuse_yield, ungroup_all};
 
-use super::emit::{Analysis, analyse, by_reference, capture_take, self_clone, session_begin, session_end, unpack};
-use super::emitting::{node_token, own_token, returns_nothing, run_end};
+use super::emitted_pieces::{
+    Analysis, analyse, by_reference, capture_take, self_clone, session_begin, session_end, unpack,
+};
+use super::emitting::{node_token, own_token, returned_value_end, returns_nothing};
 use super::hosted::{
     declarations, declarations_by_kind, never_pending, out_tokens, output_sub_graph, top_stmts, typed_value,
 };
-use super::keyed::{KeyArg, lookup_or_create, probes};
-use super::options::Chains;
+use super::keyed::{KeyArg, detectors, lookup_or_create};
+use super::options::OptionChains;
 use super::reads::DerefReads;
-use super::target::{Target, unit_tail};
+use super::target::{SubGraphTarget, unit_tail};
 use super::{EmitTargets, lower_emits_expr, typed_future};
 use crate::captures::{CaptureClass, RewriteSelf};
 
@@ -47,12 +49,16 @@ fn path_handle(path: &DepPath) -> (TokenStream, Span) {
 struct Dependencies {
     params: Vec<Ident>,
     checks: Vec<TokenStream>,
-    plain: HashSet<String>,
+    plain_params: HashSet<String>,
     tokens: TokenStream,
 }
 
 /// Reads a closure's dependencies: plain identifiers and outputs' paths, each once (spec §4.1, §3.7 rule 7).
-fn dependencies(closure: &ExprClosure, paths: &[DepPath], plain: Option<&Vec<String>>) -> syn::Result<Dependencies> {
+fn dependencies(
+    closure: &ExprClosure,
+    paths: &[DepPath],
+    plain_params: Option<&Vec<String>>,
+) -> syn::Result<Dependencies> {
     let lithia: TokenStream = crate::krate::lithia();
     let mut params: Vec<Ident> = Vec::new();
     let mut checks: Vec<TokenStream> = Vec::new();
@@ -74,24 +80,24 @@ fn dependencies(closure: &ExprClosure, paths: &[DepPath], plain: Option<&Vec<Str
     }
     // A parameter that only binds outputs' paths is no dependency of its own; each path is one, and
     // a name written plain as well is one too (spec §3.7 rule 7).
-    let plain: HashSet<String> = match plain {
-        Some(plain) => plain.iter().cloned().collect(),
+    let plain_params: HashSet<String> = match plain_params {
+        Some(plain_params) => plain_params.iter().cloned().collect(),
         None => params.iter().map(Ident::to_string).collect(),
     };
     // Each handle is taken at its parameter, so an error that it cannot be read points there.
     let mut handles: Vec<TokenStream> = params
         .iter()
-        .filter(|param: &&Ident| plain.contains(&param.to_string()))
+        .filter(|param: &&Ident| plain_params.contains(&param.to_string()))
         .map(|param: &Ident| {
             let lithia: TokenStream = crate::krate::lithia_at(param.span());
-            quote_spanned!(param.span()=> #lithia::__private::node_ref(&#param))
+            quote_spanned!(param.span()=> #lithia::__private::node_handle_of(&#param))
         })
         .collect();
     for path in paths {
         let (handle, span): (TokenStream, Span) = path_handle(path);
         handles.push({
             let lithia: TokenStream = crate::krate::lithia_at(span);
-            quote_spanned!(span=> #lithia::__private::node_ref(&#handle))
+            quote_spanned!(span=> #lithia::__private::node_handle_of(&#handle))
         });
     }
     let count: usize = handles.len();
@@ -116,12 +122,12 @@ fn dependencies(closure: &ExprClosure, paths: &[DepPath], plain: Option<&Vec<Str
         let __lithia_deps: [#lithia::__private::NodeHandle; #count] = [#(#handles),*];
         #renames
     };
-    Ok(Dependencies { params, checks, plain, tokens })
+    Ok(Dependencies { params, checks, plain_params, tokens })
 }
 
 /// A derived node's body as its closure runs it: reads dereferenced, emits lowered, `self` renamed, and the
 /// captures it takes, with whether it is async, `move` and never pending where it emits.
-struct Body {
+struct AnalysedBody {
     tokens: TokenStream,
     /// The body as written, an async block's own block where the body is one.
     written: Expr,
@@ -160,8 +166,8 @@ fn body(
     host: Option<&Type>,
     outputs: Option<&[OutputSpec]>,
     key: Option<&KeyArg>,
-    target: &Target,
-) -> syn::Result<Body> {
+    target: &SubGraphTarget,
+) -> syn::Result<AnalysedBody> {
     let (written, is_async): (Expr, bool) = written_body(closure);
     let moved: bool = closure.capture.is_some();
     refuse_yield(|scan: &mut YieldScan| scan.visit_expr(&written))?;
@@ -175,7 +181,7 @@ fn body(
         Expr::Paren(paren) => (*paren.expr).clone(),
         _ => written.clone(),
     };
-    DerefReads::new(&deps.plain, paths).visit_expr_mut(&mut body);
+    DerefReads::new(&deps.plain_params, paths).visit_expr_mut(&mut body);
     let never: HashSet<String> = if is_async { HashSet::new() } else { never_pending(&top_stmts(&written)) };
     let no_node: Option<&'static str> = target.unit_host().then(|| emit_of_a_unit_host(false));
     let emits_node: bool = lower_emits_expr(&mut body, &EmitTargets { outputs, host, no_node }, key)?;
@@ -201,7 +207,7 @@ fn body(
         }
         _ => body.to_token_stream(),
     };
-    Ok(Body { tokens, written, is_async, by_type, moved, emits_node, never, captured, classes, self_class })
+    Ok(AnalysedBody { tokens, written, is_async, by_type, moved, emits_node, never, captured, classes, self_class })
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -209,19 +215,19 @@ pub(super) fn expand_derived(
     closure: &ExprClosure,
     site: &TokenStream,
     init: &TokenStream,
-    chains: &Chains,
+    chains: &OptionChains,
     key: Option<&KeyArg>,
     paths: &[DepPath],
-    plain: Option<&Vec<String>>,
+    plain_params: Option<&Vec<String>>,
     host: Option<&Type>,
     outputs: Option<&[OutputSpec]>,
     holds: Option<&Expr>,
-    target: &Target,
+    target: &SubGraphTarget,
 ) -> syn::Result<TokenStream> {
-    let deps: Dependencies = dependencies(closure, paths, plain)?;
-    let body: Body = body(closure, &deps, paths, host, outputs, key, target)?;
+    let deps: Dependencies = dependencies(closure, paths, plain_params)?;
+    let body: AnalysedBody = body(closure, &deps, paths, host, outputs, key, target)?;
     let uses_self: bool = body.self_class.is_some();
-    let probed: TokenStream = probes(&body.captured, uses_self);
+    let probed: TokenStream = detectors(&body.captured, uses_self);
     let takes: Vec<TokenStream> = body
         .captured
         .iter()
@@ -242,7 +248,7 @@ pub(super) fn expand_derived(
     let (begin, end): (TokenStream, TokenStream) = (session_begin(), session_end());
     let create: TokenStream = if body.emits_node {
         let call: TokenStream =
-            emitting_call(closure, &body, &kept, host, outputs, holds, init, &chains.create, target);
+            emitting_call(closure, &body, &kept, host, outputs, holds, init, &chains.creation, target);
         // An async body's captures live in one Arc, cloned once per run.
         let caps: TokenStream = match body.is_async {
             true => quote!(let __lithia_caps = ::std::sync::Arc::new((#(#kept,)*));),
@@ -257,7 +263,7 @@ pub(super) fn expand_derived(
             #call
         }
     } else if !body.is_async {
-        let call: TokenStream = sync_call(closure, &body, &kept, host, outputs, holds, init, &chains.create, target);
+        let call: TokenStream = sync_call(closure, &body, &kept, host, outputs, holds, init, &chains.creation, target);
         quote! {
             #begin
             #(#takes)*
@@ -266,7 +272,7 @@ pub(super) fn expand_derived(
             #call
         }
     } else {
-        let call: TokenStream = async_call(closure, &body, &kept, host, outputs, init, &chains.create, target);
+        let call: TokenStream = async_call(closure, &body, &kept, host, outputs, init, &chains.creation, target);
         quote! {
             #begin
             #(#takes)*
@@ -286,7 +292,7 @@ fn wrapped(
     site: &TokenStream,
     deps: &Dependencies,
     key: Option<&KeyArg>,
-    chains: &Chains,
+    chains: &OptionChains,
     probed: &TokenStream,
 ) -> TokenStream {
     let lithia: TokenStream = crate::krate::lithia();
@@ -307,10 +313,10 @@ fn wrapped(
             quote!(#lithia::__private::reclaim_derived(#key_ref, &__lithia_shape, &__lithia_deps, &__lithia_probes, #reads))
         },
         quote!(derived),
-        &chains.same,
+        &chains.reclaim,
         create,
     );
-    let bind: &TokenStream = &chains.bind;
+    let bind: &TokenStream = &chains.binding;
     quote! {{
         #site
         #deps
@@ -327,14 +333,14 @@ fn wrapped(
 #[allow(clippy::too_many_arguments)]
 fn sync_call(
     closure: &ExprClosure,
-    body: &Body,
+    body: &AnalysedBody,
     kept: &[Ident],
     host: Option<&Type>,
     outputs: Option<&[OutputSpec]>,
     holds: Option<&Expr>,
     init: &TokenStream,
     options: &TokenStream,
-    target: &Target,
+    target: &SubGraphTarget,
 ) -> TokenStream {
     let lithia: TokenStream = crate::krate::lithia();
     let rebind: TokenStream = by_reference(kept);
@@ -372,14 +378,14 @@ fn sync_call(
 #[allow(clippy::too_many_arguments)]
 fn emitting_call(
     closure: &ExprClosure,
-    body: &Body,
+    body: &AnalysedBody,
     kept: &[Ident],
     host: Option<&Type>,
     outputs: Option<&[OutputSpec]>,
     holds: Option<&Expr>,
     init: &TokenStream,
     options: &TokenStream,
-    target: &Target,
+    target: &SubGraphTarget,
 ) -> TokenStream {
     let lithia: TokenStream = crate::krate::lithia();
     let stmts: Vec<syn::Stmt> = body_stmts(ungroup_all(&body.written));
@@ -413,7 +419,7 @@ fn emitting_call(
         }},
     };
     let (own, out): (TokenStream, Ident) = (own_token(host, holds), node_token());
-    let end: TokenStream = run_end(&stmts, &quote!(__lithia_kind.__lithia_returned(&__lithia_body, #out)));
+    let end: TokenStream = returned_value_end(&stmts, &quote!(__lithia_kind.__lithia_returned(&__lithia_body, #out)));
     let (outs, sub_graph): (TokenStream, TokenStream) = match outputs {
         Some(outputs) => (out_tokens(outputs), output_sub_graph(outputs, false, target)),
         None => (TokenStream::new(), quote!(__lithia_host)),
@@ -445,12 +451,12 @@ fn emitting_call(
 #[allow(clippy::too_many_arguments)]
 fn by_type_call(
     closure_tokens: &TokenStream,
-    body: &Body,
+    body: &AnalysedBody,
     outputs: Option<&[OutputSpec]>,
     holds: Option<&Expr>,
     init: &TokenStream,
     options: &TokenStream,
-    target: &Target,
+    target: &SubGraphTarget,
 ) -> TokenStream {
     let lithia: TokenStream = crate::krate::lithia();
     // Errors of the kind the value gives, as a future that is not `Send`, point at the body.
@@ -508,13 +514,13 @@ fn by_type_call(
 #[allow(clippy::too_many_arguments)]
 fn async_call(
     closure: &ExprClosure,
-    body: &Body,
+    body: &AnalysedBody,
     kept: &[Ident],
     host: Option<&Type>,
     outputs: Option<&[OutputSpec]>,
     init: &TokenStream,
     options: &TokenStream,
-    target: &Target,
+    target: &SubGraphTarget,
 ) -> TokenStream {
     let lithia: TokenStream = crate::krate::lithia();
     let unpacked: TokenStream = unpack(kept);

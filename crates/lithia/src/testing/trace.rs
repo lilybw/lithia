@@ -108,7 +108,7 @@ mod tests {
     use super::{Trace, note_wrote};
     use crate::api::handle::SourceHandle;
     use crate::api::options::{Options, Policies};
-    use crate::api::site::{Site, SiteCounter};
+    use crate::api::site::{Site, SupportHeldCounter};
     use crate::engine::graph::node::NodeRef;
     use crate::expand::options::DefaultComparator;
 
@@ -126,7 +126,7 @@ mod tests {
         "tests"
     }
 
-    static HELD: SiteCounter = SiteCounter::new();
+    static HELD: SupportHeldCounter = SupportHeldCounter::new();
     static SITE: Site = Site::__new(file!(), line!(), column!(), module_path!(), here, "node", "", "", &HELD);
 
     #[test]

@@ -18,12 +18,12 @@ use lithia_parsing::layout::{Role, handle_type, role_of, with_option, with_type}
 use lithia_parsing::macros::{is_node_macro, node_call_at};
 use lithia_parsing::names::{module_name, nested_name, nested_shown, pascal};
 use lithia_parsing::site::{Inferred, Naming, field_call};
-use lithia_parsing::syntax::{Exits, YieldScan, combine, refuse_yield, ungroup_all};
+use lithia_parsing::syntax::{ExitScan, YieldScan, combine, refuse_yield, ungroup_all};
 
-use super::emitting::{node_token, own_token, run_end, start};
+use super::emitting::{node_token, own_token, returned_value_end, start};
 use super::full_path;
-use super::options::Chains;
-use super::target::{Target, unit_tail};
+use super::options::OptionChains;
+use super::target::{SubGraphTarget, unit_tail};
 
 /// The internal name of output `index`'s token.
 pub(super) fn out_token(index: usize) -> Ident {
@@ -238,7 +238,7 @@ pub(super) fn never_pending(stmts: &[syn::Stmt]) -> HashSet<String> {
             _ => None,
         };
         if let Some(lit) = expr.and_then(as_emit) {
-            let mut exits: Exits = Exits::statement();
+            let mut exits: ExitScan = ExitScan::statement();
             for field in &lit.fields {
                 exits.visit_expr(&field.expr);
             }
@@ -252,7 +252,7 @@ pub(super) fn never_pending(stmts: &[syn::Stmt]) -> HashSet<String> {
             }
             continue;
         }
-        let mut exits: Exits = Exits::statement();
+        let mut exits: ExitScan = ExitScan::statement();
         exits.visit_stmt(stmt);
         if exits.found {
             break;
@@ -281,11 +281,11 @@ pub(super) fn out_tokens(outputs: &[OutputSpec]) -> TokenStream {
             match &output.ty {
                 Some(ty) => {
                     let lithia: TokenStream = crate::krate::lithia_at(output.name.span());
-                    quote_spanned!(output.name.span()=> let #token = #lithia::__private::Out::<#ty>::new(#at);)
+                    quote_spanned!(output.name.span()=> let #token = #lithia::__private::OutputIndex::<#ty>::new(#at);)
                 }
                 None => {
                     let lithia: TokenStream = crate::krate::lithia_at(output.name.span());
-                    quote_spanned!(output.name.span()=> let #token = #lithia::__private::Out::new(#at);)
+                    quote_spanned!(output.name.span()=> let #token = #lithia::__private::OutputIndex::new(#at);)
                 }
             }
         })
@@ -370,13 +370,13 @@ fn declared(
 
 /// The sub-graph of `__lithia_host`, whose sub-nodes `names`, of visibility `vis`, hold `values`: a struct
 /// local to the call, or the named type `types!()` defines (spec §3.7, §4.3).
-fn sub_graph_of(vis: &[&Visibility], names: &[&Ident], values: &[TokenStream], target: &Target) -> TokenStream {
+fn sub_graph_of(vis: &[&Visibility], names: &[&Ident], values: &[TokenStream], target: &SubGraphTarget) -> TokenStream {
     let lithia: TokenStream = crate::krate::lithia();
     let (naming, attributes): (&Naming, &TokenStream) = match target {
-        Target::Local(naming, attributes) => (naming, attributes),
+        SubGraphTarget::Local(naming, attributes) => (naming, attributes),
         // Its fields are the type's, so a value of another handle is rustc's mismatch at the field.
         // A named view of handles holds its nodes in the struct it derefs to (spec §4.3).
-        Target::Named { path, .. } => {
+        SubGraphTarget::Named { path, .. } => {
             let mut nodes: syn::Path = path.clone();
             if let Some(last) = nodes.segments.last_mut() {
                 last.ident = lithia_parsing::names::suffixed(&last.ident, lithia_parsing::names::NODES_SUFFIX);
@@ -422,9 +422,9 @@ fn sub_graph_of(vis: &[&Visibility], names: &[&Ident], values: &[TokenStream], t
                 __lithia_Subs { #(#names: #lithia::__private::HandleViews::setter_view(&self.#names),)* }
             }
         }
-        impl<#(#params: #lithia::__private::HandleId),*> #lithia::__private::SubtleIds for __lithia_Subs<#(#params),*> {
+        impl<#(#params: #lithia::__private::Identified),*> #lithia::__private::SubtleIds for __lithia_Subs<#(#params),*> {
             fn __lithia_ids(&self, each: &mut dyn ::core::ops::FnMut(&'static str, #lithia::NodeId)) {
-                #(each(#labels, #lithia::__private::HandleId::__lithia_node_id(&self.#names));)*
+                #(each(#labels, #lithia::__private::Identified::__lithia_node_id(&self.#names));)*
             }
         }
         #generated
@@ -450,7 +450,7 @@ fn generated(params: &[Ident], names: &[&Ident], naming: &Naming) -> TokenStream
 }
 
 /// The sub-graph of a host-node with outputs, its handles from `out` (`derived_out` or `source_out`).
-pub(super) fn output_sub_graph(outputs: &[OutputSpec], source: bool, target: &Target) -> TokenStream {
+pub(super) fn output_sub_graph(outputs: &[OutputSpec], source: bool, target: &SubGraphTarget) -> TokenStream {
     let lithia: TokenStream = crate::krate::lithia();
     let vis: Vec<&Visibility> = outputs.iter().map(|output: &OutputSpec| &output.vis).collect();
     let names: Vec<&Ident> = outputs.iter().map(|output: &OutputSpec| &output.name).collect();
@@ -471,11 +471,11 @@ pub(super) fn expand_source_host(
     block: &syn::Block,
     site: &TokenStream,
     init: Option<&Expr>,
-    chains: &Chains,
-    target: &Target,
+    chains: &OptionChains,
+    target: &SubGraphTarget,
 ) -> syn::Result<TokenStream> {
     let lithia: TokenStream = crate::krate::lithia();
-    let options: &TokenStream = &chains.create;
+    let options: &TokenStream = &chains.creation;
     // No body yields, as the derived and async forms check too (spec §4.6).
     refuse_yield(|scan: &mut YieldScan| scan.visit_block(block))?;
     let mut body: syn::Block = block.clone();
@@ -495,7 +495,7 @@ pub(super) fn expand_source_host(
         let returned: TokenStream = quote!(
             #lithia::__private::KeepsReturnedValue.__lithia_returned(&__lithia_body, #out)
         );
-        let end: TokenStream = run_end(&block.stmts, &returned);
+        let end: TokenStream = returned_value_end(&block.stmts, &returned);
         let start: TokenStream = start(never.contains("node"), init);
         let stmts: &[syn::Stmt] = &body.stmts;
         return Ok(quote! {{
@@ -532,16 +532,16 @@ pub(super) fn expand_source_host(
 pub(super) fn expand_fields(
     fields: &[FieldSpec],
     site: &TokenStream,
-    chains: &Chains,
-    target: &Target,
+    chains: &OptionChains,
+    target: &SubGraphTarget,
 ) -> syn::Result<TokenStream> {
     let lithia: TokenStream = crate::krate::lithia();
-    let options: &TokenStream = &chains.create;
+    let options: &TokenStream = &chains.creation;
     let mut errors: Option<syn::Error> = None;
     // The fields written with a named type, `m: other::Size = made`: that type is what the field holds, not a
     // node's value's (spec §4.3).
     let held: Vec<String> = match target {
-        Target::Named { fields: Some(inferred), .. } => inferred
+        SubGraphTarget::Named { fields: Some(inferred), .. } => inferred
             .iter()
             .filter(|found: &&Inferred| found.path.len() == 1 && found.named)
             .map(|found: &Inferred| found.path[0].clone())
@@ -573,7 +573,7 @@ pub(super) fn expand_fields(
                 None => TokenStream::new(),
             };
             let nested: Option<TokenStream> = match (target, role) {
-                (Target::Named { path, .. }, Role::Graph(tokens)) => match nested_path(path, name) {
+                (SubGraphTarget::Named { path, .. }, Role::Graph(tokens)) => match nested_path(path, name) {
                     Ok(nested) => {
                         let shown: String = nested_shown(outer, &field_name).unwrap_or(joined);
                         Some(with_option(with_type(tokens, &nested), quote!(__lithia_name: (#shown, #field_path))))
@@ -603,11 +603,11 @@ pub(super) fn expand_fields(
             // sub-graph's struct is generic over its fields' types, and holds a `'static` reference (spec §4.3).
             let owned = |span: Span, made: TokenStream| -> TokenStream {
                 match target {
-                    Target::Named { .. } => {
+                    SubGraphTarget::Named { .. } => {
                         let lithia: TokenStream = crate::krate::lithia_at(span);
                         quote_spanned!(span=> #lithia::__private::owned(#made))
                     }
-                    Target::Local(..) => made,
+                    SubGraphTarget::Local(..) => made,
                 }
             };
             match (&field.ty, field.ty.as_ref().and_then(handle_type)) {

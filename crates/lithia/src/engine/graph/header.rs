@@ -16,7 +16,7 @@ use crate::engine::graph::keyed::Key;
 use crate::engine::graph::lineage::Lineage;
 #[allow(unused_imports)]
 use crate::engine::graph::node::{ChangeSender, ChangeSeq, Children, NodeRef, Parents, Readers, WeakNodeRef};
-use crate::engine::graph::parts::{AsyncBlock, Edge, HeaderTail, Inputs, Keyed, Outputs};
+use crate::engine::graph::parts::{AsyncBlock, Edge, HeaderTail, InputEdges, KeyAndCapturedInputs, NamedOutputs};
 use crate::engine::graph::scheduling::{SchedulingLockGuard, SchedulingState};
 use crate::engine::graph::scope::Scope;
 use crate::engine::graph::sub_nodes::SubNodeStamps;
@@ -265,7 +265,7 @@ impl Header {
 
     /// Its edges to its parents, for a node with inputs: a derived node.
     #[inline]
-    pub(crate) fn inputs(&self) -> Option<&Inputs> {
+    pub(crate) fn inputs(&self) -> Option<&InputEdges> {
         self.parts.inputs()
     }
 
@@ -296,7 +296,7 @@ impl Header {
     /// Its parents, under their lock, for a node with inputs; `None` inside once disposal took them.
     #[inline]
     pub(crate) fn lock_parents(&self) -> Option<MutexGuard<'_, Option<Parents>>> {
-        self.inputs().map(|inputs: &Inputs| inputs.parents.lock())
+        self.inputs().map(|inputs: &InputEdges| inputs.parents.lock())
     }
 
     /// Its parents' ids, in order, once per edge; empty for a node without inputs.
@@ -308,14 +308,14 @@ impl Header {
     /// Its edges to its parents, sorted; empty for a node without inputs (spec §7.6).
     #[inline]
     pub(crate) fn edges(&self) -> &[Edge] {
-        self.inputs().map_or(&[], |inputs: &Inputs| &inputs.edges)
+        self.inputs().map_or(&[], |inputs: &InputEdges| &inputs.edges)
     }
 
     /// Where its chain of single parents begins: its own, for a node without inputs (spec §7.2, Framing).
     #[inline]
     pub(crate) fn chain_root(&self) -> &Chain {
         static OWN: Chain = Chain::Root;
-        self.inputs().map_or(&OWN, |inputs: &Inputs| &inputs.chain_root)
+        self.inputs().map_or(&OWN, |inputs: &InputEdges| &inputs.chain_root)
     }
 
     /// The nodes its body may write; none for a node without a body (spec §7.4).
@@ -383,14 +383,14 @@ impl Header {
 
     /// A keyed node's key and what a reclaiming creation is compared against (spec §10.1, Keyed nodes).
     #[inline]
-    pub(crate) fn keyed(&self) -> Option<&Keyed> {
+    pub(crate) fn keyed(&self) -> Option<&KeyAndCapturedInputs> {
         self.parts.keyed()
     }
 
     /// A keyed node's key.
     #[inline]
     pub(crate) fn key(&self) -> Option<&Key> {
-        self.keyed().and_then(|keyed: &Keyed| keyed.key.as_ref())
+        self.keyed().and_then(|keyed: &KeyAndCapturedInputs| keyed.key.as_ref())
     }
 }
 
@@ -490,13 +490,13 @@ impl Header {
     /// Its outputs, empty unless it is a host-node (spec §3.7, §7.6).
     #[inline]
     pub(crate) fn outputs(&self) -> &[std::sync::Arc<dyn crate::engine::graph::outputs::AnyOutput>] {
-        self.parts.outputs().map_or(&[], |outputs: &Outputs| &outputs.cells)
+        self.parts.outputs().map_or(&[], |outputs: &NamedOutputs| &outputs.cells)
     }
 
     /// The stamp of the last change of its sub-node `sub_node`: its own value's, which is its version unless it is a
     /// host-node, its state's or error's, or a part's; none for a part it lacks (spec §7.6).
     pub(crate) fn sub_node_stamp(&self, sub_node: SubNode) -> Stamp {
-        let outputs: Option<&Outputs> = self.parts.outputs();
+        let outputs: Option<&NamedOutputs> = self.parts.outputs();
         match (sub_node, sub_node.part_index(), outputs) {
             (SubNode::NODE, _, Some(outputs)) => outputs.own.load(Ordering::Acquire),
             (SubNode::NODE, _, None) => self.version.load(Ordering::Acquire),
@@ -513,7 +513,7 @@ impl Header {
     /// Records `stamp` as the last change of `sub_node`, one of its values: a host-node's own value or a part; a node
     /// that is no host-node keeps its own value's in its version alone (spec §7.6). Called under its write lock.
     pub(crate) fn stamp_value(&self, sub_node: SubNode, stamp: Stamp) {
-        let outputs: Option<&Outputs> = self.parts.outputs();
+        let outputs: Option<&NamedOutputs> = self.parts.outputs();
         match (sub_node, sub_node.part_index(), outputs) {
             (SubNode::NODE, _, Some(outputs)) => outputs.own.store(stamp, Ordering::Release),
             (SubNode::NODE, _, None) => {}

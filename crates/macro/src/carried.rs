@@ -37,7 +37,7 @@ const DEFAULT: &str = "the views of handles lithia::types!() defines cannot deri
 /// What each view's structs carry: their visibility, `pub` unless `types!(…)` gives another, and their attributes,
 /// in the order given (spec §4.3).
 #[derive(Clone)]
-pub(crate) struct Carried {
+pub(crate) struct CarriedAttributes {
     vis: Visibility,
     own: TokenStream,
     accessor: TokenStream,
@@ -46,9 +46,9 @@ pub(crate) struct Carried {
 }
 
 /// `pub`, and no attribute.
-impl Default for Carried {
-    fn default() -> Carried {
-        Carried {
+impl Default for CarriedAttributes {
+    fn default() -> CarriedAttributes {
+        CarriedAttributes {
             vis: syn::parse_quote!(pub),
             own: TokenStream::new(),
             accessor: TokenStream::new(),
@@ -58,7 +58,7 @@ impl Default for Carried {
     }
 }
 
-impl Carried {
+impl CarriedAttributes {
     /// The visibility of the types, their trait and module, and of their re-export, as written for the module
     /// `types!()` stands in.
     pub(crate) fn vis(&self) -> &Visibility {
@@ -89,7 +89,7 @@ impl Carried {
     }
 
     /// Adds `other`'s attributes after this one's, view by view.
-    pub(crate) fn extend(&mut self, other: &Carried) {
+    pub(crate) fn extend(&mut self, other: &CarriedAttributes) {
         for view in VIEWS {
             self.add(Some(view), other.on(view));
         }
@@ -97,8 +97,8 @@ impl Carried {
 }
 
 /// The ecosystem's attributes as items carry them, `#[derive(::linbo::Schema)]`, of those `found`, by view.
-pub(crate) fn ecosystem(found: &[lithia_ecosystem::Attribute]) -> Carried {
-    let mut carried: Carried = Carried::default();
+pub(crate) fn ecosystem(found: &[lithia_ecosystem::Attribute]) -> CarriedAttributes {
+    let mut carried: CarriedAttributes = CarriedAttributes::default();
     for attribute in found {
         if let Ok(meta) = attribute.as_str().parse::<TokenStream>() {
             carried.add(attribute.view(), &quote!(#[#meta]));
@@ -119,7 +119,7 @@ pub(crate) fn every_view(found: &[lithia_ecosystem::Attribute]) -> TokenStream {
 }
 
 /// The ecosystem's attributes for the crate being compiled, which its `Cargo.toml` asks for, by view.
-pub(crate) fn compiled() -> Carried {
+pub(crate) fn compiled() -> CarriedAttributes {
     ecosystem(&lithia_ecosystem::compiled())
 }
 
@@ -201,12 +201,13 @@ fn groups(input: ParseStream<'_>) -> syn::Result<Vec<Group>> {
 
 /// The visibility and attributes `types!(…)` is given, by view, and an error for each `#[cfg]` and derive of `Default`
 /// on a view of handles, which leaves out the `Clone` and `Debug` it has; the values' view keeps every derive (spec §4.3).
-pub(crate) fn given(input: TokenStream) -> (Carried, TokenStream) {
+pub(crate) fn given(input: TokenStream) -> (CarriedAttributes, TokenStream) {
     let (vis, groups): (Visibility, Vec<Group>) = match visibility_and_groups.parse2(input) {
         Ok(given) => given,
-        Err(error) => return (Carried::default(), error.to_compile_error()),
+        Err(error) => return (CarriedAttributes::default(), error.to_compile_error()),
     };
-    let (mut kept, mut refused): (Carried, Vec<syn::Error>) = (Carried { vis, ..Carried::default() }, Vec::new());
+    let (mut kept, mut refused): (CarriedAttributes, Vec<syn::Error>) =
+        (CarriedAttributes { vis, ..CarriedAttributes::default() }, Vec::new());
     for Group { view, attributes } in groups {
         for attribute in attributes {
             let meta: &Meta = &attribute.meta;
@@ -318,7 +319,7 @@ mod tests {
 
     /// What `types!(…)` keeps of `input` for each view, in `VIEWS`' order, and the messages of what it refuses.
     fn read(input: TokenStream) -> ([String; 4], Vec<String>) {
-        let (kept, refused): (Carried, TokenStream) = given(input);
+        let (kept, refused): (CarriedAttributes, TokenStream) = given(input);
         let messages: Vec<String> = refused
             .into_iter()
             .filter_map(|tree: proc_macro2::TokenTree| match tree {
@@ -449,7 +450,7 @@ mod tests {
     fn the_ecosystems_attributes_go_on_the_view_each_names() {
         let manifest: &str = "[dependencies]\nlinbo = { version = \"0.1\", optional = true }\n";
         let found: Vec<lithia_ecosystem::Attribute> = lithia_ecosystem::attributes(manifest, None).expect("TOML");
-        let carried: Carried = ecosystem(&found);
+        let carried: CarriedAttributes = ecosystem(&found);
         assert_eq!(
             VIEWS.map(|view: ViewKind| carried.on(view).to_string().replace(' ', "")),
             ["", "", "", "#[cfg_attr(feature=\"linbo\",derive(::linbo::Schema))]"].map(str::to_owned)

@@ -7,7 +7,7 @@ use std::sync::atomic::Ordering;
 
 use crate::api::handle::SourceHandle;
 use crate::api::options::{Options, Policies};
-use crate::api::site::SiteCounter;
+use crate::api::site::SupportHeldCounter;
 use crate::engine::graph::header::Header;
 use crate::engine::graph::ids::NodeId;
 use crate::engine::graph::node::{NodeRef, WeakNodeRef};
@@ -36,7 +36,7 @@ fn here() -> &'static str {
     "tests"
 }
 
-static HELD: SiteCounter = SiteCounter::new();
+static HELD: SupportHeldCounter = SupportHeldCounter::new();
 static SITE: crate::Site =
     crate::Site::__new(file!(), line!(), column!(), module_path!(), here, "source", "", "", &HELD);
 

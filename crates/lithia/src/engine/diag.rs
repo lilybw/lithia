@@ -8,7 +8,7 @@ use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::time::Instant;
 
 use crate::Site;
-use crate::api::site::SiteKey;
+use crate::api::site::SiteAddress;
 use crate::engine::graph::ids::RunId;
 use crate::engine::sync::AtomicBool;
 
@@ -35,7 +35,7 @@ static START: std::sync::LazyLock<Instant> = std::sync::LazyLock::new(Instant::n
 
 /// Sites already warned about an unread memo.
 #[allow(clippy::disallowed_types)]
-static UNREAD_WARNED: parking_lot::Mutex<BTreeSet<SiteKey>> = parking_lot::Mutex::new(BTreeSet::new());
+static UNREAD_WARNED: parking_lot::Mutex<BTreeSet<SiteAddress>> = parking_lot::Mutex::new(BTreeSet::new());
 
 /// Rerun counting for the rerun-rate warning (spec §12).
 pub(crate) struct RateWindow {
@@ -101,7 +101,7 @@ fn millis() -> Millis {
 }
 
 /// Identifies a site by its address; every site is a `static`.
-fn site_key(site: &'static Site) -> SiteKey {
+fn site_key(site: &'static Site) -> SiteAddress {
     std::ptr::from_ref(site).addr()
 }
 
@@ -133,7 +133,7 @@ pub(crate) fn freed_before_first_run(site: &Site) {
 
 /// Counts a node support now holds, warning at 1 000, 10 000, … nodes from one site.
 pub(crate) fn support_held(site: &'static Site) {
-    let reached: usize = site.held.count().fetch_add(1, std::sync::atomic::Ordering::Relaxed) + 1;
+    let reached: usize = site.support_held_count.count().fetch_add(1, std::sync::atomic::Ordering::Relaxed) + 1;
     if reached >= 1000 && power_of_ten(reached) {
         emit(|| {
             tracing::warn!(
@@ -147,7 +147,7 @@ pub(crate) fn support_held(site: &'static Site) {
 
 /// Counts a node support let go of.
 pub(crate) fn support_released(site: &'static Site) {
-    let _ = site.held.count().fetch_update(
+    let _ = site.support_held_count.count().fetch_update(
         std::sync::atomic::Ordering::Relaxed,
         std::sync::atomic::Ordering::Relaxed,
         |count: usize| count.checked_sub(1),
@@ -207,7 +207,7 @@ fn cut(writer: &Site, is_effect: bool, written: Option<&'static Site>) {
 
 /// Sites already warned that a `batches: WHOLE` node ran before its propagation windows were whole.
 #[allow(clippy::disallowed_types)]
-static WHOLE_WARNED: parking_lot::Mutex<BTreeSet<SiteKey>> = parking_lot::Mutex::new(BTreeSet::new());
+static WHOLE_WARNED: parking_lot::Mutex<BTreeSet<SiteAddress>> = parking_lot::Mutex::new(BTreeSet::new());
 
 fn whole_propagation_windows_bound(site: &'static Site) {
     if WHOLE_WARNED.lock().insert(site_key(site)) {

@@ -15,7 +15,7 @@ use crate::macros::{KnownMacro, Matches, Select, is_node_macro, known, macro_nam
 
 /// What counts as leaving the code a scan visits.
 #[derive(Clone, Debug, PartialEq, Eq)]
-enum Leaving {
+enum ExitTarget {
     /// Any `return`, `?`, `break` or `continue`: the code before an emit (spec §3.7 rule 5).
     Early,
     /// A `return`, `?`, or a `break` out of the loop being checked, by its label, or unlabelled outside the
@@ -24,24 +24,24 @@ enum Leaving {
 }
 
 /// Finds what may leave the code it visits, outside the closures, async blocks and items it holds.
-pub struct Exits {
-    leaving: Leaving,
+pub struct ExitScan {
+    leaving: ExitTarget,
     /// Loops entered inside the code visited.
     depth: usize,
     /// Whether a way out was found.
     pub found: bool,
 }
 
-impl Exits {
+impl ExitScan {
     /// A scan for any way out of a statement: `return`, `?`, `break` or `continue`
     /// ([spec §3.7](https://lilybw.com/lithia/spec/#37-outputs-and-fields) rule 5).
-    pub fn statement() -> Exits {
-        Exits { leaving: Leaving::Early, depth: 0, found: false }
+    pub fn statement() -> ExitScan {
+        ExitScan { leaving: ExitTarget::Early, depth: 0, found: false }
     }
 
     /// A scan for a way out of the loop labelled `label`, its body visited: `return`, `?` or a `break` to it.
-    pub fn of_loop(label: Option<String>) -> Exits {
-        Exits { leaving: Leaving::Loop(label), depth: 0, found: false }
+    pub fn of_loop(label: Option<String>) -> ExitScan {
+        ExitScan { leaving: ExitTarget::Loop(label), depth: 0, found: false }
     }
 
     /// Whether tokens hold what may leave: `?`, `return` and `break`, and `continue` for a statement.
@@ -49,7 +49,7 @@ impl Exits {
         tokens.into_iter().any(|tree: TokenTree| match tree {
             TokenTree::Punct(punct) => punct.as_char() == '?',
             TokenTree::Ident(ident) => {
-                ident == "return" || ident == "break" || (ident == "continue" && self.leaving == Leaving::Early)
+                ident == "return" || ident == "break" || (ident == "continue" && self.leaving == ExitTarget::Early)
             }
             TokenTree::Group(group) => self.leaves(group.stream()),
             TokenTree::Literal(_) => false,
@@ -57,18 +57,18 @@ impl Exits {
     }
 
     /// Visits a loop's body, one loop deeper.
-    fn deeper(&mut self, visit: impl FnOnce(&mut Exits)) {
+    fn deeper(&mut self, visit: impl FnOnce(&mut ExitScan)) {
         self.depth += 1;
         visit(self);
         self.depth -= 1;
     }
 }
 
-impl<'ast> Visit<'ast> for Exits {
+impl<'ast> Visit<'ast> for ExitScan {
     fn visit_expr_break(&mut self, node: &'ast syn::ExprBreak) {
         self.found |= match &self.leaving {
-            Leaving::Early => true,
-            Leaving::Loop(label) => match &node.label {
+            ExitTarget::Early => true,
+            ExitTarget::Loop(label) => match &node.label {
                 Some(written) => Some(written.ident.to_string()) == *label,
                 None => self.depth == 0,
             },
@@ -78,7 +78,7 @@ impl<'ast> Visit<'ast> for Exits {
 
     fn visit_expr_continue(&mut self, node: &'ast syn::ExprContinue) {
         // A `continue` goes round a loop again, which never leaves it.
-        self.found |= self.leaving == Leaving::Early;
+        self.found |= self.leaving == ExitTarget::Early;
         syn::visit::visit_expr_continue(self, node);
     }
 
@@ -93,15 +93,15 @@ impl<'ast> Visit<'ast> for Exits {
     }
 
     fn visit_expr_loop(&mut self, node: &'ast syn::ExprLoop) {
-        self.deeper(|exits: &mut Exits| syn::visit::visit_expr_loop(exits, node));
+        self.deeper(|exits: &mut ExitScan| syn::visit::visit_expr_loop(exits, node));
     }
 
     fn visit_expr_while(&mut self, node: &'ast syn::ExprWhile) {
-        self.deeper(|exits: &mut Exits| syn::visit::visit_expr_while(exits, node));
+        self.deeper(|exits: &mut ExitScan| syn::visit::visit_expr_while(exits, node));
     }
 
     fn visit_expr_for_loop(&mut self, node: &'ast syn::ExprForLoop) {
-        self.deeper(|exits: &mut Exits| syn::visit::visit_expr_for_loop(exits, node));
+        self.deeper(|exits: &mut ExitScan| syn::visit::visit_expr_for_loop(exits, node));
     }
 
     fn visit_expr_closure(&mut self, _: &'ast ExprClosure) {}
@@ -156,7 +156,7 @@ pub fn never_completes(stmts: &[syn::Stmt]) -> bool {
     let Some(syn::Stmt::Expr(Expr::Loop(tail), None)) = stmts.last() else {
         return false;
     };
-    let mut exits: Exits = Exits::of_loop(tail.label.as_ref().map(|l: &syn::Label| l.name.ident.to_string()));
+    let mut exits: ExitScan = ExitScan::of_loop(tail.label.as_ref().map(|l: &syn::Label| l.name.ident.to_string()));
     exits.visit_block(&tail.body);
     for stmt in &stmts[..stmts.len() - 1] {
         exits.visit_stmt(stmt);

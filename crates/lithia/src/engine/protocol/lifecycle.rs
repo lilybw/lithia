@@ -679,11 +679,11 @@ mod tests {
     use super::*;
     use crate::api::handle::{DerivedHandle, SourceHandle};
     use crate::api::options::{Options, Policies};
-    use crate::api::site::{Site, SiteCounter};
+    use crate::api::site::{Site, SupportHeldCounter};
     use crate::engine::graph::node::{ChangeSender, ChangeSeq};
     use crate::engine::sync::AtomicUsize;
     use crate::expand::capture::Captured;
-    use crate::expand::create::{derived, node_ref, source};
+    use crate::expand::create::{derived, node_handle_of, source};
     use crate::expand::options::DefaultComparator;
     use crate::{ErrorReader, State, StateReader};
     use futures_core::Stream;
@@ -694,7 +694,7 @@ mod tests {
         "tests"
     }
 
-    static HELD: SiteCounter = SiteCounter::new();
+    static HELD: SupportHeldCounter = SupportHeldCounter::new();
     static SITE: Site = Site::__new(file!(), line!(), column!(), module_path!(), here, "node", "", "", &HELD);
 
     /// A waker that counts its wakes, and those that came while `node`'s scheduling lock was held: on a runtime of
@@ -747,7 +747,7 @@ mod tests {
             // Suspended for good once its first poll has released its propagation windows.
             let node: DerivedHandle<u32> = crate::expand::create::derived_async(
                 &SITE,
-                &[node_ref(&input)],
+                &[node_handle_of(&input)],
                 &Captured::default(),
                 0,
                 std::future::pending::<u32>,
@@ -777,7 +777,7 @@ mod tests {
                 source(&SITE, 0, Options::new(Policies::new()), |_: DefaultComparator<u32>| None);
             let node: DerivedHandle<u32> = derived(
                 &SITE,
-                &[node_ref(&input)],
+                &[node_handle_of(&input)],
                 &Captured::default(),
                 0,
                 || 0,
@@ -817,7 +817,7 @@ mod tests {
             // Fails on an odd input: its next run, which succeeds, ends in one section that stabilizes under its lock.
             let failing: DerivedHandle<u32> = derived(
                 &SITE,
-                &[node_ref(&input)],
+                &[node_handle_of(&input)],
                 &Captured::default(),
                 0,
                 move || -> u32 {
@@ -831,7 +831,7 @@ mod tests {
             // Fails through its parent as an entry settles, which stabilizes under its lock too (spec §9.2).
             let strict: DerivedHandle<u32> = derived(
                 &SITE,
-                &[node_ref(&failing)],
+                &[node_handle_of(&failing)],
                 &Captured::default(),
                 0,
                 || 0,
@@ -869,7 +869,7 @@ mod tests {
             source(&SITE, 0, Options::new(Policies::new()), |_: DefaultComparator<u32>| None);
         let reader: DerivedHandle<u32> = derived(
             &SITE,
-            &[node_ref(&input)],
+            &[node_handle_of(&input)],
             &Captured::default(),
             0,
             || 0,

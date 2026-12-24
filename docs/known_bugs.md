@@ -74,7 +74,7 @@ None.
   and `end_run`'s and `abandon`'s tests of the run a slot still holds, `end_unsuperseded`'s release count, and
   `drain_end`'s `releasing` flag, which differ only while another thread's run ends; `dispose_unchecked`'s
   partition of children linked while a parent is disposed, which they find the parent closed for anyway;
-  `SharedKey::drop` and `Inputs::release`, which hand a key's copies to the drop gather, and `Detached::release`,
+  `SharedKey::drop` and `CapturedComparisonInputs::release`, which hand a key's copies to the drop gather, and `Detached::release`,
   whose chain frees without recursion at any depth a test builds; `link`'s `standing` for a child whose creator is
   let go of, `AfterUnlock::resume`, `keep_lineage` above, `publish` below, and the `open` of the
   fast path, whose guards a second thread's run reaches. A key a run creates twice at one site was reported twice,
@@ -88,7 +88,7 @@ None.
   nodes, and its run-now branch is reached only outside an operation, which both callers hold) change when a
   node is freed or started, which only an interleaving or a lock held shows. `note_candidate` (6) is reached
   only when a trial hands on a fall a claimed node owes. The TLA+ and loom models check those paths.
-- The rc.3 review of `expand/create.rs`, `engine/graph/node.rs`, `engine/word.rs` and `engine/sync.rs` leaves three mutants alive, all
+- The rc.3 review of `expand/create.rs`, `engine/graph/node.rs`, `engine/value_cell.rs` and `engine/sync.rs` leaves three mutants alive, all
   in `new_node` and `refresh`. A reclaimed keyed node keeps its lineage in its creator's record (`keep_lineage`),
   which only a third run of the creator finds, and which names no writer any test sees. The
   initial stabilized state of a node (`!=` to `==` beside `SubNodeStamps::new`) matters only to the first comparison

@@ -10,7 +10,7 @@ use tokio::runtime::Handle;
 
 use crate::api::handle::{DerivedHandle, NodeHandle, SourceHandle};
 use crate::api::options::{Equals, KeyGiven, KeyOption, Options};
-use crate::api::site::SiteKey;
+use crate::api::site::SiteAddress;
 use crate::engine::context;
 use crate::engine::graph::header::{Chain, CreatedInRun, HeaderInit};
 use crate::engine::graph::ids::{self, NodeId, WriterId};
@@ -21,7 +21,8 @@ use crate::engine::graph::lineage::Lineage;
 use crate::engine::graph::node::{BodyCode, BodySlot, BoxFut, Node, NodeRef, Parents, TypedNodeRef, WeakNodeRef};
 use crate::engine::graph::outputs::OutputCells;
 use crate::engine::graph::parts::{
-    Body, BodyPart, ChromaPart, InputsPart, NoBody, NoInputs, NoOutputs, OptionalPart, OutputsPart, PartsMadeOf, chroma,
+    BodyAndValue, BodyPart, ChromaPart, InputEdges, InputsPart, KeyAndCapturedInputs, NamedOutputs, NoBody, NoInputs,
+    NoOutputs, OptionalPart, OutputsPart, PartsMadeOf, chroma,
 };
 use crate::engine::graph::scheduling::{RunSchedule, SchedulingLockGuard};
 use crate::engine::graph::scope::Scope;
@@ -37,13 +38,13 @@ use crate::expand::emitting::returned_last;
 use crate::expand::keyed::{self, GivenKey};
 #[cfg(test)]
 use crate::expand::options::DefaultComparator;
-use crate::expand::options::PickEquals;
+use crate::expand::options::PickDefaultComparator;
 use crate::{NodeValue, Readable, Site, engine::protocol, testing::progress};
 
 /// Type-erased dependency of a derived node; requires `Readable`.
-/// `let deps: [NodeHandle; 1] = [node_ref(&count)];`
+/// `let deps: [NodeHandle; 1] = [node_handle_of(&count)];`
 #[doc(hidden)]
-pub fn node_ref<R: Readable>(handle: &R) -> NodeHandle {
+pub fn node_handle_of<R: Readable>(handle: &R) -> NodeHandle {
     handle.__lithia_node()
 }
 
@@ -97,7 +98,7 @@ where
 {
     let has_body: bool = <Body::RunState as OptionalPart<RunSchedule>>::is_present();
     debug_assert_eq!(
-        <Outputs as OptionalPart<crate::engine::graph::parts::Outputs>>::is_present(),
+        <Outputs as OptionalPart<NamedOutputs>>::is_present(),
         !outputs.is_empty(),
         "lithia: a host-node has outputs, and no other node does"
     );
@@ -148,12 +149,11 @@ where
     let warn_first_run: bool = has_body && (top_level || (!held && !closed));
     scope.node_created();
     let created: CreatedInRun = CreatedInRun { creator, lineage, held_by: Mutex::new(None) };
-    let keyed: Option<crate::engine::graph::parts::Keyed> =
-        key.map(|key: KeyValue| crate::engine::graph::parts::Keyed {
-            key: Some(key),
-            captured: Mutex::new(captures),
-            value_type: std::any::TypeId::of::<K>(),
-        });
+    let keyed: Option<KeyAndCapturedInputs> = key.map(|key: KeyValue| KeyAndCapturedInputs {
+        key: Some(key),
+        captured: Mutex::new(captures),
+        value_type: std::any::TypeId::of::<K>(),
+    });
     let init: HeaderInit = HeaderInit {
         id,
         site,
@@ -172,11 +172,7 @@ where
         value,
         body,
         equals: options.equals,
-        inputs: crate::engine::graph::parts::Inputs {
-            parents: Mutex::new(Some(owned)),
-            edges: edges.into_iter().collect(),
-            chain_root,
-        },
+        inputs: InputEdges { parents: Mutex::new(Some(owned)), edges: edges.into_iter().collect(), chain_root },
         outputs,
         write_targets: targets.iter().map(Arc::downgrade).collect(),
         lease: captured.2.clone(),
@@ -269,7 +265,7 @@ fn lineage_for(
     key: Option<&KeyValue>,
 ) -> Option<Arc<Lineage>> {
     let (run, creator): (&Arc<RunControl>, &NodeRef) = (run?, creator?);
-    let at: SiteKey = std::ptr::from_ref(site).addr();
+    let at: SiteAddress = std::ptr::from_ref(site).addr();
     let (from, place): (Arc<Lineage>, u64) = run.creation(at, key.is_some(), || creator.header().lineage_root());
     Some(match key {
         Some(key) => from.keyed(at, key),
@@ -353,7 +349,7 @@ pub(super) fn source_node<K, Chroma, Outputs, Body, Key>(
     value: K,
     body: BodySlot<K>,
     options: Options<K, Key>,
-    implicit: PickEquals<K>,
+    implicit: PickDefaultComparator<K>,
     outputs: OutputCells,
 ) -> SourceHandle<K>
 where
@@ -392,7 +388,7 @@ pub(super) fn derived_node<K, Chroma, Outputs, Key>(
     init: K,
     code: BodyCode<K>,
     options: Options<K, Key>,
-    implicit: PickEquals<K>,
+    implicit: PickDefaultComparator<K>,
     outputs: OutputCells,
 ) -> DerivedHandle<K>
 where
@@ -401,7 +397,7 @@ where
     Outputs: OutputsPart,
     Key: KeyOption,
 {
-    let node: TypedNodeRef<K> = new_node::<K, Chroma, crate::engine::graph::parts::Inputs, Outputs, Body<K>, Key>(
+    let node: TypedNodeRef<K> = new_node::<K, Chroma, InputEdges, Outputs, BodyAndValue<K>, Key>(
         site,
         deps,
         captured,
@@ -426,7 +422,7 @@ pub fn source<K: NodeValue, Key: KeyOption>(
     site: &'static Site,
     value: K,
     options: Options<K, Key>,
-    implicit: PickEquals<K>,
+    implicit: PickDefaultComparator<K>,
 ) -> SourceHandle<K> {
     source_node::<K, chroma::Sync, NoOutputs, NoBody<K>, Key>(
         site,
@@ -453,7 +449,7 @@ pub(crate) fn node_with_body_and_no_code(
     let frame: crate::engine::context::Frame =
         crate::engine::context::Frame::new(crate::engine::context::BatchTarget::Scope(Scope::new()));
     let node: SourceHandle<u32> = context::entered(&frame, || {
-        source_node::<u32, chroma::Sync, NoOutputs, Body<u32>, crate::api::options::NoKey>(
+        source_node::<u32, chroma::Sync, NoOutputs, BodyAndValue<u32>, crate::api::options::NoKey>(
             site,
             &captured,
             0,
@@ -480,7 +476,7 @@ pub fn source_async<K, F, Key>(
     init: K,
     block: F,
     options: Options<K, Key>,
-    implicit: PickEquals<K>,
+    implicit: PickDefaultComparator<K>,
 ) -> SourceHandle<K>
 where
     K: NodeValue,
@@ -488,7 +484,7 @@ where
     F: Future<Output = K> + Send + 'static,
 {
     let code: BodyCode<K> = BodyCode::Once { block: leased(captured, returned_last(block)), emits_node: false };
-    source_node::<K, chroma::Async, NoOutputs, Body<K>, Key>(
+    source_node::<K, chroma::Async, NoOutputs, BodyAndValue<K>, Key>(
         site,
         captured,
         init,
@@ -509,7 +505,7 @@ pub fn derived<K, B, Key>(
     init: K,
     body: B,
     options: Options<K, Key>,
-    implicit: PickEquals<K>,
+    implicit: PickDefaultComparator<K>,
 ) -> DerivedHandle<K>
 where
     K: NodeValue,
@@ -530,7 +526,7 @@ pub fn derived_async<K, B, F, Key>(
     init: K,
     body: B,
     options: Options<K, Key>,
-    implicit: PickEquals<K>,
+    implicit: PickDefaultComparator<K>,
 ) -> DerivedHandle<K>
 where
     K: NodeValue,

@@ -17,7 +17,7 @@ use crate::engine::graph::header::Header;
 use crate::engine::graph::keyed::{CapturedComparisonInputs, KeyDetector, has_key};
 use crate::engine::graph::node::{BodyAndComparator, BodySlot, NodeRef, TypedNodeRef};
 use crate::engine::graph::parts::Edge;
-use crate::engine::graph::parts::Keyed;
+use crate::engine::graph::parts::KeyAndCapturedInputs;
 use crate::engine::graph::place::ValueLocation;
 use crate::engine::graph::scheduling::{CreatorState, SchedulingLockGuard};
 use crate::engine::lifetime::handles::SharedLease;
@@ -40,7 +40,7 @@ pub(crate) fn reclaim(key: KeyDetector<'_>, value_type: TypeId, shape: &Policies
     let header: &Header = creator.header();
     let fits = |candidate: &Header| -> bool {
         std::ptr::eq(candidate.site, site)
-            && candidate.keyed().is_some_and(|keyed: &Keyed| keyed.value_type == value_type)
+            && candidate.keyed().is_some_and(|keyed: &KeyAndCapturedInputs| keyed.value_type == value_type)
             && candidate.shape == *shape
             && !candidate.is_ghost()
             // Its parents' subscriber entries hold what it reads of each, so a refresh cannot change it.

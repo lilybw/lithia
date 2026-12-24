@@ -271,11 +271,11 @@ fn a_named_site_says_whether_its_let_or_its_functions_return_type_names_it() {
             namer: "`let`",
             declaration: None,
         };
-        let named: lithia_parsing::site::Named = lithia_parsing::site::Named {
+        let named: lithia_parsing::site::NamedTypeInfo = lithia_parsing::site::NamedTypeInfo {
             name: "PosDto".to_owned(),
             file: "src/a.rs".to_owned(),
             declared: true,
-            missing: lithia_parsing::site::Missing::Module,
+            missing: lithia_parsing::site::MissingTypesCause::Module,
             taken: Some(taken),
             fields: Vec::new(),
             differs: None,

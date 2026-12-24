@@ -30,7 +30,7 @@ pub struct DefaultComparator<K>(pub(crate) PhantomData<fn() -> K>);
 
 /// Chooses a node's default comparator once its value type is known; a pointer, so creation is not
 /// compiled again per `node!` (spec §6.4).
-pub(crate) type PickEquals<K> = fn(DefaultComparator<K>) -> Option<Equals<K>>;
+pub(crate) type PickDefaultComparator<K> = fn(DefaultComparator<K>) -> Option<Equals<K>>;
 
 /// A value type `node!` compares with `PartialEq` unless told otherwise (spec §6.4).
 #[doc(hidden)]

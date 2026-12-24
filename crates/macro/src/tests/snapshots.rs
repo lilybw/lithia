@@ -115,7 +115,7 @@ fn expansions_match_their_snapshots() {
     let overwrite: bool = std::env::var("LITHIA_SNAPSHOTS").is_ok_and(|mode: String| mode == "overwrite");
     let mut stale: Vec<&str> = Vec::new();
     type Naming = crate::node::NameOf;
-    type Ecosystem = crate::node::Ecosystem;
+    type Ecosystem = crate::node::EcosystemAttributesFn;
     let (fixed, named, none, schema): (Naming, Naming, Ecosystem, Ecosystem) = (
         crate::tests::fixed_naming,
         crate::tests::named_naming,
@@ -137,7 +137,7 @@ fn expansions_match_their_snapshots() {
     let sites: lithia_parsing::site::FileSites =
         lithia_parsing::site::FileSites::parse_file(TYPES, "src/shapes.rs").expect("the file parses");
     let at: usize = TYPES.lines().position(|line: &str| line.contains("types!")).expect("a types!() call") + 1;
-    let (mut attributes, refused): (crate::carried::Carried, TokenStream) =
+    let (mut attributes, refused): (crate::carried::CarriedAttributes, TokenStream) =
         crate::carried::given(GIVEN.parse::<TokenStream>().expect("attributes"));
     assert!(refused.is_empty(), "{refused}");
     attributes.extend(&crate::carried::ecosystem(&crate::tests::schema_attributes()));

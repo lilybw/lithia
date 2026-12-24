@@ -35,7 +35,7 @@ impl<K: 'static> Ref<K> {
     }
 
     /// Whether a reader besides the cell and `this` holds the value's `Arc`; a word is never shared.
-    pub(crate) fn shared(this: &Ref<K>) -> bool {
+    pub(crate) fn is_held_by_another_reader(this: &Ref<K>) -> bool {
         match &this.repr {
             Repr::Shared(value) => Arc::strong_count(value) > 2,
             Repr::Word(_) => false,
@@ -444,12 +444,12 @@ mod tests {
             super::Repr::Shared(arc) => Arc::clone(arc),
             super::Repr::Word(_) => unreachable!(),
         };
-        assert!(!Ref::shared(&read), "the cell and the ref");
+        assert!(!Ref::is_held_by_another_reader(&read), "the cell and the ref");
         let reader: Ref<u32> = read.clone();
-        assert!(Ref::shared(&read), "a reader besides");
+        assert!(Ref::is_held_by_another_reader(&read), "a reader besides");
         drop((reader, cell));
-        assert!(!Ref::shared(&read));
-        assert!(!Ref::shared(&Ref::<u64>::word(Word::of::<u64>(1))), "a word is never shared");
+        assert!(!Ref::is_held_by_another_reader(&read));
+        assert!(!Ref::is_held_by_another_reader(&Ref::<u64>::word(Word::of::<u64>(1))), "a word is never shared");
     }
 
     #[test]

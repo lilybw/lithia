@@ -258,8 +258,8 @@ impl<Chroma: ChromaPart, Inputs: InputsPart, Outputs: OutputsPart, Body: BodyPar
 /// A reference to no node, what is left of a freed one: for tests.
 #[cfg(test)]
 pub(crate) fn dangling() -> WeakNodeRef {
-    use crate::engine::graph::parts::{Body, Inputs, NoOutputs, NotKeyed, chroma};
-    let weak: Weak<Node<chroma::Sync, Inputs, NoOutputs, Body<u32>, NotKeyed>> = Weak::new();
+    use crate::engine::graph::parts::{BodyAndValue, InputEdges, NoOutputs, NotKeyed, chroma};
+    let weak: Weak<Node<chroma::Sync, InputEdges, NoOutputs, BodyAndValue<u32>, NotKeyed>> = Weak::new();
     weak
 }
 
@@ -366,7 +366,11 @@ pub(crate) fn compare<K: NodeValue>(
     // A node with parts learns which changed, and a value is equal when none did (spec §7.6).
     let differs: Option<crate::access::sub_nodes::SubNodeSet> = equals.differs(&current, next);
     // Held by the cell and this clone, unless a reader shares it.
-    Comparison { equal: differs.is_none(), shared: Ref::shared(&current), parts: differs.unwrap_or_default() }
+    Comparison {
+        equal: differs.is_none(),
+        shared: Ref::is_held_by_another_reader(&current),
+        parts: differs.unwrap_or_default(),
+    }
 }
 
 /// Commits `next` over `cell`'s value, `held` if loaded, under the write lock unless `equals` finds them equal; the
@@ -526,7 +530,9 @@ pub(crate) fn land_outputs(
 #[cfg(all(test, target_pointer_width = "64", not(lithia_loom)))]
 mod tests {
     use super::Node;
-    use crate::engine::graph::parts::{Body, Inputs, Keyed, NoBody, NoInputs, NoOutputs, NotKeyed, Outputs, chroma};
+    use crate::engine::graph::parts::{
+        BodyAndValue, InputEdges, KeyAndCapturedInputs, NamedOutputs, NoBody, NoInputs, NoOutputs, NotKeyed, chroma,
+    };
     use std::mem::size_of;
 
     /// What a record of type `R` asks the allocator for: the record and its `Arc`'s two counts.
@@ -539,9 +545,9 @@ mod tests {
         ($form:literal, $chroma:ty, $inputs:ty, $body:ty) => {
             [
                 ($form, allocation::<Node<$chroma, $inputs, NoOutputs, $body, NotKeyed>>()),
-                ($form, allocation::<Node<$chroma, $inputs, NoOutputs, $body, Keyed>>()),
-                ($form, allocation::<Node<$chroma, $inputs, Outputs, $body, NotKeyed>>()),
-                ($form, allocation::<Node<$chroma, $inputs, Outputs, $body, Keyed>>()),
+                ($form, allocation::<Node<$chroma, $inputs, NoOutputs, $body, KeyAndCapturedInputs>>()),
+                ($form, allocation::<Node<$chroma, $inputs, NamedOutputs, $body, NotKeyed>>()),
+                ($form, allocation::<Node<$chroma, $inputs, NamedOutputs, $body, KeyAndCapturedInputs>>()),
             ]
         };
     }
@@ -552,9 +558,9 @@ mod tests {
     fn every_record_stays_within_the_allocators_cached_requests() {
         let records: [[(&str, usize); 4]; 4] = [
             every_shape!("plain source", chroma::Sync, NoInputs, NoBody<u64>),
-            every_shape!("async source", chroma::Async, NoInputs, Body<u64>),
-            every_shape!("synchronous derived node", chroma::Sync, Inputs, Body<u64>),
-            every_shape!("async derived node", chroma::Async, Inputs, Body<u64>),
+            every_shape!("async source", chroma::Async, NoInputs, BodyAndValue<u64>),
+            every_shape!("synchronous derived node", chroma::Sync, InputEdges, BodyAndValue<u64>),
+            every_shape!("async derived node", chroma::Async, InputEdges, BodyAndValue<u64>),
         ];
         for (form, bytes) in records.into_iter().flatten() {
             assert!(bytes <= 1_040, "a {form}'s allocation is {bytes} bytes, above the 1 040 allowed");
@@ -576,13 +582,16 @@ mod tests {
         );
         println!(
             "async source {} (+{arc})",
-            size_of::<Node<chroma::Async, NoInputs, NoOutputs, Body<u64>, NotKeyed>>()
+            size_of::<Node<chroma::Async, NoInputs, NoOutputs, BodyAndValue<u64>, NotKeyed>>()
         );
         println!(
             "synchronous derived {} (+{arc})",
-            size_of::<Node<chroma::Sync, Inputs, NoOutputs, Body<u64>, NotKeyed>>()
+            size_of::<Node<chroma::Sync, InputEdges, NoOutputs, BodyAndValue<u64>, NotKeyed>>()
         );
-        println!("async derived {} (+{arc})", size_of::<Node<chroma::Async, Inputs, NoOutputs, Body<u64>, NotKeyed>>());
+        println!(
+            "async derived {} (+{arc})",
+            size_of::<Node<chroma::Async, InputEdges, NoOutputs, BodyAndValue<u64>, NotKeyed>>()
+        );
         println!("Header core {}", size_of::<crate::engine::graph::header::HeaderRecord<()>>());
         println!("SchedRecord<PartAbsent> {}", size_of::<SchedulingStateRecord<PartAbsent>>());
         println!(
@@ -590,13 +599,13 @@ mod tests {
             size_of::<SchedulingStateRecord<PartPresent<RunSchedule>>>()
         );
         println!("RunSchedule {}", size_of::<RunSchedule>());
-        println!("Inputs {}", size_of::<Inputs>());
+        println!("Inputs {}", size_of::<InputEdges>());
         println!("AsyncBlock {}", size_of::<AsyncBlock>());
         println!("Sustainers {}", size_of::<Sustainers>());
         println!("CreatedInRun {}", size_of::<CreatedInRun>());
-        println!("Keyed {}", size_of::<Keyed>());
+        println!("Keyed {}", size_of::<KeyAndCapturedInputs>());
         println!("CreatorState {}", size_of::<CreatorState>());
-        println!("Body<u64> {}", size_of::<Body<u64>>());
+        println!("Body<u64> {}", size_of::<BodyAndValue<u64>>());
         println!("NoBody<u64> {}", size_of::<NoBody<u64>>());
         println!("Place<u64> {}", size_of::<crate::engine::graph::place::ValueLocation<u64>>());
         println!("SourceHandle<u64> {}", size_of::<crate::api::handle::SourceHandle<u64>>());
@@ -611,12 +620,12 @@ mod tests {
             size_of::<Node<chroma::Sync, NoInputs, NoOutputs, NoBody<Big>, NotKeyed>>()
         );
         assert_eq!(
-            size_of::<Node<chroma::Async, NoInputs, NoOutputs, Body<u64>, NotKeyed>>(),
-            size_of::<Node<chroma::Async, NoInputs, NoOutputs, Body<Big>, NotKeyed>>()
+            size_of::<Node<chroma::Async, NoInputs, NoOutputs, BodyAndValue<u64>, NotKeyed>>(),
+            size_of::<Node<chroma::Async, NoInputs, NoOutputs, BodyAndValue<Big>, NotKeyed>>()
         );
         assert_eq!(
-            size_of::<Node<chroma::Sync, Inputs, NoOutputs, Body<u64>, NotKeyed>>(),
-            size_of::<Node<chroma::Sync, Inputs, NoOutputs, Body<Big>, NotKeyed>>()
+            size_of::<Node<chroma::Sync, InputEdges, NoOutputs, BodyAndValue<u64>, NotKeyed>>(),
+            size_of::<Node<chroma::Sync, InputEdges, NoOutputs, BodyAndValue<Big>, NotKeyed>>()
         );
     }
 }

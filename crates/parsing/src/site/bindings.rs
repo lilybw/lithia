@@ -18,7 +18,7 @@ use crate::macros::is_node_macro;
 use crate::syntax::ungroup_all;
 
 /// How many bindings `FileSites::follow` goes through, from `e` to `d` in `let e = d.clone()`, before it stops.
-pub const DEPTH: usize = 8;
+pub const MAX_FOLLOW_DEPTH: usize = 8;
 
 /// What binds a name.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -48,7 +48,7 @@ pub enum BindingRoute {
 
 /// A binding's value, as far as the resolver reads it.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub enum Init {
+pub enum BindingInit {
     /// None, or one it does not read: a parameter's, a pattern's, a call's.
     Unread,
     /// A literal and the type it says: its suffix's, `bool`, `char`, `u8` or `&'static str`; `None` for an
@@ -66,17 +66,17 @@ pub enum Init {
         via: BindingRoute,
     },
     /// A `node!` call, by what it makes.
-    Node(NodeShape),
+    Node(BoundNodeForm),
 }
 
 /// What a `node!` call makes, as its input is written.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub enum NodeShape {
+pub enum BoundNodeForm {
     /// A source node of a value, or the node given as the value; `kept` for one in parentheses, `node!((v))`,
     /// which is taken as it is.
     Value {
         /// The value, read as a binding's is.
-        value: Box<Init>,
+        value: Box<BindingInit>,
         /// Whether it is written in parentheses.
         kept: bool,
     },
@@ -99,7 +99,7 @@ pub struct Bound {
     /// Its type as written, `DerivedHandle<u32>`: a `let`'s or a parameter's, or a field's value's.
     pub ty: Option<String>,
     /// What it is bound to.
-    pub init: Init,
+    pub init: BindingInit,
 }
 
 /// What a name used at a position refers to, as `FileSites::resolve` finds it
@@ -326,7 +326,7 @@ pub(super) fn pattern_names(pat: &Pat) -> Vec<Ident> {
     names.0
 }
 
-/// The type a literal says, as a binding's `Init::Literal` holds it.
+/// The type a literal says, as a binding's `BindingInit::Literal` holds it.
 fn literal_type(lit: &Lit) -> Option<String> {
     match lit {
         Lit::Int(int) if !int.suffix().is_empty() => Some(int.suffix().to_owned()),
@@ -350,44 +350,44 @@ pub(super) fn bare(expr: &Expr) -> Option<&Ident> {
 }
 
 /// `expr` as another name and how it is reached, if it is a bare identifier.
-fn name_of(expr: &Expr, via: BindingRoute) -> Init {
+fn name_of(expr: &Expr, via: BindingRoute) -> BindingInit {
     match bare(expr) {
-        Some(ident) => Init::Name { name: ident.unraw().to_string(), at: start(ident.span()), via },
-        None => Init::Unread,
+        Some(ident) => BindingInit::Name { name: ident.unraw().to_string(), at: start(ident.span()), via },
+        None => BindingInit::Unread,
     }
 }
 
 /// What a binding's value, `expr`, is, as far as the resolver reads it.
-pub(super) fn init_of(expr: &Expr) -> Init {
+pub(super) fn init_of(expr: &Expr) -> BindingInit {
     match ungroup_all(expr) {
-        Expr::Lit(lit) => Init::Literal(literal_type(&lit.lit)),
+        Expr::Lit(lit) => BindingInit::Literal(literal_type(&lit.lit)),
         Expr::Unary(unary) if matches!(unary.op, UnOp::Neg(_)) && matches!(ungroup_all(&unary.expr), Expr::Lit(_)) => {
             init_of(&unary.expr)
         }
         Expr::Paren(paren) => init_of(&paren.expr),
         // A cast says the type it names, whatever its operand's (spec §4.3).
-        Expr::Cast(cast) => Init::Cast(super::walk::type_text(&cast.ty)),
+        Expr::Cast(cast) => BindingInit::Cast(super::walk::type_text(&cast.ty)),
         path @ Expr::Path(_) => name_of(path, BindingRoute::Move),
         Expr::Reference(reference) => name_of(&reference.expr, BindingRoute::Borrow),
         Expr::MethodCall(call) if call.args.is_empty() && call.turbofish.is_none() => {
             match call.method.to_string().as_str() {
                 "clone" => name_of(&call.receiver, BindingRoute::Clone),
                 "accessor" => name_of(&call.receiver, BindingRoute::Accessor),
-                _ => Init::Unread,
+                _ => BindingInit::Unread,
             }
         }
         Expr::Macro(call) if is_node_macro(&call.mac.path) => match syn::parse2::<NodeInput>(call.mac.tokens.clone()) {
-            Ok(input) => Init::Node(shape(&input)),
-            Err(_) => Init::Unread,
+            Ok(input) => BindingInit::Node(shape(&input)),
+            Err(_) => BindingInit::Unread,
         },
-        _ => Init::Unread,
+        _ => BindingInit::Unread,
     }
 }
 
 /// What a `node!` input makes, as written.
-pub(super) fn shape(input: &NodeInput) -> NodeShape {
+pub(super) fn shape(input: &NodeInput) -> BoundNodeForm {
     if input.hosted.is_some() {
-        return NodeShape::Graph(None);
+        return BoundNodeForm::Graph(None);
     }
     match input.form() {
         Ok(Form::Derived(closure)) => {
@@ -396,14 +396,14 @@ pub(super) fn shape(input: &NodeInput) -> NodeShape {
                 ReturnType::Default => None,
             };
             let written: Option<String> = input.ty.as_ref().or(returned).map(super::walk::type_text);
-            NodeShape::Derived(written.or_else(|| init_type(input)))
+            BoundNodeForm::Derived(written.or_else(|| init_type(input)))
         }
-        Ok(Form::AsyncSource(_)) => NodeShape::Async(init_type(input)),
+        Ok(Form::AsyncSource(_)) => BoundNodeForm::Async(init_type(input)),
         Ok(Form::Source(value)) => match ungroup_all(value) {
-            Expr::Paren(paren) => NodeShape::Value { value: Box::new(init_of(&paren.expr)), kept: true },
-            other => NodeShape::Value { value: Box::new(init_of(other)), kept: false },
+            Expr::Paren(paren) => BoundNodeForm::Value { value: Box::new(init_of(&paren.expr)), kept: true },
+            other => BoundNodeForm::Value { value: Box::new(init_of(other)), kept: false },
         },
-        _ => NodeShape::Value { value: Box::new(Init::Unread), kept: false },
+        _ => BoundNodeForm::Value { value: Box::new(BindingInit::Unread), kept: false },
     }
 }
 
@@ -411,8 +411,8 @@ pub(super) fn shape(input: &NodeInput) -> NodeShape {
 fn init_type(input: &NodeInput) -> Option<String> {
     let init: &Expr = input.options.iter().find(|option: &&OptionArg| option.name == "init")?.value.as_ref()?;
     match init_of(init) {
-        Init::Literal(ty) => ty,
-        Init::Cast(ty) => Some(ty),
+        BindingInit::Literal(ty) => ty,
+        BindingInit::Cast(ty) => Some(ty),
         _ => None,
     }
 }

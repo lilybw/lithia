@@ -11,7 +11,7 @@ use super::{FileSites, NotFound, Position, file_sites};
 
 /// A call to find among a file's sites: a `node!` by its tokens, or a `types!()`.
 #[derive(Clone, Copy, Debug)]
-pub enum Looked<'a> {
+pub enum SoughtCall<'a> {
     /// A `node!` call whose input prints as these tokens.
     Node(&'a str),
     /// A `types!()` call.
@@ -24,7 +24,7 @@ pub fn sites_of(
     file: &Path,
     line: usize,
     column: usize,
-    call: Looked<'_>,
+    call: SoughtCall<'_>,
 ) -> Result<(Arc<FileSites>, Position), NotFound> {
     let at: Position = Position { line, column };
     match doctest_line(file) {
@@ -40,12 +40,12 @@ pub(crate) fn in_doctest(
     offset: isize,
     line: usize,
     column: usize,
-    call: Looked<'_>,
+    call: SoughtCall<'_>,
 ) -> Result<(Arc<FileSites>, Position), NotFound> {
     let source: String = std::fs::read_to_string(file).map_err(|_: std::io::Error| NotFound::Unread)?;
     // rustdoc's lines count from its own text; the file's line is near the offset it gives plus that line.
     let near: usize = offset.saturating_add_unsigned(line).max(1).unsigned_abs();
-    let code: Code = Code::around(&source, near).ok_or(NotFound::NoCall)?;
+    let code: DoctestCode = DoctestCode::around(&source, near).ok_or(NotFound::NoCall)?;
     let shown: String = crate::diagnostics::shown_file(file);
     let sites: FileSites = FileSites::parse_file(&code.text, &shown).map_err(|why: NotFound| match why {
         NotFound::Unparsed { message, at } => NotFound::Unparsed { message, at: code.in_file(&source, at) },
@@ -67,16 +67,16 @@ fn doctest_line(file: &Path) -> Option<isize> {
 
 /// The call of `call`'s kind on line `guess` of `sites`, or one line either side, as rustdoc's count may be off by
 /// one where it wraps the code in `fn main`: the one at `column`, else the only one of its tokens on that line.
-fn locate(sites: &FileSites, guess: usize, column: usize, call: Looked<'_>) -> Option<Position> {
+fn locate(sites: &FileSites, guess: usize, column: usize, call: SoughtCall<'_>) -> Option<Position> {
     let lines: [usize; 3] = [guess, guess.saturating_sub(1), guess + 1];
     let candidates: Vec<Position> = match call {
-        Looked::Node(tokens) => sites
+        SoughtCall::Node(tokens) => sites
             .sites
             .iter()
             .filter(|site: &&super::Site| lines.contains(&site.position.line) && site.written_as(tokens))
             .map(|site: &super::Site| site.position)
             .collect(),
-        Looked::Types => sites
+        SoughtCall::Types => sites
             .calls
             .iter()
             .filter(|call: &&super::Call| lines.contains(&call.position.line))
@@ -96,7 +96,7 @@ fn locate(sites: &FileSites, guess: usize, column: usize, call: Looked<'_>) -> O
 }
 
 /// The code of a doc comment's fenced block, as rustdoc takes it out.
-struct Code {
+struct DoctestCode {
     /// Its text, in `fn main() { … }` where rustdoc wraps it.
     text: String,
     /// The file's line of its first line, from 1.
@@ -105,9 +105,9 @@ struct Code {
     wrapped: usize,
 }
 
-impl Code {
+impl DoctestCode {
     /// The fenced block of the doc comment around line `near` of `source` that holds that line, or one beside it.
-    fn around(source: &str, near: usize) -> Option<Code> {
+    fn around(source: &str, near: usize) -> Option<DoctestCode> {
         let lines: Vec<&str> = source.lines().collect();
         let doc = |at: usize| -> Option<&str> {
             let line: &str = lines.get(at)?.trim_start();
@@ -164,11 +164,11 @@ impl Code {
         // rustdoc wraps code in `fn main` unless it parses with one among its items.
         let wrapped: usize = usize::from(!super::walk::has_main(&text));
         let text: String = if wrapped == 1 { format!("fn main() {{\n{text}\n}}") } else { text };
-        Some(Code { text, first: open + 2, wrapped })
+        Some(DoctestCode { text, first: open + 2, wrapped })
     }
 }
 
-impl Code {
+impl DoctestCode {
     /// Where `at`, a position in the code's text, stands in `source`, the text of the file its doc comment is in; a
     /// position in the `fn main` rustdoc wraps it in stands at the code's first or last line.
     fn in_file(&self, source: &str, at: Position) -> Position {

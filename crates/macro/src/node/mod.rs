@@ -3,28 +3,28 @@
 
 //! Expansion of `node!` (spec §3.1, §3.2, §4); its input is parsed by lithia-parsing.
 
-use crate::captures::Captures;
+use crate::captures::CaptureAnalyzer;
 use derived::{expand_derived, param_ident};
-use emit::site;
+use emitted_pieces::site;
 use hosted::{EmitScan, LowerEmit, expand_fields, expand_source_host};
 use keyed::KeyArg;
 use lithia_parsing::diagnostics;
-use lithia_parsing::hosted::{DepPath, Hosted, OutputSpec};
+use lithia_parsing::hosted::{DepPath, HostForm, OutputSpec};
 use lithia_parsing::input::{Form, is_internal};
 use lithia_parsing::site::{Mismatch, Naming};
-use options::{Chains, Resolved, resolve_options};
+use options::{OptionChains, ResolvedOptions, resolve_options};
 use proc_macro2::{Span, TokenStream};
 use quote::{ToTokens, quote};
 use source::{expand_async_source, expand_source};
 use std::collections::HashSet;
 use syn::visit_mut::VisitMut;
 use syn::{Expr, Ident, Type};
-use target::{Target, leaf_naming, target_of};
+use target::{SubGraphTarget, leaf_naming, target_of};
 
 pub(crate) use lithia_parsing::input::NodeInput;
 
 mod derived;
-mod emit;
+mod emitted_pieces;
 mod emitting;
 mod hosted;
 mod keyed;
@@ -46,18 +46,18 @@ pub(crate) type NameOf = fn(&str, bool) -> Result<Naming, Mismatch>;
 
 /// Gives the attributes lithia's ecosystem adds to a struct local to a call, which the crate's dependencies ask
 /// for: those for every view, as the struct stands for its views too (spec §4.3).
-pub(crate) type Ecosystem = fn() -> TokenStream;
+pub(crate) type EcosystemAttributesFn = fn() -> TokenStream;
 
 /// Expands `input`; `name` gives its sub-graph type's naming from the input's tokens, if it makes one, and
 /// `ecosystem` the attributes of a struct of its own.
-pub(crate) fn expand(input: NodeInput, name: NameOf, ecosystem: Ecosystem) -> syn::Result<TokenStream> {
+pub(crate) fn expand(input: NodeInput, name: NameOf, ecosystem: EcosystemAttributesFn) -> syn::Result<TokenStream> {
     let lithia: TokenStream = crate::krate::lithia();
     let form: Form<'_> = input.form()?;
-    let resolved: Resolved = resolve_options(&input, &form)?;
+    let resolved: ResolvedOptions = resolve_options(&input, &form)?;
     // A leaf builds no type: its naming names its site, and checks a type its `let` names.
-    let target: Target = match &input.hosted {
+    let target: SubGraphTarget = match &input.hosted {
         Some(_) => target_of(&input, &resolved, name, ecosystem)?,
-        None => Target::Local(leaf_naming(&input, &form, &resolved, name)?, TokenStream::new()),
+        None => SubGraphTarget::Local(leaf_naming(&input, &form, &resolved, name)?, TokenStream::new()),
     };
     // A named type's host-node holds `()` where its own type is not written (spec §4.3).
     let unit: Type = syn::parse_quote!(());
@@ -65,9 +65,9 @@ pub(crate) fn expand(input: NodeInput, name: NameOf, ecosystem: Ecosystem) -> sy
         true => input.ty.as_ref().or(Some(&unit)),
         false => input.ty.as_ref(),
     };
-    let target: &Target = &target;
+    let target: &SubGraphTarget = &target;
     let site: TokenStream = site(&input.tokens, target.naming());
-    let chains: Chains = Chains::of(&resolved);
+    let chains: OptionChains = OptionChains::of(&resolved);
     // Without `init`, `K::default()`, or a compile error naming `init` when `K` has none (spec §4.4).
     let init: TokenStream = match &resolved.init {
         Some(init) => init.to_token_stream(),
@@ -93,13 +93,13 @@ pub(crate) fn expand(input: NodeInput, name: NameOf, ecosystem: Ecosystem) -> sy
         }
         (Form::Fields(fields), None) => expand_fields(fields, &site, &chains, target)?,
         (Form::AsyncSource(block), key) => {
-            let outputs: Option<&[OutputSpec]> = input.hosted.as_ref().and_then(Hosted::outputs);
+            let outputs: Option<&[OutputSpec]> = input.hosted.as_ref().and_then(HostForm::outputs);
             let holds: Option<&Expr> = resolved.holds.as_ref();
             expand_async_source(block, &site, &init, &chains, key, outputs, holds, target)?
         }
         (Form::Derived(closure), key) => {
-            let outputs: Option<&[OutputSpec]> = input.hosted.as_ref().and_then(Hosted::outputs);
-            let (paths, plain): (&[DepPath], Option<&Vec<String>>) = (&input.paths, input.plain.as_ref());
+            let outputs: Option<&[OutputSpec]> = input.hosted.as_ref().and_then(HostForm::outputs);
+            let (paths, plain): (&[DepPath], Option<&Vec<String>>) = (&input.paths, input.plain_params.as_ref());
             let holds: Option<&Expr> = resolved.holds.as_ref();
             expand_derived(closure, &site, &init, &chains, key, paths, plain, own_type, outputs, holds, target)?
         }
@@ -176,9 +176,9 @@ fn lower_emits_expr(body: &mut Expr, targets: &EmitTargets<'_>, key: Option<&Key
 }
 
 /// Records the identifiers a nested `node!` captures from the enclosing body (spec §4.2).
-pub(crate) fn visit_captures(input: &NodeInput, captures: &mut Captures) {
+pub(crate) fn visit_captures(input: &NodeInput, captures: &mut CaptureAnalyzer) {
     match (&input.hosted, &input.value) {
-        (Some(Hosted::Fields(fields)), _) => {
+        (Some(HostForm::Fields(fields)), _) => {
             // Each field is a nested `node!`, read again as one, that sees the fields before it as a
             // later `let` sees an earlier one, so their names are not captured (spec §3.7).
             captures.push();
@@ -190,7 +190,7 @@ pub(crate) fn visit_captures(input: &NodeInput, captures: &mut Captures) {
             }
             captures.pop();
         }
-        (Some(Hosted::Source(_, block)), _) => captures.expr(&syn::parse_quote!(#block)),
+        (Some(HostForm::Source(_, block)), _) => captures.expr(&syn::parse_quote!(#block)),
         (_, Expr::Closure(closure)) => {
             // A renamed output is a name the body gives it; its host-node is what it captures.
             let renamed: HashSet<String> =
@@ -209,7 +209,7 @@ pub(crate) fn visit_captures(input: &NodeInput, captures: &mut Captures) {
         }
         (_, other) => captures.expr(other),
     }
-    for output in input.hosted.as_ref().and_then(Hosted::outputs).unwrap_or_default() {
+    for output in input.hosted.as_ref().and_then(HostForm::outputs).unwrap_or_default() {
         for value in [&output.init, &output.equals].into_iter().flatten() {
             captures.expr(value);
         }

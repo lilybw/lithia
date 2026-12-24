@@ -12,7 +12,7 @@ pub mod exits;
 pub mod yields;
 
 pub use awaits::awaits;
-pub use exits::{Exits, never_completes, visit_as_code};
+pub use exits::{ExitScan, never_completes, visit_as_code};
 pub use yields::{YieldScan, refuse_yield};
 
 /// Adds `error` to those found so far, so every error is reported at once.

@@ -24,9 +24,9 @@ fn scratch(name: &str) -> PathBuf {
 
 #[test]
 fn linbo_derives_its_schema_on_the_values_view_and_lita_adds_nothing() {
-    let linbo: Option<&Member> = MEMBERS.iter().find(|member: &&Member| member.package == "linbo");
+    let linbo: Option<&EcosystemCrate> = MEMBERS.iter().find(|member: &&EcosystemCrate| member.package == "linbo");
     let schema: &[(Option<ViewKind>, &str)] = &[(Some(ViewKind::Dto), "derive($crate::Schema)")];
-    assert_eq!(linbo.map(|member: &Member| member.attributes), Some(schema));
+    assert_eq!(linbo.map(|member: &EcosystemCrate| member.attributes), Some(schema));
     assert_eq!(asked("[dependencies]\nlinbo = \"0.1\"\n", None), ["derive(::linbo::Schema)"]);
     assert_eq!(asked("[dependencies.linbo]\nversion = \"0.1\"\n", None), ["derive(::linbo::Schema)"]);
     let found: Vec<Attribute> = attributes("[dependencies]\nlinbo = \"0.1\"\n", None).expect("TOML");
@@ -189,7 +189,7 @@ fn each_view_is_named_by_its_suffix_after_its_types_name_and_by_its_label_in_typ
 }
 
 /// The path and names by which `manifest` reaches lithia, facades found among `members`.
-fn reached(manifest: &str, workspace: Option<&str>, members: &[Member]) -> (String, Vec<String>) {
+fn reached(manifest: &str, workspace: Option<&str>, members: &[EcosystemCrate]) -> (String, Vec<String>) {
     let parse = |text: &str| -> Table { text.parse::<Table>().expect("the manifest is TOML") };
     let found: LithiaPath = lithia_of_tables(&parse(manifest), workspace.map(parse).as_ref(), members);
     (found.path().to_owned(), found.names().to_vec())
@@ -220,7 +220,8 @@ fn lithia_is_reached_by_its_dependencys_name() {
 
 #[test]
 fn lithia_is_reached_through_a_facade_that_re_exports_it() {
-    let facade: &[Member] = &[Member { package: "lita", attributes: &[], lithia: Some("$crate::lithia") }];
+    let facade: &[EcosystemCrate] =
+        &[EcosystemCrate { package: "lita", attributes: &[], lithia: Some("$crate::lithia") }];
     let manifest: &str = "[dependencies]\nui = { package = \"lita\", version = \"1\" }\n";
     let (path, names): (String, Vec<String>) = reached(manifest, None, facade);
     assert_eq!((path.as_str(), names.as_slice()), ("::ui::lithia", ["lithia".to_owned(), "ui".to_owned()].as_slice()));

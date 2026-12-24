@@ -203,7 +203,7 @@ mod tests {
     use crate::engine::context::ClosureGuard;
     use crate::engine::fixtures::{SITE, source};
     use crate::expand::capture::Captured;
-    use crate::expand::create::{derived, node_ref};
+    use crate::expand::create::{derived, node_handle_of};
     use crate::expand::options::DefaultComparator;
 
     #[test]
@@ -216,7 +216,7 @@ mod tests {
         let closure: ClosureGuard = ClosureGuard::enter();
         let reader = derived(
             &SITE,
-            &[node_ref(&input)],
+            &[node_handle_of(&input)],
             &Captured::default(),
             0,
             || 0,

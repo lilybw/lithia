@@ -10,7 +10,7 @@ use std::sync::Arc;
 
 use smallvec::SmallVec;
 
-use crate::api::site::SiteKey;
+use crate::api::site::SiteAddress;
 use crate::engine::graph::ids::{self, WriterId};
 use crate::engine::graph::keyed::{Key, KeyHash, SharedKey};
 use crate::engine::sync::{Mutex, MutexGuard};
@@ -35,8 +35,8 @@ struct Created {
 #[derive(Default)]
 pub(crate) struct LineagesByCreationPlace {
     /// Unkeyed lineages by site, in place order; a run creates at few sites, so a list.
-    nth: Vec<(SiteKey, Vec<Arc<Lineage>>)>,
-    keyed: HashMap<(SiteKey, KeyHash), Made, BuildHasherDefault<Mix>>,
+    nth: Vec<(SiteAddress, Vec<Arc<Lineage>>)>,
+    keyed: HashMap<(SiteAddress, KeyHash), Made, BuildHasherDefault<Mix>>,
 }
 
 /// The keyed lineages made at one site with one key hash: one, unless keys hash alike.
@@ -67,8 +67,8 @@ impl Hasher for Mix {
 }
 
 /// The lineages made at `site` in `list`, if any.
-fn at_site(list: &[(SiteKey, Vec<Arc<Lineage>>)], site: SiteKey) -> Option<&[Arc<Lineage>]> {
-    list.iter().find(|(at, _): &&(SiteKey, Vec<Arc<Lineage>>)| *at == site).map(|(_, made)| made.as_slice())
+fn at_site(list: &[(SiteAddress, Vec<Arc<Lineage>>)], site: SiteAddress) -> Option<&[Arc<Lineage>]> {
+    list.iter().find(|(at, _): &&(SiteAddress, Vec<Arc<Lineage>>)| *at == site).map(|(_, made)| made.as_slice())
 }
 
 impl Lineage {
@@ -82,7 +82,7 @@ impl Lineage {
     }
 
     /// The lineage of the `n`-th unkeyed creation at `site` in a run of a node writing under `self`.
-    pub(crate) fn nth(&self, site: SiteKey, n: u64) -> Arc<Lineage> {
+    pub(crate) fn nth(&self, site: SiteAddress, n: u64) -> Arc<Lineage> {
         let at: usize = usize::try_from(n).unwrap_or(usize::MAX);
         let mut guard: MutexGuard<'_, Created> = self.created.lock();
         let Created { last, since }: &mut Created = &mut guard;
@@ -91,15 +91,16 @@ impl Lineage {
             .or_else(|| at_site(&last.nth, site).and_then(|made: &[Arc<Lineage>]| made.get(at)))
             .cloned();
         let lineage: Arc<Lineage> = known.unwrap_or_else(|| Lineage::fresh(None));
-        let index: usize = match since.nth.iter().position(|(known, _): &(SiteKey, Vec<Arc<Lineage>>)| *known == site) {
-            Some(index) => index,
-            None => {
-                // A run usually makes as many here as the last one did.
-                let expected: usize = at_site(&last.nth, site).map_or(0, <[Arc<Lineage>]>::len);
-                since.nth.push((site, Vec::with_capacity(expected)));
-                since.nth.len() - 1
-            }
-        };
+        let index: usize =
+            match since.nth.iter().position(|(known, _): &(SiteAddress, Vec<Arc<Lineage>>)| *known == site) {
+                Some(index) => index,
+                None => {
+                    // A run usually makes as many here as the last one did.
+                    let expected: usize = at_site(&last.nth, site).map_or(0, <[Arc<Lineage>]>::len);
+                    since.nth.push((site, Vec::with_capacity(expected)));
+                    since.nth.len() - 1
+                }
+            };
         let made: &mut Vec<Arc<Lineage>> = &mut since.nth[index].1;
         // Places count up from 0 in each run, so a place is one already recorded or the next one.
         debug_assert!(at <= made.len(), "lithia: a creation's place skipped one");
@@ -111,10 +112,10 @@ impl Lineage {
     }
 
     /// The lineage of a creation keyed `key` at `site`; keys are compared with no lock held, as they run user code.
-    pub(crate) fn keyed(&self, site: SiteKey, key: &Key) -> Arc<Lineage> {
+    pub(crate) fn keyed(&self, site: SiteAddress, key: &Key) -> Arc<Lineage> {
         let candidates: SmallVec<[Arc<Lineage>; 2]> = {
             let guard: MutexGuard<'_, Created> = self.created.lock();
-            let at: (SiteKey, KeyHash) = (site, key.hash);
+            let at: (SiteAddress, KeyHash) = (site, key.hash);
             let since: &[Arc<Lineage>] = guard.since.keyed.get(&at).map_or(&[], |made: &Made| made.as_slice());
             let last: &[Arc<Lineage>] = guard.last.keyed.get(&at).map_or(&[], |made: &Made| made.as_slice());
             since.iter().chain(last).cloned().collect()
@@ -128,7 +129,7 @@ impl Lineage {
     }
 
     /// Records a keyed lineage as created since the last run ended, as a reclaimed node keeps its own.
-    pub(crate) fn keep_keyed(&self, site: SiteKey, hash: KeyHash, lineage: &Arc<Lineage>) {
+    pub(crate) fn keep_keyed(&self, site: SiteAddress, hash: KeyHash, lineage: &Arc<Lineage>) {
         let mut guard: MutexGuard<'_, Created> = self.created.lock();
         let made: &mut Made = guard.since.keyed.entry((site, hash)).or_default();
         if !made.iter().any(|known: &Arc<Lineage>| Arc::ptr_eq(known, lineage)) {

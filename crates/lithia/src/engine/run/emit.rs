@@ -26,11 +26,19 @@ use crate::engine::value_cell::ValueCell;
 /// Where the emits of a body being polled or called go.
 enum EmitTarget {
     /// A run of a node: each emit commits to it, unless the run was superseded; `emitted` once one was made since the
-    /// target was entered, whether or not it changed a value. `equals`, for a body that emits its node's own value.
-    Run { node: NodeRef, run: Arc<RunControl>, equals: Option<RunComparator>, emitted: bool },
+    /// target was entered, whether or not it changed a value.
+    Run { node: NodeRef, run: Arc<RunControl>, own_value: OwnValueEmits, emitted: bool },
     /// A source host-node's body run at its creation, before the node exists: emits land in its outputs' cells, and
     /// those of its own value in `own`, where the body emits it.
     Creation { outputs: OutputCells, own: Option<Arc<dyn AnyOutput>> },
+}
+
+/// Whether a body emits its node's own value, and what its run compares those emits by where it does (spec §3.6).
+#[derive(Clone)]
+pub(crate) enum OwnValueEmits {
+    /// It emits none: an `emit` of `node` that reaches it is another body's.
+    No,
+    ComparedBy(RunComparator),
 }
 
 /// The panic of an emit of a node's own value inside the body of another node, which does not emit its own: a closure
@@ -46,7 +54,7 @@ struct DirectedEmits {
 
 /// What an emit commits to, taken out of the thread's targets before any comparator runs.
 enum EmitDestination {
-    Run(NodeRef, Arc<RunControl>, Option<RunComparator>),
+    Run(NodeRef, Arc<RunControl>, OwnValueEmits),
     Creation(OutputCells, Option<Arc<dyn AnyOutput>>),
 }
 
@@ -61,10 +69,9 @@ crate::engine::sync::thread_local! {
 pub(crate) struct EmitCollector(PhantomData<*const ()>);
 
 impl EmitCollector {
-    /// Directs the emits of a run of `node` to it; those of its own value, where its body emits it, are compared by
-    /// `equals`.
-    pub(crate) fn run(node: NodeRef, run: Arc<RunControl>, equals: Option<RunComparator>) -> EmitCollector {
-        EmitCollector::enter(EmitTarget::Run { node, run, equals, emitted: false })
+    /// Directs the emits of a run of `node` to it; those of its own value as `own_value` says.
+    pub(crate) fn run(node: NodeRef, run: Arc<RunControl>, own_value: OwnValueEmits) -> EmitCollector {
+        EmitCollector::enter(EmitTarget::Run { node, run, own_value, emitted: false })
     }
 
     /// Directs the emits of a source host-node's creation run to its outputs' cells, `outputs`, and those of its own
@@ -107,16 +114,20 @@ pub(crate) fn emit(own: Option<AnyValue>, mut emits: Emits) {
     crate::engine::context::assert_no_closure_since(outside, "`emit`");
     let destination: Option<EmitDestination> =
         TARGETS.with(|targets: &RefCell<Vec<DirectedEmits>>| match &mut targets.borrow_mut().last_mut()?.target {
-            EmitTarget::Run { node, run, equals, emitted } => {
+            EmitTarget::Run { node, run, own_value, emitted } => {
                 *emitted = true;
-                Some(EmitDestination::Run(node.clone(), run.clone(), equals.clone()))
+                Some(EmitDestination::Run(node.clone(), run.clone(), own_value.clone()))
             }
             EmitTarget::Creation { outputs, own } => Some(EmitDestination::Creation(outputs.clone(), own.clone())),
         });
     match destination {
-        Some(EmitDestination::Run(node, run, equals)) => {
-            assert!(own.is_none() || equals.is_some(), "{ANOTHER_BODYS_NODE}");
-            commit(&node, &run, own.zip(equals), emits);
+        Some(EmitDestination::Run(node, run, own_value)) => {
+            let own: Option<(AnyValue, RunComparator)> = match (own, own_value) {
+                (Some(value), OwnValueEmits::ComparedBy(equals)) => Some((value, equals)),
+                (Some(_), OwnValueEmits::No) => panic!("{ANOTHER_BODYS_NODE}"),
+                (None, _) => None,
+            };
+            commit(&node, &run, own, emits);
         }
         Some(EmitDestination::Creation(outputs, own_cell)) => {
             assert!(own.is_none() || own_cell.is_some(), "{ANOTHER_BODYS_NODE}");

@@ -10,14 +10,14 @@ use crate::api::handle::{DerivedHandle, NodeHandle, SourceHandle};
 use crate::api::options::{KeyOption, Options};
 use crate::engine::graph::node::{BodyCode, BoxFut, NodeRef};
 use crate::engine::graph::outputs::{OutputCell, OutputCells, typed_cell};
-use crate::engine::graph::parts::{Body, NoBody, Outputs, chroma};
+use crate::engine::graph::parts::{BodyAndValue, NamedOutputs, NoBody, chroma};
 use crate::engine::graph::place::ValueLocation;
 use crate::engine::run::emit::EmitCollector;
 use crate::expand::capture::Captured;
 use crate::expand::create::{derived_node, source_node};
 use crate::expand::emitting::returned_last;
-use crate::expand::options::PickEquals;
-use crate::expand::outputs::{Out, OutputDecl, outputs_of};
+use crate::expand::options::PickDefaultComparator;
+use crate::expand::outputs::{OutputDecl, OutputIndex, outputs_of};
 use crate::{NodeValue, Site};
 
 /// Creates a derived host-node with a synchronous body, whose emits feed `outputs` (spec §3.7).
@@ -31,7 +31,7 @@ pub fn derived_host<K, B, O, Key>(
     init: K,
     body: B,
     options: Options<K, Key>,
-    implicit: PickEquals<K>,
+    implicit: PickDefaultComparator<K>,
     outputs: O,
 ) -> DerivedHandle<K>
 where
@@ -42,7 +42,7 @@ where
 {
     let code: BodyCode<K> = BodyCode::Sync { call: Arc::new(move || -> Option<K> { Some(body()) }), emits_node: false };
     let outputs: OutputCells = outputs_of(outputs());
-    derived_node::<K, chroma::Sync, Outputs, Key>(site, deps, captured, init, code, options, implicit, outputs)
+    derived_node::<K, chroma::Sync, NamedOutputs, Key>(site, deps, captured, init, code, options, implicit, outputs)
 }
 
 /// Creates a derived host-node with an async body; each emit is a write, committed when made (spec §3.7 rule 2).
@@ -56,7 +56,7 @@ pub fn derived_host_async<K, B, F, O, Key>(
     init: K,
     body: B,
     options: Options<K, Key>,
-    implicit: PickEquals<K>,
+    implicit: PickDefaultComparator<K>,
     outputs: O,
 ) -> DerivedHandle<K>
 where
@@ -71,7 +71,7 @@ where
         emits_node: false,
     };
     let outputs: OutputCells = outputs_of(outputs());
-    derived_node::<K, chroma::Async, Outputs, Key>(site, deps, captured, init, code, options, implicit, outputs)
+    derived_node::<K, chroma::Async, NamedOutputs, Key>(site, deps, captured, init, code, options, implicit, outputs)
 }
 
 /// Creates a source host-node, running its synchronous body now: its value and emits are where
@@ -82,7 +82,7 @@ pub fn source_host<K, B, O, Key>(
     site: &'static Site,
     body: B,
     options: Options<K, Key>,
-    implicit: PickEquals<K>,
+    implicit: PickDefaultComparator<K>,
     outputs: O,
 ) -> SourceHandle<K>
 where
@@ -107,12 +107,12 @@ pub(super) fn source_host_node<K: NodeValue, Key: KeyOption>(
     own: K,
     outputs: OutputCells,
     options: Options<K, Key>,
-    implicit: PickEquals<K>,
+    implicit: PickDefaultComparator<K>,
 ) -> SourceHandle<K> {
     for cell in outputs.iter() {
         cell.settle_first();
     }
-    source_node::<K, chroma::Sync, Outputs, NoBody<K>, Key>(
+    source_node::<K, chroma::Sync, NamedOutputs, NoBody<K>, Key>(
         site,
         &Captured::default(),
         own,
@@ -133,7 +133,7 @@ pub fn source_host_async<K, F, O, Key>(
     init: K,
     block: F,
     options: Options<K, Key>,
-    implicit: PickEquals<K>,
+    implicit: PickDefaultComparator<K>,
     outputs: O,
 ) -> SourceHandle<K>
 where
@@ -145,11 +145,19 @@ where
     let code: BodyCode<K> =
         BodyCode::Once { block: crate::expand::create::leased(captured, returned_last(block)), emits_node: false };
     let outputs: OutputCells = outputs_of(outputs());
-    source_node::<K, chroma::Async, Outputs, Body<K>, Key>(site, captured, init, Some(code), options, implicit, outputs)
+    source_node::<K, chroma::Async, NamedOutputs, BodyAndValue<K>, Key>(
+        site,
+        captured,
+        init,
+        Some(code),
+        options,
+        implicit,
+        outputs,
+    )
 }
 
 /// The output cell `out` of the host-node `host` refers to.
-fn cell_of<K: NodeValue, T: NodeValue>(host: &ValueLocation<K>, out: Out<T>) -> (NodeRef, Arc<OutputCell<T>>) {
+fn cell_of<K: NodeValue, T: NodeValue>(host: &ValueLocation<K>, out: OutputIndex<T>) -> (NodeRef, Arc<OutputCell<T>>) {
     let erased: NodeRef = host.erased();
     let Some(index) = out.index() else { unreachable!("lithia: a node's own value is read by its own handle") };
     let cell: Arc<OutputCell<T>> = typed_cell(erased.header().outputs(), index);
@@ -158,14 +166,14 @@ fn cell_of<K: NodeValue, T: NodeValue>(host: &ValueLocation<K>, out: Out<T>) -> 
 
 /// A handle to output `out` of the derived host-node `host`; it keeps the host-node alive (spec §3.7 rule 1).
 #[doc(hidden)]
-pub fn derived_out<K: NodeValue, T: NodeValue>(host: &DerivedHandle<K>, out: Out<T>) -> DerivedHandle<T> {
+pub fn derived_out<K: NodeValue, T: NodeValue>(host: &DerivedHandle<K>, out: OutputIndex<T>) -> DerivedHandle<T> {
     let (erased, cell): (NodeRef, Arc<OutputCell<T>>) = cell_of(host.place(), out);
     DerivedHandle::outside(&ValueLocation::Output(erased, cell))
 }
 
 /// A handle to output `out` of the source host-node `host`; it keeps the host-node alive (spec §3.7 rule 1).
 #[doc(hidden)]
-pub fn source_out<K: NodeValue, T: NodeValue>(host: &SourceHandle<K>, out: Out<T>) -> SourceHandle<T> {
+pub fn source_out<K: NodeValue, T: NodeValue>(host: &SourceHandle<K>, out: OutputIndex<T>) -> SourceHandle<T> {
     let (erased, cell): (NodeRef, Arc<OutputCell<T>>) = cell_of(host.place(), out);
     SourceHandle::outside(&ValueLocation::Output(erased, cell))
 }

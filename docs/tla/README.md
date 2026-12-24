@@ -42,7 +42,7 @@ figures it then prints for `--record`; a TLC that stops early fails, with its ex
 - cut reruns, started when their propagation window settles;
 - framing, seeding reflowed nodes, releases, deciding and settling entries, counted waits, and the
   propagation window tree's token accounting;
-- a seed's hold (`RunReason::FRAMING` in `engine/graph/sched/entries.rs`): a seed that frames its node's children marks the
+- a seed's hold (`RunReason::FRAMING` in `engine/graph/scheduling/entries.rs`): a seed that frames its node's children marks the
   node's entry (`hd`), which no step decides (`Undecided`) until the seeding process evaluates the node
   and lifts the holds its seeds took on it (`Lifted`); a delivery or a cut rerun frames after the
   node's lock, so without the hold another step's evaluation could start a run that releases the

@@ -26,15 +26,15 @@ pub(super) fn own_token(host: Option<&Type>, holds: Option<&Expr>) -> TokenStrea
     let lithia: TokenStream = crate::krate::lithia();
     let token: Ident = node_token();
     match (host, holds) {
-        (Some(ty), _) => quote!(let #token = #lithia::__private::Out::<#ty>::node();),
-        (None, Some(holds)) => quote!(let #token = #lithia::__private::Out::node_of(#holds);),
-        (None, None) => quote!(let #token = #lithia::__private::Out::node();),
+        (Some(ty), _) => quote!(let #token = #lithia::__private::OutputIndex::<#ty>::node();),
+        (None, Some(holds)) => quote!(let #token = #lithia::__private::OutputIndex::node_of(#holds);),
+        (None, None) => quote!(let #token = #lithia::__private::OutputIndex::node();),
     }
 }
 
 /// How the runs of a body with the statements `stmts` end: with nothing where it plainly `returns_nothing`, else by the
 /// type `returned` gives beside the node's, an error of which points at the value the body ends with (spec §3.6).
-pub(super) fn run_end(stmts: &[Stmt], returned: &TokenStream) -> TokenStream {
+pub(super) fn returned_value_end(stmts: &[Stmt], returned: &TokenStream) -> TokenStream {
     if returns_nothing(stmts) {
         let lithia: TokenStream = crate::krate::lithia();
         return quote!(#lithia::__private::EndsWithNothing);
@@ -43,7 +43,7 @@ pub(super) fn run_end(stmts: &[Stmt], returned: &TokenStream) -> TokenStream {
     let lithia: TokenStream = crate::krate::lithia_at(at);
     quote_spanned! {at=> {
         #[allow(unused_imports)]
-        use #lithia::__private::{RunEndViaAnotherType as _, RunEndViaItem as _, RunEndViaNothing as _};
+        use #lithia::__private::{ReturnedValueViaAnotherType as _, ReturnedValueViaItem as _, ReturnedValueViaNothing as _};
         (&&&#returned).__lithia_end()
     }}
 }
@@ -52,9 +52,10 @@ pub(super) fn run_end(stmts: &[Stmt], returned: &TokenStream) -> TokenStream {
 /// its `init`, or what its runs' end says (spec §3.7 rule 5).
 pub(super) fn start(always_emitted: bool, init: Option<&Expr>) -> TokenStream {
     let out: Ident = node_token();
+    let lithia: TokenStream = crate::krate::lithia();
     match (init, always_emitted) {
-        (Some(init), _) => quote!(::core::option::Option::Some(#init)),
-        (None, true) => quote!(::core::option::Option::None),
+        (Some(init), _) => quote!(#lithia::__private::OwnValueStart::Given(#init)),
+        (None, true) => quote!(#lithia::__private::OwnValueStart::EmittedOnEveryPath),
         (None, false) => quote!(__lithia_end.__lithia_start(#out)),
     }
 }
@@ -109,7 +110,7 @@ impl<'ast> Visit<'ast> for ReturnsValue {
 
     fn visit_item(&mut self, _: &'ast syn::Item) {}
 
-    /// A `select!` or a `matches!` that parses is the body's code, as `Exits` reads it; any other macro but a `node!`
+    /// A `select!` or a `matches!` that parses is the body's code, as `ExitScan` reads it; any other macro but a `node!`
     /// returns a value where its tokens say `return` before one.
     fn visit_macro(&mut self, mac: &'ast syn::Macro) {
         if !visit_as_code(mac, &mut |expr: &Expr| self.visit_expr(expr)) && !is_node_macro(&mac.path) {

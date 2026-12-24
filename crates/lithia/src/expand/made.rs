@@ -12,7 +12,7 @@ use crate::api::handle::{Readable, SourceHandle};
 use crate::api::options::Options;
 use crate::expand::capture::Captured;
 use crate::expand::create::{source, source_async};
-use crate::expand::options::PickEquals;
+use crate::expand::options::PickDefaultComparator;
 use crate::expand::traits::InitDefault;
 use crate::{NodeValue, Site};
 
@@ -23,9 +23,9 @@ pub enum SourceStart<K> {
     Later(K, Pin<Box<dyn Future<Output = K> + Send>>),
 }
 
-/// A value written as a bare name, which may name a function to call. `(&&&&&Named(&f)).__lithia_kind()`
+/// A value written as a bare name, which may name a function to call. `(&&&&&BareNameCandidate(&f)).__lithia_kind()`
 #[doc(hidden)]
-pub struct Named<'a, T>(pub &'a T);
+pub struct BareNameCandidate<'a, T>(pub &'a T);
 
 /// Any other value, which may be a future to await. `(&&&&&LiteralCandidate(&v)).__lithia_kind()`
 #[doc(hidden)]
@@ -33,19 +33,19 @@ pub struct LiteralCandidate<'a, T>(pub &'a T);
 
 /// The kind of a node's handle or sub-graph: that node itself (spec §3.1).
 #[doc(hidden)]
-pub struct AsNode;
+pub struct RetrieveAsNode;
 
 /// The kind of a function without parameters that returns a future: call it, then await.
 #[doc(hidden)]
-pub struct CallAwait;
+pub struct RetrieveByCallAwait;
 
 /// The kind of a function without parameters: call it.
 #[doc(hidden)]
-pub struct Call;
+pub struct RetrieveByCall;
 
 /// The kind of a future: await it.
 #[doc(hidden)]
-pub struct Await;
+pub struct RetrieveByAwait;
 
 /// The kind of any other value: keep it.
 #[doc(hidden)]
@@ -54,23 +54,23 @@ pub struct Value;
 /// First choice: a node, given as the value, is that node (spec §3.1).
 #[doc(hidden)]
 pub trait SourceValueRetrieverViaNode {
-    fn __lithia_kind(&self) -> AsNode {
-        AsNode
+    fn __lithia_kind(&self) -> RetrieveAsNode {
+        RetrieveAsNode
     }
 }
 
-impl<N: Readable + Clone> SourceValueRetrieverViaNode for &&&&Named<'_, N> {}
+impl<N: Readable + Clone> SourceValueRetrieverViaNode for &&&&BareNameCandidate<'_, N> {}
 impl<N: Readable + Clone> SourceValueRetrieverViaNode for &&&&LiteralCandidate<'_, N> {}
 
 /// Second choice, for a name: a function without parameters returning a future.
 #[doc(hidden)]
 pub trait SourceValueRetrieverViaCallAwait {
-    fn __lithia_kind(&self) -> CallAwait {
-        CallAwait
+    fn __lithia_kind(&self) -> RetrieveByCallAwait {
+        RetrieveByCallAwait
     }
 }
 
-impl<F, O> SourceValueRetrieverViaCallAwait for &&&Named<'_, F>
+impl<F, O> SourceValueRetrieverViaCallAwait for &&&BareNameCandidate<'_, F>
 where
     F: FnOnce() -> O,
     O: Future,
@@ -80,22 +80,22 @@ where
 /// Third choice, for a name: a function without parameters.
 #[doc(hidden)]
 pub trait SourceValueRetrieverViaCall {
-    fn __lithia_kind(&self) -> Call {
-        Call
+    fn __lithia_kind(&self) -> RetrieveByCall {
+        RetrieveByCall
     }
 }
 
-impl<F, R> SourceValueRetrieverViaCall for &&Named<'_, F> where F: FnOnce() -> R {}
+impl<F, R> SourceValueRetrieverViaCall for &&BareNameCandidate<'_, F> where F: FnOnce() -> R {}
 
 /// Fourth choice: a future, named or not.
 #[doc(hidden)]
 pub trait SourceValueRetrieverViaAwait {
-    fn __lithia_kind(&self) -> Await {
-        Await
+    fn __lithia_kind(&self) -> RetrieveByAwait {
+        RetrieveByAwait
     }
 }
 
-impl<T: Future> SourceValueRetrieverViaAwait for &Named<'_, T> {}
+impl<T: Future> SourceValueRetrieverViaAwait for &BareNameCandidate<'_, T> {}
 impl<T: Future> SourceValueRetrieverViaAwait for &LiteralCandidate<'_, T> {}
 
 /// Last choice: the value itself.
@@ -106,7 +106,7 @@ pub trait SourceValueRetrieverViaLiteral {
     }
 }
 
-impl<T> SourceValueRetrieverViaLiteral for Named<'_, T> {}
+impl<T> SourceValueRetrieverViaLiteral for BareNameCandidate<'_, T> {}
 impl<T> SourceValueRetrieverViaLiteral for LiteralCandidate<'_, T> {}
 
 /// A typed field's value beside the type `T` its field writes, before the probes above read the value's type
@@ -167,7 +167,7 @@ impl<K, F: FnOnce() -> K> InitFor<K> for GivenInit<F> {
     }
 }
 
-impl CallAwait {
+impl RetrieveByCallAwait {
     pub fn __lithia_make<F, O, I>(self, f: F, init: I) -> SourceStart<O::Output>
     where
         F: FnOnce() -> O,
@@ -179,7 +179,7 @@ impl CallAwait {
     }
 }
 
-impl Call {
+impl RetrieveByCall {
     pub fn __lithia_make<F, R, I>(self, f: F, _init: I) -> SourceStart<R>
     where
         F: FnOnce() -> R,
@@ -189,7 +189,7 @@ impl Call {
     }
 }
 
-impl Await {
+impl RetrieveByAwait {
     pub fn __lithia_make<T, I>(self, future: T, init: I) -> SourceStart<T::Output>
     where
         T: Future + Send + 'static,
@@ -206,15 +206,15 @@ impl Value {
     }
 }
 
-impl AsNode {
-    pub fn __lithia_make<N, I: HasNoInitGiven>(self, node: N, _init: I) -> NodeMade<N> {
-        NodeMade(node)
+impl RetrieveAsNode {
+    pub fn __lithia_make<N, I: HasNoInitGiven>(self, node: N, _init: I) -> ExistingNodeSource<N> {
+        ExistingNodeSource(node)
     }
 }
 
 /// A node given as a source node's value, which `node!` returns as it is (spec §3.1).
 #[doc(hidden)]
-pub struct NodeMade<N>(N);
+pub struct ExistingNodeSource<N>(N);
 
 /// `node!` was given no options.
 #[doc(hidden)]
@@ -242,7 +242,7 @@ impl<K> SourceStart<K> {
         site: &'static Site,
         _given: O,
         options: Options<K>,
-        implicit: PickEquals<K>,
+        implicit: PickDefaultComparator<K>,
     ) -> SourceHandle<K>
     where
         K: NodeValue,
@@ -251,14 +251,14 @@ impl<K> SourceStart<K> {
     }
 }
 
-impl<N: Readable> NodeMade<N> {
+impl<N: Readable> ExistingNodeSource<N> {
     /// The node given, as it is; a node's options are its own (spec §3.1).
     pub fn __lithia_source<O: HasNoNodeOptions>(
         self,
         _site: &'static Site,
         _given: O,
         _options: Options<N::Value>,
-        _implicit: PickEquals<N::Value>,
+        _implicit: PickDefaultComparator<N::Value>,
     ) -> N {
         self.0
     }
@@ -283,7 +283,7 @@ impl<T> HasKeyableSource<T> for Value {
     }
 }
 
-impl<F: FnOnce() -> R, R> HasKeyableSource<F> for Call {
+impl<F: FnOnce() -> R, R> HasKeyableSource<F> for RetrieveByCall {
     type Value = R;
     fn __lithia_keyed(self, f: F) -> R {
         f()
@@ -296,7 +296,7 @@ pub fn source_made<K: NodeValue>(
     site: &'static Site,
     made: SourceStart<K>,
     options: Options<K>,
-    implicit: PickEquals<K>,
+    implicit: PickDefaultComparator<K>,
 ) -> SourceHandle<K> {
     match made {
         SourceStart::Ready(value) => source(site, value, options, implicit),

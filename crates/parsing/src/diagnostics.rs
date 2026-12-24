@@ -6,7 +6,7 @@
 
 use std::path::Path;
 
-use crate::site::{CollidingSite, Declaration, Mismatch, Missing, Named, Position, TakenName};
+use crate::site::{CollidingSite, Declaration, Mismatch, MissingTypesCause, NamedTypeInfo, Position, TakenName};
 
 /// A place in a file as every message shows it, `file:line:column`, which editors follow; `line:column` where the
 /// file is not known ([spec §4.6](https://lilybw.com/lithia/spec/#46-compile-errors)).
@@ -83,27 +83,27 @@ pub fn emit_of_a_unit_host(source: bool) -> &'static str {
 
 /// Who reports a name a named site's types take: `types!()`, of the `node!` at a place, or that `node!` itself.
 #[derive(Clone, Copy, Debug)]
-pub enum Speaker<'a> {
+pub enum MessageSource<'a> {
     /// `types!()`, of the `node!` at this place.
     Types(&'a str),
     /// The `node!` itself.
     Node,
 }
 
-impl Speaker<'_> {
+impl MessageSource<'_> {
     /// What generates the type, as the message says it: "lithia::types!()" or "lithia".
     fn generator(&self) -> &'static str {
         match self {
-            Speaker::Types(_) => "lithia::types!()",
-            Speaker::Node => "lithia",
+            MessageSource::Types(_) => "lithia::types!()",
+            MessageSource::Node => "lithia",
         }
     }
 
     /// The `node!` the message is about: "the `node!` at file:line:column" or "this `node!`".
     pub fn subject(&self) -> String {
         match self {
-            Speaker::Types(at) => format!("the `node!` at {at}"),
-            Speaker::Node => "this `node!`".to_owned(),
+            MessageSource::Types(at) => format!("the `node!` at {at}"),
+            MessageSource::Node => "this `node!`".to_owned(),
         }
     }
 }
@@ -118,7 +118,7 @@ pub fn names(taken: &str, by: &str) -> String {
 ///
 /// [spec §4.6]: https://lilybw.com/lithia/spec/#46-compile-errors
 pub fn generated_beside(
-    speaker: Speaker<'_>,
+    speaker: MessageSource<'_>,
     taken: &str,
     namer: &str,
     by: &str,
@@ -146,7 +146,7 @@ pub fn generated_beside(
 /// [spec §4.6]: https://lilybw.com/lithia/spec/#46-compile-errors
 #[allow(clippy::too_many_arguments)]
 pub fn generated_twice(
-    speaker: Speaker<'_>,
+    speaker: MessageSource<'_>,
     taken: &str,
     namer: &str,
     by: &str,
@@ -156,11 +156,11 @@ pub fn generated_twice(
 ) -> String {
     let (this, other): (String, String) = (names(taken, by), names(taken, rival_by));
     match speaker {
-        Speaker::Types(at) => format!(
+        MessageSource::Types(at) => format!(
             "lithia::types!() generates the type `{taken}` for two `node!`s of this module: at {rival}, whose \
              {rival_namer} names {other}, and at {at}, whose {namer} names {this}; name one of the two apart"
         ),
-        Speaker::Node => format!(
+        MessageSource::Node => format!(
             "lithia generates the type `{taken}` for this `node!`, whose {namer} names {this}, and for the `node!` at \
              {rival}, whose {rival_namer} names {other}; name one of the two apart"
         ),
@@ -169,22 +169,22 @@ pub fn generated_twice(
 
 /// A name two named sites of a module give their types, the earlier at `earlier`
 /// ([spec §4.6](https://lilybw.com/lithia/spec/#46-compile-errors)).
-pub fn named_twice(speaker: Speaker<'_>, name: &str, earlier: &str) -> String {
+pub fn named_twice(speaker: MessageSource<'_>, name: &str, earlier: &str) -> String {
     match speaker {
-        Speaker::Types(at) => format!("`{name}` names two `node!`s of this module, at {earlier} and at {at}"),
-        Speaker::Node => format!("`{name}` already names the `node!` at {earlier}; name this one apart"),
+        MessageSource::Types(at) => format!("`{name}` names two `node!`s of this module, at {earlier} and at {at}"),
+        MessageSource::Node => format!("`{name}` already names the `node!` at {earlier}; name this one apart"),
     }
 }
 
 /// A node path two sub-graphs of a module take, the earlier at `earlier`
 /// ([spec §4.6](https://lilybw.com/lithia/spec/#46-compile-errors)).
-pub fn path_twice(speaker: Speaker<'_>, path: &str, earlier: &str) -> String {
+pub fn path_twice(speaker: MessageSource<'_>, path: &str, earlier: &str) -> String {
     match speaker {
-        Speaker::Types(at) => format!(
+        MessageSource::Types(at) => format!(
             "two sub-graphs of this module take the node path `{path}`, at {earlier} and at {at}; bind one by another \
              name"
         ),
-        Speaker::Node => {
+        MessageSource::Node => {
             format!("the sub-graph at {earlier} takes this one's node path, `{path}`; bind one by another name")
         }
     }
@@ -195,7 +195,7 @@ pub fn path_twice(speaker: Speaker<'_>, path: &str, earlier: &str) -> String {
 ///
 /// [spec §4.3]: https://lilybw.com/lithia/spec/#43-site
 /// [§4.6]: https://lilybw.com/lithia/spec/#46-compile-errors
-pub fn declared_here(named: &Named, speaker: Speaker<'_>) -> Option<String> {
+pub fn declared_here(named: &NamedTypeInfo, speaker: MessageSource<'_>) -> Option<String> {
     let taken: &TakenName = named.taken.as_ref().filter(|taken: &&TakenName| taken.name == named.name)?;
     let name: &str = &named.name;
     let naming: String = named.naming(&speaker.subject());
@@ -242,24 +242,24 @@ pub fn declared_here(named: &Named, speaker: Speaker<'_>) -> Option<String> {
 ///
 /// [spec §4.3]: https://lilybw.com/lithia/spec/#43-site
 /// [§4.6]: https://lilybw.com/lithia/spec/#46-compile-errors
-pub fn no_types(named: &Named, what: &str, or_handle: &str) -> String {
+pub fn no_types(named: &NamedTypeInfo, what: &str, or_handle: &str) -> String {
     let name: &str = &named.name;
     match &named.missing {
-        Missing::Module => format!(
+        MissingTypesCause::Module => format!(
             "`{name}` names this {what}'s type, which `lithia::types!()` defines for its module; add \
              `lithia::types!();` among this module's items{or_handle}"
         ),
         // A file `include!`d into a module takes that module's types (spec §4.3).
-        Missing::Includer(at) => format!(
+        MissingTypesCause::Includer(at) => format!(
             "`{name}` names this {what}'s type, which `lithia::types!()` defines for the module that includes this \
              file, at {at}; add `lithia::types!();` to that module"
         ),
-        Missing::Generated => format!(
+        MissingTypesCause::Generated => format!(
             "`{name}` names this {what}'s type, which `lithia::types!()` defines for the module that includes this \
              file; add `lithia::types!();` to that module, or to this file"
         ),
         // Each module that includes the file takes its types from its own `types!()` (spec §4.3).
-        Missing::Includers { lacking, declaring } => format!(
+        MissingTypesCause::Includers { lacking, declaring } => format!(
             "`{name}` names this {what}'s type, and two modules include this file: the one at {declaring}, whose \
              `lithia::types!()` defines it, and the one at {lacking}, which calls no `lithia::types!()`; add \
              `lithia::types!();` to that module"

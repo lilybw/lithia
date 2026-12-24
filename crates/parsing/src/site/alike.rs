@@ -7,11 +7,11 @@
 use quote::ToTokens;
 use syn::ext::IdentExt;
 
-use super::{Binding, Inferred, Site};
+use super::{Inferred, Site, SiteBinding};
 use crate::diagnostics::place;
 use crate::input::NodeInput;
 use crate::layout::{Layout, Role, SubNodeSpec};
-use crate::site::Handle;
+use crate::site::InferredHandle;
 
 /// The first way `site` makes another type than `head`, the earlier site of its `let`, naming both; `None` where
 /// they make one.
@@ -29,7 +29,7 @@ pub(super) fn difference(file: &str, head: &Site, site: &Site) -> Option<String>
     let (h, s) = (head.position, site.position);
     // The values a function returns are of its one return type, so only making them alike mends them.
     let (values, fix): (&str, &str) = match head.binding {
-        Binding::Returned => ("the values one function may return", "make them alike"),
+        SiteBinding::Returned => ("the values one function may return", "make them alike"),
         _ => ("the values one `let` may take", "make them alike, or bind them by `let`s that name two types"),
     };
     Some(format!(
@@ -62,12 +62,12 @@ fn leaves(head: &Site, site: &Site) -> Option<String> {
 }
 
 /// A leaf's handle, for a message.
-fn handle(handle: &Handle) -> String {
+fn handle(handle: &InferredHandle) -> String {
     match handle {
-        Handle::Source => "a source node".to_owned(),
-        Handle::Derived => "a derived node".to_owned(),
-        Handle::Accessor => "an accessor".to_owned(),
-        Handle::Named(name) => format!("the sub-graph `{name}`"),
+        InferredHandle::Source => "a source node".to_owned(),
+        InferredHandle::Derived => "a derived node".to_owned(),
+        InferredHandle::Accessor => "an accessor".to_owned(),
+        InferredHandle::Named(name) => format!("the sub-graph `{name}`"),
     }
 }
 

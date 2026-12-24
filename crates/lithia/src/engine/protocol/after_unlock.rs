@@ -376,7 +376,7 @@ mod tests {
     use super::*;
     use crate::api::handle::SourceHandle;
     use crate::api::options::{Options, Policies};
-    use crate::api::site::SiteCounter;
+    use crate::api::site::SupportHeldCounter;
     use crate::engine::graph::ids::RunId;
     use crate::engine::graph::node::WeakNodeRef;
     use crate::engine::graph::scheduling::run_slot::ServedList;
@@ -389,7 +389,7 @@ mod tests {
         "tests"
     }
 
-    static HELD: SiteCounter = SiteCounter::new();
+    static HELD: SupportHeldCounter = SupportHeldCounter::new();
     static SITE: Site = Site::__new(file!(), line!(), column!(), module_path!(), here, "source", "", "", &HELD);
 
     /// A source node, which needs no runtime, whose references the tests count.

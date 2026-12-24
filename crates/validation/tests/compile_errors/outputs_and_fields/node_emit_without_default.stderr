@@ -36,7 +36,7 @@ error[E0277]: `Meters` has no `Default`, so this node needs an initial value
 note: required by a bound in `lithia::__private::EndsWithNothing::__lithia_start`
   --> $WORKSPACE/crates/lithia/src/expand/emitting.rs
    |
-   |     pub fn __lithia_start<K: InitDefault>(self, _out: Out<K>) -> Option<K> {
+   |     pub fn __lithia_start<K: InitDefault>(self, _out: OutputIndex<K>) -> OwnValueStart<K> {
    |                              ^^^^^^^^^^^ required by this bound in `EndsWithNothing::__lithia_start`
    = note: this error originates in the macro `node` (in Nightly builds, run with -Z macro-backtrace for more info)
 help: consider annotating `Meters` with `#[derive(Default)]`

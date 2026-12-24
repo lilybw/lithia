@@ -583,8 +583,8 @@ MUTATIONS: list[Mutation] = [
         "P12", "A dependency on a node's state reading its value, so its reader reruns for each change of the value "
         "(spec §7.6)",
         "crates/lithia/src/engine/graph/keyed.rs",
-        "                    (Part::State, _) => SubNode::STATE,\n",
-        "                    (Part::State, _) => SubNode::NODE,\n",
+        "                    (HandlePart::State, _) => SubNode::STATE,\n",
+        "                    (HandlePart::State, _) => SubNode::NODE,\n",
         "edge", "a_reader_of_the_state_reruns_only_when_it_changes_and_one_of_the_error_only_when_that_does",
     ),
     Mutation(
@@ -724,7 +724,7 @@ MUTATIONS: list[Mutation] = [
     ),
     Mutation(
         "N2", "A dependency used only through field paths captured whole, as if the body wrote every field",
-        "crates/macro/src/node/emit.rs",
+        "crates/macro/src/node/emitted_pieces.rs",
         "    if let (CaptureClass::Paths { all, written }, false) = (class, moved) {\n",
         "    if let (CaptureClass::Paths { all, written }, false, false) = (class, moved, dependency) {\n",
         "edge", "a_dependency_on_a_field_path_writes_only_the_fields_the_body_writes",
@@ -898,8 +898,8 @@ MUTATIONS: list[Mutation] = [
     ),
     Mutation(
         "N27", "Following a binding past `DEPTH`", "crates/parsing/src/site/mod.rs",
-        "        while hops.len() < DEPTH {\n",
-        "        while hops.len() <= DEPTH {\n",
+        "        while hops.len() < MAX_FOLLOW_DEPTH {\n",
+        "        while hops.len() <= MAX_FOLLOW_DEPTH {\n",
         "parsing", "following_goes_through_clones_borrows_moves_and_accessors_to_a_depth",
     ),
     Mutation(
@@ -912,8 +912,8 @@ MUTATIONS: list[Mutation] = [
     Mutation(
         "N29", "A cast read as no type, so `start as u32` at a field or a named leaf says nothing",
         "crates/parsing/src/site/bindings.rs",
-        "        Expr::Cast(cast) => Init::Cast(super::walk::type_text(&cast.ty)),\n",
-        "        Expr::Cast(_) => Init::Unread,\n",
+        "        Expr::Cast(cast) => BindingInit::Cast(super::walk::type_text(&cast.ty)),\n",
+        "        Expr::Cast(_) => BindingInit::Unread,\n",
         "parsing", "a_cast_and_a_typed_init_say_their_types_and_a_named_leaf_is_its_handle",
     ),
     Mutation(
@@ -978,8 +978,8 @@ MUTATIONS: list[Mutation] = [
     Mutation(
         "N38", "An earlier field written `inner: node!(…)` not read as one that holds a sub-graph",
         "crates/parsing/src/site/infer.rs",
-        "        Init::Node(NodeShape::Value { value, kept: false }) => holds_graph(value),\n",
-        "        Init::Node(NodeShape::Value { value: _, kept: false }) => false,\n",
+        "        BindingInit::Node(BoundNodeForm::Value { value, kept: false }) => holds_graph(value),\n",
+        "        BindingInit::Node(BoundNodeForm::Value { value: _, kept: false }) => false,\n",
         "parsing", "every_reason_a_field_says_too_little_names_the_value_and_the_fix",
     ),
     Mutation(
@@ -1041,8 +1041,8 @@ MUTATIONS: list[Mutation] = [
     Mutation(
         "N47", "A `node!` of a value of a written type that is no handle read as saying nothing",
         "crates/parsing/src/site/infer.rs",
-        "                Says::Typed(ty, _) if explicit => Says::Node(Handle::Source, Ok(ty)),\n",
-        "                Says::Typed(ty, _) if explicit && false => Says::Node(Handle::Source, Ok(ty)),\n",
+        "                InferenceResult::Typed(ty, _) if explicit => InferenceResult::Node(InferredHandle::Source, Ok(ty)),\n",
+        "                InferenceResult::Typed(ty, _) if explicit && false => InferenceResult::Node(InferredHandle::Source, Ok(ty)),\n",
         "parsing", "every_reason_a_field_says_too_little_names_the_value_and_the_fix",
     ),
     Mutation(
@@ -1093,7 +1093,7 @@ MUTATIONS: list[Mutation] = [
         "crates/macro/src/types/define.rs",
         "                let inner_module: TokenStream = define(inner, &inner_tree, &inner_path, context, items, impls);\n",
         "                let bare: super::Context<'_> =\n"
-        "                    super::Context { attributes: &crate::carried::Carried::default(), ..*context };\n"
+        "                    super::Context { attributes: &crate::carried::CarriedAttributes::default(), ..*context };\n"
         "                let inner_module: TokenStream = define(inner, &inner_tree, &inner_path, &bare, items, impls);\n",
         "macro", "attributes_go_on_the_views_they_name_and_the_ecosystems_on_its_view_and_no_alias",
     ),
@@ -1345,7 +1345,7 @@ MUTATIONS: list[Mutation] = [
         "M6", "A dependency several tables declare emitted once per table, so its derive conflicts with itself",
         "crates/ecosystem/src/lib.rs",
         "        match merged.iter_mut().find(same) {\n",
-        "        match merged.iter_mut().find(same).filter(|_: &&mut (&'static Member, String, Vec<Option<String>>)| false) {\n",
+        "        match merged.iter_mut().find(same).filter(|_: &&mut (&'static EcosystemCrate, String, Vec<Option<String>>)| false) {\n",
         "ecosystem", "a_target_table_adds_its_attributes_under_its_cfg",
     ),
     Mutation(
@@ -1478,8 +1478,8 @@ MUTATIONS: list[Mutation] = [
     Mutation(
         "O4", "An effect that emits its `()` itself emitting one more as it returns (spec §3.6)",
         "crates/lithia/src/expand/emitting.rs",
-        "impl<R: ReturnsNothing, K> RunEndViaNothing for &&RunEndTarget<R, K> {}\n",
-        "impl RunEndViaNothing for &&RunEndTarget<(), u32> {}\n",
+        "impl<R: ReturnsNothing, K> ReturnedValueViaNothing for &&ReturnedValueTarget<R, K> {}\n",
+        "impl ReturnedValueViaNothing for &&ReturnedValueTarget<(), u32> {}\n",
         "lib", "a_run_ends_with_a_value_of_its_nodes_type_and_with_nothing_for_unit",
     ),
     Mutation(
@@ -1625,8 +1625,8 @@ MUTATIONS: list[Mutation] = [
     Mutation(
         "A1", "A reader counted as it is taken, so `node.state().get()` anchors its node and lets it go for nothing "
         "(spec §3.4)", "crates/lithia/src/api/handle/readers.rs",
-        "                $ty { watch: Watch::lazy(handle, $part), stream: None }\n",
-        "                $ty { watch: Watch::new(&handle, $part), stream: None }\n",
+        "                $ty { watch: PartReader::lazy(handle, $part), stream: None }\n",
+        "                $ty { watch: PartReader::new(&handle, $part), stream: None }\n",
         "lib", "a_reader_read_at_once_counts_nothing_and_one_kept_counts_as_an_outside_handle",
     ),
     Mutation(
@@ -1703,7 +1703,7 @@ MUTATIONS: list[Mutation] = [
         "N85", "Macros in a body's last loop not read, so a `select!` arm's `break v` is forced to `()`",
         "crates/parsing/src/syntax/exits.rs",
         "    fn visit_macro(&mut self, mac: &'ast syn::Macro) {\n",
-        "    fn visit_macro(&mut self, mac: &'ast syn::Macro) {\n        if self.leaving != Leaving::Early {\n"
+        "    fn visit_macro(&mut self, mac: &'ast syn::Macro) {\n        if self.leaving != ExitTarget::Early {\n"
         "            return;\n        }\n",
         "parsing", "a_body_never_completes_only_where_nothing_can_leave_its_loop",
     ),

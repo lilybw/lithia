@@ -13,7 +13,7 @@ use futures_core::stream::FusedStream;
 use tokio_stream::wrappers::WatchStream;
 
 use crate::access::sub_nodes::SubNode;
-use crate::api::handle::{NodeHandle, Part};
+use crate::api::handle::{HandlePart, NodeHandle};
 use crate::engine::graph::header::Header;
 use crate::engine::graph::ids::Stamp;
 use crate::engine::graph::node::{ChangeSender, ChangeSeq, NodeRef, TypedNodeRef, WeakNodeRef, WeakTypedNodeRef};
@@ -42,7 +42,7 @@ enum Watched<K: NodeValue> {
 struct StabilizedWatch<K> {
     node: WeakNodeRef,
     output: Option<u32>,
-    part: Part,
+    part: HandlePart,
     read: fn(&NodeHandle) -> Ref<K>,
     last: Option<Stamp>,
 }
@@ -88,7 +88,7 @@ impl<K: NodeValue> Watched<K> {
 impl<K: NodeValue> StabilizedWatch<K> {
     fn value(&mut self) -> Found<K> {
         let Some(node) = self.node.upgrade() else { return Found::End };
-        let stamp: SubNode = if self.part == Part::Error { SubNode::ERROR } else { SubNode::STATE };
+        let stamp: SubNode = if self.part == HandlePart::Error { SubNode::ERROR } else { SubNode::STATE };
         let now: Stamp = node.header().stamps.stamp(stamp);
         if self.last == Some(now) {
             // Its disposal stabilized the state alone; a stream of the error ends with it.
@@ -218,23 +218,23 @@ mod tests {
 
     use crate::SourceHandle;
     use crate::api::options::{Options, Policies};
-    use crate::api::site::{Site, SiteCounter};
+    use crate::api::site::{Site, SupportHeldCounter};
     use crate::expand::hosts::{source_host, source_out};
     use crate::expand::options::no_implicit;
-    use crate::expand::outputs::{Out, OutputDecl, output_decl};
+    use crate::expand::outputs::{OutputDecl, OutputIndex, output_decl};
 
     fn here() -> &'static str {
         "changes::tests"
     }
 
-    static HELD: SiteCounter = SiteCounter::new();
+    static HELD: SupportHeldCounter = SupportHeldCounter::new();
     static SITE: Site = Site::__new(file!(), line!(), column!(), module_path!(), here, "", "", "", &HELD);
 
     /// A stream of an output leaves its host-node's flag unset, so the host's own changes take no
     /// sender's lock for it; a stream of the host-node's own value sets it (spec §3.7 rule 1).
     #[test]
     fn a_stream_of_an_output_flags_only_the_output() {
-        let out: Out<u32> = Out::new(0);
+        let out: OutputIndex<u32> = OutputIndex::new(0);
         let outputs = || -> Vec<OutputDecl> {
             vec![output_decl(out, Some(1), false, Options::new(Policies::new()), no_implicit)]
         };

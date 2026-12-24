@@ -52,12 +52,14 @@ TYPES: list[tuple[str, str, str]] = [
     ("{}", r"HeaderRecord<.+>", "a header: the core every node has, and one kind's tail (none for dyn HeaderTail)"),
     ("{}", r"KindTail<.+>", "the parts that end one kind's header, its scheduling lock last"),
     ("{}", r"(SchedRecord|SchedulingStateRecord)<.+>", "scheduling state under the lock, and one kind's run part"),
-    ("ParentEdges", r"ParentEdges", "a part: the parents, their ids and the chain root"),
+    ("ParentEdges", r"ParentEdges|InputEdges", "a part: the parents, their edges and the chain root (InputEdges since)"),
     ("RunSchedule", r"RunSchedule", "a part: the run state under the scheduling lock"),
     ("BodyState", r"BodyState", "a part: what a body keeps between runs"),
+    ("NamedOutputs", r"NamedOutputs", "a part: a host-node's output cells and its own value's stamp"),
+    ("{}", r"BodyAndValue<.+>", "a part: a node's value, comparator and code"),
     ("AsyncBlock", r"AsyncBlock", "a part: an async source block's run id and lease"),
     ("CreatedInRun", r"CreatedInRun", "a part: a node created in a run, its creator, lineage and holder"),
-    ("KeyedIdentity", r"KeyedIdentity", "a part: a keyed node's key, inputs and value type"),
+    ("KeyedIdentity", r"KeyedIdentity|KeyAndCapturedInputs", "a part: a keyed node's key, inputs and value type (KeyAndCapturedInputs since)"),
     ("CreatorState", r"CreatorState", "a part: a creator's generations, under its scheduling lock"),
 ]
 # The kinds of node the probe's `hold` makes, with what one of them is.

@@ -25,14 +25,14 @@ pub(crate) type SharedLease = Arc<Lease>;
 // A handle's own state, read and written only by whoever owns the handle.
 #[allow(clippy::disallowed_types)]
 pub(crate) struct HandleAnchoring {
-    internal: std::sync::atomic::AtomicBool,
+    count: std::sync::atomic::AtomicBool,
     lease: std::sync::OnceLock<SharedLease>,
 }
 
 impl HandleAnchoring {
     #[allow(clippy::disallowed_types)]
     pub(crate) fn new(internal: bool) -> HandleAnchoring {
-        HandleAnchoring { internal: std::sync::atomic::AtomicBool::new(internal), lease: std::sync::OnceLock::new() }
+        HandleAnchoring { count: std::sync::atomic::AtomicBool::new(internal), lease: std::sync::OnceLock::new() }
     }
 }
 
@@ -93,7 +93,7 @@ pub(crate) fn take_moved<P: Held>(node: &P, count: &HandleAnchoring, writes: boo
     if !capture::capture(writes, || node.erased()) {
         return;
     }
-    if count.internal.swap(true, Ordering::Relaxed) {
+    if count.count.swap(true, Ordering::Relaxed) {
         return;
     }
     let erased: NodeRef = node.erased();
@@ -110,7 +110,7 @@ pub(crate) fn take_moved<P: Held>(node: &P, count: &HandleAnchoring, writes: boo
 /// last captured one may leave a memo unread (spec §12).
 pub(crate) fn count_dropped_handle<P: Held>(node: &P, count: &HandleAnchoring, anchoring: bool) {
     let header: &Header = node.header();
-    if count.internal.load(Ordering::Relaxed) {
+    if count.count.load(Ordering::Relaxed) {
         let ended: bool = count.lease.get().is_some_and(|lease: &SharedLease| !lease.release(header.id));
         if !ended {
             let before: usize = header.lifetime.captured.fetch_sub(1, Ordering::SeqCst);

@@ -16,14 +16,13 @@ use crate::api::options::Equals;
 use crate::engine::context::{BatchTarget, Frame};
 use crate::engine::graph::header::Header;
 use crate::engine::graph::ids::{RunId, Stamp};
-use crate::engine::graph::node::{
-    BodyAndComparator, BodyCode, BodySlot, BoxFut, NodeRef, RunComparator, SyncFn, WeakNodeRef,
-};
-use crate::engine::graph::parts::Body;
+use crate::engine::graph::node::{BodyAndComparator, BodyCode, BodySlot, BoxFut, NodeRef, SyncFn, WeakNodeRef};
+use crate::engine::graph::parts::BodyAndValue;
 use crate::engine::graph::propagation_window::PropagationWindowTokens;
 use crate::engine::protocol::batch::Batch;
 use crate::engine::protocol::lifecycle::{PollOutcome, RunEnd};
 use crate::engine::run::control::RunControl;
+use crate::engine::run::emit::{EmitCollector, OwnValueEmits, returned};
 use crate::engine::sync::MutexGuard;
 use crate::engine::{context, protocol};
 
@@ -89,8 +88,8 @@ fn reusable(frame: Frame) -> Option<Arc<RunControl>> {
 /// What `node`, a node with a body of value type `K`, keeps of its value type; `None` for a node of another type, or
 /// one without a body, which never runs.
 #[inline]
-pub(super) fn typed<K: NodeValue>(node: &NodeRef) -> Option<&Body<K>> {
-    node.typed_any().downcast_ref::<Body<K>>()
+pub(super) fn typed<K: NodeValue>(node: &NodeRef) -> Option<&BodyAndValue<K>> {
+    node.typed_any().downcast_ref::<BodyAndValue<K>>()
 }
 
 /// Ends a run's state, dropping its body's future.
@@ -103,7 +102,7 @@ fn stop<K: NodeValue>(state: &mut RunState<K>) {
 /// replaces all of them or none; `None` if there is no code left to run (spec §8; §10.1, Keyed nodes).
 fn take_code<K: NodeValue>(
     header: &Header,
-    node: &Body<K>,
+    node: &BodyAndValue<K>,
     taken: &mut BodySlot<K>,
     equals: &mut Option<Equals<K>>,
 ) -> Option<RunId> {
@@ -286,7 +285,7 @@ fn end_poll(
 fn poll_body<K: NodeValue>(
     frame: &Frame,
     node: &NodeRef,
-    typed: &Body<K>,
+    typed: &BodyAndValue<K>,
     control: &Arc<RunControl>,
     (equals, emits_node): (Option<&Equals<K>>, bool),
     poll: impl FnOnce() -> Polled<K>,
@@ -295,20 +294,21 @@ fn poll_body<K: NodeValue>(
     context::entered(frame, || {
         // A body's emits are writes, each committed as it is made; one of its node's own value is compared as the value
         // it returns is, by the comparator the run started with (spec §3.6, §3.7 rule 2, §6.1).
-        let own: Option<RunComparator> = emits_node.then(|| -> RunComparator { std::rc::Rc::new(equals.cloned()) });
-        let sink: Option<crate::engine::run::emit::EmitCollector> = (own.is_some() || header.has_outputs())
-            .then(|| crate::engine::run::emit::EmitCollector::run(node.clone(), control.clone(), own));
+        let own_value: OwnValueEmits =
+            if emits_node { OwnValueEmits::ComparedBy(std::rc::Rc::new(equals.cloned())) } else { OwnValueEmits::No };
+        let sink: Option<EmitCollector> =
+            (emits_node || header.has_outputs()).then(|| EmitCollector::run(node.clone(), control.clone(), own_value));
         let polled: Result<Polled<K>, PanicPayload> = {
             let _paused: crate::engine::exec::fast_path::FastPathPaused = crate::engine::exec::fast_path::pause();
             // A panic in the body ends the run and fails its node (spec §9.1).
             catch_unwind(AssertUnwindSafe(poll))
         };
-        let emitted: bool = sink.as_ref().is_some_and(crate::engine::run::emit::EmitCollector::emitted);
+        let emitted: bool = sink.as_ref().is_some_and(EmitCollector::emitted);
         drop(sink);
         match polled {
             // The value a body returns is its run's last item, after the emits it committed as it went (spec §3.6).
             Ok(Poll::Ready(Some(value))) => {
-                let written = || crate::engine::run::emit::returned(node, &typed.value, control, value, equals);
+                let written = || returned(node, &typed.value, control, value, equals);
                 match catch_unwind(AssertUnwindSafe(written)) {
                     Ok(()) => PollOutcome::Ended,
                     Err(panic) => PollOutcome::Panicked(panic_message(&*panic)),

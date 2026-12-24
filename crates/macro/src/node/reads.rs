@@ -551,7 +551,7 @@ mod tests {
         let Expr::Closure(closure) = &parsed.value else {
             panic!("`{input}` is no derived node");
         };
-        let plain: HashSet<String> = parsed.plain.clone().unwrap_or_default().into_iter().collect();
+        let plain: HashSet<String> = parsed.plain_params.clone().unwrap_or_default().into_iter().collect();
         let mut body: Expr = (*closure.body).clone();
         DerefReads::new(&plain, &parsed.paths).visit_expr_mut(&mut body);
         body.to_token_stream().to_string()

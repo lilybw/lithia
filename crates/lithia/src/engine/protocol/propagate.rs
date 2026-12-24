@@ -660,7 +660,7 @@ mod tests {
     use crate::engine::graph::scope::Scope;
     use crate::engine::run::control::RunControl;
     use crate::expand::capture::Captured;
-    use crate::expand::create::{derived, node_ref};
+    use crate::expand::create::{derived, node_handle_of};
     use crate::expand::options::DefaultComparator;
 
     fn cause(message: &str) -> Arc<Failure> {
@@ -720,7 +720,7 @@ mod tests {
         let input: SourceHandle<u32> = source();
         let reader: DerivedHandle<u32> = derived(
             &SITE,
-            &[node_ref(&input)],
+            &[node_handle_of(&input)],
             &Captured::default(),
             0,
             || 0,

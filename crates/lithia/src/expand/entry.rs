@@ -36,7 +36,7 @@ pub async fn entry_test<F: Future>(name: &str, future: F) -> F::Output {
     };
     let mut test: Pin<&mut Task<F>> = std::pin::pin!(task::scope(future));
     // Dropped with this future, which ends the timer's thread however the test ends.
-    let timer: WallClock = wall_clock(limit);
+    let timer: TestTimeoutWatchdog = start_timeout_watchdog(limit);
     let mut deadline: Option<oneshot::Receiver<()>> = Some(timer.fired);
     let _running: std::sync::mpsc::Sender<()> = timer.running;
     std::future::poll_fn(|cx: &mut Context<'_>| {
@@ -58,7 +58,7 @@ pub async fn entry_test<F: Future>(name: &str, future: F) -> F::Output {
 }
 
 /// A test's timer: it fires once its limit of real time has passed, and its thread ends as soon as the test does.
-struct WallClock {
+struct TestTimeoutWatchdog {
     /// Fires when the limit has passed while the test still runs.
     fired: oneshot::Receiver<()>,
     /// Held while the test runs; dropping it ends the timer's thread.
@@ -70,7 +70,7 @@ struct WallClock {
 
 /// Fires once `limit` of real time has passed, whatever the runtime's clock does, so a test whose clock is paused
 /// still times out; its thread waits on the test, not on the clock alone, and ends with it.
-fn wall_clock(limit: Duration) -> WallClock {
+fn start_timeout_watchdog(limit: Duration) -> TestTimeoutWatchdog {
     let (fire, fired): (oneshot::Sender<()>, oneshot::Receiver<()>) = oneshot::channel();
     let (running, ended): (std::sync::mpsc::Sender<()>, std::sync::mpsc::Receiver<()>) = std::sync::mpsc::channel();
     let thread: std::thread::JoinHandle<()> = std::thread::Builder::new()
@@ -81,7 +81,7 @@ fn wall_clock(limit: Duration) -> WallClock {
             }
         })
         .expect("lithia: cannot start the test timeout's thread");
-    WallClock { fired, running, thread }
+    TestTimeoutWatchdog { fired, running, thread }
 }
 
 /// Stands in for tokio's `Builder::start_paused` where tokio's `test-util` feature is off, so a
@@ -114,7 +114,7 @@ mod tests {
 
     #[test]
     fn a_tests_timer_thread_ends_with_the_test_not_with_its_limit() {
-        let timer: super::WallClock = super::wall_clock(Duration::from_secs(3600));
+        let timer: super::TestTimeoutWatchdog = super::start_timeout_watchdog(Duration::from_secs(3600));
         drop(timer.running);
         // An hour's limit: the thread ends only because the test did, which it is given ten seconds to see.
         let waited: Instant = Instant::now();
@@ -127,7 +127,7 @@ mod tests {
 
     #[test]
     fn a_tests_timer_fires_once_its_limit_has_passed() {
-        let timer: super::WallClock = super::wall_clock(Duration::from_millis(1));
+        let timer: super::TestTimeoutWatchdog = super::start_timeout_watchdog(Duration::from_millis(1));
         assert!(timer.fired.blocking_recv().is_ok());
         drop(timer.running);
     }

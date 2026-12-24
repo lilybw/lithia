@@ -12,7 +12,7 @@ use syn::{Expr, ExprAsync, ExprClosure, Ident, Token, Type};
 
 use crate::diagnostics;
 use crate::hosted::{
-    DepPath, Derived, FieldSpec, Hosted, OutputSpec, closure_ahead, fields_ahead, no_visibility, parse_derived,
+    DepPath, DerivedInput, FieldSpec, HostForm, OutputSpec, closure_ahead, fields_ahead, no_visibility, parse_derived,
     parse_fields, parse_source_host, source_host_ahead,
 };
 use crate::syntax::{combine, plain, spell, ungroup_all};
@@ -128,11 +128,11 @@ pub struct NodeInput {
     /// The value or closure: `()` for a node of fields, a source host-node's block or async block.
     pub value: Expr,
     /// What a host-node form adds: its outputs or fields.
-    pub hosted: Option<Hosted>,
+    pub hosted: Option<HostForm>,
     /// A closure's dependencies on outputs, in the order written.
     pub paths: Vec<DepPath>,
     /// A closure's plain parameters, where its parameters may also bind outputs' paths.
-    pub plain: Option<Vec<String>>,
+    pub plain_params: Option<Vec<String>>,
     /// The node's own type, `|…|: T`, if written; its body's value is of it
     /// ([spec §3.7](https://lilybw.com/lithia/spec/#37-outputs-and-fields)).
     pub ty: Option<Type>,
@@ -146,23 +146,23 @@ impl Parse for NodeInput {
     fn parse(input: ParseStream<'_>) -> syn::Result<Self> {
         reserved(input.cursor().token_stream())?;
         let tokens: String = input.cursor().token_stream().to_string();
-        let mut plain: Option<Vec<String>> = None;
+        let mut plain_params: Option<Vec<String>> = None;
         let mut ty: Option<Type> = None;
-        let (value, hosted, paths): (Expr, Option<Hosted>, Vec<DepPath>) = if fields_ahead(input) {
-            (syn::parse_quote!(()), Some(Hosted::Fields(parse_fields(input)?)), Vec::new())
+        let (value, hosted, paths): (Expr, Option<HostForm>, Vec<DepPath>) = if fields_ahead(input) {
+            (syn::parse_quote!(()), Some(HostForm::Fields(parse_fields(input)?)), Vec::new())
         } else if closure_ahead(input) {
-            let derived: Derived = parse_derived(input)?;
-            plain = Some(derived.plain);
+            let derived: DerivedInput = parse_derived(input)?;
+            plain_params = Some(derived.plain_params);
             ty = derived.host;
-            (Expr::Closure(derived.closure), derived.outputs.map(Hosted::Derived), derived.paths)
+            (Expr::Closure(derived.closure), derived.outputs.map(HostForm::Derived), derived.paths)
         } else if source_host_ahead(input) {
-            let (value, hosted): (Expr, Option<Hosted>) = parse_source_host(input)?;
+            let (value, hosted): (Expr, Option<HostForm>) = parse_source_host(input)?;
             (value, hosted, Vec::new())
         } else {
             (input.parse()?, None, Vec::new())
         };
         let options: Vec<OptionArg> = parse_options(input)?;
-        Ok(NodeInput { value, hosted, paths, plain, ty, options, tokens })
+        Ok(NodeInput { value, hosted, paths, plain_params, ty, options, tokens })
     }
 }
 
@@ -184,8 +184,8 @@ impl NodeInput {
     /// What the input creates, or an error for a form `node!` refuses.
     pub fn form(&self) -> syn::Result<Form<'_>> {
         match &self.hosted {
-            Some(Hosted::Source(outputs, block)) => return Ok(Form::SourceHost(outputs, block)),
-            Some(Hosted::Fields(fields)) => return Ok(Form::Fields(fields)),
+            Some(HostForm::Source(outputs, block)) => return Ok(Form::SourceHost(outputs, block)),
+            Some(HostForm::Fields(fields)) => return Ok(Form::Fields(fields)),
             _ => {}
         }
         match &self.value {

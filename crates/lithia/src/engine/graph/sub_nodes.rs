@@ -263,7 +263,7 @@ mod tests {
 
     /// A failure for the tests, at a site of its own.
     fn failure() -> Arc<Failure> {
-        static HELD: crate::api::site::SiteCounter = crate::api::site::SiteCounter::new();
+        static HELD: crate::api::site::SupportHeldCounter = crate::api::site::SupportHeldCounter::new();
         let site: crate::Site = crate::Site::__new("sub_nodes.rs", 1, 1, "tests", || "tests", "", "", "", &HELD);
         Arc::new(Failure::new("failed", site))
     }

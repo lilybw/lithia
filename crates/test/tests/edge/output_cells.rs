@@ -92,7 +92,7 @@ async fn disposing_a_host_node_ends_its_outputs_streams_and_drops_their_values()
 async fn emit_outside_a_body_panics_after_a_body_ran_on_the_thread() {
     let _host = node!((x { init: 0u32 }) { emit { x: 1 }; });
     let outside: Result<(), Box<dyn std::any::Any + Send>> = std::panic::catch_unwind(|| {
-        lithia::__private::emit([lithia::__private::emitted(lithia::__private::Out::<u32>::new(0), 3)]);
+        lithia::__private::emit([lithia::__private::emitted(lithia::__private::OutputIndex::<u32>::new(0), 3)]);
     });
     assert!(outside.is_err(), "an emit outside every body was collected by a body that had ended");
 }

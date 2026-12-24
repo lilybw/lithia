@@ -23,7 +23,7 @@ pub(super) const OPTIONS: &[&str] = &["init", "equals", "no_equals", "key", "bat
 const HIDDEN: &[&str] = &["__layer", HIDDEN_OPTIONS[0], HIDDEN_OPTIONS[1], HIDDEN_OPTIONS[2]];
 
 /// Validated options, as token streams ready for the expansion.
-pub(super) struct Resolved {
+pub(super) struct ResolvedOptions {
     pub(super) init: Option<Expr>,
     /// The `Policies` of the node: its `batches`, `resilience` and `disposed` options.
     pub(super) shape: TokenStream,
@@ -42,7 +42,7 @@ pub(super) struct Resolved {
     pub(super) holds: Option<Expr>,
 }
 
-pub(super) fn resolve_options(input: &NodeInput, form: &Form<'_>) -> syn::Result<Resolved> {
+pub(super) fn resolve_options(input: &NodeInput, form: &Form<'_>) -> syn::Result<ResolvedOptions> {
     let lithia: TokenStream = crate::krate::lithia();
     let mut seen: HashSet<String> = HashSet::new();
     let mut init: Option<Expr> = None;
@@ -200,7 +200,7 @@ pub(super) fn resolve_options(input: &NodeInput, form: &Form<'_>) -> syn::Result
     }
     match errors {
         Some(errors) => Err(errors),
-        None => Ok(Resolved { init, shape, equals, implicit, key, layer, named, naming, holds }),
+        None => Ok(ResolvedOptions { init, shape, equals, implicit, key, layer, named, naming, holds }),
     }
 }
 
@@ -219,20 +219,20 @@ fn name_and_path(value: &Expr) -> Option<Naming> {
     }
 }
 
-/// The options chains of a creation: `create` for a new node, `same` for a reclaimed one; a keyed
-/// creation evaluates its policies once, in `bind`, before the lookup.
-pub(super) struct Chains {
-    pub(super) bind: TokenStream,
-    pub(super) create: TokenStream,
-    pub(super) same: TokenStream,
+/// The options chains of a creation: `creation` for a new node, `reclaim` for a reclaimed one; a keyed
+/// creation evaluates its policies once, in `binding`, before the lookup.
+pub(super) struct OptionChains {
+    pub(super) binding: TokenStream,
+    pub(super) creation: TokenStream,
+    pub(super) reclaim: TokenStream,
     /// The masks a keyed node's layer gives, which its lookup compares: `None` without a layer.
     pub(super) reads: TokenStream,
 }
 
-impl Chains {
-    pub(super) fn of(resolved: &Resolved) -> Chains {
+impl OptionChains {
+    pub(super) fn of(resolved: &ResolvedOptions) -> OptionChains {
         let lithia: TokenStream = crate::krate::lithia();
-        let Resolved { shape, equals, implicit, key, layer, .. }: &Resolved = resolved;
+        let ResolvedOptions { shape, equals, implicit, key, layer, .. }: &ResolvedOptions = resolved;
         let wrap = |options: TokenStream| -> TokenStream {
             match layer {
                 Some(layer) => quote!(#lithia::__private::layer(#options, #layer)),
@@ -241,13 +241,13 @@ impl Chains {
         };
         // Each chain ends a constructor's arguments: the options, then the comparator picked by type.
         match key {
-            None => Chains {
-                bind: TokenStream::new(),
-                create: {
+            None => OptionChains {
+                binding: TokenStream::new(),
+                creation: {
                     let options: TokenStream = wrap(quote!(#lithia::__private::Options::new(#shape) #equals));
                     quote!(#options, #implicit)
                 },
-                same: TokenStream::new(),
+                reclaim: TokenStream::new(),
                 reads: quote!(::core::option::Option::None),
             },
             // A keyed node's layer is bound once, and called for the masks its lookup compares before its options
@@ -256,23 +256,23 @@ impl Chains {
                 let options: TokenStream = quote! {
                     #lithia::__private::layer(#lithia::__private::Options::new(__lithia_shape) #equals, __lithia_layer)
                 };
-                Chains {
-                    bind: quote! {
+                OptionChains {
+                    binding: quote! {
                         let __lithia_shape: #lithia::__private::Policies = #shape;
                         let __lithia_layer = #layer;
                         let __lithia_reads = #lithia::__private::layer_reads(__lithia_shape, &__lithia_layer);
                     },
-                    create: quote!(#options.keyed(__lithia_reclaim, __lithia_key, __lithia_inputs), #implicit),
-                    same: quote!(#options, #implicit),
+                    creation: quote!(#options.keyed(__lithia_reclaim, __lithia_key, __lithia_inputs), #implicit),
+                    reclaim: quote!(#options, #implicit),
                     reads: quote!(::core::option::Option::as_deref(&__lithia_reads)),
                 }
             }
             Some(_) => {
                 let options: TokenStream = wrap(quote!(#lithia::__private::Options::new(__lithia_shape) #equals));
-                Chains {
-                    bind: quote!(let __lithia_shape: #lithia::__private::Policies = #shape;),
-                    create: quote!(#options.keyed(__lithia_reclaim, __lithia_key, __lithia_inputs), #implicit),
-                    same: quote!(#options, #implicit),
+                OptionChains {
+                    binding: quote!(let __lithia_shape: #lithia::__private::Policies = #shape;),
+                    creation: quote!(#options.keyed(__lithia_reclaim, __lithia_key, __lithia_inputs), #implicit),
+                    reclaim: quote!(#options, #implicit),
                     reads: quote!(::core::option::Option::None),
                 }
             }
