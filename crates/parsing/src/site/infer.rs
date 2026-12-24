@@ -25,9 +25,9 @@ use crate::syntax::{spell, ungroup_all, unparen_all};
 /// The handle a field's node is held by in a named type, `Pos`.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Handle {
-    /// A source node, `SourceNode<T>`.
+    /// A source node's handle, `SourceHandle<T>`.
     Source,
-    /// A derived node, `DerivedNode<T>`.
+    /// A derived node's handle, `DerivedHandle<T>`.
     Derived,
     /// An accessor, `Accessor<T>`.
     Accessor,
@@ -77,7 +77,7 @@ enum Says {
 /// How a message tells the user to say what a field holds.
 #[derive(Clone, Debug)]
 enum Fix {
-    /// Write the handle's type, `DerivedNode<T>`, or for a source node its value's.
+    /// Write the handle's type, `DerivedHandle<T>`, or for a source node its value's.
     Handle,
     /// The earlier field of this name holds a sub-graph, which no other field can hold.
     Bind(String),
@@ -115,11 +115,11 @@ pub(super) fn fill(sites: &mut FileSites, streams: &HashMap<Position, TokenStrea
         let mut found: Vec<Inferred> = Vec::new();
         match (&site.named, &site.binding) {
             (Some(name), Binding::Let { name: bound, .. }) if !site.sub_graph => {
-                found.push(reader.leaf(&input, name, &format!("let {bound}: SourceNode<T> = …")));
+                found.push(reader.leaf(&input, name, &format!("let {bound}: SourceHandle<T> = …")));
             }
             // The value its function returns writes the handle as the function's return type (spec §4.3).
             (Some(name), Binding::Returned) if !site.sub_graph => {
-                found.push(reader.leaf(&input, name, "-> SourceNode<T>"));
+                found.push(reader.leaf(&input, name, "-> SourceHandle<T>"));
             }
             _ => reader.fields(&input, &mut Vec::new(), &mut found),
         }
@@ -236,7 +236,7 @@ impl Reader<'_> {
             (None, Says::Unsaid(why, fix)) => {
                 let fix: String = match fix {
                     Fix::Handle => format!(
-                        "write its handle's type, as `{name}: DerivedNode<T> = {value}`, or for a source node its \
+                        "write its handle's type, as `{name}: DerivedHandle<T> = {value}`, or for a source node its \
                          value's, `{name}: T = {value}`"
                     ),
                     Fix::Bind(field) => format!(
@@ -254,7 +254,7 @@ impl Reader<'_> {
             (None, Says::Typed(_, why)) => {
                 let message: String = format!(
                     "`{value}` does not say which node the field `{name}` holds: {why}; write its handle's type, \
-                     as `{name}: DerivedNode<T> = {value}`, or for a source node its value's, `{name}: T = {value}`"
+                     as `{name}: DerivedHandle<T> = {value}`, or for a source node its value's, `{name}: T = {value}`"
                 );
                 inferred(Handle::Source, None, Some(message))
             }
@@ -323,7 +323,7 @@ impl Reader<'_> {
                             format!(
                                 "{spelled} does not say the type of `{name}`'s value: {why}; write its type where \
                                  `{root}` is bound, as `let {root}: u32 = …` for a value or `let {root}: \
-                                 DerivedNode<u32> = …` for a node"
+                                 DerivedHandle<u32> = …` for a node"
                             )
                         }
                         _ => format!(
@@ -636,11 +636,11 @@ fn handle_of(role: &Role) -> Handle {
     }
 }
 
-/// A handle's type as a fix spells it, `DerivedNode`.
+/// A handle's type as a fix spells it, `DerivedHandle`.
 pub(super) fn spelled_handle(handle: &Handle) -> &str {
     match handle {
-        Handle::Source => "SourceNode",
-        Handle::Derived => "DerivedNode",
+        Handle::Source => "SourceHandle",
+        Handle::Derived => "DerivedHandle",
         Handle::Accessor => "Accessor",
         Handle::Named(name) => name,
     }

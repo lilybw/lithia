@@ -8,7 +8,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicU32, Ordering};
 
 use lithia::{
-    Accessor, Changes, DerivedNode, DisposedError, ErrorReader, Failure, SetError, Site, SourceNode, State,
+    Accessor, Changes, DerivedHandle, DisposedError, ErrorReader, Failure, SetError, Site, SourceHandle, State,
     StateReader, SubGraphType, node,
 };
 
@@ -23,7 +23,7 @@ fn named<G: SubGraphType>(_: &G) -> (&'static str, &'static str) {
 }
 
 /// A node that fails while `n` is zero, and holds `100 / n` otherwise.
-fn quotient(n: &SourceNode<u32>) -> DerivedNode<u32> {
+fn quotient(n: &SourceHandle<u32>) -> DerivedHandle<u32> {
     node!(|n| {
         assert!(*n.get() != 0, "divided by zero");
         100 / *n.get()
@@ -32,8 +32,8 @@ fn quotient(n: &SourceNode<u32>) -> DerivedNode<u32> {
 
 #[lithia::test]
 async fn a_handles_node_reads_and_writes_the_nodes_own_value() {
-    let count: SourceNode<u32> = node!(3);
-    let doubled: DerivedNode<u32> = node!(|count| *count.get() * 2);
+    let count: SourceHandle<u32> = node!(3);
+    let doubled: DerivedHandle<u32> = node!(|count| *count.get() * 2);
     let reader: Accessor<u32> = count.accessor();
     lithia::flush().await;
     assert_eq!((*count.node.get(), *doubled.node.get(), *reader.node.get()), (3, 6, 3));
@@ -46,7 +46,7 @@ async fn a_handles_node_reads_and_writes_the_nodes_own_value() {
 #[lithia::test]
 async fn a_nodes_site_is_where_its_call_stands_and_an_outputs_its_host_nodes() {
     let line: u32 = line!() + 1;
-    let count: SourceNode<u32> = node!(3);
+    let count: SourceHandle<u32> = node!(3);
     let site: &'static Site = count.node.site();
     assert_eq!((site.file, site.line), (file!(), line));
     // Every handle of one node gives one site, a static of its call.
@@ -61,7 +61,7 @@ async fn a_nodes_site_is_where_its_call_stands_and_an_outputs_its_host_nodes() {
 
 #[lithia::test]
 async fn a_sub_graphs_node_has_everything_about_its_host_node() {
-    let n: SourceNode<u32> = node!(2);
+    let n: SourceHandle<u32> = node!(2);
     let split = node!(|n| (low) {
         emit { low: *n.get() % 10 };
         *n.get() * 10
@@ -85,7 +85,7 @@ async fn a_sub_graphs_node_has_everything_about_its_host_node() {
     assert_eq!(source.node.try_set(*source.node.get() + 1), Ok(()));
     assert_eq!((*source.node.get(), *source.a.get()), (12, 1));
     // Its identity and its handle, which the sub-graph does not lend beside it.
-    let host: &DerivedNode<u32> = split.node.handle();
+    let host: &DerivedHandle<u32> = split.node.handle();
     assert_eq!(
         (split.node.id(), split.accessor().node.id(), split.setter().node.id()),
         (host.id(), host.id(), host.id())
@@ -102,7 +102,7 @@ async fn a_sub_graphs_node_has_everything_about_its_host_node() {
 
 #[lithia::test]
 async fn a_node_scopes_in_place_and_a_plain_handle_keeps_its_own_methods_beside_its_nodes() {
-    let n: SourceNode<u32> = node!(1);
+    let n: SourceHandle<u32> = node!(1);
     let base: usize = lithia::testing::live_nodes().await;
     // A sub-graph's host-node scoped by its `node`: it lives by its handles alone, its sub-nodes with it.
     let split = node!(|n| (low) { emit { low: *n.get() } });
@@ -112,12 +112,12 @@ async fn a_node_scopes_in_place_and_a_plain_handle_keeps_its_own_methods_beside_
     drop(split);
     assert_eq!(lithia::testing::live_nodes().await, base);
     // A plain derived node's `node` scopes it as `scoped()` does, borrowing the handle.
-    let doubled: DerivedNode<u32> = node!(|n| *n.get() * 2);
+    let doubled: DerivedHandle<u32> = node!(|n| *n.get() * 2);
     doubled.node.scope();
     drop(doubled);
     assert_eq!(lithia::testing::live_nodes().await, base);
     // A plain node's handle has its node's methods as its own too.
-    let count: SourceNode<u32> = node!(3);
+    let count: SourceHandle<u32> = node!(3);
     count.node.update(|v: &u32| v + 1);
     count.update(|v: &u32| v + 1);
     count.node.modify(|v: &mut u32| *v *= 2);
@@ -130,7 +130,7 @@ async fn a_node_scopes_in_place_and_a_plain_handle_keeps_its_own_methods_beside_
 
 #[lithia::test]
 async fn a_sub_graphs_node_is_its_host_node() {
-    let count: SourceNode<u32> = node!(4);
+    let count: SourceHandle<u32> = node!(4);
     let derived = node!(|count| (twice) {
         emit { twice: *count.get() * 2 };
         *count.get() + 1
@@ -155,19 +155,19 @@ async fn a_sub_graphs_node_is_its_host_node() {
 
 #[lithia::test]
 async fn a_reader_of_the_state_reruns_only_when_it_changes_and_one_of_the_error_only_when_that_does() {
-    let n: SourceNode<u32> = node!(1);
+    let n: SourceHandle<u32> = node!(1);
     // A plain derived node: it has its state and error stamps as a host-node has them.
-    let cell: DerivedNode<u32> = quotient(&n);
+    let cell: DerivedHandle<u32> = quotient(&n);
     let (states, errors, values): (Arc<AtomicU32>, Arc<AtomicU32>, Arc<AtomicU32>) = Default::default();
-    let state: DerivedNode<State> = node!(|cell.node.state() as state| {
+    let state: DerivedHandle<State> = node!(|cell.node.state() as state| {
         states.fetch_add(1, Ordering::SeqCst);
         *state.get()
     }, { init: State::Pending });
-    let failed: DerivedNode<bool> = node!(|cell.node.error()| {
+    let failed: DerivedHandle<bool> = node!(|cell.node.error()| {
         errors.fetch_add(1, Ordering::SeqCst);
         cell.node.error().get().is_some()
     });
-    let _value: DerivedNode<u32> = node!(|cell| {
+    let _value: DerivedHandle<u32> = node!(|cell| {
         values.fetch_add(1, Ordering::SeqCst);
         *cell.get()
     });
@@ -202,9 +202,9 @@ async fn a_reader_of_the_state_reruns_only_when_it_changes_and_one_of_the_error_
 
 #[lithia::test(tokio::test(flavor = "multi_thread", worker_threads = 2))]
 async fn the_error_is_kept_while_a_rerun_is_pending_and_cleared_by_its_success() {
-    let n: SourceNode<u32> = node!(0);
+    let n: SourceHandle<u32> = node!(0);
     let gate: Arc<tokio::sync::Notify> = Arc::new(tokio::sync::Notify::new());
-    let cell: DerivedNode<u32> = node!(async |n| {
+    let cell: DerivedHandle<u32> = node!(async |n| {
         let input: u32 = *n.get();
         assert!(input != 1, "failed on purpose");
         if input == 2 {
@@ -213,13 +213,13 @@ async fn the_error_is_kept_while_a_rerun_is_pending_and_cleared_by_its_success()
         input
     });
     let (states, errors): (Arc<AtomicU32>, Arc<AtomicU32>) = Default::default();
-    let seen: DerivedNode<(State, bool)> = node!(|cell.node.state() as state, cell.node.error() as error| {
+    let seen: DerivedHandle<(State, bool)> = node!(|cell.node.state() as state, cell.node.error() as error| {
         (*state.get(), error.get().is_some())
     }, { init: (State::Pending, false) });
-    let _states: DerivedNode<()> = node!(|cell.node.state()| {
+    let _states: DerivedHandle<()> = node!(|cell.node.state()| {
         states.fetch_add(1, Ordering::SeqCst);
     });
-    let _errors: DerivedNode<()> = node!(|cell.node.error()| {
+    let _errors: DerivedHandle<()> = node!(|cell.node.error()| {
         errors.fetch_add(1, Ordering::SeqCst);
     });
     lithia::testing::settled(&cell).await;
@@ -245,14 +245,14 @@ async fn the_error_is_kept_while_a_rerun_is_pending_and_cleared_by_its_success()
 
 #[lithia::test]
 async fn an_equal_item_and_a_write_are_successes_that_clear_the_error() {
-    let n: SourceNode<u32> = node!(5);
+    let n: SourceHandle<u32> = node!(5);
     // The same value either side of its failure: its next run's item is equal, and still clears the error.
-    let clamped: DerivedNode<u32> = node!(|n| {
+    let clamped: DerivedHandle<u32> = node!(|n| {
         assert!(*n.get() != 0, "zero");
         (*n.get()).min(1)
     });
     let children: Arc<AtomicU32> = Arc::default();
-    let _child: DerivedNode<u32> = node!(|clamped| {
+    let _child: DerivedHandle<u32> = node!(|clamped| {
         children.fetch_add(1, Ordering::SeqCst);
         *clamped.get()
     });
@@ -265,7 +265,7 @@ async fn an_equal_item_and_a_write_are_successes_that_clear_the_error() {
     assert_eq!((*clamped.node.state().get(), clamped.node.error().get().is_none()), (State::Ready, true));
     assert_eq!(count(&children), 1, "the equal item reran no reader of the value");
     // An async source block that panics fails its node; a write is a success, which clears its error.
-    let fed: SourceNode<u32> = node!(async { panic!("the feed broke") }, { init: 3 });
+    let fed: SourceHandle<u32> = node!(async { panic!("the feed broke") }, { init: 3 });
     lithia::testing::settled(&fed).await;
     assert_eq!((*fed.node.state().get(), fed.node.error().get().is_some()), (State::Failed, true));
     fed.set(4);
@@ -277,7 +277,7 @@ async fn an_equal_item_and_a_write_are_successes_that_clear_the_error() {
 async fn a_writes_change_of_state_shows_once_delivered_and_its_value_at_once() {
     // Tolerated for now (spec §14): the state and the error read what was last stabilized, the value what
     // was written, so within the batch that writes it a failed source reads its new value and its old state.
-    let fed: SourceNode<u32> = node!(async { panic!("the feed broke") }, { init: 3 });
+    let fed: SourceHandle<u32> = node!(async { panic!("the feed broke") }, { init: 3 });
     lithia::testing::settled(&fed).await;
     fed.set(4);
     assert_eq!((*fed.node.get(), *fed.node.state().get(), fed.node.error().get().is_some()), (4, State::Failed, true));
@@ -286,17 +286,15 @@ async fn a_writes_change_of_state_shows_once_delivered_and_its_value_at_once() {
 }
 
 #[lithia::test]
-async fn a_run_that_ends_without_an_item_stabilizes_the_error_it_cleared() {
-    let n: SourceNode<u32> = node!(2);
-    // Fails at one, and yields nothing at zero: a run that ends without an item, a success all the same.
-    let cell: DerivedNode<u32> = node!(|n| {
+async fn a_run_whose_item_changes_nothing_stabilizes_the_error_it_cleared() {
+    let n: SourceHandle<u32> = node!(2);
+    // Fails at one, and gives its value again at zero: an item that changes nothing, a success all the same.
+    let cell: DerivedHandle<u32> = node!(|n| {
         let input: u32 = *n.get();
         assert!(input != 1, "one");
-        if input > 1 {
-            yield input;
-        }
+        input.max(2)
     });
-    let failed: DerivedNode<bool> = node!(|cell.node.error() as error| error.get().is_some());
+    let failed: DerivedHandle<bool> = node!(|cell.node.error() as error| error.get().is_some());
     lithia::flush().await;
     n.set(1);
     lithia::flush().await;
@@ -309,16 +307,16 @@ async fn a_run_that_ends_without_an_item_stabilizes_the_error_it_cleared() {
 
 #[lithia::test]
 async fn a_plain_nodes_state_is_a_parent_and_its_value_readers_never_rerun_for_it() {
-    let (source, other): (SourceNode<u32>, SourceNode<u32>) = (node!(1), node!(1));
+    let (source, other): (SourceHandle<u32>, SourceHandle<u32>) = (node!(1), node!(1));
     let (sources, values): (Arc<AtomicU32>, Arc<AtomicU32>) = Default::default();
     // A plain source is `Ready` until disposed: its writes rerun no reader of its state. A second parent keeps the
     // reader alive through the source's disposal.
-    let source_state: DerivedNode<State> = node!(|source.node.state(), other| {
+    let source_state: DerivedHandle<State> = node!(|source.node.state(), other| {
         sources.fetch_add(1, Ordering::SeqCst);
         *source.node.state().get()
     }, { init: State::Pending });
-    let cell: DerivedNode<u32> = quotient(&source);
-    let _values: DerivedNode<u32> = node!(|cell| {
+    let cell: DerivedHandle<u32> = quotient(&source);
+    let _values: DerivedHandle<u32> = node!(|cell| {
         values.fetch_add(1, Ordering::SeqCst);
         *cell.get()
     });
@@ -341,13 +339,13 @@ async fn a_plain_nodes_state_is_a_parent_and_its_value_readers_never_rerun_for_i
 
 #[lithia::test]
 async fn readers_are_handles_a_body_captures_and_streams_of_what_they_read() {
-    let n: SourceNode<u32> = node!(1);
-    let cell: DerivedNode<u32> = quotient(&n);
+    let n: SourceHandle<u32> = node!(1);
+    let cell: DerivedHandle<u32> = quotient(&n);
     let state: StateReader = cell.node.state();
     let error: ErrorReader = cell.node.error();
     assert_eq!((state.id(), error.id()), (cell.id(), cell.id()));
     // A captured reader reads as a captured handle does; a reader is a dependency like any handle.
-    let failed: DerivedNode<bool> = node!(|state| *state.get() == State::Failed && error.get().is_some());
+    let failed: DerivedHandle<bool> = node!(|state| *state.get() == State::Failed && error.get().is_some());
     let mut states: StateReader = cell.node.state();
     lithia::flush().await;
     assert_eq!(states.next().await.as_deref(), Some(&State::Ready));
@@ -372,13 +370,13 @@ async fn readers_are_handles_a_body_captures_and_streams_of_what_they_read() {
 
 #[lithia::test]
 async fn a_sub_graphs_and_an_outputs_state_are_their_host_nodes() {
-    let n: SourceNode<u32> = node!(1);
+    let n: SourceHandle<u32> = node!(1);
     let split = node!(|n| (low, high) {
         assert!(*n.get() != 0, "zero");
         emit { low: *n.get() % 10, high: *n.get() / 10 };
     });
     let states: Arc<AtomicU32> = Arc::default();
-    let high_state: DerivedNode<State> = node!(|split.high.node.state() as state| {
+    let high_state: DerivedHandle<State> = node!(|split.high.node.state() as state| {
         states.fetch_add(1, Ordering::SeqCst);
         *state.get()
     }, { init: State::Pending });

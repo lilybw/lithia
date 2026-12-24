@@ -5,7 +5,7 @@
 
 use std::time::Duration;
 
-use lithia::{SourceNode, node};
+use lithia::{SourceHandle, node};
 use lithia_test::until;
 use tokio::sync::mpsc;
 
@@ -15,7 +15,7 @@ use crate::common::{FIRST_RUN, bump};
 #[lithia::test]
 async fn case_an_a_discarded_async_block_never_runs() {
     let _ = lithia_test::events(); // collect from the start
-    let ran: SourceNode<bool> = node!(false);
+    let ran: SourceHandle<bool> = node!(false);
     let base: usize = lithia::testing::live_nodes().await;
     let line: u32 = line!() + 1;
     node!(async { ran.set(true) });
@@ -29,9 +29,9 @@ async fn case_an_a_discarded_async_block_never_runs() {
 #[tokio::test]
 async fn case_an_an_aborted_async_block_warns() {
     let _ = lithia_test::events(); // collect from the start
-    let started: SourceNode<bool> = node!(false);
+    let started: SourceHandle<bool> = node!(false);
     let line: u32 = line!() + 1;
-    let block: SourceNode<u32> = node!(async {
+    let block: SourceHandle<u32> = node!(async {
         started.set(true);
         std::future::pending::<u32>().await
     });
@@ -43,12 +43,12 @@ async fn case_an_an_aborted_async_block_warns() {
 // A bound async block feeding `t` keeps `t`'s watcher alive until the block's handle drops.
 #[lithia::test]
 async fn case_an_a_bound_feeder_keeps_the_watcher_alive() {
-    let seen: SourceNode<u32> = node!(0);
+    let seen: SourceHandle<u32> = node!(0);
     let base: usize = lithia::testing::live_nodes().await;
-    let t: SourceNode<u32> = node!(0);
+    let t: SourceHandle<u32> = node!(0);
     node!(|t| seen.set(*t.get()));
     let (tx, mut rx): (mpsc::UnboundedSender<u32>, mpsc::UnboundedReceiver<u32>) = mpsc::unbounded_channel();
-    let feeder: SourceNode<()> = node!(async move {
+    let feeder: SourceHandle<()> = node!(async move {
         while let Some(value) = rx.recv().await {
             t.set(value);
         }
@@ -66,10 +66,10 @@ async fn case_an_a_bound_feeder_keeps_the_watcher_alive() {
 #[lithia::test]
 async fn case_an_a_loop_takes_the_state_it_serves_as_a_parent() {
     let _ = lithia_test::events(); // collect from the start
-    let ticks: SourceNode<u32> = node!(0);
-    let starts: SourceNode<u32> = node!(0);
+    let ticks: SourceHandle<u32> = node!(0);
+    let starts: SourceHandle<u32> = node!(0);
     let base: usize = lithia::testing::live_nodes().await;
-    let cfg: SourceNode<u64> = node!(1);
+    let cfg: SourceHandle<u64> = node!(1);
     let line: u32 = line!() + 1;
     node!(async |cfg| {
         starts.update(bump);

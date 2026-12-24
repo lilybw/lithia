@@ -25,9 +25,9 @@ a module of their outer type's name, `pos::Size`. Spec §4.3 states the result.
   the `let`. Name resolution, types and vtables come later and are out of its reach. State shared
   between macro calls is unreliable: expansion order is unspecified, and rust-analyzer expands calls
   one at a time and caches them.
-- Value types. The shape of a sub-graph is in the syntax: outputs of a derived node are
-  `DerivedNode<_>`, a field with a value is `SourceNode<_>`, a field with a `node!` is a sub-graph of its
-  own, to any depth. The `_` is not: `emit x <- *a.get() + 1` has a type only after type checking, which
+- Value types. The shape of a sub-graph is in the syntax: outputs of a derived node are held by
+  `DerivedHandle<_>`, a field with a value by `SourceHandle<_>`, a field with a `node!` is a sub-graph of
+  its own, to any depth. The `_` is not: `emit x <- *a.get() + 1` has a type only after type checking, which
   runs after macros and build scripts. A struct at module level must spell every field's type.
 
 ## The route taken: a generated module
@@ -55,7 +55,7 @@ types are written at named sites, and only there, until `impl Trait` in type ali
 A prototype of the read-back (2026-12-11, a binary with 20 named sites of two outputs each, on lithia
 at 5e33f4c, 2-core cloud machine): the build script runs `cargo check` with a cfg that turns on one
 probe per output (`let _: () = pos.low;`) in a target directory of its own, and reads `found
-`DerivedNode<u32>`` from the JSON diagnostics. It found every type. After an edit to one site, `cargo
+`DerivedHandle<u32>`` from the JSON diagnostics. It found every type. After an edit to one site, `cargo
 build` took 0.67 s without it and 1.17 s with it, and `cargo check` 0.35 s and 0.69 s: the read-back
 costs one more check of the crate per change, so it doubles check times. The first run also checks
 every dependency again under the probe's cfg, once (7–9 s here).

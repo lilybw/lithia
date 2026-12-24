@@ -181,6 +181,27 @@ pub(crate) type WritingSourceRecord<K, InRun = PartAbsent, Runtime = PartAbsent>
     Runtime,
 >;
 
+/// A source with a run state, which no `node!` form makes: for the tests of the run protocol, which need no runtime.
+#[cfg(test)]
+pub(crate) type RunningSourceRecord<
+    K,
+    Writes = PartAbsent,
+    Keyed = PartAbsent,
+    InRun = PartAbsent,
+    Runtime = PartAbsent,
+> = Node<
+    K,
+    ComparatorOnly<K>,
+    PartAbsent,
+    PartPresent<RunSchedule>,
+    PartAbsent,
+    Writes,
+    PartAbsent,
+    Keyed,
+    InRun,
+    Runtime,
+>;
+
 /// The record of a `node!` form, given the parts its creation decides; a form ignores a part its records always or
 /// never have (spec §4.5, §5). `type Made = <SyncDerivedForm as RecordOfForm<u32>>::Record<…>;`
 pub(crate) trait RecordOfForm<K: NodeValue>: 'static {
@@ -266,6 +287,10 @@ pub(crate) struct AsyncDerivedForm;
 #[cfg(test)]
 pub(crate) struct WritingSourceForm;
 
+/// The form of the tests' source with a run state.
+#[cfg(test)]
+pub(crate) struct RunningSourceForm;
+
 /// Writes `RecordOfForm`'s `impl` for a form, naming the record each choice of the parts a creation decides makes:
 /// `record_of_form!(PlainSourceForm, Source, |Writes, Keyed, InRun, Runtime| { PlainSourceRecord<K, …> });`
 macro_rules! record_of_form {
@@ -298,6 +323,10 @@ record_of_form!(AsyncDerivedForm, Derived, |Writes, Keyed, InRun, Runtime| {
 #[cfg(test)]
 record_of_form!(WritingSourceForm, Source, |Writes, Keyed, InRun, Runtime| {
     WritingSourceRecord<K, InRun, Runtime>
+});
+#[cfg(test)]
+record_of_form!(RunningSourceForm, Source, |Writes, Keyed, InRun, Runtime| {
+    RunningSourceRecord<K, Writes, Keyed, InRun, Runtime>
 });
 
 /// A node's edges to its parents (spec §5, §7.2).

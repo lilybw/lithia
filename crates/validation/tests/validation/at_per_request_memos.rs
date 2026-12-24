@@ -7,7 +7,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::time::Duration;
 
-use lithia::{DerivedNode, SourceNode, node};
+use lithia::{DerivedHandle, SourceHandle, node};
 use lithia_test::until;
 
 use crate::common::bump;
@@ -15,11 +15,11 @@ use crate::common::bump;
 const UNREAD: &str = "nothing reads it";
 
 /// A per-request memo that drops its handle; returns the line it is created on.
-fn per_request(rates: &SourceNode<f64>, hits: &Arc<AtomicU32>) -> u32 {
-    let rates: SourceNode<f64> = rates.clone();
+fn per_request(rates: &SourceHandle<f64>, hits: &Arc<AtomicU32>) -> u32 {
+    let rates: SourceHandle<f64> = rates.clone();
     let hits: Arc<AtomicU32> = hits.clone();
     let line: u32 = line!() + 1;
-    let price: DerivedNode<f64> = node!(|rates| {
+    let price: DerivedHandle<f64> = node!(|rates| {
         hits.fetch_add(1, Ordering::SeqCst);
         *rates.get() * 2.0
     });
@@ -27,10 +27,10 @@ fn per_request(rates: &SourceNode<f64>, hits: &Arc<AtomicU32>) -> u32 {
     line
 }
 
-async fn handler(rates: &SourceNode<f64>, metrics: &SourceNode<u32>, hang: bool) -> f64 {
-    let (rates, metrics): (SourceNode<f64>, SourceNode<u32>) = (rates.clone(), metrics.clone());
-    let input: SourceNode<f64> = node!(3.0);
-    let price: DerivedNode<f64> = node!(|input, rates| *input.get() * *rates.get()).scoped();
+async fn handler(rates: &SourceHandle<f64>, metrics: &SourceHandle<u32>, hang: bool) -> f64 {
+    let (rates, metrics): (SourceHandle<f64>, SourceHandle<u32>) = (rates.clone(), metrics.clone());
+    let input: SourceHandle<f64> = node!(3.0);
+    let price: DerivedHandle<f64> = node!(|input, rates| *input.get() * *rates.get()).scoped();
     node!(|price, rates| {
         let _ = (*price.get(), *rates.get());
         metrics.update(bump);
@@ -45,10 +45,10 @@ async fn handler(rates: &SourceNode<f64>, metrics: &SourceNode<u32>, hang: bool)
 #[lithia::test]
 async fn case_at_per_request_memos() {
     let _ = lithia_test::events(); // collect from the start
-    let metrics: SourceNode<u32> = node!(0);
+    let metrics: SourceHandle<u32> = node!(0);
     let hits: Arc<AtomicU32> = Arc::new(AtomicU32::new(0));
     let base: usize = lithia::testing::live_nodes().await;
-    let rates: SourceNode<f64> = node!(1.5);
+    let rates: SourceHandle<f64> = node!(1.5);
     let line: u32 = per_request(&rates, &hits);
     lithia::flush().await;
     assert!(lithia_test::warned(file!(), UNREAD, line, Duration::from_secs(2)).await);
@@ -59,8 +59,8 @@ async fn case_at_per_request_memos() {
     assert_eq!(lithia::testing::live_nodes().await, base); // freed with the state it ran on
 
     // A memo that also writes, in Case T's shape, does not warn.
-    let x: SourceNode<i32> = node!(0);
-    let doubled: DerivedNode<i32> = node!(|x| *x.get() * 2);
+    let x: SourceHandle<i32> = node!(0);
+    let doubled: DerivedHandle<i32> = node!(|x| *x.get() * 2);
     let line: u32 = line!() + 1;
     node!(|doubled| {
         let over: bool = *doubled.get() > 20;
@@ -76,14 +76,14 @@ async fn case_at_per_request_memos() {
     drop((x, doubled));
 
     // Scoped, the memo and what hangs off it go with the handler.
-    let rates: SourceNode<f64> = node!(2.0);
+    let rates: SourceHandle<f64> = node!(2.0);
     let base: usize = lithia::testing::live_nodes().await;
     assert_eq!(handler(&rates, &metrics, false).await, 6.0);
     assert_eq!((*metrics.get(), lithia::testing::live_nodes().await), (1, base));
     rates.set(3.0);
     lithia::flush().await;
     assert_eq!(*metrics.get(), 1);
-    let (r, m): (SourceNode<f64>, SourceNode<u32>) = (rates.clone(), metrics.clone());
+    let (r, m): (SourceHandle<f64>, SourceHandle<u32>) = (rates.clone(), metrics.clone());
     let task: tokio::task::JoinHandle<f64> = tokio::spawn(async move { handler(&r, &m, true).await });
     until(|| *metrics.get() >= 2).await; // outside a lithia task, the child may run twice
     task.abort();

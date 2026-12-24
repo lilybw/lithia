@@ -358,7 +358,7 @@ impl Site {
         name
     }
 
-    /// A leaf's handle's type as its file says it, `DerivedNode<u64>`, else `SourceNode<T>`
+    /// A leaf's handle's type as its file says it, `DerivedHandle<u64>`, else `SourceHandle<T>`
     /// ([spec §4.3](https://lilybw.com/lithia/spec/#43-site)).
     pub fn handle(&self) -> String {
         let leaf: Option<&super::Inferred> = self.inferred.iter().find(|leaf: &&super::Inferred| leaf.path.is_empty());
@@ -367,7 +367,7 @@ impl Site {
             Some(leaf) => {
                 format!("{}<{}>", super::infer::spelled_handle(&leaf.handle), leaf.ty.as_deref().unwrap_or("T"))
             }
-            None => "SourceNode<T>".to_owned(),
+            None => "SourceHandle<T>".to_owned(),
         }
     }
 
@@ -492,7 +492,7 @@ pub struct Named {
     pub namer: &'static str,
     /// The name its `let` binds; `None` for a function's value.
     pub bound: Option<String>,
-    /// A leaf's handle's type as its file says it, `SourceNode<u32>`, or `SourceNode<T>` where it says no value's
+    /// A leaf's handle's type as its file says it, `SourceHandle<u32>`, or `SourceHandle<T>` where it says no value's
     /// type; `None` for a sub-graph, whose type no handle spells.
     pub handle: Option<String>,
 }
@@ -516,7 +516,7 @@ pub struct TakenName {
 /// ([spec §4.6](https://lilybw.com/lithia/spec/#46-compile-errors)).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Declaration {
-    /// A type alias, `type Count = SourceNode<u32>;`, and the type it names as written.
+    /// A type alias, `type Count = SourceHandle<u32>;`, and the type it names as written.
     Alias(String),
     /// Another item, by what it is: "struct", "enum", "union", "trait", "trait alias", "module" or "crate".
     Item(&'static str),

@@ -7,12 +7,12 @@ node reruns exactly the nodes that depend on it, on tokio's worker threads. The 
 code names it `lithia`, or whatever name a crate's `Cargo.toml` gives it, which the macros' expansions follow.
 
 ```rust
-use lithia::{DerivedNode, SourceNode, node};
+use lithia::{DerivedHandle, SourceHandle, node};
 
 #[lithia::main]
 async fn main() {
-    let count: SourceNode<u32> = node!(0);
-    let doubled: DerivedNode<u32> = node!(|count| count.get() * 2);
+    let count: SourceHandle<u32> = node!(0);
+    let doubled: DerivedHandle<u32> = node!(|count| count.get() * 2);
 
     count.set(4);
     lithia::flush().await;
@@ -24,8 +24,7 @@ async fn main() {
 
 [`node!`] makes every node. A closure with parameters makes a derived node that reruns when a
 parameter changes; anything else makes a source node you write to. A closure that returns `()` is an
-effect, one that `yield`s several values in turn is a generator, and one that `.await`s, or whose value
-is a future, is async, with or without `async`. Options follow in braces, `node!(|a, b| a.get() + b.get(), { init: 0 })`. A node
+effect, and one that `.await`s, or whose value is a future, is async, with or without `async`. Options follow in braces, `node!(|a, b| a.get() + b.get(), { init: 0 })`. A node
 with outputs, `|x| (a, b) { emit { a: …, b: … } }`, or fields, `node!(w: 2, h: 3)`, is a sub-graph
 whose sub-nodes are its struct's fields, and [`types!`] gives such a sub-graph a name to write in a
 signature. Every form and option is on the page of [`node!`]. A derived node needs a tokio runtime
@@ -35,8 +34,8 @@ use lithia from inside any tokio runtime.
 
 # Handles and views
 
-- [`SourceNode`] and [`DerivedNode`] are the two kinds of node, handles that are cheap to clone and
-  `Send + Sync`.
+- [`SourceHandle`] and [`DerivedHandle`] are handles to the two kinds of node, source and derived, cheap to
+  clone and `Send + Sync`.
 - [`Accessor`] is a read-only view of a node and [`Setter`] a write-only view of a source node, made by
   `accessor()` and `setter()`. A named sub-graph has views of its own, `PosAccessor` and `PosSetter`.
 - [`Readable`], [`Writable`], [`Reflow`] and [`Dispose`] are the sealed traits that say what a handle may

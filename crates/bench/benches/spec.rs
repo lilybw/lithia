@@ -10,14 +10,14 @@ use std::sync::Arc;
 use std::sync::atomic::Ordering;
 use std::time::{Duration, Instant};
 
-use lithia::{DerivedNode, SourceNode};
+use lithia::{DerivedHandle, SourceHandle};
 use lithia_bench::measure::per;
 use lithia_bench::workloads::baselines::{Inline, LockedLayers};
 use lithia_bench::workloads::creation::{self, Edit, KeyedList, Printers};
 use lithia_bench::workloads::graphs::{Chain, FanIn, Layers, Mesh, copies};
 use lithia_bench::workloads::lifetimes::{self, watcher, watchers};
 use lithia_bench::workloads::writes::{self, Driven};
-use lithia_bench::workloads::{self, Node, lithia_task, runtime, write_and_flush, write_each};
+use lithia_bench::workloads::{self, Handle, lithia_task, runtime, write_and_flush, write_each};
 
 /// One result row.
 struct Row {
@@ -64,22 +64,22 @@ fn framing() -> Row {
     const WRITES: u64 = 100;
     let rt: tokio::runtime::Runtime = runtime(2);
     let (fan, batched, detached): (Duration, Duration, Duration) = rt.block_on(lithia_task(async {
-        let source: SourceNode<u64> = workloads::source(0);
-        let children: Vec<Node> = copies(&source, WIDTH);
+        let source: SourceHandle<u64> = workloads::source(0);
+        let children: Vec<Handle> = copies(&source, WIDTH);
         lithia::flush().await;
         let start: Instant = Instant::now();
         write_and_flush(&source, 1..=WRITES).await;
         let fan: Duration = start.elapsed();
         drop(children);
 
-        let narrow: SourceNode<u64> = workloads::source(0);
-        let _child: Vec<Node> = copies(&narrow, 1);
+        let narrow: SourceHandle<u64> = workloads::source(0);
+        let _child: Vec<Handle> = copies(&narrow, 1);
         lithia::flush().await;
         let start: Instant = Instant::now();
         write_each(&narrow, 1..=WRITES); // one batch: delivered at the flush
         lithia::flush().await;
         let batched: Duration = start.elapsed();
-        let detached_source: SourceNode<u64> = narrow.clone();
+        let detached_source: SourceHandle<u64> = narrow.clone();
         let start: Instant = Instant::now();
         tokio::spawn(async move {
             write_each(&detached_source, (1..=WRITES).map(|round: u64| round + 1_000)); // one batch per write
@@ -135,7 +135,7 @@ fn clock_contention() -> Row {
             let tasks: Vec<tokio::task::JoinHandle<()>> = (0..threads)
                 .map(|_: usize| -> tokio::task::JoinHandle<()> {
                     tokio::spawn(async move {
-                        let node: SourceNode<u64> = workloads::source(0);
+                        let node: SourceHandle<u64> = workloads::source(0);
                         write_each(&node, 1..=WRITES);
                     })
                 })
@@ -256,7 +256,7 @@ fn handle_clone() -> Row {
     const COUNT: u64 = 2_000_000;
     let rt: tokio::runtime::Runtime = runtime(1);
     let (handle, bare, read): (Duration, Duration, Duration) = rt.block_on(async {
-        let n: SourceNode<u64> = workloads::source(0);
+        let n: SourceHandle<u64> = workloads::source(0);
         let start: Instant = Instant::now();
         for _ in 0..COUNT {
             std::hint::black_box(n.clone());
@@ -291,13 +291,13 @@ fn creation_and_letting_go() -> Row {
     const COUNT: u64 = 10_000;
     let rt: tokio::runtime::Runtime = runtime(2);
     let (bound, held, let_go, freed): (Duration, Duration, Duration, Duration) = rt.block_on(lithia_task(async {
-        let a: SourceNode<u64> = workloads::source(0);
+        let a: SourceHandle<u64> = workloads::source(0);
         let start: Instant = Instant::now();
-        let kept: Vec<DerivedNode<()>> = watchers(&a, COUNT);
+        let kept: Vec<DerivedHandle<()>> = watchers(&a, COUNT);
         let bound: Duration = start.elapsed();
         lithia::flush().await;
         drop(kept);
-        let hub: SourceNode<u64> = workloads::source(0);
+        let hub: SourceHandle<u64> = workloads::source(0);
         let start: Instant = Instant::now();
         lifetimes::supported(&hub, None, COUNT);
         let held: Duration = start.elapsed();
@@ -305,9 +305,9 @@ fn creation_and_letting_go() -> Row {
         let start: Instant = Instant::now();
         drop(hub); // its fall lets go of every watcher
         let let_go: Duration = start.elapsed();
-        let hub: SourceNode<u64> = workloads::source(0);
-        let scoped: Vec<DerivedNode<()>> =
-            (0..COUNT).map(|_: u64| -> DerivedNode<()> { watcher(&hub).scoped() }).collect();
+        let hub: SourceHandle<u64> = workloads::source(0);
+        let scoped: Vec<DerivedHandle<()>> =
+            (0..COUNT).map(|_: u64| -> DerivedHandle<()> { watcher(&hub).scoped() }).collect();
         lithia::flush().await;
         let start: Instant = Instant::now();
         drop(scoped); // the same watchers freed by their handles, with nothing for support to let go of
@@ -333,8 +333,8 @@ fn creation_and_letting_go() -> Row {
 fn rebuilding(children: usize, rounds: u64) -> Duration {
     let rt: tokio::runtime::Runtime = runtime(2);
     rt.block_on(lithia_task(async move {
-        let tick: SourceNode<u64> = workloads::source(0);
-        let k: SourceNode<u64> = workloads::source(0);
+        let tick: SourceHandle<u64> = workloads::source(0);
+        let k: SourceHandle<u64> = workloads::source(0);
         creation::rebuilder(&tick, &k, children);
         lithia::flush().await;
         let start: Instant = Instant::now();
@@ -412,15 +412,15 @@ fn discarded_values() -> Row {
     const WRITES: u64 = 20_000;
     let rt: tokio::runtime::Runtime = runtime(2);
     let (runs, equal, strings): (Duration, Duration, Duration) = rt.block_on(lithia_task(async {
-        let input: SourceNode<u64> = workloads::source(0);
-        let coarse: Node = writes::coarse(&input);
+        let input: SourceHandle<u64> = workloads::source(0);
+        let coarse: Handle = writes::coarse(&input);
         lithia::flush().await;
         let start: Instant = Instant::now();
         write_and_flush(&input, 1..=ROUNDS).await; // the run's value equals the last one
         let runs: Duration = start.elapsed();
         std::hint::black_box(*coarse.get());
-        let same: SourceNode<u64> = writes::equal(5);
-        let text: SourceNode<String> = writes::text();
+        let same: SourceHandle<u64> = writes::equal(5);
+        let text: SourceHandle<String> = writes::text();
         lithia::flush().await;
         let start: Instant = Instant::now();
         write_each(&same, (0..WRITES).map(|_: u64| 5));

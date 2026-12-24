@@ -5,17 +5,17 @@
 //! same whether its `let` names it or not, and a site's `cfg`s go on its type (spec §3.7, §4.3).
 #![deny(warnings, missing_docs)]
 
-use lithia::{Accessor, DerivedNode, SourceNode, node};
+use lithia::{Accessor, DerivedHandle, SourceHandle, node};
 
 /// Every form of sub-graph, named.
 pub mod forms {
-    use lithia::{SourceNode, node};
+    use lithia::{SourceHandle, node};
 
     lithia::types!();
 
     /// A sub-graph of each form, each named by its `let`.
-    pub fn all(n: &SourceNode<u32>) -> (Fields, Derived, Later, Source, Fed) {
-        let n: SourceNode<u32> = n.clone();
+    pub fn all(n: &SourceHandle<u32>) -> (Fields, Derived, Later, Source, Fed) {
+        let n: SourceHandle<u32> = n.clone();
         let fields: Fields = node!(pub w: u32 = 2, pub h: u32 = |w| *w.get() + 1, pub(crate) r: u32 = w.accessor());
         let derived: Derived = node!(|n|: u64 (pub low: u32) { emit { low: *n.get() }; u64::from(*n.get()) });
         let later: Later = node!(async |n| (pub low: u32) { emit { low: *n.get() } });
@@ -25,8 +25,8 @@ pub mod forms {
     }
 
     /// Named sub-graphs whose bodies end with a call of `()`, or never end, as a host-node of `()` may.
-    pub fn unit_ends(n: &SourceNode<u32>) -> (Logged, Endless) {
-        let n: SourceNode<u32> = n.clone();
+    pub fn unit_ends(n: &SourceHandle<u32>) -> (Logged, Endless) {
+        let n: SourceHandle<u32> = n.clone();
         let logged: Logged = node!(|n| (pub low: u32) {
             emit { low: *n.get() };
             log(*n.get())
@@ -77,12 +77,12 @@ macro_rules! exercise {
     ($graph:ident) => {{
         let _: lithia::Ref<u64> = $graph.node.get();
         let _ = ($graph.node.try_get(), $graph.node.changes(), $graph.node.with(|v: &u64| *v));
-        let _: (&DerivedNode<u64>, lithia::NodeId) = ($graph.node.handle(), $graph.node.id());
+        let _: (&DerivedHandle<u64>, lithia::NodeId) = ($graph.node.handle(), $graph.node.id());
         let _ = ($graph.node.site().name, $graph.node.site().path, $graph.node.subtle_names());
-        let low: &DerivedNode<u32> = &$graph.low;
+        let low: &DerivedHandle<u32> = &$graph.low;
         let _: &Accessor<u32> = &$graph.accessor().low;
-        let doubled: DerivedNode<u64> = node!(|$graph| *$graph.node.get() * 2);
-        let from_low: DerivedNode<u32> = node!(|$graph.low as low| *low.get() + 1);
+        let doubled: DerivedHandle<u64> = node!(|$graph| *$graph.node.get() * 2);
+        let from_low: DerivedHandle<u32> = node!(|$graph.low as low| *low.get() + 1);
         let _ = (low, doubled, from_low, format!("{}", $graph), $graph.node.state(), $graph.node.error());
         lithia::reflow(&$graph);
         $graph.node.scope();
@@ -98,18 +98,18 @@ async fn main() {
     let _: Up = (*spelled::make().up.get()).clone();
     let count: Count = node!(0u32);
     count.set(1);
-    let _: (CountAccessor, SourceNode<u32>) = (count.accessor(), count.clone());
-    let n: SourceNode<u32> = node!(3);
+    let _: (CountAccessor, SourceHandle<u32>) = (count.accessor(), count.clone());
+    let n: SourceHandle<u32> = node!(3);
     let (fields, derived, later, source, fed): (forms::Fields, forms::Derived, forms::Later, forms::Source, forms::Fed) =
         forms::all(&n);
     let view: forms::FieldsAccessor = fields.accessor();
     let _: (&Accessor<u32>, &Accessor<u32>, &Accessor<u32>) = (&view.w, &view.h, &view.r);
-    let _: (&DerivedNode<u32>, &SourceNode<u32>, &SourceNode<u32>) = (&later.low, &source.low, &fed.low);
+    let _: (&DerivedHandle<u32>, &SourceHandle<u32>, &SourceHandle<u32>) = (&later.low, &source.low, &fed.low);
     let _ = derived;
     let (logged, endless): (forms::Logged, forms::Endless) = forms::unit_ends(&n);
-    let _: (&DerivedNode<u32>, &SourceNode<u32>) = (&logged.low, &endless.high);
+    let _: (&DerivedHandle<u32>, &SourceHandle<u32>) = (&logged.low, &endless.high);
 
-    let m: SourceNode<u32> = n.clone();
+    let m: SourceHandle<u32> = n.clone();
     let unnamed = node!(|m|: u64 (pub low: u32) { emit { low: *m.get() }; u64::from(*m.get()) });
     let _ = exercise!(unnamed);
     let named: Till = node!(|n|: u64 (pub low: u32) { emit { low: *n.get() }; u64::from(*n.get()) });

@@ -5,11 +5,11 @@
 //! sub-graph and a named one; a function, a future, a node and a body keep their own (spec §3.7).
 #![deny(warnings)]
 
-use lithia::{Accessor, DerivedNode, SourceNode, node};
+use lithia::{Accessor, DerivedHandle, SourceHandle, node};
 
 /// A named type whose fields' values take their written types.
 pub mod named {
-    use lithia::{SourceNode, node};
+    use lithia::{SourceHandle, node};
 
     lithia::types!();
 
@@ -21,7 +21,7 @@ pub mod named {
             pub v: Vec<u8> = vec![],
             pub o: Option<String> = None,
             pub w: u64 = 7u8.into(),
-            pub s: SourceNode<String> = "s".into(),
+            pub s: SourceHandle<String> = "s".into(),
         );
         store
     }
@@ -44,7 +44,7 @@ async fn main() {
         o: Option<String> = None,
         w: u64 = 7u8.into(),
         r: Vec<u32> = (1..4).collect(),
-        s: SourceNode<String> = "s".into(),
+        s: SourceHandle<String> = "s".into(),
         n: String = node!("n".into()),
     );
     let kept = node!(
@@ -55,9 +55,9 @@ async fn main() {
         p: String = async { "p".into() },
     );
     lithia::flush().await;
-    let z: &SourceNode<String> = &store.z;
-    let s: &SourceNode<String> = &open.s;
-    let (a, l): (&Accessor<u32>, &DerivedNode<usize>) = (&kept.a, &kept.l);
+    let z: &SourceHandle<String> = &store.z;
+    let s: &SourceHandle<String> = &open.s;
+    let (a, l): (&Accessor<u32>, &DerivedHandle<usize>) = (&kept.a, &kept.l);
     assert_eq!((*store.x.get(), *store.y.get(), z.get().as_str()), (5, 4, "string"));
     assert_eq!((*open.d.get(), open.v.get().len(), open.o.get().is_none(), *open.w.get()), (0, 0, true, 7));
     assert_eq!(*open.r.get(), [1, 2, 3]);

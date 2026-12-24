@@ -3,7 +3,7 @@
 
 use std::sync::Arc;
 
-use lithia::{node, DerivedNode, SourceNode};
+use lithia::{node, DerivedHandle, SourceHandle};
 
 struct Client;
 
@@ -15,7 +15,7 @@ impl Client {
 
 fn main() {
     let client: Arc<Client> = Arc::new(Client);
-    let id: SourceNode<u32> = node!(1);
+    let id: SourceHandle<u32> = node!(1);
     // A future the body returns outlives the run's call of it, so it cannot borrow what the body captures.
-    let _user: DerivedNode<u32> = node!(|id| client.fetch(*id.get()));
+    let _user: DerivedHandle<u32> = node!(|id| client.fetch(*id.get()));
 }

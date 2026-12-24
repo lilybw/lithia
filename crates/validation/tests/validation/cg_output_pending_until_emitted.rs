@@ -4,11 +4,11 @@
 //! Case CG: an output is pending with `init`, or its type's default, until first emitted a different value, unless a
 //! top-level `emit` makes it never pending; outputs share their node's failure, emitted or not (spec §3.7).
 
-use lithia::{SourceNode, State, node};
+use lithia::{SourceHandle, State, node};
 
 #[lithia::test]
 async fn case_cg_an_output_is_pending_until_first_emitted() {
-    let n: SourceNode<u32> = node!(0);
+    let n: SourceHandle<u32> = node!(0);
     let g = node!(|n| (always, sometimes { init: 7u32 }, defaulted) {
         let v: u32 = *n.get();
         emit { always: v };

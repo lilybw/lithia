@@ -3,35 +3,35 @@
 
 //! Case AP: captures through a `Vec`, `self` and a generic helper are internal handles (spec §4.2).
 
-use lithia::{SourceNode, node};
+use lithia::{SourceHandle, node};
 
 #[derive(Clone)]
 struct Panel {
-    count: SourceNode<u32>,
-    total: SourceNode<u32>,
+    count: SourceHandle<u32>,
+    total: SourceHandle<u32>,
 }
 
 impl Panel {
     fn watch(&self) {
-        let count: SourceNode<u32> = self.count.clone();
+        let count: SourceHandle<u32> = self.count.clone();
         node!(|count| self.total.set(*count.get()));
     }
 }
 
-fn watch_generic<R: lithia::Readable<Value = u32> + Clone + Send + Sync + 'static>(n: &R, seen: &SourceNode<u32>) {
+fn watch_generic<R: lithia::Readable<Value = u32> + Clone + Send + Sync + 'static>(n: &R, seen: &SourceHandle<u32>) {
     let n: R = n.clone();
-    let seen: SourceNode<u32> = seen.clone();
+    let seen: SourceHandle<u32> = seen.clone();
     node!(|n| seen.set(*n.get()));
 }
 
 #[lithia::test]
 async fn case_ap_captures_are_internal_handles() {
-    let seen: SourceNode<u32> = node!(0);
+    let seen: SourceHandle<u32> = node!(0);
     let base: usize = lithia::testing::live_nodes().await;
     {
-        let items: Vec<SourceNode<u32>> = vec![node!(1), node!(2)];
-        let a: SourceNode<u32> = node!(0);
-        node!(|a| seen.set(*a.get() + items.iter().map(|item: &SourceNode<u32>| *item.get()).sum::<u32>()));
+        let items: Vec<SourceHandle<u32>> = vec![node!(1), node!(2)];
+        let a: SourceHandle<u32> = node!(0);
+        node!(|a| seen.set(*a.get() + items.iter().map(|item: &SourceHandle<u32>| *item.get()).sum::<u32>()));
         lithia::flush().await;
         assert_eq!((*seen.get(), lithia::testing::live_nodes().await), (3, base + 4));
     }
@@ -44,7 +44,7 @@ async fn case_ap_captures_are_internal_handles() {
     }
     assert_eq!(lithia::testing::live_nodes().await, base);
     {
-        let n: SourceNode<u32> = node!(9);
+        let n: SourceHandle<u32> = node!(9);
         watch_generic(&n, &seen);
         watch_generic(&n.accessor(), &seen);
         lithia::flush().await;

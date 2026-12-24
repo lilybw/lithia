@@ -9,7 +9,7 @@ use std::sync::Arc;
 use tokio::runtime::Handle;
 
 use crate::access::sub_nodes::SubNodeSet;
-use crate::api::handle::{DerivedNode, NodeHandle, SourceNode};
+use crate::api::handle::{DerivedHandle, NodeHandle, SourceHandle};
 use crate::api::options::{Equals, KeyGiven, KeyOption, Options};
 use crate::api::site::SiteKey;
 use crate::engine::context;
@@ -33,7 +33,6 @@ use crate::engine::lifetime::support;
 use crate::engine::protocol::batch;
 use crate::engine::protocol::reclaim::{decided, keep_lineage, refresh, unclaim};
 use crate::engine::run::control::RunControl;
-use crate::engine::run::yielder::Yielder;
 use crate::engine::sync::{Mutex, MutexGuard};
 use crate::expand::capture::Captured;
 use crate::expand::keyed::{self, Keyed};
@@ -238,9 +237,9 @@ fn keeps_creation(in_run: bool) -> bool {
 /// A plain source that keeps what a node created in a run keeps, though none created it: for the tests of a
 /// generation's members, which need no runtime.
 #[cfg(test)]
-pub(crate) fn source_as_creation(site: &'static Site) -> SourceNode<u32> {
+pub(crate) fn source_as_creation(site: &'static Site) -> SourceHandle<u32> {
     AS_IF_CREATED_IN_RUN.with(|flag: &std::cell::Cell<bool>| flag.set(true));
-    let node: SourceNode<u32> = source(
+    let node: SourceHandle<u32> = source(
         site,
         0,
         Options::new(crate::api::options::Policies::new()),
@@ -427,7 +426,7 @@ pub(super) fn source_node<K: NodeValue, F: RecordOfForm<K>, Key: KeyOption>(
     options: Options<K, Key>,
     implicit: PickEquals<K>,
     outputs: Outputs,
-) -> SourceNode<K> {
+) -> SourceHandle<K> {
     let place: crate::engine::graph::place::Place<K> = crate::engine::graph::place::Place::Node(new_node::<K, F, Key>(
         site,
         &[],
@@ -437,7 +436,7 @@ pub(super) fn source_node<K: NodeValue, F: RecordOfForm<K>, Key: KeyOption>(
         options.or_implicit(implicit),
         outputs,
     ));
-    SourceNode {
+    SourceHandle {
         node: crate::api::handle::node_of::NodeOf {
             inner: crate::api::handle::node_of::PlainNode::new(place, HandleCount::new(false)),
         },
@@ -456,7 +455,7 @@ pub(super) fn derived_node<K: NodeValue, F: RecordOfForm<K>, Key: KeyOption>(
     options: Options<K, Key>,
     implicit: PickEquals<K>,
     outputs: Outputs,
-) -> DerivedNode<K> {
+) -> DerivedHandle<K> {
     let place: crate::engine::graph::place::Place<K> = crate::engine::graph::place::Place::Node(new_node::<K, F, Key>(
         site,
         deps,
@@ -466,7 +465,7 @@ pub(super) fn derived_node<K: NodeValue, F: RecordOfForm<K>, Key: KeyOption>(
         options.or_implicit(implicit),
         outputs,
     ));
-    DerivedNode {
+    DerivedHandle {
         node: crate::api::handle::node_of::NodeOf {
             inner: crate::api::handle::node_of::PlainNode::new(place, HandleCount::new(false)),
         },
@@ -480,13 +479,13 @@ pub fn source<K: NodeValue, Key: KeyOption>(
     value: K,
     options: Options<K, Key>,
     implicit: PickEquals<K>,
-) -> SourceNode<K> {
+) -> SourceHandle<K> {
     source_node::<K, PlainSourceForm, Key>(site, &Captured::default(), value, None, options, implicit, Box::new([]))
 }
 
 /// A source node whose body may write `targets`, for the tests of support's counts.
 #[cfg(test)]
-pub(crate) fn source_writing(site: &'static Site, targets: &[NodeRef]) -> SourceNode<u32> {
+pub(crate) fn source_writing(site: &'static Site, targets: &[NodeRef]) -> SourceHandle<u32> {
     let mut captured: Captured = Captured::default();
     captured.0.extend(targets.iter().cloned());
     source_node::<u32, crate::engine::graph::parts::WritingSourceForm, crate::api::options::NoKey>(
@@ -495,6 +494,20 @@ pub(crate) fn source_writing(site: &'static Site, targets: &[NodeRef]) -> Source
         0,
         None,
         Options::new(crate::api::options::Policies::new()),
+        |_| None,
+        Box::new([]),
+    )
+}
+
+/// A source node with a run state, which needs no runtime, for the tests of the run protocol.
+#[cfg(test)]
+pub(crate) fn source_with_run_state(site: &'static Site, shape: crate::api::options::Policies) -> SourceHandle<u32> {
+    source_node::<u32, crate::engine::graph::parts::RunningSourceForm, crate::api::options::NoKey>(
+        site,
+        &Captured::default(),
+        0,
+        None,
+        Options::new(shape),
         |_| None,
         Box::new([]),
     )
@@ -510,41 +523,13 @@ pub fn source_async<K, F, Key>(
     block: F,
     options: Options<K, Key>,
     implicit: PickEquals<K>,
-) -> SourceNode<K>
+) -> SourceHandle<K>
 where
     K: NodeValue,
     Key: KeyOption,
     F: Future<Output = K> + Send + 'static,
 {
     let body: Body<K> = Body::Once(leased(captured, block));
-    source_node::<K, AsyncSourceForm, Key>(site, captured, init, Some(body), options, implicit, Box::new([]))
-}
-
-/// Creates a source node fed by an async block that yields (spec §3.6).
-#[doc(hidden)]
-#[inline]
-pub fn source_gen<K, G, F, Key>(
-    site: &'static Site,
-    captured: &Captured,
-    init: K,
-    block: G,
-    options: Options<K, Key>,
-    implicit: PickEquals<K>,
-) -> SourceNode<K>
-where
-    K: NodeValue,
-    Key: KeyOption,
-    G: FnOnce(Yielder<K>) -> F + Send + 'static,
-    F: Future<Output = ()> + Send + 'static,
-{
-    let lease: Option<SharedLease> = captured.2.clone();
-    let start: Box<dyn FnOnce(Yielder<K>) -> BoxFut<()> + Send> = Box::new(move |yielder: Yielder<K>| -> BoxFut<()> {
-        match lease {
-            Some(lease) => Box::pin(LeasedBlock { block: block(yielder), lease: EndsLease(lease) }),
-            None => Box::pin(block(yielder)),
-        }
-    });
-    let body: Body<K> = Body::OnceGen(start);
     source_node::<K, AsyncSourceForm, Key>(site, captured, init, Some(body), options, implicit, Box::new([]))
 }
 
@@ -559,7 +544,7 @@ pub fn derived<K, B, Key>(
     body: B,
     options: Options<K, Key>,
     implicit: PickEquals<K>,
-) -> DerivedNode<K>
+) -> DerivedHandle<K>
 where
     K: NodeValue,
     Key: KeyOption,
@@ -580,7 +565,7 @@ pub fn derived_async<K, B, F, Key>(
     body: B,
     options: Options<K, Key>,
     implicit: PickEquals<K>,
-) -> DerivedNode<K>
+) -> DerivedHandle<K>
 where
     K: NodeValue,
     Key: KeyOption,
@@ -591,24 +576,25 @@ where
     derived_node::<K, AsyncDerivedForm, Key>(site, deps, captured, init, body, options, implicit, Box::new([]))
 }
 
-/// Creates a derived node with a generator body (spec §3.6).
-#[doc(hidden)]
-#[inline]
-pub fn derived_gen<K, B, F, Key>(
-    site: &'static Site,
-    deps: &[NodeHandle],
-    captured: &Captured,
-    init: K,
-    body: B,
-    options: Options<K, Key>,
-    implicit: PickEquals<K>,
-) -> DerivedNode<K>
-where
-    K: NodeValue,
-    Key: KeyOption,
-    B: Fn(Yielder<K>) -> F + Send + Sync + 'static,
-    F: Future<Output = ()> + Send + 'static,
-{
-    let body: Body<K> = Body::Gen(Arc::new(move |yielder: Yielder<K>| -> BoxFut<()> { Box::pin(body(yielder)) }));
-    derived_node::<K, AsyncDerivedForm, Key>(site, deps, captured, init, body, options, implicit, Box::new([]))
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_a_plain_source_that_drops_inline_goes_without_its_runtime() {
+        let none: Outputs = Box::new([]);
+        assert!(!needs_runtime::<u32>(Kind::Source, &none, false, None));
+        assert!(!needs_runtime::<String>(Kind::Source, &none, false, None));
+        assert!(needs_runtime::<u32>(Kind::Derived, &none, false, None));
+        assert!(needs_runtime::<u32>(Kind::AsyncSource, &none, false, None));
+        assert!(needs_runtime::<u32>(Kind::Source, &none, true, None), "a keyed node");
+        assert!(needs_runtime::<Vec<String>>(Kind::Source, &none, false, None), "a value that may drop user code");
+        let owning: Equals<u32> = {
+            let owned: Vec<u32> = vec![1];
+            Equals::shared(move |a: &u32, b: &u32| owned.contains(a) && a == b)
+        };
+        assert!(needs_runtime::<u32>(Kind::Source, &none, false, Some(&owning)));
+        let plain: Equals<u32> = Equals::shared(|a: &u32, b: &u32| a == b);
+        assert!(!needs_runtime::<u32>(Kind::Source, &none, false, Some(&plain)));
+    }
 }

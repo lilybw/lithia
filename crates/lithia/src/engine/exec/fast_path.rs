@@ -312,7 +312,7 @@ fn proceed(cx: &mut Context<'_>, _ran: u32) -> bool {
     }
 }
 
-/// Loom models yield after every run, so a writer's resumption is explored.
+/// Loom models give the thread up after every run, so a writer's resumption is explored.
 #[cfg(lithia_loom)]
 fn proceed(cx: &mut Context<'_>, ran: u32) -> bool {
     if ran > 0 {
@@ -428,7 +428,7 @@ pub(crate) struct Writer {
     scope: Arc<Scope>,
     /// The runtime it delivered on, whose runs it keeps.
     runtime: Option<RuntimeKey>,
-    /// The runs it keeps across a yield, wherever its task is polled next.
+    /// The runs it keeps once it has yielded, wherever its task is polled next.
     held: VecDeque<WeakNodeRef>,
 }
 

@@ -12,12 +12,11 @@ use crate::engine::graph::epoch::Epoch;
 use crate::engine::graph::header::Header;
 use crate::engine::graph::ids::{EpochId, NodeId, RunId, Stamp};
 use crate::engine::graph::node::{Children, NodeRef, WeakNodeRef};
-use crate::engine::graph::parts::PartPresent;
 use crate::engine::graph::sched::entries::{Entries, Entry, RunReason};
 use crate::engine::graph::sched::run_slot::{RunSlot, Served, ServedList, merge_served};
 use crate::engine::graph::sched::subscribers::{Subscriber, Subscribers};
 use crate::engine::graph::sched::waves::Wave;
-use crate::engine::graph::sched::{LetGo, RunSchedule, Sched, SchedRecord};
+use crate::engine::graph::sched::{LetGo, Sched};
 use crate::engine::graph::scope::Scope;
 use crate::engine::graph::sets::WriterSet;
 use crate::engine::run::control::RunControl;
@@ -29,7 +28,7 @@ std::thread_local! {
 
 /// A node's scheduling state with a run part, as a derived node's, on its own.
 fn new_sched() -> Box<Sched> {
-    Box::new(SchedRecord::new(false, PartPresent(RunSchedule::new())))
+    Sched::with_run_state()
 }
 
 fn checks() -> usize {
@@ -167,7 +166,7 @@ static HELD: crate::api::site::SiteCounter = crate::api::site::SiteCounter::new(
 static SITE: Site = Site::__new(file!(), line!(), column!(), module_path!(), here, "source", "", "", &HELD);
 
 /// A source node, which needs no runtime.
-fn source() -> crate::api::handle::SourceNode<u32> {
+fn source() -> crate::api::handle::SourceHandle<u32> {
     use crate::api::options::{Options, Policies};
     use crate::expand::options::DefaultComparator;
     crate::expand::create::source(&SITE, 0, Options::new(Policies::new()), |_: DefaultComparator<u32>| None)
@@ -177,7 +176,7 @@ fn source() -> crate::api::handle::SourceNode<u32> {
 fn readers_of_a_change_are_gathered_into_a_list_sized_once() {
     use crate::api::handle::Readable;
     const MOST: usize = 64;
-    let nodes: Vec<crate::api::handle::SourceNode<u32>> = (0..MOST).map(|_: usize| source()).collect();
+    let nodes: Vec<crate::api::handle::SourceHandle<u32>> = (0..MOST).map(|_: usize| source()).collect();
     let mut subscribers: Subscribers = Subscribers::new();
     for (at, node) in nodes.iter().enumerate() {
         let reads: SubNodeSet = if at % 3 == 0 { SubNodeSet::ALL } else { SubNodeSet::STATE_AND_ERROR };
@@ -192,7 +191,7 @@ fn readers_of_a_change_are_gathered_into_a_list_sized_once() {
 fn live_children_are_gathered_into_a_list_sized_once() {
     use crate::api::handle::Readable;
     const MOST: usize = 64;
-    let nodes: Vec<crate::api::handle::SourceNode<u32>> = (0..MOST).map(|_: usize| source()).collect();
+    let nodes: Vec<crate::api::handle::SourceHandle<u32>> = (0..MOST).map(|_: usize| source()).collect();
     for count in [1, 2, 3, MOST / 2, MOST] {
         let mut subscribers: Subscribers = Subscribers::new();
         for node in &nodes[..count] {
@@ -244,9 +243,28 @@ fn entry(scope: &Arc<Scope>, due: RunReason, framed: bool) -> (Arc<Epoch>, Entry
 }
 
 #[test]
+fn an_entry_waits_to_be_decided_until_it_is_runnable_or_framed_or_waits_on_a_parent() {
+    let scope: Arc<Scope> = Scope::new();
+    for (due, framed, undecided) in [
+        (RunReason::empty(), true, true),
+        (RunReason::FIRST, true, true),
+        (RunReason::FIRST | RunReason::REFLOW | RunReason::FORCE, true, true),
+        (RunReason::RUNNABLE, true, false),
+        (RunReason::FRAMING, true, false),
+        (RunReason::RUNNABLE | RunReason::FRAMING, true, false),
+    ] {
+        let (_epoch, entry): (Arc<Epoch>, Entry) = entry(&scope, due, framed);
+        assert_eq!(entry.is_undecided(), undecided, "due {due:?}");
+    }
+    let (_epoch, mut waiting): (Arc<Epoch>, Entry) = entry(&scope, RunReason::empty(), true);
+    waiting.waiting.add(0);
+    assert!(!waiting.is_undecided(), "waiting on a parent");
+}
+
+#[test]
 fn a_creator_decides_a_child_while_an_entry_is_undecided_or_a_run_is_coming() {
     let scope: Arc<Scope> = Scope::new();
-    let child: crate::api::handle::SourceNode<u32> = crate::expand::create::source_as_creation(&SITE);
+    let child: crate::api::handle::SourceHandle<u32> = crate::expand::create::source_as_creation(&SITE);
     let header: &Header = child.node.header();
     let sched = |setup: &dyn Fn(&mut Sched)| -> Box<Sched> {
         let mut sched: Box<Sched> = new_sched();
@@ -281,7 +299,7 @@ fn a_creator_decides_a_child_while_an_entry_is_undecided_or_a_run_is_coming() {
 
 #[test]
 fn a_generation_released_takes_its_creation_edges_back_and_tells_a_trial() {
-    let member: crate::api::handle::SourceNode<u32> = crate::expand::create::source_as_creation(&SITE);
+    let member: crate::api::handle::SourceHandle<u32> = crate::expand::create::source_as_creation(&SITE);
     let m: NodeRef = member.node.erased();
     let header: &Header = m.header();
     let before: (u32, u64, bool) = (
@@ -366,11 +384,11 @@ fn the_unreleased_record_for_an_epoch_is_a_runs_or_the_handovers() {
 #[test]
 fn children_reading_a_change_are_those_that_read_a_sub_node_it_changed() {
     use crate::access::sub_nodes::SubNode;
-    let nodes: Vec<crate::api::handle::SourceNode<u32>> = (0..3).map(|_: usize| source()).collect();
+    let nodes: Vec<crate::api::handle::SourceHandle<u32>> = (0..3).map(|_: usize| source()).collect();
     let mut sched: Box<Sched> = new_sched();
     let reads: [SubNodeSet; 3] = [SubNode::value(0).into(), SubNode::value(1).into(), SubNodeSet::ALL];
     let ids: Vec<NodeId> =
-        nodes.iter().map(|node: &crate::api::handle::SourceNode<u32>| node.node.header().id).collect();
+        nodes.iter().map(|node: &crate::api::handle::SourceHandle<u32>| node.node.header().id).collect();
     for ((node, id), reads) in nodes.iter().zip(&ids).zip(reads) {
         sched.subscribers.insert(*id, Arc::downgrade(&node.node.erased()), reads);
     }

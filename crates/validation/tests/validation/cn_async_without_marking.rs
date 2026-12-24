@@ -7,7 +7,7 @@
 use std::future::Future;
 use std::sync::Arc;
 
-use lithia::{DerivedNode, SourceNode, State, node};
+use lithia::{DerivedHandle, SourceHandle, State, node};
 use tokio::sync::Notify;
 
 /// The profile of the user `id` names, once `gate` lets the fetch through.
@@ -22,17 +22,17 @@ fn fetch_profile(gate: Arc<Notify>, id: u32, region: &str) -> impl Future<Output
 #[lithia::test]
 async fn case_cn_async_without_marking() {
     let gate: Arc<Notify> = Arc::new(Notify::new());
-    let user: SourceNode<u32> = node!(7);
-    let region: SourceNode<&'static str> = node!("eu");
+    let user: SourceHandle<u32> = node!(7);
+    let region: SourceHandle<&'static str> = node!("eu");
     // The same fetch, written four ways: three are async bodies, and the parenthesized one holds the future.
-    let marked: DerivedNode<String> =
+    let marked: DerivedHandle<String> =
         node!(async |user, region| { fetch_profile(gate.clone(), *user.get(), *region.get()).await });
-    let awaits: DerivedNode<String> =
+    let awaits: DerivedHandle<String> =
         node!(|user, region| fetch_profile(gate.clone(), *user.get(), *region.get()).await);
-    let returns: DerivedNode<String> =
+    let returns: DerivedHandle<String> =
         node!(|user, region| fetch_profile(gate.clone(), *user.get(), *region.get()), { init: "guest".into() });
-    let block: DerivedNode<String> = node!(|user, region| async move { format!("{}@{}", user.get(), region.get()) });
-    let kept: DerivedNode<std::future::Ready<u32>> =
+    let block: DerivedHandle<String> = node!(|user, region| async move { format!("{}@{}", user.get(), region.get()) });
+    let kept: DerivedHandle<std::future::Ready<u32>> =
         node!(|user| (std::future::ready(*user.get())), { init: std::future::ready(0) });
     lithia::flush().await;
     for pending in [&marked, &awaits, &returns] {

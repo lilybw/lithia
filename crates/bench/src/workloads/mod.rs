@@ -17,17 +17,17 @@ pub mod writes;
 use crate::cases::{Case, FIELDS, READERS, Series};
 use crate::harness::Library;
 use crate::measure::Stats;
-use lithia::{DerivedNode, SourceNode, node};
+use lithia::{DerivedHandle, SourceHandle, node};
 
-/// The node most workloads are made of.
-pub type Node = DerivedNode<u64>;
+/// A handle to the derived node most workloads are made of.
+pub type Handle = DerivedHandle<u64>;
 
 /// lithia as the harness runs it.
 pub const LIBRARY: Library = Library {
     name: "lithia",
     package: "lithia-core",
     version: env!("LITHIA_BENCH_VERSION_LITHIA_CORE"),
-    api: "SourceNode and DerivedNode from node!; a store's fields and a cell's outputs are sub-nodes (spec §7.6)",
+    api: "SourceHandle and DerivedHandle from node!; a store's fields and a cell's outputs are sub-nodes (spec §7.6)",
     how: "as #[lithia::main] runs it: a lithia scope in block_on on a multi-threaded tokio runtime with a worker per \
           logical core; flush() after each write, then every leaf is read",
 };
@@ -115,17 +115,17 @@ where
 }
 
 /// A source node holding `value`.
-pub fn source(value: u64) -> SourceNode<u64> {
+pub fn source(value: u64) -> SourceHandle<u64> {
     node!(value)
 }
 
 /// What `nodes` hold, summed.
-pub fn sum(nodes: &[Node]) -> u64 {
-    nodes.iter().map(|n: &Node| *n.get()).sum()
+pub fn sum(nodes: &[Handle]) -> u64 {
+    nodes.iter().map(|n: &Handle| *n.get()).sum()
 }
 
 /// Writes each of `values` to `node`, in one batch when called in a lithia task: `write_each(&s, 1..=100)`.
-pub fn write_each(node: &SourceNode<u64>, values: impl IntoIterator<Item = u64>) {
+pub fn write_each(node: &SourceHandle<u64>, values: impl IntoIterator<Item = u64>) {
     for value in values {
         node.set(value);
     }
@@ -133,7 +133,7 @@ pub fn write_each(node: &SourceNode<u64>, values: impl IntoIterator<Item = u64>)
 
 /// Writes each of `values` to `node` and waits for the graph below to settle after each:
 /// `write_and_flush(&s, 1..=100).await`.
-pub async fn write_and_flush(node: &SourceNode<u64>, values: impl IntoIterator<Item = u64>) {
+pub async fn write_and_flush(node: &SourceHandle<u64>, values: impl IntoIterator<Item = u64>) {
     for value in values {
         node.set(value);
         lithia::flush().await;
@@ -142,7 +142,7 @@ pub async fn write_and_flush(node: &SourceNode<u64>, values: impl IntoIterator<I
 
 /// Writes each of `values` to `node`, yielding to the runtime after each, then flushes:
 /// `write_yielding(&s, 1..=100).await`.
-pub async fn write_yielding(node: &SourceNode<u64>, values: impl IntoIterator<Item = u64>) {
+pub async fn write_yielding(node: &SourceHandle<u64>, values: impl IntoIterator<Item = u64>) {
     for value in values {
         node.set(value);
         tokio::task::yield_now().await;

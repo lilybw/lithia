@@ -7,22 +7,22 @@
 /// What linbo reaches of lithia, named for a hash of its surface (spec §7.6, Access).
 #[cfg(feature = "linbo-access")]
 #[doc(hidden)]
-pub mod __linbo_access_f7dbae09 {
+pub mod __linbo_access_b025d7c6 {
     pub use crate::access::linbo::*;
 }
 
 /// Imports linbo's access module as `lithia_access` if `$hash` names its current surface; else fails to compile.
-/// `lithia::__linbo_access!("f7dbae09");`
+/// `lithia::__linbo_access!("b025d7c6");`
 #[cfg(feature = "linbo-access")]
 #[doc(hidden)]
 #[macro_export]
 macro_rules! __linbo_access {
-    ("f7dbae09") => {
-        use $crate::__linbo_access_f7dbae09 as lithia_access;
+    ("b025d7c6") => {
+        use $crate::__linbo_access_b025d7c6 as lithia_access;
     };
     ($other:literal) => {
         compile_error!(concat!(
-            "lithia's linbo access is now \"f7dbae09\", not ",
+            "lithia's linbo access is now \"b025d7c6\", not ",
             stringify!($other),
             ": review what changed in lithia's src/access, then name the new hash"
         ));

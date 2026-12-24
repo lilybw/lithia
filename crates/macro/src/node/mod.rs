@@ -8,7 +8,6 @@ use derived::{expand_derived, param_ident};
 use emit::site;
 use hosted::{LowerEmit, NoEmit, expand_fields, expand_source_host};
 use keyed::KeyArg;
-use lithia_parsing::diagnostics;
 use lithia_parsing::hosted::{DepPath, Hosted, OutputSpec};
 use lithia_parsing::input::{Form, is_internal};
 use lithia_parsing::site::{Mismatch, Naming};
@@ -32,7 +31,6 @@ mod options;
 mod reads;
 mod source;
 mod target;
-mod yields;
 
 /// The full node path of `path`, its part after `module_path!()`: joined to it by `::`, or with nothing where `path`
 /// has no item, as the fallback's `@L3C9` (spec §4.3).
@@ -120,16 +118,20 @@ fn hygienic(tokens: TokenStream) -> TokenStream {
         .collect()
 }
 
-/// Lowers a block body's emits to its outputs, or refuses an `emit` in a body without outputs, a
-/// `yield` in one with outputs, and a key on one (spec §3.7).
-fn lower_emits(
-    body: &mut syn::Block,
-    outputs: Option<&[OutputSpec]>,
-    yielded: Option<Span>,
-    key: Option<&KeyArg>,
-) -> syn::Result<()> {
+/// Wraps a body's future so its output is `ty`, when one is known.
+fn typed_future(ty: Option<TokenStream>, future: TokenStream) -> TokenStream {
+    let lithia: TokenStream = crate::krate::lithia();
+    match ty {
+        Some(ty) => quote!(#lithia::__private::output::<#ty, _>(#future)),
+        None => future,
+    }
+}
+
+/// Lowers a block body's emits to its outputs, or refuses an `emit` in a body without outputs and a key on one
+/// with outputs (spec §3.7).
+fn lower_emits(body: &mut syn::Block, outputs: Option<&[OutputSpec]>, key: Option<&KeyArg>) -> syn::Result<()> {
     let mut expr: Expr = Expr::Block(syn::ExprBlock { attrs: Vec::new(), label: None, block: body.clone() });
-    lower_emits_expr(&mut expr, outputs, yielded, key)?;
+    lower_emits_expr(&mut expr, outputs, key)?;
     if let Expr::Block(block) = expr {
         *body = block.block;
     }
@@ -137,20 +139,12 @@ fn lower_emits(
 }
 
 /// `lower_emits` for an expression body.
-fn lower_emits_expr(
-    body: &mut Expr,
-    outputs: Option<&[OutputSpec]>,
-    yielded: Option<Span>,
-    key: Option<&KeyArg>,
-) -> syn::Result<()> {
+fn lower_emits_expr(body: &mut Expr, outputs: Option<&[OutputSpec]>, key: Option<&KeyArg>) -> syn::Result<()> {
     let Some(outputs) = outputs else {
         let mut scan: NoEmit = NoEmit(None);
         scan.visit_expr(body);
         return scan.0.map_or(Ok(()), Err);
     };
-    if let Some(at) = yielded {
-        return Err(syn::Error::new(at, diagnostics::YIELD_WITH_OUTPUTS));
-    }
     if let Some(key) = key {
         return Err(syn::Error::new_spanned(
             key.span_token(),

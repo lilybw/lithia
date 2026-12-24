@@ -3,9 +3,9 @@
 
 //! Case AX: a creator and a child that may write the creator's parent are freed together (spec §10.1).
 
-use lithia::{SourceNode, node};
+use lithia::{SourceHandle, node};
 
-fn reset(n: &SourceNode<u32>) {
+fn reset(n: &SourceHandle<u32>) {
     n.set(0);
 }
 
@@ -13,7 +13,7 @@ fn reset(n: &SourceNode<u32>) {
 async fn case_ax_a_child_writing_its_creators_parent() {
     let base: usize = lithia::testing::live_nodes().await;
     {
-        let p: SourceNode<u32> = node!(1);
+        let p: SourceHandle<u32> = node!(1);
         node!(|p| {
             let _ = p.get();
             node!(|p| {

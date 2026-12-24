@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: MPL-2.0
 
 //! Helpers on syn's trees that both macros share: gathering errors, spelling tokens as source writes them,
-//! unwrapping groups and parentheses, and the scans for what leaves a body, where it yields and where it awaits.
+//! unwrapping groups and parentheses, and the scans for what leaves a body, a `yield` in it and where it awaits.
 
 use proc_macro2::{Delimiter, Spacing, TokenStream, TokenTree};
 use syn::Expr;
@@ -13,7 +13,7 @@ pub mod yields;
 
 pub use awaits::awaits;
 pub use exits::{Exits, never_completes};
-pub use yields::{YieldScan, scan_yields};
+pub use yields::{YieldScan, refuse_yield};
 
 /// Adds `error` to those found so far, so every error is reported at once.
 pub fn combine(errors: &mut Option<syn::Error>, error: syn::Error) {
@@ -168,7 +168,7 @@ mod tests {
         ("(A , B ,)", "(A, B,)"),
         ("dyn Fn (u32) -> bool + Send", "dyn Fn(u32) -> bool + Send"),
         ("< Shop as From < u32 > > :: from", "<Shop as From<u32>>::from"),
-        ("lithia :: DerivedNode < u32 >", "lithia::DerivedNode<u32>"),
+        ("lithia :: DerivedHandle < u32 >", "lithia::DerivedHandle<u32>"),
         ("flavor = \"current_thread\" , start_paused = true", "flavor = \"current_thread\", start_paused = true"),
         ("a == - b", "a == -b"),
         ("vec ! [1 , 2]", "vec![1, 2]"),

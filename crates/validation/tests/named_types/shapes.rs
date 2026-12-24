@@ -3,7 +3,7 @@
 
 //! Sub-graphs named by their `let`s, of each form, and an inline module with a `types!()` of its own.
 
-use lithia::{DerivedNode, SourceNode, node};
+use lithia::{DerivedHandle, SourceHandle, node};
 
 lithia::types!();
 
@@ -59,8 +59,8 @@ pub fn rect() -> Rect {
 }
 
 /// A derived host-node of its own type with outputs, one of them raw and emitted by its plain name.
-pub fn till(n: &SourceNode<u32>) -> Till {
-    let n: SourceNode<u32> = n.clone();
+pub fn till(n: &SourceHandle<u32>) -> Till {
+    let n: SourceHandle<u32> = n.clone();
     let till: Till = node!(|n|: u64 (pub coins: u32, pub r#high: bool) {
         /// It's a hundred cents: rustc and the file's own reading print this `'` apart, and agree all the same.
         fn cents(coins: u32) -> u64 {
@@ -81,8 +81,8 @@ pub fn counter() -> Counter {
 }
 
 /// A named site inside another node's body, which makes it on each run.
-pub fn inside(n: &SourceNode<u32>) -> DerivedNode<u32> {
-    let n: SourceNode<u32> = n.clone();
+pub fn inside(n: &SourceHandle<u32>) -> DerivedHandle<u32> {
+    let n: SourceHandle<u32> = n.clone();
     node!(|n| {
         let made: Made = node!(pub a: u32 = 1);
         *made.a.get() + *n.get()
@@ -98,8 +98,8 @@ pub struct Shop {
 
 impl Shop {
     /// The body renames `self` in the call nested in it, which is still the call its file has.
-    pub fn stocked(&self, n: &SourceNode<u32>) -> DerivedNode<u32> {
-        let n: SourceNode<u32> = n.clone();
+    pub fn stocked(&self, n: &SourceHandle<u32>) -> DerivedHandle<u32> {
+        let n: SourceHandle<u32> = n.clone();
         node!(|n| {
             let stock: Stock = node!(pub a: u32 = self.base);
             *stock.a.get() + *n.get()

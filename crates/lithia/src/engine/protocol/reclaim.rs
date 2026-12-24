@@ -85,7 +85,8 @@ pub(crate) fn reclaim(
                 Some(taken)
             }
         };
-        if duplicate {
+        // A fresh node's creation reports it as the node joins its creator.
+        if duplicate && found.is_some() {
             crate::engine::diag::duplicate_key(site);
         }
         return found;

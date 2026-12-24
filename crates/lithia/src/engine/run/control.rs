@@ -31,7 +31,7 @@ pub(super) struct Creations {
     lineage: Option<Arc<Lineage>>,
 }
 
-/// State of one run shared between its task, its yielder and the scheduler.
+/// State of one run shared between its task and the scheduler.
 pub(crate) struct RunControl {
     pub(crate) node: WeakNodeRef,
     /// The node's id; none once a run is made for a node already freed.
@@ -46,7 +46,6 @@ pub(crate) struct RunControl {
     pub(super) cancelled: AtomicBool,
     pub(super) waker: Mutex<Option<Waker>>,
     pub(super) first_done: AtomicBool,
-    pub(super) yielded: AtomicBool,
     /// Newest change stamp of the node's own items during the current poll.
     pub(super) stamp: Atomic<Stamp>,
     /// Creations so far at each site, by site address: an unkeyed node's place in its lineage.
@@ -70,7 +69,6 @@ impl RunControl {
             cancelled: AtomicBool::new(false),
             waker: Mutex::new(None),
             first_done: AtomicBool::new(false),
-            yielded: AtomicBool::new(false),
             stamp: Atomic::new(Stamp::NONE),
             creations: Mutex::new(Creations::default()),
             suppress: std::sync::OnceLock::new(),
@@ -120,7 +118,6 @@ impl RunControl {
             cancelled,
             waker,
             first_done,
-            yielded,
             stamp,
             creations,
             suppress,
@@ -134,7 +131,6 @@ impl RunControl {
         id.store(RunId::NONE, Ordering::Relaxed);
         cancelled.store(false, Ordering::Relaxed);
         first_done.store(false, Ordering::Relaxed);
-        yielded.store(false, Ordering::Relaxed);
         stamp.store(Stamp::NONE, Ordering::Relaxed);
         true
     }
@@ -261,9 +257,105 @@ impl RunControl {
         self.stamp.fetch_max(stamp, Ordering::SeqCst);
     }
 
-    /// Only the run's own task touches these, during its poll, so the stores need no ordering.
+    /// Only the run's own task touches it, during its poll, so the store needs no ordering.
     pub(super) fn begin_poll(&self) {
-        self.yielded.store(false, Ordering::Relaxed);
         self.stamp.store(Stamp::NONE, Ordering::Relaxed);
+    }
+}
+
+#[cfg(all(test, not(lithia_loom)))]
+mod tests {
+    use super::*;
+    use crate::engine::fixtures::source;
+    use crate::engine::graph::ids::WriterId;
+
+    fn control(scope: &Arc<Scope>) -> RunControl {
+        RunControl::new(
+            std::sync::Weak::<crate::engine::graph::parts::SyncDerivedRecord<u32>>::new(),
+            None,
+            scope.clone(),
+            RunId::NONE,
+        )
+    }
+
+    #[test]
+    fn an_ended_runs_control_is_reset_unless_the_run_created_suppressed_or_waited() {
+        let scope: Arc<Scope> = Scope::new();
+        let node: crate::engine::graph::node::NodeRef = source().node.erased();
+        // What a run leaves, each by itself: (name, how it leaves it) -> whether the control is reset.
+        type Leave = fn(&mut RunControl, &crate::engine::graph::node::NodeRef);
+        let table: [(&str, Leave, bool); 6] = [
+            ("nothing", |_: &mut RunControl, _: &crate::engine::graph::node::NodeRef| {}, true),
+            (
+                "a lineage",
+                |control: &mut RunControl, node: &crate::engine::graph::node::NodeRef| {
+                    control.creations.get_mut().lineage = Some(Lineage::root(WriterId::node(node.header().id)));
+                },
+                false,
+            ),
+            (
+                "a count",
+                |control: &mut RunControl, _: &crate::engine::graph::node::NodeRef| {
+                    control.creations.get_mut().counts.push((1, 1));
+                },
+                false,
+            ),
+            (
+                "a suppressed node",
+                |control: &mut RunControl, node: &crate::engine::graph::node::NodeRef| {
+                    control.set_suppress(vec![node.header().id]);
+                },
+                false,
+            ),
+            (
+                "a waker",
+                |control: &mut RunControl, _: &crate::engine::graph::node::NodeRef| {
+                    *control.waker.get_mut() = Some(Waker::noop().clone());
+                },
+                false,
+            ),
+            (
+                "a run's marks",
+                |control: &mut RunControl, _: &crate::engine::graph::node::NodeRef| {
+                    control.id.store(RunId::FIRST, Ordering::Relaxed);
+                    control.cancelled.store(true, Ordering::Relaxed);
+                    control.first_done.store(true, Ordering::Relaxed);
+                    control.stamp.store(crate::engine::graph::ids::stamp(), Ordering::Relaxed);
+                    let _ = control.scope.set(Scope::new());
+                },
+                true,
+            ),
+        ];
+        for (name, leave, resets) in table {
+            let mut control: RunControl = control(&scope);
+            leave(&mut control, &node);
+            assert_eq!(control.reset(), resets, "{name}");
+            if resets {
+                assert_eq!(control.id.load(Ordering::Relaxed), RunId::NONE, "{name}");
+                assert!(
+                    !control.cancelled.load(Ordering::Relaxed) && !control.first_done.load(Ordering::Relaxed),
+                    "{name}"
+                );
+                assert_eq!(control.stamp.load(Ordering::Relaxed), Stamp::NONE, "{name}");
+                assert!(control.scope.get().is_none(), "{name}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_renewed_control_takes_its_nodes_scope_and_a_spare_is_taken_by_the_next_run() {
+        let node: crate::engine::graph::node::NodeRef = source().node.erased();
+        let header: &Header = node.header();
+        let mut control: RunControl = control(&Scope::new());
+        control.renew(Arc::downgrade(&node), header, RunId::FIRST);
+        assert!(Arc::ptr_eq(&control.home, &header.scope), "the node's own scope");
+        assert_eq!((control.node_id, control.expected), (Some(header.id), RunId::FIRST));
+        // A control kept is the one the next run takes, renewed; one something else holds is not taken over.
+        let marked: Stamp = crate::engine::graph::ids::stamp();
+        control.stamp.store(marked, Ordering::Relaxed);
+        RunControl::spare(Some(Arc::new(control)));
+        let next: Arc<RunControl> = RunControl::for_run(None, Arc::downgrade(&node), header, RunId::NONE);
+        assert_eq!(next.stamp.load(Ordering::Relaxed), marked, "the spare");
+        assert_eq!(next.expected, RunId::NONE);
     }
 }

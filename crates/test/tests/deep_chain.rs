@@ -6,19 +6,19 @@
 
 use std::time::Duration;
 
-use lithia::{DerivedNode, SourceNode, node};
+use lithia::{DerivedHandle, SourceHandle, node};
 
 #[lithia::test]
 async fn a_long_chain_propagates_and_drops_without_recursion() {
-    let other: SourceNode<u64> = node!(0);
-    let _scoped: DerivedNode<()> = node!(|other| {
+    let other: SourceHandle<u64> = node!(0);
+    let _scoped: DerivedHandle<()> = node!(|other| {
         let _ = other.get();
     })
     .scoped();
-    let source: SourceNode<u64> = node!(0);
-    let mut tail: DerivedNode<u64> = node!(|source| *source.get() + 1);
+    let source: SourceHandle<u64> = node!(0);
+    let mut tail: DerivedHandle<u64> = node!(|source| *source.get() + 1);
     for _ in 0..20_000 {
-        let previous: DerivedNode<u64> = tail.clone();
+        let previous: DerivedHandle<u64> = tail.clone();
         tail = node!(|previous| *previous.get() + 1);
     }
     lithia::flush().await;

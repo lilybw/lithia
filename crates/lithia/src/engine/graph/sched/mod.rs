@@ -202,6 +202,12 @@ impl Sched {
         assert!(runs.run.is_none() || runs.handover.is_empty(), "lithia: a handover beside a run in flight");
     }
 
+    /// A node's scheduling state with a run part, as a derived node's, on its own.
+    #[cfg(test)]
+    pub(crate) fn with_run_state() -> Box<Sched> {
+        Box::new(SchedRecord::new(false, crate::engine::graph::parts::PartPresent(RunSchedule::new())))
+    }
+
     /// Its run state, for a kind with a body.
     #[inline]
     pub(crate) fn run_state(&self) -> Option<&RunSchedule> {

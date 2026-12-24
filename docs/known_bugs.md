@@ -45,7 +45,7 @@ None.
 - The TLA+ models (`docs/tla`) check small graphs only, one feature or two per model, and leave out
   the rerun rate, a diagnostic. The loom models (`crates/test/tests/loom/`) run with at most three
   preemptions on each push and four on nightly.
-- cargo-mutants 27.1.0 makes 2 868 mutants of the engine. `.cargo/mutants.toml` leaves out 196 that are
+- cargo-mutants 27.1.0 makes 3 282 mutants of the engine. `.cargo/mutants.toml` leaves out 353 that are
   compiled only for loom or cannot change what lithia does (`VERIFICATION.md` names the groups). Of
   the rest, 160 survived the tests at the review of 2026-11-27, and the rc.3 reviews below list what
   they left. Most were protocol and lifetime paths that only particular interleavings reach:
@@ -57,6 +57,22 @@ None.
   `LITHIA_TEST_TIMEOUT_MS` set to 0, a lineage's copy of a key or a keyed node's kept inputs dropped
   inline, place counts of unkeyed creations at one site, drops grouped by runtime, and parents released
   without the worklist (the 20 002-node chain frees without recursion either way).
+- The cargo-mutants review of 2026-12-21 (the extended run of a07bcef, which left 340 distinct mutants alive of about 2 960
+  tested) caught 139 of them with new tests, left out 115 as unable to change what lithia does and leaves 86 alive.
+  The alive ones need an interleaving, a state a test cannot make, or a code path that two routes share:
+  `deliver_framed` and `served_by` (an unframed write under way beside a seed, Case N, and a run another thread
+  superseded, which loom's `creation` model and the TLA+ models check), the carry of `release_children` to the
+  children of a node that `decide` settles at once, and `settle`'s fold of a release into an owed entry's frames;
+  `start_run`'s tests of a creator standing over its child and of an orphaned one (creator gating), `after_poll`'s
+  and `end_run`'s and `abandon`'s tests of the run a slot still holds, `end_unsuperseded`'s release count, and
+  `drain_end`'s `releasing` flag, which differ only while another thread's run ends; `dispose_unchecked`'s
+  partition of children linked while a parent is disposed, which they find the parent closed for anyway;
+  `SharedKey::drop` and `Inputs::release`, which hand a key's copies to the drop gather, and `Detached::release`,
+  whose chain frees without recursion at any depth a test builds; `link`'s `standing` for a child whose creator is
+  let go of, `AfterUnlock::resume`, `refresh`'s kill and `keep_lineage` above, `publish_host` below, and the `open` of the
+  fast path, whose guards a second thread's run reaches. A key a run creates twice at one site was reported twice,
+  by the lookup that found the first and again as the second joined its creator; it is reported once now. The groups
+  of `op.rs`, `rise.rs`, `trial.rs` and `counts.rs` below are as the rc.3 reviews left them.
 - The rc.3 review of `engine/lifetime/drops.rs` and `engine/lifetime/op.rs` leaves 19 mutants alive. `release_parents`
   replaced by dropping the list at once: a chain of nodes a body made frees on a 256 KiB stack without it,
   because the nodes' other references go first. `Operation::drop` settling when a nested operation ends,

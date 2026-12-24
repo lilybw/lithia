@@ -177,15 +177,13 @@ pub(super) fn address_releases(sched: &mut Sched, work: &mut AfterUnlock, count:
 pub(crate) enum PollOutcome {
     /// The body returned.
     Ended,
-    /// The body yielded and is rescheduled.
-    Yielded,
-    /// The body awaits something else.
+    /// The body awaits something.
     Suspended,
     /// The body panicked.
     Panicked(String),
 }
 
-/// Delivers a poll's batch and, at the first yield or suspension, releases the children.
+/// Delivers a poll's batch and, at the run's first poll, releases the children.
 /// Returns tokens for the caller to close once it holds no strong reference to the node.
 pub(crate) fn after_poll(
     node: &NodeRef,
@@ -220,9 +218,9 @@ pub(crate) fn after_poll(
         let guard: SchedGuard<'_> = header.lock_sched();
         match guard.run_slot() {
             Some(slot) if slot.id == shared.id() => {
-                // A run's passing `Pending` is no state unless the poll leaves the run suspended or between items,
-                // which only the current run shows (spec §7.6).
-                if matches!(outcome, PollOutcome::Yielded | PollOutcome::Suspended) {
+                // A run's passing `Pending` is no state unless the poll leaves the run suspended, which only the
+                // current run shows (spec §7.6).
+                if matches!(outcome, PollOutcome::Suspended) {
                     header.show_pending();
                 }
                 // A node stabilizes a changed state or error with its release, or through child epochs after its first
@@ -275,19 +273,16 @@ pub(crate) fn after_poll(
         // A published item is delivered even if the run was superseded since it published.
         pending.append(deliver_children(node, &served, batch, own_stamp.max(stabilized), stabilizes));
     }
-    // An item ends a run's protection whether it yields or publishes a suspending poll's emits
-    // (spec §3.7 rule 2, §7.3 item 4).
-    let published: bool =
-        matches!(outcome, PollOutcome::Yielded) || (matches!(outcome, PollOutcome::Suspended) && own_stamp.is_some());
+    // The emits a suspending poll publishes are an item, which ends a run's protection (spec §3.7 rule 2, §7.3 item 4).
+    let published: bool = matches!(outcome, PollOutcome::Suspended) && own_stamp.is_some();
     if published && !cancelled {
         protect_ends(node, shared);
     }
-    let closes_tokens: bool = !matches!(outcome, PollOutcome::Yielded);
     if cancelled {
         if first && own_stamp.is_some() {
             carry_published(node, shared, own_stamp);
         }
-        if !matches!(outcome, PollOutcome::Yielded | PollOutcome::Suspended) {
+        if !matches!(outcome, PollOutcome::Suspended) {
             pending.append(finalize(node, shared, RunEnd::Finished));
         }
         return pending;
@@ -305,7 +300,7 @@ pub(crate) fn after_poll(
                     record.carry = record.carry.max(own_stamp).max(stabilized);
                     released += usize::from(release_or_fold(entries, node, record, &mut work));
                 }
-                if closes_tokens && record.tokens > 0 {
+                if record.tokens > 0 {
                     work.closes.add(record.epoch.clone(), record.tokens);
                     record.tokens = 0;
                 }
@@ -384,8 +379,8 @@ fn end_unsuperseded(
             }
         }
     }
-    // Each record not yet released is released, or folded into an entry opened meanwhile; a poll that did not yield
-    // has closed its tokens already.
+    // Each record not yet released is released, or folded into an entry opened meanwhile; a poll before this end has
+    // closed its tokens already.
     let mut released: usize = 0;
     let stabilized: Stamp = header.stabilize();
     work.stabilized(header, stabilized);
@@ -582,7 +577,7 @@ pub(crate) fn abandon(node: &NodeRef, shared: &Arc<RunControl>) -> Tokens {
     pending
 }
 
-/// Stops the async block or generator feeding a source node after a write (spec §7.3 item 5).
+/// Stops the async block feeding a source node after a write (spec §7.3 item 5).
 pub(crate) fn kill_run(node: &NodeRef) {
     let shared: Option<Arc<RunControl>> = {
         let guard: SchedGuard<'_> = node.header().lock_sched();
@@ -632,7 +627,7 @@ pub(crate) fn retire(node: &NodeRef) {
 #[cfg(all(test, not(lithia_loom)))]
 mod tests {
     use super::*;
-    use crate::api::handle::{DerivedNode, SourceNode};
+    use crate::api::handle::{DerivedHandle, SourceHandle};
     use crate::api::options::{Options, Policies};
     use crate::api::site::{Site, SiteCounter};
     use crate::engine::sync::AtomicUsize;
@@ -689,11 +684,11 @@ mod tests {
     fn a_run_its_runtime_drops_is_stabilized_failed_and_never_ready_first() {
         let doomed: tokio::runtime::Runtime =
             tokio::runtime::Builder::new_current_thread().enable_all().build().expect("a runtime");
-        let (input, node): (SourceNode<u32>, DerivedNode<u32>) = doomed.block_on(async {
-            let input: SourceNode<u32> =
+        let (input, node): (SourceHandle<u32>, DerivedHandle<u32>) = doomed.block_on(async {
+            let input: SourceHandle<u32> =
                 source(&SITE, 0, Options::new(Policies::new()), |_: DefaultComparator<u32>| None);
             // Suspended for good once its first poll has released its epochs.
-            let node: DerivedNode<u32> = crate::expand::create::derived_async(
+            let node: DerivedHandle<u32> = crate::expand::create::derived_async(
                 &SITE,
                 &[node_ref(&input)],
                 &Captured::default(),
@@ -726,9 +721,9 @@ mod tests {
         let runtime: tokio::runtime::Runtime =
             tokio::runtime::Builder::new_current_thread().enable_all().build().expect("a runtime");
         runtime.block_on(async {
-            let input: SourceNode<u32> =
+            let input: SourceHandle<u32> =
                 source(&SITE, 0, Options::new(Policies::new()), |_: DefaultComparator<u32>| None);
-            let node: DerivedNode<u32> = derived(
+            let node: DerivedHandle<u32> = derived(
                 &SITE,
                 &[node_ref(&input)],
                 &Captured::default(),
@@ -764,11 +759,11 @@ mod tests {
         let runtime: tokio::runtime::Runtime =
             tokio::runtime::Builder::new_current_thread().enable_all().build().expect("a runtime");
         runtime.block_on(async {
-            let input: SourceNode<u32> =
+            let input: SourceHandle<u32> =
                 source(&SITE, 0, Options::new(Policies::new()), |_: DefaultComparator<u32>| None);
-            let read: SourceNode<u32> = input.clone();
+            let read: SourceHandle<u32> = input.clone();
             // Fails on an odd input: its next run, which succeeds, ends in one section that stabilizes under its lock.
-            let failing: DerivedNode<u32> = derived(
+            let failing: DerivedHandle<u32> = derived(
                 &SITE,
                 &[node_ref(&input)],
                 &Captured::default(),
@@ -782,7 +777,7 @@ mod tests {
                 |_: DefaultComparator<u32>| None,
             );
             // Fails through its parent as an entry settles, which stabilizes under its lock too (spec §9.2).
-            let strict: DerivedNode<u32> = derived(
+            let strict: DerivedHandle<u32> = derived(
                 &SITE,
                 &[node_ref(&failing)],
                 &Captured::default(),
@@ -811,5 +806,289 @@ mod tests {
                 assert_eq!(probe.locked.load(Ordering::SeqCst), 0, "a stream was woken under a scheduling lock");
             }
         });
+    }
+
+    #[test]
+    fn closing_served_epochs_releases_the_unreleased_ones_to_the_children_and_closes_the_tokens_of_all() {
+        let runtime: tokio::runtime::Runtime =
+            tokio::runtime::Builder::new_current_thread().enable_all().build().expect("a runtime");
+        let _guard: tokio::runtime::EnterGuard<'_> = runtime.enter();
+        let input: SourceHandle<u32> =
+            source(&SITE, 0, Options::new(Policies::new()), |_: DefaultComparator<u32>| None);
+        let reader: DerivedHandle<u32> = derived(
+            &SITE,
+            &[node_ref(&input)],
+            &Captured::default(),
+            0,
+            || 0,
+            Options::new(Policies::new()),
+            |_: DefaultComparator<u32>| None,
+        );
+        let node: NodeRef = input.node.erased();
+        let scope: Arc<crate::engine::graph::scope::Scope> = crate::engine::graph::scope::Scope::new();
+        let mut served: ServedList = ServedList::new();
+        for (released, tokens) in [(true, 1), (false, 0), (false, 1)] {
+            let epoch: Arc<crate::engine::graph::epoch::Epoch> = crate::engine::graph::epoch::Epoch::root(&scope);
+            for _ in 0..tokens {
+                epoch.open_token();
+            }
+            served.push(Served {
+                epoch,
+                writers: crate::engine::graph::sets::WriterSet::new(),
+                tokens,
+                released,
+                carry: crate::engine::graph::ids::Stamp::NONE,
+                framed: true,
+            });
+        }
+        let mut work: AfterUnlock = AfterUnlock::default();
+        {
+            let mut sched: SchedGuard<'_> = node.header().lock_sched();
+            close_served(&node, &mut sched, served, &mut work);
+        }
+        assert_eq!(work.releases.len(), 2, "one for each epoch not released yet");
+        assert!(work.releases.iter().all(|release: &Release| release.children.len() == 1), "to its one child");
+        work.spawns.clear();
+        drain(work);
+        drop(reader);
+    }
+
+    /// A run slot of `node` with the id `id`, serving one epoch per `(released, tokens)`; its control is returned too.
+    fn slot_of(node: &NodeRef, id: RunId, served: &[(bool, u32)]) -> (RunSlot, Arc<RunControl>) {
+        let scope: Arc<crate::engine::graph::scope::Scope> = crate::engine::graph::scope::Scope::new();
+        let shared: Arc<RunControl> = Arc::new(RunControl::new(Arc::downgrade(node), None, scope.clone(), RunId::NONE));
+        let mut list: ServedList = ServedList::new();
+        for &(released, tokens) in served {
+            // An unreleased obligation holds a token.
+            let tokens: u32 = if released { tokens } else { tokens.max(1) };
+            let epoch: Arc<crate::engine::graph::epoch::Epoch> = crate::engine::graph::epoch::Epoch::root(&scope);
+            for _ in 0..tokens {
+                epoch.open_token();
+            }
+            list.push(Served {
+                epoch,
+                writers: crate::engine::graph::sets::WriterSet::new(),
+                tokens,
+                released,
+                carry: Stamp::NONE,
+                framed: true,
+            });
+        }
+        (RunSlot { id, shared: shared.clone(), served: list, restart: false, protected: false }, shared)
+    }
+
+    /// Takes `node`'s run out and closes the tokens it serves.
+    fn close_run(node: &NodeRef) {
+        let slot: Option<RunSlot> = node.header().lock_sched().body_run_state().run.take();
+        for record in slot.into_iter().flat_map(|slot: RunSlot| slot.served) {
+            record.epoch.close_tokens(record.tokens as usize);
+        }
+    }
+
+    #[test]
+    fn a_first_poll_ends_its_run_in_one_section_only_if_nothing_else_must_deliver_it() {
+        let node: NodeRef = crate::expand::create::source_with_run_state(&SITE, Policies::new()).node.erased();
+        let stamp: Stamp = ids::stamp();
+        // (the slot's run id, restarting, cancelled, an item's stamp, an epoch released already) -> ended here
+        let table: [(RunId, bool, bool, Stamp, bool, bool); 8] = [
+            (RunId::NONE, false, false, Stamp::NONE, false, true),
+            (RunId::FIRST, false, false, Stamp::NONE, false, false),
+            (RunId::NONE, true, false, Stamp::NONE, false, false),
+            (RunId::NONE, false, true, Stamp::NONE, false, false),
+            (RunId::NONE, false, false, stamp, true, false),
+            (RunId::NONE, false, false, stamp, false, true),
+            (RunId::NONE, false, false, Stamp::NONE, true, true),
+            (RunId::NONE, true, true, stamp, true, false),
+        ];
+        for (id, restart, cancelled, own, released, ends) in table {
+            let (mut slot, shared): (RunSlot, Arc<RunControl>) = slot_of(&node, id, &[(released, 1), (false, 0)]);
+            slot.restart = restart;
+            if cancelled {
+                shared.cancel();
+            }
+            node.header().lock_sched().body_run_state().run = Some(slot);
+            let ended: Option<Tokens> = end_first_poll(&node, &shared, own);
+            let case: String = format!("{id:?} {restart} {cancelled} {own:?} {released}");
+            assert_eq!(ended.is_some(), ends, "{case}");
+            assert_eq!(node.header().lock_sched().body_run_state().run.is_none(), ends, "{case}");
+            if let Some(tokens) = ended {
+                tokens.close();
+            }
+            close_run(&node);
+        }
+    }
+
+    #[test]
+    fn a_published_first_item_raises_the_carry_of_the_unreleased_epochs_of_its_own_run_only() {
+        let node: NodeRef = crate::expand::create::source_with_run_state(&SITE, Policies::new()).node.erased();
+        let stamp: Stamp = ids::stamp();
+        let (slot, shared): (RunSlot, Arc<RunControl>) = slot_of(&node, RunId::FIRST, &[(false, 0), (true, 0)]);
+        node.header().lock_sched().body_run_state().run = Some(slot);
+        carry_published(&node, &shared, stamp);
+        let carries = || -> Vec<Stamp> {
+            node.header()
+                .lock_sched()
+                .body_run_state()
+                .run
+                .as_ref()
+                .expect("run")
+                .served
+                .iter()
+                .map(|r: &Served| r.carry)
+                .collect()
+        };
+        assert_eq!(carries(), [Stamp::NONE, Stamp::NONE], "another run's item changes nothing");
+        node.header().lock_sched().body_run_state().run.as_mut().expect("run").id = RunId::NONE;
+        carry_published(&node, &shared, stamp);
+        assert_eq!(carries(), [stamp, Stamp::NONE], "the unreleased epoch carries it, the released one not");
+        close_run(&node);
+    }
+
+    #[test]
+    fn an_input_that_waited_for_a_protected_run_supersedes_it_once_its_first_item_is_out() {
+        let node: NodeRef = crate::expand::create::source_with_run_state(&SITE, Policies::new()).node.erased();
+        let scope: Arc<crate::engine::graph::scope::Scope> = crate::engine::graph::scope::Scope::new();
+        let ran: Stamp = ids::stamp();
+        // (what the entry ready is due for, the slot's run id, restarting, protected) -> superseded
+        let table: [(Option<RunReason>, RunId, bool, bool, bool); 7] = [
+            (Some(RunReason::RUNNABLE | RunReason::FIRST), RunId::NONE, false, true, true),
+            (Some(RunReason::RUNNABLE), RunId::NONE, false, true, true),
+            (Some(RunReason::RUNNABLE | RunReason::REFLOW), RunId::NONE, false, true, false),
+            (Some(RunReason::FIRST), RunId::NONE, false, true, false),
+            (None, RunId::NONE, false, true, false),
+            (Some(RunReason::RUNNABLE | RunReason::FIRST), RunId::NONE, true, true, false),
+            (Some(RunReason::RUNNABLE | RunReason::FIRST), RunId::NONE, false, false, false),
+        ];
+        for (due, id, restart, protected, superseded) in table {
+            let (mut slot, shared): (RunSlot, Arc<RunControl>) = slot_of(&node, id, &[(false, 0)]);
+            (slot.restart, slot.protected) = (restart, protected);
+            {
+                let mut sched: SchedGuard<'_> = node.header().lock_sched();
+                sched.body_run_state().ran_at = ran;
+                sched.body_run_state().run = Some(slot);
+                if let Some(due) = due {
+                    let mut entry: Entry = Entry::new(crate::engine::graph::epoch::Epoch::root(&scope));
+                    entry.due = due;
+                    let epoch: EpochId = entry.epoch.id;
+                    sched.body_run_state().entries.get_or_insert_with(epoch, || entry);
+                }
+            }
+            protect_ends(&node, &shared);
+            let sched: SchedGuard<'_> = node.header().lock_sched();
+            let slot: &RunSlot = sched.run_slot().expect("run");
+            let case: String = format!("{due:?} {restart} {protected}");
+            assert_eq!(slot.restart, restart || superseded, "{case}");
+            assert!(!slot.protected, "its first item ended the protection: {case}");
+            drop(sched);
+            close_run(&node);
+            node.header().lock_sched().body_run_state().entries = Default::default();
+        }
+        // Another run's first item protects nothing of this one.
+        let (mut slot, _): (RunSlot, Arc<RunControl>) = slot_of(&node, RunId::FIRST, &[(false, 0)]);
+        slot.protected = true;
+        node.header().lock_sched().body_run_state().run = Some(slot);
+        let (_, other): (RunSlot, Arc<RunControl>) = slot_of(&node, RunId::NONE, &[]);
+        protect_ends(&node, &other);
+        assert!(node.header().lock_sched().body_run_state().run.as_ref().expect("run").protected);
+        close_run(&node);
+    }
+
+    #[test]
+    fn a_run_that_ends_clears_its_pending_and_queues_a_follow_up_only_where_an_entry_is_ready_and_none_waits() {
+        let scope: Arc<crate::engine::graph::scope::Scope> = crate::engine::graph::scope::Scope::new();
+        let entry = |due: RunReason, waiting: bool| -> Entry {
+            let mut entry: Entry = Entry::new(crate::engine::graph::epoch::Epoch::root(&scope));
+            entry.due = due;
+            if waiting {
+                entry.waiting.add(0);
+            }
+            entry
+        };
+        // (whole batches, entries, already queued, a ghost, how it ends) -> a follow-up run is queued
+        let table: [(bool, Vec<Entry>, bool, bool, RunEnd, bool); 8] = [
+            (false, vec![entry(RunReason::RUNNABLE, false)], false, false, RunEnd::Finished, true),
+            (false, vec![], false, false, RunEnd::Finished, false),
+            (false, vec![entry(RunReason::RUNNABLE, false)], false, false, RunEnd::Shutdown, false),
+            (false, vec![entry(RunReason::RUNNABLE, false)], true, false, RunEnd::Finished, false),
+            (false, vec![entry(RunReason::RUNNABLE, false)], false, true, RunEnd::Finished, false),
+            (true, vec![entry(RunReason::RUNNABLE, false)], false, false, RunEnd::Finished, true),
+            (
+                true,
+                vec![entry(RunReason::RUNNABLE, false), entry(RunReason::empty(), true)],
+                false,
+                false,
+                RunEnd::Finished,
+                false,
+            ),
+            (false, vec![entry(RunReason::FIRST, false)], false, false, RunEnd::Finished, false),
+        ];
+        for (whole, entries, queued, ghost, end, follows) in table {
+            let shape: Policies =
+                if whole { Policies::new().batches(crate::api::options::batches::WHOLE) } else { Policies::new() };
+            let node: NodeRef = crate::expand::create::source_with_run_state(&SITE, shape).node.erased();
+            node.header().phase.store(phase::PENDING, Ordering::SeqCst);
+            if ghost {
+                node.header().phase.fetch_or(phase::GHOST, Ordering::SeqCst);
+            }
+            let mut work: AfterUnlock = AfterUnlock::default();
+            {
+                let mut sched: SchedGuard<'_> = node.header().lock_sched();
+                sched.queued = queued;
+                for entry in entries {
+                    let epoch: EpochId = entry.epoch.id;
+                    sched.body_run_state().entries.get_or_insert_with(epoch, || entry);
+                }
+                drop(end_unsuperseded(&node, &mut sched, ServedList::new(), Stamp::NONE, end, &mut work));
+            }
+            let case: String = format!("{whole} {queued} {ghost} {}", end == RunEnd::Finished);
+            assert_eq!(work.spawns.len(), usize::from(follows), "{case}");
+            if end == RunEnd::Finished && !ghost {
+                assert_eq!(node.header().phase() & phase::PENDING, 0, "its pending ended: {case}");
+            }
+            work.spawns.clear();
+            drain(work);
+            node.header().lock_sched().body_run_state().entries = Default::default();
+        }
+    }
+
+    #[test]
+    fn a_panic_fails_the_node_only_if_its_run_is_the_current_one() {
+        // (cancelled, a ghost, the node's run count, the slot's run id) -> failed; the run's own id is the first
+        let table: [(bool, bool, RunId, RunId, bool); 5] = [
+            (false, false, RunId::NONE, RunId::NONE, true),
+            (true, false, RunId::NONE, RunId::NONE, false),
+            (false, true, RunId::NONE, RunId::NONE, false),
+            (false, false, RunId::FIRST, RunId::NONE, false),
+            (false, false, RunId::NONE, RunId::FIRST, false),
+        ];
+        for (cancelled, ghost, runs, slot_id, fails) in table {
+            let node: NodeRef = crate::expand::create::source_with_run_state(&SITE, Policies::new()).node.erased();
+            let (slot, shared): (RunSlot, Arc<RunControl>) = slot_of(&node, slot_id, &[(true, 0)]);
+            if cancelled {
+                shared.cancel();
+            }
+            if ghost {
+                node.header().phase.fetch_or(phase::GHOST, Ordering::SeqCst);
+            }
+            node.header().runs.store(runs, Ordering::SeqCst);
+            node.header().lock_sched().body_run_state().run = Some(slot);
+            after_poll(&node, &shared, Batch::default(), &PollOutcome::Panicked("boom".into()), Stamp::NONE).close();
+            let case: String = format!("{cancelled} {ghost} {runs:?} {slot_id:?}");
+            assert_eq!(node.header().phase() & phase::FAILED != 0, fails, "{case}");
+            node.header().lock_sched().body_run_state().run = None;
+        }
+    }
+
+    #[test]
+    fn a_suspending_run_shows_its_pending_only_while_it_is_the_one_in_its_nodes_slot() {
+        for (slot_id, shown) in [(RunId::NONE, true), (RunId::FIRST, false)] {
+            let node: NodeRef = crate::expand::create::source_with_run_state(&SITE, Policies::new()).node.erased();
+            let (slot, shared): (RunSlot, Arc<RunControl>) = slot_of(&node, slot_id, &[(true, 0)]);
+            node.header().phase.store(phase::PENDING, Ordering::SeqCst);
+            node.header().lock_sched().body_run_state().run = Some(slot);
+            after_poll(&node, &shared, Batch::default(), &PollOutcome::Suspended, Stamp::NONE).close();
+            assert_eq!(node.header().phase() & phase::STABILIZED_PENDING != 0, shown, "{slot_id:?}");
+            node.header().lock_sched().body_run_state().run = None;
+        }
     }
 }

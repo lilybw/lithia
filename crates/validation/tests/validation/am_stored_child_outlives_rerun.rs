@@ -3,18 +3,18 @@
 
 //! Case AM: a child stored in another node's value outlives its creator's rerun (spec §10.1).
 
-use lithia::{DerivedNode, SourceNode, node};
+use lithia::{DerivedHandle, SourceHandle, node};
 
 use crate::common::bump;
 
 #[lithia::test]
 async fn case_am_a_stored_child_outlives_the_rerun() {
-    let other: SourceNode<u32> = node!(0);
-    let runs: SourceNode<u32> = node!(0);
+    let other: SourceHandle<u32> = node!(0);
+    let runs: SourceHandle<u32> = node!(0);
     let base: usize = lithia::testing::live_nodes().await;
-    let tick: SourceNode<u32> = node!(0);
-    let slot: SourceNode<Option<DerivedNode<()>>> = node!(None);
-    let maker: DerivedNode<()> = node!(|tick| {
+    let tick: SourceHandle<u32> = node!(0);
+    let slot: SourceHandle<Option<DerivedHandle<()>>> = node!(None);
+    let maker: DerivedHandle<()> = node!(|tick| {
         if *tick.get() == 0 {
             slot.set(Some(node!(|other| {
                 let _ = other.get();

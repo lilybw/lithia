@@ -7,7 +7,7 @@
 use std::sync::{Arc, Mutex};
 
 use lithia::node::{Identified, Metadata};
-use lithia::{DerivedNode, NodeId, Site, SourceNode, State, node};
+use lithia::{DerivedHandle, NodeId, Site, SourceHandle, State, node};
 
 lithia::types!();
 
@@ -26,7 +26,7 @@ fn make() -> Pos {
 
 #[lithia::test]
 async fn generic_code_reaches_the_identity_of_every_handle_view_reader_and_sub_graph() {
-    let count: SourceNode<u32> = node!(3);
+    let count: SourceHandle<u32> = node!(3);
     let rect = node!(w: 2u32, area: |w| *w.get() * 2);
     let pos: Pos = make();
     let ids: [NodeId; 5] = [
@@ -46,8 +46,8 @@ async fn generic_code_reaches_the_identity_of_every_handle_view_reader_and_sub_g
 
 #[lithia::test]
 async fn generic_code_reaches_the_state_error_and_site_of_whatever_reads() {
-    let count: SourceNode<u32> = node!(3);
-    let doubled: DerivedNode<u32> = node!(|count| *count.get() * 2);
+    let count: SourceHandle<u32> = node!(3);
+    let doubled: DerivedHandle<u32> = node!(|count| *count.get() * 2);
     let rect = node!(w: 2u32, area: |w| *w.get() * 2);
     let pos: Pos = make();
     lithia::flush().await;
@@ -63,10 +63,10 @@ async fn generic_code_reaches_the_state_error_and_site_of_whatever_reads() {
 
 #[lithia::test]
 async fn a_node_reflows_and_is_disposed_as_the_handle_it_holds() {
-    let count: SourceNode<u32> = node!(1);
+    let count: SourceHandle<u32> = node!(1);
     let runs: Arc<Mutex<u32>> = Arc::new(Mutex::new(0));
     let counted: Arc<Mutex<u32>> = runs.clone();
-    let doubled: DerivedNode<u32> = node!(|count| {
+    let doubled: DerivedHandle<u32> = node!(|count| {
         *counted.lock().unwrap() += 1;
         *count.get() * 2
     });
@@ -84,8 +84,8 @@ async fn a_node_reflows_and_is_disposed_as_the_handle_it_holds() {
 
 #[lithia::test]
 async fn a_spawned_task_gives_its_output_and_a_rejected_write_its_value() {
-    let count: SourceNode<u32> = node!(3);
-    let reader: SourceNode<u32> = count.clone();
+    let count: SourceHandle<u32> = node!(3);
+    let reader: SourceHandle<u32> = count.clone();
     let doubled: u32 = lithia::spawn(async move { *reader.get() * 2 }).await.unwrap();
     assert_eq!(doubled, 6);
     lithia::dispose(&count);
@@ -95,11 +95,11 @@ async fn a_spawned_task_gives_its_output_and_a_rejected_write_its_value() {
 
 #[tokio::test]
 async fn a_scope_runs_a_future_in_place_as_a_lithia_task_whose_polls_are_batches() {
-    let a: SourceNode<u32> = node!(0);
-    let b: SourceNode<u32> = node!(0);
+    let a: SourceHandle<u32> = node!(0);
+    let b: SourceHandle<u32> = node!(0);
     let seen: Arc<Mutex<Vec<(u32, u32)>>> = Arc::new(Mutex::new(Vec::new()));
     let log: Arc<Mutex<Vec<(u32, u32)>>> = seen.clone();
-    let _pair: DerivedNode<()> = node!(|a, b| log.lock().unwrap().push((*a.get(), *b.get())));
+    let _pair: DerivedHandle<()> = node!(|a, b| log.lock().unwrap().push((*a.get(), *b.get())));
     lithia::flush().await;
     let total: u32 = lithia::task::scope(async {
         a.set(1);
@@ -115,10 +115,10 @@ async fn a_scope_runs_a_future_in_place_as_a_lithia_task_whose_polls_are_batches
 
 #[lithia::test]
 async fn every_path_of_the_crate_names_its_item() {
-    let count: lithia::prelude::SourceNode<u32> = node!(0, { disposed: lithia::options::disposed::MASK });
-    let doubled: lithia::DerivedNode<u32> =
+    let count: lithia::prelude::SourceHandle<u32> = node!(0, { disposed: lithia::options::disposed::MASK });
+    let doubled: lithia::DerivedHandle<u32> =
         node!(|count| *count.get() * 2, { resilience: lithia::options::resilience::NONE, equals: lithia::options::eq });
-    let _: &lithia::node::NodeOf<SourceNode<u32>> = &count.node;
+    let _: &lithia::node::NodeOf<SourceHandle<u32>> = &count.node;
     let _: lithia::node::StateReader = doubled.node.state();
     let _: lithia::node::ErrorReader = doubled.node.error();
     let _: lithia::node::Changes<u32> = count.changes();
@@ -146,11 +146,27 @@ mod prelude {
 
     #[lithia::test]
     async fn the_prelude_is_enough_for_a_node_and_generic_code() {
-        let count: SourceNode<u32> = node!(3);
-        let doubled: DerivedNode<u32> = node!(|count| *count.get() * 2);
+        let count: SourceHandle<u32> = node!(3);
+        let doubled: DerivedHandle<u32> = node!(|count| *count.get() * 2);
         let view: Accessor<u32> = count.accessor();
         let writer: Setter<u32> = count.setter();
         lithia::flush().await;
         assert_eq!((sum(&view, &doubled), view.id()), (9, writer.id()));
     }
+}
+
+/// A source's `NodeOf` writes through its own methods and hands a write on a ghost back, never applies it.
+#[lithia::test]
+async fn a_nodes_own_write_methods_refuse_a_disposed_source() {
+    let counts: SourceHandle<Vec<u32>> = node!(vec![1]);
+    assert!(counts.node.try_set(vec![2]).is_ok());
+    assert!(counts.node.try_update(|v: &Vec<u32>| v.iter().map(|n: &u32| n + 1).collect()).is_ok());
+    assert!(counts.node.try_modify(|v: &mut Vec<u32>| v.push(9)).is_ok());
+    assert_eq!(*counts.get(), vec![3, 9]);
+    lithia::dispose(&counts);
+    let kept: Vec<u32> = counts.node.try_set(vec![7]).expect_err("a ghost").into_inner();
+    assert_eq!(kept, vec![7], "the value comes back");
+    assert!(counts.node.try_update(|v: &Vec<u32>| v.clone()).is_err());
+    assert!(counts.node.try_modify(|v: &mut Vec<u32>| v.clear()).is_err());
+    assert!(counts.try_set(vec![8]).is_err() && counts.try_modify(|v: &mut Vec<u32>| v.clear()).is_err());
 }

@@ -1,4 +1,4 @@
-error[E0599]: no method named `get` found for struct `SubGraph<SourceNode<()>, __lithia_Subs<SourceNode<u32>, SourceNode<u32>>>` in the current scope
+error[E0599]: no method named `get` found for struct `SubGraph<SourceHandle<()>, __lithia_Subs<SourceHandle<u32>, SourceHandle<u32>>>` in the current scope
   --> tests/compile_errors/outputs_and_fields/host_methods_on_the_node.rs:10:18
    |
 10 |     let _ = rect.get();
@@ -7,7 +7,7 @@ error[E0599]: no method named `get` found for struct `SubGraph<SourceNode<()>, _
   ::: $WORKSPACE/crates/lithia/src/api/handle/mod.rs
    |
    |     fn get(&self) -> Ref<Self::Value>;
-   |        --- the method is available for `SubGraph<SourceNode<()>, __lithia_Subs<SourceNode<u32>, SourceNode<u32>>>` here
+   |        --- the method is available for `SubGraph<SourceHandle<()>, __lithia_Subs<SourceHandle<u32>, SourceHandle<u32>>>` here
    |
    = help: items from traits can only be used if the trait is in scope
 help: there is a method `set` with a similar name, but with different arguments
@@ -30,7 +30,7 @@ help: trait `Readable` which provides `get` is implemented but not in scope; per
  6 + use lithia::Readable;
    |
 
-error[E0599]: no method named `set` found for struct `SubGraph<SourceNode<()>, __lithia_Subs<SourceNode<u32>, SourceNode<u32>>>` in the current scope
+error[E0599]: no method named `set` found for struct `SubGraph<SourceHandle<()>, __lithia_Subs<SourceHandle<u32>, SourceHandle<u32>>>` in the current scope
   --> tests/compile_errors/outputs_and_fields/host_methods_on_the_node.rs:11:10
    |
 11 |     rect.set(());
@@ -39,7 +39,7 @@ error[E0599]: no method named `set` found for struct `SubGraph<SourceNode<()>, _
   ::: $WORKSPACE/crates/lithia/src/api/handle/mod.rs
    |
    |     fn set(&self, value: Self::Value);
-   |        --- the method is available for `SubGraph<SourceNode<()>, __lithia_Subs<SourceNode<u32>, SourceNode<u32>>>` here
+   |        --- the method is available for `SubGraph<SourceHandle<()>, __lithia_Subs<SourceHandle<u32>, SourceHandle<u32>>>` here
    |
    = help: items from traits can only be used if the trait is in scope
 help: there is a method `get` with a similar name, but with different arguments
@@ -62,16 +62,16 @@ help: trait `Writable` which provides `set` is implemented but not in scope; per
  6 + use lithia::Writable;
    |
 
-error[E0599]: no method named `id` found for struct `SubGraph<SourceNode<()>, __lithia_Subs<SourceNode<u32>, SourceNode<u32>>>` in the current scope
+error[E0599]: no method named `id` found for struct `SubGraph<SourceHandle<()>, __lithia_Subs<SourceHandle<u32>, SourceHandle<u32>>>` in the current scope
   --> tests/compile_errors/outputs_and_fields/host_methods_on_the_node.rs:12:19
    |
 12 |     let _ = (rect.id(), rect.host(), rect.site(), rect.subtle_names());
-   |                   ^^ method not found in `SubGraph<SourceNode<()>, __lithia_Subs<SourceNode<u32>, SourceNode<u32>>>`
+   |                   ^^ method not found in `SubGraph<SourceHandle<()>, __lithia_Subs<SourceHandle<u32>, SourceHandle<u32>>>`
    |
   ::: $WORKSPACE/crates/lithia/src/api/handle/mod.rs
    |
    |     fn id(&self) -> NodeId {
-   |        -- the method is available for `SubGraph<SourceNode<()>, __lithia_Subs<SourceNode<u32>, SourceNode<u32>>>` here
+   |        -- the method is available for `SubGraph<SourceHandle<()>, __lithia_Subs<SourceHandle<u32>, SourceHandle<u32>>>` here
    |
    = help: items from traits can only be used if the trait is in scope
 help: one of the expressions' fields has a method of the same name
@@ -89,22 +89,22 @@ help: trait `Identified` which provides `id` is implemented but not in scope; pe
  6 + use lithia::Identified;
    |
 
-error[E0599]: no method named `host` found for struct `SubGraph<SourceNode<()>, __lithia_Subs<SourceNode<u32>, SourceNode<u32>>>` in the current scope
+error[E0599]: no method named `host` found for struct `SubGraph<SourceHandle<()>, __lithia_Subs<SourceHandle<u32>, SourceHandle<u32>>>` in the current scope
   --> tests/compile_errors/outputs_and_fields/host_methods_on_the_node.rs:12:30
    |
 12 |     let _ = (rect.id(), rect.host(), rect.site(), rect.subtle_names());
-   |                              ^^^^ method not found in `SubGraph<SourceNode<()>, __lithia_Subs<SourceNode<u32>, SourceNode<u32>>>`
+   |                              ^^^^ method not found in `SubGraph<SourceHandle<()>, __lithia_Subs<SourceHandle<u32>, SourceHandle<u32>>>`
 
-error[E0599]: no method named `site` found for struct `SubGraph<SourceNode<()>, __lithia_Subs<SourceNode<u32>, SourceNode<u32>>>` in the current scope
+error[E0599]: no method named `site` found for struct `SubGraph<SourceHandle<()>, __lithia_Subs<SourceHandle<u32>, SourceHandle<u32>>>` in the current scope
   --> tests/compile_errors/outputs_and_fields/host_methods_on_the_node.rs:12:43
    |
 12 |     let _ = (rect.id(), rect.host(), rect.site(), rect.subtle_names());
-   |                                           ^^^^ method not found in `SubGraph<SourceNode<()>, __lithia_Subs<SourceNode<u32>, SourceNode<u32>>>`
+   |                                           ^^^^ method not found in `SubGraph<SourceHandle<()>, __lithia_Subs<SourceHandle<u32>, SourceHandle<u32>>>`
    |
   ::: $WORKSPACE/crates/lithia/src/api/handle/mod.rs
    |
    |     fn site(&self) -> &'static Site;
-   |        ---- the method is available for `SubGraph<SourceNode<()>, __lithia_Subs<SourceNode<u32>, SourceNode<u32>>>` here
+   |        ---- the method is available for `SubGraph<SourceHandle<()>, __lithia_Subs<SourceHandle<u32>, SourceHandle<u32>>>` here
    |
    = help: items from traits can only be used if the trait is in scope
 help: one of the expressions' fields has a method of the same name
@@ -122,11 +122,11 @@ help: trait `Metadata` which provides `site` is implemented but not in scope; pe
  6 + use lithia::Metadata;
    |
 
-error[E0599]: no method named `subtle_names` found for struct `SubGraph<SourceNode<()>, __lithia_Subs<SourceNode<u32>, SourceNode<u32>>>` in the current scope
+error[E0599]: no method named `subtle_names` found for struct `SubGraph<SourceHandle<()>, __lithia_Subs<SourceHandle<u32>, SourceHandle<u32>>>` in the current scope
   --> tests/compile_errors/outputs_and_fields/host_methods_on_the_node.rs:12:56
    |
 12 |     let _ = (rect.id(), rect.host(), rect.site(), rect.subtle_names());
-   |                                                        ^^^^^^^^^^^^ method not found in `SubGraph<SourceNode<()>, __lithia_Subs<SourceNode<u32>, SourceNode<u32>>>`
+   |                                                        ^^^^^^^^^^^^ method not found in `SubGraph<SourceHandle<()>, __lithia_Subs<SourceHandle<u32>, SourceHandle<u32>>>`
    |
 help: one of the expressions' fields has a method of the same name
    |

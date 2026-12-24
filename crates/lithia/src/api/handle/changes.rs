@@ -47,7 +47,7 @@ struct StabilizedWatch<K> {
     last: Option<Stamp>,
 }
 
-/// What a wake of a stream finds: a value to yield, nothing new for it, or its end.
+/// What a wake of a stream finds: a value to return, nothing new for it, or its end.
 enum Found<K> {
     Value(Ref<K>),
     Same,
@@ -188,7 +188,7 @@ impl<K: NodeValue> Stream for Changes<K> {
 }
 
 /// Ended once it has returned `None`, so `select!` can poll it without `fuse()`
-/// ([spec §3.6](https://lilybw.com/lithia/spec/#36-items-yield-and-changes)).
+/// ([spec §3.6](https://lilybw.com/lithia/spec/#36-items-and-changes)).
 impl<K: NodeValue> FusedStream for Changes<K> {
     fn is_terminated(&self) -> bool {
         self.inner.is_none()
@@ -216,7 +216,7 @@ impl<K: NodeValue> std::fmt::Debug for Changes<K> {
 mod tests {
     use std::sync::atomic::Ordering;
 
-    use crate::SourceNode;
+    use crate::SourceHandle;
     use crate::api::options::{Options, Policies};
     use crate::api::site::{Site, SiteCounter};
     use crate::expand::hosts::{source_host, source_out};
@@ -238,9 +238,9 @@ mod tests {
         let outputs = || -> Vec<OutputDecl> {
             vec![output_decl(out, Some(1), false, Options::new(Policies::new()), no_implicit)]
         };
-        let host: SourceNode<u32> = source_host(&SITE, || 0, Options::new(Policies::new()), no_implicit, outputs);
-        let output: SourceNode<u32> = source_out(&host, out);
-        let streamed = |node: &SourceNode<u32>| -> bool { node.node.header().streamed.load(Ordering::Acquire) };
+        let host: SourceHandle<u32> = source_host(&SITE, || 0, Options::new(Policies::new()), no_implicit, outputs);
+        let output: SourceHandle<u32> = source_out(&host, out);
+        let streamed = |node: &SourceHandle<u32>| -> bool { node.node.header().streamed.load(Ordering::Acquire) };
         let of_output: super::Changes<u32> = output.changes();
         assert!(!streamed(&host), "a stream of an output flagged its host-node's own streams");
         let of_host: super::Changes<u32> = host.changes();

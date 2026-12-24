@@ -3,7 +3,7 @@
 
 // Every form of `node!` takes `key`, as an expression or a closure naming variables in scope.
 #![deny(warnings)]
-use lithia::{node, DerivedNode, SourceNode};
+use lithia::{node, DerivedHandle, SourceHandle};
 
 #[derive(Clone, PartialEq)]
 struct Row {
@@ -14,10 +14,10 @@ struct Row {
 
 #[lithia::main]
 async fn main() {
-    let rows: SourceNode<Vec<Row>> = node!(Vec::new());
-    let tick: SourceNode<u32> = node!(0);
+    let rows: SourceHandle<Vec<Row>> = node!(Vec::new());
+    let tick: SourceHandle<u32> = node!(0);
     let user: (u8, u8) = (1, 2);
-    let lists: DerivedNode<Vec<(SourceNode<String>, SourceNode<String>, DerivedNode<usize>, DerivedNode<u32>, DerivedNode<u32>)>> =
+    let lists: DerivedHandle<Vec<(SourceHandle<String>, SourceHandle<String>, DerivedHandle<usize>, DerivedHandle<u32>)>> =
         node!(|rows| {
             rows.get()
                 .iter()
@@ -27,9 +27,6 @@ async fn main() {
                         node!(async { row.title.clone() }, { key: |row, user| (row.id, row.group, user.0) }),
                         node!(|tick| row.title.len() + *tick.get() as usize, { key: row.id }),
                         node!(async |tick| *tick.get() + row.id, { key: (row.id, row.group) }),
-                        node!(|tick| {
-                            yield *tick.get();
-                        }, { key: row.id }),
                     )
                 })
                 .collect::<Vec<_>>()

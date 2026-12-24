@@ -25,19 +25,19 @@ From one angle, it's the computational sibling of DI containers (Spring, Dagger,
 
 In lithia, everything is but a node, but that gets hard to reason about, so in a rare moment of ordering chaos, here are some established terms, subject to change but good to know:
 
-| Term         | Representing type  | Explanation                              | Example |
-| ------------ | ------------------ | --------------------------------------- | ------- |
-| source  | `SourceNode<...>`  | node with no parents                    | `let parent = node!(5); node!(SomeStruct {...})` |
-| derived | `DerivedNode<...>` | node with parents                       | `let child = node!(\|parent\| println!("{}", parent))` |
+| Term         | Representing type    | Explanation                              | Example |
+| ------------ | -------------------- | --------------------------------------- | ------- |
+| source  | `SourceHandle<...>`  | node with no parents                    | `let parent = node!(5); node!(SomeStruct {...})` |
+| derived | `DerivedHandle<...>` | node with parents                       | `let child = node!(\|parent\| println!("{}", parent))` |
 | sub-node     | `either`    | node made in a sub-node slot            | `let hostA = node!(sub1: 45, sub2: 57); let hostB = node!(\|...ins\| (sub1, sub2, sub3) { body });` |
 | host-node    | `SubGraph<...?!?>`    | node with sub-nodes                     | `/* see above */` |
 <details>
 <summary>More</summary>
 
-| Term         | Representing type  | Explanation                              | Example |
-| ------------ | ------------------ | --------------------------------------- | ------- |
+| Term         | Representing type    | Explanation                              | Example |
+| ------------ | -------------------- | --------------------------------------- | ------- |
 | subtle      | `either` | a sub-node amongst sub-nodes of same host | `let hostA = node!(subtleA: 45, subtleB: 57);` |
-| child        | `DerivedNode`    | any derived node that is not a sub-node | `let parent = node!(5); let child = node!(\|parent\| println!("{}", parent))` |
+| child        | `DerivedHandle`      | any derived node that is not a sub-node | `let parent = node!(5); let child = node!(\|parent\| println!("{}", parent))` |
 | sibling      | `either`    | A child amongst children of same parent | ` let brother = node!(\|parent\|...); let sister = node!(\|parent\|...); let spawn = node!(\|parent\|...);` |
 | parent       | `either`    | any node handle              | `/* see above */` |
 <i>Why is there a difference between siblings and subtles? Mental model and batch processing. </i>
@@ -76,17 +76,17 @@ let channels = node!(|color| (r_chan, g_chan, b_chan) {
 # Usage Overview
 
 ```rust
-use lithia::{DerivedNode, SourceNode, node};
+use lithia::{DerivedHandle, SourceHandle, node};
 
 async fn halve(n: u32) -> u32 { n / 2 }
 
 #[lithia::main]
 async fn main() {
-    let count: SourceNode<u32> = node!(0);                           // source node
-    let doubled: DerivedNode<u32> = node!(|count| count.get() * 2); // derived node
-    let log: DerivedNode<()> = node!(|doubled| println!("{}", doubled.get())); // effect
+    let count: SourceHandle<u32> = node!(0);                           // source node
+    let doubled: DerivedHandle<u32> = node!(|count| count.get() * 2); // derived node
+    let log: DerivedHandle<()> = node!(|doubled| println!("{}", doubled.get())); // effect
     // A body that awaits, or returns a future, is async: pending with `init` until the future resolves.
-    let _half: DerivedNode<u32> = node!(|count| halve(*count.get()), { init: 0 });
+    let _half: DerivedHandle<u32> = node!(|count| halve(*count.get()), { init: 0 });
 
     // Fields: a host-node with any number of sub-nodes, reached as the fields of a struct.
     let user = node!(x: 4u32, y: 1u32, name: "hiiii", sum: node!(|x, y| x.get() + y.get()));
@@ -96,7 +96,7 @@ async fn main() {
         emit { equal: stored.get() == doubled.get() };                // one output
         emit { value: *stored.get(), note: "just for showcase purposes" }; // or several
     });
-    let _npm_hint: DerivedNode<()> = node!(|mediator.equal| if mediator.equal.get() {
+    let _npm_hint: DerivedHandle<()> = node!(|mediator.equal| if mediator.equal.get() {
         println!("there is an npm package for that, you know");
     });
 
@@ -139,8 +139,6 @@ release; and the access modules for crates built on lithia, each behind its own 
 version of `lithia-core` it belongs to, so depend on `lithia-core` alone, by any name: the macros' expansions
 follow the name your `Cargo.toml` gives it, as `reactive = { package = "lithia-core" }`, or a facade's that
 re-exports it (spec 4.5). Raising the minimum Rust version is a minor release, never a patch.
-One rise is expected: once Rust stabilizes `async gen` blocks and `yield`, `node!` will lower its
-generator bodies to them instead of by hand.
 </details>
 
 ### rust-analyzer
@@ -175,8 +173,8 @@ Other design decisions:
 - Handles are `Send + Sync`, and bodies run on tokio's worker threads. Within one batch of writes,
   propagation is glitch-free: a node reached along two paths runs once, with both inputs updated.
   Batches written concurrently can still meet at such a node; `{ batches: WHOLE }` makes it wait for both.
-- Bodies can `.await` and can `yield` several values in turn, and one that awaits or returns a future is
-  async without `async`. Pending and failed are states of a node, and a panic fails its node, not the
+- Bodies can `.await`, and one that awaits or returns a future is async without `async`; a body with
+  outputs publishes values as it goes with `emit`. Pending and failed are states of a node, and a panic fails its node, not the
   program: `foo.node.state()` and `foo.node.error()` read its state and its last failure apart, and a body
   that depends on one reruns only when it changes.
 - No owners: a node lives while something outside lithia can still make it run. Nodes created inside

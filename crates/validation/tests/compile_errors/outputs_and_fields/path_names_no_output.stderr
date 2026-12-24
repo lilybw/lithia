@@ -1,4 +1,4 @@
-error[E0609]: no field `middle` on type `SubGraph<DerivedNode<()>, __lithia_Subs<DerivedNode<u32>, DerivedNode<{integer}>>>`
+error[E0609]: no field `middle` on type `SubGraph<DerivedHandle<()>, __lithia_Subs<DerivedHandle<u32>, DerivedHandle<{integer}>>>`
   --> tests/compile_errors/outputs_and_fields/path_names_no_output.rs:10:23
    |
 10 |     let _c = node!(|b.middle| *b.middle.get());
@@ -7,7 +7,7 @@ error[E0609]: no field `middle` on type `SubGraph<DerivedNode<()>, __lithia_Subs
    = note: available field is: `node`
    = note: available fields are: `low`, `high`
 
-error[E0609]: no field `middle` on type `&SubGraph<DerivedNode<()>, __lithia_Subs<DerivedNode<u32>, DerivedNode<{integer}>>>`
+error[E0609]: no field `middle` on type `&SubGraph<DerivedHandle<()>, __lithia_Subs<DerivedHandle<u32>, DerivedHandle<{integer}>>>`
   --> tests/compile_errors/outputs_and_fields/path_names_no_output.rs:10:34
    |
 10 |     let _c = node!(|b.middle| *b.middle.get());

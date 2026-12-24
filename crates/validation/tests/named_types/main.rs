@@ -21,15 +21,15 @@ mod runtime;
 mod shapes;
 mod values;
 
-lithia::__linbo_access!("f7dbae09");
+lithia::__linbo_access!("b025d7c6");
 
 use std::any::TypeId;
 use std::fmt::Debug;
 use std::hash::Hash;
 
 use lithia::{
-    Accessor, DerivedNode, ErrorReader, NodeId, Ref, Setter, Site, SourceNode, State, SubGraphType, Unsettable, Views,
-    node,
+    Accessor, DerivedHandle, ErrorReader, NodeId, Ref, Setter, Site, SourceHandle, State, SubGraphType, Unsettable,
+    Views, node,
 };
 
 use shapes::rect::{self, SizeFields};
@@ -61,7 +61,7 @@ async fn derives_given_for_the_values_view_hold_there() {
     let built: derived::OrderDto = derived::OrderDto { id: 1, total: 10, seen: 2, size, part };
     assert!(blank < built && blank == derived::OrderDto { part: Default::default(), ..blank });
     assert_eq!(format!("{blank:?}").split_once(' ').map(|(name, _): (&str, &str)| name), Some("OrderDto"));
-    let n: SourceNode<u32> = node!(2);
+    let n: SourceHandle<u32> = node!(2);
     let order: derived::Order = derived::order(&n);
     let holder: derived::parts::plain::Holder = derived::parts::plain::holder();
     lithia::flush().await;
@@ -90,7 +90,7 @@ async fn a_named_type_is_written_in_signatures_with_its_views() {
     board::move_to(&set, 4);
     lithia::flush().await;
     assert_eq!(board::sum(&view), 12);
-    let x: &SourceNode<u32> = board::x_of(&pos);
+    let x: &SourceHandle<u32> = board::x_of(&pos);
     let x_view: &Accessor<u32> = board::x_of(&view);
     assert_eq!((*x.get(), *x_view.get(), *pos.seen.get()), (4, 4, 4));
 }
@@ -127,7 +127,7 @@ async fn the_values_view_holds_each_pub_sub_nodes_value() {
         TypeId::of::<leaves::DoubledDto>(),
     ];
     let handles: [TypeId; 4] = [
-        TypeId::of::<DerivedNode<u64>>(),
+        TypeId::of::<DerivedHandle<u64>>(),
         TypeId::of::<Accessor<u64>>(),
         TypeId::of::<Unsettable<u64>>(),
         TypeId::of::<u64>(),
@@ -173,19 +173,19 @@ async fn a_named_types_trait_reaches_each_pub_sub_node_of_every_view() {
     let pos: Pos = shapes::pos(1);
     lithia::flush().await;
     let view: PosAccessor = pos.accessor();
-    let (own, read): (&SourceNode<u32>, &Accessor<u32>) = (x_of(&pos), x_of(&view));
+    let (own, read): (&SourceHandle<u32>, &Accessor<u32>) = (x_of(&pos), x_of(&view));
     assert_eq!((*own.get(), *read.get()), (1, 1));
     let set: PosSetter = pos.setter();
     let write: &Setter<u32> = x_of(&set);
     write.set(5);
     let values: PosDto = shapes::values(9);
-    let (x, y): (&u32, &DerivedNode<u32>) = (x_of(&values), pos.y());
+    let (x, y): (&u32, &DerivedHandle<u32>) = (x_of(&values), pos.y());
     lithia::flush().await;
     assert_eq!((*x, *y.get(), *pos.seen().get()), (9, 10, 5));
     // A nested sub-graph's associated type is bound by its own trait, in every view.
     let rect: Rect = shapes::rect();
     lithia::flush().await;
-    let w: &SourceNode<u32> = size_w(&rect);
+    let w: &SourceHandle<u32> = size_w(&rect);
     let dto: shapes::RectDto =
         shapes::RectDto { w: 1, size: rect::SizeDto { w: 3, h: 4 }, label: rect::LabelDto { upper: "W".to_owned() } };
     assert_eq!((*w.get(), *size_w(&rect.accessor()).get(), *size_w(&dto)), (3, 3, 3));
@@ -201,7 +201,7 @@ fn failed_at(error: ErrorReader) -> (&'static str, &'static str) {
 
 #[lithia::test]
 async fn a_named_sites_node_path_is_its_types() {
-    let n: SourceNode<u32> = node!(1);
+    let n: SourceHandle<u32> = node!(1);
     let (failing, held, leafy): (runtime::Failing, runtime::Held, runtime::Leafy) = runtime::failing(&n);
     lithia::flush().await;
     // A named sub-graph's host-node and a nested type's carry their types' names and node paths.
@@ -218,18 +218,18 @@ async fn a_named_sites_node_path_is_its_types() {
 
 #[lithia::test]
 async fn a_named_type_has_its_host_nodes_operations() {
-    let n: SourceNode<u32> = node!(3);
+    let n: SourceHandle<u32> = node!(3);
     let till: Till = shapes::till(&n);
     lithia::flush().await;
-    let host: &DerivedNode<u64> = till.node.handle();
+    let host: &DerivedHandle<u64> = till.node.handle();
     let value: Ref<u64> = till.node.get();
     assert_eq!((*value, *host.get(), *till.coins.get(), *till.r#high.get()), (300, 300, 3, false));
     assert!(till.node.state().get() == State::Ready);
     // A dependency on the named sub-graph, its host-node, and on one of its outputs.
-    let doubled: DerivedNode<u64> = node!(|till| *till.node.get() * 2);
-    let coins: DerivedNode<u32> = node!(|till.coins as coins| *coins.get() + 1);
+    let doubled: DerivedHandle<u64> = node!(|till| *till.node.get() * 2);
+    let coins: DerivedHandle<u32> = node!(|till.coins as coins| *coins.get() + 1);
     // A body capturing the sub-graph reads it as it would an unnamed one; `till` runs before `doubled`.
-    let captured: DerivedNode<bool> = node!(|doubled| *doubled.get() > 0 && *till.r#high.get());
+    let captured: DerivedHandle<bool> = node!(|doubled| *doubled.get() > 0 && *till.r#high.get());
     n.set(12);
     lithia::flush().await;
     assert_eq!((*doubled.get(), *coins.get(), *captured.get()), (2400, 13, true));
@@ -244,7 +244,7 @@ async fn a_named_type_has_its_host_nodes_operations() {
     counter.setter().node.set(());
     assert!(counter.setter().node.try_set(()).is_ok());
     counter.low.set(5);
-    let low: &SourceNode<u32> = &counter.low;
+    let low: &SourceHandle<u32> = &counter.low;
     assert_eq!(*low.get(), 5);
     counter.node.scope();
     assert_eq!(*counter.high.get(), 2);
@@ -252,7 +252,7 @@ async fn a_named_type_has_its_host_nodes_operations() {
 
 #[lithia::test]
 async fn a_named_types_node_is_its_host_node_in_the_views_that_read() {
-    let n: SourceNode<u32> = node!(3);
+    let n: SourceHandle<u32> = node!(3);
     let till: Till = shapes::till(&n);
     lithia::flush().await;
     // The type and its read-only view hold the host-node as `node`, which reads its value and its site.
@@ -261,7 +261,7 @@ async fn a_named_types_node_is_its_host_node_in_the_views_that_read() {
     assert_eq!(till.node.site().path, node_path(&till));
     // Its state and error are its host-node's, and depended on as any node's are.
     assert_eq!((*till.node.state().get(), till.accessor().node.error().get().is_none()), (State::Ready, true));
-    let ready: DerivedNode<bool> = node!(|till.node.state() as state| *state.get() == State::Ready);
+    let ready: DerivedHandle<bool> = node!(|till.node.state() as state| *state.get() == State::Ready);
     lithia::flush().await;
     assert!(*ready.get());
     let counter: Counter = shapes::counter();
@@ -299,9 +299,9 @@ async fn a_named_type_tells_its_name_node_path_and_sub_nodes() {
     let read: shapes::rect::SizeAccessor = rect.accessor().size.clone();
     assert_eq!(*read.w.get(), 3);
 
-    let n: SourceNode<u32> = node!(2);
-    let inside: DerivedNode<u32> = shapes::inside(&n);
-    let stocked: DerivedNode<u32> = shapes::Shop { base: 5 }.stocked(&n);
+    let n: SourceHandle<u32> = node!(2);
+    let inside: DerivedHandle<u32> = shapes::inside(&n);
+    let stocked: DerivedHandle<u32> = shapes::Shop { base: 5 }.stocked(&n);
     lithia::flush().await;
     assert_eq!((*inside.get(), *stocked.get()), (3, 7));
 
@@ -329,13 +329,13 @@ async fn code_generic_over_generated_takes_a_named_sub_graph_and_an_unnamed_one_
 async fn a_field_given_by_name_holds_the_handle_and_type_its_binding_says() {
     let joined: inferred::Joined = inferred::joined(2);
     lithia::flush().await;
-    let start: &SourceNode<u32> = &joined.start;
-    let doubled: &DerivedNode<u32> = &joined.doubled;
-    let twice: &DerivedNode<u32> = &joined.twice;
+    let start: &SourceHandle<u32> = &joined.start;
+    let doubled: &DerivedHandle<u32> = &joined.doubled;
+    let twice: &DerivedHandle<u32> = &joined.twice;
     let read: &Accessor<u32> = &joined.read;
-    let five: &SourceNode<u64> = &joined.five;
+    let five: &SourceHandle<u64> = &joined.five;
     let size: &inferred::Size = &joined.size;
-    let tripled: &DerivedNode<u32> = &joined.tripled;
+    let tripled: &DerivedHandle<u32> = &joined.tripled;
     let (seen, again): (&Accessor<u32>, &Accessor<u32>) = (&joined.seen, &joined.again);
     assert_eq!((*start.get(), *doubled.get(), *twice.get(), *read.get()), (2, 4, 4, 2));
     assert_eq!((*five.get(), *size.h.get(), *tripled.get(), *seen.get(), *again.get()), (5, 4, 6, 2, 2));
@@ -354,10 +354,10 @@ async fn a_field_given_by_name_holds_the_handle_and_type_its_binding_says() {
     assert_eq!(size.node.site().name, "Size");
 
     // A field given an existing derived node holds it as one, where it was taken for a source node.
-    let n: SourceNode<u32> = node!(3);
+    let n: SourceHandle<u32> = node!(3);
     let pos: inferred::Pos = inferred::existing(&n);
     lithia::flush().await;
-    let y: &DerivedNode<u32> = &pos.y;
+    let y: &DerivedHandle<u32> = &pos.y;
     assert_eq!((*pos.x.get(), *y.get()), (1, 6));
     n.set(5);
     lithia::flush().await;
@@ -366,14 +366,14 @@ async fn a_field_given_by_name_holds_the_handle_and_type_its_binding_says() {
 
 #[lithia::test]
 async fn a_field_given_a_reference_holds_a_clone_of_the_handle_it_refers_to() {
-    let n: SourceNode<u32> = node!(2);
-    let doubled: DerivedNode<u32> = node!(|n| *n.get() * 2);
+    let n: SourceHandle<u32> = node!(2);
+    let doubled: DerivedHandle<u32> = node!(|n| *n.get() * 2);
     let joined: inferred::Joined = inferred::joined(1);
     let referenced: inferred::Referenced = inferred::referenced(&n, &doubled, &&doubled, &joined.size);
     lithia::flush().await;
     // Each field is the node referred to, not one made from it: its id, creator and site are the same.
     assert_eq!(format!("{:?}", referenced.n), format!("{n:?}"));
-    let fields: [&DerivedNode<u32>; 5] =
+    let fields: [&DerivedHandle<u32>; 5] =
         [&referenced.derived, &referenced.deep, &referenced.again, &referenced.typed, &referenced.earlier];
     for field in fields {
         assert_eq!(format!("{field:?}"), format!("{doubled:?}"));
@@ -392,18 +392,18 @@ async fn a_field_given_a_reference_holds_a_clone_of_the_handle_it_refers_to() {
 #[lithia::test]
 async fn a_named_leaf_is_its_handles_type_and_its_views_are_those_of_the_handle() {
     let bar: leaves::Bar = leaves::bar();
-    let handle: &SourceNode<u32> = &bar;
+    let handle: &SourceHandle<u32> = &bar;
     assert_eq!((*handle.get(), leaves::read(&bar.accessor())), (5, 5));
     leaves::write(&bar.setter(), 6);
     assert_eq!(board::bar_of(&bar.accessor()), 6);
 
     // A cast and a typed closure say the values' types.
     let (count, doubled): (leaves::Count, leaves::Doubled) = leaves::counted(300);
-    let (count, doubled): (SourceNode<u32>, DerivedNode<u64>) = (count, doubled);
+    let (count, doubled): (SourceHandle<u32>, DerivedHandle<u64>) = (count, doubled);
     lithia::flush().await;
     assert_eq!((*count.get(), *doubled.get()), (300, 600));
 
-    let n: SourceNode<u32> = node!(1);
+    let n: SourceHandle<u32> = node!(1);
     let (arrowed, initial, fetched, seen, keyed, followed): (
         leaves::Arrowed,
         leaves::Initial,
@@ -412,8 +412,8 @@ async fn a_named_leaf_is_its_handles_type_and_its_views_are_those_of_the_handle(
         leaves::Keyed,
         leaves::Followed,
     ) = leaves::others(&n);
-    let _: (&DerivedNode<u32>, &DerivedNode<u32>, &SourceNode<u8>) = (&arrowed, &initial, &fetched);
-    let _: (&Accessor<u32>, &SourceNode<i64>, &DerivedNode<u32>) = (&seen, &keyed, &followed);
+    let _: (&DerivedHandle<u32>, &DerivedHandle<u32>, &SourceHandle<u8>) = (&arrowed, &initial, &fetched);
+    let _: (&Accessor<u32>, &SourceHandle<i64>, &DerivedHandle<u32>) = (&seen, &keyed, &followed);
     n.set(4);
     lithia::flush().await;
     assert_eq!((*arrowed.get(), *initial.get(), *fetched.get(), *seen.get()), (5, 6, 7, 4));
@@ -426,7 +426,7 @@ async fn a_named_leaf_is_its_handles_type_and_its_views_are_those_of_the_handle(
 async fn a_field_holds_a_cast_or_a_named_leaf_given_by_name() {
     let given: leaves::Bar = leaves::bar();
     let casted: leaves::Casted = leaves::casted(70_000, &given);
-    let (low, count, held): (&SourceNode<u32>, &SourceNode<u16>, &SourceNode<u32>) =
+    let (low, count, held): (&SourceHandle<u32>, &SourceHandle<u16>, &SourceHandle<u32>) =
         (&casted.low, &casted.count, &casted.given);
     assert_eq!((*low.get(), *count.get(), *held.get()), (70_000, 4_464, 5));
     // The field holds a clone of the leaf it was given a reference to: the same node.
@@ -460,7 +460,7 @@ async fn a_functions_value_is_named_by_its_return_type() {
     assert_eq!((*wide.h.get(), *narrow.h.get(), *tally.get(), *shelf.items.get()), (11, 2, 4, 3));
     assert_eq!((*now.get(), *later.get()), (true, false));
     let _: (returned::SpotAccessor, returned::ShelfDto) = (wide.accessor(), returned::ShelfDto { items: 3 });
-    assert_eq!(TypeId::of::<returned::Tally>(), TypeId::of::<SourceNode<u64>>());
+    assert_eq!(TypeId::of::<returned::Tally>(), TypeId::of::<SourceHandle<u64>>());
     assert_eq!(TypeId::of::<returned::OpenDto>(), TypeId::of::<bool>());
     // A function's `return`s and its tail are one site, its node path `@return`.
     let spot: &str = "named_types::returned::spot@return";
@@ -470,7 +470,7 @@ async fn a_functions_value_is_named_by_its_return_type() {
 
 #[lithia::test]
 async fn a_field_written_as_a_node_is_named_by_its_outer_and_its_field() {
-    let n: SourceNode<u32> = node!(1);
+    let n: SourceHandle<u32> = node!(1);
     let probe: returned::Probe = returned::probe(&n);
     lithia::flush().await;
     let path: &str = "named_types::returned::probe@return";
@@ -551,7 +551,7 @@ async fn a_field_holds_a_named_type_of_another_module_by_its_path() {
     lithia::flush().await;
     let (m, w, l): (&foreign::other::Elsewhere, &foreign::other::Elsewhere, &foreign::other::Level) =
         (&holds.m, &holds.w, &holds.l);
-    let k: &SourceNode<u16> = &holds.k;
+    let k: &SourceHandle<u16> = &holds.k;
     assert_eq!((*m.a.get(), *w.a.get(), *l.get(), *k.get(), *up.m.a.get()), (1, 2, 3, 3, 4));
     // The view holds the other module's type in the same kind.
     let view: foreign::HoldsAccessor = holds.accessor();
@@ -599,8 +599,8 @@ fn deepest(inner: &runtime::outer::mid::Inner) -> u8 {
 async fn types_nested_three_deep_are_written_by_their_paths() {
     let outer: runtime::Outer = runtime::tree();
     lithia::flush().await;
-    let c: &SourceNode<u8> = &outer.mid.inner.c;
-    let lo: &DerivedNode<u8> = &outer.mid.split.lo;
+    let c: &SourceHandle<u8> = &outer.mid.inner.c;
+    let lo: &DerivedHandle<u8> = &outer.mid.split.lo;
     assert_eq!((*c.get(), deepest(&outer.mid.inner), *lo.get()), (3, 4, 0));
     let view: runtime::OuterAccessor = outer.accessor();
     let inner: &runtime::outer::mid::InnerAccessor = &view.mid.inner;
@@ -626,7 +626,7 @@ async fn each_view_of_a_named_type_names_its_host_node_and_each_sub_node_its_own
     assert_eq!((pos.accessor().node.id(), pos.setter().node.id(), pos.node.handle().id()), (id, id, id));
     assert_ne!(pos.x.id(), id);
     // A derived host-node's set-only view holds no handle of it, yet its `node` names it, and its outputs theirs.
-    let n: SourceNode<u32> = node!(4);
+    let n: SourceHandle<u32> = node!(4);
     let till: Till = shapes::till(&n);
     let set: shapes::TillSetter = till.setter();
     assert_eq!((set.node.id(), set.coins.id(), set.high.id()), (till.node.id(), till.coins.id(), till.high.id()));
@@ -653,7 +653,7 @@ async fn a_named_types_set_only_view_has_a_node_that_only_writes() {
     assert_eq!((set.node.id(), host.id()), (counter.node.id(), counter.node.id()));
     assert_eq!(set.node.subtle_names(), counter.node.subtle_names());
     // A derived host-node's names it by the `Unsettable` it holds, which sets nothing.
-    let n: SourceNode<u32> = node!(4);
+    let n: SourceHandle<u32> = node!(4);
     let till: Till = shapes::till(&n);
     let unset: shapes::TillSetter = till.setter();
     let host: &Unsettable<u64> = unset.node.handle();
@@ -670,7 +670,7 @@ async fn a_named_types_set_only_view_has_a_node_that_only_writes() {
 
 #[lithia::test]
 async fn a_named_types_values_are_read_from_each_view_that_reads_and_written_back_by_its_setter() {
-    let seen: SourceNode<String> = node!("seen".to_owned());
+    let seen: SourceHandle<String> = node!("seen".to_owned());
     let sheet: values::Sheet = values::sheet(&seen);
     lithia::flush().await;
     let expected: values::SheetDto = values::SheetDto {
@@ -702,9 +702,9 @@ async fn a_named_types_values_are_read_from_each_view_that_reads_and_written_bac
 /// `set_values()` writes outside a lithia task too, where it gathers its writes in a batch of their own.
 #[tokio::test(flavor = "multi_thread")]
 async fn set_values_writes_outside_a_lithia_task_too() {
-    let seen: SourceNode<String> = node!(String::new());
+    let seen: SourceHandle<String> = node!(String::new());
     let sheet: values::Sheet = values::sheet(&seen);
-    let (both, runs): (DerivedNode<u32>, std::sync::Arc<std::sync::atomic::AtomicU32>) = values::watched(&sheet);
+    let (both, runs): (DerivedHandle<u32>, std::sync::Arc<std::sync::atomic::AtomicU32>) = values::watched(&sheet);
     lithia::flush().await;
     let before: u32 = runs.load(std::sync::atomic::Ordering::SeqCst);
     let mut written: values::SheetDto = sheet.values();
@@ -716,7 +716,7 @@ async fn set_values_writes_outside_a_lithia_task_too() {
 
 #[lithia::test]
 async fn a_sub_graphs_debug_shows_its_name_and_its_nodes_ids_and_no_value() {
-    let seen: SourceNode<String> = node!("4242424".to_owned());
+    let seen: SourceHandle<String> = node!("4242424".to_owned());
     let sheet: values::Sheet = values::sheet(&seen);
     let ids = |names: &[(&str, NodeId)]| -> String {
         names.iter().map(|(name, id): &(&str, NodeId)| format!("{name}: {id:?}")).collect::<Vec<String>>().join(", ")
@@ -748,7 +748,7 @@ async fn a_sub_graphs_debug_shows_its_name_and_its_nodes_ids_and_no_value() {
 
 #[lithia::test]
 async fn a_sub_graphs_views_convert_from_a_reference_to_it() {
-    let seen: SourceNode<String> = node!(String::new());
+    let seen: SourceHandle<String> = node!(String::new());
     let sheet: values::Sheet = values::sheet(&seen);
     let read: values::SheetAccessor = (&sheet).into();
     let set: values::SheetSetter = values::SheetSetter::from(&sheet);

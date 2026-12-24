@@ -3,7 +3,7 @@
 
 // Only `node!` builds a named type's views of handles: they hold their `node` and sub-nodes in a struct they deref
 // to, so no struct literal, record update or pattern takes them apart or puts them together (spec §4.3).
-use lithia::{SourceNode, node};
+use lithia::{SourceHandle, node};
 
 lithia::types!();
 
@@ -14,7 +14,7 @@ fn make() -> Pos {
 
 fn main() {
     let b: Pos = make();
-    let x: SourceNode<u32> = node!(7u32);
+    let x: SourceHandle<u32> = node!(7u32);
     let _ = Pos { node: b.node, x, size: b.size };
     let _ = Pos { x: node!(8u32), ..make() };
     let PosSetter { x: _, .. } = make().setter();

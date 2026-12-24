@@ -4,7 +4,7 @@
 //! A plain source node allocates what `lithia::__private::NODE_ALLOCATIONS` says, so the scaling benchmark's
 //! baselines, built from it, keep a node's shape as the engine changes.
 
-use lithia::SourceNode;
+use lithia::SourceHandle;
 use lithia_bench::measure::{ALLOCATOR, Allocator, allocations};
 use lithia_bench::workloads::{self, current_thread, lithia_task};
 
@@ -16,7 +16,7 @@ fn a_plain_source_allocates_what_node_allocations_says() {
     const WARM: u64 = 10;
     const NODES: u64 = 1_000;
     let (made, bytes): (u64, u64) = current_thread().block_on(lithia_task(async {
-        let mut kept: Vec<SourceNode<u64>> = Vec::with_capacity((WARM + NODES) as usize);
+        let mut kept: Vec<SourceHandle<u64>> = Vec::with_capacity((WARM + NODES) as usize);
         kept.extend((0..WARM).map(workloads::source));
         allocations::start();
         kept.extend((WARM..WARM + NODES).map(workloads::source));

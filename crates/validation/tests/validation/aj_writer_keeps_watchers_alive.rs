@@ -3,14 +3,14 @@
 
 //! Case AJ: a writer keeps its target's watchers alive (spec §10.1).
 
-use lithia::{SourceNode, node};
+use lithia::{SourceHandle, node};
 
 #[lithia::test]
 async fn case_aj_a_writer_keeps_its_targets_watcher_alive() {
-    let seen: SourceNode<i32> = node!(0);
+    let seen: SourceHandle<i32> = node!(0);
     let base: usize = lithia::testing::live_nodes().await;
-    let a: SourceNode<i32> = node!(1);
-    let x: SourceNode<i32> = node!(0);
+    let a: SourceHandle<i32> = node!(1);
+    let x: SourceHandle<i32> = node!(0);
     node!(|a| x.set(*a.get() * 10)); // writes `x` while `a` is held
     node!(|x| seen.set(*x.get())); // `x`'s watcher, without a handle
     lithia::flush().await;

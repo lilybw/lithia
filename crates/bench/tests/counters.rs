@@ -3,7 +3,7 @@
 
 //! The runner's `--counters` against the trace events lithia emits as it lets go (spec §10.1, §12).
 
-use lithia::{DerivedNode, SourceNode, node};
+use lithia::{DerivedHandle, SourceHandle, node};
 use lithia_bench::measure::counters::{self, Counts};
 use lithia_bench::workloads::{self, lifetimes, lithia_task};
 
@@ -14,13 +14,13 @@ const RISES: u64 = 10;
 
 /// Lets go of a hub's effects, of a loop through a trial, and anchors a supported node from zero.
 async fn let_go_of_everything() {
-    let hub: SourceNode<u64> = workloads::source(0);
+    let hub: SourceHandle<u64> = workloads::source(0);
     lifetimes::supported(&hub, None, WATCHERS);
     lithia::flush().await;
     drop(hub); // its fall lets go of every effect, which writes nothing: no trial
-    let x: SourceNode<u64> = node!(0);
-    let d: DerivedNode<u64> = node!(|x| *x.get() + 1);
-    let w: DerivedNode<()> = node!(|d| {
+    let x: SourceHandle<u64> = node!(0);
+    let d: DerivedHandle<u64> = node!(|x| *x.get() + 1);
+    let w: DerivedHandle<()> = node!(|d| {
         if *d.get() > 5 {
             x.set(0);
         }

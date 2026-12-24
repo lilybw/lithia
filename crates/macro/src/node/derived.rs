@@ -14,7 +14,7 @@ use syn::{Expr, ExprClosure, Ident, Pat, Type};
 
 use lithia_parsing::diagnostics::PARAM;
 use lithia_parsing::hosted::{DepPath, OutputSpec};
-use lithia_parsing::syntax::{YieldScan, awaits, body_stmts, combine, never_completes, scan_yields, ungroup_all};
+use lithia_parsing::syntax::{YieldScan, awaits, body_stmts, combine, never_completes, refuse_yield, ungroup_all};
 
 use super::emit::{Analysis, analyse, by_reference, capture_take, self_clone, session_begin, session_end, unpack};
 use super::hosted::{
@@ -25,7 +25,7 @@ use super::lower_emits_expr;
 use super::options::Chains;
 use super::reads::DerefReads;
 use super::target::{Target, unit_tail};
-use super::yields::{LowerYield, typed_future};
+use super::typed_future;
 use crate::captures::{CaptureClass, RewriteSelf};
 
 /// The handle a dependency path names, as the body would write it, and the span an error about it points at: `b.c`,
@@ -119,8 +119,8 @@ fn dependencies(closure: &ExprClosure, paths: &[DepPath], plain: Option<&Vec<Str
     Ok(Dependencies { params, checks, plain, tokens })
 }
 
-/// A derived node's body as its closure runs it: reads dereferenced, yields and emits lowered, `self` renamed,
-/// and the captures it takes, with whether it is async, a generator, `move` and never pending where it emits.
+/// A derived node's body as its closure runs it: reads dereferenced, emits lowered, `self` renamed, and the
+/// captures it takes, with whether it is async, `move` and never pending where it emits.
 struct Body {
     tokens: TokenStream,
     /// The body as written, an async block's own block where the body is one.
@@ -128,7 +128,6 @@ struct Body {
     is_async: bool,
     /// Whether nothing written says if it is async, so its value's type decides (spec §3.1).
     by_type: bool,
-    generator: bool,
     moved: bool,
     never: HashSet<String>,
     captured: Vec<Ident>,
@@ -163,35 +162,27 @@ fn body(
 ) -> syn::Result<Body> {
     let (written, is_async): (Expr, bool) = written_body(closure);
     let moved: bool = closure.capture.is_some();
-    let yielded: Option<Span> = scan_yields(|scan: &mut YieldScan| scan.visit_expr(&written))?;
-    let generator: bool = yielded.is_some();
+    refuse_yield(|scan: &mut YieldScan| scan.visit_expr(&written))?;
     let parenthesized: bool = matches!(ungroup_all(&written), Expr::Paren(_));
     // Where neither `async`, an async block nor an `.await` says, and no type is written, the value's type decides
     // whether the body is async; a body in parentheses keeps its value as it is (spec §3.1).
-    let by_type: bool = !is_async
-        && !generator
-        && !parenthesized
-        && host.is_none()
-        && matches!(closure.output, syn::ReturnType::Default);
+    let by_type: bool =
+        !is_async && !parenthesized && host.is_none() && matches!(closure.output, syn::ReturnType::Default);
     // A body in parentheses, as a struct literal must be (spec §3.7), is spliced without them.
     let mut body: Expr = match ungroup_all(&written) {
         Expr::Paren(paren) => (*paren.expr).clone(),
         _ => written.clone(),
     };
     DerefReads::new(&deps.plain, paths).visit_expr_mut(&mut body);
-    if generator {
-        LowerYield.visit_expr_mut(&mut body);
-    }
-    let never: HashSet<String> =
-        if is_async || generator { HashSet::new() } else { never_pending(&top_stmts(&written)) };
-    lower_emits_expr(&mut body, outputs, yielded, key)?;
+    let never: HashSet<String> = if is_async { HashSet::new() } else { never_pending(&top_stmts(&written)) };
+    lower_emits_expr(&mut body, outputs, key)?;
     let Analysis { names: captured, classes, self_class }: Analysis = analyse(&written);
     if self_class.is_some() && !moved {
         RewriteSelf.visit_expr_mut(&mut body);
     }
     // An async body's value is its future's output, which the closure's type cannot name: it is
     // taken as the node's own type where it stands, so a mismatch points at it (spec §3.7).
-    if let (Some(ty), true, false) = (host, is_async, generator) {
+    if let (Some(ty), true) = (host, is_async) {
         typed_tail(&mut body, ty);
     }
     if target.unit_host()
@@ -207,7 +198,7 @@ fn body(
         }
         _ => body.to_token_stream(),
     };
-    Ok(Body { tokens, written, is_async, by_type, generator, moved, never, captured, classes, self_class })
+    Ok(Body { tokens, written, is_async, by_type, moved, never, captured, classes, self_class })
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -246,7 +237,7 @@ pub(super) fn expand_derived(
         kept.push(format_ident!("__self"));
     }
     let (begin, end): (TokenStream, TokenStream) = (session_begin(), session_end());
-    let create: TokenStream = if !body.is_async && !body.generator {
+    let create: TokenStream = if !body.is_async {
         let call: TokenStream = sync_call(closure, &body, &kept, host, outputs, holds, init, &chains.create, target);
         quote! {
             #begin
@@ -422,7 +413,7 @@ fn by_type_call(
     }
 }
 
-/// The creation call of an async body or a generator, whose captures live in one Arc, cloned once per run.
+/// The creation call of an async body, whose captures live in one Arc, cloned once per run.
 #[allow(clippy::too_many_arguments)]
 fn async_call(
     closure: &ExprClosure,
@@ -437,30 +428,6 @@ fn async_call(
     let lithia: TokenStream = crate::krate::lithia();
     let unpacked: TokenStream = unpack(kept);
     let body_tokens: &TokenStream = &body.tokens;
-    if body.generator {
-        // A generator's `-> T`, or its own type `: T`, is the type of its items.
-        let item: TokenStream = match (&closure.output, host) {
-            (syn::ReturnType::Type(_, ty), _) => ty.to_token_stream(),
-            (syn::ReturnType::Default, Some(ty)) => ty.to_token_stream(),
-            (syn::ReturnType::Default, None) => quote!(_),
-        };
-        return quote! {
-            #lithia::__private::derived_gen(
-                &__LITHIA_SITE,
-                &__lithia_deps,
-                &__lithia_captured,
-                #init,
-                move |__lithia_y: #lithia::__private::Yielder<#item>| {
-                    let __lithia_caps = ::std::sync::Arc::clone(&__lithia_caps);
-                    async move {
-                        #unpacked
-                        #body_tokens
-                    }
-                },
-                #options,
-            )
-        };
-    }
     if let Some(outputs) = outputs {
         let ty: Option<TokenStream> = match host {
             Some(ty) => Some(ty.to_token_stream()),

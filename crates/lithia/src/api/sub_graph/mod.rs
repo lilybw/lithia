@@ -11,12 +11,14 @@ use std::ops::Deref;
 
 use crate::api::handle::changes::Changes;
 use crate::api::handle::node_of::{NodeOf, TraceableOrigin};
-use crate::api::handle::{Accessor, DerivedNode, Dispose, NodeHandle, Readable, Reflow, Setter, SourceNode, Writable};
+use crate::api::handle::{
+    Accessor, DerivedHandle, Dispose, NodeHandle, Readable, Reflow, Setter, SourceHandle, Writable,
+};
 use crate::engine::graph::ids::NodeId;
 use crate::{DisposedError, NodeValue, Ref, SetError};
 
 /// A host-node's handle `N`, held by its `node`, and its sub-nodes `F`, a struct `node!` defines, reached by `Deref`.
-/// `let rect = node!(w: 2u32, h: 3u32); rect.w.set(4); rect.node.set(()); let w: &SourceNode<u32> = &rect.w;`
+/// `let rect = node!(w: 2u32, h: 3u32); rect.w.set(4); rect.node.set(()); let w: &SourceHandle<u32> = &rect.w;`
 pub struct SubGraph<N, F> {
     /// The host-node, the sub-graph's reserved sub-node: everything about the node itself ([spec §3.3], [§3.7]).
     ///
@@ -111,7 +113,7 @@ impl<K> crate::expand::keyed::HandleId for Unsettable<K> {
     }
 }
 
-impl<K: NodeValue> HandleViews for SourceNode<K> {
+impl<K: NodeValue> HandleViews for SourceHandle<K> {
     type Accessor = Accessor<K>;
     type Setter = Setter<K>;
     fn accessor_view(&self) -> Accessor<K> {
@@ -123,7 +125,7 @@ impl<K: NodeValue> HandleViews for SourceNode<K> {
 }
 
 // A read-only view holds a derived node as its `Accessor`, which neither disposes, reflows nor scopes it (spec §3.3).
-impl<K: NodeValue> HandleViews for DerivedNode<K> {
+impl<K: NodeValue> HandleViews for DerivedHandle<K> {
     type Accessor = Accessor<K>;
     type Setter = Unsettable<K>;
     fn accessor_view(&self) -> Accessor<K> {
@@ -328,7 +330,7 @@ impl<N: Readable, F: SubNodes> SubGraph<N, F> {
     }
 }
 
-impl<K: NodeValue, F: SubNodes> Writable for SubGraph<SourceNode<K>, F> {
+impl<K: NodeValue, F: SubNodes> Writable for SubGraph<SourceHandle<K>, F> {
     type Value = K;
 
     #[track_caller]

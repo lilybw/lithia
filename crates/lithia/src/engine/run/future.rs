@@ -18,13 +18,12 @@ use crate::engine::graph::epoch::Tokens;
 use crate::engine::graph::header::Header;
 use crate::engine::graph::ids::{RunId, Stamp};
 use crate::engine::graph::node::{
-    AsyncFn, Body, BodyAndComparator, BoxFut, CommitOrigin, Displaced, GenFn, NodeRef, RunnableTyped, SyncFn,
-    WeakNodeRef, commit, land_item,
+    AsyncFn, Body, BodyAndComparator, BoxFut, CommitOrigin, Displaced, NodeRef, RunnableTyped, SyncFn, WeakNodeRef,
+    commit, land_item,
 };
 use crate::engine::protocol::batch::Batch;
 use crate::engine::protocol::lifecycle::{PollOutcome, RunEnd};
 use crate::engine::run::control::RunControl;
-use crate::engine::run::yielder::Yielder;
 use crate::engine::sync::MutexGuard;
 use crate::engine::word::ValueCell;
 use crate::engine::{context, protocol};
@@ -32,7 +31,7 @@ use crate::engine::{context, protocol};
 /// A panic's payload, as `catch_unwind` returns it.
 pub(crate) type PanicPayload = Box<dyn Any + Send>;
 
-/// One poll of a body: an item, the end of a generator, or not yet.
+/// One poll of a body: its item, its end without one, or not yet.
 pub(super) type Polled<K> = Poll<Option<K>>;
 /// The body a plain call takes: a synchronous one, one of another kind, or none once disposed.
 type PlainBody<K> = Option<Result<SyncFn<K>, ()>>;
@@ -57,8 +56,6 @@ pub(super) enum RunState<K: NodeValue> {
     Sync(SyncFn<K>),
     /// An async body or an async source block, which ends with its item.
     Item(BoxFut<K>),
-    /// A generator, whose items go out through its yielder.
-    Items(BoxFut<()>),
     /// Ended, aborted or never started.
     Done,
 }
@@ -107,16 +104,9 @@ fn stop<K: NodeValue>(state: &mut RunState<K>) {
 
 /// Builds the run's state from the node's body, and takes its comparator, both under one lock; a keyed refresh
 /// replacing them afterwards reaches the next run (spec §10.1, Keyed nodes).
-fn prepare<K: NodeValue>(
-    node: &RunnableTyped<K>,
-    shared: &Arc<RunControl>,
-    equals: &mut Option<Equals<K>>,
-) -> RunState<K> {
+fn prepare<K: NodeValue>(node: &RunnableTyped<K>, equals: &mut Option<Equals<K>>) -> RunState<K> {
     let mut code: MutexGuard<'_, BodyAndComparator<K>> = node.code.lock();
     equals.clone_from(&code.equals);
-    let yielder = |equals: &Option<Equals<K>>| -> Yielder<K> {
-        Yielder { shared: shared.clone(), equals: equals.clone(), item: std::marker::PhantomData }
-    };
     match code.body.as_ref() {
         Some(Body::Sync(f)) => return RunState::Sync(f.clone()),
         // The bodies' futures are boxed already; their output is mapped as they are polled.
@@ -125,19 +115,10 @@ fn prepare<K: NodeValue>(
             drop(code);
             return RunState::Item(f());
         }
-        Some(Body::Gen(f)) => {
-            let f: GenFn<K> = f.clone();
-            drop(code);
-            return RunState::Items(f(yielder(equals)));
-        }
         _ => {}
     }
     match code.body.take() {
         Some(Body::Once(future)) => RunState::Item(future),
-        Some(Body::OnceGen(start)) => {
-            drop(code);
-            RunState::Items(start(yielder(equals)))
-        }
         _ => RunState::Done,
     }
 }
@@ -213,7 +194,7 @@ impl<K: NodeValue> RunFuture<K> {
         };
         let shared: &Arc<RunControl> = control(frame);
         // Only a run that can suspend is woken: a synchronous body ends within its first poll.
-        if matches!(state, RunState::Item(_) | RunState::Items(_)) {
+        if matches!(state, RunState::Item(_)) {
             shared.set_waker(cx.waker());
         }
         // A lent reference outlives this poll; an upgraded one drops as it returns (spec §10.1).
@@ -234,7 +215,7 @@ impl<K: NodeValue> RunFuture<K> {
                 }
             }
             let prepared: Result<RunState<K>, PanicPayload> =
-                context::entered(frame, || catch_unwind(AssertUnwindSafe(|| prepare(typed, shared, equals))));
+                context::entered(frame, || catch_unwind(AssertUnwindSafe(|| prepare(typed, equals))));
             match prepared {
                 Ok(prepared) => *state = prepared,
                 Err(panic) => {
@@ -252,7 +233,7 @@ impl<K: NodeValue> RunFuture<K> {
             // What building the state recorded is dropped, never delivered with the poll's batch.
             drop(frame.take_recorded());
             // A cancel before this point finds no waker; the check after the poll catches it.
-            if matches!(state, RunState::Item(_) | RunState::Items(_)) {
+            if matches!(state, RunState::Item(_)) {
                 shared.set_waker(cx.waker());
             }
         } else if shared.is_cancelled() {
@@ -265,13 +246,12 @@ impl<K: NodeValue> RunFuture<K> {
         let outcome: PollOutcome = poll_body(frame, node, typed, shared, equals.as_ref(), || match &mut *state {
             RunState::Sync(f) => Poll::Ready(Some(f())),
             RunState::Item(future) => future.as_mut().poll(cx).map(Some),
-            RunState::Items(future) => future.as_mut().poll(cx).map(|()| None),
             RunState::Init | RunState::Started | RunState::Done => Poll::Ready(None),
         });
         let mut batch: Option<Batch> = frame.take_recorded();
         *polls = polls.saturating_add(1);
         let ended: bool = matches!(outcome, PollOutcome::Ended | PollOutcome::Panicked(_));
-        if ended || *polls >= 2 || matches!(outcome, PollOutcome::Yielded) {
+        if ended || *polls >= 2 {
             node.header().diag.under_way.store(true, Ordering::Release);
         }
         if ended {
@@ -365,13 +345,7 @@ fn poll_body<K: NodeValue>(
                 Ok(()) => PollOutcome::Suspended,
                 Err(panic) => PollOutcome::Panicked(panic_message(&*panic)),
             },
-            Ok(Poll::Pending) => {
-                if shared.yielded.swap(false, Ordering::SeqCst) {
-                    PollOutcome::Yielded
-                } else {
-                    PollOutcome::Suspended
-                }
-            }
+            Ok(Poll::Pending) => PollOutcome::Suspended,
             Err(panic) => PollOutcome::Panicked(panic_message(&*panic)),
         }
     })
@@ -523,7 +497,7 @@ pub(crate) fn publish<K: NodeValue>(
 mod tests {
     use super::*;
     use crate::Readable;
-    use crate::api::handle::{DerivedNode, SourceNode};
+    use crate::api::handle::{DerivedHandle, SourceHandle};
     use crate::api::options::{Options, Policies};
     use crate::api::site::{Site, SiteCounter};
     use crate::engine::graph::node::TypedNodeRef;
@@ -540,7 +514,7 @@ mod tests {
     static SITE: Site = Site::__new(file!(), line!(), column!(), module_path!(), here, "node", "", "", &HELD);
 
     /// A child of `parent` with the synchronous body `body`.
-    fn child<R: Readable>(parent: &R, body: impl Fn() -> u32 + Send + Sync + 'static) -> DerivedNode<u32> {
+    fn child<R: Readable>(parent: &R, body: impl Fn() -> u32 + Send + Sync + 'static) -> DerivedHandle<u32> {
         derived(
             &SITE,
             &[node_ref(parent)],
@@ -557,16 +531,16 @@ mod tests {
         let runtime: tokio::runtime::Runtime =
             tokio::runtime::Builder::new_multi_thread().worker_threads(1).enable_all().build().expect("a runtime");
         runtime.block_on(async {
-            let input: SourceNode<u32> =
+            let input: SourceHandle<u32> =
                 source(&SITE, 0, Options::new(Policies::new()), |_: DefaultComparator<u32>| None);
             let runs: Arc<Mutex<u32>> = Arc::new(Mutex::new(0));
             let counted: Arc<Mutex<u32>> = runs.clone();
-            let first: DerivedNode<u32> = child(&input, move || {
+            let first: DerivedHandle<u32> = child(&input, move || {
                 let mut count: MutexGuard<'_, u32> = counted.lock();
                 *count += 1;
                 *count
             });
-            let second: DerivedNode<u32> = child(&first, || 0);
+            let second: DerivedHandle<u32> = child(&first, || 0);
             crate::api::free::flush().await;
             // Its header still says synchronous, so `first`'s run hands it to the fast path, which
             // calls it plainly until it finds the body suspends.
@@ -586,5 +560,29 @@ mod tests {
             assert_eq!(*runs.lock(), 2, "`first` ran at creation and on the write");
             assert_eq!(*second.get(), 7, "the suspended body's item was published");
         });
+    }
+
+    #[test]
+    fn a_frame_gives_back_its_runs_control_for_the_next_run_only_if_nothing_else_holds_it() {
+        let scope: std::sync::Arc<crate::engine::graph::scope::Scope> = crate::engine::graph::scope::Scope::new();
+        let fresh = || -> Arc<RunControl> {
+            Arc::new(RunControl::new(
+                std::sync::Weak::<crate::engine::graph::parts::SyncDerivedRecord<u32>>::new(),
+                None,
+                scope.clone(),
+                RunId::NONE,
+            ))
+        };
+        let control: Arc<RunControl> = fresh();
+        let address: *const RunControl = Arc::as_ptr(&control);
+        let back: Option<Arc<RunControl>> = reusable(Frame::new(Target::Run(control)));
+        assert_eq!(
+            back.map(|shared: Arc<RunControl>| Arc::as_ptr(&shared)),
+            Some(address),
+            "the sole holder gets it back"
+        );
+        let held: Arc<RunControl> = fresh();
+        assert!(reusable(Frame::new(Target::Run(held.clone()))).is_none(), "a control another holds is not reused");
+        assert!(reusable(Frame::new(Target::Scope(scope.clone()))).is_none(), "a scope's frame has no run");
     }
 }

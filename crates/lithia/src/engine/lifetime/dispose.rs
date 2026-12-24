@@ -146,3 +146,27 @@ fn teardown(node: &NodeRef) -> Vec<NodeRef> {
     drop(me);
     linked
 }
+
+#[cfg(all(test, not(lithia_loom)))]
+mod tests {
+    use super::*;
+    use crate::engine::fixtures::{reader_with, source};
+
+    #[test]
+    fn a_ghost_parent_is_found_among_a_nodes_parents_by_its_id() {
+        let input: crate::api::handle::SourceHandle<u32> = source();
+        let other: crate::api::handle::SourceHandle<u32> = source();
+        let (reader, _runtime): (crate::api::handle::DerivedHandle<u32>, tokio::runtime::Runtime) =
+            reader_with(&input, crate::api::options::resilience::COMPLETE);
+        let (parent, child): (NodeRef, NodeRef) = (input.node.erased(), reader.node.erased());
+        let stranger: NodeRef = other.node.erased();
+        let (parent_id, stranger_id): (NodeId, NodeId) = (parent.header().id, stranger.header().id);
+        assert!(!is_ghost_parent(&child, parent_id), "a live parent");
+        assert!(!is_ghost_parent(&child, stranger_id), "no parent at all");
+        stranger.header().phase.fetch_or(phase::GHOST, std::sync::atomic::Ordering::SeqCst);
+        assert!(!is_ghost_parent(&child, stranger_id), "a ghost that is no parent of it");
+        parent.header().phase.fetch_or(phase::GHOST, std::sync::atomic::Ordering::SeqCst);
+        assert!(is_ghost_parent(&child, parent_id), "a ghost parent");
+        assert!(!is_ghost_parent(&parent, parent_id), "a node with no parents");
+    }
+}

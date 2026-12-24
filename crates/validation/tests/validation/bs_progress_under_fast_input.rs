@@ -5,12 +5,12 @@
 
 use std::time::Duration;
 
-use lithia::{DerivedNode, SourceNode, node};
+use lithia::{DerivedHandle, SourceHandle, node};
 
 #[lithia::test]
 async fn case_bs_progress_under_fast_input() {
-    let input: SourceNode<u32> = node!(0);
-    let slow: DerivedNode<u32> = node!(async |input| {
+    let input: SourceHandle<u32> = node!(0);
+    let slow: DerivedHandle<u32> = node!(async |input| {
         let value: u32 = *input.get();
         tokio::time::sleep(Duration::from_millis(8)).await;
         value

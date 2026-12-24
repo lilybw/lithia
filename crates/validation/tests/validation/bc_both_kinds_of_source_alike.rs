@@ -3,27 +3,27 @@
 
 //! Case BC: a plain source node and an async source block behave alike (spec §8, §10.1).
 
-use lithia::{DerivedNode, SourceNode, node};
+use lithia::{DerivedHandle, SourceHandle, node};
 
 #[lithia::test]
 async fn case_bc_both_kinds_of_source_alike() {
-    let seen: SourceNode<u32> = node!(0);
-    let tick: SourceNode<u32> = node!(0);
+    let seen: SourceHandle<u32> = node!(0);
+    let tick: SourceHandle<u32> = node!(0);
     let base: usize = lithia::testing::live_nodes().await;
     node!(1u32);
     node!(async { 1u32 });
     lithia::flush().await;
     assert_eq!(lithia::testing::live_nodes().await, base, "discarded at the top level, both are freed");
     {
-        let plain: SourceNode<u32> = node!(2);
-        let block: SourceNode<u32> = node!(async { 3u32 });
+        let plain: SourceHandle<u32> = node!(2);
+        let block: SourceHandle<u32> = node!(async { 3u32 });
         node!(|plain| seen.set(*plain.get()));
         node!(|block| seen.set(*block.get()));
         lithia::testing::settled(&block).await;
         assert_eq!(lithia::testing::live_nodes().await, base + 4);
     }
     assert_eq!(lithia::testing::live_nodes().await, base, "their handles gone, both free their watchers");
-    let creator: DerivedNode<()> = node!(|tick| {
+    let creator: DerivedHandle<()> = node!(|tick| {
         let _ = tick.get();
         node!(4u32);
         node!(async { 5u32 });

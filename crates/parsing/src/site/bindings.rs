@@ -96,7 +96,7 @@ pub struct Bound {
     pub position: Position,
     /// What binds it.
     pub by: BoundBy,
-    /// Its type as written, `DerivedNode<u32>`: a `let`'s or a parameter's, or a field's value's.
+    /// Its type as written, `DerivedHandle<u32>`: a `let`'s or a parameter's, or a field's value's.
     pub ty: Option<String>,
     /// What it is bound to.
     pub init: Init,

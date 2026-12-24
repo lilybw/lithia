@@ -6,7 +6,7 @@
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use lithia::{DerivedNode, SourceNode, node};
+use lithia::{DerivedHandle, SourceHandle, node};
 use lithia_test::until;
 
 use crate::common::{FIRST_RUN, bump};
@@ -17,12 +17,12 @@ async fn case_ar_creations_under_a_disposed_body() {
     let (go_tx, go_rx): (std::sync::mpsc::Sender<()>, std::sync::mpsc::Receiver<()>) = std::sync::mpsc::channel();
     let (in_tx, in_rx): (std::sync::mpsc::Sender<()>, std::sync::mpsc::Receiver<()>) = std::sync::mpsc::channel();
     let go_rx: Arc<Mutex<std::sync::mpsc::Receiver<()>>> = Arc::new(Mutex::new(go_rx));
-    let free_runs: SourceNode<u32> = node!(0);
-    let held_runs: SourceNode<u32> = node!(0);
-    let slot: SourceNode<Option<DerivedNode<()>>> = node!(None);
-    let k: SourceNode<u32> = node!(1);
+    let free_runs: SourceHandle<u32> = node!(0);
+    let held_runs: SourceHandle<u32> = node!(0);
+    let slot: SourceHandle<Option<DerivedHandle<()>>> = node!(None);
+    let k: SourceHandle<u32> = node!(1);
     let line: u32 = line!() + 5;
-    let body: DerivedNode<()> = node!(|k| {
+    let body: DerivedHandle<()> = node!(|k| {
         let _ = k.get();
         let _ = in_tx.send(());
         let _ = go_rx.lock().unwrap().recv(); // blocks until the test has disposed the node

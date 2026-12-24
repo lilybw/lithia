@@ -6,7 +6,7 @@
 
 use std::time::{Duration, Instant};
 
-use lithia::{DerivedNode, SourceNode, node};
+use lithia::{DerivedHandle, SourceHandle, node};
 
 /// Nodes in the chain below the reader.
 const SIZES: [u64; 3] = [100, 1_000, 10_000];
@@ -19,12 +19,12 @@ const ROUND: Duration = Duration::from_millis(100);
 #[lithia::main(tokio::main(flavor = "current_thread"))]
 async fn main() {
     for size in SIZES {
-        let source: SourceNode<u64> = node!(0);
+        let source: SourceHandle<u64> = node!(0);
         // No written value reaches the threshold, so the reader keeps 0 and nothing below it runs.
-        let reader: DerivedNode<u64> = node!(|source| u64::from(*source.get() > u64::MAX / 2));
-        let mut tail: DerivedNode<u64> = reader.clone();
+        let reader: DerivedHandle<u64> = node!(|source| u64::from(*source.get() > u64::MAX / 2));
+        let mut tail: DerivedHandle<u64> = reader.clone();
         for _ in 0..size {
-            let previous: DerivedNode<u64> = tail.clone();
+            let previous: DerivedHandle<u64> = tail.clone();
             tail = node!(|previous| *previous.get() + 1);
         }
         lithia::flush().await;

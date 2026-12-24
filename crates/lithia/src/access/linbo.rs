@@ -4,16 +4,16 @@
 //! What linbo reaches of lithia: the hook through which it reaches a named type's `pub` subtles, each by its path, its
 //! role and its handle in the view visited (spec §4.3; §7.6, Access). Not lithia's API: renamed whenever it changes.
 
-use crate::api::handle::{Accessor, DerivedNode, Setter, SourceNode};
+use crate::api::handle::{Accessor, DerivedHandle, Setter, SourceHandle};
 use crate::api::sub_graph::Unsettable;
 use crate::api::value::NodeValue;
 
 /// A subtle's role in its named type: the handle its own view holds it by, whatever the view visited holds.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum SubtleRole {
-    /// A source node, `SourceNode<T>` in the type itself.
+    /// A source node's handle, `SourceHandle<T>` in the type itself.
     Source,
-    /// A derived node, `DerivedNode<T>`.
+    /// A derived node's handle, `DerivedHandle<T>`.
     Derived,
     /// An accessor, `Accessor<T>`.
     Accessor,
@@ -22,13 +22,13 @@ pub enum SubtleRole {
 /// What visits a named type's `pub` subtles: one method per handle a view holds, each given the subtle's path of
 /// names from the type down, `["size", "w"]`, its role, and its handle; each does nothing unless written.
 pub trait SubtleVisitor {
-    /// A subtle the view holds as a `SourceNode`.
-    fn source<T: NodeValue>(&mut self, path: &[&'static str], role: SubtleRole, node: &SourceNode<T>) {
+    /// A subtle the view holds as a `SourceHandle`.
+    fn source<T: NodeValue>(&mut self, path: &[&'static str], role: SubtleRole, node: &SourceHandle<T>) {
         let _ = (path, role, node);
     }
 
-    /// A subtle the view holds as a `DerivedNode`.
-    fn derived<T: NodeValue>(&mut self, path: &[&'static str], role: SubtleRole, node: &DerivedNode<T>) {
+    /// A subtle the view holds as a `DerivedHandle`.
+    fn derived<T: NodeValue>(&mut self, path: &[&'static str], role: SubtleRole, node: &DerivedHandle<T>) {
         let _ = (path, role, node);
     }
 
@@ -54,13 +54,13 @@ pub trait SubtleHandle {
     fn visit_handle<V: SubtleVisitor>(&self, path: &[&'static str], role: SubtleRole, visitor: &mut V);
 }
 
-impl<T: NodeValue> SubtleHandle for SourceNode<T> {
+impl<T: NodeValue> SubtleHandle for SourceHandle<T> {
     fn visit_handle<V: SubtleVisitor>(&self, path: &[&'static str], role: SubtleRole, visitor: &mut V) {
         visitor.source(path, role, self);
     }
 }
 
-impl<T: NodeValue> SubtleHandle for DerivedNode<T> {
+impl<T: NodeValue> SubtleHandle for DerivedHandle<T> {
     fn visit_handle<V: SubtleVisitor>(&self, path: &[&'static str], role: SubtleRole, visitor: &mut V) {
         visitor.derived(path, role, self);
     }

@@ -5,16 +5,16 @@
 
 use std::time::Duration;
 
-use lithia::{DerivedNode, SourceNode, node};
+use lithia::{DerivedHandle, SourceHandle, node};
 
 #[lithia::test]
 async fn case_u_loader_feeds_its_creator() {
     let base: usize = lithia::testing::live_nodes().await;
-    let id: SourceNode<u32> = node!(1);
-    let cache: SourceNode<Option<String>> = node!(None, { equals: lithia::eq });
-    let view: DerivedNode<(String, Option<DerivedNode<()>>)> = node!(|id, cache| {
+    let id: SourceHandle<u32> = node!(1);
+    let cache: SourceHandle<Option<String>> = node!(None, { equals: lithia::eq });
+    let view: DerivedHandle<(String, Option<DerivedHandle<()>>)> = node!(|id, cache| {
         let current: Option<String> = (*cache.get()).clone();
-        let loader: Option<DerivedNode<()>> = match current.as_ref() {
+        let loader: Option<DerivedHandle<()>> = match current.as_ref() {
             Some(_) => None,
             None => Some(node!(async |id| {
                 tokio::time::sleep(Duration::from_millis(10)).await;

@@ -56,7 +56,7 @@ PHASES: list[tuple[str, str]] = [
     ("epoch tokens", r"lithia::(engine::)?graph::epoch::Tokens|<lithia::(engine::)?graph::epoch::Epoch>::(close|open|sub)|fast_path::close_later"
                      r"|SmallVec<\[\(alloc::sync::Arc<lithia::(engine::)?graph::epoch::Epoch>, u32\); 2\]>"),
     ("flush and scope wait", r"lithia::api::(free::)?flush|Scope>::wait_settled|wait_subtree|tokio::sync::notify"),
-    ("write: delivery and framing walk", r"(handles|api::handle)::SourceNode<.*>>::(set|modify|try_modify|update)|(Node|Place)<.*?>>::write|deliver::deliver_outside|deliver::deliver$"
+    ("write: delivery and framing walk", r"(handles|api::handle)::(SourceNode|SourceHandle)<.*>>::(set|modify|try_modify|update)|(Node|Place)<.*?>>::write|deliver::deliver_outside|deliver::deliver$"
                                          r"|deliver::deliver_into|propagate::frame|Sched>::open_entry|deliver::deliver_framed|frame_child"
                                          r"|wave_under_way|chain_root|written_children|upgrade_nodes|upgrade_sorted"),
     ("value storage and equality", r"Node<.*?>>::publish|Node<.*?>>::commit|Displaced|arc_swap|read_or_panic|Readable|ArcCell|stamp_version"),

@@ -444,7 +444,7 @@ MUTATIONS: list[Mutation] = [
         "P8", "A suspended async run's pending never stabilized, so a reader of the state never sees an async cell "
         "pending",
         "crates/lithia/src/engine/protocol/lifecycle.rs",
-        "                if matches!(outcome, PollOutcome::Yielded | PollOutcome::Suspended) {\n                    header.show_pending();\n",
+        "                if matches!(outcome, PollOutcome::Suspended) {\n                    header.show_pending();\n",
         "                if false {\n                    header.show_pending();\n",
         "edge", "a_reader_of_the_state_sees_an_async_cell_pending_then_ready",
     ),
@@ -774,9 +774,9 @@ MUTATIONS: list[Mutation] = [
         "parsing", "a_field_its_file_says_too_little_of_names_why_and_the_fix",
     ),
     Mutation(
-        "N25", "`DerivedNode<T>` written at a field taken for its value's type", "crates/parsing/src/layout.rs",
-        "        \"DerivedNode\" => Role::Derived,\n",
-        "        \"DerivedNode\" => return None,\n",
+        "N25", "`DerivedHandle<T>` written at a field taken for its value's type", "crates/parsing/src/layout.rs",
+        "        \"DerivedHandle\" => Role::Derived,\n",
+        "        \"DerivedHandle\" => return None,\n",
         "parsing", "a_field_its_file_says_too_little_of_names_why_and_the_fix",
     ),
     Mutation(
@@ -939,7 +939,7 @@ MUTATIONS: list[Mutation] = [
         "N48", "The values' view holding a derived sub-node as its node, as the read-only view does, not as its value",
         "crates/macro/src/types/define.rs",
         "        (ViewKind::Dto, _) => value.clone(),\n",
-        "        (ViewKind::Dto, Role::Derived) => quote!(::lithia::DerivedNode<#value>),\n        (ViewKind::Dto, _) => value.clone(),\n",
+        "        (ViewKind::Dto, Role::Derived) => quote!(::lithia::DerivedHandle<#value>),\n        (ViewKind::Dto, _) => value.clone(),\n",
         "macro", "every_view_holds_each_sub_node_as_its_role_takes_it_there",
     ),
     Mutation(
@@ -1241,8 +1241,8 @@ MUTATIONS: list[Mutation] = [
     Mutation(
         "E1", "A suspending poll's emits leave a run that took over epochs protected",
         "crates/lithia/src/engine/protocol/lifecycle.rs",
-        "matches!(outcome, PollOutcome::Yielded) || (matches!(outcome, PollOutcome::Suspended) && own_stamp.is_some())",
-        "matches!(outcome, PollOutcome::Yielded)",
+        "let published: bool = matches!(outcome, PollOutcome::Suspended) && own_stamp.is_some();",
+        "let published: bool = false;",
         "edge", "an_emit_ends_the_protection_of_a_run_that_took_over",
     ),
     Mutation(
@@ -1541,10 +1541,10 @@ MUTATIONS: list[Mutation] = [
         "macro", "a_visibility_given_goes_on_every_type_trait_module_and_re_export_as_spelled_where_each_stands",
     ),
     Mutation(
-        "N97", "A named type's read-only view holding a derived sub-node as its `DerivedNode`, which disposes, reflows "
-        "and scopes it", "crates/macro/src/types/define.rs",
-        "        (ViewKind::Own, Role::Derived) => quote!(#lithia::DerivedNode<#value>),\n",
-        "        (ViewKind::Own | ViewKind::Accessor, Role::Derived) => quote!(#lithia::DerivedNode<#value>),\n",
+        "N97", "A named type's read-only view holding a derived sub-node as its `DerivedHandle`, which disposes, "
+        "reflows and scopes it", "crates/macro/src/types/define.rs",
+        "        (ViewKind::Own, Role::Derived) => quote!(#lithia::DerivedHandle<#value>),\n",
+        "        (ViewKind::Own | ViewKind::Accessor, Role::Derived) => quote!(#lithia::DerivedHandle<#value>),\n",
         "macro", "every_view_holds_each_sub_node_as_its_role_takes_it_there",
     ),
     Mutation(
@@ -1577,6 +1577,13 @@ MUTATIONS: list[Mutation] = [
         "    if node.header().reads_given() && !same_reads(node.header(), masks) {\n",
         "    if false && node.header().reads_given() && !same_reads(node.header(), masks) {\n",
         "edge", "a_keyed_node_with_equal_captures_a_crate_gives_other_masks_is_made_anew",
+    ),
+    Mutation(
+        "N120", "A duplicate key reported by the lookup and again as the fresh node joins its creator",
+        "crates/lithia/src/engine/protocol/reclaim.rs",
+        "        if duplicate && found.is_some() {\n",
+        "        if duplicate {\n",
+        "edge", "a_run_that_makes_two_nodes_with_one_key_at_one_site_is_warned_once",
     ),
     Mutation(
         "T8", "A test's timer thread sleeping out its whole limit, one sleeping thread kept per test that ended",

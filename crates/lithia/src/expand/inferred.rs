@@ -8,7 +8,7 @@ use std::future::Future;
 use std::marker::PhantomData;
 use std::sync::Arc;
 
-use crate::api::handle::{DerivedNode, NodeHandle};
+use crate::api::handle::{DerivedHandle, NodeHandle};
 use crate::api::options::{KeyOption, Options};
 use crate::expand::capture::Captured;
 use crate::expand::create::{derived, derived_async};
@@ -115,7 +115,7 @@ impl KeepsReturnedValue {
         body: B,
         options: Options<K, Key>,
         implicit: PickEquals<K>,
-    ) -> DerivedNode<K>
+    ) -> DerivedHandle<K>
     where
         K: NodeValue,
         Key: KeyOption,
@@ -137,7 +137,7 @@ impl KeepsReturnedValue {
         options: Options<K, Key>,
         implicit: PickEquals<K>,
         outputs: O,
-    ) -> DerivedNode<K>
+    ) -> DerivedHandle<K>
     where
         K: NodeValue,
         Key: KeyOption,
@@ -161,7 +161,7 @@ impl AwaitsReturnedFuture {
         body: B,
         options: Options<K, Key>,
         implicit: PickEquals<K>,
-    ) -> DerivedNode<K>
+    ) -> DerivedHandle<K>
     where
         K: NodeValue,
         Key: KeyOption,
@@ -190,7 +190,7 @@ impl AwaitsReturnedFuture {
         options: Options<K, Key>,
         implicit: PickEquals<K>,
         outputs: O,
-    ) -> DerivedNode<K>
+    ) -> DerivedHandle<K>
     where
         K: NodeValue,
         Key: KeyOption,

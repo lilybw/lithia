@@ -4,7 +4,7 @@
 //! Types given derives by `types!(…)`, on the structs of the views they name, nested ones too: a derive for every view
 //! skips the handles' own `Clone` and `Debug`, and the values derive what their fields have, another module's included.
 
-use lithia::{SourceNode, node};
+use lithia::{SourceHandle, node};
 
 lithia::types!(#[derive(Clone, Debug)], Dto: #[derive(Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Default)]);
 
@@ -42,8 +42,8 @@ pub mod parts {
 }
 
 /// A sub-graph of every role, a nested one, and a field of another module's type that derives alike.
-pub fn order(n: &SourceNode<u32>) -> Order {
-    let n: SourceNode<u32> = n.clone();
+pub fn order(n: &SourceHandle<u32>) -> Order {
+    let n: SourceHandle<u32> = n.clone();
     let part: parts::Part = parts::part(3);
     let order: Order = node!(
         pub id: u32 = 1,

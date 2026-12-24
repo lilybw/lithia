@@ -5,14 +5,14 @@
 
 use std::time::Duration;
 
-use lithia::{DerivedNode, SourceNode, State, node};
+use lithia::{DerivedHandle, SourceHandle, State, node};
 
 #[test]
 fn a_run_whose_runtime_shut_down_fails_its_node() {
     let runtime: tokio::runtime::Runtime = tokio::runtime::Runtime::new().unwrap();
-    let (n, sleepy): (SourceNode<u32>, DerivedNode<u32>) = runtime.block_on(async {
-        let n: SourceNode<u32> = node!(1);
-        let sleepy: DerivedNode<u32> = node!(async |n| {
+    let (n, sleepy): (SourceHandle<u32>, DerivedHandle<u32>) = runtime.block_on(async {
+        let n: SourceHandle<u32> = node!(1);
+        let sleepy: DerivedHandle<u32> = node!(async |n| {
             tokio::time::sleep(Duration::from_secs(60)).await;
             *n.get()
         });
@@ -31,13 +31,13 @@ fn a_run_whose_runtime_shut_down_fails_its_node() {
 #[test]
 fn a_runtime_shutting_down_fails_the_strict_children_of_its_runs() {
     let runtime: tokio::runtime::Runtime = tokio::runtime::Runtime::new().unwrap();
-    let (n, sleepy, strict): (SourceNode<u32>, DerivedNode<u32>, DerivedNode<u32>) = runtime.block_on(async {
-        let n: SourceNode<u32> = node!(1);
-        let sleepy: DerivedNode<u32> = node!(async |n| {
+    let (n, sleepy, strict): (SourceHandle<u32>, DerivedHandle<u32>, DerivedHandle<u32>) = runtime.block_on(async {
+        let n: SourceHandle<u32> = node!(1);
+        let sleepy: DerivedHandle<u32> = node!(async |n| {
             tokio::time::sleep(Duration::from_secs(60)).await;
             *n.get()
         });
-        let strict: DerivedNode<u32> = node!(|sleepy| *sleepy.get(), { resilience: NONE });
+        let strict: DerivedHandle<u32> = node!(|sleepy| *sleepy.get(), { resilience: NONE });
         for _ in 0..500 {
             // Until sleepy suspends and strict has run on its item.
             if strict.node.state().get() == State::Ready {
@@ -60,16 +60,16 @@ fn a_runtime_shutting_down_fails_the_strict_children_of_its_runs() {
 
 #[test]
 fn a_derived_node_needs_a_runtime() {
-    let n: SourceNode<u32> = node!(1); // source nodes need none
-    let created: std::thread::Result<DerivedNode<u32>> =
+    let n: SourceHandle<u32> = node!(1); // source nodes need none
+    let created: std::thread::Result<DerivedHandle<u32>> =
         std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| node!(|n| *n.get())));
     assert!(created.is_err(), "as tokio::spawn would, creation without a runtime panics");
 }
 
 #[lithia::test(tokio::test(flavor = "current_thread"))]
 async fn the_current_thread_flavour_works() {
-    let a: SourceNode<u32> = node!(2);
-    let squared: DerivedNode<u32> = node!(|a| *a.get() * *a.get());
+    let a: SourceHandle<u32> = node!(2);
+    let squared: DerivedHandle<u32> = node!(|a| *a.get() * *a.get());
     lithia::flush().await;
     a.set(3);
     lithia::flush().await;
@@ -78,9 +78,9 @@ async fn the_current_thread_flavour_works() {
 
 #[lithia::test(tokio::test(flavor = "multi_thread", worker_threads = 1))]
 async fn spawn_blocking_outside_bodies_delivers_in_the_caller_scope() {
-    let a: SourceNode<u32> = node!(0);
-    let doubled: DerivedNode<u32> = node!(|a| *a.get() * 2);
-    let writer: SourceNode<u32> = a.clone();
+    let a: SourceHandle<u32> = node!(0);
+    let doubled: DerivedHandle<u32> = node!(|a| *a.get() * 2);
+    let writer: SourceHandle<u32> = a.clone();
     lithia::spawn_blocking(move || writer.set(21)).await.unwrap();
     lithia::flush().await;
     assert_eq!(*doubled.get(), 42);
@@ -91,8 +91,8 @@ async fn a_wide_fan_out_runs_every_child_once_per_write() {
     // More ready children than the workers' runner tasks hold, so they are packed (spec §11.4, step 4).
     const WIDTH: usize = 1000;
     let runs: std::sync::Arc<std::sync::atomic::AtomicUsize> = Default::default();
-    let hub: SourceNode<u64> = node!(0);
-    let children: Vec<DerivedNode<u64>> = (0..WIDTH)
+    let hub: SourceHandle<u64> = node!(0);
+    let children: Vec<DerivedHandle<u64>> = (0..WIDTH)
         .map(|_| {
             let runs: std::sync::Arc<std::sync::atomic::AtomicUsize> = runs.clone();
             node!(|hub| {
@@ -105,7 +105,7 @@ async fn a_wide_fan_out_runs_every_child_once_per_write() {
     for round in 1..=3u64 {
         hub.set(round);
         lithia::flush().await;
-        assert!(children.iter().all(|child: &DerivedNode<u64>| *child.get() == round * 2));
+        assert!(children.iter().all(|child: &DerivedHandle<u64>| *child.get() == round * 2));
     }
     assert_eq!(runs.load(std::sync::atomic::Ordering::SeqCst), 4 * WIDTH, "first runs and three writes");
 }
@@ -113,11 +113,11 @@ async fn a_wide_fan_out_runs_every_child_once_per_write() {
 #[lithia::test(tokio::test(flavor = "multi_thread", worker_threads = 2))]
 async fn a_chain_longer_than_one_task_runs_in_order() {
     // Past one task's budget the chain goes on in another task, still in order.
-    let source: SourceNode<u64> = node!(0);
-    let mut tail: DerivedNode<u64> = node!(|source| *source.get() + 1);
-    let mut chain: Vec<DerivedNode<u64>> = Vec::new();
+    let source: SourceHandle<u64> = node!(0);
+    let mut tail: DerivedHandle<u64> = node!(|source| *source.get() + 1);
+    let mut chain: Vec<DerivedHandle<u64>> = Vec::new();
     for _ in 1..300 {
-        let previous: DerivedNode<u64> = tail.clone();
+        let previous: DerivedHandle<u64> = tail.clone();
         chain.push(previous.clone());
         tail = node!(|previous| *previous.get() + 1);
     }
@@ -131,14 +131,14 @@ async fn a_chain_longer_than_one_task_runs_in_order() {
 
 #[lithia::test(tokio::test(flavor = "multi_thread", worker_threads = 2))]
 async fn a_panic_on_the_fast_path_fails_only_its_node() {
-    let a: SourceNode<u32> = node!(1);
-    let p: DerivedNode<u32> = node!(|a| {
+    let a: SourceHandle<u32> = node!(1);
+    let p: DerivedHandle<u32> = node!(|a| {
         assert!(*a.get() != 2, "two is refused");
         *a.get() * 10
     });
-    let q: DerivedNode<u32> = node!(|p| *p.get() + 1);
-    let s: DerivedNode<u32> = node!(|a| *a.get() + 100);
-    let t: DerivedNode<u32> = node!(|s| *s.get() * 2);
+    let q: DerivedHandle<u32> = node!(|p| *p.get() + 1);
+    let s: DerivedHandle<u32> = node!(|a| *a.get() + 100);
+    let t: DerivedHandle<u32> = node!(|s| *s.get() * 2);
     lithia::flush().await;
     a.set(2);
     lithia::flush().await;
@@ -156,11 +156,11 @@ fn bodies_run_on_their_own_runtime_on_the_fast_path_too() {
     fn record(
         runtime: &tokio::runtime::Runtime,
         on_a: bool,
-        parent: &DerivedNode<u32>,
+        parent: &DerivedHandle<u32>,
         seen: &Seen,
-    ) -> DerivedNode<u32> {
+    ) -> DerivedHandle<u32> {
         let seen: Seen = seen.clone();
-        let parent: DerivedNode<u32> = parent.clone();
+        let parent: DerivedHandle<u32> = parent.clone();
         runtime.block_on(async {
             node!(|parent| {
                 seen.lock().unwrap().push((*on_a, tokio::runtime::Handle::current().id()));
@@ -174,10 +174,10 @@ fn bodies_run_on_their_own_runtime_on_the_fast_path_too() {
         tokio::runtime::Builder::new_multi_thread().worker_threads(2).enable_all().build().unwrap();
     let (a_id, b_id): (tokio::runtime::Id, tokio::runtime::Id) = (rt_a.handle().id(), rt_b.handle().id());
     let seen: Seen = Default::default();
-    let hub: SourceNode<u32> = rt_a.block_on(async { node!(0) });
-    let top: DerivedNode<u32> = rt_a.block_on(async { node!(|hub| *hub.get()) });
+    let hub: SourceHandle<u32> = rt_a.block_on(async { node!(0) });
+    let top: DerivedHandle<u32> = rt_a.block_on(async { node!(|hub| *hub.get()) });
     // Children of one node, half on each runtime: a run on one runtime readies runs of both.
-    let children: Vec<DerivedNode<u32>> = (0..40)
+    let children: Vec<DerivedHandle<u32>> = (0..40)
         .map(
             |i: usize| {
                 if i.is_multiple_of(2) { record(&rt_a, true, &top, &seen) } else { record(&rt_b, false, &top, &seen) }
@@ -185,8 +185,8 @@ fn bodies_run_on_their_own_runtime_on_the_fast_path_too() {
         )
         .collect();
     // And a chain crossing over, one run at a time.
-    let middle: DerivedNode<u32> = rt_a.block_on(async { node!(|hub| *hub.get() + 1) });
-    let across: DerivedNode<u32> = record(&rt_b, false, &middle, &seen);
+    let middle: DerivedHandle<u32> = rt_a.block_on(async { node!(|hub| *hub.get() + 1) });
+    let across: DerivedHandle<u32> = record(&rt_b, false, &middle, &seen);
     rt_a.block_on(async { lithia::flush().await });
     rt_b.block_on(async { lithia::flush().await });
     rt_a.block_on(async {
@@ -194,7 +194,7 @@ fn bodies_run_on_their_own_runtime_on_the_fast_path_too() {
         lithia::flush().await;
     });
     rt_b.block_on(async { lithia::flush().await });
-    assert!(children.iter().all(|child: &DerivedNode<u32>| *child.get() == 5));
+    assert!(children.iter().all(|child: &DerivedHandle<u32>| *child.get() == 5));
     assert_eq!(*across.get(), 6);
     let seen: Vec<(bool, tokio::runtime::Id)> = seen.lock().unwrap().clone();
     assert!(seen.len() >= 40, "every child ran for the write");
@@ -206,9 +206,9 @@ fn ready_runs_packed_for_a_runtime_that_shuts_down_fail_like_runs() {
     // A runtime with no thread of its own polls nothing outside `block_on`, so the runner tasks
     // a write packs stay queued until it shuts down.
     let runtime: tokio::runtime::Runtime = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
-    let (hub, children): (SourceNode<u32>, Vec<DerivedNode<u32>>) = runtime.block_on(async {
-        let hub: SourceNode<u32> = node!(1);
-        let children: Vec<DerivedNode<u32>> = (0..40).map(|_| node!(|hub| *hub.get())).collect();
+    let (hub, children): (SourceHandle<u32>, Vec<DerivedHandle<u32>>) = runtime.block_on(async {
+        let hub: SourceHandle<u32> = node!(1);
+        let children: Vec<DerivedHandle<u32>> = (0..40).map(|_| node!(|hub| *hub.get())).collect();
         lithia::flush().await;
         (hub, children)
     });
@@ -225,10 +225,10 @@ fn ready_runs_packed_for_a_runtime_that_shuts_down_fail_like_runs() {
 
 #[lithia::test(tokio::test(flavor = "multi_thread", worker_threads = 2))]
 async fn a_body_blocking_on_flush_does_not_wait_for_its_own_poll_to_end() {
-    let input: SourceNode<u32> = node!(0);
-    let out: SourceNode<u32> = node!(0);
-    let doubled: DerivedNode<u32> = node!(|out| *out.get() * 2);
-    let _blocker: DerivedNode<()> = node!(|input| {
+    let input: SourceHandle<u32> = node!(0);
+    let out: SourceHandle<u32> = node!(0);
+    let doubled: DerivedHandle<u32> = node!(|out| *out.get() * 2);
+    let _blocker: DerivedHandle<()> = node!(|input| {
         let value: u32 = *input.get();
         if value > 0 {
             out.set(value);
@@ -250,13 +250,13 @@ type Threads = std::sync::Arc<std::sync::Mutex<Vec<std::thread::ThreadId>>>;
 #[lithia::test(tokio::test(flavor = "multi_thread", worker_threads = 2))]
 async fn a_flush_runs_the_synchronous_runs_its_write_readies_on_its_own_thread() {
     let threads: Threads = Threads::default();
-    let a: SourceNode<u32> = node!(0);
+    let a: SourceHandle<u32> = node!(0);
     let (seen_b, seen_c): (Threads, Threads) = (threads.clone(), threads.clone());
-    let b: DerivedNode<u32> = node!(|a| {
+    let b: DerivedHandle<u32> = node!(|a| {
         seen_b.lock().unwrap().push(std::thread::current().id());
         *a.get() + 1
     });
-    let c: DerivedNode<u32> = node!(|b| {
+    let c: DerivedHandle<u32> = node!(|b| {
         seen_c.lock().unwrap().push(std::thread::current().id());
         *b.get() * 10
     });
@@ -331,9 +331,9 @@ enum Write {
 /// behind it, and once the gate opens it returns and they run (spec §11, §11.4 step 4).
 async fn held_behind_a_blocked_body(write: Write) {
     let gate: std::sync::Arc<Gate> = std::sync::Arc::default();
-    let a: SourceNode<u32> = node!(0);
-    let siblings: Vec<DerivedNode<u32>> = (0..3)
-        .map(|_: u32| -> DerivedNode<u32> {
+    let a: SourceHandle<u32> = node!(0);
+    let siblings: Vec<DerivedHandle<u32>> = (0..3)
+        .map(|_: u32| -> DerivedHandle<u32> {
             let gate: std::sync::Arc<Gate> = gate.clone();
             node!(|a| {
                 let round: u32 = *a.get();
@@ -353,7 +353,7 @@ async fn held_behind_a_blocked_body(write: Write) {
                 lithia::flush().await;
             }
             Write::Ended => {
-                let input: SourceNode<u32> = a.clone();
+                let input: SourceHandle<u32> = a.clone();
                 lithia::spawn(async move {
                     input.set(round);
                 })
@@ -364,7 +364,7 @@ async fn held_behind_a_blocked_body(write: Write) {
                 }
             }
         }
-        let values: Vec<u32> = siblings.iter().map(|sibling: &DerivedNode<u32>| *sibling.get()).collect();
+        let values: Vec<u32> = siblings.iter().map(|sibling: &DerivedHandle<u32>| *sibling.get()).collect();
         assert_eq!(values, [round; 3], "every sibling runs once the blocked body returns");
     }
     opener.join().unwrap();
@@ -407,9 +407,9 @@ async fn poll_once(flush: &mut Flush) -> std::task::Poll<()> {
 #[lithia::test(tokio::test(flavor = "multi_thread", worker_threads = 2))]
 async fn a_flush_yields_once_its_budget_is_spent_and_keeps_its_runs() {
     let threads: Threads = Threads::default();
-    let a: SourceNode<u32> = node!(0);
-    let first: DerivedNode<u32> = node!(|a| *a.get());
-    let tail: DerivedNode<u32> = (0..300).fold(first, |prev: DerivedNode<u32>, _: u32| -> DerivedNode<u32> {
+    let a: SourceHandle<u32> = node!(0);
+    let first: DerivedHandle<u32> = node!(|a| *a.get());
+    let tail: DerivedHandle<u32> = (0..300).fold(first, |prev: DerivedHandle<u32>, _: u32| -> DerivedHandle<u32> {
         let seen: Threads = threads.clone();
         node!(|prev| {
             seen.lock().unwrap().push(std::thread::current().id());
@@ -426,7 +426,7 @@ async fn a_flush_yields_once_its_budget_is_spent_and_keeps_its_runs() {
     assert_eq!(*tail.get(), 301);
     let here: std::thread::ThreadId = std::thread::current().id();
     let ran: Vec<std::thread::ThreadId> = threads.lock().unwrap().clone();
-    assert_eq!(ran, vec![here; 300], "the writer goes on with the runs it keeps across a yield");
+    assert_eq!(ran, vec![here; 300], "the writer goes on with the runs it keeps once it has yielded");
     // Dropped while it holds a run, it hands the run on.
     a.set(2);
     let mut dropped: Flush = Box::pin(lithia::flush());
@@ -468,7 +468,7 @@ fn runs_a_runner_task_under_main_holds_behind_a_blocked_body_run_once_it_returns
 
 #[lithia::test]
 async fn a_test_may_return_a_result() -> Result<(), String> {
-    let n: SourceNode<u32> = node!(1);
+    let n: SourceHandle<u32> = node!(1);
     lithia::testing::settled(&n).await;
     if *n.get() == 1 { Ok(()) } else { Err(format!("read {}", n.get())) }
 }
@@ -527,8 +527,8 @@ fn values_drop_on_their_own_nodes_runtime() {
             self.0.lock().unwrap().push((self.1, on));
         }
     }
-    fn watch(runtime: &tokio::runtime::Runtime, on_a: bool, hub: &SourceNode<u32>, seen: &Seen) {
-        let (hub, seen): (SourceNode<u32>, Seen) = (hub.clone(), seen.clone());
+    fn watch(runtime: &tokio::runtime::Runtime, on_a: bool, hub: &SourceHandle<u32>, seen: &Seen) {
+        let (hub, seen): (SourceHandle<u32>, Seen) = (hub.clone(), seen.clone());
         runtime.block_on(async {
             let init: DropsOn = DropsOn(seen.clone(), on_a);
             node!(
@@ -546,7 +546,7 @@ fn values_drop_on_their_own_nodes_runtime() {
         tokio::runtime::Builder::new_multi_thread().worker_threads(2).enable_all().build().unwrap();
     let (a_id, b_id): (tokio::runtime::Id, tokio::runtime::Id) = (rt_a.handle().id(), rt_b.handle().id());
     let seen: Seen = Default::default();
-    let hub: SourceNode<u32> = rt_a.block_on(async { node!(0) });
+    let hub: SourceHandle<u32> = rt_a.block_on(async { node!(0) });
     for i in 0..16 {
         watch(if i % 2 == 0 { &rt_a } else { &rt_b }, i % 2 == 0, &hub, &seen);
     }
@@ -587,7 +587,7 @@ fn plain_sources_drop_their_values_on_their_own_runtime() {
         tokio::runtime::Builder::new_multi_thread().worker_threads(2).enable_all().build().unwrap();
     let b_id: tokio::runtime::Id = rt_b.handle().id();
     let seen: Seen = Default::default();
-    let source: SourceNode<DropsOn> = rt_b.block_on(async { node!(DropsOn(seen.clone()), { no_equals }) });
+    let source: SourceHandle<DropsOn> = rt_b.block_on(async { node!(DropsOn(seen.clone()), { no_equals }) });
     rt_a.block_on(async {
         source.set(DropsOn(seen.clone())); // the first value drops on the source's runtime, B
         drop(source); // and so does the second

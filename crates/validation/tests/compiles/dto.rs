@@ -8,7 +8,7 @@
 
 use std::fmt::Debug;
 
-use lithia::{SubGraphType, SourceNode, Views, node};
+use lithia::{SubGraphType, SourceHandle, Views, node};
 
 lithia::types!();
 
@@ -17,8 +17,8 @@ pub struct Opaque;
 
 /// A sub-graph with a sub-node of each role, a sub-graph given by name, a nested one and an `Opaque`, and sub-nodes
 /// that are not `pub`, a nested sub-graph among them.
-fn make(n: &SourceNode<u32>) -> Order {
-    let n: SourceNode<u32> = n.clone();
+fn make(n: &SourceHandle<u32>) -> Order {
+    let n: SourceHandle<u32> = n.clone();
     let size: Size = node!(pub w: 3u8);
     let order: Order = node!(
         pub id: u32 = 1,
@@ -52,7 +52,7 @@ fn dto_of<V: Views>(_: &V) -> fn(&V::Dto) -> &V::Dto {
 
 #[lithia::main]
 async fn main() {
-    let n: SourceNode<u32> = node!(2);
+    let n: SourceHandle<u32> = node!(2);
     let order: Order = make(&n);
     let label: order::LabelDto = order::LabelDto { upper: "#1".to_owned() };
     let built: OrderDto =

@@ -3,7 +3,7 @@
 
 //! Case AV: support returns through a handle a body sends out, and passes through a node let go of (spec §10.1).
 
-use lithia::{Accessor, DerivedNode, SourceNode, node};
+use lithia::{Accessor, DerivedHandle, SourceHandle, node};
 use lithia_test::until;
 use tokio::sync::mpsc;
 
@@ -12,19 +12,22 @@ type Sent = (Accessor<u32>, Accessor<u32>);
 
 #[lithia::test]
 async fn case_av_support_returns_through_a_sent_handle() {
-    let trigger: SourceNode<bool> = node!(false);
-    let (w1_seen, w2_seen, below_seen): (SourceNode<u32>, SourceNode<u32>, SourceNode<u32>) =
+    let trigger: SourceHandle<bool> = node!(false);
+    let (w1_seen, w2_seen, below_seen): (SourceHandle<u32>, SourceHandle<u32>, SourceHandle<u32>) =
         (node!(0), node!(0), node!(0));
     let (feed, mut fed): (mpsc::UnboundedSender<u32>, mpsc::UnboundedReceiver<u32>) = mpsc::unbounded_channel();
     let (out, mut sent): (mpsc::UnboundedSender<Sent>, mpsc::UnboundedReceiver<Sent>) = mpsc::unbounded_channel();
     let base: usize = lithia::testing::live_nodes().await;
-    let x: SourceNode<u32> = node!(async move {
+    // A feed: the output's handle alone holds its host-node.
+    let x: SourceHandle<u32> = node!((value) async move {
         while let Some(value) = fed.recv().await {
-            yield value;
+            emit { value };
         }
-    });
+    })
+    .value
+    .clone();
     node!(|x| w1_seen.set(*x.get()));
-    let m: DerivedNode<u32> = node!(|x| *x.get() * 10);
+    let m: DerivedHandle<u32> = node!(|x| *x.get() * 10);
     node!(|trigger| {
         if *trigger.get() {
             let _ = out.send((x.accessor(), m.accessor())); // reads `x` and `m` only
@@ -38,7 +41,7 @@ async fn case_av_support_returns_through_a_sent_handle() {
     trigger.set(true);
     let (xa, ma): (Accessor<u32>, Accessor<u32>) = sent.recv().await.unwrap();
     node!(|xa| w2_seen.set(*xa.get()));
-    let s: SourceNode<u32> = node!(0);
+    let s: SourceHandle<u32> = node!(0);
     node!(|ma, s| below_seen.set(*ma.get() + *s.get()));
     drop(ma);
     lithia::flush().await;

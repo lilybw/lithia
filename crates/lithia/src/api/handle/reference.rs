@@ -425,11 +425,31 @@ mod tests {
         assert!(name == "lithia" && "lithia" == name && name == *"lithia" && *"lithia" == name);
         let owned: String = "lithia".to_string();
         assert!(name == owned && owned == name && name != "lithion");
+        // Each way round, a string that differs is unequal.
+        assert!(name != *"lithion" && "lithion" != name && *"lithion" != name);
         assert!(rows == vec![1, 2] && vec![1, 2] == rows && rows < vec![1, 3] && vec![1] < rows);
         assert!(none == None && None == none && none < Some(0) && Some(0) > none);
         let not_a_number: f64 = f64::NAN;
         let nan: Ref<f64> = Ref::new(Arc::new(not_a_number));
         assert!(nan != not_a_number && not_a_number != nan && nan.partial_cmp(&0.0).is_none());
+    }
+
+    #[test]
+    fn a_value_is_shared_once_a_reader_beside_the_cell_and_the_ref_holds_it() {
+        let value: Arc<u32> = Arc::new(7);
+        // The cell's reference and this one.
+        let read: Ref<u32> = Ref::new(Arc::clone(&value));
+        drop(value);
+        let cell: Arc<u32> = match &read.repr {
+            super::Repr::Shared(arc) => Arc::clone(arc),
+            super::Repr::Word(_) => unreachable!(),
+        };
+        assert!(!Ref::shared(&read), "the cell and the ref");
+        let reader: Ref<u32> = read.clone();
+        assert!(Ref::shared(&read), "a reader besides");
+        drop((reader, cell));
+        assert!(!Ref::shared(&read));
+        assert!(!Ref::shared(&Ref::<u64>::word(Word::of::<u64>(1))), "a word is never shared");
     }
 
     #[test]

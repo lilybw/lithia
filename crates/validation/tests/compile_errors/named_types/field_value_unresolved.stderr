@@ -1,10 +1,10 @@
-error: `made` does not say which node the field `y` holds: `made`, at $DIR/tests/compile_errors/named_types/field_value_unresolved.rs:17:9, is bound to a value lithia does not read; write its handle's type, as `y: DerivedNode<T> = made`, or for a source node its value's, `y: T = made`
+error: `made` does not say which node the field `y` holds: `made`, at $DIR/tests/compile_errors/named_types/field_value_unresolved.rs:17:9, is bound to a value lithia does not read; write its handle's type, as `y: DerivedHandle<T> = made`, or for a source node its value's, `y: T = made`
   --> tests/compile_errors/named_types/field_value_unresolved.rs:18:35
    |
 18 |     let pos: Pos = node!(x: 1u32, y: made, z: nowhere);
    |                                   ^
 
-error: `nowhere` does not say which node the field `z` holds: no `let`, parameter or field before it binds `nowhere` in its item; write its handle's type, as `z: DerivedNode<T> = nowhere`, or for a source node its value's, `z: T = nowhere`
+error: `nowhere` does not say which node the field `z` holds: no `let`, parameter or field before it binds `nowhere` in its item; write its handle's type, as `z: DerivedHandle<T> = nowhere`, or for a source node its value's, `z: T = nowhere`
   --> tests/compile_errors/named_types/field_value_unresolved.rs:18:44
    |
 18 |     let pos: Pos = node!(x: 1u32, y: made, z: nowhere);

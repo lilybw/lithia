@@ -1,4 +1,4 @@
-error: `Bar` is a name this module imports, `other::Bar`, at $DIR/tests/compile_errors/named_types/name_of_an_import.rs:16:13, and the `let` of the `node!` at $DIR/tests/compile_errors/named_types/name_of_an_import.rs:21:20 names it: lithia defines the types of nodes itself, so write the handle in place of `Bar`, as `let bar: SourceNode<u32> = …`, or give the `node!` a name of its own, and `lithia::types!()` defines its type
+error: `Bar` is a name this module imports, `other::Bar`, at $DIR/tests/compile_errors/named_types/name_of_an_import.rs:16:13, and the `let` of the `node!` at $DIR/tests/compile_errors/named_types/name_of_an_import.rs:21:20 names it: lithia defines the types of nodes itself, so write the handle in place of `Bar`, as `let bar: SourceHandle<u32> = …`, or give the `node!` a name of its own, and `lithia::types!()` defines its type
   --> tests/compile_errors/named_types/name_of_an_import.rs:18:1
    |
 18 | lithia::types!();
@@ -22,7 +22,7 @@ error: `Spot` is a name this module imports, `other::Point as Spot`, at $DIR/tes
    |
    = note: this error originates in the macro `lithia::types` (in Nightly builds, run with -Z macro-backtrace for more info)
 
-error: `Bar` is a name this module imports, `other::Bar`, at $DIR/tests/compile_errors/named_types/name_of_an_import.rs:16:13, and the `let` of this `node!` names it: lithia defines the types of nodes itself, so write the handle in place of `Bar`, as `let bar: SourceNode<u32> = …`, or give the `node!` a name of its own, and `lithia::types!()` defines its type
+error: `Bar` is a name this module imports, `other::Bar`, at $DIR/tests/compile_errors/named_types/name_of_an_import.rs:16:13, and the `let` of this `node!` names it: lithia defines the types of nodes itself, so write the handle in place of `Bar`, as `let bar: SourceHandle<u32> = …`, or give the `node!` a name of its own, and `lithia::types!()` defines its type
   --> tests/compile_errors/named_types/name_of_an_import.rs:21:20
    |
 21 |     let bar: Bar = node!(5u32);

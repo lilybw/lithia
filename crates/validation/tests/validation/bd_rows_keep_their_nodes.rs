@@ -6,21 +6,21 @@
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU32, Ordering};
 
-use lithia::{DerivedNode, Ref, SourceNode, node};
+use lithia::{DerivedHandle, Ref, SourceHandle, node};
 
 use crate::common::{Row, row, texts};
 
-fn values(list: &DerivedNode<Vec<DerivedNode<String>>>) -> Vec<Ref<String>> {
-    list.get().iter().map(|node: &DerivedNode<String>| node.get()).collect()
+fn values(list: &DerivedHandle<Vec<DerivedHandle<String>>>) -> Vec<Ref<String>> {
+    list.get().iter().map(|node: &DerivedHandle<String>| node.get()).collect()
 }
 
 #[lithia::test]
 async fn case_bd_rows_keep_their_nodes() {
-    let rows: SourceNode<Vec<Row>> = node!(vec![row(1, "a"), row(2, "b")]);
-    let suffix: SourceNode<&'static str> = node!("!");
+    let rows: SourceHandle<Vec<Row>> = node!(vec![row(1, "a"), row(2, "b")]);
+    let suffix: SourceHandle<&'static str> = node!("!");
     let runs: Arc<AtomicU32> = Arc::new(AtomicU32::new(0));
     let base: usize = lithia::testing::live_nodes().await;
-    let list: DerivedNode<Vec<DerivedNode<String>>> = node!(|rows| {
+    let list: DerivedHandle<Vec<DerivedHandle<String>>> = node!(|rows| {
         rows.get()
             .iter()
             .map(|row: &Row| {
@@ -32,7 +32,7 @@ async fn case_bd_rows_keep_their_nodes() {
                     { key: row.id },
                 )
             })
-            .collect::<Vec<DerivedNode<String>>>()
+            .collect::<Vec<DerivedHandle<String>>>()
     });
     lithia::flush().await;
     assert_eq!(texts(&list), ["a!", "b!"]);

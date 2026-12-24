@@ -5,7 +5,7 @@
 // `return` or `?`, and `()` where none can (spec §4.2).
 #![deny(warnings)]
 
-use lithia::{DerivedNode, SourceNode, node};
+use lithia::{DerivedHandle, SourceHandle, node};
 
 async fn halve(n: u32) -> Result<u32, String> {
     if n % 2 == 0 { Ok(n / 2) } else { Err(format!("{n} is odd")) }
@@ -13,7 +13,7 @@ async fn halve(n: u32) -> Result<u32, String> {
 
 /// Never called, as its node's body never ends: no arm leaves, so it holds `()`, which nothing else here says.
 #[allow(dead_code)]
-fn forever(start: &SourceNode<u32>) {
+fn forever(start: &SourceHandle<u32>) {
     let forever = node!(async |start| loop {
         tokio::select! {
             _ = std::future::ready(*start.get()) => continue,
@@ -25,20 +25,20 @@ fn forever(start: &SourceNode<u32>) {
 
 #[lithia::main]
 async fn main() {
-    let start: SourceNode<u32> = node!(4u32);
-    let broken: DerivedNode<u32> = node!(async |start| loop {
+    let start: SourceHandle<u32> = node!(4u32);
+    let broken: DerivedHandle<u32> = node!(async |start| loop {
         tokio::select! {
             v = std::future::ready(*start.get()) => break v + 1,
             _ = tokio::task::yield_now() => {}
         }
     });
-    let returned: DerivedNode<u32> = node!(async |start| loop {
+    let returned: DerivedHandle<u32> = node!(async |start| loop {
         tokio::select! {
             v = std::future::ready(*start.get()) => return v * 2,
             _ = tokio::task::yield_now() => continue,
         }
     });
-    let tried: DerivedNode<Result<u32, String>> = node!(async |start| loop {
+    let tried: DerivedHandle<Result<u32, String>> = node!(async |start| loop {
         tokio::select! {
             v = halve(*start.get()) => {
                 let half: u32 = v?;
@@ -49,7 +49,7 @@ async fn main() {
     }, { init: Ok(0) });
     let (tx, mut rx): (tokio::sync::mpsc::UnboundedSender<u32>, tokio::sync::mpsc::UnboundedReceiver<u32>) =
         tokio::sync::mpsc::unbounded_channel();
-    let received: SourceNode<u32> = node!(async move {
+    let received: SourceHandle<u32> = node!(async move {
         loop {
             tokio::select! {
                 v = rx.recv() => break v.unwrap_or(0) + 1,

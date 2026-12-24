@@ -185,7 +185,7 @@ mod tests {
             site("src/a.rs", (3, 5), "RunTotal", "app::run@count"),
             site("src/a.rs", (3, 5), "RunCount", "app::run@total"),
         ];
-        assert!(others.iter().all(|other: &Site| *other != here));
+        assert!(others.iter().all(|other: &Site| *other != here && state.hash_one(*other) != state.hash_one(here)));
     }
 
     #[test]

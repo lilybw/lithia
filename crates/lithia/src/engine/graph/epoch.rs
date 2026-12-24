@@ -359,6 +359,7 @@ impl Epoch {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::engine::graph::ids::next_node_id;
 
     /// A root epoch with `open` tokens opened beyond its guard.
     fn epoch(open: u32) -> Arc<Epoch> {
@@ -375,6 +376,61 @@ mod tests {
             assert_eq!(Arc::strong_count(epoch), 1, "epoch {} still referred to", epoch.id);
             assert_eq!(epoch.own.load(Ordering::SeqCst), 1, "epoch {} has tokens open", epoch.id);
         }
+    }
+
+    #[test]
+    fn a_writer_wrote_the_nodes_of_its_epoch_and_the_epochs_it_descends_from_once_each() {
+        let parent: Arc<Epoch> = epoch(0);
+        let child: Arc<Epoch> = Epoch::child(&parent);
+        let (a, b): (WriterId, WriterId) = (WriterId::lineage(1), WriterId::lineage(2));
+        let (n1, n2, n3): (NodeId, NodeId, NodeId) = (next_node_id(), next_node_id(), next_node_id());
+        parent.log_write(a, n1);
+        parent.log_write(b, n2);
+        child.log_write(a, n1);
+        child.log_write(a, n1);
+        child.log_write(a, n3);
+        child.log_write(b, n3);
+        assert_eq!(child.written_by(a), vec![n1, n3]);
+        assert_eq!(child.written_by(b), vec![n3, n2]);
+        assert_eq!(parent.written_by(a), vec![n1]);
+        assert!(child.written_by(WriterId::lineage(3)).is_empty());
+    }
+
+    #[test]
+    fn a_settled_epoch_opens_no_token() {
+        let epoch: Arc<Epoch> = epoch(0);
+        assert!(epoch.try_open_token() && !epoch.has_settled());
+        assert_eq!(epoch.own.load(Ordering::SeqCst), 2);
+        epoch.close_token();
+        epoch.close_token();
+        assert!(epoch.has_settled());
+        assert!(!epoch.try_open_token());
+        assert_eq!(epoch.own.load(Ordering::SeqCst), 0, "a refused token is not counted");
+    }
+
+    #[test]
+    fn a_settle_hook_runs_once_its_epoch_has_no_open_entry_and_at_once_after() {
+        let ran: Arc<AtomicUsize> = Arc::default();
+        let hook = |ran: &Arc<AtomicUsize>| -> SettleHook {
+            let ran: Arc<AtomicUsize> = ran.clone();
+            Box::new(move || {
+                ran.fetch_add(1, Ordering::SeqCst);
+            })
+        };
+        let epoch: Arc<Epoch> = epoch(1);
+        epoch.on_settle(hook(&ran));
+        epoch.close_token();
+        assert_eq!(ran.load(Ordering::SeqCst), 0, "an entry is open");
+        epoch.close_token();
+        assert_eq!(ran.load(Ordering::SeqCst), 1);
+        epoch.on_settle(hook(&ran));
+        assert_eq!(ran.load(Ordering::SeqCst), 2, "settled already");
+        // An entry opened again past a settling (by hand: a settled epoch takes none) holds the hook back.
+        epoch.open_token();
+        epoch.on_settle(hook(&ran));
+        assert_eq!(ran.load(Ordering::SeqCst), 2);
+        epoch.close_token();
+        assert_eq!(ran.load(Ordering::SeqCst), 3);
     }
 
     #[test]

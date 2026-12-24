@@ -6,13 +6,13 @@
 
 use std::sync::{Arc, Mutex};
 
-use lithia::{DerivedNode, SourceNode, node};
+use lithia::{DerivedHandle, SourceHandle, node};
 
 #[lithia::test]
 async fn case_br_creator_order() {
-    let input: SourceNode<u32> = node!(0);
+    let input: SourceHandle<u32> = node!(0);
     let seen: Arc<Mutex<Vec<(u32, u32)>>> = Arc::new(Mutex::new(Vec::new()));
-    let _creator: DerivedNode<()> = node!(|input| {
+    let _creator: DerivedHandle<()> = node!(|input| {
         let label: u32 = *input.get();
         node!(|input| seen.lock().unwrap().push((*label, *input.get())), { key: 0u8 });
     });

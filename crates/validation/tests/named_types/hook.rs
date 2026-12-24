@@ -7,7 +7,7 @@
 use std::any::Any;
 
 use crate::lithia_access::{SubtleRole, SubtleVisitor, Subtles};
-use lithia::{Accessor, DerivedNode, Setter, SourceNode, Unsettable, node};
+use lithia::{Accessor, DerivedHandle, Setter, SourceHandle, Unsettable, node};
 use tokio::sync::mpsc::UnboundedSender;
 
 lithia::types!();
@@ -34,11 +34,11 @@ impl Listed {
 }
 
 impl SubtleVisitor for Listed {
-    fn source<T: lithia::NodeValue>(&mut self, path: &[&'static str], role: SubtleRole, _: &SourceNode<T>) {
+    fn source<T: lithia::NodeValue>(&mut self, path: &[&'static str], role: SubtleRole, _: &SourceHandle<T>) {
         self.push(path, role, "source");
     }
 
-    fn derived<T: lithia::NodeValue>(&mut self, path: &[&'static str], role: SubtleRole, _: &DerivedNode<T>) {
+    fn derived<T: lithia::NodeValue>(&mut self, path: &[&'static str], role: SubtleRole, _: &DerivedHandle<T>) {
         self.push(path, role, "derived");
     }
 
@@ -92,11 +92,11 @@ impl Fields for SpotDto {
 pub struct Reader<'a, D: Fields>(pub &'a mut D);
 
 impl<D: Fields> SubtleVisitor for Reader<'_, D> {
-    fn source<T: lithia::NodeValue>(&mut self, path: &[&'static str], _: SubtleRole, node: &SourceNode<T>) {
+    fn source<T: lithia::NodeValue>(&mut self, path: &[&'static str], _: SubtleRole, node: &SourceHandle<T>) {
         self.0.put(path, &*node.get());
     }
 
-    fn derived<T: lithia::NodeValue>(&mut self, path: &[&'static str], _: SubtleRole, node: &DerivedNode<T>) {
+    fn derived<T: lithia::NodeValue>(&mut self, path: &[&'static str], _: SubtleRole, node: &DerivedHandle<T>) {
         self.0.put(path, &*node.get());
     }
 
@@ -133,11 +133,11 @@ impl Subscriber {
 }
 
 impl SubtleVisitor for Subscriber {
-    fn source<T: lithia::NodeValue>(&mut self, path: &[&'static str], _: SubtleRole, node: &SourceNode<T>) {
+    fn source<T: lithia::NodeValue>(&mut self, path: &[&'static str], _: SubtleRole, node: &SourceHandle<T>) {
         self.watch(path, node.changes());
     }
 
-    fn derived<T: lithia::NodeValue>(&mut self, path: &[&'static str], _: SubtleRole, node: &DerivedNode<T>) {
+    fn derived<T: lithia::NodeValue>(&mut self, path: &[&'static str], _: SubtleRole, node: &DerivedHandle<T>) {
         self.watch(path, node.changes());
     }
 

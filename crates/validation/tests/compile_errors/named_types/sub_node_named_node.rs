@@ -3,7 +3,7 @@
 
 // A named sub-graph's field or output named `node`, nested ones too, where its type holds its host-node (spec §3.3,
 // §4.6).
-use lithia::{SourceNode, node};
+use lithia::{SourceHandle, node};
 
 lithia::types!();
 
@@ -12,7 +12,7 @@ fn make() -> Pos {
     pos
 }
 
-fn till(n: &SourceNode<u32>) -> Till {
+fn till(n: &SourceHandle<u32>) -> Till {
     let till: Till = node!(|n|: u64 (pub coins: u32, node: bool) { emit { coins: *n.get(), node: true }; 0 });
     till
 }
@@ -31,6 +31,6 @@ fn split() -> Split {
 }
 
 fn main() {
-    let n: SourceNode<u32> = node!(1);
+    let n: SourceHandle<u32> = node!(1);
     let _ = (make(), till(&n), rect(), split());
 }

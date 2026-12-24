@@ -126,7 +126,7 @@ fn walk(source: &str, file_name: &str) -> Result<FileSites, NotFound> {
     Ok(sites)
 }
 
-/// A type as a message and `Bound::ty` show it, as written: `DerivedNode<u32>`.
+/// A type as a message and `Bound::ty` show it, as written: `DerivedHandle<u32>`.
 pub(super) fn type_text(ty: &Type) -> String {
     spell(ty.to_token_stream())
 }

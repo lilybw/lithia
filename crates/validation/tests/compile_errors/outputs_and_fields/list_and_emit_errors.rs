@@ -2,10 +2,10 @@
 // SPDX-License-Identifier: MPL-2.0
 
 // What an output list or an `emit` may not hold, one error per invocation (spec §3.7, §4.6).
-use lithia::{SourceNode, node};
+use lithia::{SourceHandle, node};
 
 fn main() {
-    let n: SourceNode<u32> = node!(1);
+    let n: SourceHandle<u32> = node!(1);
     let _twice = node!(a: 1u32, a: 2u32);
     let _option = node!(|n| (low { bogus: 1 }) {
         emit { low: *n.get() };

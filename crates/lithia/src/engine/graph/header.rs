@@ -431,8 +431,7 @@ impl Header {
         self.transition(phase::PENDING, phase::FAILED);
     }
 
-    /// Lets the `Pending` of a run whose poll left it suspended or between items be stabilized, if it is still pending
-    /// (spec §7.6).
+    /// Lets the `Pending` of a run whose poll left it suspended be stabilized, if it is still pending (spec §7.6).
     pub(crate) fn show_pending(&self) {
         let show = |bits: u32| (bits & phase::PENDING != 0).then_some(bits | phase::STABILIZED_PENDING);
         let _ = self.phase.fetch_update(Ordering::SeqCst, Ordering::SeqCst, show);
@@ -535,5 +534,126 @@ impl Header {
         if let Some(sender) = self.changes.lock().as_ref() {
             sender.send_modify(|seq: &mut ChangeSeq| *seq = seq.wrapping_add(1));
         }
+    }
+}
+
+#[cfg(all(test, not(lithia_loom)))]
+mod tests {
+    use super::*;
+    use crate::api::handle::SourceHandle;
+    use crate::engine::fixtures::{SITE, source};
+
+    /// Puts `header` in the phase `bits`, with an error record if `record`.
+    fn put(header: &Header, bits: u32, record: bool) {
+        header.phase.store(bits, Ordering::SeqCst);
+        header.error.update(|slot: &mut Option<Arc<Failure>>| {
+            *slot = record.then(|| Arc::new(Failure::new("probe", SITE)));
+        });
+    }
+
+    /// The phase and whether it holds an error record.
+    fn seen(header: &Header) -> (u32, bool) {
+        (header.phase(), header.error.load_full().is_some())
+    }
+
+    use phase::{ERRORED, FAILED, GHOST, PENDING, STABILIZED_PENDING};
+
+    #[test]
+    fn an_error_shows_only_while_its_bit_is_set() {
+        let node: SourceHandle<u32> = source();
+        let erased: NodeRef = node.node.erased();
+        let header: &Header = erased.header();
+        // The bit and the record each decide, and the bit decides first.
+        for (bits, record, shown) in [
+            (0, false, false),
+            (0, true, false),
+            (PENDING, true, false),
+            (ERRORED, false, false),
+            (ERRORED, true, true),
+            (ERRORED | FAILED, true, true),
+            (ERRORED | PENDING, true, true),
+        ] {
+            put(header, bits, record);
+            assert_eq!(header.error().is_some(), shown, "phase {bits}, record {record}");
+        }
+        put(header, 0, false);
+    }
+
+    #[test]
+    fn a_suspended_run_shows_pending_only_while_it_is_pending() {
+        let node: SourceHandle<u32> = source();
+        let erased: NodeRef = node.node.erased();
+        let header: &Header = erased.header();
+        for (was, then) in
+            [(0, 0), (PENDING, PENDING | STABILIZED_PENDING), (FAILED | ERRORED, FAILED | ERRORED), (GHOST, GHOST)]
+        {
+            put(header, was, false);
+            header.show_pending();
+            assert_eq!(header.phase(), then, "from phase {was}");
+        }
+        put(header, 0, false);
+    }
+
+    #[test]
+    fn succeeding_clears_its_bits_and_the_error_unless_the_node_stays_failed() {
+        let node: SourceHandle<u32> = source();
+        let erased: NodeRef = node.node.erased();
+        let header: &Header = erased.header();
+        let shown: u32 = PENDING | STABILIZED_PENDING;
+        // (phase before, error record before, bits cleared, phase after, error record after)
+        let cases: [(u32, bool, u32, u32, bool); 13] = [
+            // A pending that was shown is cleared with its show, and a shown one alone is kept.
+            (shown, false, PENDING, 0, false),
+            (shown, false, FAILED, shown, false),
+            (PENDING, false, PENDING, 0, false),
+            (GHOST | shown, false, PENDING, GHOST, false),
+            // A bit that is not set changes nothing, and nor does one that is not asked for.
+            (0, false, PENDING, 0, false),
+            (GHOST, false, PENDING | FAILED, GHOST, false),
+            // A failed node with an error: cleared with its failure, the error goes with it.
+            (FAILED | ERRORED, true, FAILED, 0, false),
+            (FAILED | ERRORED | PENDING, true, PENDING | FAILED, 0, false),
+            // A failure the bits leave stays, with its error.
+            (FAILED | ERRORED, true, PENDING, FAILED | ERRORED, true),
+            (FAILED | ERRORED | shown, true, PENDING, FAILED | ERRORED, true),
+            // An error without a failure (a failed node that ran again) goes at the next success.
+            (ERRORED, true, PENDING, 0, false),
+            (ERRORED | GHOST, true, PENDING | FAILED, GHOST, false),
+            (ERRORED | PENDING, true, FAILED, PENDING, false),
+        ];
+        for (before, record, bits, after, kept) in cases {
+            put(header, before, record);
+            header.succeed(bits);
+            assert_eq!(seen(header), (after, kept), "phase {before} (record {record}) after clearing {bits}");
+        }
+        put(header, 0, false);
+    }
+
+    #[test]
+    fn failing_sets_the_failure_and_the_error_and_ends_the_pending() {
+        let node: SourceHandle<u32> = source();
+        let erased: NodeRef = node.node.erased();
+        let header: &Header = erased.header();
+        for before in [0, PENDING | STABILIZED_PENDING, PENDING, GHOST | PENDING] {
+            put(header, before, false);
+            header.fail(Failure::new("first", SITE));
+            assert_eq!(seen(header), ((before & GHOST) | FAILED | ERRORED, true), "from phase {before}");
+            header.fail(Failure::new("second", SITE));
+            assert_eq!(header.error().map(|failure: Arc<Failure>| failure.message.clone()).as_deref(), Some("second"));
+        }
+        put(header, 0, false);
+    }
+
+    #[test]
+    fn a_node_tells_the_newer_of_its_version_and_its_told_stamps() {
+        let node: SourceHandle<u32> = source();
+        let erased: NodeRef = node.node.erased();
+        let header: &Header = erased.header();
+        let before: Stamp = header.changed_or_stabilized();
+        let newer: Stamp = crate::engine::graph::ids::stamp();
+        header.version.store(newer, Ordering::SeqCst);
+        assert_eq!(header.changed_or_stabilized(), newer);
+        assert!(header.changed_or_stabilized() > before);
+        header.version.store(before, Ordering::SeqCst);
     }
 }

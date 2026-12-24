@@ -3,25 +3,25 @@
 
 Creates a node: a closure with parameters makes a derived node that reruns when a parameter changes,
 anything else a source node that holds its value. Annotations are optional, so `let count = node!(0);`
-infers `SourceNode<i32>`. A derived node, and an async source node, needs a tokio runtime to be created
+infers `SourceHandle<i32>`. A derived node, and an async source node, needs a tokio runtime to be created
 in, as `tokio::spawn` does; the examples below run under `#[lithia::main]`, which hides in them.
 
 # Source nodes
 
 ```rust
-# use lithia::{SourceNode, node};
+# use lithia::{SourceHandle, node};
 # #[lithia::main]
 # async fn main() {
 fn compute() -> u32 { 7 }
 async fn load(id: u32) -> String { format!("user {id}") }
 
-let count: SourceNode<u32> = node!(0);
-let answer: SourceNode<u32> = node!(compute); // calls `compute` once, holds the result
-let handler: SourceNode<fn() -> u32> = node!((compute)); // parentheses keep the function itself
-let name: SourceNode<String> = node!(load(7), { init: String::new() }); // awaits the future
-let block: SourceNode<u32> = node!(async { 5 }, { init: 0 }); // an async block is the same
-let same: SourceNode<u32> = node!(count.clone()); // a node given as the value is that node
-let held: SourceNode<SourceNode<u32>> = node!((count.clone())); // parentheses make it a value
+let count: SourceHandle<u32> = node!(0);
+let answer: SourceHandle<u32> = node!(compute); // calls `compute` once, holds the result
+let handler: SourceHandle<fn() -> u32> = node!((compute)); // parentheses keep the function itself
+let name: SourceHandle<String> = node!(load(7), { init: String::new() }); // awaits the future
+let block: SourceHandle<u32> = node!(async { 5 }, { init: 0 }); // an async block is the same
+let same: SourceHandle<u32> = node!(count.clone()); // a node given as the value is that node
+let held: SourceHandle<SourceHandle<u32>> = node!((count.clone())); // parentheses make it a value
 # }
 ```
 
@@ -36,29 +36,29 @@ let held: SourceNode<SourceNode<u32>> = node!((count.clone())); // parentheses m
 # Derived nodes
 
 ```rust
-# use lithia::{DerivedNode, SourceNode, node};
+# use lithia::{DerivedHandle, SourceHandle, node};
 # #[lithia::main]
 # async fn main() {
 # async fn load(id: u32) -> String { format!("user {id}") }
-let count: SourceNode<u32> = node!(0);
-let id: SourceNode<u32> = node!(7);
-let doubled: DerivedNode<u32> = node!(|count| count.get() * 2);
-let log: DerivedNode<()> = node!(|count| println!("count = {}", count.get())); // an effect
-let tick: DerivedNode<u32> = node!(|count| { for i in 1..=count.get() { yield i; } }); // a generator
-let user: DerivedNode<String> = node!(|id| load(*id.get()), { init: String::new() }); // awaits the future
-let again: DerivedNode<String> = node!(|id| load(*id.get()).await); // a body that awaits is async too
-let marked: DerivedNode<String> = node!(async |id| load(*id.get()).await); // `async` says it outright
+let count: SourceHandle<u32> = node!(0);
+let id: SourceHandle<u32> = node!(7);
+let doubled: DerivedHandle<u32> = node!(|count| count.get() * 2);
+let log: DerivedHandle<()> = node!(|count| println!("count = {}", count.get())); // an effect
+let user: DerivedHandle<String> = node!(|id| load(*id.get()), { init: String::new() }); // awaits the future
+let again: DerivedHandle<String> = node!(|id| load(*id.get()).await); // a body that awaits is async too
+let marked: DerivedHandle<String> = node!(async |id| load(*id.get()).await); // `async` says it outright
 # }
 ```
 
 - Parameters name readable handles in scope: a node, an `Accessor`, or an output by its path, `b.c`, which
   `as` renames for the body, `b.c as color`. A node's state or error is one too, `|count.node.state() as state|`.
-- A parameter may carry a type, `|count: SourceNode<i32>|`, which the macro checks. It may not repeat, nor be a
+- A parameter may carry a type, `|count: SourceHandle<i32>|`, which the macro checks. It may not repeat, nor be a
   pattern, `ref`, `mut` or `_`.
 - In the body, `count.get()` is a `Ref`. The macro adds the `*` where a `Ref` may not stand, as in `count.get() * 2`;
   elsewhere write it, `*id.get()`.
-- A body returns its single value, or `yield`s several in turn, and a body that returns `()` makes an effect.
-  A derived node starts with `init`, or its type's default, until its first run.
+- A body returns its single value, and a body that returns `()` makes an effect; to publish values as it goes, it
+  declares outputs and emits them (below). A derived node starts with `init`, or its type's default, until its first
+  run.
 - A body is async by what it does, with or without `async`: one that `.await`s (a `select!` or `join!` too) or is an
   async block, `|id| async move { … }`, and one whose value is a future, which it awaits. Such a future owns what it
   uses, as a source node's does; to borrow a capture, `.await` it in the body.
@@ -69,10 +69,10 @@ let marked: DerivedNode<String> = node!(async |id| load(*id.get()).await); // `a
 # Outputs and fields
 
 ```rust
-# use lithia::{DerivedNode, SourceNode, node};
+# use lithia::{DerivedHandle, SourceHandle, node};
 # #[lithia::main]
 # async fn main() {
-let count: SourceNode<u32> = node!(0);
+let count: SourceHandle<u32> = node!(0);
 
 // Outputs: a body feeds several nodes, which are fields of what `node!` returns.
 let sums = node!(|count| (double, square) {
@@ -91,14 +91,15 @@ let sized = node!(pub w: u32 = 2, pub label: String = "box".into());
 rect.w.set(4);
 
 // An output as a dependency.
-let twice: DerivedNode<u32> = node!(|rect.area as area| area.get() * 2);
+let twice: DerivedHandle<u32> = node!(|rect.area as area| area.get() * 2);
 # }
 ```
 
 - `|x| (a, b) { … }` makes a derived node with the outputs `a` and `b`, `(a, b) { … }` a source node whose
   body runs when it is created. A name or a parenthesised list followed by a block is an output list; a
   struct literal returned from a body is written in parentheses, `|x| (Point { x: 1, y: 2 })`.
-- `emit { a: v, … }` publishes the outputs it names, in the same step as the body's value. An output not
+- `emit { a: v, … }` publishes the outputs it names, in the same step as the body's value; an async body's emits
+  publish at the end of each poll, so an emit before an `.await` lands while the run waits there. An output not
   emitted keeps its value.
 - An output or a field takes a visibility before its name, which goes on its field of the sub-graph's
   struct, and a type, `name: T`. A field also takes `name: T = form`.
@@ -111,18 +112,18 @@ let twice: DerivedNode<u32> = node!(|rect.area as area| area.get() * 2);
 Options follow the closure or value after a comma, in one group in braces, which is last in the call:
 
 ```rust
-# use lithia::{DerivedNode, SourceNode, node};
+# use lithia::{DerivedHandle, SourceHandle, node};
 # #[lithia::main]
 # async fn main() {
-let a: SourceNode<i32> = node!(1);
-let b: SourceNode<i32> = node!(2);
-let total: DerivedNode<i32> = node!(|a, b| a.get() + b.get(),
+let a: SourceHandle<i32> = node!(1);
+let b: SourceHandle<i32> = node!(2);
+let total: DerivedHandle<i32> = node!(|a, b| a.get() + b.get(),
     { init: 0, equals: lithia::eq, resilience: NONE, disposed: MASK });
-let every: DerivedNode<i32> = node!(|a| a.get() + 1, { no_equals, batches: WHOLE });
+let every: DerivedHandle<i32> = node!(|a| a.get() + 1, { no_equals, batches: WHOLE });
 
-let ids: SourceNode<Vec<u32>> = node!(vec![1, 2, 3]);
-let kept: DerivedNode<Vec<SourceNode<u32>>> = node!(|ids| {
-    ids.get().iter().map(|id: &u32| node!(*id * 2, { key: *id })).collect::<Vec<SourceNode<u32>>>()
+let ids: SourceHandle<Vec<u32>> = node!(vec![1, 2, 3]);
+let kept: DerivedHandle<Vec<SourceHandle<u32>>> = node!(|ids| {
+    ids.get().iter().map(|id: &u32| node!(*id * 2, { key: *id })).collect::<Vec<SourceHandle<u32>>>()
 });
 # }
 ```

@@ -8,7 +8,7 @@
 use std::cell::Cell;
 use std::ops::{Range, RangeFrom};
 
-use lithia::{node, DerivedNode, Ref, SourceNode};
+use lithia::{node, DerivedHandle, Ref, SourceHandle};
 
 #[derive(Debug)]
 struct Point {
@@ -30,20 +30,20 @@ fn kept(read: Ref<String>) -> usize {
 
 #[lithia::main]
 async fn main() {
-    let count: SourceNode<u32> = node!(3u32);
-    let other: SourceNode<u32> = node!(4u32);
-    let delta: SourceNode<i32> = node!(-2i32);
-    let ratio: SourceNode<f64> = node!(0.5f64);
-    let flag: SourceNode<bool> = node!(true);
-    let maybe: SourceNode<Option<u32>> = node!(Some(1u32));
-    let stored: SourceNode<fn(u32) -> u32> = node!((double as fn(u32) -> u32));
-    let name: SourceNode<String> = node!(String::from("lithia"));
-    let items: SourceNode<Vec<String>> = node!(vec![String::from("a")]);
-    let label: SourceNode<Option<String>> = node!(Some(String::from("b")));
+    let count: SourceHandle<u32> = node!(3u32);
+    let other: SourceHandle<u32> = node!(4u32);
+    let delta: SourceHandle<i32> = node!(-2i32);
+    let ratio: SourceHandle<f64> = node!(0.5f64);
+    let flag: SourceHandle<bool> = node!(true);
+    let maybe: SourceHandle<Option<u32>> = node!(Some(1u32));
+    let stored: SourceHandle<fn(u32) -> u32> = node!((double as fn(u32) -> u32));
+    let name: SourceHandle<String> = node!(String::from("lithia"));
+    let items: SourceHandle<Vec<String>> = node!(vec![String::from("a")]);
+    let label: SourceHandle<Option<String>> = node!(Some(String::from("b")));
 
     // Operators, a compound assignment's value, conditions, guards and a range's end beside a value:
     // a read of a `Copy` value is the value.
-    let operators: DerivedNode<u32> = node!(|count, other, delta, ratio, flag| {
+    let operators: DerivedHandle<u32> = node!(|count, other, delta, ratio, flag| {
         let mut total: u32 = count.get() + 1 - count.get() * other.get() / 2 % 3;
         total += count.get() & 1 | other.get() ^ 2 | count.get() << 1 >> other.get();
         total -= (count.get() as f64 * ratio.get()) as u32;
@@ -74,7 +74,7 @@ async fn main() {
 
     // Comparisons take their operands by reference, so reads of values that are not `Copy` are
     // compared without moving them, and two reads compare their values as their `Ref`s would.
-    let compared: DerivedNode<bool> = node!(|name, items, label| {
+    let compared: DerivedHandle<bool> = node!(|name, items, label| {
         name.get() == "lithia"
             && name.get() != String::new()
             && name.get() <= name.get()
@@ -87,7 +87,7 @@ async fn main() {
 
     // Elsewhere a read is the `Ref`: bound, passed, pushed, kept in a field or a macro's value,
     // returned, matched on, borrowed or formatted, and a range of two reads or of one end holds them.
-    let left: DerivedNode<u32> = node!(|count, other, name, items, label, maybe, stored| {
+    let left: DerivedHandle<u32> = node!(|count, other, name, items, label, maybe, stored| {
         let read: Ref<u32> = count.get();
         let named: Ref<String> = name.get();
         let mut seen: Vec<Ref<u32>> = Vec::new();
@@ -142,16 +142,11 @@ async fn main() {
             + u32::from(same && equal && words && lists)
     });
 
-    // Async, generator, output and sub-node bodies read the same way; a nested `node!` reads its own
+    // Async, output and sub-node bodies read the same way; a nested `node!` reads its own
     // dependencies, and macros' arguments read as written.
-    let _fetched: DerivedNode<u32> = node!(async |count| {
+    let _fetched: DerivedHandle<u32> = node!(async |count| {
         tokio::task::yield_now().await;
         count.get() + 1
-    });
-    let _ticks: DerivedNode<u32> = node!(|count| {
-        for tick in 1..=count.get() {
-            yield tick;
-        }
     });
     let sums = node!(|count| (twice, square) {
         emit { twice: count.get() * 2, square: count.get() * count.get() };
@@ -160,21 +155,21 @@ async fn main() {
         tokio::task::yield_now().await;
         emit { next: count.get() + 1 };
     });
-    let squared: DerivedNode<u32> = node!(|sums.square| sums.square.get() + 1);
-    let renamed: DerivedNode<u32> = node!(|sums.twice as twice| twice.get() + 1);
+    let squared: DerivedHandle<u32> = node!(|sums.square| sums.square.get() + 1);
+    let renamed: DerivedHandle<u32> = node!(|sums.twice as twice| twice.get() + 1);
     let rect = node!(w: 2u32, h: 3u32, area: node!(|w, h| w.get() * h.get()));
     let _source = node!((first) {
-        let inner: DerivedNode<u32> = node!(|count| count.get() + 1);
+        let inner: DerivedHandle<u32> = node!(|count| count.get() + 1);
         emit { first: *inner.get() };
     });
-    let _selected: DerivedNode<u32> = node!(async |count, flag| {
+    let _selected: DerivedHandle<u32> = node!(async |count, flag| {
         tokio::select! {
             biased;
             _ = tokio::task::yield_now(), if flag.get() => count.get() + 1,
             else => 0,
         }
     });
-    let traced: DerivedNode<bool> = node!(|count, flag| {
+    let traced: DerivedHandle<bool> = node!(|count, flag| {
         tracing::info!(value = count.get() + 1, shown = %count.get(), "count {}", count.get());
         assert!(count.get() > 0 && flag.get());
         matches!(*count.get(), n if n > count.get() - 1 && flag.get())

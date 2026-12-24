@@ -7,7 +7,7 @@ use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use lithia::{DerivedNode, SourceNode, node};
+use lithia::{DerivedHandle, SourceHandle, node};
 use lithia_test::until;
 
 /// Sets its flag when dropped.
@@ -27,7 +27,7 @@ impl PartialEq for Flags {
 
 type Seen = Arc<Mutex<Vec<Option<tokio::runtime::Id>>>>;
 
-type Held = Arc<Mutex<Option<SourceNode<Flags>>>>;
+type Held = Arc<Mutex<Option<SourceHandle<Flags>>>>;
 
 /// Notes, when dropped, which runtime it dropped on.
 #[derive(Default)]
@@ -58,14 +58,14 @@ fn two_runtimes() -> (tokio::runtime::Runtime, tokio::runtime::Runtime) {
 #[lithia::test]
 async fn live_nodes_waits_for_a_drop_gathered_on_another_thread() {
     let dropped: Arc<AtomicBool> = Arc::new(AtomicBool::new(false));
-    let x: SourceNode<u32> = node!(0);
-    let holder: SourceNode<Flags> = node!(Flags(dropped.clone()));
+    let x: SourceHandle<u32> = node!(0);
+    let holder: SourceHandle<Flags> = node!(Flags(dropped.clone()));
     let (queued, open): (Arc<AtomicBool>, Arc<AtomicBool>) = (Arc::new(AtomicBool::new(false)), Arc::default());
-    let (runtime, writer, gate, signal): (tokio::runtime::Handle, SourceNode<u32>, Arc<AtomicBool>, Arc<AtomicBool>) =
+    let (runtime, writer, gate, signal): (tokio::runtime::Handle, SourceHandle<u32>, Arc<AtomicBool>, Arc<AtomicBool>) =
         (tokio::runtime::Handle::current(), x.clone(), open.clone(), queued.clone());
     let holding: std::thread::JoinHandle<()> = std::thread::spawn(move || {
         let _entered: tokio::runtime::EnterGuard<'_> = runtime.enter();
-        let mut holder: Option<SourceNode<Flags>> = Some(holder);
+        let mut holder: Option<SourceHandle<Flags>> = Some(holder);
         writer.update(move |v: &u32| {
             drop(holder.take()); // its value's drop waits for the closure's end
             signal.store(true, Ordering::SeqCst);
@@ -90,13 +90,13 @@ async fn live_nodes_waits_for_a_drop_gathered_on_another_thread() {
 #[lithia::test]
 async fn a_drop_gathered_in_a_run_waits_for_the_end_of_its_poll() {
     let dropped: Arc<AtomicBool> = Arc::new(AtomicBool::new(false));
-    let trigger: SourceNode<u32> = node!(0);
+    let trigger: SourceHandle<u32> = node!(0);
     let held: Held = Arc::new(Mutex::new(Some(node!(Flags(dropped.clone())))));
     let early: Arc<AtomicUsize> = Arc::new(AtomicUsize::new(0));
     let (cell, flag, seen): (Held, Arc<AtomicBool>, Arc<AtomicUsize>) = (held, dropped.clone(), early.clone());
-    let body: DerivedNode<()> = node!(|trigger| {
+    let body: DerivedHandle<()> = node!(|trigger| {
         let _ = trigger.get();
-        let taken: Option<SourceNode<Flags>> = cell.lock().unwrap().take();
+        let taken: Option<SourceHandle<Flags>> = cell.lock().unwrap().take();
         if taken.is_some() {
             drop(taken);
             seen.store(if flag.load(Ordering::SeqCst) { 2 } else { 1 }, Ordering::SeqCst);
@@ -115,10 +115,10 @@ fn drops_gathered_together_run_on_their_nodes_runtimes() {
     let (rt_a, rt_b): (tokio::runtime::Runtime, tokio::runtime::Runtime) = two_runtimes();
     let (a_id, b_id): (tokio::runtime::Id, tokio::runtime::Id) = (rt_a.handle().id(), rt_b.handle().id());
     let (seen_a, seen_b): (Seen, Seen) = (Seen::default(), Seen::default());
-    let x: SourceNode<u32> = rt_a.block_on(async { node!(0) });
-    let on_a: SourceNode<DropsOn> = rt_a.block_on(async { node!(DropsOn(seen_a.clone())) });
-    let on_b: SourceNode<DropsOn> = rt_b.block_on(async { node!(DropsOn(seen_b.clone())) });
-    let mut held: Option<(SourceNode<DropsOn>, SourceNode<DropsOn>)> = Some((on_a, on_b));
+    let x: SourceHandle<u32> = rt_a.block_on(async { node!(0) });
+    let on_a: SourceHandle<DropsOn> = rt_a.block_on(async { node!(DropsOn(seen_a.clone())) });
+    let on_b: SourceHandle<DropsOn> = rt_b.block_on(async { node!(DropsOn(seen_b.clone())) });
+    let mut held: Option<(SourceHandle<DropsOn>, SourceHandle<DropsOn>)> = Some((on_a, on_b));
     rt_a.block_on(async {
         x.update(move |v: &u32| {
             drop(held.take()); // both values wait for the closure's end, in one gather
@@ -135,7 +135,7 @@ fn a_discarded_value_drops_on_its_nodes_runtime() {
     let (rt_a, rt_b): (tokio::runtime::Runtime, tokio::runtime::Runtime) = two_runtimes();
     let b_id: tokio::runtime::Id = rt_b.handle().id();
     let seen: Seen = Seen::default();
-    let source: SourceNode<DropsOn> =
+    let source: SourceHandle<DropsOn> =
         rt_b.block_on(async { node!(DropsOn(seen.clone()), { equals: |_: &DropsOn, _: &DropsOn| true }) });
     rt_a.block_on(async {
         source.set(DropsOn(seen.clone())); // equal: this value is discarded
@@ -153,7 +153,7 @@ fn values_of_outputs_drop_on_their_host_nodes_runtime() {
     let kept: Seen = equal.clone();
     let source =
         rt_b.block_on(async { node!((x { init: DropsOn(kept.clone()), equals: |_: &DropsOn, _: &DropsOn| true }) {}) });
-    let trigger: SourceNode<u32> = rt_b.block_on(async { node!(0) });
+    let trigger: SourceHandle<u32> = rt_b.block_on(async { node!(0) });
     let fed: Seen = replaced.clone();
     let derived = rt_b.block_on(async {
         node!(|trigger| (out { equals: |_: &DropsOn, _: &DropsOn| false }) {
@@ -175,7 +175,7 @@ fn values_of_outputs_drop_on_their_host_nodes_runtime() {
 
 /// A value whose drop lets go of a node, and notes whether that node's value had dropped by the time it returned.
 struct LetsGo {
-    inner: Option<SourceNode<Flags>>,
+    inner: Option<SourceHandle<Flags>>,
     inner_dropped: Arc<AtomicBool>,
     seen: Arc<AtomicBool>,
 }
@@ -191,8 +191,8 @@ impl Drop for LetsGo {
 #[lithia::test]
 async fn a_drop_that_lets_go_of_a_value_does_not_run_that_drop_inside_itself() {
     let (inner_dropped, seen): (Arc<AtomicBool>, Arc<AtomicBool>) = (Arc::default(), Arc::new(AtomicBool::new(true)));
-    let inner: SourceNode<Flags> = node!(Flags(inner_dropped.clone()), { no_equals });
-    let outer: SourceNode<LetsGo> =
+    let inner: SourceHandle<Flags> = node!(Flags(inner_dropped.clone()), { no_equals });
+    let outer: SourceHandle<LetsGo> =
         node!(LetsGo { inner: Some(inner), inner_dropped: inner_dropped.clone(), seen: seen.clone() }, { no_equals });
     drop(outer);
     let _ = lithia::testing::live_nodes().await;
@@ -204,11 +204,11 @@ async fn a_drop_that_lets_go_of_a_value_does_not_run_that_drop_inside_itself() {
 #[lithia::test]
 async fn a_chain_a_body_made_frees_without_recursion() {
     const LENGTH: usize = 6_000;
-    let trigger: SourceNode<u32> = node!(0);
-    let creator: DerivedNode<()> = node!(|trigger| {
-        let mut tail: DerivedNode<u64> = node!(|trigger| u64::from(*trigger.get()));
+    let trigger: SourceHandle<u32> = node!(0);
+    let creator: DerivedHandle<()> = node!(|trigger| {
+        let mut tail: DerivedHandle<u64> = node!(|trigger| u64::from(*trigger.get()));
         for _ in 0..LENGTH {
-            let previous: DerivedNode<u64> = tail.clone();
+            let previous: DerivedHandle<u64> = tail.clone();
             tail = node!(|previous| *previous.get() + 1);
         }
     });
@@ -233,4 +233,39 @@ async fn a_chain_a_body_made_frees_without_recursion() {
     })
     .await;
     assert!(freed.is_ok(), "live nodes: {} of {made}", lithia::testing::live_nodes().await);
+}
+
+/// A value a node's body captures drops on the node's runtime when the node is freed from another (spec §10.3).
+#[test]
+fn a_value_a_nodes_body_captures_drops_on_its_nodes_runtime() {
+    let rt_b: tokio::runtime::Runtime =
+        tokio::runtime::Builder::new_multi_thread().worker_threads(2).enable_all().build().unwrap();
+    let b_id: tokio::runtime::Id = rt_b.handle().id();
+    let seen: Seen = Seen::default();
+    let input: SourceHandle<u32> = rt_b.block_on(async { node!(1) });
+    let captured: Arc<DropsOn> = Arc::new(DropsOn(seen.clone()));
+    let child: DerivedHandle<u32> = rt_b.block_on(async {
+        let child: DerivedHandle<u32> = node!(|input| {
+            let _held: &Arc<DropsOn> = captured;
+            *input.get() + 1
+        });
+        lithia::flush().await;
+        child
+    });
+    drop(captured);
+    assert_eq!(*child.get(), 2);
+    assert!(seen.lock().unwrap().is_empty(), "the node's body still holds it");
+    // Neither disposed nor kept by a parent: the last handle goes on this thread, which is in no runtime.
+    drop(input);
+    drop(child);
+    until_blocking(|| !seen.lock().unwrap().is_empty());
+    assert_eq!(seen.lock().unwrap().clone(), vec![Some(b_id)]);
+}
+
+/// Waits for a drop another thread has gathered and not yet run.
+fn until_blocking(done: impl Fn() -> bool) {
+    let deadline: std::time::Instant = std::time::Instant::now() + Duration::from_secs(10);
+    while !done() && std::time::Instant::now() < deadline {
+        std::thread::sleep(Duration::from_millis(1));
+    }
 }

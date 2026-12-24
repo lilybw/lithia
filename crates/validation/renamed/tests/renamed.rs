@@ -5,7 +5,7 @@
 //! included, and its sites are named, not placed (spec §4.3).
 
 use lithia_renamed::{Count, Pos, PosDto, count, forms, make, rect};
-use reactive::{SourceNode, node};
+use reactive::{SourceHandle, node};
 
 #[reactive::test]
 async fn a_renamed_lithia_builds_and_names_every_form() {
@@ -18,7 +18,7 @@ async fn a_renamed_lithia_builds_and_names_every_form() {
     let count: Count = count(5);
     assert_eq!((*count.get(), count.node.site().name), (5, "Count"));
     assert_eq!(rect(), ("RectRect", "lithia_renamed::rect@rect"));
-    let input: SourceNode<u32> = node!(42u32);
+    let input: SourceHandle<u32> = node!(42u32);
     let (low, keyed, awaited) = forms(&input);
     reactive::flush().await;
     assert_eq!((*low.get(), *keyed.get()), (2, 294));

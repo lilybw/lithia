@@ -7,7 +7,7 @@
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU32, Ordering};
 
-use lithia::{DerivedNode, SourceNode, State, node};
+use lithia::{DerivedHandle, SourceHandle, State, node};
 use tokio::sync::Notify;
 
 /// `value` once `gate` lets it through; its future owns what it uses.
@@ -24,12 +24,12 @@ async fn named(id: u32) -> String {
 #[lithia::test]
 async fn a_body_that_awaits_is_pending_until_it_resolves() {
     let gate: Arc<Notify> = Arc::new(Notify::new());
-    let id: SourceNode<u32> = node!(7);
-    let name: DerivedNode<String> = node!(|id| {
+    let id: SourceHandle<u32> = node!(7);
+    let name: DerivedHandle<String> = node!(|id| {
         gate.notified().await;
         format!("user-{}", id.get())
     });
-    let child: DerivedNode<usize> = node!(|name| name.get().len());
+    let child: DerivedHandle<usize> = node!(|name| name.get().len());
     lithia::flush().await;
     assert!(name.node.state().get() == State::Pending);
     assert_eq!((name.get().as_str(), *child.get()), ("", 0), "the child ran on the prior value");
@@ -42,9 +42,9 @@ async fn a_body_that_awaits_is_pending_until_it_resolves() {
 #[lithia::test]
 async fn a_body_whose_value_is_a_future_awaits_it() {
     let gate: Arc<Notify> = Arc::new(Notify::new());
-    let n: SourceNode<u32> = node!(3);
-    let later: DerivedNode<u32> = node!(|n| after(gate.clone(), *n.get() * 2));
-    let ready: DerivedNode<String> = node!(|n| named(*n.get()));
+    let n: SourceHandle<u32> = node!(3);
+    let later: DerivedHandle<u32> = node!(|n| after(gate.clone(), *n.get() * 2));
+    let ready: DerivedHandle<String> = node!(|n| named(*n.get()));
     lithia::flush().await;
     assert!(later.node.state().get() == State::Pending);
     assert_eq!(*later.get(), 0, "it starts with its type's default");
@@ -57,8 +57,8 @@ async fn a_body_whose_value_is_a_future_awaits_it() {
 #[lithia::test]
 async fn a_body_that_is_an_async_block_is_an_async_body() {
     let gate: Arc<Notify> = Arc::new(Notify::new());
-    let n: SourceNode<u32> = node!(4);
-    let block: DerivedNode<u32> = node!(|n| async move {
+    let n: SourceHandle<u32> = node!(4);
+    let block: DerivedHandle<u32> = node!(|n| async move {
         gate.notified().await;
         *n.get() + 1
     }, { init: 1 });
@@ -73,9 +73,9 @@ async fn a_body_that_is_an_async_block_is_an_async_body() {
 #[lithia::test]
 async fn a_body_whose_value_is_a_future_starts_with_init() {
     let gate: Arc<Notify> = Arc::new(Notify::new());
-    let n: SourceNode<u32> = node!(1);
-    let later: DerivedNode<u32> = node!(|n| after(gate.clone(), *n.get()), { init: 40 });
-    let child: DerivedNode<u32> = node!(|later| *later.get() + 2);
+    let n: SourceHandle<u32> = node!(1);
+    let later: DerivedHandle<u32> = node!(|n| after(gate.clone(), *n.get()), { init: 40 });
+    let child: DerivedHandle<u32> = node!(|later| *later.get() + 2);
     lithia::flush().await;
     assert_eq!((*later.get(), *child.get()), (40, 42), "pending with `init`, its child ran on it");
     gate.notify_one();
@@ -85,9 +85,9 @@ async fn a_body_whose_value_is_a_future_starts_with_init() {
 
 #[lithia::test]
 async fn new_input_supersedes_a_body_whose_value_is_a_future() {
-    let input: SourceNode<u32> = node!(0);
+    let input: SourceHandle<u32> = node!(0);
     let completed: Arc<AtomicU32> = Arc::new(AtomicU32::new(0));
-    let slow: DerivedNode<u32> = node!(|input| {
+    let slow: DerivedHandle<u32> = node!(|input| {
         let value: u32 = *input.get();
         let completed: Arc<AtomicU32> = completed.clone();
         async move {
@@ -109,10 +109,10 @@ async fn new_input_supersedes_a_body_whose_value_is_a_future() {
 #[lithia::test]
 async fn a_reader_of_its_state_sees_pending_while_its_future_waits() {
     let gate: Arc<Notify> = Arc::new(Notify::new());
-    let n: SourceNode<u32> = node!(1);
-    let later: DerivedNode<u32> = node!(|n| after(gate.clone(), *n.get()));
-    let seen: SourceNode<Vec<State>> = node!(Vec::new());
-    let _watch: DerivedNode<()> = node!(|later.node.state() as state| {
+    let n: SourceHandle<u32> = node!(1);
+    let later: DerivedHandle<u32> = node!(|n| after(gate.clone(), *n.get()));
+    let seen: SourceHandle<Vec<State>> = node!(Vec::new());
+    let _watch: DerivedHandle<()> = node!(|later.node.state() as state| {
         let now: State = *state.get();
         seen.update(|old: &Vec<State>| [old.as_slice(), &[now]].concat());
     });
@@ -125,12 +125,12 @@ async fn a_reader_of_its_state_sees_pending_while_its_future_waits() {
 #[lithia::test]
 async fn a_host_node_whose_value_is_a_future_emits_its_outputs_and_awaits_its_value() {
     let gate: Arc<Notify> = Arc::new(Notify::new());
-    let n: SourceNode<u32> = node!(27);
+    let n: SourceHandle<u32> = node!(27);
     let split = node!(|n| (low: u32) {
         emit { low: *n.get() % 10 };
         after(gate.clone(), *n.get() / 10)
     });
-    let host: &DerivedNode<u32> = split.node.handle();
+    let host: &DerivedHandle<u32> = split.node.handle();
     lithia::flush().await;
     // The emit is the run's first item, as in an async body: the output has its value, the host-node not yet.
     assert_eq!((*split.node.get(), *split.low.get()), (0, 7));
@@ -142,8 +142,8 @@ async fn a_host_node_whose_value_is_a_future_emits_its_outputs_and_awaits_its_va
 
 #[lithia::test]
 async fn a_body_in_parentheses_keeps_its_future_as_the_value() {
-    let n: SourceNode<u32> = node!(5);
-    let kept: DerivedNode<std::future::Ready<u32>> =
+    let n: SourceHandle<u32> = node!(5);
+    let kept: DerivedHandle<std::future::Ready<u32>> =
         node!(|n| (std::future::ready(*n.get())), { init: std::future::ready(0) });
     lithia::flush().await;
     assert!(kept.node.state().get() == State::Ready);
@@ -153,7 +153,7 @@ async fn a_body_in_parentheses_keeps_its_future_as_the_value() {
 
 #[lithia::test]
 async fn an_output_of_a_body_whose_value_is_a_future_stays_pending_when_emitted_its_init() {
-    let n: SourceNode<u32> = node!(0);
+    let n: SourceHandle<u32> = node!(0);
     let split = node!(|n| (low) {
         emit { low: *n.get() % 10 };
         std::future::ready(*n.get() / 10)
@@ -169,7 +169,7 @@ async fn an_output_of_a_body_whose_value_is_a_future_stays_pending_when_emitted_
 
 #[lithia::test]
 async fn a_typed_field_gives_its_type_to_an_open_body_and_awaits_a_future_of_it() {
-    let base: SourceNode<Vec<u32>> = node!(vec![1, 2]);
+    let base: SourceHandle<Vec<u32>> = node!(vec![1, 2]);
     let made = node!(
         doubled: Vec<u32> = |base| base.get().iter().map(|x: &u32| x * 2).collect(),
         first: u32 = |base| std::future::ready(base.get()[0]),

@@ -4,104 +4,104 @@
 //! Writes propagating through graphs of derived nodes: chains, fan-outs, diamonds, trees, joins and
 //! meshes. They measure what a run costs and what scheduling, delivery and framing add to it.
 
-use super::{Node, source, write_yielding};
+use super::{Handle, source, write_yielding};
 use crate::cases::{self, Case, DEEP, DIAMONDS, TREE};
 use crate::measure::{self, Stats};
-use lithia::{DerivedNode, Readable, SourceNode, node};
+use lithia::{DerivedHandle, Readable, SourceHandle, node};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 /// A node holding `source + k`.
-pub fn follow(source: &SourceNode<u64>, k: u64) -> DerivedNode<u64> {
+pub fn follow(source: &SourceHandle<u64>, k: u64) -> DerivedHandle<u64> {
     node!(|source| *source.get() + *k)
 }
 
 /// A node holding `source`'s value.
-pub fn copy(source: &SourceNode<u64>) -> DerivedNode<u64> {
+pub fn copy(source: &SourceHandle<u64>) -> DerivedHandle<u64> {
     node!(|source| *source.get())
 }
 
 /// `width` nodes reading `source`, each holding its value.
-pub fn copies(source: &SourceNode<u64>, width: usize) -> Vec<Node> {
+pub fn copies(source: &SourceHandle<u64>, width: usize) -> Vec<Handle> {
     (0..width).map(|_: usize| copy(source)).collect()
 }
 
 /// `width` nodes reading `source`, the `k`-th holding `source + k`.
-pub fn broad(source: &SourceNode<u64>, width: u64) -> Vec<Node> {
+pub fn broad(source: &SourceHandle<u64>, width: u64) -> Vec<Handle> {
     (0..width).map(|k: u64| follow(source, k)).collect()
 }
 
 /// `from` and `length` nodes below it, each adding 1, handing every node but the last to `hold`; returns
-/// the last: `chain_with(follow(&source, 1), 9, |n: &Node| held.push(n.clone()))`.
-pub fn chain_with(from: Node, length: u64, mut hold: impl FnMut(&Node)) -> Node {
-    (0..length).fold(from, |prev: Node, _: u64| -> Node {
+/// the last: `chain_with(follow(&source, 1), 9, |n: &Handle| held.push(n.clone()))`.
+pub fn chain_with(from: Handle, length: u64, mut hold: impl FnMut(&Handle)) -> Handle {
+    (0..length).fold(from, |prev: Handle, _: u64| -> Handle {
         hold(&prev);
         node!(|prev| *prev.get() + 1)
     })
 }
 
 /// `from` and `length` nodes below it, each adding 1 to the one before; returns the last.
-pub fn chain(from: Node, length: u64) -> Node {
-    chain_with(from, length, |_: &Node| {})
+pub fn chain(from: Handle, length: u64) -> Handle {
+    chain_with(from, length, |_: &Handle| {})
 }
 
 /// A source and a chain of nodes below it, each adding 1 to the one before, every node's handle held:
 /// a write runs every node in turn, so it measures a run and the step from one run to the next.
 pub struct Chain {
-    pub source: SourceNode<u64>,
+    pub source: SourceHandle<u64>,
     /// The chain, from the source's child to the tail.
-    pub nodes: Vec<Node>,
+    pub nodes: Vec<Handle>,
 }
 
 impl Chain {
     /// A chain of `length` nodes, at least one, below a source holding 0.
     pub fn new(length: u64) -> Chain {
-        let source: SourceNode<u64> = super::source(0);
-        let mut nodes: Vec<Node> = Vec::new();
-        let tail: Node = chain_with(follow(&source, 1), length - 1, |n: &Node| nodes.push(n.clone()));
+        let source: SourceHandle<u64> = super::source(0);
+        let mut nodes: Vec<Handle> = Vec::new();
+        let tail: Handle = chain_with(follow(&source, 1), length - 1, |n: &Handle| nodes.push(n.clone()));
         nodes.push(tail);
         Chain { source, nodes }
     }
 
     /// The last node, which holds the source's value plus the chain's length.
-    pub fn tail(&self) -> &Node {
+    pub fn tail(&self) -> &Handle {
         self.nodes.last().expect("a chain has a node")
     }
 
     /// What every node of the chain holds, summed; a read of each.
     pub fn read_all(&self) -> u64 {
-        self.nodes.iter().fold(0, |sum: u64, link: &Node| sum.wrapping_add(*link.get()))
+        self.nodes.iter().fold(0, |sum: u64, link: &Handle| sum.wrapping_add(*link.get()))
     }
 }
 
 /// One diamond below `a`, a source or a node, as in `diamond(&source)`: `b = a + 1`, `c = 2a`, and the
 /// returned `b + c`.
-pub fn diamond<A: Readable<Value = u64> + Clone + Send + Sync + 'static>(a: &A) -> DerivedNode<u64> {
-    let b: DerivedNode<u64> = node!(|a| a.get().wrapping_add(1));
-    let c: DerivedNode<u64> = node!(|a| a.get().wrapping_mul(2));
+pub fn diamond<A: Readable<Value = u64> + Clone + Send + Sync + 'static>(a: &A) -> DerivedHandle<u64> {
+    let b: DerivedHandle<u64> = node!(|a| a.get().wrapping_add(1));
+    let c: DerivedHandle<u64> = node!(|a| a.get().wrapping_mul(2));
     node!(|b, c| b.get().wrapping_add(*c.get()))
 }
 
 /// `count` diamonds in a row below `source`, each reading the last one's bottom; returns the last bottom.
-pub fn diamonds(source: &SourceNode<u64>, count: u64) -> Node {
-    let first: Node = diamond(source);
-    (1..count).fold(first, |a: Node, _: u64| -> Node { diamond(&a) })
+pub fn diamonds(source: &SourceHandle<u64>, count: u64) -> Handle {
+    let first: Handle = diamond(source);
+    (1..count).fold(first, |a: Handle, _: u64| -> Handle { diamond(&a) })
 }
 
 /// A binary tree of nodes summing `sources`, whose count is a power of two; returns its root.
-pub fn tree(sources: &[SourceNode<u64>]) -> Node {
-    let mut level: Vec<Node> = sources
+pub fn tree(sources: &[SourceHandle<u64>]) -> Handle {
+    let mut level: Vec<Handle> = sources
         .chunks(2)
-        .map(|pair: &[SourceNode<u64>]| -> Node {
-            let (x, y): (&SourceNode<u64>, &SourceNode<u64>) = (&pair[0], &pair[1]);
+        .map(|pair: &[SourceHandle<u64>]| -> Handle {
+            let (x, y): (&SourceHandle<u64>, &SourceHandle<u64>) = (&pair[0], &pair[1]);
             node!(|x, y| *x.get() + *y.get())
         })
         .collect();
     while level.len() > 1 {
         level = level
             .chunks(2)
-            .map(|pair: &[Node]| -> Node {
-                let (x, y): (&Node, &Node) = (&pair[0], &pair[1]);
+            .map(|pair: &[Handle]| -> Handle {
+                let (x, y): (&Handle, &Handle) = (&pair[0], &pair[1]);
                 node!(|x, y| *x.get() + *y.get())
             })
             .collect();
@@ -110,30 +110,30 @@ pub fn tree(sources: &[SourceNode<u64>]) -> Node {
 }
 
 /// A node reading `source` whose value no write changes (`cases::cut`), so nothing below it reruns.
-pub fn cut(source: &SourceNode<u64>) -> DerivedNode<u64> {
+pub fn cut(source: &SourceHandle<u64>) -> DerivedHandle<u64> {
     node!(|source| cases::cut(*source.get()))
 }
 
 /// Pairs of nodes in `layers` layers below a source, each pair the sum and the larger of the pair
 /// above, every handle held: a write runs every node once, in order.
 pub struct Layers {
-    pub source: SourceNode<u64>,
+    pub source: SourceHandle<u64>,
     /// The last layer's sum.
-    pub left: Node,
+    pub left: Handle,
     /// The last layer's larger.
-    pub right: Node,
-    above: Vec<Node>,
+    pub right: Handle,
+    above: Vec<Handle>,
 }
 
 impl Layers {
     /// `layers` layers below a source holding 0, whose first pair holds `source + 1` and `source + 2`.
     pub fn new(layers: usize) -> Layers {
-        let source: SourceNode<u64> = super::source(0);
-        let mut left: Node = follow(&source, 1);
-        let mut right: Node = follow(&source, 2);
-        let mut above: Vec<Node> = Vec::new();
+        let source: SourceHandle<u64> = super::source(0);
+        let mut left: Handle = follow(&source, 1);
+        let mut right: Handle = follow(&source, 2);
+        let mut above: Vec<Handle> = Vec::new();
         for _ in 0..layers {
-            let (l, r): (Node, Node) = (left.clone(), right.clone());
+            let (l, r): (Handle, Handle) = (left.clone(), right.clone());
             above.push(l.clone());
             above.push(r.clone());
             left = node!(|l, r| *l.get() + *r.get());
@@ -150,29 +150,29 @@ impl Layers {
 
 /// Sources joined into one node through a tree of 8-way joins; the join counts its runs.
 pub struct FanIn {
-    pub parents: Vec<SourceNode<u64>>,
-    pub join: Node,
+    pub parents: Vec<SourceHandle<u64>>,
+    pub join: Handle,
     pub runs: Arc<AtomicU64>,
-    _level: Vec<Node>,
+    _level: Vec<Handle>,
 }
 
 impl FanIn {
     /// 64 sources holding 0 under 8 joins of 8, under one join of those.
     pub fn new() -> FanIn {
-        let parents: Vec<SourceNode<u64>> = (0..64).map(|_: usize| source(0)).collect();
-        let level: Vec<Node> = parents
+        let parents: Vec<SourceHandle<u64>> = (0..64).map(|_: usize| source(0)).collect();
+        let level: Vec<Handle> = parents
             .chunks(8)
-            .map(|group: &[SourceNode<u64>]| -> Node {
-                let [a, b, c, d, e, f, g, h]: [SourceNode<u64>; 8] = std::array::from_fn(|i: usize| group[i].clone());
+            .map(|group: &[SourceHandle<u64>]| -> Handle {
+                let [a, b, c, d, e, f, g, h]: [SourceHandle<u64>; 8] = std::array::from_fn(|i: usize| group[i].clone());
                 node!(|a, b, c, d, e, f, g, h| {
                     *a.get() + *b.get() + *c.get() + *d.get() + *e.get() + *f.get() + *g.get() + *h.get()
                 })
             })
             .collect();
-        let [a, b, c, d, e, f, g, h]: [Node; 8] = std::array::from_fn(|i: usize| level[i].clone());
+        let [a, b, c, d, e, f, g, h]: [Handle; 8] = std::array::from_fn(|i: usize| level[i].clone());
         let runs: Arc<AtomicU64> = Arc::new(AtomicU64::new(0));
         let counter: Arc<AtomicU64> = runs.clone();
-        let join: DerivedNode<u64> = node!(|a, b, c, d, e, f, g, h| {
+        let join: DerivedHandle<u64> = node!(|a, b, c, d, e, f, g, h| {
             counter.fetch_add(1, Ordering::Relaxed);
             *a.get() + *b.get() + *c.get() + *d.get() + *e.get() + *f.get() + *g.get() + *h.get()
         });
@@ -185,8 +185,8 @@ impl FanIn {
         let tasks: Vec<lithia::JoinHandle<()>> = self
             .parents
             .iter()
-            .map(|parent: &SourceNode<u64>| -> lithia::JoinHandle<()> {
-                let parent: SourceNode<u64> = parent.clone();
+            .map(|parent: &SourceHandle<u64>| -> lithia::JoinHandle<()> {
+                let parent: SourceHandle<u64> = parent.clone();
                 lithia::spawn(async move { write_yielding(&parent, 1..=writes).await })
             })
             .collect();
@@ -214,26 +214,26 @@ impl Default for FanIn {
 /// Sources bound to each other, each by an effect writing its value to all the others: one outside
 /// write reruns the mesh up to n² times. Without a comparator every write propagates.
 pub struct Mesh {
-    pub nodes: Vec<SourceNode<u64>>,
+    pub nodes: Vec<SourceHandle<u64>>,
     /// Runs of the bindings so far.
     pub runs: Arc<AtomicU64>,
-    _bindings: Vec<DerivedNode<()>>,
+    _bindings: Vec<DerivedHandle<()>>,
 }
 
 impl Mesh {
     /// `n` sources holding 0 and their bindings.
     pub fn new(n: usize) -> Mesh {
-        let nodes: Vec<SourceNode<u64>> =
-            (0..n).map(|_: usize| -> SourceNode<u64> { node!(0u64, { no_equals }) }).collect();
+        let nodes: Vec<SourceHandle<u64>> =
+            (0..n).map(|_: usize| -> SourceHandle<u64> { node!(0u64, { no_equals }) }).collect();
         let runs: Arc<AtomicU64> = Arc::new(AtomicU64::new(0));
-        let mut bindings: Vec<DerivedNode<()>> = Vec::new();
+        let mut bindings: Vec<DerivedHandle<()>> = Vec::new();
         for index in 0..n {
-            let me: SourceNode<u64> = nodes[index].clone();
-            let others: Vec<SourceNode<u64>> = nodes
+            let me: SourceHandle<u64> = nodes[index].clone();
+            let others: Vec<SourceHandle<u64>> = nodes
                 .iter()
                 .enumerate()
-                .filter(|(i, _): &(usize, &SourceNode<u64>)| *i != index)
-                .map(|(_, node): (usize, &SourceNode<u64>)| node.clone())
+                .filter(|(i, _): &(usize, &SourceHandle<u64>)| *i != index)
+                .map(|(_, node): (usize, &SourceHandle<u64>)| node.clone())
                 .collect();
             let counter: Arc<AtomicU64> = runs.clone();
             bindings.push(node!(|me| {
@@ -250,8 +250,8 @@ impl Mesh {
 
 /// Case `deep`: a write to a source, then a read of the end of a chain of 100 nodes.
 pub async fn deep(case: &'static Case) -> Stats {
-    let source: SourceNode<u64> = node!(0u64);
-    let tail: Node = chain(follow(&source, 1), DEEP - 1);
+    let source: SourceHandle<u64> = node!(0u64);
+    let tail: Handle = chain(follow(&source, 1), DEEP - 1);
     measure::asynchronous(case.name, case.expected, async |i: u64| -> u64 {
         source.set(i);
         lithia::flush().await;
@@ -262,20 +262,20 @@ pub async fn deep(case: &'static Case) -> Stats {
 
 /// Case `broad`: a write to a source, then a read of the 1 000 nodes reading it.
 pub async fn broad_case(case: &'static Case) -> Stats {
-    let source: SourceNode<u64> = node!(0u64);
-    let leaves: Vec<Node> = broad(&source, cases::BROAD);
+    let source: SourceHandle<u64> = node!(0u64);
+    let leaves: Vec<Handle> = broad(&source, cases::BROAD);
     measure::asynchronous(case.name, case.expected, async |i: u64| -> u64 {
         source.set(i);
         lithia::flush().await;
-        leaves.iter().map(|leaf: &Node| *leaf.get()).sum()
+        leaves.iter().map(|leaf: &Handle| *leaf.get()).sum()
     })
     .await
 }
 
 /// Case `diamonds`: a write to a source, then a read of the end of 10 diamonds in a row.
 pub async fn diamonds_case(case: &'static Case) -> Stats {
-    let source: SourceNode<u64> = node!(0u64);
-    let tail: Node = diamonds(&source, DIAMONDS);
+    let source: SourceHandle<u64> = node!(0u64);
+    let tail: Handle = diamonds(&source, DIAMONDS);
     measure::asynchronous(case.name, case.expected, async |i: u64| -> u64 {
         source.set(i);
         lithia::flush().await;
@@ -286,8 +286,8 @@ pub async fn diamonds_case(case: &'static Case) -> Stats {
 
 /// Case `tree`: a write to one of 256 sources, then a read of the root of the tree summing them.
 pub async fn tree_case(case: &'static Case) -> Stats {
-    let sources: Vec<SourceNode<u64>> = (0..TREE).map(|_: u64| -> SourceNode<u64> { node!(0u64) }).collect();
-    let root: Node = tree(&sources);
+    let sources: Vec<SourceHandle<u64>> = (0..TREE).map(|_: u64| -> SourceHandle<u64> { node!(0u64) }).collect();
+    let root: Handle = tree(&sources);
     measure::asynchronous(case.name, case.expected, async |i: u64| -> u64 {
         sources[cases::tree_slot(i)].set(i);
         lithia::flush().await;
@@ -299,8 +299,8 @@ pub async fn tree_case(case: &'static Case) -> Stats {
 /// Case `avoidable`: a write to a source whose reader keeps its value, then a read of the end of the
 /// 100 nodes below that reader, which need not run.
 pub async fn avoidable(case: &'static Case) -> Stats {
-    let source: SourceNode<u64> = node!(0u64);
-    let tail: Node = chain(cut(&source), DEEP);
+    let source: SourceHandle<u64> = node!(0u64);
+    let tail: Handle = chain(cut(&source), DEEP);
     measure::asynchronous(case.name, case.expected, async |i: u64| -> u64 {
         source.set(i);
         lithia::flush().await;

@@ -11,10 +11,10 @@ fn dispose_during_a_run_settles() {
     check(|| {
         with_worker(|| {
             let scope: ModelScope = ModelScope::new();
-            let (a, d, tail): (SourceNode<i32>, DerivedNode<i32>, DerivedNode<i32>) = scope.batch(|| {
-                let a: SourceNode<i32> = node!(1);
-                let d: DerivedNode<i32> = node!(|a| *a.get() + 1);
-                let tail: DerivedNode<i32> = node!(|d| *d.get() * 10);
+            let (a, d, tail): (SourceHandle<i32>, DerivedHandle<i32>, DerivedHandle<i32>) = scope.batch(|| {
+                let a: SourceHandle<i32> = node!(1);
+                let d: DerivedHandle<i32> = node!(|a| *a.get() + 1);
+                let tail: DerivedHandle<i32> = node!(|d| *d.get() * 10);
                 (a, d, tail)
             });
             scope.batch(|| a.set(2));
@@ -34,15 +34,15 @@ fn dispose_during_a_run_settles() {
 fn a_write_frames_through_a_node_being_disposed() {
     check(|| {
         let scope: ModelScope = ModelScope::new();
-        let (x, m, c): (SourceNode<u32>, DerivedNode<u32>, DerivedNode<u32>) = scope.batch(|| {
-            let x: SourceNode<u32> = node!(1);
-            let m: DerivedNode<u32> = node!(|x| *x.get() + 1);
+        let (x, m, c): (SourceHandle<u32>, DerivedHandle<u32>, DerivedHandle<u32>) = scope.batch(|| {
+            let x: SourceHandle<u32> = node!(1);
+            let m: DerivedHandle<u32> = node!(|x| *x.get() + 1);
             // Reading the ghost fails, so the survivor's rerun counts it as 0.
-            let c: DerivedNode<u32> = node!(|x, m| *x.get() + m.try_get().map_or(0, |v: lithia::Ref<u32>| *v));
+            let c: DerivedHandle<u32> = node!(|x, m| *x.get() + m.try_get().map_or(0, |v: lithia::Ref<u32>| *v));
             (x, m, c)
         });
         scope.flush();
-        let doomed: DerivedNode<u32> = m.clone();
+        let doomed: DerivedHandle<u32> = m.clone();
         let disposer: loom::thread::JoinHandle<()> = loom::thread::spawn(move || lithia::dispose(&doomed));
         scope.batch(|| x.set(2));
         disposer.join().unwrap();
@@ -59,11 +59,11 @@ fn a_write_frames_through_a_node_being_disposed() {
 fn a_last_handle_drop_races_a_creation() {
     check(|| {
         let scope: ModelScope = ModelScope::new();
-        let (n, seen): (SourceNode<u32>, SourceNode<u32>) = scope.batch(|| (node!(1), node!(0)));
-        let (other, seen_there): (SourceNode<u32>, SourceNode<u32>) = (n.clone(), seen.clone());
+        let (n, seen): (SourceHandle<u32>, SourceHandle<u32>) = scope.batch(|| (node!(1), node!(0)));
+        let (other, seen_there): (SourceHandle<u32>, SourceHandle<u32>) = (n.clone(), seen.clone());
         let creator: loom::thread::JoinHandle<ModelScope> = loom::thread::spawn(move || {
             let there: ModelScope = ModelScope::new();
-            let made: DerivedNode<()> = there.batch(|| node!(|other| seen_there.set(*other.get())));
+            let made: DerivedHandle<()> = there.batch(|| node!(|other| seen_there.set(*other.get())));
             drop(other);
             drop(made);
             there
@@ -82,15 +82,15 @@ fn a_last_handle_drop_races_a_creation() {
 fn a_creation_races_the_disposal_of_its_only_parent() {
     check(|| {
         let scope: ModelScope = ModelScope::new();
-        let p: SourceNode<u32> = scope.batch(|| node!(1));
-        let parent: SourceNode<u32> = p.clone();
-        let creator: loom::thread::JoinHandle<(ModelScope, DerivedNode<u32>)> = loom::thread::spawn(move || {
+        let p: SourceHandle<u32> = scope.batch(|| node!(1));
+        let parent: SourceHandle<u32> = p.clone();
+        let creator: loom::thread::JoinHandle<(ModelScope, DerivedHandle<u32>)> = loom::thread::spawn(move || {
             let there: ModelScope = ModelScope::new();
-            let orphan: DerivedNode<u32> = there.batch(|| node!(|parent| *parent.get()));
+            let orphan: DerivedHandle<u32> = there.batch(|| node!(|parent| *parent.get()));
             (there, orphan)
         });
         lithia::dispose(&p);
-        let (there, orphan): (ModelScope, DerivedNode<u32>) = creator.join().unwrap();
+        let (there, orphan): (ModelScope, DerivedHandle<u32>) = creator.join().unwrap();
         scope.flush();
         there.flush();
         assert!(orphan.node.state().get() == State::Ghost);
@@ -104,15 +104,16 @@ fn a_creation_races_the_disposal_of_one_parent() {
     check(|| {
         with_worker(|| {
             let scope: ModelScope = ModelScope::new();
-            let (p, k): (SourceNode<u32>, SourceNode<u32>) = scope.batch(|| (node!(1), node!(2)));
-            let (parent, live): (SourceNode<u32>, SourceNode<u32>) = (p.clone(), k.clone());
-            let creator: loom::thread::JoinHandle<(ModelScope, DerivedNode<u32>)> = loom::thread::spawn(move || {
+            let (p, k): (SourceHandle<u32>, SourceHandle<u32>) = scope.batch(|| (node!(1), node!(2)));
+            let (parent, live): (SourceHandle<u32>, SourceHandle<u32>) = (p.clone(), k.clone());
+            let creator: loom::thread::JoinHandle<(ModelScope, DerivedHandle<u32>)> = loom::thread::spawn(move || {
                 let there: ModelScope = ModelScope::new();
-                let strict: DerivedNode<u32> = there.batch(|| node!(|parent, live| *live.get(), { resilience: NONE }));
+                let strict: DerivedHandle<u32> =
+                    there.batch(|| node!(|parent, live| *live.get(), { resilience: NONE }));
                 (there, strict)
             });
             lithia::dispose(&p);
-            let (there, strict): (ModelScope, DerivedNode<u32>) = creator.join().unwrap();
+            let (there, strict): (ModelScope, DerivedHandle<u32>) = creator.join().unwrap();
             scope.flush();
             there.flush();
             assert_eq!(strict.node.state().get(), State::Failed);
@@ -128,10 +129,10 @@ fn a_moved_out_handle_drops_while_its_lease_ends() {
     check(|| {
         with_worker(|| {
             let scope: ModelScope = ModelScope::new();
-            let slot: std::sync::Arc<std::sync::Mutex<Option<SourceNode<u32>>>> = Default::default();
-            let out: std::sync::Arc<std::sync::Mutex<Option<SourceNode<u32>>>> = slot.clone();
-            let block: SourceNode<()> = scope.batch(|| {
-                let t: SourceNode<u32> = node!(1);
+            let slot: std::sync::Arc<std::sync::Mutex<Option<SourceHandle<u32>>>> = Default::default();
+            let out: std::sync::Arc<std::sync::Mutex<Option<SourceHandle<u32>>>> = slot.clone();
+            let block: SourceHandle<()> = scope.batch(|| {
+                let t: SourceHandle<u32> = node!(1);
                 node!(|t| {
                     let _ = t.get();
                 });
@@ -139,7 +140,7 @@ fn a_moved_out_handle_drops_while_its_lease_ends() {
                     *out.lock().unwrap() = Some(t);
                 })
             });
-            let moved: SourceNode<u32> = loop {
+            let moved: SourceHandle<u32> = loop {
                 if let Some(handle) = slot.lock().unwrap().take() {
                     break handle;
                 }
@@ -161,18 +162,18 @@ fn a_moved_out_handle_drops_while_its_lease_ends_and_support_has_let_go() {
     check(|| {
         with_worker(|| {
             let scope: ModelScope = ModelScope::new();
-            let slot: Arc<(loom::sync::Mutex<Option<SourceNode<u32>>>, loom::sync::Condvar)> =
+            let slot: Arc<(loom::sync::Mutex<Option<SourceHandle<u32>>>, loom::sync::Condvar)> =
                 Arc::new((loom::sync::Mutex::new(None), loom::sync::Condvar::new()));
-            let out: Arc<(loom::sync::Mutex<Option<SourceNode<u32>>>, loom::sync::Condvar)> = slot.clone();
-            let (y, z): (SourceNode<u32>, SourceNode<u32>) = scope.batch(|| {
-                let t: SourceNode<u32> = node!(1);
-                let y: SourceNode<u32> = node!(1);
-                let z: SourceNode<u32> = node!(1);
-                let e: DerivedNode<u32> = node!(|t| *t.get());
+            let out: Arc<(loom::sync::Mutex<Option<SourceHandle<u32>>>, loom::sync::Condvar)> = slot.clone();
+            let (y, z): (SourceHandle<u32>, SourceHandle<u32>) = scope.batch(|| {
+                let t: SourceHandle<u32> = node!(1);
+                let y: SourceHandle<u32> = node!(1);
+                let z: SourceHandle<u32> = node!(1);
+                let e: DerivedHandle<u32> = node!(|t| *t.get());
                 node!(|e, y| {
                     let _ = (e.get(), y.get());
                 });
-                let block: SourceNode<()> = node!(async move {
+                let block: SourceHandle<()> = node!(async move {
                     *out.0.lock().unwrap() = Some(t);
                     out.1.notify_one();
                 });
@@ -182,8 +183,8 @@ fn a_moved_out_handle_drops_while_its_lease_ends_and_support_has_let_go() {
                 });
                 (y, z)
             });
-            let moved: SourceNode<u32> = {
-                let mut guard: loom::sync::MutexGuard<'_, Option<SourceNode<u32>>> = slot.0.lock().unwrap();
+            let moved: SourceHandle<u32> = {
+                let mut guard: loom::sync::MutexGuard<'_, Option<SourceHandle<u32>>> = slot.0.lock().unwrap();
                 loop {
                     if let Some(handle) = guard.take() {
                         break handle;
@@ -208,9 +209,9 @@ fn a_moved_out_handle_drops_while_its_lease_ends_and_support_has_let_go() {
 fn a_parent_and_its_child_drop_their_last_handles_at_once() {
     check(|| {
         let scope: ModelScope = ModelScope::new();
-        let (p, c): (SourceNode<u32>, DerivedNode<u32>) = scope.batch(|| {
-            let p: SourceNode<u32> = node!(1);
-            let c: DerivedNode<u32> = node!(|p| *p.get());
+        let (p, c): (SourceHandle<u32>, DerivedHandle<u32>) = scope.batch(|| {
+            let p: SourceHandle<u32> = node!(1);
+            let c: DerivedHandle<u32> = node!(|p| *p.get());
             (p, c)
         });
         scope.flush();
@@ -228,10 +229,10 @@ fn anchors_cross_zero_during_a_fall_from_upstream() {
     check(|| {
         with_worker(|| {
             let scope: ModelScope = ModelScope::new();
-            let (s, trigger): (SourceNode<u32>, SourceNode<u32>) = scope.batch(|| {
-                let s: SourceNode<u32> = node!(1);
-                let trigger: SourceNode<u32> = node!(0);
-                let m: DerivedNode<u32> = node!(|s| *s.get());
+            let (s, trigger): (SourceHandle<u32>, SourceHandle<u32>) = scope.batch(|| {
+                let s: SourceHandle<u32> = node!(1);
+                let trigger: SourceHandle<u32> = node!(0);
+                let m: DerivedHandle<u32> = node!(|s| *s.get());
                 node!(|m| {
                     let _ = m.get();
                 });
@@ -261,24 +262,25 @@ fn a_rise_from_zero_races_a_fall() {
             let scope: ModelScope = ModelScope::new();
             let slot: Arc<loom::sync::Mutex<Option<lithia::Accessor<u32>>>> = Arc::new(loom::sync::Mutex::new(None));
             let kept: Arc<loom::sync::Mutex<Option<lithia::Accessor<u32>>>> = slot.clone();
-            let (m, go, keeper_input): (DerivedNode<u32>, SourceNode<bool>, SourceNode<u32>) = scope.batch(|| {
-                let s: SourceNode<u32> = node!(1);
-                let m: DerivedNode<u32> = node!(|s| *s.get());
-                let w: DerivedNode<()> = node!(|m| {
-                    let _ = m.get();
+            let (m, go, keeper_input): (DerivedHandle<u32>, SourceHandle<bool>, SourceHandle<u32>) =
+                scope.batch(|| {
+                    let s: SourceHandle<u32> = node!(1);
+                    let m: DerivedHandle<u32> = node!(|s| *s.get());
+                    let w: DerivedHandle<()> = node!(|m| {
+                        let _ = m.get();
+                    });
+                    let keeper_input: SourceHandle<u32> = node!(0);
+                    node!(|keeper_input| {
+                        let _ = (keeper_input.get(), w.get());
+                    });
+                    let go: SourceHandle<bool> = node!(false);
+                    node!(|go| {
+                        if *go.get() {
+                            *kept.lock().unwrap() = Some(m.accessor());
+                        }
+                    });
+                    (m, go, keeper_input)
                 });
-                let keeper_input: SourceNode<u32> = node!(0);
-                node!(|keeper_input| {
-                    let _ = (keeper_input.get(), w.get());
-                });
-                let go: SourceNode<bool> = node!(false);
-                node!(|go| {
-                    if *go.get() {
-                        *kept.lock().unwrap() = Some(m.accessor());
-                    }
-                });
-                (m, go, keeper_input)
-            });
             scope.flush();
             scope.batch(|| go.set(true));
             drop(m);
@@ -301,10 +303,10 @@ fn a_rise_from_zero_races_a_fall() {
 fn a_parent_s_fall_races_a_child_s_fall() {
     check(|| {
         let scope: ModelScope = ModelScope::new();
-        let (p, c): (DerivedNode<u32>, DerivedNode<u32>) = scope.batch(|| {
-            let s: SourceNode<u32> = node!(1);
-            let p: DerivedNode<u32> = node!(|s| *s.get());
-            let c: DerivedNode<u32> = node!(|p| *p.get());
+        let (p, c): (DerivedHandle<u32>, DerivedHandle<u32>) = scope.batch(|| {
+            let s: SourceHandle<u32> = node!(1);
+            let p: DerivedHandle<u32> = node!(|s| *s.get());
+            let c: DerivedHandle<u32> = node!(|p| *p.get());
             node!(|c| {
                 let _ = c.get();
             });
@@ -324,10 +326,10 @@ fn a_parent_s_fall_races_a_child_s_fall() {
 fn two_falls_settle_one_node() {
     check(|| {
         let scope: ModelScope = ModelScope::new();
-        let (s, u): (SourceNode<u32>, SourceNode<u32>) = scope.batch(|| {
-            let s: SourceNode<u32> = node!(1);
-            let u: SourceNode<u32> = node!(2);
-            let m: DerivedNode<u32> = node!(|s| *s.get());
+        let (s, u): (SourceHandle<u32>, SourceHandle<u32>) = scope.batch(|| {
+            let s: SourceHandle<u32> = node!(1);
+            let u: SourceHandle<u32> = node!(2);
+            let m: DerivedHandle<u32> = node!(|s| *s.get());
             node!(|m, u| {
                 let _ = (m.get(), u.get());
             });
@@ -349,9 +351,9 @@ fn a_let_go_inside_an_update_closure() {
     check(|| {
         with_worker(|| {
             let scope: ModelScope = ModelScope::new();
-            let (x, held): (SourceNode<u32>, std::sync::Mutex<Option<SourceNode<u32>>>) = scope.batch(|| {
-                let x: SourceNode<u32> = node!(0);
-                let t: SourceNode<u32> = node!(1);
+            let (x, held): (SourceHandle<u32>, std::sync::Mutex<Option<SourceHandle<u32>>>) = scope.batch(|| {
+                let x: SourceHandle<u32> = node!(0);
+                let t: SourceHandle<u32> = node!(1);
                 node!(|x| {
                     let _ = x.get();
                 });
@@ -380,10 +382,10 @@ fn a_fall_alongside_a_resilience_decision() {
     check(|| {
         with_worker(|| {
             let scope: ModelScope = ModelScope::new();
-            let (n, k): (SourceNode<i32>, SourceNode<i32>) = scope.batch(|| {
-                let n: SourceNode<i32> = node!(1);
-                let k: SourceNode<i32> = node!(1);
-                let inv: DerivedNode<i32> = node!(|n| 100 / *n.get());
+            let (n, k): (SourceHandle<i32>, SourceHandle<i32>) = scope.batch(|| {
+                let n: SourceHandle<i32> = node!(1);
+                let k: SourceHandle<i32> = node!(1);
+                let inv: DerivedHandle<i32> = node!(|n| 100 / *n.get());
                 node!(|inv, k| *inv.get() + *k.get(), { resilience: NONE });
                 drop(inv);
                 (n, k)
@@ -403,20 +405,21 @@ fn a_fall_alongside_a_resilience_decision() {
 fn case_as_a_move_body_takes_the_only_handle() {
     check(|| {
         let scope: ModelScope = ModelScope::new();
-        let (a, b, k, seen): (SourceNode<u32>, SourceNode<u32>, SourceNode<u32>, SourceNode<u32>) = scope.batch(|| {
-            let a: SourceNode<u32> = node!(1);
-            let b: SourceNode<u32> = node!(0);
-            let k: SourceNode<u32> = node!(0);
-            let seen: SourceNode<u32> = node!(0);
-            node!(|b, k| {
-                let _ = k.get();
-                seen.set(*b.get());
+        let (a, b, k, seen): (SourceHandle<u32>, SourceHandle<u32>, SourceHandle<u32>, SourceHandle<u32>) = scope
+            .batch(|| {
+                let a: SourceHandle<u32> = node!(1);
+                let b: SourceHandle<u32> = node!(0);
+                let k: SourceHandle<u32> = node!(0);
+                let seen: SourceHandle<u32> = node!(0);
+                node!(|b, k| {
+                    let _ = k.get();
+                    seen.set(*b.get());
+                });
+                (a, b, k, seen)
             });
-            (a, b, k, seen)
-        });
         scope.flush();
         let other: loom::thread::JoinHandle<()> = loom::thread::spawn(move || drop(k));
-        let from_a: SourceNode<u32> = a.clone();
+        let from_a: SourceHandle<u32> = a.clone();
         scope.batch(move || {
             node!(move |from_a| b.set(*from_a.get() * 2));
         });
@@ -435,10 +438,10 @@ fn case_as_a_move_body_takes_the_only_handle() {
 fn case_at_a_scoped_nodes_last_handle_races_a_fall_from_upstream() {
     check(|| {
         let scope: ModelScope = ModelScope::new();
-        let (rates, input, price): (SourceNode<u32>, SourceNode<u32>, DerivedNode<u32>) = scope.batch(|| {
-            let rates: SourceNode<u32> = node!(2);
-            let input: SourceNode<u32> = node!(3);
-            let price: DerivedNode<u32> = node!(|input, rates| *input.get() * *rates.get()).scoped();
+        let (rates, input, price): (SourceHandle<u32>, SourceHandle<u32>, DerivedHandle<u32>) = scope.batch(|| {
+            let rates: SourceHandle<u32> = node!(2);
+            let input: SourceHandle<u32> = node!(3);
+            let price: DerivedHandle<u32> = node!(|input, rates| *input.get() * *rates.get()).scoped();
             node!(|price, rates| {
                 let _ = (price.get(), rates.get());
             });
@@ -464,19 +467,19 @@ fn a_trial_races_an_anchor_s_return() {
             let scope: ModelScope = ModelScope::new();
             let slot: Arc<loom::sync::Mutex<Option<lithia::Accessor<u32>>>> = Arc::new(loom::sync::Mutex::new(None));
             let kept: Arc<loom::sync::Mutex<Option<lithia::Accessor<u32>>>> = slot.clone();
-            let (s, go, keeper_input): (SourceNode<u32>, SourceNode<bool>, SourceNode<u32>) = scope.batch(|| {
-                let s: SourceNode<u32> = node!(1, { equals: lithia::eq });
-                let d: DerivedNode<u32> = node!(|s| *s.get());
-                let w: DerivedNode<()> = node!(|d| {
+            let (s, go, keeper_input): (SourceHandle<u32>, SourceHandle<bool>, SourceHandle<u32>) = scope.batch(|| {
+                let s: SourceHandle<u32> = node!(1, { equals: lithia::eq });
+                let d: DerivedHandle<u32> = node!(|s| *s.get());
+                let w: DerivedHandle<()> = node!(|d| {
                     if *d.get() > 5 {
                         s.set(5);
                     }
                 });
-                let keeper_input: SourceNode<u32> = node!(0);
+                let keeper_input: SourceHandle<u32> = node!(0);
                 node!(|keeper_input| {
                     let _ = (keeper_input.get(), w.get());
                 });
-                let go: SourceNode<bool> = node!(false);
+                let go: SourceHandle<bool> = node!(false);
                 node!(|go| {
                     if *go.get() {
                         *kept.lock().unwrap() = Some(d.accessor());
@@ -507,15 +510,15 @@ fn a_trial_races_a_new_child() {
     check(|| {
         with_worker(|| {
             let scope: ModelScope = ModelScope::new();
-            let (s, go): (SourceNode<u32>, SourceNode<bool>) = scope.batch(|| {
-                let s: SourceNode<u32> = node!(1, { equals: lithia::eq });
-                let d: DerivedNode<u32> = node!(|s| *s.get());
+            let (s, go): (SourceHandle<u32>, SourceHandle<bool>) = scope.batch(|| {
+                let s: SourceHandle<u32> = node!(1, { equals: lithia::eq });
+                let d: DerivedHandle<u32> = node!(|s| *s.get());
                 node!(|d| {
                     if *d.get() > 5 {
                         s.set(5);
                     }
                 });
-                let go: SourceNode<bool> = node!(false);
+                let go: SourceHandle<bool> = node!(false);
                 node!(|go| {
                     if *go.get() {
                         node!(|d| *d.get());
@@ -542,12 +545,12 @@ fn a_trial_races_a_new_child() {
 fn two_trials_meet_in_one_loop() {
     check(|| {
         let scope: ModelScope = ModelScope::new();
-        let (a, b): (SourceNode<u32>, SourceNode<u32>) = scope.batch(|| {
-            let a: SourceNode<u32> = node!(0, { equals: lithia::eq });
-            let b: SourceNode<u32> = node!(0, { equals: lithia::eq });
-            let (from_a, to_b): (SourceNode<u32>, SourceNode<u32>) = (a.clone(), b.clone());
+        let (a, b): (SourceHandle<u32>, SourceHandle<u32>) = scope.batch(|| {
+            let a: SourceHandle<u32> = node!(0, { equals: lithia::eq });
+            let b: SourceHandle<u32> = node!(0, { equals: lithia::eq });
+            let (from_a, to_b): (SourceHandle<u32>, SourceHandle<u32>) = (a.clone(), b.clone());
             node!(move |from_a| to_b.set(*from_a.get()));
-            let (from_b, to_a): (SourceNode<u32>, SourceNode<u32>) = (b.clone(), a.clone());
+            let (from_b, to_a): (SourceHandle<u32>, SourceHandle<u32>) = (b.clone(), a.clone());
             node!(move |from_b| to_a.set(*from_b.get()));
             (a, b)
         });
@@ -594,21 +597,21 @@ fn an_absorbed_rise_finishes_the_cascade_below_it() {
             let (dropped_seen, released_set, y_fell_set): (Arc<AtomicBool>, Arc<AtomicBool>, Arc<AtomicBool>) =
                 (dropped.clone(), released.clone(), y_fell.clone());
             let slot: Arc<loom::sync::Mutex<Option<lithia::Accessor<u32>>>> = Arc::new(loom::sync::Mutex::new(None));
-            let y_slot: Arc<loom::sync::Mutex<Option<SourceNode<u32>>>> = Arc::new(loom::sync::Mutex::new(None));
+            let y_slot: Arc<loom::sync::Mutex<Option<SourceHandle<u32>>>> = Arc::new(loom::sync::Mutex::new(None));
             let (kept, y_kept): (
                 Arc<loom::sync::Mutex<Option<lithia::Accessor<u32>>>>,
-                Arc<loom::sync::Mutex<Option<SourceNode<u32>>>>,
+                Arc<loom::sync::Mutex<Option<SourceHandle<u32>>>>,
             ) = (slot.clone(), y_slot.clone());
-            let (go, trigger): (SourceNode<bool>, SourceNode<u32>) = scope.batch(|| {
-                let s: SourceNode<u32> = node!(1);
-                let a: DerivedNode<u32> = node!(|s| *s.get());
-                let e: DerivedNode<u32> = node!(|a| *a.get());
-                let y: SourceNode<u32> = node!(0);
+            let (go, trigger): (SourceHandle<bool>, SourceHandle<u32>) = scope.batch(|| {
+                let s: SourceHandle<u32> = node!(1);
+                let a: DerivedHandle<u32> = node!(|s| *s.get());
+                let e: DerivedHandle<u32> = node!(|a| *a.get());
+                let y: SourceHandle<u32> = node!(0);
                 node!(|e, y| {
                     let _ = (e.get(), y.get());
                 });
                 *y_kept.lock().unwrap() = Some(y);
-                let go: SourceNode<bool> = node!(false);
+                let go: SourceHandle<bool> = node!(false);
                 node!(|go| {
                     if *go.get() {
                         wait_for(dropped_seen);
@@ -621,14 +624,15 @@ fn an_absorbed_rise_finishes_the_cascade_below_it() {
                 });
                 // Settled with `a` and let go, so freed before the crossings `a`'s reaches.
                 let between: Gate<()> = Gate { held: None, dropped: flag(), released: y_fell };
-                let from_s: SourceNode<u32> = s.clone();
-                let z: DerivedNode<u32> = node!(move |from_s| {
+                let from_s: SourceHandle<u32> = s.clone();
+                let z: DerivedHandle<u32> = node!(move |from_s| {
                     let _ = &between;
                     *from_s.get()
                 });
-                let trigger: SourceNode<u32> = node!(0);
-                let gate: Gate<(DerivedNode<u32>, DerivedNode<u32>)> = Gate { held: Some((a, z)), dropped, released };
-                let watched: SourceNode<u32> = trigger.clone();
+                let trigger: SourceHandle<u32> = node!(0);
+                let gate: Gate<(DerivedHandle<u32>, DerivedHandle<u32>)> =
+                    Gate { held: Some((a, z)), dropped, released };
+                let watched: SourceHandle<u32> = trigger.clone();
                 node!(move |watched| {
                     let _ = (watched.get(), &gate);
                 });
@@ -656,25 +660,26 @@ fn a_younger_trial_hands_over_a_loop_beyond_the_older_one() {
     // Nothing writes back from `a ⇄ b` into `x ⇄ z`; the older trial tries the candidates handed over once it is done.
     check(|| {
         let scope: ModelScope = ModelScope::new();
-        let (a, b, x, z): (SourceNode<u32>, SourceNode<u32>, SourceNode<u32>, SourceNode<u32>) = scope.batch(|| {
-            let a: SourceNode<u32> = node!(0, { equals: lithia::eq });
-            let b: SourceNode<u32> = node!(0, { equals: lithia::eq });
-            let x: SourceNode<u32> = node!(0, { equals: lithia::eq });
-            let z: SourceNode<u32> = node!(0, { equals: lithia::eq });
-            let (from_a, to_b): (SourceNode<u32>, SourceNode<u32>) = (a.clone(), b.clone());
-            node!(move |from_a| to_b.set(*from_a.get()));
-            let (from_b, to_a): (SourceNode<u32>, SourceNode<u32>) = (b.clone(), a.clone());
-            node!(move |from_b| to_a.set(*from_b.get()));
-            let (from_x, to_z, also_a): (SourceNode<u32>, SourceNode<u32>, SourceNode<u32>) =
-                (x.clone(), z.clone(), a.clone());
-            node!(move |from_x| {
-                to_z.set(*from_x.get());
-                also_a.set(*from_x.get());
+        let (a, b, x, z): (SourceHandle<u32>, SourceHandle<u32>, SourceHandle<u32>, SourceHandle<u32>) =
+            scope.batch(|| {
+                let a: SourceHandle<u32> = node!(0, { equals: lithia::eq });
+                let b: SourceHandle<u32> = node!(0, { equals: lithia::eq });
+                let x: SourceHandle<u32> = node!(0, { equals: lithia::eq });
+                let z: SourceHandle<u32> = node!(0, { equals: lithia::eq });
+                let (from_a, to_b): (SourceHandle<u32>, SourceHandle<u32>) = (a.clone(), b.clone());
+                node!(move |from_a| to_b.set(*from_a.get()));
+                let (from_b, to_a): (SourceHandle<u32>, SourceHandle<u32>) = (b.clone(), a.clone());
+                node!(move |from_b| to_a.set(*from_b.get()));
+                let (from_x, to_z, also_a): (SourceHandle<u32>, SourceHandle<u32>, SourceHandle<u32>) =
+                    (x.clone(), z.clone(), a.clone());
+                node!(move |from_x| {
+                    to_z.set(*from_x.get());
+                    also_a.set(*from_x.get());
+                });
+                let (from_z, to_x): (SourceHandle<u32>, SourceHandle<u32>) = (z.clone(), x.clone());
+                node!(move |from_z| to_x.set(*from_z.get()));
+                (a, b, x, z)
             });
-            let (from_z, to_x): (SourceNode<u32>, SourceNode<u32>) = (z.clone(), x.clone());
-            node!(move |from_z| to_x.set(*from_z.get()));
-            (a, b, x, z)
-        });
         scope.flush();
         let other: loom::thread::JoinHandle<()> = loom::thread::spawn(move || drop((x, z)));
         drop((a, b));

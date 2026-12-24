@@ -6,14 +6,14 @@
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU32, Ordering};
 
-use lithia::{DerivedNode, SourceNode, node};
+use lithia::{DerivedHandle, SourceHandle, node};
 
 #[lithia::test]
 async fn case_bn_reclaim_shape_and_comparator() {
-    let config: SourceNode<(bool, bool)> = node!((false, false)); // (non-resilient, compare by tens)
-    let input: SourceNode<u32> = node!(0);
+    let config: SourceHandle<(bool, bool)> = node!((false, false)); // (non-resilient, compare by tens)
+    let input: SourceHandle<u32> = node!(0);
     let runs: Arc<AtomicU32> = Arc::new(AtomicU32::new(0));
-    let made: DerivedNode<Option<DerivedNode<u32>>> = node!(|config| {
+    let made: DerivedHandle<Option<DerivedHandle<u32>>> = node!(|config| {
         let (strict, by_tens): (bool, bool) = *config.get();
         Some(node!(
             |input| {
@@ -28,7 +28,7 @@ async fn case_bn_reclaim_shape_and_comparator() {
         ))
     });
     lithia::flush().await;
-    let first: DerivedNode<u32> = (*made.get()).clone().unwrap();
+    let first: DerivedHandle<u32> = (*made.get()).clone().unwrap();
     config.set((false, true)); // the same policies: reclaimed without a run, with the new comparator
     lithia::flush().await;
     assert_eq!(runs.load(Ordering::SeqCst), 1);

@@ -379,7 +379,7 @@ impl WordCell {
     }
 }
 
-/// Lets a write under way finish: spins, then yields once `spins` says spinning has gone on; loom's yield in models.
+/// Lets a write under way finish: spins, then yields once `spins` says spinning has gone on; loom's `yield_now` in models.
 #[inline]
 fn wait(spins: &mut u32) {
     #[cfg(not(lithia_loom))]

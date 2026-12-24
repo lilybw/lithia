@@ -3,13 +3,13 @@
 
 //! Case V: reflow reruns children on an equal value (spec §3.5).
 
-use lithia::{DerivedNode, SourceNode, node};
+use lithia::{DerivedHandle, SourceHandle, node};
 
 #[lithia::test]
 async fn case_v_reflow() {
-    let a: SourceNode<i32> = node!(1, { equals: lithia::eq });
-    let runs: SourceNode<u32> = node!(0);
-    let _child: DerivedNode<()> = node!(|a| runs.update(|n: &u32| n + 1));
+    let a: SourceHandle<i32> = node!(1, { equals: lithia::eq });
+    let runs: SourceHandle<u32> = node!(0);
+    let _child: DerivedHandle<()> = node!(|a| runs.update(|n: &u32| n + 1));
     lithia::flush().await;
     a.set(1); // equal, so nothing propagates
     lithia::flush().await;

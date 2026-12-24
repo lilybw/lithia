@@ -5,12 +5,12 @@
 // the user's conflicts with it; one whose host-node holds `()` has none (spec §4.3).
 use std::fmt;
 
-use lithia::{SourceNode, node};
+use lithia::{SourceHandle, node};
 
 lithia::types!();
 
-fn make(n: &SourceNode<u32>) -> Till {
-    let n: SourceNode<u32> = n.clone();
+fn make(n: &SourceHandle<u32>) -> Till {
+    let n: SourceHandle<u32> = n.clone();
     let till: Till = node!(|n|: u32 (pub coins: u32) { emit { coins: *n.get() }; *n.get() });
     till
 }
@@ -22,6 +22,6 @@ impl fmt::Display for Till {
 }
 
 fn main() {
-    let n: SourceNode<u32> = node!(1);
+    let n: SourceHandle<u32> = node!(1);
     let _ = make(&n);
 }

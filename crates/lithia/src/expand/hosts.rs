@@ -6,7 +6,7 @@
 use std::future::Future;
 use std::sync::Arc;
 
-use crate::api::handle::{DerivedNode, NodeHandle, SourceNode};
+use crate::api::handle::{DerivedHandle, NodeHandle, SourceHandle};
 use crate::api::options::{KeyOption, Options};
 use crate::engine::graph::node::{Body, BoxFut, NodeRef};
 use crate::engine::graph::outputs::{DisplacedOutputs, Emits, OutputCell, Outputs, typed_cell};
@@ -32,7 +32,7 @@ pub fn derived_host<K, B, O, Key>(
     options: Options<K, Key>,
     implicit: PickEquals<K>,
     outputs: O,
-) -> DerivedNode<K>
+) -> DerivedHandle<K>
 where
     K: NodeValue,
     Key: KeyOption,
@@ -57,7 +57,7 @@ pub fn derived_host_async<K, B, F, O, Key>(
     options: Options<K, Key>,
     implicit: PickEquals<K>,
     outputs: O,
-) -> DerivedNode<K>
+) -> DerivedHandle<K>
 where
     K: NodeValue,
     Key: KeyOption,
@@ -80,7 +80,7 @@ pub fn source_host<K, B, O, Key>(
     options: Options<K, Key>,
     implicit: PickEquals<K>,
     outputs: O,
-) -> SourceNode<K>
+) -> SourceHandle<K>
 where
     K: NodeValue,
     Key: KeyOption,
@@ -105,7 +105,7 @@ fn source_host_node<K: NodeValue, Key: KeyOption>(
     outputs: Outputs,
     options: Options<K, Key>,
     implicit: PickEquals<K>,
-) -> SourceNode<K> {
+) -> SourceHandle<K> {
     let mut displaced: DisplacedOutputs = Vec::new();
     for emit in emits {
         if let Some(cell) = outputs.get(emit.index as usize) {
@@ -132,7 +132,7 @@ pub fn source_host_async<K, F, O, Key>(
     options: Options<K, Key>,
     implicit: PickEquals<K>,
     outputs: O,
-) -> SourceNode<K>
+) -> SourceHandle<K>
 where
     K: NodeValue,
     Key: KeyOption,
@@ -153,14 +153,14 @@ fn cell_of<K: NodeValue, T: NodeValue>(host: &Place<K>, out: Out<T>) -> (NodeRef
 
 /// A handle to output `out` of the derived host-node `host`; it keeps the host-node alive (spec §3.7 rule 1).
 #[doc(hidden)]
-pub fn derived_out<K: NodeValue, T: NodeValue>(host: &DerivedNode<K>, out: Out<T>) -> DerivedNode<T> {
+pub fn derived_out<K: NodeValue, T: NodeValue>(host: &DerivedHandle<K>, out: Out<T>) -> DerivedHandle<T> {
     let (erased, cell): (NodeRef, Arc<OutputCell<T>>) = cell_of(host.place(), out);
-    DerivedNode::outside(&Place::Output(erased, cell))
+    DerivedHandle::outside(&Place::Output(erased, cell))
 }
 
 /// A handle to output `out` of the source host-node `host`; it keeps the host-node alive (spec §3.7 rule 1).
 #[doc(hidden)]
-pub fn source_out<K: NodeValue, T: NodeValue>(host: &SourceNode<K>, out: Out<T>) -> SourceNode<T> {
+pub fn source_out<K: NodeValue, T: NodeValue>(host: &SourceHandle<K>, out: Out<T>) -> SourceHandle<T> {
     let (erased, cell): (NodeRef, Arc<OutputCell<T>>) = cell_of(host.place(), out);
-    SourceNode::outside(&Place::Output(erased, cell))
+    SourceHandle::outside(&Place::Output(erased, cell))
 }

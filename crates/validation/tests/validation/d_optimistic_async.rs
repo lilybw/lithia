@@ -5,23 +5,23 @@
 
 use std::sync::{Arc, Mutex};
 
-use lithia::{DerivedNode, SourceNode, node};
+use lithia::{DerivedHandle, SourceHandle, node};
 use tokio::sync::oneshot;
 
 #[lithia::test]
 async fn case_d_optimistic_async() {
     let (tx, rx): (oneshot::Sender<()>, oneshot::Receiver<()>) = oneshot::channel();
     let gate: Arc<Mutex<Option<oneshot::Receiver<()>>>> = Arc::new(Mutex::new(Some(rx)));
-    let id: SourceNode<u32> = node!(7);
-    let name: DerivedNode<String> = node!(async |id| {
+    let id: SourceHandle<u32> = node!(7);
+    let name: DerivedHandle<String> = node!(async |id| {
         let rx: Option<oneshot::Receiver<()>> = gate.lock().unwrap().take();
         if let Some(rx) = rx {
             rx.await.ok();
         }
         format!("user-{}", id.get())
     });
-    let seen: SourceNode<Vec<String>> = node!(Vec::new());
-    let _view: DerivedNode<()> = node!(|name| {
+    let seen: SourceHandle<Vec<String>> = node!(Vec::new());
+    let _view: DerivedHandle<()> = node!(|name| {
         let current: String = (*name.get()).clone();
         seen.update(|old: &Vec<String>| {
             let mut v: Vec<String> = old.clone();

@@ -23,7 +23,7 @@ use super::impls::impls_of;
 use super::refusals::{Mentions, coinciding, unnameable};
 use super::{Context, Defined, cfgs_of, error};
 
-/// The aliases a named leaf's `let` names, `pub type Bar = ::lithia::SourceNode<u32>;` and its views', `BarAccessor`,
+/// The aliases a named leaf's `let` names, `pub type Bar = ::lithia::SourceHandle<u32>;` and its views', `BarAccessor`,
 /// `BarSetter` and `BarDto`, defined in the types' module; errors go to `out`, and its names to `defined` (spec §4.3).
 pub(super) fn leaf(
     site: &Site,
@@ -118,9 +118,9 @@ pub(super) fn held(role: &Role, view: ViewKind, value: &TokenStream) -> TokenStr
     let lithia: TokenStream = crate::krate::lithia();
     match (view, role) {
         (ViewKind::Dto, _) => value.clone(),
-        (ViewKind::Own, Role::Derived) => quote!(#lithia::DerivedNode<#value>),
+        (ViewKind::Own, Role::Derived) => quote!(#lithia::DerivedHandle<#value>),
         (ViewKind::Own, Role::Accessor) | (ViewKind::Accessor, _) => quote!(#lithia::Accessor<#value>),
-        (ViewKind::Own, _) => quote!(#lithia::SourceNode<#value>),
+        (ViewKind::Own, _) => quote!(#lithia::SourceHandle<#value>),
         (ViewKind::Setter, Role::Derived | Role::Accessor) => quote!(#lithia::Unsettable<#value>),
         (ViewKind::Setter, _) => quote!(#lithia::Setter<#value>),
     }

@@ -1,9 +1,9 @@
 // SPDX-FileCopyrightText: 2026 lithia Authors
 // SPDX-License-Identifier: MPL-2.0
 
-use lithia::{node, DerivedNode, SourceNode};
+use lithia::{node, DerivedHandle, SourceHandle};
 
 fn main() {
-    let count: SourceNode<u32> = node!(1);
-    let _wrong: DerivedNode<u32> = node!(|count: SourceNode<i64>| 0);
+    let count: SourceHandle<u32> = node!(1);
+    let _wrong: DerivedHandle<u32> = node!(|count: SourceHandle<i64>| 0);
 }

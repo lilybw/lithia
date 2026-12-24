@@ -24,7 +24,6 @@ const CASES: &[(&str, &str)] = &[
     ("derived_paths", "|n| self.total.set(*n.get() + self.base)"),
     ("derived_move", "move |n| tx.send(*n.get())"),
     ("derived_async", "async |n| { tokio::task::yield_now().await; *n.get() }"),
-    ("derived_gen", "|n| -> u64 { yield u64::from(*n.get()); }"),
     // A loop around `select!` that its arms leave by `break`, `return` or `?` is no loop that never completes, so
     // its output is not typed `()` (spec §4.2).
     (
@@ -82,7 +81,7 @@ fn make(start: u32) -> Pos {
     pos
 }
 
-fn till(n: &SourceNode<u32>) -> Till {
+fn till(n: &SourceHandle<u32>) -> Till {
     let till: Till = node!(|n|: u64 (pub coins: u32) { emit { coins: *n.get() }; u64::from(*n.get()) });
     till
 }
