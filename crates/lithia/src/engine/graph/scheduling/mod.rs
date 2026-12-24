@@ -144,7 +144,7 @@ impl CutRerunWindows {
     }
 
     /// Whether no window is left.
-    #[cfg(test)]
+    #[cfg(all(test, not(lithia_loom)))]
     pub(crate) fn is_empty(&self) -> bool {
         self.windows.is_empty()
     }
