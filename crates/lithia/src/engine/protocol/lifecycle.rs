@@ -177,8 +177,8 @@ pub(super) fn address_releases(sched: &mut Sched, work: &mut AfterUnlock, count:
 pub(crate) enum PollOutcome {
     /// The body returned.
     Ended,
-    /// The body awaits something.
-    Suspended,
+    /// The body awaits something; `emitted` if the poll emitted, whether or not a value changed.
+    Suspended { emitted: bool },
     /// The body panicked.
     Panicked(String),
 }
@@ -220,7 +220,7 @@ pub(crate) fn after_poll(
             Some(slot) if slot.id == shared.id() => {
                 // A run's passing `Pending` is no state unless the poll leaves the run suspended, which only the
                 // current run shows (spec §7.6).
-                if matches!(outcome, PollOutcome::Suspended) {
+                if matches!(outcome, PollOutcome::Suspended { .. }) {
                     header.show_pending();
                 }
                 // A node stabilizes a changed state or error with its release, or through child epochs after its first
@@ -273,8 +273,8 @@ pub(crate) fn after_poll(
         // A published item is delivered even if the run was superseded since it published.
         pending.append(deliver_children(node, &served, batch, own_stamp.max(stabilized), stabilizes));
     }
-    // The emits a suspending poll publishes are an item, which ends a run's protection (spec §3.7 rule 2, §7.3 item 4).
-    let published: bool = matches!(outcome, PollOutcome::Suspended) && own_stamp.is_some();
+    // A suspending poll's emits end a run's protection, whether or not they changed a value (spec §7.3 item 4).
+    let published: bool = matches!(outcome, PollOutcome::Suspended { emitted: true });
     if published && !cancelled {
         protect_ends(node, shared);
     }
@@ -282,7 +282,7 @@ pub(crate) fn after_poll(
         if first && own_stamp.is_some() {
             carry_published(node, shared, own_stamp);
         }
-        if !matches!(outcome, PollOutcome::Suspended) {
+        if !matches!(outcome, PollOutcome::Suspended { .. }) {
             pending.append(finalize(node, shared, RunEnd::Finished));
         }
         return pending;
@@ -1073,7 +1073,8 @@ mod tests {
             let (slot, shared): (RunSlot, Arc<RunControl>) = slot_of(&node, slot_id, &[(true, 0)]);
             node.header().phase.store(phase::PENDING, Ordering::SeqCst);
             node.header().lock_sched().run = Some(slot);
-            after_poll(&node, &shared, Batch::default(), &PollOutcome::Suspended, Stamp::NONE).close();
+            after_poll(&node, &shared, Batch::default(), &PollOutcome::Suspended { emitted: false }, Stamp::NONE)
+                .close();
             assert_eq!(node.header().phase() & phase::STABILIZED_PENDING != 0, shown, "{slot_id:?}");
             node.header().lock_sched().run = None;
         }

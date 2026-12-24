@@ -1,35 +1,41 @@
 error: node! does not support `yield`: a body publishes one value per run, the one it returns; to publish values as it goes, declare outputs and `emit` them, which an async body publishes at the end of each poll
-  --> tests/compile_errors/async_and_yield/yield_not_supported.rs:11:13
+  --> tests/compile_errors/async_and_yield/yield_not_supported.rs:12:13
    |
-11 |             yield i;
+12 |             yield i;
    |             ^^^^^
 
 error: node! does not support `yield`: a body publishes one value per run, the one it returns; to publish values as it goes, declare outputs and `emit` them, which an async body publishes at the end of each poll
-  --> tests/compile_errors/async_and_yield/yield_not_supported.rs:16:13
+  --> tests/compile_errors/async_and_yield/yield_not_supported.rs:16:9
    |
-16 |             yield *n.get();
-   |             ^^^^^
-
-error: node! does not support `yield`: a body publishes one value per run, the one it returns; to publish values as it goes, declare outputs and `emit` them, which an async body publishes at the end of each poll
-  --> tests/compile_errors/async_and_yield/yield_not_supported.rs:21:22
-   |
-21 |         let _ = vec![yield *n.get()];
-   |                      ^^^^^
-
-error: node! does not support `yield`: a body publishes one value per run, the one it returns; to publish values as it goes, declare outputs and `emit` them, which an async body publishes at the end of each poll
-  --> tests/compile_errors/async_and_yield/yield_not_supported.rs:24:9
-   |
-24 |         yield 1;
+16 |         yield *n.get();
    |         ^^^^^
 
 error: node! does not support `yield`: a body publishes one value per run, the one it returns; to publish values as it goes, declare outputs and `emit` them, which an async body publishes at the end of each poll
-  --> tests/compile_errors/async_and_yield/yield_not_supported.rs:27:9
+  --> tests/compile_errors/async_and_yield/yield_not_supported.rs:19:9
    |
-27 |         yield 0;
+19 |         yield 1;
    |         ^^^^^
 
 error: node! does not support `yield`: a body publishes one value per run, the one it returns; to publish values as it goes, declare outputs and `emit` them, which an async body publishes at the end of each poll
-  --> tests/compile_errors/async_and_yield/yield_not_supported.rs:31:9
+  --> tests/compile_errors/async_and_yield/yield_not_supported.rs:22:9
    |
-31 |         yield 2;
+22 |         yield 0;
+   |         ^^^^^
+
+error: node! does not support `yield`: a body publishes one value per run, the one it returns; to publish values as it goes, declare outputs and `emit` them, which an async body publishes at the end of each poll
+  --> tests/compile_errors/async_and_yield/yield_not_supported.rs:26:9
+   |
+26 |         yield 1;
+   |         ^^^^^
+
+error: node! does not support `yield`: a body publishes one value per run, the one it returns; to publish values as it goes, declare outputs and `emit` them, which an async body publishes at the end of each poll
+  --> tests/compile_errors/async_and_yield/yield_not_supported.rs:30:9
+   |
+30 |         yield 2;
+   |         ^^^^^
+
+error: node! does not support `yield`: a body publishes one value per run, the one it returns; to publish values as it goes, declare outputs and `emit` them, which an async body publishes at the end of each poll
+  --> tests/compile_errors/async_and_yield/yield_not_supported.rs:34:9
+   |
+34 |         yield *w.get();
    |         ^^^^^

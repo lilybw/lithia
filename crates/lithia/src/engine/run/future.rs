@@ -248,7 +248,8 @@ impl<K: NodeValue> RunFuture<K> {
         let mut batch: Option<Batch> = frame.take_recorded();
         *polls = polls.saturating_add(1);
         let ended: bool = matches!(outcome, PollOutcome::Ended | PollOutcome::Panicked(_));
-        if ended || *polls >= 2 {
+        // A first poll that suspends after emitting got its run under way, as an end does (spec §12).
+        if ended || *polls >= 2 || matches!(outcome, PollOutcome::Suspended { emitted: true }) {
             typed.header.diag.under_way.store(true, Ordering::Release);
         }
         if ended {
@@ -313,6 +314,7 @@ fn poll_body<K: NodeValue>(
             // A panic in the body ends the run and fails its node (spec §9.1).
             catch_unwind(AssertUnwindSafe(poll))
         };
+        let emitted: bool = sink.as_ref().is_some_and(crate::engine::run::emit::Sink::emitted);
         let emits: crate::engine::graph::outputs::Emits =
             sink.as_ref().map(crate::engine::run::emit::Sink::take).unwrap_or_default();
         drop(sink);
@@ -330,18 +332,15 @@ fn poll_body<K: NodeValue>(
                 Ok(()) => PollOutcome::Ended,
                 Err(panic) => PollOutcome::Panicked(panic_message(&*panic)),
             },
-            Ok(Poll::Ready(None)) if emits.is_empty() => PollOutcome::Ended,
-            Ok(Poll::Ready(None)) => match published(None, emits) {
-                Ok(()) => PollOutcome::Ended,
-                Err(panic) => PollOutcome::Panicked(panic_message(&*panic)),
-            },
+            // Only a run with no body left polls without an item, and it emits nothing.
+            Ok(Poll::Ready(None)) => PollOutcome::Ended,
             // Emits of a poll that suspends publish at its end, as a later item of an async
             // body does, in the epochs the run serves then (spec §3.7 rule 2, §8).
             Ok(Poll::Pending) if !emits.is_empty() => match published(None, emits) {
-                Ok(()) => PollOutcome::Suspended,
+                Ok(()) => PollOutcome::Suspended { emitted: true },
                 Err(panic) => PollOutcome::Panicked(panic_message(&*panic)),
             },
-            Ok(Poll::Pending) => PollOutcome::Suspended,
+            Ok(Poll::Pending) => PollOutcome::Suspended { emitted },
             Err(panic) => PollOutcome::Panicked(panic_message(&*panic)),
         }
     })

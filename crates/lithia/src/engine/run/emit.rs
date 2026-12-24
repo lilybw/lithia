@@ -21,6 +21,8 @@ struct Collected {
     /// The outputs below 64 an emit of this poll is recorded for; a later emit of one is compared at
     /// the land, with what that emit landed.
     recorded: u64,
+    /// Whether the body emitted at all since the sink was entered, an emit found equal and left out too.
+    emitted: bool,
 }
 
 crate::engine::sync::thread_local! {
@@ -37,9 +39,14 @@ impl Sink {
     /// Starts collecting; `host`, a derived host-node, lets an emit its comparator finds equal go unrecorded.
     pub(crate) fn enter(host: Option<NodeRef>) -> Sink {
         SINKS.with(|sinks: &RefCell<Vec<Collected>>| {
-            sinks.borrow_mut().push(Collected { emits: Vec::new(), host, recorded: 0 });
+            sinks.borrow_mut().push(Collected { emits: Vec::new(), host, recorded: 0, emitted: false });
         });
         Sink(PhantomData)
+    }
+
+    /// Whether the body has emitted since the sink was entered, whether or not a value changed (spec §7.3 item 4).
+    pub(crate) fn emitted(&self) -> bool {
+        SINKS.with(|sinks: &RefCell<Vec<Collected>>| sinks.borrow().last().is_some_and(|last: &Collected| last.emitted))
     }
 
     /// The emits collected so far.
@@ -72,6 +79,7 @@ pub(crate) fn emit<T: NodeValue>(index: u32, value: T) {
         };
         let collected: &mut Collected = sinks.last_mut()?;
         let value: T = held.take()?;
+        collected.emitted = true;
         let bit: u64 = 1u64.checked_shl(index).unwrap_or(0);
         // An emit equal to the output's value changes nothing (spec §3.7 rule 3): it goes unboxed
         // and unrecorded where no write can come between it and the land.

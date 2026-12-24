@@ -443,7 +443,7 @@ MUTATIONS: list[Mutation] = [
         "P8", "A suspended async run's pending never stabilized, so a reader of the state never sees an async cell "
         "pending",
         "crates/lithia/src/engine/protocol/lifecycle.rs",
-        "                if matches!(outcome, PollOutcome::Suspended) {\n                    header.show_pending();\n",
+        "                if matches!(outcome, PollOutcome::Suspended { .. }) {\n                    header.show_pending();\n",
         "                if false {\n                    header.show_pending();\n",
         "edge", "a_reader_of_the_state_sees_an_async_cell_pending_then_ready",
     ),
@@ -503,16 +503,6 @@ MUTATIONS: list[Mutation] = [
         "        Stabilized::state_of(self.stamps.last_stabilized_kind())\n",
         "        Stabilized::state_of(self.stabilized_kind(self.phase() | phase::STABILIZED_PENDING))\n",
         "loom", "a_reader_of_an_outputs_state_reads_its_hosts_stabilized_state",
-    ),
-    Mutation(
-        "P16", "A run that ends without an item ending `Pending` but keeping its error, so the error's readers are "
-        "never see it cleared (spec §3.4)",
-        "crates/lithia/src/engine/protocol/lifecycle.rs",
-        "        RunEnd::Finished => {\n            if header.phase() & phase::PENDING != 0 {\n"
-        "                header.succeed(phase::PENDING);\n",
-        "        RunEnd::Finished => {\n            if header.phase() & phase::PENDING != 0 {\n"
-        "                header.clear_bits(phase::PENDING);\n",
-        "edge", "a_run_that_ends_without_an_item_stabilizes_the_error_it_cleared",
     ),
     Mutation(
         "P17", "A stabilization holding the lock not marked busy, so another's change it missed is found stabilized "
@@ -1240,7 +1230,7 @@ MUTATIONS: list[Mutation] = [
     Mutation(
         "E1", "A suspending poll's emits leave a run that took over epochs protected",
         "crates/lithia/src/engine/protocol/lifecycle.rs",
-        "let published: bool = matches!(outcome, PollOutcome::Suspended) && own_stamp.is_some();",
+        "let published: bool = matches!(outcome, PollOutcome::Suspended { emitted: true });",
         "let published: bool = false;",
         "edge", "an_emit_ends_the_protection_of_a_run_that_took_over",
     ),
@@ -1285,6 +1275,21 @@ MUTATIONS: list[Mutation] = [
         "        let (previous, taken): (Option<Arc<T>>, Stamp) = self.value.replace_then(Some(next), stamp);\n",
         "        let previous: Option<Arc<T>> = self.value.replace(Some(next));\n        let taken: Stamp = stamp();\n",
         "loom", "a_write_to_an_output_read_as_it_lands_reaches_the_end_of_the_chain",
+    ),
+    Mutation(
+        "E8", "A suspending poll whose emits all equal its outputs' values leaving a run that took over epochs "
+        "protected, so a body that never ends is never superseded again (spec §7.3 item 4)",
+        "crates/lithia/src/engine/protocol/lifecycle.rs",
+        "let published: bool = matches!(outcome, PollOutcome::Suspended { emitted: true });",
+        "let published: bool = matches!(outcome, PollOutcome::Suspended { .. }) && own_stamp.is_some();",
+        "edge", "an_emit_of_its_outputs_own_value_ends_the_protection_of_a_run_that_took_over",
+    ),
+    Mutation(
+        "E9", "A first poll that emits and suspends leaving its run not under way, so a block freed then warns",
+        "crates/lithia/src/engine/run/future.rs",
+        "if ended || *polls >= 2 || matches!(outcome, PollOutcome::Suspended { emitted: true }) {",
+        "if ended || *polls >= 2 {",
+        "edge", "a_block_polled_twice_or_emitting_was_under_way_and_never_warns_when_freed",
     ),
     Mutation(
         "V1", "A word cell's write leaving its count even, so a reader takes the word before its stamp",

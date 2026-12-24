@@ -485,7 +485,7 @@ async fn a_memo_whose_last_reader_was_a_finished_block_warns_that_nothing_reads_
 }
 
 #[lithia::test]
-async fn a_block_polled_twice_was_under_way_and_never_warns_when_freed() {
+async fn a_block_polled_twice_or_emitting_was_under_way_and_never_warns_when_freed() {
     let _ = events();
     let line: String = format!("diagnostics.rs:{}", line!() + 1);
     let twice: SourceHandle<u32> = node!(async {
@@ -493,10 +493,17 @@ async fn a_block_polled_twice_was_under_way_and_never_warns_when_freed() {
         tokio::time::sleep(Duration::from_millis(2)).await;
         std::future::pending::<u32>().await
     });
+    let emit_line: String = format!("diagnostics.rs:{}", line!() + 1);
+    let emitting = node!((out) async {
+        emit { out: 1u32 };
+        std::future::pending::<()>().await;
+    });
+    lithia_test::until(|| *emitting.out.get() == 1).await;
     tokio::time::sleep(Duration::from_millis(40)).await;
-    drop(twice);
+    drop((twice, emitting));
     let _ = lithia::testing::live_nodes().await;
     assert!(find(Level::WARN, &["freed before its first run", &line], Duration::from_millis(100)).await.is_none());
+    assert!(find(Level::WARN, &["freed before its first run", &emit_line], Duration::from_millis(50)).await.is_none());
 }
 
 /// A cut decided as a node is seeded, here a loop through creation, names the seeded node as the one
