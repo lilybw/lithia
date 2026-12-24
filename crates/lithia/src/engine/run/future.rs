@@ -58,9 +58,8 @@ pub(super) enum RunState<K: NodeValue> {
 pub(crate) struct RunFuture<K: NodeValue> {
     /// The runtime its task runs on, for the fast path.
     pub(super) runtime: crate::engine::exec::fast_path::RuntimeKey,
-    /// Entered around every poll, so no poll clones the run's control; its target holds it. None
-    /// once the run has ended and left its control to the next run.
-    pub(super) frame: Option<Frame>,
+    /// Entered around every poll, so no poll clones the run's control; its target holds it.
+    pub(super) frame: Frame,
     pub(super) state: RunState<K>,
     /// The comparator the node had when the run started, which its items are compared with (spec §10.1).
     pub(super) equals: Option<Equals<K>>,
@@ -75,14 +74,6 @@ fn run_control(frame: &Frame) -> &Arc<RunControl> {
         BatchTarget::Run(control) => control,
         BatchTarget::Scope(_) => unreachable!("lithia: a run's frame targets its run"),
     }
-}
-
-/// The control of an ended run's frame, reset for the next run, if nothing else holds it; otherwise
-/// it drops here, as it would with the run, since it serves no other (spec §7.3 item 4).
-#[inline]
-fn reusable(frame: Frame) -> Option<Arc<RunControl>> {
-    let mut control: Arc<RunControl> = frame.into_run()?;
-    Arc::get_mut(&mut control).is_some_and(RunControl::reset).then_some(control)
 }
 
 /// What `node`, a node with a body of value type `K`, keeps of its value type; `None` for a node of another type, or
@@ -122,23 +113,15 @@ fn take_code<K: NodeValue>(
 impl<K: NodeValue> RunFuture<K> {
     /// A run of the node `node` refers to, made with that node's header; the run takes `node` over.
     pub(crate) fn new(node: WeakNodeRef, header: &Header) -> RunFuture<K> {
-        let control: Arc<RunControl> = RunControl::for_run(None, node, header);
+        let control: Arc<RunControl> = RunControl::for_run(node, header);
         RunFuture {
             runtime: crate::engine::exec::fast_path::runtime_key(header),
-            frame: Some(Frame::new(BatchTarget::Run(control))),
+            frame: Frame::new(BatchTarget::Run(control)),
             state: RunState::Init,
             equals: None,
             emits_node: false,
             polls: 0,
         }
-    }
-
-    /// The control of the ended run, reset for the next one, if nothing else holds it (spec §7.3 item 4).
-    fn ended_control(&mut self) -> Option<Arc<RunControl>> {
-        if !matches!(self.state, RunState::Done) {
-            return None;
-        }
-        reusable(self.frame.take()?)
     }
 }
 
@@ -158,9 +141,7 @@ impl<K: NodeValue> Future for RunFuture<K> {
         match &open {
             Some(open) => {
                 closes.close();
-                // An ended run's control serves the first run polled after it here.
-                let spare_control: Option<Arc<RunControl>> = this.ended_control();
-                open.run(cx, &mut std::collections::VecDeque::new(), spare_control);
+                open.run(cx, &mut std::collections::VecDeque::new());
             }
             None => crate::engine::exec::fast_path::close_later(closes),
         }
@@ -171,10 +152,10 @@ impl<K: NodeValue> Future for RunFuture<K> {
 impl<K: NodeValue> RunFuture<K> {
     fn poll_run(&mut self, cx: &mut Context<'_>) -> (Poll<()>, PropagationWindowTokens) {
         let RunFuture { frame, state, equals, emits_node, polls, .. } = self;
-        // A run that left its control to the next one has ended too.
-        let (false, Some(frame)) = (matches!(state, RunState::Done), frame.as_ref()) else {
+        if matches!(state, RunState::Done) {
             return (Poll::Ready(()), PropagationWindowTokens::new());
-        };
+        }
+        let frame: &Frame = frame;
         let control: &Arc<RunControl> = run_control(frame);
         // Only a run that can suspend is woken: a synchronous body ends within its first poll.
         if matches!(state, RunState::Item(_)) {
@@ -323,12 +304,12 @@ fn poll_body<K: NodeValue>(
 }
 
 /// Runs a run of `node`, whose body is synchronous, as a plain call in the fast path's loop (spec §11.4, step 4).
-pub(crate) fn run_plain<K: NodeValue>(node: &NodeRef, weak: WeakNodeRef, spare_control: &mut Option<Arc<RunControl>>) {
+pub(crate) fn run_plain<K: NodeValue>(node: &NodeRef, weak: WeakNodeRef) {
     let header: &Header = node.header();
     let Some(typed) = typed::<K>(node) else {
         unreachable!("lithia: a node with a synchronous body keeps its value type as a runnable one");
     };
-    let frame: Frame = Frame::new(BatchTarget::Run(RunControl::for_run(spare_control.take(), weak, header)));
+    let frame: Frame = Frame::new(BatchTarget::Run(RunControl::for_run(weak, header)));
     let control: &Arc<RunControl> = run_control(&frame);
     let (mut code, mut equals): (BodySlot<K>, Option<Equals<K>>) = (None, None);
     let mut closes: PropagationWindowTokens =
@@ -356,7 +337,6 @@ pub(crate) fn run_plain<K: NodeValue>(node: &NodeRef, weak: WeakNodeRef, spare_c
     }
     // Closed when the host's poll ends, after this node's references are gone (spec §10.1).
     crate::engine::exec::fast_path::close_later(closes);
-    *spare_control = reusable(frame);
 }
 
 impl<K: NodeValue> Drop for RunFuture<K> {
@@ -366,41 +346,12 @@ impl<K: NodeValue> Drop for RunFuture<K> {
         }
         // Dropped before finishing: the runtime shut down (spec §11.3).
         let state: RunState<K> = std::mem::replace(&mut self.state, RunState::Done);
-        // A run not done still holds its frame: only an ended run leaves it.
-        let control: Option<&Arc<RunControl>> = self.frame.as_ref().map(run_control);
-        let closes: PropagationWindowTokens =
-            match control.and_then(|control: &Arc<RunControl>| Some((control.node.upgrade()?, control))) {
-                Some((node, control)) => protocol::lifecycle::abandon(&node, control),
-                None => PropagationWindowTokens::new(),
-            };
+        let control: &Arc<RunControl> = run_control(&self.frame);
+        let closes: PropagationWindowTokens = match control.node.upgrade() {
+            Some(node) => protocol::lifecycle::abandon(&node, control),
+            None => PropagationWindowTokens::new(),
+        };
         crate::engine::lifetime::drops::drop_later(state, None);
         closes.close();
-    }
-}
-
-#[cfg(all(test, not(lithia_loom)))]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn a_frame_gives_back_its_runs_control_for_the_next_run_only_if_nothing_else_holds_it() {
-        let scope: std::sync::Arc<crate::engine::graph::scope::Scope> = crate::engine::graph::scope::Scope::new();
-        let fresh = || -> Arc<RunControl> {
-            Arc::new(RunControl::new(crate::engine::graph::node::dangling(), None, scope.clone()))
-        };
-        let control: Arc<RunControl> = fresh();
-        let address: *const RunControl = Arc::as_ptr(&control);
-        let back: Option<Arc<RunControl>> = reusable(Frame::new(BatchTarget::Run(control)));
-        assert_eq!(
-            back.map(|control: Arc<RunControl>| Arc::as_ptr(&control)),
-            Some(address),
-            "the sole holder gets it back"
-        );
-        let held: Arc<RunControl> = fresh();
-        assert!(
-            reusable(Frame::new(BatchTarget::Run(held.clone()))).is_none(),
-            "a control another holds is not reused"
-        );
-        assert!(reusable(Frame::new(BatchTarget::Scope(scope.clone()))).is_none(), "a scope's frame has no run");
     }
 }

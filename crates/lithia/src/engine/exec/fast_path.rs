@@ -16,7 +16,6 @@ use crate::engine::graph::propagation_window::PropagationWindowTokens;
 use crate::engine::graph::scope::Scope;
 use crate::engine::protocol::after_unlock::Spawns;
 use crate::engine::protocol::batch::Batch;
-use crate::engine::run::control::RunControl;
 
 /// Ready synchronous runs grouped by runtime, to pack into runner tasks.
 type Packs = Vec<(RuntimeKey, Vec<NodeRef>)>;
@@ -141,44 +140,19 @@ pub(crate) fn open(runtime: RuntimeKey) -> Option<FastPathOpen> {
 
 impl FastPathOpen {
     /// Runs the runs handed to this thread, then those in `queue`, back to back within the budget,
-    /// and hands the rest on; each takes the control the run before it left, the first `spare_control`.
-    pub(crate) fn run(
-        &self,
-        cx: &mut Context<'_>,
-        queue: &mut VecDeque<WeakNodeRef>,
-        spare_control: Option<Arc<RunControl>>,
-    ) {
-        self.run_as(cx, queue, PrimaryFastPathAffector::Task, spare_control);
+    /// and hands the rest on.
+    pub(crate) fn run(&self, cx: &mut Context<'_>, queue: &mut VecDeque<WeakNodeRef>) {
+        self.run_as(cx, queue, PrimaryFastPathAffector::Task);
     }
 
     /// Runs a writer's runs, then those in `held`, while its task has budget; `false` once the
     /// budget is spent, with the task woken and the runs left in `held`.
     fn run_writer(&self, cx: &mut Context<'_>, held: &mut VecDeque<WeakNodeRef>) -> bool {
-        self.run_as(cx, held, PrimaryFastPathAffector::Writer, None)
+        self.run_as(cx, held, PrimaryFastPathAffector::Writer)
     }
 
-    /// Both hosts' loop: each run is its own, polled here, never by recursion; an ended run's control
-    /// passes to the next while the fast path is open (spec §11.4, step 4), the last one kept as a spare.
-    fn run_as(
-        &self,
-        cx: &mut Context<'_>,
-        queue: &mut VecDeque<WeakNodeRef>,
-        host: PrimaryFastPathAffector,
-        spare_control: Option<Arc<RunControl>>,
-    ) -> bool {
-        let mut spare_control: Option<Arc<RunControl>> = spare_control;
-        let done: bool = self.run_each(cx, queue, host, &mut spare_control);
-        RunControl::spare(spare_control);
-        done
-    }
-
-    fn run_each(
-        &self,
-        cx: &mut Context<'_>,
-        queue: &mut VecDeque<WeakNodeRef>,
-        host: PrimaryFastPathAffector,
-        spare_control: &mut Option<Arc<RunControl>>,
-    ) -> bool {
+    /// Both hosts' loop: each run is its own, polled here, never by recursion (spec §11.4, step 4).
+    fn run_as(&self, cx: &mut Context<'_>, queue: &mut VecDeque<WeakNodeRef>, host: PrimaryFastPathAffector) -> bool {
         // Every run the host holds waits in one place, where the budget counts it and a hand-on takes it.
         if !queue.is_empty() {
             let _ = INLINE.try_with(|cell: &RefCell<FastPathState>| {
@@ -215,9 +189,9 @@ impl FastPathOpen {
                 Some(start) if budget.ran == 1 => Some(start),
                 _ => is_heavy(node.header()).then(std::time::Instant::now),
             };
-            // The run takes over the queue's weak reference and the control the run before it left, and
-            // borrows for its call this strong one, held until after it (spec §10.1).
-            node.run_here(&node, weak, spare_control);
+            // The run takes over the queue's weak reference, and borrows for its call this strong one, held until
+            // after it (spec §10.1).
+            node.run_here(&node, weak);
             #[cfg(not(lithia_loom))]
             if let Some(at) = timed {
                 node.header().last_run_was_slow.set(at.elapsed() >= SLOW_RUN_THRESHOLD);
@@ -677,7 +651,7 @@ impl Future for Runner {
         // Its runs' deferred drops run together when the poll ends (spec §10.3).
         let _drops: crate::engine::lifetime::drops::DropGatherGuard = crate::engine::lifetime::drops::gather_drops();
         match open(this.runtime) {
-            Some(open) => open.run(cx, &mut this.queue, None),
+            Some(open) => open.run(cx, &mut this.queue),
             None => {
                 for weak in this.queue.drain(..) {
                     if let Some(node) = weak.upgrade() {

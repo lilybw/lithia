@@ -92,18 +92,13 @@ pub(crate) trait AnyNode: Send + Sync + 'static {
     /// Spawns a run task on the node's runtime.
     fn spawn_run(self: Arc<Self>);
     /// Runs the next run of a node whose body is synchronous here, as a plain call: borrows `node`, this node, and
-    /// takes over `weak` and the control `spare_control`, where it leaves its own (spec §10.1, §11.4 step 4).
-    fn run_here(
-        &self,
-        node: &NodeRef,
-        weak: WeakNodeRef,
-        spare_control: &mut Option<Arc<crate::engine::run::control::RunControl>>,
-    );
+    /// takes over `weak` (spec §10.1, §11.4 step 4).
+    fn run_here(&self, node: &NodeRef, weak: WeakNodeRef);
     /// Whether it holds an async source block that has not started, and that no write has overtaken (spec §8).
     fn has_unstarted_block(&self) -> bool;
     /// Calls `land` while its code and run id cannot be swapped: under its code's lock, where it has a body (spec §8).
     fn while_code_is_held(&self, land: &mut dyn FnMut());
-    /// Its body, as `Any`: a node with a body's is a `Body<K>`, which its runs reach.
+    /// Its body, as `Any`: a node with a body's is a `BodyAndValue<K>`, which its runs reach.
     fn typed_any(&self) -> &(dyn std::any::Any + Send + Sync);
     /// Compares `next`, emitted as its own value, with the current one by `equals`, its run's comparator (spec §6.4).
     fn compare_own(&self, next: &AnyValue, equals: &RunComparator) -> Comparison;
@@ -228,13 +223,8 @@ impl<Chroma: ChromaPart, Inputs: InputsPart, Outputs: OutputsPart, Body: BodyPar
         crate::engine::exec::spawn::spawn(runtime.as_ref(), future, crate::engine::exec::spawn::RuntimeOrphan::Drop);
     }
 
-    fn run_here(
-        &self,
-        node: &NodeRef,
-        weak: WeakNodeRef,
-        spare_control: &mut Option<Arc<crate::engine::run::control::RunControl>>,
-    ) {
-        crate::engine::run::future::run_plain::<Body::Value>(node, weak, spare_control);
+    fn run_here(&self, node: &NodeRef, weak: WeakNodeRef) {
+        crate::engine::run::future::run_plain::<Body::Value>(node, weak);
     }
 
     fn release_payload(&self) {

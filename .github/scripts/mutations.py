@@ -361,13 +361,6 @@ MUTATIONS: list[Mutation] = [
         "edge", "a_reflow_waiting_on_a_synchronous_run_runs_once_that_run_ends",
     ),
     Mutation(
-        "C1", "A reused run control keeping its cancel flag, so the run after a superseded one publishes nothing",
-        "crates/lithia/src/engine/run/control.rs",
-        "        cancelled.store(false, Ordering::Relaxed);\n",
-        "",
-        "edge", "the_run_after_a_superseded_one_publishes",
-    ),
-    Mutation(
         "B1", "A drained step forgotten though its tokens, held inline, were never taken", "crates/lithia/src/engine/protocol/after_unlock.rs",
         "            && closes.owns_nothing()\n",
         "            && { let _ = closes; true }\n",

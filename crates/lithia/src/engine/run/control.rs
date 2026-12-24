@@ -18,11 +18,6 @@ use crate::engine::sync::{AtomicBool, Mutex, MutexGuard};
 /// Creations so far at each site in one run: an unkeyed node's place in its lineage.
 pub(super) type SiteCounts = Vec<(SiteAddress, u64)>;
 
-crate::engine::sync::thread_local! {
-    /// A reset control the last run a fast path ran here left, for the next run made on this thread.
-    static SPARE: std::cell::RefCell<Option<Arc<RunControl>>> = const { std::cell::RefCell::new(None) };
-}
-
 /// What a run's creations share: their places so far, and the lineage they descend from.
 #[derive(Default)]
 pub(super) struct Creations {
@@ -76,72 +71,9 @@ impl RunControl {
         }
     }
 
-    /// A control for a new run of the node `node` refers to, which takes `node` over: `kept`, which
-    /// an ended run left, or a new one.
-    pub(crate) fn for_run(kept: Option<Arc<RunControl>>, node: WeakNodeRef, header: &Header) -> Arc<RunControl> {
-        // Without one, a spare this thread kept, so a run spawned by a write allocates no control.
-        let kept: Option<Arc<RunControl>> = kept.or_else(|| {
-            SPARE.try_with(|spare: &std::cell::RefCell<Option<Arc<RunControl>>>| spare.take()).ok().flatten()
-        });
-        if let Some(mut kept) = kept
-            && let Some(control) = Arc::get_mut(&mut kept)
-        {
-            control.renew(node, header);
-            return kept;
-        }
+    /// A control for a new run of the node `node` refers to, which takes `node` over.
+    pub(crate) fn for_run(node: WeakNodeRef, header: &Header) -> Arc<RunControl> {
         Arc::new(RunControl::new(node, Some(header.id), header.scope.clone()))
-    }
-
-    /// Keeps `kept`, a reset control no run took (`reset`), for the next run made on this thread.
-    pub(crate) fn spare(kept: Option<Arc<RunControl>>) {
-        if let Some(kept) = kept {
-            let _ = SPARE.try_with(|spare: &std::cell::RefCell<Option<Arc<RunControl>>>| spare.replace(Some(kept)));
-        }
-    }
-
-    /// Readies an ended run's control for another run, which its exclusive borrow shows nothing else
-    /// can see; false, and left as it is, if the run created, suppressed or waited (spec §7.3 item 4).
-    pub(crate) fn reset(&mut self) -> bool {
-        // Every field is named, so a field added later does not compile until it is weighed here.
-        let RunControl {
-            // The next run's own, which `renew` sets.
-            node: _,
-            node_id: _,
-            node_scope: _,
-            scope,
-            id,
-            cancelled,
-            waker,
-            first_release_done,
-            stamp,
-            polled_at,
-            creations,
-            cut_suppressed_nodes,
-        }: &mut RunControl = self;
-        let Creations { counts, lineage }: &mut Creations = creations.get_mut();
-        if lineage.is_some() || !counts.is_empty() || cut_suppressed_nodes.get().is_some() || waker.get_mut().is_some()
-        {
-            return false;
-        }
-        drop(scope.take());
-        // Published to the next run's other threads by the scheduling lock its start takes.
-        id.store(RunId::NONE, Ordering::Relaxed);
-        cancelled.store(false, Ordering::Relaxed);
-        first_release_done.store(false, Ordering::Relaxed);
-        stamp.store(Stamp::NONE, Ordering::Relaxed);
-        polled_at.store(Stamp::NONE, Ordering::Relaxed);
-        true
-    }
-
-    /// Gives a reset control to a run of the node `node` refers to, keeping the scope it shares with
-    /// the last run; the run's only reference to its node is `node`, which it takes over.
-    pub(crate) fn renew(&mut self, node: WeakNodeRef, header: &Header) {
-        self.node = node;
-        self.node_id = Some(header.id);
-        // The node's own scope, unless it is the one kept (spec §11.3).
-        if !Arc::ptr_eq(&self.node_scope, &header.scope) {
-            self.node_scope = header.scope.clone();
-        }
     }
 
     /// Sets, once, the nodes this run leaves alone.
@@ -259,96 +191,5 @@ impl RunControl {
     /// The version clock as the current poll began; only the run's own task reads it.
     pub(crate) fn polled_at(&self) -> Stamp {
         self.polled_at.load(Ordering::Relaxed)
-    }
-}
-
-#[cfg(all(test, not(lithia_loom)))]
-mod tests {
-    use super::*;
-    use crate::engine::fixtures::source;
-    use crate::engine::graph::ids::WriterId;
-
-    fn control(scope: &Arc<Scope>) -> RunControl {
-        RunControl::new(crate::engine::graph::node::dangling(), None, scope.clone())
-    }
-
-    #[test]
-    fn an_ended_runs_control_is_reset_unless_the_run_created_suppressed_or_waited() {
-        let scope: Arc<Scope> = Scope::new();
-        let node: crate::engine::graph::node::NodeRef = source().node.erased();
-        // What a run leaves, each by itself: (name, how it leaves it) -> whether the control is reset.
-        type Leave = fn(&mut RunControl, &crate::engine::graph::node::NodeRef);
-        let table: [(&str, Leave, bool); 6] = [
-            ("nothing", |_: &mut RunControl, _: &crate::engine::graph::node::NodeRef| {}, true),
-            (
-                "a lineage",
-                |control: &mut RunControl, node: &crate::engine::graph::node::NodeRef| {
-                    control.creations.get_mut().lineage = Some(Lineage::root(WriterId::node(node.header().id)));
-                },
-                false,
-            ),
-            (
-                "a count",
-                |control: &mut RunControl, _: &crate::engine::graph::node::NodeRef| {
-                    control.creations.get_mut().counts.push((1, 1));
-                },
-                false,
-            ),
-            (
-                "a suppressed node",
-                |control: &mut RunControl, node: &crate::engine::graph::node::NodeRef| {
-                    control.set_cut_suppressed(vec![node.header().id]);
-                },
-                false,
-            ),
-            (
-                "a waker",
-                |control: &mut RunControl, _: &crate::engine::graph::node::NodeRef| {
-                    *control.waker.get_mut() = Some(Waker::noop().clone());
-                },
-                false,
-            ),
-            (
-                "a run's marks",
-                |control: &mut RunControl, _: &crate::engine::graph::node::NodeRef| {
-                    control.id.store(RunId::FIRST, Ordering::Relaxed);
-                    control.cancelled.store(true, Ordering::Relaxed);
-                    control.first_release_done.store(true, Ordering::Relaxed);
-                    control.stamp.store(crate::engine::graph::ids::next_stamp(), Ordering::Relaxed);
-                    let _ = control.scope.set(Scope::new());
-                },
-                true,
-            ),
-        ];
-        for (name, leave, resets) in table {
-            let mut control: RunControl = control(&scope);
-            leave(&mut control, &node);
-            assert_eq!(control.reset(), resets, "{name}");
-            if resets {
-                assert_eq!(control.id.load(Ordering::Relaxed), RunId::NONE, "{name}");
-                assert!(
-                    !control.cancelled.load(Ordering::Relaxed) && !control.first_release_done.load(Ordering::Relaxed),
-                    "{name}"
-                );
-                assert_eq!(control.stamp.load(Ordering::Relaxed), Stamp::NONE, "{name}");
-                assert!(control.scope.get().is_none(), "{name}");
-            }
-        }
-    }
-
-    #[test]
-    fn a_renewed_control_takes_its_nodes_scope_and_a_spare_is_taken_by_the_next_run() {
-        let node: crate::engine::graph::node::NodeRef = source().node.erased();
-        let header: &Header = node.header();
-        let mut control: RunControl = control(&Scope::new());
-        control.renew(Arc::downgrade(&node), header);
-        assert!(Arc::ptr_eq(&control.node_scope, &header.scope), "the node's own scope");
-        assert_eq!(control.node_id, Some(header.id));
-        // A control kept is the one the next run takes, renewed; one something else holds is not taken over.
-        let marked: Stamp = crate::engine::graph::ids::next_stamp();
-        control.stamp.store(marked, Ordering::Relaxed);
-        RunControl::spare(Some(Arc::new(control)));
-        let next: Arc<RunControl> = RunControl::for_run(None, Arc::downgrade(&node), header);
-        assert_eq!(next.stamp.load(Ordering::Relaxed), marked, "the spare");
     }
 }

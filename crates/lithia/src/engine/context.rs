@@ -34,14 +34,6 @@ impl Frame {
         Frame { target, batch: RefCell::new(None) }
     }
 
-    /// The run this frame collects for, once done with the frame; `None` for a scope's.
-    pub(crate) fn into_run(self) -> Option<Arc<RunControl>> {
-        match self.target {
-            BatchTarget::Run(run) => Some(run),
-            BatchTarget::Scope(_) => None,
-        }
-    }
-
     pub(crate) fn take_batch(&self) -> Batch {
         self.batch.borrow_mut().take().unwrap_or_default()
     }
