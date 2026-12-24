@@ -19,7 +19,7 @@ pub(crate) type SettleHook = Box<dyn FnOnce() + Send>;
 /// node reference (spec §10.1); dropping them unclosed is a bug, caught in debug builds.
 #[must_use = "propagation window tokens must be closed with `Tokens::close`"]
 #[derive(Default)]
-pub(crate) struct Tokens(held::Held);
+pub(crate) struct PropagationWindowTokens(held::Held);
 
 /// Tokens by propagation window; most steps hold one or two windows' worth, inline.
 type TokenList = smallvec::SmallVec<TokenSlots>;
@@ -34,7 +34,7 @@ mod held {
     /// How many of a list's last entries an appended entry may join; a bounded scan per entry.
     const MERGE_WINDOW: usize = 4;
 
-    /// A `TokenList` that `Tokens` drops by hand, so an empty one costs a test. It is taken,
+    /// A `TokenList` that `PropagationWindowTokens` drops by hand, so an empty one costs a test. It is taken,
     /// swapped, read and added to, never assigned over, which would leak the list it held.
     pub(super) struct Held(ManuallyDrop<TokenList>);
 
@@ -94,9 +94,9 @@ mod held {
     }
 }
 
-impl Tokens {
-    pub(crate) const fn new() -> Tokens {
-        Tokens(held::Held::new())
+impl PropagationWindowTokens {
+    pub(crate) const fn new() -> PropagationWindowTokens {
+        PropagationWindowTokens(held::Held::new())
     }
 
     /// Adds one token of `window`.
@@ -113,7 +113,7 @@ impl Tokens {
     }
 
     /// Takes over `other`'s tokens.
-    pub(crate) fn append(&mut self, mut other: Tokens) {
+    pub(crate) fn append(&mut self, mut other: PropagationWindowTokens) {
         if other.is_empty() {
             return;
         }
@@ -162,7 +162,7 @@ fn close_list(mut list: TokenList) {
     crate::testing::progress::bump();
 }
 
-impl Drop for Tokens {
+impl Drop for PropagationWindowTokens {
     fn drop(&mut self) {
         // Most lists are empty and inline, and so own nothing: they are left as they are.
         if self.owns_nothing() {
@@ -191,9 +191,9 @@ pub(crate) struct PropagationWindow {
     parent: Option<Arc<PropagationWindow>>,
     pub(crate) scope: Arc<Scope>,
     /// Open entries of this propagation window, including those runs hold.
-    own: AtomicUsize,
-    /// `own`, plus child windows whose subtree has open work.
-    sub: AtomicUsize,
+    open_entries: AtomicUsize,
+    /// `open_entries`, plus child windows whose subtree has open work.
+    open_subtrees: AtomicUsize,
     notify: Notify,
     hooks: Mutex<Hooks>,
     /// Writes runs delivered into this propagation window, as (writer, written node), for cut reruns (spec §7.4).
@@ -203,7 +203,7 @@ pub(crate) struct PropagationWindow {
 impl PropagationWindow {
     /// Opens a root window of `scope`, holding one guard token for the delivery.
     pub(crate) fn root(scope: &Arc<Scope>) -> Arc<PropagationWindow> {
-        scope.inc();
+        scope.open_work();
         Self::with(None, scope.clone())
     }
 
@@ -218,8 +218,8 @@ impl PropagationWindow {
             id: next_propagation_window_id(),
             parent,
             scope,
-            own: AtomicUsize::new(1),
-            sub: AtomicUsize::new(1),
+            open_entries: AtomicUsize::new(1),
+            open_subtrees: AtomicUsize::new(1),
             notify: Notify::new(),
             hooks: Mutex::new(Hooks { settled: false, list: Vec::new() }),
             writes: Mutex::new(Vec::new()),
@@ -251,18 +251,18 @@ impl PropagationWindow {
 
     /// Counts one more open entry.
     pub(crate) fn open_token(&self) {
-        self.own.fetch_add(1, Ordering::SeqCst);
+        self.open_entries.fetch_add(1, Ordering::SeqCst);
         self.sub_inc();
     }
 
     /// Counts one more open entry unless the propagation window has settled; true if it did.
     pub(crate) fn try_open_token(&self) -> bool {
-        let mut seen: usize = self.own.load(Ordering::SeqCst);
+        let mut seen: usize = self.open_entries.load(Ordering::SeqCst);
         loop {
             if seen == 0 {
                 return false;
             }
-            match self.own.compare_exchange(seen, seen + 1, Ordering::SeqCst, Ordering::SeqCst) {
+            match self.open_entries.compare_exchange(seen, seen + 1, Ordering::SeqCst, Ordering::SeqCst) {
                 Ok(_) => break,
                 Err(now) => seen = now,
             }
@@ -273,7 +273,7 @@ impl PropagationWindow {
 
     /// Whether every open entry has closed; a settled propagation window never opens one again.
     pub(crate) fn has_settled(&self) -> bool {
-        self.own.load(Ordering::SeqCst) == 0
+        self.open_entries.load(Ordering::SeqCst) == 0
     }
 
     /// Closes one open entry; the last one settles the propagation window.
@@ -283,19 +283,19 @@ impl PropagationWindow {
 
     /// Closes `count` open entries at once, as `count` closes in a row would.
     pub(crate) fn close_tokens(&self, count: usize) {
-        let before: usize = self.own.fetch_sub(count, Ordering::SeqCst);
+        let before: usize = self.open_entries.fetch_sub(count, Ordering::SeqCst);
         debug_assert!(before >= count, "lithia: propagation window {} closed {count} of its {before} tokens", self.id);
         if before == count {
-            self.on_settled();
+            self.run_settle_hooks();
         }
         self.sub_dec_by(count);
     }
 
     fn sub_inc(&self) {
-        if self.sub.fetch_add(1, Ordering::SeqCst) == 0 {
+        if self.open_subtrees.fetch_add(1, Ordering::SeqCst) == 0 {
             match &self.parent {
                 Some(parent) => parent.sub_inc(),
-                None => self.scope.inc(),
+                None => self.scope.open_work(),
             }
         }
     }
@@ -305,7 +305,7 @@ impl PropagationWindow {
     }
 
     fn sub_dec_by(&self, count: usize) {
-        let before: usize = self.sub.fetch_sub(count, Ordering::SeqCst);
+        let before: usize = self.open_subtrees.fetch_sub(count, Ordering::SeqCst);
         debug_assert!(
             before >= count,
             "lithia: propagation window {} closed {count} of its {before} open subtrees",
@@ -315,12 +315,12 @@ impl PropagationWindow {
             self.notify.notify_waiters();
             match &self.parent {
                 Some(parent) => parent.sub_dec(),
-                None => self.scope.dec(),
+                None => self.scope.close_work(),
             }
         }
     }
 
-    fn on_settled(&self) {
+    fn run_settle_hooks(&self) {
         let hooks: Vec<SettleHook> = {
             let mut guard: MutexGuard<'_, Hooks> = self.hooks.lock();
             guard.settled = true;
@@ -332,10 +332,10 @@ impl PropagationWindow {
     }
 
     /// Runs `hook` once this propagation window's own entries have all closed, or at once if they have.
-    pub(crate) fn on_settle(&self, hook: SettleHook) {
+    pub(crate) fn add_settle_hook(&self, hook: SettleHook) {
         let run_now: Option<SettleHook> = {
             let mut guard: MutexGuard<'_, Hooks> = self.hooks.lock();
-            if guard.settled && self.own.load(Ordering::SeqCst) == 0 {
+            if guard.settled && self.open_entries.load(Ordering::SeqCst) == 0 {
                 Some(hook)
             } else {
                 guard.list.push(hook);
@@ -353,7 +353,7 @@ impl PropagationWindow {
             let notified: Notified<'_> = self.notify.notified();
             tokio::pin!(notified);
             notified.as_mut().enable();
-            if self.sub.load(Ordering::SeqCst) == 0 {
+            if self.open_subtrees.load(Ordering::SeqCst) == 0 {
                 return;
             }
             notified.await;
@@ -379,7 +379,12 @@ mod tests {
     fn returned(windows: &[Arc<PropagationWindow>]) {
         for window in windows {
             assert_eq!(Arc::strong_count(window), 1, "propagation window {} still referred to", window.id);
-            assert_eq!(window.own.load(Ordering::SeqCst), 1, "propagation window {} has tokens open", window.id);
+            assert_eq!(
+                window.open_entries.load(Ordering::SeqCst),
+                1,
+                "propagation window {} has tokens open",
+                window.id
+            );
         }
     }
 
@@ -405,12 +410,12 @@ mod tests {
     fn a_settled_propagation_window_opens_no_token() {
         let window: Arc<PropagationWindow> = window(0);
         assert!(window.try_open_token() && !window.has_settled());
-        assert_eq!(window.own.load(Ordering::SeqCst), 2);
+        assert_eq!(window.open_entries.load(Ordering::SeqCst), 2);
         window.close_token();
         window.close_token();
         assert!(window.has_settled());
         assert!(!window.try_open_token());
-        assert_eq!(window.own.load(Ordering::SeqCst), 0, "a refused token is not counted");
+        assert_eq!(window.open_entries.load(Ordering::SeqCst), 0, "a refused token is not counted");
     }
 
     #[test]
@@ -423,16 +428,16 @@ mod tests {
             })
         };
         let window: Arc<PropagationWindow> = window(1);
-        window.on_settle(hook(&ran));
+        window.add_settle_hook(hook(&ran));
         window.close_token();
         assert_eq!(ran.load(Ordering::SeqCst), 0, "an entry is open");
         window.close_token();
         assert_eq!(ran.load(Ordering::SeqCst), 1);
-        window.on_settle(hook(&ran));
+        window.add_settle_hook(hook(&ran));
         assert_eq!(ran.load(Ordering::SeqCst), 2, "settled already");
         // An entry opened again past a settling (by hand: a settled propagation window takes none) holds the hook back.
         window.open_token();
-        window.on_settle(hook(&ran));
+        window.add_settle_hook(hook(&ran));
         assert_eq!(ran.load(Ordering::SeqCst), 2);
         window.close_token();
         assert_eq!(ran.load(Ordering::SeqCst), 3);
@@ -441,12 +446,12 @@ mod tests {
     #[test]
     fn inline_and_spilled_tokens_close_every_count() {
         let windows: Vec<Arc<PropagationWindow>> = (0..4).map(|_: usize| window(3)).collect();
-        let mut inline: Tokens = Tokens::new();
+        let mut inline: PropagationWindowTokens = PropagationWindowTokens::new();
         inline.push(windows[0].clone());
         inline.add(windows[0].clone(), 2);
         inline.add(windows[1].clone(), 0);
         assert!(!inline.owns_nothing() && inline.0.list().len() == 1);
-        let mut spilled: Tokens = Tokens::new();
+        let mut spilled: PropagationWindowTokens = PropagationWindowTokens::new();
         for window in &windows[1..] {
             spilled.add(window.clone(), 3);
         }
@@ -460,22 +465,22 @@ mod tests {
     fn appended_tokens_close_every_count() {
         let windows: Vec<Arc<PropagationWindow>> = (0..6).map(|_: usize| window(1)).collect();
         // Into an empty list, which takes the other's over; then from an empty one.
-        let mut tokens: Tokens = Tokens::new();
-        let mut inline: Tokens = Tokens::new();
+        let mut tokens: PropagationWindowTokens = PropagationWindowTokens::new();
+        let mut inline: PropagationWindowTokens = PropagationWindowTokens::new();
         inline.push(windows[0].clone());
         tokens.append(inline);
-        tokens.append(Tokens::new());
+        tokens.append(PropagationWindowTokens::new());
         // A spilled list into one that holds tokens, and inline into spilled, then spilled into empty.
-        let mut spilled: Tokens = Tokens::new();
+        let mut spilled: PropagationWindowTokens = PropagationWindowTokens::new();
         for window in &windows[1..4] {
             spilled.push(window.clone());
         }
         tokens.append(spilled);
         assert!(tokens.0.list().spilled() && tokens.0.list().len() == 4);
-        let mut more: Tokens = Tokens::new();
+        let mut more: PropagationWindowTokens = PropagationWindowTokens::new();
         more.push(windows[4].clone());
         tokens.append(more);
-        let mut last: Tokens = Tokens::new();
+        let mut last: PropagationWindowTokens = PropagationWindowTokens::new();
         last.append(tokens);
         last.push(windows[5].clone());
         assert_eq!(last.windows().len(), 6);
@@ -486,9 +491,9 @@ mod tests {
     #[test]
     fn appended_tokens_of_one_propagation_window_share_an_entry() {
         let windows: Vec<Arc<PropagationWindow>> = (0..2).map(|_: usize| window(50)).collect();
-        let mut tokens: Tokens = Tokens::new();
+        let mut tokens: PropagationWindowTokens = PropagationWindowTokens::new();
         for round in 0..100 {
-            let mut run: Tokens = Tokens::new();
+            let mut run: PropagationWindowTokens = PropagationWindowTokens::new();
             run.push(windows[round % 2].clone());
             tokens.append(run);
         }
@@ -502,15 +507,15 @@ mod tests {
     fn dropped_tokens_return_every_reference() {
         let windows: Vec<Arc<PropagationWindow>> = (0..3).map(|_: usize| window(1)).collect();
         windows[0].open_token();
-        drop(Tokens::new());
+        drop(PropagationWindowTokens::new());
         // Spilled, then emptied: its buffer is freed, though it holds no token.
-        let mut spilled: Tokens = Tokens::new();
+        let mut spilled: PropagationWindowTokens = PropagationWindowTokens::new();
         for window in &windows {
             spilled.push(window.clone());
         }
-        let mut holder: Tokens = Tokens::new();
+        let mut holder: PropagationWindowTokens = PropagationWindowTokens::new();
         holder.push(windows[0].clone());
-        let mut emptied: Tokens = Tokens::new();
+        let mut emptied: PropagationWindowTokens = PropagationWindowTokens::new();
         emptied.0.swap(&mut spilled.0);
         holder.0.append(&mut emptied.0);
         assert!(emptied.0.list().is_empty() && emptied.0.list().spilled() && !emptied.owns_nothing());
@@ -527,7 +532,10 @@ mod tests {
         if cfg!(debug_assertions) {
             // The four tokens the dropped list held were never closed.
             assert_eq!(
-                windows.iter().map(|window: &Arc<PropagationWindow>| window.own.load(Ordering::SeqCst)).sum::<usize>(),
+                windows
+                    .iter()
+                    .map(|window: &Arc<PropagationWindow>| window.open_entries.load(Ordering::SeqCst))
+                    .sum::<usize>(),
                 3 + 4
             );
         } else {

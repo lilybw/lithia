@@ -12,10 +12,10 @@ use crate::api::handle::{DerivedHandle, NodeHandle, SourceHandle};
 use crate::api::options::{Equals, KeyGiven, KeyOption, Options};
 use crate::api::site::SiteKey;
 use crate::engine::context;
-use crate::engine::graph::header::{ChainRoot, CreatedInRun, HeaderInit};
+use crate::engine::graph::header::{Chain, CreatedInRun, HeaderInit};
 use crate::engine::graph::ids::{self, NodeId, WriterId};
 use crate::engine::graph::keyed::{
-    Edges, Inputs as CapturedInputs, Key as KeyValue, edges_of, is_duplicate, same_targets,
+    CapturedComparisonInputs as CapturedInputs, Edges, Key as KeyValue, edges_of, is_duplicate, same_targets,
 };
 use crate::engine::graph::lineage::Lineage;
 use crate::engine::graph::node::{BodyCode, BodySlot, BoxFut, Node, NodeRef, Parents, TypedNodeRef, WeakNodeRef};
@@ -23,13 +23,13 @@ use crate::engine::graph::outputs::OutputCells;
 use crate::engine::graph::parts::{
     Body, BodyPart, ChromaPart, InputsPart, NoBody, NoInputs, NoOutputs, OptionalPart, OutputsPart, PartsMadeOf, chroma,
 };
-use crate::engine::graph::sched::{RunSchedule, SchedGuard};
+use crate::engine::graph::scheduling::{RunSchedule, SchedulingLockGuard};
 use crate::engine::graph::scope::Scope;
 use crate::engine::graph::sub_nodes::SubNodeStamps;
-use crate::engine::lifetime::handles::{HandleCount, SharedLease};
+use crate::engine::lifetime::handles::{HandleAnchoring, SharedLease};
 use crate::engine::lifetime::support;
 use crate::engine::protocol::batch;
-use crate::engine::protocol::reclaim::{decided, keep_lineage, refresh, unclaim};
+use crate::engine::protocol::reclaim::{keep_lineage, mark_decided, refresh, unclaim};
 use crate::engine::run::control::RunControl;
 use crate::engine::sync::{Mutex, MutexGuard};
 use crate::expand::capture::Captured;
@@ -133,7 +133,7 @@ where
     let parts: u8 = if outputs.is_empty() { options.parts.unwrap_or(0) } else { 0 };
     let stamps: Arc<SubNodeStamps> = SubNodeStamps::new(parts, has_body);
     let owned: Parents = parents.iter().map(|p: &&NodeRef| (*p).clone()).collect();
-    let chain_root: ChainRoot = ChainRoot::of(&owned, edges.len() > 1 || options.shape.whole_batches());
+    let chain_root: Chain = Chain::of(&owned, edges.len() > 1 || options.shape.whole_batches());
     let (run, scope): (Option<Arc<RunControl>>, Arc<Scope>) = context::creation();
     let creator: Option<NodeId> = run.as_ref().and_then(|r: &Arc<RunControl>| r.node_id);
     let targets: Vec<NodeRef> = targets_of(captured);
@@ -141,7 +141,7 @@ where
     let id: NodeId = ids::next_node_id();
     let lineage: Option<Arc<Lineage>> = lineage_for(run.as_ref(), creator_node.as_ref(), site, key.as_ref());
     let writer: WriterId = lineage.as_ref().map_or(WriterId::node(id), |lineage: &Arc<Lineage>| lineage.id);
-    let closed: bool = creator_node.as_ref().is_some_and(|c: &NodeRef| c.header().lock_sched().closed);
+    let closed: bool = creator_node.as_ref().is_some_and(|c: &NodeRef| c.header().lock_scheduling().disposed);
     let held: bool = creator_node.is_some() && !closed;
     let top_level: bool = run.is_none();
     let supportable: bool = top_level && !parents.is_empty() && has_body;
@@ -164,7 +164,7 @@ where
         runtime,
         created,
         // Its handle anchors it until `node!` returns.
-        flags: support::flags::LIVE,
+        flags: support::flags::SUPPORTED,
         supportable,
         warn_first_run,
     };
@@ -178,7 +178,7 @@ where
             chain_root,
         },
         outputs,
-        targets: targets.iter().map(Arc::downgrade).collect(),
+        write_targets: targets.iter().map(Arc::downgrade).collect(),
         lease: captured.2.clone(),
         keyed,
     };
@@ -235,7 +235,7 @@ fn reuse<K: NodeValue>(
     let (key, captures): (KeyValue, CapturedInputs) = keyed.key(site);
     refresh(node, value, body, captures, equals, captured.2.clone());
     keep_lineage(node.header());
-    decided(node);
+    mark_decided(node);
     // The node keeps the key it was created with; this copy may carry user drop glue.
     crate::engine::lifetime::drops::drop_later(key, node.header().runtime());
 }
@@ -280,10 +280,10 @@ fn lineage_for(
 /// Joins a node its creator's run created to the run's generation, or its keyed set, under the creator's lock, with
 /// its creation edge unless the creator is closed; a key the run created twice is reported (spec §7.2, §10.1).
 fn join_creator(node: &NodeRef, creator: &NodeRef, keyed: bool, site: &'static Site) {
-    let mut guard: SchedGuard<'_> = creator.header().lock_sched();
-    if !guard.closed {
+    let mut guard: SchedulingLockGuard<'_> = creator.header().lock_scheduling();
+    if !guard.disposed {
         let _: Option<WeakNodeRef> = node.header().hold_in(Some(Arc::downgrade(creator)));
-        support::edges::joined(node.header(), creator.header());
+        support::edges::count_creation_edge(node.header(), creator.header());
     }
     let alike: Vec<NodeRef> = guard.note_created(node, keyed);
     drop(guard);
@@ -375,8 +375,8 @@ where
     SourceHandle {
         node: crate::api::handle::node_of::NodeOf {
             inner: crate::api::handle::node_of::PlainNode::new(
-                crate::engine::graph::place::Place::Node(node),
-                HandleCount::new(false),
+                crate::engine::graph::place::ValueLocation::Node(node),
+                HandleAnchoring::new(false),
             ),
         },
     }
@@ -413,8 +413,8 @@ where
     DerivedHandle {
         node: crate::api::handle::node_of::NodeOf {
             inner: crate::api::handle::node_of::PlainNode::new(
-                crate::engine::graph::place::Place::Node(node),
-                HandleCount::new(false),
+                crate::engine::graph::place::ValueLocation::Node(node),
+                HandleAnchoring::new(false),
             ),
         },
     }
@@ -451,7 +451,7 @@ pub(crate) fn node_with_body_and_no_code(
     captured.0.extend(targets.iter().cloned());
     // Made in a frame whose batch is dropped, so its creation is never delivered: it has no code to run.
     let frame: crate::engine::context::Frame =
-        crate::engine::context::Frame::new(crate::engine::context::Target::Scope(Scope::new()));
+        crate::engine::context::Frame::new(crate::engine::context::BatchTarget::Scope(Scope::new()));
     let node: SourceHandle<u32> = context::entered(&frame, || {
         source_node::<u32, chroma::Sync, NoOutputs, Body<u32>, crate::api::options::NoKey>(
             site,
@@ -467,7 +467,7 @@ pub(crate) fn node_with_body_and_no_code(
     // As if its first run had ended: seeded, and its value its first item.
     let header: &crate::engine::graph::header::Header = node.node.header();
     header.phase.store(0, std::sync::atomic::Ordering::SeqCst);
-    header.lock_sched().unseeded = false;
+    header.lock_scheduling().creation_undelivered = false;
     node
 }
 

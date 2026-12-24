@@ -12,7 +12,7 @@ use crate::api::handle::NodeHandle;
 use crate::engine::graph::header::Header;
 use crate::engine::graph::ids::NodeId;
 use crate::engine::graph::node::NodeRef;
-use crate::engine::graph::place::Place;
+use crate::engine::graph::place::ValueLocation;
 use crate::engine::lifetime::op::{self, Operation};
 use crate::engine::lifetime::support;
 use crate::engine::sync::{Mutex, MutexGuard};
@@ -24,15 +24,15 @@ pub(crate) type SharedLease = Arc<Lease>;
 /// holds the block's lease, and counts as an outside handle once the block has ended (spec §4.2).
 // A handle's own state, read and written only by whoever owns the handle.
 #[allow(clippy::disallowed_types)]
-pub(crate) struct HandleCount {
+pub(crate) struct HandleAnchoring {
     internal: std::sync::atomic::AtomicBool,
     lease: std::sync::OnceLock<SharedLease>,
 }
 
-impl HandleCount {
+impl HandleAnchoring {
     #[allow(clippy::disallowed_types)]
-    pub(crate) fn new(internal: bool) -> HandleCount {
-        HandleCount { internal: std::sync::atomic::AtomicBool::new(internal), lease: std::sync::OnceLock::new() }
+    pub(crate) fn new(internal: bool) -> HandleAnchoring {
+        HandleAnchoring { internal: std::sync::atomic::AtomicBool::new(internal), lease: std::sync::OnceLock::new() }
     }
 }
 
@@ -44,13 +44,13 @@ pub(crate) trait Held {
     fn erased(&self) -> NodeRef;
 }
 
-impl<K: NodeValue> Held for Place<K> {
+impl<K: NodeValue> Held for ValueLocation<K> {
     fn header(&self) -> &Header {
-        Place::header(self)
+        ValueLocation::header(self)
     }
 
     fn erased(&self) -> NodeRef {
-        Place::erased(self)
+        ValueLocation::erased(self)
     }
 }
 
@@ -65,7 +65,7 @@ impl Held for NodeHandle {
 }
 
 /// Records a new handle: internal in capture mode, otherwise an outside handle.
-pub(crate) fn new_ref<P: Held>(node: &P, writes: bool) -> bool {
+pub(crate) fn count_new_handle<P: Held>(node: &P, writes: bool) -> bool {
     if capture::capture(writes, || node.erased()) {
         node.header().lifetime.captured.fetch_add(1, Ordering::SeqCst);
         return true;
@@ -89,7 +89,7 @@ pub(crate) fn record_field<P: Held>(node: &P, writes: bool) {
 
 /// Flags a handle a `move` body takes as internal, under the expansion's lease; its anchoring
 /// count drops after creation.
-pub(crate) fn take_moved<P: Held>(node: &P, count: &HandleCount, writes: bool, anchoring: bool) {
+pub(crate) fn take_moved<P: Held>(node: &P, count: &HandleAnchoring, writes: bool, anchoring: bool) {
     if !capture::capture(writes, || node.erased()) {
         return;
     }
@@ -108,7 +108,7 @@ pub(crate) fn take_moved<P: Held>(node: &P, count: &HandleCount, writes: bool, a
 
 /// Releases a handle; dropping the last anchoring handle may settle its node (spec §10.1), and the
 /// last captured one may leave a memo unread (spec §12).
-pub(crate) fn drop_ref<P: Held>(node: &P, count: &HandleCount, anchoring: bool) {
+pub(crate) fn count_dropped_handle<P: Held>(node: &P, count: &HandleAnchoring, anchoring: bool) {
     let header: &Header = node.header();
     if count.internal.load(Ordering::Relaxed) {
         let ended: bool = count.lease.get().is_some_and(|lease: &SharedLease| !lease.release(header.id));
@@ -127,7 +127,7 @@ pub(crate) fn drop_ref<P: Held>(node: &P, count: &HandleCount, anchoring: bool) 
         before & !support::RISING == 1
     };
     if last {
-        support::counts::raise_fallen(node.erased());
+        support::counts::note_last_anchor_fell(node.erased());
     }
 }
 

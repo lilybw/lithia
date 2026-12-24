@@ -11,17 +11,19 @@ use crate::engine::diag;
 use crate::engine::graph::header::{Header, phase};
 use crate::engine::graph::ids;
 use crate::engine::graph::ids::{NodeId, PropagationWindowId, RunId, Stamp};
-use crate::engine::graph::lineage::{Lineage, Places};
+use crate::engine::graph::lineage::{Lineage, LineagesByCreationPlace};
 use crate::engine::graph::node::{NodeRef, Readers};
-use crate::engine::graph::propagation_window::{PropagationWindows, Tokens};
-use crate::engine::graph::sched::entries::{Entry, RunReason};
-use crate::engine::graph::sched::run_slot::{RunSlot, Served, ServedList, merge_served};
-use crate::engine::graph::sched::{CreatorState, RunSchedule, Sched, SchedGuard};
+use crate::engine::graph::propagation_window::{PropagationWindowTokens, PropagationWindows};
+use crate::engine::graph::scheduling::entries::{OpenEntry, RunReason};
+use crate::engine::graph::scheduling::run_slot::{RunSlot, ServedList, ServedPropagationWindow, merge_served};
+use crate::engine::graph::scheduling::{CreatorState, RunSchedule, SchedulingLockGuard, SchedulingState};
 use crate::engine::graph::sub_nodes::SubNodesChanged;
-use crate::engine::protocol::after_unlock::{AfterUnlock, Release, drain, drain_deferred, release_or_fold, wake_gated};
+use crate::engine::protocol::after_unlock::{
+    AfterUnlock, Release, drain, drain_returning_tokens, release_or_fold, wake_gated,
+};
 use crate::engine::protocol::batch::Batch;
 use crate::engine::protocol::deliver::{
-    ServedPropagationWindows, deliver_children, deliver_into, deliver_outside_deferred,
+    ServedPropagationWindows, deliver_children, deliver_into, deliver_returning_guard_token,
 };
 use crate::engine::protocol::link::{Standing, standing};
 use crate::engine::protocol::propagate::{
@@ -34,9 +36,9 @@ use crate::engine::sync::MutexGuard;
 /// handover, and its code and run id by `take_code`; returns tokens for the caller to close (spec §7.3 item 1).
 pub(crate) fn start_run(
     node: &NodeRef,
-    shared: &Arc<RunControl>,
+    control: &Arc<RunControl>,
     take_code: &mut dyn FnMut() -> Option<RunId>,
-) -> Tokens {
+) -> PropagationWindowTokens {
     let header: &Header = node.header();
     let mut work: AfterUnlock = AfterUnlock::default();
     let creator: Option<NodeRef> = header.creator().and_then(|_: NodeId| header.holder());
@@ -45,34 +47,34 @@ pub(crate) fn start_run(
     let mut too_fast: Option<u64> = None;
     // An async source's start is decided under its write lock too: a write lands before it and takes the block, so the
     // start finds none, or after its `Pending`, which the write's success clears (spec §7.3 item 5).
-    let write: Option<MutexGuard<'_, ()>> = header.is_async_source().then(|| header.write.lock());
+    let write: Option<MutexGuard<'_, ()>> = header.is_async_source().then(|| header.write_lock.lock());
     {
-        let mut guard: SchedGuard<'_> = header.lock_sched();
-        let sched: &mut Sched = &mut guard;
+        let mut guard: SchedulingLockGuard<'_> = header.lock_scheduling();
+        let sched: &mut SchedulingState = &mut guard;
         sched.queued = false;
-        let standing: Standing = if sched.body_run_state().run.is_some() || header.creator().is_none() {
+        let standing: Standing = if sched.body_run_state().run_in_flight.is_some() || header.creator().is_none() {
             Standing::Free
         } else {
             standing(node, creator.as_ref())
         };
         // A `batches: WHOLE` node framed again meanwhile starts once that propagation window is ready too; a gated one,
         // which its creator decides first, once the creator has moved on.
-        let waits: bool = sched.body_run_state().run.is_some()
+        let waits: bool = sched.body_run_state().run_in_flight.is_some()
             || whole_propagation_windows_wait(header, sched)
             || standing == Standing::Gated;
         if !waits {
             let protected: bool = !sched.body_run_state().handover.is_empty();
             let mut served: ServedList = std::mem::take(&mut sched.body_run_state().handover);
             sched.body_run_state().entries.take_where(
-                |entry: &Entry| entry.is_ready(),
-                |entry: Entry| {
-                    let record: Served = Served {
+                |entry: &OpenEntry| entry.is_ready(),
+                |entry: OpenEntry| {
+                    let record: ServedPropagationWindow = ServedPropagationWindow {
                         carry: entry_carry(header, &entry),
                         window: entry.window,
                         writers: entry.writers,
                         tokens: 1,
                         released: false,
-                        framed: entry.framed,
+                        children_counted: entry.children_counted,
                     };
                     merge_served(&mut served, record);
                 },
@@ -100,8 +102,8 @@ pub(crate) fn start_run(
             } else if let Some(id) = take_code() {
                 sched.body_run_state().ran_at = ids::now();
                 sched.body_run_state().whole_deferred = 0;
-                shared.set_id(id);
-                shared.set_scope(&served[0].window.scope);
+                control.set_id(id);
+                control.set_scope(&served[0].window.scope);
                 if sched.creations.as_deref().is_some_and(|creations: &CreatorState| !creations.suppress_in.is_empty())
                 {
                     // What the lineage wrote there by now: a run cut by a write from its own task
@@ -115,13 +117,13 @@ pub(crate) fn start_run(
                             }
                         }
                     }
-                    shared.set_suppress(suppress);
+                    control.set_cut_suppressed(suppress);
                 }
                 header.begin_run();
                 too_fast = sched.body_run_state().rate.count();
                 sched.failed_by_parents = false;
-                sched.body_run_state().run =
-                    Some(RunSlot { id, shared: shared.clone(), served, restart: false, protected });
+                sched.body_run_state().run_in_flight =
+                    Some(RunSlot { id, control: control.clone(), served, restart: false, protected });
                 work.take_generation(sched);
             } else {
                 // A write overtook the block it was queued for, or disposal took its body.
@@ -136,17 +138,17 @@ pub(crate) fn start_run(
     if let Some(observed) = too_fast {
         diag::rerun_too_fast(header.site, observed);
     }
-    drain_deferred(work)
+    drain_returning_tokens(work)
 }
 
 /// Whether a write or a keyed refresh has overtaken `run`, the block it ran or runs: either moves the run id of
 /// `header`'s node past it (spec §7.3 item 5, §8).
 fn is_overtaken(header: &Header, run: RunId) -> bool {
-    header.runs.load(Ordering::SeqCst) != run
+    header.current_run.load(Ordering::SeqCst) != run
 }
 
 /// Releases unreleased records unchanged and closes their tokens; `sched` is the node's, locked.
-pub(super) fn close_served(node: &NodeRef, sched: &mut Sched, served: ServedList, work: &mut AfterUnlock) {
+pub(super) fn close_served(node: &NodeRef, sched: &mut SchedulingState, served: ServedList, work: &mut AfterUnlock) {
     let mut released: usize = 0;
     // A node stabilizes a changed state or error through the releases (spec §7.6, State and error stamps).
     let stabilized: Stamp = node.header().stabilize();
@@ -167,7 +169,7 @@ pub(super) fn close_served(node: &NodeRef, sched: &mut Sched, served: ServedList
 
 /// Gives the last `count` releases in `work`, gathered under the lock of `sched`'s node, the live edges to that node's
 /// sub-nodes: those its obligations counted (spec §11.4, step 4; §7.6).
-pub(super) fn address_releases(sched: &mut Sched, work: &mut AfterUnlock, count: usize) {
+pub(super) fn address_releases(sched: &mut SchedulingState, work: &mut AfterUnlock, count: usize) {
     if count == 0 {
         return;
     }
@@ -192,14 +194,14 @@ pub(crate) enum PollOutcome {
 /// Returns tokens for the caller to close once it holds no strong reference to the node.
 pub(crate) fn after_poll(
     node: &NodeRef,
-    shared: &Arc<RunControl>,
+    control: &Arc<RunControl>,
     batch: Batch,
     outcome: &PollOutcome,
     own_stamp: Stamp,
-) -> Tokens {
+) -> PropagationWindowTokens {
     let header: &Header = node.header();
     debug_assert!(
-        shared.id() <= header.runs.load(Ordering::Relaxed),
+        control.id() <= header.current_run.load(Ordering::Relaxed),
         "lithia: a run's id is ahead of its node's count"
     );
     let mut failed: bool = false;
@@ -207,22 +209,22 @@ pub(crate) fn after_poll(
         // The node fails, and its children as their resilience says (spec §9.1, §9.2).
         diag::run_panicked(header.site, message);
         // Only the current run fails the node, as only it publishes: writes and run starts are held off.
-        let _write: MutexGuard<'_, ()> = header.write.lock();
-        let guard: SchedGuard<'_> = header.lock_sched();
-        let current: bool = !shared.is_cancelled()
+        let _write: MutexGuard<'_, ()> = header.write_lock.lock();
+        let guard: SchedulingLockGuard<'_> = header.lock_scheduling();
+        let current: bool = !control.is_cancelled()
             && !header.is_ghost()
-            && header.runs.load(Ordering::SeqCst) == shared.id()
-            && guard.run_slot().is_some_and(|slot: &RunSlot| slot.id == shared.id());
+            && header.current_run.load(Ordering::SeqCst) == control.id()
+            && guard.run_slot().is_some_and(|slot: &RunSlot| slot.id == control.id());
         if current {
             header.fail(Failure::new(message.clone(), *header.site));
             failed = true;
         }
     }
-    let first: bool = !shared.first_done();
+    let first: bool = !control.first_release_done();
     let snapshot: Option<(ServedPropagationWindows, ServedPropagationWindows, bool, Stamp, bool)> = {
-        let guard: SchedGuard<'_> = header.lock_sched();
+        let guard: SchedulingLockGuard<'_> = header.lock_scheduling();
         match guard.run_slot() {
-            Some(slot) if slot.id == shared.id() => {
+            Some(slot) if slot.id == control.id() => {
                 // A run's passing `Pending` is no state unless the poll leaves the run suspended, which only the
                 // current run shows (spec §7.6).
                 let suspended: bool = matches!(outcome, PollOutcome::Suspended { .. });
@@ -230,7 +232,7 @@ pub(crate) fn after_poll(
                     header.show_pending();
                 }
                 let superseded: bool =
-                    slot.restart || shared.is_cancelled() || (!suspended && is_overtaken(header, shared.id()));
+                    slot.restart || control.is_cancelled() || (!suspended && is_overtaken(header, control.id()));
                 // A node stabilizes a changed state or error with its release, or through child windows after its first
                 // poll; a run that fails after releasing its propagation windows reaches its children through child
                 // windows (spec §9.2). One superseded within its first poll leaves both to its end or its successor:
@@ -241,7 +243,10 @@ pub(crate) fn after_poll(
                 // The served propagation windows are copied only when there is something to deliver into them.
                 let delivers: bool = !batch.is_empty() || (!first && (own_stamp.is_some() || stabilizes));
                 let served: ServedPropagationWindows = if delivers {
-                    slot.served.iter().map(|s: &Served| (s.window.clone(), s.writers.clone())).collect()
+                    slot.served
+                        .iter()
+                        .map(|s: &ServedPropagationWindow| (s.window.clone(), s.writers.clone()))
+                        .collect()
                 } else {
                     Vec::new()
                 };
@@ -249,8 +254,8 @@ pub(crate) fn after_poll(
                 let released: ServedPropagationWindows = if first && own_stamp.is_some() {
                     slot.served
                         .iter()
-                        .filter(|s: &&Served| s.released)
-                        .map(|s: &Served| (s.window.clone(), s.writers.clone()))
+                        .filter(|s: &&ServedPropagationWindow| s.released)
+                        .map(|s: &ServedPropagationWindow| (s.window.clone(), s.writers.clone()))
                         .collect()
                 } else {
                     Vec::new()
@@ -266,45 +271,45 @@ pub(crate) fn after_poll(
         if header.stabilize().is_some() {
             header.stamps.wake();
         }
-        return deliver_outside_deferred(batch, &shared.scope());
+        return deliver_returning_guard_token(batch, &control.scope());
     };
     if stabilized.is_some() {
         header.stamps.wake();
     }
-    let mut pending: Tokens = Tokens::new();
+    let mut pending: PropagationWindowTokens = PropagationWindowTokens::new();
     if first {
-        shared.set_first_done();
+        control.set_first_release_done();
         deliver_into(batch, &served, Some(header.writer), None);
         if !released.is_empty() {
             // A published item reaches the children of propagation windows released already as a later item does.
-            pending.append(deliver_children(node, &released, Batch::default(), own_stamp, shared.polled_at(), false));
+            pending.append(deliver_children(node, &released, Batch::default(), own_stamp, control.polled_at(), false));
         }
     } else {
         // A published item is delivered even if the run was superseded since it published.
         let stamp: Stamp = own_stamp.max(stabilized);
-        pending.append(deliver_children(node, &served, batch, stamp, shared.polled_at(), stabilizes));
+        pending.append(deliver_children(node, &served, batch, stamp, control.polled_at(), stabilizes));
     }
     if cancelled {
         let handed_over: Stamp = own_stamp.max(stabilized);
         if first && handed_over.is_some() {
-            carry_published(node, shared, handed_over);
+            carry_published(node, control, handed_over);
         }
         if !matches!(outcome, PollOutcome::Suspended { .. }) {
-            pending.append(finalize(node, shared, RunEnd::Finished));
+            pending.append(finalize(node, control, RunEnd::Finished));
         }
         return pending;
     }
     let mut work: AfterUnlock = AfterUnlock::default();
     {
-        let mut guard: SchedGuard<'_> = header.lock_sched();
-        let sched: &mut Sched = &mut guard;
+        let mut guard: SchedulingLockGuard<'_> = header.lock_scheduling();
+        let sched: &mut SchedulingState = &mut guard;
         let mut released: usize = 0;
-        let RunSchedule { run, entries, .. } = sched.body_run_state();
-        if let Some(slot) = run.as_mut().filter(|slot: &&mut RunSlot| slot.id == shared.id()) {
+        let RunSchedule { run_in_flight, entries, .. } = sched.body_run_state();
+        if let Some(slot) = run_in_flight.as_mut().filter(|slot: &&mut RunSlot| slot.id == control.id()) {
             for record in slot.served.iter_mut() {
                 if first && !record.released {
                     record.released = true;
-                    let since: Stamp = brought_since(record.carry, shared.polled_at());
+                    let since: Stamp = brought_since(record.carry, control.polled_at());
                     record.carry = record.carry.max(own_stamp).max(stabilized);
                     released += usize::from(release_or_fold(entries, node, record, since, &mut work));
                 }
@@ -316,53 +321,58 @@ pub(crate) fn after_poll(
         }
         address_releases(sched, &mut work, released);
         if matches!(outcome, PollOutcome::Suspended { emitted: true }) {
-            protection_ends(header, sched, shared.id(), &mut work);
+            protection_ends(header, sched, control.id(), &mut work);
         }
     }
-    pending.append(drain_deferred(work));
+    pending.append(drain_returning_tokens(work));
     if matches!(outcome, PollOutcome::Ended | PollOutcome::Panicked(_)) {
-        pending.append(finalize(node, shared, RunEnd::Finished));
+        pending.append(finalize(node, control, RunEnd::Finished));
     }
     pending
 }
 
 /// Ends, in one section, a run whose first poll returned with nothing to deliver, as `after_poll` and
 /// `finalize` would (spec §7.3 items 1–2); `None`, changing nothing, where `after_poll` must instead.
-pub(crate) fn end_first_poll(node: &NodeRef, shared: &Arc<RunControl>, own_stamp: Stamp) -> Option<Tokens> {
+pub(crate) fn end_first_poll(
+    node: &NodeRef,
+    control: &Arc<RunControl>,
+    own_stamp: Stamp,
+) -> Option<PropagationWindowTokens> {
     let header: &Header = node.header();
     debug_assert!(
-        shared.id() <= header.runs.load(Ordering::Relaxed),
+        control.id() <= header.current_run.load(Ordering::Relaxed),
         "lithia: a run's id is ahead of its node's count"
     );
     let mut work: AfterUnlock = AfterUnlock::default();
-    let let_go: Option<Places>;
+    let let_go: Option<LineagesByCreationPlace>;
     {
-        let mut guard: SchedGuard<'_> = header.lock_sched();
-        let sched: &mut Sched = &mut guard;
+        let mut guard: SchedulingLockGuard<'_> = header.lock_scheduling();
+        let sched: &mut SchedulingState = &mut guard;
         // A superseded, cancelled or torn-down run, or an item owed to propagation windows an earlier run released
         // (delivered through child windows), goes through `after_poll`.
-        let slot: RunSlot = match sched.body_run_state().run.take() {
+        let slot: RunSlot = match sched.body_run_state().run_in_flight.take() {
             Some(slot)
-                if slot.id == shared.id()
+                if slot.id == control.id()
                     && !slot.restart
-                    && !shared.is_cancelled()
-                    && !(own_stamp.is_some() && slot.served.iter().any(|record: &Served| record.released)) =>
+                    && !control.is_cancelled()
+                    && !(own_stamp.is_some()
+                        && slot.served.iter().any(|record: &ServedPropagationWindow| record.released)) =>
             {
                 slot
             }
             other => {
-                sched.body_run_state().run = other;
+                sched.body_run_state().run_in_flight = other;
                 return None;
             }
         };
-        shared.set_first_done();
+        control.set_first_release_done();
         // As `after_poll` at a first item, each record is released with the item's stamp (spec §7.3 item 2).
         let_go = end_unsuperseded(
             node,
             sched,
             slot.id,
             slot.served,
-            (own_stamp, shared.polled_at()),
+            (own_stamp, control.polled_at()),
             RunEnd::Finished,
             &mut work,
         );
@@ -376,13 +386,13 @@ pub(crate) fn end_first_poll(node: &NodeRef, shared: &Arc<RunControl>, own_stamp
 /// (spec §7.3, §7.4, §8).
 fn end_unsuperseded(
     node: &NodeRef,
-    sched: &mut Sched,
+    sched: &mut SchedulingState,
     run: RunId,
     served: ServedList,
     (own_stamp, polled_at): (Stamp, Stamp),
     end: RunEnd,
     work: &mut AfterUnlock,
-) -> Option<Places> {
+) -> Option<LineagesByCreationPlace> {
     let header: &Header = node.header();
     match end {
         // A run that ends is a success even if it published nothing, as a filter's is; `commit` cleared `Pending`
@@ -424,7 +434,7 @@ fn end_unsuperseded(
     address_releases(sched, work, released);
     // Keyed nodes it did not reclaim are let go, and its creations' lineages are the ones the next run finds (§7.4).
     work.drain_holdover(sched);
-    let let_go: Option<Places> = header
+    let let_go: Option<LineagesByCreationPlace> = header
         .lineage()
         .or(sched.creations.as_deref().and_then(|creations: &CreatorState| creations.root_lineage.as_ref()))
         .map(|lineage: &Arc<Lineage>| lineage.rotate());
@@ -432,7 +442,7 @@ fn end_unsuperseded(
         sched.releasing = true;
     }
     let follow_up: bool = !whole_propagation_windows_wait(header, sched)
-        && sched.body_run_state().entries.values().any(|entry: &Entry| entry.is_ready());
+        && sched.body_run_state().entries.values().any(|entry: &OpenEntry| entry.is_ready());
     if end == RunEnd::Finished && follow_up && !sched.queued && !header.is_ghost() {
         sched.queued = true;
         work.spawns.push(node.clone());
@@ -444,12 +454,12 @@ fn end_unsuperseded(
 
 /// Carries out a run end's `work` once its node's lock is released, after dropping the places `let_go`; returns the
 /// tokens for the caller to close.
-fn drain_end(header: &Header, work: AfterUnlock, let_go: Option<Places>) -> Tokens {
+fn drain_end(header: &Header, work: AfterUnlock, let_go: Option<LineagesByCreationPlace>) -> PropagationWindowTokens {
     drop(let_go);
     let releasing: bool = !work.released.is_empty();
-    let closes: Tokens = drain_deferred(work);
+    let closes: PropagationWindowTokens = drain_returning_tokens(work);
     if releasing {
-        header.lock_sched().releasing = false;
+        header.lock_scheduling().releasing = false;
         crate::testing::progress::bump();
     }
     closes
@@ -457,10 +467,12 @@ fn drain_end(header: &Header, work: AfterUnlock, let_go: Option<Places>) -> Toke
 
 /// A superseded run's first poll published an item or stabilized a state or error, the newest at `stamp`: the run that
 /// takes its windows over releases them with it, so the children see the change even if that run changes nothing.
-pub(super) fn carry_published(node: &NodeRef, shared: &Arc<RunControl>, stamp: Stamp) {
-    let mut guard: SchedGuard<'_> = node.header().lock_sched();
-    if let Some(slot) = guard.body_run_state().run.as_mut().filter(|slot: &&mut RunSlot| slot.id == shared.id()) {
-        for record in slot.served.iter_mut().filter(|record: &&mut Served| !record.released) {
+pub(super) fn carry_published(node: &NodeRef, control: &Arc<RunControl>, stamp: Stamp) {
+    let mut guard: SchedulingLockGuard<'_> = node.header().lock_scheduling();
+    if let Some(slot) =
+        guard.body_run_state().run_in_flight.as_mut().filter(|slot: &&mut RunSlot| slot.id == control.id())
+    {
+        for record in slot.served.iter_mut().filter(|record: &&mut ServedPropagationWindow| !record.released) {
             record.carry = record.carry.max(stamp);
         }
     }
@@ -468,14 +480,14 @@ pub(super) fn carry_published(node: &NodeRef, shared: &Arc<RunControl>, stamp: S
 
 /// Ends the protection of the run `run` that took over another's propagation windows, whose poll emitted, changed or
 /// not, and has released them: input that waited for it supersedes it now (spec §7.3 item 4).
-fn protection_ends(header: &Header, sched: &mut Sched, run: RunId, work: &mut AfterUnlock) {
-    let RunSchedule { run: slot, entries, ran_at, .. } = sched.body_run_state();
+fn protection_ends(header: &Header, sched: &mut SchedulingState, run: RunId, work: &mut AfterUnlock) {
+    let RunSchedule { run_in_flight: slot, entries, ran_at, .. } = sched.body_run_state();
     let Some(slot) = slot.as_mut().filter(|slot: &&mut RunSlot| slot.id == run && slot.protected) else {
         return;
     };
     slot.protected = false;
     // As in `decide`: an entry runnable only for a reflow waits for the run to end.
-    let waiting: bool = entries.values().any(|entry: &Entry| entry.is_ready() && !entry.reflow_only(*ran_at));
+    let waiting: bool = entries.values().any(|entry: &OpenEntry| entry.is_ready() && !entry.reflow_only(*ran_at));
     // The run itself is polling, so it needs no wake.
     if waiting && !slot.restart {
         slot.supersede(header.site, work);
@@ -493,27 +505,27 @@ pub(crate) enum RunEnd {
 
 /// Ends a run: hands its propagation windows to the next run if superseded, otherwise closes them.
 /// Returns tokens for the caller to close once it holds no strong reference to the node.
-pub(crate) fn finalize(node: &NodeRef, shared: &Arc<RunControl>, end: RunEnd) -> Tokens {
-    end_run(node, shared, end).unwrap_or_default()
+pub(crate) fn finalize(node: &NodeRef, control: &Arc<RunControl>, end: RunEnd) -> PropagationWindowTokens {
+    end_run(node, control, end).unwrap_or_default()
 }
 
 /// `finalize`, or `None`, changing nothing, if the run is no longer its node's.
-fn end_run(node: &NodeRef, shared: &Arc<RunControl>, end: RunEnd) -> Option<Tokens> {
+fn end_run(node: &NodeRef, control: &Arc<RunControl>, end: RunEnd) -> Option<PropagationWindowTokens> {
     let header: &Header = node.header();
     let mut work: AfterUnlock = AfterUnlock::default();
-    let mut let_go: Option<Places> = None;
+    let mut let_go: Option<LineagesByCreationPlace> = None;
     {
-        let mut guard: SchedGuard<'_> = header.lock_sched();
-        let sched: &mut Sched = &mut guard;
-        let slot: RunSlot = match sched.body_run_state().run.take() {
-            Some(slot) if slot.id == shared.id() => slot,
+        let mut guard: SchedulingLockGuard<'_> = header.lock_scheduling();
+        let sched: &mut SchedulingState = &mut guard;
+        let slot: RunSlot = match sched.body_run_state().run_in_flight.take() {
+            Some(slot) if slot.id == control.id() => slot,
             other => {
-                sched.body_run_state().run = other;
+                sched.body_run_state().run_in_flight = other;
                 return None;
             }
         };
         let restart: bool = slot.restart && end == RunEnd::Finished && !header.is_ghost();
-        if restart || shared.is_cancelled() {
+        if restart || control.is_cancelled() {
             work.take_generation(sched);
         }
         if restart {
@@ -531,34 +543,34 @@ fn end_run(node: &NodeRef, shared: &Arc<RunControl>, end: RunEnd) -> Option<Toke
             header.diag.under_way.store(true, Ordering::Release);
         } else {
             let_go =
-                end_unsuperseded(node, sched, slot.id, slot.served, (Stamp::NONE, shared.polled_at()), end, &mut work);
+                end_unsuperseded(node, sched, slot.id, slot.served, (Stamp::NONE, control.polled_at()), end, &mut work);
         }
     }
     Some(drain_end(header, work, let_go))
 }
 
 /// Gives up on a node whose run task was dropped because its runtime shut down (spec §11.3).
-pub(crate) fn abandon(node: &NodeRef, shared: &Arc<RunControl>) -> Tokens {
+pub(crate) fn abandon(node: &NodeRef, control: &Arc<RunControl>) -> PropagationWindowTokens {
     let header: &Header = node.header();
     // The propagation windows the dropped run served: their children are told of the failure (spec §9.2).
     let served: ServedPropagationWindows = {
-        let guard: SchedGuard<'_> = header.lock_sched();
+        let guard: SchedulingLockGuard<'_> = header.lock_scheduling();
         match guard.run_slot() {
-            Some(slot) if slot.id == shared.id() => {
-                slot.served.iter().map(|s: &Served| (s.window.clone(), s.writers.clone())).collect()
+            Some(slot) if slot.id == control.id() => {
+                slot.served.iter().map(|s: &ServedPropagationWindow| (s.window.clone(), s.writers.clone())).collect()
             }
             _ => Vec::new(),
         }
     };
     // Ending the run fails the node, stabilized with its releases.
-    let ended: Option<Tokens> = end_run(node, shared, RunEnd::Shutdown);
+    let ended: Option<PropagationWindowTokens> = end_run(node, control, RunEnd::Shutdown);
     let failed: bool = ended.is_some();
-    let mut pending: Tokens = ended.unwrap_or_default();
+    let mut pending: PropagationWindowTokens = ended.unwrap_or_default();
     let mut work: AfterUnlock = AfterUnlock::default();
     {
-        let mut guard: SchedGuard<'_> = header.lock_sched();
-        let sched: &mut Sched = &mut guard;
-        if sched.body_run_state().run.is_some() {
+        let mut guard: SchedulingLockGuard<'_> = header.lock_scheduling();
+        let sched: &mut SchedulingState = &mut guard;
+        if sched.body_run_state().run_in_flight.is_some() {
             return pending;
         }
         sched.queued = false;
@@ -570,8 +582,8 @@ pub(crate) fn abandon(node: &NodeRef, shared: &Arc<RunControl>) -> Tokens {
             .body_run_state()
             .entries
             .iter()
-            .filter(|(_, entry): &(&PropagationWindowId, &Entry)| entry.due.contains(RunReason::RUNNABLE))
-            .map(|(id, _): (&PropagationWindowId, &Entry)| *id)
+            .filter(|(_, entry): &(&PropagationWindowId, &OpenEntry)| entry.due.contains(RunReason::RUNNABLE))
+            .map(|(id, _): (&PropagationWindowId, &OpenEntry)| *id)
             .collect();
         for window in ready {
             settle(node, sched, window, &mut work);
@@ -580,7 +592,7 @@ pub(crate) fn abandon(node: &NodeRef, shared: &Arc<RunControl>) -> Tokens {
         close_served(node, sched, handover, &mut work);
     }
     let ghost: bool = header.is_ghost();
-    pending.append(drain_deferred(work));
+    pending.append(drain_returning_tokens(work));
     // Stabilized whether or not a child is left to reach, so its readers see the failure (spec §3.4); the propagation
     // windows released before it carry the stamp that stabilized it, which their children's readers of the state test.
     let stabilized: Stamp = if ghost {
@@ -601,24 +613,24 @@ pub(crate) fn abandon(node: &NodeRef, shared: &Arc<RunControl>) -> Tokens {
 /// Stops an async source's running block if a write or a keyed refresh has overtaken it; a block started since is left
 /// alone, however late the caller comes (spec §7.3 item 5, §8).
 pub(crate) fn kill_overtaken_run(node: &NodeRef) {
-    let (shared, unsuppressed): (Option<Arc<RunControl>>, Option<PropagationWindows>) = {
-        let mut guard: SchedGuard<'_> = node.header().lock_sched();
+    let (control, unsuppressed): (Option<Arc<RunControl>>, Option<PropagationWindows>) = {
+        let mut guard: SchedulingLockGuard<'_> = node.header().lock_scheduling();
         // The block a cut rerun was to start may be the one overtaken: what that run was to leave alone goes with it.
         let unsuppressed: Option<PropagationWindows> = match guard.creations.as_deref_mut() {
             Some(creations) if !node.has_unstarted_block() => Some(std::mem::take(&mut creations.suppress_in)),
             _ => None,
         };
-        let shared: Option<Arc<RunControl>> = guard
+        let control: Option<Arc<RunControl>> = guard
             .run_slot()
             .filter(|slot: &&RunSlot| is_overtaken(node.header(), slot.id))
-            .map(|slot: &RunSlot| slot.shared.clone());
-        (shared, unsuppressed)
+            .map(|slot: &RunSlot| slot.control.clone());
+        (control, unsuppressed)
     };
     drop(unsuppressed);
-    if let Some(shared) = shared {
-        shared.cancel();
-        diag::Diag::Superseded { site: node.header().site, run: shared.id() }.emit();
-        shared.wake();
+    if let Some(control) = control {
+        control.cancel();
+        diag::DiagnosticAfterUnlock::Superseded { site: node.header().site, run: control.id() }.emit();
+        control.wake();
     }
 }
 
@@ -626,9 +638,9 @@ pub(crate) fn kill_overtaken_run(node: &NodeRef) {
 pub(crate) fn retire(node: &NodeRef) {
     let header: &Header = node.header();
     let mut work: AfterUnlock = AfterUnlock::default();
-    let shared: Option<Arc<RunControl>> = {
-        let mut guard: SchedGuard<'_> = header.lock_sched();
-        let sched: &mut Sched = &mut guard;
+    let control: Option<Arc<RunControl>> = {
+        let mut guard: SchedulingLockGuard<'_> = header.lock_scheduling();
+        let sched: &mut SchedulingState = &mut guard;
         // A plain source has no run state: it never runs, and nothing frames or seeds it.
         let windows: Vec<PropagationWindowId> =
             sched.run_state().map_or_else(Vec::new, |runs: &RunSchedule| runs.entries.keys().copied().collect());
@@ -640,18 +652,18 @@ pub(crate) fn retire(node: &NodeRef) {
         close_served(node, sched, handover, &mut work);
         sched.queued = false;
         wake_gated(sched, &mut work);
-        match sched.run_state_mut().and_then(|runs: &mut RunSchedule| runs.run.take()) {
+        match sched.run_state_mut().and_then(|runs: &mut RunSchedule| runs.run_in_flight.take()) {
             Some(slot) => {
-                let shared: Arc<RunControl> = slot.shared.clone();
+                let control: Arc<RunControl> = slot.control.clone();
                 close_served(node, sched, slot.served, &mut work);
-                Some(shared)
+                Some(control)
             }
             None => None,
         }
     };
-    if let Some(shared) = shared {
-        shared.cancel();
-        shared.wake();
+    if let Some(control) = control {
+        control.cancel();
+        control.wake();
     }
     drain(work);
 }
@@ -694,7 +706,7 @@ mod tests {
 
         fn wake_by_ref(self: &Arc<Self>) {
             self.wakes.fetch_add(1, Ordering::SeqCst);
-            if self.node.header().parts.sched().is_locked() {
+            if self.node.header().parts.scheduling().is_locked() {
                 self.locked.fetch_add(1, Ordering::SeqCst);
             }
         }
@@ -867,18 +879,18 @@ mod tests {
             for _ in 0..tokens {
                 window.open_token();
             }
-            served.push(Served {
+            served.push(ServedPropagationWindow {
                 window,
                 writers: crate::engine::graph::sets::WriterSet::new(),
                 tokens,
                 released,
                 carry: crate::engine::graph::ids::Stamp::NONE,
-                framed: true,
+                children_counted: true,
             });
         }
         let mut work: AfterUnlock = AfterUnlock::default();
         {
-            let mut sched: SchedGuard<'_> = node.header().lock_sched();
+            let mut sched: SchedulingLockGuard<'_> = node.header().lock_scheduling();
             close_served(&node, &mut sched, served, &mut work);
         }
         assert_eq!(work.releases.len(), 2, "one for each propagation window not released yet");
@@ -892,7 +904,7 @@ mod tests {
     /// returned too.
     fn slot_of(node: &NodeRef, id: RunId, served: &[(bool, u32)]) -> (RunSlot, Arc<RunControl>) {
         let scope: Arc<crate::engine::graph::scope::Scope> = crate::engine::graph::scope::Scope::new();
-        let shared: Arc<RunControl> = Arc::new(RunControl::new(Arc::downgrade(node), None, scope.clone()));
+        let control: Arc<RunControl> = Arc::new(RunControl::new(Arc::downgrade(node), None, scope.clone()));
         let mut list: ServedList = ServedList::new();
         for &(released, tokens) in served {
             // An unreleased obligation holds a token.
@@ -902,21 +914,21 @@ mod tests {
             for _ in 0..tokens {
                 window.open_token();
             }
-            list.push(Served {
+            list.push(ServedPropagationWindow {
                 window,
                 writers: crate::engine::graph::sets::WriterSet::new(),
                 tokens,
                 released,
                 carry: Stamp::NONE,
-                framed: true,
+                children_counted: true,
             });
         }
-        (RunSlot { id, shared: shared.clone(), served: list, restart: false, protected: false }, shared)
+        (RunSlot { id, control: control.clone(), served: list, restart: false, protected: false }, control)
     }
 
     /// Takes `node`'s run out and closes the tokens it serves.
     fn close_run(node: &NodeRef) {
-        let slot: Option<RunSlot> = node.header().lock_sched().body_run_state().run.take();
+        let slot: Option<RunSlot> = node.header().lock_scheduling().body_run_state().run_in_flight.take();
         for record in slot.into_iter().flat_map(|slot: RunSlot| slot.served) {
             record.window.close_tokens(record.tokens as usize);
         }
@@ -926,7 +938,7 @@ mod tests {
     fn a_first_poll_ends_its_run_in_one_section_only_if_nothing_else_must_deliver_it() {
         let node: NodeRef =
             crate::expand::create::node_with_body_and_no_code(&SITE, &[], Policies::new()).node.erased();
-        let stamp: Stamp = ids::stamp();
+        let stamp: Stamp = ids::next_stamp();
         // (the slot's run id, restarting, cancelled, an item's stamp, a propagation window released already) -> ended
         // here
         let table: [(RunId, bool, bool, Stamp, bool, bool); 8] = [
@@ -940,16 +952,16 @@ mod tests {
             (RunId::NONE, true, true, stamp, true, false),
         ];
         for (id, restart, cancelled, own, released, ends) in table {
-            let (mut slot, shared): (RunSlot, Arc<RunControl>) = slot_of(&node, id, &[(released, 1), (false, 0)]);
+            let (mut slot, control): (RunSlot, Arc<RunControl>) = slot_of(&node, id, &[(released, 1), (false, 0)]);
             slot.restart = restart;
             if cancelled {
-                shared.cancel();
+                control.cancel();
             }
-            node.header().lock_sched().body_run_state().run = Some(slot);
-            let ended: Option<Tokens> = end_first_poll(&node, &shared, own);
+            node.header().lock_scheduling().body_run_state().run_in_flight = Some(slot);
+            let ended: Option<PropagationWindowTokens> = end_first_poll(&node, &control, own);
             let case: String = format!("{id:?} {restart} {cancelled} {own:?} {released}");
             assert_eq!(ended.is_some(), ends, "{case}");
-            assert_eq!(node.header().lock_sched().body_run_state().run.is_none(), ends, "{case}");
+            assert_eq!(node.header().lock_scheduling().body_run_state().run_in_flight.is_none(), ends, "{case}");
             if let Some(tokens) = ended {
                 tokens.close();
             }
@@ -961,25 +973,25 @@ mod tests {
     fn a_published_first_item_raises_the_carry_of_the_unreleased_propagation_windows_of_its_own_run_only() {
         let node: NodeRef =
             crate::expand::create::node_with_body_and_no_code(&SITE, &[], Policies::new()).node.erased();
-        let stamp: Stamp = ids::stamp();
-        let (slot, shared): (RunSlot, Arc<RunControl>) = slot_of(&node, RunId::FIRST, &[(false, 0), (true, 0)]);
-        node.header().lock_sched().body_run_state().run = Some(slot);
-        carry_published(&node, &shared, stamp);
+        let stamp: Stamp = ids::next_stamp();
+        let (slot, control): (RunSlot, Arc<RunControl>) = slot_of(&node, RunId::FIRST, &[(false, 0), (true, 0)]);
+        node.header().lock_scheduling().body_run_state().run_in_flight = Some(slot);
+        carry_published(&node, &control, stamp);
         let carries = || -> Vec<Stamp> {
             node.header()
-                .lock_sched()
+                .lock_scheduling()
                 .body_run_state()
-                .run
+                .run_in_flight
                 .as_ref()
                 .expect("run")
                 .served
                 .iter()
-                .map(|r: &Served| r.carry)
+                .map(|r: &ServedPropagationWindow| r.carry)
                 .collect()
         };
         assert_eq!(carries(), [Stamp::NONE, Stamp::NONE], "another run's item changes nothing");
-        node.header().lock_sched().body_run_state().run.as_mut().expect("run").id = RunId::NONE;
-        carry_published(&node, &shared, stamp);
+        node.header().lock_scheduling().body_run_state().run_in_flight.as_mut().expect("run").id = RunId::NONE;
+        carry_published(&node, &control, stamp);
         assert_eq!(
             carries(),
             [stamp, Stamp::NONE],
@@ -993,7 +1005,7 @@ mod tests {
         let node: NodeRef =
             crate::expand::create::node_with_body_and_no_code(&SITE, &[], Policies::new()).node.erased();
         let scope: Arc<crate::engine::graph::scope::Scope> = crate::engine::graph::scope::Scope::new();
-        let ran: Stamp = ids::stamp();
+        let ran: Stamp = ids::next_stamp();
         // (what the entry ready is due for, the slot's run id, restarting, protected) -> superseded
         let table: [(Option<RunReason>, RunId, bool, bool, bool); 7] = [
             (Some(RunReason::RUNNABLE | RunReason::FIRST), RunId::NONE, false, true, true),
@@ -1005,58 +1017,58 @@ mod tests {
             (Some(RunReason::RUNNABLE | RunReason::FIRST), RunId::NONE, false, false, false),
         ];
         for (due, id, restart, protected, superseded) in table {
-            let (mut slot, shared): (RunSlot, Arc<RunControl>) = slot_of(&node, id, &[(false, 0)]);
+            let (mut slot, control): (RunSlot, Arc<RunControl>) = slot_of(&node, id, &[(false, 0)]);
             (slot.restart, slot.protected) = (restart, protected);
             {
-                let mut sched: SchedGuard<'_> = node.header().lock_sched();
+                let mut sched: SchedulingLockGuard<'_> = node.header().lock_scheduling();
                 sched.body_run_state().ran_at = ran;
-                sched.body_run_state().run = Some(slot);
+                sched.body_run_state().run_in_flight = Some(slot);
                 if let Some(due) = due {
-                    let mut entry: Entry =
-                        Entry::new(crate::engine::graph::propagation_window::PropagationWindow::root(&scope));
+                    let mut entry: OpenEntry =
+                        OpenEntry::new(crate::engine::graph::propagation_window::PropagationWindow::root(&scope));
                     entry.due = due;
                     let window: PropagationWindowId = entry.window.id;
                     sched.body_run_state().entries.get_or_insert_with(window, || entry);
                 }
             }
             let mut work: AfterUnlock = AfterUnlock::default();
-            protection_ends(node.header(), &mut node.header().lock_sched(), shared.id(), &mut work);
+            protection_ends(node.header(), &mut node.header().lock_scheduling(), control.id(), &mut work);
             drain(work);
-            let sched: SchedGuard<'_> = node.header().lock_sched();
+            let sched: SchedulingLockGuard<'_> = node.header().lock_scheduling();
             let slot: &RunSlot = sched.run_slot().expect("run");
             let case: String = format!("{due:?} {restart} {protected}");
             assert_eq!(slot.restart, restart || superseded, "{case}");
             assert!(!slot.protected, "the poll ended the protection: {case}");
             drop(sched);
             close_run(&node);
-            node.header().lock_sched().body_run_state().entries = Default::default();
+            node.header().lock_scheduling().body_run_state().entries = Default::default();
         }
         // Another run's poll leaves this one protected.
         let (mut slot, _): (RunSlot, Arc<RunControl>) = slot_of(&node, RunId::FIRST, &[(false, 0)]);
         slot.protected = true;
-        node.header().lock_sched().body_run_state().run = Some(slot);
+        node.header().lock_scheduling().body_run_state().run_in_flight = Some(slot);
         let (_, other): (RunSlot, Arc<RunControl>) = slot_of(&node, RunId::NONE, &[]);
         let mut work: AfterUnlock = AfterUnlock::default();
-        protection_ends(node.header(), &mut node.header().lock_sched(), other.id(), &mut work);
+        protection_ends(node.header(), &mut node.header().lock_scheduling(), other.id(), &mut work);
         drain(work);
-        assert!(node.header().lock_sched().body_run_state().run.as_ref().expect("run").protected);
+        assert!(node.header().lock_scheduling().body_run_state().run_in_flight.as_ref().expect("run").protected);
         close_run(&node);
     }
 
     #[test]
     fn a_run_that_ends_clears_its_pending_and_queues_a_follow_up_only_where_an_entry_is_ready_and_none_waits() {
         let scope: Arc<crate::engine::graph::scope::Scope> = crate::engine::graph::scope::Scope::new();
-        let entry = |due: RunReason, waiting: bool| -> Entry {
-            let mut entry: Entry =
-                Entry::new(crate::engine::graph::propagation_window::PropagationWindow::root(&scope));
+        let entry = |due: RunReason, waiting: bool| -> OpenEntry {
+            let mut entry: OpenEntry =
+                OpenEntry::new(crate::engine::graph::propagation_window::PropagationWindow::root(&scope));
             entry.due = due;
             if waiting {
-                entry.waiting.add(0);
+                entry.owed_releases.add(0);
             }
             entry
         };
         // (whole batches, entries, already queued, a ghost, how it ends) -> a follow-up run is queued
-        let table: [(bool, Vec<Entry>, bool, bool, RunEnd, bool); 8] = [
+        let table: [(bool, Vec<OpenEntry>, bool, bool, RunEnd, bool); 8] = [
             (false, vec![entry(RunReason::RUNNABLE, false)], false, false, RunEnd::Finished, true),
             (false, vec![], false, false, RunEnd::Finished, false),
             (false, vec![entry(RunReason::RUNNABLE, false)], false, false, RunEnd::Shutdown, false),
@@ -1083,13 +1095,13 @@ mod tests {
             }
             let mut work: AfterUnlock = AfterUnlock::default();
             {
-                let mut sched: SchedGuard<'_> = node.header().lock_sched();
+                let mut sched: SchedulingLockGuard<'_> = node.header().lock_scheduling();
                 sched.queued = queued;
                 for entry in entries {
                     let window: PropagationWindowId = entry.window.id;
                     sched.body_run_state().entries.get_or_insert_with(window, || entry);
                 }
-                let run: RunId = node.header().runs.load(Ordering::SeqCst);
+                let run: RunId = node.header().current_run.load(Ordering::SeqCst);
                 drop(end_unsuperseded(
                     &node,
                     &mut sched,
@@ -1107,7 +1119,7 @@ mod tests {
             }
             work.spawns.clear();
             drain(work);
-            node.header().lock_sched().body_run_state().entries = Default::default();
+            node.header().lock_scheduling().body_run_state().entries = Default::default();
         }
     }
 
@@ -1118,11 +1130,11 @@ mod tests {
             let node: NodeRef =
                 crate::expand::create::node_with_body_and_no_code(&SITE, &[], Policies::new()).node.erased();
             node.header().phase.store(phase::PENDING, Ordering::SeqCst);
-            node.header().runs.store(runs, Ordering::SeqCst);
+            node.header().current_run.store(runs, Ordering::SeqCst);
             let mut work: AfterUnlock = AfterUnlock::default();
             {
-                let mut sched: SchedGuard<'_> = node.header().lock_sched();
-                let let_go: Option<Places> = end_unsuperseded(
+                let mut sched: SchedulingLockGuard<'_> = node.header().lock_scheduling();
+                let let_go: Option<LineagesByCreationPlace> = end_unsuperseded(
                     &node,
                     &mut sched,
                     run,
@@ -1147,13 +1159,13 @@ mod tests {
         let header: &Header = node.header();
         header.fail(Failure::new("the block before", SITE));
         assert!(header.stabilize().is_some() && header.state() == State::Failed);
-        let (slot, shared): (RunSlot, Arc<RunControl>) = slot_of(&node, RunId::NONE, &[(false, 0)]);
-        header.lock_sched().body_run_state().run = Some(slot);
+        let (slot, control): (RunSlot, Arc<RunControl>) = slot_of(&node, RunId::NONE, &[(false, 0)]);
+        header.lock_scheduling().body_run_state().run_in_flight = Some(slot);
         header.begin_run();
         // A keyed refresh moves the node's run id past the run's while it polls.
-        header.runs.store(RunId::FIRST, Ordering::SeqCst);
+        header.current_run.store(RunId::FIRST, Ordering::SeqCst);
         let stabilizes: tokio::sync::watch::Receiver<ChangeSeq> = stabilizations(header);
-        after_poll(&node, &shared, Batch::default(), &PollOutcome::Ended, Stamp::NONE).close();
+        after_poll(&node, &control, Batch::default(), &PollOutcome::Ended, Stamp::NONE).close();
         assert_eq!(header.state(), State::Pending);
         assert!(header.stabilized_error().is_some(), "the error stands until the next success");
         assert_eq!(*stabilizes.borrow(), 1, "its end stabilized a state between `Failed` and `Pending`");
@@ -1178,11 +1190,11 @@ mod tests {
             crate::engine::graph::propagation_window::PropagationWindow::root(
                 &crate::engine::graph::scope::Scope::new(),
             );
-        node.header().lock_sched().creations_mut().suppress_in.push(cut_in);
+        node.header().lock_scheduling().creations_mut().suppress_in.push(cut_in);
         assert!(node.has_unstarted_block());
         fed.set(1);
         assert!(!node.has_unstarted_block(), "the write took the block");
-        assert!(node.header().lock_sched().creations_mut().suppress_in.is_empty());
+        assert!(node.header().lock_scheduling().creations_mut().suppress_in.is_empty());
     }
 
     #[test]
@@ -1198,19 +1210,19 @@ mod tests {
         for (cancelled, ghost, runs, slot_id, fails) in table {
             let node: NodeRef =
                 crate::expand::create::node_with_body_and_no_code(&SITE, &[], Policies::new()).node.erased();
-            let (slot, shared): (RunSlot, Arc<RunControl>) = slot_of(&node, slot_id, &[(true, 0)]);
+            let (slot, control): (RunSlot, Arc<RunControl>) = slot_of(&node, slot_id, &[(true, 0)]);
             if cancelled {
-                shared.cancel();
+                control.cancel();
             }
             if ghost {
                 node.header().phase.fetch_or(phase::GHOST, Ordering::SeqCst);
             }
-            node.header().runs.store(runs, Ordering::SeqCst);
-            node.header().lock_sched().body_run_state().run = Some(slot);
-            after_poll(&node, &shared, Batch::default(), &PollOutcome::Panicked("boom".into()), Stamp::NONE).close();
+            node.header().current_run.store(runs, Ordering::SeqCst);
+            node.header().lock_scheduling().body_run_state().run_in_flight = Some(slot);
+            after_poll(&node, &control, Batch::default(), &PollOutcome::Panicked("boom".into()), Stamp::NONE).close();
             let case: String = format!("{cancelled} {ghost} {runs:?} {slot_id:?}");
             assert_eq!(node.header().phase() & phase::FAILED != 0, fails, "{case}");
-            node.header().lock_sched().body_run_state().run = None;
+            node.header().lock_scheduling().body_run_state().run_in_flight = None;
         }
     }
 
@@ -1219,13 +1231,13 @@ mod tests {
         for (slot_id, shown) in [(RunId::NONE, true), (RunId::FIRST, false)] {
             let node: NodeRef =
                 crate::expand::create::node_with_body_and_no_code(&SITE, &[], Policies::new()).node.erased();
-            let (slot, shared): (RunSlot, Arc<RunControl>) = slot_of(&node, slot_id, &[(true, 0)]);
+            let (slot, control): (RunSlot, Arc<RunControl>) = slot_of(&node, slot_id, &[(true, 0)]);
             node.header().phase.store(phase::PENDING, Ordering::SeqCst);
-            node.header().lock_sched().body_run_state().run = Some(slot);
-            after_poll(&node, &shared, Batch::default(), &PollOutcome::Suspended { emitted: false }, Stamp::NONE)
+            node.header().lock_scheduling().body_run_state().run_in_flight = Some(slot);
+            after_poll(&node, &control, Batch::default(), &PollOutcome::Suspended { emitted: false }, Stamp::NONE)
                 .close();
             assert_eq!(node.header().phase() & phase::STABILIZED_PENDING != 0, shown, "{slot_id:?}");
-            node.header().lock_sched().body_run_state().run = None;
+            node.header().lock_scheduling().body_run_state().run_in_flight = None;
         }
     }
 }

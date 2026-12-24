@@ -12,8 +12,8 @@ use crate::engine::diag;
 use crate::engine::graph::header::{Header, phase};
 use crate::engine::graph::node::{BodySlot, Node, NodeRef, Parents};
 use crate::engine::graph::parts::{AsyncBlock, BodyPart, ChromaPart, Inputs, InputsPart, KeyedPart, OutputsPart};
-use crate::engine::graph::propagation_window::Tokens;
-use crate::engine::graph::sched::{LetGo, Sched};
+use crate::engine::graph::propagation_window::PropagationWindowTokens;
+use crate::engine::graph::scheduling::{LetGo, SchedulingState};
 use crate::engine::lifetime::handles::SharedLease;
 use crate::engine::lifetime::op::{self, Operation};
 use crate::engine::lifetime::{drops, support};
@@ -70,16 +70,16 @@ impl<Chroma: ChromaPart, Inputs: InputsPart, Outputs: OutputsPart, Body: BodyPar
             diag::freed_before_first_run(header.site);
         }
         let detached: Detached = detach(header);
-        let sched: &mut Sched = header.parts.sched_mut();
-        let mut tokens: Tokens = Tokens::new();
+        let sched: &mut SchedulingState = header.parts.sched_mut();
+        let mut tokens: PropagationWindowTokens = PropagationWindowTokens::new();
         if let Some(runs) = sched.run_state_mut() {
             for (_, entry) in std::mem::take(&mut runs.entries) {
                 tokens.push(entry.window);
             }
-            if let Some(slot) = runs.run.take() {
+            if let Some(slot) = runs.run_in_flight.take() {
                 // Woken, a parked run finds its node gone and drops its future, captures included.
-                slot.shared.cancel();
-                slot.shared.wake();
+                slot.control.cancel();
+                slot.control.wake();
                 for served in slot.served {
                     tokens.add(served.window, served.tokens);
                 }

@@ -14,24 +14,24 @@ use crate::engine::graph::header::Header;
 use crate::engine::graph::ids::Stamp;
 use crate::engine::graph::node::{CommitOrigin, Displaced, NodeRef, stamp_output};
 use crate::engine::graph::outputs::OutputCell;
-use crate::engine::graph::place::Place;
+use crate::engine::graph::place::ValueLocation;
 use crate::engine::graph::sub_nodes::SubNodesChanged;
 use crate::engine::lifetime::drops;
 use crate::engine::protocol::batch::{self, ClosureCreations};
 use crate::engine::sync::MutexGuard;
 use crate::{DisposedError, NodeValue, Ref, engine::diag, engine::protocol};
 
-impl<K: NodeValue> Place<K> {
+impl<K: NodeValue> ValueLocation<K> {
     /// Current value, honouring the `disposed` option (spec §10.5).
     // Inlined into `get()`; an output's read stays out of line.
     #[inline]
     pub(crate) fn read(&self) -> Result<Ref<K>, DisposedError> {
         match self {
-            Place::Node(node) => {
+            ValueLocation::Node(node) => {
                 ghost_check(node.header())?;
                 node.value().load().ok_or(DisposedError)
             }
-            Place::Output(host, cell) => read_output(host, cell),
+            ValueLocation::Output(host, cell) => read_output(host, cell),
         }
     }
 
@@ -80,7 +80,7 @@ impl<K: NodeValue> Place<K> {
         let _creations: ClosureCreations = ClosureCreations::new();
         let mut displaced: Displaced<K> = Displaced::default();
         let change: Option<(Stamp, SubNodesChanged)> = {
-            let _write: MutexGuard<'_, ()> = header.write.lock();
+            let _write: MutexGuard<'_, ()> = header.write_lock.lock();
             if header.is_ghost() {
                 return Err(DisposedError);
             }
@@ -107,7 +107,7 @@ impl<K: NodeValue> Place<K> {
     fn land(&self, current: Ref<K>, next: K, displaced: &mut Displaced<K>) -> Option<(Stamp, SubNodesChanged)> {
         // Under the write lock, stamped before any reader can see it (spec §11.4 step 5).
         match self {
-            Place::Node(node) => {
+            ValueLocation::Node(node) => {
                 // The comparator's operand; the commit lets go of it, so it may reuse the value's allocation.
                 let equals: Option<Equals<K>> = node.comparator();
                 crate::engine::graph::node::commit(
@@ -120,7 +120,7 @@ impl<K: NodeValue> Place<K> {
                     displaced,
                 )
             }
-            Place::Output(host, cell) => {
+            ValueLocation::Output(host, cell) => {
                 drop(current);
                 let header: &Header = host.header();
                 let sub_node: SubNode = SubNode::part_at(cell.index);
@@ -141,7 +141,7 @@ impl<K: NodeValue> Place<K> {
     /// keeps running and its failure stays (spec §3.7 rule 4); an output wakes its streams.
     fn announce(&self, stamp: Stamp, changed: SubNodesChanged) {
         match self {
-            Place::Node(node) => {
+            ValueLocation::Node(node) => {
                 let erased: NodeRef = node.clone();
                 // A plain source node is never framed or seeded, so it never has a run to stop; a
                 // host-node's body is never stopped by a write (spec §3.7 rule 4).
@@ -150,7 +150,7 @@ impl<K: NodeValue> Place<K> {
                 }
                 batch::record_write(&erased, stamp, changed);
             }
-            Place::Output(host, cell) => {
+            ValueLocation::Output(host, cell) => {
                 cell.notify();
                 if changed.contains(SubNode::STATE) {
                     host.header().stamps.wake();

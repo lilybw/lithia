@@ -10,7 +10,7 @@ use std::sync::atomic::Ordering;
 use std::sync::{Arc, Weak};
 
 use crate::engine::sync::{ArcCell, Mutex};
-use crate::engine::word::ValueCell;
+use crate::engine::value_cell::ValueCell;
 use tokio::runtime::Handle;
 use tokio::sync::watch;
 
@@ -90,12 +90,12 @@ pub(crate) trait AnyNode: Send + Sync + 'static {
     /// Spawns a run task on the node's runtime.
     fn spawn_run(self: Arc<Self>);
     /// Runs the next run of a node whose body is synchronous here, as a plain call: borrows `node`, this node, and
-    /// takes over `weak` and the control `kept`, where it leaves its own (spec §10.1, §11.4 step 4).
+    /// takes over `weak` and the control `spare_control`, where it leaves its own (spec §10.1, §11.4 step 4).
     fn run_here(
         &self,
         node: &NodeRef,
         weak: WeakNodeRef,
-        kept: &mut Option<Arc<crate::engine::run::control::RunControl>>,
+        spare_control: &mut Option<Arc<crate::engine::run::control::RunControl>>,
     );
     /// Whether it holds an async source block that has not started, and that no write has overtaken (spec §8).
     fn has_unstarted_block(&self) -> bool;
@@ -222,9 +222,9 @@ impl<Chroma: ChromaPart, Inputs: InputsPart, Outputs: OutputsPart, Body: BodyPar
         &self,
         node: &NodeRef,
         weak: WeakNodeRef,
-        kept: &mut Option<Arc<crate::engine::run::control::RunControl>>,
+        spare_control: &mut Option<Arc<crate::engine::run::control::RunControl>>,
     ) {
-        crate::engine::run::future::run_plain::<Body::Value>(node, weak, kept);
+        crate::engine::run::future::run_plain::<Body::Value>(node, weak, spare_control);
     }
 
     fn release_payload(&self) {
@@ -304,7 +304,7 @@ const IN_PLACE_LIMIT: usize = 1024;
 /// called with the value cell's lock held, so no reader sees the new value before its stamp exists (spec §11.4 step 5).
 #[inline]
 pub(crate) fn stamp_version(header: &Header, changed: &[SubNode]) -> Stamp {
-    let stamp: Stamp = crate::engine::graph::ids::stamp();
+    let stamp: Stamp = crate::engine::graph::ids::next_stamp();
     debug_assert!(stamp > header.version.load(Ordering::Relaxed), "lithia: a node's version went back");
     // A sub-node's change stamp lands before the node's, which releases read after it (spec §7.6).
     for sub_node in changed {
@@ -405,7 +405,7 @@ fn land<K: NodeValue>(
             // node's block, before the value shows, so a refresh made by whoever saw it brings a block that runs: one
             // under way the writer stops once the write has landed, and one that has not started never will, as its
             // start, under the write lock too, finds none (spec §7.3 item 5, §8).
-            header.runs.advance(Ordering::SeqCst);
+            header.current_run.advance(Ordering::SeqCst);
             displaced.overtaken_block = code.and_then(|code: &Mutex<BodyAndComparator<K>>| code.lock().body.take());
             header.succeed(phase::PENDING | phase::FAILED);
         } else {
@@ -436,7 +436,7 @@ fn replace<K: NodeValue>(
     let cell: &ArcCell<K> = match value {
         ValueCell::Shared(cell) => cell,
         // No reader holds a word: it is stored in place, and readers wait for its stamp (spec §11.4 step 5).
-        ValueCell::Word(cell) => return cell.store_then(Some(crate::engine::word::to_bits(&next)), &stamp),
+        ValueCell::Word(cell) => return cell.store_then(Some(crate::engine::value_cell::to_bits(&next)), &stamp),
     };
     // A value without drop glue is overwritten: one move, and nothing of the old one to drop.
     let next: K = if !shared && std::mem::size_of::<K>() <= IN_PLACE_LIMIT && !std::mem::needs_drop::<K>() {
@@ -547,7 +547,7 @@ mod tests {
     fn record_sizes() {
         use crate::engine::graph::header::{CreatedInRun, Sustainers};
         use crate::engine::graph::parts::{AsyncBlock, PartAbsent, PartPresent};
-        use crate::engine::graph::sched::{CreatorState, RunSchedule, SchedRecord};
+        use crate::engine::graph::scheduling::{CreatorState, RunSchedule, SchedulingStateRecord};
         let arc: usize = 2 * size_of::<usize>();
         println!(
             "plain source {} (+{arc})",
@@ -563,8 +563,11 @@ mod tests {
         );
         println!("async derived {} (+{arc})", size_of::<Node<chroma::Async, Inputs, NoOutputs, Body<u64>, NotKeyed>>());
         println!("Header core {}", size_of::<crate::engine::graph::header::HeaderRecord<()>>());
-        println!("SchedRecord<PartAbsent> {}", size_of::<SchedRecord<PartAbsent>>());
-        println!("SchedRecord<PartPresent<RunSchedule>> {}", size_of::<SchedRecord<PartPresent<RunSchedule>>>());
+        println!("SchedRecord<PartAbsent> {}", size_of::<SchedulingStateRecord<PartAbsent>>());
+        println!(
+            "SchedRecord<PartPresent<RunSchedule>> {}",
+            size_of::<SchedulingStateRecord<PartPresent<RunSchedule>>>()
+        );
         println!("RunSchedule {}", size_of::<RunSchedule>());
         println!("Inputs {}", size_of::<Inputs>());
         println!("AsyncBlock {}", size_of::<AsyncBlock>());
@@ -574,7 +577,7 @@ mod tests {
         println!("CreatorState {}", size_of::<CreatorState>());
         println!("Body<u64> {}", size_of::<Body<u64>>());
         println!("NoBody<u64> {}", size_of::<NoBody<u64>>());
-        println!("Place<u64> {}", size_of::<crate::engine::graph::place::Place<u64>>());
+        println!("Place<u64> {}", size_of::<crate::engine::graph::place::ValueLocation<u64>>());
         println!("SourceHandle<u64> {}", size_of::<crate::api::handle::SourceHandle<u64>>());
     }
 

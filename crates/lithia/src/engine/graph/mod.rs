@@ -18,7 +18,7 @@ pub const NODE_ALLOCATIONS: &[usize] = {
         in_arc(Layout::new::<
             node::Node<parts::chroma::Sync, parts::NoInputs, parts::NoOutputs, parts::NoBody<u64>, parts::NotKeyed>,
         >()),
-        in_arc(Layout::new::<sub_nodes::Slots<[ids::Atomic<ids::Stamp>; 4]>>()),
+        in_arc(Layout::new::<sub_nodes::StampRecord<[ids::AtomicBitsCell<ids::Stamp>; 4]>>()),
     ]
 };
 
@@ -32,7 +32,7 @@ pub(crate) mod outputs;
 pub(crate) mod parts;
 pub(crate) mod place;
 pub(crate) mod propagation_window;
-pub(crate) mod sched;
+pub(crate) mod scheduling;
 pub(crate) mod scope;
 pub(crate) mod sets;
 pub(crate) mod sub_nodes;
@@ -48,7 +48,7 @@ mod tests {
             std::mem::size_of::<
                 node::Node<parts::chroma::Sync, parts::NoInputs, parts::NoOutputs, parts::NoBody<u64>, parts::NotKeyed>,
             >(),
-            std::mem::size_of::<sub_nodes::Slots<[ids::Atomic<ids::Stamp>; 4]>>(),
+            std::mem::size_of::<sub_nodes::StampRecord<[ids::AtomicBitsCell<ids::Stamp>; 4]>>(),
         ];
         assert_eq!(NODE_ALLOCATIONS.len(), 2);
         for (asked, size) in NODE_ALLOCATIONS.iter().zip(sizes) {

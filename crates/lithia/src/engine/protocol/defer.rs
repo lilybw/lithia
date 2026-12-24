@@ -30,7 +30,7 @@ pub(crate) fn attach_defers(windows: PropagationWindows, defers: Vec<Deferred>) 
     for window in windows {
         let remaining: Arc<AtomicUsize> = remaining.clone();
         let pending: SharedDefers = pending.clone();
-        window.on_settle(Box::new(move || {
+        window.add_settle_hook(Box::new(move || {
             let before: usize = remaining.fetch_sub(1, Ordering::SeqCst);
             debug_assert!(before > 0, "lithia: more propagation windows settled than deferred functions waited for");
             if before == 1 {

@@ -15,7 +15,7 @@ use crate::engine::run::control::RunControl;
 
 /// Whom a frame's batch is delivered for.
 #[derive(Clone)]
-pub(crate) enum Target {
+pub(crate) enum BatchTarget {
     /// An outside batch in this scope: a lithia task, or blocking work it started.
     Scope(Arc<Scope>),
     /// A node's run, polled or doing blocking work: child windows while in flight, an outside batch after.
@@ -24,21 +24,21 @@ pub(crate) enum Target {
 
 /// One batch being collected.
 pub(crate) struct Frame {
-    pub(crate) target: Target,
+    pub(crate) target: BatchTarget,
     /// Made at the first record: most frames record nothing, and then build and drop no batch.
     batch: RefCell<Option<Batch>>,
 }
 
 impl Frame {
-    pub(crate) fn new(target: Target) -> Frame {
+    pub(crate) fn new(target: BatchTarget) -> Frame {
         Frame { target, batch: RefCell::new(None) }
     }
 
     /// The run this frame collects for, once done with the frame; `None` for a scope's.
     pub(crate) fn into_run(self) -> Option<Arc<RunControl>> {
         match self.target {
-            Target::Run(run) => Some(run),
-            Target::Scope(_) => None,
+            BatchTarget::Run(run) => Some(run),
+            BatchTarget::Scope(_) => None,
         }
     }
 
@@ -63,8 +63,8 @@ impl Frame {
 
     pub(crate) fn scope(&self) -> Arc<Scope> {
         match &self.target {
-            Target::Scope(scope) => scope.clone(),
-            Target::Run(run) => run.scope(),
+            BatchTarget::Scope(scope) => scope.clone(),
+            BatchTarget::Run(run) => run.scope(),
         }
     }
 }
@@ -87,7 +87,7 @@ impl ThreadContext<'_> {
     /// The run this frame belongs to, if it is a run's.
     pub(crate) fn run(&self) -> Option<&Arc<RunControl>> {
         match self.frame.map(|frame: &Frame| &frame.target) {
-            Some(Target::Run(run)) => Some(run),
+            Some(BatchTarget::Run(run)) => Some(run),
             _ => None,
         }
     }
@@ -156,7 +156,7 @@ pub(crate) fn creating_run() -> Option<Arc<RunControl>> {
 pub(crate) fn creation() -> (Option<Arc<RunControl>>, Arc<Scope>) {
     with_here(|here: ThreadContext<'_>| match here.frame {
         Some(frame) => (here.run().cloned(), frame.scope()),
-        None => (None, scope::detached()),
+        None => (None, scope::foreign_task_scope()),
     })
 }
 
@@ -164,7 +164,7 @@ pub(crate) fn creation() -> (Option<Arc<RunControl>>, Arc<Scope>) {
 pub(crate) fn current_scope() -> Arc<Scope> {
     with_frame(|frame: Option<&Frame>| match frame {
         Some(frame) => frame.scope(),
-        None => scope::detached(),
+        None => scope::foreign_task_scope(),
     })
 }
 
@@ -219,7 +219,7 @@ fn refuse_in_closure(depth: u32, operation: &str) {
 
 /// Whether the running body's writes to `node` are left alone: a cut writer's rerun (spec §7.4).
 pub(crate) fn suppressed(node: NodeId) -> bool {
-    with_here(|here: ThreadContext<'_>| here.run().is_some_and(|run: &Arc<RunControl>| run.suppresses(node)))
+    with_here(|here: ThreadContext<'_>| here.run().is_some_and(|run: &Arc<RunControl>| run.leaves_alone(node)))
 }
 
 /// Starts a write to `node` here: panics inside an `update`, `modify` or `equals` closure, and returns whether the
@@ -228,7 +228,7 @@ pub(crate) fn suppressed(node: NodeId) -> bool {
 pub(crate) fn begin_write(node: NodeId, operation: &str) -> bool {
     // The panic is raised out here, where it is reported at the caller's call site.
     let (depth, suppressed): (u32, bool) = with_here(|here: ThreadContext<'_>| {
-        (here.closure_depth, here.run().is_some_and(|run: &Arc<RunControl>| run.suppresses(node)))
+        (here.closure_depth, here.run().is_some_and(|run: &Arc<RunControl>| run.leaves_alone(node)))
     });
     refuse_in_closure(depth, operation);
     suppressed

@@ -9,25 +9,25 @@ use crate::Site;
 use crate::engine::graph::ids::{PropagationWindowId, Stamp};
 use crate::engine::graph::node::Readers;
 use crate::engine::graph::propagation_window::PropagationWindow;
-use crate::engine::graph::sched::run_slot::Served;
-use crate::engine::graph::sched::{RunSchedule, Sched};
-use crate::engine::graph::sets::{ParentMask, WriterSet};
+use crate::engine::graph::scheduling::run_slot::ServedPropagationWindow;
+use crate::engine::graph::scheduling::{RunSchedule, SchedulingState};
+use crate::engine::graph::sets::{OwedParentReleases, WriterSet};
 use crate::engine::graph::sub_nodes::SubNodesChanged;
 
 /// A node's open entries in ascending propagation window order; most nodes hold none or one at a time.
 #[derive(Default)]
-pub(crate) struct Entries(Vec<(PropagationWindowId, Entry)>);
+pub(crate) struct OpenEntriesByPropagationWindow(Vec<(PropagationWindowId, OpenEntry)>);
 
-impl Entries {
+impl OpenEntriesByPropagationWindow {
     fn position(&self, window: PropagationWindowId) -> Result<usize, usize> {
-        self.0.binary_search_by_key(&window, |(id, _): &(PropagationWindowId, Entry)| *id)
+        self.0.binary_search_by_key(&window, |(id, _): &(PropagationWindowId, OpenEntry)| *id)
     }
 
-    pub(crate) fn get(&self, window: &PropagationWindowId) -> Option<&Entry> {
+    pub(crate) fn get(&self, window: &PropagationWindowId) -> Option<&OpenEntry> {
         self.position(*window).ok().map(|at: usize| &self.0[at].1)
     }
 
-    pub(crate) fn get_mut(&mut self, window: &PropagationWindowId) -> Option<&mut Entry> {
+    pub(crate) fn get_mut(&mut self, window: &PropagationWindowId) -> Option<&mut OpenEntry> {
         self.position(*window).ok().map(|at: usize| &mut self.0[at].1)
     }
 
@@ -39,8 +39,8 @@ impl Entries {
     pub(crate) fn get_or_insert_with(
         &mut self,
         window: PropagationWindowId,
-        make: impl FnOnce() -> Entry,
-    ) -> &mut Entry {
+        make: impl FnOnce() -> OpenEntry,
+    ) -> &mut OpenEntry {
         let at: usize = match self.position(window) {
             Ok(at) => at,
             Err(at) => {
@@ -56,16 +56,16 @@ impl Entries {
         &mut self.0[at].1
     }
 
-    pub(crate) fn remove(&mut self, window: &PropagationWindowId) -> Option<Entry> {
+    pub(crate) fn remove(&mut self, window: &PropagationWindowId) -> Option<OpenEntry> {
         let at: usize = self.position(*window).ok()?;
-        let (_, entry): (PropagationWindowId, Entry) = self.0.remove(at);
+        let (_, entry): (PropagationWindowId, OpenEntry) = self.0.remove(at);
         self.shrink();
         Some(entry)
     }
 
     /// Removes, in propagation window order, every entry `accept` takes, handing each to `take`.
-    pub(crate) fn take_where(&mut self, mut accept: impl FnMut(&Entry) -> bool, mut take: impl FnMut(Entry)) {
-        for (_, entry) in self.0.extract_if(.., |(_, entry): &mut (PropagationWindowId, Entry)| accept(entry)) {
+    pub(crate) fn take_where(&mut self, mut accept: impl FnMut(&OpenEntry) -> bool, mut take: impl FnMut(OpenEntry)) {
+        for (_, entry) in self.0.extract_if(.., |(_, entry): &mut (PropagationWindowId, OpenEntry)| accept(entry)) {
             take(entry);
         }
         self.shrink();
@@ -82,22 +82,22 @@ impl Entries {
         self.0.is_empty()
     }
 
-    pub(crate) fn iter(&self) -> impl Iterator<Item = (&PropagationWindowId, &Entry)> {
-        self.0.iter().map(|(id, entry): &(PropagationWindowId, Entry)| (id, entry))
+    pub(crate) fn iter(&self) -> impl Iterator<Item = (&PropagationWindowId, &OpenEntry)> {
+        self.0.iter().map(|(id, entry): &(PropagationWindowId, OpenEntry)| (id, entry))
     }
 
     pub(crate) fn keys(&self) -> impl Iterator<Item = &PropagationWindowId> {
-        self.0.iter().map(|(id, _): &(PropagationWindowId, Entry)| id)
+        self.0.iter().map(|(id, _): &(PropagationWindowId, OpenEntry)| id)
     }
 
-    pub(crate) fn values(&self) -> impl Iterator<Item = &Entry> {
-        self.0.iter().map(|(_, entry): &(PropagationWindowId, Entry)| entry)
+    pub(crate) fn values(&self) -> impl Iterator<Item = &OpenEntry> {
+        self.0.iter().map(|(_, entry): &(PropagationWindowId, OpenEntry)| entry)
     }
 }
 
-impl IntoIterator for Entries {
-    type Item = (PropagationWindowId, Entry);
-    type IntoIter = std::vec::IntoIter<(PropagationWindowId, Entry)>;
+impl IntoIterator for OpenEntriesByPropagationWindow {
+    type Item = (PropagationWindowId, OpenEntry);
+    type IntoIter = std::vec::IntoIter<(PropagationWindowId, OpenEntry)>;
 
     fn into_iter(self) -> Self::IntoIter {
         self.0.into_iter()
@@ -105,10 +105,10 @@ impl IntoIterator for Entries {
 }
 
 /// What a node tracks for one propagation window it is framed in (spec §7.2).
-pub(crate) struct Entry {
+pub(crate) struct OpenEntry {
     pub(crate) window: Arc<PropagationWindow>,
     /// Parents not yet released.
-    pub(crate) waiting: ParentMask,
+    pub(crate) owed_releases: OwedParentReleases,
     /// Writers on the chains that reached this entry.
     pub(crate) writers: WriterSet,
     /// Newest change stamp a release carried, or none.
@@ -120,7 +120,7 @@ pub(crate) struct Entry {
     /// The written node at the head of the chain, for cut diagnostics.
     pub(crate) origin: Option<&'static Site>,
     /// Its children were counted for its release: framing, a seed or a link opened it.
-    pub(crate) framed: bool,
+    pub(crate) children_counted: bool,
 }
 
 bitflags::bitflags! {
@@ -142,28 +142,28 @@ bitflags::bitflags! {
     }
 }
 
-impl Entry {
-    pub(crate) fn new(window: Arc<PropagationWindow>) -> Entry {
-        Entry {
+impl OpenEntry {
+    pub(crate) fn new(window: Arc<PropagationWindow>) -> OpenEntry {
+        OpenEntry {
             window,
-            waiting: ParentMask::new(),
+            owed_releases: OwedParentReleases::new(),
             writers: WriterSet::new(),
             newest: Stamp::NONE,
             carry: Stamp::NONE,
             due: RunReason::empty(),
             origin: None,
-            framed: true,
+            children_counted: true,
         }
     }
 
     /// Waiting on no parent and on no seed's framing, and not decided yet: `decide` may take it.
     pub(crate) fn is_undecided(&self) -> bool {
-        self.waiting.is_empty() && !self.due.intersects(RunReason::RUNNABLE | RunReason::FRAMING)
+        self.owed_releases.is_empty() && !self.due.intersects(RunReason::RUNNABLE | RunReason::FRAMING)
     }
 
     /// Runnable and waiting on no parent: the next run start takes it.
     pub(crate) fn is_ready(&self) -> bool {
-        self.due.contains(RunReason::RUNNABLE) && self.waiting.is_empty()
+        self.due.contains(RunReason::RUNNABLE) && self.owed_releases.is_empty()
     }
 
     /// Due only for a reflow: no first run, no forced rerun, no change newer than `ran_at`.
@@ -173,34 +173,36 @@ impl Entry {
     }
 }
 
-impl Sched {
+impl SchedulingState {
     /// The entry for `window`, framed, opened with one of its tokens if there is none; with the edges of its children
     /// to frame in it, to every sub-node, unless an entry or a run owing the window counted them already (spec §7.2).
-    pub(crate) fn open_entry(&mut self, window: &Arc<PropagationWindow>) -> (&mut Entry, Option<Readers>) {
+    pub(crate) fn open_entry(&mut self, window: &Arc<PropagationWindow>) -> (&mut OpenEntry, Option<Readers>) {
         let opened: bool = !self.body_run_state().entries.contains_key(&window.id);
         if opened {
             window.open_token();
         }
         // An entry an uncounted release opened, and a run owing the propagation window through one, counted no
         // child: framing marks them framed and goes on below (spec §7.2, Framing).
-        let upgrade: bool = self.body_run_state().entries.get(&window.id).is_none_or(|entry: &Entry| !entry.framed);
+        let upgrade: bool =
+            self.body_run_state().entries.get(&window.id).is_none_or(|entry: &OpenEntry| !entry.children_counted);
         let framed: Option<Readers> = if upgrade {
-            let counted: Option<bool> = self.body_run_state().owed_mut(window.id).map(|record: &mut Served| {
-                let was: bool = record.framed;
-                record.framed = true;
-                was
-            });
+            let counted: Option<bool> =
+                self.body_run_state().owed_mut(window.id).map(|record: &mut ServedPropagationWindow| {
+                    let was: bool = record.children_counted;
+                    record.children_counted = true;
+                    was
+                });
             (counted != Some(true)).then(|| self.readers(&SubNodesChanged::Every))
         } else {
             None
         };
-        let entry: &mut Entry =
-            self.body_run_state().entries.get_or_insert_with(window.id, || Entry::new(window.clone()));
+        let entry: &mut OpenEntry =
+            self.body_run_state().entries.get_or_insert_with(window.id, || OpenEntry::new(window.clone()));
         if upgrade && !opened {
             // Decided again once its children are framed, so no run releases them before.
             entry.due.remove(RunReason::RUNNABLE);
         }
-        entry.framed = true;
+        entry.children_counted = true;
         (entry, framed)
     }
 }
@@ -208,19 +210,20 @@ impl Sched {
 impl RunSchedule {
     /// The entry for `window`, opened by an uncounted release with one of its tokens if there is none;
     /// framed only if a run owing the propagation window counted its children (spec §7.2, Releasing).
-    pub(crate) fn open_unframed(&mut self, window: &Arc<PropagationWindow>) -> &mut Entry {
+    pub(crate) fn open_unframed(&mut self, window: &Arc<PropagationWindow>) -> &mut OpenEntry {
         if !self.entries.contains_key(&window.id) {
             window.open_token();
-            let framed: bool = self.owed_mut(window.id).is_some_and(|record: &mut Served| record.framed);
-            let mut entry: Entry = Entry::new(window.clone());
-            entry.framed = framed;
+            let framed: bool =
+                self.owed_mut(window.id).is_some_and(|record: &mut ServedPropagationWindow| record.children_counted);
+            let mut entry: OpenEntry = OpenEntry::new(window.clone());
+            entry.children_counted = framed;
             return self.entries.get_or_insert_with(window.id, || entry);
         }
-        self.entries.get_or_insert_with(window.id, || Entry::new(window.clone()))
+        self.entries.get_or_insert_with(window.id, || OpenEntry::new(window.clone()))
     }
 
     /// No run in flight and an entry ready to run: a run that is owed already.
     pub(crate) fn owes_a_run(&self) -> bool {
-        self.run.is_none() && self.entries.values().any(Entry::is_ready)
+        self.run_in_flight.is_none() && self.entries.values().any(OpenEntry::is_ready)
     }
 }

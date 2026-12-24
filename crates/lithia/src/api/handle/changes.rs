@@ -18,7 +18,7 @@ use crate::engine::graph::header::Header;
 use crate::engine::graph::ids::Stamp;
 use crate::engine::graph::node::{ChangeSender, ChangeSeq, NodeRef, TypedNodeRef, WeakNodeRef, WeakTypedNodeRef};
 use crate::engine::graph::outputs::OutputCell;
-use crate::engine::graph::place::Place;
+use crate::engine::graph::place::ValueLocation;
 use crate::engine::sync::AtomicBool;
 use crate::{NodeValue, Ref};
 
@@ -100,7 +100,7 @@ impl<K: NodeValue> StabilizedWatch<K> {
 }
 
 impl<K: NodeValue> Changes<K> {
-    pub(crate) fn new(place: &Place<K>) -> Changes<K> {
+    pub(crate) fn new(place: &ValueLocation<K>) -> Changes<K> {
         let header: &Header = place.header();
         // `streamed` is set for a stream of the node's own value only: an output's change wakes its
         // own streams, and its host-node's changes need not take the sender's lock for them.
@@ -120,13 +120,13 @@ impl<K: NodeValue> Changes<K> {
             Some(receiver)
         };
         let (watched, receiver): (Watched<K>, Option<tokio::sync::watch::Receiver<ChangeSeq>>) = match place {
-            Place::Node(node) => {
+            ValueLocation::Node(node) => {
                 let receiver: Option<tokio::sync::watch::Receiver<ChangeSeq>> =
                     subscribe(&mut node.header().changes.lock(), Some(&node.header().streamed));
                 (Watched::Node(Arc::downgrade(node)), receiver)
             }
             // An output's stream wakes on the output's changes alone (spec §3.7 rule 1).
-            Place::Output(host, cell) => {
+            ValueLocation::Output(host, cell) => {
                 let receiver: Option<tokio::sync::watch::Receiver<ChangeSeq>> =
                     subscribe(&mut cell.changes.lock(), None);
                 (Watched::Output(Arc::downgrade(host), Arc::downgrade(cell)), receiver)

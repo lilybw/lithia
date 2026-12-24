@@ -12,11 +12,11 @@ use std::sync::atomic::Ordering;
 use crate::engine::graph::header::Header;
 use crate::engine::graph::ids::NodeId;
 use crate::engine::graph::node::{NodeRef, WeakNodeRef};
-use crate::engine::graph::sched::SchedGuard;
+use crate::engine::graph::scheduling::SchedulingLockGuard;
 use crate::engine::lifetime::op::Operation;
 use crate::engine::lifetime::support::RISING;
-use crate::engine::lifetime::support::counts::{flags_of, lagging, settle_now};
-use crate::engine::lifetime::support::flags::{CLAIMED, INFLIGHT, LIVE};
+use crate::engine::lifetime::support::counts::{crossing_up_pending, flags_of, settle_now};
+use crate::engine::lifetime::support::flags::{CLAIMED, INFLIGHT, SUPPORTED};
 use crate::engine::lifetime::support::marks::lift;
 use crate::engine::lifetime::support::trial::Trial;
 
@@ -117,16 +117,16 @@ pub(super) fn rise_walk(raised: &[NodeRef]) -> usize {
                 continue;
             }
             walked += 1;
-            if flags_of(header) & (LIVE | CLAIMED) == 0 && lagging(header) {
+            if flags_of(header) & (SUPPORTED | CLAIMED) == 0 && crossing_up_pending(header) {
                 settle_now(&node, false);
                 crossed = true;
             }
             // Only a crossing up that left a node behind marks its node: elsewhere nothing below lags.
-            if flags_of(header) & (LIVE | INFLIGHT) != LIVE | INFLIGHT {
+            if flags_of(header) & (SUPPORTED | INFLIGHT) != SUPPORTED | INFLIGHT {
                 continue;
             }
             {
-                let mut sched: SchedGuard<'_> = header.lock_sched();
+                let mut sched: SchedulingLockGuard<'_> = header.lock_scheduling();
                 out_edges(header, &mut sched, &mut next);
             }
             stack.append(&mut next);
@@ -145,12 +145,12 @@ pub(super) fn rise_walk(raised: &[NodeRef]) -> usize {
 
 /// Appends the nodes `header`'s edges reach that support can reach through them, so not scoped ones;
 /// under its scheduling lock.
-pub(super) fn out_edges(header: &Header, sched: &mut SchedGuard<'_>, out: &mut Vec<NodeRef>) {
+pub(super) fn out_edges(header: &Header, sched: &mut SchedulingLockGuard<'_>, out: &mut Vec<NodeRef>) {
     let from: usize = out.len();
     out.extend(sched.children());
     out.extend(sched.creations().cloned());
     if sched.registered {
-        out.extend(header.targets().iter().filter_map(WeakNodeRef::upgrade));
+        out.extend(header.write_targets().iter().filter_map(WeakNodeRef::upgrade));
     }
     let mut at: usize = from;
     while at < out.len() {
@@ -183,7 +183,7 @@ pub(super) fn wait_flagged() -> bool {
         .try_with(|flagged: &RefCell<Vec<Arc<Trial>>>| std::mem::take(&mut *flagged.borrow_mut()))
         .unwrap_or_default();
     for trial in &flagged {
-        while !trial.carried.load(Ordering::SeqCst) {
+        while !trial.carried_out.load(Ordering::SeqCst) {
             crate::engine::sync::yield_now();
         }
     }

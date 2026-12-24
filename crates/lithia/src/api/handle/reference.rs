@@ -10,7 +10,7 @@ use std::hash::{Hash, Hasher};
 use std::ops::{Add, BitAnd, BitOr, BitXor, Deref, Div, Mul, Neg, Not, Rem, Shl, Shr, Sub};
 use std::sync::Arc;
 
-use crate::engine::word::{Word, is_word, to_bits};
+use crate::engine::value_cell::{Word, is_word, to_bits};
 
 /// A node's value as one read saw it: it derefs to the value, and later writes leave it as it is.
 /// `let seen: Ref<u32> = count.get(); let doubled: u32 = *seen * 2;`
@@ -360,7 +360,7 @@ unary_operators! {
 #[cfg(test)]
 mod tests {
     use super::Ref;
-    use crate::engine::word::Word;
+    use crate::engine::value_cell::Word;
     use std::sync::Arc;
 
     #[test]

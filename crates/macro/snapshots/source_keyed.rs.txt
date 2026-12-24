@@ -31,7 +31,7 @@
     let __lithia_reclaim = :: lithia :: __private :: reclaim_source (& :: lithia :: __private :: KeyRef :: new (& __LITHIA_SITE , & __lithia_key ) , & __lithia_shape , & __lithia_probe ) ;
     match __lithia_reclaim {
         __lithia_reclaim @ (:: lithia :: __private :: Reclaim :: Changed (_ ) | :: lithia :: __private :: Reclaim :: Fresh ) => {
-            let __lithia_inputs : :: lithia :: __private :: Inputs = :: lithia :: __private :: Inputs :: of (& __lithia_probes ) ;
+            let __lithia_inputs : :: lithia :: __private :: CapturedComparisonInputs = :: lithia :: __private :: CapturedComparisonInputs :: of (& __lithia_probes ) ;
             :: lithia :: __private :: source (& __LITHIA_SITE , __lithia_value , :: lithia :: __private :: Options :: new (__lithia_shape ) . keyed (__lithia_reclaim , __lithia_key , __lithia_inputs ) , | __lithia_p : :: lithia :: __private :: DefaultComparator < _ > | {
                 # [allow (unused_imports ) ] use :: lithia :: __private :: {
                     ImplicitViaEq as _ , ImplicitViaNone as _

@@ -136,7 +136,7 @@ pub(super) fn lookup_or_create(
         let __lithia_reclaim = #lookup;
         match __lithia_reclaim {
             __lithia_reclaim @ (#lithia::__private::Reclaim::Changed(_) | #lithia::__private::Reclaim::Fresh) => {
-                let __lithia_inputs: #lithia::__private::Inputs = #lithia::__private::Inputs::of(&__lithia_probes);
+                let __lithia_inputs: #lithia::__private::CapturedComparisonInputs = #lithia::__private::CapturedComparisonInputs::of(&__lithia_probes);
                 #create
             }
             #lithia::__private::Reclaim::Same(__lithia_node) => __lithia_node.#same(#same_options),

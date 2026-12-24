@@ -10,9 +10,9 @@ use crate::engine::graph::header::Header;
 
 use crate::engine::graph::node::{NodeRef, WeakNodeRef};
 
-use crate::engine::graph::sched::SchedGuard;
-use crate::engine::lifetime::support::counts::{derive_now, flags_of};
-use crate::engine::lifetime::support::flags::{ABOVE, INFLIGHT, LIVE};
+use crate::engine::graph::scheduling::SchedulingLockGuard;
+use crate::engine::lifetime::support::counts::{derive_support_flags_fenced, flags_of};
+use crate::engine::lifetime::support::flags::{DOWNSTREAM_OF_TARGET, INFLIGHT, SUPPORTED};
 use crate::engine::lifetime::support::rise::out_edges;
 
 /// Lifts `node`'s mark if nothing its edges reach lags or is marked, under its scheduling lock, so no
@@ -24,15 +24,16 @@ pub(super) fn lift(node: &NodeRef) -> bool {
     }
     let mut out: Vec<NodeRef> = Vec::new();
     let settled: bool = {
-        let mut sched: SchedGuard<'_> = header.lock_sched();
+        let mut sched: SchedulingLockGuard<'_> = header.lock_scheduling();
         out_edges(header, &mut sched, &mut out);
         crate::engine::sync::fence(Ordering::SeqCst);
         let settled: bool = out.iter().all(|after: &NodeRef| {
             let below: &Header = after.header();
-            flags_of(below) & INFLIGHT == 0 && !(flags_of(below) & LIVE == 0 && derive_now(below).0)
+            flags_of(below) & INFLIGHT == 0
+                && !(flags_of(below) & SUPPORTED == 0 && derive_support_flags_fenced(below).0)
         });
         if settled {
-            header.lifetime.flags.fetch_and(!INFLIGHT, Ordering::SeqCst);
+            header.lifetime.support_flags.fetch_and(!INFLIGHT, Ordering::SeqCst);
         }
         settled
     };
@@ -64,7 +65,7 @@ pub(crate) fn lift_marks(marked: Vec<WeakNodeRef>) {
     }
 }
 
-/// Sets `mark` on `from` and all it reaches down (`ABOVE`) or up (`BELOW`) by parent and creation edges;
+/// Sets `mark` on `from` and all it reaches down (`DOWNSTREAM_OF_TARGET`) or up (`UPSTREAM_OF_WRITER`) by parent and creation edges;
 /// `done` once all it reaches is marked, so a spread meeting one under way walks on instead of trusting it.
 pub(super) fn spread(from: &NodeRef, mark: u32, done: u32, seen: &mut Vec<NodeRef>) {
     let mut stack: Vec<(NodeRef, bool)> = vec![(from.clone(), false)];
@@ -72,7 +73,7 @@ pub(super) fn spread(from: &NodeRef, mark: u32, done: u32, seen: &mut Vec<NodeRe
     while let Some((node, finished)) = stack.pop() {
         let header: &Header = node.header();
         if finished {
-            header.lifetime.flags.fetch_or(done, Ordering::SeqCst);
+            header.lifetime.support_flags.fetch_or(done, Ordering::SeqCst);
             seen.push(node);
             continue;
         }
@@ -81,9 +82,9 @@ pub(super) fn spread(from: &NodeRef, mark: u32, done: u32, seen: &mut Vec<NodeRe
             continue;
         }
         // Set before the edges are read, under the lock a new child or creation reads it under.
-        header.lifetime.flags.fetch_or(mark, Ordering::SeqCst);
-        if mark == ABOVE {
-            let mut sched: SchedGuard<'_> = header.lock_sched();
+        header.lifetime.support_flags.fetch_or(mark, Ordering::SeqCst);
+        if mark == DOWNSTREAM_OF_TARGET {
+            let mut sched: SchedulingLockGuard<'_> = header.lock_scheduling();
             next.extend(sched.children());
             next.extend(sched.creations().cloned());
         } else {

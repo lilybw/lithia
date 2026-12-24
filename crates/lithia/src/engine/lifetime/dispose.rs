@@ -10,7 +10,7 @@ use crate::engine::context;
 use crate::engine::graph::header::{Header, phase};
 use crate::engine::graph::ids::NodeId;
 use crate::engine::graph::node::{ChangeSender, NodeRef, WeakNodeRef};
-use crate::engine::graph::sched::{LetGo, SchedGuard};
+use crate::engine::graph::scheduling::{LetGo, SchedulingLockGuard};
 use crate::engine::lifetime::support;
 use crate::engine::lifetime::teardown::detach;
 use crate::engine::protocol;
@@ -110,7 +110,7 @@ fn is_ghost_parent(node: &NodeRef, parent: NodeId) -> bool {
 /// Enters `Ghost` under the write lock, so no write can land afterwards.
 fn mark_ghost(node: &NodeRef) {
     let header: &Header = node.header();
-    let _write: MutexGuard<'_, ()> = header.write.lock();
+    let _write: MutexGuard<'_, ()> = header.write_lock.lock();
     header.transition(phase::GHOST, phase::PENDING);
 }
 
@@ -122,7 +122,7 @@ fn teardown(node: &NodeRef) -> Vec<NodeRef> {
     // finds the node closed.
     let mut generation: Vec<NodeRef> = Vec::new();
     let linked: Vec<NodeRef> = {
-        let mut sched: SchedGuard<'_> = header.lock_sched();
+        let mut sched: SchedulingLockGuard<'_> = header.lock_scheduling();
         let (let_go, linked): (LetGo, Vec<NodeRef>) = sched.close(&mut generation);
         support::edges::creations_lost(&generation, let_go);
         linked

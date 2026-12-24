@@ -53,8 +53,8 @@ pub(crate) fn reader_with(
         )
     };
     let erased: crate::engine::graph::node::NodeRef = reader.node.erased();
-    let mut sched: crate::engine::graph::sched::SchedGuard<'_> = erased.header().lock_sched();
-    (sched.unseeded, sched.queued) = (false, false);
+    let mut sched: crate::engine::graph::scheduling::SchedulingLockGuard<'_> = erased.header().lock_scheduling();
+    (sched.creation_undelivered, sched.queued) = (false, false);
     drop(sched);
     (reader, runtime)
 }

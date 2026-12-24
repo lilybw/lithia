@@ -50,25 +50,25 @@ crate::engine::sync::thread_local! {
 /// Directs a body's emits while it is polled or called; a body run inside another's, as a source host-node's creation
 /// run is, has its own.
 #[must_use = "emits are directed only while the sink lives"]
-pub(crate) struct Sink(PhantomData<*const ()>);
+pub(crate) struct EmitCollector(PhantomData<*const ()>);
 
-impl Sink {
+impl EmitCollector {
     /// Directs the emits of a run of `node` to it; those of its own value, where its body emits it, are compared by
     /// `equals`.
-    pub(crate) fn run(node: NodeRef, run: Arc<RunControl>, equals: Option<RunComparator>) -> Sink {
-        Sink::enter(EmitTarget::Run { node, run, equals, emitted: false })
+    pub(crate) fn run(node: NodeRef, run: Arc<RunControl>, equals: Option<RunComparator>) -> EmitCollector {
+        EmitCollector::enter(EmitTarget::Run { node, run, equals, emitted: false })
     }
 
     /// Directs the emits of a source host-node's creation run to its outputs' cells, `outputs`, and those of its own
     /// value, where its body emits it, to `own`.
-    pub(crate) fn creation(outputs: OutputCells, own: Option<Arc<dyn AnyOutput>>) -> Sink {
-        Sink::enter(EmitTarget::Creation { outputs, own })
+    pub(crate) fn creation(outputs: OutputCells, own: Option<Arc<dyn AnyOutput>>) -> EmitCollector {
+        EmitCollector::enter(EmitTarget::Creation { outputs, own })
     }
 
-    fn enter(target: EmitTarget) -> Sink {
+    fn enter(target: EmitTarget) -> EmitCollector {
         let entered: DirectedEmits = DirectedEmits { target, closures: crate::engine::context::closure_depth() };
         TARGETS.with(|targets: &RefCell<Vec<DirectedEmits>>| targets.borrow_mut().push(entered));
-        Sink(PhantomData)
+        EmitCollector(PhantomData)
     }
 
     /// Whether the body has emitted since the sink was entered, whether or not a value changed (spec §7.3 item 4).
@@ -79,7 +79,7 @@ impl Sink {
     }
 }
 
-impl Drop for Sink {
+impl Drop for EmitCollector {
     fn drop(&mut self) {
         let left: Option<DirectedEmits> =
             TARGETS.with(|targets: &RefCell<Vec<DirectedEmits>>| targets.borrow_mut().pop());
@@ -150,9 +150,9 @@ fn commit(node: &NodeRef, run: &RunControl, own: Option<(AnyValue, RunComparator
     let mut left: DisplacedOutputs = Vec::new();
     let mut left_own: Option<DisplacedOwn> = None;
     let landed: Option<LandedOutputs> = {
-        let _write: MutexGuard<'_, ()> = header.write.lock();
+        let _write: MutexGuard<'_, ()> = header.write_lock.lock();
         if !run.is_cancelled()
-            && header.runs.load(std::sync::atomic::Ordering::SeqCst) == run.id()
+            && header.current_run.load(std::sync::atomic::Ordering::SeqCst) == run.id()
             && !header.is_ghost()
         {
             // Compared before any output lands, as they are with one another, so a comparator that panics leaves

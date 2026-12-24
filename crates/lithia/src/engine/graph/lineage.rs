@@ -27,13 +27,13 @@ pub(crate) struct Lineage {
 /// A creator's lineages: those of the last run that ended without a successor, and those made since.
 #[derive(Default)]
 struct Created {
-    last: Places,
-    since: Places,
+    last: LineagesByCreationPlace,
+    since: LineagesByCreationPlace,
 }
 
 /// Lineages by where their creation sits: the n-th unkeyed creation at a site, or a key at a site.
 #[derive(Default)]
-pub(crate) struct Places {
+pub(crate) struct LineagesByCreationPlace {
     /// Unkeyed lineages by site, in place order; a run creates at few sites, so a list.
     nth: Vec<(SiteKey, Vec<Arc<Lineage>>)>,
     keyed: HashMap<(SiteKey, KeyHash), Made, BuildHasherDefault<Mix>>,
@@ -138,9 +138,9 @@ impl Lineage {
 
     /// A run ended without a successor: what it created is what the next run finds. Returns the
     /// lineages let go of, for the caller to drop once it holds no lock.
-    pub(crate) fn rotate(&self) -> Places {
+    pub(crate) fn rotate(&self) -> LineagesByCreationPlace {
         let mut guard: MutexGuard<'_, Created> = self.created.lock();
-        let since: Places = std::mem::take(&mut guard.since);
+        let since: LineagesByCreationPlace = std::mem::take(&mut guard.since);
         std::mem::replace(&mut guard.last, since)
     }
 }

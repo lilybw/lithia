@@ -8,7 +8,7 @@ use std::sync::Arc;
 
 use crate::engine::graph::ids::{PropagationWindowId, Stamp};
 use crate::engine::graph::propagation_window::PropagationWindow;
-use crate::engine::graph::sched::Sched;
+use crate::engine::graph::scheduling::SchedulingState;
 use crate::engine::graph::sub_nodes::SubNodesChanged;
 
 /// A write delivered without framing: its propagation window and the stamp its release carried (spec §7.2).
@@ -59,7 +59,7 @@ impl UnframedWaves {
     }
 }
 
-impl Sched {
+impl SchedulingState {
     /// The writes delivered unframed at this chain root whose propagation windows may still be under way.
     pub(crate) fn waves(&self) -> &[Wave] {
         self.waves.as_deref().map_or(&[], |unframed: &UnframedWaves| unframed.waves.as_slice())

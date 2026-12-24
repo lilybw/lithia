@@ -16,7 +16,7 @@ use crate::engine::graph::header::Header;
 use crate::engine::graph::ids::NodeId;
 use crate::engine::graph::node::{NodeRef, WeakNodeRef};
 use crate::engine::graph::parts::Edge;
-use crate::engine::graph::sched::Sched;
+use crate::engine::graph::scheduling::SchedulingState;
 
 /// A key's hash, mixed with its site's address; equal keys at one site hash alike.
 pub(crate) type KeyHash = u64;
@@ -115,12 +115,12 @@ pub trait KeyedChangeDetector {
 
 /// The inputs a keyed node was last created with.
 #[doc(hidden)]
-pub struct Inputs(Vec<Option<StoredInput>>);
+pub struct CapturedComparisonInputs(Vec<Option<StoredInput>>);
 
-impl Inputs {
+impl CapturedComparisonInputs {
     /// Keeps a copy of each change detector's value. `Inputs::of(&[&__lithia_p0])`
-    pub fn of(probes: &[&dyn KeyedChangeDetector]) -> Inputs {
-        Inputs(probes.iter().map(|probe: &&dyn KeyedChangeDetector| probe.keep()).collect())
+    pub fn of(probes: &[&dyn KeyedChangeDetector]) -> CapturedComparisonInputs {
+        CapturedComparisonInputs(probes.iter().map(|probe: &&dyn KeyedChangeDetector| probe.keep()).collect())
     }
 
     /// Drops the kept copies off the protocol; with nothing kept, no user code can run and it drops here.
@@ -220,9 +220,9 @@ pub(crate) fn has_key(node: &NodeRef, hash: KeyHash, value: &dyn DynKey) -> bool
 
 /// Adds a fresh keyed node to its creator's set; returns the nodes there already whose key hashes
 /// alike, for [`is_duplicate`] once the lock is released.
-pub(crate) fn note_fresh(creator: &mut Sched, node: &NodeRef) -> Vec<NodeRef> {
+pub(crate) fn note_fresh(creator: &mut SchedulingState, node: &NodeRef) -> Vec<NodeRef> {
     let hash: KeyHash = node.header().key().map_or(0, |key: &Key| key.hash);
-    let keyed: &mut KeyedSet = &mut creator.creations_mut().keyed;
+    let keyed: &mut KeyedSet = &mut creator.creations_mut().keyed_nodes;
     let alike: Vec<NodeRef> = keyed.bucket(hash, |_: &Header| true);
     keyed.insert(node.clone());
     alike
@@ -297,7 +297,7 @@ pub(crate) fn same_targets(header: &Header, captured: &[NodeRef]) -> bool {
     wanted.sort_unstable();
     wanted.dedup();
     let mut held: Vec<NodeId> =
-        header.targets().iter().filter_map(WeakNodeRef::upgrade).map(|node: NodeRef| node.header().id).collect();
+        header.write_targets().iter().filter_map(WeakNodeRef::upgrade).map(|node: NodeRef| node.header().id).collect();
     held.sort_unstable();
     held.dedup();
     wanted == held

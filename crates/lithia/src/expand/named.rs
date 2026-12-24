@@ -6,7 +6,7 @@
 
 use std::panic::{AssertUnwindSafe, catch_unwind, resume_unwind};
 
-use crate::engine::context::{self, Frame, Target};
+use crate::engine::context::{self, BatchTarget, Frame};
 use crate::engine::graph::scope;
 use crate::engine::protocol::batch::Batch;
 
@@ -75,7 +75,7 @@ pub fn one_batch(f: impl FnOnce()) {
     if context::with_frame(|frame: Option<&Frame>| frame.is_some()) {
         return f();
     }
-    let target: Target = Target::Scope(scope::detached());
+    let target: BatchTarget = BatchTarget::Scope(scope::foreign_task_scope());
     let frame: Frame = Frame::new(target.clone());
     let result: std::thread::Result<()> = context::entered(&frame, || catch_unwind(AssertUnwindSafe(f)));
     let batch: Batch = frame.take_batch();

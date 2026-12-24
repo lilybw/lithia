@@ -80,7 +80,7 @@ impl Drop for ClosureCreations {
             .unwrap_or_default();
         if !creations.is_empty() {
             let batch: Batch = Batch { creations, ..Batch::default() };
-            crate::engine::protocol::deliver::deliver_outside(batch, &scope::detached());
+            crate::engine::protocol::deliver::deliver_outside(batch, &scope::foreign_task_scope());
         }
     }
 }
@@ -107,11 +107,11 @@ fn note_written(here: ThreadContext<'_>, node: &NodeRef) {
     let header: &crate::engine::graph::header::Header = writer.header();
     let target: *const () = Arc::as_ptr(node).cast::<()>();
     let edge: bool = std::ptr::eq(Arc::as_ptr(&writer).cast::<()>(), target)
-        || header.targets().iter().any(|weak: &WeakNodeRef| std::ptr::eq(weak.as_ptr().cast::<()>(), target));
+        || header.write_targets().iter().any(|weak: &WeakNodeRef| std::ptr::eq(weak.as_ptr().cast::<()>(), target));
     if edge {
         return;
     }
-    crate::testing::trace::note_wrote(&mut header.lock_sched().trace, node);
+    crate::testing::trace::note_wrote(&mut header.lock_scheduling().trace, node);
 }
 
 /// Records a reclaimed keyed node that reruns on new captures (spec §10.1, Keyed nodes).
@@ -192,7 +192,7 @@ fn record_in(frame: Option<&Frame>, push: impl FnOnce(&mut Batch)) -> Option<Bat
 /// Delivers a batch recorded with no frame, as an outside batch of this task's or thread's scope.
 fn deliver_detached(detached: Option<Batch>) {
     if let Some(batch) = detached {
-        crate::engine::protocol::deliver::deliver_outside(batch, &scope::detached());
+        crate::engine::protocol::deliver::deliver_outside(batch, &scope::foreign_task_scope());
     }
 }
 
@@ -224,9 +224,9 @@ mod tests {
             |_: DefaultComparator<u32>| None,
         );
         let node: NodeRef = reader.node.erased();
-        assert!(node.header().lock_sched().unseeded, "its creation waits for the closure to end");
+        assert!(node.header().lock_scheduling().creation_undelivered, "its creation waits for the closure to end");
         drop(closure);
         drop(creations);
-        assert!(!node.header().lock_sched().unseeded, "seeded once the closure ended");
+        assert!(!node.header().lock_scheduling().creation_undelivered, "seeded once the closure ended");
     }
 }

@@ -44,14 +44,16 @@ class Mutation:
 MUTATIONS: list[Mutation] = [
     Mutation(
         "W1", "A parent framed again before its release arrived counted once", "crates/lithia/src/engine/protocol/propagate.rs",
-        "            entry.waiting.add(index);\n            entry.due.remove(RunReason::RUNNABLE);",
-        "            entry.waiting.ensure(index);\n            entry.due.remove(RunReason::RUNNABLE);",
+        "            entry.owed_releases.add(index);\n"
+        "            entry.due.remove(RunReason::RUNNABLE);",
+        "            entry.owed_releases.ensure(index);\n"
+        "            entry.due.remove(RunReason::RUNNABLE);",
         "loom", "two_runs_write_one_source_in_one_propagation_window",
     ),
     Mutation(
         "W2", "A superseded run's published first item not carried to its successor", "crates/lithia/src/engine/protocol/lifecycle.rs",
-        "            carry_published(node, shared, handed_over);\n",
-        "            let _ = (node, shared, handed_over);\n",
+        "            carry_published(node, control, handed_over);\n",
+        "            let _ = (node, control, handed_over);\n",
         "loom", "a_change_published_before_a_supersede_reaches_the_children",
     ),
     Mutation(
@@ -99,7 +101,7 @@ MUTATIONS: list[Mutation] = [
     ),
     Mutation(
         "F7", "A flush dropped across a yield dropping the runs it keeps", "crates/lithia/src/engine/exec/fast_path.rs",
-        "        hand_over(&mut self.held);\n",
+        "        spawn_each_held(&mut self.held);\n",
         "        self.held.clear();\n",
         "edge", "a_flush_yields_once_its_budget_is_spent_and_keeps_its_runs",
     ),
@@ -125,39 +127,48 @@ MUTATIONS: list[Mutation] = [
     Mutation(
         "S2", "A writer that spreads no mark up, so no fall on its loop makes a candidate",
         "crates/lithia/src/engine/lifetime/support/edges.rs",
-        "    spread(node, BELOW, BELOW_DONE, &mut seen);\n",
+        "    spread(node, UPSTREAM_OF_WRITER, UPSTREAM_OF_WRITER_DONE, &mut seen);\n",
         "",
         "validation", "case_as_move_bodies_take_internal_handles",
     ),
     Mutation(
         "S3", "A fall that leaves a looped node supported never making it a candidate",
         "crates/lithia/src/engine/lifetime/support/counts.rs",
-        "    fell && flags_of(header) & (LIVE | LOOPED) == LIVE | LOOPED && !is_anchor(header)\n",
+        "    fell && flags_of(header) & (SUPPORTED | LOOPED) == SUPPORTED | LOOPED && !is_anchor(header)\n",
         "    false && fell\n",
         "validation", "case_as_move_bodies_take_internal_handles",
     ),
     Mutation(
         "S4", "A scoped node still counting its in-edges", "crates/lithia/src/engine/lifetime/support/counts.rs",
-        "    let live: bool = !ghost && (anchored || (!scoped && !blocked && count(&header.lifetime.edges) > 0));\n",
-        "    let live: bool = !ghost && (anchored || (!blocked && count(&header.lifetime.edges) > 0));\n",
+        "    let live: bool = !ghost && (anchored || (!scoped && !blocked && count(&header.lifetime.support_edges) > 0));\n",
+        "    let live: bool = !ghost && (anchored || (!blocked && count(&header.lifetime.support_edges) > 0));\n",
         "edge", "a_scoped_writer_without_handles_supports_none_of_its_targets",
     ),
     Mutation(
         "K1", "A write stopping a block without waking it", "crates/lithia/src/engine/protocol/lifecycle.rs",
-        "        diag::Diag::Superseded { site: node.header().site, run: shared.id() }.emit();\n        shared.wake();\n",
-        "        diag::Diag::Superseded { site: node.header().site, run: shared.id() }.emit();\n",
+        "        diag::DiagnosticAfterUnlock::Superseded { site: node.header().site, run: control.id() }.emit();\n"
+        "        control.wake();\n",
+        "        diag::DiagnosticAfterUnlock::Superseded { site: node.header().site, run: control.id() }.emit();\n",
         "loom", "a_write_wakes_the_parked_block_it_stops",
     ),
     Mutation(
         "K2", "Disposal retiring a run without waking it", "crates/lithia/src/engine/protocol/lifecycle.rs",
-        "    if let Some(shared) = shared {\n        shared.cancel();\n        shared.wake();\n    }\n    drain(work);\n",
-        "    if let Some(shared) = shared {\n        shared.cancel();\n    }\n    drain(work);\n",
+        "    if let Some(control) = control {\n"
+        "        control.cancel();\n"
+        "        control.wake();\n"
+        "    }\n"
+        "    drain(work);\n",
+        "    if let Some(control) = control {\n"
+        "        control.cancel();\n"
+        "    }\n"
+        "    drain(work);\n",
         "loom", "disposal_wakes_a_parked_run",
     ),
     Mutation(
         "K3", "A freed node cancelling its run without waking it", "crates/lithia/src/engine/lifetime/teardown.rs",
-        "                slot.shared.cancel();\n                slot.shared.wake();\n",
-        "                slot.shared.cancel();\n",
+        "                slot.control.cancel();\n"
+        "                slot.control.wake();\n",
+        "                slot.control.cancel();\n",
         "loom", "freeing_a_node_wakes_its_parked_run",
     ),
     Mutation(
@@ -214,7 +225,7 @@ MUTATIONS: list[Mutation] = [
         "crates/lithia/src/engine/protocol/reclaim.rs",
         "            std::mem::replace(&mut code.body, body)\n",
         "            let old: BodySlot<K> = std::mem::replace(&mut code.body, body);\n            drop(code);\n"
-        "            if header.is_async_source() {\n                header.runs.advance(Ordering::SeqCst);\n            }\n"
+        "            if header.is_async_source() {\n                header.current_run.advance(Ordering::SeqCst);\n            }\n"
         "            old\n",
         "loom", "a_block_refreshed_as_its_run_starts_is_not_overtaken_by_its_own_refresh",
     ),
@@ -251,8 +262,9 @@ MUTATIONS: list[Mutation] = [
     Mutation(
         "R1", "No fence between a count's change and the reads that decide whether to settle",
         "crates/lithia/src/engine/lifetime/support/counts.rs",
-        "fn stale(header: &Header) -> bool {\n    crate::engine::sync::fence(Ordering::SeqCst);\n",
-        "fn stale(header: &Header) -> bool {\n",
+        "fn flags_lag_counts(header: &Header) -> bool {\n"
+        "    crate::engine::sync::fence(Ordering::SeqCst);\n",
+        "fn flags_lag_counts(header: &Header) -> bool {\n",
         "loom", "a_parent_and_its_child_drop_their_last_handles_at_once",
     ),
     Mutation(
@@ -270,13 +282,13 @@ MUTATIONS: list[Mutation] = [
     ),
     Mutation(
         "R4", "A rise's walk that goes below every supported node, marked or not", "crates/lithia/src/engine/lifetime/support/rise.rs",
-        "            if flags_of(header) & (LIVE | INFLIGHT) != LIVE | INFLIGHT {\n",
-        "            if flags_of(header) & LIVE == 0 {\n",
+        "            if flags_of(header) & (SUPPORTED | INFLIGHT) != SUPPORTED | INFLIGHT {\n",
+        "            if flags_of(header) & SUPPORTED == 0 {\n",
         "edge", "a_temporary_anchor_on_a_supported_node_walks_little",
     ),
     Mutation(
         "R5", "A crossing up that leaves a node behind marking nothing", "crates/lithia/src/engine/lifetime/support/counts.rs",
-        "            header.lifetime.flags.fetch_or(INFLIGHT, Ordering::SeqCst);\n",
+        "            header.lifetime.support_flags.fetch_or(INFLIGHT, Ordering::SeqCst);\n",
         "",
         "loom", "an_absorbed_rise_finishes_the_cascade_below_it",
     ),
@@ -285,7 +297,8 @@ MUTATIONS: list[Mutation] = [
     # caught only by the full MCReturnCounted.
     Mutation(
         "R6", "A mark lifted while a node below it lags", "crates/lithia/src/engine/lifetime/support/marks.rs",
-        "            flags_of(below) & INFLIGHT == 0 && !(flags_of(below) & LIVE == 0 && derive_now(below).0)\n",
+        "            flags_of(below) & INFLIGHT == 0\n"
+        "                && !(flags_of(below) & SUPPORTED == 0 && derive_support_flags_fenced(below).0)\n",
         "            flags_of(below) & INFLIGHT == 0\n",
         "loom", "an_absorbed_rise_finishes_the_cascade_below_it", caught=False,
     ),
@@ -363,22 +376,23 @@ MUTATIONS: list[Mutation] = [
     ),
     Mutation(
         "W12", "A wave framed again leaving its root's list, so `settled` misses the write while the link frames it",
-        "crates/lithia/src/engine/graph/sched/waves.rs",
+        "crates/lithia/src/engine/graph/scheduling/waves.rs",
         "        taken\n    }\n",
         "        unframed.waves.retain(|wave: &Wave| !wave.reframed);\n        taken\n    }\n",
         "loom", "a_node_an_unframed_write_has_yet_to_reach_is_not_quiet",
     ),
     Mutation(
         "W13", "Framing that meets an entry an uncounted release opened stopping there instead of upgrading it",
-        "crates/lithia/src/engine/graph/sched/entries.rs",
-        "        let upgrade: bool = self.body_run_state().entries.get(&window.id).is_none_or(|entry: &Entry| !entry.framed);\n",
+        "crates/lithia/src/engine/graph/scheduling/entries.rs",
+        "        let upgrade: bool =\n"
+        "            self.body_run_state().entries.get(&window.id).is_none_or(|entry: &OpenEntry| !entry.children_counted);\n",
         "        let upgrade: bool = self.body_run_state().entries.get(&window.id).is_none();\n",
         "loom", "case_n_a_join_created_under_an_unframed_write",
     ),
     Mutation(
         "W14", "A link counting a new node against a parent's uncounted entry, which no counted release meets",
         "crates/lithia/src/engine/protocol/link.rs",
-        "                .filter(|entry: &&Entry| entry.framed)\n",
+        "                        .filter(|entry: &&OpenEntry| entry.children_counted)\n",
         "",
         "loom", "case_n_a_join_created_under_an_unframed_write",
     ),
@@ -391,21 +405,21 @@ MUTATIONS: list[Mutation] = [
     ),
     Mutation(
         "W16", "Every unframed write pruning its root's whole wave list, so a burst checks waves a quadratic number of times",
-        "crates/lithia/src/engine/graph/sched/waves.rs",
+        "crates/lithia/src/engine/graph/scheduling/waves.rs",
         "        unframed.prune();\n        unframed.waves.push(wave);\n",
         "        unframed.waves.retain(|wave: &Wave| wave.under_way().is_some());\n        unframed.waves.push(wave);\n",
         "lib", "a_burst_of_unframed_writes_checks_each_wave_a_few_times",
     ),
     Mutation(
         "W17", "Settled waves left listed behind one still under way",
-        "crates/lithia/src/engine/graph/sched/waves.rs",
+        "crates/lithia/src/engine/graph/scheduling/waves.rs",
         "        if self.waves.len() >= 2 * self.floor.max(4) {\n",
         "        if false && self.waves.len() >= 2 * self.floor.max(4) {\n",
         "lib", "settled_waves_behind_one_under_way_go",
     ),
     Mutation(
         "W18", "Settled waves left listed until the list doubles, so a burst's waves outlive it",
-        "crates/lithia/src/engine/graph/sched/waves.rs",
+        "crates/lithia/src/engine/graph/scheduling/waves.rs",
         "        self.waves.drain(..settled);\n",
         "        let _: usize = settled;\n",
         "lib", "a_burst_of_unframed_writes_checks_each_wave_a_few_times",
@@ -413,8 +427,8 @@ MUTATIONS: list[Mutation] = [
     Mutation(
         "W19", "An uncounted release dropped at a child whose last run absorbed its change and has released",
         "crates/lithia/src/engine/protocol/propagate.rs",
-        "                                    && (sched.body_run_state().owes_any()\n"
-        "                                        || header.version.load(Ordering::SeqCst) > stamp))\n",
+        "                                && (sched.body_run_state().owes_any()\n"
+        "                                    || header.version.load(Ordering::SeqCst) > stamp))\n",
         "                                    && sched.body_run_state().owes_any())\n",
         "loom", "a_change_absorbed_by_a_released_run_reaches_the_end_of_the_chain",
     ),
@@ -444,7 +458,7 @@ MUTATIONS: list[Mutation] = [
         "releases them before they wait",
         "crates/lithia/src/engine/protocol/propagate.rs",
         "        entry.due.insert(RunReason::FRAMING);\n",
-        "        let _: &mut Entry = entry;\n",
+        "        let _: &mut OpenEntry = entry;\n",
         "loom", "concurrent_reflows_of_one_node_settle",
     ),
     Mutation(
@@ -459,8 +473,8 @@ MUTATIONS: list[Mutation] = [
         "W25", "An async source's run start decided outside its write lock, so it enters `Pending` after the success "
         "of the write that stops it, and its end stabilizes `Ready` for no child",
         "crates/lithia/src/engine/protocol/lifecycle.rs",
-        "    let write: Option<MutexGuard<'_, ()>> = header.is_async_source().then(|| header.write.lock());\n",
-        "    let write: Option<MutexGuard<'_, ()>> = None;\n",
+        "    let write: Option<MutexGuard<'_, ()>> = header.is_async_source().then(|| header.write_lock.lock());\n",
+        "    let write_lock: Option<MutexGuard<'_, ()>> = None;\n",
         "loom", "a_block_failing_while_written_ends_stabilized_as_it_holds",
     ),
     Mutation(
@@ -568,12 +582,18 @@ MUTATIONS: list[Mutation] = [
         "crates/lithia/src/engine/graph/flicker.rs",
         "        let (was, ()): (Option<Arc<Failure>>, ()) = self.stabilized_error.swap_then(now_error, || ());\n"
         "        self.stabilized_kind.store(now_word | Stabilized::BUSY, Ordering::SeqCst);\n"
-        "        let stamp: Stamp = ids::stamp();\n"
+        "        let stamp: Stamp = ids::next_stamp();\n"
         "        for (changed, sub_node) in [(state, SubNode::STATE), (error, SubNode::ERROR)] {\n"
-        "            if changed {\n                self.set_state_or_error(sub_node, stamp);\n            }\n        }\n",
-        "        let stamp: Stamp = ids::stamp();\n"
+        "            if changed {\n"
+        "                self.set_state_or_error(sub_node, stamp);\n"
+        "            }\n"
+        "        }\n",
+        "        let next_stamp: Stamp = ids::next_stamp();\n"
         "        for (changed, sub_node) in [(state, SubNode::STATE), (error, SubNode::ERROR)] {\n"
-        "            if changed {\n                self.set_state_or_error(sub_node, stamp);\n            }\n        }\n"
+        "            if changed {\n"
+        "                self.set_state_or_error(sub_node, next_stamp);\n"
+        "            }\n"
+        "        }\n"
         "        let (was, ()): (Option<Arc<Failure>>, ()) = self.stabilized_error.swap_then(now_error, || ());\n"
         "        self.stabilized_kind.store(now_word | Stabilized::BUSY, Ordering::SeqCst);\n",
         "loom", "a_reader_of_an_outputs_state_reads_its_hosts_stabilized_state",
@@ -1334,8 +1354,10 @@ MUTATIONS: list[Mutation] = [
         "E5", "An emit from a run superseded already landing, so a body that lost its run still writes its outputs "
         "(spec §3.7 rule 2)",
         "crates/lithia/src/engine/run/emit.rs",
-        "        if !run.is_cancelled()\n            && header.runs.load(std::sync::atomic::Ordering::SeqCst) == run.id()\n",
-        "        if true\n            && header.runs.load(std::sync::atomic::Ordering::SeqCst) >= run.id()\n",
+        "        if !run.is_cancelled()\n"
+        "            && header.current_run.load(std::sync::atomic::Ordering::SeqCst) == run.id()\n",
+        "        if true\n"
+        "            && header.current_run.load(std::sync::atomic::Ordering::SeqCst) >= run.id()\n",
         "edge", "an_emit_from_a_superseded_run_is_refused_when_made",
     ),
     Mutation(
@@ -1382,12 +1404,15 @@ MUTATIONS: list[Mutation] = [
         "E10", "Input that waits for a run that took over superseding it before the poll that emitted has released, so "
         "input that never pauses starves the readers and `flush` (spec §7.3 item 4)",
         "crates/lithia/src/engine/protocol/lifecycle.rs",
-        "    let first: bool = !shared.first_done();\n    let snapshot:",
-        "    let first: bool = !shared.first_done();\n"
+        "    let first: bool = !control.first_release_done();\n"
+        "    let snapshot:",
+        "    let first: bool = !control.first_release_done();\n"
         "    if matches!(outcome, PollOutcome::Suspended { emitted: true }) {\n"
         "        let mut work: AfterUnlock = AfterUnlock::default();\n"
-        "        protection_ends(header, &mut header.lock_sched(), shared.id(), &mut work);\n"
-        "        drain(work);\n    }\n    let snapshot:",
+        "        protection_ends(header, &mut header.lock_scheduling(), control.id(), &mut work);\n"
+        "        drain(work);\n"
+        "    }\n"
+        "    let snapshot:",
         "edge", "a_host_node_that_suspends_under_input_that_never_pauses_reaches_its_readers",
     ),
     Mutation(
@@ -1495,8 +1520,8 @@ MUTATIONS: list[Mutation] = [
     Mutation(
         "I1", "An output's id its host-node's, so two outputs of one host-node and the host-node share one",
         "crates/lithia/src/engine/graph/place.rs",
-        "            Place::Output(_, cell) => cell.id,\n",
-        "            Place::Output(host, _) => host.header().id,\n",
+        "            ValueLocation::Output(_, cell) => cell.id,\n",
+        "            ValueLocation::Output(host, _) => host.header().id,\n",
         "edge", "each_output_has_an_id_of_its_own_and_a_sub_graph_its_host_nodes",
     ),
     Mutation(

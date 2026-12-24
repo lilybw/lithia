@@ -10,7 +10,7 @@ use std::pin::Pin;
 use std::sync::Arc;
 use std::task::{Context, Wake, Waker};
 
-use crate::engine::context::{self, Frame, Target};
+use crate::engine::context::{self, BatchTarget, Frame};
 use crate::engine::graph::ids::NodeId;
 use crate::engine::graph::node::NodeRef;
 use crate::engine::graph::scope::Scope;
@@ -162,7 +162,7 @@ impl ModelScope {
     /// Runs `f` as one poll of a lithia task in this scope: its writes form one batch.
     pub fn batch<R>(&self, f: impl FnOnce() -> R) -> R {
         busy();
-        let frame: Frame = Frame::new(Target::Scope(self.0.clone()));
+        let frame: Frame = Frame::new(BatchTarget::Scope(self.0.clone()));
         let result: R = context::entered(&frame, f);
         protocol::deliver::deliver_outside(frame.take_batch(), &self.0);
         idle();
@@ -173,11 +173,11 @@ impl ModelScope {
     /// batch readies on this thread, one run a poll (spec §11.4, step 4), then queued work until settled.
     pub fn flush_batch<R>(&self, f: impl FnOnce() -> R) -> R {
         busy();
-        let frame: Frame = Frame::new(Target::Scope(self.0.clone()));
+        let frame: Frame = Frame::new(BatchTarget::Scope(self.0.clone()));
         let result: R = context::entered(&frame, f);
         let mut cx: Context<'_> = Context::from_waker(Waker::noop());
-        let mut writer: crate::engine::exec::fast_path::Writer =
-            crate::engine::exec::fast_path::Writer::new(frame.take_batch(), self.0.clone());
+        let mut writer: crate::engine::exec::fast_path::FlushWriter =
+            crate::engine::exec::fast_path::FlushWriter::new(frame.take_batch(), self.0.clone());
         while context::entered(&frame, || Pin::new(&mut writer).poll(&mut cx)).is_pending() {}
         drop(writer);
         idle();
@@ -248,7 +248,7 @@ pub fn quiet<N: Readable>(node: &N) -> bool {
     }
     // A settled wave synchronizes with nothing a word's reader loads, so the nodes' locks come after.
     !closure.values().any(crate::engine::graph::header::wave_under_way)
-        && closure.values().all(|node: &NodeRef| node.header().lock_sched().is_quiet())
+        && closure.values().all(|node: &NodeRef| node.header().lock_scheduling().is_quiet())
 }
 
 impl ModelScope {
@@ -315,7 +315,7 @@ impl FlickerModel {
 
     /// The state and error a stabilization would stabilize now.
     pub fn held(&self) -> (crate::State, Option<Arc<crate::Failure>>) {
-        self.0.header().held()
+        self.0.header().current_state_and_error()
     }
 
     /// The newest stamp the state or the error stamp took, or 0.

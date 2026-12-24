@@ -176,20 +176,20 @@ fn power_of_ten(mut n: usize) -> bool {
 }
 
 /// A diagnostic gathered under a scheduling lock, emitted once it is released.
-pub(crate) enum Diag {
+pub(crate) enum DiagnosticAfterUnlock {
     Cut { writer: &'static Site, is_effect: bool, written: Option<&'static Site> },
     ParentsFailed { site: &'static Site, parent: String },
     Superseded { site: &'static Site, run: RunId },
     WholePropagationWindowsBound { site: &'static Site },
 }
 
-impl Diag {
+impl DiagnosticAfterUnlock {
     pub(crate) fn emit(self) {
         match self {
-            Diag::Cut { writer, is_effect, written } => cut(writer, is_effect, written),
-            Diag::ParentsFailed { site, parent } => parents_failed(site, &parent),
-            Diag::Superseded { site, run } => superseded(site, run),
-            Diag::WholePropagationWindowsBound { site } => whole_propagation_windows_bound(site),
+            DiagnosticAfterUnlock::Cut { writer, is_effect, written } => cut(writer, is_effect, written),
+            DiagnosticAfterUnlock::ParentsFailed { site, parent } => parents_failed(site, &parent),
+            DiagnosticAfterUnlock::Superseded { site, run } => superseded(site, run),
+            DiagnosticAfterUnlock::WholePropagationWindowsBound { site } => whole_propagation_windows_bound(site),
         }
     }
 }

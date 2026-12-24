@@ -17,7 +17,7 @@ exclude_re = [
     "exec/fast_path\\.rs:\\d+:\\d+: delete\\ !\\ in\\ keep$",
     "exec/fast_path\\.rs:\\d+:\\d+: replace\\ take_next\\ \\->\\ Option<WeakNodeRef>\\ with\\ None$",
     "exec/fast_path\\.rs:\\d+:\\d+: replace\\ \\|\\|\\ with\\ \\&\\&\\ in\\ pack$",
-    "exec/fast_path\\.rs:\\d+:\\d+: replace\\ ==\\ with\\ !=\\ in\\ hand_on$",
+    "exec/fast_path\\.rs:\\d+:\\d+: replace\\ ==\\ with\\ !=\\ in\\ hand_rest_to_runners$",
     "exec/fast_path\\.rs:\\d+:\\d+: replace\\ <impl\\ Future\\ for\\ Runner>::poll\\ \\->\\ Poll<\\(\\)>\\ with\\ Poll::from\\(\\(\\)\\)$",
     "exec/fast_path\\.rs:\\d+:\\d+: replace\\ spawn_runner\\ with\\ \\(\\)$",
     "exec/fast_path\\.rs:\\d+:\\d+: replace\\ open\\ \\->\\ Option<FastPathOpen>\\ with\\ None$",
@@ -33,16 +33,16 @@ exclude_re = [
     "graph/lineage\\.rs:\\d+:\\d+: replace\\ <impl\\ Hasher\\ for\\ Mix>::write_u64\\ with\\ \\(\\)$",
     "graph/lineage\\.rs:\\d+:\\d+: replace\\ <impl\\ Hasher\\ for\\ Mix>::write_usize\\ with\\ \\(\\)$",
     # Buffers kept for reuse, consecutive tokens of one propagation window merged, duplicate spawns removed: work only.
-    "graph/sched/entries\\.rs:\\d+:\\d+: replace\\ >\\ with\\ <\\ in\\ Entries::shrink$",
-    "graph/sched/entries\\.rs:\\d+:\\d+: replace\\ >\\ with\\ ==\\ in\\ Entries::shrink$",
-    "graph/sched/entries\\.rs:\\d+:\\d+: replace\\ >\\ with\\ >=\\ in\\ Entries::shrink$",
-    "graph/sched/entries\\.rs:\\d+:\\d+: replace\\ Entries::shrink\\ with\\ \\(\\)$",
+    "graph/scheduling/entries\\.rs:\\d+:\\d+: replace\\ >\\ with\\ <\\ in\\ OpenEntriesByPropagationWindow::shrink$",
+    "graph/scheduling/entries\\.rs:\\d+:\\d+: replace\\ >\\ with\\ ==\\ in\\ OpenEntriesByPropagationWindow::shrink$",
+    "graph/scheduling/entries\\.rs:\\d+:\\d+: replace\\ >\\ with\\ >=\\ in\\ OpenEntriesByPropagationWindow::shrink$",
+    "graph/scheduling/entries\\.rs:\\d+:\\d+: replace\\ OpenEntriesByPropagationWindow::shrink\\ with\\ \\(\\)$",
     "protocol/after_unlock\\.rs:\\d+:\\d+: replace\\ >\\ with\\ <\\ in\\ <impl\\ Drop\\ for\\ AfterUnlock>::drop$",
     "protocol/after_unlock\\.rs:\\d+:\\d+: replace\\ >\\ with\\ ==\\ in\\ <impl\\ Drop\\ for\\ AfterUnlock>::drop$",
     "protocol/after_unlock\\.rs:\\d+:\\d+: replace\\ >\\ with\\ >=\\ in\\ <impl\\ Drop\\ for\\ AfterUnlock>::drop$",
-    "protocol/after_unlock\\.rs:\\d+:\\d+: replace\\ >\\ with\\ <\\ in\\ drain_deferred$",
-    "protocol/after_unlock\\.rs:\\d+:\\d+: replace\\ >\\ with\\ ==\\ in\\ drain_deferred$",
-    "protocol/after_unlock\\.rs:\\d+:\\d+: replace\\ >\\ with\\ >=\\ in\\ drain_deferred$",
+    "protocol/after_unlock\\.rs:\\d+:\\d+: replace\\ >\\ with\\ <\\ in\\ drain_returning_tokens$",
+    "protocol/after_unlock\\.rs:\\d+:\\d+: replace\\ >\\ with\\ ==\\ in\\ drain_returning_tokens$",
+    "protocol/after_unlock\\.rs:\\d+:\\d+: replace\\ >\\ with\\ >=\\ in\\ drain_returning_tokens$",
     "protocol/after_unlock\\.rs:\\d+:\\d+: replace\\ spare_releases\\ \\->\\ Vec<Release>\\ with\\ vec!\\[\\]$",
     "protocol/after_unlock\\.rs:\\d+:\\d+: replace\\ >\\ with\\ <\\ in\\ keep_spare$",
     "protocol/after_unlock\\.rs:\\d+:\\d+: replace\\ >\\ with\\ ==\\ in\\ keep_spare$",
@@ -62,14 +62,14 @@ exclude_re = [
     "run/control\\.rs:\\d+:\\d+: replace\\ RunControl::begin_poll\\ with\\ \\(\\)$",
     # Hints that only skip work: a walk or a sweep that finds nothing to do changes nothing.
     # Debug builds' invariant checks, which hold, and the clean-up of a node being freed, whose state goes with it.
-    "graph/sched/mod\\.rs:\\d+:\\d+: replace\\ Sched::check\\ with\\ \\(\\)$",
-    "graph/sched/subscribers\\.rs:\\d+:\\d+: replace\\ Subscribers::clear\\ with\\ \\(\\)$",
-    "graph/sched/mod\\.rs:\\d+:\\d+: replace\\ <impl\\ Drop\\ for\\ SchedGuard<'_>>::drop\\ with\\ \\(\\)$",
-    "graph/sched/mod\\.rs:\\d+:\\d+: delete\\ !\\ in\\ <impl\\ Drop\\ for\\ SchedGuard<'_>>::drop$",
+    "graph/scheduling/mod\\.rs:\\d+:\\d+: replace\\ SchedulingState::check\\ with\\ \\(\\)$",
+    "graph/scheduling/subscribers\\.rs:\\d+:\\d+: replace\\ Subscribers::clear\\ with\\ \\(\\)$",
+    "graph/scheduling/mod\\.rs:\\d+:\\d+: replace\\ <impl\\ Drop\\ for\\ SchedulingLockGuard<'_>>::drop\\ with\\ \\(\\)$",
+    "graph/scheduling/mod\\.rs:\\d+:\\d+: delete\\ !\\ in\\ <impl\\ Drop\\ for\\ SchedulingLockGuard<'_>>::drop$",
     "testing/trace\\.rs:\\d+:\\d+: replace\\ Trace::clear\\ with\\ \\(\\)$",
     # Safety nets for a protocol step a panic leaves undrained, and for tokens dropped unclosed; no correct run reaches them.
-    "graph/propagation_window\\.rs:\\d+:\\d+: replace\\ Tokens::is_empty\\ \\->\\ bool\\ with\\ true$",
-    "graph/propagation_window\\.rs:\\d+:\\d+: replace\\ <impl\\ Drop\\ for\\ Tokens>::drop\\ with\\ \\(\\)$",
+    "graph/propagation_window\\.rs:\\d+:\\d+: replace\\ PropagationWindowTokens::is_empty\\ \\->\\ bool\\ with\\ true$",
+    "graph/propagation_window\\.rs:\\d+:\\d+: replace\\ <impl\\ Drop\\ for\\ PropagationWindowTokens>::drop\\ with\\ \\(\\)$",
     "protocol/after_unlock\\.rs:\\d+:\\d+: replace\\ AfterUnlock::is_drained\\ \\->\\ bool\\ with\\ true$",
     "protocol/after_unlock\\.rs:\\d+:\\d+: replace\\ <impl\\ Drop\\ for\\ AfterUnlock>::drop\\ with\\ \\(\\)$",
     # Internal ids print only in debug assertions and internal Debug output.
@@ -114,7 +114,7 @@ exclude_re = [
     # A run's first poll that ended with nothing to deliver ends in one section unless `end_first_poll` declines,
     # and then `after_poll` and `finalize` end it as they end every other run: declining always, or for every run
     # that published an item, only costs time.
-    "protocol/lifecycle\\.rs:\\d+:\\d+: replace\\ end_first_poll\\ \\->\\ Option<Tokens>\\ with\\ None$",
+    "protocol/lifecycle\\.rs:\\d+:\\d+: replace\\ end_first_poll\\ \\->\\ Option<PropagationWindowTokens>\\ with\\ None$",
     "protocol/lifecycle\\.rs:\\d+:\\d+: replace\\ match\\ guard\\ .*\\ with\\ false\\ in\\ end_first_poll$",
     "protocol/lifecycle\\.rs:\\d+:46: replace\\ \\&\\&\\ with\\ \\|\\|\\ in\\ end_first_poll$",
     # An ended run's control serves the next run on its thread only if `reset` proves it serves no other; refusing
@@ -155,14 +155,14 @@ exclude_re = [
     # The test helpers that name the tests' site; their modules are `cfg(all(test, not(lithia_loom)))`, which cargo-mutants
     # does not read as test modules.
     "\\d+:\\d+: replace\\ tests::here\\ ",
-    # `LIVE` and `LOOPED` are distinct bits, so `LIVE | LOOPED` and `LIVE ^ LOOPED` are one mask; trial ages are unique
+    # `SUPPORTED` and `LOOPED` are distinct bits, so `SUPPORTED | LOOPED` and `SUPPORTED ^ LOOPED` are one mask; trial ages are unique
     # (`fetch_add`) and a trial that holds a node is told apart from its own before they are compared.
     "lifetime/support/trial\\.rs:\\d+:(22|40): replace\\ \\|\\ with\\ \\^\\ in\\ needs_trial$",
     "lifetime/support/trial\\.rs:\\d+:(80|98): replace\\ \\|\\ with\\ \\^\\ in\\ needs_trial$",
     "lifetime/support/trial\\.rs:\\d+:38: replace\\ <\\ with\\ <=\\ in\\ claim$",
     # `FIRST`, `REFLOW` and `FORCE` are distinct bits, so `|` and `^` build one mask; a list with room for `count` nodes
     # is not grown by a `reserve_exact(count)`, so reserving only past the inline size or from it changes nothing.
-    "graph/sched/subscribers\\.rs:\\d+:18: replace\\ >\\ with\\ >=\\ in\\ Subscribers::live$",
+    "graph/scheduling/subscribers\\.rs:\\d+:18: replace\\ >\\ with\\ >=\\ in\\ Subscribers::live$",
     # The flag constants name distinct bits, so `|` and `^` build one mask in `LOOPED` and in the tests of a node's
     # flags against `LIVE | CLAIMED` and `LIVE | INFLIGHT`.
     "lifetime/support/mod\\.rs:\\d+:42: replace\\ \\|\\ with\\ \\^$",
@@ -225,7 +225,7 @@ exclude_re = [
     "exec/fast_path\\.rs:\\d+:\\d+: replace\\ >=\\ with\\ <\\ in\\ spread$",
     "exec/fast_path\\.rs:\\d+:\\d+: replace\\ <=\\ with\\ >\\ in\\ <impl\\ Drop\\ for\\ FastPathOpen>::drop$",
     "exec/fast_path\\.rs:\\d+:\\d+: replace\\ &&\\ with\\ \\|\\|\\ in\\ <impl\\ Drop\\ for\\ FastPathOpen>::drop$",
-    "exec/fast_path\\.rs:\\d+:\\d+: replace\\ match\\ guard\\ this\\.held\\.is_empty\\(\\)\\ with\\ false\\ in\\ <impl\\ Future\\ for\\ Writer>::poll$",
+    "exec/fast_path\\.rs:\\d+:\\d+: replace\\ match\\ guard\\ this\\.held\\.is_empty\\(\\)\\ with\\ false\\ in\\ <impl\\ Future\\ for\\ FlushWriter>::poll$",
     "exec/fast_path\\.rs:528:12: delete\\ !\\ in\\ dispatch$",
     "exec/fast_path\\.rs:\\d+:\\d+: delete\\ match\\ arm\\ \\[node\\]\\ in\\ keep$",
     "exec/fast_path\\.rs:\\d+:\\d+: replace\\ held_next\\ ->\\ usize\\ with\\ 0$",
@@ -236,9 +236,9 @@ exclude_re = [
     "exec/fast_path\\.rs:607:8: delete\\ !\\ in\\ spread_now$",
     "exec/fast_path\\.rs:\\d+:\\d+: replace\\ ==\\ with\\ !=\\ in\\ spread_now$",
     "exec/fast_path\\.rs:\\d+:\\d+: replace\\ !=\\ with\\ ==\\ in\\ SlowRunHint::set$",
-    "exec/fast_path\\.rs:\\d+:\\d+: replace\\ >\\ with\\ <\\ in\\ hand_on$",
-    "exec/fast_path\\.rs:\\d+:\\d+: replace\\ >\\ with\\ ==\\ in\\ hand_on$",
-    "exec/fast_path\\.rs:\\d+:\\d+: replace\\ >\\ with\\ >=\\ in\\ hand_on$",
+    "exec/fast_path\\.rs:\\d+:\\d+: replace\\ >\\ with\\ <\\ in\\ hand_rest_to_runners$",
+    "exec/fast_path\\.rs:\\d+:\\d+: replace\\ >\\ with\\ ==\\ in\\ hand_rest_to_runners$",
+    "exec/fast_path\\.rs:\\d+:\\d+: replace\\ >\\ with\\ >=\\ in\\ hand_rest_to_runners$",
     "exec/fast_path\\.rs:748:5: replace\\ workers\\ ->\\ usize\\ with\\ 1$",
     "exec/fast_path\\.rs:\\d+:\\d+: replace\\ SlowRunHint::get\\ ->\\ bool\\ with\\ true$",
     "exec/fast_path\\.rs:\\d+:\\d+: replace\\ SlowRunHint::get\\ ->\\ bool\\ with\\ false$",
@@ -265,7 +265,7 @@ exclude_re = [
     "graph/flicker\\.rs:63:30: replace\\ \\|\\ with\\ \\^\\ in\\ Stabilized::word$",
     "graph/flicker\\.rs:94:76: replace\\ &\\ with\\ \\|\\ in\\ Header::stabilize$",
     "graph/flicker\\.rs:120:42: replace\\ \\|\\ with\\ \\^\\ in\\ Header::stabilized_kind$",
-    "sched/entries\\.rs:156:77: replace\\ \\|\\ with\\ \\^\\ in\\ Entry::is_undecided$",
+    "scheduling/entries\\.rs:156:77: replace\\ \\|\\ with\\ \\^\\ in\\ OpenEntry::is_undecided$",
     "graph/node\\.rs:296:47: replace\\ \\|\\ with\\ \\^\\ in\\ Node<K>::commit$",
     "protocol/propagate\\.rs:325:48: replace\\ \\|\\ with\\ \\^\\ in\\ decide$",
     "protocol/propagate\\.rs:325:67: replace\\ \\|\\ with\\ \\^\\ in\\ decide$",
@@ -273,7 +273,7 @@ exclude_re = [
     # Hints and fast paths that only skip or do work: a pre-sized buffer, the interval of a prune, a scan that finds a
     # set empty either way, and a store in place that `overwrite_unique_then` and `replace_unique_then` refuse for a
     # value a reader holds.
-    "sched/entries\\.rs:44:38: replace\\ ==\\ with\\ !=\\ in\\ Entries::get_or_insert_with$",
+    "scheduling/entries\\.rs:44:38: replace\\ ==\\ with\\ !=\\ in\\ OpenEntriesByPropagationWindow::get_or_insert_with$",
     "sched/subscribers\\.rs:131:18: replace\\ >\\ with\\ >=\\ in\\ Subscribers::reading$",
     "graph/scope\\.rs:175:57: replace\\ \\*\\ with\\ \\+\\ in\\ task_scope$",
     "graph/scope\\.rs:175:57: replace\\ \\*\\ with\\ /\\ in\\ task_scope$",

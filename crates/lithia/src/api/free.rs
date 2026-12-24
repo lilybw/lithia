@@ -12,7 +12,7 @@ use tokio::runtime::Handle;
 
 use crate::api::handle::NodeHandle;
 use crate::api::task;
-use crate::engine::context::{self, Frame, Target};
+use crate::engine::context::{self, BatchTarget, Frame};
 use crate::engine::graph::header::Header;
 use crate::engine::graph::ids::{self, Stamp};
 use crate::engine::graph::propagation_window::PropagationWindows;
@@ -25,12 +25,12 @@ use crate::{Dispose, DisposedError, JoinHandle, Reflow, engine::lifetime::dispos
 /// Delivers the pending batch, then waits until every run in the caller's scope has ended or suspended.
 /// `lithia::flush().await;` never waits for async results; tests use `lithia::testing::settled`.
 pub async fn flush() {
-    let pending: Option<(Batch, Target)> = protocol::deliver::take_pending();
+    let pending: Option<(Batch, BatchTarget)> = protocol::deliver::take_pending();
     let (scope, windows): (Option<Arc<Scope>>, PropagationWindows) = match pending {
-        None => (Some(scope::detached()), PropagationWindows::new()),
-        Some((batch, Target::Scope(scope))) => {
+        None => (Some(scope::foreign_task_scope()), PropagationWindows::new()),
+        Some((batch, BatchTarget::Scope(scope))) => {
             // The writer runs what its write readies while it waits (spec §11.4, step 4).
-            crate::engine::exec::fast_path::Writer::new(batch, scope.clone()).await;
+            crate::engine::exec::fast_path::FlushWriter::new(batch, scope.clone()).await;
             (Some(scope), PropagationWindows::new())
         }
         Some((batch, target)) => (None, protocol::deliver::deliver(&target, batch)),
@@ -65,11 +65,11 @@ pub fn try_reflow<N: Reflow>(node: &N) -> Result<(), DisposedError> {
         return if header.is_ghost() { Err(DisposedError) } else { Ok(()) };
     }
     let stamp: Stamp = {
-        let _write: MutexGuard<'_, ()> = header.write.lock();
+        let _write: MutexGuard<'_, ()> = header.write_lock.lock();
         if header.is_ghost() {
             return Err(DisposedError);
         }
-        let stamp: Stamp = ids::stamp();
+        let stamp: Stamp = ids::next_stamp();
         debug_assert!(stamp > header.version.load(Ordering::Relaxed), "lithia: a node's version went back");
         // A reflow changes every value, so each child reruns whichever it reads (spec §7.6, Reflow).
         header.stamp_every_value(stamp);
@@ -115,8 +115,8 @@ where
 /// Runs blocking work on the runtime's blocking pool in the caller's scope; from a body, its writes count as the run's.
 /// `lithia::spawn_blocking(move || count.set(heavy())).await?;`
 pub fn spawn_blocking<R: Send + 'static>(f: impl FnOnce() -> R + Send + 'static) -> JoinHandle<R> {
-    let target: Target = context::with_frame(|frame: Option<&Frame>| {
-        frame.map_or_else(|| Target::Scope(scope::detached()), |frame: &Frame| frame.target.clone())
+    let target: BatchTarget = context::with_frame(|frame: Option<&Frame>| {
+        frame.map_or_else(|| BatchTarget::Scope(scope::foreign_task_scope()), |frame: &Frame| frame.target.clone())
     });
     JoinHandle::new(tokio::task::spawn_blocking(move || {
         let frame: Frame = Frame::new(target.clone());

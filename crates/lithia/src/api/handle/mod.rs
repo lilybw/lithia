@@ -15,8 +15,10 @@ use crate::api::handle::node_of::{NodeOf, PlainHostHandle, PlainNode, TraceableO
 use crate::api::handle::readers::{ErrorReader, StateReader};
 use crate::engine::graph::ids::NodeId;
 use crate::engine::graph::node::NodeRef;
-use crate::engine::graph::place::Place;
-use crate::engine::lifetime::handles::{HandleCount, drop_ref, new_ref, record_field, take_moved};
+use crate::engine::graph::place::ValueLocation;
+use crate::engine::lifetime::handles::{
+    HandleAnchoring, count_dropped_handle, count_new_handle, record_field, take_moved,
+};
 use crate::{DisposedError, NodeValue, Ref, SetError, Site};
 
 /// Type-erased reference to a node, used by `node!` and the free functions: the node, the output named, and what
@@ -239,26 +241,26 @@ macro_rules! readable {
 
         impl<K: NodeValue> Clone for $ty<K> {
             fn clone(&self) -> Self {
-                let internal: HandleCount =
-                    HandleCount::new(new_ref(self.place(), <$ty<K> as PlainHostHandle>::WRITES));
+                let internal: HandleAnchoring =
+                    HandleAnchoring::new(count_new_handle(self.place(), <$ty<K> as PlainHostHandle>::WRITES));
                 $ty { node: NodeOf { inner: PlainNode::new(self.place().clone(), internal) } }
             }
         }
 
         impl<K: NodeValue> Drop for $ty<K> {
             fn drop(&mut self) {
-                drop_ref(self.place(), self.count(), PlainNode::<$ty<K>>::anchoring(self.place()));
+                count_dropped_handle(self.place(), self.count(), PlainNode::<$ty<K>>::anchoring(self.place()));
             }
         }
 
         impl<K: NodeValue> $ty<K> {
             /// A new outside handle; anchors the node unless it is an `Accessor` to a plain source node.
             #[allow(dead_code)]
-            pub(crate) fn outside(node: &Place<K>) -> Self {
+            pub(crate) fn outside(node: &ValueLocation<K>) -> Self {
                 if PlainNode::<$ty<K>>::anchoring(node) {
                     crate::engine::lifetime::support::rise::add_anchors(node.header(), 1, || node.erased());
                 }
-                $ty { node: NodeOf { inner: PlainNode::new(node.clone(), HandleCount::new(false)) } }
+                $ty { node: NodeOf { inner: PlainNode::new(node.clone(), HandleAnchoring::new(false)) } }
             }
 
             /// Clones the handle for a body, recorded as a capture its body only reads.
@@ -343,8 +345,8 @@ pub struct Accessor<K: NodeValue> {
 /// Write-only view of a source node, without `Display`, as a named sub-graph's `PosSetter` is of its nodes.
 /// `let writer: Setter<u32> = count.setter(); let view: PosSetter = pos.setter();`
 pub struct Setter<K: NodeValue> {
-    pub(crate) place: Place<K>,
-    pub(crate) internal: HandleCount,
+    pub(crate) place: ValueLocation<K>,
+    pub(crate) internal: HandleAnchoring,
 }
 
 macro_rules! leaf_handle {
@@ -360,12 +362,12 @@ macro_rules! leaf_handle {
 
         impl<K: NodeValue> $ty<K> {
             /// Where the value lives.
-            pub(crate) fn place(&self) -> &Place<K> {
+            pub(crate) fn place(&self) -> &ValueLocation<K> {
                 &self.node.inner.place
             }
 
             /// How the handle counts.
-            fn count(&self) -> &HandleCount {
+            fn count(&self) -> &HandleAnchoring {
                 &self.node.inner.internal
             }
 
@@ -392,18 +394,22 @@ leaf_handle!(SourceHandle: true, DerivedHandle: true, Accessor: false);
 
 impl<K: NodeValue> Setter<K> {
     /// Where the value lives.
-    pub(crate) fn place(&self) -> &Place<K> {
+    pub(crate) fn place(&self) -> &ValueLocation<K> {
         &self.place
     }
 
     /// How the handle counts.
-    fn count(&self) -> &HandleCount {
+    fn count(&self) -> &HandleAnchoring {
         &self.internal
     }
 }
 
 /// Formats a handle as its `Debug` shows it: by its node's id, creator, state and site, never its value.
-pub(crate) fn debug_node<K: NodeValue>(f: &mut fmt::Formatter<'_>, name: &str, place: &Place<K>) -> fmt::Result {
+pub(crate) fn debug_node<K: NodeValue>(
+    f: &mut fmt::Formatter<'_>,
+    name: &str,
+    place: &ValueLocation<K>,
+) -> fmt::Result {
     f.debug_struct(name)
         .field("id", &place.id())
         .field("creator", &place.header().creator())
@@ -436,13 +442,13 @@ impl<K: NodeValue> sealed::Sealed for Setter<K> {}
 
 impl<K: NodeValue> Clone for Setter<K> {
     fn clone(&self) -> Self {
-        Setter { internal: HandleCount::new(new_ref(self.place(), true)), place: self.place().clone() }
+        Setter { internal: HandleAnchoring::new(count_new_handle(self.place(), true)), place: self.place().clone() }
     }
 }
 
 impl<K: NodeValue> Drop for Setter<K> {
     fn drop(&mut self) {
-        drop_ref(self.place(), self.count(), true);
+        count_dropped_handle(self.place(), self.count(), true);
     }
 }
 
@@ -489,7 +495,7 @@ impl<K: NodeValue> fmt::Debug for Setter<K> {
 
 /// Replaces the value at `place`, panicking on a ghost: `set` of every handle that writes.
 #[track_caller]
-pub(crate) fn set_at<K: NodeValue>(place: &Place<K>, value: K) {
+pub(crate) fn set_at<K: NodeValue>(place: &ValueLocation<K>, value: K) {
     if place.write(false, move |_: &K| value).is_err() {
         place.ghost_write_panic();
     }
@@ -497,7 +503,7 @@ pub(crate) fn set_at<K: NodeValue>(place: &Place<K>, value: K) {
 
 /// Replaces the value at `place`, or hands it back on a ghost: `try_set` of every handle that writes.
 #[track_caller]
-pub(crate) fn try_set_at<K: NodeValue>(place: &Place<K>, value: K) -> Result<(), SetError<K>> {
+pub(crate) fn try_set_at<K: NodeValue>(place: &ValueLocation<K>, value: K) -> Result<(), SetError<K>> {
     // A write fails before it computes the new value, so a rejected value is still here.
     let mut held: Option<K> = Some(value);
     let written: Result<(), DisposedError> =
@@ -588,7 +594,7 @@ impl<K: NodeValue> SourceHandle<K> {
     #[must_use = "a setter dropped at once anchors and lets go of the node for nothing"]
     pub fn setter(&self) -> Setter<K> {
         crate::engine::lifetime::support::rise::add_anchors(self.place().header(), 1, || self.place().erased());
-        Setter { place: self.place().clone(), internal: HandleCount::new(false) }
+        Setter { place: self.place().clone(), internal: HandleAnchoring::new(false) }
     }
 
     /// Lets this node live by its handles alone; nodes hanging off it stop with it ([spec §10.2]).
@@ -598,7 +604,7 @@ impl<K: NodeValue> SourceHandle<K> {
     #[must_use = "a scoped node lives only while its handles do; bind this one"]
     pub fn scoped(self) -> Self {
         let erased: NodeRef = self.place().erased();
-        crate::engine::lifetime::support::edges::scope(&erased);
+        crate::engine::lifetime::support::edges::mark_scoped(&erased);
         self
     }
 }
@@ -617,7 +623,7 @@ impl<K: NodeValue> DerivedHandle<K> {
     #[must_use = "a scoped node lives only while its handles do; bind this one"]
     pub fn scoped(self) -> Self {
         let erased: NodeRef = self.place().erased();
-        crate::engine::lifetime::support::edges::scope(&erased);
+        crate::engine::lifetime::support::edges::mark_scoped(&erased);
         self
     }
 }

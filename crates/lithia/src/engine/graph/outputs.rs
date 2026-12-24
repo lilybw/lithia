@@ -12,10 +12,10 @@ use tokio::runtime::Handle;
 use crate::Ref;
 use crate::api::options::Equals;
 use crate::api::value::NodeValue;
-use crate::engine::graph::ids::{Atomic, NodeId, Stamp};
+use crate::engine::graph::ids::{AtomicBitsCell, NodeId, Stamp};
 use crate::engine::graph::node::ChangeSender;
 use crate::engine::sync::{AtomicBool, Mutex};
-use crate::engine::word::ValueCell;
+use crate::engine::value_cell::ValueCell;
 
 /// An emitted value, before it lands in its output.
 pub(crate) type AnyValue = Arc<dyn Any + Send + Sync>;
@@ -45,7 +45,7 @@ pub(crate) struct OutputCell<T: NodeValue> {
     /// The output's own identity, as its handles' `id()` gives it: a node to whoever uses it (spec §3.7 rule 1).
     pub(crate) id: NodeId,
     /// The stamp of its last change, a sub-node's of its host-node (spec §7.6).
-    pub(crate) stamp: Atomic<Stamp>,
+    pub(crate) stamp: AtomicBitsCell<Stamp>,
 }
 
 impl<T: NodeValue> OutputCell<T> {
@@ -60,7 +60,7 @@ impl<T: NodeValue> OutputCell<T> {
             first: AtomicBool::new(never_pending),
             index,
             id: crate::engine::graph::ids::next_node_id(),
-            stamp: Atomic::new(Stamp::NONE),
+            stamp: AtomicBitsCell::new(Stamp::NONE),
         }
     }
 
@@ -82,7 +82,7 @@ impl<T: NodeValue> OutputCell<T> {
         let first: bool = self.first.swap(false, Ordering::AcqRel);
         if !first && !self.differs(current.as_ref(), &next) {
             // A word's value needs no dropping off the protocol.
-            return (None, (!crate::engine::word::is_word::<T>()).then(|| Arc::new(next)));
+            return (None, (!crate::engine::value_cell::is_word::<T>()).then(|| Arc::new(next)));
         }
         drop(current);
         // Before the stamp, which moves its host-node's state stamp on a first emit, as a value lands before its own.
@@ -136,7 +136,7 @@ pub(crate) trait AnyOutput: Send + Sync + 'static {
     /// The output's own identity (spec §5.1).
     fn id(&self) -> crate::engine::graph::ids::NodeId;
     /// The stamp of its last change (spec §7.6).
-    fn stamp(&self) -> &Atomic<Stamp>;
+    fn stamp(&self) -> &AtomicBitsCell<Stamp>;
     /// Ends the output's streams and drops its value off the protocol, as its host-node's disposal does.
     fn release(&self, drop_value: bool, runtime: Option<&Handle>);
 }
@@ -190,7 +190,7 @@ impl<T: NodeValue> AnyOutput for OutputCell<T> {
         self.id
     }
 
-    fn stamp(&self) -> &Atomic<Stamp> {
+    fn stamp(&self) -> &AtomicBitsCell<Stamp> {
         &self.stamp
     }
 

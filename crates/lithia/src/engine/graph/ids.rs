@@ -132,11 +132,11 @@ impl Bits for RunId {
 
 /// An atomic cell holding a stamp or run id.
 /// `let version: Atomic<Stamp> = Atomic::new(Stamp::NONE);`
-pub(crate) struct Atomic<T: Bits>(crate::engine::sync::AtomicU64, PhantomData<T>);
+pub(crate) struct AtomicBitsCell<T: Bits>(crate::engine::sync::AtomicU64, PhantomData<T>);
 
-impl<T: Bits> Atomic<T> {
-    pub(crate) fn new(value: T) -> Atomic<T> {
-        Atomic(crate::engine::sync::AtomicU64::new(value.to_bits()), PhantomData)
+impl<T: Bits> AtomicBitsCell<T> {
+    pub(crate) fn new(value: T) -> AtomicBitsCell<T> {
+        AtomicBitsCell(crate::engine::sync::AtomicU64::new(value.to_bits()), PhantomData)
     }
 
     pub(crate) fn load(&self, order: Ordering) -> T {
@@ -153,7 +153,7 @@ impl<T: Bits> Atomic<T> {
     }
 }
 
-impl Atomic<RunId> {
+impl AtomicBitsCell<RunId> {
     /// Moves the count to the next run id and returns it.
     pub(crate) fn advance(&self, order: Ordering) -> RunId {
         RunId(self.0.fetch_add(1, order) + 1)
@@ -204,7 +204,7 @@ pub(crate) fn next_scope_id() -> ScopeId {
 }
 
 /// Takes a fresh stamp; callers publish their value first, then stamp it.
-pub(crate) fn stamp() -> Stamp {
+pub(crate) fn next_stamp() -> Stamp {
     Stamp(CLOCK.fetch_add(1, Ordering::SeqCst) + 1)
 }
 
@@ -224,6 +224,6 @@ mod tests {
             assert_ne!(WriterId::lineage(n), WriterId::node(node));
         }
         assert!(!Stamp::NONE.is_some());
-        assert!(stamp().is_some());
+        assert!(next_stamp().is_some());
     }
 }

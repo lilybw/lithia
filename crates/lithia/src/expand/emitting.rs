@@ -15,7 +15,7 @@ use crate::api::options::{KeyOption, Options};
 use crate::engine::graph::node::{BodyCode, BoxFut};
 use crate::engine::graph::outputs::{OutputCell, OutputCells};
 use crate::engine::graph::parts::{Body, ChromaPart, NoOutputs, Outputs, chroma};
-use crate::engine::run::emit::{Sink, emit};
+use crate::engine::run::emit::{EmitCollector, emit};
 use crate::expand::capture::Captured;
 use crate::expand::create::{derived_node, leased, source_node};
 use crate::expand::hosts::source_host_node;
@@ -325,7 +325,7 @@ where
     let own: Arc<OutputCell<K>> = Arc::new(OutputCell::new(0, start, always_emitted, options.equals.clone()));
     let outputs: OutputCells = outputs_of(outputs());
     {
-        let _sink: Sink = Sink::creation(outputs.clone(), Some(own.clone()));
+        let _sink: EmitCollector = EmitCollector::creation(outputs.clone(), Some(own.clone()));
         if let Some(last) = end.last_item(body()) {
             emit(Some(Arc::new(last)), Vec::new());
         }

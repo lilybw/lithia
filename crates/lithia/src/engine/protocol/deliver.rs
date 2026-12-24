@@ -8,14 +8,14 @@ use std::sync::Arc;
 use crate::Site;
 use crate::access::sub_nodes::SubNode;
 use crate::engine::context;
-use crate::engine::context::{Frame, Target};
+use crate::engine::context::{BatchTarget, Frame};
 use crate::engine::graph::header::Header;
 use crate::engine::graph::ids::{NodeId, PropagationWindowId, Stamp, WriterId};
 use crate::engine::graph::node::{NodeRef, Readers};
-use crate::engine::graph::propagation_window::{PropagationWindow, PropagationWindows, Tokens};
-use crate::engine::graph::sched::SchedGuard;
-use crate::engine::graph::sched::run_slot::Served;
-use crate::engine::graph::sched::waves::Wave;
+use crate::engine::graph::propagation_window::{PropagationWindow, PropagationWindowTokens, PropagationWindows};
+use crate::engine::graph::scheduling::SchedulingLockGuard;
+use crate::engine::graph::scheduling::run_slot::ServedPropagationWindow;
+use crate::engine::graph::scheduling::waves::Wave;
 use crate::engine::graph::scope::Scope;
 use crate::engine::graph::sets::WriterSet;
 use crate::engine::graph::sub_nodes::SubNodesChanged;
@@ -23,7 +23,9 @@ use crate::engine::protocol::after_unlock::{AfterUnlock, drain};
 use crate::engine::protocol::batch::{Batch, Changed};
 use crate::engine::protocol::defer::attach_defers;
 use crate::engine::protocol::link::reframe_for_seed;
-use crate::engine::protocol::propagate::{Carry, Seed, evaluate, frame, release_children, seed, seed_reflow};
+use crate::engine::protocol::propagate::{
+    Carry, Seed, evaluate_ready_entries, frame, release_children, seed, seed_reflow,
+};
 use crate::engine::run::control::RunControl;
 
 /// Propagation windows a run serves, each with the writer set its entry carried.
@@ -112,8 +114,8 @@ fn written_readers(
     sub_nodes: &SubNodesChanged,
     framing: Framing,
 ) -> (Readers, bool) {
-    let mut guard: SchedGuard<'_> = node.header().lock_sched();
-    let unframed: bool = framing == Framing::CutOff && guard.solo;
+    let mut guard: SchedulingLockGuard<'_> = node.header().lock_scheduling();
+    let unframed: bool = framing == Framing::CutOff && guard.unframed_writes_allowed;
     if unframed {
         let wave: Wave = Wave {
             window: Arc::downgrade(window),
@@ -292,16 +294,16 @@ fn deliver_framed(
     for (root, readers, stamp, window) in reframed {
         let carry: Carry<'_> = Carry { stamp, since: Stamp::NONE, uncounted: None };
         let origin: Option<&'static Site> = Some(root.header().site);
-        // `root` is held until the step's drain, in `keep` (spec §10.1).
+        // `root` is held until the step's drain, in `drop_after_unlock` (spec §10.1).
         release_children(root.header(), readers, window.id, carry, &WriterSet::new(), origin, &mut work);
-        work.keep.push(root);
+        work.drop_after_unlock.push(root);
     }
     for node in creations.iter().chain(reruns.iter()).chain(refreshes.iter()) {
-        evaluate(node, &held, &mut work);
+        evaluate_ready_entries(node, &held, &mut work);
     }
     for (node, _) in &reflows {
         if reruns_on_reflow(node, writer) {
-            evaluate(node, &held, &mut work);
+            evaluate_ready_entries(node, &held, &mut work);
         }
     }
     if !defers.is_empty() {
@@ -312,25 +314,25 @@ fn deliver_framed(
     // Each held until the drain only if it is the last reference, so a write that frees nothing
     // allocates nothing to hold it (spec §10.1).
     for (node, _, _) in writes {
-        work.keep(node);
+        work.drop_after_unlock(node);
     }
     for (node, _) in reflows {
-        work.keep(node);
+        work.drop_after_unlock(node);
     }
     for node in creations.into_iter().chain(reruns).chain(refreshes) {
-        work.keep(node);
+        work.drop_after_unlock(node);
     }
     drain(work);
 }
 
 /// Delivers an outside batch as a new root window of `scope`, with an empty writer set.
 pub(crate) fn deliver_outside(batch: Batch, scope: &Arc<Scope>) {
-    deliver_outside_deferred(batch, scope).close();
+    deliver_returning_guard_token(batch, scope).close();
 }
 
 /// Like `deliver_outside`, but hands the propagation window's guard token back to the caller.
-pub(crate) fn deliver_outside_deferred(batch: Batch, scope: &Arc<Scope>) -> Tokens {
-    let mut tokens: Tokens = Tokens::new();
+pub(crate) fn deliver_returning_guard_token(batch: Batch, scope: &Arc<Scope>) -> PropagationWindowTokens {
+    let mut tokens: PropagationWindowTokens = PropagationWindowTokens::new();
     if batch.is_empty() {
         return tokens;
     }
@@ -350,8 +352,8 @@ pub(crate) fn deliver_children(
     own_stamp: Stamp,
     since: Stamp,
     failed: bool,
-) -> Tokens {
-    let mut tokens: Tokens = Tokens::new();
+) -> PropagationWindowTokens {
+    let mut tokens: PropagationWindowTokens = PropagationWindowTokens::new();
     if batch.is_empty() && !own_stamp.is_some() && !failed {
         return tokens;
     }
@@ -371,18 +373,18 @@ pub(crate) fn deliver_children(
 }
 
 /// Takes the current frame's pending batch and target; outside lithia tasks, there is neither.
-pub(crate) fn take_pending() -> Option<(Batch, Target)> {
+pub(crate) fn take_pending() -> Option<(Batch, BatchTarget)> {
     context::with_frame(|frame: Option<&Frame>| frame.map(|frame: &Frame| (frame.take_batch(), frame.target.clone())))
 }
 
 /// Delivers `batch` for `target`, returning the child windows it opened for a run in flight.
-pub(crate) fn deliver(target: &Target, batch: Batch) -> PropagationWindows {
+pub(crate) fn deliver(target: &BatchTarget, batch: Batch) -> PropagationWindows {
     match target {
-        Target::Scope(scope) => {
+        BatchTarget::Scope(scope) => {
             deliver_outside(batch, scope);
             PropagationWindows::new()
         }
-        Target::Run(run) => deliver_for_run(run, batch),
+        BatchTarget::Run(run) => deliver_for_run(run, batch),
     }
 }
 
@@ -390,11 +392,11 @@ pub(crate) fn deliver(target: &Target, batch: Batch) -> PropagationWindows {
 fn served_by(run: &Arc<RunControl>) -> Option<(NodeRef, ServedPropagationWindows)> {
     let node: NodeRef = run.node.upgrade()?;
     let served: Option<ServedPropagationWindows> = {
-        let guard: SchedGuard<'_> = node.header().lock_sched();
+        let guard: SchedulingLockGuard<'_> = node.header().lock_scheduling();
         match guard.run_slot() {
-            Some(slot) if slot.id == run.id() && !run.is_cancelled() => {
-                Some(slot.served.iter().map(|s: &Served| (s.window.clone(), s.writers.clone())).collect())
-            }
+            Some(slot) if slot.id == run.id() && !run.is_cancelled() => Some(
+                slot.served.iter().map(|s: &ServedPropagationWindow| (s.window.clone(), s.writers.clone())).collect(),
+            ),
             _ => None,
         }
     };
@@ -405,7 +407,8 @@ fn served_by(run: &Arc<RunControl>) -> Option<(NodeRef, ServedPropagationWindows
 fn deliver_for_run(run: &Arc<RunControl>, batch: Batch) -> PropagationWindows {
     match served_by(run) {
         Some((node, served)) => {
-            let tokens: Tokens = deliver_children(&node, &served, batch, Stamp::NONE, Stamp::NONE, false);
+            let tokens: PropagationWindowTokens =
+                deliver_children(&node, &served, batch, Stamp::NONE, Stamp::NONE, false);
             drop(node);
             let windows: PropagationWindows = tokens.windows();
             tokens.close();
@@ -422,7 +425,7 @@ fn deliver_for_run(run: &Arc<RunControl>, batch: Batch) -> PropagationWindows {
 mod tests {
     use super::*;
     use crate::engine::fixtures::source;
-    use crate::engine::graph::ids::stamp;
+    use crate::engine::graph::ids::next_stamp;
     use crate::engine::graph::node::WeakNodeRef;
 
     #[test]
@@ -431,7 +434,7 @@ mod tests {
             (source(), source(), source());
         let (a, b, gone): (NodeRef, NodeRef, NodeRef) =
             (handle_a.node.erased(), handle_b.node.erased(), handle_gone.node.erased());
-        let (first, second, third): (Stamp, Stamp, Stamp) = (stamp(), stamp(), stamp());
+        let (first, second, third): (Stamp, Stamp, Stamp) = (next_stamp(), next_stamp(), next_stamp());
         let weak_gone: WeakNodeRef = Arc::downgrade(&gone);
         let gone_id: NodeId = gone.header().id;
         drop((gone, handle_gone));
@@ -454,7 +457,7 @@ mod tests {
             (source(), source(), source());
         let (a, b, gone): (NodeRef, NodeRef, NodeRef) =
             (handle_a.node.erased(), handle_b.node.erased(), handle_gone.node.erased());
-        let (first, second): (Stamp, Stamp) = (stamp(), stamp());
+        let (first, second): (Stamp, Stamp) = (next_stamp(), next_stamp());
         let (one, two): (SubNodesChanged, SubNodesChanged) =
             (SubNodesChanged::one(SubNode::part_at(0)), SubNodesChanged::one(SubNode::STATE));
         let weak_gone: WeakNodeRef = Arc::downgrade(&gone);

@@ -81,7 +81,7 @@ scope's live count.
 - What loom sees: `crates/lithia/clippy.toml` forbids std's and parking_lot's locks, atomics and lazy
   cells outside `sync.rs`. A use loom need not see, such as an id counter, a diagnostics table or a
   handle's own flag, is allowed where it stands, with the reason beside it.
-- Debug checks: every release of a scheduling lock checks its invariants (`Sched::check`), and propagation window
+- Debug checks: every release of a scheduling lock checks its invariants (`SchedulingState::check`), and propagation window
   tokens dropped unclosed fail a debug build.
 - Not modelled: reference counts (`Arc`, `Weak`) and tokio's internals. A race that lies entirely
   between two operations loom sees is collapsed. Every path that depends on a reference count is
@@ -109,7 +109,7 @@ Each of these made the named test fail. Newer mutations are kept as code (next s
 | Taking a moved handle's count down before the edges exist | the `move` model |
 | Dropping a released generation, or the step's other strong references, after the step's spawns | the Case AO model |
 | Releasing a superseded run's generation before it stops | the supersede model |
-| Removing the `closed` check | Case AR |
+| Removing the `disposed` check | Case AR |
 | Never seeding a held creation under a closed creator | the Case AR model |
 | Every reclaim counting as changed | Case BD |
 | Releasing the holdover when a superseded run stops | Case BI, the keyed supersede model |

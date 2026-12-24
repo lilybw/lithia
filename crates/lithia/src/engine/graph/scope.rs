@@ -41,11 +41,11 @@ impl Scope {
         })
     }
 
-    pub(crate) fn inc(&self) {
+    pub(crate) fn open_work(&self) {
         self.open.fetch_add(1, Ordering::SeqCst);
     }
 
-    pub(crate) fn dec(&self) {
+    pub(crate) fn close_work(&self) {
         let before: usize = self.open.fetch_sub(1, Ordering::SeqCst);
         debug_assert!(before > 0, "lithia: scope {} returned a token it did not hold", self.id);
         if before == 1 {
@@ -105,7 +105,7 @@ pub(crate) struct ScopeToken(Arc<Scope>);
 impl ScopeToken {
     /// Takes a token from `scope`.
     pub(crate) fn take(scope: Arc<Scope>) -> ScopeToken {
-        scope.inc();
+        scope.open_work();
         ScopeToken(scope)
     }
 
@@ -116,7 +116,7 @@ impl ScopeToken {
 
 impl Drop for ScopeToken {
     fn drop(&mut self) {
-        self.0.dec();
+        self.0.close_work();
     }
 }
 
@@ -137,7 +137,7 @@ crate::engine::sync::thread_local! {
 }
 
 /// The scope of a task or thread lithia did not start.
-pub(crate) fn detached() -> Arc<Scope> {
+pub(crate) fn foreign_task_scope() -> Arc<Scope> {
     if let Some(id) = tokio::task::try_id() {
         return task_scope(id);
     }

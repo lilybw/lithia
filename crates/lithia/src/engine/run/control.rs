@@ -9,7 +9,7 @@ use std::task::Waker;
 
 use crate::api::site::SiteKey;
 use crate::engine::graph::header::Header;
-use crate::engine::graph::ids::{Atomic, NodeId, RunId, Stamp};
+use crate::engine::graph::ids::{AtomicBitsCell, NodeId, RunId, Stamp};
 use crate::engine::graph::lineage::Lineage;
 use crate::engine::graph::node::WeakNodeRef;
 use crate::engine::graph::scope::Scope;
@@ -40,21 +40,21 @@ pub(crate) struct RunControl {
     /// node's.
     #[allow(clippy::disallowed_types)] // set under the scheduling lock before the body first polls
     pub(super) scope: std::sync::OnceLock<Arc<Scope>>,
-    pub(super) home: Arc<Scope>,
-    pub(super) id: Atomic<RunId>,
+    pub(super) node_scope: Arc<Scope>,
+    pub(super) id: AtomicBitsCell<RunId>,
     pub(super) cancelled: AtomicBool,
     pub(super) waker: Mutex<Option<Waker>>,
-    pub(super) first_done: AtomicBool,
+    pub(super) first_release_done: AtomicBool,
     /// Newest change stamp of the node's own items during the current poll.
-    pub(super) stamp: Atomic<Stamp>,
+    pub(super) stamp: AtomicBitsCell<Stamp>,
     /// The version clock as the current poll began: the node's own items of the poll changed after it.
-    pub(super) polled_at: Atomic<Stamp>,
+    pub(super) polled_at: AtomicBitsCell<Stamp>,
     /// Creations so far at each site, by site address: an unkeyed node's place in its lineage.
     pub(super) creations: Mutex<Creations>,
     /// Nodes this run's writes and reflows leave alone: a cut writer's rerun (spec §7.4). Set under
     /// the node's scheduling lock before the body first polls, so loom need not see it.
     #[allow(clippy::disallowed_types)]
-    pub(super) suppress: std::sync::OnceLock<Vec<NodeId>>,
+    pub(super) cut_suppressed_nodes: std::sync::OnceLock<Vec<NodeId>>,
 }
 
 impl RunControl {
@@ -64,15 +64,15 @@ impl RunControl {
             node,
             node_id,
             scope: std::sync::OnceLock::new(),
-            home: scope,
-            id: Atomic::new(RunId::NONE),
+            node_scope: scope,
+            id: AtomicBitsCell::new(RunId::NONE),
             cancelled: AtomicBool::new(false),
             waker: Mutex::new(None),
-            first_done: AtomicBool::new(false),
-            stamp: Atomic::new(Stamp::NONE),
-            polled_at: Atomic::new(Stamp::NONE),
+            first_release_done: AtomicBool::new(false),
+            stamp: AtomicBitsCell::new(Stamp::NONE),
+            polled_at: AtomicBitsCell::new(Stamp::NONE),
             creations: Mutex::new(Creations::default()),
-            suppress: std::sync::OnceLock::new(),
+            cut_suppressed_nodes: std::sync::OnceLock::new(),
         }
     }
 
@@ -107,26 +107,27 @@ impl RunControl {
             // The next run's own, which `renew` sets.
             node: _,
             node_id: _,
-            home: _,
+            node_scope: _,
             scope,
             id,
             cancelled,
             waker,
-            first_done,
+            first_release_done,
             stamp,
             polled_at,
             creations,
-            suppress,
+            cut_suppressed_nodes,
         }: &mut RunControl = self;
         let Creations { counts, lineage }: &mut Creations = creations.get_mut();
-        if lineage.is_some() || !counts.is_empty() || suppress.get().is_some() || waker.get_mut().is_some() {
+        if lineage.is_some() || !counts.is_empty() || cut_suppressed_nodes.get().is_some() || waker.get_mut().is_some()
+        {
             return false;
         }
         drop(scope.take());
         // Published to the next run's other threads by the scheduling lock its start takes.
         id.store(RunId::NONE, Ordering::Relaxed);
         cancelled.store(false, Ordering::Relaxed);
-        first_done.store(false, Ordering::Relaxed);
+        first_release_done.store(false, Ordering::Relaxed);
         stamp.store(Stamp::NONE, Ordering::Relaxed);
         polled_at.store(Stamp::NONE, Ordering::Relaxed);
         true
@@ -138,19 +139,19 @@ impl RunControl {
         self.node = node;
         self.node_id = Some(header.id);
         // The node's own scope, unless it is the one kept (spec §11.3).
-        if !Arc::ptr_eq(&self.home, &header.scope) {
-            self.home = header.scope.clone();
+        if !Arc::ptr_eq(&self.node_scope, &header.scope) {
+            self.node_scope = header.scope.clone();
         }
     }
 
     /// Sets, once, the nodes this run leaves alone.
-    pub(crate) fn set_suppress(&self, nodes: Vec<NodeId>) {
-        let _ = self.suppress.set(nodes);
+    pub(crate) fn set_cut_suppressed(&self, nodes: Vec<NodeId>) {
+        let _ = self.cut_suppressed_nodes.set(nodes);
     }
 
     /// Whether this run leaves writes to `node` alone.
-    pub(crate) fn suppresses(&self, node: NodeId) -> bool {
-        self.suppress.get().is_some_and(|nodes: &Vec<NodeId>| nodes.contains(&node))
+    pub(crate) fn leaves_alone(&self, node: NodeId) -> bool {
+        self.cut_suppressed_nodes.get().is_some_and(|nodes: &Vec<NodeId>| nodes.contains(&node))
     }
 
     /// The lineage this run's creations descend from, and for an unkeyed one its place among the
@@ -198,13 +199,13 @@ impl RunControl {
     }
 
     pub(crate) fn scope(&self) -> Arc<Scope> {
-        self.scope.get().unwrap_or(&self.home).clone()
+        self.scope.get().unwrap_or(&self.node_scope).clone()
     }
 
     /// Sets the scope as the run starts; a run starts once. The node's own scope is left unset,
     /// as `scope` returns it then (spec §11.3).
     pub(crate) fn set_scope(&self, scope: &Arc<Scope>) {
-        if Arc::ptr_eq(scope, &self.home) {
+        if Arc::ptr_eq(scope, &self.node_scope) {
             return;
         }
         let set: Result<(), Arc<Scope>> = self.scope.set(scope.clone());
@@ -236,12 +237,12 @@ impl RunControl {
         }
     }
 
-    pub(crate) fn first_done(&self) -> bool {
-        self.first_done.load(Ordering::Acquire)
+    pub(crate) fn first_release_done(&self) -> bool {
+        self.first_release_done.load(Ordering::Acquire)
     }
 
-    pub(crate) fn set_first_done(&self) {
-        self.first_done.store(true, Ordering::Release);
+    pub(crate) fn set_first_release_done(&self) {
+        self.first_release_done.store(true, Ordering::Release);
     }
 
     /// Records a change stamp produced by the node's own item.
@@ -296,7 +297,7 @@ mod tests {
             (
                 "a suppressed node",
                 |control: &mut RunControl, node: &crate::engine::graph::node::NodeRef| {
-                    control.set_suppress(vec![node.header().id]);
+                    control.set_cut_suppressed(vec![node.header().id]);
                 },
                 false,
             ),
@@ -312,8 +313,8 @@ mod tests {
                 |control: &mut RunControl, _: &crate::engine::graph::node::NodeRef| {
                     control.id.store(RunId::FIRST, Ordering::Relaxed);
                     control.cancelled.store(true, Ordering::Relaxed);
-                    control.first_done.store(true, Ordering::Relaxed);
-                    control.stamp.store(crate::engine::graph::ids::stamp(), Ordering::Relaxed);
+                    control.first_release_done.store(true, Ordering::Relaxed);
+                    control.stamp.store(crate::engine::graph::ids::next_stamp(), Ordering::Relaxed);
                     let _ = control.scope.set(Scope::new());
                 },
                 true,
@@ -326,7 +327,7 @@ mod tests {
             if resets {
                 assert_eq!(control.id.load(Ordering::Relaxed), RunId::NONE, "{name}");
                 assert!(
-                    !control.cancelled.load(Ordering::Relaxed) && !control.first_done.load(Ordering::Relaxed),
+                    !control.cancelled.load(Ordering::Relaxed) && !control.first_release_done.load(Ordering::Relaxed),
                     "{name}"
                 );
                 assert_eq!(control.stamp.load(Ordering::Relaxed), Stamp::NONE, "{name}");
@@ -341,10 +342,10 @@ mod tests {
         let header: &Header = node.header();
         let mut control: RunControl = control(&Scope::new());
         control.renew(Arc::downgrade(&node), header);
-        assert!(Arc::ptr_eq(&control.home, &header.scope), "the node's own scope");
+        assert!(Arc::ptr_eq(&control.node_scope, &header.scope), "the node's own scope");
         assert_eq!(control.node_id, Some(header.id));
         // A control kept is the one the next run takes, renewed; one something else holds is not taken over.
-        let marked: Stamp = crate::engine::graph::ids::stamp();
+        let marked: Stamp = crate::engine::graph::ids::next_stamp();
         control.stamp.store(marked, Ordering::Relaxed);
         RunControl::spare(Some(Arc::new(control)));
         let next: Arc<RunControl> = RunControl::for_run(None, Arc::downgrade(&node), header);

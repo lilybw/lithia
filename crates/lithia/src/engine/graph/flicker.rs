@@ -72,7 +72,7 @@ impl Header {
 
     /// The state and error a stabilization would stabilize now: the kind its phase decides, and its error (spec §7.6).
     #[cfg(lithia_loom)]
-    pub(crate) fn held(&self) -> (State, Option<Arc<Failure>>) {
+    pub(crate) fn current_state_and_error(&self) -> (State, Option<Arc<Failure>>) {
         (Stabilized::state_of(self.stabilized_kind(self.phase())), self.error())
     }
 
@@ -168,7 +168,7 @@ impl SubNodeStamps {
         let (now_word, now_error): (u32, Option<Arc<Failure>>) = (now.word(), now.error);
         let (was, ()): (Option<Arc<Failure>>, ()) = self.stabilized_error.swap_then(now_error, || ());
         self.stabilized_kind.store(now_word | Stabilized::BUSY, Ordering::SeqCst);
-        let stamp: Stamp = ids::stamp();
+        let stamp: Stamp = ids::next_stamp();
         for (changed, sub_node) in [(state, SubNode::STATE), (error, SubNode::ERROR)] {
             if changed {
                 self.set_state_or_error(sub_node, stamp);

@@ -729,18 +729,18 @@ next. H1 evaluates the writer and decides every ready entry, propagation window 
 both ends at its first poll and releases the child in 3 and 4; in 4 the child has no entry yet, so that
 release is ignored. H2 then frames the child in 4, waiting on a release that has gone: propagation window 4 never
 settles. The engine takes these steps: `rerun_cut` (`engine/protocol/propagate.rs`) calls `seed`, which opens
-the entry in one section of the node's lock and calls `frame` after releasing it, then `evaluate`, which
+the entry in one section of the node's lock and calls `frame` after releasing it, then `evaluate_ready_entries`, which
 decides every entry with no waits that is not runnable; `decide` queues a run, `start_run` takes the
 runnable entries, `end_first_poll` releases the subscribers, and `release_children` ignores a counted
-release that finds no entry. Nothing in the engine kept another step's `evaluate` out of that window, so
+release that finds no entry. Nothing in the engine kept another step's `evaluate_ready_entries` out of that window, so
 a `flush` could hang. Cut reruns are one way in: two outside writers reflowing one derived node do the
 same in 16 steps (`MCReflowTwice` without the fix, 1 418 states), as does any delivery that seeds a node
 another step evaluates, and the loom model `concurrent_reflows_of_one_node_settle` hangs the engine so
 (kept mutation W23).
 
 The engine now holds such an entry (`RunReason::FRAMING`): a seed that frames its node's children marks it,
-`decide`'s callers (`evaluate`, `release_children`) leave it alone (`Entry::is_undecided`), and the
-seeding step's own `evaluate` lifts the holds its seeds took, from the list `seed` and `seed_reflow`
+`decide`'s callers (`evaluate_ready_entries`, `release_children`) leave it alone (`OpenEntry::is_undecided`), and the
+seeding step's own `evaluate_ready_entries` lifts the holds its seeds took, from the list `seed` and `seed_reflow`
 return to `deliver_framed` and `rerun_cut`, then decides. The model's entries carry `hd`, set by
 `SeedStep` and `H_Seed` (`hold`), lifted by the evaluate step (`Lifted`), and read by `Undecided`.
 `MCReflowTwice` and `MCCutAsync` pass. Of the old models, the hold moves `MCCutReflow` (14 390 to 13 818

@@ -8,15 +8,15 @@ use std::sync::atomic::Ordering;
 
 use crate::access::sub_nodes::SubNode;
 use crate::api::options::resilience::{Fails, Resilience};
-use crate::engine::diag::Diag;
+use crate::engine::diag::DiagnosticAfterUnlock;
 use crate::engine::graph::header::{Header, phase};
 use crate::engine::graph::ids::{NodeId, PropagationWindowId, Stamp};
 use crate::engine::graph::node::{NodeRef, Parents, Readers};
 use crate::engine::graph::parts::Edge;
 use crate::engine::graph::propagation_window::PropagationWindow;
-use crate::engine::graph::sched::entries::{Entry, RunReason};
-use crate::engine::graph::sched::run_slot::{Served, ServedList, merge_served};
-use crate::engine::graph::sched::{RunSchedule, Sched, SchedGuard};
+use crate::engine::graph::scheduling::entries::{OpenEntry, RunReason};
+use crate::engine::graph::scheduling::run_slot::{ServedList, ServedPropagationWindow, merge_served};
+use crate::engine::graph::scheduling::{RunSchedule, SchedulingLockGuard, SchedulingState};
 use crate::engine::graph::sets::WriterSet;
 use crate::engine::graph::sub_nodes::{SubNodesChanged, change_for};
 use crate::engine::protocol::after_unlock::{AfterUnlock, Release, drain, wake_gated};
@@ -49,16 +49,16 @@ pub(crate) fn frame(
         }
     }
     // Below the first level each node is held once per edge, taken from its parent's subscriber list: on
-    // the stack while its children are framed, then in `keep` until the step's drain, after every
+    // the stack while its children are framed, then in `drop_after_unlock` until the step's drain, after every
     // lock is released (spec §11.4, step 4).
     while let Some((parent, readers)) = stack.pop() {
         for (child, sub_node) in readers {
             match frame_child(parent.header(), sub_node, &child, window) {
                 Some(grandchildren) => stack.push((child, grandchildren)),
-                None => work.keep.push(child),
+                None => work.drop_after_unlock.push(child),
             }
         }
-        work.keep.push(parent);
+        work.drop_after_unlock.push(parent);
     }
 }
 
@@ -72,15 +72,15 @@ pub(super) fn frame_child(
     window: &Arc<PropagationWindow>,
 ) -> Option<Readers> {
     let header: &Header = child.header();
-    let mut guard: SchedGuard<'_> = header.lock_sched();
-    let sched: &mut Sched = &mut guard;
+    let mut guard: SchedulingLockGuard<'_> = header.lock_scheduling();
+    let sched: &mut SchedulingState = &mut guard;
     match header.edge_index(parent.id, sub_node) {
         None => None,
         // A ghost parent's release may have gone by already; disposal reruns its survivors.
         Some(_) if header.is_ghost() || parent.is_ghost() => None,
         Some(index) => {
-            let (entry, framed): (&mut Entry, Option<Readers>) = sched.open_entry(window);
-            entry.waiting.add(index);
+            let (entry, framed): (&mut OpenEntry, Option<Readers>) = sched.open_entry(window);
+            entry.owed_releases.add(index);
             entry.due.remove(RunReason::RUNNABLE);
             framed
         }
@@ -98,7 +98,7 @@ pub(super) fn rerun_cut(rerun: CutRerun) {
         return;
     }
     {
-        let mut guard: SchedGuard<'_> = header.lock_sched();
+        let mut guard: SchedulingLockGuard<'_> = header.lock_scheduling();
         // A block runs once: one that started from another propagation window, or that a write overtook, has no rerun
         // to take what it would leave alone, and the next block would (spec §8).
         if header.is_async_source() && !node.has_unstarted_block() {
@@ -110,8 +110,8 @@ pub(super) fn rerun_cut(rerun: CutRerun) {
     let mut work: AfterUnlock = AfterUnlock::default();
     let held: bool = seed(&node, &window, &rerun.writers.without(Some(header.writer)), Seed::Rerun, &mut work);
     let holds: [(NodeId, PropagationWindowId); 1] = [(header.id, window.id)];
-    evaluate(&node, if held { &holds } else { &[] }, &mut work);
-    work.keep.push(node);
+    evaluate_ready_entries(&node, if held { &holds } else { &[] }, &mut work);
+    work.drop_after_unlock.push(node);
     drop(parent);
     drain(work);
     window.close_token();
@@ -143,40 +143,41 @@ pub(super) fn release_children(
     for (child, sub_node) in readers {
         let queued: bool = {
             let header: &Header = child.header();
-            let mut guard: SchedGuard<'_> = header.lock_sched();
-            let sched: &mut Sched = &mut guard;
+            let mut guard: SchedulingLockGuard<'_> = header.lock_scheduling();
+            let sched: &mut SchedulingState = &mut guard;
             let index: Option<usize> = header.edge_index(from.id, sub_node);
             // An edge takes the change of the sub-node it reads (spec §7.6).
             let ran_at: Stamp = sched.body_run_state().ran_at;
             let stamp: Stamp = change_for(from.sub_node_stamp(sub_node), carry.since, carry.stamp, ran_at);
-            let entry: Option<&mut Entry> =
-                match (index, carry.uncounted) {
-                    (None, _) => None,
-                    (Some(index), None) => sched.body_run_state().entries.get_mut(&window).and_then(
-                        |entry: &mut Entry| -> Option<&mut Entry> { entry.waiting.take(index).then_some(entry) },
-                    ),
-                    // Uncounted: an entry framing opened takes the change but keeps its counted waits.
-                    (Some(_), Some(_)) if sched.body_run_state().entries.contains_key(&window) => {
-                        sched.body_run_state().entries.get_mut(&window)
-                    }
-                    // Opens an entry for a change the child has not seen, and for one its last run absorbed:
-                    // `decide` joins that to a run still owing a propagation window or, once the run has released,
-                    // settles it with the child's newer version, so the child's own children test it (spec §7.2,
-                    // Settling unchanged). It also opens one for a parent's failure or recovery, which a child under
-                    // `resilience: PARTIAL` or `NONE` sees (spec §9.2). A ghost, which framing skips too, is left to
-                    // disposal.
-                    (Some(_), Some(opens))
-                        if !header.is_ghost()
-                            && (stamp > sched.body_run_state().ran_at
-                                || (stamp.is_some()
-                                    && (sched.body_run_state().owes_any()
-                                        || header.version.load(Ordering::SeqCst) > stamp))
-                                || !matches!(header.shape.resilience.0, Fails::Never)) =>
-                    {
-                        Some(sched.body_run_state().open_unframed(opens))
-                    }
-                    (Some(_), Some(_)) => None,
-                };
+            let entry: Option<&mut OpenEntry> = match (index, carry.uncounted) {
+                (None, _) => None,
+                (Some(index), None) => sched.body_run_state().entries.get_mut(&window).and_then(
+                    |entry: &mut OpenEntry| -> Option<&mut OpenEntry> {
+                        entry.owed_releases.take(index).then_some(entry)
+                    },
+                ),
+                // Uncounted: an entry framing opened takes the change but keeps its counted waits.
+                (Some(_), Some(_)) if sched.body_run_state().entries.contains_key(&window) => {
+                    sched.body_run_state().entries.get_mut(&window)
+                }
+                // Opens an entry for a change the child has not seen, and for one its last run absorbed:
+                // `decide` joins that to a run still owing a propagation window or, once the run has released,
+                // settles it with the child's newer version, so the child's own children test it (spec §7.2,
+                // Settling unchanged). It also opens one for a parent's failure or recovery, which a child under
+                // `resilience: PARTIAL` or `NONE` sees (spec §9.2). A ghost, which framing skips too, is left to
+                // disposal.
+                (Some(_), Some(opens))
+                    if !header.is_ghost()
+                        && (stamp > sched.body_run_state().ran_at
+                            || (stamp.is_some()
+                                && (sched.body_run_state().owes_any()
+                                    || header.version.load(Ordering::SeqCst) > stamp))
+                            || !matches!(header.shape.resilience.0, Fails::Never)) =>
+                {
+                    Some(sched.body_run_state().open_unframed(opens))
+                }
+                (Some(_), Some(_)) => None,
+            };
             if let Some(entry) = entry {
                 entry.writers.union(writers);
                 entry.newest = entry.newest.max(stamp);
@@ -192,11 +193,11 @@ pub(super) fn release_children(
             }
         };
         // Taken from a subscriber list and dropped with no lock held: a queued child goes to the
-        // step's spawns as it is, any other to `keep`, which holds a last reference (spec §11.4, step 4).
+        // step's spawns as it is, any other to `drop_after_unlock`, which holds a last reference (spec §11.4, step 4).
         if queued {
             work.spawns.push(child);
         } else {
-            work.keep(child);
+            work.drop_after_unlock(child);
         }
     }
 }
@@ -269,17 +270,17 @@ pub(super) fn parents_changed_since(node: &NodeRef, ran_at: Stamp) -> bool {
 pub(crate) const WHOLE_PROPAGATION_WINDOWS_BOUND: u32 = 64;
 
 /// Whether a `batches: WHOLE` node still waits for a propagation window that has reached it to become ready.
-pub(super) fn whole_propagation_windows_wait(header: &Header, sched: &Sched) -> bool {
+pub(super) fn whole_propagation_windows_wait(header: &Header, sched: &SchedulingState) -> bool {
     header.shape.whole_batches()
         && sched.run_state().is_some_and(|runs: &RunSchedule| {
             runs.whole_deferred < WHOLE_PROPAGATION_WINDOWS_BOUND
-                && runs.entries.values().any(|entry: &Entry| !entry.waiting.is_empty())
+                && runs.entries.values().any(|entry: &OpenEntry| !entry.owed_releases.is_empty())
         })
 }
 
 /// Fails a node whose resilience gave way to its parents' failures (spec §9.2). A failure that holds again with the
 /// same causes is the same failure: the node keeps it, so its error's readers do not rerun and it is logged once.
-pub(super) fn fail_by_parents(header: &Header, sched: &mut Sched, causes: Causes, work: &mut AfterUnlock) {
+pub(super) fn fail_by_parents(header: &Header, sched: &mut SchedulingState, causes: Causes, work: &mut AfterUnlock) {
     let same = |error: Arc<Failure>| -> bool {
         error.causes.len() == causes.len()
             && error.causes.iter().zip(&causes).all(|(was, is): (&Arc<Failure>, &Arc<Failure>)| Arc::ptr_eq(was, is))
@@ -290,26 +291,35 @@ pub(super) fn fail_by_parents(header: &Header, sched: &mut Sched, causes: Causes
     let parent: String = causes.first().map(|cause: &Arc<Failure>| cause.message.clone()).unwrap_or_default();
     header.fail(Failure { causes, ..Failure::new("parent failed", *header.site) });
     sched.failed_by_parents = true;
-    work.diags.push(Diag::ParentsFailed { site: header.site, parent });
+    work.diags.push(DiagnosticAfterUnlock::ParentsFailed { site: header.site, parent });
 }
 
 /// Decides what a ready entry does: run, wait for the run in flight, or settle (spec §7.2). True if
 /// it queued a run of `node`, which the caller then hands to `work.spawns`.
 #[must_use]
-pub(super) fn decide(node: &NodeRef, sched: &mut Sched, window: PropagationWindowId, work: &mut AfterUnlock) -> bool {
+pub(super) fn decide(
+    node: &NodeRef,
+    sched: &mut SchedulingState,
+    window: PropagationWindowId,
+    work: &mut AfterUnlock,
+) -> bool {
     let header: &Header = node.header();
     if header.is_ghost() {
         settle(node, sched, window, work);
         return false;
     }
-    if sched.unseeded {
+    if sched.creation_undelivered {
         return false;
     }
     let Some(entry) = sched.body_run_state().entries.get(&window) else {
         return false;
     };
     if entry.due.contains(RunReason::CUT) {
-        work.diags.push(Diag::Cut { writer: header.site, is_effect: node.is_effect(), written: entry.origin });
+        work.diags.push(DiagnosticAfterUnlock::Cut {
+            writer: header.site,
+            is_effect: node.is_effect(),
+            written: entry.origin,
+        });
         work.cut_reruns.push(CutRerun {
             node: Arc::downgrade(node),
             window: Arc::downgrade(&entry.window),
@@ -324,11 +334,11 @@ pub(super) fn decide(node: &NodeRef, sched: &mut Sched, window: PropagationWindo
             fail_by_parents(header, sched, causes, work);
             // A run in flight would publish over the failure: it restarts, and the restart
             // finds the node failing in `start_run`.
-            if let Some(slot) = sched.body_run_state().run.as_mut()
+            if let Some(slot) = sched.body_run_state().run_in_flight.as_mut()
                 && !slot.restart
             {
                 slot.supersede(header.site, work);
-                work.wakes.push(slot.shared.clone());
+                work.wakes.push(slot.control.clone());
             }
             settle(node, sched, window, work);
             return false;
@@ -376,15 +386,15 @@ pub(super) fn decide(node: &NodeRef, sched: &mut Sched, window: PropagationWindo
     entry.due.insert(RunReason::RUNNABLE);
     let waits_for_run: bool = entry.reflow_only(ran_at);
     let mut whole_wait: bool = whole_propagation_windows_wait(header, sched);
-    if whole_wait && sched.body_run_state().run.is_none() {
+    if whole_wait && sched.body_run_state().run_in_flight.is_none() {
         // Input that never pauses would keep it waiting: past the bound it runs on what is ready.
         sched.body_run_state().whole_deferred += 1;
         if sched.body_run_state().whole_deferred >= WHOLE_PROPAGATION_WINDOWS_BOUND {
-            work.diags.push(Diag::WholePropagationWindowsBound { site: header.site });
+            work.diags.push(DiagnosticAfterUnlock::WholePropagationWindowsBound { site: header.site });
             whole_wait = false;
         }
     }
-    match sched.body_run_state().run.as_mut() {
+    match sched.body_run_state().run_in_flight.as_mut() {
         // Under `batches: WHOLE`, the last propagation window to become ready starts the run (or `settle` does).
         None if whole_wait => false,
         None => {
@@ -398,7 +408,7 @@ pub(super) fn decide(node: &NodeRef, sched: &mut Sched, window: PropagationWindo
             // released: the entry waits, coalescing with any later ones, and supersedes it then, or runs after it ends.
             if !waits_for_run && !slot.restart && !slot.protected {
                 slot.supersede(header.site, work);
-                work.wakes.push(slot.shared.clone());
+                work.wakes.push(slot.control.clone());
             }
             false
         }
@@ -407,13 +417,13 @@ pub(super) fn decide(node: &NodeRef, sched: &mut Sched, window: PropagationWindo
 
 /// The last propagation window a `batches: WHOLE` node waited for has left: the run a handover or the other
 /// entries made due starts.
-fn queue_whole(node: &NodeRef, sched: &mut Sched, work: &mut AfterUnlock) {
+fn queue_whole(node: &NodeRef, sched: &mut SchedulingState, work: &mut AfterUnlock) {
     if node.header().shape.whole_batches()
-        && sched.body_run_state().run.is_none()
+        && sched.body_run_state().run_in_flight.is_none()
         && !sched.queued
         && !whole_propagation_windows_wait(node.header(), sched)
         && (!sched.body_run_state().handover.is_empty()
-            || sched.body_run_state().entries.values().any(|entry: &Entry| entry.due.contains(RunReason::RUNNABLE)))
+            || sched.body_run_state().entries.values().any(|entry: &OpenEntry| entry.due.contains(RunReason::RUNNABLE)))
     {
         work.take_generation(sched);
         sched.queued = true;
@@ -423,13 +433,18 @@ fn queue_whole(node: &NodeRef, sched: &mut Sched, work: &mut AfterUnlock) {
 
 /// Hands an entry over to the run in flight, or to the handover a superseded run left, if that has not released yet:
 /// it is released with the first item of that run or its successor, or when that run ends (spec §7.2). True if it did.
-pub(super) fn join_run(node: &NodeRef, sched: &mut Sched, window: PropagationWindowId, work: &mut AfterUnlock) -> bool {
+pub(super) fn join_run(
+    node: &NodeRef,
+    sched: &mut SchedulingState,
+    window: PropagationWindowId,
+    work: &mut AfterUnlock,
+) -> bool {
     let runs: &RunSchedule = sched.body_run_state();
-    let owed: &ServedList = match runs.run.as_ref() {
+    let owed: &ServedList = match runs.run_in_flight.as_ref() {
         Some(slot) => &slot.served,
         None => &runs.handover,
     };
-    if !owed.iter().any(|served: &Served| !served.released) {
+    if !owed.iter().any(|served: &ServedPropagationWindow| !served.released) {
         return false;
     }
     let Some(entry) = sched.body_run_state().entries.remove(&window) else {
@@ -440,10 +455,11 @@ pub(super) fn join_run(node: &NodeRef, sched: &mut Sched, window: PropagationWin
     }
     wake_gated(sched, work);
     let carry: Stamp = entry_carry(node.header(), &entry);
-    let Entry { window, writers, framed, .. } = entry;
-    let record: Served = Served { window, writers, tokens: 1, released: false, carry, framed };
+    let OpenEntry { window, writers, children_counted, .. } = entry;
+    let record: ServedPropagationWindow =
+        ServedPropagationWindow { window, writers, tokens: 1, released: false, carry, children_counted };
     let runs: &mut RunSchedule = sched.body_run_state();
-    match runs.run.as_mut() {
+    match runs.run_in_flight.as_mut() {
         Some(slot) => merge_served(&mut slot.served, record),
         None => merge_served(&mut runs.handover, record),
     }
@@ -453,7 +469,7 @@ pub(super) fn join_run(node: &NodeRef, sched: &mut Sched, window: PropagationWin
 
 /// What a run taking `entry` releases with: its carry, raised to the node's version if a run published
 /// that version after the entry's change, which it may have read (spec §7.2, Settling unchanged).
-pub(super) fn entry_carry(header: &Header, entry: &Entry) -> Stamp {
+pub(super) fn entry_carry(header: &Header, entry: &OpenEntry) -> Stamp {
     let version: Stamp = header.version.load(Ordering::SeqCst);
     if entry.newest.is_some() && version > entry.newest { entry.carry.max(version) } else { entry.carry }
 }
@@ -465,7 +481,7 @@ pub(super) fn brought_since(carried: Stamp, own: Stamp) -> Stamp {
 }
 
 /// Closes an entry without running; its children are released unless a run still owes them.
-pub(super) fn settle(node: &NodeRef, sched: &mut Sched, window: PropagationWindowId, work: &mut AfterUnlock) {
+pub(super) fn settle(node: &NodeRef, sched: &mut SchedulingState, window: PropagationWindowId, work: &mut AfterUnlock) {
     let Some(entry) = sched.body_run_state().entries.remove(&window) else {
         return;
     };
@@ -478,7 +494,7 @@ pub(super) fn settle(node: &NodeRef, sched: &mut Sched, window: PropagationWindo
         Some(served) => {
             served.carry = served.carry.max(entry.carry);
             served.writers.union(&entry.writers);
-            served.framed |= entry.framed;
+            served.children_counted |= entry.children_counted;
         }
         None => {
             // A node stabilizes a changed state or error with the release (spec §7.6, State and error stamps).
@@ -493,7 +509,7 @@ pub(super) fn settle(node: &NodeRef, sched: &mut Sched, window: PropagationWindo
                 carry: entry.carry.max(stabilized),
                 writers: entry.writers,
                 origin: entry.origin,
-                uncounted: (!entry.framed).then(|| entry.window.clone()),
+                uncounted: (!entry.children_counted).then(|| entry.window.clone()),
             });
         }
     }
@@ -502,10 +518,10 @@ pub(super) fn settle(node: &NodeRef, sched: &mut Sched, window: PropagationWindo
 
 /// Decides every ready entry not yet marked runnable, once it lifts the holds in `held` its caller's
 /// seeds took on this node's entries, their children framed (spec §7.2, Framing).
-pub(super) fn evaluate(node: &NodeRef, held: &[(NodeId, PropagationWindowId)], work: &mut AfterUnlock) {
+pub(super) fn evaluate_ready_entries(node: &NodeRef, held: &[(NodeId, PropagationWindowId)], work: &mut AfterUnlock) {
     let header: &Header = node.header();
-    let mut guard: SchedGuard<'_> = header.lock_sched();
-    let sched: &mut Sched = &mut guard;
+    let mut guard: SchedulingLockGuard<'_> = header.lock_scheduling();
+    let sched: &mut SchedulingState = &mut guard;
     for (_, window) in held.iter().filter(|(id, _): &&(NodeId, PropagationWindowId)| *id == header.id) {
         if let Some(entry) = sched.body_run_state().entries.get_mut(window) {
             entry.due.remove(RunReason::FRAMING);
@@ -515,8 +531,8 @@ pub(super) fn evaluate(node: &NodeRef, held: &[(NodeId, PropagationWindowId)], w
         .body_run_state()
         .entries
         .iter()
-        .filter(|(_, entry): &(&PropagationWindowId, &Entry)| entry.is_undecided())
-        .map(|(id, _): (&PropagationWindowId, &Entry)| *id)
+        .filter(|(_, entry): &(&PropagationWindowId, &OpenEntry)| entry.is_undecided())
+        .map(|(id, _): (&PropagationWindowId, &OpenEntry)| *id)
         .collect();
     for window in ready {
         if sched.body_run_state().entries.contains_key(&window) && decide(node, sched, window, work) {
@@ -548,15 +564,15 @@ pub(super) fn seed(
     // loop through creation is cut like any other (spec §7.4).
     let cut: bool = writers.contains(header.writer);
     let created: Option<Readers> = {
-        let mut guard: SchedGuard<'_> = header.lock_sched();
-        let sched: &mut Sched = &mut guard;
+        let mut guard: SchedulingLockGuard<'_> = header.lock_scheduling();
+        let sched: &mut SchedulingState = &mut guard;
         if header.is_ghost() {
             return false;
         }
         if kind == Seed::First {
-            sched.unseeded = false;
+            sched.creation_undelivered = false;
         }
-        let (entry, framed): (&mut Entry, Option<Readers>) = sched.open_entry(window);
+        let (entry, framed): (&mut OpenEntry, Option<Readers>) = sched.open_entry(window);
         entry.due.insert(match kind {
             Seed::First => RunReason::FIRST,
             Seed::Rerun => RunReason::FORCE,
@@ -582,13 +598,13 @@ pub(super) fn seed_reflow(
 ) -> bool {
     let header: &Header = node.header();
     let created: Option<Readers> = {
-        let mut guard: SchedGuard<'_> = header.lock_sched();
-        let sched: &mut Sched = &mut guard;
+        let mut guard: SchedulingLockGuard<'_> = header.lock_scheduling();
+        let sched: &mut SchedulingState = &mut guard;
         if header.is_ghost() {
             return false;
         }
         let cut: bool = chain.contains(header.writer);
-        let (entry, framed): (&mut Entry, Option<Readers>) = sched.open_entry(window);
+        let (entry, framed): (&mut OpenEntry, Option<Readers>) = sched.open_entry(window);
         entry.due.insert(RunReason::REFLOW);
         entry.carry = entry.carry.max(stamp);
         entry.writers.union(chain);
@@ -603,7 +619,7 @@ pub(super) fn seed_reflow(
 
 /// Holds a seeded entry whose children are still to be framed: framing comes after the node's lock
 /// is released, and a run taking the entry before then would release children not waiting yet.
-fn hold(entry: &mut Entry, framed: Option<Readers>) -> Option<Readers> {
+fn hold(entry: &mut OpenEntry, framed: Option<Readers>) -> Option<Readers> {
     let framed: Option<Readers> = framed.filter(|readers: &Readers| !readers.is_empty());
     if framed.is_some() {
         entry.due.insert(RunReason::FRAMING);
@@ -622,7 +638,7 @@ fn frame_held(
         return false;
     };
     frame(header, &readers, window, work);
-    work.keep.extend(readers.into_iter().map(|(child, _): (NodeRef, SubNode)| child));
+    work.drop_after_unlock.extend(readers.into_iter().map(|(child, _): (NodeRef, SubNode)| child));
     true
 }
 
@@ -635,7 +651,7 @@ mod tests {
     use crate::engine::fixtures::source_with;
     use crate::engine::fixtures::{SITE, source};
     use crate::engine::graph::ids::{self, RunId};
-    use crate::engine::graph::sched::run_slot::RunSlot;
+    use crate::engine::graph::scheduling::run_slot::RunSlot;
     use crate::engine::graph::scope::Scope;
     use crate::engine::run::control::RunControl;
     use crate::expand::capture::Captured;
@@ -647,7 +663,7 @@ mod tests {
     }
 
     /// Fails `header` through `causes` and says how many failures it logged.
-    fn fail(header: &Header, sched: &mut Sched, causes: &[&Arc<Failure>]) -> usize {
+    fn fail(header: &Header, sched: &mut SchedulingState, causes: &[&Arc<Failure>]) -> usize {
         let mut work: AfterUnlock = AfterUnlock::default();
         fail_by_parents(
             header,
@@ -665,7 +681,7 @@ mod tests {
         let node: SourceHandle<u32> = source();
         let erased: NodeRef = node.node.erased();
         let header: &Header = erased.header();
-        let mut sched: Box<Sched> = Sched::with_run_state();
+        let mut sched: Box<SchedulingState> = SchedulingState::with_run_state();
         let (a, b): (Arc<Failure>, Arc<Failure>) = (cause("a"), cause("b"));
         assert_eq!(fail(header, &mut sched, &[&a]), 1);
         let first: Arc<Failure> = header.error().expect("failed");
@@ -722,10 +738,11 @@ mod tests {
         let erased: NodeRef = node.node.erased();
         let header: &Header = erased.header();
         let scope: Arc<Scope> = Scope::new();
-        let (s1, s2, s3, s4): (Stamp, Stamp, Stamp, Stamp) = (ids::stamp(), ids::stamp(), ids::stamp(), ids::stamp());
+        let (s1, s2, s3, s4): (Stamp, Stamp, Stamp, Stamp) =
+            (ids::next_stamp(), ids::next_stamp(), ids::next_stamp(), ids::next_stamp());
         header.version.store(s3, Ordering::SeqCst);
         let carried = |newest: Stamp, carry: Stamp| -> Stamp {
-            let mut entry: Entry = Entry::new(PropagationWindow::root(&scope));
+            let mut entry: OpenEntry = OpenEntry::new(PropagationWindow::root(&scope));
             (entry.newest, entry.carry) = (newest, carry);
             entry_carry(header, &entry)
         };
@@ -742,17 +759,17 @@ mod tests {
         let partial: SourceHandle<u32> = source();
         let (whole, partial): (NodeRef, NodeRef) = (whole.node.erased(), partial.node.erased());
         let scope: Arc<Scope> = Scope::new();
-        let entry = |sched: &mut Sched, due: RunReason, waiting: bool| {
-            let mut entry: Entry = Entry::new(PropagationWindow::root(&scope));
+        let entry = |sched: &mut SchedulingState, due: RunReason, waiting: bool| {
+            let mut entry: OpenEntry = OpenEntry::new(PropagationWindow::root(&scope));
             entry.due = due;
             if waiting {
-                entry.waiting.add(0);
+                entry.owed_releases.add(0);
             }
             let id: PropagationWindowId = entry.window.id;
             sched.body_run_state().entries.get_or_insert_with(id, || entry);
         };
-        let run = |node: &NodeRef, setup: &dyn Fn(&mut Sched)| -> (usize, bool) {
-            let mut sched: Box<Sched> = Sched::with_run_state();
+        let run = |node: &NodeRef, setup: &dyn Fn(&mut SchedulingState)| -> (usize, bool) {
+            let mut sched: Box<SchedulingState> = SchedulingState::with_run_state();
             setup(&mut sched);
             let mut work: AfterUnlock = AfterUnlock::default();
             queue_whole(node, &mut sched, &mut work);
@@ -761,21 +778,21 @@ mod tests {
             drain(work);
             (started, sched.queued)
         };
-        let ready = |s: &mut Sched| entry(s, RunReason::RUNNABLE, false);
+        let ready = |s: &mut SchedulingState| entry(s, RunReason::RUNNABLE, false);
         assert_eq!(run(&whole, &ready), (1, true), "a propagation window ready");
         assert_eq!(run(&partial, &ready), (0, false), "a node that runs on partial batches starts as it is ready");
-        assert_eq!(run(&whole, &|_: &mut Sched| {}), (0, false), "nothing ready");
+        assert_eq!(run(&whole, &|_: &mut SchedulingState| {}), (0, false), "nothing ready");
         assert_eq!(
-            run(&whole, &|s: &mut Sched| entry(s, RunReason::FIRST, false)),
+            run(&whole, &|s: &mut SchedulingState| entry(s, RunReason::FIRST, false)),
             (0, false),
             "a propagation window not decided"
         );
         assert_eq!(
-            run(&whole, &|s: &mut Sched| {
+            run(&whole, &|s: &mut SchedulingState| {
                 ready(s);
-                s.body_run_state().run = Some(RunSlot {
+                s.body_run_state().run_in_flight = Some(RunSlot {
                     id: RunId::NONE,
-                    shared: Arc::new(RunControl::new(Arc::downgrade(&whole), None, Scope::new())),
+                    control: Arc::new(RunControl::new(Arc::downgrade(&whole), None, Scope::new())),
                     served: ServedList::new(),
                     restart: false,
                     protected: false,
@@ -785,19 +802,19 @@ mod tests {
             "a run in flight"
         );
         assert_eq!(
-            run(&whole, &|s: &mut Sched| {
+            run(&whole, &|s: &mut SchedulingState| {
                 ready(s);
                 s.queued = true;
             }),
             (0, true),
             "a run queued"
         );
-        let waiting = |s: &mut Sched| {
+        let waiting = |s: &mut SchedulingState| {
             ready(s);
             entry(s, RunReason::empty(), true);
         };
         assert_eq!(run(&whole, &waiting), (0, false), "a propagation window still on its way");
-        let given_up = |s: &mut Sched| {
+        let given_up = |s: &mut SchedulingState| {
             waiting(s);
             s.body_run_state().whole_deferred = WHOLE_PROPAGATION_WINDOWS_BOUND;
         };
@@ -806,12 +823,12 @@ mod tests {
 
     /// Opens an entry of a new propagation window in `sched`, with what makes its node due and the newest change it
     /// saw.
-    fn open(sched: &mut Sched, due: RunReason, newest: Stamp, waiting: bool) -> PropagationWindowId {
-        let mut entry: Entry = Entry::new(PropagationWindow::root(&Scope::new()));
+    fn open(sched: &mut SchedulingState, due: RunReason, newest: Stamp, waiting: bool) -> PropagationWindowId {
+        let mut entry: OpenEntry = OpenEntry::new(PropagationWindow::root(&Scope::new()));
         entry.due = due;
         entry.newest = newest;
         if waiting {
-            entry.waiting.add(0);
+            entry.owed_releases.add(0);
         }
         let id: PropagationWindowId = entry.window.id;
         sched.body_run_state().entries.get_or_insert_with(id, || entry);
@@ -821,7 +838,7 @@ mod tests {
     fn a_run(node: &NodeRef) -> RunSlot {
         RunSlot {
             id: RunId::NONE,
-            shared: Arc::new(RunControl::new(Arc::downgrade(node), None, Scope::new())),
+            control: Arc::new(RunControl::new(Arc::downgrade(node), None, Scope::new())),
             served: ServedList::new(),
             restart: false,
             protected: false,
@@ -838,18 +855,18 @@ mod tests {
         input_node.header().fail(Failure::new("parent", SITE));
         assert!(input_node.header().stabilize().is_some());
         for restarting in [false, true] {
-            let mut sched: Box<Sched> = Sched::with_run_state();
+            let mut sched: Box<SchedulingState> = SchedulingState::with_run_state();
             let window: PropagationWindowId = open(&mut sched, RunReason::FIRST, Stamp::NONE, false);
             let mut slot: RunSlot = a_run(&node);
             slot.restart = restarting;
-            sched.body_run_state().run = Some(slot);
+            sched.body_run_state().run_in_flight = Some(slot);
             let mut work: AfterUnlock = AfterUnlock::default();
             assert!(!decide(&node, &mut sched, window, &mut work));
             assert!(
                 sched.failed_by_parents && sched.body_run_state().entries.get(&window).is_none(),
                 "failed, and its propagation window settled"
             );
-            assert!(sched.body_run_state().run.as_ref().expect("in flight").restart);
+            assert!(sched.body_run_state().run_in_flight.as_ref().expect("in flight").restart);
             assert_eq!(work.wakes.len(), usize::from(!restarting), "woken to restart only if it was not restarting");
             work.wakes.clear();
             drain(work);
@@ -872,7 +889,7 @@ mod tests {
             (false, Stamp::NONE, false, false),
         ] {
             node.header().fail(Failure::new("was failed", SITE));
-            let mut sched: Box<Sched> = Sched::with_run_state();
+            let mut sched: Box<SchedulingState> = SchedulingState::with_run_state();
             (sched.failed_by_parents, sched.body_run_state().ran_at) = (by_parents, ran_at);
             let window: PropagationWindowId = open(&mut sched, RunReason::empty(), Stamp::NONE, false);
             let mut work: AfterUnlock = AfterUnlock::default();
@@ -897,9 +914,9 @@ mod tests {
     fn a_change_no_newer_than_the_start_of_the_last_run_does_not_make_a_node_due() {
         let input: SourceHandle<u32> = source();
         let node: NodeRef = input.node.erased();
-        let at: Stamp = ids::stamp();
-        for (newest, due) in [(at, false), (ids::stamp(), true)] {
-            let mut sched: Box<Sched> = Sched::with_run_state();
+        let at: Stamp = ids::next_stamp();
+        for (newest, due) in [(at, false), (ids::next_stamp(), true)] {
+            let mut sched: Box<SchedulingState> = SchedulingState::with_run_state();
             sched.body_run_state().ran_at = at;
             let window: PropagationWindowId = open(&mut sched, RunReason::empty(), newest, false);
             let mut work: AfterUnlock = AfterUnlock::default();
@@ -915,21 +932,23 @@ mod tests {
     {
         let whole: SourceHandle<u32> = source_with(Policies::new().batches(batches::WHOLE));
         let node: NodeRef = whole.node.erased();
-        let decided = |sched: &mut Sched| -> (bool, usize) {
+        let decided = |sched: &mut SchedulingState| -> (bool, usize) {
             let window: PropagationWindowId = open(sched, RunReason::FIRST, Stamp::NONE, false);
             let mut work: AfterUnlock = AfterUnlock::default();
             let queued: bool = decide(&node, sched, window, &mut work);
             let bounded: usize = work
                 .diags
                 .iter()
-                .filter(|diag: &&Diag| matches!(diag, Diag::WholePropagationWindowsBound { .. }))
+                .filter(|diag: &&DiagnosticAfterUnlock| {
+                    matches!(diag, DiagnosticAfterUnlock::WholePropagationWindowsBound { .. })
+                })
                 .count();
             work.spawns.clear();
             drain(work);
             (queued, bounded)
         };
         // Another propagation window is still on its way: it waits, and counts it.
-        let mut sched: Box<Sched> = Sched::with_run_state();
+        let mut sched: Box<SchedulingState> = SchedulingState::with_run_state();
         open(&mut sched, RunReason::empty(), Stamp::NONE, true);
         assert_eq!(decided(&mut sched), (false, 0));
         assert_eq!(sched.body_run_state().whole_deferred, 1);
@@ -937,13 +956,13 @@ mod tests {
         sched.body_run_state().whole_deferred = WHOLE_PROPAGATION_WINDOWS_BOUND - 1;
         assert_eq!(decided(&mut sched), (true, 1));
         // Nothing is on its way: it runs, and counts nothing.
-        let mut sched: Box<Sched> = Sched::with_run_state();
+        let mut sched: Box<SchedulingState> = SchedulingState::with_run_state();
         assert_eq!(decided(&mut sched), (true, 0));
         assert_eq!(sched.body_run_state().whole_deferred, 0);
         // A run in flight is the one the propagation window waits for, and counts nothing.
-        let mut sched: Box<Sched> = Sched::with_run_state();
+        let mut sched: Box<SchedulingState> = SchedulingState::with_run_state();
         open(&mut sched, RunReason::empty(), Stamp::NONE, true);
-        sched.body_run_state().run = Some(a_run(&node));
+        sched.body_run_state().run_in_flight = Some(a_run(&node));
         assert_eq!(decided(&mut sched), (false, 0));
         assert_eq!(sched.body_run_state().whole_deferred, 0);
     }
@@ -993,7 +1012,7 @@ mod tests {
                 child.header().phase.fetch_or(phase::GHOST, Ordering::SeqCst);
             }
             let framed: Option<Readers> = frame_child(parent.header(), SubNode::NODE, &child, &window);
-            let opened: bool = child.header().lock_sched().body_run_state().entries.get(&window.id).is_some();
+            let opened: bool = child.header().lock_scheduling().body_run_state().entries.get(&window.id).is_some();
             assert_eq!(opened, !ghost_parent && !ghost_child, "parent a ghost: {ghost_parent}, child: {ghost_child}");
             assert_eq!(framed.is_some(), opened);
             // Not a parent of the other way round.
@@ -1017,7 +1036,7 @@ mod tests {
         let started: usize = work.spawns.len();
         work.spawns.clear();
         drain(work);
-        (started, child.header().lock_sched().body_run_state().entries.get(&window.id).is_some())
+        (started, child.header().lock_scheduling().body_run_state().entries.get(&window.id).is_some())
     }
 
     #[test]
@@ -1031,14 +1050,14 @@ mod tests {
         let (parent, child): (NodeRef, NodeRef) = (input.node.erased(), reader.node.erased());
         input.set(1);
         let newer: Stamp = parent.header().version.load(Ordering::SeqCst);
-        child.header().lock_sched().queued = false; // the write queued it
+        child.header().lock_scheduling().queued = false; // the write queued it
         assert_eq!(release(&parent, &child, &window(), newer, false), (1, true));
         // One its last run saw already opens nothing, and nor does no change at all.
-        child.header().lock_sched().body_run_state().ran_at = ids::stamp();
+        child.header().lock_scheduling().body_run_state().ran_at = ids::next_stamp();
         assert_eq!(release(&parent, &child, &window(), newer, false), (0, false));
         assert_eq!(release(&parent, &child, &window(), Stamp::NONE, false), (0, false));
         // A ghost is left to its disposal.
-        child.header().lock_sched().body_run_state().ran_at = Stamp::NONE;
+        child.header().lock_scheduling().body_run_state().ran_at = Stamp::NONE;
         child.header().phase.fetch_or(phase::GHOST, Ordering::SeqCst);
         assert_eq!(release(&parent, &child, &window(), newer, false), (0, false));
         drop(reader);
@@ -1064,14 +1083,14 @@ mod tests {
         drop(frame_child(parent.header(), SubNode::NODE, &child, &window));
         input.set(1);
         let newer: Stamp = parent.header().version.load(Ordering::SeqCst);
-        child.header().lock_sched().queued = false; // the write queued it
+        child.header().lock_scheduling().queued = false; // the write queued it
         assert_eq!(
             release(&parent, &child, &window, newer, false),
             (0, true),
             "it still waits for the counted release"
         );
         let entry_newest: Stamp =
-            child.header().lock_sched().body_run_state().entries.get(&window.id).expect("kept").newest;
+            child.header().lock_scheduling().body_run_state().entries.get(&window.id).expect("kept").newest;
         assert_eq!(entry_newest, newer, "and took the change");
         // Its writers join the entry's, though no change comes with them.
         let writer: crate::engine::graph::ids::WriterId = crate::engine::graph::ids::WriterId::node(parent.header().id);
@@ -1085,7 +1104,7 @@ mod tests {
         assert!(
             child
                 .header()
-                .lock_sched()
+                .lock_scheduling()
                 .body_run_state()
                 .entries
                 .get(&window.id)

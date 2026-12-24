@@ -52,17 +52,17 @@ PHASES: list[tuple[str, str]] = [
     ("sub-nodes", r"lithia::(engine::)?graph::sub_nodes::|lithia::access::|SubNodeStamps|SubNodeSet|(SubNodes|SubNodeRecord)>::(tell|stamp_for|boxed)"
                   r"|(Told|Stabilized)>::changed|lithia_bench::workloads::sub_nodes::differs"),
     ("lifetime and support", r"lithia::(engine::)?lifetime::|take_generation|KeyedSet>::(merge|drain_into)|wake_gated|link::standing"
-                             r"|Lineage|lineage|drop_glue::<lithia::(api::handle|handles)::|DropBatch"),
+                             r"|Lineage|lineage|drop_glue::<lithia::(api::handle|handles)::|DropBatch|DropGatherGuard"),
     ("propagation window tokens", r"lithia::(engine::)?graph::(epoch|propagation_window)::(PropagationWindow)?Tokens"
                                   r"|<lithia::(engine::)?graph::(epoch::Epoch|propagation_window::PropagationWindow)>::(close|open|sub)|fast_path::close_later"
                                   r"|SmallVec<\[\(alloc::sync::Arc<lithia::(engine::)?graph::(epoch::Epoch|propagation_window::PropagationWindow)>, u32\); 2\]>"),
     ("flush and scope wait", r"lithia::api::(free::)?flush|Scope>::wait_settled|wait_subtree|tokio::sync::notify"),
-    ("write: delivery and framing walk", r"(handles|api::handle)::(SourceNode|SourceHandle)<.*>>::(set|modify|try_modify|update)|(Node|Place)<.*?>>::write|deliver::deliver_outside|deliver::deliver$"
-                                         r"|deliver::deliver_into|propagate::frame|Sched>::open_entry|deliver::deliver_framed|frame_child"
+    ("write: delivery and framing walk", r"(handles|api::handle)::(SourceNode|SourceHandle)<.*>>::(set|modify|try_modify|update)|(Node|Place|ValueLocation)<.*?>>::write|deliver::deliver_outside|deliver::deliver$"
+                                         r"|deliver::deliver_into|propagate::frame|(Sched|SchedulingStateRecord<.*?>)>::open_entry|deliver::deliver_framed|frame_child"
                                          r"|wave_under_way|chain_root|written_children|upgrade_nodes|upgrade_sorted"),
     ("value storage and equality", r"Node<.*?>>::publish|Node<.*?>>::commit|Displaced|arc_swap|read_or_panic|Readable|ArcCell|stamp_version"),
     ("run end", r"lifecycle::finalize|lifecycle::end_first_poll|lifecycle::end_poll"),
-    ("run start", r"lifecycle::start_run|lifecycle::begin_run|Entries>::take_where"),
+    ("run start", r"lifecycle::start_run|lifecycle::begin_run|(Entries|OpenEntriesByPropagationWindow)>::take_where"),
     ("releases and decide", r"propagate::release_children|propagate::decide|propagate::settle|propagate::evaluate"
                             r"|propagate::join_run|parents_changed_since|address_releases|release_or_fold|deliver_children|entry_carry|carry_published"),
     ("delivery after a poll", r"lifecycle::after_poll"),

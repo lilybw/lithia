@@ -115,7 +115,7 @@ impl Drop for Captured {
                 & !crate::engine::lifetime::support::RISING;
             debug_assert!(before > 0, "lithia: a moved handle dropped an anchor it did not hold");
             if before == 1 {
-                crate::engine::lifetime::support::counts::raise_fallen(node);
+                crate::engine::lifetime::support::counts::note_last_anchor_fell(node);
             }
         }
     }

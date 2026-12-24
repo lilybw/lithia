@@ -11,13 +11,13 @@ use tokio::runtime::Handle;
 
 use crate::access::sub_nodes::SubNode;
 use crate::api::options::Policies;
-use crate::engine::graph::ids::{Atomic, NodeId, RunId, Stamp, WriterId};
+use crate::engine::graph::ids::{AtomicBitsCell, NodeId, RunId, Stamp, WriterId};
 use crate::engine::graph::keyed::Key;
 use crate::engine::graph::lineage::Lineage;
 #[allow(unused_imports)]
 use crate::engine::graph::node::{ChangeSender, ChangeSeq, Children, NodeRef, Parents, Readers, WeakNodeRef};
 use crate::engine::graph::parts::{AsyncBlock, Edge, HeaderTail, Inputs, Keyed, Outputs};
-use crate::engine::graph::sched::{Sched, SchedGuard};
+use crate::engine::graph::scheduling::{SchedulingLockGuard, SchedulingState};
 use crate::engine::graph::scope::Scope;
 use crate::engine::graph::sub_nodes::SubNodeStamps;
 use crate::{Failure, Site};
@@ -44,15 +44,15 @@ pub(crate) struct HeaderRecord<T: ?Sized> {
     pub(crate) site: &'static Site,
     /// The options that shape its behaviour; part of a keyed node's identity.
     pub(crate) shape: Policies,
-    pub(crate) version: Atomic<Stamp>,
+    pub(crate) version: AtomicBitsCell<Stamp>,
     pub(crate) phase: AtomicU32,
     /// Its latest failure, held until its next success, whatever its state; changed only under its lock, with
     /// the `ERRORED` bit (spec §3.4).
     pub(crate) error: ArcCell<Failure>,
     /// Id of the current run; stale items are discarded.
-    pub(crate) runs: Atomic<RunId>,
+    pub(crate) current_run: AtomicBitsCell<RunId>,
     /// Serializes writers; never poisons.
-    pub(crate) write: Mutex<()>,
+    pub(crate) write_lock: Mutex<()>,
     /// Its state and error stamps, what it stabilized, and the stamps of the parts a crate gives it; `version` is the
     /// newest change of its own value or a part, and a host-node's outputs keep their own stamps (spec §7.6).
     pub(crate) stamps: Arc<crate::engine::graph::sub_nodes::SubNodeStamps>,
@@ -86,27 +86,27 @@ pub(crate) struct HeaderRecord<T: ?Sized> {
 pub(crate) type Header = HeaderRecord<dyn HeaderTail>;
 
 /// Where a node's chain of single parents begins: a write there may go unframed (spec §7.2, Framing).
-pub(crate) enum ChainRoot {
+pub(crate) enum Chain {
     /// It has no parents.
-    Own,
+    Root,
     /// Its one parent's chain begins at this node.
-    Of(WeakNodeRef),
+    Link(WeakNodeRef),
     /// It has two edges or `batches: WHOLE`: no unframed write reaches it.
-    Joined,
+    Unchained,
 }
 
-impl ChainRoot {
+impl Chain {
     /// The chain root of a node with `parents`, sorted and distinct, which `joins` where it has two edges or `batches:
     /// WHOLE`.
-    pub(crate) fn of(parents: &[NodeRef], joins: bool) -> ChainRoot {
+    pub(crate) fn of(parents: &[NodeRef], joins: bool) -> Chain {
         match parents {
-            [] => ChainRoot::Own,
+            [] => Chain::Root,
             [parent] if !joins => match parent.header().chain_root() {
-                ChainRoot::Own => ChainRoot::Of(Arc::downgrade(parent)),
-                ChainRoot::Of(root) => ChainRoot::Of(root.clone()),
-                ChainRoot::Joined => ChainRoot::Joined,
+                Chain::Root => Chain::Link(Arc::downgrade(parent)),
+                Chain::Link(root) => Chain::Link(root.clone()),
+                Chain::Unchained => Chain::Unchained,
             },
-            _ => ChainRoot::Joined,
+            _ => Chain::Unchained,
         }
     }
 }
@@ -114,9 +114,9 @@ impl ChainRoot {
 /// The node `node`'s chain begins at, if one does and it is alive.
 pub(crate) fn chain_root(node: &NodeRef) -> Option<NodeRef> {
     match node.header().chain_root() {
-        ChainRoot::Own => Some(node.clone()),
-        ChainRoot::Of(root) => root.upgrade(),
-        ChainRoot::Joined => None,
+        Chain::Root => Some(node.clone()),
+        Chain::Link(root) => root.upgrade(),
+        Chain::Unchained => None,
     }
 }
 
@@ -128,10 +128,10 @@ pub(crate) fn wave_under_way(node: &NodeRef) -> bool {
     // causes has opened its child's entry (spec §11.4 step 6), so no part of the write is missed.
     chain_root(node).is_some_and(|root: NodeRef| {
         root.header()
-            .lock_sched()
+            .lock_scheduling()
             .waves()
             .iter()
-            .any(|wave: &crate::engine::graph::sched::waves::Wave| wave.under_way().is_some())
+            .any(|wave: &crate::engine::graph::scheduling::waves::Wave| wave.under_way().is_some())
     })
 }
 
@@ -147,11 +147,11 @@ pub(crate) struct Sustainers {
     /// Self-reference while support holds the node.
     pub(crate) support: Mutex<Option<NodeRef>>,
     /// Support edges into the node from supported nodes, as a signed count (spec §10.1).
-    pub(crate) edges: AtomicU64,
+    pub(crate) support_edges: AtomicU64,
     /// Parents that block the node: scoped or blocked, with no outside handle (spec §10.2); signed.
-    pub(crate) blocked: AtomicU64,
+    pub(crate) blocking_parents: AtomicU64,
     /// `crate::engine::lifetime::support::flags`: whether it is supported and blocks, and its loop marks.
-    pub(crate) flags: AtomicU32,
+    pub(crate) support_flags: AtomicU32,
     /// The trial that has claimed the node, for an increment to flag; a leaf lock (spec §10.1).
     pub(crate) trial: Mutex<Option<Arc<crate::engine::lifetime::support::trial::Trial>>>,
     /// Set by `.scoped()`: only the node's own handles support it.
@@ -161,13 +161,13 @@ pub(crate) struct Sustainers {
     /// Nodes whose bodies may write this node, made when the first registers: a word in every node for a list few
     /// nodes have.
     #[allow(clippy::box_collection)]
-    pub(crate) writers: Mutex<Option<Box<Vec<WeakNodeRef>>>>,
+    pub(crate) writing_nodes: Mutex<Option<Box<Vec<WeakNodeRef>>>>,
 }
 
 impl Sustainers {
     /// Appends to `out` the nodes whose bodies may write this node and are alive.
     pub(crate) fn live_writers_into(&self, out: &mut Vec<NodeRef>) {
-        if let Some(writers) = self.writers.lock().as_deref() {
+        if let Some(writers) = self.writing_nodes.lock().as_deref() {
             out.extend(writers.iter().filter_map(WeakNodeRef::upgrade));
         }
     }
@@ -222,12 +222,12 @@ impl<T: HeaderTail> HeaderRecord<T> {
             id,
             site,
             shape,
-            version: Atomic::new(Stamp::NONE),
+            version: AtomicBitsCell::new(Stamp::NONE),
             stamps,
             phase: AtomicU32::new(if pending { phase::PENDING | phase::STABILIZED_PENDING } else { 0 }),
             error: ArcCell::new(None),
-            runs: Atomic::new(RunId::NONE),
-            write: Mutex::new(()),
+            current_run: AtomicBitsCell::new(RunId::NONE),
+            write_lock: Mutex::new(()),
             writer,
             scope,
             runtime,
@@ -242,13 +242,13 @@ impl<T: HeaderTail> HeaderRecord<T> {
                 anchors: AtomicUsize::new(1),
                 captured: AtomicUsize::new(0),
                 support: Mutex::new(None),
-                edges: AtomicU64::new(0),
-                blocked: AtomicU64::new(0),
-                flags: AtomicU32::new(flags),
+                support_edges: AtomicU64::new(0),
+                blocking_parents: AtomicU64::new(0),
+                support_flags: AtomicU32::new(flags),
                 trial: Mutex::new(None),
                 scoped: AtomicBool::new(false),
                 supportable,
-                writers: Mutex::new(None),
+                writing_nodes: Mutex::new(None),
             },
             diag: crate::engine::diag::DiagState::new(warn_first_run),
             parts,
@@ -259,8 +259,8 @@ impl<T: HeaderTail> HeaderRecord<T> {
 impl Header {
     /// The node's scheduling state's lock.
     #[inline]
-    fn sched(&self) -> &Mutex<Sched> {
-        self.parts.sched()
+    fn scheduling(&self) -> &Mutex<SchedulingState> {
+        self.parts.scheduling()
     }
 
     /// Its edges to its parents, for a node with inputs: a derived node.
@@ -313,14 +313,14 @@ impl Header {
 
     /// Where its chain of single parents begins: its own, for a node without inputs (spec §7.2, Framing).
     #[inline]
-    pub(crate) fn chain_root(&self) -> &ChainRoot {
-        static OWN: ChainRoot = ChainRoot::Own;
+    pub(crate) fn chain_root(&self) -> &Chain {
+        static OWN: Chain = Chain::Root;
         self.inputs().map_or(&OWN, |inputs: &Inputs| &inputs.chain_root)
     }
 
     /// The nodes its body may write; none for a node without a body (spec §7.4).
     #[inline]
-    pub(crate) fn targets(&self) -> &[WeakNodeRef] {
+    pub(crate) fn write_targets(&self) -> &[WeakNodeRef] {
         self.parts.write_targets()
     }
 
@@ -467,13 +467,13 @@ impl Header {
         if let Some(lineage) = self.lineage() {
             return lineage.clone();
         }
-        let mut guard: SchedGuard<'_> = self.lock_sched();
+        let mut guard: SchedulingLockGuard<'_> = self.lock_scheduling();
         guard.creations_mut().root_lineage.get_or_insert_with(|| Lineage::root(self.writer)).clone()
     }
 
     /// Takes the node's scheduling lock (spec §11.4, step 1).
-    pub(crate) fn lock_sched(&self) -> SchedGuard<'_> {
-        SchedGuard::new(self.sched().lock())
+    pub(crate) fn lock_scheduling(&self) -> SchedulingLockGuard<'_> {
+        SchedulingLockGuard::new(self.scheduling().lock())
     }
 
     /// Records a failure as the node's error and enters `Failed`.
@@ -551,19 +551,19 @@ impl Header {
 
     /// The live edges to its sub-nodes that a change of `changed` reaches, pruning freed children (spec §7.6).
     pub(crate) fn readers(&self, changed: &crate::engine::graph::sub_nodes::SubNodesChanged) -> Readers {
-        let readers: Readers = self.lock_sched().readers(changed);
+        let readers: Readers = self.lock_scheduling().readers(changed);
         readers
     }
 
     /// Strong references to the live children, once each, pruning freed ones.
     pub(crate) fn subscribers(&self) -> Children {
-        let children: Children = self.lock_sched().children();
+        let children: Children = self.lock_scheduling().children();
         children
     }
 
     /// Removes a freed or disposed child from the subscriber list; whether it was the last one.
     pub(crate) fn unsubscribe(&self, child: NodeId) -> bool {
-        let mut guard: SchedGuard<'_> = self.lock_sched();
+        let mut guard: SchedulingLockGuard<'_> = self.lock_scheduling();
         guard.subscribers.remove(child) && guard.subscribers.is_empty()
     }
 

@@ -11,8 +11,8 @@ use crate::api::options::{KeyOption, Options};
 use crate::engine::graph::node::{BodyCode, BoxFut, NodeRef};
 use crate::engine::graph::outputs::{OutputCell, OutputCells, typed_cell};
 use crate::engine::graph::parts::{Body, NoBody, Outputs, chroma};
-use crate::engine::graph::place::Place;
-use crate::engine::run::emit::Sink;
+use crate::engine::graph::place::ValueLocation;
+use crate::engine::run::emit::EmitCollector;
 use crate::expand::capture::Captured;
 use crate::expand::create::{derived_node, source_node};
 use crate::expand::emitting::returned_last;
@@ -94,7 +94,7 @@ where
     let outputs: OutputCells = outputs_of(outputs());
     // Its emits land in the outputs' cells as they are made, before the node exists (spec §3.7 rule 4).
     let own: K = {
-        let _sink: Sink = Sink::creation(outputs.clone(), None);
+        let _sink: EmitCollector = EmitCollector::creation(outputs.clone(), None);
         body()
     };
     source_host_node(site, own, outputs, options, implicit)
@@ -149,7 +149,7 @@ where
 }
 
 /// The output cell `out` of the host-node `host` refers to.
-fn cell_of<K: NodeValue, T: NodeValue>(host: &Place<K>, out: Out<T>) -> (NodeRef, Arc<OutputCell<T>>) {
+fn cell_of<K: NodeValue, T: NodeValue>(host: &ValueLocation<K>, out: Out<T>) -> (NodeRef, Arc<OutputCell<T>>) {
     let erased: NodeRef = host.erased();
     let Some(index) = out.index() else { unreachable!("lithia: a node's own value is read by its own handle") };
     let cell: Arc<OutputCell<T>> = typed_cell(erased.header().outputs(), index);
@@ -160,12 +160,12 @@ fn cell_of<K: NodeValue, T: NodeValue>(host: &Place<K>, out: Out<T>) -> (NodeRef
 #[doc(hidden)]
 pub fn derived_out<K: NodeValue, T: NodeValue>(host: &DerivedHandle<K>, out: Out<T>) -> DerivedHandle<T> {
     let (erased, cell): (NodeRef, Arc<OutputCell<T>>) = cell_of(host.place(), out);
-    DerivedHandle::outside(&Place::Output(erased, cell))
+    DerivedHandle::outside(&ValueLocation::Output(erased, cell))
 }
 
 /// A handle to output `out` of the source host-node `host`; it keeps the host-node alive (spec §3.7 rule 1).
 #[doc(hidden)]
 pub fn source_out<K: NodeValue, T: NodeValue>(host: &SourceHandle<K>, out: Out<T>) -> SourceHandle<T> {
     let (erased, cell): (NodeRef, Arc<OutputCell<T>>) = cell_of(host.place(), out);
-    SourceHandle::outside(&Place::Output(erased, cell))
+    SourceHandle::outside(&ValueLocation::Output(erased, cell))
 }

@@ -10,15 +10,15 @@ use std::sync::Arc;
 use crate::NodeValue;
 use crate::access::sub_nodes::SubNode;
 use crate::api::options::Equals;
-use crate::engine::graph::header::{ChainRoot, HeaderInit, HeaderRecord};
-use crate::engine::graph::ids::{Atomic, NodeId, Stamp};
+use crate::engine::graph::header::{Chain, HeaderInit, HeaderRecord};
+use crate::engine::graph::ids::{AtomicBitsCell, NodeId, Stamp};
 use crate::engine::graph::keyed::{self, Key};
 use crate::engine::graph::node::{BodyAndComparator, BodySlot, Node, Parents, TypedNodeRef, WeakNodeRef};
 use crate::engine::graph::outputs::OutputCells;
-use crate::engine::graph::sched::{RunSchedule, Sched, SchedRecord};
+use crate::engine::graph::scheduling::{RunSchedule, SchedulingState, SchedulingStateRecord};
 use crate::engine::lifetime::handles::SharedLease;
 use crate::engine::sync::{Mutex, MutexGuard};
-use crate::engine::word::ValueCell;
+use crate::engine::value_cell::ValueCell;
 
 /// A part a node may have or lack: `PartPresent` holds it, `PartAbsent` takes no bytes, and a part of the syntax that
 /// holds itself, as `Inputs` does, is present by its type; constant per type. `let edges = tail.inputs.get();`
@@ -172,7 +172,7 @@ pub(crate) struct Inputs {
     /// node reading three sub-nodes of one parent has three edges to it (spec §7.6).
     pub(crate) edges: Box<[Edge]>,
     /// Where its chain of single parents begins; fixed, as its parents are.
-    pub(crate) chain_root: ChainRoot,
+    pub(crate) chain_root: Chain,
 }
 
 /// An edge to a parent: the parent, and the sub-node of it read, its own value unless the dependency names another.
@@ -204,7 +204,7 @@ impl InputsPart for NoInputs {
 /// The named outputs of a host-node: each output's cell, which holds its value and its change stamp, and the stamp of
 /// the host-node's own value, a sub-node apart from its outputs (spec §3.7, §7.6).
 pub(crate) struct Outputs {
-    pub(crate) own: Atomic<Stamp>,
+    pub(crate) own: AtomicBitsCell<Stamp>,
     pub(crate) cells: OutputCells,
 }
 
@@ -339,7 +339,7 @@ pub struct Keyed {
     /// The `key` option's value; set at creation, taken only as the node is freed.
     pub(crate) key: Option<Key>,
     /// What its body last captured, to compare a reclaiming creation against.
-    pub(crate) captured: Mutex<Option<keyed::Inputs>>,
+    pub(crate) captured: Mutex<Option<keyed::CapturedComparisonInputs>>,
     /// The value type, which a reclaiming creation's must match.
     pub(crate) value_type: TypeId,
 }
@@ -373,13 +373,13 @@ pub(crate) struct HeaderParts<Chroma: ChromaPart, Inputs: InputsPart, Outputs, K
     pub(crate) write_targets: Writes,
     pub(crate) block: Chroma::Block<Inputs>,
     /// The node's scheduling lock, whose state ends in its run state.
-    pub(crate) sched: Mutex<SchedRecord<RunState>>,
+    pub(crate) scheduling: Mutex<SchedulingStateRecord<RunState>>,
 }
 
 /// The parts that end a header, whichever they are: what `Header` reaches them through.
 pub(crate) trait HeaderTail: Send + Sync + 'static {
-    fn sched(&self) -> &Mutex<Sched>;
-    fn sched_mut(&mut self) -> &mut Sched;
+    fn scheduling(&self) -> &Mutex<SchedulingState>;
+    fn sched_mut(&mut self) -> &mut SchedulingState;
     /// Its edges to its parents, for a node with inputs.
     fn inputs(&self) -> Option<&Inputs>;
     /// Whether it has a body, which runs: a node without one is a plain source.
@@ -408,13 +408,13 @@ where
     RunState: OptionalPart<RunSchedule>,
 {
     #[inline]
-    fn sched(&self) -> &Mutex<Sched> {
-        &self.sched
+    fn scheduling(&self) -> &Mutex<SchedulingState> {
+        &self.scheduling
     }
 
     #[inline]
-    fn sched_mut(&mut self) -> &mut Sched {
-        self.sched.get_mut()
+    fn sched_mut(&mut self) -> &mut SchedulingState {
+        self.scheduling.get_mut()
     }
 
     #[inline]
@@ -466,7 +466,7 @@ pub(crate) struct PartsMadeOf<K: NodeValue> {
     pub(crate) inputs: Inputs,
     /// A host-node's outputs' cells, for a record with the part.
     pub(crate) outputs: OutputCells,
-    pub(crate) targets: Box<[WeakNodeRef]>,
+    pub(crate) write_targets: Box<[WeakNodeRef]>,
     /// The lease of an async source block's `move` captures.
     pub(crate) lease: Option<SharedLease>,
     /// A keyed node's key, for a record with the part.
@@ -479,28 +479,32 @@ impl<Chroma: ChromaPart, Inputs: InputsPart, Outputs: OutputsPart, Body: BodyPar
     /// The record made of `init` and `made`, behind its handle's pointer (spec §4.5, §5).
     #[inline]
     pub(crate) fn assemble(init: HeaderInit, made: PartsMadeOf<Body::Value>) -> TypedNodeRef<Body::Value> {
-        let PartsMadeOf { value, body, equals, inputs, outputs, targets, lease, keyed }: PartsMadeOf<Body::Value> =
-            made;
+        let PartsMadeOf { value, body, equals, inputs, outputs, write_targets, lease, keyed }: PartsMadeOf<
+            Body::Value,
+        > = made;
         // A node with a body is seeded once its creation is delivered (spec §11.4 step 7).
-        let unseeded: bool = <Body::RunState as OptionalPart<RunSchedule>>::is_present();
+        let creation_undelivered: bool = <Body::RunState as OptionalPart<RunSchedule>>::is_present();
         debug_assert!(
-            <Body::WriteTargets as OptionalPart<WriteTargets>>::is_present() || targets.is_empty(),
+            <Body::WriteTargets as OptionalPart<WriteTargets>>::is_present() || write_targets.is_empty(),
             "lithia: write targets for a node without a body"
         );
         debug_assert!(Outputs::is_present() || outputs.is_empty(), "lithia: outputs for a node without the part");
         let parts: HeaderParts<Chroma, Inputs, Outputs, Keyed, Body::WriteTargets, Body::RunState> = HeaderParts {
             inputs: OptionalPart::made(|| inputs),
             outputs: OptionalPart::made(|| crate::engine::graph::parts::Outputs {
-                own: Atomic::new(Stamp::NONE),
+                own: AtomicBitsCell::new(Stamp::NONE),
                 cells: outputs,
             }),
             keyed: OptionalPart::made(|| match keyed {
                 Some(keyed) => keyed,
                 None => unreachable!("lithia: a keyed record made without its key"),
             }),
-            write_targets: OptionalPart::made(|| WriteTargets(targets)),
+            write_targets: OptionalPart::made(|| WriteTargets(write_targets)),
             block: OptionalPart::made(|| AsyncBlock { lease: Mutex::new(lease) }),
-            sched: Mutex::new(SchedRecord::new(unseeded, OptionalPart::made(RunSchedule::new))),
+            scheduling: Mutex::new(SchedulingStateRecord::new(
+                creation_undelivered,
+                OptionalPart::made(RunSchedule::new),
+            )),
         };
         let node: Arc<Self> =
             Arc::new(Node { body: Body::new(value, body, equals), header: HeaderRecord::new(init, parts) });

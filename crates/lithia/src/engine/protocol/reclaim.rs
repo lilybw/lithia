@@ -14,12 +14,12 @@ use crate::NodeValue;
 use crate::api::options::{Equals, Policies};
 use crate::engine::context;
 use crate::engine::graph::header::Header;
-use crate::engine::graph::keyed::{Inputs, KeyDetector, has_key};
+use crate::engine::graph::keyed::{CapturedComparisonInputs, KeyDetector, has_key};
 use crate::engine::graph::node::{BodyAndComparator, BodySlot, NodeRef, TypedNodeRef};
 use crate::engine::graph::parts::Edge;
 use crate::engine::graph::parts::Keyed;
-use crate::engine::graph::place::Place;
-use crate::engine::graph::sched::{CreatorState, SchedGuard};
+use crate::engine::graph::place::ValueLocation;
+use crate::engine::graph::scheduling::{CreatorState, SchedulingLockGuard};
 use crate::engine::lifetime::handles::SharedLease;
 use crate::engine::lifetime::{drops, support};
 use crate::engine::protocol::{after_unlock, batch, lifecycle};
@@ -48,13 +48,13 @@ pub(crate) fn reclaim(key: KeyDetector<'_>, value_type: TypeId, shape: &Policies
     };
     loop {
         let (candidates, created): (Vec<NodeRef>, Vec<NodeRef>) = {
-            let guard: SchedGuard<'_> = header.lock_sched();
-            if guard.closed {
+            let guard: SchedulingLockGuard<'_> = header.lock_scheduling();
+            if guard.disposed {
                 return None;
             }
             match guard.creations.as_deref() {
                 Some(creations) => {
-                    (creations.holdover.bucket(hash, fits), creations.keyed.bucket(hash, |_: &Header| true))
+                    (creations.holdover.bucket(hash, fits), creations.keyed_nodes.bucket(hash, |_: &Header| true))
                 }
                 None => (Vec::new(), Vec::new()),
             }
@@ -65,8 +65,8 @@ pub(crate) fn reclaim(key: KeyDetector<'_>, value_type: TypeId, shape: &Policies
         let found: Option<NodeRef> = match chosen {
             None => None,
             Some(node) => {
-                let mut guard: SchedGuard<'_> = header.lock_sched();
-                if guard.closed {
+                let mut guard: SchedulingLockGuard<'_> = header.lock_scheduling();
+                if guard.disposed {
                     return None;
                 }
                 // A candidate gone meanwhile is looked for again.
@@ -74,7 +74,7 @@ pub(crate) fn reclaim(key: KeyDetector<'_>, value_type: TypeId, shape: &Policies
                 let Some(taken) = creations.holdover.take(hash, node.header().id) else {
                     continue;
                 };
-                creations.keyed.insert(taken.clone());
+                creations.keyed_nodes.insert(taken.clone());
                 Some(taken)
             }
         };
@@ -90,12 +90,12 @@ pub(crate) fn reclaim(key: KeyDetector<'_>, value_type: TypeId, shape: &Policies
 pub(crate) fn unclaim(node: &NodeRef) {
     let creator: Option<NodeRef> = creator();
     let released: Option<NodeRef> = creator.as_ref().and_then(|creator: &NodeRef| {
-        let mut guard: SchedGuard<'_> = creator.header().lock_sched();
+        let mut guard: SchedulingLockGuard<'_> = creator.header().lock_scheduling();
         guard.lose_creations();
         let removed: Option<NodeRef> = guard
             .creations
             .as_deref_mut()
-            .and_then(|creations: &mut CreatorState| creations.keyed.remove(node.header().id));
+            .and_then(|creations: &mut CreatorState| creations.keyed_nodes.remove(node.header().id));
         if let Some(removed) = removed.as_ref() {
             support::edges::creation_lost(removed.header());
         }
@@ -107,7 +107,7 @@ pub(crate) fn unclaim(node: &NodeRef) {
 }
 
 /// Its creator's run has reclaimed `node`, refreshed if need be: it may run again (spec §7.2).
-pub(crate) fn decided<K: NodeValue>(node: &TypedNodeRef<K>) {
+pub(crate) fn mark_decided<K: NodeValue>(node: &TypedNodeRef<K>) {
     node.header().set_undecided(false);
     let erased: NodeRef = node.clone();
     after_unlock::resume(&erased);
@@ -119,7 +119,7 @@ pub(crate) fn refresh<K: NodeValue>(
     node: &TypedNodeRef<K>,
     value: K,
     body: BodySlot<K>,
-    inputs: Inputs,
+    inputs: CapturedComparisonInputs,
     equals: Option<Equals<K>>,
     lease: Option<SharedLease>,
 ) {
@@ -131,7 +131,7 @@ pub(crate) fn refresh<K: NodeValue>(
     }
     if !header.has_body() {
         // A write the node's `equals` may still find equal; a ghost is left alone.
-        let _ = Place::Node(node.clone()).write(false, move |_: &K| value);
+        let _ = ValueLocation::Node(node.clone()).write(false, move |_: &K| value);
         inputs.release(runtime);
         return;
     }
@@ -141,13 +141,13 @@ pub(crate) fn refresh<K: NodeValue>(
             if header.is_async_source() {
                 // Overtakes the running block. Under the lock a run start takes its code and run id under, so a run
                 // that has the old block is overtaken, and one that takes the new block is not (spec §8).
-                header.runs.advance(Ordering::SeqCst);
+                header.current_run.advance(Ordering::SeqCst);
             }
             std::mem::replace(&mut code.body, body)
         }
         None => body,
     };
-    let old_inputs: Option<Inputs> = match header.keyed() {
+    let old_inputs: Option<CapturedComparisonInputs> = match header.keyed() {
         Some(keyed) => keyed.captured.lock().replace(inputs),
         None => Some(inputs),
     };
@@ -165,7 +165,7 @@ pub(crate) fn refresh<K: NodeValue>(
     }
     // A run the node owes already, gated until now, runs the new body: no rerun is needed for it.
     let owed: bool = header.is_derived()
-        && header.lock_sched().run_state().is_some_and(crate::engine::graph::sched::RunSchedule::owes_a_run);
+        && header.lock_scheduling().run_state().is_some_and(crate::engine::graph::scheduling::RunSchedule::owes_a_run);
     if !owed {
         batch::record_refresh(&erased);
     }

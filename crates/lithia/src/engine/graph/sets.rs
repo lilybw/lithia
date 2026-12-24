@@ -59,7 +59,7 @@ impl WriterSet {
 /// Releases parents still owe, as a bitmask over the node's parents: the first 64 inline, the rest and counts past
 /// one, which few entries need, in one box made only for them.
 #[derive(Clone, Debug, Default)]
-pub(crate) struct ParentMask {
+pub(crate) struct OwedParentReleases {
     low: u64,
     rest: Option<Box<MaskRest>>,
 }
@@ -72,9 +72,9 @@ struct MaskRest {
     more: Vec<(usize, u32)>,
 }
 
-impl ParentMask {
-    pub(crate) fn new() -> ParentMask {
-        ParentMask { low: 0, rest: None }
+impl OwedParentReleases {
+    pub(crate) fn new() -> OwedParentReleases {
+        OwedParentReleases { low: 0, rest: None }
     }
 
     fn rest(&mut self) -> &mut MaskRest {
@@ -182,7 +182,7 @@ mod tests {
 
     #[test]
     fn mask_grows_past_64() {
-        let mut mask: ParentMask = ParentMask::new();
+        let mut mask: OwedParentReleases = OwedParentReleases::new();
         assert!(mask.is_empty());
         mask.set(70);
         mask.set(1);
@@ -194,7 +194,7 @@ mod tests {
 
     #[test]
     fn mask_word_edges() {
-        let mut mask: ParentMask = ParentMask::new();
+        let mut mask: OwedParentReleases = OwedParentReleases::new();
         for index in [0usize, 63, 64, 127, 128, 200] {
             assert!(!mask.get(index));
             mask.set(index);
@@ -209,14 +209,14 @@ mod tests {
         mask.clear(500);
         mask.clear(200);
         assert!(mask.is_empty());
-        let mut fresh: ParentMask = ParentMask::new();
+        let mut fresh: OwedParentReleases = OwedParentReleases::new();
         fresh.set(5);
         assert!(fresh.rest.is_none());
     }
 
     #[test]
     fn mask_counts_repeated_releases() {
-        let mut mask: ParentMask = ParentMask::new();
+        let mut mask: OwedParentReleases = OwedParentReleases::new();
         assert!(!mask.take(3));
         mask.add(3);
         mask.add(3);
@@ -230,7 +230,7 @@ mod tests {
 
     #[test]
     fn mask_counts_each_parent_apart_and_ensure_owes_one() {
-        let mut mask: ParentMask = ParentMask::new();
+        let mut mask: OwedParentReleases = OwedParentReleases::new();
         for index in [3usize, 3, 5, 5] {
             mask.add(index);
         }

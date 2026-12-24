@@ -74,13 +74,13 @@ fn subtree_quiet(root: &NodeRef) -> bool {
         if closure.contains_key(&header.id) {
             continue;
         }
-        let reached: Vec<NodeRef> = header.lock_sched().trace.reached();
+        let reached: Vec<NodeRef> = header.lock_scheduling().trace.reached();
         stack.extend(header.subscribers());
         stack.extend(reached);
-        stack.extend(header.targets().iter().filter_map(WeakNodeRef::upgrade));
+        stack.extend(header.write_targets().iter().filter_map(WeakNodeRef::upgrade));
         closure.insert(header.id, node);
     }
     // A settled wave synchronizes with nothing a word's reader loads, so the nodes' locks come after.
     !closure.values().any(crate::engine::graph::header::wave_under_way)
-        && closure.values().all(|node: &NodeRef| node.header().lock_sched().is_quiet())
+        && closure.values().all(|node: &NodeRef| node.header().lock_scheduling().is_quiet())
 }

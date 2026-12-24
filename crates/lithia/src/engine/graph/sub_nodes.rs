@@ -7,7 +7,7 @@
 use crate::access::sub_nodes::SubNode;
 use crate::api::state::Failure;
 use crate::engine::graph::flicker::Stabilized;
-use crate::engine::graph::ids::{Atomic, Stamp};
+use crate::engine::graph::ids::{AtomicBitsCell, Stamp};
 use crate::engine::sync::{ArcCell, AtomicU32, Mutex};
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
@@ -65,7 +65,7 @@ pub(crate) fn change_for(changed: Stamp, since: Stamp, carry: Stamp, ran_at: Sta
 
 /// A node's stamp record, sized by `S`: its count of parts, the stabilized state and error, the state's and the
 /// error's change stamps, the newest of them, and the stamp of each part a crate gives it (spec §7.6).
-pub(crate) struct Slots<S: ?Sized> {
+pub(crate) struct StampRecord<S: ?Sized> {
     parts: u8,
     /// Held by a stabilization while it compares and records what is stabilized.
     pub(super) stabilized: Mutex<()>,
@@ -80,7 +80,7 @@ pub(crate) struct Slots<S: ?Sized> {
 
 /// The stamp record with its stamps unsized, so they share the `Arc`'s one allocation; a sub-node never
 /// changed holds `Stamp::NONE`.
-pub(crate) type SubNodeStamps = Slots<[Atomic<Stamp>]>;
+pub(crate) type SubNodeStamps = StampRecord<[AtomicBitsCell<Stamp>]>;
 
 /// The slots before the parts': the state's, the error's and the newest of the two.
 const BEFORE_PARTS: usize = 3;
@@ -93,10 +93,10 @@ const STABILIZED: usize = 2;
 
 /// The record built with `N` stamp slots, `N` at least those `parts` needs.
 fn sized<const N: usize>(parts: u8, stabilized: Stabilized) -> Arc<SubNodeStamps> {
-    let stamps: [Atomic<Stamp>; N] = std::array::from_fn(|_: usize| Atomic::new(Stamp::NONE));
+    let stamps: [AtomicBitsCell<Stamp>; N] = std::array::from_fn(|_: usize| AtomicBitsCell::new(Stamp::NONE));
     let stabilized_kind: AtomicU32 = AtomicU32::new(stabilized.word());
     let stabilized_error: ArcCell<Failure> = ArcCell::new(stabilized.error);
-    Arc::new(Slots {
+    Arc::new(StampRecord {
         parts,
         stabilized: Mutex::new(()),
         stabilized_kind,
@@ -130,7 +130,7 @@ impl SubNodeStamps {
     }
 
     /// The slot of `sub_node`'s stamp: the state's, the error's or a part's; none for another or a part it lacks.
-    fn slot(&self, sub_node: SubNode) -> Option<&Atomic<Stamp>> {
+    fn slot(&self, sub_node: SubNode) -> Option<&AtomicBitsCell<Stamp>> {
         match sub_node {
             SubNode::STATE => Some(&self.stamps[STATE]),
             SubNode::ERROR => Some(&self.stamps[ERROR]),
@@ -148,7 +148,7 @@ impl SubNodeStamps {
 
     /// The last change of `sub_node`, the state, the error or a part, or `Stamp::NONE`.
     pub(crate) fn stamp(&self, sub_node: SubNode) -> Stamp {
-        self.slot(sub_node).map_or(Stamp::NONE, |slot: &Atomic<Stamp>| slot.load(Ordering::Acquire))
+        self.slot(sub_node).map_or(Stamp::NONE, |slot: &AtomicBitsCell<Stamp>| slot.load(Ordering::Acquire))
     }
 
     /// Records `stamp` as the last change of the state or the error, `sub_node`, and as the newest stabilized stamp.
@@ -203,7 +203,7 @@ mod tests {
             assert!(versions.stamps.len() >= needed, "{parts} parts");
             // At the smallest of a few sizes that holds them: a larger one costs every such node its memory.
             assert!(versions.stamps.len() <= needed * 2, "{parts} parts in {} slots", versions.stamps.len());
-            let stamp: Stamp = crate::engine::graph::ids::stamp();
+            let stamp: Stamp = crate::engine::graph::ids::next_stamp();
             for index in 0..parts {
                 versions.set_part(SubNode::part(index), stamp);
             }
@@ -218,7 +218,7 @@ mod tests {
             assert!(
                 versions.stamps[needed..]
                     .iter()
-                    .all(|slot: &Atomic<Stamp>| { slot.load(Ordering::Relaxed) == Stamp::NONE })
+                    .all(|slot: &AtomicBitsCell<Stamp>| { slot.load(Ordering::Relaxed) == Stamp::NONE })
             );
         }
     }
@@ -226,9 +226,9 @@ mod tests {
     #[test]
     fn a_release_hands_a_reader_only_changes_it_brings_or_the_reader_has_not_seen() {
         let (one, two, three): (Stamp, Stamp, Stamp) = (
-            crate::engine::graph::ids::stamp(),
-            crate::engine::graph::ids::stamp(),
-            crate::engine::graph::ids::stamp(),
+            crate::engine::graph::ids::next_stamp(),
+            crate::engine::graph::ids::next_stamp(),
+            crate::engine::graph::ids::next_stamp(),
         );
         // The sub-node's change at `one`, not yet seen: handed over, though the release carries `two`.
         assert_eq!(change_for(one, one, two, Stamp::NONE), one);

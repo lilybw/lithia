@@ -11,10 +11,10 @@ use crate::engine::graph::ids::{NodeId, Stamp};
 use crate::engine::graph::node::{NodeRef, Readers};
 use crate::engine::graph::parts::Edge;
 use crate::engine::graph::propagation_window::{PropagationWindow, PropagationWindows};
-use crate::engine::graph::sched::entries::Entry;
-use crate::engine::graph::sched::run_slot::Served;
-use crate::engine::graph::sched::waves::Wave;
-use crate::engine::graph::sched::{Sched, SchedGuard};
+use crate::engine::graph::scheduling::entries::OpenEntry;
+use crate::engine::graph::scheduling::run_slot::ServedPropagationWindow;
+use crate::engine::graph::scheduling::waves::Wave;
+use crate::engine::graph::scheduling::{SchedulingLockGuard, SchedulingState};
 use crate::engine::graph::sets::WriterSet;
 use crate::engine::protocol::after_unlock::{AfterUnlock, drain};
 use crate::engine::protocol::propagate::{Carry, frame, release_children};
@@ -33,9 +33,9 @@ pub(crate) fn link(node: &NodeRef, parents: &[&NodeRef]) -> bool {
             continue;
         };
         let waves: Vec<(Wave, Readers)> = {
-            let mut guard: SchedGuard<'_> = root.header().lock_sched();
+            let mut guard: SchedulingLockGuard<'_> = root.header().lock_scheduling();
             if joins {
-                guard.solo = false;
+                guard.unframed_writes_allowed = false;
             }
             let waves: Vec<Wave> = guard.take_waves(None);
             with_readers(&mut guard, waves)
@@ -76,7 +76,7 @@ pub(super) fn reframe_for_seed(
         return Vec::new();
     };
     let waves: Vec<(Wave, Readers)> = {
-        let mut guard: SchedGuard<'_> = root.header().lock_sched();
+        let mut guard: SchedulingLockGuard<'_> = root.header().lock_scheduling();
         let waves: Vec<Wave> = guard.take_waves(Some(window.id));
         with_readers(&mut guard, waves)
     };
@@ -89,7 +89,7 @@ pub(super) fn reframe_for_seed(
 }
 
 /// Each wave with the edges its write reached: those to a sub-node it changed (spec §7.6).
-fn with_readers(sched: &mut Sched, waves: Vec<Wave>) -> Vec<(Wave, Readers)> {
+fn with_readers(sched: &mut SchedulingState, waves: Vec<Wave>) -> Vec<(Wave, Readers)> {
     waves
         .into_iter()
         .map(|wave: Wave| -> (Wave, Readers) {
@@ -104,7 +104,7 @@ fn link_entries(node: &NodeRef, parents: &[&NodeRef]) -> bool {
     let header: &Header = node.header();
     let weak: crate::engine::graph::node::WeakNodeRef = Arc::downgrade(node);
     let mut all_closed: bool = true;
-    let mut guard: SchedGuard<'_> = header.lock_sched();
+    let mut guard: SchedulingLockGuard<'_> = header.lock_scheduling();
     for parent in parents {
         let parent_header: &Header = parent.header();
         let edges: &[Edge] = header.edges();
@@ -112,13 +112,13 @@ fn link_entries(node: &NodeRef, parents: &[&NodeRef]) -> bool {
         let to_parent: &[Edge] = &edges
             [first..first + edges[first..].iter().take_while(|edge: &&Edge| edge.parent == parent_header.id).count()];
         let windows: PropagationWindows = {
-            let mut parent_guard: SchedGuard<'_> = parent_header.lock_sched();
-            let parent_sched: &mut Sched = &mut parent_guard;
-            all_closed &= parent_sched.closed;
+            let mut parent_guard: SchedulingLockGuard<'_> = parent_header.lock_scheduling();
+            let parent_sched: &mut SchedulingState = &mut parent_guard;
+            all_closed &= parent_sched.disposed;
             for edge in to_parent {
                 parent_sched.subscribers.insert(header.id, edge.sub_node, weak.clone());
             }
-            crate::engine::lifetime::support::edges::linked(header, parent_header);
+            crate::engine::lifetime::support::edges::count_parent_edge(header, parent_header);
             // An uncounted obligation releases this node anyway; the write's wave is framed again.
             // A plain source parent has no run state: no entry, run or handover to reach this node through.
             let mut list: PropagationWindows = PropagationWindows::new();
@@ -126,26 +126,26 @@ fn link_entries(node: &NodeRef, parents: &[&NodeRef]) -> bool {
                 list.extend(
                     runs.entries
                         .values()
-                        .filter(|entry: &&Entry| entry.framed)
-                        .map(|entry: &Entry| entry.window.clone()),
+                        .filter(|entry: &&OpenEntry| entry.children_counted)
+                        .map(|entry: &OpenEntry| entry.window.clone()),
                 );
-                let owed = |s: &&Served| !s.released && s.framed;
-                if let Some(slot) = &runs.run {
-                    list.extend(slot.served.iter().filter(owed).map(|s: &Served| s.window.clone()));
+                let owed = |s: &&ServedPropagationWindow| !s.released && s.children_counted;
+                if let Some(slot) = &runs.run_in_flight {
+                    list.extend(slot.served.iter().filter(owed).map(|s: &ServedPropagationWindow| s.window.clone()));
                 }
-                list.extend(runs.handover.iter().filter(owed).map(|s: &Served| s.window.clone()));
+                list.extend(runs.handover.iter().filter(owed).map(|s: &ServedPropagationWindow| s.window.clone()));
             }
             list
         };
         for window in windows {
-            let entry: &mut Entry = guard.body_run_state().entries.get_or_insert_with(window.id, || {
+            let entry: &mut OpenEntry = guard.body_run_state().entries.get_or_insert_with(window.id, || {
                 window.open_token();
-                Entry::new(window.clone())
+                OpenEntry::new(window.clone())
             });
             // One release per propagation window and edge: an entry and a run owing the window release once between
             // them.
             for index in first..first + to_parent.len() {
-                entry.waiting.ensure(index);
+                entry.owed_releases.ensure(index);
             }
         }
     }
@@ -172,14 +172,15 @@ pub(super) fn standing(node: &NodeRef, creator: Option<&NodeRef>) -> Standing {
         return Standing::Free;
     };
     let header: &Header = node.header();
-    let mut guard: SchedGuard<'_> = creator.header().lock_sched();
+    let mut guard: SchedulingLockGuard<'_> = creator.header().lock_scheduling();
     if !header.is_held() {
         return Standing::Free;
     }
     if header.is_ghost() || !guard.decides(header) {
         return Standing::Kept;
     }
-    let gated: &mut Vec<(NodeId, crate::engine::graph::node::WeakNodeRef)> = &mut guard.creations_mut().gated;
+    let gated: &mut Vec<(NodeId, crate::engine::graph::node::WeakNodeRef)> =
+        &mut guard.creations_mut().awaiting_creator_decision;
     if !gated.iter().any(|(id, _): &(NodeId, crate::engine::graph::node::WeakNodeRef)| *id == header.id) {
         gated.push((header.id, Arc::downgrade(node)));
     }
@@ -197,7 +198,7 @@ mod tests {
     /// A write of `root` delivered without framing in a new propagation window, whose window is under way while it
     /// lives.
     fn wave_in(root: &NodeRef, window: &Arc<PropagationWindow>, stamp: Stamp) {
-        root.header().lock_sched().add_wave(Wave {
+        root.header().lock_scheduling().add_wave(Wave {
             window: Arc::downgrade(window),
             id: window.id,
             stamp,
@@ -215,7 +216,7 @@ mod tests {
         let (root, child): (NodeRef, NodeRef) = (input.node.erased(), reader.node.erased());
         input.set(1);
         let stamp: Stamp = root.header().version.load(std::sync::atomic::Ordering::SeqCst);
-        child.header().lock_sched().queued = false;
+        child.header().lock_scheduling().queued = false;
         let window: Arc<PropagationWindow> = PropagationWindow::root(&Scope::new());
         // A seed landing in the propagation window takes the write's wave, and frames the reader under it.
         wave_in(&root, &window, stamp);
@@ -224,7 +225,7 @@ mod tests {
         assert_eq!(framed.len(), 1);
         assert_eq!((framed[0].1.len(), framed[0].2), (1, stamp));
         assert!(
-            child.header().lock_sched().body_run_state().entries.get(&window.id).is_some(),
+            child.header().lock_scheduling().body_run_state().entries.get(&window.id).is_some(),
             "the reader waits in the propagation window"
         );
         let again: Vec<(NodeRef, Readers, Stamp)> = reframe_for_seed(&child, &window, &mut work);
@@ -238,10 +239,10 @@ mod tests {
         let other: Arc<PropagationWindow> = PropagationWindow::root(&Scope::new());
         wave_in(&root, &other, stamp);
         let readers: Readers = root.header().readers(&SubNodesChanged::Every);
-        let wave: Wave = root.header().lock_sched().take_waves(Some(other.id)).pop().expect("the wave");
+        let wave: Wave = root.header().lock_scheduling().take_waves(Some(other.id)).pop().expect("the wave");
         reframe(&root, &readers, wave);
-        assert!(child.header().lock_sched().body_run_state().entries.get(&other.id).is_some());
-        assert!(child.header().lock_sched().queued, "released with the write's stamp");
+        assert!(child.header().lock_scheduling().body_run_state().entries.get(&other.id).is_some());
+        assert!(child.header().lock_scheduling().queued, "released with the write's stamp");
     }
 
     #[test]
@@ -251,10 +252,13 @@ mod tests {
         let _guard: tokio::runtime::EnterGuard<'_> = runtime.enter();
         let (a, b): (SourceHandle<u32>, SourceHandle<u32>) = (source(), source());
         let (a_node, b_node): (NodeRef, NodeRef) = (a.node.erased(), b.node.erased());
-        assert!(a_node.header().lock_sched().solo && b_node.header().lock_sched().solo);
+        assert!(
+            a_node.header().lock_scheduling().unframed_writes_allowed
+                && b_node.header().lock_scheduling().unframed_writes_allowed
+        );
         let (one, _runtime): (crate::api::handle::DerivedHandle<u32>, tokio::runtime::Runtime) =
             reader_with(&a, crate::api::options::resilience::COMPLETE);
-        assert!(a_node.header().lock_sched().solo, "a node of one parent leaves its root solo");
+        assert!(a_node.header().lock_scheduling().unframed_writes_allowed, "a node of one parent leaves its root solo");
         let two = crate::expand::create::derived(
             &crate::engine::fixtures::SITE,
             &[crate::expand::create::node_ref(&a), crate::expand::create::node_ref(&b)],
@@ -264,7 +268,11 @@ mod tests {
             crate::api::options::Options::new(crate::api::options::Policies::new()),
             |_: crate::expand::options::DefaultComparator<u32>| None,
         );
-        assert!(!a_node.header().lock_sched().solo && !b_node.header().lock_sched().solo, "a join does not");
+        assert!(
+            !a_node.header().lock_scheduling().unframed_writes_allowed
+                && !b_node.header().lock_scheduling().unframed_writes_allowed,
+            "a join does not"
+        );
         drop((one, two));
     }
 }

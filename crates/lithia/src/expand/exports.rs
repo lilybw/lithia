@@ -14,7 +14,7 @@ pub use crate::api::site::SiteCounter;
 pub use crate::api::sub_graph::{HandleViews, SubNodes, SubViews, SubtleIds};
 pub use crate::engine::graph::NODE_ALLOCATIONS;
 pub use crate::engine::graph::ids::NodeId;
-pub use crate::engine::graph::keyed::{Inputs, KeyedChangeDetector};
+pub use crate::engine::graph::keyed::{CapturedComparisonInputs, KeyedChangeDetector};
 pub use crate::expand::capture::{Captured, Capturing, ReadOnly};
 pub use crate::expand::create::{derived, derived_async, move_dep, node_ref, output, source, source_async};
 pub use crate::expand::emitting::{

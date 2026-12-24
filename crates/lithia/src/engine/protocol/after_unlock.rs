@@ -6,14 +6,14 @@
 use std::sync::Arc;
 
 use crate::Site;
-use crate::engine::diag::Diag;
+use crate::engine::diag::DiagnosticAfterUnlock;
 use crate::engine::graph::header::Header;
 use crate::engine::graph::ids::{NodeId, PropagationWindowId, Stamp};
 use crate::engine::graph::node::{NodeRef, Readers};
-use crate::engine::graph::propagation_window::{PropagationWindow, Tokens};
-use crate::engine::graph::sched::entries::{Entries, Entry};
-use crate::engine::graph::sched::run_slot::{RunSlot, Served};
-use crate::engine::graph::sched::{LetGo, RunSchedule, Sched, SchedGuard};
+use crate::engine::graph::propagation_window::{PropagationWindow, PropagationWindowTokens};
+use crate::engine::graph::scheduling::entries::{OpenEntriesByPropagationWindow, OpenEntry};
+use crate::engine::graph::scheduling::run_slot::{RunSlot, ServedPropagationWindow};
+use crate::engine::graph::scheduling::{LetGo, RunSchedule, SchedulingLockGuard, SchedulingState};
 use crate::engine::graph::sets::WriterSet;
 use crate::engine::protocol::propagate::{Carry, CutRerun, release_children, rerun_cut};
 use crate::engine::run::control::RunControl;
@@ -46,7 +46,7 @@ pub(crate) struct Release {
 
 impl Release {
     /// A run's record released as it stands, bringing the changes after `since`; `address_releases` fills in the edges.
-    pub(super) fn unaddressed(from: &NodeRef, record: &Served, since: Stamp) -> Release {
+    pub(super) fn unaddressed(from: &NodeRef, record: &ServedPropagationWindow, since: Stamp) -> Release {
         Release {
             from: from.clone(),
             readers: Readers::new(),
@@ -55,7 +55,7 @@ impl Release {
             since,
             writers: record.writers.clone(),
             origin: None,
-            uncounted: (!record.framed).then(|| record.window.clone()),
+            uncounted: (!record.children_counted).then(|| record.window.clone()),
         }
     }
 }
@@ -63,9 +63,9 @@ impl Release {
 /// Folds an unreleased record into its propagation window's open entry, whose close releases it, or else releases it
 /// now, bringing the changes after `since`; true if released, for `address_releases` to count.
 pub(super) fn release_or_fold(
-    entries: &mut Entries,
+    entries: &mut OpenEntriesByPropagationWindow,
     from: &NodeRef,
-    record: &Served,
+    record: &ServedPropagationWindow,
     since: Stamp,
     work: &mut AfterUnlock,
 ) -> bool {
@@ -73,7 +73,7 @@ pub(super) fn release_or_fold(
         Some(entry) => {
             entry.carry = entry.carry.max(record.carry);
             entry.writers.union(&record.writers);
-            entry.framed |= record.framed;
+            entry.children_counted |= record.children_counted;
             false
         }
         None => {
@@ -87,8 +87,8 @@ impl RunSlot {
     /// Marks the run in flight to restart and cancels it; the caller wakes it unless it is polling.
     pub(super) fn supersede(&mut self, site: &'static Site, work: &mut AfterUnlock) {
         self.restart = true;
-        self.shared.cancel();
-        work.diags.push(Diag::Superseded { site, run: self.id });
+        self.control.cancel();
+        work.diags.push(DiagnosticAfterUnlock::Superseded { site, run: self.id });
     }
 }
 
@@ -97,10 +97,10 @@ pub(crate) struct AfterUnlock {
     pub(super) releases: Vec<Release>,
     pub(super) spawns: Spawns,
     pub(super) wakes: Wakes,
-    pub(super) closes: Tokens,
-    pub(super) diags: Vec<Diag>,
+    pub(super) closes: PropagationWindowTokens,
+    pub(super) diags: Vec<DiagnosticAfterUnlock>,
     /// Strong references taken from weak lists, dropped only after every lock is released.
-    pub(super) keep: Vec<NodeRef>,
+    pub(super) drop_after_unlock: Vec<NodeRef>,
     /// Generations released by this step, let go of before its spawns.
     pub(super) released: Vec<NodeRef>,
     /// Created nodes their creator gated, to start again once it has moved on.
@@ -136,9 +136,9 @@ impl Default for AfterUnlock {
             releases: Vec::new(),
             spawns: Spawns::new(),
             wakes: Vec::new(),
-            closes: Tokens::new(),
+            closes: PropagationWindowTokens::new(),
             diags: Vec::new(),
-            keep: Vec::new(),
+            drop_after_unlock: Vec::new(),
             released: Vec::new(),
             resumes: Vec::new(),
             cut_reruns: Vec::new(),
@@ -166,29 +166,39 @@ impl AfterUnlock {
 
     /// Takes `sched`'s generation, let go of after the step's locks are released; what it lets go of takes back its
     /// creation edges now, under `sched`'s lock (H1 of `Lifetimes.tla`).
-    pub(super) fn take_generation(&mut self, sched: &mut Sched) {
+    pub(super) fn take_generation(&mut self, sched: &mut SchedulingState) {
         let let_go: LetGo = sched.take_generation(&mut self.released);
         crate::engine::lifetime::support::edges::creations_lost(&self.released, let_go);
     }
 
     /// Lets go of `sched`'s holdover after the step's locks are released, as `take_generation` does its generation.
-    pub(super) fn drain_holdover(&mut self, sched: &mut Sched) {
+    pub(super) fn drain_holdover(&mut self, sched: &mut SchedulingState) {
         let let_go: LetGo = sched.drain_holdover(&mut self.released);
         crate::engine::lifetime::support::edges::creations_lost(&self.released, let_go);
     }
 
     /// Holds `node` until the step's other references go, unless dropping it frees nothing.
-    pub(super) fn keep(&mut self, node: NodeRef) {
+    pub(super) fn drop_after_unlock(&mut self, node: NodeRef) {
         if Arc::strong_count(&node) == 1 {
-            self.keep.push(node);
+            self.drop_after_unlock.push(node);
         }
     }
 
     /// Whether no part holds anything or has a buffer, so that forgetting it frees nothing.
     fn allocates_nothing(&self) -> bool {
         // Every part is named, so a part added later does not compile until it is weighed here.
-        let AfterUnlock { releases, spawns, wakes, closes, diags, keep, released, resumes, cut_reruns, stabilized }: &AfterUnlock =
-            self;
+        let AfterUnlock {
+            releases,
+            spawns,
+            wakes,
+            closes,
+            diags,
+            drop_after_unlock,
+            released,
+            resumes,
+            cut_reruns,
+            stabilized,
+        }: &AfterUnlock = self;
         releases.capacity() == 0
             // Held inline, a run readied would be forgotten with it, as tokens would.
             && spawns.is_empty()
@@ -196,7 +206,7 @@ impl AfterUnlock {
             && wakes.capacity() == 0
             && closes.owns_nothing()
             && diags.capacity() == 0
-            && keep.capacity() == 0
+            && drop_after_unlock.capacity() == 0
             && released.capacity() == 0
             && resumes.capacity() == 0
             && cut_reruns.capacity() == 0
@@ -204,14 +214,24 @@ impl AfterUnlock {
     }
 
     fn is_drained(&self) -> bool {
-        let AfterUnlock { releases, spawns, wakes, closes, diags, keep, released, resumes, cut_reruns, stabilized }: &AfterUnlock =
-            self;
+        let AfterUnlock {
+            releases,
+            spawns,
+            wakes,
+            closes,
+            diags,
+            drop_after_unlock,
+            released,
+            resumes,
+            cut_reruns,
+            stabilized,
+        }: &AfterUnlock = self;
         releases.is_empty()
             && spawns.is_empty()
             && wakes.is_empty()
             && closes.is_empty()
             && diags.is_empty()
-            && keep.is_empty()
+            && drop_after_unlock.is_empty()
             && released.is_empty()
             && resumes.is_empty()
             && cut_reruns.is_empty()
@@ -235,11 +255,11 @@ impl Drop for AfterUnlock {
 
 /// Carries out gathered work: releases, spawns and wakes, then token closes.
 pub(crate) fn drain(work: AfterUnlock) {
-    drain_deferred(work).close();
+    drain_returning_tokens(work).close();
 }
 
 /// Like `drain`, but hands the token closes back to the caller.
-pub(crate) fn drain_deferred(mut work: AfterUnlock) -> Tokens {
+pub(crate) fn drain_returning_tokens(mut work: AfterUnlock) -> PropagationWindowTokens {
     // Most steps leave most parts empty; each runs only if it holds something, in the order below
     // (spec §11.4, step 1), so an empty step costs a few tests.
     if !work.releases.is_empty() {
@@ -250,7 +270,7 @@ pub(crate) fn drain_deferred(mut work: AfterUnlock) -> Tokens {
             for Release { from, readers, window, carry, since, writers, origin, uncounted } in batch.drain(..) {
                 let carry: Carry<'_> = Carry { stamp: carry, since, uncounted: uncounted.as_ref() };
                 release_children(from.header(), readers, window, carry, &writers, origin, &mut work);
-                work.keep(from);
+                work.drop_after_unlock(from);
             }
         }
         keep_spare(batch);
@@ -263,15 +283,15 @@ pub(crate) fn drain_deferred(mut work: AfterUnlock) -> Tokens {
     if !work.cut_reruns.is_empty() {
         for rerun in std::mem::take(&mut work.cut_reruns) {
             if let Some(window) = rerun.window.upgrade() {
-                window.on_settle(Box::new(move || rerun_cut(rerun)));
+                window.add_settle_hook(Box::new(move || rerun_cut(rerun)));
             }
         }
     }
-    if !(work.keep.is_empty() && work.released.is_empty()) {
+    if !(work.drop_after_unlock.is_empty() && work.released.is_empty()) {
         // The step's other references and its released generations go before its spawns,
         // so an idle old child released here is freed before its task exists.
         let _op: crate::engine::lifetime::op::Operation = crate::engine::lifetime::op::enter();
-        drop(std::mem::take(&mut work.keep));
+        drop(std::mem::take(&mut work.drop_after_unlock));
         crate::engine::lifetime::support::edges::release_generation(std::mem::take(&mut work.released));
     }
     if !(work.spawns.is_empty() && work.resumes.is_empty()) {
@@ -301,7 +321,7 @@ pub(crate) fn drain_deferred(mut work: AfterUnlock) -> Tokens {
             run.wake();
         }
     }
-    let closes: Tokens = std::mem::take(&mut work.closes);
+    let closes: PropagationWindowTokens = std::mem::take(&mut work.closes);
     progress::bump();
     if work.allocates_nothing() {
         // Drained, its tokens taken and no buffer made: dropping it would only test empty parts.
@@ -313,10 +333,11 @@ pub(crate) fn drain_deferred(mut work: AfterUnlock) -> Tokens {
 
 /// Queues a run of an idle node that has work left, as one its creator gated; true if it did.
 pub(super) fn queue_if_runnable(node: &NodeRef) -> bool {
-    let mut guard: SchedGuard<'_> = node.header().lock_sched();
+    let mut guard: SchedulingLockGuard<'_> = node.header().lock_scheduling();
     // A plain source has no run state, and nothing to run.
     let ready: bool = guard.run_state().is_some_and(|runs: &RunSchedule| {
-        runs.run.is_none() && (!runs.handover.is_empty() || runs.entries.values().any(|entry: &Entry| entry.is_ready()))
+        runs.run_in_flight.is_none()
+            && (!runs.handover.is_empty() || runs.entries.values().any(|entry: &OpenEntry| entry.is_ready()))
     });
     let queue: bool = ready && !guard.queued && !node.header().is_ghost();
     if queue {
@@ -335,15 +356,19 @@ pub(crate) fn resume(node: &NodeRef) {
 }
 
 /// Hands the nodes this creator gated to `work`, to start again; they gate again if it still decides them.
-pub(super) fn wake_gated(sched: &mut Sched, work: &mut AfterUnlock) {
+pub(super) fn wake_gated(sched: &mut SchedulingState, work: &mut AfterUnlock) {
     let Some(creations) = sched.creations.as_deref_mut() else {
         return;
     };
-    if creations.gated.is_empty() {
+    if creations.awaiting_creator_decision.is_empty() {
         return;
     }
-    work.resumes
-        .extend(creations.gated.drain(..).map(|(_, weak): (NodeId, crate::engine::graph::node::WeakNodeRef)| weak));
+    work.resumes.extend(
+        creations
+            .awaiting_creator_decision
+            .drain(..)
+            .map(|(_, weak): (NodeId, crate::engine::graph::node::WeakNodeRef)| weak),
+    );
 }
 
 #[cfg(test)]
@@ -354,7 +379,7 @@ mod tests {
     use crate::api::site::SiteCounter;
     use crate::engine::graph::ids::RunId;
     use crate::engine::graph::node::WeakNodeRef;
-    use crate::engine::graph::sched::run_slot::ServedList;
+    use crate::engine::graph::scheduling::run_slot::ServedList;
     use crate::engine::graph::scope::Scope;
     use crate::expand::options::DefaultComparator;
     use std::panic::AssertUnwindSafe;
@@ -427,7 +452,7 @@ mod tests {
             }
             work.release(self.release());
             work.wakes.extend(self.controls.iter().cloned());
-            work.keep.push(self.node());
+            work.drop_after_unlock.push(self.node());
             work.resumes.push(Arc::downgrade(&self.node()));
         }
 
@@ -501,8 +526,10 @@ mod tests {
             |work: &mut AfterUnlock, counted: &Counted| work.release(counted.release()),
             |work: &mut AfterUnlock, counted: &Counted| work.spawns.extend([counted.node(), counted.node()]),
             |work: &mut AfterUnlock, counted: &Counted| work.wakes.push(counted.controls[0].clone()),
-            |work: &mut AfterUnlock, _: &Counted| work.diags.push(Diag::Superseded { site: &SITE, run: RunId::NONE }),
-            |work: &mut AfterUnlock, counted: &Counted| work.keep.push(counted.node()),
+            |work: &mut AfterUnlock, _: &Counted| {
+                work.diags.push(DiagnosticAfterUnlock::Superseded { site: &SITE, run: RunId::NONE })
+            },
+            |work: &mut AfterUnlock, counted: &Counted| work.drop_after_unlock.push(counted.node()),
             |work: &mut AfterUnlock, counted: &Counted| work.released.push(counted.node()),
             |work: &mut AfterUnlock, counted: &Counted| work.resumes.push(Arc::downgrade(&counted.node())),
             |work: &mut AfterUnlock, counted: &Counted| {
@@ -520,7 +547,7 @@ mod tests {
             work.spawns.clear();
             work.wakes.clear();
             work.diags.clear();
-            work.keep.clear();
+            work.drop_after_unlock.clear();
             work.released.clear();
             work.resumes.clear();
             work.cut_reruns.clear();
@@ -548,9 +575,11 @@ mod tests {
             ),
             (
                 "diags",
-                Box::new(|work: &mut AfterUnlock| work.diags.push(Diag::Superseded { site: &SITE, run: RunId::NONE })),
+                Box::new(|work: &mut AfterUnlock| {
+                    work.diags.push(DiagnosticAfterUnlock::Superseded { site: &SITE, run: RunId::NONE })
+                }),
             ),
-            ("keep", Box::new(|work: &mut AfterUnlock| work.keep.push(counted.node()))),
+            ("keep", Box::new(|work: &mut AfterUnlock| work.drop_after_unlock.push(counted.node()))),
             ("released", Box::new(|work: &mut AfterUnlock| work.released.push(counted.node()))),
             ("resumes", Box::new(|work: &mut AfterUnlock| work.resumes.push(Arc::downgrade(&node)))),
             (
@@ -565,7 +594,9 @@ mod tests {
             ),
             (
                 "stabilized",
-                Box::new(|work: &mut AfterUnlock| work.stabilized(node.header(), crate::engine::graph::ids::stamp())),
+                Box::new(|work: &mut AfterUnlock| {
+                    work.stabilized(node.header(), crate::engine::graph::ids::next_stamp())
+                }),
             ),
         ];
         for (name, fill) in parts {
@@ -583,23 +614,23 @@ mod tests {
         let handle: SourceHandle<u32> = source();
         let shared: NodeRef = handle.node.erased();
         let mut work: AfterUnlock = AfterUnlock::default();
-        work.keep(shared.clone());
-        assert!(work.keep.is_empty(), "another reference holds it");
+        work.drop_after_unlock(shared.clone());
+        assert!(work.drop_after_unlock.is_empty(), "another reference holds it");
         drop((handle, shared));
         let only: NodeRef = source().node.erased();
         assert_eq!(Arc::strong_count(&only), 1, "the handle is gone");
-        work.keep(only);
-        assert_eq!(work.keep.len(), 1, "the step holds its last reference");
-        work.keep.clear();
+        work.drop_after_unlock(only);
+        assert_eq!(work.drop_after_unlock.len(), 1, "the step holds its last reference");
+        work.drop_after_unlock.clear();
         drain(work);
     }
 
     #[test]
     fn an_idle_node_with_work_left_is_queued_once_unless_it_is_a_ghost() {
-        use crate::engine::graph::sched::entries::{Entry, RunReason};
+        use crate::engine::graph::scheduling::entries::{OpenEntry, RunReason};
         let scope: Arc<Scope> = Scope::new();
-        let ready = |due: RunReason| -> Entry {
-            let mut entry: Entry = Entry::new(PropagationWindow::root(&scope));
+        let ready = |due: RunReason| -> OpenEntry {
+            let mut entry: OpenEntry = OpenEntry::new(PropagationWindow::root(&scope));
             entry.due = due;
             entry
         };
@@ -617,27 +648,27 @@ mod tests {
             let counted: Counted = Counted::new();
             let node: NodeRef = counted.node();
             {
-                let mut sched: SchedGuard<'_> = node.header().lock_sched();
+                let mut sched: SchedulingLockGuard<'_> = node.header().lock_scheduling();
                 sched.queued = queued;
                 if let Some(due) = due {
-                    let entry: Entry = ready(due);
+                    let entry: OpenEntry = ready(due);
                     let window: PropagationWindowId = entry.window.id;
                     sched.body_run_state().entries.get_or_insert_with(window, || entry);
                 }
                 if handover {
-                    sched.body_run_state().handover.push(Served {
+                    sched.body_run_state().handover.push(ServedPropagationWindow {
                         window: PropagationWindow::root(&scope),
                         writers: WriterSet::default(),
                         tokens: 0,
                         released: true,
                         carry: Stamp::NONE,
-                        framed: true,
+                        children_counted: true,
                     });
                 }
                 if run {
-                    sched.body_run_state().run = Some(RunSlot {
+                    sched.body_run_state().run_in_flight = Some(RunSlot {
                         id: RunId::NONE,
-                        shared: counted.controls[0].clone(),
+                        control: counted.controls[0].clone(),
                         served: ServedList::new(),
                         restart: false,
                         protected: false,
@@ -648,9 +679,9 @@ mod tests {
                 node.header().phase.fetch_or(crate::engine::graph::header::phase::GHOST, Ordering::SeqCst);
             }
             assert_eq!(queue_if_runnable(&node), queues, "{due:?} {handover} {run} {queued} {ghost}");
-            assert_eq!(node.header().lock_sched().queued, queued || queues);
-            let mut sched: SchedGuard<'_> = node.header().lock_sched();
-            sched.body_run_state().run = None;
+            assert_eq!(node.header().lock_scheduling().queued, queued || queues);
+            let mut sched: SchedulingLockGuard<'_> = node.header().lock_scheduling();
+            sched.body_run_state().run_in_flight = None;
             sched.body_run_state().entries = Default::default();
         }
     }
@@ -659,44 +690,44 @@ mod tests {
     fn the_nodes_a_creator_gated_are_handed_on_to_start_again() {
         let counted: Counted = Counted::new();
         let node: NodeRef = counted.node();
-        let mut sched: Box<Sched> = Sched::with_run_state();
+        let mut sched: Box<SchedulingState> = SchedulingState::with_run_state();
         let mut work: AfterUnlock = AfterUnlock::default();
         wake_gated(&mut sched, &mut work);
         assert!(work.resumes.is_empty());
-        sched.creations_mut().gated.push((node.header().id, Arc::downgrade(&node)));
+        sched.creations_mut().awaiting_creator_decision.push((node.header().id, Arc::downgrade(&node)));
         wake_gated(&mut sched, &mut work);
         assert_eq!(work.resumes.len(), 1);
-        assert!(sched.creations_mut().gated.is_empty());
+        assert!(sched.creations_mut().awaiting_creator_decision.is_empty());
         work.resumes.clear();
         drain(work);
     }
 
     #[test]
     fn an_unreleased_record_is_folded_into_its_open_entry_or_released_at_once() {
-        use crate::engine::graph::sched::entries::{Entries, Entry};
+        use crate::engine::graph::scheduling::entries::{OpenEntriesByPropagationWindow, OpenEntry};
         let counted: Counted = Counted::new();
         let node: NodeRef = counted.node();
-        let record = |framed: bool| -> Served {
-            Served {
+        let record = |children_counted: bool| -> ServedPropagationWindow {
+            ServedPropagationWindow {
                 window: counted.windows[0].clone(),
                 writers: WriterSet::default(),
                 tokens: 0,
                 released: false,
-                carry: crate::engine::graph::ids::stamp(),
-                framed,
+                carry: crate::engine::graph::ids::next_stamp(),
+                children_counted,
             }
         };
-        let mut entries: Entries = Entries::default();
+        let mut entries: OpenEntriesByPropagationWindow = OpenEntriesByPropagationWindow::default();
         let mut work: AfterUnlock = AfterUnlock::default();
         assert!(release_or_fold(&mut entries, &node, &record(true), Stamp::NONE, &mut work), "no entry: released");
         assert_eq!(work.releases.len(), 1);
-        let mut entry: Entry = Entry::new(counted.windows[0].clone());
-        entry.framed = false;
+        let mut entry: OpenEntry = OpenEntry::new(counted.windows[0].clone());
+        entry.children_counted = false;
         entries.get_or_insert_with(counted.windows[0].id, || entry);
-        let later: Served = record(true);
+        let later: ServedPropagationWindow = record(true);
         assert!(!release_or_fold(&mut entries, &node, &later, Stamp::NONE, &mut work), "an entry: folded");
-        let folded: &Entry = entries.get(&counted.windows[0].id).expect("kept");
-        assert_eq!((folded.framed, folded.carry), (true, later.carry), "it counts for the entry's release");
+        let folded: &OpenEntry = entries.get(&counted.windows[0].id).expect("kept");
+        assert_eq!((folded.children_counted, folded.carry), (true, later.carry), "it counts for the entry's release");
         assert_eq!(work.releases.len(), 1);
         work.releases.clear();
         drain(work);

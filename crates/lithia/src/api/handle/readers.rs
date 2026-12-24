@@ -15,13 +15,15 @@ use futures_core::stream::FusedStream;
 use crate::api::handle::changes::Changes;
 use crate::api::handle::{NodeHandle, Part, Readable};
 use crate::engine::graph::ids::NodeId;
-use crate::engine::lifetime::handles::{HandleCount, anchor_outside, drop_ref, new_ref, record_field, take_moved};
+use crate::engine::lifetime::handles::{
+    HandleAnchoring, anchor_outside, count_dropped_handle, count_new_handle, record_field, take_moved,
+};
 use crate::{DisposedError, Failure, Ref, State};
 
 /// What a reader holds: its node, the output its handle named, and how it counts, as an `Accessor` does (spec §10.1).
 struct Watch {
     handle: NodeHandle,
-    internal: HandleCount,
+    internal: HandleAnchoring,
     /// Whether it counts towards its node's life yet: one taken outside a capture counts once it is kept (spec §3.4).
     // The reader's own state: two threads keeping one reader at once count it once, whichever does.
     #[allow(clippy::disallowed_types)]
@@ -33,8 +35,8 @@ impl Watch {
     #[allow(clippy::disallowed_types)]
     fn new(handle: &NodeHandle, part: Part) -> Watch {
         let handle: NodeHandle = NodeHandle(handle.0.clone(), handle.1, part);
-        let internal: bool = new_ref(&handle, false);
-        Watch { handle, internal: HandleCount::new(internal), counted: std::sync::atomic::AtomicBool::new(true) }
+        let internal: bool = count_new_handle(&handle, false);
+        Watch { handle, internal: HandleAnchoring::new(internal), counted: std::sync::atomic::AtomicBool::new(true) }
     }
 
     /// A reader of `part` of `handle`'s node that counts once kept, so a read at once counts nothing; in a body's
@@ -43,8 +45,8 @@ impl Watch {
     fn lazy(handle: NodeHandle, part: Part) -> Watch {
         let handle: NodeHandle = NodeHandle(handle.0, handle.1, part);
         let counted: bool = crate::expand::capture::active();
-        let internal: bool = counted && new_ref(&handle, false);
-        Watch { handle, internal: HandleCount::new(internal), counted: std::sync::atomic::AtomicBool::new(counted) }
+        let internal: bool = counted && count_new_handle(&handle, false);
+        Watch { handle, internal: HandleAnchoring::new(internal), counted: std::sync::atomic::AtomicBool::new(counted) }
     }
 
     /// Counts the reader as the outside handle it was taken as, if it does not count yet: once it is polled or a
@@ -79,7 +81,7 @@ impl Drop for Watch {
     fn drop(&mut self) {
         if self.counted.load(std::sync::atomic::Ordering::Relaxed) {
             let anchoring: bool = self.anchoring();
-            drop_ref(&self.handle, &self.internal, anchoring);
+            count_dropped_handle(&self.handle, &self.internal, anchoring);
         }
     }
 }

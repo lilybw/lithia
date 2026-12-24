@@ -8,7 +8,7 @@ use std::marker::PhantomData;
 use std::sync::Arc;
 
 use crate::NodeValue;
-use crate::engine::graph::keyed::Inputs;
+use crate::engine::graph::keyed::CapturedComparisonInputs;
 use crate::engine::graph::parts::{Keyed, NotKeyed, OptionalPart};
 use crate::expand::keyed::{GivenKey, KeyArg, Reclaim};
 use crate::expand::options::{DefaultComparator, PickEquals};
@@ -265,7 +265,7 @@ impl<K> Options<K> {
     }
 
     /// Sets the key, with what the lookup by key found and the captures to keep (spec §4.7).
-    pub fn keyed<T>(self, reclaim: Reclaim<K>, key: KeyArg<T>, inputs: Inputs) -> Options<K, KeyGiven>
+    pub fn keyed<T>(self, reclaim: Reclaim<K>, key: KeyArg<T>, inputs: CapturedComparisonInputs) -> Options<K, KeyGiven>
     where
         K: NodeValue,
     {

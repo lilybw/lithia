@@ -21,18 +21,18 @@ use crate::engine::graph::lineage::Lineage;
 use crate::engine::graph::node::{NodeRef, WeakNodeRef};
 use crate::engine::graph::parts::OptionalPart;
 use crate::engine::graph::propagation_window::PropagationWindows;
-use crate::engine::graph::sched::entries::{Entries, Entry, RunReason};
-use crate::engine::graph::sched::run_slot::{RunSlot, Served, ServedList};
-use crate::engine::graph::sched::subscribers::Subscribers;
-use crate::engine::graph::sched::waves::UnframedWaves;
+use crate::engine::graph::scheduling::entries::{OpenEntriesByPropagationWindow, OpenEntry, RunReason};
+use crate::engine::graph::scheduling::run_slot::{RunSlot, ServedList, ServedPropagationWindow};
+use crate::engine::graph::scheduling::subscribers::Subscribers;
+use crate::engine::graph::scheduling::waves::UnframedWaves;
 
-/// Scheduler state of one node, guarded by its scheduling lock; it ends in its run state, `R`: `Sched` as the
+/// Scheduler state of one node, guarded by its scheduling lock; it ends in its run state, `R`: `SchedulingState` as the
 /// engine reaches it (spec §7, §11.4).
-pub(crate) struct SchedRecord<R: ?Sized> {
+pub(crate) struct SchedulingStateRecord<R: ?Sized> {
     /// A run task was spawned and has not started yet.
     pub(crate) queued: bool,
     /// Created, but its creation has not been delivered yet.
-    pub(crate) unseeded: bool,
+    pub(crate) creation_undelivered: bool,
     /// Children by id, held weakly; a freed child removes itself, without a scan of the others.
     pub(crate) subscribers: Subscribers,
     /// What `lithia::testing::settled` follows from this node; only `testing::trace` touches it.
@@ -40,20 +40,20 @@ pub(crate) struct SchedRecord<R: ?Sized> {
     /// What its runs created and hold, made at its first creation or cut (spec §7.4, §10.1).
     pub(crate) creations: Option<Box<CreatorState>>,
     /// Disposed: creations under this node get no creator.
-    pub(crate) closed: bool,
+    pub(crate) disposed: bool,
     /// A stopped run's generation is being released; the node is not quiet until it is.
     pub(crate) releasing: bool,
     /// Failed through its parents rather than its own panic.
     pub(crate) failed_by_parents: bool,
     /// On a chain root: no node below has two parents or `batches: WHOLE`, so a write may go
     /// unframed (spec §7.2, Framing).
-    pub(crate) solo: bool,
+    pub(crate) unframed_writes_allowed: bool,
     /// On a chain root: writes delivered unframed whose propagation windows may still be under way, made by the first.
     pub(crate) waves: Option<Box<UnframedWaves>>,
     /// The trial deletion that has claimed the node; its settling waits for the trial (spec §10.1).
     pub(crate) claim: Option<std::sync::Arc<crate::engine::lifetime::support::trial::Trial>>,
     /// What a claimed node's settling left for its trial: `crate::engine::lifetime::support::OWED_*`.
-    pub(crate) owed: u8,
+    pub(crate) owed_to_trial: u8,
     /// Its writer edges count on its targets: set once it registered as their writer.
     pub(crate) registered: bool,
     /// Its run state, for a node with a body.
@@ -61,15 +61,15 @@ pub(crate) struct SchedRecord<R: ?Sized> {
 }
 
 /// A node's scheduling state, whatever its parts, as the engine reaches it.
-pub(crate) type Sched = SchedRecord<dyn OptionalPart<RunSchedule>>;
+pub(crate) type SchedulingState = SchedulingStateRecord<dyn OptionalPart<RunSchedule>>;
 
 /// The run state of a node with a body: its open entries, the run in flight and the propagation windows it owes (spec
 /// §7, §11.4).
 pub(crate) struct RunSchedule {
     /// Open entries not taken by a run, one per propagation window the node is framed in.
-    pub(crate) entries: Entries,
+    pub(crate) entries: OpenEntriesByPropagationWindow,
     /// The run in flight, if any.
-    pub(crate) run: Option<RunSlot>,
+    pub(crate) run_in_flight: Option<RunSlot>,
     /// Propagation windows a superseded run served, handed to the next run.
     pub(crate) handover: ServedList,
     /// Clock stamp when the last run started.
@@ -83,8 +83,8 @@ pub(crate) struct RunSchedule {
 impl RunSchedule {
     pub(crate) fn new() -> RunSchedule {
         RunSchedule {
-            entries: Entries::default(),
-            run: None,
+            entries: OpenEntriesByPropagationWindow::default(),
+            run_in_flight: None,
             handover: ServedList::new(),
             ran_at: Stamp::NONE,
             whole_deferred: 0,
@@ -100,13 +100,13 @@ pub(crate) struct CreatorState {
     /// The generation: nodes the runs created without a key, held until the next run is decided.
     pub(crate) generation: Vec<NodeRef>,
     /// The generation's keyed nodes; a release hands them to the holdover.
-    pub(crate) keyed: KeyedSet,
+    pub(crate) keyed_nodes: KeyedSet,
     /// Keyed nodes of released generations, held until a run ends without being superseded.
     pub(crate) holdover: KeyedSet,
     /// The lineage a top-level node's creations descend from, made at its first creation.
     pub(crate) root_lineage: Option<Arc<Lineage>>,
     /// Nodes this node created that wait for it to decide them before they run.
-    pub(crate) gated: Vec<(NodeId, WeakNodeRef)>,
+    pub(crate) awaiting_creator_decision: Vec<(NodeId, WeakNodeRef)>,
     /// Propagation windows whose writes by this node's lineage its next run leaves alone, as a cut writer's
     /// rerun does (spec §7.4); read when that run starts, so writes recorded after the cut count.
     pub(crate) suppress_in: PropagationWindows,
@@ -126,29 +126,29 @@ impl LetGo {
 
 /// A node's scheduling lock, held; debug builds check the lock's invariants (spec §11.4) as it
 /// is released. `let guard: SchedGuard<'_> = header.lock_sched();`
-pub(crate) struct SchedGuard<'a>(MutexGuard<'a, Sched>);
+pub(crate) struct SchedulingLockGuard<'a>(MutexGuard<'a, SchedulingState>);
 
-impl<'a> SchedGuard<'a> {
-    pub(crate) fn new(guard: MutexGuard<'a, Sched>) -> SchedGuard<'a> {
-        SchedGuard(guard)
+impl<'a> SchedulingLockGuard<'a> {
+    pub(crate) fn new(guard: MutexGuard<'a, SchedulingState>) -> SchedulingLockGuard<'a> {
+        SchedulingLockGuard(guard)
     }
 }
 
-impl std::ops::Deref for SchedGuard<'_> {
-    type Target = Sched;
+impl std::ops::Deref for SchedulingLockGuard<'_> {
+    type Target = SchedulingState;
 
-    fn deref(&self) -> &Sched {
+    fn deref(&self) -> &SchedulingState {
         &self.0
     }
 }
 
-impl std::ops::DerefMut for SchedGuard<'_> {
-    fn deref_mut(&mut self) -> &mut Sched {
+impl std::ops::DerefMut for SchedulingLockGuard<'_> {
+    fn deref_mut(&mut self) -> &mut SchedulingState {
         &mut self.0
     }
 }
 
-impl Drop for SchedGuard<'_> {
+impl Drop for SchedulingLockGuard<'_> {
     fn drop(&mut self) {
         #[cfg(debug_assertions)]
         if !std::thread::panicking() {
@@ -157,29 +157,29 @@ impl Drop for SchedGuard<'_> {
     }
 }
 
-impl<R> SchedRecord<R> {
+impl<R> SchedulingStateRecord<R> {
     /// A node's scheduling state, ending in its run state.
-    pub(crate) fn new(unseeded: bool, run_part: R) -> SchedRecord<R> {
-        SchedRecord {
+    pub(crate) fn new(creation_undelivered: bool, run_part: R) -> SchedulingStateRecord<R> {
+        SchedulingStateRecord {
             queued: false,
-            unseeded,
+            creation_undelivered,
             subscribers: Subscribers::new(),
             trace: crate::testing::trace::Trace::new(),
             creations: None,
-            closed: false,
+            disposed: false,
             releasing: false,
             failed_by_parents: false,
-            solo: true,
+            unframed_writes_allowed: true,
             waves: None,
             claim: None,
-            owed: 0,
+            owed_to_trial: 0,
             registered: false,
             run_part,
         }
     }
 }
 
-impl Sched {
+impl SchedulingState {
     /// Panics unless the lock's invariants hold: entries in propagation window order, a runnable entry waiting on
     /// no parent, an unreleased obligation holding a token, and a handover only while no run is in flight.
     #[cfg(debug_assertions)]
@@ -196,22 +196,23 @@ impl Sched {
             );
             assert_eq!(*id, entry.window.id, "lithia: an entry filed under another propagation window");
             assert!(
-                !entry.due.contains(RunReason::RUNNABLE) || entry.waiting.is_empty(),
+                !entry.due.contains(RunReason::RUNNABLE) || entry.owed_releases.is_empty(),
                 "lithia: a runnable entry still waits on a parent"
             );
             previous = Some(*id);
         }
-        let served: &[Served] = runs.run.as_ref().map_or(&[], |slot: &RunSlot| slot.served.as_slice());
+        let served: &[ServedPropagationWindow] =
+            runs.run_in_flight.as_ref().map_or(&[], |slot: &RunSlot| slot.served.as_slice());
         for record in served.iter().chain(&runs.handover) {
             assert!(record.released || record.tokens > 0, "lithia: an unreleased obligation holds no token");
         }
-        assert!(runs.run.is_none() || runs.handover.is_empty(), "lithia: a handover beside a run in flight");
+        assert!(runs.run_in_flight.is_none() || runs.handover.is_empty(), "lithia: a handover beside a run in flight");
     }
 
     /// A node's scheduling state with a run part, as a derived node's, on its own.
     #[cfg(test)]
-    pub(crate) fn with_run_state() -> Box<Sched> {
-        Box::new(SchedRecord::new(false, crate::engine::graph::parts::PartPresent(RunSchedule::new())))
+    pub(crate) fn with_run_state() -> Box<SchedulingState> {
+        Box::new(SchedulingStateRecord::new(false, crate::engine::graph::parts::PartPresent(RunSchedule::new())))
     }
 
     /// Its run state, for a node with a body.
@@ -239,12 +240,12 @@ impl Sched {
     /// The run in flight, if any.
     #[inline]
     pub(crate) fn run_slot(&self) -> Option<&RunSlot> {
-        self.run_state()?.run.as_ref()
+        self.run_state()?.run_in_flight.as_ref()
     }
 
     /// Propagation windows a superseded run served, handed to the next run.
     #[inline]
-    pub(crate) fn handover(&self) -> &[Served] {
+    pub(crate) fn handover(&self) -> &[ServedPropagationWindow] {
         self.run_state().map_or(&[], |runs: &RunSchedule| runs.handover.as_slice())
     }
 
@@ -264,12 +265,12 @@ impl Sched {
     pub(crate) fn decides(&self, child: &Header) -> bool {
         let (undecided_entry, next_run, restart): (bool, bool, bool) = match self.run_state() {
             Some(runs) => (
-                runs.entries.values().any(|entry: &Entry| !entry.due.contains(RunReason::RUNNABLE)),
-                runs.run.is_none()
+                runs.entries.values().any(|entry: &OpenEntry| !entry.due.contains(RunReason::RUNNABLE)),
+                runs.run_in_flight.is_none()
                     && (self.queued
                         || !runs.handover.is_empty()
-                        || runs.entries.values().any(|entry: &Entry| entry.due.contains(RunReason::RUNNABLE))),
-                runs.run.as_ref().is_some_and(|slot: &RunSlot| slot.restart),
+                        || runs.entries.values().any(|entry: &OpenEntry| entry.due.contains(RunReason::RUNNABLE))),
+                runs.run_in_flight.as_ref().is_some_and(|slot: &RunSlot| slot.restart),
             ),
             None => (false, self.queued, false),
         };
@@ -283,7 +284,7 @@ impl Sched {
         let Some(creations) = self.creations.as_deref() else {
             return LetGo(from..from);
         };
-        if creations.generation.is_empty() && creations.keyed.is_empty() {
+        if creations.generation.is_empty() && creations.keyed_nodes.is_empty() {
             return LetGo(from..from);
         }
         if !creations.generation.is_empty() {
@@ -295,7 +296,7 @@ impl Sched {
             node.header().set_undecided(true);
         }
         out.append(&mut creations.generation);
-        let keyed: KeyedSet = std::mem::take(&mut creations.keyed);
+        let keyed: KeyedSet = std::mem::take(&mut creations.keyed_nodes);
         for node in keyed.iter() {
             node.header().set_undecided(true);
         }
@@ -309,7 +310,7 @@ impl Sched {
         let from: usize = out.len();
         if let Some(creations) = self.creations.as_deref_mut() {
             out.append(&mut creations.generation);
-            creations.keyed.drain_into(out);
+            creations.keyed_nodes.drain_into(out);
             creations.holdover.drain_into(out);
         }
         LetGo(from..out.len())
@@ -318,7 +319,7 @@ impl Sched {
     /// Every node the node's runs hold.
     pub(crate) fn creations(&self) -> impl Iterator<Item = &NodeRef> {
         self.creations.as_deref().into_iter().flat_map(|creations: &CreatorState| {
-            creations.generation.iter().chain(creations.keyed.iter()).chain(creations.holdover.iter())
+            creations.generation.iter().chain(creations.keyed_nodes.iter()).chain(creations.holdover.iter())
         })
     }
 
@@ -346,7 +347,7 @@ impl Sched {
         let creations: &mut CreatorState = self.creations.as_deref_mut()?;
         match creations.generation.iter().position(|member: &NodeRef| member.header().id == id) {
             Some(at) => Some(creations.generation.swap_remove(at)),
-            None => creations.keyed.remove(id).or_else(|| creations.holdover.remove(id)),
+            None => creations.keyed_nodes.remove(id).or_else(|| creations.holdover.remove(id)),
         }
     }
 
@@ -359,13 +360,13 @@ impl Sched {
     /// No run work pending or in flight, no first run still to seed, and no entry open.
     #[cfg_attr(not(any(feature = "test-util", lithia_loom, test)), allow(dead_code))]
     pub(crate) fn is_quiet(&self) -> bool {
-        !(self.busy() || self.unseeded || self.has_entries())
+        !(self.busy() || self.creation_undelivered || self.has_entries())
     }
 
     /// Closes the node to new children, releasing its generation into `out`; returns what it let go of and the
     /// children linked so far.
     pub(crate) fn close(&mut self, out: &mut Vec<NodeRef>) -> (LetGo, Vec<NodeRef>) {
-        self.closed = true;
+        self.disposed = true;
         let linked: Vec<NodeRef> = self.subscribers.live().into_vec();
         (self.release_all(out), linked)
     }
@@ -374,7 +375,7 @@ impl Sched {
     /// returns the keyed nodes created before whose key hashes alike, to check for a duplicate.
     pub(crate) fn note_created(&mut self, node: &NodeRef, keyed: bool) -> Vec<NodeRef> {
         crate::testing::trace::note_created(&mut self.trace, node);
-        if self.closed {
+        if self.disposed {
             return Vec::new();
         }
         if keyed {

@@ -6,7 +6,7 @@
 use crate::access::sub_nodes::SubNode;
 use crate::engine::graph::ids::NodeId;
 use crate::engine::graph::node::{Children, NodeRef, Readers, WeakNodeRef};
-use crate::engine::graph::sched::Sched;
+use crate::engine::graph::scheduling::SchedulingState;
 use crate::engine::graph::sub_nodes::SubNodesChanged;
 
 /// The subscribers of a node's sub-nodes, one entry per edge, in child id order in one list a release walks densely;
@@ -180,7 +180,7 @@ impl Subscribers {
     }
 }
 
-impl Sched {
+impl SchedulingState {
     /// The live children in id order, once each, the order ties break in (spec §7.5), pruning freed ones;
     /// the caller drops them after unlocking.
     pub(crate) fn children(&mut self) -> Children {

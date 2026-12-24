@@ -11,8 +11,8 @@ use crate::engine::graph::header::Header;
 
 use crate::engine::graph::node::{AnyNode, ChangeSender, NodeRef, WeakNodeRef};
 
-use crate::engine::graph::sched::SchedGuard;
-use crate::engine::lifetime::support::flags::{BLOCKS, BY_CREATOR, INFLIGHT, LIVE, LOOPED};
+use crate::engine::graph::scheduling::SchedulingLockGuard;
+use crate::engine::lifetime::support::flags::{BLOCKS, BY_CREATOR, INFLIGHT, LOOPED, SUPPORTED};
 use crate::engine::lifetime::support::rise::flag_if_claimed;
 use crate::engine::lifetime::support::trial::trials;
 use crate::engine::lifetime::support::{OWED_FALL, OWED_SETTLE, RISING};
@@ -28,7 +28,7 @@ pub(super) fn add(cell: &AtomicU64, delta: i64) {
 }
 
 pub(super) fn flags_of(header: &Header) -> u32 {
-    header.lifetime.flags.load(Ordering::SeqCst)
+    header.lifetime.support_flags.load(Ordering::SeqCst)
 }
 
 /// Whether `header`'s node is an anchor: not a ghost, with an anchoring outside handle.
@@ -43,33 +43,33 @@ pub(super) fn looped(header: &Header) -> bool {
 
 /// Whether support reaches the node, and whether it blocks its children, from its counts now; the
 /// fence makes one of two threads that each change a count and then derive see both changes.
-pub(super) fn derive(header: &Header) -> (bool, bool) {
+pub(super) fn derive_support_flags(header: &Header) -> (bool, bool) {
     crate::engine::sync::fence(Ordering::SeqCst);
-    derive_now(header)
+    derive_support_flags_fenced(header)
 }
 
 /// `derive` for a caller that has fenced already.
-pub(super) fn derive_now(header: &Header) -> (bool, bool) {
+pub(super) fn derive_support_flags_fenced(header: &Header) -> (bool, bool) {
     let ghost: bool = header.is_ghost();
     let anchored: bool = !ghost && header.lifetime.anchors.load(Ordering::SeqCst) & !RISING > 0;
     let scoped: bool = header.lifetime.scoped.load(Ordering::SeqCst);
-    let blocked: bool = count(&header.lifetime.blocked) > 0;
-    let live: bool = !ghost && (anchored || (!scoped && !blocked && count(&header.lifetime.edges) > 0));
+    let blocked: bool = count(&header.lifetime.blocking_parents) > 0;
+    let live: bool = !ghost && (anchored || (!scoped && !blocked && count(&header.lifetime.support_edges) > 0));
     (live, !anchored && (scoped || blocked))
 }
 
 /// Whether the node's flags lag its counts, read after the change that asks.
-pub(super) fn stale(header: &Header) -> bool {
+pub(super) fn flags_lag_counts(header: &Header) -> bool {
     crate::engine::sync::fence(Ordering::SeqCst);
     let flags: u32 = flags_of(header);
-    let (live, blocks): (bool, bool) = derive_now(header);
-    live != (flags & LIVE != 0) || blocks != (flags & BLOCKS != 0)
+    let (live, blocks): (bool, bool) = derive_support_flags_fenced(header);
+    live != (flags & SUPPORTED != 0) || blocks != (flags & BLOCKS != 0)
 }
 
 /// Whether the node's state is behind its count: a crossing up counted and not made yet.
-pub(super) fn lagging(header: &Header) -> bool {
+pub(super) fn crossing_up_pending(header: &Header) -> bool {
     crate::engine::sync::fence(Ordering::SeqCst);
-    flags_of(header) & LIVE == 0 && derive_now(header).0
+    flags_of(header) & SUPPORTED == 0 && derive_support_flags_fenced(header).0
 }
 
 /// Settles `node` on this thread now; what that reaches is settled in its operation.
@@ -86,10 +86,10 @@ pub(super) fn settle_now(node: &NodeRef, fell: bool) {
 
 /// Records that `node`'s last anchor fell. A node that stays supported and lies on no loop needs
 /// nothing more; one on a loop may now be held only by the loop, so it is settled (spec §10.1).
-pub(crate) fn raise_fallen(node: NodeRef) {
+pub(crate) fn note_last_anchor_fell(node: NodeRef) {
     crate::engine::lifetime::op::count_falls(1);
     let header: &Header = node.header();
-    if !stale(header) && !looped(header) {
+    if !flags_lag_counts(header) && !looped(header) {
         // A fall that changes nothing still warns of a memo support keeps running unread.
         check_unread(&*node);
         return;
@@ -117,34 +117,34 @@ pub(crate) fn settle_later(node: NodeRef, fell: bool) {
 /// true if a fall left it supported on a possible loop with nothing outside every loop counting it.
 pub(crate) fn settle_one(node: &NodeRef, fell: bool, reached: &mut Vec<(NodeRef, bool)>) -> bool {
     let header: &Header = node.header();
-    let mut change: Change = Change::default();
+    let mut change: SelfReferenceChange = SelfReferenceChange::default();
     {
-        let mut sched: SchedGuard<'_> = header.lock_sched();
+        let mut sched: SchedulingLockGuard<'_> = header.lock_scheduling();
         if sched.claim.is_some() {
             // Its trial settles it when it lets go of its claim.
-            sched.owed |= OWED_SETTLE | if fell { OWED_FALL } else { 0 };
+            sched.owed_to_trial |= OWED_SETTLE | if fell { OWED_FALL } else { 0 };
             return false;
         }
         loop {
-            let (live, blocks): (bool, bool) = derive(header);
+            let (live, blocks): (bool, bool) = derive_support_flags(header);
             if !apply(node, &mut sched, live, blocks, reached) {
                 break;
             }
         }
-        hold(node, &mut change);
+        match_self_reference(node, &mut change);
     }
     change.finish(header);
-    fell && flags_of(header) & (LIVE | LOOPED) == LIVE | LOOPED && !is_anchor(header)
+    fell && flags_of(header) & (SUPPORTED | LOOPED) == SUPPORTED | LOOPED && !is_anchor(header)
 }
 
 /// What settling changed of a node's self-reference, reported once its lock is released.
 #[derive(Default)]
-pub(super) struct Change {
+pub(super) struct SelfReferenceChange {
     held: bool,
     released: Option<NodeRef>,
 }
 
-impl Change {
+impl SelfReferenceChange {
     pub(super) fn finish(self, header: &Header) {
         if self.held {
             crate::engine::diag::support_held(header.site);
@@ -157,12 +157,12 @@ impl Change {
 }
 
 /// Takes or drops support's self-reference to match the node's flags; under its scheduling lock.
-pub(super) fn hold(node: &NodeRef, change: &mut Change) {
+pub(super) fn match_self_reference(node: &NodeRef, change: &mut SelfReferenceChange) {
     let header: &Header = node.header();
     if !header.lifetime.supportable {
         return;
     }
-    let want: bool = flags_of(header) & LIVE != 0 && !header.lifetime.scoped.load(Ordering::SeqCst);
+    let want: bool = flags_of(header) & SUPPORTED != 0 && !header.lifetime.scoped.load(Ordering::SeqCst);
     let mut slot: crate::engine::sync::MutexGuard<'_, Option<NodeRef>> = header.lifetime.support.lock();
     if want && slot.is_none() && !header.is_ghost() {
         *slot = Some(node.clone());
@@ -176,45 +176,45 @@ pub(super) fn hold(node: &NodeRef, change: &mut Change) {
 /// false if they were so already. Under its scheduling lock, so a new edge reads the flags as they are.
 pub(super) fn apply(
     node: &NodeRef,
-    sched: &mut SchedGuard<'_>,
+    sched: &mut SchedulingLockGuard<'_>,
     live: bool,
     blocks: bool,
     reached: &mut Vec<(NodeRef, bool)>,
 ) -> bool {
     let header: &Header = node.header();
     let flags: u32 = flags_of(header);
-    let (was_live, was_blocking): (bool, bool) = (flags & LIVE != 0, flags & BLOCKS != 0);
+    let (was_live, was_blocking): (bool, bool) = (flags & SUPPORTED != 0, flags & BLOCKS != 0);
     if live == was_live && blocks == was_blocking {
         return false;
     }
     let first: usize = reached.len();
     if live != was_live {
         if live {
-            header.lifetime.flags.fetch_or(LIVE, Ordering::SeqCst);
+            header.lifetime.support_flags.fetch_or(SUPPORTED, Ordering::SeqCst);
         } else {
-            header.lifetime.flags.fetch_and(!LIVE, Ordering::SeqCst);
+            header.lifetime.support_flags.fetch_and(!SUPPORTED, Ordering::SeqCst);
         }
         let delta: i64 = if live { 1 } else { -1 };
         let before: usize = reached.len();
         for child in sched.children() {
-            add(&child.header().lifetime.edges, delta);
+            add(&child.header().lifetime.support_edges, delta);
             reached.push((child, !live));
         }
         for member in sched.creations() {
             let had: bool = flags_of(member.header()) & BY_CREATOR != 0;
             if had != live {
                 if live {
-                    member.header().lifetime.flags.fetch_or(BY_CREATOR, Ordering::SeqCst);
+                    member.header().lifetime.support_flags.fetch_or(BY_CREATOR, Ordering::SeqCst);
                 } else {
-                    member.header().lifetime.flags.fetch_and(!BY_CREATOR, Ordering::SeqCst);
+                    member.header().lifetime.support_flags.fetch_and(!BY_CREATOR, Ordering::SeqCst);
                 }
-                add(&member.header().lifetime.edges, delta);
+                add(&member.header().lifetime.support_edges, delta);
                 reached.push((member.clone(), !live));
             }
         }
         if sched.registered {
-            for target in header.targets().iter().filter_map(WeakNodeRef::upgrade) {
-                add(&target.header().lifetime.edges, delta);
+            for target in header.write_targets().iter().filter_map(WeakNodeRef::upgrade) {
+                add(&target.header().lifetime.support_edges, delta);
                 reached.push((target, !live));
             }
         }
@@ -231,13 +231,13 @@ pub(super) fn apply(
     }
     if blocks != was_blocking {
         if blocks {
-            header.lifetime.flags.fetch_or(BLOCKS, Ordering::SeqCst);
+            header.lifetime.support_flags.fetch_or(BLOCKS, Ordering::SeqCst);
         } else {
-            header.lifetime.flags.fetch_and(!BLOCKS, Ordering::SeqCst);
+            header.lifetime.support_flags.fetch_and(!BLOCKS, Ordering::SeqCst);
         }
         let delta: i64 = if blocks { 1 } else { -1 };
         for child in sched.children() {
-            add(&child.header().lifetime.blocked, delta);
+            add(&child.header().lifetime.blocking_parents, delta);
             reached.push((child, false));
         }
     }
@@ -247,10 +247,10 @@ pub(super) fn apply(
         crate::engine::sync::fence(Ordering::SeqCst);
         let behind: bool = reached[first..].iter().any(|(after, _): &(NodeRef, bool)| {
             let below: &Header = after.header();
-            !below.lifetime.scoped.load(Ordering::SeqCst) && flags_of(below) & LIVE == 0
+            !below.lifetime.scoped.load(Ordering::SeqCst) && flags_of(below) & SUPPORTED == 0
         });
         if behind {
-            header.lifetime.flags.fetch_or(INFLIGHT, Ordering::SeqCst);
+            header.lifetime.support_flags.fetch_or(INFLIGHT, Ordering::SeqCst);
             crate::engine::lifetime::op::note_marked(Arc::downgrade(node));
         }
     }
@@ -278,7 +278,7 @@ pub(crate) fn check_unread(node: &dyn AnyNode) {
 pub(super) fn unread(node: &dyn AnyNode) -> Option<&'static crate::Site> {
     let header: &Header = node.header();
     if node.is_effect()
-        || !header.targets().is_empty()
+        || !header.write_targets().is_empty()
         || header.lifetime.anchors.load(Ordering::SeqCst) & !RISING > 0
         || header.lifetime.captured.load(Ordering::SeqCst) > 0
         || !is_held(header)
@@ -286,5 +286,5 @@ pub(super) fn unread(node: &dyn AnyNode) -> Option<&'static crate::Site> {
         return None;
     }
     let readers: bool = header.changes.lock().as_ref().is_some_and(|sender: &ChangeSender| sender.receiver_count() > 0);
-    (!readers && !header.lock_sched().has_subscribers()).then_some(header.site)
+    (!readers && !header.lock_scheduling().has_subscribers()).then_some(header.site)
 }

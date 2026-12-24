@@ -14,8 +14,8 @@ use crate::api::handle::{
 };
 use crate::api::sub_graph::SubGraphType;
 use crate::engine::graph::ids::NodeId;
-use crate::engine::graph::place::Place;
-use crate::engine::lifetime::handles::{HandleCount, take_moved};
+use crate::engine::graph::place::ValueLocation;
+use crate::engine::lifetime::handles::{HandleAnchoring, take_moved};
 use crate::{Changes, DisposedError, NodeValue, Ref, SetError, Site};
 
 #[doc = include_str!("../../../docs/node_of.md")]
@@ -43,18 +43,18 @@ pub trait PlainHostHandle {
 /// §10.1); its capabilities are its handle's, `H`.
 #[doc(hidden)]
 pub struct PlainNode<H: PlainHostHandle> {
-    pub(crate) place: Place<H::Value>,
-    pub(crate) internal: HandleCount,
+    pub(crate) place: ValueLocation<H::Value>,
+    pub(crate) internal: HandleAnchoring,
     handle: PhantomData<fn() -> H>,
 }
 
 impl<H: PlainHostHandle> PlainNode<H> {
-    pub(crate) fn new(place: Place<H::Value>, internal: HandleCount) -> PlainNode<H> {
+    pub(crate) fn new(place: ValueLocation<H::Value>, internal: HandleAnchoring) -> PlainNode<H> {
         PlainNode { place, internal, handle: PhantomData }
     }
 
     /// Whether a handle of this kind anchors the node at `place`: all but an `Accessor` to a plain source node.
-    pub(crate) fn anchoring(place: &Place<H::Value>) -> bool {
+    pub(crate) fn anchoring(place: &ValueLocation<H::Value>) -> bool {
         H::WRITES || place.header().has_body()
     }
 }
@@ -177,7 +177,7 @@ macro_rules! node_capabilities {
 
         impl<K: NodeValue> Scopable for PlainNode<$ty<K>> {
             fn __lithia_scope(&self) {
-                crate::engine::lifetime::support::edges::scope(&self.place.erased());
+                crate::engine::lifetime::support::edges::mark_scoped(&self.place.erased());
             }
         }
 

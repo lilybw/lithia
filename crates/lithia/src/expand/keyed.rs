@@ -12,12 +12,12 @@ use crate::api::handle::{DerivedHandle, NodeHandle, SourceHandle};
 use crate::api::options::{Options, Policies};
 use crate::engine::graph::ids::NodeId;
 use crate::engine::graph::keyed::{
-    DynKey, Edges, Inputs, Key, KeyDetector, KeyedChangeDetector, StoredInput, edges_of,
+    CapturedComparisonInputs, DynKey, Edges, Key, KeyDetector, KeyedChangeDetector, StoredInput, edges_of,
 };
 use crate::engine::graph::node::{NodeRef, TypedNodeRef};
 use crate::engine::graph::parts::Edge;
-use crate::engine::graph::place::Place;
-use crate::engine::protocol::reclaim::{decided, reclaim};
+use crate::engine::graph::place::ValueLocation;
+use crate::engine::protocol::reclaim::{mark_decided, reclaim};
 use crate::expand::options::PickEquals;
 use crate::{NodeValue, Site};
 
@@ -188,20 +188,20 @@ impl<K: NodeValue> Reclaimed<K> {
     /// A new outside handle to the reclaimed derived node, which takes the creation's comparator.
     pub fn derived(self, options: Options<K>, implicit: PickEquals<K>) -> DerivedHandle<K> {
         self.adopt(options.or_implicit(implicit));
-        DerivedHandle::outside(&Place::Node(self.0.clone()))
+        DerivedHandle::outside(&ValueLocation::Node(self.0.clone()))
     }
 
     /// A new outside handle to the reclaimed source node, which takes the creation's comparator.
     pub fn source(self, options: Options<K>, implicit: PickEquals<K>) -> SourceHandle<K> {
         self.adopt(options.or_implicit(implicit));
-        SourceHandle::outside(&Place::Node(self.0.clone()))
+        SourceHandle::outside(&ValueLocation::Node(self.0.clone()))
     }
 
     fn adopt(&self, options: Options<K>) {
         if let Some(old) = self.0.adopt_equals(options.equals) {
             old.release(self.0.header().runtime());
         }
-        decided(&self.0);
+        mark_decided(&self.0);
     }
 }
 
@@ -220,11 +220,15 @@ pub enum Reclaim<K: NodeValue> {
 pub(crate) struct GivenKey {
     pub(crate) reclaimed: Option<NodeRef>,
     value: Arc<dyn DynKey>,
-    pub(crate) inputs: Inputs,
+    pub(crate) inputs: CapturedComparisonInputs,
 }
 
 impl GivenKey {
-    pub(crate) fn new<K: NodeValue, T>(reclaim_or_create: Reclaim<K>, key: KeyArg<T>, inputs: Inputs) -> GivenKey {
+    pub(crate) fn new<K: NodeValue, T>(
+        reclaim_or_create: Reclaim<K>,
+        key: KeyArg<T>,
+        inputs: CapturedComparisonInputs,
+    ) -> GivenKey {
         let reclaimed: Option<NodeRef> = match reclaim_or_create {
             Reclaim::Same(Reclaimed(node)) | Reclaim::Changed(Reclaimed(node)) => Some(node),
             Reclaim::Fresh => None,
@@ -232,7 +236,7 @@ impl GivenKey {
         GivenKey { reclaimed, value: key.into_shared(), inputs }
     }
 
-    pub(crate) fn key(self, site: &'static Site) -> (Key, Inputs) {
+    pub(crate) fn key(self, site: &'static Site) -> (Key, CapturedComparisonInputs) {
         (Key::new(self.value, site), self.inputs)
     }
 }
@@ -266,7 +270,7 @@ fn reclaim_or_create<K: NodeValue>(
         })
     } else {
         node.header().keyed().is_some_and(|keyed: &crate::engine::graph::parts::Keyed| {
-            keyed.captured.lock().as_ref().is_some_and(|captured: &Inputs| captured.matches(probes))
+            keyed.captured.lock().as_ref().is_some_and(|captured: &CapturedComparisonInputs| captured.matches(probes))
         })
     };
     if same { Reclaim::Same(Reclaimed(node)) } else { Reclaim::Changed(Reclaimed(node)) }
