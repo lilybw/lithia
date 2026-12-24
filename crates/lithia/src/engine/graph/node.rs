@@ -213,6 +213,14 @@ impl<Chroma: ChromaPart, Inputs: InputsPart, Outputs: OutputsPart, Body: BodyPar
     }
 }
 
+/// A reference to no node, what is left of a freed one: for tests.
+#[cfg(test)]
+pub(crate) fn dangling() -> WeakNodeRef {
+    use crate::engine::graph::parts::{Body, Inputs, NoOutputs, NotKeyed, chroma};
+    let weak: Weak<Node<chroma::Sync, Inputs, NoOutputs, Body<u32>, NotKeyed>> = Weak::new();
+    weak
+}
+
 /// Whose value a commit lands: a source write, which is a run of its own, or an item of a run.
 pub(crate) enum CommitOrigin<'a> {
     Write,

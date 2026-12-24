@@ -564,7 +564,7 @@ mod tests {
     fn a_frame_gives_back_its_runs_control_for_the_next_run_only_if_nothing_else_holds_it() {
         let scope: std::sync::Arc<crate::engine::graph::scope::Scope> = crate::engine::graph::scope::Scope::new();
         let fresh = || -> Arc<RunControl> {
-            Arc::new(RunControl::new(crate::engine::fixtures::dangling(), None, scope.clone(), RunId::NONE))
+            Arc::new(RunControl::new(crate::engine::graph::node::dangling(), None, scope.clone(), RunId::NONE))
         };
         let control: Arc<RunControl> = fresh();
         let address: *const RunControl = Arc::as_ptr(&control);

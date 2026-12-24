@@ -91,7 +91,7 @@ fn settled_waves_behind_one_under_way_go() {
 }
 
 fn dangling() -> WeakNodeRef {
-    crate::engine::fixtures::dangling()
+    crate::engine::graph::node::dangling()
 }
 
 /// The ids the list holds, removed ones not yet dropped included.

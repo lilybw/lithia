@@ -270,7 +270,7 @@ mod tests {
     use crate::engine::graph::ids::WriterId;
 
     fn control(scope: &Arc<Scope>) -> RunControl {
-        RunControl::new(crate::engine::fixtures::dangling(), None, scope.clone(), RunId::NONE)
+        RunControl::new(crate::engine::graph::node::dangling(), None, scope.clone(), RunId::NONE)
     }
 
     #[test]
