@@ -11,7 +11,7 @@ use crate::NodeValue;
 use crate::access::sub_nodes::SubNode;
 use crate::api::options::Equals;
 use crate::engine::graph::header::{ChainRoot, HeaderInit, HeaderRecord};
-use crate::engine::graph::ids::{Atomic, NodeId, RunId, Stamp};
+use crate::engine::graph::ids::{Atomic, NodeId, Stamp};
 use crate::engine::graph::keyed::{self, Key};
 use crate::engine::graph::node::{BodyAndComparator, BodySlot, Node, Parents, TypedNodeRef, WeakNodeRef};
 use crate::engine::graph::outputs::OutputCells;
@@ -358,10 +358,8 @@ impl<T: OptionalPart<Keyed> + Sync> KeyedPart for T {}
 /// The nodes a node's body may write (spec §7.4).
 pub(crate) struct WriteTargets(pub(crate) Box<[WeakNodeRef]>);
 
-/// An async source block's run id and lease (spec §4.2, §8).
+/// What an async source keeps of its block beside its code (spec §4.2, §8).
 pub(crate) struct AsyncBlock {
-    /// The run id the block may run under; a write or a new block moves the node's `runs` past it.
-    pub(crate) block_run: Atomic<RunId>,
     /// The lease of the block's `move` captures, ended once the block stops for good.
     pub(crate) lease: Mutex<Option<SharedLease>>,
 }
@@ -501,7 +499,7 @@ impl<Chroma: ChromaPart, Inputs: InputsPart, Outputs: OutputsPart, Body: BodyPar
                 None => unreachable!("lithia: a keyed record made without its key"),
             }),
             write_targets: OptionalPart::made(|| WriteTargets(targets)),
-            block: OptionalPart::made(|| AsyncBlock { block_run: Atomic::new(RunId::FIRST), lease: Mutex::new(lease) }),
+            block: OptionalPart::made(|| AsyncBlock { lease: Mutex::new(lease) }),
             sched: Mutex::new(SchedRecord::new(unseeded, OptionalPart::made(RunSchedule::new))),
         };
         let node: Arc<Self> =

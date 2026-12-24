@@ -27,6 +27,11 @@ None.
   the same index, or the node's own value where that body emits its own, takes the value if the types agree. If they
   do not, the emit panics and fails the run, as it does for an own value where that body emits none; an output's
   emit is lost where that node has no output of its index.
+- A block a keyed refresh replaces may land one more item after the refresh returned. The refresh moves the node's
+  run id under the code's lock, and an item checks it under the write lock, so a block already past that check, in
+  its value's `equals`, returned or emitted, still lands: the node is `Ready` with the old block's value until the
+  new block starts, which spec §7.3 item 4 and §8 rule out. Taking the write lock for the swap would hang a refresh
+  made inside the node's own `update`, which spec §6.1 allows.
 - rust-analyzer expands a macro again only when its call changes or the server reloads, and `types!()` has no
   input to change. A type a new `let pos: Pos = node!(…)` names stays unresolved in the editor, and the names
   and node paths a hover shows stay as they were, until the call itself is edited or the server restarts

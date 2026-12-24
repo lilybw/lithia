@@ -651,3 +651,55 @@ async fn typed_outputs_and_fields_hold_their_types_and_run_as_untyped_ones() {
     lithia::flush().await;
     assert_eq!((*low.get(), *area.get(), *view.get(), *next.next.get()), (7, 15, 5, 8));
 }
+
+/// Notes that the block holding it was dropped.
+struct NotesDrop(Arc<AtomicU32>);
+
+impl Drop for NotesDrop {
+    fn drop(&mut self) {
+        self.0.fetch_add(1, Ordering::SeqCst);
+    }
+}
+
+/// An empty output list is no outputs: a write stops the block and clears its failure, as it does for the same node
+/// written without the list (spec §3.7, §7.3 item 5).
+#[lithia::test]
+async fn a_write_stops_a_block_with_an_empty_output_list() {
+    let dropped: Arc<AtomicU32> = Arc::default();
+    let feed = node!(() async {
+        let _noted: NotesDrop = NotesDrop(dropped.clone());
+        std::future::pending::<u32>().await
+    });
+    lithia::flush().await;
+    assert!(feed.node.state().get() == State::Pending);
+    feed.node.set(5);
+    lithia::testing::settled(&feed).await;
+    assert_eq!(count(&dropped), 1, "the write stopped the block");
+    assert!(feed.node.state().get() == State::Ready);
+    assert_eq!(*feed.node.get(), 5);
+    let failing = node!(() async {
+        assert!(count(dropped) == 0, "the block fails");
+        1u32
+    });
+    lithia::testing::settled(&failing).await;
+    assert!(failing.node.state().get() == State::Failed);
+    failing.node.set(6);
+    lithia::flush().await;
+    assert!(failing.node.state().get() == State::Ready && failing.node.error().get().is_none());
+}
+
+/// Every form of `node!` takes an empty output list, and makes the node it makes without one (spec §3.7).
+#[lithia::test]
+async fn every_form_with_an_empty_output_list_is_the_node_without_one() {
+    let n = node!(() { 1u32 });
+    let twice = node!(|n| () { *n.node.get() * 2 });
+    let later = node!(async |n| () {
+        tokio::task::yield_now().await;
+        *n.node.get() * 3
+    });
+    let awaited = node!(|n| () { std::future::ready(*n.node.get() * 4) });
+    lithia::flush().await;
+    n.node.set(2);
+    lithia::testing::settled(&n).await;
+    assert_eq!((*n.node.get(), *twice.node.get(), *later.node.get(), *awaited.node.get()), (2, 4, 6, 8));
+}

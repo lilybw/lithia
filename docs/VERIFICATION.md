@@ -37,16 +37,16 @@ TLC found and how to run it. Each rule its mutation tables record is kept as cod
 `.github/scripts/tla_mutations.py`, which applies it to a copy of `docs/tla`; `extended.yml` checks that
 each still fails its own model.
 
-- Models: 102, 65 of scheduling and 37 of lifetimes, 13 of those of the counted support the engine follows
+- Models: 104, 67 of scheduling and 37 of lifetimes, 13 of those of the counted support the engine follows
   and the rest of the sweeps it replaced, each with its distinct states and depth in
-  `docs/tla/models/counts.tsv` and a tier. The quick tier (95 rows, the small models whole and every
-  larger one to a depth bound) takes about 16 minutes of one worker; the 66 models of the ci tier hold 6.8 million
+  `docs/tla/models/counts.tsv` and a tier. The quick tier (97 rows, the small models whole and every
+  larger one to a depth bound) takes about 16 minutes of one worker; the 68 models of the ci tier hold 8.7 million
   states in all; `extended.yml` runs the largest, `MCCutKeyed`.
 - Termination and merged steps: each model checks termination without fairness, and `Scheduling.tla` takes three
   bookkeeping steps inside the step before them; both are described in `docs/tla/README.md` (Termination without
   fairness, Merged steps).
-- Mutations: 115 rules (S1–S84 but S9 and S56, L1–L35 but L24 and L25), each failing its own model by a named
-  property but S77 and S81, two stabilizations kept as rows a model cannot catch (README, Findings); 82 of the 102 models
+- Mutations: 117 rules (S1–S86 but S9 and S56, L1–L35 but L24 and L25), each failing its own model by a named
+  property but S77 and S81, two stabilizations kept as rows a model cannot catch (README, Findings); 84 of the 104 models
   have at least one. The quick tier caught 70 of the first 78, as `docs/tla/README.md` records;
   `tla_mutations.py --tier quick` counts it anew.
 
@@ -179,14 +179,16 @@ the test named for it, which must fail; `--list` names them.
   inline.
 - S1–S4, counted support: a rise's settling, a writer's marks, candidates and scoped nodes. R1–R6, its
   fences, trials that meet, a rise's walk and the cascade marks that bound it.
-- K1–K3, the wakes that end a stopped, retired or freed run, and K4, a block a keyed refresh stopped, whose node stays
-  `Pending`; Q1–Q3, the comparator a node takes by default; D1–D2, where drops run and the runtime they run in.
-- P1–P27, sub-nodes: the filtered releases, readers of some sub-nodes, the state and error their stamps
+- K1–K3, the wakes that end a stopped, retired or freed run, and K4–K12, async source blocks: one a keyed refresh
+  stopped, whose node stays `Pending`, one that started before its refresh was delivered, and which block a write and
+  a refresh overtake; Q1–Q3, the comparator a node takes by default; D1–D2, where drops run and the runtime they run in.
+- P1–P29, sub-nodes: the filtered releases, readers of some sub-nodes, the state and error their stamps
   tell apart, an error kept while a rerun is pending and cleared by a success, a state dependency that
   reads no value, plain nodes' stamps, readers that read what was stabilized, a stabilization's busy mark,
   its store before its stamp, the successes and shutdowns it stabilizes and the streams it wakes after the
   scheduling lock, a failure through the parents kept while its causes are the same, an output's first
-  emit stabilized for the readers of its state, the `Pending` a phase lets be stabilized, and flicker
+  emit stabilized for the readers of its state, an output's own stamp and the changes a release brings its readers,
+  the `Pending` a phase lets be stabilized, and flicker
   suppression's loom models: a stabilization under way marked busy until its stamp is set, and the state
   and error read under the stabilization lock.
 - N1–N110 but N61, `node!` and named types:
@@ -225,8 +227,8 @@ the test named for it, which must fail; `--list` names them.
 - M1–M6, the reading of a manifest for the ecosystem's attributes.
 - A1–A3, what the public API costs: a reader counted only once it is kept, polled or not, and the trace of a
   run's writes pruned by a floor.
-- E1–E9, outputs, their emits and their streams; O1–O8, a node's own value as its output `node`, runs that emit nothing
-  and an empty output list; V1–V3, the word cell's count and fences.
+- E1–E13, outputs, their streams and their emits, which commit together and end a run's protection once their poll has
+  released; O1–O9, a node's own value as its output `node`, runs that emit nothing and an empty output list; V1–V3, the word cell's count and fences.
 - I1–I8, the standard traits and the keyed lookup: outputs' own ids and the keyed change detectors that compare them, a
   `Ref` built from a primitive, sites' equality, a stream's end, the order of an operator's operands, and what a
   lookup and a refresh compare of the sub-nodes a node reads.

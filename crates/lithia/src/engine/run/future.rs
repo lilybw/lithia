@@ -18,8 +18,8 @@ use crate::engine::graph::epoch::Tokens;
 use crate::engine::graph::header::Header;
 use crate::engine::graph::ids::{RunId, Stamp};
 use crate::engine::graph::node::{
-    AsyncFn, BodyAndComparator, BodyCode, BoxFut, CommitOrigin, Displaced, NodeRef, RunComparator, SyncFn, WeakNodeRef,
-    commit,
+    BodyAndComparator, BodyCode, BodySlot, BoxFut, CommitOrigin, Displaced, NodeRef, RunComparator, SyncFn,
+    WeakNodeRef, commit,
 };
 use crate::engine::graph::parts::Body;
 use crate::engine::protocol::batch::Batch;
@@ -101,36 +101,31 @@ fn stop<K: NodeValue>(state: &mut RunState<K>) {
     drop(ended);
 }
 
-/// Builds the run's state from the node's body, with whether it emits its node's own value, and takes its comparator,
-/// all under one lock; a keyed refresh replacing them afterwards reaches the next run (spec §10.1, Keyed nodes).
-fn prepare<K: NodeValue>(node: &Body<K>, equals: &mut Option<Equals<K>>) -> (RunState<K>, bool) {
+/// Gives a starting run its code, the node's comparator and its run id, all under the code's lock, so a keyed refresh
+/// replaces all of them or none; `None` if there is no code left to run (spec §8; §10.1, Keyed nodes).
+fn take_code<K: NodeValue>(
+    header: &Header,
+    node: &Body<K>,
+    taken: &mut BodySlot<K>,
+    equals: &mut Option<Equals<K>>,
+) -> Option<RunId> {
     let mut code: MutexGuard<'_, BodyAndComparator<K>> = node.code.lock();
-    equals.clone_from(&code.equals);
-    match code.body.as_ref() {
-        Some(BodyCode::Sync { call, emits_node }) => return (RunState::Sync(call.clone()), *emits_node),
-        // The bodies' futures are boxed already.
-        Some(BodyCode::Async { future, emits_node }) => {
-            let (future, emits_node): (AsyncFn<K>, bool) = (future.clone(), *emits_node);
-            drop(code);
-            return (RunState::Item(future()), emits_node);
+    *taken = match code.body.as_ref()? {
+        BodyCode::Sync { call, emits_node } => Some(BodyCode::Sync { call: call.clone(), emits_node: *emits_node }),
+        BodyCode::Async { future, emits_node } => {
+            Some(BodyCode::Async { future: future.clone(), emits_node: *emits_node })
         }
-        _ => {}
-    }
-    match code.body.take() {
-        Some(BodyCode::Once { block, emits_node }) => (RunState::Item(block), emits_node),
-        _ => (RunState::Done, false),
-    }
+        // A block runs once: the run that starts it takes it.
+        BodyCode::Once { .. } => code.body.take(),
+    };
+    equals.clone_from(&code.equals);
+    Some(header.runs.advance(Ordering::SeqCst))
 }
 
 impl<K: NodeValue> RunFuture<K> {
-    /// A run of the node `node` refers to, made with that node's header and the control `kept` an
-    /// ended run left, if any; the run takes `node` over.
-    pub(crate) fn new(node: WeakNodeRef, header: &Header, kept: Option<Arc<RunControl>>) -> RunFuture<K> {
-        let expected: RunId = match header.block() {
-            Some(block) => block.block_run.load(Ordering::SeqCst),
-            None => RunId::NONE,
-        };
-        let shared: Arc<RunControl> = RunControl::for_run(kept, node, header, expected);
+    /// A run of the node `node` refers to, made with that node's header; the run takes `node` over.
+    pub(crate) fn new(node: WeakNodeRef, header: &Header) -> RunFuture<K> {
+        let shared: Arc<RunControl> = RunControl::for_run(None, node, header);
         RunFuture {
             runtime: crate::engine::exec::fast_path::runtime_key(header),
             frame: Some(Frame::new(Target::Run(shared))),
@@ -142,33 +137,32 @@ impl<K: NodeValue> RunFuture<K> {
     }
 
     /// The control of the ended run, reset for the next one, if nothing else holds it (spec §7.3 item 4).
-    pub(crate) fn ended_control(&mut self) -> Option<Arc<RunControl>> {
+    fn ended_control(&mut self) -> Option<Arc<RunControl>> {
         if !matches!(self.state, RunState::Done) {
             return None;
         }
         reusable(self.frame.take()?)
     }
+}
 
-    /// Polls the run once; `held`, a strong reference to its node that the caller holds across the
-    /// poll, spares it an upgrade (spec §10.1).
-    pub(crate) fn poll_with(&mut self, cx: &mut Context<'_>, held: Option<&NodeRef>) -> Poll<()> {
+impl<K: NodeValue> Future for RunFuture<K> {
+    type Output = ();
+
+    fn poll(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<()> {
+        let this: &mut RunFuture<K> = self.get_mut();
         // The poll's deferred drops run together when it ends (spec §10.3).
         let _drops: crate::engine::lifetime::drops::DropBatch = crate::engine::lifetime::drops::gather();
-        // A run task runs the ready runs its step hands it next (spec §11.4, step 4); a run it
-        // polls that way opens nothing of its own.
+        // A run task runs the ready runs its step hands it next (spec §11.4, step 4).
         let open: Option<crate::engine::exec::fast_path::FastPathOpen> =
-            crate::engine::exec::fast_path::open(self.runtime);
-        // Only a run loop, whose fast path is open, lends its reference: it closes these tokens
-        // after dropping that reference.
-        debug_assert!(held.is_none() || open.is_none(), "lithia: a run lent a reference opened the fast path");
+            crate::engine::exec::fast_path::open(this.runtime);
         // Every strong reference to the node is gone before any token closes, so a settled
         // scope never finds the node alive only because its run task is finishing (spec §10.1).
-        let (polled, closes): (Poll<()>, Tokens) = self.poll_run(cx, held);
+        let (polled, closes): (Poll<()>, Tokens) = this.poll_run(cx);
         match &open {
             Some(open) => {
                 closes.close();
                 // An ended run's control serves the first run polled after it here.
-                let kept: Option<Arc<RunControl>> = self.ended_control();
+                let kept: Option<Arc<RunControl>> = this.ended_control();
                 open.run(cx, &mut std::collections::VecDeque::new(), kept);
             }
             None => crate::engine::exec::fast_path::close_later(closes),
@@ -177,16 +171,8 @@ impl<K: NodeValue> RunFuture<K> {
     }
 }
 
-impl<K: NodeValue> Future for RunFuture<K> {
-    type Output = ();
-
-    fn poll(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<()> {
-        self.get_mut().poll_with(cx, None)
-    }
-}
-
 impl<K: NodeValue> RunFuture<K> {
-    fn poll_run(&mut self, cx: &mut Context<'_>, held: Option<&NodeRef>) -> (Poll<()>, Tokens) {
+    fn poll_run(&mut self, cx: &mut Context<'_>) -> (Poll<()>, Tokens) {
         let RunFuture { frame, state, equals, emits_node, polls, .. } = self;
         // A run that left its control to the next one has ended too.
         let (false, Some(frame)) = (matches!(state, RunState::Done), frame.as_ref()) else {
@@ -197,23 +183,31 @@ impl<K: NodeValue> RunFuture<K> {
         if matches!(state, RunState::Item(_)) {
             shared.set_waker(cx.waker());
         }
-        // A lent reference outlives this poll; an upgraded one drops as it returns (spec §10.1).
-        let upgraded: Option<NodeRef> = if held.is_some() { None } else { shared.node.upgrade() };
-        let Some((node, typed)) = held.or(upgraded.as_ref()).and_then(|node: &NodeRef| Some((node, typed::<K>(node)?)))
-        else {
+        // Dropped as this poll returns (spec §10.1).
+        let upgraded: Option<NodeRef> = shared.node.upgrade();
+        let Some((node, typed)) = upgraded.as_ref().and_then(|node: &NodeRef| Some((node, typed::<K>(node)?))) else {
             stop(state);
             return (Poll::Ready(()), Tokens::new());
         };
         let mut closes: Tokens = Tokens::new();
         if matches!(state, RunState::Init) {
-            let (started, pending): (bool, Tokens) = protocol::lifecycle::start_run(node, shared);
-            closes.append(pending);
-            if !started {
+            let mut code: BodySlot<K> = None;
+            closes.append(protocol::lifecycle::start_run(node, shared, &mut || -> Option<RunId> {
+                take_code(node.header(), typed, &mut code, equals)
+            }));
+            // Only a run that started has taken its code.
+            let Some(code) = code else {
                 stop(state);
                 return (Poll::Ready(()), closes);
-            }
-            let prepared: Result<(RunState<K>, bool), PanicPayload> =
-                context::entered(frame, || catch_unwind(AssertUnwindSafe(|| prepare(typed, equals))));
+            };
+            // The bodies' futures are boxed already.
+            let prepared: Result<(RunState<K>, bool), PanicPayload> = context::entered(frame, || {
+                catch_unwind(AssertUnwindSafe(|| match code {
+                    BodyCode::Sync { call, emits_node } => (RunState::Sync(call), emits_node),
+                    BodyCode::Async { future, emits_node } => (RunState::Item(future()), emits_node),
+                    BodyCode::Once { block, emits_node } => (RunState::Item(block), emits_node),
+                }))
+            });
             match prepared {
                 Ok(prepared) => (*state, *emits_node) = prepared,
                 Err(panic) => {
@@ -223,10 +217,6 @@ impl<K: NodeValue> RunFuture<K> {
                     closes.append(protocol::lifecycle::after_poll(node, shared, batch, &outcome, Stamp::NONE));
                     return (Poll::Ready(()), closes);
                 }
-            }
-            if matches!(state, RunState::Done) {
-                closes.append(end_poll(node, shared, &mut frame.take_recorded(), &PollOutcome::Ended, Stamp::NONE));
-                return (Poll::Ready(()), closes);
             }
             // What building the state recorded is dropped, never delivered with the poll's batch.
             drop(frame.take_recorded());
@@ -332,53 +322,36 @@ fn poll_body<K: NodeValue>(
     })
 }
 
-/// Runs a run of `node`, whose body is synchronous, as a plain call in the fast path's loop, as
-/// `run_here` does (spec §11.4, step 4).
+/// Runs a run of `node`, whose body is synchronous, as a plain call in the fast path's loop (spec §11.4, step 4).
 pub(crate) fn run_plain<K: NodeValue>(node: &NodeRef, weak: WeakNodeRef, kept: &mut Option<Arc<RunControl>>) {
     let header: &Header = node.header();
     let Some(typed) = typed::<K>(node) else {
         unreachable!("lithia: a node with a synchronous body keeps its value type as a runnable one");
     };
-    // Only an async source block waits for a run id of its own, and its body is never synchronous.
-    debug_assert!(!header.is_async_source(), "lithia: an async source ran as a plain call");
-    let frame: Frame = Frame::new(Target::Run(RunControl::for_run(kept.take(), weak, header, RunId::NONE)));
+    let frame: Frame = Frame::new(Target::Run(RunControl::for_run(kept.take(), weak, header)));
     let shared: &Arc<RunControl> = control(&frame);
-    let (started, mut closes): (bool, Tokens) = protocol::lifecycle::start_run(node, shared);
-    if started {
-        // Taken after the start, so a run a keyed reclaim gated until now calls the new body; its comparator
-        // comes with it.
-        let mut equals: Option<Equals<K>> = None;
-        let mut emits_node: bool = false;
-        let body: Option<SyncFn<K>> = {
-            let code: MutexGuard<'_, BodyAndComparator<K>> = typed.code.lock();
-            match code.body.as_ref() {
-                Some(BodyCode::Sync { call, emits_node: emits }) => {
-                    emits_node = *emits;
-                    equals.clone_from(&code.equals);
-                    Some(call.clone())
-                }
-                // Each creation function fixes the chroma and the code together; a refresh brings its site's code.
-                Some(BodyCode::Async { .. } | BodyCode::Once { .. }) => {
-                    unreachable!("lithia: a node with a synchronous body holds code of another kind")
-                }
-                None => None,
-            }
-        };
-        match body {
-            Some(f) => {
-                shared.begin_poll();
-                let outcome: PollOutcome =
-                    poll_body(&frame, node, typed, shared, (equals.as_ref(), emits_node), || Poll::Ready(f()));
-                let mut batch: Option<Batch> = frame.take_recorded();
-                header.diag.under_way.store(true, Ordering::Release);
-                drop(f);
-                // Only this thread wrote it, during the call.
-                let stamp: Stamp = shared.stamp.load(Ordering::SeqCst);
-                closes.append(end_poll(node, shared, &mut batch, &outcome, stamp));
-            }
-            // Disposed meanwhile: the run ends with nothing.
-            None => closes.append(end_poll(node, shared, &mut frame.take_recorded(), &PollOutcome::Ended, Stamp::NONE)),
+    let (mut code, mut equals): (BodySlot<K>, Option<Equals<K>>) = (None, None);
+    let mut closes: Tokens = protocol::lifecycle::start_run(node, shared, &mut || -> Option<RunId> {
+        take_code(header, typed, &mut code, &mut equals)
+    });
+    match code {
+        Some(BodyCode::Sync { call, emits_node }) => {
+            shared.begin_poll();
+            let outcome: PollOutcome =
+                poll_body(&frame, node, typed, shared, (equals.as_ref(), emits_node), || Poll::Ready(call()));
+            let mut batch: Option<Batch> = frame.take_recorded();
+            header.diag.under_way.store(true, Ordering::Release);
+            drop(call);
+            // Only this thread wrote it, during the call.
+            let stamp: Stamp = shared.stamp.load(Ordering::SeqCst);
+            closes.append(end_poll(node, shared, &mut batch, &outcome, stamp));
         }
+        // Each creation function fixes the chroma and the code together; a refresh brings its site's code.
+        Some(BodyCode::Async { .. } | BodyCode::Once { .. }) => {
+            unreachable!("lithia: a node with a synchronous body holds code of another kind")
+        }
+        // The run did not start.
+        None => {}
     }
     // Closed when the host's poll ends, after this node's references are gone (spec §10.1).
     crate::engine::exec::fast_path::close_later(closes);
@@ -433,7 +406,7 @@ mod tests {
     fn a_frame_gives_back_its_runs_control_for_the_next_run_only_if_nothing_else_holds_it() {
         let scope: std::sync::Arc<crate::engine::graph::scope::Scope> = crate::engine::graph::scope::Scope::new();
         let fresh = || -> Arc<RunControl> {
-            Arc::new(RunControl::new(crate::engine::graph::node::dangling(), None, scope.clone(), RunId::NONE))
+            Arc::new(RunControl::new(crate::engine::graph::node::dangling(), None, scope.clone()))
         };
         let control: Arc<RunControl> = fresh();
         let address: *const RunControl = Arc::as_ptr(&control);

@@ -194,9 +194,9 @@ Not modelled: lifetimes (in `Lifetimes.tla`) and the rerun rate, a diagnostic th
 and warns without changing any step. A created node stays held by its creator, a node is created at
 most once, and every run of a keyed node's creator reclaims it at its first poll. After a shutdown no
 run starts on the fast path either, though a poll under way may still start one. A block has no
-creator, so none is keyed: a refresh that stops a running block, whose node stays `Pending` until the new
-block's item (spec §8), changes only that `Pending`, left out above. The loom models and the edge tests
-cover those.
+creator, so none is keyed: that a refreshed block runs once and delivers, whenever its run starts and
+its refresh is delivered, and that its node stays `Pending` until then (spec §8; §10.1, Keyed nodes),
+the loom models (`crates/test/tests/loom/keyed.rs`) and the edge tests check.
 
 ### Merged steps
 
@@ -1110,8 +1110,8 @@ the small models whole and every larger one as `MODEL/D`: searched to depth D wi
 states each time. Most of these searches reach 5 to 40 thousand states in under a minute.
 
 The tables' rules are kept as code in [`.github/scripts/tla_mutations.py`](../../.github/scripts/tla_mutations.py)
-(S1–S84 but S9, whose yield is gone, and S56, which went into S42 with `MCPortsTold`, and L1–L35 but L24 and L25: 82
-of the 102 models have at least one),
+(S1–S86 but S9, whose yield is gone, and S56, which went into S42 with `MCPortsTold`, and L1–L35 but L24 and L25: 84
+of the 104 models have at least one),
 which `extended.yml` runs against their own models; `tla_mutations.py --tier quick` runs each against
 the quick tier. On 2026-12-03 every one of the first 78 failed its own model by the property its row names, and the
 quick tier caught 70. Those include all it caught before the merged steps, and, through `Progress`, the

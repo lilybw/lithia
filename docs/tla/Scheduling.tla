@@ -875,9 +875,9 @@ CloseStep(p) ==
 (* Outside writers: write the batch, then deliver it as a root epoch. A    *)
 (* derived node in a batch is reflowed: its version takes a new stamp, and *)
 (* it reruns in the epoch (api.rs reflow). A write to an async source      *)
-(* block stops it (handles.rs write, protocol/lifecycle.rs kill_run). A    *)
-(* batch that defers functions takes a scope token for each, attached to   *)
-(* its epoch (api.rs defer, protocol/defer.rs).                            *)
+(* block stops it (handles.rs write, protocol/lifecycle.rs                 *)
+(* kill_overtaken_run). A batch that defers functions takes a scope token  *)
+(* for each, attached to its epoch (api.rs defer, protocol/defer.rs).      *)
 
 \* commit (graph/node.rs) takes a change's stamp before it releases the value cell's lock, so a reader
 \* sees a new value only once its stamp is taken: a run that reads it publishes under a newer stamp.

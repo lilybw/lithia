@@ -35,6 +35,8 @@ use crate::engine::sync::{Mutex, MutexGuard};
 use crate::expand::capture::Captured;
 use crate::expand::emitting::returned_last;
 use crate::expand::keyed::{self, GivenKey};
+#[cfg(test)]
+use crate::expand::options::DefaultComparator;
 use crate::expand::options::PickEquals;
 use crate::{NodeValue, Readable, Site, engine::protocol, testing::progress};
 
@@ -94,6 +96,11 @@ where
     Key: KeyOption,
 {
     let has_body: bool = <Body::RunState as OptionalPart<RunSchedule>>::is_present();
+    debug_assert_eq!(
+        <Outputs as OptionalPart<crate::engine::graph::parts::Outputs>>::is_present(),
+        !outputs.is_empty(),
+        "lithia: a host-node has outputs, and no other node does"
+    );
     let parents: smallvec::SmallVec<[&NodeRef; 4]> = sorted_parents(deps);
     let edges: Edges = edges_of(deps, options.reads.as_deref());
     let (key, captures): (Option<KeyValue>, Option<CapturedInputs>) = match options.keyed.into_given() {
@@ -452,7 +459,7 @@ pub(crate) fn node_with_body_and_no_code(
             0,
             None,
             Options::new(shape),
-            |_| None,
+            |_: DefaultComparator<u32>| None,
             Box::new([]),
         )
     });

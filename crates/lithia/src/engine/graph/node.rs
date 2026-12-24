@@ -60,13 +60,13 @@ pub(crate) enum BodyCode<K: NodeValue> {
     Sync { call: SyncFn<K>, emits_node: bool },
     /// An async body.
     Async { future: AsyncFn<K>, emits_node: bool },
-    /// An async source block, run once.
+    /// An async source block that has not started; the run that starts it takes it (spec §8).
     Once { block: BoxFut<Option<K>>, emits_node: bool },
 }
 
 /// What a node runs and compares with, behind one lock that a run start takes once (spec §11.4 step 1).
 pub(crate) struct BodyAndComparator<K: NodeValue> {
-    /// Taken on disposal; a reclaiming creation replaces it.
+    /// Taken on disposal, and an async source block by its run or a write; a reclaiming creation replaces it.
     pub(crate) body: BodySlot<K>,
     /// Empty without `equals`; a reclaiming creation replaces it (spec §10.1, Keyed nodes).
     pub(crate) equals: Option<Equals<K>>,
@@ -89,15 +89,16 @@ pub(crate) trait AnyNode: Send + Sync + 'static {
     fn is_effect(&self) -> bool;
     /// Spawns a run task on the node's runtime.
     fn spawn_run(self: Arc<Self>);
-    /// Polls the node's next run once here, borrowing `node`, this node, and taking over `weak` and the
-    /// control `kept`, where it leaves its own; the run, boxed, if it did not finish (spec §10.1, §11.4 step 4).
+    /// Runs the next run of a node whose body is synchronous here, as a plain call: borrows `node`, this node, and
+    /// takes over `weak` and the control `kept`, where it leaves its own (spec §10.1, §11.4 step 4).
     fn run_here(
         &self,
         node: &NodeRef,
         weak: WeakNodeRef,
-        cx: &mut std::task::Context<'_>,
         kept: &mut Option<Arc<crate::engine::run::control::RunControl>>,
-    ) -> Option<crate::engine::exec::fast_path::RunTask>;
+    );
+    /// Whether it holds an async source block that has not started, and that no write has overtaken (spec §8).
+    fn has_unstarted_block(&self) -> bool;
     /// Its body, as `Any`: a node with a body's is a `Body<K>`, which its runs reach.
     fn typed_any(&self) -> &(dyn std::any::Any + Send + Sync);
     /// Compares `next`, emitted as its own value, with the current one by `equals`, its run's comparator (spec §6.4).
@@ -201,12 +202,18 @@ impl<Chroma: ChromaPart, Inputs: InputsPart, Outputs: OutputsPart, Body: BodyPar
         Box::new(move |runtime: Option<&Handle>| displaced.release(runtime))
     }
 
+    fn has_unstarted_block(&self) -> bool {
+        self.body.code().is_some_and(|code: &Mutex<BodyAndComparator<Body::Value>>| {
+            matches!(code.lock().body, Some(BodyCode::Once { .. }))
+        })
+    }
+
     fn spawn_run(self: Arc<Self>) {
         let runtime: Option<Handle> = self.header().runtime().cloned();
         let weak: Weak<Self> = Arc::downgrade(&self);
         let weak: WeakNodeRef = weak;
         let future: crate::engine::run::future::RunFuture<Body::Value> =
-            crate::engine::run::future::RunFuture::new(weak, &self.header, None);
+            crate::engine::run::future::RunFuture::new(weak, &self.header);
         drop(self);
         crate::engine::exec::spawn::spawn(runtime.as_ref(), future, crate::engine::exec::spawn::RuntimeOrphan::Drop);
     }
@@ -215,24 +222,9 @@ impl<Chroma: ChromaPart, Inputs: InputsPart, Outputs: OutputsPart, Body: BodyPar
         &self,
         node: &NodeRef,
         weak: WeakNodeRef,
-        cx: &mut std::task::Context<'_>,
         kept: &mut Option<Arc<crate::engine::run::control::RunControl>>,
-    ) -> Option<crate::engine::exec::fast_path::RunTask> {
-        // A synchronous body runs as a plain call; only other bodies are polled as futures (spec §11.4, step 4).
-        if self.header().sync_body() {
-            crate::engine::run::future::run_plain::<Body::Value>(node, weak, kept);
-            return None;
-        }
-        let mut future: crate::engine::run::future::RunFuture<Body::Value> =
-            crate::engine::run::future::RunFuture::new(weak, &self.header, kept.take());
-        // `RunFuture` is `Unpin`, so it may move into a box after this poll.
-        match future.poll_with(cx, Some(node)) {
-            std::task::Poll::Ready(()) => {
-                *kept = future.ended_control();
-                None
-            }
-            std::task::Poll::Pending => Some(Box::pin(future)),
-        }
+    ) {
+        crate::engine::run::future::run_plain::<Body::Value>(node, weak, kept);
     }
 
     fn release_payload(&self) {
@@ -262,21 +254,24 @@ pub(crate) fn dangling() -> WeakNodeRef {
 }
 
 /// Whose value a commit lands: a source write, which is a run of its own, or an item of a run.
-pub(crate) enum CommitOrigin<'a> {
-    Write,
+pub(crate) enum CommitOrigin<'a, K: NodeValue> {
+    /// A write to a node with this code, if it has a body: an async source, whose block the write overtakes.
+    Write(Option<&'a Mutex<BodyAndComparator<K>>>),
     Item(&'a crate::engine::run::control::RunControl),
 }
 
 /// Values a commit displaced, dropped once the write lock is released.
-pub(crate) struct Displaced<K> {
+pub(crate) struct Displaced<K: NodeValue> {
     /// A value `equals` or a superseded run discarded, or the old value a commit replaced in place.
     pub(crate) discarded: Option<K>,
     pub(crate) previous: Option<Arc<K>>,
+    /// An async source block a write overtook before it started, which never runs (spec §7.3 item 5).
+    pub(crate) overtaken_block: BodySlot<K>,
 }
 
-impl<K> Default for Displaced<K> {
+impl<K: NodeValue> Default for Displaced<K> {
     fn default() -> Displaced<K> {
-        Displaced { discarded: None, previous: None }
+        Displaced { discarded: None, previous: None, overtaken_block: None }
     }
 }
 
@@ -288,6 +283,9 @@ impl<K: NodeValue> Displaced<K> {
         }
         if let Some(old) = self.previous {
             crate::engine::lifetime::drops::drop_value(old, runtime);
+        }
+        if let Some(block) = self.overtaken_block {
+            crate::engine::lifetime::drops::drop_later(block, runtime);
         }
     }
 }
@@ -368,7 +366,7 @@ pub(crate) fn commit<K: NodeValue>(
     cell: &ValueCell<K>,
     held: Option<Ref<K>>,
     next: K,
-    commit: CommitOrigin<'_>,
+    commit: CommitOrigin<'_, K>,
     equals: Option<&Equals<K>>,
     displaced: &mut Displaced<K>,
 ) -> Option<(Stamp, SubNodesChanged)> {
@@ -383,7 +381,7 @@ fn land<K: NodeValue>(
     cell: &ValueCell<K>,
     next: K,
     Comparison { equal, shared, parts }: Comparison,
-    commit: CommitOrigin<'_>,
+    commit: CommitOrigin<'_, K>,
     displaced: &mut Displaced<K>,
 ) -> Option<(Stamp, SubNodesChanged)> {
     // An item is a success, equal or not: it ends `Pending` and clears the error (spec §3.4).
@@ -401,10 +399,14 @@ fn land<K: NodeValue>(
     if !host {
         changed.extend(parts.iter());
     }
-    if let CommitOrigin::Write = commit {
+    if let CommitOrigin::Write(code) = commit {
         if !host {
-            // A write is a run whose only item is the new value: a success, which clears the error.
+            // A write is a run whose only item is the new value: a success, which clears the error. It overtakes the
+            // node's block, before the value shows, so a refresh made by whoever saw it brings a block that runs: one
+            // under way the writer stops once the write has landed, and one that has not started never will, as its
+            // start, under the write lock too, finds none (spec §7.3 item 5, §8).
             header.runs.advance(Ordering::SeqCst);
+            displaced.overtaken_block = code.and_then(|code: &Mutex<BodyAndComparator<K>>| code.lock().body.take());
             header.succeed(phase::PENDING | phase::FAILED);
         } else {
             // A host-node's body carries its behaviour, so a write neither stops it nor clears its
