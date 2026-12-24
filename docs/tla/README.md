@@ -38,7 +38,7 @@ figures it then prints for `--record`; a TLC that stops early fails, with its ex
   targets, its own node among them, change its value or not, suspend to poll again, for a feed or an
   emitter with the emits it made, or panic),
   the poll's delivery, releasing or handing over its propagation windows, supersession, protection of a replacement
-  run and its end at an emit, as it commits, and the fast path's task boundaries;
+  run and its end after the release of a poll that emitted, and the fast path's task boundaries;
 - cut reruns, started when their propagation window settles;
 - framing, seeding reflowed nodes, releases, deciding and settling entries, counted waits, and the
   propagation window tree's token accounting;

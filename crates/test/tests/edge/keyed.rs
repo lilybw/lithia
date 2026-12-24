@@ -921,6 +921,64 @@ async fn a_replaced_block_that_feeds_its_node_lands_no_emit_after_its_refresh() 
     assert!(block.node.state().get() == lithia::State::Ready);
 }
 
+/// A keyed refresh that replaces a block leaves its node as it was until the new block's run suspends: `Ready` with
+/// its last value if the block had emitted, as any rerun of a `Ready` node, else `Pending` (spec §7.3 item 4, §8).
+async fn a_replaced_block_leaves_its_node_as_it_was(emitted: bool) {
+    let before: (lithia::State, u32) = if emitted { (lithia::State::Ready, 7) } else { (lithia::State::Pending, 0) };
+    let version: SourceHandle<u32> = node!(0);
+    let started: Arc<tokio::sync::Notify> = Arc::new(tokio::sync::Notify::new());
+    let deliver: Arc<tokio::sync::Notify> = Arc::new(tokio::sync::Notify::new());
+    let refreshed: Arc<tokio::sync::Notify> = Arc::new(tokio::sync::Notify::new());
+    let resume: Arc<Latch> = Arc::new(Latch::default());
+    let _resume_on_exit: OpenOnDrop = OpenOnDrop(resume.clone());
+    let creator: DerivedHandle<Vec<SourceHandle<u32>>> = node!(|version| {
+        let number: u32 = *version.get();
+        let block: SourceHandle<u32> = node!(
+            async {
+                if *emitted && *number == 0 {
+                    emit { node: 7 };
+                }
+                started.notify_one();
+                deliver.notified().await;
+                emit { node: number * 10 + 1 };
+            },
+            { key: 0u8 },
+        );
+        if number == 1 {
+            // The refresh has stopped the old block; the new one is seeded once this poll ends.
+            refreshed.notify_one();
+            tokio::task::block_in_place(|| resume.wait());
+        }
+        vec![block]
+    });
+    lithia::flush().await;
+    started.notified().await;
+    let block: SourceHandle<u32> = creator.get()[0].clone();
+    let shows = |block: &SourceHandle<u32>| -> (lithia::State, u32) { (*block.node.state().get(), *block.get()) };
+    lithia_test::until(|| shows(&block) == before).await;
+    version.set(1);
+    refreshed.notified().await;
+    // The old block's run has ended, and the new block has not started.
+    lithia::testing::settled(&block).await;
+    assert!(shows(&block) == before, "the stopped block changed nothing: {:?}", shows(&block));
+    resume.open();
+    started.notified().await;
+    lithia_test::until(|| shows(&block) == (lithia::State::Pending, before.1)).await;
+    deliver.notify_one();
+    lithia::testing::settled(&block).await;
+    assert!(shows(&block) == (lithia::State::Ready, 11));
+}
+
+#[lithia::test(tokio::test(flavor = "multi_thread", worker_threads = 4))]
+async fn a_block_that_had_emitted_leaves_its_node_ready_until_the_block_replacing_it_suspends() {
+    a_replaced_block_leaves_its_node_as_it_was(true).await;
+}
+
+#[lithia::test(tokio::test(flavor = "multi_thread", worker_threads = 4))]
+async fn a_block_that_had_not_emitted_leaves_its_node_pending_when_it_is_replaced() {
+    a_replaced_block_leaves_its_node_as_it_was(false).await;
+}
+
 /// A failed node whose rerun is superseded within its first poll shows its failure until the run after it ends, never
 /// `Ready` with an error (spec §3.4, §7.6).
 #[lithia::test(tokio::test(flavor = "multi_thread", worker_threads = 4))]
