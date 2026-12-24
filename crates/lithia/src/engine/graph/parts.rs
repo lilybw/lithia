@@ -2,9 +2,7 @@
 // SPDX-License-Identifier: MPL-2.0
 
 //! The parts of a node's record, one type parameter per part of `node!`'s syntax: its chroma, inputs, outputs, body
-//! and key, each chosen at compile time by the creation function of its form. What a node is follows from which parts
-//! it has: inputs make it derived, no body a plain source, an async body without inputs an async source, a body of
-//! `()` an effect and outputs a host-node (spec §4.5, §5).
+//! and key. What a node is follows from which it has, as the record's constants (spec §4.5, §5).
 
 use std::any::TypeId;
 use std::sync::Arc;
@@ -364,7 +362,6 @@ pub(crate) struct HeaderParts<Chroma: ChromaPart, Inputs: InputsPart, Outputs, K
     pub(crate) keyed: Keyed,
     pub(crate) write_targets: Writes,
     pub(crate) block: Chroma::Block<Inputs>,
-    pub(crate) chroma: std::marker::PhantomData<Chroma>,
     /// The node's scheduling lock, whose state ends in its run state.
     pub(crate) sched: Mutex<SchedRecord<RunState>>,
 }
@@ -479,7 +476,6 @@ impl<Chroma: ChromaPart, Inputs: InputsPart, Outputs: OutputsPart, Body: BodyPar
             }),
             write_targets: OptionalPart::made(|| WriteTargets(targets)),
             block: OptionalPart::made(|| AsyncBlock { block_run: Atomic::new(RunId::FIRST), lease: Mutex::new(lease) }),
-            chroma: std::marker::PhantomData,
             sched: Mutex::new(SchedRecord::new(unseeded, OptionalPart::made(RunSchedule::new))),
         };
         let node: Arc<Self> =

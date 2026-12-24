@@ -16,7 +16,7 @@ use crate::engine::sync::MutexGuard;
 
 use crate::engine::graph::epoch::Epochs;
 use crate::engine::graph::header::Header;
-use crate::engine::graph::ids::{EpochId, NodeId, Stamp};
+use crate::engine::graph::ids::{NodeId, Stamp};
 use crate::engine::graph::keyed::{self, KeyedSet};
 use crate::engine::graph::lineage::Lineage;
 use crate::engine::graph::node::{NodeRef, WeakNodeRef};
@@ -185,6 +185,7 @@ impl Sched {
         let Some(runs) = self.run_state() else {
             return;
         };
+        use crate::engine::graph::ids::EpochId;
         let mut previous: Option<EpochId> = None;
         for (id, entry) in runs.entries.iter() {
             assert!(previous.is_none_or(|before: EpochId| before < *id), "lithia: entries out of epoch order");
