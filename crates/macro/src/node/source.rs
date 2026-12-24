@@ -5,7 +5,7 @@
 
 use std::collections::HashSet;
 
-use proc_macro2::{Span, TokenStream};
+use proc_macro2::TokenStream;
 use quote::{ToTokens, format_ident, quote};
 use syn::visit::Visit;
 use syn::visit_mut::VisitMut;
@@ -13,7 +13,7 @@ use syn::{Expr, ExprAsync, Ident};
 
 use lithia_parsing::hosted::OutputSpec;
 use lithia_parsing::input::{NodeInput, OptionArg};
-use lithia_parsing::syntax::{YieldScan, never_completes, scan_yields, ungroup_all, unparen_one};
+use lithia_parsing::syntax::{YieldScan, never_completes, refuse_yield, ungroup_all, unparen_one};
 
 use super::emit::{Analysis, analyse_block, by_reference, capture_take, self_clone, session_begin, session_end};
 use super::hosted::{declarations, out_tokens, output_sub_graph};
@@ -21,7 +21,7 @@ use super::keyed::{KeyArg, lookup_or_create, probes};
 use super::lower_emits;
 use super::options::{Chains, Resolved};
 use super::target::{Target, unit_tail};
-use super::yields::{LowerYield, typed_future};
+use super::typed_future;
 use crate::captures::{CaptureClass, RewriteSelf};
 
 pub(super) fn expand_async_source(
@@ -35,14 +35,10 @@ pub(super) fn expand_async_source(
 ) -> syn::Result<TokenStream> {
     let lithia: TokenStream = crate::krate::lithia();
     let options: &TokenStream = &chains.create;
-    let yielded: Option<Span> = scan_yields(|scan: &mut YieldScan| scan.visit_block(&block.block))?;
-    let generator: bool = yielded.is_some();
+    refuse_yield(|scan: &mut YieldScan| scan.visit_block(&block.block))?;
     let moved: bool = block.capture.is_some();
     let mut body: syn::Block = block.block.clone();
-    if generator {
-        LowerYield.visit_block_mut(&mut body);
-    }
-    lower_emits(&mut body, outputs, yielded, key)?;
+    lower_emits(&mut body, outputs, key)?;
     let Analysis { names, classes, self_class }: Analysis = analyse_block(&block.block);
     let probed: TokenStream = probes(&names, self_class.is_some());
     let self_class: Option<CaptureClass> = self_class.filter(|_: &CaptureClass| !moved);
@@ -89,16 +85,6 @@ pub(super) fn expand_async_source(
                 #decls,
             );
             #sub_graph
-        }
-    } else if generator {
-        quote! {
-            #lithia::__private::source_gen(
-                &__LITHIA_SITE,
-                &__lithia_captured,
-                #init,
-                move |__lithia_y: #lithia::__private::Yielder<_>| async move { #rebind #body_tokens },
-                #options,
-            )
         }
     } else {
         let ty: Option<TokenStream> = never_completes(&block.block.stmts).then(|| quote!(()));

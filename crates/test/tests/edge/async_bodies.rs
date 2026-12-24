@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 lithia Authors
 // SPDX-License-Identifier: MPL-2.0
 
-//! Async bodies, generators and supersession (spec §3.6, §7.3, §8).
+//! Async bodies, their emits and supersession (spec §3.7, §7.3, §8).
 
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -30,17 +30,17 @@ async fn rapid_input_supersedes_async_runs_and_settles_on_the_last() {
 }
 
 #[lithia::test]
-async fn a_derived_rerun_replaces_a_running_generator() {
+async fn a_derived_rerun_replaces_a_run_that_keeps_emitting() {
     let base: SourceHandle<u32> = node!(1);
-    let ticks: DerivedHandle<u32> = node!(async |base| {
+    let ticks = node!(async |base| tick {
         let mut i: u32 = 0;
         loop {
             i += 1;
-            yield *base.get() * 1000 + i;
+            emit { tick: *base.get() * 1000 + i };
             tokio::time::sleep(Duration::from_millis(1)).await;
         }
     });
-    let mut stream: Changes<u32> = ticks.changes();
+    let mut stream: Changes<u32> = ticks.tick.changes();
     while let Some(value) = stream.next().await {
         if value.as_ref() > &1002 {
             break;
@@ -53,61 +53,45 @@ async fn a_derived_rerun_replaces_a_running_generator() {
             break;
         }
     }
-    let value: u32 = *ticks.get();
-    assert!((2000..3000).contains(&value), "only the new generator publishes: {value}");
+    let value: u32 = *ticks.tick.get();
+    assert!((2000..3000).contains(&value), "only the new run emits: {value}");
     lithia::dispose(&ticks);
 }
 
+/// A feed's emits in its later polls reach the readers of its output, though those polls write nothing else
+/// (spec §3.7 rule 2).
 #[lithia::test]
-async fn an_async_source_generator_feeds_items() {
-    let counter: SourceHandle<u32> = node!(async {
+async fn a_feeds_later_emits_reach_the_readers_of_its_output() {
+    let counter = node!((count) async {
         for i in 1..=5u32 {
-            yield i;
+            tokio::task::yield_now().await;
+            emit { count: i };
         }
+        std::future::pending::<()>().await;
     });
     let seen: SourceHandle<u32> = node!(0);
-    let _sum: DerivedHandle<()> = node!(|counter| seen.update(|total: &u32| total.max(&*counter.get()).to_owned()));
-    lithia::testing::settled(&counter).await;
-    assert_eq!(*counter.get(), 5);
-    assert_eq!(*seen.get(), 5);
-    assert!(counter.node.state().get() == State::Ready);
+    let _max: DerivedHandle<()> =
+        node!(|counter.count| seen.update(|most: &u32| most.max(&*counter.count.get()).to_owned()));
+    lithia_test::until(|| *seen.get() == 5).await;
+    assert_eq!(*counter.count.get(), 5);
+    assert!(counter.count.node.state().get() == State::Ready);
+    lithia::dispose(&counter);
 }
 
 #[lithia::test]
 async fn a_stream_becomes_a_node_through_a_move_block() {
     let (tx, mut rx): (mpsc::Sender<u32>, mpsc::Receiver<u32>) = mpsc::channel(8);
-    let latest: SourceHandle<u32> = node!(async move {
+    let fed = node!((latest) async move {
         while let Some(x) = rx.recv().await {
-            yield x;
+            emit { latest: x };
         }
     });
     for x in [3u32, 1, 4] {
         tx.send(x).await.unwrap();
     }
     drop(tx);
-    lithia::testing::settled(&latest).await;
-    assert_eq!(*latest.get(), 4);
-}
-
-#[lithia::test]
-async fn a_write_stops_a_source_fed_by_a_stream() {
-    let (tx, mut rx): (mpsc::Sender<u32>, mpsc::Receiver<u32>) = mpsc::channel(8);
-    let fed: SourceHandle<u32> = node!(async move {
-        while let Some(x) = rx.recv().await {
-            yield x;
-        }
-    });
-    tx.send(1).await.unwrap();
-    let mut stream: Changes<u32> = fed.changes();
-    while let Some(value) = stream.next().await {
-        if *value == 1 {
-            break;
-        }
-    }
-    fed.set(100); // a write is a run: it supersedes the block for good
-    let _ = tx.send(2).await;
-    tokio::time::sleep(Duration::from_millis(20)).await;
-    assert_eq!(*fed.get(), 100);
+    lithia::testing::settled(&fed).await;
+    assert_eq!(*fed.latest.get(), 4);
 }
 
 #[lithia::test]
@@ -126,18 +110,6 @@ async fn a_pending_parent_never_blocks_its_children() {
     assert!(never.node.state().get() == State::Pending);
     assert_eq!(*child.get(), 8, "the child ran on the prior value");
     lithia::dispose(&never);
-}
-
-#[lithia::test]
-async fn flush_waits_through_a_synchronous_generator() {
-    let n: SourceHandle<u32> = node!(1000);
-    let last: DerivedHandle<u32> = node!(|n| {
-        for i in 1..=*n.get() {
-            yield i;
-        }
-    });
-    lithia::flush().await;
-    assert_eq!(*last.get(), 1000);
 }
 
 #[lithia::test]
@@ -202,38 +174,12 @@ async fn an_async_node_makes_progress_under_fast_input() {
     assert_eq!(*slow.get(), 40);
 }
 
-#[lithia::test]
-async fn a_replacing_generator_is_superseded_after_its_first_item() {
-    let input: SourceHandle<u32> = node!(0);
-    let ticks: DerivedHandle<u32> = node!(|input| {
-        let base: u32 = *input.get() * 1000;
-        let mut n: u32 = 0;
-        loop {
-            yield base + n;
-            n += 1;
-            tokio::time::sleep(Duration::from_millis(1)).await;
-        }
-    });
-    lithia::flush().await;
-    input.set(1); // supersedes the first run: the replacement is protected until its first item
-    lithia::flush().await;
-    tokio::time::sleep(Duration::from_millis(5)).await;
-    input.set(2); // the replacement has yielded, so this supersedes it
-    lithia::flush().await;
-    let deadline: tokio::time::Instant = tokio::time::Instant::now() + Duration::from_secs(2);
-    while *ticks.get() < 2000 && tokio::time::Instant::now() < deadline {
-        tokio::time::sleep(Duration::from_millis(5)).await;
-    }
-    assert!(*ticks.get() >= 2000, "{}", *ticks.get());
-    lithia::dispose(&ticks);
-}
-
 #[lithia::test(tokio::test(flavor = "multi_thread", worker_threads = 2))]
 async fn a_write_outlives_the_panic_of_the_block_it_stopped() {
     let started: Arc<AtomicBool> = Arc::new(AtomicBool::new(false));
     let flag: Arc<AtomicBool> = started.clone();
     let fed: SourceHandle<u32> = node!(async move {
-        yield 1;
+        tokio::task::yield_now().await;
         flag.store(true, Ordering::SeqCst);
         std::thread::sleep(Duration::from_millis(200));
         panic!("the stopped block panics");
@@ -246,17 +192,6 @@ async fn a_write_outlives_the_panic_of_the_block_it_stopped() {
     lithia::flush().await;
     assert_eq!(*fed.get(), 5);
     assert_eq!(fed.node.state().get(), State::Ready);
-}
-
-#[lithia::test]
-async fn a_generators_return_type_is_the_type_of_its_items() {
-    let n: SourceHandle<u32> = node!(1);
-    let items: DerivedHandle<_> = node!(|n| -> u64 {
-        yield 7;
-        yield u64::from(*n.get());
-    });
-    lithia::testing::settled(&n).await;
-    assert_eq!(std::any::type_name_of_val(&*items.get()), "u64");
 }
 
 #[lithia::test]
@@ -288,15 +223,15 @@ async fn a_failure_after_the_first_suspension_reaches_strict_children() {
 }
 
 #[lithia::test]
-async fn a_generator_failing_after_an_item_fails_its_strict_children() {
+async fn a_host_failing_after_an_emit_fails_its_strict_children() {
     let input: SourceHandle<u32> = node!(1);
-    let items: DerivedHandle<u32> = node!(async |input| {
+    let items = node!(async |input| item {
         let value: u32 = *input.get();
-        yield value;
-        assert!(value != 0, "the poll after the item fails");
+        emit { item: value };
         tokio::time::sleep(Duration::from_millis(5)).await;
+        assert!(value != 0, "the poll after the emit fails");
     });
-    let strict: DerivedHandle<u32> = node!(|items| *items.get() + 1, { resilience: NONE });
+    let strict: DerivedHandle<u32> = node!(|items.item| *items.item.get() + 1, { resilience: NONE });
     lithia::testing::settled(&items).await;
     input.set(0);
     lithia::testing::settled(&items).await;

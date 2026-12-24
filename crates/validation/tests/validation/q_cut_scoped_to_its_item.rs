@@ -9,12 +9,13 @@ use lithia::{DerivedHandle, SourceHandle, node};
 
 #[lithia::test]
 async fn case_q_cut_scoped_to_its_item() {
-    let tick: SourceHandle<u32> = node!(async {
+    let feed = node!((tick) async {
         for i in 1..=2u32 {
             tokio::time::sleep(Duration::from_millis(10)).await;
-            yield i;
+            emit { tick: i };
         }
     });
+    let tick: SourceHandle<u32> = feed.tick.clone();
     let prefs: SourceHandle<u32> = node!(0);
     let audit: SourceHandle<u32> = node!(0);
     let login: DerivedHandle<u32> = node!(|tick, prefs| {
@@ -26,6 +27,6 @@ async fn case_q_cut_scoped_to_its_item() {
     let _sync: DerivedHandle<()> = node!(|login, tick| if *tick.get() == 2 {
         prefs.set(42);
     });
-    lithia::testing::settled(&tick).await;
+    lithia::testing::settled(&feed).await;
     assert_eq!(*login.get(), 42); // item 2's epoch inherits tick's empty writer set, not item 1's
 }

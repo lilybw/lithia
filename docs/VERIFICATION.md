@@ -8,7 +8,7 @@ commands to run them, and [`known_bugs.md`](known_bugs.md) lists what they have 
 
 | Check | Where | Runs |
 | --- | --- | --- |
-| Validation cases A–CR (spec §13): one file per case, named for its letter and subject, but AH and CI, whose programs compile or fail to compile, CJ, whose named types span real modules and a library, and CM, a crate that names lithia-core `reactive` | `crates/validation/tests/validation`; `crates/validation/tests/compiles`, `compile_errors` and `named_types`; `crates/validation/renamed` | `ci.yml`, on every platform |
+| Validation cases A–CR (spec §13), K and O retired: one file per case, named for its letter and subject, but AH and CI, whose programs compile or fail to compile, CJ, whose named types span real modules and a library, and CM, a crate that names lithia-core `reactive` | `crates/validation/tests/validation`; `crates/validation/tests/compiles`, `compile_errors` and `named_types`; `crates/validation/renamed` | `ci.yml`, on every platform |
 | Compile errors (spec §4.6), one case per row, grouped by what the error is about; `node!`'s expansions, one snapshot per body form | `crates/validation/tests/compile_errors`; `crates/macro/snapshots` | `ci.yml` |
 | Compile errors of lithia without its features (spec §4.6), from a workspace of their own, where no other crate turns them on | `crates/validation/features-off` | `ci.yml` on Linux, `check.py` |
 | Edge-case tests, one module per area, and the random differential test | `crates/test/tests/edge` | `ci.yml` |
@@ -45,7 +45,7 @@ each still fails its own model.
 - Termination and merged steps: each model checks termination without fairness, and `Scheduling.tla` takes three
   bookkeeping steps inside the step before them; both are described in `docs/tla/README.md` (Termination without
   fairness, Merged steps).
-- Mutations: 113 rules (S1–S81 but S56, L1–L35 but L24 and L25), each failing its own model by a named
+- Mutations: 114 rules (S1–S83 but S9 and S56, L1–L35 but L24 and L25), each failing its own model by a named
   property but S77 and S81, two stabilizations kept as rows a model cannot catch (README, Findings); 81 of the 101 models
   have at least one. The quick tier caught 70 of the first 78, as `docs/tla/README.md` records;
   `tla_mutations.py --tier quick` counts it anew.
@@ -134,7 +134,7 @@ Each of these made the named test fail. Newer mutations are kept as code (next s
 | Running a released child that nothing can reach | the superseded-creation model |
 | A refresh rerun beside a held-back run that runs the new body | the keyed creator model |
 | Superseding a replacement before its item | Case BS |
-| Keeping a replacement protected after its item | the generator supersession edge test |
+| Keeping a replacement protected after its item | the edge test of an emit ending a replacement's protection |
 | Forcing a rerun on every recovery from failed parents | Case BT |
 | One lineage for all of a site's creations in a run | the sibling lineage edge test |
 | Node ids instead of lineages in writer sets | Case S |
@@ -147,7 +147,7 @@ Each of these made the named test fail. Newer mutations are kept as code (next s
 | No waker for a run's first poll of a future | Case BI |
 | A node's entries kept out of epoch order | the concurrent-writers edge test |
 | A node written twice in one batch carrying its older stamp | the twice-written edge test |
-| No delivery for a generator's later item when the poll wrote nothing else | the async source generator edge test |
+| No delivery for a later poll's emits when the poll wrote nothing else | the edge test of a feed's later emits |
 | Writes to an async source node not stopping its block | Case AQ |
 | A run start that keeps `Failed` | the parent-recovery and panicking-comparator edge tests |
 | The fast path keeping runs of another runtime | the runtime edge test of bodies on their own runtime |

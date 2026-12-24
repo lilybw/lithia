@@ -377,11 +377,6 @@ impl Captures {
                     self.expr(value);
                 }
             }
-            Expr::Yield(yielded) => {
-                if let Some(value) = &yielded.expr {
-                    self.expr(value);
-                }
-            }
             Expr::Cast(cast) => self.expr(&cast.expr),
             Expr::Try(attempt) => self.expr(&attempt.expr),
             Expr::Await(awaited) => self.expr(&awaited.base),
@@ -763,7 +758,7 @@ mod tests {
         assert_eq!(captured("{ let x = y; x + z }"), vec!["y", "z"]);
         assert_eq!(captured("max(a, b)"), vec!["a", "b"]);
         assert_eq!(captured("|n: &u32| n + k"), vec!["k"]);
-        assert_eq!(captured("for i in 1..=*count.get() { yield i; }"), vec!["count"]);
+        assert_eq!(captured("for i in 1..=*count.get() { log(i); }"), vec!["count"]);
         assert_eq!(captured("match v { Some(x) => x, None => d }"), vec!["v", "d"]);
         assert_eq!(captured("Point { x, y: w }"), vec!["x", "w"]);
     }

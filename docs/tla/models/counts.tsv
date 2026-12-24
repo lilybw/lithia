@@ -55,6 +55,8 @@ MCDisposalFast/6	3981	6	quick
 MCDisposalTrust	93074	24	ci
 MCDispose	39329	55	ci
 MCDispose/30	12155	30	quick
+MCEmitter	53593	50	ci
+MCEmitter/25	22039	25	quick
 MCFastRise	1211	15	quick
 MCFastRiseCounted	1496	16	quick
 MCFlickerApart	403082	51	ci
@@ -74,8 +76,6 @@ MCGenerationCounted/15	31379	15	quick
 MCGenerationFast	101780	24	ci
 MCGenerationFast/8	5953	8	quick
 MCGenerationTrust	101792	24	ci
-MCGenerator	60329	50	ci
-MCGenerator/25	22079	25	quick
 MCHubRise	3197	22	quick
 MCKeyed	53870	24	ci
 MCKeyed/8	6228	8	quick
@@ -95,8 +95,8 @@ MCLateChildFast	12695	17	ci
 MCLateChildFast/8	7152	8	quick
 MCLateChildTrust	12695	17	ci
 MCOutputsFail	2352	27	quick
-MCOutputsFeed	613346	49	ci
-MCOutputsFeed/25	48045	25	quick
+MCOutputsFeed	600984	49	ci
+MCOutputsFeed/25	46254	25	quick
 MCOutputsWhole	45073	33	ci
 MCOutputsWhole/25	31609	25	quick
 MCRecover	117693	69	ci

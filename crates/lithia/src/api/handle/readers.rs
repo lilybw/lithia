@@ -222,7 +222,7 @@ macro_rules! reader {
         }
 
         /// Ended once it has returned `None`, so `select!` can poll it without `fuse()`
-        /// ([spec §3.6](https://lilybw.com/lithia/spec/#36-items-yield-and-changes)).
+        /// ([spec §3.6](https://lilybw.com/lithia/spec/#36-items-and-changes)).
         impl FusedStream for $ty {
             fn is_terminated(&self) -> bool {
                 self.stream.as_ref().is_some_and(FusedStream::is_terminated)

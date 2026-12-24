@@ -18,11 +18,14 @@ async fn case_av_support_returns_through_a_sent_handle() {
     let (feed, mut fed): (mpsc::UnboundedSender<u32>, mpsc::UnboundedReceiver<u32>) = mpsc::unbounded_channel();
     let (out, mut sent): (mpsc::UnboundedSender<Sent>, mpsc::UnboundedReceiver<Sent>) = mpsc::unbounded_channel();
     let base: usize = lithia::testing::live_nodes().await;
-    let x: SourceHandle<u32> = node!(async move {
+    // A feed: the output's handle alone holds its host-node.
+    let x: SourceHandle<u32> = node!((value) async move {
         while let Some(value) = fed.recv().await {
-            yield value;
+            emit { value };
         }
-    });
+    })
+    .value
+    .clone();
     node!(|x| w1_seen.set(*x.get()));
     let m: DerivedHandle<u32> = node!(|x| *x.get() * 10);
     node!(|trigger| {

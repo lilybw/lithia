@@ -12,13 +12,12 @@ use syn::visit::Visit;
 use syn::visit_mut::VisitMut;
 use syn::{Expr, Ident, Type, Visibility};
 
-use lithia_parsing::diagnostics;
 use lithia_parsing::hosted::{FieldSpec, OutputSpec};
 use lithia_parsing::layout::{Role, handle_type, role_of, with_option, with_type};
 use lithia_parsing::macros::{is_node_macro, node_call_at};
 use lithia_parsing::names::{module_name, nested_name, nested_shown, pascal};
 use lithia_parsing::site::{Inferred, Naming, field_call};
-use lithia_parsing::syntax::{Exits, YieldScan, combine, scan_yields, ungroup_all};
+use lithia_parsing::syntax::{Exits, YieldScan, combine, refuse_yield, ungroup_all};
 
 use super::full_path;
 use super::options::Chains;
@@ -439,10 +438,8 @@ pub(super) fn expand_source_host(
 ) -> syn::Result<TokenStream> {
     let lithia: TokenStream = crate::krate::lithia();
     let options: &TokenStream = &chains.create;
-    // A body with outputs emits, as the derived and async forms check too (spec §4.6).
-    if let Some(at) = scan_yields(|scan: &mut YieldScan| scan.visit_block(block))? {
-        return Err(syn::Error::new(at, diagnostics::YIELD_WITH_OUTPUTS));
-    }
+    // No body yields, as the derived and async forms check too (spec §4.6).
+    refuse_yield(|scan: &mut YieldScan| scan.visit_block(block))?;
     let mut body: syn::Block = block.clone();
     let never: HashSet<String> = never_pending(&block.stmts);
     let mut lower: LowerEmit<'_> = LowerEmit { outputs, errors: None };

@@ -47,7 +47,7 @@ struct StabilizedWatch<K> {
     last: Option<Stamp>,
 }
 
-/// What a wake of a stream finds: a value to yield, nothing new for it, or its end.
+/// What a wake of a stream finds: a value to return, nothing new for it, or its end.
 enum Found<K> {
     Value(Ref<K>),
     Same,
@@ -188,7 +188,7 @@ impl<K: NodeValue> Stream for Changes<K> {
 }
 
 /// Ended once it has returned `None`, so `select!` can poll it without `fuse()`
-/// ([spec §3.6](https://lilybw.com/lithia/spec/#36-items-yield-and-changes)).
+/// ([spec §3.6](https://lilybw.com/lithia/spec/#36-items-and-changes)).
 impl<K: NodeValue> FusedStream for Changes<K> {
     fn is_terminated(&self) -> bool {
         self.inner.is_none()

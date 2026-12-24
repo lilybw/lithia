@@ -139,8 +139,6 @@ release; and the access modules for crates built on lithia, each behind its own 
 version of `lithia-core` it belongs to, so depend on `lithia-core` alone, by any name: the macros' expansions
 follow the name your `Cargo.toml` gives it, as `reactive = { package = "lithia-core" }`, or a facade's that
 re-exports it (spec 4.5). Raising the minimum Rust version is a minor release, never a patch.
-One rise is expected: once Rust stabilizes `async gen` blocks and `yield`, `node!` will lower its
-generator bodies to them instead of by hand.
 </details>
 
 ### rust-analyzer
@@ -175,8 +173,8 @@ Other design decisions:
 - Handles are `Send + Sync`, and bodies run on tokio's worker threads. Within one batch of writes,
   propagation is glitch-free: a node reached along two paths runs once, with both inputs updated.
   Batches written concurrently can still meet at such a node; `{ batches: WHOLE }` makes it wait for both.
-- Bodies can `.await` and can `yield` several values in turn, and one that awaits or returns a future is
-  async without `async`. Pending and failed are states of a node, and a panic fails its node, not the
+- Bodies can `.await`, and one that awaits or returns a future is async without `async`; a body with
+  outputs publishes values as it goes with `emit`. Pending and failed are states of a node, and a panic fails its node, not the
   program: `foo.node.state()` and `foo.node.error()` read its state and its last failure apart, and a body
   that depends on one reruns only when it changes.
 - No owners: a node lives while something outside lithia can still make it run. Nodes created inside

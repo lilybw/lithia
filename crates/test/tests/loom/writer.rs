@@ -46,7 +46,7 @@ fn a_writer_runs_beside_a_worker() {
 
 /// A writer keeps both siblings its write readies beside a worker, each ending on the last write
 /// (spec §7.3, §11.4 step 4).
-// The writer holds them across its yield while a worker runs them for an earlier write of the same
+// The writer holds them once it has yielded, while a worker runs them for an earlier write of the same
 // scope: one run of each at a time.
 #[test]
 fn a_writer_keeps_both_siblings_beside_a_worker() {

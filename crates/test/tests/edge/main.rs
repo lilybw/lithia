@@ -4,7 +4,7 @@
 //! lithia's edge-case tests: one module per area, built as one test binary so it links once.
 
 mod api;
-mod async_gen;
+mod async_bodies;
 mod capture;
 mod creation;
 mod diagnostics;

@@ -142,16 +142,11 @@ async fn main() {
             + u32::from(same && equal && words && lists)
     });
 
-    // Async, generator, output and sub-node bodies read the same way; a nested `node!` reads its own
+    // Async, output and sub-node bodies read the same way; a nested `node!` reads its own
     // dependencies, and macros' arguments read as written.
     let _fetched: DerivedHandle<u32> = node!(async |count| {
         tokio::task::yield_now().await;
         count.get() + 1
-    });
-    let _ticks: DerivedHandle<u32> = node!(|count| {
-        for tick in 1..=count.get() {
-            yield tick;
-        }
     });
     let sums = node!(|count| (twice, square) {
         emit { twice: count.get() * 2, square: count.get() * count.get() };

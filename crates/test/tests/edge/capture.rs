@@ -113,9 +113,9 @@ async fn every_body_sees_its_captures_by_reference() {
         let seen: &u32 = offset;
         *n.get() + *seen
     });
-    let generator: DerivedHandle<u32> = node!(|n| {
+    let emitted = node!(|n| out {
         let seen: &u32 = offset;
-        yield *n.get() + *seen;
+        emit { out: *n.get() + *seen };
     });
     let block: SourceHandle<u32> = node!(async {
         let seen: &u32 = offset;
@@ -129,7 +129,7 @@ async fn every_body_sees_its_captures_by_reference() {
     lithia::testing::settled(&block).await;
     lithia::testing::settled(&moved_block).await;
     let values: [u32; 6] =
-        [*sync_body.get(), *sync_move.get(), *async_body.get(), *generator.get(), *block.get(), *moved_block.get()];
+        [*sync_body.get(), *sync_move.get(), *async_body.get(), *emitted.out.get(), *block.get(), *moved_block.get()];
     assert_eq!(values, [11, 11, 11, 11, 10, 10]);
 }
 
@@ -210,8 +210,8 @@ async fn a_write_inside_a_match_guard_is_a_writer_edge() {
     assert_eq!(*seen.get(), 20);
 }
 
-/// A body passed through a `macro_rules!` macro: its captures and `yield`s resolve as they do
-/// written out, though the macro's own tokens and the caller's have different hygiene.
+/// A body passed through a `macro_rules!` macro: its captures resolve as they do written out, though the
+/// macro's own tokens and the caller's have different hygiene.
 macro_rules! derived_from {
     ($n:ident => { $($body:tt)* }) => {
         node!(|$n| { $($body)* })
@@ -219,15 +219,14 @@ macro_rules! derived_from {
 }
 
 #[lithia::test]
-async fn a_body_passed_through_a_macro_captures_and_yields() {
+async fn a_body_passed_through_a_macro_captures_as_written_out() {
     let n: SourceHandle<u32> = node!(2);
     let factor: u32 = 10;
-    let items: DerivedHandle<u32> = derived_from!(n => {
-        yield *n.get() * factor;
-        yield *n.get() * factor + 1;
+    let value: DerivedHandle<u32> = derived_from!(n => {
+        *n.get() * factor + 1
     });
     lithia::testing::settled(&n).await;
-    assert_eq!(*items.get(), 21);
+    assert_eq!(*value.get(), 21);
 }
 
 /// A body that depends on one field and writes another classifies each by its own uses, as a capture does:

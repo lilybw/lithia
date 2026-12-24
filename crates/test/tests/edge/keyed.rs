@@ -343,35 +343,6 @@ async fn one_site_with_two_value_types_never_mixes_them() {
 }
 
 #[lithia::test]
-async fn a_keyed_generator_is_reclaimed() {
-    let rerun: SourceHandle<u32> = node!(0);
-    let tick: SourceHandle<u32> = node!(0);
-    let runs: Arc<AtomicU32> = Arc::new(AtomicU32::new(0));
-    let made: DerivedHandle<Option<DerivedHandle<u32>>> = node!(|rerun| {
-        let _ = rerun.get();
-        Some(node!(
-            |tick| {
-                runs.fetch_add(1, Ordering::SeqCst);
-                yield *tick.get();
-                yield *tick.get() + 1;
-            },
-            { key: 0u8 },
-        ))
-    });
-    lithia::flush().await;
-    let generator: DerivedHandle<u32> = (*made.get()).clone().expect("made");
-    lithia::testing::settled(&generator).await;
-    rerun.set(1);
-    lithia::flush().await;
-    lithia::testing::settled(&made).await;
-    assert_eq!((count(&runs), *generator.get()), (1, 1));
-    tick.set(5);
-    lithia::flush().await;
-    lithia::testing::settled(&generator).await;
-    assert_eq!((count(&runs), *generator.get()), (2, 6));
-}
-
-#[lithia::test]
 async fn keys_of_other_sites_never_meet() {
     let rerun: SourceHandle<u32> = node!(0);
     let made: DerivedHandle<Option<(SourceHandle<u32>, SourceHandle<u32>)>> = node!(|rerun| {

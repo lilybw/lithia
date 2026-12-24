@@ -246,6 +246,26 @@ async fn an_emit_ends_the_protection_of_a_run_that_took_over() {
     lithia::dispose(&b);
 }
 
+/// A run that took over epochs is unprotected by an emit its output's value equals as well, so a body that never ends
+/// is superseded by the next input once it has emitted (spec §7.3 item 4, Case BS).
+#[lithia::test]
+async fn an_emit_of_its_outputs_own_value_ends_the_protection_of_a_run_that_took_over() {
+    let n: SourceHandle<u32> = node!(0);
+    let polled: Arc<AtomicU32> = Arc::default();
+    let b = node!(async |n| (status { init: 7u32 }) {
+        let v: u32 = *n.get();
+        emit { status: if v == 2 { 2 } else { 7 } };
+        polled.fetch_add(1, Ordering::SeqCst);
+        std::future::pending::<()>().await;
+    });
+    lithia_test::until(|| count(&polled) == 1).await;
+    n.set(1); // supersedes the first run; the run that takes over emits only the value its output has
+    lithia_test::until(|| count(&polled) == 2).await;
+    n.set(2); // supersedes that run in turn, whose emit ended its protection
+    lithia_test::until(|| *b.status.get() == 2).await;
+    lithia::dispose(&b);
+}
+
 #[lithia::test]
 async fn a_reader_of_a_host_node_and_its_output_reruns_on_either() {
     let n: SourceHandle<u32> = node!(1);

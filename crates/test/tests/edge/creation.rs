@@ -72,8 +72,7 @@ async fn a_refreshed_async_node_stops_its_old_block() {
         Some(node!(
             async move {
                 let _held: Stops = held;
-                std::future::pending::<()>().await;
-                yield 1u32;
+                std::future::pending::<u32>().await
             },
             { key: 0u8 },
         ))

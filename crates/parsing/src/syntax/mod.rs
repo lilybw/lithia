@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: MPL-2.0
 
 //! Helpers on syn's trees that both macros share: gathering errors, spelling tokens as source writes them,
-//! unwrapping groups and parentheses, and the scans for what leaves a body, where it yields and where it awaits.
+//! unwrapping groups and parentheses, and the scans for what leaves a body, a `yield` in it and where it awaits.
 
 use proc_macro2::{Delimiter, Spacing, TokenStream, TokenTree};
 use syn::Expr;
@@ -13,7 +13,7 @@ pub mod yields;
 
 pub use awaits::awaits;
 pub use exits::{Exits, never_completes};
-pub use yields::{YieldScan, scan_yields};
+pub use yields::{YieldScan, refuse_yield};
 
 /// Adds `error` to those found so far, so every error is reported at once.
 pub fn combine(errors: &mut Option<syn::Error>, error: syn::Error) {

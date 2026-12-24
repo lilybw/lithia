@@ -130,30 +130,6 @@ fn a_change_published_before_a_supersede_reaches_the_children() {
     });
 }
 
-/// A synchronous generator's items each propagate; its child ends on the last one.
-#[test]
-fn a_generator_child_ends_on_the_last_item() {
-    check(|| {
-        with_worker(|| {
-            let scope: ModelScope = ModelScope::new();
-            let (tick, last, _log): (DerivedHandle<u32>, SourceHandle<u32>, DerivedHandle<()>) = scope.batch(|| {
-                let count_to: SourceHandle<u32> = node!(2);
-                let tick: DerivedHandle<u32> = node!(|count_to| {
-                    for i in 1..=*count_to.get() {
-                        yield i;
-                    }
-                });
-                let last: SourceHandle<u32> = node!(0);
-                let log: DerivedHandle<()> = node!(|tick| last.set(*tick.get()));
-                (tick, last, log)
-            });
-            scope.flush();
-            assert_eq!((*tick.get(), *last.get()), (2, 2));
-            assert!(model::quiet(&tick));
-        });
-    });
-}
-
 /// Writes land while an async run is suspended: one may supersede it, and a later one waits for
 /// the replacement's item instead of superseding it again. The node ends on the last input.
 #[test]

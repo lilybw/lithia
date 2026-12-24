@@ -711,7 +711,7 @@ def draw_summary(ox: float, oy: float, width: float, height: float) -> str:
 
 
 POLICY_CARDS: list[PolicyCard] = [
-    # spec §11.4 step 4 (an async run or generator gets a task of its own; a host keeps the synchronous runs its steps
+    # spec §11.4 step 4 (an async run gets a task of its own; a host keeps the synchronous runs its steps
     # ready and runs them after its own run; a closed fast path packs runs into a runner task; a slow step spreads).
     PolicyCard("where runs go", "\u00a711.4", "Each time a step readies runs: 3, 4, 6, 7, 9", [
         "user's and profile's runs, being async, get tokio tasks of their own,",

@@ -31,7 +31,7 @@ pub(super) struct Creations {
     lineage: Option<Arc<Lineage>>,
 }
 
-/// State of one run shared between its task, its yielder and the scheduler.
+/// State of one run shared between its task and the scheduler.
 pub(crate) struct RunControl {
     pub(crate) node: WeakNodeRef,
     /// The node's id; none once a run is made for a node already freed.
@@ -46,7 +46,6 @@ pub(crate) struct RunControl {
     pub(super) cancelled: AtomicBool,
     pub(super) waker: Mutex<Option<Waker>>,
     pub(super) first_done: AtomicBool,
-    pub(super) yielded: AtomicBool,
     /// Newest change stamp of the node's own items during the current poll.
     pub(super) stamp: Atomic<Stamp>,
     /// Creations so far at each site, by site address: an unkeyed node's place in its lineage.
@@ -70,7 +69,6 @@ impl RunControl {
             cancelled: AtomicBool::new(false),
             waker: Mutex::new(None),
             first_done: AtomicBool::new(false),
-            yielded: AtomicBool::new(false),
             stamp: Atomic::new(Stamp::NONE),
             creations: Mutex::new(Creations::default()),
             suppress: std::sync::OnceLock::new(),
@@ -120,7 +118,6 @@ impl RunControl {
             cancelled,
             waker,
             first_done,
-            yielded,
             stamp,
             creations,
             suppress,
@@ -134,7 +131,6 @@ impl RunControl {
         id.store(RunId::NONE, Ordering::Relaxed);
         cancelled.store(false, Ordering::Relaxed);
         first_done.store(false, Ordering::Relaxed);
-        yielded.store(false, Ordering::Relaxed);
         stamp.store(Stamp::NONE, Ordering::Relaxed);
         true
     }
@@ -261,9 +257,8 @@ impl RunControl {
         self.stamp.fetch_max(stamp, Ordering::SeqCst);
     }
 
-    /// Only the run's own task touches these, during its poll, so the stores need no ordering.
+    /// Only the run's own task touches it, during its poll, so the store needs no ordering.
     pub(super) fn begin_poll(&self) {
-        self.yielded.store(false, Ordering::Relaxed);
         self.stamp.store(Stamp::NONE, Ordering::Relaxed);
     }
 }
@@ -325,7 +320,6 @@ mod tests {
                     control.id.store(RunId::FIRST, Ordering::Relaxed);
                     control.cancelled.store(true, Ordering::Relaxed);
                     control.first_done.store(true, Ordering::Relaxed);
-                    control.yielded.store(true, Ordering::Relaxed);
                     control.stamp.store(crate::engine::graph::ids::stamp(), Ordering::Relaxed);
                     let _ = control.scope.set(Scope::new());
                 },
@@ -342,7 +336,6 @@ mod tests {
                     !control.cancelled.load(Ordering::Relaxed) && !control.first_done.load(Ordering::Relaxed),
                     "{name}"
                 );
-                assert!(!control.yielded.load(Ordering::Relaxed), "{name}");
                 assert_eq!(control.stamp.load(Ordering::Relaxed), Stamp::NONE, "{name}");
                 assert!(control.scope.get().is_none(), "{name}");
             }

@@ -153,9 +153,6 @@ exclude_re = [
     "lifetime/support/edges\\.rs:\\d+:44: replace\\ \\|\\ with\\ \\^\\ in\\ joined$",
     # An ended run's control is reset for the next run only to save its allocation: a run made without one builds its own.
     "run/future\\.rs:\\d+:\\d+: replace\\ reusable\\ \\->\\ Option<Arc<RunControl>>\\ with\\ None$",
-    # `node!` refuses `yield` in a body with outputs, so no poll of a host-node ends a generator's item stream: an end
-    # with emits, and the guard that tells it from one without, are out of its reach.
-    "run/future\\.rs:\\d+:38: replace\\ match\\ guard\\ emits\\.is_empty\\(\\)\\ with\\ (true|false)\\ in\\ poll_body$",
     # The test helpers that name the tests' site; their modules are `cfg(all(test, not(lithia_loom)))`, which cargo-mutants
     # does not read as test modules.
     "\\d+:\\d+: replace\\ tests::here\\ ",

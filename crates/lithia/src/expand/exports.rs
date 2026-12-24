@@ -15,11 +15,8 @@ pub use crate::api::sub_graph::{HandleViews, SubNodes, SubViews, SubtleIds};
 pub use crate::engine::graph::NODE_ALLOCATIONS;
 pub use crate::engine::graph::ids::NodeId;
 pub use crate::engine::graph::keyed::{Inputs, KeyedChangeDetector};
-pub use crate::engine::run::yielder::{YieldItem, Yielder};
 pub use crate::expand::capture::{Captured, Capturing, ReadOnly};
-pub use crate::expand::create::{
-    derived, derived_async, derived_gen, move_dep, node_ref, output, source, source_async, source_gen,
-};
+pub use crate::expand::create::{derived, derived_async, move_dep, node_ref, output, source, source_async};
 pub use crate::expand::entry::{HasTestUtil, MethodResolutionStartPaused, entry, entry_test};
 pub use crate::expand::hosts::{
     derived_host, derived_host_async, derived_out, source_host, source_host_async, source_out,

@@ -351,8 +351,7 @@ impl Header {
         self.transition(phase::PENDING, phase::FAILED);
     }
 
-    /// Lets the `Pending` of a run whose poll left it suspended or between items be stabilized, if it is still pending
-    /// (spec §7.6).
+    /// Lets the `Pending` of a run whose poll left it suspended be stabilized, if it is still pending (spec §7.6).
     pub(crate) fn show_pending(&self) {
         let show = |bits: u32| (bits & phase::PENDING != 0).then_some(bits | phase::STABILIZED_PENDING);
         let _ = self.phase.fetch_update(Ordering::SeqCst, Ordering::SeqCst, show);

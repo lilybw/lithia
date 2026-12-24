@@ -18,19 +18,18 @@ use crate::engine::graph::epoch::Tokens;
 use crate::engine::graph::header::Header;
 use crate::engine::graph::ids::{RunId, Stamp};
 use crate::engine::graph::node::{
-    AsyncFn, Body, BodyAndComparator, BoxFut, CommitOrigin, Displaced, GenFn, Node, NodeRef, SyncFn, WeakNodeRef,
+    AsyncFn, Body, BodyAndComparator, BoxFut, CommitOrigin, Displaced, Node, NodeRef, SyncFn, WeakNodeRef,
 };
 use crate::engine::protocol::batch::Batch;
 use crate::engine::protocol::lifecycle::{PollOutcome, RunEnd};
 use crate::engine::run::control::RunControl;
-use crate::engine::run::yielder::Yielder;
 use crate::engine::sync::MutexGuard;
 use crate::engine::{context, protocol};
 
 /// A panic's payload, as `catch_unwind` returns it.
 pub(crate) type PanicPayload = Box<dyn Any + Send>;
 
-/// One poll of a body: an item, the end of a generator, or not yet.
+/// One poll of a body: its item, its end without one, or not yet.
 pub(super) type Polled<K> = Poll<Option<K>>;
 /// The body a plain call takes: a synchronous one, one of another kind, or none once disposed.
 type PlainBody<K> = Option<Result<SyncFn<K>, ()>>;
@@ -55,8 +54,6 @@ pub(super) enum RunState<K: NodeValue> {
     Sync(SyncFn<K>),
     /// An async body or an async source block, which ends with its item.
     Item(BoxFut<K>),
-    /// A generator, whose items go out through its yielder.
-    Items(BoxFut<()>),
     /// Ended, aborted or never started.
     Done,
 }
@@ -103,12 +100,9 @@ fn stop<K: NodeValue>(state: &mut RunState<K>) {
 
 /// Builds the run's state from the node's body, and takes its comparator, both under one lock; a keyed refresh
 /// replacing them afterwards reaches the next run (spec §10.1, Keyed nodes).
-fn prepare<K: NodeValue>(node: &Node<K>, shared: &Arc<RunControl>, equals: &mut Option<Equals<K>>) -> RunState<K> {
+fn prepare<K: NodeValue>(node: &Node<K>, equals: &mut Option<Equals<K>>) -> RunState<K> {
     let mut code: MutexGuard<'_, BodyAndComparator<K>> = node.code.lock();
     equals.clone_from(&code.equals);
-    let yielder = |equals: &Option<Equals<K>>| -> Yielder<K> {
-        Yielder { shared: shared.clone(), equals: equals.clone(), item: std::marker::PhantomData }
-    };
     match code.body.as_ref() {
         Some(Body::Sync(f)) => return RunState::Sync(f.clone()),
         // The bodies' futures are boxed already; their output is mapped as they are polled.
@@ -117,19 +111,10 @@ fn prepare<K: NodeValue>(node: &Node<K>, shared: &Arc<RunControl>, equals: &mut 
             drop(code);
             return RunState::Item(f());
         }
-        Some(Body::Gen(f)) => {
-            let f: GenFn<K> = f.clone();
-            drop(code);
-            return RunState::Items(f(yielder(equals)));
-        }
         _ => {}
     }
     match code.body.take() {
         Some(Body::Once(future)) => RunState::Item(future),
-        Some(Body::OnceGen(start)) => {
-            drop(code);
-            RunState::Items(start(yielder(equals)))
-        }
         _ => RunState::Done,
     }
 }
@@ -206,7 +191,7 @@ impl<K: NodeValue> RunFuture<K> {
         };
         let shared: &Arc<RunControl> = control(frame);
         // Only a run that can suspend is woken: a synchronous body ends within its first poll.
-        if matches!(state, RunState::Item(_) | RunState::Items(_)) {
+        if matches!(state, RunState::Item(_)) {
             shared.set_waker(cx.waker());
         }
         // A lent reference outlives this poll; an upgraded one drops as it returns (spec §10.1).
@@ -227,7 +212,7 @@ impl<K: NodeValue> RunFuture<K> {
                 }
             }
             let prepared: Result<RunState<K>, PanicPayload> =
-                context::entered(frame, || catch_unwind(AssertUnwindSafe(|| prepare(typed, shared, equals))));
+                context::entered(frame, || catch_unwind(AssertUnwindSafe(|| prepare(typed, equals))));
             match prepared {
                 Ok(prepared) => *state = prepared,
                 Err(panic) => {
@@ -245,7 +230,7 @@ impl<K: NodeValue> RunFuture<K> {
             // What building the state recorded is dropped, never delivered with the poll's batch.
             drop(frame.take_recorded());
             // A cancel before this point finds no waker; the check after the poll catches it.
-            if matches!(state, RunState::Item(_) | RunState::Items(_)) {
+            if matches!(state, RunState::Item(_)) {
                 shared.set_waker(cx.waker());
             }
         } else if shared.is_cancelled() {
@@ -258,13 +243,13 @@ impl<K: NodeValue> RunFuture<K> {
         let outcome: PollOutcome = poll_body(frame, node, typed, shared, equals.as_ref(), || match &mut *state {
             RunState::Sync(f) => Poll::Ready(Some(f())),
             RunState::Item(future) => future.as_mut().poll(cx).map(Some),
-            RunState::Items(future) => future.as_mut().poll(cx).map(|()| None),
             RunState::Init | RunState::Started | RunState::Done => Poll::Ready(None),
         });
         let mut batch: Option<Batch> = frame.take_recorded();
         *polls = polls.saturating_add(1);
         let ended: bool = matches!(outcome, PollOutcome::Ended | PollOutcome::Panicked(_));
-        if ended || *polls >= 2 || matches!(outcome, PollOutcome::Yielded) {
+        // A first poll that suspends after emitting got its run under way, as an end does (spec §12).
+        if ended || *polls >= 2 || matches!(outcome, PollOutcome::Suspended { emitted: true }) {
             typed.header.diag.under_way.store(true, Ordering::Release);
         }
         if ended {
@@ -329,6 +314,7 @@ fn poll_body<K: NodeValue>(
             // A panic in the body ends the run and fails its node (spec §9.1).
             catch_unwind(AssertUnwindSafe(poll))
         };
+        let emitted: bool = sink.as_ref().is_some_and(crate::engine::run::emit::Sink::emitted);
         let emits: crate::engine::graph::outputs::Emits =
             sink.as_ref().map(crate::engine::run::emit::Sink::take).unwrap_or_default();
         drop(sink);
@@ -346,24 +332,15 @@ fn poll_body<K: NodeValue>(
                 Ok(()) => PollOutcome::Ended,
                 Err(panic) => PollOutcome::Panicked(panic_message(&*panic)),
             },
-            Ok(Poll::Ready(None)) if emits.is_empty() => PollOutcome::Ended,
-            Ok(Poll::Ready(None)) => match published(None, emits) {
-                Ok(()) => PollOutcome::Ended,
-                Err(panic) => PollOutcome::Panicked(panic_message(&*panic)),
-            },
+            // Only a run with no body left polls without an item, and it emits nothing.
+            Ok(Poll::Ready(None)) => PollOutcome::Ended,
             // Emits of a poll that suspends publish at its end, as a later item of an async
             // body does, in the epochs the run serves then (spec §3.7 rule 2, §8).
             Ok(Poll::Pending) if !emits.is_empty() => match published(None, emits) {
-                Ok(()) => PollOutcome::Suspended,
+                Ok(()) => PollOutcome::Suspended { emitted: true },
                 Err(panic) => PollOutcome::Panicked(panic_message(&*panic)),
             },
-            Ok(Poll::Pending) => {
-                if shared.yielded.swap(false, Ordering::SeqCst) {
-                    PollOutcome::Yielded
-                } else {
-                    PollOutcome::Suspended
-                }
-            }
+            Ok(Poll::Pending) => PollOutcome::Suspended { emitted },
             Err(panic) => PollOutcome::Panicked(panic_message(&*panic)),
         }
     })
