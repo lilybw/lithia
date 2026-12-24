@@ -67,14 +67,13 @@ MUTATIONS: list[Mutation] = [
         "edge", "a_reader_of_a_state_sees_ready_though_the_run_that_stabilized_it_was_superseded_as_it_suspended",
     ),
     Mutation(
-        "W3", "A written node's release reaching its subscribers at release time, not those it framed "
-        "(equivalent: a child linked in between waits on the written node only through an entry, run or "
-        "handover that releases it too; the early release reads the same value, and the later one is ignored)",
+        "W3", "A written node's release reaching every subscriber it has at release time, not those its framing "
+        "counted, the readers of the sub-nodes it changed, so a reader of another sub-node is released too (spec §7.6)",
         "crates/lithia/src/engine/protocol/deliver.rs",
         "        for ((node, stamp, _), since) in writes.iter().zip(&since) {\n            let (readers, framed): (Readers, bool) = counted.next().unwrap_or_default();\n",
         "        for ((node, stamp, _), since) in writes.iter().zip(&since) {\n            let (_, framed): (Readers, bool) = counted.next().unwrap_or_default();\n"
         "            let readers: Readers = node.header().readers(&SubNodesChanged::Every);\n",
-        "edge", "", caught=False,
+        "edge", "a_write_to_one_sub_node_does_not_wait_for_a_reader_of_another",
     ),
     Mutation(
         "W4", "A `batches: WHOLE` node never running past its bound", "crates/lithia/src/engine/protocol/propagate.rs",

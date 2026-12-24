@@ -237,10 +237,10 @@ working tree only the files that differ, so a build of one mutation is never reu
   bare test's threaded runtime, their errors for tokio's attribute beside them and for arguments
   written as their own, and a test's timer, which keeps no thread after the test ends.
 
-Three survive. W3 and F5 are equivalent to the original. W3 releases a write to a child linked after the
-write's framing, which waits on the written node only through an entry, run or handover of that node that
-releases it as well, so the child reads the same value whichever release comes first. F5 runs the kept
-share once either way. R6, a mark lifted while a node below it lags, survives because a rise's walk
+Two survive. F5 is equivalent to the original: it runs the kept share once either way. W3 was, while a
+write's release reached every reader: it releases a write to the readers the node has at release time, not
+those its framing counted, and since a write frames and releases only the readers of the sub-nodes it
+changed (spec §7.6), the test of a write that does not wait for a reader of another sub-node catches it. R6, a mark lifted while a node below it lags, survives because a rise's walk
 crosses what lags below the marks it meets, so only a lift through a node below, on a third thread, meets
 such a mark; the TLA+ model catches it (L34).
 
