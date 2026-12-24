@@ -5,17 +5,22 @@
 """Applies each hand-picked mutation to a copy of the workspace and checks that the test named for it
 fails (docs/VERIFICATION.md, Mutations). The working tree is never changed.
 
+The copy is kept beside the builds, in `src` of the target directory (`LITHIA_MUTATIONS_TARGET`, else
+`target/mutations`), and each run rewrites in it only the files whose bytes differ from the working tree's.
+A file's time in the copy is therefore the time it last changed there, by an edit or by a mutation applied
+or taken back, which is what cargo compares its builds with: a build of an earlier mutation is never
+taken for a build of the code as it stands.
+
 Usage: mutations.py [--list] [ID ...]. Exits 1 if a mutation that should be caught is not.
 """
 
 from __future__ import annotations
 
+import fcntl
 import os
 import shutil
 import subprocess
 import sys
-import tempfile
-from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -1894,6 +1899,37 @@ def run(mutation: Mutation, copy: Path, target: Path) -> str:
         path.write_text(original)
 
 
+def mirror(copy: Path) -> None:
+    """Makes `copy` hold the working tree's files, rewriting only those whose bytes differ and removing the rest.
+
+    A file left alone keeps its time, and one a mutation changed and an interrupted run never took back
+    differs, so it is written anew: cargo then rebuilds what any earlier build has stale, and nothing else.
+    """
+    skipped: set[str] = {"target", ".git"}
+    wanted: set[Path] = set()
+    for folder, folders, files in os.walk(ROOT):
+        here: Path = Path(folder)
+        folders[:] = [name for name in folders if name not in skipped and not (here / name).is_symlink()]
+        relative: Path = here.relative_to(ROOT)
+        (copy / relative).mkdir(parents=True, exist_ok=True)
+        for name in files:
+            source: Path = here / name
+            if name in skipped or not source.is_file():
+                continue
+            wanted.add(relative / name)
+            destination: Path = copy / relative / name
+            if not destination.is_file() or destination.read_bytes() != source.read_bytes():
+                shutil.copy(source, destination)
+    for folder, folders, files in os.walk(copy, topdown=False):
+        there: Path = Path(folder)
+        for name in files:
+            if (there / name).relative_to(copy) not in wanted:
+                (there / name).unlink()
+        for name in folders:
+            if not any((there / name).iterdir()):
+                (there / name).rmdir()
+
+
 def stale() -> list[str]:
     """Each kept mutation whose code is not found exactly once in its file, or whose id repeats."""
     seen: set[str] = set()
@@ -1919,11 +1955,13 @@ def main(argv: list[str]) -> int:
         return 0
     chosen: list[Mutation] = [m for m in MUTATIONS if not argv or m.id in argv]
     failed: bool = False
-    with tempfile.TemporaryDirectory(prefix="lithia-mutations-") as tmp:
-        copy: Path = Path(tmp) / "src"
-        ignore: Callable[[str, list[str]], set[str]] = shutil.ignore_patterns("target", ".git")
-        shutil.copytree(ROOT, copy, ignore=ignore)
-        target: Path = Path(os.environ.get("LITHIA_MUTATIONS_TARGET", str(ROOT / "target" / "mutations")))
+    target: Path = Path(os.environ.get("LITHIA_MUTATIONS_TARGET", str(ROOT / "target" / "mutations"))).resolve()
+    target.mkdir(parents=True, exist_ok=True)
+    # One run at a time owns the copy: a second would build the first's mutation.
+    with open(target / "src.lock", "w") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        copy: Path = target / "src"
+        mirror(copy)
         for mutation in chosen:
             outcome: str = run(mutation, copy, target)
             expected: str = "caught" if mutation.caught else "not caught"
@@ -1931,7 +1969,6 @@ def main(argv: list[str]) -> int:
             failed |= not ok
             print(f"{'ok  ' if ok else 'FAIL'} {mutation.id} {outcome}: {mutation.what}", flush=True)
     return 1 if failed else 0
-
 
 if __name__ == "__main__":
     sys.exit(main(sys.argv[1:]))

@@ -169,7 +169,8 @@ These make nothing fail, and are harmless:
 ## Mutations
 
 `.github/scripts/mutations.py` keeps each mutation as code, applies it to a copy of the workspace and runs
-the test named for it, which must fail; `--list` names them.
+the test named for it, which must fail; `--list` names them. The copy stays beside its builds and takes from the
+working tree only the files that differ, so a build of one mutation is never reused for the next run's.
 
 - W1–W25, the protocol: W9 and W11–W15 the walk cut-off, W10 the one-step end, W16–W18 the pruning of an
   unframed write's waves, W19–W20 the changes a run absorbed, W21 a commit's stamp, W22 a node's reflow of
