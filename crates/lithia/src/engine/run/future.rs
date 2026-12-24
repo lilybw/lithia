@@ -292,9 +292,8 @@ fn end_poll(
     protocol::lifecycle::after_poll(node, shared, batch.take().unwrap_or_default(), outcome, stamp)
 }
 
-/// Polls a body once with `frame` current and the fast path paused, catching a panic, and publishes what the poll
-/// produced, compared with `equals`, `emits_node` where the body emits its node's own value itself; returns how the
-/// poll ended (spec §3.6, §9.1, §11.4 step 4).
+/// Polls a body once with `frame` current and the fast path paused, catching a panic, and publishes the value it ends
+/// with, compared with `equals`, as its emits of its node's own value are where it `emits_node` (spec §3.6, §9.1).
 fn poll_body<K: NodeValue>(
     frame: &Frame,
     node: &NodeRef,

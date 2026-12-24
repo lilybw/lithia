@@ -28,6 +28,8 @@ let held: SourceHandle<SourceHandle<u32>> = node!((count.clone())); // parenthes
 - A value is an ordinary expression, evaluated where `node!` is written, so `node!(my_vec)` moves `my_vec`.
 - A bare name that is callable without arguments is called, and a future is awaited. An async source node
   stays `Pending` until its first value and takes `init`.
+- An async block may emit its node's value as it goes, so a loop over a stream feeds the node,
+  `node!(async move { while let Some(x) = s.next().await { emit { node: x } } })`, until a write stops it.
 - A value in parentheses is kept as it is: a function, a closure, a future or a handle.
 - `node!(1, 2)` reads `2` as an option and fails to compile; a tuple is written `node!((1, 2))`.
 - The value's type must be known where `node!` is written: `node!(5u32)` or `node!(iter.collect::<Vec<u32>>())`,
@@ -47,6 +49,7 @@ let log: DerivedHandle<()> = node!(|count| println!("count = {}", count.get()));
 let user: DerivedHandle<String> = node!(|id| load(*id.get()), { init: String::new() }); // awaits the future
 let again: DerivedHandle<String> = node!(|id| load(*id.get()).await); // a body that awaits is async too
 let marked: DerivedHandle<String> = node!(async |id| load(*id.get()).await); // `async` says it outright
+let large: DerivedHandle<u32> = node!(|count| if count.get() > 9 { emit { node: *count.get() } }); // a filter
 # }
 ```
 
@@ -56,9 +59,11 @@ let marked: DerivedHandle<String> = node!(async |id| load(*id.get()).await); // 
   pattern, `ref`, `mut` or `_`.
 - In the body, `count.get()` is a `Ref`. The macro adds the `*` where a `Ref` may not stand, as in `count.get() * 2`;
   elsewhere write it, `*id.get()`.
-- A body returns its single value, and a body that returns `()` makes an effect; to publish values as it goes, it
-  declares outputs and emits them (below). A derived node starts with `init`, or its type's default, until its first
-  run.
+- `emit { node: value }` writes the node's own value, anywhere in a body and any number of times: a write, visible at
+  once, so one before an `.await` lands while the run waits there. A returned value is short for that emit as the
+  body's last act, and a body may do both; one that returns `()` and emits no `node` makes an effect.
+- A run that emits nothing leaves the value as it was, and nothing downstream runs. A derived node starts with `init`,
+  or its type's default, until its body emits it a value.
 - A body is async by what it does, with or without `async`: one that `.await`s (a `select!` or `join!` too) or is an
   async block, `|id| async move { … }`, and one whose value is a future, which it awaits. Such a future owns what it
   uses, as a source node's does; to borrow a capture, `.await` it in the body.
@@ -98,9 +103,8 @@ let twice: DerivedHandle<u32> = node!(|rect.area as area| area.get() * 2);
 - `|x| (a, b) { … }` makes a derived node with the outputs `a` and `b`, `(a, b) { … }` a source node whose
   body runs when it is created. A name or a parenthesised list followed by a block is an output list; a
   struct literal returned from a body is written in parentheses, `|x| (Point { x: 1, y: 2 })`.
-- `emit { a: v, … }` is a write of the outputs it names, together, visible at once, so an emit before an `.await`
-  lands while the run waits there; the body's returned value is its last item. An output not emitted keeps its
-  value.
+- `emit { a: v, node: w, … }` is a write of the values it names, together, visible at once: outputs, and `node`, the
+  host-node's own. An output not emitted keeps its value.
 - An output or a field takes a visibility before its name, which goes on its field of the sub-graph's
   struct, and a type, `name: T`. A field also takes `name: T = form`.
 - An output takes `init`, `equals` and `no_equals` in braces after its name and type. Every handle reserves

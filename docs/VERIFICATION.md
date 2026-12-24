@@ -8,7 +8,7 @@ commands to run them, and [`known_bugs.md`](known_bugs.md) lists what they have 
 
 | Check | Where | Runs |
 | --- | --- | --- |
-| Validation cases A–CR (spec §13), K and O retired: one file per case, named for its letter and subject, but AH and CI, whose programs compile or fail to compile, CJ, whose named types span real modules and a library, and CM, a crate that names lithia-core `reactive` | `crates/validation/tests/validation`; `crates/validation/tests/compiles`, `compile_errors` and `named_types`; `crates/validation/renamed` | `ci.yml`, on every platform |
+| Validation cases A–CT (spec §13), K and O retired: one file per case, named for its letter and subject, but AH and CI, whose programs compile or fail to compile, CJ, whose named types span real modules and a library, and CM, a crate that names lithia-core `reactive` | `crates/validation/tests/validation`; `crates/validation/tests/compiles`, `compile_errors` and `named_types`; `crates/validation/renamed` | `ci.yml`, on every platform |
 | Compile errors (spec §4.6), one case per row, grouped by what the error is about; `node!`'s expansions, one snapshot per body form | `crates/validation/tests/compile_errors`; `crates/macro/snapshots` | `ci.yml` |
 | Compile errors of lithia without its features (spec §4.6), from a workspace of their own, where no other crate turns them on | `crates/validation/features-off` | `ci.yml` on Linux, `check.py` |
 | Edge-case tests, one module per area, and the random differential test | `crates/test/tests/edge` | `ci.yml` |
@@ -225,7 +225,8 @@ the test named for it, which must fail; `--list` names them.
 - M1–M6, the reading of a manifest for the ecosystem's attributes.
 - A1–A3, what the public API costs: a reader counted only once it is kept, polled or not, and the trace of a
   run's writes pruned by a floor.
-- E1–E7, outputs, their emits and their streams; V1–V3, the word cell's count and fences.
+- E1–E9, outputs, their emits and their streams; O1–O6, a node's own value as its output `node`, runs that emit nothing
+  and an empty output list; V1–V3, the word cell's count and fences.
 - I1–I8, the standard traits and the keyed lookup: outputs' own ids and the keyed change detectors that compare them, a
   `Ref` built from a primitive, sites' equality, a stream's end, the order of an operator's operands, and what a
   lookup and a refresh compare of the sub-nodes a node reads.

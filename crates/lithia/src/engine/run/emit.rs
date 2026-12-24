@@ -114,9 +114,8 @@ pub(crate) fn emit(own: Option<AnyValue>, emits: Emits) {
     }
 }
 
-/// Commits `emits` of `run` to `node`, and `own`, its own value with the comparator it is compared by, under its write
-/// lock, unless the run was superseded; then ends the run's protection, if it took over a superseded run's epochs,
-/// whether or not a value changed (spec §7.3 item 4).
+/// Commits `own`, with the comparator it is compared by, and `emits` of `run` to `node`, unless the run was superseded;
+/// then ends the run's protection, if it took over a superseded run's epochs, changed or not (spec §7.3 item 4).
 fn commit(node: &NodeRef, run: &Arc<RunControl>, own: Option<(AnyValue, RunComparator)>, emits: Emits) {
     let header: &Header = node.header();
     let mut left: DisplacedOutputs = Vec::new();

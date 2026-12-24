@@ -41,7 +41,8 @@ async fn a_node_emit_is_visible_at_once_and_a_returned_value_follows_it() {
     let seen: Arc<Mutex<Vec<u32>>> = Arc::default();
     let _reader: DerivedHandle<()> = node!(|b| seen.lock().unwrap().push(*b.get()));
     until(|| *b.get() == 1).await;
-    assert!(b.node.state().get() == State::Ready, "an item, so no longer pending, while the run goes on");
+    // An item, so no longer pending while the run goes on, once the poll has released it.
+    until(|| b.node.state().get() == State::Ready).await;
     until(|| seen.lock().unwrap().contains(&1)).await;
     gate.notify_one();
     until(|| seen.lock().unwrap().contains(&11)).await;
@@ -249,8 +250,8 @@ async fn a_block_that_emits_its_node_feeds_it_until_a_write_from_outside_stops_i
     assert!(feed.node.state().get() == State::Pending);
     for x in 1..4 {
         tx.send(x).unwrap();
-        until(|| *feed.get() == x).await;
-        assert!(feed.node.state().get() == State::Ready, "the block's own emits do not stop it");
+        until(|| *feed.get() == x && feed.node.state().get() == State::Ready).await;
+        assert!(!tx.is_closed(), "the block's own emits do not stop it");
     }
     feed.set(100);
     until(|| tx.is_closed()).await;
