@@ -27,11 +27,6 @@ None.
   the same index, or the node's own value where that body emits its own, takes the value if the types agree. If they
   do not, the emit panics and fails the run, as it does for an own value where that body emits none; an output's
   emit is lost where that node has no output of its index.
-- A block a keyed refresh replaces may land one more item after the refresh returned. The refresh moves the node's
-  run id under the code's lock, and an item checks it under the write lock, so a block already past that check, in
-  its value's `equals`, returned or emitted, still lands: the node is `Ready` with the old block's value until the
-  new block starts, which spec §7.3 item 4 and §8 rule out. Taking the write lock for the swap would hang a refresh
-  made inside the node's own `update`, which spec §6.1 allows.
 - rust-analyzer expands a macro again only when its call changes or the server reloads, and `types!()` has no
   input to change. A type a new `let pos: Pos = node!(…)` names stays unresolved in the editor, and the names
   and node paths a hover shows stay as they were, until the call itself is edited or the server restarts
@@ -103,12 +98,9 @@ None.
   count of runs shows it. The first-run warning of a node made in a body (`delete !` in `held`) changes only a
   diagnostic, on paths where a creator and its child interleave. Those from `sync.rs` that only the loom shim or a
   weak-memory interleaving shows are left out in `.cargo/mutants.toml`, or checked by the loom models.
-- The rc.3 review of `engine/run/future.rs` leaves two mutants alive, both in `publish`: the `&&` before and after
-  `header.runs.load(..) == run.id()` in the check that a run still current publishes the value its body returned. A
-  write made inside a poll supersedes the run only once the poll has ended, so the run is still current when that
-  value publishes; that a run another thread superseded or a disposal cancelled meanwhile loses it shows only in
-  that interleaving, which the TLA+ models check (a superseded run's items are never published). The same check of
-  an emit, in `engine/run/emit.rs`, has edge tests that supersede the run mid-poll (kept mutation E5).
+- The rc.3 review of `engine/run/future.rs` left two mutants alive in the check that a run still current publishes
+  the value its body returned. That check is now the one every item makes, an emit too (`is_current` in
+  `engine/run/emit.rs`), which the edge tests that supersede a run mid-poll cover (kept mutation E5).
   A third, `delete !` in `end_poll`, sends a first poll's end through `after_poll` and `finalize` instead of
   `end_first_poll`, which does both in one lock section and stands aside for any run they must treat otherwise; no
   test tells the two routes apart, and their equivalence rests on reading the code, so it stays listed here.

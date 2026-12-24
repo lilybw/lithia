@@ -8,12 +8,20 @@ use std::cell::RefCell;
 use std::marker::PhantomData;
 use std::sync::Arc;
 
+use crate::NodeValue;
+use crate::api::options::Equals;
 use crate::engine::graph::header::{Header, phase};
 use crate::engine::graph::ids::Stamp;
-use crate::engine::graph::node::{Comparison, DisplacedOwn, LandedOutputs, NodeRef, RunComparator, land_outputs};
-use crate::engine::graph::outputs::{AnyOutput, AnyValue, DisplacedOutputs, Emit, Emits, OutputCells, land_together};
+use crate::engine::graph::node::{
+    AnyNode, CommitOrigin, Comparison, Displaced, DisplacedOwn, LandedOutputs, NodeRef, RunComparator, compare, land,
+    land_outputs,
+};
+use crate::engine::graph::outputs::{
+    AnyOutput, AnyValue, DisplacedOutputs, Emit, Emits, EmitsThatDiffer, OutputCells, compare_together, land_together,
+};
 use crate::engine::run::control::RunControl;
 use crate::engine::sync::MutexGuard;
+use crate::engine::value_cell::ValueCell;
 
 /// Where the emits of a body being polled or called go.
 enum EmitTarget {
@@ -116,10 +124,12 @@ pub(crate) fn emit(own: Option<AnyValue>, mut emits: Emits) {
             // Compared before any output lands, as they are with one another (spec §3.7 rule 2).
             let differs: bool =
                 own.as_ref().is_some_and(|(value, cell): &(AnyValue, Arc<dyn AnyOutput>)| cell.differs_any(value));
+            let outputs_differ: EmitsThatDiffer = compare_together(&outputs, &emits);
             let mut displaced: DisplacedOutputs = Vec::new();
             land_together(
                 &outputs,
                 &mut emits,
+                outputs_differ,
                 &mut displaced,
                 |cell: &dyn AnyOutput, emit: Emit, displaced: &mut DisplacedOutputs| {
                     // Before the node exists, so no reader can see it yet and no stamp is due.
@@ -142,26 +152,66 @@ pub(crate) fn emit(own: Option<AnyValue>, mut emits: Emits) {
     }
 }
 
-/// Commits `own`, with the comparator it is compared by, and `emits` of `run` to `node`, under its write lock, unless
-/// the run was superseded (spec §3.6, §7.3 item 4).
-fn commit(node: &NodeRef, run: &RunControl, own: Option<(AnyValue, RunComparator)>, mut emits: Emits) {
+/// Whether `run` is still its node's current run, whose items land: asked under the node's write lock, which a write
+/// and a disposal hold, and under its code's lock, which a keyed refresh holds (spec §7.3 item 4, §8, §10.5).
+fn is_current(header: &Header, run: &RunControl) -> bool {
+    !run.is_cancelled()
+        && header.current_run.load(std::sync::atomic::Ordering::SeqCst) == run.id()
+        && !header.is_ghost()
+}
+
+/// Makes one write of `items` of `run` to `node`: `compare` runs their comparators and `land` lands them, both under
+/// the node's write lock and `land` under its code's lock too. Neither runs once the run is no longer its node's
+/// current one, so a superseded run's items are discarded, and so are a block's that a keyed refresh replaced while
+/// they were compared; `None` then, with the items left to the caller (spec §7.3 item 4, §8).
+fn write_items<Items, Compared, Landed>(
+    node: &dyn AnyNode,
+    run: &RunControl,
+    items: &mut Items,
+    compare: impl FnOnce(&Items) -> Compared,
+    land: impl FnOnce(&mut Items, Compared) -> Landed,
+) -> Option<Landed> {
     let header: &Header = node.header();
-    let (mut own, equals): (Option<AnyValue>, Option<RunComparator>) = own.unzip();
+    let _write: MutexGuard<'_, ()> = header.write_lock.lock();
+    if !is_current(header, run) {
+        return None;
+    }
+    // Comparators are the user's code: they run with the write lock alone held.
+    let mut compared_and_land = Some((compare(items), land));
+    let mut landed: Option<Landed> = None;
+    node.while_code_is_held(&mut || {
+        if is_current(header, run)
+            && let Some((compared, land)) = compared_and_land.take()
+        {
+            landed = Some(land(items, compared));
+        }
+    });
+    landed
+}
+
+/// Commits `own`, with the comparator it is compared by, and `emits` of `run` to `node` as one write, unless the run was
+/// superseded (spec §3.6, §3.7 rule 2).
+fn commit(node: &NodeRef, run: &RunControl, own: Option<(AnyValue, RunComparator)>, emits: Emits) {
+    let header: &Header = node.header();
+    let (own, equals): (Option<AnyValue>, Option<RunComparator>) = own.unzip();
+    let mut items: (Option<AnyValue>, Emits) = (own, emits);
     let mut left: DisplacedOutputs = Vec::new();
     let mut left_own: Option<DisplacedOwn> = None;
-    let landed: Option<LandedOutputs> = {
-        let _write: MutexGuard<'_, ()> = header.write_lock.lock();
-        if !run.is_cancelled()
-            && header.current_run.load(std::sync::atomic::Ordering::SeqCst) == run.id()
-            && !header.is_ghost()
-        {
-            // Compared before any output lands, as they are with one another, so a comparator that panics leaves
-            // every value as it was (spec §3.7 rule 2).
-            let comparison: Option<Comparison> = own
+    let landed: Option<LandedOutputs> = write_items(
+        &**node,
+        run,
+        &mut items,
+        // Compared before any lands, the own value and the outputs with one another, so a comparator that panics
+        // leaves every value as it was (spec §3.7 rule 2).
+        |(own, emits): &(Option<AnyValue>, Emits)| -> (Option<Comparison>, EmitsThatDiffer) {
+            let own: Option<Comparison> = own
                 .as_ref()
                 .zip(equals.as_ref())
                 .map(|(value, equals): (&AnyValue, &RunComparator)| node.compare_own(value, equals));
-            let landed: LandedOutputs = land_outputs(header, &mut emits, &mut left);
+            (own, compare_together(header.outputs(), emits))
+        },
+        |(own, emits): &mut (Option<AnyValue>, Emits), (comparison, differs): (Option<Comparison>, EmitsThatDiffer)| {
+            let landed: LandedOutputs = land_outputs(header, emits, differs, &mut left);
             if landed.newest.is_some() {
                 run.note_stamp(landed.newest);
             }
@@ -171,14 +221,12 @@ fn commit(node: &NodeRef, run: &RunControl, own: Option<(AnyValue, RunComparator
                 .map(|(value, comparison): (AnyValue, Comparison)| node.land_own(value, comparison, run));
             // An emit is an item, changed or not: a success, which ends `Pending` (spec §3.4).
             header.succeed(phase::PENDING);
-            Some(landed)
-        } else {
-            None
-        }
-    };
+            landed
+        },
+    );
     let Some(landed) = landed else {
         // Refused, so nothing took them.
-        crate::engine::lifetime::drops::drop_later((own, emits), header.runtime());
+        crate::engine::lifetime::drops::drop_later(items, header.runtime());
         return;
     };
     if let Some(release) = left_own {
@@ -186,4 +234,36 @@ fn commit(node: &NodeRef, run: &RunControl, own: Option<(AnyValue, RunComparator
     }
     crate::engine::graph::outputs::release(header.outputs(), left, header.runtime());
     landed.announce(header);
+}
+
+/// Writes the value a body returned, its run's last item: `emit { node: value }` as the body's last act, compared by
+/// `equals`, without the box an emit written in the body makes (spec §3.6, §6.4).
+pub(crate) fn returned<K: NodeValue>(
+    node: &NodeRef,
+    cell: &ValueCell<K>,
+    run: &RunControl,
+    value: K,
+    equals: Option<&Equals<K>>,
+) {
+    let header: &Header = node.header();
+    let mut displaced: Displaced<K> = Displaced::default();
+    let mut item: Option<K> = Some(value);
+    let landed: Option<()> = write_items(
+        &**node,
+        run,
+        &mut item,
+        |item: &Option<K>| -> Option<Comparison> {
+            item.as_ref().map(|value: &K| compare(header, cell, None, value, equals))
+        },
+        |item: &mut Option<K>, comparison: Option<Comparison>| {
+            if let Some((value, comparison)) = item.take().zip(comparison) {
+                let _ = land(header, cell, value, comparison, CommitOrigin::Item(run), &mut displaced);
+            }
+        },
+    );
+    if landed.is_none() {
+        // Refused: dropped, as what a commit displaces is, once the write lock is released.
+        displaced.discarded = item;
+    }
+    displaced.release(header.runtime());
 }

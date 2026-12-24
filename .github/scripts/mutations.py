@@ -39,6 +39,8 @@ class Mutation:
     suite: str
     test: str
     caught: bool = True
+    # Further replacements in the same file, for a rule its code states in two places, made after (old, new).
+    more: tuple[tuple[str, str], ...] = ()
 
 
 MUTATIONS: list[Mutation] = [
@@ -1371,11 +1373,19 @@ MUTATIONS: list[Mutation] = [
         "E5", "An emit from a run superseded already landing, so a body that lost its run still writes its outputs "
         "(spec §3.7 rule 2)",
         "crates/lithia/src/engine/run/emit.rs",
-        "        if !run.is_cancelled()\n"
-        "            && header.current_run.load(std::sync::atomic::Ordering::SeqCst) == run.id()\n",
-        "        if true\n"
-        "            && header.current_run.load(std::sync::atomic::Ordering::SeqCst) >= run.id()\n",
+        "    !run.is_cancelled()\n"
+        "        && header.current_run.load(std::sync::atomic::Ordering::SeqCst) == run.id()\n",
+        "    (run.is_cancelled() || true)\n"
+        "        && header.current_run.load(std::sync::atomic::Ordering::SeqCst) >= run.id()\n",
         "edge", "an_emit_from_a_superseded_run_is_refused_when_made",
+    ),
+    Mutation(
+        "E14", "An item landing though a keyed refresh replaced its block while it was compared: its run asked "
+        "whether it is still the node's only before its comparators ran (spec §7.3 item 4, §8)",
+        "crates/lithia/src/engine/run/emit.rs",
+        "        if is_current(header, run)\n            && let Some((compared, land)) = compared_and_land.take()\n",
+        "        if let Some((compared, land)) = compared_and_land.take()\n",
+        "edge", "a_block_replaced_while_its_value_is_compared_lands_nothing",
     ),
     Mutation(
         "E6", "A stream of an output flagging its host-node's own streams, so the host's changes take their sender's lock",
@@ -1411,11 +1421,15 @@ MUTATIONS: list[Mutation] = [
         "(spec §3.7 rule 2)",
         "crates/lithia/src/engine/graph/outputs.rs",
         "            outputs.get(emit.index as usize).is_some_and(|cell: &Arc<dyn AnyOutput>| cell.differs_any(&emit.value))\n"
-        "        })\n        .collect();\n    for (emit, differs) in emits.drain(..).zip(differs) {\n        if differs {\n",
+        "        })\n        .collect()\n",
         "            (emit.index as usize) < outputs.len()\n"
-        "        })\n        .collect();\n    for (emit, differs) in emits.drain(..).zip(differs) {\n"
-        "        if differs && outputs[emit.index as usize].differs_any(&emit.value) {\n",
+        "        })\n        .collect()\n",
         "edge", "an_emit_whose_second_comparison_panics_lands_none_of_its_outputs",
+        more=((
+            "    for (emit, differs) in emits.drain(..).zip(differs) {\n        if differs {\n",
+            "    for (emit, differs) in emits.drain(..).zip(differs) {\n"
+            "        if differs && outputs[emit.index as usize].differs_any(&emit.value) {\n",
+        ),),
     ),
     Mutation(
         "E10", "Input that waits for a run that took over superseding it before the poll that emitted has released, so "
@@ -1501,17 +1515,23 @@ MUTATIONS: list[Mutation] = [
         "O9", "An emit landing its outputs before it compares the node's own value, so a comparator that panics leaves "
         "them landed alone (spec §3.7 rule 2)",
         "crates/lithia/src/engine/run/emit.rs",
-        "            let comparison: Option<Comparison> = own\n"
+        "            let own: Option<Comparison> = own\n"
         "                .as_ref()\n"
         "                .zip(equals.as_ref())\n"
         "                .map(|(value, equals): (&AnyValue, &RunComparator)| node.compare_own(value, equals));\n"
-        "            let landed: LandedOutputs = land_outputs(header, &mut emits, &mut left);\n",
-        "            let landed: LandedOutputs = land_outputs(header, &mut emits, &mut left);\n"
-        "            let comparison: Option<Comparison> = own\n"
-        "                .as_ref()\n"
-        "                .zip(equals.as_ref())\n"
-        "                .map(|(value, equals): (&AnyValue, &RunComparator)| node.compare_own(value, equals));\n",
+        "            (own, compare_together(header.outputs(), emits))\n",
+        "            let _ = own;\n"
+        "            (None, compare_together(header.outputs(), emits))\n",
         "edge", "an_emit_whose_comparison_panics_lands_neither_the_nodes_value_nor_an_output",
+        more=((
+            "            let landed: LandedOutputs = land_outputs(header, emits, differs, &mut left);\n",
+            "            let landed: LandedOutputs = land_outputs(header, emits, differs, &mut left);\n"
+            "            let comparison: Option<Comparison> = comparison.or_else(|| {\n"
+            "                own.as_ref()\n"
+            "                    .zip(equals.as_ref())\n"
+            "                    .map(|(value, equals): (&AnyValue, &RunComparator)| node.compare_own(value, equals))\n"
+            "            });\n",
+        ),),
     ),
     Mutation(
         "V1", "A word cell's write leaving its count even, so a reader takes the word before its stamp",
@@ -1916,9 +1936,12 @@ def run(mutation: Mutation, copy: Path, target: Path) -> str:
     """Applies `mutation` in `copy`, runs its suite, restores the file; returns the outcome."""
     path: Path = copy / mutation.file
     original: str = path.read_text()
-    if original.count(mutation.old) != 1:
-        return "STALE: the code to mutate is not found exactly once"
-    path.write_text(original.replace(mutation.old, mutation.new))
+    mutated: str = original
+    for old, new in ((mutation.old, mutation.new), *mutation.more):
+        if original.count(old) != 1:
+            return "STALE: the code to mutate is not found exactly once"
+        mutated = mutated.replace(old, new)
+    path.write_text(mutated)
     try:
         loom: bool = mutation.suite == "loom"
         env: dict[str, str] = dict(os.environ)
@@ -1977,10 +2000,13 @@ def stale() -> list[str]:
     seen: set[str] = set()
     found: list[str] = []
     for mutation in MUTATIONS:
-        count: int = (ROOT / mutation.file).read_text().count(mutation.old)
-        if count != 1 or mutation.id in seen:
-            found.append(f"{mutation.id}: found {count} times in {mutation.file}" if count != 1
-                         else f"{mutation.id}: the id repeats")
+        text: str = (ROOT / mutation.file).read_text()
+        for old in (mutation.old, *(old for old, _ in mutation.more)):
+            count: int = text.count(old)
+            if count != 1:
+                found.append(f"{mutation.id}: found {count} times in {mutation.file}")
+        if mutation.id in seen:
+            found.append(f"{mutation.id}: the id repeats")
         seen.add(mutation.id)
     return found
 

@@ -9,7 +9,7 @@ use std::pin::Pin;
 use std::sync::atomic::Ordering;
 use std::sync::{Arc, Weak};
 
-use crate::engine::sync::{ArcCell, Mutex};
+use crate::engine::sync::{ArcCell, Mutex, MutexGuard};
 use crate::engine::value_cell::ValueCell;
 use tokio::runtime::Handle;
 use tokio::sync::watch;
@@ -19,7 +19,9 @@ use crate::api::options::Equals;
 use crate::engine::context::ClosureGuard;
 use crate::engine::graph::header::{Header, HeaderRecord, phase};
 use crate::engine::graph::ids::Stamp;
-use crate::engine::graph::outputs::{AnyOutput, AnyValue, DisplacedOutputs, Emit, Emits, land_together};
+use crate::engine::graph::outputs::{
+    AnyOutput, AnyValue, DisplacedOutputs, Emit, Emits, EmitsThatDiffer, land_together,
+};
 use crate::engine::graph::parts::{BodyPart, ChromaPart, HeaderParts, InputsPart, KeyedPart, OutputsPart};
 use crate::engine::graph::sub_nodes::SubNodesChanged;
 use crate::{NodeValue, Ref};
@@ -99,6 +101,8 @@ pub(crate) trait AnyNode: Send + Sync + 'static {
     );
     /// Whether it holds an async source block that has not started, and that no write has overtaken (spec §8).
     fn has_unstarted_block(&self) -> bool;
+    /// Calls `land` while its code and run id cannot be swapped: under its code's lock, where it has a body (spec §8).
+    fn while_code_is_held(&self, land: &mut dyn FnMut());
     /// Its body, as `Any`: a node with a body's is a `Body<K>`, which its runs reach.
     fn typed_any(&self) -> &(dyn std::any::Any + Send + Sync);
     /// Compares `next`, emitted as its own value, with the current one by `equals`, its run's comparator (spec §6.4).
@@ -206,6 +210,12 @@ impl<Chroma: ChromaPart, Inputs: InputsPart, Outputs: OutputsPart, Body: BodyPar
         self.body.code().is_some_and(|code: &Mutex<BodyAndComparator<Body::Value>>| {
             matches!(code.lock().body, Some(BodyCode::Once { .. }))
         })
+    }
+
+    fn while_code_is_held(&self, land: &mut dyn FnMut()) {
+        let _code: Option<MutexGuard<'_, BodyAndComparator<Body::Value>>> =
+            self.body.code().map(|code: &Mutex<BodyAndComparator<Body::Value>>| code.lock());
+        land();
     }
 
     fn spawn_run(self: Arc<Self>) {
@@ -336,7 +346,7 @@ pub(crate) struct Comparison {
 
 /// Compares `next` with `cell`'s value, `held` if loaded, by `equals`; without a comparator they always differ
 /// (spec §6.4).
-fn compare<K: NodeValue>(
+pub(crate) fn compare<K: NodeValue>(
     header: &Header,
     cell: &ValueCell<K>,
     held: Option<Ref<K>>,
@@ -376,7 +386,7 @@ pub(crate) fn commit<K: NodeValue>(
 
 /// Lands `next`, compared with `cell`'s value as `comparison` says, under the write lock; runs no user code, so what
 /// is compared first lands whole.
-fn land<K: NodeValue>(
+pub(crate) fn land<K: NodeValue>(
     header: &Header,
     cell: &ValueCell<K>,
     next: K,
@@ -487,18 +497,29 @@ impl LandedOutputs {
     }
 }
 
-/// Lands an emit's outputs together under the node's write lock, each stamped under its cell's lock; what they
-/// displaced goes to `left` (spec §3.7 rules 2, 3, §11.4 step 5).
-pub(crate) fn land_outputs(header: &Header, emits: &mut Emits, left: &mut DisplacedOutputs) -> LandedOutputs {
+/// Lands those of an emit's outputs that `differs` says change, together under the node's write lock, each stamped
+/// under its cell's lock; what they displaced goes to `left` (spec §3.7 rules 2, 3, §11.4 step 5).
+pub(crate) fn land_outputs(
+    header: &Header,
+    emits: &mut Emits,
+    differs: EmitsThatDiffer,
+    left: &mut DisplacedOutputs,
+) -> LandedOutputs {
     let mut landed: LandedOutputs =
         LandedOutputs { newest: Stamp::NONE, touched: smallvec::SmallVec::new(), shown: false };
-    land_together(header.outputs(), emits, left, |cell: &dyn AnyOutput, emit: Emit, left: &mut DisplacedOutputs| {
-        let sub_node: SubNode = SubNode::part_at(emit.index);
-        let first: bool = !cell.is_emitted();
-        landed.newest = cell.land_any(emit.value, left, &|| stamp_output(header, sub_node, first));
-        landed.touched.push(emit.index);
-        landed.shown |= first;
-    });
+    land_together(
+        header.outputs(),
+        emits,
+        differs,
+        left,
+        |cell: &dyn AnyOutput, emit: Emit, left: &mut DisplacedOutputs| {
+            let sub_node: SubNode = SubNode::part_at(emit.index);
+            let first: bool = !cell.is_emitted();
+            landed.newest = cell.land_any(emit.value, left, &|| stamp_output(header, sub_node, first));
+            landed.touched.push(emit.index);
+            landed.shown |= first;
+        },
+    );
     landed
 }
 

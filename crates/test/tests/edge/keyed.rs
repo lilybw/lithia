@@ -979,6 +979,52 @@ async fn a_block_that_had_not_emitted_leaves_its_node_pending_when_it_is_replace
     a_replaced_block_leaves_its_node_as_it_was(false).await;
 }
 
+/// A block a keyed refresh replaces while the value it returned is being compared lands nothing: an item asks whether
+/// its run is still the node's where the refresh swaps the block, once its comparator has run (spec §7.3 item 4, §8).
+#[lithia::test(tokio::test(flavor = "multi_thread", worker_threads = 4))]
+async fn a_block_replaced_while_its_value_is_compared_lands_nothing() {
+    let version: SourceHandle<u32> = node!(0);
+    let comparing: Arc<tokio::sync::Notify> = Arc::new(tokio::sync::Notify::new());
+    let refreshed: Arc<tokio::sync::Notify> = Arc::new(tokio::sync::Notify::new());
+    let (replaced, resume): (Arc<Latch>, Arc<Latch>) = (Arc::default(), Arc::default());
+    let _exits: (OpenOnDrop, OpenOnDrop) = (OpenOnDrop(replaced.clone()), OpenOnDrop(resume.clone()));
+    let creator: DerivedHandle<Vec<SourceHandle<u32>>> = node!(|version| {
+        let number: u32 = *version.get();
+        let (comparing, replaced): (Arc<tokio::sync::Notify>, Arc<Latch>) = (comparing.clone(), replaced.clone());
+        let block: SourceHandle<u32> = node!(async { number + 1 }, {
+            key: 0u8,
+            // The first block's value is held in its comparison until the refresh has replaced the block.
+            equals: move |old: &u32, new: &u32| {
+                if *new == 1 {
+                    comparing.notify_one();
+                    tokio::task::block_in_place(|| replaced.wait());
+                }
+                old == new
+            },
+        });
+        if number == 1 {
+            // The refresh has replaced the block; the new one is seeded once this poll ends.
+            refreshed.notify_one();
+            tokio::task::block_in_place(|| resume.wait());
+        }
+        vec![block]
+    });
+    comparing.notified().await;
+    let block: SourceHandle<u32> = creator.get()[0].clone();
+    version.set(1);
+    refreshed.notified().await;
+    replaced.open();
+    // The replaced block's run has ended, and the new block has not started.
+    lithia::testing::settled(&block).await;
+    assert_eq!(*block.get(), 0, "the replaced block's value landed after its refresh");
+    assert!(block.node.state().get() == lithia::State::Pending, "the replaced block completed nothing");
+    resume.open();
+    lithia::testing::settled(&creator).await;
+    lithia::testing::settled(&block).await;
+    assert_eq!(*block.get(), 2);
+    assert!(block.node.state().get() == lithia::State::Ready);
+}
+
 /// A failed node whose rerun is superseded within its first poll shows its failure until the run after it ends, never
 /// `Ready` with an error (spec §3.4, §7.6).
 #[lithia::test(tokio::test(flavor = "multi_thread", worker_threads = 4))]

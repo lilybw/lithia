@@ -17,8 +17,7 @@ use crate::engine::context::{BatchTarget, Frame};
 use crate::engine::graph::header::Header;
 use crate::engine::graph::ids::{RunId, Stamp};
 use crate::engine::graph::node::{
-    BodyAndComparator, BodyCode, BodySlot, BoxFut, CommitOrigin, Displaced, NodeRef, RunComparator, SyncFn,
-    WeakNodeRef, commit,
+    BodyAndComparator, BodyCode, BodySlot, BoxFut, NodeRef, RunComparator, SyncFn, WeakNodeRef,
 };
 use crate::engine::graph::parts::Body;
 use crate::engine::graph::propagation_window::PropagationWindowTokens;
@@ -26,7 +25,6 @@ use crate::engine::protocol::batch::Batch;
 use crate::engine::protocol::lifecycle::{PollOutcome, RunEnd};
 use crate::engine::run::control::RunControl;
 use crate::engine::sync::MutexGuard;
-use crate::engine::value_cell::ValueCell;
 use crate::engine::{context, protocol};
 
 /// A panic's payload, as `catch_unwind` returns it.
@@ -310,7 +308,8 @@ fn poll_body<K: NodeValue>(
         match polled {
             // The value a body returns is its run's last item, after the emits it committed as it went (spec §3.6).
             Ok(Poll::Ready(Some(value))) => {
-                match catch_unwind(AssertUnwindSafe(|| publish(header, &typed.value, control, value, equals))) {
+                let written = || crate::engine::run::emit::returned(node, &typed.value, control, value, equals);
+                match catch_unwind(AssertUnwindSafe(written)) {
                     Ok(()) => PollOutcome::Ended,
                     Err(panic) => PollOutcome::Panicked(panic_message(&*panic)),
                 }
@@ -377,28 +376,6 @@ impl<K: NodeValue> Drop for RunFuture<K> {
         crate::engine::lifetime::drops::drop_later(state, None);
         closes.close();
     }
-}
-
-/// Publishes an item of `run` into `cell`, compared with `equals`, unless the run was superseded (spec §6.4, §7.3
-/// item 4).
-pub(crate) fn publish<K: NodeValue>(
-    header: &Header,
-    cell: &ValueCell<K>,
-    run: &RunControl,
-    value: K,
-    equals: Option<&Equals<K>>,
-) {
-    let mut displaced: Displaced<K> = Displaced::default();
-    {
-        let _write: MutexGuard<'_, ()> = header.write_lock.lock();
-        // A node with no value is a ghost, which the check below finds first (spec §10.5).
-        if !run.is_cancelled() && header.current_run.load(Ordering::SeqCst) == run.id() && !header.is_ghost() {
-            let _ = commit(header, cell, None, value, CommitOrigin::Item(run), equals, &mut displaced);
-        } else {
-            displaced.discarded = Some(value);
-        }
-    }
-    displaced.release(header.runtime());
 }
 
 #[cfg(all(test, not(lithia_loom)))]

@@ -224,20 +224,28 @@ pub(crate) struct Emit {
 /// What one `emit { … }` names, each output once.
 pub(crate) type Emits = Vec<Emit>;
 
-/// Hands each of `emits` that changes its output to `land`, and the others' values to `displaced`: all are compared
-/// before any lands, so a comparator that panics leaves every output as it was (spec §3.7 rule 2).
-pub(crate) fn land_together(
-    outputs: &[Arc<dyn AnyOutput>],
-    emits: &mut Emits,
-    displaced: &mut DisplacedOutputs,
-    mut land: impl FnMut(&dyn AnyOutput, Emit, &mut DisplacedOutputs),
-) {
-    let differs: smallvec::SmallVec<[bool; 4]> = emits
+/// Which of the emits of one `emit { … }` change their outputs, in the emits' order.
+pub(crate) type EmitsThatDiffer = smallvec::SmallVec<[bool; 4]>;
+
+/// Compares each of `emits` with its output's value, by the output's comparator: all are compared before any lands,
+/// so a comparator that panics leaves every output as it was (spec §3.7 rule 2).
+pub(crate) fn compare_together(outputs: &[Arc<dyn AnyOutput>], emits: &Emits) -> EmitsThatDiffer {
+    emits
         .iter()
         .map(|emit: &Emit| {
             outputs.get(emit.index as usize).is_some_and(|cell: &Arc<dyn AnyOutput>| cell.differs_any(&emit.value))
         })
-        .collect();
+        .collect()
+}
+
+/// Hands each of `emits` that `differs` says changes its output to `land`, and the others' values to `displaced`.
+pub(crate) fn land_together(
+    outputs: &[Arc<dyn AnyOutput>],
+    emits: &mut Emits,
+    differs: EmitsThatDiffer,
+    displaced: &mut DisplacedOutputs,
+    mut land: impl FnMut(&dyn AnyOutput, Emit, &mut DisplacedOutputs),
+) {
     for (emit, differs) in emits.drain(..).zip(differs) {
         if differs {
             land(&*outputs[emit.index as usize], emit, displaced);
