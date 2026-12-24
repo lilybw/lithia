@@ -32,8 +32,8 @@ pub(crate) struct RunSlot {
     pub(crate) served: ServedList,
     /// Superseded: start a new run once this one has stopped.
     pub(crate) restart: bool,
-    /// It protected a superseded run and has produced no item yet: new input waits for its first
-    /// item instead of superseding it, so a node always makes progress (spec §7.3 item 4).
+    /// It took over a superseded run's epochs, and no poll of it that emitted has released yet: new input waits for
+    /// that instead of superseding it, so a node always makes progress (spec §7.3 item 4).
     pub(crate) protected: bool,
 }
 

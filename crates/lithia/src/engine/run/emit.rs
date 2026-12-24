@@ -72,7 +72,7 @@ impl Drop for Sink {
 }
 
 /// Commits the outputs one `emit { … }` names to the running host-node: a write, visible at once, refused once its run
-/// is superseded, which ends a replacement run's protection (spec §3.7 rule 2, §6.1, §7.3 item 4).
+/// is superseded (spec §3.7 rule 2, §6.1).
 #[track_caller]
 pub(crate) fn emit(emits: Emits) {
     // An emit takes its host-node's write lock, as a write does (spec §6.1).
@@ -86,7 +86,7 @@ pub(crate) fn emit(emits: Emits) {
             EmitTarget::Creation(outputs) => Some(EmitDestination::Creation(outputs.clone())),
         });
     match destination {
-        Some(EmitDestination::Run(host, run)) => commit(&host, &run, emits),
+        Some(EmitDestination::Run(host, run)) => commit(host.header(), &run, emits),
         Some(EmitDestination::Creation(outputs)) => {
             let mut displaced: DisplacedOutputs = Vec::new();
             for emit in emits {
@@ -101,10 +101,8 @@ pub(crate) fn emit(emits: Emits) {
     }
 }
 
-/// Commits `emits` of `run` to `host`, under its write lock, unless the run was superseded; then ends the run's
-/// protection, if it took over a superseded run's epochs, whether or not a value changed (spec §7.3 item 4).
-fn commit(host: &NodeRef, run: &Arc<RunControl>, emits: Emits) {
-    let header: &Header = host.header();
+/// Commits `emits` of `run` to `header`'s node, under its write lock, unless the run was superseded (spec §7.3 item 4).
+fn commit(header: &Header, run: &RunControl, emits: Emits) {
     let mut left: DisplacedOutputs = Vec::new();
     let mut refused: Option<Emits> = None;
     let landed: Option<LandedOutputs> = {
@@ -133,5 +131,4 @@ fn commit(host: &NodeRef, run: &Arc<RunControl>, emits: Emits) {
     };
     crate::engine::graph::outputs::release(header.outputs(), left, header.runtime());
     landed.announce(header);
-    crate::engine::protocol::lifecycle::protect_ends(host, run);
 }

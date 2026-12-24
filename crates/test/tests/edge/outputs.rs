@@ -260,7 +260,7 @@ async fn an_emit_ends_the_protection_of_a_run_that_took_over() {
     });
     let mut stream: Changes<u32> = b.out.changes();
     for want in [0u32, 1, 2] {
-        n.set(want); // each write supersedes the run before, which an emit has unprotected
+        n.set(want); // each write supersedes the run before, unprotected since its poll that emitted ended
         while let Some(value) = stream.next().await {
             if *value == want {
                 break;
@@ -286,7 +286,7 @@ async fn an_emit_of_its_outputs_own_value_ends_the_protection_of_a_run_that_took
     lithia_test::until(|| count(&polled) == 1).await;
     n.set(1); // supersedes the first run; the run that takes over emits only the value its output has
     lithia_test::until(|| count(&polled) == 2).await;
-    n.set(2); // supersedes that run in turn, whose emit ended its protection
+    n.set(2); // supersedes that run in turn, whose poll that emitted ended its protection
     lithia_test::until(|| *b.status.get() == 2).await;
     lithia::dispose(&b);
 }
@@ -481,8 +481,7 @@ async fn an_output_emitted_its_init_stays_pending() {
     assert_eq!(*b.out.get(), 3);
 }
 
-/// An emit commits at the end of its poll, so it replaces a write made after it in the same poll,
-/// even an emit equal to the output's value when made (spec §3.7 rule 4, Case CB).
+/// An emit commits when it is made, so a write made after it in the same poll replaces it (spec §3.7 rule 4, Case CB).
 #[lithia::test]
 async fn an_emit_commits_when_made_so_a_write_after_it_is_kept() {
     let (to_writer, at_writer): (std::sync::mpsc::Sender<()>, std::sync::mpsc::Receiver<()>) =

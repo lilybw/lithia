@@ -299,6 +299,9 @@ pub(crate) fn after_poll(
             }
         }
         address_releases(sched, &mut work, released);
+        if matches!(outcome, PollOutcome::Suspended { emitted: true }) {
+            protection_ends(header, sched, shared.id(), &mut work);
+        }
     }
     pending.append(drain_deferred(work));
     if matches!(outcome, PollOutcome::Ended | PollOutcome::Panicked(_)) {
@@ -436,29 +439,20 @@ pub(super) fn carry_published(node: &NodeRef, shared: &Arc<RunControl>, stamp: S
     }
 }
 
-/// A run that protected another made its first emit, changed or not: input that waited for it supersedes it now
-/// (spec §7.3 item 4).
-pub(crate) fn protect_ends(node: &NodeRef, shared: &Arc<RunControl>) {
-    let header: &Header = node.header();
-    let mut work: AfterUnlock = AfterUnlock::default();
-    {
-        let mut guard: SchedGuard<'_> = header.lock_sched();
-        let sched: &mut Sched = &mut guard;
-        let ran_at: Stamp = sched.body_run_state().ran_at;
-        // As in `decide`: an entry runnable only for a reflow waits for the run to end.
-        let waiting: bool =
-            sched.body_run_state().entries.values().any(|entry: &Entry| entry.is_ready() && !entry.reflow_only(ran_at));
-        if let Some(slot) =
-            sched.body_run_state().run.as_mut().filter(|slot: &&mut RunSlot| slot.id == shared.id() && slot.protected)
-        {
-            slot.protected = false;
-            // The run itself is polling, so it needs no wake.
-            if waiting && !slot.restart {
-                slot.supersede(header.site, &mut work);
-            }
-        }
+/// Ends the protection of the run `run` that took over another's epochs, whose poll emitted, changed or not, and has
+/// released them: input that waited for it supersedes it now (spec §7.3 item 4).
+fn protection_ends(header: &Header, sched: &mut Sched, run: RunId, work: &mut AfterUnlock) {
+    let RunSchedule { run: slot, entries, ran_at, .. } = sched.body_run_state();
+    let Some(slot) = slot.as_mut().filter(|slot: &&mut RunSlot| slot.id == run && slot.protected) else {
+        return;
+    };
+    slot.protected = false;
+    // As in `decide`: an entry runnable only for a reflow waits for the run to end.
+    let waiting: bool = entries.values().any(|entry: &Entry| entry.is_ready() && !entry.reflow_only(*ran_at));
+    // The run itself is polling, so it needs no wake.
+    if waiting && !slot.restart {
+        slot.supersede(header.site, work);
     }
-    drain(work);
 }
 
 /// Why a run stopped.
@@ -946,7 +940,7 @@ mod tests {
     }
 
     #[test]
-    fn an_input_that_waited_for_a_protected_run_supersedes_it_once_its_first_item_is_out() {
+    fn an_input_that_waited_for_a_protected_run_supersedes_it_once_a_poll_that_emitted_has_released() {
         let node: NodeRef =
             crate::expand::create::node_with_body_and_no_code(&SITE, &[], Policies::new()).node.erased();
         let scope: Arc<crate::engine::graph::scope::Scope> = crate::engine::graph::scope::Scope::new();
@@ -975,22 +969,26 @@ mod tests {
                     sched.body_run_state().entries.get_or_insert_with(epoch, || entry);
                 }
             }
-            protect_ends(&node, &shared);
+            let mut work: AfterUnlock = AfterUnlock::default();
+            protection_ends(node.header(), &mut node.header().lock_sched(), shared.id(), &mut work);
+            drain(work);
             let sched: SchedGuard<'_> = node.header().lock_sched();
             let slot: &RunSlot = sched.run_slot().expect("run");
             let case: String = format!("{due:?} {restart} {protected}");
             assert_eq!(slot.restart, restart || superseded, "{case}");
-            assert!(!slot.protected, "its first item ended the protection: {case}");
+            assert!(!slot.protected, "the poll ended the protection: {case}");
             drop(sched);
             close_run(&node);
             node.header().lock_sched().body_run_state().entries = Default::default();
         }
-        // Another run's first item protects nothing of this one.
+        // Another run's poll leaves this one protected.
         let (mut slot, _): (RunSlot, Arc<RunControl>) = slot_of(&node, RunId::FIRST, &[(false, 0)]);
         slot.protected = true;
         node.header().lock_sched().body_run_state().run = Some(slot);
         let (_, other): (RunSlot, Arc<RunControl>) = slot_of(&node, RunId::NONE, &[]);
-        protect_ends(&node, &other);
+        let mut work: AfterUnlock = AfterUnlock::default();
+        protection_ends(node.header(), &mut node.header().lock_sched(), other.id(), &mut work);
+        drain(work);
         assert!(node.header().lock_sched().body_run_state().run.as_ref().expect("run").protected);
         close_run(&node);
     }

@@ -1240,10 +1240,10 @@ MUTATIONS: list[Mutation] = [
         "ecosystem", "a_target_table_adds_its_attributes_under_its_cfg",
     ),
     Mutation(
-        "E1", "An emit leaving a run that took over epochs protected",
-        "crates/lithia/src/engine/run/emit.rs",
-        "    crate::engine::protocol::lifecycle::protect_ends(host, run);\n",
-        "    let _ = run;\n",
+        "E1", "A poll that emitted leaving a run that took over epochs protected",
+        "crates/lithia/src/engine/protocol/lifecycle.rs",
+        "        if matches!(outcome, PollOutcome::Suspended { emitted: true }) {\n",
+        "        if false {\n",
         "edge", "an_emit_ends_the_protection_of_a_run_that_took_over",
     ),
     Mutation(
@@ -1285,11 +1285,22 @@ MUTATIONS: list[Mutation] = [
     Mutation(
         "E8", "An emit equal to its output's value leaving a run that took over epochs protected, so a body that never "
         "ends is never superseded again (spec §7.3 item 4)",
-        "crates/lithia/src/engine/run/emit.rs",
-        "    landed.announce(header);\n    crate::engine::protocol::lifecycle::protect_ends(host, run);\n",
-        "    let changed: bool = landed.newest.is_some();\n    landed.announce(header);\n"
-        "    if changed {\n        crate::engine::protocol::lifecycle::protect_ends(host, run);\n    }\n",
+        "crates/lithia/src/engine/protocol/lifecycle.rs",
+        "        if matches!(outcome, PollOutcome::Suspended { emitted: true }) {\n",
+        "        if matches!(outcome, PollOutcome::Suspended { emitted: true }) && own_stamp.is_some() {\n",
         "edge", "an_emit_of_its_outputs_own_value_ends_the_protection_of_a_run_that_took_over",
+    ),
+    Mutation(
+        "E10", "Input that waits for a run that took over superseding it before the poll that emitted has released, so "
+        "input that never pauses starves the readers and `flush` (spec §7.3 item 4)",
+        "crates/lithia/src/engine/protocol/lifecycle.rs",
+        "    let first: bool = !shared.first_done();\n    let snapshot:",
+        "    let first: bool = !shared.first_done();\n"
+        "    if matches!(outcome, PollOutcome::Suspended { emitted: true }) {\n"
+        "        let mut work: AfterUnlock = AfterUnlock::default();\n"
+        "        protection_ends(header, &mut header.lock_sched(), shared.id(), &mut work);\n"
+        "        drain(work);\n    }\n    let snapshot:",
+        "edge", "a_host_node_that_suspends_under_input_that_never_pauses_reaches_its_readers",
     ),
     Mutation(
         "E9", "A first poll that emits and suspends leaving its run not under way, so a block freed then warns",

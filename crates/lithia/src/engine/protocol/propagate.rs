@@ -366,8 +366,8 @@ pub(super) fn decide(node: &NodeRef, sched: &mut Sched, epoch: EpochId, work: &m
             queue
         }
         Some(slot) => {
-            // A run that protected another is not protected before its first item: the entry waits,
-            // coalescing with any later ones, and supersedes it then, or runs after it ends.
+            // A run that took over another's epochs is protected until a poll of it that emitted has released: the
+            // entry waits, coalescing with any later ones, and supersedes it then, or runs after it ends.
             if !waits_for_run && !slot.restart && !slot.protected {
                 slot.supersede(header.site, work);
                 work.wakes.push(slot.shared.clone());
