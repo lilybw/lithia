@@ -120,7 +120,7 @@ fn path_sep(trees: &[TokenTree], at: usize) -> bool {
 
 /// Whether `tree` can be a path's segment before `::`: an identifier other than a keyword, or `self`, `super`,
 /// `crate` or `Self`, so `return ::lithia::node!(…)` starts a path at `::` and `a ::lithia::node!(…)` does not.
-fn segment_ident(tree: &TokenTree) -> bool {
+pub fn segment_ident(tree: &TokenTree) -> bool {
     let TokenTree::Ident(ident) = tree else { return false };
     let name: String = ident.to_string();
     matches!(name.as_str(), "self" | "super" | "crate" | "Self")

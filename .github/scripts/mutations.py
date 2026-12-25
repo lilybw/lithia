@@ -1990,6 +1990,13 @@ MUTATIONS: list[Mutation] = [
         "|at: &Range<usize>| &text[at.clone()] == \"self\" && !text[at.end..].starts_with('$')",
         "macro", "rewriting_self_renames_every_inline_name_the_captures_read",
     ),
+    Mutation(
+        "N119", "`crate`, `self` and `super` taken for no segment of a macro's path, so `crate::lithia::node!` is "
+        "read as lithia's (spec §4.3)", "crates/macro/src/captures/self_.rs",
+        "        let segment: bool = start >= 3 && segment_ident(&trees[start - 3]);\n",
+        "        let segment: bool = start >= 3 && syn::parse2::<Ident>(trees[start - 3].clone().into()).is_ok();\n",
+        "macro", "rewriting_self_reads_a_macros_whole_path",
+    ),
 ]
 
 SUITES: dict[str, list[str]] = {

@@ -9,6 +9,7 @@ use proc_macro2::{Ident, TokenStream, TokenTree};
 use syn::Macro;
 use syn::visit_mut::VisitMut;
 
+use lithia_parsing::macros::segment_ident;
 use lithia_parsing::syntax::{regrouped, single_name};
 
 use super::{ArgumentReading, CaptureAnalyzer, inline_names, punct};
@@ -40,7 +41,7 @@ fn call_around_group(trees: &[TokenTree], at: usize) -> Option<Macro> {
     let mut start: usize = at.checked_sub(2).filter(|_: &usize| punct(&trees[at - 1]) == Some('!'))?;
     // Back over the path: each `::`, and the segment before it where one stands there.
     while start >= 2 && punct(&trees[start - 2]) == Some(':') && punct(&trees[start - 1]) == Some(':') {
-        let segment: bool = start >= 3 && syn::parse2::<Ident>(trees[start - 3].clone().into()).is_ok();
+        let segment: bool = start >= 3 && segment_ident(&trees[start - 3]);
         start -= if segment { 3 } else { 2 };
         if !segment {
             break;
@@ -170,6 +171,16 @@ mod tests {
         // A width or precision, a space before the colon or the brace, and the `0` flag before a width.
         let out: String = rewritten(r#"format!("{:>self$} {:.self$} {self } {self :?} {:0self$} {{self}}", a, b, c)"#);
         assert!(out.contains(r#""{:>__self$} {:.__self$} {__self } {__self :?} {:0__self$} {{self}}""#), "{out}");
+    }
+
+    #[test]
+    fn rewriting_self_reads_a_macros_whole_path() {
+        // Another `node!`, whose string is scanned, though its path ends as lithia's does.
+        let paths: [&str; 3] = ["crate::lithia::node", "super::lithia::node", "self::lithia::node"];
+        for path in paths {
+            let out: String = rewritten(&format!(r#"m!({path}!("{{self}}"))"#));
+            assert!(out.contains("{__self}"), "{out}");
+        }
     }
 
     #[test]
