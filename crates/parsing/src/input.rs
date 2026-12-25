@@ -36,18 +36,24 @@ impl Parse for OptionArg {
             input.parse::<Token![:]>()?;
             return Ok(OptionArg { name, value: Some(input.parse()?) });
         }
-        if assign_ahead(input) {
-            let eq: Token![=] = input.parse()?;
-            let value: Expr = input.parse()?;
-            let spelled: String = spelling(&name, Some(&value));
-            let message: String = format!("options in braces are written `name: value`, as `{spelled}`");
-            return Err(syn::Error::new_spanned(quote!(#name #eq #value), message));
-        }
+        refuse_assigned(input, &name)?;
         if !input.is_empty() && !input.peek(Token![,]) {
             return Err(input.error(format!("expected `:` and the value of `{name}`, or `,` after a flag")));
         }
         Ok(OptionArg { name, value: None })
     }
+}
+
+/// An error for an option in braces written `name = value`, a node's or an output's, which shows it as `name: value`.
+pub(crate) fn refuse_assigned(input: ParseStream<'_>, name: &Ident) -> syn::Result<()> {
+    if !assign_ahead(input) {
+        return Ok(());
+    }
+    let eq: Token![=] = input.parse()?;
+    let value: Expr = input.parse()?;
+    let spelled: String = spelling(name, Some(&value));
+    let message: String = format!("options in braces are written `name: value`, as `{spelled}`");
+    Err(syn::Error::new_spanned(quote!(#name #eq #value), message))
 }
 
 /// Whether the input continues with `=`, as in `name = value`, and not with `==` or `=>`.

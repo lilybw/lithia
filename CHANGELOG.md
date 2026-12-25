@@ -317,6 +317,7 @@ verification details, benchmark history and this changelog kept beside it. Versi
 | 4.2 | A `let` in the arguments of a macro in expression position binds inside them alone: in `{ let x = m!(let y = f(z); y); g(y) }` the second `y` was taken for the macro's and not captured, and a dependency of that name kept unread by `*` | review |
 | 4.3 | A `node!` after a keyword in the arguments of a macro no parser reads, as `return ::lithia::node!(…)`, is a site and keeps its name: the keyword was read as the path's first segment, so the call fell back to a name by its position | review |
 | 4.2 | `{self}` is renamed in every string it is captured from: in the first string of a macro lithia does not know, as `my_log!(level, "{self}")`, and in a macro called in another's arguments, the capture was of `self` while the string still named it, and the body did not compile | review |
+| 4.6 | An output's option written with `=`, `(a { equals = f })`, is refused as a node's is, saying to write `equals: f`, where it said "expected `,`" | review |
 
 ## 0.4.0
 

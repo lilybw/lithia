@@ -15,7 +15,7 @@ use syn::punctuated::Punctuated;
 use syn::{Expr, ExprAsync, ExprClosure, Ident, Token, Type, Visibility};
 
 use crate::diagnostics;
-use crate::input::assign_ahead;
+use crate::input::{assign_ahead, refuse_assigned};
 use crate::syntax::{combine, named_ahead};
 
 /// An error at `name` if it is `node` or `r#node`, which `what`, a field or an output, may not be named.
@@ -503,6 +503,7 @@ impl Parse for OutputOption {
             input.parse::<Token![:]>()?;
             Some(input.parse()?)
         } else {
+            refuse_assigned(input, &name)?;
             None
         };
         Ok(OutputOption { name, value })

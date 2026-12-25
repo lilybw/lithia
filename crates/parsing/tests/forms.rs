@@ -141,6 +141,9 @@ fn parsing_refuses_what_no_form_can_hold() {
         ("0, { equals: f }, { no_equals }", "options come last, in one group in braces"),
         ("0, { equals = f }", "options in braces are written `name: value`, as `equals: f`"),
         ("0, { lithia::eq }", "expected `:` and the value of `lithia`"),
+        // An output's option says how to write it as a node's does.
+        ("(a { equals = f }) { }", "options in braces are written `name: value`, as `equals: f`"),
+        ("(a: u8 { init = 0 }) { }", "options in braces are written `name: value`, as `init: 0`"),
     ];
     for (src, expected) in cases {
         let message: String = error(src);

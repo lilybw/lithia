@@ -1962,6 +1962,13 @@ MUTATIONS: list[Mutation] = [
         "                ArgumentReading::Code\n            }\n",
         "macro", "rewriting_self_renames_each_string_the_captures_are_read_from",
     ),
+    Mutation(
+        "N115", "An output's option written `name = value` refused with syn's \"expected `,`\" (spec §4.6)",
+        "crates/parsing/src/hosted.rs",
+        "            refuse_assigned(input, &name)?;\n",
+        "",
+        "forms", "parsing_refuses_what_no_form_can_hold",
+    ),
 ]
 
 SUITES: dict[str, list[str]] = {
