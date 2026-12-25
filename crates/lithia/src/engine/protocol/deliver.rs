@@ -322,7 +322,7 @@ fn deliver_framed(
     for node in creations.into_iter().chain(reruns).chain(refreshes) {
         work.drop_after_unlock(node);
     }
-    drain(work);
+    drain(&mut work);
 }
 
 /// Delivers an outside batch as a new root window of `scope`, with an empty writer set.

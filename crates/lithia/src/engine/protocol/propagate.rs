@@ -117,7 +117,7 @@ pub(super) fn rerun_cut(rerun: CutRerun) {
     evaluate_ready_entries(&node, if held { &holds } else { &[] }, &mut work);
     work.drop_after_unlock.push(node);
     drop(parent);
-    drain(work);
+    drain(&mut work);
     window.close_token();
 }
 
@@ -682,7 +682,7 @@ mod tests {
             &mut work,
         );
         let logged: usize = work.diags.len();
-        drain(work);
+        drain(&mut work);
         logged
     }
 
@@ -785,7 +785,7 @@ mod tests {
             queue_whole(node, &mut sched, &mut work);
             let started: usize = work.spawns.len();
             work.spawns.clear();
-            drain(work);
+            drain(&mut work);
             (started, sched.queued)
         };
         let ready = |s: &mut SchedulingState| entry(s, RunReason::RUNNABLE, false);
@@ -879,7 +879,7 @@ mod tests {
             assert!(sched.body_run_state().run_in_flight.as_ref().expect("in flight").restart);
             assert_eq!(work.wakes.len(), usize::from(!restarting), "woken to restart only if it was not restarting");
             work.wakes.clear();
-            drain(work);
+            drain(&mut work);
         }
     }
 
@@ -915,7 +915,7 @@ mod tests {
                 assert_eq!(node.header().phase() & phase::FAILED, 0, "{case}");
             }
             work.spawns.clear();
-            drain(work);
+            drain(&mut work);
             node.header().succeed(phase::FAILED);
         }
     }
@@ -933,7 +933,7 @@ mod tests {
             assert_eq!(decide(&node, &mut sched, window, &mut work), due, "{newest:?}");
             assert_eq!(sched.body_run_state().entries.get(&window).is_some(), due);
             work.spawns.clear();
-            drain(work);
+            drain(&mut work);
         }
     }
 
@@ -954,7 +954,7 @@ mod tests {
                 })
                 .count();
             work.spawns.clear();
-            drain(work);
+            drain(&mut work);
             (queued, bounded)
         };
         // Another propagation window is still on its way: it waits, and counts it.
@@ -1045,7 +1045,7 @@ mod tests {
         release_children(parent.header(), readers, window.id, carry, &WriterSet::new(), None, &mut work);
         let started: usize = work.spawns.len();
         work.spawns.clear();
-        drain(work);
+        drain(&mut work);
         (started, child.header().lock_scheduling().body_run_state().entries.get(&window.id).is_some())
     }
 
@@ -1110,7 +1110,7 @@ mod tests {
         let readers: Readers = parent.header().readers(&SubNodesChanged::Every);
         release_children(parent.header(), readers, window.id, carry, &writers, None, &mut work);
         work.spawns.clear();
-        drain(work);
+        drain(&mut work);
         assert!(
             child
                 .header()

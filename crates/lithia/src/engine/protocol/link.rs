@@ -61,7 +61,7 @@ pub(super) fn reframe(root: &NodeRef, readers: &Readers, wave: Wave) {
     let origin: Option<&'static Site> = Some(root.header().site);
     // The caller holds `root` until the step is drained (spec §10.1).
     release_children(root.header(), readers.clone(), window.id, carry, &WriterSet::new(), origin, &mut work);
-    drain(work);
+    drain(&mut work);
     window.close_token();
 }
 
@@ -234,7 +234,7 @@ mod tests {
         let carry: Carry<'_> = Carry { stamp, since: Stamp::NONE, uncounted: None };
         release_children(root.header(), framed[0].1.clone(), window.id, carry, &WriterSet::new(), None, &mut work);
         work.spawns.clear();
-        drain(work);
+        drain(&mut work);
         // A link taking the wave frames the reader again and releases it counted: it is queued to run.
         let other: Arc<PropagationWindow> = PropagationWindow::root(&Scope::new());
         wave_in(&root, &other, stamp);

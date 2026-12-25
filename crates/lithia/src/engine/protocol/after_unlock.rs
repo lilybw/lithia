@@ -187,9 +187,9 @@ impl Drop for AfterUnlock {
     }
 }
 
-/// Carries out gathered work: releases, spawns and wakes, then token closes.
-pub(crate) fn drain(mut work: AfterUnlock) {
-    drain_returning_tokens(&mut work).close();
+/// Carries out gathered work where it stands: releases, spawns and wakes, then token closes.
+pub(crate) fn drain(work: &mut AfterUnlock) {
+    drain_returning_tokens(work).close();
 }
 
 /// Like `drain`, but hands the token closes back to the caller; `work` is drained where it stands.
@@ -266,7 +266,7 @@ pub(crate) fn resume(node: &NodeRef) {
     if queue_if_runnable(node) {
         let mut work: AfterUnlock = AfterUnlock::default();
         work.spawns.push(node.clone());
-        drain(work);
+        drain(&mut work);
     }
 }
 
@@ -400,7 +400,7 @@ mod tests {
             let counted: Counted = Counted::new();
             let mut work: AfterUnlock = AfterUnlock::default();
             counted.fill(&mut work, spill);
-            drain(work);
+            drain(&mut work);
             counted.returned();
         }
     }
@@ -485,7 +485,7 @@ mod tests {
         work.drop_after_unlock(only);
         assert_eq!(work.drop_after_unlock.len(), 1, "the step holds its last reference");
         work.drop_after_unlock.clear();
-        drain(work);
+        drain(&mut work);
     }
 
     #[test]
@@ -562,7 +562,7 @@ mod tests {
         assert_eq!(work.resumes.len(), 1);
         assert!(sched.creations_mut().awaiting_creator_decision.is_empty());
         work.resumes.clear();
-        drain(work);
+        drain(&mut work);
     }
 
     #[test]
@@ -593,6 +593,6 @@ mod tests {
         assert_eq!((folded.children_counted, folded.carry), (true, later.carry), "it counts for the entry's release");
         assert_eq!(work.releases.len(), 1);
         work.releases.clear();
-        drain(work);
+        drain(&mut work);
     }
 }

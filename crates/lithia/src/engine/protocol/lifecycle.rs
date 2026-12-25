@@ -678,7 +678,7 @@ pub(crate) fn retire(node: &NodeRef) {
         control.cancel();
         control.wake();
     }
-    drain(work);
+    drain(&mut work);
 }
 
 #[cfg(all(test, not(lithia_loom)))]
@@ -954,7 +954,7 @@ mod tests {
         assert_eq!(work.releases.len(), 2, "one for each propagation window not released yet");
         assert!(work.releases.iter().all(|release: &Release| release.readers.len() == 1), "to its one child");
         work.spawns.clear();
-        drain(work);
+        drain(&mut work);
         drop(reader);
     }
 
@@ -1092,7 +1092,7 @@ mod tests {
             }
             let mut work: AfterUnlock = AfterUnlock::default();
             protection_ends(node.header(), &mut node.header().lock_scheduling(), control.id(), &mut work);
-            drain(work);
+            drain(&mut work);
             let sched: SchedulingLockGuard<'_> = node.header().lock_scheduling();
             let slot: &RunSlot = sched.run_slot().expect("run");
             let case: String = format!("{due:?} {restart} {protected}");
@@ -1109,7 +1109,7 @@ mod tests {
         let (_, other): (RunSlot, Arc<RunControl>) = slot_of(&node, RunId::NONE, &[]);
         let mut work: AfterUnlock = AfterUnlock::default();
         protection_ends(node.header(), &mut node.header().lock_scheduling(), other.id(), &mut work);
-        drain(work);
+        drain(&mut work);
         assert!(node.header().lock_scheduling().body_run_state().run_in_flight.as_ref().expect("run").protected);
         close_run(&node);
     }
@@ -1177,7 +1177,7 @@ mod tests {
                 assert_eq!(node.header().phase() & phase::PENDING, 0, "its pending ended: {case}");
             }
             work.spawns.clear();
-            drain(work);
+            drain(&mut work);
             node.header().lock_scheduling().body_run_state().entries = Default::default();
         }
     }
@@ -1204,7 +1204,7 @@ mod tests {
                 );
                 drop(let_go);
             }
-            drain(work);
+            drain(&mut work);
             assert_eq!(node.header().phase() & phase::PENDING == 0, ended, "{run:?} of {runs:?}");
             let shown: bool = node.header().phase() & phase::STABILIZED_PENDING != 0;
             assert_eq!(shown, !ended, "a pending it leaves shows, though the run never suspended: {run:?} of {runs:?}");

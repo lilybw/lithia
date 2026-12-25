@@ -167,11 +167,11 @@ MUTATIONS: list[Mutation] = [
         "        control.cancel();\n"
         "        control.wake();\n"
         "    }\n"
-        "    drain(work);\n",
+        "    drain(&mut work);\n",
         "    if let Some(control) = control {\n"
         "        control.cancel();\n"
         "    }\n"
-        "    drain(work);\n",
+        "    drain(&mut work);\n",
         "loom", "disposal_wakes_a_parked_run",
     ),
     Mutation(
@@ -1454,7 +1454,7 @@ MUTATIONS: list[Mutation] = [
         "    if matches!(outcome, PollOutcome::Suspended { emitted: true }) {\n"
         "        let mut work: AfterUnlock = AfterUnlock::default();\n"
         "        protection_ends(header, &mut header.lock_scheduling(), control.id(), &mut work);\n"
-        "        drain(work);\n"
+        "        drain(&mut work);\n"
         "    }\n"
         "    let snapshot:",
         "edge", "a_host_node_that_suspends_under_input_that_never_pauses_reaches_its_readers",
