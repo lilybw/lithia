@@ -123,7 +123,7 @@ pub struct FieldSpec {
 }
 
 /// What a host-node form adds to the parsed input ([spec §3.7](https://lilybw.com/lithia/spec/#37-outputs-and-fields)).
-pub enum Hosted {
+pub enum HostForm {
     /// A derived node with outputs; its closure is the input's value.
     Derived(Vec<OutputSpec>),
     /// A source node with outputs and a body that runs when it is created.
@@ -134,12 +134,12 @@ pub enum Hosted {
     Fields(Vec<FieldSpec>),
 }
 
-impl Hosted {
+impl HostForm {
     /// Its outputs, for a form that has them.
     pub fn outputs(&self) -> Option<&[OutputSpec]> {
         match self {
-            Hosted::Derived(outputs) | Hosted::Source(outputs, _) | Hosted::AsyncSource(outputs) => Some(outputs),
-            Hosted::Fields(_) => None,
+            HostForm::Derived(outputs) | HostForm::Source(outputs, _) | HostForm::AsyncSource(outputs) => Some(outputs),
+            HostForm::Fields(_) => None,
         }
     }
 }
@@ -228,19 +228,19 @@ fn skip_param(input: ParseStream<'_>) -> syn::Result<TokenStream> {
 }
 
 /// A derived node's closure, read by hand so its parameters may be outputs' paths.
-pub(crate) struct Derived {
+pub(crate) struct DerivedInput {
     /// The closure, with each dependency's binding as a parameter.
     pub(super) closure: ExprClosure,
     pub(super) paths: Vec<DepPath>,
     /// The names written as plain parameters, each a dependency of its own.
-    pub(super) plain: Vec<String>,
+    pub(super) plain_params: Vec<String>,
     pub(super) outputs: Option<Vec<OutputSpec>>,
     /// The node's own type, `|x|: T`, if written.
     pub(super) host: Option<Type>,
 }
 
-/// Parses a derived node's closure; see `Derived`.
-pub(super) fn parse_derived(input: ParseStream<'_>) -> syn::Result<Derived> {
+/// Parses a derived node's closure; see `DerivedInput`.
+pub(super) fn parse_derived(input: ParseStream<'_>) -> syn::Result<DerivedInput> {
     let asyncness: Option<Token![async]> = input.parse()?;
     let capture: Option<Token![move]> = input.parse()?;
     let open: Token![|] = input.parse()?;
@@ -345,7 +345,7 @@ pub(super) fn parse_derived(input: ParseStream<'_>) -> syn::Result<Derived> {
     } {
         let content: ParseBuffer<'_>;
         syn::parenthesized!(content in input);
-        outputs = Some(parse_outputs(&content, false)?);
+        outputs = given_outputs(parse_outputs(&content, false)?);
         Expr::Block(syn::ExprBlock { attrs: Vec::new(), label: None, block: input.parse()? })
     } else if bare && input.peek(Ident) && input.peek2(syn::token::Brace) {
         let ahead: ParseBuffer<'_> = input.fork();
@@ -403,8 +403,8 @@ pub(super) fn parse_derived(input: ParseStream<'_>) -> syn::Result<Derived> {
         }
     }
     let closure: ExprClosure = syn::parse2(quote!(#asyncness #capture #open #(#bindings),* #close #output #body))?;
-    let plain: Vec<String> = plain.iter().map(|(ident, _): &(Ident, Option<Type>)| ident.to_string()).collect();
-    Ok(Derived { closure, paths, plain, outputs, host })
+    let plain_params: Vec<String> = plain.iter().map(|(ident, _): &(Ident, Option<Type>)| ident.to_string()).collect();
+    Ok(DerivedInput { closure, paths, plain_params, outputs, host })
 }
 
 /// The node's own type after its parameters, `|x|: T`, if one is written (spec §3.7); `|x| ::f()` is a body.
@@ -523,18 +523,24 @@ impl Parse for OutputOption {
     }
 }
 
-/// A source host-node: its outputs, then `async [move]` and the input's value, or a block.
-pub(super) fn parse_source_host(input: ParseStream<'_>) -> syn::Result<(Expr, Hosted)> {
+/// The outputs a list declares; an empty list declares none, so its node is the one without the list (spec §3.7).
+fn given_outputs(outputs: Vec<OutputSpec>) -> Option<Vec<OutputSpec>> {
+    (!outputs.is_empty()).then_some(outputs)
+}
+
+/// A source host-node: its outputs, then `async [move]` and the input's value, or a block; no `HostForm` for an empty
+/// list, whose node is the one without it (spec §3.7).
+pub(super) fn parse_source_host(input: ParseStream<'_>) -> syn::Result<(Expr, Option<HostForm>)> {
     let content: ParseBuffer<'_>;
     syn::parenthesized!(content in input);
-    let outputs: Vec<OutputSpec> = parse_outputs(&content, true)?;
+    let outputs: Option<Vec<OutputSpec>> = given_outputs(parse_outputs(&content, true)?);
     if input.peek(Token![async]) {
         let block: ExprAsync = input.parse()?;
-        return Ok((Expr::Async(block), Hosted::AsyncSource(outputs)));
+        return Ok((Expr::Async(block), outputs.map(HostForm::AsyncSource)));
     }
     let block: syn::Block = input.parse()?;
     let value: Expr = Expr::Block(syn::ExprBlock { attrs: Vec::new(), label: None, block: block.clone() });
-    Ok((value, Hosted::Source(outputs, block)))
+    Ok((value, outputs.map(|outputs: Vec<OutputSpec>| HostForm::Source(outputs, block))))
 }
 
 /// A field's form, read as `node!` reads its own input but without options: a derived node's closure,

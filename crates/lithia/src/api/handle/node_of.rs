@@ -14,8 +14,8 @@ use crate::api::handle::{
 };
 use crate::api::sub_graph::SubGraphType;
 use crate::engine::graph::ids::NodeId;
-use crate::engine::graph::place::Place;
-use crate::engine::lifetime::handles::{HandleCount, take_moved};
+use crate::engine::graph::place::ValueLocation;
+use crate::engine::lifetime::handles::{HandleAnchoring, take_moved};
 use crate::{Changes, DisposedError, NodeValue, Ref, SetError, Site};
 
 #[doc = include_str!("../../../docs/node_of.md")]
@@ -43,19 +43,19 @@ pub trait PlainHostHandle {
 /// §10.1); its capabilities are its handle's, `H`.
 #[doc(hidden)]
 pub struct PlainNode<H: PlainHostHandle> {
-    pub(crate) place: Place<H::Value>,
-    pub(crate) internal: HandleCount,
+    pub(crate) place: ValueLocation<H::Value>,
+    pub(crate) count: HandleAnchoring,
     handle: PhantomData<fn() -> H>,
 }
 
 impl<H: PlainHostHandle> PlainNode<H> {
-    pub(crate) fn new(place: Place<H::Value>, internal: HandleCount) -> PlainNode<H> {
-        PlainNode { place, internal, handle: PhantomData }
+    pub(crate) fn new(place: ValueLocation<H::Value>, count: HandleAnchoring) -> PlainNode<H> {
+        PlainNode { place, count, handle: PhantomData }
     }
 
     /// Whether a handle of this kind anchors the node at `place`: all but an `Accessor` to a plain source node.
-    pub(crate) fn anchoring(place: &Place<H::Value>) -> bool {
-        H::WRITES || place.header().has_body()
+    pub(crate) fn anchoring(place: &ValueLocation<H::Value>) -> bool {
+        H::WRITES || place.as_node().has_body()
     }
 }
 
@@ -106,14 +106,14 @@ impl<H: PlainHostHandle> Readable for PlainNode<H> {
     fn __lithia_move_dep(&self, read_only: bool) {
         let anchoring: bool = PlainNode::<H>::anchoring(&self.place);
         if read_only {
-            crate::expand::capture::read_only(|| take_moved(&self.place, &self.internal, H::WRITES, anchoring))
+            crate::expand::capture::read_only(|| take_moved(&self.place, &self.count, H::WRITES, anchoring))
         } else {
-            take_moved(&self.place, &self.internal, H::WRITES, anchoring)
+            take_moved(&self.place, &self.count, H::WRITES, anchoring)
         }
     }
 
     fn __lithia_site(&self) -> &'static Site {
-        self.place.header().site
+        self.place.as_node().identity().site
     }
 }
 
@@ -177,7 +177,7 @@ macro_rules! node_capabilities {
 
         impl<K: NodeValue> Scopable for PlainNode<$ty<K>> {
             fn __lithia_scope(&self) {
-                crate::engine::lifetime::support::edges::scope(&self.place.erased());
+                crate::engine::lifetime::support::edges::mark_scoped(&self.place.erased());
             }
         }
 
@@ -208,9 +208,9 @@ impl<T: TraceableOrigin> NodeOf<T> {
 // What the crate's own tests reach of a handle's node.
 #[cfg(test)]
 impl<T: TraceableOrigin<Inner = PlainNode<T>> + PlainHostHandle> NodeOf<T> {
-    /// The header of the node that schedules it: the node, or an output's host-node.
-    pub(crate) fn header(&self) -> &crate::engine::graph::header::Header {
-        self.inner.place.header()
+    /// The node that schedules it: this one, or an output's host-node.
+    pub(crate) fn as_node(&self) -> &dyn crate::engine::graph::node::AnyNode {
+        self.inner.place.as_node()
     }
 
     /// That node, type-erased.

@@ -13,8 +13,9 @@ use syn::parse::Parser;
 use crate::input::{Form, NodeInput};
 use crate::names::pascal;
 use crate::site::{
-    Binding, CollidingSite, Collision, Declaration, FileSites, Inferred, Local, LocalKind, Mismatch, Missing, Named,
-    Naming, NotFound, Placement, Position, Site, TakenName, bytes_read, collisions, file_sites, locate, module_sites,
+    CollidingSite, Collision, Declaration, FileSites, Inferred, Local, LocalKind, Mismatch, MissingTypesCause,
+    NamedTypeInfo, Naming, NotFound, Placement, Position, Site, SiteBinding, TakenName, bytes_read, collisions,
+    file_sites, locate, module_sites,
 };
 
 /// Where each `needle` in `source` starts, as a macro's span would give it.
@@ -81,7 +82,7 @@ fn r#type() {
     assert_eq!(names(source), ["MakeStoreTodos", "LimitNode1", "PoolSizeNode1", "TypeLoop"]);
     let todos: Site = sites(source).remove(0);
     assert_eq!(todos.item, ["make_store"]);
-    assert_eq!(todos.binding, Binding::Let { name: "todos".to_owned(), ordinal: 1 });
+    assert_eq!(todos.binding, SiteBinding::Let { name: "todos".to_owned(), ordinal: 1 });
     assert_eq!((todos.module.len(), todos.named, todos.cfgs.len()), (0, None, 0));
 }
 
@@ -198,8 +199,8 @@ fn unbound_sites_and_repeated_bindings_take_ordinals() {
     ];
     assert_eq!(names(ORDINALS), expected);
     let found: Vec<Site> = sites(ORDINALS);
-    assert_eq!(found[2].binding, Binding::Let { name: "a".to_owned(), ordinal: 2 });
-    assert_eq!(found[3].binding, Binding::Unbound(2));
+    assert_eq!(found[2].binding, SiteBinding::Let { name: "a".to_owned(), ordinal: 2 });
+    assert_eq!(found[3].binding, SiteBinding::Unbound(2));
     let paths: Vec<String> = found[..4].iter().map(Site::path).collect();
     assert_eq!(paths, ["make@a", "make@1", "make@a-2", "make@2"]);
 }
@@ -840,33 +841,36 @@ mod bare {
     fs::write(&path, source).expect("written");
     let calls: Vec<Position> = positions(source, "node!");
     // What the fields hold is tested apart.
-    let named = |at: usize, tokens: &str| -> Option<Named> {
+    let named = |at: usize, tokens: &str| -> Option<NamedTypeInfo> {
         let naming: Naming =
             Naming::of_call(Some(&path), calls[at].line, calls[at].column, tokens).expect("tokens alike");
-        naming.named.map(|named: Named| Named { fields: Vec::new(), ..named })
+        naming.named.map(|named: NamedTypeInfo| NamedTypeInfo { fields: Vec::new(), ..named })
     };
-    let expect =
-        |name: &str, bound: &str, declared: bool, taken: Option<(CollidingSite, Option<&str>)>| -> Option<Named> {
-            let taken: Option<TakenName> = taken.map(|(rival, by): (CollidingSite, Option<&str>)| TakenName {
-                name: name.to_owned(),
-                rival,
-                by: by.map(str::to_owned),
-                namer: "`let`",
-                declaration: matches!(rival, CollidingSite::Item(_)).then_some(Declaration::Item("struct")),
-            });
-            Some(Named {
-                name: name.to_owned(),
-                file: crate::diagnostics::shown_file(&path),
-                declared,
-                missing: Missing::Module,
-                taken,
-                fields: Vec::new(),
-                differs: None,
-                namer: "`let`",
-                bound: Some(bound.to_owned()),
-                handle: None,
-            })
-        };
+    let expect = |name: &str,
+                  bound: &str,
+                  declared: bool,
+                  taken: Option<(CollidingSite, Option<&str>)>|
+     -> Option<NamedTypeInfo> {
+        let taken: Option<TakenName> = taken.map(|(rival, by): (CollidingSite, Option<&str>)| TakenName {
+            name: name.to_owned(),
+            rival,
+            by: by.map(str::to_owned),
+            namer: "`let`",
+            declaration: matches!(rival, CollidingSite::Item(_)).then_some(Declaration::Item("struct")),
+        });
+        Some(NamedTypeInfo {
+            name: name.to_owned(),
+            file: crate::diagnostics::shown_file(&path),
+            declared,
+            missing: MissingTypesCause::Module,
+            taken,
+            fields: Vec::new(),
+            differs: None,
+            namer: "`let`",
+            bound: Some(bound.to_owned()),
+            handle: None,
+        })
+    };
     assert_eq!(named(0, "x: u32 = 0"), expect("Pos", "pos", true, None));
     assert_eq!(
         named(1, "y: u32 = 1"),
@@ -896,7 +900,7 @@ fn a_leaf_is_named_by_its_site_and_typed_only_where_its_let_names_it() {
     };
     let bar: Naming = leaf(0, "5u32");
     assert_eq!((bar.name.as_str(), bar.path.as_str()), ("Bar", "make@a"));
-    let named: Named = bar.named.expect("named");
+    let named: NamedTypeInfo = bar.named.expect("named");
     assert_eq!((named.name.as_str(), named.declared, named.taken), ("Bar", true, None));
     let fields: Vec<(usize, Option<String>)> =
         named.fields.iter().map(|leaf: &Inferred| (leaf.path.len(), leaf.ty.clone())).collect();

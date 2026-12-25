@@ -15,7 +15,7 @@ use crate::macros::{KnownMacro, Matches, Select, is_node_macro, known, macro_nam
 
 /// What counts as leaving the code a scan visits.
 #[derive(Clone, Debug, PartialEq, Eq)]
-enum Leaving {
+enum ExitTarget {
     /// Any `return`, `?`, `break` or `continue`: the code before an emit (spec §3.7 rule 5).
     Early,
     /// A `return`, `?`, or a `break` out of the loop being checked, by its label, or unlabelled outside the
@@ -24,24 +24,24 @@ enum Leaving {
 }
 
 /// Finds what may leave the code it visits, outside the closures, async blocks and items it holds.
-pub struct Exits {
-    leaving: Leaving,
+pub struct ExitScan {
+    leaving: ExitTarget,
     /// Loops entered inside the code visited.
     depth: usize,
     /// Whether a way out was found.
     pub found: bool,
 }
 
-impl Exits {
+impl ExitScan {
     /// A scan for any way out of a statement: `return`, `?`, `break` or `continue`
     /// ([spec §3.7](https://lilybw.com/lithia/spec/#37-outputs-and-fields) rule 5).
-    pub fn statement() -> Exits {
-        Exits { leaving: Leaving::Early, depth: 0, found: false }
+    pub fn statement() -> ExitScan {
+        ExitScan { leaving: ExitTarget::Early, depth: 0, found: false }
     }
 
     /// A scan for a way out of the loop labelled `label`, its body visited: `return`, `?` or a `break` to it.
-    pub fn of_loop(label: Option<String>) -> Exits {
-        Exits { leaving: Leaving::Loop(label), depth: 0, found: false }
+    pub fn of_loop(label: Option<String>) -> ExitScan {
+        ExitScan { leaving: ExitTarget::Loop(label), depth: 0, found: false }
     }
 
     /// Whether tokens hold what may leave: `?`, `return` and `break`, and `continue` for a statement.
@@ -49,7 +49,7 @@ impl Exits {
         tokens.into_iter().any(|tree: TokenTree| match tree {
             TokenTree::Punct(punct) => punct.as_char() == '?',
             TokenTree::Ident(ident) => {
-                ident == "return" || ident == "break" || (ident == "continue" && self.leaving == Leaving::Early)
+                ident == "return" || ident == "break" || (ident == "continue" && self.leaving == ExitTarget::Early)
             }
             TokenTree::Group(group) => self.leaves(group.stream()),
             TokenTree::Literal(_) => false,
@@ -57,18 +57,18 @@ impl Exits {
     }
 
     /// Visits a loop's body, one loop deeper.
-    fn deeper(&mut self, visit: impl FnOnce(&mut Exits)) {
+    fn deeper(&mut self, visit: impl FnOnce(&mut ExitScan)) {
         self.depth += 1;
         visit(self);
         self.depth -= 1;
     }
 }
 
-impl<'ast> Visit<'ast> for Exits {
+impl<'ast> Visit<'ast> for ExitScan {
     fn visit_expr_break(&mut self, node: &'ast syn::ExprBreak) {
         self.found |= match &self.leaving {
-            Leaving::Early => true,
-            Leaving::Loop(label) => match &node.label {
+            ExitTarget::Early => true,
+            ExitTarget::Loop(label) => match &node.label {
                 Some(written) => Some(written.ident.to_string()) == *label,
                 None => self.depth == 0,
             },
@@ -78,7 +78,7 @@ impl<'ast> Visit<'ast> for Exits {
 
     fn visit_expr_continue(&mut self, node: &'ast syn::ExprContinue) {
         // A `continue` goes round a loop again, which never leaves it.
-        self.found |= self.leaving == Leaving::Early;
+        self.found |= self.leaving == ExitTarget::Early;
         syn::visit::visit_expr_continue(self, node);
     }
 
@@ -93,15 +93,15 @@ impl<'ast> Visit<'ast> for Exits {
     }
 
     fn visit_expr_loop(&mut self, node: &'ast syn::ExprLoop) {
-        self.deeper(|exits: &mut Exits| syn::visit::visit_expr_loop(exits, node));
+        self.deeper(|exits: &mut ExitScan| syn::visit::visit_expr_loop(exits, node));
     }
 
     fn visit_expr_while(&mut self, node: &'ast syn::ExprWhile) {
-        self.deeper(|exits: &mut Exits| syn::visit::visit_expr_while(exits, node));
+        self.deeper(|exits: &mut ExitScan| syn::visit::visit_expr_while(exits, node));
     }
 
     fn visit_expr_for_loop(&mut self, node: &'ast syn::ExprForLoop) {
-        self.deeper(|exits: &mut Exits| syn::visit::visit_expr_for_loop(exits, node));
+        self.deeper(|exits: &mut ExitScan| syn::visit::visit_expr_for_loop(exits, node));
     }
 
     fn visit_expr_closure(&mut self, _: &'ast ExprClosure) {}
@@ -113,26 +113,7 @@ impl<'ast> Visit<'ast> for Exits {
     /// A macro may leave unless one that never does by itself, as `KNOWN` says or lithia's `node!`, holds no way
     /// out in its tokens; a `select!` and a `matches!` that parse are read as the body's code.
     fn visit_macro(&mut self, mac: &'ast syn::Macro) {
-        let name: String = macro_name(&mac.path);
-        if name == "select"
-            && let Ok(select) = syn::parse2::<Select>(mac.tokens.clone())
-        {
-            for arm in &select.arms {
-                arm.future.iter().for_each(|future: &Expr| self.visit_expr(future));
-                if let Some((_, _, condition)) = &arm.condition {
-                    self.visit_expr(condition);
-                }
-                self.visit_expr(&arm.handler);
-            }
-            return;
-        }
-        if name == "matches"
-            && let Ok(matches) = syn::parse2::<Matches>(mac.tokens.clone())
-        {
-            self.visit_expr(&matches.value);
-            if let Some((_, guard)) = &matches.guard {
-                self.visit_expr(guard);
-            }
+        if visit_as_code(mac, &mut |expr: &Expr| self.visit_expr(expr)) {
             return;
         }
         let stays: bool =
@@ -143,13 +124,39 @@ impl<'ast> Visit<'ast> for Exits {
     }
 }
 
+/// Gives `visit` each expression a `select!` or a `matches!` holds, its arms' handlers included, which run as the code
+/// around the call does; false, visiting none, for any other macro or one whose arguments do not parse.
+pub fn visit_as_code(mac: &syn::Macro, visit: &mut dyn FnMut(&Expr)) -> bool {
+    match macro_name(&mac.path).as_str() {
+        "select" => {
+            let Ok(select) = syn::parse2::<Select>(mac.tokens.clone()) else { return false };
+            for arm in &select.arms {
+                arm.future.iter().for_each(&mut *visit);
+                if let Some((_, _, condition)) = &arm.condition {
+                    visit(condition);
+                }
+                visit(&arm.handler);
+            }
+        }
+        "matches" => {
+            let Ok(matches) = syn::parse2::<Matches>(mac.tokens.clone()) else { return false };
+            visit(&matches.value);
+            if let Some((_, guard)) = &matches.guard {
+                visit(guard);
+            }
+        }
+        _ => return false,
+    }
+    true
+}
+
 /// Whether a body ends in a `loop` it can never leave, so its future never completes; its output is then typed `()`
 /// rather than left to the never-type fallback ([spec §4.2](https://lilybw.com/lithia/spec/#42-automatic-capture)).
 pub fn never_completes(stmts: &[syn::Stmt]) -> bool {
     let Some(syn::Stmt::Expr(Expr::Loop(tail), None)) = stmts.last() else {
         return false;
     };
-    let mut exits: Exits = Exits::of_loop(tail.label.as_ref().map(|l: &syn::Label| l.name.ident.to_string()));
+    let mut exits: ExitScan = ExitScan::of_loop(tail.label.as_ref().map(|l: &syn::Label| l.name.ident.to_string()));
     exits.visit_block(&tail.body);
     for stmt in &stmts[..stmts.len() - 1] {
         exits.visit_stmt(stmt);

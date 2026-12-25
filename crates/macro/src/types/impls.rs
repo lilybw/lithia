@@ -14,11 +14,11 @@ use lithia_parsing::layout::{Layout, Role};
 use lithia_parsing::names::nested_name;
 
 use super::Context;
-use super::define::{Field, Held, held, types_path};
+use super::define::{Field, FieldHeldType, held, types_path};
 
 /// The handle a view holds its host-node by, which decides what the view offers (spec §3.3).
 #[derive(Clone, Copy, PartialEq, Eq)]
-enum Host {
+enum ViewHostHandle {
     Source,
     Derived,
     Accessor,
@@ -26,33 +26,33 @@ enum Host {
     Unsettable,
 }
 
-impl Host {
+impl ViewHostHandle {
     /// The handle `view` holds a host-node of `role` by; `None` in the values' view, which holds no handle.
-    fn of(role: &Role, view: ViewKind) -> Option<Host> {
+    fn of(role: &Role, view: ViewKind) -> Option<ViewHostHandle> {
         let derived: bool = matches!(role, Role::Derived);
         match view {
-            ViewKind::Own if derived => Some(Host::Derived),
-            ViewKind::Own => Some(Host::Source),
-            ViewKind::Accessor => Some(Host::Accessor),
-            ViewKind::Setter if derived => Some(Host::Unsettable),
-            ViewKind::Setter => Some(Host::Setter),
+            ViewKind::Own if derived => Some(ViewHostHandle::Derived),
+            ViewKind::Own => Some(ViewHostHandle::Source),
+            ViewKind::Accessor => Some(ViewHostHandle::Accessor),
+            ViewKind::Setter if derived => Some(ViewHostHandle::Unsettable),
+            ViewKind::Setter => Some(ViewHostHandle::Setter),
             ViewKind::Dto => None,
         }
     }
 
     /// Whether it reads, and so is `Readable` and `Display` where its value is.
     fn reads(self) -> bool {
-        matches!(self, Host::Source | Host::Derived | Host::Accessor)
+        matches!(self, ViewHostHandle::Source | ViewHostHandle::Derived | ViewHostHandle::Accessor)
     }
 
     /// Whether it writes, and so is `Writable`.
     fn writes(self) -> bool {
-        matches!(self, Host::Source | Host::Setter)
+        matches!(self, ViewHostHandle::Source | ViewHostHandle::Setter)
     }
 
     /// Whether it is a node's own handle, which `Dispose` takes.
     fn node(self) -> bool {
-        matches!(self, Host::Source | Host::Derived)
+        matches!(self, ViewHostHandle::Source | ViewHostHandle::Derived)
     }
 }
 
@@ -67,7 +67,7 @@ fn subtles_of(fields: &[Field<'_>], this: &TokenStream, cfgs: &TokenStream) -> T
         .map(|Field { sub, outside, .. }: &Field<'_>| {
             let (name, label): (&Ident, String) = (&sub.name, sub.name.unraw().to_string());
             match outside {
-                Held::Node(role, _) => {
+                FieldHeldType::Node(role, _) => {
                     let role: TokenStream = match role {
                         Role::Derived => quote!(Derived),
                         Role::Accessor => quote!(Accessor),
@@ -75,7 +75,7 @@ fn subtles_of(fields: &[Field<'_>], this: &TokenStream, cfgs: &TokenStream) -> T
                     };
                     quote!(node #name #label #role;)
                 }
-                Held::Nested(_) | Held::Named(_) => quote!(graph #name #label Source;),
+                FieldHeldType::Nested(_) | FieldHeldType::Named(_) => quote!(graph #name #label Source;),
             }
         })
         .collect();
@@ -106,7 +106,7 @@ pub(super) fn impls_of(
     let shared: TokenStream = shared(view, &this, path, view_trait, shown, node_path, fields, cfgs);
     let values: TokenStream = values_of(view, &this, &path(ViewKind::Dto), fields, cfgs);
     // The values' view is plain data: its traits and methods beyond these are the user's (spec §4.3).
-    let Some(host) = Host::of(&layout.host, view) else { return quote!(#shared #values) };
+    let Some(host) = ViewHostHandle::of(&layout.host, view) else { return quote!(#shared #values) };
     let value: &Type = &layout.host_ty;
     // Each view of handles holds its host-node as `node`, by the handle it holds the host-node by, which tells what
     // its `node` offers: the set-only view's sets and names it, as a sub-graph's `setter()` view's does (spec §3.3).
@@ -126,7 +126,7 @@ pub(super) fn impls_of(
     if host.writes() {
         parts.push(quote!(writes #this, #value));
     }
-    if host.node() || host == Host::Setter {
+    if host.node() || host == ViewHostHandle::Setter {
         parts.push(quote!(reflow #this));
     }
     if host.node() {
@@ -166,9 +166,9 @@ fn values_of(
             .map(|Field { sub, outside, .. }: &&Field<'_>| {
                 let name: &Ident = &sub.name;
                 match outside {
-                    Held::Node(Role::Derived | Role::Accessor, _) => quote!(let _ = values.#name;),
-                    Held::Node(..) => quote!(#lithia::Writable::set(&self.#name, values.#name);),
-                    Held::Nested(_) | Held::Named(_) => {
+                    FieldHeldType::Node(Role::Derived | Role::Accessor, _) => quote!(let _ = values.#name;),
+                    FieldHeldType::Node(..) => quote!(#lithia::Writable::set(&self.#name, values.#name);),
+                    FieldHeldType::Nested(_) | FieldHeldType::Named(_) => {
                         quote!(#lithia::__private::SetValues::__lithia_set_values(&self.#name, values.#name);)
                     }
                 }
@@ -200,11 +200,11 @@ fn values_of(
     for Field { sub, outside, .. } in public {
         let name: &Ident = &sub.name;
         match outside {
-            Held::Node(_, value) => {
+            FieldHeldType::Node(_, value) => {
                 bounds.push(quote!(for<'__lithia> #value: ::core::clone::Clone));
                 reads.push(quote!(#name: ::core::clone::Clone::clone(&*#lithia::Readable::get(&self.#name))));
             }
-            Held::Nested(_) | Held::Named(_) => {
+            FieldHeldType::Nested(_) | FieldHeldType::Named(_) => {
                 let held: TokenStream = outside.ty(view, &types, false);
                 bounds.push(quote!(for<'__lithia> #held: #lithia::__private::Values));
                 reads.push(quote!(#name: #lithia::__private::Values::__lithia_values(&self.#name)));

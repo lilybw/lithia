@@ -6,17 +6,22 @@
 
 pub use crate::__lithia_linbo_subtles as linbo_subtles;
 pub use crate::__lithia_named_view as named_view;
-pub use crate::api::handle::NodeHandle;
 pub use crate::api::handle::node_of::{PlainNode, TraceableOrigin};
 pub use crate::api::handle::sealed::Sealed;
+pub use crate::api::handle::{Identified, NodeHandle};
 pub use crate::api::options::{Options, Policies};
-pub use crate::api::site::SiteCounter;
+pub use crate::api::site::SupportHeldCounter;
 pub use crate::api::sub_graph::{HandleViews, SubNodes, SubViews, SubtleIds};
 pub use crate::engine::graph::NODE_ALLOCATIONS;
 pub use crate::engine::graph::ids::NodeId;
-pub use crate::engine::graph::keyed::{Inputs, KeyedChangeDetector};
+pub use crate::engine::graph::keyed::{CapturedComparisonInputs, KeyedChangeDetector};
 pub use crate::expand::capture::{Captured, Capturing, ReadOnly};
-pub use crate::expand::create::{derived, derived_async, move_dep, node_ref, output, source, source_async};
+pub use crate::expand::create::{derived, derived_async, move_dep, node_handle_of, output, source, source_async};
+pub use crate::expand::emitting::{
+    EndsWithAnotherType, EndsWithItem, EndsWithNothing, IsNodesValue, LastItem, OwnValueStart, ReturnedValueTarget,
+    ReturnedValueViaAnotherType, ReturnedValueViaItem, ReturnedValueViaNothing, ReturnsNothing, block_returned,
+    source_async_emitting, source_host_emitting,
+};
 pub use crate::expand::entry::{HasTestUtil, MethodResolutionStartPaused, entry, entry_test};
 pub use crate::expand::hosts::{
     derived_host, derived_host_async, derived_out, source_host, source_host_async, source_out,
@@ -26,20 +31,21 @@ pub use crate::expand::inferred::{
     TypedDerivedBodyTarget, TypedDerivedBodyViaFuture, TypedDerivedBodyViaOther, TypedDerivedBodyViaValue, as_fn_body,
 };
 pub use crate::expand::keyed::{
-    DetectTarget, DetectViaArc, DetectViaEq, DetectViaHandle, DetectViaOpaque, HandleId, KeyArg, KeyRef, NodeKey,
-    Reclaim, Reclaimed, reclaim_derived, reclaim_source, reclaim_source_async,
+    DetectTarget, DetectViaArc, DetectViaEq, DetectViaHandle, DetectViaOpaque, KeyArg, KeyLookupArg,
+    KeyedLookupOutcome, NodeKey, Reclaimed, reclaim_derived, reclaim_source, reclaim_source_async,
 };
 pub use crate::expand::made::{
-    AsNode, Await, Call, CallAwait, FieldInferenceOther, FieldInferenceSame, FieldInferenceTarget, GivenInit,
-    GivenOptions, HasKeyableSource, HasNoInitGiven, HasNoNodeOptions, InitFor, LiteralCandidate, Named, NoInit,
-    NoOptions, NodeMade, SourceStart, SourceValueRetrieverViaAwait, SourceValueRetrieverViaCall,
-    SourceValueRetrieverViaCallAwait, SourceValueRetrieverViaLiteral, SourceValueRetrieverViaNode, Value, source_made,
+    BareNameCandidate, ExistingNodeSource, FieldInferenceOther, FieldInferenceSame, FieldInferenceTarget, GivenInit,
+    GivenOptions, HasKeyableSource, HasNoInitGiven, HasNoNodeOptions, InitFor, LiteralCandidate, NoInit, NoOptions,
+    RetrieveAsNode, RetrieveByAwait, RetrieveByCall, RetrieveByCallAwait, SourceStart, SourceValueRetrieverViaAwait,
+    SourceValueRetrieverViaCall, SourceValueRetrieverViaCallAwait, SourceValueRetrieverViaLiteral,
+    SourceValueRetrieverViaNode, Value, source_made,
 };
 pub use crate::expand::named::{HasUnitHost, SetValues, Untyped, Values, one_batch, read_only_clone, unit_host};
 pub use crate::expand::options::{
     DefaultComparator, EqualsByDefault, ImplicitViaEq, ImplicitViaNone, layer, layer_reads, no_implicit,
 };
-pub use crate::expand::outputs::{Out, OutputDecl, emit, output_decl};
+pub use crate::expand::outputs::{Emitted, OutputDecl, OutputIndex, emit, emitted, output_decl};
 pub use crate::expand::site::fn_path;
 pub use crate::expand::sub_graph::{HasHandle, field_of, owned, sub_graph, typed_field};
 pub use crate::expand::traits::{

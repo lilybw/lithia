@@ -46,6 +46,18 @@ impl<K: NodeValue> ValueCell<K> {
         }
     }
 
+    /// Empties the cell, giving its value, which no reader shares.
+    pub(crate) fn take(&self) -> Option<K> {
+        match self {
+            ValueCell::Shared(cell) => cell.swap_then(None, || ()).0.and_then(Arc::into_inner),
+            ValueCell::Word(cell) => {
+                let value: Option<K> = cell.load().map(from_bits::<K>);
+                cell.store_then(None, || ());
+                value
+            }
+        }
+    }
+
     /// Stores `next`; the `Arc` it replaced, which a word never has.
     pub(crate) fn replace(&self, next: Option<K>) -> Option<Arc<K>> {
         self.replace_then(next, || ()).0

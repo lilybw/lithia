@@ -17,9 +17,8 @@ exclude_re = [
     "exec/fast_path\\.rs:\\d+:\\d+: delete\\ !\\ in\\ keep$",
     "exec/fast_path\\.rs:\\d+:\\d+: replace\\ take_next\\ \\->\\ Option<WeakNodeRef>\\ with\\ None$",
     "exec/fast_path\\.rs:\\d+:\\d+: replace\\ \\|\\|\\ with\\ \\&\\&\\ in\\ pack$",
-    "exec/fast_path\\.rs:\\d+:\\d+: replace\\ ==\\ with\\ !=\\ in\\ hand_on$",
+    "exec/fast_path\\.rs:\\d+:\\d+: replace\\ ==\\ with\\ !=\\ in\\ hand_rest_to_runners$",
     "exec/fast_path\\.rs:\\d+:\\d+: replace\\ <impl\\ Future\\ for\\ Runner>::poll\\ \\->\\ Poll<\\(\\)>\\ with\\ Poll::from\\(\\(\\)\\)$",
-    "exec/fast_path\\.rs:\\d+:\\d+: replace\\ spawn_task\\ with\\ \\(\\)$",
     "exec/fast_path\\.rs:\\d+:\\d+: replace\\ spawn_runner\\ with\\ \\(\\)$",
     "exec/fast_path\\.rs:\\d+:\\d+: replace\\ open\\ \\->\\ Option<FastPathOpen>\\ with\\ None$",
     "exec/fast_path\\.rs:\\d+:\\d+: replace\\ FastPathOpen::run\\ with\\ \\(\\)$",
@@ -33,29 +32,19 @@ exclude_re = [
     "graph/lineage\\.rs:\\d+:\\d+: replace\\ \\^\\ with\\ \\|\\ in\\ <impl\\ Hasher\\ for\\ Mix>::write_u64$",
     "graph/lineage\\.rs:\\d+:\\d+: replace\\ <impl\\ Hasher\\ for\\ Mix>::write_u64\\ with\\ \\(\\)$",
     "graph/lineage\\.rs:\\d+:\\d+: replace\\ <impl\\ Hasher\\ for\\ Mix>::write_usize\\ with\\ \\(\\)$",
-    # Buffers kept for reuse, consecutive tokens of one epoch merged, duplicate spawns removed: work only.
-    "graph/sched/entries\\.rs:\\d+:\\d+: replace\\ >\\ with\\ <\\ in\\ Entries::shrink$",
-    "graph/sched/entries\\.rs:\\d+:\\d+: replace\\ >\\ with\\ ==\\ in\\ Entries::shrink$",
-    "graph/sched/entries\\.rs:\\d+:\\d+: replace\\ >\\ with\\ >=\\ in\\ Entries::shrink$",
-    "graph/sched/entries\\.rs:\\d+:\\d+: replace\\ Entries::shrink\\ with\\ \\(\\)$",
-    "protocol/after_unlock\\.rs:\\d+:\\d+: replace\\ >\\ with\\ <\\ in\\ <impl\\ Drop\\ for\\ AfterUnlock>::drop$",
-    "protocol/after_unlock\\.rs:\\d+:\\d+: replace\\ >\\ with\\ ==\\ in\\ <impl\\ Drop\\ for\\ AfterUnlock>::drop$",
-    "protocol/after_unlock\\.rs:\\d+:\\d+: replace\\ >\\ with\\ >=\\ in\\ <impl\\ Drop\\ for\\ AfterUnlock>::drop$",
-    "protocol/after_unlock\\.rs:\\d+:\\d+: replace\\ >\\ with\\ <\\ in\\ drain_deferred$",
-    "protocol/after_unlock\\.rs:\\d+:\\d+: replace\\ >\\ with\\ ==\\ in\\ drain_deferred$",
-    "protocol/after_unlock\\.rs:\\d+:\\d+: replace\\ >\\ with\\ >=\\ in\\ drain_deferred$",
-    "protocol/after_unlock\\.rs:\\d+:\\d+: replace\\ spare_releases\\ \\->\\ Vec<Release>\\ with\\ vec!\\[\\]$",
-    "protocol/after_unlock\\.rs:\\d+:\\d+: replace\\ >\\ with\\ <\\ in\\ keep_spare$",
-    "protocol/after_unlock\\.rs:\\d+:\\d+: replace\\ >\\ with\\ ==\\ in\\ keep_spare$",
-    "protocol/after_unlock\\.rs:\\d+:\\d+: replace\\ >\\ with\\ >=\\ in\\ keep_spare$",
-    "protocol/after_unlock\\.rs:\\d+:\\d+: replace\\ \\&\\&\\ with\\ \\|\\|\\ in\\ keep_spare$",
-    "protocol/after_unlock\\.rs:\\d+:\\d+: replace\\ <=\\ with\\ >\\ in\\ keep_spare$",
-    "protocol/after_unlock\\.rs:\\d+:\\d+: replace\\ keep_spare\\ with\\ \\(\\)$",
+    # Buffers kept for reuse, consecutive tokens of one propagation window merged, duplicate spawns removed: work only.
+    "graph/scheduling/entries\\.rs:\\d+:\\d+: replace\\ >\\ with\\ <\\ in\\ OpenEntriesByPropagationWindow::shrink$",
+    "graph/scheduling/entries\\.rs:\\d+:\\d+: replace\\ >\\ with\\ ==\\ in\\ OpenEntriesByPropagationWindow::shrink$",
+    "graph/scheduling/entries\\.rs:\\d+:\\d+: replace\\ >\\ with\\ >=\\ in\\ OpenEntriesByPropagationWindow::shrink$",
+    "graph/scheduling/entries\\.rs:\\d+:\\d+: replace\\ OpenEntriesByPropagationWindow::shrink\\ with\\ \\(\\)$",
+    "protocol/after_unlock\\.rs:\\d+:\\d+: replace\\ >\\ with\\ <\\ in\\ drain_returning_tokens$",
+    "protocol/after_unlock\\.rs:\\d+:\\d+: replace\\ >\\ with\\ ==\\ in\\ drain_returning_tokens$",
+    "protocol/after_unlock\\.rs:\\d+:\\d+: replace\\ >\\ with\\ >=\\ in\\ drain_returning_tokens$",
     # A failure record is read only while the failed bit is set: clearing it early, late or twice changes no status.
     # Unread-memo checks look at the memo itself, so an extra one finds nothing new, and the handles a lease hands
     # on at its end anchor the memo, so a check there finds it read.
     "lifetime/handles\\.rs:\\d+:\\d+: replace\\ ==\\ with\\ !=\\ in\\ Lease::end$",
-    "graph/header\\.rs:\\d+:\\d+: replace\\ \\&\\&\\ with\\ \\|\\|\\ in\\ Header::unsubscribe$",
+    "graph/scheduling/mod\\.rs:\\d+:\\d+: replace\\ \\&\\&\\ with\\ \\|\\|\\ in\\ Scheduling::unsubscribe$",
     # A run's waker is its own task's, so `will_wake` only skips a clone; the flags `begin_poll` resets are read and
     # reset after every poll anyway.
     "run/control\\.rs:\\d+:\\d+: replace\\ match\\ guard\\ existing\\.will_wake\\(waker\\)\\ with\\ false\\ in\\ RunControl::set_waker$",
@@ -63,18 +52,18 @@ exclude_re = [
     "run/control\\.rs:\\d+:\\d+: replace\\ RunControl::begin_poll\\ with\\ \\(\\)$",
     # Hints that only skip work: a walk or a sweep that finds nothing to do changes nothing.
     # Debug builds' invariant checks, which hold, and the clean-up of a node being freed, whose state goes with it.
-    "graph/sched/mod\\.rs:\\d+:\\d+: replace\\ Sched::check\\ with\\ \\(\\)$",
-    "graph/sched/subscribers\\.rs:\\d+:\\d+: replace\\ Subscribers::clear\\ with\\ \\(\\)$",
-    "graph/sched/mod\\.rs:\\d+:\\d+: replace\\ <impl\\ Drop\\ for\\ SchedGuard<'_>>::drop\\ with\\ \\(\\)$",
-    "graph/sched/mod\\.rs:\\d+:\\d+: delete\\ !\\ in\\ <impl\\ Drop\\ for\\ SchedGuard<'_>>::drop$",
+    "graph/scheduling/mod\\.rs:\\d+:\\d+: replace\\ SchedulingState::check\\ with\\ \\(\\)$",
+    "graph/scheduling/subscribers\\.rs:\\d+:\\d+: replace\\ Subscribers::clear\\ with\\ \\(\\)$",
+    "graph/scheduling/mod\\.rs:\\d+:\\d+: replace\\ <impl\\ Drop\\ for\\ SchedulingLockGuard<'_>>::drop\\ with\\ \\(\\)$",
+    "graph/scheduling/mod\\.rs:\\d+:\\d+: delete\\ !\\ in\\ <impl\\ Drop\\ for\\ SchedulingLockGuard<'_>>::drop$",
     "testing/trace\\.rs:\\d+:\\d+: replace\\ Trace::clear\\ with\\ \\(\\)$",
     # Safety nets for a protocol step a panic leaves undrained, and for tokens dropped unclosed; no correct run reaches them.
-    "graph/epoch\\.rs:\\d+:\\d+: replace\\ Tokens::is_empty\\ \\->\\ bool\\ with\\ true$",
-    "graph/epoch\\.rs:\\d+:\\d+: replace\\ <impl\\ Drop\\ for\\ Tokens>::drop\\ with\\ \\(\\)$",
+    "graph/propagation_window\\.rs:\\d+:\\d+: replace\\ PropagationWindowTokens::is_empty\\ \\->\\ bool\\ with\\ true$",
+    "graph/propagation_window\\.rs:\\d+:\\d+: replace\\ <impl\\ Drop\\ for\\ PropagationWindowTokens>::drop\\ with\\ \\(\\)$",
     "protocol/after_unlock\\.rs:\\d+:\\d+: replace\\ AfterUnlock::is_drained\\ \\->\\ bool\\ with\\ true$",
     "protocol/after_unlock\\.rs:\\d+:\\d+: replace\\ <impl\\ Drop\\ for\\ AfterUnlock>::drop\\ with\\ \\(\\)$",
     # Internal ids print only in debug assertions and internal Debug output.
-    "graph/ids\\.rs:\\d+:\\d+: replace\\ <impl\\ fmt::Display\\ for\\ EpochId>::fmt\\ \\->\\ fmt::Result\\ with\\ Ok\\(Default::default\\(\\)\\)$",
+    "graph/ids\\.rs:\\d+:\\d+: replace\\ <impl\\ fmt::Display\\ for\\ PropagationWindowId>::fmt\\ \\->\\ fmt::Result\\ with\\ Ok\\(Default::default\\(\\)\\)$",
     "graph/ids\\.rs:\\d+:\\d+: replace\\ <impl\\ fmt::Display\\ for\\ ScopeId>::fmt\\ \\->\\ fmt::Result\\ with\\ Ok\\(Default::default\\(\\)\\)$",
     "handle/mod\\.rs:\\d+:\\d+: replace\\ <impl\\ fmt::Debug\\ for\\ NodeHandle>::fmt\\ \\->\\ fmt::Result\\ with\\ Ok\\(Default::default\\(\\)\\)$",
     "api/task\\.rs:\\d+:\\d+: replace\\ <impl\\ fmt::Debug\\ for\\ Task<F>>::fmt\\ \\->\\ fmt::Result\\ with\\ Ok\\(Default::default\\(\\)\\)$",
@@ -108,20 +97,16 @@ exclude_re = [
     "graph/scope\\.rs:\\d+:\\d+: replace\\ >=\\ with\\ <\\ in\\ task_scope$",
     "graph/scope\\.rs:\\d+:\\d+: replace\\ >\\ with\\ >=\\ in\\ task_scope$",
     "protocol/batch\\.rs:\\d+:\\d+: replace\\ Batch::is_empty\\ \\->\\ bool\\ with\\ false$",
-    # A served record's tokens are added to a step's closes only if it holds some: always adding them adds
-    # nothing, as `Tokens::add` returns at a count of 0 (a guard that only saves the epoch's clone).
+    # A served record's tokens are added to a step's closes only if it holds some: always adding them adds nothing,
+    # as `PropagationWindowTokens::add` returns at a count of 0 (a guard that only saves the window's clone).
     "protocol/lifecycle\\.rs:\\d+:\\d+: replace\\ >\\ with\\ >=\\ in\\ close_served$",
     "protocol/lifecycle\\.rs:\\d+:\\d+: replace\\ >\\ with\\ >=\\ in\\ after_poll$",
     # A run's first poll that ended with nothing to deliver ends in one section unless `end_first_poll` declines,
     # and then `after_poll` and `finalize` end it as they end every other run: declining always, or for every run
     # that published an item, only costs time.
-    "protocol/lifecycle\\.rs:\\d+:\\d+: replace\\ end_first_poll\\ \\->\\ Option<Tokens>\\ with\\ None$",
+    "protocol/lifecycle\\.rs:\\d+:\\d+: replace\\ end_first_poll\\ \\->\\ Option<PropagationWindowTokens>\\ with\\ None$",
     "protocol/lifecycle\\.rs:\\d+:\\d+: replace\\ match\\ guard\\ .*\\ with\\ false\\ in\\ end_first_poll$",
     "protocol/lifecycle\\.rs:\\d+:46: replace\\ \\&\\&\\ with\\ \\|\\|\\ in\\ end_first_poll$",
-    # An ended run's control serves the next run on its thread only if `reset` proves it serves no other; refusing
-    # always, or never handing it on, gives every run a new control, as runs that create or wait get anyway.
-    "run/control\\.rs:\\d+:\\d+: replace\\ RunControl::reset\\ \\->\\ bool\\ with\\ false$",
-    "run/future\\.rs:\\d+:\\d+: replace\\ RunFuture<K>::ended_control\\ \\->\\ Option<Arc<RunControl>>\\ with\\ None$",
     # A release that carries no change hands a reader of some sub-nodes none either way, and an output index past the
     # stamps is capped by the `min` after the `unwrap_or`.
     "graph/sub_nodes\\.rs:\\d+:\\d+: replace\\ match\\ guard\\ carry\\.is_some\\(\\)\\ with\\ true\\ in\\ SubNodeRecord::stamp_for$",
@@ -151,25 +136,23 @@ exclude_re = [
     # Two marks that name different bits: `ABOVE | ABOVE_DONE` and `ABOVE ^ ABOVE_DONE` set the same ones.
     "lifetime/support/edges\\.rs:\\d+:45: replace\\ \\|\\ with\\ \\^\\ in\\ linked$",
     "lifetime/support/edges\\.rs:\\d+:44: replace\\ \\|\\ with\\ \\^\\ in\\ joined$",
-    # An ended run's control is reset for the next run only to save its allocation: a run made without one builds its own.
-    "run/future\\.rs:\\d+:\\d+: replace\\ reusable\\ \\->\\ Option<Arc<RunControl>>\\ with\\ None$",
     # The test helpers that name the tests' site; their modules are `cfg(all(test, not(lithia_loom)))`, which cargo-mutants
     # does not read as test modules.
     "\\d+:\\d+: replace\\ tests::here\\ ",
-    # `LIVE` and `LOOPED` are distinct bits, so `LIVE | LOOPED` and `LIVE ^ LOOPED` are one mask; trial ages are unique
+    # `SUPPORTED` and `LOOPED` are distinct bits, so `SUPPORTED | LOOPED` and `SUPPORTED ^ LOOPED` are one mask; trial ages are unique
     # (`fetch_add`) and a trial that holds a node is told apart from its own before they are compared.
     "lifetime/support/trial\\.rs:\\d+:(22|40): replace\\ \\|\\ with\\ \\^\\ in\\ needs_trial$",
     "lifetime/support/trial\\.rs:\\d+:(80|98): replace\\ \\|\\ with\\ \\^\\ in\\ needs_trial$",
     "lifetime/support/trial\\.rs:\\d+:38: replace\\ <\\ with\\ <=\\ in\\ claim$",
     # `FIRST`, `REFLOW` and `FORCE` are distinct bits, so `|` and `^` build one mask; a list with room for `count` nodes
     # is not grown by a `reserve_exact(count)`, so reserving only past the inline size or from it changes nothing.
-    "graph/sched/subscribers\\.rs:\\d+:18: replace\\ >\\ with\\ >=\\ in\\ Subscribers::live$",
+    "graph/scheduling/subscribers\\.rs:\\d+:18: replace\\ >\\ with\\ >=\\ in\\ Subscribers::live$",
     # The flag constants name distinct bits, so `|` and `^` build one mask in `LOOPED` and in the tests of a node's
     # flags against `LIVE | CLAIMED` and `LIVE | INFLIGHT`.
     "lifetime/support/mod\\.rs:\\d+:42: replace\\ \\|\\ with\\ \\^$",
     "lifetime/support/rise\\.rs:\\d+:(41|61): replace\\ \\|\\ with\\ \\^\\ in\\ rise_walk$",
     # A node pushed after a lift that was not marked is lifted to nothing: `lift` answers false for a node with no mark.
-    "lifetime/support/marks\\.rs:\\d+:84: replace\\ \\&\\ with\\ \\|\\ in\\ lift_marks$",
+    "lifetime/support/marks\\.rs:\\d+:86: replace\\ \\&\\ with\\ \\|\\ in\\ lift_marks$",
     # `settle_one`'s owed-settling bits `OWED_SETTLE | OWED_FALL` and its flags `LIVE | LOOPED` are distinct bits:
     # `|` and `^` agree.
     "lifetime/support/counts\\.rs:\\d+:(38|39|56): replace\\ \\|\\ with\\ \\^\\ in\\ settle_one$",
@@ -187,7 +170,7 @@ exclude_re = [
     "exec/fast_path\\.rs:314:9: replace\\ ==\\ with\\ !=\\ in\\ proceed$",
     "exec/fast_path\\.rs:491:5: replace\\ current_runtime\\ ->\\ Option<RuntimeKey>\\ with\\ None$",
     "exec/fast_path\\.rs:491:5: replace\\ current_runtime\\ ->\\ Option<RuntimeKey>\\ with\\ Some\\(Default::default\\(\\)\\)$",
-    "exec/fast_path\\.rs:705:5: replace\\ enabled\\ ->\\ bool\\ with\\ false$",
+    "exec/fast_path\\.rs:709:5: replace\\ enabled\\ ->\\ bool\\ with\\ false$",
     "exec/fast_path\\.rs:732:5: replace\\ runtime_key\\ ->\\ RuntimeKey\\ with\\ Default::default\\(\\)$",
     "exec/fast_path\\.rs:742:5: replace\\ same_runtime\\ ->\\ bool\\ with\\ false$",
     "exec/fast_path\\.rs:753:5: replace\\ workers\\ ->\\ usize\\ with\\ 0$",
@@ -226,7 +209,7 @@ exclude_re = [
     "exec/fast_path\\.rs:\\d+:\\d+: replace\\ >=\\ with\\ <\\ in\\ spread$",
     "exec/fast_path\\.rs:\\d+:\\d+: replace\\ <=\\ with\\ >\\ in\\ <impl\\ Drop\\ for\\ FastPathOpen>::drop$",
     "exec/fast_path\\.rs:\\d+:\\d+: replace\\ &&\\ with\\ \\|\\|\\ in\\ <impl\\ Drop\\ for\\ FastPathOpen>::drop$",
-    "exec/fast_path\\.rs:\\d+:\\d+: replace\\ match\\ guard\\ this\\.held\\.is_empty\\(\\)\\ with\\ false\\ in\\ <impl\\ Future\\ for\\ Writer>::poll$",
+    "exec/fast_path\\.rs:\\d+:\\d+: replace\\ match\\ guard\\ this\\.held\\.is_empty\\(\\)\\ with\\ false\\ in\\ <impl\\ Future\\ for\\ FlushWriter>::poll$",
     "exec/fast_path\\.rs:528:12: delete\\ !\\ in\\ dispatch$",
     "exec/fast_path\\.rs:\\d+:\\d+: delete\\ match\\ arm\\ \\[node\\]\\ in\\ keep$",
     "exec/fast_path\\.rs:\\d+:\\d+: replace\\ held_next\\ ->\\ usize\\ with\\ 0$",
@@ -237,9 +220,9 @@ exclude_re = [
     "exec/fast_path\\.rs:607:8: delete\\ !\\ in\\ spread_now$",
     "exec/fast_path\\.rs:\\d+:\\d+: replace\\ ==\\ with\\ !=\\ in\\ spread_now$",
     "exec/fast_path\\.rs:\\d+:\\d+: replace\\ !=\\ with\\ ==\\ in\\ SlowRunHint::set$",
-    "exec/fast_path\\.rs:\\d+:\\d+: replace\\ >\\ with\\ <\\ in\\ hand_on$",
-    "exec/fast_path\\.rs:\\d+:\\d+: replace\\ >\\ with\\ ==\\ in\\ hand_on$",
-    "exec/fast_path\\.rs:\\d+:\\d+: replace\\ >\\ with\\ >=\\ in\\ hand_on$",
+    "exec/fast_path\\.rs:\\d+:\\d+: replace\\ >\\ with\\ <\\ in\\ hand_rest_to_runners$",
+    "exec/fast_path\\.rs:\\d+:\\d+: replace\\ >\\ with\\ ==\\ in\\ hand_rest_to_runners$",
+    "exec/fast_path\\.rs:\\d+:\\d+: replace\\ >\\ with\\ >=\\ in\\ hand_rest_to_runners$",
     "exec/fast_path\\.rs:748:5: replace\\ workers\\ ->\\ usize\\ with\\ 1$",
     "exec/fast_path\\.rs:\\d+:\\d+: replace\\ SlowRunHint::get\\ ->\\ bool\\ with\\ true$",
     "exec/fast_path\\.rs:\\d+:\\d+: replace\\ SlowRunHint::get\\ ->\\ bool\\ with\\ false$",
@@ -252,21 +235,21 @@ exclude_re = [
     "engine/sync\\.rs:207:9: replace\\ Mutex<T>::get_mut\\ ->\\ &mut\\ T\\ with\\ Box::leak\\(Box::new\\(Default::default\\(\\)\\)\\)$",
     # Status words built from bits that are clear or distinct where `|` and `^` agree, and a failure record that is
     # read only while the failed bit is set: clearing it early, late or twice changes no status.
-    "graph/header\\.rs:357:76: replace\\ \\|\\ with\\ \\^\\ in\\ Header::show_pending$",
-    "graph/header\\.rs:365:62: replace\\ \\|\\ with\\ \\^\\ in\\ Header::succeed$",
-    "graph/header\\.rs:368:16: replace\\ &\\ with\\ \\|\\ in\\ Header::succeed$",
-    "graph/header\\.rs:368:46: replace\\ &\\ with\\ \\|\\ in\\ Header::succeed$",
-    "graph/header\\.rs:368:46: replace\\ &\\ with\\ \\^\\ in\\ Header::succeed$",
-    "graph/header\\.rs:368:62: replace\\ ==\\ with\\ !=\\ in\\ Header::succeed$",
-    "graph/header\\.rs:369:20: replace\\ &\\ with\\ \\|\\ in\\ Header::succeed$",
-    "graph/header\\.rs:408:43: replace\\ \\|\\ with\\ \\^\\ in\\ Header::fail$",
-    "graph/header\\.rs:408:76: replace\\ \\|\\ with\\ \\^\\ in\\ Header::fail$",
+    "graph/visible_state\\.rs:103:76: replace\\ \\|\\ with\\ \\^\\ in\\ VisibleState::show_pending$",
+    "graph/visible_state\\.rs:112:62: replace\\ \\|\\ with\\ \\^\\ in\\ VisibleState::succeed$",
+    "graph/visible_state\\.rs:115:16: replace\\ &\\ with\\ \\|\\ in\\ VisibleState::succeed$",
+    "graph/visible_state\\.rs:115:46: replace\\ &\\ with\\ \\|\\ in\\ VisibleState::succeed$",
+    "graph/visible_state\\.rs:115:46: replace\\ &\\ with\\ \\^\\ in\\ VisibleState::succeed$",
+    "graph/visible_state\\.rs:115:62: replace\\ ==\\ with\\ !=\\ in\\ VisibleState::succeed$",
+    "graph/visible_state\\.rs:116:20: replace\\ &\\ with\\ \\|\\ in\\ VisibleState::succeed$",
+    "graph/visible_state\\.rs:141:43: replace\\ \\|\\ with\\ \\^\\ in\\ VisibleState::fail$",
+    "graph/visible_state\\.rs:141:76: replace\\ \\|\\ with\\ \\^\\ in\\ VisibleState::fail$",
     # Flag constants that name distinct bits, so `|` and `^` build one mask, and `&` against a word whose other
     # bits are clear: a stabilized word's kind and error bits, a stabilized kind's, an entry's flags, a decision's, a commit's.
     "graph/flicker\\.rs:63:30: replace\\ \\|\\ with\\ \\^\\ in\\ Stabilized::word$",
-    "graph/flicker\\.rs:94:76: replace\\ &\\ with\\ \\|\\ in\\ Header::stabilize$",
-    "graph/flicker\\.rs:120:42: replace\\ \\|\\ with\\ \\^\\ in\\ Header::stabilized_kind$",
-    "sched/entries\\.rs:156:77: replace\\ \\|\\ with\\ \\^\\ in\\ Entry::is_undecided$",
+    "graph/flicker\\.rs:92:78: replace\\ &\\ with\\ \\|\\ in\\ VisibleState::stabilize$",
+    "graph/flicker\\.rs:119:38: replace\\ \\|\\ with\\ \\^\\ in\\ stabilized_kind$",
+    "scheduling/entries\\.rs:156:77: replace\\ \\|\\ with\\ \\^\\ in\\ OpenEntry::is_undecided$",
     "graph/node\\.rs:296:47: replace\\ \\|\\ with\\ \\^\\ in\\ Node<K>::commit$",
     "protocol/propagate\\.rs:325:48: replace\\ \\|\\ with\\ \\^\\ in\\ decide$",
     "protocol/propagate\\.rs:325:67: replace\\ \\|\\ with\\ \\^\\ in\\ decide$",
@@ -274,7 +257,7 @@ exclude_re = [
     # Hints and fast paths that only skip or do work: a pre-sized buffer, the interval of a prune, a scan that finds a
     # set empty either way, and a store in place that `overwrite_unique_then` and `replace_unique_then` refuse for a
     # value a reader holds.
-    "sched/entries\\.rs:44:38: replace\\ ==\\ with\\ !=\\ in\\ Entries::get_or_insert_with$",
+    "scheduling/entries\\.rs:44:38: replace\\ ==\\ with\\ !=\\ in\\ OpenEntriesByPropagationWindow::get_or_insert_with$",
     "sched/subscribers\\.rs:131:18: replace\\ >\\ with\\ >=\\ in\\ Subscribers::reading$",
     "graph/scope\\.rs:175:57: replace\\ \\*\\ with\\ \\+\\ in\\ task_scope$",
     "graph/scope\\.rs:175:57: replace\\ \\*\\ with\\ /\\ in\\ task_scope$",
@@ -283,7 +266,7 @@ exclude_re = [
     "graph/node\\.rs:332:41: replace\\ <=\\ with\\ >\\ in\\ Node<K>::replace$",
     "graph/node\\.rs:333:13: replace\\ &&\\ with\\ \\|\\|\\ in\\ Node<K>::replace$",
     # Guards whose other side already holds: a failed call always carries a stamp, a lookup that finds a reclaimed node
-    # compares the read masks itself before `reusable` does, and `after_poll` copies the served epochs and makes its
+    # compares the read masks itself before `reusable` does, and `after_poll` copies the served propagation windows and makes its
     # own item only where something is delivered, which `failed` and an empty own item already rule out.
     "protocol/deliver\\.rs:344:52: delete\\ !\\ in\\ deliver_children$",
     "expand/create\\.rs:205:50: replace\\ \\|\\|\\ with\\ &&\\ in\\ reusable$",

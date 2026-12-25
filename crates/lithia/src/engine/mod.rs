@@ -13,4 +13,4 @@ pub(crate) mod lifetime;
 pub(crate) mod protocol;
 pub(crate) mod run;
 pub(crate) mod sync;
-pub(crate) mod word;
+pub(crate) mod value_cell;

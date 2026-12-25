@@ -6,7 +6,7 @@
 
 use std::panic::{AssertUnwindSafe, catch_unwind, resume_unwind};
 
-use crate::engine::context::{self, Frame, Target};
+use crate::engine::context::{self, BatchTarget, Frame};
 use crate::engine::graph::scope;
 use crate::engine::protocol::batch::Batch;
 
@@ -21,7 +21,7 @@ pub fn read_only_clone<T: Clone>(value: &T) -> T {
 pub enum Untyped {}
 
 /// A function pointer's output, through which stable Rust names `!`, the type of what never completes.
-trait TypeofNever {
+pub(super) trait TypeofNever {
     /// The function's output.
     type Output;
 }
@@ -31,7 +31,7 @@ impl<T> TypeofNever for fn() -> T {
 }
 
 /// `!`, the value of a body that never completes, such as one ending in `loop {}` or `panic!()`.
-type Never = <fn() -> ! as TypeofNever>::Output;
+pub(super) type Never = <fn() -> ! as TypeofNever>::Output;
 
 /// The value a named sub-graph's body ends with where its host-node holds `()`: `()`, or none (spec §4.3).
 #[doc(hidden)]
@@ -75,7 +75,7 @@ pub fn one_batch(f: impl FnOnce()) {
     if context::with_frame(|frame: Option<&Frame>| frame.is_some()) {
         return f();
     }
-    let target: Target = Target::Scope(scope::detached());
+    let target: BatchTarget = BatchTarget::Scope(scope::foreign_task_scope());
     let frame: Frame = Frame::new(target.clone());
     let result: std::thread::Result<()> = context::entered(&frame, || catch_unwind(AssertUnwindSafe(f)));
     let batch: Batch = frame.take_batch();
@@ -90,7 +90,7 @@ pub fn one_batch(f: impl FnOnce()) {
 mod tests {
     use super::*;
     use crate::api::options::{Options, Policies};
-    use crate::api::site::SiteCounter;
+    use crate::api::site::SupportHeldCounter;
     use crate::expand::options::DefaultComparator;
     use crate::{Site, SourceHandle};
 
@@ -98,7 +98,7 @@ mod tests {
         "tests"
     }
 
-    static HELD: SiteCounter = SiteCounter::new();
+    static HELD: SupportHeldCounter = SupportHeldCounter::new();
     static SITE: Site = Site::__new(file!(), line!(), column!(), module_path!(), here, "source", "", "", &HELD);
 
     #[test]

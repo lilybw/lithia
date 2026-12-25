@@ -4,13 +4,13 @@
     fn __lithia_scope () {
     } fn __lithia_path () -> & 'static str {
         :: lithia :: __private :: fn_path (:: core :: any :: type_name_of_val (& __lithia_scope ) )
-    } static __LITHIA_HELD : :: lithia :: __private :: SiteCounter = :: lithia :: __private :: SiteCounter :: new () ;
+    } static __LITHIA_HELD : :: lithia :: __private :: SupportHeldCounter = :: lithia :: __private :: SupportHeldCounter :: new () ;
     static __LITHIA_SITE : :: lithia :: Site = :: lithia :: Site :: __new (:: core :: file ! () , :: core :: line ! () , :: core :: column ! () , :: core :: module_path ! () , __lithia_path , if :: core :: cfg ! (debug_assertions ) {
         "async | n |: u64 (low) { emit { low : * n . get () % 10 } ; u64 :: from (* n . g…"
     } else {
         ""
     } , "NodeL1C1" , :: core :: concat ! (:: core :: module_path ! () , "" , "@L1C1" ) , & __LITHIA_HELD , ) ;
-    let __lithia_deps : [:: lithia :: __private :: NodeHandle ; 1usize ] = [:: lithia :: __private :: node_ref (& n ) ] ;
+    let __lithia_deps : [:: lithia :: __private :: NodeHandle ; 1usize ] = [:: lithia :: __private :: node_handle_of (& n ) ] ;
     # [allow (unused_imports ) ] use :: lithia :: __private :: {
         MethodResolutionCapture as _ , MethodResolutionField as _ , MethodResolutionMove as _
     } ;
@@ -21,13 +21,13 @@
     } ;
     let __lithia_captured : :: lithia :: __private :: Captured = __lithia_cap . finish () ;
     let __lithia_caps = :: std :: sync :: Arc :: new ((n , ) ) ;
-    let __lithia_out_0 = :: lithia :: __private :: Out :: new (0u32 ) ;
+    let __lithia_out_0 = :: lithia :: __private :: OutputIndex :: new (0u32 ) ;
     let __lithia_host = :: lithia :: __private :: derived_host_async (& __LITHIA_SITE , & __lithia_deps , & __lithia_captured , < _ as :: lithia :: __private :: InitDefault > :: __lithia_init () , move || {
         let __lithia_caps = :: std :: sync :: Arc :: clone (& __lithia_caps ) ;
         :: lithia :: __private :: output :: < u64 , _ > (async move {
             # [allow (unused_variables , clippy :: shadow_reuse , clippy :: shadow_same , clippy :: shadow_unrelated ) ] let (n , ) = & * __lithia_caps ;
             {
-                :: lithia :: __private :: emit (__lithia_out_0 , * n . get () % 10 ) ;
+                :: lithia :: __private :: emit ([:: lithia :: __private :: emitted (__lithia_out_0 , * n . get () % 10 ) ] ) ;
             } ;
             {
                 let __lithia_typed : u64 = u64 :: from (* n . get () ) ;
@@ -73,9 +73,9 @@
                 low : :: lithia :: __private :: HandleViews :: setter_view (& self . low ) ,
             }
         }
-    } impl < __lithia_T0 : :: lithia :: __private :: HandleId > :: lithia :: __private :: SubtleIds for __lithia_Subs < __lithia_T0 > {
+    } impl < __lithia_T0 : :: lithia :: __private :: Identified > :: lithia :: __private :: SubtleIds for __lithia_Subs < __lithia_T0 > {
         fn __lithia_ids (& self , each : & mut dyn :: core :: ops :: FnMut (& 'static str , :: lithia :: NodeId ) ) {
-            each ("low" , :: lithia :: __private :: HandleId :: __lithia_node_id (& self . low ) ) ;
+            each ("low" , :: lithia :: __private :: Identified :: __lithia_node_id (& self . low ) ) ;
         }
     } impl < __lithia_T0 > :: lithia :: SubGraphType for __lithia_Subs < __lithia_T0 > {
         const NAME : & 'static str = "NodeL1C1" ;

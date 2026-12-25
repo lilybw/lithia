@@ -20,11 +20,11 @@ use syn::{
     TraitItemConst, TraitItemFn, Type, UseTree,
 };
 
-use super::bindings::{self, Bound, BoundBy, Init, NodeShape, Region, Scopes, end, start as position};
-use super::include::{Include, Target};
+use super::bindings::{self, BindingInit, Bound, BoundBy, BoundNodeForm, Region, Scopes, end, start as position};
+use super::include::{Include, IncludeTarget};
 use super::naming::{self, Found};
 use super::{Call, Declaration, Declared, FileSites, InMacro, Local, LocalKind, NotFound, Position, infer};
-use crate::hosted::Hosted;
+use crate::hosted::HostForm;
 use crate::input::NodeInput;
 use crate::macros::{is_node_macro, lithia_macro};
 use crate::syntax::{spell, ungroup_all};
@@ -473,7 +473,7 @@ impl Walker {
 
     /// Binds `name` in the innermost scope, seen from `from` on; at a module's level, outside every
     /// item, nothing binds a name a `node!` reads.
-    fn bind(&mut self, name: &Ident, from: Position, by: BoundBy, ty: Option<&Type>, init: Init) {
+    fn bind(&mut self, name: &Ident, from: Position, by: BoundBy, ty: Option<&Type>, init: BindingInit) {
         let Some(&scope) = self.open.last() else { return };
         let bound: Bound = Bound { position: position(name.span()), by, ty: ty.map(type_text), init };
         self.regions.bind(scope, name, from, bound);
@@ -483,7 +483,7 @@ impl Walker {
     /// its names as a pattern's.
     fn bind_param(&mut self, pat: &Pat, ty: Option<&Type>, from: Position) {
         match bindings::simple(pat) {
-            Some((ident, written)) => self.bind(ident, from, BoundBy::Param, written.or(ty), Init::Unread),
+            Some((ident, written)) => self.bind(ident, from, BoundBy::Param, written.or(ty), BindingInit::Unread),
             None => self.bind_pattern(pat, from),
         }
     }
@@ -491,7 +491,7 @@ impl Walker {
     /// Binds each name a pattern binds, from `from` on, as a pattern's, which says nothing of its value.
     fn bind_pattern(&mut self, pat: &Pat, from: Position) {
         for ident in bindings::pattern_names(pat) {
-            self.bind(&ident, from, BoundBy::Pattern, None, Init::Unread);
+            self.bind(&ident, from, BoundBy::Pattern, None, BindingInit::Unread);
         }
     }
 
@@ -535,7 +535,7 @@ impl Walker {
     fn node_bindings(&mut self, scope: usize, at: Position, tokens: &TokenStream) {
         let Ok(input): syn::Result<NodeInput> = syn::parse2(tokens.clone()) else { return };
         self.renames(scope, &input);
-        let Some(Hosted::Fields(fields)) = &input.hosted else { return };
+        let Some(HostForm::Fields(fields)) = &input.hosted else { return };
         for field in fields {
             if let Some(call) = naming::field_call(&field.form) {
                 self.field_calls.insert(path_start(&call.path), (at, field.name.unraw().to_string()));
@@ -551,7 +551,8 @@ impl Walker {
                 let inner: usize = self.regions.open(begin, after, Region::Open);
                 self.renames(inner, form);
             }
-            let init: Init = form.as_ref().map_or(Init::Unread, |form: &NodeInput| Init::Node(bindings::shape(form)));
+            let init: BindingInit =
+                form.as_ref().map_or(BindingInit::Unread, |form: &NodeInput| BindingInit::Node(bindings::shape(form)));
             let ty: Option<String> = field.ty.as_ref().map(type_text);
             let bound: Bound = Bound { position: position(field.name.span()), by: BoundBy::Field, ty, init };
             self.regions.bind(scope, &field.name, after, bound);
@@ -567,7 +568,7 @@ impl Walker {
         let from: Position = self.regions.start(scope);
         for rename in input.paths.iter().filter_map(|path: &crate::hosted::DepPath| path.rename.as_ref()) {
             let bound: Bound =
-                Bound { position: position(rename.span()), by: BoundBy::Pattern, ty: None, init: Init::Unread };
+                Bound { position: position(rename.span()), by: BoundBy::Pattern, ty: None, init: BindingInit::Unread };
             self.regions.bind(scope, rename, from, bound);
         }
     }
@@ -810,7 +811,7 @@ impl<'ast> Visit<'ast> for Walker {
         if self.depth == 0 {
             self.declare(item);
             if let Item::Macro(call) = item
-                && let Some(target) = Target::of(&call.mac)
+                && let Some(target) = IncludeTarget::of(&call.mac)
             {
                 let at: Position = path_start(&call.mac.path);
                 self.includes.push(Include { module: self.module.clone(), position: at, target });
@@ -990,13 +991,14 @@ impl<'ast> Visit<'ast> for Walker {
         let from: Position = end(local.semi_token.spans[0]);
         match bindings::simple(&local.pat) {
             Some((ident, ty)) => {
-                let init: Init = match local.init.as_ref().map(|init: &syn::LocalInit| bindings::init_of(&init.expr)) {
-                    Some(Init::Node(NodeShape::Graph(_))) => {
-                        Init::Node(NodeShape::Graph(ty.and_then(naming::named_type)))
-                    }
-                    Some(init) => init,
-                    None => Init::Unread,
-                };
+                let init: BindingInit =
+                    match local.init.as_ref().map(|init: &syn::LocalInit| bindings::init_of(&init.expr)) {
+                        Some(BindingInit::Node(BoundNodeForm::Graph(_))) => {
+                            BindingInit::Node(BoundNodeForm::Graph(ty.and_then(naming::named_type)))
+                        }
+                        Some(init) => init,
+                        None => BindingInit::Unread,
+                    };
                 self.bind(ident, from, BoundBy::Let, ty, init);
             }
             None => self.bind_pattern(&local.pat, from),
@@ -1028,7 +1030,7 @@ impl<'ast> Visit<'ast> for Walker {
         let begin: Position = position(expr.if_token.span);
         self.scoped(begin, end(expr.then_branch.brace_token.span.close()), Region::Open, |walker: &mut Walker| {
             for ident in lets(&expr.cond) {
-                walker.bind(&ident, begin, BoundBy::Pattern, None, Init::Unread);
+                walker.bind(&ident, begin, BoundBy::Pattern, None, BindingInit::Unread);
             }
             walker.visit_expr(&expr.cond);
             walker.visit_block(&expr.then_branch);
@@ -1042,7 +1044,7 @@ impl<'ast> Visit<'ast> for Walker {
         let begin: Position = position(expr.while_token.span);
         self.scoped(begin, end(expr.body.brace_token.span.close()), Region::Open, |walker: &mut Walker| {
             for ident in lets(&expr.cond) {
-                walker.bind(&ident, begin, BoundBy::Pattern, None, Init::Unread);
+                walker.bind(&ident, begin, BoundBy::Pattern, None, BindingInit::Unread);
             }
             visit::visit_expr_while(walker, expr)
         });

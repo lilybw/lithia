@@ -153,7 +153,7 @@ More in [rust-analyzer discussion #23855](https://github.com/rust-lang/rust-anal
 
 ## Engine Approach
 lithia is loosely based on MV-RP, with a completely different design philosophy: it accommodates chaos rather than ensuring glitch freedom and correctness.
-So lithia guarantees glitch freedom only within one epoch, and a node that must not read partial batches says so with an option, `{ batches: WHOLE }`.
+So lithia guarantees glitch freedom only within one propagation window, and a node that must not read partial batches says so with an option, `{ batches: WHOLE }`.
 [docs/design/scheduler.md](docs/design/scheduler.md) follows a write and two awaits through the scheduler, as a comic.
 
 Other design decisions:
@@ -161,7 +161,7 @@ Other design decisions:
 1. Optimistic pending: every node always has a valid value, and propagation reads the latest one, whatever batch it came from (unless that option says otherwise).
 2. Supersession: no node is guaranteed to receive every update; a newer write may propagate and supersede one still being resolved.
 3. Async first: every node body is an async iterable, which may produce any number of values at any time.
-4. Immediate visibility: a write to a node from within a node body is visible at once to the writing body itself. Other engines make the change visible only once the epoch concludes.
+4. Immediate visibility: a write to a node from within a node body is visible at once to the writing body itself. Other engines make the change visible only once the propagation window concludes.
 5. New nodes everywhere: a node body may create any number of new nodes at any time. It could even emit generated nodes to subtles, or to siblings keyed on itself.
 6. Effectively monochrome: the public API is indifferent towards whether a provided node body is sync or async. A body that awaits, or returns a future, is async without being marked.
 
@@ -173,8 +173,8 @@ Other design decisions:
 - Handles are `Send + Sync`, and bodies run on tokio's worker threads. Within one batch of writes,
   propagation is glitch-free: a node reached along two paths runs once, with both inputs updated.
   Batches written concurrently can still meet at such a node; `{ batches: WHOLE }` makes it wait for both.
-- Bodies can `.await`, and one that awaits or returns a future is async without `async`; a body with
-  outputs publishes values as it goes with `emit`. Pending and failed are states of a node, and a panic fails its node, not the
+- Bodies can `.await`, and one that awaits or returns a future is async without `async`; any body
+  publishes values as it goes with `emit { node: value }`, or emits none, as a filter does. Pending and failed are states of a node, and a panic fails its node, not the
   program: `foo.node.state()` and `foo.node.error()` read its state and its last failure apart, and a body
   that depends on one reruns only when it changes.
 - No owners: a node lives while something outside lithia can still make it run. Nodes created inside

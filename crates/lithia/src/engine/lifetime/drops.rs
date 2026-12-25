@@ -16,8 +16,8 @@ use crate::engine::run::future::PanicPayload;
 crate::engine::sync::thread_local! {
     static RELEASING: Cell<bool> = const { Cell::new(false) };
     static PENDING_PARENTS: RefCell<Vec<NodeRef>> = const { RefCell::new(Vec::new()) };
-    static BAG: RefCell<Bag> =
-        const { RefCell::new(Bag { depth: 0, parcels: smallvec::SmallVec::new_const(), dropping: false }) };
+    static BAG: RefCell<DropQueue> =
+        const { RefCell::new(DropQueue { depth: 0, parcels: smallvec::SmallVec::new_const(), dropping: false }) };
 }
 
 /// Payload drops gathered and not yet run, on any thread, which only `lithia::testing::live_nodes` reads.
@@ -74,7 +74,7 @@ type Parcels = smallvec::SmallVec<[Parcel; 1]>;
 
 /// Deferred drops gathered on this thread, as one parcel per runtime, so a runtime's handle is cloned
 /// once per parcel rather than once per payload.
-struct Bag {
+struct DropQueue {
     depth: u32,
     parcels: Parcels,
     /// Gathered drops are running on this thread: what they gather joins the run.
@@ -91,7 +91,7 @@ struct Parcel {
 /// Drops `payload` on this thread, in its node's runtime context, once the thread holds no lithia
 /// lock: at once outside every gather and closure, otherwise where the last of them ends.
 pub(crate) fn drop_later<T: Send + 'static>(payload: T, runtime: Option<&Handle>) {
-    defer(Box::new(payload), runtime.map(Handle::id), || runtime.cloned());
+    queue_drop(Box::new(payload), runtime.map(Handle::id), || runtime.cloned());
 }
 
 /// Drops `payload` as `drop_later` does, given the runtime's handle: a new parcel keeps it rather than a clone,
@@ -99,17 +99,17 @@ pub(crate) fn drop_later<T: Send + 'static>(payload: T, runtime: Option<&Handle>
 pub(crate) fn drop_later_taking<T: Send + 'static>(payload: T, runtime: Option<Handle>) {
     let id: Option<tokio::runtime::Id> = runtime.as_ref().map(Handle::id);
     let mut given: Option<Handle> = runtime;
-    defer(Box::new(payload), id, move || given.take());
+    queue_drop(Box::new(payload), id, move || given.take());
 }
 
 /// Puts `payload` in this thread's parcel for the runtime `id`, which `handle` gives if there is none yet.
-fn defer<F: FnOnce() -> Option<Handle>>(payload: Payload, id: Option<tokio::runtime::Id>, handle: F) {
+fn queue_drop<F: FnOnce() -> Option<Handle>>(payload: Payload, id: Option<tokio::runtime::Id>, handle: F) {
     #[cfg(feature = "test-util")]
     QUEUED.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
     let mut loose: Option<Payload> = Some(payload);
     let mut handle: Option<F> = Some(handle);
-    let _ = BAG.try_with(|bag: &RefCell<Bag>| {
-        let mut bag: std::cell::RefMut<'_, Bag> = bag.borrow_mut();
+    let _ = BAG.try_with(|bag: &RefCell<DropQueue>| {
+        let mut bag: std::cell::RefMut<'_, DropQueue> = bag.borrow_mut();
         let Some(payload) = loose.take() else {
             return;
         };
@@ -132,27 +132,27 @@ fn defer<F: FnOnce() -> Option<Handle>>(payload: Payload, id: Option<tokio::runt
 }
 
 /// Gathers this thread's deferred drops while alive, then runs them; counts on this thread, so it is not `Send`.
-pub(crate) struct DropBatch {
+pub(crate) struct DropGatherGuard {
     counted: bool,
     _thread: std::marker::PhantomData<*const ()>,
 }
 
 /// Opens a drop gather on this thread; gathers nest, and the outermost one runs the drops.
-pub(crate) fn gather() -> DropBatch {
-    DropBatch {
-        counted: BAG.try_with(|bag: &RefCell<Bag>| bag.borrow_mut().depth += 1).is_ok(),
+pub(crate) fn gather_drops() -> DropGatherGuard {
+    DropGatherGuard {
+        counted: BAG.try_with(|bag: &RefCell<DropQueue>| bag.borrow_mut().depth += 1).is_ok(),
         _thread: std::marker::PhantomData,
     }
 }
 
-impl Drop for DropBatch {
+impl Drop for DropGatherGuard {
     fn drop(&mut self) {
         if !self.counted {
             return;
         }
         let outermost: bool = BAG
-            .try_with(|bag: &RefCell<Bag>| {
-                let mut bag: std::cell::RefMut<'_, Bag> = bag.borrow_mut();
+            .try_with(|bag: &RefCell<DropQueue>| {
+                let mut bag: std::cell::RefMut<'_, DropQueue> = bag.borrow_mut();
                 bag.depth -= 1;
                 bag.depth == 0
             })
@@ -171,8 +171,8 @@ pub(crate) fn run_gathered() {
         return;
     }
     let started: bool = BAG
-        .try_with(|bag: &RefCell<Bag>| {
-            let mut bag: std::cell::RefMut<'_, Bag> = bag.borrow_mut();
+        .try_with(|bag: &RefCell<DropQueue>| {
+            let mut bag: std::cell::RefMut<'_, DropQueue> = bag.borrow_mut();
             if bag.depth > 0 || bag.dropping || bag.parcels.is_empty() {
                 return false;
             }
@@ -186,13 +186,13 @@ pub(crate) fn run_gathered() {
     struct Reset;
     impl Drop for Reset {
         fn drop(&mut self) {
-            let _ = BAG.try_with(|bag: &RefCell<Bag>| bag.borrow_mut().dropping = false);
+            let _ = BAG.try_with(|bag: &RefCell<DropQueue>| bag.borrow_mut().dropping = false);
         }
     }
     let _reset: Reset = Reset;
     loop {
         let parcels: Parcels =
-            BAG.try_with(|bag: &RefCell<Bag>| std::mem::take(&mut bag.borrow_mut().parcels)).unwrap_or_default();
+            BAG.try_with(|bag: &RefCell<DropQueue>| std::mem::take(&mut bag.borrow_mut().parcels)).unwrap_or_default();
         if parcels.is_empty() {
             break;
         }

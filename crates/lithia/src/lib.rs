@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: MPL-2.0
 
 #![doc = include_str!("../docs/crate.md")]
-// One `unsafe` block, in `context::with_here`, is allowed where it stands.
+// Two `unsafe` blocks, in `context::with_here` and `graph::node::FieldOffset::in_node`, are allowed where they stand.
 #![deny(unsafe_code)]
 #![warn(missing_docs)]
 
@@ -99,13 +99,13 @@ pub mod prelude {
     pub use lithia_macro::{node, types};
 }
 
-/// `emit` writes a host-node's outputs, and works only inside the body of a `node!` that
-/// declares them; written anywhere else, this macro says so.
+/// `emit` writes a node's own value, `node`, and its outputs, and works only inside the body of its
+/// `node!`; written anywhere else, this macro says so.
 #[macro_export]
 macro_rules! emit {
     ($($tokens:tt)*) => {
         ::core::compile_error!(
-            "`emit` writes a node's outputs and works only in the body of a node! that declares them"
+            "`emit` writes a node's own value, `node`, and its outputs, and works only in the body of its node!"
         )
     };
 }

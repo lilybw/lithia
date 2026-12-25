@@ -16,9 +16,9 @@ use lithia_parsing::diagnostics;
 use lithia_parsing::input::NodeInput;
 use lithia_parsing::layout::Layout;
 use lithia_parsing::names::{TYPES_MODULE, VIEWS, module_name, trait_name, type_ident, view_name};
-use lithia_parsing::site::{Collision, FileSites, Looked, NotFound, Placement, Position, Site, included, sites_of};
+use lithia_parsing::site::{Collision, FileSites, NotFound, Placement, Position, Site, SoughtCall, included, sites_of};
 
-use crate::carried::{self, Carried};
+use crate::carried::{self, CarriedAttributes};
 
 mod define;
 mod impls;
@@ -26,7 +26,7 @@ mod refusals;
 #[cfg(test)]
 mod tests;
 
-use define::{Tree, define, has_graphs, leaf, view_what};
+use define::{NamedTypePosition, define, has_graphs, leaf, view_what};
 use refusals::{Mentions, coinciding, collision_refusal, nested_refusals, unnameable, view_refusals};
 
 /// Expands `types!(…)` at `line` and `column` of `file`: its input is the attributes for the views they name, put
@@ -36,16 +36,16 @@ pub(crate) fn expand(
     file: Option<&Path>,
     line: usize,
     column: usize,
-    ecosystem: &Carried,
+    ecosystem: &CarriedAttributes,
 ) -> TokenStream {
-    let (mut attributes, mut out): (Carried, TokenStream) = carried::given(input);
+    let (mut attributes, mut out): (CarriedAttributes, TokenStream) = carried::given(input);
     attributes.extend(ecosystem);
     let Some(file): Option<&Path> = file else {
         out.extend(error(Span::call_site(), diagnostics::NO_FILE));
         return out;
     };
     // A standalone doctest's call is found in the doc comment its code comes from (spec §4.3).
-    let (sites, at): (Arc<FileSites>, Position) = match sites_of(file, line, column, Looked::Types) {
+    let (sites, at): (Arc<FileSites>, Position) = match sites_of(file, line, column, SoughtCall::Types) {
         Ok(found) => found,
         Err(why) => {
             out.extend(not_found(why, &diagnostics::shown_file(file)));
@@ -78,7 +78,7 @@ pub(crate) fn of_sites(
     inner: &[Arc<FileSites>],
     line: usize,
     column: usize,
-    attributes: &Carried,
+    attributes: &CarriedAttributes,
 ) -> TokenStream {
     let shown: &str = sites.file();
     match sites.placement(line, column) {
@@ -157,7 +157,8 @@ pub(crate) fn of_sites(
         defined.extend(names);
         let context: Context<'_> = Context { cfgs: &cfgs_of(site), attributes };
         let ident: Ident = type_ident(&name, Span::call_site());
-        let tree: Tree<'_> = Tree { ident: &ident, chain: vec![name.clone()], shown: name.clone(), depth: 0 };
+        let tree: NamedTypePosition<'_> =
+            NamedTypePosition { ident: &ident, chain: vec![name.clone()], shown: name.clone(), depth: 0 };
         let module: TokenStream = define(&layout, &tree, &site.path(), &context, &mut items, &mut impls);
         items.extend(module);
     }
@@ -188,7 +189,7 @@ fn cfgs_of(site: &Site) -> TokenStream {
 /// What every item of one named site's types carries: its `cfg`s and the attributes on each view's structs.
 struct Context<'a> {
     cfgs: &'a TokenStream,
-    attributes: &'a Carried,
+    attributes: &'a CarriedAttributes,
 }
 
 /// A compile_error! at `span`.

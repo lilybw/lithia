@@ -28,7 +28,7 @@ PROBE: str = r"""\* SPDX-FileCopyrightText: 2026 lithia Authors
 EXTENDS {m}, TLC
 Init0 == Init /\ TLCSet(41, 0) /\ TLCSet(42, 0) /\ TLCSet(43, 0)
 Rec == /\ IF nextE > TLCGet(41) THEN TLCSet(41, nextE) ELSE TRUE
-       /\ IF hookFree # 1..MaxHooks \/ \E e \in Epoch : hooks[e] # {{}} THEN TLCSet(42, 1) ELSE TRUE
+       /\ IF hookFree # 1..MaxHooks \/ \E e \in PropagationWindow : hooks[e] # {{}} THEN TLCSet(42, 1) ELSE TRUE
        /\ IF clock > TLCGet(43) THEN TLCSet(43, clock) ELSE TRUE
 Post == PrintT(<<"audit", TLCGet(41), TLCGet(42), TLCGet(43)>>)
 ====

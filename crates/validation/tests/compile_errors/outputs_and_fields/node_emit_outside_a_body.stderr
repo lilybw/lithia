@@ -1,0 +1,19 @@
+error: `emit` writes a node's own value, `node`, and its outputs, and works only in the body of its node!
+ --> tests/compile_errors/outputs_and_fields/node_emit_outside_a_body.rs:9:9
+  |
+9 |         emit { node: 1 };
+  |         ^^^^
+
+error: `emit` writes a node's own value, `node`, and its outputs, and works only in the body of its node!
+  --> tests/compile_errors/outputs_and_fields/node_emit_outside_a_body.rs:12:34
+   |
+12 |     let _empty_list = node!(() { emit { node: 1 } });
+   |                                  ^^^^
+
+error: `emit` writes a node's own value, `node`, and its outputs, and works only in the body of its node!
+  --> tests/compile_errors/outputs_and_fields/node_emit_outside_a_body.rs:13:5
+   |
+13 |     lithia::emit! { node: 1 };
+   |     ^^^^^^^^^^^^^^^^^^^^^^^^^
+   |
+   = note: this error originates in the macro `lithia::emit` (in Nightly builds, run with -Z macro-backtrace for more info)

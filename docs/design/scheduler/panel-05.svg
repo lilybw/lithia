@@ -39,8 +39,8 @@
 .packet.none { fill:#9a94a3; }
 .packettext { font:700 10px "JetBrains Mono", ui-monospace, monospace; fill:#ffffff; }
 .packettext.small { font:700 8px "JetBrains Mono", ui-monospace, monospace; }
-.epoch { fill:#ffffff; stroke:#69008e; stroke-width:1.2; }
-.epochtext { font:600 10px Inter, system-ui, sans-serif; fill:#69008e; }
+.window { fill:#ffffff; stroke:#69008e; stroke-width:1.2; }
+.windowtext { font:600 10px Inter, system-ui, sans-serif; fill:#69008e; }
 .lanesep { stroke:#c4bdcc; stroke-width:1; stroke-dasharray:2 3; }
 .lanename { font:600 10px Inter, system-ui, sans-serif; fill:#6b6575; }
 .lanesub { font:400 9px Inter, system-ui, sans-serif; fill:#9a94a3; }
@@ -114,8 +114,8 @@
 .packet.none { fill:#958e9f; }
 .packettext { font:700 10px "JetBrains Mono", ui-monospace, monospace; fill:#1e1b22; }
 .packettext.small { font:700 8px "JetBrains Mono", ui-monospace, monospace; }
-.epoch { fill:#1e1b22; stroke:#b771ff; stroke-width:1.2; }
-.epochtext { font:600 10px Inter, system-ui, sans-serif; fill:#b771ff; }
+.window { fill:#1e1b22; stroke:#b771ff; stroke-width:1.2; }
+.windowtext { font:600 10px Inter, system-ui, sans-serif; fill:#b771ff; }
 .lanesep { stroke:#4c4654; stroke-width:1; stroke-dasharray:2 3; }
 .lanename { font:600 10px Inter, system-ui, sans-serif; fill:#a8a1b3; }
 .lanesub { font:400 9px Inter, system-ui, sans-serif; fill:#958e9f; }
@@ -159,8 +159,8 @@
 <circle class="numbg" cx="30" cy="30" r="13"/>
 <text class="num" x="30" y="34.5" text-anchor="middle">5</text>
 <text class="title" x="52" y="36">The db answers: Lily</text>
-<rect class="epoch" x="398.8" y="20" width="83.19999999999999" height="20" rx="10"/>
-<text class="epochtext" x="440.4" y="33.5" text-anchor="middle">user's epoch</text>
+<rect class="window" x="393.2" y="20" width="88.8" height="20" rx="10"/>
+<text class="windowtext" x="437.6" y="33.5" text-anchor="middle">user's window</text>
 <path class="edge" d="M126,92 C156,92 150,142 180,142" marker-end="url(#arrow)"/>
 <path class="edge hot" d="M126,206 C156,206 150,158 180,158" marker-end="url(#arrow)"/>
 <path class="edge" d="M296,150 C320,150 324,150 348,150" marker-end="url(#arrow)"/>
@@ -208,6 +208,6 @@
 <rect class="narr" x="18" y="256" width="464" height="86" rx="6"/>
 <text class="caption" x="30" y="280">The db answers: Lily. user's task is woken, and its second poll</text>
 <text class="caption" x="30" y="299">completes current_user(), publishing Lily as t2: user reads Ready.</text>
-<text class="caption" x="30" y="318">A later poll delivers into a child epoch, user's epoch, like a write.</text>
+<text class="caption" x="30" y="318">A later poll delivers into a child window, user's, like a write.</text>
 </g>
 </svg>

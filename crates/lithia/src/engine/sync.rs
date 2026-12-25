@@ -24,7 +24,7 @@ impl<T> Mutex<T> {
     }
 }
 
-/// The lock of a value whose type ends unsized, such as a node's scheduling state (spec §11.4 step 1).
+/// The lock of a value whose type may end unsized.
 #[cfg(not(lithia_loom))]
 impl<T: ?Sized> Mutex<T> {
     #[inline]
@@ -364,7 +364,7 @@ impl WordCell {
                     .compare_exchange_weak(
                         before,
                         before | WRITING,
-                        // SeqCst against a new stream's flag: see `Header::notify_changes`.
+                        // SeqCst against a new stream's flag: see `VisibleState::notify_changes`.
                         std::sync::atomic::Ordering::SeqCst,
                         std::sync::atomic::Ordering::Relaxed,
                     )

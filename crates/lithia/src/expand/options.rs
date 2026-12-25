@@ -8,7 +8,7 @@ use std::any::TypeId;
 use std::marker::PhantomData;
 
 use crate::NodeValue;
-use crate::access::sub_nodes::SubNodeSet;
+use crate::access::sub_nodes::SubNode;
 use crate::api::options::{Equals, Options, Policies};
 
 /// Applies a layer's settings to a creation's options (spec §7.6; the `__layer` option).
@@ -17,13 +17,11 @@ pub fn layer<K>(options: Options<K>, apply: impl FnOnce(Options<K>) -> Options<K
     apply(options)
 }
 
-/// The masks `layer` gives a keyed node's options, which its lookup compares before the options are built; the layer
-/// is called again for them, so it is `Fn` (spec §7.6, Access; §10.1, Keyed nodes).
+/// The sub-nodes `layer` names for a keyed node's dependencies, whose edges its lookup compares before the options are
+/// built; the layer is called again for them, so it is `Fn` (spec §7.6, Access; §10.1, Keyed nodes).
 #[doc(hidden)]
-pub fn layer_reads<K>(shape: Policies, layer: &impl Fn(Options<K>) -> Options<K>) -> Option<Box<[SubNodeSet]>> {
-    layer(Options::new(shape))
-        .reads
-        .map(|reads: smallvec::SmallVec<[SubNodeSet; 2]>| reads.into_vec().into_boxed_slice())
+pub fn layer_reads<K>(shape: Policies, layer: &impl Fn(Options<K>) -> Options<K>) -> Option<Vec<Vec<SubNode>>> {
+    layer(Options::new(shape)).reads
 }
 
 /// What `node!` probes, once the value type is known, for the comparator a node takes by default (spec §6.4).
@@ -32,7 +30,7 @@ pub struct DefaultComparator<K>(pub(crate) PhantomData<fn() -> K>);
 
 /// Chooses a node's default comparator once its value type is known; a pointer, so creation is not
 /// compiled again per `node!` (spec §6.4).
-pub(crate) type PickEquals<K> = fn(DefaultComparator<K>) -> Option<Equals<K>>;
+pub(crate) type PickDefaultComparator<K> = fn(DefaultComparator<K>) -> Option<Equals<K>>;
 
 /// A value type `node!` compares with `PartialEq` unless told otherwise (spec §6.4).
 #[doc(hidden)]

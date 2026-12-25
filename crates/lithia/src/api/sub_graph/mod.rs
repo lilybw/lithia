@@ -107,7 +107,7 @@ impl<K> Unsettable<K> {
 
 impl<K> crate::api::handle::sealed::Sealed for Unsettable<K> {}
 
-impl<K> crate::expand::keyed::HandleId for Unsettable<K> {
+impl<K> crate::api::handle::Identified for Unsettable<K> {
     fn __lithia_node_id(&self) -> NodeId {
         self.id
     }
@@ -237,7 +237,7 @@ pub trait SubtleIds {
 
 /// Shows the sub-graph's name, its host-node's id and each subtle's, and no value
 /// ([spec §4.3](https://lilybw.com/lithia/spec/#43-site)): `MakeRect { node: NodeId(3), w: NodeId(4), h: NodeId(5) }`.
-impl<N: crate::expand::keyed::HandleId, F: SubGraphType + SubtleIds> fmt::Debug for SubGraph<N, F> {
+impl<N: crate::api::handle::Identified, F: SubGraphType + SubtleIds> fmt::Debug for SubGraph<N, F> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         let mut shown: fmt::DebugStruct<'_, '_> = f.debug_struct(F::NAME);
         shown.field("node", &self.node.inner.__lithia_node_id());
@@ -324,7 +324,7 @@ impl<N: Readable, F: SubNodes> SubGraph<N, F> {
     #[doc(hidden)]
     pub fn __lithia_field(&self) {
         if crate::expand::capture::active() {
-            crate::expand::capture::record(self.node.inner.__lithia_node().0, true);
+            crate::expand::capture::record(self.node.inner.__lithia_node().node, true);
         }
         self.subs.__lithia_field();
     }
@@ -380,7 +380,7 @@ impl<N: Readable + Dispose, F: SubNodes> Dispose for SubGraph<N, F> {
 // Sealed whatever it holds; each trait's impl above states which sub-graphs have it.
 impl<N, F> crate::api::handle::sealed::Sealed for SubGraph<N, F> {}
 
-impl<N: crate::expand::keyed::HandleId, F> crate::expand::keyed::HandleId for SubGraph<N, F> {
+impl<N: crate::api::handle::Identified, F> crate::api::handle::Identified for SubGraph<N, F> {
     fn __lithia_node_id(&self) -> crate::engine::graph::ids::NodeId {
         self.node.inner.__lithia_node_id()
     }

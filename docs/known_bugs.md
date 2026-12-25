@@ -5,7 +5,7 @@
 
 Everything known to be wrong or missing in lithia, most frequent first. A frequency is what has been
 seen, or what follows from the design where nothing has been seen. Fixed bugs are in
-[`CHANGELOG.md`](../CHANGELOG.md). What the design chooses is in the spec instead: the 64-epoch bound
+[`CHANGELOG.md`](../CHANGELOG.md). What the design chooses is in the spec instead: the 64-window bound
 on a `batches: WHOLE` node's wait (§7.2), and the nodes that self-support, a value cycle or overlapping
 generations keep alive until they are scoped, disposed or dropped (§10.1, §10.2).
 
@@ -22,6 +22,11 @@ None.
 ## Follows from the design, not seen
 
 - A cut writer's rerun and a host-node's outputs: design spec §14.
+- An emit goes to the body running on the thread, not to the one it is written in. A closure of one body that emits,
+  called inside another node's body, as a source host-node's made in the first is, emits into that node: an output of
+  the same index, or the node's own value where that body emits its own, takes the value if the types agree. If they
+  do not, the emit panics and fails the run, as it does for an own value where that body emits none; an output's
+  emit is lost where that node has no output of its index.
 - rust-analyzer expands a macro again only when its call changes or the server reloads, and `types!()` has no
   input to change. A type a new `let pos: Pos = node!(…)` names stays unresolved in the editor, and the names
   and node paths a hover shows stay as they were, until the call itself is edited or the server restarts
@@ -36,10 +41,15 @@ None.
 - A creation costs seven to ten times as much on each of 32 threads as on one (3.3 µs against 0.47 µs
   with the system allocator, 4.5 against 0.45 with mimalloc, on a 16-core desktop), though it takes no
   lithia lock. It is not profiled yet (`docs/BENCHMARKS.md`).
-- Each `node!` form makes a record of its own, whose tail (spec §5) the header reaches through a vtable, so
-  every read of a node's scheduling lock, parents' ids or write targets is an indirect call: against the one
-  record it replaced, lithia-bench's protocol overhead is 13.7% higher a node run, spawn overhead 9.1% and a
-  last-handle drop 9.2% (medians of three runs on one machine, 2026-12-24). Left for the rounds before 1.0.0.
+- Each `node!` form makes a record of its own, whose parts (spec §5) the engine reaches through a vtable, so
+  every read of a node's inputs, outputs or write targets is an indirect call, 11 to 15 a run. Counted under
+  callgrind, which no load on the machine moves, the record cost 12.5% more instructions a node run on
+  lithia-bench's protocol row than the one record it replaced, 9.7% on a spawned run, 11.5% on a last-handle
+  drop and 24.3% on a handle's clone, drop and read, most of it for what every node shares, which was reached
+  the same way. That is read in place since: what every node shares, the scheduling lock included, and the value
+  stand at the same place in every record. Against the one record, sub-nodes' edges included, the rows stood
+  14.7%, 13.2%, 6.3% and 19.8% higher once the shared state was read in place, and handles 10% once the value was.
+  What is left of the indirect calls is about 1% of a run (`research/node-size/experiments/flat-record.md`).
 
 ## Gaps in verification
 
@@ -69,9 +79,9 @@ None.
   and `end_run`'s and `abandon`'s tests of the run a slot still holds, `end_unsuperseded`'s release count, and
   `drain_end`'s `releasing` flag, which differ only while another thread's run ends; `dispose_unchecked`'s
   partition of children linked while a parent is disposed, which they find the parent closed for anyway;
-  `SharedKey::drop` and `Inputs::release`, which hand a key's copies to the drop gather, and `Detached::release`,
+  `SharedKey::drop` and `CapturedComparisonInputs::release`, which hand a key's copies to the drop gather, and `Detached::release`,
   whose chain frees without recursion at any depth a test builds; `link`'s `standing` for a child whose creator is
-  let go of, `AfterUnlock::resume`, `keep_lineage` above, `publish_host` below, and the `open` of the
+  let go of, `AfterUnlock::resume`, `keep_lineage` above, `publish` below, and the `open` of the
   fast path, whose guards a second thread's run reaches. A key a run creates twice at one site was reported twice,
   by the lookup that found the first and again as the second joined its creator; it is reported once now. The groups
   of `op.rs`, `rise.rs`, `trial.rs` and `counts.rs` below are as the rc.3 reviews left them.
@@ -83,7 +93,7 @@ None.
   nodes, and its run-now branch is reached only outside an operation, which both callers hold) change when a
   node is freed or started, which only an interleaving or a lock held shows. `note_candidate` (6) is reached
   only when a trial hands on a fall a claimed node owes. The TLA+ and loom models check those paths.
-- The rc.3 review of `expand/create.rs`, `engine/graph/node.rs`, `engine/word.rs` and `engine/sync.rs` leaves three mutants alive, all
+- The rc.3 review of `expand/create.rs`, `engine/graph/node.rs`, `engine/value_cell.rs` and `engine/sync.rs` leaves three mutants alive, all
   in `new_node` and `refresh`. A reclaimed keyed node keeps its lineage in its creator's record (`keep_lineage`),
   which only a third run of the creator finds, and which names no writer any test sees. The
   initial stabilized state of a node (`!=` to `==` beside `SubNodeStamps::new`) matters only to the first comparison
@@ -93,11 +103,9 @@ None.
   count of runs shows it. The first-run warning of a node made in a body (`delete !` in `held`) changes only a
   diagnostic, on paths where a creator and its child interleave. Those from `sync.rs` that only the loom shim or a
   weak-memory interleaving shows are left out in `.cargo/mutants.toml`, or checked by the loom models.
-- The rc.3 review of `engine/run/future.rs` leaves two mutants alive, both in `publish_host`: the `&&` before and after
-  `header.runs.load(..) == run.id()` in the check that a run still current publishes its emits. A write made inside
-  a poll supersedes the run only once the poll has ended, so the run is still current when its emits publish;
-  that a run another thread superseded or a disposal cancelled meanwhile loses its emits shows only in that
-  interleaving, which the TLA+ models check (a superseded run's emits are never published).
+- The rc.3 review of `engine/run/future.rs` left two mutants alive in the check that a run still current publishes
+  the value its body returned. That check is now the one every item makes, an emit too (`is_current` in
+  `engine/run/emit.rs`), which the edge tests that supersede a run mid-poll cover (kept mutation E5).
   A third, `delete !` in `end_poll`, sends a first poll's end through `after_poll` and `finalize` instead of
   `end_first_poll`, which does both in one lock section and stands aside for any run they must treat otherwise; no
   test tells the two routes apart, and their equivalence rests on reading the code, so it stays listed here.

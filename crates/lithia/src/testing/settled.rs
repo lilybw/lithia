@@ -11,7 +11,6 @@ use tokio::sync::futures::Notified;
 
 use crate::Readable;
 use crate::engine::context;
-use crate::engine::graph::header::Header;
 use crate::engine::graph::ids::NodeId;
 use crate::engine::graph::node::{NodeRef, WeakNodeRef};
 use crate::engine::graph::scope::Scope;
@@ -23,7 +22,7 @@ pub async fn settled<N: Readable>(node: &N) {
     if let Some((batch, target)) = crate::engine::protocol::deliver::take_pending() {
         crate::engine::protocol::deliver::deliver(&target, batch);
     }
-    let root: NodeRef = node.__lithia_node().0;
+    let root: NodeRef = node.__lithia_node().node;
     let waiter: progress::Waiter = progress::Waiter::new();
     loop {
         let notified: Notified<'_> = waiter.notify().notified();
@@ -70,17 +69,16 @@ fn subtree_quiet(root: &NodeRef) -> bool {
     let mut closure: BTreeMap<NodeId, NodeRef> = BTreeMap::new();
     let mut stack: Vec<NodeRef> = vec![root.clone()];
     while let Some(node) = stack.pop() {
-        let header: &Header = node.header();
-        if closure.contains_key(&header.id) {
+        if closure.contains_key(&node.identity().id) {
             continue;
         }
-        let reached: Vec<NodeRef> = header.lock_sched().trace.reached();
-        stack.extend(header.subscribers());
+        let reached: Vec<NodeRef> = node.scheduling().lock().trace.reached();
+        stack.extend(node.scheduling().subscribers());
         stack.extend(reached);
-        stack.extend(header.targets().iter().filter_map(WeakNodeRef::upgrade));
-        closure.insert(header.id, node);
+        stack.extend(node.write_targets().iter().filter_map(WeakNodeRef::upgrade));
+        closure.insert(node.identity().id, node);
     }
     // A settled wave synchronizes with nothing a word's reader loads, so the nodes' locks come after.
-    !closure.values().any(crate::engine::graph::header::wave_under_way)
-        && closure.values().all(|node: &NodeRef| node.header().lock_sched().is_quiet())
+    !closure.values().any(crate::engine::graph::chain::wave_under_way)
+        && closure.values().all(|node: &NodeRef| node.scheduling().lock().is_quiet())
 }

@@ -9,14 +9,15 @@ use std::sync::Arc;
 use crate::api::handle::{DerivedHandle, NodeHandle, SourceHandle};
 use crate::api::options::{KeyOption, Options};
 use crate::engine::graph::node::{BodyCode, BoxFut, NodeRef};
-use crate::engine::graph::outputs::{DisplacedOutputs, Emits, OutputCell, OutputCells, typed_cell};
-use crate::engine::graph::parts::{Body, NoBody, Outputs, chroma};
-use crate::engine::graph::place::Place;
-use crate::engine::run::emit::Sink;
+use crate::engine::graph::outputs::{OutputCell, OutputCells, typed_cell};
+use crate::engine::graph::parts::{BodyAndValue, NamedOutputs, NoBody, chroma};
+use crate::engine::graph::place::ValueLocation;
+use crate::engine::run::emit::EmitCollector;
 use crate::expand::capture::Captured;
 use crate::expand::create::{derived_node, source_node};
-use crate::expand::options::PickEquals;
-use crate::expand::outputs::{Out, OutputDecl, outputs_of};
+use crate::expand::emitting::returned_last;
+use crate::expand::options::PickDefaultComparator;
+use crate::expand::outputs::{OutputDecl, OutputIndex, outputs_of};
 use crate::{NodeValue, Site};
 
 /// Creates a derived host-node with a synchronous body, whose emits feed `outputs` (spec §3.7).
@@ -30,7 +31,7 @@ pub fn derived_host<K, B, O, Key>(
     init: K,
     body: B,
     options: Options<K, Key>,
-    implicit: PickEquals<K>,
+    default_comparator: PickDefaultComparator<K>,
     outputs: O,
 ) -> DerivedHandle<K>
 where
@@ -39,12 +40,21 @@ where
     B: Fn() -> K + Send + Sync + 'static,
     O: FnOnce() -> Vec<OutputDecl>,
 {
-    let code: BodyCode<K> = BodyCode::Sync(Arc::new(body));
+    let code: BodyCode<K> = BodyCode::Sync { call: Arc::new(move || -> Option<K> { Some(body()) }), emits_node: false };
     let outputs: OutputCells = outputs_of(outputs());
-    derived_node::<K, chroma::Sync, Outputs, Key>(site, deps, captured, init, code, options, implicit, outputs)
+    derived_node::<K, chroma::Sync, NamedOutputs, Key>(
+        site,
+        deps,
+        captured,
+        init,
+        code,
+        options,
+        default_comparator,
+        outputs,
+    )
 }
 
-/// Creates a derived host-node with an async body; each poll's emits publish at its end (spec §3.7 rule 2).
+/// Creates a derived host-node with an async body; each emit is a write, committed when made (spec §3.7 rule 2).
 #[doc(hidden)]
 #[allow(clippy::too_many_arguments)]
 #[inline]
@@ -55,7 +65,7 @@ pub fn derived_host_async<K, B, F, O, Key>(
     init: K,
     body: B,
     options: Options<K, Key>,
-    implicit: PickEquals<K>,
+    default_comparator: PickDefaultComparator<K>,
     outputs: O,
 ) -> DerivedHandle<K>
 where
@@ -65,9 +75,21 @@ where
     F: Future<Output = K> + Send + 'static,
     O: FnOnce() -> Vec<OutputDecl>,
 {
-    let code: BodyCode<K> = BodyCode::Async(Arc::new(move || -> BoxFut<K> { Box::pin(body()) }));
+    let code: BodyCode<K> = BodyCode::Async {
+        future: Arc::new(move || -> BoxFut<Option<K>> { Box::pin(returned_last(body())) }),
+        emits_node: false,
+    };
     let outputs: OutputCells = outputs_of(outputs());
-    derived_node::<K, chroma::Async, Outputs, Key>(site, deps, captured, init, code, options, implicit, outputs)
+    derived_node::<K, chroma::Async, NamedOutputs, Key>(
+        site,
+        deps,
+        captured,
+        init,
+        code,
+        options,
+        default_comparator,
+        outputs,
+    )
 }
 
 /// Creates a source host-node, running its synchronous body now: its value and emits are where
@@ -78,7 +100,7 @@ pub fn source_host<K, B, O, Key>(
     site: &'static Site,
     body: B,
     options: Options<K, Key>,
-    implicit: PickEquals<K>,
+    default_comparator: PickDefaultComparator<K>,
     outputs: O,
 ) -> SourceHandle<K>
 where
@@ -88,42 +110,33 @@ where
     O: FnOnce() -> Vec<OutputDecl>,
 {
     let outputs: OutputCells = outputs_of(outputs());
-    let (own, emits): (K, Emits) = {
-        let sink: Sink = Sink::enter(None);
-        let own: K = body();
-        (own, sink.take())
+    // Its emits land in the outputs' cells as they are made, before the node exists (spec §3.7 rule 4).
+    let own: K = {
+        let _sink: EmitCollector = EmitCollector::creation(outputs.clone(), None);
+        body()
     };
-    source_host_node(site, own, emits, outputs, options, implicit)
+    source_host_node(site, own, outputs, options, default_comparator)
 }
 
-/// The rest of `source_host` once its body has run: its emits land, then the node is made.
+/// The rest of `source_host` once its body has run: the node is made.
 #[inline(never)]
-fn source_host_node<K: NodeValue, Key: KeyOption>(
+pub(super) fn source_host_node<K: NodeValue, Key: KeyOption>(
     site: &'static Site,
     own: K,
-    emits: Emits,
     outputs: OutputCells,
     options: Options<K, Key>,
-    implicit: PickEquals<K>,
+    default_comparator: PickDefaultComparator<K>,
 ) -> SourceHandle<K> {
-    let mut displaced: DisplacedOutputs = Vec::new();
-    for emit in emits {
-        if let Some(cell) = outputs.get(emit.index as usize) {
-            // Before the node exists, so no reader can see it yet and no stamp is due.
-            cell.land_any(emit.value, &mut displaced, &|| crate::engine::graph::ids::Stamp::NONE);
-        }
-    }
-    crate::engine::graph::outputs::release(&outputs, displaced, None);
     for cell in outputs.iter() {
         cell.settle_first();
     }
-    source_node::<K, chroma::Sync, Outputs, NoBody<K>, Key>(
+    source_node::<K, chroma::Sync, NamedOutputs, NoBody<K>, Key>(
         site,
         &Captured::default(),
         own,
         None,
         options,
-        implicit,
+        default_comparator,
         outputs,
     )
 }
@@ -138,7 +151,7 @@ pub fn source_host_async<K, F, O, Key>(
     init: K,
     block: F,
     options: Options<K, Key>,
-    implicit: PickEquals<K>,
+    default_comparator: PickDefaultComparator<K>,
     outputs: O,
 ) -> SourceHandle<K>
 where
@@ -147,28 +160,38 @@ where
     F: Future<Output = K> + Send + 'static,
     O: FnOnce() -> Vec<OutputDecl>,
 {
-    let code: BodyCode<K> = BodyCode::Once(crate::expand::create::leased(captured, block));
+    let code: BodyCode<K> =
+        BodyCode::Once { block: crate::expand::create::leased(captured, returned_last(block)), emits_node: false };
     let outputs: OutputCells = outputs_of(outputs());
-    source_node::<K, chroma::Async, Outputs, Body<K>, Key>(site, captured, init, Some(code), options, implicit, outputs)
+    source_node::<K, chroma::Async, NamedOutputs, BodyAndValue<K>, Key>(
+        site,
+        captured,
+        init,
+        Some(code),
+        options,
+        default_comparator,
+        outputs,
+    )
 }
 
 /// The output cell `out` of the host-node `host` refers to.
-fn cell_of<K: NodeValue, T: NodeValue>(host: &Place<K>, out: Out<T>) -> (NodeRef, Arc<OutputCell<T>>) {
+fn cell_of<K: NodeValue, T: NodeValue>(host: &ValueLocation<K>, out: OutputIndex<T>) -> (NodeRef, Arc<OutputCell<T>>) {
     let erased: NodeRef = host.erased();
-    let cell: Arc<OutputCell<T>> = typed_cell(erased.header().outputs(), out.index());
+    let Some(index) = out.index() else { unreachable!("lithia: a node's own value is read by its own handle") };
+    let cell: Arc<OutputCell<T>> = typed_cell(erased.outputs(), index);
     (erased, cell)
 }
 
 /// A handle to output `out` of the derived host-node `host`; it keeps the host-node alive (spec §3.7 rule 1).
 #[doc(hidden)]
-pub fn derived_out<K: NodeValue, T: NodeValue>(host: &DerivedHandle<K>, out: Out<T>) -> DerivedHandle<T> {
+pub fn derived_out<K: NodeValue, T: NodeValue>(host: &DerivedHandle<K>, out: OutputIndex<T>) -> DerivedHandle<T> {
     let (erased, cell): (NodeRef, Arc<OutputCell<T>>) = cell_of(host.place(), out);
-    DerivedHandle::outside(&Place::Output(erased, cell))
+    DerivedHandle::outside(&ValueLocation::Output(erased, cell))
 }
 
 /// A handle to output `out` of the source host-node `host`; it keeps the host-node alive (spec §3.7 rule 1).
 #[doc(hidden)]
-pub fn source_out<K: NodeValue, T: NodeValue>(host: &SourceHandle<K>, out: Out<T>) -> SourceHandle<T> {
+pub fn source_out<K: NodeValue, T: NodeValue>(host: &SourceHandle<K>, out: OutputIndex<T>) -> SourceHandle<T> {
     let (erased, cell): (NodeRef, Arc<OutputCell<T>>) = cell_of(host.place(), out);
-    SourceHandle::outside(&Place::Output(erased, cell))
+    SourceHandle::outside(&ValueLocation::Output(erased, cell))
 }

@@ -14,7 +14,7 @@ use super::define::{rebased, rebased_vis};
 use lithia_parsing::diagnostics::{IN_ITEM, NO_FILE};
 
 use super::{expand, of_sites};
-use crate::carried::{self, Carried};
+use crate::carried::{self, CarriedAttributes};
 
 /// The messages of the `compile_error!`s in `tokens`, in order.
 fn errors(tokens: TokenStream) -> Vec<String> {
@@ -48,12 +48,12 @@ fn expanded_at(source: &str, nth: usize) -> TokenStream {
         })
         .nth(nth)
         .expect("a call");
-    of_sites(&sites, &[], line, column, &Carried::default())
+    of_sites(&sites, &[], line, column, &CarriedAttributes::default())
 }
 
 #[test]
 fn without_a_file_types_defines_nothing_and_says_how_rust_analyzer_gives_one() {
-    let expanded: TokenStream = expand(TokenStream::new(), None, 1, 1, &Carried::default());
+    let expanded: TokenStream = expand(TokenStream::new(), None, 1, 1, &CarriedAttributes::default());
     assert_eq!(errors(expanded.clone()), [NO_FILE]);
     assert!(!expanded.to_string().contains("struct"));
     assert!(NO_FILE.contains("RUST_ANALYZER_USE_POSTCARD=1") && !NO_FILE.contains("toolchain"));
@@ -64,9 +64,12 @@ fn a_file_not_read_or_a_call_not_found_is_an_error_and_input_is_refused() {
     let absent: std::path::PathBuf =
         std::env::temp_dir().join(format!("lithia-types-absent-{}.rs", std::process::id()));
     let unread: String = format!("lithia::types!() could not read its file, {}", absent.display());
-    assert_eq!(errors(expand(TokenStream::new(), Some(&absent), 1, 1, &Carried::default())), [unread.as_str()]);
+    assert_eq!(
+        errors(expand(TokenStream::new(), Some(&absent), 1, 1, &CarriedAttributes::default())),
+        [unread.as_str()]
+    );
     let sites: FileSites = FileSites::parse_file("fn main() {}\n", "src/x.rs").expect("the file parses");
-    let none: Carried = Carried::default();
+    let none: CarriedAttributes = CarriedAttributes::default();
     assert!(errors(of_sites(&sites, &[], 1, 1, &none))[0].contains("is not where its file has it"));
     // Input that is no attributes is refused, and the file is still read.
     let input: TokenStream = quote!(Pos);
@@ -80,7 +83,7 @@ fn a_file_syn_cannot_read_is_reported_with_syns_reason_and_its_place() {
         std::env::temp_dir().join(format!("lithia-types-unread-{}.rs", std::process::id()));
     std::fs::write(&unread, "lithia::types!();\n\nfn f(x: u8) {\n    match x { (y if y > 0) | 0 => {} }\n}\n")
         .expect("written");
-    let reported: Vec<String> = errors(expand(TokenStream::new(), Some(&unread), 1, 1, &Carried::default()));
+    let reported: Vec<String> = errors(expand(TokenStream::new(), Some(&unread), 1, 1, &CarriedAttributes::default()));
     let _: std::io::Result<()> = std::fs::remove_file(&unread);
     let shown: String = unread.display().to_string();
     assert_eq!(
@@ -525,7 +528,7 @@ fn a_visibility_given_goes_on_every_type_trait_module_and_re_export_as_spelled_w
                         pub i: node!(pub z: u8 = 1)));\n    let c: Count = node!(1u8);\n}\n";
     let sites: FileSites = FileSites::parse_file(source, "src/a.rs").expect("the file parses");
     let given = |input: TokenStream| -> String {
-        let (carried, errors): (Carried, TokenStream) = carried::given(input);
+        let (carried, errors): (CarriedAttributes, TokenStream) = carried::given(input);
         assert!(errors.is_empty(), "{errors}");
         of_sites(&sites, &[], 1, 1, &carried).to_string().replace(' ', "")
     };

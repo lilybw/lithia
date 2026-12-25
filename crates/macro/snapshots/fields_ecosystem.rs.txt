@@ -4,7 +4,7 @@
     fn __lithia_scope () {
     } fn __lithia_path () -> & 'static str {
         :: lithia :: __private :: fn_path (:: core :: any :: type_name_of_val (& __lithia_scope ) )
-    } static __LITHIA_HELD : :: lithia :: __private :: SiteCounter = :: lithia :: __private :: SiteCounter :: new () ;
+    } static __LITHIA_HELD : :: lithia :: __private :: SupportHeldCounter = :: lithia :: __private :: SupportHeldCounter :: new () ;
     static __LITHIA_SITE : :: lithia :: Site = :: lithia :: Site :: __new (:: core :: file ! () , :: core :: line ! () , :: core :: column ! () , :: core :: module_path ! () , __lithia_path , if :: core :: cfg ! (debug_assertions ) {
         "pub w : u64 = 2 , h : 3u64"
     } else {
@@ -50,10 +50,10 @@
                 w : :: lithia :: __private :: HandleViews :: setter_view (& self . w ) , h : :: lithia :: __private :: HandleViews :: setter_view (& self . h ) ,
             }
         }
-    } impl < __lithia_T0 : :: lithia :: __private :: HandleId , __lithia_T1 : :: lithia :: __private :: HandleId > :: lithia :: __private :: SubtleIds for __lithia_Subs < __lithia_T0 , __lithia_T1 > {
+    } impl < __lithia_T0 : :: lithia :: __private :: Identified , __lithia_T1 : :: lithia :: __private :: Identified > :: lithia :: __private :: SubtleIds for __lithia_Subs < __lithia_T0 , __lithia_T1 > {
         fn __lithia_ids (& self , each : & mut dyn :: core :: ops :: FnMut (& 'static str , :: lithia :: NodeId ) ) {
-            each ("w" , :: lithia :: __private :: HandleId :: __lithia_node_id (& self . w ) ) ;
-            each ("h" , :: lithia :: __private :: HandleId :: __lithia_node_id (& self . h ) ) ;
+            each ("w" , :: lithia :: __private :: Identified :: __lithia_node_id (& self . w ) ) ;
+            each ("h" , :: lithia :: __private :: Identified :: __lithia_node_id (& self . h ) ) ;
         }
     } impl < __lithia_T0 , __lithia_T1 > :: lithia :: SubGraphType for __lithia_Subs < __lithia_T0 , __lithia_T1 > {
         const NAME : & 'static str = "NodeL1C1" ;

@@ -9,11 +9,12 @@ use syn::visit::{self, Visit};
 use syn::{Ident, Visibility};
 
 use lithia_ecosystem::ViewKind;
-use lithia_parsing::diagnostics::{self, Speaker};
+use lithia_parsing::diagnostics::{self, MessageSource};
 use lithia_parsing::layout::{Layout, SubNodeSpec};
 use lithia_parsing::names::{VIEWS, module_name, nested_name, trait_name, view_name};
 use lithia_parsing::site::{
-    CollidingSite, Collision, Declaration, FileSites, Local, LocalKind, Named, Naming, Position, Site, built_together,
+    CollidingSite, Collision, Declaration, FileSites, Local, LocalKind, NamedTypeInfo, Naming, Position, Site,
+    built_together,
 };
 
 use super::Defined;
@@ -24,7 +25,7 @@ use super::define::{has_graphs, view_what};
 pub(super) fn collision_refusal(collision: &Collision, owner: &FileSites) -> String {
     let Collision { name, site, rival }: &Collision = collision;
     let at: String = owner.place(*site);
-    let speaker: Speaker<'_> = Speaker::Types(&at);
+    let speaker: MessageSource<'_> = MessageSource::Types(&at);
     // What names the type at a site, `Pos` or the view or trait taken itself.
     let by = |position: Position| -> &str { owner.named_at(position).unwrap_or(name) };
     let alike = |position: Position| -> bool { owner.named_at(position) == Some(name.as_str()) };
@@ -43,9 +44,11 @@ pub(super) fn collision_refusal(collision: &Collision, owner: &FileSites) -> Str
         ),
         CollidingSite::Item(item) | CollidingSite::Import(item) => {
             // The module's own alias or import of the site's name says what it is and how to mend it (spec §4.6).
-            let named: Option<Named> =
+            let named: Option<NamedTypeInfo> =
                 owner.locate(site.line, site.column).ok().and_then(|found: Site| Naming::of(owner, &found).named);
-            if let Some(message) = named.as_ref().and_then(|named: &Named| diagnostics::declared_here(named, speaker)) {
+            if let Some(message) =
+                named.as_ref().and_then(|named: &NamedTypeInfo| diagnostics::declared_here(named, speaker))
+            {
                 return message;
             }
             let verb: &str = if matches!(rival, CollidingSite::Item(_)) { "declares" } else { "imports" };

@@ -28,5 +28,5 @@ async fn case_q_cut_scoped_to_its_item() {
         prefs.set(42);
     });
     lithia::testing::settled(&feed).await;
-    assert_eq!(*login.get(), 42); // item 2's epoch inherits tick's empty writer set, not item 1's
+    assert_eq!(*login.get(), 42); // item 2's propagation window inherits tick's empty writer set, not item 1's
 }

@@ -40,6 +40,19 @@ pub mod forms {
         (logged, endless)
     }
 
+    /// Named nodes whose bodies emit their own value themselves, of the type written, beside outputs and alone.
+    pub fn own_values(n: &SourceHandle<u32>) -> (Admitted, Sifted) {
+        let n: SourceHandle<u32> = n.clone();
+        let admitted: Admitted = node!(|n|: u32 (pub seen: u32) {
+            emit { seen: *n.get() };
+            if *n.get() > 3 {
+                emit { node: *n.get() }
+            }
+        });
+        let sifted: Sifted = node!(|n|: u32 { if *n.get() > 3 { emit { node: *n.get() } } });
+        (admitted, sifted)
+    }
+
     /// Takes a value and gives back `()`.
     fn log(_: u32) {}
 

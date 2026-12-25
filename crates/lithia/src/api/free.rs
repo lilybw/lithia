@@ -12,10 +12,9 @@ use tokio::runtime::Handle;
 
 use crate::api::handle::NodeHandle;
 use crate::api::task;
-use crate::engine::context::{self, Frame, Target};
-use crate::engine::graph::epoch::Epochs;
-use crate::engine::graph::header::Header;
+use crate::engine::context::{self, BatchTarget, Frame};
 use crate::engine::graph::ids::{self, Stamp};
+use crate::engine::graph::propagation_window::PropagationWindows;
 use crate::engine::graph::scope;
 use crate::engine::graph::scope::{Scope, ScopeToken};
 use crate::engine::protocol::batch::{self, Batch, Deferred};
@@ -25,21 +24,21 @@ use crate::{Dispose, DisposedError, JoinHandle, Reflow, engine::lifetime::dispos
 /// Delivers the pending batch, then waits until every run in the caller's scope has ended or suspended.
 /// `lithia::flush().await;` never waits for async results; tests use `lithia::testing::settled`.
 pub async fn flush() {
-    let pending: Option<(Batch, Target)> = protocol::deliver::take_pending();
-    let (scope, epochs): (Option<Arc<Scope>>, Epochs) = match pending {
-        None => (Some(scope::detached()), Epochs::new()),
-        Some((batch, Target::Scope(scope))) => {
+    let pending: Option<(Batch, BatchTarget)> = protocol::deliver::take_pending();
+    let (scope, windows): (Option<Arc<Scope>>, PropagationWindows) = match pending {
+        None => (Some(scope::foreign_task_scope()), PropagationWindows::new()),
+        Some((batch, BatchTarget::Scope(scope))) => {
             // The writer runs what its write readies while it waits (spec §11.4, step 4).
-            crate::engine::exec::fast_path::Writer::new(batch, scope.clone()).await;
-            (Some(scope), Epochs::new())
+            crate::engine::exec::fast_path::FlushWriter::new(batch, scope.clone()).await;
+            (Some(scope), PropagationWindows::new())
         }
         Some((batch, target)) => (None, protocol::deliver::deliver(&target, batch)),
     };
     if let Some(scope) = scope {
         scope.wait_settled().await;
     }
-    for epoch in epochs {
-        epoch.wait_subtree().await;
+    for window in windows {
+        window.wait_subtree().await;
     }
 }
 
@@ -49,7 +48,7 @@ pub async fn flush() {
 pub fn reflow<N: Reflow>(node: &N) {
     let handle: NodeHandle = node.__lithia_reflow_node();
     if try_reflow(node).is_err() {
-        panic!("lithia: reflow of a disposed node ({})", handle.0.header().site);
+        panic!("lithia: reflow of a disposed node ({})", handle.node.identity().site);
     }
 }
 
@@ -59,24 +58,26 @@ pub fn reflow<N: Reflow>(node: &N) {
 pub fn try_reflow<N: Reflow>(node: &N) -> Result<(), DisposedError> {
     context::assert_not_in_closure("lithia::reflow");
     let handle: NodeHandle = node.__lithia_reflow_node();
-    let header: &Header = handle.0.header();
-    if context::suppressed(header.id) {
-        // A cut writer's rerun: it reflowed this node already in the epoch it was cut in.
-        return if header.is_ghost() { Err(DisposedError) } else { Ok(()) };
+    if context::suppressed(handle.node.identity().id) {
+        // A cut writer's rerun: it reflowed this node already in the propagation window it was cut in.
+        return if handle.node.visible_state().is_ghost() { Err(DisposedError) } else { Ok(()) };
     }
     let stamp: Stamp = {
-        let _write: MutexGuard<'_, ()> = header.write.lock();
-        if header.is_ghost() {
+        let _write: MutexGuard<'_, ()> = handle.node.scheduling().write_lock.lock();
+        if handle.node.visible_state().is_ghost() {
             return Err(DisposedError);
         }
-        let stamp: Stamp = ids::stamp();
-        debug_assert!(stamp > header.version.load(Ordering::Relaxed), "lithia: a node's version went back");
-        // A reflow changes every sub-node, so each child reruns whichever it reads (spec §7.6).
-        header.stamps.set(header.stamps.all(), stamp);
-        header.version.store(stamp, Ordering::Release);
+        let stamp: Stamp = ids::next_stamp();
+        debug_assert!(
+            stamp > handle.node.visible_state().version.load(Ordering::Relaxed),
+            "lithia: a node's version went back"
+        );
+        // A reflow changes every value, so each child reruns whichever it reads (spec §7.6, Reflow).
+        handle.node.stamp_every_value(stamp);
+        handle.node.visible_state().version.store(stamp, Ordering::Release);
         stamp
     };
-    batch::record_reflow(&handle.0, stamp);
+    batch::record_reflow(&handle.node, stamp);
     Ok(())
 }
 
@@ -85,11 +86,11 @@ pub fn try_reflow<N: Reflow>(node: &N) -> Result<(), DisposedError> {
 #[track_caller]
 pub fn dispose<N: Dispose>(node: &N) {
     let handle: NodeHandle = node.__lithia_dispose_node();
-    disposal::dispose(&handle.0);
+    disposal::dispose(&handle.node);
 }
 
-/// Runs `f` once the current batch's epoch has settled
-/// ([spec §7.1](https://lilybw.com/lithia/spec/#71-seeds-and-epochs)). `lithia::defer(move || done.set(true));`
+/// Runs `f` once the current batch's propagation window has settled:
+/// [spec §7.1](https://lilybw.com/lithia/spec/#71-seeds-and-propagation-windows). `defer(move || done.set(true));`
 pub fn defer(f: impl FnOnce() + Send + 'static) {
     let token: ScopeToken = ScopeToken::take(context::current_scope());
     let runtime: Option<Handle> = Handle::try_current().ok();
@@ -115,8 +116,8 @@ where
 /// Runs blocking work on the runtime's blocking pool in the caller's scope; from a body, its writes count as the run's.
 /// `lithia::spawn_blocking(move || count.set(heavy())).await?;`
 pub fn spawn_blocking<R: Send + 'static>(f: impl FnOnce() -> R + Send + 'static) -> JoinHandle<R> {
-    let target: Target = context::with_frame(|frame: Option<&Frame>| {
-        frame.map_or_else(|| Target::Scope(scope::detached()), |frame: &Frame| frame.target.clone())
+    let target: BatchTarget = context::with_frame(|frame: Option<&Frame>| {
+        frame.map_or_else(|| BatchTarget::Scope(scope::foreign_task_scope()), |frame: &Frame| frame.target.clone())
     });
     JoinHandle::new(tokio::task::spawn_blocking(move || {
         let frame: Frame = Frame::new(target.clone());

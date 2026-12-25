@@ -33,7 +33,7 @@ type Bindings = HashSet<String>;
 
 /// Collects free, lowercase identifiers in expression position, in first-use order.
 #[derive(Default)]
-pub(crate) struct Captures {
+pub(crate) struct CaptureAnalyzer {
     scopes: Vec<Bindings>,
     seen: HashSet<String>,
     pub(crate) found: Vec<Ident>,
@@ -86,9 +86,9 @@ fn is_lowercase(name: &str) -> bool {
     }
 }
 
-impl Captures {
-    pub(crate) fn new() -> Captures {
-        Captures { scopes: vec![HashSet::new()], ..Captures::default() }
+impl CaptureAnalyzer {
+    pub(crate) fn new() -> CaptureAnalyzer {
+        CaptureAnalyzer { scopes: vec![HashSet::new()], ..CaptureAnalyzer::default() }
     }
 
     fn is_bound(&self, name: &str) -> bool {
@@ -183,13 +183,13 @@ impl Captures {
                     return None;
                 };
                 let (base, mut fields): (&Ident, FieldPath) = match &*field.base {
-                    Expr::Field(_) => Captures::field_path(&field.base)?,
-                    other => (Captures::bare_name(other)?, Vec::new()),
+                    Expr::Field(_) => CaptureAnalyzer::field_path(&field.base)?,
+                    other => (CaptureAnalyzer::bare_name(other)?, Vec::new()),
                 };
                 fields.push(member.clone());
                 Some((base, fields))
             }
-            Expr::Paren(paren) => Captures::field_path(&paren.expr),
+            Expr::Paren(paren) => CaptureAnalyzer::field_path(&paren.expr),
             _ => None,
         }
     }
@@ -203,17 +203,17 @@ impl Captures {
                 let segment: &syn::PathSegment = &path.path.segments[0];
                 segment.arguments.is_none().then_some(&segment.ident)
             }
-            Expr::Paren(paren) => Captures::bare_name(&paren.expr),
+            Expr::Paren(paren) => CaptureAnalyzer::bare_name(&paren.expr),
             _ => None,
         }
     }
 
     /// Visits `expr` as a read: a bare name or field path, or a read method call on one, counts as a read.
     fn read_expr(&mut self, expr: &Expr) {
-        if let Some(ident) = Captures::bare_name(expr) {
+        if let Some(ident) = CaptureAnalyzer::bare_name(expr) {
             return self.read_ident(ident);
         }
-        if let Some((base, fields)) = Captures::field_path(expr) {
+        if let Some((base, fields)) = CaptureAnalyzer::field_path(expr) {
             return self.path_use(base, fields, true);
         }
         self.expr(expr)
@@ -266,7 +266,7 @@ impl Captures {
                     self.expr(arg);
                 }
             }
-            Expr::Field(field) => match Captures::field_path(expr) {
+            Expr::Field(field) => match CaptureAnalyzer::field_path(expr) {
                 Some((base, fields)) => self.path_use(base, fields, false),
                 None => self.expr(&field.base),
             },
@@ -743,11 +743,11 @@ mod tests {
     use proc_macro2::{Ident, Span};
     use syn::Expr;
 
-    use super::{CaptureClass, Captures, FieldPath, inline_args};
+    use super::{CaptureAnalyzer, CaptureClass, FieldPath, inline_args};
 
     fn captured(src: &str) -> Vec<String> {
         let expr: Expr = syn::parse_str(src).expect("parses");
-        let mut captures: Captures = Captures::new();
+        let mut captures: CaptureAnalyzer = CaptureAnalyzer::new();
         captures.expr(&expr);
         captures.found.iter().map(|i: &Ident| i.to_string()).collect()
     }
@@ -801,7 +801,7 @@ mod tests {
 
     fn classes(src: &str) -> Vec<(String, CaptureClass)> {
         let expr: Expr = syn::parse_str(src).expect("parses");
-        let mut captures: Captures = Captures::new();
+        let mut captures: CaptureAnalyzer = CaptureAnalyzer::new();
         captures.expr(&expr);
         let mut names: Vec<String> = captures.found.iter().map(|i: &Ident| i.to_string()).collect();
         if captures.uses_self {
@@ -966,12 +966,12 @@ mod tests {
     #[test]
     fn self_inline_in_a_format_string_is_a_use_of_self() {
         let expr: Expr = syn::parse_str(r#"format!("{self:?} {{self}}")"#).expect("parses");
-        let mut captures: Captures = Captures::new();
+        let mut captures: CaptureAnalyzer = CaptureAnalyzer::new();
         captures.expr(&expr);
         assert!(captures.uses_self);
         let nested: Expr =
             syn::parse_str("{ struct T(u8); impl T { fn f(&self) -> u8 { self.0 } } 1 }").expect("parses");
-        let mut captures: Captures = Captures::new();
+        let mut captures: CaptureAnalyzer = CaptureAnalyzer::new();
         captures.expr(&nested);
         assert!(!captures.uses_self, "a nested item's `self` is its own");
     }
