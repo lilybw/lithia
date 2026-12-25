@@ -254,10 +254,13 @@ with.
 - **(i) Hints** give what the types do not: 11 to 13% a run with 62 functions marked. By kind, on a chain's run:
   - *across the border*, −2.9%: `#[inline]` on 26 small functions that code compiled for each value type calls in
     lithia, a run's control, the phase and the stamps; without it, and without link-time optimization, each is a call;
-  - *one hot caller*, −3.8%: `#[inline(always)]` on 15 steps such as `end_unsuperseded`, `decide` and `take_where`;
+  - *the steps of a run*, −3.8%: `#[inline(always)]` on 15 such as `end_unsuperseded`, `decide` and `take_where`. Not
+    all have one caller: `decide`, `end_unsuperseded`, `parent_failures`, `merge_served` and
+    `whole_propagation_windows_wait` have two or more, each of which gets the body;
   - *beside the body*, −1.4%: `#[inline(always)]` on `land`, `compare`, `returned` and others generic over the value
     type. For each value type they cost 8 to 21% more compile time and 5% more `.text`, so they are left out;
-  - *several callers*, the rest: `release_children`, the tokens' `append`, the drains. That is where `.text` goes.
+  - *the rest*: `release_children`, the tokens' `append`, the drains, each with several callers. That is where `.text`
+    goes.
 
   Adopted are the first two, on a commit of their own. `end_first_poll` keeps its call: inlined, it puts the whole end
   of a run beside every body (+16% `.text` in the user's crate with the three first kinds, against +7% without it).
@@ -344,7 +347,8 @@ last-handle drop, +12%. (c) was wrong: it was to lose less than (b) and lost twi
   the head, which takes eight of those hints away again. No test but those of the record's own functions changed, and
   one was added, for the in-place reads.
 - **Kept mutations.** The 41 whose code or place moved were followed to it and each was run: 40 caught, and R6 not, as
-  its entry expects. P28's replacement no longer compiled, which `--check` cannot see, and is caught since.
+  its entry expects. Nine replacements no longer compiled, which `--check` cannot see: those of P28, W3, K8, E6, E10,
+  I1, I2, P3 and P15. Each is repaired and caught, and `mutations.py --compiles` now builds the replacements.
 - **The public API** is the parent's: only items private to the crate changed, `access.py --check` passes and no
   expansion of `node!` changed (the suite counts the same lines for every form).
 - **Bytes:** +16 a node of every kind, named above; allocations unchanged.
@@ -352,11 +356,10 @@ last-handle drop, +12%. (c) was wrong: it was to lose less than (b) and lost twi
 - **One role a field, no stored kind, one type parameter a part:** kept.
 - **Significance:** against `57244f3`, runs −6 to −9%, handles −13%, no row up; `.text` −2.1% (`spec`), −6.2% (runner)
   and −7.5% (the crate of 61 value types); build time −5 to −19% for that crate and within 5% for lithia-core.
-- **Not checked:** Miri, for want of a nightly toolchain here; the TLC models, as `docs/tla` did not change but for
-  two function names in its README, and four comments of `Scheduling.tla` still say `Header::stabilize` and
-  `Header::state`; loom at four preemptions; times, which spread too far on this machine to decide anything;
-  `.cargo/mutants.toml`, whose line-numbered exclusions name `graph/header.rs` and wait for the next mutant run, as
-  the older ones there do.
+- **Not checked:** Miri, for want of a nightly toolchain here; the TLC models, as `docs/tla` changed only in names, in
+  its README and in comments of `Scheduling.tla`; loom at four preemptions; times, which spread too far on this machine
+  to decide anything; the line-numbered exclusions of `.cargo/mutants.toml` that matched nothing before this record,
+  which wait for the next mutant run.
 
 ## Questions for the maintainer
 

@@ -71,8 +71,8 @@ impl RunControl {
         }
     }
 
-    /// A control for a new run of the node `node` refers to, of identity `identity`, which takes `node` over; made in the allocation of
-    /// `ended`, the control of a run that has ended, if nothing else refers to that one.
+    /// A control for a new run of the node `node` refers to, of identity `identity`, which takes `node` over; made in
+    /// the allocation of `ended`, the control of a run that has ended, if nothing else refers to that one.
     #[inline]
     pub(crate) fn for_run(node: WeakNodeRef, identity: &Identity, ended: Option<Arc<RunControl>>) -> Arc<RunControl> {
         let control: RunControl = RunControl::new(node, Some(identity.id), identity.scope.clone());

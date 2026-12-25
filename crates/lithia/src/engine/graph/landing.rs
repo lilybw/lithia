@@ -70,7 +70,7 @@ pub(crate) type RunComparator = std::rc::Rc<dyn std::any::Any>;
 const IN_PLACE_LIMIT: usize = 1024;
 
 /// Takes a change's stamp and makes it the version of the node and the stamp of each of its values `changed` lists;
-/// called with the value cell's lock held, so no reader sees the new value before its stamp exists (spec §11.4 step 5).
+/// called with the value cell's lock held, so no reader sees the new value before its stamp (spec §11.4 step 5).
 #[inline]
 pub(crate) fn stamp_version(node: &dyn AnyNode, changed: &[SubNode]) -> Stamp {
     let stamp: Stamp = crate::engine::graph::ids::next_stamp();

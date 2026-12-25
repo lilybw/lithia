@@ -217,7 +217,7 @@ SeesChange(c, q, t) == ~Filtered(c, q) \/ \E y \in schg : y[1] = q /\ y[2] = t /
 \* With ParentFilter, a source's subscribers name the sub-node each reads (graph/scheduling Subscribers), and the
 \* write with stamp t frames and releases only the children reading a sub-node it changed:
 \* framing and its release go through the same list, first or again (deliver.rs written_readers,
-\* link.rs reframe). A delivery that stabilized a state or error first (Header::stabilize in deliver_framed,
+\* link.rs reframe). A delivery that stabilized a state or error first (AnyNode::stabilize in deliver_framed,
 \* before any framing) carries the stabilized stamp and reaches every child; `cs` holds the changes, schg or,
 \* in the step that stabilizes, schg with the stabilized one.
 Stabilized(q, t, cs) == \E T \in StabilizedSets : <<q, t, T>> \in cs
@@ -258,7 +258,7 @@ RECURSIVE Desc(_)
 Desc(n) == Children(n) \cup UNION {Desc(c) : c \in Children(n)}
 RECURSIVE Anc(_)
 Anc(n) == Parents[n] \cup UNION {Anc(q) : q \in Parents[n]}
-\* ChainRoot (graph/header.rs): the parentless node n's chain of single parents begins at, or 0 for a
+\* Chain (graph/chain.rs): the parentless node n's chain of single parents begins at, or 0 for a
 \* join or a whole node and everything below one.
 RECURSIVE RootOf(_)
 RootOf(n) == IF Parents[n] = {} THEN n
@@ -320,7 +320,7 @@ WholeDue(n, s) == /\ n \in Whole /\ ~s.run.on /\ ~s.q /\ ~WholeWait(n, s)
 KindOf(n, fd) == IF n \in ghost THEN IF n \in GhostFails THEN "ghost" ELSE "ready"
                  ELSE IF fd THEN "failed" ELSE "ready"
 StateOf(n) == KindOf(n, failed[n])
-\* Header::stabilize, at a release site or a run's poll or end: the kind n's phase decides, read now, is
+\* AnyNode::stabilize, at a release site or a run's poll or end: the kind n's phase decides, read now, is
 \* stabilized; fd is whether n is failed then, sk what was stabilized before.
 StabilizeSk(n, fd, sk) == IF FlickerSuppression THEN KindOf(n, fd) ELSE sk
 StabilizedNow(n, fd) == [stabilized EXCEPT ![n] = StabilizeSk(n, fd, @)]
@@ -370,7 +370,7 @@ Unreleased(s) ==
     IF s.run.on THEN \E f \in DOMAIN s.run.sv : ~s.run.sv[f].rel ELSE \E f \in DOMAIN s.inh : ~s.inh[f].rel
 
 \* parent_failures (protocol/propagate.rs): a ghost parent counts as failed under disposed: FAIL; with
-\* ReadsStabilized, as the engine does, a parent counts as its stabilized state says (Header::state).
+\* ReadsStabilized, as the engine does, a parent counts as its stabilized state says (VisibleState::state).
 FailedLive(q) == IF q \in ghost THEN q \in GhostFails ELSE failed[q]
 FailedSeen(q) == IF ReadsStabilized THEN stabilized[q] # "ready" ELSE FailedLive(q)
 \* A child sees its parent's failure through whatever sub-nodes it reads, emitted or not (3.7 rule 5).
@@ -1668,7 +1668,7 @@ Init ==
 \* SubNodeStamps::stabilize (graph/flicker.rs) at a release site of a node that stabilizes: when its
 \* stabilized state or error changes, the stamps of what changed take a new stamp, which raises the
 \* carry of the release under way. Any open obligation of the node may be that release, and a change may
-\* be stabilized at any of them, a superset of the engine's (Header::stabilize); the clock bounds them. Without
+\* be stabilized at any of them, a superset of the engine's (AnyNode::stabilize); the clock bounds them. Without
 \* Apart both stamps change together; with it, either or both. Which a child reads is filtered as
 \* sub-nodes are (MCSubNodes).
 Stabilize(n) ==

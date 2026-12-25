@@ -81,7 +81,7 @@ impl VisibleState {
     }
 
     /// Moves the state or error stamp of a node about to release its children where either changed since it last
-    /// stabilized them; the stamp to raise the release's carry to, or none (spec §7.6). A ghost shows what `ghost` says.
+    /// stabilized them; the stamp to raise the release's carry to, or none (spec §7.6). A ghost shows as `ghost` says.
     #[inline(always)]
     pub(crate) fn stabilize(&self, ghost: Ghost) -> Stamp {
         // The caller wakes their streams, once it holds no scheduling lock (spec §11.4 step 1).
@@ -160,10 +160,10 @@ impl SubNodeStamps {
             self.stabilized_kind.store(word, Ordering::SeqCst);
             return Stamp::NONE;
         }
-        // What is stabilized first, its stamp after, as a value before its version: a run whose `ran_at` is at or above
-        // the stamp reads it (spec §11.4 step 5). Under the lock, so the copy changes only where a locked compare would
-        // see the change, and busy until the stamp is set: a stabilization that finds it stabilized already then finds
-        // its stamp too.
+        // What is stabilized first, its stamp after, as a value before its version: a run whose `ran_at` is at or
+        // above the stamp reads it (spec §11.4 step 5). Under the lock, so the copy changes only where a locked compare
+        // would see the change, and busy until the stamp is set: a stabilization that finds it stabilized already then
+        // finds its stamp too.
         let (now_word, now_error): (u32, Option<Arc<Failure>>) = (now.word(), now.error);
         let (was, ()): (Option<Arc<Failure>>, ()) = self.stabilized_error.swap_then(now_error, || ());
         self.stabilized_kind.store(now_word | Stabilized::BUSY, Ordering::SeqCst);
@@ -187,8 +187,8 @@ impl SubNodeStamps {
 }
 
 impl NodeHandle {
-    /// The node's stabilized state; an output's is its host-node's, and `Pending` until it is first emitted (spec §3.4,
-    /// §3.7 rule 5).
+    /// The node's stabilized state; an output's is its host-node's, and `Pending` until it is first emitted
+    /// (spec §3.4, §3.7 rule 5).
     pub(crate) fn state(&self) -> State {
         let state: State = self.node.visible_state().state();
         match (self.output_index, state) {

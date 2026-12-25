@@ -19,7 +19,7 @@ use crate::engine::sync::{Mutex, MutexGuard};
 use crate::engine::value_cell::ValueCell;
 
 /// A part a node may have or lack: `PartPresent` holds it, `PartAbsent` takes no bytes, and a part of the syntax that
-/// holds itself, as `InputEdges` does, is present by its type; constant per type. `let edges = tail.inputs.get();`
+/// holds itself, as `InputEdges` does, is present by its type; constant per type. `let edges = node.inputs.get();`
 // `pub` where nothing outside the crate can name it: `KeyOption::RecordPart`, of the macro's surface, names it.
 pub trait OptionalPart<T>: Send + 'static {
     /// Whether a record of this type has the part.

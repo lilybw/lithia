@@ -125,7 +125,7 @@ impl<Chroma: ChromaPart, Inputs: InputsPart, Outputs: OutputsPart, Body: BodyPar
 {
 }
 
-/// The record with the fewest parts and a value of type `K`: its shared fields and its value stand where every node's do.
+/// The record with the fewest parts and a value of type `K`: its shared fields and value stand where every node's do.
 type SmallestNode<K> = Node<chroma::Sync, NoInputs, NoOutputs, NoBody<K>, NotKeyed>;
 
 /// How far into its record every node holds a `Field`: made below, for the shared fields and the value alone.

@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 lithia Authors
 // SPDX-License-Identifier: MPL-2.0
 
-//! What decides how long a node lives (spec §10.1), and what a node created in a run keeps of its creation (§7.2, §7.4).
+//! What decides how long a node lives (spec §10.1), and what one created in a run keeps of its creation (§7.2, §7.4).
 
 use std::sync::Arc;
 use std::sync::atomic::Ordering;

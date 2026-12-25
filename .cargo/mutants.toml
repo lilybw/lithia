@@ -44,7 +44,7 @@ exclude_re = [
     # Unread-memo checks look at the memo itself, so an extra one finds nothing new, and the handles a lease hands
     # on at its end anchor the memo, so a check there finds it read.
     "lifetime/handles\\.rs:\\d+:\\d+: replace\\ ==\\ with\\ !=\\ in\\ Lease::end$",
-    "graph/header\\.rs:\\d+:\\d+: replace\\ \\&\\&\\ with\\ \\|\\|\\ in\\ Header::unsubscribe$",
+    "graph/scheduling/mod\\.rs:\\d+:\\d+: replace\\ \\&\\&\\ with\\ \\|\\|\\ in\\ Scheduling::unsubscribe$",
     # A run's waker is its own task's, so `will_wake` only skips a clone; the flags `begin_poll` resets are read and
     # reset after every poll anyway.
     "run/control\\.rs:\\d+:\\d+: replace\\ match\\ guard\\ existing\\.will_wake\\(waker\\)\\ with\\ false\\ in\\ RunControl::set_waker$",
@@ -152,7 +152,7 @@ exclude_re = [
     "lifetime/support/mod\\.rs:\\d+:42: replace\\ \\|\\ with\\ \\^$",
     "lifetime/support/rise\\.rs:\\d+:(41|61): replace\\ \\|\\ with\\ \\^\\ in\\ rise_walk$",
     # A node pushed after a lift that was not marked is lifted to nothing: `lift` answers false for a node with no mark.
-    "lifetime/support/marks\\.rs:\\d+:84: replace\\ \\&\\ with\\ \\|\\ in\\ lift_marks$",
+    "lifetime/support/marks\\.rs:\\d+:86: replace\\ \\&\\ with\\ \\|\\ in\\ lift_marks$",
     # `settle_one`'s owed-settling bits `OWED_SETTLE | OWED_FALL` and its flags `LIVE | LOOPED` are distinct bits:
     # `|` and `^` agree.
     "lifetime/support/counts\\.rs:\\d+:(38|39|56): replace\\ \\|\\ with\\ \\^\\ in\\ settle_one$",
@@ -170,7 +170,7 @@ exclude_re = [
     "exec/fast_path\\.rs:314:9: replace\\ ==\\ with\\ !=\\ in\\ proceed$",
     "exec/fast_path\\.rs:491:5: replace\\ current_runtime\\ ->\\ Option<RuntimeKey>\\ with\\ None$",
     "exec/fast_path\\.rs:491:5: replace\\ current_runtime\\ ->\\ Option<RuntimeKey>\\ with\\ Some\\(Default::default\\(\\)\\)$",
-    "exec/fast_path\\.rs:705:5: replace\\ enabled\\ ->\\ bool\\ with\\ false$",
+    "exec/fast_path\\.rs:709:5: replace\\ enabled\\ ->\\ bool\\ with\\ false$",
     "exec/fast_path\\.rs:732:5: replace\\ runtime_key\\ ->\\ RuntimeKey\\ with\\ Default::default\\(\\)$",
     "exec/fast_path\\.rs:742:5: replace\\ same_runtime\\ ->\\ bool\\ with\\ false$",
     "exec/fast_path\\.rs:753:5: replace\\ workers\\ ->\\ usize\\ with\\ 0$",
@@ -235,20 +235,20 @@ exclude_re = [
     "engine/sync\\.rs:207:9: replace\\ Mutex<T>::get_mut\\ ->\\ &mut\\ T\\ with\\ Box::leak\\(Box::new\\(Default::default\\(\\)\\)\\)$",
     # Status words built from bits that are clear or distinct where `|` and `^` agree, and a failure record that is
     # read only while the failed bit is set: clearing it early, late or twice changes no status.
-    "graph/header\\.rs:357:76: replace\\ \\|\\ with\\ \\^\\ in\\ Header::show_pending$",
-    "graph/header\\.rs:365:62: replace\\ \\|\\ with\\ \\^\\ in\\ Header::succeed$",
-    "graph/header\\.rs:368:16: replace\\ &\\ with\\ \\|\\ in\\ Header::succeed$",
-    "graph/header\\.rs:368:46: replace\\ &\\ with\\ \\|\\ in\\ Header::succeed$",
-    "graph/header\\.rs:368:46: replace\\ &\\ with\\ \\^\\ in\\ Header::succeed$",
-    "graph/header\\.rs:368:62: replace\\ ==\\ with\\ !=\\ in\\ Header::succeed$",
-    "graph/header\\.rs:369:20: replace\\ &\\ with\\ \\|\\ in\\ Header::succeed$",
-    "graph/header\\.rs:408:43: replace\\ \\|\\ with\\ \\^\\ in\\ Header::fail$",
-    "graph/header\\.rs:408:76: replace\\ \\|\\ with\\ \\^\\ in\\ Header::fail$",
+    "graph/visible_state\\.rs:103:76: replace\\ \\|\\ with\\ \\^\\ in\\ VisibleState::show_pending$",
+    "graph/visible_state\\.rs:112:62: replace\\ \\|\\ with\\ \\^\\ in\\ VisibleState::succeed$",
+    "graph/visible_state\\.rs:115:16: replace\\ &\\ with\\ \\|\\ in\\ VisibleState::succeed$",
+    "graph/visible_state\\.rs:115:46: replace\\ &\\ with\\ \\|\\ in\\ VisibleState::succeed$",
+    "graph/visible_state\\.rs:115:46: replace\\ &\\ with\\ \\^\\ in\\ VisibleState::succeed$",
+    "graph/visible_state\\.rs:115:62: replace\\ ==\\ with\\ !=\\ in\\ VisibleState::succeed$",
+    "graph/visible_state\\.rs:116:20: replace\\ &\\ with\\ \\|\\ in\\ VisibleState::succeed$",
+    "graph/visible_state\\.rs:141:43: replace\\ \\|\\ with\\ \\^\\ in\\ VisibleState::fail$",
+    "graph/visible_state\\.rs:141:76: replace\\ \\|\\ with\\ \\^\\ in\\ VisibleState::fail$",
     # Flag constants that name distinct bits, so `|` and `^` build one mask, and `&` against a word whose other
     # bits are clear: a stabilized word's kind and error bits, a stabilized kind's, an entry's flags, a decision's, a commit's.
     "graph/flicker\\.rs:63:30: replace\\ \\|\\ with\\ \\^\\ in\\ Stabilized::word$",
-    "graph/flicker\\.rs:94:76: replace\\ &\\ with\\ \\|\\ in\\ Header::stabilize$",
-    "graph/flicker\\.rs:120:42: replace\\ \\|\\ with\\ \\^\\ in\\ Header::stabilized_kind$",
+    "graph/flicker\\.rs:92:78: replace\\ &\\ with\\ \\|\\ in\\ VisibleState::stabilize$",
+    "graph/flicker\\.rs:119:38: replace\\ \\|\\ with\\ \\^\\ in\\ stabilized_kind$",
     "scheduling/entries\\.rs:156:77: replace\\ \\|\\ with\\ \\^\\ in\\ OpenEntry::is_undecided$",
     "graph/node\\.rs:296:47: replace\\ \\|\\ with\\ \\^\\ in\\ Node<K>::commit$",
     "protocol/propagate\\.rs:325:48: replace\\ \\|\\ with\\ \\^\\ in\\ decide$",
