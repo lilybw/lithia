@@ -238,7 +238,7 @@ impl CaptureAnalyzer {
             }
             Expr::Call(call) => {
                 // A function called by its path is no capture.
-                if !matches!(&*call.func, Expr::Path(_)) {
+                if !matches!(ungroup_all(&call.func), Expr::Path(_)) {
                     self.expr(&call.func);
                 }
                 for arg in &call.args {
@@ -846,6 +846,16 @@ mod tests {
         assert_eq!(captures.class("state"), CaptureClass::Paths { all: paths, written: Vec::new() });
         assert_eq!(captures.class("flag"), CaptureClass::ReadOnly);
         assert_eq!(captures.class("label"), CaptureClass::ReadOnly);
+    }
+
+    #[test]
+    fn a_function_called_through_a_macro_rules_expression_is_no_capture() {
+        // `$f(x)` with `$f:expr` captures what `f(x)` does.
+        let call: Group = fragment(quote!(helper));
+        let body: Expr = syn::parse2(quote!(#call(x))).expect("parses");
+        let mut captures: CaptureAnalyzer = CaptureAnalyzer::new();
+        captures.expr(&body);
+        assert_eq!(captures.found.iter().map(Ident::to_string).collect::<Vec<String>>(), ["x"]);
     }
 
     fn fields(paths: &[&[&str]]) -> Vec<FieldPath> {

@@ -320,6 +320,7 @@ verification details, benchmark history and this changelog kept beside it. Versi
 | 4.6 | An output's option written with `=`, `(a { equals = f })`, is refused as a node's is, saying to write `equals: f`, where it said "expected `,`" | review |
 | 4.3, 4.6 | A type nested under a keyword-named module is `r#type::Size` in `types!()`'s refusals too, as its `NAME` shows it, where they said `type::Size` | review |
 | 4.2 | `{self}` is renamed in the format string the captures are read from where a comma before it stands inside an expression, as a turbofish's does: the rename counted commas, so `assert_eq!(f::<A, B>(), "{self}", "{self}")` renamed the compared value rather than the message | review |
+| 4.2 | A function called through a `macro_rules!` expression, `$f(x)` with `$f:expr`, is no capture, as in `f(x)`: it was captured as a value the body may write | review |
 
 ## 0.4.0
 

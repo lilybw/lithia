@@ -1997,6 +1997,13 @@ MUTATIONS: list[Mutation] = [
         "        let segment: bool = start >= 3 && syn::parse2::<Ident>(trees[start - 3].clone().into()).is_ok();\n",
         "macro", "rewriting_self_reads_a_macros_whole_path",
     ),
+    Mutation(
+        "N121", "A function called through a `macro_rules!` expression captured as a value it may write (spec §4.2)",
+        "crates/macro/src/captures/mod.rs",
+        "                if !matches!(ungroup_all(&call.func), Expr::Path(_)) {\n",
+        "                if !matches!(&*call.func, Expr::Path(_)) {\n",
+        "macro", "a_function_called_through_a_macro_rules_expression_is_no_capture",
+    ),
 ]
 
 SUITES: dict[str, list[str]] = {
