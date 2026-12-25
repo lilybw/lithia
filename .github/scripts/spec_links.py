@@ -32,13 +32,12 @@ from pathlib import Path
 ROOT: Path = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "tools"))
 sys.path.insert(0, str(ROOT / ".github/scripts"))
-from outline import Token, lex_rust  # noqa: E402
+from outline import OPEN, Token, group_end, lex_rust  # noqa: E402
 from spec_refs import HEADING, spec_file  # noqa: E402
 
 SITE: str = "https://lilybw.com/lithia/spec/"
 CRATES: tuple[str, ...] = ("crates/lithia", "crates/macro", "crates/ecosystem", "crates/parsing")
 WIDTH: int = 120
-OPEN: dict[str, str] = {"(": ")", "[": "]", "{": "}"}
 # A citation, with the `spec ` before it that goes into its link's text.
 PLAIN: re.Pattern[str] = re.compile(r"(spec )?§ ?(\d+(?:\.\d+)*)")
 SECTION: re.Pattern[str] = re.compile(r"§ ?(\d+(?:\.\d+)*)")
@@ -134,19 +133,7 @@ class Parser:
         return self.toks[self.i + k].text if self.i + k < self.end else ""
 
     def group_end(self, i: int) -> int:
-        """Index past the group whose opening bracket is at `i`."""
-        stack: list[str] = []
-        while i < self.end:
-            t: Token = self.toks[i]
-            if t.kind == "punct":
-                if t.text in OPEN:
-                    stack.append(OPEN[t.text])
-                elif stack and t.text == stack[-1]:
-                    stack.pop()
-                    if not stack:
-                        return i + 1
-            i += 1
-        return i
+        return group_end(self.toks, i, self.end)
 
     def scan(self, stops: str, angles: bool) -> int:
         """Index of the next token in `stops` outside brackets, and outside generics when `angles`."""
