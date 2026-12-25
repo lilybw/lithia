@@ -14,6 +14,7 @@ use crate::api::options::Policies;
 use crate::engine::graph::ids::{AtomicBitsCell, NodeId, RunId, Stamp, WriterId};
 use crate::engine::graph::keyed::Key;
 use crate::engine::graph::lineage::Lineage;
+use crate::engine::graph::node::AnyNode;
 #[allow(unused_imports)]
 use crate::engine::graph::node::{ChangeSender, ChangeSeq, Children, NodeRef, Parents, Readers, WeakNodeRef};
 use crate::engine::graph::parts::{AsyncBlock, Edge, HeaderTail, InputEdges, KeyAndCapturedInputs, NamedOutputs};
@@ -37,9 +38,9 @@ pub(crate) mod phase {
     pub(crate) const STABILIZED_PENDING: u32 = 16;
 }
 
-/// Type-independent part of a node, ending in the parts of its syntax, `T`: `HeaderParts` as it is made, and `dyn
-/// HeaderTail` as the engine reaches it, through `Header` (spec §5).
-pub(crate) struct HeaderRecord<T: ?Sized> {
+/// A node: its type-independent part, ending in the parts of its syntax, `T`: `HeaderParts` as it is made, and `dyn
+/// AnyNode` as the engine reaches it, through `Header`, where every field but `parts` is read in place (spec §5).
+pub(crate) struct HeaderRecord<T: ?Sized + HeaderTail> {
     pub(crate) id: NodeId,
     pub(crate) site: &'static Site,
     /// The options that shape its behaviour; part of a keyed node's identity.
@@ -82,8 +83,8 @@ pub(crate) struct HeaderRecord<T: ?Sized> {
     pub(crate) parts: T,
 }
 
-/// A node's header, whatever its parts, as the engine reaches it.
-pub(crate) type Header = HeaderRecord<dyn HeaderTail>;
+/// A node, whatever its parts, as the engine reaches it: its header, whose parts answer through their vtable.
+pub(crate) type Header = HeaderRecord<dyn AnyNode>;
 
 /// Where a node's chain of single parents begins: a write there may go unframed (spec §7.2, Framing).
 pub(crate) enum Chain {
@@ -395,10 +396,12 @@ impl Header {
 }
 
 impl Header {
+    #[inline]
     pub(crate) fn phase(&self) -> u32 {
         self.phase.load(Ordering::SeqCst)
     }
 
+    #[inline]
     pub(crate) fn is_ghost(&self) -> bool {
         self.phase() & phase::GHOST != 0
     }

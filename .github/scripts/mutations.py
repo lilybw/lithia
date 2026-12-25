@@ -1484,8 +1484,8 @@ MUTATIONS: list[Mutation] = [
     Mutation(
         "O3", "An emit of a node's own value not compared by the node's `equals`, as a returned value is (spec §3.6, §6.4)",
         "crates/lithia/src/engine/graph/node.rs",
-        "        compare(&self.header, self.body.value(), None, next, equals.as_ref())\n",
-        "        let _ = equals;\n        compare(&self.header, self.body.value(), None, next, None)\n",
+        "        compare(header, self.body.value(), None, next, equals.as_ref())\n",
+        "        let _ = equals;\n        compare(header, self.body.value(), None, next, None)\n",
         "edge", "a_node_emit_equal_to_the_value_changes_nothing",
     ),
     Mutation(

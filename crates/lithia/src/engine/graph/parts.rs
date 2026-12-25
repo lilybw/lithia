@@ -16,9 +16,11 @@ use crate::engine::graph::keyed::{self, Key};
 use crate::engine::graph::node::{BodyAndComparator, BodySlot, Node, Parents, TypedNodeRef, WeakNodeRef};
 use crate::engine::graph::outputs::OutputCells;
 use crate::engine::graph::scheduling::{RunSchedule, SchedulingState, SchedulingStateRecord};
+use crate::engine::lifetime::drops;
 use crate::engine::lifetime::handles::SharedLease;
 use crate::engine::sync::{Mutex, MutexGuard};
 use crate::engine::value_cell::ValueCell;
+use tokio::runtime::Handle;
 
 /// A part a node may have or lack: `PartPresent` holds it, `PartAbsent` takes no bytes, and a part of the syntax that
 /// holds itself, as `InputEdges` does, is present by its type; constant per type. `let edges = tail.inputs.get();`
@@ -364,16 +366,24 @@ pub(crate) struct AsyncBlock {
     pub(crate) lease: Mutex<Option<SharedLease>>,
 }
 
-/// The parts that end a node's header, its scheduling lock last: those of the syntax that hold no value, and the parts
-/// that follow them (spec §5, §11.4 step 1).
-pub(crate) struct HeaderParts<Chroma: ChromaPart, Inputs: InputsPart, Outputs, Keyed, Writes, RunState> {
+/// The parts that end a node's header, one parameter per part of `node!`'s syntax, with the parts that follow from
+/// them, its scheduling lock last (spec §4.5, §5, §11.4 step 1).
+pub(crate) struct HeaderParts<
+    Chroma: ChromaPart,
+    Inputs: InputsPart,
+    Outputs: OutputsPart,
+    Body: BodyPart,
+    Keyed: KeyedPart,
+> {
     pub(crate) inputs: Inputs,
     pub(crate) outputs: Outputs,
     pub(crate) keyed: Keyed,
-    pub(crate) write_targets: Writes,
+    pub(crate) write_targets: Body::WriteTargets,
     pub(crate) block: Chroma::Block<Inputs>,
+    /// Its value, its comparator and the code it runs, if it has a body.
+    pub(crate) body: Body,
     /// The node's scheduling lock, whose state ends in its run state.
-    pub(crate) scheduling: Mutex<SchedulingStateRecord<RunState>>,
+    pub(crate) scheduling: Mutex<SchedulingStateRecord<Body::RunState>>,
 }
 
 /// The parts that end a header, whichever they are: what `Header` reaches them through.
@@ -395,17 +405,13 @@ pub(crate) trait HeaderTail: Send + Sync + 'static {
     fn block(&self) -> Option<&AsyncBlock>;
     /// A keyed node's key (spec §10.1, Keyed nodes).
     fn keyed(&self) -> Option<&KeyAndCapturedInputs>;
+    /// Releases what a freed node's parts hold that may carry user drop glue, the body last, which takes `runtime`
+    /// (spec §10.3).
+    fn free(&mut self, runtime: Option<Handle>);
 }
 
-impl<Chroma, Inputs, Outputs, Keyed, Writes, RunState> HeaderTail
-    for HeaderParts<Chroma, Inputs, Outputs, Keyed, Writes, RunState>
-where
-    Chroma: ChromaPart,
-    Inputs: InputsPart,
-    Outputs: OutputsPart,
-    Keyed: KeyedPart,
-    Writes: OptionalPart<WriteTargets> + Sync,
-    RunState: OptionalPart<RunSchedule>,
+impl<Chroma: ChromaPart, Inputs: InputsPart, Outputs: OutputsPart, Body: BodyPart, Keyed: KeyedPart> HeaderTail
+    for HeaderParts<Chroma, Inputs, Outputs, Body, Keyed>
 {
     #[inline]
     fn scheduling(&self) -> &Mutex<SchedulingState> {
@@ -424,12 +430,12 @@ where
 
     #[inline]
     fn has_body(&self) -> bool {
-        RunState::is_present()
+        <Body::RunState as OptionalPart<RunSchedule>>::is_present()
     }
 
     #[inline]
     fn body_is_sync(&self) -> bool {
-        Chroma::SYNC && RunState::is_present()
+        Chroma::SYNC && <Body::RunState as OptionalPart<RunSchedule>>::is_present()
     }
 
     #[inline]
@@ -455,6 +461,32 @@ where
     #[inline]
     fn keyed(&self) -> Option<&KeyAndCapturedInputs> {
         self.keyed.get()
+    }
+
+    fn free(&mut self, runtime: Option<Handle>) {
+        if let Some(value) = self.body.value().replace(None) {
+            drops::drop_value(value, runtime.as_ref());
+        }
+        let (equals, code): (Option<Equals<Body::Value>>, BodySlot<Body::Value>) = self.body.take_all();
+        // Key, kept inputs and a closure comparator may carry user drop glue, which teardown never runs inline.
+        if let Some(equals) = equals {
+            equals.release(runtime.as_ref());
+        }
+        if let Some(keyed) = self.keyed.get_mut() {
+            if let Some(key) = keyed.key.take() {
+                drops::drop_later(key, runtime.as_ref());
+            }
+            if let Some(captured) = keyed.captured.get_mut().take() {
+                captured.release(runtime.as_ref());
+            }
+        }
+        // The body last, which most nodes that need their runtime defer: it hands the handle on to its parcel. A
+        // run holds a clone of it only during a poll, which holds the node too, so here it is the body's last
+        // reference.
+        match code {
+            Some(code) => drops::drop_later_taking(code, runtime),
+            None => drop(runtime),
+        }
     }
 }
 
@@ -489,7 +521,7 @@ impl<Chroma: ChromaPart, Inputs: InputsPart, Outputs: OutputsPart, Body: BodyPar
             "lithia: write targets for a node without a body"
         );
         debug_assert!(Outputs::is_present() || outputs.is_empty(), "lithia: outputs for a node without the part");
-        let parts: HeaderParts<Chroma, Inputs, Outputs, Keyed, Body::WriteTargets, Body::RunState> = HeaderParts {
+        let parts: HeaderParts<Chroma, Inputs, Outputs, Body, Keyed> = HeaderParts {
             inputs: OptionalPart::made(|| inputs),
             outputs: OptionalPart::made(|| NamedOutputs { own: AtomicBitsCell::new(Stamp::NONE), cells: outputs }),
             keyed: OptionalPart::made(|| match keyed {
@@ -498,13 +530,13 @@ impl<Chroma: ChromaPart, Inputs: InputsPart, Outputs: OutputsPart, Body: BodyPar
             }),
             write_targets: OptionalPart::made(|| WriteTargets(write_targets)),
             block: OptionalPart::made(|| AsyncBlock { lease: Mutex::new(lease) }),
+            body: Body::new(value, body, equals),
             scheduling: Mutex::new(SchedulingStateRecord::new(
                 creation_undelivered,
                 OptionalPart::made(RunSchedule::new),
             )),
         };
-        let node: Arc<Self> =
-            Arc::new(Node { body: Body::new(value, body, equals), header: HeaderRecord::new(init, parts) });
+        let node: Arc<Self> = Arc::new(HeaderRecord::new(init, parts));
         node
     }
 }

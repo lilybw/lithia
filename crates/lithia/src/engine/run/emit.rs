@@ -13,7 +13,7 @@ use crate::api::options::Equals;
 use crate::engine::graph::header::{Header, phase};
 use crate::engine::graph::ids::Stamp;
 use crate::engine::graph::node::{
-    AnyNode, CommitOrigin, Comparison, Displaced, DisplacedOwn, LandedOutputs, NodeRef, RunComparator, compare, land,
+    CommitOrigin, Comparison, Displaced, DisplacedOwn, LandedOutputs, NodeRef, RunComparator, compare, land,
     land_outputs,
 };
 use crate::engine::graph::outputs::{
@@ -171,7 +171,7 @@ fn is_current(header: &Header, run: &RunControl) -> bool {
 /// current one, so a superseded run's items are discarded, and so are a block's that a keyed refresh replaced while
 /// they were compared; `None` then, with the items left to the caller (spec §7.3 item 4, §8).
 fn write_items<Items, Compared, Landed>(
-    node: &dyn AnyNode,
+    node: &Header,
     run: &RunControl,
     items: &mut Items,
     compare: impl FnOnce(&Items) -> Compared,

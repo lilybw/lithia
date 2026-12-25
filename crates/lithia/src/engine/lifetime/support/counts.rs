@@ -9,7 +9,7 @@ use std::sync::atomic::Ordering;
 
 use crate::engine::graph::header::Header;
 
-use crate::engine::graph::node::{AnyNode, ChangeSender, NodeRef, WeakNodeRef};
+use crate::engine::graph::node::{ChangeSender, NodeRef, WeakNodeRef};
 
 use crate::engine::graph::scheduling::SchedulingLockGuard;
 use crate::engine::lifetime::support::flags::{BLOCKS, BY_CREATOR, INFLIGHT, LOOPED, SUPPORTED};
@@ -263,7 +263,7 @@ pub(crate) fn is_held(header: &Header) -> bool {
 }
 
 /// Warns if support keeps the node running as a memo that nothing reads; for when it loses a reader.
-pub(crate) fn check_unread(node: &dyn AnyNode) {
+pub(crate) fn check_unread(node: &Header) {
     let header: &Header = node.header();
     // A node support cannot hold is never such a memo, and is answered without a lock (spec §10.1).
     if !header.lifetime.supportable {
@@ -275,7 +275,7 @@ pub(crate) fn check_unread(node: &dyn AnyNode) {
 }
 
 /// The site of a memo that support keeps running though nothing reads it, for the warning.
-pub(super) fn unread(node: &dyn AnyNode) -> Option<&'static crate::Site> {
+pub(super) fn unread(node: &Header) -> Option<&'static crate::Site> {
     let header: &Header = node.header();
     if node.is_effect()
         || !header.write_targets().is_empty()

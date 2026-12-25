@@ -241,9 +241,7 @@ impl GivenKey {
 
 /// A reclaimed node, typed: the lookup matched its value type.
 pub(crate) fn typed<K: NodeValue>(node: NodeRef) -> TypedNodeRef<K> {
-    let mut slot: Option<TypedNodeRef<K>> = None;
-    node.into_typed_slot(&mut slot);
-    match slot {
+    match crate::engine::graph::node::typed::<K>(&node) {
         Some(node) => node,
         None => unreachable!("lithia: a reclaimed node of the wrong value type"),
     }

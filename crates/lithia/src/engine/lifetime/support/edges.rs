@@ -7,9 +7,10 @@
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
 
-use crate::engine::graph::header::Header;
+use crate::engine::graph::header::{Header, HeaderRecord};
 
 use crate::engine::graph::node::{NodeRef, WeakNodeRef};
+use crate::engine::graph::parts::HeaderTail;
 
 use crate::engine::graph::scheduling::{LetGo, SchedulingLockGuard};
 use crate::engine::lifetime::op::Operation;
@@ -78,11 +79,11 @@ pub(crate) fn add_writer(node: &NodeRef, targets: &[NodeRef]) {
 }
 
 /// Takes back a writer's edges as it is freed: its targets lose its support.
-pub(crate) fn writer_freed(header: &Header, registered: bool) {
-    if !registered || flags_of(header) & SUPPORTED == 0 {
+pub(crate) fn writer_freed<T: ?Sized + HeaderTail>(header: &HeaderRecord<T>, registered: bool) {
+    if !registered || header.lifetime.support_flags.load(Ordering::SeqCst) & SUPPORTED == 0 {
         return;
     }
-    for target in header.write_targets().iter().filter_map(WeakNodeRef::upgrade) {
+    for target in header.parts.write_targets().iter().filter_map(WeakNodeRef::upgrade) {
         add(&target.header().lifetime.support_edges, -1);
         crate::engine::lifetime::op::count_falls(1);
         settle_later(target, true);

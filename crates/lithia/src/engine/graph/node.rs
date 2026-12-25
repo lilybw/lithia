@@ -23,19 +23,19 @@ use crate::engine::graph::ids::Stamp;
 use crate::engine::graph::outputs::{
     AnyOutput, AnyValue, DisplacedOutputs, Emit, Emits, EmitsThatDiffer, land_together,
 };
-use crate::engine::graph::parts::{BodyPart, ChromaPart, HeaderParts, InputsPart, KeyedPart, OutputsPart};
+use crate::engine::graph::parts::{BodyPart, ChromaPart, HeaderParts, HeaderTail, InputsPart, KeyedPart, OutputsPart};
 use crate::engine::graph::sub_nodes::SubNodesChanged;
 use crate::engine::run::control::RunControl;
 use crate::{NodeValue, Ref};
 
-/// Strong, type-erased reference to a node.
-pub(crate) type NodeRef = Arc<dyn AnyNode>;
+/// Strong, type-erased reference to a node: its header's fields are read in place, its parts through their vtable.
+pub(crate) type NodeRef = Arc<Header>;
 /// Weak, type-erased reference to a node.
-pub(crate) type WeakNodeRef = Weak<dyn AnyNode>;
+pub(crate) type WeakNodeRef = Weak<Header>;
 /// Strong reference to a node of a known value type, whatever its parts.
-pub(crate) type TypedNodeRef<K> = Arc<dyn TypedNode<K>>;
+pub(crate) type TypedNodeRef<K> = Arc<HeaderRecord<dyn TypedNode<K>>>;
 /// Weak reference to a node of a known value type, whatever its parts.
-pub(crate) type WeakTypedNodeRef<K> = Weak<dyn TypedNode<K>>;
+pub(crate) type WeakTypedNodeRef<K> = Weak<HeaderRecord<dyn TypedNode<K>>>;
 /// A node's parents, once each, in id order.
 pub(crate) type Parents = Vec<NodeRef>;
 /// A node's children, once each; inline while few.
@@ -76,23 +76,18 @@ pub(crate) struct BodyAndComparator<K: NodeValue> {
     pub(crate) equals: Option<Equals<K>>,
 }
 
-/// The record of any node: one parameter per part of `node!`'s syntax, its value type the body's; type-erased behind
-/// every handle. Its `Drop`, which frees it, is `lifetime::teardown`'s (spec §4.5, §5).
-pub(crate) struct Node<Chroma: ChromaPart, Inputs: InputsPart, Outputs: OutputsPart, Body: BodyPart, Keyed: KeyedPart> {
-    /// Its value, its comparator and the code it runs, if it has a body.
-    pub(crate) body: Body,
-    /// The state every node shares, ending in the parts of its syntax (spec §5).
-    #[allow(clippy::type_complexity)] // the record's own parameters, and the two the body decides
-    pub(crate) header: HeaderRecord<HeaderParts<Chroma, Inputs, Outputs, Keyed, Body::WriteTargets, Body::RunState>>,
-}
+/// The record of any node: its header, which ends in one parameter per part of `node!`'s syntax, its value type the
+/// body's; type-erased behind every handle. Its `Drop`, which frees it, is `lifetime::teardown`'s (spec §4.5, §5).
+pub(crate) type Node<Chroma, Inputs, Outputs, Body, Keyed> =
+    HeaderRecord<HeaderParts<Chroma, Inputs, Outputs, Body, Keyed>>;
 
-/// Operations the scheduler needs on a node of any value type and parts.
-pub(crate) trait AnyNode: Send + Sync + 'static {
-    fn header(&self) -> &Header;
+/// The parts of a node of any value type, and the operations the scheduler needs on them; one that needs the rest of
+/// the node is given its header.
+pub(crate) trait AnyNode: HeaderTail + std::any::Any {
     /// Whether its value type is `()`: it is an effect.
     fn is_effect(&self) -> bool;
-    /// Spawns a run task on the node's runtime.
-    fn spawn_run(self: Arc<Self>);
+    /// The function that spawns a run task of a node with these parts on the node's runtime.
+    fn run_spawner(&self) -> fn(NodeRef);
     /// Runs the next run of a node whose body is synchronous here, as a plain call: borrows `node`, this node, takes
     /// over `weak`, and uses what the run before `passed_on`, leaving its own (spec §10.1, §11.4 step 4).
     fn run_here(&self, node: &NodeRef, weak: WeakNodeRef, passed_on: &mut BackToBackRuns);
@@ -103,18 +98,24 @@ pub(crate) trait AnyNode: Send + Sync + 'static {
     /// Its body, as `Any`: a node with a body's is a `BodyAndValue<K>`, which its runs reach.
     fn typed_any(&self) -> &(dyn std::any::Any + Send + Sync);
     /// Compares `next`, emitted as its own value, with the current one by `equals`, its run's comparator (spec §6.4).
-    fn compare_own(&self, next: &AnyValue, equals: &RunComparator) -> Comparison;
+    fn compare_own(&self, header: &Header, next: &AnyValue, equals: &RunComparator) -> Comparison;
     /// Lands `next`, compared so, as an item of `run`, under the write lock; whether it changed the value, and what
     /// it displaced, to drop after the lock.
-    fn land_own(&self, next: AnyValue, comparison: Comparison, run: &RunControl) -> (bool, DisplacedOwn);
+    fn land_own(
+        &self,
+        header: &Header,
+        next: AnyValue,
+        comparison: Comparison,
+        run: &RunControl,
+    ) -> (bool, DisplacedOwn);
     /// Drops the value where the `disposed` option says so, and the code.
-    fn release_payload(&self);
-    /// Puts the node, typed, into `slot` if `slot` is an `Option<TypedNodeRef<K>>` of its value type `K`; a keyed
-    /// creation's reclaim recovers the value type so, whatever the node's parts.
-    fn into_typed_slot(self: Arc<Self>, slot: &mut dyn std::any::Any);
+    fn release_payload(&self, header: &Header);
+    /// Puts `node`, this node, typed, into `slot` if `slot` is an `Option<TypedNodeRef<K>>` of its value type `K`; a
+    /// keyed creation's reclaim recovers the value type so, whatever the node's parts.
+    fn fill_typed_slot(&self, node: &NodeRef, slot: &mut dyn std::any::Any);
 }
 
-/// A node of value type `K`, whatever its parts: what a handle holds.
+/// The parts of a node of value type `K`, whichever they are: what a handle's reference ends in.
 pub(crate) trait TypedNode<K: NodeValue>: AnyNode {
     fn value(&self) -> &ValueCell<K>;
     /// The current comparator, if the node has one.
@@ -126,8 +127,118 @@ pub(crate) trait TypedNode<K: NodeValue>: AnyNode {
     fn code(&self) -> Option<&Mutex<BodyAndComparator<K>>>;
 }
 
+impl Header {
+    /// The node's header: the node itself, as the engine reaches it.
+    #[inline]
+    pub(crate) fn header(&self) -> &Header {
+        self
+    }
+
+    /// Whether its value type is `()`: it is an effect.
+    #[inline]
+    pub(crate) fn is_effect(&self) -> bool {
+        self.parts.is_effect()
+    }
+
+    /// Spawns a run task on the node's runtime.
+    pub(crate) fn spawn_run(self: Arc<Self>) {
+        let spawn: fn(NodeRef) = self.parts.run_spawner();
+        spawn(self);
+    }
+
+    /// Runs the next run of a node whose body is synchronous here, as a plain call (spec §10.1, §11.4 step 4).
+    #[inline]
+    pub(crate) fn run_here(&self, node: &NodeRef, weak: WeakNodeRef, passed_on: &mut BackToBackRuns) {
+        self.parts.run_here(node, weak, passed_on);
+    }
+
+    /// Whether it holds an async source block that has not started, and that no write has overtaken (spec §8).
+    pub(crate) fn has_unstarted_block(&self) -> bool {
+        self.parts.has_unstarted_block()
+    }
+
+    /// Calls `land` while its code and run id cannot be swapped: under its code's lock, where it has a body (spec §8).
+    pub(crate) fn while_code_is_held(&self, land: &mut dyn FnMut()) {
+        self.parts.while_code_is_held(land);
+    }
+
+    /// Its body, as `Any`: a node with a body's is a `BodyAndValue<K>`, which its runs reach.
+    #[inline]
+    pub(crate) fn typed_any(&self) -> &(dyn std::any::Any + Send + Sync) {
+        self.parts.typed_any()
+    }
+
+    /// Compares `next`, emitted as its own value, with the current one by `equals`, its run's comparator (spec §6.4).
+    pub(crate) fn compare_own(&self, next: &AnyValue, equals: &RunComparator) -> Comparison {
+        self.parts.compare_own(self, next, equals)
+    }
+
+    /// Lands `next`, compared so, as an item of `run`, under the write lock; whether it changed the value, and what
+    /// it displaced, to drop after the lock.
+    pub(crate) fn land_own(&self, next: AnyValue, comparison: Comparison, run: &RunControl) -> (bool, DisplacedOwn) {
+        self.parts.land_own(self, next, comparison, run)
+    }
+
+    /// Drops the value where the `disposed` option says so, and the code.
+    pub(crate) fn release_payload(&self) {
+        self.parts.release_payload(self);
+    }
+}
+
+/// `node`, typed, if `K` is its value type; a keyed creation's reclaim recovers the value type so.
+pub(crate) fn typed<K: NodeValue>(node: &NodeRef) -> Option<TypedNodeRef<K>> {
+    let mut slot: Option<TypedNodeRef<K>> = None;
+    node.parts.fill_typed_slot(node, &mut slot);
+    slot
+}
+
+/// `node` as the record that ends in the parts `Parts`, if those are its parts.
+#[allow(unsafe_code)]
+fn with_parts<Parts: AnyNode>(node: &NodeRef) -> Option<Arc<HeaderRecord<Parts>>> {
+    let parts: &dyn std::any::Any = &node.parts;
+    if !parts.is::<Parts>() {
+        return None;
+    }
+    let record: *const HeaderRecord<Parts> = Arc::into_raw(node.clone()).cast();
+    // SAFETY: the record's parts are a `Parts`, so `node`'s allocation was made as an `Arc<HeaderRecord<Parts>>` and
+    // erased since. The cast drops the pointer's vtable and nothing else, as `Arc::downcast` does.
+    Some(unsafe { Arc::from_raw(record) })
+}
+
+impl<K: NodeValue> HeaderRecord<dyn TypedNode<K>> {
+    /// The node's header: the node itself, as the engine reaches it.
+    #[inline]
+    pub(crate) fn header(&self) -> &Header {
+        self
+    }
+
+    #[inline]
+    pub(crate) fn value(&self) -> &ValueCell<K> {
+        self.parts.value()
+    }
+
+    /// The current comparator, if the node has one.
+    #[inline]
+    pub(crate) fn comparator(&self) -> Option<Equals<K>> {
+        self.parts.comparator()
+    }
+
+    /// Takes a reclaiming creation's comparator if the node has one; returns what it replaced, or the new one
+    /// unused (spec §10.1, Keyed nodes).
+    #[inline]
+    pub(crate) fn adopt_equals(&self, equals: Option<Equals<K>>) -> Option<Equals<K>> {
+        self.parts.adopt_equals(equals)
+    }
+
+    /// Its code and comparator, behind the lock a run start takes once, for a node with a body.
+    #[inline]
+    pub(crate) fn code(&self) -> Option<&Mutex<BodyAndComparator<K>>> {
+        self.parts.code()
+    }
+}
+
 impl<Chroma: ChromaPart, Inputs: InputsPart, Outputs: OutputsPart, Body: BodyPart, Keyed: KeyedPart>
-    TypedNode<Body::Value> for Node<Chroma, Inputs, Outputs, Body, Keyed>
+    TypedNode<Body::Value> for HeaderParts<Chroma, Inputs, Outputs, Body, Keyed>
 {
     #[inline]
     fn value(&self) -> &ValueCell<Body::Value> {
@@ -150,22 +261,26 @@ impl<Chroma: ChromaPart, Inputs: InputsPart, Outputs: OutputsPart, Body: BodyPar
     }
 }
 
-impl<Chroma: ChromaPart, Inputs: InputsPart, Outputs: OutputsPart, Body: BodyPart, Keyed: KeyedPart> AnyNode
-    for Node<Chroma, Inputs, Outputs, Body, Keyed>
-{
-    #[inline]
-    fn header(&self) -> &Header {
-        &self.header
-    }
+/// Spawns a run task of `node`, whose value type is `K`, on its runtime; the task holds it weakly.
+fn spawn_run<K: NodeValue>(node: NodeRef) {
+    let runtime: Option<Handle> = node.runtime().cloned();
+    let weak: WeakNodeRef = Arc::downgrade(&node);
+    let future: crate::engine::run::future::RunFuture<K> = crate::engine::run::future::RunFuture::new(weak, &node);
+    drop(node);
+    crate::engine::exec::spawn::spawn(runtime.as_ref(), future, crate::engine::exec::spawn::RuntimeOrphan::Drop);
+}
 
+impl<Chroma: ChromaPart, Inputs: InputsPart, Outputs: OutputsPart, Body: BodyPart, Keyed: KeyedPart> AnyNode
+    for HeaderParts<Chroma, Inputs, Outputs, Body, Keyed>
+{
     #[inline]
     fn is_effect(&self) -> bool {
         TypeId::of::<Body::Value>() == TypeId::of::<()>()
     }
 
-    fn into_typed_slot(self: Arc<Self>, slot: &mut dyn std::any::Any) {
+    fn fill_typed_slot(&self, node: &NodeRef, slot: &mut dyn std::any::Any) {
         if let Some(slot) = slot.downcast_mut::<Option<TypedNodeRef<Body::Value>>>() {
-            *slot = Some(self);
+            *slot = with_parts::<Self>(node).map(|node: Arc<HeaderRecord<Self>>| -> TypedNodeRef<Body::Value> { node });
         }
     }
 
@@ -174,24 +289,30 @@ impl<Chroma: ChromaPart, Inputs: InputsPart, Outputs: OutputsPart, Body: BodyPar
         &self.body
     }
 
-    fn compare_own(&self, next: &AnyValue, equals: &RunComparator) -> Comparison {
+    fn compare_own(&self, header: &Header, next: &AnyValue, equals: &RunComparator) -> Comparison {
         let Some(next) = next.downcast_ref::<Body::Value>() else {
             panic!("lithia: an emit of a node's own value has the wrong type");
         };
         let Some(equals) = equals.downcast_ref::<Option<Equals<Body::Value>>>() else {
             unreachable!("lithia: a run compares its node's values with another node's comparator");
         };
-        compare(&self.header, self.body.value(), None, next, equals.as_ref())
+        compare(header, self.body.value(), None, next, equals.as_ref())
     }
 
-    fn land_own(&self, next: AnyValue, comparison: Comparison, run: &RunControl) -> (bool, DisplacedOwn) {
+    fn land_own(
+        &self,
+        header: &Header,
+        next: AnyValue,
+        comparison: Comparison,
+        run: &RunControl,
+    ) -> (bool, DisplacedOwn) {
         // The emit made its box, and nothing else holds it.
         let Some(next) = next.downcast::<Body::Value>().ok().and_then(Arc::into_inner) else {
             unreachable!("lithia: an emitted value compared, and shared before it landed");
         };
         let mut displaced: Displaced<Body::Value> = Displaced::default();
         let changed: bool =
-            land(&self.header, self.body.value(), next, comparison, CommitOrigin::Item(run), &mut displaced).is_some();
+            land(header, self.body.value(), next, comparison, CommitOrigin::Item(run), &mut displaced).is_some();
         (changed, Box::new(move |runtime: Option<&Handle>| displaced.release(runtime)))
     }
 
@@ -207,22 +328,15 @@ impl<Chroma: ChromaPart, Inputs: InputsPart, Outputs: OutputsPart, Body: BodyPar
         land();
     }
 
-    fn spawn_run(self: Arc<Self>) {
-        let runtime: Option<Handle> = self.header().runtime().cloned();
-        let weak: Weak<Self> = Arc::downgrade(&self);
-        let weak: WeakNodeRef = weak;
-        let future: crate::engine::run::future::RunFuture<Body::Value> =
-            crate::engine::run::future::RunFuture::new(weak, &self.header);
-        drop(self);
-        crate::engine::exec::spawn::spawn(runtime.as_ref(), future, crate::engine::exec::spawn::RuntimeOrphan::Drop);
+    fn run_spawner(&self) -> fn(NodeRef) {
+        spawn_run::<Body::Value>
     }
 
     fn run_here(&self, node: &NodeRef, weak: WeakNodeRef, passed_on: &mut BackToBackRuns) {
         crate::engine::run::future::run_plain::<Body::Value>(node, weak, passed_on);
     }
 
-    fn release_payload(&self) {
-        let header: &Header = &self.header;
+    fn release_payload(&self, header: &Header) {
         if header.shape.ghost_fails()
             && let Some(value) = self.body.value().replace(None)
         {
@@ -575,7 +689,6 @@ mod tests {
             "async derived {} (+{arc})",
             size_of::<Node<chroma::Async, InputEdges, NoOutputs, BodyAndValue<u64>, NotKeyed>>()
         );
-        println!("Header core {}", size_of::<crate::engine::graph::header::HeaderRecord<()>>());
         println!("SchedRecord<PartAbsent> {}", size_of::<SchedulingStateRecord<PartAbsent>>());
         println!(
             "SchedRecord<PartPresent<RunSchedule>> {}",
