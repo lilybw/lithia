@@ -23,11 +23,11 @@ use crate::engine::run::control::RunControl;
 use crate::engine::sync::MutexGuard;
 use crate::engine::value_cell::ValueCell;
 
-/// Where the emits of a body being polled or called go.
+/// Where the emits of a body being polled or called go; an emit takes a copy before any comparator runs.
+#[derive(Clone)]
 enum EmitTarget {
-    /// A run of a node: each emit commits to it, unless the run was superseded; `emitted` once one was made since the
-    /// target was entered, whether or not it changed a value.
-    Run { node: NodeRef, run: Arc<RunControl>, own_value: OwnValueEmits, emitted: bool },
+    /// A run of a node: each emit commits to it, unless the run was superseded.
+    Run { node: NodeRef, run: Arc<RunControl>, own_value: OwnValueEmits },
     /// A source host-node's body run at its creation, before the node exists: emits land in its outputs' cells, and
     /// those of its own value in `own`, where the body emits it.
     Creation { outputs: OutputCells, own: Option<Arc<dyn AnyOutput>> },
@@ -50,12 +50,8 @@ const ANOTHER_BODYS_NODE: &str = "lithia: `emit` of another body's node";
 struct DirectedEmits {
     target: EmitTarget,
     closures: u32,
-}
-
-/// What an emit commits to, taken out of the thread's targets before any comparator runs.
-enum EmitDestination {
-    Run(NodeRef, Arc<RunControl>, OwnValueEmits),
-    Creation(OutputCells, Option<Arc<dyn AnyOutput>>),
+    /// Whether the body has emitted since its target was entered, whether or not a value changed.
+    emitted: bool,
 }
 
 crate::engine::sync::thread_local! {
@@ -71,7 +67,7 @@ pub(crate) struct EmitCollector(PhantomData<*const ()>);
 impl EmitCollector {
     /// Directs the emits of a run of `node` to it; those of its own value as `own_value` says.
     pub(crate) fn run(node: NodeRef, run: Arc<RunControl>, own_value: OwnValueEmits) -> EmitCollector {
-        EmitCollector::enter(EmitTarget::Run { node, run, own_value, emitted: false })
+        EmitCollector::enter(EmitTarget::Run { node, run, own_value })
     }
 
     /// Directs the emits of a source host-node's creation run to its outputs' cells, `outputs`, and those of its own
@@ -81,7 +77,8 @@ impl EmitCollector {
     }
 
     fn enter(target: EmitTarget) -> EmitCollector {
-        let entered: DirectedEmits = DirectedEmits { target, closures: crate::engine::context::closure_depth() };
+        let entered: DirectedEmits =
+            DirectedEmits { target, closures: crate::engine::context::closure_depth(), emitted: false };
         TARGETS.with(|targets: &RefCell<Vec<DirectedEmits>>| targets.borrow_mut().push(entered));
         EmitCollector(PhantomData)
     }
@@ -89,7 +86,7 @@ impl EmitCollector {
     /// Whether the body has emitted since the sink was entered, whether or not a value changed (spec §7.3 item 4).
     pub(crate) fn emitted(&self) -> bool {
         TARGETS.with(|targets: &RefCell<Vec<DirectedEmits>>| {
-            matches!(targets.borrow().last(), Some(DirectedEmits { target: EmitTarget::Run { emitted: true, .. }, .. }))
+            targets.borrow().last().is_some_and(|body: &DirectedEmits| body.emitted)
         })
     }
 }
@@ -112,16 +109,14 @@ pub(crate) fn emit(own: Option<AnyValue>, mut emits: Emits) {
         targets.borrow().last().map_or(0, |body: &DirectedEmits| body.closures)
     });
     crate::engine::context::assert_no_closure_since(outside, "`emit`");
-    let destination: Option<EmitDestination> =
-        TARGETS.with(|targets: &RefCell<Vec<DirectedEmits>>| match &mut targets.borrow_mut().last_mut()?.target {
-            EmitTarget::Run { node, run, own_value, emitted } => {
-                *emitted = true;
-                Some(EmitDestination::Run(node.clone(), run.clone(), own_value.clone()))
-            }
-            EmitTarget::Creation { outputs, own } => Some(EmitDestination::Creation(outputs.clone(), own.clone())),
-        });
-    match destination {
-        Some(EmitDestination::Run(node, run, own_value)) => {
+    let target: Option<EmitTarget> = TARGETS.with(|targets: &RefCell<Vec<DirectedEmits>>| {
+        let mut targets: std::cell::RefMut<'_, Vec<DirectedEmits>> = targets.borrow_mut();
+        let body: &mut DirectedEmits = targets.last_mut()?;
+        body.emitted = true;
+        Some(body.target.clone())
+    });
+    match target {
+        Some(EmitTarget::Run { node, run, own_value }) => {
             let own: Option<(AnyValue, RunComparator)> = match (own, own_value) {
                 (Some(value), OwnValueEmits::ComparedBy(equals)) => Some((value, equals)),
                 (Some(_), OwnValueEmits::No) => panic!("{ANOTHER_BODYS_NODE}"),
@@ -129,7 +124,7 @@ pub(crate) fn emit(own: Option<AnyValue>, mut emits: Emits) {
             };
             commit(&node, &run, own, emits);
         }
-        Some(EmitDestination::Creation(outputs, own_cell)) => {
+        Some(EmitTarget::Creation { outputs, own: own_cell }) => {
             assert!(own.is_none() || own_cell.is_some(), "{ANOTHER_BODYS_NODE}");
             let own: Option<(AnyValue, Arc<dyn AnyOutput>)> = own.zip(own_cell);
             // Compared before any output lands, as they are with one another (spec §3.7 rule 2).
