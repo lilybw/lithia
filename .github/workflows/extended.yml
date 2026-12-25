@@ -270,6 +270,9 @@ jobs:
         with:
           key: mutations
 
+      - name: Each kept mutation compiles
+        run: python3 .github/scripts/mutations.py --compiles --all
+
       - name: Each kept mutation fails the test named for it
         run: python3 .github/scripts/mutations.py
 

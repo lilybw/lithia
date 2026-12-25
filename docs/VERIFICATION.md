@@ -14,7 +14,7 @@ commands to run them, and [`known_bugs.md`](known_bugs.md) lists what they have 
 | Edge-case tests, one module per area, and the random differential test | `crates/test/tests/edge` | `ci.yml` |
 | Loom models of the real engine, one module per area | `crates/test/tests/loom` | `ci.yml` at bound 3, `extended.yml` at bound 4 |
 | TLA+ models of scheduling and lifetimes, each against its recorded state count | `docs/tla` | `ci.yml`: the quick tier on every push, the larger models to a depth bound; every model whole on pull requests but the largest, `MCCutKeyed`, which runs in `extended.yml` |
-| Kept mutations, cargo-mutants | `.github/scripts/mutations.py`, `.github/scripts/mutants.py` | `extended.yml`; cargo-mutants weekly, or on given files by a manual run; that each kept mutation still finds its code, `ci.yml` and `check.py`, and that each in a changed file compiles, `ci.yml` and `check.py full` |
+| Kept mutations, cargo-mutants | `.github/scripts/mutations.py`, `.github/scripts/mutants.py` | `extended.yml`; cargo-mutants weekly, or on given files by a manual run; that each kept mutation still finds its code, `ci.yml` and `check.py`, that each new, changed or in a changed file compiles, `ci.yml` and `check.py full`, and that every one does, `extended.yml` |
 | TLA+ spec mutations, each failing its own model | `.github/scripts/tla_mutations.py` | `extended.yml`, on pull requests, nightly and weekly; that each still finds its text, `ci.yml` and `check.py` |
 | Stress runs of every test binary | `.github/scripts/stress.sh` | `extended.yml`, on Linux x86-64 and ARM and macOS |
 | Miri | `extended.yml` | unit tests, validation cases and edge-case tests |
@@ -176,9 +176,9 @@ the test named for it, which must fail; `--list` names them. The copy stays besi
 working tree only the files that differ, so a build of one mutation is never reused for the next run's.
 
 `--check` only looks for each mutation's code, so a replacement that no longer compiles passes it. `--compiles`
-makes each mutation and runs `cargo check` on the crates it edits, under its suite's cfg: those in files that
-differ from the merge base with `origin/research-and-development`, the ids given, or every one with `--all`,
-which takes about 3 minutes on two cores. A mutation of the macro or its parser whose expansion does not compile
+makes each mutation and runs `cargo check` on the crates it edits, under its suite's cfg: the ids given, every one
+with `--all`, as `extended.yml` does, which takes about 3 minutes on two cores, and else those in files that differ
+from the merge base with `origin/research-and-development` and those new or changed in the script since it. A mutation of the macro or its parser whose expansion does not compile
 shows only when its test is run.
 
 - W1–W25, the protocol: W9 and W11–W15 the walk cut-off, W10 the one-step end, W16–W18 the pruning of an

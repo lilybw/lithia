@@ -15,11 +15,13 @@ Usage: mutations.py [--list | --check] [ID ...]. Exits 1 if a mutation that shou
 
 `--check` only looks for each mutation's code. `--compiles [--all | ID ...]` makes each mutation and runs `cargo check`
 on the crates it edits, with no tests run, and exits 1 if one does not compile: the ones given, every one with
-`--all`, and else each in a file that differs from the merge base with `origin/research-and-development`.
+`--all`, and else each in a file that differs from the merge base with `origin/research-and-development`, and each
+whose entry in this script does.
 """
 
 from __future__ import annotations
 
+import ast
 import fcntl
 import os
 import shutil
@@ -2194,14 +2196,31 @@ def compile_errors(mutation: Mutation, copy: Path, target: Path) -> list[str]:
         return errors[:6] or lines[-6:]
 
 
-def changed_files() -> set[str]:
-    """The files that differ from the merge base with the development branch, uncommitted and new ones included."""
-    def git(*args: str) -> str:
-        return subprocess.run(["git", *args], cwd=ROOT, stdout=subprocess.PIPE, text=True, check=True).stdout
+def git(*args: str) -> str:
+    """What `git` prints, run in the workspace."""
+    return subprocess.run(["git", *args], cwd=ROOT, stdout=subprocess.PIPE, text=True, check=True).stdout
 
-    base: str = git("merge-base", "HEAD", DEVELOPMENT_BRANCH).strip()
+
+def changed_files(base: str) -> set[str]:
+    """The files that differ from the commit `base`, uncommitted and new ones included."""
     new: str = git("ls-files", "--others", "--exclude-standard")
     return set(git("diff", "--name-only", base).splitlines()) | set(new.splitlines())
+
+
+def table_entries(script: str) -> dict[str, str]:
+    """Each kept mutation's entry in `script`, this file's text, by id, as parsed: its layout does not count."""
+    found: dict[str, str] = {}
+    for node in ast.walk(ast.parse(script)):
+        if isinstance(node, ast.Call) and isinstance(node.func, ast.Name) and node.func.id == "Mutation":
+            found[str(ast.literal_eval(node.args[0]))] = ast.dump(node)
+    return found
+
+
+def changed_entries(base: str) -> set[str]:
+    """The ids of the kept mutations that are new or differ from their entry in the commit `base`."""
+    script: Path = Path(__file__).resolve()
+    before: dict[str, str] = table_entries(git("show", f"{base}:{script.relative_to(ROOT).as_posix()}"))
+    return {key for key, entry in table_entries(script.read_text()).items() if before.get(key) != entry}
 
 
 @contextmanager
@@ -2227,11 +2246,13 @@ def check_compiles(argv: list[str]) -> int:
     chosen: list[Mutation] = [m for m in MUTATIONS if m.id in ids] if ids else MUTATIONS
     if not argv:
         try:
-            changed: set[str] = changed_files()
+            base: str = git("merge-base", "HEAD", DEVELOPMENT_BRANCH).strip()
         except subprocess.CalledProcessError:
             print(f"no merge base with {DEVELOPMENT_BRANCH}: fetch it, or pass --all or ids", file=sys.stderr)
             return 1
-        chosen = [m for m in MUTATIONS if changed & set(m.edits())]
+        files: set[str] = changed_files(base)
+        edited: set[str] = changed_entries(base)
+        chosen = [m for m in MUTATIONS if m.id in edited or files & set(m.edits())]
     broken: list[str] = []
     if chosen:
         with workspace_copy() as (copy, target):
