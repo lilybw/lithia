@@ -6,6 +6,7 @@
 
 use lithia_ecosystem::ViewKind;
 use lithia_parsing::names::VIEWS;
+use lithia_parsing::syntax::named_ahead;
 use proc_macro2::TokenStream;
 use quote::{ToTokens, quote};
 use syn::parse::{ParseStream, Parser};
@@ -155,8 +156,7 @@ fn visibility_and_groups(input: ParseStream<'_>) -> syn::Result<(Visibility, Vec
 fn groups(input: ParseStream<'_>) -> syn::Result<Vec<Group>> {
     let mut groups: Vec<Group> = Vec::new();
     while !input.is_empty() {
-        let labelled: bool = input.peek(Ident) && input.peek2(Token![:]) && !input.peek2(Token![::]);
-        let view: Option<(ViewKind, Ident)> = match labelled {
+        let view: Option<(ViewKind, Ident)> = match named_ahead(input) {
             true => {
                 let ident: Ident = input.parse()?;
                 let _: Token![:] = input.parse()?;
@@ -191,8 +191,7 @@ fn groups(input: ParseStream<'_>) -> syn::Result<Vec<Group>> {
             break;
         }
         if !input.peek(Token![,]) {
-            let label: bool = input.peek(Ident) && input.peek2(Token![:]) && !input.peek2(Token![::]);
-            return Err(input.error(if label { NO_COMMA } else { NOT_ATTRIBUTES }));
+            return Err(input.error(if named_ahead(input) { NO_COMMA } else { NOT_ATTRIBUTES }));
         }
         let _: Token![,] = input.parse()?;
     }

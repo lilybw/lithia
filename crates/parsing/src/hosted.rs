@@ -15,8 +15,8 @@ use syn::punctuated::Punctuated;
 use syn::{Expr, ExprAsync, ExprClosure, Ident, Token, Type, Visibility};
 
 use crate::diagnostics;
-use crate::input::assign_ahead;
-use crate::syntax::combine;
+use crate::input::{assign_ahead, refuse_assigned};
+use crate::syntax::{combine, named_ahead};
 
 /// An error at `name` if it is `node` or `r#node`, which `what`, a field or an output, may not be named.
 fn refuse_reserved(name: &Ident, what: &str) -> Option<syn::Error> {
@@ -146,7 +146,7 @@ impl HostForm {
 
 /// Whether braces hold what only a struct literal can: `name: value` or `..base`.
 fn struct_like(content: &ParseBuffer<'_>) -> bool {
-    (content.peek(Ident) && content.peek2(Token![:]) && !content.peek2(Token![::])) || content.peek(Token![..])
+    named_ahead(content) || content.peek(Token![..])
 }
 
 /// Whether the input starts a closure this parser reads: `|`, `move |`, `async |` or `async move |`.
@@ -183,11 +183,6 @@ pub(super) fn fields_ahead(input: ParseStream<'_>) -> bool {
     ahead.parse::<Visibility>().is_ok() && named_ahead(&ahead)
 }
 
-/// Whether the input starts `name:`, and not `name::`.
-fn named_ahead(input: ParseStream<'_>) -> bool {
-    input.peek(Ident) && input.peek2(Token![:]) && !input.peek2(Token![::])
-}
-
 /// Whether the input continues with `: Type` and then `,`, braces or nothing, as a typed output does.
 fn output_type_ahead(input: ParseStream<'_>) -> bool {
     let ahead: ParseBuffer<'_> = input.fork();
@@ -196,18 +191,18 @@ fn output_type_ahead(input: ParseStream<'_>) -> bool {
         && (ahead.is_empty() || ahead.peek(Token![,]) || ahead.peek(syn::token::Brace))
 }
 
-/// An output's type after its name, `: Type`, if one is written.
-fn output_type(input: ParseStream<'_>) -> syn::Result<Option<Type>> {
+/// A type after a colon, `: Type`, if one is written; `expected` is the error where none parses, and `::f()` is no type.
+fn type_after_colon(input: ParseStream<'_>, expected: &str) -> syn::Result<Option<Type>> {
     if !input.peek(Token![:]) || input.peek(Token![::]) {
         return Ok(None);
     }
     input.parse::<Token![:]>()?;
-    match input.parse() {
-        Ok(ty) => Ok(Some(ty)),
-        Err(error) => {
-            Err(syn::Error::new(error.span(), "expected the output's type after `:`: `name: Type { init: … }`"))
-        }
-    }
+    input.parse().map(Some).map_err(|error: syn::Error| syn::Error::new(error.span(), expected))
+}
+
+/// An output's type after its name, `: Type`, if one is written.
+fn output_type(input: ParseStream<'_>) -> syn::Result<Option<Type>> {
+    type_after_colon(input, "expected the output's type after `:`: `name: Type { init: … }`")
 }
 
 /// A visibility where none is taken, before a dependency or an option: refused, pointing at it.
@@ -409,16 +404,7 @@ pub(super) fn parse_derived(input: ParseStream<'_>) -> syn::Result<DerivedInput>
 
 /// The node's own type after its parameters, `|x|: T`, if one is written (spec §3.7); `|x| ::f()` is a body.
 fn host_type(input: ParseStream<'_>) -> syn::Result<Option<Type>> {
-    if !input.peek(Token![:]) || input.peek(Token![::]) {
-        return Ok(None);
-    }
-    input.parse::<Token![:]>()?;
-    match input.parse() {
-        Ok(ty) => Ok(Some(ty)),
-        Err(error) => {
-            Err(syn::Error::new(error.span(), "expected the node's own type after `:`: `|x|: T (a, b) { … }`"))
-        }
-    }
+    type_after_colon(input, "expected the node's own type after `:`: `|x|: T (a, b) { … }`")
 }
 
 /// Whether the input starts one output with a visibility or a type, then its body: `pub name: Type { … }`.
@@ -517,6 +503,7 @@ impl Parse for OutputOption {
             input.parse::<Token![:]>()?;
             Some(input.parse()?)
         } else {
+            refuse_assigned(input, &name)?;
             None
         };
         Ok(OutputOption { name, value })

@@ -20,9 +20,7 @@ use super::emitted_pieces::{
     Analysis, analyse, by_reference, capture_take, self_clone, session_begin, session_end, unpack,
 };
 use super::emitting::{node_token, own_token, returned_value_end, returns_nothing};
-use super::hosted::{
-    declarations, declarations_by_kind, never_pending, out_tokens, output_sub_graph, top_stmts, typed_value,
-};
+use super::hosted::{declarations, declarations_by_kind, never_pending, out_tokens, output_sub_graph, typed_value};
 use super::keyed::{KeyArg, detectors, lookup_or_create};
 use super::options::OptionChains;
 use super::reads::DerefReads;
@@ -182,7 +180,8 @@ fn body(
         _ => written.clone(),
     };
     DerefReads::new(&deps.plain_params, paths).visit_expr_mut(&mut body);
-    let never: HashSet<String> = if is_async { HashSet::new() } else { never_pending(&top_stmts(&written)) };
+    let never: HashSet<String> =
+        if is_async { HashSet::new() } else { never_pending(&body_stmts(ungroup_all(&written))) };
     let no_node: Option<&'static str> = target.unit_host().then(|| emit_of_a_unit_host(false));
     let emits_node: bool = lower_emits_expr(&mut body, &EmitTargets { outputs, host, no_node }, key)?;
     let Analysis { names: captured, classes, self_class }: Analysis = analyse(&written);
@@ -412,11 +411,7 @@ fn emitting_call(
     let kind: TokenStream = match (body.is_async, body.by_type) {
         (true, _) => quote!(#lithia::__private::AwaitsReturnedFuture),
         (false, false) => quote!(#lithia::__private::KeepsReturnedValue),
-        (false, true) => quote! {{
-            #[allow(unused_imports)]
-            use #lithia::__private::{DerivedBodyViaFuture as _, DerivedBodyViaValue as _};
-            (&&#lithia::__private::DerivedBodyTarget(&__lithia_body)).__lithia_body_kind()
-        }},
+        (false, true) => body_kind(),
     };
     let (own, out): (TokenStream, Ident) = (own_token(host, holds), node_token());
     let end: TokenStream = returned_value_end(&stmts, &quote!(__lithia_kind.__lithia_returned(&__lithia_body, #out)));
@@ -445,6 +440,17 @@ fn emitting_call(
     }
 }
 
+/// The kind of a body nothing written says is async, by its value's type: a future to await, or any other value to
+/// keep (spec §3.1).
+fn body_kind() -> TokenStream {
+    let lithia: TokenStream = crate::krate::lithia();
+    quote! {{
+        #[allow(unused_imports)]
+        use #lithia::__private::{DerivedBodyViaFuture as _, DerivedBodyViaValue as _};
+        (&&#lithia::__private::DerivedBodyTarget(&__lithia_body)).__lithia_body_kind()
+    }}
+}
+
 /// The creation call of a body nothing written says is async: its closure's value is probed through layered
 /// references, a future to await in an async body, any other value to keep in a synchronous one; a typed field's
 /// type, `holds`, is taken first by a value whose type is still open (spec §3.1, §3.7, §4.5).
@@ -469,11 +475,7 @@ fn by_type_call(
             };
             (&&&#lithia::__private::TypedDerivedBodyTarget(&__lithia_body, #holds)).__lithia_body_kind()
         }},
-        None => quote! {{
-            #[allow(unused_imports)]
-            use #lithia::__private::{DerivedBodyViaFuture as _, DerivedBodyViaValue as _};
-            (&&#lithia::__private::DerivedBodyTarget(&__lithia_body)).__lithia_body_kind()
-        }},
+        None => body_kind(),
     };
     let probe: TokenStream = quote! {
         let __lithia_body = #lithia::__private::as_fn_body(#closure_tokens);

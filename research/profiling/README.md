@@ -124,7 +124,8 @@ earlier results again with the new rules.
 |---|---|
 | `run.py` | the command |
 | `suite/config.py` | default cases and counts, and the phase and kind rules |
-| `suite/build.py` | the engine's checkout, lithia-bench's runner built on it, the machine's lock |
+| `suite/build.py` | the engine's checkout, lithia-bench's runner built on it, the probe crates' manifests, the machine's lock |
+| `suite/valgrind.py` | valgrind's runs, each recorded once, and the runner's command for them |
 | `suite/times.py`, `suite/callgrind.py`, `suite/dhat.py`, `suite/threads.py`, `suite/compile.py`, `suite/layout.py` | the six stages |
 | `suite/summary.py` | shares across cases, the hottest functions, the findings |
 | `suite/report.py`, `suite/svg.py` | the report and its charts |

@@ -166,6 +166,22 @@ NO_SPACE_AFTER: frozenset[str] = frozenset({"(", "[", "&", "#", "!", ".", "::", 
 NO_SPACE_BEFORE: frozenset[str] = frozenset({")", "]", ",", ";", ":", ".", "::", ">", "?"})
 
 
+def group_end(toks: list[Token], i: int, end: int) -> int:
+    """Index past the group whose opening bracket is at `i`, or `end` where nothing before it closes the group."""
+    stack: list[str] = []
+    while i < end:
+        t: Token = toks[i]
+        if t.kind == "punct":
+            if t.text in OPEN:
+                stack.append(OPEN[t.text])
+            elif stack and t.text == stack[-1]:
+                stack.pop()
+                if not stack:
+                    return i + 1
+        i += 1
+    return i
+
+
 @dataclass
 class Rust:
     src_lines: list[str]
@@ -176,19 +192,7 @@ class Rust:
     out: list[str] = field(default_factory=list)
 
     def group_end(self, i: int) -> int:
-        """Index past the group whose opening bracket is at `i`."""
-        stack: list[str] = []
-        while i < len(self.toks):
-            t: Token = self.toks[i]
-            if t.kind == "punct":
-                if t.text in OPEN:
-                    stack.append(OPEN[t.text])
-                elif stack and t.text == stack[-1]:
-                    stack.pop()
-                    if not stack:
-                        return i + 1
-            i += 1
-        return i
+        return group_end(self.toks, i, len(self.toks))
 
     def scan(self, i: int, end: int, stops: str, angles: bool, braces: bool) -> int:
         """Index of the first token in `stops` outside brackets (and generics when `angles`).

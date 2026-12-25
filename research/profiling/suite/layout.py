@@ -22,7 +22,9 @@ from collections import defaultdict
 from pathlib import Path
 
 from .build import held
-from .dhat import sites
+from .build import probe as write_probe
+from .dhat import TOOL, sites
+from .valgrind import record
 
 # The records and handles reported, by name without module paths, with what each is. A pattern matches a
 # whole name; where several types match one, as the stamp record's sizes do, the smallest is reported. A label
@@ -232,24 +234,15 @@ def modules(engine: Path) -> set[str]:
         p.name for p in source.iterdir() if p.is_dir()}
 
 
-def manifest(engine: Path) -> str:
-    return (f'[package]\nname = "lithia-layout-probe"\nversion = "0.0.0"\nedition = "2024"\npublish = false\n\n'
-            f'[workspace]\n\n[lib]\npath = "lib.rs"\n\n[[bin]]\nname = "hold"\npath = "hold.rs"\n\n[dependencies]\n'
-            f'lithia = {{ package = "lithia-core", path = "{(engine / "crates/lithia").as_posix()}" }}\n'
-            'tokio = { version = "1", features = ["full"] }\n')
-
-
 def probe_crate(engine: Path, work: Path) -> tuple[Path, list[str], dict[str, str]]:
     """The probe crate on `engine`, written afresh: its folder, the arguments that name it to cargo, and the
     environment it builds in."""
     probe: Path = work / "layout" / "probe"
     probe.mkdir(parents=True, exist_ok=True)
-    (probe / "Cargo.toml").write_text(manifest(engine), encoding="utf-8", newline="\n")
+    write_probe(probe, "lithia-layout-probe", engine, '[[bin]]\nname = "hold"\npath = "hold.rs"\n\n',
+                'tokio = { version = "1", features = ["full"] }\n')
     (probe / "lib.rs").write_text(PROBE, encoding="utf-8", newline="\n")
     (probe / "hold.rs").write_text(HOLD, encoding="utf-8", newline="\n")
-    lockfile: Path = engine / "Cargo.lock"
-    if lockfile.exists():
-        (probe / "Cargo.lock").write_bytes(lockfile.read_bytes())
     env: dict[str, str] = {**os.environ, "RUSTC_BOOTSTRAP": "1", "CARGO_TARGET_DIR": str(work / "layout" / "target"),
                            "CARGO_INCREMENTAL": "0", "CARGO_PROFILE_RELEASE_DEBUG": "line-tables-only"}
     return probe, ["--manifest-path", str(probe / "Cargo.toml")], env
@@ -293,16 +286,8 @@ def run_held(binary: Path, out: Path, lock: Path | None) -> None:
     """Writes OUT/held-<kind>-<n>.dhat for every kind at both counts, unless already there."""
     for kind in KINDS:
         for n in HELD_COUNTS:
-            target: Path = out / f"held-{kind}-{n}.dhat"
-            if target.exists():
-                continue
-            with held(lock):
-                done: subprocess.CompletedProcess[str] = subprocess.run(
-                    ["valgrind", "--tool=dhat", f"--dhat-out-file={target}", str(binary), kind, str(n)],
-                    capture_output=True, encoding="utf-8")
-            if done.returncode != 0:
-                target.unlink(missing_ok=True)
-                raise RuntimeError(f"DHAT failed holding {kind}:\n{done.stderr[-1500:]}")
+            record(TOOL, "dhat-out-file", out / f"held-{kind}-{n}.dhat", [str(binary), kind, str(n)], lock,
+                   f"DHAT failed holding {kind}")
 
 
 def per_node(out: Path, kind: str) -> dict[str, object]:

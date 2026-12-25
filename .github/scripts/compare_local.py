@@ -29,13 +29,14 @@ import sys
 import webbrowser
 from pathlib import Path
 
+from compare_plot import SYSTEMS
+
 ROOT: Path = Path(__file__).resolve().parents[2]
 MANIFEST: Path = ROOT / "crates/compare/Cargo.toml"
 SOLID: Path = ROOT / "crates/compare/solid"
 # Node runs TypeScript without flags from 22.18.
 NODE: tuple[int, int] = (22, 18)
 COMPARATIVE: Path = ROOT / "docs/comparative"
-SYSTEMS: dict[str, str] = {"linux": "Linux", "macos": "macOS", "windows": "Windows"}
 CHARTS: list[tuple[str, str]] = [
     ("width", "Time per write as more nodes do work"),
     ("throughput", "Nodes computed per second"),
@@ -87,7 +88,7 @@ def solid(out: Path, argv: list[str], tools: tuple[str, str]) -> None:
 
 def machine_name(argv: list[str]) -> str:
     """--machine, or this machine's host name, as a folder name."""
-    given: str = argv[argv.index("--machine") + 1] if "--machine" in argv[:-1] else platform.node()
+    given: str = platform.node() if (named := value(argv, "--machine")) is None else named
     name: str = re.sub(r"[^a-z0-9-]+", "-", given.split(".")[0].lower()).strip("-")
     return name or "this-machine"
 

@@ -4,16 +4,19 @@
 //! Free-identifier analysis for automatic capture (spec §4.2).
 
 use std::collections::{HashMap, HashSet};
+use std::ops::Range;
 
 use proc_macro2::{Ident, Spacing, TokenStream, TokenTree};
 use syn::parse::{ParseStream, Parser};
 use syn::punctuated::Punctuated;
+use syn::visit::Visit;
 use syn::{Block, Expr, Macro, Pat, Stmt, Token};
 
 use lithia_parsing::input::NodeInput;
 use lithia_parsing::macros::{
-    KnownMacro, Matches, Select, TracingPart, is_node_macro, known, macro_name, tracing_parts,
+    KnownMacro, MacroArguments, Matches, Select, TracingPart, is_node_macro, known, macro_name, tracing_parts,
 };
+use lithia_parsing::syntax::{imported_names, pattern_names, single_name, ungroup_all};
 
 mod self_;
 
@@ -30,6 +33,16 @@ const KEYWORDS: &[&str] = &[
 pub(crate) type FieldPath = Vec<Ident>;
 /// The names bound in one block scope.
 type Bindings = HashSet<String>;
+
+/// How the analysis read a macro's arguments: which string of theirs it scanned for inline names, and whether it
+/// reads the macros they call (spec §4.2).
+#[derive(Clone, Copy)]
+enum ArgumentReading {
+    /// As tokens alone: no string in them is scanned, and no macro they call is read.
+    Tokens,
+    /// As code, with where among the macro's token trees the string it scanned stands, if it scanned one.
+    Code { format_string_at: Option<usize> },
+}
 
 /// Collects free, lowercase identifiers in expression position, in first-use order.
 #[derive(Default)]
@@ -175,14 +188,15 @@ impl CaptureAnalyzer {
         Some(self.uses.entry(name).or_default())
     }
 
-    /// A field path: a captured name, or `self`, followed by named fields only.
+    /// A field path: a captured name, or `self`, followed by named fields only; read through parentheses and the
+    /// invisible group a `macro_rules!` expression arrives in.
     fn field_path(expr: &Expr) -> Option<(&Ident, FieldPath)> {
         match expr {
             Expr::Field(field) => {
                 let syn::Member::Named(member) = &field.member else {
                     return None;
                 };
-                let (base, mut fields): (&Ident, FieldPath) = match &*field.base {
+                let (base, mut fields): (&Ident, FieldPath) = match ungroup_all(&field.base) {
                     Expr::Field(_) => CaptureAnalyzer::field_path(&field.base)?,
                     other => (CaptureAnalyzer::bare_name(other)?, Vec::new()),
                 };
@@ -190,19 +204,15 @@ impl CaptureAnalyzer {
                 Some((base, fields))
             }
             Expr::Paren(paren) => CaptureAnalyzer::field_path(&paren.expr),
+            Expr::Group(group) => CaptureAnalyzer::field_path(&group.expr),
             _ => None,
         }
     }
 
     /// The single name an expression is, if it is a bare path.
     fn bare_name(expr: &Expr) -> Option<&Ident> {
-        match expr {
-            Expr::Path(path)
-                if path.qself.is_none() && path.path.leading_colon.is_none() && path.path.segments.len() == 1 =>
-            {
-                let segment: &syn::PathSegment = &path.path.segments[0];
-                segment.arguments.is_none().then_some(&segment.ident)
-            }
+        match ungroup_all(expr) {
+            Expr::Path(path) => single_name(path),
             Expr::Paren(paren) => CaptureAnalyzer::bare_name(&paren.expr),
             _ => None,
         }
@@ -222,17 +232,13 @@ impl CaptureAnalyzer {
     pub(crate) fn expr(&mut self, expr: &Expr) {
         match expr {
             Expr::Path(path) => {
-                if path.qself.is_none() && path.path.leading_colon.is_none() && path.path.segments.len() == 1 {
-                    let segment: &syn::PathSegment = &path.path.segments[0];
-                    if segment.arguments.is_none() {
-                        self.use_ident(&segment.ident);
-                    }
+                if let Some(name) = single_name(path) {
+                    self.use_ident(name);
                 }
             }
             Expr::Call(call) => {
-                let callee_is_name: bool = matches!(&*call.func, Expr::Path(path)
-                    if path.qself.is_none() && path.path.segments.len() == 1 && path.path.leading_colon.is_none());
-                if !callee_is_name {
+                // A function called by its path is no capture.
+                if !matches!(ungroup_all(&call.func), Expr::Path(_)) {
                     self.expr(&call.func);
                 }
                 for arg in &call.args {
@@ -243,7 +249,7 @@ impl CaptureAnalyzer {
                 let method: String = call.method.to_string();
                 // A method of a handle's `node` is a use of the handle: `x.node.get()` reads `x`, `x.node.set(v)`
                 // may write it, as `x.get()` and `x.set(v)` do.
-                if let Expr::Field(field) = &*call.receiver
+                if let Expr::Field(field) = ungroup_all(&call.receiver)
                     && matches!(&field.member, syn::Member::Named(member) if member == "node")
                 {
                     if call.args.is_empty() && NODE_READS.contains(&method.as_str()) {
@@ -399,35 +405,14 @@ impl CaptureAnalyzer {
     }
 
     fn item_name(&mut self, item: &syn::Item) {
-        let ident: Option<&Ident> = match item {
-            syn::Item::Fn(f) => Some(&f.sig.ident),
-            syn::Item::Const(c) => Some(&c.ident),
-            syn::Item::Static(s) => Some(&s.ident),
-            syn::Item::Use(used) => return self.use_tree(&used.tree, None),
-            _ => None,
-        };
-        if let Some(ident) = ident {
-            self.bind(ident);
-        }
-    }
-
-    /// Binds the names a `use` item brings in; `last` is the path segment `self` would name.
-    fn use_tree(&mut self, tree: &syn::UseTree, last: Option<&Ident>) {
-        match tree {
-            syn::UseTree::Path(path) => self.use_tree(&path.tree, Some(&path.ident)),
-            syn::UseTree::Name(name) if name.ident == "self" => {
-                if let Some(last) = last {
-                    self.bind(last);
-                }
+        match item {
+            syn::Item::Fn(f) => self.bind(&f.sig.ident),
+            syn::Item::Const(c) => self.bind(&c.ident),
+            syn::Item::Static(s) => self.bind(&s.ident),
+            syn::Item::Use(import) => {
+                imported_names(import).iter().for_each(|(name, _): &(&Ident, String)| self.bind(name));
             }
-            syn::UseTree::Name(name) => self.bind(&name.ident),
-            syn::UseTree::Rename(rename) => self.bind(&rename.rename),
-            syn::UseTree::Group(group) => {
-                for tree in &group.items {
-                    self.use_tree(tree, last);
-                }
-            }
-            syn::UseTree::Glob(_) => {}
+            _ => {}
         }
     }
 
@@ -448,90 +433,68 @@ impl CaptureAnalyzer {
         }
     }
 
-    /// Binds every name a pattern introduces.
+    /// Binds every name a pattern introduces, then visits its guards, which see them.
     pub(crate) fn pat(&mut self, pat: &Pat) {
-        match pat {
-            Pat::Ident(binding) => {
-                self.bind(&binding.ident);
-                if let Some((_, sub)) = &binding.subpat {
-                    self.pat(sub);
-                }
+        struct Guards<'a>(&'a mut CaptureAnalyzer);
+        impl<'ast> Visit<'ast> for Guards<'_> {
+            fn visit_pat_guard(&mut self, guarded: &'ast syn::PatGuard) {
+                self.visit_pat(&guarded.pat);
+                self.0.expr(&guarded.guard);
             }
-            Pat::Tuple(tuple) => {
-                for elem in &tuple.elems {
-                    self.pat(elem);
-                }
-            }
-            Pat::TupleStruct(tuple) => {
-                for elem in &tuple.elems {
-                    self.pat(elem);
-                }
-            }
-            Pat::Struct(record) => {
-                for field in &record.fields {
-                    self.pat(&field.pat);
-                }
-            }
-            Pat::Slice(slice) => {
-                for elem in &slice.elems {
-                    self.pat(elem);
-                }
-            }
-            Pat::Or(or) => {
-                for case in &or.cases {
-                    self.pat(case);
-                }
-            }
-            Pat::Reference(reference) => self.pat(&reference.pat),
-            Pat::Type(typed) => self.pat(&typed.pat),
-            Pat::Paren(paren) => self.pat(&paren.pat),
-            // A match guard sees the bindings of the pattern it follows.
-            Pat::Guard(guarded) => {
-                self.pat(&guarded.pat);
-                self.expr(&guarded.guard);
-            }
-            _ => {}
+
+            fn visit_expr(&mut self, _: &'ast Expr) {}
+        }
+        pattern_names(pat).iter().for_each(|name: &Ident| self.bind(name));
+        Guards(self).visit_pat(pat);
+    }
+
+    /// Visits a macro call. A `let` in its arguments binds inside them alone, unless it stands as a `statement`, whose
+    /// bindings reach the statements after it, as `tokio::pin!`'s do (spec §4.2).
+    fn mac(&mut self, mac: &Macro, statement: bool) {
+        if !statement {
+            self.push();
+        }
+        self.mac_arguments(mac);
+        if !statement {
+            self.pop();
         }
     }
 
-    /// Visits a macro call; `statement` when it stands as a statement, whose bindings then reach the
-    /// statements after it, as `tokio::pin!`'s do.
-    fn mac(&mut self, mac: &Macro, statement: bool) {
+    /// Visits a macro's arguments as the analysis reads that macro's, and returns how it read them.
+    fn mac_arguments(&mut self, mac: &Macro) -> ArgumentReading {
         let found: Option<&KnownMacro> = known(&mac.path);
-        let read: bool = match macro_name(&mac.path).as_str() {
-            _ if is_node_macro(&mac.path) => match syn::parse2::<NodeInput>(mac.tokens.clone()) {
-                Ok(nested) => {
+        let read: Option<ArgumentReading> = match macro_name(&mac.path).as_str() {
+            _ if is_node_macro(&mac.path) => {
+                syn::parse2::<NodeInput>(mac.tokens.clone()).ok().map(|nested: NodeInput| {
                     crate::node::visit_captures(&nested, self);
-                    true
-                }
-                Err(_) => false,
-            },
-            "matches" => self.matches_mac(mac),
-            "select" => self.select_mac(mac),
+                    ArgumentReading::Code { format_string_at: None }
+                })
+            }
+            "matches" => self.matches_mac(mac).then_some(ArgumentReading::Code { format_string_at: None }),
+            "select" => self.select_mac(mac).then_some(ArgumentReading::Code { format_string_at: None }),
             _ => match found {
                 Some(KnownMacro { tracing: true, .. }) => self.tracing_mac(mac),
-                Some(KnownMacro { formats_at: Some(at), .. }) => self.format_mac(mac, Some(*at)),
-                _ => false,
+                Some(KnownMacro { formats_at: Some(at), .. }) => self.format_mac(mac, *at),
+                _ => None,
             },
         };
-        if read {
-            return;
+        if let Some(reading) = read {
+            return reading;
         }
         if found.is_some_and(|known: &KnownMacro| known.transparent) {
-            return self.opaque_mac(mac, statement);
+            return self.opaque_mac(mac);
         }
         // Other macros: best effort, and every use inside may write.
         self.opaque += 1;
-        self.opaque_mac(mac, statement);
+        let reading: ArgumentReading = self.opaque_mac(mac);
         self.opaque -= 1;
+        reading
     }
 
-    /// Arguments that are expressions, only read, with the format string at `at` (or, when `None`,
-    /// the first string literal) scanned for inline names. False if they do not parse.
-    fn format_mac(&mut self, mac: &Macro, at: Option<usize>) -> bool {
-        let Ok(args) = Punctuated::<Expr, Token![,]>::parse_terminated.parse2(mac.tokens.clone()) else {
-            return false;
-        };
+    /// Arguments that are expressions, only read, with the format string that is argument `at` scanned for inline
+    /// names; `None` if they do not parse.
+    fn format_mac(&mut self, mac: &Macro, at: usize) -> Option<ArgumentReading> {
+        let args: Punctuated<Expr, Token![,]> = Punctuated::parse_terminated.parse2(mac.tokens.clone()).ok()?;
         let mut named: HashSet<String> = HashSet::new();
         for arg in &args {
             if let Expr::Assign(assign) = arg
@@ -544,23 +507,27 @@ impl CaptureAnalyzer {
             }
             self.read_expr(arg);
         }
-        self.scan_format(&args, at, &named);
-        true
+        let format_string_at: Option<usize> = self.scan_format(&mac.tokens, &args, Some(at), &named);
+        Some(ArgumentReading::Code { format_string_at })
     }
 
-    /// Reads the names the format string at `at`, or the first string literal, uses inline.
-    fn scan_format(&mut self, args: &Punctuated<Expr, Token![,]>, at: Option<usize>, named: &HashSet<String>) {
-        let literal: Option<&syn::LitStr> = match at {
-            Some(at) => args.iter().nth(at).and_then(string_literal),
-            None => args.iter().find_map(string_literal),
-        };
-        if let Some(text) = literal {
-            for name in inline_args(&text.value()) {
-                if !named.contains(&name) {
-                    self.read_ident(&Ident::new(&name, text.span()));
-                }
+    /// Reads the names a format string uses inline, the argument `at` or else the first string literal of `args`, and
+    /// returns where it stands among the trees of `tokens`, which `args` were parsed from.
+    fn scan_format(
+        &mut self,
+        tokens: &TokenStream,
+        args: &Punctuated<Expr, Token![,]>,
+        at: Option<usize>,
+        named: &HashSet<String>,
+    ) -> Option<usize> {
+        let argument: usize = at.or_else(|| args.iter().position(|arg: &Expr| string_literal(arg).is_some()))?;
+        let text: &syn::LitStr = args.iter().nth(argument).and_then(string_literal)?;
+        for name in inline_args(&text.value()) {
+            if !named.contains(&name) {
+                self.read_ident(&Ident::new(&name, text.span()));
             }
         }
+        argument_starts(tokens).get(argument).copied()
     }
 
     /// `matches!(value, pattern if guard)`: the guard sees the pattern's bindings.
@@ -602,11 +569,9 @@ impl CaptureAnalyzer {
     }
 
     /// `tracing`'s fields: `name = %value`, `?value`, `target: …`, then a format string and its
-    /// arguments; everything is only read. False if a part does not parse.
-    fn tracing_mac(&mut self, mac: &Macro) -> bool {
-        let Some(parts) = tracing_parts(mac.tokens.clone()) else {
-            return false;
-        };
+    /// arguments; everything is only read. `None` if a part does not parse.
+    fn tracing_mac(&mut self, mac: &Macro) -> Option<ArgumentReading> {
+        let parts: Vec<TracingPart> = tracing_parts(mac.tokens.clone())?;
         for part in &parts {
             match part {
                 TracingPart::Value(_, value) => self.read_expr(value),
@@ -618,44 +583,33 @@ impl CaptureAnalyzer {
                 TracingPart::Empty => {}
             }
         }
-        true
+        Some(ArgumentReading::Code { format_string_at: lone_string_at(&mac.tokens) })
     }
 
-    fn opaque_mac(&mut self, mac: &Macro, statement: bool) {
-        if let Ok(args) = Punctuated::<Expr, Token![,]>::parse_terminated.parse2(mac.tokens.clone()) {
-            for arg in &args {
-                self.expr(arg);
+    fn opaque_mac(&mut self, mac: &Macro) -> ArgumentReading {
+        match MacroArguments::read(&mac.tokens) {
+            Some(MacroArguments::Expressions(args)) => {
+                args.iter().for_each(|arg: &Expr| self.expr(arg));
+                let format_string_at: Option<usize> = self.scan_format(&mac.tokens, &args, None, &HashSet::new());
+                ArgumentReading::Code { format_string_at }
             }
-            self.scan_format(&args, None, &HashSet::new());
-            return;
+            Some(MacroArguments::Repeat(value, _, count)) => {
+                self.expr(&value);
+                self.expr(&count);
+                ArgumentReading::Code { format_string_at: None }
+            }
+            Some(MacroArguments::Statements(stmts)) => {
+                stmts.iter().for_each(|stmt: &Stmt| self.stmt(stmt));
+                ArgumentReading::Code { format_string_at: None }
+            }
+            // Unparsable: every name that could be a variable is taken for one the macro may write.
+            None => {
+                self.opaque += 1;
+                self.token_walk(mac.tokens.clone());
+                self.opaque -= 1;
+                ArgumentReading::Tokens
+            }
         }
-        let repeat = |input: ParseStream<'_>| -> syn::Result<(Expr, Expr)> {
-            let value: Expr = input.parse()?;
-            input.parse::<Token![;]>()?;
-            let count: Expr = input.parse()?;
-            Ok((value, count))
-        };
-        if let Ok((value, count)) = repeat.parse2(mac.tokens.clone()) {
-            self.expr(&value);
-            self.expr(&count);
-            return;
-        }
-        if let Ok(stmts) = Block::parse_within.parse2(mac.tokens.clone()) {
-            if !statement {
-                self.push();
-            }
-            for stmt in &stmts {
-                self.stmt(stmt);
-            }
-            if !statement {
-                self.pop();
-            }
-            return;
-        }
-        // Unparsable: every name that could be a variable is taken for one the macro may write.
-        self.opaque += 1;
-        self.token_walk(mac.tokens.clone());
-        self.opaque -= 1;
     }
 
     /// Takes every free lowercase name in `tokens` that is not a field, method, path segment, macro
@@ -684,6 +638,40 @@ impl CaptureAnalyzer {
     }
 }
 
+/// Where among the trees of `tokens`, expressions between commas, each expression starts: a comma inside one, as a
+/// turbofish's, is none between them.
+fn argument_starts(tokens: &TokenStream) -> Vec<usize> {
+    let count: usize = tokens.clone().into_iter().count();
+    let starts = |input: ParseStream<'_>| -> syn::Result<Vec<usize>> {
+        let mut found: Vec<usize> = Vec::new();
+        while !input.is_empty() {
+            let rest: TokenStream = input.fork().parse()?;
+            found.push(count - rest.into_iter().count());
+            input.parse::<Expr>()?;
+            if !input.is_empty() {
+                input.parse::<Token![,]>()?;
+            }
+        }
+        Ok(found)
+    };
+    starts.parse2(tokens.clone()).unwrap_or_default()
+}
+
+/// Where among the trees of `tokens` the first string literal stands that is all there is between its commas, as
+/// `tracing`'s message is.
+fn lone_string_at(tokens: &TokenStream) -> Option<usize> {
+    let trees: Vec<TokenTree> = tokens.clone().into_iter().collect();
+    let bounds = |at: Option<usize>| -> bool {
+        at.and_then(|at: usize| trees.get(at)).is_none_or(|tree: &TokenTree| punct(tree) == Some(','))
+    };
+    (0..trees.len()).find(|&at: &usize| {
+        matches!(trees[at], TokenTree::Literal(_))
+            && syn::parse2::<syn::LitStr>(trees[at].clone().into()).is_ok()
+            && bounds(at.checked_sub(1))
+            && bounds(Some(at + 1))
+    })
+}
+
 fn string_literal(expr: &Expr) -> Option<&syn::LitStr> {
     match expr {
         Expr::Lit(syn::ExprLit { lit: syn::Lit::Str(text), .. }) => Some(text),
@@ -698,10 +686,11 @@ fn punct(tree: &TokenTree) -> Option<char> {
     }
 }
 
-/// Names used inline in a format string: `{name}` and `{name:…}`.
-pub(crate) fn inline_args(text: &str) -> Vec<String> {
+/// Where `text`, a format string or the literal that writes it, names a value inline: `{name}`, `{name:…}`, and
+/// a width or precision, `name$` (spec §4.2).
+fn inline_names(text: &str) -> Vec<Range<usize>> {
     let bytes: &[u8] = text.as_bytes();
-    let mut out: Vec<String> = Vec::new();
+    let mut out: Vec<Range<usize>> = Vec::new();
     let mut i: usize = 0;
     while i < bytes.len() {
         match bytes[i] {
@@ -713,19 +702,29 @@ pub(crate) fn inline_args(text: &str) -> Vec<String> {
                 };
                 let inner: &str = &text[i + 1..i + 1 + close];
                 let (name, spec): (&str, &str) = inner.split_once(':').unwrap_or((inner, ""));
-                push_name(&mut out, name.trim());
+                let name_at: usize = i + 1 + name.len() - name.trim_start().len();
+                out.push(name_at..name_at + name.trim().len());
                 // Width and precision may name arguments too: `{:>width$}`, `{:.prec$}`.
+                let spec_at: usize = i + 1 + close - spec.len();
                 for (end, _) in spec.match_indices('$') {
-                    let start: usize = spec[..end]
-                        .rfind(|c: char| !(c.is_ascii_alphanumeric() || c == '_'))
-                        .map_or(0, |at: usize| at + 1);
-                    push_name(&mut out, &spec[start..end]);
+                    let run: usize =
+                        spec[..end].trim_end_matches(|c: char| c.is_ascii_alphanumeric() || c == '_').len();
+                    // A `0` before a width is its flag, and no name starts with a digit.
+                    let length: usize = spec[run..end].trim_start_matches(|c: char| c.is_ascii_digit()).len();
+                    out.push(spec_at + end - length..spec_at + end);
                 }
                 i += close + 2;
             }
             _ => i += 1,
         }
     }
+    out
+}
+
+/// The names a format string uses inline that may be captured, each once.
+pub(crate) fn inline_args(text: &str) -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    inline_names(text).into_iter().for_each(|at: Range<usize>| push_name(&mut out, &text[at]));
     out
 }
 
@@ -740,7 +739,8 @@ fn push_name(out: &mut Vec<String>, name: &str) {
 
 #[cfg(test)]
 mod tests {
-    use proc_macro2::{Ident, Span};
+    use proc_macro2::{Delimiter, Group, Ident, Span, TokenStream};
+    use quote::{ToTokens, quote};
     use syn::Expr;
 
     use super::{CaptureAnalyzer, CaptureClass, FieldPath, inline_args};
@@ -799,6 +799,16 @@ mod tests {
         assert_eq!(captured("node!(title.clone(), { key: row.id })"), vec!["title", "row"]);
     }
 
+    #[test]
+    fn a_let_in_a_macros_arguments_binds_inside_them_alone() {
+        // `value; count` and a lone expression read a `let` as an expression too.
+        assert_eq!(captured("{ let x = m!(let y = f(z); y); g(y) }"), vec!["z", "y"]);
+        assert_eq!(captured("{ let x = m!(let y = z); g(y) }"), vec!["z", "y"]);
+        assert_eq!(captured("{ let x = vec![let y = z; y]; g(y) }"), vec!["z", "y"]);
+        // As a statement, a macro binds for the statements after it.
+        assert_eq!(captured("{ m!(let y = f(z); y); g(y) }"), vec!["z"]);
+    }
+
     fn classes(src: &str) -> Vec<(String, CaptureClass)> {
         let expr: Expr = syn::parse_str(src).expect("parses");
         let mut captures: CaptureAnalyzer = CaptureAnalyzer::new();
@@ -808,6 +818,44 @@ mod tests {
             names.push("self".to_string());
         }
         names.into_iter().map(|name: String| (name.clone(), captures.class(&name))).collect()
+    }
+
+    /// A `$value:expr` fragment as an expansion receives it: inside an invisible group.
+    fn fragment(value: TokenStream) -> Group {
+        Group::new(Delimiter::None, value)
+    }
+
+    #[test]
+    fn reads_through_the_group_a_macro_rules_expression_arrives_in() {
+        let (count, rows, state): (Group, Group, Group) =
+            (fragment(quote!(count)), fragment(quote!(state.rows)), fragment(quote!(state)));
+        let node: Group = fragment(quote!(flag.node));
+        let twice: Group = fragment(fragment(quote!(label)).into_token_stream());
+        let body: Expr = syn::parse2(quote!({
+            #count.get();
+            #rows.get();
+            #state.total.get();
+            #node.state();
+            println!("{}", #twice);
+        }))
+        .expect("parses");
+        let mut captures: CaptureAnalyzer = CaptureAnalyzer::new();
+        captures.expr(&body);
+        assert_eq!(captures.class("count"), CaptureClass::ReadOnly);
+        let paths: Vec<FieldPath> = fields(&[&["rows"], &["total"]]);
+        assert_eq!(captures.class("state"), CaptureClass::Paths { all: paths, written: Vec::new() });
+        assert_eq!(captures.class("flag"), CaptureClass::ReadOnly);
+        assert_eq!(captures.class("label"), CaptureClass::ReadOnly);
+    }
+
+    #[test]
+    fn a_function_called_through_a_macro_rules_expression_is_no_capture() {
+        // `$f(x)` with `$f:expr` captures what `f(x)` does.
+        let call: Group = fragment(quote!(helper));
+        let body: Expr = syn::parse2(quote!(#call(x))).expect("parses");
+        let mut captures: CaptureAnalyzer = CaptureAnalyzer::new();
+        captures.expr(&body);
+        assert_eq!(captures.found.iter().map(Ident::to_string).collect::<Vec<String>>(), ["x"]);
     }
 
     fn fields(paths: &[&[&str]]) -> Vec<FieldPath> {
@@ -961,6 +1009,8 @@ mod tests {
     fn inline_arg_parsing() {
         assert_eq!(inline_args("{a} {b:>4} {} {0} {{c}} {Upper}"), vec!["a", "b"]);
         assert_eq!(inline_args("{:>width$} {v:.prec$} {0:1$}"), vec!["width", "v", "prec"]);
+        // The `0` before a width is its flag; a fill may take more than a byte.
+        assert_eq!(inline_args("{:0width$} {x :é>w$}"), vec!["width", "x", "w"]);
     }
 
     #[test]

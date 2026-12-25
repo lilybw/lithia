@@ -14,7 +14,7 @@ use syn::{Expr, GenericArgument, Ident, PathArguments, Type, Visibility};
 use crate::hosted::HostForm;
 use crate::input::{Form, NodeInput};
 use crate::site::{Inferred, InferredHandle};
-use crate::syntax::ungroup_all;
+use crate::syntax::{regrouped, ungroup_all};
 
 /// Which handle a node is held by in a named type, `Pos`, which decides what each of its views holds
 /// ([spec §3.3](https://lilybw.com/lithia/spec/#33-nodes-and-views)).
@@ -218,9 +218,7 @@ pub fn with_option(tokens: TokenStream, option: TokenStream) -> TokenStream {
     {
         let inner: TokenStream = group.stream();
         let merged: TokenStream = if inner.is_empty() { option } else { quote::quote!(#option, #inner) };
-        let mut rebuilt: proc_macro2::Group = proc_macro2::Group::new(Delimiter::Brace, merged);
-        rebuilt.set_span(group.span());
-        trees[len - 1] = TokenTree::Group(rebuilt);
+        trees[len - 1] = TokenTree::Group(regrouped(group, merged));
         return trees.into_iter().collect();
     }
     let comma: Option<TokenStream> = match trees.last() {

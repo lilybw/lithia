@@ -488,6 +488,31 @@ fn a_nested_types_views_and_trait_take_their_names_in_its_module() {
 }
 
 #[test]
+fn a_type_nested_under_a_keyword_named_module_is_spelled_with_it_raw() {
+    // `Type`'s module is `r#type`, and so is that of the sub-graph `r#type` of `Pos` (spec §4.3).
+    let source: &str = "lithia::types!();\n\nfn a() {\n    \
+                        let p: Type = node!(size: node!(pub _x: u8 = 1, pub x: u8 = 1), size_dto: node!(y: u8 = 1));\n    \
+                        let q: Pos = node!(r#type: node!(a: node!(w: u8 = 1), a_dto: node!(h: u8 = 1)), \
+                        type_: node!(b: node!(d: u8 = 1)));\n}\n";
+    assert_eq!(
+        errors_of(source),
+        [
+            "`r#type::SizeDto` is defined twice in `Type` at src/a.rs:4:19: as the values of the sub-graph `size` \
+             and as the type of the sub-graph `size_dto`; name one of the fields apart",
+            "`r#type::SizeFields` takes the associated type `X` twice in `Type` at src/a.rs:4:19: for the `pub` \
+             sub-nodes `_x` and `x`; name one of the fields apart",
+            "`pos::r#type::ADto` is defined twice in `Pos` at src/a.rs:5:18: as the values of the sub-graph `a` and \
+             as the type of the sub-graph `a_dto`; name one of the fields apart",
+            "`pos::Type` is defined twice in `Pos` at src/a.rs:5:18: as the type of the sub-graph `type` and as the type \
+             of the sub-graph `type_`; name one of the fields apart",
+            "`pos::r#type` is defined twice in `Pos` at src/a.rs:5:18: as the module of the types nested in the \
+             sub-graph `type` and as the module of the types nested in the sub-graph `type_`; name one of the fields \
+             apart",
+        ]
+    );
+}
+
+#[test]
 fn attributes_go_on_the_views_they_name_and_the_ecosystems_on_its_view_and_no_alias() {
     let source: &str = "lithia::types!(#[derive(Debug)] #[non_exhaustive], Dto: #[derive(PartialEq, Default)], \
                         Setter: #[doc(hidden)]);\n\nfn a() {\n    \

@@ -5,12 +5,13 @@
 
 import json
 import re
-import subprocess
 from collections import defaultdict
 from pathlib import Path
 
-from .build import held
 from .config import counts
+from .valgrind import record, runner_command
+
+TOOL: list[str] = ["--tool=dhat"]
 
 # Functions an allocation passes through on its way from the code that asked for it.
 PLUMBING: str = (r"alloc::|__rust_|__rdl_|malloc|calloc|realloc|<alloc::|core::ptr::|smallvec::|hashbrown::"
@@ -21,17 +22,8 @@ PLUMBING: str = (r"alloc::|__rust_|__rdl_|malloc|calloc|realloc|<alloc::|core::p
 def run(binary: Path, case: str, out: Path, lock: Path | None) -> None:
     """Writes OUT/<case>-<n>.dhat for the short and the long count, unless already there."""
     for n in counts(case):
-        target: Path = out / f"{case}-{n}.dhat"
-        if target.exists():
-            continue
-        with held(lock):
-            done: subprocess.CompletedProcess[str] = subprocess.run(
-                ["valgrind", "--tool=dhat", f"--dhat-out-file={target}", str(binary), "--only", "lithia", "--cpus", "1",
-                 "--case", case, "--fixed", str(n), "--out", str(out / "results")],
-                capture_output=True, encoding="utf-8")
-        if done.returncode != 0:
-            target.unlink(missing_ok=True)
-            raise RuntimeError(f"DHAT failed on {case}:\n{done.stderr[-1500:]}")
+        record(TOOL, "dhat-out-file", out / f"{case}-{n}.dhat", runner_command(binary, case, n, out), lock,
+               f"DHAT failed on {case}")
 
 
 def sites(path: Path, blocks: str = "tbk", size: str = "tb", ours: str = "lithia") -> dict[str, tuple[int, int]]:

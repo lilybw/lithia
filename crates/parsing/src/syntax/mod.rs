@@ -2,16 +2,21 @@
 // SPDX-License-Identifier: MPL-2.0
 
 //! Helpers on syn's trees that both macros share: gathering errors, spelling tokens as source writes them,
-//! unwrapping groups and parentheses, and the scans for what leaves a body, a `yield` in it and where it awaits.
+//! unwrapping groups and parentheses, the names code binds, and the scans for what leaves a body, a `yield` in it
+//! and where it awaits.
 
-use proc_macro2::{Delimiter, Spacing, TokenStream, TokenTree};
-use syn::Expr;
+use proc_macro2::{Delimiter, Group, Spacing, TokenStream, TokenTree};
+use syn::parse::ParseStream;
+use syn::punctuated::Punctuated;
+use syn::{Expr, ExprPath, Ident, PathSegment, Token};
 
 pub mod awaits;
+pub mod bound_names;
 pub mod exits;
 pub mod yields;
 
 pub use awaits::awaits;
+pub use bound_names::{imported_names, pattern_names};
 pub use exits::{ExitScan, never_completes, visit_as_code};
 pub use yields::{YieldScan, refuse_yield};
 
@@ -45,6 +50,25 @@ pub fn unparen_all(expr: &Expr) -> &Expr {
         Expr::Paren(paren) => unparen_all(&paren.expr),
         other => other,
     }
+}
+
+/// Whether the input goes on with `name:`, as a field and a labelled group do, and not with `name::`.
+pub fn named_ahead(input: ParseStream<'_>) -> bool {
+    input.peek(Ident) && input.peek2(Token![:]) && !input.peek2(Token![::])
+}
+
+/// `group` holding `tokens` instead, in its delimiters and at its span.
+pub fn regrouped(group: &Group, tokens: TokenStream) -> Group {
+    let mut regrouped: Group = Group::new(group.delimiter(), tokens);
+    regrouped.set_span(group.span());
+    regrouped
+}
+
+/// The one name a path is, without generics: `count`, and neither `row::count` nor `count::<u8>`.
+pub fn single_name(path: &ExprPath) -> Option<&Ident> {
+    let segments: &Punctuated<PathSegment, Token![::]> = &path.path.segments;
+    let plain: bool = path.qself.is_none() && path.path.leading_colon.is_none() && segments.len() == 1;
+    (plain && segments[0].arguments.is_none()).then(|| &segments[0].ident)
 }
 
 /// The statements of a body: a block's own, or the expression alone.

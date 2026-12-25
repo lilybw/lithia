@@ -19,6 +19,8 @@ import subprocess
 import sys
 from pathlib import Path
 
+from tlc import read_counts
+
 ROOT: Path = Path(__file__).resolve().parents[2]
 COLOR: str = "2f6fdf"
 
@@ -28,14 +30,13 @@ def tla() -> tuple[int, int, int]:
     models: int = 0
     states: int = 0
     bounded: int = 0
-    for line in (ROOT / "docs/tla/models/counts.tsv").read_text(encoding="utf-8").splitlines():
-        fields: list[str] = line.split("\t")
+    for model, row in read_counts().items():
         # MODEL/D rows bound a model already counted: the quick tier's shallow searches.
-        if line.startswith("#") or len(fields) < 2 or "/" in fields[0]:
+        if "/" in model:
             continue
         models += 1
-        if fields[1].isdigit():
-            states += int(fields[1])
+        if row[0].isdigit():
+            states += int(row[0])
         else:
             bounded += 1
     return models, states, bounded

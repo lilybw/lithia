@@ -74,99 +74,77 @@ fn tail(mut times: Vec<f64>) -> Tail {
     Tail { iterations: times.len(), p50_ns: at(0.5), p99_ns: at(0.99), p999_ns: at(0.999), max_ns: at(1.0) }
 }
 
+/// Times a case, `sync`'s or `asynchronous`'s: `$observe` runs iteration `$i` and gives what it observed. A macro, so the
+/// step that awaits nothing is measured without a future around it.
+macro_rules! timed {
+    ($name:expr, $expected:expr, |$i:ident| $observe:expr) => {{
+        let mut i: u64 = 0;
+        let started: Instant = Instant::now();
+        let mut warm: u64 = 0;
+        while warm < 1 || (fixed().is_none() && (warm < 3 || started.elapsed() < WARM_UP)) {
+            i += 1;
+            check($name, &$expected, i, {
+                let $i: u64 = i;
+                $observe
+            });
+            warm += 1;
+        }
+        let iterations: u64 = fixed().unwrap_or_else(|| per_sample(started.elapsed(), warm));
+        let samples: usize = if fixed().is_some() { 1 } else { SAMPLES };
+        let mut times: Vec<f64> = Vec::with_capacity(samples);
+        for _ in 0..samples {
+            let start: Instant = Instant::now();
+            let mut seen: u64 = 0;
+            for _ in 0..iterations {
+                i += 1;
+                seen = black_box({
+                    let $i: u64 = black_box(i);
+                    $observe
+                });
+            }
+            times.push(start.elapsed().as_nanos() as f64 / iterations as f64);
+            check($name, &$expected, i, seen);
+        }
+        if fixed().is_some() {
+            return stats(times, iterations, None, None);
+        }
+        let mut singles: Vec<f64> = Vec::with_capacity(TAIL);
+        let started: Instant = Instant::now();
+        while singles.len() < TAIL && (singles.len() < 10 || started.elapsed() < TAIL_TIME) {
+            i += 1;
+            let start: Instant = Instant::now();
+            let seen: u64 = black_box({
+                let $i: u64 = black_box(i);
+                $observe
+            });
+            singles.push(start.elapsed().as_nanos() as f64);
+            check($name, &$expected, i, seen);
+        }
+        let counted: u64 = iterations.clamp(3, COUNTED);
+        allocations::start();
+        let mut seen: u64 = 0;
+        for _ in 0..counted {
+            i += 1;
+            seen = black_box({
+                let $i: u64 = black_box(i);
+                $observe
+            });
+        }
+        let allocations: (f64, f64) = allocations::per(counted);
+        check($name, &$expected, i, seen);
+        stats(times, iterations, Some(tail(singles)), Some(allocations))
+    }};
+}
+
 /// Times `step(i)`, which writes for iteration `i` and returns what it observed, checked against
 /// `expected(i)`: `sync(case.name, case.expected, |i: u64| -> u64 { signal.set(i); memo.get() })`.
 pub fn sync(name: &str, expected: impl Fn(u64) -> u64, mut step: impl FnMut(u64) -> u64) -> Stats {
-    let mut i: u64 = 0;
-    let started: Instant = Instant::now();
-    let mut warm: u64 = 0;
-    while warm < 1 || (fixed().is_none() && (warm < 3 || started.elapsed() < WARM_UP)) {
-        i += 1;
-        check(name, &expected, i, step(i));
-        warm += 1;
-    }
-    let iterations: u64 = fixed().unwrap_or_else(|| per_sample(started.elapsed(), warm));
-    let samples: usize = if fixed().is_some() { 1 } else { SAMPLES };
-    let mut times: Vec<f64> = Vec::with_capacity(samples);
-    for _ in 0..samples {
-        let start: Instant = Instant::now();
-        let mut seen: u64 = 0;
-        for _ in 0..iterations {
-            i += 1;
-            seen = black_box(step(black_box(i)));
-        }
-        times.push(start.elapsed().as_nanos() as f64 / iterations as f64);
-        check(name, &expected, i, seen);
-    }
-    if fixed().is_some() {
-        return stats(times, iterations, None, None);
-    }
-    let mut singles: Vec<f64> = Vec::with_capacity(TAIL);
-    let started: Instant = Instant::now();
-    while singles.len() < TAIL && (singles.len() < 10 || started.elapsed() < TAIL_TIME) {
-        i += 1;
-        let start: Instant = Instant::now();
-        let seen: u64 = black_box(step(black_box(i)));
-        singles.push(start.elapsed().as_nanos() as f64);
-        check(name, &expected, i, seen);
-    }
-    let counted: u64 = iterations.clamp(3, COUNTED);
-    allocations::start();
-    let mut seen: u64 = 0;
-    for _ in 0..counted {
-        i += 1;
-        seen = black_box(step(black_box(i)));
-    }
-    let allocations: (f64, f64) = allocations::per(counted);
-    check(name, &expected, i, seen);
-    stats(times, iterations, Some(tail(singles)), Some(allocations))
+    timed!(name, expected, |i| step(i))
 }
 
 /// As [`sync`], for a step that awaits: `asynchronous(case.name, case.expected, async |i: u64| -> u64 { … })`.
 pub async fn asynchronous(name: &str, expected: impl Fn(u64) -> u64, mut step: impl AsyncFnMut(u64) -> u64) -> Stats {
-    let mut i: u64 = 0;
-    let started: Instant = Instant::now();
-    let mut warm: u64 = 0;
-    while warm < 1 || (fixed().is_none() && (warm < 3 || started.elapsed() < WARM_UP)) {
-        i += 1;
-        check(name, &expected, i, step(i).await);
-        warm += 1;
-    }
-    let iterations: u64 = fixed().unwrap_or_else(|| per_sample(started.elapsed(), warm));
-    let samples: usize = if fixed().is_some() { 1 } else { SAMPLES };
-    let mut times: Vec<f64> = Vec::with_capacity(samples);
-    for _ in 0..samples {
-        let start: Instant = Instant::now();
-        let mut seen: u64 = 0;
-        for _ in 0..iterations {
-            i += 1;
-            seen = black_box(step(black_box(i)).await);
-        }
-        times.push(start.elapsed().as_nanos() as f64 / iterations as f64);
-        check(name, &expected, i, seen);
-    }
-    if fixed().is_some() {
-        return stats(times, iterations, None, None);
-    }
-    let mut singles: Vec<f64> = Vec::with_capacity(TAIL);
-    let started: Instant = Instant::now();
-    while singles.len() < TAIL && (singles.len() < 10 || started.elapsed() < TAIL_TIME) {
-        i += 1;
-        let start: Instant = Instant::now();
-        let seen: u64 = black_box(step(black_box(i)).await);
-        singles.push(start.elapsed().as_nanos() as f64);
-        check(name, &expected, i, seen);
-    }
-    let counted: u64 = iterations.clamp(3, COUNTED);
-    allocations::start();
-    let mut seen: u64 = 0;
-    for _ in 0..counted {
-        i += 1;
-        seen = black_box(step(black_box(i)).await);
-    }
-    let allocations: (f64, f64) = allocations::per(counted);
-    check(name, &expected, i, seen);
-    stats(times, iterations, Some(tail(singles)), Some(allocations))
+    timed!(name, expected, |i| step(i).await)
 }
 
 fn per_sample(warm_up: Duration, runs: u64) -> u64 {

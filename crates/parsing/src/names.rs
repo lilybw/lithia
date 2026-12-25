@@ -92,11 +92,16 @@ fn nested_text(field: &str) -> Result<String, String> {
 ///
 /// [spec §4.3]: https://lilybw.com/lithia/spec/#43-site
 pub fn nested_shown(outer: &str, field: &str) -> Result<String, String> {
-    let nested: String = nested_text(field)?;
-    Ok(match outer.rsplit_once("::") {
+    nested_text(field).map(|nested: String| nested_in(outer, &nested))
+}
+
+/// The type `nested` of the module of the named type `outer`, as its `NAME` shows it: `nested_in("pos::Size", "Inner")`
+/// is `pos::size::Inner`.
+pub fn nested_in(outer: &str, nested: &str) -> String {
+    match outer.rsplit_once("::") {
         Some((path, last)) => format!("{path}::{}::{nested}", module_name(last)),
         None => format!("{}::{nested}", module_name(outer)),
-    })
+    }
 }
 
 /// The hidden name of a nested type, at the site's module: `__lithia_Pos__Size` for `pos::Size`, and

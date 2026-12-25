@@ -4,29 +4,14 @@
 //! Sites the naming rule reaches in ways of its own: one named `let` over several calls, a `macro_rules!` body, an
 //! `include!`d file, a standalone doctest, CRLF, a byte-order mark, tabs, unicode, and long or keyword names.
 
-use std::fs;
 use std::path::PathBuf;
 use std::sync::Arc;
 
+use super::{Scratch, positions};
 use crate::diagnostics::{self, MessageSource};
 use crate::site::doctest::{SoughtCall, in_doctest};
 use crate::site::include::includer_in;
 use crate::site::{FileSites, LocalKind, Mismatch, Naming, NotFound, Position, Site, SiteBinding, included, locate};
-
-/// Where each `needle` in `source` starts, as a macro's span would give it: in characters, past a byte-order mark.
-fn positions(source: &str, needle: &str) -> Vec<Position> {
-    let source: &str = source.strip_prefix('\u{feff}').unwrap_or(source);
-    let mut found: Vec<Position> = Vec::new();
-    for (index, line) in source.lines().enumerate() {
-        let mut from: usize = 0;
-        while let Some(offset) = line[from..].find(needle) {
-            let byte: usize = from + offset;
-            found.push(Position { line: index + 1, column: line[..byte].chars().count() + 1 });
-            from = byte + needle.len();
-        }
-    }
-    found
-}
 
 /// The site at each `node!` in `source`, in the order they are written.
 fn sites(source: &str) -> Vec<Site> {
@@ -35,31 +20,6 @@ fn sites(source: &str) -> Vec<Site> {
         .into_iter()
         .map(|at: Position| file.locate(at.line, at.column).unwrap_or_else(|_: NotFound| panic!("no site at {at:?}")))
         .collect()
-}
-
-/// A scratch directory of this process, removed when dropped.
-struct Scratch(PathBuf);
-
-impl Scratch {
-    fn new(name: &str) -> Scratch {
-        let path: PathBuf = std::env::temp_dir().join(format!("lithia-places-{name}-{}", std::process::id()));
-        fs::create_dir_all(&path).expect("a scratch directory");
-        Scratch(path)
-    }
-
-    /// Writes `text` to `name` in the directory and returns its path.
-    fn write(&self, name: &str, text: &str) -> PathBuf {
-        let path: PathBuf = self.0.join(name);
-        fs::create_dir_all(path.parent().expect("a parent")).expect("its directory");
-        fs::write(&path, text).expect("written");
-        path
-    }
-}
-
-impl Drop for Scratch {
-    fn drop(&mut self) {
-        let _ = fs::remove_dir_all(&self.0);
-    }
 }
 
 const BRANCHES: &str = r#"

@@ -1048,8 +1048,8 @@ MUTATIONS: list[Mutation] = [
     Mutation(
         "N39", "A named `let` in a `macro_rules!` body not reported, so its call falls back unnamed",
         "crates/parsing/src/site/naming.rs",
-        "            && let Some((name, in_macro)) = sites.in_macro(line, column)\n        {\n            return Err(",
-        "            && let Some((name, in_macro)) = None::<(String, String)>\n        {\n            return Err(",
+        "match (sites.locate(at.line, at.column), sites.in_macro(line, column)) {",
+        "match (sites.locate(at.line, at.column), None::<(String, String)>) {",
         "parsing", "a_named_let_in_a_macro_rules_body_names_no_site_and_says_where_it_stands",
     ),
     Mutation(
@@ -1118,8 +1118,8 @@ MUTATIONS: list[Mutation] = [
     Mutation(
         "N49", "An unnamed leaf named by its position, not its site, so its name and node path move with the lines above it",
         "crates/parsing/src/site/naming.rs",
-        "        if site.sub_graph || !site.written_as(tokens) {\n",
-        "        if site.sub_graph || site.named.is_none() || !site.written_as(tokens) {\n",
+        "            Some((sites, site)) if !site.sub_graph && site.written_as(tokens) => ",
+        "            Some((sites, site)) if !site.sub_graph && site.named.is_some() && site.written_as(tokens) => ",
         "parsing", "a_leaf_is_named_by_its_site_and_typed_only_where_its_let_names_it",
     ),
     Mutation(
@@ -1986,6 +1986,91 @@ MUTATIONS: list[Mutation] = [
         "move || outputs(true))",
         "move || outputs(false))",
         "validation", "case_cg_an_output_is_pending_until_first_emitted",
+    ),
+    Mutation(
+        "N111", "A name in the invisible group of a `macro_rules!` expression not seen, so reading it counts as a "
+        "write (spec §4.2)", "crates/macro/src/captures/mod.rs",
+        "        match ungroup_all(expr) {\n            Expr::Path(path) => single_name(path),",
+        "        match expr {\n            Expr::Path(path) => single_name(path),",
+        "macro", "reads_through_the_group_a_macro_rules_expression_arrives_in",
+    ),
+    Mutation(
+        "N112", "A `let` in an expression macro's arguments bound for the code after it, so a name it shares is no "
+        "longer captured (spec §4.2)", "crates/macro/src/captures/mod.rs",
+        "            self.push();\n        }\n        self.mac_arguments(mac);\n        if !statement {\n"
+        "            self.pop();\n",
+        "        }\n        self.mac_arguments(mac);\n        if !statement {\n",
+        "macro", "a_let_in_a_macros_arguments_binds_inside_them_alone",
+    ),
+    Mutation(
+        "N113", "A keyword before a call's path read as its first segment, so `return ::lithia::node!(…)` in a macro "
+        "no parser reads is no site (spec §4.3)", "crates/parsing/src/macros.rs",
+        "        let segment: &TokenTree = trees.get(next).filter(|tree: &&TokenTree| segment_ident(tree))?;\n",
+        "        let segment: &TokenTree = trees.get(next).filter(|tree: &&TokenTree| matches!(tree, TokenTree::Ident(_)))?;\n",
+        "parsing", "a_keyword_before_a_calls_path_is_no_part_of_it",
+    ),
+    Mutation(
+        "N114", "`{self}` not renamed in the first string of a macro lithia does not know, which the captures are "
+        "read from (spec §4.2)", "crates/macro/src/captures/mod.rs",
+        "                ArgumentReading::Code { format_string_at }\n",
+        "                ArgumentReading::Code { format_string_at: format_string_at.filter(|_: &usize| false) }\n",
+        "macro", "rewriting_self_renames_each_string_the_captures_are_read_from",
+    ),
+    Mutation(
+        "N115", "An output's option written `name = value` refused with syn's \"expected `,`\" (spec §4.6)",
+        "crates/parsing/src/hosted.rs",
+        "            refuse_assigned(input, &name)?;\n",
+        "",
+        "forms", "parsing_refuses_what_no_form_can_hold",
+    ),
+    Mutation(
+        "N116", "A keyword-named module of nested types shown without its `r#` in `types!()`'s refusals (spec §4.3)",
+        "crates/macro/src/types/refusals.rs",
+        "            let shown: String = nested_in(path, nested);\n",
+        "            let shown: String = nested_in(path, nested).replace(\"r#\", \"\");\n",
+        "macro", "a_type_nested_under_a_keyword_named_module_is_spelled_with_it_raw",
+    ),
+    Mutation(
+        "N117", "A format string placed by the argument it is among, so a comma in a turbofish before it shifts which "
+        "literal is renamed (spec §4.2)", "crates/macro/src/captures/mod.rs",
+        "        argument_starts(tokens).get(argument).copied()\n",
+        "        argument_starts(tokens).get(argument).map(|_: &usize| 2 * argument)\n",
+        "macro", "rewriting_self_renames_the_format_string_past_a_turbofishs_comma",
+    ),
+    Mutation(
+        "N118", "A width or precision that names `self` captured but not renamed (spec §4.2)",
+        "crates/macro/src/captures/self_.rs",
+        "|at: &Range<usize>| &text[at.clone()] == \"self\"",
+        "|at: &Range<usize>| &text[at.clone()] == \"self\" && !text[at.end..].starts_with('$')",
+        "macro", "rewriting_self_renames_every_inline_name_the_captures_read",
+    ),
+    Mutation(
+        "N119", "`crate`, `self` and `super` taken for no segment of a macro's path, so `crate::lithia::node!` is "
+        "read as lithia's (spec §4.3)", "crates/macro/src/captures/self_.rs",
+        "        let segment: bool = start >= 3 && segment_ident(&trees[start - 3]);\n",
+        "        let segment: bool = start >= 3 && syn::parse2::<Ident>(trees[start - 3].clone().into()).is_ok();\n",
+        "macro", "rewriting_self_reads_a_macros_whole_path",
+    ),
+    Mutation(
+        "N121", "A function called through a `macro_rules!` expression captured as a value it may write (spec §4.2)",
+        "crates/macro/src/captures/mod.rs",
+        "                if !matches!(ungroup_all(&call.func), Expr::Path(_)) {\n",
+        "                if !matches!(&*call.func, Expr::Path(_)) {\n",
+        "macro", "a_function_called_through_a_macro_rules_expression_is_no_capture",
+    ),
+    Mutation(
+        "N122", "A macro's statements that start with a `let` read as expressions, so `let ok = a.get() && b.get()` "
+        "reads neither (spec §3.1)", "crates/parsing/src/macros.rs",
+        "            && let Some(found) = statements()\n",
+        "            && let Some(found) = None::<MacroArguments>\n",
+        "macro", "reads_are_dereferenced_where_a_ref_cannot_stand",
+    ),
+    Mutation(
+        "N123", "`self` renamed in an item a macro's arguments declare, which has its own (spec §4.2)",
+        "crates/macro/src/captures/self_.rs",
+        "                Stmt::Item(item) => item.into_token_stream(),\n",
+        "                Stmt::Item(item) => rename_self_tokens(item.into_token_stream(), ArgumentReading::Tokens),\n",
+        "macro", "rewriting_self_goes_only_where_the_captures_do",
     ),
 ]
 

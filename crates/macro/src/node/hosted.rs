@@ -18,11 +18,11 @@ use lithia_parsing::layout::{Role, handle_type, role_of, with_option, with_type}
 use lithia_parsing::macros::{is_node_macro, node_call_at};
 use lithia_parsing::names::{module_name, nested_name, nested_shown, pascal};
 use lithia_parsing::site::{Inferred, Naming, field_call};
-use lithia_parsing::syntax::{ExitScan, YieldScan, combine, refuse_yield, ungroup_all};
+use lithia_parsing::syntax::{ExitScan, YieldScan, combine, refuse_yield, regrouped};
 
 use super::emitting::{node_token, own_token, returned_value_end, start};
 use super::full_path;
-use super::options::OptionChains;
+use super::options::{OptionChains, implicit_comparator};
 use super::target::{SubGraphTarget, unit_tail};
 
 /// The internal name of output `index`'s token.
@@ -216,10 +216,8 @@ fn emits_in_tokens(tokens: TokenStream, f: &mut dyn FnMut(Expr) -> Expr) -> Toke
                 continue;
             }
             proc_macro2::TokenTree::Group(group) => {
-                let mut rebuilt: proc_macro2::Group =
-                    proc_macro2::Group::new(group.delimiter(), emits_in_tokens(group.stream(), f));
-                rebuilt.set_span(group.span());
-                out.extend([proc_macro2::TokenTree::Group(rebuilt)]);
+                let inner: TokenStream = emits_in_tokens(group.stream(), f);
+                out.extend([proc_macro2::TokenTree::Group(regrouped(group, inner))]);
             }
             other => out.extend([other.clone()]),
         }
@@ -259,14 +257,6 @@ pub(super) fn never_pending(stmts: &[syn::Stmt]) -> HashSet<String> {
         }
     }
     found
-}
-
-/// The statements of a block body, or none for another expression.
-pub(super) fn top_stmts(body: &Expr) -> Vec<syn::Stmt> {
-    match ungroup_all(body) {
-        Expr::Block(block) => block.block.stmts.clone(),
-        _ => Vec::new(),
-    }
 }
 
 /// Declares each output's token, `Out::new(i)`, before the body that emits to it.
@@ -345,11 +335,7 @@ fn declared(
             let implicit: TokenStream = if output.equals.is_some() || output.no_equals {
                 quote!(#lithia::__private::no_implicit)
             } else {
-                quote!(|__lithia_p: #lithia::__private::DefaultComparator<_>| {
-                    #[allow(unused_imports)]
-                    use #lithia::__private::{ImplicitViaEq as _, ImplicitViaNone as _};
-                    (&&__lithia_p).__lithia_implicit()
-                })
+                implicit_comparator()
             };
             let never_pending: TokenStream = match (never_pending, sync) {
                 (true, Some(sync)) => quote!(#sync),
@@ -690,7 +676,9 @@ pub(super) fn nested_path(outer: &syn::Path, field: &Ident) -> Result<TokenStrea
 mod tests {
     use syn::Expr;
 
-    use super::{EmitScan, never_pending, top_stmts};
+    use lithia_parsing::syntax::body_stmts;
+
+    use super::{EmitScan, never_pending};
 
     #[test]
     fn emits_inside_lithias_node_are_its_own_and_inside_another_macro_the_bodys() {
@@ -727,7 +715,7 @@ mod tests {
             .iter()
             .filter_map(|(name, body, expected): &(&str, &str, &[&str])| {
                 let body: Expr = syn::parse_str(body).expect("the body parses");
-                let mut found: Vec<String> = never_pending(&top_stmts(&body)).into_iter().collect();
+                let mut found: Vec<String> = never_pending(&body_stmts(&body)).into_iter().collect();
                 found.sort();
                 (found != *expected).then(|| format!("{name}: got {found:?}, expected {expected:?}"))
             })
