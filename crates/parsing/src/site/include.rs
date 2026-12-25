@@ -21,21 +21,21 @@ pub(crate) struct Include {
     /// Where its macro path starts.
     pub(crate) position: Position,
     /// The file it names.
-    pub(crate) target: Target,
+    pub(crate) target: IncludeTarget,
 }
 
 /// The file an `include!` names, as written.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) enum Target {
+pub(crate) enum IncludeTarget {
     /// A string literal, a path from the including file's directory.
     Literal(String),
     /// `concat!(env!("OUT_DIR"), "/gen.rs")`: what follows the build script's output directory.
     OutDir(String),
 }
 
-impl Target {
+impl IncludeTarget {
     /// What `include!(…)`, as `call`, names: a string literal or `concat!(env!("OUT_DIR"), "…")`.
-    pub(crate) fn of(call: &Macro) -> Option<Target> {
+    pub(crate) fn of(call: &Macro) -> Option<IncludeTarget> {
         let last: &syn::PathSegment = call.path.segments.last()?;
         let std: bool = call.path.segments.len() == 1
             || (call.path.segments.len() == 2
@@ -44,7 +44,7 @@ impl Target {
             return None;
         }
         match syn::parse2::<Expr>(call.tokens.clone()).ok()? {
-            Expr::Lit(syn::ExprLit { lit: Lit::Str(path), .. }) => Some(Target::Literal(path.value())),
+            Expr::Lit(syn::ExprLit { lit: Lit::Str(path), .. }) => Some(IncludeTarget::Literal(path.value())),
             Expr::Macro(concat) if concat.mac.path.is_ident("concat") => {
                 let parts: Punctuated<Expr, Token![,]> =
                     concat.mac.parse_body_with(Punctuated::parse_terminated).ok()?;
@@ -60,7 +60,7 @@ impl Target {
                         _ => None,
                     })
                     .collect();
-                rest.map(Target::OutDir)
+                rest.map(IncludeTarget::OutDir)
             }
             _ => None,
         }
@@ -69,8 +69,8 @@ impl Target {
     /// The file it names, from `includer`, the file it is written in; `OUT_DIR` is read from the environment.
     pub(crate) fn resolve(&self, includer: &Path) -> Option<PathBuf> {
         match self {
-            Target::Literal(path) => Some(includer.parent().unwrap_or(Path::new("")).join(path)),
-            Target::OutDir(rest) => std::env::var("OUT_DIR").ok().map(|out: String| PathBuf::from(out + rest)),
+            IncludeTarget::Literal(path) => Some(includer.parent().unwrap_or(Path::new("")).join(path)),
+            IncludeTarget::OutDir(rest) => std::env::var("OUT_DIR").ok().map(|out: String| PathBuf::from(out + rest)),
         }
     }
 }

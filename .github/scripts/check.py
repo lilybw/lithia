@@ -8,11 +8,13 @@
 
 `quick` (the default): fmt, clippy, rustdoc, the workspace tests, the compile errors of lithia without its
 features, the harness tools, the profiling suite's tests, the spec citations, the access modules' names
-(access.py) and the kept mutations.
-`full`: also clippy under `--cfg lithia_loom` and the loom models with and without the fast path.
+(access.py), the kept mutations and the TLA+ spec mutations.
+`full`: also clippy under `--cfg lithia_loom`, the loom models with and without the fast path, and that each
+kept mutation in a changed file compiles.
 Steps: fmt, clippy, clippy-scaling, clippy-runner, clippy-loom, doc, test, features-off (the compile errors
 of lithia without its features), loom, loom-slow, tools, profiling, spec-refs, access, mutations (each kept
-mutation still finds its code). `tools` adds mypy
+mutation still finds its code), mutations-compile (each kept
+mutation in a file changed since `origin/research-and-development` compiles), tla-mutations (each TLA+ spec mutation still finds its text). `tools` adds mypy
 where it is installed, and `solid`, tsc on the Solid runner, and `solid-cases`, the runner reading lithia-bench's
 cases.json, where `npm ci --prefix crates/compare/solid` has installed its packages. Exits 1 if any fails.
 """
@@ -75,9 +77,11 @@ STEPS: list[Step] = [
     Step("spec-refs", [sys.executable, ".github/scripts/spec_refs.py", "--check"]),
     Step("access", [sys.executable, ".github/scripts/access.py", "--check"]),
     Step("mutations", [sys.executable, ".github/scripts/mutations.py", "--check"]),
+    Step("mutations-compile", [sys.executable, ".github/scripts/mutations.py", "--compiles"]),
+    Step("tla-mutations", [sys.executable, ".github/scripts/tla_mutations.py", "--check"]),
 ]
 QUICK: list[str] = ["fmt", "clippy", "clippy-scaling", "clippy-runner", "doc", "test", "features-off", "tools",
-                     "profiling", "spec-refs", "access", "mutations"]
+                     "profiling", "spec-refs", "access", "mutations", "tla-mutations"]
 
 
 def summary(step: Step, output: str) -> str:

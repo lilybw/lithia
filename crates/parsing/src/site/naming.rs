@@ -4,13 +4,12 @@
 //! The naming rule: which item and binding name a site, the name they give, and which names collide.
 
 use std::collections::HashMap;
+use std::sync::Arc;
 
 use syn::ext::IdentExt;
-use syn::{
-    Expr, GenericArgument, ItemImpl, Lit, Pat, PatIdent, PatType, Path, PathArguments, Stmt, Type, TypeParamBound,
-};
+use syn::{Expr, GenericArgument, ItemImpl, Lit, Path, PathArguments, Stmt, Type, TypeParamBound};
 
-use super::{Binding, CollidingSite, Collision, Declared, Local, Position, Site};
+use super::{CollidingSite, Collision, Declared, FileSites, Local, Position, Site, SiteBinding};
 use crate::input::NodeInput;
 use crate::macros::is_node_macro;
 use crate::names;
@@ -53,18 +52,6 @@ pub(super) const LET: &str = "`let`";
 
 /// How a message names what names the type of a site its function returns, after "whose".
 const RETURN: &str = "function's return type";
-
-/// The identifier a `let` binds and its annotation, where its pattern is `x` or `mut x`.
-pub(super) fn binding(pat: &Pat) -> Option<(String, Option<&Type>)> {
-    let (pat, ty): (&Pat, Option<&Type>) = match pat {
-        Pat::Type(PatType { pat, ty, .. }) => (pat, Some(ty)),
-        other => (other, None),
-    };
-    match pat {
-        Pat::Ident(PatIdent { by_ref: None, subpat: None, ident, .. }) => Some((ident.unraw().to_string(), ty)),
-        _ => None,
-    }
-}
 
 /// The name an annotation gives its site: a bare identifier other than `Self`, `self`, `super` and `crate`, which name
 /// no type of their own, with no path or generics; a raw one names its type raw, `r#match` (spec §4.3).
@@ -282,17 +269,17 @@ pub(super) fn number(mut found: Vec<Found>) -> Vec<Site> {
         });
         // Whether the site is a named sub-graph's type, or a type nested in one, which names its fields' nested types.
         let mut typed: bool = sub_graph && named.is_some();
-        let binding: Binding = match (outer, name) {
+        let binding: SiteBinding = match (outer, name) {
             (Some(((outer, path, outer_typed), field)), _) => {
                 // A sub-graph in a named one is a type nested in it, `pos::Size`; any other is named as its node.
                 let nested: Option<String> =
                     if *outer_typed && sub_graph { names::nested_shown(outer, &field).ok() } else { None };
                 typed = nested.is_some();
                 let name: String = nested.unwrap_or_else(|| format!("{outer}{}", names::pascal(&field)));
-                Binding::Field { name, path: format!("{path}.{field}") }
+                SiteBinding::Field { name, path: format!("{path}.{field}") }
             }
             // A call no `let` binds whose type is named is its function's value, which takes no ordinal.
-            (None, None) if named.is_some() => Binding::Returned,
+            (None, None) if named.is_some() => SiteBinding::Returned,
             (None, name) => {
                 let before: &mut Vec<Numbered> = earlier.entry((scope, name.clone())).or_default();
                 let ordinal: usize = match shared.and_then(|head: Position| ordinals.get(&head)) {
@@ -310,8 +297,8 @@ pub(super) fn number(mut found: Vec<Found>) -> Vec<Site> {
                 };
                 ordinals.insert(position, ordinal);
                 match name {
-                    Some(name) => Binding::Let { name, ordinal },
-                    None => Binding::Unbound(ordinal),
+                    Some(name) => SiteBinding::Let { name, ordinal },
+                    None => SiteBinding::Unbound(ordinal),
                 }
             }
         };
@@ -345,15 +332,15 @@ impl Site {
         }
         let mut name: String = self.item.iter().map(|segment: &String| names::pascal(segment)).collect();
         match &self.binding {
-            Binding::Let { name: binding, ordinal } => {
+            SiteBinding::Let { name: binding, ordinal } => {
                 name.push_str(&names::pascal(binding));
                 if *ordinal > 1 {
                     name.push_str(&ordinal.to_string());
                 }
             }
-            Binding::Field { name, .. } => return name.clone(),
-            Binding::Returned => name.push_str("Return"),
-            Binding::Unbound(ordinal) => name.push_str(&format!("Node{ordinal}")),
+            SiteBinding::Field { name, .. } => return name.clone(),
+            SiteBinding::Returned => name.push_str("Return"),
+            SiteBinding::Unbound(ordinal) => name.push_str(&format!("Node{ordinal}")),
         }
         name
     }
@@ -363,7 +350,7 @@ impl Site {
     pub fn handle(&self) -> String {
         let leaf: Option<&super::Inferred> = self.inferred.iter().find(|leaf: &&super::Inferred| leaf.path.is_empty());
         match leaf {
-            Some(super::Inferred { handle: super::Handle::Named(name), .. }) => name.clone(),
+            Some(super::Inferred { handle: super::InferredHandle::Named(name), .. }) => name.clone(),
             Some(leaf) => {
                 format!("{}<{}>", super::infer::spelled_handle(&leaf.handle), leaf.ty.as_deref().unwrap_or("T"))
             }
@@ -374,7 +361,7 @@ impl Site {
     /// What names the site's type, as a message says it after "whose": "`let`", or "function's return type" for
     /// the value its function returns ([spec §4.3](https://lilybw.com/lithia/spec/#43-site)).
     pub fn namer(&self) -> &'static str {
-        if matches!(self.binding, Binding::Returned) { RETURN } else { LET }
+        if matches!(self.binding, SiteBinding::Returned) { RETURN } else { LET }
     }
 
     /// The names a named site's types take in its module: its type's, `Pos`, its views', `PosAccessor`, `PosSetter`
@@ -391,11 +378,11 @@ impl Site {
     /// [spec §4.3]: https://lilybw.com/lithia/spec/#43-site
     pub fn path(&self) -> String {
         let binding: String = match &self.binding {
-            Binding::Let { name, ordinal: 1 } => name.clone(),
-            Binding::Let { name, ordinal } => format!("{name}-{ordinal}"),
-            Binding::Field { path, .. } => return path.clone(),
-            Binding::Returned => "return".to_owned(),
-            Binding::Unbound(ordinal) => ordinal.to_string(),
+            SiteBinding::Let { name, ordinal: 1 } => name.clone(),
+            SiteBinding::Let { name, ordinal } => format!("{name}-{ordinal}"),
+            SiteBinding::Field { path, .. } => return path.clone(),
+            SiteBinding::Returned => "return".to_owned(),
+            SiteBinding::Unbound(ordinal) => ordinal.to_string(),
         };
         format!("{}@{binding}", self.item_path.join("::"))
     }
@@ -467,13 +454,13 @@ pub struct Naming {
     /// Its node path after `module_path!()`: `make@pos`, after `::`, or `@L12C5` for the fallback, which has no item.
     pub path: String,
     /// The type the site's `let` names, which its module's `types!()` defines; `None` for an unnamed site.
-    pub named: Option<Named>,
+    pub named: Option<NamedTypeInfo>,
 }
 
 /// A site named by its `let`, `let pos: Pos = node!(…)`, or its function's return type, and whether its module's
 /// `types!()` defines `Pos` ([spec §4.3](https://lilybw.com/lithia/spec/#43-site)).
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Named {
+pub struct NamedTypeInfo {
     /// The type's name, `Pos`.
     pub name: String,
     /// The site's file, as messages show it.
@@ -481,7 +468,7 @@ pub struct Named {
     /// Whether a `types!()` defines the type: its module's, or that of the module that `include!`s its file.
     pub declared: bool,
     /// Where `types!()` is missing, where it is.
-    pub missing: Missing,
+    pub missing: MissingTypesCause,
     /// What takes one of its types before the site: an item the module declares, or an earlier named site.
     pub taken: Option<TakenName>,
     /// What each of its fields holds, as its file says ([spec §4.3](https://lilybw.com/lithia/spec/#43-site)).
@@ -537,7 +524,7 @@ impl Declaration {
 
 /// Where the `types!()` that would define a named site's type goes.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub enum Missing {
+pub enum MissingTypesCause {
     /// Among the items of the site's module.
     Module,
     /// In the module whose `include!` of the site's file stands at this place, `file:line:column`.
@@ -554,7 +541,7 @@ pub enum Missing {
     },
 }
 
-impl Named {
+impl NamedTypeInfo {
     /// `ty` written where the type's name stands, as its `let` or its function writes it: `let count: ty = …` or
     /// `-> ty`.
     pub fn in_place(&self, ty: &str) -> String {
@@ -585,9 +572,9 @@ impl Naming {
     ///
     /// [spec §4.3]: https://lilybw.com/lithia/spec/#43-site
     pub fn of_in(file: Option<&std::path::Path>, sites: &super::FileSites, site: &Site) -> Naming {
-        let named: Option<Named> = site.named.as_ref().map(|name: &String| {
+        let named: Option<NamedTypeInfo> = site.named.as_ref().map(|name: &String| {
             let mut declared: bool = sites.declares_types(&site.module);
-            let mut missing: Missing = Missing::Module;
+            let mut missing: MissingTypesCause = MissingTypesCause::Module;
             if !declared
                 && site.module.is_empty()
                 && let Some(file) = file
@@ -596,15 +583,15 @@ impl Naming {
                     Some(includer) if includer.types => declared = true,
                     Some(includer) => {
                         missing = match includer.beside.clone() {
-                            Some(declaring) => Missing::Includers { lacking: includer.place(), declaring },
-                            None => Missing::Includer(includer.place()),
+                            Some(declaring) => MissingTypesCause::Includers { lacking: includer.place(), declaring },
+                            None => MissingTypesCause::Includer(includer.place()),
                         };
                     }
-                    None if super::generated(file) => missing = Missing::Generated,
+                    None if super::generated(file) => missing = MissingTypesCause::Generated,
                     None => {}
                 }
             }
-            Named {
+            NamedTypeInfo {
                 name: name.clone(),
                 file: sites.file().to_owned(),
                 declared,
@@ -614,7 +601,7 @@ impl Naming {
                 differs: sites.differs(site),
                 namer: site.namer(),
                 bound: match &site.binding {
-                    Binding::Let { name, .. } => Some(name.clone()),
+                    SiteBinding::Let { name, .. } => Some(name.clone()),
                     _ => None,
                 },
                 handle: (!site.sub_graph).then(|| site.handle()),
@@ -644,21 +631,10 @@ impl Naming {
         // macro writes), and a call whose tokens differ from the site's (`include!`, a doctest's
         // shifted lines, a macro around the call that rewrote its tokens). Only the last is an error,
         // and only at a named site, whose type would otherwise go unbuilt while its `let` names it.
-        let looked: Option<(std::sync::Arc<super::FileSites>, super::Position)> = file
-            .and_then(|file: &std::path::Path| super::sites_of(file, line, column, super::Looked::Node(tokens)).ok());
-        let found: Option<Site> =
-            looked.as_ref().and_then(|(sites, at): &(std::sync::Arc<super::FileSites>, super::Position)| {
-                sites.locate(at.line, at.column).ok()
-            });
-        if let (Some((sites, _)), None) = (&looked, &found)
-            && let Some((name, in_macro)) = sites.in_macro(line, column)
-        {
-            return Err(Mismatch { name, in_macro: Some(in_macro), returned: false });
-        }
-        match (looked, found) {
-            (Some((sites, _)), Some(site)) if site.written_as(tokens) => Ok(Naming::of_in(file, &sites, &site)),
-            (Some(_), Some(Site { named: Some(name), sub_graph: true, binding, .. })) => {
-                Err(Mismatch { name, in_macro: None, returned: matches!(binding, Binding::Returned) })
+        match sought_site(file, line, column, tokens)? {
+            Some((sites, site)) if site.written_as(tokens) => Ok(Naming::of_in(file, &sites, &site)),
+            Some((_, Site { named: Some(name), sub_graph: true, binding, .. })) => {
+                Err(Mismatch { name, in_macro: None, returned: matches!(binding, SiteBinding::Returned) })
             }
             _ => Ok(Naming::fallback(line, column)),
         }
@@ -674,19 +650,28 @@ impl Naming {
         column: usize,
         tokens: &str,
     ) -> Result<Naming, Mismatch> {
-        let looked: Option<(std::sync::Arc<super::FileSites>, super::Position)> = file
-            .and_then(|file: &std::path::Path| super::sites_of(file, line, column, super::Looked::Node(tokens)).ok());
-        let Some((sites, at)) = looked else { return Ok(Naming::fallback(line, column)) };
-        let Ok(site) = sites.locate(at.line, at.column) else {
-            return match sites.in_macro(line, column) {
-                Some((name, in_macro)) => Err(Mismatch { name, in_macro: Some(in_macro), returned: false }),
-                None => Ok(Naming::fallback(line, column)),
-            };
-        };
-        if site.sub_graph || !site.written_as(tokens) {
-            return Ok(Naming::fallback(line, column));
+        match sought_site(file, line, column, tokens)? {
+            Some((sites, site)) if !site.sub_graph && site.written_as(tokens) => Ok(Naming::of_in(file, &sites, &site)),
+            _ => Ok(Naming::fallback(line, column)),
         }
-        Ok(Naming::of_in(file, &sites, &site))
+    }
+}
+
+/// The site a call at `line` and `column` of `file` stands at, with its file's sites; `None` where no call of the
+/// file starts there, and `Mismatch` where a `macro_rules!` body writes it under a `let` that names a type.
+fn sought_site(
+    file: Option<&std::path::Path>,
+    line: usize,
+    column: usize,
+    tokens: &str,
+) -> Result<Option<(Arc<FileSites>, Site)>, Mismatch> {
+    let looked: Option<(Arc<FileSites>, Position)> = file
+        .and_then(|file: &std::path::Path| super::sites_of(file, line, column, super::SoughtCall::Node(tokens)).ok());
+    let Some((sites, at)) = looked else { return Ok(None) };
+    match (sites.locate(at.line, at.column), sites.in_macro(line, column)) {
+        (Ok(site), _) => Ok(Some((sites, site))),
+        (Err(_), Some((name, in_macro))) => Err(Mismatch { name, in_macro: Some(in_macro), returned: false }),
+        (Err(_), None) => Ok(None),
     }
 }
 

@@ -7,16 +7,16 @@
 use std::cell::RefCell;
 use std::sync::Arc;
 
-use crate::access::sub_nodes::SubNodeSet;
 use crate::engine::context::{self, Frame, ThreadContext};
-use crate::engine::graph::epoch::Epoch;
 use crate::engine::graph::ids::{NodeId, Stamp};
 use crate::engine::graph::node::{NodeRef, WeakNodeRef};
+use crate::engine::graph::propagation_window::PropagationWindow;
 use crate::engine::graph::scope::{self, ScopeToken};
+use crate::engine::graph::sub_nodes::SubNodesChanged;
 #[cfg(feature = "test-util")]
 use crate::engine::run::control::RunControl;
 
-/// A function deferred until an epoch settles.
+/// A function deferred until a propagation window settles.
 pub(crate) struct Deferred {
     pub(crate) f: Box<dyn FnOnce() + Send>,
     /// Held until the function has run, or until it is dropped unrun.
@@ -26,7 +26,7 @@ pub(crate) struct Deferred {
 
 /// Nodes a batch wrote, each with the stamp it took and the sub-nodes it changed; one is held inline, so
 /// a write from outside lithia, a batch of its own, allocates nothing for it.
-pub(crate) type Changed = smallvec::SmallVec<[(WeakNodeRef, NodeId, Stamp, SubNodeSet); 1]>;
+pub(crate) type Changed = smallvec::SmallVec<[(WeakNodeRef, NodeId, Stamp, SubNodesChanged); 1]>;
 
 /// Writes, node creations, reflows and deferrals made between two batch boundaries.
 #[derive(Default)]
@@ -80,14 +80,15 @@ impl Drop for ClosureCreations {
             .unwrap_or_default();
         if !creations.is_empty() {
             let batch: Batch = Batch { creations, ..Batch::default() };
-            crate::engine::protocol::deliver::deliver_outside(batch, &scope::detached());
+            crate::engine::protocol::deliver::deliver_outside(batch, &scope::foreign_task_scope());
         }
     }
 }
 
 /// Records a change to a source node, and the sub-nodes it changed, in the current batch, or delivers it at once.
-pub(crate) fn record_write(node: &NodeRef, stamp: Stamp, sub_nodes: SubNodeSet) {
-    let write: (WeakNodeRef, NodeId, Stamp, SubNodeSet) = (Arc::downgrade(node), node.header().id, stamp, sub_nodes);
+pub(crate) fn record_write(node: &NodeRef, stamp: Stamp, sub_nodes: SubNodesChanged) {
+    let write: (WeakNodeRef, NodeId, Stamp, SubNodesChanged) =
+        (Arc::downgrade(node), node.identity().id, stamp, sub_nodes);
     let detached: Option<Batch> = context::with_here(|here: ThreadContext<'_>| {
         #[cfg(feature = "test-util")]
         note_written(here, node);
@@ -103,14 +104,13 @@ fn note_written(here: ThreadContext<'_>, node: &NodeRef) {
     let Some(writer) = here.run().and_then(|run: &Arc<RunControl>| run.node.upgrade()) else {
         return;
     };
-    let header: &crate::engine::graph::header::Header = writer.header();
     let target: *const () = Arc::as_ptr(node).cast::<()>();
     let edge: bool = std::ptr::eq(Arc::as_ptr(&writer).cast::<()>(), target)
-        || header.targets().iter().any(|weak: &WeakNodeRef| std::ptr::eq(weak.as_ptr().cast::<()>(), target));
+        || writer.write_targets().iter().any(|weak: &WeakNodeRef| std::ptr::eq(weak.as_ptr().cast::<()>(), target));
     if edge {
         return;
     }
-    crate::testing::trace::note_wrote(&mut header.lock_sched().trace, node);
+    crate::testing::trace::note_wrote(&mut writer.scheduling().lock().trace, node);
 }
 
 /// Records a reclaimed keyed node that reruns on new captures (spec §10.1, Keyed nodes).
@@ -124,7 +124,7 @@ pub(crate) fn record_reflow(node: &NodeRef, stamp: Stamp) {
     let detached: Option<Batch> = context::with_here(|here: ThreadContext<'_>| {
         #[cfg(feature = "test-util")]
         note_written(here, node);
-        record_in(here.frame, |batch: &mut Batch| batch.reflows.push((Arc::downgrade(node), node.header().id, stamp)))
+        record_in(here.frame, |batch: &mut Batch| batch.reflows.push((Arc::downgrade(node), node.identity().id, stamp)))
     });
     deliver_detached(detached);
 }
@@ -150,7 +150,7 @@ pub(crate) fn record_reruns(nodes: Vec<WeakNodeRef>) {
     record(move |batch: &mut Batch| batch.reruns.extend(nodes));
 }
 
-/// Records a deferred function in the current batch, or attaches it to the latest epoch.
+/// Records a deferred function in the current batch, or attaches it to the latest propagation window.
 pub(crate) fn record_defer(deferred: Deferred) {
     let pending: Option<Deferred> = context::with_frame(move |frame: Option<&Frame>| match frame {
         Some(frame) => {
@@ -160,9 +160,9 @@ pub(crate) fn record_defer(deferred: Deferred) {
         None => Some(deferred),
     });
     if let Some(deferred) = pending {
-        let epoch: Option<Arc<Epoch>> = deferred.token.scope().last();
-        match epoch {
-            Some(epoch) => crate::engine::protocol::defer::attach_defers(vec![epoch], vec![deferred]),
+        let window: Option<Arc<PropagationWindow>> = deferred.token.scope().last();
+        match window {
+            Some(window) => crate::engine::protocol::defer::attach_defers(vec![window], vec![deferred]),
             None => crate::engine::protocol::defer::fire_deferred(deferred),
         }
     }
@@ -191,7 +191,7 @@ fn record_in(frame: Option<&Frame>, push: impl FnOnce(&mut Batch)) -> Option<Bat
 /// Delivers a batch recorded with no frame, as an outside batch of this task's or thread's scope.
 fn deliver_detached(detached: Option<Batch>) {
     if let Some(batch) = detached {
-        crate::engine::protocol::deliver::deliver_outside(batch, &scope::detached());
+        crate::engine::protocol::deliver::deliver_outside(batch, &scope::foreign_task_scope());
     }
 }
 
@@ -202,7 +202,7 @@ mod tests {
     use crate::engine::context::ClosureGuard;
     use crate::engine::fixtures::{SITE, source};
     use crate::expand::capture::Captured;
-    use crate::expand::create::{derived, node_ref};
+    use crate::expand::create::{derived, node_handle_of};
     use crate::expand::options::DefaultComparator;
 
     #[test]
@@ -215,7 +215,7 @@ mod tests {
         let closure: ClosureGuard = ClosureGuard::enter();
         let reader = derived(
             &SITE,
-            &[node_ref(&input)],
+            &[node_handle_of(&input)],
             &Captured::default(),
             0,
             || 0,
@@ -223,9 +223,9 @@ mod tests {
             |_: DefaultComparator<u32>| None,
         );
         let node: NodeRef = reader.node.erased();
-        assert!(node.header().lock_sched().unseeded, "its creation waits for the closure to end");
+        assert!(node.scheduling().lock().creation_undelivered, "its creation waits for the closure to end");
         drop(closure);
         drop(creations);
-        assert!(!node.header().lock_sched().unseeded, "seeded once the closure ended");
+        assert!(!node.scheduling().lock().creation_undelivered, "seeded once the closure ended");
     }
 }

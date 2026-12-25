@@ -5,12 +5,10 @@
 //! ([spec §3.1](https://lilybw.com/lithia/spec/#31-node)); one in a closure, an async block or an item is theirs.
 
 use proc_macro2::{Delimiter, Span, TokenStream, TokenTree};
-use syn::parse::{ParseStream, Parser};
-use syn::punctuated::Punctuated;
 use syn::visit::Visit;
-use syn::{Block, Expr, ExprAsync, ExprClosure, Token};
+use syn::{Expr, ExprAsync, ExprClosure};
 
-use crate::macros::{is_node_macro, macro_name, node_call_at};
+use crate::macros::{MacroArguments, is_node_macro, macro_name, node_call_at};
 
 /// The macros that await by themselves, as tokio's and futures' `select!`, `join!` and `try_join!` do.
 const AWAITING_MACROS: &[&str] = &["select", "join", "try_join"];
@@ -29,29 +27,18 @@ impl AwaitScan {
         self.first = self.first.or(Some(at));
     }
 
-    /// Reads a macro's arguments as the capture analysis does, as expressions, `value; count` or statements
-    /// (spec §4.2), or else token by token.
+    /// Reads a macro's arguments as code, as the capture analysis does (spec §4.2), or else token by token.
     fn arguments(&mut self, tokens: TokenStream) {
-        if let Ok(args) = Punctuated::<Expr, Token![,]>::parse_terminated.parse2(tokens.clone()) {
-            args.iter().for_each(|arg: &Expr| self.visit_expr(arg));
-            return;
-        }
-        let repeat = |input: ParseStream<'_>| -> syn::Result<(Expr, Expr)> {
-            let value: Expr = input.parse()?;
-            input.parse::<Token![;]>()?;
-            Ok((value, input.parse()?))
-        };
-        if let Ok((value, count)) = repeat.parse2(tokens.clone()) {
-            self.visit_expr(&value);
-            self.visit_expr(&count);
-            return;
-        }
-        if let Ok(stmts) = Block::parse_within.parse2(tokens.clone()) {
-            stmts.iter().for_each(|stmt: &syn::Stmt| self.visit_stmt(stmt));
-            return;
-        }
-        if let Some(at) = await_in(tokens) {
-            self.found(at);
+        match MacroArguments::read(&tokens) {
+            Some(MacroArguments::Expressions(args)) => args.iter().for_each(|arg: &Expr| self.visit_expr(arg)),
+            Some(MacroArguments::Repeat(value, _, count)) => {
+                self.visit_expr(&value);
+                self.visit_expr(&count);
+            }
+            Some(MacroArguments::Statements(stmts)) => {
+                stmts.iter().for_each(|stmt: &syn::Stmt| self.visit_stmt(stmt));
+            }
+            None => self.first = self.first.or_else(|| await_in(tokens)),
         }
     }
 }

@@ -49,6 +49,9 @@ jobs:
         shell: bash
     steps:
       - uses: actions/checkout@v7
+        with:
+          # The whole history, for the merge base `mutations.py --compiles` takes the changed files against.
+          fetch-depth: 0
 
       # The toolchain and its components are rust-toolchain.toml's.
       - name: Install Rust
@@ -67,12 +70,17 @@ jobs:
         if: matrix.suite == 'tests' && matrix.os == 'ubuntu-latest'
         run: cargo fmt --all --check
 
-      - name: Harness tools, the code's citations of the spec, and the kept mutations' targets
+      - name: Harness tools, the code's citations of the spec, and the kept and TLA+ mutations' targets
         if: matrix.suite == 'tests' && matrix.os == 'ubuntu-latest'
         run: |
           python3 -m unittest discover -s tools -q
           python3 .github/scripts/spec_refs.py --check
           python3 .github/scripts/mutations.py --check
+          python3 .github/scripts/tla_mutations.py --check
+
+      - name: The kept mutations in changed files compile
+        if: matrix.suite == 'tests' && matrix.os == 'ubuntu-latest'
+        run: python3 .github/scripts/mutations.py --compiles
 
       - name: The Solid runner's TypeScript, and the cases it reads
         if: matrix.suite == 'tests' && matrix.os == 'ubuntu-latest'

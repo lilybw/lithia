@@ -8,15 +8,14 @@ use std::collections::HashMap;
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
 
-use crate::engine::graph::header::Header;
 use crate::engine::graph::ids::NodeId;
 use crate::engine::graph::node::{NodeRef, Parents, WeakNodeRef};
-use crate::engine::graph::sched::SchedGuard;
+use crate::engine::graph::scheduling::SchedulingLockGuard;
 use crate::engine::lifetime::support::OWED_FALL;
 use crate::engine::lifetime::support::counts::{
-    Change, apply, count, flags_of, hold, is_anchor, looped, settle_later, settle_now,
+    SelfReferenceChange, apply, count, flags_of, is_anchor, looped, match_self_reference, settle_later, settle_now,
 };
-use crate::engine::lifetime::support::flags::{BLOCKS, BY_CREATOR, CLAIMED, LIVE, LOOPED};
+use crate::engine::lifetime::support::flags::{BLOCKS, BY_CREATOR, CLAIMED, LOOPED, SUPPORTED};
 use crate::engine::sync::{AtomicBool, Mutex, MutexGuard};
 
 // Ages of trials, which decide which of two that meet goes on. Unique and only compared, never
@@ -29,29 +28,29 @@ pub(crate) struct Trial {
     /// Of two trials that meet, the older goes on.
     pub(super) age: u64,
     /// Candidates younger trials handed over; `None` once it takes no more.
-    pub(super) handed: Mutex<Option<Vec<NodeRef>>>,
+    pub(super) handed_candidates: Mutex<Option<Vec<NodeRef>>>,
     /// A claimed creator let go of creations since the walk read its edges.
-    pub(super) dirty: AtomicBool,
+    pub(super) creations_lost_since_walk: AtomicBool,
     /// An increment reached a node it claimed: it lets go of nothing more and carries the increment out.
     pub(super) flagged: AtomicBool,
     /// Its claims are gone and every node it claimed is in line: the rises it was flagged by are done.
-    pub(super) carried: AtomicBool,
+    pub(super) carried_out: AtomicBool,
 }
 
 impl Trial {
     pub(super) fn new() -> Trial {
         Trial {
             age: AGES.fetch_add(1, Ordering::Relaxed),
-            handed: Mutex::new(Some(Vec::new())),
-            dirty: AtomicBool::new(false),
+            handed_candidates: Mutex::new(Some(Vec::new())),
+            creations_lost_since_walk: AtomicBool::new(false),
             flagged: AtomicBool::new(false),
-            carried: AtomicBool::new(false),
+            carried_out: AtomicBool::new(false),
         }
     }
 
     /// Records that a claimed node let go of creation edges the walk may have counted.
     pub(crate) fn lost_edges(&self) {
-        self.dirty.store(true, Ordering::SeqCst);
+        self.creations_lost_since_walk.store(true, Ordering::SeqCst);
     }
 
     /// A trial for the tests of other modules.
@@ -63,7 +62,7 @@ impl Trial {
     /// Whether a claimed node let go of creation edges.
     #[cfg(test)]
     pub(crate) fn is_dirty(&self) -> bool {
-        self.dirty.load(Ordering::SeqCst)
+        self.creations_lost_since_walk.load(Ordering::SeqCst)
     }
 }
 
@@ -76,10 +75,10 @@ pub(super) struct Member {
     pub(super) out: Vec<NodeRef>,
 }
 
-pub(super) enum Claim {
-    Took(Member),
-    Skip,
-    Older(Arc<Trial>),
+pub(super) enum ClaimResult {
+    Claimed(Member),
+    NotEligible,
+    YieldToOlder(Arc<Trial>),
 }
 
 pub(super) enum TrialOutcome {
@@ -98,8 +97,8 @@ pub(crate) fn trials(candidates: Vec<NodeRef>) {
     while !pending.is_empty() {
         let mut roots: Vec<NodeRef> = Vec::with_capacity(pending.len());
         for node in pending.drain(..) {
-            let id: NodeId = node.header().id;
-            if !roots.iter().any(|known: &NodeRef| known.header().id == id) && needs_trial(&node) {
+            let id: NodeId = node.identity().id;
+            if !roots.iter().any(|known: &NodeRef| known.identity().id == id) && needs_trial(&node) {
                 roots.push(node);
             }
         }
@@ -108,13 +107,14 @@ pub(crate) fn trials(candidates: Vec<NodeRef>) {
         }
         let trial: Arc<Trial> = Arc::new(Trial::new());
         let outcome: TrialOutcome = attempt(&trial, &roots);
-        let handed: Vec<NodeRef> = trial.handed.lock().take().unwrap_or_default();
+        let handed: Vec<NodeRef> = trial.handed_candidates.lock().take().unwrap_or_default();
         pending.extend(handed);
         match outcome {
             TrialOutcome::Done { flagged: false } => {}
             TrialOutcome::Done { flagged: true } | TrialOutcome::Again => pending.extend(roots),
             TrialOutcome::Stopped(older) => {
-                let mut taken: crate::engine::sync::MutexGuard<'_, Option<Vec<NodeRef>>> = older.handed.lock();
+                let mut taken: crate::engine::sync::MutexGuard<'_, Option<Vec<NodeRef>>> =
+                    older.handed_candidates.lock();
                 match taken.as_mut() {
                     Some(list) => list.extend(roots),
                     // It has finished: try again with a trial of its own.
@@ -128,26 +128,25 @@ pub(crate) fn trials(candidates: Vec<NodeRef>) {
 /// Whether a candidate still needs a trial: supported, possibly on a loop, and counted by nothing
 /// outside every loop, which costs its in-degree to check.
 pub(super) fn needs_trial(node: &NodeRef) -> bool {
-    let header: &Header = node.header();
-    let flags: u32 = flags_of(header);
-    if flags & (LIVE | LOOPED) != LIVE | LOOPED || is_anchor(header) {
+    let flags: u32 = flags_of(node.lifetime());
+    if flags & (SUPPORTED | LOOPED) != SUPPORTED | LOOPED || is_anchor(node.as_node()) {
         return false;
     }
-    let outside = |other: &NodeRef| -> bool { flags_of(other.header()) & (LIVE | LOOPED) != LIVE | LOOPED };
-    let supported = |other: &NodeRef| -> bool { flags_of(other.header()) & LIVE != 0 };
-    if header.lock_parents().is_some_and(|parents: MutexGuard<'_, Option<Parents>>| {
+    let outside = |other: &NodeRef| -> bool { flags_of(other.lifetime()) & (SUPPORTED | LOOPED) != SUPPORTED | LOOPED };
+    let supported = |other: &NodeRef| -> bool { flags_of(other.lifetime()) & SUPPORTED != 0 };
+    if node.lock_parents().is_some_and(|parents: MutexGuard<'_, Option<Parents>>| {
         parents.as_ref().is_some_and(|parents: &Parents| parents.iter().any(|p: &NodeRef| supported(p) && outside(p)))
     }) {
         return false;
     }
     if flags & BY_CREATOR != 0
-        && let Some(creator) = header.holder()
+        && let Some(creator) = node.lifetime().holder()
         && outside(&creator)
     {
         return false;
     }
     let mut writers: Vec<NodeRef> = Vec::new();
-    header.lifetime.live_writers_into(&mut writers);
+    node.lifetime().live_writers_into(&mut writers);
     !writers.iter().any(|w: &NodeRef| supported(w) && outside(w))
 }
 
@@ -158,20 +157,20 @@ pub(super) fn attempt(trial: &Arc<Trial>, roots: &[NodeRef]) -> TrialOutcome {
     let mut index: HashMap<NodeId, usize> = HashMap::new();
     let mut stack: Vec<NodeRef> = roots.to_vec();
     while let Some(node) = stack.pop() {
-        let id: NodeId = node.header().id;
+        let id: NodeId = node.identity().id;
         if index.contains_key(&id) {
             continue;
         }
         match claim(&node, trial) {
-            Claim::Skip => {}
-            Claim::Older(older) => {
+            ClaimResult::NotEligible => {}
+            ClaimResult::YieldToOlder(older) => {
                 release(trial, &members);
                 crate::engine::diag::trial(roots.len(), members.len(), 0, true);
                 return TrialOutcome::Stopped(older);
             }
-            Claim::Took(member) => {
+            ClaimResult::Claimed(member) => {
                 for after in &member.out {
-                    if !index.contains_key(&after.header().id) {
+                    if !index.contains_key(&after.identity().id) {
                         stack.push(after.clone());
                     }
                 }
@@ -183,7 +182,7 @@ pub(super) fn attempt(trial: &Arc<Trial>, roots: &[NodeRef]) -> TrialOutcome {
     let mut internal: Vec<i64> = vec![0; members.len()];
     for member in &members {
         for after in &member.out {
-            if let Some(&at) = index.get(&after.header().id) {
+            if let Some(&at) = index.get(&after.identity().id) {
                 internal[at] += 1;
             }
         }
@@ -193,7 +192,7 @@ pub(super) fn attempt(trial: &Arc<Trial>, roots: &[NodeRef]) -> TrialOutcome {
     keep_reached(&members, &index, &mut kept);
     // An increment that lands on a claimed node after its count was read flags the trial instead of
     // crossing it; the counts are not read again.
-    if trial.dirty.load(Ordering::SeqCst) {
+    if trial.creations_lost_since_walk.load(Ordering::SeqCst) {
         release(trial, &members);
         crate::engine::diag::trial(roots.len(), members.len(), 0, false);
         return TrialOutcome::Again;
@@ -201,20 +200,19 @@ pub(super) fn attempt(trial: &Arc<Trial>, roots: &[NodeRef]) -> TrialOutcome {
     let mut reached: Vec<(NodeRef, bool)> = Vec::new();
     let mut let_go: usize = 0;
     for (member, _) in members.iter().zip(&kept).filter(|(_, kept): &(&Member, &bool)| !**kept) {
-        let header: &Header = member.node.header();
-        let mut change: Change = Change::default();
+        let mut change: SelfReferenceChange = SelfReferenceChange::default();
         {
-            let mut sched: SchedGuard<'_> = header.lock_sched();
+            let mut sched: SchedulingLockGuard<'_> = member.node.scheduling().lock();
             // Once a flag is up the trial lets go of nothing more.
             if trial.flagged.load(Ordering::SeqCst) {
                 break;
             }
-            let blocks: bool = flags_of(header) & BLOCKS != 0;
+            let blocks: bool = flags_of(member.node.lifetime()) & BLOCKS != 0;
             // H1 of `Lifetimes.tla`: the decrements are made before the lock is released.
             apply(&member.node, &mut sched, false, blocks, &mut reached);
-            hold(&member.node, &mut change);
+            match_self_reference(&member.node, &mut change);
         }
-        change.finish(header);
+        change.finish(member.node.as_node());
         let_go += 1;
     }
     for (node, fell) in reached {
@@ -231,7 +229,7 @@ pub(super) fn keep_reached(members: &[Member], index: &HashMap<NodeId, usize>, k
     let mut stack: Vec<usize> = (0..members.len()).filter(|at: &usize| kept[*at]).collect();
     while let Some(at) = stack.pop() {
         for after in &members[at].out {
-            if let Some(&next) = index.get(&after.header().id)
+            if let Some(&next) = index.get(&after.identity().id)
                 && !kept[next]
             {
                 kept[next] = true;
@@ -243,36 +241,35 @@ pub(super) fn keep_reached(members: &[Member], index: &HashMap<NodeId, usize>, k
 
 /// Claims `node` for `trial` under its scheduling lock, reading its counts and out-edges there; waits
 /// while a younger trial holds it, and gives way to an older one.
-pub(super) fn claim(node: &NodeRef, trial: &Arc<Trial>) -> Claim {
-    let header: &Header = node.header();
+pub(super) fn claim(node: &NodeRef, trial: &Arc<Trial>) -> ClaimResult {
     loop {
-        let mut sched: SchedGuard<'_> = header.lock_sched();
+        let mut sched: SchedulingLockGuard<'_> = node.scheduling().lock();
         match sched.claim.as_ref() {
             None => {
-                if flags_of(header) & LIVE == 0 {
-                    return Claim::Skip;
+                if flags_of(node.lifetime()) & SUPPORTED == 0 {
+                    return ClaimResult::NotEligible;
                 }
                 sched.claim = Some(trial.clone());
-                *header.lifetime.trial.lock() = Some(trial.clone());
+                *node.lifetime().trial.lock() = Some(trial.clone());
                 // Before the counts are read: an increment after the read sees the claim and flags the trial.
-                header.lifetime.flags.fetch_or(CLAIMED, Ordering::SeqCst);
-                let anchored: bool = is_anchor(header);
-                let edges: i64 = count(&header.lifetime.edges);
+                node.lifetime().support_flags.fetch_or(CLAIMED, Ordering::SeqCst);
+                let anchored: bool = is_anchor(node.as_node());
+                let edges: i64 = count(&node.lifetime().support_edges);
                 let mut out: Vec<NodeRef> = Vec::new();
                 if !anchored {
                     out.extend(sched.children());
                     out.extend(
-                        sched.creations().filter(|m: &&NodeRef| flags_of(m.header()) & BY_CREATOR != 0).cloned(),
+                        sched.creations().filter(|m: &&NodeRef| flags_of(m.lifetime()) & BY_CREATOR != 0).cloned(),
                     );
                     if sched.registered {
-                        out.extend(header.targets().iter().filter_map(WeakNodeRef::upgrade));
+                        out.extend(node.write_targets().iter().filter_map(WeakNodeRef::upgrade));
                     }
-                    out.retain(|after: &NodeRef| looped(after.header()));
+                    out.retain(|after: &NodeRef| looped(after.lifetime()));
                 }
-                return Claim::Took(Member { node: node.clone(), anchored, edges, out });
+                return ClaimResult::Claimed(Member { node: node.clone(), anchored, edges, out });
             }
-            Some(other) if Arc::ptr_eq(other, trial) => return Claim::Skip,
-            Some(other) if other.age < trial.age => return Claim::Older(other.clone()),
+            Some(other) if Arc::ptr_eq(other, trial) => return ClaimResult::NotEligible,
+            Some(other) if other.age < trial.age => return ClaimResult::YieldToOlder(other.clone()),
             Some(_) => {
                 drop(sched);
                 crate::engine::sync::yield_now();
@@ -286,15 +283,14 @@ pub(super) fn claim(node: &NodeRef, trial: &Arc<Trial>) -> Claim {
 pub(super) fn release(trial: &Trial, members: &[Member]) {
     let mut owed: Vec<u8> = Vec::with_capacity(members.len());
     for member in members {
-        let header: &Header = member.node.header();
-        let mut sched: SchedGuard<'_> = header.lock_sched();
+        let mut sched: SchedulingLockGuard<'_> = member.node.scheduling().lock();
         sched.claim = None;
-        *header.lifetime.trial.lock() = None;
-        header.lifetime.flags.fetch_and(!CLAIMED, Ordering::SeqCst);
-        owed.push(std::mem::take(&mut sched.owed));
+        *member.node.lifetime().trial.lock() = None;
+        member.node.lifetime().support_flags.fetch_and(!CLAIMED, Ordering::SeqCst);
+        owed.push(std::mem::take(&mut sched.owed_to_trial));
     }
     for (member, owed) in members.iter().zip(owed) {
         settle_now(&member.node, owed & OWED_FALL != 0);
     }
-    trial.carried.store(true, Ordering::SeqCst);
+    trial.carried_out.store(true, Ordering::SeqCst);
 }

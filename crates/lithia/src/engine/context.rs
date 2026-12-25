@@ -15,31 +15,23 @@ use crate::engine::run::control::RunControl;
 
 /// Whom a frame's batch is delivered for.
 #[derive(Clone)]
-pub(crate) enum Target {
+pub(crate) enum BatchTarget {
     /// An outside batch in this scope: a lithia task, or blocking work it started.
     Scope(Arc<Scope>),
-    /// A node's run, polled or doing blocking work: child epochs while in flight, an outside batch after.
+    /// A node's run, polled or doing blocking work: child windows while in flight, an outside batch after.
     Run(Arc<RunControl>),
 }
 
 /// One batch being collected.
 pub(crate) struct Frame {
-    pub(crate) target: Target,
+    pub(crate) target: BatchTarget,
     /// Made at the first record: most frames record nothing, and then build and drop no batch.
     batch: RefCell<Option<Batch>>,
 }
 
 impl Frame {
-    pub(crate) fn new(target: Target) -> Frame {
+    pub(crate) fn new(target: BatchTarget) -> Frame {
         Frame { target, batch: RefCell::new(None) }
-    }
-
-    /// The run this frame collects for, once done with the frame; `None` for a scope's.
-    pub(crate) fn into_run(self) -> Option<Arc<RunControl>> {
-        match self.target {
-            Target::Run(run) => Some(run),
-            Target::Scope(_) => None,
-        }
     }
 
     pub(crate) fn take_batch(&self) -> Batch {
@@ -47,6 +39,7 @@ impl Frame {
     }
 
     /// Takes the batch, if anything was recorded; unlike `take_batch`, builds none otherwise.
+    #[inline]
     pub(crate) fn take_recorded(&self) -> Option<Batch> {
         let mut batch: RefMut<'_, Option<Batch>> = self.batch.borrow_mut();
         // Tested first, so a frame that recorded nothing moves no batch out.
@@ -63,8 +56,8 @@ impl Frame {
 
     pub(crate) fn scope(&self) -> Arc<Scope> {
         match &self.target {
-            Target::Scope(scope) => scope.clone(),
-            Target::Run(run) => run.scope(),
+            BatchTarget::Scope(scope) => scope.clone(),
+            BatchTarget::Run(run) => run.scope(),
         }
     }
 }
@@ -87,7 +80,7 @@ impl ThreadContext<'_> {
     /// The run this frame belongs to, if it is a run's.
     pub(crate) fn run(&self) -> Option<&Arc<RunControl>> {
         match self.frame.map(|frame: &Frame| &frame.target) {
-            Some(Target::Run(run)) => Some(run),
+            Some(BatchTarget::Run(run)) => Some(run),
             _ => None,
         }
     }
@@ -110,6 +103,7 @@ pub(crate) fn unframed<R>(f: impl FnOnce() -> R) -> R {
     enter(std::ptr::null(), f)
 }
 
+#[inline]
 fn enter<R>(frame: *const Frame, f: impl FnOnce() -> R) -> R {
     /// Restores the previous frame; private to this call, so it is never leaked or reordered.
     struct Restore {
@@ -156,7 +150,7 @@ pub(crate) fn creating_run() -> Option<Arc<RunControl>> {
 pub(crate) fn creation() -> (Option<Arc<RunControl>>, Arc<Scope>) {
     with_here(|here: ThreadContext<'_>| match here.frame {
         Some(frame) => (here.run().cloned(), frame.scope()),
-        None => (None, scope::detached()),
+        None => (None, scope::foreign_task_scope()),
     })
 }
 
@@ -164,7 +158,7 @@ pub(crate) fn creation() -> (Option<Arc<RunControl>>, Arc<Scope>) {
 pub(crate) fn current_scope() -> Arc<Scope> {
     with_frame(|frame: Option<&Frame>| match frame {
         Some(frame) => frame.scope(),
-        None => scope::detached(),
+        None => scope::foreign_task_scope(),
     })
 }
 
@@ -173,6 +167,7 @@ pub(crate) fn current_scope() -> Arc<Scope> {
 pub(crate) struct ClosureGuard(PhantomData<*const ()>);
 
 impl ClosureGuard {
+    #[inline]
     pub(crate) fn enter() -> ClosureGuard {
         THREAD.with(|state: &ThreadState| state.closure_depth.set(state.closure_depth.get() + 1));
         ClosureGuard(PhantomData)
@@ -201,6 +196,12 @@ pub(crate) fn assert_not_in_closure(operation: &str) {
     refuse_in_closure(closure_depth(), operation);
 }
 
+/// Panics if called inside an `update`, `modify` or `equals` closure entered since this thread was inside `outside`.
+#[track_caller]
+pub(crate) fn assert_no_closure_since(outside: u32, operation: &str) {
+    refuse_in_closure(closure_depth() - outside, operation);
+}
+
 #[track_caller]
 fn refuse_in_closure(depth: u32, operation: &str) {
     if depth > 0 {
@@ -213,7 +214,7 @@ fn refuse_in_closure(depth: u32, operation: &str) {
 
 /// Whether the running body's writes to `node` are left alone: a cut writer's rerun (spec §7.4).
 pub(crate) fn suppressed(node: NodeId) -> bool {
-    with_here(|here: ThreadContext<'_>| here.run().is_some_and(|run: &Arc<RunControl>| run.suppresses(node)))
+    with_here(|here: ThreadContext<'_>| here.run().is_some_and(|run: &Arc<RunControl>| run.leaves_alone(node)))
 }
 
 /// Starts a write to `node` here: panics inside an `update`, `modify` or `equals` closure, and returns whether the
@@ -222,7 +223,7 @@ pub(crate) fn suppressed(node: NodeId) -> bool {
 pub(crate) fn begin_write(node: NodeId, operation: &str) -> bool {
     // The panic is raised out here, where it is reported at the caller's call site.
     let (depth, suppressed): (u32, bool) = with_here(|here: ThreadContext<'_>| {
-        (here.closure_depth, here.run().is_some_and(|run: &Arc<RunControl>| run.suppresses(node)))
+        (here.closure_depth, here.run().is_some_and(|run: &Arc<RunControl>| run.leaves_alone(node)))
     });
     refuse_in_closure(depth, operation);
     suppressed

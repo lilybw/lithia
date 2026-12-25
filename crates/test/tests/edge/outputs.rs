@@ -201,7 +201,7 @@ async fn a_write_to_an_output_leaves_its_host_nodes_failure() {
 }
 
 #[lithia::test]
-async fn outputs_past_the_sixtieth_share_a_stamp() {
+async fn every_output_has_a_change_stamp_of_its_own_however_many_there_are() {
     let wide = node!((o0 { init: 0u32 }, o1 { init: 0u32 }, o2 { init: 0u32 }, o3 { init: 0u32 }, o4 { init: 0u32 }, o5 { init: 0u32 }, o6 { init: 0u32 }, o7 { init: 0u32 }, o8 { init: 0u32 }, o9 { init: 0u32 }, o10 { init: 0u32 }, o11 { init: 0u32 }, o12 { init: 0u32 }, o13 { init: 0u32 }, o14 { init: 0u32 }, o15 { init: 0u32 }, o16 { init: 0u32 }, o17 { init: 0u32 }, o18 { init: 0u32 }, o19 { init: 0u32 }, o20 { init: 0u32 }, o21 { init: 0u32 }, o22 { init: 0u32 }, o23 { init: 0u32 }, o24 { init: 0u32 }, o25 { init: 0u32 }, o26 { init: 0u32 }, o27 { init: 0u32 }, o28 { init: 0u32 }, o29 { init: 0u32 }, o30 { init: 0u32 }, o31 { init: 0u32 }, o32 { init: 0u32 }, o33 { init: 0u32 }, o34 { init: 0u32 }, o35 { init: 0u32 }, o36 { init: 0u32 }, o37 { init: 0u32 }, o38 { init: 0u32 }, o39 { init: 0u32 }, o40 { init: 0u32 }, o41 { init: 0u32 }, o42 { init: 0u32 }, o43 { init: 0u32 }, o44 { init: 0u32 }, o45 { init: 0u32 }, o46 { init: 0u32 }, o47 { init: 0u32 }, o48 { init: 0u32 }, o49 { init: 0u32 }, o50 { init: 0u32 }, o51 { init: 0u32 }, o52 { init: 0u32 }, o53 { init: 0u32 }, o54 { init: 0u32 }, o55 { init: 0u32 }, o56 { init: 0u32 }, o57 { init: 0u32 }, o58 { init: 0u32 }, o59 { init: 0u32 }, o60 { init: 0u32 }, o61 { init: 0u32 }, o62 { init: 0u32 }, o63 { init: 0u32 }) {});
     let (low, high): (Arc<AtomicU32>, Arc<AtomicU32>) = (Arc::default(), Arc::default());
     let _low: DerivedHandle<u32> = node!(|wide.o5| {
@@ -216,10 +216,35 @@ async fn outputs_past_the_sixtieth_share_a_stamp() {
     wide.o10.set(1); // a change stamp of its own: neither reader runs
     lithia::flush().await;
     assert_eq!((count(&low), count(&high)), (1, 1));
-    wide.o62.set(1); // shares the last change stamp with o63: its reader runs on an unchanged value
+    wide.o62.set(1); // past the sixtieth, still a change stamp of its own: neither reader runs
+    lithia::flush().await;
+    assert_eq!((count(&low), count(&high)), (1, 1));
+    wide.o63.set(2); // the last output's reader runs for its own change alone
     lithia::flush().await;
     assert_eq!((count(&low), count(&high)), (1, 2));
-    assert_eq!(*wide.o63.get(), 0);
+}
+
+#[lithia::test]
+async fn a_reader_of_one_output_of_a_derived_host_node_runs_for_its_changes_alone() {
+    let n: SourceHandle<u32> = node!(1);
+    let split = node!(|n| (tens: u32, ones: u32) { emit { tens: *n.get() / 10, ones: *n.get() % 10 } });
+    let (tens, ones): (Arc<AtomicU32>, Arc<AtomicU32>) = (Arc::default(), Arc::default());
+    let _tens: DerivedHandle<u32> = node!(|split.tens| {
+        tens.fetch_add(1, Ordering::SeqCst);
+        *split.tens.get()
+    });
+    let _ones: DerivedHandle<u32> = node!(|split.ones| {
+        ones.fetch_add(1, Ordering::SeqCst);
+        *split.ones.get()
+    });
+    lithia::flush().await;
+    assert_eq!((count(&tens), count(&ones)), (1, 1));
+    n.set(2); // the run reaches every edge to its node; each takes its own output's change
+    lithia::flush().await;
+    assert_eq!((count(&tens), count(&ones)), (1, 2));
+    n.set(12);
+    lithia::flush().await;
+    assert_eq!((count(&tens), count(&ones)), (2, 2));
 }
 
 #[lithia::test]
@@ -235,7 +260,7 @@ async fn an_emit_ends_the_protection_of_a_run_that_took_over() {
     });
     let mut stream: Changes<u32> = b.out.changes();
     for want in [0u32, 1, 2] {
-        n.set(want); // each write supersedes the run before, which an emit has unprotected
+        n.set(want); // each write supersedes the run before, unprotected since its poll that emitted ended
         while let Some(value) = stream.next().await {
             if *value == want {
                 break;
@@ -246,8 +271,8 @@ async fn an_emit_ends_the_protection_of_a_run_that_took_over() {
     lithia::dispose(&b);
 }
 
-/// A run that took over epochs is unprotected by an emit its output's value equals as well, so a body that never ends
-/// is superseded by the next input once it has emitted (spec §7.3 item 4, Case BS).
+/// A run that took over propagation windows is unprotected by an emit its output's value equals as well, so a body that
+/// never ends is superseded by the next input once it has emitted (spec §7.3 item 4, Case BS).
 #[lithia::test]
 async fn an_emit_of_its_outputs_own_value_ends_the_protection_of_a_run_that_took_over() {
     let n: SourceHandle<u32> = node!(0);
@@ -261,7 +286,7 @@ async fn an_emit_of_its_outputs_own_value_ends_the_protection_of_a_run_that_took
     lithia_test::until(|| count(&polled) == 1).await;
     n.set(1); // supersedes the first run; the run that takes over emits only the value its output has
     lithia_test::until(|| count(&polled) == 2).await;
-    n.set(2); // supersedes that run in turn, whose emit ended its protection
+    n.set(2); // supersedes that run in turn, whose poll that emitted ended its protection
     lithia_test::until(|| *b.status.get() == 2).await;
     lithia::dispose(&b);
 }
@@ -456,10 +481,9 @@ async fn an_output_emitted_its_init_stays_pending() {
     assert_eq!(*b.out.get(), 3);
 }
 
-/// An emit commits at the end of its poll, so it replaces a write made after it in the same poll,
-/// even an emit equal to the output's value when made (spec §3.7 rule 4, Case CB).
+/// An emit commits when it is made, so a write made after it in the same poll replaces it (spec §3.7 rule 4, Case CB).
 #[lithia::test]
-async fn an_emit_replaces_a_write_made_before_its_poll_ended() {
+async fn an_emit_commits_when_made_so_a_write_after_it_is_kept() {
     let (to_writer, at_writer): (std::sync::mpsc::Sender<()>, std::sync::mpsc::Receiver<()>) =
         std::sync::mpsc::channel();
     let (to_body, at_body): (std::sync::mpsc::Sender<()>, std::sync::mpsc::Receiver<()>) = std::sync::mpsc::channel();
@@ -470,6 +494,7 @@ async fn an_emit_replaces_a_write_made_before_its_poll_ended() {
         std::thread::spawn(move || {
             at_writer.recv().unwrap();
             let x: SourceHandle<u32> = slot.lock().unwrap().clone().expect("set before the body emits");
+            assert_eq!(*x.get(), 1, "the emit is visible at once, before its poll ends");
             x.set(3);
             to_body.send(()).unwrap();
         })
@@ -477,7 +502,7 @@ async fn an_emit_replaces_a_write_made_before_its_poll_ended() {
     let started: Arc<Notify> = go.clone();
     let fed = node!((x { init: 0u32 }) async move {
         started.notified().await;
-        emit { x: 0 }; // equal to the output's value now; the write below comes before it commits
+        emit { x: 1 }; // a write: it commits here, so the write below comes after it
         to_writer.send(()).unwrap();
         at_body.recv().unwrap();
     });
@@ -488,7 +513,76 @@ async fn an_emit_replaces_a_write_made_before_its_poll_ended() {
     }
     writer.join().unwrap();
     lithia::testing::settled(&fed.x).await;
-    assert_eq!(*fed.x.get(), 0, "the emit, committed after the write, is kept");
+    assert_eq!(*fed.x.get(), 3, "the write, committed after the emit, is kept");
+}
+
+#[lithia::test]
+async fn a_synchronous_bodys_emits_are_visible_one_by_one() {
+    let n: SourceHandle<u32> = node!(1);
+    let slot: Arc<Mutex<Option<DerivedHandle<u32>>>> = Arc::default();
+    let seen: Arc<Mutex<Vec<(u32, u32)>>> = Arc::default();
+    let host = node!(|n| (first: u32, second: u32) {
+        emit { first: *n.get() };
+        // The first emit is a write, visible to every read before the body goes on.
+        if let Some(first) = slot.lock().unwrap().as_ref() {
+            seen.lock().unwrap().push((*n.get(), *first.get()));
+        }
+        emit { second: *n.get() * 2 };
+    });
+    *slot.lock().unwrap() = Some(host.first.clone());
+    lithia::flush().await;
+    n.set(4);
+    lithia::testing::settled(&host.second).await;
+    // Its first run comes after the slot is filled, at the batch boundary: both runs read their own emit.
+    assert_eq!(*seen.lock().unwrap(), vec![(1, 1), (4, 4)]);
+    assert_eq!((*host.first.get(), *host.second.get()), (4, 8));
+}
+
+#[lithia::test]
+async fn an_emit_before_a_panic_lands_as_a_write_does() {
+    let n: SourceHandle<u32> = node!(0);
+    let g = node!(|n| (out { init: 0u32 }) {
+        let v: u32 = *n.get();
+        emit { out: v };
+        assert!(v != 5, "five");
+    });
+    lithia::flush().await;
+    n.set(5); // the emit commits, then the body panics: the output keeps the value and fails with its node
+    lithia::flush().await;
+    assert_eq!(*g.out.get(), 5);
+    assert_eq!(g.out.node.state().get(), State::Failed);
+}
+
+#[lithia::test]
+async fn an_emit_from_a_superseded_run_is_refused_when_made() {
+    let n: SourceHandle<u32> = node!(0);
+    let (to_writer, at_writer): (std::sync::mpsc::Sender<()>, std::sync::mpsc::Receiver<()>) =
+        std::sync::mpsc::channel();
+    let (to_body, at_body): (std::sync::mpsc::Sender<()>, std::sync::mpsc::Receiver<()>) = std::sync::mpsc::channel();
+    let to_writer: Arc<Mutex<std::sync::mpsc::Sender<()>>> = Arc::new(Mutex::new(to_writer));
+    let at_body: Arc<Mutex<std::sync::mpsc::Receiver<()>>> = Arc::new(Mutex::new(at_body));
+    let input: SourceHandle<u32> = n.clone();
+    let writer: std::thread::JoinHandle<()> = std::thread::spawn(move || {
+        at_writer.recv().unwrap();
+        input.set(2); // supersedes the run in flight, mid-poll
+        to_body.send(()).unwrap();
+    });
+    let b = node!(async |n| (out { init: 100u32 }) {
+        let v: u32 = *n.get();
+        if v == 1 {
+            to_writer.lock().unwrap().send(()).unwrap();
+            at_body.lock().unwrap().recv().unwrap();
+            emit { out: 7 }; // made after its run was superseded: refused
+        }
+    });
+    lithia::testing::settled(&b.out).await;
+    n.set(1);
+    while !writer.is_finished() {
+        tokio::task::yield_now().await;
+    }
+    writer.join().unwrap();
+    lithia::testing::settled(&b.out).await;
+    assert_eq!(*b.out.get(), 100, "the superseded run's emit never landed");
 }
 
 /// A sub-graph's `accessor()` reads its own nodes and `setter()` writes them, nested sub-graphs alike;
@@ -556,4 +650,56 @@ async fn typed_outputs_and_fields_hold_their_types_and_run_as_untyped_ones() {
     n.set(7);
     lithia::flush().await;
     assert_eq!((*low.get(), *area.get(), *view.get(), *next.next.get()), (7, 15, 5, 8));
+}
+
+/// Notes that the block holding it was dropped.
+struct NotesDrop(Arc<AtomicU32>);
+
+impl Drop for NotesDrop {
+    fn drop(&mut self) {
+        self.0.fetch_add(1, Ordering::SeqCst);
+    }
+}
+
+/// An empty output list is no outputs: a write stops the block and clears its failure, as it does for the same node
+/// written without the list (spec §3.7, §7.3 item 5).
+#[lithia::test]
+async fn a_write_stops_a_block_with_an_empty_output_list() {
+    let dropped: Arc<AtomicU32> = Arc::default();
+    let feed = node!(() async {
+        let _noted: NotesDrop = NotesDrop(dropped.clone());
+        std::future::pending::<u32>().await
+    });
+    lithia::flush().await;
+    assert!(feed.node.state().get() == State::Pending);
+    feed.node.set(5);
+    lithia::testing::settled(&feed).await;
+    assert_eq!(count(&dropped), 1, "the write stopped the block");
+    assert!(feed.node.state().get() == State::Ready);
+    assert_eq!(*feed.node.get(), 5);
+    let failing = node!(() async {
+        assert!(count(dropped) == 0, "the block fails");
+        1u32
+    });
+    lithia::testing::settled(&failing).await;
+    assert!(failing.node.state().get() == State::Failed);
+    failing.node.set(6);
+    lithia::flush().await;
+    assert!(failing.node.state().get() == State::Ready && failing.node.error().get().is_none());
+}
+
+/// Every form of `node!` takes an empty output list, and makes the node it makes without one (spec §3.7).
+#[lithia::test]
+async fn every_form_with_an_empty_output_list_is_the_node_without_one() {
+    let n = node!(() { 1u32 });
+    let twice = node!(|n| () { *n.node.get() * 2 });
+    let later = node!(async |n| () {
+        tokio::task::yield_now().await;
+        *n.node.get() * 3
+    });
+    let awaited = node!(|n| () { std::future::ready(*n.node.get() * 4) });
+    lithia::flush().await;
+    n.node.set(2);
+    lithia::testing::settled(&n).await;
+    assert_eq!((*n.node.get(), *twice.node.get(), *later.node.get(), *awaited.node.get()), (2, 4, 6, 8));
 }

@@ -98,12 +98,12 @@ Inside `crates/lithia/src`:
 | Module | Holds |
 |---|---|
 | `api/` | The public API: the free functions (`free.rs`); handles and what reads them (`handle/`: the handles and capability traits, a handle's `node`, the state and error readers, `Ref`, change streams); sub-graphs and named types (`sub_graph/`, with `named`, the trait that links a named type's views, spec §4.3); sites, states, options, tasks and the value bound |
-| `engine/graph/` | The node record and its parts, one type parameter per part of `node!`'s syntax (`parts.rs`: chroma, inputs, outputs, body, key): ids and the clock, header, flicker suppression, scheduler state (`sched/`: entries, the run slot, subscribers, waves), sets, scopes, epochs, lineages, sub-node stamps, outputs' cells, keyed nodes, where a handle's value lives |
+| `engine/graph/` | The node record (`node.rs`), flat: a field for each domain every node shares (`identity.rs`, `visible_state.rs`, `scheduling/`, `lifetime.rs`, and `diag.rs` beside this folder), then one for each part of `node!`'s syntax, a type parameter each (`parts.rs`: chroma, inputs, outputs, body, key); ids and the clock, chains of single parents, landing a value, flicker suppression, scheduler state (`scheduling/`: entries, the run slot, subscribers, waves), sets, scopes, propagation windows, lineages, sub-node stamps, outputs' cells, keyed nodes, where a handle's value lives |
 | `engine/protocol/` | The scheduling protocol (§7, §11.4): batches, the read and write path, delivery, propagation, the run lifecycle, linking, keyed reclaim, defers, the work done after unlocking (`after_unlock.rs`, `AfterUnlock`) |
 | `engine/run/` | A run's future and control block, a body's emits |
 | `engine/lifetime/` | Operations, handle counts and leases, counted support (`support/`: counts and settling, rises, marks, edges, trials), disposal, teardown and freeing, drops (§10) |
 | `engine/exec/` | Spawning, the fast path, and the loom executor |
-| `engine/context.rs`, `diag.rs`, `sync.rs`, `word.rs` | The thread's frame and closure guards, diagnostics, the lock and atomic types every module uses, and the value cells: a primitive of up to eight bytes in one atomic word, any other in an `Arc` |
+| `engine/context.rs`, `diag.rs`, `sync.rs`, `value_cell.rs` | The thread's frame and closure guards, diagnostics, the lock and atomic types every module uses, and the value cells: a primitive of up to eight bytes in one atomic word, any other in an `Arc` |
 | `expand/` | Only what the macro's expansions call: creation, keyed lookups, captures, outputs and sub-graphs as `node!` declares them, the hidden traits, the entry points; `exports.rs` is `__private` |
 | `testing/` | `lithia::testing`, built with `test-util`: settledness, its trace of created and written nodes, progress; without the feature the trace and progress are empty |
 | `access/` | What crates built on lithia reach of it, one module each (spec §7.6): linbo's hook on a named type's subtles (§4.3), lita's options and sub-node sets, and the sub-node sets they share; `generated.rs` holds the names, which `.github/scripts/access.py` writes |
@@ -127,6 +127,7 @@ python3 .github/scripts/tlc.py MCReturn  # one TLA+ model, against its recorded 
 python3 .github/scripts/tlc.py --tier quick --jobs 2  # every model in minutes, the larger to a depth bound
 python3 .github/scripts/check.py full    # fmt, clippy, rustdoc, tests and loom, one line per step
 .github/scripts/mutations.py    # each kept mutation must fail the test named for it (docs/VERIFICATION.md)
+.github/scripts/mutations.py --compiles  # those in changed files still compile; --all for every one
 .github/scripts/stress.sh 100 50 50  # every test binary 100 times in release, 50 in debug, 50 on one core
 python3 .github/scripts/site.py snapshot --version 0.0.0 --out target/site-snapshot  # needs pandoc and npx
 python3 .github/scripts/mutants.py crates/lithia/src/api/free.rs  # cargo-mutants in place on a few files

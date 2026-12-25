@@ -23,9 +23,9 @@ pub(crate) trait Bits: Copy {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct NodeId(NonZeroU64);
 
-/// Process-unique epoch identity.
+/// Process-unique propagation window identity.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub(crate) struct EpochId(u64);
+pub(crate) struct PropagationWindowId(u64);
 
 /// Process-unique identity of a scope.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -59,7 +59,7 @@ impl fmt::Display for NodeId {
     }
 }
 
-impl fmt::Display for EpochId {
+impl fmt::Display for PropagationWindowId {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         self.0.fmt(f)
     }
@@ -85,13 +85,24 @@ impl Stamp {
     pub(crate) fn is_some(self) -> bool {
         self.0 != 0
     }
+
+    /// The clock's reading just before it handed this stamp out.
+    pub(crate) fn before(self) -> Stamp {
+        Stamp(self.0.saturating_sub(1))
+    }
 }
 
 impl RunId {
     /// The count before a node's first run.
     pub(crate) const NONE: RunId = RunId(0);
-    /// An async source's block, registered at creation, runs under this id.
+    /// The id of a node's first run.
+    #[cfg(all(test, not(lithia_loom)))]
     pub(crate) const FIRST: RunId = RunId(1);
+
+    /// Whether this run is the one that starts next after `earlier`: nothing moved the node's run id between them.
+    pub(crate) fn follows(self, earlier: RunId) -> bool {
+        self.0 == earlier.0 + 1
+    }
 }
 
 impl WriterId {
@@ -126,11 +137,11 @@ impl Bits for RunId {
 
 /// An atomic cell holding a stamp or run id.
 /// `let version: Atomic<Stamp> = Atomic::new(Stamp::NONE);`
-pub(crate) struct Atomic<T: Bits>(crate::engine::sync::AtomicU64, PhantomData<T>);
+pub(crate) struct AtomicBitsCell<T: Bits>(crate::engine::sync::AtomicU64, PhantomData<T>);
 
-impl<T: Bits> Atomic<T> {
-    pub(crate) fn new(value: T) -> Atomic<T> {
-        Atomic(crate::engine::sync::AtomicU64::new(value.to_bits()), PhantomData)
+impl<T: Bits> AtomicBitsCell<T> {
+    pub(crate) fn new(value: T) -> AtomicBitsCell<T> {
+        AtomicBitsCell(crate::engine::sync::AtomicU64::new(value.to_bits()), PhantomData)
     }
 
     pub(crate) fn load(&self, order: Ordering) -> T {
@@ -147,7 +158,7 @@ impl<T: Bits> Atomic<T> {
     }
 }
 
-impl Atomic<RunId> {
+impl AtomicBitsCell<RunId> {
     /// Moves the count to the next run id and returns it.
     pub(crate) fn advance(&self, order: Ordering) -> RunId {
         RunId(self.0.fetch_add(1, order) + 1)
@@ -160,7 +171,7 @@ impl Atomic<RunId> {
 #[allow(clippy::disallowed_types)]
 static NEXT_NODE: Padded<std::sync::atomic::AtomicU64> = Padded(std::sync::atomic::AtomicU64::new(1));
 #[allow(clippy::disallowed_types)]
-static NEXT_EPOCH: Padded<std::sync::atomic::AtomicU64> = Padded(std::sync::atomic::AtomicU64::new(1));
+static NEXT_PROPAGATION_WINDOW: Padded<std::sync::atomic::AtomicU64> = Padded(std::sync::atomic::AtomicU64::new(1));
 #[allow(clippy::disallowed_types)]
 static NEXT_SCOPE: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
 #[allow(clippy::disallowed_types)]
@@ -187,9 +198,9 @@ pub(crate) fn next_lineage() -> WriterId {
     WriterId::lineage(NEXT_LINEAGE.fetch_add(1, Ordering::Relaxed))
 }
 
-/// Allocates the next epoch id.
-pub(crate) fn next_epoch_id() -> EpochId {
-    EpochId(NEXT_EPOCH.fetch_add(1, Ordering::Relaxed))
+/// Allocates the next propagation window id.
+pub(crate) fn next_propagation_window_id() -> PropagationWindowId {
+    PropagationWindowId(NEXT_PROPAGATION_WINDOW.fetch_add(1, Ordering::Relaxed))
 }
 
 /// Allocates the next scope id.
@@ -198,7 +209,7 @@ pub(crate) fn next_scope_id() -> ScopeId {
 }
 
 /// Takes a fresh stamp; callers publish their value first, then stamp it.
-pub(crate) fn stamp() -> Stamp {
+pub(crate) fn next_stamp() -> Stamp {
     Stamp(CLOCK.fetch_add(1, Ordering::SeqCst) + 1)
 }
 
@@ -218,6 +229,6 @@ mod tests {
             assert_ne!(WriterId::lineage(n), WriterId::node(node));
         }
         assert!(!Stamp::NONE.is_some());
-        assert!(stamp().is_some());
+        assert!(next_stamp().is_some());
     }
 }

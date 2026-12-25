@@ -1,0 +1,11 @@
+error: a named sub-graph's host-node holds `()` unless its type is written: write it after the parameters, as `|n|: T (…)`, to emit `node`
+  --> tests/compile_errors/named_types/node_emit_in_a_unit_host.rs:13:33
+   |
+13 |         emit { coins: *n.get(), node: *n.get() + 1 };
+   |                                 ^^^^
+
+error: a named sub-graph's source host-node holds `()`, so its body emits no `node`; give the value an output of its own, or leave the `let` unannotated
+  --> tests/compile_errors/named_types/node_emit_in_a_unit_host.rs:16:26
+   |
+16 |         emit { coins: 1, node: 2u32 };
+   |                          ^^^^

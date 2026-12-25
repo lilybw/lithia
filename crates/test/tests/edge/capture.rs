@@ -7,6 +7,13 @@ use std::sync::Arc;
 
 use lithia::{DerivedHandle, NodeValue, SourceHandle, node};
 
+/// A tag before a format string, as a logging macro of a crate's own takes them.
+macro_rules! tagged {
+    ($tag:expr, $($format:tt)*) => {
+        format!("{}: {}", $tag, format_args!($($format)*))
+    };
+}
+
 #[derive(Clone, Debug)]
 struct Scaler {
     factor: u32,
@@ -35,6 +42,13 @@ impl Scaler {
         })
     }
 
+    /// `self` inline in a string a macro lithia does not know reads, and in a formatting macro's in another's.
+    #[allow(clippy::format_in_format_args)] // The nesting is what is tested.
+    fn tag(&self, n: &SourceHandle<u32>) -> DerivedHandle<String> {
+        let n: SourceHandle<u32> = n.clone();
+        node!(|n| tagged!(*n.get(), "{self:?}") + &format!(", {}", format!("{self:?}")))
+    }
+
     fn scale_later(&self, n: &SourceHandle<u32>) -> DerivedHandle<u32> {
         let n: SourceHandle<u32> = n.clone();
         node!(async |n| {
@@ -50,6 +64,14 @@ async fn self_in_a_format_string_is_the_clone_and_nested_items_keep_theirs() {
     let described: DerivedHandle<String> = Scaler { factor: 10 }.describe(&n);
     lithia::testing::settled(&n).await;
     assert_eq!(*described.get(), "Scaler { factor: 10 } 4");
+}
+
+#[lithia::test]
+async fn self_is_renamed_in_every_string_it_is_captured_from() {
+    let n: SourceHandle<u32> = node!(7);
+    let tag: DerivedHandle<String> = Scaler { factor: 3 }.tag(&n);
+    lithia::flush().await;
+    assert_eq!(*tag.get(), "7: Scaler { factor: 3 }, Scaler { factor: 3 }");
 }
 
 #[lithia::test]
@@ -252,6 +274,57 @@ async fn a_dependency_on_a_field_path_writes_only_the_fields_the_body_writes() {
     assert_eq!(lithia::testing::live_nodes().await, base + watcher_and_store - 1);
 }
 
+/// A body that reads the handle a `macro_rules!` expression names, and depends on `other`.
+macro_rules! reading_in_a_body {
+    ($count:expr, $other:ident) => {
+        node!(|$other| {
+            let _ = $other.get();
+            let _ = $count.get();
+        })
+    };
+}
+
+/// A read of a `macro_rules!` expression is a read: the body writes `count` nowhere, so `count`'s watcher lives no
+/// longer than `count` can change (spec §4.2).
+#[lithia::test]
+async fn a_read_of_a_macro_rules_expression_is_no_writer_edge() {
+    let other: SourceHandle<u32> = node!(0);
+    let base: usize = lithia::testing::live_nodes().await;
+    let count: SourceHandle<u32> = node!(1);
+    reading_in_a_body!(count, other);
+    node!(|count| {
+        let _ = count.get();
+    });
+    lithia::flush().await;
+    let body_and_store: usize = lithia::testing::live_nodes().await - base;
+    drop(count);
+    // The body, which `other` keeps, still holds `count`; its watcher, which nothing can change now, is freed.
+    assert_eq!(lithia::testing::live_nodes().await, base + body_and_store - 1);
+}
+
+/// The block its statements make, as a macro that binds names of its own expands to.
+macro_rules! block_of {
+    ($($statement:tt)*) => {{ $($statement)* }};
+}
+
+/// A `let` in a macro's arguments binds inside them alone: the `factor` read after it is the outer handle, which the
+/// body captures (spec §4.2). Its `let` has no type, as `syn` reads no typed `let` as an expression.
+#[lithia::test]
+async fn a_name_bound_in_a_macros_arguments_hides_no_capture_after_it() {
+    let seed: SourceHandle<u32> = node!(1);
+    let factor: SourceHandle<u32> = node!(10);
+    let sum: DerivedHandle<u32> = node!(|seed| {
+        let own: u32 = block_of!(let factor = *seed.get(); factor + 1);
+        own + *factor.get()
+    });
+    lithia::testing::settled(&sum).await;
+    assert_eq!(*sum.get(), 12);
+    factor.set(20);
+    seed.set(2);
+    lithia::testing::settled(&sum).await;
+    assert_eq!(*sum.get(), 23);
+}
+
 /// A node of fields inside a body: its fields name the fields before them, which the body does not
 /// capture from outside (spec §3.7, §4.2).
 #[lithia::test]
@@ -263,4 +336,21 @@ async fn a_node_of_fields_in_a_body_sees_its_own_fields() {
     });
     lithia::testing::settled(&outer).await;
     assert_eq!(*outer.get(), 6);
+}
+
+/// A macro that formats nothing keeps its strings as written: `{unit}` in one names no handle, and `{self}` stays
+/// (spec §4.2).
+#[lithia::test]
+async fn a_macro_that_formats_nothing_keeps_its_strings() {
+    #[derive(Clone)]
+    struct Sheet(u32);
+    impl Sheet {
+        fn header(&self, n: &SourceHandle<u32>) -> DerivedHandle<String> {
+            node!(|n| format!("{}{}{}", vec!["{unit}"][0], concat!("{self}", ":"), *n.get() * self.0))
+        }
+    }
+    let n: SourceHandle<u32> = node!(2);
+    let header: DerivedHandle<String> = Sheet(3).header(&n);
+    lithia::testing::settled(&header).await;
+    assert_eq!(*header.get(), "{unit}{self}:6");
 }

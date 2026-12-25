@@ -59,7 +59,7 @@ impl ViewKind {
 /// A crate of lithia's ecosystem: its package, and the attributes its dependents' generated types carry,
 /// as written inside `#[…]`, `$crate` standing for the path a dependent names it by.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct Member {
+pub struct EcosystemCrate {
     /// Its package's name, as a dependency's `package = "…"` gives it.
     pub package: &'static str,
     /// The attributes, each with the view it goes on or `None` for every view:
@@ -73,9 +73,9 @@ pub struct Member {
 }
 
 /// The crates of lithia's ecosystem: linbo, whose `Schema` each named type's values derive, and lita.
-pub const MEMBERS: &[Member] = &[
-    Member { package: "linbo", attributes: &[(Some(ViewKind::Dto), "derive($crate::Schema)")], lithia: None },
-    Member { package: "lita", attributes: &[], lithia: None },
+pub const MEMBERS: &[EcosystemCrate] = &[
+    EcosystemCrate { package: "linbo", attributes: &[(Some(ViewKind::Dto), "derive($crate::Schema)")], lithia: None },
+    EcosystemCrate { package: "lita", attributes: &[], lithia: None },
 ];
 
 /// lithia-core's package, whose library is named `lithia`.
@@ -146,46 +146,45 @@ impl fmt::Display for Attribute {
 
 /// Why a manifest gives no attributes: it could not be read, or is not TOML.
 #[derive(Debug)]
-pub struct Error {
+pub struct ManifestError {
     message: String,
 }
 
-impl fmt::Display for Error {
+impl fmt::Display for ManifestError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str(&self.message)
     }
 }
 
-impl std::error::Error for Error {}
+impl std::error::Error for ManifestError {}
 
 /// The attributes a `Cargo.toml`'s text asks of the ecosystem, `workspace` being its workspace root's, which a
 /// dependency of `workspace = true` reads. `attributes("[dependencies]\nlinbo = \"0.1\"", None)`
-pub fn attributes(manifest: &str, workspace: Option<&str>) -> Result<Vec<Attribute>, Error> {
-    let parse = |text: &str| -> Result<Table, Error> {
-        text.parse::<Table>()
-            .map_err(|why: toml::de::Error| Error { message: format!("a manifest is not TOML: {why}") })
-    };
-    let manifest: Table = parse(manifest)?;
-    let workspace: Option<Table> = workspace.map(parse).transpose()?;
+pub fn attributes(manifest: &str, workspace: Option<&str>) -> Result<Vec<Attribute>, ManifestError> {
+    let (manifest, workspace): (Table, Option<Table>) = tables(manifest, workspace)?;
     Ok(of_tables(&manifest, workspace.as_ref()))
 }
 
 /// How the crate whose `Cargo.toml` is `manifest` reaches lithia-core, `workspace` being its workspace root's:
 /// `lithia("[dependencies]\nreactive = { package = \"lithia-core\" }", None)?.path()` is `::reactive`.
-pub fn lithia(manifest: &str, workspace: Option<&str>) -> Result<LithiaPath, Error> {
-    let parse = |text: &str| -> Result<Table, Error> {
-        text.parse::<Table>()
-            .map_err(|why: toml::de::Error| Error { message: format!("a manifest is not TOML: {why}") })
-    };
-    let manifest: Table = parse(manifest)?;
-    let workspace: Option<Table> = workspace.map(parse).transpose()?;
+pub fn lithia(manifest: &str, workspace: Option<&str>) -> Result<LithiaPath, ManifestError> {
+    let (manifest, workspace): (Table, Option<Table>) = tables(manifest, workspace)?;
     Ok(lithia_of_tables(&manifest, workspace.as_ref(), MEMBERS))
+}
+
+/// The tables of a manifest's text and its workspace root's.
+fn tables(manifest: &str, workspace: Option<&str>) -> Result<(Table, Option<Table>), ManifestError> {
+    let parse = |text: &str| -> Result<Table, ManifestError> {
+        text.parse::<Table>()
+            .map_err(|why: toml::de::Error| ManifestError { message: format!("a manifest is not TOML: {why}") })
+    };
+    Ok((parse(manifest)?, workspace.map(parse).transpose()?))
 }
 
 /// The attributes the package whose `Cargo.toml` is in `dir` asks of the ecosystem, its workspace root found
 /// as Cargo finds it: by `package.workspace`, else the nearest directory above with a `[workspace]`.
-pub fn read(dir: &Path) -> Result<Vec<Attribute>, Error> {
-    read_from(dir).map(|(read, _): (Read, Vec<PathBuf>)| read.attributes)
+pub fn read(dir: &Path) -> Result<Vec<Attribute>, ManifestError> {
+    read_from(dir).map(|(read, _): (ManifestFindings, Vec<PathBuf>)| read.attributes)
 }
 
 /// The attributes the crate being compiled asks of the ecosystem, by `CARGO_MANIFEST_DIR`, read again when a
@@ -210,7 +209,7 @@ pub fn compiled_lithia() -> LithiaPath {
 
 /// What a package's manifests ask: the ecosystem's attributes, and the path to lithia.
 #[derive(Clone, Default)]
-struct Read {
+struct ManifestFindings {
     attributes: Vec<Attribute>,
     lithia: LithiaPath,
 }
@@ -220,7 +219,7 @@ struct Read {
 struct Found {
     dir: PathBuf,
     read: Vec<(PathBuf, Option<SystemTime>)>,
-    found: Read,
+    found: ManifestFindings,
 }
 
 /// `compiled`'s findings: rustc expands every call of a crate in one process, and rust-analyzer those of many.
@@ -228,7 +227,7 @@ static FOUND: Mutex<Vec<Found>> = Mutex::new(Vec::new());
 
 /// What `dir`'s manifests ask, found again only where a manifest it was read from has changed; no attributes and
 /// `::lithia` where its manifest cannot be read.
-fn cached(dir: &Path) -> Read {
+fn cached(dir: &Path) -> ManifestFindings {
     let mut found: MutexGuard<'_, Vec<Found>> = FOUND.lock().unwrap_or_else(PoisonError::into_inner);
     let current = |read: &[(PathBuf, Option<SystemTime>)]| -> bool {
         read.iter().all(|(path, at): &(PathBuf, Option<SystemTime>)| modified(path) == *at)
@@ -239,8 +238,8 @@ fn cached(dir: &Path) -> Read {
         return entry.found.clone();
     }
     let manifest: PathBuf = dir.join("Cargo.toml");
-    let (asked, paths): (Read, Vec<PathBuf>) =
-        read_from(dir).unwrap_or_else(|_: Error| (Read::default(), vec![manifest]));
+    let (asked, paths): (ManifestFindings, Vec<PathBuf>) =
+        read_from(dir).unwrap_or_else(|_: ManifestError| (ManifestFindings::default(), vec![manifest]));
     let read: Vec<(PathBuf, Option<SystemTime>)> = paths
         .into_iter()
         .map(|path: PathBuf| {
@@ -260,7 +259,7 @@ fn modified(path: &Path) -> Option<SystemTime> {
 
 /// What the manifests ask, and the manifests read for it: the package's, and its workspace root's where a
 /// dependency inherits from it.
-fn read_from(dir: &Path) -> Result<(Read, Vec<PathBuf>), Error> {
+fn read_from(dir: &Path) -> Result<(ManifestFindings, Vec<PathBuf>), ManifestError> {
     let path: PathBuf = dir.join("Cargo.toml");
     let manifest: Table = parsed(&path)?;
     let mut paths: Vec<PathBuf> = vec![path];
@@ -272,7 +271,7 @@ fn read_from(dir: &Path) -> Result<(Read, Vec<PathBuf>), Error> {
             root
         })
     };
-    let read: Read = Read {
+    let read: ManifestFindings = ManifestFindings {
         attributes: of_tables(&manifest, workspace.as_ref()),
         lithia: lithia_of_tables(&manifest, workspace.as_ref(), MEMBERS),
     };
@@ -280,11 +279,12 @@ fn read_from(dir: &Path) -> Result<(Read, Vec<PathBuf>), Error> {
 }
 
 /// The manifest at `path`, parsed.
-fn parsed(path: &Path) -> Result<Table, Error> {
+fn parsed(path: &Path) -> Result<Table, ManifestError> {
     let shown: std::path::Display<'_> = path.display();
     let text: String = std::fs::read_to_string(path)
-        .map_err(|why: std::io::Error| Error { message: format!("could not read {shown}: {why}") })?;
-    text.parse::<Table>().map_err(|why: toml::de::Error| Error { message: format!("could not parse {shown}: {why}") })
+        .map_err(|why: std::io::Error| ManifestError { message: format!("could not read {shown}: {why}") })?;
+    text.parse::<Table>()
+        .map_err(|why: toml::de::Error| ManifestError { message: format!("could not parse {shown}: {why}") })
 }
 
 /// The workspace root of the package in `dir`, by its manifest's path and the manifest: `package.workspace`'s,
@@ -319,7 +319,7 @@ fn table<'a>(table: &'a Table, key: &str) -> Option<&'a Table> {
 /// A dependency on a member as one table declares it: the path the crate names it by, `::linbo`, and the `cfg`
 /// it is built under, if any.
 struct Declared {
-    member: &'static Member,
+    member: &'static EcosystemCrate,
     path: String,
     when: Option<String>,
 }
@@ -376,7 +376,7 @@ fn package_of<'a>(key: &'a str, spec: &'a Value, shared: Option<&'a Table>) -> &
 
 /// How `manifest`, with its root's `workspace`, reaches lithia-core: by its dependency on it, in `[dependencies]`,
 /// `[dev-dependencies]` or a target's, else as the package itself, else through a facade of `members`.
-fn lithia_of_tables(manifest: &Table, workspace: Option<&Table>, members: &[Member]) -> LithiaPath {
+fn lithia_of_tables(manifest: &Table, workspace: Option<&Table>, members: &[EcosystemCrate]) -> LithiaPath {
     let root: &Table = workspace.unwrap_or(manifest);
     let shared: Option<&Table> =
         table(root, "workspace").and_then(|workspace: &Table| table(workspace, "dependencies"));
@@ -395,8 +395,8 @@ fn lithia_of_tables(manifest: &Table, workspace: Option<&Table>, members: &[Memb
             }
             let facade: Option<&str> = members
                 .iter()
-                .find(|member: &&Member| member.package == package)
-                .and_then(|member: &Member| member.lithia);
+                .find(|member: &&EcosystemCrate| member.package == package)
+                .and_then(|member: &EcosystemCrate| member.lithia);
             if let Some(at) = facade
                 && !facades.iter().any(|(known, _): &(String, String)| *known == name)
             {
@@ -436,7 +436,7 @@ fn declare(
     for (key, spec) in dependencies {
         let detail: Option<&Table> = spec.as_table();
         let package: &str = package_of(key, spec, shared);
-        let Some(member) = MEMBERS.iter().find(|member: &&Member| member.package == package) else { continue };
+        let Some(member) = MEMBERS.iter().find(|member: &&EcosystemCrate| member.package == package) else { continue };
         let optional: bool =
             detail.and_then(|detail: &Table| detail.get("optional")).and_then(Value::as_bool) == Some(true);
         let feature: Option<String> = optional.then(|| enabling(key, features));
@@ -489,9 +489,9 @@ fn any(mut cfgs: Vec<String>) -> String {
 /// The attributes of each member by each path it is named by, once: always where a table builds it always, else
 /// under any of the `cfg`s it is built under, so no derive is emitted twice.
 fn render(declared: Vec<Declared>) -> Vec<Attribute> {
-    let mut merged: Vec<(&'static Member, String, Vec<Option<String>>)> = Vec::new();
+    let mut merged: Vec<(&'static EcosystemCrate, String, Vec<Option<String>>)> = Vec::new();
     for Declared { member, path, when } in declared {
-        let same = |(other, at, _): &&mut (&'static Member, String, Vec<Option<String>>)| -> bool {
+        let same = |(other, at, _): &&mut (&'static EcosystemCrate, String, Vec<Option<String>>)| -> bool {
             other.package == member.package && *at == path
         };
         match merged.iter_mut().find(same) {

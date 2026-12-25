@@ -9,18 +9,18 @@ use quote::{ToTokens, quote, quote_spanned};
 use syn::spanned::Spanned;
 use syn::{Expr, ExprAsync, Ident, Pat, Token};
 
-use lithia_parsing::diagnostics::{self, Speaker};
+use lithia_parsing::diagnostics::{self, MessageSource};
 use lithia_parsing::input::{Form, NodeInput};
 use lithia_parsing::layout::{Layout, Role, SubNodeSpec};
 use lithia_parsing::names::{TYPES_MODULE, type_ident};
-use lithia_parsing::site::{CollidingSite, Inferred, Mismatch, Named, Naming, Position, TakenName};
+use lithia_parsing::site::{CollidingSite, Inferred, Mismatch, NamedTypeInfo, Naming, Position, TakenName};
 use lithia_parsing::syntax::combine;
 
-use super::options::Resolved;
-use super::{Ecosystem, NameOf};
+use super::options::ResolvedOptions;
+use super::{EcosystemAttributesFn, NameOf};
 
 /// What a call's sub-graph is built as (spec §4.3).
-pub(crate) enum Target {
+pub(crate) enum SubGraphTarget {
     /// A struct local to the call, implementing `SubGraphType` with this naming and carrying these attributes, the
     /// ecosystem's; a leaf's naming, with none, builds no struct.
     Local(Naming, TokenStream),
@@ -39,16 +39,16 @@ pub(crate) enum Target {
     },
 }
 
-impl Target {
+impl SubGraphTarget {
     /// Whether the sub-graph is built as a named type.
     pub(super) fn is_named(&self) -> bool {
-        matches!(self, Target::Named { .. })
+        matches!(self, SubGraphTarget::Named { .. })
     }
 
     /// The name and node path of the call, which its site carries, whatever it is built as (spec §4.3).
     pub(super) fn naming(&self) -> &Naming {
         match self {
-            Target::Local(naming, _) | Target::Named { naming, .. } => naming,
+            SubGraphTarget::Local(naming, _) | SubGraphTarget::Named { naming, .. } => naming,
         }
     }
 
@@ -56,7 +56,7 @@ impl Target {
     /// nested sub-graphs' too, by what the file says of each (spec §4.3, §4.6).
     pub(super) fn checked(&self, input: &NodeInput) -> syn::Result<bool> {
         let Some(mut layout) = input.layout().filter(|_: &Layout| self.is_named()) else { return Ok(false) };
-        if let Target::Named { fields: Some(fields), .. } = self {
+        if let SubGraphTarget::Named { fields: Some(fields), .. } = self {
             layout.infer(fields);
             let mut errors: Option<syn::Error> = None;
             untyped(&layout, &mut errors);
@@ -69,16 +69,16 @@ impl Target {
 
     /// Whether the sub-graph is named and its host-node holds `()`, which its body's value must be.
     pub(super) fn unit_host(&self) -> bool {
-        matches!(self, Target::Named { unit: true, .. })
+        matches!(self, SubGraphTarget::Named { unit: true, .. })
     }
 }
 
 /// Why `node!` refuses a named site, from what its file says: no `types!()`, or what takes its name or node path
 /// before it (spec §4.3, §4.6); `what` is "sub-graph" or "node".
-fn refusal(named: &Named, path: &str, what: &str) -> Option<String> {
-    let Named { name, file, declared, taken, differs, namer, handle, .. }: &Named = named;
+fn refusal(named: &NamedTypeInfo, path: &str, what: &str) -> Option<String> {
+    let NamedTypeInfo { name, file, declared, taken, differs, namer, handle, .. }: &NamedTypeInfo = named;
     // The module's own alias or import of the name says what it is and how to mend it (spec §4.6).
-    if let Some(message) = diagnostics::declared_here(named, Speaker::Node) {
+    if let Some(message) = diagnostics::declared_here(named, MessageSource::Node) {
         return Some(message);
     }
     if !declared {
@@ -93,7 +93,7 @@ fn refusal(named: &Named, path: &str, what: &str) -> Option<String> {
     let TakenName { name: taken_name, rival, by, namer: rival_namer, declaration }: &TakenName = taken;
     Some(match rival {
         CollidingSite::Item(p) => diagnostics::generated_beside(
-            Speaker::Node,
+            MessageSource::Node,
             taken_name,
             namer,
             name,
@@ -102,7 +102,7 @@ fn refusal(named: &Named, path: &str, what: &str) -> Option<String> {
             &at(*p),
         ),
         CollidingSite::Import(p) => diagnostics::generated_beside(
-            Speaker::Node,
+            MessageSource::Node,
             taken_name,
             namer,
             name,
@@ -111,10 +111,10 @@ fn refusal(named: &Named, path: &str, what: &str) -> Option<String> {
             &at(*p),
         ),
         CollidingSite::Site(p) if taken_name == name && by.as_deref() == Some(taken_name.as_str()) => {
-            diagnostics::named_twice(Speaker::Node, name, &at(*p))
+            diagnostics::named_twice(MessageSource::Node, name, &at(*p))
         }
         CollidingSite::Site(p) => diagnostics::generated_twice(
-            Speaker::Node,
+            MessageSource::Node,
             taken_name,
             namer,
             name,
@@ -122,7 +122,7 @@ fn refusal(named: &Named, path: &str, what: &str) -> Option<String> {
             rival_namer,
             by.as_deref().unwrap_or(taken_name),
         ),
-        CollidingSite::Path(p) => diagnostics::path_twice(Speaker::Node, path, &at(*p)),
+        CollidingSite::Path(p) => diagnostics::path_twice(MessageSource::Node, path, &at(*p)),
     })
 }
 
@@ -130,10 +130,10 @@ fn refusal(named: &Named, path: &str, what: &str) -> Option<String> {
 /// its own, named by its `__lithia_name` option or its site, which `name` reads from its file, carrying `ecosystem`'s (spec §4.3).
 pub(super) fn target_of(
     input: &NodeInput,
-    resolved: &Resolved,
+    resolved: &ResolvedOptions,
     name: NameOf,
-    ecosystem: Ecosystem,
-) -> syn::Result<Target> {
+    ecosystem: EcosystemAttributesFn,
+) -> syn::Result<SubGraphTarget> {
     let unit: bool = input.ty.is_none();
     let at: Span = Span::call_site();
     let read = || -> syn::Result<Naming> {
@@ -145,13 +145,13 @@ pub(super) fn target_of(
             Some(naming) => naming.clone(),
             None => read()?,
         };
-        return Ok(Target::Named { path: path.clone(), unit, fields: None, naming });
+        return Ok(SubGraphTarget::Named { path: path.clone(), unit, fields: None, naming });
     }
     if let Some(naming) = &resolved.naming {
-        return Ok(Target::Local(naming.clone(), ecosystem()));
+        return Ok(SubGraphTarget::Local(naming.clone(), ecosystem()));
     }
     let naming: Naming = read()?;
-    let Some(named) = &naming.named else { return Ok(Target::Local(naming, ecosystem())) };
+    let Some(named) = &naming.named else { return Ok(SubGraphTarget::Local(naming, ecosystem())) };
     if let Some(message) = refusal(named, &naming.path, "sub-graph") {
         return Err(syn::Error::new(at, message));
     }
@@ -159,7 +159,7 @@ pub(super) fn target_of(
     let module: Ident = Ident::new(TYPES_MODULE, at);
     let ident: Ident = type_ident(&named.name, at);
     let fields: Option<Vec<Inferred>> = Some(named.fields.clone());
-    Ok(Target::Named { path: syn::parse_quote!(self::#module::#ident), unit, fields, naming })
+    Ok(SubGraphTarget::Named { path: syn::parse_quote!(self::#module::#ident), unit, fields, naming })
 }
 
 /// A leaf's name and node path: those its outer `node!` gives a field's node, else its site's, read from its file; a
@@ -167,7 +167,7 @@ pub(super) fn target_of(
 pub(super) fn leaf_naming(
     input: &NodeInput,
     form: &Form<'_>,
-    resolved: &Resolved,
+    resolved: &ResolvedOptions,
     name: NameOf,
 ) -> syn::Result<Naming> {
     if let Some(naming) = &resolved.naming {

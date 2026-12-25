@@ -14,7 +14,7 @@ use super::define::{rebased, rebased_vis};
 use lithia_parsing::diagnostics::{IN_ITEM, NO_FILE};
 
 use super::{expand, of_sites};
-use crate::carried::{self, Carried};
+use crate::carried::{self, CarriedAttributes};
 
 /// The messages of the `compile_error!`s in `tokens`, in order.
 fn errors(tokens: TokenStream) -> Vec<String> {
@@ -48,12 +48,12 @@ fn expanded_at(source: &str, nth: usize) -> TokenStream {
         })
         .nth(nth)
         .expect("a call");
-    of_sites(&sites, &[], line, column, &Carried::default())
+    of_sites(&sites, &[], line, column, &CarriedAttributes::default())
 }
 
 #[test]
 fn without_a_file_types_defines_nothing_and_says_how_rust_analyzer_gives_one() {
-    let expanded: TokenStream = expand(TokenStream::new(), None, 1, 1, &Carried::default());
+    let expanded: TokenStream = expand(TokenStream::new(), None, 1, 1, &CarriedAttributes::default());
     assert_eq!(errors(expanded.clone()), [NO_FILE]);
     assert!(!expanded.to_string().contains("struct"));
     assert!(NO_FILE.contains("RUST_ANALYZER_USE_POSTCARD=1") && !NO_FILE.contains("toolchain"));
@@ -64,9 +64,12 @@ fn a_file_not_read_or_a_call_not_found_is_an_error_and_input_is_refused() {
     let absent: std::path::PathBuf =
         std::env::temp_dir().join(format!("lithia-types-absent-{}.rs", std::process::id()));
     let unread: String = format!("lithia::types!() could not read its file, {}", absent.display());
-    assert_eq!(errors(expand(TokenStream::new(), Some(&absent), 1, 1, &Carried::default())), [unread.as_str()]);
+    assert_eq!(
+        errors(expand(TokenStream::new(), Some(&absent), 1, 1, &CarriedAttributes::default())),
+        [unread.as_str()]
+    );
     let sites: FileSites = FileSites::parse_file("fn main() {}\n", "src/x.rs").expect("the file parses");
-    let none: Carried = Carried::default();
+    let none: CarriedAttributes = CarriedAttributes::default();
     assert!(errors(of_sites(&sites, &[], 1, 1, &none))[0].contains("is not where its file has it"));
     // Input that is no attributes is refused, and the file is still read.
     let input: TokenStream = quote!(Pos);
@@ -80,7 +83,7 @@ fn a_file_syn_cannot_read_is_reported_with_syns_reason_and_its_place() {
         std::env::temp_dir().join(format!("lithia-types-unread-{}.rs", std::process::id()));
     std::fs::write(&unread, "lithia::types!();\n\nfn f(x: u8) {\n    match x { (y if y > 0) | 0 => {} }\n}\n")
         .expect("written");
-    let reported: Vec<String> = errors(expand(TokenStream::new(), Some(&unread), 1, 1, &Carried::default()));
+    let reported: Vec<String> = errors(expand(TokenStream::new(), Some(&unread), 1, 1, &CarriedAttributes::default()));
     let _: std::io::Result<()> = std::fs::remove_file(&unread);
     let shown: String = unread.display().to_string();
     assert_eq!(
@@ -485,6 +488,31 @@ fn a_nested_types_views_and_trait_take_their_names_in_its_module() {
 }
 
 #[test]
+fn a_type_nested_under_a_keyword_named_module_is_spelled_with_it_raw() {
+    // `Type`'s module is `r#type`, and so is that of the sub-graph `r#type` of `Pos` (spec §4.3).
+    let source: &str = "lithia::types!();\n\nfn a() {\n    \
+                        let p: Type = node!(size: node!(pub _x: u8 = 1, pub x: u8 = 1), size_dto: node!(y: u8 = 1));\n    \
+                        let q: Pos = node!(r#type: node!(a: node!(w: u8 = 1), a_dto: node!(h: u8 = 1)), \
+                        type_: node!(b: node!(d: u8 = 1)));\n}\n";
+    assert_eq!(
+        errors_of(source),
+        [
+            "`r#type::SizeDto` is defined twice in `Type` at src/a.rs:4:19: as the values of the sub-graph `size` \
+             and as the type of the sub-graph `size_dto`; name one of the fields apart",
+            "`r#type::SizeFields` takes the associated type `X` twice in `Type` at src/a.rs:4:19: for the `pub` \
+             sub-nodes `_x` and `x`; name one of the fields apart",
+            "`pos::r#type::ADto` is defined twice in `Pos` at src/a.rs:5:18: as the values of the sub-graph `a` and \
+             as the type of the sub-graph `a_dto`; name one of the fields apart",
+            "`pos::Type` is defined twice in `Pos` at src/a.rs:5:18: as the type of the sub-graph `type` and as the type \
+             of the sub-graph `type_`; name one of the fields apart",
+            "`pos::r#type` is defined twice in `Pos` at src/a.rs:5:18: as the module of the types nested in the \
+             sub-graph `type` and as the module of the types nested in the sub-graph `type_`; name one of the fields \
+             apart",
+        ]
+    );
+}
+
+#[test]
 fn attributes_go_on_the_views_they_name_and_the_ecosystems_on_its_view_and_no_alias() {
     let source: &str = "lithia::types!(#[derive(Debug)] #[non_exhaustive], Dto: #[derive(PartialEq, Default)], \
                         Setter: #[doc(hidden)]);\n\nfn a() {\n    \
@@ -525,7 +553,7 @@ fn a_visibility_given_goes_on_every_type_trait_module_and_re_export_as_spelled_w
                         pub i: node!(pub z: u8 = 1)));\n    let c: Count = node!(1u8);\n}\n";
     let sites: FileSites = FileSites::parse_file(source, "src/a.rs").expect("the file parses");
     let given = |input: TokenStream| -> String {
-        let (carried, errors): (Carried, TokenStream) = carried::given(input);
+        let (carried, errors): (CarriedAttributes, TokenStream) = carried::given(input);
         assert!(errors.is_empty(), "{errors}");
         of_sites(&sites, &[], 1, 1, &carried).to_string().replace(' ', "")
     };

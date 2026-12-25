@@ -22,7 +22,9 @@ from collections import defaultdict
 from pathlib import Path
 
 from .build import held
-from .dhat import sites
+from .build import probe as write_probe
+from .dhat import TOOL, sites
+from .valgrind import record
 
 # The records and handles reported, by name without module paths, with what each is. A pattern matches a
 # whole name; where several types match one, as the stamp record's sizes do, the smallest is reported. A label
@@ -31,33 +33,41 @@ TYPES: list[tuple[str, str, str]] = [
     ("ArcInner<Node<u64>>", r"ArcInner<Node<u64>>", "a node's allocation: its record and the Arc's counts"),
     ("Node<u64>", r"Node<u64>", "the node record"),
     ("Header", r"Header", "the record's header"),
-    ("Sched", r"Sched", "scheduling state, under the node's scheduling lock"),
-    ("Lifetime", r"Lifetime|Sustainers", "counts, support and disposal (Sustainers once renamed)"),
-    ("Entry", r"Entry", "one epoch's entry in the scheduling state"),
+    ("Sched", r"Sched|SchedulingState", "scheduling state, under the node's scheduling lock (SchedulingState since)"),
+    ("Identity", r"Identity", "a domain every node has: what it is, fixed as it is made"),
+    ("VisibleState", r"VisibleState", "a domain every node has: phase, error, version, stamps and streams"),
+    ("Scheduling", r"Scheduling", "a domain every node has: its current run, write lock and scheduling lock"),
+    ("Lifetime", r"Lifetime|Sustainers",
+     "a domain every node has: counts, support, its creation and disposal (Sustainers for a while)"),
+    ("Diagnostics", r"Diagnostics|DiagState", "a domain every node has: what its diagnostics track (DiagState before)"),
+    ("Entry", r"Entry|OpenEntry", "one propagation window's entry in the scheduling state (OpenEntry since)"),
     ("Release", r"Release", "a release one node hands another"),
     ("SubNodes", r"SubNodes|Ports|SubNodeRecord",
      "the sub-node box: reads of parents' sub-nodes and outputs (Ports before 1.0.0-rc.4, SubNodeRecord since)"),
-    ("stamp record", r"Slots<\[Atomic<Stamp>; \d+\]>", "a plain node's stamp record, the smallest size"),
+    ("stamp record", r"(Slots|StampRecord)<\[(Atomic|AtomicBitsCell)<Stamp>; \d+\]>", "a plain node's stamp record, the smallest size"),
     ("SourceHandle<u64>", r"SourceHandle<u64>|SourceNode<u64>",
      "a source node's handle (SourceNode before 1.0.0-rc.4)"),
     ("DerivedHandle<u64>", r"DerivedHandle<u64>|DerivedNode<u64>",
      "a derived node's handle (DerivedNode before 1.0.0-rc.4)"),
     ("Accessor<u64>", r"Accessor<u64>", "a read-only handle"),
     ("Ref<u64>", r"Ref<u64>", "a value read"),
-    ("HandleCount", r"HandleCount", "a handle's share of its node's count"),
+    ("HandleCount", r"HandleCount|HandleAnchoring", "a handle's share of its node's count (HandleAnchoring since)"),
     # A record composed of the parts each kind of node has (since the node-size round's parts-per-kind).
     ("{}", r"ArcInner<Node<u64, .+>>", "one kind's allocation: its record and the Arc's counts"),
     ("{}", r"Node<u64, .+>", "one kind's node record"),
     ("{}", r"Typed<u64, .+>", "one kind's value and code"),
+    ("{}", r"Node<(Sync|Async), .+>", "one form's node record: the domains every node has, and one field a part"),
     ("{}", r"HeaderRecord<.+>", "a header: the core every node has, and one kind's tail (none for dyn HeaderTail)"),
     ("{}", r"KindTail<.+>", "the parts that end one kind's header, its scheduling lock last"),
-    ("{}", r"SchedRecord<.+>", "scheduling state under the lock, and one kind's run part"),
-    ("ParentEdges", r"ParentEdges", "a part: the parents, their ids and the chain root"),
+    ("{}", r"(SchedRecord|SchedulingStateRecord)<.+>", "scheduling state under the lock, and one kind's run part"),
+    ("ParentEdges", r"ParentEdges|InputEdges", "a part: the parents, their edges and the chain root (InputEdges since)"),
     ("RunSchedule", r"RunSchedule", "a part: the run state under the scheduling lock"),
     ("BodyState", r"BodyState", "a part: what a body keeps between runs"),
+    ("NamedOutputs", r"NamedOutputs", "a part: a host-node's output cells and its own value's stamp"),
+    ("{}", r"BodyAndValue<.+>", "a part: a node's value, comparator and code"),
     ("AsyncBlock", r"AsyncBlock", "a part: an async source block's run id and lease"),
     ("CreatedInRun", r"CreatedInRun", "a part: a node created in a run, its creator, lineage and holder"),
-    ("KeyedIdentity", r"KeyedIdentity", "a part: a keyed node's key, inputs and value type"),
+    ("KeyedIdentity", r"KeyedIdentity|KeyAndCapturedInputs", "a part: a keyed node's key, inputs and value type (KeyAndCapturedInputs since)"),
     ("CreatorState", r"CreatorState", "a part: a creator's generations, under its scheduling lock"),
 ]
 # The kinds of node the probe's `hold` makes, with what one of them is.
@@ -224,24 +234,15 @@ def modules(engine: Path) -> set[str]:
         p.name for p in source.iterdir() if p.is_dir()}
 
 
-def manifest(engine: Path) -> str:
-    return (f'[package]\nname = "lithia-layout-probe"\nversion = "0.0.0"\nedition = "2024"\npublish = false\n\n'
-            f'[workspace]\n\n[lib]\npath = "lib.rs"\n\n[[bin]]\nname = "hold"\npath = "hold.rs"\n\n[dependencies]\n'
-            f'lithia = {{ package = "lithia-core", path = "{(engine / "crates/lithia").as_posix()}" }}\n'
-            'tokio = { version = "1", features = ["full"] }\n')
-
-
 def probe_crate(engine: Path, work: Path) -> tuple[Path, list[str], dict[str, str]]:
     """The probe crate on `engine`, written afresh: its folder, the arguments that name it to cargo, and the
     environment it builds in."""
     probe: Path = work / "layout" / "probe"
     probe.mkdir(parents=True, exist_ok=True)
-    (probe / "Cargo.toml").write_text(manifest(engine), encoding="utf-8", newline="\n")
+    write_probe(probe, "lithia-layout-probe", engine, '[[bin]]\nname = "hold"\npath = "hold.rs"\n\n',
+                'tokio = { version = "1", features = ["full"] }\n')
     (probe / "lib.rs").write_text(PROBE, encoding="utf-8", newline="\n")
     (probe / "hold.rs").write_text(HOLD, encoding="utf-8", newline="\n")
-    lockfile: Path = engine / "Cargo.lock"
-    if lockfile.exists():
-        (probe / "Cargo.lock").write_bytes(lockfile.read_bytes())
     env: dict[str, str] = {**os.environ, "RUSTC_BOOTSTRAP": "1", "CARGO_TARGET_DIR": str(work / "layout" / "target"),
                            "CARGO_INCREMENTAL": "0", "CARGO_PROFILE_RELEASE_DEBUG": "line-tables-only"}
     return probe, ["--manifest-path", str(probe / "Cargo.toml")], env
@@ -285,16 +286,8 @@ def run_held(binary: Path, out: Path, lock: Path | None) -> None:
     """Writes OUT/held-<kind>-<n>.dhat for every kind at both counts, unless already there."""
     for kind in KINDS:
         for n in HELD_COUNTS:
-            target: Path = out / f"held-{kind}-{n}.dhat"
-            if target.exists():
-                continue
-            with held(lock):
-                done: subprocess.CompletedProcess[str] = subprocess.run(
-                    ["valgrind", "--tool=dhat", f"--dhat-out-file={target}", str(binary), kind, str(n)],
-                    capture_output=True, encoding="utf-8")
-            if done.returncode != 0:
-                target.unlink(missing_ok=True)
-                raise RuntimeError(f"DHAT failed holding {kind}:\n{done.stderr[-1500:]}")
+            record(TOOL, "dhat-out-file", out / f"held-{kind}-{n}.dhat", [str(binary), kind, str(n)], lock,
+                   f"DHAT failed holding {kind}")
 
 
 def per_node(out: Path, kind: str) -> dict[str, object]:

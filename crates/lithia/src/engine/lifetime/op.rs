@@ -17,7 +17,7 @@ struct OperationState {
     /// Supported nodes on possible loops that a fall left counted only from inside loops.
     candidates: Vec<NodeRef>,
     /// References a walk took, dropped once the caller's locks are released.
-    keep: Vec<NodeRef>,
+    drop_after_unlock: Vec<NodeRef>,
     /// Nodes no creator holds any more, started again once released references are dropped.
     resumes: Vec<WeakNodeRef>,
     /// Nodes this thread's crossings marked with a cascade in flight, lifted once its cascades are done.
@@ -37,7 +37,7 @@ crate::engine::sync::thread_local! {
             running: false,
             settles: Vec::new(),
             candidates: Vec::new(),
-            keep: Vec::new(),
+            drop_after_unlock: Vec::new(),
             resumes: Vec::new(),
             marked: Vec::new(),
             falls: 0,
@@ -52,14 +52,14 @@ crate::engine::sync::thread_local! {
 /// An operation that drops references; its support settles when the outermost one ends, and the
 /// payloads that frees drop together once it has.
 pub(crate) struct Operation {
-    _drops: crate::engine::lifetime::drops::DropBatch,
+    _drops: crate::engine::lifetime::drops::DropGatherGuard,
 }
 
 /// Enters an operation on this thread.
 pub(crate) fn enter() -> Operation {
     #[cfg(lithia_loom)]
     crate::engine::exec::model::busy();
-    let drops: crate::engine::lifetime::drops::DropBatch = crate::engine::lifetime::drops::gather();
+    let drops: crate::engine::lifetime::drops::DropGatherGuard = crate::engine::lifetime::drops::gather_drops();
     let _ = OP.try_with(|op: &RefCell<OperationState>| op.borrow_mut().depth += 1);
     Operation { _drops: drops }
 }
@@ -155,7 +155,7 @@ pub(crate) fn keep_to_end(keep: Vec<NodeRef>) -> Option<Vec<NodeRef>> {
         if (op.depth > 0 || op.running)
             && let Some(keep) = keep.take()
         {
-            op.keep.extend(keep);
+            op.drop_after_unlock.extend(keep);
         }
     });
     keep
@@ -163,7 +163,7 @@ pub(crate) fn keep_to_end(keep: Vec<NodeRef>) -> Option<Vec<NodeRef>> {
 
 /// What the loop below does next, in order: references go first, then settling, then trials, which
 /// need the counts settled, and resumptions last, so that a node freed meanwhile gets no task.
-enum Next {
+enum NextLoopStep {
     Drop(Vec<NodeRef>),
     Settle(Vec<(NodeRef, bool)>),
     Trials(Vec<NodeRef>),
@@ -195,19 +195,19 @@ fn run() {
     }
     let _reset: Reset = Reset;
     loop {
-        let next: Option<Next> = OP
+        let next: Option<NextLoopStep> = OP
             .try_with(|op: &RefCell<OperationState>| {
                 let mut op: std::cell::RefMut<'_, OperationState> = op.borrow_mut();
-                if !op.keep.is_empty() {
-                    Some(Next::Drop(std::mem::take(&mut op.keep)))
+                if !op.drop_after_unlock.is_empty() {
+                    Some(NextLoopStep::Drop(std::mem::take(&mut op.drop_after_unlock)))
                 } else if !op.settles.is_empty() {
-                    Some(Next::Settle(std::mem::take(&mut op.settles)))
+                    Some(NextLoopStep::Settle(std::mem::take(&mut op.settles)))
                 } else if !op.candidates.is_empty() {
-                    Some(Next::Trials(std::mem::take(&mut op.candidates)))
+                    Some(NextLoopStep::Trials(std::mem::take(&mut op.candidates)))
                 } else if !op.resumes.is_empty() {
-                    Some(Next::Resume(std::mem::take(&mut op.resumes)))
+                    Some(NextLoopStep::Resume(std::mem::take(&mut op.resumes)))
                 } else if !op.marked.is_empty() {
-                    Some(Next::Lift(std::mem::take(&mut op.marked)))
+                    Some(NextLoopStep::Lift(std::mem::take(&mut op.marked)))
                 } else {
                     None
                 }
@@ -216,8 +216,8 @@ fn run() {
             .flatten();
         match next {
             None => break,
-            Some(Next::Drop(keep)) => drop(keep),
-            Some(Next::Settle(settles)) => {
+            Some(NextLoopStep::Drop(keep)) => drop(keep),
+            Some(NextLoopStep::Settle(settles)) => {
                 let mut reached: Vec<(NodeRef, bool)> = Vec::new();
                 let mut candidates: Vec<NodeRef> = Vec::new();
                 for (node, fell) in settles {
@@ -232,15 +232,15 @@ fn run() {
                     op.candidates.append(&mut candidates);
                 });
             }
-            Some(Next::Trials(candidates)) => crate::engine::lifetime::support::trial::trials(candidates),
-            Some(Next::Resume(resumes)) => {
+            Some(NextLoopStep::Trials(candidates)) => crate::engine::lifetime::support::trial::trials(candidates),
+            Some(NextLoopStep::Resume(resumes)) => {
                 for weak in resumes {
                     if let Some(node) = weak.upgrade() {
                         crate::engine::protocol::after_unlock::resume(&node);
                     }
                 }
             }
-            Some(Next::Lift(marked)) => crate::engine::lifetime::support::marks::lift_marks(marked),
+            Some(NextLoopStep::Lift(marked)) => crate::engine::lifetime::support::marks::lift_marks(marked),
         }
     }
     let (falls, noted, rises, rise_walked, rise_most): (u64, u64, u64, u64, u64) = OP

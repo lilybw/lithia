@@ -103,7 +103,7 @@ quarter of that.
 
 Phases are lithia's own steps: a function that a rule in `suite/config.py` names takes that phase, any
 other shares its cost among its callers' phases by what each call cost, and code inlined from a file
-such as `graph/epoch.rs` takes that file's phase. The rules name lithia's functions, so they follow the
+such as `graph/propagation_window.rs` takes that file's phase. The rules name lithia's functions, so they follow the
 engine: when the report says too much falls in no phase, update them, and `run.py report DIR` draws the
 earlier results again with the new rules.
 
@@ -124,7 +124,8 @@ earlier results again with the new rules.
 |---|---|
 | `run.py` | the command |
 | `suite/config.py` | default cases and counts, and the phase and kind rules |
-| `suite/build.py` | the engine's checkout, lithia-bench's runner built on it, the machine's lock |
+| `suite/build.py` | the engine's checkout, lithia-bench's runner built on it, the probe crates' manifests, the machine's lock |
+| `suite/valgrind.py` | valgrind's runs, each recorded once, and the runner's command for them |
 | `suite/times.py`, `suite/callgrind.py`, `suite/dhat.py`, `suite/threads.py`, `suite/compile.py`, `suite/layout.py` | the six stages |
 | `suite/summary.py` | shares across cases, the hottest functions, the findings |
 | `suite/report.py`, `suite/svg.py` | the report and its charts |

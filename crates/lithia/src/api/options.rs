@@ -3,15 +3,15 @@
 
 //! Option values for `node!`: each option's constants live in a module of its name (spec §3.2).
 
-use crate::access::sub_nodes::SubNodeSet;
+use crate::access::sub_nodes::{SubNode, SubNodeSet};
 use std::marker::PhantomData;
 use std::sync::Arc;
 
 use crate::NodeValue;
-use crate::engine::graph::keyed::Inputs;
-use crate::engine::graph::parts::{Keyed, NotKeyed, OptionalPart};
-use crate::expand::keyed::{GivenKey, KeyArg, Reclaim};
-use crate::expand::options::{DefaultComparator, PickEquals};
+use crate::engine::graph::keyed::CapturedComparisonInputs;
+use crate::engine::graph::parts::{KeyAndCapturedInputs, NotKeyed, OptionalPart};
+use crate::expand::keyed::{GivenKey, KeyArg, KeyedLookupOutcome};
+use crate::expand::options::{DefaultComparator, PickDefaultComparator};
 
 /// Defines an option's module: its opaque policy type, the constants that are its only values, and
 /// a `Debug` that prints the constant's path.
@@ -141,13 +141,14 @@ impl<K: 'static> Equals<K> {
         Equals(Compare::SubNodes(diff))
     }
 
-    /// The sub-nodes in which `new` differs from `old`: every bit for a node without sub-nodes, none if equal.
-    pub(crate) fn changed(&self, old: &K, new: &K) -> SubNodeSet {
-        let differ = |equal: bool| -> SubNodeSet { if equal { SubNodeSet::EMPTY } else { SubNodeSet::ALL } };
+    /// Whether `new` differs from `old`, and the parts in which it does: none for a node without parts, and
+    /// `None` if equal, as a diff naming no part is (spec §7.6).
+    pub(crate) fn differs(&self, old: &K, new: &K) -> Option<SubNodeSet> {
+        let differ = |equal: bool| -> Option<SubNodeSet> { (!equal).then_some(SubNodeSet::EMPTY) };
         match &self.0 {
             Compare::Plain(f) => differ(f(old, new)),
             Compare::Shared(f, _) => differ(f(old, new)),
-            Compare::SubNodes(f) => f(old, new),
+            Compare::SubNodes(f) => Some(f(old, new)).filter(|parts: &SubNodeSet| !parts.is_empty()),
         }
     }
 
@@ -215,11 +216,10 @@ pub struct Options<K, Key = NoKey> {
     pub(crate) shape: Policies,
     /// The key and what the lookup by it found, if the `key` option was given (spec §4.7).
     pub(crate) keyed: Key,
-    /// The node's sub-node count; its comparator tells them apart (spec §7.6).
-    pub(crate) sub_nodes: Option<u8>,
-    /// The sub-nodes read of each dependency, in the order the dependencies are given (spec §7.6); two
-    /// kept inline, so a reader of one or two dependencies copies them without allocating.
-    pub(crate) reads: Option<smallvec::SmallVec<[SubNodeSet; 2]>>,
+    /// The node's count of parts; its comparator tells them apart (spec §7.6).
+    pub(crate) parts: Option<u8>,
+    /// The sub-nodes read of each dependency, in the order the dependencies are given, each an edge (spec §7.6).
+    pub(crate) reads: Option<Vec<Vec<SubNode>>>,
 }
 
 /// Options without the `key` option.
@@ -230,12 +230,12 @@ pub struct NoKey;
 #[doc(hidden)]
 pub struct KeyGiven(pub(crate) GivenKey);
 
-/// Whether a node's options give the `key` option, as a type: the record's `Keyed` part or `NotKeyed` (spec §4.7, §5).
+/// Whether a node's options give the `key` option, as a type: the record's `KeyAndCapturedInputs` part or `NotKeyed` (spec §4.7, §5).
 /// `fn create<K, Key: KeyOption>(options: Options<K, Key>)`
 #[doc(hidden)]
 pub trait KeyOption: Send + 'static {
-    /// The record's key part: `Keyed` with a key, `NotKeyed` without.
-    type RecordPart: OptionalPart<Keyed> + Sync;
+    /// The record's key part: `KeyAndCapturedInputs` with a key, `NotKeyed` without.
+    type RecordPart: OptionalPart<KeyAndCapturedInputs> + Sync;
     /// The key and what the lookup by it found, if given.
     fn into_given(self) -> Option<KeyGiven>;
 }
@@ -250,7 +250,7 @@ impl KeyOption for NoKey {
 }
 
 impl KeyOption for KeyGiven {
-    type RecordPart = Keyed;
+    type RecordPart = KeyAndCapturedInputs;
 
     #[inline]
     fn into_given(self) -> Option<KeyGiven> {
@@ -261,33 +261,39 @@ impl KeyOption for KeyGiven {
 impl<K> Options<K> {
     /// Starts from `shape`, with no comparator and no key.
     pub fn new(shape: Policies) -> Self {
-        Options { equals: None, shape, keyed: NoKey, sub_nodes: None, reads: None }
+        Options { equals: None, shape, keyed: NoKey, parts: None, reads: None }
     }
 
     /// Sets the key, with what the lookup by key found and the captures to keep (spec §4.7).
-    pub fn keyed<T>(self, reclaim: Reclaim<K>, key: KeyArg<T>, inputs: Inputs) -> Options<K, KeyGiven>
+    pub fn keyed<T>(
+        self,
+        reclaim: KeyedLookupOutcome<K>,
+        key: KeyArg<T>,
+        inputs: CapturedComparisonInputs,
+    ) -> Options<K, KeyGiven>
     where
         K: NodeValue,
     {
-        let Options { equals, shape, keyed: NoKey, sub_nodes, reads }: Options<K> = self;
-        Options { equals, shape, keyed: KeyGiven(GivenKey::new(reclaim, key, inputs)), sub_nodes, reads }
+        let Options { equals, shape, keyed: NoKey, parts, reads }: Options<K> = self;
+        Options { equals, shape, keyed: KeyGiven(GivenKey::new(reclaim, key, inputs)), parts, reads }
     }
 }
 
 impl<K, Key> Options<K, Key> {
-    /// Gives the node `count` sub-nodes, told apart by `diff` (spec §7.6; `access::lita::sub_nodes`).
-    pub(crate) fn sub_nodes(mut self, count: u8, diff: crate::access::lita::Diff<K>) -> Self
+    /// Gives the node `count` parts, told apart by `diff` (spec §7.6; `access::lita::sub_nodes`).
+    pub(crate) fn parts(mut self, count: u8, diff: crate::access::lita::Diff<K>) -> Self
     where
         K: 'static,
     {
-        self.sub_nodes = Some(count);
+        assert!(count <= SubNode::PARTS, "lithia: a node has at most SubNode::PARTS parts");
+        self.parts = Some(count);
         self.equals = Some(Equals::sub_nodes(diff));
         self
     }
 
-    /// Reads only the sub-nodes in `reads[i]` of the `i`-th dependency (spec §7.6; `access::lita::reads`).
-    pub(crate) fn reads(mut self, reads: &[SubNodeSet]) -> Self {
-        self.reads = Some(smallvec::SmallVec::from_slice(reads));
+    /// Reads the sub-nodes `reads[i]` names of the `i`-th dependency (spec §7.6; `access::lita::reads`).
+    pub(crate) fn reads(mut self, reads: &[&[SubNode]]) -> Self {
+        self.reads = Some(reads.iter().map(|read: &&[SubNode]| read.to_vec()).collect());
         self
     }
 
@@ -301,10 +307,10 @@ impl<K, Key> Options<K, Key> {
     }
 
     /// Takes the comparator `pick` chooses by type when no `equals` was given (spec §6.4).
-    pub(crate) fn or_implicit(mut self, pick: PickEquals<K>) -> Self {
-        let implicit: Option<Equals<K>> = pick(DefaultComparator(PhantomData));
+    pub(crate) fn or_implicit(mut self, pick: PickDefaultComparator<K>) -> Self {
+        let default_comparator: Option<Equals<K>> = pick(DefaultComparator(PhantomData));
         if self.equals.is_none() {
-            self.equals = implicit;
+            self.equals = default_comparator;
         }
         self
     }
@@ -320,7 +326,7 @@ mod tests {
         // A closure would cost every node an allocation, and every freed node a deferred drop.
         let picked: Option<Equals<u64>> = (&&DefaultComparator::<u64>(PhantomData)).__lithia_implicit();
         assert!(matches!(picked, Some(Equals(Compare::Plain(_)))));
-        assert!(picked.is_some_and(|eq: Equals<u64>| eq.changed(&1, &1).is_empty() && !eq.changed(&1, &2).is_empty()));
+        assert!(picked.is_some_and(|eq: Equals<u64>| eq.differs(&1, &1).is_none() && eq.differs(&1, &2).is_some()));
     }
 
     #[test]

@@ -5,14 +5,14 @@
 
 use crate::api::handle::SourceHandle;
 use crate::api::options::{Options, Policies};
-use crate::api::site::SiteCounter;
+use crate::api::site::SupportHeldCounter;
 use crate::expand::options::DefaultComparator;
 
 fn here() -> &'static str {
     "tests"
 }
 
-static HELD: SiteCounter = SiteCounter::new();
+static HELD: SupportHeldCounter = SupportHeldCounter::new();
 
 /// The site every fixture node is made at.
 pub(crate) static SITE: crate::Site =
@@ -44,7 +44,7 @@ pub(crate) fn reader_with(
         let _guard: tokio::runtime::EnterGuard<'_> = runtime.enter();
         crate::expand::create::derived(
             &SITE,
-            &[crate::expand::create::node_ref(input)],
+            &[crate::expand::create::node_handle_of(input)],
             &crate::expand::capture::Captured::default(),
             0,
             || 0,
@@ -53,8 +53,8 @@ pub(crate) fn reader_with(
         )
     };
     let erased: crate::engine::graph::node::NodeRef = reader.node.erased();
-    let mut sched: crate::engine::graph::sched::SchedGuard<'_> = erased.header().lock_sched();
-    (sched.unseeded, sched.queued) = (false, false);
+    let mut sched: crate::engine::graph::scheduling::SchedulingLockGuard<'_> = erased.scheduling().lock();
+    (sched.creation_undelivered, sched.queued) = (false, false);
     drop(sched);
     (reader, runtime)
 }

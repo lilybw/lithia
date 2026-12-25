@@ -12,25 +12,32 @@ use syn::visit::Visit;
 use syn::visit_mut::VisitMut;
 use syn::{Expr, Ident, Type, Visibility};
 
+use lithia_parsing::diagnostics;
 use lithia_parsing::hosted::{FieldSpec, OutputSpec};
 use lithia_parsing::layout::{Role, handle_type, role_of, with_option, with_type};
 use lithia_parsing::macros::{is_node_macro, node_call_at};
 use lithia_parsing::names::{module_name, nested_name, nested_shown, pascal};
 use lithia_parsing::site::{Inferred, Naming, field_call};
-use lithia_parsing::syntax::{Exits, YieldScan, combine, refuse_yield, ungroup_all};
+use lithia_parsing::syntax::{ExitScan, YieldScan, combine, refuse_yield, regrouped};
 
+use super::emitting::{node_token, own_token, returned_value_end, start};
 use super::full_path;
-use super::options::Chains;
-use super::target::{Target, unit_tail};
+use super::options::{OptionChains, implicit_comparator};
+use super::target::{SubGraphTarget, unit_tail};
 
 /// The internal name of output `index`'s token.
 pub(super) fn out_token(index: usize) -> Ident {
     format_ident!("__lithia_out_{}", index)
 }
 
-/// Replaces each `emit { o: v, … }` with the calls that emit its values (spec §3.7 rule 2).
+/// Replaces each `emit { node: v, o: w, … }` with the call that emits its values: the node's own, `node`, and its
+/// outputs' (spec §3.6, §3.7 rule 2).
 pub(super) struct LowerEmit<'a> {
     pub(super) outputs: &'a [OutputSpec],
+    /// The node's own type, where one is written.
+    pub(super) host: Option<&'a Type>,
+    /// Why this body may not emit `node`, if it may not.
+    pub(super) no_node: Option<&'static str>,
     pub(super) errors: Option<syn::Error>,
 }
 
@@ -40,8 +47,22 @@ impl LowerEmit<'_> {
         self.outputs.iter().position(|output: &OutputSpec| output.name.unraw() == name.unraw())
     }
 
-    fn names(&self) -> String {
-        self.outputs.iter().map(|output: &OutputSpec| format!("`{}`", output.name)).collect::<Vec<String>>().join(", ")
+    /// The token `name` writes through, and its type if written; an error for a name the node has not.
+    fn target(&self, name: &Ident) -> syn::Result<(Ident, Option<&Type>)> {
+        if name.unraw() == "node" {
+            return match self.no_node {
+                Some(why) => Err(syn::Error::new_spanned(name, why)),
+                None => Ok((node_token(), self.host)),
+            };
+        }
+        match self.index(name) {
+            Some(index) => Ok((out_token(index), self.outputs[index].ty.as_ref())),
+            None => {
+                let outputs: Vec<String> =
+                    self.outputs.iter().map(|output: &OutputSpec| output.name.to_string()).collect();
+                Err(syn::Error::new_spanned(name, diagnostics::no_such_output(&name.to_string(), &outputs)))
+            }
+        }
     }
 }
 
@@ -96,36 +117,54 @@ impl VisitMut for LowerEmit<'_> {
                 combine(&mut self.errors, syn::Error::new_spanned(&field.member, "`emit` names outputs"));
                 continue;
             };
-            let Some(index) = self.index(name) else {
-                let names: String = self.names();
-                combine(
-                    &mut self.errors,
-                    syn::Error::new_spanned(
-                        name,
-                        format!("`{name}` is not an output of this node; its outputs are {names}"),
-                    ),
-                );
-                continue;
+            let (token, ty): (Ident, Option<&Type>) = match self.target(name) {
+                Ok(target) => target,
+                Err(error) => {
+                    combine(&mut self.errors, error);
+                    continue;
+                }
             };
             if !seen.insert(name.unraw().to_string()) {
-                combine(&mut self.errors, syn::Error::new_spanned(name, format!("output `{name}` is named twice")));
+                let what: &str = if name.unraw() == "node" { "" } else { "output " };
+                combine(&mut self.errors, syn::Error::new_spanned(name, format!("{what}`{name}` is named twice")));
                 continue;
             }
-            let token: Ident = out_token(index);
-            let value: TokenStream = typed_value(self.outputs[index].ty.as_ref(), &field.expr);
+            let value: TokenStream = typed_value(ty, &field.expr);
             calls.push({
                 let lithia: TokenStream = crate::krate::lithia_at(name.span());
-                quote_spanned!(name.span()=> #lithia::__private::emit(#token, #value))
+                quote_spanned!(name.span()=> #lithia::__private::emitted(#token, #value))
             });
         }
-        *expr = syn::parse_quote!({ #(#calls;)* });
+        // One write of every value it names, together (spec §3.7 rule 2, §6.1).
+        let lithia: TokenStream = crate::krate::lithia_at(syn::spanned::Spanned::span(&lit.path));
+        *expr = syn::parse_quote!({ #lithia::__private::emit([#(#calls),*]); });
     }
 }
 
-/// Finds an `emit` in a body that declares no outputs.
-pub(super) struct NoEmit(pub(super) Option<syn::Error>);
+/// Finds the emits in a body or a value: the first one's `emit`, and whether any names `node`, the node's own value.
+#[derive(Default)]
+pub(super) struct EmitScan {
+    pub(super) first: Option<syn::Path>,
+    pub(super) node: bool,
+}
 
-impl<'ast> Visit<'ast> for NoEmit {
+impl EmitScan {
+    /// The emits of `body`.
+    pub(super) fn of(body: &Expr) -> EmitScan {
+        let mut scan: EmitScan = EmitScan::default();
+        scan.visit_expr(body);
+        scan
+    }
+
+    /// The emits of the block `body`.
+    pub(super) fn of_block(body: &syn::Block) -> EmitScan {
+        let mut scan: EmitScan = EmitScan::default();
+        scan.visit_block(body);
+        scan
+    }
+}
+
+impl<'ast> Visit<'ast> for EmitScan {
     fn visit_macro(&mut self, mac: &'ast syn::Macro) {
         if is_node_macro(&mac.path) {
             return;
@@ -138,12 +177,9 @@ impl<'ast> Visit<'ast> for NoEmit {
 
     fn visit_expr(&mut self, expr: &'ast Expr) {
         if let Some(lit) = as_emit(expr) {
-            combine(
-                &mut self.0,
-                syn::Error::new_spanned(
-                    &lit.path,
-                    "`emit` writes a node's outputs and works only in the body of a node! that declares them",
-                ),
+            self.first.get_or_insert_with(|| lit.path.clone());
+            self.node |= lit.fields.iter().any(
+                |field: &syn::FieldValue| matches!(&field.member, syn::Member::Named(name) if name.unraw() == "node"),
             );
         }
         syn::visit::visit_expr(self, expr);
@@ -180,10 +216,8 @@ fn emits_in_tokens(tokens: TokenStream, f: &mut dyn FnMut(Expr) -> Expr) -> Toke
                 continue;
             }
             proc_macro2::TokenTree::Group(group) => {
-                let mut rebuilt: proc_macro2::Group =
-                    proc_macro2::Group::new(group.delimiter(), emits_in_tokens(group.stream(), f));
-                rebuilt.set_span(group.span());
-                out.extend([proc_macro2::TokenTree::Group(rebuilt)]);
+                let inner: TokenStream = emits_in_tokens(group.stream(), f);
+                out.extend([proc_macro2::TokenTree::Group(regrouped(group, inner))]);
             }
             other => out.extend([other.clone()]),
         }
@@ -202,7 +236,7 @@ pub(super) fn never_pending(stmts: &[syn::Stmt]) -> HashSet<String> {
             _ => None,
         };
         if let Some(lit) = expr.and_then(as_emit) {
-            let mut exits: Exits = Exits::statement();
+            let mut exits: ExitScan = ExitScan::statement();
             for field in &lit.fields {
                 exits.visit_expr(&field.expr);
             }
@@ -216,21 +250,13 @@ pub(super) fn never_pending(stmts: &[syn::Stmt]) -> HashSet<String> {
             }
             continue;
         }
-        let mut exits: Exits = Exits::statement();
+        let mut exits: ExitScan = ExitScan::statement();
         exits.visit_stmt(stmt);
         if exits.found {
             break;
         }
     }
     found
-}
-
-/// The statements of a block body, or none for another expression.
-pub(super) fn top_stmts(body: &Expr) -> Vec<syn::Stmt> {
-    match ungroup_all(body) {
-        Expr::Block(block) => block.block.stmts.clone(),
-        _ => Vec::new(),
-    }
 }
 
 /// Declares each output's token, `Out::new(i)`, before the body that emits to it.
@@ -245,11 +271,11 @@ pub(super) fn out_tokens(outputs: &[OutputSpec]) -> TokenStream {
             match &output.ty {
                 Some(ty) => {
                     let lithia: TokenStream = crate::krate::lithia_at(output.name.span());
-                    quote_spanned!(output.name.span()=> let #token = #lithia::__private::Out::<#ty>::new(#at);)
+                    quote_spanned!(output.name.span()=> let #token = #lithia::__private::OutputIndex::<#ty>::new(#at);)
                 }
                 None => {
                     let lithia: TokenStream = crate::krate::lithia_at(output.name.span());
-                    quote_spanned!(output.name.span()=> let #token = #lithia::__private::Out::new(#at);)
+                    quote_spanned!(output.name.span()=> let #token = #lithia::__private::OutputIndex::new(#at);)
                 }
             }
         })
@@ -309,11 +335,7 @@ fn declared(
             let implicit: TokenStream = if output.equals.is_some() || output.no_equals {
                 quote!(#lithia::__private::no_implicit)
             } else {
-                quote!(|__lithia_p: #lithia::__private::DefaultComparator<_>| {
-                    #[allow(unused_imports)]
-                    use #lithia::__private::{ImplicitViaEq as _, ImplicitViaNone as _};
-                    (&&__lithia_p).__lithia_implicit()
-                })
+                implicit_comparator()
             };
             let never_pending: TokenStream = match (never_pending, sync) {
                 (true, Some(sync)) => quote!(#sync),
@@ -334,13 +356,13 @@ fn declared(
 
 /// The sub-graph of `__lithia_host`, whose sub-nodes `names`, of visibility `vis`, hold `values`: a struct
 /// local to the call, or the named type `types!()` defines (spec §3.7, §4.3).
-fn sub_graph_of(vis: &[&Visibility], names: &[&Ident], values: &[TokenStream], target: &Target) -> TokenStream {
+fn sub_graph_of(vis: &[&Visibility], names: &[&Ident], values: &[TokenStream], target: &SubGraphTarget) -> TokenStream {
     let lithia: TokenStream = crate::krate::lithia();
     let (naming, attributes): (&Naming, &TokenStream) = match target {
-        Target::Local(naming, attributes) => (naming, attributes),
+        SubGraphTarget::Local(naming, attributes) => (naming, attributes),
         // Its fields are the type's, so a value of another handle is rustc's mismatch at the field.
         // A named view of handles holds its nodes in the struct it derefs to (spec §4.3).
-        Target::Named { path, .. } => {
+        SubGraphTarget::Named { path, .. } => {
             let mut nodes: syn::Path = path.clone();
             if let Some(last) = nodes.segments.last_mut() {
                 last.ident = lithia_parsing::names::suffixed(&last.ident, lithia_parsing::names::NODES_SUFFIX);
@@ -386,9 +408,9 @@ fn sub_graph_of(vis: &[&Visibility], names: &[&Ident], values: &[TokenStream], t
                 __lithia_Subs { #(#names: #lithia::__private::HandleViews::setter_view(&self.#names),)* }
             }
         }
-        impl<#(#params: #lithia::__private::HandleId),*> #lithia::__private::SubtleIds for __lithia_Subs<#(#params),*> {
+        impl<#(#params: #lithia::__private::Identified),*> #lithia::__private::SubtleIds for __lithia_Subs<#(#params),*> {
             fn __lithia_ids(&self, each: &mut dyn ::core::ops::FnMut(&'static str, #lithia::NodeId)) {
-                #(each(#labels, #lithia::__private::HandleId::__lithia_node_id(&self.#names));)*
+                #(each(#labels, #lithia::__private::Identified::__lithia_node_id(&self.#names));)*
             }
         }
         #generated
@@ -414,7 +436,7 @@ fn generated(params: &[Ident], names: &[&Ident], naming: &Naming) -> TokenStream
 }
 
 /// The sub-graph of a host-node with outputs, its handles from `out` (`derived_out` or `source_out`).
-pub(super) fn output_sub_graph(outputs: &[OutputSpec], source: bool, target: &Target) -> TokenStream {
+pub(super) fn output_sub_graph(outputs: &[OutputSpec], source: bool, target: &SubGraphTarget) -> TokenStream {
     let lithia: TokenStream = crate::krate::lithia();
     let vis: Vec<&Visibility> = outputs.iter().map(|output: &OutputSpec| &output.vis).collect();
     let names: Vec<&Ident> = outputs.iter().map(|output: &OutputSpec| &output.name).collect();
@@ -428,21 +450,25 @@ pub(super) fn output_sub_graph(outputs: &[OutputSpec], source: bool, target: &Ta
     sub_graph_of(&vis, &names, &values, target)
 }
 
-/// Expands a source host-node whose body runs when it is created (spec §3.7 rule 4).
+/// Expands a source host-node whose body runs when it is created (spec §3.7 rule 4); `init`, where it is given, for one
+/// that emits its own value itself.
 pub(super) fn expand_source_host(
     outputs: &[OutputSpec],
     block: &syn::Block,
     site: &TokenStream,
-    chains: &Chains,
-    target: &Target,
+    init: Option<&Expr>,
+    chains: &OptionChains,
+    target: &SubGraphTarget,
 ) -> syn::Result<TokenStream> {
     let lithia: TokenStream = crate::krate::lithia();
-    let options: &TokenStream = &chains.create;
+    let options: &TokenStream = &chains.creation;
     // No body yields, as the derived and async forms check too (spec §4.6).
     refuse_yield(|scan: &mut YieldScan| scan.visit_block(block))?;
     let mut body: syn::Block = block.clone();
     let never: HashSet<String> = never_pending(&block.stmts);
-    let mut lower: LowerEmit<'_> = LowerEmit { outputs, errors: None };
+    let emits_node: bool = EmitScan::of_block(block).node;
+    let no_node: Option<&'static str> = target.is_named().then(|| diagnostics::emit_of_a_unit_host(true));
+    let mut lower: LowerEmit<'_> = LowerEmit { outputs, host: None, no_node, errors: None };
     lower.visit_block_mut(&mut body);
     if let Some(errors) = lower.errors {
         return Err(errors);
@@ -450,6 +476,29 @@ pub(super) fn expand_source_host(
     let tokens: TokenStream = out_tokens(outputs);
     let decls: TokenStream = declarations(outputs, &never, false);
     let sub_graph: TokenStream = output_sub_graph(outputs, true, target);
+    if emits_node {
+        let (own, out): (TokenStream, Ident) = (own_token(None, None), node_token());
+        let returned: TokenStream = quote!(
+            #lithia::__private::KeepsReturnedValue.__lithia_returned(&__lithia_body, #out)
+        );
+        let end: TokenStream = returned_value_end(&block.stmts, &returned);
+        let start: TokenStream = start(never.contains("node"), init);
+        let stmts: &[syn::Stmt] = &body.stmts;
+        return Ok(quote! {{
+            #site
+            #tokens
+            #own
+            let __lithia_host = {
+                let __lithia_body = || { #(#stmts)* };
+                let __lithia_end = #end;
+                let __lithia_start = #start;
+                #lithia::__private::source_host_emitting(
+                    &__LITHIA_SITE, __lithia_start, #out, (__lithia_body, __lithia_end), #options, #decls,
+                )
+            };
+            #sub_graph
+        }});
+    }
     if target.unit_host() {
         unit_tail(&mut body.stmts);
     }
@@ -469,16 +518,16 @@ pub(super) fn expand_source_host(
 pub(super) fn expand_fields(
     fields: &[FieldSpec],
     site: &TokenStream,
-    chains: &Chains,
-    target: &Target,
+    chains: &OptionChains,
+    target: &SubGraphTarget,
 ) -> syn::Result<TokenStream> {
     let lithia: TokenStream = crate::krate::lithia();
-    let options: &TokenStream = &chains.create;
+    let options: &TokenStream = &chains.creation;
     let mut errors: Option<syn::Error> = None;
     // The fields written with a named type, `m: other::Size = made`: that type is what the field holds, not a
     // node's value's (spec §4.3).
     let held: Vec<String> = match target {
-        Target::Named { fields: Some(inferred), .. } => inferred
+        SubGraphTarget::Named { fields: Some(inferred), .. } => inferred
             .iter()
             .filter(|found: &&Inferred| found.path.len() == 1 && found.named)
             .map(|found: &Inferred| found.path[0].clone())
@@ -510,7 +559,7 @@ pub(super) fn expand_fields(
                 None => TokenStream::new(),
             };
             let nested: Option<TokenStream> = match (target, role) {
-                (Target::Named { path, .. }, Role::Graph(tokens)) => match nested_path(path, name) {
+                (SubGraphTarget::Named { path, .. }, Role::Graph(tokens)) => match nested_path(path, name) {
                     Ok(nested) => {
                         let shown: String = nested_shown(outer, &field_name).unwrap_or(joined);
                         Some(with_option(with_type(tokens, &nested), quote!(__lithia_name: (#shown, #field_path))))
@@ -540,11 +589,11 @@ pub(super) fn expand_fields(
             // sub-graph's struct is generic over its fields' types, and holds a `'static` reference (spec §4.3).
             let owned = |span: Span, made: TokenStream| -> TokenStream {
                 match target {
-                    Target::Named { .. } => {
+                    SubGraphTarget::Named { .. } => {
                         let lithia: TokenStream = crate::krate::lithia_at(span);
                         quote_spanned!(span=> #lithia::__private::owned(#made))
                     }
-                    Target::Local(..) => made,
+                    SubGraphTarget::Local(..) => made,
                 }
             };
             match (&field.ty, field.ty.as_ref().and_then(handle_type)) {
@@ -626,16 +675,15 @@ pub(super) fn nested_path(outer: &syn::Path, field: &Ident) -> Result<TokenStrea
 #[cfg(test)]
 mod tests {
     use syn::Expr;
-    use syn::visit::Visit;
 
-    use super::{NoEmit, never_pending, top_stmts};
+    use lithia_parsing::syntax::body_stmts;
+
+    use super::{EmitScan, never_pending};
 
     #[test]
     fn emits_inside_lithias_node_are_its_own_and_inside_another_macro_the_bodys() {
         let refused = |body: &str| -> bool {
-            let mut no_emit: NoEmit = NoEmit(None);
-            no_emit.visit_expr(&syn::parse_str::<Expr>(body).expect("the body parses"));
-            no_emit.0.is_some()
+            EmitScan::of(&syn::parse_str::<Expr>(body).expect("the body parses")).first.is_some()
         };
         assert!(!refused("{ node!(|x| (a) { emit { a: 1 } }); }"));
         assert!(!refused("{ tokio::select! { _ = t => { ::lithia::node!((a) { emit { a: 1 } }); } } }"));
@@ -667,7 +715,7 @@ mod tests {
             .iter()
             .filter_map(|(name, body, expected): &(&str, &str, &[&str])| {
                 let body: Expr = syn::parse_str(body).expect("the body parses");
-                let mut found: Vec<String> = never_pending(&top_stmts(&body)).into_iter().collect();
+                let mut found: Vec<String> = never_pending(&body_stmts(&body)).into_iter().collect();
                 found.sort();
                 (found != *expected).then(|| format!("{name}: got {found:?}, expected {expected:?}"))
             })

@@ -12,23 +12,23 @@ pub(crate) mod rise;
 mod tests;
 pub(crate) mod trial;
 
-/// Bits of a node's `flags` word. `LIVE`, `BLOCKS` and a member's `BY_CREATOR` change only under the
+/// Bits of a node's `flags` word. `SUPPORTED`, `BLOCKS` and a member's `BY_CREATOR` change only under the
 /// scheduling lock of the node whose edges they count; the marks are set once and never cleared.
 pub(crate) mod flags {
     /// Supported: an anchor reaches it (spec §10.1).
-    pub(crate) const LIVE: u32 = 1;
+    pub(crate) const SUPPORTED: u32 = 1;
     /// It blocks its children: scoped or blocked, with no outside handle (spec §10.2).
     pub(crate) const BLOCKS: u32 = 2;
     /// Its creator holds it and is supported, which its edge count includes.
     pub(crate) const BY_CREATOR: u32 = 4;
     /// Downstream, by parent and creation edges, of a node a body may write.
-    pub(crate) const ABOVE: u32 = 8;
-    /// `ABOVE` has reached everything downstream of the node.
-    pub(crate) const ABOVE_DONE: u32 = 16;
+    pub(crate) const DOWNSTREAM_OF_TARGET: u32 = 8;
+    /// `DOWNSTREAM_OF_TARGET` has reached everything downstream of the node.
+    pub(crate) const DOWNSTREAM_OF_TARGET_DONE: u32 = 16;
     /// Upstream, by parent and creation edges, of a body that may write.
-    pub(crate) const BELOW: u32 = 32;
-    /// `BELOW` has reached everything upstream of the node.
-    pub(crate) const BELOW_DONE: u32 = 64;
+    pub(crate) const UPSTREAM_OF_WRITER: u32 = 32;
+    /// `UPSTREAM_OF_WRITER` has reached everything upstream of the node.
+    pub(crate) const UPSTREAM_OF_WRITER_DONE: u32 = 64;
     /// A trial has claimed it: an increment flags the trial instead of crossing it.
     pub(crate) const CLAIMED: u32 = 128;
     /// Its creator let go of it and took back its edge under the creator's lock; it has yet to settle.
@@ -36,7 +36,7 @@ pub(crate) mod flags {
     /// A crossing up of it left a node its edges reach behind: a cascade may be in flight below it.
     pub(crate) const INFLIGHT: u32 = 512;
     /// Both marks: only such a node can lie on a support loop.
-    pub(crate) const LOOPED: u32 = ABOVE | BELOW;
+    pub(crate) const LOOPED: u32 = DOWNSTREAM_OF_TARGET | UPSTREAM_OF_WRITER;
 }
 
 /// Set in an anchor count while the rise from zero that set it is not done: an add onto it waits.

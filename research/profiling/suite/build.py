@@ -61,6 +61,18 @@ def workspace(tree: Path, bench: Path = ROOT) -> str:
     return re.sub(r'path = "(crates/[\w-]+)"(?:, version = "[^"]*")?', engine_path, text)
 
 
+def probe(folder: Path, name: str, engine: Path, targets: str = "", dependencies: str = "") -> None:
+    """Writes the manifest of the probe crate `name` in `folder`: a library, `lib.rs`, on the engine at `engine`, with
+    that engine's lock file, and with more `targets` and `dependencies` where given, as the manifest writes them."""
+    (folder / "Cargo.toml").write_text(
+        f'[package]\nname = "{name}"\nversion = "0.0.0"\nedition = "2024"\npublish = false\n\n'
+        f'[workspace]\n\n[lib]\npath = "lib.rs"\n\n{targets}[dependencies]\n'
+        f'lithia = {{ package = "lithia-core", path = "{(engine / "crates/lithia").as_posix()}" }}\n{dependencies}',
+        encoding="utf-8", newline="\n")
+    if (engine / "Cargo.lock").exists():
+        shutil.copy2(engine / "Cargo.lock", folder / "Cargo.lock")
+
+
 def harness(tree: Path, name: str, work: Path, mimalloc: bool, lock: Path | None, dest: Path,
             own: bool = False) -> Path:
     """lithia-bench's runner from this checkout, or with `own` from the engine's, built in release with line

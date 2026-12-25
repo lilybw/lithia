@@ -14,10 +14,10 @@ use syn::{Ident, Type, Visibility};
 use lithia_ecosystem::ViewKind;
 use lithia_parsing::layout::{Layout, Role, SubNodeSpec};
 use lithia_parsing::names::{
-    NODES_SUFFIX, TRAIT_SUFFIX, TYPES_MODULE, VIEWS, hidden_name, module_name, nested_name, suffixed, type_ident,
-    view_name,
+    NODES_SUFFIX, TRAIT_SUFFIX, TYPES_MODULE, VIEWS, hidden_name, module_name, nested_in, nested_name, suffixed,
+    type_ident, view_name,
 };
-use lithia_parsing::site::{Handle, Inferred, Site};
+use lithia_parsing::site::{Inferred, InferredHandle, Site};
 
 use super::impls::impls_of;
 use super::refusals::{Mentions, coinciding, unnameable};
@@ -58,11 +58,11 @@ pub(super) fn leaf(
     let ident: Ident = type_ident(&name, Span::call_site());
     // A type the file does not say is the stand-in, which the leaf's `node!` reports at its value.
     let value: TokenStream = untyped(ty.map(rebased).as_ref());
-    let held: Held = match found.map(|leaf: &Inferred| &leaf.handle) {
-        Some(Handle::Named(graph)) => Held::Named(syn::parse_str(graph).ok()?),
-        Some(Handle::Derived) => Held::Node(Role::Derived, value),
-        Some(Handle::Accessor) => Held::Node(Role::Accessor, value),
-        Some(Handle::Source) | None => Held::Node(Role::Source, value),
+    let held: FieldHeldType = match found.map(|leaf: &Inferred| &leaf.handle) {
+        Some(InferredHandle::Named(graph)) => FieldHeldType::Named(syn::parse_str(graph).ok()?),
+        Some(InferredHandle::Derived) => FieldHeldType::Node(Role::Derived, value),
+        Some(InferredHandle::Accessor) => FieldHeldType::Node(Role::Accessor, value),
+        Some(InferredHandle::Source) | None => FieldHeldType::Node(Role::Source, value),
     };
     let cfgs: TokenStream = cfgs_of(site);
     let vis: TokenStream = rebased_vis_by(vis, 1);
@@ -143,7 +143,7 @@ fn named_path(path: &syn::Path, suffix: &str, types: &TokenStream, inside: bool)
 }
 
 /// What a sub-node of a named type is, which decides what each view holds of it.
-pub(super) enum Held {
+pub(super) enum FieldHeldType {
     /// A nested sub-graph, by its hidden name.
     Nested(Ident),
     /// Another site's named sub-graph, by its path from the site's module.
@@ -152,28 +152,28 @@ pub(super) enum Held {
     Node(Role, TokenStream),
 }
 
-impl Held {
+impl FieldHeldType {
     /// What `view` holds of it, `types` being the types' module's path, spelled `inside` that module or not.
     pub(super) fn ty(&self, view: ViewKind, types: &TokenStream, inside: bool) -> TokenStream {
         match self {
-            Held::Nested(hidden) => {
+            FieldHeldType::Nested(hidden) => {
                 let ident: Ident = suffixed(hidden, view.suffix());
                 quote!(#types #ident)
             }
-            Held::Named(path) => named_path(path, view.suffix(), types, inside),
-            Held::Node(role, value) => held(role, view, value),
+            FieldHeldType::Named(path) => named_path(path, view.suffix(), types, inside),
+            FieldHeldType::Node(role, value) => held(role, view, value),
         }
     }
 
     /// The trait a view's type of it implements, for a sub-graph, as the types' module spells it.
     fn bound(&self) -> Option<TokenStream> {
         match self {
-            Held::Nested(hidden) => {
+            FieldHeldType::Nested(hidden) => {
                 let ident: Ident = suffixed(hidden, TRAIT_SUFFIX);
                 Some(quote!(#ident))
             }
-            Held::Named(path) => Some(named_path(path, TRAIT_SUFFIX, &TokenStream::new(), true)),
-            Held::Node(..) => None,
+            FieldHeldType::Named(path) => Some(named_path(path, TRAIT_SUFFIX, &TokenStream::new(), true)),
+            FieldHeldType::Node(..) => None,
         }
     }
 }
@@ -181,8 +181,8 @@ impl Held {
 /// One sub-node of a named type: how it is written, and what it is as the types' module and the site's module spell it.
 pub(super) struct Field<'a> {
     pub(super) sub: &'a SubNodeSpec,
-    pub(super) inside: Held,
-    pub(super) outside: Held,
+    pub(super) inside: FieldHeldType,
+    pub(super) outside: FieldHeldType,
 }
 
 /// The path to the types' module from the module `types!()` stands in, `self::lithia_types::`.
@@ -245,7 +245,7 @@ pub(super) fn rebased_vis_by(vis: &Visibility, levels: usize) -> TokenStream {
 
 /// One named type: its struct's identifier at the site's module, the names from the site's type to it,
 /// `Pos` then `Size`, as its `NAME` shows it, `pos::Size`, and how many modules below the site's it is reached.
-pub(super) struct Tree<'a> {
+pub(super) struct NamedTypePosition<'a> {
     pub(super) ident: &'a Ident,
     pub(super) chain: Vec<String>,
     pub(super) shown: String,
@@ -256,7 +256,7 @@ pub(super) struct Tree<'a> {
 /// `impls`; returns the module that re-exports the nested ones, `pub mod pos { pub use … as Size; }`.
 pub(super) fn define(
     layout: &Layout,
-    tree: &Tree<'_>,
+    tree: &NamedTypePosition<'_>,
     node_path: &str,
     context: &Context<'_>,
     items: &mut TokenStream,
@@ -265,7 +265,7 @@ pub(super) fn define(
     // Each item stands at the visibility `types!(…)` gives.
     let lithia: TokenStream = crate::krate::lithia();
     let Context { cfgs, attributes, .. }: &Context<'_> = context;
-    let Tree { ident, chain, shown, depth }: &Tree<'_> = tree;
+    let NamedTypePosition { ident, chain, shown, depth }: &NamedTypePosition<'_> = tree;
     // The structs and traits stand in the types' module, a nested type's module's items one module further each.
     let (vis, inner_vis): (TokenStream, TokenStream) =
         (rebased_vis_by(attributes.vis(), 1), rebased_vis_by(attributes.vis(), depth + 2));
@@ -277,18 +277,15 @@ pub(super) fn define(
     let mut fields: Vec<Field<'_>> = Vec::new();
     for sub in &layout.subs {
         let inner: Option<(&Layout, Ident)> = sub.nested.as_ref().zip(nested_name(&sub.name).ok());
-        let (inside, outside): (Held, Held) = match inner {
+        let (inside, outside): (FieldHeldType, FieldHeldType) = match inner {
             Some((inner, nested)) => {
+                let inner_shown: String = nested_in(shown, &nested.to_string());
                 let mut inner_chain: Vec<String> = chain.clone();
                 inner_chain.push(nested.to_string());
                 let inner_ident: Ident = hidden_name(&inner_chain);
-                let inner_shown: String = match shown.rsplit_once("::") {
-                    Some((outer, _)) => format!("{outer}::{module}::{nested}"),
-                    None => format!("{module}::{nested}"),
-                };
                 let inner_path: String = format!("{node_path}.{}", sub.name.unraw());
-                let inner_tree: Tree<'_> =
-                    Tree { ident: &inner_ident, chain: inner_chain, shown: inner_shown, depth: depth + 1 };
+                let inner_tree: NamedTypePosition<'_> =
+                    NamedTypePosition { ident: &inner_ident, chain: inner_chain, shown: inner_shown, depth: depth + 1 };
                 let inner_module: TokenStream = define(inner, &inner_tree, &inner_path, context, items, impls);
                 // A nested type, its views and its trait are named in its module by re-exports (spec §4.3).
                 for suffix in VIEWS.map(ViewKind::suffix).into_iter().chain([TRAIT_SUFFIX]) {
@@ -302,14 +299,14 @@ pub(super) fn define(
                     reexports.push(quote!(#[doc(hidden)] #inner_vis use #up::#hidden as #named;));
                 }
                 reexports.push(inner_module);
-                (Held::Nested(inner_ident.clone()), Held::Nested(inner_ident))
+                (FieldHeldType::Nested(inner_ident.clone()), FieldHeldType::Nested(inner_ident))
             }
             None => match &sub.role {
-                Role::Named(path) => (Held::Named(path.clone()), Held::Named(path.clone())),
+                Role::Named(path) => (FieldHeldType::Named(path.clone()), FieldHeldType::Named(path.clone())),
                 role => {
                     let rebased_ty: Option<Type> = sub.ty.clone().map(rebased);
-                    let inside: Held = Held::Node(role.clone(), untyped(rebased_ty.as_ref()));
-                    (inside, Held::Node(role.clone(), untyped(sub.ty.as_ref())))
+                    let inside: FieldHeldType = FieldHeldType::Node(role.clone(), untyped(rebased_ty.as_ref()));
+                    (inside, FieldHeldType::Node(role.clone(), untyped(sub.ty.as_ref())))
                 }
             },
         };
@@ -357,7 +354,7 @@ pub(super) fn define(
             .iter()
             .filter(public)
             .map(|Field { sub, inside, .. }: &Field<'_>| {
-                let (field, nested): (Ident, bool) = (sub.name.unraw(), matches!(inside, Held::Nested(_)));
+                let (field, nested): (Ident, bool) = (sub.name.unraw(), matches!(inside, FieldHeldType::Nested(_)));
                 let doc: String = match (view, nested) {
                     (ViewKind::Dto, true) => format!("The values of the sub-graph `{field}`."),
                     (ViewKind::Dto, false) => format!("The value of the sub-node `{field}`."),
@@ -466,7 +463,7 @@ fn view_trait(
             }
             let (assoc, label, getter): (Ident, Ident, &Ident) =
                 (nested_name(&sub.name).ok()?, sub.name.unraw(), &sub.name);
-            let what: &str = if matches!(inside, Held::Nested(_)) { "sub-graph" } else { "sub-node" };
+            let what: &str = if matches!(inside, FieldHeldType::Nested(_)) { "sub-graph" } else { "sub-node" };
             let (assoc_doc, getter_doc): (String, String) =
                 (format!("The {what} `{label}`, as a view holds it."), format!("The {what} `{label}`."));
             let bound: Option<TokenStream> = inside.bound().map(|bound: TokenStream| quote!(: #bound));

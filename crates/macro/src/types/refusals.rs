@@ -9,11 +9,12 @@ use syn::visit::{self, Visit};
 use syn::{Ident, Visibility};
 
 use lithia_ecosystem::ViewKind;
-use lithia_parsing::diagnostics::{self, Speaker};
+use lithia_parsing::diagnostics::{self, MessageSource};
 use lithia_parsing::layout::{Layout, SubNodeSpec};
-use lithia_parsing::names::{VIEWS, module_name, nested_name, trait_name, view_name};
+use lithia_parsing::names::{VIEWS, module_name, nested_in, nested_name, trait_name, view_name};
 use lithia_parsing::site::{
-    CollidingSite, Collision, Declaration, FileSites, Local, LocalKind, Named, Naming, Position, Site, built_together,
+    CollidingSite, Collision, Declaration, FileSites, Local, LocalKind, NamedTypeInfo, Naming, Position, Site,
+    built_together,
 };
 
 use super::Defined;
@@ -24,7 +25,7 @@ use super::define::{has_graphs, view_what};
 pub(super) fn collision_refusal(collision: &Collision, owner: &FileSites) -> String {
     let Collision { name, site, rival }: &Collision = collision;
     let at: String = owner.place(*site);
-    let speaker: Speaker<'_> = Speaker::Types(&at);
+    let speaker: MessageSource<'_> = MessageSource::Types(&at);
     // What names the type at a site, `Pos` or the view or trait taken itself.
     let by = |position: Position| -> &str { owner.named_at(position).unwrap_or(name) };
     let alike = |position: Position| -> bool { owner.named_at(position) == Some(name.as_str()) };
@@ -43,9 +44,11 @@ pub(super) fn collision_refusal(collision: &Collision, owner: &FileSites) -> Str
         ),
         CollidingSite::Item(item) | CollidingSite::Import(item) => {
             // The module's own alias or import of the site's name says what it is and how to mend it (spec §4.6).
-            let named: Option<Named> =
+            let named: Option<NamedTypeInfo> =
                 owner.locate(site.line, site.column).ok().and_then(|found: Site| Naming::of(owner, &found).named);
-            if let Some(message) = named.as_ref().and_then(|named: &Named| diagnostics::declared_here(named, speaker)) {
+            if let Some(message) =
+                named.as_ref().and_then(|named: &NamedTypeInfo| diagnostics::declared_here(named, speaker))
+            {
                 return message;
             }
             let verb: &str = if matches!(rival, CollidingSite::Item(_)) { "declares" } else { "imports" };
@@ -143,11 +146,6 @@ impl<'ast> Visit<'ast> for Mentions {
 /// a field with no name in PascalCase, or two names alike in one module, its views' and trait's included.
 pub(super) fn nested_refusals(layout: &Layout, path: &str, name: &str, place: &str) -> Vec<String> {
     let mut refusals: Vec<String> = Vec::new();
-    let module: String = module_name(path.rsplit("::").next().unwrap_or(path)).unraw().to_string();
-    let prefix: String = match path.rsplit_once("::") {
-        Some((outer, _)) => format!("{outer}::{module}"),
-        None => module.clone(),
-    };
     // Each name the module takes, what takes it, and the type it is of a view or the trait of, if it is.
     let mut names: Vec<(String, String, Option<String>)> = Vec::new();
     for sub in &layout.subs {
@@ -170,10 +168,10 @@ pub(super) fn nested_refusals(layout: &Layout, path: &str, name: &str, place: &s
         }
         names.push((trait_name(&nested.to_string()), format!("the trait of the sub-graph `{field}`"), of));
         if has_graphs(inner) {
-            let nested_module: String = module_name(&nested.to_string()).unraw().to_string();
+            let nested_module: String = module_name(&nested.to_string()).to_string();
             names.push((nested_module, format!("the module of the types nested in the sub-graph `{field}`"), None));
         }
-        refusals.extend(nested_refusals(inner, &format!("{prefix}::{nested}"), name, place));
+        refusals.extend(nested_refusals(inner, &nested_in(path, &nested.to_string()), name, place));
     }
     for (at, (nested, what, of)) in names.iter().enumerate() {
         // Two fields whose types coincide have views and traits that do too, which go without saying.
@@ -181,9 +179,10 @@ pub(super) fn nested_refusals(layout: &Layout, path: &str, name: &str, place: &s
             earlier == nested && !(of.is_some() && of == other)
         };
         if let Some((_, first, _)) = names[..at].iter().find(earlier) {
+            let shown: String = nested_in(path, nested);
             refusals.push(format!(
-                "`{prefix}::{nested}` is defined twice in `{name}` at {place}: as {first} and as {what}; name one of \
-                 the fields apart"
+                "`{shown}` is defined twice in `{name}` at {place}: as {first} and as {what}; name one of the fields \
+                 apart"
             ));
         }
     }
@@ -219,14 +218,9 @@ pub(super) fn view_refusals(layout: &Layout, path: &str, name: &str, place: &str
             ));
         }
     }
-    let module: String = module_name(path.rsplit("::").next().unwrap_or(path)).unraw().to_string();
-    let prefix: String = match path.rsplit_once("::") {
-        Some((outer, _)) => format!("{outer}::{module}"),
-        None => module,
-    };
     for sub in &layout.subs {
         if let (Some(inner), Ok(nested)) = (&sub.nested, nested_name(&sub.name)) {
-            refusals.extend(view_refusals(inner, &format!("{prefix}::{nested}"), name, place));
+            refusals.extend(view_refusals(inner, &nested_in(path, &nested.to_string()), name, place));
         }
     }
     refusals

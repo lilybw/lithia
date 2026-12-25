@@ -75,6 +75,8 @@ mod co_keyed_reclaim_by_read_masks;
 mod cp_runtime_shutdown_fails_its_runs;
 mod cq_first_emit_moves_state;
 mod cr_failure_kept_while_causes_stay;
+mod cs_run_that_emits_nothing_is_a_filter;
+mod ct_block_feeds_its_own_node;
 mod d_optimistic_async;
 mod e_panic_and_resilience;
 mod f_ghosts_and_views;

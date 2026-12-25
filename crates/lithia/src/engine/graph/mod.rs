@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 lithia Authors
 // SPDX-License-Identifier: MPL-2.0
 
-//! The node graph: identities and the clock, nodes, their scheduling state, writer sets and epochs.
+//! The node graph: identities and the clock, nodes, their scheduling state, writer sets and propagation windows.
 
 /// The bytes a plain source node of `u64` asks the allocator for, one entry an allocation: its record and
 /// its stamp record, each with its `Arc`'s counts. For lithia-bench's baselines.
@@ -18,24 +18,28 @@ pub const NODE_ALLOCATIONS: &[usize] = {
         in_arc(Layout::new::<
             node::Node<parts::chroma::Sync, parts::NoInputs, parts::NoOutputs, parts::NoBody<u64>, parts::NotKeyed>,
         >()),
-        in_arc(Layout::new::<sub_nodes::Slots<[ids::Atomic<ids::Stamp>; 4]>>()),
+        in_arc(Layout::new::<sub_nodes::StampRecord<[ids::AtomicBitsCell<ids::Stamp>; 4]>>()),
     ]
 };
 
-pub(crate) mod epoch;
+pub(crate) mod chain;
 pub(crate) mod flicker;
-pub(crate) mod header;
+pub(crate) mod identity;
 pub(crate) mod ids;
 pub(crate) mod keyed;
+pub(crate) mod landing;
+pub(crate) mod lifetime;
 pub(crate) mod lineage;
 pub(crate) mod node;
 pub(crate) mod outputs;
 pub(crate) mod parts;
 pub(crate) mod place;
-pub(crate) mod sched;
+pub(crate) mod propagation_window;
+pub(crate) mod scheduling;
 pub(crate) mod scope;
 pub(crate) mod sets;
 pub(crate) mod sub_nodes;
+pub(crate) mod visible_state;
 
 #[cfg(all(test, not(lithia_loom)))]
 mod tests {
@@ -48,7 +52,7 @@ mod tests {
             std::mem::size_of::<
                 node::Node<parts::chroma::Sync, parts::NoInputs, parts::NoOutputs, parts::NoBody<u64>, parts::NotKeyed>,
             >(),
-            std::mem::size_of::<sub_nodes::Slots<[ids::Atomic<ids::Stamp>; 4]>>(),
+            std::mem::size_of::<sub_nodes::StampRecord<[ids::AtomicBitsCell<ids::Stamp>; 4]>>(),
         ];
         assert_eq!(NODE_ALLOCATIONS.len(), 2);
         for (asked, size) in NODE_ALLOCATIONS.iter().zip(sizes) {

@@ -9,11 +9,11 @@ use std::time::Duration;
 
 use lithia::{DerivedHandle, SourceHandle, node};
 
-lithia::__lita_access!("a9db1e1b");
+lithia::__lita_access!("15fc9ad9");
 use lithia_access::{Options, SubNode, SubNodeSet};
 
-const FIRST: SubNode = SubNode::value(0);
-const SECOND: SubNode = SubNode::value(1);
+const FIRST: SubNode = SubNode::part(0);
+const SECOND: SubNode = SubNode::part(1);
 
 /// Two sub-nodes of a pair: `FIRST` for `.0`, `SECOND` for `.1`.
 fn pair_diff(old: &(u32, u32), new: &(u32, u32)) -> SubNodeSet {
@@ -26,11 +26,11 @@ fn two_sub_nodes(options: Options<(u32, u32)>) -> Options<(u32, u32)> {
 }
 
 fn first_sub_node<K>(options: Options<K>) -> Options<K> {
-    lithia_access::reads(options, &[FIRST.into()])
+    lithia_access::reads(options, &[&[FIRST]])
 }
 
 fn second_sub_node<K>(options: Options<K>) -> Options<K> {
-    lithia_access::reads(options, &[SECOND.into()])
+    lithia_access::reads(options, &[&[SECOND]])
 }
 
 fn count(runs: &AtomicU32) -> u32 {
@@ -205,7 +205,7 @@ async fn a_recovered_child_ignores_changes_to_sub_nodes_it_does_not_read() {
             runs.fetch_add(1, Ordering::SeqCst);
             *inv.get() + pair.get().0 as i32
         },
-        { resilience: NONE, __layer: |o: Options<i32>| lithia_access::reads(o, &[SubNodeSet::VALUES, FIRST.into()]) },
+        { resilience: NONE, __layer: |o: Options<i32>| lithia_access::reads(o, &[&[SubNode::NODE], &[FIRST]]) },
     );
     lithia::flush().await;
     n.set(0); // `inv` fails, and `strict` with it
@@ -312,11 +312,11 @@ fn kind(state: lithia::State) -> u32 {
 }
 
 fn state_stamp<K>(options: Options<K>) -> Options<K> {
-    lithia_access::reads(options, &[SubNode::STATE.into()])
+    lithia_access::reads(options, &[&[SubNode::STATE]])
 }
 
 fn error_stamp<K>(options: Options<K>) -> Options<K> {
-    lithia_access::reads(options, &[SubNode::ERROR.into()])
+    lithia_access::reads(options, &[&[SubNode::ERROR]])
 }
 
 #[lithia::test]
@@ -424,4 +424,43 @@ async fn a_sub_graph_and_its_setter_write_their_host_node_until_it_is_disposed()
     assert!(rect.try_set(()).is_err() && set.try_set(()).is_err(), "a ghost refuses a write");
     let panics = |write: &dyn Fn()| std::panic::catch_unwind(std::panic::AssertUnwindSafe(write)).is_err();
     assert!(panics(&|| rect.set(())) && panics(&|| set.set(())), "and `set` panics on it");
+}
+
+/// The parts of a store of 64 fields in which two stores differ: one per field.
+fn store_diff(old: &[u32; 64], new: &[u32; 64]) -> SubNodeSet {
+    (0..64u8)
+        .filter(|f: &u8| old[usize::from(*f)] != new[usize::from(*f)])
+        .fold(SubNodeSet::EMPTY, |set: SubNodeSet, f: u8| set.with(SubNode::part(f)))
+}
+
+#[lithia::test]
+async fn every_part_of_a_node_has_a_change_stamp_of_its_own_up_to_the_sixty_fourth() {
+    let store: SourceHandle<[u32; 64]> =
+        node!([0u32; 64], { __layer: |o: Options<[u32; 64]>| lithia_access::sub_nodes(o, 64, store_diff) });
+    let (last, both): (Arc<AtomicU32>, Arc<AtomicU32>) = Default::default();
+    let _last: DerivedHandle<u32> = node!(
+        |store| {
+            last.fetch_add(1, Ordering::SeqCst);
+            store.get()[63]
+        },
+        { __layer: |o: Options<u32>| lithia_access::reads(o, &[&[SubNode::part(63)]]) },
+    );
+    // Two parts of one parent are two edges to it, and one run for a change of both.
+    let _both: DerivedHandle<u32> = node!(
+        |store| {
+            both.fetch_add(1, Ordering::SeqCst);
+            store.get()[62] + store.get()[63]
+        },
+        { __layer: |o: Options<u32>| lithia_access::reads(o, &[&[SubNode::part(62), SubNode::part(63)]]) },
+    );
+    lithia::flush().await;
+    store.modify(|v: &mut [u32; 64]| v[62] = 1); // a stamp of its own: the reader of the last part does not run
+    lithia::flush().await;
+    assert_eq!((count(&last), count(&both)), (1, 2));
+    store.modify(|v: &mut [u32; 64]| {
+        v[62] = 2;
+        v[63] = 2;
+    });
+    lithia::flush().await;
+    assert_eq!((count(&last), count(&both)), (2, 3));
 }

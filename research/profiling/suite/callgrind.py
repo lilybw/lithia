@@ -16,28 +16,19 @@ from collections import defaultdict
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from .build import held
 from .config import FILE_PHASES, KINDS, PHASES, SHORTEN, counts
+from .valgrind import record, runner_command
 
 # Per site: instructions, L1 misses, last-level misses, mispredicted branches, locked instructions.
 EVENTS: list[str] = ["instructions", "l1_misses", "last_level_misses", "mispredicted", "locked"]
-TOOL: list[str] = ["valgrind", "--tool=callgrind", "--cache-sim=yes", "--branch-sim=yes", "--dump-instr=yes"]
+TOOL: list[str] = ["--tool=callgrind", "--cache-sim=yes", "--branch-sim=yes", "--dump-instr=yes"]
 
 
 def run(binary: Path, case: str, out: Path, lock: Path | None) -> None:
     """Writes OUT/<case>-<n>.cg for the short and the long count, unless already there."""
     for n in counts(case):
-        target: Path = out / f"{case}-{n}.cg"
-        if target.exists():
-            continue
-        with held(lock):
-            done: subprocess.CompletedProcess[str] = subprocess.run(
-                TOOL + [f"--callgrind-out-file={target}", str(binary), "--only", "lithia", "--cpus", "1",
-                        "--case", case, "--fixed", str(n), "--out", str(out / "results")],
-                capture_output=True, encoding="utf-8")
-        if done.returncode != 0:
-            target.unlink(missing_ok=True)
-            raise RuntimeError(f"callgrind failed on {case}:\n{done.stderr[-1500:]}")
+        record(TOOL, "callgrind-out-file", out / f"{case}-{n}.cg", runner_command(binary, case, n, out), lock,
+               f"callgrind failed on {case}")
 
 
 def shorten(path: str) -> str:

@@ -67,7 +67,7 @@ fn asked(sites: usize) -> usize {
     let before: usize = ASKED.with(Cell::get);
     for site in file.sites() {
         let naming: Naming = Naming::of(&file, site);
-        assert!(naming.named.is_some_and(|named: lithia_parsing::site::Named| named.taken.is_none()));
+        assert!(naming.named.is_some_and(|named: lithia_parsing::site::NamedTypeInfo| named.taken.is_none()));
     }
     let named: Vec<Site> = file.module_named(&[]);
     assert_eq!((named.len(), file.module_collisions(&[]).len()), (sites, 0));

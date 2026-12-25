@@ -6,19 +6,16 @@
 use std::collections::HashSet;
 
 use proc_macro2::{Span, TokenStream};
-use quote::{ToTokens, quote};
-use syn::parse::{ParseStream, Parser};
-use syn::punctuated::Punctuated;
-use syn::visit::Visit;
+use quote::ToTokens;
 use syn::visit_mut::VisitMut;
 use syn::{Block, Expr, Ident, Pat, Stmt, Token};
 
 use lithia_parsing::hosted::DepPath;
-use lithia_parsing::macros::is_node_macro;
 use lithia_parsing::macros::{
-    KnownMacro, Matches, Select, TracingPart, known, macro_name, tracing_parts, tracing_tokens,
+    KnownMacro, MacroArguments, Matches, Select, TracingPart, is_node_macro, known, macro_name, tracing_parts,
+    tracing_tokens,
 };
-use lithia_parsing::syntax::ungroup_all;
+use lithia_parsing::syntax::{pattern_names, single_name, ungroup_all};
 
 /// Rewrites a read of a dependency, `count.get()`, as `*count.get()` where a `Ref` cannot stand: an
 /// operator's operand, a compound assignment's right side, a condition, a range's end beside a value (spec §3.1).
@@ -92,17 +89,8 @@ impl DerefReads {
 
     /// Binds every name `pat` introduces in the innermost scope.
     fn bind(&mut self, pat: &Pat) {
-        struct Names<'a>(&'a mut HashSet<String>);
-        impl<'ast> Visit<'ast> for Names<'_> {
-            fn visit_pat_ident(&mut self, binding: &'ast syn::PatIdent) {
-                self.0.insert(binding.ident.to_string());
-                syn::visit::visit_pat_ident(self, binding);
-            }
-
-            fn visit_expr(&mut self, _: &'ast Expr) {}
-        }
         if let Some(scope) = self.scopes.last_mut() {
-            Names(scope).visit_pat(pat);
+            scope.extend(pattern_names(pat).iter().map(Ident::to_string));
         }
     }
 
@@ -180,12 +168,22 @@ impl DerefReads {
         }
     }
 
-    /// Rewrites the reads in a macro's arguments where they parse as the capture analysis reads
-    /// them (spec §4.2); a nested `node!` dereferences its own. `statement` for a statement macro.
+    /// Rewrites the reads in a macro's arguments where they parse as the capture analysis reads them (spec §4.2), their
+    /// bindings reaching past the macro only where it is a `statement`; a nested `node!` dereferences its own.
     fn mac(&mut self, mac: &mut syn::Macro, statement: bool) {
         if is_node_macro(&mac.path) {
             return;
         }
+        if !statement {
+            self.push();
+        }
+        self.mac_arguments(mac);
+        if !statement {
+            self.pop();
+        }
+    }
+
+    fn mac_arguments(&mut self, mac: &mut syn::Macro) {
         let name: String = macro_name(&mac.path);
         let before: usize = self.rewritten;
         let parsed: Option<TokenStream> = match name.as_str() {
@@ -229,7 +227,7 @@ impl DerefReads {
         };
         let tokens: Option<TokenStream> = match parsed {
             Some(tokens) => Some(tokens),
-            None => self.arguments(mac.tokens.clone(), statement),
+            None => self.arguments(&mac.tokens),
         };
         // Tokens print back only where a read changed, so every other macro keeps its own.
         if let Some(tokens) = tokens
@@ -239,43 +237,20 @@ impl DerefReads {
         }
     }
 
-    /// Rewrites arguments that are expressions, `value; count` or statements, as the capture
-    /// analysis parses other macros' (spec §4.2); `None` if they parse as none of them.
-    fn arguments(&mut self, tokens: TokenStream, statement: bool) -> Option<TokenStream> {
-        if let Ok(mut args) = Punctuated::<Expr, Token![,]>::parse_terminated.parse2(tokens.clone()) {
-            for arg in &mut args {
-                self.visit_expr_mut(arg);
+    /// Rewrites arguments that are code, as the capture analysis reads other macros' (spec §4.2); `None` if they
+    /// are not.
+    fn arguments(&mut self, tokens: &TokenStream) -> Option<TokenStream> {
+        let mut arguments: MacroArguments = MacroArguments::read(tokens)?;
+        match &mut arguments {
+            MacroArguments::Expressions(args) => args.iter_mut().for_each(|arg: &mut Expr| self.visit_expr_mut(arg)),
+            MacroArguments::Repeat(value, _, count) => {
+                self.visit_expr_mut(value);
+                self.visit_expr_mut(count);
             }
-            return Some(args.to_token_stream());
+            MacroArguments::Statements(stmts) => stmts.iter_mut().for_each(|stmt: &mut Stmt| self.visit_stmt_mut(stmt)),
         }
-        let repeat = |input: ParseStream<'_>| -> syn::Result<(Expr, Token![;], Expr)> {
-            Ok((input.parse()?, input.parse()?, input.parse()?))
-        };
-        if let Ok((mut value, semi, mut count)) = repeat.parse2(tokens.clone()) {
-            self.visit_expr_mut(&mut value);
-            self.visit_expr_mut(&mut count);
-            return Some(quote!(#value #semi #count));
-        }
-        let mut stmts: Vec<Stmt> = Block::parse_within.parse2(tokens).ok()?;
-        // A macro that stands as a statement binds for the statements after it.
-        if !statement {
-            self.push();
-        }
-        for stmt in &mut stmts {
-            self.visit_stmt_mut(stmt);
-        }
-        if !statement {
-            self.pop();
-        }
-        Some(quote!(#(#stmts)*))
+        Some(arguments.to_token_stream())
     }
-}
-
-/// The one name a path is, without generics.
-fn single_name(path: &syn::ExprPath) -> Option<&Ident> {
-    let segments: &Punctuated<syn::PathSegment, Token![::]> = &path.path.segments;
-    let plain: bool = path.qself.is_none() && path.path.leading_colon.is_none() && segments.len() == 1;
-    (plain && segments[0].arguments.is_none()).then(|| &segments[0].ident)
 }
 
 /// Whether `op` assigns, as `+=` does; its left side is a place, not an operand.
@@ -540,6 +515,17 @@ mod tests {
             "|count| tracing::info!(target: \"t\", value = count.get() + 1, ?count.get(), \"seen {}\", count.get())",
             "tracing::info!(target: \"t\", value = *count.get() + 1, ?count.get(), \"seen {}\", count.get())",
         ),
+        (
+            "a let in a macro's arguments shadows inside them alone",
+            "|count| { let n = m!(let count = cell; count.get() + 1); let f = m!(let count = cell); count.get() + n }",
+            "{ let n = m!(let count = cell; count.get() + 1); let f = m!(let count = cell); *count.get() + n }",
+        ),
+        (
+            // `syn` reads `let ok = a && b` as an expression too, `(let ok = a) && b`, where no `*` would go.
+            "a macro's statements that start with a let",
+            "|a, b| m!(let ok = a.get() && b.get(); ok)",
+            "m!(let ok = *a.get() && *b.get(); ok)",
+        ),
         ("a macro that does not parse", "|count| html!(<p>{count.get() + 1}</p>)", "html!(<p>{count.get() + 1}</p>)"),
         ("a nested node!", "|count| lithia::node!(count.get() + 1)", "lithia::node!(count.get() + 1)"),
         ("another crate's node!", "|count| other::node!(count.get() + 1)", "other::node!(*count.get() + 1)"),
@@ -551,7 +537,7 @@ mod tests {
         let Expr::Closure(closure) = &parsed.value else {
             panic!("`{input}` is no derived node");
         };
-        let plain: HashSet<String> = parsed.plain.clone().unwrap_or_default().into_iter().collect();
+        let plain: HashSet<String> = parsed.plain_params.clone().unwrap_or_default().into_iter().collect();
         let mut body: Expr = (*closure.body).clone();
         DerefReads::new(&plain, &parsed.paths).visit_expr_mut(&mut body);
         body.to_token_stream().to_string()

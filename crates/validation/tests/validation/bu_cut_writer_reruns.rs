@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 lithia Authors
 // SPDX-License-Identifier: MPL-2.0
 
-//! Case BU: a cut writer reruns once its epoch has settled, leaving alone what it wrote (spec §7.4).
+//! Case BU: a cut writer reruns once its propagation window has settled, leaving alone what it wrote (spec §7.4).
 
 use lithia::{DerivedHandle, SourceHandle, node};
 

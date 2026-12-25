@@ -1,0 +1,46 @@
+error[E0277]: `Meters` has no `Default`, so this node needs an initial value
+  --> tests/compile_errors/outputs_and_fields/node_emit_without_default.rs:14:20
+   |
+14 |       let _derived = node!(|n| {
+   |  ____________________^
+15 | |         if n.get() > 3 {
+16 | |             emit { node: Meters(*n.get()) };
+17 | |         }
+18 | |     });
+   | |______^ add `init: …` to the node! options
+   |
+   = help: the trait `Default` is not implemented for `Meters`
+   = note: derived nodes and async source nodes start with `init`, or `K::default()` when it is left out
+   = note: required for `Meters` to implement `lithia::__private::InitDefault`
+   = note: this error originates in the macro `node` (in Nightly builds, run with -Z macro-backtrace for more info)
+help: consider annotating `Meters` with `#[derive(Default)]`
+   |
+ 9 + #[derive(Default)]
+10 | struct Meters(u32);
+   |
+
+error[E0277]: `Meters` has no `Default`, so this node needs an initial value
+  --> tests/compile_errors/outputs_and_fields/node_emit_without_default.rs:19:19
+   |
+19 |       let _source = node!((length: u32) {
+   |  ___________________^
+20 | |         if far {
+21 | |             emit { node: Meters(1) };
+...  |
+24 | |     });
+   | |______^ add `init: …` to the node! options
+   |
+   = help: the trait `Default` is not implemented for `Meters`
+   = note: derived nodes and async source nodes start with `init`, or `K::default()` when it is left out
+   = note: required for `Meters` to implement `lithia::__private::InitDefault`
+note: required by a bound in `lithia::__private::EndsWithNothing::__lithia_start`
+  --> $WORKSPACE/crates/lithia/src/expand/emitting.rs
+   |
+   |     pub fn __lithia_start<K: InitDefault>(self, _out: OutputIndex<K>) -> OwnValueStart<K> {
+   |                              ^^^^^^^^^^^ required by this bound in `EndsWithNothing::__lithia_start`
+   = note: this error originates in the macro `node` (in Nightly builds, run with -Z macro-backtrace for more info)
+help: consider annotating `Meters` with `#[derive(Default)]`
+   |
+ 9 + #[derive(Default)]
+10 | struct Meters(u32);
+   |

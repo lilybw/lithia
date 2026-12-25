@@ -7,7 +7,7 @@ use std::fmt;
 use std::hash::{Hash, Hasher};
 
 /// A site's identity within one build: the address of its static `Site`.
-pub(crate) type SiteKey = usize;
+pub(crate) type SiteAddress = usize;
 
 /// Where a node was created, recorded at compile time for diagnostics.
 /// `eprintln!("{}:{} in {}", site.file, site.line, site.function());`
@@ -32,17 +32,17 @@ pub struct Site {
     /// `app::store::make_store@todos`.
     pub path: &'static str,
     /// Nodes from this site that support holds, for the pile-up warning (spec §12).
-    pub(crate) held: &'static dyn SiteCount,
+    pub(crate) support_held_count: &'static dyn SupportHeldCount,
 }
 
 /// Reaches a site's count. A `Site` holds it as `dyn`, so a map keyed by sites shows clippy no atomic
 /// inside its key, which `mutable_key_type` would flag though equality and hashing never read it.
-pub(crate) trait SiteCount: Sync {
+pub(crate) trait SupportHeldCount: Sync {
     #[allow(clippy::disallowed_types)]
     fn count(&self) -> &std::sync::atomic::AtomicUsize;
 }
 
-impl SiteCount for SiteCounter {
+impl SupportHeldCount for SupportHeldCounter {
     #[allow(clippy::disallowed_types)]
     fn count(&self) -> &std::sync::atomic::AtomicUsize {
         &self.0
@@ -51,21 +51,21 @@ impl SiteCount for SiteCounter {
 
 /// A count kept per site, beside its `Site`, so counting takes no shared lock.
 #[doc(hidden)]
-pub struct SiteCounter(
+pub struct SupportHeldCounter(
     // A diagnostic count, never synchronising anything, so loom need not see it.
     #[allow(clippy::disallowed_types)] pub(crate) std::sync::atomic::AtomicUsize,
 );
 
-impl SiteCounter {
+impl SupportHeldCounter {
     #[allow(clippy::disallowed_types)]
-    pub const fn new() -> SiteCounter {
-        SiteCounter(std::sync::atomic::AtomicUsize::new(0))
+    pub const fn new() -> SupportHeldCounter {
+        SupportHeldCounter(std::sync::atomic::AtomicUsize::new(0))
     }
 }
 
-impl Default for SiteCounter {
-    fn default() -> SiteCounter {
-        SiteCounter::new()
+impl Default for SupportHeldCounter {
+    fn default() -> SupportHeldCounter {
+        SupportHeldCounter::new()
     }
 }
 
@@ -82,9 +82,9 @@ impl Site {
         tokens: &'static str,
         name: &'static str,
         path: &'static str,
-        held: &'static SiteCounter,
+        support_held_count: &'static SupportHeldCounter,
     ) -> Site {
-        Site { file, line, column, module, function, tokens, name, path, held }
+        Site { file, line, column, module, function, tokens, name, path, support_held_count }
     }
 }
 
@@ -164,8 +164,8 @@ mod tests {
         "two"
     }
 
-    static FIRST: SiteCounter = SiteCounter::new();
-    static SECOND: SiteCounter = SiteCounter::new();
+    static FIRST: SupportHeldCounter = SupportHeldCounter::new();
+    static SECOND: SupportHeldCounter = SupportHeldCounter::new();
 
     fn site(file: &'static str, at: (u32, u32), name: &'static str, path: &'static str) -> Site {
         Site::__new(file, at.0, at.1, "app", one, "", name, path, &FIRST)
@@ -175,7 +175,7 @@ mod tests {
     fn sites_are_equal_where_their_calls_are_whatever_their_function_and_count() {
         use std::hash::BuildHasher;
         let here: Site = site("src/a.rs", (3, 5), "RunCount", "app::run@count");
-        let again: Site = Site { function: two, tokens: "0", module: "other", held: &SECOND, ..here };
+        let again: Site = Site { function: two, tokens: "0", module: "other", support_held_count: &SECOND, ..here };
         let state: std::collections::hash_map::RandomState = std::collections::hash_map::RandomState::new();
         assert!(here == again && state.hash_one(here) == state.hash_one(again));
         let others: [Site; 5] = [

@@ -7,19 +7,19 @@
 pub use crate::access::sub_nodes::{SubNode, SubNodeSet};
 pub use crate::options::Options;
 
-/// What tells a node's sub-nodes apart: the sub-nodes in which a new value differs from the old.
+/// What tells a node's parts apart: the parts in which a new value differs from the old, none if equal.
 pub type Diff<K> = fn(&K, &K) -> SubNodeSet;
 
-/// Gives a node `count` sub-nodes, told apart by `diff`, which takes the place of its comparator.
+/// Gives a node `count` parts of its value, told apart by `diff`, which takes the place of its comparator.
 /// `node!((0, 0), { __layer: |o: Options<(u32, u32)>| lithia_access::sub_nodes(o, 2, pair_diff) })`
 #[inline]
 pub fn sub_nodes<K: 'static>(options: Options<K>, count: u8, diff: Diff<K>) -> Options<K> {
-    options.sub_nodes(count, diff)
+    options.parts(count, diff)
 }
 
-/// Reads only `reads[i]` of the `i`-th dependency, the value whole of one without sub-nodes, and the stamps it names.
-/// `node!(|pair| pair.get().0, { __layer: |o: Options<u32>| lithia_access::reads(o, &[SubNode::value(0).into()]) })`
+/// Reads the sub-nodes `reads[i]` names of the `i`-th dependency, each an edge; its own value where it names none.
+/// `node!(|pair| pair.get().0, { __layer: |o: Options<u32>| lithia_access::reads(o, &[&[SubNode::part(0)]]) })`
 #[inline]
-pub fn reads<K>(options: Options<K>, reads: &[SubNodeSet]) -> Options<K> {
+pub fn reads<K>(options: Options<K>, reads: &[&[SubNode]]) -> Options<K> {
     options.reads(reads)
 }

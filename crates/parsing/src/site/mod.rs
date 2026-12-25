@@ -21,13 +21,17 @@ mod walk;
 use std::collections::HashMap;
 use std::fmt;
 
-pub use bindings::{BindingRoute, BindingStep, Bound, BoundBy, DEPTH, Init, NodeShape, Resolution, looked_at};
+pub use bindings::{
+    BindingInit, BindingRoute, BindingStep, Bound, BoundBy, BoundNodeForm, MAX_FOLLOW_DEPTH, Resolution, looked_at,
+};
 pub use cache::{bytes_read, file_sites};
-pub use doctest::{Looked, sites_of};
+pub use doctest::{SoughtCall, sites_of};
 pub use include::{Includer, generated, included, includer};
-pub use infer::{Handle, Inferred};
+pub use infer::{Inferred, InferredHandle};
 use naming::LET;
-pub use naming::{Declaration, Mismatch, Missing, Named, Naming, TakenName, built_together, field_call};
+pub use naming::{
+    Declaration, Mismatch, MissingTypesCause, NamedTypeInfo, Naming, TakenName, built_together, field_call,
+};
 
 /// A position in a file, counted from 1 in lines and in characters, as `proc_macro::Span` counts.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -40,7 +44,7 @@ pub struct Position {
 
 /// How a site's node is bound, which gives the last part of its name.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub enum Binding {
+pub enum SiteBinding {
     /// `let name = node!(…)`, with its ordinal among the item's bindings of that name, from 1.
     Let {
         /// The bound identifier, without `r#`.
@@ -78,7 +82,7 @@ pub struct Site {
     /// impl `<Shop as From<u32>>`, `from` ([spec §4.3](https://lilybw.com/lithia/spec/#43-site)).
     pub item_path: Vec<String>,
     /// How the call's node is bound.
-    pub binding: Binding,
+    pub binding: SiteBinding,
     /// The type its `let` names, as `Pos` in `let pos: Pos = node!(…)`, or its function's return type, as in
     /// `fn make() -> Pos { node!(…) }`.
     pub named: Option<String>,
@@ -282,14 +286,14 @@ impl FileSites {
     }
 
     /// `resolve`, then each binding to another name, as `e` to `d` in `let e = d.clone()`, followed to that
-    /// name's binding, `DEPTH` bindings at most; the last hop is where following stops.
+    /// name's binding, `MAX_FOLLOW_DEPTH` bindings at most; the last hop is where following stops.
     pub fn follow(&self, name: &str, at: Position) -> Vec<BindingStep> {
         let mut hops: Vec<BindingStep> = Vec::new();
         let (mut name, mut at): (String, Position) = (name.to_owned(), at);
-        while hops.len() < DEPTH {
+        while hops.len() < MAX_FOLLOW_DEPTH {
             let resolution: Resolution = self.resolve(&name, at);
             let next: Option<(String, Position)> = match &resolution {
-                Resolution::Bound(Bound { init: Init::Name { name, at, .. }, .. }) => Some((name.clone(), *at)),
+                Resolution::Bound(Bound { init: BindingInit::Name { name, at, .. }, .. }) => Some((name.clone(), *at)),
                 _ => None,
             };
             hops.push(BindingStep { name, at, resolution });
@@ -474,7 +478,7 @@ impl FileSites {
         let typed = |site: &&Site| -> bool {
             site.module == module
                 && site.shared.is_none()
-                && !matches!(site.binding, Binding::Field { .. })
+                && !matches!(site.binding, SiteBinding::Field { .. })
                 && (site.sub_graph || site.named.is_some())
         };
         self.sites.iter().filter(typed).collect()

@@ -129,7 +129,7 @@ fn case_m_clamp_through_memo() {
     });
 }
 
-/// `maker` creates `m` while `slow`, a sibling in the same epoch, has an open entry or a run in
+/// `maker` creates `m` while `slow`, a sibling in the same propagation window, has an open entry or a run in
 /// flight, in whichever order the model picks; the bodies wait on nothing (spec §11).
 #[test]
 fn case_n_created_mid_propagation() {
@@ -194,7 +194,7 @@ fn case_n_a_join_created_under_an_unframed_write() {
             scope.batch(|| s.set(10));
             scope.flush();
             let runs: Vec<(i32, i32)> = seen.lock().unwrap().clone();
-            assert_eq!(runs, vec![(11, 12)], "the join waits for both parents in the write's epoch");
+            assert_eq!(runs, vec![(11, 12)], "the join waits for both parents in the write's propagation window");
             holder.set(None);
         });
     });
@@ -440,7 +440,7 @@ fn case_e_failure_follows_a_failing_parent() {
     });
 }
 
-/// A deferred write runs after the epoch settles, in a fresh one, and the scope waits for it.
+/// A deferred write runs after the propagation window settles, in a fresh one, and the scope waits for it.
 #[test]
 fn case_x_defer_feeds_back_once() {
     check(|| {

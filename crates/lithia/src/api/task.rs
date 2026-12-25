@@ -11,7 +11,7 @@ use std::pin::Pin;
 use std::sync::Arc;
 use std::task::{Context, Poll};
 
-use crate::engine::context::{self, Frame, Target};
+use crate::engine::context::{self, BatchTarget, Frame};
 use crate::engine::graph::scope::Scope;
 use crate::engine::protocol::batch::Batch;
 use crate::engine::protocol::deliver::deliver_outside;
@@ -107,7 +107,7 @@ impl<F: Future> Future for Task<F> {
 
     fn poll(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<F::Output> {
         let this: &mut Task<F> = self.get_mut();
-        let frame: Frame = Frame::new(Target::Scope(this.scope.clone()));
+        let frame: Frame = Frame::new(BatchTarget::Scope(this.scope.clone()));
         struct Deliver<'a> {
             frame: &'a Frame,
             scope: &'a Arc<Scope>,

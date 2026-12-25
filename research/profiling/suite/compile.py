@@ -19,6 +19,7 @@ import time
 from pathlib import Path
 
 from .build import held
+from .build import probe as write_probe
 
 # name: (what it is, the unit with `{i}` for its number, node! invocations a unit)
 FORMS: dict[str, tuple[str, str, int]] = {
@@ -62,12 +63,6 @@ def source(form: str | None, units: int) -> str:
     return "\n".join(lines) + "\n"
 
 
-def manifest(engine: Path) -> str:
-    return (f'[package]\nname = "lithia-compile-probe"\nversion = "0.0.0"\nedition = "2024"\npublish = false\n\n'
-            f'[workspace]\n\n[lib]\npath = "lib.rs"\n\n[dependencies]\n'
-            f'lithia = {{ package = "lithia-core", path = "{(engine / "crates/lithia").as_posix()}" }}\n')
-
-
 def build(probe: Path, target: Path, release: bool, lock: Path | None) -> tuple[float, dict[str, float], dict[str, tuple[int, int, int]]]:
     """Builds the probe's own crate once: wall seconds, seconds by pass, and node! uses, lines and bytes."""
     (probe / "lib.rs").touch()
@@ -109,10 +104,7 @@ def measure(engine: Path, work: Path, forms: list[str], units: int, repeats: int
     target: Path = work / "compile" / "target"
     shutil.rmtree(probe, ignore_errors=True)
     probe.mkdir(parents=True)
-    (probe / "Cargo.toml").write_text(manifest(engine), encoding="utf-8", newline="\n")
-    lockfile: Path = engine / "Cargo.lock"
-    if lockfile.exists():
-        shutil.copy2(lockfile, probe / "Cargo.lock")
+    write_probe(probe, "lithia-compile-probe", engine)
     results: dict[str, object] = {"units": units, "forms": {}}
 
     def best(form: str | None, release: bool) -> tuple[float, dict[str, float], dict[str, tuple[int, int, int]]]:

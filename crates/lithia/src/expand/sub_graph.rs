@@ -78,6 +78,6 @@ pub fn owned<H: HasHandle>(value: H) -> H::Handle {
 #[doc(hidden)]
 pub fn field_of<R: Readable>(sub: &R) {
     if crate::expand::capture::active() {
-        crate::expand::capture::record(sub.__lithia_node().0, true);
+        crate::expand::capture::record(sub.__lithia_node().node, true);
     }
 }

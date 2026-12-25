@@ -3,7 +3,7 @@
 \* Definitions probe.py appends to Scheduling.tla: counting registers and the movers' invariants.
 FrameLocalX(p) == pc[p] \in FramePC /\ fr[p] = {} /\ sd[p] = {}
 DrainLocalX(p) == pc[p] \in DrainPC /\ rl[p] = {} /\ rs[p] = {}
-CloseLocalX(p) == pc[p] \in ClosePC /\ \A e \in Epoch : Pending(p, e) = 0
+CloseLocalX(p) == pc[p] \in ClosePC /\ \A e \in PropagationWindow : Pending(p, e) = 0
 BumpX(i, c) == IF c THEN TLCSet(i, TLCGet(i) + 1) ELSE TRUE
 Count ==
     /\ BumpX(1, TRUE)

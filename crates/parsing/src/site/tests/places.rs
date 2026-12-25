@@ -4,29 +4,14 @@
 //! Sites the naming rule reaches in ways of its own: one named `let` over several calls, a `macro_rules!` body, an
 //! `include!`d file, a standalone doctest, CRLF, a byte-order mark, tabs, unicode, and long or keyword names.
 
-use std::fs;
 use std::path::PathBuf;
 use std::sync::Arc;
 
-use crate::diagnostics::{self, Speaker};
-use crate::site::doctest::{Looked, in_doctest};
+use super::{Scratch, positions};
+use crate::diagnostics::{self, MessageSource};
+use crate::site::doctest::{SoughtCall, in_doctest};
 use crate::site::include::includer_in;
-use crate::site::{Binding, FileSites, LocalKind, Mismatch, Naming, NotFound, Position, Site, included, locate};
-
-/// Where each `needle` in `source` starts, as a macro's span would give it: in characters, past a byte-order mark.
-fn positions(source: &str, needle: &str) -> Vec<Position> {
-    let source: &str = source.strip_prefix('\u{feff}').unwrap_or(source);
-    let mut found: Vec<Position> = Vec::new();
-    for (index, line) in source.lines().enumerate() {
-        let mut from: usize = 0;
-        while let Some(offset) = line[from..].find(needle) {
-            let byte: usize = from + offset;
-            found.push(Position { line: index + 1, column: line[..byte].chars().count() + 1 });
-            from = byte + needle.len();
-        }
-    }
-    found
-}
+use crate::site::{FileSites, LocalKind, Mismatch, Naming, NotFound, Position, Site, SiteBinding, included, locate};
 
 /// The site at each `node!` in `source`, in the order they are written.
 fn sites(source: &str) -> Vec<Site> {
@@ -35,31 +20,6 @@ fn sites(source: &str) -> Vec<Site> {
         .into_iter()
         .map(|at: Position| file.locate(at.line, at.column).unwrap_or_else(|_: NotFound| panic!("no site at {at:?}")))
         .collect()
-}
-
-/// A scratch directory of this process, removed when dropped.
-struct Scratch(PathBuf);
-
-impl Scratch {
-    fn new(name: &str) -> Scratch {
-        let path: PathBuf = std::env::temp_dir().join(format!("lithia-places-{name}-{}", std::process::id()));
-        fs::create_dir_all(&path).expect("a scratch directory");
-        Scratch(path)
-    }
-
-    /// Writes `text` to `name` in the directory and returns its path.
-    fn write(&self, name: &str, text: &str) -> PathBuf {
-        let path: PathBuf = self.0.join(name);
-        fs::create_dir_all(path.parent().expect("a parent")).expect("its directory");
-        fs::write(&path, text).expect("written");
-        path
-    }
-}
-
-impl Drop for Scratch {
-    fn drop(&mut self) {
-        let _ = fs::remove_dir_all(&self.0);
-    }
 }
 
 const BRANCHES: &str = r#"
@@ -231,7 +191,7 @@ fn a_functions_value_is_named_by_its_return_type() {
             site("Made", "Make::made@return", None),
         ]
     );
-    let returned: Vec<bool> = found.iter().map(|site: &Site| matches!(site.binding, Binding::Returned)).collect();
+    let returned: Vec<bool> = found.iter().map(|site: &Site| matches!(site.binding, SiteBinding::Returned)).collect();
     assert_eq!(returned.iter().filter(|returned: &&bool| **returned).count(), 9);
     assert_eq!(found[2].namer(), "function's return type");
     assert_eq!(found[0].namer(), "`let`");
@@ -295,9 +255,9 @@ fn a_name_its_module_declares_or_imports_says_what_it_is_and_how_to_mend_it() {
             .iter()
             .filter(|site: &&Site| site.named.is_some())
             .map(|site: &Site| {
-                Naming::of(&file, site)
-                    .named
-                    .and_then(|named: crate::site::Named| diagnostics::declared_here(&named, Speaker::Node))
+                Naming::of(&file, site).named.and_then(|named: crate::site::NamedTypeInfo| {
+                    diagnostics::declared_here(&named, MessageSource::Node)
+                })
             })
             .collect()
     };
@@ -375,7 +335,7 @@ fn a_fields_node_call_is_named_by_its_outer_and_its_field() {
     .map(|(name, path): (&str, &str)| (name.to_owned(), path.to_owned()))
     .to_vec();
     assert_eq!(named, expected);
-    let fields: Vec<bool> = found.iter().map(|site: &Site| matches!(site.binding, Binding::Field { .. })).collect();
+    let fields: Vec<bool> = found.iter().map(|site: &Site| matches!(site.binding, SiteBinding::Field { .. })).collect();
     assert_eq!(fields.iter().filter(|field: &&bool| **field).count(), 10);
     // A field's sub-graph is its outer's part and takes no node path of its own, so the branches' do not collide.
     let file: FileSites = FileSites::parse(FIELDS).expect("parses");
@@ -549,10 +509,10 @@ fn a_standalone_doctests_calls_are_found_in_the_doc_comment_its_code_comes_from(
     // rustdoc compiles the code after a line of its own, and counts its lines from the fence's line less one.
     let (offset, types, call): (isize, (usize, usize), (usize, usize)) = (fence(0) as isize - 1, (4, 1), (7, 24));
     let (sites, at): (Arc<FileSites>, Position) =
-        in_doctest(&path, offset, types.0, types.1, Looked::Types).expect("the types!() call");
+        in_doctest(&path, offset, types.0, types.1, SoughtCall::Types).expect("the types!() call");
     assert_eq!(sites.placement(at.line, at.column), Ok(crate::site::Placement::First));
     let (sites, at): (Arc<FileSites>, Position) =
-        in_doctest(&path, offset, call.0, call.1, Looked::Node("pub x: u32 = 1")).expect("the node! call");
+        in_doctest(&path, offset, call.0, call.1, SoughtCall::Node("pub x: u32 = 1")).expect("the node! call");
     let site: Site = sites.locate(at.line, at.column).expect("a site");
     assert_eq!(
         (site.name(), site.path(), sites.declares_types(&site.module)),
@@ -561,14 +521,14 @@ fn a_standalone_doctests_calls_are_found_in_the_doc_comment_its_code_comes_from(
     // Wrapped in `fn main`, one line on, and its first line trimmed by rustdoc: found by its line and tokens.
     let offset: isize = fence(2) as isize - 1;
     let (sites, at): (Arc<FileSites>, Position) =
-        in_doctest(&path, offset, 3, 12, Looked::Node("a: 1u32")).expect("the wrapped call");
+        in_doctest(&path, offset, 3, 12, SoughtCall::Node("a: 1u32")).expect("the wrapped call");
     assert_eq!(sites.locate(at.line, at.column).expect("a site").path(), "main@made");
     assert_eq!(
-        in_doctest(&path, offset, 3, 12, Looked::Node("b: 2u32")).map(|_: (Arc<FileSites>, Position)| ()),
+        in_doctest(&path, offset, 3, 12, SoughtCall::Node("b: 2u32")).map(|_: (Arc<FileSites>, Position)| ()),
         Err(NotFound::NoCall)
     );
     assert_eq!(
-        in_doctest(&path, 1, 1, 1, Looked::Types).map(|_: (Arc<FileSites>, Position)| ()),
+        in_doctest(&path, 1, 1, 1, SoughtCall::Types).map(|_: (Arc<FileSites>, Position)| ()),
         Err(NotFound::NoCall)
     );
 }
@@ -613,7 +573,7 @@ fn a_doctest_is_wrapped_unless_it_parses_with_a_main_and_its_block_ends_at_a_fen
     for (fence, line, tokens, path_of) in cases {
         let offset: isize = fences[fence].line as isize - 1;
         let (sites, at): (Arc<FileSites>, Position) =
-            in_doctest(&path, offset, line, 1, Looked::Node(tokens)).expect("the wrapped call");
+            in_doctest(&path, offset, line, 1, SoughtCall::Node(tokens)).expect("the wrapped call");
         assert_eq!(sites.locate(at.line, at.column).expect("a site").path(), path_of, "{tokens}");
     }
 }

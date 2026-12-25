@@ -59,8 +59,8 @@ macro_rules! __lithia_named_view {
         impl ::core::fmt::Debug for $this {
             fn fmt(&self, f: &mut ::core::fmt::Formatter<'_>) -> ::core::fmt::Result {
                 f.debug_struct($name)
-                    .field("node", &$crate::__private::HandleId::__lithia_node_id($crate::NodeOf::__lithia_inner(&self.node)))
-                    $(.field($label, &$crate::__private::HandleId::__lithia_node_id(&self.$field)))*
+                    .field("node", &$crate::__private::Identified::__lithia_node_id($crate::NodeOf::__lithia_inner(&self.node)))
+                    $(.field($label, &$crate::__private::Identified::__lithia_node_id(&self.$field)))*
                     .finish()
             }
         }
@@ -80,9 +80,9 @@ macro_rules! __lithia_named_view {
             type Inner = $handle;
         }
 
-        impl $crate::__private::HandleId for $this {
+        impl $crate::__private::Identified for $this {
             fn __lithia_node_id(&self) -> $crate::__private::NodeId {
-                $crate::__private::HandleId::__lithia_node_id($crate::NodeOf::__lithia_inner(&self.node))
+                $crate::__private::Identified::__lithia_node_id($crate::NodeOf::__lithia_inner(&self.node))
             }
         }
     };

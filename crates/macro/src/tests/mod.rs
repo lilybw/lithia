@@ -6,7 +6,7 @@
 
 use proc_macro2::TokenStream;
 
-use lithia_parsing::site::{Mismatch, Missing, Named, Naming};
+use lithia_parsing::site::{Mismatch, MissingTypesCause, NamedTypeInfo, Naming};
 
 use crate::carried;
 
@@ -38,11 +38,11 @@ pub(crate) fn schema_attributes() -> Vec<lithia_ecosystem::Attribute> {
 
 /// The naming tests give a call a `let` names `Pos`, in a module whose `types!()` defines it.
 pub(crate) fn named_naming(_: &str, _: bool) -> Result<Naming, Mismatch> {
-    let named: Named = Named {
+    let named: NamedTypeInfo = NamedTypeInfo {
         name: "Pos".to_owned(),
         file: "src/a.rs".to_owned(),
         declared: true,
-        missing: Missing::Module,
+        missing: MissingTypesCause::Module,
         taken: None,
         fields: Vec::new(),
         differs: None,

@@ -10,7 +10,7 @@ use std::pin::Pin;
 use std::sync::Arc;
 use std::task::{Context, Wake, Waker};
 
-use crate::engine::context::{self, Frame, Target};
+use crate::engine::context::{self, BatchTarget, Frame};
 use crate::engine::graph::ids::NodeId;
 use crate::engine::graph::node::NodeRef;
 use crate::engine::graph::scope::Scope;
@@ -162,7 +162,7 @@ impl ModelScope {
     /// Runs `f` as one poll of a lithia task in this scope: its writes form one batch.
     pub fn batch<R>(&self, f: impl FnOnce() -> R) -> R {
         busy();
-        let frame: Frame = Frame::new(Target::Scope(self.0.clone()));
+        let frame: Frame = Frame::new(BatchTarget::Scope(self.0.clone()));
         let result: R = context::entered(&frame, f);
         protocol::deliver::deliver_outside(frame.take_batch(), &self.0);
         idle();
@@ -173,11 +173,11 @@ impl ModelScope {
     /// batch readies on this thread, one run a poll (spec §11.4, step 4), then queued work until settled.
     pub fn flush_batch<R>(&self, f: impl FnOnce() -> R) -> R {
         busy();
-        let frame: Frame = Frame::new(Target::Scope(self.0.clone()));
+        let frame: Frame = Frame::new(BatchTarget::Scope(self.0.clone()));
         let result: R = context::entered(&frame, f);
         let mut cx: Context<'_> = Context::from_waker(Waker::noop());
-        let mut writer: crate::engine::exec::fast_path::Writer =
-            crate::engine::exec::fast_path::Writer::new(frame.take_batch(), self.0.clone());
+        let mut writer: crate::engine::exec::fast_path::FlushWriter =
+            crate::engine::exec::fast_path::FlushWriter::new(frame.take_batch(), self.0.clone());
         while context::entered(&frame, || Pin::new(&mut writer).poll(&mut cx)).is_pending() {}
         drop(writer);
         idle();
@@ -185,7 +185,7 @@ impl ModelScope {
         result
     }
 
-    /// Whether every epoch of the scope has settled.
+    /// Whether every propagation window of the scope has settled.
     pub fn settled(&self) -> bool {
         self.0.is_settled()
     }
@@ -235,20 +235,20 @@ pub fn work_until(stop: &loom::sync::atomic::AtomicBool) {
 /// Whether `node` and its descendants hold no open entry, no run, queued or in flight, and no unframed
 /// write on its way; waves first, then nodes parents first, so each lock sees the run that idled it.
 pub fn quiet<N: Readable>(node: &N) -> bool {
-    let root: NodeRef = node.__lithia_node().0;
+    let root: NodeRef = node.__lithia_node().node;
     let mut closure: BTreeMap<NodeId, NodeRef> = BTreeMap::new();
     let mut stack: Vec<NodeRef> = vec![root];
     while let Some(node) = stack.pop() {
-        let id: NodeId = node.header().id;
+        let id: NodeId = node.identity().id;
         if closure.contains_key(&id) {
             continue;
         }
-        stack.extend(node.header().subscribers());
+        stack.extend(node.scheduling().subscribers());
         closure.insert(id, node);
     }
     // A settled wave synchronizes with nothing a word's reader loads, so the nodes' locks come after.
-    !closure.values().any(crate::engine::graph::header::wave_under_way)
-        && closure.values().all(|node: &NodeRef| node.header().lock_sched().is_quiet())
+    !closure.values().any(crate::engine::graph::chain::wave_under_way)
+        && closure.values().all(|node: &NodeRef| node.scheduling().lock().is_quiet())
 }
 
 impl ModelScope {
@@ -277,50 +277,48 @@ pub struct FlickerModel(NodeRef);
 impl FlickerModel {
     /// The protocol of `node`, a node no run or write changes meanwhile.
     pub fn of<N: Readable>(node: &N) -> FlickerModel {
-        FlickerModel(node.__lithia_node().0)
+        FlickerModel(node.__lithia_node().node)
     }
 
     /// Fails the node with a new failure, as a panicking run does.
     pub fn fail(&self) {
-        let header: &crate::engine::graph::header::Header = self.0.header();
-        header.fail(crate::Failure::new("model", *header.site));
+        self.0.visible_state().fail(crate::Failure::new("model", *self.0.identity().site));
     }
 
     /// Ends a run with an item or a write's success: leaves `Pending` and `Failed`, and clears the error.
     pub fn succeed(&self) {
-        use crate::engine::graph::header::phase;
-        self.0.header().succeed(phase::PENDING | phase::FAILED);
+        use crate::engine::graph::visible_state::phase;
+        self.0.visible_state().succeed(phase::PENDING | phase::FAILED);
     }
 
     /// Enters `Pending` for a starting run and leaves `Failed`; the error stays.
     pub fn begin_run(&self) {
-        self.0.header().begin_run();
+        self.0.visible_state().begin_run();
     }
 
     /// Lets a suspended run's `Pending` be stabilized, if it is still pending.
     pub fn show_pending(&self) {
-        self.0.header().show_pending();
+        self.0.visible_state().show_pending();
     }
 
     /// Stabilizes what the node holds; the stamp the stabilization took, or 0 if it changed nothing.
     pub fn stabilize(&self) -> u64 {
-        crate::engine::graph::ids::Bits::to_bits(self.0.header().stabilize())
+        crate::engine::graph::ids::Bits::to_bits(self.0.stabilize())
     }
 
     /// The stabilized state and error, which its readers see.
     pub fn stabilized(&self) -> (crate::State, Option<Arc<crate::Failure>>) {
-        let header: &crate::engine::graph::header::Header = self.0.header();
-        (header.state(), header.stabilized_error())
+        (self.0.visible_state().state(), self.0.visible_state().stabilized_error())
     }
 
     /// The state and error a stabilization would stabilize now.
     pub fn held(&self) -> (crate::State, Option<Arc<crate::Failure>>) {
-        self.0.header().held()
+        self.0.visible_state().current_state_and_error(self.0.identity().shape.disposed.0)
     }
 
     /// The newest stamp the state or the error stamp took, or 0.
     pub fn stabilized_stamp(&self) -> u64 {
-        crate::engine::graph::ids::Bits::to_bits(self.0.header().stamps.stabilized_stamp())
+        crate::engine::graph::ids::Bits::to_bits(self.0.visible_state().stamps.stabilized_stamp())
     }
 }
 

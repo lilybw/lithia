@@ -13,7 +13,7 @@ use crate::api::options::{KeyOption, Options};
 use crate::expand::capture::Captured;
 use crate::expand::create::{derived, derived_async};
 use crate::expand::hosts::{derived_host, derived_host_async};
-use crate::expand::options::PickEquals;
+use crate::expand::options::PickDefaultComparator;
 use crate::expand::outputs::OutputDecl;
 use crate::{NodeValue, Site};
 
@@ -31,10 +31,12 @@ pub struct DerivedBodyTarget<'a, B>(pub &'a B);
 
 /// The kind of a body whose value is a future: an async body that awaits it.
 #[doc(hidden)]
+#[derive(Clone, Copy)]
 pub struct AwaitsReturnedFuture;
 
 /// The kind of a body whose value is no future: a synchronous body that keeps it.
 #[doc(hidden)]
+#[derive(Clone, Copy)]
 pub struct KeepsReturnedValue;
 
 /// First choice: a body whose value is a future.
@@ -114,14 +116,14 @@ impl KeepsReturnedValue {
         init: K,
         body: B,
         options: Options<K, Key>,
-        implicit: PickEquals<K>,
+        default_comparator: PickDefaultComparator<K>,
     ) -> DerivedHandle<K>
     where
         K: NodeValue,
         Key: KeyOption,
         B: Fn() -> K + Send + Sync + 'static,
     {
-        derived(site, deps, captured, init, body, options, implicit)
+        derived(site, deps, captured, init, body, options, default_comparator)
     }
 
     /// The derived host-node of a synchronous body, whose outputs it emits on every path are never pending.
@@ -135,7 +137,7 @@ impl KeepsReturnedValue {
         init: K,
         body: B,
         options: Options<K, Key>,
-        implicit: PickEquals<K>,
+        default_comparator: PickDefaultComparator<K>,
         outputs: O,
     ) -> DerivedHandle<K>
     where
@@ -144,7 +146,7 @@ impl KeepsReturnedValue {
         B: Fn() -> K + Send + Sync + 'static,
         O: FnOnce(bool) -> Vec<OutputDecl>,
     {
-        derived_host(site, deps, captured, init, body, options, implicit, move || outputs(true))
+        derived_host(site, deps, captured, init, body, options, default_comparator, move || outputs(true))
     }
 }
 
@@ -160,7 +162,7 @@ impl AwaitsReturnedFuture {
         init: K,
         body: B,
         options: Options<K, Key>,
-        implicit: PickEquals<K>,
+        default_comparator: PickDefaultComparator<K>,
     ) -> DerivedHandle<K>
     where
         K: NodeValue,
@@ -174,7 +176,7 @@ impl AwaitsReturnedFuture {
             let body: Arc<B> = Arc::clone(&body);
             async move { body().await }
         };
-        derived_async(site, deps, captured, init, run, options, implicit)
+        derived_async(site, deps, captured, init, run, options, default_comparator)
     }
 
     /// The derived host-node of such a body, whose outputs are pending until emitted, as an async body's are.
@@ -188,7 +190,7 @@ impl AwaitsReturnedFuture {
         init: K,
         body: B,
         options: Options<K, Key>,
-        implicit: PickEquals<K>,
+        default_comparator: PickDefaultComparator<K>,
         outputs: O,
     ) -> DerivedHandle<K>
     where
@@ -203,6 +205,6 @@ impl AwaitsReturnedFuture {
             let body: Arc<B> = Arc::clone(&body);
             async move { body().await }
         };
-        derived_host_async(site, deps, captured, init, run, options, implicit, move || outputs(false))
+        derived_host_async(site, deps, captured, init, run, options, default_comparator, move || outputs(false))
     }
 }

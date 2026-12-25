@@ -6,7 +6,7 @@
 use quote::ToTokens;
 use syn::{Ident, Type, Visibility};
 
-use lithia_parsing::hosted::{DepPath, FieldSpec, Hosted, OutputSpec};
+use lithia_parsing::hosted::{DepPath, FieldSpec, HostForm, OutputSpec};
 
 use lithia_parsing::input::{Form, NodeInput, OptionArg};
 
@@ -76,7 +76,7 @@ fn each_form_is_told_apart() {
 #[test]
 fn a_closure_binds_plain_parameters_then_outputs_paths() {
     let input: NodeInput = parsed("|count: u32, b.c as color, b.d| *count.get()");
-    assert_eq!(input.plain, Some(vec!["count".to_owned()]));
+    assert_eq!(input.plain_params, Some(vec!["count".to_owned()]));
     let paths: Vec<String> =
         input.paths.iter().map(|path: &DepPath| format!("{} {}", path.key(), path.binding())).collect();
     assert_eq!(paths, ["b.c color", "b.d b"]);
@@ -92,7 +92,7 @@ fn a_closure_depends_on_a_nodes_state_and_error_as_written() {
     let paths: Vec<String> =
         input.paths.iter().map(|path: &DepPath| format!("{} {}", path.key(), path.binding())).collect();
     assert_eq!(paths, ["a.node.state() a", "b.node.error() failure", "b.c.node.state() c", "d.e.node.error() d"]);
-    assert_eq!(input.plain, Some(vec!["a".to_owned()]));
+    assert_eq!(input.plain_params, Some(vec!["a".to_owned()]));
     // The node itself is no dependency, nor another method of it, nor a path written twice.
     for refused in ["|a.node| 1", "|a.node.get()| 1", "|a.node.state(1)| 1", "|a.node.state(), a.node.state()| 1"] {
         assert!(syn::parse_str::<NodeInput>(refused).is_err(), "`{refused}`");
@@ -110,14 +110,14 @@ fn a_closure_binds_its_parameters_once_more_in_order() {
 #[test]
 fn outputs_fields_and_options_keep_what_was_written() {
     let input: NodeInput = parsed("(a { init: 0, no_equals }, b { equals: f }) { emit { a: 1 } }, { disposed: KEEP }");
-    let Some(Hosted::Source(outputs, _)) = &input.hosted else { panic!("not a source host-node") };
+    let Some(HostForm::Source(outputs, _)) = &input.hosted else { panic!("not a source host-node") };
     assert_eq!(names(outputs), ["a", "b"]);
     assert!(outputs[0].init.is_some() && outputs[0].no_equals && outputs[1].equals.is_some());
     let options: Vec<String> = input.options.iter().map(|option: &OptionArg| option.name.to_string()).collect();
     assert_eq!(options, ["disposed"]);
 
     let input: NodeInput = parsed("x: 0, y: |x| *x.get() + 1, { no_equals, }");
-    let Some(Hosted::Fields(fields)) = &input.hosted else { panic!("not a node of fields") };
+    let Some(HostForm::Fields(fields)) = &input.hosted else { panic!("not a node of fields") };
     let forms: Vec<(String, String)> =
         fields.iter().map(|field: &FieldSpec| (field.name.to_string(), field.form.to_string())).collect();
     assert_eq!(forms, [("x".to_owned(), "0".to_owned()), ("y".to_owned(), "| x | * x . get () + 1".to_owned())]);
@@ -141,6 +141,9 @@ fn parsing_refuses_what_no_form_can_hold() {
         ("0, { equals: f }, { no_equals }", "options come last, in one group in braces"),
         ("0, { equals = f }", "options in braces are written `name: value`, as `equals: f`"),
         ("0, { lithia::eq }", "expected `:` and the value of `lithia`"),
+        // An output's option says how to write it as a node's does.
+        ("(a { equals = f }) { }", "options in braces are written `name: value`, as `equals: f`"),
+        ("(a: u8 { init = 0 }) { }", "options in braces are written `name: value`, as `init: 0`"),
     ];
     for (src, expected) in cases {
         let message: String = error(src);
@@ -242,7 +245,7 @@ fn spelled_type(ty: Option<&Type>) -> String {
 /// Each output of a host-node form: its visibility, name and type.
 fn outputs_of(src: &str) -> Vec<(String, String, String)> {
     let input: NodeInput = parsed(src);
-    let outputs: &[OutputSpec] = input.hosted.as_ref().and_then(Hosted::outputs).expect("outputs");
+    let outputs: &[OutputSpec] = input.hosted.as_ref().and_then(HostForm::outputs).expect("outputs");
     outputs
         .iter()
         .map(|output: &OutputSpec| -> (String, String, String) {
@@ -254,7 +257,7 @@ fn outputs_of(src: &str) -> Vec<(String, String, String)> {
 /// Each field of a node of fields: its visibility, name, type and form.
 fn fields_of(src: &str) -> Vec<(String, String, String, String)> {
     let input: NodeInput = parsed(src);
-    let Some(Hosted::Fields(fields)) = &input.hosted else { panic!("`{src}` is no node of fields") };
+    let Some(HostForm::Fields(fields)) = &input.hosted else { panic!("`{src}` is no node of fields") };
     fields
         .iter()
         .map(|field: &FieldSpec| -> (String, String, String, String) {
@@ -278,7 +281,7 @@ fn typed_outputs_keep_their_types_and_options() {
     assert_eq!(outputs, triples(&[("", "x", "u32"), ("", "y", "f32"), ("", "z", "")]));
 
     let input: NodeInput = parsed("(x: Vec<u32> { init: vec![], equals: f }, y: u8 { no_equals }) { }");
-    let outputs: &[OutputSpec] = input.hosted.as_ref().and_then(Hosted::outputs).expect("outputs");
+    let outputs: &[OutputSpec] = input.hosted.as_ref().and_then(HostForm::outputs).expect("outputs");
     assert_eq!(spelled_type(outputs[0].ty.as_ref()), "Vec < u32 >");
     assert!(outputs[0].init.is_some() && outputs[0].equals.is_some() && outputs[1].no_equals);
 
@@ -352,7 +355,7 @@ fn visibilities_and_types_are_refused_where_none_is_taken() {
 /// The node's own type, its outputs' names and the body's statement count, of a derived form.
 fn host_of(src: &str) -> (String, Vec<String>) {
     let input: NodeInput = parsed(src);
-    let outputs: Vec<String> = input.hosted.as_ref().and_then(Hosted::outputs).map(names).unwrap_or_default();
+    let outputs: Vec<String> = input.hosted.as_ref().and_then(HostForm::outputs).map(names).unwrap_or_default();
     (spelled_type(input.ty.as_ref()), outputs)
 }
 

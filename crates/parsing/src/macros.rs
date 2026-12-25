@@ -12,8 +12,9 @@ use std::cell::RefCell;
 
 use proc_macro2::{Ident, Spacing, TokenStream, TokenTree};
 use quote::ToTokens;
-use syn::parse::{Parse, ParseStream};
-use syn::{Expr, Pat, Path, Token};
+use syn::parse::{Parse, ParseStream, Parser};
+use syn::punctuated::Punctuated;
+use syn::{Block, Expr, Pat, Path, Stmt, Token};
 
 thread_local! {
     /// The crate names other than `lithia` that the crate being expanded reaches lithia by: a renamed dependency's,
@@ -73,38 +74,53 @@ pub fn is_node_macro(path: &Path) -> bool {
 ///
 /// [spec §4.3]: https://lilybw.com/lithia/spec/#43-site
 pub fn node_call_at(trees: &[TokenTree], at: usize) -> Option<usize> {
-    let colons = |i: usize| -> bool {
-        matches!(trees.get(i), Some(TokenTree::Punct(p)) if p.as_char() == ':' && p.spacing() == Spacing::Joint)
-            && matches!(trees.get(i + 1), Some(TokenTree::Punct(p)) if p.as_char() == ':')
-    };
-    let leading: bool = colons(at);
     // A path that goes on from tokens before it, as `node` in `other::node`, is another path.
-    let continued: bool = match leading {
+    let continued: bool = match path_sep(trees, at) {
         true => at.checked_sub(1).is_some_and(|before: usize| segment_ident(&trees[before])),
-        false => at >= 2 && colons(at - 2),
+        false => at >= 2 && path_sep(trees, at - 2),
     };
     if continued {
         return None;
     }
-    let mut next: usize = if leading { at + 2 } else { at };
-    let mut segments: Vec<String> = Vec::new();
-    loop {
-        let Some(TokenTree::Ident(segment)) = trees.get(next) else { return None };
-        segments.push(segment.to_string());
-        next += 1;
-        if !colons(next) {
-            break;
-        }
-        next += 2;
-    }
+    let TokenPath { leading, segments, next }: TokenPath = path_at(trees, at)?;
     let bang: bool = matches!(trees.get(next), Some(TokenTree::Punct(p)) if p.as_char() == '!');
     let group: bool = matches!(trees.get(next + 1), Some(TokenTree::Group(_)));
     (bang && group && lithia_macro(leading, &segments) == Some("node")).then_some(next + 2)
 }
 
+/// A path read from tokens, `::lithia::node`: whether `::` leads it, its segments, and the index just past it.
+pub(crate) struct TokenPath {
+    pub(crate) leading: bool,
+    pub(crate) segments: Vec<String>,
+    pub(crate) next: usize,
+}
+
+/// The path that starts at `at` in `trees`, whatever comes before it; `None` where a segment is no identifier, or a
+/// keyword no path holds, as the `return` of `return ::lithia::node!(…)`, which is no part of the path after it.
+pub(crate) fn path_at(trees: &[TokenTree], at: usize) -> Option<TokenPath> {
+    let leading: bool = path_sep(trees, at);
+    let mut next: usize = if leading { at + 2 } else { at };
+    let mut segments: Vec<String> = Vec::new();
+    loop {
+        let segment: &TokenTree = trees.get(next).filter(|tree: &&TokenTree| segment_ident(tree))?;
+        segments.push(segment.to_string());
+        next += 1;
+        if !path_sep(trees, next) {
+            return Some(TokenPath { leading, segments, next });
+        }
+        next += 2;
+    }
+}
+
+/// Whether `trees` hold `::` at `at`.
+fn path_sep(trees: &[TokenTree], at: usize) -> bool {
+    matches!(trees.get(at), Some(TokenTree::Punct(p)) if p.as_char() == ':' && p.spacing() == Spacing::Joint)
+        && matches!(trees.get(at + 1), Some(TokenTree::Punct(p)) if p.as_char() == ':')
+}
+
 /// Whether `tree` can be a path's segment before `::`: an identifier other than a keyword, or `self`, `super`,
 /// `crate` or `Self`, so `return ::lithia::node!(…)` starts a path at `::` and `a ::lithia::node!(…)` does not.
-fn segment_ident(tree: &TokenTree) -> bool {
+pub fn segment_ident(tree: &TokenTree) -> bool {
     let TokenTree::Ident(ident) = tree else { return false };
     let name: String = ident.to_string();
     matches!(name.as_str(), "self" | "super" | "crate" | "Self")
@@ -146,6 +162,12 @@ impl KnownMacro {
     /// One of `tracing`'s event and span macros, which never leave.
     const fn tracing(name: &'static str) -> KnownMacro {
         KnownMacro { name, formats_at: None, never_leaves: true, transparent: false, tracing: true }
+    }
+
+    /// Whether no string in its arguments is a format string, as in `vec!` and `stringify!`, so that `{name}` in one is
+    /// text ([spec §4.2](https://lilybw.com/lithia/spec/#42-automatic-capture)).
+    pub fn formats_nothing(&self) -> bool {
+        self.formats_at.is_none() && !self.tracing
     }
 }
 
@@ -210,6 +232,54 @@ pub fn macro_name(path: &Path) -> String {
 pub fn known(path: &Path) -> Option<&'static KnownMacro> {
     let name: String = macro_name(path);
     KNOWN.iter().find(|known: &&KnownMacro| known.name == name)
+}
+
+/// The arguments of a macro no other parser here reads, taken as code, kept whole so they print back as written
+/// ([spec §4.2](https://lilybw.com/lithia/spec/#42-automatic-capture)).
+pub enum MacroArguments {
+    /// Expressions, `a, b`, as `dbg!` takes them.
+    Expressions(Punctuated<Expr, Token![,]>),
+    /// A value and its count, `value; count`, as `vec!` takes them.
+    Repeat(Box<Expr>, Token![;], Box<Expr>),
+    /// Statements, as `tokio::pin!` takes them.
+    Statements(Vec<Stmt>),
+}
+
+impl MacroArguments {
+    /// The arguments `tokens` are, or `None` where they are no code: `a => b`.
+    pub fn read(tokens: &TokenStream) -> Option<MacroArguments> {
+        let statements = || Block::parse_within.parse2(tokens.clone()).ok().map(MacroArguments::Statements);
+        // A `let` starts a statement, which `syn` reads as an expression too: `let a = b && c` as `(let a = b) && c`.
+        if matches!(tokens.clone().into_iter().next(), Some(TokenTree::Ident(word)) if word == "let")
+            && let Some(found) = statements()
+        {
+            return Some(found);
+        }
+        if let Ok(args) = Punctuated::parse_terminated.parse2(tokens.clone()) {
+            return Some(MacroArguments::Expressions(args));
+        }
+        let repeat = |input: ParseStream<'_>| -> syn::Result<MacroArguments> {
+            Ok(MacroArguments::Repeat(input.parse()?, input.parse()?, input.parse()?))
+        };
+        if let Ok(repeat) = repeat.parse2(tokens.clone()) {
+            return Some(repeat);
+        }
+        statements()
+    }
+}
+
+impl ToTokens for MacroArguments {
+    fn to_tokens(&self, tokens: &mut TokenStream) {
+        match self {
+            MacroArguments::Expressions(args) => args.to_tokens(tokens),
+            MacroArguments::Repeat(value, semi, count) => {
+                value.to_tokens(tokens);
+                semi.to_tokens(tokens);
+                count.to_tokens(tokens);
+            }
+            MacroArguments::Statements(stmts) => stmts.iter().for_each(|stmt: &Stmt| stmt.to_tokens(tokens)),
+        }
+    }
 }
 
 /// `matches!`'s arguments, `value, pattern if guard`, kept whole so they print back as written.

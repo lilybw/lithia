@@ -104,18 +104,24 @@ pub(crate) fn read_only<T>(f: impl FnOnce() -> T) -> T {
 /// `let captured: Captured = session.finish();`
 #[doc(hidden)]
 #[derive(Default)]
-pub struct Captured(pub(crate) Recorded, Vec<NodeRef>, pub(crate) Option<SharedLease>);
+pub struct Captured {
+    /// The nodes the body may write.
+    pub(crate) write_targets: Recorded,
+    /// The nodes whose handles moved into the body, each an anchor until creation has its edges.
+    moved: Vec<NodeRef>,
+    pub(crate) lease: Option<SharedLease>,
+}
 
 impl Drop for Captured {
     fn drop(&mut self) {
         // Handles moved into the body stop counting only now, after creation registered its edges.
         let _op: crate::engine::lifetime::op::Operation = crate::engine::lifetime::op::enter();
-        for node in std::mem::take(&mut self.1) {
-            let before: usize = node.header().lifetime.anchors.fetch_sub(1, std::sync::atomic::Ordering::SeqCst)
+        for node in std::mem::take(&mut self.moved) {
+            let before: usize = node.lifetime().anchors.fetch_sub(1, std::sync::atomic::Ordering::SeqCst)
                 & !crate::engine::lifetime::support::RISING;
             debug_assert!(before > 0, "lithia: a moved handle dropped an anchor it did not hold");
             if before == 1 {
-                crate::engine::lifetime::support::counts::raise_fallen(node);
+                crate::engine::lifetime::support::counts::note_last_anchor_fell(node);
             }
         }
     }
@@ -159,7 +165,7 @@ impl Capturing {
         self.done = true;
         let recorded: Recorded = self.restore();
         let (moved, lease): (Vec<NodeRef>, Option<SharedLease>) = take_moved();
-        Captured(recorded, moved, lease)
+        Captured { write_targets: recorded, moved, lease }
     }
 
     fn restore(&mut self) -> Recorded {
@@ -177,7 +183,7 @@ impl Drop for Capturing {
         if !self.done {
             drop(self.restore());
             let (moved, lease): (Vec<NodeRef>, Option<SharedLease>) = take_moved();
-            drop(Captured(Vec::new(), moved, lease));
+            drop(Captured { write_targets: Vec::new(), moved, lease });
         }
     }
 }
@@ -203,12 +209,12 @@ mod tests {
         // A capture inside another keeps its own record, and the outer one goes on after it, finished or not.
         let inner: Capturing = Capturing::begin();
         record(node.clone(), true);
-        assert_eq!(inner.finish().0.len(), 1);
+        assert_eq!(inner.finish().write_targets.len(), 1);
         assert!(active(), "the outer capture goes on");
         drop(Capturing::begin());
         assert!(active(), "so it does after an abandoned one");
         let captured: Captured = outer.finish();
-        assert_eq!(captured.0.len(), 2, "the writes the outer capture saw, not the read-only one");
+        assert_eq!(captured.write_targets.len(), 2, "the writes the outer capture saw, not the read-only one");
         assert!(!active());
         drop(Capturing::begin());
         assert!(!active(), "an abandoned capture ends");
@@ -237,7 +243,7 @@ mod tests {
         graph.__lithia_field();
         let capturing: Capturing = Capturing::begin();
         graph.__lithia_field();
-        assert_eq!(capturing.finish().0.len(), 2, "the host-node and its sub-node, as nodes it may write");
+        assert_eq!(capturing.finish().write_targets.len(), 2, "the host-node and its sub-node, as nodes it may write");
         for read_only in [false, true] {
             let graph: SubGraph<crate::SourceHandle<u32>, Subs> = SubGraph::from_parts(source(), Subs(source()));
             let capturing: Capturing = Capturing::begin();
@@ -248,12 +254,12 @@ mod tests {
             }
             let captured: Captured = capturing.finish();
             // The host-node's handle and the sub-node's are flagged internal, once each.
-            assert_eq!(captured.1.len(), 2, "read-only: {read_only}");
+            assert_eq!(captured.moved.len(), 2, "read-only: {read_only}");
             drop(captured);
         }
         let graph: SubGraph<crate::SourceHandle<u32>, Subs> = SubGraph::from_parts(source(), Subs(source()));
         let capturing: Capturing = Capturing::begin();
         crate::Readable::__lithia_move_dep(&graph, false);
-        assert_eq!(capturing.finish().1.len(), 2);
+        assert_eq!(capturing.finish().moved.len(), 2);
     }
 }

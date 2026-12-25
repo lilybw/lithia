@@ -21,40 +21,42 @@ step 1 states the same order in prose; this table is the one to check a change a
    takes its creator's (spec §7.2, Creator order). Parents and creators have smaller ids (spec §5.1), so every
    nested pair runs from a larger id to a smaller one.
 4. Everything else is a leaf: nothing is locked inside it. The stabilization lock and a parent list take only the
-   error's lock inside them, itself a leaf.
+   error's lock inside them, itself a leaf, and the body and comparator lock only leaves, where an item lands.
 
 No user code runs under a scheduling lock or a leaf. An `update`, `modify` or `equals` closure runs under its
 node's write lock, inside a closure guard that refuses writes; a read closure runs under the value cell's read
-side. What any of them lets go of drops once the lock is released (spec §10.3).
+side. What any of them lets go of drops once the lock is released (spec §10.3). A stream's waker is woken with
+no lock of its node held, the lock of the stream's sender included.
 
 ## The table
 
 | Lock | Guards | Taken under | Takes inside | Leaf |
 | --- | --- | --- | --- | --- |
-| Lease (`capture::Lease`) | the handles a `move` body took over, and whether the lease ended | nothing | scheduling locks, one at a time, while the anchors it ends settle | no |
-| Write lock (`Header::write`) | the order of commits to one node: a write, a publish, a ghost mark; a panicking run's failure and an async source's run start against its writes | a lease's lock, or nothing | the body and comparator lock (a source write's comparator), the value cell, the stream sender, an output's cell; the node's own scheduling lock (a panicking run's failure, an async source's run start); settling's scheduling locks inside a closure | no |
-| Scheduling lock (`Header::sched`) | entries, run slot and served epochs, last run's stamp, subscribers, generation and holdover, waves | a write lock, a lease's lock, or a larger node's scheduling lock (creation, run start) | a smaller node's scheduling lock (creation, run start), and the leaves below marked so | no |
-| Stabilization lock (`Slots::stabilized`) | the stabilized state's kind and the stabilized error (flicker suppression) | a scheduling lock, or nothing | the error's lock | no |
-| Body and comparator lock (`Node::code`, a `BodyAndComparator`) | a node's body and comparator, which disposal and a keyed refresh replace | nothing, or a write lock (a source write reads the comparator) | nothing; a run start copies both and lets go | yes |
-| Value cell (`ArcCell`, or a `WordCell`'s sequence count) | a node's or an output's value and the stamp it takes | a write lock, or nothing (a read) | nothing: held for a clone, a swap or a store of at most 1 KiB, and the stamp after it | yes |
-| Error (`Header::error`) | a node's error and the phase bit that says it holds one | the stabilization lock, a child's parent list, a scheduling lock, or nothing | nothing | yes |
-| Parent list (`Header::parents`) | the strong references to a node's parents, taken at teardown | its node's scheduling lock (deciding whether parents fail it or changed since its last run), or nothing | each parent's error | no |
-| Stream sender (`Header::changes`, an output's `changes`) | the channel a node's or an output's value streams watch | a write lock, or nothing | nothing | yes |
-| State and error watchers (`Slots::watchers`) | the channel the state and error streams watch | a scheduling lock (a stabilization's wake), or nothing | nothing | yes |
-| Support's self-reference (`Sustainers::support`) | the reference support holds to a node it keeps alive | a scheduling lock (settling), or nothing (creation) | nothing | yes |
-| Trial (`Sustainers::trial`) | the trial that claimed the node | a scheduling lock | nothing | yes |
-| Held by (`Sustainers::held_by`) | the creator that holds a created node | the creator's scheduling lock, or nothing | nothing | yes |
-| Writers (`Sustainers::writers`) | the writers that may write a node | the writer's scheduling lock, or nothing | nothing | yes |
-| A node's lease (`Sustainers::lease`) | the lease of an async source block's running block | nothing | nothing | yes |
-| Kept inputs (`KeyedState::inputs`) | what a keyed node's body last captured | nothing | nothing | yes |
-| Handed (`Trial::handed`) | the roots a later trial handed to an older one | nothing | nothing | yes |
-| Epoch's writes (`Epoch::writes`) | the writers and nodes an epoch's batches wrote | nothing | nothing | yes |
-| Epoch's hooks (`Epoch::hooks`) | what runs once an epoch settles | nothing | nothing; hooks run after it | yes |
-| Scope's last epoch (`Scope::last`) | the scope's newest epoch | nothing | nothing | yes |
+| Lease (`lifetime::handles::SharedLease`) | the handles a `move` body took over, and whether the lease ended | nothing | scheduling locks, one at a time, while the anchors it ends settle | no |
+| Write lock (`Scheduling::write_lock`) | the order of commits to one node: a write, a publish, a ghost mark; a panicking run's failure and an async source's run start against its writes | a lease's lock, or nothing | the body and comparator lock (a source write's comparator, and the block it overtakes), the value cell, an output's cell and its comparator; the node's own scheduling lock (a panicking run's failure, an async source's run start); settling's scheduling locks inside a closure | no |
+| Scheduling lock (`Scheduling::state`) | entries, run slot and served propagation windows, last run's stamp, subscribers, generation and holdover, waves | a write lock, a lease's lock, or a larger node's scheduling lock (creation, run start) | a smaller node's scheduling lock (creation, run start), and the leaves below marked so | no |
+| Stabilization lock (`StampRecord::stabilized`) | the stabilized state's kind and the stabilized error (flicker suppression) | a scheduling lock, or nothing | the error's lock | no |
+| Body and comparator lock (`BodyAndValue::code`, a `BodyAndComparator`) | a node's body and comparator, which disposal and a keyed refresh replace, and the run id a run start and an async source's refresh move with them | nothing; a write lock (a source write reads the comparator and takes a block that has not started, and a run's item lands under it, so that no keyed refresh replaces its block between the item's check of its run and its landing); or a scheduling lock (a run start, a seed of an async source) | nothing where a run start copies both, or takes a block, and lets go; where an item lands, the value cell, an output's cell and the error's lock, each a leaf, and no user code: the comparators have run by then | no |
+| Value cell (`ArcCell`, or a `WordCell`'s sequence count) | a node's or an output's value and the stamp it takes | a write lock, with the body and comparator lock where an item lands, or nothing (a read) | nothing: held for a clone, a swap or a store of at most 1 KiB, and the stamp after it | yes |
+| Output's comparator (`OutputComparator::ReleasedWhenFreed`) | an output's comparator that owns data, until its host-node is freed | a write lock (a comparison copies it), or nothing (a source host-node's creation, freeing) | nothing: held for a copy or a take; the comparator runs and drops once it is released | yes |
+| Error (`VisibleState::error`) | a node's error and the phase bit that says it holds one | the stabilization lock, a child's parent list, a scheduling lock, the body and comparator lock (an item's landing), or nothing | nothing | yes |
+| Parent list (`InputEdges::parents`) | the strong references to a node's parents, taken at teardown | its node's scheduling lock (deciding whether parents fail it or changed since its last run), or nothing | each parent's error | no |
+| Stream sender (`VisibleState::changes`, an output's `changes`) | the channel a node's or an output's value streams watch | nothing: a change wakes its streams once its node's write lock is released | nothing: a wake clones the sender under it and sends once it is released, so a waker that makes a stream or writes takes it freely | yes |
+| State and error watchers (`StampRecord::watchers`) | the channel the state and error streams watch | nothing: a stabilization wakes them once no scheduling lock is held | nothing: a wake clones the sender under it and sends once it is released | yes |
+| Support's self-reference (`Lifetime::support`) | the reference support holds to a node it keeps alive | a scheduling lock (settling), or nothing (creation) | nothing | yes |
+| Trial (`Lifetime::trial`) | the trial that claimed the node | a scheduling lock | nothing | yes |
+| Held by (`CreatedInRun::held_by`) | the creator that holds a created node | the creator's scheduling lock, or nothing | nothing | yes |
+| Writers (`Lifetime::writing_nodes`) | the writers that may write a node | the writer's scheduling lock, or nothing | nothing | yes |
+| A node's lease (`AsyncBlock::lease`) | the lease of an async source block's running block | nothing | nothing | yes |
+| Kept inputs (`KeyAndCapturedInputs::captured`) | what a keyed node's body last captured | nothing | nothing | yes |
+| Handed (`Trial::handed_candidates`) | the roots a later trial handed to an older one | nothing | nothing | yes |
+| Propagation window's writes (`PropagationWindow::writes`) | the writers and nodes a propagation window's batches wrote | nothing | nothing | yes |
+| Propagation window's hooks (`PropagationWindow::hooks`) | what runs once a propagation window settles | nothing | nothing; hooks run after it | yes |
+| Scope's last propagation window (`Scope::last`) | the scope's newest propagation window | nothing | nothing | yes |
 | Lineage's creations (`Lineage::created`) | the lineages a run's creations descend into | a scheduling lock (a run's end), or nothing | nothing; keys compare after it | yes |
 | Run's creations (`RunControl::creations`) | a run's lineage and its count of creations per site | nothing | nothing: it lets go to take the creator's scheduling lock | yes |
 | Run's waker (`RunControl::waker`) | the waker of a parked run | nothing | nothing | yes |
-| Deferred functions (`protocol::defer`) | the functions waiting for several epochs to settle | nothing | nothing | yes |
+| Deferred functions (`protocol::defer`) | the functions waiting for several propagation windows to settle | nothing | nothing | yes |
 | Task scopes (`TASK_SCOPES`) | the scope of each plain task that wrote | nothing | nothing | yes |
 | Diagnostic sets (`UNREAD_WARNED`, `WHOLE_WARNED`) | the sites already warned about | nothing | nothing | yes |
 

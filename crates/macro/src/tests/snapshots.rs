@@ -49,6 +49,12 @@ const CASES: &[(&str, &str)] = &[
     ("outputs_typed", "|n| (pub low: u32 { init: 0 }, high) { emit { low: *n.get() % 10, high: *n.get() / 10 } }"),
     ("fields_typed", "pub w: u64 = 2, h: 3u64, pub(crate) area: |w, h| *w.get() * *h.get()"),
     ("outputs_host_typed", "|n|: u64 (low) { emit { low: *n.get() % 10 }; u64::from(*n.get()) }"),
+    // A body that emits its node's own value itself: its emits, and what it returns, say how its runs end (spec §3.6).
+    ("node_emit", "|n| { if n.get() > 3 { emit { node: *n.get() } } }"),
+    ("node_emit_and_value", "|n| (low) { emit { node: 1, low: 2u32 }; doubled(*n.get()) }"),
+    ("node_emit_async", "async |n|: u64 { emit { node: 1 }; u64::from(*n.get()) }"),
+    ("node_emit_source", "async move { while let Some(x) = rx.recv().await { emit { node: x } } }"),
+    ("node_emit_source_host", "(low) { if c { emit { node: 1u32 } } emit { low: 1u32 } }, { init: 7 }"),
     ("outputs_host_typed_async", "async |n|: u64 (low) { emit { low: *n.get() % 10 }; u64::from(*n.get()) }"),
 ];
 
@@ -109,7 +115,7 @@ fn expansions_match_their_snapshots() {
     let overwrite: bool = std::env::var("LITHIA_SNAPSHOTS").is_ok_and(|mode: String| mode == "overwrite");
     let mut stale: Vec<&str> = Vec::new();
     type Naming = crate::node::NameOf;
-    type Ecosystem = crate::node::Ecosystem;
+    type Ecosystem = crate::node::EcosystemAttributesFn;
     let (fixed, named, none, schema): (Naming, Naming, Ecosystem, Ecosystem) = (
         crate::tests::fixed_naming,
         crate::tests::named_naming,
@@ -131,7 +137,7 @@ fn expansions_match_their_snapshots() {
     let sites: lithia_parsing::site::FileSites =
         lithia_parsing::site::FileSites::parse_file(TYPES, "src/shapes.rs").expect("the file parses");
     let at: usize = TYPES.lines().position(|line: &str| line.contains("types!")).expect("a types!() call") + 1;
-    let (mut attributes, refused): (crate::carried::Carried, TokenStream) =
+    let (mut attributes, refused): (crate::carried::CarriedAttributes, TokenStream) =
         crate::carried::given(GIVEN.parse::<TokenStream>().expect("attributes"));
     assert!(refused.is_empty(), "{refused}");
     attributes.extend(&crate::carried::ecosystem(&crate::tests::schema_attributes()));

@@ -3,13 +3,18 @@
 
 //! Renaming a body's `self` to `__self`, the clone it captures, in its code and in the macros it calls (spec §4.2).
 
+use std::ops::Range;
+
 use proc_macro2::{Ident, TokenStream, TokenTree};
-use syn::Macro;
-use syn::visit_mut::VisitMut;
+use quote::ToTokens;
+use syn::parse::Parser;
+use syn::visit_mut::{self, VisitMut};
+use syn::{Block, Macro, Pat, Stmt};
 
-use lithia_parsing::macros::{KnownMacro, known};
+use lithia_parsing::macros::segment_ident;
+use lithia_parsing::syntax::{regrouped, single_name};
 
-use super::punct;
+use super::{ArgumentReading, CaptureAnalyzer, inline_names, punct};
 
 /// Renames a body's `self` to `__self`, the clone it captures; nested items keep their own `self`,
 /// and `self::` paths are left alone.
@@ -17,35 +22,63 @@ pub(crate) struct RewriteSelf;
 
 impl VisitMut for RewriteSelf {
     fn visit_expr_path_mut(&mut self, node: &mut syn::ExprPath) {
-        let path: &mut syn::Path = &mut node.path;
-        if node.qself.is_none() && path.leading_colon.is_none() && path.segments.len() == 1 {
-            let segment: &mut syn::PathSegment = &mut path.segments[0];
-            if segment.ident == "self" && segment.arguments.is_none() {
-                segment.ident = Ident::new("__self", segment.ident.span());
-            }
+        if single_name(node).is_some_and(|name: &Ident| name == "self") {
+            let name: &mut Ident = &mut node.path.segments[0].ident;
+            *name = Ident::new("__self", name.span());
         }
     }
 
     fn visit_item_mut(&mut self, _: &mut syn::Item) {}
 
+    // A pattern's or a type's macro is not read for captures, so nothing in it is renamed.
+    fn visit_pat_mut(&mut self, node: &mut Pat) {
+        if !matches!(node, Pat::Macro(_)) {
+            visit_mut::visit_pat_mut(self, node);
+        }
+    }
+
+    fn visit_type_macro_mut(&mut self, _: &mut syn::TypeMacro) {}
+
     fn visit_macro_mut(&mut self, node: &mut Macro) {
-        // A formatting macro's format string, or a tracing macro's message, may name `self` inline.
-        let format: Option<Option<usize>> = match known(&node.path) {
-            Some(KnownMacro { formats_at: Some(at), .. }) => Some(Some(*at)),
-            Some(KnownMacro { tracing: true, .. }) => Some(None),
-            _ => None,
-        };
-        node.tokens = rename_self_tokens(std::mem::take(&mut node.tokens), format);
+        // The string renamed is the one the captures are read from, so the analysis says how it reads the macro.
+        let reading: ArgumentReading = CaptureAnalyzer::new().mac_arguments(node);
+        node.tokens = rename_self_tokens(std::mem::take(&mut node.tokens), reading);
     }
 }
 
-/// A macro's tokens with `self` renamed as plain tokens, since they need not parse; `format` names the
-/// argument holding the format string, or, as `Some(None)`, the first lone string literal.
-fn rename_self_tokens(tokens: TokenStream, format: Option<Option<usize>>) -> TokenStream {
+/// The macro call whose input is the group at `at` in `trees`, `path!(…)`; `None` for any other group, as the one
+/// after the `!` that negates in `return !(…)`.
+fn call_around_group(trees: &[TokenTree], at: usize) -> Option<Macro> {
+    let mut start: usize = at.checked_sub(2).filter(|_: &usize| punct(&trees[at - 1]) == Some('!'))?;
+    // Back over the path: each `::`, and the segment before it where one stands there.
+    while start >= 2 && punct(&trees[start - 2]) == Some(':') && punct(&trees[start - 1]) == Some(':') {
+        let segment: bool = start >= 3 && segment_ident(&trees[start - 3]);
+        start -= if segment { 3 } else { 2 };
+        if !segment {
+            break;
+        }
+    }
+    syn::parse2(trees[start..=at].iter().cloned().collect()).ok()
+}
+
+/// A macro's tokens with `self` renamed as plain tokens, since they need not parse, and in the format string the
+/// analysis reads in them, those of the macros they call included (spec §4.2).
+fn rename_self_tokens(tokens: TokenStream, reading: ArgumentReading) -> TokenStream {
+    // An item among statements keeps its own `self`: the analysis skips it, as the visit of a body does.
+    if !matches!(reading, ArgumentReading::Tokens)
+        && let Ok(stmts) = Block::parse_within.parse2(tokens.clone())
+        && stmts.iter().any(|stmt: &Stmt| matches!(stmt, Stmt::Item(_)))
+    {
+        let renamed = |stmt: Stmt| -> TokenStream {
+            match stmt {
+                Stmt::Item(item) => item.into_token_stream(),
+                other => rename_self_tokens(other.into_token_stream(), reading),
+            }
+        };
+        return stmts.into_iter().map(renamed).collect();
+    }
     let trees: Vec<TokenTree> = tokens.into_iter().collect();
     let mut out: Vec<TokenTree> = Vec::with_capacity(trees.len());
-    let mut argument: usize = 0;
-    let mut renamed_format: bool = false;
     for (index, tree) in trees.iter().enumerate() {
         match tree {
             TokenTree::Ident(ident) if ident == "self" => {
@@ -60,23 +93,16 @@ fn rename_self_tokens(tokens: TokenStream, format: Option<Option<usize>>) -> Tok
                 });
             }
             TokenTree::Group(group) => {
-                let mut rebuilt: proc_macro2::Group =
-                    proc_macro2::Group::new(group.delimiter(), rename_self_tokens(group.stream(), None));
-                rebuilt.set_span(group.span());
-                out.push(TokenTree::Group(rebuilt));
-            }
-            TokenTree::Literal(literal) if !renamed_format => {
-                let alone: bool = (index == 0 || punct(&trees[index - 1]) == Some(','))
-                    && trees.get(index + 1).is_none_or(|next: &TokenTree| punct(next) == Some(','));
-                let at_format: bool = match format {
-                    Some(Some(at)) => argument == at && alone,
-                    Some(None) => alone && syn::parse2::<syn::LitStr>(tree.clone().into()).is_ok(),
-                    None => false,
+                let inside: ArgumentReading = match (reading, call_around_group(&trees, index)) {
+                    (ArgumentReading::Tokens, _) => ArgumentReading::Tokens,
+                    (_, Some(call)) => CaptureAnalyzer::new().mac_arguments(&call),
+                    (_, None) => ArgumentReading::Code { format_string_at: None },
                 };
-                renamed_format |= at_format;
-                let renamed: Option<proc_macro2::Literal> = at_format
-                    .then(|| rename_inline_self(&literal.to_string()))
-                    .flatten()
+                out.push(TokenTree::Group(regrouped(group, rename_self_tokens(group.stream(), inside))));
+            }
+            TokenTree::Literal(literal) if matches!(reading, ArgumentReading::Code { format_string_at: Some(at) } if at == index) =>
+            {
+                let renamed: Option<proc_macro2::Literal> = rename_inline_self(&literal.to_string())
                     .and_then(|text: String| text.parse::<proc_macro2::Literal>().ok());
                 out.push(match renamed {
                     Some(mut renamed) => {
@@ -88,35 +114,18 @@ fn rename_self_tokens(tokens: TokenStream, format: Option<Option<usize>>) -> Tok
             }
             other => out.push(other.clone()),
         }
-        if punct(tree) == Some(',') {
-            argument += 1;
-        }
     }
     out.into_iter().collect()
 }
 
-/// A string literal's source with each inline `{self}` or `{self:…}` argument renamed `__self`.
+/// A string literal's source with each inline name that is `self`, as the captures read names, renamed `__self`.
 fn rename_inline_self(text: &str) -> Option<String> {
-    let mut out: String = String::with_capacity(text.len() + 8);
-    let mut changed: bool = false;
-    let mut rest: &str = text;
-    while let Some(at) = rest.find('{') {
-        out.push_str(&rest[..at]);
-        rest = &rest[at..];
-        if rest.starts_with("{{") {
-            out.push_str("{{");
-            rest = &rest[2..];
-        } else if rest.starts_with("{self") && matches!(rest.as_bytes().get(5), Some(b'}' | b':')) {
-            out.push_str("{__self");
-            rest = &rest[5..];
-            changed = true;
-        } else {
-            out.push('{');
-            rest = &rest[1..];
-        }
-    }
-    out.push_str(rest);
-    changed.then_some(out)
+    let found: Vec<Range<usize>> =
+        inline_names(text).into_iter().filter(|at: &Range<usize>| &text[at.clone()] == "self").collect();
+    let mut out: String = text.to_owned();
+    // From the last, so each range before it still holds.
+    found.iter().rev().for_each(|at: &Range<usize>| out.replace_range(at.clone(), "__self"));
+    (!found.is_empty()).then_some(out)
 }
 
 #[cfg(test)]
@@ -143,6 +152,81 @@ mod tests {
         assert!(out.contains("let a = __self . a"), "{out}");
         assert!(out.contains("self :: g ()"), "{out}");
         assert!(out.contains(r#""{__self:?} {{self}}""#), "{out}");
+    }
+
+    #[test]
+    fn rewriting_self_renames_each_string_the_captures_are_read_from() {
+        // A macro lithia does not know has its first string literal scanned; a macro called in another's arguments is
+        // read as well.
+        let out: String = rewritten(r#"my_log!(level, "{self}", "{self}")"#);
+        assert!(out.contains(r#"level , "{__self}" , "{self}""#), "{out}");
+        let out: String =
+            rewritten(r#"(dbg!("{self}"), vec![format!("{self}")], println!("{}", format!("{self:?}")))"#);
+        assert!(out.contains(r#"dbg ! ("{self}")"#) && out.contains(r#"format ! ("{__self}")"#), "{out}");
+        assert!(out.contains(r#"println ! ("{}" , format ! ("{__self:?}"))"#), "{out}");
+        let out: String = rewritten(r#"{ m!(log!("{self}"); warn!("{self}"); other::node!("{self}")); }"#);
+        assert_eq!(out.matches("{__self}").count(), 3, "{out}");
+        // Not scanned: a known macro that formats nothing, a pattern, lithia's `node!`'s value, and all in arguments no
+        // parser reads.
+        for source in [
+            r#"vec!["{self}"]"#,
+            r#"concat!("{self}", "!")"#,
+            r#"stringify!("{self}")"#,
+            r#"matches!(x, "{self}")"#,
+            r#"m!(lithia::node!("{self}"))"#,
+            r#"m!(::lithia::node!("{self}"))"#,
+            r#"m!(level => "{self}")"#,
+            r#"html!(<p> format!("{self}") </p>)"#,
+        ] {
+            let out: String = rewritten(source);
+            assert!(out.contains("{self}") && !out.contains("__self"), "{out}");
+        }
+    }
+
+    #[test]
+    fn rewriting_self_renames_the_format_string_past_a_turbofishs_comma() {
+        // The comma between `_, _` ends no argument.
+        let out: String = rewritten(r#"assert!(it.collect::<HashMap<_, _>>().is_empty(), "{self}")"#);
+        assert!(out.contains(r#"is_empty () , "{__self}""#), "{out}");
+        let out: String = rewritten(r#"assert_eq!(f::<A, B>(), "{self}", "{self}")"#);
+        assert!(out.contains(r#"() , "{self}" , "{__self}""#), "{out}");
+        let out: String = rewritten(r#"my_log!(f::<A, B>(), "{self}")"#);
+        assert!(out.contains(r#"() , "{__self}""#), "{out}");
+    }
+
+    #[test]
+    fn rewriting_self_renames_every_inline_name_the_captures_read() {
+        // A width or precision, a space before the colon or the brace, and the `0` flag before a width.
+        let out: String = rewritten(r#"format!("{:>self$} {:.self$} {self } {self :?} {:0self$} {{self}}", a, b, c)"#);
+        assert!(out.contains(r#""{:>__self$} {:.__self$} {__self } {__self :?} {:0__self$} {{self}}""#), "{out}");
+    }
+
+    #[test]
+    fn rewriting_self_reads_a_macros_whole_path() {
+        // Another `node!`, whose string is scanned, though its path ends as lithia's does.
+        let paths: [&str; 3] = ["crate::lithia::node", "super::lithia::node", "self::lithia::node"];
+        for path in paths {
+            let out: String = rewritten(&format!(r#"m!({path}!("{{self}}"))"#));
+            assert!(out.contains("{__self}"), "{out}");
+        }
+    }
+
+    #[test]
+    fn rewriting_self_goes_only_where_the_captures_do() {
+        // A pattern's or a type's macro is not read for captures.
+        let out: String = rewritten(r#"match v { pat!(self, "{self}") => { let x: ty!(self) = 0; x } }"#);
+        assert!(!out.contains("__self"), "{out}");
+        // An item in a macro's arguments keeps its own `self`, its formatting included.
+        let out: String = rewritten(r#"m!(impl T { fn f(&self) { print!("{self}") } })"#);
+        assert!(!out.contains("__self"), "{out}");
+        let out: String = rewritten(r#"m!(let a = self.a; fn f(&self) -> u8 { self.n } a + self.b)"#);
+        assert!(out.contains("fn f (& self) -> u8 { self . n }"), "{out}");
+        assert_eq!(out.matches("__self").count(), 2, "{out}");
+        // In a block at any depth, a nested `node!`'s body included.
+        let out: String =
+            rewritten(r#"(lithia::node!(|x| { impl T { fn f(&self) {} } self.a }), m!(x, { fn g(&self) {} self.b }))"#);
+        assert!(out.contains("fn f (& self)") && out.contains("fn g (& self)"), "{out}");
+        assert_eq!(out.matches("__self").count(), 2, "{out}");
     }
 
     #[test]

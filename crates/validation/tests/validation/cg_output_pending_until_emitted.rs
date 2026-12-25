@@ -11,11 +11,12 @@ async fn case_cg_an_output_is_pending_until_first_emitted() {
     let n: SourceHandle<u32> = node!(0);
     let g = node!(|n| (always, sometimes { init: 7u32 }, defaulted) {
         let v: u32 = *n.get();
+        // Before the emits: they are writes, which land before a panic that comes after them (Case AE).
+        assert!(v != 5, "five");
         emit { always: v };
         if v > 1 {
             emit { sometimes: v, defaulted: v };
         }
-        assert!(v != 5, "five");
     });
     lithia::flush().await;
     assert!(g.always.node.state().get() == State::Ready);

@@ -9,7 +9,7 @@ use syn::{Expr, Ident};
 
 use lithia_parsing::site::Naming;
 
-use crate::captures::{CaptureClass, Captures, FieldPath};
+use crate::captures::{CaptureAnalyzer, CaptureClass, FieldPath};
 
 /// How much of the macro input a site keeps, in characters.
 const SITE_TOKENS: usize = 80;
@@ -29,7 +29,7 @@ pub(super) fn site(tokens: &str, naming: &Naming) -> TokenStream {
         fn __lithia_path() -> &'static str {
             #lithia::__private::fn_path(::core::any::type_name_of_val(&__lithia_scope))
         }
-        static __LITHIA_HELD: #lithia::__private::SiteCounter = #lithia::__private::SiteCounter::new();
+        static __LITHIA_HELD: #lithia::__private::SupportHeldCounter = #lithia::__private::SupportHeldCounter::new();
         static __LITHIA_SITE: #lithia::Site = #lithia::Site::__new(
             ::core::file!(),
             ::core::line!(),
@@ -182,7 +182,7 @@ pub(super) struct Analysis {
     pub(super) self_class: Option<CaptureClass>,
 }
 
-pub(super) fn analysed(captures: Captures) -> Analysis {
+pub(super) fn analysed(captures: CaptureAnalyzer) -> Analysis {
     let classes: Vec<CaptureClass> =
         captures.found.iter().map(|ident: &Ident| captures.class(&ident.to_string())).collect();
     let self_class: Option<CaptureClass> = captures.uses_self.then(|| captures.class("self"));
@@ -190,18 +190,18 @@ pub(super) fn analysed(captures: Captures) -> Analysis {
 }
 
 pub(super) fn analyse(body: &Expr) -> Analysis {
-    let mut captures: Captures = Captures::new();
+    let mut captures: CaptureAnalyzer = CaptureAnalyzer::new();
     captures.expr(body);
     analysed(captures)
 }
 
 pub(super) fn analyse_block(block: &syn::Block) -> Analysis {
-    let mut captures: Captures = Captures::new();
+    let mut captures: CaptureAnalyzer = CaptureAnalyzer::new();
     captures.block(block);
     analysed(captures)
 }
 
-/// Binds every capture by reference from the shared `Arc<Captures>` inside a run's future.
+/// Binds every capture by reference from the shared `Arc<CaptureAnalyzer>` inside a run's future.
 pub(super) fn unpack(names: &[Ident]) -> TokenStream {
     if names.is_empty() {
         return quote!(let _ = &__lithia_caps;);

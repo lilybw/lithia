@@ -39,8 +39,8 @@
 .packet.none { fill:#9a94a3; }
 .packettext { font:700 10px "JetBrains Mono", ui-monospace, monospace; fill:#ffffff; }
 .packettext.small { font:700 8px "JetBrains Mono", ui-monospace, monospace; }
-.epoch { fill:#ffffff; stroke:#69008e; stroke-width:1.2; }
-.epochtext { font:600 10px Inter, system-ui, sans-serif; fill:#69008e; }
+.window { fill:#ffffff; stroke:#69008e; stroke-width:1.2; }
+.windowtext { font:600 10px Inter, system-ui, sans-serif; fill:#69008e; }
 .lanesep { stroke:#c4bdcc; stroke-width:1; stroke-dasharray:2 3; }
 .lanename { font:600 10px Inter, system-ui, sans-serif; fill:#6b6575; }
 .lanesub { font:400 9px Inter, system-ui, sans-serif; fill:#9a94a3; }
@@ -114,8 +114,8 @@
 .packet.none { fill:#958e9f; }
 .packettext { font:700 10px "JetBrains Mono", ui-monospace, monospace; fill:#1e1b22; }
 .packettext.small { font:700 8px "JetBrains Mono", ui-monospace, monospace; }
-.epoch { fill:#1e1b22; stroke:#b771ff; stroke-width:1.2; }
-.epochtext { font:600 10px Inter, system-ui, sans-serif; fill:#b771ff; }
+.window { fill:#1e1b22; stroke:#b771ff; stroke-width:1.2; }
+.windowtext { font:600 10px Inter, system-ui, sans-serif; fill:#b771ff; }
 .lanesep { stroke:#4c4654; stroke-width:1; stroke-dasharray:2 3; }
 .lanename { font:600 10px Inter, system-ui, sans-serif; fill:#a8a1b3; }
 .lanesub { font:400 9px Inter, system-ui, sans-serif; fill:#958e9f; }
@@ -160,11 +160,11 @@
 <text class="num long" x="30" y="34.5" text-anchor="middle">10</text>
 <text class="title" x="52" y="36">What readers saw</text>
 <text class="colhead" x="220.75" y="72" text-anchor="middle">created</text>
-<text class="colhead" x="442.25" y="72" text-anchor="middle">startup epoch settled</text>
+<text class="colhead" x="442.25" y="72" text-anchor="middle">startup window settled</text>
 <text class="mark" x="442.25" y="266" text-anchor="middle">↑ flush() returns</text>
-<text class="colhead" x="663.75" y="72" text-anchor="middle">user's epoch settled</text>
+<text class="colhead" x="663.75" y="72" text-anchor="middle">user's window settled</text>
 <text class="waittext" x="553.0" y="56" text-anchor="middle">the db answers →</text>
-<text class="colhead" x="885.25" y="72" text-anchor="middle">child epochs settled</text>
+<text class="colhead" x="885.25" y="72" text-anchor="middle">child windows settled</text>
 <text class="mark" x="885.25" y="266" text-anchor="middle">↑ testing::settled(&amp;user) returns</text>
 <text class="waittext" x="774.5" y="56" text-anchor="middle">the fetch completes →</text>
 <text class="name" x="20" y="116">user</text>

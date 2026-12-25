@@ -11,34 +11,33 @@ use std::pin::Pin;
 use std::sync::Arc;
 use std::task::{Context, Poll};
 
-use crate::engine::graph::epoch::Tokens;
+use crate::engine::graph::identity::Identity;
 use crate::engine::graph::node::{NodeRef, WeakNodeRef};
+use crate::engine::graph::propagation_window::PropagationWindowTokens;
+use crate::engine::graph::scheduling::Scheduling;
 use crate::engine::graph::scope::Scope;
-use crate::engine::protocol::after_unlock::Spawns;
+use crate::engine::protocol::after_unlock::{AfterUnlock, Spawns};
 use crate::engine::protocol::batch::Batch;
 use crate::engine::run::control::RunControl;
 
 /// Ready synchronous runs grouped by runtime, to pack into runner tasks.
 type Packs = Vec<(RuntimeKey, Vec<NodeRef>)>;
 
-/// One run, type-erased, to poll here or to spawn.
-pub(crate) type RunTask = Pin<Box<dyn Future<Output = ()> + Send>>;
-
 /// Most runs one task runs back to back before it hands the rest on.
-const RUNS: u32 = 32;
+const MAX_RUNS_PER_SLICE: u32 = 32;
 
 /// How long one task runs back to back before it hands the rest on.
 #[cfg(not(lithia_loom))]
 const SLICE: std::time::Duration = std::time::Duration::from_micros(50);
 /// Measured work a task must hold before it spreads it across workers.
 #[cfg(not(lithia_loom))]
-const BEAT: std::time::Duration = SLICE;
+const REDISTRIBUTION_THRESHOLD: std::time::Duration = SLICE;
 /// Runs between readings of the budget after the first run's.
 const READ_EVERY: u32 = 4;
 /// How long a run must take for its node to count as heavy: about what spreading it at once costs,
 /// a spawn and a wake of another worker.
 #[cfg(not(lithia_loom))]
-const HEAVY: std::time::Duration = std::time::Duration::from_micros(20);
+const SLOW_RUN_THRESHOLD: std::time::Duration = std::time::Duration::from_micros(20);
 /// Most runs in one runner task when a step spreads heavy runs at once.
 const PACK: usize = 16;
 /// Largest emptied queue of runs a closing fast path keeps for its next opening.
@@ -51,8 +50,8 @@ const QUEUE_KEPT: usize = 64;
 pub(crate) struct SlowRunHint(std::sync::atomic::AtomicBool);
 
 /// Whether a node's runs proved heavy on the fast path; only a synchronous body's are timed.
-fn is_heavy(header: &crate::engine::graph::header::Header) -> bool {
-    header.last_run_was_slow.get()
+fn is_heavy(scheduling: &Scheduling) -> bool {
+    scheduling.last_run_was_slow.get()
 }
 
 impl SlowRunHint {
@@ -71,7 +70,7 @@ impl SlowRunHint {
 
 /// Who spends a fast path's budget: a run or runner task, or a writer waiting on its own write.
 #[derive(Clone, Copy, Default, PartialEq, Eq)]
-enum Host {
+enum PrimaryFastPathAffector {
     /// `RUNS` runs or `SLICE` from the first, whichever comes first.
     #[default]
     Task,
@@ -89,26 +88,31 @@ pub(crate) struct RuntimeKey;
 
 /// The fast path of the task polled on this thread.
 #[derive(Default)]
-struct Inline {
+struct FastPathState {
     /// Whether a run or runner task, or a waiting writer, on this thread runs further runs itself.
     open: bool,
     runtime: RuntimeKey,
     /// Ready synchronous runs of this runtime its steps handed it, to run next here.
     next: VecDeque<WeakNodeRef>,
     /// Token closes of the runs run here, closed together when the task's poll ends.
-    closes: Tokens,
+    closes: PropagationWindowTokens,
 }
 
-impl Inline {
-    const CLOSED: Inline = Inline { open: false, runtime: NO_RUNTIME, next: VecDeque::new(), closes: Tokens::new() };
+impl FastPathState {
+    const CLOSED: FastPathState = FastPathState {
+        open: false,
+        runtime: NO_RUNTIME,
+        next: VecDeque::new(),
+        closes: PropagationWindowTokens::new(),
+    };
 }
 
 crate::engine::sync::thread_local! {
-    static INLINE: RefCell<Inline> = const { RefCell::new(Inline::CLOSED) };
+    static INLINE: RefCell<FastPathState> = const { RefCell::new(FastPathState::CLOSED) };
 }
 
 /// What a host holds on its fast path: the runs it runs next and the tokens it closes when its poll ends.
-type Aside = (VecDeque<WeakNodeRef>, Tokens);
+type Aside = (VecDeque<WeakNodeRef>, PropagationWindowTokens);
 
 /// The fast path, open while a run or runner task is polled or a writer runs its own write; closes when dropped.
 pub(crate) struct FastPathOpen {
@@ -121,8 +125,8 @@ pub(crate) struct FastPathOpen {
 /// while one already is.
 pub(crate) fn open(runtime: RuntimeKey) -> Option<FastPathOpen> {
     INLINE
-        .try_with(|cell: &RefCell<Inline>| {
-            let mut inline: std::cell::RefMut<'_, Inline> = cell.borrow_mut();
+        .try_with(|cell: &RefCell<FastPathState>| {
+            let mut inline: std::cell::RefMut<'_, FastPathState> = cell.borrow_mut();
             if inline.open {
                 return None;
             }
@@ -139,43 +143,23 @@ pub(crate) fn open(runtime: RuntimeKey) -> Option<FastPathOpen> {
 
 impl FastPathOpen {
     /// Runs the runs handed to this thread, then those in `queue`, back to back within the budget,
-    /// and hands the rest on; each takes the control the run before it left, the first `kept`.
-    pub(crate) fn run(&self, cx: &mut Context<'_>, queue: &mut VecDeque<WeakNodeRef>, kept: Option<Arc<RunControl>>) {
-        self.run_as(cx, queue, Host::Task, kept);
+    /// and hands the rest on.
+    pub(crate) fn run(&self, cx: &mut Context<'_>, queue: &mut VecDeque<WeakNodeRef>) {
+        self.run_as(cx, queue, PrimaryFastPathAffector::Task);
     }
 
     /// Runs a writer's runs, then those in `held`, while its task has budget; `false` once the
     /// budget is spent, with the task woken and the runs left in `held`.
     fn run_writer(&self, cx: &mut Context<'_>, held: &mut VecDeque<WeakNodeRef>) -> bool {
-        self.run_as(cx, held, Host::Writer, None)
+        self.run_as(cx, held, PrimaryFastPathAffector::Writer)
     }
 
-    /// Both hosts' loop: each run is its own, polled here, never by recursion; an ended run's control
-    /// passes to the next while the fast path is open (spec §11.4, step 4), the last one kept as a spare.
-    fn run_as(
-        &self,
-        cx: &mut Context<'_>,
-        queue: &mut VecDeque<WeakNodeRef>,
-        host: Host,
-        kept: Option<Arc<RunControl>>,
-    ) -> bool {
-        let mut kept: Option<Arc<RunControl>> = kept;
-        let done: bool = self.run_each(cx, queue, host, &mut kept);
-        RunControl::spare(kept);
-        done
-    }
-
-    fn run_each(
-        &self,
-        cx: &mut Context<'_>,
-        queue: &mut VecDeque<WeakNodeRef>,
-        host: Host,
-        kept: &mut Option<Arc<RunControl>>,
-    ) -> bool {
+    /// Both hosts' loop: each run is its own, polled here, never by recursion (spec §11.4, step 4).
+    fn run_as(&self, cx: &mut Context<'_>, queue: &mut VecDeque<WeakNodeRef>, host: PrimaryFastPathAffector) -> bool {
         // Every run the host holds waits in one place, where the budget counts it and a hand-on takes it.
         if !queue.is_empty() {
-            let _ = INLINE.try_with(|cell: &RefCell<Inline>| {
-                let mut inline: std::cell::RefMut<'_, Inline> = cell.borrow_mut();
+            let _ = INLINE.try_with(|cell: &RefCell<FastPathState>| {
+                let mut inline: std::cell::RefMut<'_, FastPathState> = cell.borrow_mut();
                 if inline.next.is_empty() {
                     std::mem::swap(&mut inline.next, queue);
                 } else {
@@ -184,6 +168,7 @@ impl FastPathOpen {
             });
         }
         let mut budget: Budget = Budget { host, ..Budget::default() };
+        let mut passed_on: BackToBackRuns = BackToBackRuns::default();
         loop {
             let Some(weak) = take_next() else {
                 return true;
@@ -192,12 +177,12 @@ impl FastPathOpen {
                 continue;
             };
             match budget.stop(cx, &node) {
-                Stop::Run => {}
-                Stop::HandOn(shares) => {
-                    hand_on(node, weak, shares);
+                NextRunAction::Run => {}
+                NextRunAction::HandOn(shares) => {
+                    hand_rest_to_runners(node, weak, shares);
                     return true;
                 }
-                Stop::Yield => {
+                NextRunAction::Yield => {
                     hold(node, weak, queue);
                     return false;
                 }
@@ -206,27 +191,31 @@ impl FastPathOpen {
             #[cfg(not(lithia_loom))]
             let timed: Option<std::time::Instant> = match budget.start {
                 Some(start) if budget.ran == 1 => Some(start),
-                _ => is_heavy(node.header()).then(std::time::Instant::now),
+                _ => is_heavy(node.scheduling()).then(std::time::Instant::now),
             };
-            // The run takes over the queue's weak reference and the control the run before it left, and
-            // borrows for its poll this strong one, held until after it (spec §10.1); boxed only if unfinished.
-            if let Some(task) = node.run_here(&node, weak, cx, kept) {
-                spawn_task(node.header().runtime(), task);
-            }
-            // Only a synchronous body's run ends within its call, so only its time is the run's.
+            // The run takes over the queue's weak reference, and borrows for its call this strong one, held until
+            // after it (spec §10.1).
+            node.run_here(&node, weak, &mut passed_on);
             #[cfg(not(lithia_loom))]
-            if let Some(at) = timed
-                && node.header().sync_body()
-            {
-                node.header().last_run_was_slow.set(at.elapsed() >= HEAVY);
+            if let Some(at) = timed {
+                node.scheduling().last_run_was_slow.set(at.elapsed() >= SLOW_RUN_THRESHOLD);
             }
             drop(node);
         }
     }
 }
 
+/// What the runs a host runs back to back pass on, each to the next (spec §11.4, step 4).
+#[derive(Default)]
+pub(crate) struct BackToBackRuns {
+    /// The control of the run before, in whose allocation the next run's is made if nothing else refers to it.
+    pub(crate) ended_control: Option<Arc<RunControl>>,
+    /// The work a run's steps gather and carry out, which each leaves drained for the next.
+    pub(crate) step_work: AfterUnlock,
+}
+
 /// What a host does before its next run.
-enum Stop {
+enum NextRunAction {
     /// Runs it here.
     Run,
     /// Hands it and every run held here on, in this many runner tasks.
@@ -238,7 +227,7 @@ enum Stop {
 /// How far a host has run back to back on the fast path.
 #[derive(Default)]
 struct Budget {
-    host: Host,
+    host: PrimaryFastPathAffector,
     ran: u32,
     /// When it took its first run; loom models read no clock.
     #[cfg(not(lithia_loom))]
@@ -248,24 +237,24 @@ struct Budget {
 impl Budget {
     /// Before the next run: hands what the host holds on once its measured work is worth spreading
     /// or a task's slice is spent, and yields once a writer's budget is (spec §11.4, step 4).
-    fn stop(&mut self, cx: &mut Context<'_>, node: &NodeRef) -> Stop {
+    fn stop(&mut self, cx: &mut Context<'_>, node: &NodeRef) -> NextRunAction {
         let ran: u32 = self.ran;
-        let mut stop: Stop = Stop::Run;
+        let mut stop: NextRunAction = NextRunAction::Run;
         if ran == 0 {
             #[cfg(not(lithia_loom))]
             {
                 self.start = Some(std::time::Instant::now());
             }
-        } else if (ran == 1 || ran.is_multiple_of(READ_EVERY) || (self.host == Host::Task && ran >= RUNS))
+        } else if (ran == 1 || ran.is_multiple_of(READ_EVERY) || (self.host == PrimaryFastPathAffector::Task && ran >= MAX_RUNS_PER_SLICE))
             // The run just taken is held too.
-            && let Some(shares) = self.read(node, 1 + held_next(), ran)
+            && let Some(shares) = self.fan_out_factor(node, 1 + held_next(), ran)
         {
-            stop = Stop::HandOn(shares);
+            stop = NextRunAction::HandOn(shares);
         }
-        if matches!(stop, Stop::Run) && self.host == Host::Writer && !proceed(cx, ran) {
-            stop = Stop::Yield;
+        if matches!(stop, NextRunAction::Run) && self.host == PrimaryFastPathAffector::Writer && !proceed(cx, ran) {
+            stop = NextRunAction::Yield;
         }
-        if matches!(stop, Stop::Run) {
+        if matches!(stop, NextRunAction::Run) {
             self.ran += 1;
         }
         stop
@@ -274,29 +263,29 @@ impl Budget {
     /// Spreads what the host holds once the work it measured, projected over the `held` runs left,
     /// reaches a beat and the runtime has workers to take it; else hands a task's on past its slice.
     #[cfg(not(lithia_loom))]
-    fn read(&self, node: &NodeRef, held: usize, ran: u32) -> Option<usize> {
+    fn fan_out_factor(&self, node: &NodeRef, held: usize, ran: u32) -> Option<usize> {
         let elapsed: std::time::Duration = since(self.start, std::time::Instant::now());
         if held >= 2 {
             let work: u128 = elapsed.as_nanos() * u128::try_from(held).unwrap_or(u128::MAX) / u128::from(ran);
-            let beats: usize = usize::try_from(work / BEAT.as_nanos()).unwrap_or(usize::MAX);
+            let beats: usize = usize::try_from(work / REDISTRIBUTION_THRESHOLD.as_nanos()).unwrap_or(usize::MAX);
             if beats >= 1
                 && let Some(shares) = spread(node, held, beats)
             {
                 return Some(shares);
             }
         }
-        (self.host == Host::Task && (elapsed >= SLICE || ran >= RUNS)).then_some(1)
+        (self.host == PrimaryFastPathAffector::Task && (elapsed >= SLICE || ran >= MAX_RUNS_PER_SLICE)).then_some(1)
     }
 
     /// Loom models have no clock: every run held counts as a beat, so the split is explored.
     #[cfg(lithia_loom)]
-    fn read(&self, node: &NodeRef, held: usize, ran: u32) -> Option<usize> {
+    fn fan_out_factor(&self, node: &NodeRef, held: usize, ran: u32) -> Option<usize> {
         if held >= 2
             && let Some(shares) = spread(node, held, 1)
         {
             return Some(shares);
         }
-        (self.host == Host::Task && ran >= RUNS).then_some(1)
+        (self.host == PrimaryFastPathAffector::Task && ran >= MAX_RUNS_PER_SLICE).then_some(1)
     }
 }
 
@@ -325,8 +314,9 @@ fn proceed(cx: &mut Context<'_>, ran: u32) -> bool {
 /// Puts `node`, whose weak reference is `weak`, back ahead of the runs still handed to this thread,
 /// in `held` for the writer's next poll.
 fn hold(node: NodeRef, weak: WeakNodeRef, held: &mut VecDeque<WeakNodeRef>) {
-    let mut ahead: VecDeque<WeakNodeRef> =
-        INLINE.try_with(|cell: &RefCell<Inline>| std::mem::take(&mut cell.borrow_mut().next)).unwrap_or_default();
+    let mut ahead: VecDeque<WeakNodeRef> = INLINE
+        .try_with(|cell: &RefCell<FastPathState>| std::mem::take(&mut cell.borrow_mut().next))
+        .unwrap_or_default();
     // `weak` is `node`'s own, so it goes back as it is.
     ahead.push_front(weak);
     drop(node);
@@ -351,8 +341,8 @@ impl Drop for FastPathOpen {
     fn drop(&mut self) {
         let mut aside: Option<Aside> = self.aside.take();
         let (mut next, mut closes): Aside = INLINE
-            .try_with(|cell: &RefCell<Inline>| {
-                let mut inline: std::cell::RefMut<'_, Inline> = cell.borrow_mut();
+            .try_with(|cell: &RefCell<FastPathState>| {
+                let mut inline: std::cell::RefMut<'_, FastPathState> = cell.borrow_mut();
                 inline.open = false;
                 // An emptied queue keeps its buffer for the next opening, unless a wide step grew it.
                 let next: VecDeque<WeakNodeRef> = if inline.next.is_empty() && inline.next.capacity() <= QUEUE_KEPT {
@@ -394,10 +384,11 @@ pub(crate) struct FastPathPaused {
 
 /// Closes the fast path of this thread, if open, until the guard drops. The runs the host holds
 /// wait for the body: bodies never wait on each other outside the graph (spec §11).
+#[inline]
 pub(crate) fn pause() -> FastPathPaused {
     let saved: Option<RuntimeKey> = INLINE
-        .try_with(|cell: &RefCell<Inline>| {
-            let mut inline: std::cell::RefMut<'_, Inline> = cell.borrow_mut();
+        .try_with(|cell: &RefCell<FastPathState>| {
+            let mut inline: std::cell::RefMut<'_, FastPathState> = cell.borrow_mut();
             // Only the flag: what the host holds stays, set aside by any host opened meanwhile (`open`).
             inline.open.then(|| {
                 inline.open = false;
@@ -412,8 +403,8 @@ pub(crate) fn pause() -> FastPathPaused {
 impl Drop for FastPathPaused {
     fn drop(&mut self) {
         if let Some(runtime) = self.saved.take() {
-            let _ = INLINE.try_with(|cell: &RefCell<Inline>| {
-                let mut inline: std::cell::RefMut<'_, Inline> = cell.borrow_mut();
+            let _ = INLINE.try_with(|cell: &RefCell<FastPathState>| {
+                let mut inline: std::cell::RefMut<'_, FastPathState> = cell.borrow_mut();
                 debug_assert!(!inline.open, "lithia: the fast path was left open while paused");
                 inline.open = true;
                 inline.runtime = runtime;
@@ -424,7 +415,7 @@ impl Drop for FastPathPaused {
 
 /// A writer's `flush` of its own batch: delivers it, then runs the synchronous runs it readies of
 /// its runtime while the task has budget, yielding to go on (spec §11.4, step 4).
-pub(crate) struct Writer {
+pub(crate) struct FlushWriter {
     batch: Option<Batch>,
     scope: Arc<Scope>,
     /// The runtime it delivered on, whose runs it keeps.
@@ -433,17 +424,17 @@ pub(crate) struct Writer {
     held: VecDeque<WeakNodeRef>,
 }
 
-impl Writer {
-    pub(crate) fn new(batch: Batch, scope: Arc<Scope>) -> Writer {
-        Writer { batch: Some(batch), scope, runtime: None, held: VecDeque::new() }
+impl FlushWriter {
+    pub(crate) fn new(batch: Batch, scope: Arc<Scope>) -> FlushWriter {
+        FlushWriter { batch: Some(batch), scope, runtime: None, held: VecDeque::new() }
     }
 }
 
-impl Future for Writer {
+impl Future for FlushWriter {
     type Output = ();
 
     fn poll(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<()> {
-        let this: &mut Writer = self.get_mut();
+        let this: &mut FlushWriter = self.get_mut();
         let here: Option<RuntimeKey> = current_runtime();
         let open: Option<FastPathOpen> = match this.batch.take() {
             Some(batch) => {
@@ -457,11 +448,11 @@ impl Future for Writer {
             None => here.filter(|key: &RuntimeKey| Some(*key) == this.runtime).and_then(open),
         };
         let Some(open) = open else {
-            hand_over(&mut this.held);
+            spawn_each_held(&mut this.held);
             return Poll::Ready(());
         };
         // Its runs' deferred drops run together when the poll ends, as a runner's do (spec §10.3).
-        let _drops: crate::engine::lifetime::drops::DropBatch = crate::engine::lifetime::drops::gather();
+        let _drops: crate::engine::lifetime::drops::DropGatherGuard = crate::engine::lifetime::drops::gather_drops();
         let done: bool = crate::engine::context::unframed(|| {
             let done: bool = open.run_writer(cx, &mut this.held);
             // Closes the runs' tokens, their nodes' references gone (spec §10.1).
@@ -472,15 +463,15 @@ impl Future for Writer {
     }
 }
 
-impl Drop for Writer {
+impl Drop for FlushWriter {
     fn drop(&mut self) {
         // Dropped while it holds runs, as by a `select!` that took another branch.
-        hand_over(&mut self.held);
+        spawn_each_held(&mut self.held);
     }
 }
 
 /// Gives each run in `held` a task of its own.
-fn hand_over(held: &mut VecDeque<WeakNodeRef>) {
+fn spawn_each_held(held: &mut VecDeque<WeakNodeRef>) {
     for weak in held.drain(..) {
         if let Some(node) = weak.upgrade() {
             node.spawn_run();
@@ -501,10 +492,11 @@ fn current_runtime() -> Option<RuntimeKey> {
 
 /// Closes a run's tokens when the task's poll ends if it runs on the fast path, else now; its
 /// node's references are gone either way (spec §10.1).
-pub(crate) fn close_later(closes: Tokens) {
-    let mut closes: Option<Tokens> = Some(closes);
-    let _ = INLINE.try_with(|cell: &RefCell<Inline>| {
-        let mut inline: std::cell::RefMut<'_, Inline> = cell.borrow_mut();
+#[inline]
+pub(crate) fn close_later(closes: PropagationWindowTokens) {
+    let mut closes: Option<PropagationWindowTokens> = Some(closes);
+    let _ = INLINE.try_with(|cell: &RefCell<FastPathState>| {
+        let mut inline: std::cell::RefMut<'_, FastPathState> = cell.borrow_mut();
         if inline.open
             && let Some(more) = closes.take()
         {
@@ -521,19 +513,19 @@ pub(crate) fn close_later(closes: Tokens) {
 pub(crate) fn dispatch(mut spawns: Spawns) {
     if spawns.len() == 1 {
         let node: NodeRef = spawns.remove(0);
-        if !(node.header().sync_body() && keep(std::slice::from_ref(&node))) {
+        if !(node.body_is_sync() && keep(std::slice::from_ref(&node))) {
             node.spawn_run();
         }
         return;
     }
     // The common case: every run synchronous, on one runtime, packed as they come.
     let first: RuntimeKey = runtime_of(&spawns[0]);
-    if spawns.iter().all(|node: &NodeRef| node.header().sync_body() && runtime_of(node) == first) {
+    if spawns.iter().all(|node: &NodeRef| node.body_is_sync() && runtime_of(node) == first) {
         return pack(spawns.into_vec());
     }
     let mut packs: Packs = Vec::new();
     for node in spawns {
-        if !node.header().sync_body() {
+        if !node.body_is_sync() {
             node.spawn_run();
             continue;
         }
@@ -553,8 +545,8 @@ fn keep(nodes: &[NodeRef]) -> bool {
     enabled()
         && !nodes.is_empty()
         && INLINE
-            .try_with(|cell: &RefCell<Inline>| {
-                let mut inline: std::cell::RefMut<'_, Inline> = cell.borrow_mut();
+            .try_with(|cell: &RefCell<FastPathState>| {
+                let mut inline: std::cell::RefMut<'_, FastPathState> = cell.borrow_mut();
                 let fits: bool = inline.open && same_runtime(inline.runtime, runtime_of(&nodes[0]));
                 if fits {
                     // Most steps ready one run, pushed as it is; more are sized for at once.
@@ -569,19 +561,19 @@ fn keep(nodes: &[NodeRef]) -> bool {
 }
 
 fn take_next() -> Option<WeakNodeRef> {
-    INLINE.try_with(|cell: &RefCell<Inline>| cell.borrow_mut().next.pop_front()).ok().flatten()
+    INLINE.try_with(|cell: &RefCell<FastPathState>| cell.borrow_mut().next.pop_front()).ok().flatten()
 }
 
 /// Runs handed to this thread's fast path, still to run.
 fn held_next() -> usize {
-    INLINE.try_with(|cell: &RefCell<Inline>| cell.borrow().next.len()).unwrap_or(0)
+    INLINE.try_with(|cell: &RefCell<FastPathState>| cell.borrow().next.len()).unwrap_or(0)
 }
 
 /// Puts synchronous runs of one runtime in one task, this one if its fast path is open for that
 /// runtime or else a runner task, whose fast path spreads them once they prove worth it.
 fn pack(nodes: Vec<NodeRef>) {
     // A few runs, one known to be heavy, are spread at once; more are worth a beat after their first run anyway.
-    if nodes.len() <= PACK && nodes.iter().any(|node: &NodeRef| is_heavy(node.header())) {
+    if nodes.len() <= PACK && nodes.iter().any(|node: &NodeRef| is_heavy(node.scheduling())) {
         return spread_now(nodes);
     }
     if keep(&nodes) {
@@ -593,7 +585,7 @@ fn pack(nodes: Vec<NodeRef>) {
         }
         return;
     }
-    let runtime: Option<tokio::runtime::Handle> = nodes[0].header().runtime().cloned();
+    let runtime: Option<tokio::runtime::Handle> = nodes[0].identity().runtime().cloned();
     let key: RuntimeKey = runtime_of(&nodes[0]);
     let queue: VecDeque<WeakNodeRef> = nodes.iter().map(Arc::downgrade).collect();
     drop(nodes);
@@ -618,7 +610,7 @@ fn spread_now(mut nodes: Vec<NodeRef>) {
         }
         return;
     }
-    let runtime: Option<tokio::runtime::Handle> = nodes[0].header().runtime().cloned();
+    let runtime: Option<tokio::runtime::Handle> = nodes[0].identity().runtime().cloned();
     let key: RuntimeKey = runtime_of(&nodes[0]);
     let mut queue: VecDeque<WeakNodeRef> = VecDeque::with_capacity(size);
     for node in nodes {
@@ -635,13 +627,14 @@ fn spread_now(mut nodes: Vec<NodeRef>) {
 
 /// Hands on the runs left once the task stops, `node` (whose weak reference is `weak`) first, split
 /// evenly into `shares` runner tasks, or a task of its own for a single run.
-fn hand_on(node: NodeRef, weak: WeakNodeRef, shares: usize) {
+fn hand_rest_to_runners(node: NodeRef, weak: WeakNodeRef, shares: usize) {
     // Spawned from a worker, all runners but the last can be stolen at once.
-    let runtime: Option<tokio::runtime::Handle> = node.header().runtime().cloned();
+    let runtime: Option<tokio::runtime::Handle> = node.identity().runtime().cloned();
     let key: RuntimeKey = runtime_of(&node);
     // Moved, not copied, since a wide step hands on most of itself at every slice.
-    let mut left: VecDeque<WeakNodeRef> =
-        INLINE.try_with(|cell: &RefCell<Inline>| std::mem::take(&mut cell.borrow_mut().next)).unwrap_or_default();
+    let mut left: VecDeque<WeakNodeRef> = INLINE
+        .try_with(|cell: &RefCell<FastPathState>| std::mem::take(&mut cell.borrow_mut().next))
+        .unwrap_or_default();
     // `weak` is `node`'s own, so it goes on as it is.
     left.push_front(weak);
     drop(node);
@@ -671,9 +664,9 @@ impl Future for Runner {
     fn poll(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<()> {
         let this: &mut Runner = self.get_mut();
         // Its runs' deferred drops run together when the poll ends (spec §10.3).
-        let _drops: crate::engine::lifetime::drops::DropBatch = crate::engine::lifetime::drops::gather();
+        let _drops: crate::engine::lifetime::drops::DropGatherGuard = crate::engine::lifetime::drops::gather_drops();
         match open(this.runtime) {
-            Some(open) => open.run(cx, &mut this.queue, None),
+            Some(open) => open.run(cx, &mut this.queue),
             None => {
                 for weak in this.queue.drain(..) {
                     if let Some(node) = weak.upgrade() {
@@ -696,10 +689,6 @@ impl Drop for Runner {
             }
         }
     }
-}
-
-fn spawn_task(runtime: Option<&tokio::runtime::Handle>, task: RunTask) {
-    crate::engine::exec::spawn::spawn(runtime, task, crate::engine::exec::spawn::RuntimeOrphan::Drop);
 }
 
 /// Spawns a runner as it is, so the runtime boxes it once.
@@ -727,16 +716,16 @@ const NO_RUNTIME: RuntimeKey = None;
 const NO_RUNTIME: RuntimeKey = RuntimeKey;
 
 pub(crate) fn runtime_of(node: &NodeRef) -> RuntimeKey {
-    runtime_key(node.header())
+    runtime_key(node.identity())
 }
 
 #[cfg(not(lithia_loom))]
-pub(crate) fn runtime_key(header: &crate::engine::graph::header::Header) -> RuntimeKey {
-    header.runtime().map(tokio::runtime::Handle::id)
+pub(crate) fn runtime_key(identity: &Identity) -> RuntimeKey {
+    identity.runtime().map(tokio::runtime::Handle::id)
 }
 
 #[cfg(lithia_loom)]
-pub(crate) fn runtime_key(_: &crate::engine::graph::header::Header) -> RuntimeKey {
+pub(crate) fn runtime_key(_: &Identity) -> RuntimeKey {
     RuntimeKey
 }
 
@@ -753,7 +742,7 @@ fn same_runtime(_: RuntimeKey, _: RuntimeKey) -> bool {
 /// Worker threads of the node's runtime; loom models count two, so a split is explored.
 #[cfg(not(lithia_loom))]
 fn workers(node: &NodeRef) -> usize {
-    node.header().runtime().map_or(1, |handle: &tokio::runtime::Handle| handle.metrics().num_workers().max(1))
+    node.identity().runtime().map_or(1, |handle: &tokio::runtime::Handle| handle.metrics().num_workers().max(1))
 }
 
 #[cfg(lithia_loom)]
