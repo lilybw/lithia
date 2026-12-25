@@ -122,7 +122,7 @@ pub(super) fn rerun_cut(rerun: CutRerun) {
 
 /// The change a release carries, and whether its children were counted for it (spec §7.2).
 #[derive(Clone, Copy)]
-pub(crate) struct Carry<'a> {
+pub(super) struct Carry<'a> {
     /// Change stamp to compare against each child's last run, or 0.
     pub(super) stamp: Stamp,
     /// The release brings the changes after it, up to `stamp` (spec §7.6).
@@ -130,73 +130,6 @@ pub(crate) struct Carry<'a> {
     /// `None` if each child waits on it; else its propagation window, in which an uncounted release opens entries
     /// only for a change, so it holds the propagation window where a counted one names it by id.
     pub(super) uncounted: Option<&'a Arc<PropagationWindow>>,
-}
-
-/// Releases `child`'s edge to `from`'s sub-node `sub_node`; true if that queued a run of it, for the step's spawns.
-#[allow(clippy::too_many_arguments)]
-#[inline(always)]
-pub(crate) fn release_edge<S: NodeShape>(
-    child: &NodeRef,
-    from: &dyn AnyNode,
-    sub_node: SubNode,
-    window: PropagationWindowId,
-    carry: Carry<'_>,
-    writers: &WriterSet,
-    origin: Option<&'static Site>,
-    work: &mut AfterUnlock,
-) -> bool {
-    let mut guard: SchedulingLockGuard<'_> = child.scheduling().lock();
-    let sched: &mut SchedulingState = &mut guard;
-    let index: Option<usize> = edge_index_of::<S>(child, from.identity().id, sub_node);
-    // An edge takes the change of the sub-node it reads (spec §7.6).
-    let ran_at: Stamp = sched.body_run_state().ran_at;
-    let stamp: Stamp = change_for(from.sub_node_stamp(sub_node), carry.since, carry.stamp, ran_at);
-    let entry: Option<&mut OpenEntry> = match (index, carry.uncounted) {
-        (None, _) => None,
-        (Some(index), None) => sched.body_run_state().entries.get_mut(&window).and_then(
-            |entry: &mut OpenEntry| -> Option<&mut OpenEntry> { entry.owed_releases.take(index).then_some(entry) },
-        ),
-        // Uncounted: an entry framing opened takes the change but keeps its counted waits.
-        (Some(_), Some(_)) if sched.body_run_state().entries.contains_key(&window) => {
-            sched.body_run_state().entries.get_mut(&window)
-        }
-        // Opens an entry for a change the child has not seen, and for one its last run absorbed:
-        // `decide` joins that to a run still owing a propagation window or, once the run has released,
-        // settles it with the child's newer version, so the child's own children test it (spec §7.2,
-        // Settling unchanged). It also opens one for a parent's failure or recovery, which a child under
-        // `resilience: PARTIAL` or `NONE` sees (spec §9.2). A ghost, which framing skips too, is left to
-        // disposal.
-        (Some(_), Some(opens))
-            if !child.visible_state().is_ghost()
-                && (stamp > sched.body_run_state().ran_at
-                    || (stamp.is_some()
-                        && (sched.body_run_state().owes_any()
-                            || child.visible_state().version.load(Ordering::SeqCst) > stamp))
-                    || !matches!(child.identity().shape.resilience.0, Fails::Never)) =>
-        {
-            Some(sched.body_run_state().open_unframed(opens))
-        }
-        (Some(_), Some(_)) => None,
-    };
-    if let Some(entry) = entry {
-        entry.writers.union(writers);
-        entry.newest = entry.newest.max(stamp);
-        if origin.is_some() {
-            entry.origin = origin;
-        }
-        if entry.writers.contains(child.identity().writer) {
-            entry.due.insert(RunReason::CUT);
-        }
-        entry.is_undecided() && decide::<S>(child, sched, window, work)
-    } else {
-        false
-    }
-}
-
-/// The index of `node`'s edge to `parent`'s sub-node `sub_node`, if it reads it (spec §7.6).
-#[inline(always)]
-fn edge_index_of<S: NodeShape>(node: &NodeRef, parent: NodeId, sub_node: SubNode) -> Option<usize> {
-    S::inputs(node.as_node())?.edges.binary_search(&Edge { parent, sub_node }).ok()
 }
 
 /// Releases each edge of `readers` that waits on `from` in `window`, once, a child with several edges on each; an
@@ -211,7 +144,56 @@ pub(super) fn release_children(
     work: &mut AfterUnlock,
 ) {
     for (child, sub_node) in readers {
-        let queued: bool = child.release_edge(&child, from, sub_node, window, carry, writers, origin, work);
+        let queued: bool = {
+            let mut guard: SchedulingLockGuard<'_> = child.scheduling().lock();
+            let sched: &mut SchedulingState = &mut guard;
+            let index: Option<usize> = child.edge_index(from.identity().id, sub_node);
+            // An edge takes the change of the sub-node it reads (spec §7.6).
+            let ran_at: Stamp = sched.body_run_state().ran_at;
+            let stamp: Stamp = change_for(from.sub_node_stamp(sub_node), carry.since, carry.stamp, ran_at);
+            let entry: Option<&mut OpenEntry> = match (index, carry.uncounted) {
+                (None, _) => None,
+                (Some(index), None) => sched.body_run_state().entries.get_mut(&window).and_then(
+                    |entry: &mut OpenEntry| -> Option<&mut OpenEntry> {
+                        entry.owed_releases.take(index).then_some(entry)
+                    },
+                ),
+                // Uncounted: an entry framing opened takes the change but keeps its counted waits.
+                (Some(_), Some(_)) if sched.body_run_state().entries.contains_key(&window) => {
+                    sched.body_run_state().entries.get_mut(&window)
+                }
+                // Opens an entry for a change the child has not seen, and for one its last run absorbed:
+                // `decide` joins that to a run still owing a propagation window or, once the run has released,
+                // settles it with the child's newer version, so the child's own children test it (spec §7.2,
+                // Settling unchanged). It also opens one for a parent's failure or recovery, which a child under
+                // `resilience: PARTIAL` or `NONE` sees (spec §9.2). A ghost, which framing skips too, is left to
+                // disposal.
+                (Some(_), Some(opens))
+                    if !child.visible_state().is_ghost()
+                        && (stamp > sched.body_run_state().ran_at
+                            || (stamp.is_some()
+                                && (sched.body_run_state().owes_any()
+                                    || child.visible_state().version.load(Ordering::SeqCst) > stamp))
+                            || !matches!(child.identity().shape.resilience.0, Fails::Never)) =>
+                {
+                    Some(sched.body_run_state().open_unframed(opens))
+                }
+                (Some(_), Some(_)) => None,
+            };
+            if let Some(entry) = entry {
+                entry.writers.union(writers);
+                entry.newest = entry.newest.max(stamp);
+                if origin.is_some() {
+                    entry.origin = origin;
+                }
+                if entry.writers.contains(child.identity().writer) {
+                    entry.due.insert(RunReason::CUT);
+                }
+                entry.is_undecided() && decide(&child, sched, window, work)
+            } else {
+                false
+            }
+        };
         // Taken from a subscriber list and dropped with no lock held: a queued child goes to the
         // step's spawns as it is, any other to `drop_after_unlock`, which holds a last reference (spec §11.4, step 4).
         if queued {
@@ -323,7 +305,7 @@ pub(super) fn fail_by_parents(node: &dyn AnyNode, sched: &mut SchedulingState, c
 /// Decides what a ready entry does: run, wait for the run in flight, or settle (spec §7.2). True if
 /// it queued a run of `node`, which the caller then hands to `work.spawns`.
 #[must_use]
-pub(super) fn decide<S: NodeShape>(
+pub(super) fn decide(
     node: &NodeRef,
     sched: &mut SchedulingState,
     window: PropagationWindowId,
@@ -355,7 +337,7 @@ pub(super) fn decide<S: NodeShape>(
         return false;
     }
     let mut force: bool = false;
-    match parent_failures::<S>(node, node.identity().shape.resilience) {
+    match parent_failures::<AskTheNode>(node, node.identity().shape.resilience) {
         Some(causes) => {
             fail_by_parents(node.as_node(), sched, causes, work);
             // A run in flight would publish over the failure: it restarts, and the restart
@@ -389,13 +371,13 @@ pub(super) fn decide<S: NodeShape>(
     entry.due.set(RunReason::FORCE, force || entry.due.contains(RunReason::FORCE));
     // An async source is due for a block that has yet to start, which runs once: the run that took it absorbed the
     // seed that brings it, as a refresh's delivered after the block started (spec §8; §10.1, Keyed nodes).
-    let due: bool = if S::is_async_source(node.as_node()) {
+    let due: bool = if node.is_async_source() {
         node.has_unstarted_block()
     } else {
         entry.due.intersects(RunReason::FIRST | RunReason::FORCE | RunReason::REFLOW) || entry.newest > ran_at
     };
     if !due {
-        if entry.newest.is_some() || S::is_async_source(node.as_node()) {
+        if entry.newest.is_some() || node.is_async_source() {
             // A run started after this change absorbed it: the propagation window waits for its item, or its
             // successor's.
             if join_run(node, sched, window, work) {
@@ -560,7 +542,7 @@ pub(super) fn evaluate_ready_entries(node: &NodeRef, held: &[(NodeId, Propagatio
         .map(|(id, _): (&PropagationWindowId, &OpenEntry)| *id)
         .collect();
     for window in ready {
-        if sched.body_run_state().entries.contains_key(&window) && decide::<AskTheNode>(node, sched, window, work) {
+        if sched.body_run_state().entries.contains_key(&window) && decide(node, sched, window, work) {
             work.spawns.push(node.clone());
         }
     }
@@ -877,7 +859,7 @@ mod tests {
             slot.restart = restarting;
             sched.body_run_state().run_in_flight = Some(slot);
             let mut work: AfterUnlock = AfterUnlock::default();
-            assert!(!decide::<AskTheNode>(&node, &mut sched, window, &mut work));
+            assert!(!decide(&node, &mut sched, window, &mut work));
             assert!(
                 sched.failed_by_parents && sched.body_run_state().entries.get(&window).is_none(),
                 "failed, and its propagation window settled"
@@ -909,7 +891,7 @@ mod tests {
             (sched.failed_by_parents, sched.body_run_state().ran_at) = (by_parents, ran_at);
             let window: PropagationWindowId = open(&mut sched, RunReason::empty(), Stamp::NONE, false);
             let mut work: AfterUnlock = AfterUnlock::default();
-            let queued: bool = decide::<AskTheNode>(&node, &mut sched, window, &mut work);
+            let queued: bool = decide(&node, &mut sched, window, &mut work);
             let case: String = format!("{by_parents} {ran_at:?} {changed} {forced}");
             assert_eq!(queued, forced, "{case}");
             assert_eq!(sched.body_run_state().entries.get(&window).is_some(), forced, "{case}");
@@ -936,7 +918,7 @@ mod tests {
             sched.body_run_state().ran_at = at;
             let window: PropagationWindowId = open(&mut sched, RunReason::empty(), newest, false);
             let mut work: AfterUnlock = AfterUnlock::default();
-            assert_eq!(decide::<AskTheNode>(&node, &mut sched, window, &mut work), due, "{newest:?}");
+            assert_eq!(decide(&node, &mut sched, window, &mut work), due, "{newest:?}");
             assert_eq!(sched.body_run_state().entries.get(&window).is_some(), due);
             work.spawns.clear();
             drain(&mut work);
@@ -951,7 +933,7 @@ mod tests {
         let decided = |sched: &mut SchedulingState| -> (bool, usize) {
             let window: PropagationWindowId = open(sched, RunReason::FIRST, Stamp::NONE, false);
             let mut work: AfterUnlock = AfterUnlock::default();
-            let queued: bool = decide::<AskTheNode>(&node, sched, window, &mut work);
+            let queued: bool = decide(&node, sched, window, &mut work);
             let bounded: usize = work
                 .diags
                 .iter()

@@ -4,10 +4,16 @@
 //! What a node's parts answer, known to the compiler in a run path made for one shape of node, asked of the node in one
 //! that serves them all (spec §5).
 
-use crate::engine::graph::node::{AnyNode, Node};
+use crate::engine::graph::ids::{RunId, Stamp};
+use crate::engine::graph::node::{AnyNode, NodeRef};
 use crate::engine::graph::parts::{
-    BodyPart, ChromaPart, InputEdges, InputsPart, KeyedPart, NamedOutputs, OptionalPart, OutputsPart,
+    ChromaPart, InputEdges, InputsPart, NamedOutputs, NoOutputs, OptionalPart, OutputsPart, chroma,
 };
+use crate::engine::graph::propagation_window::PropagationWindowTokens;
+use crate::engine::protocol::after_unlock::AfterUnlock;
+use crate::engine::protocol::lifecycle;
+use crate::engine::run::control::RunControl;
+use std::sync::Arc;
 
 /// Answers about the node a run path serves. `fn first<S: NodeShape>(node: &dyn AnyNode) { if S::has_outputs(node) { … } }`
 pub(crate) trait NodeShape {
@@ -42,10 +48,10 @@ impl NodeShape for AskTheNode {
     }
 }
 
-/// A node of this very record: every answer is known, and its parts are read in place.
-impl<Chroma: ChromaPart, Inputs: InputsPart, Outputs: OutputsPart, Body: BodyPart, Keyed: KeyedPart> NodeShape
-    for Node<Chroma, Inputs, Outputs, Body, Keyed>
-{
+/// The shape of a node whose parts are these, whatever its value type: what it is, is known, and a part is asked for.
+pub(crate) struct ShapeOf<Chroma, Inputs, Outputs>(std::marker::PhantomData<(Chroma, Inputs, Outputs)>);
+
+impl<Chroma: ChromaPart, Inputs: InputsPart, Outputs: OutputsPart> NodeShape for ShapeOf<Chroma, Inputs, Outputs> {
     #[inline(always)]
     fn has_outputs(_node: &dyn AnyNode) -> bool {
         Outputs::is_present()
@@ -53,7 +59,7 @@ impl<Chroma: ChromaPart, Inputs: InputsPart, Outputs: OutputsPart, Body: BodyPar
 
     #[inline(always)]
     fn named_outputs(node: &dyn AnyNode) -> Option<&NamedOutputs> {
-        record::<Self>(node).outputs.get()
+        if Outputs::is_present() { node.named_outputs() } else { None }
     }
 
     #[inline(always)]
@@ -63,15 +69,65 @@ impl<Chroma: ChromaPart, Inputs: InputsPart, Outputs: OutputsPart, Body: BodyPar
 
     #[inline(always)]
     fn inputs(node: &dyn AnyNode) -> Option<&InputEdges> {
-        record::<Self>(node).inputs.get()
+        if Inputs::is_present() { node.inputs() } else { None }
     }
 }
 
-/// `node` as the record `Record`, which it is: a run path is entered through the node's own vtable.
-#[inline(always)]
-#[allow(unsafe_code)]
-fn record<Record: AnyNode>(node: &dyn AnyNode) -> &Record {
-    debug_assert!((node as &dyn std::any::Any).is::<Record>(), "lithia: a run path made for another record");
-    // SAFETY: `AnyNode::run_here` alone names a record's shape, its own, and passes itself on as `node`.
-    unsafe { &*std::ptr::from_ref(node).cast::<Record>() }
+/// The steps of a synchronous run that do not depend on its value type, compiled in lithia once for each shape.
+pub(crate) trait RunSteps: NodeShape {
+    fn start_run(
+        node: &NodeRef,
+        control: &Arc<RunControl>,
+        take_code: &mut dyn FnMut() -> Option<RunId>,
+        work: &mut AfterUnlock,
+    ) -> PropagationWindowTokens;
+    fn end_first_poll(
+        node: &NodeRef,
+        control: &Arc<RunControl>,
+        stamp: Stamp,
+        work: &mut AfterUnlock,
+    ) -> Option<PropagationWindowTokens>;
+}
+
+macro_rules! run_steps {
+    ($($start:ident, $end:ident: $shape:ty;)*) => {$(
+        #[inline(never)]
+        fn $start(node: &NodeRef, control: &Arc<RunControl>, mut take_code: &mut dyn FnMut() -> Option<RunId>, work: &mut AfterUnlock) -> PropagationWindowTokens {
+            lifecycle::start_run::<$shape>(node, control, &mut take_code, work)
+        }
+        #[inline(never)]
+        fn $end(node: &NodeRef, control: &Arc<RunControl>, stamp: Stamp, work: &mut AfterUnlock) -> Option<PropagationWindowTokens> {
+            lifecycle::end_first_poll::<$shape>(node, control, stamp, work)
+        }
+        impl RunSteps for $shape {
+            #[inline(always)]
+            fn start_run(node: &NodeRef, control: &Arc<RunControl>, take_code: &mut dyn FnMut() -> Option<RunId>, work: &mut AfterUnlock) -> PropagationWindowTokens { $start(node, control, take_code, work) }
+            #[inline(always)]
+            fn end_first_poll(node: &NodeRef, control: &Arc<RunControl>, stamp: Stamp, work: &mut AfterUnlock) -> Option<PropagationWindowTokens> { $end(node, control, stamp, work) }
+        }
+    )*};
+}
+
+run_steps! {
+    start_a_run, end_a_first_poll: ShapeOf<chroma::Sync, InputEdges, NoOutputs>;
+    start_a_host_run, end_a_hosts_first_poll: ShapeOf<chroma::Sync, InputEdges, NamedOutputs>;
+}
+
+impl RunSteps for AskTheNode {
+    fn start_run(
+        node: &NodeRef,
+        control: &Arc<RunControl>,
+        mut take_code: &mut dyn FnMut() -> Option<RunId>,
+        work: &mut AfterUnlock,
+    ) -> PropagationWindowTokens {
+        lifecycle::start_run::<AskTheNode>(node, control, &mut take_code, work)
+    }
+    fn end_first_poll(
+        node: &NodeRef,
+        control: &Arc<RunControl>,
+        stamp: Stamp,
+        work: &mut AfterUnlock,
+    ) -> Option<PropagationWindowTokens> {
+        lifecycle::end_first_poll::<AskTheNode>(node, control, stamp, work)
+    }
 }

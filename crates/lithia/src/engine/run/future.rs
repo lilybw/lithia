@@ -264,7 +264,7 @@ impl<K: NodeValue> RunFuture<K> {
 /// Delivers a poll's batch and releases or ends its run; a first poll that ended with nothing to
 /// deliver does all of it in one lock section (spec §7.3 items 1–2).
 #[inline]
-fn end_poll<S: NodeShape>(
+fn end_poll<S: crate::engine::graph::shape::RunSteps>(
     node: &NodeRef,
     control: &Arc<RunControl>,
     batch: &mut Option<Batch>,
@@ -276,7 +276,7 @@ fn end_poll<S: NodeShape>(
     let at_once: bool = matches!(outcome, PollOutcome::Ended)
         && !control.first_release_done()
         && batch.as_ref().is_none_or(Batch::is_empty);
-    if at_once && let Some(closes) = protocol::lifecycle::end_first_poll::<S>(node, control, stamp, work) {
+    if at_once && let Some(closes) = S::end_first_poll(node, control, stamp, work) {
         return closes;
     }
     protocol::lifecycle::after_poll(node, control, batch.take().unwrap_or_default(), outcome, stamp, work)
@@ -325,7 +325,7 @@ fn poll_body<K: NodeValue, S: NodeShape>(
 
 /// Runs a run of `node`, whose body is synchronous, as a plain call in the fast path's loop: its control is made in
 /// the allocation of the run before's, and its steps gather into that run's drained work (spec §11.4, step 4).
-pub(crate) fn run_plain<K: NodeValue, S: NodeShape>(
+pub(crate) fn run_plain<K: NodeValue, S: crate::engine::graph::shape::RunSteps>(
     node: &NodeRef,
     typed: &BodyAndValue<K>,
     weak: WeakNodeRef,
@@ -335,7 +335,7 @@ pub(crate) fn run_plain<K: NodeValue, S: NodeShape>(
     let frame: Frame = Frame::new(BatchTarget::Run(RunControl::for_run(weak, node.identity(), ended_control.take())));
     let control: &Arc<RunControl> = run_control(&frame);
     let (mut code, mut equals): (BodySlot<K>, Option<Equals<K>>) = (None, None);
-    let mut closes: PropagationWindowTokens = protocol::lifecycle::start_run::<S>(
+    let mut closes: PropagationWindowTokens = S::start_run(
         node,
         control,
         &mut || -> Option<RunId> { take_code(&node.scheduling().current_run, typed, &mut code, &mut equals) },
