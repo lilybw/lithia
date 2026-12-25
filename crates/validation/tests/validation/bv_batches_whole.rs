@@ -59,5 +59,6 @@ async fn reads_of_a_join(batches: lithia::batches::Batches) -> Vec<(u32, u32)> {
 async fn case_bv_whole_batches() {
     // On partial batches, `a`'s runs the join while `b`'s is still on its way through `slow`.
     assert_eq!(reads_of_a_join(lithia::batches::PARTIAL).await, [(0, 0), (1, 0), (1, 10)]);
+    // On whole batches, the join waits for `b`'s too, and runs once for both.
     assert_eq!(reads_of_a_join(lithia::batches::WHOLE).await, [(0, 0), (1, 10)]);
 }

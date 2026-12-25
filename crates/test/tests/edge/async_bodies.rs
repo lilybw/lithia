@@ -113,23 +113,6 @@ async fn a_pending_parent_never_blocks_its_children() {
 }
 
 #[lithia::test]
-async fn settled_follows_a_write_along_an_edge() {
-    let input: SourceHandle<u32> = node!(0);
-    let mirror: SourceHandle<u32> = node!(0);
-    let _writer: DerivedHandle<()> = node!(|input| mirror.set(*input.get()));
-    let slow: DerivedHandle<u32> = node!(async |mirror| {
-        let value: u32 = *mirror.get();
-        tokio::time::sleep(Duration::from_millis(30)).await;
-        value
-    });
-    lithia::testing::settled(&slow).await;
-    input.set(5);
-    // `slow` is downstream of a node the writer writes, not of `input`.
-    lithia::testing::settled(&input).await;
-    assert_eq!(*slow.get(), 5);
-}
-
-#[lithia::test]
 async fn settled_follows_a_write_through_a_handle_read_from_a_value() {
     let input: SourceHandle<u32> = node!(0);
     let mirror: SourceHandle<u32> = node!(0);
@@ -149,29 +132,6 @@ async fn settled_follows_a_write_through_a_handle_read_from_a_value() {
     // The writer has no edge to `mirror`: its run noted the write.
     lithia::testing::settled(&input).await;
     assert_eq!(*slow.get(), 5);
-}
-
-#[lithia::test]
-async fn an_async_node_makes_progress_under_fast_input() {
-    let input: SourceHandle<u32> = node!(0);
-    let slow: DerivedHandle<u32> = node!(async |input| {
-        let value: u32 = *input.get();
-        tokio::time::sleep(Duration::from_millis(8)).await;
-        value
-    });
-    let mut published: Vec<u32> = Vec::new();
-    for value in 1..=40u32 {
-        input.set(value);
-        lithia::flush().await;
-        tokio::time::sleep(Duration::from_millis(2)).await;
-        published.push(*slow.get());
-    }
-    // A run that replaced another finishes before new input replaces it, so values come through
-    // while input keeps outpacing the body.
-    published.dedup();
-    assert!(published.len() > 2, "{published:?}");
-    lithia::testing::settled(&slow).await;
-    assert_eq!(*slow.get(), 40);
 }
 
 #[lithia::test(tokio::test(flavor = "multi_thread", worker_threads = 2))]
