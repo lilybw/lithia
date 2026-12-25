@@ -30,6 +30,18 @@ pub(super) fn out_token(index: usize) -> Ident {
     format_ident!("__lithia_out_{}", index)
 }
 
+/// The internal name of the run of a body that emits, which its emits name (spec §3.6).
+fn run_token() -> Ident {
+    format_ident!("__lithia_run")
+}
+
+/// Binds the run of a body that emits as the body starts: a body nested in it binds its own, and what carries an emit
+/// out of it carries this one (spec §3.6).
+pub(super) fn bind_run(stmts: &mut Vec<syn::Stmt>) {
+    let (lithia, run): (TokenStream, Ident) = (crate::krate::lithia(), run_token());
+    stmts.insert(0, syn::parse_quote!(let #run = #lithia::__private::run_of_this_body();));
+}
+
 /// Replaces each `emit { node: v, o: w, … }` with the call that emits its values: the node's own, `node`, and its
 /// outputs' (spec §3.6, §3.7 rule 2).
 pub(super) struct LowerEmit<'a> {
@@ -137,7 +149,8 @@ impl VisitMut for LowerEmit<'_> {
         }
         // One write of every value it names, together (spec §3.7 rule 2, §6.1).
         let lithia: TokenStream = crate::krate::lithia_at(syn::spanned::Spanned::span(&lit.path));
-        *expr = syn::parse_quote!({ #lithia::__private::emit([#(#calls),*]); });
+        let run: Ident = run_token();
+        *expr = syn::parse_quote!({ #lithia::__private::emit(#run, [#(#calls),*]); });
     }
 }
 
@@ -489,6 +502,9 @@ pub(super) fn expand_source_host(
     lower.visit_block_mut(&mut body);
     if let Some(errors) = lower.errors {
         return Err(errors);
+    }
+    if EmitScan::of_block(block).first.is_some() {
+        bind_run(&mut body.stmts);
     }
     let tokens: TokenStream = out_tokens(outputs);
     let decls: TokenStream = declarations(outputs, &never, false);

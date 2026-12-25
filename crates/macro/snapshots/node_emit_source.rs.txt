@@ -19,9 +19,10 @@
     let __lithia_out_node = :: lithia :: __private :: OutputIndex :: node () ;
     let __lithia_host = {
         let __lithia_block = async move {
+            let __lithia_run = :: lithia :: __private :: run_of_this_body () ;
             while let Some (x ) = rx . recv () . await {
                 {
-                    :: lithia :: __private :: emit ([:: lithia :: __private :: emitted (__lithia_out_node , x ) ] ) ;
+                    :: lithia :: __private :: emit (__lithia_run , [:: lithia :: __private :: emitted (__lithia_out_node , x ) ] ) ;
                 }
             }
         } ;

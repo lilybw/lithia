@@ -6,7 +6,7 @@
 use crate::captures::CaptureAnalyzer;
 use derived::{expand_derived, param_ident};
 use emitted_pieces::site;
-use hosted::{EmitScan, LowerEmit, OwnValue, emitting_block, expand_fields, expand_source_host};
+use hosted::{EmitScan, LowerEmit, OwnValue, bind_run, emitting_block, expand_fields, expand_source_host};
 use keyed::KeyArg;
 use lithia_parsing::diagnostics;
 use lithia_parsing::hosted::{DepPath, HostForm, OutputSpec};
@@ -179,7 +179,18 @@ fn lower_emits_expr(body: &mut Expr, targets: &EmitTargets<'_>, key: Option<&Key
     }
     let mut lower: LowerEmit<'_> = LowerEmit { outputs: outputs.unwrap_or_default(), host, no_node, errors: None };
     lower.visit_expr_mut(body);
-    lower.errors.map_or(Ok(scan.node), Err)
+    if let Some(errors) = lower.errors {
+        return Err(errors);
+    }
+    match body {
+        Expr::Block(block) if block.attrs.is_empty() && block.label.is_none() => bind_run(&mut block.block.stmts),
+        body => {
+            let mut block: syn::Block = syn::parse_quote!({ #body });
+            bind_run(&mut block.stmts);
+            *body = Expr::Block(syn::ExprBlock { attrs: Vec::new(), label: None, block });
+        }
+    }
+    Ok(scan.node)
 }
 
 /// Records the identifiers a nested `node!` captures from the enclosing body (spec §4.2).

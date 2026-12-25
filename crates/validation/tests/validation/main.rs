@@ -77,6 +77,7 @@ mod cq_first_emit_moves_state;
 mod cr_failure_kept_while_causes_stay;
 mod cs_run_that_emits_nothing_is_a_filter;
 mod ct_block_feeds_its_own_node;
+mod cu_emit_carried_out_of_its_body;
 mod d_optimistic_async;
 mod e_panic_and_resilience;
 mod f_ghosts_and_views;

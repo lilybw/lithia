@@ -291,3 +291,136 @@ async fn an_emit_whose_second_comparison_panics_lands_none_of_its_outputs() {
     assert_eq!(*host.node.state().get(), State::Failed);
     assert_eq!((*host.first.get(), *host.then.get()), (1, 1), "the first output did not land alone");
 }
+
+/// What `run` panics with.
+fn panics(run: impl FnOnce()) -> String {
+    let panic: Box<dyn std::any::Any + Send> =
+        std::panic::catch_unwind(std::panic::AssertUnwindSafe(run)).expect_err("it panics");
+    *panic.downcast::<String>().expect("a formatted panic")
+}
+
+/// Whether `message` refuses an emit written in the body at `written` that ran `ran`.
+fn refuses(message: &str, written: &lithia::Site, ran: &str) -> bool {
+    message.starts_with(&format!("lithia: an `emit` written in the body at {written} ran {ran};"))
+}
+
+/// An emit a closure carries into another node's body is refused, naming both, whatever that body emits: neither an
+/// output of the same index nor its own value takes it, and it is not lost where that body has no such output
+/// (spec §3.6).
+#[lithia::test]
+async fn an_emit_carried_into_another_body_is_refused_and_changes_neither_node() {
+    let refused: Arc<Mutex<Vec<(&str, String)>>> = Arc::default();
+    let inners: Arc<Mutex<Vec<(u32, u32)>>> = Arc::default();
+    let sites: Arc<Mutex<Vec<lithia::Site>>> = Arc::default();
+    let n: SourceHandle<u32> = node!(1);
+    let outer = node!(|n| (first: u32, second: u32) {
+        let own = |v: u32| emit { node: v };
+        let first = |v: u32| emit { first: v };
+        let second = |v: u32| emit { second: v };
+        let seven: u32 = *n.get() + 6;
+        let note = |what: &'static str, message: String| refused.lock().unwrap().push((what, message));
+        let inner = node!((only: u32) {
+            emit { only: 1, node: 2u32 };
+            note("an output of the same index", panics(|| first(seven)));
+            note("its own value", panics(|| own(seven)));
+            note("an output it has not", panics(|| second(seven)));
+        });
+        inners.lock().unwrap().push((*inner.node.get(), *inner.only.get()));
+        sites.lock().unwrap().push(*inner.node.site());
+        // Called in the body they are written in, they write its node.
+        own(3);
+        first(4);
+        second(5);
+    });
+    lithia::testing::settled(&outer).await;
+    let inner: lithia::Site = sites.lock().unwrap()[0];
+    let refused: Vec<(&str, String)> = std::mem::take(&mut *refused.lock().unwrap());
+    assert_eq!(refused.len(), 3);
+    for (what, message) in &refused {
+        assert!(refuses(message, outer.node.site(), &format!("inside the body at {inner}")), "{what}: {message}");
+    }
+    assert_eq!(*inners.lock().unwrap(), [(2, 1)], "the inner node holds what its own body emitted");
+    assert_eq!((*outer.node.get(), *outer.first.get(), *outer.second.get()), (3, 4, 5));
+}
+
+/// What a body leaves for others to call.
+type Carried = Arc<Mutex<Option<Arc<dyn Fn(u32) + Send + Sync>>>>;
+
+/// What calling what `carried` holds with `value` panics with.
+fn panics_carried(carried: &Carried, value: u32) -> String {
+    let emit_late: Arc<dyn Fn(u32) + Send + Sync> =
+        carried.lock().unwrap().clone().expect("a body carried an emit out");
+    panics(|| emit_late(value))
+}
+
+/// An emit called once its run is over is refused: by a later run of the node, by the body of a node that emits
+/// nothing, by a task the body spawned and by code outside every body (spec §3.6).
+#[lithia::test]
+async fn an_emit_carried_out_of_its_run_is_refused_wherever_it_is_called() {
+    let n: SourceHandle<u32> = node!(1);
+    let carried: Carried = Arc::default();
+    let refused: Arc<Mutex<Vec<String>>> = Arc::default();
+    let spawned: Arc<Mutex<Option<tokio::task::JoinHandle<()>>>> = Arc::default();
+    let b: DerivedHandle<u32> = node!(|n| {
+        if *n.get() == 1 {
+            *carried.lock().unwrap() = Some(Arc::new(move |v: u32| emit { node: v }));
+            *spawned.lock().unwrap() = Some(tokio::spawn(async move { emit { node: 40 } }));
+        } else {
+            refused.lock().unwrap().push(panics_carried(carried, 41));
+        }
+        emit { node: *n.get() };
+    });
+    lithia::testing::settled(&b).await;
+    let task: tokio::task::JoinHandle<()> = spawned.lock().unwrap().take().expect("the first run spawned it");
+    let panic: String = *task.await.expect_err("refused").into_panic().downcast::<String>().expect("a message");
+    assert!(refuses(&panic, b.node.site(), "outside any body"), "{panic}");
+    let message: String = panics_carried(&carried, 42);
+    assert!(refuses(&message, b.node.site(), "outside any body"), "{message}");
+    let calls: DerivedHandle<()> = node!(|n| {
+        let _ = n.get();
+        refused.lock().unwrap().push(panics_carried(carried, 43));
+    });
+    lithia::testing::settled(&calls).await;
+    let message: String = refused.lock().unwrap().remove(0);
+    assert!(refuses(&message, b.node.site(), &format!("inside the body at {}", calls.node.site())), "{message}");
+    lithia::dispose(&calls);
+    n.set(2);
+    lithia::testing::settled(&b).await;
+    let message: String = refused.lock().unwrap().remove(0);
+    assert!(refuses(&message, b.node.site(), "in a later run of it"), "{message}");
+    assert_eq!(*b.get(), 2);
+}
+
+/// Hands its tokens on, as they are and as an expression.
+macro_rules! hands_on {
+    ({ $($body:tt)* }) => { $($body)* };
+    ($value:expr) => { $value };
+}
+
+/// An emit in a macro's arguments, however deep, writes the node whose body it is written in, and so does one in the
+/// body of a node made there: each finds the run its own body binds (spec §3.6).
+#[lithia::test]
+async fn an_emit_inside_macros_writes_the_node_of_the_body_it_is_written_in() {
+    let n: SourceHandle<u32> = node!(1);
+    let made: Arc<Mutex<Vec<u32>>> = Arc::default();
+    let b = node!(|n| (selected: u32, traced: u32, handed: u32, asserted: u32) {
+        let value: u32 = *n.get();
+        tokio::select! {
+            _ = std::future::ready(()) => emit { selected: value + 1 },
+        }
+        tracing::error!(target: "none", "{}", { emit { traced: value + 2 }; value });
+        hands_on!({ hands_on!(emit { handed: value + 3 }); });
+        assert!({
+            let inner = node!((traced: u32) { hands_on!(emit { traced: value + 10 }); value + 11 });
+            made.lock().unwrap().extend([*inner.traced.get(), *inner.node.get()]);
+            emit { asserted: value + 4 };
+            true
+        });
+        std::future::ready(()).await;
+        hands_on!({ emit { node: value + 5 } });
+    });
+    lithia::testing::settled(&b).await;
+    assert_eq!((*b.selected.get(), *b.handed.get(), *b.asserted.get(), *b.node.get()), (2, 4, 5, 6));
+    assert_eq!(*made.lock().unwrap(), [11, 12]);
+    let _ = b.traced.get(); // written only where a subscriber takes the event
+}

@@ -87,14 +87,19 @@ async fn disposing_a_host_node_ends_its_outputs_streams_and_drops_their_values()
     assert!(dropped.load(Ordering::SeqCst), "the output's value outlived its host-node's disposal");
 }
 
-/// `emit` works only while a host-node's body is polled or called, also on a thread that ran one before.
+/// An emit carried out of a creation run is refused once that has ended, also on the thread that ran it (spec §3.6).
 #[lithia::test]
 async fn emit_outside_a_body_panics_after_a_body_ran_on_the_thread() {
-    let _host = node!((x { init: 0u32 }) { emit { x: 1 }; });
-    let outside: Result<(), Box<dyn std::any::Any + Send>> = std::panic::catch_unwind(|| {
-        lithia::__private::emit([lithia::__private::emitted(lithia::__private::OutputIndex::<u32>::new(0), 3)]);
+    let mut carried: Option<Box<dyn Fn()>> = None;
+    let host = node!((x { init: 0u32 }) {
+        emit { x: 1 };
+        carried = Some(Box::new(move || emit { x: 3 }));
     });
+    let emit_late: Box<dyn Fn()> = carried.expect("the body ran");
+    let outside: Result<(), Box<dyn std::any::Any + Send>> =
+        std::panic::catch_unwind(std::panic::AssertUnwindSafe(emit_late));
     assert!(outside.is_err(), "an emit outside every body was collected by a body that had ended");
+    assert_eq!(*host.x.get(), 1);
 }
 
 /// Emits of an output past the sixty-fourth are all kept: the last of a body's emits is the one that lands.

@@ -370,25 +370,6 @@ async fn children_see_a_superseded_runs_emit_though_the_next_run_emits_nothing()
     assert_eq!((*b.get(), seen.lock().unwrap().last().copied()), (7, Some(7)));
 }
 
-/// An emit called inside another node's body, by a closure of the body that writes it, has no node to land in: it fails
-/// the run rather than be lost.
-#[lithia::test]
-async fn a_node_emit_inside_another_nodes_creation_fails_loudly() {
-    let n: SourceHandle<u32> = node!(1);
-    let b: DerivedHandle<u32> = node!(|n| {
-        let send = |v: u32| emit { node: v };
-        let inner = node!((a: u32) {
-            emit { a: 1 };
-            send(*n.get());
-        });
-        drop(inner);
-    });
-    lithia::testing::settled(&b).await;
-    let error: Option<Arc<lithia::Failure>> = (*b.node.error().get()).clone();
-    let message: Option<String> = error.map(|error: Arc<lithia::Failure>| error.message.clone());
-    assert_eq!(message.as_deref(), Some("lithia: `emit` of another body's node"));
-}
-
 #[lithia::test]
 async fn a_source_host_nodes_value_starts_with_what_its_body_emits() {
     // Emitted on every path, or returned: neither `init` nor a default is needed.

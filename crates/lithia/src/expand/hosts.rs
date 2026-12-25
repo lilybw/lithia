@@ -112,7 +112,7 @@ where
     let outputs: OutputCells = outputs_of(outputs());
     // Its emits land in the outputs' cells as they are made, before the node exists (spec §3.7 rule 4).
     let own: K = {
-        let _sink: EmitCollector = EmitCollector::creation(outputs.clone(), None);
+        let _sink: EmitCollector = EmitCollector::creation(site, outputs.clone(), None);
         body()
     };
     source_host_node(site, own, outputs, options, default_comparator)

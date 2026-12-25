@@ -17,6 +17,7 @@ use crate::engine::context::{BatchTarget, Frame};
 use crate::engine::exec::fast_path::BackToBackRuns;
 use crate::engine::graph::identity::Identity;
 use crate::engine::graph::ids::{AtomicBitsCell, RunId, Stamp};
+use crate::engine::graph::landing::RunComparator;
 use crate::engine::graph::node::{BodyAndComparator, BodyCode, BodySlot, BoxFut, NodeRef, SyncFn, WeakNodeRef};
 use crate::engine::graph::parts::BodyAndValue;
 use crate::engine::graph::propagation_window::PropagationWindowTokens;
@@ -24,7 +25,7 @@ use crate::engine::protocol::after_unlock::AfterUnlock;
 use crate::engine::protocol::batch::Batch;
 use crate::engine::protocol::lifecycle::{PollOutcome, RunEnd};
 use crate::engine::run::control::RunControl;
-use crate::engine::run::emit::{EmitCollector, OwnValueEmits, returned};
+use crate::engine::run::emit::{EmitCollector, returned};
 use crate::engine::sync::MutexGuard;
 use crate::engine::{context, protocol};
 
@@ -289,10 +290,11 @@ fn poll_body<K: NodeValue>(
     context::entered(frame, || {
         // A body's emits are writes, each committed as it is made; one of its node's own value is compared as the value
         // it returns is, by the comparator the run started with (spec §3.6, §3.7 rule 2, §6.1).
-        let own_value: OwnValueEmits =
-            if emits_node { OwnValueEmits::ComparedBy(std::rc::Rc::new(equals.cloned())) } else { OwnValueEmits::No };
-        let sink: Option<EmitCollector> =
-            (emits_node || node.has_outputs()).then(|| EmitCollector::run(node.clone(), control.clone(), own_value));
+        let sink: Option<EmitCollector> = (emits_node || node.has_outputs()).then(|| {
+            let own_value: Option<RunComparator> =
+                emits_node.then(|| -> RunComparator { std::rc::Rc::new(equals.cloned()) });
+            EmitCollector::run(node.clone(), control.clone(), own_value)
+        });
         let polled: Result<Polled<K>, PanicPayload> = {
             let _paused: crate::engine::exec::fast_path::FastPathPaused = crate::engine::exec::fast_path::pause();
             // A panic in the body ends the run and fails its node (spec §9.1).

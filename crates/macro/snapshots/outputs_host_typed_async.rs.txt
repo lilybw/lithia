@@ -26,8 +26,9 @@
         let __lithia_caps = :: std :: sync :: Arc :: clone (& __lithia_caps ) ;
         :: lithia :: __private :: output :: < u64 , _ > (async move {
             # [allow (unused_variables , clippy :: shadow_reuse , clippy :: shadow_same , clippy :: shadow_unrelated ) ] let (n , ) = & * __lithia_caps ;
+            let __lithia_run = :: lithia :: __private :: run_of_this_body () ;
             {
-                :: lithia :: __private :: emit ([:: lithia :: __private :: emitted (__lithia_out_0 , * n . get () % 10 ) ] ) ;
+                :: lithia :: __private :: emit (__lithia_run , [:: lithia :: __private :: emitted (__lithia_out_0 , * n . get () % 10 ) ] ) ;
             } ;
             {
                 let __lithia_typed : u64 = u64 :: from (* n . get () ) ;

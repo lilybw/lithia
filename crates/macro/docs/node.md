@@ -64,6 +64,8 @@ let large: DerivedHandle<u32> = node!(|count| if count.get() > 9 { emit { node: 
 - `emit { node: value }` writes the node's own value, anywhere in a body and any number of times: a write, visible at
   once, so one before an `.await` lands while the run waits there. A returned value is short for that emit as the
   body's last act, and a body may do both; one that returns `()` and emits no `node` makes an effect.
+- An emit writes the node of the body it is written in, from a closure or a macro there too. Carried out of that body's
+  run, as by a closure another body calls or a task it spawned, it panics.
 - A run that emits nothing leaves the value as it was, and nothing downstream runs. A derived node starts with `init`,
   or its type's default, until its body emits it a value.
 - A body is async by what it does, with or without `async`: one that `.await`s (a `select!` or `join!` too) or is an

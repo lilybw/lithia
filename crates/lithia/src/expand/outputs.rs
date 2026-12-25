@@ -11,6 +11,7 @@ use crate::NodeValue;
 use crate::access::sub_nodes::SubNode;
 use crate::api::options::Options;
 use crate::engine::graph::outputs::{AnyOutput, AnyValue, Emit, OutputCell, OutputCells};
+use crate::engine::run::emit::RunOfBody;
 use crate::expand::options::PickDefaultComparator;
 
 /// What a body emits: an output of its node, by its index among the outputs, or its node's own value; `T` is the
@@ -89,11 +90,11 @@ pub fn emitted<T: NodeValue>(out: OutputIndex<T>, value: T) -> Emitted {
     Emitted(out.index(), Arc::new(value))
 }
 
-/// Commits one `emit { … }`, the values it names together, to the node whose body is running: a write, visible at
-/// once (spec §3.6, §3.7 rule 2, §6.1). `emit([emitted(OutputIndex::<u32>::new(0), 3)]);`
+/// Commits one `emit { … }`, the values it names together, to the node of the run `written_in`, whose body it is written
+/// in: a write, visible at once (spec §3.6, §3.7 rule 2, §6.1). `emit(run, [emitted(OutputIndex::<u32>::new(0), 3)]);`
 #[doc(hidden)]
 #[track_caller]
-pub fn emit<const N: usize>(emits: [Emitted; N]) {
+pub fn emit<const N: usize>(written_in: RunOfBody, emits: [Emitted; N]) {
     let mut own: Option<AnyValue> = None;
     let mut outputs: Vec<Emit> = Vec::with_capacity(N);
     for Emitted(index, value) in emits {
@@ -102,7 +103,7 @@ pub fn emit<const N: usize>(emits: [Emitted; N]) {
             None => own = Some(value),
         }
     }
-    crate::engine::run::emit::emit(own, outputs);
+    crate::engine::run::emit::emit(written_in, own, outputs);
 }
 
 #[cfg(test)]

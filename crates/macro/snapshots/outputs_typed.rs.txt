@@ -25,8 +25,9 @@
     let __lithia_host = {
         let __lithia_body = :: lithia :: __private :: as_fn_body (move || {
             # [allow (unused_variables , clippy :: shadow_reuse , clippy :: shadow_same , clippy :: shadow_unrelated ) ] let n = & n ;
+            let __lithia_run = :: lithia :: __private :: run_of_this_body () ;
             {
-                :: lithia :: __private :: emit ([:: lithia :: __private :: emitted (__lithia_out_0 , {
+                :: lithia :: __private :: emit (__lithia_run , [:: lithia :: __private :: emitted (__lithia_out_0 , {
                     let __lithia_typed : u32 = * n . get () % 10 ;
                     __lithia_typed
                 } ) , :: lithia :: __private :: emitted (__lithia_out_1 , * n . get () / 10 ) ] ) ;

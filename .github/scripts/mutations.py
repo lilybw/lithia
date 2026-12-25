@@ -1488,10 +1488,8 @@ MUTATIONS: list[Mutation] = [
         "E13", "An emit comparing each output as it lands, so a comparator that panics leaves the ones before it landed "
         "(spec §3.7 rule 2)",
         "crates/lithia/src/engine/graph/outputs.rs",
-        "            outputs.get(emit.index as usize).is_some_and(|cell: &Arc<dyn AnyOutput>| cell.differs_any(&emit.value))\n"
-        "        })\n        .collect()\n",
-        "            (emit.index as usize) < outputs.len()\n"
-        "        })\n        .collect()\n",
+        "outputs[emit.index as usize].differs_any(&emit.value)).collect()\n",
+        "(emit.index as usize) < outputs.len()).collect()\n",
         "edge", "an_emit_whose_second_comparison_panics_lands_none_of_its_outputs",
         more=((
             "    for (emit, differs) in emits.drain(..).zip(differs) {\n        if differs {\n",
@@ -1573,11 +1571,19 @@ MUTATIONS: list[Mutation] = [
         "macro", "forms_with_outputs_parse_and_expand",
     ),
     Mutation(
-        "O7", "An emit of a node's own value inside another node's creation run lost without a word",
+        "O7", "An emit landing in whatever body is polled, not refused where another body, or a later run, carried it "
+        "off (spec §3.6)",
         "crates/lithia/src/engine/run/emit.rs",
-        "            assert!(own.is_none() || own_cell.is_some(), \"{ANOTHER_BODYS_NODE}\");\n",
-        "",
-        "edge", "a_node_emit_inside_another_nodes_creation_fails_loudly",
+        "        self.node == other.node && self.run == other.run\n",
+        "        self.node == other.node || self.run == other.run || true\n",
+        "edge", "an_emit_carried_into_another_body_is_refused_and_changes_neither_node",
+    ),
+    Mutation(
+        "O12", "An emit taken for its node's current run though a run before it carried it off (spec §3.6)",
+        "crates/lithia/src/engine/run/emit.rs",
+        "        self.node == other.node && self.run == other.run\n",
+        "        self.node == other.node && (self.run == other.run || true)\n",
+        "edge", "an_emit_carried_out_of_its_run_is_refused_wherever_it_is_called",
     ),
     Mutation(
         "O8", "The value a body that emits `node` ends with not taken as the node's written type, so it does not coerce "

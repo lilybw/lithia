@@ -22,11 +22,6 @@ None.
 ## Follows from the design, not seen
 
 - A cut writer's rerun and a host-node's outputs: design spec §14.
-- An emit goes to the body running on the thread, not to the one it is written in. A closure of one body that emits,
-  called inside another node's body, as a source host-node's made in the first is, emits into that node: an output of
-  the same index, or the node's own value where that body emits its own, takes the value if the types agree. If they
-  do not, the emit panics and fails the run, as it does for an own value where that body emits none; an output's
-  emit is lost where that node has no output of its index.
 - rust-analyzer expands a macro again only when its call changes or the server reloads, and `types!()` has no
   input to change. A type a new `let pos: Pos = node!(…)` names stays unresolved in the editor, and the names
   and node paths a hover shows stay as they were, until the call itself is edited or the server restarts
