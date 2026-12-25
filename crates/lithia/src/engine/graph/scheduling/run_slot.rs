@@ -38,10 +38,10 @@ pub(crate) struct RunSlot {
     pub(crate) protected: bool,
 }
 
-/// Merges `incoming` into `list`, keeping one record per propagation window.
 /// The propagation windows a run or a handover serves; mostly one, inline.
 pub(crate) type ServedList = smallvec::SmallVec<[ServedPropagationWindow; 1]>;
 
+/// Merges `incoming` into `list`, keeping one record per propagation window.
 pub(crate) fn merge_served(list: &mut ServedList, incoming: ServedPropagationWindow) {
     match list.iter_mut().find(|s: &&mut ServedPropagationWindow| s.window.id == incoming.window.id) {
         Some(existing) => {

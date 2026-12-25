@@ -195,8 +195,8 @@ fn write_items<Items, Compared, Landed>(
     landed
 }
 
-/// Commits `own`, with the comparator it is compared by, and `emits` of `run` to `node` as one write, unless the run was
-/// superseded (spec §3.6, §3.7 rule 2).
+/// Commits `own`, with the comparator it is compared by, and `emits` of `run` to `node` as one write, unless the run
+/// was superseded (spec §3.6, §3.7 rule 2).
 fn commit(node: &NodeRef, run: &RunControl, own: Option<(AnyValue, RunComparator)>, emits: Emits) {
     let header: &Header = node.header();
     let (own, equals): (Option<AnyValue>, Option<RunComparator>) = own.unzip();
