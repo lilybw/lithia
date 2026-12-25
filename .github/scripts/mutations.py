@@ -11,7 +11,11 @@ A file's time in the copy is therefore the time it last changed there, by an edi
 or taken back, which is what cargo compares its builds with: a build of an earlier mutation is never
 taken for a build of the code as it stands.
 
-Usage: mutations.py [--list] [ID ...]. Exits 1 if a mutation that should be caught is not.
+Usage: mutations.py [--list | --check] [ID ...]. Exits 1 if a mutation that should be caught is not.
+
+`--check` only looks for each mutation's code. `--compiles [--all | ID ...]` makes each mutation and runs `cargo check`
+on the crates it edits, with no tests run, and exits 1 if one does not compile: the ones given, every one with
+`--all`, and else each in a file that differs from the merge base with `origin/research-and-development`.
 """
 
 from __future__ import annotations
@@ -21,11 +25,17 @@ import os
 import shutil
 import subprocess
 import sys
+import tomllib
+from collections.abc import Iterator
+from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
 
 ROOT: Path = Path(__file__).resolve().parents[2]
 LOOM: dict[str, str] = {"RUSTFLAGS": "--cfg lithia_loom", "LOOM_MAX_PREEMPTIONS": "3"}
+# What `--compiles` with no id takes a file's change against.
+DEVELOPMENT_BRANCH: str = "origin/research-and-development"
+NOT_FOUND: str = "STALE: the code to mutate is not found exactly once"
 
 
 @dataclass(frozen=True)
@@ -531,7 +541,10 @@ MUTATIONS: list[Mutation] = [
         "P3", "A sub-node reader recovering from its parents' failure rerunning for a change of a sub-node it does not read",
         "crates/lithia/src/engine/protocol/propagate.rs",
         "                .any(|edge: &Edge| parent.sub_node_stamp(edge.sub_node) > ran_at)\n",
-        "                .any(|_: &Edge| parent.version.load(Ordering::SeqCst).max(parent.stamps.stabilized_stamp()) > ran_at)\n",
+        "                .any(|_: &Edge| {\n"
+        "                    let version: Stamp = parent.visible_state().version.load(Ordering::SeqCst);\n"
+        "                    version.max(parent.visible_state().stamps.stabilized_stamp()) > ran_at\n"
+        "                })\n",
         "edge", "a_recovered_child_ignores_changes_to_sub_nodes_it_does_not_read",
     ),
     Mutation(
@@ -645,7 +658,9 @@ MUTATIONS: list[Mutation] = [
         "is never stabilized, and is not rerun when the run ends as it began (spec §3.4)",
         "crates/lithia/src/engine/graph/flicker.rs",
         "        Stabilized::state_of(self.stamps.last_stabilized_kind())\n",
-        "        Stabilized::state_of(self.stabilized_kind(self.phase() | phase::STABILIZED_PENDING))\n",
+        "        let bits: u32 = self.phase() | phase::STABILIZED_PENDING;\n"
+        "        let read: u8 = self.stamps.last_stabilized_kind();\n"
+        "        Stabilized::state_of(if bits & phase::GHOST != 0 { read } else { stabilized_kind(Ghost::Fail, bits) })\n",
         "loom", "a_reader_of_an_outputs_state_reads_its_hosts_stabilized_state",
     ),
     Mutation(
@@ -1978,29 +1993,49 @@ SUITES: dict[str, list[str]] = {
 }
 
 
-def run(mutation: Mutation, copy: Path, target: Path) -> str:
-    """Applies `mutation` in `copy`, runs its suite, restores its files; returns the outcome."""
+@contextmanager
+def applied(mutation: Mutation, copy: Path) -> Iterator[bool]:
+    """Makes `mutation` in `copy` while the block runs; False, and no change, if its code is not found exactly once."""
     originals: dict[Path, str] = {}
     mutated: dict[Path, str] = {}
+    found: bool = True
     for file, replacements in mutation.edits().items():
         path: Path = copy / file
         originals[path] = mutated[path] = path.read_text()
         for old, new in replacements:
-            if originals[path].count(old) != 1:
-                return "STALE: the code to mutate is not found exactly once"
+            found = found and originals[path].count(old) == 1
             mutated[path] = mutated[path].replace(old, new)
+    if not found:
+        yield False
+        return
     try:
         for path, text in mutated.items():
             path.write_text(text)
-        loom: bool = mutation.suite == "loom"
-        env: dict[str, str] = dict(os.environ)
-        env["CARGO_TARGET_DIR"] = str(target / ("loom" if loom else "test"))
-        if loom:
-            env.update(LOOM)
+        yield True
+    finally:
+        for path, text in originals.items():
+            path.write_text(text)
+
+
+def environment(mutation: Mutation, target: Path) -> dict[str, str]:
+    """The environment `mutation` is built in: its suite's cfg, and the target directory for that cfg."""
+    loom: bool = mutation.suite == "loom"
+    env: dict[str, str] = dict(os.environ)
+    env["CARGO_TARGET_DIR"] = str(target / ("loom" if loom else "test"))
+    if loom:
+        env.update(LOOM)
+    return env
+
+
+def run(mutation: Mutation, copy: Path, target: Path) -> str:
+    """Applies `mutation` in `copy`, runs its suite, restores its files; returns the outcome."""
+    with applied(mutation, copy) as found:
+        if not found:
+            return NOT_FOUND
         args: list[str] = ["cargo", "test", "--locked", *SUITES[mutation.suite], "--", mutation.test]
         try:
             proc: subprocess.CompletedProcess[str] = subprocess.run(
-                args, cwd=copy, env=env, capture_output=True, text=True, timeout=3600
+                args, cwd=copy, env=environment(mutation, target), capture_output=True, text=True, timeout=3600
             )
         except subprocess.TimeoutExpired:
             return "caught (timed out)"
@@ -2009,9 +2044,86 @@ def run(mutation: Mutation, copy: Path, target: Path) -> str:
             return "COMPILE ERROR"
         failed: bool = proc.returncode != 0 and ("FAILED" in out or "panicked" in out)
         return "caught" if failed else "not caught" if proc.returncode == 0 else f"ERROR (exit {proc.returncode})"
-    finally:
-        for path, text in originals.items():
-            path.write_text(text)
+
+
+def package_of(file: str) -> str:
+    """The name of the package whose folder under `crates/` holds `file`."""
+    manifest: Path = ROOT.joinpath(*Path(file).parts[:2], "Cargo.toml")
+    name: str = tomllib.loads(manifest.read_text())["package"]["name"]
+    return name
+
+
+def compile_errors(mutation: Mutation, copy: Path, target: Path) -> list[str]:
+    """What stops `mutation` from compiling, empty if nothing does: `cargo check` of every target of its crates."""
+    with applied(mutation, copy) as found:
+        if not found:
+            return [NOT_FOUND]
+        packages: list[str] = sorted({package_of(file) for file in mutation.edits()})
+        args: list[str] = ["cargo", "check", "--locked", "--all-targets", "--all-features"]
+        for package in packages:
+            args += ["-p", package]
+        proc: subprocess.CompletedProcess[str] = subprocess.run(
+            args, cwd=copy, env=environment(mutation, target), capture_output=True, text=True
+        )
+        if proc.returncode == 0:
+            return []
+        lines: list[str] = proc.stderr.splitlines()
+        errors: list[str] = [line for line in lines if line.startswith("error") or line.lstrip().startswith("-->")]
+        return errors[:6] or lines[-6:]
+
+
+def changed_files() -> set[str]:
+    """The files that differ from the merge base with the development branch, uncommitted and new ones included."""
+    def git(*args: str) -> str:
+        return subprocess.run(["git", *args], cwd=ROOT, stdout=subprocess.PIPE, text=True, check=True).stdout
+
+    base: str = git("merge-base", "HEAD", DEVELOPMENT_BRANCH).strip()
+    new: str = git("ls-files", "--others", "--exclude-standard")
+    return set(git("diff", "--name-only", base).splitlines()) | set(new.splitlines())
+
+
+@contextmanager
+def workspace_copy() -> Iterator[tuple[Path, Path]]:
+    """The copy mutations are made in, holding the working tree's files, and the target directory beside it."""
+    target: Path = Path(os.environ.get("LITHIA_MUTATIONS_TARGET", str(ROOT / "target" / "mutations"))).resolve()
+    target.mkdir(parents=True, exist_ok=True)
+    # One run at a time owns the copy: a second would build the first's mutation.
+    with open(target / "src.lock", "w") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        copy: Path = target / "src"
+        mirror(copy)
+        yield copy, target
+
+
+def check_compiles(argv: list[str]) -> int:
+    """`--compiles`: reports each chosen mutation that does not compile; 1 if any does not."""
+    ids: set[str] = {arg for arg in argv if arg != "--all"}
+    unknown: set[str] = ids - {m.id for m in MUTATIONS}
+    if unknown:
+        print(f"no kept mutation {', '.join(sorted(unknown))}", file=sys.stderr)
+        return 2
+    chosen: list[Mutation] = [m for m in MUTATIONS if m.id in ids] if ids else MUTATIONS
+    if not argv:
+        try:
+            changed: set[str] = changed_files()
+        except subprocess.CalledProcessError:
+            print(f"no merge base with {DEVELOPMENT_BRANCH}: fetch it, or pass --all or ids", file=sys.stderr)
+            return 1
+        chosen = [m for m in MUTATIONS if changed & set(m.edits())]
+    broken: list[str] = []
+    if chosen:
+        with workspace_copy() as (copy, target):
+            for mutation in chosen:
+                errors: list[str] = compile_errors(mutation, copy, target)
+                if errors:
+                    broken.append(mutation.id)
+                    print(f"FAIL {mutation.id} does not compile: {mutation.what}", flush=True)
+                    print("".join(f"     {line}\n" for line in errors), end="", flush=True)
+                else:
+                    print(f"ok   {mutation.id} compiles", flush=True)
+    print(f"{len(chosen) - len(broken)} of {len(chosen)} kept mutations compile"
+          + (f"; not {', '.join(broken)}" if broken else ""))
+    return 1 if broken else 0
 
 
 def mirror(copy: Path) -> None:
@@ -2068,19 +2180,15 @@ def main(argv: list[str]) -> int:
         for problem in problems:
             print(f"stale mutation {problem}")
         return 1 if problems else 0
+    if "--compiles" in argv:
+        return check_compiles([arg for arg in argv if arg != "--compiles"])
     if "--list" in argv:
         for mutation in MUTATIONS:
             print(f"{mutation.id}  {mutation.what}")
         return 0
     chosen: list[Mutation] = [m for m in MUTATIONS if not argv or m.id in argv]
     failed: bool = False
-    target: Path = Path(os.environ.get("LITHIA_MUTATIONS_TARGET", str(ROOT / "target" / "mutations"))).resolve()
-    target.mkdir(parents=True, exist_ok=True)
-    # One run at a time owns the copy: a second would build the first's mutation.
-    with open(target / "src.lock", "w") as lock:
-        fcntl.flock(lock, fcntl.LOCK_EX)
-        copy: Path = target / "src"
-        mirror(copy)
+    with workspace_copy() as (copy, target):
         for mutation in chosen:
             outcome: str = run(mutation, copy, target)
             expected: str = "caught" if mutation.caught else "not caught"
@@ -2088,6 +2196,7 @@ def main(argv: list[str]) -> int:
             failed |= not ok
             print(f"{'ok  ' if ok else 'FAIL'} {mutation.id} {outcome}: {mutation.what}", flush=True)
     return 1 if failed else 0
+
 
 if __name__ == "__main__":
     sys.exit(main(sys.argv[1:]))

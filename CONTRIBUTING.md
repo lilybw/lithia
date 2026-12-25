@@ -127,6 +127,7 @@ python3 .github/scripts/tlc.py MCReturn  # one TLA+ model, against its recorded 
 python3 .github/scripts/tlc.py --tier quick --jobs 2  # every model in minutes, the larger to a depth bound
 python3 .github/scripts/check.py full    # fmt, clippy, rustdoc, tests and loom, one line per step
 .github/scripts/mutations.py    # each kept mutation must fail the test named for it (docs/VERIFICATION.md)
+.github/scripts/mutations.py --compiles  # those in changed files still compile; --all for every one
 .github/scripts/stress.sh 100 50 50  # every test binary 100 times in release, 50 in debug, 50 on one core
 python3 .github/scripts/site.py snapshot --version 0.0.0 --out target/site-snapshot  # needs pandoc and npx
 python3 .github/scripts/mutants.py crates/lithia/src/api/free.rs  # cargo-mutants in place on a few files
