@@ -33,6 +33,20 @@ pub(crate) type FieldPath = Vec<Ident>;
 /// The names bound in one block scope.
 type Bindings = HashSet<String>;
 
+/// How the analysis read a macro's arguments: which string of theirs it scanned for inline names, and whether it
+/// reads the macros they call (spec §4.2).
+#[derive(Clone, Copy)]
+enum ArgumentReading {
+    /// As tokens alone: no string in them is scanned, and no macro they call is read.
+    Tokens,
+    /// As code, with no format string of their own.
+    Code,
+    /// As code whose format string is the argument at this place.
+    CodeFormattingAt(usize),
+    /// As code whose format string is the first argument that is a string literal, if there is one.
+    CodeFormattingFirstString,
+}
+
 /// Collects free, lowercase identifiers in expression position, in first-use order.
 #[derive(Default)]
 pub(crate) struct CaptureAnalyzer {
@@ -449,35 +463,39 @@ impl CaptureAnalyzer {
         }
     }
 
-    /// Visits a macro's arguments as the analysis reads that macro's.
-    fn mac_arguments(&mut self, mac: &Macro) {
+    /// Visits a macro's arguments as the analysis reads that macro's, and returns how it read them.
+    fn mac_arguments(&mut self, mac: &Macro) -> ArgumentReading {
         let found: Option<&KnownMacro> = known(&mac.path);
-        let read: bool = match macro_name(&mac.path).as_str() {
-            _ if is_node_macro(&mac.path) => match syn::parse2::<NodeInput>(mac.tokens.clone()) {
-                Ok(nested) => {
+        let read: Option<ArgumentReading> = match macro_name(&mac.path).as_str() {
+            _ if is_node_macro(&mac.path) => {
+                syn::parse2::<NodeInput>(mac.tokens.clone()).ok().map(|nested: NodeInput| {
                     crate::node::visit_captures(&nested, self);
-                    true
-                }
-                Err(_) => false,
-            },
-            "matches" => self.matches_mac(mac),
-            "select" => self.select_mac(mac),
+                    ArgumentReading::Code
+                })
+            }
+            "matches" => self.matches_mac(mac).then_some(ArgumentReading::Code),
+            "select" => self.select_mac(mac).then_some(ArgumentReading::Code),
             _ => match found {
-                Some(KnownMacro { tracing: true, .. }) => self.tracing_mac(mac),
-                Some(KnownMacro { formats_at: Some(at), .. }) => self.format_mac(mac, Some(*at)),
-                _ => false,
+                Some(KnownMacro { tracing: true, .. }) => {
+                    self.tracing_mac(mac).then_some(ArgumentReading::CodeFormattingFirstString)
+                }
+                Some(KnownMacro { formats_at: Some(at), .. }) => {
+                    self.format_mac(mac, Some(*at)).then_some(ArgumentReading::CodeFormattingAt(*at))
+                }
+                _ => None,
             },
         };
-        if read {
-            return;
+        if let Some(reading) = read {
+            return reading;
         }
         if found.is_some_and(|known: &KnownMacro| known.transparent) {
             return self.opaque_mac(mac);
         }
         // Other macros: best effort, and every use inside may write.
         self.opaque += 1;
-        self.opaque_mac(mac);
+        let reading: ArgumentReading = self.opaque_mac(mac);
         self.opaque -= 1;
+        reading
     }
 
     /// Arguments that are expressions, only read, with the format string at `at` (or, when `None`,
@@ -575,22 +593,28 @@ impl CaptureAnalyzer {
         true
     }
 
-    fn opaque_mac(&mut self, mac: &Macro) {
+    fn opaque_mac(&mut self, mac: &Macro) -> ArgumentReading {
         match MacroArguments::read(&mac.tokens) {
             Some(MacroArguments::Expressions(args)) => {
                 args.iter().for_each(|arg: &Expr| self.expr(arg));
                 self.scan_format(&args, None, &HashSet::new());
+                ArgumentReading::CodeFormattingFirstString
             }
             Some(MacroArguments::Repeat(value, _, count)) => {
                 self.expr(&value);
                 self.expr(&count);
+                ArgumentReading::Code
             }
-            Some(MacroArguments::Statements(stmts)) => stmts.iter().for_each(|stmt: &Stmt| self.stmt(stmt)),
+            Some(MacroArguments::Statements(stmts)) => {
+                stmts.iter().for_each(|stmt: &Stmt| self.stmt(stmt));
+                ArgumentReading::Code
+            }
             // Unparsable: every name that could be a variable is taken for one the macro may write.
             None => {
                 self.opaque += 1;
                 self.token_walk(mac.tokens.clone());
                 self.opaque -= 1;
+                ArgumentReading::Tokens
             }
         }
     }

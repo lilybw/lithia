@@ -7,6 +7,13 @@ use std::sync::Arc;
 
 use lithia::{DerivedHandle, NodeValue, SourceHandle, node};
 
+/// A tag before a format string, as a logging macro of a crate's own takes them.
+macro_rules! tagged {
+    ($tag:expr, $($format:tt)*) => {
+        format!("{}: {}", $tag, format_args!($($format)*))
+    };
+}
+
 #[derive(Clone, Debug)]
 struct Scaler {
     factor: u32,
@@ -35,6 +42,13 @@ impl Scaler {
         })
     }
 
+    /// `self` inline in a string a macro lithia does not know reads, and in a formatting macro's in another's.
+    #[allow(clippy::format_in_format_args)] // The nesting is what is tested.
+    fn tag(&self, n: &SourceHandle<u32>) -> DerivedHandle<String> {
+        let n: SourceHandle<u32> = n.clone();
+        node!(|n| tagged!(*n.get(), "{self:?}") + &format!(", {}", format!("{self:?}")))
+    }
+
     fn scale_later(&self, n: &SourceHandle<u32>) -> DerivedHandle<u32> {
         let n: SourceHandle<u32> = n.clone();
         node!(async |n| {
@@ -50,6 +64,14 @@ async fn self_in_a_format_string_is_the_clone_and_nested_items_keep_theirs() {
     let described: DerivedHandle<String> = Scaler { factor: 10 }.describe(&n);
     lithia::testing::settled(&n).await;
     assert_eq!(*described.get(), "Scaler { factor: 10 } 4");
+}
+
+#[lithia::test]
+async fn self_is_renamed_in_every_string_it_is_captured_from() {
+    let n: SourceHandle<u32> = node!(7);
+    let tag: DerivedHandle<String> = Scaler { factor: 3 }.tag(&n);
+    lithia::flush().await;
+    assert_eq!(*tag.get(), "7: Scaler { factor: 3 }, Scaler { factor: 3 }");
 }
 
 #[lithia::test]

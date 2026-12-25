@@ -1955,6 +1955,13 @@ MUTATIONS: list[Mutation] = [
         "        let segment: &TokenTree = trees.get(next).filter(|tree: &&TokenTree| matches!(tree, TokenTree::Ident(_)))?;\n",
         "parsing", "a_keyword_before_a_calls_path_is_no_part_of_it",
     ),
+    Mutation(
+        "N114", "`{self}` not renamed in the first string of a macro lithia does not know, which the captures are "
+        "read from (spec §4.2)", "crates/macro/src/captures/mod.rs",
+        "                ArgumentReading::CodeFormattingFirstString\n            }\n",
+        "                ArgumentReading::Code\n            }\n",
+        "macro", "rewriting_self_renames_each_string_the_captures_are_read_from",
+    ),
 ]
 
 SUITES: dict[str, list[str]] = {
