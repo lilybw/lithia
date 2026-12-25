@@ -6,6 +6,7 @@
 //! and where it awaits.
 
 use proc_macro2::{Delimiter, Group, Spacing, TokenStream, TokenTree};
+use syn::parse::ParseStream;
 use syn::punctuated::Punctuated;
 use syn::{Expr, ExprPath, Ident, PathSegment, Token};
 
@@ -49,6 +50,11 @@ pub fn unparen_all(expr: &Expr) -> &Expr {
         Expr::Paren(paren) => unparen_all(&paren.expr),
         other => other,
     }
+}
+
+/// Whether the input goes on with `name:`, as a field and a labelled group do, and not with `name::`.
+pub fn named_ahead(input: ParseStream<'_>) -> bool {
+    input.peek(Ident) && input.peek2(Token![:]) && !input.peek2(Token![::])
 }
 
 /// `group` holding `tokens` instead, in its delimiters and at its span.

@@ -20,9 +20,7 @@ use super::emitted_pieces::{
     Analysis, analyse, by_reference, capture_take, self_clone, session_begin, session_end, unpack,
 };
 use super::emitting::{node_token, own_token, returned_value_end, returns_nothing};
-use super::hosted::{
-    declarations, declarations_by_kind, never_pending, out_tokens, output_sub_graph, top_stmts, typed_value,
-};
+use super::hosted::{declarations, declarations_by_kind, never_pending, out_tokens, output_sub_graph, typed_value};
 use super::keyed::{KeyArg, detectors, lookup_or_create};
 use super::options::OptionChains;
 use super::reads::DerefReads;
@@ -182,7 +180,8 @@ fn body(
         _ => written.clone(),
     };
     DerefReads::new(&deps.plain_params, paths).visit_expr_mut(&mut body);
-    let never: HashSet<String> = if is_async { HashSet::new() } else { never_pending(&top_stmts(&written)) };
+    let never: HashSet<String> =
+        if is_async { HashSet::new() } else { never_pending(&body_stmts(ungroup_all(&written))) };
     let no_node: Option<&'static str> = target.unit_host().then(|| emit_of_a_unit_host(false));
     let emits_node: bool = lower_emits_expr(&mut body, &EmitTargets { outputs, host, no_node }, key)?;
     let Analysis { names: captured, classes, self_class }: Analysis = analyse(&written);

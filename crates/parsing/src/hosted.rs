@@ -16,7 +16,7 @@ use syn::{Expr, ExprAsync, ExprClosure, Ident, Token, Type, Visibility};
 
 use crate::diagnostics;
 use crate::input::assign_ahead;
-use crate::syntax::combine;
+use crate::syntax::{combine, named_ahead};
 
 /// An error at `name` if it is `node` or `r#node`, which `what`, a field or an output, may not be named.
 fn refuse_reserved(name: &Ident, what: &str) -> Option<syn::Error> {
@@ -146,7 +146,7 @@ impl HostForm {
 
 /// Whether braces hold what only a struct literal can: `name: value` or `..base`.
 fn struct_like(content: &ParseBuffer<'_>) -> bool {
-    (content.peek(Ident) && content.peek2(Token![:]) && !content.peek2(Token![::])) || content.peek(Token![..])
+    named_ahead(content) || content.peek(Token![..])
 }
 
 /// Whether the input starts a closure this parser reads: `|`, `move |`, `async |` or `async move |`.
@@ -181,11 +181,6 @@ fn skip_parens(input: ParseStream<'_>) -> syn::Result<()> {
 pub(super) fn fields_ahead(input: ParseStream<'_>) -> bool {
     let ahead: ParseBuffer<'_> = input.fork();
     ahead.parse::<Visibility>().is_ok() && named_ahead(&ahead)
-}
-
-/// Whether the input starts `name:`, and not `name::`.
-fn named_ahead(input: ParseStream<'_>) -> bool {
-    input.peek(Ident) && input.peek2(Token![:]) && !input.peek2(Token![::])
 }
 
 /// Whether the input continues with `: Type` and then `,`, braces or nothing, as a typed output does.

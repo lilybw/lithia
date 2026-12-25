@@ -18,7 +18,7 @@ use lithia_parsing::layout::{Role, handle_type, role_of, with_option, with_type}
 use lithia_parsing::macros::{is_node_macro, node_call_at};
 use lithia_parsing::names::{module_name, nested_name, nested_shown, pascal};
 use lithia_parsing::site::{Inferred, Naming, field_call};
-use lithia_parsing::syntax::{ExitScan, YieldScan, combine, refuse_yield, regrouped, ungroup_all};
+use lithia_parsing::syntax::{ExitScan, YieldScan, combine, refuse_yield, regrouped};
 
 use super::emitting::{node_token, own_token, returned_value_end, start};
 use super::full_path;
@@ -257,14 +257,6 @@ pub(super) fn never_pending(stmts: &[syn::Stmt]) -> HashSet<String> {
         }
     }
     found
-}
-
-/// The statements of a block body, or none for another expression.
-pub(super) fn top_stmts(body: &Expr) -> Vec<syn::Stmt> {
-    match ungroup_all(body) {
-        Expr::Block(block) => block.block.stmts.clone(),
-        _ => Vec::new(),
-    }
 }
 
 /// Declares each output's token, `Out::new(i)`, before the body that emits to it.
@@ -688,7 +680,9 @@ pub(super) fn nested_path(outer: &syn::Path, field: &Ident) -> Result<TokenStrea
 mod tests {
     use syn::Expr;
 
-    use super::{EmitScan, never_pending, top_stmts};
+    use lithia_parsing::syntax::body_stmts;
+
+    use super::{EmitScan, never_pending};
 
     #[test]
     fn emits_inside_lithias_node_are_its_own_and_inside_another_macro_the_bodys() {
@@ -725,7 +719,7 @@ mod tests {
             .iter()
             .filter_map(|(name, body, expected): &(&str, &str, &[&str])| {
                 let body: Expr = syn::parse_str(body).expect("the body parses");
-                let mut found: Vec<String> = never_pending(&top_stmts(&body)).into_iter().collect();
+                let mut found: Vec<String> = never_pending(&body_stmts(&body)).into_iter().collect();
                 found.sort();
                 (found != *expected).then(|| format!("{name}: got {found:?}, expected {expected:?}"))
             })
