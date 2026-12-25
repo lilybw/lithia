@@ -285,6 +285,11 @@ pub(super) fn whole_propagation_windows_wait(header: &Header, sched: &Scheduling
 /// Fails a node whose resilience gave way to its parents' failures (spec §9.2). A failure that holds again with the
 /// same causes is the same failure: the node keeps it, so its error's readers do not rerun and it is logged once.
 pub(super) fn fail_by_parents(header: &Header, sched: &mut SchedulingState, causes: Causes, work: &mut AfterUnlock) {
+    // Its ready entries settle without a run, a cut rerun's among them: what that rerun was to leave alone is no later
+    // run's, and a derived node's run id, which moves only at a start, would not tell them apart (spec §7.4).
+    if let Some(creations) = sched.creations.as_deref_mut() {
+        creations.cut_rerun_windows.leave_to_no_run();
+    }
     let same = |error: Arc<Failure>| -> bool {
         error.causes.len() == causes.len()
             && error.causes.iter().zip(&causes).all(|(was, is): (&Arc<Failure>, &Arc<Failure>)| Arc::ptr_eq(was, is))

@@ -418,6 +418,34 @@ async fn a_cut_writer_s_rerun_leaves_alone_what_it_wrote() {
     assert_eq!(writes.load(Ordering::SeqCst), 2);
 }
 
+#[lithia::test]
+async fn what_a_cut_rerun_its_parents_failed_was_to_leave_alone_is_no_later_runs() {
+    let x: SourceHandle<i32> = node!(0);
+    let checked: DerivedHandle<i32> = node!(|x| {
+        let value: i32 = *x.get();
+        assert!(value != 2, "the parent refuses {value}");
+        value
+    });
+    let _bump: DerivedHandle<()> = node!(
+        |checked| {
+            let seen: i32 = *checked.get();
+            if seen > 0 {
+                x.set(seen + 1);
+            }
+        },
+        { resilience: NONE }
+    );
+    lithia::flush().await;
+    x.set(1);
+    lithia::flush().await;
+    // It wrote 2, which fails its parent: cut on its own write, its rerun is failed by its parent and never runs.
+    assert_eq!(*x.get(), 2);
+    x.set(5);
+    lithia::flush().await;
+    // A run of its own, not that rerun: it writes 6, and only the rerun this cut brings leaves the 6 alone.
+    assert_eq!(*x.get(), 6);
+}
+
 async fn reads_of_a_join(batches: lithia::batches::Batches) -> Vec<(u32, u32)> {
     let a: SourceHandle<u32> = node!(0);
     let b: SourceHandle<u32> = node!(0);

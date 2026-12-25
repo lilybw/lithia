@@ -221,8 +221,8 @@ MUTATIONS: list[Mutation] = [
         "K13", "What a cut rerun was to leave alone taken by a run it was not left for, as a block that replaced the "
         "one refused, whose writes there are then dropped (spec §7.4, §8)",
         "crates/lithia/src/engine/graph/scheduling/mod.rs",
-        "        (std::mem::take(&mut self.windows), id.follows(self.after))\n",
-        "        (std::mem::take(&mut self.windows), id != self.after)\n",
+        "        (std::mem::take(&mut self.windows), self.after.is_some_and(|after: RunId| id.follows(after)))\n",
+        "        (std::mem::take(&mut self.windows), self.after != Some(id))\n",
         "lib", "what_a_blocks_cut_rerun_was_to_leave_alone_is_no_later_blocks",
     ),
     Mutation(
@@ -249,10 +249,18 @@ MUTATIONS: list[Mutation] = [
             ),
             (
                 "crates/lithia/src/engine/graph/scheduling/mod.rs",
-                "        (std::mem::take(&mut self.windows), id.follows(self.after))\n",
-                "        (std::mem::take(&mut self.windows), id != self.after)\n",
+                "        (std::mem::take(&mut self.windows), self.after.is_some_and(|after: RunId| id.follows(after)))\n",
+                "        (std::mem::take(&mut self.windows), self.after != Some(id))\n",
             ),
         ),
+    ),
+    Mutation(
+        "K16", "What a cut rerun was to leave alone kept when its node's parents fail it instead, and taken by the "
+        "node's next run, whose writes there are lost (spec §7.4, §9.2)",
+        "crates/lithia/src/engine/protocol/propagate.rs",
+        "        creations.cut_rerun_windows.leave_to_no_run();\n",
+        "        let _ = creations;\n",
+        "edge", "what_a_cut_rerun_its_parents_failed_was_to_leave_alone_is_no_later_runs",
     ),
     Mutation(
         "K6", "A refresh delivered after its block started superseding that block's run, whose item is lost",

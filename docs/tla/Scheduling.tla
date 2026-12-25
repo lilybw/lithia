@@ -274,14 +274,14 @@ Solo(s) == \A c \in Desc(s) : Root(c) = s
 (* Node and work records, so Decide and Settle can be composed in one step. *)
 
 NS(n) == [ent |-> ent[n], run |-> run[n], inh |-> inh[n], q |-> queued[n], wd |-> wdef[n],
-          fd |-> failed[n], bp |-> byPar[n], gt |-> gated[n], sk |-> stabilized[n]]
+          fd |-> failed[n], bp |-> byPar[n], gt |-> gated[n], sk |-> stabilized[n], su |-> suppIn[n]]
 WK(p) == [rl |-> rl[p], sp |-> sp[p], hk |-> hk[p], cl |-> cl[p], rs |-> rs[p]]
 SetNS(n, s) ==
     /\ ent' = [ent EXCEPT ![n] = s.ent] /\ run' = [run EXCEPT ![n] = s.run]
     /\ inh' = [inh EXCEPT ![n] = s.inh] /\ queued' = [queued EXCEPT ![n] = s.q]
     /\ wdef' = [wdef EXCEPT ![n] = s.wd] /\ failed' = [failed EXCEPT ![n] = s.fd]
     /\ byPar' = [byPar EXCEPT ![n] = s.bp] /\ gated' = [gated EXCEPT ![n] = s.gt]
-    /\ stabilized' = [stabilized EXCEPT ![n] = s.sk]
+    /\ stabilized' = [stabilized EXCEPT ![n] = s.sk] /\ suppIn' = [suppIn EXCEPT ![n] = s.su]
 SetWK(p, w) ==
     /\ rl' = [rl EXCEPT ![p] = w.rl] /\ sp' = [sp EXCEPT ![p] = w.sp]
     /\ hk' = [hk EXCEPT ![p] = w.hk] /\ cl' = [cl EXCEPT ![p] = w.cl] /\ rs' = [rs EXCEPT ![p] = w.rs]
@@ -394,7 +394,7 @@ Decide(n, e, s, w) ==
     ELSE IF en.cut
     THEN Settle(n, e, s, [w EXCEPT !.hk = @ \cup {[n |-> n, e |-> e, wr |-> en.wr]}])
     ELSE IF GivesWay(n)
-    THEN Settle(n, e, [s EXCEPT !.fd = TRUE, !.bp = TRUE, !.run = Supersede(@)], w)
+    THEN Settle(n, e, [s EXCEPT !.fd = TRUE, !.bp = TRUE, !.su = {}, !.run = Supersede(@)], w)
     ELSE LET force == s.bp /\ \E q \in Parents[n] : SeenVer(n, q) > ranAt[n]
              s0 == IF s.bp /\ ~force THEN [s EXCEPT !.fd = FALSE, !.bp = FALSE] ELSE s
              en0 == [en EXCEPT !.fo = @ \/ force]
@@ -767,9 +767,9 @@ ReleaseStep(p) ==
                 /\ sub' = IF new THEN si[1] ELSE sub
                 /\ UNCHANGED loc
         ELSE /\ SetWKD(p, w0, scope, own)
-             /\ UNCHANGED <<nodeV, own, sub, loc>>
+             /\ UNCHANGED <<nodeV, suppIn, own, sub, loc>>
     /\ UNCHANGED <<timeV, epOn, epPar, settled, wlog, nextE, fr, plan, cd, sd, ev, lifeV, newV>>
-    /\ UNCHANGED <<suppIn, undelivered, hookFree, glitch, uw>>
+    /\ UNCHANGED <<undelivered, hookFree, glitch, uw>>
 
 \* drain's resumes (protocol/after_unlock.rs queue_if_runnable): a gated node with work left is queued again.
 ResumeStep(p) ==
@@ -1109,7 +1109,8 @@ T_Start(p) ==
                   /\ LET w == CloseServed(n, served, WK(p)) IN rl' = [rl EXCEPT ![p] = w.rl] /\ cl' = [cl EXCEPT ![p] = w.cl]
                   /\ stabilized' = StabilizedNow(n, fails \/ failed[n])
                   /\ pc' = [pc EXCEPT ![p] = "t_fdrain"]
-                  /\ UNCHANGED <<run, suppIn, ranAt, wdef, glitch, uw, broken, started, undecided, refreshDue, spent, loc>>
+                  /\ suppIn' = IF fails THEN [suppIn EXCEPT ![n] = {}] ELSE suppIn
+                  /\ UNCHANGED <<run, ranAt, wdef, glitch, uw, broken, started, undecided, refreshDue, spent, loc>>
              ELSE /\ pc' = [pc EXCEPT ![p] = IF wake THEN "t_fdrain" ELSE "idle"]
                   /\ UNCHANGED <<ent, inh, run, suppIn, ranAt, failed, byPar, wdef, glitch, uw, broken, rl, cl, loc, stabilized>>
                   /\ UNCHANGED <<started, undecided, refreshDue, spent>>
@@ -1504,7 +1505,7 @@ T_Abandon(p) ==
     /\ \E n \in {loc[p].n} : \E s \in {NS(n)} :
        IF s.run.on
        THEN /\ pc' = [pc EXCEPT ![p] = "t_shdrain2"]
-            /\ UNCHANGED <<nodeV, rl, sp, hk, cl, rs, shut, epV, fr, plan, cd, sd, ev, anomaly>>
+            /\ UNCHANGED <<nodeV, suppIn, rl, sp, hk, cl, rs, shut, epV, fr, plan, cd, sd, ev, anomaly>>
        ELSE \E r1 \in {SettleAll(n, SetToSeq({e \in DOMAIN s.ent : s.ent[e].rn}), [s EXCEPT !.q = FALSE], WK(p))} :
             LET s1 == r1[1] IN
             \E w1 \in {CloseServed(n, s1.inh, r1[2])} :
@@ -1512,7 +1513,7 @@ T_Abandon(p) ==
                /\ SetWK(p, w1)
                /\ shut' = IF n \in ghost THEN shut ELSE shut \cup {n}
                /\ ChildDelTo(p, IF n \in ghost THEN {} ELSE loc[p].snap, {}, {}, 0, TRUE, "t_shframe", "t_shdrain2", schg)
-    /\ UNCHANGED <<timeV, spawned, suppIn, undelivered, hookFree, glitch, uw, lifeV, madeV, killed, spent, down, dwait, loc>>
+    /\ UNCHANGED <<timeV, spawned, undelivered, hookFree, glitch, uw, lifeV, madeV, killed, spent, down, dwait, loc>>
 
 -----------------------------------------------------------------------------
 (* Cut reruns (protocol/propagate.rs rerun_cut), when their propagation window settles. *)
@@ -1555,7 +1556,7 @@ H_Eval(p) ==
        \E r \in {DecideAll(n, SetToSeq(DOMAIN ent[n]), Lifted(p, n), WK(p))} :
           SetNS(n, r[1]) /\ SetWK(p, r[2]) /\ loc' = Unheld(p, n)
     /\ pc' = [pc EXCEPT ![p] = "h_drain"]
-    /\ UNCHANGED <<timeV, epV, fr, plan, cd, sd, ev, miscV, lifeV, newV>>
+    /\ UNCHANGED <<timeV, epV, fr, plan, cd, sd, ev, spawned, undelivered, hookFree, anomaly, glitch, uw, lifeV, newV>>
 
 -----------------------------------------------------------------------------
 (* Disposal (lifetime/dispose.rs): the node and every descendant with no   *)
@@ -1590,7 +1591,7 @@ D_Retire(p) ==
     /\ pc[p] = "d_retire"
     /\ IF loc[p].dl = {}
        THEN /\ pc' = [pc EXCEPT ![p] = "d_rerun"]
-            /\ UNCHANGED <<nodeV, rl, sp, hk, cl, rs, retired, loc>>
+            /\ UNCHANGED <<nodeV, suppIn, rl, sp, hk, cl, rs, retired, loc>>
        \* Bound by \E over a singleton, not LET: TLC evaluates an action's LET at every use.
        ELSE LET x == Least(loc[p].dl) IN
             \E r \in {Retire(x, NS(x), WK(p))} :
@@ -1598,7 +1599,8 @@ D_Retire(p) ==
                /\ retired' = retired \cup {x}
                /\ loc' = [loc EXCEPT ![p].dl = @ \ {x}]
                /\ pc' = [pc EXCEPT ![p] = "d_rdrain"]
-    /\ UNCHANGED <<timeV, epV, fr, plan, cd, sd, ev, miscV, ghost, reflowAt, dueAt, broken, newV>>
+    /\ UNCHANGED <<timeV, epV, fr, plan, cd, sd, ev, spawned, undelivered, hookFree, anomaly, glitch, uw>>
+    /\ UNCHANGED <<ghost, reflowAt, dueAt, broken, newV>>
 
 \* record_reruns, delivered at once outside any run: each survivor is seeded as a forced rerun.
 D_Rerun(p) ==

@@ -116,8 +116,9 @@ pub(crate) struct CreatorState {
 #[derive(Default)]
 pub(crate) struct CutRerunWindows {
     windows: PropagationWindows,
-    /// The node's run id when the windows were left: a start, a write or a keyed refresh moves it (spec §8).
-    after: RunId,
+    /// The node's run id when the windows were left: a start, a write or a keyed refresh moves it (spec §8). None
+    /// once the rerun they were left for was settled without a run, as its node's parents failed it (spec §9.2).
+    after: Option<RunId>,
 }
 
 impl CutRerunWindows {
@@ -126,21 +127,27 @@ impl CutRerunWindows {
     #[must_use = "windows drop once the scheduling lock is released"]
     pub(crate) fn leave(&mut self, window: Arc<PropagationWindow>, after: RunId) -> PropagationWindows {
         let overtaken: PropagationWindows = self.take_overtaken(after);
-        self.after = after;
+        self.after = Some(after);
         self.windows.push(window);
         overtaken
+    }
+
+    /// Leaves the windows to no run: the rerun they were left for is settled without one. They drop where they are
+    /// next found, as those of a run a write overtook do.
+    pub(crate) fn leave_to_no_run(&mut self) {
+        self.after = None;
     }
 
     /// Takes the windows as run `id` starts, to drop unlocked; true if they are that run's, the one they were left for.
     #[must_use = "windows drop once the scheduling lock is released"]
     pub(crate) fn take_for(&mut self, id: RunId) -> (PropagationWindows, bool) {
-        (std::mem::take(&mut self.windows), id.follows(self.after))
+        (std::mem::take(&mut self.windows), self.after.is_some_and(|after: RunId| id.follows(after)))
     }
 
     /// Takes the windows if the node's run id, `current`, has moved since they were left: their run never comes.
     #[must_use = "windows drop once the scheduling lock is released"]
     pub(crate) fn take_overtaken(&mut self, current: RunId) -> PropagationWindows {
-        if self.after == current { Vec::new() } else { std::mem::take(&mut self.windows) }
+        if self.after == Some(current) { Vec::new() } else { std::mem::take(&mut self.windows) }
     }
 
     /// Whether no window is left.
