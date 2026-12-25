@@ -1933,6 +1933,13 @@ MUTATIONS: list[Mutation] = [
         "move || outputs(false))",
         "validation", "case_cg_an_output_is_pending_until_first_emitted",
     ),
+    Mutation(
+        "N111", "A name in the invisible group of a `macro_rules!` expression not seen, so reading it counts as a "
+        "write (spec §4.2)", "crates/macro/src/captures/mod.rs",
+        "        match ungroup_all(expr) {\n            Expr::Path(path) => single_name(path),",
+        "        match expr {\n            Expr::Path(path) => single_name(path),",
+        "macro", "reads_through_the_group_a_macro_rules_expression_arrives_in",
+    ),
 ]
 
 SUITES: dict[str, list[str]] = {

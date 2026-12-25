@@ -15,7 +15,7 @@ use lithia_parsing::input::NodeInput;
 use lithia_parsing::macros::{
     KnownMacro, MacroArguments, Matches, Select, TracingPart, is_node_macro, known, macro_name, tracing_parts,
 };
-use lithia_parsing::syntax::{imported_names, pattern_names, single_name};
+use lithia_parsing::syntax::{imported_names, pattern_names, single_name, ungroup_all};
 
 mod self_;
 
@@ -177,14 +177,15 @@ impl CaptureAnalyzer {
         Some(self.uses.entry(name).or_default())
     }
 
-    /// A field path: a captured name, or `self`, followed by named fields only.
+    /// A field path: a captured name, or `self`, followed by named fields only; read through parentheses and the
+    /// invisible group a `macro_rules!` expression arrives in.
     fn field_path(expr: &Expr) -> Option<(&Ident, FieldPath)> {
         match expr {
             Expr::Field(field) => {
                 let syn::Member::Named(member) = &field.member else {
                     return None;
                 };
-                let (base, mut fields): (&Ident, FieldPath) = match &*field.base {
+                let (base, mut fields): (&Ident, FieldPath) = match ungroup_all(&field.base) {
                     Expr::Field(_) => CaptureAnalyzer::field_path(&field.base)?,
                     other => (CaptureAnalyzer::bare_name(other)?, Vec::new()),
                 };
@@ -192,13 +193,14 @@ impl CaptureAnalyzer {
                 Some((base, fields))
             }
             Expr::Paren(paren) => CaptureAnalyzer::field_path(&paren.expr),
+            Expr::Group(group) => CaptureAnalyzer::field_path(&group.expr),
             _ => None,
         }
     }
 
     /// The single name an expression is, if it is a bare path.
     fn bare_name(expr: &Expr) -> Option<&Ident> {
-        match expr {
+        match ungroup_all(expr) {
             Expr::Path(path) => single_name(path),
             Expr::Paren(paren) => CaptureAnalyzer::bare_name(&paren.expr),
             _ => None,
@@ -236,7 +238,7 @@ impl CaptureAnalyzer {
                 let method: String = call.method.to_string();
                 // A method of a handle's `node` is a use of the handle: `x.node.get()` reads `x`, `x.node.set(v)`
                 // may write it, as `x.get()` and `x.set(v)` do.
-                if let Expr::Field(field) = &*call.receiver
+                if let Expr::Field(field) = ungroup_all(&call.receiver)
                     && matches!(&field.member, syn::Member::Named(member) if member == "node")
                 {
                     if call.args.is_empty() && NODE_READS.contains(&method.as_str()) {
@@ -672,7 +674,8 @@ fn push_name(out: &mut Vec<String>, name: &str) {
 
 #[cfg(test)]
 mod tests {
-    use proc_macro2::{Ident, Span};
+    use proc_macro2::{Delimiter, Group, Ident, Span, TokenStream};
+    use quote::{ToTokens, quote};
     use syn::Expr;
 
     use super::{CaptureAnalyzer, CaptureClass, FieldPath, inline_args};
@@ -740,6 +743,34 @@ mod tests {
             names.push("self".to_string());
         }
         names.into_iter().map(|name: String| (name.clone(), captures.class(&name))).collect()
+    }
+
+    /// A `$value:expr` fragment as an expansion receives it: inside an invisible group.
+    fn fragment(value: TokenStream) -> Group {
+        Group::new(Delimiter::None, value)
+    }
+
+    #[test]
+    fn reads_through_the_group_a_macro_rules_expression_arrives_in() {
+        let (count, rows, state): (Group, Group, Group) =
+            (fragment(quote!(count)), fragment(quote!(state.rows)), fragment(quote!(state)));
+        let node: Group = fragment(quote!(flag.node));
+        let twice: Group = fragment(fragment(quote!(label)).into_token_stream());
+        let body: Expr = syn::parse2(quote!({
+            #count.get();
+            #rows.get();
+            #state.total.get();
+            #node.state();
+            println!("{}", #twice);
+        }))
+        .expect("parses");
+        let mut captures: CaptureAnalyzer = CaptureAnalyzer::new();
+        captures.expr(&body);
+        assert_eq!(captures.class("count"), CaptureClass::ReadOnly);
+        let paths: Vec<FieldPath> = fields(&[&["rows"], &["total"]]);
+        assert_eq!(captures.class("state"), CaptureClass::Paths { all: paths, written: Vec::new() });
+        assert_eq!(captures.class("flag"), CaptureClass::ReadOnly);
+        assert_eq!(captures.class("label"), CaptureClass::ReadOnly);
     }
 
     fn fields(paths: &[&[&str]]) -> Vec<FieldPath> {

@@ -252,6 +252,34 @@ async fn a_dependency_on_a_field_path_writes_only_the_fields_the_body_writes() {
     assert_eq!(lithia::testing::live_nodes().await, base + watcher_and_store - 1);
 }
 
+/// A body that reads the handle a `macro_rules!` expression names, and depends on `other`.
+macro_rules! reading_in_a_body {
+    ($count:expr, $other:ident) => {
+        node!(|$other| {
+            let _ = $other.get();
+            let _ = $count.get();
+        })
+    };
+}
+
+/// A read of a `macro_rules!` expression is a read: the body writes `count` nowhere, so `count`'s watcher lives no
+/// longer than `count` can change (spec §4.2).
+#[lithia::test]
+async fn a_read_of_a_macro_rules_expression_is_no_writer_edge() {
+    let other: SourceHandle<u32> = node!(0);
+    let base: usize = lithia::testing::live_nodes().await;
+    let count: SourceHandle<u32> = node!(1);
+    reading_in_a_body!(count, other);
+    node!(|count| {
+        let _ = count.get();
+    });
+    lithia::flush().await;
+    let body_and_store: usize = lithia::testing::live_nodes().await - base;
+    drop(count);
+    // The body, which `other` keeps, still holds `count`; its watcher, which nothing can change now, is freed.
+    assert_eq!(lithia::testing::live_nodes().await, base + body_and_store - 1);
+}
+
 /// A node of fields inside a body: its fields name the fields before them, which the body does not
 /// capture from outside (spec §3.7, §4.2).
 #[lithia::test]
