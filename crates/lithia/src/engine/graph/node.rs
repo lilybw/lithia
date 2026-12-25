@@ -271,6 +271,19 @@ pub(crate) trait AnyNode: only_the_record::IsTheNodeRecord + Send + Sync + Any {
     /// Runs the next run of a node whose body is synchronous here, as a plain call: borrows `node`, this node, takes
     /// over `weak`, and uses what the run before `passed_on`, leaving its own (spec §10.1, §11.4 step 4).
     fn run_here(&self, node: &NodeRef, weak: WeakNodeRef, passed_on: &mut BackToBackRuns);
+    /// Releases its edge to `from`'s sub-node `sub_node`, as `propagate::release_edge` made for its shape does.
+    #[allow(clippy::too_many_arguments)]
+    fn release_edge(
+        &self,
+        node: &NodeRef,
+        from: &dyn AnyNode,
+        sub_node: SubNode,
+        window: crate::engine::graph::ids::PropagationWindowId,
+        carry: crate::engine::protocol::propagate::Carry<'_>,
+        writers: &crate::engine::graph::sets::WriterSet,
+        origin: Option<&'static crate::Site>,
+        work: &mut crate::engine::protocol::after_unlock::AfterUnlock,
+    ) -> bool;
     /// Whether it holds an async source block that has not started, and that no write has overtaken (spec §8).
     fn has_unstarted_block(&self) -> bool;
     /// Calls `land` while its code and run id cannot be swapped: under its code's lock, where it has a body (spec §8).
@@ -508,6 +521,23 @@ impl<Chroma: ChromaPart, Inputs: InputsPart, Outputs: OutputsPart, Body: BodyPar
             unreachable!("lithia: a node with a synchronous body keeps its value type as a runnable one");
         };
         crate::engine::run::future::run_plain::<Body::Value, Self>(node, body, weak, passed_on);
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn release_edge(
+        &self,
+        node: &NodeRef,
+        from: &dyn AnyNode,
+        sub_node: SubNode,
+        window: crate::engine::graph::ids::PropagationWindowId,
+        carry: crate::engine::protocol::propagate::Carry<'_>,
+        writers: &crate::engine::graph::sets::WriterSet,
+        origin: Option<&'static crate::Site>,
+        work: &mut crate::engine::protocol::after_unlock::AfterUnlock,
+    ) -> bool {
+        crate::engine::protocol::propagate::release_edge::<Self>(
+            node, from, sub_node, window, carry, writers, origin, work,
+        )
     }
 
     fn has_unstarted_block(&self) -> bool {
