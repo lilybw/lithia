@@ -15,6 +15,7 @@ use crate::engine::context::ClosureGuard;
 use crate::engine::graph::ids::Stamp;
 use crate::engine::graph::node::{AnyNode, BodyAndComparator, BodySlot};
 use crate::engine::graph::outputs::{AnyOutput, DisplacedOutputs, Emit, Emits, EmitsThatDiffer, land_together};
+use crate::engine::graph::shape::{AskTheNode, NodeShape};
 use crate::engine::graph::sub_nodes::SubNodesChanged;
 use crate::engine::graph::visible_state::phase;
 use crate::engine::run::control::RunControl;
@@ -72,19 +73,15 @@ const IN_PLACE_LIMIT: usize = 1024;
 /// Takes a change's stamp and makes it the version of the node and the stamp of each of its values `changed` lists;
 /// called with the value cell's lock held, so no reader sees the new value before its stamp exists (spec §11.4 step 5).
 #[inline]
-pub(crate) fn stamp_version(node: &dyn AnyNode, changed: &[SubNode]) -> Stamp {
-    let shared_node: crate::engine::graph::node::SharedDomains<'_> = node.shared_domains();
+pub(crate) fn stamp_version<S: NodeShape>(node: &dyn AnyNode, changed: &[SubNode]) -> Stamp {
     let stamp: Stamp = crate::engine::graph::ids::next_stamp();
-    debug_assert!(
-        stamp > shared_node.visible_state.version.load(Ordering::Relaxed),
-        "lithia: a node's version went back"
-    );
+    debug_assert!(stamp > node.visible_state().version.load(Ordering::Relaxed), "lithia: a node's version went back");
     // A sub-node's change stamp lands before the node's, which releases read after it (spec §7.6).
     for sub_node in changed {
-        node.stamp_value(*sub_node, stamp);
+        node.stamp_value::<S>(*sub_node, stamp);
     }
     // Readers load it with at least acquire ordering.
-    shared_node.visible_state.version.store(stamp, Ordering::Release);
+    node.visible_state().version.store(stamp, Ordering::Release);
     stamp
 }
 
@@ -92,7 +89,7 @@ pub(crate) fn stamp_version(node: &dyn AnyNode, changed: &[SubNode]) -> Stamp {
 /// host-node's state stamp too, which a reader of the output's state reads (spec §3.7 rule 5, §7.6).
 #[inline]
 pub(crate) fn stamp_output(node: &dyn AnyNode, sub_node: SubNode, first: bool) -> Stamp {
-    let stamp: Stamp = stamp_version(node, &[sub_node]);
+    let stamp: Stamp = stamp_version::<AskTheNode>(node, &[sub_node]);
     if first {
         node.visible_state().stamps.set_state_or_error(SubNode::STATE, stamp);
     }
@@ -116,15 +113,14 @@ pub(crate) fn compare<K: NodeValue>(
     next: &K,
     equals: Option<&Equals<K>>,
 ) -> Comparison {
-    let shared_node: crate::engine::graph::node::SharedDomains<'_> = node.shared_domains();
     let Some(equals) = equals else {
         drop(held);
-        return Comparison { equal: false, shared: false, parts: shared_node.visible_state.every_part() };
+        return Comparison { equal: false, shared: false, parts: node.visible_state().every_part() };
     };
     // Compared on a clone, as the value cell's lock is held only for a clone, or a swap and its
     // stamp (spec §11.4 step 1); the clone goes before the value is replaced, which may then reuse its `Arc`.
     let Some(current) = held.or_else(|| cell.load()) else {
-        return Comparison { equal: false, shared: true, parts: shared_node.visible_state.every_part() };
+        return Comparison { equal: false, shared: true, parts: node.visible_state().every_part() };
     };
     let _guard: ClosureGuard = ClosureGuard::enter();
     // A node with parts learns which changed, and a value is equal when none did (spec §7.6).
@@ -149,12 +145,12 @@ pub(crate) fn commit<K: NodeValue>(
     displaced: &mut Displaced<K>,
 ) -> Option<(Stamp, SubNodesChanged)> {
     let comparison: Comparison = compare(node, cell, held, &next, equals);
-    land(node, cell, next, comparison, commit, displaced)
+    land::<K, AskTheNode>(node, cell, next, comparison, commit, displaced)
 }
 
 /// Lands `next`, compared with `cell`'s value as `comparison` says, under the write lock; runs no user code, so what
 /// is compared first lands whole. Its caller wakes the value's streams once its locks are released (`notify_changes`).
-pub(crate) fn land<K: NodeValue>(
+pub(crate) fn land<K: NodeValue, S: NodeShape>(
     node: &dyn AnyNode,
     cell: &ValueCell<K>,
     next: K,
@@ -162,10 +158,9 @@ pub(crate) fn land<K: NodeValue>(
     commit: CommitOrigin<'_, K>,
     displaced: &mut Displaced<K>,
 ) -> Option<(Stamp, SubNodesChanged)> {
-    let shared_node: crate::engine::graph::node::SharedDomains<'_> = node.shared_domains();
     // An item is a success, equal or not: it ends `Pending` and clears the error (spec §3.4).
     if let CommitOrigin::Item(_) = commit {
-        shared_node.visible_state.succeed(phase::PENDING);
+        node.visible_state().succeed(phase::PENDING);
     }
     if equal {
         displaced.discarded = Some(next);
@@ -173,7 +168,7 @@ pub(crate) fn land<K: NodeValue>(
     }
     // A host-node's own value has a change stamp of its own, its outputs the others; a node a crate gives parts changes
     // its own value and the parts its diff names (spec §7.6).
-    let host: bool = node.has_outputs();
+    let host: bool = S::has_outputs(node);
     let mut changed: smallvec::SmallVec<[SubNode; 2]> = smallvec::smallvec![SubNode::NODE];
     if !host {
         changed.extend(parts.iter());
@@ -184,16 +179,16 @@ pub(crate) fn land<K: NodeValue>(
             // node's block, before the value shows, so a refresh made by whoever saw it brings a block that runs: one
             // under way the writer stops once the write has landed, and one that has not started never will, as its
             // start, under the write lock too, finds none (spec §7.3 item 5, §8).
-            shared_node.scheduling.current_run.advance(Ordering::SeqCst);
+            node.scheduling().current_run.advance(Ordering::SeqCst);
             displaced.overtaken_block = code.and_then(|code: &Mutex<BodyAndComparator<K>>| code.lock().body.take());
-            shared_node.visible_state.succeed(phase::PENDING | phase::FAILED);
+            node.visible_state().succeed(phase::PENDING | phase::FAILED);
         } else {
             // A host-node's body carries its behaviour, so a write neither stops it nor clears its
             // failure; it ends a pending host-node's `Pending`, an error with it (spec §3.4, §3.7 rule 4).
-            shared_node.visible_state.succeed(phase::PENDING);
+            node.visible_state().succeed(phase::PENDING);
         }
     }
-    let stamp: Stamp = replace(cell, next, shared, displaced, || stamp_version(node, &changed));
+    let stamp: Stamp = replace(cell, next, shared, displaced, || stamp_version::<S>(node, &changed));
     if let CommitOrigin::Item(run) = commit {
         run.note_stamp(stamp);
     }

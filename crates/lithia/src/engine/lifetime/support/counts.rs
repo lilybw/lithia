@@ -32,8 +32,7 @@ pub(super) fn flags_of(lifetime: &Lifetime) -> u32 {
 
 /// Whether `node` is an anchor: not a ghost, with an anchoring outside handle.
 pub(crate) fn is_anchor(node: &dyn AnyNode) -> bool {
-    let shared_node: crate::engine::graph::node::SharedDomains<'_> = node.shared_domains();
-    !shared_node.visible_state.is_ghost() && shared_node.lifetime.anchors.load(Ordering::SeqCst) & !RISING > 0
+    !node.visible_state().is_ghost() && node.lifetime().anchors.load(Ordering::SeqCst) & !RISING > 0
 }
 
 /// Whether the node may lie on a support loop.
@@ -50,12 +49,11 @@ pub(super) fn derive_support_flags(node: &dyn AnyNode) -> (bool, bool) {
 
 /// `derive` for a caller that has fenced already.
 pub(super) fn derive_support_flags_fenced(node: &dyn AnyNode) -> (bool, bool) {
-    let shared_node: crate::engine::graph::node::SharedDomains<'_> = node.shared_domains();
-    let ghost: bool = shared_node.visible_state.is_ghost();
-    let anchored: bool = !ghost && shared_node.lifetime.anchors.load(Ordering::SeqCst) & !RISING > 0;
-    let scoped: bool = shared_node.lifetime.scoped.load(Ordering::SeqCst);
-    let blocked: bool = count(&shared_node.lifetime.blocking_parents) > 0;
-    let live: bool = !ghost && (anchored || (!scoped && !blocked && count(&shared_node.lifetime.support_edges) > 0));
+    let ghost: bool = node.visible_state().is_ghost();
+    let anchored: bool = !ghost && node.lifetime().anchors.load(Ordering::SeqCst) & !RISING > 0;
+    let scoped: bool = node.lifetime().scoped.load(Ordering::SeqCst);
+    let blocked: bool = count(&node.lifetime().blocking_parents) > 0;
+    let live: bool = !ghost && (anchored || (!scoped && !blocked && count(&node.lifetime().support_edges) > 0));
     (live, !anchored && (scoped || blocked))
 }
 
@@ -116,10 +114,9 @@ pub(crate) fn settle_later(node: NodeRef, fell: bool) {
 /// Brings `node`'s flags in line with its counts, appending the nodes whose counts that changed;
 /// true if a fall left it supported on a possible loop with nothing outside every loop counting it.
 pub(crate) fn settle_one(node: &NodeRef, fell: bool, reached: &mut Vec<(NodeRef, bool)>) -> bool {
-    let shared_node: crate::engine::graph::node::SharedDomains<'_> = node.shared_domains();
     let mut change: SelfReferenceChange = SelfReferenceChange::default();
     {
-        let mut sched: SchedulingLockGuard<'_> = shared_node.scheduling.lock();
+        let mut sched: SchedulingLockGuard<'_> = node.scheduling().lock();
         if sched.claim.is_some() {
             // Its trial settles it when it lets go of its claim.
             sched.owed_to_trial |= OWED_SETTLE | if fell { OWED_FALL } else { 0 };
@@ -134,7 +131,7 @@ pub(crate) fn settle_one(node: &NodeRef, fell: bool, reached: &mut Vec<(NodeRef,
         match_self_reference(node, &mut change);
     }
     change.finish(node.as_node());
-    fell && flags_of(shared_node.lifetime) & (SUPPORTED | LOOPED) == SUPPORTED | LOOPED && !is_anchor(node.as_node())
+    fell && flags_of(node.lifetime()) & (SUPPORTED | LOOPED) == SUPPORTED | LOOPED && !is_anchor(node.as_node())
 }
 
 /// What settling changed of a node's self-reference, reported once its lock is released.
@@ -146,12 +143,11 @@ pub(super) struct SelfReferenceChange {
 
 impl SelfReferenceChange {
     pub(super) fn finish(self, node: &dyn AnyNode) {
-        let shared_node: crate::engine::graph::node::SharedDomains<'_> = node.shared_domains();
         if self.held {
-            crate::engine::diag::support_held(shared_node.identity.site);
+            crate::engine::diag::support_held(node.identity().site);
         }
         if let Some(me) = self.released {
-            crate::engine::diag::support_released(shared_node.identity.site);
+            crate::engine::diag::support_released(node.identity().site);
             drop(crate::engine::lifetime::op::keep_to_end(vec![me]));
         }
     }
@@ -159,14 +155,12 @@ impl SelfReferenceChange {
 
 /// Takes or drops support's self-reference to match the node's flags; under its scheduling lock.
 pub(super) fn match_self_reference(node: &NodeRef, change: &mut SelfReferenceChange) {
-    let shared_node: crate::engine::graph::node::SharedDomains<'_> = node.shared_domains();
-    if !shared_node.lifetime.supportable {
+    if !node.lifetime().supportable {
         return;
     }
-    let want: bool =
-        flags_of(shared_node.lifetime) & SUPPORTED != 0 && !shared_node.lifetime.scoped.load(Ordering::SeqCst);
-    let mut slot: crate::engine::sync::MutexGuard<'_, Option<NodeRef>> = shared_node.lifetime.support.lock();
-    if want && slot.is_none() && !shared_node.visible_state.is_ghost() {
+    let want: bool = flags_of(node.lifetime()) & SUPPORTED != 0 && !node.lifetime().scoped.load(Ordering::SeqCst);
+    let mut slot: crate::engine::sync::MutexGuard<'_, Option<NodeRef>> = node.lifetime().support.lock();
+    if want && slot.is_none() && !node.visible_state().is_ghost() {
         *slot = Some(node.clone());
         change.held = true;
     } else if !want && slot.is_some() {
@@ -183,8 +177,7 @@ pub(super) fn apply(
     blocks: bool,
     reached: &mut Vec<(NodeRef, bool)>,
 ) -> bool {
-    let shared_node: crate::engine::graph::node::SharedDomains<'_> = node.shared_domains();
-    let flags: u32 = flags_of(shared_node.lifetime);
+    let flags: u32 = flags_of(node.lifetime());
     let (was_live, was_blocking): (bool, bool) = (flags & SUPPORTED != 0, flags & BLOCKS != 0);
     if live == was_live && blocks == was_blocking {
         return false;
@@ -192,9 +185,9 @@ pub(super) fn apply(
     let first: usize = reached.len();
     if live != was_live {
         if live {
-            shared_node.lifetime.support_flags.fetch_or(SUPPORTED, Ordering::SeqCst);
+            node.lifetime().support_flags.fetch_or(SUPPORTED, Ordering::SeqCst);
         } else {
-            shared_node.lifetime.support_flags.fetch_and(!SUPPORTED, Ordering::SeqCst);
+            node.lifetime().support_flags.fetch_and(!SUPPORTED, Ordering::SeqCst);
         }
         let delta: i64 = if live { 1 } else { -1 };
         let before: usize = reached.len();
@@ -233,9 +226,9 @@ pub(super) fn apply(
     }
     if blocks != was_blocking {
         if blocks {
-            shared_node.lifetime.support_flags.fetch_or(BLOCKS, Ordering::SeqCst);
+            node.lifetime().support_flags.fetch_or(BLOCKS, Ordering::SeqCst);
         } else {
-            shared_node.lifetime.support_flags.fetch_and(!BLOCKS, Ordering::SeqCst);
+            node.lifetime().support_flags.fetch_and(!BLOCKS, Ordering::SeqCst);
         }
         let delta: i64 = if blocks { 1 } else { -1 };
         for child in sched.children() {
@@ -251,7 +244,7 @@ pub(super) fn apply(
             !after.lifetime().scoped.load(Ordering::SeqCst) && flags_of(after.lifetime()) & SUPPORTED == 0
         });
         if behind {
-            shared_node.lifetime.support_flags.fetch_or(INFLIGHT, Ordering::SeqCst);
+            node.lifetime().support_flags.fetch_or(INFLIGHT, Ordering::SeqCst);
             crate::engine::lifetime::op::note_marked(Arc::downgrade(node));
         }
     }
@@ -276,20 +269,15 @@ pub(crate) fn check_unread(node: &dyn AnyNode) {
 
 /// The site of a memo that support keeps running though nothing reads it, for the warning.
 pub(super) fn unread(node: &dyn AnyNode) -> Option<&'static crate::Site> {
-    let shared_node: crate::engine::graph::node::SharedDomains<'_> = node.shared_domains();
     if node.is_effect()
         || !node.write_targets().is_empty()
-        || shared_node.lifetime.anchors.load(Ordering::SeqCst) & !RISING > 0
-        || shared_node.lifetime.captured.load(Ordering::SeqCst) > 0
-        || !is_held(shared_node.lifetime)
+        || node.lifetime().anchors.load(Ordering::SeqCst) & !RISING > 0
+        || node.lifetime().captured.load(Ordering::SeqCst) > 0
+        || !is_held(node.lifetime())
     {
         return None;
     }
-    let readers: bool = shared_node
-        .visible_state
-        .changes
-        .lock()
-        .as_ref()
-        .is_some_and(|sender: &ChangeSender| sender.receiver_count() > 0);
-    (!readers && !shared_node.scheduling.lock().has_subscribers()).then_some(shared_node.identity.site)
+    let readers: bool =
+        node.visible_state().changes.lock().as_ref().is_some_and(|sender: &ChangeSender| sender.receiver_count() > 0);
+    (!readers && !node.scheduling().lock().has_subscribers()).then_some(node.identity().site)
 }

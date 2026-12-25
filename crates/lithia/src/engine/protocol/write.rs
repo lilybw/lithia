@@ -182,12 +182,11 @@ fn ghost_read_panic(node: &dyn AnyNode) -> ! {
 /// `Err(DisposedError)` where a disposed node's `disposed` option makes reads fail (spec §10.5).
 #[inline]
 fn ghost_check(node: &dyn AnyNode) -> Result<(), DisposedError> {
-    let shared_node: crate::engine::graph::node::SharedDomains<'_> = node.shared_domains();
-    if shared_node.visible_state.is_ghost() {
-        if shared_node.identity.shape.ghost_fails() {
+    if node.visible_state().is_ghost() {
+        if node.identity().shape.ghost_fails() {
             return Err(DisposedError);
         }
-        diag::ghost_read(shared_node.identity.site, shared_node.identity.shape.disposed);
+        diag::ghost_read(node.identity().site, node.identity().shape.disposed);
     }
     Ok(())
 }

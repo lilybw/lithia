@@ -20,6 +20,7 @@ use crate::engine::graph::ids::{AtomicBitsCell, RunId, Stamp};
 use crate::engine::graph::node::{BodyAndComparator, BodyCode, BodySlot, BoxFut, NodeRef, SyncFn, WeakNodeRef};
 use crate::engine::graph::parts::BodyAndValue;
 use crate::engine::graph::propagation_window::PropagationWindowTokens;
+use crate::engine::graph::shape::{AskTheNode, NodeShape};
 use crate::engine::protocol::after_unlock::AfterUnlock;
 use crate::engine::protocol::batch::Batch;
 use crate::engine::protocol::lifecycle::{PollOutcome, RunEnd};
@@ -173,7 +174,7 @@ impl<K: NodeValue> RunFuture<K> {
         let mut work: AfterUnlock = AfterUnlock::default();
         if matches!(state, RunState::Init) {
             let mut code: BodySlot<K> = None;
-            closes.append(protocol::lifecycle::start_run(
+            closes.append(protocol::lifecycle::start_run::<AskTheNode>(
                 node,
                 control,
                 &mut || -> Option<RunId> { take_code(&node.scheduling().current_run, typed, &mut code, equals) },
@@ -222,12 +223,18 @@ impl<K: NodeValue> RunFuture<K> {
         }
 
         control.begin_poll();
-        let outcome: PollOutcome =
-            poll_body(frame, node, typed, control, (equals.as_ref(), *emits_node), || match &mut *state {
+        let outcome: PollOutcome = poll_body::<K, AskTheNode>(
+            frame,
+            node,
+            typed,
+            control,
+            (equals.as_ref(), *emits_node),
+            || match &mut *state {
                 RunState::Sync(f) => Poll::Ready(f()),
                 RunState::Item(future) => future.as_mut().poll(cx),
                 RunState::Init | RunState::Done => Poll::Ready(None),
-            });
+            },
+        );
         let mut batch: Option<Batch> = frame.take_recorded();
         *polls = polls.saturating_add(1);
         let ended: bool = matches!(outcome, PollOutcome::Ended | PollOutcome::Panicked(_));
@@ -241,7 +248,7 @@ impl<K: NodeValue> RunFuture<K> {
         // Only this task writes the stamp, and `begin_poll` resets it before the next poll, so it
         // is read, not swapped out; nothing reads it once the run has ended.
         let stamp: Stamp = control.stamp.load(Ordering::SeqCst);
-        closes.append(end_poll(node, control, &mut batch, &outcome, stamp, &mut work));
+        closes.append(end_poll::<AskTheNode>(node, control, &mut batch, &outcome, stamp, &mut work));
         if ended {
             return (Poll::Ready(()), closes);
         }
@@ -257,7 +264,7 @@ impl<K: NodeValue> RunFuture<K> {
 /// Delivers a poll's batch and releases or ends its run; a first poll that ended with nothing to
 /// deliver does all of it in one lock section (spec §7.3 items 1–2).
 #[inline]
-fn end_poll(
+fn end_poll<S: NodeShape>(
     node: &NodeRef,
     control: &Arc<RunControl>,
     batch: &mut Option<Batch>,
@@ -269,7 +276,7 @@ fn end_poll(
     let at_once: bool = matches!(outcome, PollOutcome::Ended)
         && !control.first_release_done()
         && batch.as_ref().is_none_or(Batch::is_empty);
-    if at_once && let Some(closes) = protocol::lifecycle::end_first_poll(node, control, stamp, work) {
+    if at_once && let Some(closes) = protocol::lifecycle::end_first_poll::<S>(node, control, stamp, work) {
         return closes;
     }
     protocol::lifecycle::after_poll(node, control, batch.take().unwrap_or_default(), outcome, stamp, work)
@@ -277,7 +284,7 @@ fn end_poll(
 
 /// Polls a body once with `frame` current and the fast path paused, catching a panic, and publishes the value it ends
 /// with, compared with `equals`, as its emits of its node's own value are where it `emits_node` (spec §3.6, §9.1).
-fn poll_body<K: NodeValue>(
+fn poll_body<K: NodeValue, S: NodeShape>(
     frame: &Frame,
     node: &NodeRef,
     typed: &BodyAndValue<K>,
@@ -290,8 +297,8 @@ fn poll_body<K: NodeValue>(
         // it returns is, by the comparator the run started with (spec §3.6, §3.7 rule 2, §6.1).
         let own_value: OwnValueEmits =
             if emits_node { OwnValueEmits::ComparedBy(std::rc::Rc::new(equals.cloned())) } else { OwnValueEmits::No };
-        let sink: Option<EmitCollector> =
-            (emits_node || node.has_outputs()).then(|| EmitCollector::run(node.clone(), control.clone(), own_value));
+        let sink: Option<EmitCollector> = (emits_node || S::has_outputs(node.as_node()))
+            .then(|| EmitCollector::run(node.clone(), control.clone(), own_value));
         let polled: Result<Polled<K>, PanicPayload> = {
             let _paused: crate::engine::exec::fast_path::FastPathPaused = crate::engine::exec::fast_path::pause();
             // A panic in the body ends the run and fails its node (spec §9.1).
@@ -302,7 +309,7 @@ fn poll_body<K: NodeValue>(
         match polled {
             // The value a body returns is its run's last item, after the emits it committed as it went (spec §3.6).
             Ok(Poll::Ready(Some(value))) => {
-                let written = || returned(node, &typed.value, control, value, equals);
+                let written = || returned::<K, S>(node, typed, control, value, equals);
                 match catch_unwind(AssertUnwindSafe(written)) {
                     Ok(()) => PollOutcome::Ended,
                     Err(panic) => PollOutcome::Panicked(panic_message(&*panic)),
@@ -318,33 +325,33 @@ fn poll_body<K: NodeValue>(
 
 /// Runs a run of `node`, whose body is synchronous, as a plain call in the fast path's loop: its control is made in
 /// the allocation of the run before's, and its steps gather into that run's drained work (spec §11.4, step 4).
-pub(crate) fn run_plain<K: NodeValue>(node: &NodeRef, weak: WeakNodeRef, passed_on: &mut BackToBackRuns) {
-    let shared_node: crate::engine::graph::node::SharedDomains<'_> = node.shared_domains();
+pub(crate) fn run_plain<K: NodeValue, S: NodeShape>(
+    node: &NodeRef,
+    typed: &BodyAndValue<K>,
+    weak: WeakNodeRef,
+    passed_on: &mut BackToBackRuns,
+) {
     let BackToBackRuns { ended_control, step_work: work }: &mut BackToBackRuns = passed_on;
-    let Some(typed) = typed::<K>(node) else {
-        unreachable!("lithia: a node with a synchronous body keeps its value type as a runnable one");
-    };
-    let frame: Frame =
-        Frame::new(BatchTarget::Run(RunControl::for_run(weak, shared_node.identity, ended_control.take())));
+    let frame: Frame = Frame::new(BatchTarget::Run(RunControl::for_run(weak, node.identity(), ended_control.take())));
     let control: &Arc<RunControl> = run_control(&frame);
     let (mut code, mut equals): (BodySlot<K>, Option<Equals<K>>) = (None, None);
-    let mut closes: PropagationWindowTokens = protocol::lifecycle::start_run(
+    let mut closes: PropagationWindowTokens = protocol::lifecycle::start_run::<S>(
         node,
         control,
-        &mut || -> Option<RunId> { take_code(&shared_node.scheduling.current_run, typed, &mut code, &mut equals) },
+        &mut || -> Option<RunId> { take_code(&node.scheduling().current_run, typed, &mut code, &mut equals) },
         work,
     );
     match code {
         Some(BodyCode::Sync { call, emits_node }) => {
             control.begin_poll();
             let outcome: PollOutcome =
-                poll_body(&frame, node, typed, control, (equals.as_ref(), emits_node), || Poll::Ready(call()));
+                poll_body::<K, S>(&frame, node, typed, control, (equals.as_ref(), emits_node), || Poll::Ready(call()));
             let mut batch: Option<Batch> = frame.take_recorded();
-            shared_node.diagnostics.under_way.store(true, Ordering::Release);
+            node.diagnostics().under_way.store(true, Ordering::Release);
             drop(call);
             // Only this thread wrote it, during the call.
             let stamp: Stamp = control.stamp.load(Ordering::SeqCst);
-            closes.append(end_poll(node, control, &mut batch, &outcome, stamp, work));
+            closes.append(end_poll::<S>(node, control, &mut batch, &outcome, stamp, work));
         }
         // Each creation function fixes the chroma and the code together; a refresh brings its site's code.
         Some(BodyCode::Async { .. } | BodyCode::Once { .. }) => {

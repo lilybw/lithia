@@ -100,10 +100,9 @@ fn with_readers(sched: &mut SchedulingState, waves: Vec<Wave>) -> Vec<(Wave, Rea
 
 /// Subscribes `node`'s edges to the sub-nodes of `parents` and opens its entries; true if every parent was closed.
 fn link_entries(node: &NodeRef, parents: &[&NodeRef]) -> bool {
-    let shared_node: crate::engine::graph::node::SharedDomains<'_> = node.shared_domains();
     let weak: crate::engine::graph::node::WeakNodeRef = Arc::downgrade(node);
     let mut all_closed: bool = true;
-    let mut guard: SchedulingLockGuard<'_> = shared_node.scheduling.lock();
+    let mut guard: SchedulingLockGuard<'_> = node.scheduling().lock();
     for parent in parents {
         let edges: &[Edge] = node.edges();
         let first: usize = edges.partition_point(|edge: &Edge| edge.parent < parent.identity().id);
@@ -114,9 +113,9 @@ fn link_entries(node: &NodeRef, parents: &[&NodeRef]) -> bool {
             let parent_sched: &mut SchedulingState = &mut parent_guard;
             all_closed &= parent_sched.disposed;
             for edge in to_parent {
-                parent_sched.subscribers.insert(shared_node.identity.id, edge.sub_node, weak.clone());
+                parent_sched.subscribers.insert(node.identity().id, edge.sub_node, weak.clone());
             }
-            crate::engine::lifetime::support::edges::count_parent_edge(shared_node.lifetime, parent.lifetime());
+            crate::engine::lifetime::support::edges::count_parent_edge(node.lifetime(), parent.lifetime());
             // An uncounted obligation releases this node anyway; the write's wave is framed again.
             // A plain source parent has no run state: no entry, run or handover to reach this node through.
             let mut list: PropagationWindows = PropagationWindows::new();
@@ -166,21 +165,20 @@ pub(super) enum Standing {
 /// How `node` stands with `creator`; a wait is registered when gated. Locks the creator inside the
 /// node's lock: creators have smaller ids, as parents do in `link`. A release landing afterwards resumes it.
 pub(super) fn standing(node: &NodeRef, creator: Option<&NodeRef>) -> Standing {
-    let shared_node: crate::engine::graph::node::SharedDomains<'_> = node.shared_domains();
     let Some(creator) = creator else {
         return Standing::Free;
     };
     let mut guard: SchedulingLockGuard<'_> = creator.scheduling().lock();
-    if !shared_node.lifetime.is_held() {
+    if !node.lifetime().is_held() {
         return Standing::Free;
     }
-    if shared_node.visible_state.is_ghost() || !guard.decides(node.as_node()) {
+    if node.visible_state().is_ghost() || !guard.decides(node.as_node()) {
         return Standing::Kept;
     }
     let gated: &mut Vec<(NodeId, crate::engine::graph::node::WeakNodeRef)> =
         &mut guard.creations_mut().awaiting_creator_decision;
-    if !gated.iter().any(|(id, _): &(NodeId, crate::engine::graph::node::WeakNodeRef)| *id == shared_node.identity.id) {
-        gated.push((shared_node.identity.id, Arc::downgrade(node)));
+    if !gated.iter().any(|(id, _): &(NodeId, crate::engine::graph::node::WeakNodeRef)| *id == node.identity().id) {
+        gated.push((node.identity().id, Arc::downgrade(node)));
     }
     Standing::Gated
 }

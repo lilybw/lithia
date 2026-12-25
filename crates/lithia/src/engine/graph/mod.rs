@@ -38,6 +38,7 @@ pub(crate) mod propagation_window;
 pub(crate) mod scheduling;
 pub(crate) mod scope;
 pub(crate) mod sets;
+pub(crate) mod shape;
 pub(crate) mod sub_nodes;
 pub(crate) mod visible_state;
 

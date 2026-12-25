@@ -18,6 +18,7 @@ use crate::engine::graph::node::{AnyNode, NodeRef};
 use crate::engine::graph::outputs::{
     AnyOutput, AnyValue, DisplacedOutputs, Emit, Emits, EmitsThatDiffer, OutputCells, compare_together, land_together,
 };
+use crate::engine::graph::shape::{AskTheNode, NodeShape};
 use crate::engine::graph::visible_state::phase;
 use crate::engine::run::control::RunControl;
 use crate::engine::sync::MutexGuard;
@@ -161,18 +162,19 @@ pub(crate) fn emit(own: Option<AnyValue>, mut emits: Emits) {
 /// Whether `run` is still its node's current run, whose items land: asked under the node's write lock, which a write
 /// and a disposal hold, and under its code's lock, which a keyed refresh holds (spec §7.3 item 4, §8, §10.5).
 fn is_current(node: &dyn AnyNode, run: &RunControl) -> bool {
-    let shared_node: crate::engine::graph::node::SharedDomains<'_> = node.shared_domains();
     !run.is_cancelled()
-        && shared_node.scheduling.current_run.load(std::sync::atomic::Ordering::SeqCst) == run.id()
-        && !shared_node.visible_state.is_ghost()
+        && node.scheduling().current_run.load(std::sync::atomic::Ordering::SeqCst) == run.id()
+        && !node.visible_state().is_ghost()
 }
 
 /// Makes one write of `items` of `run` to `node`: `compare` runs their comparators and `land` lands them, both under
 /// the node's write lock and `land` under its code's lock too. Neither runs once the run is no longer its node's
 /// current one, so a superseded run's items are discarded, and so are a block's that a keyed refresh replaced while
 /// they were compared; `None` then, with the items left to the caller (spec §7.3 item 4, §8).
+#[inline(always)]
 fn write_items<Items, Compared, Landed>(
     node: &dyn AnyNode,
+    hold_code: impl FnOnce(&mut dyn FnMut()),
     run: &RunControl,
     items: &mut Items,
     compare: impl FnOnce(&Items) -> Compared,
@@ -185,7 +187,7 @@ fn write_items<Items, Compared, Landed>(
     // Comparators are the user's code: they run with the write lock alone held.
     let mut compared_and_land = Some((compare(items), land));
     let mut landed: Option<Landed> = None;
-    node.while_code_is_held(&mut || {
+    hold_code(&mut || {
         if is_current(node, run)
             && let Some((compared, land)) = compared_and_land.take()
         {
@@ -198,13 +200,13 @@ fn write_items<Items, Compared, Landed>(
 /// Commits `own`, with the comparator it is compared by, and `emits` of `run` to `node` as one write, unless the run
 /// was superseded (spec §3.6, §3.7 rule 2).
 fn commit(node: &NodeRef, run: &RunControl, own: Option<(AnyValue, RunComparator)>, emits: Emits) {
-    let shared_node: crate::engine::graph::node::SharedDomains<'_> = node.shared_domains();
     let (own, equals): (Option<AnyValue>, Option<RunComparator>) = own.unzip();
     let mut items: (Option<AnyValue>, Emits) = (own, emits);
     let mut left: DisplacedOutputs = Vec::new();
     let mut landed_own: Option<(bool, DisplacedOwn)> = None;
     let landed: Option<LandedOutputs> = write_items(
         &**node,
+        |land: &mut dyn FnMut()| node.while_code_is_held(land),
         run,
         &mut items,
         // Compared before any lands, the own value and the outputs with one another, so a comparator that panics
@@ -226,40 +228,44 @@ fn commit(node: &NodeRef, run: &RunControl, own: Option<(AnyValue, RunComparator
                 .zip(comparison)
                 .map(|(value, comparison): (AnyValue, Comparison)| node.land_own(value, comparison, run));
             // An emit is an item, changed or not: a success, which ends `Pending` (spec §3.4).
-            shared_node.visible_state.succeed(phase::PENDING);
+            node.visible_state().succeed(phase::PENDING);
             landed
         },
     );
     let Some(landed) = landed else {
         // Refused, so nothing took them.
-        crate::engine::lifetime::drops::drop_later(items, shared_node.identity.runtime());
+        crate::engine::lifetime::drops::drop_later(items, node.identity().runtime());
         return;
     };
     // Its streams are woken with no lock of the node held, as its outputs' are below (spec §11.4 step 1).
     if let Some((changed, release)) = landed_own {
         if changed {
-            shared_node.visible_state.notify_changes();
+            node.visible_state().notify_changes();
         }
-        release(shared_node.identity.runtime());
+        release(node.identity().runtime());
     }
-    crate::engine::graph::outputs::release(node.outputs(), left, shared_node.identity.runtime());
+    crate::engine::graph::outputs::release(node.outputs(), left, node.identity().runtime());
     landed.announce(node.as_node());
 }
 
 /// Writes the value a body returned, its run's last item: `emit { node: value }` as the body's last act, compared by
 /// `equals`, without the box an emit written in the body makes (spec §3.6, §6.4).
-pub(crate) fn returned<K: NodeValue>(
+pub(crate) fn returned<K: NodeValue, S: NodeShape>(
     node: &NodeRef,
-    cell: &ValueCell<K>,
+    body: &crate::engine::graph::parts::BodyAndValue<K>,
     run: &RunControl,
     value: K,
     equals: Option<&Equals<K>>,
 ) {
-    let shared_node: crate::engine::graph::node::SharedDomains<'_> = node.shared_domains();
+    let cell: &ValueCell<K> = &body.value;
     let mut displaced: Displaced<K> = Displaced::default();
     let mut item: Option<K> = Some(value);
     let changed: Option<bool> = write_items(
         &**node,
+        |land: &mut dyn FnMut()| {
+            let _code: MutexGuard<'_, crate::engine::graph::node::BodyAndComparator<K>> = body.code.lock();
+            land();
+        },
         run,
         &mut item,
         |item: &Option<K>| -> Option<Comparison> {
@@ -267,7 +273,7 @@ pub(crate) fn returned<K: NodeValue>(
         },
         |item: &mut Option<K>, comparison: Option<Comparison>| -> bool {
             item.take().zip(comparison).is_some_and(|(value, comparison): (K, Comparison)| {
-                land(node.as_node(), cell, value, comparison, CommitOrigin::Item(run), &mut displaced).is_some()
+                land::<K, S>(node.as_node(), cell, value, comparison, CommitOrigin::Item(run), &mut displaced).is_some()
             })
         },
     );
@@ -275,8 +281,8 @@ pub(crate) fn returned<K: NodeValue>(
         // Refused: dropped, as what a commit displaces is, once the write lock is released.
         None => displaced.discarded = item,
         // Its streams are woken with no lock of the node held (spec §11.4 step 1).
-        Some(true) => shared_node.visible_state.notify_changes(),
+        Some(true) => node.visible_state().notify_changes(),
         Some(false) => {}
     }
-    displaced.release(shared_node.identity.runtime());
+    displaced.release(node.identity().runtime());
 }

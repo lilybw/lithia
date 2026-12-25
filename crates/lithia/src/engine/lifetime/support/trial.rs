@@ -128,8 +128,7 @@ pub(crate) fn trials(candidates: Vec<NodeRef>) {
 /// Whether a candidate still needs a trial: supported, possibly on a loop, and counted by nothing
 /// outside every loop, which costs its in-degree to check.
 pub(super) fn needs_trial(node: &NodeRef) -> bool {
-    let shared_node: crate::engine::graph::node::SharedDomains<'_> = node.shared_domains();
-    let flags: u32 = flags_of(shared_node.lifetime);
+    let flags: u32 = flags_of(node.lifetime());
     if flags & (SUPPORTED | LOOPED) != SUPPORTED | LOOPED || is_anchor(node.as_node()) {
         return false;
     }
@@ -141,13 +140,13 @@ pub(super) fn needs_trial(node: &NodeRef) -> bool {
         return false;
     }
     if flags & BY_CREATOR != 0
-        && let Some(creator) = shared_node.lifetime.holder()
+        && let Some(creator) = node.lifetime().holder()
         && outside(&creator)
     {
         return false;
     }
     let mut writers: Vec<NodeRef> = Vec::new();
-    shared_node.lifetime.live_writers_into(&mut writers);
+    node.lifetime().live_writers_into(&mut writers);
     !writers.iter().any(|w: &NodeRef| supported(w) && outside(w))
 }
 
@@ -243,20 +242,19 @@ pub(super) fn keep_reached(members: &[Member], index: &HashMap<NodeId, usize>, k
 /// Claims `node` for `trial` under its scheduling lock, reading its counts and out-edges there; waits
 /// while a younger trial holds it, and gives way to an older one.
 pub(super) fn claim(node: &NodeRef, trial: &Arc<Trial>) -> ClaimResult {
-    let shared_node: crate::engine::graph::node::SharedDomains<'_> = node.shared_domains();
     loop {
-        let mut sched: SchedulingLockGuard<'_> = shared_node.scheduling.lock();
+        let mut sched: SchedulingLockGuard<'_> = node.scheduling().lock();
         match sched.claim.as_ref() {
             None => {
-                if flags_of(shared_node.lifetime) & SUPPORTED == 0 {
+                if flags_of(node.lifetime()) & SUPPORTED == 0 {
                     return ClaimResult::NotEligible;
                 }
                 sched.claim = Some(trial.clone());
-                *shared_node.lifetime.trial.lock() = Some(trial.clone());
+                *node.lifetime().trial.lock() = Some(trial.clone());
                 // Before the counts are read: an increment after the read sees the claim and flags the trial.
-                shared_node.lifetime.support_flags.fetch_or(CLAIMED, Ordering::SeqCst);
+                node.lifetime().support_flags.fetch_or(CLAIMED, Ordering::SeqCst);
                 let anchored: bool = is_anchor(node.as_node());
-                let edges: i64 = count(&shared_node.lifetime.support_edges);
+                let edges: i64 = count(&node.lifetime().support_edges);
                 let mut out: Vec<NodeRef> = Vec::new();
                 if !anchored {
                     out.extend(sched.children());

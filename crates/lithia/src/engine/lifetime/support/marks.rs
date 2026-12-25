@@ -16,13 +16,12 @@ use crate::engine::lifetime::support::rise::out_edges;
 /// Lifts `node`'s mark if nothing its edges reach lags or is marked, under its scheduling lock, so no
 /// crossing of it marks it again meanwhile; true if it lifted it (spec §10.1).
 pub(super) fn lift(node: &NodeRef) -> bool {
-    let shared_node: crate::engine::graph::node::SharedDomains<'_> = node.shared_domains();
-    if flags_of(shared_node.lifetime) & INFLIGHT == 0 {
+    if flags_of(node.lifetime()) & INFLIGHT == 0 {
         return false;
     }
     let mut out: Vec<NodeRef> = Vec::new();
     let settled: bool = {
-        let mut sched: SchedulingLockGuard<'_> = shared_node.scheduling.lock();
+        let mut sched: SchedulingLockGuard<'_> = node.scheduling().lock();
         out_edges(node.as_node(), &mut sched, &mut out);
         crate::engine::sync::fence(Ordering::SeqCst);
         let settled: bool = out.iter().all(|after: &NodeRef| {
@@ -30,7 +29,7 @@ pub(super) fn lift(node: &NodeRef) -> bool {
                 && !(flags_of(after.lifetime()) & SUPPORTED == 0 && derive_support_flags_fenced(after.as_node()).0)
         });
         if settled {
-            shared_node.lifetime.support_flags.fetch_and(!INFLIGHT, Ordering::SeqCst);
+            node.lifetime().support_flags.fetch_and(!INFLIGHT, Ordering::SeqCst);
         }
         settled
     };

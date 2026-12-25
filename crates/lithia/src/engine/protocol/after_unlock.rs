@@ -247,14 +247,13 @@ pub(crate) fn drain_returning_tokens(work: &mut AfterUnlock) -> PropagationWindo
 
 /// Queues a run of an idle node that has work left, as one its creator gated; true if it did.
 pub(super) fn queue_if_runnable(node: &NodeRef) -> bool {
-    let shared_node: crate::engine::graph::node::SharedDomains<'_> = node.shared_domains();
-    let mut guard: SchedulingLockGuard<'_> = shared_node.scheduling.lock();
+    let mut guard: SchedulingLockGuard<'_> = node.scheduling().lock();
     // A plain source has no run state, and nothing to run.
     let ready: bool = guard.run_state().is_some_and(|runs: &RunSchedule| {
         runs.run_in_flight.is_none()
             && (!runs.handover.is_empty() || runs.entries.values().any(|entry: &OpenEntry| entry.is_ready()))
     });
-    let queue: bool = ready && !guard.queued && !shared_node.visible_state.is_ghost();
+    let queue: bool = ready && !guard.queued && !node.visible_state().is_ghost();
     if queue {
         guard.queued = true;
     }
