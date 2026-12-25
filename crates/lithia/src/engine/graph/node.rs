@@ -17,6 +17,7 @@ use tokio::sync::watch;
 use crate::access::sub_nodes::SubNode;
 use crate::api::options::Equals;
 use crate::engine::context::ClosureGuard;
+use crate::engine::exec::fast_path::BackToBackRuns;
 use crate::engine::graph::header::{Header, HeaderRecord, phase};
 use crate::engine::graph::ids::Stamp;
 use crate::engine::graph::outputs::{
@@ -93,8 +94,8 @@ pub(crate) trait AnyNode: Send + Sync + 'static {
     /// Spawns a run task on the node's runtime.
     fn spawn_run(self: Arc<Self>);
     /// Runs the next run of a node whose body is synchronous here, as a plain call: borrows `node`, this node, takes
-    /// over `weak`, and makes its control in `ended`'s allocation, leaving its own there (spec §10.1, §11.4 step 4).
-    fn run_here(&self, node: &NodeRef, weak: WeakNodeRef, ended: &mut Option<Arc<RunControl>>);
+    /// over `weak`, and uses what the run before `passed_on`, leaving its own (spec §10.1, §11.4 step 4).
+    fn run_here(&self, node: &NodeRef, weak: WeakNodeRef, passed_on: &mut BackToBackRuns);
     /// Whether it holds an async source block that has not started, and that no write has overtaken (spec §8).
     fn has_unstarted_block(&self) -> bool;
     /// Calls `land` while its code and run id cannot be swapped: under its code's lock, where it has a body (spec §8).
@@ -216,8 +217,8 @@ impl<Chroma: ChromaPart, Inputs: InputsPart, Outputs: OutputsPart, Body: BodyPar
         crate::engine::exec::spawn::spawn(runtime.as_ref(), future, crate::engine::exec::spawn::RuntimeOrphan::Drop);
     }
 
-    fn run_here(&self, node: &NodeRef, weak: WeakNodeRef, ended: &mut Option<Arc<RunControl>>) {
-        crate::engine::run::future::run_plain::<Body::Value>(node, weak, ended);
+    fn run_here(&self, node: &NodeRef, weak: WeakNodeRef, passed_on: &mut BackToBackRuns) {
+        crate::engine::run::future::run_plain::<Body::Value>(node, weak, passed_on);
     }
 
     fn release_payload(&self) {

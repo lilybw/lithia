@@ -14,7 +14,7 @@ use std::task::{Context, Poll};
 use crate::engine::graph::node::{NodeRef, WeakNodeRef};
 use crate::engine::graph::propagation_window::PropagationWindowTokens;
 use crate::engine::graph::scope::Scope;
-use crate::engine::protocol::after_unlock::Spawns;
+use crate::engine::protocol::after_unlock::{AfterUnlock, Spawns};
 use crate::engine::protocol::batch::Batch;
 use crate::engine::run::control::RunControl;
 
@@ -166,8 +166,7 @@ impl FastPathOpen {
             });
         }
         let mut budget: Budget = Budget { host, ..Budget::default() };
-        // The control of the run before, in whose allocation the next run's is made.
-        let mut ended: Option<Arc<RunControl>> = None;
+        let mut passed_on: BackToBackRuns = BackToBackRuns::default();
         loop {
             let Some(weak) = take_next() else {
                 return true;
@@ -194,7 +193,7 @@ impl FastPathOpen {
             };
             // The run takes over the queue's weak reference, and borrows for its call this strong one, held until
             // after it (spec §10.1).
-            node.run_here(&node, weak, &mut ended);
+            node.run_here(&node, weak, &mut passed_on);
             #[cfg(not(lithia_loom))]
             if let Some(at) = timed {
                 node.header().last_run_was_slow.set(at.elapsed() >= SLOW_RUN_THRESHOLD);
@@ -202,6 +201,15 @@ impl FastPathOpen {
             drop(node);
         }
     }
+}
+
+/// What the runs a host runs back to back pass on, each to the next (spec §11.4, step 4).
+#[derive(Default)]
+pub(crate) struct BackToBackRuns {
+    /// The control of the run before, in whose allocation the next run's is made if nothing else refers to it.
+    pub(crate) ended_control: Option<Arc<RunControl>>,
+    /// The work a run's steps gather and carry out, which each leaves drained for the next.
+    pub(crate) step_work: AfterUnlock,
 }
 
 /// What a host does before its next run.

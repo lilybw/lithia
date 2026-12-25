@@ -95,7 +95,8 @@ impl RunSlot {
     }
 }
 
-/// Actions gathered under locks and carried out after unlocking.
+/// Actions gathered under locks and carried out after unlocking. The steps of one poll gather into one, lent to each
+/// drained and drained by each, so a run makes none of its own (spec §11.4, step 1).
 #[derive(Default)]
 pub(crate) struct AfterUnlock {
     pub(super) releases: Releases,
@@ -149,7 +150,7 @@ impl AfterUnlock {
         }
     }
 
-    fn is_drained(&self) -> bool {
+    pub(super) fn is_drained(&self) -> bool {
         let AfterUnlock {
             releases,
             spawns,

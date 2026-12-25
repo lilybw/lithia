@@ -14,11 +14,13 @@ use std::task::{Context, Poll};
 use crate::NodeValue;
 use crate::api::options::Equals;
 use crate::engine::context::{BatchTarget, Frame};
+use crate::engine::exec::fast_path::BackToBackRuns;
 use crate::engine::graph::header::Header;
 use crate::engine::graph::ids::{RunId, Stamp};
 use crate::engine::graph::node::{BodyAndComparator, BodyCode, BodySlot, BoxFut, NodeRef, SyncFn, WeakNodeRef};
 use crate::engine::graph::parts::BodyAndValue;
 use crate::engine::graph::propagation_window::PropagationWindowTokens;
+use crate::engine::protocol::after_unlock::AfterUnlock;
 use crate::engine::protocol::batch::Batch;
 use crate::engine::protocol::lifecycle::{PollOutcome, RunEnd};
 use crate::engine::run::control::RunControl;
@@ -168,11 +170,15 @@ impl<K: NodeValue> RunFuture<K> {
             return (Poll::Ready(()), PropagationWindowTokens::new());
         };
         let mut closes: PropagationWindowTokens = PropagationWindowTokens::new();
+        let mut work: AfterUnlock = AfterUnlock::default();
         if matches!(state, RunState::Init) {
             let mut code: BodySlot<K> = None;
-            closes.append(protocol::lifecycle::start_run(node, control, &mut || -> Option<RunId> {
-                take_code(node.header(), typed, &mut code, equals)
-            }));
+            closes.append(protocol::lifecycle::start_run(
+                node,
+                control,
+                &mut || -> Option<RunId> { take_code(node.header(), typed, &mut code, equals) },
+                &mut work,
+            ));
             // Only a run that started has taken its code.
             let Some(code) = code else {
                 stop(state);
@@ -192,7 +198,14 @@ impl<K: NodeValue> RunFuture<K> {
                     let batch: Batch = frame.take_batch();
                     let outcome: PollOutcome = PollOutcome::Panicked(panic_message(&*panic));
                     stop(state);
-                    closes.append(protocol::lifecycle::after_poll(node, control, batch, &outcome, Stamp::NONE));
+                    closes.append(protocol::lifecycle::after_poll(
+                        node,
+                        control,
+                        batch,
+                        &outcome,
+                        Stamp::NONE,
+                        &mut work,
+                    ));
                     return (Poll::Ready(()), closes);
                 }
             }
@@ -204,7 +217,7 @@ impl<K: NodeValue> RunFuture<K> {
             }
         } else if control.is_cancelled() {
             stop(state);
-            closes.append(protocol::lifecycle::finalize(node, control, RunEnd::Finished));
+            closes.append(protocol::lifecycle::finalize(node, control, RunEnd::Finished, &mut work));
             return (Poll::Ready(()), closes);
         }
 
@@ -228,13 +241,13 @@ impl<K: NodeValue> RunFuture<K> {
         // Only this task writes the stamp, and `begin_poll` resets it before the next poll, so it
         // is read, not swapped out; nothing reads it once the run has ended.
         let stamp: Stamp = control.stamp.load(Ordering::SeqCst);
-        closes.append(end_poll(node, control, &mut batch, &outcome, stamp));
+        closes.append(end_poll(node, control, &mut batch, &outcome, stamp, &mut work));
         if ended {
             return (Poll::Ready(()), closes);
         }
         if control.is_cancelled() {
             stop(state);
-            closes.append(protocol::lifecycle::finalize(node, control, RunEnd::Finished));
+            closes.append(protocol::lifecycle::finalize(node, control, RunEnd::Finished, &mut work));
             return (Poll::Ready(()), closes);
         }
         (Poll::Pending, closes)
@@ -250,15 +263,16 @@ fn end_poll(
     batch: &mut Option<Batch>,
     outcome: &PollOutcome,
     stamp: Stamp,
+    work: &mut AfterUnlock,
 ) -> PropagationWindowTokens {
     // Borrowed, so a poll that recorded nothing moves no batch.
     let at_once: bool = matches!(outcome, PollOutcome::Ended)
         && !control.first_release_done()
         && batch.as_ref().is_none_or(Batch::is_empty);
-    if at_once && let Some(closes) = protocol::lifecycle::end_first_poll(node, control, stamp) {
+    if at_once && let Some(closes) = protocol::lifecycle::end_first_poll(node, control, stamp, work) {
         return closes;
     }
-    protocol::lifecycle::after_poll(node, control, batch.take().unwrap_or_default(), outcome, stamp)
+    protocol::lifecycle::after_poll(node, control, batch.take().unwrap_or_default(), outcome, stamp, work)
 }
 
 /// Polls a body once with `frame` current and the fast path paused, catching a panic, and publishes the value it ends
@@ -303,20 +317,23 @@ fn poll_body<K: NodeValue>(
     })
 }
 
-/// Runs a run of `node`, whose body is synchronous, as a plain call in the fast path's loop; its control is made in
-/// `ended`'s allocation, the control of the loop's last run, and left there for its next (spec §11.4, step 4).
-pub(crate) fn run_plain<K: NodeValue>(node: &NodeRef, weak: WeakNodeRef, ended: &mut Option<Arc<RunControl>>) {
+/// Runs a run of `node`, whose body is synchronous, as a plain call in the fast path's loop: its control is made in
+/// the allocation of the run before's, and its steps gather into that run's drained work (spec §11.4, step 4).
+pub(crate) fn run_plain<K: NodeValue>(node: &NodeRef, weak: WeakNodeRef, passed_on: &mut BackToBackRuns) {
+    let BackToBackRuns { ended_control, step_work: work }: &mut BackToBackRuns = passed_on;
     let header: &Header = node.header();
     let Some(typed) = typed::<K>(node) else {
         unreachable!("lithia: a node with a synchronous body keeps its value type as a runnable one");
     };
-    let frame: Frame = Frame::new(BatchTarget::Run(RunControl::for_run(weak, header, ended.take())));
+    let frame: Frame = Frame::new(BatchTarget::Run(RunControl::for_run(weak, header, ended_control.take())));
     let control: &Arc<RunControl> = run_control(&frame);
     let (mut code, mut equals): (BodySlot<K>, Option<Equals<K>>) = (None, None);
-    let mut closes: PropagationWindowTokens =
-        protocol::lifecycle::start_run(node, control, &mut || -> Option<RunId> {
-            take_code(header, typed, &mut code, &mut equals)
-        });
+    let mut closes: PropagationWindowTokens = protocol::lifecycle::start_run(
+        node,
+        control,
+        &mut || -> Option<RunId> { take_code(header, typed, &mut code, &mut equals) },
+        work,
+    );
     match code {
         Some(BodyCode::Sync { call, emits_node }) => {
             control.begin_poll();
@@ -327,7 +344,7 @@ pub(crate) fn run_plain<K: NodeValue>(node: &NodeRef, weak: WeakNodeRef, ended: 
             drop(call);
             // Only this thread wrote it, during the call.
             let stamp: Stamp = control.stamp.load(Ordering::SeqCst);
-            closes.append(end_poll(node, control, &mut batch, &outcome, stamp));
+            closes.append(end_poll(node, control, &mut batch, &outcome, stamp, work));
         }
         // Each creation function fixes the chroma and the code together; a refresh brings its site's code.
         Some(BodyCode::Async { .. } | BodyCode::Once { .. }) => {
@@ -339,7 +356,7 @@ pub(crate) fn run_plain<K: NodeValue>(node: &NodeRef, weak: WeakNodeRef, ended: 
     // Closed when the host's poll ends, after this node's references are gone (spec §10.1).
     crate::engine::exec::fast_path::close_later(closes);
     if let BatchTarget::Run(control) = frame.target {
-        *ended = Some(control);
+        *ended_control = Some(control);
     }
 }
 
