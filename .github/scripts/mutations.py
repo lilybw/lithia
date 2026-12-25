@@ -1969,6 +1969,13 @@ MUTATIONS: list[Mutation] = [
         "",
         "forms", "parsing_refuses_what_no_form_can_hold",
     ),
+    Mutation(
+        "N116", "A keyword-named module of nested types shown without its `r#` in `types!()`'s refusals (spec §4.3)",
+        "crates/macro/src/types/refusals.rs",
+        "            let shown: String = nested_in(path, nested);\n",
+        "            let shown: String = nested_in(path, nested).replace(\"r#\", \"\");\n",
+        "macro", "a_type_nested_under_a_keyword_named_module_is_spelled_with_it_raw",
+    ),
 ]
 
 SUITES: dict[str, list[str]] = {
