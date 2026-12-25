@@ -93,6 +93,7 @@ impl RunSlot {
 }
 
 /// Actions gathered under locks and carried out after unlocking.
+#[derive(Default)]
 pub(crate) struct AfterUnlock {
     pub(super) releases: Vec<Release>,
     pub(super) spawns: Spawns,
@@ -109,23 +110,6 @@ pub(crate) struct AfterUnlock {
     pub(super) cut_reruns: Vec<CutRerun>,
     /// Stamp records whose state or error a stabilization changed, to wake their streams (spec §11.4, step 1).
     pub(super) stabilized: Vec<Arc<crate::engine::graph::sub_nodes::SubNodeStamps>>,
-}
-
-impl Default for AfterUnlock {
-    fn default() -> AfterUnlock {
-        AfterUnlock {
-            releases: Vec::new(),
-            spawns: Spawns::new(),
-            wakes: Vec::new(),
-            closes: PropagationWindowTokens::new(),
-            diags: Vec::new(),
-            drop_after_unlock: Vec::new(),
-            released: Vec::new(),
-            resumes: Vec::new(),
-            cut_reruns: Vec::new(),
-            stabilized: Vec::new(),
-        }
-    }
 }
 
 impl AfterUnlock {
