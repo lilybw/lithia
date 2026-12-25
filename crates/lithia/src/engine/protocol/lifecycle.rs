@@ -7,6 +7,7 @@ use std::sync::Arc;
 use std::sync::atomic::Ordering;
 
 use crate::Failure;
+use crate::engine::graph::scheduling::Scheduling;
 use crate::engine::diag;
 use crate::engine::graph::ids;
 use crate::engine::graph::ids::{NodeId, PropagationWindowId, RunId, Stamp};
@@ -147,10 +148,10 @@ pub(crate) fn start_run(
     drain_returning_tokens(work)
 }
 
-/// Whether a write or a keyed refresh has overtaken `run`, the block it ran or runs: either moves the run id of
-/// `header`'s node past it (spec §7.3 item 5, §8).
-fn is_overtaken(node: &dyn AnyNode, run: RunId) -> bool {
-    node.scheduling().current_run.load(Ordering::SeqCst) != run
+/// Whether a write or a keyed refresh has overtaken `run`, the block it ran or runs: either moves its node's
+/// run id past it (spec §7.3 item 5, §8).
+fn is_overtaken(scheduling: &Scheduling, run: RunId) -> bool {
+    scheduling.current_run.load(Ordering::SeqCst) != run
 }
 
 /// Releases unreleased records unchanged and closes their tokens; `sched` is the node's, locked.
@@ -240,7 +241,7 @@ pub(crate) fn after_poll(
                 }
                 let superseded: bool = slot.restart
                     || control.is_cancelled()
-                    || (!suspended && is_overtaken(node.as_node(), control.id()));
+                    || (!suspended && is_overtaken(node.scheduling(), control.id()));
                 // A node stabilizes a changed state or error with its release, or through child windows after its first
                 // poll; a run that fails after releasing its propagation windows reaches its children through child
                 // windows (spec §9.2). One superseded within its first poll leaves both to its end or its successor:
@@ -407,7 +408,7 @@ fn end_unsuperseded(
         // refreshed block's item is still owed, so the node stays `Pending` until it lands, and shows it even if the
         // block ended within its first poll (spec §7.3 item 5, §8).
         RunEnd::Finished => {
-            if is_overtaken(node.as_node(), run) {
+            if is_overtaken(node.scheduling(), run) {
                 node.visible_state().show_pending();
             } else if node.visible_state().phase() & phase::PENDING != 0 {
                 node.visible_state().succeed(phase::PENDING);
@@ -634,7 +635,7 @@ pub(crate) fn kill_overtaken_run(node: &NodeRef) {
         .scheduling()
         .lock()
         .run_slot()
-        .filter(|slot: &&RunSlot| is_overtaken(node.as_node(), slot.id))
+        .filter(|slot: &&RunSlot| is_overtaken(node.scheduling(), slot.id))
         .map(|slot: &RunSlot| slot.control.clone());
     if let Some(control) = control {
         control.cancel();
@@ -747,7 +748,7 @@ mod tests {
         }
     }
 
-    /// Counts from now on the stabilizations that change `header`'s state or error: each wakes their streams once.
+    /// Counts from now on the stabilizations that change `node`'s state or error: each wakes their streams once.
     fn stabilizations(node: &dyn AnyNode) -> tokio::sync::watch::Receiver<ChangeSeq> {
         let mut slot: MutexGuard<'_, Option<ChangeSender>> = node.visible_state().stamps.watchers.lock();
         slot.get_or_insert_with(|| tokio::sync::watch::channel(0).0).subscribe()

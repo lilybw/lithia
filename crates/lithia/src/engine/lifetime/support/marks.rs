@@ -16,7 +16,7 @@ use crate::engine::lifetime::support::rise::out_edges;
 /// Lifts `node`'s mark if nothing its edges reach lags or is marked, under its scheduling lock, so no
 /// crossing of it marks it again meanwhile; true if it lifted it (spec §10.1).
 pub(super) fn lift(node: &NodeRef) -> bool {
-    if flags_of(node.as_node()) & INFLIGHT == 0 {
+    if flags_of(node.lifetime()) & INFLIGHT == 0 {
         return false;
     }
     let mut out: Vec<NodeRef> = Vec::new();
@@ -25,8 +25,8 @@ pub(super) fn lift(node: &NodeRef) -> bool {
         out_edges(node.as_node(), &mut sched, &mut out);
         crate::engine::sync::fence(Ordering::SeqCst);
         let settled: bool = out.iter().all(|after: &NodeRef| {
-            flags_of(after.as_node()) & INFLIGHT == 0
-                && !(flags_of(after.as_node()) & SUPPORTED == 0 && derive_support_flags_fenced(after.as_node()).0)
+            flags_of(after.lifetime()) & INFLIGHT == 0
+                && !(flags_of(after.lifetime()) & SUPPORTED == 0 && derive_support_flags_fenced(after.as_node()).0)
         });
         if settled {
             node.lifetime().support_flags.fetch_and(!INFLIGHT, Ordering::SeqCst);
@@ -56,7 +56,7 @@ pub(crate) fn lift_marks(marked: Vec<WeakNodeRef>) {
             above.push(creator);
         }
         node.lifetime().live_writers_into(&mut above);
-        stack.extend(above.into_iter().filter(|up: &NodeRef| flags_of(up.as_node()) & INFLIGHT != 0));
+        stack.extend(above.into_iter().filter(|up: &NodeRef| flags_of(up.lifetime()) & INFLIGHT != 0));
     }
 }
 
@@ -71,7 +71,7 @@ pub(super) fn spread(from: &NodeRef, mark: u32, done: u32, seen: &mut Vec<NodeRe
             seen.push(node);
             continue;
         }
-        if flags_of(node.as_node()) & done != 0 {
+        if flags_of(node.lifetime()) & done != 0 {
             seen.push(node);
             continue;
         }

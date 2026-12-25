@@ -242,7 +242,7 @@ shared_fields! {
         lifetime: Lifetime,
         diagnostics: Diagnostics,
     }
-    value_by_call
+    value_in_place
 }
 
 /// A node of any value type, whatever its parts: what the engine reaches a node through.
@@ -443,7 +443,7 @@ pub(crate) fn typed<K: NodeValue>(node: &NodeRef) -> Option<TypedNodeRef<K>> {
 fn spawn_run<K: NodeValue>(node: NodeRef) {
     let runtime: Option<Handle> = node.identity().runtime.clone();
     let weak: WeakNodeRef = Arc::downgrade(&node);
-    let future: crate::engine::run::future::RunFuture<K> = crate::engine::run::future::RunFuture::new(weak, &*node);
+    let future: crate::engine::run::future::RunFuture<K> = crate::engine::run::future::RunFuture::new(weak, node.identity());
     drop(node);
     crate::engine::exec::spawn::spawn(runtime.as_ref(), future, crate::engine::exec::spawn::RuntimeOrphan::Drop);
 }
@@ -636,6 +636,95 @@ mod tests {
         }
     }
 
+    /// Every `node!` form's record, reached erased, gives the fields and the value its own fields hold: the in-place
+    /// reads stay inside the record and find each field where it stands, whatever the parts and the value's alignment.
+    #[test]
+    fn an_erased_node_reads_the_fields_its_record_holds() {
+        /// A value aligned to more than any field of the record.
+        #[derive(Clone, Copy, Debug, PartialEq)]
+        #[repr(align(64))]
+        struct Aligned([u8; 64]);
+
+        fn check<K: NodeValue + Copy + PartialEq + std::fmt::Debug>(node: TypedNodeRef<K>, value: K) {
+            let erased: NodeRef = node.clone();
+            assert!(std::ptr::eq(node.as_node().identity(), erased.identity()));
+            let id: NodeId = erased.identity().id;
+            assert_eq!(erased.identity().site.line, crate::engine::fixtures::SITE.line);
+            // A write through each domain is read back through the record, and leaves its neighbours alone.
+            erased.visible_state().phase.store(5, Ordering::SeqCst);
+            erased.scheduling().current_run.store(crate::engine::graph::ids::RunId::FIRST, Ordering::SeqCst);
+            erased.lifetime().captured.store(7, Ordering::SeqCst);
+            erased.diagnostics().under_way.store(true, Ordering::SeqCst);
+            assert_eq!(node.value().load().as_deref(), Some(&value));
+            assert_eq!(node.as_node().visible_state().phase.load(Ordering::SeqCst), 5);
+            assert_eq!(node.as_node().lifetime().captured.load(Ordering::SeqCst), 7);
+            assert_eq!(erased.identity().id, id);
+            assert!(erased.scheduling().lock().run_state().is_some() == erased.has_body());
+            erased.visible_state().phase.store(0, Ordering::SeqCst);
+        }
+
+        fn record<Chroma: ChromaPart, Inputs: InputsPart, Outputs: OutputsPart, Body: BodyPart, Keyed: KeyedPart>(
+            value: Body::Value,
+        ) -> TypedNodeRef<Body::Value> {
+            use crate::engine::graph::scope::Scope;
+            use crate::engine::graph::sub_nodes::SubNodeStamps;
+            let id: NodeId = crate::engine::graph::ids::next_node_id();
+            let scope: Arc<Scope> = Scope::new();
+            scope.node_created();
+            Node::<Chroma, Inputs, Outputs, Body, Keyed> {
+                identity: Identity {
+                    id,
+                    site: &crate::engine::fixtures::SITE,
+                    writer: crate::engine::graph::ids::WriterId::node(id),
+                    scope,
+                    runtime: None,
+                    shape: crate::api::options::Policies::new(),
+                },
+                visible_state: VisibleState::new(Body::HAS_BODY, SubNodeStamps::new(0, Body::HAS_BODY)),
+                scheduling: Scheduling::new(Body::HAS_BODY),
+                lifetime: Lifetime::new(
+                    CreatedInRun { creator: None, lineage: None, held_by: Mutex::new(None) },
+                    0,
+                    false,
+                ),
+                diagnostics: Diagnostics::new(false),
+                body: Body::new(value, None, None),
+                inputs: OptionalPart::made(|| InputEdges {
+                    parents: Mutex::new(None),
+                    edges: Box::new([]),
+                    chain_root: Chain::Root,
+                }),
+                outputs: OptionalPart::made(|| NamedOutputs {
+                    own: crate::engine::graph::ids::AtomicBitsCell::new(Stamp::NONE),
+                    cells: Box::new([]),
+                }),
+                keyed: OptionalPart::made(|| KeyAndCapturedInputs {
+                    key: None,
+                    captured: Mutex::new(None),
+                    value_type: TypeId::of::<Body::Value>(),
+                }),
+                write_targets: OptionalPart::made(|| WriteTargets(Box::new([]))),
+                block: OptionalPart::made(|| AsyncBlock { lease: Mutex::new(None) }),
+            }
+            .behind_a_handle()
+        }
+
+        fn check_forms<K: NodeValue + Copy + PartialEq + std::fmt::Debug>(value: K) {
+            check(record::<chroma::Sync, NoInputs, NoOutputs, NoBody<K>, NotKeyed>(value), value);
+            check(record::<chroma::Sync, NoInputs, NamedOutputs, NoBody<K>, KeyAndCapturedInputs>(value), value);
+            check(record::<chroma::Async, NoInputs, NoOutputs, BodyAndValue<K>, NotKeyed>(value), value);
+            check(record::<chroma::Async, NoInputs, NamedOutputs, BodyAndValue<K>, KeyAndCapturedInputs>(value), value);
+            check(record::<chroma::Sync, InputEdges, NoOutputs, BodyAndValue<K>, NotKeyed>(value), value);
+            check(record::<chroma::Sync, InputEdges, NamedOutputs, BodyAndValue<K>, KeyAndCapturedInputs>(value), value);
+            check(record::<chroma::Async, InputEdges, NoOutputs, BodyAndValue<K>, NotKeyed>(value), value);
+        }
+
+        check_forms::<u8>(3);
+        check_forms::<u64>(u64::MAX);
+        check_forms::<[u32; 5]>([1, 2, 3, 4, 5]);
+        check_forms::<Aligned>(Aligned([9; 64]));
+    }
+
     /// Prints each form's record and its parts, for the layout stage's supporting figures:
     /// `cargo test -p lithia-core --lib record_sizes -- --ignored --nocapture`.
     #[test]
@@ -676,6 +765,52 @@ mod tests {
         println!("Place<u64> {}", size_of::<crate::engine::graph::place::ValueLocation<u64>>());
         println!("SourceHandle<u64> {}", size_of::<crate::api::handle::SourceHandle<u64>>());
     }
+
+    // TEMPORARY-LAYOUT
+    #[test]
+    fn temporary_layout() {
+        type R = Node<chroma::Sync, InputEdges, NoOutputs, BodyAndValue<u64>, NotKeyed>;
+        type S = Node<chroma::Sync, NoInputs, NoOutputs, NoBody<u64>, NotKeyed>;
+        println!("LAYOUT identity.id {}", 16 + offset_of!(R, identity.id));
+        println!("LAYOUT identity.site {}", 16 + offset_of!(R, identity.site));
+        println!("LAYOUT identity.writer {}", 16 + offset_of!(R, identity.writer));
+        println!("LAYOUT identity.scope {}", 16 + offset_of!(R, identity.scope));
+        println!("LAYOUT identity.runtime {}", 16 + offset_of!(R, identity.runtime));
+        println!("LAYOUT identity.shape {}", 16 + offset_of!(R, identity.shape));
+        println!("LAYOUT visible_state.version {}", 16 + offset_of!(R, visible_state.version));
+        println!("LAYOUT visible_state.stamps {}", 16 + offset_of!(R, visible_state.stamps));
+        println!("LAYOUT visible_state.error {}", 16 + offset_of!(R, visible_state.error));
+        println!("LAYOUT visible_state.changes {}", 16 + offset_of!(R, visible_state.changes));
+        println!("LAYOUT visible_state.phase {}", 16 + offset_of!(R, visible_state.phase));
+        println!("LAYOUT visible_state.streamed {}", 16 + offset_of!(R, visible_state.streamed));
+        println!("LAYOUT scheduling.current_run {}", 16 + offset_of!(R, scheduling.current_run));
+        println!("LAYOUT scheduling.state {}", 16 + offset_of!(R, scheduling.state));
+        println!("LAYOUT scheduling.write_lock {}", 16 + offset_of!(R, scheduling.write_lock));
+        println!("LAYOUT scheduling.last_run_was_slow {}", 16 + offset_of!(R, scheduling.last_run_was_slow));
+        println!("LAYOUT lifetime.anchors {}", 16 + offset_of!(R, lifetime.anchors));
+        println!("LAYOUT lifetime.captured {}", 16 + offset_of!(R, lifetime.captured));
+        println!("LAYOUT lifetime.support {}", 16 + offset_of!(R, lifetime.support));
+        println!("LAYOUT lifetime.support_edges {}", 16 + offset_of!(R, lifetime.support_edges));
+        println!("LAYOUT lifetime.blocking_parents {}", 16 + offset_of!(R, lifetime.blocking_parents));
+        println!("LAYOUT lifetime.support_flags {}", 16 + offset_of!(R, lifetime.support_flags));
+        println!("LAYOUT lifetime.trial {}", 16 + offset_of!(R, lifetime.trial));
+        println!("LAYOUT lifetime.scoped {}", 16 + offset_of!(R, lifetime.scoped));
+        println!("LAYOUT lifetime.supportable {}", 16 + offset_of!(R, lifetime.supportable));
+        println!("LAYOUT lifetime.writing_nodes {}", 16 + offset_of!(R, lifetime.writing_nodes));
+        println!("LAYOUT lifetime.created {}", 16 + offset_of!(R, lifetime.created));
+        println!("LAYOUT lifetime.undecided {}", 16 + offset_of!(R, lifetime.undecided));
+        println!("LAYOUT diagnostics.warn_first_run {}", 16 + offset_of!(R, diagnostics.warn_first_run));
+        println!("LAYOUT diagnostics.under_way {}", 16 + offset_of!(R, diagnostics.under_way));
+        println!("LAYOUT body.value {}", 16 + offset_of!(R, body.value));
+        println!("LAYOUT body.code {}", 16 + offset_of!(R, body.code));
+        println!("LAYOUT inputs.parents {}", 16 + offset_of!(R, inputs.parents));
+        println!("LAYOUT inputs.edges {}", 16 + offset_of!(R, inputs.edges));
+        println!("LAYOUT inputs.chain_root {}", 16 + offset_of!(R, inputs.chain_root));
+        println!("LAYOUT write_targets {}", 16 + offset_of!(R, write_targets));
+        println!("LAYOUT end {}", 16 + size_of::<R>());
+        println!("SOURCE end {}", 16 + size_of::<S>());
+    }
+    // TEMPORARY-LAYOUT
 
     /// A node's value lives outside its record, so every value type's record of one form is the same size.
     #[test]

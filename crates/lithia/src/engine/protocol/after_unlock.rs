@@ -121,7 +121,7 @@ impl AfterUnlock {
         self.releases.push(release);
     }
 
-    /// Wakes the streams of `header`'s node's state and error once the step's locks are released, if `stabilized`,
+    /// Wakes the streams of `node`'s state and error once the step's locks are released, if `stabilized`,
     /// its stabilization's stamp, says it changed them.
     pub(super) fn stabilized(&mut self, node: &dyn AnyNode, stabilized: Stamp) {
         if stabilized.is_some() {

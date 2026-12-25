@@ -235,7 +235,7 @@ pub(super) fn parent_failures(node: &NodeRef, resilience: Resilience) -> Option<
     holds.then_some(causes)
 }
 
-/// The failure a ghost parent created at `site` contributes to `header`'s node: the one its error names already, if
+/// The failure a ghost parent created at `site` contributes to `node`: the one its error names already, if
 /// any, else a new one (spec §9.2).
 fn disposed(node: &dyn AnyNode, site: &'static Site) -> Arc<Failure> {
     let kept: Option<Arc<Failure>> = node.visible_state().error().and_then(|error: Arc<Failure>| {
@@ -666,7 +666,7 @@ mod tests {
         Arc::new(Failure::new(message, SITE))
     }
 
-    /// Fails `header` through `causes` and says how many failures it logged.
+    /// Fails `node` through `causes` and says how many failures it logged.
     fn fail(node: &dyn AnyNode, sched: &mut SchedulingState, causes: &[&Arc<Failure>]) -> usize {
         let mut work: AfterUnlock = AfterUnlock::default();
         fail_by_parents(node, sched, causes.iter().map(|cause: &&Arc<Failure>| Arc::clone(cause)).collect(), &mut work);

@@ -115,7 +115,7 @@ fn link_entries(node: &NodeRef, parents: &[&NodeRef]) -> bool {
             for edge in to_parent {
                 parent_sched.subscribers.insert(node.identity().id, edge.sub_node, weak.clone());
             }
-            crate::engine::lifetime::support::edges::count_parent_edge(node.as_node(), parent.as_node());
+            crate::engine::lifetime::support::edges::count_parent_edge(node.lifetime(), parent.lifetime());
             // An uncounted obligation releases this node anyway; the write's wave is framed again.
             // A plain source parent has no run state: no entry, run or handover to reach this node through.
             let mut list: PropagationWindows = PropagationWindows::new();

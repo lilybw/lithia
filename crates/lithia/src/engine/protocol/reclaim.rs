@@ -95,7 +95,7 @@ pub(crate) fn unclaim(node: &NodeRef) {
             .as_deref_mut()
             .and_then(|creations: &mut CreatorState| creations.keyed_nodes.remove(node.identity().id));
         if let Some(removed) = removed.as_ref() {
-            support::edges::creation_lost(removed.as_node());
+            support::edges::creation_lost(removed.lifetime());
         }
         removed
     });
@@ -121,7 +121,7 @@ pub(crate) fn refresh<K: NodeValue>(
     equals: Option<Equals<K>>,
     lease: Option<SharedLease>,
 ) {
-    support::rise::add_anchors(node.as_node(), 1, || -> NodeRef { node.clone() });
+    support::rise::add_anchors(node.as_node().lifetime(), 1, || -> NodeRef { node.clone() });
     let runtime: Option<&Handle> = node.as_node().identity().runtime();
     if let Some(old) = node.adopt_equals(equals) {
         old.release(runtime);

@@ -13,11 +13,12 @@ use std::task::{Context, Poll};
 
 use crate::NodeValue;
 use crate::api::options::Equals;
+use crate::engine::graph::identity::Identity;
 use crate::engine::context::{BatchTarget, Frame};
 use crate::engine::exec::fast_path::BackToBackRuns;
-use crate::engine::graph::ids::{RunId, Stamp};
+use crate::engine::graph::ids::{AtomicBitsCell, RunId, Stamp};
 use crate::engine::graph::node::{
-    AnyNode, BodyAndComparator, BodyCode, BodySlot, BoxFut, NodeRef, SyncFn, WeakNodeRef,
+    BodyAndComparator, BodyCode, BodySlot, BoxFut, NodeRef, SyncFn, WeakNodeRef,
 };
 use crate::engine::graph::parts::BodyAndValue;
 use crate::engine::graph::propagation_window::PropagationWindowTokens;
@@ -95,7 +96,7 @@ fn stop<K: NodeValue>(state: &mut RunState<K>) {
 /// Gives a starting run its code, the node's comparator and its run id, all under the code's lock, so a keyed refresh
 /// replaces all of them or none; `None` if there is no code left to run (spec §8; §10.1, Keyed nodes).
 fn take_code<K: NodeValue>(
-    header: &dyn AnyNode,
+    current_run: &AtomicBitsCell<RunId>,
     node: &BodyAndValue<K>,
     taken: &mut BodySlot<K>,
     equals: &mut Option<Equals<K>>,
@@ -110,15 +111,15 @@ fn take_code<K: NodeValue>(
         BodyCode::Once { .. } => code.body.take(),
     };
     equals.clone_from(&code.equals);
-    Some(header.scheduling().current_run.advance(Ordering::SeqCst))
+    Some(current_run.advance(Ordering::SeqCst))
 }
 
 impl<K: NodeValue> RunFuture<K> {
-    /// A run of the node `node` refers to, made with that node's header; the run takes `node` over.
-    pub(crate) fn new(node: WeakNodeRef, header: &dyn AnyNode) -> RunFuture<K> {
-        let control: Arc<RunControl> = RunControl::for_run(node, header, None);
+    /// A run of the node `node` refers to, whose identity is `identity`; the run takes `node` over.
+    pub(crate) fn new(node: WeakNodeRef, identity: &Identity) -> RunFuture<K> {
+        let control: Arc<RunControl> = RunControl::for_run(node, identity, None);
         RunFuture {
-            runtime: crate::engine::exec::fast_path::runtime_key(header),
+            runtime: crate::engine::exec::fast_path::runtime_key(identity),
             frame: Frame::new(BatchTarget::Run(control)),
             state: RunState::Init,
             equals: None,
@@ -177,7 +178,7 @@ impl<K: NodeValue> RunFuture<K> {
             closes.append(protocol::lifecycle::start_run(
                 node,
                 control,
-                &mut || -> Option<RunId> { take_code(node.as_node(), typed, &mut code, equals) },
+                &mut || -> Option<RunId> { take_code(&node.scheduling().current_run, typed, &mut code, equals) },
                 &mut work,
             ));
             // Only a run that started has taken its code.
@@ -324,13 +325,13 @@ pub(crate) fn run_plain<K: NodeValue>(node: &NodeRef, weak: WeakNodeRef, passed_
     let Some(typed) = typed::<K>(node) else {
         unreachable!("lithia: a node with a synchronous body keeps its value type as a runnable one");
     };
-    let frame: Frame = Frame::new(BatchTarget::Run(RunControl::for_run(weak, node.as_node(), ended_control.take())));
+    let frame: Frame = Frame::new(BatchTarget::Run(RunControl::for_run(weak, node.identity(), ended_control.take())));
     let control: &Arc<RunControl> = run_control(&frame);
     let (mut code, mut equals): (BodySlot<K>, Option<Equals<K>>) = (None, None);
     let mut closes: PropagationWindowTokens = protocol::lifecycle::start_run(
         node,
         control,
-        &mut || -> Option<RunId> { take_code(node.as_node(), typed, &mut code, &mut equals) },
+        &mut || -> Option<RunId> { take_code(&node.scheduling().current_run, typed, &mut code, &mut equals) },
         work,
     );
     match code {

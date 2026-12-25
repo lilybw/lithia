@@ -128,12 +128,12 @@ pub(crate) fn trials(candidates: Vec<NodeRef>) {
 /// Whether a candidate still needs a trial: supported, possibly on a loop, and counted by nothing
 /// outside every loop, which costs its in-degree to check.
 pub(super) fn needs_trial(node: &NodeRef) -> bool {
-    let flags: u32 = flags_of(node.as_node());
+    let flags: u32 = flags_of(node.lifetime());
     if flags & (SUPPORTED | LOOPED) != SUPPORTED | LOOPED || is_anchor(node.as_node()) {
         return false;
     }
-    let outside = |other: &NodeRef| -> bool { flags_of(other.as_node()) & (SUPPORTED | LOOPED) != SUPPORTED | LOOPED };
-    let supported = |other: &NodeRef| -> bool { flags_of(other.as_node()) & SUPPORTED != 0 };
+    let outside = |other: &NodeRef| -> bool { flags_of(other.lifetime()) & (SUPPORTED | LOOPED) != SUPPORTED | LOOPED };
+    let supported = |other: &NodeRef| -> bool { flags_of(other.lifetime()) & SUPPORTED != 0 };
     if node.lock_parents().is_some_and(|parents: MutexGuard<'_, Option<Parents>>| {
         parents.as_ref().is_some_and(|parents: &Parents| parents.iter().any(|p: &NodeRef| supported(p) && outside(p)))
     }) {
@@ -207,7 +207,7 @@ pub(super) fn attempt(trial: &Arc<Trial>, roots: &[NodeRef]) -> TrialOutcome {
             if trial.flagged.load(Ordering::SeqCst) {
                 break;
             }
-            let blocks: bool = flags_of(member.node.as_node()) & BLOCKS != 0;
+            let blocks: bool = flags_of(member.node.lifetime()) & BLOCKS != 0;
             // H1 of `Lifetimes.tla`: the decrements are made before the lock is released.
             apply(&member.node, &mut sched, false, blocks, &mut reached);
             match_self_reference(&member.node, &mut change);
@@ -246,7 +246,7 @@ pub(super) fn claim(node: &NodeRef, trial: &Arc<Trial>) -> ClaimResult {
         let mut sched: SchedulingLockGuard<'_> = node.scheduling().lock();
         match sched.claim.as_ref() {
             None => {
-                if flags_of(node.as_node()) & SUPPORTED == 0 {
+                if flags_of(node.lifetime()) & SUPPORTED == 0 {
                     return ClaimResult::NotEligible;
                 }
                 sched.claim = Some(trial.clone());
@@ -259,12 +259,12 @@ pub(super) fn claim(node: &NodeRef, trial: &Arc<Trial>) -> ClaimResult {
                 if !anchored {
                     out.extend(sched.children());
                     out.extend(
-                        sched.creations().filter(|m: &&NodeRef| flags_of(m.as_node()) & BY_CREATOR != 0).cloned(),
+                        sched.creations().filter(|m: &&NodeRef| flags_of(m.lifetime()) & BY_CREATOR != 0).cloned(),
                     );
                     if sched.registered {
                         out.extend(node.write_targets().iter().filter_map(WeakNodeRef::upgrade));
                     }
-                    out.retain(|after: &NodeRef| looped(after.as_node()));
+                    out.retain(|after: &NodeRef| looped(after.lifetime()));
                 }
                 return ClaimResult::Claimed(Member { node: node.clone(), anchored, edges, out });
             }

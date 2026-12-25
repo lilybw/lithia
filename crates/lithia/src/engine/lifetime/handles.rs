@@ -37,7 +37,7 @@ impl HandleAnchoring {
 
 /// What a handle holds of its node: a place, or for a node's state or error, the node and an output's index.
 pub(crate) trait Held {
-    /// The header of the node that schedules it.
+    /// The node that schedules it.
     fn as_node(&self) -> &dyn AnyNode;
     /// That node, type-erased.
     fn erased(&self) -> NodeRef;
@@ -76,7 +76,7 @@ pub(crate) fn count_new_handle<P: Held>(node: &P, writes: bool) -> bool {
 pub(crate) fn anchor_outside<P: Held>(node: &P, writes: bool) -> bool {
     // `writes` is false only for `Accessor` and a state or error reader, which anchor only a node with a body.
     if writes || node.as_node().has_body() {
-        support::rise::add_anchors(node.as_node(), 1, || node.erased());
+        support::rise::add_anchors(node.as_node().lifetime(), 1, || node.erased());
     }
     false
 }
@@ -185,7 +185,7 @@ impl Lease {
             // handle afterwards takes off an anchor that is there.
             for (node, anchoring, count) in &guard.held {
                 if *anchoring {
-                    support::rise::add_lease_anchors(node.as_node(), *count, || node.clone());
+                    support::rise::add_lease_anchors(node.lifetime(), *count, || node.clone());
                 }
             }
             guard.ended = true;

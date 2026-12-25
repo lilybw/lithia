@@ -28,7 +28,7 @@ impl<K: NodeValue> Clone for ValueLocation<K> {
 }
 
 impl<K: NodeValue> ValueLocation<K> {
-    /// The header of the node that schedules it: the node, or the output's host-node.
+    /// The node that schedules it: this one, or the output's host-node.
     pub(crate) fn as_node(&self) -> &dyn AnyNode {
         match self {
             ValueLocation::Node(node) => node.as_node(),

@@ -364,7 +364,7 @@ impl WordCell {
                     .compare_exchange_weak(
                         before,
                         before | WRITING,
-                        // SeqCst against a new stream's flag: see `Header::notify_changes`.
+                        // SeqCst against a new stream's flag: see `VisibleState::notify_changes`.
                         std::sync::atomic::Ordering::SeqCst,
                         std::sync::atomic::Ordering::Relaxed,
                     )

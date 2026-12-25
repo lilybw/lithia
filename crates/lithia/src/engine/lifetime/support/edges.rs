@@ -7,6 +7,7 @@
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
 
+use crate::engine::graph::lifetime::Lifetime;
 use crate::engine::graph::node::{AnyNode, NodeRef, WeakNodeRef};
 
 use crate::engine::graph::scheduling::{LetGo, SchedulingLockGuard};
@@ -21,29 +22,29 @@ use crate::engine::lifetime::support::rise::rise;
 
 /// Counts a new child's edge from `parent`, read under the parent's scheduling lock as the child
 /// subscribes (spec §11.4 step 7), and passes on the parent's mark.
-pub(crate) fn count_parent_edge(child: &dyn AnyNode, parent: &dyn AnyNode) {
+pub(crate) fn count_parent_edge(child: &Lifetime, parent: &Lifetime) {
     let flags: u32 = flags_of(parent);
     if flags & SUPPORTED != 0 {
-        add(&child.lifetime().support_edges, 1);
+        add(&child.support_edges, 1);
     }
     if flags & BLOCKS != 0 {
-        add(&child.lifetime().blocking_parents, 1);
+        add(&child.blocking_parents, 1);
     }
     if flags & DOWNSTREAM_OF_TARGET != 0 {
-        child.lifetime().support_flags.fetch_or(DOWNSTREAM_OF_TARGET | DOWNSTREAM_OF_TARGET_DONE, Ordering::SeqCst);
+        child.support_flags.fetch_or(DOWNSTREAM_OF_TARGET | DOWNSTREAM_OF_TARGET_DONE, Ordering::SeqCst);
     }
 }
 
 /// Counts a new node's creation edge from `creator`, read under the creator's scheduling lock as the
 /// node joins its generation, and passes on the creator's mark.
-pub(crate) fn count_creation_edge(node: &dyn AnyNode, creator: &dyn AnyNode) {
+pub(crate) fn count_creation_edge(node: &Lifetime, creator: &Lifetime) {
     let flags: u32 = flags_of(creator);
     if flags & SUPPORTED != 0 {
-        node.lifetime().support_flags.fetch_or(BY_CREATOR, Ordering::SeqCst);
-        add(&node.lifetime().support_edges, 1);
+        node.support_flags.fetch_or(BY_CREATOR, Ordering::SeqCst);
+        add(&node.support_edges, 1);
     }
     if flags & DOWNSTREAM_OF_TARGET != 0 {
-        node.lifetime().support_flags.fetch_or(DOWNSTREAM_OF_TARGET | DOWNSTREAM_OF_TARGET_DONE, Ordering::SeqCst);
+        node.support_flags.fetch_or(DOWNSTREAM_OF_TARGET | DOWNSTREAM_OF_TARGET_DONE, Ordering::SeqCst);
     }
 }
 
@@ -60,7 +61,7 @@ pub(crate) fn add_writer(node: &NodeRef, targets: &[NodeRef]) {
     {
         let mut sched: SchedulingLockGuard<'_> = node.scheduling().lock();
         sched.registered = true;
-        let live: bool = flags_of(node.as_node()) & SUPPORTED != 0;
+        let live: bool = flags_of(node.lifetime()) & SUPPORTED != 0;
         for target in targets {
             target.lifetime().writing_nodes.lock().get_or_insert_with(Box::default).push(Arc::downgrade(node));
             if live {
@@ -97,13 +98,13 @@ pub(crate) fn mark_scoped(node: &NodeRef) {
         let mut sched: SchedulingLockGuard<'_> = creator.scheduling().lock();
         let removed: Option<NodeRef> = sched.remove_creation(node.identity().id);
         if removed.is_some() {
-            creation_lost(node.as_node());
+            creation_lost(node.lifetime());
         }
         drop(sched);
         removed
     });
     if released.is_some() {
-        lost_creator(node.as_node());
+        lost_creator(node.lifetime());
     }
     crate::engine::lifetime::op::defer_resume(node);
     settle_later(node.clone(), true);
@@ -114,25 +115,25 @@ pub(crate) fn mark_scoped(node: &NodeRef) {
 /// Takes back the creation edges of the nodes `let_go` names in `list`, under their creator's lock (H1 of `Lifetimes.tla`).
 pub(crate) fn creations_lost(list: &[NodeRef], let_go: LetGo) {
     for node in let_go.of(list) {
-        creation_lost(node.as_node());
+        creation_lost(node.lifetime());
     }
 }
 
 /// Takes back the creation edge of a node its creator lets go of, under the creator's lock (H1 of `Lifetimes.tla`).
-pub(crate) fn creation_lost(node: &dyn AnyNode) {
-    if node.lifetime().support_flags.fetch_and(!BY_CREATOR, Ordering::SeqCst) & BY_CREATOR != 0 {
-        add(&node.lifetime().support_edges, -1);
-        node.lifetime().support_flags.fetch_or(LOST_CREATOR, Ordering::SeqCst);
+pub(crate) fn creation_lost(lifetime: &Lifetime) {
+    if lifetime.support_flags.fetch_and(!BY_CREATOR, Ordering::SeqCst) & BY_CREATOR != 0 {
+        add(&lifetime.support_edges, -1);
+        lifetime.support_flags.fetch_or(LOST_CREATOR, Ordering::SeqCst);
     }
 }
 
 /// Whether a node its creator let go of lost a counted edge with it; true once, for the release to settle.
-pub(super) fn lost_creator(node: &dyn AnyNode) -> bool {
-    let lost: bool = node.lifetime().support_flags.fetch_and(!LOST_CREATOR, Ordering::SeqCst) & LOST_CREATOR != 0;
+pub(super) fn lost_creator(lifetime: &Lifetime) -> bool {
+    let lost: bool = lifetime.support_flags.fetch_and(!LOST_CREATOR, Ordering::SeqCst) & LOST_CREATOR != 0;
     // A release that took no edge back under the creator's lock takes it back here.
-    let late: bool = node.lifetime().support_flags.fetch_and(!BY_CREATOR, Ordering::SeqCst) & BY_CREATOR != 0;
+    let late: bool = lifetime.support_flags.fetch_and(!BY_CREATOR, Ordering::SeqCst) & BY_CREATOR != 0;
     if late {
-        add(&node.lifetime().support_edges, -1);
+        add(&lifetime.support_edges, -1);
     }
     if lost || late {
         crate::engine::lifetime::op::count_falls(1);
@@ -149,7 +150,7 @@ pub(crate) fn release_generation(members: Vec<NodeRef>) {
     for member in members {
         let _: Option<WeakNodeRef> = member.lifetime().hold_in(None);
         crate::engine::lifetime::op::defer_resume(&member);
-        if lost_creator(member.as_node()) {
+        if lost_creator(member.lifetime()) {
             settle_later(member, true);
         }
     }

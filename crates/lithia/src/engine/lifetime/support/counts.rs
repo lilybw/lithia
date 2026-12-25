@@ -7,6 +7,7 @@
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
 
+use crate::engine::graph::lifetime::Lifetime;
 use crate::engine::graph::node::{AnyNode, ChangeSender, NodeRef, WeakNodeRef};
 
 use crate::engine::graph::scheduling::SchedulingLockGuard;
@@ -25,18 +26,18 @@ pub(super) fn add(cell: &AtomicU64, delta: i64) {
     cell.fetch_add(delta as u64, Ordering::SeqCst);
 }
 
-pub(super) fn flags_of(node: &dyn AnyNode) -> u32 {
-    node.lifetime().support_flags.load(Ordering::SeqCst)
+pub(super) fn flags_of(lifetime: &Lifetime) -> u32 {
+    lifetime.support_flags.load(Ordering::SeqCst)
 }
 
-/// Whether `header`'s node is an anchor: not a ghost, with an anchoring outside handle.
+/// Whether `node` is an anchor: not a ghost, with an anchoring outside handle.
 pub(crate) fn is_anchor(node: &dyn AnyNode) -> bool {
     !node.visible_state().is_ghost() && node.lifetime().anchors.load(Ordering::SeqCst) & !RISING > 0
 }
 
 /// Whether the node may lie on a support loop.
-pub(super) fn looped(node: &dyn AnyNode) -> bool {
-    flags_of(node) & LOOPED == LOOPED
+pub(super) fn looped(lifetime: &Lifetime) -> bool {
+    flags_of(lifetime) & LOOPED == LOOPED
 }
 
 /// Whether support reaches the node, and whether it blocks its children, from its counts now; the
@@ -59,7 +60,7 @@ pub(super) fn derive_support_flags_fenced(node: &dyn AnyNode) -> (bool, bool) {
 /// Whether the node's flags lag its counts, read after the change that asks.
 pub(super) fn flags_lag_counts(node: &dyn AnyNode) -> bool {
     crate::engine::sync::fence(Ordering::SeqCst);
-    let flags: u32 = flags_of(node);
+    let flags: u32 = flags_of(node.lifetime());
     let (live, blocks): (bool, bool) = derive_support_flags_fenced(node);
     live != (flags & SUPPORTED != 0) || blocks != (flags & BLOCKS != 0)
 }
@@ -67,7 +68,7 @@ pub(super) fn flags_lag_counts(node: &dyn AnyNode) -> bool {
 /// Whether the node's state is behind its count: a crossing up counted and not made yet.
 pub(super) fn crossing_up_pending(node: &dyn AnyNode) -> bool {
     crate::engine::sync::fence(Ordering::SeqCst);
-    flags_of(node) & SUPPORTED == 0 && derive_support_flags_fenced(node).0
+    flags_of(node.lifetime()) & SUPPORTED == 0 && derive_support_flags_fenced(node).0
 }
 
 /// Settles `node` on this thread now; what that reaches is settled in its operation.
@@ -86,7 +87,7 @@ pub(super) fn settle_now(node: &NodeRef, fell: bool) {
 /// nothing more; one on a loop may now be held only by the loop, so it is settled (spec §10.1).
 pub(crate) fn note_last_anchor_fell(node: NodeRef) {
     crate::engine::lifetime::op::count_falls(1);
-    if !flags_lag_counts(node.as_node()) && !looped(node.as_node()) {
+    if !flags_lag_counts(node.as_node()) && !looped(node.lifetime()) {
         // A fall that changes nothing still warns of a memo support keeps running unread.
         check_unread(&*node);
         return;
@@ -130,7 +131,7 @@ pub(crate) fn settle_one(node: &NodeRef, fell: bool, reached: &mut Vec<(NodeRef,
         match_self_reference(node, &mut change);
     }
     change.finish(node.as_node());
-    fell && flags_of(node.as_node()) & (SUPPORTED | LOOPED) == SUPPORTED | LOOPED && !is_anchor(node.as_node())
+    fell && flags_of(node.lifetime()) & (SUPPORTED | LOOPED) == SUPPORTED | LOOPED && !is_anchor(node.as_node())
 }
 
 /// What settling changed of a node's self-reference, reported once its lock is released.
@@ -157,7 +158,7 @@ pub(super) fn match_self_reference(node: &NodeRef, change: &mut SelfReferenceCha
     if !node.lifetime().supportable {
         return;
     }
-    let want: bool = flags_of(node.as_node()) & SUPPORTED != 0 && !node.lifetime().scoped.load(Ordering::SeqCst);
+    let want: bool = flags_of(node.lifetime()) & SUPPORTED != 0 && !node.lifetime().scoped.load(Ordering::SeqCst);
     let mut slot: crate::engine::sync::MutexGuard<'_, Option<NodeRef>> = node.lifetime().support.lock();
     if want && slot.is_none() && !node.visible_state().is_ghost() {
         *slot = Some(node.clone());
@@ -176,7 +177,7 @@ pub(super) fn apply(
     blocks: bool,
     reached: &mut Vec<(NodeRef, bool)>,
 ) -> bool {
-    let flags: u32 = flags_of(node.as_node());
+    let flags: u32 = flags_of(node.lifetime());
     let (was_live, was_blocking): (bool, bool) = (flags & SUPPORTED != 0, flags & BLOCKS != 0);
     if live == was_live && blocks == was_blocking {
         return false;
@@ -195,7 +196,7 @@ pub(super) fn apply(
             reached.push((child, !live));
         }
         for member in sched.creations() {
-            let had: bool = flags_of(member.as_node()) & BY_CREATOR != 0;
+            let had: bool = flags_of(member.lifetime()) & BY_CREATOR != 0;
             if had != live {
                 if live {
                     member.lifetime().support_flags.fetch_or(BY_CREATOR, Ordering::SeqCst);
@@ -217,7 +218,7 @@ pub(super) fn apply(
             // learns of its own.
             crate::engine::sync::fence(Ordering::SeqCst);
             for (after, _) in &reached[before..] {
-                flag_if_claimed(after.as_node());
+                flag_if_claimed(after.lifetime());
             }
         } else {
             crate::engine::lifetime::op::count_falls((reached.len() - before) as u64);
@@ -240,7 +241,7 @@ pub(super) fn apply(
         // done, so a rise walks below it only then (spec §10.1).
         crate::engine::sync::fence(Ordering::SeqCst);
         let behind: bool = reached[first..].iter().any(|(after, _): &(NodeRef, bool)| {
-            !after.lifetime().scoped.load(Ordering::SeqCst) && flags_of(after.as_node()) & SUPPORTED == 0
+            !after.lifetime().scoped.load(Ordering::SeqCst) && flags_of(after.lifetime()) & SUPPORTED == 0
         });
         if behind {
             node.lifetime().support_flags.fetch_or(INFLIGHT, Ordering::SeqCst);
@@ -251,8 +252,8 @@ pub(super) fn apply(
 }
 
 /// Whether support currently holds the node.
-pub(crate) fn is_held(node: &dyn AnyNode) -> bool {
-    node.lifetime().support.lock().is_some()
+pub(crate) fn is_held(lifetime: &Lifetime) -> bool {
+    lifetime.support.lock().is_some()
 }
 
 /// Warns if support keeps the node running as a memo that nothing reads; for when it loses a reader.
@@ -272,7 +273,7 @@ pub(super) fn unread(node: &dyn AnyNode) -> Option<&'static crate::Site> {
         || !node.write_targets().is_empty()
         || node.lifetime().anchors.load(Ordering::SeqCst) & !RISING > 0
         || node.lifetime().captured.load(Ordering::SeqCst) > 0
-        || !is_held(node)
+        || !is_held(node.lifetime())
     {
         return None;
     }

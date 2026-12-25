@@ -80,7 +80,7 @@ fn runtime_for(runs: bool, site: &Site) -> Option<Handle> {
     }
 }
 
-/// Creates a node, or hands a keyed creation the node it reclaimed: its header and record, its edges to its parents,
+/// Creates a node, or hands a keyed creation the node it reclaimed: its record, its edges to its parents,
 /// creator and targets, and its first run, recorded for delivery (spec §4.5, §11.4 step 7).
 #[allow(clippy::too_many_arguments)]
 pub(super) fn new_node<K, Chroma, Inputs, Outputs, Body, Key>(
@@ -209,7 +209,7 @@ where
 }
 
 /// The nodes `deps` depend on, sorted by id and distinct, borrowed from `deps`, which hold them for the whole
-/// creation; the header clones them once.
+/// creation; the record clones them once.
 fn sorted_parents(deps: &[NodeHandle]) -> smallvec::SmallVec<[&NodeRef; 4]> {
     let mut parents: smallvec::SmallVec<[&NodeRef; 4]> = deps.iter().map(|dep: &NodeHandle| &dep.node).collect();
     parents.sort_by_key(|p: &&NodeRef| p.identity().id);
@@ -279,7 +279,7 @@ fn join_creator(node: &NodeRef, creator: &NodeRef, keyed: bool, site: &'static S
     let mut guard: SchedulingLockGuard<'_> = creator.scheduling().lock();
     if !guard.disposed {
         let _: Option<WeakNodeRef> = node.lifetime().hold_in(Some(Arc::downgrade(creator)));
-        support::edges::count_creation_edge(node.as_node(), creator.as_node());
+        support::edges::count_creation_edge(node.lifetime(), creator.lifetime());
     }
     let alike: Vec<NodeRef> = guard.note_created(node, keyed);
     drop(guard);

@@ -11,7 +11,9 @@ use std::pin::Pin;
 use std::sync::Arc;
 use std::task::{Context, Poll};
 
-use crate::engine::graph::node::{AnyNode, NodeRef, WeakNodeRef};
+use crate::engine::graph::identity::Identity;
+use crate::engine::graph::scheduling::Scheduling;
+use crate::engine::graph::node::{NodeRef, WeakNodeRef};
 use crate::engine::graph::propagation_window::PropagationWindowTokens;
 use crate::engine::graph::scope::Scope;
 use crate::engine::protocol::after_unlock::{AfterUnlock, Spawns};
@@ -48,8 +50,8 @@ const QUEUE_KEPT: usize = 64;
 pub(crate) struct SlowRunHint(std::sync::atomic::AtomicBool);
 
 /// Whether a node's runs proved heavy on the fast path; only a synchronous body's are timed.
-fn is_heavy(node: &dyn AnyNode) -> bool {
-    node.scheduling().last_run_was_slow.get()
+fn is_heavy(scheduling: &Scheduling) -> bool {
+    scheduling.last_run_was_slow.get()
 }
 
 impl SlowRunHint {
@@ -189,7 +191,7 @@ impl FastPathOpen {
             #[cfg(not(lithia_loom))]
             let timed: Option<std::time::Instant> = match budget.start {
                 Some(start) if budget.ran == 1 => Some(start),
-                _ => is_heavy(node.as_node()).then(std::time::Instant::now),
+                _ => is_heavy(node.scheduling()).then(std::time::Instant::now),
             };
             // The run takes over the queue's weak reference, and borrows for its call this strong one, held until
             // after it (spec §10.1).
@@ -569,7 +571,7 @@ fn held_next() -> usize {
 /// runtime or else a runner task, whose fast path spreads them once they prove worth it.
 fn pack(nodes: Vec<NodeRef>) {
     // A few runs, one known to be heavy, are spread at once; more are worth a beat after their first run anyway.
-    if nodes.len() <= PACK && nodes.iter().any(|node: &NodeRef| is_heavy(node.as_node())) {
+    if nodes.len() <= PACK && nodes.iter().any(|node: &NodeRef| is_heavy(node.scheduling())) {
         return spread_now(nodes);
     }
     if keep(&nodes) {
@@ -712,12 +714,12 @@ const NO_RUNTIME: RuntimeKey = None;
 const NO_RUNTIME: RuntimeKey = RuntimeKey;
 
 pub(crate) fn runtime_of(node: &NodeRef) -> RuntimeKey {
-    runtime_key(node.as_node())
+    runtime_key(node.identity())
 }
 
 #[cfg(not(lithia_loom))]
-pub(crate) fn runtime_key(node: &dyn AnyNode) -> RuntimeKey {
-    node.identity().runtime().map(tokio::runtime::Handle::id)
+pub(crate) fn runtime_key(identity: &Identity) -> RuntimeKey {
+    identity.runtime().map(tokio::runtime::Handle::id)
 }
 
 #[cfg(lithia_loom)]

@@ -62,7 +62,7 @@ pub(crate) struct KeyDetector<'a> {
     pub(crate) value: &'a dyn DynKey,
 }
 
-/// A node's key, kept in its header.
+/// A node's key, kept in its record.
 pub(crate) struct Key {
     pub(crate) hash: KeyHash,
     value: Arc<dyn DynKey>,
@@ -274,7 +274,7 @@ pub(crate) fn edges_of(deps: &[NodeHandle], given: Option<&[Vec<SubNode>]>) -> E
     edges
 }
 
-/// `sub_node` as `header`'s node has it: a part it lacks is its own value.
+/// `sub_node` as `node` has it: a part it lacks is its own value.
 fn sub_node_the_parent_has(node: &dyn AnyNode, sub_node: SubNode) -> SubNode {
     let parts: u32 = match node.outputs() {
         [] => u32::from(node.visible_state().stamps.parts()),
@@ -287,15 +287,15 @@ fn sub_node_the_parent_has(node: &dyn AnyNode, sub_node: SubNode) -> SubNode {
 }
 
 /// Whether a reclaimed node's body may write the same nodes, `captured`, as the new creation's would.
-pub(crate) fn same_targets(header: &dyn AnyNode, captured: &[NodeRef]) -> bool {
-    let mut wanted: Vec<NodeId> = captured.iter().map(|node: &NodeRef| node.identity().id).collect();
+pub(crate) fn same_targets(node: &dyn AnyNode, captured: &[NodeRef]) -> bool {
+    let mut wanted: Vec<NodeId> = captured.iter().map(|target: &NodeRef| target.identity().id).collect();
     wanted.sort_unstable();
     wanted.dedup();
-    let mut held: Vec<NodeId> = header
+    let mut held: Vec<NodeId> = node
         .write_targets()
         .iter()
         .filter_map(WeakNodeRef::upgrade)
-        .map(|node: NodeRef| node.identity().id)
+        .map(|target: NodeRef| target.identity().id)
         .collect();
     held.sort_unstable();
     held.dedup();
