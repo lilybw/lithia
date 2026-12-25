@@ -6,7 +6,7 @@
 use std::collections::{HashMap, HashSet};
 
 use proc_macro2::{Ident, Spacing, TokenStream, TokenTree};
-use syn::parse::Parser;
+use syn::parse::{ParseStream, Parser};
 use syn::punctuated::Punctuated;
 use syn::visit::Visit;
 use syn::{Block, Expr, Macro, Pat, Stmt, Token};
@@ -39,12 +39,8 @@ type Bindings = HashSet<String>;
 enum ArgumentReading {
     /// As tokens alone: no string in them is scanned, and no macro they call is read.
     Tokens,
-    /// As code, with no format string of their own.
-    Code,
-    /// As code whose format string is the argument at this place.
-    CodeFormattingAt(usize),
-    /// As code whose format string is the first argument that is a string literal, if there is one.
-    CodeFormattingFirstString,
+    /// As code, with where among the macro's token trees the string it scanned stands, if it scanned one.
+    Code { format_string_at: Option<usize> },
 }
 
 /// Collects free, lowercase identifiers in expression position, in first-use order.
@@ -470,18 +466,14 @@ impl CaptureAnalyzer {
             _ if is_node_macro(&mac.path) => {
                 syn::parse2::<NodeInput>(mac.tokens.clone()).ok().map(|nested: NodeInput| {
                     crate::node::visit_captures(&nested, self);
-                    ArgumentReading::Code
+                    ArgumentReading::Code { format_string_at: None }
                 })
             }
-            "matches" => self.matches_mac(mac).then_some(ArgumentReading::Code),
-            "select" => self.select_mac(mac).then_some(ArgumentReading::Code),
+            "matches" => self.matches_mac(mac).then_some(ArgumentReading::Code { format_string_at: None }),
+            "select" => self.select_mac(mac).then_some(ArgumentReading::Code { format_string_at: None }),
             _ => match found {
-                Some(KnownMacro { tracing: true, .. }) => {
-                    self.tracing_mac(mac).then_some(ArgumentReading::CodeFormattingFirstString)
-                }
-                Some(KnownMacro { formats_at: Some(at), .. }) => {
-                    self.format_mac(mac, Some(*at)).then_some(ArgumentReading::CodeFormattingAt(*at))
-                }
+                Some(KnownMacro { tracing: true, .. }) => self.tracing_mac(mac),
+                Some(KnownMacro { formats_at: Some(at), .. }) => self.format_mac(mac, *at),
                 _ => None,
             },
         };
@@ -498,12 +490,10 @@ impl CaptureAnalyzer {
         reading
     }
 
-    /// Arguments that are expressions, only read, with the format string at `at` (or, when `None`,
-    /// the first string literal) scanned for inline names. False if they do not parse.
-    fn format_mac(&mut self, mac: &Macro, at: Option<usize>) -> bool {
-        let Ok(args) = Punctuated::<Expr, Token![,]>::parse_terminated.parse2(mac.tokens.clone()) else {
-            return false;
-        };
+    /// Arguments that are expressions, only read, with the format string that is argument `at` scanned for inline
+    /// names; `None` if they do not parse.
+    fn format_mac(&mut self, mac: &Macro, at: usize) -> Option<ArgumentReading> {
+        let args: Punctuated<Expr, Token![,]> = Punctuated::parse_terminated.parse2(mac.tokens.clone()).ok()?;
         let mut named: HashSet<String> = HashSet::new();
         for arg in &args {
             if let Expr::Assign(assign) = arg
@@ -516,23 +506,27 @@ impl CaptureAnalyzer {
             }
             self.read_expr(arg);
         }
-        self.scan_format(&args, at, &named);
-        true
+        let format_string_at: Option<usize> = self.scan_format(&mac.tokens, &args, Some(at), &named);
+        Some(ArgumentReading::Code { format_string_at })
     }
 
-    /// Reads the names the format string at `at`, or the first string literal, uses inline.
-    fn scan_format(&mut self, args: &Punctuated<Expr, Token![,]>, at: Option<usize>, named: &HashSet<String>) {
-        let literal: Option<&syn::LitStr> = match at {
-            Some(at) => args.iter().nth(at).and_then(string_literal),
-            None => args.iter().find_map(string_literal),
-        };
-        if let Some(text) = literal {
-            for name in inline_args(&text.value()) {
-                if !named.contains(&name) {
-                    self.read_ident(&Ident::new(&name, text.span()));
-                }
+    /// Reads the names a format string uses inline, the argument `at` or else the first string literal of `args`, and
+    /// returns where it stands among the trees of `tokens`, which `args` were parsed from.
+    fn scan_format(
+        &mut self,
+        tokens: &TokenStream,
+        args: &Punctuated<Expr, Token![,]>,
+        at: Option<usize>,
+        named: &HashSet<String>,
+    ) -> Option<usize> {
+        let argument: usize = at.or_else(|| args.iter().position(|arg: &Expr| string_literal(arg).is_some()))?;
+        let text: &syn::LitStr = args.iter().nth(argument).and_then(string_literal)?;
+        for name in inline_args(&text.value()) {
+            if !named.contains(&name) {
+                self.read_ident(&Ident::new(&name, text.span()));
             }
         }
+        argument_starts(tokens).get(argument).copied()
     }
 
     /// `matches!(value, pattern if guard)`: the guard sees the pattern's bindings.
@@ -574,11 +568,9 @@ impl CaptureAnalyzer {
     }
 
     /// `tracing`'s fields: `name = %value`, `?value`, `target: …`, then a format string and its
-    /// arguments; everything is only read. False if a part does not parse.
-    fn tracing_mac(&mut self, mac: &Macro) -> bool {
-        let Some(parts) = tracing_parts(mac.tokens.clone()) else {
-            return false;
-        };
+    /// arguments; everything is only read. `None` if a part does not parse.
+    fn tracing_mac(&mut self, mac: &Macro) -> Option<ArgumentReading> {
+        let parts: Vec<TracingPart> = tracing_parts(mac.tokens.clone())?;
         for part in &parts {
             match part {
                 TracingPart::Value(_, value) => self.read_expr(value),
@@ -590,24 +582,24 @@ impl CaptureAnalyzer {
                 TracingPart::Empty => {}
             }
         }
-        true
+        Some(ArgumentReading::Code { format_string_at: lone_string_at(&mac.tokens) })
     }
 
     fn opaque_mac(&mut self, mac: &Macro) -> ArgumentReading {
         match MacroArguments::read(&mac.tokens) {
             Some(MacroArguments::Expressions(args)) => {
                 args.iter().for_each(|arg: &Expr| self.expr(arg));
-                self.scan_format(&args, None, &HashSet::new());
-                ArgumentReading::CodeFormattingFirstString
+                let format_string_at: Option<usize> = self.scan_format(&mac.tokens, &args, None, &HashSet::new());
+                ArgumentReading::Code { format_string_at }
             }
             Some(MacroArguments::Repeat(value, _, count)) => {
                 self.expr(&value);
                 self.expr(&count);
-                ArgumentReading::Code
+                ArgumentReading::Code { format_string_at: None }
             }
             Some(MacroArguments::Statements(stmts)) => {
                 stmts.iter().for_each(|stmt: &Stmt| self.stmt(stmt));
-                ArgumentReading::Code
+                ArgumentReading::Code { format_string_at: None }
             }
             // Unparsable: every name that could be a variable is taken for one the macro may write.
             None => {
@@ -643,6 +635,40 @@ impl CaptureAnalyzer {
             }
         }
     }
+}
+
+/// Where among the trees of `tokens`, expressions between commas, each expression starts: a comma inside one, as a
+/// turbofish's, is none between them.
+fn argument_starts(tokens: &TokenStream) -> Vec<usize> {
+    let count: usize = tokens.clone().into_iter().count();
+    let starts = |input: ParseStream<'_>| -> syn::Result<Vec<usize>> {
+        let mut found: Vec<usize> = Vec::new();
+        while !input.is_empty() {
+            let rest: TokenStream = input.fork().parse()?;
+            found.push(count - rest.into_iter().count());
+            input.parse::<Expr>()?;
+            if !input.is_empty() {
+                input.parse::<Token![,]>()?;
+            }
+        }
+        Ok(found)
+    };
+    starts.parse2(tokens.clone()).unwrap_or_default()
+}
+
+/// Where among the trees of `tokens` the first string literal stands that is all there is between its commas, as
+/// `tracing`'s message is.
+fn lone_string_at(tokens: &TokenStream) -> Option<usize> {
+    let trees: Vec<TokenTree> = tokens.clone().into_iter().collect();
+    let bounds = |at: Option<usize>| -> bool {
+        at.and_then(|at: usize| trees.get(at)).is_none_or(|tree: &TokenTree| punct(tree) == Some(','))
+    };
+    (0..trees.len()).find(|&at: &usize| {
+        matches!(trees[at], TokenTree::Literal(_))
+            && syn::parse2::<syn::LitStr>(trees[at].clone().into()).is_ok()
+            && bounds(at.checked_sub(1))
+            && bounds(Some(at + 1))
+    })
 }
 
 fn string_literal(expr: &Expr) -> Option<&syn::LitStr> {

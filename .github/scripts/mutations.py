@@ -1958,8 +1958,8 @@ MUTATIONS: list[Mutation] = [
     Mutation(
         "N114", "`{self}` not renamed in the first string of a macro lithia does not know, which the captures are "
         "read from (spec §4.2)", "crates/macro/src/captures/mod.rs",
-        "                ArgumentReading::CodeFormattingFirstString\n            }\n",
-        "                ArgumentReading::Code\n            }\n",
+        "                ArgumentReading::Code { format_string_at }\n",
+        "                ArgumentReading::Code { format_string_at: format_string_at.filter(|_: &usize| false) }\n",
         "macro", "rewriting_self_renames_each_string_the_captures_are_read_from",
     ),
     Mutation(
@@ -1975,6 +1975,13 @@ MUTATIONS: list[Mutation] = [
         "            let shown: String = nested_in(path, nested);\n",
         "            let shown: String = nested_in(path, nested).replace(\"r#\", \"\");\n",
         "macro", "a_type_nested_under_a_keyword_named_module_is_spelled_with_it_raw",
+    ),
+    Mutation(
+        "N117", "A format string placed by the argument it is among, so a comma in a turbofish before it shifts which "
+        "literal is renamed (spec §4.2)", "crates/macro/src/captures/mod.rs",
+        "        argument_starts(tokens).get(argument).copied()\n",
+        "        argument_starts(tokens).get(argument).map(|_: &usize| 2 * argument)\n",
+        "macro", "rewriting_self_renames_the_format_string_past_a_turbofishs_comma",
     ),
 ]
 

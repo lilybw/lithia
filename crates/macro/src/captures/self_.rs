@@ -52,8 +52,6 @@ fn call_around_group(trees: &[TokenTree], at: usize) -> Option<Macro> {
 fn rename_self_tokens(tokens: TokenStream, reading: ArgumentReading) -> TokenStream {
     let trees: Vec<TokenTree> = tokens.into_iter().collect();
     let mut out: Vec<TokenTree> = Vec::with_capacity(trees.len());
-    let mut argument: usize = 0;
-    let mut renamed_format: bool = false;
     for (index, tree) in trees.iter().enumerate() {
         match tree {
             TokenTree::Ident(ident) if ident == "self" => {
@@ -71,24 +69,13 @@ fn rename_self_tokens(tokens: TokenStream, reading: ArgumentReading) -> TokenStr
                 let inside: ArgumentReading = match (reading, call_around_group(&trees, index)) {
                     (ArgumentReading::Tokens, _) => ArgumentReading::Tokens,
                     (_, Some(call)) => CaptureAnalyzer::new().mac_arguments(&call),
-                    (_, None) => ArgumentReading::Code,
+                    (_, None) => ArgumentReading::Code { format_string_at: None },
                 };
                 out.push(TokenTree::Group(regrouped(group, rename_self_tokens(group.stream(), inside))));
             }
-            TokenTree::Literal(literal) if !renamed_format => {
-                let alone: bool = (index == 0 || punct(&trees[index - 1]) == Some(','))
-                    && trees.get(index + 1).is_none_or(|next: &TokenTree| punct(next) == Some(','));
-                let at_format: bool = match reading {
-                    ArgumentReading::CodeFormattingAt(at) => argument == at && alone,
-                    ArgumentReading::CodeFormattingFirstString => {
-                        alone && syn::parse2::<syn::LitStr>(tree.clone().into()).is_ok()
-                    }
-                    ArgumentReading::Tokens | ArgumentReading::Code => false,
-                };
-                renamed_format |= at_format;
-                let renamed: Option<proc_macro2::Literal> = at_format
-                    .then(|| rename_inline_self(&literal.to_string()))
-                    .flatten()
+            TokenTree::Literal(literal) if matches!(reading, ArgumentReading::Code { format_string_at: Some(at) } if at == index) =>
+            {
+                let renamed: Option<proc_macro2::Literal> = rename_inline_self(&literal.to_string())
                     .and_then(|text: String| text.parse::<proc_macro2::Literal>().ok());
                 out.push(match renamed {
                     Some(mut renamed) => {
@@ -99,9 +86,6 @@ fn rename_self_tokens(tokens: TokenStream, reading: ArgumentReading) -> TokenStr
                 });
             }
             other => out.push(other.clone()),
-        }
-        if punct(tree) == Some(',') {
-            argument += 1;
         }
     }
     out.into_iter().collect()
@@ -180,6 +164,17 @@ mod tests {
             let out: String = rewritten(source);
             assert!(out.contains("{self}") && !out.contains("__self"), "{out}");
         }
+    }
+
+    #[test]
+    fn rewriting_self_renames_the_format_string_past_a_turbofishs_comma() {
+        // The comma between `_, _` ends no argument.
+        let out: String = rewritten(r#"assert!(it.collect::<HashMap<_, _>>().is_empty(), "{self}")"#);
+        assert!(out.contains(r#"is_empty () , "{__self}""#), "{out}");
+        let out: String = rewritten(r#"assert_eq!(f::<A, B>(), "{self}", "{self}")"#);
+        assert!(out.contains(r#"() , "{self}" , "{__self}""#), "{out}");
+        let out: String = rewritten(r#"my_log!(f::<A, B>(), "{self}")"#);
+        assert!(out.contains(r#"() , "{__self}""#), "{out}");
     }
 
     #[test]

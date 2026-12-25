@@ -319,6 +319,7 @@ verification details, benchmark history and this changelog kept beside it. Versi
 | 4.2 | `{self}` is renamed in every string it is captured from: in the first string of a macro lithia does not know, as `my_log!(level, "{self}")`, and in a macro called in another's arguments, the capture was of `self` while the string still named it, and the body did not compile | review |
 | 4.6 | An output's option written with `=`, `(a { equals = f })`, is refused as a node's is, saying to write `equals: f`, where it said "expected `,`" | review |
 | 4.3, 4.6 | A type nested under a keyword-named module is `r#type::Size` in `types!()`'s refusals too, as its `NAME` shows it, where they said `type::Size` | review |
+| 4.2 | `{self}` is renamed in the format string the captures are read from where a comma before it stands inside an expression, as a turbofish's does: the rename counted commas, so `assert_eq!(f::<A, B>(), "{self}", "{self}")` renamed the compared value rather than the message | review |
 
 ## 0.4.0
 
