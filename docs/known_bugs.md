@@ -49,7 +49,7 @@ None.
   the same way. That is read in place since: what every node shares, the scheduling lock included, and the value
   stand at the same place in every record. Against the one record, sub-nodes' edges included, the rows stood
   14.7%, 13.2%, 6.3% and 19.8% higher once the shared state was read in place, and handles 10% once the value was.
-  What is left of the indirect calls is about 1% of a run (`research/node-size/experiments/flat-record.md`).
+  What is left of the indirect calls mostly asks which parts a node has, and is about 1% of a run.
 
 ## Gaps in verification
 

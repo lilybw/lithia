@@ -203,7 +203,7 @@ shows only when its test is run.
   the `Pending` a phase lets be stabilized, and flicker
   suppression's loom models: a stabilization under way marked busy until its stamp is set, and the state
   and error read under the stabilization lock.
-- N1–N110 but N61, `node!` and named types:
+- N1–N125 but N61, `node!` and named types:
   - N1–N2, what `node!` keeps of a value and its field paths; N3–N5, the reads it leaves undereferenced;
     N6, a field's value;
   - N7–N33, how sites are named and how the names and types written at them resolve: raw names, `cfg`
@@ -235,12 +235,23 @@ shows only when its test is run.
   - N100–N101, an unnamed sub-graph's `Debug` and a keyed node whose crate gave masks;
   - N103–N110, the bodies that are async without `async |…|`: an `.await` seen, one in a nested closure not, the
     macros that await, an async block as the body, parentheses that keep a future, the probe of a body's value, and
-    which of its outputs are never pending.
+    which of its outputs are never pending;
+  - N111–N114, what the captures read in macros: a `macro_rules!` expression's invisible group, a `let` in
+    a macro's arguments bound inside them alone, a keyword before a call's path and `{self}` renamed in the
+    strings it is captured from; N115–N116, an output's option written with `=` and a keyword-named module
+    in `types!()`'s refusals;
+  - N117–N119, a format string's place past a turbofish, a width or precision that names `self` and a
+    macro's whole path; N120, a duplicate key warned once;
+  - N121–N125, a function called through a `macro_rules!` expression, a macro's statements that start with
+    a `let`, an item in a macro's arguments keeping its own `self`, the strings of a macro that formats
+    nothing and a let-chain that opens a macro's arguments.
 - M1–M6, the reading of a manifest for the ecosystem's attributes.
 - A1–A3, what the public API costs: a reader counted only once it is kept, polled or not, and the trace of a
   run's writes pruned by a floor.
-- E1–E13, outputs, their streams and their emits, which commit together and end a run's protection once their poll has
-  released; O1–O9, a node's own value as its output `node`, runs that emit nothing and an empty output list; O10, a wake under its sender's lock; V1–V3, the word cell's count and fences.
+- E1–E15 but E4, outputs, their streams and their emits, which commit together and end a run's protection once their poll
+  has released, an item whose block is replaced while it is compared, and an output's streams ending with their
+  sender's lock released; O1–O9, a node's own value as its output `node`, runs that emit nothing and an empty output
+  list; O10, a wake under its sender's lock; V1–V3, the word cell's count and fences.
 - I1–I8, the standard traits and the keyed lookup: outputs' own ids and the keyed change detectors that compare them, a
   `Ref` built from a primitive, sites' equality, a stream's end, the order of an operator's operands, and what a
   lookup and a refresh compare of the sub-nodes a node reads.
