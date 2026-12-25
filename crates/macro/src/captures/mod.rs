@@ -7,6 +7,7 @@ use std::collections::{HashMap, HashSet};
 use std::ops::Range;
 
 use proc_macro2::{Ident, Spacing, TokenStream, TokenTree};
+use syn::buffer::Cursor;
 use syn::parse::{ParseStream, Parser};
 use syn::punctuated::Punctuated;
 use syn::visit::Visit;
@@ -646,12 +647,18 @@ impl CaptureAnalyzer {
 /// Where among the trees of `tokens`, expressions between commas, each expression starts: a comma inside one, as a
 /// turbofish's, is none between them.
 fn argument_starts(tokens: &TokenStream) -> Vec<usize> {
-    let count: usize = tokens.clone().into_iter().count();
     let starts = |input: ParseStream<'_>| -> syn::Result<Vec<usize>> {
         let mut found: Vec<usize> = Vec::new();
+        // One cursor follows the parser, tree by tree, so each tree is counted once.
+        let mut counted: Cursor<'_> = input.cursor();
+        let mut trees: usize = 0;
         while !input.is_empty() {
-            let rest: TokenStream = input.fork().parse()?;
-            found.push(count - rest.into_iter().count());
+            while counted < input.cursor() {
+                let Some((_, next)) = counted.token_tree() else { break };
+                counted = next;
+                trees += 1;
+            }
+            found.push(trees);
             input.parse::<Expr>()?;
             if !input.is_empty() {
                 input.parse::<Token![,]>()?;
@@ -812,6 +819,14 @@ mod tests {
         assert_eq!(captured("{ let x = vec![let y = z; y]; g(y) }"), vec!["z", "y"]);
         // As a statement, a macro binds for the statements after it.
         assert_eq!(captured("{ m!(let y = f(z); y); g(y) }"), vec!["z"]);
+    }
+
+    #[test]
+    fn a_let_chain_in_a_macros_arguments_binds_for_the_rest_of_it() {
+        assert_eq!(captured("m!(let Some(x) = v && x > 1; x)"), vec!["v"]);
+        assert_eq!(captured("m!(let (x, _) = v && x > 1 && w; x)"), vec!["v", "w"]);
+        // A binding alone may match a `bool`, so it stays a statement, `x` bound only after it.
+        assert_eq!(captured("m!(let x = v && x; x)"), vec!["v", "x"]);
     }
 
     fn classes(src: &str) -> Vec<(String, CaptureClass)> {

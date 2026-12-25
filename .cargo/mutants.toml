@@ -107,24 +107,12 @@ exclude_re = [
     "protocol/lifecycle\\.rs:\\d+:\\d+: replace\\ end_first_poll\\ \\->\\ Option<PropagationWindowTokens>\\ with\\ None$",
     "protocol/lifecycle\\.rs:\\d+:\\d+: replace\\ match\\ guard\\ .*\\ with\\ false\\ in\\ end_first_poll$",
     "protocol/lifecycle\\.rs:\\d+:46: replace\\ \\&\\&\\ with\\ \\|\\|\\ in\\ end_first_poll$",
-    # A release that carries no change hands a reader of some sub-nodes none either way, and an output index past the
-    # stamps is capped by the `min` after the `unwrap_or`.
-    "graph/sub_nodes\\.rs:\\d+:\\d+: replace\\ match\\ guard\\ carry\\.is_some\\(\\)\\ with\\ true\\ in\\ SubNodeRecord::stamp_for$",
-    "graph/outputs\\.rs:\\d+:74: replace\\ \\-\\ with\\ \\+\\ in\\ sub_node_of$",
-    "graph/outputs\\.rs:\\d+:74: replace\\ \\-\\ with\\ /\\ in\\ sub_node_of$",
-    # An emit equal to its output's value is dropped before it lands, or found equal when it does; the stream counter
-    # only wakes, as `WatchStream` never reads it.
-    "graph/outputs\\.rs:\\d+:\\d+: replace\\ OutputCell<T>::unchanged_by\\ \\->\\ bool\\ with\\ false$",
-    "run/emit\\.rs:\\d+:35: replace\\ \\&\\ with\\ \\|\\ in\\ emit$",
-    "graph/outputs\\.rs:\\d+:\\d+: replace\\ \\+=\\ with\\ \\*=\\ in\\ OutputCell<T>::notify$",
     # A safety net: `node!` gives an output an init, or its type's default, unless its body emits it on every path.
     "graph/outputs\\.rs:\\d+:\\d+: replace\\ <impl\\ AnyOutput\\ for\\ OutputCell<T>>::settle_first\\ with\\ \\(\\)$",
     # A store in place is tried only where it costs less, and `overwrite_unique_then` and `replace_unique_then` still
-    # find out that no reader holds the value; a store that finds none moves it the other way. An item that changes
-    # nothing returns a none stamp, which its one caller drops.
-    "graph/node\\.rs:\\d+:(26|16): delete\\ !\\ in\\ Node<K>::replace$",
-    "graph/node\\.rs:\\d+:(62|52): replace\\ <=\\ with\\ >\\ in\\ Node<K>::replace$",
-    "graph/node\\.rs:\\d+:\\d+: replace\\ match\\ guard\\ changed\\.is_empty\\(\\)\\ with\\ false\\ in\\ Node<K>::land_item$",
+    # find out that no reader holds the value; a store that finds none moves it the other way.
+    "graph/landing\\.rs:\\d+:(22|12): delete\\ !\\ in\\ replace$",
+    "graph/landing\\.rs:\\d+:(58|48): replace\\ <=\\ with\\ >\\ in\\ replace$",
     # A sequence lock's count bits are set or cleared where `|` and `^` agree: `WRITING` is clear in what `begin` found,
     # and `EMPTY` is cleared before it is set.
     "sync\\.rs:\\d+:63: replace\\ \\|\\ with\\ \\^\\ in\\ WordCell::store_then$",
@@ -250,7 +238,7 @@ exclude_re = [
     "graph/flicker\\.rs:92:78: replace\\ &\\ with\\ \\|\\ in\\ VisibleState::stabilize$",
     "graph/flicker\\.rs:119:38: replace\\ \\|\\ with\\ \\^\\ in\\ stabilized_kind$",
     "scheduling/entries\\.rs:156:77: replace\\ \\|\\ with\\ \\^\\ in\\ OpenEntry::is_undecided$",
-    "graph/node\\.rs:296:47: replace\\ \\|\\ with\\ \\^\\ in\\ Node<K>::commit$",
+    "graph/landing\\.rs:\\d+:57: replace\\ \\|\\ with\\ \\^\\ in\\ land$",
     "protocol/propagate\\.rs:325:48: replace\\ \\|\\ with\\ \\^\\ in\\ decide$",
     "protocol/propagate\\.rs:325:67: replace\\ \\|\\ with\\ \\^\\ in\\ decide$",
     "protocol/lifecycle\\.rs:375:31: replace\\ &\\ with\\ \\|\\ in\\ end_unsuperseded$",
@@ -262,9 +250,7 @@ exclude_re = [
     "graph/scope\\.rs:175:57: replace\\ \\*\\ with\\ \\+\\ in\\ task_scope$",
     "graph/scope\\.rs:175:57: replace\\ \\*\\ with\\ /\\ in\\ task_scope$",
     "graph/keyed\\.rs:154:9: replace\\ KeyedSet::is_empty\\ ->\\ bool\\ with\\ false$",
-    "graph/node\\.rs:332:13: replace\\ &&\\ with\\ \\|\\|\\ in\\ Node<K>::replace$",
-    "graph/node\\.rs:332:41: replace\\ <=\\ with\\ >\\ in\\ Node<K>::replace$",
-    "graph/node\\.rs:333:13: replace\\ &&\\ with\\ \\|\\|\\ in\\ Node<K>::replace$",
+    "graph/landing\\.rs:\\d+:(20|66): replace\\ &&\\ with\\ \\|\\|\\ in\\ replace$",
     # Guards whose other side already holds: a failed call always carries a stamp, a lookup that finds a reclaimed node
     # compares the read masks itself before `reusable` does, and `after_poll` copies the served propagation windows and makes its
     # own item only where something is delivered, which `failed` and an empty own item already rule out.
