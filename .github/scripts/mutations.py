@@ -1470,7 +1470,7 @@ MUTATIONS: list[Mutation] = [
         "O1", "An emit's own value lost: a node's value left as it was by `emit { node: value }` (spec §3.6)",
         "crates/lithia/src/engine/run/emit.rs",
         "node.land_own(value, comparison, run));\n",
-        "{\n                let _ = (value, comparison);\n                Box::new(|_: Option<&tokio::runtime::Handle>| {}) as DisplacedOwn\n            });\n",
+        "{\n                let _ = (value, comparison);\n                (false, Box::new(|_: Option<&tokio::runtime::Handle>| {}) as DisplacedOwn)\n            });\n",
         "edge", "a_node_emit_is_visible_at_once_and_a_returned_value_follows_it",
     ),
     Mutation(
