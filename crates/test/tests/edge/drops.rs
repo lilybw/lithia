@@ -207,12 +207,12 @@ fn an_output_of_a_freed_host_node_drops_on_its_nodes_runtime() {
     assert_eq!(*seen.lock().unwrap(), vec![Some(id)]);
 }
 
-/// Panics when dropped.
-struct PanicsWhenFreed;
+/// Panics when dropped, with the marker its test looks for.
+struct PanicsWhenFreed(&'static str);
 
 impl Drop for PanicsWhenFreed {
     fn drop(&mut self) {
-        panic!("freed-output-probe-7731");
+        panic!("{}", self.0);
     }
 }
 
@@ -226,7 +226,7 @@ impl PartialEq for PanicsWhenFreed {
 #[lithia::test]
 async fn an_output_of_a_freed_host_node_whose_drop_panics_is_reported_not_raised() {
     let _ = lithia_test::events();
-    let host = node!((out { init: PanicsWhenFreed }) {});
+    let host = node!((out { init: PanicsWhenFreed("freed-output-probe-7731") }) {});
     lithia::flush().await;
     drop(host);
     let _ = lithia::testing::live_nodes().await;
@@ -274,13 +274,14 @@ fn a_freed_host_nodes_output_comparator_drops_on_its_nodes_runtime() {
 #[lithia::test]
 async fn a_freed_host_nodes_output_comparator_whose_drop_panics_is_reported_not_raised() {
     let _ = lithia_test::events();
-    let host = node!((out { init: 1u32, equals: owning(PanicsWhenFreed) }) {});
+    let owned = PanicsWhenFreed("freed-comparator-probe-3862");
+    let host = node!((out { init: 1u32, equals: owning(owned) }) {});
     lithia::flush().await;
     drop(host);
     let _ = lithia::testing::live_nodes().await;
     let reported: Option<lithia_test::Captured> = lithia_test::find(
         tracing::Level::WARN,
-        &["a dropped value panicked", "freed-output-probe-7731"],
+        &["a dropped value panicked", "freed-comparator-probe-3862"],
         Duration::from_secs(5),
     )
     .await;
