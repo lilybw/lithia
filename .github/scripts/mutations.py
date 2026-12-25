@@ -360,10 +360,11 @@ MUTATIONS: list[Mutation] = [
         "edge", "a_reflow_waiting_on_a_synchronous_run_runs_once_that_run_ends",
     ),
     Mutation(
-        "B2", "Tokens held inline left undropped, so a list dropped unclosed leaks its propagation windows", "crates/lithia/src/engine/graph/propagation_window.rs",
-        "            self.0.is_empty() && !self.0.spilled()\n",
-        "            self.0.is_empty() || !self.0.spilled()\n",
-        "lib", "dropped_tokens_return_every_reference",
+        "B2", "Added tokens joining only the list's last entry, so a step between two propagation windows spills",
+        "crates/lithia/src/engine/graph/propagation_window.rs",
+        "        let recent: usize = self.0.len().saturating_sub(MERGE_WINDOW);\n",
+        "        let recent: usize = self.0.len().saturating_sub(1);\n",
+        "lib", "appended_tokens_of_one_propagation_window_share_an_entry",
     ),
     Mutation(
         "W9", "A link under an unframed write not framing it again (Case N under the walk cut-off)",

@@ -15,88 +15,22 @@ use crate::engine::graph::scope::Scope;
 
 /// A function waiting for a propagation window to settle.
 pub(crate) type SettleHook = Box<dyn FnOnce() + Send>;
-/// Propagation window tokens a caller holds, counted by window, closed with [`Tokens::close`] once it holds no
-/// node reference (spec §10.1); dropping them unclosed is a bug, caught in debug builds.
-#[must_use = "propagation window tokens must be closed with `Tokens::close`"]
+/// Propagation window tokens a caller holds, counted by window, closed with [`PropagationWindowTokens::close`]
+/// once it holds no node reference (spec §10.1); dropping them unclosed is a bug, caught in debug builds.
+#[must_use = "propagation window tokens must be closed with `PropagationWindowTokens::close`"]
 #[derive(Default)]
-pub(crate) struct PropagationWindowTokens(held::Held);
+pub(crate) struct PropagationWindowTokens(TokenList);
 
 /// Tokens by propagation window; most steps hold one or two windows' worth, inline.
 type TokenList = smallvec::SmallVec<TokenSlots>;
 /// The inline part of a `TokenList`.
 type TokenSlots = [(Arc<PropagationWindow>, u32); 2];
-
-mod held {
-    use std::mem::ManuallyDrop;
-
-    use super::{Arc, PropagationWindow, TokenList};
-
-    /// How many of a list's last entries an appended entry may join; a bounded scan per entry.
-    const MERGE_WINDOW: usize = 4;
-
-    /// A `TokenList` that `PropagationWindowTokens` drops by hand, so an empty one costs a test. It is taken,
-    /// swapped, read and added to, never assigned over, which would leak the list it held.
-    pub(super) struct Held(ManuallyDrop<TokenList>);
-
-    impl Held {
-        pub(super) const fn new() -> Held {
-            Held(ManuallyDrop::new(TokenList::new_const()))
-        }
-
-        /// Takes the list, leaving an empty inline one, which owns nothing.
-        pub(super) fn take(&mut self) -> TokenList {
-            std::mem::take(&mut *self.0)
-        }
-
-        pub(super) fn swap(&mut self, other: &mut Held) {
-            std::mem::swap(&mut self.0, &mut other.0);
-        }
-
-        pub(super) fn list(&self) -> &TokenList {
-            &self.0
-        }
-
-        /// Whether the list is empty and inline, so that leaving it undropped frees nothing.
-        pub(super) fn owns_nothing(&self) -> bool {
-            self.0.is_empty() && !self.0.spilled()
-        }
-
-        /// Adds `count` tokens of `window`, to the last entry if it is `window`'s.
-        pub(super) fn add(&mut self, window: Arc<PropagationWindow>, count: u32) {
-            match self.0.last_mut() {
-                Some((last, held)) if Arc::ptr_eq(last, &window) => *held += count,
-                _ => self.0.push((window, count)),
-            }
-        }
-
-        /// Moves every entry of `other` to this list, adding each to an entry of its propagation window among the
-        /// last few here, so a step's list holds an entry per propagation window and stays inline (spec §11.4 step 6).
-        pub(super) fn append(&mut self, other: &mut Held) {
-            for (window, count) in other.0.drain(..) {
-                let recent: usize = self.0.len().saturating_sub(MERGE_WINDOW);
-                match self.0[recent..]
-                    .iter_mut()
-                    .rev()
-                    .find(|(held, _): &&mut (Arc<PropagationWindow>, u32)| Arc::ptr_eq(held, &window))
-                {
-                    // The entry's own reference outlives the one dropped here.
-                    Some((_, held)) => *held += count,
-                    None => self.0.push((window, count)),
-                }
-            }
-        }
-    }
-
-    impl Default for Held {
-        fn default() -> Held {
-            Held::new()
-        }
-    }
-}
+/// How many of a list's last entries added tokens may join; a bounded scan per addition.
+const MERGE_WINDOW: usize = 4;
 
 impl PropagationWindowTokens {
     pub(crate) const fn new() -> PropagationWindowTokens {
-        PropagationWindowTokens(held::Held::new())
+        PropagationWindowTokens(TokenList::new_const())
     }
 
     /// Adds one token of `window`.
@@ -104,48 +38,47 @@ impl PropagationWindowTokens {
         self.add(window, 1);
     }
 
-    /// Adds `count` tokens of `window`; consecutive tokens of one propagation window share an entry.
+    /// Adds `count` tokens of `window`, to an entry of `window` among the last few if there is one, so a step's
+    /// list holds an entry per propagation window and stays inline (spec §11.4 step 6).
     pub(crate) fn add(&mut self, window: Arc<PropagationWindow>, count: u32) {
         if count == 0 {
             return;
         }
-        self.0.add(window, count);
+        let recent: usize = self.0.len().saturating_sub(MERGE_WINDOW);
+        match self.0[recent..]
+            .iter_mut()
+            .rev()
+            .find(|(held, _): &&mut (Arc<PropagationWindow>, u32)| Arc::ptr_eq(held, &window))
+        {
+            Some((_, held)) => *held += count,
+            None => self.0.push((window, count)),
+        }
     }
 
     /// Takes over `other`'s tokens.
     pub(crate) fn append(&mut self, mut other: PropagationWindowTokens) {
-        if other.is_empty() {
-            return;
-        }
-        if self.is_empty() {
-            self.0.swap(&mut other.0);
-        } else {
-            self.0.append(&mut other.0);
+        for (window, count) in other.0.drain(..) {
+            self.add(window, count);
         }
     }
 
     pub(crate) fn is_empty(&self) -> bool {
-        self.0.list().is_empty()
-    }
-
-    /// Whether these are no tokens and hold no buffer, so that forgetting them frees nothing.
-    pub(crate) fn owns_nothing(&self) -> bool {
-        self.0.owns_nothing()
+        self.0.is_empty()
     }
 
     /// The propagation windows these tokens are held in, to wait on once they are closed.
     pub(crate) fn windows(&self) -> PropagationWindows {
-        self.0.list().iter().map(|(window, _): &(Arc<PropagationWindow>, u32)| window.clone()).collect()
+        self.0.iter().map(|(window, _): &(Arc<PropagationWindow>, u32)| window.clone()).collect()
     }
 
     /// Closes every token; the tokens of one propagation window close in one step, so fewer writes hit its
     /// shared counters, in id order, so loom models stay deterministic.
     pub(crate) fn close(mut self) {
-        close_list(self.0.take());
+        close_list(std::mem::take(&mut self.0));
     }
 }
 
-/// Closes the tokens of `list`, as `Tokens::close` does.
+/// Closes the tokens of `list`, as `PropagationWindowTokens::close` does.
 fn close_list(mut list: TokenList) {
     if list.is_empty() {
         return;
@@ -164,15 +97,10 @@ fn close_list(mut list: TokenList) {
 
 impl Drop for PropagationWindowTokens {
     fn drop(&mut self) {
-        // Most lists are empty and inline, and so own nothing: they are left as they are.
-        if self.owns_nothing() {
-            return;
-        }
-        let list: TokenList = self.0.take();
-        if !list.is_empty() && !std::thread::panicking() {
+        if !self.0.is_empty() && !std::thread::panicking() {
             debug_assert!(false, "lithia: propagation window tokens dropped unclosed");
             // A release build closes them late rather than leave the scope unsettled for good.
-            close_list(list);
+            close_list(std::mem::take(&mut self.0));
         }
     }
 }
@@ -450,12 +378,12 @@ mod tests {
         inline.push(windows[0].clone());
         inline.add(windows[0].clone(), 2);
         inline.add(windows[1].clone(), 0);
-        assert!(!inline.owns_nothing() && inline.0.list().len() == 1);
+        assert_eq!(inline.0.len(), 1);
         let mut spilled: PropagationWindowTokens = PropagationWindowTokens::new();
         for window in &windows[1..] {
             spilled.add(window.clone(), 3);
         }
-        assert!(spilled.0.list().spilled());
+        assert!(spilled.0.spilled());
         inline.close();
         spilled.close();
         returned(&windows);
@@ -464,7 +392,7 @@ mod tests {
     #[test]
     fn appended_tokens_close_every_count() {
         let windows: Vec<Arc<PropagationWindow>> = (0..6).map(|_: usize| window(1)).collect();
-        // Into an empty list, which takes the other's over; then from an empty one.
+        // Into an empty list, then from an empty one.
         let mut tokens: PropagationWindowTokens = PropagationWindowTokens::new();
         let mut inline: PropagationWindowTokens = PropagationWindowTokens::new();
         inline.push(windows[0].clone());
@@ -476,7 +404,7 @@ mod tests {
             spilled.push(window.clone());
         }
         tokens.append(spilled);
-        assert!(tokens.0.list().spilled() && tokens.0.list().len() == 4);
+        assert!(tokens.0.spilled() && tokens.0.len() == 4);
         let mut more: PropagationWindowTokens = PropagationWindowTokens::new();
         more.push(windows[4].clone());
         tokens.append(more);
@@ -497,8 +425,8 @@ mod tests {
             run.push(windows[round % 2].clone());
             tokens.append(run);
         }
-        assert!(tokens.0.list().len() == 2 && !tokens.0.list().spilled(), "an entry per propagation window, inline");
-        assert_eq!(tokens.0.list().iter().map(|(_, count): &(Arc<PropagationWindow>, u32)| *count).sum::<u32>(), 100);
+        assert!(tokens.0.len() == 2 && !tokens.0.spilled(), "an entry per propagation window, inline");
+        assert_eq!(tokens.0.iter().map(|(_, count): &(Arc<PropagationWindow>, u32)| *count).sum::<u32>(), 100);
         tokens.close();
         returned(&windows);
     }
@@ -508,19 +436,13 @@ mod tests {
         let windows: Vec<Arc<PropagationWindow>> = (0..3).map(|_: usize| window(1)).collect();
         windows[0].open_token();
         drop(PropagationWindowTokens::new());
-        // Spilled, then emptied: its buffer is freed, though it holds no token.
+        let mut holder: PropagationWindowTokens = PropagationWindowTokens::new();
+        holder.push(windows[0].clone());
         let mut spilled: PropagationWindowTokens = PropagationWindowTokens::new();
         for window in &windows {
             spilled.push(window.clone());
         }
-        let mut holder: PropagationWindowTokens = PropagationWindowTokens::new();
-        holder.push(windows[0].clone());
-        let mut emptied: PropagationWindowTokens = PropagationWindowTokens::new();
-        emptied.0.swap(&mut spilled.0);
-        holder.0.append(&mut emptied.0);
-        assert!(emptied.0.list().is_empty() && emptied.0.list().spilled() && !emptied.owns_nothing());
-        drop(emptied);
-        drop(spilled);
+        holder.append(spilled);
         // Dropped unclosed: a debug build reports it and lets go of the propagation windows, a release build closes
         // them.
         let dropped: std::thread::Result<()> =

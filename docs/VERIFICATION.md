@@ -176,8 +176,8 @@ working tree only the files that differ, so a build of one mutation is never reu
   unframed write's waves, W19–W20 the changes a run absorbed, W21 a commit's stamp, W22 a node's reflow of
   itself, W23 a seed's hold on its entry, W24 the stabilized stamp a write's delivery carries and W25 an async
   source's run start held off by its write lock.
-- F1–F5 and F7, the fast path and the runs a `flush` keeps; B2, tokens held
-  inline.
+- F1–F5 and F7, the fast path and the runs a `flush` keeps; B2, the entry
+  added tokens join.
 - S1–S4, counted support: a rise's settling, a writer's marks, candidates and scoped nodes. R1–R6, its
   fences, trials that meet, a rise's walk and the cascade marks that bound it.
 - K1–K3, the wakes that end a stopped, retired or freed run, and K4–K12, async source blocks: one a keyed refresh
