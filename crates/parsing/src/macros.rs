@@ -12,8 +12,9 @@ use std::cell::RefCell;
 
 use proc_macro2::{Ident, Spacing, TokenStream, TokenTree};
 use quote::ToTokens;
-use syn::parse::{Parse, ParseStream};
-use syn::{Expr, Pat, Path, Token};
+use syn::parse::{Parse, ParseStream, Parser};
+use syn::punctuated::Punctuated;
+use syn::{Block, Expr, Pat, Path, Stmt, Token};
 
 thread_local! {
     /// The crate names other than `lithia` that the crate being expanded reaches lithia by: a renamed dependency's,
@@ -210,6 +211,47 @@ pub fn macro_name(path: &Path) -> String {
 pub fn known(path: &Path) -> Option<&'static KnownMacro> {
     let name: String = macro_name(path);
     KNOWN.iter().find(|known: &&KnownMacro| known.name == name)
+}
+
+/// The arguments of a macro no other parser here reads, taken as code, kept whole so they print back as written
+/// ([spec §4.2](https://lilybw.com/lithia/spec/#42-automatic-capture)).
+pub enum MacroArguments {
+    /// Expressions, `a, b`, as `dbg!` takes them.
+    Expressions(Punctuated<Expr, Token![,]>),
+    /// A value and its count, `value; count`, as `vec!` takes them.
+    Repeat(Box<Expr>, Token![;], Box<Expr>),
+    /// Statements, as `tokio::pin!` takes them.
+    Statements(Vec<Stmt>),
+}
+
+impl MacroArguments {
+    /// The arguments `tokens` are, or `None` where they are no code: `a => b`.
+    pub fn read(tokens: &TokenStream) -> Option<MacroArguments> {
+        if let Ok(args) = Punctuated::parse_terminated.parse2(tokens.clone()) {
+            return Some(MacroArguments::Expressions(args));
+        }
+        let repeat = |input: ParseStream<'_>| -> syn::Result<MacroArguments> {
+            Ok(MacroArguments::Repeat(input.parse()?, input.parse()?, input.parse()?))
+        };
+        if let Ok(repeat) = repeat.parse2(tokens.clone()) {
+            return Some(repeat);
+        }
+        Block::parse_within.parse2(tokens.clone()).ok().map(MacroArguments::Statements)
+    }
+}
+
+impl ToTokens for MacroArguments {
+    fn to_tokens(&self, tokens: &mut TokenStream) {
+        match self {
+            MacroArguments::Expressions(args) => args.to_tokens(tokens),
+            MacroArguments::Repeat(value, semi, count) => {
+                value.to_tokens(tokens);
+                semi.to_tokens(tokens);
+                count.to_tokens(tokens);
+            }
+            MacroArguments::Statements(stmts) => stmts.iter().for_each(|stmt: &Stmt| stmt.to_tokens(tokens)),
+        }
+    }
 }
 
 /// `matches!`'s arguments, `value, pattern if guard`, kept whole so they print back as written.

@@ -6,17 +6,16 @@
 use std::collections::HashSet;
 
 use proc_macro2::{Span, TokenStream};
-use quote::{ToTokens, quote};
-use syn::parse::{ParseStream, Parser};
+use quote::ToTokens;
 use syn::punctuated::Punctuated;
 use syn::visit::Visit;
 use syn::visit_mut::VisitMut;
 use syn::{Block, Expr, Ident, Pat, Stmt, Token};
 
 use lithia_parsing::hosted::DepPath;
-use lithia_parsing::macros::is_node_macro;
 use lithia_parsing::macros::{
-    KnownMacro, Matches, Select, TracingPart, known, macro_name, tracing_parts, tracing_tokens,
+    KnownMacro, MacroArguments, Matches, Select, TracingPart, is_node_macro, known, macro_name, tracing_parts,
+    tracing_tokens,
 };
 use lithia_parsing::syntax::ungroup_all;
 
@@ -229,7 +228,7 @@ impl DerefReads {
         };
         let tokens: Option<TokenStream> = match parsed {
             Some(tokens) => Some(tokens),
-            None => self.arguments(mac.tokens.clone(), statement),
+            None => self.arguments(&mac.tokens, statement),
         };
         // Tokens print back only where a read changed, so every other macro keeps its own.
         if let Some(tokens) = tokens
@@ -239,35 +238,28 @@ impl DerefReads {
         }
     }
 
-    /// Rewrites arguments that are expressions, `value; count` or statements, as the capture
-    /// analysis parses other macros' (spec §4.2); `None` if they parse as none of them.
-    fn arguments(&mut self, tokens: TokenStream, statement: bool) -> Option<TokenStream> {
-        if let Ok(mut args) = Punctuated::<Expr, Token![,]>::parse_terminated.parse2(tokens.clone()) {
-            for arg in &mut args {
-                self.visit_expr_mut(arg);
+    /// Rewrites arguments that are code, as the capture analysis reads other macros' (spec §4.2); `None` if they
+    /// are not.
+    fn arguments(&mut self, tokens: &TokenStream, statement: bool) -> Option<TokenStream> {
+        let mut arguments: MacroArguments = MacroArguments::read(tokens)?;
+        match &mut arguments {
+            MacroArguments::Expressions(args) => args.iter_mut().for_each(|arg: &mut Expr| self.visit_expr_mut(arg)),
+            MacroArguments::Repeat(value, _, count) => {
+                self.visit_expr_mut(value);
+                self.visit_expr_mut(count);
             }
-            return Some(args.to_token_stream());
+            // A macro that stands as a statement binds for the statements after it.
+            MacroArguments::Statements(stmts) => {
+                if !statement {
+                    self.push();
+                }
+                stmts.iter_mut().for_each(|stmt: &mut Stmt| self.visit_stmt_mut(stmt));
+                if !statement {
+                    self.pop();
+                }
+            }
         }
-        let repeat = |input: ParseStream<'_>| -> syn::Result<(Expr, Token![;], Expr)> {
-            Ok((input.parse()?, input.parse()?, input.parse()?))
-        };
-        if let Ok((mut value, semi, mut count)) = repeat.parse2(tokens.clone()) {
-            self.visit_expr_mut(&mut value);
-            self.visit_expr_mut(&mut count);
-            return Some(quote!(#value #semi #count));
-        }
-        let mut stmts: Vec<Stmt> = Block::parse_within.parse2(tokens).ok()?;
-        // A macro that stands as a statement binds for the statements after it.
-        if !statement {
-            self.push();
-        }
-        for stmt in &mut stmts {
-            self.visit_stmt_mut(stmt);
-        }
-        if !statement {
-            self.pop();
-        }
-        Some(quote!(#(#stmts)*))
+        Some(arguments.to_token_stream())
     }
 }
 

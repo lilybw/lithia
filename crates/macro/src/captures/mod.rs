@@ -6,13 +6,13 @@
 use std::collections::{HashMap, HashSet};
 
 use proc_macro2::{Ident, Spacing, TokenStream, TokenTree};
-use syn::parse::{ParseStream, Parser};
+use syn::parse::Parser;
 use syn::punctuated::Punctuated;
 use syn::{Block, Expr, Macro, Pat, Stmt, Token};
 
 use lithia_parsing::input::NodeInput;
 use lithia_parsing::macros::{
-    KnownMacro, Matches, Select, TracingPart, is_node_macro, known, macro_name, tracing_parts,
+    KnownMacro, MacroArguments, Matches, Select, TracingPart, is_node_macro, known, macro_name, tracing_parts,
 };
 
 mod self_;
@@ -622,40 +622,31 @@ impl CaptureAnalyzer {
     }
 
     fn opaque_mac(&mut self, mac: &Macro, statement: bool) {
-        if let Ok(args) = Punctuated::<Expr, Token![,]>::parse_terminated.parse2(mac.tokens.clone()) {
-            for arg in &args {
-                self.expr(arg);
+        match MacroArguments::read(&mac.tokens) {
+            Some(MacroArguments::Expressions(args)) => {
+                args.iter().for_each(|arg: &Expr| self.expr(arg));
+                self.scan_format(&args, None, &HashSet::new());
             }
-            self.scan_format(&args, None, &HashSet::new());
-            return;
+            Some(MacroArguments::Repeat(value, _, count)) => {
+                self.expr(&value);
+                self.expr(&count);
+            }
+            Some(MacroArguments::Statements(stmts)) => {
+                if !statement {
+                    self.push();
+                }
+                stmts.iter().for_each(|stmt: &Stmt| self.stmt(stmt));
+                if !statement {
+                    self.pop();
+                }
+            }
+            // Unparsable: every name that could be a variable is taken for one the macro may write.
+            None => {
+                self.opaque += 1;
+                self.token_walk(mac.tokens.clone());
+                self.opaque -= 1;
+            }
         }
-        let repeat = |input: ParseStream<'_>| -> syn::Result<(Expr, Expr)> {
-            let value: Expr = input.parse()?;
-            input.parse::<Token![;]>()?;
-            let count: Expr = input.parse()?;
-            Ok((value, count))
-        };
-        if let Ok((value, count)) = repeat.parse2(mac.tokens.clone()) {
-            self.expr(&value);
-            self.expr(&count);
-            return;
-        }
-        if let Ok(stmts) = Block::parse_within.parse2(mac.tokens.clone()) {
-            if !statement {
-                self.push();
-            }
-            for stmt in &stmts {
-                self.stmt(stmt);
-            }
-            if !statement {
-                self.pop();
-            }
-            return;
-        }
-        // Unparsable: every name that could be a variable is taken for one the macro may write.
-        self.opaque += 1;
-        self.token_walk(mac.tokens.clone());
-        self.opaque -= 1;
     }
 
     /// Takes every free lowercase name in `tokens` that is not a field, method, path segment, macro
