@@ -520,6 +520,12 @@ mod tests {
             "|count| { let n = m!(let count = cell; count.get() + 1); let f = m!(let count = cell); count.get() + n }",
             "{ let n = m!(let count = cell; count.get() + 1); let f = m!(let count = cell); *count.get() + n }",
         ),
+        (
+            // `syn` reads `let ok = a && b` as an expression too, `(let ok = a) && b`, where no `*` would go.
+            "a macro's statements that start with a let",
+            "|a, b| m!(let ok = a.get() && b.get(); ok)",
+            "m!(let ok = *a.get() && *b.get(); ok)",
+        ),
         ("a macro that does not parse", "|count| html!(<p>{count.get() + 1}</p>)", "html!(<p>{count.get() + 1}</p>)"),
         ("a nested node!", "|count| lithia::node!(count.get() + 1)", "lithia::node!(count.get() + 1)"),
         ("another crate's node!", "|count| other::node!(count.get() + 1)", "other::node!(*count.get() + 1)"),

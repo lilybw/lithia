@@ -2004,6 +2004,13 @@ MUTATIONS: list[Mutation] = [
         "                if !matches!(&*call.func, Expr::Path(_)) {\n",
         "macro", "a_function_called_through_a_macro_rules_expression_is_no_capture",
     ),
+    Mutation(
+        "N122", "A macro's statements that start with a `let` read as expressions, so `let ok = a.get() && b.get()` "
+        "reads neither (spec §3.1)", "crates/parsing/src/macros.rs",
+        "            && let Some(found) = statements()\n",
+        "            && let Some(found) = None::<MacroArguments>\n",
+        "macro", "reads_are_dereferenced_where_a_ref_cannot_stand",
+    ),
 ]
 
 SUITES: dict[str, list[str]] = {

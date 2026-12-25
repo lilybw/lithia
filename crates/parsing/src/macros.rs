@@ -242,6 +242,13 @@ pub enum MacroArguments {
 impl MacroArguments {
     /// The arguments `tokens` are, or `None` where they are no code: `a => b`.
     pub fn read(tokens: &TokenStream) -> Option<MacroArguments> {
+        let statements = || Block::parse_within.parse2(tokens.clone()).ok().map(MacroArguments::Statements);
+        // A `let` starts a statement, which `syn` reads as an expression too: `let a = b && c` as `(let a = b) && c`.
+        if matches!(tokens.clone().into_iter().next(), Some(TokenTree::Ident(word)) if word == "let")
+            && let Some(found) = statements()
+        {
+            return Some(found);
+        }
         if let Ok(args) = Punctuated::parse_terminated.parse2(tokens.clone()) {
             return Some(MacroArguments::Expressions(args));
         }
@@ -251,7 +258,7 @@ impl MacroArguments {
         if let Ok(repeat) = repeat.parse2(tokens.clone()) {
             return Some(repeat);
         }
-        Block::parse_within.parse2(tokens.clone()).ok().map(MacroArguments::Statements)
+        statements()
     }
 }
 
