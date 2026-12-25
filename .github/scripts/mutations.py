@@ -81,7 +81,7 @@ MUTATIONS: list[Mutation] = [
         "crates/lithia/src/engine/protocol/deliver.rs",
         "        for ((node, stamp, _), since) in writes.iter().zip(&since) {\n            let (readers, framed): (Readers, bool) = counted.next().unwrap_or_default();\n",
         "        for ((node, stamp, _), since) in writes.iter().zip(&since) {\n            let (_, framed): (Readers, bool) = counted.next().unwrap_or_default();\n"
-        "            let readers: Readers = node.header().readers(&SubNodesChanged::Every);\n",
+        "            let readers: Readers = node.scheduling().readers(&SubNodesChanged::Every);\n",
         "edge", "a_write_to_one_sub_node_does_not_wait_for_a_reader_of_another",
     ),
     Mutation(
@@ -270,7 +270,8 @@ MUTATIONS: list[Mutation] = [
         "crates/lithia/src/engine/protocol/reclaim.rs",
         "            std::mem::replace(&mut code.body, body)\n",
         "            let old: BodySlot<K> = std::mem::replace(&mut code.body, body);\n            drop(code);\n"
-        "            if header.is_async_source() {\n                header.current_run.advance(Ordering::SeqCst);\n            }\n"
+        "            if node.as_node().is_async_source() {\n"
+        "                node.as_node().scheduling().current_run.advance(Ordering::SeqCst);\n            }\n"
         "            old\n",
         "loom", "a_block_refreshed_as_its_run_starts_is_not_overtaken_by_its_own_refresh",
     ),
@@ -1425,7 +1426,7 @@ MUTATIONS: list[Mutation] = [
         "E6", "A stream of an output flagging its host-node's own streams, so the host's changes take their sender's lock",
         "crates/lithia/src/api/handle/changes.rs",
         "subscribe(&mut cell.changes.lock(), None);",
-        "subscribe(&mut cell.changes.lock(), Some(&host.header().streamed));",
+        "subscribe(&mut cell.changes.lock(), Some(&host.visible_state().streamed));",
         "lib", "a_stream_of_an_output_flags_only_the_output",
     ),
     Mutation(
@@ -1474,7 +1475,7 @@ MUTATIONS: list[Mutation] = [
         "    let first: bool = !control.first_release_done();\n"
         "    if matches!(outcome, PollOutcome::Suspended { emitted: true }) {\n"
         "        let mut work: AfterUnlock = AfterUnlock::default();\n"
-        "        protection_ends(header, &mut header.lock_scheduling(), control.id(), &mut work);\n"
+        "        protection_ends(node.as_node(), &mut node.scheduling().lock(), control.id(), &mut work);\n"
         "        drain(&mut work);\n"
         "    }\n"
         "    let snapshot:",
@@ -1603,14 +1604,14 @@ MUTATIONS: list[Mutation] = [
         "I1", "An output's id its host-node's, so two outputs of one host-node and the host-node share one",
         "crates/lithia/src/engine/graph/place.rs",
         "            ValueLocation::Output(_, cell) => cell.id,\n",
-        "            ValueLocation::Output(host, _) => host.header().id,\n",
+        "            ValueLocation::Output(host, _) => host.identity().id,\n",
         "edge", "each_output_has_an_id_of_its_own_and_a_sub_graph_its_host_nodes",
     ),
     Mutation(
         "I2", "A keyed change detector comparing an output's handle by its host-node, so a capture of another output of it "
         "reclaims the node unchanged", "crates/lithia/src/api/handle/mod.rs",
         "            fn __lithia_node_id(&self) -> NodeId {\n                self.place().id()\n",
-        "            fn __lithia_node_id(&self) -> NodeId {\n                self.place().header().id\n",
+        "            fn __lithia_node_id(&self) -> NodeId {\n                self.place().as_node().identity().id\n",
         "edge", "a_swapped_output_of_one_host_node_reruns_the_same_node",
     ),
     Mutation(
