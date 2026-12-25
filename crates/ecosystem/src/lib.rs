@@ -161,25 +161,24 @@ impl std::error::Error for ManifestError {}
 /// The attributes a `Cargo.toml`'s text asks of the ecosystem, `workspace` being its workspace root's, which a
 /// dependency of `workspace = true` reads. `attributes("[dependencies]\nlinbo = \"0.1\"", None)`
 pub fn attributes(manifest: &str, workspace: Option<&str>) -> Result<Vec<Attribute>, ManifestError> {
-    let parse = |text: &str| -> Result<Table, ManifestError> {
-        text.parse::<Table>()
-            .map_err(|why: toml::de::Error| ManifestError { message: format!("a manifest is not TOML: {why}") })
-    };
-    let manifest: Table = parse(manifest)?;
-    let workspace: Option<Table> = workspace.map(parse).transpose()?;
+    let (manifest, workspace): (Table, Option<Table>) = tables(manifest, workspace)?;
     Ok(of_tables(&manifest, workspace.as_ref()))
 }
 
 /// How the crate whose `Cargo.toml` is `manifest` reaches lithia-core, `workspace` being its workspace root's:
 /// `lithia("[dependencies]\nreactive = { package = \"lithia-core\" }", None)?.path()` is `::reactive`.
 pub fn lithia(manifest: &str, workspace: Option<&str>) -> Result<LithiaPath, ManifestError> {
+    let (manifest, workspace): (Table, Option<Table>) = tables(manifest, workspace)?;
+    Ok(lithia_of_tables(&manifest, workspace.as_ref(), MEMBERS))
+}
+
+/// The tables of a manifest's text and its workspace root's.
+fn tables(manifest: &str, workspace: Option<&str>) -> Result<(Table, Option<Table>), ManifestError> {
     let parse = |text: &str| -> Result<Table, ManifestError> {
         text.parse::<Table>()
             .map_err(|why: toml::de::Error| ManifestError { message: format!("a manifest is not TOML: {why}") })
     };
-    let manifest: Table = parse(manifest)?;
-    let workspace: Option<Table> = workspace.map(parse).transpose()?;
-    Ok(lithia_of_tables(&manifest, workspace.as_ref(), MEMBERS))
+    Ok((parse(manifest)?, workspace.map(parse).transpose()?))
 }
 
 /// The attributes the package whose `Cargo.toml` is in `dir` asks of the ecosystem, its workspace root found
