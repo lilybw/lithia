@@ -22,7 +22,8 @@ from collections import defaultdict
 from pathlib import Path
 
 from .build import held
-from .dhat import sites
+from .dhat import TOOL, sites
+from .valgrind import record
 
 # The records and handles reported, by name without module paths, with what each is. A pattern matches a
 # whole name; where several types match one, as the stamp record's sizes do, the smallest is reported. A label
@@ -287,16 +288,8 @@ def run_held(binary: Path, out: Path, lock: Path | None) -> None:
     """Writes OUT/held-<kind>-<n>.dhat for every kind at both counts, unless already there."""
     for kind in KINDS:
         for n in HELD_COUNTS:
-            target: Path = out / f"held-{kind}-{n}.dhat"
-            if target.exists():
-                continue
-            with held(lock):
-                done: subprocess.CompletedProcess[str] = subprocess.run(
-                    ["valgrind", "--tool=dhat", f"--dhat-out-file={target}", str(binary), kind, str(n)],
-                    capture_output=True, encoding="utf-8")
-            if done.returncode != 0:
-                target.unlink(missing_ok=True)
-                raise RuntimeError(f"DHAT failed holding {kind}:\n{done.stderr[-1500:]}")
+            record(TOOL, "dhat-out-file", out / f"held-{kind}-{n}.dhat", [str(binary), kind, str(n)], lock,
+                   f"DHAT failed holding {kind}")
 
 
 def per_node(out: Path, kind: str) -> dict[str, object]:
