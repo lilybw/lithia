@@ -1,0 +1,34 @@
+// node!({ if c { emit { node: 1u32 } } })
+
+{
+    fn __lithia_scope () {
+    } fn __lithia_path () -> & 'static str {
+        :: lithia :: __private :: fn_path (:: core :: any :: type_name_of_val (& __lithia_scope ) )
+    } static __LITHIA_HELD : :: lithia :: __private :: SupportHeldCounter = :: lithia :: __private :: SupportHeldCounter :: new () ;
+    static __LITHIA_SITE : :: lithia :: Site = :: lithia :: Site :: __new (:: core :: file ! () , :: core :: line ! () , :: core :: column ! () , :: core :: module_path ! () , __lithia_path , if :: core :: cfg ! (debug_assertions ) {
+        "{ if c { emit { node : 1u32 } } }"
+    } else {
+        ""
+    } , "NodeL1C1" , :: core :: concat ! (:: core :: module_path ! () , "" , "@L1C1" ) , & __LITHIA_HELD , ) ;
+    let __lithia_out_node = :: lithia :: __private :: OutputIndex :: node () ;
+    let __lithia_host = {
+        let __lithia_body = || {
+            if c {
+                {
+                    :: lithia :: __private :: emit ([:: lithia :: __private :: emitted (__lithia_out_node , 1u32 ) ] ) ;
+                }
+            }
+        } ;
+        let __lithia_end = :: lithia :: __private :: EndsWithNothing ;
+        let __lithia_start = __lithia_end . __lithia_start (__lithia_out_node ) ;
+        :: lithia :: __private :: source_host_emitting (& __LITHIA_SITE , __lithia_start , __lithia_out_node , (__lithia_body , __lithia_end ) , :: lithia :: __private :: Options :: new (:: lithia :: __private :: Policies :: new () ) , | __lithia_p : :: lithia :: __private :: DefaultComparator < _ > | {
+            # [allow (unused_imports ) ] use :: lithia :: __private :: {
+                ImplicitViaEq as _ , ImplicitViaNone as _
+            } ;
+            (&& __lithia_p ) . __lithia_implicit ()
+        } , || -> :: std :: vec :: Vec < :: lithia :: __private :: OutputDecl > {
+            :: std :: vec ! []
+        } , )
+    } ;
+    __lithia_host
+}

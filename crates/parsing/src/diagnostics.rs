@@ -49,6 +49,10 @@ pub const YIELD_NOT_SUPPORTED: &str = "node! does not support `yield`: to publis
 pub const EMIT_OUTSIDE_A_BODY: &str =
     "`emit` writes a node's own value, `node`, and its outputs, and works only in the body of its node!";
 
+/// The message for a `key` on a source node whose value is what its block emits
+/// ([spec §4.6](https://lilybw.com/lithia/spec/#46-compile-errors)).
+pub const KEY_ON_AN_EMITTING_BLOCK: &str = "`key` does not apply to a source node whose block emits its value yet; key a node of the value, `node!(value, { key: … })`";
+
 /// The message for an `emit` of `name`, which is none of the node's `outputs`
 /// ([spec §4.6](https://lilybw.com/lithia/spec/#46-compile-errors)).
 pub fn no_such_output(name: &str, outputs: &[String]) -> String {

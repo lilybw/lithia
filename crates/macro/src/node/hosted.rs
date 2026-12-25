@@ -18,7 +18,7 @@ use lithia_parsing::layout::{Role, handle_type, role_of, with_option, with_type}
 use lithia_parsing::macros::{is_node_macro, node_call_at};
 use lithia_parsing::names::{module_name, nested_name, nested_shown, pascal};
 use lithia_parsing::site::{Inferred, Naming, field_call};
-use lithia_parsing::syntax::{ExitScan, YieldScan, combine, refuse_yield, regrouped};
+use lithia_parsing::syntax::{ExitScan, YieldScan, combine, refuse_yield, regrouped, ungroup_all};
 
 use super::emitting::{node_token, own_token, returned_value_end, start};
 use super::full_path;
@@ -183,6 +183,16 @@ impl<'ast> Visit<'ast> for EmitScan {
             );
         }
         syn::visit::visit_expr(self, expr);
+    }
+}
+
+/// The block `value` is, where it emits, so its value is what it emits, as a body's is (spec §3.6).
+pub(super) fn emitting_block(value: &Expr) -> Option<&syn::Block> {
+    match ungroup_all(value) {
+        Expr::Block(body) if body.label.is_none() && body.attrs.is_empty() => {
+            EmitScan::of_block(&body.block).first.is_some().then_some(&body.block)
+        }
+        _ => None,
     }
 }
 
@@ -450,13 +460,20 @@ pub(super) fn output_sub_graph(outputs: &[OutputSpec], source: bool, target: &Su
     sub_graph_of(&vis, &names, &values, target)
 }
 
-/// Expands a source host-node whose body runs when it is created (spec §3.7 rule 4); `init`, where it is given, for one
-/// that emits its own value itself.
+/// What is written of the own value of a source node whose body emits it itself: its `init`, and the type a typed field
+/// gives it (spec §3.7 rule 5).
+pub(super) struct OwnValue<'a> {
+    pub(super) init: Option<&'a Expr>,
+    pub(super) holds: Option<&'a Expr>,
+}
+
+/// Expands a source host-node whose body runs when it is created, or, without outputs, a source node whose block emits
+/// its value (spec §3.6, §3.7 rule 4).
 pub(super) fn expand_source_host(
     outputs: &[OutputSpec],
     block: &syn::Block,
     site: &TokenStream,
-    init: Option<&Expr>,
+    own: OwnValue<'_>,
     chains: &OptionChains,
     target: &SubGraphTarget,
 ) -> syn::Result<TokenStream> {
@@ -475,14 +492,15 @@ pub(super) fn expand_source_host(
     }
     let tokens: TokenStream = out_tokens(outputs);
     let decls: TokenStream = declarations(outputs, &never, false);
-    let sub_graph: TokenStream = output_sub_graph(outputs, true, target);
     if emits_node {
-        let (own, out): (TokenStream, Ident) = (own_token(None, None), node_token());
+        let sub_graph: TokenStream =
+            if outputs.is_empty() { quote!(__lithia_host) } else { output_sub_graph(outputs, true, target) };
+        let start: TokenStream = start(never.contains("node"), own.init);
+        let (own, out): (TokenStream, Ident) = (own_token(None, own.holds), node_token());
         let returned: TokenStream = quote!(
             #lithia::__private::KeepsReturnedValue.__lithia_returned(&__lithia_body, #out)
         );
         let end: TokenStream = returned_value_end(&block.stmts, &returned);
-        let start: TokenStream = start(never.contains("node"), init);
         let stmts: &[syn::Stmt] = &body.stmts;
         return Ok(quote! {{
             #site
@@ -503,6 +521,7 @@ pub(super) fn expand_source_host(
         unit_tail(&mut body.stmts);
     }
     let stmts: &[syn::Stmt] = &body.stmts;
+    let sub_graph: TokenStream = output_sub_graph(outputs, true, target);
     // A named type's source host-node holds `()`, which its body's value must be (spec §4.3).
     let ty: TokenStream = if target.is_named() { quote!(-> ()) } else { TokenStream::new() };
     Ok(quote! {{

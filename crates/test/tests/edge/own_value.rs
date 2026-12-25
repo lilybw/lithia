@@ -415,6 +415,53 @@ async fn a_source_host_nodes_value_starts_with_what_its_body_emits() {
     assert_eq!(*last.node.get(), 7);
 }
 
+/// A block that emits its value is a body, a source node's: it runs at once, and its value is what a body's is, with
+/// an empty output list as without one (spec §3.6, §3.7 rule 5).
+#[lithia::test]
+async fn a_blocks_value_is_what_it_emits() {
+    let emitted: SourceHandle<u32> = node!({ emit { node: 1 } });
+    let listed: SourceHandle<u32> = node!(() { emit { node: 1 } });
+    let both: SourceHandle<u32> = node!({
+        emit { node: 1 };
+        a_hundred()
+    });
+    let early: SourceHandle<u32> = node!({
+        if a_hundred() == 100 {
+            emit { node: 4 };
+            return;
+        }
+        emit { node: 5 };
+    });
+    let no_default: SourceHandle<Meters> = node!({ emit { node: Meters(2) } });
+    assert_eq!((*emitted.get(), *listed.get(), *both.get(), *early.get(), no_default.get().0), (1, 1, 100, 4, 2));
+    // Nothing emitted: its `init`, or its type's default, as for every body that publishes nothing.
+    let default = node!({
+        if a_hundred() < 100 {
+            emit { node: 3u32 }
+        }
+    });
+    let given = node!({ if a_hundred() < 100 { emit { node: Meters(3) } } }, { init: Meters(9) });
+    assert_eq!((*default.get(), given.get().0), (0, 9));
+    assert!(default.node.state().get() == State::Ready, "it runs at once");
+    // Each emit is compared as a body's is.
+    let tens: SourceHandle<u32> =
+        node!({ emit { node: 1 }; emit { node: 5 }; }, { equals: |a: &u32, b: &u32| a / 10 == b / 10 });
+    assert_eq!(*tens.get(), 1);
+    tens.set(7);
+    assert_eq!(*tens.get(), 1);
+    tens.set(12);
+    assert_eq!(*tens.get(), 12);
+    // As a field, whose type an open value takes, and in a body, whose captures it reads.
+    let fields = node!(wide: u64 = { emit { node: 3u32.into() } }, plain: { emit { node: 2u32 } });
+    assert_eq!((*fields.wide.get(), *fields.plain.get()), (3, 2));
+    let made: DerivedHandle<Vec<SourceHandle<u32>>> = node!(|emitted| {
+        let next: u32 = *emitted.get() + 1;
+        vec![node!({ emit { node: next } })]
+    });
+    lithia::testing::settled(&made).await;
+    assert_eq!(*made.get()[0].get(), 2);
+}
+
 fn a_hundred() -> u32 {
     100
 }

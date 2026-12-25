@@ -1566,6 +1566,13 @@ MUTATIONS: list[Mutation] = [
         "edge", "a_run_that_emits_nothing_leaves_the_value_and_ends_pending_and_an_error",
     ),
     Mutation(
+        "O11", "A block that emits its value refused as a source node's value, which is no body (spec §3.1)",
+        "crates/macro/src/node/hosted.rs",
+        "            EmitScan::of_block(&body.block).first.is_some().then_some(&body.block)\n",
+        "            (EmitScan::of_block(&body.block).first.is_some() && false).then_some(&body.block)\n",
+        "macro", "forms_with_outputs_parse_and_expand",
+    ),
+    Mutation(
         "O7", "An emit of a node's own value inside another node's creation run lost without a word",
         "crates/lithia/src/engine/run/emit.rs",
         "            assert!(own.is_none() || own_cell.is_some(), \"{ANOTHER_BODYS_NODE}\");\n",
