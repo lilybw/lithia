@@ -723,7 +723,7 @@ pub(crate) fn runtime_key(identity: &Identity) -> RuntimeKey {
 }
 
 #[cfg(lithia_loom)]
-pub(crate) fn runtime_key(_: &Identity) -> RuntimeKey {
+pub(crate) fn runtime_key(_: &dyn AnyNode) -> RuntimeKey {
     RuntimeKey
 }
 

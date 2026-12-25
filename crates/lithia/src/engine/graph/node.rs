@@ -5,7 +5,6 @@
 
 use std::any::{Any, TypeId};
 use std::future::Future;
-use std::marker::PhantomData;
 use std::mem::offset_of;
 use std::pin::Pin;
 use std::sync::atomic::Ordering;
@@ -39,7 +38,7 @@ use crate::engine::run::control::RunControl;
 
 /// The record of any node: what every node shares, a field per domain, then one field per part of `node!`'s syntax and
 /// the two that follow from them (spec §4.5, §5). Its `Drop`, which frees it, is `lifetime::teardown`'s.
-// In the order written, so what every node shares, and its value, stand at the same place in each: `shared_fields!`.
+// In the order written, so what every node shares stands at the same place in each: see `shared_fields!`.
 #[repr(C)]
 pub(crate) struct Node<Chroma: ChromaPart, Inputs: InputsPart, Outputs: OutputsPart, Body: BodyPart, Keyed: KeyedPart> {
     pub(crate) identity: Identity,
@@ -114,87 +113,136 @@ pub(crate) struct BodyAndComparator<K: NodeValue> {
     pub(crate) equals: Option<Equals<K>>,
 }
 
-/// Keeps `AnyNode` to one type: private, so nothing outside this file can implement it.
-mod only_the_record {
-    /// A node's record: `Node`, whatever its parts, and nothing else.
-    pub trait IsTheNodeRecord {}
-}
-
-impl<Chroma: ChromaPart, Inputs: InputsPart, Outputs: OutputsPart, Body: BodyPart, Keyed: KeyedPart>
-    only_the_record::IsTheNodeRecord for Node<Chroma, Inputs, Outputs, Body, Keyed>
-{
-}
-
-/// The record with the fewest parts and a value of type `K`: its shared fields and its value stand where every node's do.
-type SmallestNode<K> = Node<chroma::Sync, NoInputs, NoOutputs, NoBody<K>, NotKeyed>;
-
-/// How far into its record every node holds a `Field`: made below, for the shared fields and the value alone.
-struct FieldOffset<Field>(usize, PhantomData<fn() -> Field>);
-
-impl<Field> FieldOffset<Field> {
-    /// The field of `node`, read in place.
-    #[inline(always)]
-    #[allow(unsafe_code)]
-    fn in_node<Erased: ?Sized + only_the_record::IsTheNodeRecord>(self, node: &Erased) -> &Field {
-        // SAFETY: `node` is a `Node`, the one type that is an `IsTheNodeRecord`. Every `Node` holds a `Field` at this
-        // offset: `repr(C)` lays its fields out in the order written, and none before this one depends on its
-        // parameters, which `behind_a_handle` asserts at compile time for each node made.
-        unsafe { &*std::ptr::from_ref(node).cast::<u8>().add(self.0).cast::<Field>() }
-    }
-}
-
-/// Gives a type-erased node each field every node shares, by the field's name, read where it stands in the record:
-/// `node.lifetime().anchors` is `anchors` in the record's `lifetime` (spec §5).
+/// Writes how a type-erased node gives each field every node shares, by the field's name: `in_place`, where the field
+/// stands, or `by_call`, one virtual call each. `node.lifetime().anchors` reads the same either way.
 macro_rules! shared_fields {
-    ($($field:ident: $domain:ty),* $(,)?) => {
+    (in_place { $($field:ident: $ty:ty),* $(,)? } $value_of:ident) => {
+        /// Keeps `AnyNode` to one type: private, so nothing outside this file can implement it.
+        mod only_the_record {
+            /// A node's record: `Node`, whatever its parts, and nothing else.
+            pub trait IsTheNodeRecord {}
+        }
+
+        impl<Chroma: ChromaPart, Inputs: InputsPart, Outputs: OutputsPart, Body: BodyPart, Keyed: KeyedPart>
+            only_the_record::IsTheNodeRecord for Node<Chroma, Inputs, Outputs, Body, Keyed>
+        {
+        }
+
+        /// How far into its record every node holds a `Field`; made below alone, where each is checked.
+        struct FieldOffset<Field>(usize, std::marker::PhantomData<fn() -> Field>);
+
+        impl<Field> FieldOffset<Field> {
+            /// The field of `node`, read in place.
+            #[inline(always)]
+            #[allow(unsafe_code)]
+            fn in_node<Erased: ?Sized + only_the_record::IsTheNodeRecord>(self, node: &Erased) -> &Field {
+                // SAFETY: only `Node` is an `IsTheNodeRecord`, so `node` is one, and every `Node` holds a `Field` at
+                // this offset: `behind_a_handle`, which every node is made by, asserts it at compile time.
+                unsafe { &*std::ptr::from_ref(node).cast::<u8>().add(self.0).cast::<Field>() }
+            }
+        }
+
+        /// The record of a node with the fewest parts and values of `K`, whose fields stand where every node's do.
+        type AnyRecord<K> = Node<chroma::Sync, NoInputs, NoOutputs, NoBody<K>, NotKeyed>;
+
+        impl<Chroma: ChromaPart, Inputs: InputsPart, Outputs: OutputsPart, Body: BodyPart, Keyed: KeyedPart>
+            Node<Chroma, Inputs, Outputs, Body, Keyed>
+        {
+            /// Fails to compile for a node whose shared fields or value stand elsewhere than every other's.
+            const FIELDS_STAND_WHERE_ERASED_NODES_READ_THEM: () = {
+                $(assert!(
+                    offset_of!(Self, $field) == offset_of!(AnyRecord<()>, $field),
+                    concat!("lithia: `", stringify!($field), "` stands elsewhere in some nodes")
+                );)*
+                assert!(
+                    offset_of!(Self, body) + Body::VALUE_OFFSET == offset_of!(AnyRecord<Body::Value>, body.value),
+                    "lithia: the value stands elsewhere in some nodes"
+                );
+            };
+
+            /// The node behind the pointer every handle and edge shares.
+            #[inline]
+            pub(crate) fn behind_a_handle(self) -> TypedNodeRef<Body::Value> {
+                const { Self::FIELDS_STAND_WHERE_ERASED_NODES_READ_THEM };
+                Arc::new(self)
+            }
+        }
+
         impl dyn AnyNode {
             $(#[inline(always)]
-            pub(crate) fn $field(&self) -> &$domain {
-                const OFFSET: FieldOffset<$domain> = {
-                    // Fails to compile, at the field, unless it is a `$domain`.
-                    let _: fn(&SmallestNode<()>) -> &$domain = |node: &SmallestNode<()>| &node.$field;
-                    FieldOffset(offset_of!(SmallestNode<()>, $field), PhantomData)
+            pub(crate) fn $field(&self) -> &$ty {
+                const OFFSET: usize = {
+                    // The field's type, checked as its offset is.
+                    let _: fn(&AnyRecord<()>) -> &$ty = |node: &AnyRecord<()>| &node.$field;
+                    offset_of!(AnyRecord<()>, $field)
                 };
-                OFFSET.in_node(self)
+                FieldOffset::<$ty>(OFFSET, std::marker::PhantomData).in_node(self)
+            })*
+        }
+
+        shared_fields!(@value $value_of);
+    };
+    (by_call { $($field:ident: $ty:ty),* $(,)? } $value_of:ident) => {
+        mod only_the_record {
+            use super::*;
+
+            /// The fields every node shares, one call each.
+            pub(crate) trait IsTheNodeRecord {
+                $(fn $field(&self) -> &$ty;)*
+            }
+        }
+
+        impl<Chroma: ChromaPart, Inputs: InputsPart, Outputs: OutputsPart, Body: BodyPart, Keyed: KeyedPart>
+            only_the_record::IsTheNodeRecord for Node<Chroma, Inputs, Outputs, Body, Keyed>
+        {
+            $(#[inline]
+            fn $field(&self) -> &$ty {
+                &self.$field
             })*
         }
 
         impl<Chroma: ChromaPart, Inputs: InputsPart, Outputs: OutputsPart, Body: BodyPart, Keyed: KeyedPart>
             Node<Chroma, Inputs, Outputs, Body, Keyed>
         {
-            /// Fails to compile for a node one of whose shared fields, or whose value, stands elsewhere than every
-            /// other's.
-            const FIELDS_STAND_WHERE_ERASED_NODES_READ_THEM: () = {
-                $(assert!(
-                    offset_of!(Self, $field) == offset_of!(SmallestNode<()>, $field),
-                    concat!("lithia: `", stringify!($field), "` stands elsewhere in some nodes")
-                );)*
-                assert!(
-                    offset_of!(Self, body) + Body::VALUE_OFFSET == offset_of!(SmallestNode<Body::Value>, body.value),
-                    "lithia: the value stands elsewhere in some nodes"
-                );
-            };
+            /// The node behind the pointer every handle and edge shares.
+            #[inline]
+            pub(crate) fn behind_a_handle(self) -> TypedNodeRef<Body::Value> {
+                Arc::new(self)
+            }
+        }
+
+        shared_fields!(@value $value_of);
+    };
+    (@value value_in_place) => {
+        impl<K: NodeValue> dyn TypedNode<K> {
+            /// The node's value.
+            #[inline(always)]
+            pub(crate) fn value(&self) -> &ValueCell<K> {
+                let offset: usize = const { offset_of!(AnyRecord<K>, body.value) };
+                FieldOffset::<ValueCell<K>>(offset, std::marker::PhantomData).in_node(self)
+            }
+        }
+    };
+    (@value value_by_call) => {
+        impl<K: NodeValue> dyn TypedNode<K> {
+            /// The node's value.
+            #[inline(always)]
+            pub(crate) fn value(&self) -> &ValueCell<K> {
+                self.value_cell()
+            }
         }
     };
 }
 
 shared_fields! {
-    identity: Identity,
-    visible_state: VisibleState,
-    scheduling: Scheduling,
-    lifetime: Lifetime,
-    diagnostics: Diagnostics,
-}
-
-impl<Chroma: ChromaPart, Inputs: InputsPart, Outputs: OutputsPart, Body: BodyPart, Keyed: KeyedPart>
-    Node<Chroma, Inputs, Outputs, Body, Keyed>
-{
-    /// The node behind the pointer every handle and edge shares.
-    #[inline]
-    pub(crate) fn behind_a_handle(self) -> TypedNodeRef<Body::Value> {
-        const { Self::FIELDS_STAND_WHERE_ERASED_NODES_READ_THEM };
-        Arc::new(self)
+    in_place {
+        identity: Identity,
+        visible_state: VisibleState,
+        scheduling: Scheduling,
+        lifetime: Lifetime,
+        diagnostics: Diagnostics,
     }
+    value_in_place
 }
 
 /// A node of any value type, whatever its parts: what the engine reaches a node through.
@@ -242,6 +290,8 @@ pub(crate) trait AnyNode: only_the_record::IsTheNodeRecord + Send + Sync + Any {
 
 /// A node of value type `K`, whatever its parts: what a handle holds.
 pub(crate) trait TypedNode<K: NodeValue>: AnyNode {
+    /// The node's value, by a call.
+    fn value_cell(&self) -> &ValueCell<K>;
     /// The current comparator, if the node has one.
     fn comparator(&self) -> Option<Equals<K>>;
     /// Takes a reclaiming creation's comparator if the node has one; returns what it replaced, or the new one
@@ -375,12 +425,6 @@ impl dyn AnyNode {
 }
 
 impl<K: NodeValue> dyn TypedNode<K> {
-    /// The node's value, read where it stands in the record.
-    #[inline(always)]
-    pub(crate) fn value(&self) -> &ValueCell<K> {
-        const { FieldOffset::<ValueCell<K>>(offset_of!(SmallestNode<K>, body.value), PhantomData) }.in_node(self)
-    }
-
     /// The node, whatever its value type.
     #[inline]
     pub(crate) fn as_node(&self) -> &dyn AnyNode {
@@ -526,6 +570,11 @@ impl<Chroma: ChromaPart, Inputs: InputsPart, Outputs: OutputsPart, Body: BodyPar
 impl<Chroma: ChromaPart, Inputs: InputsPart, Outputs: OutputsPart, Body: BodyPart, Keyed: KeyedPart>
     TypedNode<Body::Value> for Node<Chroma, Inputs, Outputs, Body, Keyed>
 {
+    #[inline]
+    fn value_cell(&self) -> &ValueCell<Body::Value> {
+        self.body.value()
+    }
+
     #[inline]
     fn comparator(&self) -> Option<Equals<Body::Value>> {
         self.body.comparator()
