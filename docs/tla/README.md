@@ -172,13 +172,15 @@ figures it then prints for `--record`; a TLC that stops early fails, with its ex
   run ending with no successor (`Fin`; at a shutdown, the failure it records first) and a node a shutdown
   gives up (`T_Abandon`). With `ReadsStabilized` resilience reads its parents' stabilized state, as
   `parent_failures` does, instead of their live one (`FailedSeen`), so a run's failure counts for its
-  children only once a stabilization has passed it on. A stabilized `Pending` is left out, as no step
-  reads it, and so is the error's identity: a node failing anew from `Failed` stabilizes only its error,
-  which the loom models check (`crates/test/tests/loom/flicker.rs`). A write to an async source block
-  clears its failure, which the spec does not model: `ASSUME` keeps blocks from failing where
-  `FlickerSuppression` is on. Both constants are `FALSE` in every model but the `MCFlicker…` ones whose
+  children only once a stabilization has passed it on. A run's `Pending` passes (`passing`) from its start
+  until a poll leaves it suspended, an item, its end or a failure, or its successor's where it was superseded,
+  and the node stabilizes nothing meanwhile (`StabilizeSk`). A `Pending` that shows counts as not failed, as
+  no step reads it, and the error's identity is left out: a node failing anew from `Failed` stabilizes only
+  its error, which the loom models check (`crates/test/tests/loom/flicker.rs`). A write to an async source
+  block, and a first emit before a poll's end, end a `Pending` too, which the spec does not model: `ASSUME`
+  leaves blocks and `TwoEmits` out where `FlickerSuppression` is on. Both constants are `FALSE` in every model but the `MCFlicker…` ones whose
   names follow the state they stabilize (`MCFlickerFail`, `MCFlickerRecover`, `MCFlickerDispose`,
-  `MCFlickerShutdown`).
+  `MCFlickerShutdown`, `MCFlickerPassing`).
 
 The engine always takes both, so every Scheduling model sets `OneEnd = TRUE` and `CutOff = TRUE`.
 `Landing` is off in every model but `MCLanding`: under `ReadsStamped` the step that lands a value
@@ -196,7 +198,7 @@ and warns without changing any step. A created node stays held by its creator, a
 most once, and every run of a keyed node's creator reclaims it at its first poll. After a shutdown no
 run starts on the fast path either, though a poll under way may still start one. A block has no
 creator, so none is keyed: that a refreshed block runs once and delivers, whenever its run starts and
-its refresh is delivered, and that its node stays `Pending` until then (spec §8; §10.1, Keyed nodes),
+its refresh is delivered, and that its node shows what it did until then (spec §8; §10.1, Keyed nodes),
 the loom models (`crates/test/tests/loom/keyed.rs`) and the edge tests check.
 
 ### Merged steps
@@ -263,7 +265,8 @@ reaches, at the same depth, every state the unmerged row reached or its twin, an
 | `BlocksStop` | A block a write stopped has no run in flight that may still publish. |
 | `DeferAfterChanges` | A deferred function fires only once every node its batch's writes reached, as `AbsorbedReleased` counts them, has released a run started after the change. |
 | `DefersRan` | When the scope's count is zero, every deferred function has run and delivered its writes. |
-| `StabilizedAtRest` | With `FlickerSuppression`, in a quiet state every node's stabilized state, which its readers and children see, is the state it holds: every change of a node's state is stabilized before its work ends. |
+| `StabilizedAtRest` | With `FlickerSuppression`, in a quiet state every node's stabilized state, which its readers and children see, is the state it holds, and no run's `Pending` is left passing: every change of a node's state is stabilized before its work ends. |
+| `PassingShowsNothing` | With `FlickerSuppression`, an action property: while a run's `Pending` passes, no step changes what its node stabilized (7.3 item 4, 7.6). |
 | `CausesStabilized` | With `FlickerSuppression`, an action property: a step that fails a node through its parents finds them stabilized failing, enough for its resilience to give way, as their readers see them (9.2). |
 | `Terminates` | Under weak fairness, every behaviour reaches a state with no work left. Checked as `Progress` and `Acyclic` together, which imply it. |
 | `Progress` | Every state is quiet or has a step some process's weak fairness forces (`ENABLED <<ProcNext(p)>>_vars`; `Stabilize` is not fair, so it does not count). |
@@ -346,6 +349,7 @@ too. `CutsNeedCycles` runs on those and on every model with a body that writes o
 | `MCFlickerRecover` | `MCRecover` with both: an async node's failure in a later poll is stabilized as the poll ends, before the child windows that carry it. | 117 357 |
 | `MCFlickerDispose` | `MCDispose` with both: a ghost under `disposed: FAIL` is stabilized as it is retired, and its child fails only then. | 46 860 |
 | `MCFlickerShutdown` | `MCShutdown` with both: a run a shutdown drops stabilizes its failure, and a node given up stabilizes it as it is abandoned. | 398 |
+| `MCFlickerPassing` | A node whose runs may panic, under three writes, with both: a rerun after a failure is superseded within its first poll, and the node shows its failure until the next run decides. | 370 030 |
 
 States are the distinct states TLC finds once it has explored every behaviour, with `OneEnd` and
 `CutOff` on and the steps of [Merged steps](#merged-steps) merged. The `MCCut…` models name the cut-off's cases, whose sources are
@@ -778,7 +782,7 @@ node last stabilized (`stabilized`), where the engine stabilizes it, and resilie
 (`ReadsStabilized`), as `parent_failures` has since rc.4; off, every earlier model explores the states it
 did. A run a shutdown drops stabilizes its failure as it ends, a step before `T_Abandon` records it and
 opens the child windows that carry it, so `FailUndelivered` takes that window in too when
-`FlickerSuppression` is on. The four `MCFlicker…` models pass; `MCFlickerShutdown` explores as many
+`FlickerSuppression` is on. The `MCFlicker…` models pass; `MCFlickerShutdown` explores as many
 states as `MCShutdown`, its stabilized state following from the rest, and is kept for the properties and
 the rule (S79) it checks. The loom models written beside them (`crates/test/tests/loom/flicker.rs`)
 found two engine bugs, both in how a stabilized change reaches a child that read the state before it,
@@ -799,8 +803,10 @@ and both fixed with a kept mutation:
    `Ready` with nothing left to release, for no child. The start is now decided under the node's write lock too,
    as a panicking run's failure is. Same loom model, kept mutation W25.
 
-The model does not represent either: it leaves out `Pending` and the stabilized stamps a stabilization
-carries, which `Stabilizes` models apart. Undoing each rule:
+The model does not represent either: it leaves out writes to blocks beside flicker suppression, and the
+stabilized stamps a stabilization carries, which `Stabilizes` models apart. That a passing `Pending`
+stabilizes nothing (2026-12-25) moved no count of the four models before `MCFlickerPassing`, whose two
+writes at most supersede no rerun of a failed node. Undoing each rule:
 
 | Undone | Fails | Model | States, time |
 | --- | --- | --- | --- |
@@ -810,6 +816,7 @@ carries, which `Stabilizes` models apart. Undoing each rule:
 | A retired ghost stabilizes its state (retire's close_served) | `StabilizedAtRest` | `MCFlickerDispose` | 57 380; 39 s |
 | A node a shutdown gives up stabilizes its failure (abandon) | `StabilizedAtRest` | `MCFlickerShutdown` | 52; 2 s |
 | Resilience reads its parents' stabilized state | `CausesStabilized` | `MCFlickerDispose` | 198; 2 s |
+| A node stabilizes nothing while a run's `Pending` passes | `PassingShowsNothing` | `MCFlickerPassing` | 327 240; 149 s |
 
 Two stabilizations fail nothing when undone, on any of the four models: a run start's that closes its
 records, since the failure that fails the start reaches the node again as a release whose settle

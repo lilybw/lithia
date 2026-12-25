@@ -239,14 +239,12 @@ pub(crate) fn after_poll(
                 if suspended {
                     node.visible_state().show_pending();
                 }
-                let superseded: bool = slot.restart
-                    || control.is_cancelled()
-                    || (!suspended && is_overtaken(node.scheduling(), control.id()));
+                let superseded: bool = slot.restart || control.is_cancelled();
                 // A node stabilizes a changed state or error with its release, or through child windows after its first
                 // poll; a run that fails after releasing its propagation windows reaches its children through child
-                // windows (spec §9.2). One superseded within its first poll leaves both to its end or its successor:
-                // until then the node holds neither what it last stabilized nor `Ready`, and may still hold an error.
-                let stabilized: Stamp = if superseded && first && !suspended { Stamp::NONE } else { node.stabilize() };
+                // windows (spec §9.2). One superseded within its first poll before it published anything stabilizes
+                // nothing: its `Pending` passes until its successor suspends, publishes or ends.
+                let stabilized: Stamp = node.stabilize();
                 let stabilizes: bool = (failed || stabilized.is_some()) && !first;
                 // The served propagation windows are copied only when there is something to deliver into them.
                 let delivers: bool = !batch.is_empty() || (!first && (own_stamp.is_some() || stabilizes));
@@ -406,12 +404,10 @@ fn end_unsuperseded(
         // already unless it published nothing. Only a run start, under this lock, sets it, so it is tested first. The
         // success clears the error before the release stabilizes it (spec §3.4). A block a write or a keyed refresh
         // stopped did not end but was replaced, as its node's run id says: the write succeeded for itself, and the
-        // refreshed block's item is still owed, so the node stays `Pending` until it lands, and shows it even if the
-        // block ended within its first poll (spec §7.3 item 5, §8).
+        // refreshed block's item is still owed, so the node shows what it did until that block decides, as after any
+        // superseded run (spec §7.3 items 4 and 5, §8).
         RunEnd::Finished => {
-            if is_overtaken(node.scheduling(), run) {
-                node.visible_state().show_pending();
-            } else if node.visible_state().phase() & phase::PENDING != 0 {
+            if node.visible_state().phase() & phase::PENDING != 0 && !is_overtaken(node.scheduling(), run) {
                 node.visible_state().succeed(phase::PENDING);
             }
         }
@@ -1219,27 +1215,47 @@ mod tests {
             drain(&mut work);
             assert_eq!(node.visible_state().phase() & phase::PENDING == 0, ended, "{run:?} of {runs:?}");
             let shown: bool = node.visible_state().phase() & phase::STABILIZED_PENDING != 0;
-            assert_eq!(shown, !ended, "a pending it leaves shows, though the run never suspended: {run:?} of {runs:?}");
+            assert!(!shown, "a pending it leaves passes until the next run decides: {run:?} of {runs:?}");
         }
     }
 
     #[test]
-    fn a_block_replaced_within_its_first_poll_is_stabilized_pending_and_never_ready_first() {
-        let node: NodeRef =
-            crate::expand::create::node_with_body_and_no_code(&SITE, &[], Policies::new()).node.erased();
-        node.visible_state().fail(Failure::new("the block before", SITE));
-        assert!(node.stabilize().is_some() && node.visible_state().state() == State::Failed);
-        let (slot, control): (RunSlot, Arc<RunControl>) = slot_of(&node, RunId::NONE, &[(false, 0)]);
-        node.scheduling().lock().body_run_state().run_in_flight = Some(slot);
-        node.visible_state().begin_run();
-        // A keyed refresh moves the node's run id past the run's while it polls.
-        node.scheduling().current_run.store(RunId::FIRST, Ordering::SeqCst);
-        let stabilizes: tokio::sync::watch::Receiver<ChangeSeq> = stabilizations(node.as_node());
-        after_poll(&node, &control, Batch::default(), &PollOutcome::Ended, Stamp::NONE, &mut AfterUnlock::default())
-            .close();
-        assert_eq!(node.visible_state().state(), State::Pending);
-        assert!(node.visible_state().stabilized_error().is_some(), "the error stands until the next success");
-        assert_eq!(*stabilizes.borrow(), 1, "its end stabilized a state between `Failed` and `Pending`");
+    fn a_run_superseded_within_its_first_poll_stabilizes_nothing_until_its_successor_decides() {
+        // Superseded by new input, which restarts it, or replaced by a keyed refresh, which moves its node's run id
+        // past it while it polls (spec §7.3 item 4, §8).
+        for restart in [true, false] {
+            let node: NodeRef =
+                crate::expand::create::node_with_body_and_no_code(&SITE, &[], Policies::new()).node.erased();
+            node.visible_state().fail(Failure::new("the run before", SITE));
+            assert!(node.stabilize().is_some() && node.visible_state().state() == State::Failed);
+            let (mut slot, control): (RunSlot, Arc<RunControl>) = slot_of(&node, RunId::NONE, &[(false, 0)]);
+            slot.restart = restart;
+            node.scheduling().lock().body_run_state().run_in_flight = Some(slot);
+            node.visible_state().begin_run();
+            if !restart {
+                node.scheduling().current_run.store(RunId::FIRST, Ordering::SeqCst);
+            }
+            let stabilizes: tokio::sync::watch::Receiver<ChangeSeq> = stabilizations(node.as_node());
+            // The step a successor starts in is not carried out.
+            node.scheduling().lock().queued = true;
+            let mut work: AfterUnlock = AfterUnlock::default();
+            after_poll(&node, &control, Batch::default(), &PollOutcome::Ended, Stamp::NONE, &mut work).close();
+            assert_eq!(node.visible_state().state(), State::Failed, "restart: {restart}");
+            assert!(node.visible_state().stabilized_error().is_some(), "the error stands until the next success");
+            assert_eq!(node.stabilize(), Stamp::NONE, "another step's release stabilized a passing `Pending`");
+            assert_eq!(*stabilizes.borrow(), 0, "its end stabilized something");
+            // Its successor suspends, then lands its item.
+            node.visible_state().begin_run();
+            node.visible_state().show_pending();
+            assert!(node.stabilize().is_some() && node.visible_state().state() == State::Pending);
+            node.visible_state().succeed(phase::PENDING);
+            assert!(node.stabilize().is_some() && node.visible_state().state() == State::Ready);
+            assert!(node.visible_state().stabilized_error().is_none());
+            let handover: ServedList = std::mem::take(&mut node.scheduling().lock().body_run_state().handover);
+            for record in handover {
+                record.window.close_tokens(record.tokens as usize);
+            }
+        }
     }
 
     /// An async source with a block that nothing starts, and the runtime that would.

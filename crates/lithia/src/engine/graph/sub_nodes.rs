@@ -185,10 +185,10 @@ mod tests {
             // lock.
             assert!(!versions.stabilized_already(Stabilized::READY, false), "a stabilization under way is busy");
             assert_eq!(versions.last_stabilized_kind(), Stabilized::READY, "and readers still see what was stabilized");
-            Stabilized { kind: Stabilized::PENDING, error: None }
+            Some(Stabilized { kind: Stabilized::PENDING, error: None })
         });
         assert!(stabilized.is_some() && versions.stabilized_already(Stabilized::PENDING, false));
-        assert_eq!(versions.stabilize(|| Stabilized { kind: Stabilized::PENDING, error: None }), Stamp::NONE);
+        assert_eq!(versions.stabilize(|| Some(Stabilized { kind: Stabilized::PENDING, error: None })), Stamp::NONE);
         assert!(
             versions.stabilized_already(Stabilized::PENDING, false),
             "an unchanged stabilization leaves it as it was"
@@ -273,22 +273,22 @@ mod tests {
         let versions: Arc<SubNodeStamps> = SubNodeStamps::new(0, false);
         assert!(versions.stabilized_already(Stabilized::READY, false));
         assert!(!versions.stabilized_already(Stabilized::PENDING, false));
-        versions.stabilize(|| Stabilized { kind: Stabilized::GHOST, error: None });
+        versions.stabilize(|| Some(Stabilized { kind: Stabilized::GHOST, error: None }));
         assert!(
             versions.stabilized_already(Stabilized::GHOST, false)
                 && !versions.stabilized_already(Stabilized::READY, false)
         );
-        versions.stabilize(|| Stabilized { kind: Stabilized::FAILED, error: Some(failure()) });
+        versions.stabilize(|| Some(Stabilized { kind: Stabilized::FAILED, error: Some(failure()) }));
         assert!(!versions.stabilized_already(Stabilized::FAILED, true), "an error may change while the kind stays");
         // Pending with the error kept: the kind stabilized, but an error now, or one stabilized then, takes the lock's
         // compare.
-        versions.stabilize(|| Stabilized { kind: Stabilized::PENDING, error: Some(failure()) });
+        versions.stabilize(|| Some(Stabilized { kind: Stabilized::PENDING, error: Some(failure()) }));
         assert!(!versions.stabilized_already(Stabilized::PENDING, true));
         assert!(
             !versions.stabilized_already(Stabilized::PENDING, false),
             "the stabilized error is cleared by stabilizing none"
         );
-        versions.stabilize(|| Stabilized { kind: Stabilized::PENDING, error: None });
+        versions.stabilize(|| Some(Stabilized { kind: Stabilized::PENDING, error: None }));
         assert!(versions.stabilized_already(Stabilized::PENDING, false));
     }
 
@@ -296,16 +296,17 @@ mod tests {
     fn the_state_and_error_stamps_move_apart() {
         let versions: Arc<SubNodeStamps> = SubNodeStamps::new(0, false);
         let error: Arc<Failure> = failure();
-        let failed: Stamp = versions.stabilize(|| Stabilized { kind: Stabilized::FAILED, error: Some(error.clone()) });
+        let failed: Stamp =
+            versions.stabilize(|| Some(Stabilized { kind: Stabilized::FAILED, error: Some(error.clone()) }));
         assert_eq!((versions.stamp(SubNode::STATE), versions.stamp(SubNode::ERROR)), (failed, failed));
         // A rerun keeps the error: the state alone moves.
         let pending: Stamp =
-            versions.stabilize(|| Stabilized { kind: Stabilized::PENDING, error: Some(error.clone()) });
+            versions.stabilize(|| Some(Stabilized { kind: Stabilized::PENDING, error: Some(error.clone()) }));
         assert_eq!((versions.stamp(SubNode::STATE), versions.stamp(SubNode::ERROR)), (pending, failed));
         assert_eq!(versions.stabilized_stamp(), pending);
         // Failing anew from `Failed`, with no `Pending` stabilized between: the error alone moves.
-        versions.stabilize(|| Stabilized { kind: Stabilized::FAILED, error: Some(error) });
-        let anew: Stamp = versions.stabilize(|| Stabilized { kind: Stabilized::FAILED, error: Some(failure()) });
+        versions.stabilize(|| Some(Stabilized { kind: Stabilized::FAILED, error: Some(error) }));
+        let anew: Stamp = versions.stabilize(|| Some(Stabilized { kind: Stabilized::FAILED, error: Some(failure()) }));
         assert!(versions.stamp(SubNode::STATE) < anew);
         assert_eq!(versions.stamp(SubNode::ERROR), anew);
         // Neither moves the own value, which the record does not stamp.

@@ -194,24 +194,26 @@ MUTATIONS: list[Mutation] = [
     Mutation(
         "K4", "A block a keyed refresh stopped ending as a completed run, its node `Ready` before the new block delivers",
         "crates/lithia/src/engine/protocol/lifecycle.rs",
-        "            if is_overtaken(node.scheduling(), run) {\n",
-        "            if false {\n",
-        "edge", "a_restarted_block_leaves_its_node_pending_until_the_new_block_delivers",
+        "            if node.visible_state().phase() & phase::PENDING != 0 && !is_overtaken(node.scheduling(), run) {\n",
+        "            if node.visible_state().phase() & phase::PENDING != 0 {\n",
+        "edge", "a_pending_node_stays_pending_when_its_block_is_replaced_within_its_first_poll",
     ),
     Mutation(
-        "K5", "A block replaced within its first poll leaving its node `Ready` with the error it had",
+        "K5", "A block replaced within its first poll showing `Pending` as it stops, before the new block suspends "
+        "(spec §7.3 item 4, §8)",
         "crates/lithia/src/engine/protocol/lifecycle.rs",
+        "            if node.visible_state().phase() & phase::PENDING != 0 && !is_overtaken(node.scheduling(), run) {\n",
         "            if is_overtaken(node.scheduling(), run) {\n"
-        "                node.visible_state().show_pending();\n",
-        "            if is_overtaken(node.scheduling(), run) {\n",
-        "edge", "a_block_replaced_within_its_first_poll_leaves_its_node_pending",
+        "                node.visible_state().show_pending();\n"
+        "            } else if node.visible_state().phase() & phase::PENDING != 0 {\n",
+        "edge", "a_ready_node_stays_ready_when_its_block_is_replaced_within_its_first_poll",
     ),
     Mutation(
-        "K10", "A run superseded within its first poll stabilizing `Ready`, with the error the node had",
-        "crates/lithia/src/engine/protocol/lifecycle.rs",
-        "                let stabilized: Stamp = if superseded && first && !suspended { Stamp::NONE } else { node.stabilize() };\n",
-        "                let stabilized: Stamp = node.stabilize();\n",
-        "lib", "a_block_replaced_within_its_first_poll_is_stabilized_pending_and_never_ready_first",
+        "K10", "A run's passing `Pending` stabilized as `Ready`, with the error the node had (spec §7.6)",
+        "crates/lithia/src/engine/graph/flicker.rs",
+        "        (bits & phase::STABILIZED_PENDING != 0).then_some(Stabilized::PENDING)\n",
+        "        Some(if bits & phase::STABILIZED_PENDING != 0 { Stabilized::PENDING } else { Stabilized::READY })\n",
+        "edge", "a_failed_node_stays_failed_while_its_rerun_is_in_its_first_poll",
     ),
     Mutation(
         "K11", "A cut rerun of a block that has started leaving what it wrote for the next block to leave alone",
@@ -765,8 +767,11 @@ MUTATIONS: list[Mutation] = [
         "P26", "A stabilization reading the state and error before it takes the stabilization lock, so it records an "
         "error another stabilization replaced meanwhile (spec §11.4 step 1)",
         "crates/lithia/src/engine/graph/flicker.rs",
-        "        self.stamps.stabilize(|| Stabilized { kind: stabilized_kind(ghost, self.phase()), error: self.error() })\n",
-        "        let now: Stabilized = Stabilized { kind: stabilized_kind(ghost, self.phase()), error: self.error() };\n"
+        "        self.stamps.stabilize(|| {\n"
+        "            stabilized_kind(ghost, self.phase()).map(|kind: u8| Stabilized { kind, error: self.error() })\n"
+        "        })\n",
+        "        let now: Option<Stabilized> =\n"
+        "            stabilized_kind(ghost, self.phase()).map(|kind: u8| Stabilized { kind, error: self.error() });\n"
         "        self.stamps.stabilize(|| now)\n",
         "loom", "two_failures_stabilized_at_once_end_stabilized_on_the_error_held",
     ),
@@ -1557,10 +1562,8 @@ MUTATIONS: list[Mutation] = [
     Mutation(
         "O6", "A run that ends without an item leaving its node `Pending`, with the error it had (spec §3.4, §3.6)",
         "crates/lithia/src/engine/protocol/lifecycle.rs",
-        "            } else if node.visible_state().phase() & phase::PENDING != 0 {\n"
-        "                node.visible_state().succeed(phase::PENDING);\n",
-        "            } else if false {\n"
-        "                node.visible_state().succeed(phase::PENDING);\n",
+        "            if node.visible_state().phase() & phase::PENDING != 0 && !is_overtaken(node.scheduling(), run) {\n",
+        "            if false {\n",
         "edge", "a_run_that_emits_nothing_leaves_the_value_and_ends_pending_and_an_error",
     ),
     Mutation(

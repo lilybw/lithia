@@ -4,6 +4,7 @@
 //! Keyed nodes reclaimed across a creator's runs (spec §10.1).
 
 use super::*;
+use lithia::__private::model::FlickerModel;
 
 /// The keyed form: the child waits until its creator's run has reclaimed it with new captures.
 #[test]
@@ -181,6 +182,41 @@ fn a_refreshed_block_runs_once_and_delivers_whenever_it_starts() {
             assert_eq!(*block.get(), 10, "and its item landed");
             let started: Vec<u32> = started.lock().unwrap().clone();
             assert!(started == [1] || started == [0, 1], "each block at most once, the new one last: {started:?}");
+        });
+    });
+}
+
+/// A `Ready` keyed async source whose blocks never suspend is refreshed twice, the second time maybe while the first new
+/// block is in its only poll: a replaced block shows nothing, so the readers of its state never run again (spec §7.3
+/// item 4, §7.6, §8).
+#[test]
+fn a_block_replaced_within_its_first_poll_shows_its_nodes_readers_nothing() {
+    check(|| {
+        with_worker(|| {
+            let scope: ModelScope = ModelScope::new();
+            let (version, creator): (SourceHandle<u32>, DerivedHandle<Option<SourceHandle<u32>>>) = scope.batch(|| {
+                let version: SourceHandle<u32> = node!(0);
+                let creator: DerivedHandle<Option<SourceHandle<u32>>> = node!(|version| {
+                    let number: u32 = *version.get();
+                    Some(node!(async { number * 10 }, { key: 0u8 }))
+                });
+                (version, creator)
+            });
+            scope.flush();
+            let block: SourceHandle<u32> = (*creator.get()).clone().expect("block");
+            scope.settle(&block);
+            let seen: std::sync::Arc<std::sync::Mutex<Vec<State>>> = Default::default();
+            let _reader: DerivedHandle<()> =
+                scope.batch(|| node!(|block.node.state() as state| seen.lock().unwrap().push(*state.get())));
+            scope.flush();
+            scope.batch(|| version.set(1));
+            scope.batch(|| version.set(2));
+            scope.flush();
+            scope.settle(&block);
+            assert_eq!(*block.get(), 20, "the last block brought delivered");
+            assert_eq!(*seen.lock().unwrap(), [State::Ready], "a replaced block showed something");
+            // No run's `Pending` is left passing, which `held` refuses.
+            assert_eq!(FlickerModel::of(&block).held().0, State::Ready);
         });
     });
 }

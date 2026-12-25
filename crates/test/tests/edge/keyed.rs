@@ -824,13 +824,23 @@ async fn a_block_started_before_its_refresh_is_delivered_runs_once_and_delivers(
     assert_eq!(*blocks.lock().unwrap(), [1], "one block ran, once");
 }
 
-/// A block replaced within its first poll leaves its node `Pending`, with the error it had, until the new block
-/// delivers, as one replaced once it had suspended does (spec §7.3 item 4, §8).
-#[lithia::test(tokio::test(flavor = "multi_thread", worker_threads = 4))]
-async fn a_block_replaced_within_its_first_poll_leaves_its_node_pending() {
+/// How the creator's run that replaces a block within its first poll ends.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum ReplacerEnds {
+    Returns,
+    Panics,
+    Disposed,
+}
+
+/// A block a keyed refresh replaces within its first poll shows nothing, as any superseded run: its node shows what it
+/// did, `before`, its error included, until the new block suspends, which it does and delivers however its creator's
+/// run ends (spec §7.3 item 4, §7.6, §8).
+async fn a_block_replaced_within_its_first_poll_shows_nothing(before: lithia::State, ends: ReplacerEnds) {
     let version: SourceHandle<u32> = node!(0);
     let polled: Arc<tokio::sync::Notify> = Arc::new(tokio::sync::Notify::new());
     let refreshed: Arc<tokio::sync::Notify> = Arc::new(tokio::sync::Notify::new());
+    let started: Arc<tokio::sync::Notify> = Arc::new(tokio::sync::Notify::new());
+    let deliver: Arc<tokio::sync::Notify> = Arc::new(tokio::sync::Notify::new());
     let replaced: Arc<Latch> = Arc::new(Latch::default());
     let resume: Arc<Latch> = Arc::new(Latch::default());
     let _exits: (OpenOnDrop, OpenOnDrop) = (OpenOnDrop(replaced.clone()), OpenOnDrop(resume.clone()));
@@ -838,40 +848,90 @@ async fn a_block_replaced_within_its_first_poll_leaves_its_node_pending() {
         let number: u32 = *version.get();
         let block: SourceHandle<u32> = node!(
             async {
-                assert!(*number != 0, "the first block fails");
-                if *number == 1 {
-                    polled.notify_one();
-                    tokio::task::block_in_place(|| replaced.wait());
+                match *number {
+                    0 => match *before {
+                        lithia::State::Ready => {}
+                        lithia::State::Failed => panic!("the first block fails"),
+                        _ => std::future::pending::<()>().await,
+                    },
+                    1 => {
+                        polled.notify_one();
+                        tokio::task::block_in_place(|| replaced.wait());
+                    }
+                    _ => {
+                        started.notify_one();
+                        deliver.notified().await;
+                    }
                 }
-                number * 10
+                number * 10 + 5
             },
             { key: 0u8 },
         );
         if number == 2 {
             refreshed.notify_one();
             tokio::task::block_in_place(|| resume.wait());
+            assert!(*ends != ReplacerEnds::Panics, "the creator fails once it has brought the new block");
         }
         vec![block]
     });
     lithia::flush().await;
     let block: SourceHandle<u32> = creator.get()[0].clone();
-    lithia::testing::settled(&block).await;
-    assert!(block.node.state().get() == lithia::State::Failed);
+    let shows = |block: &SourceHandle<u32>| -> (lithia::State, bool, u32) {
+        (*block.node.state().get(), block.node.error().get().is_some(), *block.get())
+    };
+    let held: (lithia::State, bool, u32) =
+        (before, before == lithia::State::Failed, if before == lithia::State::Ready { 5 } else { 0 });
+    lithia_test::until(|| shows(&block) == held).await;
+    let states: Arc<std::sync::Mutex<Vec<lithia::State>>> = Arc::default();
+    let _reader: DerivedHandle<()> = node!(|block.node.state() as state| states.lock().unwrap().push(*state.get()));
+    lithia::flush().await;
     version.set(1);
     polled.notified().await;
     version.set(2);
     refreshed.notified().await;
-    // The replaced block returns within its first poll, while the creator's run still holds the refresh back.
+    // The replaced block returns within its first poll, while its creator's run still holds the refresh back.
     replaced.open();
     lithia::testing::settled(&block).await;
-    assert!(block.node.state().get() == lithia::State::Pending, "the replaced block completed nothing");
-    assert!(block.node.error().get().is_some(), "the failure stands until the next success");
-    assert_eq!(*block.get(), 0);
+    assert_eq!(shows(&block), held, "the replaced block showed something");
+    if ends == ReplacerEnds::Disposed {
+        lithia::dispose(&creator);
+        assert_eq!(shows(&block), held, "its creator's disposal showed something");
+    }
     resume.open();
-    lithia::flush().await;
+    started.notified().await;
+    lithia_test::until(|| shows(&block) == (lithia::State::Pending, held.1, held.2)).await;
+    deliver.notify_one();
+    lithia_test::until(|| shows(&block) == (lithia::State::Ready, false, 25)).await;
     lithia::testing::settled(&block).await;
-    assert!(block.node.state().get() == lithia::State::Ready && block.node.error().get().is_none());
-    assert_eq!(*block.get(), 20);
+    let mut seen: Vec<lithia::State> = vec![before, lithia::State::Pending, lithia::State::Ready];
+    seen.dedup();
+    assert_eq!(*states.lock().unwrap(), seen, "the states its readers ran for");
+}
+
+#[lithia::test(tokio::test(flavor = "multi_thread", worker_threads = 4))]
+async fn a_ready_node_stays_ready_when_its_block_is_replaced_within_its_first_poll() {
+    a_block_replaced_within_its_first_poll_shows_nothing(lithia::State::Ready, ReplacerEnds::Returns).await;
+}
+
+#[lithia::test(tokio::test(flavor = "multi_thread", worker_threads = 4))]
+async fn a_pending_node_stays_pending_when_its_block_is_replaced_within_its_first_poll() {
+    a_block_replaced_within_its_first_poll_shows_nothing(lithia::State::Pending, ReplacerEnds::Returns).await;
+}
+
+#[lithia::test(tokio::test(flavor = "multi_thread", worker_threads = 4))]
+async fn a_failed_node_stays_failed_when_its_block_is_replaced_within_its_first_poll() {
+    a_block_replaced_within_its_first_poll_shows_nothing(lithia::State::Failed, ReplacerEnds::Returns).await;
+}
+
+/// The new block comes though the run that brought it fails, or its creator is disposed of before that run's refresh is
+/// delivered: nothing that waits for the node to settle or be `Ready` hangs (spec §9.1, §10.4).
+#[lithia::test(tokio::test(flavor = "multi_thread", worker_threads = 4))]
+async fn a_replaced_blocks_successor_comes_though_its_creator_fails_or_is_disposed() {
+    for before in [lithia::State::Ready, lithia::State::Pending, lithia::State::Failed] {
+        for ends in [ReplacerEnds::Panics, ReplacerEnds::Disposed] {
+            a_block_replaced_within_its_first_poll_shows_nothing(before, ends).await;
+        }
+    }
 }
 
 /// A block that feeds its own node lands no emit once a keyed refresh has replaced it, though it is still in its poll;

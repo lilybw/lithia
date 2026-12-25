@@ -68,6 +68,8 @@ MCFlickerApart/20	33595	20	quick
 MCFlickerDispose	46860	55	ci
 MCFlickerDispose/30	16007	30	quick
 MCFlickerFail	4177	35	quick
+MCFlickerPassing	370030	41	ci
+MCFlickerPassing/14	21385	14	quick
 MCFlickerPlain	464916	36	ci
 MCFlickerPlain/17	36347	17	quick
 MCFlickerRecover	117357	69	ci

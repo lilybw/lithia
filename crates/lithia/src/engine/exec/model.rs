@@ -311,9 +311,12 @@ impl FlickerModel {
         (self.0.visible_state().state(), self.0.visible_state().stabilized_error())
     }
 
-    /// The state and error a stabilization would stabilize now.
+    /// The state and error a stabilization would stabilize now; panics while a run's `Pending` passes, which no node at
+    /// rest may be left in.
     pub fn held(&self) -> (crate::State, Option<Arc<crate::Failure>>) {
-        self.0.visible_state().current_state_and_error(self.0.identity().shape.disposed.0)
+        let held: Option<(crate::State, Option<Arc<crate::Failure>>)> =
+            self.0.visible_state().current_state_and_error(self.0.identity().shape.disposed.0);
+        held.expect("a passing `Pending` holds no state")
     }
 
     /// The newest stamp the state or the error stamp took, or 0.

@@ -69,10 +69,11 @@ impl VisibleState {
         Stabilized::state_of(self.stamps.last_stabilized_kind())
     }
 
-    /// The state and error a stabilization would stabilize now: the kind its phase decides, and its error (spec §7.6).
+    /// The state and error a stabilization would stabilize now, the kind its phase decides and its error, or none while
+    /// a run's `Pending` passes (spec §7.6).
     #[cfg(lithia_loom)]
-    pub(crate) fn current_state_and_error(&self, ghost: Ghost) -> (State, Option<Arc<Failure>>) {
-        (Stabilized::state_of(stabilized_kind(ghost, self.phase())), self.error())
+    pub(crate) fn current_state_and_error(&self, ghost: Ghost) -> Option<(State, Option<Arc<Failure>>)> {
+        stabilized_kind(ghost, self.phase()).map(|kind: u8| (Stabilized::state_of(kind), self.error()))
     }
 
     /// The node's stabilized error, which its readers see (spec §3.4, §7.6).
@@ -88,11 +89,12 @@ impl VisibleState {
         // After the caller's change of the phase, before the copy of what was stabilized is read (spec §11.4 step 1).
         crate::engine::sync::seq_cst_handshake();
         let bits: u32 = self.phase();
-        // A state of the kind last stabilized, with no error now or then, is tested without the lock.
-        if self.stamps.stabilized_already(stabilized_kind(ghost, bits), bits & phase::ERRORED != 0) {
-            Stamp::NONE
-        } else {
-            self.stabilize_state(ghost)
+        match stabilized_kind(ghost, bits) {
+            // A passing `Pending` leaves what was stabilized as it is; a state of the kind last stabilized, with no
+            // error now or then, is tested without the lock.
+            None => Stamp::NONE,
+            Some(kind) if self.stamps.stabilized_already(kind, bits & phase::ERRORED != 0) => Stamp::NONE,
+            Some(_) => self.stabilize_state(ghost),
         }
     }
 
@@ -100,26 +102,28 @@ impl VisibleState {
     /// and recorded after it would leave stabilized what the node no longer holds (spec §11.4 step 1).
     #[inline(never)]
     fn stabilize_state(&self, ghost: Ghost) -> Stamp {
-        self.stamps.stabilize(|| Stabilized { kind: stabilized_kind(ghost, self.phase()), error: self.error() })
+        self.stamps
+            .stabilize(|| stabilized_kind(ghost, self.phase()).map(|kind: u8| Stabilized { kind, error: self.error() }))
     }
 }
 
 /// The kind of state a node stabilizes for its children, from its phase `bits` and what a ghost of it shows alone, so
-/// every stabilization decides it alike.
+/// every stabilization decides it alike; none while a run's `Pending` passes, as the node holds neither what it last
+/// stabilized nor `Ready` until the run suspends, publishes or ends, or the run after it does (spec §7.6).
 #[inline(always)]
-fn stabilized_kind(ghost: Ghost, bits: u32) -> u8 {
+fn stabilized_kind(ghost: Ghost, bits: u32) -> Option<u8> {
     if bits & phase::GHOST != 0 {
-        match ghost {
+        Some(match ghost {
             Ghost::Fail => Stabilized::GHOST,
             Ghost::Mask => Stabilized::READY,
             Ghost::Pend => Stabilized::PENDING,
-        }
+        })
     } else if bits & phase::FAILED != 0 {
-        Stabilized::FAILED
-    } else if bits & (phase::PENDING | phase::STABILIZED_PENDING) == phase::PENDING | phase::STABILIZED_PENDING {
-        Stabilized::PENDING
+        Some(Stabilized::FAILED)
+    } else if bits & phase::PENDING == 0 {
+        Some(Stabilized::READY)
     } else {
-        Stabilized::READY
+        (bits & phase::STABILIZED_PENDING != 0).then_some(Stabilized::PENDING)
     }
 }
 
@@ -143,16 +147,19 @@ impl SubNodeStamps {
         self.stabilized_error.load_full()
     }
 
-    /// Records what `now` reads under the lock as the stabilized state and error; moves the state and error stamps it
-    /// changes and returns the stamp, or none if nothing changed. Its streams are woken apart, by `wake`.
-    pub(crate) fn stabilize(&self, now: impl FnOnce() -> Stabilized) -> Stamp {
+    /// Records what `now` reads under the lock, if anything, as the stabilized state and error; moves the state and
+    /// error stamps it changes and returns the stamp, or none if nothing changed. Its streams are woken apart, by `wake`.
+    pub(crate) fn stabilize(&self, now: impl FnOnce() -> Option<Stabilized>) -> Stamp {
         let stabilized: MutexGuard<'_, ()> = self.stabilized.lock();
         // Busy before the state is read: a stabilization whose change this read misses finds it busy, takes the lock
         // after this one and stabilizes its change, where finding it stabilized already it would leave this one's
         // record (spec §11.4 step 1).
         let word: u32 = self.stabilized_kind.fetch_or(Stabilized::BUSY, Ordering::SeqCst);
         crate::engine::sync::seq_cst_handshake();
-        let now: Stabilized = now();
+        let Some(now): Option<Stabilized> = now() else {
+            self.stabilized_kind.store(word, Ordering::SeqCst);
+            return Stamp::NONE;
+        };
         let kind: u8 = u8::try_from(word & Stabilized::KIND).unwrap_or(Stabilized::READY);
         let (state, error): (bool, bool) =
             self.stabilized_error.with(|error: Option<&Failure>| Stabilized::changed(kind, error, &now));
@@ -266,14 +273,16 @@ mod tests {
     fn a_node_stabilizes_the_kind_its_phase_names() {
         let (pending, shown): (u32, u32) = (phase::PENDING, phase::STABILIZED_PENDING);
         for (bits, kind) in [
-            (0, Stabilized::READY),
-            (pending, Stabilized::READY),
-            (shown, Stabilized::READY),
-            (pending | shown, Stabilized::PENDING),
-            (phase::FAILED, Stabilized::FAILED),
-            (phase::FAILED | pending | shown, Stabilized::FAILED),
-            (phase::GHOST, Stabilized::GHOST),
-            (phase::GHOST | phase::FAILED | pending | shown, Stabilized::GHOST),
+            (0, Some(Stabilized::READY)),
+            (pending, None),
+            (pending | phase::ERRORED, None),
+            (shown, Some(Stabilized::READY)),
+            (pending | shown, Some(Stabilized::PENDING)),
+            (phase::FAILED, Some(Stabilized::FAILED)),
+            (phase::FAILED | pending, Some(Stabilized::FAILED)),
+            (phase::FAILED | pending | shown, Some(Stabilized::FAILED)),
+            (phase::GHOST, Some(Stabilized::GHOST)),
+            (phase::GHOST | phase::FAILED | pending | shown, Some(Stabilized::GHOST)),
         ] {
             assert_eq!(stabilized_kind(Ghost::Fail, bits), kind, "phase {bits}");
         }
