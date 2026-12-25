@@ -894,7 +894,7 @@ mod tests {
                 |_: DefaultComparator<u32>| None,
             );
             crate::api::free::flush().await;
-            // A write lands under its node's write lock, and a run's item under its code's lock too (spec §11.4 step 1).
+            // A write lands under its node's write lock, a run's item under its code's lock too (spec §11.4 step 1).
             let written: Arc<LockProbe> = LockProbe::new(input.node.erased());
             let run: Arc<LockProbe> = LockProbe::new(doubled.node.erased());
             let mut writes: crate::Changes<u32> = input.changes();
