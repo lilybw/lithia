@@ -42,6 +42,16 @@ pub(super) struct ResolvedOptions {
     pub(super) holds: Option<Expr>,
 }
 
+/// What picks the comparator by type, for a node or an output given neither `equals` nor `no_equals` (spec §6.4).
+pub(super) fn implicit_comparator() -> TokenStream {
+    let lithia: TokenStream = crate::krate::lithia();
+    quote!(|__lithia_p: #lithia::__private::DefaultComparator<_>| {
+        #[allow(unused_imports)]
+        use #lithia::__private::{ImplicitViaEq as _, ImplicitViaNone as _};
+        (&&__lithia_p).__lithia_implicit()
+    })
+}
+
 pub(super) fn resolve_options(input: &NodeInput, form: &Form<'_>) -> syn::Result<ResolvedOptions> {
     let lithia: TokenStream = crate::krate::lithia();
     let mut seen: HashSet<String> = HashSet::new();
@@ -54,11 +64,7 @@ pub(super) fn resolve_options(input: &NodeInput, form: &Form<'_>) -> syn::Result
     let mut named: Option<syn::Path> = None;
     let mut naming: Option<Naming> = None;
     let mut holds: Option<Expr> = None;
-    let mut implicit: TokenStream = quote!(|__lithia_p: #lithia::__private::DefaultComparator<_>| {
-        #[allow(unused_imports)]
-        use #lithia::__private::{ImplicitViaEq as _, ImplicitViaNone as _};
-        (&&__lithia_p).__lithia_implicit()
-    });
+    let mut implicit: TokenStream = implicit_comparator();
     let mut errors: Option<syn::Error> = None;
     for option in &input.options {
         let name: String = option.name.to_string();

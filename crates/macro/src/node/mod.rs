@@ -84,10 +84,7 @@ pub(crate) fn expand(input: NodeInput, name: NameOf, ecosystem: EcosystemAttribu
             expand_source(value, key, &input, &resolved, &site, &chains)
         }
         (Form::SourceHost(..) | Form::Fields(_), Some(key)) => {
-            return Err(syn::Error::new_spanned(
-                key.span_token(),
-                "`key` does not apply to a node with outputs or fields yet",
-            ));
+            return Err(key_beside_sub_nodes(key));
         }
         (Form::SourceHost(outputs, block), None) => {
             expand_source_host(outputs, block, &site, resolved.init.as_ref(), &chains, target)?
@@ -143,6 +140,11 @@ struct EmitTargets<'a> {
     no_node: Option<&'static str>,
 }
 
+/// The error for a `key` on a node with outputs or fields.
+fn key_beside_sub_nodes(key: &KeyArg) -> syn::Error {
+    syn::Error::new_spanned(key.span_token(), "`key` does not apply to a node with outputs or fields yet")
+}
+
 /// Lowers a block body's emits, or refuses one its node does not take and a key on a node with outputs (spec §3.7);
 /// whether it emits its node's own value.
 fn lower_emits(body: &mut syn::Block, targets: &EmitTargets<'_>, key: Option<&KeyArg>) -> syn::Result<bool> {
@@ -158,10 +160,7 @@ fn lower_emits(body: &mut syn::Block, targets: &EmitTargets<'_>, key: Option<&Ke
 fn lower_emits_expr(body: &mut Expr, targets: &EmitTargets<'_>, key: Option<&KeyArg>) -> syn::Result<bool> {
     let &EmitTargets { outputs, host, no_node }: &EmitTargets<'_> = targets;
     if let (Some(_), Some(key)) = (outputs, key) {
-        return Err(syn::Error::new_spanned(
-            key.span_token(),
-            "`key` does not apply to a node with outputs or fields yet",
-        ));
+        return Err(key_beside_sub_nodes(key));
     }
     let scan: EmitScan = EmitScan::of(body);
     // A body that emits nothing is left as it is written.

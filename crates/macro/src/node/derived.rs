@@ -411,11 +411,7 @@ fn emitting_call(
     let kind: TokenStream = match (body.is_async, body.by_type) {
         (true, _) => quote!(#lithia::__private::AwaitsReturnedFuture),
         (false, false) => quote!(#lithia::__private::KeepsReturnedValue),
-        (false, true) => quote! {{
-            #[allow(unused_imports)]
-            use #lithia::__private::{DerivedBodyViaFuture as _, DerivedBodyViaValue as _};
-            (&&#lithia::__private::DerivedBodyTarget(&__lithia_body)).__lithia_body_kind()
-        }},
+        (false, true) => body_kind(),
     };
     let (own, out): (TokenStream, Ident) = (own_token(host, holds), node_token());
     let end: TokenStream = returned_value_end(&stmts, &quote!(__lithia_kind.__lithia_returned(&__lithia_body, #out)));
@@ -444,6 +440,17 @@ fn emitting_call(
     }
 }
 
+/// The kind of a body nothing written says is async, by its value's type: a future to await, or any other value to
+/// keep (spec §3.1).
+fn body_kind() -> TokenStream {
+    let lithia: TokenStream = crate::krate::lithia();
+    quote! {{
+        #[allow(unused_imports)]
+        use #lithia::__private::{DerivedBodyViaFuture as _, DerivedBodyViaValue as _};
+        (&&#lithia::__private::DerivedBodyTarget(&__lithia_body)).__lithia_body_kind()
+    }}
+}
+
 /// The creation call of a body nothing written says is async: its closure's value is probed through layered
 /// references, a future to await in an async body, any other value to keep in a synchronous one; a typed field's
 /// type, `holds`, is taken first by a value whose type is still open (spec §3.1, §3.7, §4.5).
@@ -468,11 +475,7 @@ fn by_type_call(
             };
             (&&&#lithia::__private::TypedDerivedBodyTarget(&__lithia_body, #holds)).__lithia_body_kind()
         }},
-        None => quote! {{
-            #[allow(unused_imports)]
-            use #lithia::__private::{DerivedBodyViaFuture as _, DerivedBodyViaValue as _};
-            (&&#lithia::__private::DerivedBodyTarget(&__lithia_body)).__lithia_body_kind()
-        }},
+        None => body_kind(),
     };
     let probe: TokenStream = quote! {
         let __lithia_body = #lithia::__private::as_fn_body(#closure_tokens);

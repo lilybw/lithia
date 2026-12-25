@@ -191,18 +191,18 @@ fn output_type_ahead(input: ParseStream<'_>) -> bool {
         && (ahead.is_empty() || ahead.peek(Token![,]) || ahead.peek(syn::token::Brace))
 }
 
-/// An output's type after its name, `: Type`, if one is written.
-fn output_type(input: ParseStream<'_>) -> syn::Result<Option<Type>> {
+/// A type after a colon, `: Type`, if one is written; `expected` is the error where none parses, and `::f()` is no type.
+fn type_after_colon(input: ParseStream<'_>, expected: &str) -> syn::Result<Option<Type>> {
     if !input.peek(Token![:]) || input.peek(Token![::]) {
         return Ok(None);
     }
     input.parse::<Token![:]>()?;
-    match input.parse() {
-        Ok(ty) => Ok(Some(ty)),
-        Err(error) => {
-            Err(syn::Error::new(error.span(), "expected the output's type after `:`: `name: Type { init: … }`"))
-        }
-    }
+    input.parse().map(Some).map_err(|error: syn::Error| syn::Error::new(error.span(), expected))
+}
+
+/// An output's type after its name, `: Type`, if one is written.
+fn output_type(input: ParseStream<'_>) -> syn::Result<Option<Type>> {
+    type_after_colon(input, "expected the output's type after `:`: `name: Type { init: … }`")
 }
 
 /// A visibility where none is taken, before a dependency or an option: refused, pointing at it.
@@ -404,16 +404,7 @@ pub(super) fn parse_derived(input: ParseStream<'_>) -> syn::Result<DerivedInput>
 
 /// The node's own type after its parameters, `|x|: T`, if one is written (spec §3.7); `|x| ::f()` is a body.
 fn host_type(input: ParseStream<'_>) -> syn::Result<Option<Type>> {
-    if !input.peek(Token![:]) || input.peek(Token![::]) {
-        return Ok(None);
-    }
-    input.parse::<Token![:]>()?;
-    match input.parse() {
-        Ok(ty) => Ok(Some(ty)),
-        Err(error) => {
-            Err(syn::Error::new(error.span(), "expected the node's own type after `:`: `|x|: T (a, b) { … }`"))
-        }
-    }
+    type_after_colon(input, "expected the node's own type after `:`: `|x|: T (a, b) { … }`")
 }
 
 /// Whether the input starts one output with a visibility or a type, then its body: `pub name: Type { … }`.

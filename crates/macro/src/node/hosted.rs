@@ -22,7 +22,7 @@ use lithia_parsing::syntax::{ExitScan, YieldScan, combine, refuse_yield, regroup
 
 use super::emitting::{node_token, own_token, returned_value_end, start};
 use super::full_path;
-use super::options::OptionChains;
+use super::options::{OptionChains, implicit_comparator};
 use super::target::{SubGraphTarget, unit_tail};
 
 /// The internal name of output `index`'s token.
@@ -335,11 +335,7 @@ fn declared(
             let implicit: TokenStream = if output.equals.is_some() || output.no_equals {
                 quote!(#lithia::__private::no_implicit)
             } else {
-                quote!(|__lithia_p: #lithia::__private::DefaultComparator<_>| {
-                    #[allow(unused_imports)]
-                    use #lithia::__private::{ImplicitViaEq as _, ImplicitViaNone as _};
-                    (&&__lithia_p).__lithia_implicit()
-                })
+                implicit_comparator()
             };
             let never_pending: TokenStream = match (never_pending, sync) {
                 (true, Some(sync)) => quote!(#sync),
