@@ -1656,7 +1656,7 @@ MUTATIONS: list[Mutation] = [
         "output's change, as outputs past the sixtieth once did (spec §3.7 rule 6, §7.6)",
         "crates/lithia/src/engine/graph/node.rs",
         "                    cell.stamp().load(Ordering::Acquire)\n",
-        "                    self.version.load(Ordering::Acquire).max(cell.stamp().load(Ordering::Acquire))\n",
+        "                    self.visible_state().version.load(Ordering::Acquire).max(cell.stamp().load(Ordering::Acquire))\n",
         "edge", "a_reader_of_one_output_of_a_derived_host_node_runs_for_its_changes_alone",
     ),
     Mutation(

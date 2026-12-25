@@ -93,7 +93,6 @@ crate::engine::sync::thread_local! {
 
 /// Runs `f` with `frame` current on this thread; the previous frame is current again once `f`
 /// returns or unwinds. `let n: u32 = context::entered(&frame, || 1);`
-#[inline(always)]
 pub(crate) fn entered<R>(frame: &Frame, f: impl FnOnce() -> R) -> R {
     enter(frame, f)
 }

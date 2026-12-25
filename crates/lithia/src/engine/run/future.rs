@@ -94,7 +94,6 @@ fn stop<K: NodeValue>(state: &mut RunState<K>) {
 
 /// Gives a starting run its code, the node's comparator and its run id, all under the code's lock, so a keyed refresh
 /// replaces all of them or none; `None` if there is no code left to run (spec §8; §10.1, Keyed nodes).
-#[inline(always)]
 fn take_code<K: NodeValue>(
     current_run: &AtomicBitsCell<RunId>,
     node: &BodyAndValue<K>,
@@ -258,7 +257,7 @@ impl<K: NodeValue> RunFuture<K> {
 
 /// Delivers a poll's batch and releases or ends its run; a first poll that ended with nothing to
 /// deliver does all of it in one lock section (spec §7.3 items 1–2).
-#[inline(always)]
+#[inline]
 fn end_poll(
     node: &NodeRef,
     control: &Arc<RunControl>,
@@ -279,7 +278,6 @@ fn end_poll(
 
 /// Polls a body once with `frame` current and the fast path paused, catching a panic, and publishes the value it ends
 /// with, compared with `equals`, as its emits of its node's own value are where it `emits_node` (spec §3.6, §9.1).
-#[inline(always)]
 fn poll_body<K: NodeValue>(
     frame: &Frame,
     node: &NodeRef,
