@@ -287,9 +287,10 @@ runs and twofold under load, so no form's build is known to be slower, and the 3
   read now tests the phase inline; the lock in the header took a further 6.9% off protocol and 4.5% off spawn.
   It costs one allocation a node with a body, 10 a derived node where there were 9, and 8 bytes a record, the
   run state's pointer: a plain source is 552 bytes. Creation costs no more instructions for it. `.text` grew
-  to 1 931 294 bytes for the `spec` bench (2.1%) and 2 121 687 for the runner (0.8%). `lithia-core` built in
-  12.0 s twice, against 10.3 to 11.5 s for the other engines in other hours; the two were not built side by
-  side, so that difference is not established. Times, the suite's layout stage and its compile stage were
+  to 1 931 294 bytes for the `spec` bench (2.1%) and 2 121 687 for the runner (0.8%). `lithia-core` builds in
+  the same time: 9.8, 9.9 and 10.7 s against 9.6, 9.9 and 10.0 s for `cfa3859`, built in turn. The framing
+  row, on two workers, counted 627.5 and 656.4 million in two builds of the same engine, so its 4.7% is
+  not established. Waking streams through a clone of their sender (`57244f3`) moved no row. Times, the suite's layout stage and its compile stage were
   not measured again. What is left of the record's cost is a handle's read of its value and the header's
   reads of its parts, inputs, outputs and write targets, which still go through the vtable.
 - Many-core scaling was not measured: the machine has two cores. The allocation a run no longer makes is
