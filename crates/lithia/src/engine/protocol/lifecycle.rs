@@ -391,6 +391,7 @@ pub(crate) fn end_first_poll(
 /// Ends, under its node's lock `sched`, the run `run` with no successor in its slot, stabilizing how it ended with the
 /// releases of `served`, raised to `own_stamp`, taken after `polled_at`; the places it let go of, to drop unlocked
 /// (spec §7.3, §7.4, §8).
+#[inline(always)]
 fn end_unsuperseded(
     node: &NodeRef,
     sched: &mut SchedulingState,
@@ -461,6 +462,7 @@ fn end_unsuperseded(
 
 /// Carries out a run end's `work` once its node's lock is released, after dropping the places `let_go`; returns the
 /// tokens for the caller to close.
+#[inline(always)]
 fn drain_end(
     node: &dyn AnyNode,
     work: &mut AfterUnlock,

@@ -105,6 +105,7 @@ pub(crate) struct Comparison {
 
 /// Compares `next` with `cell`'s value, `held` if loaded, by `equals`; without a comparator they always differ
 /// (spec §6.4).
+#[inline(always)]
 pub(crate) fn compare<K: NodeValue>(
     node: &dyn AnyNode,
     cell: &ValueCell<K>,
@@ -149,6 +150,7 @@ pub(crate) fn commit<K: NodeValue>(
 
 /// Lands `next`, compared with `cell`'s value as `comparison` says, under the write lock; runs no user code, so what
 /// is compared first lands whole. Its caller wakes the value's streams once its locks are released (`notify_changes`).
+#[inline(always)]
 pub(crate) fn land<K: NodeValue>(
     node: &dyn AnyNode,
     cell: &ValueCell<K>,

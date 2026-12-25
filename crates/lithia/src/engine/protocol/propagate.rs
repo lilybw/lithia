@@ -208,6 +208,7 @@ const DISPOSED: &str = "parent disposed";
 
 /// Failures of the parents that fail the node, if its resilience gives way to them: each parent's stabilized state and
 /// error, which its readers see (spec §3.4, §9.2).
+#[inline(always)]
 pub(super) fn parent_failures(node: &NodeRef, resilience: Resilience) -> Option<Causes> {
     let all: bool = match resilience.0 {
         Fails::Never => return None,
@@ -269,6 +270,7 @@ pub(super) fn parents_changed_since(node: &NodeRef, ran_at: Stamp) -> bool {
 pub(crate) const WHOLE_PROPAGATION_WINDOWS_BOUND: u32 = 64;
 
 /// Whether a `batches: WHOLE` node still waits for a propagation window that has reached it to become ready.
+#[inline(always)]
 pub(super) fn whole_propagation_windows_wait(node: &dyn AnyNode, sched: &SchedulingState) -> bool {
     node.identity().shape.whole_batches()
         && sched.run_state().is_some_and(|runs: &RunSchedule| {
@@ -304,6 +306,7 @@ pub(super) fn fail_by_parents(node: &dyn AnyNode, sched: &mut SchedulingState, c
 /// Decides what a ready entry does: run, wait for the run in flight, or settle (spec §7.2). True if
 /// it queued a run of `node`, which the caller then hands to `work.spawns`.
 #[must_use]
+#[inline(always)]
 pub(super) fn decide(
     node: &NodeRef,
     sched: &mut SchedulingState,
@@ -476,6 +479,7 @@ pub(super) fn join_run(
 
 /// What a run taking `entry` releases with: its carry, raised to the node's version if a run published
 /// that version after the entry's change, which it may have read (spec §7.2, Settling unchanged).
+#[inline(always)]
 pub(super) fn entry_carry(node: &dyn AnyNode, entry: &OpenEntry) -> Stamp {
     let version: Stamp = node.visible_state().version.load(Ordering::SeqCst);
     if entry.newest.is_some() && version > entry.newest { entry.carry.max(version) } else { entry.carry }

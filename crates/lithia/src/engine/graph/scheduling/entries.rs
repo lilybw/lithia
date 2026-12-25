@@ -36,6 +36,7 @@ impl OpenEntriesByPropagationWindow {
     }
 
     /// The entry for `window`, made by `make` if there is none.
+    #[inline(always)]
     pub(crate) fn get_or_insert_with(
         &mut self,
         window: PropagationWindowId,
@@ -64,6 +65,7 @@ impl OpenEntriesByPropagationWindow {
     }
 
     /// Removes, in propagation window order, every entry `accept` takes, handing each to `take`.
+    #[inline(always)]
     pub(crate) fn take_where(&mut self, mut accept: impl FnMut(&OpenEntry) -> bool, mut take: impl FnMut(OpenEntry)) {
         for (_, entry) in self.0.extract_if(.., |(_, entry): &mut (PropagationWindowId, OpenEntry)| accept(entry)) {
             take(entry);

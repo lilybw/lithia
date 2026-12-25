@@ -39,6 +39,7 @@ impl Frame {
     }
 
     /// Takes the batch, if anything was recorded; unlike `take_batch`, builds none otherwise.
+    #[inline]
     pub(crate) fn take_recorded(&self) -> Option<Batch> {
         let mut batch: RefMut<'_, Option<Batch>> = self.batch.borrow_mut();
         // Tested first, so a frame that recorded nothing moves no batch out.
@@ -92,6 +93,7 @@ crate::engine::sync::thread_local! {
 
 /// Runs `f` with `frame` current on this thread; the previous frame is current again once `f`
 /// returns or unwinds. `let n: u32 = context::entered(&frame, || 1);`
+#[inline(always)]
 pub(crate) fn entered<R>(frame: &Frame, f: impl FnOnce() -> R) -> R {
     enter(frame, f)
 }
@@ -102,6 +104,7 @@ pub(crate) fn unframed<R>(f: impl FnOnce() -> R) -> R {
     enter(std::ptr::null(), f)
 }
 
+#[inline]
 fn enter<R>(frame: *const Frame, f: impl FnOnce() -> R) -> R {
     /// Restores the previous frame; private to this call, so it is never leaked or reordered.
     struct Restore {
@@ -165,6 +168,7 @@ pub(crate) fn current_scope() -> Arc<Scope> {
 pub(crate) struct ClosureGuard(PhantomData<*const ()>);
 
 impl ClosureGuard {
+    #[inline]
     pub(crate) fn enter() -> ClosureGuard {
         THREAD.with(|state: &ThreadState| state.closure_depth.set(state.closure_depth.get() + 1));
         ClosureGuard(PhantomData)

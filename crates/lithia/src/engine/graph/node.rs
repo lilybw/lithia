@@ -324,6 +324,7 @@ impl dyn AnyNode {
 
     /// The stamp of the last change of its sub-node `sub_node`: its own value's, which is its version unless it is a
     /// host-node, its state's or error's, or a part's; none for a part it lacks (spec §7.6).
+    #[inline]
     pub(crate) fn sub_node_stamp(&self, sub_node: SubNode) -> Stamp {
         let outputs: Option<&NamedOutputs> = self.named_outputs();
         match (sub_node, sub_node.part_index(), outputs) {
@@ -341,6 +342,7 @@ impl dyn AnyNode {
 
     /// Records `stamp` as the last change of `sub_node`, one of its values: a host-node's own value or a part; a node
     /// that is no host-node keeps its own value's in its version alone (spec §7.6). Called under its write lock.
+    #[inline]
     pub(crate) fn stamp_value(&self, sub_node: SubNode, stamp: Stamp) {
         let outputs: Option<&NamedOutputs> = self.named_outputs();
         match (sub_node, sub_node.part_index(), outputs) {

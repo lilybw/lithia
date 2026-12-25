@@ -160,6 +160,7 @@ pub(crate) fn emit(own: Option<AnyValue>, mut emits: Emits) {
 
 /// Whether `run` is still its node's current run, whose items land: asked under the node's write lock, which a write
 /// and a disposal hold, and under its code's lock, which a keyed refresh holds (spec §7.3 item 4, §8, §10.5).
+#[inline]
 fn is_current(node: &dyn AnyNode, run: &RunControl) -> bool {
     !run.is_cancelled()
         && node.scheduling().current_run.load(std::sync::atomic::Ordering::SeqCst) == run.id()
@@ -170,6 +171,7 @@ fn is_current(node: &dyn AnyNode, run: &RunControl) -> bool {
 /// the node's write lock and `land` under its code's lock too. Neither runs once the run is no longer its node's
 /// current one, so a superseded run's items are discarded, and so are a block's that a keyed refresh replaced while
 /// they were compared; `None` then, with the items left to the caller (spec §7.3 item 4, §8).
+#[inline(always)]
 fn write_items<Items, Compared, Landed>(
     node: &dyn AnyNode,
     run: &RunControl,
@@ -246,6 +248,7 @@ fn commit(node: &NodeRef, run: &RunControl, own: Option<(AnyValue, RunComparator
 
 /// Writes the value a body returned, its run's last item: `emit { node: value }` as the body's last act, compared by
 /// `equals`, without the box an emit written in the body makes (spec §3.6, §6.4).
+#[inline(always)]
 pub(crate) fn returned<K: NodeValue>(
     node: &NodeRef,
     cell: &ValueCell<K>,

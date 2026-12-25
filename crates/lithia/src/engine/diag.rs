@@ -54,6 +54,7 @@ impl RateWindow {
 
     /// Counts a run start; the count to warn with when it first passes the threshold within one
     /// second. The clock is read as a window opens, every `CLOCK_EVERY` runs, and past the threshold.
+    #[inline(always)]
     pub(crate) fn count(&mut self) -> Option<u64> {
         self.count += 1;
         if self.count == 1 {

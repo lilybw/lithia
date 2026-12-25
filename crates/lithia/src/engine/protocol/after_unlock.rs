@@ -48,6 +48,7 @@ pub(crate) struct Release {
 
 impl Release {
     /// A run's record released as it stands, bringing the changes after `since`; `address_releases` fills in the edges.
+    #[inline(always)]
     pub(super) fn unaddressed(from: &NodeRef, record: &ServedPropagationWindow, since: Stamp) -> Release {
         Release {
             from: from.clone(),
@@ -64,6 +65,7 @@ impl Release {
 
 /// Folds an unreleased record into its propagation window's open entry, whose close releases it, or else releases it
 /// now, bringing the changes after `since`; true if released, for `address_releases` to count.
+#[inline(always)]
 pub(super) fn release_or_fold(
     entries: &mut OpenEntriesByPropagationWindow,
     from: &NodeRef,
@@ -123,6 +125,7 @@ impl AfterUnlock {
 
     /// Wakes the streams of `node`'s state and error once the step's locks are released, if `stabilized`,
     /// its stabilization's stamp, says it changed them.
+    #[inline(always)]
     pub(super) fn stabilized(&mut self, node: &dyn AnyNode, stabilized: Stamp) {
         if stabilized.is_some() {
             self.stabilized.push(node.visible_state().stamps.clone());
@@ -131,12 +134,14 @@ impl AfterUnlock {
 
     /// Takes `sched`'s generation, let go of after the step's locks are released; what it lets go of takes back its
     /// creation edges now, under `sched`'s lock (H1 of `Lifetimes.tla`).
+    #[inline(always)]
     pub(super) fn take_generation(&mut self, sched: &mut SchedulingState) {
         let let_go: LetGo = sched.take_generation(&mut self.released);
         crate::engine::lifetime::support::edges::creations_lost(&self.released, let_go);
     }
 
     /// Lets go of `sched`'s holdover after the step's locks are released, as `take_generation` does its generation.
+    #[inline(always)]
     pub(super) fn drain_holdover(&mut self, sched: &mut SchedulingState) {
         let let_go: LetGo = sched.drain_holdover(&mut self.released);
         crate::engine::lifetime::support::edges::creations_lost(&self.released, let_go);

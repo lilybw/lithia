@@ -56,6 +56,7 @@ impl PropagationWindowTokens {
     }
 
     /// Takes over `other`'s tokens.
+    #[inline]
     pub(crate) fn append(&mut self, mut other: PropagationWindowTokens) {
         for (window, count) in other.0.drain(..) {
             self.add(window, count);

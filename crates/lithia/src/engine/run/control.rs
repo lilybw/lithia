@@ -73,6 +73,7 @@ impl RunControl {
 
     /// A control for a new run of the node `node` refers to, of identity `identity`, which takes `node` over; made in the allocation of
     /// `ended`, the control of a run that has ended, if nothing else refers to that one.
+    #[inline]
     pub(crate) fn for_run(node: WeakNodeRef, identity: &Identity, ended: Option<Arc<RunControl>>) -> Arc<RunControl> {
         let control: RunControl = RunControl::new(node, Some(identity.id), identity.scope.clone());
         match ended {
@@ -132,11 +133,13 @@ impl RunControl {
         (lineage, place)
     }
 
+    #[inline]
     pub(crate) fn id(&self) -> RunId {
         self.id.load(Ordering::Acquire)
     }
 
     /// Set under the node's scheduling lock before the run's first poll; a release store suffices.
+    #[inline]
     pub(crate) fn set_id(&self, id: RunId) {
         self.id.store(id, Ordering::Release);
     }
@@ -147,6 +150,7 @@ impl RunControl {
 
     /// Sets the scope as the run starts; a run starts once. The node's own scope is left unset,
     /// as `scope` returns it then (spec §11.3).
+    #[inline]
     pub(crate) fn set_scope(&self, scope: &Arc<Scope>) {
         if Arc::ptr_eq(scope, &self.node_scope) {
             return;
@@ -160,6 +164,7 @@ impl RunControl {
         self.cancelled.store(true, Ordering::SeqCst);
     }
 
+    #[inline]
     pub(crate) fn is_cancelled(&self) -> bool {
         self.cancelled.load(Ordering::SeqCst)
     }
@@ -180,26 +185,31 @@ impl RunControl {
         }
     }
 
+    #[inline]
     pub(crate) fn first_release_done(&self) -> bool {
         self.first_release_done.load(Ordering::Acquire)
     }
 
+    #[inline]
     pub(crate) fn set_first_release_done(&self) {
         self.first_release_done.store(true, Ordering::Release);
     }
 
     /// Records a change stamp produced by the node's own item.
+    #[inline]
     pub(crate) fn note_stamp(&self, stamp: Stamp) {
         self.stamp.fetch_max(stamp, Ordering::SeqCst);
     }
 
     /// Only the run's own task touches it, during its poll, so the store needs no ordering.
+    #[inline]
     pub(super) fn begin_poll(&self) {
         self.stamp.store(Stamp::NONE, Ordering::Relaxed);
         self.polled_at.store(crate::engine::graph::ids::now(), Ordering::Relaxed);
     }
 
     /// The version clock as the current poll began; only the run's own task reads it.
+    #[inline]
     pub(crate) fn polled_at(&self) -> Stamp {
         self.polled_at.load(Ordering::Relaxed)
     }

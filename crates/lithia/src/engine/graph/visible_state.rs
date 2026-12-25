@@ -71,11 +71,13 @@ impl VisibleState {
     }
 
     /// Sets `set` and clears `clear` in one step, so no reader sees a phase between the two.
+    #[inline]
     pub(crate) fn transition(&self, set: u32, clear: u32) {
         let update = |bits: u32| Some((bits | set) & !clear);
         let _ = self.phase.fetch_update(Ordering::SeqCst, Ordering::SeqCst, update);
     }
 
+    #[inline]
     pub(crate) fn clear_bits(&self, bits: u32) {
         self.phase.fetch_and(!bits, Ordering::SeqCst);
     }
@@ -91,6 +93,7 @@ impl VisibleState {
 
     /// Enters `Pending` for a starting run and leaves `Failed` in one step; the error stays until the run
     /// succeeds (spec §3.4).
+    #[inline]
     pub(crate) fn begin_run(&self) {
         self.transition(phase::PENDING, phase::FAILED);
     }
@@ -103,6 +106,7 @@ impl VisibleState {
 
     /// Clears `bits` for a success, an item, a run's end or a write, and the error with them unless the node
     /// stays failed (spec §3.4).
+    #[inline]
     pub(crate) fn succeed(&self, bits: u32) {
         // A `Pending` cleared is no longer stabilized.
         let bits: u32 = if bits & phase::PENDING != 0 { bits | phase::STABILIZED_PENDING } else { bits };
@@ -141,11 +145,13 @@ impl VisibleState {
     }
 
     /// Every part a crate gave the node, as a change it cannot tell apart changes them all (spec §7.6).
+    #[inline]
     pub(crate) fn every_part(&self) -> SubNodeSet {
         SubNodeSet::first(self.stamps.parts())
     }
 
     /// Notifies `changes()` streams of a new value.
+    #[inline]
     pub(crate) fn notify_changes(&self) {
         // A stream sets this, then fences, then reads the value; a write takes the cell (a word's count by
         // a SeqCst exchange, any other value's lock) before this SeqCst load. Either that read sees the

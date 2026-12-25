@@ -384,6 +384,7 @@ pub(crate) struct FastPathPaused {
 
 /// Closes the fast path of this thread, if open, until the guard drops. The runs the host holds
 /// wait for the body: bodies never wait on each other outside the graph (spec §11).
+#[inline]
 pub(crate) fn pause() -> FastPathPaused {
     let saved: Option<RuntimeKey> = INLINE
         .try_with(|cell: &RefCell<FastPathState>| {
@@ -491,6 +492,7 @@ fn current_runtime() -> Option<RuntimeKey> {
 
 /// Closes a run's tokens when the task's poll ends if it runs on the fast path, else now; its
 /// node's references are gone either way (spec §10.1).
+#[inline]
 pub(crate) fn close_later(closes: PropagationWindowTokens) {
     let mut closes: Option<PropagationWindowTokens> = Some(closes);
     let _ = INLINE.try_with(|cell: &RefCell<FastPathState>| {
