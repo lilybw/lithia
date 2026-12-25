@@ -12,9 +12,9 @@ use std::sync::Arc;
 use std::task::{Context, Poll};
 
 use crate::engine::graph::identity::Identity;
-use crate::engine::graph::scheduling::Scheduling;
 use crate::engine::graph::node::{NodeRef, WeakNodeRef};
 use crate::engine::graph::propagation_window::PropagationWindowTokens;
+use crate::engine::graph::scheduling::Scheduling;
 use crate::engine::graph::scope::Scope;
 use crate::engine::protocol::after_unlock::{AfterUnlock, Spawns};
 use crate::engine::protocol::batch::Batch;

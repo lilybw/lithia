@@ -598,7 +598,9 @@ impl<K: NodeValue> SourceHandle<K> {
     /// Write-only view of this node.
     #[must_use = "a setter dropped at once anchors and lets go of the node for nothing"]
     pub fn setter(&self) -> Setter<K> {
-        crate::engine::lifetime::support::rise::add_anchors(self.place().as_node().lifetime(), 1, || self.place().erased());
+        crate::engine::lifetime::support::rise::add_anchors(self.place().as_node().lifetime(), 1, || {
+            self.place().erased()
+        });
         Setter { place: self.place().clone(), count: HandleAnchoring::new(false) }
     }
 

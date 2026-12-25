@@ -13,13 +13,11 @@ use std::task::{Context, Poll};
 
 use crate::NodeValue;
 use crate::api::options::Equals;
-use crate::engine::graph::identity::Identity;
 use crate::engine::context::{BatchTarget, Frame};
 use crate::engine::exec::fast_path::BackToBackRuns;
+use crate::engine::graph::identity::Identity;
 use crate::engine::graph::ids::{AtomicBitsCell, RunId, Stamp};
-use crate::engine::graph::node::{
-    BodyAndComparator, BodyCode, BodySlot, BoxFut, NodeRef, SyncFn, WeakNodeRef,
-};
+use crate::engine::graph::node::{BodyAndComparator, BodyCode, BodySlot, BoxFut, NodeRef, SyncFn, WeakNodeRef};
 use crate::engine::graph::parts::BodyAndValue;
 use crate::engine::graph::propagation_window::PropagationWindowTokens;
 use crate::engine::protocol::after_unlock::AfterUnlock;
