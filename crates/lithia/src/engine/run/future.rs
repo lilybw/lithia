@@ -15,9 +15,10 @@ use crate::NodeValue;
 use crate::api::options::Equals;
 use crate::engine::context::{BatchTarget, Frame};
 use crate::engine::exec::fast_path::BackToBackRuns;
-use crate::engine::graph::header::Header;
 use crate::engine::graph::ids::{RunId, Stamp};
-use crate::engine::graph::node::{BodyAndComparator, BodyCode, BodySlot, BoxFut, NodeRef, SyncFn, WeakNodeRef};
+use crate::engine::graph::node::{
+    AnyNode, BodyAndComparator, BodyCode, BodySlot, BoxFut, NodeRef, SyncFn, WeakNodeRef,
+};
 use crate::engine::graph::parts::BodyAndValue;
 use crate::engine::graph::propagation_window::PropagationWindowTokens;
 use crate::engine::protocol::after_unlock::AfterUnlock;
@@ -82,7 +83,7 @@ fn run_control(frame: &Frame) -> &Arc<RunControl> {
 /// one without a body, which never runs.
 #[inline]
 pub(super) fn typed<K: NodeValue>(node: &NodeRef) -> Option<&BodyAndValue<K>> {
-    node.typed_any().downcast_ref::<BodyAndValue<K>>()
+    node.body_as_any().downcast_ref::<BodyAndValue<K>>()
 }
 
 /// Ends a run's state, dropping its body's future.
@@ -94,7 +95,7 @@ fn stop<K: NodeValue>(state: &mut RunState<K>) {
 /// Gives a starting run its code, the node's comparator and its run id, all under the code's lock, so a keyed refresh
 /// replaces all of them or none; `None` if there is no code left to run (spec §8; §10.1, Keyed nodes).
 fn take_code<K: NodeValue>(
-    header: &Header,
+    header: &dyn AnyNode,
     node: &BodyAndValue<K>,
     taken: &mut BodySlot<K>,
     equals: &mut Option<Equals<K>>,
@@ -109,12 +110,12 @@ fn take_code<K: NodeValue>(
         BodyCode::Once { .. } => code.body.take(),
     };
     equals.clone_from(&code.equals);
-    Some(header.current_run.advance(Ordering::SeqCst))
+    Some(header.scheduling().current_run.advance(Ordering::SeqCst))
 }
 
 impl<K: NodeValue> RunFuture<K> {
     /// A run of the node `node` refers to, made with that node's header; the run takes `node` over.
-    pub(crate) fn new(node: WeakNodeRef, header: &Header) -> RunFuture<K> {
+    pub(crate) fn new(node: WeakNodeRef, header: &dyn AnyNode) -> RunFuture<K> {
         let control: Arc<RunControl> = RunControl::for_run(node, header, None);
         RunFuture {
             runtime: crate::engine::exec::fast_path::runtime_key(header),
@@ -176,7 +177,7 @@ impl<K: NodeValue> RunFuture<K> {
             closes.append(protocol::lifecycle::start_run(
                 node,
                 control,
-                &mut || -> Option<RunId> { take_code(node.header(), typed, &mut code, equals) },
+                &mut || -> Option<RunId> { take_code(node.as_node(), typed, &mut code, equals) },
                 &mut work,
             ));
             // Only a run that started has taken its code.
@@ -233,7 +234,7 @@ impl<K: NodeValue> RunFuture<K> {
         let ended: bool = matches!(outcome, PollOutcome::Ended | PollOutcome::Panicked(_));
         // A first poll that suspends after emitting got its run under way, as an end does (spec §12).
         if ended || *polls >= 2 || matches!(outcome, PollOutcome::Suspended { emitted: true }) {
-            node.header().diag.under_way.store(true, Ordering::Release);
+            node.diagnostics().under_way.store(true, Ordering::Release);
         }
         if ended {
             stop(state);
@@ -285,14 +286,13 @@ fn poll_body<K: NodeValue>(
     (equals, emits_node): (Option<&Equals<K>>, bool),
     poll: impl FnOnce() -> Polled<K>,
 ) -> PollOutcome {
-    let header: &Header = node.header();
     context::entered(frame, || {
         // A body's emits are writes, each committed as it is made; one of its node's own value is compared as the value
         // it returns is, by the comparator the run started with (spec §3.6, §3.7 rule 2, §6.1).
         let own_value: OwnValueEmits =
             if emits_node { OwnValueEmits::ComparedBy(std::rc::Rc::new(equals.cloned())) } else { OwnValueEmits::No };
         let sink: Option<EmitCollector> =
-            (emits_node || header.has_outputs()).then(|| EmitCollector::run(node.clone(), control.clone(), own_value));
+            (emits_node || node.has_outputs()).then(|| EmitCollector::run(node.clone(), control.clone(), own_value));
         let polled: Result<Polled<K>, PanicPayload> = {
             let _paused: crate::engine::exec::fast_path::FastPathPaused = crate::engine::exec::fast_path::pause();
             // A panic in the body ends the run and fails its node (spec §9.1).
@@ -321,17 +321,16 @@ fn poll_body<K: NodeValue>(
 /// the allocation of the run before's, and its steps gather into that run's drained work (spec §11.4, step 4).
 pub(crate) fn run_plain<K: NodeValue>(node: &NodeRef, weak: WeakNodeRef, passed_on: &mut BackToBackRuns) {
     let BackToBackRuns { ended_control, step_work: work }: &mut BackToBackRuns = passed_on;
-    let header: &Header = node.header();
     let Some(typed) = typed::<K>(node) else {
         unreachable!("lithia: a node with a synchronous body keeps its value type as a runnable one");
     };
-    let frame: Frame = Frame::new(BatchTarget::Run(RunControl::for_run(weak, header, ended_control.take())));
+    let frame: Frame = Frame::new(BatchTarget::Run(RunControl::for_run(weak, node.as_node(), ended_control.take())));
     let control: &Arc<RunControl> = run_control(&frame);
     let (mut code, mut equals): (BodySlot<K>, Option<Equals<K>>) = (None, None);
     let mut closes: PropagationWindowTokens = protocol::lifecycle::start_run(
         node,
         control,
-        &mut || -> Option<RunId> { take_code(header, typed, &mut code, &mut equals) },
+        &mut || -> Option<RunId> { take_code(node.as_node(), typed, &mut code, &mut equals) },
         work,
     );
     match code {
@@ -340,7 +339,7 @@ pub(crate) fn run_plain<K: NodeValue>(node: &NodeRef, weak: WeakNodeRef, passed_
             let outcome: PollOutcome =
                 poll_body(&frame, node, typed, control, (equals.as_ref(), emits_node), || Poll::Ready(call()));
             let mut batch: Option<Batch> = frame.take_recorded();
-            header.diag.under_way.store(true, Ordering::Release);
+            node.diagnostics().under_way.store(true, Ordering::Release);
             drop(call);
             // Only this thread wrote it, during the call.
             let stamp: Stamp = control.stamp.load(Ordering::SeqCst);

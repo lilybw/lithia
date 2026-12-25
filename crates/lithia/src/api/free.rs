@@ -13,7 +13,6 @@ use tokio::runtime::Handle;
 use crate::api::handle::NodeHandle;
 use crate::api::task;
 use crate::engine::context::{self, BatchTarget, Frame};
-use crate::engine::graph::header::Header;
 use crate::engine::graph::ids::{self, Stamp};
 use crate::engine::graph::propagation_window::PropagationWindows;
 use crate::engine::graph::scope;
@@ -49,7 +48,7 @@ pub async fn flush() {
 pub fn reflow<N: Reflow>(node: &N) {
     let handle: NodeHandle = node.__lithia_reflow_node();
     if try_reflow(node).is_err() {
-        panic!("lithia: reflow of a disposed node ({})", handle.node.header().site);
+        panic!("lithia: reflow of a disposed node ({})", handle.node.identity().site);
     }
 }
 
@@ -59,21 +58,23 @@ pub fn reflow<N: Reflow>(node: &N) {
 pub fn try_reflow<N: Reflow>(node: &N) -> Result<(), DisposedError> {
     context::assert_not_in_closure("lithia::reflow");
     let handle: NodeHandle = node.__lithia_reflow_node();
-    let header: &Header = handle.node.header();
-    if context::suppressed(header.id) {
+    if context::suppressed(handle.node.identity().id) {
         // A cut writer's rerun: it reflowed this node already in the propagation window it was cut in.
-        return if header.is_ghost() { Err(DisposedError) } else { Ok(()) };
+        return if handle.node.visible_state().is_ghost() { Err(DisposedError) } else { Ok(()) };
     }
     let stamp: Stamp = {
-        let _write: MutexGuard<'_, ()> = header.write_lock.lock();
-        if header.is_ghost() {
+        let _write: MutexGuard<'_, ()> = handle.node.scheduling().write_lock.lock();
+        if handle.node.visible_state().is_ghost() {
             return Err(DisposedError);
         }
         let stamp: Stamp = ids::next_stamp();
-        debug_assert!(stamp > header.version.load(Ordering::Relaxed), "lithia: a node's version went back");
+        debug_assert!(
+            stamp > handle.node.visible_state().version.load(Ordering::Relaxed),
+            "lithia: a node's version went back"
+        );
         // A reflow changes every value, so each child reruns whichever it reads (spec §7.6, Reflow).
-        header.stamp_every_value(stamp);
-        header.version.store(stamp, Ordering::Release);
+        handle.node.stamp_every_value(stamp);
+        handle.node.visible_state().version.store(stamp, Ordering::Release);
         stamp
     };
     batch::record_reflow(&handle.node, stamp);

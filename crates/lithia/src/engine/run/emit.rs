@@ -10,15 +10,15 @@ use std::sync::Arc;
 
 use crate::NodeValue;
 use crate::api::options::Equals;
-use crate::engine::graph::header::{Header, phase};
 use crate::engine::graph::ids::Stamp;
-use crate::engine::graph::node::{
-    CommitOrigin, Comparison, Displaced, DisplacedOwn, LandedOutputs, NodeRef, RunComparator, compare, land,
-    land_outputs,
+use crate::engine::graph::landing::{
+    CommitOrigin, Comparison, Displaced, DisplacedOwn, LandedOutputs, RunComparator, compare, land, land_outputs,
 };
+use crate::engine::graph::node::{AnyNode, NodeRef};
 use crate::engine::graph::outputs::{
     AnyOutput, AnyValue, DisplacedOutputs, Emit, Emits, EmitsThatDiffer, OutputCells, compare_together, land_together,
 };
+use crate::engine::graph::visible_state::phase;
 use crate::engine::run::control::RunControl;
 use crate::engine::sync::MutexGuard;
 use crate::engine::value_cell::ValueCell;
@@ -160,10 +160,10 @@ pub(crate) fn emit(own: Option<AnyValue>, mut emits: Emits) {
 
 /// Whether `run` is still its node's current run, whose items land: asked under the node's write lock, which a write
 /// and a disposal hold, and under its code's lock, which a keyed refresh holds (spec §7.3 item 4, §8, §10.5).
-fn is_current(header: &Header, run: &RunControl) -> bool {
+fn is_current(node: &dyn AnyNode, run: &RunControl) -> bool {
     !run.is_cancelled()
-        && header.current_run.load(std::sync::atomic::Ordering::SeqCst) == run.id()
-        && !header.is_ghost()
+        && node.scheduling().current_run.load(std::sync::atomic::Ordering::SeqCst) == run.id()
+        && !node.visible_state().is_ghost()
 }
 
 /// Makes one write of `items` of `run` to `node`: `compare` runs their comparators and `land` lands them, both under
@@ -171,22 +171,21 @@ fn is_current(header: &Header, run: &RunControl) -> bool {
 /// current one, so a superseded run's items are discarded, and so are a block's that a keyed refresh replaced while
 /// they were compared; `None` then, with the items left to the caller (spec §7.3 item 4, §8).
 fn write_items<Items, Compared, Landed>(
-    node: &Header,
+    node: &dyn AnyNode,
     run: &RunControl,
     items: &mut Items,
     compare: impl FnOnce(&Items) -> Compared,
     land: impl FnOnce(&mut Items, Compared) -> Landed,
 ) -> Option<Landed> {
-    let header: &Header = node.header();
-    let _write: MutexGuard<'_, ()> = header.write_lock.lock();
-    if !is_current(header, run) {
+    let _write: MutexGuard<'_, ()> = node.scheduling().write_lock.lock();
+    if !is_current(node, run) {
         return None;
     }
     // Comparators are the user's code: they run with the write lock alone held.
     let mut compared_and_land = Some((compare(items), land));
     let mut landed: Option<Landed> = None;
     node.while_code_is_held(&mut || {
-        if is_current(header, run)
+        if is_current(node, run)
             && let Some((compared, land)) = compared_and_land.take()
         {
             landed = Some(land(items, compared));
@@ -198,7 +197,6 @@ fn write_items<Items, Compared, Landed>(
 /// Commits `own`, with the comparator it is compared by, and `emits` of `run` to `node` as one write, unless the run
 /// was superseded (spec §3.6, §3.7 rule 2).
 fn commit(node: &NodeRef, run: &RunControl, own: Option<(AnyValue, RunComparator)>, emits: Emits) {
-    let header: &Header = node.header();
     let (own, equals): (Option<AnyValue>, Option<RunComparator>) = own.unzip();
     let mut items: (Option<AnyValue>, Emits) = (own, emits);
     let mut left: DisplacedOutputs = Vec::new();
@@ -214,10 +212,10 @@ fn commit(node: &NodeRef, run: &RunControl, own: Option<(AnyValue, RunComparator
                 .as_ref()
                 .zip(equals.as_ref())
                 .map(|(value, equals): (&AnyValue, &RunComparator)| node.compare_own(value, equals));
-            (own, compare_together(header.outputs(), emits))
+            (own, compare_together(node.outputs(), emits))
         },
         |(own, emits): &mut (Option<AnyValue>, Emits), (comparison, differs): (Option<Comparison>, EmitsThatDiffer)| {
-            let landed: LandedOutputs = land_outputs(header, emits, differs, &mut left);
+            let landed: LandedOutputs = land_outputs(node.as_node(), emits, differs, &mut left);
             if landed.newest.is_some() {
                 run.note_stamp(landed.newest);
             }
@@ -226,24 +224,24 @@ fn commit(node: &NodeRef, run: &RunControl, own: Option<(AnyValue, RunComparator
                 .zip(comparison)
                 .map(|(value, comparison): (AnyValue, Comparison)| node.land_own(value, comparison, run));
             // An emit is an item, changed or not: a success, which ends `Pending` (spec §3.4).
-            header.succeed(phase::PENDING);
+            node.visible_state().succeed(phase::PENDING);
             landed
         },
     );
     let Some(landed) = landed else {
         // Refused, so nothing took them.
-        crate::engine::lifetime::drops::drop_later(items, header.runtime());
+        crate::engine::lifetime::drops::drop_later(items, node.identity().runtime());
         return;
     };
     // Its streams are woken with no lock of the node held, as its outputs' are below (spec §11.4 step 1).
     if let Some((changed, release)) = landed_own {
         if changed {
-            header.notify_changes();
+            node.visible_state().notify_changes();
         }
-        release(header.runtime());
+        release(node.identity().runtime());
     }
-    crate::engine::graph::outputs::release(header.outputs(), left, header.runtime());
-    landed.announce(header);
+    crate::engine::graph::outputs::release(node.outputs(), left, node.identity().runtime());
+    landed.announce(node.as_node());
 }
 
 /// Writes the value a body returned, its run's last item: `emit { node: value }` as the body's last act, compared by
@@ -255,7 +253,6 @@ pub(crate) fn returned<K: NodeValue>(
     value: K,
     equals: Option<&Equals<K>>,
 ) {
-    let header: &Header = node.header();
     let mut displaced: Displaced<K> = Displaced::default();
     let mut item: Option<K> = Some(value);
     let changed: Option<bool> = write_items(
@@ -263,11 +260,11 @@ pub(crate) fn returned<K: NodeValue>(
         run,
         &mut item,
         |item: &Option<K>| -> Option<Comparison> {
-            item.as_ref().map(|value: &K| compare(header, cell, None, value, equals))
+            item.as_ref().map(|value: &K| compare(node.as_node(), cell, None, value, equals))
         },
         |item: &mut Option<K>, comparison: Option<Comparison>| -> bool {
             item.take().zip(comparison).is_some_and(|(value, comparison): (K, Comparison)| {
-                land(header, cell, value, comparison, CommitOrigin::Item(run), &mut displaced).is_some()
+                land(node.as_node(), cell, value, comparison, CommitOrigin::Item(run), &mut displaced).is_some()
             })
         },
     );
@@ -275,8 +272,8 @@ pub(crate) fn returned<K: NodeValue>(
         // Refused: dropped, as what a commit displaces is, once the write lock is released.
         None => displaced.discarded = item,
         // Its streams are woken with no lock of the node held (spec §11.4 step 1).
-        Some(true) => header.notify_changes(),
+        Some(true) => node.visible_state().notify_changes(),
         Some(false) => {}
     }
-    displaced.release(header.runtime());
+    displaced.release(node.identity().runtime());
 }

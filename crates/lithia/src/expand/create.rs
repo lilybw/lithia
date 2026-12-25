@@ -12,21 +12,25 @@ use crate::api::handle::{DerivedHandle, NodeHandle, SourceHandle};
 use crate::api::options::{Equals, KeyGiven, KeyOption, Options};
 use crate::api::site::SiteAddress;
 use crate::engine::context;
-use crate::engine::graph::header::{Chain, CreatedInRun, HeaderInit};
-use crate::engine::graph::ids::{self, NodeId, WriterId};
+use crate::engine::diag::Diagnostics;
+use crate::engine::graph::chain::Chain;
+use crate::engine::graph::identity::Identity;
+use crate::engine::graph::ids::{self, AtomicBitsCell, NodeId, Stamp, WriterId};
 use crate::engine::graph::keyed::{
     CapturedComparisonInputs as CapturedInputs, Edges, Key as KeyValue, edges_of, is_duplicate, same_targets,
 };
+use crate::engine::graph::lifetime::{CreatedInRun, Lifetime};
 use crate::engine::graph::lineage::Lineage;
 use crate::engine::graph::node::{BodyCode, BodySlot, BoxFut, Node, NodeRef, Parents, TypedNodeRef, WeakNodeRef};
 use crate::engine::graph::outputs::OutputCells;
 use crate::engine::graph::parts::{
-    BodyAndValue, BodyPart, ChromaPart, InputEdges, InputsPart, KeyAndCapturedInputs, NamedOutputs, NoBody, NoInputs,
-    NoOutputs, OptionalPart, OutputsPart, PartsMadeOf, chroma,
+    AsyncBlock, BodyAndValue, BodyPart, ChromaPart, InputEdges, InputsPart, KeyAndCapturedInputs, NamedOutputs, NoBody,
+    NoInputs, NoOutputs, OptionalPart, OutputsPart, WriteTargets, chroma,
 };
-use crate::engine::graph::scheduling::SchedulingLockGuard;
+use crate::engine::graph::scheduling::{Scheduling, SchedulingLockGuard};
 use crate::engine::graph::scope::Scope;
 use crate::engine::graph::sub_nodes::SubNodeStamps;
+use crate::engine::graph::visible_state::VisibleState;
 use crate::engine::lifetime::handles::{HandleAnchoring, SharedLease};
 use crate::engine::lifetime::support;
 use crate::engine::protocol::batch;
@@ -110,7 +114,7 @@ where
             if let Some(reclaimed) = keyed.reclaimed.take() {
                 let node: TypedNodeRef<K> = keyed::typed(reclaimed);
                 // The lookup matched its edges, so it reads what this creation would.
-                if same_targets(node.header(), &captured.write_targets) {
+                if same_targets(node.as_node(), &captured.write_targets) {
                     reuse(&node, site, keyed, value, body, options.equals, captured);
                     return node;
                 }
@@ -142,48 +146,44 @@ where
     let id: NodeId = ids::next_node_id();
     let lineage: Option<Arc<Lineage>> = lineage_for(run.as_ref(), creator_node.as_ref(), site, key.as_ref());
     let writer: WriterId = lineage.as_ref().map_or(WriterId::node(id), |lineage: &Arc<Lineage>| lineage.id);
-    let closed: bool = creator_node.as_ref().is_some_and(|c: &NodeRef| c.header().lock_scheduling().disposed);
+    let closed: bool = creator_node.as_ref().is_some_and(|c: &NodeRef| c.scheduling().lock().disposed);
     let held: bool = creator_node.is_some() && !closed;
     let top_level: bool = run.is_none();
     let supportable: bool = top_level && !parents.is_empty() && has_body;
     let warn_first_run: bool = has_body && (top_level || (!held && !closed));
     scope.node_created();
     let created: CreatedInRun = CreatedInRun { creator, lineage, held_by: Mutex::new(None) };
-    let keyed: Option<KeyAndCapturedInputs> = key.map(|key: KeyValue| KeyAndCapturedInputs {
-        key: Some(key),
-        captured: Mutex::new(captures),
-        value_type: std::any::TypeId::of::<K>(),
-    });
-    let init: HeaderInit = HeaderInit {
-        id,
-        site,
-        shape: options.shape,
-        stamps,
-        writer,
-        scope,
-        runtime,
-        created,
+    let node: TypedNodeRef<K> = Node::<Chroma, Inputs, Outputs, Body, Key::RecordPart> {
+        identity: Identity { id, site, writer, scope, runtime, shape: options.shape },
+        visible_state: VisibleState::new(has_body, stamps),
+        scheduling: Scheduling::new(has_body),
         // Its handle anchors it until `node!` returns.
-        flags: support::flags::SUPPORTED,
-        supportable,
-        warn_first_run,
-    };
-    let made: PartsMadeOf<K> = PartsMadeOf {
-        value,
-        body,
-        equals: options.equals,
-        inputs: InputEdges { parents: Mutex::new(Some(owned)), edges: edges.into_iter().collect(), chain_root },
-        outputs,
-        write_targets: targets.iter().map(Arc::downgrade).collect(),
-        lease: captured.lease.clone(),
-        keyed,
-    };
-    let node: TypedNodeRef<K> = Node::<Chroma, Inputs, Outputs, Body, Key::RecordPart>::assemble(init, made);
+        lifetime: Lifetime::new(created, support::flags::SUPPORTED, supportable),
+        diagnostics: Diagnostics::new(warn_first_run),
+        body: Body::new(value, body, options.equals),
+        inputs: OptionalPart::made(|| InputEdges {
+            parents: Mutex::new(Some(owned)),
+            edges: edges.into_iter().collect(),
+            chain_root,
+        }),
+        outputs: OptionalPart::made(|| NamedOutputs { own: AtomicBitsCell::new(Stamp::NONE), cells: outputs }),
+        keyed: OptionalPart::made(|| match key {
+            Some(key) => KeyAndCapturedInputs {
+                key: Some(key),
+                captured: Mutex::new(captures),
+                value_type: std::any::TypeId::of::<K>(),
+            },
+            None => unreachable!("lithia: a keyed record made without its key"),
+        }),
+        write_targets: OptionalPart::made(|| WriteTargets(targets.iter().map(Arc::downgrade).collect())),
+        block: OptionalPart::made(|| AsyncBlock { lease: Mutex::new(captured.lease.clone()) }),
+    }
+    .behind_a_handle();
     let erased: NodeRef = node.clone();
     // A new child of ghosts is linked as disposal leaves a surviving one; with only ghosts for
     // parents, it is disposed as disposal would have (spec §10.5).
     let orphan: bool = !parents.is_empty() && protocol::link::link(&erased, &parents);
-    let keyed: bool = erased.header().keyed().is_some();
+    let keyed: bool = erased.keyed().is_some();
     if keyed && top_level {
         crate::engine::diag::key_outside_run(site);
     }
@@ -212,8 +212,8 @@ where
 /// creation; the header clones them once.
 fn sorted_parents(deps: &[NodeHandle]) -> smallvec::SmallVec<[&NodeRef; 4]> {
     let mut parents: smallvec::SmallVec<[&NodeRef; 4]> = deps.iter().map(|dep: &NodeHandle| &dep.node).collect();
-    parents.sort_by_key(|p: &&NodeRef| p.header().id);
-    parents.dedup_by_key(|p: &mut &NodeRef| p.header().id);
+    parents.sort_by_key(|p: &&NodeRef| p.identity().id);
+    parents.dedup_by_key(|p: &mut &NodeRef| p.identity().id);
     parents
 }
 
@@ -230,10 +230,10 @@ fn reuse<K: NodeValue>(
 ) {
     let (key, captures): (KeyValue, CapturedInputs) = keyed.key(site);
     refresh(node, value, body, captures, equals, captured.lease.clone());
-    keep_lineage(node.header());
+    keep_lineage(node.as_node());
     mark_decided(node);
     // The node keeps the key it was created with; this copy may carry user drop glue.
-    crate::engine::lifetime::drops::drop_later(key, node.header().runtime());
+    crate::engine::lifetime::drops::drop_later(key, node.as_node().identity().runtime());
 }
 
 /// Whether a new node needs its runtime. A plain source whose values, comparator and key never drop off the
@@ -249,7 +249,7 @@ fn needs_runtime<K: NodeValue>(runs: bool, outputs: &OutputCells, keyed: bool, e
 fn targets_of(captured: &Captured) -> Vec<NodeRef> {
     let mut targets: Vec<NodeRef> = Vec::new();
     for node in &captured.write_targets {
-        if !targets.iter().any(|known: &NodeRef| known.header().id == node.header().id) {
+        if !targets.iter().any(|known: &NodeRef| known.identity().id == node.identity().id) {
             targets.push(node.clone());
         }
     }
@@ -266,7 +266,7 @@ fn lineage_for(
 ) -> Option<Arc<Lineage>> {
     let (run, creator): (&Arc<RunControl>, &NodeRef) = (run?, creator?);
     let at: SiteAddress = std::ptr::from_ref(site).addr();
-    let (from, place): (Arc<Lineage>, u64) = run.creation(at, key.is_some(), || creator.header().lineage_root());
+    let (from, place): (Arc<Lineage>, u64) = run.creation(at, key.is_some(), || creator.lineage_root());
     Some(match key {
         Some(key) => from.keyed(at, key),
         None => from.nth(at, place),
@@ -276,10 +276,10 @@ fn lineage_for(
 /// Joins a node its creator's run created to the run's generation, or its keyed set, under the creator's lock, with
 /// its creation edge unless the creator is closed; a key the run created twice is reported (spec §7.2, §10.1).
 fn join_creator(node: &NodeRef, creator: &NodeRef, keyed: bool, site: &'static Site) {
-    let mut guard: SchedulingLockGuard<'_> = creator.header().lock_scheduling();
+    let mut guard: SchedulingLockGuard<'_> = creator.scheduling().lock();
     if !guard.disposed {
-        let _: Option<WeakNodeRef> = node.header().hold_in(Some(Arc::downgrade(creator)));
-        support::edges::count_creation_edge(node.header(), creator.header());
+        let _: Option<WeakNodeRef> = node.lifetime().hold_in(Some(Arc::downgrade(creator)));
+        support::edges::count_creation_edge(node.as_node(), creator.as_node());
     }
     let alike: Vec<NodeRef> = guard.note_created(node, keyed);
     drop(guard);
@@ -294,8 +294,8 @@ fn join_creator(node: &NodeRef, creator: &NodeRef, keyed: bool, site: &'static S
 fn hold_by_support(node: &NodeRef, site: &'static Site) {
     // Teardown takes support's reference under this lock once the node is a ghost, so a node
     // disposed of while it is created is let go before its creation returns (spec §10.5).
-    let mut slot: MutexGuard<'_, Option<NodeRef>> = node.header().lifetime.support.lock();
-    let held: bool = !node.header().is_ghost();
+    let mut slot: MutexGuard<'_, Option<NodeRef>> = node.lifetime().support.lock();
+    let held: bool = !node.visible_state().is_ghost();
     if held {
         *slot = Some(node.clone());
     }
@@ -461,9 +461,8 @@ pub(crate) fn node_with_body_and_no_code(
     });
     drop(frame.take_recorded());
     // As if its first run had ended: seeded, and its value its first item.
-    let header: &crate::engine::graph::header::Header = node.node.header();
-    header.phase.store(0, std::sync::atomic::Ordering::SeqCst);
-    header.lock_scheduling().creation_undelivered = false;
+    node.node.as_node().visible_state().phase.store(0, std::sync::atomic::Ordering::SeqCst);
+    node.node.as_node().scheduling().lock().creation_undelivered = false;
     node
 }
 

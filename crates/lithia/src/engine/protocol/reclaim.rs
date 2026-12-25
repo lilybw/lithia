@@ -13,9 +13,8 @@ use tokio::runtime::Handle;
 use crate::NodeValue;
 use crate::api::options::{Equals, Policies};
 use crate::engine::context;
-use crate::engine::graph::header::Header;
 use crate::engine::graph::keyed::{CapturedComparisonInputs, KeyDetector, has_key};
-use crate::engine::graph::node::{BodyAndComparator, BodySlot, NodeRef, TypedNodeRef};
+use crate::engine::graph::node::{AnyNode, BodyAndComparator, BodySlot, NodeRef, TypedNodeRef};
 use crate::engine::graph::parts::Edge;
 use crate::engine::graph::parts::KeyAndCapturedInputs;
 use crate::engine::graph::place::ValueLocation;
@@ -37,24 +36,23 @@ pub(crate) fn creator() -> Option<NodeRef> {
 pub(crate) fn reclaim(key: KeyDetector<'_>, value_type: TypeId, shape: &Policies, edges: &[Edge]) -> Option<NodeRef> {
     let KeyDetector { site, hash, value } = key;
     let creator: NodeRef = creator()?;
-    let header: &Header = creator.header();
-    let fits = |candidate: &Header| -> bool {
-        std::ptr::eq(candidate.site, site)
+    let fits = |candidate: &dyn AnyNode| -> bool {
+        std::ptr::eq(candidate.identity().site, site)
             && candidate.keyed().is_some_and(|keyed: &KeyAndCapturedInputs| keyed.value_type == value_type)
-            && candidate.shape == *shape
-            && !candidate.is_ghost()
+            && candidate.identity().shape == *shape
+            && !candidate.visible_state().is_ghost()
             // Its parents' subscriber entries hold what it reads of each, so a refresh cannot change it.
             && *candidate.edges() == *edges
     };
     loop {
         let (candidates, created): (Vec<NodeRef>, Vec<NodeRef>) = {
-            let guard: SchedulingLockGuard<'_> = header.lock_scheduling();
+            let guard: SchedulingLockGuard<'_> = creator.scheduling().lock();
             if guard.disposed {
                 return None;
             }
             match guard.creations.as_deref() {
                 Some(creations) => {
-                    (creations.holdover.bucket(hash, fits), creations.keyed_nodes.bucket(hash, |_: &Header| true))
+                    (creations.holdover.bucket(hash, fits), creations.keyed_nodes.bucket(hash, |_: &dyn AnyNode| true))
                 }
                 None => (Vec::new(), Vec::new()),
             }
@@ -65,13 +63,13 @@ pub(crate) fn reclaim(key: KeyDetector<'_>, value_type: TypeId, shape: &Policies
         let found: Option<NodeRef> = match chosen {
             None => None,
             Some(node) => {
-                let mut guard: SchedulingLockGuard<'_> = header.lock_scheduling();
+                let mut guard: SchedulingLockGuard<'_> = creator.scheduling().lock();
                 if guard.disposed {
                     return None;
                 }
                 // A candidate gone meanwhile is looked for again.
                 let creations: &mut CreatorState = guard.creations_mut();
-                let Some(taken) = creations.holdover.take(hash, node.header().id) else {
+                let Some(taken) = creations.holdover.take(hash, node.identity().id) else {
                     continue;
                 };
                 creations.keyed_nodes.insert(taken.clone());
@@ -90,14 +88,14 @@ pub(crate) fn reclaim(key: KeyDetector<'_>, value_type: TypeId, shape: &Policies
 pub(crate) fn unclaim(node: &NodeRef) {
     let creator: Option<NodeRef> = creator();
     let released: Option<NodeRef> = creator.as_ref().and_then(|creator: &NodeRef| {
-        let mut guard: SchedulingLockGuard<'_> = creator.header().lock_scheduling();
+        let mut guard: SchedulingLockGuard<'_> = creator.scheduling().lock();
         guard.lose_creations();
         let removed: Option<NodeRef> = guard
             .creations
             .as_deref_mut()
-            .and_then(|creations: &mut CreatorState| creations.keyed_nodes.remove(node.header().id));
+            .and_then(|creations: &mut CreatorState| creations.keyed_nodes.remove(node.identity().id));
         if let Some(removed) = removed.as_ref() {
-            support::edges::creation_lost(removed.header());
+            support::edges::creation_lost(removed.as_node());
         }
         removed
     });
@@ -108,7 +106,7 @@ pub(crate) fn unclaim(node: &NodeRef) {
 
 /// Its creator's run has reclaimed `node`, refreshed if need be: it may run again (spec §7.2).
 pub(crate) fn mark_decided<K: NodeValue>(node: &TypedNodeRef<K>) {
-    node.header().set_undecided(false);
+    node.as_node().lifetime().set_undecided(false);
     let erased: NodeRef = node.clone();
     after_unlock::resume(&erased);
 }
@@ -123,13 +121,12 @@ pub(crate) fn refresh<K: NodeValue>(
     equals: Option<Equals<K>>,
     lease: Option<SharedLease>,
 ) {
-    let header: &Header = node.header();
-    support::rise::add_anchors(header, 1, || -> NodeRef { node.clone() });
-    let runtime: Option<&Handle> = header.runtime();
+    support::rise::add_anchors(node.as_node(), 1, || -> NodeRef { node.clone() });
+    let runtime: Option<&Handle> = node.as_node().identity().runtime();
     if let Some(old) = node.adopt_equals(equals) {
         old.release(runtime);
     }
-    if !header.has_body() {
+    if !node.has_body() {
         // A write the node's `equals` may still find equal; a ghost is left alone.
         let _ = ValueLocation::Node(node.clone()).write(false, move |_: &K| value);
         inputs.release(runtime);
@@ -138,24 +135,24 @@ pub(crate) fn refresh<K: NodeValue>(
     let old: BodySlot<K> = match node.code() {
         Some(code) => {
             let mut code: MutexGuard<'_, BodyAndComparator<K>> = code.lock();
-            if header.is_async_source() {
+            if node.as_node().is_async_source() {
                 // Overtakes the running block. Under the lock a run start takes its code and run id under, so a run
                 // that has the old block is overtaken, and one that takes the new block is not (spec §8).
-                header.current_run.advance(Ordering::SeqCst);
+                node.as_node().scheduling().current_run.advance(Ordering::SeqCst);
             }
             std::mem::replace(&mut code.body, body)
         }
         None => body,
     };
-    let old_inputs: Option<CapturedComparisonInputs> = match header.keyed() {
+    let old_inputs: Option<CapturedComparisonInputs> = match node.keyed() {
         Some(keyed) => keyed.captured.lock().replace(inputs),
         None => Some(inputs),
     };
     let erased: NodeRef = node.clone();
-    if header.is_async_source() {
+    if node.as_node().is_async_source() {
         lifecycle::kill_overtaken_run(&erased);
         // The old block stops: what it moved out counts from now on.
-        let old: Option<SharedLease> = match header.block() {
+        let old: Option<SharedLease> = match node.block() {
             Some(block) => std::mem::replace(&mut *block.lease.lock(), lease),
             None => lease,
         };
@@ -164,8 +161,13 @@ pub(crate) fn refresh<K: NodeValue>(
         }
     }
     // A run the node owes already, gated until now, runs the new body: no rerun is needed for it.
-    let owed: bool = header.is_derived()
-        && header.lock_scheduling().run_state().is_some_and(crate::engine::graph::scheduling::RunSchedule::owes_a_run);
+    let owed: bool = node.as_node().is_derived()
+        && node
+            .as_node()
+            .scheduling()
+            .lock()
+            .run_state()
+            .is_some_and(crate::engine::graph::scheduling::RunSchedule::owes_a_run);
     if !owed {
         batch::record_refresh(&erased);
     }
@@ -180,9 +182,9 @@ pub(crate) fn refresh<K: NodeValue>(
 }
 
 /// A reclaimed node keeps its lineage, which the creator's next run then finds too.
-pub(crate) fn keep_lineage(header: &Header) {
+pub(crate) fn keep_lineage(node: &dyn AnyNode) {
     let creator: Option<NodeRef> = creator();
-    if let (Some(creator), Some(lineage), Some(key)) = (creator, header.lineage(), header.key()) {
-        creator.header().lineage_root().keep_keyed(std::ptr::from_ref(header.site).addr(), key.hash, lineage);
+    if let (Some(creator), Some(lineage), Some(key)) = (creator, node.lifetime().lineage(), node.key()) {
+        creator.lineage_root().keep_keyed(std::ptr::from_ref(node.identity().site).addr(), key.hash, lineage);
     }
 }

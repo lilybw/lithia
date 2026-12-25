@@ -14,7 +14,6 @@ use tokio_stream::wrappers::WatchStream;
 
 use crate::access::sub_nodes::SubNode;
 use crate::api::handle::{HandlePart, NodeHandle};
-use crate::engine::graph::header::Header;
 use crate::engine::graph::ids::Stamp;
 use crate::engine::graph::node::{ChangeSender, ChangeSeq, NodeRef, TypedNodeRef, WeakNodeRef, WeakTypedNodeRef};
 use crate::engine::graph::outputs::OutputCell;
@@ -61,11 +60,11 @@ impl<K: NodeValue> Watched<K> {
         let found: Option<Ref<K>> = match self {
             Watched::Node(node) => node
                 .upgrade()
-                .filter(|node: &TypedNodeRef<K>| !node.header().is_ghost())
+                .filter(|node: &TypedNodeRef<K>| !node.as_node().visible_state().is_ghost())
                 .and_then(|node: TypedNodeRef<K>| node.value().load()),
             Watched::Output(host, cell) => (|| -> Option<Ref<K>> {
                 let host: NodeRef = host.upgrade()?;
-                if host.header().is_ghost() {
+                if host.visible_state().is_ghost() {
                     return None;
                 }
                 cell.upgrade()?.value.load()
@@ -89,10 +88,10 @@ impl<K: NodeValue> StabilizedWatch<K> {
     fn value(&mut self) -> Found<K> {
         let Some(node) = self.node.upgrade() else { return Found::End };
         let stamp: SubNode = if self.part == HandlePart::Error { SubNode::ERROR } else { SubNode::STATE };
-        let now: Stamp = node.header().stamps.stamp(stamp);
+        let now: Stamp = node.visible_state().stamps.stamp(stamp);
         if self.last == Some(now) {
             // Its disposal stabilized the state alone; a stream of the error ends with it.
-            return if node.header().is_ghost() { Found::End } else { Found::Same };
+            return if node.visible_state().is_ghost() { Found::End } else { Found::Same };
         }
         self.last = Some(now);
         Found::Value((self.read)(&NodeHandle { node, output_index: self.output, part: self.part }))
@@ -101,13 +100,12 @@ impl<K: NodeValue> StabilizedWatch<K> {
 
 impl<K: NodeValue> Changes<K> {
     pub(crate) fn new(place: &ValueLocation<K>) -> Changes<K> {
-        let header: &Header = place.header();
         // `streamed` is set for a stream of the node's own value only: an output's change wakes its
         // own streams, and its host-node's changes need not take the sender's lock for them.
         let subscribe = |slot: &mut Option<ChangeSender>,
                          streamed: Option<&AtomicBool>|
          -> Option<tokio::sync::watch::Receiver<ChangeSeq>> {
-            if header.is_ghost() {
+            if place.as_node().visible_state().is_ghost() {
                 return None;
             }
             let sender: &ChangeSender = slot.get_or_insert_with(|| tokio::sync::watch::channel(0).0);
@@ -121,8 +119,10 @@ impl<K: NodeValue> Changes<K> {
         };
         let (watched, receiver): (Watched<K>, Option<tokio::sync::watch::Receiver<ChangeSeq>>) = match place {
             ValueLocation::Node(node) => {
-                let receiver: Option<tokio::sync::watch::Receiver<ChangeSeq>> =
-                    subscribe(&mut node.header().changes.lock(), Some(&node.header().streamed));
+                let receiver: Option<tokio::sync::watch::Receiver<ChangeSeq>> = subscribe(
+                    &mut node.as_node().visible_state().changes.lock(),
+                    Some(&node.as_node().visible_state().streamed),
+                );
                 (Watched::Node(Arc::downgrade(node)), receiver)
             }
             // An output's stream wakes on the output's changes alone (spec §3.7 rule 1).
@@ -137,11 +137,12 @@ impl<K: NodeValue> Changes<K> {
 
     /// A stream of the state or the error of `handle`'s node, as `read` reads it, current first (spec §3.4).
     pub(crate) fn stabilized(handle: &NodeHandle, read: fn(&NodeHandle) -> Ref<K>) -> Changes<K> {
-        let header: &Header = handle.node.header();
-        let receiver: Option<tokio::sync::watch::Receiver<ChangeSeq>> = (!header.is_ghost()).then(|| {
-            let mut slot: crate::engine::sync::MutexGuard<'_, Option<ChangeSender>> = header.stamps.watchers.lock();
-            slot.get_or_insert_with(|| tokio::sync::watch::channel(0).0).subscribe()
-        });
+        let receiver: Option<tokio::sync::watch::Receiver<ChangeSeq>> =
+            (!handle.node.visible_state().is_ghost()).then(|| {
+                let mut slot: crate::engine::sync::MutexGuard<'_, Option<ChangeSender>> =
+                    handle.node.visible_state().stamps.watchers.lock();
+                slot.get_or_insert_with(|| tokio::sync::watch::channel(0).0).subscribe()
+            });
         let stabilized: StabilizedWatch<K> = StabilizedWatch {
             node: std::sync::Arc::downgrade(&handle.node),
             output: handle.output_index,
@@ -240,7 +241,8 @@ mod tests {
         };
         let host: SourceHandle<u32> = source_host(&SITE, || 0, Options::new(Policies::new()), no_implicit, outputs);
         let output: SourceHandle<u32> = source_out(&host, out);
-        let streamed = |node: &SourceHandle<u32>| -> bool { node.node.header().streamed.load(Ordering::Acquire) };
+        let streamed =
+            |node: &SourceHandle<u32>| -> bool { node.node.as_node().visible_state().streamed.load(Ordering::Acquire) };
         let of_output: super::Changes<u32> = output.changes();
         assert!(!streamed(&host), "a stream of an output flagged its host-node's own streams");
         let of_host: super::Changes<u32> = host.changes();

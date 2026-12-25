@@ -7,9 +7,8 @@ use std::sync::Arc;
 
 use crate::Site;
 use crate::engine::diag::DiagnosticAfterUnlock;
-use crate::engine::graph::header::Header;
 use crate::engine::graph::ids::{NodeId, PropagationWindowId, Stamp};
-use crate::engine::graph::node::{NodeRef, Readers};
+use crate::engine::graph::node::{AnyNode, NodeRef, Readers};
 use crate::engine::graph::propagation_window::{PropagationWindow, PropagationWindowTokens};
 use crate::engine::graph::scheduling::entries::{OpenEntriesByPropagationWindow, OpenEntry};
 use crate::engine::graph::scheduling::run_slot::{RunSlot, ServedPropagationWindow};
@@ -124,9 +123,9 @@ impl AfterUnlock {
 
     /// Wakes the streams of `header`'s node's state and error once the step's locks are released, if `stabilized`,
     /// its stabilization's stamp, says it changed them.
-    pub(super) fn stabilized(&mut self, header: &Header, stabilized: Stamp) {
+    pub(super) fn stabilized(&mut self, node: &dyn AnyNode, stabilized: Stamp) {
         if stabilized.is_some() {
-            self.stabilized.push(header.stamps.clone());
+            self.stabilized.push(node.visible_state().stamps.clone());
         }
     }
 
@@ -201,7 +200,7 @@ pub(crate) fn drain_returning_tokens(work: &mut AfterUnlock) -> PropagationWindo
             std::mem::take(&mut work.releases)
         {
             let carry: Carry<'_> = Carry { stamp: carry, since, uncounted: uncounted.as_ref() };
-            release_children(from.header(), readers, window, carry, &writers, origin, work);
+            release_children(from.as_node(), readers, window, carry, &writers, origin, work);
             work.drop_after_unlock(from);
         }
     }
@@ -229,8 +228,8 @@ pub(crate) fn drain_returning_tokens(work: &mut AfterUnlock) -> PropagationWindo
         }
     }
     if spawns.len() > 1 {
-        spawns.sort_by_key(|node: &NodeRef| node.header().id);
-        spawns.dedup_by_key(|node: &mut NodeRef| node.header().id);
+        spawns.sort_by_key(|node: &NodeRef| node.identity().id);
+        spawns.dedup_by_key(|node: &mut NodeRef| node.identity().id);
     }
     if !spawns.is_empty() {
         crate::engine::exec::fast_path::dispatch(spawns);
@@ -248,13 +247,13 @@ pub(crate) fn drain_returning_tokens(work: &mut AfterUnlock) -> PropagationWindo
 
 /// Queues a run of an idle node that has work left, as one its creator gated; true if it did.
 pub(super) fn queue_if_runnable(node: &NodeRef) -> bool {
-    let mut guard: SchedulingLockGuard<'_> = node.header().lock_scheduling();
+    let mut guard: SchedulingLockGuard<'_> = node.scheduling().lock();
     // A plain source has no run state, and nothing to run.
     let ready: bool = guard.run_state().is_some_and(|runs: &RunSchedule| {
         runs.run_in_flight.is_none()
             && (!runs.handover.is_empty() || runs.entries.values().any(|entry: &OpenEntry| entry.is_ready()))
     });
-    let queue: bool = ready && !guard.queued && !node.header().is_ghost();
+    let queue: bool = ready && !guard.queued && !node.visible_state().is_ghost();
     if queue {
         guard.queued = true;
     }
@@ -458,7 +457,7 @@ mod tests {
             (
                 "stabilized",
                 Box::new(|work: &mut AfterUnlock| {
-                    work.stabilized(node.header(), crate::engine::graph::ids::next_stamp())
+                    work.stabilized(node.as_node(), crate::engine::graph::ids::next_stamp())
                 }),
             ),
         ];
@@ -511,7 +510,7 @@ mod tests {
             let counted: Counted = Counted::new();
             let node: NodeRef = counted.node();
             {
-                let mut sched: SchedulingLockGuard<'_> = node.header().lock_scheduling();
+                let mut sched: SchedulingLockGuard<'_> = node.scheduling().lock();
                 sched.queued = queued;
                 if let Some(due) = due {
                     let entry: OpenEntry = ready(due);
@@ -539,11 +538,13 @@ mod tests {
                 }
             }
             if ghost {
-                node.header().phase.fetch_or(crate::engine::graph::header::phase::GHOST, Ordering::SeqCst);
+                node.visible_state()
+                    .phase
+                    .fetch_or(crate::engine::graph::visible_state::phase::GHOST, Ordering::SeqCst);
             }
             assert_eq!(queue_if_runnable(&node), queues, "{due:?} {handover} {run} {queued} {ghost}");
-            assert_eq!(node.header().lock_scheduling().queued, queued || queues);
-            let mut sched: SchedulingLockGuard<'_> = node.header().lock_scheduling();
+            assert_eq!(node.scheduling().lock().queued, queued || queues);
+            let mut sched: SchedulingLockGuard<'_> = node.scheduling().lock();
             sched.body_run_state().run_in_flight = None;
             sched.body_run_state().entries = Default::default();
         }
@@ -557,7 +558,7 @@ mod tests {
         let mut work: AfterUnlock = AfterUnlock::default();
         wake_gated(&mut sched, &mut work);
         assert!(work.resumes.is_empty());
-        sched.creations_mut().awaiting_creator_decision.push((node.header().id, Arc::downgrade(&node)));
+        sched.creations_mut().awaiting_creator_decision.push((node.identity().id, Arc::downgrade(&node)));
         wake_gated(&mut sched, &mut work);
         assert_eq!(work.resumes.len(), 1);
         assert!(sched.creations_mut().awaiting_creator_decision.is_empty());
