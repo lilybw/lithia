@@ -6,7 +6,7 @@
 use std::collections::{HashMap, HashSet};
 use std::sync::{Mutex, MutexGuard, PoisonError};
 
-use proc_macro2::{Delimiter, Spacing, Span, TokenStream, TokenTree};
+use proc_macro2::{Delimiter, Span, TokenStream, TokenTree};
 use quote::ToTokens;
 use syn::ext::IdentExt;
 use syn::parse::Parser;
@@ -26,7 +26,7 @@ use super::naming::{self, Found};
 use super::{Call, Declaration, Declared, FileSites, InMacro, Local, LocalKind, NotFound, Position, infer};
 use crate::hosted::HostForm;
 use crate::input::NodeInput;
-use crate::macros::{is_node_macro, lithia_macro};
+use crate::macros::{TokenPath, is_node_macro, lithia_macro, path_at};
 use crate::syntax::{imported_names, pattern_names, spell, ungroup_all};
 
 /// Held while proc-macro2 is forced onto its fallback, which is global to the process.
@@ -296,29 +296,9 @@ struct RawCall {
     next: usize,
 }
 
-/// Whether `trees` hold `::` at `at`.
-fn path_sep(trees: &[TokenTree], at: usize) -> bool {
-    let colon = |at: usize| -> Option<Spacing> {
-        match trees.get(at) {
-            Some(TokenTree::Punct(punct)) if punct.as_char() == ':' => Some(punct.spacing()),
-            _ => None,
-        }
-    };
-    colon(at) == Some(Spacing::Joint) && colon(at + 1).is_some()
-}
-
 /// The macro call that starts at `at` in `trees`, `path!(…)`; `macro_rules! name { … }` yields its name and body.
 fn raw_call(trees: &[TokenTree], at: usize) -> Option<RawCall> {
-    let leading: bool = path_sep(trees, at);
-    let mut next: usize = if leading { at + 2 } else { at };
-    let Some(TokenTree::Ident(first)): Option<&TokenTree> = trees.get(next) else { return None };
-    let mut path: Vec<String> = vec![first.to_string()];
-    next += 1;
-    while path_sep(trees, next) {
-        let Some(TokenTree::Ident(segment)): Option<&TokenTree> = trees.get(next + 2) else { return None };
-        path.push(segment.to_string());
-        next += 3;
-    }
+    let TokenPath { leading, segments: path, next }: TokenPath = path_at(trees, at)?;
     let Some(TokenTree::Punct(bang)): Option<&TokenTree> = trees.get(next) else { return None };
     if bang.as_char() != '!' {
         return None;

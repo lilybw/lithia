@@ -74,33 +74,47 @@ pub fn is_node_macro(path: &Path) -> bool {
 ///
 /// [spec §4.3]: https://lilybw.com/lithia/spec/#43-site
 pub fn node_call_at(trees: &[TokenTree], at: usize) -> Option<usize> {
-    let colons = |i: usize| -> bool {
-        matches!(trees.get(i), Some(TokenTree::Punct(p)) if p.as_char() == ':' && p.spacing() == Spacing::Joint)
-            && matches!(trees.get(i + 1), Some(TokenTree::Punct(p)) if p.as_char() == ':')
-    };
-    let leading: bool = colons(at);
     // A path that goes on from tokens before it, as `node` in `other::node`, is another path.
-    let continued: bool = match leading {
+    let continued: bool = match path_sep(trees, at) {
         true => at.checked_sub(1).is_some_and(|before: usize| segment_ident(&trees[before])),
-        false => at >= 2 && colons(at - 2),
+        false => at >= 2 && path_sep(trees, at - 2),
     };
     if continued {
         return None;
     }
+    let TokenPath { leading, segments, next }: TokenPath = path_at(trees, at)?;
+    let bang: bool = matches!(trees.get(next), Some(TokenTree::Punct(p)) if p.as_char() == '!');
+    let group: bool = matches!(trees.get(next + 1), Some(TokenTree::Group(_)));
+    (bang && group && lithia_macro(leading, &segments) == Some("node")).then_some(next + 2)
+}
+
+/// A path read from tokens, `::lithia::node`: whether `::` leads it, its segments, and the index just past it.
+pub(crate) struct TokenPath {
+    pub(crate) leading: bool,
+    pub(crate) segments: Vec<String>,
+    pub(crate) next: usize,
+}
+
+/// The path that starts at `at` in `trees`, whatever comes before it; `None` where a segment is no identifier.
+pub(crate) fn path_at(trees: &[TokenTree], at: usize) -> Option<TokenPath> {
+    let leading: bool = path_sep(trees, at);
     let mut next: usize = if leading { at + 2 } else { at };
     let mut segments: Vec<String> = Vec::new();
     loop {
         let Some(TokenTree::Ident(segment)) = trees.get(next) else { return None };
         segments.push(segment.to_string());
         next += 1;
-        if !colons(next) {
-            break;
+        if !path_sep(trees, next) {
+            return Some(TokenPath { leading, segments, next });
         }
         next += 2;
     }
-    let bang: bool = matches!(trees.get(next), Some(TokenTree::Punct(p)) if p.as_char() == '!');
-    let group: bool = matches!(trees.get(next + 1), Some(TokenTree::Group(_)));
-    (bang && group && lithia_macro(leading, &segments) == Some("node")).then_some(next + 2)
+}
+
+/// Whether `trees` hold `::` at `at`.
+fn path_sep(trees: &[TokenTree], at: usize) -> bool {
+    matches!(trees.get(at), Some(TokenTree::Punct(p)) if p.as_char() == ':' && p.spacing() == Spacing::Joint)
+        && matches!(trees.get(at + 1), Some(TokenTree::Punct(p)) if p.as_char() == ':')
 }
 
 /// Whether `tree` can be a path's segment before `::`: an identifier other than a keyword, or `self`, `super`,
