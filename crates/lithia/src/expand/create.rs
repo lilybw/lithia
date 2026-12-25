@@ -106,6 +106,14 @@ where
         !outputs.is_empty(),
         "lithia: a host-node has outputs, and no other node does"
     );
+    debug_assert!(
+        <Inputs as OptionalPart<InputEdges>>::is_present() || deps.is_empty(),
+        "lithia: dependencies for a node without inputs"
+    );
+    debug_assert!(
+        <Body::WriteTargets as OptionalPart<WriteTargets>>::is_present() || captured.write_targets.is_empty(),
+        "lithia: write targets for a node without a body"
+    );
     let parents: smallvec::SmallVec<[&NodeRef; 4]> = sorted_parents(deps);
     let edges: Edges = edges_of(deps, options.reads.as_deref());
     let (key, captures): (Option<KeyValue>, Option<CapturedInputs>) = match options.keyed.into_given() {
