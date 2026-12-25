@@ -466,9 +466,9 @@ FreeWalk(cs, fs) ==
          IN FreeWalk(cs \ {x}, IF free THEN fs \cup {x} ELSE fs)
 
 -----------------------------------------------------------------------------
-(* The propagation window tree (graph/window.rs): own counts open entries, sub adds      *)
-(* child windows with open work, and the scope counts root windows with open *)
-(* work and deferred functions not yet delivered.                          *)
+(* The propagation window tree (graph/propagation_window.rs): own counts open *)
+(* entries, sub adds child windows with open work, and the scope counts root  *)
+(* windows with open work and deferred functions not yet delivered.           *)
 
 RECURSIVE SubInc(_, _, _, _)
 SubInc(s, sc, e, par) ==
@@ -825,7 +825,7 @@ ChangesSeen(e, y, cs) ==
 DeferSeen(e) ==
     \A y \in wlog[e] : Len(y) = 3 => ChangesSeen(e, y, (Derived \cap made) \ ghost)
 
-\* close_tokens (graph/propagation window.rs): the last open entry settles the window, which starts its cut reruns,
+\* close_tokens (graph/propagation_window.rs): the last open entry settles the window, which starts its cut reruns,
 \* each in a new child window, and fires its deferred functions, before the propagation window's own count leaves the tree.
 CloseStep(p) ==
     /\ pc[p] \in ClosePC

@@ -677,8 +677,8 @@ async fn a_superseded_run_publishes_nothing() {
 
 #[lithia::test(tokio::test(flavor = "current_thread"))]
 async fn the_run_after_a_superseded_one_publishes() {
-    // The superseded run's control serves its successor on the same thread; its cancel flag must not
-    // come with it (spec §7.3 item 4).
+    // The superseded run's cancel flag stays with it: its successor, on the same thread, starts with a control of its
+    // own and publishes (spec §7.3 item 4).
     let n: SourceHandle<u32> = node!(0);
     let writer: SourceHandle<u32> = n.clone();
     let slow: DerivedHandle<u32> = node!(|n| {

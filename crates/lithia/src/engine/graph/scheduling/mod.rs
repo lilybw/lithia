@@ -163,7 +163,7 @@ impl LetGo {
 }
 
 /// A node's scheduling lock, held; debug builds check the lock's invariants (spec §11.4) as it
-/// is released. `let guard: SchedGuard<'_> = header.lock_sched();`
+/// is released. `let guard: SchedulingLockGuard<'_> = header.lock_scheduling();`
 pub(crate) struct SchedulingLockGuard<'a>(MutexGuard<'a, SchedulingState>);
 
 impl<'a> SchedulingLockGuard<'a> {

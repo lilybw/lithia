@@ -21,7 +21,7 @@ step 1 states the same order in prose; this table is the one to check a change a
    takes its creator's (spec §7.2, Creator order). Parents and creators have smaller ids (spec §5.1), so every
    nested pair runs from a larger id to a smaller one.
 4. Everything else is a leaf: nothing is locked inside it. The stabilization lock and a parent list take only the
-   error's lock inside them, itself a leaf.
+   error's lock inside them, itself a leaf, and the body and comparator lock only leaves, where an item lands.
 
 No user code runs under a scheduling lock or a leaf. An `update`, `modify` or `equals` closure runs under its
 node's write lock, inside a closure guard that refuses writes; a read closure runs under the value cell's read
@@ -36,10 +36,10 @@ side. What any of them lets go of drops once the lock is released (spec §10.3).
 | Scheduling lock (`Header::scheduling`) | entries, run slot and served propagation windows, last run's stamp, subscribers, generation and holdover, waves | a write lock, a lease's lock, or a larger node's scheduling lock (creation, run start) | a smaller node's scheduling lock (creation, run start), and the leaves below marked so | no |
 | Stabilization lock (`StampRecord::stabilized`) | the stabilized state's kind and the stabilized error (flicker suppression) | a scheduling lock, or nothing | the error's lock | no |
 | Body and comparator lock (`Node::code`, a `BodyAndComparator`) | a node's body and comparator, which disposal and a keyed refresh replace, and the run id a run start and an async source's refresh move with them | nothing; a write lock (a source write reads the comparator and takes a block that has not started, and a run's item lands under it, so that no keyed refresh replaces its block between the item's check of its run and its landing); or a scheduling lock (a run start, a seed of an async source) | nothing where a run start copies both, or takes a block, and lets go; where an item lands, the value cell, an output's cell, the error's lock and the stream sender, each a leaf, and no user code: the comparators have run by then | no |
-| Value cell (`ArcCell`, or a `WordCell`'s sequence count) | a node's or an output's value and the stamp it takes | a write lock, or nothing (a read) | nothing: held for a clone, a swap or a store of at most 1 KiB, and the stamp after it | yes |
+| Value cell (`ArcCell`, or a `WordCell`'s sequence count) | a node's or an output's value and the stamp it takes | a write lock, with the body and comparator lock where an item lands, or nothing (a read) | nothing: held for a clone, a swap or a store of at most 1 KiB, and the stamp after it | yes |
 | Error (`Header::error`) | a node's error and the phase bit that says it holds one | the stabilization lock, a child's parent list, a scheduling lock, the body and comparator lock (an item's landing), or nothing | nothing | yes |
 | Parent list (`Header::parents`) | the strong references to a node's parents, taken at teardown | its node's scheduling lock (deciding whether parents fail it or changed since its last run), or nothing | each parent's error | no |
-| Stream sender (`Header::changes`, an output's `changes`) | the channel a node's or an output's value streams watch | a write lock, or nothing | nothing | yes |
+| Stream sender (`Header::changes`, an output's `changes`) | the channel a node's or an output's value streams watch | a write lock, with the body and comparator lock where an item lands, or nothing | nothing | yes |
 | State and error watchers (`Slots::watchers`) | the channel the state and error streams watch | a scheduling lock (a stabilization's wake), or nothing | nothing | yes |
 | Support's self-reference (`Sustainers::support`) | the reference support holds to a node it keeps alive | a scheduling lock (settling), or nothing (creation) | nothing | yes |
 | Trial (`Sustainers::trial`) | the trial that claimed the node | a scheduling lock | nothing | yes |
