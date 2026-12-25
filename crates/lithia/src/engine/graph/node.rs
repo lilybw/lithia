@@ -138,7 +138,8 @@ impl<Field> FieldOffset<Field> {
     fn in_node<Erased: ?Sized + only_the_record::IsTheNodeRecord>(self, node: &Erased) -> &Field {
         // SAFETY: `node` is a `Node`, the one type that is an `IsTheNodeRecord`. Every `Node` holds a `Field` at this
         // offset: `repr(C)` lays its fields out in the order written, and none before this one depends on its
-        // parameters, which `behind_a_handle` asserts at compile time for each node made.
+        // parameters, which `behind_a_handle` asserts at compile time for each node made: it is the one place a record
+        // goes behind an `Arc`. For the value, `TypedNode<K>` is implemented with `K` the body's value type alone.
         unsafe { &*std::ptr::from_ref(node).cast::<u8>().add(self.0).cast::<Field>() }
     }
 }

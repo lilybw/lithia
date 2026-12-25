@@ -81,6 +81,9 @@ macro's arm:
 2. *Every `Node` holds the field at the offset.* `repr(C)` gives it; `behind_a_handle`, through which every node is
    made, asserts it for each instantiation at compile time, and the value's place in the body too.
 3. *The field is of the type read.* The macro takes a reference to the field as that type.
+4. *A `dyn TypedNode<K>`'s value is a `K`.* `TypedNode<K>` is implemented with `K` the body's value type alone.
+5. *Every record read erased passed the compile-time assertion.* `behind_a_handle`, which makes it, is the one place a
+   record goes behind an `Arc`.
 
 Each was tried: without `repr(C)`, with a part ahead of the shared fields, and with the value behind the code in one
 body, the build fails with "lithia: `identity` stands elsewhere in some nodes" and its like; a domain given another's
