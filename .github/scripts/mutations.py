@@ -767,9 +767,8 @@ MUTATIONS: list[Mutation] = [
         "P26", "A stabilization reading the state and error before it takes the stabilization lock, so it records an "
         "error another stabilization replaced meanwhile (spec §11.4 step 1)",
         "crates/lithia/src/engine/graph/flicker.rs",
-        "        self.stamps.stabilize(|| {\n"
-        "            stabilized_kind(ghost, self.phase()).map(|kind: u8| Stabilized { kind, error: self.error() })\n"
-        "        })\n",
+        "        self.stamps\n"
+        "            .stabilize(|| stabilized_kind(ghost, self.phase()).map(|kind: u8| Stabilized { kind, error: self.error() }))\n",
         "        let now: Option<Stabilized> =\n"
         "            stabilized_kind(ghost, self.phase()).map(|kind: u8| Stabilized { kind, error: self.error() });\n"
         "        self.stamps.stabilize(|| now)\n",
