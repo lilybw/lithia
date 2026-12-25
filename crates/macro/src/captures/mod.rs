@@ -15,7 +15,7 @@ use lithia_parsing::input::NodeInput;
 use lithia_parsing::macros::{
     KnownMacro, MacroArguments, Matches, Select, TracingPart, is_node_macro, known, macro_name, tracing_parts,
 };
-use lithia_parsing::syntax::{imported_names, pattern_names};
+use lithia_parsing::syntax::{imported_names, pattern_names, single_name};
 
 mod self_;
 
@@ -199,12 +199,7 @@ impl CaptureAnalyzer {
     /// The single name an expression is, if it is a bare path.
     fn bare_name(expr: &Expr) -> Option<&Ident> {
         match expr {
-            Expr::Path(path)
-                if path.qself.is_none() && path.path.leading_colon.is_none() && path.path.segments.len() == 1 =>
-            {
-                let segment: &syn::PathSegment = &path.path.segments[0];
-                segment.arguments.is_none().then_some(&segment.ident)
-            }
+            Expr::Path(path) => single_name(path),
             Expr::Paren(paren) => CaptureAnalyzer::bare_name(&paren.expr),
             _ => None,
         }
@@ -224,17 +219,13 @@ impl CaptureAnalyzer {
     pub(crate) fn expr(&mut self, expr: &Expr) {
         match expr {
             Expr::Path(path) => {
-                if path.qself.is_none() && path.path.leading_colon.is_none() && path.path.segments.len() == 1 {
-                    let segment: &syn::PathSegment = &path.path.segments[0];
-                    if segment.arguments.is_none() {
-                        self.use_ident(&segment.ident);
-                    }
+                if let Some(name) = single_name(path) {
+                    self.use_ident(name);
                 }
             }
             Expr::Call(call) => {
-                let callee_is_name: bool = matches!(&*call.func, Expr::Path(path)
-                    if path.qself.is_none() && path.path.segments.len() == 1 && path.path.leading_colon.is_none());
-                if !callee_is_name {
+                // A function called by its path is no capture.
+                if !matches!(&*call.func, Expr::Path(_)) {
                     self.expr(&call.func);
                 }
                 for arg in &call.args {

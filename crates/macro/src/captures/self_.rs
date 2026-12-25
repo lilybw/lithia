@@ -8,6 +8,7 @@ use syn::Macro;
 use syn::visit_mut::VisitMut;
 
 use lithia_parsing::macros::{KnownMacro, known};
+use lithia_parsing::syntax::single_name;
 
 use super::punct;
 
@@ -17,12 +18,9 @@ pub(crate) struct RewriteSelf;
 
 impl VisitMut for RewriteSelf {
     fn visit_expr_path_mut(&mut self, node: &mut syn::ExprPath) {
-        let path: &mut syn::Path = &mut node.path;
-        if node.qself.is_none() && path.leading_colon.is_none() && path.segments.len() == 1 {
-            let segment: &mut syn::PathSegment = &mut path.segments[0];
-            if segment.ident == "self" && segment.arguments.is_none() {
-                segment.ident = Ident::new("__self", segment.ident.span());
-            }
+        if single_name(node).is_some_and(|name: &Ident| name == "self") {
+            let name: &mut Ident = &mut node.path.segments[0].ident;
+            *name = Ident::new("__self", name.span());
         }
     }
 

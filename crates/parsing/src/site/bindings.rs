@@ -14,7 +14,7 @@ use syn::{Expr, Ident, Lit, Pat, PatIdent, PatType, ReturnType, Type, UnOp};
 use super::Position;
 use crate::input::{Form, NodeInput, OptionArg};
 use crate::macros::is_node_macro;
-use crate::syntax::ungroup_all;
+use crate::syntax::{single_name, ungroup_all};
 
 /// How many bindings `FileSites::follow` goes through, from `e` to `d` in `let e = d.clone()`, before it stops.
 pub const MAX_FOLLOW_DEPTH: usize = 8;
@@ -325,10 +325,10 @@ fn literal_type(lit: &Lit) -> Option<String> {
 
 /// A bare identifier as an expression, `d`: its identifier.
 pub(super) fn bare(expr: &Expr) -> Option<&Ident> {
-    let Expr::Path(path) = ungroup_all(expr) else { return None };
-    let segments: &syn::punctuated::Punctuated<syn::PathSegment, syn::Token![::]> = &path.path.segments;
-    let plain: bool = path.qself.is_none() && path.path.leading_colon.is_none() && segments.len() == 1;
-    (plain && segments[0].arguments.is_none()).then(|| &segments[0].ident)
+    match ungroup_all(expr) {
+        Expr::Path(path) => single_name(path),
+        _ => None,
+    }
 }
 
 /// `expr` as another name and how it is reached, if it is a bare identifier.

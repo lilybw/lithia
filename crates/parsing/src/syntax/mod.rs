@@ -6,7 +6,8 @@
 //! and where it awaits.
 
 use proc_macro2::{Delimiter, Spacing, TokenStream, TokenTree};
-use syn::Expr;
+use syn::punctuated::Punctuated;
+use syn::{Expr, ExprPath, Ident, PathSegment, Token};
 
 pub mod awaits;
 pub mod bound;
@@ -48,6 +49,13 @@ pub fn unparen_all(expr: &Expr) -> &Expr {
         Expr::Paren(paren) => unparen_all(&paren.expr),
         other => other,
     }
+}
+
+/// The one name a path is, without generics: `count`, and neither `row::count` nor `count::<u8>`.
+pub fn single_name(path: &ExprPath) -> Option<&Ident> {
+    let segments: &Punctuated<PathSegment, Token![::]> = &path.path.segments;
+    let plain: bool = path.qself.is_none() && path.path.leading_colon.is_none() && segments.len() == 1;
+    (plain && segments[0].arguments.is_none()).then(|| &segments[0].ident)
 }
 
 /// The statements of a body: a block's own, or the expression alone.

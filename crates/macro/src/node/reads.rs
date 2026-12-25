@@ -7,7 +7,6 @@ use std::collections::HashSet;
 
 use proc_macro2::{Span, TokenStream};
 use quote::ToTokens;
-use syn::punctuated::Punctuated;
 use syn::visit_mut::VisitMut;
 use syn::{Block, Expr, Ident, Pat, Stmt, Token};
 
@@ -16,7 +15,7 @@ use lithia_parsing::macros::{
     KnownMacro, MacroArguments, Matches, Select, TracingPart, is_node_macro, known, macro_name, tracing_parts,
     tracing_tokens,
 };
-use lithia_parsing::syntax::{pattern_names, ungroup_all};
+use lithia_parsing::syntax::{pattern_names, single_name, ungroup_all};
 
 /// Rewrites a read of a dependency, `count.get()`, as `*count.get()` where a `Ref` cannot stand: an
 /// operator's operand, a compound assignment's right side, a condition, a range's end beside a value (spec §3.1).
@@ -251,13 +250,6 @@ impl DerefReads {
         }
         Some(arguments.to_token_stream())
     }
-}
-
-/// The one name a path is, without generics.
-fn single_name(path: &syn::ExprPath) -> Option<&Ident> {
-    let segments: &Punctuated<syn::PathSegment, Token![::]> = &path.path.segments;
-    let plain: bool = path.qself.is_none() && path.path.leading_colon.is_none() && segments.len() == 1;
-    (plain && segments[0].arguments.is_none()).then(|| &segments[0].ident)
 }
 
 /// Whether `op` assigns, as `+=` does; its left side is a place, not an operand.
