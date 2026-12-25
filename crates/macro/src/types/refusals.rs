@@ -142,15 +142,19 @@ impl<'ast> Visit<'ast> for Mentions {
     }
 }
 
+/// The module of the types nested in the named type `path`, without `r#`: `pos` for `Pos`, `pos::size` for `pos::Size`.
+fn nested_module(path: &str) -> String {
+    match path.rsplit_once("::") {
+        Some((outer, last)) => format!("{outer}::{}", module_name(last).unraw()),
+        None => module_name(path).unraw().to_string(),
+    }
+}
+
 /// Why the types nested in `layout`, the named type `path` of the site named `name`, cannot be defined:
 /// a field with no name in PascalCase, or two names alike in one module, its views' and trait's included.
 pub(super) fn nested_refusals(layout: &Layout, path: &str, name: &str, place: &str) -> Vec<String> {
     let mut refusals: Vec<String> = Vec::new();
-    let module: String = module_name(path.rsplit("::").next().unwrap_or(path)).unraw().to_string();
-    let prefix: String = match path.rsplit_once("::") {
-        Some((outer, _)) => format!("{outer}::{module}"),
-        None => module.clone(),
-    };
+    let prefix: String = nested_module(path);
     // Each name the module takes, what takes it, and the type it is of a view or the trait of, if it is.
     let mut names: Vec<(String, String, Option<String>)> = Vec::new();
     for sub in &layout.subs {
@@ -222,11 +226,7 @@ pub(super) fn view_refusals(layout: &Layout, path: &str, name: &str, place: &str
             ));
         }
     }
-    let module: String = module_name(path.rsplit("::").next().unwrap_or(path)).unraw().to_string();
-    let prefix: String = match path.rsplit_once("::") {
-        Some((outer, _)) => format!("{outer}::{module}"),
-        None => module,
-    };
+    let prefix: String = nested_module(path);
     for sub in &layout.subs {
         if let (Some(inner), Ok(nested)) = (&sub.nested, nested_name(&sub.name)) {
             refusals.extend(view_refusals(inner, &format!("{prefix}::{nested}"), name, place));

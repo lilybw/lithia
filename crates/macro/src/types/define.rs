@@ -14,8 +14,8 @@ use syn::{Ident, Type, Visibility};
 use lithia_ecosystem::ViewKind;
 use lithia_parsing::layout::{Layout, Role, SubNodeSpec};
 use lithia_parsing::names::{
-    NODES_SUFFIX, TRAIT_SUFFIX, TYPES_MODULE, VIEWS, hidden_name, module_name, nested_name, suffixed, type_ident,
-    view_name,
+    NODES_SUFFIX, TRAIT_SUFFIX, TYPES_MODULE, VIEWS, hidden_name, module_name, nested_in, nested_name, suffixed,
+    type_ident, view_name,
 };
 use lithia_parsing::site::{Inferred, InferredHandle, Site};
 
@@ -279,13 +279,10 @@ pub(super) fn define(
         let inner: Option<(&Layout, Ident)> = sub.nested.as_ref().zip(nested_name(&sub.name).ok());
         let (inside, outside): (FieldHeldType, FieldHeldType) = match inner {
             Some((inner, nested)) => {
+                let inner_shown: String = nested_in(shown, &nested.to_string());
                 let mut inner_chain: Vec<String> = chain.clone();
                 inner_chain.push(nested.to_string());
                 let inner_ident: Ident = hidden_name(&inner_chain);
-                let inner_shown: String = match shown.rsplit_once("::") {
-                    Some((outer, _)) => format!("{outer}::{module}::{nested}"),
-                    None => format!("{module}::{nested}"),
-                };
                 let inner_path: String = format!("{node_path}.{}", sub.name.unraw());
                 let inner_tree: NamedTypePosition<'_> =
                     NamedTypePosition { ident: &inner_ident, chain: inner_chain, shown: inner_shown, depth: depth + 1 };
