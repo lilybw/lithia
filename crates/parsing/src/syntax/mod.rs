@@ -5,7 +5,7 @@
 //! unwrapping groups and parentheses, the names code binds, and the scans for what leaves a body, a `yield` in it
 //! and where it awaits.
 
-use proc_macro2::{Delimiter, Spacing, TokenStream, TokenTree};
+use proc_macro2::{Delimiter, Group, Spacing, TokenStream, TokenTree};
 use syn::punctuated::Punctuated;
 use syn::{Expr, ExprPath, Ident, PathSegment, Token};
 
@@ -49,6 +49,13 @@ pub fn unparen_all(expr: &Expr) -> &Expr {
         Expr::Paren(paren) => unparen_all(&paren.expr),
         other => other,
     }
+}
+
+/// `group` holding `tokens` instead, in its delimiters and at its span.
+pub fn regrouped(group: &Group, tokens: TokenStream) -> Group {
+    let mut regrouped: Group = Group::new(group.delimiter(), tokens);
+    regrouped.set_span(group.span());
+    regrouped
 }
 
 /// The one name a path is, without generics: `count`, and neither `row::count` nor `count::<u8>`.

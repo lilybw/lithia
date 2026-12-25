@@ -12,6 +12,7 @@ use lithia_parsing::diagnostics;
 use lithia_parsing::hosted::{DepPath, HostForm, OutputSpec};
 use lithia_parsing::input::{Form, is_internal};
 use lithia_parsing::site::{Mismatch, Naming};
+use lithia_parsing::syntax::regrouped;
 use options::{OptionChains, ResolvedOptions, resolve_options};
 use proc_macro2::{Span, TokenStream};
 use quote::{ToTokens, quote};
@@ -118,10 +119,7 @@ fn hygienic(tokens: TokenStream) -> TokenStream {
                 proc_macro2::TokenTree::Ident(ident)
             }
             proc_macro2::TokenTree::Group(group) => {
-                let mut rebuilt: proc_macro2::Group =
-                    proc_macro2::Group::new(group.delimiter(), hygienic(group.stream()));
-                rebuilt.set_span(group.span());
-                proc_macro2::TokenTree::Group(rebuilt)
+                proc_macro2::TokenTree::Group(regrouped(&group, hygienic(group.stream())))
             }
             other => other,
         })

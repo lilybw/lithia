@@ -8,7 +8,7 @@ use syn::Macro;
 use syn::visit_mut::VisitMut;
 
 use lithia_parsing::macros::{KnownMacro, known};
-use lithia_parsing::syntax::single_name;
+use lithia_parsing::syntax::{regrouped, single_name};
 
 use super::punct;
 
@@ -58,10 +58,7 @@ fn rename_self_tokens(tokens: TokenStream, format: Option<Option<usize>>) -> Tok
                 });
             }
             TokenTree::Group(group) => {
-                let mut rebuilt: proc_macro2::Group =
-                    proc_macro2::Group::new(group.delimiter(), rename_self_tokens(group.stream(), None));
-                rebuilt.set_span(group.span());
-                out.push(TokenTree::Group(rebuilt));
+                out.push(TokenTree::Group(regrouped(group, rename_self_tokens(group.stream(), None))));
             }
             TokenTree::Literal(literal) if !renamed_format => {
                 let alone: bool = (index == 0 || punct(&trees[index - 1]) == Some(','))

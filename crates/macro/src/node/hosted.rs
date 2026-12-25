@@ -18,7 +18,7 @@ use lithia_parsing::layout::{Role, handle_type, role_of, with_option, with_type}
 use lithia_parsing::macros::{is_node_macro, node_call_at};
 use lithia_parsing::names::{module_name, nested_name, nested_shown, pascal};
 use lithia_parsing::site::{Inferred, Naming, field_call};
-use lithia_parsing::syntax::{ExitScan, YieldScan, combine, refuse_yield, ungroup_all};
+use lithia_parsing::syntax::{ExitScan, YieldScan, combine, refuse_yield, regrouped, ungroup_all};
 
 use super::emitting::{node_token, own_token, returned_value_end, start};
 use super::full_path;
@@ -216,10 +216,8 @@ fn emits_in_tokens(tokens: TokenStream, f: &mut dyn FnMut(Expr) -> Expr) -> Toke
                 continue;
             }
             proc_macro2::TokenTree::Group(group) => {
-                let mut rebuilt: proc_macro2::Group =
-                    proc_macro2::Group::new(group.delimiter(), emits_in_tokens(group.stream(), f));
-                rebuilt.set_span(group.span());
-                out.extend([proc_macro2::TokenTree::Group(rebuilt)]);
+                let inner: TokenStream = emits_in_tokens(group.stream(), f);
+                out.extend([proc_macro2::TokenTree::Group(regrouped(group, inner))]);
             }
             other => out.extend([other.clone()]),
         }
