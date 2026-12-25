@@ -3,13 +3,15 @@
 
 //! Renaming a body's `self` to `__self`, the clone it captures, in its code and in the macros it calls (spec §4.2).
 
+use std::ops::Range;
+
 use proc_macro2::{Ident, TokenStream, TokenTree};
 use syn::Macro;
 use syn::visit_mut::VisitMut;
 
 use lithia_parsing::syntax::{regrouped, single_name};
 
-use super::{ArgumentReading, CaptureAnalyzer, punct};
+use super::{ArgumentReading, CaptureAnalyzer, inline_names, punct};
 
 /// Renames a body's `self` to `__self`, the clone it captures; nested items keep their own `self`,
 /// and `self::` paths are left alone.
@@ -91,28 +93,14 @@ fn rename_self_tokens(tokens: TokenStream, reading: ArgumentReading) -> TokenStr
     out.into_iter().collect()
 }
 
-/// A string literal's source with each inline `{self}` or `{self:…}` argument renamed `__self`.
+/// A string literal's source with each inline name that is `self`, as the captures read names, renamed `__self`.
 fn rename_inline_self(text: &str) -> Option<String> {
-    let mut out: String = String::with_capacity(text.len() + 8);
-    let mut changed: bool = false;
-    let mut rest: &str = text;
-    while let Some(at) = rest.find('{') {
-        out.push_str(&rest[..at]);
-        rest = &rest[at..];
-        if rest.starts_with("{{") {
-            out.push_str("{{");
-            rest = &rest[2..];
-        } else if rest.starts_with("{self") && matches!(rest.as_bytes().get(5), Some(b'}' | b':')) {
-            out.push_str("{__self");
-            rest = &rest[5..];
-            changed = true;
-        } else {
-            out.push('{');
-            rest = &rest[1..];
-        }
-    }
-    out.push_str(rest);
-    changed.then_some(out)
+    let found: Vec<Range<usize>> =
+        inline_names(text).into_iter().filter(|at: &Range<usize>| &text[at.clone()] == "self").collect();
+    let mut out: String = text.to_owned();
+    // From the last, so each range before it still holds.
+    found.iter().rev().for_each(|at: &Range<usize>| out.replace_range(at.clone(), "__self"));
+    (!found.is_empty()).then_some(out)
 }
 
 #[cfg(test)]
@@ -175,6 +163,13 @@ mod tests {
         assert!(out.contains(r#"() , "{self}" , "{__self}""#), "{out}");
         let out: String = rewritten(r#"my_log!(f::<A, B>(), "{self}")"#);
         assert!(out.contains(r#"() , "{__self}""#), "{out}");
+    }
+
+    #[test]
+    fn rewriting_self_renames_every_inline_name_the_captures_read() {
+        // A width or precision, a space before the colon or the brace, and the `0` flag before a width.
+        let out: String = rewritten(r#"format!("{:>self$} {:.self$} {self } {self :?} {:0self$} {{self}}", a, b, c)"#);
+        assert!(out.contains(r#""{:>__self$} {:.__self$} {__self } {__self :?} {:0__self$} {{self}}""#), "{out}");
     }
 
     #[test]

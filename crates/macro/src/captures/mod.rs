@@ -4,6 +4,7 @@
 //! Free-identifier analysis for automatic capture (spec §4.2).
 
 use std::collections::{HashMap, HashSet};
+use std::ops::Range;
 
 use proc_macro2::{Ident, Spacing, TokenStream, TokenTree};
 use syn::parse::{ParseStream, Parser};
@@ -685,10 +686,11 @@ fn punct(tree: &TokenTree) -> Option<char> {
     }
 }
 
-/// Names used inline in a format string: `{name}` and `{name:…}`.
-pub(crate) fn inline_args(text: &str) -> Vec<String> {
+/// Where `text`, a format string or the literal that writes it, names a value inline: `{name}`, `{name:…}`, and
+/// a width or precision, `name$` (spec §4.2).
+fn inline_names(text: &str) -> Vec<Range<usize>> {
     let bytes: &[u8] = text.as_bytes();
-    let mut out: Vec<String> = Vec::new();
+    let mut out: Vec<Range<usize>> = Vec::new();
     let mut i: usize = 0;
     while i < bytes.len() {
         match bytes[i] {
@@ -700,19 +702,29 @@ pub(crate) fn inline_args(text: &str) -> Vec<String> {
                 };
                 let inner: &str = &text[i + 1..i + 1 + close];
                 let (name, spec): (&str, &str) = inner.split_once(':').unwrap_or((inner, ""));
-                push_name(&mut out, name.trim());
+                let name_at: usize = i + 1 + name.len() - name.trim_start().len();
+                out.push(name_at..name_at + name.trim().len());
                 // Width and precision may name arguments too: `{:>width$}`, `{:.prec$}`.
+                let spec_at: usize = i + 1 + close - spec.len();
                 for (end, _) in spec.match_indices('$') {
-                    let start: usize = spec[..end]
-                        .rfind(|c: char| !(c.is_ascii_alphanumeric() || c == '_'))
-                        .map_or(0, |at: usize| at + 1);
-                    push_name(&mut out, &spec[start..end]);
+                    let run: usize =
+                        spec[..end].trim_end_matches(|c: char| c.is_ascii_alphanumeric() || c == '_').len();
+                    // A `0` before a width is its flag, and no name starts with a digit.
+                    let length: usize = spec[run..end].trim_start_matches(|c: char| c.is_ascii_digit()).len();
+                    out.push(spec_at + end - length..spec_at + end);
                 }
                 i += close + 2;
             }
             _ => i += 1,
         }
     }
+    out
+}
+
+/// The names a format string uses inline that may be captured, each once.
+pub(crate) fn inline_args(text: &str) -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    inline_names(text).into_iter().for_each(|at: Range<usize>| push_name(&mut out, &text[at]));
     out
 }
 
@@ -987,6 +999,8 @@ mod tests {
     fn inline_arg_parsing() {
         assert_eq!(inline_args("{a} {b:>4} {} {0} {{c}} {Upper}"), vec!["a", "b"]);
         assert_eq!(inline_args("{:>width$} {v:.prec$} {0:1$}"), vec!["width", "v", "prec"]);
+        // The `0` before a width is its flag; a fill may take more than a byte.
+        assert_eq!(inline_args("{:0width$} {x :é>w$}"), vec!["width", "x", "w"]);
     }
 
     #[test]

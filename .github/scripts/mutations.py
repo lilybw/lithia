@@ -1983,6 +1983,13 @@ MUTATIONS: list[Mutation] = [
         "        argument_starts(tokens).get(argument).map(|_: &usize| 2 * argument)\n",
         "macro", "rewriting_self_renames_the_format_string_past_a_turbofishs_comma",
     ),
+    Mutation(
+        "N118", "A width or precision that names `self` captured but not renamed (spec §4.2)",
+        "crates/macro/src/captures/self_.rs",
+        "|at: &Range<usize>| &text[at.clone()] == \"self\"",
+        "|at: &Range<usize>| &text[at.clone()] == \"self\" && !text[at.end..].starts_with('$')",
+        "macro", "rewriting_self_renames_every_inline_name_the_captures_read",
+    ),
 ]
 
 SUITES: dict[str, list[str]] = {
