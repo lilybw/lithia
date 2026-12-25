@@ -240,7 +240,7 @@ runs and twofold under load, so no form's build is known to be slower, and the 3
   `cell-outputs` 4.0% and `avoidable` 3.3%, and `deep` and `broad` 2.4% fewer locked instructions.
 - **The one-step end stays.** Without `end_first_poll`, a spawned run costs 19.1% more instructions, the
   protocol row 17.2% and framing 22.5%, measured on the engine after the pass.
-- **What is left against `526dc97`** is the record's indirect calls, the edges of sub-nodes, and what the
+- **What was left against `526dc97`** on `cfa3859` is the record's indirect calls, the edges of sub-nodes, and what the
   simplification pass dropped that stays dropped because each wins less than 5% on every row, measured on
   `cfa3859`: a drain that returns at once when its step gathered nothing (3.3% on spawn, 4.3% on a write,
   2.7% on protocol) and an append of tokens into an empty list that takes the list as it is (1% on spawn,
@@ -250,6 +250,48 @@ runs and twofold under load, so no form's build is known to be slower, and the 3
   +0.5%, `store` +30.1%, `cell-outputs` +46.5%. The sub-node cases cost the most: a write of one field walks
   every edge of its store, and a host-node's run releases every edge of every output
   (`docs/to_be_profiled.md`).
+- **The header as a field** (`cfa3859` to `66a01ef`, after the tables above were measured). A node reference
+  now points at a record that begins with its header, so the header's fields are read in place, and the
+  scheduler record is a plain struct in the header, its run state a box made with a node that has a body.
+  Instructions a row, in millions, and an iteration of the suite's cases:
+
+  | Row | `526dc97` | `cfa3859` | `66a01ef` | against `cfa3859` | against `526dc97` |
+  | --- | ---: | ---: | ---: | ---: | ---: |
+  | Spawn overhead | 95.4 | 114.6 | 108.0 | −5.7% | +13.2% |
+  | Protocol overhead | 107.9 | 136.2 | 123.7 | −9.2% | +14.7% |
+  | Framing and batching | 551.8 | 658.7 | 627.5 | −4.7% | +13.7% |
+  | Clock contention | 489.7 | 591.5 | 580.7 | −1.8% | +18.6% |
+  | Drop churn | 179.2 | 187.5 | 182.2 | −2.8% | +1.7% |
+  | Rebuilding children | 87.2 | 89.6 | 88.0 | −1.7% | +1.0% |
+  | Keyed rows | 400.3 | 415.7 | 405.3 | −2.5% | +1.3% |
+  | Creation and letting go | 541.0 | 556.2 | 549.6 | −1.2% | +1.6% |
+  | Wide creation | 1 052.0 | 1 097.2 | 1 061.7 | −3.2% | +0.9% |
+  | Last-handle drops | 315.3 | 352.5 | 335.1 | −4.9% | +6.3% |
+  | Handles | 394.6 | 490.6 | 472.6 | −3.7% | +19.8% |
+  | Discarded values | 45.9 | 56.9 | 55.7 | −2.1% | +21.3% |
+
+  | Case | `cfa3859` | `66a01ef` | |
+  | --- | ---: | ---: | ---: |
+  | `deep` | 489 274 | 454 242 | −7.2% |
+  | `broad` | 4 874 210 | 4 516 565 | −7.3% |
+  | `avoidable` | 11 192 | 10 751 | −3.9% |
+  | `store` | 45 184 | 44 679 | −1.1% |
+  | `store-all` | 654 746 | 607 330 | −7.2% |
+  | `store-split` | 36 670 | 36 246 | −1.2% |
+  | `store-outputs` | 41 697 | 41 385 | −0.7% |
+  | `cell` | 77 151 | 69 838 | −9.5% |
+  | `cell-outputs` | 98 151 | 90 334 | −8.0% |
+  | `create` | 16 200 531 | 16 084 508 | −0.7% |
+
+  The header first took 4.0% off the protocol row, 3.8% off a last-handle drop and 3.7% off handles, whose
+  read now tests the phase inline; the lock in the header took a further 6.9% off protocol and 4.5% off spawn.
+  It costs one allocation a node with a body, 10 a derived node where there were 9, and 8 bytes a record, the
+  run state's pointer: a plain source is 552 bytes. Creation costs no more instructions for it. `.text` grew
+  to 1 931 294 bytes for the `spec` bench (2.1%) and 2 121 687 for the runner (0.8%). `lithia-core` built in
+  12.0 s twice, against 10.3 to 11.5 s for the other engines in other hours; the two were not built side by
+  side, so that difference is not established. Times, the suite's layout stage and its compile stage were
+  not measured again. What is left of the record's cost is a handle's read of its value and the header's
+  reads of its parts, inputs, outputs and write targets, which still go through the vtable.
 - Many-core scaling was not measured: the machine has two cores. The allocation a run no longer makes is
   one every thread made at once; nothing else here adds or removes a lock or a shared write.
 

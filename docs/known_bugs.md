@@ -41,16 +41,16 @@ None.
 - A creation costs seven to ten times as much on each of 32 threads as on one (3.3 µs against 0.47 µs
   with the system allocator, 4.5 against 0.45 with mimalloc, on a 16-core desktop), though it takes no
   lithia lock. It is not profiled yet (`docs/BENCHMARKS.md`).
-- Each `node!` form makes a record of its own, whose tail (spec §5) the header reaches through a vtable, so
-  every read of a node's scheduling lock, run state, parents' ids or write targets is an indirect call, and a
-  handle, which read its node's header as a field, reaches it by one too. Counted under callgrind, which no
-  load on the machine moves, the record costs 12.5% more instructions a node run on lithia-bench's protocol
-  row than the one record it replaced, 9.7% on a spawned run, 11.5% on a last-handle drop and 24.3% on a
-  handle's clone, drop and read: a node run makes about 25 indirect calls for its header where it made 12,
-  6 for its scheduling lock and 18 for its run state, each a few instructions in itself and a call the
-  functions around it are no longer compiled across. The performance pass of 2026-12-25 confirmed this and
-  left the record as it is (`docs/BENCHMARKS.md`): reaching the header as a field again needs every node
-  reference to point at a record whose fixed part comes first, a round of its own before 1.0.0.
+- Each `node!` form makes a record of its own, whose parts (spec §5) the header reaches through a vtable, so
+  every read of a node's parents' ids, outputs or write targets is an indirect call, as is a handle's read
+  of its value. Counted under callgrind, which no load on the machine moves, the record cost 12.5% more
+  instructions a node run on lithia-bench's protocol row than the one record it replaced, 9.7% on a spawned
+  run, 11.5% on a last-handle drop and 24.3% on a handle's clone, drop and read, most of it for the header,
+  the scheduling lock and the run state, which were reached the same way. The performance pass of 2026-12-25
+  made those three plain fields again: a node reference points at a record that begins with its header, and
+  the run state is an allocation of its own. That took back 9.2% of the protocol row, 5.7% of a spawned run,
+  4.9% of a last-handle drop and 3.7% of handles (`docs/BENCHMARKS.md`); against the one record, the rows
+  stand 14.7%, 13.2%, 6.3% and 19.8% higher, sub-nodes' edges included.
 
 ## Gaps in verification
 
