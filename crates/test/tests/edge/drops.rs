@@ -274,7 +274,7 @@ fn a_freed_host_nodes_output_comparator_drops_on_its_nodes_runtime() {
 #[lithia::test]
 async fn a_freed_host_nodes_output_comparator_whose_drop_panics_is_reported_not_raised() {
     let _ = lithia_test::events();
-    let owned = PanicsWhenFreed("freed-comparator-probe-3862");
+    let owned: PanicsWhenFreed = PanicsWhenFreed("freed-comparator-probe-3862");
     let host = node!((out { init: 1u32, equals: owning(owned) }) {});
     lithia::flush().await;
     drop(host);

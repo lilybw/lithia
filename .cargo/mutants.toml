@@ -107,16 +107,6 @@ exclude_re = [
     "protocol/lifecycle\\.rs:\\d+:\\d+: replace\\ end_first_poll\\ \\->\\ Option<PropagationWindowTokens>\\ with\\ None$",
     "protocol/lifecycle\\.rs:\\d+:\\d+: replace\\ match\\ guard\\ .*\\ with\\ false\\ in\\ end_first_poll$",
     "protocol/lifecycle\\.rs:\\d+:46: replace\\ \\&\\&\\ with\\ \\|\\|\\ in\\ end_first_poll$",
-    # A release that carries no change hands a reader of some sub-nodes none either way, and an output index past the
-    # stamps is capped by the `min` after the `unwrap_or`.
-    "graph/sub_nodes\\.rs:\\d+:\\d+: replace\\ match\\ guard\\ carry\\.is_some\\(\\)\\ with\\ true\\ in\\ SubNodeRecord::stamp_for$",
-    "graph/outputs\\.rs:\\d+:74: replace\\ \\-\\ with\\ \\+\\ in\\ sub_node_of$",
-    "graph/outputs\\.rs:\\d+:74: replace\\ \\-\\ with\\ /\\ in\\ sub_node_of$",
-    # An emit equal to its output's value is dropped before it lands, or found equal when it does; the stream counter
-    # only wakes, as `WatchStream` never reads it.
-    "graph/outputs\\.rs:\\d+:\\d+: replace\\ OutputCell<T>::unchanged_by\\ \\->\\ bool\\ with\\ false$",
-    "run/emit\\.rs:\\d+:35: replace\\ \\&\\ with\\ \\|\\ in\\ emit$",
-    "graph/outputs\\.rs:\\d+:\\d+: replace\\ \\+=\\ with\\ \\*=\\ in\\ OutputCell<T>::notify$",
     # A safety net: `node!` gives an output an init, or its type's default, unless its body emits it on every path.
     "graph/outputs\\.rs:\\d+:\\d+: replace\\ <impl\\ AnyOutput\\ for\\ OutputCell<T>>::settle_first\\ with\\ \\(\\)$",
     # A store in place is tried only where it costs less, and `overwrite_unique_then` and `replace_unique_then` still

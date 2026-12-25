@@ -274,6 +274,7 @@ jobs:
         run: python3 .github/scripts/mutations.py --compiles --all
 
       - name: Each kept mutation fails the test named for it
+        if: ${{ !cancelled() }}
         run: python3 .github/scripts/mutations.py
 
   # Every mutant cargo-mutants can make of the engine, in 16 shards, weekly only. Surviving mutants are

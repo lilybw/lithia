@@ -105,7 +105,9 @@ def failures(output: str) -> list[str]:
     named: list[str] = re.findall(r"^test (\S+) \.\.\. FAILED", output, re.M)
     if named:
         return [f"failed: {name}" for name in named[:20]]
-    errors: list[str] = [line for line in output.splitlines() if re.match(r"^(error|warning)(\[\w+\])?:|^Diff in|^FAIL", line)]
+    errors: list[str] = [
+        line for line in output.splitlines() if re.match(r"^(error|warning)(\[\w+\])?:|^Diff in|^FAIL", line)
+    ]
     return errors[:20] or output.splitlines()[-15:]
 
 
