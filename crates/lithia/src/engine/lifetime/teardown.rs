@@ -125,6 +125,11 @@ impl<Chroma: ChromaPart, Inputs: InputsPart, Outputs: OutputsPart, Body: BodyPar
         if let Some(value) = self.body.value().replace(None) {
             drops::drop_value(value, runtime.as_ref());
         }
+        if let Some(outputs) = self.outputs.get() {
+            for output in &outputs.cells {
+                output.release(true, runtime.as_ref());
+            }
+        }
         let (equals, code): (Option<Equals<Body::Value>>, BodySlot<Body::Value>) = self.body.take_all();
         // Key, kept inputs and a closure comparator may carry user drop glue, which teardown never runs inline.
         if let Some(equals) = equals {

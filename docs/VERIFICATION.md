@@ -193,7 +193,7 @@ shows only when its test is run.
   reruns: a block a keyed refresh stopped, whose node stays `Pending`, one that started before its refresh was
   delivered, which block a write and a refresh overtake, the one run that what a cut rerun leaves alone is for
   (K15 against its loom model), and no run once the node's parents fail it (K16);
-  Q1–Q3, the comparator a node takes by default; D1–D2, where drops run and the runtime they run in.
+  Q1–Q3, the comparator a node takes by default; D1–D3, where drops run and the runtime they run in.
 - P1–P29, sub-nodes: the filtered releases, readers of some sub-nodes, the state and error their stamps
   tell apart, an error kept while a rerun is pending and cleared by a success, a state dependency that
   reads no value, plain nodes' stamps, readers that read what was stabilized, a stabilization's busy mark,

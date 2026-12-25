@@ -372,6 +372,13 @@ MUTATIONS: list[Mutation] = [
         "edge", "plain_sources_drop_their_values_on_their_own_runtime",
     ),
     Mutation(
+        "D3", "A freed host-node's output values left to drop with its record (spec §10.3)",
+        "crates/lithia/src/engine/lifetime/teardown.rs",
+        "                output.release(true, runtime.as_ref());\n",
+        "                output.release(false, runtime.as_ref());\n",
+        "edge", "an_output_of_a_freed_host_node",
+    ),
+    Mutation(
         "Q1", "No comparator by default for a value type with `PartialEq`", "crates/lithia/src/expand/options.rs",
         "        Some(Equals::plain(|old: &K, new: &K| -> bool { old == new }))\n",
         "        None\n",

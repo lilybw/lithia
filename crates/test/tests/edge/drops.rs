@@ -173,6 +173,72 @@ fn values_of_outputs_drop_on_their_host_nodes_runtime() {
     drop(derived);
 }
 
+/// Spawns a task when dropped, which notes the runtime it runs on.
+struct SpawnsOnDrop(Seen);
+
+impl Drop for SpawnsOnDrop {
+    fn drop(&mut self) {
+        let seen: Seen = self.0.clone();
+        tokio::spawn(async move { seen.lock().unwrap().push(Some(tokio::runtime::Handle::current().id())) });
+    }
+}
+
+impl PartialEq for SpawnsOnDrop {
+    fn eq(&self, _: &SpawnsOnDrop) -> bool {
+        false
+    }
+}
+
+/// An output's value of a freed host-node drops on the node's runtime, so its `Drop` may spawn (spec §10.3).
+#[test]
+fn an_output_of_a_freed_host_node_drops_on_its_nodes_runtime() {
+    let rt: tokio::runtime::Runtime =
+        tokio::runtime::Builder::new_multi_thread().worker_threads(2).enable_all().build().unwrap();
+    let id: tokio::runtime::Id = rt.handle().id();
+    let seen: Seen = Seen::default();
+    let host = rt.block_on(async {
+        let host = node!((out { init: SpawnsOnDrop(seen.clone()) }) {});
+        lithia::flush().await;
+        host
+    });
+    // The last handle goes on this thread, which is in no runtime.
+    drop(host);
+    until_blocking(|| !seen.lock().unwrap().is_empty());
+    assert_eq!(*seen.lock().unwrap(), vec![Some(id)]);
+}
+
+/// Panics when dropped.
+struct PanicsWhenFreed;
+
+impl Drop for PanicsWhenFreed {
+    fn drop(&mut self) {
+        panic!("freed-output-probe-7731");
+    }
+}
+
+impl PartialEq for PanicsWhenFreed {
+    fn eq(&self, _: &PanicsWhenFreed) -> bool {
+        false
+    }
+}
+
+/// A panic in the drop of a freed host-node's output value is reported, not raised where the last handle goes.
+#[lithia::test]
+async fn an_output_of_a_freed_host_node_whose_drop_panics_is_reported_not_raised() {
+    let _ = lithia_test::events();
+    let host = node!((out { init: PanicsWhenFreed }) {});
+    lithia::flush().await;
+    drop(host);
+    let _ = lithia::testing::live_nodes().await;
+    let reported: Option<lithia_test::Captured> = lithia_test::find(
+        tracing::Level::WARN,
+        &["a dropped value panicked", "freed-output-probe-7731"],
+        Duration::from_secs(5),
+    )
+    .await;
+    assert!(reported.is_some(), "the panic was not reported");
+}
+
 /// A value whose drop lets go of a node, and notes whether that node's value had dropped by the time it returned.
 struct LetsGo {
     inner: Option<SourceHandle<Flags>>,

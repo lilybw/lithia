@@ -135,7 +135,7 @@ pub(crate) trait AnyOutput: Send + Sync + 'static {
     fn id(&self) -> crate::engine::graph::ids::NodeId;
     /// The stamp of its last change (spec §7.6).
     fn stamp(&self) -> &AtomicBitsCell<Stamp>;
-    /// Ends the output's streams and drops its value off the protocol, as its host-node's disposal does.
+    /// Ends the output's streams and, if `drop_value`, drops its value off the protocol: at disposal or freeing.
     fn release(&self, drop_value: bool, runtime: Option<&Handle>);
 }
 
