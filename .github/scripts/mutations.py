@@ -510,7 +510,7 @@ MUTATIONS: list[Mutation] = [
         "of the write that stops it, and its end stabilizes `Ready` for no child",
         "crates/lithia/src/engine/protocol/lifecycle.rs",
         "    let write: Option<MutexGuard<'_, ()>> = header.is_async_source().then(|| header.write_lock.lock());\n",
-        "    let write_lock: Option<MutexGuard<'_, ()>> = None;\n",
+        "    let write: Option<MutexGuard<'_, ()>> = None;\n",
         "loom", "a_block_failing_while_written_ends_stabilized_as_it_holds",
     ),
     Mutation(
@@ -624,10 +624,10 @@ MUTATIONS: list[Mutation] = [
         "                self.set_state_or_error(sub_node, stamp);\n"
         "            }\n"
         "        }\n",
-        "        let next_stamp: Stamp = ids::next_stamp();\n"
+        "        let stamp: Stamp = ids::next_stamp();\n"
         "        for (changed, sub_node) in [(state, SubNode::STATE), (error, SubNode::ERROR)] {\n"
         "            if changed {\n"
-        "                self.set_state_or_error(sub_node, next_stamp);\n"
+        "                self.set_state_or_error(sub_node, stamp);\n"
         "            }\n"
         "        }\n"
         "        let (was, ()): (Option<Arc<Failure>>, ()) = self.stabilized_error.swap_then(now_error, || ());\n"
