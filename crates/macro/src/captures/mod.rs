@@ -7,6 +7,7 @@ use std::collections::{HashMap, HashSet};
 use std::ops::Range;
 
 use proc_macro2::{Ident, Spacing, TokenStream, TokenTree};
+use syn::buffer::Cursor;
 use syn::parse::{ParseStream, Parser};
 use syn::punctuated::Punctuated;
 use syn::visit::Visit;
@@ -646,12 +647,18 @@ impl CaptureAnalyzer {
 /// Where among the trees of `tokens`, expressions between commas, each expression starts: a comma inside one, as a
 /// turbofish's, is none between them.
 fn argument_starts(tokens: &TokenStream) -> Vec<usize> {
-    let count: usize = tokens.clone().into_iter().count();
     let starts = |input: ParseStream<'_>| -> syn::Result<Vec<usize>> {
         let mut found: Vec<usize> = Vec::new();
+        // One cursor follows the parser, tree by tree, so each tree is counted once.
+        let mut counted: Cursor<'_> = input.cursor();
+        let mut trees: usize = 0;
         while !input.is_empty() {
-            let rest: TokenStream = input.fork().parse()?;
-            found.push(count - rest.into_iter().count());
+            while counted < input.cursor() {
+                let Some((_, next)) = counted.token_tree() else { break };
+                counted = next;
+                trees += 1;
+            }
+            found.push(trees);
             input.parse::<Expr>()?;
             if !input.is_empty() {
                 input.parse::<Token![,]>()?;
