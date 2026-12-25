@@ -9,7 +9,6 @@ use std::collections::HashMap;
 
 use proc_macro2::Span;
 use syn::ext::IdentExt;
-use syn::visit::{self, Visit};
 use syn::{Expr, Ident, Lit, Pat, PatIdent, PatType, ReturnType, Type, UnOp};
 
 use super::Position;
@@ -307,23 +306,6 @@ pub(super) fn simple(pat: &Pat) -> Option<(&Ident, Option<&Type>)> {
         Pat::Ident(PatIdent { by_ref: None, subpat: None, ident, .. }) => Some((ident, ty)),
         _ => None,
     }
-}
-
-/// Every name a pattern binds, `a` and `b` in `(a, Some(b))`, not looking into the expressions in it.
-pub(super) fn pattern_names(pat: &Pat) -> Vec<Ident> {
-    /// Collects the identifiers of a pattern.
-    struct Names(Vec<Ident>);
-    impl<'ast> Visit<'ast> for Names {
-        fn visit_pat_ident(&mut self, pat: &'ast PatIdent) {
-            self.0.push(pat.ident.clone());
-            visit::visit_pat_ident(self, pat);
-        }
-
-        fn visit_expr(&mut self, _: &'ast Expr) {}
-    }
-    let mut names: Names = Names(Vec::new());
-    names.visit_pat(pat);
-    names.0
 }
 
 /// The type a literal says, as a binding's `BindingInit::Literal` holds it.

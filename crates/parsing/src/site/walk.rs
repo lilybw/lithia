@@ -17,7 +17,7 @@ use syn::{
     Arm, Attribute, BinOp, Block, Expr, ExprAsync, ExprClosure, ExprForLoop, ExprIf, ExprReturn, ExprWhile, FnArg,
     GenericParam, Generics, Ident, ImplItemConst, ImplItemFn, Item, ItemConst, ItemFn, ItemImpl, ItemMacro, ItemMod,
     ItemStatic, ItemTrait, Macro, MacroDelimiter, Meta, Pat, ReturnType, Signature, Stmt, StmtMacro, Token,
-    TraitItemConst, TraitItemFn, Type, UseTree,
+    TraitItemConst, TraitItemFn, Type,
 };
 
 use super::bindings::{self, BindingInit, Bound, BoundBy, BoundNodeForm, Region, Scopes, end, start as position};
@@ -27,7 +27,7 @@ use super::{Call, Declaration, Declared, FileSites, InMacro, Local, LocalKind, N
 use crate::hosted::HostForm;
 use crate::input::NodeInput;
 use crate::macros::{is_node_macro, lithia_macro};
-use crate::syntax::{spell, ungroup_all};
+use crate::syntax::{imported_names, pattern_names, spell, ungroup_all};
 
 /// Held while proc-macro2 is forced onto its fallback, which is global to the process.
 // `force()` sets a flag of the process, read by every proc-macro2 call of the copy linked into
@@ -144,7 +144,7 @@ fn end_of(expr: &Expr) -> Position {
 /// The names the `let`s of a condition bind, `if let Some(a) = x && let Ok(b) = y`.
 fn lets(cond: &Expr) -> Vec<Ident> {
     match ungroup_all(cond) {
-        Expr::Let(binding) => bindings::pattern_names(&binding.pat),
+        Expr::Let(binding) => pattern_names(&binding.pat),
         Expr::Binary(binary) if matches!(binary.op, BinOp::And(_)) => {
             let mut names: Vec<Ident> = lets(&binary.left);
             names.extend(lets(&binary.right));
@@ -167,43 +167,6 @@ fn cfgs(attrs: &[Attribute]) -> impl Iterator<Item = String> + '_ {
         Meta::List(list) => format!("#[cfg({})]", list.tokens),
         other => format!("#[{}]", other.to_token_stream()),
     })
-}
-
-/// The names a `use` brings into its module; `self` in a group is the name before it.
-fn use_names<'a>(tree: &'a UseTree, parent: Option<&'a Ident>, names: &mut Vec<&'a Ident>) {
-    match tree {
-        UseTree::Path(path) => use_names(&path.tree, Some(&path.ident), names),
-        UseTree::Name(name) if name.ident == "self" => names.extend(parent),
-        UseTree::Name(name) => names.push(&name.ident),
-        UseTree::Rename(rename) if rename.rename != "_" => names.push(&rename.rename),
-        UseTree::Group(group) => group.items.iter().for_each(|tree: &UseTree| use_names(tree, parent, names)),
-        _ => {}
-    }
-}
-
-/// The names a `use` brings into its module, each with what it imports as written below `prefix`, `other::Point
-/// as Spot`; `self` in a group is the name before it.
-fn use_imports<'a>(
-    tree: &'a UseTree,
-    prefix: &str,
-    parent: Option<&'a Ident>,
-    names: &mut Vec<(&'a Ident, Declaration)>,
-) {
-    let import = |path: String| -> Declaration { Declaration::Import(path) };
-    match tree {
-        UseTree::Path(path) => use_imports(&path.tree, &format!("{prefix}{}::", path.ident), Some(&path.ident), names),
-        UseTree::Name(name) if name.ident == "self" => {
-            names.extend(parent.map(|parent: &Ident| (parent, import(prefix.trim_end_matches("::").to_owned()))));
-        }
-        UseTree::Name(name) => names.push((&name.ident, import(format!("{prefix}{}", name.ident)))),
-        UseTree::Rename(rename) if rename.rename != "_" => {
-            names.push((&rename.rename, import(format!("{prefix}{} as {}", rename.ident, rename.rename))));
-        }
-        UseTree::Group(group) => {
-            group.items.iter().for_each(|tree: &UseTree| use_imports(tree, prefix, parent, names));
-        }
-        _ => {}
-    }
 }
 
 /// The names `generics` bring into scope, as parameters of `owner`.
@@ -490,7 +453,7 @@ impl Walker {
 
     /// Binds each name a pattern binds, from `from` on, as a pattern's, which says nothing of its value.
     fn bind_pattern(&mut self, pat: &Pat, from: Position) {
-        for ident in bindings::pattern_names(pat) {
+        for ident in pattern_names(pat) {
             self.bind(&ident, from, BoundBy::Pattern, None, BindingInit::Unread);
         }
     }
@@ -690,8 +653,8 @@ impl Walker {
     }
 
     /// Records the names a module-level item declares in the type namespace.
-    fn declare(&mut self, item: &Item) {
-        let mut names: Vec<(&Ident, Declaration)> = Vec::new();
+    fn declare<'item>(&mut self, item: &'item Item) {
+        let mut names: Vec<(&'item Ident, Declaration)> = Vec::new();
         let kind = |kind: &'static str| -> Declaration { Declaration::Item(kind) };
         let (attrs, ident): (&[Attribute], Option<(&Ident, Declaration)>) = match item {
             Item::Struct(item) => (&item.attrs, Some((&item.ident, kind("struct")))),
@@ -706,8 +669,8 @@ impl Walker {
                 (&item.attrs, (name != "_").then_some((name, kind("crate"))))
             }
             Item::Use(item) => {
-                let root: String = if item.leading_colon.is_some() { "::".to_owned() } else { String::new() };
-                use_imports(&item.tree, &root, None, &mut names);
+                let imported = |(name, path): (&'item Ident, String)| (name, Declaration::Import(path));
+                names.extend(imported_names(item).into_iter().map(imported));
                 (&item.attrs, None)
             }
             _ => return,
@@ -729,9 +692,7 @@ impl Walker {
     /// Records a type an item's body declares or imports, which a type defined at module level cannot name.
     fn declare_local(&mut self, item: &Item) {
         if let Item::Use(import) = item {
-            let mut names: Vec<&Ident> = Vec::new();
-            use_names(&import.tree, None, &mut names);
-            for name in names {
+            for (name, _) in imported_names(import) {
                 let local: Local =
                     Local { name: name.unraw().to_string(), kind: LocalKind::Import, owner: self.owner.clone() };
                 self.locals.entry(self.scope).or_default().push(local);

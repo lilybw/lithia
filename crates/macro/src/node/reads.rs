@@ -8,7 +8,6 @@ use std::collections::HashSet;
 use proc_macro2::{Span, TokenStream};
 use quote::ToTokens;
 use syn::punctuated::Punctuated;
-use syn::visit::Visit;
 use syn::visit_mut::VisitMut;
 use syn::{Block, Expr, Ident, Pat, Stmt, Token};
 
@@ -17,7 +16,7 @@ use lithia_parsing::macros::{
     KnownMacro, MacroArguments, Matches, Select, TracingPart, is_node_macro, known, macro_name, tracing_parts,
     tracing_tokens,
 };
-use lithia_parsing::syntax::ungroup_all;
+use lithia_parsing::syntax::{pattern_names, ungroup_all};
 
 /// Rewrites a read of a dependency, `count.get()`, as `*count.get()` where a `Ref` cannot stand: an
 /// operator's operand, a compound assignment's right side, a condition, a range's end beside a value (spec §3.1).
@@ -91,17 +90,8 @@ impl DerefReads {
 
     /// Binds every name `pat` introduces in the innermost scope.
     fn bind(&mut self, pat: &Pat) {
-        struct Names<'a>(&'a mut HashSet<String>);
-        impl<'ast> Visit<'ast> for Names<'_> {
-            fn visit_pat_ident(&mut self, binding: &'ast syn::PatIdent) {
-                self.0.insert(binding.ident.to_string());
-                syn::visit::visit_pat_ident(self, binding);
-            }
-
-            fn visit_expr(&mut self, _: &'ast Expr) {}
-        }
         if let Some(scope) = self.scopes.last_mut() {
-            Names(scope).visit_pat(pat);
+            scope.extend(pattern_names(pat).iter().map(Ident::to_string));
         }
     }
 

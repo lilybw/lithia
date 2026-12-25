@@ -8,12 +8,14 @@ use std::collections::{HashMap, HashSet};
 use proc_macro2::{Ident, Spacing, TokenStream, TokenTree};
 use syn::parse::Parser;
 use syn::punctuated::Punctuated;
+use syn::visit::Visit;
 use syn::{Block, Expr, Macro, Pat, Stmt, Token};
 
 use lithia_parsing::input::NodeInput;
 use lithia_parsing::macros::{
     KnownMacro, MacroArguments, Matches, Select, TracingPart, is_node_macro, known, macro_name, tracing_parts,
 };
+use lithia_parsing::syntax::{imported_names, pattern_names};
 
 mod self_;
 
@@ -399,35 +401,14 @@ impl CaptureAnalyzer {
     }
 
     fn item_name(&mut self, item: &syn::Item) {
-        let ident: Option<&Ident> = match item {
-            syn::Item::Fn(f) => Some(&f.sig.ident),
-            syn::Item::Const(c) => Some(&c.ident),
-            syn::Item::Static(s) => Some(&s.ident),
-            syn::Item::Use(used) => return self.use_tree(&used.tree, None),
-            _ => None,
-        };
-        if let Some(ident) = ident {
-            self.bind(ident);
-        }
-    }
-
-    /// Binds the names a `use` item brings in; `last` is the path segment `self` would name.
-    fn use_tree(&mut self, tree: &syn::UseTree, last: Option<&Ident>) {
-        match tree {
-            syn::UseTree::Path(path) => self.use_tree(&path.tree, Some(&path.ident)),
-            syn::UseTree::Name(name) if name.ident == "self" => {
-                if let Some(last) = last {
-                    self.bind(last);
-                }
+        match item {
+            syn::Item::Fn(f) => self.bind(&f.sig.ident),
+            syn::Item::Const(c) => self.bind(&c.ident),
+            syn::Item::Static(s) => self.bind(&s.ident),
+            syn::Item::Use(import) => {
+                imported_names(import).iter().for_each(|(name, _): &(&Ident, String)| self.bind(name));
             }
-            syn::UseTree::Name(name) => self.bind(&name.ident),
-            syn::UseTree::Rename(rename) => self.bind(&rename.rename),
-            syn::UseTree::Group(group) => {
-                for tree in &group.items {
-                    self.use_tree(tree, last);
-                }
-            }
-            syn::UseTree::Glob(_) => {}
+            _ => {}
         }
     }
 
@@ -448,50 +429,19 @@ impl CaptureAnalyzer {
         }
     }
 
-    /// Binds every name a pattern introduces.
+    /// Binds every name a pattern introduces, then visits its guards, which see them.
     pub(crate) fn pat(&mut self, pat: &Pat) {
-        match pat {
-            Pat::Ident(binding) => {
-                self.bind(&binding.ident);
-                if let Some((_, sub)) = &binding.subpat {
-                    self.pat(sub);
-                }
+        struct Guards<'a>(&'a mut CaptureAnalyzer);
+        impl<'ast> Visit<'ast> for Guards<'_> {
+            fn visit_pat_guard(&mut self, guarded: &'ast syn::PatGuard) {
+                self.visit_pat(&guarded.pat);
+                self.0.expr(&guarded.guard);
             }
-            Pat::Tuple(tuple) => {
-                for elem in &tuple.elems {
-                    self.pat(elem);
-                }
-            }
-            Pat::TupleStruct(tuple) => {
-                for elem in &tuple.elems {
-                    self.pat(elem);
-                }
-            }
-            Pat::Struct(record) => {
-                for field in &record.fields {
-                    self.pat(&field.pat);
-                }
-            }
-            Pat::Slice(slice) => {
-                for elem in &slice.elems {
-                    self.pat(elem);
-                }
-            }
-            Pat::Or(or) => {
-                for case in &or.cases {
-                    self.pat(case);
-                }
-            }
-            Pat::Reference(reference) => self.pat(&reference.pat),
-            Pat::Type(typed) => self.pat(&typed.pat),
-            Pat::Paren(paren) => self.pat(&paren.pat),
-            // A match guard sees the bindings of the pattern it follows.
-            Pat::Guard(guarded) => {
-                self.pat(&guarded.pat);
-                self.expr(&guarded.guard);
-            }
-            _ => {}
+
+            fn visit_expr(&mut self, _: &'ast Expr) {}
         }
+        pattern_names(pat).iter().for_each(|name: &Ident| self.bind(name));
+        Guards(self).visit_pat(pat);
     }
 
     /// Visits a macro call; `statement` when it stands as a statement, whose bindings then reach the

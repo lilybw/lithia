@@ -2,16 +2,19 @@
 // SPDX-License-Identifier: MPL-2.0
 
 //! Helpers on syn's trees that both macros share: gathering errors, spelling tokens as source writes them,
-//! unwrapping groups and parentheses, and the scans for what leaves a body, a `yield` in it and where it awaits.
+//! unwrapping groups and parentheses, the names code binds, and the scans for what leaves a body, a `yield` in it
+//! and where it awaits.
 
 use proc_macro2::{Delimiter, Spacing, TokenStream, TokenTree};
 use syn::Expr;
 
 pub mod awaits;
+pub mod bound;
 pub mod exits;
 pub mod yields;
 
 pub use awaits::awaits;
+pub use bound::{imported_names, pattern_names};
 pub use exits::{ExitScan, never_completes, visit_as_code};
 pub use yields::{YieldScan, refuse_yield};
 
