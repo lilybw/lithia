@@ -19,16 +19,14 @@ use crate::engine::graph::ids::{NodeId, RunId, Stamp};
 use crate::engine::graph::keyed::{self, KeyedSet};
 use crate::engine::graph::lineage::Lineage;
 use crate::engine::graph::node::{NodeRef, WeakNodeRef};
-use crate::engine::graph::parts::OptionalPart;
 use crate::engine::graph::propagation_window::{PropagationWindow, PropagationWindows};
 use crate::engine::graph::scheduling::entries::{OpenEntriesByPropagationWindow, OpenEntry, RunReason};
 use crate::engine::graph::scheduling::run_slot::{RunSlot, ServedList, ServedPropagationWindow};
 use crate::engine::graph::scheduling::subscribers::Subscribers;
 use crate::engine::graph::scheduling::waves::UnframedWaves;
 
-/// Scheduler state of one node, guarded by its scheduling lock; it ends in its run state, `R`: `SchedulingState` as the
-/// engine reaches it (spec §7, §11.4).
-pub(crate) struct SchedulingStateRecord<R: ?Sized> {
+/// Scheduler state of one node, guarded by its scheduling lock (spec §7, §11.4).
+pub(crate) struct SchedulingState {
     /// A run task was spawned and has not started yet.
     pub(crate) queued: bool,
     /// Created, but its creation has not been delivered yet.
@@ -56,12 +54,9 @@ pub(crate) struct SchedulingStateRecord<R: ?Sized> {
     pub(crate) owed_to_trial: u8,
     /// Its writer edges count on its targets: set once it registered as their writer.
     pub(crate) registered: bool,
-    /// Its run state, for a node with a body.
-    pub(crate) run_part: R,
+    /// Its run state, for a node with a body, made with the node.
+    pub(crate) run_state: Option<Box<RunSchedule>>,
 }
-
-/// A node's scheduling state, whatever its parts, as the engine reaches it.
-pub(crate) type SchedulingState = SchedulingStateRecord<dyn OptionalPart<RunSchedule>>;
 
 /// The run state of a node with a body: its open entries, the run in flight and the propagation windows it owes (spec
 /// §7, §11.4).
@@ -202,12 +197,13 @@ impl Drop for SchedulingLockGuard<'_> {
     }
 }
 
-impl<R> SchedulingStateRecord<R> {
-    /// A node's scheduling state, ending in its run state.
-    pub(crate) fn new(creation_undelivered: bool, run_part: R) -> SchedulingStateRecord<R> {
-        SchedulingStateRecord {
+impl SchedulingState {
+    /// A node's scheduling state, with a run state if it has a body: its creation is then undelivered, and it is seeded
+    /// once that is delivered (spec §11.4 step 7).
+    pub(crate) fn new(has_body: bool) -> SchedulingState {
+        SchedulingState {
             queued: false,
-            creation_undelivered,
+            creation_undelivered: has_body,
             subscribers: Subscribers::new(),
             trace: crate::testing::trace::Trace::new(),
             creations: None,
@@ -219,7 +215,7 @@ impl<R> SchedulingStateRecord<R> {
             claim: None,
             owed_to_trial: 0,
             registered: false,
-            run_part,
+            run_state: has_body.then(|| Box::new(RunSchedule::new())),
         }
     }
 }
@@ -257,26 +253,26 @@ impl SchedulingState {
     /// A node's scheduling state with a run part, as a derived node's, on its own.
     #[cfg(test)]
     pub(crate) fn with_run_state() -> Box<SchedulingState> {
-        Box::new(SchedulingStateRecord::new(false, crate::engine::graph::parts::PartPresent(RunSchedule::new())))
+        Box::new(SchedulingState { creation_undelivered: false, ..SchedulingState::new(true) })
     }
 
     /// Its run state, for a node with a body.
     #[inline]
     pub(crate) fn run_state(&self) -> Option<&RunSchedule> {
-        self.run_part.get()
+        self.run_state.as_deref()
     }
 
     /// Its run state, for a node with a body, to change.
     #[inline]
     pub(crate) fn run_state_mut(&mut self) -> Option<&mut RunSchedule> {
-        self.run_part.get_mut()
+        self.run_state.as_deref_mut()
     }
 
     /// Its run state, where only a node with a body can be: framed, seeded or running (`write.rs`, `deliver.rs`).
     #[inline]
     #[track_caller]
     pub(crate) fn body_run_state(&mut self) -> &mut RunSchedule {
-        match self.run_part.get_mut() {
+        match self.run_state.as_deref_mut() {
             Some(runs) => runs,
             None => unreachable!("lithia: a node without a body has no run state"),
         }

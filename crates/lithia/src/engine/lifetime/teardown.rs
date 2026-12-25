@@ -66,7 +66,7 @@ impl<T: ?Sized + HeaderTail> Drop for HeaderRecord<T> {
             diag::freed_before_first_run(self.site);
         }
         let detached: Detached = detach(self);
-        let sched: &mut SchedulingState = self.parts.sched_mut();
+        let sched: &mut SchedulingState = self.scheduling.get_mut();
         let mut tokens: PropagationWindowTokens = PropagationWindowTokens::new();
         if let Some(runs) = sched.run_state_mut() {
             for (_, entry) in std::mem::take(&mut runs.entries) {

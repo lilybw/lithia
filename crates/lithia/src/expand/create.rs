@@ -24,7 +24,7 @@ use crate::engine::graph::parts::{
     BodyAndValue, BodyPart, ChromaPart, InputEdges, InputsPart, KeyAndCapturedInputs, NamedOutputs, NoBody, NoInputs,
     NoOutputs, OptionalPart, OutputsPart, PartsMadeOf, chroma,
 };
-use crate::engine::graph::scheduling::{RunSchedule, SchedulingLockGuard};
+use crate::engine::graph::scheduling::SchedulingLockGuard;
 use crate::engine::graph::scope::Scope;
 use crate::engine::graph::sub_nodes::SubNodeStamps;
 use crate::engine::lifetime::handles::{HandleAnchoring, SharedLease};
@@ -96,7 +96,7 @@ where
     Body: BodyPart<Value = K>,
     Key: KeyOption,
 {
-    let has_body: bool = <Body::RunState as OptionalPart<RunSchedule>>::is_present();
+    let has_body: bool = Body::HAS_BODY;
     debug_assert_eq!(
         <Outputs as OptionalPart<NamedOutputs>>::is_present(),
         !outputs.is_empty(),

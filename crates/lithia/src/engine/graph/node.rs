@@ -670,8 +670,8 @@ mod tests {
     #[ignore = "prints sizes; asserts nothing"]
     fn record_sizes() {
         use crate::engine::graph::header::{CreatedInRun, Sustainers};
-        use crate::engine::graph::parts::{AsyncBlock, PartAbsent, PartPresent};
-        use crate::engine::graph::scheduling::{CreatorState, RunSchedule, SchedulingStateRecord};
+        use crate::engine::graph::parts::AsyncBlock;
+        use crate::engine::graph::scheduling::{CreatorState, RunSchedule, SchedulingState};
         let arc: usize = 2 * size_of::<usize>();
         println!(
             "plain source {} (+{arc})",
@@ -689,11 +689,7 @@ mod tests {
             "async derived {} (+{arc})",
             size_of::<Node<chroma::Async, InputEdges, NoOutputs, BodyAndValue<u64>, NotKeyed>>()
         );
-        println!("SchedRecord<PartAbsent> {}", size_of::<SchedulingStateRecord<PartAbsent>>());
-        println!(
-            "SchedRecord<PartPresent<RunSchedule>> {}",
-            size_of::<SchedulingStateRecord<PartPresent<RunSchedule>>>()
-        );
+        println!("SchedulingState {}", size_of::<SchedulingState>());
         println!("RunSchedule {}", size_of::<RunSchedule>());
         println!("Inputs {}", size_of::<InputEdges>());
         println!("AsyncBlock {}", size_of::<AsyncBlock>());

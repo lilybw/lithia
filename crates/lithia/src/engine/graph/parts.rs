@@ -15,7 +15,6 @@ use crate::engine::graph::ids::{AtomicBitsCell, NodeId, Stamp};
 use crate::engine::graph::keyed::{self, Key};
 use crate::engine::graph::node::{BodyAndComparator, BodySlot, Node, Parents, TypedNodeRef, WeakNodeRef};
 use crate::engine::graph::outputs::OutputCells;
-use crate::engine::graph::scheduling::{RunSchedule, SchedulingState, SchedulingStateRecord};
 use crate::engine::lifetime::drops;
 use crate::engine::lifetime::handles::SharedLease;
 use crate::engine::sync::{Mutex, MutexGuard};
@@ -239,8 +238,8 @@ pub(crate) struct NoBody<K: NodeValue> {
 /// A node's body, `Body<K>` or `NoBody<K>`, and its value type. `fn value<B: BodyPart>(b: &B) -> bool { … }`
 pub(crate) trait BodyPart: Send + Sync + 'static {
     type Value: NodeValue;
-    /// Its run state: only a node with a body runs.
-    type RunState: OptionalPart<RunSchedule>;
+    /// Whether it has code: only a node with a body runs, and has a run state.
+    const HAS_BODY: bool;
     /// The nodes its body may write: only a node with a body writes (spec §7.4).
     type WriteTargets: OptionalPart<WriteTargets> + Sync;
     fn new(value: Self::Value, body: BodySlot<Self::Value>, equals: Option<Equals<Self::Value>>) -> Self;
@@ -268,7 +267,7 @@ fn adopt_into<K: NodeValue>(current: &mut Option<Equals<K>>, equals: Option<Equa
 
 impl<K: NodeValue> BodyPart for BodyAndValue<K> {
     type Value = K;
-    type RunState = PartPresent<RunSchedule>;
+    const HAS_BODY: bool = true;
     type WriteTargets = PartPresent<WriteTargets>;
 
     #[inline]
@@ -303,7 +302,7 @@ impl<K: NodeValue> BodyPart for BodyAndValue<K> {
 
 impl<K: NodeValue> BodyPart for NoBody<K> {
     type Value = K;
-    type RunState = PartAbsent;
+    const HAS_BODY: bool = false;
     type WriteTargets = PartAbsent;
 
     #[inline]
@@ -367,7 +366,7 @@ pub(crate) struct AsyncBlock {
 }
 
 /// The parts that end a node's header, one parameter per part of `node!`'s syntax, with the parts that follow from
-/// them, its scheduling lock last (spec §4.5, §5, §11.4 step 1).
+/// them (spec §4.5, §5).
 pub(crate) struct HeaderParts<
     Chroma: ChromaPart,
     Inputs: InputsPart,
@@ -382,14 +381,10 @@ pub(crate) struct HeaderParts<
     pub(crate) block: Chroma::Block<Inputs>,
     /// Its value, its comparator and the code it runs, if it has a body.
     pub(crate) body: Body,
-    /// The node's scheduling lock, whose state ends in its run state.
-    pub(crate) scheduling: Mutex<SchedulingStateRecord<Body::RunState>>,
 }
 
 /// The parts that end a header, whichever they are: what `Header` reaches them through.
 pub(crate) trait HeaderTail: Send + Sync + 'static {
-    fn scheduling(&self) -> &Mutex<SchedulingState>;
-    fn sched_mut(&mut self) -> &mut SchedulingState;
     /// Its edges to its parents, for a node with inputs.
     fn inputs(&self) -> Option<&InputEdges>;
     /// Whether it has a body, which runs: a node without one is a plain source.
@@ -414,28 +409,18 @@ impl<Chroma: ChromaPart, Inputs: InputsPart, Outputs: OutputsPart, Body: BodyPar
     for HeaderParts<Chroma, Inputs, Outputs, Body, Keyed>
 {
     #[inline]
-    fn scheduling(&self) -> &Mutex<SchedulingState> {
-        &self.scheduling
-    }
-
-    #[inline]
-    fn sched_mut(&mut self) -> &mut SchedulingState {
-        self.scheduling.get_mut()
-    }
-
-    #[inline]
     fn inputs(&self) -> Option<&InputEdges> {
         self.inputs.get()
     }
 
     #[inline]
     fn has_body(&self) -> bool {
-        <Body::RunState as OptionalPart<RunSchedule>>::is_present()
+        Body::HAS_BODY
     }
 
     #[inline]
     fn body_is_sync(&self) -> bool {
-        Chroma::SYNC && <Body::RunState as OptionalPart<RunSchedule>>::is_present()
+        Chroma::SYNC && Body::HAS_BODY
     }
 
     #[inline]
@@ -514,8 +499,6 @@ impl<Chroma: ChromaPart, Inputs: InputsPart, Outputs: OutputsPart, Body: BodyPar
         let PartsMadeOf { value, body, equals, inputs, outputs, write_targets, lease, keyed }: PartsMadeOf<
             Body::Value,
         > = made;
-        // A node with a body is seeded once its creation is delivered (spec §11.4 step 7).
-        let creation_undelivered: bool = <Body::RunState as OptionalPart<RunSchedule>>::is_present();
         debug_assert!(
             <Body::WriteTargets as OptionalPart<WriteTargets>>::is_present() || write_targets.is_empty(),
             "lithia: write targets for a node without a body"
@@ -531,10 +514,6 @@ impl<Chroma: ChromaPart, Inputs: InputsPart, Outputs: OutputsPart, Body: BodyPar
             write_targets: OptionalPart::made(|| WriteTargets(write_targets)),
             block: OptionalPart::made(|| AsyncBlock { lease: Mutex::new(lease) }),
             body: Body::new(value, body, equals),
-            scheduling: Mutex::new(SchedulingStateRecord::new(
-                creation_undelivered,
-                OptionalPart::made(RunSchedule::new),
-            )),
         };
         let node: Arc<Self> = Arc::new(HeaderRecord::new(init, parts));
         node

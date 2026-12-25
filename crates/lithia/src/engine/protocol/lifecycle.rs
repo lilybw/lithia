@@ -720,7 +720,7 @@ mod tests {
 
         fn wake_by_ref(self: &Arc<Self>) {
             self.wakes.fetch_add(1, Ordering::SeqCst);
-            if self.node.header().parts.scheduling().is_locked() {
+            if self.node.header().scheduling.is_locked() {
                 self.locked.fetch_add(1, Ordering::SeqCst);
             }
             if self.node.header().write_lock.is_locked() {

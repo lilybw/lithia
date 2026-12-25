@@ -38,8 +38,8 @@ pub(crate) mod phase {
     pub(crate) const STABILIZED_PENDING: u32 = 16;
 }
 
-/// A node: its type-independent part, ending in the parts of its syntax, `T`: `HeaderParts` as it is made, and `dyn
-/// AnyNode` as the engine reaches it, through `Header`, where every field but `parts` is read in place (spec §5).
+/// A node: its type-independent part, then the parts of its syntax, `T`: `HeaderParts` as it is made, and `dyn AnyNode`
+/// as the engine reaches it, through `Header`, where every field but `parts` is read in place (spec §5).
 pub(crate) struct HeaderRecord<T: ?Sized + HeaderTail> {
     pub(crate) id: NodeId,
     pub(crate) site: &'static Site,
@@ -79,7 +79,9 @@ pub(crate) struct HeaderRecord<T: ?Sized + HeaderTail> {
     pub(crate) lifetime: Sustainers,
     /// What its diagnostics track (spec §12).
     pub(crate) diag: crate::engine::diag::DiagState,
-    /// The parts of its syntax, ending in its scheduling lock (spec §11.4 step 1).
+    /// Its scheduling lock (spec §11.4 step 1).
+    pub(crate) scheduling: Mutex<SchedulingState>,
+    /// The parts of its syntax.
     pub(crate) parts: T,
 }
 
@@ -252,18 +254,13 @@ impl<T: HeaderTail> HeaderRecord<T> {
                 writing_nodes: Mutex::new(None),
             },
             diag: crate::engine::diag::DiagState::new(warn_first_run),
+            scheduling: Mutex::new(SchedulingState::new(pending)),
             parts,
         }
     }
 }
 
 impl Header {
-    /// The node's scheduling state's lock.
-    #[inline]
-    fn scheduling(&self) -> &Mutex<SchedulingState> {
-        self.parts.scheduling()
-    }
-
     /// Its edges to its parents, for a node with inputs: a derived node.
     #[inline]
     pub(crate) fn inputs(&self) -> Option<&InputEdges> {
@@ -476,7 +473,7 @@ impl Header {
 
     /// Takes the node's scheduling lock (spec §11.4, step 1).
     pub(crate) fn lock_scheduling(&self) -> SchedulingLockGuard<'_> {
-        SchedulingLockGuard::new(self.scheduling().lock())
+        SchedulingLockGuard::new(self.scheduling.lock())
     }
 
     /// Records a failure as the node's error and enters `Failed`.
