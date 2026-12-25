@@ -21,7 +21,7 @@ def record(tool: list[str], option: str, target: Path, program: list[str], lock:
         raise RuntimeError(f"{failure}:\n{done.stderr[-1500:]}")
 
 
-def fixed(binary: Path, case: str, n: int, out: Path) -> list[str]:
+def runner_command(binary: Path, case: str, n: int, out: Path) -> list[str]:
     """The runner's command for `n` iterations of `case` on one CPU, its results beside the records in `out`."""
     return [str(binary), "--only", "lithia", "--cpus", "1", "--case", case, "--fixed", str(n),
             "--out", str(out / "results")]

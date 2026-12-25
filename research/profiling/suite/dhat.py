@@ -9,7 +9,7 @@ from collections import defaultdict
 from pathlib import Path
 
 from .config import counts
-from .valgrind import fixed, record
+from .valgrind import record, runner_command
 
 TOOL: list[str] = ["--tool=dhat"]
 
@@ -22,7 +22,7 @@ PLUMBING: str = (r"alloc::|__rust_|__rdl_|malloc|calloc|realloc|<alloc::|core::p
 def run(binary: Path, case: str, out: Path, lock: Path | None) -> None:
     """Writes OUT/<case>-<n>.dhat for the short and the long count, unless already there."""
     for n in counts(case):
-        record(TOOL, "dhat-out-file", out / f"{case}-{n}.dhat", fixed(binary, case, n, out), lock,
+        record(TOOL, "dhat-out-file", out / f"{case}-{n}.dhat", runner_command(binary, case, n, out), lock,
                f"DHAT failed on {case}")
 
 

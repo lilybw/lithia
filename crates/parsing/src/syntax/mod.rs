@@ -11,12 +11,12 @@ use syn::punctuated::Punctuated;
 use syn::{Expr, ExprPath, Ident, PathSegment, Token};
 
 pub mod awaits;
-pub mod bound;
+pub mod bound_names;
 pub mod exits;
 pub mod yields;
 
 pub use awaits::awaits;
-pub use bound::{imported_names, pattern_names};
+pub use bound_names::{imported_names, pattern_names};
 pub use exits::{ExitScan, never_completes, visit_as_code};
 pub use yields::{YieldScan, refuse_yield};
 

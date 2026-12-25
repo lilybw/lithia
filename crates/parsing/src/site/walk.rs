@@ -649,7 +649,9 @@ impl Walker {
                 (&item.attrs, (name != "_").then_some((name, kind("crate"))))
             }
             Item::Use(item) => {
-                let imported = |(name, path): (&'item Ident, String)| (name, Declaration::Import(path));
+                let imported = |(name, path): (&'item Ident, String)| -> (&'item Ident, Declaration) {
+                    (name, Declaration::Import(path))
+                };
                 names.extend(imported_names(item).into_iter().map(imported));
                 (&item.attrs, None)
             }

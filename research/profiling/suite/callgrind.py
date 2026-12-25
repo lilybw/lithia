@@ -17,7 +17,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from .config import FILE_PHASES, KINDS, PHASES, SHORTEN, counts
-from .valgrind import fixed, record
+from .valgrind import record, runner_command
 
 # Per site: instructions, L1 misses, last-level misses, mispredicted branches, locked instructions.
 EVENTS: list[str] = ["instructions", "l1_misses", "last_level_misses", "mispredicted", "locked"]
@@ -27,7 +27,7 @@ TOOL: list[str] = ["--tool=callgrind", "--cache-sim=yes", "--branch-sim=yes", "-
 def run(binary: Path, case: str, out: Path, lock: Path | None) -> None:
     """Writes OUT/<case>-<n>.cg for the short and the long count, unless already there."""
     for n in counts(case):
-        record(TOOL, "callgrind-out-file", out / f"{case}-{n}.cg", fixed(binary, case, n, out), lock,
+        record(TOOL, "callgrind-out-file", out / f"{case}-{n}.cg", runner_command(binary, case, n, out), lock,
                f"callgrind failed on {case}")
 
 
