@@ -190,30 +190,23 @@ pub(crate) fn drain(work: AfterUnlock) {
 
 /// Like `drain`, but hands the token closes back to the caller.
 pub(crate) fn drain_returning_tokens(mut work: AfterUnlock) -> PropagationWindowTokens {
-    // Most steps leave most parts empty; each runs only if it holds something, in the order below
-    // (spec §11.4, step 1), so an empty step costs a few tests.
-    if !work.releases.is_empty() {
-        // In the order gathered: the releases a batch adds form the next batch.
-        let mut batch: Vec<Release> = Vec::new();
-        while !work.releases.is_empty() {
-            std::mem::swap(&mut batch, &mut work.releases);
-            for Release { from, readers, window, carry, since, writers, origin, uncounted } in batch.drain(..) {
-                let carry: Carry<'_> = Carry { stamp: carry, since, uncounted: uncounted.as_ref() };
-                release_children(from.header(), readers, window, carry, &writers, origin, &mut work);
-                work.drop_after_unlock(from);
-            }
+    // Most steps leave most parts empty; the parts are carried out in the order below (spec §11.4, step 1).
+    // Releases in the order gathered: those a batch adds form the next batch.
+    let mut batch: Vec<Release> = Vec::new();
+    while !work.releases.is_empty() {
+        std::mem::swap(&mut batch, &mut work.releases);
+        for Release { from, readers, window, carry, since, writers, origin, uncounted } in batch.drain(..) {
+            let carry: Carry<'_> = Carry { stamp: carry, since, uncounted: uncounted.as_ref() };
+            release_children(from.header(), readers, window, carry, &writers, origin, &mut work);
+            work.drop_after_unlock(from);
         }
     }
-    if !work.diags.is_empty() {
-        for diag in std::mem::take(&mut work.diags) {
-            diag.emit();
-        }
+    for diag in std::mem::take(&mut work.diags) {
+        diag.emit();
     }
-    if !work.cut_reruns.is_empty() {
-        for rerun in std::mem::take(&mut work.cut_reruns) {
-            if let Some(window) = rerun.window.upgrade() {
-                window.add_settle_hook(Box::new(move || rerun_cut(rerun)));
-            }
+    for rerun in std::mem::take(&mut work.cut_reruns) {
+        if let Some(window) = rerun.window.upgrade() {
+            window.add_settle_hook(Box::new(move || rerun_cut(rerun)));
         }
     }
     if !(work.drop_after_unlock.is_empty() && work.released.is_empty()) {
@@ -223,32 +216,26 @@ pub(crate) fn drain_returning_tokens(mut work: AfterUnlock) -> PropagationWindow
         drop(std::mem::take(&mut work.drop_after_unlock));
         crate::engine::lifetime::support::edges::release_generation(std::mem::take(&mut work.released));
     }
-    if !(work.spawns.is_empty() && work.resumes.is_empty()) {
-        let mut spawns: Spawns = std::mem::take(&mut work.spawns);
-        for weak in std::mem::take(&mut work.resumes) {
-            if let Some(node) = weak.upgrade()
-                && queue_if_runnable(&node)
-            {
-                spawns.push(node);
-            }
-        }
-        if spawns.len() > 1 {
-            spawns.sort_by_key(|node: &NodeRef| node.header().id);
-            spawns.dedup_by_key(|node: &mut NodeRef| node.header().id);
-        }
-        if !spawns.is_empty() {
-            crate::engine::exec::fast_path::dispatch(spawns);
+    let mut spawns: Spawns = std::mem::take(&mut work.spawns);
+    for weak in std::mem::take(&mut work.resumes) {
+        if let Some(node) = weak.upgrade()
+            && queue_if_runnable(&node)
+        {
+            spawns.push(node);
         }
     }
-    if !work.stabilized.is_empty() {
-        for stamps in std::mem::take(&mut work.stabilized) {
-            stamps.wake();
-        }
+    if spawns.len() > 1 {
+        spawns.sort_by_key(|node: &NodeRef| node.header().id);
+        spawns.dedup_by_key(|node: &mut NodeRef| node.header().id);
     }
-    if !work.wakes.is_empty() {
-        for run in std::mem::take(&mut work.wakes) {
-            run.wake();
-        }
+    if !spawns.is_empty() {
+        crate::engine::exec::fast_path::dispatch(spawns);
+    }
+    for stamps in std::mem::take(&mut work.stabilized) {
+        stamps.wake();
+    }
+    for run in std::mem::take(&mut work.wakes) {
+        run.wake();
     }
     let closes: PropagationWindowTokens = std::mem::take(&mut work.closes);
     progress::bump();
