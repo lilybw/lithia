@@ -95,13 +95,14 @@ pub(crate) struct TokenPath {
     pub(crate) next: usize,
 }
 
-/// The path that starts at `at` in `trees`, whatever comes before it; `None` where a segment is no identifier.
+/// The path that starts at `at` in `trees`, whatever comes before it; `None` where a segment is no identifier, or a
+/// keyword no path holds, as the `return` of `return ::lithia::node!(…)`, which is no part of the path after it.
 pub(crate) fn path_at(trees: &[TokenTree], at: usize) -> Option<TokenPath> {
     let leading: bool = path_sep(trees, at);
     let mut next: usize = if leading { at + 2 } else { at };
     let mut segments: Vec<String> = Vec::new();
     loop {
-        let Some(TokenTree::Ident(segment)) = trees.get(next) else { return None };
+        let segment: &TokenTree = trees.get(next).filter(|tree: &&TokenTree| segment_ident(tree))?;
         segments.push(segment.to_string());
         next += 1;
         if !path_sep(trees, next) {

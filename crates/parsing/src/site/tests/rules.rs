@@ -377,6 +377,17 @@ fn make() {
 }
 
 #[test]
+fn a_keyword_before_a_calls_path_is_no_part_of_it() {
+    // `_ => …` is neither statements nor expressions, so these arguments are read token by token.
+    for keyword in ["return", "break", "match", "in", "else", "move", "yield"] {
+        let source: String = format!("fn make() {{\n    some! {{ _ => {keyword} ::lithia::node!(x: u32 = 1) }}\n}}\n");
+        let at: Position = first(&source, "::lithia::node!");
+        let found: Result<String, NotFound> = locate(&source, at.line, at.column).map(|site: Site| site.name());
+        assert_eq!(found, Ok("MakeNode1".to_owned()), "after `{keyword}`");
+    }
+}
+
+#[test]
 fn a_file_syn_cannot_read_says_what_and_where() {
     // A guard pattern, which rustc may read where syn does not: every call of the file falls back (spec §4.3).
     let source: &str = "fn make() {\n    let a = node!(1u32);\n    match a { (b if b > 0) | 0 => {} }\n}\n";

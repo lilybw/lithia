@@ -1948,6 +1948,13 @@ MUTATIONS: list[Mutation] = [
         "        }\n        self.mac_arguments(mac);\n        if !statement {\n",
         "macro", "a_let_in_a_macros_arguments_binds_inside_them_alone",
     ),
+    Mutation(
+        "N113", "A keyword before a call's path read as its first segment, so `return ::lithia::node!(…)` in a macro "
+        "no parser reads is no site (spec §4.3)", "crates/parsing/src/macros.rs",
+        "        let segment: &TokenTree = trees.get(next).filter(|tree: &&TokenTree| segment_ident(tree))?;\n",
+        "        let segment: &TokenTree = trees.get(next).filter(|tree: &&TokenTree| matches!(tree, TokenTree::Ident(_)))?;\n",
+        "parsing", "a_keyword_before_a_calls_path_is_no_part_of_it",
+    ),
 ]
 
 SUITES: dict[str, list[str]] = {
