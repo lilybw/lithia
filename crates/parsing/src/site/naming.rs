@@ -4,13 +4,12 @@
 //! The naming rule: which item and binding name a site, the name they give, and which names collide.
 
 use std::collections::HashMap;
+use std::sync::Arc;
 
 use syn::ext::IdentExt;
-use syn::{
-    Expr, GenericArgument, ItemImpl, Lit, Pat, PatIdent, PatType, Path, PathArguments, Stmt, Type, TypeParamBound,
-};
+use syn::{Expr, GenericArgument, ItemImpl, Lit, Path, PathArguments, Stmt, Type, TypeParamBound};
 
-use super::{CollidingSite, Collision, Declared, Local, Position, Site, SiteBinding};
+use super::{CollidingSite, Collision, Declared, FileSites, Local, Position, Site, SiteBinding};
 use crate::input::NodeInput;
 use crate::macros::is_node_macro;
 use crate::names;
@@ -53,18 +52,6 @@ pub(super) const LET: &str = "`let`";
 
 /// How a message names what names the type of a site its function returns, after "whose".
 const RETURN: &str = "function's return type";
-
-/// The identifier a `let` binds and its annotation, where its pattern is `x` or `mut x`.
-pub(super) fn binding(pat: &Pat) -> Option<(String, Option<&Type>)> {
-    let (pat, ty): (&Pat, Option<&Type>) = match pat {
-        Pat::Type(PatType { pat, ty, .. }) => (pat, Some(ty)),
-        other => (other, None),
-    };
-    match pat {
-        Pat::Ident(PatIdent { by_ref: None, subpat: None, ident, .. }) => Some((ident.unraw().to_string(), ty)),
-        _ => None,
-    }
-}
 
 /// The name an annotation gives its site: a bare identifier other than `Self`, `self`, `super` and `crate`, which name
 /// no type of their own, with no path or generics; a raw one names its type raw, `r#match` (spec §4.3).
@@ -644,22 +631,9 @@ impl Naming {
         // macro writes), and a call whose tokens differ from the site's (`include!`, a doctest's
         // shifted lines, a macro around the call that rewrote its tokens). Only the last is an error,
         // and only at a named site, whose type would otherwise go unbuilt while its `let` names it.
-        let looked: Option<(std::sync::Arc<super::FileSites>, super::Position)> =
-            file.and_then(|file: &std::path::Path| {
-                super::sites_of(file, line, column, super::SoughtCall::Node(tokens)).ok()
-            });
-        let found: Option<Site> =
-            looked.as_ref().and_then(|(sites, at): &(std::sync::Arc<super::FileSites>, super::Position)| {
-                sites.locate(at.line, at.column).ok()
-            });
-        if let (Some((sites, _)), None) = (&looked, &found)
-            && let Some((name, in_macro)) = sites.in_macro(line, column)
-        {
-            return Err(Mismatch { name, in_macro: Some(in_macro), returned: false });
-        }
-        match (looked, found) {
-            (Some((sites, _)), Some(site)) if site.written_as(tokens) => Ok(Naming::of_in(file, &sites, &site)),
-            (Some(_), Some(Site { named: Some(name), sub_graph: true, binding, .. })) => {
+        match sought_site(file, line, column, tokens)? {
+            Some((sites, site)) if site.written_as(tokens) => Ok(Naming::of_in(file, &sites, &site)),
+            Some((_, Site { named: Some(name), sub_graph: true, binding, .. })) => {
                 Err(Mismatch { name, in_macro: None, returned: matches!(binding, SiteBinding::Returned) })
             }
             _ => Ok(Naming::fallback(line, column)),
@@ -676,21 +650,28 @@ impl Naming {
         column: usize,
         tokens: &str,
     ) -> Result<Naming, Mismatch> {
-        let looked: Option<(std::sync::Arc<super::FileSites>, super::Position)> =
-            file.and_then(|file: &std::path::Path| {
-                super::sites_of(file, line, column, super::SoughtCall::Node(tokens)).ok()
-            });
-        let Some((sites, at)) = looked else { return Ok(Naming::fallback(line, column)) };
-        let Ok(site) = sites.locate(at.line, at.column) else {
-            return match sites.in_macro(line, column) {
-                Some((name, in_macro)) => Err(Mismatch { name, in_macro: Some(in_macro), returned: false }),
-                None => Ok(Naming::fallback(line, column)),
-            };
-        };
-        if site.sub_graph || !site.written_as(tokens) {
-            return Ok(Naming::fallback(line, column));
+        match sought_site(file, line, column, tokens)? {
+            Some((sites, site)) if !site.sub_graph && site.written_as(tokens) => Ok(Naming::of_in(file, &sites, &site)),
+            _ => Ok(Naming::fallback(line, column)),
         }
-        Ok(Naming::of_in(file, &sites, &site))
+    }
+}
+
+/// The site a call at `line` and `column` of `file` stands at, with its file's sites; `None` where no call of the
+/// file starts there, and `Mismatch` where a `macro_rules!` body writes it under a `let` that names a type.
+fn sought_site(
+    file: Option<&std::path::Path>,
+    line: usize,
+    column: usize,
+    tokens: &str,
+) -> Result<Option<(Arc<FileSites>, Site)>, Mismatch> {
+    let looked: Option<(Arc<FileSites>, Position)> = file
+        .and_then(|file: &std::path::Path| super::sites_of(file, line, column, super::SoughtCall::Node(tokens)).ok());
+    let Some((sites, at)) = looked else { return Ok(None) };
+    match (sites.locate(at.line, at.column), sites.in_macro(line, column)) {
+        (Ok(site), _) => Ok(Some((sites, site))),
+        (Err(_), Some((name, in_macro))) => Err(Mismatch { name, in_macro: Some(in_macro), returned: false }),
+        (Err(_), None) => Ok(None),
     }
 }
 

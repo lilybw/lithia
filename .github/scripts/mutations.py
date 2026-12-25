@@ -998,8 +998,8 @@ MUTATIONS: list[Mutation] = [
     Mutation(
         "N39", "A named `let` in a `macro_rules!` body not reported, so its call falls back unnamed",
         "crates/parsing/src/site/naming.rs",
-        "            && let Some((name, in_macro)) = sites.in_macro(line, column)\n        {\n            return Err(",
-        "            && let Some((name, in_macro)) = None::<(String, String)>\n        {\n            return Err(",
+        "match (sites.locate(at.line, at.column), sites.in_macro(line, column)) {",
+        "match (sites.locate(at.line, at.column), None::<(String, String)>) {",
         "parsing", "a_named_let_in_a_macro_rules_body_names_no_site_and_says_where_it_stands",
     ),
     Mutation(
@@ -1068,8 +1068,8 @@ MUTATIONS: list[Mutation] = [
     Mutation(
         "N49", "An unnamed leaf named by its position, not its site, so its name and node path move with the lines above it",
         "crates/parsing/src/site/naming.rs",
-        "        if site.sub_graph || !site.written_as(tokens) {\n",
-        "        if site.sub_graph || site.named.is_none() || !site.written_as(tokens) {\n",
+        "            Some((sites, site)) if !site.sub_graph && site.written_as(tokens) => ",
+        "            Some((sites, site)) if !site.sub_graph && site.named.is_some() && site.written_as(tokens) => ",
         "parsing", "a_leaf_is_named_by_its_site_and_typed_only_where_its_let_names_it",
     ),
     Mutation(

@@ -908,7 +908,7 @@ impl<'ast> Visit<'ast> for Walker {
     fn visit_local(&mut self, local: &'ast syn::Local) {
         let mut pending: bool = false;
         if let Some(init) = &local.init
-            && let Some((name, ty)) = naming::binding(&local.pat)
+            && let Some((ident, ty)) = bindings::simple(&local.pat)
         {
             let named: Option<String> = ty.and_then(naming::named_type);
             let positions: Vec<Position> = match &*init.expr {
@@ -920,7 +920,7 @@ impl<'ast> Visit<'ast> for Walker {
                 _ => Vec::new(),
             };
             if !positions.is_empty() {
-                self.bound.push(Pending { positions, name: Some(name), named, head: None });
+                self.bound.push(Pending { positions, name: Some(ident.unraw().to_string()), named, head: None });
                 pending = true;
             }
         }
