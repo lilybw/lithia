@@ -41,6 +41,15 @@ class Mutation:
     caught: bool = True
     # Further replacements in the same file, for a rule its code states in two places, made after (old, new).
     more: tuple[tuple[str, str], ...] = ()
+    # Replacements in other files, each (file, old, new), for a rule several places keep between them.
+    elsewhere: tuple[tuple[str, str, str], ...] = ()
+
+    def edits(self) -> dict[str, list[tuple[str, str]]]:
+        """Every replacement the mutation makes, by file."""
+        by_file: dict[str, list[tuple[str, str]]] = {self.file: [(self.old, self.new), *self.more]}
+        for file, old, new in self.elsewhere:
+            by_file.setdefault(file, []).append((old, new))
+        return by_file
 
 
 MUTATIONS: list[Mutation] = [
@@ -223,6 +232,27 @@ MUTATIONS: list[Mutation] = [
         "        if header.is_async_source() && !(node.has_unstarted_block() && current == rerun.run_at_cut) {\n",
         "        if header.is_async_source() && !node.has_unstarted_block() {\n",
         "lib", "a_cut_rerun_that_comes_once_its_block_was_replaced_starts_nothing_and_leaves_nothing",
+    ),
+    Mutation(
+        "K15", "What a cut rerun leaves alone tied to no run: left whatever the block has done since, kept when a "
+        "refresh overtakes it, and taken by the next run to start, whose writes there are lost (K11 to K13 together)",
+        "crates/lithia/src/engine/protocol/propagate.rs",
+        "        if header.is_async_source() && !(node.has_unstarted_block() && current == rerun.run_at_cut) {\n"
+        "            return;\n",
+        "        if false {\n            return;\n",
+        "loom", "a_block_started_as_the_propagation_window_that_refused_it_settles_costs_the_next_block_no_write",
+        elsewhere=(
+            (
+                "crates/lithia/src/engine/protocol/lifecycle.rs",
+                "            .map(|creations: &mut CreatorState| creations.cut_rerun_windows.take_overtaken(current));\n",
+                "            .map(|_: &mut CreatorState| Vec::new());\n        let _ = current;\n",
+            ),
+            (
+                "crates/lithia/src/engine/graph/scheduling/mod.rs",
+                "        (std::mem::take(&mut self.windows), id.follows(self.after))\n",
+                "        (std::mem::take(&mut self.windows), id != self.after)\n",
+            ),
+        ),
     ),
     Mutation(
         "K6", "A refresh delivered after its block started superseding that block's run, whose item is lost",
@@ -1920,16 +1950,19 @@ SUITES: dict[str, list[str]] = {
 
 
 def run(mutation: Mutation, copy: Path, target: Path) -> str:
-    """Applies `mutation` in `copy`, runs its suite, restores the file; returns the outcome."""
-    path: Path = copy / mutation.file
-    original: str = path.read_text()
-    mutated: str = original
-    for old, new in ((mutation.old, mutation.new), *mutation.more):
-        if original.count(old) != 1:
-            return "STALE: the code to mutate is not found exactly once"
-        mutated = mutated.replace(old, new)
-    path.write_text(mutated)
+    """Applies `mutation` in `copy`, runs its suite, restores its files; returns the outcome."""
+    originals: dict[Path, str] = {}
+    mutated: dict[Path, str] = {}
+    for file, replacements in mutation.edits().items():
+        path: Path = copy / file
+        originals[path] = mutated[path] = path.read_text()
+        for old, new in replacements:
+            if originals[path].count(old) != 1:
+                return "STALE: the code to mutate is not found exactly once"
+            mutated[path] = mutated[path].replace(old, new)
     try:
+        for path, text in mutated.items():
+            path.write_text(text)
         loom: bool = mutation.suite == "loom"
         env: dict[str, str] = dict(os.environ)
         env["CARGO_TARGET_DIR"] = str(target / ("loom" if loom else "test"))
@@ -1948,7 +1981,8 @@ def run(mutation: Mutation, copy: Path, target: Path) -> str:
         failed: bool = proc.returncode != 0 and ("FAILED" in out or "panicked" in out)
         return "caught" if failed else "not caught" if proc.returncode == 0 else f"ERROR (exit {proc.returncode})"
     finally:
-        path.write_text(original)
+        for path, text in originals.items():
+            path.write_text(text)
 
 
 def mirror(copy: Path) -> None:
@@ -1987,11 +2021,12 @@ def stale() -> list[str]:
     seen: set[str] = set()
     found: list[str] = []
     for mutation in MUTATIONS:
-        text: str = (ROOT / mutation.file).read_text()
-        for old in (mutation.old, *(old for old, _ in mutation.more)):
-            count: int = text.count(old)
-            if count != 1:
-                found.append(f"{mutation.id}: found {count} times in {mutation.file}")
+        for file, replacements in mutation.edits().items():
+            text: str = (ROOT / file).read_text()
+            for old, _ in replacements:
+                count: int = text.count(old)
+                if count != 1:
+                    found.append(f"{mutation.id}: found {count} times in {file}")
         if mutation.id in seen:
             found.append(f"{mutation.id}: the id repeats")
         seen.add(mutation.id)

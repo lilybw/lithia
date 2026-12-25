@@ -260,3 +260,50 @@ fn a_block_refreshed_after_a_write_landed_outlives_its_writer() {
         });
     }
 }
+
+/// A creator's rerun serves its block's write, which refuses the block it refreshes, and another write, which starts
+/// it, while a worker polls: however the start and the cut rerun meet, the next block's write lands (spec §7.4, §8).
+#[test]
+fn a_block_started_as_the_propagation_window_that_refused_it_settles_costs_the_next_block_no_write() {
+    check(|| {
+        let scope: ModelScope = ModelScope::new();
+        let (written, step, creator): (SourceHandle<u32>, SourceHandle<u32>, DerivedHandle<Option<SourceHandle<u32>>>) =
+            scope.batch(|| {
+                let written: SourceHandle<u32> = node!(0);
+                let step: SourceHandle<u32> = node!(0);
+                let creator: DerivedHandle<Option<SourceHandle<u32>>> = node!(|written, step| {
+                    let _ = written.get();
+                    let number: u32 = *step.get();
+                    Some(node!(
+                        async {
+                            SuspendOnce(false).await;
+                            if *number != 1 {
+                                written.set(*number + 1);
+                            }
+                            number * 10
+                        },
+                        { key: 0u8 },
+                    ))
+                });
+                (written, step, creator)
+            });
+        // The creator's run, which queues the first block's, and that block's first poll, which suspends.
+        assert!(model::run_one() && model::run_one());
+        // Framed by the step before the block writes, the creator runs once for both propagation windows.
+        scope.batch(|| step.set(1));
+        assert!(model::run_one(), "the first block's second poll, which writes");
+        assert_eq!(*written.get(), 1);
+        let block: SourceHandle<u32> = (*creator.get()).clone().expect("block");
+        with_worker(|| {
+            scope.settle(&written);
+            scope.settle(&block);
+        });
+        assert_eq!(*block.get(), 10, "the refreshed block ran");
+        scope.batch(|| step.set(2));
+        scope.settle(&written);
+        scope.settle(&block);
+        assert_eq!(*block.get(), 20, "the next block ran");
+        assert_eq!(*written.get(), 3, "and its write landed");
+        scope.settle(&written);
+    });
+}
