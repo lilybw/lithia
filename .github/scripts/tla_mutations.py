@@ -173,7 +173,7 @@ MUTATIONS: list[SpecMutation] = [
     ),
     SpecMutation(
         "S19", "A write cancels the block's run", "Scheduling.tla",
-        r"/\ run' = IF s \in Stops /\ run[s].on THEN [run EXCEPT ![s].cx = TRUE] ELSE run", r"/\ run' = run",
+        r"/\ run' = IF Stops(s, ch) /\ run[s].on THEN [run EXCEPT ![s].cx = TRUE] ELSE run", r"/\ run' = run",
         "MCBlock", "BlocksStop",
     ),
     SpecMutation(
@@ -457,8 +457,13 @@ MUTATIONS: list[SpecMutation] = [
     ),
     SpecMutation(
         "S60", "A write to a feed's output stops nothing", "Scheduling.tla",
-        r"Stops == Blocks \ Feeds", r"Stops == Blocks",
+        r"Stops(s, ch) == s \in Blocks /\ (s \in Feeds => ch = {OwnValue})", r"Stops(s, ch) == s \in Blocks",
         "MCOutputsFeed", "FeedsRun",
+    ),
+    SpecMutation(
+        "S87", "A write to a feed's own value stops its block", "Scheduling.tla",
+        r"Stops(s, ch) == s \in Blocks /\ (s \in Feeds => ch = {OwnValue})", r"Stops(s, ch) == s \in Blocks \ Feeds",
+        "MCOutputsFeedOwn", "FeedsRun",
     ),
     SpecMutation(
         "S61", "A superseded run's items and emits are discarded", "Scheduling.tla",
@@ -599,11 +604,11 @@ MUTATIONS: list[SpecMutation] = [
     ),
     SpecMutation(
         "S84", "The protection ends after the poll's release, not as the emit commits", "Scheduling.tla",
-        r"/\ run' = [x \in Node |-> IF x \in wr /\ x \in Stops",
+        r"/\ run' = [x \in Node |-> IF x \in wr /\ x \in Blocks",
         r"""/\ run' = [x \in Node |-> IF x = n /\ (em \/ (pub /\ out = "susp")) /\ r.on /\ ~r.cx /\ r.replaced
                                      THEN LET w == \E e \in DOMAIN ent[n] : ent[n][e].rn /\ Ready(ent[n][e].w)
                                           IN [r EXCEPT !.replaced = FALSE, !.restart = @ \/ w, !.cx = @ \/ w]
-                                     ELSE IF x \in wr /\ x \in Stops""",
+                                     ELSE IF x \in wr /\ x \in Blocks""",
         "MCEmitterStarved", "EmittedPollReleases",
     ),
     SpecMutation(

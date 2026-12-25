@@ -287,8 +287,8 @@ MUTATIONS: list[Mutation] = [
     ),
     Mutation(
         "K9", "A write leaving the block it overtook before its start to run", "crates/lithia/src/engine/graph/landing.rs",
-        "            displaced.overtaken_block = code.and_then(|code: &Mutex<BodyAndComparator<K>>| code.lock().body.take());\n",
-        "            let _: Option<&Mutex<BodyAndComparator<K>>> = code;\n",
+        "        displaced.overtaken_block = code.and_then(|code: &Mutex<BodyAndComparator<K>>| code.lock().body.take());\n",
+        "        let _: Option<&Mutex<BodyAndComparator<K>>> = code;\n",
         "validation", "case_g",
     ),
     Mutation(
@@ -1419,11 +1419,11 @@ MUTATIONS: list[Mutation] = [
         "edge", "an_emit_ends_the_protection_of_a_run_that_took_over",
     ),
     Mutation(
-        "E2", "A write to a host-node's own value is a run that supersedes its body",
-        "crates/lithia/src/engine/graph/landing.rs",
-        "        if !host {\n            // A write is a run whose only item is the new value: a success",
-        "        if true {\n            // A write is a run whose only item is the new value: a success",
-        "edge", "a_write_to_a_feeds_own_value_never_stops_it",
+        "E2", "A write to a feed's own value stopping no block that has outputs (spec §3.7 rule 4, §8)",
+        "crates/lithia/src/engine/protocol/write.rs",
+        "                if node.has_body() {\n",
+        "                if node.has_body() && !node.has_outputs() {\n",
+        "edge", "a_write_to_a_feeds_own_value_stops_it_though_it_emits_its_outputs_alone",
     ),
     Mutation(
         "E3", "A macro before an emit is taken as never leaving the body",

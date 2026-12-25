@@ -141,8 +141,8 @@ pub(super) fn source_host_node<K: NodeValue, Key: KeyOption>(
     )
 }
 
-/// Creates a source host-node fed by an async block: its first run, which writes from outside
-/// never stop; pending with `init` until its first item (spec §3.7 rule 4, §8).
+/// Creates a source host-node fed by an async block: its first run, which a write to the node's own value stops;
+/// pending with `init` until its first item (spec §3.7 rule 4, §8).
 #[doc(hidden)]
 #[inline]
 pub fn source_host_async<K, F, O, Key>(

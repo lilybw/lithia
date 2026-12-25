@@ -280,22 +280,54 @@ async fn a_block_that_emits_its_node_feeds_it_until_a_write_from_outside_stops_i
     assert_eq!(*feed.get(), 100, "the block stopped, and its receiver went with it");
 }
 
-/// A feed that is a host-node: a write to its own value stops no body, as one to an output does not (spec §3.7 rule 4).
+/// A write to a feed's own value stops it with outputs as without: they keep the values they have, and a write to one
+/// of them stops nothing (spec §3.7 rule 4, §8).
 #[lithia::test]
-async fn a_write_never_stops_a_feed_of_its_own_value_that_has_outputs() {
+async fn a_write_from_outside_stops_a_feed_that_has_outputs() {
     let (tx, mut rx): (mpsc::UnboundedSender<u32>, mpsc::UnboundedReceiver<u32>) = mpsc::unbounded_channel();
-    let feed = node!((last: u32) async move {
+    let feed = node!((last: u32, never: u32) async move {
         while let Some(x) = rx.recv().await {
-            emit { node: x, last: x }
+            emit { node: x, last: x };
+            if x > 5 {
+                emit { never: x };
+            }
         }
     });
     tx.send(1).unwrap();
     until(|| *feed.node.get() == 1).await;
-    feed.node.set(100);
+    feed.last.set(50);
     lithia::flush().await;
-    assert_eq!((*feed.node.get(), *feed.last.get(), tx.is_closed()), (100, 1, false));
-    tx.send(2).unwrap();
-    until(|| *feed.node.get() == 2 && *feed.last.get() == 2).await;
+    assert_eq!(
+        (*feed.node.get(), *feed.last.get(), tx.is_closed()),
+        (1, 50, false),
+        "a write to an output stops nothing"
+    );
+    feed.node.set(100);
+    until(|| tx.is_closed()).await;
+    lithia::testing::settled(&feed).await;
+    assert_eq!((*feed.node.get(), *feed.last.get(), *feed.never.get()), (100, 50, 0));
+    let states: (State, State, State) =
+        (*feed.node.state().get(), *feed.last.node.state().get(), *feed.never.node.state().get());
+    assert_eq!(states, (State::Ready, State::Ready, State::Pending), "an output never emitted stays pending");
+}
+
+/// A write to a failed feed's own value clears its failure, its outputs' with it (spec §3.4, §3.7 rules 4, 5).
+#[lithia::test]
+async fn a_write_clears_the_failure_of_a_feed_that_has_outputs() {
+    let feed = node!((last: u32) async {
+        emit { last: 3 };
+        assert!(a_hundred() < 100, "the block fails");
+        1u32
+    });
+    lithia::testing::settled(&feed).await;
+    assert!(feed.last.node.state().get() == State::Failed && feed.last.node.error().get().is_some());
+    feed.last.set(4);
+    lithia::flush().await;
+    assert!(feed.node.state().get() == State::Failed, "a write to an output clears nothing");
+    feed.node.set(6);
+    lithia::flush().await;
+    assert!(feed.last.node.state().get() == State::Ready && feed.last.node.error().get().is_none());
+    assert_eq!((*feed.node.get(), *feed.last.get()), (6, 4));
 }
 
 #[lithia::test]

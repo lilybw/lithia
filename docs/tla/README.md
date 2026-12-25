@@ -127,9 +127,10 @@ figures it then prints for `--record`; a TLC that stops early fails, with its ex
   `FALSE` in every model but the `MCFlicker…` ones.
 - outputs (constants `Feeds`, `Unemitted` and `Items`, spec 3.7, rc.3): a node's outputs are its
   sub-nodes, so an emit is an item and a write that changes the sub-nodes it names, committed when made, or
-  refused once its run is superseded; a feed, an async source block with outputs, is written one output at
-  a time and a write stops nothing (`Stops` leaves feeds out), so the block keeps running and its later
-  items, its emits, replace what was written; a feed's poll emits once, publishing in the step of the
+  refused once its run is superseded; a feed, an async source block with outputs, is written one sub-node at
+  a time, and a write to an output stops nothing, so the block keeps running and its later items, its emits,
+  replace what was written, while one to the feed's own value, the sub-node `OwnValue` where the model names
+  it, stops the block as it stops any (`Stops`); a feed's poll emits once, publishing in the step of the
   poll; an output is pending until an item or a write first changes it, unless its node was made
   with it emitted (`Emitted`), and it takes its node's failure and disposal first (`OutState`), so a
   reader under `resilience: NONE` fails with the node through any output; with `Items`, a run notes each
@@ -138,8 +139,8 @@ figures it then prints for `--record`; a TLC that stops early fails, with its ex
   `MCOutputs…` ones.
 - emitters (constant `Emitters`, spec 3.6, 3.7 rule 2, 7.3 item 4): async nodes whose polls emit, their own value
   or outputs, and suspend, the values changed or not (`em`), and which may return one more value as they end, as a
-  body does that emits its node's value itself; an async source block among them is stopped by a write, unlike a
-  feed, and its emits after that are refused. A run that publishes nothing, a filter's, is one that changes
+  body does that emits its node's value itself; an async source block among them is stopped by a write, as a
+  feed is by one to its own value, and its emits after that are refused. A run that publishes nothing, a filter's, is one that changes
   no value (`chg`), which every body's may be. An emit is a write, committed when made, and a poll that
   emitted ends a replacement run's protection, whether its values changed or not, in the step that releases
   what it emitted, after the release (`T_Mark`, `protection_ends`). `{}` in every model but the `MCEmitter…`
@@ -248,7 +249,7 @@ reaches, at the same depth, every state the unmerged row reached or its twin, an
 | `GhostsRetired` | A retired ghost never has an entry, a handover, a run or a queued run again. |
 | `SurvivorsRerun` | When the scope's count is zero, every survivor of a disposal has run since. |
 | `SeededFirst` | A created node never starts a run before its creation is delivered. |
-| `FeedsRun` | A write to an output of a feed never stops its block: the block is never stopped, and its run is cancelled only by its disposal (3.7 rule 4). |
+| `FeedsRun` | A write to an output of a feed never stops its block, and one to its own value always does: the block is stopped, and its run cancelled, by such a write or its disposal alone (3.7 rule 4). |
 | `EmitEndsProtection` | A suspended run that emitted in its last poll, its values changed or not, is protected no more, unless it is being superseded already (7.3 item 4, Case BS). |
 | `EmittedPollReleases` | A run that took over another's propagation windows and emitted in its first poll has released every window it serves by that poll's end, however much input waits, so input that never pauses starves no reader (7.3 item 4, Case BS). |
 | `EmitsReachReaders` | Once a propagation window the emits of a poll in `TwoEmits` were released in has no open work in its subtree, every reader of a sub-node one of them changed has released a run started after that emit (7.2, 7.6). |
@@ -334,6 +335,7 @@ too. `CutsNeedCycles` runs on those and on every model with a body that writes o
 | `MCFlickerPlain` | Plain nodes stabilize their state and error, each through its own stamp: a plain source under a write, read by its state's reader alone, and a plain derived node of it that may panic, read by its state's reader and its error's, with `ParentFilter`: each reader reruns only for a change of the stamp it reads, and a write whose delivery stabilizes nothing reaches no reader of the source's state. | 464 916 |
 | `MCFlickerApart` | `MCSubNodesFlickerAsync` with `Apart`, a reader of its state and one of its error: a stabilization between polls moves either stamp or both, and each reader reruns only for its own. | 403 082 |
 | `MCOutputsFeed` | A feed with two outputs, created from outside, and a reader of each, under a write to one output: the block keeps running and emitting, and each write or item reruns only the readers of what it names. | 597 654 |
+| `MCOutputsFeedOwn` | A feed with its own value and an output, created from outside, and a reader of each, under a write to either: one to the output stops nothing, one to the own value stops the block, whose emits after that are refused. | 429 430 |
 | `MCOutputsWhole` | A derived node with two outputs over a source, and a reader of both, under two racing writes: a run's one emit names both outputs, which land together, a superseded run's is refused, and a reader's run that may have read part of an item is never its last. | 45 073 |
 | `MCEmitter` | An async derived host-node on a source, under two writes, whose suspending polls emit, changing its value or not, and which may return one more: a replacement run's poll that emitted releases, then ends its protection. | 170 153 |
 | `MCEmitterTwice` | An emitter with two outputs, whose first polls may emit twice and return one more, and a reader of the first output and of a source of its own, each source written once: the reader's run for its own source may start between the emits, and the propagation window waits for it. | 1 131 004 |
@@ -673,6 +675,7 @@ rules:
 | Undone | Fails | Model | States, time |
 | --- | --- | --- | --- |
 | A write to an output of a feed stops nothing | `FeedsRun` | `MCOutputsFeed` | 4, 1 s |
+| A write to a feed's own value stops its block | `FeedsRun` | `MCOutputsFeedOwn` | 4, 1 s |
 | A superseded run's items, and the emits in them, are discarded | `SupersededDiscarded` | `MCOutputsWhole` | 690, 1 s |
 | A reader of an output sees its node's failure, the output emitted or not | `OutputsFail` | `MCOutputsFail` | 864, 1 s |
 | An entry whose change is newer than its node's run in flight reruns the node | `AbsorbedReleased` first, and `ReadsWhole` without it | `MCOutputsWhole` | 5 328, 3 s; 37 210, 13 s |

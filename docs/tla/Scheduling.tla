@@ -61,7 +61,7 @@ CONSTANTS
     Reads,      \* {<<child, parent, x>>}: the sub-nodes a child reads of a parent, where it reads only some
     Stabilizes, \* nodes whose stabilized state and error move their state and error stamps; {} without
     Apart,      \* TRUE: a stabilization moves either stamp or both (spec 3.4); FALSE: both together
-    Feeds,      \* blocks with outputs (spec 3.7): a write changes one output and stops nothing; {} without
+    Feeds,      \* blocks with outputs (spec 3.7): a write to one stops nothing, one to its own value the block; {} without
     Emitters,   \* async nodes, no feeds, whose suspending polls emit, a value changed or not (spec 3.6, 3.7 rule 2); {} without
     TwoEmits,   \* emitters whose polls may emit twice, a step apart (spec 3.7 rule 2); {} without
     Unemitted,  \* {<<node, x>>}: outputs not emitted when their node is made (spec 3.7 rule 5); {} without
@@ -888,15 +888,17 @@ Stamped(s) == IF ReadsStamped THEN [readAt EXCEPT ![s] = clock] ELSE readAt
 
 \* handles.rs write: the write's commit stamps the new value, or with Landing puts it in the cell first
 \* and stamps it in W_Stamp; a derived node's reflow only takes a stamp (api.rs reflow). A write stops
-\* a block, but a write to an output of a feed changes that output alone and stops nothing (3.7 rule 4).
-Stops == Blocks \ Feeds
-WStamp(s) ==
+\* a block, but a write to an output of a feed changes that output alone and stops nothing (3.7 rule 4);
+\* the feed's own value is its sub-node OwnValue, where a model names it.
+OwnValue == 0
+Stops(s, ch) == s \in Blocks /\ (s \in Feeds => ch = {OwnValue})
+WStamp(s, ch) ==
     /\ clock' = clock + 1
     /\ version' = [version EXCEPT ![s] = clock + 1]
     /\ undelivered' = undelivered \cup {<<s, clock + 1>>}
     /\ reflowAt' = IF s \in Derived \ Blocks THEN [reflowAt EXCEPT ![s] = clock + 1] ELSE reflowAt
-    /\ killed' = IF s \in Stops THEN killed \cup {s} ELSE killed
-    /\ run' = IF s \in Stops /\ run[s].on THEN [run EXCEPT ![s].cx = TRUE] ELSE run
+    /\ killed' = IF Stops(s, ch) THEN killed \cup {s} ELSE killed
+    /\ run' = IF Stops(s, ch) /\ run[s].on THEN [run EXCEPT ![s].cx = TRUE] ELSE run
 
 W_Write(p) ==
     /\ pc[p] = "w_apply" /\ loc[p].lw = 0
@@ -911,7 +913,7 @@ W_Write(p) ==
            THEN /\ readAt' = Landed(s)
                 /\ loc' = [loc EXCEPT ![p].todo = @ \ {s}, ![p].lw = s]
                 /\ UNCHANGED <<clock, version, undelivered, reflowAt, run, killed, stampV>>
-           ELSE /\ WStamp(s)
+           ELSE /\ WStamp(s, ch)
                 /\ sver' = PverAfter({<<s, clock + 1, ch>>})
                 /\ schg' = PchgAfter({<<s, clock + 1, ch>>})
                 /\ loc' = [loc EXCEPT ![p].todo = @ \ {s}, ![p].ws = @ \cup {<<s, clock + 1>>}]
@@ -923,8 +925,8 @@ W_Write(p) ==
 W_Stamp(p) ==
     /\ pc[p] = "w_apply" /\ loc[p].lw # 0
     /\ LET s == loc[p].lw IN
-       /\ WStamp(s)
        /\ \E ch \in SubNodeChanges(s) :
+            /\ WStamp(s, ch)
             /\ s \in Derived \ Blocks => ch = SubNodesOf(s)
             /\ s \in Feeds => Cardinality(ch) = 1
             /\ sver' = PverAfter({<<s, clock + 1, ch>>}) /\ schg' = PchgAfter({<<s, clock + 1, ch>>})
@@ -1190,8 +1192,9 @@ T_Poll(p) ==
                                 \cup (IF mine > 0 /\ ~loc[p].first THEN {<<n, mine>>} ELSE {})
             \* Its own reflow does not rerun it (Case W): no reflowAt for n.
             /\ reflowAt' = [x \in Node |-> IF x \in wr /\ x \in Derived \ Blocks /\ x # n THEN St(x) ELSE reflowAt[x]]
-            /\ killed' = killed \cup (wr \cap Stops)
-            /\ run' = [x \in Node |-> IF x \in wr /\ x \in Stops /\ run[x].on THEN [run[x] EXCEPT !.cx = TRUE] ELSE run[x]]
+            \* No body writes a feed (Targets).
+            /\ killed' = killed \cup (wr \cap Blocks)
+            /\ run' = [x \in Node |-> IF x \in wr /\ x \in Blocks /\ run[x].on THEN [run[x] EXCEPT !.cx = TRUE] ELSE run[x]]
             \* Items from a superseded run are discarded (3.6), and the emits in them (3.7 rule 2).
             /\ broken' = IF pub /\ (r.restart \/ n \in killed) THEN broken \cup {"superseded"} ELSE broken
             /\ made' = made \cup newN
@@ -1833,9 +1836,11 @@ RefreshRan == scope = 0 => \A n \in refreshDue \cap Live : byPar[n]
 \* and a run under way is cancelled before it can publish.
 BlocksStop == \A n \in killed : run[n].on => run[n].cx
 
-\* Outputs (spec 3.7). A write to an output of a feed never stops its body (rule 4): the block is never
-\* stopped, and its run is cancelled only by its disposal.
-FeedsRun == \A n \in Feeds \ ghost : n \notin killed /\ (run[n].on => ~run[n].cx)
+\* Outputs (spec 3.7). A write to an output of a feed never stops its body and one to its own value always does
+\* (rule 4): the block is stopped, and its run cancelled, by a write to its own value or its disposal alone.
+OwnValueWritten(n) == \E i \in 1..Len(Batches) : \E x \in loc[<<"W", i>>].ws : x[1] = n /\ <<n, x[2], {OwnValue}>> \in schg
+FeedsRun == \A n \in Feeds \ ghost : /\ n \in killed <=> OwnValueWritten(n)
+                                     /\ run[n].on => (run[n].cx <=> OwnValueWritten(n))
 
 \* An item from a superseded run, or of a block a write stopped, is never published (3.6), nor the emits in it (rule 2).
 SupersededDiscarded == "superseded" \notin broken
