@@ -73,16 +73,16 @@ impl RateWindow {
 }
 
 /// What a node's diagnostics track.
-pub(crate) struct DiagState {
+pub(crate) struct Diagnostics {
     /// Warn if freed before its first run got under way.
     pub(crate) warn_first_run: bool,
     /// The first run finished, emitted in a poll that suspended, or was polled a second time.
     pub(crate) under_way: AtomicBool,
 }
 
-impl DiagState {
-    pub(crate) fn new(warn_first_run: bool) -> DiagState {
-        DiagState { warn_first_run, under_way: AtomicBool::new(false) }
+impl Diagnostics {
+    pub(crate) fn new(warn_first_run: bool) -> Diagnostics {
+        Diagnostics { warn_first_run, under_way: AtomicBool::new(false) }
     }
 }
 

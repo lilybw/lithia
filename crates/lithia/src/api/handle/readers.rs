@@ -63,14 +63,14 @@ impl PartReader {
 
     /// Whether it anchors its node: a reader reads, so it anchors only a node with a body, as an `Accessor` does.
     fn anchoring(&self) -> bool {
-        self.handle.node.header().has_body()
+        self.handle.node.has_body()
     }
 
     /// The id of the node its handle named: an output's own (spec §5.1).
     fn id(&self) -> NodeId {
         match self.handle.output_index {
-            Some(index) => self.handle.node.header().outputs()[index as usize].id(),
-            None => self.handle.node.header().id,
+            Some(index) => self.handle.node.outputs()[index as usize].id(),
+            None => self.handle.node.identity().id,
         }
     }
 }
@@ -280,7 +280,7 @@ mod tests {
     use crate::api::handle::{DerivedHandle, Metadata, SourceHandle};
     use crate::api::options::{Options, Policies};
     use crate::api::site::{Site, SupportHeldCounter};
-    use crate::engine::graph::header::Header;
+    use crate::engine::graph::node::AnyNode;
     use crate::expand::capture::Captured;
     use crate::expand::create::{derived, node_handle_of, source};
     use crate::expand::options::DefaultComparator;
@@ -293,8 +293,8 @@ mod tests {
     static HELD: SupportHeldCounter = SupportHeldCounter::new();
     static SITE: Site = Site::__new(file!(), line!(), column!(), module_path!(), here, "node", "", "", &HELD);
 
-    fn anchors(header: &Header) -> usize {
-        header.lifetime.anchors.load(Ordering::SeqCst)
+    fn anchors(node: &dyn AnyNode) -> usize {
+        node.lifetime().anchors.load(Ordering::SeqCst)
     }
 
     #[test]
@@ -314,22 +314,21 @@ mod tests {
                 |_: DefaultComparator<u32>| None,
             );
             crate::api::free::flush().await;
-            let header: &Header = node.node.header();
-            let before: usize = anchors(header);
+            let before: usize = anchors(node.node.as_node());
             // `node.state().get()` takes no count, and its drop gives none back.
             assert_eq!(node.node.state().get(), State::Ready);
             assert_eq!(node.state().get(), State::Ready);
             assert!(node.node.error().get().is_none());
-            assert_eq!(anchors(header), before, "a reader read at once counted");
+            assert_eq!(anchors(node.node.as_node()), before, "a reader read at once counted");
             let mut kept: StateReader = node.node.state();
-            assert_eq!(anchors(header), before, "a reader counted before it was kept");
+            assert_eq!(anchors(node.node.as_node()), before, "a reader counted before it was kept");
             // Polled, it counts as the outside handle it was taken as, and its drop takes the count back.
             assert_eq!(kept.next().await.as_deref(), Some(&State::Ready));
-            assert_eq!(anchors(header), before + 1, "a polled reader counts");
+            assert_eq!(anchors(node.node.as_node()), before + 1, "a polled reader counts");
             let clone: StateReader = node.node.state().clone();
-            assert_eq!(anchors(header), before + 2, "a clone counts at once");
+            assert_eq!(anchors(node.node.as_node()), before + 2, "a clone counts at once");
             drop((kept, clone));
-            assert_eq!(anchors(header), before);
+            assert_eq!(anchors(node.node.as_node()), before);
         });
     }
 }

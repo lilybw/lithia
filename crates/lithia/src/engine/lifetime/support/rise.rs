@@ -9,9 +9,9 @@ use std::collections::BTreeSet;
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
 
-use crate::engine::graph::header::Header;
 use crate::engine::graph::ids::NodeId;
-use crate::engine::graph::node::{NodeRef, WeakNodeRef};
+use crate::engine::graph::lifetime::Lifetime;
+use crate::engine::graph::node::{AnyNode, NodeRef, WeakNodeRef};
 use crate::engine::graph::scheduling::SchedulingLockGuard;
 use crate::engine::lifetime::op::Operation;
 use crate::engine::lifetime::support::RISING;
@@ -25,10 +25,10 @@ crate::engine::sync::thread_local! {
     static FLAGGED: RefCell<Vec<Arc<Trial>>> = const { RefCell::new(Vec::new()) };
 }
 
-/// Counts `count` more anchors on `node`. A rise from zero is done, and the handle the caller's, once
+/// Counts `count` more anchors in `lifetime`, `node`'s. A rise from zero is done, and the handle the caller's, once
 /// it has brought the node and what lags below it in line; an add onto a rise not done waits for it (spec §10.1).
-pub(crate) fn add_anchors(header: &Header, count: usize, node: impl FnOnce() -> NodeRef) {
-    let anchors: &crate::engine::sync::AtomicUsize = &header.lifetime.anchors;
+pub(crate) fn add_anchors(lifetime: &Lifetime, count: usize, node: impl FnOnce() -> NodeRef) {
+    let anchors: &crate::engine::sync::AtomicUsize = &lifetime.anchors;
     let mut seen: usize = anchors.load(Ordering::SeqCst);
     loop {
         if seen == 0 {
@@ -63,7 +63,7 @@ pub(super) fn rise(raised: &[NodeRef]) {
     // Pairs the increments with the claims a trial reads counts after.
     crate::engine::sync::fence(Ordering::SeqCst);
     for node in raised {
-        flag_if_claimed(node.header());
+        flag_if_claimed(node.lifetime());
         settle_now(node, false);
     }
     wait_flagged();
@@ -112,22 +112,21 @@ pub(super) fn rise_walk(raised: &[NodeRef]) -> usize {
         let mut marked: Vec<NodeRef> = Vec::new();
         let mut crossed: bool = false;
         while let Some(node) = stack.pop() {
-            let header: &Header = node.header();
-            if !seen.insert(header.id) {
+            if !seen.insert(node.identity().id) {
                 continue;
             }
             walked += 1;
-            if flags_of(header) & (SUPPORTED | CLAIMED) == 0 && crossing_up_pending(header) {
+            if flags_of(node.lifetime()) & (SUPPORTED | CLAIMED) == 0 && crossing_up_pending(node.as_node()) {
                 settle_now(&node, false);
                 crossed = true;
             }
             // Only a crossing up that left a node behind marks its node: elsewhere nothing below lags.
-            if flags_of(header) & (SUPPORTED | INFLIGHT) != SUPPORTED | INFLIGHT {
+            if flags_of(node.lifetime()) & (SUPPORTED | INFLIGHT) != SUPPORTED | INFLIGHT {
                 continue;
             }
             {
-                let mut sched: SchedulingLockGuard<'_> = header.lock_scheduling();
-                out_edges(header, &mut sched, &mut next);
+                let mut sched: SchedulingLockGuard<'_> = node.scheduling().lock();
+                out_edges(node.as_node(), &mut sched, &mut next);
             }
             stack.append(&mut next);
             marked.push(node);
@@ -143,18 +142,18 @@ pub(super) fn rise_walk(raised: &[NodeRef]) -> usize {
     }
 }
 
-/// Appends the nodes `header`'s edges reach that support can reach through them, so not scoped ones;
+/// Appends the nodes `node`'s edges reach that support can reach through them, so not scoped ones;
 /// under its scheduling lock.
-pub(super) fn out_edges(header: &Header, sched: &mut SchedulingLockGuard<'_>, out: &mut Vec<NodeRef>) {
+pub(super) fn out_edges(node: &dyn AnyNode, sched: &mut SchedulingLockGuard<'_>, out: &mut Vec<NodeRef>) {
     let from: usize = out.len();
     out.extend(sched.children());
     out.extend(sched.creations().cloned());
     if sched.registered {
-        out.extend(header.write_targets().iter().filter_map(WeakNodeRef::upgrade));
+        out.extend(node.write_targets().iter().filter_map(WeakNodeRef::upgrade));
     }
     let mut at: usize = from;
     while at < out.len() {
-        if out[at].header().lifetime.scoped.load(Ordering::SeqCst) {
+        if out[at].lifetime().scoped.load(Ordering::SeqCst) {
             out.swap_remove(at);
         } else {
             at += 1;
@@ -164,11 +163,11 @@ pub(super) fn out_edges(header: &Header, sched: &mut SchedulingLockGuard<'_>, ou
 
 /// After an increment and a fence: if a trial has claimed the node, flags the trial, which then lets go of
 /// nothing more and carries the increment out; a rise waits for that. True if it flagged one.
-pub(super) fn flag_if_claimed(header: &Header) -> bool {
-    if flags_of(header) & CLAIMED == 0 {
+pub(super) fn flag_if_claimed(lifetime: &Lifetime) -> bool {
+    if flags_of(lifetime) & CLAIMED == 0 {
         return false;
     }
-    let trial: Option<Arc<Trial>> = header.lifetime.trial.lock().clone();
+    let trial: Option<Arc<Trial>> = lifetime.trial.lock().clone();
     let Some(trial) = trial else {
         return false;
     };
@@ -191,6 +190,6 @@ pub(super) fn wait_flagged() -> bool {
 }
 
 /// Counts `count` more anchors on `node` as a block's lease ends.
-pub(crate) fn add_lease_anchors(header: &Header, count: usize, node: impl FnOnce() -> NodeRef) {
-    add_anchors(header, count, node);
+pub(crate) fn add_lease_anchors(lifetime: &Lifetime, count: usize, node: impl FnOnce() -> NodeRef) {
+    add_anchors(lifetime, count, node);
 }

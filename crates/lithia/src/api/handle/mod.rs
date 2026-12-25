@@ -43,7 +43,7 @@ pub(crate) enum HandlePart {
 
 impl fmt::Debug for NodeHandle {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "NodeHandle({})", self.node.header().id)
+        write!(f, "NodeHandle({})", self.node.identity().id)
     }
 }
 
@@ -86,7 +86,7 @@ pub trait Readable: sealed::Sealed + Send + Sync {
     /// Where the node was created, read without cloning a handle where the type can.
     #[doc(hidden)]
     fn __lithia_site(&self) -> &'static Site {
-        self.__lithia_node().node.header().site
+        self.__lithia_node().node.identity().site
     }
 }
 
@@ -263,7 +263,7 @@ macro_rules! readable {
             #[allow(dead_code)]
             pub(crate) fn outside(node: &ValueLocation<K>) -> Self {
                 if PlainNode::<$ty<K>>::anchoring(node) {
-                    crate::engine::lifetime::support::rise::add_anchors(node.header(), 1, || node.erased());
+                    crate::engine::lifetime::support::rise::add_anchors(node.as_node().lifetime(), 1, || node.erased());
                 }
                 $ty { node: NodeOf { inner: PlainNode::new(node.clone(), HandleAnchoring::new(false)) } }
             }
@@ -417,9 +417,9 @@ pub(crate) fn debug_node<K: NodeValue>(
 ) -> fmt::Result {
     f.debug_struct(name)
         .field("id", &place.id())
-        .field("creator", &place.header().creator())
+        .field("creator", &place.as_node().lifetime().creator())
         .field("state", &place.handle().state())
-        .field("site", &format_args!("{}", place.header().site))
+        .field("site", &format_args!("{}", place.as_node().identity().site))
         .finish()
 }
 
@@ -493,7 +493,7 @@ impl<K: NodeValue> fmt::Debug for Setter<K> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("Setter")
             .field("id", &self.place().id())
-            .field("site", &format_args!("{}", self.place().header().site))
+            .field("site", &format_args!("{}", self.place().as_node().identity().site))
             .finish()
     }
 }
@@ -598,7 +598,9 @@ impl<K: NodeValue> SourceHandle<K> {
     /// Write-only view of this node.
     #[must_use = "a setter dropped at once anchors and lets go of the node for nothing"]
     pub fn setter(&self) -> Setter<K> {
-        crate::engine::lifetime::support::rise::add_anchors(self.place().header(), 1, || self.place().erased());
+        crate::engine::lifetime::support::rise::add_anchors(self.place().as_node().lifetime(), 1, || {
+            self.place().erased()
+        });
         Setter { place: self.place().clone(), count: HandleAnchoring::new(false) }
     }
 

@@ -71,7 +71,7 @@ pub(crate) struct StampRecord<S: ?Sized> {
     pub(super) stabilized: Mutex<()>,
     /// The kind of state stabilized and whether an error was, read without the lock; written under it.
     pub(super) stabilized_kind: AtomicU32,
-    /// The stabilized error, read without the lock, as `Header::error` is; written under it (spec §3.4).
+    /// The stabilized error, read without the lock, as `VisibleState::error` is; written under it (spec §3.4).
     pub(super) stabilized_error: ArcCell<Failure>,
     /// The channel of the streams of the node's state and error, made by the first one (spec §3.4).
     pub(crate) watchers: Mutex<Option<crate::engine::graph::node::ChangeSender>>,

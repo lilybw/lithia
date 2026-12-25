@@ -239,16 +239,16 @@ pub fn quiet<N: Readable>(node: &N) -> bool {
     let mut closure: BTreeMap<NodeId, NodeRef> = BTreeMap::new();
     let mut stack: Vec<NodeRef> = vec![root];
     while let Some(node) = stack.pop() {
-        let id: NodeId = node.header().id;
+        let id: NodeId = node.id;
         if closure.contains_key(&id) {
             continue;
         }
-        stack.extend(node.header().subscribers());
+        stack.extend(node.subscribers());
         closure.insert(id, node);
     }
     // A settled wave synchronizes with nothing a word's reader loads, so the nodes' locks come after.
-    !closure.values().any(crate::engine::graph::header::wave_under_way)
-        && closure.values().all(|node: &NodeRef| node.header().lock_scheduling().is_quiet())
+    !closure.values().any(crate::engine::graph::chain::wave_under_way)
+        && closure.values().all(|node: &NodeRef| node.scheduling().lock().is_quiet())
 }
 
 impl ModelScope {
@@ -282,45 +282,43 @@ impl FlickerModel {
 
     /// Fails the node with a new failure, as a panicking run does.
     pub fn fail(&self) {
-        let header: &crate::engine::graph::header::Header = self.0.header();
-        header.fail(crate::Failure::new("model", *header.site));
+        self.0.fail(crate::Failure::new("model", *self.0.site));
     }
 
     /// Ends a run with an item or a write's success: leaves `Pending` and `Failed`, and clears the error.
     pub fn succeed(&self) {
-        use crate::engine::graph::header::phase;
-        self.0.header().succeed(phase::PENDING | phase::FAILED);
+        use crate::engine::graph::visible_state::phase;
+        self.0.succeed(phase::PENDING | phase::FAILED);
     }
 
     /// Enters `Pending` for a starting run and leaves `Failed`; the error stays.
     pub fn begin_run(&self) {
-        self.0.header().begin_run();
+        self.0.begin_run();
     }
 
     /// Lets a suspended run's `Pending` be stabilized, if it is still pending.
     pub fn show_pending(&self) {
-        self.0.header().show_pending();
+        self.0.show_pending();
     }
 
     /// Stabilizes what the node holds; the stamp the stabilization took, or 0 if it changed nothing.
     pub fn stabilize(&self) -> u64 {
-        crate::engine::graph::ids::Bits::to_bits(self.0.header().stabilize())
+        crate::engine::graph::ids::Bits::to_bits(self.0.stabilize())
     }
 
     /// The stabilized state and error, which its readers see.
     pub fn stabilized(&self) -> (crate::State, Option<Arc<crate::Failure>>) {
-        let header: &crate::engine::graph::header::Header = self.0.header();
-        (header.state(), header.stabilized_error())
+        (self.0.state(), self.0.stabilized_error())
     }
 
     /// The state and error a stabilization would stabilize now.
     pub fn held(&self) -> (crate::State, Option<Arc<crate::Failure>>) {
-        self.0.header().current_state_and_error()
+        self.0.current_state_and_error()
     }
 
     /// The newest stamp the state or the error stamp took, or 0.
     pub fn stabilized_stamp(&self) -> u64 {
-        crate::engine::graph::ids::Bits::to_bits(self.0.header().stamps.stabilized_stamp())
+        crate::engine::graph::ids::Bits::to_bits(self.0.stamps.stabilized_stamp())
     }
 }
 

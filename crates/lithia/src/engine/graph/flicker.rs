@@ -11,10 +11,10 @@ use crate::access::sub_nodes::SubNode;
 use crate::api::handle::NodeHandle;
 use crate::api::options::disposed::Ghost;
 use crate::api::state::{Failure, State};
-use crate::engine::graph::header::{Header, phase};
 use crate::engine::graph::ids::{self, Stamp};
 use crate::engine::graph::outputs::AnyOutput;
 use crate::engine::graph::sub_nodes::SubNodeStamps;
+use crate::engine::graph::visible_state::{VisibleState, phase};
 use crate::engine::sync::MutexGuard;
 
 /// A state and an error as the state and error stamps compare them: the state's kind, and the error, which a
@@ -62,7 +62,7 @@ impl Stabilized {
     }
 }
 
-impl Header {
+impl VisibleState {
     /// The node's stabilized state, which its readers see: never one it passes through without stabilizing it, such
     /// as a synchronous run's `Pending`; a ghost shows what its `disposed` option names (spec §3.4, §5.3).
     pub(crate) fn state(&self) -> State {
@@ -71,8 +71,8 @@ impl Header {
 
     /// The state and error a stabilization would stabilize now: the kind its phase decides, and its error (spec §7.6).
     #[cfg(lithia_loom)]
-    pub(crate) fn current_state_and_error(&self) -> (State, Option<Arc<Failure>>) {
-        (Stabilized::state_of(self.stabilized_kind(self.phase())), self.error())
+    pub(crate) fn current_state_and_error(&self, ghost: Ghost) -> (State, Option<Arc<Failure>>) {
+        (Stabilized::state_of(stabilized_kind(ghost, self.phase())), self.error())
     }
 
     /// The node's stabilized error, which its readers see (spec §3.4, §7.6).
@@ -81,45 +81,45 @@ impl Header {
     }
 
     /// Moves the state or error stamp of a node about to release its children where either changed since it last
-    /// stabilized them; the stamp to raise the release's carry to, or none (spec §7.6).
+    /// stabilized them; the stamp to raise the release's carry to, or none (spec §7.6). A ghost shows what `ghost` says.
     #[inline(always)]
-    pub(crate) fn stabilize(&self) -> Stamp {
+    pub(crate) fn stabilize(&self, ghost: Ghost) -> Stamp {
         // The caller wakes their streams, once it holds no scheduling lock (spec §11.4 step 1).
         // After the caller's change of the phase, before the copy of what was stabilized is read (spec §11.4 step 1).
         crate::engine::sync::seq_cst_handshake();
         let bits: u32 = self.phase();
         // A state of the kind last stabilized, with no error now or then, is tested without the lock.
-        if self.stamps.stabilized_already(self.stabilized_kind(bits), bits & phase::ERRORED != 0) {
+        if self.stamps.stabilized_already(stabilized_kind(ghost, bits), bits & phase::ERRORED != 0) {
             Stamp::NONE
         } else {
-            self.stabilize_state()
+            self.stabilize_state(ghost)
         }
     }
 
     /// Stabilizes the state and error read under the stabilization lock: one read before another stabilization's change
     /// and recorded after it would leave stabilized what the node no longer holds (spec §11.4 step 1).
     #[inline(never)]
-    fn stabilize_state(&self) -> Stamp {
-        self.stamps.stabilize(|| Stabilized { kind: self.stabilized_kind(self.phase()), error: self.error() })
+    fn stabilize_state(&self, ghost: Ghost) -> Stamp {
+        self.stamps.stabilize(|| Stabilized { kind: stabilized_kind(ghost, self.phase()), error: self.error() })
     }
+}
 
-    /// The kind of state stabilized for its children, from the phase `bits` alone, so every stabilization decides it
-    /// alike.
-    #[inline(always)]
-    fn stabilized_kind(&self, bits: u32) -> u8 {
-        if bits & phase::GHOST != 0 {
-            match self.shape.disposed.0 {
-                Ghost::Fail => Stabilized::GHOST,
-                Ghost::Mask => Stabilized::READY,
-                Ghost::Pend => Stabilized::PENDING,
-            }
-        } else if bits & phase::FAILED != 0 {
-            Stabilized::FAILED
-        } else if bits & (phase::PENDING | phase::STABILIZED_PENDING) == phase::PENDING | phase::STABILIZED_PENDING {
-            Stabilized::PENDING
-        } else {
-            Stabilized::READY
+/// The kind of state a node stabilizes for its children, from its phase `bits` and what a ghost of it shows alone, so
+/// every stabilization decides it alike.
+#[inline(always)]
+fn stabilized_kind(ghost: Ghost, bits: u32) -> u8 {
+    if bits & phase::GHOST != 0 {
+        match ghost {
+            Ghost::Fail => Stabilized::GHOST,
+            Ghost::Mask => Stabilized::READY,
+            Ghost::Pend => Stabilized::PENDING,
         }
+    } else if bits & phase::FAILED != 0 {
+        Stabilized::FAILED
+    } else if bits & (phase::PENDING | phase::STABILIZED_PENDING) == phase::PENDING | phase::STABILIZED_PENDING {
+        Stabilized::PENDING
+    } else {
+        Stabilized::READY
     }
 }
 
@@ -190,12 +190,11 @@ impl NodeHandle {
     /// The node's stabilized state; an output's is its host-node's, and `Pending` until it is first emitted (spec §3.4,
     /// §3.7 rule 5).
     pub(crate) fn state(&self) -> State {
-        let state: State = self.node.header().state();
+        let state: State = self.node.visible_state().state();
         match (self.output_index, state) {
             (Some(index), State::Ready)
                 if self
                     .node
-                    .header()
                     .outputs()
                     .get(index as usize)
                     .is_some_and(|output: &Arc<dyn AnyOutput>| !output.is_emitted()) =>
@@ -208,7 +207,7 @@ impl NodeHandle {
 
     /// The node's stabilized error, an output's its host-node's (spec §3.4, §3.7 rule 5).
     pub(crate) fn error(&self) -> Option<Arc<Failure>> {
-        self.node.header().stabilized_error()
+        self.node.visible_state().stabilized_error()
     }
 }
 
@@ -221,49 +220,50 @@ mod tests {
     fn a_failed_node_stabilizes_each_new_error_though_its_kind_stays() {
         let node: crate::api::handle::SourceHandle<u32> = source();
         let erased: crate::engine::graph::node::NodeRef = node.node.erased();
-        let header: &Header = erased.header();
         let fail = |message: &str| {
-            header.phase.store(phase::FAILED | phase::ERRORED, Ordering::SeqCst);
-            header.error.update(|slot: &mut Option<Arc<Failure>>| *slot = Some(Arc::new(Failure::new(message, SITE))));
+            erased.visible_state().phase.store(phase::FAILED | phase::ERRORED, Ordering::SeqCst);
+            erased
+                .visible_state()
+                .error
+                .update(|slot: &mut Option<Arc<Failure>>| *slot = Some(Arc::new(Failure::new(message, SITE))));
         };
-        assert!(!header.stabilize().is_some(), "ready, as it was stabilized");
+        assert!(!erased.stabilize().is_some(), "ready, as it was stabilized");
         fail("first");
-        assert!(header.stabilize().is_some());
-        assert!(!header.stabilize().is_some(), "stabilized already");
+        assert!(erased.stabilize().is_some());
+        assert!(!erased.stabilize().is_some(), "stabilized already");
         fail("second");
-        assert!(header.stabilize().is_some(), "another error of the same kind");
-        assert!(!header.stabilize().is_some());
-        header.phase.store(0, Ordering::SeqCst);
-        header.error.update(|slot: &mut Option<Arc<Failure>>| *slot = None);
-        assert!(header.stabilize().is_some(), "ready again, with no error");
+        assert!(erased.stabilize().is_some(), "another error of the same kind");
+        assert!(!erased.stabilize().is_some());
+        erased.visible_state().phase.store(0, Ordering::SeqCst);
+        erased.visible_state().error.update(|slot: &mut Option<Arc<Failure>>| *slot = None);
+        assert!(erased.stabilize().is_some(), "ready again, with no error");
     }
 
     #[test]
     fn an_error_that_comes_with_a_kind_stabilized_without_one_is_stabilized() {
         let node: crate::api::handle::SourceHandle<u32> = source();
         let erased: crate::engine::graph::node::NodeRef = node.node.erased();
-        let header: &Header = erased.header();
         let error = |bits: u32| {
-            header.phase.store(bits, Ordering::SeqCst);
-            header.error.update(|slot: &mut Option<Arc<Failure>>| *slot = Some(Arc::new(Failure::new("error", SITE))));
+            erased.visible_state().phase.store(bits, Ordering::SeqCst);
+            erased
+                .visible_state()
+                .error
+                .update(|slot: &mut Option<Arc<Failure>>| *slot = Some(Arc::new(Failure::new("error", SITE))));
         };
-        header.phase.store(phase::PENDING | phase::STABILIZED_PENDING, Ordering::SeqCst);
-        assert!(header.stabilize().is_some(), "pending, with no error");
+        erased.visible_state().phase.store(phase::PENDING | phase::STABILIZED_PENDING, Ordering::SeqCst);
+        assert!(erased.stabilize().is_some(), "pending, with no error");
         error(phase::PENDING | phase::STABILIZED_PENDING | phase::ERRORED);
-        assert!(header.stabilize().is_some(), "pending still, with an error");
-        assert!(!header.stabilize().is_some());
-        header.phase.store(0, Ordering::SeqCst);
-        header.error.update(|slot: &mut Option<Arc<Failure>>| *slot = None);
-        assert!(header.stabilize().is_some(), "ready, with no error");
+        assert!(erased.stabilize().is_some(), "pending still, with an error");
+        assert!(!erased.stabilize().is_some());
+        erased.visible_state().phase.store(0, Ordering::SeqCst);
+        erased.visible_state().error.update(|slot: &mut Option<Arc<Failure>>| *slot = None);
+        assert!(erased.stabilize().is_some(), "ready, with no error");
         error(phase::ERRORED);
-        assert!(header.stabilize().is_some(), "ready still, with an error");
+        assert!(erased.stabilize().is_some(), "ready still, with an error");
     }
 
     #[test]
     fn a_node_stabilizes_the_kind_its_phase_names() {
-        let node: crate::api::handle::SourceHandle<u32> = source();
-        let erased: crate::engine::graph::node::NodeRef = node.node.erased();
-        let header: &Header = erased.header();
         let (pending, shown): (u32, u32) = (phase::PENDING, phase::STABILIZED_PENDING);
         for (bits, kind) in [
             (0, Stabilized::READY),
@@ -275,7 +275,7 @@ mod tests {
             (phase::GHOST, Stabilized::GHOST),
             (phase::GHOST | phase::FAILED | pending | shown, Stabilized::GHOST),
         ] {
-            assert_eq!(header.stabilized_kind(bits), kind, "phase {bits}");
+            assert_eq!(stabilized_kind(Ghost::Fail, bits), kind, "phase {bits}");
         }
     }
 }

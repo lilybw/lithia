@@ -55,7 +55,7 @@ impl<H: PlainHostHandle> PlainNode<H> {
 
     /// Whether a handle of this kind anchors the node at `place`: all but an `Accessor` to a plain source node.
     pub(crate) fn anchoring(place: &ValueLocation<H::Value>) -> bool {
-        H::WRITES || place.header().has_body()
+        H::WRITES || place.as_node().has_body()
     }
 }
 
@@ -113,7 +113,7 @@ impl<H: PlainHostHandle> Readable for PlainNode<H> {
     }
 
     fn __lithia_site(&self) -> &'static Site {
-        self.place.header().site
+        self.place.as_node().identity().site
     }
 }
 
@@ -208,9 +208,9 @@ impl<T: TraceableOrigin> NodeOf<T> {
 // What the crate's own tests reach of a handle's node.
 #[cfg(test)]
 impl<T: TraceableOrigin<Inner = PlainNode<T>> + PlainHostHandle> NodeOf<T> {
-    /// The header of the node that schedules it: the node, or an output's host-node.
-    pub(crate) fn header(&self) -> &crate::engine::graph::header::Header {
-        self.inner.place.header()
+    /// The node that schedules it: this one, or an output's host-node.
+    pub(crate) fn as_node(&self) -> &dyn crate::engine::graph::node::AnyNode {
+        self.inner.place.as_node()
     }
 
     /// That node, type-erased.

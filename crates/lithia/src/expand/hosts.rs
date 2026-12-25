@@ -178,7 +178,7 @@ where
 fn cell_of<K: NodeValue, T: NodeValue>(host: &ValueLocation<K>, out: OutputIndex<T>) -> (NodeRef, Arc<OutputCell<T>>) {
     let erased: NodeRef = host.erased();
     let Some(index) = out.index() else { unreachable!("lithia: a node's own value is read by its own handle") };
-    let cell: Arc<OutputCell<T>> = typed_cell(erased.header().outputs(), index);
+    let cell: Arc<OutputCell<T>> = typed_cell(erased.outputs(), index);
     (erased, cell)
 }
 

@@ -12,9 +12,8 @@ use std::sync::Arc;
 use crate::Site;
 use crate::access::sub_nodes::SubNode;
 use crate::api::handle::{HandlePart, NodeHandle};
-use crate::engine::graph::header::Header;
 use crate::engine::graph::ids::NodeId;
-use crate::engine::graph::node::{NodeRef, WeakNodeRef};
+use crate::engine::graph::node::{AnyNode, NodeRef, WeakNodeRef};
 use crate::engine::graph::parts::Edge;
 use crate::engine::graph::scheduling::SchedulingState;
 
@@ -63,7 +62,7 @@ pub(crate) struct KeyDetector<'a> {
     pub(crate) value: &'a dyn DynKey,
 }
 
-/// A node's key, kept in its header.
+/// A node's key, kept in its record.
 pub(crate) struct Key {
     pub(crate) hash: KeyHash,
     value: Arc<dyn DynKey>,
@@ -145,7 +144,7 @@ pub(crate) struct KeyedSet(BTreeMap<KeyHash, Bucket>);
 
 impl KeyedSet {
     pub(crate) fn insert(&mut self, node: NodeRef) {
-        let hash: KeyHash = node.header().key().map_or(0, |key: &Key| key.hash);
+        let hash: KeyHash = node.key().map_or(0, |key: &Key| key.hash);
         self.0.entry(hash).or_default().push(node);
     }
 
@@ -179,7 +178,7 @@ impl KeyedSet {
     pub(crate) fn remove(&mut self, id: NodeId) -> Option<NodeRef> {
         let mut found: Option<(KeyHash, usize)> = None;
         for (hash, list) in &self.0 {
-            if let Some(at) = list.iter().position(|node: &NodeRef| node.header().id == id) {
+            if let Some(at) = list.iter().position(|node: &NodeRef| node.identity().id == id) {
                 found = Some((*hash, at));
                 break;
             }
@@ -194,16 +193,16 @@ impl KeyedSet {
     }
 
     /// The nodes whose key hashes to `hash` and that `fits`, in creation order; compares no keys.
-    pub(crate) fn bucket(&self, hash: KeyHash, fits: impl Fn(&Header) -> bool) -> Vec<NodeRef> {
+    pub(crate) fn bucket(&self, hash: KeyHash, fits: impl Fn(&dyn AnyNode) -> bool) -> Vec<NodeRef> {
         self.0.get(&hash).map_or_else(Vec::new, |list: &Vec<NodeRef>| {
-            list.iter().filter(|node: &&NodeRef| fits(node.header())).cloned().collect()
+            list.iter().filter(|node: &&NodeRef| fits(node.as_node())).cloned().collect()
         })
     }
 
     /// Takes node `id` from the nodes whose key hashes to `hash`.
     pub(crate) fn take(&mut self, hash: KeyHash, id: NodeId) -> Option<NodeRef> {
         let list: &mut Vec<NodeRef> = self.0.get_mut(&hash)?;
-        let at: usize = list.iter().position(|node: &NodeRef| node.header().id == id)?;
+        let at: usize = list.iter().position(|node: &NodeRef| node.identity().id == id)?;
         let node: NodeRef = list.remove(at);
         if list.is_empty() {
             self.0.remove(&hash);
@@ -215,23 +214,22 @@ impl KeyedSet {
 /// Whether `node`'s key is the one hashed to `hash` with value `value`; runs the key type's `PartialEq`, so never
 /// under a lock.
 pub(crate) fn has_key(node: &NodeRef, hash: KeyHash, value: &dyn DynKey) -> bool {
-    node.header().key().is_some_and(|own: &Key| own.matches(hash, value))
+    node.key().is_some_and(|own: &Key| own.matches(hash, value))
 }
 
 /// Adds a fresh keyed node to its creator's set; returns the nodes there already whose key hashes
 /// alike, for [`is_duplicate`] once the lock is released.
 pub(crate) fn note_fresh(creator: &mut SchedulingState, node: &NodeRef) -> Vec<NodeRef> {
-    let hash: KeyHash = node.header().key().map_or(0, |key: &Key| key.hash);
+    let hash: KeyHash = node.key().map_or(0, |key: &Key| key.hash);
     let keyed: &mut KeyedSet = &mut creator.creations_mut().keyed_nodes;
-    let alike: Vec<NodeRef> = keyed.bucket(hash, |_: &Header| true);
+    let alike: Vec<NodeRef> = keyed.bucket(hash, |_: &dyn AnyNode| true);
     keyed.insert(node.clone());
     alike
 }
 
 /// Whether one of `alike` has `node`'s key: a run created it twice; reported, never refused.
 pub(crate) fn is_duplicate(node: &NodeRef, alike: &[NodeRef]) -> bool {
-    let header: &Header = node.header();
-    let Some(key) = header.key() else {
+    let Some(key) = node.key() else {
         return false;
     };
     alike.iter().any(|other: &NodeRef| has_key(other, key.hash, &*key.value))
@@ -251,16 +249,13 @@ pub(crate) fn edges_of(deps: &[NodeHandle], given: Option<&[Vec<SubNode>]>) -> E
     }
     let mut edges: Edges = Edges::new();
     for (at, dep) in deps.iter().enumerate() {
-        let header: &Header = dep.node.header();
-        let parent: NodeId = header.id;
+        let parent: NodeId = dep.node.identity().id;
         match given {
             Some(lists) if !lists[at].is_empty() => {
-                edges.extend(
-                    lists[at].iter().map(|sub_node: &SubNode| Edge {
-                        parent,
-                        sub_node: sub_node_the_parent_has(header, *sub_node),
-                    }),
-                );
+                edges.extend(lists[at].iter().map(|sub_node: &SubNode| Edge {
+                    parent,
+                    sub_node: sub_node_the_parent_has(dep.node.as_node(), *sub_node),
+                }));
             }
             Some(_) => edges.push(Edge { parent, sub_node: SubNode::NODE }),
             None => {
@@ -279,10 +274,10 @@ pub(crate) fn edges_of(deps: &[NodeHandle], given: Option<&[Vec<SubNode>]>) -> E
     edges
 }
 
-/// `sub_node` as `header`'s node has it: a part it lacks is its own value.
-fn sub_node_the_parent_has(header: &Header, sub_node: SubNode) -> SubNode {
-    let parts: u32 = match header.outputs() {
-        [] => u32::from(header.stamps.parts()),
+/// `sub_node` as `node` has it: a part it lacks is its own value.
+fn sub_node_the_parent_has(node: &dyn AnyNode, sub_node: SubNode) -> SubNode {
+    let parts: u32 = match node.outputs() {
+        [] => u32::from(node.visible_state().stamps.parts()),
         outputs => u32::try_from(outputs.len()).unwrap_or(u32::MAX),
     };
     match sub_node.part_index() {
@@ -292,12 +287,16 @@ fn sub_node_the_parent_has(header: &Header, sub_node: SubNode) -> SubNode {
 }
 
 /// Whether a reclaimed node's body may write the same nodes, `captured`, as the new creation's would.
-pub(crate) fn same_targets(header: &Header, captured: &[NodeRef]) -> bool {
-    let mut wanted: Vec<NodeId> = captured.iter().map(|node: &NodeRef| node.header().id).collect();
+pub(crate) fn same_targets(node: &dyn AnyNode, captured: &[NodeRef]) -> bool {
+    let mut wanted: Vec<NodeId> = captured.iter().map(|target: &NodeRef| target.identity().id).collect();
     wanted.sort_unstable();
     wanted.dedup();
-    let mut held: Vec<NodeId> =
-        header.write_targets().iter().filter_map(WeakNodeRef::upgrade).map(|node: NodeRef| node.header().id).collect();
+    let mut held: Vec<NodeId> = node
+        .write_targets()
+        .iter()
+        .filter_map(WeakNodeRef::upgrade)
+        .map(|target: NodeRef| target.identity().id)
+        .collect();
     held.sort_unstable();
     held.dedup();
     wanted == held

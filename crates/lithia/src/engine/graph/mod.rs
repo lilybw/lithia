@@ -22,10 +22,13 @@ pub const NODE_ALLOCATIONS: &[usize] = {
     ]
 };
 
+pub(crate) mod chain;
 pub(crate) mod flicker;
-pub(crate) mod header;
+pub(crate) mod identity;
 pub(crate) mod ids;
 pub(crate) mod keyed;
+pub(crate) mod landing;
+pub(crate) mod lifetime;
 pub(crate) mod lineage;
 pub(crate) mod node;
 pub(crate) mod outputs;
@@ -36,6 +39,7 @@ pub(crate) mod scheduling;
 pub(crate) mod scope;
 pub(crate) mod sets;
 pub(crate) mod sub_nodes;
+pub(crate) mod visible_state;
 
 #[cfg(all(test, not(lithia_loom)))]
 mod tests {

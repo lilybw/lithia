@@ -12,18 +12,66 @@ pub(crate) mod waves;
 
 use std::sync::Arc;
 
-use crate::engine::sync::MutexGuard;
-
-use crate::engine::graph::header::Header;
-use crate::engine::graph::ids::{NodeId, RunId, Stamp};
+use crate::engine::exec::fast_path::SlowRunHint;
+use crate::engine::graph::ids::{AtomicBitsCell, NodeId, RunId, Stamp};
 use crate::engine::graph::keyed::{self, KeyedSet};
 use crate::engine::graph::lineage::Lineage;
-use crate::engine::graph::node::{NodeRef, WeakNodeRef};
+use crate::engine::graph::node::{AnyNode, Children, NodeRef, Readers, WeakNodeRef};
 use crate::engine::graph::propagation_window::{PropagationWindow, PropagationWindows};
 use crate::engine::graph::scheduling::entries::{OpenEntriesByPropagationWindow, OpenEntry, RunReason};
 use crate::engine::graph::scheduling::run_slot::{RunSlot, ServedList, ServedPropagationWindow};
 use crate::engine::graph::scheduling::subscribers::Subscribers;
 use crate::engine::graph::scheduling::waves::UnframedWaves;
+use crate::engine::graph::sub_nodes::SubNodesChanged;
+use crate::engine::sync::{Mutex, MutexGuard};
+
+/// What a node is scheduled by: its scheduling lock and state, its current run and the lock its writers take.
+pub(crate) struct Scheduling {
+    /// Id of the current run; stale items are discarded.
+    pub(crate) current_run: AtomicBitsCell<RunId>,
+    /// Its scheduling lock (spec §11.4 step 1).
+    pub(crate) state: Mutex<SchedulingState>,
+    /// Serializes writers; never poisons.
+    pub(crate) write_lock: Mutex<()>,
+    /// Whether its last run timed on the fast path was slow; read for a node whose body is synchronous alone.
+    pub(crate) last_run_was_slow: SlowRunHint,
+}
+
+impl Scheduling {
+    /// A new node's, with a run state if it has a body.
+    #[inline]
+    pub(crate) fn new(has_body: bool) -> Scheduling {
+        Scheduling {
+            current_run: AtomicBitsCell::new(RunId::NONE),
+            state: Mutex::new(SchedulingState::new(has_body)),
+            write_lock: Mutex::new(()),
+            last_run_was_slow: SlowRunHint::default(),
+        }
+    }
+
+    /// Takes the node's scheduling lock (spec §11.4, step 1).
+    pub(crate) fn lock(&self) -> SchedulingLockGuard<'_> {
+        SchedulingLockGuard(self.state.lock())
+    }
+
+    /// The live edges to the node's sub-nodes that a change of `changed` reaches, pruning freed children (spec §7.6).
+    pub(crate) fn readers(&self, changed: &SubNodesChanged) -> Readers {
+        let readers: Readers = self.lock().readers(changed);
+        readers
+    }
+
+    /// Strong references to the live children, once each, pruning freed ones.
+    pub(crate) fn subscribers(&self) -> Children {
+        let children: Children = self.lock().children();
+        children
+    }
+
+    /// Removes a freed or disposed child from the subscriber list; whether it was the last one.
+    pub(crate) fn unsubscribe(&self, child: NodeId) -> bool {
+        let mut guard: SchedulingLockGuard<'_> = self.lock();
+        guard.subscribers.remove(child) && guard.subscribers.is_empty()
+    }
+}
 
 /// Scheduler state of one node, guarded by its scheduling lock (spec §7, §11.4).
 pub(crate) struct SchedulingState {
@@ -165,14 +213,8 @@ impl LetGo {
 }
 
 /// A node's scheduling lock, held; debug builds check the lock's invariants (spec §11.4) as it
-/// is released. `let guard: SchedulingLockGuard<'_> = header.lock_scheduling();`
+/// is released. `let guard: SchedulingLockGuard<'_> = node.scheduling().lock();`
 pub(crate) struct SchedulingLockGuard<'a>(MutexGuard<'a, SchedulingState>);
-
-impl<'a> SchedulingLockGuard<'a> {
-    pub(crate) fn new(guard: MutexGuard<'a, SchedulingState>) -> SchedulingLockGuard<'a> {
-        SchedulingLockGuard(guard)
-    }
-}
 
 impl std::ops::Deref for SchedulingLockGuard<'_> {
     type Target = SchedulingState;
@@ -303,7 +345,7 @@ impl SchedulingState {
 
     /// Whether this node, as `child`'s creator, may still replace it or keep it: an entry it has not
     /// decided, a run it will start or restart, or a run under way that has not reclaimed `child`.
-    pub(crate) fn decides(&self, child: &Header) -> bool {
+    pub(crate) fn decides(&self, child: &dyn AnyNode) -> bool {
         let (undecided_entry, next_run, restart): (bool, bool, bool) = match self.run_state() {
             Some(runs) => (
                 runs.entries.values().any(|entry: &OpenEntry| !entry.due.contains(RunReason::RUNNABLE)),
@@ -315,7 +357,7 @@ impl SchedulingState {
             ),
             None => (false, self.queued, false),
         };
-        undecided_entry || next_run || restart || child.is_undecided()
+        undecided_entry || next_run || restart || child.lifetime().is_undecided()
     }
 
     /// Releases the generation: unkeyed nodes into `out`, keyed ones into the holdover; the unkeyed ones are let go of.
@@ -334,12 +376,12 @@ impl SchedulingState {
         let creations: &mut CreatorState = self.creations_mut();
         // Undecided until the release lands: a run of theirs must not start in between.
         for node in &creations.generation {
-            node.header().set_undecided(true);
+            node.lifetime().set_undecided(true);
         }
         out.append(&mut creations.generation);
         let keyed: KeyedSet = std::mem::take(&mut creations.keyed_nodes);
         for node in keyed.iter() {
-            node.header().set_undecided(true);
+            node.lifetime().set_undecided(true);
         }
         creations.holdover.merge(keyed);
         LetGo(from..out.len())
@@ -386,7 +428,7 @@ impl SchedulingState {
     pub(crate) fn remove_creation(&mut self, id: NodeId) -> Option<NodeRef> {
         self.lose_creations();
         let creations: &mut CreatorState = self.creations.as_deref_mut()?;
-        match creations.generation.iter().position(|member: &NodeRef| member.header().id == id) {
+        match creations.generation.iter().position(|member: &NodeRef| member.identity().id == id) {
             Some(at) => Some(creations.generation.swap_remove(at)),
             None => creations.keyed_nodes.remove(id).or_else(|| creations.holdover.remove(id)),
         }
