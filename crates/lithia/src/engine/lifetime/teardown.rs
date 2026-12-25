@@ -128,6 +128,7 @@ impl<Chroma: ChromaPart, Inputs: InputsPart, Outputs: OutputsPart, Body: BodyPar
         if let Some(outputs) = self.outputs.get() {
             for output in &outputs.cells {
                 output.release(true, runtime.as_ref());
+                output.release_comparator(runtime.as_ref());
             }
         }
         let (equals, code): (Option<Equals<Body::Value>>, BodySlot<Body::Value>) = self.body.take_all();

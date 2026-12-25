@@ -32,11 +32,30 @@ pub(crate) fn release(outputs: &[Arc<dyn AnyOutput>], displaced: DisplacedOutput
     }
 }
 
+/// An output's comparator: one that owns data stands behind a lock, for freeing to take it from a cell a handle holds.
+enum OutputComparator<T: NodeValue> {
+    /// None, or one whose drop runs no user code.
+    DroppedWithCell(Option<Equals<T>>),
+    /// One that owns data, until its host-node is freed (spec §10.3).
+    ReleasedWhenFreed(Box<Mutex<Option<Equals<T>>>>),
+}
+
+impl<T: NodeValue> OutputComparator<T> {
+    fn new(equals: Option<Equals<T>>) -> OutputComparator<T> {
+        match equals {
+            Some(equals) if equals.owns_data() => {
+                OutputComparator::ReleasedWhenFreed(Box::new(Mutex::new(Some(equals))))
+            }
+            equals => OutputComparator::DroppedWithCell(equals),
+        }
+    }
+}
+
 /// One output's cell: its value in an `Arc` of its own, its comparator, its streams and whether it
 /// has been emitted yet (spec §3.7 rules 1, 3, 5).
 pub(crate) struct OutputCell<T: NodeValue> {
     pub(crate) value: ValueCell<T>,
-    equals: Option<Equals<T>>,
+    equals: OutputComparator<T>,
     pub(crate) changes: Mutex<Option<ChangeSender>>,
     emitted: AtomicBool,
     /// For an output every run emits: its first emit lands whatever it holds, which is no value of its own.
@@ -54,7 +73,7 @@ impl<T: NodeValue> OutputCell<T> {
     pub(crate) fn new(index: u32, init: Option<T>, never_pending: bool, equals: Option<Equals<T>>) -> OutputCell<T> {
         OutputCell {
             value: ValueCell::new(init),
-            equals,
+            equals: OutputComparator::new(equals),
             changes: Mutex::new(None),
             emitted: AtomicBool::new(never_pending),
             first: AtomicBool::new(never_pending),
@@ -66,13 +85,19 @@ impl<T: NodeValue> OutputCell<T> {
 
     /// Whether `next` differs from the current value; a cell with no value yet always differs.
     fn differs(&self, current: Option<&Ref<T>>, next: &T) -> bool {
-        match (current, &self.equals) {
-            (Some(current), Some(equals)) => {
-                let _guard: crate::engine::context::ClosureGuard = crate::engine::context::ClosureGuard::enter();
-                equals.differs(current, next).is_some()
+        let Some(current) = current else { return true };
+        // A copy, so the comparator runs unlocked; the slot keeps its own, as no comparison overlaps freeing.
+        let copy: Option<Equals<T>>;
+        let equals: Option<&Equals<T>> = match &self.equals {
+            OutputComparator::DroppedWithCell(equals) => equals.as_ref(),
+            OutputComparator::ReleasedWhenFreed(slot) => {
+                copy = slot.lock().clone();
+                copy.as_ref()
             }
-            _ => true,
-        }
+        };
+        let Some(equals) = equals else { return true };
+        let _guard: crate::engine::context::ClosureGuard = crate::engine::context::ClosureGuard::enter();
+        equals.differs(current, next).is_some()
     }
 
     /// Lands `next` under the host-node's write lock unless its comparator finds it equal, stamped before any reader
@@ -137,6 +162,8 @@ pub(crate) trait AnyOutput: Send + Sync + 'static {
     fn stamp(&self) -> &AtomicBitsCell<Stamp>;
     /// Ends the output's streams and, if `drop_value`, drops its value off the protocol: at disposal or freeing.
     fn release(&self, drop_value: bool, runtime: Option<&Handle>);
+    /// Drops a comparator that owns data off the protocol, as its host-node is freed (spec §10.3).
+    fn release_comparator(&self, runtime: Option<&Handle>);
 }
 
 impl<T: NodeValue> AnyOutput for OutputCell<T> {
@@ -196,6 +223,15 @@ impl<T: NodeValue> AnyOutput for OutputCell<T> {
         self.changes.lock().take();
         if drop_value && let Some(value) = self.value.replace(None) {
             crate::engine::lifetime::drops::drop_value(value, runtime);
+        }
+    }
+
+    fn release_comparator(&self, runtime: Option<&Handle>) {
+        if let OutputComparator::ReleasedWhenFreed(slot) = &self.equals {
+            let taken: Option<Equals<T>> = slot.lock().take();
+            if let Some(equals) = taken {
+                equals.release(runtime);
+            }
         }
     }
 }
@@ -261,7 +297,8 @@ mod tests {
     use std::sync::atomic::Ordering;
     use std::task::{Context, Poll, Wake, Waker};
 
-    use super::OutputCell;
+    use super::{OutputCell, OutputComparator};
+    use crate::api::options::Equals;
     use crate::engine::graph::node::ChangeSeq;
     use crate::engine::sync::AtomicUsize;
 
@@ -279,6 +316,11 @@ mod tests {
                 self.locked.fetch_add(1, Ordering::SeqCst);
             }
         }
+    }
+
+    #[test]
+    fn an_output_without_an_owning_comparator_pays_no_bytes_for_one() {
+        assert_eq!(size_of::<OutputComparator<u32>>(), size_of::<Option<Equals<u32>>>());
     }
 
     #[test]
