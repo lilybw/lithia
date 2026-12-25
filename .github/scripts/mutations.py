@@ -2061,8 +2061,8 @@ MUTATIONS: list[Mutation] = [
     Mutation(
         "N122", "A macro's statements that start with a `let` read as expressions, so `let ok = a.get() && b.get()` "
         "reads neither (spec §3.1)", "crates/parsing/src/macros.rs",
-        "            && let Some(found) = statements()\n",
-        "            && let Some(found) = None::<MacroArguments>\n",
+        "            && let Some(MacroArguments::Statements(stmts)) = statements()\n",
+        "            && let Some(MacroArguments::Statements(stmts)) = None::<MacroArguments>\n",
         "macro", "reads_are_dereferenced_where_a_ref_cannot_stand",
     ),
     Mutation(
@@ -2086,6 +2086,14 @@ MUTATIONS: list[Mutation] = [
         "        let sender: Option<ChangeSender> = self.changes.lock().take();\n        drop(sender);\n",
         "        self.changes.lock().take();\n",
         "lib", "an_outputs_streams_end_with_their_lock_released",
+    ),
+    Mutation(
+        "N125", "A let-chain that opens a macro's arguments read as a `let` statement, so a name it binds is captured "
+        "(spec §4.2)",
+        "crates/parsing/src/macros.rs",
+        "            && !opens_let_chain(&stmts)\n",
+        "",
+        "macro", "a_let_chain_in_a_macros_arguments_binds_for_the_rest_of_it",
     ),
 ]
 

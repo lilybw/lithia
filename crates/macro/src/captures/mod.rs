@@ -814,6 +814,14 @@ mod tests {
         assert_eq!(captured("{ m!(let y = f(z); y); g(y) }"), vec!["z"]);
     }
 
+    #[test]
+    fn a_let_chain_in_a_macros_arguments_binds_for_the_rest_of_it() {
+        assert_eq!(captured("m!(let Some(x) = v && x > 1; x)"), vec!["v"]);
+        assert_eq!(captured("m!(let (x, _) = v && x > 1 && w; x)"), vec!["v", "w"]);
+        // A binding alone may match a `bool`, so it stays a statement, `x` bound only after it.
+        assert_eq!(captured("m!(let x = v && x; x)"), vec!["v", "x"]);
+    }
+
     fn classes(src: &str) -> Vec<(String, CaptureClass)> {
         let expr: Expr = syn::parse_str(src).expect("parses");
         let mut captures: CaptureAnalyzer = CaptureAnalyzer::new();

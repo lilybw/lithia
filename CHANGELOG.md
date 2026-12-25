@@ -326,6 +326,7 @@ verification details, benchmark history and this changelog kept beside it. Versi
 | 4.2 | `self` is renamed only where it is captured from: an item declared in a macro's arguments, `m!(impl T { fn f(&self) {} })`, keeps its own `self`, which the rename turned into `__self`, and a pattern's or a type's macro, which is not read for captures, is left as written | review |
 | 4.2 | A macro known to format nothing (`vec!`, `dbg!`, `concat!`, `stringify!`, `env!`, `include_str!` and their kin) has no string scanned for captures: `vec!["{title}"]` captured `title`, though Rust takes it for text, and in a body that uses `self`, `stringify!("{self}")` came out as `{__self}` | review |
 | 11.4 | Fixed: the streams of an output ended under the lock of their sender as its host-node was disposed or freed, so an executor whose wake polls inline, making a stream of the output from the stream's task, waited on a lock its own thread held. The sender is taken under the lock and dropped once it is released, as a node's own is. | review |
+| 4.2 | A let-chain that opens a macro's arguments, `m!(let Some(x) = v && x > 1; x)`, is read as the expression it is: it was read as a `let` statement, which took `v && x > 1` for the value, so `x` was captured from outside. Where the two cannot be told apart, as in `let a = b && c`, it stays a statement | review |
 
 ## 0.4.0
 
