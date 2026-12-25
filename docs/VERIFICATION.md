@@ -180,9 +180,10 @@ working tree only the files that differ, so a build of one mutation is never reu
   added tokens join.
 - S1–S4, counted support: a rise's settling, a writer's marks, candidates and scoped nodes. R1–R6, its
   fences, trials that meet, a rise's walk and the cascade marks that bound it.
-- K1–K3, the wakes that end a stopped, retired or freed run, and K4–K15, async source blocks: one a keyed refresh
-  stopped, whose node stays `Pending`, one that started before its refresh was delivered, which block a write and
-  a refresh overtake, and the one run that what a cut rerun leaves alone is for (K15 against its loom model);
+- K1–K3, the wakes that end a stopped, retired or freed run, and K4–K11 and K13–K16, async source blocks and cut
+  reruns: a block a keyed refresh stopped, whose node stays `Pending`, one that started before its refresh was
+  delivered, which block a write and a refresh overtake, the one run that what a cut rerun leaves alone is for
+  (K15 against its loom model), and no run once the node's parents fail it (K16);
   Q1–Q3, the comparator a node takes by default; D1–D2, where drops run and the runtime they run in.
 - P1–P29, sub-nodes: the filtered releases, readers of some sub-nodes, the state and error their stamps
   tell apart, an error kept while a rerun is pending and cleared by a success, a state dependency that

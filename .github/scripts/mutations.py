@@ -211,13 +211,6 @@ MUTATIONS: list[Mutation] = [
         "lib", "a_cut_rerun_that_comes_once_its_block_was_replaced_starts_nothing_and_leaves_nothing",
     ),
     Mutation(
-        "K12", "A write overtaking a block keeping what its cut rerun was to leave alone for the next block",
-        "crates/lithia/src/engine/protocol/lifecycle.rs",
-        "            .map(|creations: &mut CreatorState| creations.cut_rerun_windows.take_overtaken(current));\n",
-        "            .map(|_: &mut CreatorState| Vec::new());\n        let _ = current;\n",
-        "lib", "a_write_that_overtakes_a_block_drops_what_the_blocks_cut_rerun_was_to_leave_alone",
-    ),
-    Mutation(
         "K13", "What a cut rerun was to leave alone taken by a run it was not left for, as a block that replaced the "
         "one refused, whose writes there are then dropped (spec §7.4, §8)",
         "crates/lithia/src/engine/graph/scheduling/mod.rs",
@@ -234,19 +227,14 @@ MUTATIONS: list[Mutation] = [
         "lib", "a_cut_rerun_that_comes_once_its_block_was_replaced_starts_nothing_and_leaves_nothing",
     ),
     Mutation(
-        "K15", "What a cut rerun leaves alone tied to no run: left whatever the block has done since, kept when a "
-        "refresh overtakes it, and taken by the next run to start, whose writes there are lost (K11 to K13 together)",
+        "K15", "What a cut rerun leaves alone tied to no run: left whatever the block has done since, and taken by the "
+        "next run to start, whose writes there are lost (K11 and K13 together)",
         "crates/lithia/src/engine/protocol/propagate.rs",
         "        if header.is_async_source() && !(node.has_unstarted_block() && current == rerun.run_at_cut) {\n"
         "            return;\n",
         "        if false {\n            return;\n",
         "loom", "a_block_started_as_the_propagation_window_that_refused_it_settles_costs_the_next_block_no_write",
         elsewhere=(
-            (
-                "crates/lithia/src/engine/protocol/lifecycle.rs",
-                "            .map(|creations: &mut CreatorState| creations.cut_rerun_windows.take_overtaken(current));\n",
-                "            .map(|_: &mut CreatorState| Vec::new());\n        let _ = current;\n",
-            ),
             (
                 "crates/lithia/src/engine/graph/scheduling/mod.rs",
                 "        (std::mem::take(&mut self.windows), self.after.is_some_and(|after: RunId| id.follows(after)))\n",
@@ -272,7 +260,7 @@ MUTATIONS: list[Mutation] = [
     Mutation(
         "K7", "A stalled writer stopping the block a keyed refresh started since its write",
         "crates/lithia/src/engine/protocol/lifecycle.rs",
-        "            .filter(|slot: &&RunSlot| is_overtaken(node.header(), slot.id))\n",
+        "        .filter(|slot: &&RunSlot| is_overtaken(node.header(), slot.id))\n",
         "",
         "edge", "a_stalled_writer_stops_only_the_block_its_write_overtook",
     ),

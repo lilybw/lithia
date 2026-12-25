@@ -622,21 +622,12 @@ pub(crate) fn abandon(node: &NodeRef, control: &Arc<RunControl>) -> PropagationW
 /// Stops an async source's running block if a write or a keyed refresh has overtaken it; a block started since is left
 /// alone, however late the caller comes (spec §7.3 item 5, §8).
 pub(crate) fn kill_overtaken_run(node: &NodeRef) {
-    let (control, unsuppressed): (Option<Arc<RunControl>>, Option<PropagationWindows>) = {
-        let mut guard: SchedulingLockGuard<'_> = node.header().lock_scheduling();
-        // The block a cut rerun was to start may be the one overtaken: what that run was to leave alone goes with it.
-        let current: RunId = node.header().current_run.load(Ordering::SeqCst);
-        let unsuppressed: Option<PropagationWindows> = guard
-            .creations
-            .as_deref_mut()
-            .map(|creations: &mut CreatorState| creations.cut_rerun_windows.take_overtaken(current));
-        let control: Option<Arc<RunControl>> = guard
-            .run_slot()
-            .filter(|slot: &&RunSlot| is_overtaken(node.header(), slot.id))
-            .map(|slot: &RunSlot| slot.control.clone());
-        (control, unsuppressed)
-    };
-    drop(unsuppressed);
+    let control: Option<Arc<RunControl>> = node
+        .header()
+        .lock_scheduling()
+        .run_slot()
+        .filter(|slot: &&RunSlot| is_overtaken(node.header(), slot.id))
+        .map(|slot: &RunSlot| slot.control.clone());
     if let Some(control) = control {
         control.cancel();
         diag::DiagnosticAfterUnlock::Superseded { site: node.header().site, run: control.id() }.emit();
@@ -1226,33 +1217,6 @@ mod tests {
         assert_eq!(*stabilizes.borrow(), 1, "its end stabilized a state between `Failed` and `Pending`");
     }
 
-    #[test]
-    fn a_write_that_overtakes_a_block_drops_what_the_blocks_cut_rerun_was_to_leave_alone() {
-        let runtime: tokio::runtime::Runtime =
-            tokio::runtime::Builder::new_current_thread().enable_all().build().expect("a runtime");
-        // Nothing polls the runtime, so the block does not start.
-        let _guard: tokio::runtime::EnterGuard<'_> = runtime.enter();
-        let fed: SourceHandle<u32> = crate::expand::create::source_async(
-            &SITE,
-            &Captured::default(),
-            0,
-            std::future::pending::<u32>(),
-            Options::new(Policies::new()),
-            |_: DefaultComparator<u32>| None,
-        );
-        let node: NodeRef = fed.node.erased();
-        let cut_in: Arc<crate::engine::graph::propagation_window::PropagationWindow> =
-            crate::engine::graph::propagation_window::PropagationWindow::root(
-                &crate::engine::graph::scope::Scope::new(),
-            );
-        let unstarted: RunId = node.header().current_run.load(Ordering::SeqCst);
-        drop(node.header().lock_scheduling().creations_mut().cut_rerun_windows.leave(cut_in, unstarted));
-        assert!(node.has_unstarted_block());
-        fed.set(1);
-        assert!(!node.has_unstarted_block(), "the write took the block");
-        assert!(node.header().lock_scheduling().creations_mut().cut_rerun_windows.is_empty());
-    }
-
     /// An async source with a block that nothing starts, and the runtime that would.
     fn fed_by_an_unstarted_block() -> (tokio::runtime::Runtime, SourceHandle<u32>) {
         let runtime: tokio::runtime::Runtime =
@@ -1292,14 +1256,15 @@ mod tests {
         let (windows, cut_rerun): (PropagationWindows, bool) =
             header.lock_scheduling().creations_mut().cut_rerun_windows.take_for(starting);
         assert!(!cut_rerun && windows.len() == 1, "the refresh's block would drop the writes its lineage made there");
-        // The run they were left for takes them, and the writer that comes late to stop a block drops them.
+        // The run they were left for takes them, and those a write overtook drop where the next are left.
         drop(header.lock_scheduling().creations_mut().cut_rerun_windows.leave(a_window(), starting));
         let next: RunId = header.current_run.advance(Ordering::SeqCst);
         assert!(header.lock_scheduling().creations_mut().cut_rerun_windows.take_for(next).1);
         drop(header.lock_scheduling().creations_mut().cut_rerun_windows.leave(a_window(), next));
-        header.current_run.advance(Ordering::SeqCst);
-        kill_overtaken_run(&node);
-        assert!(header.lock_scheduling().creations_mut().cut_rerun_windows.is_empty());
+        let written: RunId = header.current_run.advance(Ordering::SeqCst);
+        let overtaken: PropagationWindows =
+            header.lock_scheduling().creations_mut().cut_rerun_windows.leave(a_window(), written);
+        assert_eq!(overtaken.len(), 1, "what a write overtook is no later run's");
     }
 
     #[test]

@@ -146,7 +146,7 @@ impl CutRerunWindows {
 
     /// Takes the windows if the node's run id, `current`, has moved since they were left: their run never comes.
     #[must_use = "windows drop once the scheduling lock is released"]
-    pub(crate) fn take_overtaken(&mut self, current: RunId) -> PropagationWindows {
+    fn take_overtaken(&mut self, current: RunId) -> PropagationWindows {
         if self.after == Some(current) { Vec::new() } else { std::mem::take(&mut self.windows) }
     }
 
