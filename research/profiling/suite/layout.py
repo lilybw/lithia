@@ -22,6 +22,7 @@ from collections import defaultdict
 from pathlib import Path
 
 from .build import held
+from .build import probe as write_probe
 from .dhat import TOOL, sites
 from .valgrind import record
 
@@ -227,24 +228,15 @@ def modules(engine: Path) -> set[str]:
         p.name for p in source.iterdir() if p.is_dir()}
 
 
-def manifest(engine: Path) -> str:
-    return (f'[package]\nname = "lithia-layout-probe"\nversion = "0.0.0"\nedition = "2024"\npublish = false\n\n'
-            f'[workspace]\n\n[lib]\npath = "lib.rs"\n\n[[bin]]\nname = "hold"\npath = "hold.rs"\n\n[dependencies]\n'
-            f'lithia = {{ package = "lithia-core", path = "{(engine / "crates/lithia").as_posix()}" }}\n'
-            'tokio = { version = "1", features = ["full"] }\n')
-
-
 def probe_crate(engine: Path, work: Path) -> tuple[Path, list[str], dict[str, str]]:
     """The probe crate on `engine`, written afresh: its folder, the arguments that name it to cargo, and the
     environment it builds in."""
     probe: Path = work / "layout" / "probe"
     probe.mkdir(parents=True, exist_ok=True)
-    (probe / "Cargo.toml").write_text(manifest(engine), encoding="utf-8", newline="\n")
+    write_probe(probe, "lithia-layout-probe", engine, '[[bin]]\nname = "hold"\npath = "hold.rs"\n\n',
+                'tokio = { version = "1", features = ["full"] }\n')
     (probe / "lib.rs").write_text(PROBE, encoding="utf-8", newline="\n")
     (probe / "hold.rs").write_text(HOLD, encoding="utf-8", newline="\n")
-    lockfile: Path = engine / "Cargo.lock"
-    if lockfile.exists():
-        (probe / "Cargo.lock").write_bytes(lockfile.read_bytes())
     env: dict[str, str] = {**os.environ, "RUSTC_BOOTSTRAP": "1", "CARGO_TARGET_DIR": str(work / "layout" / "target"),
                            "CARGO_INCREMENTAL": "0", "CARGO_PROFILE_RELEASE_DEBUG": "line-tables-only"}
     return probe, ["--manifest-path", str(probe / "Cargo.toml")], env
