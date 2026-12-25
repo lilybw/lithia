@@ -526,6 +526,21 @@ mod tests {
             "|a, b| m!(let ok = a.get() && b.get(); ok)",
             "m!(let ok = *a.get() && *b.get(); ok)",
         ),
+        (
+            "a macro's let-chain",
+            "|a| m!(let Some(x) = find(a.get()) && x > a.get(); x)",
+            "m!(let Some(x) = find(a.get()) && x > *a.get(); x)",
+        ),
+        (
+            "a macro's statement whose pattern of both literals matches any bool",
+            "|a, b| m!(let x @ (true | false) = a.get() && b.get(); x)",
+            "m!(let x @ (true | false) = *a.get() && *b.get(); x)",
+        ),
+        (
+            "a macro's statement that binds either literal",
+            "|a, b| m!(let (false | true) = a.get() && b.get(); b)",
+            "m!(let (false | true) = *a.get() && *b.get(); b)",
+        ),
         ("a macro that does not parse", "|count| html!(<p>{count.get() + 1}</p>)", "html!(<p>{count.get() + 1}</p>)"),
         ("a nested node!", "|count| lithia::node!(count.get() + 1)", "lithia::node!(count.get() + 1)"),
         ("another crate's node!", "|count| other::node!(count.get() + 1)", "other::node!(*count.get() + 1)"),

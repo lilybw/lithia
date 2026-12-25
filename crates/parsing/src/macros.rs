@@ -250,10 +250,13 @@ impl MacroArguments {
     pub fn read(tokens: &TokenStream) -> Option<MacroArguments> {
         let statements = || Block::parse_within.parse2(tokens.clone()).ok().map(MacroArguments::Statements);
         // A `let` starts a statement, which `syn` reads as an expression too: `let a = b && c` as `(let a = b) && c`.
+        // One that can be no statement is read on as a let-chain, which reads it whole among expressions
+        // or before `; expression`; with `let a` or `let _`, the two cannot be told apart.
         if matches!(tokens.clone().into_iter().next(), Some(TokenTree::Ident(word)) if word == "let")
-            && let Some(found) = statements()
+            && let Some(MacroArguments::Statements(stmts)) = statements()
+            && !opens_let_chain(&stmts)
         {
-            return Some(found);
+            return Some(MacroArguments::Statements(stmts));
         }
         if let Ok(args) = Punctuated::parse_terminated.parse2(tokens.clone()) {
             return Some(MacroArguments::Expressions(args));
@@ -265,6 +268,32 @@ impl MacroArguments {
             return Some(repeat);
         }
         statements()
+    }
+}
+
+/// Whether `stmts` start with a `let` of `a && b`, a `bool`, by a pattern no `bool` matches, as `let Some(x) = v && w`.
+fn opens_let_chain(stmts: &[Stmt]) -> bool {
+    let Some(Stmt::Local(syn::Local { pat, init: Some(init), .. })) = stmts.first() else {
+        return false;
+    };
+    matches!(&*init.expr, Expr::Binary(syn::ExprBinary { op: syn::BinOp::And(_), .. }))
+        && init.diverge.is_none()
+        && !may_match_a_bool(pat)
+}
+
+/// Whether `pat` may match any `bool`: a binding, `_`, `true | false`, a typed pattern, or a macro, which cannot be
+/// seen into.
+fn may_match_a_bool(pat: &Pat) -> bool {
+    match pat {
+        Pat::Ident(binding) => binding.subpat.as_ref().is_none_or(|(_, bound)| may_match_a_bool(bound)),
+        Pat::Wild(_) | Pat::Type(_) | Pat::Macro(_) => true,
+        Pat::Paren(inner) => may_match_a_bool(&inner.pat),
+        Pat::Or(either) => [true, false].iter().all(|literal: &bool| {
+            either.cases.iter().any(|case: &Pat| {
+                matches!(case, Pat::Lit(syn::PatLit { lit: syn::Lit::Bool(found), .. }) if found.value == *literal)
+            })
+        }),
+        _ => false,
     }
 }
 

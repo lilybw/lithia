@@ -297,7 +297,7 @@ runs and twofold under load, so no form's build is known to be slower, and the 3
   allocations where it made 2 and a derived node 10 where it made 9.
   What is left of the record's cost is a handle's read of its value and the header's
   reads of its parts, inputs, outputs and write targets, which still go through the vtable.
-- **The record flat, and inlining hints** (`57244f3` to `63ca5fa`, `research/node-size/experiments/flat-record.md`).
+- **The record flat, and inlining hints** (`57244f3` to `63ca5fa`).
   What every node shares and its value are read in place from a flat record, and 41 functions on a run's path are
   marked for inlining. Instructions a row, in millions: spawn 108.0 to 99.7 (−7.6%), protocol 121.7 to 114.7 (−5.8%),
   framing 627.8 to 582.4 (−7.2%), handles 472.6 to 412.6 (−12.7%), creation 548.5 to 531.8 (−3.1%), discarded values

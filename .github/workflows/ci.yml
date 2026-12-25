@@ -50,7 +50,7 @@ jobs:
     steps:
       - uses: actions/checkout@v7
         with:
-          # The whole history, for the merge base `mutations.py --compiles` takes the changed files against.
+          # The whole history, for the merge base `mutations.py --compiles` takes changed files and entries against.
           fetch-depth: 0
 
       # The toolchain and its components are rust-toolchain.toml's.
@@ -78,7 +78,7 @@ jobs:
           python3 .github/scripts/mutations.py --check
           python3 .github/scripts/tla_mutations.py --check
 
-      - name: The kept mutations in changed files compile
+      - name: The new or changed kept mutations, and those in changed files, compile
         if: matrix.suite == 'tests' && matrix.os == 'ubuntu-latest'
         run: python3 .github/scripts/mutations.py --compiles
 
