@@ -2072,6 +2072,13 @@ MUTATIONS: list[Mutation] = [
         "                Stmt::Item(item) => rename_self_tokens(item.into_token_stream(), ArgumentReading::Tokens),\n",
         "macro", "rewriting_self_goes_only_where_the_captures_do",
     ),
+    Mutation(
+        "N124", "The strings of a macro known to format nothing, as `vec!`, scanned for captures (spec §4.2)",
+        "crates/macro/src/captures/mod.rs",
+        "                let formats_nothing: bool = known(&mac.path).is_some_and(KnownMacro::formats_nothing);\n",
+        "                let formats_nothing: bool = false;\n",
+        "macro", "scans_no_string_of_a_known_macro_that_formats_nothing",
+    ),
 ]
 
 SUITES: dict[str, list[str]] = {

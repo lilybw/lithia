@@ -590,7 +590,12 @@ impl CaptureAnalyzer {
         match MacroArguments::read(&mac.tokens) {
             Some(MacroArguments::Expressions(args)) => {
                 args.iter().for_each(|arg: &Expr| self.expr(arg));
-                let format_string_at: Option<usize> = self.scan_format(&mac.tokens, &args, None, &HashSet::new());
+                // A macro known to format nothing keeps its strings as text (spec §4.2).
+                let formats_nothing: bool = known(&mac.path).is_some_and(KnownMacro::formats_nothing);
+                let format_string_at: Option<usize> = match formats_nothing {
+                    true => None,
+                    false => self.scan_format(&mac.tokens, &args, None, &HashSet::new()),
+                };
                 ArgumentReading::Code { format_string_at }
             }
             Some(MacroArguments::Repeat(value, _, count)) => {
@@ -973,6 +978,15 @@ mod tests {
         assert_eq!(captured("write!(out, \"{v}\")"), vec!["out", "v"]);
         assert_eq!(captured("anyhow!(\"{err}\")"), vec!["err"]);
         assert_eq!(captured("my_log!(level, \"{v}\")"), vec!["level", "v"]);
+    }
+
+    #[test]
+    fn scans_no_string_of_a_known_macro_that_formats_nothing() {
+        for source in ["vec![\"{v}\"]", "dbg!(\"{v}\")", "concat!(\"{v}\", 1)", "stringify!(\"{v}\")"] {
+            assert_eq!(captured(source), Vec::<String>::new(), "{source}");
+        }
+        // What their arguments use is captured as before.
+        assert_eq!(captured("vec![a.get(), format!(\"{v}\")]"), vec!["a", "v"]);
     }
 
     #[test]

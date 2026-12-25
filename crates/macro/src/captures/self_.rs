@@ -156,18 +156,22 @@ mod tests {
 
     #[test]
     fn rewriting_self_renames_each_string_the_captures_are_read_from() {
-        // A macro lithia does not know has its first string literal scanned, and so does a transparent one; a macro
-        // called in another's arguments is read as well.
+        // A macro lithia does not know has its first string literal scanned; a macro called in another's arguments is
+        // read as well.
         let out: String = rewritten(r#"my_log!(level, "{self}", "{self}")"#);
         assert!(out.contains(r#"level , "{__self}" , "{self}""#), "{out}");
         let out: String =
             rewritten(r#"(dbg!("{self}"), vec![format!("{self}")], println!("{}", format!("{self:?}")))"#);
-        assert!(out.contains(r#"dbg ! ("{__self}")"#) && out.contains(r#"format ! ("{__self}")"#), "{out}");
+        assert!(out.contains(r#"dbg ! ("{self}")"#) && out.contains(r#"format ! ("{__self}")"#), "{out}");
         assert!(out.contains(r#"println ! ("{}" , format ! ("{__self:?}"))"#), "{out}");
         let out: String = rewritten(r#"{ m!(log!("{self}"); warn!("{self}"); other::node!("{self}")); }"#);
         assert_eq!(out.matches("{__self}").count(), 3, "{out}");
-        // Not scanned: a pattern, lithia's `node!`'s value, and all in arguments no parser reads.
+        // Not scanned: a known macro that formats nothing, a pattern, lithia's `node!`'s value, and all in arguments no
+        // parser reads.
         for source in [
+            r#"vec!["{self}"]"#,
+            r#"concat!("{self}", "!")"#,
+            r#"stringify!("{self}")"#,
             r#"matches!(x, "{self}")"#,
             r#"m!(lithia::node!("{self}"))"#,
             r#"m!(::lithia::node!("{self}"))"#,

@@ -163,6 +163,12 @@ impl KnownMacro {
     const fn tracing(name: &'static str) -> KnownMacro {
         KnownMacro { name, formats_at: None, never_leaves: true, transparent: false, tracing: true }
     }
+
+    /// Whether no string in its arguments is a format string, as in `vec!` and `stringify!`, so that `{name}` in one is
+    /// text ([spec §4.2](https://lilybw.com/lithia/spec/#42-automatic-capture)).
+    pub fn formats_nothing(&self) -> bool {
+        self.formats_at.is_none() && !self.tracing
+    }
 }
 
 /// The macros lithia's analyses know: the standard library's, `anyhow`'s, `eyre`'s and `tracing`'s.

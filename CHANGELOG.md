@@ -324,6 +324,7 @@ verification details, benchmark history and this changelog kept beside it. Versi
 | 4.2 | A function called through a `macro_rules!` expression, `$f(x)` with `$f:expr`, is no capture, as in `f(x)`: it was captured as a value the body may write | review |
 | 3.1 | A read in a macro's arguments that start with a `let` is dereferenced where it would be in a body, as in `m!(let ok = a.get() && b.get(); ok)`: the arguments were read as expressions, `(let ok = a.get()) && b.get()`, so `a.get()` got no `*` | review |
 | 4.2 | `self` is renamed only where it is captured from: an item declared in a macro's arguments, `m!(impl T { fn f(&self) {} })`, keeps its own `self`, which the rename turned into `__self`, and a pattern's or a type's macro, which is not read for captures, is left as written | review |
+| 4.2 | A macro known to format nothing (`vec!`, `dbg!`, `concat!`, `stringify!`, `env!`, `include_str!` and their kin) has no string scanned for captures: `vec!["{title}"]` captured `title`, though Rust takes it for text, and in a body that uses `self`, `stringify!("{self}")` came out as `{__self}` | review |
 
 ## 0.4.0
 

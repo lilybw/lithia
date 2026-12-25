@@ -337,3 +337,20 @@ async fn a_node_of_fields_in_a_body_sees_its_own_fields() {
     lithia::testing::settled(&outer).await;
     assert_eq!(*outer.get(), 6);
 }
+
+/// A macro that formats nothing keeps its strings as written: `{unit}` in one names no handle, and `{self}` stays
+/// (spec §4.2).
+#[lithia::test]
+async fn a_macro_that_formats_nothing_keeps_its_strings() {
+    #[derive(Clone)]
+    struct Sheet(u32);
+    impl Sheet {
+        fn header(&self, n: &SourceHandle<u32>) -> DerivedHandle<String> {
+            node!(|n| format!("{}{}{}", vec!["{unit}"][0], concat!("{self}", ":"), *n.get() * self.0))
+        }
+    }
+    let n: SourceHandle<u32> = node!(2);
+    let header: DerivedHandle<String> = Sheet(3).header(&n);
+    lithia::testing::settled(&header).await;
+    assert_eq!(*header.get(), "{unit}{self}:6");
+}
