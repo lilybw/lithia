@@ -25,6 +25,9 @@ pub(super) type Wakes = Vec<Arc<RunControl>>;
 /// Runs a step readies; most ready one, held inline, so they allocate nothing.
 pub(crate) type Spawns = smallvec::SmallVec<[NodeRef; 1]>;
 
+/// Releases a step gathers; most gather one, a run's of the propagation window it served, held inline.
+pub(super) type Releases = smallvec::SmallVec<[Release; 1]>;
+
 /// A parent telling its waiting children that it settled a propagation window.
 pub(crate) struct Release {
     /// The parent, held until the release is carried out, whose sub-nodes' stamps each edge takes (spec §7.6, §10.1).
@@ -95,7 +98,7 @@ impl RunSlot {
 /// Actions gathered under locks and carried out after unlocking.
 #[derive(Default)]
 pub(crate) struct AfterUnlock {
-    pub(super) releases: Vec<Release>,
+    pub(super) releases: Releases,
     pub(super) spawns: Spawns,
     pub(super) wakes: Wakes,
     pub(super) closes: PropagationWindowTokens,
@@ -192,10 +195,10 @@ pub(crate) fn drain(work: AfterUnlock) {
 pub(crate) fn drain_returning_tokens(mut work: AfterUnlock) -> PropagationWindowTokens {
     // Most steps leave most parts empty; the parts are carried out in the order below (spec §11.4, step 1).
     // Releases in the order gathered: those a batch adds form the next batch.
-    let mut batch: Vec<Release> = Vec::new();
     while !work.releases.is_empty() {
-        std::mem::swap(&mut batch, &mut work.releases);
-        for Release { from, readers, window, carry, since, writers, origin, uncounted } in batch.drain(..) {
+        for Release { from, readers, window, carry, since, writers, origin, uncounted } in
+            std::mem::take(&mut work.releases)
+        {
             let carry: Carry<'_> = Carry { stamp: carry, since, uncounted: uncounted.as_ref() };
             release_children(from.header(), readers, window, carry, &writers, origin, &mut work);
             work.drop_after_unlock(from);
