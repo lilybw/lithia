@@ -437,9 +437,20 @@ impl CaptureAnalyzer {
         Guards(self).visit_pat(pat);
     }
 
-    /// Visits a macro call; `statement` when it stands as a statement, whose bindings then reach the
-    /// statements after it, as `tokio::pin!`'s do.
+    /// Visits a macro call. A `let` in its arguments binds inside them alone, unless it stands as a `statement`, whose
+    /// bindings reach the statements after it, as `tokio::pin!`'s do (spec §4.2).
     fn mac(&mut self, mac: &Macro, statement: bool) {
+        if !statement {
+            self.push();
+        }
+        self.mac_arguments(mac);
+        if !statement {
+            self.pop();
+        }
+    }
+
+    /// Visits a macro's arguments as the analysis reads that macro's.
+    fn mac_arguments(&mut self, mac: &Macro) {
         let found: Option<&KnownMacro> = known(&mac.path);
         let read: bool = match macro_name(&mac.path).as_str() {
             _ if is_node_macro(&mac.path) => match syn::parse2::<NodeInput>(mac.tokens.clone()) {
@@ -461,11 +472,11 @@ impl CaptureAnalyzer {
             return;
         }
         if found.is_some_and(|known: &KnownMacro| known.transparent) {
-            return self.opaque_mac(mac, statement);
+            return self.opaque_mac(mac);
         }
         // Other macros: best effort, and every use inside may write.
         self.opaque += 1;
-        self.opaque_mac(mac, statement);
+        self.opaque_mac(mac);
         self.opaque -= 1;
     }
 
@@ -564,7 +575,7 @@ impl CaptureAnalyzer {
         true
     }
 
-    fn opaque_mac(&mut self, mac: &Macro, statement: bool) {
+    fn opaque_mac(&mut self, mac: &Macro) {
         match MacroArguments::read(&mac.tokens) {
             Some(MacroArguments::Expressions(args)) => {
                 args.iter().for_each(|arg: &Expr| self.expr(arg));
@@ -574,15 +585,7 @@ impl CaptureAnalyzer {
                 self.expr(&value);
                 self.expr(&count);
             }
-            Some(MacroArguments::Statements(stmts)) => {
-                if !statement {
-                    self.push();
-                }
-                stmts.iter().for_each(|stmt: &Stmt| self.stmt(stmt));
-                if !statement {
-                    self.pop();
-                }
-            }
+            Some(MacroArguments::Statements(stmts)) => stmts.iter().for_each(|stmt: &Stmt| self.stmt(stmt)),
             // Unparsable: every name that could be a variable is taken for one the macro may write.
             None => {
                 self.opaque += 1;
@@ -732,6 +735,16 @@ mod tests {
             vec!["tick", "row", "user"]
         );
         assert_eq!(captured("node!(title.clone(), { key: row.id })"), vec!["title", "row"]);
+    }
+
+    #[test]
+    fn a_let_in_a_macros_arguments_binds_inside_them_alone() {
+        // `value; count` and a lone expression read a `let` as an expression too.
+        assert_eq!(captured("{ let x = m!(let y = f(z); y); g(y) }"), vec!["z", "y"]);
+        assert_eq!(captured("{ let x = m!(let y = z); g(y) }"), vec!["z", "y"]);
+        assert_eq!(captured("{ let x = vec![let y = z; y]; g(y) }"), vec!["z", "y"]);
+        // As a statement, a macro binds for the statements after it.
+        assert_eq!(captured("{ m!(let y = f(z); y); g(y) }"), vec!["z"]);
     }
 
     fn classes(src: &str) -> Vec<(String, CaptureClass)> {

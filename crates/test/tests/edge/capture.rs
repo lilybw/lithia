@@ -280,6 +280,29 @@ async fn a_read_of_a_macro_rules_expression_is_no_writer_edge() {
     assert_eq!(lithia::testing::live_nodes().await, base + body_and_store - 1);
 }
 
+/// The block its statements make, as a macro that binds names of its own expands to.
+macro_rules! block_of {
+    ($($statement:tt)*) => {{ $($statement)* }};
+}
+
+/// A `let` in a macro's arguments binds inside them alone: the `factor` read after it is the outer handle, which the
+/// body captures (spec §4.2). Its `let` has no type, as `syn` reads no typed `let` as an expression.
+#[lithia::test]
+async fn a_name_bound_in_a_macros_arguments_hides_no_capture_after_it() {
+    let seed: SourceHandle<u32> = node!(1);
+    let factor: SourceHandle<u32> = node!(10);
+    let sum: DerivedHandle<u32> = node!(|seed| {
+        let own: u32 = block_of!(let factor = *seed.get(); factor + 1);
+        own + *factor.get()
+    });
+    lithia::testing::settled(&sum).await;
+    assert_eq!(*sum.get(), 12);
+    factor.set(20);
+    seed.set(2);
+    lithia::testing::settled(&sum).await;
+    assert_eq!(*sum.get(), 23);
+}
+
 /// A node of fields inside a body: its fields name the fields before them, which the body does not
 /// capture from outside (spec §3.7, §4.2).
 #[lithia::test]

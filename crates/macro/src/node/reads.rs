@@ -168,12 +168,22 @@ impl DerefReads {
         }
     }
 
-    /// Rewrites the reads in a macro's arguments where they parse as the capture analysis reads
-    /// them (spec §4.2); a nested `node!` dereferences its own. `statement` for a statement macro.
+    /// Rewrites the reads in a macro's arguments where they parse as the capture analysis reads them (spec §4.2), their
+    /// bindings reaching past the macro only where it is a `statement`; a nested `node!` dereferences its own.
     fn mac(&mut self, mac: &mut syn::Macro, statement: bool) {
         if is_node_macro(&mac.path) {
             return;
         }
+        if !statement {
+            self.push();
+        }
+        self.mac_arguments(mac);
+        if !statement {
+            self.pop();
+        }
+    }
+
+    fn mac_arguments(&mut self, mac: &mut syn::Macro) {
         let name: String = macro_name(&mac.path);
         let before: usize = self.rewritten;
         let parsed: Option<TokenStream> = match name.as_str() {
@@ -217,7 +227,7 @@ impl DerefReads {
         };
         let tokens: Option<TokenStream> = match parsed {
             Some(tokens) => Some(tokens),
-            None => self.arguments(&mac.tokens, statement),
+            None => self.arguments(&mac.tokens),
         };
         // Tokens print back only where a read changed, so every other macro keeps its own.
         if let Some(tokens) = tokens
@@ -229,7 +239,7 @@ impl DerefReads {
 
     /// Rewrites arguments that are code, as the capture analysis reads other macros' (spec §4.2); `None` if they
     /// are not.
-    fn arguments(&mut self, tokens: &TokenStream, statement: bool) -> Option<TokenStream> {
+    fn arguments(&mut self, tokens: &TokenStream) -> Option<TokenStream> {
         let mut arguments: MacroArguments = MacroArguments::read(tokens)?;
         match &mut arguments {
             MacroArguments::Expressions(args) => args.iter_mut().for_each(|arg: &mut Expr| self.visit_expr_mut(arg)),
@@ -237,16 +247,7 @@ impl DerefReads {
                 self.visit_expr_mut(value);
                 self.visit_expr_mut(count);
             }
-            // A macro that stands as a statement binds for the statements after it.
-            MacroArguments::Statements(stmts) => {
-                if !statement {
-                    self.push();
-                }
-                stmts.iter_mut().for_each(|stmt: &mut Stmt| self.visit_stmt_mut(stmt));
-                if !statement {
-                    self.pop();
-                }
-            }
+            MacroArguments::Statements(stmts) => stmts.iter_mut().for_each(|stmt: &mut Stmt| self.visit_stmt_mut(stmt)),
         }
         Some(arguments.to_token_stream())
     }
@@ -513,6 +514,11 @@ mod tests {
             "tracing",
             "|count| tracing::info!(target: \"t\", value = count.get() + 1, ?count.get(), \"seen {}\", count.get())",
             "tracing::info!(target: \"t\", value = *count.get() + 1, ?count.get(), \"seen {}\", count.get())",
+        ),
+        (
+            "a let in a macro's arguments shadows inside them alone",
+            "|count| { let n = m!(let count = cell; count.get() + 1); let f = m!(let count = cell); count.get() + n }",
+            "{ let n = m!(let count = cell; count.get() + 1); let f = m!(let count = cell); *count.get() + n }",
         ),
         ("a macro that does not parse", "|count| html!(<p>{count.get() + 1}</p>)", "html!(<p>{count.get() + 1}</p>)"),
         ("a nested node!", "|count| lithia::node!(count.get() + 1)", "lithia::node!(count.get() + 1)"),

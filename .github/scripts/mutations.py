@@ -1940,6 +1940,14 @@ MUTATIONS: list[Mutation] = [
         "        match expr {\n            Expr::Path(path) => single_name(path),",
         "macro", "reads_through_the_group_a_macro_rules_expression_arrives_in",
     ),
+    Mutation(
+        "N112", "A `let` in an expression macro's arguments bound for the code after it, so a name it shares is no "
+        "longer captured (spec §4.2)", "crates/macro/src/captures/mod.rs",
+        "            self.push();\n        }\n        self.mac_arguments(mac);\n        if !statement {\n"
+        "            self.pop();\n",
+        "        }\n        self.mac_arguments(mac);\n        if !statement {\n",
+        "macro", "a_let_in_a_macros_arguments_binds_inside_them_alone",
+    ),
 ]
 
 SUITES: dict[str, list[str]] = {
