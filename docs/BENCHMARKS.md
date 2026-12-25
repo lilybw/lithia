@@ -235,6 +235,9 @@ runs and twofold under load, so no form's build is known to be slower, and the 3
   the steps of one poll share one record, lent drained to each, where each made and dropped its own (5 to
   8%). A detached write with one child still allocates once more than on `7387c22`: the control of the run
   it spawns, which a task of its own does not take from a run before it.
+  By the profiling suite's own count (`run.py --engine fdaac72 --against e057c35 --stages trace --quick`), an
+  iteration of `deep` costs 14.0% fewer instructions and of `broad` 14.3%, of `store` 5.7%, `create` 4.8%,
+  `cell-outputs` 4.0% and `avoidable` 3.3%, and `deep` and `broad` 2.4% fewer locked instructions.
 - **The one-step end stays.** Without `end_first_poll`, a spawned run costs 19.1% more instructions, the
   protocol row 17.2% and framing 22.5%, measured on the engine after the pass.
 - **What is left against `526dc97`** is the record's indirect calls, the edges of sub-nodes, and what the
@@ -242,6 +245,11 @@ runs and twofold under load, so no form's build is known to be slower, and the 3
   `cfa3859`: a drain that returns at once when its step gathered nothing (3.3% on spawn, 4.3% on a write,
   2.7% on protocol) and an append of tokens into an empty list that takes the list as it is (1% on spawn,
   protocol and creation); and the code lock an item lands under, about 2% of the protocol row by its profile.
+- **The suite's cases against `526dc97`** (`run.py --engine fdaac72 --against 526dc97 --own-bench --stages
+  trace --quick`), instructions an iteration: `deep` +23.9%, `broad` +24.4%, `avoidable` +26.1%, `create`
+  +0.5%, `store` +30.1%, `cell-outputs` +46.5%. The sub-node cases cost the most: a write of one field walks
+  every edge of its store, and a host-node's run releases every edge of every output
+  (`docs/to_be_profiled.md`).
 - Many-core scaling was not measured: the machine has two cores. The allocation a run no longer makes is
   one every thread made at once; nothing else here adds or removes a lock or a shared write.
 
