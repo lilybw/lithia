@@ -2097,6 +2097,14 @@ MUTATIONS: list[Mutation] = [
         "",
         "macro", "a_let_chain_in_a_macros_arguments_binds_for_the_rest_of_it",
     ),
+    Mutation(
+        "N126", "A pattern of both literals taken to match no `bool`, so a macro's `let true | false = a && b` is read "
+        "as an expression and `a` goes without its `*` (spec §3.1)",
+        "crates/parsing/src/macros.rs",
+        "found.value == *literal",
+        "found.value == *literal && false",
+        "macro", "reads_are_dereferenced_where_a_ref_cannot_stand",
+    ),
 ]
 
 SUITES: dict[str, list[str]] = {

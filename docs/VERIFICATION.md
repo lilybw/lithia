@@ -203,7 +203,7 @@ shows only when its test is run.
   the `Pending` a phase lets be stabilized, and flicker
   suppression's loom models: a stabilization under way marked busy until its stamp is set, and the state
   and error read under the stabilization lock.
-- N1–N125 but N61, `node!` and named types:
+- N1–N126 but N61, `node!` and named types:
   - N1–N2, what `node!` keeps of a value and its field paths; N3–N5, the reads it leaves undereferenced;
     N6, a field's value;
   - N7–N33, how sites are named and how the names and types written at them resolve: raw names, `cfg`
@@ -232,7 +232,7 @@ shows only when its test is run.
     cannot read; N95, the node path of the positional fallback;
   - N96–N99, the visibility of the glob that brings named types in, the read-only view's `Accessor` for a derived
     sub-node, the handles' views that deref to their nodes without `DerefMut`, and `set_values` in one batch;
-  - N100–N101, an unnamed sub-graph's `Debug` and a keyed node whose crate gave masks;
+  - N100–N102, an unnamed sub-graph's `Debug`, a keyed node whose crate gave masks and `Identified` sealed;
   - N103–N110, the bodies that are async without `async |…|`: an `.await` seen, one in a nested closure not, the
     macros that await, an async block as the body, parentheses that keep a future, the probe of a body's value, and
     which of its outputs are never pending;
@@ -242,9 +242,9 @@ shows only when its test is run.
     in `types!()`'s refusals;
   - N117–N119, a format string's place past a turbofish, a width or precision that names `self` and a
     macro's whole path; N120, a duplicate key warned once;
-  - N121–N125, a function called through a `macro_rules!` expression, a macro's statements that start with
+  - N121–N126, a function called through a `macro_rules!` expression, a macro's statements that start with
     a `let`, an item in a macro's arguments keeping its own `self`, the strings of a macro that formats
-    nothing and a let-chain that opens a macro's arguments.
+    nothing, a let-chain that opens a macro's arguments and a pattern of both literals that does not.
 - M1–M6, the reading of a manifest for the ecosystem's attributes.
 - A1–A3, what the public API costs: a reader counted only once it is kept, polled or not, and the trace of a
   run's writes pruned by a floor.
@@ -252,7 +252,7 @@ shows only when its test is run.
   has released, an item whose block is replaced while it is compared, and an output's streams ending with their
   sender's lock released; O1–O9, a node's own value as its output `node`, runs that emit nothing and an empty output
   list; O10, a wake under its sender's lock; V1–V3, the word cell's count and fences.
-- I1–I8, the standard traits and the keyed lookup: outputs' own ids and the keyed change detectors that compare them, a
+- I1–I7, the standard traits and the keyed lookup: outputs' own ids and the keyed change detectors that compare them, a
   `Ref` built from a primitive, sites' equality, a stream's end, the order of an operator's operands, and what a
   lookup and a refresh compare of the sub-nodes a node reads.
 - T1–T8, the entry attributes: the batched task they wrap a body in, the tokio a bare one reaches and a
