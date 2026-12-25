@@ -10,6 +10,7 @@ use std::time::{Duration, SystemTime};
 
 use syn::parse::Parser;
 
+use super::{Scratch, positions};
 use crate::input::{Form, NodeInput};
 use crate::names::pascal;
 use crate::site::{
@@ -17,20 +18,6 @@ use crate::site::{
     NamedTypeInfo, Naming, NotFound, Placement, Position, Site, SiteBinding, TakenName, bytes_read, collisions,
     file_sites, locate, module_sites,
 };
-
-/// Where each `needle` in `source` starts, as a macro's span would give it.
-fn positions(source: &str, needle: &str) -> Vec<Position> {
-    let mut found: Vec<Position> = Vec::new();
-    for (index, line) in source.lines().enumerate() {
-        let mut from: usize = 0;
-        while let Some(offset) = line[from..].find(needle) {
-            let byte: usize = from + offset;
-            found.push(Position { line: index + 1, column: line[..byte].chars().count() + 1 });
-            from = byte + needle.len();
-        }
-    }
-    found
-}
 
 /// Where the first `needle` in `source` starts.
 fn first(source: &str, needle: &str) -> Position {
@@ -618,15 +605,6 @@ fn identifiers_become_pascal_case() {
     }
 }
 
-/// A scratch directory of this process, removed when dropped.
-struct Scratch(PathBuf);
-
-impl Drop for Scratch {
-    fn drop(&mut self) {
-        let _: std::io::Result<()> = fs::remove_dir_all(&self.0);
-    }
-}
-
 /// Sets the modification time of the file at `path` to `seconds` after the epoch.
 fn touch(path: &PathBuf, seconds: u64) {
     touch_at(path, SystemTime::UNIX_EPOCH + Duration::from_secs(seconds));
@@ -640,8 +618,7 @@ fn touch_at(path: &PathBuf, time: SystemTime) {
 
 #[test]
 fn the_cache_reads_a_file_again_only_where_its_length_or_time_changes_or_its_time_is_recent() {
-    let scratch: Scratch = Scratch(std::env::temp_dir().join(format!("lithia-parsing-sites-{}", std::process::id())));
-    fs::create_dir_all(&scratch.0).expect("a scratch directory");
+    let scratch: Scratch = Scratch::new("sites");
     let path: PathBuf = scratch.0.join("cached.rs");
     let name = |sites: &FileSites| -> String { sites.sites()[0].name() };
     // The bytes each call reads, and the sites it finds.
@@ -790,8 +767,7 @@ fn reading_a_file_releases_the_lexers_spans() {
 
 #[test]
 fn a_call_is_named_by_its_site_or_falls_back() {
-    let scratch: Scratch = Scratch(std::env::temp_dir().join(format!("lithia-parsing-naming-{}", std::process::id())));
-    fs::create_dir_all(&scratch.0).expect("a scratch directory");
+    let scratch: Scratch = Scratch::new("naming");
     let path: PathBuf = scratch.0.join("named.rs");
     let source: &str = "mod store {\n    fn make() {\n        let pos = node!(x: 0, y: 1);\n    }\n}\n";
     fs::write(&path, source).expect("written");
@@ -818,8 +794,7 @@ fn a_call_is_named_by_its_site_or_falls_back() {
 
 #[test]
 fn a_named_site_knows_whether_its_module_defines_its_type() {
-    let scratch: Scratch = Scratch(std::env::temp_dir().join(format!("lithia-parsing-named-{}", std::process::id())));
-    fs::create_dir_all(&scratch.0).expect("a scratch directory");
+    let scratch: Scratch = Scratch::new("named");
     let path: PathBuf = scratch.0.join("named.rs");
     let source: &str = r#"
 lithia::types!();
@@ -889,8 +864,7 @@ mod bare {
 
 #[test]
 fn a_leaf_is_named_by_its_site_and_typed_only_where_its_let_names_it() {
-    let scratch: Scratch = Scratch(std::env::temp_dir().join(format!("lithia-parsing-leaf-{}", std::process::id())));
-    fs::create_dir_all(&scratch.0).expect("a scratch directory");
+    let scratch: Scratch = Scratch::new("leaf");
     let path: PathBuf = scratch.0.join("leaf.rs");
     let source: &str = "lithia::types!();\n\nfn make() {\n    let a: Bar = node!(5u32);\n    let b = node!(6u32);\n    node!(7u8);\n}\n";
     fs::write(&path, source).expect("written");
