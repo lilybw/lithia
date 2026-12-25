@@ -6,8 +6,10 @@
 use std::ops::Range;
 
 use proc_macro2::{Ident, TokenStream, TokenTree};
-use syn::Macro;
-use syn::visit_mut::VisitMut;
+use quote::ToTokens;
+use syn::parse::Parser;
+use syn::visit_mut::{self, VisitMut};
+use syn::{Block, Macro, Pat, Stmt};
 
 use lithia_parsing::macros::segment_ident;
 use lithia_parsing::syntax::{regrouped, single_name};
@@ -27,6 +29,15 @@ impl VisitMut for RewriteSelf {
     }
 
     fn visit_item_mut(&mut self, _: &mut syn::Item) {}
+
+    // A pattern's or a type's macro is not read for captures, so nothing in it is renamed.
+    fn visit_pat_mut(&mut self, node: &mut Pat) {
+        if !matches!(node, Pat::Macro(_)) {
+            visit_mut::visit_pat_mut(self, node);
+        }
+    }
+
+    fn visit_type_macro_mut(&mut self, _: &mut syn::TypeMacro) {}
 
     fn visit_macro_mut(&mut self, node: &mut Macro) {
         // The string renamed is the one the captures are read from, so the analysis says how it reads the macro.
@@ -53,6 +64,19 @@ fn call_around_group(trees: &[TokenTree], at: usize) -> Option<Macro> {
 /// A macro's tokens with `self` renamed as plain tokens, since they need not parse, and in the format string the
 /// analysis reads in them, those of the macros they call included (spec §4.2).
 fn rename_self_tokens(tokens: TokenStream, reading: ArgumentReading) -> TokenStream {
+    // An item among statements keeps its own `self`: the analysis skips it, as the visit of a body does.
+    if !matches!(reading, ArgumentReading::Tokens)
+        && let Ok(stmts) = Block::parse_within.parse2(tokens.clone())
+        && stmts.iter().any(|stmt: &Stmt| matches!(stmt, Stmt::Item(_)))
+    {
+        let renamed = |stmt: Stmt| -> TokenStream {
+            match stmt {
+                Stmt::Item(item) => item.into_token_stream(),
+                other => rename_self_tokens(other.into_token_stream(), reading),
+            }
+        };
+        return stmts.into_iter().map(renamed).collect();
+    }
     let trees: Vec<TokenTree> = tokens.into_iter().collect();
     let mut out: Vec<TokenTree> = Vec::with_capacity(trees.len());
     for (index, tree) in trees.iter().enumerate() {
@@ -181,6 +205,24 @@ mod tests {
             let out: String = rewritten(&format!(r#"m!({path}!("{{self}}"))"#));
             assert!(out.contains("{__self}"), "{out}");
         }
+    }
+
+    #[test]
+    fn rewriting_self_goes_only_where_the_captures_do() {
+        // A pattern's or a type's macro is not read for captures.
+        let out: String = rewritten(r#"match v { pat!(self, "{self}") => { let x: ty!(self) = 0; x } }"#);
+        assert!(!out.contains("__self"), "{out}");
+        // An item in a macro's arguments keeps its own `self`, its formatting included.
+        let out: String = rewritten(r#"m!(impl T { fn f(&self) { print!("{self}") } })"#);
+        assert!(!out.contains("__self"), "{out}");
+        let out: String = rewritten(r#"m!(let a = self.a; fn f(&self) -> u8 { self.n } a + self.b)"#);
+        assert!(out.contains("fn f (& self) -> u8 { self . n }"), "{out}");
+        assert_eq!(out.matches("__self").count(), 2, "{out}");
+        // In a block at any depth, a nested `node!`'s body included.
+        let out: String =
+            rewritten(r#"(lithia::node!(|x| { impl T { fn f(&self) {} } self.a }), m!(x, { fn g(&self) {} self.b }))"#);
+        assert!(out.contains("fn f (& self)") && out.contains("fn g (& self)"), "{out}");
+        assert_eq!(out.matches("__self").count(), 2, "{out}");
     }
 
     #[test]

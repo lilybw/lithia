@@ -2011,6 +2011,13 @@ MUTATIONS: list[Mutation] = [
         "            && let Some(found) = None::<MacroArguments>\n",
         "macro", "reads_are_dereferenced_where_a_ref_cannot_stand",
     ),
+    Mutation(
+        "N123", "`self` renamed in an item a macro's arguments declare, which has its own (spec §4.2)",
+        "crates/macro/src/captures/self_.rs",
+        "                Stmt::Item(item) => item.into_token_stream(),\n",
+        "                Stmt::Item(item) => rename_self_tokens(item.into_token_stream(), ArgumentReading::Tokens),\n",
+        "macro", "rewriting_self_goes_only_where_the_captures_do",
+    ),
 ]
 
 SUITES: dict[str, list[str]] = {
