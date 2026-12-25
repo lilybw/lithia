@@ -24,7 +24,7 @@ impl<T> Mutex<T> {
     }
 }
 
-/// The lock of a value whose type ends unsized, such as a node's scheduling state (spec §11.4 step 1).
+/// The lock of a value whose type may end unsized.
 #[cfg(not(lithia_loom))]
 impl<T: ?Sized> Mutex<T> {
     #[inline]

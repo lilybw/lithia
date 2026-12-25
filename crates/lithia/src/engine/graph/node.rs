@@ -48,6 +48,16 @@ pub(crate) type ChangeSeq = u64;
 /// Wakes a node's change streams.
 pub(crate) type ChangeSender = watch::Sender<ChangeSeq>;
 
+/// Wakes the streams of the sender in `slot`, if one was made, once the slot's lock is released: a waker may run a
+/// task that takes it again, to make a stream or to write (spec §11.4 step 1).
+pub(crate) fn wake_streams(slot: &Mutex<Option<ChangeSender>>) {
+    // Cloned, the sender wakes the same streams, also if disposal takes the slot's own meanwhile.
+    let sender: Option<ChangeSender> = slot.lock().clone();
+    if let Some(sender) = sender {
+        sender.send_modify(|seq: &mut ChangeSeq| *seq = seq.wrapping_add(1));
+    }
+}
+
 /// Boxed future of one run.
 pub(crate) type BoxFut<T> = Pin<Box<dyn Future<Output = T> + Send + 'static>>;
 /// A synchronous body: a run is one call, which returns the run's last item, or none.

@@ -105,9 +105,7 @@ impl<T: NodeValue> OutputCell<T> {
 
     /// Wakes the output's change streams.
     pub(crate) fn notify(&self) {
-        if let Some(sender) = self.changes.lock().as_ref() {
-            sender.send_modify(|seq: &mut u64| *seq += 1);
-        }
+        crate::engine::graph::node::wake_streams(&self.changes);
     }
 
     /// Whether the output has been emitted since its host-node was made (spec §3.7 rule 5).
@@ -252,5 +250,49 @@ pub(crate) fn land_together(
         } else {
             displaced.push((emit.index, emit.value));
         }
+    }
+}
+
+#[cfg(all(test, not(lithia_loom)))]
+mod tests {
+    use std::future::Future;
+    use std::pin::pin;
+    use std::sync::Arc;
+    use std::sync::atomic::Ordering;
+    use std::task::{Context, Poll, Wake, Waker};
+
+    use super::OutputCell;
+    use crate::engine::graph::node::ChangeSeq;
+    use crate::engine::sync::AtomicUsize;
+
+    /// A waker that counts its wakes, and those that came while the lock of `cell`'s streams was held.
+    struct StreamLockProbe {
+        cell: Arc<OutputCell<u32>>,
+        wakes: AtomicUsize,
+        locked: AtomicUsize,
+    }
+
+    impl Wake for StreamLockProbe {
+        fn wake(self: Arc<Self>) {
+            self.wakes.fetch_add(1, Ordering::SeqCst);
+            if self.cell.changes.is_locked() {
+                self.locked.fetch_add(1, Ordering::SeqCst);
+            }
+        }
+    }
+
+    #[test]
+    fn an_outputs_change_wakes_its_streams_with_their_lock_released() {
+        let cell: Arc<OutputCell<u32>> = Arc::new(OutputCell::new(0, Some(0), true, None));
+        let mut stream: tokio::sync::watch::Receiver<ChangeSeq> =
+            cell.changes.lock().get_or_insert_with(|| tokio::sync::watch::channel(0).0).subscribe();
+        let probe: Arc<StreamLockProbe> =
+            Arc::new(StreamLockProbe { cell: cell.clone(), wakes: AtomicUsize::new(0), locked: AtomicUsize::new(0) });
+        let waker: Waker = Waker::from(probe.clone());
+        let mut changed = pin!(stream.changed());
+        assert!(matches!(changed.as_mut().poll(&mut Context::from_waker(&waker)), Poll::Pending));
+        cell.notify();
+        assert_eq!(probe.wakes.load(Ordering::SeqCst), 1, "a change woke no stream");
+        assert_eq!(probe.locked.load(Ordering::SeqCst), 0, "a stream was woken under the lock of the output's streams");
     }
 }

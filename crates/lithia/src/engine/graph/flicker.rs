@@ -13,7 +13,6 @@ use crate::api::options::disposed::Ghost;
 use crate::api::state::{Failure, State};
 use crate::engine::graph::header::{Header, phase};
 use crate::engine::graph::ids::{self, Stamp};
-use crate::engine::graph::node::ChangeSeq;
 use crate::engine::graph::outputs::AnyOutput;
 use crate::engine::graph::sub_nodes::SubNodeStamps;
 use crate::engine::sync::MutexGuard;
@@ -183,9 +182,7 @@ impl SubNodeStamps {
     /// Wakes the streams of the node's state and error after a stabilization that changed them, once no scheduling lock
     /// is held: a stream compares the stamps to tell a change of what it watches from another's (spec §11.4 step 1).
     pub(crate) fn wake(&self) {
-        if let Some(sender) = self.watchers.lock().as_ref() {
-            sender.send_modify(|seq: &mut ChangeSeq| *seq = seq.wrapping_add(1));
-        }
+        crate::engine::graph::node::wake_streams(&self.watchers);
     }
 }
 

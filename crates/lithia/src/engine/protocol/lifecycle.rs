@@ -704,13 +704,14 @@ mod tests {
     static HELD: SupportHeldCounter = SupportHeldCounter::new();
     static SITE: Site = Site::__new(file!(), line!(), column!(), module_path!(), here, "node", "", "", &HELD);
 
-    /// A waker that counts its wakes, and those that came while `node`'s scheduling lock was held, or its write lock:
-    /// on a runtime of one thread, by the thread waking it.
+    /// A waker that counts its wakes, and those that came while `node`'s scheduling lock was held, its write lock, or
+    /// the lock of its streams' senders: on a runtime of one thread, by the thread waking it.
     struct LockProbe {
         node: NodeRef,
         wakes: AtomicUsize,
         locked: AtomicUsize,
         write_locked: AtomicUsize,
+        streams_locked: AtomicUsize,
     }
 
     impl Wake for LockProbe {
@@ -726,6 +727,9 @@ mod tests {
             if self.node.header().write_lock.is_locked() {
                 self.write_locked.fetch_add(1, Ordering::SeqCst);
             }
+            if self.node.header().changes.is_locked() || self.node.header().stamps.watchers.is_locked() {
+                self.streams_locked.fetch_add(1, Ordering::SeqCst);
+            }
         }
     }
 
@@ -736,6 +740,7 @@ mod tests {
                 wakes: AtomicUsize::new(0),
                 locked: AtomicUsize::new(0),
                 write_locked: AtomicUsize::new(0),
+                streams_locked: AtomicUsize::new(0),
             })
         }
 
@@ -872,6 +877,11 @@ mod tests {
             for probe in [&state, &error] {
                 assert!(probe.wakes.load(Ordering::SeqCst) > 0, "a stabilization woke no stream");
                 assert_eq!(probe.locked.load(Ordering::SeqCst), 0, "a stream was woken under a scheduling lock");
+                assert_eq!(
+                    probe.streams_locked.load(Ordering::SeqCst),
+                    0,
+                    "a stream was woken under its sender's lock"
+                );
             }
         });
     }
@@ -908,6 +918,11 @@ mod tests {
                 assert!(probe.wakes.load(Ordering::SeqCst) > 0, "a change woke no stream");
                 assert_eq!(probe.write_locked.load(Ordering::SeqCst), 0, "a stream was woken under a write lock");
                 assert_eq!(probe.locked.load(Ordering::SeqCst), 0, "a stream was woken under a scheduling lock");
+                assert_eq!(
+                    probe.streams_locked.load(Ordering::SeqCst),
+                    0,
+                    "a stream was woken under its sender's lock"
+                );
             }
         });
     }

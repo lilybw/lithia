@@ -576,9 +576,7 @@ impl Header {
         if !self.streamed.load(Ordering::SeqCst) {
             return;
         }
-        if let Some(sender) = self.changes.lock().as_ref() {
-            sender.send_modify(|seq: &mut ChangeSeq| *seq = seq.wrapping_add(1));
-        }
+        crate::engine::graph::node::wake_streams(&self.changes);
     }
 }
 

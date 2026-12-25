@@ -49,6 +49,9 @@ each still fails its own model.
   property but S77 and S81, two stabilizations kept as rows a model cannot catch (README, Findings); 84 of the 104 models
   have at least one. The quick tier caught 70 of the first 78, as `docs/tla/README.md` records;
   `tla_mutations.py --tier quick` counts it anew.
+- Not modelled: no model has a node's parents fail it while a cut rerun of it is seeded, so that what the rerun
+  was to leave alone is then left to no run (`Decide` and `T_Start` empty it in `Scheduling.tla`) is checked
+  by no model and no rule, only by the edge test of spec §7.4 and kept mutation K16.
 
 ## Loom
 
@@ -231,7 +234,7 @@ working tree only the files that differ, so a build of one mutation is never reu
 - A1–A3, what the public API costs: a reader counted only once it is kept, polled or not, and the trace of a
   run's writes pruned by a floor.
 - E1–E13, outputs, their streams and their emits, which commit together and end a run's protection once their poll has
-  released; O1–O9, a node's own value as its output `node`, runs that emit nothing and an empty output list; V1–V3, the word cell's count and fences.
+  released; O1–O9, a node's own value as its output `node`, runs that emit nothing and an empty output list; O10, a wake under its sender's lock; V1–V3, the word cell's count and fences.
 - I1–I8, the standard traits and the keyed lookup: outputs' own ids and the keyed change detectors that compare them, a
   `Ref` built from a primitive, sites' equality, a stream's end, the order of an operator's operands, and what a
   lookup and a refresh compare of the sub-nodes a node reads.

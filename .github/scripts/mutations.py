@@ -1547,6 +1547,14 @@ MUTATIONS: list[Mutation] = [
         ),),
     ),
     Mutation(
+        "O10", "A change waking its streams under the lock of their sender, which a waker that makes a stream or "
+        "writes then takes again (spec §11.4 step 1)",
+        "crates/lithia/src/engine/graph/node.rs",
+        "    let sender: Option<ChangeSender> = slot.lock().clone();\n    if let Some(sender) = sender {\n",
+        "    if let Some(sender) = slot.lock().as_ref() {\n",
+        "lib", "wakes",
+    ),
+    Mutation(
         "V1", "A word cell's write leaving its count even, so a reader takes the word before its stamp",
         "crates/lithia/src/engine/sync.rs",
         "                        before | WRITING,\n",
