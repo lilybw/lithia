@@ -7,9 +7,8 @@ use std::sync::Arc;
 
 use crate::NodeValue;
 use crate::api::handle::{HandlePart, NodeHandle};
-use crate::engine::graph::header::Header;
 use crate::engine::graph::ids::NodeId;
-use crate::engine::graph::node::{NodeRef, TypedNodeRef};
+use crate::engine::graph::node::{AnyNode, NodeRef, TypedNodeRef};
 use crate::engine::graph::outputs::OutputCell;
 use crate::engine::value_cell::ValueCell;
 
@@ -29,18 +28,18 @@ impl<K: NodeValue> Clone for ValueLocation<K> {
 }
 
 impl<K: NodeValue> ValueLocation<K> {
-    /// The header of the node that schedules it: the node, or the output's host-node.
-    pub(crate) fn header(&self) -> &Header {
+    /// The node that schedules it: this one, or the output's host-node.
+    pub(crate) fn as_node(&self) -> &dyn AnyNode {
         match self {
-            ValueLocation::Node(node) => node.header(),
-            ValueLocation::Output(host, _) => host.header(),
+            ValueLocation::Node(node) => node.as_node(),
+            ValueLocation::Output(host, _) => host.as_node(),
         }
     }
 
     /// Its identity: the node's, or the output's own, since an output is a node to whoever uses it (spec §3.7 rule 1).
     pub(crate) fn id(&self) -> NodeId {
         match self {
-            ValueLocation::Node(node) => node.header().id,
+            ValueLocation::Node(node) => node.as_node().identity().id,
             ValueLocation::Output(_, cell) => cell.id,
         }
     }

@@ -11,8 +11,10 @@ use std::pin::Pin;
 use std::sync::Arc;
 use std::task::{Context, Poll};
 
+use crate::engine::graph::identity::Identity;
 use crate::engine::graph::node::{NodeRef, WeakNodeRef};
 use crate::engine::graph::propagation_window::PropagationWindowTokens;
+use crate::engine::graph::scheduling::Scheduling;
 use crate::engine::graph::scope::Scope;
 use crate::engine::protocol::after_unlock::{AfterUnlock, Spawns};
 use crate::engine::protocol::batch::Batch;
@@ -48,8 +50,8 @@ const QUEUE_KEPT: usize = 64;
 pub(crate) struct SlowRunHint(std::sync::atomic::AtomicBool);
 
 /// Whether a node's runs proved heavy on the fast path; only a synchronous body's are timed.
-fn is_heavy(header: &crate::engine::graph::header::Header) -> bool {
-    header.last_run_was_slow.get()
+fn is_heavy(scheduling: &Scheduling) -> bool {
+    scheduling.last_run_was_slow.get()
 }
 
 impl SlowRunHint {
@@ -189,14 +191,14 @@ impl FastPathOpen {
             #[cfg(not(lithia_loom))]
             let timed: Option<std::time::Instant> = match budget.start {
                 Some(start) if budget.ran == 1 => Some(start),
-                _ => is_heavy(node.header()).then(std::time::Instant::now),
+                _ => is_heavy(node.scheduling()).then(std::time::Instant::now),
             };
             // The run takes over the queue's weak reference, and borrows for its call this strong one, held until
             // after it (spec §10.1).
             node.run_here(&node, weak, &mut passed_on);
             #[cfg(not(lithia_loom))]
             if let Some(at) = timed {
-                node.header().last_run_was_slow.set(at.elapsed() >= SLOW_RUN_THRESHOLD);
+                node.scheduling().last_run_was_slow.set(at.elapsed() >= SLOW_RUN_THRESHOLD);
             }
             drop(node);
         }
@@ -509,19 +511,19 @@ pub(crate) fn close_later(closes: PropagationWindowTokens) {
 pub(crate) fn dispatch(mut spawns: Spawns) {
     if spawns.len() == 1 {
         let node: NodeRef = spawns.remove(0);
-        if !(node.header().sync_body() && keep(std::slice::from_ref(&node))) {
+        if !(node.body_is_sync() && keep(std::slice::from_ref(&node))) {
             node.spawn_run();
         }
         return;
     }
     // The common case: every run synchronous, on one runtime, packed as they come.
     let first: RuntimeKey = runtime_of(&spawns[0]);
-    if spawns.iter().all(|node: &NodeRef| node.header().sync_body() && runtime_of(node) == first) {
+    if spawns.iter().all(|node: &NodeRef| node.body_is_sync() && runtime_of(node) == first) {
         return pack(spawns.into_vec());
     }
     let mut packs: Packs = Vec::new();
     for node in spawns {
-        if !node.header().sync_body() {
+        if !node.body_is_sync() {
             node.spawn_run();
             continue;
         }
@@ -569,7 +571,7 @@ fn held_next() -> usize {
 /// runtime or else a runner task, whose fast path spreads them once they prove worth it.
 fn pack(nodes: Vec<NodeRef>) {
     // A few runs, one known to be heavy, are spread at once; more are worth a beat after their first run anyway.
-    if nodes.len() <= PACK && nodes.iter().any(|node: &NodeRef| is_heavy(node.header())) {
+    if nodes.len() <= PACK && nodes.iter().any(|node: &NodeRef| is_heavy(node.scheduling())) {
         return spread_now(nodes);
     }
     if keep(&nodes) {
@@ -581,7 +583,7 @@ fn pack(nodes: Vec<NodeRef>) {
         }
         return;
     }
-    let runtime: Option<tokio::runtime::Handle> = nodes[0].header().runtime().cloned();
+    let runtime: Option<tokio::runtime::Handle> = nodes[0].identity().runtime().cloned();
     let key: RuntimeKey = runtime_of(&nodes[0]);
     let queue: VecDeque<WeakNodeRef> = nodes.iter().map(Arc::downgrade).collect();
     drop(nodes);
@@ -606,7 +608,7 @@ fn spread_now(mut nodes: Vec<NodeRef>) {
         }
         return;
     }
-    let runtime: Option<tokio::runtime::Handle> = nodes[0].header().runtime().cloned();
+    let runtime: Option<tokio::runtime::Handle> = nodes[0].identity().runtime().cloned();
     let key: RuntimeKey = runtime_of(&nodes[0]);
     let mut queue: VecDeque<WeakNodeRef> = VecDeque::with_capacity(size);
     for node in nodes {
@@ -625,7 +627,7 @@ fn spread_now(mut nodes: Vec<NodeRef>) {
 /// evenly into `shares` runner tasks, or a task of its own for a single run.
 fn hand_rest_to_runners(node: NodeRef, weak: WeakNodeRef, shares: usize) {
     // Spawned from a worker, all runners but the last can be stolen at once.
-    let runtime: Option<tokio::runtime::Handle> = node.header().runtime().cloned();
+    let runtime: Option<tokio::runtime::Handle> = node.identity().runtime().cloned();
     let key: RuntimeKey = runtime_of(&node);
     // Moved, not copied, since a wide step hands on most of itself at every slice.
     let mut left: VecDeque<WeakNodeRef> = INLINE
@@ -712,16 +714,16 @@ const NO_RUNTIME: RuntimeKey = None;
 const NO_RUNTIME: RuntimeKey = RuntimeKey;
 
 pub(crate) fn runtime_of(node: &NodeRef) -> RuntimeKey {
-    runtime_key(node.header())
+    runtime_key(node.identity())
 }
 
 #[cfg(not(lithia_loom))]
-pub(crate) fn runtime_key(header: &crate::engine::graph::header::Header) -> RuntimeKey {
-    header.runtime().map(tokio::runtime::Handle::id)
+pub(crate) fn runtime_key(identity: &Identity) -> RuntimeKey {
+    identity.runtime().map(tokio::runtime::Handle::id)
 }
 
 #[cfg(lithia_loom)]
-pub(crate) fn runtime_key(_: &crate::engine::graph::header::Header) -> RuntimeKey {
+pub(crate) fn runtime_key(_: &Identity) -> RuntimeKey {
     RuntimeKey
 }
 
@@ -738,7 +740,7 @@ fn same_runtime(_: RuntimeKey, _: RuntimeKey) -> bool {
 /// Worker threads of the node's runtime; loom models count two, so a split is explored.
 #[cfg(not(lithia_loom))]
 fn workers(node: &NodeRef) -> usize {
-    node.header().runtime().map_or(1, |handle: &tokio::runtime::Handle| handle.metrics().num_workers().max(1))
+    node.identity().runtime().map_or(1, |handle: &tokio::runtime::Handle| handle.metrics().num_workers().max(1))
 }
 
 #[cfg(lithia_loom)]

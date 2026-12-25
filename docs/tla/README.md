@@ -119,7 +119,7 @@ figures it then prints for `--record`; a TLC that stops early fails, with its ex
   has the two stamps too, is one with a single sub-node, its value. `Stabilize` moves the stamps of what
   changed to a new stamp and raises the carry of any open obligation of the node (a run's or handover's
   unreleased record, an entry, a write's plan), and a solo write's uncounted release may carry a
-  stabilized stamp too: a superset of where the engine stabilizes (`Header::stabilize` at each release),
+  stabilized stamp too: a superset of where the engine stabilizes (`VisibleState::stabilize` at each release),
   with any change stabilized at any of them, bounded by `MaxClock`. Without `Apart` both stamps move
   together; with it, a stabilization moves the state's alone, as a rerun's `Pending` that keeps its error
   does, the error's alone, as failing anew does, or both (`StabilizedSets`). `Stabilizes` is `{}` in every
@@ -155,7 +155,7 @@ figures it then prints for `--record`; a TLC that stops early fails, with its ex
   children reading a sub-node it changed (`Reach`, `Kids`), through the same list for its framing and
   its release, first or framed again by a link or a seed. A delivery of a write of a source that
   stabilizes may stabilize its state or error first (`W_Deliver`, `T_Rec`, `T_Child`, where
-  `deliver_framed` would call `Header::stabilize` before it frames): its carry is then the stabilized
+  `deliver_framed` would call `VisibleState::stabilize` before it frames): its carry is then the stabilized
   stamp (`Stabilized`) and it reaches every child; one that stabilized nothing filters. The engine's plain
   source stabilizes nothing at a write, its state being `Ready` and its error none until its disposal, so
   it always filters to the readers of its value: the models' stabilizing delivery is a superset of it.
@@ -165,7 +165,7 @@ figures it then prints for `--record`; a TLC that stops early fails, with its ex
 - flicker suppression (constants `FlickerSuppression` and `ReadsStabilized`, spec 3.4, 7.6, 9.2;
   `graph/flicker.rs`): `stabilized[n]` is each node's stabilized state, which its readers and children
   see, by the kind its phase decides (`KindOf`): failed, a ghost under `disposed: FAIL`, or neither. With
-  `FlickerSuppression` a node stabilizes its state where the engine calls `Header::stabilize`: an entry
+  `FlickerSuppression` a node stabilizes its state where the engine calls `VisibleState::stabilize`: an entry
   settling with a release (`Settle`), a run start that closes its records and a retired ghost
   (`close_served`), every poll's end (`T_Snap`), a first poll ending its run in one section (`T_End`), a
   run ending with no successor (`Fin`; at a shutdown, the failure it records first) and a node a shutdown

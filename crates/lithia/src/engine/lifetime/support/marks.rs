@@ -6,8 +6,6 @@
 
 use std::sync::atomic::Ordering;
 
-use crate::engine::graph::header::Header;
-
 use crate::engine::graph::node::{NodeRef, WeakNodeRef};
 
 use crate::engine::graph::scheduling::SchedulingLockGuard;
@@ -18,22 +16,20 @@ use crate::engine::lifetime::support::rise::out_edges;
 /// Lifts `node`'s mark if nothing its edges reach lags or is marked, under its scheduling lock, so no
 /// crossing of it marks it again meanwhile; true if it lifted it (spec §10.1).
 pub(super) fn lift(node: &NodeRef) -> bool {
-    let header: &Header = node.header();
-    if flags_of(header) & INFLIGHT == 0 {
+    if flags_of(node.lifetime()) & INFLIGHT == 0 {
         return false;
     }
     let mut out: Vec<NodeRef> = Vec::new();
     let settled: bool = {
-        let mut sched: SchedulingLockGuard<'_> = header.lock_scheduling();
-        out_edges(header, &mut sched, &mut out);
+        let mut sched: SchedulingLockGuard<'_> = node.scheduling().lock();
+        out_edges(node.as_node(), &mut sched, &mut out);
         crate::engine::sync::fence(Ordering::SeqCst);
         let settled: bool = out.iter().all(|after: &NodeRef| {
-            let below: &Header = after.header();
-            flags_of(below) & INFLIGHT == 0
-                && !(flags_of(below) & SUPPORTED == 0 && derive_support_flags_fenced(below).0)
+            flags_of(after.lifetime()) & INFLIGHT == 0
+                && !(flags_of(after.lifetime()) & SUPPORTED == 0 && derive_support_flags_fenced(after.as_node()).0)
         });
         if settled {
-            header.lifetime.support_flags.fetch_and(!INFLIGHT, Ordering::SeqCst);
+            node.lifetime().support_flags.fetch_and(!INFLIGHT, Ordering::SeqCst);
         }
         settled
     };
@@ -50,18 +46,17 @@ pub(crate) fn lift_marks(marked: Vec<WeakNodeRef>) {
         if !lift(&node) {
             continue;
         }
-        let header: &Header = node.header();
         let mut above: Vec<NodeRef> = Vec::new();
-        if let Some(parents) = header.lock_parents()
+        if let Some(parents) = node.lock_parents()
             && let Some(parents) = parents.as_ref()
         {
             above.extend(parents.iter().cloned());
         }
-        if let Some(creator) = header.holder() {
+        if let Some(creator) = node.lifetime().holder() {
             above.push(creator);
         }
-        header.lifetime.live_writers_into(&mut above);
-        stack.extend(above.into_iter().filter(|up: &NodeRef| flags_of(up.header()) & INFLIGHT != 0));
+        node.lifetime().live_writers_into(&mut above);
+        stack.extend(above.into_iter().filter(|up: &NodeRef| flags_of(up.lifetime()) & INFLIGHT != 0));
     }
 }
 
@@ -71,29 +66,28 @@ pub(super) fn spread(from: &NodeRef, mark: u32, done: u32, seen: &mut Vec<NodeRe
     let mut stack: Vec<(NodeRef, bool)> = vec![(from.clone(), false)];
     let mut next: Vec<NodeRef> = Vec::new();
     while let Some((node, finished)) = stack.pop() {
-        let header: &Header = node.header();
         if finished {
-            header.lifetime.support_flags.fetch_or(done, Ordering::SeqCst);
+            node.lifetime().support_flags.fetch_or(done, Ordering::SeqCst);
             seen.push(node);
             continue;
         }
-        if flags_of(header) & done != 0 {
+        if flags_of(node.lifetime()) & done != 0 {
             seen.push(node);
             continue;
         }
         // Set before the edges are read, under the lock a new child or creation reads it under.
-        header.lifetime.support_flags.fetch_or(mark, Ordering::SeqCst);
+        node.lifetime().support_flags.fetch_or(mark, Ordering::SeqCst);
         if mark == DOWNSTREAM_OF_TARGET {
-            let mut sched: SchedulingLockGuard<'_> = header.lock_scheduling();
+            let mut sched: SchedulingLockGuard<'_> = node.scheduling().lock();
             next.extend(sched.children());
             next.extend(sched.creations().cloned());
         } else {
-            if let Some(parents) = header.lock_parents()
+            if let Some(parents) = node.lock_parents()
                 && let Some(parents) = parents.as_ref()
             {
                 next.extend(parents.iter().cloned());
             }
-            if let Some(creator) = header.holder() {
+            if let Some(creator) = node.lifetime().holder() {
                 next.push(creator);
             }
         }

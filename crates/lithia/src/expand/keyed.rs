@@ -196,7 +196,7 @@ impl<K: NodeValue> Reclaimed<K> {
 
     fn adopt(&self, options: Options<K>) {
         if let Some(old) = self.0.adopt_equals(options.equals) {
-            old.release(self.0.header().runtime());
+            old.release(self.0.as_node().identity().runtime());
         }
         mark_decided(&self.0);
     }
@@ -265,7 +265,7 @@ fn reclaim_or_create<K: NodeValue>(
             probes.iter().all(|probe: &&dyn KeyedChangeDetector| probe.matches(&*current))
         })
     } else {
-        node.header().keyed().is_some_and(|keyed: &KeyAndCapturedInputs| {
+        node.keyed().is_some_and(|keyed: &KeyAndCapturedInputs| {
             keyed.captured.lock().as_ref().is_some_and(|captured: &CapturedComparisonInputs| captured.matches(probes))
         })
     };

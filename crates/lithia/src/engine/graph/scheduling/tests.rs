@@ -8,7 +8,6 @@ use std::sync::atomic::Ordering;
 
 use crate::Site;
 use crate::access::sub_nodes::SubNode;
-use crate::engine::graph::header::Header;
 use crate::engine::graph::ids::{NodeId, PropagationWindowId, RunId, Stamp};
 use crate::engine::graph::node::{Children, NodeRef, Readers, WeakNodeRef};
 use crate::engine::graph::propagation_window::PropagationWindow;
@@ -294,7 +293,6 @@ fn an_entry_waits_to_be_decided_until_it_is_runnable_or_framed_or_waits_on_a_par
 fn a_creator_decides_a_child_while_an_entry_is_undecided_or_a_run_is_coming() {
     let scope: Arc<Scope> = Scope::new();
     let child: crate::api::handle::SourceHandle<u32> = source();
-    let header: &Header = child.node.header();
     let sched = |setup: &dyn Fn(&mut SchedulingState)| -> Box<SchedulingState> {
         let mut sched: Box<SchedulingState> = new_sched();
         setup(&mut sched);
@@ -304,43 +302,49 @@ fn a_creator_decides_a_child_while_an_entry_is_undecided_or_a_run_is_coming() {
         let (window, entry): (Arc<PropagationWindow>, OpenEntry) = entry(&scope, due, true);
         sched.body_run_state().entries.get_or_insert_with(window.id, || entry);
     };
-    assert!(!sched(&|_: &mut SchedulingState| {}).decides(header), "nothing in flight");
-    assert!(sched(&|s: &mut SchedulingState| put(s, RunReason::FIRST)).decides(header), "an entry not decided");
+    assert!(!sched(&|_: &mut SchedulingState| {}).decides(child.node.as_node()), "nothing in flight");
     assert!(
-        sched(&|s: &mut SchedulingState| put(s, RunReason::RUNNABLE)).decides(header),
+        sched(&|s: &mut SchedulingState| put(s, RunReason::FIRST)).decides(child.node.as_node()),
+        "an entry not decided"
+    );
+    assert!(
+        sched(&|s: &mut SchedulingState| put(s, RunReason::RUNNABLE)).decides(child.node.as_node()),
         "a run to start for a ready entry"
     );
     let mut running: Box<SchedulingState> = sched(&|s: &mut SchedulingState| put(s, RunReason::RUNNABLE));
     running.body_run_state().run_in_flight = Some(slot(ServedList::new(), false));
-    assert!(!running.decides(header), "a run in flight takes the ready entry");
+    assert!(!running.decides(child.node.as_node()), "a run in flight takes the ready entry");
     running.body_run_state().run_in_flight = Some(slot(ServedList::new(), true));
-    assert!(running.decides(header), "a run to restart");
-    assert!(sched(&|s: &mut SchedulingState| s.queued = true).decides(header), "a run spawned");
+    assert!(running.decides(child.node.as_node()), "a run to restart");
+    assert!(sched(&|s: &mut SchedulingState| s.queued = true).decides(child.node.as_node()), "a run spawned");
     let window: Arc<PropagationWindow> = PropagationWindow::root(&scope);
     assert!(
-        sched(&|s: &mut SchedulingState| s.body_run_state().handover.push(owed(&window, false))).decides(header),
+        sched(&|s: &mut SchedulingState| s.body_run_state().handover.push(owed(&window, false)))
+            .decides(child.node.as_node()),
         "a run to take over a handover"
     );
     let mut queued_behind_run: Box<SchedulingState> = sched(&|s: &mut SchedulingState| s.queued = true);
     queued_behind_run.body_run_state().run_in_flight = Some(slot(ServedList::new(), false));
-    assert!(!queued_behind_run.decides(header), "a queued run beside one in flight decides nothing new");
-    header.set_undecided(true);
-    assert!(sched(&|_: &mut SchedulingState| {}).decides(header), "the child is undecided by its keyed release");
-    header.set_undecided(false);
+    assert!(!queued_behind_run.decides(child.node.as_node()), "a queued run beside one in flight decides nothing new");
+    child.node.as_node().lifetime().set_undecided(true);
+    assert!(
+        sched(&|_: &mut SchedulingState| {}).decides(child.node.as_node()),
+        "the child is undecided by its keyed release"
+    );
+    child.node.as_node().lifetime().set_undecided(false);
 }
 
 #[test]
 fn a_generation_released_takes_its_creation_edges_back_and_tells_a_trial() {
     let member: crate::api::handle::SourceHandle<u32> = source();
     let m: NodeRef = member.node.erased();
-    let header: &Header = m.header();
     let before: (u32, u64, bool) = (
-        header.lifetime.support_flags.load(Ordering::SeqCst),
-        header.lifetime.support_edges.load(Ordering::SeqCst),
-        header.is_undecided(),
+        m.lifetime().support_flags.load(Ordering::SeqCst),
+        m.lifetime().support_edges.load(Ordering::SeqCst),
+        m.lifetime().is_undecided(),
     );
-    header.lifetime.support_flags.store(crate::engine::lifetime::support::flags::BY_CREATOR, Ordering::SeqCst);
-    header.lifetime.support_edges.store(1, Ordering::SeqCst);
+    m.lifetime().support_flags.store(crate::engine::lifetime::support::flags::BY_CREATOR, Ordering::SeqCst);
+    m.lifetime().support_edges.store(1, Ordering::SeqCst);
     let trial: Arc<crate::engine::lifetime::support::trial::Trial> =
         crate::engine::lifetime::support::trial::Trial::fresh();
     let mut sched: Box<SchedulingState> = new_sched();
@@ -354,16 +358,16 @@ fn a_generation_released_takes_its_creation_edges_back_and_tells_a_trial() {
     assert_eq!(let_go.of(&out).len(), 1, "the unkeyed member is let go of");
     crate::engine::lifetime::support::edges::creations_lost(&out, let_go);
     assert!(sched.creations_mut().generation.is_empty());
-    assert_eq!(header.lifetime.support_edges.load(Ordering::SeqCst), 0, "its creation edge is taken back");
+    assert_eq!(m.lifetime().support_edges.load(Ordering::SeqCst), 0, "its creation edge is taken back");
     assert_eq!(
-        header.lifetime.support_flags.load(Ordering::SeqCst),
+        m.lifetime().support_flags.load(Ordering::SeqCst),
         crate::engine::lifetime::support::flags::LOST_CREATOR
     );
-    assert!(header.is_undecided(), "undecided until the release lands");
+    assert!(m.lifetime().is_undecided(), "undecided until the release lands");
     assert!(trial.is_dirty(), "a trial that claimed the creator is told it lost creations");
-    header.lifetime.support_flags.store(before.0, Ordering::SeqCst);
-    header.lifetime.support_edges.store(before.1, Ordering::SeqCst);
-    header.set_undecided(before.2);
+    m.lifetime().support_flags.store(before.0, Ordering::SeqCst);
+    m.lifetime().support_edges.store(before.1, Ordering::SeqCst);
+    m.lifetime().set_undecided(before.2);
 }
 
 #[test]
@@ -436,20 +440,20 @@ fn the_readers_of_a_change_are_the_edges_to_a_sub_node_it_changed() {
     let (first, second): (SubNode, SubNode) = (SubNode::part_at(0), SubNode::part_at(1));
     let reads: [&[SubNode]; 3] = [&[first], &[second], &[first, second]];
     let ids: Vec<NodeId> =
-        nodes.iter().map(|node: &crate::api::handle::SourceHandle<u32>| node.node.header().id).collect();
+        nodes.iter().map(|node: &crate::api::handle::SourceHandle<u32>| node.node.as_node().identity().id).collect();
     for ((node, id), reads) in nodes.iter().zip(&ids).zip(reads) {
         for sub_node in reads {
             sched.subscribers.insert(*id, *sub_node, Arc::downgrade(&node.node.erased()));
         }
     }
     let of = |readers: Readers| -> Vec<NodeId> {
-        readers.iter().map(|(child, _): &(NodeRef, SubNode)| child.header().id).collect()
+        readers.iter().map(|(child, _): &(NodeRef, SubNode)| child.identity().id).collect()
     };
     assert_eq!(of(sched.readers(&SubNodesChanged::Every)), vec![ids[0], ids[1], ids[2], ids[2]]);
     assert_eq!(of(sched.readers(&SubNodesChanged::one(first))), vec![ids[0], ids[2]]);
     assert_eq!(of(sched.readers(&SubNodesChanged::one(second))), vec![ids[1], ids[2]]);
     let children: Children = sched.children();
-    assert_eq!(children.iter().map(|child: &NodeRef| child.header().id).collect::<Vec<NodeId>>(), ids);
+    assert_eq!(children.iter().map(|child: &NodeRef| child.identity().id).collect::<Vec<NodeId>>(), ids);
 }
 
 #[test]

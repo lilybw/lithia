@@ -88,7 +88,7 @@ impl Drop for ClosureCreations {
 /// Records a change to a source node, and the sub-nodes it changed, in the current batch, or delivers it at once.
 pub(crate) fn record_write(node: &NodeRef, stamp: Stamp, sub_nodes: SubNodesChanged) {
     let write: (WeakNodeRef, NodeId, Stamp, SubNodesChanged) =
-        (Arc::downgrade(node), node.header().id, stamp, sub_nodes);
+        (Arc::downgrade(node), node.identity().id, stamp, sub_nodes);
     let detached: Option<Batch> = context::with_here(|here: ThreadContext<'_>| {
         #[cfg(feature = "test-util")]
         note_written(here, node);
@@ -104,14 +104,13 @@ fn note_written(here: ThreadContext<'_>, node: &NodeRef) {
     let Some(writer) = here.run().and_then(|run: &Arc<RunControl>| run.node.upgrade()) else {
         return;
     };
-    let header: &crate::engine::graph::header::Header = writer.header();
     let target: *const () = Arc::as_ptr(node).cast::<()>();
     let edge: bool = std::ptr::eq(Arc::as_ptr(&writer).cast::<()>(), target)
-        || header.write_targets().iter().any(|weak: &WeakNodeRef| std::ptr::eq(weak.as_ptr().cast::<()>(), target));
+        || writer.write_targets().iter().any(|weak: &WeakNodeRef| std::ptr::eq(weak.as_ptr().cast::<()>(), target));
     if edge {
         return;
     }
-    crate::testing::trace::note_wrote(&mut header.lock_scheduling().trace, node);
+    crate::testing::trace::note_wrote(&mut writer.scheduling().lock().trace, node);
 }
 
 /// Records a reclaimed keyed node that reruns on new captures (spec §10.1, Keyed nodes).
@@ -125,7 +124,7 @@ pub(crate) fn record_reflow(node: &NodeRef, stamp: Stamp) {
     let detached: Option<Batch> = context::with_here(|here: ThreadContext<'_>| {
         #[cfg(feature = "test-util")]
         note_written(here, node);
-        record_in(here.frame, |batch: &mut Batch| batch.reflows.push((Arc::downgrade(node), node.header().id, stamp)))
+        record_in(here.frame, |batch: &mut Batch| batch.reflows.push((Arc::downgrade(node), node.identity().id, stamp)))
     });
     deliver_detached(detached);
 }
@@ -224,9 +223,9 @@ mod tests {
             |_: DefaultComparator<u32>| None,
         );
         let node: NodeRef = reader.node.erased();
-        assert!(node.header().lock_scheduling().creation_undelivered, "its creation waits for the closure to end");
+        assert!(node.scheduling().lock().creation_undelivered, "its creation waits for the closure to end");
         drop(closure);
         drop(creations);
-        assert!(!node.header().lock_scheduling().creation_undelivered, "seeded once the closure ended");
+        assert!(!node.scheduling().lock().creation_undelivered, "seeded once the closure ended");
     }
 }
