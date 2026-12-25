@@ -143,7 +143,7 @@ pub(crate) fn start_run(
     if let Some(observed) = too_fast {
         diag::rerun_too_fast(header.site, observed);
     }
-    drain_returning_tokens(work)
+    drain_returning_tokens(&mut work)
 }
 
 /// Whether a write or a keyed refresh has overtaken `run`, the block it ran or runs: either moves the run id of
@@ -329,7 +329,7 @@ pub(crate) fn after_poll(
             protection_ends(header, sched, control.id(), &mut work);
         }
     }
-    pending.append(drain_returning_tokens(work));
+    pending.append(drain_returning_tokens(&mut work));
     if matches!(outcome, PollOutcome::Ended | PollOutcome::Panicked(_)) {
         pending.append(finalize(node, control, RunEnd::Finished));
     }
@@ -383,7 +383,7 @@ pub(crate) fn end_first_poll(
         );
     }
     // The children are released before the tokens close, which the caller does (spec §11.4 step 6).
-    Some(drain_end(header, work, let_go))
+    Some(drain_end(header, &mut work, let_go))
 }
 
 /// Ends, under its node's lock `sched`, the run `run` with no successor in its slot, stabilizing how it ended with the
@@ -459,7 +459,11 @@ fn end_unsuperseded(
 
 /// Carries out a run end's `work` once its node's lock is released, after dropping the places `let_go`; returns the
 /// tokens for the caller to close.
-fn drain_end(header: &Header, work: AfterUnlock, let_go: Option<LineagesByCreationPlace>) -> PropagationWindowTokens {
+fn drain_end(
+    header: &Header,
+    work: &mut AfterUnlock,
+    let_go: Option<LineagesByCreationPlace>,
+) -> PropagationWindowTokens {
     drop(let_go);
     let releasing: bool = !work.released.is_empty();
     let closes: PropagationWindowTokens = drain_returning_tokens(work);
@@ -551,7 +555,7 @@ fn end_run(node: &NodeRef, control: &Arc<RunControl>, end: RunEnd) -> Option<Pro
                 end_unsuperseded(node, sched, slot.id, slot.served, (Stamp::NONE, control.polled_at()), end, &mut work);
         }
     }
-    Some(drain_end(header, work, let_go))
+    Some(drain_end(header, &mut work, let_go))
 }
 
 /// Gives up on a node whose run task was dropped because its runtime shut down (spec §11.3).
@@ -597,7 +601,7 @@ pub(crate) fn abandon(node: &NodeRef, control: &Arc<RunControl>) -> PropagationW
         close_served(node, sched, handover, &mut work);
     }
     let ghost: bool = header.is_ghost();
-    pending.append(drain_returning_tokens(work));
+    pending.append(drain_returning_tokens(&mut work));
     // Stabilized whether or not a child is left to reach, so its readers see the failure (spec §3.4); the propagation
     // windows released before it carry the stamp that stabilized it, which their children's readers of the state test.
     let stabilized: Stamp = if ghost {

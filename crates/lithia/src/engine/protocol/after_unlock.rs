@@ -182,17 +182,17 @@ impl Drop for AfterUnlock {
             return;
         }
         debug_assert!(std::thread::panicking(), "lithia: protocol work dropped undrained");
-        drain(std::mem::take(self));
+        drain_returning_tokens(self).close();
     }
 }
 
 /// Carries out gathered work: releases, spawns and wakes, then token closes.
-pub(crate) fn drain(work: AfterUnlock) {
-    drain_returning_tokens(work).close();
+pub(crate) fn drain(mut work: AfterUnlock) {
+    drain_returning_tokens(&mut work).close();
 }
 
-/// Like `drain`, but hands the token closes back to the caller.
-pub(crate) fn drain_returning_tokens(mut work: AfterUnlock) -> PropagationWindowTokens {
+/// Like `drain`, but hands the token closes back to the caller; `work` is drained where it stands.
+pub(crate) fn drain_returning_tokens(work: &mut AfterUnlock) -> PropagationWindowTokens {
     // Most steps leave most parts empty; the parts are carried out in the order below (spec §11.4, step 1).
     // Releases in the order gathered: those a batch adds form the next batch.
     while !work.releases.is_empty() {
@@ -200,7 +200,7 @@ pub(crate) fn drain_returning_tokens(mut work: AfterUnlock) -> PropagationWindow
             std::mem::take(&mut work.releases)
         {
             let carry: Carry<'_> = Carry { stamp: carry, since, uncounted: uncounted.as_ref() };
-            release_children(from.header(), readers, window, carry, &writers, origin, &mut work);
+            release_children(from.header(), readers, window, carry, &writers, origin, work);
             work.drop_after_unlock(from);
         }
     }
