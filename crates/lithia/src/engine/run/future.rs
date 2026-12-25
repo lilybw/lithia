@@ -113,7 +113,7 @@ fn take_code<K: NodeValue>(
 impl<K: NodeValue> RunFuture<K> {
     /// A run of the node `node` refers to, made with that node's header; the run takes `node` over.
     pub(crate) fn new(node: WeakNodeRef, header: &Header) -> RunFuture<K> {
-        let control: Arc<RunControl> = RunControl::for_run(node, header);
+        let control: Arc<RunControl> = RunControl::for_run(node, header, None);
         RunFuture {
             runtime: crate::engine::exec::fast_path::runtime_key(header),
             frame: Frame::new(BatchTarget::Run(control)),
@@ -303,13 +303,14 @@ fn poll_body<K: NodeValue>(
     })
 }
 
-/// Runs a run of `node`, whose body is synchronous, as a plain call in the fast path's loop (spec §11.4, step 4).
-pub(crate) fn run_plain<K: NodeValue>(node: &NodeRef, weak: WeakNodeRef) {
+/// Runs a run of `node`, whose body is synchronous, as a plain call in the fast path's loop; its control is made in
+/// `ended`'s allocation, the control of the loop's last run, and left there for its next (spec §11.4, step 4).
+pub(crate) fn run_plain<K: NodeValue>(node: &NodeRef, weak: WeakNodeRef, ended: &mut Option<Arc<RunControl>>) {
     let header: &Header = node.header();
     let Some(typed) = typed::<K>(node) else {
         unreachable!("lithia: a node with a synchronous body keeps its value type as a runnable one");
     };
-    let frame: Frame = Frame::new(BatchTarget::Run(RunControl::for_run(weak, header)));
+    let frame: Frame = Frame::new(BatchTarget::Run(RunControl::for_run(weak, header, ended.take())));
     let control: &Arc<RunControl> = run_control(&frame);
     let (mut code, mut equals): (BodySlot<K>, Option<Equals<K>>) = (None, None);
     let mut closes: PropagationWindowTokens =
@@ -337,6 +338,9 @@ pub(crate) fn run_plain<K: NodeValue>(node: &NodeRef, weak: WeakNodeRef) {
     }
     // Closed when the host's poll ends, after this node's references are gone (spec §10.1).
     crate::engine::exec::fast_path::close_later(closes);
+    if let BatchTarget::Run(control) = frame.target {
+        *ended = Some(control);
+    }
 }
 
 impl<K: NodeValue> Drop for RunFuture<K> {

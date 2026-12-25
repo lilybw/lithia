@@ -24,6 +24,7 @@ use crate::engine::graph::outputs::{
 };
 use crate::engine::graph::parts::{BodyPart, ChromaPart, HeaderParts, InputsPart, KeyedPart, OutputsPart};
 use crate::engine::graph::sub_nodes::SubNodesChanged;
+use crate::engine::run::control::RunControl;
 use crate::{NodeValue, Ref};
 
 /// Strong, type-erased reference to a node.
@@ -91,9 +92,9 @@ pub(crate) trait AnyNode: Send + Sync + 'static {
     fn is_effect(&self) -> bool;
     /// Spawns a run task on the node's runtime.
     fn spawn_run(self: Arc<Self>);
-    /// Runs the next run of a node whose body is synchronous here, as a plain call: borrows `node`, this node, and
-    /// takes over `weak` (spec §10.1, §11.4 step 4).
-    fn run_here(&self, node: &NodeRef, weak: WeakNodeRef);
+    /// Runs the next run of a node whose body is synchronous here, as a plain call: borrows `node`, this node, takes
+    /// over `weak`, and makes its control in `ended`'s allocation, leaving its own there (spec §10.1, §11.4 step 4).
+    fn run_here(&self, node: &NodeRef, weak: WeakNodeRef, ended: &mut Option<Arc<RunControl>>);
     /// Whether it holds an async source block that has not started, and that no write has overtaken (spec §8).
     fn has_unstarted_block(&self) -> bool;
     /// Calls `land` while its code and run id cannot be swapped: under its code's lock, where it has a body (spec §8).
@@ -103,12 +104,7 @@ pub(crate) trait AnyNode: Send + Sync + 'static {
     /// Compares `next`, emitted as its own value, with the current one by `equals`, its run's comparator (spec §6.4).
     fn compare_own(&self, next: &AnyValue, equals: &RunComparator) -> Comparison;
     /// Lands `next`, compared so, as an item of `run`, under the write lock; what it displaced, to drop after the lock.
-    fn land_own(
-        &self,
-        next: AnyValue,
-        comparison: Comparison,
-        run: &crate::engine::run::control::RunControl,
-    ) -> DisplacedOwn;
+    fn land_own(&self, next: AnyValue, comparison: Comparison, run: &RunControl) -> DisplacedOwn;
     /// Drops the value where the `disposed` option says so, and the code.
     fn release_payload(&self);
     /// Puts the node, typed, into `slot` if `slot` is an `Option<TypedNodeRef<K>>` of its value type `K`; a keyed
@@ -186,12 +182,7 @@ impl<Chroma: ChromaPart, Inputs: InputsPart, Outputs: OutputsPart, Body: BodyPar
         compare(&self.header, self.body.value(), None, next, equals.as_ref())
     }
 
-    fn land_own(
-        &self,
-        next: AnyValue,
-        comparison: Comparison,
-        run: &crate::engine::run::control::RunControl,
-    ) -> DisplacedOwn {
+    fn land_own(&self, next: AnyValue, comparison: Comparison, run: &RunControl) -> DisplacedOwn {
         // The emit made its box, and nothing else holds it.
         let Some(next) = next.downcast::<Body::Value>().ok().and_then(Arc::into_inner) else {
             unreachable!("lithia: an emitted value compared, and shared before it landed");
@@ -223,8 +214,8 @@ impl<Chroma: ChromaPart, Inputs: InputsPart, Outputs: OutputsPart, Body: BodyPar
         crate::engine::exec::spawn::spawn(runtime.as_ref(), future, crate::engine::exec::spawn::RuntimeOrphan::Drop);
     }
 
-    fn run_here(&self, node: &NodeRef, weak: WeakNodeRef) {
-        crate::engine::run::future::run_plain::<Body::Value>(node, weak);
+    fn run_here(&self, node: &NodeRef, weak: WeakNodeRef, ended: &mut Option<Arc<RunControl>>) {
+        crate::engine::run::future::run_plain::<Body::Value>(node, weak, ended);
     }
 
     fn release_payload(&self) {
@@ -257,7 +248,7 @@ pub(crate) fn dangling() -> WeakNodeRef {
 pub(crate) enum CommitOrigin<'a, K: NodeValue> {
     /// A write to a node with this code, if it has a body: an async source, whose block the write overtakes.
     Write(Option<&'a Mutex<BodyAndComparator<K>>>),
-    Item(&'a crate::engine::run::control::RunControl),
+    Item(&'a RunControl),
 }
 
 /// Values a commit displaced, dropped once the write lock is released.

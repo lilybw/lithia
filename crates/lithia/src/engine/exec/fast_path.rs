@@ -16,6 +16,7 @@ use crate::engine::graph::propagation_window::PropagationWindowTokens;
 use crate::engine::graph::scope::Scope;
 use crate::engine::protocol::after_unlock::Spawns;
 use crate::engine::protocol::batch::Batch;
+use crate::engine::run::control::RunControl;
 
 /// Ready synchronous runs grouped by runtime, to pack into runner tasks.
 type Packs = Vec<(RuntimeKey, Vec<NodeRef>)>;
@@ -165,6 +166,8 @@ impl FastPathOpen {
             });
         }
         let mut budget: Budget = Budget { host, ..Budget::default() };
+        // The control of the run before, in whose allocation the next run's is made.
+        let mut ended: Option<Arc<RunControl>> = None;
         loop {
             let Some(weak) = take_next() else {
                 return true;
@@ -191,7 +194,7 @@ impl FastPathOpen {
             };
             // The run takes over the queue's weak reference, and borrows for its call this strong one, held until
             // after it (spec §10.1).
-            node.run_here(&node, weak);
+            node.run_here(&node, weak, &mut ended);
             #[cfg(not(lithia_loom))]
             if let Some(at) = timed {
                 node.header().last_run_was_slow.set(at.elapsed() >= SLOW_RUN_THRESHOLD);

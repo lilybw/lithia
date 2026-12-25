@@ -71,9 +71,20 @@ impl RunControl {
         }
     }
 
-    /// A control for a new run of the node `node` refers to, which takes `node` over.
-    pub(crate) fn for_run(node: WeakNodeRef, header: &Header) -> Arc<RunControl> {
-        Arc::new(RunControl::new(node, Some(header.id), header.scope.clone()))
+    /// A control for a new run of the node `node` refers to, which takes `node` over; made in the allocation of
+    /// `ended`, the control of a run that has ended, if nothing else refers to that one.
+    pub(crate) fn for_run(node: WeakNodeRef, header: &Header, ended: Option<Arc<RunControl>>) -> Arc<RunControl> {
+        let control: RunControl = RunControl::new(node, Some(header.id), header.scope.clone());
+        match ended {
+            Some(mut ended) => match Arc::get_mut(&mut ended) {
+                Some(unshared) => {
+                    *unshared = control;
+                    ended
+                }
+                None => Arc::new(control),
+            },
+            None => Arc::new(control),
+        }
     }
 
     /// Sets, once, the nodes this run leaves alone.
@@ -191,5 +202,37 @@ impl RunControl {
     /// The version clock as the current poll began; only the run's own task reads it.
     pub(crate) fn polled_at(&self) -> Stamp {
         self.polled_at.load(Ordering::Relaxed)
+    }
+}
+
+#[cfg(all(test, not(lithia_loom)))]
+mod tests {
+    use super::*;
+    use crate::api::handle::SourceHandle;
+    use crate::engine::fixtures::source;
+    use crate::engine::graph::node::NodeRef;
+
+    #[test]
+    fn a_runs_control_is_made_in_an_ended_ones_allocation_only_if_nothing_else_refers_to_that_one() {
+        let node: SourceHandle<u32> = source();
+        let erased: NodeRef = node.node.erased();
+        let header: &Header = erased.header();
+        let weak = || -> WeakNodeRef { Arc::downgrade(&erased) };
+        let first: Arc<RunControl> = RunControl::for_run(weak(), header, None);
+        first.cancel();
+        let at: *const RunControl = Arc::as_ptr(&first);
+        // Nothing else refers to it: the next run's is made there, anew, so no flag of the ended run comes with it.
+        let second: Arc<RunControl> = RunControl::for_run(weak(), header, Some(first));
+        assert!(std::ptr::eq(Arc::as_ptr(&second), at) && !second.is_cancelled());
+        // Something still refers to it, as a step about to wake it does: it stays as it is, and the next is another.
+        second.cancel();
+        let held: Arc<RunControl> = second.clone();
+        let third: Arc<RunControl> = RunControl::for_run(weak(), header, Some(second));
+        assert!(!std::ptr::eq(Arc::as_ptr(&third), at) && !third.is_cancelled());
+        assert!(held.is_cancelled(), "a control something refers to is never made anew");
+        // A weak reference to it is one too: the control it would reach is not replaced under it.
+        let weakly: std::sync::Weak<RunControl> = Arc::downgrade(&third);
+        let fourth: Arc<RunControl> = RunControl::for_run(weak(), header, Some(third));
+        assert!(weakly.upgrade().is_none() && !fourth.is_cancelled());
     }
 }
