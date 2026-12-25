@@ -41,16 +41,15 @@ None.
 - A creation costs seven to ten times as much on each of 32 threads as on one (3.3 µs against 0.47 µs
   with the system allocator, 4.5 against 0.45 with mimalloc, on a 16-core desktop), though it takes no
   lithia lock. It is not profiled yet (`docs/BENCHMARKS.md`).
-- Each `node!` form makes a record of its own, whose parts (spec §5) the header reaches through a vtable, so
-  every read of a node's parents' ids, outputs or write targets is an indirect call, as is a handle's read
-  of its value. Counted under callgrind, which no load on the machine moves, the record cost 12.5% more
-  instructions a node run on lithia-bench's protocol row than the one record it replaced, 9.7% on a spawned
-  run, 11.5% on a last-handle drop and 24.3% on a handle's clone, drop and read, most of it for the header,
-  the scheduling lock and the run state, which were reached the same way. The performance pass of 2026-12-25
-  made those three plain fields again: a node reference points at a record that begins with its header, and
-  the run state is an allocation of its own. That took back 9.2% of the protocol row, 5.7% of a spawned run,
-  4.9% of a last-handle drop and 3.7% of handles (`docs/BENCHMARKS.md`); against the one record, the rows
-  stand 14.7%, 13.2%, 6.3% and 19.8% higher, sub-nodes' edges included.
+- Each `node!` form makes a record of its own, whose parts (spec §5) the engine reaches through a vtable, so
+  every read of a node's inputs, outputs or write targets is an indirect call, 11 to 15 a run. Counted under
+  callgrind, which no load on the machine moves, the record cost 12.5% more instructions a node run on
+  lithia-bench's protocol row than the one record it replaced, 9.7% on a spawned run, 11.5% on a last-handle
+  drop and 24.3% on a handle's clone, drop and read, most of it for what every node shares, which was reached
+  the same way. That is read in place since: what every node shares, the scheduling lock included, and the value
+  stand at the same place in every record. Against the one record, sub-nodes' edges included, the rows stood
+  14.7%, 13.2%, 6.3% and 19.8% higher once the shared state was read in place, and handles 10% once the value was.
+  What is left of the indirect calls is about 1% of a run (`research/node-size/experiments/flat-record.md`).
 
 ## Gaps in verification
 
