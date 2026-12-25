@@ -297,6 +297,14 @@ runs and twofold under load, so no form's build is known to be slower, and the 3
   allocations where it made 2 and a derived node 10 where it made 9.
   What is left of the record's cost is a handle's read of its value and the header's
   reads of its parts, inputs, outputs and write targets, which still go through the vtable.
+- **The record flat, and inlining hints** (`57244f3` to `63ca5fa`, `research/node-size/experiments/flat-record.md`).
+  What every node shares and its value are read in place from a flat record, and 41 functions on a run's path are
+  marked for inlining. Instructions a row, in millions: spawn 108.0 to 99.7 (−7.6%), protocol 121.7 to 114.7 (−5.8%),
+  framing 627.8 to 582.4 (−7.2%), handles 472.6 to 412.6 (−12.7%), creation 548.5 to 531.8 (−3.1%), discarded values
+  55.6 to 52.9 (−4.9%), and the clock row (−0.8%) and last-handle drops (−0.7%) as they were. The runs' share is the
+  hints', which the engine before the round would gain as well; the handles' is mostly the record's. A node keeps 16 bytes
+  more, a plain source 568, with the same allocations. `.text` is 2.1% smaller for the `spec` bench and 6.2% for the
+  runner. A write costs 18% more than on `526dc97`: the step's record of ten lists, and the list of sub-nodes it changed.
 - **The final engine's heap and times** (`57244f3`, whose code `a1ba38f` has). The heap one node keeps, in
   bytes, with its allocations, by the suite's layout stage (`run.py --engine 57244f3 --against 526dc97
   --own-bench --stages layout`); the earlier table's last column is `cfa3859`'s:
