@@ -103,8 +103,9 @@ pub(crate) trait AnyNode: Send + Sync + 'static {
     fn typed_any(&self) -> &(dyn std::any::Any + Send + Sync);
     /// Compares `next`, emitted as its own value, with the current one by `equals`, its run's comparator (spec §6.4).
     fn compare_own(&self, next: &AnyValue, equals: &RunComparator) -> Comparison;
-    /// Lands `next`, compared so, as an item of `run`, under the write lock; what it displaced, to drop after the lock.
-    fn land_own(&self, next: AnyValue, comparison: Comparison, run: &RunControl) -> DisplacedOwn;
+    /// Lands `next`, compared so, as an item of `run`, under the write lock; whether it changed the value, and what
+    /// it displaced, to drop after the lock.
+    fn land_own(&self, next: AnyValue, comparison: Comparison, run: &RunControl) -> (bool, DisplacedOwn);
     /// Drops the value where the `disposed` option says so, and the code.
     fn release_payload(&self);
     /// Puts the node, typed, into `slot` if `slot` is an `Option<TypedNodeRef<K>>` of its value type `K`; a keyed
@@ -182,14 +183,15 @@ impl<Chroma: ChromaPart, Inputs: InputsPart, Outputs: OutputsPart, Body: BodyPar
         compare(&self.header, self.body.value(), None, next, equals.as_ref())
     }
 
-    fn land_own(&self, next: AnyValue, comparison: Comparison, run: &RunControl) -> DisplacedOwn {
+    fn land_own(&self, next: AnyValue, comparison: Comparison, run: &RunControl) -> (bool, DisplacedOwn) {
         // The emit made its box, and nothing else holds it.
         let Some(next) = next.downcast::<Body::Value>().ok().and_then(Arc::into_inner) else {
             unreachable!("lithia: an emitted value compared, and shared before it landed");
         };
         let mut displaced: Displaced<Body::Value> = Displaced::default();
-        let _ = land(&self.header, self.body.value(), next, comparison, CommitOrigin::Item(run), &mut displaced);
-        Box::new(move |runtime: Option<&Handle>| displaced.release(runtime))
+        let changed: bool =
+            land(&self.header, self.body.value(), next, comparison, CommitOrigin::Item(run), &mut displaced).is_some();
+        (changed, Box::new(move |runtime: Option<&Handle>| displaced.release(runtime)))
     }
 
     fn has_unstarted_block(&self) -> bool {
@@ -370,7 +372,7 @@ pub(crate) fn commit<K: NodeValue>(
 }
 
 /// Lands `next`, compared with `cell`'s value as `comparison` says, under the write lock; runs no user code, so what
-/// is compared first lands whole.
+/// is compared first lands whole. Its caller wakes the value's streams once its locks are released (`notify_changes`).
 pub(crate) fn land<K: NodeValue>(
     header: &Header,
     cell: &ValueCell<K>,
@@ -413,7 +415,6 @@ pub(crate) fn land<K: NodeValue>(
     if let CommitOrigin::Item(run) = commit {
         run.note_stamp(stamp);
     }
-    header.notify_changes();
     Some((stamp, SubNodesChanged::Listed(changed)))
 }
 

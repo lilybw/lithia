@@ -202,7 +202,7 @@ fn commit(node: &NodeRef, run: &RunControl, own: Option<(AnyValue, RunComparator
     let (own, equals): (Option<AnyValue>, Option<RunComparator>) = own.unzip();
     let mut items: (Option<AnyValue>, Emits) = (own, emits);
     let mut left: DisplacedOutputs = Vec::new();
-    let mut left_own: Option<DisplacedOwn> = None;
+    let mut landed_own: Option<(bool, DisplacedOwn)> = None;
     let landed: Option<LandedOutputs> = write_items(
         &**node,
         run,
@@ -221,7 +221,7 @@ fn commit(node: &NodeRef, run: &RunControl, own: Option<(AnyValue, RunComparator
             if landed.newest.is_some() {
                 run.note_stamp(landed.newest);
             }
-            left_own = own
+            landed_own = own
                 .take()
                 .zip(comparison)
                 .map(|(value, comparison): (AnyValue, Comparison)| node.land_own(value, comparison, run));
@@ -235,7 +235,11 @@ fn commit(node: &NodeRef, run: &RunControl, own: Option<(AnyValue, RunComparator
         crate::engine::lifetime::drops::drop_later(items, header.runtime());
         return;
     };
-    if let Some(release) = left_own {
+    // Its streams are woken with no lock of the node held, as its outputs' are below (spec §11.4 step 1).
+    if let Some((changed, release)) = landed_own {
+        if changed {
+            header.notify_changes();
+        }
         release(header.runtime());
     }
     crate::engine::graph::outputs::release(header.outputs(), left, header.runtime());
@@ -254,22 +258,25 @@ pub(crate) fn returned<K: NodeValue>(
     let header: &Header = node.header();
     let mut displaced: Displaced<K> = Displaced::default();
     let mut item: Option<K> = Some(value);
-    let landed: Option<()> = write_items(
+    let changed: Option<bool> = write_items(
         &**node,
         run,
         &mut item,
         |item: &Option<K>| -> Option<Comparison> {
             item.as_ref().map(|value: &K| compare(header, cell, None, value, equals))
         },
-        |item: &mut Option<K>, comparison: Option<Comparison>| {
-            if let Some((value, comparison)) = item.take().zip(comparison) {
-                let _ = land(header, cell, value, comparison, CommitOrigin::Item(run), &mut displaced);
-            }
+        |item: &mut Option<K>, comparison: Option<Comparison>| -> bool {
+            item.take().zip(comparison).is_some_and(|(value, comparison): (K, Comparison)| {
+                land(header, cell, value, comparison, CommitOrigin::Item(run), &mut displaced).is_some()
+            })
         },
     );
-    if landed.is_none() {
+    match changed {
         // Refused: dropped, as what a commit displaces is, once the write lock is released.
-        displaced.discarded = item;
+        None => displaced.discarded = item,
+        // Its streams are woken with no lock of the node held (spec §11.4 step 1).
+        Some(true) => header.notify_changes(),
+        Some(false) => {}
     }
     displaced.release(header.runtime());
 }

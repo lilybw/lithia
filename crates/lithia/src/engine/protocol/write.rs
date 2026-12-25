@@ -137,11 +137,12 @@ impl<K: NodeValue> ValueLocation<K> {
         }
     }
 
-    /// Records a change that landed, once the write lock is released: a node's run stops, but a host-node's body
-    /// keeps running and its failure stays (spec §3.7 rule 4); an output wakes its streams.
+    /// Records a change that landed, once the write lock is released: it wakes the value's streams, and a node's run
+    /// stops, but a host-node's body keeps running and its failure stays (spec §3.7 rule 4).
     fn announce(&self, stamp: Stamp, changed: SubNodesChanged) {
         match self {
             ValueLocation::Node(node) => {
+                node.header().notify_changes();
                 let erased: NodeRef = node.clone();
                 // A plain source node is never framed or seeded, so it never has a run to stop; a
                 // host-node's body is never stopped by a write (spec §3.7 rule 4).

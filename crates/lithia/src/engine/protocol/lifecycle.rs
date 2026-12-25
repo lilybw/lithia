@@ -701,12 +701,13 @@ mod tests {
     static HELD: SupportHeldCounter = SupportHeldCounter::new();
     static SITE: Site = Site::__new(file!(), line!(), column!(), module_path!(), here, "node", "", "", &HELD);
 
-    /// A waker that counts its wakes, and those that came while `node`'s scheduling lock was held: on a runtime of
-    /// one thread, by the thread waking it.
+    /// A waker that counts its wakes, and those that came while `node`'s scheduling lock was held, or its write lock:
+    /// on a runtime of one thread, by the thread waking it.
     struct LockProbe {
         node: NodeRef,
         wakes: AtomicUsize,
         locked: AtomicUsize,
+        write_locked: AtomicUsize,
     }
 
     impl Wake for LockProbe {
@@ -719,12 +720,20 @@ mod tests {
             if self.node.header().parts.scheduling().is_locked() {
                 self.locked.fetch_add(1, Ordering::SeqCst);
             }
+            if self.node.header().write_lock.is_locked() {
+                self.write_locked.fetch_add(1, Ordering::SeqCst);
+            }
         }
     }
 
     impl LockProbe {
         fn new(node: NodeRef) -> Arc<LockProbe> {
-            Arc::new(LockProbe { node, wakes: AtomicUsize::new(0), locked: AtomicUsize::new(0) })
+            Arc::new(LockProbe {
+                node,
+                wakes: AtomicUsize::new(0),
+                locked: AtomicUsize::new(0),
+                write_locked: AtomicUsize::new(0),
+            })
         }
 
         /// Polls `stream` with this probe as its waker until it waits, so the next change wakes the probe.
@@ -859,6 +868,42 @@ mod tests {
             assert_eq!(*failing.node.state().get(), State::Ready);
             for probe in [&state, &error] {
                 assert!(probe.wakes.load(Ordering::SeqCst) > 0, "a stabilization woke no stream");
+                assert_eq!(probe.locked.load(Ordering::SeqCst), 0, "a stream was woken under a scheduling lock");
+            }
+        });
+    }
+
+    #[test]
+    fn a_change_wakes_its_values_streams_with_no_lock_of_its_node_held() {
+        let runtime: tokio::runtime::Runtime =
+            tokio::runtime::Builder::new_current_thread().enable_all().build().expect("a runtime");
+        runtime.block_on(async {
+            let input: SourceHandle<u32> =
+                source(&SITE, 0, Options::new(Policies::new()), |_: DefaultComparator<u32>| None);
+            let read: SourceHandle<u32> = input.clone();
+            let doubled: DerivedHandle<u32> = derived(
+                &SITE,
+                &[node_handle_of(&input)],
+                &Captured::default(),
+                0,
+                move || -> u32 { *read.get() * 2 },
+                Options::new(Policies::new()),
+                |_: DefaultComparator<u32>| None,
+            );
+            crate::api::free::flush().await;
+            // A write lands under its node's write lock, and a run's item under its code's lock too (spec §11.4 step 1).
+            let written: Arc<LockProbe> = LockProbe::new(input.node.erased());
+            let run: Arc<LockProbe> = LockProbe::new(doubled.node.erased());
+            let mut writes: crate::Changes<u32> = input.changes();
+            let mut items: crate::Changes<u32> = doubled.changes();
+            written.arm(&mut writes);
+            run.arm(&mut items);
+            input.set(1);
+            crate::api::free::flush().await;
+            assert_eq!(*doubled.get(), 2);
+            for probe in [&written, &run] {
+                assert!(probe.wakes.load(Ordering::SeqCst) > 0, "a change woke no stream");
+                assert_eq!(probe.write_locked.load(Ordering::SeqCst), 0, "a stream was woken under a write lock");
                 assert_eq!(probe.locked.load(Ordering::SeqCst), 0, "a stream was woken under a scheduling lock");
             }
         });
