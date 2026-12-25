@@ -174,11 +174,11 @@ figures it then prints for `--record`; a TLC that stops early fails, with its ex
   `parent_failures` does, instead of their live one (`FailedSeen`), so a run's failure counts for its
   children only once a stabilization has passed it on. A run's `Pending` passes (`passing`) from its start
   until a poll leaves it suspended, an item, its end or a failure, or its successor's where it was superseded,
-  and the node stabilizes nothing meanwhile (`StabilizeSk`). A `Pending` that shows counts as not failed, as
+  though that poll suspended, and the node stabilizes nothing meanwhile (`StabilizeSk`). A `Pending` that shows counts as not failed, as
   no step reads it, and the error's identity is left out: a node failing anew from `Failed` stabilizes only
   its error, which the loom models check (`crates/test/tests/loom/flicker.rs`). A write to an async source
-  block, and a first emit before a poll's end, end a `Pending` too, which the spec does not model: `ASSUME`
-  leaves blocks and `TwoEmits` out where `FlickerSuppression` is on. Both constants are `FALSE` in every model but the `MCFlicker…` ones whose
+  block clears its failure, which the spec does not model: `ASSUME` keeps blocks from failing where
+  `FlickerSuppression` is on. Both constants are `FALSE` in every model but the `MCFlicker…` ones whose
   names follow the state they stabilize (`MCFlickerFail`, `MCFlickerRecover`, `MCFlickerDispose`,
   `MCFlickerShutdown`, `MCFlickerPassing`).
 
@@ -266,7 +266,7 @@ reaches, at the same depth, every state the unmerged row reached or its twin, an
 | `DeferAfterChanges` | A deferred function fires only once every node its batch's writes reached, as `AbsorbedReleased` counts them, has released a run started after the change. |
 | `DefersRan` | When the scope's count is zero, every deferred function has run and delivered its writes. |
 | `StabilizedAtRest` | With `FlickerSuppression`, in a quiet state every node's stabilized state, which its readers and children see, is the state it holds, and no run's `Pending` is left passing: every change of a node's state is stabilized before its work ends. |
-| `PassingShowsNothing` | With `FlickerSuppression`, an action property: while a run's `Pending` passes, no step changes what its node stabilized (7.3 item 4, 7.6). |
+| `PassingShowsNothing` | With `FlickerSuppression`, an action property: no step changes what a node stabilized while a run's `Pending` passes, nor as it stops passing, but for a failure or a run that nothing superseded, judged before the step, so a superseded run's own poll shows nothing whether it ends or suspends (7.3 item 4, 7.6). |
 | `CausesStabilized` | With `FlickerSuppression`, an action property: a step that fails a node through its parents finds them stabilized failing, enough for its resilience to give way, as their readers see them (9.2). |
 | `Terminates` | Under weak fairness, every behaviour reaches a state with no work left. Checked as `Progress` and `Acyclic` together, which imply it. |
 | `Progress` | Every state is quiet or has a step some process's weak fairness forces (`ENABLED <<ProcNext(p)>>_vars`; `Stabilize` is not fair, so it does not count). |
@@ -349,7 +349,7 @@ too. `CutsNeedCycles` runs on those and on every model with a body that writes o
 | `MCFlickerRecover` | `MCRecover` with both: an async node's failure in a later poll is stabilized as the poll ends, before the child windows that carry it. | 117 357 |
 | `MCFlickerDispose` | `MCDispose` with both: a ghost under `disposed: FAIL` is stabilized as it is retired, and its child fails only then. | 46 860 |
 | `MCFlickerShutdown` | `MCShutdown` with both: a run a shutdown drops stabilizes its failure, and a node given up stabilizes it as it is abandoned. | 398 |
-| `MCFlickerPassing` | A node whose runs may panic, under three writes, with both: a rerun after a failure is superseded within its first poll, and the node shows its failure until the next run decides. | 370 030 |
+| `MCFlickerPassing` | An async node whose runs may panic, suspend or end, under three writes, the second made once the first has settled, with both: a rerun after a failure is superseded within its first poll, which ends or suspends, and the node shows its failure until the next run decides. A `Ready` node's flicker to `Pending` is not told apart, nor are blocks a refresh replaces: the edge tests and loom check those. | 135 600 |
 
 States are the distinct states TLC finds once it has explored every behaviour, with `OneEnd` and
 `CutOff` on and the steps of [Merged steps](#merged-steps) merged. The `MCCut…` models name the cut-off's cases, whose sources are
@@ -803,8 +803,7 @@ and both fixed with a kept mutation:
    `Ready` with nothing left to release, for no child. The start is now decided under the node's write lock too,
    as a panicking run's failure is. Same loom model, kept mutation W25.
 
-The model does not represent either: it leaves out writes to blocks beside flicker suppression, and the
-stabilized stamps a stabilization carries, which `Stabilizes` models apart. That a passing `Pending`
+The model does not represent either: it leaves out `Pending` where it shows, and the stabilized stamps a stabilization carries, which `Stabilizes` models apart. That a passing `Pending`
 stabilizes nothing (2026-12-25) moved no count of the four models before `MCFlickerPassing`, whose two
 writes at most supersede no rerun of a failed node. Undoing each rule:
 
@@ -816,7 +815,8 @@ writes at most supersede no rerun of a failed node. Undoing each rule:
 | A retired ghost stabilizes its state (retire's close_served) | `StabilizedAtRest` | `MCFlickerDispose` | 57 380; 39 s |
 | A node a shutdown gives up stabilizes its failure (abandon) | `StabilizedAtRest` | `MCFlickerShutdown` | 52; 2 s |
 | Resilience reads its parents' stabilized state | `CausesStabilized` | `MCFlickerDispose` | 198; 2 s |
-| A node stabilizes nothing while a run's `Pending` passes | `PassingShowsNothing` | `MCFlickerPassing` | 327 240; 149 s |
+| A node stabilizes nothing while a run's `Pending` passes | `PassingShowsNothing` | `MCFlickerPassing` | 25 288; 15 s |
+| A run superseded in its first poll shows nothing as that suspends | `PassingShowsNothing` | `MCFlickerPassing` | 25 290; 18 s |
 
 Two stabilizations fail nothing when undone, on any of the four models: a run start's that closes its
 records, since the failure that fails the start reaches the node again as a release whose settle
@@ -1120,8 +1120,8 @@ the small models whole and every larger one as `MODEL/D`: searched to depth D wi
 states each time. Most of these searches reach 5 to 40 thousand states in under a minute.
 
 The tables' rules are kept as code in [`.github/scripts/tla_mutations.py`](../../.github/scripts/tla_mutations.py)
-(S1–S86 but S9, whose yield is gone, and S56, which went into S42 with `MCPortsTold`, and L1–L35 but L24 and L25: 84
-of the 104 models have at least one),
+(S1–S89 but S9, whose yield is gone, and S56, which went into S42 with `MCPortsTold`, and L1–L35 but L24 and L25: 86
+of the 106 models have at least one),
 which `extended.yml` runs against their own models; `tla_mutations.py --tier quick` runs each against
 the quick tier. On 2026-12-03 every one of the first 78 failed its own model by the property its row names, and the
 quick tier caught 70. Those include all it caught before the merged steps, and, through `Progress`, the

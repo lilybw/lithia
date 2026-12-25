@@ -183,6 +183,38 @@ fn a_reader_of_a_state_sees_ready_though_the_run_that_stabilized_it_was_supersed
     }));
 }
 
+/// A run superseded in its first poll before it published anything shows nothing though it suspends: a `Ready` node stays
+/// `Ready`, and a `Failed` one `Failed`, until the run that takes over decides, which here never suspends (spec §7.3
+/// item 4, §7.6).
+#[lithia::test(tokio::test(flavor = "current_thread"))]
+async fn a_run_superseded_as_it_first_suspends_shows_no_reader_its_pending() {
+    for (first, before) in [(1, State::Ready), (0, State::Failed)] {
+        let input: SourceHandle<u32> = node!(first);
+        let feed: SourceHandle<u32> = input.clone();
+        let slow: DerivedHandle<u32> = node!(async |input| {
+            assert!(*input.get() != 0, "failed on purpose");
+            if *input.get() == 2 {
+                write_from_outside(feed, 3);
+                std::future::pending::<()>().await;
+            }
+            *input.get()
+        });
+        lithia::testing::settled(&slow).await;
+        let seen: Arc<Mutex<Vec<(State, bool)>>> = Arc::default();
+        let reader: DerivedHandle<()> = node!(|slow.node.state() as state, slow.node.error() as error| {
+            seen.lock().unwrap().push((*state.get(), error.get().is_some()));
+        });
+        lithia::testing::settled(&reader).await;
+        input.set(2);
+        lithia_test::until(|| *slow.get() == 3).await;
+        lithia::testing::settled(&slow).await;
+        lithia::testing::settled(&reader).await;
+        let mut expected: Vec<(State, bool)> = vec![(before, before == State::Failed), (State::Ready, false)];
+        expected.dedup();
+        assert_eq!(*seen.lock().unwrap(), expected, "from {before:?}");
+    }
+}
+
 /// A reader's run in flight that read an emit owes the propagation window the host-node's run releases later, so a join
 /// of that reader and another output waits for it (spec §7.2, §7.6).
 #[test]

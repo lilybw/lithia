@@ -31,7 +31,8 @@ let held: SourceHandle<SourceHandle<u32>> = node!((count.clone())); // parenthes
 - An async block may emit its node's value as it goes, so a loop over a stream feeds the node,
   `node!(async move { while let Some(x) = s.next().await { emit { node: x } } })`, until a write stops it.
 - A block that emits is a body that runs as the node is made: `node!({ emit { node: 1 } })` holds what it emits, and
-  `init`, or its type's default, where it emits nothing.
+  `init`, or its type's default, where it emits nothing. Its `return` and `?` leave the block, and one that awaits is
+  written `async { … }`.
 - A value in parentheses is kept as it is: a function, a closure, a future or a handle.
 - `node!(1, 2)` reads `2` as an option and fails to compile; a tuple is written `node!((1, 2))`.
 - The value's type must be known where `node!` is written: `node!(5u32)` or `node!(iter.collect::<Vec<u32>>())`,

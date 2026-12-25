@@ -211,6 +211,23 @@ MUTATIONS: list[Mutation] = [
         "edge", "a_ready_node_stays_ready_when_its_block_is_replaced_within_its_first_poll",
     ),
     Mutation(
+        "K17", "A run superseded in its first poll showing `Pending` as that suspends, before its successor decides "
+        "(spec §7.3 item 4, §7.6)",
+        "crates/lithia/src/engine/protocol/lifecycle.rs",
+        "                    && !superseded\n"
+        "                    && !is_overtaken(node.scheduling(), control.id())\n",
+        "                    && (!superseded || !is_overtaken(node.scheduling(), control.id()) || true)\n",
+        "edge", "a_run_superseded_as_it_first_suspends_shows_no_reader_its_pending",
+    ),
+    Mutation(
+        "K18", "A block replaced in its first poll, but not cancelled yet, showing `Pending` as that suspends "
+        "(spec §7.3 item 4, §8)",
+        "crates/lithia/src/engine/protocol/lifecycle.rs",
+        "                    && !is_overtaken(node.scheduling(), control.id())\n",
+        "",
+        "lib", "a_run_superseded_within_its_first_poll_stabilizes_nothing_until_its_successor_decides",
+    ),
+    Mutation(
         "K10", "A run's passing `Pending` stabilized as `Ready`, with the error the node had (spec §7.6)",
         "crates/lithia/src/engine/graph/flicker.rs",
         "        (bits & phase::STABILIZED_PENDING != 0).then_some(Stabilized::PENDING)\n",
@@ -599,10 +616,8 @@ MUTATIONS: list[Mutation] = [
         "P8", "A suspended async run's pending never stabilized, so a reader of the state never sees an async cell "
         "pending",
         "crates/lithia/src/engine/protocol/lifecycle.rs",
-        "                if suspended {\n"
-        "                    node.visible_state().show_pending();\n",
-        "                if false {\n"
-        "                    node.visible_state().show_pending();\n",
+        "                if matches!(outcome, PollOutcome::Suspended { .. })\n",
+        "                if matches!(outcome, PollOutcome::Suspended { .. } if false)\n",
         "edge", "a_reader_of_the_state_sees_an_async_cell_pending_then_ready",
     ),
     Mutation(

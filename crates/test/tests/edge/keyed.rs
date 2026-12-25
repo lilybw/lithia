@@ -832,10 +832,21 @@ enum ReplacerEnds {
     Disposed,
 }
 
-/// A block a keyed refresh replaces within its first poll shows nothing, as any superseded run: its node shows what it
-/// did, `before`, its error included, until the new block suspends, which it does and delivers however its creator's
-/// run ends (spec §7.3 item 4, §7.6, §8).
-async fn a_block_replaced_within_its_first_poll_shows_nothing(before: lithia::State, ends: ReplacerEnds) {
+/// How the first poll that a block was replaced in ends.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum ReplacedPoll {
+    Returns,
+    Suspends,
+}
+
+/// A block a keyed refresh replaces within its first poll shows nothing, as any superseded run, whether that poll
+/// returns or suspends: its node shows what it did, `before`, its error included, until the new block suspends, which it
+/// does and delivers however its creator's run ends (spec §7.3 item 4, §7.6, §8).
+async fn a_block_replaced_within_its_first_poll_shows_nothing(
+    before: lithia::State,
+    poll: ReplacedPoll,
+    ends: ReplacerEnds,
+) {
     let version: SourceHandle<u32> = node!(0);
     let polled: Arc<tokio::sync::Notify> = Arc::new(tokio::sync::Notify::new());
     let refreshed: Arc<tokio::sync::Notify> = Arc::new(tokio::sync::Notify::new());
@@ -857,6 +868,9 @@ async fn a_block_replaced_within_its_first_poll_shows_nothing(before: lithia::St
                     1 => {
                         polled.notify_one();
                         tokio::task::block_in_place(|| replaced.wait());
+                        if *poll == ReplacedPoll::Suspends {
+                            std::future::pending::<()>().await;
+                        }
                     }
                     _ => {
                         started.notify_one();
@@ -889,7 +903,7 @@ async fn a_block_replaced_within_its_first_poll_shows_nothing(before: lithia::St
     polled.notified().await;
     version.set(2);
     refreshed.notified().await;
-    // The replaced block returns within its first poll, while its creator's run still holds the refresh back.
+    // The replaced block's first poll ends, while its creator's run still holds the refresh back.
     replaced.open();
     lithia::testing::settled(&block).await;
     assert_eq!(shows(&block), held, "the replaced block showed something");
@@ -910,17 +924,38 @@ async fn a_block_replaced_within_its_first_poll_shows_nothing(before: lithia::St
 
 #[lithia::test(tokio::test(flavor = "multi_thread", worker_threads = 4))]
 async fn a_ready_node_stays_ready_when_its_block_is_replaced_within_its_first_poll() {
-    a_block_replaced_within_its_first_poll_shows_nothing(lithia::State::Ready, ReplacerEnds::Returns).await;
+    let (before, poll): (lithia::State, ReplacedPoll) = (lithia::State::Ready, ReplacedPoll::Returns);
+    a_block_replaced_within_its_first_poll_shows_nothing(before, poll, ReplacerEnds::Returns).await;
+}
+
+#[lithia::test(tokio::test(flavor = "multi_thread", worker_threads = 4))]
+async fn a_ready_node_stays_ready_when_its_block_is_replaced_in_a_first_poll_that_suspends() {
+    let (before, poll): (lithia::State, ReplacedPoll) = (lithia::State::Ready, ReplacedPoll::Suspends);
+    a_block_replaced_within_its_first_poll_shows_nothing(before, poll, ReplacerEnds::Returns).await;
 }
 
 #[lithia::test(tokio::test(flavor = "multi_thread", worker_threads = 4))]
 async fn a_pending_node_stays_pending_when_its_block_is_replaced_within_its_first_poll() {
-    a_block_replaced_within_its_first_poll_shows_nothing(lithia::State::Pending, ReplacerEnds::Returns).await;
+    let (before, poll): (lithia::State, ReplacedPoll) = (lithia::State::Pending, ReplacedPoll::Returns);
+    a_block_replaced_within_its_first_poll_shows_nothing(before, poll, ReplacerEnds::Returns).await;
+}
+
+#[lithia::test(tokio::test(flavor = "multi_thread", worker_threads = 4))]
+async fn a_pending_node_stays_pending_when_its_block_is_replaced_in_a_first_poll_that_suspends() {
+    let (before, poll): (lithia::State, ReplacedPoll) = (lithia::State::Pending, ReplacedPoll::Suspends);
+    a_block_replaced_within_its_first_poll_shows_nothing(before, poll, ReplacerEnds::Returns).await;
 }
 
 #[lithia::test(tokio::test(flavor = "multi_thread", worker_threads = 4))]
 async fn a_failed_node_stays_failed_when_its_block_is_replaced_within_its_first_poll() {
-    a_block_replaced_within_its_first_poll_shows_nothing(lithia::State::Failed, ReplacerEnds::Returns).await;
+    let (before, poll): (lithia::State, ReplacedPoll) = (lithia::State::Failed, ReplacedPoll::Returns);
+    a_block_replaced_within_its_first_poll_shows_nothing(before, poll, ReplacerEnds::Returns).await;
+}
+
+#[lithia::test(tokio::test(flavor = "multi_thread", worker_threads = 4))]
+async fn a_failed_node_stays_failed_when_its_block_is_replaced_in_a_first_poll_that_suspends() {
+    let (before, poll): (lithia::State, ReplacedPoll) = (lithia::State::Failed, ReplacedPoll::Suspends);
+    a_block_replaced_within_its_first_poll_shows_nothing(before, poll, ReplacerEnds::Returns).await;
 }
 
 /// The new block comes though the run that brought it fails, or its creator is disposed of before that run's refresh is
@@ -928,8 +963,10 @@ async fn a_failed_node_stays_failed_when_its_block_is_replaced_within_its_first_
 #[lithia::test(tokio::test(flavor = "multi_thread", worker_threads = 4))]
 async fn a_replaced_blocks_successor_comes_though_its_creator_fails_or_is_disposed() {
     for before in [lithia::State::Ready, lithia::State::Pending, lithia::State::Failed] {
-        for ends in [ReplacerEnds::Panics, ReplacerEnds::Disposed] {
-            a_block_replaced_within_its_first_poll_shows_nothing(before, ends).await;
+        for poll in [ReplacedPoll::Returns, ReplacedPoll::Suspends] {
+            for ends in [ReplacerEnds::Panics, ReplacerEnds::Disposed] {
+                a_block_replaced_within_its_first_poll_shows_nothing(before, poll, ends).await;
+            }
         }
     }
 }

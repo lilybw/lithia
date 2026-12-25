@@ -233,13 +233,15 @@ pub(crate) fn after_poll(
         let guard: SchedulingLockGuard<'_> = node.scheduling().lock();
         match guard.run_slot() {
             Some(slot) if slot.id == control.id() => {
-                // A run's passing `Pending` is no state unless the poll leaves the run suspended, which only the
-                // current run shows (spec §7.6).
-                let suspended: bool = matches!(outcome, PollOutcome::Suspended { .. });
-                if suspended {
+                let superseded: bool = slot.restart || control.is_cancelled();
+                // A run's passing `Pending` is no state unless the poll leaves the run suspended, which a run
+                // superseded meanwhile, or a block a keyed refresh replaced, leaves its successor to show (spec §7.6).
+                if matches!(outcome, PollOutcome::Suspended { .. })
+                    && !superseded
+                    && !is_overtaken(node.scheduling(), control.id())
+                {
                     node.visible_state().show_pending();
                 }
-                let superseded: bool = slot.restart || control.is_cancelled();
                 // A node stabilizes a changed state or error with its release, or through child windows after its first
                 // poll; a run that fails after releasing its propagation windows reaches its children through child
                 // windows (spec §9.2). One superseded within its first poll before it published anything stabilizes
@@ -1222,8 +1224,8 @@ mod tests {
     #[test]
     fn a_run_superseded_within_its_first_poll_stabilizes_nothing_until_its_successor_decides() {
         // Superseded by new input, which restarts it, or replaced by a keyed refresh, which moves its node's run id
-        // past it while it polls (spec §7.3 item 4, §8).
-        for restart in [true, false] {
+        // past it while it polls and cancels it after (spec §7.3 item 4, §8).
+        for (restart, suspends) in [(true, false), (true, true), (false, false), (false, true)] {
             let node: NodeRef =
                 crate::expand::create::node_with_body_and_no_code(&SITE, &[], Policies::new()).node.erased();
             node.visible_state().fail(Failure::new("the run before", SITE));
@@ -1239,8 +1241,10 @@ mod tests {
             // The step a successor starts in is not carried out.
             node.scheduling().lock().queued = true;
             let mut work: AfterUnlock = AfterUnlock::default();
-            after_poll(&node, &control, Batch::default(), &PollOutcome::Ended, Stamp::NONE, &mut work).close();
-            assert_eq!(node.visible_state().state(), State::Failed, "restart: {restart}");
+            let outcome: PollOutcome =
+                if suspends { PollOutcome::Suspended { emitted: false } } else { PollOutcome::Ended };
+            after_poll(&node, &control, Batch::default(), &outcome, Stamp::NONE, &mut work).close();
+            assert_eq!(node.visible_state().state(), State::Failed, "restart: {restart}, suspends: {suspends}");
             assert!(node.visible_state().stabilized_error().is_some(), "the error stands until the next success");
             assert_eq!(node.stabilize(), Stamp::NONE, "another step's release stabilized a passing `Pending`");
             assert_eq!(*stabilizes.borrow(), 0, "its end stabilized something");
@@ -1251,6 +1255,8 @@ mod tests {
             node.visible_state().succeed(phase::PENDING);
             assert!(node.stabilize().is_some() && node.visible_state().state() == State::Ready);
             assert!(node.visible_state().stabilized_error().is_none());
+            // A run left suspended is finalized by its task, which this has none of.
+            close_run(&node);
             let handover: ServedList = std::mem::take(&mut node.scheduling().lock().body_run_state().handover);
             for record in handover {
                 record.window.close_tokens(record.tokens as usize);

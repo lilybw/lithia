@@ -186,19 +186,35 @@ fn a_refreshed_block_runs_once_and_delivers_whenever_it_starts() {
     });
 }
 
-/// A `Ready` keyed async source whose blocks never suspend is refreshed twice, the second time maybe while the first new
-/// block is in its only poll: a replaced block shows nothing, so the readers of its state never run again (spec §7.3
-/// item 4, §7.6, §8).
+/// A `Ready` keyed async source is refreshed twice, the second time maybe while the first new block is in its first
+/// poll, which suspends where the last block's does not: a block replaced before it suspends shows nothing, so the
+/// readers of the node's state never run again (spec §7.3 item 4, §7.6, §8).
 #[test]
 fn a_block_replaced_within_its_first_poll_shows_its_nodes_readers_nothing() {
     check(|| {
         with_worker(|| {
             let scope: ModelScope = ModelScope::new();
+            // Whether the last block has replaced the one before, and whether that one saw so before it suspended.
+            let refreshed: std::sync::Arc<AtomicBool> = std::sync::Arc::new(AtomicBool::new(false));
+            let replaced: std::sync::Arc<AtomicBool> = std::sync::Arc::new(AtomicBool::new(false));
             let (version, creator): (SourceHandle<u32>, DerivedHandle<Option<SourceHandle<u32>>>) = scope.batch(|| {
                 let version: SourceHandle<u32> = node!(0);
                 let creator: DerivedHandle<Option<SourceHandle<u32>>> = node!(|version| {
                     let number: u32 = *version.get();
-                    Some(node!(async { number * 10 }, { key: 0u8 }))
+                    let block: SourceHandle<u32> = node!(
+                        async {
+                            if *number == 1 {
+                                replaced.store(refreshed.load(Ordering::SeqCst), Ordering::SeqCst);
+                                SuspendOnce(false).await;
+                            }
+                            number * 10
+                        },
+                        { key: 0u8 },
+                    );
+                    if number == 2 {
+                        refreshed.store(true, Ordering::SeqCst);
+                    }
+                    Some(block)
                 });
                 (version, creator)
             });
@@ -214,7 +230,11 @@ fn a_block_replaced_within_its_first_poll_shows_its_nodes_readers_nothing() {
             scope.flush();
             scope.settle(&block);
             assert_eq!(*block.get(), 20, "the last block brought delivered");
-            assert_eq!(*seen.lock().unwrap(), [State::Ready], "a replaced block showed something");
+            let seen: Vec<State> = seen.lock().unwrap().clone();
+            if replaced.load(Ordering::SeqCst) {
+                assert_eq!(seen, [State::Ready], "a replaced block showed something");
+            }
+            assert_eq!(seen.last(), Some(&State::Ready));
             // No run's `Pending` is left passing, which `held` refuses.
             assert_eq!(FlickerModel::of(&block).held().0, State::Ready);
         });

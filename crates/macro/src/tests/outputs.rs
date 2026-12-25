@@ -64,6 +64,16 @@ const ERRORS: &[(&str, &str, &str)] = &[
         "|n| { emit { low: 0 }; *n.get() }",
         "`low` is not an output of this node, which declares none; `emit { node: value }` writes its own value",
     ),
+    (
+        "an await in a block that runs at once",
+        "{ let x = load().await; emit { node: x } }",
+        lithia_parsing::diagnostics::AWAIT_IN_A_SOURCE_BLOCK,
+    ),
+    (
+        "an await in a source host-node's block",
+        "(low) { emit { low: load().await } }",
+        lithia_parsing::diagnostics::AWAIT_IN_A_SOURCE_BLOCK,
+    ),
     ("emit in a value", "if c { emit { node: 0 } }", lithia_parsing::diagnostics::EMIT_OUTSIDE_A_BODY),
     ("emit in a value taken as it is", "({ emit { node: 0 } })", lithia_parsing::diagnostics::EMIT_OUTSIDE_A_BODY),
     ("emit of an output in a block without any", "{ emit { low: 0 } }", "`low` is not an output of this node"),

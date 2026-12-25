@@ -627,6 +627,11 @@ MUTATIONS: list[SpecMutation] = [
         "MCFlickerPassing", "PassingShowsNothing",
     ),
     SpecMutation(
+        "S89", "A run superseded in its first poll shows nothing as that suspends", "Scheduling.tla",
+        r'IF r.on /\ ~r.restart /\ ~r.cx /\ loc[p].out = "susp" THEN', r'IF r.on /\ loc[p].out = "susp" THEN',
+        "MCFlickerPassing", "PassingShowsNothing",
+    ),
+    SpecMutation(
         "L10", "A rise walks from its node when support has let go of a node alive", "Lifetimes.tla",
         r"\E re \in {IF letGo # {} THEN UNION {Rehold(n, A) : n \in R} ELSE {}}", r"\E re \in {{}}",
         "MCReturn", "SupportHolds",

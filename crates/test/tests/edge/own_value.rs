@@ -311,6 +311,50 @@ async fn a_write_from_outside_stops_a_feed_that_has_outputs() {
     assert_eq!(states, (State::Ready, State::Ready, State::Pending), "an output never emitted stays pending");
 }
 
+/// A write to the own value of a feed with outputs stops its block from inside the block too: what it emits after that
+/// is refused, and it goes no further than its next `.await` (spec §3.7 rule 4, §7.3 item 5).
+#[lithia::test]
+async fn a_feed_with_outputs_that_writes_its_own_node_stops_itself() {
+    let gate: Arc<Notify> = Arc::new(Notify::new());
+    let handle: Arc<Mutex<Option<SourceHandle<u32>>>> = Arc::default();
+    let went_on: Arc<AtomicU32> = Arc::default();
+    let feed = node!((last: u32) async {
+        emit { node: 1, last: 1 };
+        gate.notified().await;
+        let own: SourceHandle<u32> = handle.lock().unwrap().take().expect("handed in");
+        own.set(9);
+        emit { node: 2, last: 2 };
+        tokio::task::yield_now().await;
+        went_on.fetch_add(1, Ordering::SeqCst);
+    });
+    until(|| *feed.last.get() == 1).await;
+    *handle.lock().unwrap() = Some(feed.node.handle().clone());
+    gate.notify_one();
+    until(|| *feed.node.get() == 9).await;
+    lithia::testing::settled(&feed).await;
+    assert_eq!((*feed.node.get(), *feed.last.get(), count(&went_on)), (9, 1, 0));
+    assert!(feed.node.state().get() == State::Ready);
+}
+
+/// A write to the own value of a feed with outputs before its block has started leaves the block never to start: its
+/// outputs keep their `init`, pending until one is written (spec §3.7 rules 4 and 5, §8).
+#[lithia::test(tokio::test(flavor = "current_thread"))]
+async fn a_write_before_the_block_of_a_feed_with_outputs_starts_leaves_it_unstarted() {
+    let started: Arc<AtomicU32> = Arc::default();
+    let feed = node!((last: u32 { init: 7 }) async {
+        started.fetch_add(1, Ordering::SeqCst);
+        emit { node: 1, last: 1 };
+    });
+    feed.node.set(5); // in the poll that made the node, on the runtime's one thread
+    lithia::flush().await;
+    lithia::testing::settled(&feed).await;
+    assert_eq!((*feed.node.get(), *feed.last.get(), count(&started)), (5, 7, 0));
+    assert_eq!((*feed.node.state().get(), *feed.last.node.state().get()), (State::Ready, State::Pending));
+    feed.last.set(8);
+    lithia::flush().await;
+    assert_eq!((*feed.last.get(), *feed.last.node.state().get()), (8, State::Ready));
+}
+
 /// A write to a failed feed's own value clears its failure, its outputs' with it (spec §3.4, §3.7 rules 4, 5).
 #[lithia::test]
 async fn a_write_clears_the_failure_of_a_feed_that_has_outputs() {
