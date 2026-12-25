@@ -676,7 +676,7 @@ MUTATIONS: list[Mutation] = [
         "        Stabilized::state_of(self.stamps.last_stabilized_kind())\n",
         "        let bits: u32 = self.phase() | phase::STABILIZED_PENDING;\n"
         "        let read: u8 = self.stamps.last_stabilized_kind();\n"
-        "        Stabilized::state_of(if bits & phase::GHOST != 0 { read } else { stabilized_kind(Ghost::Fail, bits) })\n",
+        "        Stabilized::state_of(if bits & phase::GHOST != 0 { read } else { stabilized_kind(Ghost::Fail, bits).unwrap_or(read) })\n",
         "loom", "a_reader_of_an_outputs_state_reads_its_hosts_stabilized_state",
     ),
     Mutation(
