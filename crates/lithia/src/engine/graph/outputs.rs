@@ -220,7 +220,9 @@ impl<T: NodeValue> AnyOutput for OutputCell<T> {
     }
 
     fn release(&self, drop_value: bool, runtime: Option<&Handle>) {
-        self.changes.lock().take();
+        // Dropped with the lock released, as ending the streams wakes their tasks (spec §11.4 step 1).
+        let sender: Option<ChangeSender> = self.changes.lock().take();
+        drop(sender);
         if drop_value && let Some(value) = self.value.replace(None) {
             crate::engine::lifetime::drops::drop_value(value, runtime);
         }
@@ -297,7 +299,7 @@ mod tests {
     use std::sync::atomic::Ordering;
     use std::task::{Context, Poll, Wake, Waker};
 
-    use super::{OutputCell, OutputComparator};
+    use super::{AnyOutput, OutputCell, OutputComparator};
     use crate::api::options::Equals;
     use crate::engine::graph::node::ChangeSeq;
     use crate::engine::sync::AtomicUsize;
@@ -335,6 +337,21 @@ mod tests {
         assert!(matches!(changed.as_mut().poll(&mut Context::from_waker(&waker)), Poll::Pending));
         cell.notify();
         assert_eq!(probe.wakes.load(Ordering::SeqCst), 1, "a change woke no stream");
+        assert_eq!(probe.locked.load(Ordering::SeqCst), 0, "a stream was woken under the lock of the output's streams");
+    }
+
+    #[test]
+    fn an_outputs_streams_end_with_their_lock_released() {
+        let cell: Arc<OutputCell<u32>> = Arc::new(OutputCell::new(0, Some(0), true, None));
+        let mut stream: tokio::sync::watch::Receiver<ChangeSeq> =
+            cell.changes.lock().get_or_insert_with(|| tokio::sync::watch::channel(0).0).subscribe();
+        let probe: Arc<StreamLockProbe> =
+            Arc::new(StreamLockProbe { cell: cell.clone(), wakes: AtomicUsize::new(0), locked: AtomicUsize::new(0) });
+        let waker: Waker = Waker::from(probe.clone());
+        let mut changed = pin!(stream.changed());
+        assert!(matches!(changed.as_mut().poll(&mut Context::from_waker(&waker)), Poll::Pending));
+        cell.release(false, None);
+        assert_eq!(probe.wakes.load(Ordering::SeqCst), 1, "the end of the output's streams woke none");
         assert_eq!(probe.locked.load(Ordering::SeqCst), 0, "a stream was woken under the lock of the output's streams");
     }
 }

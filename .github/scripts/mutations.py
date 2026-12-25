@@ -2079,6 +2079,14 @@ MUTATIONS: list[Mutation] = [
         "                let formats_nothing: bool = false;\n",
         "macro", "scans_no_string_of_a_known_macro_that_formats_nothing",
     ),
+    Mutation(
+        "E15", "An output's streams ended under the lock of their sender, which a waker that makes a stream then takes "
+        "again (spec §11.4 step 1)",
+        "crates/lithia/src/engine/graph/outputs.rs",
+        "        let sender: Option<ChangeSender> = self.changes.lock().take();\n        drop(sender);\n",
+        "        self.changes.lock().take();\n",
+        "lib", "an_outputs_streams_end_with_their_lock_released",
+    ),
 ]
 
 SUITES: dict[str, list[str]] = {
