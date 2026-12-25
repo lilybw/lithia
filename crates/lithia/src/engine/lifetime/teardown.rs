@@ -27,15 +27,16 @@ pub(crate) struct Detached {
 /// Takes the node off its scope's live count and its parents' subscriber lists, and ends the lease
 /// of the block that moved handles out, so they count before support is recomputed.
 pub(crate) fn detach(node: &dyn AnyNode) -> Detached {
+    let shared_node: crate::engine::graph::node::SharedDomains<'_> = node.shared_domains();
     #[cfg(feature = "test-util")]
-    if node.lifetime().counted.swap(false, Ordering::SeqCst) {
-        node.identity().scope.node_freed();
+    if shared_node.lifetime.counted.swap(false, Ordering::SeqCst) {
+        shared_node.identity.scope.node_freed();
     }
     let parents: Option<Parents> = node.inputs().and_then(|inputs: &InputEdges| inputs.parents.lock().take());
     if let Some(list) = parents.as_ref() {
         for parent in list {
             // The last reader leaving may leave a memo unread (spec §12).
-            if parent.scheduling().unsubscribe(node.identity().id) {
+            if parent.scheduling().unsubscribe(shared_node.identity.id) {
                 support::counts::check_unread(&**parent);
             }
         }

@@ -41,20 +41,21 @@ pub(crate) fn start_run(
     take_code: &mut dyn FnMut() -> Option<RunId>,
     work: &mut AfterUnlock,
 ) -> PropagationWindowTokens {
+    let shared_node: crate::engine::graph::node::SharedDomains<'_> = node.shared_domains();
     debug_assert!(work.is_drained(), "lithia: a step lent work another left undrained");
-    let creator: Option<NodeRef> = node.lifetime().creator().and_then(|_: NodeId| node.lifetime().holder());
+    let creator: Option<NodeRef> = shared_node.lifetime.creator().and_then(|_: NodeId| shared_node.lifetime.holder());
     // Propagation windows a cut rerun read its writes from, dropped once the lock is released.
     let mut suppress_from: PropagationWindows = Vec::new();
     let mut too_fast: Option<u64> = None;
     // An async source's start is decided under its write lock too: a write lands before it and takes the block, so the
     // start finds none, or after its `Pending`, which the write's success clears (spec §7.3 item 5).
-    let write: Option<MutexGuard<'_, ()>> = node.is_async_source().then(|| node.scheduling().write_lock.lock());
+    let write: Option<MutexGuard<'_, ()>> = node.is_async_source().then(|| shared_node.scheduling.write_lock.lock());
     {
-        let mut guard: SchedulingLockGuard<'_> = node.scheduling().lock();
+        let mut guard: SchedulingLockGuard<'_> = shared_node.scheduling.lock();
         let sched: &mut SchedulingState = &mut guard;
         sched.queued = false;
         let standing: Standing =
-            if sched.body_run_state().run_in_flight.is_some() || node.lifetime().creator().is_none() {
+            if sched.body_run_state().run_in_flight.is_some() || shared_node.lifetime.creator().is_none() {
                 Standing::Free
             } else {
                 standing(node, creator.as_ref())
@@ -81,21 +82,21 @@ pub(crate) fn start_run(
                     merge_served(&mut served, record);
                 },
             );
-            let failing: Option<Causes> = if !served.is_empty() && !node.visible_state().is_ghost() {
-                parent_failures(node, node.identity().shape.resilience)
+            let failing: Option<Causes> = if !served.is_empty() && !shared_node.visible_state.is_ghost() {
+                parent_failures(node, shared_node.identity.shape.resilience)
             } else {
                 None
             };
             // Let go of by its creator, with nothing left that can reach it: it is being freed, and
             // only this task keeps it alive for now (spec §7.2, Creator order).
             let orphaned: bool = standing == Standing::Free
-                && node.lifetime().creator().is_some()
-                && node.lifetime().anchors.load(Ordering::SeqCst) == 0
-                && node.lifetime().captured.load(Ordering::SeqCst) == 0
+                && shared_node.lifetime.creator().is_some()
+                && shared_node.lifetime.anchors.load(Ordering::SeqCst) == 0
+                && shared_node.lifetime.captured.load(Ordering::SeqCst) == 0
                 && sched.subscribers.is_empty();
             if served.is_empty() {
                 // Every entry it was queued for has left.
-            } else if node.visible_state().is_ghost() || orphaned {
+            } else if shared_node.visible_state.is_ghost() || orphaned {
                 close_served(node, sched, served, work);
             } else if let Some(causes) = failing {
                 // Decided before a parent failed: the node fails instead, as `decide` would now.
@@ -118,7 +119,7 @@ pub(crate) fn start_run(
                     // may record its earlier writes only after the cut (spec §7.4, Case AA).
                     let mut suppress: Vec<NodeId> = Vec::new();
                     for window in &suppress_from {
-                        for written in window.written_by(node.identity().writer) {
+                        for written in window.written_by(shared_node.identity.writer) {
                             if !suppress.contains(&written) {
                                 suppress.push(written);
                             }
@@ -126,7 +127,7 @@ pub(crate) fn start_run(
                     }
                     control.set_cut_suppressed(suppress);
                 }
-                node.visible_state().begin_run();
+                shared_node.visible_state.begin_run();
                 too_fast = sched.body_run_state().rate.count();
                 sched.failed_by_parents = false;
                 sched.body_run_state().run_in_flight =
@@ -143,7 +144,7 @@ pub(crate) fn start_run(
     drop(creator);
     drop(suppress_from);
     if let Some(observed) = too_fast {
-        diag::rerun_too_fast(node.identity().site, observed);
+        diag::rerun_too_fast(shared_node.identity.site, observed);
     }
     drain_returning_tokens(work)
 }
@@ -207,41 +208,42 @@ pub(crate) fn after_poll(
     own_stamp: Stamp,
     work: &mut AfterUnlock,
 ) -> PropagationWindowTokens {
+    let shared_node: crate::engine::graph::node::SharedDomains<'_> = node.shared_domains();
     debug_assert!(work.is_drained(), "lithia: a step lent work another left undrained");
     debug_assert!(
-        control.id() <= node.scheduling().current_run.load(Ordering::Relaxed),
+        control.id() <= shared_node.scheduling.current_run.load(Ordering::Relaxed),
         "lithia: a run's id is ahead of its node's count"
     );
     let mut failed: bool = false;
     if let PollOutcome::Panicked(message) = outcome {
         // The node fails, and its children as their resilience says (spec §9.1, §9.2).
-        diag::run_panicked(node.identity().site, message);
+        diag::run_panicked(shared_node.identity.site, message);
         // Only the current run fails the node, as only it publishes: writes and run starts are held off.
-        let _write: MutexGuard<'_, ()> = node.scheduling().write_lock.lock();
-        let guard: SchedulingLockGuard<'_> = node.scheduling().lock();
+        let _write: MutexGuard<'_, ()> = shared_node.scheduling.write_lock.lock();
+        let guard: SchedulingLockGuard<'_> = shared_node.scheduling.lock();
         let current: bool = !control.is_cancelled()
-            && !node.visible_state().is_ghost()
-            && node.scheduling().current_run.load(Ordering::SeqCst) == control.id()
+            && !shared_node.visible_state.is_ghost()
+            && shared_node.scheduling.current_run.load(Ordering::SeqCst) == control.id()
             && guard.run_slot().is_some_and(|slot: &RunSlot| slot.id == control.id());
         if current {
-            node.visible_state().fail(Failure::new(message.clone(), *node.identity().site));
+            shared_node.visible_state.fail(Failure::new(message.clone(), *shared_node.identity.site));
             failed = true;
         }
     }
     let first: bool = !control.first_release_done();
     let snapshot: Option<(ServedPropagationWindows, ServedPropagationWindows, bool, Stamp, bool)> = {
-        let guard: SchedulingLockGuard<'_> = node.scheduling().lock();
+        let guard: SchedulingLockGuard<'_> = shared_node.scheduling.lock();
         match guard.run_slot() {
             Some(slot) if slot.id == control.id() => {
                 // A run's passing `Pending` is no state unless the poll leaves the run suspended, which only the
                 // current run shows (spec §7.6).
                 let suspended: bool = matches!(outcome, PollOutcome::Suspended { .. });
                 if suspended {
-                    node.visible_state().show_pending();
+                    shared_node.visible_state.show_pending();
                 }
                 let superseded: bool = slot.restart
                     || control.is_cancelled()
-                    || (!suspended && is_overtaken(node.scheduling(), control.id()));
+                    || (!suspended && is_overtaken(shared_node.scheduling, control.id()));
                 // A node stabilizes a changed state or error with its release, or through child windows after its first
                 // poll; a run that fails after releasing its propagation windows reaches its children through child
                 // windows (spec §9.2). One superseded within its first poll leaves both to its end or its successor:
@@ -277,17 +279,17 @@ pub(crate) fn after_poll(
         // The run was torn down meanwhile; its writes are applied and still propagate, and what it changed is
         // stabilized.
         if node.stabilize().is_some() {
-            node.visible_state().stamps.wake();
+            shared_node.visible_state.stamps.wake();
         }
         return deliver_returning_guard_token(batch, &control.scope());
     };
     if stabilized.is_some() {
-        node.visible_state().stamps.wake();
+        shared_node.visible_state.stamps.wake();
     }
     let mut pending: PropagationWindowTokens = PropagationWindowTokens::new();
     if first {
         control.set_first_release_done();
-        deliver_into(batch, &served, Some(node.identity().writer), None);
+        deliver_into(batch, &served, Some(shared_node.identity.writer), None);
         if !released.is_empty() {
             // A published item reaches the children of propagation windows released already as a later item does.
             pending.append(deliver_children(node, &released, Batch::default(), own_stamp, control.polled_at(), false));
@@ -308,7 +310,7 @@ pub(crate) fn after_poll(
         return pending;
     }
     {
-        let mut guard: SchedulingLockGuard<'_> = node.scheduling().lock();
+        let mut guard: SchedulingLockGuard<'_> = shared_node.scheduling.lock();
         let sched: &mut SchedulingState = &mut guard;
         let mut released: usize = 0;
         let RunSchedule { run_in_flight, entries, .. } = sched.body_run_state();
@@ -346,14 +348,15 @@ pub(crate) fn end_first_poll(
     own_stamp: Stamp,
     work: &mut AfterUnlock,
 ) -> Option<PropagationWindowTokens> {
+    let shared_node: crate::engine::graph::node::SharedDomains<'_> = node.shared_domains();
     debug_assert!(
-        control.id() <= node.scheduling().current_run.load(Ordering::Relaxed),
+        control.id() <= shared_node.scheduling.current_run.load(Ordering::Relaxed),
         "lithia: a run's id is ahead of its node's count"
     );
     debug_assert!(work.is_drained(), "lithia: a step lent work another left undrained");
     let let_go: Option<LineagesByCreationPlace>;
     {
-        let mut guard: SchedulingLockGuard<'_> = node.scheduling().lock();
+        let mut guard: SchedulingLockGuard<'_> = shared_node.scheduling.lock();
         let sched: &mut SchedulingState = &mut guard;
         // A superseded, cancelled or torn-down run, or an item owed to propagation windows an earlier run released
         // (delivered through child windows), goes through `after_poll`.
@@ -400,6 +403,7 @@ fn end_unsuperseded(
     end: RunEnd,
     work: &mut AfterUnlock,
 ) -> Option<LineagesByCreationPlace> {
+    let shared_node: crate::engine::graph::node::SharedDomains<'_> = node.shared_domains();
     match end {
         // A run that ends is a success even if it published nothing, as a filter's is; `commit` cleared `Pending`
         // already unless it published nothing. Only a run start, under this lock, sets it, so it is tested first. The
@@ -408,17 +412,17 @@ fn end_unsuperseded(
         // refreshed block's item is still owed, so the node stays `Pending` until it lands, and shows it even if the
         // block ended within its first poll (spec §7.3 item 5, §8).
         RunEnd::Finished => {
-            if is_overtaken(node.scheduling(), run) {
-                node.visible_state().show_pending();
-            } else if node.visible_state().phase() & phase::PENDING != 0 {
-                node.visible_state().succeed(phase::PENDING);
+            if is_overtaken(shared_node.scheduling, run) {
+                shared_node.visible_state.show_pending();
+            } else if shared_node.visible_state.phase() & phase::PENDING != 0 {
+                shared_node.visible_state.succeed(phase::PENDING);
             }
         }
         // No success: the node fails before the release stabilizes, so nothing sees it `Ready` first (spec §9.2,
         // §11.3).
         RunEnd::Shutdown => {
-            if !node.visible_state().is_ghost() {
-                node.visible_state().fail(Failure::new("runtime shut down", *node.identity().site));
+            if !shared_node.visible_state.is_ghost() {
+                shared_node.visible_state.fail(Failure::new("runtime shut down", *shared_node.identity.site));
             }
         }
     }
@@ -440,8 +444,8 @@ fn end_unsuperseded(
     address_releases(sched, work, released);
     // Keyed nodes it did not reclaim are let go, and its creations' lineages are the ones the next run finds (§7.4).
     work.drain_holdover(sched);
-    let let_go: Option<LineagesByCreationPlace> = node
-        .lifetime()
+    let let_go: Option<LineagesByCreationPlace> = shared_node
+        .lifetime
         .lineage()
         .or(sched.creations.as_deref().and_then(|creations: &CreatorState| creations.root_lineage.as_ref()))
         .map(|lineage: &Arc<Lineage>| lineage.rotate());
@@ -450,12 +454,12 @@ fn end_unsuperseded(
     }
     let follow_up: bool = !whole_propagation_windows_wait(node.as_node(), sched)
         && sched.body_run_state().entries.values().any(|entry: &OpenEntry| entry.is_ready());
-    if end == RunEnd::Finished && follow_up && !sched.queued && !node.visible_state().is_ghost() {
+    if end == RunEnd::Finished && follow_up && !sched.queued && !shared_node.visible_state.is_ghost() {
         sched.queued = true;
         work.spawns.push(node.clone());
     }
     wake_gated(sched, work);
-    node.diagnostics().under_way.store(true, Ordering::Release);
+    shared_node.diagnostics.under_way.store(true, Ordering::Release);
     let_go
 }
 
@@ -532,10 +536,11 @@ fn end_run(
     end: RunEnd,
     work: &mut AfterUnlock,
 ) -> Option<PropagationWindowTokens> {
+    let shared_node: crate::engine::graph::node::SharedDomains<'_> = node.shared_domains();
     debug_assert!(work.is_drained(), "lithia: a step lent work another left undrained");
     let mut let_go: Option<LineagesByCreationPlace> = None;
     {
-        let mut guard: SchedulingLockGuard<'_> = node.scheduling().lock();
+        let mut guard: SchedulingLockGuard<'_> = shared_node.scheduling.lock();
         let sched: &mut SchedulingState = &mut guard;
         let slot: RunSlot = match sched.body_run_state().run_in_flight.take() {
             Some(slot) if slot.id == control.id() => slot,
@@ -544,7 +549,7 @@ fn end_run(
                 return None;
             }
         };
-        let restart: bool = slot.restart && end == RunEnd::Finished && !node.visible_state().is_ghost();
+        let restart: bool = slot.restart && end == RunEnd::Finished && !shared_node.visible_state.is_ghost();
         if restart || control.is_cancelled() {
             work.take_generation(sched);
         }
@@ -560,7 +565,7 @@ fn end_run(
                 work.spawns.push(node.clone());
             }
             wake_gated(sched, work);
-            node.diagnostics().under_way.store(true, Ordering::Release);
+            shared_node.diagnostics.under_way.store(true, Ordering::Release);
         } else {
             let_go = end_unsuperseded(node, sched, slot.id, slot.served, (Stamp::NONE, control.polled_at()), end, work);
         }
@@ -570,9 +575,10 @@ fn end_run(
 
 /// Gives up on a node whose run task was dropped because its runtime shut down (spec §11.3).
 pub(crate) fn abandon(node: &NodeRef, control: &Arc<RunControl>) -> PropagationWindowTokens {
+    let shared_node: crate::engine::graph::node::SharedDomains<'_> = node.shared_domains();
     // The propagation windows the dropped run served: their children are told of the failure (spec §9.2).
     let served: ServedPropagationWindows = {
-        let guard: SchedulingLockGuard<'_> = node.scheduling().lock();
+        let guard: SchedulingLockGuard<'_> = shared_node.scheduling.lock();
         match guard.run_slot() {
             Some(slot) if slot.id == control.id() => {
                 slot.served.iter().map(|s: &ServedPropagationWindow| (s.window.clone(), s.writers.clone())).collect()
@@ -586,15 +592,15 @@ pub(crate) fn abandon(node: &NodeRef, control: &Arc<RunControl>) -> PropagationW
     let failed: bool = ended.is_some();
     let mut pending: PropagationWindowTokens = ended.unwrap_or_default();
     {
-        let mut guard: SchedulingLockGuard<'_> = node.scheduling().lock();
+        let mut guard: SchedulingLockGuard<'_> = shared_node.scheduling.lock();
         let sched: &mut SchedulingState = &mut guard;
         if sched.body_run_state().run_in_flight.is_some() {
             return pending;
         }
         sched.queued = false;
         // Failed before what is left settles, so each release stabilizes the failure.
-        if !failed && !node.visible_state().is_ghost() {
-            node.visible_state().fail(Failure::new("runtime shut down", *node.identity().site));
+        if !failed && !shared_node.visible_state.is_ghost() {
+            shared_node.visible_state.fail(Failure::new("runtime shut down", *shared_node.identity.site));
         }
         let ready: Vec<PropagationWindowId> = sched
             .body_run_state()
@@ -609,7 +615,7 @@ pub(crate) fn abandon(node: &NodeRef, control: &Arc<RunControl>) -> PropagationW
         let handover: ServedList = std::mem::take(&mut sched.body_run_state().handover);
         close_served(node, sched, handover, &mut work);
     }
-    let ghost: bool = node.visible_state().is_ghost();
+    let ghost: bool = shared_node.visible_state.is_ghost();
     pending.append(drain_returning_tokens(&mut work));
     // Stabilized whether or not a child is left to reach, so its readers see the failure (spec §3.4); the propagation
     // windows released before it carry the stamp that stabilized it, which their children's readers of the state test.
@@ -617,9 +623,9 @@ pub(crate) fn abandon(node: &NodeRef, control: &Arc<RunControl>) -> PropagationW
         Stamp::NONE
     } else {
         if node.stabilize().is_some() {
-            node.visible_state().stamps.wake();
+            shared_node.visible_state.stamps.wake();
         }
-        node.visible_state().stamps.stabilized_stamp()
+        shared_node.visible_state.stamps.stabilized_stamp()
     };
     if !ghost && !served.is_empty() {
         // They were released before the node failed: the failure reaches them as an item that changed nothing.
@@ -631,15 +637,16 @@ pub(crate) fn abandon(node: &NodeRef, control: &Arc<RunControl>) -> PropagationW
 /// Stops an async source's running block if a write or a keyed refresh has overtaken it; a block started since is left
 /// alone, however late the caller comes (spec §7.3 item 5, §8).
 pub(crate) fn kill_overtaken_run(node: &NodeRef) {
-    let control: Option<Arc<RunControl>> = node
-        .scheduling()
+    let shared_node: crate::engine::graph::node::SharedDomains<'_> = node.shared_domains();
+    let control: Option<Arc<RunControl>> = shared_node
+        .scheduling
         .lock()
         .run_slot()
-        .filter(|slot: &&RunSlot| is_overtaken(node.scheduling(), slot.id))
+        .filter(|slot: &&RunSlot| is_overtaken(shared_node.scheduling, slot.id))
         .map(|slot: &RunSlot| slot.control.clone());
     if let Some(control) = control {
         control.cancel();
-        diag::DiagnosticAfterUnlock::Superseded { site: node.identity().site, run: control.id() }.emit();
+        diag::DiagnosticAfterUnlock::Superseded { site: shared_node.identity.site, run: control.id() }.emit();
         control.wake();
     }
 }

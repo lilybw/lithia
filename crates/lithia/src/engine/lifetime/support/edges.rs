@@ -51,6 +51,7 @@ pub(crate) fn count_creation_edge(node: &Lifetime, creator: &Lifetime) {
 /// Registers `node` as a writer of `targets`: the marks first, so a fall on the loop the new edges may
 /// close sees them, then the edges, counted under the writer's own lock (spec §10.1, §11.4 step 1).
 pub(crate) fn add_writer(node: &NodeRef, targets: &[NodeRef]) {
+    let shared_node: crate::engine::graph::node::SharedDomains<'_> = node.shared_domains();
     let mut seen: Vec<NodeRef> = Vec::new();
     spread(node, UPSTREAM_OF_WRITER, UPSTREAM_OF_WRITER_DONE, &mut seen);
     for target in targets {
@@ -59,9 +60,9 @@ pub(crate) fn add_writer(node: &NodeRef, targets: &[NodeRef]) {
     drop(seen);
     let mut reached: Vec<NodeRef> = Vec::new();
     {
-        let mut sched: SchedulingLockGuard<'_> = node.scheduling().lock();
+        let mut sched: SchedulingLockGuard<'_> = shared_node.scheduling.lock();
         sched.registered = true;
-        let live: bool = flags_of(node.lifetime()) & SUPPORTED != 0;
+        let live: bool = flags_of(shared_node.lifetime) & SUPPORTED != 0;
         for target in targets {
             target.lifetime().writing_nodes.lock().get_or_insert_with(Box::default).push(Arc::downgrade(node));
             if live {
@@ -91,20 +92,21 @@ pub(crate) fn writer_freed(node: &dyn AnyNode, registered: bool) {
 /// Marks `node` scoped: support and its run's generation let go of it, and only its own
 /// handles support it from now on (spec §10.2).
 pub(crate) fn mark_scoped(node: &NodeRef) {
+    let shared_node: crate::engine::graph::node::SharedDomains<'_> = node.shared_domains();
     let _op: Operation = crate::engine::lifetime::op::enter();
-    node.lifetime().scoped.store(true, Ordering::SeqCst);
-    let creator: Option<NodeRef> = node.lifetime().hold_in(None).and_then(|weak: WeakNodeRef| weak.upgrade());
+    shared_node.lifetime.scoped.store(true, Ordering::SeqCst);
+    let creator: Option<NodeRef> = shared_node.lifetime.hold_in(None).and_then(|weak: WeakNodeRef| weak.upgrade());
     let released: Option<NodeRef> = creator.as_ref().and_then(|creator: &NodeRef| {
         let mut sched: SchedulingLockGuard<'_> = creator.scheduling().lock();
-        let removed: Option<NodeRef> = sched.remove_creation(node.identity().id);
+        let removed: Option<NodeRef> = sched.remove_creation(shared_node.identity.id);
         if removed.is_some() {
-            creation_lost(node.lifetime());
+            creation_lost(shared_node.lifetime);
         }
         drop(sched);
         removed
     });
     if released.is_some() {
-        lost_creator(node.lifetime());
+        lost_creator(shared_node.lifetime);
     }
     crate::engine::lifetime::op::defer_resume(node);
     settle_later(node.clone(), true);

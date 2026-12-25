@@ -183,8 +183,9 @@ pub(crate) fn refresh<K: NodeValue>(
 
 /// A reclaimed node keeps its lineage, which the creator's next run then finds too.
 pub(crate) fn keep_lineage(node: &dyn AnyNode) {
+    let shared_node: crate::engine::graph::node::SharedDomains<'_> = node.shared_domains();
     let creator: Option<NodeRef> = creator();
-    if let (Some(creator), Some(lineage), Some(key)) = (creator, node.lifetime().lineage(), node.key()) {
-        creator.lineage_root().keep_keyed(std::ptr::from_ref(node.identity().site).addr(), key.hash, lineage);
+    if let (Some(creator), Some(lineage), Some(key)) = (creator, shared_node.lifetime.lineage(), node.key()) {
+        creator.lineage_root().keep_keyed(std::ptr::from_ref(shared_node.identity.site).addr(), key.hash, lineage);
     }
 }

@@ -73,14 +73,18 @@ const IN_PLACE_LIMIT: usize = 1024;
 /// called with the value cell's lock held, so no reader sees the new value before its stamp exists (spec §11.4 step 5).
 #[inline]
 pub(crate) fn stamp_version(node: &dyn AnyNode, changed: &[SubNode]) -> Stamp {
+    let shared_node: crate::engine::graph::node::SharedDomains<'_> = node.shared_domains();
     let stamp: Stamp = crate::engine::graph::ids::next_stamp();
-    debug_assert!(stamp > node.visible_state().version.load(Ordering::Relaxed), "lithia: a node's version went back");
+    debug_assert!(
+        stamp > shared_node.visible_state.version.load(Ordering::Relaxed),
+        "lithia: a node's version went back"
+    );
     // A sub-node's change stamp lands before the node's, which releases read after it (spec §7.6).
     for sub_node in changed {
         node.stamp_value(*sub_node, stamp);
     }
     // Readers load it with at least acquire ordering.
-    node.visible_state().version.store(stamp, Ordering::Release);
+    shared_node.visible_state.version.store(stamp, Ordering::Release);
     stamp
 }
 
@@ -112,14 +116,15 @@ pub(crate) fn compare<K: NodeValue>(
     next: &K,
     equals: Option<&Equals<K>>,
 ) -> Comparison {
+    let shared_node: crate::engine::graph::node::SharedDomains<'_> = node.shared_domains();
     let Some(equals) = equals else {
         drop(held);
-        return Comparison { equal: false, shared: false, parts: node.visible_state().every_part() };
+        return Comparison { equal: false, shared: false, parts: shared_node.visible_state.every_part() };
     };
     // Compared on a clone, as the value cell's lock is held only for a clone, or a swap and its
     // stamp (spec §11.4 step 1); the clone goes before the value is replaced, which may then reuse its `Arc`.
     let Some(current) = held.or_else(|| cell.load()) else {
-        return Comparison { equal: false, shared: true, parts: node.visible_state().every_part() };
+        return Comparison { equal: false, shared: true, parts: shared_node.visible_state.every_part() };
     };
     let _guard: ClosureGuard = ClosureGuard::enter();
     // A node with parts learns which changed, and a value is equal when none did (spec §7.6).
@@ -157,9 +162,10 @@ pub(crate) fn land<K: NodeValue>(
     commit: CommitOrigin<'_, K>,
     displaced: &mut Displaced<K>,
 ) -> Option<(Stamp, SubNodesChanged)> {
+    let shared_node: crate::engine::graph::node::SharedDomains<'_> = node.shared_domains();
     // An item is a success, equal or not: it ends `Pending` and clears the error (spec §3.4).
     if let CommitOrigin::Item(_) = commit {
-        node.visible_state().succeed(phase::PENDING);
+        shared_node.visible_state.succeed(phase::PENDING);
     }
     if equal {
         displaced.discarded = Some(next);
@@ -178,13 +184,13 @@ pub(crate) fn land<K: NodeValue>(
             // node's block, before the value shows, so a refresh made by whoever saw it brings a block that runs: one
             // under way the writer stops once the write has landed, and one that has not started never will, as its
             // start, under the write lock too, finds none (spec §7.3 item 5, §8).
-            node.scheduling().current_run.advance(Ordering::SeqCst);
+            shared_node.scheduling.current_run.advance(Ordering::SeqCst);
             displaced.overtaken_block = code.and_then(|code: &Mutex<BodyAndComparator<K>>| code.lock().body.take());
-            node.visible_state().succeed(phase::PENDING | phase::FAILED);
+            shared_node.visible_state.succeed(phase::PENDING | phase::FAILED);
         } else {
             // A host-node's body carries its behaviour, so a write neither stops it nor clears its
             // failure; it ends a pending host-node's `Pending`, an error with it (spec §3.4, §3.7 rule 4).
-            node.visible_state().succeed(phase::PENDING);
+            shared_node.visible_state.succeed(phase::PENDING);
         }
     }
     let stamp: Stamp = replace(cell, next, shared, displaced, || stamp_version(node, &changed));

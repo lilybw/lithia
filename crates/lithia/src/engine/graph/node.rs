@@ -183,22 +183,26 @@ macro_rules! shared_fields {
         shared_fields!(@value $value_of);
     };
     (by_call { $($field:ident: $ty:ty),* $(,)? } $value_of:ident) => {
+        /// The fields every node shares, all of one call.
+        pub(crate) struct SharedDomains<'n> { $(pub(crate) $field: &'n $ty),* }
+
         mod only_the_record {
             use super::*;
-
-            /// The fields every node shares, one call each.
             pub(crate) trait IsTheNodeRecord {
-                $(fn $field(&self) -> &$ty;)*
+                fn shared_domains(&self) -> SharedDomains<'_>;
             }
+        }
+
+        impl dyn AnyNode {
+            $(#[inline(always)]
+            pub(crate) fn $field(&self) -> &$ty { self.shared_domains().$field })*
         }
 
         impl<Chroma: ChromaPart, Inputs: InputsPart, Outputs: OutputsPart, Body: BodyPart, Keyed: KeyedPart>
             only_the_record::IsTheNodeRecord for Node<Chroma, Inputs, Outputs, Body, Keyed>
         {
-            $(#[inline]
-            fn $field(&self) -> &$ty {
-                &self.$field
-            })*
+            #[inline]
+            fn shared_domains(&self) -> SharedDomains<'_> { SharedDomains { $($field: &self.$field),* } }
         }
 
         impl<Chroma: ChromaPart, Inputs: InputsPart, Outputs: OutputsPart, Body: BodyPart, Keyed: KeyedPart>
@@ -235,14 +239,14 @@ macro_rules! shared_fields {
 }
 
 shared_fields! {
-    in_place {
+    by_call {
         identity: Identity,
         visible_state: VisibleState,
         scheduling: Scheduling,
         lifetime: Lifetime,
         diagnostics: Diagnostics,
     }
-    value_in_place
+    value_by_call
 }
 
 /// A node of any value type, whatever its parts: what the engine reaches a node through.
@@ -354,16 +358,18 @@ impl dyn AnyNode {
     /// Stabilizes its state and error for its children, as its `disposed` option shows a ghost (spec §7.6).
     #[inline(always)]
     pub(crate) fn stabilize(&self) -> Stamp {
-        self.visible_state().stabilize(self.identity().shape.disposed.0)
+        let shared_self: crate::engine::graph::node::SharedDomains<'_> = self.shared_domains();
+        shared_self.visible_state.stabilize(shared_self.identity.shape.disposed.0)
     }
 
     /// The lineage its runs' creations descend from: its own, or one under its id for a top-level node.
     pub(crate) fn lineage_root(&self) -> Arc<Lineage> {
-        if let Some(lineage) = self.lifetime().lineage() {
+        let shared_self: crate::engine::graph::node::SharedDomains<'_> = self.shared_domains();
+        if let Some(lineage) = shared_self.lifetime.lineage() {
             return lineage.clone();
         }
-        let mut guard: SchedulingLockGuard<'_> = self.scheduling().lock();
-        guard.creations_mut().root_lineage.get_or_insert_with(|| Lineage::root(self.identity().writer)).clone()
+        let mut guard: SchedulingLockGuard<'_> = shared_self.scheduling.lock();
+        guard.creations_mut().root_lineage.get_or_insert_with(|| Lineage::root(shared_self.identity.writer)).clone()
     }
 
     /// Its outputs, empty unless it is a host-node (spec §3.7, §7.6).
@@ -375,23 +381,25 @@ impl dyn AnyNode {
     /// The stamp of the last change of its sub-node `sub_node`: its own value's, which is its version unless it is a
     /// host-node, its state's or error's, or a part's; none for a part it lacks (spec §7.6).
     pub(crate) fn sub_node_stamp(&self, sub_node: SubNode) -> Stamp {
+        let shared_self: crate::engine::graph::node::SharedDomains<'_> = self.shared_domains();
         let outputs: Option<&NamedOutputs> = self.named_outputs();
         match (sub_node, sub_node.part_index(), outputs) {
             (SubNode::NODE, _, Some(outputs)) => outputs.own.load(Ordering::Acquire),
-            (SubNode::NODE, _, None) => self.visible_state().version.load(Ordering::Acquire),
+            (SubNode::NODE, _, None) => shared_self.visible_state.version.load(Ordering::Acquire),
             (_, Some(index), Some(outputs)) => outputs.cells.get(index as usize).map_or(
                 Stamp::NONE,
                 |cell: &std::sync::Arc<dyn crate::engine::graph::outputs::AnyOutput>| {
                     cell.stamp().load(Ordering::Acquire)
                 },
             ),
-            _ => self.visible_state().stamps.stamp(sub_node),
+            _ => shared_self.visible_state.stamps.stamp(sub_node),
         }
     }
 
     /// Records `stamp` as the last change of `sub_node`, one of its values: a host-node's own value or a part; a node
     /// that is no host-node keeps its own value's in its version alone (spec §7.6). Called under its write lock.
     pub(crate) fn stamp_value(&self, sub_node: SubNode, stamp: Stamp) {
+        let shared_self: crate::engine::graph::node::SharedDomains<'_> = self.shared_domains();
         let outputs: Option<&NamedOutputs> = self.named_outputs();
         match (sub_node, sub_node.part_index(), outputs) {
             (SubNode::NODE, _, Some(outputs)) => outputs.own.store(stamp, Ordering::Release),
@@ -401,8 +409,8 @@ impl dyn AnyNode {
                     cell.stamp().store(stamp, Ordering::Release);
                 }
             }
-            (_, Some(_), None) => self.visible_state().stamps.set_part(sub_node, stamp),
-            _ => self.visible_state().stamps.set_state_or_error(sub_node, stamp),
+            (_, Some(_), None) => shared_self.visible_state.stamps.set_part(sub_node, stamp),
+            _ => shared_self.visible_state.stamps.set_state_or_error(sub_node, stamp),
         }
     }
 

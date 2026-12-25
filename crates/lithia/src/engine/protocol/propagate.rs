@@ -73,12 +73,14 @@ pub(super) fn frame_child(
     child: &NodeRef,
     window: &Arc<PropagationWindow>,
 ) -> Option<Readers> {
-    let mut guard: SchedulingLockGuard<'_> = child.scheduling().lock();
+    let shared_parent: crate::engine::graph::node::SharedDomains<'_> = parent.shared_domains();
+    let shared_child: crate::engine::graph::node::SharedDomains<'_> = child.shared_domains();
+    let mut guard: SchedulingLockGuard<'_> = shared_child.scheduling.lock();
     let sched: &mut SchedulingState = &mut guard;
-    match child.edge_index(parent.identity().id, sub_node) {
+    match child.edge_index(shared_parent.identity.id, sub_node) {
         None => None,
         // A ghost parent's release may have gone by already; disposal reruns its survivors.
-        Some(_) if child.visible_state().is_ghost() || parent.visible_state().is_ghost() => None,
+        Some(_) if shared_child.visible_state.is_ghost() || shared_parent.visible_state.is_ghost() => None,
         Some(index) => {
             let (entry, framed): (&mut OpenEntry, Option<Readers>) = sched.open_entry(window);
             entry.owed_releases.add(index);
@@ -280,6 +282,7 @@ pub(super) fn whole_propagation_windows_wait(node: &dyn AnyNode, sched: &Schedul
 /// Fails a node whose resilience gave way to its parents' failures (spec §9.2). A failure that holds again with the
 /// same causes is the same failure: the node keeps it, so its error's readers do not rerun and it is logged once.
 pub(super) fn fail_by_parents(node: &dyn AnyNode, sched: &mut SchedulingState, causes: Causes, work: &mut AfterUnlock) {
+    let shared_node: crate::engine::graph::node::SharedDomains<'_> = node.shared_domains();
     // Its ready entries settle without a run, a cut rerun's among them: what that rerun was to leave alone is no later
     // run's, and a derived node's run id, which moves only at a start, would not tell them apart (spec §7.4).
     if let Some(creations) = sched.creations.as_deref_mut() {
@@ -290,15 +293,15 @@ pub(super) fn fail_by_parents(node: &dyn AnyNode, sched: &mut SchedulingState, c
             && error.causes.iter().zip(&causes).all(|(was, is): (&Arc<Failure>, &Arc<Failure>)| Arc::ptr_eq(was, is))
     };
     if sched.failed_by_parents
-        && node.visible_state().phase() & phase::FAILED != 0
-        && node.visible_state().error().is_some_and(same)
+        && shared_node.visible_state.phase() & phase::FAILED != 0
+        && shared_node.visible_state.error().is_some_and(same)
     {
         return;
     }
     let parent: String = causes.first().map(|cause: &Arc<Failure>| cause.message.clone()).unwrap_or_default();
-    node.visible_state().fail(Failure { causes, ..Failure::new("parent failed", *node.identity().site) });
+    shared_node.visible_state.fail(Failure { causes, ..Failure::new("parent failed", *shared_node.identity.site) });
     sched.failed_by_parents = true;
-    work.diags.push(DiagnosticAfterUnlock::ParentsFailed { site: node.identity().site, parent });
+    work.diags.push(DiagnosticAfterUnlock::ParentsFailed { site: shared_node.identity.site, parent });
 }
 
 /// Decides what a ready entry does: run, wait for the run in flight, or settle (spec §7.2). True if
@@ -310,7 +313,8 @@ pub(super) fn decide(
     window: PropagationWindowId,
     work: &mut AfterUnlock,
 ) -> bool {
-    if node.visible_state().is_ghost() {
+    let shared_node: crate::engine::graph::node::SharedDomains<'_> = node.shared_domains();
+    if shared_node.visible_state.is_ghost() {
         settle(node, sched, window, work);
         return false;
     }
@@ -322,7 +326,7 @@ pub(super) fn decide(
     };
     if entry.due.contains(RunReason::CUT) {
         work.diags.push(DiagnosticAfterUnlock::Cut {
-            writer: node.identity().site,
+            writer: shared_node.identity.site,
             is_effect: node.is_effect(),
             written: entry.origin,
         });
@@ -330,13 +334,13 @@ pub(super) fn decide(
             node: Arc::downgrade(node),
             window: Arc::downgrade(&entry.window),
             writers: entry.writers.clone(),
-            run_at_cut: node.scheduling().current_run.load(Ordering::SeqCst),
+            run_at_cut: shared_node.scheduling.current_run.load(Ordering::SeqCst),
         });
         settle(node, sched, window, work);
         return false;
     }
     let mut force: bool = false;
-    match parent_failures(node, node.identity().shape.resilience) {
+    match parent_failures(node, shared_node.identity.shape.resilience) {
         Some(causes) => {
             fail_by_parents(node.as_node(), sched, causes, work);
             // A run in flight would publish over the failure: it restarts, and the restart
@@ -344,7 +348,7 @@ pub(super) fn decide(
             if let Some(slot) = sched.body_run_state().run_in_flight.as_mut()
                 && !slot.restart
             {
-                slot.supersede(node.identity().site, work);
+                slot.supersede(shared_node.identity.site, work);
                 work.wakes.push(slot.control.clone());
             }
             settle(node, sched, window, work);
@@ -357,7 +361,7 @@ pub(super) fn decide(
             if !sched.body_run_state().ran_at.is_some() || parents_changed_since(node, sched.body_run_state().ran_at) {
                 force = true;
             } else {
-                node.visible_state().succeed(phase::FAILED);
+                shared_node.visible_state.succeed(phase::FAILED);
                 sched.failed_by_parents = false;
             }
         }
@@ -384,7 +388,7 @@ pub(super) fn decide(
             }
             // That run has released, or ended: the children test the node's current version.
             if let Some(entry) = sched.body_run_state().entries.get_mut(&window) {
-                entry.carry = entry.carry.max(node.visible_state().version.load(Ordering::SeqCst));
+                entry.carry = entry.carry.max(shared_node.visible_state.version.load(Ordering::SeqCst));
             }
         }
         settle(node, sched, window, work);
@@ -397,7 +401,7 @@ pub(super) fn decide(
         // Input that never pauses would keep it waiting: past the bound it runs on what is ready.
         sched.body_run_state().whole_deferred += 1;
         if sched.body_run_state().whole_deferred >= WHOLE_PROPAGATION_WINDOWS_BOUND {
-            work.diags.push(DiagnosticAfterUnlock::WholePropagationWindowsBound { site: node.identity().site });
+            work.diags.push(DiagnosticAfterUnlock::WholePropagationWindowsBound { site: shared_node.identity.site });
             whole_wait = false;
         }
     }
@@ -414,7 +418,7 @@ pub(super) fn decide(
             // A run that took over another's propagation windows is protected until a poll of it that emitted has
             // released: the entry waits, coalescing with any later ones, and supersedes it then, or runs after it ends.
             if !waits_for_run && !slot.restart && !slot.protected {
-                slot.supersede(node.identity().site, work);
+                slot.supersede(shared_node.identity.site, work);
                 work.wakes.push(slot.control.clone());
             }
             false
@@ -526,9 +530,10 @@ pub(super) fn settle(node: &NodeRef, sched: &mut SchedulingState, window: Propag
 /// Decides every ready entry not yet marked runnable, once it lifts the holds in `held` its caller's
 /// seeds took on this node's entries, their children framed (spec §7.2, Framing).
 pub(super) fn evaluate_ready_entries(node: &NodeRef, held: &[(NodeId, PropagationWindowId)], work: &mut AfterUnlock) {
-    let mut guard: SchedulingLockGuard<'_> = node.scheduling().lock();
+    let shared_node: crate::engine::graph::node::SharedDomains<'_> = node.shared_domains();
+    let mut guard: SchedulingLockGuard<'_> = shared_node.scheduling.lock();
     let sched: &mut SchedulingState = &mut guard;
-    for (_, window) in held.iter().filter(|(id, _): &&(NodeId, PropagationWindowId)| *id == node.identity().id) {
+    for (_, window) in held.iter().filter(|(id, _): &&(NodeId, PropagationWindowId)| *id == shared_node.identity.id) {
         if let Some(entry) = sched.body_run_state().entries.get_mut(window) {
             entry.due.remove(RunReason::FRAMING);
         }
@@ -565,13 +570,14 @@ pub(super) fn seed(
     kind: Seed,
     work: &mut AfterUnlock,
 ) -> bool {
+    let shared_node: crate::engine::graph::node::SharedDomains<'_> = node.shared_domains();
     // The writer check: a node whose lineage already wrote on the chain does not run on it, so a
     // loop through creation is cut like any other (spec §7.4).
-    let cut: bool = writers.contains(node.identity().writer);
+    let cut: bool = writers.contains(shared_node.identity.writer);
     let created: Option<Readers> = {
-        let mut guard: SchedulingLockGuard<'_> = node.scheduling().lock();
+        let mut guard: SchedulingLockGuard<'_> = shared_node.scheduling.lock();
         let sched: &mut SchedulingState = &mut guard;
-        if node.visible_state().is_ghost() {
+        if shared_node.visible_state.is_ghost() {
             return false;
         }
         if kind == Seed::First {
@@ -587,7 +593,7 @@ pub(super) fn seed(
             entry.due.insert(RunReason::CUT);
         }
         // A seed heads its own chain, so a cut it decides names the seeded node as written (spec §12).
-        entry.origin.get_or_insert(node.identity().site);
+        entry.origin.get_or_insert(shared_node.identity.site);
         hold(entry, framed)
     };
     frame_held(node.as_node(), created, window, work)
@@ -601,13 +607,14 @@ pub(super) fn seed_reflow(
     stamp: Stamp,
     work: &mut AfterUnlock,
 ) -> bool {
+    let shared_node: crate::engine::graph::node::SharedDomains<'_> = node.shared_domains();
     let created: Option<Readers> = {
-        let mut guard: SchedulingLockGuard<'_> = node.scheduling().lock();
+        let mut guard: SchedulingLockGuard<'_> = shared_node.scheduling.lock();
         let sched: &mut SchedulingState = &mut guard;
-        if node.visible_state().is_ghost() {
+        if shared_node.visible_state.is_ghost() {
             return false;
         }
-        let cut: bool = chain.contains(node.identity().writer);
+        let cut: bool = chain.contains(shared_node.identity.writer);
         let (entry, framed): (&mut OpenEntry, Option<Readers>) = sched.open_entry(window);
         entry.due.insert(RunReason::REFLOW);
         entry.carry = entry.carry.max(stamp);
@@ -615,7 +622,7 @@ pub(super) fn seed_reflow(
         if cut {
             entry.due.insert(RunReason::CUT);
         }
-        entry.origin.get_or_insert(node.identity().site);
+        entry.origin.get_or_insert(shared_node.identity.site);
         hold(entry, framed)
     };
     frame_held(node.as_node(), created, window, work)

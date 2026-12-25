@@ -26,7 +26,8 @@ pub(crate) fn dispose(root: &NodeRef) {
 
 /// `dispose`, also from inside a closure: for a new node whose parents are all ghosts.
 pub(crate) fn dispose_unchecked(root: &NodeRef) {
-    if root.visible_state().is_ghost() {
+    let shared_root: crate::engine::graph::node::SharedDomains<'_> = root.shared_domains();
+    if shared_root.visible_state.is_ghost() {
         return;
     }
     let _op: crate::engine::lifetime::op::Operation = crate::engine::lifetime::op::enter();
@@ -45,7 +46,7 @@ pub(crate) fn dispose_unchecked(root: &NodeRef) {
     }
 
     let mut freed: Vec<NodeRef> = vec![root.clone()];
-    let mut freed_ids: BTreeSet<NodeId> = BTreeSet::from([root.identity().id]);
+    let mut freed_ids: BTreeSet<NodeId> = BTreeSet::from([shared_root.identity.id]);
     let mut survivors: Vec<NodeRef> = Vec::new();
     for (id, node) in &closure {
         if node.visible_state().is_ghost() {
@@ -108,30 +109,32 @@ fn is_ghost_parent(node: &NodeRef, parent: NodeId) -> bool {
 
 /// Enters `Ghost` under the write lock, so no write can land afterwards.
 fn mark_ghost(node: &NodeRef) {
-    let _write: MutexGuard<'_, ()> = node.scheduling().write_lock.lock();
-    node.visible_state().transition(phase::GHOST, phase::PENDING);
+    let shared_node: crate::engine::graph::node::SharedDomains<'_> = node.shared_domains();
+    let _write: MutexGuard<'_, ()> = shared_node.scheduling.write_lock.lock();
+    shared_node.visible_state.transition(phase::GHOST, phase::PENDING);
 }
 
 /// Tears a ghost down; returns the children linked when it closed.
 fn teardown(node: &NodeRef) -> Vec<NodeRef> {
+    let shared_node: crate::engine::graph::node::SharedDomains<'_> = node.shared_domains();
     protocol::lifecycle::retire(node);
     // The children linked by the time it closes, under the lock `link` takes: a child linked later
     // finds the node closed.
     let mut generation: Vec<NodeRef> = Vec::new();
     let linked: Vec<NodeRef> = {
-        let mut sched: SchedulingLockGuard<'_> = node.scheduling().lock();
+        let mut sched: SchedulingLockGuard<'_> = shared_node.scheduling.lock();
         let (let_go, linked): (LetGo, Vec<NodeRef>) = sched.close(&mut generation);
         support::edges::creations_lost(&generation, let_go);
         linked
     };
-    let me: Option<NodeRef> = node.lifetime().support.lock().take();
+    let me: Option<NodeRef> = shared_node.lifetime.support.lock().take();
     if me.is_some() {
-        crate::engine::diag::support_released(node.identity().site);
+        crate::engine::diag::support_released(shared_node.identity.site);
     }
-    let sender: Option<ChangeSender> = node.visible_state().changes.lock().take();
+    let sender: Option<ChangeSender> = shared_node.visible_state.changes.lock().take();
     drop(sender);
     // Its state's and error's streams end too, after the ghost's state its retirement stabilized (spec §3.4).
-    let sender: Option<ChangeSender> = node.visible_state().stamps.watchers.lock().take();
+    let sender: Option<ChangeSender> = shared_node.visible_state.stamps.watchers.lock().take();
     drop(sender);
     node.release_payload();
     detach(node.as_node()).release(generation);

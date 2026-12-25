@@ -319,17 +319,19 @@ fn poll_body<K: NodeValue>(
 /// Runs a run of `node`, whose body is synchronous, as a plain call in the fast path's loop: its control is made in
 /// the allocation of the run before's, and its steps gather into that run's drained work (spec §11.4, step 4).
 pub(crate) fn run_plain<K: NodeValue>(node: &NodeRef, weak: WeakNodeRef, passed_on: &mut BackToBackRuns) {
+    let shared_node: crate::engine::graph::node::SharedDomains<'_> = node.shared_domains();
     let BackToBackRuns { ended_control, step_work: work }: &mut BackToBackRuns = passed_on;
     let Some(typed) = typed::<K>(node) else {
         unreachable!("lithia: a node with a synchronous body keeps its value type as a runnable one");
     };
-    let frame: Frame = Frame::new(BatchTarget::Run(RunControl::for_run(weak, node.identity(), ended_control.take())));
+    let frame: Frame =
+        Frame::new(BatchTarget::Run(RunControl::for_run(weak, shared_node.identity, ended_control.take())));
     let control: &Arc<RunControl> = run_control(&frame);
     let (mut code, mut equals): (BodySlot<K>, Option<Equals<K>>) = (None, None);
     let mut closes: PropagationWindowTokens = protocol::lifecycle::start_run(
         node,
         control,
-        &mut || -> Option<RunId> { take_code(&node.scheduling().current_run, typed, &mut code, &mut equals) },
+        &mut || -> Option<RunId> { take_code(&shared_node.scheduling.current_run, typed, &mut code, &mut equals) },
         work,
     );
     match code {
@@ -338,7 +340,7 @@ pub(crate) fn run_plain<K: NodeValue>(node: &NodeRef, weak: WeakNodeRef, passed_
             let outcome: PollOutcome =
                 poll_body(&frame, node, typed, control, (equals.as_ref(), emits_node), || Poll::Ready(call()));
             let mut batch: Option<Batch> = frame.take_recorded();
-            node.diagnostics().under_way.store(true, Ordering::Release);
+            shared_node.diagnostics.under_way.store(true, Ordering::Release);
             drop(call);
             // Only this thread wrote it, during the call.
             let stamp: Stamp = control.stamp.load(Ordering::SeqCst);

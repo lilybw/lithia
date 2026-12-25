@@ -276,10 +276,12 @@ fn lineage_for(
 /// Joins a node its creator's run created to the run's generation, or its keyed set, under the creator's lock, with
 /// its creation edge unless the creator is closed; a key the run created twice is reported (spec §7.2, §10.1).
 fn join_creator(node: &NodeRef, creator: &NodeRef, keyed: bool, site: &'static Site) {
-    let mut guard: SchedulingLockGuard<'_> = creator.scheduling().lock();
+    let shared_node: crate::engine::graph::node::SharedDomains<'_> = node.shared_domains();
+    let shared_creator: crate::engine::graph::node::SharedDomains<'_> = creator.shared_domains();
+    let mut guard: SchedulingLockGuard<'_> = shared_creator.scheduling.lock();
     if !guard.disposed {
-        let _: Option<WeakNodeRef> = node.lifetime().hold_in(Some(Arc::downgrade(creator)));
-        support::edges::count_creation_edge(node.lifetime(), creator.lifetime());
+        let _: Option<WeakNodeRef> = shared_node.lifetime.hold_in(Some(Arc::downgrade(creator)));
+        support::edges::count_creation_edge(shared_node.lifetime, shared_creator.lifetime);
     }
     let alike: Vec<NodeRef> = guard.note_created(node, keyed);
     drop(guard);
@@ -292,10 +294,11 @@ fn join_creator(node: &NodeRef, creator: &NodeRef, keyed: bool, site: &'static S
 
 /// Lets support hold a top-level node with parents, unless it was disposed while it was created (spec §10.1).
 fn hold_by_support(node: &NodeRef, site: &'static Site) {
+    let shared_node: crate::engine::graph::node::SharedDomains<'_> = node.shared_domains();
     // Teardown takes support's reference under this lock once the node is a ghost, so a node
     // disposed of while it is created is let go before its creation returns (spec §10.5).
-    let mut slot: MutexGuard<'_, Option<NodeRef>> = node.lifetime().support.lock();
-    let held: bool = !node.visible_state().is_ghost();
+    let mut slot: MutexGuard<'_, Option<NodeRef>> = shared_node.lifetime.support.lock();
+    let held: bool = !shared_node.visible_state.is_ghost();
     if held {
         *slot = Some(node.clone());
     }
