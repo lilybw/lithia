@@ -236,8 +236,41 @@ compile time and the runtime are not measured at this head: they follow in the p
   Moves both ways, up to ±30%, in forms whose expansion is the same line for line (only `outputs` grew, 220 → 222
   lines, the emit's one call): the spread of single runs here, not a trend; repeated runs would be needed to read
   a 5-10% move.
-- **Runtime:** not measured (above). Expected costs: a run's release builds `Readers` pairs and each edge reads its sub-node's stamp through its
-  parent's header, and each emit takes its host-node's write lock where a poll took it once.
+- **Runtime:** not measured in this experiment; the performance pass measured it (below). Expected costs: a run's
+  release builds `Readers` pairs and each edge reads its sub-node's stamp through its parent's header, and each emit
+  takes its host-node's write lock where a poll took it once.
+
+## Runtime, measured in the performance pass (2026-12-25)
+
+The experiment's end before the simplification pass (`7387c22`) against its parent (`1d20236`) and the round's base
+(`526dc97`), each on its own bench crate, by `docs/BENCHMARKS.md`'s method: the instructions of each row of
+`cargo bench -p lithia-bench` run alone under callgrind, in millions, which no load on the machine moves, and the
+medians of nine alternated timed runs, whose spread within one engine is 10 to 50%.
+
+| row | `526dc97` | `1d20236` | `7387c22` | this experiment | syntax-parts and it |
+|---|---:|---:|---:|---:|---:|
+| spawn overhead | 95.4 | 104.7 | 109.5 | +4.6% | +14.8% |
+| protocol overhead | 107.9 | 121.3 | 130.5 | +7.5% | +20.9% |
+| framing and batching | 551.8 | 585.0 | 626.4 | +7.1% | +13.5% |
+| clock contention (a write) | 489.7 | 502.6 | 546.1 | +8.7% | +11.5% |
+| discarded values | 45.9 | 48.6 | 54.8 | +12.9% | +19.5% |
+| drop churn | 179.2 | 181.7 | 182.0 | +0.1% | +1.5% |
+| rebuilding children | 87.2 | 86.1 | 86.2 | +0.1% | −1.2% |
+| keyed rows | 400.3 | 410.0 | 406.3 | −0.9% | +1.5% |
+| creation and letting go | 541.0 | 541.7 | 538.0 | −0.7% | −0.6% |
+| wide creation | 1 052.0 | 1 063.2 | 1 061.6 | −0.2% | +0.9% |
+| last-handle drops | 315.3 | 351.6 | 352.5 | +0.3% | +11.8% |
+| handles | 394.6 | 490.6 | 490.6 | 0.0% | +24.3% |
+
+- **What it costs:** 5 to 9% more instructions where a change reaches readers, a run's release, a framing walk and a
+  write, and 13% on the discarded-values row, whose writes each build the list of sub-nodes they changed and fold it
+  into their batch's (`SubNodesChanged::union`). Creating, letting go and handles cost what they cost on `1d20236`.
+  Allocations are the parent's: none a run, 2 a detached write, 9 a derived node.
+- **In time**, a node run on the protocol row took 618, 647 and 724 ns on the three engines, a spawned run 560, 618
+  and 619 ns and a write 473, 489 and 542 ns: the direction of the instructions, inside the spread.
+- **What the simplification pass cost apart from it** (`7387c22` to `e057c35`): 20.4% on spawn, 17.0% on protocol and
+  26.9% on framing, and two allocations a run, of which the performance pass took back 13.1%, 10.7% and 17.1% and
+  both allocations (`docs/BENCHMARKS.md`).
 
 ## Bars
 

@@ -117,6 +117,134 @@ workloads are the same graphs and work in both, in each one's syntax.
   rc.3, with a derived node at 10 allocations, a stamp record of 128 bytes and a sub-node box of 64 on
   every node.
 
+### The node record's rounds and the performance pass (2026-12-25)
+
+Five engines, each on the bench crate of its own commit, on the same 2-core machine: `526dc97`, the base of
+the node-size round; `1d20236`, whose record's parameters are `node!`'s parts; `7387c22`, where sub-nodes are
+parents, an emit is a write and the own value is an output; `e057c35`, after the simplification pass; and
+`cfa3859`, after the performance pass. Times here spread by a fifth to a half between runs of one engine, so
+the measure is instructions: each row of `cargo bench -p lithia-bench` run alone under callgrind
+(`LITHIA_BENCH=spawn valgrind --tool=callgrind …/spec`), whose rounds are fixed. A row on one thread counts
+the same within 0.01% from run to run; framing and clock contention, on two workers, within 1 to 3%; the
+fast path's time budget moves spawn and protocol overhead by up to 1%. Fan-in contention is left out: its
+join runs 2 900 to 12 300 times a run, as its threads interleave.
+
+Instructions a row, in millions:
+
+| Row | `526dc97` | `1d20236` | `7387c22` | `e057c35` | `cfa3859` | against `e057c35` | against `526dc97` |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Spawn overhead | 95.4 | 104.7 | 109.5 | 131.9 | 114.6 | −13.1% | +20.1% |
+| Protocol overhead | 107.9 | 121.3 | 130.5 | 152.6 | 136.2 | −10.7% | +26.3% |
+| Framing and batching | 551.8 | 585.0 | 626.4 | 794.8 | 658.7 | −17.1% | +19.4% |
+| Clock contention | 489.7 | 502.6 | 546.1 | 590.0 | 591.5 | +0.3% | +20.8% |
+| Drop churn | 179.2 | 181.7 | 182.0 | 193.5 | 187.5 | −3.1% | +4.6% |
+| Rebuilding children | 87.2 | 86.1 | 86.2 | 92.9 | 89.6 | −3.6% | +2.7% |
+| Keyed rows | 400.3 | 410.0 | 406.3 | 429.8 | 415.7 | −3.3% | +3.8% |
+| Creation and letting go | 541.0 | 541.7 | 538.0 | 575.3 | 556.2 | −3.3% | +2.8% |
+| Wide creation | 1 052.0 | 1 063.2 | 1 061.6 | 1 124.0 | 1 097.2 | −2.4% | +4.3% |
+| Last-handle drops | 315.3 | 351.6 | 352.5 | 352.5 | 352.5 | 0.0% | +11.8% |
+| Handles | 394.6 | 490.6 | 490.6 | 490.6 | 490.6 | 0.0% | +24.3% |
+| Discarded values | 45.9 | 48.6 | 54.8 | 57.8 | 56.9 | −1.5% | +24.0% |
+
+Medians of nine `cargo bench -p lithia-bench` runs an engine, alternated; the last column is the narrowest
+and the widest spread, slowest over fastest, of one engine's nine:
+
+| What | `526dc97` | `1d20236` | `7387c22` | `e057c35` | `cfa3859` | spread |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| A synchronous run on the fast path | 560 ns | 618 ns | 619 ns | 692 ns | 621 ns | 26–47% |
+| A node run in a 100-node diamond mesh | 618 ns | 647 ns | 724 ns | 788 ns | 720 ns | 11–35% |
+| A write into a 1 000-wide fan-out | 628 µs | 652 µs | 636 µs | 662 µs | 691 µs | 19–30% |
+| 100 writes batched in a lithia task | 17.4 µs | 17.7 µs | 19.9 µs | 20.5 µs | 19.6 µs | 12–31% |
+| A write, one writer | 473 ns | 489 ns | 542 ns | 526 ns | 520 ns | 13–33% |
+| 100 per-item effects recreated | 298 µs | 295 µs | 303 µs | 314 µs | 302 µs | 13–25% |
+| 100 children rebuilt | 271 µs | 254 µs | 267 µs | 252 µs | 271 µs | 13–19% |
+| A bound effect created | 1.14 µs | 1.02 µs | 1.01 µs | 1.03 µs | 1.01 µs | 45–66% |
+| A hub's 10 000 watchers let go | 8.3 ms | 7.6 ms | 7.8 ms | 7.6 ms | 8.0 ms | 10–36% |
+| A child of 10 000 created in one run | 2.62 µs | 2.46 µs | 2.50 µs | 2.55 µs | 2.56 µs | 10–31% |
+| A last-handle drop, one thread | 145 ns | 145 ns | 150 ns | 150 ns | 148 ns | 7–36% |
+| A handle's clone and drop | 24 ns | 26 ns | 26 ns | 26 ns | 26 ns | 8–33% |
+| A read of a `u64` | 10 ns | 10 ns | 10 ns | 10 ns | 10 ns | 0–38% |
+| A run whose value `equals` keeps | 1.30 µs | 1.33 µs | 1.36 µs | 1.22 µs | 1.42 µs | 9–46% |
+| A `String` write | 163 ns | 169 ns | 176 ns | 160 ns | 173 ns | 10–44% |
+
+One node driven as fast as `flush` allows reran 751 000, 670 000 and 688 000 times a second on `526dc97`,
+`e057c35` and `cfa3859`. No time differs between two engines by more than either's own spread, so the times
+say only that the instructions point the right way on the two rows that moved most.
+
+| Measure | `526dc97` | `1d20236` | `7387c22` | `e057c35` | `cfa3859` |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Allocations a run on a chain; a child run on a fan-out | 0.0; 0.0 | 0.0; 0.0 | 0.0; 0.0 | 2.0; 2.0 | 0.0; 0.0 |
+| Allocations a detached write with one child | 2.0 | 2.0 | 2.0 | 4.0 | 3.0 |
+| Allocations a derived node created | 9.0 | 9.0 | 9.0 | 11.0 | 9.0 |
+| `.text` of the `spec` bench, bytes | 2 186 510 | 1 883 422 | 1 882 526 | 1 887 678 | 1 891 726 |
+| `.text` of the runner, `lithia-bench`, bytes | 2 076 903 | 2 061 239 | 2 090 999 | 2 094 823 | 2 105 607 |
+| `lithia-core` alone built in release, seconds | 16.0 | 11.1 | 11.0 | 11.5 | 10.3 |
+
+The heap one node keeps, in bytes, with its allocations, by the profiling suite's layout stage; `e057c35` and
+`cfa3859` keep the same, to within two bytes of a keyed source's average:
+
+| Kind | `526dc97` | `1d20236` | `cfa3859` |
+| --- | ---: | ---: | ---: |
+| A source | 1 128 (2) | 552 (2) | 544 (2) |
+| A derived node, run once or again | 1 384 (7) | 1 120 (7) | 1 072 (6) |
+| An effect held by support | 1 400 (8) | 1 136 (8) | 1 088 (7) |
+| A host-node with two outputs | 1 664 (11) | 1 400 (11) | 1 360 (10) |
+| A sub-graph of three fields | 4 872 (15) | 2 880 (15) | 2 768 (13) |
+| A keyed source created in a run | 1 517 (5.1) | 1 023 (5.1) | 1 005 (5.1) |
+| A derived node created in a run | 1 608 (8) | 1 344 (8) | 1 296 (7) |
+| A finished async source block | 1 216 (3) | 904 (3) | 888 (3) |
+| An effect that writes a source | 1 480 (9) | 1 216 (9) | 1 168 (8) |
+
+`node!`'s compile time, in milliseconds an invocation, by the suite's compile stage (200 copies of each form,
+the fastest of its repeats) with nothing else on the machine, `526dc97` then `cfa3859`:
+
+| Form | to check | to build in release |
+| --- | ---: | ---: |
+| source | 0.98, 0.98 | 2.07, 1.52 |
+| derived | 3.57, 2.84 | 12.99, 10.86 |
+| derived-4 | 4.80, 4.30 | 28.06, 23.38 |
+| options | 3.89, 3.11 | 15.02, 13.13 |
+| async | 4.92, 4.33 | 21.50, 15.27 |
+| keyed | 4.77, 3.76 | 20.80, 17.67 |
+| outputs | 8.92, 7.74 | 30.08, 27.20 |
+| fields | 7.27, 5.95 | 17.28, 17.79 |
+| source-host | 6.00, 6.78 | 15.00, 17.68 |
+
+The release build of a plain source, which measured 33% slower on `1d20236` in a run other work shared, is
+not slower here: 1.52 ms against 2.07, and 1.90 for `526dc97` in a second run. That second run measured
+`cfa3859` beside a job on the other core: 4.15 ms for the plain source, 22.4 for a derived node, and 15.9
+for the source host-node the quiet run put at 17.7. Figures of this stage differ by some 15% between quiet
+runs and twofold under load, so no form's build is known to be slower, and the 33% was the machine's.
+
+- **What each round cost.** The record of `node!`'s parts (`526dc97` to `1d20236`) costs a node run 12.5% more
+  instructions on the protocol row and 9.7% on spawn, a last-handle drop 11.5% and a handle's clone, drop and
+  read 24.3%: the header reaches its tail through a vtable, and a handle its header. Function by function,
+  the instructions went to the callers of those accessors, `start_run`, `release_children`, `frame`, `decide`
+  and `open_entry`, and to the accessors themselves, about 25 calls a node run for the header where there
+  were 12, 6 for the scheduling lock and 18 for the run state (`docs/known_bugs.md`). Sub-nodes as parents
+  (`1d20236` to `7387c22`) cost 4.6% on spawn, 7.5% on protocol, 7.1% on framing, 8.7% on a write and 12.9% on
+  discarded values, and nothing in allocations. The simplification pass (`7387c22` to `e057c35`) cost 20.4% on
+  spawn, 17.0% on protocol and 26.9% on framing, and two allocations a run: a control for each run, a buffer
+  for each step that released, and each step's record of ten lists made, drained through every list and
+  dropped, twice a run.
+- **What the performance pass took back** (`e057c35` to `cfa3859`): 13.1% of a spawned run's instructions,
+  10.7% of the protocol row's and 17.1% of framing's, and both allocations a run. A step's releases are held
+  inline (one allocation a run; 1.9% of the protocol row). A fast path's run makes its control in the
+  allocation of the run before it, if `Arc::get_mut` finds nothing else referring to that one (the other
+  allocation; 2 to 3%). A step's record is drained where it stands instead of moved into the drain (3%), and
+  the steps of one poll share one record, lent drained to each, where each made and dropped its own (5 to
+  8%). A detached write with one child still allocates once more than on `7387c22`: the control of the run
+  it spawns, which a task of its own does not take from a run before it.
+- **The one-step end stays.** Without `end_first_poll`, a spawned run costs 19.1% more instructions, the
+  protocol row 17.2% and framing 22.5%, measured on the engine after the pass.
+- **What is left against `526dc97`** is the record's indirect calls, the edges of sub-nodes, and what the
+  simplification pass dropped that stays dropped because each wins less than 5% on every row, measured on
+  `cfa3859`: a drain that returns at once when its step gathered nothing (3.3% on spawn, 4.3% on a write,
+  2.7% on protocol) and an append of tokens into an empty list that takes the list as it is (1% on spawn,
+  protocol and creation); and the code lock an item lands under, about 2% of the protocol row by its profile.
+- Many-core scaling was not measured: the machine has two cores. The allocation a run no longer makes is
+  one every thread made at once; nothing else here adds or removes a lock or a shared write.
+
 ### The profiling suite, rc.4 against rc.3 (2026-12-20)
 
 The same two engines under `research/profiling` on the same machine, each on its own bench crate:
