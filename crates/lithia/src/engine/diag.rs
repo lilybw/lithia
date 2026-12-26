@@ -81,7 +81,7 @@ pub(crate) struct Diagnostics {
     pub(crate) under_way: AtomicBool,
     /// Loads of the node that are landing: `settled` waits until what each gave is delivered.
     #[cfg(any(feature = "test-util", lithia_loom))]
-    pub(crate) loads_landing: std::sync::atomic::AtomicU32,
+    pub(crate) loads_landing: crate::engine::sync::AtomicU32,
 }
 
 impl Diagnostics {
@@ -90,7 +90,7 @@ impl Diagnostics {
             warn_first_run,
             under_way: AtomicBool::new(false),
             #[cfg(any(feature = "test-util", lithia_loom))]
-            loads_landing: std::sync::atomic::AtomicU32::new(0),
+            loads_landing: crate::engine::sync::AtomicU32::new(0),
         }
     }
 }

@@ -712,7 +712,7 @@ MUTATIONS: list[Mutation] = [
         "and children and it never fails (spec §9.2, §11.3)",
         "crates/lithia/src/engine/protocol/lifecycle.rs",
         "        RunEnd::Shutdown => fail_as_the_runtime_shut_down(node, work),\n",
-        "        RunEnd::Shutdown => node.body_ended(),\n",
+        "        RunEnd::Shutdown => node.body_ended(run, &mut work.dropped_loads),\n",
         "lib", "a_run_its_runtime_drops_is_stabilized_failed_and_never_ready_first",
     ),
     Mutation(
@@ -1807,6 +1807,13 @@ MUTATIONS: list[Mutation] = [
         "                    Some(_) if equal => succeed(displaced),\n"
         "                    Some(block) => landing::replace_block(node.as_node(), block, displaced, succeed),\n",
         "edge", "an_equal_write_from_outside_stops_what_feeds_its_node",
+        elsewhere=(
+            (
+                "crates/lithia/src/engine/graph/landing.rs",
+                "    equal: bool,\n",
+                "    pub(crate) equal: bool,\n",
+            ),
+        ),
     ),
     Mutation(
         "L18", "A child's resilience looking at the host-node of an output it reads, so an output that failed "
