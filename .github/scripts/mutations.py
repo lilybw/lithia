@@ -1577,7 +1577,8 @@ MUTATIONS: list[Mutation] = [
         "(spec §3.6, §8)",
         "crates/lithia/src/engine/graph/node.rs",
         "next, comparison, CommitOrigin::Item(run), &mut displaced).is_some();\n",
-        "next, comparison, CommitOrigin::Write(None), &mut displaced).is_some();\n        let _ = run;\n",
+        "next, comparison, CommitOrigin::Item(run), &mut displaced).is_some();\n"
+        "        self.scheduling.current_run.advance(std::sync::atomic::Ordering::SeqCst);\n",
         "edge", "a_block_that_emits_its_node_feeds_it_until_a_write_from_outside_stops_it",
     ),
     Mutation(

@@ -43,11 +43,14 @@ fn quiet_expected_panics() {
 
 /// Explores every interleaving of `f` within the preemption bound; prints how many.
 fn check(f: impl Fn() + Sync + Send + 'static) {
+    check_with_preemptions(0, f);
+}
+
+/// As `check`, with a preemption bound of `least` or more, for a race that a lower one does not reach.
+fn check_with_preemptions(least: usize, f: impl Fn() + Sync + Send + 'static) {
     quiet_expected_panics();
     let mut builder: loom::model::Builder = loom::model::Builder::new();
-    if builder.preemption_bound.is_none() {
-        builder.preemption_bound = Some(3);
-    }
+    builder.preemption_bound = Some(builder.preemption_bound.unwrap_or(3).max(least));
     builder.max_branches = 1_000_000;
     let executions: std::sync::Arc<std::sync::atomic::AtomicUsize> = Default::default();
     let counter: std::sync::Arc<std::sync::atomic::AtomicUsize> = executions.clone();
