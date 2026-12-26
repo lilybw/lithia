@@ -50,8 +50,9 @@ fn state(node: &SourceHandle<u32>) -> State {
 async fn a_block_whose_last_act_emits_a_future_is_the_shorthand() {
     let short: SourceHandle<u32> = node!(load());
     let root: SourceHandle<u32> = node!({ emit { node: load() } });
+    let started: [(State, u32); 2] = [&short, &root].map(|node: &SourceHandle<u32>| (state(node), *node.get()));
+    assert_eq!(started, [(State::Pending, 0); 2]);
     for node in [&short, &root] {
-        assert_eq!((state(node), *node.get()), (State::Pending, 0));
         settled(node).await;
         assert_eq!((state(node), *node.get()), (State::Ready, 4));
         node.set(5);
@@ -305,4 +306,55 @@ async fn a_type_without_a_default_takes_init_where_the_block_waits() {
     let waits: SourceHandle<Meters> = node!({ emit { node: async { Meters(2) } } }, { init: Meters(0) });
     assert_eq!(*waits.get(), Meters(0));
     until(|| *waits.get() == Meters(2)).await;
+}
+
+#[lithia::test]
+async fn an_emit_is_agnostic_to_the_chroma_of_its_value_in_every_body() {
+    let i: SourceHandle<u32> = node!(1);
+    let source = node!((n: i32, m: i32) { emit { n: async { 5 }, m: async { 5 }.await }; });
+    let marked = node!((n: i32, m: i32) async { emit { n: async { 5 }, m: async { 5 }.await }; });
+    let derived = node!(|i| (n: i32, m: i32) { i.get(); emit { n: async { 5 } }; emit { m: async { 5 }.await }; });
+    let moved = node!(move |i| (n: i32, m: i32) { i.get(); emit { m: 5 }; emit { n: async { 5 } }; });
+    until(|| {
+        [&source.n, &source.m, &marked.n, &marked.m].iter().all(|out: &&SourceHandle<i32>| *out.get() == 5)
+            && [&derived.n, &derived.m, &moved.n, &moved.m].iter().all(|out: &&DerivedHandle<i32>| *out.get() == 5)
+    })
+    .await;
+}
+
+#[lithia::test]
+async fn an_output_declared_as_a_future_keeps_one() {
+    let host = node!((held: Ready<u32> { init: ready(0) }) { emit { held: ready(1) }; });
+    assert_eq!(*host.held.node.state().get(), State::Ready);
+    assert_eq!(host.held.get().clone().await, 1);
+}
+
+/// A value that can be awaited and is no future itself.
+struct Request(u32);
+
+impl IntoFuture for Request {
+    type Output = u32;
+    type IntoFuture = Ready<u32>;
+
+    fn into_future(self) -> Ready<u32> {
+        ready(self.0)
+    }
+}
+
+#[lithia::test]
+async fn whatever_await_takes_is_awaited() {
+    let request: Request = Request(6);
+    let node: SourceHandle<u32> = node!({ emit { node: request } });
+    until(|| *node.get() == 6).await;
+}
+
+#[lithia::test]
+async fn a_guard_held_across_an_emit_that_waits_for_nothing_is_no_error() {
+    let numbers: Mutex<Vec<u32>> = Mutex::new(vec![1, 2]);
+    let node: SourceHandle<u32> = node!({
+        let held: std::sync::MutexGuard<'_, Vec<u32>> = numbers.lock().unwrap();
+        emit { node: held[0] };
+        emit { node: held[1] };
+    });
+    assert_eq!(*node.get(), 2);
 }

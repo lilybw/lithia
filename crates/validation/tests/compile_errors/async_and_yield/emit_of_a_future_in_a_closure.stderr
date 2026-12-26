@@ -1,0 +1,17 @@
+error[E0277]: this `emit` names a value that is awaited, inside a closure, which cannot await
+  --> tests/compile_errors/async_and_yield/emit_of_a_future_in_a_closure.rs:12:36
+   |
+12 |       let _each: SourceHandle<u32> = node!({
+   |  ____________________________________^
+13 | |         (0..3).for_each(|id: u32| emit { node: load(id) });
+   | |                                   ---- required by a bound introduced by this call
+14 | |     });
+   | |______^ emitted in a closure
+   |
+   = help: the trait `lithia::expand::awaited::EmitsAtOnceInAClosure` is not implemented for `lithia::expand::awaited::WaitsInATask`
+   = note: await the value in the body and emit it there, or put it in parentheses to emit the future itself
+note: required by a bound in `lithia::__private::emit_in_a_closure`
+  --> $WORKSPACE/crates/lithia/src/expand/awaited.rs
+   |
+   | pub fn emit_in_a_closure<Values: EmittedValues<Chroma: EmitsAtOnceInAClosure>>(written_in: RunOfBody, values: Values) {
+   |                                                        ^^^^^^^^^^^^^^^^^^^^^ required by this bound in `emit_in_a_closure`

@@ -13,7 +13,8 @@ use std::task::{Context, Poll, Waker};
 
 use crate::api::handle::{DerivedHandle, NodeHandle, SourceHandle};
 use crate::api::options::{KeyOption, Options};
-use crate::engine::graph::node::{BodyCode, BoxFut};
+use crate::engine::graph::ids::Stamp;
+use crate::engine::graph::node::{BodyCode, BoxFut, NodeRef};
 use crate::engine::graph::outputs::{OutputCell, OutputCells};
 use crate::engine::graph::parts::{BodyAndValue, NamedOutputs, NoOutputs, chroma};
 use crate::engine::graph::visible_state::phase;
@@ -694,7 +695,7 @@ impl WaitsInATask {
     /// The source node of a block that ran in this call until it first waited, and goes on in the node's task; `Pending`
     /// unless it emitted the node's value before (spec §3.1, §8).
     #[allow(clippy::too_many_arguments)]
-    pub fn __lithia_source_block<K, Block, F, E, O>(
+    pub fn __lithia_source_block<K, Block, OwnsWhatItUses, E, O>(
         self,
         site: &'static Site,
         start: OwnValueStart<K>,
@@ -706,9 +707,10 @@ impl WaitsInATask {
     ) -> SourceHandle<K>
     where
         K: NodeValue,
-        Block: FnOnce() -> F,
-        F: Future + Send + 'static,
-        E: LastItem<F::Output, K>,
+        Block: FnOnce() -> OwnsWhatItUses,
+        // The rest runs in a task that may outlive the function around `node!`: written `async { … }`, it owns clones.
+        OwnsWhatItUses: Future + Send + 'static,
+        E: LastItem<OwnsWhatItUses::Output, K>,
         O: FnOnce() -> Vec<OutputDecl>,
     {
         let options: Options<K> = options.or_implicit(default_comparator);
@@ -763,7 +765,10 @@ impl WaitsInATask {
             )
         };
         if emitted {
-            node.place().erased().visible_state().succeed(phase::PENDING);
+            // No reader sees the node before this call returns it, so the state is set without a run's steps.
+            let node: NodeRef = node.place().erased();
+            node.visible_state().succeed(phase::PENDING);
+            let _: Stamp = node.stabilize();
         }
         node
     }

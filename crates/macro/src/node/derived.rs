@@ -196,7 +196,9 @@ fn body(
     }
     // An async body's value is its future's output, which the closure's type cannot name: it is
     // taken as the node's own type where it stands, so a mismatch points at it (spec §3.7).
-    if let (Some(ty), true) = (typed_value_of(host, emits.node, &written), is_async || emits.any) {
+    // A named sub-graph's host-node of `()` has a check of its own, below.
+    let as_tail: bool = is_async || (emits.any && !target.unit_host());
+    if let (Some(ty), true) = (typed_value_of(host, emits.node, &written), as_tail) {
         typed_tail(&mut body, ty);
     }
     if target.unit_host()

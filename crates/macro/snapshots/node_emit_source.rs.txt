@@ -22,7 +22,12 @@
             let __lithia_run = :: lithia :: __private :: run_of_this_body () ;
             while let Some (x ) = rx . recv () . await {
                 {
-                    :: lithia :: __private :: emit (__lithia_run , [:: lithia :: __private :: emitted (__lithia_out_node , x ) ] ) ;
+                    let __lithia_value_0 = x ;
+                    # [allow (unused_imports ) ] use :: lithia :: __private :: {
+                        EmittedViaAwait as _ , EmittedViaCall as _ , EmittedViaCallAwait as _ , EmittedViaSameType as _ , EmittedViaValue as _ ,
+                    } ;
+                    let __lithia_values = :: lithia :: __private :: ValueAndMore :: new ((& & & & & :: lithia :: __private :: EmittedCandidate :: name (& __lithia_value_0 ) ) . __lithia_kind () . __lithia_value (__lithia_out_node , __lithia_value_0 ) , :: lithia :: __private :: NoMoreValues ) ;
+                    :: lithia :: __private :: emit_values (__lithia_run , __lithia_values ) . await ;
                 }
             }
         } ;
