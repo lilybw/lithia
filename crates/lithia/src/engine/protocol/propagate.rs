@@ -1035,7 +1035,7 @@ mod tests {
             let waited: &WaitingInput = &slot.waiting_input[0];
             let child: Arc<PropagationWindow> = PropagationWindow::child(&waited.window);
             open_seeded_entry(&node, &mut sched, &child, &waited.writers, Seed::WaitingInput(waited.due));
-            let entry: &OpenEntry = &sched.body_run_state().entries.get_mut(&child.id).expect("its rerun's entry");
+            let entry: &OpenEntry = sched.body_run_state().entries.get_mut(&child.id).expect("its rerun's entry");
             assert_eq!(entry.due - RunReason::FRAMING, comes_back, "{due:?} {changed}");
             drain(&mut work);
         }
