@@ -612,7 +612,7 @@ MUTATIONS: list[Mutation] = [
         "crates/lithia/src/engine/graph/scheduling/run_slot.rs",
         "        self.protected || reflow_only\n",
         "        self.protected || (false && reflow_only)\n",
-        "loom", "a_reflow_that_waits_meets_a_write_that_supersedes_the_run",
+        "edge", "flush_returns_while_a_reflow_waits_for_a_run",
     ),
     Mutation(
         "W34", "A child framed for the rerun of a node on input that waited, though a disposal has made that node a ghost, so "
@@ -621,6 +621,13 @@ MUTATIONS: list[Mutation] = [
         "        Some(_) if child.visible_state().is_ghost() || parent.visible_state().is_ghost() => None,\n",
         "        Some(_) if child.visible_state().is_ghost() => None,\n",
         "loom", "a_disposal_drops_input_that_waits",
+    ),
+    Mutation(
+        "W35", "A reflow that waits for a run which has released holding its propagation window open (spec §7.2, §11.3)",
+        "crates/lithia/src/engine/protocol/propagate.rs",
+        "        Some(slot) if slot.keeps_waiting(reflow_only) && slot.has_released() => {\n",
+        "        Some(slot) if !reflow_only && slot.keeps_waiting(reflow_only) && slot.has_released() => {\n",
+        "loom", "a_reflow_that_waits_meets_a_write_that_supersedes_the_run",
     ),
     Mutation(
         "P1", "A release of a derived node to a sub-node reader carrying the parent's change whatever sub-nodes it changed "

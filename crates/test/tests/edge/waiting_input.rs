@@ -8,9 +8,8 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use lithia::{DerivedHandle, SourceHandle, State, node};
-use lithia_test::{events, find};
+use lithia_test::{Captured, events};
 use tokio::sync::watch;
-use tracing::Level;
 
 /// Shut until it is opened, for good.
 #[derive(Clone)]
@@ -363,13 +362,19 @@ async fn a_node_whose_parent_failed_while_input_waited_reruns_on_it_once_that_re
     assert_eq!((starts.all(), *h.get()), (vec![1, 2, 3], 3));
 }
 
+/// How many events so far tell of a cut and hold `writer`, a cut writer's field.
+fn cuts(writer: &str) -> usize {
+    let events: Arc<Mutex<Vec<Captured>>> = events();
+    let events: std::sync::MutexGuard<'_, Vec<Captured>> = events.lock().unwrap();
+    events.iter().filter(|event: &&Captured| event.text.contains("a cycle cut") && event.text.contains(writer)).count()
+}
+
 /// A reader reflows an async node as its input changes, and the node writes that input: a cycle, which waits for the
 /// node's run where the reflow does. The node reruns on the reader's chain, so its write reruns the reader no more
 /// (rule 6, spec §7.4), whether the run it waited for ended or a write superseded it.
 #[lithia::test]
 async fn a_cycle_through_input_that_waits_ends_where_it_began() {
     for superseded in [false, true] {
-        let _ = events();
         let gate: Gate = Gate::shut();
         let (starts, reads): (Notes<u32>, Notes<u32>) = (Notes::default(), Notes::default());
         let (a, looped): (SourceHandle<u32>, SourceHandle<u32>) = (node!(0), node!(0));
@@ -382,7 +387,7 @@ async fn a_cycle_through_input_that_waits_ends_where_it_began() {
             }
             value
         });
-        let line: String = format!("waiting_input.rs:{}", line!() + 1);
+        let cut_reader: String = format!("writer={}:{}:", file!(), line!() + 1);
         let _reader: DerivedHandle<u32> = node!(|looped| {
             let value: u32 = *looped.get();
             reads.add(value);
@@ -392,6 +397,7 @@ async fn a_cycle_through_input_that_waits_ends_where_it_began() {
             value
         });
         flushed("its creation").await;
+        let cut_before: usize = cuts(&cut_reader);
         looped.set(1);
         flushed("the reflow a write of its input brings").await;
         assert_eq!((starts.all(), reads.all()), (vec![0], vec![0, 1]));
@@ -403,9 +409,7 @@ async fn a_cycle_through_input_that_waits_ends_where_it_began() {
         gate.open();
         lithia::testing::settled(&slow).await;
         lithia::testing::settled(&looped).await;
-        let cut: bool =
-            find(Level::WARN, &["cut a writer that holds a value", &line], Duration::from_secs(2)).await.is_some();
-        assert!(cut, "the reader ran again on its own chain, superseded: {superseded}");
+        assert!(cuts(&cut_reader) > cut_before, "the reader ran again on its own chain, superseded: {superseded}");
         if !superseded {
             assert_eq!((starts.all(), reads.all()), (vec![0, 0], vec![0, 1, 2]));
         }
@@ -414,7 +418,8 @@ async fn a_cycle_through_input_that_waits_ends_where_it_began() {
 
 /// A keyed async source whose block a refresh stops awaits nothing any more: the next block starts before `flush`
 /// returns, though the one it replaces had taken over from another.
-#[lithia::test]
+// On one thread, so that the stopped block's task cannot end while a `flush` that need not wait for it returns.
+#[lithia::test(tokio::test(flavor = "current_thread"))]
 async fn flush_waits_for_the_block_that_replaces_one_that_took_over() {
     let starts: Notes<u32> = Notes::default();
     let version: SourceHandle<u32> = node!(1);

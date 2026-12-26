@@ -272,14 +272,16 @@ fn a_reflow_that_waits_meets_a_write_that_supersedes_the_run() {
             (input, slow)
         });
         scope.flush();
+        let reflowed: ModelScope = ModelScope::new();
         let reflowing: loom::thread::JoinHandle<()> = {
-            let slow: DerivedHandle<u32> = slow.clone();
-            loom::thread::spawn(move || ModelScope::new().batch(|| lithia::reflow(&slow)))
+            let (reflowed, slow): (ModelScope, DerivedHandle<u32>) = (reflowed.clone(), slow.clone());
+            loom::thread::spawn(move || reflowed.batch(|| lithia::reflow(&slow)))
         };
         scope.batch(|| input.set(1));
         scope.flush();
         reflowing.join().unwrap();
         scope.flush();
+        assert!(reflowed.settled(), "the reflow's `flush` waits while the run awaits");
         gate.open();
         scope.settle(&slow);
         assert_eq!(*slow.get(), 1);
