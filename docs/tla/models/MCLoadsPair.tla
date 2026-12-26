@@ -1,7 +1,8 @@
 \* SPDX-FileCopyrightText: 2026 lithia Authors
 \* SPDX-License-Identifier: MPL-2.0
 ---- MODULE MCLoadsPair ----
-\* Two outputs, each loaded by every run, and a reader of both, under a change of a parent: it settles on one run's.
+\* An output each run gives a value and one it gives a load, and a reader of both, under two changes of a parent: at rest
+\* it has read the last run's, though the first output was ahead meanwhile.
 EXTENDS OutputLoads
 MCReads == {<<1, 1, "value">>, <<1, 2, "value">>}
 ====

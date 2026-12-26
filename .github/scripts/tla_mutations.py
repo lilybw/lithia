@@ -15,14 +15,15 @@ at a time, and reports how many the tier catches; `--minutes` stops TLC after M.
 that should be caught is not caught by its own model. The jar is TLA_TOOLS, else target/tla2tools.jar,
 fetched if missing; TLC runs with one worker.
 
+A1-A7 are the AsyncBlock table, E1-E29 the table of OutputLoads, LoadProgress and LoadCycle.
+
 IDs follow the tables: S1-S22 the 2026-12-01 table of Scheduling (which supersedes the two before
 it; no S9: the yield it undid is gone), S23-S31 the OneEnd and CutOff table, S32-S36 the absorbed-change table, S37-S45 the sub-node
 tables, L1-L9 the three tables of Lifetimes, S46-S59 and L10-L20 the tables of rules for the models
 none of those names (no S56: it duplicated S42), S60-S63 the outputs table, S64-S70 the ParentFilter
 table, S71 the self-reflow table, S72 the seed-hold table, S73 the stamped-apart table, S74-S81 the
 flicker-suppression table, L21-L22 the TrustStarts table, L23-L31 the counted-support table (no L24 or
-L25: the fall's help they undid is gone), L32-L35 the cascade mark's and S82-S86 the emitters table, A1-A7 the
-AsyncBlock table, E1-E21 the OutputLoads table.
+L25: the fall's help they undid is gone), L32-L35 the cascade mark's and S82-S86 the emitters table.
 """
 
 from __future__ import annotations
@@ -809,17 +810,17 @@ MUTATIONS: list[SpecMutation] = [
         "pending' = (pending /\\ slot.id # runs)", "pending' = FALSE",
         "MCAsyncBlock", "ReplacedEndsNoSuccess",
     ),
-    # OutputLoads and LoadProgress: outputs as nodes, and the loads a body emits (spec 3.7, 7.3 item 4).
+    # OutputLoads, LoadProgress and LoadCycle: outputs as nodes, and the loads a body emits (spec 3.7, 7.3 item 4, 7.4).
     SpecMutation(
         "E1", "A load asks again whether it is current once it has compared", "OutputLoads.tla",
-        lines(r"    /\ IF IsCurrent(l)", "       THEN"),
-        lines(r"    /\ IF TRUE", "       THEN"),
+        lines(r"    /\ IF IsCurrent(l)", "       THEN LET x"),
+        lines(r"    /\ IF TRUE", "       THEN LET x"),
         "MCLoadsSupersede", "LatestStands",
     ),
     SpecMutation(
-        "E2", "A body's value drops what its output awaited", "OutputLoads.tla",
-        lines('!.phase = "ready", !.awaits = NoLoad, !.due = FALSE,', "                                              !.input = host.input]]"),
-        lines('!.phase = "ready", !.due = FALSE,', "                                              !.input = host.input]]"),
+        "E2", "A body's value drops what its output awaits", "OutputLoads.tla",
+        lines("                                              !.awaits = NoLoad, !.waits = NoneWaits,", ""),
+        lines("                                              !.waits = NoneWaits,", ""),
         "MCLoadsEmit", "LatestStands",
     ),
     SpecMutation(
@@ -830,8 +831,8 @@ MUTATIONS: list[SpecMutation] = [
     ),
     SpecMutation(
         "E4", "A write to a source node's own value drops the loads its block emitted for the outputs", "OutputLoads.tla",
-        lines("[out[m] EXCEPT !.due = FALSE, !.awaits = IF @.by = 0 THEN @ ELSE NoLoad]]", "StandingStop"),
-        lines("[out[m] EXCEPT !.due = FALSE]]", "StandingStop"),
+        "                                                          !.awaits = IF @.by = 0 THEN @ ELSE NoLoad]]",
+        "                                                          !.awaits = @]]",
         "MCLoadsWrite", "BlockStops",
     ),
     SpecMutation(
@@ -842,21 +843,21 @@ MUTATIONS: list[SpecMutation] = [
     ),
     SpecMutation(
         "E6", "An output its body never emitted is decided as the body ends", "OutputLoads.tla",
-        "[out[n] EXCEPT !.due = FALSE]]",
-        "out[n]]",
+        lines("[out[n] EXCEPT !.due = FALSE, !.dropped = FALSE,", "                         !.awaits"),
+        lines("[out[n] EXCEPT !.dropped = FALSE,", "                         !.awaits"),
         "MCLoadsEmit", "PendingHasCause",
     ),
     SpecMutation(
-        "E7", "A run stays in flight until its loads have landed or been dropped", "OutputLoads.tla",
-        r'host.stage = "ended" /\ ~AwaitsLoads(out, host)',
-        'host.stage = "ended"',
-        "MCLoadsPair", "PendingHasCause",
+        "E7", "A body that ends without emitting an output drops its protected load", "OutputLoads.tla",
+        r"!.awaits = IF out[n].due /\ @.by # 0 THEN NoLoad ELSE @]]",
+        "!.awaits = @]]",
+        "MCLoadsSuspend", "LatestStands",
     ),
     SpecMutation(
-        "E8", "Input that waits for a protected run holds no window open", "OutputLoads.tla",
+        "E8", "Input that waits for a suspended, protected run holds no window open", "OutputLoads.tla",
         r"IF waits /\ WaitingInputSettles",
         "IF FALSE",
-        "MCLoadsSupersede", "FlushReturns",
+        "MCLoadsSuspend", "FlushReturns",
     ),
     SpecMutation(
         "E9", "A run whose windows were all released delivers what its first poll shows", "OutputLoads.tla",
@@ -878,39 +879,39 @@ MUTATIONS: list[SpecMutation] = [
     ),
     SpecMutation(
         "E12", "A body's panic fails each output", "OutputLoads.tla",
-        '!.due = FALSE, !.phase = "failed", !.awaits',
-        '!.due = FALSE, !.phase = IF n = 0 THEN "failed" ELSE @, !.awaits',
+        lines('!.dropped = FALSE, !.phase = "failed",', ""),
+        lines('!.dropped = FALSE, !.phase = IF n = 0 THEN "failed" ELSE @,', ""),
         "MCLoadsFail", "AtRest",
     ),
     SpecMutation(
         "E13", "A body's panic drops what each node it feeds awaits", "OutputLoads.tla",
-        "IF PanicDropsLoads THEN NoLoad ELSE @]]",
-        "@]]",
+        lines("                                            !.awaits = NoLoad, !.waits = NoneWaits]]", "                  [] OTHER"),
+        lines("                                            !.waits = NoneWaits]]", "                  [] OTHER"),
         "MCLoadsFail", "LatestStands",
     ),
     SpecMutation(
         "E14", "A disposal drops what the output awaits", "OutputLoads.tla",
-        '!.phase = "ghost", !.awaits = NoLoad, !.due',
-        '!.phase = "ghost", !.due',
+        lines('!.phase = "ghost", !.due = FALSE,', "                                                      !.awaits = NoLoad, !.waits"),
+        lines('!.phase = "ghost", !.due = FALSE,', "                                                      !.waits"),
         "MCLoadsDispose", "DisposedStays",
     ),
     SpecMutation(
-        "E15", "A node whose last run was stopped reruns once its parents recover", "OutputLoads.tla",
-        r"\/ (UnfinishedReruns /\ unfinished)",
-        "",
+        "E15", "A node whose run a parent's failure stopped, or whose load it dropped, reruns once the parents recover", "OutputLoads.tla",
+        r"host.input # parent.input \/ unfinished",
+        "host.input # parent.input",
         "MCLoadsParents", "OfOneRun",
     ),
     SpecMutation(
-        "E16", "A parent's failure fails each output with the host-node", "OutputLoads.tla",
-        "IF ParentsFailOutputs THEN Names ELSE {0}",
-        "{0}",
-        "MCLoadsParents", "PendingHasCause",
+        "E16", "A load a parent's failure drops counts as a stopped run, though its run was over", "OutputLoads.tla",
+        r" \/ \E n \in Names : loses(n))",
+        ")",
+        "MCLoadsParents", "OfOneRun",
     ),
     SpecMutation(
         "E17", "An equal write from outside drops what the node awaits", "OutputLoads.tla",
-        r"IF v = out[n].val /\ ~EqualWriteStands",
-        "IF v = out[n].val",
-        "MCLoadsWrite", "LatestStands",
+        r"/\ out' = [AfterStop(n) EXCEPT ![n] = [@ EXCEPT !.val = v,",
+        r"/\ out' = IF v = out[n].val THEN out ELSE [AfterStop(n) EXCEPT ![n] = [@ EXCEPT !.val = v,",
+        "MCLoadsWrite", "BlockStops",
     ),
     SpecMutation(
         "E18", "A landing reaches its output's readers", "OutputLoads.tla",
@@ -920,20 +921,70 @@ MUTATIONS: list[SpecMutation] = [
     ),
     SpecMutation(
         "E19", "A run's start keeps what an output awaits from outside", "OutputLoads.tla",
-        "  !.awaits = IF @.by = 0 THEN @ ELSE NoLoad]]", "  !.awaits = NoLoad]]",
+        r"(x.awaits.by = 0 \/ (x.awaits.protected",
+        "((x.awaits.protected",
         "MCLoadsWrite", "AtRest",
     ),
     SpecMutation(
-        "E20", "A replacement run is protected until all its loads have landed", "LoadProgress.tla",
-        r'protected /\ ProtectedUntil = "loads" IN',
-        "FALSE IN",
-        "MCLoadProgress", "EveryLoadLands",
+        "E20", "A parent's failure fails each output with the host-node", "OutputLoads.tla",
+        'IF out[n].phase # "ready" THEN out[n]',
+        r'IF out[n].phase # "ready" \/ n # 0 THEN out[n]',
+        "MCLoadsParents", "PendingHasCause",
     ),
     SpecMutation(
-        "E21", "A run that replaces a superseded one is protected", "LoadProgress.tla",
-        r"GoesOn(Awaited, replaces /\ ~",
-        r"GoesOn(Awaited, FALSE /\ ~",
-        "MCLoadProgress", "EveryLoadLands",
+        "E21", "A run superseded in flight takes its protected load with it", "OutputLoads.tla",
+        r"Dropped(x, r) == x.awaits.t # 0 /\ Stopped",
+        r"Dropped(x, r) == x.awaits.t # 0 /\ ~x.awaits.protected /\ Stopped",
+        "MCLoadsSuspend", "SupersededDiscarded",
+    ),
+    SpecMutation(
+        "E22", "What waited for a protected load starts once that has landed or failed", "OutputLoads.tla",
+        lines("!.awaits = IF next THEN [t |-> x.waits.t, by |-> x.waits.by, protected |-> FALSE]", ""),
+        lines("!.awaits = IF FALSE THEN x.awaits", ""),
+        "MCLoadsSupersede", "AtRest",
+    ),
+    SpecMutation(
+        "E23", "A protected load that fails while another waits fails nothing", "OutputLoads.tla",
+        r"IF l.fails /\ ~next",
+        "IF l.fails",
+        "MCLoadsSupersede", "LatestStands",
+    ),
+    SpecMutation(
+        "E24", "A load that took over from one a rerun dropped is protected", "LoadProgress.tla",
+        r'IF n \in dropped THEN "protected"',
+        'IF FALSE THEN "protected"',
+        "MCLoadProgress", "EveryEmitLands",
+    ),
+    SpecMutation(
+        "E25", "A later load of a run drops that run's own, not an earlier run's protected one", "LoadProgress.tla",
+        lines(r'IF load[n] = "protected" /\ n \notin own', ""),
+        lines(r'IF load[n] = "protected" /\ n \notin own \cup waits', ""),
+        "MCLoadProgressTwice", "EveryEmitLands",
+        more=((r"turn' = [turn EXCEPT ![n] = ~@] /\ UNCHANGED waits", r"turn' = [turn EXCEPT ![n] = ~@] /\ waits' = waits \ {n}"),),
+    ),
+    SpecMutation(
+        "E26", "That a rerun dropped a load outlasts the rerun, if it is superseded before it emits", "LoadProgress.tla",
+        r"dropped' = dropped \cup own \cup waits /\ own' = {}",
+        r"dropped' = own \cup waits /\ own' = {}",
+        "MCLoadProgress", "EveryEmitLands",
+    ),
+    SpecMutation(
+        "E27", "Input that waited for a body does not supersede it once it has ended", "LoadProgress.tla",
+        lines(r"    /\ IF ~Suspends", ""),
+        lines(r"    /\ IF guarded /\ due THEN Superseded ELSE IF ~Suspends", ""),
+        "MCLoadProgress", "EveryEmitLands",
+    ),
+    SpecMutation(
+        "E28", "Input waits for a run that took over from a superseded one until it emits", "LoadProgress.tla",
+        "guarded' = takesOver",
+        "guarded' = FALSE",
+        "MCLoadProgress", "EveryEmitLands",
+    ),
+    SpecMutation(
+        "E29", "A load made in a body carries the writers of its chain, and that body", "LoadCycle.tla",
+        r"{writers \cup {i}}",
+        "{{}}",
+        "MCLoadCycle", "CycleEnds",
     ),
 ]
 

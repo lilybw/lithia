@@ -3,7 +3,7 @@
 
 # TLA+ models
 
-Five TLA+ specifications of the engine, checked by TLC on the small graphs in [`models/`](models):
+Six TLA+ specifications of the engine, checked by TLC on the small graphs in [`models/`](models):
 
 - [`Scheduling.tla`](Scheduling.tla): the scheduling protocol (design spec §6.3, §7.2–7.4, §8, §9,
   §10.4, §11.3, §11.4);
@@ -13,7 +13,8 @@ Five TLA+ specifications of the engine, checked by TLC on the small graphs in [`
   §8);
 - [`OutputLoads.tla`](OutputLoads.tla): one host-node whose outputs have a state and a value of their own, and the
   values its body hands over to be awaited (§3.6, §3.7, §7.3, §8, §9);
-- [`LoadProgress.tla`](LoadProgress.tla): that those land though the node's inputs change for ever (§7.3 item 4).
+- [`LoadProgress.tla`](LoadProgress.tla): that those land though the node's inputs change for ever (§7.3 item 4);
+- [`LoadCycle.tla`](LoadCycle.tla): that a write cycle through such values ends (§7, rule 6, §7.4).
 
 Each step is one lock section or one atomic operation of the engine. In `Scheduling.tla`, three steps of
 a process's own bookkeeping, which no other process can tell apart from the step before them, are taken
@@ -1115,44 +1116,50 @@ Undoing each rule (`tla_mutations.py`):
 | A write succeeds in the step that replaces the block (A6) | `PendingUntilItsItem` |
 | A replaced block's run ends without a success (A7) | `ReplacedEndsNoSuccess` |
 
-## OutputLoads and LoadProgress
+## OutputLoads, LoadProgress and LoadCycle
 
 [`OutputLoads.tla`](OutputLoads.tla) models rules the engine does not follow yet: an output is a node, with a state and
 a value of its own; an emit is one write per name; and an emitted value that must be awaited, a load, is handed to a
-task of its own while the body goes on. One host-node, derived or a source, has runs that are superseded and protected,
-a body that emits, suspends, ends or panics, loads that land or fail, writes, loads and disposals from outside, parents
-that fail it and recover, and readers of its outputs' values and states. `standing` holds what each name's latest write
-leaves it with, by the rules alone, for the properties to compare with what the engine's steps gave.
+task of its own while the body goes on. A run is over once its body has ended, whatever it handed over. One host-node,
+derived or a source, has runs that are superseded, a body that emits, suspends, ends or panics, loads that land or fail,
+writes, loads and disposals from outside, parents that fail it and recover, and readers of its outputs' values and
+states. `standing` holds what each name's latest write leaves it with, by the rules alone, for the properties to compare
+with what the engine's steps gave.
+
+Protection belongs to each output:
+
+- a rerun drops the load an output awaits, unless that load is protected, and any that waits;
+- a load emitted after a rerun dropped one of that output is protected, and so is one the same run emits in its place;
+- a later run's load waits beside a protected one, the newest alone, and starts, unprotected, once that has landed or
+  failed; the output stays `Pending`, with each value as it lands;
+- a value, a write or load from outside, a panic, a parent's failure, or a run that ends without an emit for the output
+  drops both;
+- a run superseded in flight takes its own loads with it, protected or not (§7, rule 5).
 
 A step is one lock section, with two simplifications. A reader compares what it reads with what it last read, where the
 engine compares stamps, and a delivery opens, frames and releases a window in one step: `Scheduling.tla` checks stamps,
 framing, the window tree and writer sets. Numbers no longer referred to are used again, so histories that differ in
 numbers alone are one, and dropped loads go before any other step (`DeadGoFirst`), as they can do nothing more.
 
-Left out: `reflow`, the error beside the state, keyed refreshes, a node's lifetime and its runtime's shutdown, that a
-`Pending` which passes is never shown (no property looks for it), and a load from a body into another node, whose window
-the rules do not settle.
+`WaitingInputSettles` is `Scheduling.tla`'s `WaitingSettles`. Only a suspended body needs it: the models of bodies that
+end in their first poll leave it `FALSE`, and `FlushReturns` holds in them.
 
-Six constants stand for choices the rules leave open. The recorded models take the reading under which every property
-holds; the other reading of each fails, as its mutation shows.
+Left out: `reflow`, the error beside the state, keyed refreshes, a node's lifetime and its runtime's shutdown, and that a
+`Pending` which passes is never shown (no property looks for it).
 
-| Constant | Recorded reading | Undone by |
-| --- | --- | --- |
-| `EqualWriteStands` | A write from outside that equals the node's value still drops what the node awaits. | E17 |
-| `PanicDropsLoads` | A body's panic drops what each node it feeds awaits. | E13 |
-| `ProtectedUntil` | A replacement run is protected until all it emitted has landed, not until its first item. | E20 |
-| `WaitingInputSettles` | Input that waits for a protected run settles its window at once, and reruns the node in one of its own. | E8 |
-| `ParentsFailOutputs` | A parent's failure fails each output with the host-node. | E16 |
-| `UnfinishedReruns` | A node whose last run was stopped before its loads landed reruns once its parents recover, though none changed. | E15 |
+[`LoadProgress.tla`](LoadProgress.tla) is the same node under parents that may change for ever, with neither windows nor
+readers. Its states repeat, so what lands is a temporal property, under weak fairness of the run's steps and of each load
+that resolves; two loads of one output are told apart, as fairness to one is none to the next. Two bodies are not in
+its models, as their loads can starve by the rules: one that emits a value and a load for the same output, whose value
+drops the protected load each run, and one superseded in flight every time after it has handed a load over.
 
-[`LoadProgress.tla`](LoadProgress.tla) is the same node under parents that may change for ever, with neither values nor
-windows. Its states repeat, so a load's landing is a temporal property, under weak fairness of a due run's start and of
-each load. A load that never resolves is left out: it protects its run for ever.
+[`LoadCycle.tla`](LoadCycle.tla) is a ring of source nodes, each loaded by the body that reads the one before it.
 
 | Property | Holds |
 | --- | --- |
 | `AtRest` | With nothing left to do, every run and load has ended, every window is closed, and each node has the value and the state its latest write leaves it with. |
-| `LatestStands` | What lands is the latest write, and what fails a node is its latest write or its body's panic. |
+| `LatestStands` | What lands is the latest write, or a protected load while a later one waits or a run has yet to decide the output; what fails a node is its latest write or its body's panic. |
+| `SupersededDiscarded` | Nothing a run superseded in flight emitted lands once it is, and no output goes back to an older run's value (§7, rule 5). |
 | `OfOneRun` | At rest, the outputs every run emits hold what the last run emitted, but for one that failed. |
 | `ItsOwn` | A write, landing or failure changes its own node alone, and a write to an output does not stop the block. |
 | `BlockStops` | A write to a source node's own value stops its block and every load it emitted. |
@@ -1161,46 +1168,58 @@ each load. A load that never resolves is left out: it protects its run for ever.
 | `FlushReturns` | With only loads and suspended bodies to wait for, no window is open. |
 | `ReadersCurrent` | With every window closed, each reader has read the value and the state that stand, but for what is yet to be delivered. |
 | `ReleasedOnce` | No window is released twice; `AtRest` has that each is released. |
-| `EveryLoadLands` | In `LoadProgress`, each load a due run would emit lands in the end, that run's or a later one's. |
+| `EveryEmitLands` | In `LoadProgress`, each emit a due run makes lands in the end, that run's or a later one's, but for a load that never resolves. |
+| `CycleEnds` | In `LoadCycle`, once outside writes stop, nothing is awaited and no body has a run to make (§7, rule 6). |
 
 `Acyclic` is checked with them, so every behaviour of `OutputLoads` comes to rest.
 
 | Model | What it covers | States |
 | --- | --- | --: |
-| `MCLoadsSupersede` | An output whose load every run emits, under two changes of a parent: supersession, protection and waiting input. | 86 709 |
-| `MCLoadsPair` | Two loaded outputs and a reader of both, under a change of a parent. | 175 505 |
-| `MCLoadsEmit` | A body of two polls that emits a value or a load up to twice, under a change of a parent. | 389 960 |
-| `MCLoadsWrite` | A source node whose block loads its own value or its output, under two writes or loads from outside. | 733 604 |
-| `MCLoadsFail` | A body and loads that may panic, under a change of a parent. | 470 758 |
-| `MCLoadsParents` | A parent that changes, fails the node and recovers while an output awaits its load. | 1 074 338 |
-| `MCLoadsDispose` | One of two loaded outputs disposed, or the host-node. | 3 132 |
-| `MCLoadProgress` | A value and two loads a run, under changes that never stop. | 15 |
+| `MCLoadsSupersede` | An output whose load, which may panic, every run emits, under two changes of a parent: a dropped load, a protected one and one that waits. | 164 652 |
+| `MCLoadsPair` | An output each run gives a value and one it gives a load, and a reader of both, under two changes of a parent. | 1 133 301 |
+| `MCLoadsEmit` | A body of two polls that emits a value or a load up to twice, under a change of a parent. | 360 783 |
+| `MCLoadsSuspend` | A body that may suspend before or after it emits a load, under two changes of a parent. | 752 738 |
+| `MCLoadsWrite` | A source node whose block loads its own value or its output, under two writes or loads from outside. | 721 041 |
+| `MCLoadsFail` | A body and loads that may panic, under a change of a parent. | 482 167 |
+| `MCLoadsParents` | A parent that changes, fails the node and recovers while an output awaits its load. | 1 016 814 |
+| `MCLoadsDispose` | One of two loaded outputs disposed, or the host-node. | 3 660 |
+| `MCLoadProgress` | A value, two loads and one that never resolves, under changes that never stop. | 17 212 |
+| `MCLoadProgressTwice` | Two loads a run for one output, under changes that never stop. | 181 |
+| `MCLoadCycle` | Two bodies that each load what the other reads, under two writes from outside. | 66 |
 
 Undoing each rule (`tla_mutations.py`):
 
 | Undone | Model | Fails |
 | --- | --- | --- |
 | A load asks again whether it is current once it has compared (E1) | `MCLoadsSupersede` | `LatestStands` |
-| A body's value drops what its output awaited (E2) | `MCLoadsEmit` | `LatestStands` |
+| A body's value drops what its output awaits (E2) | `MCLoadsEmit` | `LatestStands` |
 | A write to an output does not stop the block (E3) | `MCLoadsWrite` | `ItsOwn` |
 | A write to a source node's own value drops the loads its block emitted for the outputs (E4) | `MCLoadsWrite` | `BlockStops` |
 | That write reaches the readers of every output it stopped (E5) | `MCLoadsWrite` | `ReadersCurrent` |
 | An output its body never emitted is decided as the body ends (E6) | `MCLoadsEmit` | `PendingHasCause` |
-| A run stays in flight until its loads have landed or been dropped (E7) | `MCLoadsPair` | `PendingHasCause` |
-| Input that waits for a protected run holds no window open (E8) | `MCLoadsSupersede` | `FlushReturns` |
+| A body that ends without emitting an output drops its protected load (E7) | `MCLoadsSuspend` | `LatestStands` |
+| Input that waits for a suspended, protected run holds no window open (E8) | `MCLoadsSuspend` | `FlushReturns` |
 | A run whose windows were all released delivers what its first poll shows (E9) | `MCLoadsParents` | `ReadersCurrent` |
 | A first poll releases its windows while its loads are awaited (E10) | `MCLoadsPair` | `FlushReturns` |
 | A run releases each window once (E11) | `MCLoadsPair` | `ReleasedOnce` |
 | A body's panic fails each output (E12) | `MCLoadsFail` | `AtRest` |
 | A body's panic drops what each node it feeds awaits (E13) | `MCLoadsFail` | `LatestStands` |
 | A disposal drops what the output awaits (E14) | `MCLoadsDispose` | `DisposedStays` |
-| A node whose last run was stopped reruns once its parents recover (E15) | `MCLoadsParents` | `OfOneRun` |
-| A parent's failure fails each output with the host-node (E16) | `MCLoadsParents` | `PendingHasCause` |
-| An equal write from outside drops what the node awaits (E17) | `MCLoadsWrite` | `LatestStands` |
+| A node whose run a parent's failure stopped, or whose load it dropped, reruns once the parents recover (E15) | `MCLoadsParents` | `OfOneRun` |
+| A load a parent's failure drops counts as a stopped run, though its run was over (E16) | `MCLoadsParents` | `OfOneRun` |
+| An equal write from outside drops what the node awaits (E17) | `MCLoadsWrite` | `BlockStops` |
 | A landing reaches its output's readers (E18) | `MCLoadsPair` | `ReadersCurrent` |
 | A run's start keeps what an output awaits from outside (E19) | `MCLoadsWrite` | `AtRest` |
-| A replacement run is protected until all its loads have landed (E20) | `MCLoadProgress` | `EveryLoadLands` |
-| A run that replaces a superseded one is protected (E21) | `MCLoadProgress` | `EveryLoadLands` |
+| A parent's failure fails each output with the host-node (E20) | `MCLoadsParents` | `PendingHasCause` |
+| A run superseded in flight takes its protected load with it (E21) | `MCLoadsSuspend` | `SupersededDiscarded` |
+| What waited for a protected load starts once that has landed or failed (E22) | `MCLoadsSupersede` | `AtRest` |
+| A protected load that fails while another waits fails nothing (E23) | `MCLoadsSupersede` | `LatestStands` |
+| A load that took over from one a rerun dropped is protected (E24) | `MCLoadProgress` | `EveryEmitLands` |
+| A later load of a run drops that run's own, not an earlier run's protected one (E25) | `MCLoadProgressTwice` | `EveryEmitLands` |
+| That a rerun dropped a load outlasts the rerun, if it is superseded before it emits (E26) | `MCLoadProgress` | `EveryEmitLands` |
+| Input that waited for a body does not supersede it once it has ended (E27) | `MCLoadProgress` | `EveryEmitLands` |
+| Input waits for a run that took over from a superseded one until it emits (E28) | `MCLoadProgress` | `EveryEmitLands` |
+| A load made in a body carries the writers of its chain, and that body (E29) | `MCLoadCycle` | `CycleEnds` |
 
 ## Running
 
@@ -1251,7 +1270,7 @@ states each time. Most of these searches reach 5 to 40 thousand states in under 
 
 The tables' rules are kept as code in [`.github/scripts/tla_mutations.py`](../../.github/scripts/tla_mutations.py)
 (S1–S89 but S9, whose yield is gone, and S56, which went into S42 with `MCPortsTold`, L1–L35 but L24 and L25,
-A1–A7 and E1–E21: 95 of the 115 models have at least one),
+A1–A7 and E1–E29: 101 of the 121 models have at least one),
 which `extended.yml` runs against their own models; `tla_mutations.py --tier quick` runs each against
 the quick tier. On 2026-12-03 every one of the first 78 failed its own model by the property its row names, and the
 quick tier caught 70. Those include all it caught before the merged steps, and, through `Progress`, the
