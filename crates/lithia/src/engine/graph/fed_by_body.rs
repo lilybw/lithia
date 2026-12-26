@@ -15,11 +15,6 @@ use crate::engine::graph::parts::Edge;
 use crate::engine::graph::visible_state::{VisibleState, phase};
 use crate::{Failure, Site};
 
-/// Whether two nodes hold the same failure.
-fn is_same(one: &Option<Arc<Failure>>, other: &Option<Arc<Failure>>) -> bool {
-    one.as_ref().zip(other.as_ref()).is_some_and(|(one, other): (&Arc<Failure>, &Arc<Failure>)| Arc::ptr_eq(one, other))
-}
-
 impl dyn AnyNode {
     /// What the output at `output` shows, or the node itself.
     #[inline]
@@ -80,37 +75,41 @@ impl dyn AnyNode {
     /// The body panicked, or its runtime shut down: each fails, whatever landed before, and what the body's runs handed
     /// over goes (spec §9.1).
     pub(crate) fn body_failed(&self, failure: Failure, dropped: &mut DroppedLoads) {
-        let failure: Arc<Failure> = Arc::new(failure);
-        for visible in self.every_visible_state() {
-            dropped.append(visible.drop_loads_of_the_body());
-            visible.fail(failure.clone());
-        }
+        dropped.append(self.drop_loads_of_the_body());
+        self.fail_all(&Arc::new(failure));
     }
 
-    /// The node's parents fail it, and its outputs with it, but for an output that failed by its own load, which stays as
-    /// it is; what the body's runs handed over goes, as a run under way does (spec §9.2).
-    pub(crate) fn parents_failed(&self, failure: Arc<Failure>, dropped: &mut DroppedLoads) {
-        let before: Option<Arc<Failure>> = self.visible_state().error();
-        dropped.append(self.visible_state().drop_loads_of_the_body());
-        self.visible_state().fail(failure.clone());
-        for cell in self.outputs() {
-            let visible: &VisibleState = cell.visible_state();
-            dropped.append(visible.drop_loads_of_the_body());
-            let failed_alone: bool = visible.phase() & phase::FAILED != 0 && !is_same(&visible.error(), &before);
-            if !failed_alone {
-                visible.fail(failure.clone());
-            }
-        }
+    /// The node's parents fail it, and its outputs with it, and what the body's runs handed over goes; whether each has
+    /// the value its last run gave it: nothing it awaited, and neither the body nor a load had failed it (spec §9.2).
+    pub(crate) fn parents_failed(&self, failure: &Arc<Failure>, dropped: &mut DroppedLoads) -> bool {
+        // First, so that no load fails one after the look at what has failed.
+        let of_the_body: DroppedLoads = self.drop_loads_of_the_body();
+        let given: bool = of_the_body.is_empty() && !self.every_visible_state().any(VisibleState::has_failed);
+        dropped.append(of_the_body);
+        self.fail_all(failure);
+        given
     }
 
-    /// The node's parents fail it no more, and nothing changed since its last run: it is restored as it was, with the
-    /// outputs that failed with it (spec §9.2).
+    /// The node's parents fail it no more, and what its last run gave still matches its inputs: it is restored as it
+    /// was, with its outputs (spec §9.2).
     pub(crate) fn parents_recovered(&self) {
-        let failure: Option<Arc<Failure>> = self.visible_state().error();
-        for visible in self.every_visible_state().filter(|visible: &&VisibleState| is_same(&visible.error(), &failure))
-        {
+        for visible in self.every_visible_state().filter(|visible: &&VisibleState| visible.has_failed()) {
             visible.succeed(phase::FAILED);
         }
+    }
+
+    /// Fails each with `failure`.
+    fn fail_all(&self, failure: &Arc<Failure>) {
+        self.every_visible_state().for_each(|visible: &VisibleState| visible.fail(failure.clone()));
+    }
+
+    /// Lets go of the loads of the body that the node awaits, for itself or an output.
+    fn drop_loads_of_the_body(&self) -> DroppedLoads {
+        let mut dropped: DroppedLoads = DroppedLoads::default();
+        for visible in self.every_visible_state() {
+            dropped.append(visible.drop_loads_of_the_body());
+        }
+        dropped
     }
 
     /// The block that fed the node was replaced by a write to the node's own value: its outputs are fed no more, and

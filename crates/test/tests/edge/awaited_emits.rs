@@ -8,8 +8,9 @@
 use std::cell::Cell;
 use std::collections::BTreeMap;
 use std::future::{Ready, pending, ready};
+use std::pin::Pin;
 use std::rc::Rc;
-use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -796,31 +797,99 @@ async fn a_panic_of_the_body_fails_every_output_and_drops_its_loads() {
     assert_eq!((*host.node.state().get(), states()), (State::Ready, [State::Ready; 3]));
 }
 
-/// A node its parents fail takes its outputs with it, and they recover as it does; an output that had failed by its own
-/// load stays so throughout (spec §9.2).
+/// A load whose code panics.
+async fn failing() -> u32 {
+    if std::hint::black_box(true) { panic!("alone") } else { 1 }
+}
+
+/// Parents that fail a node fail its outputs with it, and each comes back with it: restored, where what the last run gave
+/// still matches its inputs (spec §9.2).
 #[lithia::test]
-async fn an_output_that_failed_alone_stays_failed_as_its_node_fails_with_its_parents_and_recovers() {
+async fn outputs_fail_with_their_node_by_its_parents_and_are_restored_with_it() {
     let parent: SourceHandle<u32> = node!(1);
     let runs: Arc<AtomicU32> = Arc::default();
-    let host = node!(|parent| (alone: u32, fine: u32) {
+    let host = node!(|parent| (loaded: u32, plain: u32) {
         runs.fetch_add(1, Ordering::SeqCst);
-        emit { alone: async { if std::hint::black_box(true) { panic!("alone") } else { 1 } }, fine: *parent.get() };
-        2u32
+        emit { loaded: doubled(*parent.get()), plain: *parent.get() };
+        5u32
     }, { resilience: NONE });
-    let why = |out: &DerivedHandle<u32>| (*out.node.error().get()).clone().map(|why: Arc<Failure>| why.message.clone());
+    let shown_by_all = || [*host.node.state().get(), shown(&host.loaded), shown(&host.plain)];
     settled(&host).await;
-    parent.load(async { if std::hint::black_box(true) { panic!("the parent") } else { 1 } });
+    until(|| shown_by_all() == [State::Ready; 3]).await;
+    parent.load(failing());
+    until(|| shown_by_all() == [State::Failed; 3]).await;
+    parent.set(1);
+    until(|| shown_by_all() == [State::Ready; 3]).await;
+    settled(&host).await;
+    assert_eq!((*host.node.get(), *host.loaded.get(), *host.plain.get()), (5, 2, 1));
+    assert_eq!(runs.load(Ordering::SeqCst), 1, "nothing changed, so nothing reran");
+}
+
+/// A load that failed gave its node, or an output, no value of the inputs it ran on, so the node reruns once the parents
+/// that failed it since recover, as one that panicked does (spec §9.2).
+#[lithia::test]
+async fn an_output_whose_load_had_failed_loads_again_once_the_parents_that_failed_its_node_recover() {
+    for of_an_output in [false, true] {
+        let parent: SourceHandle<u32> = node!(1);
+        let fails: Arc<AtomicBool> = Arc::new(AtomicBool::new(true));
+        let runs: Arc<AtomicU32> = Arc::default();
+        let host = node!(|parent| (out: u32) {
+            let run: u32 = runs.fetch_add(1, Ordering::SeqCst) + 1;
+            let (fails, input): (bool, u32) = (fails.load(Ordering::SeqCst), *parent.get());
+            let load = async move { if fails { failing().await } else { input * 10 + run } };
+            let load: Pin<Box<dyn Future<Output = u32> + Send>> = Box::pin(load);
+            let value: Pin<Box<dyn Future<Output = u32> + Send>> = Box::pin(ready(0));
+            if *of_an_output { emit { out: load, node: value } } else { emit { out: value, node: load } }
+        }, { resilience: NONE });
+        let shown_by_both = || [*host.node.state().get(), shown(&host.out)];
+        let alone: [State; 2] =
+            if of_an_output { [State::Ready, State::Failed] } else { [State::Failed, State::Ready] };
+        until(|| shown_by_both() == alone).await;
+        settled(&host).await;
+        fails.store(false, Ordering::SeqCst);
+        parent.load(failing());
+        until(|| shown_by_both() == [State::Failed; 2]).await;
+        parent.set(1);
+        until(|| shown_by_both() == [State::Ready; 2]).await;
+        settled(&host).await;
+        assert_eq!((*host.node.get(), *host.out.get()), if of_an_output { (0, 12) } else { (12, 0) });
+        assert_eq!(runs.load(Ordering::SeqCst), 2);
+    }
+}
+
+/// A run that a failing parent stops leaves what it had emitted to an output, but is no last run: the node runs again
+/// once the parent recovers, for the values that run never gave (spec §9.2).
+#[lithia::test]
+async fn a_node_reruns_for_its_outputs_if_its_parents_failure_stopped_a_run_that_had_emitted_one() {
+    let (n, input): (SourceHandle<u32>, SourceHandle<u32>) = (node!(0), node!(1));
+    // Fails at 1, and recovers to an equal value.
+    let parent: DerivedHandle<u32> = node!(|n| {
+        assert!(*n.get() != 1, "refused");
+        0
+    });
+    let gate: Arc<Notify> = Arc::new(Notify::new());
+    let host = node!(async |input, parent| (early: u32, late: u32) {
+        let value: u32 = *input.get() + *parent.get();
+        emit { early: value };
+        gate.notified().await;
+        emit { late: value };
+        value
+    }, { resilience: NONE });
+    let values = || (*host.early.get(), *host.late.get(), *host.node.get());
+    gate.notify_one();
+    until(|| values() == (1, 1, 1)).await;
+    settled(&host).await;
+    input.set(2);
+    until(|| *host.early.get() == 2).await;
+    n.set(1); // stops the run
     until(|| *host.node.state().get() == State::Failed).await;
     settled(&host).await;
-    assert_eq!((shown(&host.alone), shown(&host.fine)), (State::Failed, State::Failed));
-    assert_eq!(why(&host.alone).as_deref(), Some("alone"));
-    assert_ne!(why(&host.fine), None);
-    parent.set(1);
+    assert_eq!((shown(&host.early), shown(&host.late)), (State::Failed, State::Failed));
+    n.set(2);
+    gate.notify_one();
+    until(|| *host.node.state().get() == State::Ready).await;
     settled(&host).await;
-    lithia::flush().await;
-    assert_eq!((*host.node.state().get(), shown(&host.fine), why(&host.fine)), (State::Ready, State::Ready, None));
-    assert_eq!((shown(&host.alone), why(&host.alone).as_deref()), (State::Failed, Some("alone")));
-    assert_eq!(runs.load(Ordering::SeqCst), 1, "nothing changed, so nothing reran");
+    assert_eq!(values(), (2, 2, 2));
 }
 
 /// Parents that fail a node drop what it awaits, as they stop its run: it reruns once they recover, so the value comes

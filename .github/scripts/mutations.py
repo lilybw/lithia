@@ -1850,35 +1850,40 @@ MUTATIONS: list[Mutation] = [
         "crates/lithia/src/engine/protocol/deliver.rs",
         "        if sub_nodes.names_an_error() {\n",
         "        if false {\n",
-        "edge", "an_output_that_failed_alone_stays_failed_as_its_node_fails_with_its_parents_and_recovers",
+        "edge", "outputs_fail_with_their_node_by_its_parents_and_are_restored_with_it",
     ),
     Mutation(
-        "L23", "A failing parent putting its failure over that of an output that had failed by its own load, "
-        "which then recovers with the node (spec §9.2)",
+        "L23", "A node keeping its last run when its parents fail it though the load of an output had failed, so the output "
+        "is restored `Ready` with a value from before that load (spec §9.2)",
         "crates/lithia/src/engine/graph/fed_by_body.rs",
-        "            if !failed_alone {\n",
-        "            let _ = failed_alone;\n"
-        "            {\n",
-        "edge", "an_output_that_failed_alone_stays_failed_as_its_node_fails_with_its_parents_and_recovers",
+        "of_the_body.is_empty() && !self.every_visible_state().any(VisibleState::has_failed);",
+        "of_the_body.is_empty() && !self.visible_state().has_failed();",
+        "edge", "an_output_whose_load_had_failed_loads_again_once_the_parents_that_failed_its_node_recover",
     ),
     Mutation(
         "L24", "A node whose loads a failing parent dropped restored as it was once the parent recovers, though "
         "their values never came (spec §9.2)",
-        "crates/lithia/src/engine/protocol/propagate.rs",
-        "        sched.body_run_state().ran_at = Stamp::NONE;\n"
-        "        work.dropped_loads",
-        "        work.dropped_loads",
+        "crates/lithia/src/engine/graph/fed_by_body.rs",
+        "of_the_body.is_empty() && !self.every_visible_state().any(VisibleState::has_failed);",
+        "!self.every_visible_state().any(VisibleState::has_failed);",
         "edge", "a_node_whose_parents_failed_it_loads_again_once_they_recover",
+    ),
+    Mutation(
+        "L53", "Parents that fail a node looking at what had failed before its loads are dropped, so one that fails "
+        "between the two leaves its run a last run, and the node is restored without the value (spec §9.2)",
+        "crates/lithia/src/engine/graph/fed_by_body.rs",
+        "        let of_the_body: DroppedLoads = self.drop_loads_of_the_body();\n"
+        "        let given: bool = of_the_body.is_empty() && !self.every_visible_state().any(VisibleState::has_failed);",
+        "        let failed: bool = self.every_visible_state().any(VisibleState::has_failed);\n"
+        "        let of_the_body: DroppedLoads = self.drop_loads_of_the_body();\n"
+        "        let given: bool = of_the_body.is_empty() && !failed;",
+        "loom", "a_load_that_fails_as_a_parent_fails_its_node_is_loaded_again_on_recovery",
     ),
     Mutation(
         "L25", "A body that panics leaving the loads it handed over, whose values land in outputs that failed (spec §9.1)",
         "crates/lithia/src/engine/graph/fed_by_body.rs",
-        "        for visible in self.every_visible_state() {\n"
-        "            dropped.append(visible.drop_loads_of_the_body());\n"
-        "            visible.fail(",
-        "        let _ = &dropped;\n"
-        "        for visible in self.every_visible_state() {\n"
-        "            visible.fail(",
+        "        dropped.append(self.drop_loads_of_the_body());\n",
+        "        let _ = &dropped;\n",
         "edge", "a_panic_of_the_body_fails_every_output_and_drops_its_loads",
     ),
     Mutation(
@@ -2174,6 +2179,62 @@ MUTATIONS: list[Mutation] = [
         "                (&*self).$method(&*other)\n",
         "                (&*other).$method(&*self)\n",
         "edge", "a_read_computes_iterates_and_converts_as_its_value",
+    ),
+    Mutation(
+        "P30", "A run a parent's failure stops still counting as its node's last run, so the node is restored `Ready` with "
+        "the value from before the change that run was for (spec §9.2)",
+        "crates/lithia/src/engine/protocol/propagate.rs",
+        "            if runs.run_in_flight.is_some() || outlasting {\n",
+        "            if outlasting {\n",
+        "lib", "a_node_whose_parent_failed_is_failed_and_its_run_in_flight_restarts_once",
+    ),
+    Mutation(
+        "P31", "A reflow or a forced rerun that a parent's failure prevents leaving its node's last run, so the node is "
+        "restored without it (spec §7.2, §9.2)",
+        "crates/lithia/src/engine/protocol/propagate.rs",
+        "            if runs.run_in_flight.is_some() || outlasting {\n",
+        "            if runs.run_in_flight.is_some() || (false && outlasting) {\n",
+        "validation", "prevented",
+    ),
+    Mutation(
+        "P32", "A run start a parent's failure prevents leaving the node's last run though it took a reflow or a forced "
+        "rerun (spec §7.2, §9.2)",
+        "crates/lithia/src/engine/protocol/lifecycle.rs",
+        "                if protected || outlasting {\n",
+        "                if protected || (false && outlasting) {\n",
+        "lib", "a_start_its_parents_failure_prevents",
+    ),
+    Mutation(
+        "P33", "A node its own panic had failed keeping its last run when its parents fail it, so it is restored `Ready` "
+        "with the value from before the inputs it panicked on (spec §9.2)",
+        "crates/lithia/src/engine/graph/fed_by_body.rs",
+        "of_the_body.is_empty() && !self.every_visible_state().any(VisibleState::has_failed);",
+        "of_the_body.is_empty();",
+        "validation", "had_panicked",
+    ),
+    Mutation(
+        "P34", "A cut rerun not carrying on the reflow or forced rerun its refused entry was due for, so a keyed refresh "
+        "that was cut is lost to a parent's failure (spec §7.4, §9.2)",
+        "crates/lithia/src/engine/protocol/propagate.rs",
+        "            reasons_outlasting_a_failure: entry.reasons_outlasting_a_failure(),\n",
+        "            reasons_outlasting_a_failure: RunReason::empty(),\n",
+        "validation", "a_cut_keyed_refresh",
+    ),
+    Mutation(
+        "P35", "A cut rerun counting as a forced one, so a write cycle through a failure runs its writer again, which "
+        "writes again (spec §7 rule 6, §9.2)",
+        "crates/lithia/src/engine/protocol/propagate.rs",
+        "            Seed::CutRerun(carried) => RunReason::CUT_RERUN | carried,\n",
+        "            Seed::CutRerun(carried) => RunReason::FORCE | carried,\n",
+        "validation", "a_write_cycle_through_a_failure",
+    ),
+    Mutation(
+        "P36", "A start its parents' failure prevents keeping the node's last run though it was to take over a superseded "
+        "run, so the node is restored `Ready` with the value from before what that run was for (spec §9.2)",
+        "crates/lithia/src/engine/protocol/lifecycle.rs",
+        "                if protected || outlasting {\n",
+        "                if (false && protected) || outlasting {\n",
+        "validation", "cut_rerun_from_taking_over",
     ),
     Mutation(
         "P29", "A release dropping the change of a sub-node its reader's last run started after, so the reader settles "

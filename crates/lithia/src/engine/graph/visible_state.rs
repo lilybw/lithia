@@ -221,6 +221,11 @@ impl VisibleState {
         if AwaitedLoads::are_of_the_body(&awaited) { self.let_go(&mut awaited) } else { DroppedLoads::default() }
     }
 
+    /// Whether it is `Failed`; a ghost fails no more.
+    pub(crate) fn has_failed(&self) -> bool {
+        !self.is_ghost() && self.phase() & phase::FAILED != 0
+    }
+
     /// Whether it is `Failed`, and awaits no load of the body that feeds it, which would end that; a ghost fails no more.
     pub(crate) fn is_failed_for_good(&self) -> bool {
         self.is_ghost() || self.phase() & phase::FAILED != 0 && !AwaitedLoads::are_of_the_body(&self.awaited.lock())

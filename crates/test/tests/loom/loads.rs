@@ -185,14 +185,47 @@ fn a_load_that_arrives_as_a_parent_fails_its_node_does_not_land() {
         });
         assert!(model::run_one() && model::run_one(), "the first run, and its load's first poll");
         // Its failure is delivered on this thread, as the other lands the output's load.
-        scope.batch(|| parent.load(async { 100 / std::hint::black_box(0u32) }));
         let other: loom::thread::JoinHandle<()> = worker(1);
+        scope.batch(|| parent.load(async { 100 / std::hint::black_box(0u32) }));
         let _: bool = model::run_one();
         other.join().unwrap();
         while model::run_one() {}
         scope.flush();
         assert_eq!(*a.node.state().get(), State::Failed);
         assert!([0, 1].contains(&*a.get()));
+    });
+}
+
+/// A load fails as a parent fails its node: whichever comes first, that run gave the output no value, so the node runs
+/// again once the parent recovers unchanged (spec §9.2).
+#[test]
+fn a_load_that_fails_as_a_parent_fails_its_node_is_loaded_again_on_recovery() {
+    check(|| {
+        let scope: ModelScope = ModelScope::new();
+        let runs: std::sync::Arc<StdMutex<u32>> = std::sync::Arc::default();
+        let (parent, a): (SourceHandle<u32>, DerivedHandle<u32>) = scope.batch(|| {
+            let parent: SourceHandle<u32> = node!(1);
+            let host = node!(|parent| (a: u32) {
+                *runs.lock().unwrap() += 1;
+                let (parent, run): (u32, u32) = (*parent.get(), *runs.lock().unwrap());
+                // The first run's load panics, and the next one's gives a value.
+                emit { a: async move { later(parent).await / (run - 1) } };
+            }, { resilience: NONE });
+            (parent, host.a.clone())
+        });
+        assert!(model::run_one() && model::run_one(), "the first run, and its load's first poll");
+        // Its failure is delivered on this thread, as the output's load fails on the other.
+        let other: loom::thread::JoinHandle<()> = worker(1);
+        scope.batch(|| parent.load(async { 100 / std::hint::black_box(0u32) }));
+        let _: bool = model::run_one();
+        other.join().unwrap();
+        while model::run_one() {}
+        scope.flush();
+        assert_eq!(*a.node.state().get(), State::Failed);
+        scope.batch(|| parent.set(1));
+        while model::run_one() {}
+        scope.flush();
+        assert_eq!((*a.node.state().get(), *a.get()), (State::Ready, 1));
     });
 }
 

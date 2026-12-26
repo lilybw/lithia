@@ -10,7 +10,6 @@ use crate::access::sub_nodes::SubNode;
 use crate::api::options::resilience::{Fails, Resilience};
 use crate::engine::diag::DiagnosticAfterUnlock;
 use crate::engine::graph::ids::{NodeId, PropagationWindowId, RunId, Stamp};
-use crate::engine::graph::load::DroppedLoads;
 use crate::engine::graph::node::{AnyNode, NodeRef, Parents, Readers};
 use crate::engine::graph::parts::Edge;
 use crate::engine::graph::propagation_window::PropagationWindow;
@@ -35,6 +34,8 @@ pub(super) struct CutRerun {
     pub(super) writers: WriterSet,
     /// The node's run id as it was cut, which names the block refused of an async source.
     pub(super) run_at_cut: RunId,
+    /// The refused entry's reasons that a parent's failure does not cancel, which the rerun carries on.
+    pub(super) reasons_outlasting_a_failure: RunReason,
 }
 
 /// Opens an entry on every node downstream of `root` in `window`, through `readers`, the edges to its sub-nodes its
@@ -107,7 +108,13 @@ pub(super) fn rerun_cut(rerun: CutRerun) {
     }
     let window: Arc<PropagationWindow> = PropagationWindow::child(&parent);
     let mut work: AfterUnlock = AfterUnlock::default();
-    let held: bool = seed(&node, &window, &rerun.writers.without(Some(node.identity().writer)), Seed::Rerun, &mut work);
+    let held: bool = seed(
+        &node,
+        &window,
+        &rerun.writers.without(Some(node.identity().writer)),
+        Seed::CutRerun(rerun.reasons_outlasting_a_failure),
+        &mut work,
+    );
     let holds: [(NodeId, PropagationWindowId); 1] = [(node.identity().id, window.id)];
     evaluate_ready_entries(&node, if held { &holds } else { &[] }, &mut work);
     work.drop_after_unlock.push(node);
@@ -304,12 +311,10 @@ pub(super) fn fail_by_parents(node: &dyn AnyNode, sched: &mut SchedulingState, c
         work.diags.push(DiagnosticAfterUnlock::ParentsFailed { site: node.identity().site, parent });
         Arc::new(Failure { causes, ..Failure::new("parent failed", *node.identity().site) })
     });
-    let mut dropped: DroppedLoads = DroppedLoads::default();
-    node.parents_failed(failure, &mut dropped);
-    if !dropped.is_empty() {
-        // Its last run's values never come: on recovery it runs again, as if it had not run.
+    // It keeps no last run whose values never came, or that its own panic or a load's failed: recovery reruns it. While
+    // its parents fail it already, that was decided.
+    if !node.parents_failed(&failure, &mut work.dropped_loads) && !sched.failed_by_parents {
         sched.body_run_state().ran_at = Stamp::NONE;
-        work.dropped_loads.append(dropped);
     }
     sched.failed_by_parents = true;
 }
@@ -345,17 +350,25 @@ pub(super) fn decide(
             window: Arc::downgrade(&entry.window),
             writers: entry.writers.clone(),
             run_at_cut: node.scheduling().current_run.load(Ordering::SeqCst),
+            reasons_outlasting_a_failure: entry.reasons_outlasting_a_failure(),
         });
         settle(node, sched, window, work);
         return false;
     }
+    let outlasting: bool = !entry.reasons_outlasting_a_failure().is_empty();
     let mut force: bool = false;
     match parent_failures(node, node.identity().shape.resilience) {
         Some(causes) => {
             fail_by_parents(node.as_node(), sched, causes, work);
-            // A run in flight would publish over the failure: it restarts, and the restart
-            // finds the node failing in `start_run`.
-            if let Some(slot) = sched.body_run_state().run_in_flight.as_mut()
+            let runs: &mut RunSchedule = sched.body_run_state();
+            // A run the failure stops, or a reason it does not cancel, leaves the node no last run, so recovery reruns
+            // it (spec §9.2).
+            if runs.run_in_flight.is_some() || outlasting {
+                runs.ran_at = Stamp::NONE;
+            }
+            // A run in flight would publish over the failure: it restarts, and the restart finds the node failing in
+            // `start_run`.
+            if let Some(slot) = runs.run_in_flight.as_mut()
                 && !slot.restart
             {
                 slot.supersede(node.identity().site, work);
@@ -364,8 +377,8 @@ pub(super) fn decide(
             settle(node, sched, window, work);
             return false;
         }
-        // Recovered: a change of state, which reruns the node only if it never ran or a parent changed,
-        // as it reads that parent, since its last run; otherwise it is restored as it was, its error with
+        // Recovered: a change of state, which reruns the node only if it has no last run or a parent changed,
+        // as it reads that parent, since that run; otherwise it is restored as it was, its error with
         // its failure cleared, as a success would (spec §3.4, §9.2).
         None if sched.failed_by_parents => {
             if !sched.body_run_state().ran_at.is_some() || parents_changed_since(node, sched.body_run_state().ran_at) {
@@ -387,7 +400,7 @@ pub(super) fn decide(
     let due: bool = if node.is_async_source() {
         node.has_unstarted_block()
     } else {
-        entry.due.intersects(RunReason::FIRST | RunReason::FORCE | RunReason::REFLOW) || entry.newest > ran_at
+        entry.runs_whatever_the_stamps_say() || entry.newest > ran_at
     };
     if !due {
         if entry.newest.is_some() || node.is_async_source() {
@@ -570,6 +583,8 @@ pub(super) enum Seed {
     First,
     /// A surviving child of a disposed node reruns.
     Rerun,
+    /// A cut writer reruns, with its refused entry's reasons that a parent's failure does not cancel.
+    CutRerun(RunReason),
 }
 
 /// Seeds `node` in `window` and frames its children; true if it holds the entry until its caller
@@ -597,6 +612,7 @@ pub(super) fn seed(
         entry.due.insert(match kind {
             Seed::First => RunReason::FIRST,
             Seed::Rerun => RunReason::FORCE,
+            Seed::CutRerun(carried) => RunReason::CUT_RERUN | carried,
         });
         entry.writers.union(writers);
         if cut {
@@ -894,10 +910,11 @@ mod tests {
         assert!(input_node.stabilize().is_some());
         for restarting in [false, true] {
             let mut sched: Box<SchedulingState> = SchedulingState::with_run_state();
-            let window: PropagationWindowId = open(&mut sched, RunReason::FIRST, Stamp::NONE, false);
+            let window: PropagationWindowId = open(&mut sched, RunReason::empty(), Stamp::NONE, false);
             let mut slot: RunSlot = a_run(&node);
             slot.restart = restarting;
             sched.body_run_state().run_in_flight = Some(slot);
+            sched.body_run_state().ran_at = ids::next_stamp();
             let mut work: AfterUnlock = AfterUnlock::default();
             assert!(!decide(&node, &mut sched, window, &mut work));
             assert!(
@@ -905,8 +922,57 @@ mod tests {
                 "failed, and its propagation window settled"
             );
             assert!(sched.body_run_state().run_in_flight.as_ref().expect("in flight").restart);
+            assert!(!sched.body_run_state().ran_at.is_some(), "the stopped run is no last run");
             assert_eq!(work.wakes.len(), usize::from(!restarting), "woken to restart only if it was not restarting");
             work.wakes.clear();
+            drain(&mut work);
+        }
+    }
+
+    #[test]
+    fn a_parents_failure_leaves_no_last_run_where_it_prevents_a_run_no_stamp_would_ask_for_again() {
+        let input: SourceHandle<u32> = source();
+        let (reader, _runtime): (DerivedHandle<u32>, tokio::runtime::Runtime) = reader_of(&input);
+        let (input_node, node): (NodeRef, NodeRef) = (input.node.erased(), reader.node.erased());
+        input_node.visible_state().fail(Failure::new("parent", SITE));
+        assert!(input_node.stabilize().is_some());
+        // (what the entry is due for) -> whether the last run is forgotten
+        for (due, forgotten) in [
+            (RunReason::empty(), false),
+            (RunReason::CUT_RERUN, false),
+            (RunReason::REFLOW, true),
+            (RunReason::FORCE, true),
+        ] {
+            let ran: Stamp = ids::next_stamp();
+            let mut sched: Box<SchedulingState> = SchedulingState::with_run_state();
+            sched.body_run_state().ran_at = ran;
+            let window: PropagationWindowId = open(&mut sched, due, Stamp::NONE, false);
+            let mut work: AfterUnlock = AfterUnlock::default();
+            assert!(!decide(&node, &mut sched, window, &mut work));
+            assert_eq!(sched.body_run_state().ran_at == ran, !forgotten, "{due:?}");
+            drain(&mut work);
+            node.visible_state().succeed(phase::FAILED);
+        }
+    }
+
+    #[test]
+    fn a_refused_entry_carries_on_to_its_rerun_the_reasons_a_parents_failure_does_not_cancel() {
+        let input: SourceHandle<u32> = source();
+        let (reader, _runtime): (DerivedHandle<u32>, tokio::runtime::Runtime) = reader_of(&input);
+        let node: NodeRef = reader.node.erased();
+        // (what the refused entry is due for, besides the refusal) -> what its rerun carries on
+        for (due, carried) in [
+            (RunReason::empty(), RunReason::empty()),
+            (RunReason::CUT_RERUN, RunReason::empty()),
+            (RunReason::REFLOW, RunReason::REFLOW),
+            (RunReason::FORCE | RunReason::CUT_RERUN, RunReason::FORCE),
+        ] {
+            let mut sched: Box<SchedulingState> = SchedulingState::with_run_state();
+            let window: PropagationWindowId = open(&mut sched, due | RunReason::CUT, Stamp::NONE, false);
+            let mut work: AfterUnlock = AfterUnlock::default();
+            assert!(!decide(&node, &mut sched, window, &mut work));
+            assert_eq!(work.cut_reruns[0].reasons_outlasting_a_failure, carried, "{due:?}");
+            work.cut_reruns.clear();
             drain(&mut work);
         }
     }

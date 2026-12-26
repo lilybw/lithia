@@ -469,6 +469,7 @@ mod tests {
                         window: std::sync::Weak::new(),
                         writers: WriterSet::default(),
                         run_at_cut: RunId::NONE,
+                        reasons_outlasting_a_failure: crate::engine::graph::scheduling::entries::RunReason::empty(),
                     });
                 }),
             ),
