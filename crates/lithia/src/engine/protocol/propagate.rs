@@ -338,19 +338,21 @@ pub(super) fn decide(
     match parent_failures(node, node.identity().shape.resilience) {
         Some(causes) => {
             fail_by_parents(node.as_node(), sched, causes, work);
-            // A run in flight would publish over the failure: it restarts, and the restart
-            // finds the node failing in `start_run`.
-            if let Some(slot) = sched.body_run_state().run_in_flight.as_mut()
-                && !slot.restart
-            {
-                slot.supersede(node.identity().site, work);
-                work.wakes.push(slot.control.clone());
+            // A run in flight would publish over the failure: it restarts, and the restart finds the node failing in
+            // `start_run`. Stopped so, it is not the node's last run, and recovery reruns the node (spec §9.2).
+            let runs: &mut RunSchedule = sched.body_run_state();
+            if let Some(slot) = runs.run_in_flight.as_mut() {
+                runs.ran_at = Stamp::NONE;
+                if !slot.restart {
+                    slot.supersede(node.identity().site, work);
+                    work.wakes.push(slot.control.clone());
+                }
             }
             settle(node, sched, window, work);
             return false;
         }
-        // Recovered: a change of state, which reruns the node only if it never ran or a parent changed,
-        // as it reads that parent, since its last run; otherwise it is restored as it was, its error with
+        // Recovered: a change of state, which reruns the node only if it has no last run or a parent changed,
+        // as it reads that parent, since that run; otherwise it is restored as it was, its error with
         // its failure cleared, as a success would (spec §3.4, §9.2).
         None if sched.failed_by_parents => {
             if !sched.body_run_state().ran_at.is_some() || parents_changed_since(node, sched.body_run_state().ran_at) {
@@ -857,6 +859,7 @@ mod tests {
             let mut slot: RunSlot = a_run(&node);
             slot.restart = restarting;
             sched.body_run_state().run_in_flight = Some(slot);
+            sched.body_run_state().ran_at = ids::next_stamp();
             let mut work: AfterUnlock = AfterUnlock::default();
             assert!(!decide(&node, &mut sched, window, &mut work));
             assert!(
@@ -864,6 +867,7 @@ mod tests {
                 "failed, and its propagation window settled"
             );
             assert!(sched.body_run_state().run_in_flight.as_ref().expect("in flight").restart);
+            assert!(!sched.body_run_state().ran_at.is_some(), "the stopped run is no last run");
             assert_eq!(work.wakes.len(), usize::from(!restarting), "woken to restart only if it was not restarting");
             work.wakes.clear();
             drain(&mut work);

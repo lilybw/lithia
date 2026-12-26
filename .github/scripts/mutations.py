@@ -1743,6 +1743,14 @@ MUTATIONS: list[Mutation] = [
         "edge", "a_read_computes_iterates_and_converts_as_its_value",
     ),
     Mutation(
+        "P30", "A run a parent's failure stops still counting as its node's last run, so the node is restored `Ready` with "
+        "the value from before the change that run was for (spec §9.2)",
+        "crates/lithia/src/engine/protocol/propagate.rs",
+        "                runs.ran_at = Stamp::NONE;\n",
+        "",
+        "validation", "if_the_failure_stopped",
+    ),
+    Mutation(
         "P29", "A release dropping the change of a sub-node its reader's last run started after, so the reader settles "
         "beside that run and a join runs on its old value (spec §7.2, §7.6)",
         "crates/lithia/src/engine/graph/sub_nodes.rs",

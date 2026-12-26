@@ -116,7 +116,7 @@ pub(crate) struct RunSchedule {
     pub(crate) run_in_flight: Option<RunSlot>,
     /// Propagation windows a superseded run served, handed to the next run.
     pub(crate) handover: ServedList,
-    /// Clock stamp when the last run started.
+    /// Clock stamp when the last run started; none if a parent's failure stopped that run (spec §9.2).
     pub(crate) ran_at: Stamp,
     /// Propagation windows that became ready while a `batches: WHOLE` node waited, since its last run started.
     pub(crate) whole_deferred: u32,
