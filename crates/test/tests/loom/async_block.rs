@@ -147,7 +147,7 @@ fn a_write_leaves_the_pending_of_the_block_that_came_after_it() {
                 let number: u32 = *version.get();
                 Some(node!(
                     async {
-                        let _running: Running = Running::new(*number, &running);
+                        let _running: Running = Running::new(*number, running);
                         std::future::pending::<u32>().await
                     },
                     { key: 0u8 },
@@ -167,7 +167,7 @@ fn a_write_leaves_the_pending_of_the_block_that_came_after_it() {
         writer.join().unwrap();
         scope.flush();
         // Either a block is in place, suspended without an item, or the write's value is the last.
-        let expected: State = if now(&*running).is_empty() { State::Ready } else { State::Pending };
+        let expected: State = if now(&running).is_empty() { State::Ready } else { State::Pending };
         assert_eq!(*block.node.state().get(), expected);
         // Another write stops the block, which waits for good.
         scope.batch(|| block.set(WRITTEN + 1));
