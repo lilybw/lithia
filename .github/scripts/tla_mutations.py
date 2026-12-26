@@ -15,7 +15,8 @@ at a time, and reports how many the tier catches; `--minutes` stops TLC after M.
 that should be caught is not caught by its own model. The jar is TLA_TOOLS, else target/tla2tools.jar,
 fetched if missing; TLC runs with one worker.
 
-A1-A7 are the AsyncBlock table, E1-E29 the table of OutputLoads, LoadProgress and LoadCycle.
+A1-A7 are the AsyncBlock table, E1-E29 the table of OutputLoads, LoadProgress and LoadCycle, and S91-S95 the
+waiting-input table.
 
 IDs follow the tables: S1-S22 the 2026-12-01 table of Scheduling (which supersedes the two before
 it; no S9: the yield it undid is gone), S23-S31 the OneEnd and CutOff table, S32-S36 the absorbed-change table, S37-S45 the sub-node
@@ -985,6 +986,37 @@ MUTATIONS: list[SpecMutation] = [
         r"{writers \cup {i}}",
         "{{}}",
         "MCLoadCycle", "CycleEnds",
+    ),
+    # Scheduling: input that waits for a run which has released (WaitingSettles, spec 7.2, 7.3 item 4).
+    SpecMutation(
+        "S91", "Input that waits for a run which has released settles its window", "Scheduling.tla",
+        r"Waits(n, en, r) == /\ WaitingSettles",
+        r"Waits(n, en, r) == /\ FALSE",
+        "MCWaitingReflow", "FlushNeverAwaits",
+    ),
+    SpecMutation(
+        "S92", "Input that waited out the poll which released settles then", "Scheduling.tla",
+        r'IF loc[p].out # "susp" \/ run[n].cx THEN {} ELSE',
+        "IF TRUE THEN {} ELSE",
+        "MCWaiting", "FlushNeverAwaits",
+    ),
+    SpecMutation(
+        "S93", "Input that settled reruns the node once the body has ended", "Scheduling.tla",
+        'ELSE IF loc[p].out # "susp" THEN r.late',
+        'ELSE IF loc[p].out # "susp" THEN {}',
+        "MCWaitingReflow", "ReflowRan",
+    ),
+    SpecMutation(
+        "S94", "Input that settled reruns the node once the run has emitted, and ends its protection", "Scheduling.tla",
+        "![n].replaced = FALSE, ![n].ended",
+        "![n].ended",
+        "MCWaitingEmit", "NoAnomaly",
+    ),
+    SpecMutation(
+        "S95", "An entry of a run whose body has ended waits for that end, not for another window", "Scheduling.tla",
+        r"/\ ~r.restart /\ ~r.ended",
+        r"/\ ~r.restart",
+        "MCWaitingReflow", "ReflowRan",
     ),
 ]
 
