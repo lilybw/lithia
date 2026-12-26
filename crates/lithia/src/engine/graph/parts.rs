@@ -5,16 +5,18 @@
 //! and key. What a node is follows from which it has, as the record's constants (spec §4.5, §5).
 
 use std::any::TypeId;
+use std::sync::atomic::Ordering;
 
 use crate::NodeValue;
 use crate::access::sub_nodes::SubNode;
 use crate::api::options::Equals;
+use crate::engine::graph::async_block::{AsyncBlock, BlockCode};
 use crate::engine::graph::chain::Chain;
-use crate::engine::graph::ids::{AtomicBitsCell, NodeId, Stamp};
+use crate::engine::graph::ids::{AtomicBitsCell, NodeId, RunId, Stamp};
 use crate::engine::graph::keyed::{self, Key};
-use crate::engine::graph::node::{BodyAndComparator, BodySlot, Parents, WeakNodeRef};
+use crate::engine::graph::node::{AnyNode, BodyAndComparator, BodyCode, BodySlot, Parents, WeakNodeRef};
 use crate::engine::graph::outputs::OutputCells;
-use crate::engine::lifetime::handles::SharedLease;
+use crate::engine::graph::propagation_window::PropagationWindows;
 use crate::engine::sync::{Mutex, MutexGuard};
 use crate::engine::value_cell::ValueCell;
 
@@ -148,18 +150,14 @@ pub(crate) mod chroma {
 pub(crate) trait ChromaPart: Send + Sync + 'static {
     /// Whether a body of this chroma runs to its end in one call.
     const SYNC: bool;
-    /// An async source's block part, given the node's inputs: present for an `async` body without inputs alone.
-    type Block<I: InputsPart>: OptionalPart<AsyncBlock> + Sync;
 }
 
 impl ChromaPart for chroma::Sync {
     const SYNC: bool = true;
-    type Block<I: InputsPart> = PartAbsent;
 }
 
 impl ChromaPart for chroma::Async {
     const SYNC: bool = false;
-    type Block<I: InputsPart> = I::BlockOfAsyncBody;
 }
 
 /// The inputs of `node!(|a, b| …)`: the node's edges to its parents (spec §5, §7.2).
@@ -186,18 +184,9 @@ pub(crate) struct NoInputs;
 present_by_type!(InputEdges, NoInputs);
 
 /// A node's inputs, `InputEdges` or `NoInputs`. `fn derived<I: InputsPart>() -> bool { I::is_present() }`
-pub(crate) trait InputsPart: OptionalPart<InputEdges> + Sync {
-    /// The block part of an `async` body with these inputs: an async source's, without inputs alone.
-    type BlockOfAsyncBody: OptionalPart<AsyncBlock> + Sync;
-}
+pub(crate) trait InputsPart: OptionalPart<InputEdges> + Sync {}
 
-impl InputsPart for InputEdges {
-    type BlockOfAsyncBody = PartAbsent;
-}
-
-impl InputsPart for NoInputs {
-    type BlockOfAsyncBody = PartPresent<AsyncBlock>;
-}
+impl<T: OptionalPart<InputEdges> + Sync> InputsPart for T {}
 
 /// The named outputs of a host-node: each output's cell, which holds its value and its change stamp, and the stamp of
 /// the host-node's own value, a sub-node apart from its outputs (spec §3.7, §7.6).
@@ -216,8 +205,8 @@ pub(crate) trait OutputsPart: OptionalPart<NamedOutputs> + Sync {}
 
 impl<T: OptionalPart<NamedOutputs> + Sync> OutputsPart for T {}
 
-/// `node!`'s body and the value it makes: the value, the comparator and the code, behind the lock a run start takes
-/// once (spec §6.4, §11.4 step 1).
+/// A derived node's body and the value it makes: the value, the comparator and the code, behind the lock a run start
+/// takes once (spec §6.4, §11.4 step 1).
 // In the order written, as `NoBody` is: a typed handle reads the value in place, whichever the body is.
 #[repr(C)]
 pub(crate) struct BodyAndValue<K: NodeValue> {
@@ -235,31 +224,70 @@ pub(crate) struct NoBody<K: NodeValue> {
     pub(crate) equals: Mutex<Option<Equals<K>>>,
 }
 
-/// A node's body, `Body<K>` or `NoBody<K>`, and its value type. `fn value<B: BodyPart>(b: &B) -> bool { … }`
+/// What a body runs, replaced whole: by a keyed refresh's, or by its default, no code, where it stops for good.
+pub(crate) trait ReplacedCode: Default + Send + 'static {
+    /// What of it drops off the protocol (spec §10.3).
+    type Dropped: Send + 'static;
+    /// Ends what it held that ends at once, with no lock held; returns what is left of it to drop, if anything.
+    fn stop(self) -> Option<Self::Dropped>;
+}
+
+impl<K: NodeValue> ReplacedCode for BodySlot<K> {
+    type Dropped = BodyCode<K>;
+
+    fn stop(self) -> Option<BodyCode<K>> {
+        self
+    }
+}
+
+impl ReplacedCode for () {
+    type Dropped = ();
+
+    fn stop(self) -> Option<()> {
+        None
+    }
+}
+
+/// A node's body, `BodyAndValue<K>`, `AsyncBlock<K>` or `NoBody<K>`, and its value type.
+/// `fn runs<B: BodyPart>() -> bool { B::HAS_BODY }`
 pub(crate) trait BodyPart: Send + Sync + 'static {
     type Value: NodeValue;
+    /// What it runs: a derived node's code, an async source's block, or nothing.
+    type Code: ReplacedCode;
     /// Whether it has code: only a node with a body runs, and has a run state.
     const HAS_BODY: bool;
+    /// The node's run id as it is made: its block's, for an async source, and else none until a run starts.
+    const RUN_AT_CREATION: RunId;
     /// How far into it the value stands: at its start, for every body.
     const VALUE_OFFSET: usize;
     /// The nodes its body may write: only a node with a body writes (spec §7.4).
     type WriteTargets: OptionalPart<WriteTargets> + Sync;
-    fn new(value: Self::Value, body: BodySlot<Self::Value>, equals: Option<Equals<Self::Value>>) -> Self;
+    fn new(value: Self::Value, code: Self::Code, equals: Option<Equals<Self::Value>>) -> Self;
+    /// Starts a run of `node`, this body's, which enters `Pending`: what the run takes, or `None` if nothing is left
+    /// to run.
+    fn start(&self, node: &dyn AnyNode) -> Option<StartedRun<Self::Value>>;
     fn value(&self) -> &ValueCell<Self::Value>;
     /// The current comparator, if the node has one.
     fn comparator(&self) -> Option<Equals<Self::Value>>;
     /// Takes a reclaiming creation's comparator if the node has one; returns what it replaced, or the new one
     /// unused (spec §10.1, Keyed nodes).
     fn adopt_equals(&self, equals: Option<Equals<Self::Value>>) -> Option<Equals<Self::Value>>;
-    /// Its code and comparator, behind the lock a run start takes once, for a node with a body.
-    fn code(&self) -> Option<&Mutex<BodyAndComparator<Self::Value>>>;
+    /// Puts `code` in the place of its own; a block takes its node's run id, `current_run`, along. Returns what it
+    /// replaced, to stop once no lock is held.
+    #[must_use = "replaced code is stopped once no lock is held"]
+    fn replace_code(&self, current_run: &AtomicBitsCell<RunId>, code: Self::Code) -> Self::Code;
+    /// Its block, for an async source.
+    fn async_block(&self) -> Option<&AsyncBlock<Self::Value>>;
     /// Its comparator and code, taken as the node is freed.
-    fn take_all(&mut self) -> (Option<Equals<Self::Value>>, BodySlot<Self::Value>);
+    fn take_all(&mut self) -> (Option<Equals<Self::Value>>, Self::Code);
 }
 
 /// Replaces `current` with a reclaiming creation's comparator if there is one; returns what it replaced, or the new
 /// one unused.
-fn adopt_into<K: NodeValue>(current: &mut Option<Equals<K>>, equals: Option<Equals<K>>) -> Option<Equals<K>> {
+pub(super) fn adopt_into<K: NodeValue>(
+    current: &mut Option<Equals<K>>,
+    equals: Option<Equals<K>>,
+) -> Option<Equals<K>> {
     let equals: Equals<K> = equals?;
     match current.as_mut() {
         Some(current) => Some(std::mem::replace(current, equals)),
@@ -267,15 +295,40 @@ fn adopt_into<K: NodeValue>(current: &mut Option<Equals<K>>, equals: Option<Equa
     }
 }
 
+/// What a run takes of its node as it starts: its id, its code, the comparator its items are compared by, and the
+/// propagation windows whose writes by its node's lineage it leaves alone (spec §7.4).
+pub(crate) struct StartedRun<K: NodeValue> {
+    pub(crate) id: RunId,
+    pub(crate) code: StartedCode<K>,
+    pub(crate) equals: Option<Equals<K>>,
+    pub(crate) left_alone: PropagationWindows,
+}
+
+/// The code of a started run: a copy of a derived node's, or an async source's block itself.
+pub(crate) enum StartedCode<K: NodeValue> {
+    Body(BodyCode<K>),
+    Block(BlockCode<K>),
+}
+
 impl<K: NodeValue> BodyPart for BodyAndValue<K> {
     type Value = K;
+    type Code = BodySlot<K>;
     const HAS_BODY: bool = true;
+    const RUN_AT_CREATION: RunId = RunId::NONE;
     const VALUE_OFFSET: usize = std::mem::offset_of!(Self, value);
     type WriteTargets = PartPresent<WriteTargets>;
 
     #[inline]
     fn new(value: K, body: BodySlot<K>, equals: Option<Equals<K>>) -> Self {
         BodyAndValue { value: ValueCell::new(Some(value)), code: Mutex::new(BodyAndComparator { body, equals }) }
+    }
+
+    fn start(&self, node: &dyn AnyNode) -> Option<StartedRun<K>> {
+        let held: MutexGuard<'_, BodyAndComparator<K>> = self.code.lock();
+        let code: StartedCode<K> = StartedCode::Body(held.body.clone()?);
+        node.visible_state().begin_run();
+        let id: RunId = node.scheduling().current_run.advance(Ordering::SeqCst);
+        Some(StartedRun { id, code, equals: held.equals.clone(), left_alone: Vec::new() })
     }
 
     #[inline]
@@ -292,9 +345,13 @@ impl<K: NodeValue> BodyPart for BodyAndValue<K> {
         adopt_into(&mut code.equals, equals)
     }
 
+    fn replace_code(&self, _current_run: &AtomicBitsCell<RunId>, code: BodySlot<K>) -> BodySlot<K> {
+        std::mem::replace(&mut self.code.lock().body, code)
+    }
+
     #[inline]
-    fn code(&self) -> Option<&Mutex<BodyAndComparator<K>>> {
-        Some(&self.code)
+    fn async_block(&self) -> Option<&AsyncBlock<K>> {
+        None
     }
 
     fn take_all(&mut self) -> (Option<Equals<K>>, BodySlot<K>) {
@@ -305,14 +362,19 @@ impl<K: NodeValue> BodyPart for BodyAndValue<K> {
 
 impl<K: NodeValue> BodyPart for NoBody<K> {
     type Value = K;
+    type Code = ();
     const HAS_BODY: bool = false;
+    const RUN_AT_CREATION: RunId = RunId::NONE;
     const VALUE_OFFSET: usize = std::mem::offset_of!(Self, value);
     type WriteTargets = PartAbsent;
 
     #[inline]
-    fn new(value: K, body: BodySlot<K>, equals: Option<Equals<K>>) -> Self {
-        debug_assert!(body.is_none(), "lithia: code for a node without a body");
+    fn new(value: K, (): (), equals: Option<Equals<K>>) -> Self {
         NoBody { value: ValueCell::new(Some(value)), equals: Mutex::new(equals) }
+    }
+
+    fn start(&self, _node: &dyn AnyNode) -> Option<StartedRun<K>> {
+        None
     }
 
     #[inline]
@@ -328,13 +390,15 @@ impl<K: NodeValue> BodyPart for NoBody<K> {
         adopt_into(&mut self.equals.lock(), equals)
     }
 
+    fn replace_code(&self, _current_run: &AtomicBitsCell<RunId>, (): ()) {}
+
     #[inline]
-    fn code(&self) -> Option<&Mutex<BodyAndComparator<K>>> {
+    fn async_block(&self) -> Option<&AsyncBlock<K>> {
         None
     }
 
-    fn take_all(&mut self) -> (Option<Equals<K>>, BodySlot<K>) {
-        (self.equals.get_mut().take(), None)
+    fn take_all(&mut self) -> (Option<Equals<K>>, ()) {
+        (self.equals.get_mut().take(), ())
     }
 }
 
@@ -362,9 +426,3 @@ impl<T: OptionalPart<KeyAndCapturedInputs> + Sync> KeyedPart for T {}
 
 /// The nodes a node's body may write (spec §7.4).
 pub(crate) struct WriteTargets(pub(crate) Box<[WeakNodeRef]>);
-
-/// What an async source keeps of its block beside its code (spec §4.2, §8).
-pub(crate) struct AsyncBlock {
-    /// The lease of the block's `move` captures, ended once the block stops for good.
-    pub(crate) lease: Mutex<Option<SharedLease>>,
-}

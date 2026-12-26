@@ -34,11 +34,12 @@ use crate::engine::run::control::RunControl;
 use crate::engine::sync::MutexGuard;
 
 /// Starts a queued run, unless it must wait or nothing is left to run: takes over the runnable entries and the
-/// handover, and its code and run id by `take_code`; returns tokens for the caller to close (spec §7.3 item 1).
+/// handover, and starts its body by `start_body`; returns tokens for the caller to close (spec §7.3 item 1).
+// `start_body` is `TypedNode::start`: it enters `Pending`, and gives the run's id and what a block leaves alone.
 pub(crate) fn start_run(
     node: &NodeRef,
     control: &Arc<RunControl>,
-    take_code: &mut dyn FnMut() -> Option<RunId>,
+    start_body: &mut dyn FnMut() -> Option<(RunId, PropagationWindows)>,
     work: &mut AfterUnlock,
 ) -> PropagationWindowTokens {
     debug_assert!(work.is_drained(), "lithia: a step lent work another left undrained");
@@ -46,9 +47,6 @@ pub(crate) fn start_run(
     // Propagation windows a cut rerun read its writes from, dropped once the lock is released.
     let mut suppress_from: PropagationWindows = Vec::new();
     let mut too_fast: Option<u64> = None;
-    // An async source's start is decided under its write lock too: a write lands before it and takes the block, so the
-    // start finds none, or after its `Pending`, which the write's success clears (spec §7.3 item 5).
-    let write: Option<MutexGuard<'_, ()>> = node.is_async_source().then(|| node.scheduling().write_lock.lock());
     {
         let mut guard: SchedulingLockGuard<'_> = node.scheduling().lock();
         let sched: &mut SchedulingState = &mut guard;
@@ -101,19 +99,16 @@ pub(crate) fn start_run(
                 // Decided before a parent failed: the node fails instead, as `decide` would now.
                 fail_by_parents(node.as_node(), sched, causes, work);
                 close_served(node, sched, served, work);
-            } else if let Some(id) = take_code() {
+            } else if let Some((id, left_alone)) = start_body() {
+                suppress_from = left_alone;
                 sched.body_run_state().ran_at = ids::now();
                 sched.body_run_state().whole_deferred = 0;
                 control.set_id(id);
                 control.set_scope(&served[0].window.scope);
-                let cut_rerun: bool;
-                (suppress_from, cut_rerun) = match sched.creations.as_deref_mut() {
-                    Some(creations) => creations.cut_rerun_windows.take_for(id),
-                    None => (Vec::new(), false),
-                };
-                // Only the run a cut rerun was left for leaves anything alone: a block that replaced the one refused
-                // writes as any first run (spec §7.4, §8).
-                if cut_rerun && !suppress_from.is_empty() {
+                if let Some(creations) = sched.creations.as_deref_mut() {
+                    suppress_from.append(&mut creations.cut_rerun_windows);
+                }
+                if !suppress_from.is_empty() {
                     // What the lineage wrote there by now: a run cut by a write from its own task
                     // may record its earlier writes only after the cut (spec §7.4, Case AA).
                     let mut suppress: Vec<NodeId> = Vec::new();
@@ -126,7 +121,6 @@ pub(crate) fn start_run(
                     }
                     control.set_cut_suppressed(suppress);
                 }
-                node.visible_state().begin_run();
                 too_fast = sched.body_run_state().rate.count();
                 sched.failed_by_parents = false;
                 sched.body_run_state().run_in_flight =
@@ -139,7 +133,6 @@ pub(crate) fn start_run(
         }
         wake_gated(sched, work);
     }
-    drop(write);
     drop(creator);
     drop(suppress_from);
     if let Some(observed) = too_fast {
@@ -216,16 +209,15 @@ pub(crate) fn after_poll(
     if let PollOutcome::Panicked(message) = outcome {
         // The node fails, and its children as their resilience says (spec §9.1, §9.2).
         diag::run_panicked(node.identity().site, message);
-        // Only the current run fails the node, as only it publishes: writes and run starts are held off.
+        // Only the current run fails the node, as only it publishes: disposal, run starts, and what replaces a block are
+        // held off.
         let _write: MutexGuard<'_, ()> = node.scheduling().write_lock.lock();
         let guard: SchedulingLockGuard<'_> = node.scheduling().lock();
-        let current: bool = !control.is_cancelled()
-            && !node.visible_state().is_ghost()
-            && node.scheduling().current_run.load(Ordering::SeqCst) == control.id()
-            && guard.run_slot().is_some_and(|slot: &RunSlot| slot.id == control.id());
-        if current {
-            node.visible_state().fail(Failure::new(message.clone(), *node.identity().site));
-            failed = true;
+        if guard.run_slot().is_some_and(|slot: &RunSlot| slot.id == control.id()) {
+            node.while_run_is_current(control, &mut || {
+                node.visible_state().fail(Failure::new(message.clone(), *node.identity().site));
+                failed = true;
+            });
         }
     }
     let first: bool = !control.first_release_done();
@@ -402,7 +394,7 @@ fn end_unsuperseded(
     work: &mut AfterUnlock,
 ) -> Option<LineagesByCreationPlace> {
     match end {
-        // A run that ends is a success even if it published nothing, as a filter's is; `commit` cleared `Pending`
+        // A run that ends is a success even if it published nothing, as a filter's is; `land` cleared `Pending`
         // already unless it published nothing. Only a run start, under this lock, sets it, so it is tested first. The
         // success clears the error before the release stabilizes it (spec §3.4). A block a write or a keyed refresh
         // stopped did not end but was replaced, as its node's run id says: the write succeeded for itself, and the
@@ -683,7 +675,9 @@ mod tests {
     use crate::api::handle::{DerivedHandle, SourceHandle};
     use crate::api::options::{Options, Policies};
     use crate::api::site::{Site, SupportHeldCounter};
-    use crate::engine::graph::node::{ChangeSender, ChangeSeq};
+    use crate::engine::graph::async_block::{AsyncBlock, BlockCode, CurrentBlock};
+    use crate::engine::graph::node::{ChangeSender, ChangeSeq, TypedNodeRef, typed};
+    use crate::engine::graph::parts::{BodyPart, ReplacedCode, StartedRun};
     use crate::engine::sync::AtomicUsize;
     use crate::expand::capture::Captured;
     use crate::expand::create::{derived, node_handle_of, source};
@@ -1287,30 +1281,45 @@ mod tests {
         crate::engine::graph::propagation_window::PropagationWindow::root(&crate::engine::graph::scope::Scope::new())
     }
 
+    /// Brings `node`'s next block, as a keyed refresh does; the one it replaces stops.
+    fn bring_the_next_block(node: &NodeRef) {
+        let node: TypedNodeRef<u32> = typed(node).expect("a node of `u32`");
+        let next: CurrentBlock<u32> =
+            CurrentBlock::brought(BlockCode { future: Box::pin(std::future::pending()), emits_node: false }, None);
+        let block: &AsyncBlock<u32> = node.async_block().expect("an async source");
+        drop(block.replace_code(&node.as_node().scheduling().current_run, next).stop());
+    }
+
+    /// The propagation windows the block of `node` leaves alone as it starts, for a block that has yet to.
+    fn left_alone_by_the_next_start(node: &NodeRef) -> usize {
+        let node: TypedNodeRef<u32> = typed(node).expect("a node of `u32`");
+        let started: Option<StartedRun<u32>> = node.start();
+        let started: StartedRun<u32> = started.expect("a block that has yet to start");
+        assert_eq!(started.id, node.as_node().scheduling().current_run.load(Ordering::SeqCst));
+        started.left_alone.len()
+    }
+
     #[test]
-    fn what_a_blocks_cut_rerun_was_to_leave_alone_is_no_later_blocks() {
+    fn what_a_block_leaves_alone_goes_with_it() {
         let (_runtime, fed): (tokio::runtime::Runtime, SourceHandle<u32>) = fed_by_an_unstarted_block();
         let node: NodeRef = fed.node.erased();
-        let unstarted: RunId = node.scheduling().current_run.load(Ordering::SeqCst);
-        drop(node.scheduling().lock().creations_mut().cut_rerun_windows.leave(a_window(), unstarted));
-        // A write took the block, and a keyed refresh brought the next before the writer came to stop the first: each
-        // moved the node's run id, and the block in place, not started yet, is the refresh's.
-        node.scheduling().current_run.advance(Ordering::SeqCst);
-        node.scheduling().current_run.advance(Ordering::SeqCst);
-        assert!(node.has_unstarted_block());
-        let starting: RunId = node.scheduling().current_run.advance(Ordering::SeqCst);
-        let (windows, cut_rerun): (PropagationWindows, bool) =
-            node.scheduling().lock().creations_mut().cut_rerun_windows.take_for(starting);
-        assert!(!cut_rerun && windows.len() == 1, "the refresh's block would drop the writes its lineage made there");
-        // The run they were left for takes them, and those a write overtook drop where the next are left.
-        drop(node.scheduling().lock().creations_mut().cut_rerun_windows.leave(a_window(), starting));
-        let next: RunId = node.scheduling().current_run.advance(Ordering::SeqCst);
-        assert!(node.scheduling().lock().creations_mut().cut_rerun_windows.take_for(next).1);
-        drop(node.scheduling().lock().creations_mut().cut_rerun_windows.leave(a_window(), next));
-        let written: RunId = node.scheduling().current_run.advance(Ordering::SeqCst);
-        let overtaken: PropagationWindows =
-            node.scheduling().lock().creations_mut().cut_rerun_windows.leave(a_window(), written);
-        assert_eq!(overtaken.len(), 1, "what a write overtook is no later run's");
+        let current = || -> RunId { node.scheduling().current_run.load(Ordering::SeqCst) };
+        assert!(node.refused_block_leaves_alone(current(), &a_window()));
+        assert!(node.refused_block_leaves_alone(current(), &a_window()), "a block refused twice leaves both alone");
+        // A keyed refresh replaced the block that was refused before it started: the next one leaves nothing alone.
+        bring_the_next_block(&node);
+        assert_eq!(left_alone_by_the_next_start(&node), 0, "the next block would drop the writes its lineage made");
+        // A write took the place of the next one refused, and a refresh the write's.
+        bring_the_next_block(&node);
+        assert!(node.refused_block_leaves_alone(current(), &a_window()));
+        fed.set(3);
+        assert!(!node.has_unstarted_block() && !node.refused_block_leaves_alone(current(), &a_window()));
+        bring_the_next_block(&node);
+        assert_eq!(left_alone_by_the_next_start(&node), 0, "what a write overtook is no later block's");
+        // The block refused takes them itself.
+        bring_the_next_block(&node);
+        assert!(node.refused_block_leaves_alone(current(), &a_window()));
+        assert_eq!(left_alone_by_the_next_start(&node), 1);
     }
 
     #[test]
@@ -1326,24 +1335,19 @@ mod tests {
                 run_at_cut,
             }
         };
-        let refused: RunId = node.scheduling().current_run.load(Ordering::SeqCst);
-        // The block refused started from another propagation window, and a keyed refresh has brought the next, which
-        // has not started, by the time the window it was refused in settles: each moved the node's run id.
-        node.scheduling().current_run.advance(Ordering::SeqCst);
-        node.scheduling().current_run.advance(Ordering::SeqCst);
-        assert!(node.has_unstarted_block());
+        let current = || -> RunId { node.scheduling().current_run.load(Ordering::SeqCst) };
+        let refused: RunId = current();
+        // A keyed refresh has brought the next block, which has not started, by the time the window the first was
+        // refused in settles.
+        bring_the_next_block(&node);
         crate::engine::protocol::propagate::rerun_cut(rerun(refused));
-        assert!(
-            node.scheduling()
-                .lock()
-                .creations
-                .as_deref()
-                .is_none_or(|creations: &CreatorState| creations.cut_rerun_windows.is_empty()),
-            "the refresh's block would leave alone what the refused block's rerun was to, and drop its writes"
-        );
-        // The block refused, still not started, has its rerun.
-        crate::engine::protocol::propagate::rerun_cut(rerun(node.scheduling().current_run.load(Ordering::SeqCst)));
-        assert!(!node.scheduling().lock().creations_mut().cut_rerun_windows.is_empty());
+        assert_eq!(left_alone_by_the_next_start(&node), 0, "the refresh's block would drop its writes");
+        // It has started since it was refused itself: a block runs once.
+        assert!(!node.refused_block_leaves_alone(current(), &cut_in), "a started block had a rerun");
+        // A block refused, and not started, has its rerun.
+        bring_the_next_block(&node);
+        crate::engine::protocol::propagate::rerun_cut(rerun(current()));
+        assert_eq!(left_alone_by_the_next_start(&node), 1);
     }
 
     #[test]

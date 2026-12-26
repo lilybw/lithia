@@ -100,7 +100,7 @@ None.
   weak-memory interleaving shows are left out in `.cargo/mutants.toml`, or checked by the loom models.
 - The rc.3 review of `engine/run/future.rs` left two mutants alive in the check that a run still current publishes
   the value its body returned. That check is now the one every item makes, an emit too (`is_current` in
-  `engine/run/emit.rs`), which the edge tests that supersede a run mid-poll cover (kept mutation E5).
+  `engine/graph/node.rs`), which the edge tests that supersede a run mid-poll cover (kept mutation E5).
   A third, `delete !` in `end_poll`, sends a first poll's end through `after_poll` and `finalize` instead of
   `end_first_poll`, which does both in one lock section and stands aside for any run they must treat otherwise; no
   test tells the two routes apart, and their equivalence rests on reading the code, so it stays listed here.

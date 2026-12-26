@@ -7,6 +7,7 @@ use std::sync::Arc;
 
 use crate::NodeValue;
 use crate::api::handle::{HandlePart, NodeHandle};
+use crate::api::options::Equals;
 use crate::engine::graph::ids::NodeId;
 use crate::engine::graph::node::{AnyNode, NodeRef, TypedNodeRef};
 use crate::engine::graph::outputs::OutputCell;
@@ -68,6 +69,14 @@ impl<K: NodeValue> ValueLocation<K> {
             ValueLocation::Output(host, cell) => {
                 NodeHandle { node: host.clone(), output_index: Some(cell.index), part: HandlePart::Value }
             }
+        }
+    }
+
+    /// The node's comparator, copied, if it has one; none for an output, whose cell compares by its own.
+    pub(crate) fn comparator(&self) -> Option<Equals<K>> {
+        match self {
+            ValueLocation::Node(node) => node.comparator(),
+            ValueLocation::Output(..) => None,
         }
     }
 

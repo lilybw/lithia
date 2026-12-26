@@ -17,7 +17,7 @@ use crate::engine::graph::ids::{AtomicBitsCell, NodeId, RunId, Stamp};
 use crate::engine::graph::keyed::{self, KeyedSet};
 use crate::engine::graph::lineage::Lineage;
 use crate::engine::graph::node::{AnyNode, Children, NodeRef, Readers, WeakNodeRef};
-use crate::engine::graph::propagation_window::{PropagationWindow, PropagationWindows};
+use crate::engine::graph::propagation_window::PropagationWindows;
 use crate::engine::graph::scheduling::entries::{OpenEntriesByPropagationWindow, OpenEntry, RunReason};
 use crate::engine::graph::scheduling::run_slot::{RunSlot, ServedList, ServedPropagationWindow};
 use crate::engine::graph::scheduling::subscribers::Subscribers;
@@ -27,7 +27,8 @@ use crate::engine::sync::{Mutex, MutexGuard};
 
 /// What a node is scheduled by: its scheduling lock and state, its current run and the lock its writers take.
 pub(crate) struct Scheduling {
-    /// Id of the current run; stale items are discarded.
+    /// Id of the current run; stale items are discarded. A run start moves it, but an async source's block has its run's
+    /// id from when it is brought: there only `BlockAndComparator::replace` moves it, with the block.
     pub(crate) current_run: AtomicBitsCell<RunId>,
     /// Its scheduling lock (spec §11.4 step 1).
     pub(crate) state: Mutex<SchedulingState>,
@@ -38,11 +39,11 @@ pub(crate) struct Scheduling {
 }
 
 impl Scheduling {
-    /// A new node's, with a run state if it has a body.
+    /// A new node's, with a run state if it has a body, its run id `run`.
     #[inline]
-    pub(crate) fn new(has_body: bool) -> Scheduling {
+    pub(crate) fn new(has_body: bool, run: RunId) -> Scheduling {
         Scheduling {
-            current_run: AtomicBitsCell::new(RunId::NONE),
+            current_run: AtomicBitsCell::new(run),
             state: Mutex::new(SchedulingState::new(has_body)),
             write_lock: Mutex::new(()),
             last_run_was_slow: SlowRunHint::default(),
@@ -136,8 +137,8 @@ impl RunSchedule {
     }
 }
 
-/// What a creator's runs created and hold, and the propagation windows a cut writer's next run leaves alone (spec §7.4,
-/// §10.1).
+/// What a creator's runs created and hold, and the propagation windows a cut derived writer's next run leaves alone
+/// (spec §7.4, §10.1).
 #[derive(Default)]
 pub(crate) struct CreatorState {
     /// The generation: nodes the runs created without a key, held until the next run is decided.
@@ -150,54 +151,9 @@ pub(crate) struct CreatorState {
     pub(crate) root_lineage: Option<Arc<Lineage>>,
     /// Nodes this node created that wait for it to decide them before they run.
     pub(crate) awaiting_creator_decision: Vec<(NodeId, WeakNodeRef)>,
-    /// What a cut writer's rerun leaves alone, for the one run it is meant for (spec §7.4).
-    pub(crate) cut_rerun_windows: CutRerunWindows,
-}
-
-/// Propagation windows whose writes by a node's lineage its cut rerun leaves alone, read when that run starts, so
-/// writes recorded after the cut count (spec §7.4); they are the run's that follows run `after`, and no other's.
-#[derive(Default)]
-pub(crate) struct CutRerunWindows {
-    windows: PropagationWindows,
-    /// The node's run id when the windows were left: a start, a write or a keyed refresh moves it (spec §8). None
-    /// once the rerun they were left for was settled without a run, as its node's parents failed it (spec §9.2).
-    after: Option<RunId>,
-}
-
-impl CutRerunWindows {
-    /// Leaves `window` for the run that follows `after`, the node's run id now; the windows of a run that never
-    /// came, as a block a write or a refresh overtook, for the caller to drop unlocked.
-    #[must_use = "windows drop once the scheduling lock is released"]
-    pub(crate) fn leave(&mut self, window: Arc<PropagationWindow>, after: RunId) -> PropagationWindows {
-        let overtaken: PropagationWindows = self.take_overtaken(after);
-        self.after = Some(after);
-        self.windows.push(window);
-        overtaken
-    }
-
-    /// Leaves the windows to no run: the rerun they were left for is settled without one. They drop where they are
-    /// next found, as those of a run a write overtook do.
-    pub(crate) fn leave_to_no_run(&mut self) {
-        self.after = None;
-    }
-
-    /// Takes the windows as run `id` starts, to drop unlocked; true if they are that run's, the one they were left for.
-    #[must_use = "windows drop once the scheduling lock is released"]
-    pub(crate) fn take_for(&mut self, id: RunId) -> (PropagationWindows, bool) {
-        (std::mem::take(&mut self.windows), self.after.is_some_and(|after: RunId| id.follows(after)))
-    }
-
-    /// Takes the windows if the node's run id, `current`, has moved since they were left: their run never comes.
-    #[must_use = "windows drop once the scheduling lock is released"]
-    fn take_overtaken(&mut self, current: RunId) -> PropagationWindows {
-        if self.after == Some(current) { Vec::new() } else { std::mem::take(&mut self.windows) }
-    }
-
-    /// Whether no window is left.
-    #[cfg(all(test, not(lithia_loom)))]
-    pub(crate) fn is_empty(&self) -> bool {
-        self.windows.is_empty()
-    }
+    /// Propagation windows whose writes by a derived node's lineage its cut rerun leaves alone, taken by the next run to
+    /// start: a block keeps its own (spec §7.4).
+    pub(crate) cut_rerun_windows: PropagationWindows,
 }
 
 /// Creations a creator let go of, by their place in the list a release appended them to; each takes back its

@@ -6,7 +6,6 @@
 
 use std::any::TypeId;
 use std::sync::Arc;
-use std::sync::atomic::Ordering;
 
 use tokio::runtime::Handle;
 
@@ -14,16 +13,13 @@ use crate::NodeValue;
 use crate::api::options::{Equals, Policies};
 use crate::engine::context;
 use crate::engine::graph::keyed::{CapturedComparisonInputs, KeyDetector, has_key};
-use crate::engine::graph::node::{AnyNode, BodyAndComparator, BodySlot, NodeRef, TypedNodeRef};
-use crate::engine::graph::parts::Edge;
-use crate::engine::graph::parts::KeyAndCapturedInputs;
+use crate::engine::graph::node::{AnyNode, NodeRef, TypedNodeRef};
+use crate::engine::graph::parts::{BodyPart, Edge, KeyAndCapturedInputs, ReplacedCode};
 use crate::engine::graph::place::ValueLocation;
 use crate::engine::graph::scheduling::{CreatorState, SchedulingLockGuard};
-use crate::engine::lifetime::handles::SharedLease;
 use crate::engine::lifetime::{drops, support};
 use crate::engine::protocol::{after_unlock, batch, lifecycle};
 use crate::engine::run::control::RunControl;
-use crate::engine::sync::MutexGuard;
 
 /// The creator of keyed creations made here: the node whose run is being polled, unless disposed.
 pub(crate) fn creator() -> Option<NodeRef> {
@@ -112,54 +108,38 @@ pub(crate) fn mark_decided<K: NodeValue>(node: &TypedNodeRef<K>) {
 }
 
 /// Hands a reclaimed node what the new creation brought: its comparator, a source node its value,
-/// a body its captures, then a rerun (spec §10.1, Keyed nodes). Counts the returned handle as an anchor.
-pub(crate) fn refresh<K: NodeValue>(
-    node: &TypedNodeRef<K>,
-    value: K,
-    body: BodySlot<K>,
+/// a body its code and captures, then a rerun (spec §10.1, Keyed nodes). Counts the returned handle as an anchor.
+pub(crate) fn refresh<Body: BodyPart>(
+    node: &TypedNodeRef<Body::Value>,
+    value: Body::Value,
+    code: Body::Code,
     inputs: CapturedComparisonInputs,
-    equals: Option<Equals<K>>,
-    lease: Option<SharedLease>,
+    equals: Option<Equals<Body::Value>>,
 ) {
     support::rise::add_anchors(node.as_node().lifetime(), 1, || -> NodeRef { node.clone() });
     let runtime: Option<&Handle> = node.as_node().identity().runtime();
     if let Some(old) = node.adopt_equals(equals) {
         old.release(runtime);
     }
-    if !node.has_body() {
+    if !Body::HAS_BODY {
         // A write the node's `equals` may still find equal; a ghost is left alone.
-        let _ = ValueLocation::Node(node.clone()).write(false, move |_: &K| value);
+        let _ = ValueLocation::Node(node.clone()).write(false, move |_: &Body::Value| value);
         inputs.release(runtime);
         return;
     }
-    let old: BodySlot<K> = match node.code() {
-        Some(code) => {
-            let mut code: MutexGuard<'_, BodyAndComparator<K>> = code.lock();
-            if node.as_node().is_async_source() {
-                // Overtakes the running block. Under the lock a run start takes its code and run id under, so a run
-                // that has the old block is overtaken, and one that takes the new block is not (spec §8).
-                node.as_node().scheduling().current_run.advance(Ordering::SeqCst);
-            }
-            std::mem::replace(&mut code.body, body)
-        }
-        None => body,
+    let Some(body) = node.as_node().body_as_any().downcast_ref::<Body>() else {
+        unreachable!("lithia: a node reclaimed at a site that makes another kind");
     };
+    let old: Body::Code = body.replace_code(&node.as_node().scheduling().current_run, code);
     let old_inputs: Option<CapturedComparisonInputs> = match node.keyed() {
         Some(keyed) => keyed.captured.lock().replace(inputs),
         None => Some(inputs),
     };
     let erased: NodeRef = node.clone();
-    if node.as_node().is_async_source() {
+    if node.is_async_source() {
         lifecycle::kill_overtaken_run(&erased);
-        // The old block stops: what it moved out counts from now on.
-        let old: Option<SharedLease> = match node.block() {
-            Some(block) => std::mem::replace(&mut *block.lease.lock(), lease),
-            None => lease,
-        };
-        if let Some(old) = old {
-            old.end();
-        }
     }
+    let old: Option<<Body::Code as ReplacedCode>::Dropped> = old.stop();
     // A run the node owes already, gated until now, runs the new body: no rerun is needed for it.
     let owed: bool = node.as_node().is_derived()
         && node

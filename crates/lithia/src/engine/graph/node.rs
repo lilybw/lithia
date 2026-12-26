@@ -21,24 +21,26 @@ use crate::access::sub_nodes::SubNode;
 use crate::api::options::Equals;
 use crate::engine::diag::Diagnostics;
 use crate::engine::exec::fast_path::BackToBackRuns;
+use crate::engine::graph::async_block::{AsyncBlock, BlockAndComparator};
 use crate::engine::graph::chain::Chain;
 use crate::engine::graph::identity::Identity;
-use crate::engine::graph::ids::{NodeId, Stamp};
+use crate::engine::graph::ids::{NodeId, RunId, Stamp};
 use crate::engine::graph::keyed::Key;
 use crate::engine::graph::landing::{CommitOrigin, Comparison, Displaced, DisplacedOwn, RunComparator, compare, land};
 use crate::engine::graph::lifetime::Lifetime;
 use crate::engine::graph::lineage::Lineage;
 use crate::engine::graph::outputs::AnyValue;
 use crate::engine::graph::parts::{
-    AsyncBlock, BodyPart, ChromaPart, Edge, InputEdges, InputsPart, KeyAndCapturedInputs, KeyedPart, NamedOutputs,
-    NoBody, NoInputs, NoOutputs, NotKeyed, OptionalPart, OutputsPart, WriteTargets, chroma,
+    BodyPart, ChromaPart, Edge, InputEdges, InputsPart, KeyAndCapturedInputs, KeyedPart, NamedOutputs, NoBody,
+    NoInputs, NoOutputs, NotKeyed, OptionalPart, OutputsPart, ReplacedCode, StartedRun, WriteTargets, chroma,
 };
+use crate::engine::graph::propagation_window::PropagationWindow;
 use crate::engine::graph::scheduling::{Scheduling, SchedulingLockGuard};
 use crate::engine::graph::visible_state::VisibleState;
 use crate::engine::run::control::RunControl;
 
 /// The record of any node: what every node shares, a field per domain, then one field per part of `node!`'s syntax and
-/// the two that follow from them (spec §4.5, §5). Its `Drop`, which frees it, is `lifetime::teardown`'s.
+/// the one that follows from its body (spec §4.5, §5). Its `Drop`, which frees it, is `lifetime::teardown`'s.
 // In the order written, so what every node shares, and its value, stand at the same place in each: `shared_fields!`.
 #[repr(C)]
 pub(crate) struct Node<Chroma: ChromaPart, Inputs: InputsPart, Outputs: OutputsPart, Body: BodyPart, Keyed: KeyedPart> {
@@ -47,13 +49,14 @@ pub(crate) struct Node<Chroma: ChromaPart, Inputs: InputsPart, Outputs: OutputsP
     pub(crate) scheduling: Scheduling,
     pub(crate) lifetime: Lifetime,
     pub(crate) diagnostics: Diagnostics,
-    /// Its value and comparator, and the code it runs, if it has a body.
+    /// Its value and comparator, and the code or the block it runs, if it has a body.
     pub(crate) body: Body,
     pub(crate) inputs: Inputs,
     pub(crate) outputs: Outputs,
     pub(crate) keyed: Keyed,
     pub(crate) write_targets: Body::WriteTargets,
-    pub(crate) block: Chroma::Block<Inputs>,
+    /// The body's chroma holds nothing: it says how the body runs.
+    pub(crate) chroma: PhantomData<Chroma>,
 }
 
 /// Strong, type-erased reference to a node.
@@ -95,20 +98,30 @@ pub(crate) type AsyncFn<K> = Arc<dyn Fn() -> BoxFut<Option<K>> + Send + Sync>;
 /// A node's code, once taken on disposal.
 pub(crate) type BodySlot<K> = Option<BodyCode<K>>;
 
-/// The code a node's body runs. The value it returns is its run's last item; one that emits its node's own value
-/// itself, as `emits_node` says, may return none (spec §3.6).
+/// The code a derived node's body runs. The value it returns is its run's last item; one that emits its node's own
+/// value itself, as `emits_node` says, may return none (spec §3.6).
 pub(crate) enum BodyCode<K: NodeValue> {
     /// A synchronous body.
     Sync { call: SyncFn<K>, emits_node: bool },
     /// An async body.
     Async { future: AsyncFn<K>, emits_node: bool },
-    /// An async source block that has not started; the run that starts it takes it (spec §8).
-    Once { block: BoxFut<Option<K>>, emits_node: bool },
 }
 
-/// What a node runs and compares with, behind one lock that a run start takes once (spec §11.4 step 1).
+// Written, as a derived one asks `K` to be `Clone`: each run of the node shares its code.
+impl<K: NodeValue> Clone for BodyCode<K> {
+    fn clone(&self) -> BodyCode<K> {
+        match self {
+            BodyCode::Sync { call, emits_node } => BodyCode::Sync { call: call.clone(), emits_node: *emits_node },
+            BodyCode::Async { future, emits_node } => {
+                BodyCode::Async { future: future.clone(), emits_node: *emits_node }
+            }
+        }
+    }
+}
+
+/// What a derived node runs and compares with, behind one lock that a run start takes once (spec §11.4 step 1).
 pub(crate) struct BodyAndComparator<K: NodeValue> {
-    /// Taken on disposal, and an async source block by its run or a write; a reclaiming creation replaces it.
+    /// Taken on disposal; a reclaiming creation replaces it.
     pub(crate) body: BodySlot<K>,
     /// Empty without `equals`; a reclaiming creation replaces it (spec §10.1, Keyed nodes).
     pub(crate) equals: Option<Equals<K>>,
@@ -212,8 +225,8 @@ pub(crate) trait AnyNode: only_the_record::IsTheNodeRecord + Send + Sync + Any {
     fn named_outputs(&self) -> Option<&NamedOutputs>;
     /// The nodes its body may write; none for a node without a body (spec §7.4).
     fn write_targets(&self) -> &[WeakNodeRef];
-    /// What an async source keeps of its block beside its code, for an async source alone.
-    fn block(&self) -> Option<&AsyncBlock>;
+    /// Whether it has an async body and no inputs: an async source, fed by its block (spec §8).
+    fn is_async_source(&self) -> bool;
     /// A keyed node's key and what a reclaiming creation is compared against (spec §10.1, Keyed nodes).
     fn keyed(&self) -> Option<&KeyAndCapturedInputs>;
     /// Whether its value type is `()`: it is an effect.
@@ -225,16 +238,19 @@ pub(crate) trait AnyNode: only_the_record::IsTheNodeRecord + Send + Sync + Any {
     fn run_here(&self, node: &NodeRef, weak: WeakNodeRef, passed_on: &mut BackToBackRuns);
     /// Whether it holds an async source block that has not started, and that no write has overtaken (spec §8).
     fn has_unstarted_block(&self) -> bool;
-    /// Calls `land` while its code and run id cannot be swapped: under its code's lock, where it has a body (spec §8).
-    fn while_code_is_held(&self, land: &mut dyn FnMut());
-    /// Its body, as `Any`: a node with a body's is a `BodyAndValue<K>`, which its runs reach.
+    /// `AsyncBlock::leave_alone` of an async source's block; false for any other node.
+    fn refused_block_leaves_alone(&self, refused: RunId, window: &Arc<PropagationWindow>) -> bool;
+    /// Calls `act` if `run` is its current run, whose items land, and keeps it so meanwhile: an async source's block is
+    /// held in place, and any other node's run id moves at a run start alone (spec §7.3 item 4, §8, §10.5).
+    fn while_run_is_current(&self, run: &RunControl, act: &mut dyn FnMut());
+    /// Its body, as `Any`: a `BodyAndValue<K>` or an `AsyncBlock<K>` for a node with a body, which a reclaim reaches.
     fn body_as_any(&self) -> &(dyn Any + Send + Sync);
     /// Compares `next`, emitted as its own value, with the current one by `equals`, its run's comparator (spec §6.4).
     fn compare_own(&self, next: &AnyValue, equals: &RunComparator) -> Comparison;
     /// Lands `next`, compared so, as an item of `run`, under the write lock; whether it changed the value, and what
     /// it displaced, to drop after the lock.
     fn land_own(&self, next: AnyValue, comparison: Comparison, run: &RunControl) -> (bool, DisplacedOwn);
-    /// Drops the value where the `disposed` option says so, and the code.
+    /// Drops the value where the `disposed` option says so, and stops the code: a block's lease ends.
     fn release_payload(&self);
     /// Puts itself, typed, into `slot` if `slot` is an `Option<TypedNodeRef<K>>` of its value type `K`; a keyed
     /// creation's reclaim recovers the value type so, whatever the node's parts.
@@ -248,8 +264,10 @@ pub(crate) trait TypedNode<K: NodeValue>: AnyNode {
     /// Takes a reclaiming creation's comparator if the node has one; returns what it replaced, or the new one
     /// unused (spec §10.1, Keyed nodes).
     fn adopt_equals(&self, equals: Option<Equals<K>>) -> Option<Equals<K>>;
-    /// Its code and comparator, behind the lock a run start takes once, for a node with a body.
-    fn code(&self) -> Option<&Mutex<BodyAndComparator<K>>>;
+    /// Its block, for an async source.
+    fn async_block(&self) -> Option<&AsyncBlock<K>>;
+    /// Starts a run of its body, which enters `Pending`: what the run takes, or `None` if nothing is left to run.
+    fn start(&self) -> Option<StartedRun<K>>;
 }
 
 impl dyn AnyNode {
@@ -265,10 +283,13 @@ impl dyn AnyNode {
         self.inputs().is_some()
     }
 
-    /// Whether it has an async body and no inputs: an async source, fed by its block (spec §8).
+    /// Whether `run` is its current run, whose items land: neither superseded, nor a block a write or a keyed refresh
+    /// replaced, nor a ghost's (spec §7.3 item 4, §8, §10.5).
     #[inline]
-    pub(crate) fn is_async_source(&self) -> bool {
-        self.block().is_some()
+    pub(crate) fn is_current(&self, run: &RunControl) -> bool {
+        !run.is_cancelled()
+            && self.scheduling().current_run.load(Ordering::SeqCst) == run.id()
+            && !self.visible_state().is_ghost()
     }
 
     /// Its parents, under their lock, for a node with inputs; `None` inside once disposal took them.
@@ -442,8 +463,8 @@ impl<Chroma: ChromaPart, Inputs: InputsPart, Outputs: OutputsPart, Body: BodyPar
     }
 
     #[inline]
-    fn block(&self) -> Option<&AsyncBlock> {
-        self.block.get()
+    fn is_async_source(&self) -> bool {
+        self.body.async_block().is_some()
     }
 
     #[inline]
@@ -465,15 +486,22 @@ impl<Chroma: ChromaPart, Inputs: InputsPart, Outputs: OutputsPart, Body: BodyPar
     }
 
     fn has_unstarted_block(&self) -> bool {
-        self.body.code().is_some_and(|code: &Mutex<BodyAndComparator<Body::Value>>| {
-            matches!(code.lock().body, Some(BodyCode::Once { .. }))
+        self.body.async_block().is_some_and(AsyncBlock::is_unstarted)
+    }
+
+    fn refused_block_leaves_alone(&self, refused: RunId, window: &Arc<PropagationWindow>) -> bool {
+        self.body.async_block().is_some_and(|block: &AsyncBlock<Body::Value>| -> bool {
+            block.leave_alone(&self.scheduling.current_run, refused, window)
         })
     }
 
-    fn while_code_is_held(&self, land: &mut dyn FnMut()) {
-        let _code: Option<MutexGuard<'_, BodyAndComparator<Body::Value>>> =
-            self.body.code().map(|code: &Mutex<BodyAndComparator<Body::Value>>| code.lock());
-        land();
+    fn while_run_is_current(&self, run: &RunControl, act: &mut dyn FnMut()) {
+        let _in_place: Option<MutexGuard<'_, BlockAndComparator<Body::Value>>> =
+            self.body.async_block().map(AsyncBlock::lock);
+        let node: &dyn AnyNode = self;
+        if node.is_current(run) {
+            act();
+        }
     }
 
     #[inline]
@@ -507,9 +535,8 @@ impl<Chroma: ChromaPart, Inputs: InputsPart, Outputs: OutputsPart, Body: BodyPar
         if fails && let Some(value) = self.body.value().replace(None) {
             crate::engine::lifetime::drops::drop_value(value, self.identity.runtime());
         }
-        let code: BodySlot<Body::Value> =
-            self.body.code().and_then(|code: &Mutex<BodyAndComparator<Body::Value>>| code.lock().body.take());
-        if let Some(code) = code {
+        let code: Body::Code = self.body.replace_code(&self.scheduling.current_run, Body::Code::default());
+        if let Some(code) = code.stop() {
             crate::engine::lifetime::drops::drop_later(code, self.identity.runtime());
         }
         if let Some(outputs) = self.outputs.get() {
@@ -540,8 +567,13 @@ impl<Chroma: ChromaPart, Inputs: InputsPart, Outputs: OutputsPart, Body: BodyPar
     }
 
     #[inline]
-    fn code(&self) -> Option<&Mutex<BodyAndComparator<Body::Value>>> {
-        self.body.code()
+    fn async_block(&self) -> Option<&AsyncBlock<Body::Value>> {
+        self.body.async_block()
+    }
+
+    #[inline]
+    fn start(&self) -> Option<StartedRun<Body::Value>> {
+        self.body.start(self)
     }
 }
 
@@ -582,7 +614,7 @@ mod tests {
     fn every_record_stays_within_the_allocators_cached_requests() {
         let records: [[(&str, usize); 4]; 4] = [
             every_shape!("plain source", chroma::Sync, NoInputs, NoBody<u64>),
-            every_shape!("async source", chroma::Async, NoInputs, BodyAndValue<u64>),
+            every_shape!("async source", chroma::Async, NoInputs, AsyncBlock<u64>),
             every_shape!("synchronous derived node", chroma::Sync, InputEdges, BodyAndValue<u64>),
             every_shape!("async derived node", chroma::Async, InputEdges, BodyAndValue<u64>),
         ];
@@ -636,14 +668,14 @@ mod tests {
                     shape: crate::api::options::Policies::new(),
                 },
                 visible_state: VisibleState::new(Body::HAS_BODY, SubNodeStamps::new(0, Body::HAS_BODY)),
-                scheduling: Scheduling::new(Body::HAS_BODY),
+                scheduling: Scheduling::new(Body::HAS_BODY, Body::RUN_AT_CREATION),
                 lifetime: Lifetime::new(
                     CreatedInRun { creator: None, lineage: None, held_by: Mutex::new(None) },
                     0,
                     false,
                 ),
                 diagnostics: Diagnostics::new(false),
-                body: Body::new(value, None, None),
+                body: Body::new(value, Body::Code::default(), None),
                 inputs: OptionalPart::made(|| InputEdges {
                     parents: Mutex::new(None),
                     edges: Box::new([]),
@@ -659,7 +691,7 @@ mod tests {
                     value_type: TypeId::of::<Body::Value>(),
                 }),
                 write_targets: OptionalPart::made(|| WriteTargets(Box::new([]))),
-                block: OptionalPart::made(|| AsyncBlock { lease: Mutex::new(None) }),
+                chroma: PhantomData,
             }
             .behind_a_handle()
         }
@@ -667,8 +699,8 @@ mod tests {
         fn check_forms<K: NodeValue + Copy + PartialEq + std::fmt::Debug>(value: K) {
             check(record::<chroma::Sync, NoInputs, NoOutputs, NoBody<K>, NotKeyed>(value), value);
             check(record::<chroma::Sync, NoInputs, NamedOutputs, NoBody<K>, KeyAndCapturedInputs>(value), value);
-            check(record::<chroma::Async, NoInputs, NoOutputs, BodyAndValue<K>, NotKeyed>(value), value);
-            check(record::<chroma::Async, NoInputs, NamedOutputs, BodyAndValue<K>, KeyAndCapturedInputs>(value), value);
+            check(record::<chroma::Async, NoInputs, NoOutputs, AsyncBlock<K>, NotKeyed>(value), value);
+            check(record::<chroma::Async, NoInputs, NamedOutputs, AsyncBlock<K>, KeyAndCapturedInputs>(value), value);
             check(record::<chroma::Sync, InputEdges, NoOutputs, BodyAndValue<K>, NotKeyed>(value), value);
             check(
                 record::<chroma::Sync, InputEdges, NamedOutputs, BodyAndValue<K>, KeyAndCapturedInputs>(value),
@@ -696,7 +728,7 @@ mod tests {
         );
         println!(
             "async source {} (+{arc})",
-            size_of::<Node<chroma::Async, NoInputs, NoOutputs, BodyAndValue<u64>, NotKeyed>>()
+            size_of::<Node<chroma::Async, NoInputs, NoOutputs, AsyncBlock<u64>, NotKeyed>>()
         );
         println!(
             "synchronous derived {} (+{arc})",
@@ -709,7 +741,7 @@ mod tests {
         println!("SchedulingState {}", size_of::<SchedulingState>());
         println!("RunSchedule {}", size_of::<RunSchedule>());
         println!("Inputs {}", size_of::<InputEdges>());
-        println!("AsyncBlock {}", size_of::<AsyncBlock>());
+        println!("AsyncBlock<u64> {}", size_of::<AsyncBlock<u64>>());
         println!("Identity {}", size_of::<Identity>());
         println!("VisibleState {}", size_of::<VisibleState>());
         println!("Scheduling {}", size_of::<Scheduling>());
@@ -733,8 +765,8 @@ mod tests {
             size_of::<Node<chroma::Sync, NoInputs, NoOutputs, NoBody<Big>, NotKeyed>>()
         );
         assert_eq!(
-            size_of::<Node<chroma::Async, NoInputs, NoOutputs, BodyAndValue<u64>, NotKeyed>>(),
-            size_of::<Node<chroma::Async, NoInputs, NoOutputs, BodyAndValue<Big>, NotKeyed>>()
+            size_of::<Node<chroma::Async, NoInputs, NoOutputs, AsyncBlock<u64>, NotKeyed>>(),
+            size_of::<Node<chroma::Async, NoInputs, NoOutputs, AsyncBlock<Big>, NotKeyed>>()
         );
         assert_eq!(
             size_of::<Node<chroma::Sync, InputEdges, NoOutputs, BodyAndValue<u64>, NotKeyed>>(),

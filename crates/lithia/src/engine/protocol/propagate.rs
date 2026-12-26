@@ -12,7 +12,7 @@ use crate::engine::diag::DiagnosticAfterUnlock;
 use crate::engine::graph::ids::{NodeId, PropagationWindowId, RunId, Stamp};
 use crate::engine::graph::node::{AnyNode, NodeRef, Parents, Readers};
 use crate::engine::graph::parts::Edge;
-use crate::engine::graph::propagation_window::{PropagationWindow, PropagationWindows};
+use crate::engine::graph::propagation_window::PropagationWindow;
 use crate::engine::graph::scheduling::entries::{OpenEntry, RunReason};
 use crate::engine::graph::scheduling::run_slot::{ServedList, ServedPropagationWindow, merge_served};
 use crate::engine::graph::scheduling::{RunSchedule, SchedulingLockGuard, SchedulingState};
@@ -32,7 +32,7 @@ pub(super) struct CutRerun {
     pub(super) node: crate::engine::graph::node::WeakNodeRef,
     pub(super) window: std::sync::Weak<PropagationWindow>,
     pub(super) writers: WriterSet,
-    /// The node's run id as it was cut: an async source's block is the one refused only while it has not moved.
+    /// The node's run id as it was cut, which names the block refused of an async source.
     pub(super) run_at_cut: RunId,
 }
 
@@ -97,17 +97,13 @@ pub(super) fn rerun_cut(rerun: CutRerun) {
     if node.visible_state().is_ghost() {
         return;
     }
-    let overtaken: PropagationWindows = {
-        let mut guard: SchedulingLockGuard<'_> = node.scheduling().lock();
-        let current: RunId = node.scheduling().current_run.load(Ordering::SeqCst);
+    if !node.is_async_source() {
+        node.scheduling().lock().creations_mut().cut_rerun_windows.push(parent.clone());
+    } else if !node.refused_block_leaves_alone(rerun.run_at_cut, &parent) {
         // A block runs once: one that started from another propagation window, or that a write or a keyed refresh
-        // overtook, has no rerun, and the block that replaced it is not the one refused (spec §8).
-        if node.is_async_source() && !(node.has_unstarted_block() && current == rerun.run_at_cut) {
-            return;
-        }
-        guard.creations_mut().cut_rerun_windows.leave(parent.clone(), current)
-    };
-    drop(overtaken);
+        // replaced, has no rerun, and the block in its place is not the one refused (spec §8).
+        return;
+    }
     let window: Arc<PropagationWindow> = PropagationWindow::child(&parent);
     let mut work: AfterUnlock = AfterUnlock::default();
     let held: bool = seed(&node, &window, &rerun.writers.without(Some(node.identity().writer)), Seed::Rerun, &mut work);
@@ -283,9 +279,9 @@ pub(super) fn whole_propagation_windows_wait(node: &dyn AnyNode, sched: &Schedul
 /// same causes is the same failure: the node keeps it, so its error's readers do not rerun and it is logged once.
 pub(super) fn fail_by_parents(node: &dyn AnyNode, sched: &mut SchedulingState, causes: Causes, work: &mut AfterUnlock) {
     // Its ready entries settle without a run, a cut rerun's among them: what that rerun was to leave alone is no later
-    // run's, and a derived node's run id, which moves only at a start, would not tell them apart (spec §7.4).
+    // run's (spec §7.4).
     if let Some(creations) = sched.creations.as_deref_mut() {
-        creations.cut_rerun_windows.leave_to_no_run();
+        work.cut_rerun_windows.append(&mut creations.cut_rerun_windows);
     }
     let same = |error: Arc<Failure>| -> bool {
         error.causes.len() == causes.len()

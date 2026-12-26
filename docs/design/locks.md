@@ -13,15 +13,16 @@ step 1 states the same order in prose; this table is the one to check a change a
 
 1. A lease's lock, then scheduling locks. Ending a lease holds its lock while the anchors it counts settle.
 2. A write lock, then scheduling locks. No thread takes a write lock while it holds a scheduling lock, and the
-   protocol takes one only around its own node's scheduling lock, where a panicking run fails its node or an
-   async source's run starts: otherwise only writes, publishes, disposal's ghost mark and settling inside an
-   `update`, `modify` or `equals` closure hold one.
+   protocol takes one only around its own node's scheduling lock, where a panicking run fails its node: otherwise
+   only writes, publishes, disposal's ghost mark and settling inside an `update`, `modify` or `equals` closure hold
+   one.
 3. Scheduling locks one at a time, except two cases, where a node takes a lock of a node with a smaller
    `NodeId` inside its own: a creation takes each parent's and its creator's (step 7), and a run start
    takes its creator's (spec §7.2, Creator order). Parents and creators have smaller ids (spec §5.1), so every
    nested pair runs from a larger id to a smaller one.
 4. Everything else is a leaf: nothing is locked inside it. The stabilization lock and a parent list take only the
-   error's lock inside them, itself a leaf, and the body and comparator lock only leaves, where an item lands.
+   error's lock inside them, itself a leaf, and the lock of an async source's block only leaves, where a write
+   succeeds or an item or a failure lands.
 
 No user code runs under a scheduling lock or a leaf. An `update`, `modify` or `equals` closure runs under its
 node's write lock, inside a closure guard that refuses writes; a read closure runs under the value cell's read
@@ -33,13 +34,14 @@ no lock of its node held, the lock of the stream's sender included.
 | Lock | Guards | Taken under | Takes inside | Leaf |
 | --- | --- | --- | --- | --- |
 | Lease (`lifetime::handles::SharedLease`) | the handles a `move` body took over, and whether the lease ended | nothing | scheduling locks, one at a time, while the anchors it ends settle | no |
-| Write lock (`Scheduling::write_lock`) | the order of commits to one node: a write, a publish, a ghost mark; a panicking run's failure and an async source's run start against its writes | a lease's lock, or nothing | the body and comparator lock (a source write's comparator, and the block it overtakes), the value cell, an output's cell and its comparator; the node's own scheduling lock (a panicking run's failure, an async source's run start); settling's scheduling locks inside a closure | no |
+| Write lock (`Scheduling::write_lock`) | the order of commits to one node: a write, a publish, a ghost mark, a panicking run's failure | a lease's lock, or nothing | the body and comparator lock or a block's (a source write's comparator, and the block it replaces), the value cell, an output's cell and its comparator; the node's own scheduling lock (a panicking run's failure); settling's scheduling locks inside a closure | no |
 | Scheduling lock (`Scheduling::state`) | entries, run slot and served propagation windows, last run's stamp, subscribers, generation and holdover, waves | a write lock, a lease's lock, or a larger node's scheduling lock (creation, run start) | a smaller node's scheduling lock (creation, run start), and the leaves below marked so | no |
 | Stabilization lock (`StampRecord::stabilized`) | the stabilized state's kind and the stabilized error (flicker suppression) | a scheduling lock, or nothing | the error's lock | no |
-| Body and comparator lock (`BodyAndValue::code`, a `BodyAndComparator`) | a node's body and comparator, which disposal and a keyed refresh replace, and the run id a run start and an async source's refresh move with them | nothing; a write lock (a source write reads the comparator and takes a block that has not started, and a run's item lands under it, so that no keyed refresh replaces its block between the item's check of its run and its landing); or a scheduling lock (a run start, a seed of an async source) | nothing where a run start copies both, or takes a block, and lets go; where an item lands, the value cell, an output's cell and the error's lock, each a leaf, and no user code: the comparators have run by then | no |
-| Value cell (`ArcCell`, or a `WordCell`'s sequence count) | a node's or an output's value and the stamp it takes | a write lock, with the body and comparator lock where an item lands, or nothing (a read) | nothing: held for a clone, a swap or a store of at most 1 KiB, and the stamp after it | yes |
+| Body and comparator lock (`BodyAndValue::code`, a `BodyAndComparator`; `NoBody::equals`) | a derived node's body and comparator, or a plain source's comparator, which disposal and a keyed refresh replace | nothing; a write lock (a source write's copy of the comparator); or a scheduling lock (a run start) | nothing: a run start copies both, enters `Pending`, moves the run id and lets go | yes |
+| Async source's block (`AsyncBlock::in_place`, a `BlockAndComparator`) | the block in place, which is its code until it starts, what it leaves alone and its lease; the comparator; and the node's run id, which names that block: `BlockAndComparator::replace` alone moves either | nothing (a keyed refresh, disposal, a cut rerun); a write lock (a write, which replaces the block and succeeds, and an item, which finds its run still the node's and lands); or a scheduling lock (a run start, a seed, a panicking run's failure) | where something lands, the value cell, an output's cell and the error's lock, each a leaf, and no user code: the comparators have run by then | no |
+| Value cell (`ArcCell`, or a `WordCell`'s sequence count) | a node's or an output's value and the stamp it takes | a write lock, with the lock of an async source's block where an item lands, or nothing (a read) | nothing: held for a clone, a swap or a store of at most 1 KiB, and the stamp after it | yes |
 | Output's comparator (`OutputComparator::ReleasedWhenFreed`) | an output's comparator that owns data, until its host-node is freed | a write lock (a comparison copies it), or nothing (a source host-node's creation, freeing) | nothing: held for a copy or a take; the comparator runs and drops once it is released | yes |
-| Error (`VisibleState::error`) | a node's error and the phase bit that says it holds one | the stabilization lock, a child's parent list, a scheduling lock, the body and comparator lock (an item's landing), or nothing | nothing | yes |
+| Error (`VisibleState::error`) | a node's error and the phase bit that says it holds one | the stabilization lock, a child's parent list, a scheduling lock, the lock of an async source's block (a write's success, an item's landing or a failure), or nothing | nothing | yes |
 | Parent list (`InputEdges::parents`) | the strong references to a node's parents, taken at teardown | its node's scheduling lock (deciding whether parents fail it or changed since its last run), or nothing | each parent's error | no |
 | Stream sender (`VisibleState::changes`, an output's `changes`) | the channel a node's or an output's value streams watch | nothing: a change wakes its streams once its node's write lock is released | nothing: a wake clones the sender under it and sends once it is released, so a waker that makes a stream or writes takes it freely | yes |
 | State and error watchers (`StampRecord::watchers`) | the channel the state and error streams watch | nothing: a stabilization wakes them once no scheduling lock is held | nothing: a wake clones the sender under it and sends once it is released | yes |
@@ -47,7 +49,6 @@ no lock of its node held, the lock of the stream's sender included.
 | Trial (`Lifetime::trial`) | the trial that claimed the node | a scheduling lock | nothing | yes |
 | Held by (`CreatedInRun::held_by`) | the creator that holds a created node | the creator's scheduling lock, or nothing | nothing | yes |
 | Writers (`Lifetime::writing_nodes`) | the writers that may write a node | the writer's scheduling lock, or nothing | nothing | yes |
-| A node's lease (`AsyncBlock::lease`) | the lease of an async source block's running block | nothing | nothing | yes |
 | Kept inputs (`KeyAndCapturedInputs::captured`) | what a keyed node's body last captured | nothing | nothing | yes |
 | Handed (`Trial::handed_candidates`) | the roots a later trial handed to an older one | nothing | nothing | yes |
 | Propagation window's writes (`PropagationWindow::writes`) | the writers and nodes a propagation window's batches wrote | nothing | nothing | yes |
