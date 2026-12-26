@@ -171,7 +171,7 @@ MCWaiting	736760	82	ci
 MCWaiting/30	17223	30	quick
 MCWaitingCycle/40	100843	40	quick
 MCWaitingEmit	28092	66	quick
-MCWaitingFramed	10470	77	quick
+MCWaitingFramed	90189	84	quick
 MCWaitingReflow	46010	73	ci
 MCWaitingReflow/40	6917	40	quick
 MCWhole	580831	70	ci

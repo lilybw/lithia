@@ -321,7 +321,7 @@ too. `CutsNeedCycles` runs on those and on every model with a body that writes o
 | `MCWaiting` | Three writes into an async node with a child, two deferred by the first: the last waits for a protected run. | 736 760 |
 | `MCWaitingEmit` | The same without the child, for polls that may emit: a run that suspended without an emit reruns once a later poll has emitted. | 28 092 |
 | `MCWaitingReflow` | A write into an async node defers a reflow of it, which waits for the run to end. | 46 010 |
-| `MCWaitingFramed` | An async node on a source and on a join of it with another, with writes to both: a run that took over only windows released before is in its first poll when a change comes, which it read or came too soon for, and `flush` waits for that poll. | 10 470 |
+| `MCWaitingFramed` | An async node on a source and on a derived node of another, which a node beside it writes as the first changes: a run that took over only windows released before is in its first poll when the derived node's change comes, which it read or came too soon for, and `flush` waits for that poll. | 90 189 |
 | `MCWaitingCycle` | A write cycle between an async node, which writes its reader's source, and that reader, which reflows it: the reflow waits for the node's run, which ends, or a later write supersedes. | 100 843 to depth 40 |
 | `MCReflow` | A write to a source and a reflow of the async node below it: the node reruns, a run already under way is waited for, and the child sees the reflow as a change. | 220 005 |
 | `MCReflowSync` | The same with a synchronous middle node: a reflow reaching it while its run is in flight waits for that run, which ends at its first poll in one step and must start a follow-up run. | 12 135 |
