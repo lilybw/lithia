@@ -679,6 +679,7 @@ fn source_block(
     let sub_graph: TokenStream =
         if outputs.is_empty() { quote!(__lithia_host) } else { output_sub_graph(outputs, true, target) };
     let own: TokenStream = own_token(None, own.holds);
+    let has_outputs: bool = !outputs.is_empty();
     // A named type's source host-node holds `()`, which its body's value must be (spec §4.3).
     let unit: TokenStream = if target.is_named() { quote!(-> ()) } else { TokenStream::new() };
     Ok(quote! {{
@@ -692,7 +693,7 @@ fn source_block(
             let __lithia_chroma = #chroma;
             let __lithia_end = #end;
             let __lithia_start = #start;
-            #lithia::__private::source_block(
+            __lithia_chroma.__lithia_source_block::<#has_outputs, _>(
                 &__LITHIA_SITE,
                 __lithia_start,
                 __lithia_returned.__lithia_ending_once(__lithia_body, __lithia_end, #out),

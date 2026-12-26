@@ -569,25 +569,31 @@ impl SomeAwaited {
     }
 }
 
-/// Creates a source node of a block that emits, running it now, a host-node where it has outputs. What the block hands
-/// over goes on in the node's task, and what it hands to it is `Pending` until it arrives; all else is there as this
-/// returns (spec §3.1, §3.6, §3.7 rule 4).
-#[doc(hidden)]
-#[inline(never)]
-pub fn source_block<K: NodeValue>(
+/// What a source node's block left as it ran, in the call that makes the node.
+struct BlockThatRan<K: NodeValue> {
+    /// The node's own value, or what it starts with.
+    own: K,
+    outputs: OutputCells,
+    options: Options<K>,
+    run: RunOfBody,
+    /// What it handed over.
+    handed: HandedValues,
+}
+
+/// Runs a source node's block, whose emits compare and land in cells until the node exists (spec §3.6, §3.7 rule 4).
+fn run_block<K: NodeValue>(
     site: &'static Site,
     start: OwnValueStart<K>,
     block: impl FnOnce() -> Option<K>,
     options: Options<K>,
     default_comparator: PickDefaultComparator<K>,
     outputs: impl FnOnce() -> Vec<OutputDecl>,
-) -> SourceHandle<K> {
+) -> BlockThatRan<K> {
     let options: Options<K> = options.or_implicit(default_comparator);
     let (start, always_emitted): (Option<K>, bool) = match start {
         OwnValueStart::EmittedOnEveryPath => (None, true),
         OwnValueStart::Given(value) => (Some(value), false),
     };
-    // An output's cell until the node exists: the emits compare and land there as an output's do.
     let own: Arc<OutputCell<K>> = Arc::new(OutputCell::new(0, start, always_emitted, options.equals.clone()));
     let outputs: OutputCells = outputs_of(outputs());
     let (run, handed): (RunOfBody, HandedValues) = {
@@ -601,20 +607,65 @@ pub fn source_block<K: NodeValue>(
     let Some(own) = own.take_value() else {
         unreachable!("lithia: a source node's block emitted no value for it, and it was given none")
     };
-    if handed.is_empty() {
-        return if outputs.is_empty() {
-            source(site, own, options, default_comparator)
-        } else {
+    BlockThatRan { own, outputs, options, run, handed }
+}
+
+impl AllThere {
+    /// Creates a source node of a block that emits and hands nothing over, running it now, a host-node where it
+    /// `HAS_OUTPUTS`: all is there as this returns (spec §3.1, §3.6).
+    #[inline]
+    pub fn __lithia_source_block<const HAS_OUTPUTS: bool, K: NodeValue>(
+        self,
+        site: &'static Site,
+        start: OwnValueStart<K>,
+        block: impl FnOnce() -> Option<K>,
+        options: Options<K>,
+        default_comparator: PickDefaultComparator<K>,
+        outputs: impl FnOnce() -> Vec<OutputDecl>,
+    ) -> SourceHandle<K> {
+        let BlockThatRan { own, outputs, options, .. }: BlockThatRan<K> =
+            run_block(site, start, block, options, default_comparator, outputs);
+        // Known as the code is compiled, so only one of the two is.
+        if const { HAS_OUTPUTS } {
             source_host_node(site, own, outputs, options, default_comparator)
-        };
+        } else {
+            source(site, own, options, default_comparator)
+        }
     }
+}
+
+impl SomeAwaited {
+    /// Creates a source node of a block that emits, running it now, a host-node where it `HAS_OUTPUTS`. What the block
+    /// hands over goes on in the node's task, and what it hands it to is `Pending` until it arrives; all else is there as
+    /// this returns (spec §3.1, §3.6, §3.7 rule 4).
+    #[inline]
+    pub fn __lithia_source_block<const HAS_OUTPUTS: bool, K: NodeValue>(
+        self,
+        site: &'static Site,
+        start: OwnValueStart<K>,
+        block: impl FnOnce() -> Option<K>,
+        options: Options<K>,
+        default_comparator: PickDefaultComparator<K>,
+        outputs: impl FnOnce() -> Vec<OutputDecl>,
+    ) -> SourceHandle<K> {
+        let ran: BlockThatRan<K> = run_block(site, start, block, options, default_comparator, outputs);
+        source_of_block_that_awaits::<HAS_OUTPUTS, K>(site, ran, default_comparator)
+    }
+}
+
+/// The source node of a block that ran and may have handed values over, which its run awaits.
+fn source_of_block_that_awaits<const HAS_OUTPUTS: bool, K: NodeValue>(
+    site: &'static Site,
+    BlockThatRan { own, outputs, options, run, handed }: BlockThatRan<K>,
+    default_comparator: PickDefaultComparator<K>,
+) -> SourceHandle<K> {
     let own_awaited: bool = handed.await_own();
     let rest: AwaitingHanded<std::future::Pending<Option<K>>> =
         AwaitingHanded { body: None, handed, started: Some(run), went_on: false };
     let code: BodyCode<K> = BodyCode::Once { block: Box::pin(rest), emits_node: true };
     let captured: Captured = Captured::default();
-    let node: SourceHandle<K> = if outputs.is_empty() {
-        source_node::<K, chroma::Async, NoOutputs, BodyAndValue<K>, _>(
+    let node: SourceHandle<K> = if const { HAS_OUTPUTS } {
+        source_node::<K, chroma::Async, NamedOutputs, BodyAndValue<K>, _>(
             site,
             &captured,
             own,
@@ -624,7 +675,7 @@ pub fn source_block<K: NodeValue>(
             outputs,
         )
     } else {
-        source_node::<K, chroma::Async, NamedOutputs, BodyAndValue<K>, _>(
+        source_node::<K, chroma::Async, NoOutputs, BodyAndValue<K>, _>(
             site,
             &captured,
             own,
