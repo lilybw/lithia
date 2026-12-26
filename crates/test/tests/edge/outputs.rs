@@ -50,7 +50,7 @@ async fn a_reader_of_the_node_and_an_output_sees_each_run_whole() {
 async fn a_superseded_runs_emits_are_discarded() {
     let n: SourceHandle<u32> = node!(0);
     let gate: Arc<Notify> = Arc::new(Notify::new());
-    let b = node!(async |n| (out { init: 0u32 }) {
+    let b = node!(async |n| (out: u32) {
         let v: u32 = *n.get();
         if v == 1 {
             gate.notified().await;
@@ -74,7 +74,7 @@ async fn a_superseded_runs_emits_are_discarded() {
 async fn an_async_body_publishes_each_emit_as_a_yield_would() {
     let (tx, mut rx): (tokio::sync::mpsc::UnboundedSender<u32>, tokio::sync::mpsc::UnboundedReceiver<u32>) =
         tokio::sync::mpsc::unbounded_channel();
-    let fed = node!((last { init: 0u32 }) async move {
+    let fed = node!((last: u32) async move {
         while let Some(v) = rx.recv().await {
             emit { last: v };
         }
@@ -164,7 +164,7 @@ async fn outputs_share_their_nodes_state() {
 #[lithia::test]
 async fn a_write_after_creation_replaces_the_creation_emit() {
     // The creation run is part of no batch: its emits are the outputs' first values (spec §3.7 rule 4).
-    let s = node!((x { init: 0u32 }) { emit { x: 1 } });
+    let s = node!((x: u32) { emit { x: 1 } });
     s.x.set(5);
     lithia::flush().await;
     assert_eq!(*s.x.get(), 5);
@@ -172,7 +172,7 @@ async fn a_write_after_creation_replaces_the_creation_emit() {
 
 #[lithia::test]
 async fn a_source_output_offers_the_views_a_source_node_does() {
-    let s = node!((x { init: 0u32 }, label { init: String::new() }) {
+    let s = node!((x: u32, label: String) {
         emit { x: 1, label: "one".to_string() };
     });
     s.x.setter().set(2);
@@ -184,7 +184,7 @@ async fn a_source_output_offers_the_views_a_source_node_does() {
 async fn a_write_to_a_failed_output_clears_its_failure_and_leaves_its_host_nodes() {
     let (tx, mut rx): (tokio::sync::mpsc::UnboundedSender<u32>, tokio::sync::mpsc::UnboundedReceiver<u32>) =
         tokio::sync::mpsc::unbounded_channel();
-    let fed = node!((level { init: 0u32 }) async move {
+    let fed = node!((level: u32) async move {
         while let Some(v) = rx.recv().await {
             assert!(v != 0, "zero");
             emit { level: v };
@@ -203,7 +203,7 @@ async fn a_write_to_a_failed_output_clears_its_failure_and_leaves_its_host_nodes
 
 #[lithia::test]
 async fn every_output_has_a_change_stamp_of_its_own_however_many_there_are() {
-    let wide = node!((o0 { init: 0u32 }, o1 { init: 0u32 }, o2 { init: 0u32 }, o3 { init: 0u32 }, o4 { init: 0u32 }, o5 { init: 0u32 }, o6 { init: 0u32 }, o7 { init: 0u32 }, o8 { init: 0u32 }, o9 { init: 0u32 }, o10 { init: 0u32 }, o11 { init: 0u32 }, o12 { init: 0u32 }, o13 { init: 0u32 }, o14 { init: 0u32 }, o15 { init: 0u32 }, o16 { init: 0u32 }, o17 { init: 0u32 }, o18 { init: 0u32 }, o19 { init: 0u32 }, o20 { init: 0u32 }, o21 { init: 0u32 }, o22 { init: 0u32 }, o23 { init: 0u32 }, o24 { init: 0u32 }, o25 { init: 0u32 }, o26 { init: 0u32 }, o27 { init: 0u32 }, o28 { init: 0u32 }, o29 { init: 0u32 }, o30 { init: 0u32 }, o31 { init: 0u32 }, o32 { init: 0u32 }, o33 { init: 0u32 }, o34 { init: 0u32 }, o35 { init: 0u32 }, o36 { init: 0u32 }, o37 { init: 0u32 }, o38 { init: 0u32 }, o39 { init: 0u32 }, o40 { init: 0u32 }, o41 { init: 0u32 }, o42 { init: 0u32 }, o43 { init: 0u32 }, o44 { init: 0u32 }, o45 { init: 0u32 }, o46 { init: 0u32 }, o47 { init: 0u32 }, o48 { init: 0u32 }, o49 { init: 0u32 }, o50 { init: 0u32 }, o51 { init: 0u32 }, o52 { init: 0u32 }, o53 { init: 0u32 }, o54 { init: 0u32 }, o55 { init: 0u32 }, o56 { init: 0u32 }, o57 { init: 0u32 }, o58 { init: 0u32 }, o59 { init: 0u32 }, o60 { init: 0u32 }, o61 { init: 0u32 }, o62 { init: 0u32 }, o63 { init: 0u32 }) {});
+    let wide = node!((o0: u32, o1: u32, o2: u32, o3: u32, o4: u32, o5: u32, o6: u32, o7: u32, o8: u32, o9: u32, o10: u32, o11: u32, o12: u32, o13: u32, o14: u32, o15: u32, o16: u32, o17: u32, o18: u32, o19: u32, o20: u32, o21: u32, o22: u32, o23: u32, o24: u32, o25: u32, o26: u32, o27: u32, o28: u32, o29: u32, o30: u32, o31: u32, o32: u32, o33: u32, o34: u32, o35: u32, o36: u32, o37: u32, o38: u32, o39: u32, o40: u32, o41: u32, o42: u32, o43: u32, o44: u32, o45: u32, o46: u32, o47: u32, o48: u32, o49: u32, o50: u32, o51: u32, o52: u32, o53: u32, o54: u32, o55: u32, o56: u32, o57: u32, o58: u32, o59: u32, o60: u32, o61: u32, o62: u32, o63: u32) {});
     let (low, high): (Arc<AtomicU32>, Arc<AtomicU32>) = (Arc::default(), Arc::default());
     let _low: DerivedHandle<u32> = node!(|wide.o5| {
         low.fetch_add(1, Ordering::SeqCst);
@@ -385,7 +385,7 @@ async fn a_reader_of_a_source_outputs_state_reruns_at_its_first_write() {
 async fn a_write_to_a_feeds_own_value_stops_it_though_it_emits_its_outputs_alone() {
     let (tx, mut rx): (tokio::sync::mpsc::UnboundedSender<u32>, tokio::sync::mpsc::UnboundedReceiver<u32>) =
         tokio::sync::mpsc::unbounded_channel();
-    let fed = node!((last { init: 0u32 }) async move {
+    let fed = node!((last: u32) async move {
         while let Some(v) = rx.recv().await {
             emit { last: v };
         }
@@ -403,7 +403,7 @@ async fn a_write_to_a_feeds_own_value_stops_it_though_it_emits_its_outputs_alone
 async fn emit_works_inside_select() {
     let (tx, mut rx): (tokio::sync::mpsc::UnboundedSender<u32>, tokio::sync::mpsc::UnboundedReceiver<u32>) =
         tokio::sync::mpsc::unbounded_channel();
-    let fed = node!((last { init: 0u32 }) async move {
+    let fed = node!((last: u32) async move {
         loop {
             tokio::select! {
                 Some(v) = rx.recv() => { emit { last: v } }
@@ -426,7 +426,7 @@ async fn emit_works_inside_select() {
 #[lithia::test]
 async fn the_later_of_two_emits_of_an_output_in_a_run_is_kept() {
     let n: SourceHandle<(u32, u32)> = node!((5, 5));
-    let b = node!(|n| (out { init: 0u32 }) {
+    let b = node!(|n| (out: u32) {
         let (first, then): (u32, u32) = *n.get();
         emit { out: first };
         emit { out: then };
@@ -454,7 +454,7 @@ async fn the_later_of_two_emits_of_an_output_in_a_run_is_kept() {
 #[lithia::test]
 async fn an_output_emitted_its_init_is_ready() {
     let n: SourceHandle<u32> = node!(0);
-    let b = node!(|n| (out { init: 0u32 }) {
+    let b = node!(|n| (out: u32) {
         let v: u32 = *n.get();
         if v < 10 {
             emit { out: v };
@@ -489,7 +489,7 @@ async fn an_emit_commits_when_made_so_a_write_after_it_is_kept() {
         })
     };
     let started: Arc<Notify> = go.clone();
-    let fed = node!((x { init: 0u32 }) async move {
+    let fed = node!((x: u32) async move {
         started.notified().await;
         emit { x: 1 }; // a write: it commits here, so the write below comes after it
         to_writer.send(()).unwrap();
@@ -530,7 +530,7 @@ async fn a_synchronous_bodys_emits_are_visible_one_by_one() {
 #[lithia::test]
 async fn an_emit_before_a_panic_lands_as_a_write_does() {
     let n: SourceHandle<u32> = node!(0);
-    let g = node!(|n| (out { init: 0u32 }) {
+    let g = node!(|n| (out: u32) {
         let v: u32 = *n.get();
         emit { out: v };
         assert!(v != 5, "five");
@@ -606,7 +606,7 @@ async fn a_sub_graphs_accessor_and_setter_are_views_of_its_own_nodes() {
     lithia::testing::settled(&low).await;
     assert_eq!(*low.get(), 7);
     // The setter view of a source host-node sets its host by its `node`, and reflows it, as the host's own setter does.
-    let made = node!((a { init: 0u32 }) {
+    let made = node!((a: u32) {
         emit { a: 1 };
         5u32
     });
@@ -621,7 +621,7 @@ async fn a_sub_graphs_accessor_and_setter_are_views_of_its_own_nodes() {
 #[lithia::test]
 async fn typed_outputs_and_fields_hold_their_types_and_run_as_untyped_ones() {
     let n: SourceHandle<u32> = node!(42);
-    let split = node!(|n| (pub low: u64 { init: 0 }, high: u8) {
+    let split = node!(|n| (pub low: u64, high: u8) {
         emit { low: u64::from(*n.get() % 10), high: 4 };
     });
     let rect = node!(pub w: u64 = 2, h: u64 = 3, area: u64 = |w, h| *w.get() * *h.get(), pub view: u64 = w.accessor());

@@ -48,14 +48,13 @@
                 } ;
                 let __lithia_chroma = :: lithia :: __private :: chroma_of ((__lithia_awaits_0 , __lithia_returned ) ) ;
                 let __lithia_end = :: lithia :: __private :: EndsWithNothing ;
-                let __lithia_start = __lithia_chroma . __lithia_start (__lithia_out_node , || :: lithia :: __private :: OwnValueStart :: EmittedOnEveryPath ) ;
+                let __lithia_start = :: lithia :: __private :: chroma_of ((__lithia_awaits_0 , __lithia_returned ) ) . __lithia_start (__lithia_out_node , || :: lithia :: __private :: OwnValueStart :: EmittedOnEveryPath ) ;
                 __lithia_chroma . __lithia_source_block :: < false , _ , _ > (& __LITHIA_SITE , __lithia_start , __lithia_returned . __lithia_ending_once (__lithia_body , __lithia_end , __lithia_out_node ) , :: lithia :: __private :: Options :: new (__lithia_shape ) . keyed (__lithia_reclaim , __lithia_key , __lithia_inputs ) , | __lithia_p : :: lithia :: __private :: DefaultComparator < _ > | {
                     # [allow (unused_imports ) ] use :: lithia :: __private :: {
                         ImplicitViaEq as _ , ImplicitViaNone as _
                     } ;
                     (&& __lithia_p ) . __lithia_implicit ()
                 } , || -> :: std :: vec :: Vec < :: lithia :: __private :: OutputDecl > {
-                    let __lithia_all_there : bool = __lithia_chroma . __lithia_all_there () ;
                     :: std :: vec ! []
                 } , )
             } ;

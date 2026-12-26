@@ -18,7 +18,7 @@ const FORMS: &[(&str, &str)] = &[
     ("struct literal in parentheses", "|n| (Point { x: *n.get(), y: 0 })"),
     ("an empty output list", "|n| () { *n.get() }"),
     ("an empty output list of a source", "() { 3 }"),
-    ("source outputs", "(out_a { init: 0 }, out_b) { emit { out_a: 3, out_b: 4 } }"),
+    ("source outputs", "(out_a: u64, out_b) { emit { out_a: 3, out_b: 4 } }"),
     ("async source outputs", "(x { init: 1 }) async { gate.notified().await; emit { x: 2 } }"),
     (
         "async move source outputs",
@@ -31,7 +31,7 @@ const FORMS: &[(&str, &str)] = &[
     ("renamed output dependency", "|rect.area as area| *area.get() * 2"),
     ("output and node dependencies", "|b, b.c, n| *b.get() + *b.c.get() + *n.get()"),
     ("typed outputs", "|n| (pub low: u32 { init: 0 }, high: u32, mid) { emit { low: 1, high: 2, mid: 3 } }"),
-    ("typed source outputs", "(pub(crate) x: u32 { init: 0 }, y: f32) { emit { x: 1, y: 2.0 } }"),
+    ("typed source outputs", "(pub(crate) x: u32, y: f32) { emit { x: 1, y: 2.0 } }"),
     ("typed async source outputs", "(pub x: u32 { init: 0 }) async { emit { x: 1 } }"),
     ("typed one output", "|n| pub next: u64 { emit { next: 1 } }"),
     ("typed fields", "pub w: u64 = 2, h: 3u64, pub(super) area: u64 = |w, h| *w.get() * *h.get()"),

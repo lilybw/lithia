@@ -66,7 +66,7 @@ async fn a_sub_graphs_node_has_everything_about_its_host_node() {
         emit { low: *n.get() % 10 };
         *n.get() * 10
     });
-    let source = node!((a { init: 0u32 }) {
+    let source = node!((a: u32) {
         emit { a: 1 };
         5u32
     });

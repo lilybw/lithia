@@ -1,0 +1,49 @@
+error[E0277]: `init` applies to derived nodes and async source nodes; a source node starts with its value
+ --> tests/compile_errors/options/init_on_emitted_output.rs:7:30
+  |
+7 |     let _ = node!((a { init: 0 }) { emit { a: 1 } });
+  |             -----------------^----------------------
+  |             |                |
+  |             |                the block emits this value on every path, so it is there when the node is created
+  |             required by a bound introduced by this call
+  |
+  = help: the trait `lithia::__private::TakesInitBefore<lithia::__private::EndsWithItem>` is not implemented for `lithia::__private::AllThere`
+  = note: a future emitted, as `emit { node: load() }`, is awaited, and `init` is shown until its value is there
+help: `lithia::__private::AllThere` implements trait `lithia::__private::TakesInitBefore<End>`
+ --> $WORKSPACE/crates/lithia/src/expand/awaited.rs
+  |
+  | impl TakesInitBefore<EndsWithNothing> for AllThere {}
+  | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ `lithia::__private::TakesInitBefore<lithia::__private::EndsWithNothing>`
+...
+  | impl TakesInitBefore<EndsWithAnotherType> for AllThere {}
+  | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ `lithia::__private::TakesInitBefore<lithia::__private::EndsWithAnotherType>`
+note: required by a bound in `lithia::__private::given_init`
+ --> $WORKSPACE/crates/lithia/src/expand/awaited.rs
+  |
+  | pub fn given_init<K, Chroma: TakesInitBefore<End>, End>(_emitted: Chroma, _end: End, init: K) -> K {
+  |                              ^^^^^^^^^^^^^^^^^^^^ required by this bound in `given_init`
+
+error[E0277]: `init` applies to derived nodes and async source nodes; a source node starts with its value
+ --> tests/compile_errors/options/init_on_emitted_output.rs:9:35
+  |
+9 |     let _ = node!((a: u32 { init: 0 }, b: u32) { emit { a: 1, b: async { 2 }, node: async { 3 } } }, { init: 0 });
+  |             ----------------------^------------------------------------------------------------------------------
+  |             |                     |
+  |             |                     the block emits this value on every path, so it is there when the node is created
+  |             required by a bound introduced by this call
+  |
+  = help: the trait `lithia::__private::TakesInitBefore<lithia::__private::EndsWithItem>` is not implemented for `lithia::__private::AllThere`
+  = note: a future emitted, as `emit { node: load() }`, is awaited, and `init` is shown until its value is there
+help: `lithia::__private::AllThere` implements trait `lithia::__private::TakesInitBefore<End>`
+ --> $WORKSPACE/crates/lithia/src/expand/awaited.rs
+  |
+  | impl TakesInitBefore<EndsWithNothing> for AllThere {}
+  | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ `lithia::__private::TakesInitBefore<lithia::__private::EndsWithNothing>`
+...
+  | impl TakesInitBefore<EndsWithAnotherType> for AllThere {}
+  | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ `lithia::__private::TakesInitBefore<lithia::__private::EndsWithAnotherType>`
+note: required by a bound in `lithia::__private::given_init`
+ --> $WORKSPACE/crates/lithia/src/expand/awaited.rs
+  |
+  | pub fn given_init<K, Chroma: TakesInitBefore<End>, End>(_emitted: Chroma, _end: End, init: K) -> K {
+  |                              ^^^^^^^^^^^^^^^^^^^^ required by this bound in `given_init`

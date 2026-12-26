@@ -59,7 +59,7 @@ async fn a_sub_graph_and_its_sub_nodes_display_their_values() {
         emit { plus: *count.get() + 1 };
         format!("n{}", count.get())
     });
-    let source = node!((low { init: 0u32 }) {
+    let source = node!((low: u32) {
         emit { low: 7 };
         5u32
     });

@@ -29,7 +29,7 @@ async fn a_host_node_whose_input_never_pauses_reaches_its_readers() {
     let feed: SourceHandle<u32> = input.clone();
     let seen: Arc<AtomicU32> = Arc::default();
     let reached: Arc<AtomicU32> = seen.clone();
-    let host = node!(|input| (out: u32 { init: 0 }) {
+    let host = node!(|input| (out: u32) {
         let value: u32 = *input.get();
         if value < BOUND && count(reached) < 3 {
             write_from_outside(feed, value + 1);
@@ -56,7 +56,7 @@ async fn a_host_node_that_suspends_under_input_that_never_pauses_reaches_its_rea
     let feed: SourceHandle<u32> = input.clone();
     let seen: Arc<AtomicU32> = Arc::default();
     let reached: Arc<AtomicU32> = seen.clone();
-    let host = node!(async |input| (out: u32 { init: 0 }) {
+    let host = node!(async |input| (out: u32) {
         let value: u32 = *input.get();
         if value < BOUND && count(reached) < 3 {
             write_from_outside(feed, value + 1);
@@ -85,7 +85,7 @@ async fn a_run_that_took_over_lands_its_whole_poll_with_input_waiting() {
         let own: Arc<Mutex<Vec<DerivedHandle<u32>>>> = Arc::default();
         let found: Arc<Mutex<Vec<(u32, u32, u32)>>> = Arc::default();
         let (parts, starts) = (own.clone(), found.clone());
-        let host = node!(|input| (first: u32 { init: 0 }, then: u32 { init: 0 }) {
+        let host = node!(|input| (first: u32, then: u32) {
             let value: u32 = *input.get();
             if let [first, then] = parts.lock().unwrap().as_slice() {
                 starts.lock().unwrap().push((value, *first.get(), *then.get()));
@@ -149,7 +149,7 @@ fn a_reader_of_a_state_sees_ready_though_the_run_whose_item_ended_pending_was_su
     main.block_on(lithia::task::scope(async {
         let input: SourceHandle<u32> = node!(0);
         let feed: SourceHandle<u32> = input.clone();
-        let host = node!(|input| (out: u32 { init: 0 }) {
+        let host = node!(|input| (out: u32) {
             // Not emitted by every run, so equal to its `init`: an item, which ends `Pending` and changes no value.
             if *input.get() < 2 {
                 emit { out: 0 };
@@ -171,7 +171,7 @@ fn a_reader_of_a_state_sees_ready_though_the_run_that_stabilized_it_was_supersed
     main.block_on(lithia::task::scope(async {
         let input: SourceHandle<u32> = node!(0);
         let feed: SourceHandle<u32> = input.clone();
-        let host = node!(async |input| (out: u32 { init: 0 }) {
+        let host = node!(async |input| (out: u32) {
             emit { out: 0 };
             if *input.get() == 0 {
                 write_from_outside(feed, 1);
@@ -229,7 +229,7 @@ fn a_join_waits_for_a_run_in_flight_that_read_an_emit_before_its_poll_ended() {
         let input: SourceHandle<u32> = node!(0);
         let kick: SourceHandle<u32> = node!(0);
         let kicked: SourceHandle<u32> = kick.clone();
-        let host = node!(|input| (first: u32 { init: 0 }, then: u32 { init: 0 }) {
+        let host = node!(|input| (first: u32, then: u32) {
             let value: u32 = *input.get();
             emit { first: value };
             if value == 1 {
@@ -310,7 +310,7 @@ async fn an_emit_of_a_creation_run_inside_an_update_closure_panics() {
 async fn an_emit_whose_second_comparison_panics_has_written_the_first() {
     let n: SourceHandle<u32> = node!(1);
     let host = node!(|n| (
-        first: u32 { init: 0 },
+        first: u32,
         then: u32 { init: 0, equals: |old: &u32, new: &u32| { assert!(*new != 2, "two"); old == new } }
     ) {
         emit { first: *n.get(), then: *n.get() };

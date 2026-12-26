@@ -12,7 +12,7 @@ use lithia::{Readable, SourceHandle, node};
 /// A source host-node with one source output per field, every output's handle in field order.
 macro_rules! output_store {
     ($($f:ident),*) => {{
-        let store = node!(($($f { init: 0u64 }),*) {});
+        let store = node!(($($f: u64),*) {});
         let handles: Vec<SourceHandle<u64>> = vec![$(store.$f.clone()),*];
         handles
     }};

@@ -18,8 +18,8 @@ pub use crate::engine::graph::keyed::{CapturedComparisonInputs, KeyedChangeDetec
 pub use crate::engine::run::emit::{RunOfBody, run_of_this_body};
 pub use crate::expand::awaited::{
     AllThere, EmitAwaits, EmitsValue, EmittedCandidate, EmittedViaAwait, EmittedViaCall, EmittedViaCallAwait,
-    EmittedViaSameType, EmittedViaValue, ReturnedCandidate, ReturnedViaAwait, ReturnedViaSameType, ReturnedViaValue,
-    ReturnsValue, SomeAwaited, TakesInitBefore, chroma_of, derived_body, emit_value, given_init,
+    EmittedViaSameType, EmittedViaValue, NothingMore, ReturnedCandidate, ReturnedViaAwait, ReturnedViaSameType,
+    ReturnedViaValue, ReturnsValue, SomeAwaited, TakesInitBefore, chroma_of, derived_body, emit_value, given_init,
 };
 pub use crate::expand::capture::{Captured, Capturing, ReadOnly};
 pub use crate::expand::create::{derived, derived_async, move_dep, node_handle_of, output, source, source_async};

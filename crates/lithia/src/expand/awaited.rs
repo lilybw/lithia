@@ -304,6 +304,14 @@ impl<First: EmitChroma, More: ChromaOfEmits> ChromaOfEmits for (EmitAwaits<First
     type Chroma = First::Beside<More::Chroma>;
 }
 
+/// Ends the emits whose chroma is asked where no returned value does. `(awaits, NothingMore)`
+#[doc(hidden)]
+pub struct NothingMore;
+
+impl ChromaOfEmits for NothingMore {
+    type Chroma = AllThere;
+}
+
 /// The chroma `_emits` give the body.
 #[doc(hidden)]
 pub fn chroma_of<Emits: ChromaOfEmits>(_emits: Emits) -> Emits::Chroma {
@@ -624,13 +632,13 @@ fn first_value<K>(own: Option<K>) -> K {
     }
 }
 
-/// Whether a source node takes `init` whose own value has this chroma as its block runs and ends as `End` says: not where
-/// the value is surely there at once, as `init` could never be shown (spec §3.2, §3.7 rule 5).
+/// Whether a source node or an output takes `init`, its value of this chroma as the block runs and ending as `End` says:
+/// not where it is surely there at once, as `init` could never be shown (spec §3.2, §3.7 rule 5).
 #[doc(hidden)]
 #[diagnostic::on_unimplemented(
     message = "`init` applies to derived nodes and async source nodes; a source node starts with its value",
-    label = "this node's block emits its value on every path, so it is ready when the node is created",
-    note = "a future emitted to `node` is awaited, and the node shows `init` until then"
+    label = "the block emits this value on every path, so it is there when the node is created",
+    note = "a future emitted, as `emit {{ node: load() }}`, is awaited, and `init` is shown until its value is there"
 )]
 pub trait TakesInitBefore<End> {}
 
@@ -641,10 +649,10 @@ impl TakesInitBefore<EndsWithNothing> for AllThere {}
 // Refused already, for what it returns.
 impl TakesInitBefore<EndsWithAnotherType> for AllThere {}
 
-/// What a source node whose block emits starts with, given `init`, until its first value.
+/// What a source node or output whose block emits it starts with, given `init`, until its first value.
 #[doc(hidden)]
-pub fn given_init<K, Chroma: TakesInitBefore<End>, End>(_own: Chroma, _end: End, init: K) -> OwnValueStart<K> {
-    OwnValueStart::Given(init)
+pub fn given_init<K, Chroma: TakesInitBefore<End>, End>(_emitted: Chroma, _end: End, init: K) -> K {
+    init
 }
 
 impl AllThere {

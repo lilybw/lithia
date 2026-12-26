@@ -5,7 +5,7 @@
 
 use std::collections::HashSet;
 
-use proc_macro2::{Span, TokenStream};
+use proc_macro2::{Span, TokenStream, TokenTree};
 use quote::{ToTokens, format_ident, quote, quote_spanned};
 use syn::ext::IdentExt;
 use syn::visit::Visit;
@@ -52,10 +52,8 @@ pub(super) struct LowerEmit<'a> {
     no_node: Option<&'static str>,
     /// The tokens whose type is known: written, or fixed by an emit before.
     typed: HashSet<String>,
-    /// How many values say whether they are awaited, by `emit_awaits`.
-    pub(super) awaits: usize,
-    /// Those of them for the node's own value.
-    pub(super) own_awaits: Vec<usize>,
+    /// What each value that says whether it is awaited, by `emit_awaits`, is for: the token it writes through.
+    pub(super) awaits: Vec<Ident>,
     pub(super) errors: Option<syn::Error>,
 }
 
@@ -71,14 +69,18 @@ pub(super) fn awaits_tokens(count: usize) -> TokenStream {
     quote!(#(let #names = #lithia::__private::EmitAwaits::open();)*)
 }
 
-/// The chroma of the `emits` among a body's values and of what it returns, which `__lithia_returned` says.
-pub(super) fn chroma_of(emits: impl DoubleEndedIterator<Item = usize>) -> TokenStream {
+/// The chroma of the `emits` among a body's values and of `last`: what it returns, `__lithia_returned`, or nothing more.
+pub(super) fn chroma_of(emits: impl DoubleEndedIterator<Item = usize>, last: TokenStream) -> TokenStream {
     let lithia: TokenStream = crate::krate::lithia();
-    let emits: TokenStream = emits
-        .rev()
-        .map(emit_awaits)
-        .fold(quote!(__lithia_returned), |more: TokenStream, awaits: Ident| quote!((#awaits, #more)));
+    let emits: TokenStream =
+        emits.rev().map(emit_awaits).fold(last, |more: TokenStream, awaits: Ident| quote!((#awaits, #more)));
     quote!(#lithia::__private::chroma_of(#emits))
+}
+
+/// Those of `awaits`, by what each is for, that are for `token`.
+fn awaits_for<'a>(awaits: &'a [Ident], token: &Ident) -> impl DoubleEndedIterator<Item = usize> + 'a {
+    let token: Ident = token.clone();
+    awaits.iter().enumerate().filter(move |(_, of): &(usize, &Ident)| **of == token).map(|(at, _): (usize, &Ident)| at)
 }
 
 /// What the body `__lithia_body` returns, a future to await or any other value, beside the type `held` of its node
@@ -109,7 +111,7 @@ impl<'a> LowerEmit<'a> {
         if held {
             typed.insert(node_token().to_string());
         }
-        LowerEmit { outputs, no_node, typed, awaits: 0, own_awaits: Vec::new(), errors: None }
+        LowerEmit { outputs, no_node, typed, awaits: Vec::new(), errors: None }
     }
 
     /// The emit of `written` to what `token` writes: its type says whether it is called, handed over or written as it is,
@@ -152,11 +154,8 @@ impl<'a> LowerEmit<'a> {
             };
             (quote!(let __lithia_written = #written; #probes), value)
         };
-        let awaits: Ident = emit_awaits(self.awaits);
-        if *token == node_token() {
-            self.own_awaits.push(self.awaits);
-        }
-        self.awaits += 1;
+        let awaits: Ident = emit_awaits(self.awaits.len());
+        self.awaits.push(token.clone());
         let (lithia, run): (TokenStream, Ident) = (crate::krate::lithia_at(at), run_token());
         let emit: TokenStream = quote_spanned!(at=> #lithia::__private::emit_value(#run, __lithia_value));
         quote!({
@@ -415,12 +414,19 @@ pub(super) fn out_tokens(outputs: &[OutputSpec]) -> TokenStream {
     quote!(#(#tokens)*)
 }
 
-/// A closure making the outputs' declarations, called after the body's emits fix their types;
-/// `init_needed` unless the body runs at creation and emits the never-pending ones then.
-pub(super) fn declarations(outputs: &[OutputSpec], never: &HashSet<String>, init_needed: bool) -> TokenStream {
-    let lithia: TokenStream = crate::krate::lithia();
-    let decls: Vec<TokenStream> = declared(outputs, never, init_needed, None);
-    quote!(|| -> ::std::vec::Vec<#lithia::__private::OutputDecl> { ::std::vec![#(#decls),*] })
+/// When the body that feeds a node's outputs first runs, which decides what each output starts with.
+enum FirstRun<'a> {
+    /// Once the node is made: an output starts with its `init` or its type's default, and one emitted on every path is
+    /// never pending, where the body is synchronous, as the name given says if there is one.
+    Later(Option<&'a Ident>),
+    /// In the call that makes the node: one emitted on every path is there by then, unless its chroma here says that a
+    /// value of it is awaited.
+    InTheCall(&'a [TokenStream]),
+}
+
+/// A closure making the outputs' declarations, called after the body's emits fix their types.
+pub(super) fn declarations(outputs: &[OutputSpec], never: &HashSet<String>) -> TokenStream {
+    declarations_from(&declared(outputs, never, &FirstRun::Later(None)))
 }
 
 /// `declarations` for a derived body whose value's type decides whether it is async: the closure takes whether it
@@ -428,29 +434,18 @@ pub(super) fn declarations(outputs: &[OutputSpec], never: &HashSet<String>, init
 pub(super) fn declarations_by_kind(outputs: &[OutputSpec], never: &HashSet<String>) -> TokenStream {
     let lithia: TokenStream = crate::krate::lithia();
     let sync: Ident = Ident::new("__lithia_sync", proc_macro2::Span::call_site());
-    let decls: Vec<TokenStream> = declared(outputs, never, true, Some(&sync));
+    let decls: Vec<TokenStream> = declared(outputs, never, &FirstRun::Later(Some(&sync)));
     quote!(|#sync: bool| -> ::std::vec::Vec<#lithia::__private::OutputDecl> { ::std::vec![#(#decls),*] })
 }
 
-/// `declarations` for a source node's block whose emits say whether any is awaited, `__lithia_chroma`: only where none is
-/// has an output it emits on every path been written before it is read (spec §3.7 rule 5).
-fn declarations_by_chroma(outputs: &[OutputSpec], never: &HashSet<String>) -> TokenStream {
+/// The closure that makes the declarations `decls`.
+fn declarations_from(decls: &[TokenStream]) -> TokenStream {
     let lithia: TokenStream = crate::krate::lithia();
-    let all_there: Ident = Ident::new("__lithia_all_there", proc_macro2::Span::call_site());
-    let decls: Vec<TokenStream> = declared(outputs, never, false, Some(&all_there));
-    quote!(|| -> ::std::vec::Vec<#lithia::__private::OutputDecl> {
-        let #all_there: bool = __lithia_chroma.__lithia_all_there();
-        ::std::vec![#(#decls),*]
-    })
+    quote!(|| -> ::std::vec::Vec<#lithia::__private::OutputDecl> { ::std::vec![#(#decls),*] })
 }
 
-/// Each output's declaration; one the body emits on every path is never pending, where `sync` holds if given.
-fn declared(
-    outputs: &[OutputSpec],
-    never: &HashSet<String>,
-    init_needed: bool,
-    sync: Option<&Ident>,
-) -> Vec<TokenStream> {
+/// Each output's declaration, those `never` names emitted by the body on every path.
+fn declared(outputs: &[OutputSpec], never: &HashSet<String>, first_run: &FirstRun<'_>) -> Vec<TokenStream> {
     let lithia: TokenStream = crate::krate::lithia();
     outputs
         .iter()
@@ -458,19 +453,31 @@ fn declared(
         .map(|(index, output): (usize, &OutputSpec)| -> TokenStream {
             let token: Ident = out_token(index);
             let name: &Ident = &output.name;
-            let never_pending: bool = never.contains(&name.unraw().to_string());
-            let init: TokenStream = match (&output.init, never_pending && !init_needed) {
-                (Some(init), _) => {
-                    let init: TokenStream = typed_value(output.ty.as_ref(), init);
-                    quote!(::core::option::Option::Some(#init))
+            let emitted_on_every_path: bool = never.contains(&name.unraw().to_string());
+            let init: Option<TokenStream> =
+                output.init.as_ref().map(|init: &Expr| typed_value(output.ty.as_ref(), init));
+            let (init, never_pending): (TokenStream, TokenStream) = match first_run {
+                FirstRun::InTheCall(chromas) if emitted_on_every_path => {
+                    let chroma: &TokenStream = &chromas[index];
+                    let init: TokenStream = match (init, &output.init) {
+                        (Some(init), Some(written)) => {
+                            let init: TokenStream = given_init(chroma, true, &init, written);
+                            quote!(::core::option::Option::Some(#init))
+                        }
+                        _ => quote!(#chroma.__lithia_output_init(#token)),
+                    };
+                    (init, quote!(#chroma.__lithia_all_there()))
                 }
-                (None, true) if sync.is_some() => quote!(__lithia_chroma.__lithia_output_init(#token)),
-                (None, true) => quote!(::core::option::Option::None),
-                (None, false) => {
-                    let lithia: TokenStream = crate::krate::lithia_at(name.span());
-                    quote_spanned!(name.span()=>
-                        ::core::option::Option::Some(<_ as #lithia::__private::OutputDefault>::__lithia_output_init())
-                    )
+                _ => {
+                    let init: TokenStream = init.unwrap_or_else(|| {
+                        let lithia: TokenStream = crate::krate::lithia_at(name.span());
+                        quote_spanned!(name.span()=> <_ as #lithia::__private::OutputDefault>::__lithia_output_init())
+                    });
+                    let never_pending: TokenStream = match first_run {
+                        FirstRun::Later(Some(sync)) if emitted_on_every_path => quote!(#sync),
+                        _ => quote!(#emitted_on_every_path),
+                    };
+                    (quote_spanned!(name.span()=> ::core::option::Option::Some(#init)), never_pending)
                 }
             };
             let equals: TokenStream = match &output.equals {
@@ -481,10 +488,6 @@ fn declared(
                 quote!(#lithia::__private::no_implicit)
             } else {
                 implicit_comparator()
-            };
-            let never_pending: TokenStream = match (never_pending, sync) {
-                (true, Some(sync)) => quote!(#sync),
-                (never_pending, _) => quote!(#never_pending),
             };
             quote! {
                 #lithia::__private::output_decl(
@@ -497,6 +500,27 @@ fn declared(
             }
         })
         .collect()
+}
+
+/// The value `init`, `written` for the node or an output whose emits have the `chroma`: refused where one of them is
+/// surely there as the body has run, which is `always_emitted` or as `__lithia_end` says (spec §3.2, §3.7 rule 5).
+fn given_init(chroma: &TokenStream, always_emitted: bool, init: &TokenStream, written: &Expr) -> TokenStream {
+    let lithia: TokenStream = crate::krate::lithia();
+    let end: TokenStream = match always_emitted {
+        true => quote!(#lithia::__private::EndsWithItem),
+        false => quote!(__lithia_end),
+    };
+    // An error points at what this span has, the chroma for one that is refused.
+    let at: Span = syn::spanned::Spanned::span(written);
+    let chroma: TokenStream = chroma
+        .clone()
+        .into_iter()
+        .map(|mut token: TokenTree| -> TokenTree {
+            token.set_span(at);
+            token
+        })
+        .collect();
+    quote_spanned!(at=> #lithia::__private::given_init(#chroma, #end, #init))
 }
 
 /// The sub-graph of `__lithia_host`, whose sub-nodes `names`, of visibility `vis`, hold `values`: a struct
@@ -623,7 +647,7 @@ pub(super) fn expand_source_host(
         return source_block(outputs, body, &scan, site, own, chains, key, target);
     }
     let tokens: TokenStream = out_tokens(outputs);
-    let decls: TokenStream = declarations(outputs, &HashSet::new(), false);
+    let decls: TokenStream = declarations(outputs, &HashSet::new());
     if target.unit_host() {
         unit_tail(&mut body.stmts);
     }
@@ -661,7 +685,7 @@ fn source_block(
     let no_node: Option<&'static str> = target.is_named().then(|| diagnostics::emit_of_a_unit_host(true));
     let mut lower: LowerEmit<'_> = LowerEmit::new(outputs, own.holds.is_some(), no_node);
     lower.visit_block_mut(&mut body);
-    let (awaits, own_awaits): (usize, Vec<usize>) = (lower.awaits, lower.own_awaits);
+    let awaits: Vec<Ident> = lower.awaits;
     if let Some(errors) = lower.errors {
         return Err(errors);
     }
@@ -677,25 +701,29 @@ fn source_block(
         false => quote!(#lithia::__private::EndsWithItem),
     };
     let always_emitted: bool = never.contains("node") || !scan.node;
-    let start: TokenStream = match own.init {
-        Some(init) => {
-            // Taken unless the value is surely there as the block has run (spec §3.2, §3.7 rule 5).
-            let own_chroma: TokenStream = chroma_of(own_awaits.into_iter());
-            let end: TokenStream = match always_emitted {
-                true => quote!(#lithia::__private::EndsWithItem),
-                false => quote!(__lithia_end),
-            };
-            quote_spanned!(syn::spanned::Spanned::span(init)=> #lithia::__private::given_init(#own_chroma, #end, #init))
-        }
-        None => {
-            let start: TokenStream = start(always_emitted);
-            quote!(__lithia_chroma.__lithia_start(#out, || #start))
+    let returned: TokenStream = quote!(__lithia_returned);
+    let start: TokenStream = {
+        // The node's own value alone decides what it starts with.
+        let own_chroma: TokenStream = chroma_of(awaits_for(&awaits, &out), returned.clone());
+        match own.init {
+            Some(init) => {
+                let init: TokenStream = given_init(&own_chroma, always_emitted, &init.to_token_stream(), init);
+                quote!(#lithia::__private::OwnValueStart::Given(#init))
+            }
+            None => {
+                let start: TokenStream = start(always_emitted);
+                quote!(#own_chroma.__lithia_start(#out, || #start))
+            }
         }
     };
     let tokens: TokenStream = out_tokens(outputs);
-    let (marks, chroma): (TokenStream, TokenStream) = (awaits_tokens(awaits), chroma_of(0..awaits));
+    let (marks, chroma): (TokenStream, TokenStream) =
+        (awaits_tokens(awaits.len()), chroma_of(0..awaits.len(), returned));
     let returned: TokenStream = returned_kind(own.holds.is_some());
-    let decls: TokenStream = declarations_by_chroma(outputs, &never);
+    let chromas: Vec<TokenStream> = (0..outputs.len())
+        .map(|index: usize| chroma_of(awaits_for(&awaits, &out_token(index)), quote!(#lithia::__private::NothingMore)))
+        .collect();
+    let decls: TokenStream = declarations_from(&declared(outputs, &never, &FirstRun::InTheCall(&chromas)));
     let sub_graph: TokenStream =
         if outputs.is_empty() { quote!(__lithia_host) } else { output_sub_graph(outputs, true, target) };
     let own: TokenStream = own_token(None, own.holds);

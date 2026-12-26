@@ -20,7 +20,7 @@ async fn until(node: &impl Readable<Value = u32>, want: u32) {
 #[lithia::test]
 async fn case_cb_a_write_to_an_output_never_stops_the_body() {
     let (tx, mut rx): (mpsc::UnboundedSender<u32>, mpsc::UnboundedReceiver<u32>) = mpsc::unbounded_channel();
-    let meter = node!((level { init: 0u32 }, peak { init: 0u32 }) async move {
+    let meter = node!((level: u32, peak: u32) async move {
         let mut top: u32 = 0;
         while let Some(v) = rx.recv().await {
             top = top.max(v);
@@ -42,7 +42,7 @@ async fn case_cb_a_write_to_an_output_never_stops_the_body() {
     until(&meter.level, 6).await;
     until(&meter.peak, 6).await;
     assert_eq!((*meter.level.get(), *meter.peak.get()), (6, 6));
-    let created = node!((x { init: 0u32 }) { emit { x: 1 } });
+    let created = node!((x: u32) { emit { x: 1 } });
     created.x.set(5); // the creation run published before node! returned: the write replaces its emit
     lithia::flush().await;
     assert_eq!(*created.x.get(), 5);

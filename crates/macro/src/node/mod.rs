@@ -209,7 +209,7 @@ fn lower_emits_expr(body: &mut Expr, targets: &EmitTargets<'_>, key: Option<&Key
     }
     let mut lower: LowerEmit<'_> = LowerEmit::new(outputs.unwrap_or_default(), held, no_node);
     lower.visit_expr_mut(body);
-    let awaits: usize = lower.awaits;
+    let awaits: usize = lower.awaits.len();
     if let Some(errors) = lower.errors {
         return Err(errors);
     }

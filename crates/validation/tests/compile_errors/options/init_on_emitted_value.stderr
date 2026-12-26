@@ -1,11 +1,14 @@
 error[E0277]: `init` applies to derived nodes and async source nodes; a source node starts with its value
- --> tests/compile_errors/options/init_on_emitted_value.rs:7:13
+ --> tests/compile_errors/options/init_on_emitted_value.rs:7:49
   |
 7 |     let _ = node!({ emit { node: 1 } }, { init: 0 });
-  |             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ this node's block emits its value on every path, so it is ready when the node is created
+  |             ------------------------------------^---
+  |             |                                   |
+  |             |                                   the block emits this value on every path, so it is there when the node is created
+  |             required by a bound introduced by this call
   |
   = help: the trait `lithia::__private::TakesInitBefore<lithia::__private::EndsWithItem>` is not implemented for `lithia::__private::AllThere`
-  = note: a future emitted to `node` is awaited, and the node shows `init` until then
+  = note: a future emitted, as `emit { node: load() }`, is awaited, and `init` is shown until its value is there
 help: `lithia::__private::AllThere` implements trait `lithia::__private::TakesInitBefore<End>`
  --> $WORKSPACE/crates/lithia/src/expand/awaited.rs
   |
@@ -17,18 +20,20 @@ help: `lithia::__private::AllThere` implements trait `lithia::__private::TakesIn
 note: required by a bound in `lithia::__private::given_init`
  --> $WORKSPACE/crates/lithia/src/expand/awaited.rs
   |
-  | pub fn given_init<K, Chroma: TakesInitBefore<End>, End>(_own: Chroma, _end: End, init: K) -> OwnValueStart<K> {
+  | pub fn given_init<K, Chroma: TakesInitBefore<End>, End>(_emitted: Chroma, _end: End, init: K) -> K {
   |                              ^^^^^^^^^^^^^^^^^^^^ required by this bound in `given_init`
-  = note: this error originates in the macro `node` (in Nightly builds, run with -Z macro-backtrace for more info)
 
 error[E0277]: `init` applies to derived nodes and async source nodes; a source node starts with its value
- --> tests/compile_errors/options/init_on_emitted_value.rs:9:13
+ --> tests/compile_errors/options/init_on_emitted_value.rs:9:74
   |
 9 |     let _ = node!((a: u32) { emit { node: 1, a: async { 2 } } }, { init: 0 });
-  |             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ this node's block emits its value on every path, so it is ready when the node is created
+  |             -------------------------------------------------------------^---
+  |             |                                                            |
+  |             |                                                            the block emits this value on every path, so it is there when the node is created
+  |             required by a bound introduced by this call
   |
   = help: the trait `lithia::__private::TakesInitBefore<lithia::__private::EndsWithItem>` is not implemented for `lithia::__private::AllThere`
-  = note: a future emitted to `node` is awaited, and the node shows `init` until then
+  = note: a future emitted, as `emit { node: load() }`, is awaited, and `init` is shown until its value is there
 help: `lithia::__private::AllThere` implements trait `lithia::__private::TakesInitBefore<End>`
  --> $WORKSPACE/crates/lithia/src/expand/awaited.rs
   |
@@ -40,18 +45,20 @@ help: `lithia::__private::AllThere` implements trait `lithia::__private::TakesIn
 note: required by a bound in `lithia::__private::given_init`
  --> $WORKSPACE/crates/lithia/src/expand/awaited.rs
   |
-  | pub fn given_init<K, Chroma: TakesInitBefore<End>, End>(_own: Chroma, _end: End, init: K) -> OwnValueStart<K> {
+  | pub fn given_init<K, Chroma: TakesInitBefore<End>, End>(_emitted: Chroma, _end: End, init: K) -> K {
   |                              ^^^^^^^^^^^^^^^^^^^^ required by this bound in `given_init`
-  = note: this error originates in the macro `node` (in Nightly builds, run with -Z macro-backtrace for more info)
 
 error[E0277]: `init` applies to derived nodes and async source nodes; a source node starts with its value
-  --> tests/compile_errors/options/init_on_emitted_value.rs:10:13
+  --> tests/compile_errors/options/init_on_emitted_value.rs:10:58
    |
 10 |     let _ = node!((a: u32) { emit { a: 1 }; 2 }, { init: 0 });
-   |             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ this node's block emits its value on every path, so it is ready when the node is created
+   |             ---------------------------------------------^---
+   |             |                                            |
+   |             |                                            the block emits this value on every path, so it is there when the node is created
+   |             required by a bound introduced by this call
    |
    = help: the trait `lithia::__private::TakesInitBefore<lithia::__private::EndsWithItem>` is not implemented for `lithia::__private::AllThere`
-   = note: a future emitted to `node` is awaited, and the node shows `init` until then
+   = note: a future emitted, as `emit { node: load() }`, is awaited, and `init` is shown until its value is there
 help: `lithia::__private::AllThere` implements trait `lithia::__private::TakesInitBefore<End>`
   --> $WORKSPACE/crates/lithia/src/expand/awaited.rs
    |
@@ -63,6 +70,5 @@ help: `lithia::__private::AllThere` implements trait `lithia::__private::TakesIn
 note: required by a bound in `lithia::__private::given_init`
   --> $WORKSPACE/crates/lithia/src/expand/awaited.rs
    |
-   | pub fn given_init<K, Chroma: TakesInitBefore<End>, End>(_own: Chroma, _end: End, init: K) -> OwnValueStart<K> {
+   | pub fn given_init<K, Chroma: TakesInitBefore<End>, End>(_emitted: Chroma, _end: End, init: K) -> K {
    |                              ^^^^^^^^^^^^^^^^^^^^ required by this bound in `given_init`
-   = note: this error originates in the macro `node` (in Nightly builds, run with -Z macro-backtrace for more info)

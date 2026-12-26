@@ -38,7 +38,7 @@ async fn case_bs_an_output_reaches_its_readers_under_input_that_never_pauses() {
     let feed: SourceHandle<u32> = input.clone();
     let runs: Arc<AtomicU32> = Arc::default();
     let reached: Arc<AtomicU32> = runs.clone();
-    let host = node!(async |input| (out: u32 { init: 0 }) {
+    let host = node!(async |input| (out: u32) {
         let value: u32 = *input.get();
         // The next input comes from outside while every run is still before its first emit.
         if value < BOUND && reached.load(Ordering::SeqCst) < 3 {

@@ -92,7 +92,7 @@ async fn a_node_emit_beside_outputs_commits_with_them() {
 #[lithia::test]
 async fn a_node_emit_changes_no_output_and_an_outputs_emit_not_the_node() {
     let n: SourceHandle<u32> = node!(1);
-    let b = node!(|n| (odd { init: 0u32 }) {
+    let b = node!(|n| (odd: u32) {
         if n.get() % 2 == 1 {
             emit { odd: *n.get() };
         } else {
@@ -143,7 +143,7 @@ async fn a_node_emit_equal_to_the_value_changes_nothing() {
 #[lithia::test]
 async fn an_emit_whose_comparison_panics_leaves_what_it_wrote_before() {
     let n: SourceHandle<u32> = node!(1);
-    let at_node = node!(|n| (out: u32 { init: 0 }) {
+    let at_node = node!(|n| (out: u32) {
         emit { node: *n.get(), out: *n.get() };
     }, { init: 0, equals: |old: &u32, new: &u32| { assert!(*new != 2, "two"); old == new } });
     let at_output = node!(|n| (out: u32 { init: 0, equals: |old: &u32, new: &u32| { assert!(*new != 2, "two"); old == new } }) {

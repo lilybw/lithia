@@ -412,7 +412,7 @@ async fn an_emit_is_agnostic_to_the_chroma_of_its_value_in_every_body() {
 
 #[lithia::test]
 async fn an_output_declared_as_a_future_keeps_one() {
-    let host = node!((held: Ready<u32> { init: ready(0) }) { emit { held: ready(1) }; });
+    let host = node!((held: Ready<u32>) { emit { held: ready(1) }; });
     assert_eq!(*host.held.node.state().get(), State::Ready);
     let held: Ready<u32> = (*host.held.get()).clone();
     assert_eq!(held.await, 1);

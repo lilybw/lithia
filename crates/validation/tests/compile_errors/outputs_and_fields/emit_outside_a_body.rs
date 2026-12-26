@@ -5,6 +5,6 @@
 use lithia::node;
 
 fn main() {
-    let _b = node!((low { init: 0u32 }) { emit { low: 1 } });
+    let _b = node!((low: u32) { emit { low: 1 } });
     lithia::emit! { low: 2 };
 }

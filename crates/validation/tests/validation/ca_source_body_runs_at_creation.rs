@@ -15,7 +15,7 @@ static GATE: LazyLock<Notify> = LazyLock::new(Notify::new);
 
 #[lithia::test]
 async fn case_ca_a_source_body_runs_at_creation() {
-    let source = node!((a { init: 0u32 }, b { init: 7u32 }, c { init: 9u32 }) {
+    let source = node!((a: u32, b: u32, c { init: 9u32 }) {
         emit { a: 3, b: 4 };
     });
     assert_eq!((*source.a.get(), *source.b.get(), *source.c.get()), (3, 4, 9));

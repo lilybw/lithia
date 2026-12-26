@@ -112,7 +112,7 @@ pub(super) fn expand_async_source(
         let ty: Option<TokenStream> = (target.is_named() || never_completes(&block.block.stmts)).then(|| quote!(()));
         let future: TokenStream = typed_future(ty, quote!(async move { #rebind #body_tokens }));
         let tokens: TokenStream = out_tokens(outputs);
-        let decls: TokenStream = declarations(outputs, &HashSet::new(), true);
+        let decls: TokenStream = declarations(outputs, &HashSet::new());
         let sub_graph: TokenStream = output_sub_graph(outputs, true, target);
         quote! {
             #tokens

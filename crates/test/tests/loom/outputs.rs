@@ -48,7 +48,7 @@ fn racing_writes_to_two_outputs_run_each_reader_once() {
         let scope: ModelScope = ModelScope::new();
         let runs: Arc<(AtomicUsize, AtomicUsize)> = Default::default();
         let (s, first, second): (_, DerivedHandle<i32>, DerivedHandle<i32>) = scope.batch(|| {
-            let s = node!((x { init: 0i32 }, y { init: 0i32 }) { emit { x: 0, y: 0 } });
+            let s = node!((x: i32, y: i32) { emit { x: 0, y: 0 } });
             let counts: Arc<(AtomicUsize, AtomicUsize)> = runs.clone();
             let first: DerivedHandle<i32> = node!(|s.x| {
                 counts.0.fetch_add(1, Ordering::SeqCst);
@@ -92,7 +92,7 @@ fn a_write_to_an_output_races_its_feeds_emits() {
         let ended: Arc<AtomicBool> = Arc::new(AtomicBool::new(false));
         let (x, reader): (SourceHandle<i32>, DerivedHandle<i32>) = scope.batch(|| {
             let ends: Arc<AtomicBool> = ended.clone();
-            let fed = node!((x { init: 0i32 }) async move {
+            let fed = node!((x: i32) async move {
                 emit { x: 1 };
                 SuspendOnce(false).await;
                 emit { x: 2 };
@@ -169,7 +169,7 @@ fn a_write_to_an_output_read_as_it_lands_reaches_the_end_of_the_chain() {
         // Set until the first runs are done, so they do not wait.
         let started: Arc<AtomicBool> = Arc::new(AtomicBool::new(true));
         let (x, d): (SourceHandle<i32>, DerivedHandle<i32>) = scope.batch(|| {
-            let s = node!((x { init: 0i32 }) { emit { x: 0 } });
+            let s = node!((x: i32) { emit { x: 0 } });
             let started: Arc<AtomicBool> = started.clone();
             let c: DerivedHandle<i32> = node!(|s.x| {
                 // The run for `x = 1`, the first since the mark was cleared, waits to read `x = 2`.

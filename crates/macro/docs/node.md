@@ -89,7 +89,7 @@ let sums = node!(|count| (double, square) {
     emit { double: count.get() * 2, square: count.get() * count.get() };
 });
 let next = node!(|count| following { emit { following: count.get() + 1 } }); // one output
-let source = node!((out_a { init: 0 }, out_b) { emit { out_a: 3, out_b: 4 } }); // a source node's outputs
+let source = node!((out_a: u64, out_b) { emit { out_a: 3, out_b: 4 } }); // a source node's outputs
 let typed = node!(|count|: u32 (even: bool, odd: bool) { // its own type, then each output's
     emit { even: count.get() % 2 == 0, odd: count.get() % 2 == 1 };
     *count.get()

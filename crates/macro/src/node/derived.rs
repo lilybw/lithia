@@ -361,7 +361,7 @@ fn sync_call(
     match outputs {
         Some(outputs) => {
             let tokens: TokenStream = out_tokens(outputs);
-            let decls: TokenStream = declarations(outputs, &body.never, true);
+            let decls: TokenStream = declarations(outputs, &body.never);
             let sub_graph: TokenStream = output_sub_graph(outputs, false, target);
             quote! {
                 #tokens
@@ -427,7 +427,7 @@ fn emitting_call(
             true => returned_kind(holds.is_some()),
             false => quote!(#lithia::__private::ReturnsValue),
         };
-        let chroma: TokenStream = chroma_of(0..body.emits.awaits);
+        let chroma: TokenStream = chroma_of(0..body.emits.awaits, quote!(__lithia_returned));
         let end: TokenStream = match body.emits.node {
             true => returned_value_end(&stmts, &quote!(__lithia_returned.__lithia_target(&__lithia_body, #out))),
             false => quote!(#lithia::__private::EndsWithItem),
@@ -568,7 +568,7 @@ fn async_call(
         let future: TokenStream = typed_future(ty, quote!(async move { #unpacked #body_tokens }));
         let tokens: TokenStream = out_tokens(outputs);
         let marks: TokenStream = awaits_tokens(body.emits.awaits);
-        let decls: TokenStream = declarations(outputs, &HashSet::new(), true);
+        let decls: TokenStream = declarations(outputs, &HashSet::new());
         let sub_graph: TokenStream = output_sub_graph(outputs, false, target);
         return quote! {
             #tokens
