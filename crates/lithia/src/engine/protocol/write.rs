@@ -77,6 +77,8 @@ impl<K: NodeValue> ValueLocation<K> {
         }
         let _creations: ClosureCreations = ClosureCreations::new();
         let mut displaced: Displaced<K> = Displaced::default();
+        // Its node's comparator, copied: the last copy where a refresh replaces it meanwhile, so it drops below too.
+        let mut equals: Option<Equals<K>> = None;
         let change: Option<(Stamp, SubNodesChanged)> = {
             let _write: MutexGuard<'_, ()> = self.as_node().scheduling().write_lock.lock();
             if self.as_node().visible_state().is_ghost() {
@@ -91,8 +93,11 @@ impl<K: NodeValue> ValueLocation<K> {
             } else {
                 compute(&current)
             };
-            self.land(current, next, &mut displaced)
+            self.land(current, next, &mut equals, &mut displaced)
         };
+        if let Some(equals) = equals {
+            equals.release(self.as_node().identity().runtime());
+        }
         displaced.release(self.as_node().identity().runtime());
         if let Some((stamp, changed)) = change {
             self.announce(stamp, changed);
@@ -100,20 +105,26 @@ impl<K: NodeValue> ValueLocation<K> {
         Ok(())
     }
 
-    /// Lands `next` over `current` in the node's own value, unless its comparator finds them equal, or in the output's
-    /// cell; the change's stamp and the sub-nodes it changed, if any.
-    fn land(&self, current: Ref<K>, next: K, displaced: &mut Displaced<K>) -> Option<(Stamp, SubNodesChanged)> {
+    /// Lands `next` over `current` in the node's own value, unless its comparator, copied to `equals`, finds them equal,
+    /// or in the output's cell; the change's stamp and the sub-nodes it changed, if any.
+    fn land(
+        &self,
+        current: Ref<K>,
+        next: K,
+        equals: &mut Option<Equals<K>>,
+        displaced: &mut Displaced<K>,
+    ) -> Option<(Stamp, SubNodesChanged)> {
         // Under the write lock, stamped before any reader can see it (spec §11.4 step 5).
         match self {
             ValueLocation::Node(node) => {
                 // The comparator's operand; the commit lets go of it, so it may reuse the value's allocation.
-                let equals: Option<Equals<K>> = node.comparator();
+                *equals = node.comparator();
                 crate::engine::graph::landing::commit(
                     node.as_node(),
                     node.value(),
                     Some(current),
                     next,
-                    CommitOrigin::Write(node.code()),
+                    CommitOrigin::Write(node.async_block()),
                     equals.as_ref(),
                     displaced,
                 )
@@ -188,4 +199,74 @@ fn ghost_check(node: &dyn AnyNode) -> Result<(), DisposedError> {
         diag::ghost_read(node.identity().site, node.identity().shape.disposed);
     }
     Ok(())
+}
+
+#[cfg(all(test, not(lithia_loom)))]
+mod tests {
+    use super::*;
+    use crate::api::handle::SourceHandle;
+    use crate::api::options::{Options, Policies};
+    use crate::engine::fixtures::SITE;
+    use crate::engine::graph::node::{TypedNodeRef, WeakNodeRef, typed};
+    use crate::expand::options::DefaultComparator;
+    use std::sync::atomic::{AtomicU32, Ordering};
+    use std::sync::{Mutex as StdMutex, Weak};
+
+    /// What a comparator's closure owns: dropped, it notes whether its node's write lock is held.
+    struct NotesTheLock {
+        node: Arc<StdMutex<Option<WeakNodeRef>>>,
+        dropped: Arc<AtomicU32>,
+        dropped_locked: Arc<AtomicU32>,
+    }
+
+    impl Drop for NotesTheLock {
+        fn drop(&mut self) {
+            self.dropped.fetch_add(1, Ordering::SeqCst);
+            let node: Option<NodeRef> = self.node.lock().unwrap().as_ref().and_then(Weak::upgrade);
+            if node.is_some_and(|node: NodeRef| node.scheduling().write_lock.is_locked()) {
+                self.dropped_locked.fetch_add(1, Ordering::SeqCst);
+            }
+        }
+    }
+
+    /// Another thread's keyed refresh takes a node's comparator while a write compares with it: the write's copy is then
+    /// the last, and what its closure owns, whose drop may write the node, drops with the write lock released.
+    #[test]
+    fn a_comparator_replaced_while_a_write_compares_drops_once_the_write_lock_is_released() {
+        for panics in [false, true] {
+            let reached: Arc<StdMutex<Option<WeakNodeRef>>> = Arc::default();
+            let (dropped, dropped_locked): (Arc<AtomicU32>, Arc<AtomicU32>) = Default::default();
+            let owned: NotesTheLock = NotesTheLock {
+                node: reached.clone(),
+                dropped: dropped.clone(),
+                dropped_locked: dropped_locked.clone(),
+            };
+            let refreshed: Arc<StdMutex<Option<WeakNodeRef>>> = reached.clone();
+            let compare = move |_: &u32, _: &u32| -> bool {
+                let _owned: &NotesTheLock = &owned;
+                let node: Option<NodeRef> = refreshed.lock().unwrap().as_ref().and_then(Weak::upgrade);
+                let refresh = move || {
+                    let node: TypedNodeRef<u32> = typed(&node.expect("the node")).expect("a node of `u32`");
+                    let next: Equals<u32> = Equals::shared(|a: &u32, b: &u32| a == b);
+                    node.adopt_equals(Some(next)).expect("the comparator it had").release(None);
+                };
+                std::thread::spawn(refresh).join().unwrap();
+                assert!(!panics, "a comparator that panics");
+                false
+            };
+            let node: SourceHandle<u32> = crate::expand::create::source(
+                &SITE,
+                0,
+                Options::new(Policies::new()).equals(compare),
+                |_: DefaultComparator<u32>| None,
+            );
+            *reached.lock().unwrap() = Some(Arc::downgrade(&node.node.erased()));
+            let written: std::thread::Result<()> =
+                std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| node.set(1)));
+            assert_eq!(written.is_err(), panics);
+            assert_eq!(*node.get(), u32::from(!panics));
+            assert_eq!(dropped.load(Ordering::SeqCst), 1, "the write let go of the last copy");
+            assert_eq!(dropped_locked.load(Ordering::SeqCst), 0, "it dropped under the write lock");
+        }
+    }
 }

@@ -9,12 +9,11 @@ use tokio::runtime::Handle;
 
 use crate::api::options::Equals;
 use crate::engine::diag;
-use crate::engine::graph::node::{AnyNode, BodySlot, Node, NodeRef, Parents};
-use crate::engine::graph::parts::{AsyncBlock, BodyPart, ChromaPart, InputEdges, InputsPart, KeyedPart, OutputsPart};
+use crate::engine::graph::node::{AnyNode, Node, NodeRef, Parents};
+use crate::engine::graph::parts::{BodyPart, ChromaPart, InputEdges, InputsPart, KeyedPart, OutputsPart, ReplacedCode};
 use crate::engine::graph::propagation_window::PropagationWindowTokens;
 use crate::engine::graph::scheduling::{LetGo, SchedulingState};
 use crate::engine::lifetime::drops;
-use crate::engine::lifetime::handles::SharedLease;
 use crate::engine::lifetime::op::{self, Operation};
 use crate::engine::lifetime::support;
 
@@ -24,8 +23,7 @@ pub(crate) struct Detached {
     parents: Option<Parents>,
 }
 
-/// Takes the node off its scope's live count and its parents' subscriber lists, and ends the lease
-/// of the block that moved handles out, so they count before support is recomputed.
+/// Takes the node off its scope's live count and its parents' subscriber lists.
 pub(crate) fn detach(node: &dyn AnyNode) -> Detached {
     #[cfg(feature = "test-util")]
     if node.lifetime().counted.swap(false, Ordering::SeqCst) {
@@ -39,10 +37,6 @@ pub(crate) fn detach(node: &dyn AnyNode) -> Detached {
                 support::counts::check_unread(&**parent);
             }
         }
-    }
-    let lease: Option<SharedLease> = node.block().and_then(|block: &AsyncBlock| block.lease.lock().take());
-    if let Some(lease) = lease {
-        lease.end();
     }
     Detached { parents }
 }
@@ -131,7 +125,7 @@ impl<Chroma: ChromaPart, Inputs: InputsPart, Outputs: OutputsPart, Body: BodyPar
                 output.release_comparator(runtime.as_ref());
             }
         }
-        let (equals, code): (Option<Equals<Body::Value>>, BodySlot<Body::Value>) = self.body.take_all();
+        let (equals, code): (Option<Equals<Body::Value>>, Body::Code) = self.body.take_all();
         // Key, kept inputs and a closure comparator may carry user drop glue, which teardown never runs inline.
         if let Some(equals) = equals {
             equals.release(runtime.as_ref());
@@ -147,7 +141,8 @@ impl<Chroma: ChromaPart, Inputs: InputsPart, Outputs: OutputsPart, Body: BodyPar
         // The body last, which most nodes that need their runtime defer: it hands the handle on to its parcel. A
         // run holds a clone of it only during a poll, which holds the node too, so here it is the body's last
         // reference.
-        match code {
+        // A block's lease ends as it stops, so what it moved out counts before support is recomputed.
+        match code.stop() {
             Some(code) => drops::drop_later_taking(code, runtime),
             None => drop(runtime),
         }

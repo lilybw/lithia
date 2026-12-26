@@ -202,17 +202,8 @@ pub(crate) fn emit(written_in: RunOfBody, own: Option<AnyValue>, mut emits: Emit
     }
 }
 
-/// Whether `run` is still its node's current run, whose items land: asked under the node's write lock, which a write
-/// and a disposal hold, and under its code's lock, which a keyed refresh holds (spec §7.3 item 4, §8, §10.5).
-#[inline]
-fn is_current(node: &dyn AnyNode, run: &RunControl) -> bool {
-    !run.is_cancelled()
-        && node.scheduling().current_run.load(std::sync::atomic::Ordering::SeqCst) == run.id()
-        && !node.visible_state().is_ghost()
-}
-
 /// Makes one write of `items` of `run` to `node`: `compare` runs their comparators and `land` lands them, both under
-/// the node's write lock and `land` under its code's lock too. Neither runs once the run is no longer its node's
+/// the node's write lock and `land` with an async source's block held in place too. Neither runs once the run is no longer its node's
 /// current one, so a superseded run's items are discarded, and so are a block's that a keyed refresh replaced while
 /// they were compared; `None` then, with the items left to the caller (spec §7.3 item 4, §8).
 fn write_items<Items, Compared, Landed>(
@@ -223,16 +214,14 @@ fn write_items<Items, Compared, Landed>(
     land: impl FnOnce(&mut Items, Compared) -> Landed,
 ) -> Option<Landed> {
     let _write: MutexGuard<'_, ()> = node.scheduling().write_lock.lock();
-    if !is_current(node, run) {
+    if !node.is_current(run) {
         return None;
     }
     // Comparators are the user's code: they run with the write lock alone held.
     let mut compared_and_land = Some((compare(items), land));
     let mut landed: Option<Landed> = None;
-    node.while_code_is_held(&mut || {
-        if is_current(node, run)
-            && let Some((compared, land)) = compared_and_land.take()
-        {
+    node.while_run_is_current(run, &mut || {
+        if let Some((compared, land)) = compared_and_land.take() {
             landed = Some(land(items, compared));
         }
     });

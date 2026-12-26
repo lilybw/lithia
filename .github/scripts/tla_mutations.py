@@ -768,6 +768,34 @@ MUTATIONS: list[SpecMutation] = [
         r"              /\ inflt' = MarkIf(n, OutE(n))", r"              /\ inflt' = inflt",
         "MCReturnCounted", "LetGoSound",
     ),
+    # AsyncBlock: what replaces, starts and stops one block (spec 7.3 items 4 and 5, 7.4, 8).
+    SpecMutation(
+        "A1", "A refresh moves the run id with the block it brings", "AsyncBlock.tla",
+        r"Replace(Brought) /\ refresh'", r"block' = Brought /\ runs' = runs /\ refresh'",
+        "MCAsyncBlock", "LeavesItsOwn",
+        more=((lines("seeds' = brings", r"    /\ UNCHANGED <<runs, block, due,"),
+               lines("seeds' = brings", r"    /\ runs' = runs + 1 /\ UNCHANGED <<block, due,")),),
+    ),
+    SpecMutation(
+        "A2", "A write replaces the block, started or not", "AsyncBlock.tla",
+        r"\/ Replace(NoBlock) /\ value'", r"\/ Replace([block EXCEPT !.alone = {}]) /\ value'",
+        "MCAsyncBlock", "AtRest",
+    ),
+    SpecMutation(
+        "A3", "An item asks again whether its block is in place once it has compared", "AsyncBlock.tla",
+        "IF IsCurrent THEN value' = slot.id", "IF TRUE THEN value' = slot.id",
+        "MCAsyncBlock", "LandsInPlace",
+    ),
+    SpecMutation(
+        "A4", "A cut rerun is the refused block's alone", "AsyncBlock.tla",
+        r"IF block.code /\ runs = refused", "IF block.code",
+        "MCAsyncBlock", "LeavesItsOwn",
+    ),
+    SpecMutation(
+        "A5", "A write or a refresh stops only the block it replaced", "AsyncBlock.tla",
+        r'(slot.stage # "none" /\ slot.id # runs)', '(slot.stage # "none")',
+        "MCAsyncBlock", "AtRest",
+    ),
 ]
 
 

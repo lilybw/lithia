@@ -6,6 +6,7 @@
 # requests and nightly, in ci.yml. extended: in extended.yml, on pull requests, nightly and weekly.
 MCAbsorb	11989	37	ci
 MCAbsorb/25	7285	25	quick
+MCAsyncBlock	20682	24	quick
 MCAsyncChain	156845	66	ci
 MCAsyncChain/25	15317	25	quick
 MCBinding	322	44	quick
