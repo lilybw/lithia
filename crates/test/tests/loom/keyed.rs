@@ -186,13 +186,16 @@ fn a_refreshed_block_runs_once_and_delivers_whenever_it_starts() {
     });
 }
 
-/// A `Ready` keyed async source is refreshed twice, the second time maybe while the first new block is in its first
-/// poll, which suspends where the last block's does not: a block replaced before it suspends shows nothing, so the
-/// readers of the node's state never run again (spec §7.3 item 4, §7.6, §8).
+/// A keyed async source refreshed again, maybe within the first new block's first poll: a block that saw itself
+/// replaced before it suspended shows nothing to the readers of the node's state (spec §7.3 item 4, §7.6, §8).
 #[test]
 fn a_block_replaced_within_its_first_poll_shows_its_nodes_readers_nothing() {
-    check(|| {
-        with_worker(|| {
+    // Across executions, with std's atomic: whether any had a block see itself replaced before it suspended.
+    let reached: std::sync::Arc<std::sync::atomic::AtomicBool> = Default::default();
+    let reaches: std::sync::Arc<std::sync::atomic::AtomicBool> = reached.clone();
+    check(move || {
+        let reaches: std::sync::Arc<std::sync::atomic::AtomicBool> = reaches.clone();
+        with_worker(move || {
             let scope: ModelScope = ModelScope::new();
             // Whether the last block has replaced the one before, and whether that one saw so before it suspended.
             let refreshed: std::sync::Arc<AtomicBool> = std::sync::Arc::new(AtomicBool::new(false));
@@ -232,6 +235,7 @@ fn a_block_replaced_within_its_first_poll_shows_its_nodes_readers_nothing() {
             assert_eq!(*block.get(), 20, "the last block brought delivered");
             let seen: Vec<State> = seen.lock().unwrap().clone();
             if replaced.load(Ordering::SeqCst) {
+                reaches.store(true, std::sync::atomic::Ordering::SeqCst);
                 assert_eq!(seen, [State::Ready], "a replaced block showed something");
             }
             assert_eq!(seen.last(), Some(&State::Ready));
@@ -239,6 +243,7 @@ fn a_block_replaced_within_its_first_poll_shows_its_nodes_readers_nothing() {
             assert_eq!(FlickerModel::of(&block).held().0, State::Ready);
         });
     });
+    assert!(reached.load(std::sync::atomic::Ordering::SeqCst), "no execution had a block see itself replaced");
 }
 
 /// The run queued for a keyed async source's first block starts on one thread while the creator's rerun refreshes the
