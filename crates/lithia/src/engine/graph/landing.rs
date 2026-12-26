@@ -13,7 +13,7 @@ use crate::access::sub_nodes::{SubNode, SubNodeSet};
 use crate::api::options::Equals;
 use crate::engine::context::ClosureGuard;
 use crate::engine::graph::async_block::{AsyncBlock, BlockAndComparator, CurrentBlock};
-use crate::engine::graph::ids::Stamp;
+use crate::engine::graph::ids::{RunId, Stamp};
 use crate::engine::graph::load::DroppedLoads;
 use crate::engine::graph::node::AnyNode;
 use crate::engine::graph::parts::ReplacedCode;
@@ -31,6 +31,8 @@ pub(crate) struct Displaced<K: NodeValue> {
     pub(crate) overtaken_block: CurrentBlock<K>,
     /// The loads the write dropped: its node's own, and with a block those of the block for its outputs.
     pub(crate) dropped_loads: DroppedLoads,
+    /// The run id the write moved its node to, where it dropped loads of the block: what their code created goes too.
+    pub(crate) loads_overtaken_by: Option<RunId>,
 }
 
 impl<K: NodeValue> Default for Displaced<K> {
@@ -40,6 +42,7 @@ impl<K: NodeValue> Default for Displaced<K> {
             previous: None,
             overtaken_block: CurrentBlock::default(),
             dropped_loads: DroppedLoads::default(),
+            loads_overtaken_by: None,
         }
     }
 }
@@ -157,6 +160,8 @@ pub(crate) fn replace_block<K: NodeValue>(
     displaced.overtaken_block = in_place.replace(&node.scheduling().current_run, CurrentBlock::default());
     node.outputs_lose_their_body(&mut displaced.dropped_loads);
     succeed(displaced);
+    displaced.loads_overtaken_by =
+        displaced.dropped_loads.any_of_a_run().then(|| node.scheduling().current_run.load(Ordering::SeqCst));
 }
 
 /// Stores `next` as the value, in place when no reader holds the current `Arc` and the old value

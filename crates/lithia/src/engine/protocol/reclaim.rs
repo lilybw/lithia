@@ -152,7 +152,7 @@ pub(crate) fn refresh_by_block<K: NodeValue>(
         write_value(node, value);
     }
     if node.is_async_source() {
-        replace_body::<AsyncBlock<K>>(node, CurrentBlock::brought(BlockCode::Ran(loads), None), inputs);
+        replace_body::<AsyncBlock<K>>(node, CurrentBlock::brought(BlockCode::HandsOver(loads), None), inputs);
     } else {
         keep_inputs(node, inputs);
     }

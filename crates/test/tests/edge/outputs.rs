@@ -663,7 +663,8 @@ async fn a_write_stops_a_block_with_an_empty_output_list() {
     assert!(feed.node.state().get() == State::Pending);
     feed.node.set(5);
     lithia::testing::settled(&feed).await;
-    assert_eq!(count(&dropped), 1, "the write stopped the block");
+    // The write stopped the block, which its task lets go of.
+    lithia_test::until(|| count(&dropped) == 1).await;
     assert!(feed.node.state().get() == State::Ready);
     assert_eq!(*feed.node.get(), 5);
     let failing = node!(() async {

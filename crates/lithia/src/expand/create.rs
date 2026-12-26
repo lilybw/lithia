@@ -23,8 +23,9 @@ use crate::engine::graph::keyed::{
 };
 use crate::engine::graph::lifetime::{CreatedInRun, Lifetime};
 use crate::engine::graph::lineage::Lineage;
+use crate::engine::graph::load::ValueOnceThere;
 use crate::engine::graph::node::{BodyCode, BoxFut, Node, NodeRef, Parents, TypedNodeRef, WeakNodeRef};
-use crate::engine::graph::outputs::OutputCells;
+use crate::engine::graph::outputs::{AnyValue, OutputCells};
 use crate::engine::graph::parts::{
     BodyAndValue, BodyPart, ChromaPart, InputEdges, InputsPart, KeyAndCapturedInputs, NamedOutputs, NoBody, NoInputs,
     NoOutputs, OptionalPart, OutputsPart, ReplacedCode, WriteTargets, chroma,
@@ -38,6 +39,7 @@ use crate::engine::lifetime::support;
 use crate::engine::protocol::batch;
 use crate::engine::protocol::reclaim::{holds_creations, keep_lineage, mark_decided, refresh, unclaim};
 use crate::engine::run::control::RunControl;
+use crate::engine::run::load::UnstartedLoad;
 use crate::engine::sync::{Mutex, MutexGuard};
 use crate::expand::capture::Captured;
 use crate::expand::emitting::returned_last;
@@ -327,12 +329,16 @@ where
     K: NodeValue,
     F: Future<Output = Option<K>> + Send + 'static,
 {
-    let lease: Option<SharedLease> = captured.lease.clone();
-    let future: BoxFut<Option<K>> = match lease.clone() {
+    let code: BlockCode<K> = BlockCode::Async { future: leased(captured, block), emits_node };
+    CurrentBlock::brought(code, captured.lease.clone())
+}
+
+/// `block`, which ends the lease of the handles it took over once it drops (spec §4.2).
+fn leased<T, F: Future<Output = T> + Send + 'static>(captured: &Captured, block: F) -> BoxFut<T> {
+    match captured.lease.clone() {
         Some(lease) => Box::pin(LeasedBlock { block, lease: EndsLease(lease) }),
         None => Box::pin(block),
-    };
-    CurrentBlock::brought(BlockCode::Async { future, emits_node }, lease)
+    }
 }
 
 pin_project_lite::pin_project! {
@@ -493,14 +499,15 @@ pub(crate) fn node_with_body_and_no_code(
     node
 }
 
-/// Creates a source node fed by an async block, pending with `init` until its first item (spec §8).
+/// Creates a source node that awaits `value`, a future or an async block that emits nothing, pending with `init` until
+/// then: its run hands `value` over, as `emit { node: value }` would (spec §3.1, §3.6, §8).
 #[doc(hidden)]
 #[inline]
 pub fn source_async<K, F, Key>(
     site: &'static Site,
     captured: &Captured,
     init: K,
-    block: F,
+    value: F,
     options: Options<K, Key>,
     default_comparator: PickDefaultComparator<K>,
 ) -> SourceHandle<K>
@@ -509,11 +516,13 @@ where
     Key: KeyOption,
     F: Future<Output = K> + Send + 'static,
 {
+    let value: ValueOnceThere = leased(captured, async move { Some(Arc::new(value.await) as AnyValue) });
+    let load: UnstartedLoad = UnstartedLoad::of_a_new_node(site, value);
     source_node::<K, chroma::Async, NoOutputs, AsyncBlock<K>, Key>(
         site,
         captured,
         init,
-        block_of(captured, returned_last(block), false),
+        CurrentBlock::brought(BlockCode::HandsOver(vec![load]), captured.lease.clone()),
         options,
         default_comparator,
         Box::new([]),

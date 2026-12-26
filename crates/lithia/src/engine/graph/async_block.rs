@@ -51,11 +51,11 @@ pub(crate) struct CurrentBlock<K: NodeValue> {
 
 /// The code of a source node's block (spec §3.6, §8).
 pub(crate) enum BlockCode<K: NodeValue> {
-    /// An async block, whose future gives its run's last item, or none, and may emit its node's own value itself. A
-    /// future given as the value is one too: its first poll is the run's, whose items its window brings (spec §7.3).
+    /// An async block that emits, or feeds a node with outputs: its future gives its run's last item, or none.
     Async { future: BoxFut<Option<K>>, emits_node: bool },
-    /// A block that ran in the call which made its node: the loads it handed over, which its run awaits.
-    Ran(Vec<UnstartedLoad>),
+    /// The loads that its run hands over: those of a block that ran in the call which made its node, or the one of a
+    /// value given as a future, an async block that emits nothing among them (spec §3.1, §3.6).
+    HandsOver(Vec<UnstartedLoad>),
 }
 
 impl<K: NodeValue> CurrentBlock<K> {
@@ -86,7 +86,7 @@ impl<K: NodeValue> ReplacedCode for CurrentBlock<K> {
     fn begins_pending(&self) -> bool {
         match &self.code {
             Some(BlockCode::Async { .. }) => true,
-            Some(BlockCode::Ran(loads)) => loads.iter().any(|load: &UnstartedLoad| load.load.output.is_none()),
+            Some(BlockCode::HandsOver(loads)) => loads.iter().any(|load: &UnstartedLoad| load.load.output.is_none()),
             None => false,
         }
     }
@@ -155,7 +155,7 @@ impl<K: NodeValue> BodyPart for AsyncBlock<K> {
         // `Pending` before a write or a refresh can replace the block: the write's success then clears it (spec §7.3
         // item 5).
         node.body_begins();
-        if let StartedCode::Block(BlockCode::Ran(loads)) = &started.code
+        if let StartedCode::Block(BlockCode::HandsOver(loads)) = &started.code
             && let Some(own) = loads.iter().find(|load: &&UnstartedLoad| load.load.output.is_none())
         {
             // A write before this start took the block's place, so nothing was written since: the load is the latest.

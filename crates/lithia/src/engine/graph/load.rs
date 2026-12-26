@@ -290,6 +290,11 @@ impl DroppedLoads {
         self.0.is_empty()
     }
 
+    /// Whether a run of a body brought any of them.
+    pub(crate) fn any_of_a_run(&self) -> bool {
+        self.0.iter().any(|held: &AwaitedLoad| held.owner != LoadOwner::Outside)
+    }
+
     /// Wakes the task of each, called with no lock held.
     #[inline]
     pub(crate) fn wake(self) {

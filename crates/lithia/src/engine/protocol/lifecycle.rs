@@ -455,7 +455,7 @@ fn end_unsuperseded(
         work.spawns.push(node.clone());
     }
     wake_gated(sched, work);
-    node.diagnostics().under_way.store(true, Ordering::Release);
+    got_under_way(node);
     let_go
 }
 
@@ -463,6 +463,15 @@ fn end_unsuperseded(
 fn fail_as_the_runtime_shut_down(node: &NodeRef, work: &mut AfterUnlock) {
     if !node.visible_state().is_ghost() {
         node.body_failed(Failure::new("runtime shut down", *node.identity().site), &mut work.dropped_loads);
+    }
+}
+
+/// A run of `node` got under way: it ended, emitted, or went on after its first poll. One that handed a load over for the
+/// node's own value goes on with that load, which says it then (spec §10.1, §12).
+#[inline]
+pub(crate) fn got_under_way(node: &NodeRef) {
+    if !node.visible_state().holds_a_load() {
+        node.diagnostics().under_way.store(true, Ordering::Release);
     }
 }
 
@@ -568,7 +577,7 @@ fn end_run(
                 work.spawns.push(node.clone());
             }
             wake_gated(sched, work);
-            node.diagnostics().under_way.store(true, Ordering::Release);
+            got_under_way(node);
         } else {
             // Every change of its polls was delivered as each ended; a release now brings no other.
             let_go = end_unsuperseded(node, sched, slot.id, slot.served, (Stamp::NONE, ids::now()), end, work);
@@ -651,6 +660,23 @@ pub(crate) fn kill_overtaken_run(node: &NodeRef) {
         diag::DiagnosticAfterUnlock::Superseded { site: node.identity().site, run: control.id() }.emit();
         control.wake();
     }
+}
+
+/// Releases what the last run of an async source created, and the loads it handed over, once a write that moved the node
+/// to `overtaken_by` dropped those: a run in flight does so as it stops, and one started since did (spec §8, §10.1).
+pub(crate) fn release_creations_of_ended_run(node: &NodeRef, overtaken_by: RunId) {
+    let mut work: AfterUnlock = AfterUnlock::default();
+    {
+        let mut guard: SchedulingLockGuard<'_> = node.scheduling().lock();
+        let sched: &mut SchedulingState = &mut guard;
+        if sched.run_slot().is_some() || is_overtaken(node.scheduling(), overtaken_by) {
+            return;
+        }
+        work.take_generation(sched);
+        work.drain_holdover(sched);
+        sched.releasing |= !work.released.is_empty();
+    }
+    drain_end(node.as_node(), &mut work, None).close();
 }
 
 /// Settles every entry and run of a node that can no longer run; used by disposal.

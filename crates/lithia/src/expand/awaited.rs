@@ -704,7 +704,7 @@ fn source_of_block_that_awaits<const HAS_OUTPUTS: bool, K: NodeValue, Key: KeyOp
 ) -> SourceHandle<K> {
     let own: K = first_value(own);
     crate::engine::graph::outputs::settle_at_creation(&outputs);
-    let code: CurrentBlock<K> = CurrentBlock::brought(BlockCode::Ran(loads), None);
+    let code: CurrentBlock<K> = CurrentBlock::brought(BlockCode::HandsOver(loads), None);
     let captured: Captured = Captured::default();
     if const { HAS_OUTPUTS } {
         source_node::<K, chroma::Async, NamedOutputs, AsyncBlock<K>, _>(

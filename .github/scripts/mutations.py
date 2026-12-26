@@ -305,11 +305,9 @@ MUTATIONS: list[Mutation] = [
         "K20", "A write succeeding once it has let go of the block it replaced, so it clears the `Pending` of "
         "the block a refresh brought and a run started meanwhile (spec §7.3 item 5, §8)",
         "crates/lithia/src/engine/graph/landing.rs",
-        "    succeed(displaced);\n"
-        "}\n",
+        "    succeed(displaced);\n",
         "    drop(in_place);\n"
-        "    succeed(displaced);\n"
-        "}\n",
+        "    succeed(displaced);\n",
         "loom", "a_write_leaves_the_pending_of_the_block_that_came_after_it",
     ),
     Mutation(
@@ -2015,6 +2013,22 @@ MUTATIONS: list[Mutation] = [
         "            frame(node.as_node(), &readers, window, &mut work);\n",
         "",
         "loom", "the_readers_of_two_loads_there_at_once_wait_for_both",
+    ),
+    Mutation(
+        "L42", "What the code of a block's load created left to its node when a write drops the load, as the block's run "
+        "had ended (spec §8, §10.1)",
+        "crates/lithia/src/engine/protocol/write.rs",
+        "            protocol::lifecycle::release_creations_of_ended_run(&self.erased(), run);\n",
+        "            let _: RunId = run;\n",
+        "edge", "a_write_that_drops_a_blocks_load_releases_what_its_code_created",
+    ),
+    Mutation(
+        "L43", "A run that only handed over the load of its node's value taken for one that got under way, so a node "
+        "freed while that load is first awaited gives no warning (spec §12)",
+        "crates/lithia/src/engine/protocol/lifecycle.rs",
+        "    if !node.visible_state().holds_a_load() {\n",
+        "    if true {\n",
+        "edge", "a_block_dropped_while_its_value_is_first_awaited_warns",
     ),
     Mutation(
         "O7", "An emit landing in whatever body is polled, not refused where another body, or a later run, carried it "

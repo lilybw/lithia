@@ -8,7 +8,6 @@ use std::future::Future;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::pin::Pin;
 use std::sync::Arc;
-use std::sync::atomic::Ordering;
 use std::task::{Context, Poll};
 
 use crate::NodeValue;
@@ -57,8 +56,8 @@ pub(super) enum RunState<K: NodeValue> {
     Sync(SyncFn<K>),
     /// An async body or an async source block, which ends with its run's last item, or none.
     Item(BoxFut<Option<K>>),
-    /// A source node's block that ran in the call which made its node: what it handed over (spec §3.6).
-    Ran(Vec<UnstartedLoad>),
+    /// A source node's block that hands loads over, and does nothing else (spec §3.6).
+    HandsOver(Vec<UnstartedLoad>),
     /// Ended, aborted or never started.
     Done,
 }
@@ -194,7 +193,7 @@ impl<K: NodeValue> RunFuture<K> {
                     StartedCode::Body(BodyCode::Sync { call, emits_node }) => (RunState::Sync(call), emits_node),
                     StartedCode::Body(BodyCode::Async { future, emits_node }) => (RunState::Item(future()), emits_node),
                     StartedCode::Block(BlockCode::Async { future, emits_node }) => (RunState::Item(future), emits_node),
-                    StartedCode::Block(BlockCode::Ran(loads)) => (RunState::Ran(loads), false),
+                    StartedCode::Block(BlockCode::HandsOver(loads)) => (RunState::HandsOver(loads), false),
                 }))
             });
             match prepared {
@@ -229,16 +228,16 @@ impl<K: NodeValue> RunFuture<K> {
             poll_body(frame, node, typed_node.value(), control, (equals.as_ref(), *emits_node), || match &mut *state {
                 RunState::Sync(f) => Poll::Ready(f()),
                 RunState::Item(future) => future.as_mut().poll(cx),
-                RunState::Init | RunState::Ran(_) | RunState::Done => Poll::Ready(None),
+                RunState::Init | RunState::HandsOver(_) | RunState::Done => Poll::Ready(None),
             });
-        if let RunState::Ran(loads) = state {
+        if let RunState::HandsOver(loads) = state {
             emits.loads.append(loads);
         }
         *polls = polls.saturating_add(1);
         let ended: bool = matches!(outcome, PollOutcome::Ended | PollOutcome::Panicked(_));
         // A first poll that suspends after emitting got its run under way, as an end does (spec §12).
         if ended || *polls >= 2 || matches!(outcome, PollOutcome::Suspended { emitted: true }) {
-            node.diagnostics().under_way.store(true, Ordering::Release);
+            protocol::lifecycle::got_under_way(node);
         }
         if ended {
             stop(state, control);
@@ -352,7 +351,7 @@ pub(crate) fn run_plain<K: NodeValue>(node: &NodeRef, weak: WeakNodeRef, passed_
                 poll_body(&frame, node, typed_node.value(), control, (equals.as_ref(), emits_node), || {
                     Poll::Ready(call())
                 });
-            node.diagnostics().under_way.store(true, Ordering::Release);
+            protocol::lifecycle::got_under_way(node);
             drop(call);
             control.body_is_gone();
             closes.append(end_poll(node, control, frame.take_recorded(), outcome, emits, since, work));

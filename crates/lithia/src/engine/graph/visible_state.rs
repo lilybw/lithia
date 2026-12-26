@@ -130,6 +130,12 @@ impl VisibleState {
         AwaitedLoads::place(&mut awaited, load, owner, by)
     }
 
+    /// Whether the node awaits a load.
+    #[inline]
+    pub(crate) fn holds_a_load(&self) -> bool {
+        self.phase() & phase::HOLDS_LOAD != 0
+    }
+
     /// Whether what `load` gives lands: nothing that drops it was written since.
     pub(crate) fn awaits(&self, load: &Arc<Load>) -> bool {
         self.awaited.lock().as_deref().is_some_and(|awaited: &AwaitedLoads| awaited.is_under_way(load))

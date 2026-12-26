@@ -8,11 +8,11 @@ use std::future::Future;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::pin::Pin;
 use std::sync::Arc;
+use std::sync::atomic::Ordering;
 use std::task::{Context, Poll, Waker};
 
 use tokio::runtime::{EnterGuard, Handle};
 
-use crate::Failure;
 use crate::engine::context::{self, BatchTarget, Frame};
 use crate::engine::diag;
 use crate::engine::exec::fast_path::{self, RuntimeKey};
@@ -32,6 +32,7 @@ use crate::engine::protocol::first_poll::WindowsOfFirstPoll;
 use crate::engine::run::control::RunControl;
 use crate::engine::run::emit::{EmitCollector, PolledEmits, RunOfBody, Write, Written, WrittenBy, write_value};
 use crate::engine::run::future::{PanicPayload, panic_message, polled_as_a_host};
+use crate::{Failure, Site};
 
 /// Where a load was made: what it writes, and the value it gives, land in child windows of the ones its run served then,
 /// with the writers of their chains, so that a loop through a load is cut as any other (spec §7.4).
@@ -79,6 +80,13 @@ pub(crate) struct UnstartedLoad {
     pub(crate) load: Arc<Load>,
     /// The run of the body, as the emits in the value's own code name it.
     pub(crate) written_in: RunOfBody,
+}
+
+impl UnstartedLoad {
+    /// That of `value` for the own value of a node being made at `site`.
+    pub(crate) fn of_a_new_node(site: &'static Site, value: ValueOnceThere) -> UnstartedLoad {
+        UnstartedLoad { value, load: Load::new(None), written_in: RunOfBody::that_makes_a_node(site) }
+    }
 }
 
 /// The task of one load; it holds its node weakly, as a run's does (spec §10.1).
@@ -221,7 +229,7 @@ impl LoadTask {
 
     /// Fails the node the load is for with a panic's `message`, if it still awaits the load.
     fn fail(&self, node: &NodeRef, message: String) -> Option<Written> {
-        let site: &'static crate::Site = node.identity().site;
+        let site: &'static Site = node.identity().site;
         let failed: Option<Written> =
             self.write().ends_without_value(node.as_node(), Some(Failure::new(message.clone(), *site)));
         if failed.is_some() {
@@ -279,6 +287,10 @@ impl LoadTask {
         since: Stamp,
     ) -> PropagationWindowTokens {
         let first_poll: Option<WindowsOfFirstPoll> = self.first_poll.take();
+        if first_poll.is_none() || emits.emitted || matches!(polled, LoadPoll::Ended(_)) {
+            // The run that handed it over is under way, as one of its own polls would have it (spec §12).
+            node.diagnostics().under_way.store(true, Ordering::Release);
+        }
         let mut written: Option<Written> = match polled {
             LoadPoll::Ended(written) => written,
             LoadPoll::Pending => {

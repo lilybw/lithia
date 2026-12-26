@@ -137,22 +137,15 @@ impl Drop for Running {
 
 /// A write lands while a refresh brings the next block, which starts and suspends: the write's success leaves the node
 /// `Pending` for that block, which has yet to give its item (spec §7.3 item 5, §8).
-#[test]
-fn a_write_leaves_the_pending_of_the_block_that_came_after_it() {
-    check(|| {
+fn a_write_races_the_block_a_refresh_brings(make: fn(u32, std::sync::Arc<StdMutex<Vec<u32>>>) -> SourceHandle<u32>) {
+    check(move || {
         let scope: ModelScope = ModelScope::new();
         let running: std::sync::Arc<StdMutex<Vec<u32>>> = Default::default();
         let (version, creator): (SourceHandle<u32>, DerivedHandle<Option<SourceHandle<u32>>>) = scope.batch(|| {
             let version: SourceHandle<u32> = node!(1);
             let creator: DerivedHandle<Option<SourceHandle<u32>>> = node!(|version| {
                 let number: u32 = *version.get();
-                Some(node!(
-                    async {
-                        let _running: Running = Running::new(*number, running);
-                        std::future::pending::<u32>().await
-                    },
-                    { key: 0u8 },
-                ))
+                Some(make(number, running.clone()))
             });
             (version, creator)
         });
@@ -174,6 +167,34 @@ fn a_write_leaves_the_pending_of_the_block_that_came_after_it() {
         scope.batch(|| block.set(WRITTEN + 1));
         scope.settle(&block);
         assert_eq!((*block.get(), *block.node.state().get()), (WRITTEN + 1, State::Ready));
+    });
+}
+
+#[test]
+fn a_write_leaves_the_pending_of_the_block_that_came_after_it() {
+    a_write_races_the_block_a_refresh_brings(|number: u32, running: std::sync::Arc<StdMutex<Vec<u32>>>| {
+        node!(
+            async {
+                let _running: Running = Running::new(*number, running);
+                std::future::pending::<()>().await;
+                emit { node: 0u32 };
+            },
+            { key: 0u8 },
+        )
+    });
+}
+
+/// The same, of a block that only awaits its node's value: that load is what the node waits for.
+#[test]
+fn a_write_leaves_the_pending_of_the_load_that_came_after_it() {
+    a_write_races_the_block_a_refresh_brings(|number: u32, running: std::sync::Arc<StdMutex<Vec<u32>>>| {
+        node!(
+            async {
+                let _running: Running = Running::new(*number, running);
+                std::future::pending::<u32>().await
+            },
+            { key: 0u8 },
+        )
     });
 }
 

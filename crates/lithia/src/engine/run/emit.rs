@@ -41,6 +41,11 @@ impl RunOfBody {
         RunOfBody { node: node.identity().id, run: run.id(), site: node.identity().site }
     }
 
+    /// The run which makes a source node at `site`, before the node exists.
+    pub(crate) fn that_makes_a_node(site: &'static Site) -> RunOfBody {
+        RunOfBody { node: next_node_id(), run: RunId::NONE, site }
+    }
+
     /// Whether this is the run `other` names.
     fn is(self, other: RunOfBody) -> bool {
         self.node == other.node && self.run == other.run
@@ -119,8 +124,7 @@ impl EmitCollector {
         outputs: OutputCells,
         own: Option<Arc<dyn AnyOutput>>,
     ) -> EmitCollector {
-        let named: RunOfBody = RunOfBody { node: next_node_id(), run: RunId::NONE, site };
-        EmitCollector::enter(named, EmitTarget::Creation { outputs, own })
+        EmitCollector::enter(RunOfBody::that_makes_a_node(site), EmitTarget::Creation { outputs, own })
     }
 
     fn enter(run: RunOfBody, target: EmitTarget) -> EmitCollector {

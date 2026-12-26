@@ -7,10 +7,11 @@
 
 use std::cell::Cell;
 use std::collections::BTreeMap;
-use std::future::{Ready, ready};
+use std::future::{Ready, pending, ready};
 use std::rc::Rc;
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Arc, Mutex};
+use std::time::Duration;
 
 use lithia::testing::settled;
 use lithia::{DerivedHandle, Failure, Setter, SourceHandle, State, node};
@@ -585,7 +586,7 @@ async fn an_equal_write_from_outside_stops_what_feeds_its_node() {
         let value: CountsDrop = CountsDrop(dropped.clone());
         let never = async move {
             let _held: CountsDrop = value;
-            std::future::pending::<u32>().await
+            pending::<u32>().await
         };
         let node: SourceHandle<u32> = if block { node!(never) } else { node!({ emit { node: never } }) };
         lithia::flush().await;
@@ -905,7 +906,7 @@ impl Meeting {
         let mut there: std::sync::MutexGuard<'_, u32> = self.there.lock().unwrap();
         *there += 1;
         self.came.notify_all();
-        let patience: std::time::Duration = std::time::Duration::from_secs(20);
+        let patience: Duration = Duration::from_secs(20);
         let (there, _) = self.came.wait_timeout_while(there, patience, |there: &mut u32| *there < 2).unwrap();
         *there == 2
     }
@@ -1043,7 +1044,7 @@ async fn a_later_emit_of_the_body_drops_a_load_that_has_emitted() {
         emit { x: async move {
             let _held: CountsDrop = held;
             emit { x: 1 };
-            std::future::pending::<u32>().await
+            pending::<u32>().await
         } };
         gate.notified().await;
         emit { x: 7 };
@@ -1194,7 +1195,7 @@ async fn a_flush_waits_for_the_first_poll_of_a_load_and_not_for_its_value() {
         emit {
             node: async move {
                 polls.fetch_add(1, Ordering::SeqCst);
-                std::future::pending().await
+                pending().await
             },
         }
     });
@@ -1272,4 +1273,36 @@ async fn a_load_dropped_before_its_first_poll_holds_up_nothing() {
     }
     settled(&n).await;
     assert_eq!((*host.a.get(), seen.lock().unwrap().last().copied()), (2000, Some(2000)));
+}
+
+/// A write that drops the load a block awaits stops the block, and releases what the load's code created with it (spec
+/// §8, §10.1).
+#[lithia::test]
+async fn a_write_that_drops_a_blocks_load_releases_what_its_code_created() {
+    let base: usize = lithia::testing::live_nodes().await;
+    let block: SourceHandle<u32> = node!({
+        emit {
+            node: async {
+                node!(1u32); // held by the block's run
+                pending::<u32>().await
+            },
+        };
+    });
+    lithia::flush().await;
+    assert_eq!(lithia::testing::live_nodes().await, base + 2);
+    block.set(5);
+    assert_eq!((*block.get(), lithia::testing::live_nodes().await), (5, base + 1));
+    block.load(ready(6));
+    assert_eq!((*block.get(), lithia::testing::live_nodes().await), (6, base + 1));
+}
+
+/// A block dropped while its value is first awaited had not got its first run under way, whichever way it says so.
+#[lithia::test]
+async fn a_block_dropped_while_its_value_is_first_awaited_warns() {
+    let _ = lithia_test::events(); // collect from the start
+    let line: u32 = line!() + 1;
+    let block: SourceHandle<u32> = node!({ emit { node: pending::<u32>() } });
+    lithia::flush().await;
+    drop(block);
+    assert!(lithia_test::warned(file!(), "freed before its first run", line, Duration::from_secs(2)).await);
 }

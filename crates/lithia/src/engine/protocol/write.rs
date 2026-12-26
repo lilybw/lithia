@@ -13,7 +13,7 @@ use crate::api::handle::changes::Changes;
 use crate::api::options::Equals;
 use crate::engine::context::{self, ClosureGuard};
 use crate::engine::exec::spawn::{RuntimeOrphan, spawn};
-use crate::engine::graph::ids::Stamp;
+use crate::engine::graph::ids::{RunId, Stamp};
 use crate::engine::graph::landing::{self, Comparison, Displaced, compare, stamp_version};
 use crate::engine::graph::load::{Load, LoadOwner, ValueOnceThere};
 use crate::engine::graph::node::{AnyNode, NodeRef};
@@ -109,7 +109,7 @@ impl<K: NodeValue> ValueLocation<K> {
         if let Some(equals) = equals {
             equals.release(self.as_node().identity().runtime());
         }
-        displaced.release(self.as_node().identity().runtime());
+        self.let_go(displaced);
         self.announce(&written);
         Ok(())
     }
@@ -144,7 +144,7 @@ impl<K: NodeValue> ValueLocation<K> {
             }
             state
         };
-        displaced.release(node.identity().runtime());
+        self.let_go(displaced);
         let node: NodeRef = self.erased();
         match first_poll_from_outside(&node, load.clone(), value, origin, runtime.as_ref()) {
             Ok(written) => {
@@ -215,6 +215,15 @@ impl<K: NodeValue> ValueLocation<K> {
                 displaced.dropped_loads.append(cell.visible_state.value_is_there());
                 Written { landed, state, ..Written::default() }
             }
+        }
+    }
+
+    /// Lets go of what a write displaced, once the write lock is released, and of what the loads it dropped created.
+    fn let_go(&self, displaced: Displaced<K>) {
+        let loads_overtaken_by: Option<RunId> = displaced.loads_overtaken_by;
+        displaced.release(self.as_node().identity().runtime());
+        if let Some(run) = loads_overtaken_by {
+            protocol::lifecycle::release_creations_of_ended_run(&self.erased(), run);
         }
     }
 
