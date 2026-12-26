@@ -676,9 +676,8 @@ impl AllThere {
 }
 
 impl SomeAwaited {
-    /// Creates a source node of a block that emits, running it now, a host-node where it `HAS_OUTPUTS`. What the block
-    /// hands over is a load of the node's run, and what it hands it to is `Pending` until it arrives; all else is there
-    /// as this returns (spec §3.1, §3.6, §3.7 rule 4).
+    /// Creates a source node of a block that emits, running it now, a host-node where it `HAS_OUTPUTS`: all is there as
+    /// this returns but what the block hands a load over to, `Pending` until it lands (spec §3.1, §3.6, §3.7 rule 4).
     #[inline]
     pub fn __lithia_source_block<const HAS_OUTPUTS: bool, K: NodeValue, Key: KeyOption>(
         self,

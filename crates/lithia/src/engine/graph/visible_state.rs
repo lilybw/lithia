@@ -146,10 +146,8 @@ impl VisibleState {
         DroppedLoads::of(awaited.take())
     }
 
-    /// `load` has ended, under its node's write lock: a success, which clears the error, or `failure`, with which the node
-    /// fails, keeping its value (spec §9.1). It ends the wait, unless a later write is to come, from `current_run` or from
-    /// the load that waited, whose task to start this returns. None if the load was dropped meanwhile: nothing it gives
-    /// lands.
+    /// `load` has ended, a success or with `failure`, and the wait with it unless a later write is to come; the task of
+    /// the load that waited for it, to start. None if it was dropped meanwhile: it does not land (spec §3.7, §9.1).
     pub(crate) fn load_ended(
         &self,
         load: &Arc<Load>,

@@ -370,9 +370,8 @@ pub(crate) fn deliver_children(
     deliver_in_children(served, batch, Some(node.identity().writer), own)
 }
 
-/// Delivers what a load wrote, and the item it gave its node, `own`, if a body emitted it, as one child window for each
-/// it was made in, with the writers of the chain it was made on; one made outside every run opens a window of its own
-/// (spec §7.3 item 3, §7.4).
+/// Delivers what a load wrote, and the item `own` it gave its node if a body emitted it, in a child of each window it was
+/// made in, with their writers, or in a window of its own if made outside every run (spec §7.3 item 3, §7.4).
 pub(crate) fn deliver_for_load(origin: &LoadOrigin, batch: Batch, own: Option<OwnItem<'_>>) -> PropagationWindowTokens {
     if origin.windows.is_empty() {
         debug_assert!(own.is_none(), "lithia: a load emitted by a run that served no window");

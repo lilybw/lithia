@@ -122,10 +122,8 @@ pub(crate) fn compare<K: NodeValue>(
     }
 }
 
-/// Lands `next`, the latest write to `node`, whose state its caller has changed for it, compared with `cell`'s value as
-/// `comparison` says, under the write lock; runs no user code. The stamp
-/// it took and the parts it changed, if it differs; its caller wakes the value's streams once its locks are released
-/// (`notify_changes`) (spec §6.1, §6.4, §7.6).
+/// Lands `next` in `cell`, compared with its value as `comparison` says, under `node`'s write lock; the stamp it took and
+/// the parts it changed, if it differs (spec §6.1, §6.4, §7.6). The state is the caller's to change, and the streams to wake.
 pub(crate) fn land<K: NodeValue>(
     node: &dyn AnyNode,
     cell: &ValueCell<K>,
@@ -147,10 +145,8 @@ pub(crate) fn land<K: NodeValue>(
     Some((stamp, parts))
 }
 
-/// Puts no block in the place of `block`, `node`'s, for a write from outside, and calls `succeed` in one step beside a
-/// start: a block that started before entered the `Pending` the write ends, one after finds no block, or the next
-/// refresh's, whose `Pending` this leaves. What the block still awaited goes, and one under way the writer stops once the
-/// write has landed (spec §3.7 rule 4, §7.3 item 5, §8).
+/// Puts no block in the place of `block`, `node`'s, for a write from outside, with what it awaited, and calls `succeed` in
+/// one step beside a start; the writer stops a run under way once it has landed (spec §3.7 rule 4, §7.3 item 5, §8).
 pub(crate) fn replace_block<K: NodeValue>(
     node: &dyn AnyNode,
     block: &AsyncBlock<K>,

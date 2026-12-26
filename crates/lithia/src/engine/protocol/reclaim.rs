@@ -129,9 +129,8 @@ pub(crate) fn refresh<Body: BodyPart>(
     drops::drop_owned(value, node.as_node().identity().runtime());
 }
 
-/// Hands a reclaimed source node what the block of the new creation left as it ran: the value it emitted, if it did, as
-/// a write, and the loads it handed over, for the node's next run. A value it did not emit is the one the node has
-/// (spec §3.6, §10.1, Keyed nodes).
+/// Hands a reclaimed source node what the new creation's block left as it ran: the value it emitted, as a write, or else
+/// the one the node has, and the loads it handed over, for its next run (spec §3.6, §10.1, Keyed nodes).
 pub(crate) fn refresh_by_block<K: NodeValue>(
     node: &TypedNodeRef<K>,
     emitted: Option<K>,

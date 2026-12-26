@@ -123,9 +123,8 @@ impl<K: NodeValue> RunFuture<K> {
     }
 }
 
-/// Polls a task that runs on `runtime` by `poll`, which returns the tokens to close once the task holds no node: it runs
-/// the ready runs its steps hand it next, and its deferred drops run together when the poll ends (spec §10.3, §11.4 step
-/// 4).
+/// Polls a task on `runtime` by `poll`, which returns the tokens to close once it holds no node, then what its steps hand
+/// it: the ready runs, and the deferred drops, together (spec §10.3, §11.4 step 4).
 pub(super) fn polled_as_a_host(
     runtime: RuntimeKey,
     cx: &mut Context<'_>,
