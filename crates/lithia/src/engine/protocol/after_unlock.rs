@@ -321,7 +321,7 @@ mod tests {
         crate::expand::create::source(&SITE, 0, Options::new(Policies::new()), |_: DefaultComparator<u32>| None)
     }
 
-    /// A node with a body but no code, which needs no runtime, whose references the tests count.
+    /// A node with a body but no code, whose references the tests count.
     fn node_with_body_and_no_code() -> SourceHandle<u32> {
         crate::expand::create::node_with_body_and_no_code(&SITE, &[], Policies::new())
     }

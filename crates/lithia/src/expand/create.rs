@@ -136,10 +136,8 @@ where
             (Some(key), Some(captures))
         }
     };
-    // Only code runs; a node with a body always has it, but for the tests' node that has none.
-    let runs: bool = Body::runs(&code);
-    let runtime: Option<Handle> = if needs_runtime(runs, &outputs, key.is_some(), options.equals.as_ref()) {
-        runtime_for(runs, site)
+    let runtime: Option<Handle> = if needs_runtime(has_body, &outputs, key.is_some(), options.equals.as_ref()) {
+        runtime_for(has_body, site)
     } else {
         None
     };
@@ -458,6 +456,11 @@ pub(crate) fn node_with_body_and_no_code(
     targets: &[NodeRef],
     shape: crate::api::options::Policies,
 ) -> SourceHandle<u32> {
+    // A node with a body takes a runtime as it is made: one that lives as long as the tests do, and runs nothing.
+    #[allow(clippy::disallowed_types, reason = "no model of loom's reaches this fixture")]
+    static RUNTIME: std::sync::LazyLock<tokio::runtime::Runtime> =
+        std::sync::LazyLock::new(|| tokio::runtime::Builder::new_current_thread().build().expect("a runtime"));
+    let _entered: tokio::runtime::EnterGuard<'_> = RUNTIME.enter();
     let mut captured: Captured = Captured::default();
     captured.write_targets.extend(targets.iter().cloned());
     // Made in a frame whose batch is dropped, so its creation is never delivered: it has no code to run.

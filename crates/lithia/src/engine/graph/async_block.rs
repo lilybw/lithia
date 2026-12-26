@@ -153,11 +153,6 @@ impl<K: NodeValue> BodyPart for AsyncBlock<K> {
     }
 
     #[inline]
-    fn runs(_code: &CurrentBlock<K>) -> bool {
-        true
-    }
-
-    #[inline]
     fn value(&self) -> &ValueCell<K> {
         &self.value
     }

@@ -263,8 +263,6 @@ pub(crate) trait BodyPart: Send + Sync + 'static {
     /// The nodes its body may write: only a node with a body writes (spec §7.4).
     type WriteTargets: OptionalPart<WriteTargets> + Sync;
     fn new(value: Self::Value, code: Self::Code, equals: Option<Equals<Self::Value>>) -> Self;
-    /// Whether a node made with `code` runs: one with a body does, but for the tests' node that has no code.
-    fn runs(code: &Self::Code) -> bool;
     fn value(&self) -> &ValueCell<Self::Value>;
     /// The current comparator, if the node has one.
     fn comparator(&self) -> Option<Equals<Self::Value>>;
@@ -346,11 +344,6 @@ impl<K: NodeValue> BodyPart for BodyAndValue<K> {
     }
 
     #[inline]
-    fn runs(code: &BodySlot<K>) -> bool {
-        code.is_some()
-    }
-
-    #[inline]
     fn value(&self) -> &ValueCell<K> {
         &self.value
     }
@@ -390,11 +383,6 @@ impl<K: NodeValue> BodyPart for NoBody<K> {
     #[inline]
     fn new(value: K, (): (), equals: Option<Equals<K>>) -> Self {
         NoBody { value: ValueCell::new(Some(value)), equals: Mutex::new(equals) }
-    }
-
-    #[inline]
-    fn runs((): &()) -> bool {
-        false
     }
 
     #[inline]
