@@ -1903,6 +1903,18 @@ MUTATIONS: list[Mutation] = [
         "edge", "a_keyed_block_that_emits_runs_again_only_where_its_captures_changed",
     ),
     Mutation(
+        "L28", "A run entering `Pending` before its node's run id moves to it, so a load of the run before that "
+        "lands in between ends its wait (spec §3.7 rule 5)",
+        "crates/lithia/src/engine/graph/parts.rs",
+        "        // Before `Pending`: a load of the run before that lands after it leaves the wait, "
+        "which is this run's.\n"
+        "        let id: RunId = node.scheduling().current_run.advance(Ordering::SeqCst);\n"
+        "        node.body_begins();\n",
+        "        node.body_begins();\n"
+        "        let id: RunId = node.scheduling().current_run.advance(Ordering::SeqCst);\n",
+        "loom", "a_load_that_lands_as_the_next_run_starts_leaves_its_wait",
+    ),
+    Mutation(
         "O7", "An emit landing in whatever body is polled, not refused where another body, or a later run, carried it "
         "off (spec §3.6)",
         "crates/lithia/src/engine/run/emit.rs",

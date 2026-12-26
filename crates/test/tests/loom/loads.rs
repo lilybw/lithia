@@ -175,6 +175,8 @@ fn a_load_that_lands_as_the_next_run_starts_leaves_its_wait() {
         assert!(model::run_one() && model::run_one(), "the first run, and its load's first poll");
         let lands: loom::thread::JoinHandle<()> = worker(1);
         scope.batch(|| n.set(2));
+        // Whichever of the two the worker leaves.
+        let _: bool = model::run_one();
         lands.join().unwrap();
         while model::run_one() {}
         assert_eq!((*a.get(), *a.node.state().get()), (7, State::Pending));

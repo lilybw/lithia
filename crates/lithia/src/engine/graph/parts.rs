@@ -337,8 +337,9 @@ impl<K: NodeValue> BodyPart for BodyAndValue<K> {
     fn start(&self, node: &dyn AnyNode) -> Option<StartedRun<K>> {
         let held: MutexGuard<'_, BodyAndComparator<K>> = self.code.lock();
         let code: StartedCode<K> = StartedCode::Body(held.body.clone()?);
-        node.body_begins();
+        // Before `Pending`: a load of the run before that lands after it leaves the wait, which is this run's.
         let id: RunId = node.scheduling().current_run.advance(Ordering::SeqCst);
+        node.body_begins();
         Some(StartedRun { id, code, equals: held.equals.clone(), left_alone: Vec::new() })
     }
 
