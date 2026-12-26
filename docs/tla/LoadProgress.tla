@@ -54,9 +54,6 @@ Lands(n) ==
 Next == ParentChanges \/ Start \/ \E n \in Awaited : Lands(n)
 Spec == Init /\ [][Next]_vars /\ WF_vars(Start) /\ \A n \in Awaited : WF_vars(Lands(n))
 
-\* A run is in flight for as long as it awaits something.
-InFlightWhileAwaiting == running <=> awaits # {}
-
 \* However often its parents change, every load a run is due to emit lands, if not that run's then a later one's.
 EveryLoadLands == \A n \in Awaited : due ~> n \in landed
 ===========================================================================
