@@ -238,6 +238,11 @@ fn reuse<Body: BodyPart>(
 ) {
     let (key, captures): (KeyValue, CapturedInputs) = keyed.key(site);
     refresh::<Body>(node, value, code, captures, equals);
+    settle_reclaimed(node, key);
+}
+
+/// Has a refreshed node keep its lineage, and lets it run again (spec §7.2, §10.1, Keyed nodes).
+pub(super) fn settle_reclaimed<K: NodeValue>(node: &TypedNodeRef<K>, key: KeyValue) {
     keep_lineage(node.as_node());
     mark_decided(node);
     // The node keeps the key it was created with; this copy may carry user drop glue.

@@ -53,10 +53,6 @@ pub const EMIT_OUTSIDE_A_BODY: &str =
 /// `node!` ([spec §3.1](https://lilybw.com/lithia/spec/#31-node)).
 pub const LEAVES_THE_DECLARATION: &str = "this value is the node's to compute, so nothing in it can leave the function around `node!`; compute it before: `let value = …; node!(value)`";
 
-/// The message for a `key` on a source node whose value is what its block emits
-/// ([spec §4.6](https://lilybw.com/lithia/spec/#46-compile-errors)).
-pub const KEY_ON_AN_EMITTING_BLOCK: &str = "`key` does not apply to a source node whose block emits its value yet; key a node of the value, `node!(value, { key: … })`";
-
 /// The message for an `emit` of `name`, which is none of the node's `outputs`
 /// ([spec §4.6](https://lilybw.com/lithia/spec/#46-compile-errors)).
 pub fn no_such_output(name: &str, outputs: &[String]) -> String {

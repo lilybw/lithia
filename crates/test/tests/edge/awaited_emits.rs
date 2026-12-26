@@ -872,6 +872,26 @@ async fn a_loop_through_an_emitted_load_is_cut_as_one_through_an_await() {
     }
 }
 
+/// `init` is what a node shows until its first value: taken where a block's value may come later, which its emits' types
+/// and paths say (spec §3.2, §3.7 rule 5).
+#[lithia::test]
+async fn a_block_takes_init_where_its_value_may_come_later() {
+    let (open, slow) = gated(4);
+    let awaited: SourceHandle<u32> = node!({ emit { node: slow } }, { init: 7 });
+    assert_eq!((state(&awaited), *awaited.get()), (State::Pending, 7));
+    open.notify_one();
+    until(|| (state(&awaited), *awaited.get()) == (State::Ready, 4)).await;
+    for emits in [false, true] {
+        let some_paths: SourceHandle<u32> = node!({ if emits { emit { node: 1 } } }, { init: 7 });
+        assert_eq!((state(&some_paths), *some_paths.get()), (State::Ready, if emits { 1 } else { 7 }));
+    }
+    let (open, slow) = gated(4);
+    let returned = node!((there: u32) { emit { there: 1 }; slow }, { init: 7 });
+    assert_eq!((*returned.node.state().get(), *returned.node.get()), (State::Pending, 7));
+    open.notify_one();
+    until(|| *returned.node.get() == 4).await;
+}
+
 /// Two loads that wait for each other, holding their threads: whether each found the other under way.
 #[derive(Default)]
 struct Meeting {

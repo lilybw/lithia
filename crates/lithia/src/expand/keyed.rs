@@ -290,9 +290,9 @@ pub fn reclaim_derived<K: NodeValue>(
     reclaim_or_create(key, false, shape, &edges, probes)
 }
 
-/// Looks up a keyed async source block; `probes` are its captures. Called by `node!`.
+/// Looks up a keyed source node with a block, async or one that emits; `probes` are its captures. Called by `node!`.
 #[doc(hidden)]
-pub fn reclaim_source_async<K: NodeValue>(
+pub fn reclaim_source_block<K: NodeValue>(
     key: &KeyLookupArg<'_>,
     shape: &Policies,
     probes: &[&dyn KeyedChangeDetector],

@@ -156,7 +156,7 @@ pub(super) fn expand_async_source(
     let key_value: TokenStream = key.value();
     let key_ref: TokenStream = key.lookup();
     let body: TokenStream = lookup_or_create(
-        quote!(#lithia::__private::reclaim_source_async(#key_ref, &__lithia_shape, &__lithia_probes)),
+        quote!(#lithia::__private::reclaim_source_block(#key_ref, &__lithia_shape, &__lithia_probes)),
         quote!(source),
         &chains.reclaim,
         create,

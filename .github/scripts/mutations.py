@@ -1885,6 +1885,24 @@ MUTATIONS: list[Mutation] = [
         "edge", "a_panic_of_the_body_fails_every_output_and_drops_its_loads",
     ),
     Mutation(
+        "L26", "A refresh by a block that emits dropping the value the block emitted as it ran (spec §3.6, §10.1)",
+        "crates/lithia/src/engine/protocol/reclaim.rs",
+        "    if let Some(value) = emitted {\n",
+        "    if let Some(value) = emitted.filter(|_: &K| false) {\n",
+        "edge", "a_keyed_block_that_emits_runs_again_only_where_its_captures_changed",
+    ),
+    Mutation(
+        "L27", "A node refreshed by a block that ran keeping the captures of the block before, so the next "
+        "equal creation runs its block again (spec §4.7)",
+        "crates/lithia/src/engine/protocol/reclaim.rs",
+        "    let old: Option<CapturedComparisonInputs> = match node.keyed() {\n"
+        "        Some(keyed) => ",
+        "    let old: Option<CapturedComparisonInputs> = match node.keyed() {\n"
+        "        Some(_) if !node.as_node().has_body() => Some(inputs),\n"
+        "        Some(keyed) => ",
+        "edge", "a_keyed_block_that_emits_runs_again_only_where_its_captures_changed",
+    ),
+    Mutation(
         "O7", "An emit landing in whatever body is polled, not refused where another body, or a later run, carried it "
         "off (spec §3.6)",
         "crates/lithia/src/engine/run/emit.rs",

@@ -7,11 +7,10 @@
 use std::any::TypeId;
 use std::sync::Arc;
 
-use tokio::runtime::Handle;
-
 use crate::NodeValue;
 use crate::api::options::{Equals, Policies};
 use crate::engine::context;
+use crate::engine::graph::async_block::{AsyncBlock, BlockCode, CurrentBlock};
 use crate::engine::graph::keyed::{CapturedComparisonInputs, KeyDetector, has_key};
 use crate::engine::graph::load::DroppedLoads;
 use crate::engine::graph::node::{AnyNode, NodeRef, TypedNodeRef};
@@ -21,6 +20,7 @@ use crate::engine::graph::scheduling::{CreatorState, SchedulingLockGuard};
 use crate::engine::lifetime::{drops, support};
 use crate::engine::protocol::{after_unlock, batch, lifecycle};
 use crate::engine::run::control::RunControl;
+use crate::engine::run::load::UnstartedLoad;
 
 /// The creator of keyed creations made here: the node whose run is being polled, unless disposed.
 pub(crate) fn creator() -> Option<NodeRef> {
@@ -118,25 +118,68 @@ pub(crate) fn refresh<Body: BodyPart>(
     equals: Option<Equals<Body::Value>>,
 ) {
     support::rise::add_anchors(node.as_node().lifetime(), 1, || -> NodeRef { node.clone() });
-    let runtime: Option<&Handle> = node.as_node().identity().runtime();
-    if let Some(old) = node.adopt_equals(equals) {
-        old.release(runtime);
-    }
+    adopt_comparator(node, equals);
     if !Body::HAS_BODY {
-        // A write the node's `equals` may still find equal; a ghost is left alone.
-        let _ = ValueLocation::Node(node.clone()).write(false, move |_: &Body::Value| value);
-        inputs.release(runtime);
+        write_value(node, value);
+        keep_inputs(node, inputs);
         return;
     }
+    replace_body::<Body>(node, code, inputs);
+    // The unused initial value; one whose drop can run user code drops once this thread holds no lithia lock.
+    drops::drop_owned(value, node.as_node().identity().runtime());
+}
+
+/// Hands a reclaimed source node what the block of the new creation left as it ran: the value it emitted, if it did, as
+/// a write, and the loads it handed over, for the node's next run. A value it did not emit is the one the node has
+/// (spec §3.6, §10.1, Keyed nodes).
+pub(crate) fn refresh_by_block<K: NodeValue>(
+    node: &TypedNodeRef<K>,
+    emitted: Option<K>,
+    loads: Vec<UnstartedLoad>,
+    inputs: CapturedComparisonInputs,
+    equals: Option<Equals<K>>,
+) {
+    adopt_comparator(node, equals);
+    if let Some(value) = emitted {
+        write_value(node, value);
+    }
+    if node.is_async_source() {
+        replace_body::<AsyncBlock<K>>(node, CurrentBlock::brought(BlockCode::Ran(loads), None), inputs);
+    } else {
+        keep_inputs(node, inputs);
+    }
+}
+
+/// Gives `node` a reclaiming creation's comparator, if there is one.
+fn adopt_comparator<K: NodeValue>(node: &TypedNodeRef<K>, equals: Option<Equals<K>>) {
+    if let Some(old) = node.adopt_equals(equals) {
+        old.release(node.as_node().identity().runtime());
+    }
+}
+
+/// Writes `value` to `node`, a write its `equals` may still find equal; a ghost is left alone.
+fn write_value<K: NodeValue>(node: &TypedNodeRef<K>, value: K) {
+    let _ = ValueLocation::Node(node.clone()).write(false, move |_: &K| value);
+}
+
+/// Keeps `inputs`, which the next creation with the key is compared with.
+fn keep_inputs<K: NodeValue>(node: &TypedNodeRef<K>, inputs: CapturedComparisonInputs) {
+    let old: Option<CapturedComparisonInputs> = match node.keyed() {
+        Some(keyed) => keyed.captured.lock().replace(inputs),
+        None => Some(inputs),
+    };
+    if let Some(old) = old {
+        old.release(node.as_node().identity().runtime());
+    }
+}
+
+/// Puts `code`, which captured `inputs`, in the place of `node`'s body, for a run of its own.
+fn replace_body<Body: BodyPart>(node: &TypedNodeRef<Body::Value>, code: Body::Code, inputs: CapturedComparisonInputs) {
     let Some(body) = node.as_node().body_as_any().downcast_ref::<Body>() else {
         unreachable!("lithia: a node reclaimed at a site that makes another kind");
     };
     let mut dropped: DroppedLoads = DroppedLoads::default();
     let old: Body::Code = body.replace_code(node.as_node(), code, &mut dropped);
-    let old_inputs: Option<CapturedComparisonInputs> = match node.keyed() {
-        Some(keyed) => keyed.captured.lock().replace(inputs),
-        None => Some(inputs),
-    };
     let erased: NodeRef = node.clone();
     if node.is_async_source() {
         lifecycle::kill_overtaken_run(&erased);
@@ -155,13 +198,9 @@ pub(crate) fn refresh<Body: BodyPart>(
         batch::record_refresh(&erased);
     }
     if let Some(old) = old {
-        drops::drop_later(old, runtime);
+        drops::drop_later(old, node.as_node().identity().runtime());
     }
-    if let Some(old) = old_inputs {
-        old.release(runtime);
-    }
-    // The unused initial value; one whose drop can run user code drops once this thread holds no lithia lock.
-    drops::drop_owned(value, runtime);
+    keep_inputs(node, inputs);
 }
 
 /// A reclaimed node keeps its lineage, which the creator's next run then finds too.

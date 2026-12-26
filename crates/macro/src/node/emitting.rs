@@ -48,15 +48,14 @@ pub(super) fn returned_value_end(stmts: &[Stmt], returned: &TokenStream) -> Toke
     }}
 }
 
-/// What a source host-node that emits its own value starts with: nothing where its body emits it on every path, else
-/// its `init`, or what its runs' end says (spec §3.7 rule 5).
-pub(super) fn start(always_emitted: bool, init: Option<&Expr>) -> TokenStream {
+/// What a source node whose block emits starts with, given no `init`: nothing where the block emits its value on every
+/// path, else what its end says (spec §3.7 rule 5).
+pub(super) fn start(always_emitted: bool) -> TokenStream {
     let out: Ident = node_token();
     let lithia: TokenStream = crate::krate::lithia();
-    match (init, always_emitted) {
-        (Some(init), _) => quote!(#lithia::__private::OwnValueStart::Given(#init)),
-        (None, true) => quote!(#lithia::__private::OwnValueStart::EmittedOnEveryPath),
-        (None, false) => quote!(__lithia_end.__lithia_start(#out)),
+    match always_emitted {
+        true => quote!(#lithia::__private::OwnValueStart::EmittedOnEveryPath),
+        false => quote!(__lithia_end.__lithia_start(#out)),
     }
 }
 

@@ -427,7 +427,7 @@ fn emitting_call(
             true => returned_kind(holds.is_some()),
             false => quote!(#lithia::__private::ReturnsValue),
         };
-        let chroma: TokenStream = chroma_of(body.emits.awaits);
+        let chroma: TokenStream = chroma_of(0..body.emits.awaits);
         let end: TokenStream = match body.emits.node {
             true => returned_value_end(&stmts, &quote!(__lithia_returned.__lithia_target(&__lithia_body, #out))),
             false => quote!(#lithia::__private::EndsWithItem),

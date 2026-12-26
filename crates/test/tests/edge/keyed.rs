@@ -1299,3 +1299,86 @@ async fn a_keyed_node_with_equal_captures_a_crate_gives_other_masks_is_made_anew
     lithia::flush().await;
     assert_eq!(*second.get(), 6, "the node told to read `.1` reruns when it changes");
 }
+
+/// Two keyed source nodes of blocks that emit, one its value and one a load of it, made from what a row holds.
+#[derive(Clone)]
+struct KeyedBlocks {
+    there: SourceHandle<u32>,
+    awaited: SourceHandle<u32>,
+}
+
+/// What a keyed block that emits captures decides whether it runs again: with equal captures it does not, and the node is
+/// used as it is; with others it does, and the node takes what it emits (spec §4.7, §10.1).
+#[lithia::test]
+async fn a_keyed_block_that_emits_runs_again_only_where_its_captures_changed() {
+    let row: SourceHandle<(u32, u32)> = node!((1, 0));
+    let calls: Arc<AtomicU32> = Arc::default();
+    let blocks: DerivedHandle<KeyedBlocks> = node!(
+        |row| {
+            let captured: u32 = row.get().0;
+            let there: SourceHandle<u32> = node!({ calls.fetch_add(1, Ordering::SeqCst); emit { node: captured * 10 } }, { key: 1u8 });
+            let awaited: SourceHandle<u32> =
+                node!({ calls.fetch_add(1, Ordering::SeqCst); emit { node: async move { captured * 100 } } }, { key: 2u8 });
+            KeyedBlocks { there, awaited }
+        },
+        { init: KeyedBlocks { there: node!(0), awaited: node!(0) }, no_equals }
+    );
+    lithia::testing::settled(&blocks).await;
+    let KeyedBlocks { there, awaited }: KeyedBlocks = (*blocks.get()).clone();
+    lithia::testing::settled(&awaited).await;
+    assert_eq!((*there.get(), *awaited.get(), count(&calls)), (10, 100, 2));
+    let live: usize = lithia::testing::live_nodes().await;
+    row.set((1, 1));
+    lithia::testing::settled(&blocks).await;
+    assert_eq!((*there.get(), *awaited.get(), count(&calls)), (10, 100, 2), "reclaimed as they are");
+    row.set((2, 1));
+    lithia::testing::settled(&blocks).await;
+    lithia::testing::settled(&awaited).await;
+    assert_eq!((*there.get(), *awaited.get(), count(&calls)), (20, 200, 4), "the same nodes, refreshed");
+    row.set((2, 2));
+    lithia::testing::settled(&blocks).await;
+    assert_eq!(count(&calls), 4, "the refresh's captures are the ones compared now");
+    assert_eq!(lithia::testing::live_nodes().await, live);
+}
+
+/// A refreshed node keeps the value it has where its new block emits none, shows it while it awaits a load, and awaits no
+/// more what the block before handed over (spec §3.6, §10.1).
+#[lithia::test]
+async fn a_refresh_by_a_block_writes_what_the_block_emits_and_nothing_else() {
+    let row: SourceHandle<u32> = node!(1);
+    let gate: Arc<tokio::sync::Notify> = Arc::default();
+    let made: DerivedHandle<Option<SourceHandle<u32>>> = node!(|row| {
+        let captured: u32 = *row.get();
+        let gate: Arc<tokio::sync::Notify> = Arc::clone(gate);
+        Some(node!(
+            {
+                match captured {
+                    1 => { emit { node: 1 }; }
+                    2 => {}
+                    3 => { emit { node: async { std::future::pending().await } }; }
+                    4 => { emit { node: 40 }; emit { node: async move { gate.notified().await; 41 } }; }
+                    _ => { emit { node: 5 }; }
+                }
+            },
+            { key: 0u8, init: 99 },
+        ))
+    });
+    lithia::testing::settled(&made).await;
+    let node: SourceHandle<u32> = (*made.get()).clone().expect("made");
+    let shows = || (*node.node.state().get(), *node.get());
+    assert_eq!(shows(), (lithia::State::Ready, 1));
+    for (captured, state, value) in [
+        (2, lithia::State::Ready, 1),
+        (3, lithia::State::Pending, 1),
+        (4, lithia::State::Pending, 40),
+        (5, lithia::State::Ready, 5),
+        (3, lithia::State::Pending, 5),
+        (2, lithia::State::Ready, 5),
+        (4, lithia::State::Pending, 40),
+    ] {
+        row.set(captured);
+        lithia_test::until(|| shows() == (state, value)).await;
+    }
+    gate.notify_one();
+    lithia_test::until(|| shows() == (lithia::State::Ready, 41)).await;
+}

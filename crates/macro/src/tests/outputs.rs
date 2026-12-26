@@ -81,15 +81,10 @@ const ERRORS: &[(&str, &str, &str)] = &[
     ("emit in a value", "if c { emit { node: 0 } }", lithia_parsing::diagnostics::EMIT_OUTSIDE_A_BODY),
     ("emit in a value taken as it is", "({ emit { node: 0 } })", lithia_parsing::diagnostics::EMIT_OUTSIDE_A_BODY),
     ("emit of an output in a block without any", "{ emit { low: 0 } }", "`low` is not an output of this node"),
-    (
-        "a key on a block that emits its value",
-        "{ emit { node: 0 } }, { key: 1u8 }",
-        lithia_parsing::diagnostics::KEY_ON_AN_EMITTING_BLOCK,
-    ),
     ("the node's own value named twice in an emit", "|n| { emit { node: 1, node: 2 } }", "`node` is named twice"),
     (
         "`init` on a source host-node that returns its value",
-        "(low) { emit { low: 1 }; 2 }, { init: 0 }",
+        "(low) { 2 }, { init: 0 }",
         "a source node starts with its value",
     ),
     ("output named twice in the list", "|n| (low, low) { emit { low: 1 } }", "output `low` is named twice"),

@@ -92,15 +92,12 @@ pub(crate) fn expand(input: NodeInput, name: NameOf, ecosystem: EcosystemAttribu
             }
             expand_source(value, key, &input, &resolved, &site, &chains)
         }
-        (Form::SourceHost([], _), Some(key)) => {
-            return Err(syn::Error::new_spanned(key.span_token(), diagnostics::KEY_ON_AN_EMITTING_BLOCK));
-        }
-        (Form::SourceHost(..) | Form::Fields(_), Some(key)) => {
+        (Form::SourceHost([_, ..], _) | Form::Fields(_), Some(key)) => {
             return Err(key_beside_sub_nodes(key));
         }
-        (Form::SourceHost(outputs, block), None) => {
+        (Form::SourceHost(outputs, block), key) => {
             let own: OwnValue<'_> = OwnValue { init: resolved.init.as_ref(), holds: resolved.holds.as_ref() };
-            expand_source_host(outputs, block, &site, own, &chains, target)?
+            expand_source_host(outputs, block, &site, own, &chains, key, target)?
         }
         (Form::Fields(fields), None) => expand_fields(fields, &site, &chains, target)?,
         (Form::AsyncSource(block), key) => {

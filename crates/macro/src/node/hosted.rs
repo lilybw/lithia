@@ -20,8 +20,10 @@ use lithia_parsing::names::{module_name, nested_name, nested_shown, pascal};
 use lithia_parsing::site::{Inferred, Naming, field_call};
 use lithia_parsing::syntax::{ExitScan, YieldScan, combine, refuse_yield, regrouped, ungroup_all, unparen_one};
 
+use super::emitted_pieces::{Analysis, analyse_block};
 use super::emitting::{node_token, own_token, returned_value_end, start};
 use super::full_path;
+use super::keyed::{KeyArg, detectors, lookup_or_create};
 use super::options::{OptionChains, implicit_comparator};
 use super::target::{SubGraphTarget, unit_tail};
 
@@ -52,6 +54,8 @@ pub(super) struct LowerEmit<'a> {
     typed: HashSet<String>,
     /// How many values say whether they are awaited, by `emit_awaits`.
     pub(super) awaits: usize,
+    /// Those of them for the node's own value.
+    pub(super) own_awaits: Vec<usize>,
     pub(super) errors: Option<syn::Error>,
 }
 
@@ -67,10 +71,10 @@ pub(super) fn awaits_tokens(count: usize) -> TokenStream {
     quote!(#(let #names = #lithia::__private::EmitAwaits::open();)*)
 }
 
-/// The chroma of a body that emits `count` values and returns what `__lithia_returned` says.
-pub(super) fn chroma_of(count: usize) -> TokenStream {
+/// The chroma of the `emits` among a body's values and of what it returns, which `__lithia_returned` says.
+pub(super) fn chroma_of(emits: impl DoubleEndedIterator<Item = usize>) -> TokenStream {
     let lithia: TokenStream = crate::krate::lithia();
-    let emits: TokenStream = (0..count)
+    let emits: TokenStream = emits
         .rev()
         .map(emit_awaits)
         .fold(quote!(__lithia_returned), |more: TokenStream, awaits: Ident| quote!((#awaits, #more)));
@@ -105,7 +109,7 @@ impl<'a> LowerEmit<'a> {
         if held {
             typed.insert(node_token().to_string());
         }
-        LowerEmit { outputs, no_node, typed, awaits: 0, errors: None }
+        LowerEmit { outputs, no_node, typed, awaits: 0, own_awaits: Vec::new(), errors: None }
     }
 
     /// The emit of `written` to what `token` writes: its type says whether it is called, handed over or written as it is,
@@ -149,6 +153,9 @@ impl<'a> LowerEmit<'a> {
             (quote!(let __lithia_written = #written; #probes), value)
         };
         let awaits: Ident = emit_awaits(self.awaits);
+        if *token == node_token() {
+            self.own_awaits.push(self.awaits);
+        }
         self.awaits += 1;
         let (lithia, run): (TokenStream, Ident) = (crate::krate::lithia_at(at), run_token());
         let emit: TokenStream = quote_spanned!(at=> #lithia::__private::emit_value(#run, __lithia_value));
@@ -603,6 +610,7 @@ pub(super) fn expand_source_host(
     site: &TokenStream,
     own: OwnValue<'_>,
     chains: &OptionChains,
+    key: Option<&KeyArg>,
     target: &SubGraphTarget,
 ) -> syn::Result<TokenStream> {
     let lithia: TokenStream = crate::krate::lithia();
@@ -612,7 +620,7 @@ pub(super) fn expand_source_host(
     let scan: EmitScan = EmitScan::of_block(block);
     let mut body: syn::Block = block.clone();
     if scan.first.is_some() {
-        return source_block(outputs, body, &scan, site, own, chains, target);
+        return source_block(outputs, body, &scan, site, own, chains, key, target);
     }
     let tokens: TokenStream = out_tokens(outputs);
     let decls: TokenStream = declarations(outputs, &HashSet::new(), false);
@@ -631,8 +639,9 @@ pub(super) fn expand_source_host(
     }})
 }
 
-/// Expands a source node whose block emits, a host-node where it has outputs: the block runs in the call that makes the
-/// node, and what it hands over is awaited in the node's task (spec §3.1, §3.6, §3.7 rule 4).
+/// Expands a source node whose block emits, keyed or not, a host-node where it has outputs: the block runs in the call
+/// that makes the node, and each value it hands over is awaited in a task (spec §3.1, §3.6, §3.7 rule 4, §4.7).
+#[allow(clippy::too_many_arguments)]
 fn source_block(
     outputs: &[OutputSpec],
     mut body: syn::Block,
@@ -640,16 +649,19 @@ fn source_block(
     site: &TokenStream,
     own: OwnValue<'_>,
     chains: &OptionChains,
+    key: Option<&KeyArg>,
     target: &SubGraphTarget,
 ) -> syn::Result<TokenStream> {
     let lithia: TokenStream = crate::krate::lithia();
     let options: &TokenStream = &chains.creation;
+    // What it captures, as it is written, decides a keyed creation's refresh.
+    let captured: Analysis = analyse_block(&body);
     let written: Vec<syn::Stmt> = body.stmts.clone();
     let never: HashSet<String> = never_pending(&written);
     let no_node: Option<&'static str> = target.is_named().then(|| diagnostics::emit_of_a_unit_host(true));
     let mut lower: LowerEmit<'_> = LowerEmit::new(outputs, own.holds.is_some(), no_node);
     lower.visit_block_mut(&mut body);
-    let awaits: usize = lower.awaits;
+    let (awaits, own_awaits): (usize, Vec<usize>) = (lower.awaits, lower.own_awaits);
     if let Some(errors) = lower.errors {
         return Err(errors);
     }
@@ -666,14 +678,22 @@ fn source_block(
     };
     let always_emitted: bool = never.contains("node") || !scan.node;
     let start: TokenStream = match own.init {
-        Some(_) => start(always_emitted, own.init),
+        Some(init) => {
+            // Taken unless the value is surely there as the block has run (spec §3.2, §3.7 rule 5).
+            let own_chroma: TokenStream = chroma_of(own_awaits.into_iter());
+            let end: TokenStream = match always_emitted {
+                true => quote!(#lithia::__private::EndsWithItem),
+                false => quote!(__lithia_end),
+            };
+            quote_spanned!(syn::spanned::Spanned::span(init)=> #lithia::__private::given_init(#own_chroma, #end, #init))
+        }
         None => {
-            let start: TokenStream = start(always_emitted, None);
+            let start: TokenStream = start(always_emitted);
             quote!(__lithia_chroma.__lithia_start(#out, || #start))
         }
     };
     let tokens: TokenStream = out_tokens(outputs);
-    let (marks, chroma): (TokenStream, TokenStream) = (awaits_tokens(awaits), chroma_of(awaits));
+    let (marks, chroma): (TokenStream, TokenStream) = (awaits_tokens(awaits), chroma_of(0..awaits));
     let returned: TokenStream = returned_kind(own.holds.is_some());
     let decls: TokenStream = declarations_by_chroma(outputs, &never);
     let sub_graph: TokenStream =
@@ -682,8 +702,7 @@ fn source_block(
     let has_outputs: bool = !outputs.is_empty();
     // A named type's source host-node holds `()`, which its body's value must be (spec §4.3).
     let unit: TokenStream = if target.is_named() { quote!(-> ()) } else { TokenStream::new() };
-    Ok(quote! {{
-        #site
+    let create: TokenStream = quote! {
         #tokens
         #own
         let __lithia_host = {
@@ -693,7 +712,7 @@ fn source_block(
             let __lithia_chroma = #chroma;
             let __lithia_end = #end;
             let __lithia_start = #start;
-            __lithia_chroma.__lithia_source_block::<#has_outputs, _>(
+            __lithia_chroma.__lithia_source_block::<#has_outputs, _, _>(
                 &__LITHIA_SITE,
                 __lithia_start,
                 __lithia_returned.__lithia_ending_once(__lithia_body, __lithia_end, #out),
@@ -702,6 +721,28 @@ fn source_block(
             )
         };
         #sub_graph
+    };
+    let Some(key) = key else {
+        return Ok(quote! {{
+            #site
+            #create
+        }});
+    };
+    let (key_value, key_ref): (TokenStream, TokenStream) = (key.value(), key.lookup());
+    let probed: TokenStream = detectors(&captured.names, captured.self_class.is_some());
+    let bind: &TokenStream = &chains.binding;
+    let body: TokenStream = lookup_or_create(
+        quote!(#lithia::__private::reclaim_source_block(#key_ref, &__lithia_shape, &__lithia_probes)),
+        quote!(source),
+        &chains.reclaim,
+        create,
+    );
+    Ok(quote! {{
+        #site
+        let __lithia_key = #key_value;
+        #bind
+        #probed
+        #body
     }})
 }
 

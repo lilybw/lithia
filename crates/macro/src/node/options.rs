@@ -131,10 +131,10 @@ pub(super) fn resolve_options(input: &NodeInput, form: &Form<'_>) -> syn::Result
                     );
                     continue;
                 }
-                // A source host-node whose body emits its own value itself starts with `init`, as an output does, until
-                // it does (spec §3.7 rule 5).
-                let emits_node: bool = matches!(form, Form::SourceHost(_, block) if EmitScan::of_block(block).node);
-                if matches!(form, Form::SourceHost(..) | Form::Fields(_)) && !emits_node {
+                // Whether a source node's block that emits takes `init`, its values' types say (spec §3.7 rule 5).
+                let emits: bool =
+                    matches!(form, Form::SourceHost(_, block) if EmitScan::of_block(block).first.is_some());
+                if matches!(form, Form::SourceHost(..) | Form::Fields(_)) && !emits {
                     combine(
                         &mut errors,
                         syn::Error::new_spanned(

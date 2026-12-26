@@ -238,6 +238,8 @@ pub trait KeyOption: Send + 'static {
     type RecordPart: OptionalPart<KeyAndCapturedInputs> + Sync;
     /// The key and what the lookup by it found, if given.
     fn into_given(self) -> Option<KeyGiven>;
+    /// The same, in place.
+    fn given(&mut self) -> Option<&mut KeyGiven>;
 }
 
 impl KeyOption for NoKey {
@@ -247,6 +249,11 @@ impl KeyOption for NoKey {
     fn into_given(self) -> Option<KeyGiven> {
         None
     }
+
+    #[inline]
+    fn given(&mut self) -> Option<&mut KeyGiven> {
+        None
+    }
 }
 
 impl KeyOption for KeyGiven {
@@ -254,6 +261,11 @@ impl KeyOption for KeyGiven {
 
     #[inline]
     fn into_given(self) -> Option<KeyGiven> {
+        Some(self)
+    }
+
+    #[inline]
+    fn given(&mut self) -> Option<&mut KeyGiven> {
         Some(self)
     }
 }

@@ -19,7 +19,7 @@ pub use crate::engine::run::emit::{RunOfBody, run_of_this_body};
 pub use crate::expand::awaited::{
     AllThere, EmitAwaits, EmitsValue, EmittedCandidate, EmittedViaAwait, EmittedViaCall, EmittedViaCallAwait,
     EmittedViaSameType, EmittedViaValue, ReturnedCandidate, ReturnedViaAwait, ReturnedViaSameType, ReturnedViaValue,
-    ReturnsValue, SomeAwaited, chroma_of, derived_body, emit_value,
+    ReturnsValue, SomeAwaited, TakesInitBefore, chroma_of, derived_body, emit_value, given_init,
 };
 pub use crate::expand::capture::{Captured, Capturing, ReadOnly};
 pub use crate::expand::create::{derived, derived_async, move_dep, node_handle_of, output, source, source_async};
@@ -38,7 +38,7 @@ pub use crate::expand::inferred::{
 };
 pub use crate::expand::keyed::{
     DetectTarget, DetectViaArc, DetectViaEq, DetectViaHandle, DetectViaOpaque, KeyArg, KeyLookupArg,
-    KeyedLookupOutcome, NodeKey, Reclaimed, reclaim_derived, reclaim_source, reclaim_source_async,
+    KeyedLookupOutcome, NodeKey, Reclaimed, reclaim_derived, reclaim_source, reclaim_source_block,
 };
 pub use crate::expand::made::{
     BareNameCandidate, ExistingNodeSource, FieldInferenceOther, FieldInferenceSame, FieldInferenceTarget, GivenInit,
