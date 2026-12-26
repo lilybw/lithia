@@ -8,6 +8,7 @@ use std::sync::Arc;
 use crate::NodeValue;
 use crate::api::handle::{HandlePart, NodeHandle};
 use crate::api::options::Equals;
+use crate::engine::graph::async_block::AsyncBlock;
 use crate::engine::graph::ids::NodeId;
 use crate::engine::graph::node::{AnyNode, NodeRef, TypedNodeRef};
 use crate::engine::graph::outputs::OutputCell;
@@ -34,6 +35,15 @@ impl<K: NodeValue> ValueLocation<K> {
         match self {
             ValueLocation::Node(node) => node.as_node(),
             ValueLocation::Output(host, _) => host.as_node(),
+        }
+    }
+
+    /// The output's index; none for a node's own value.
+    #[inline]
+    pub(crate) fn output_index(&self) -> Option<u32> {
+        match self {
+            ValueLocation::Node(_) => None,
+            ValueLocation::Output(_, cell) => Some(cell.index),
         }
     }
 
@@ -76,6 +86,14 @@ impl<K: NodeValue> ValueLocation<K> {
     pub(crate) fn comparator(&self) -> Option<Equals<K>> {
         match self {
             ValueLocation::Node(node) => node.comparator(),
+            ValueLocation::Output(..) => None,
+        }
+    }
+
+    /// The block that feeds the node, for an async source's own value.
+    pub(crate) fn block(&self) -> Option<&AsyncBlock<K>> {
+        match self {
+            ValueLocation::Node(node) => node.async_block(),
             ValueLocation::Output(..) => None,
         }
     }

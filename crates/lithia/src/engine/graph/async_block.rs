@@ -10,12 +10,15 @@ use std::sync::atomic::Ordering;
 use crate::NodeValue;
 use crate::api::options::Equals;
 use crate::engine::graph::ids::{AtomicBitsCell, RunId};
+use crate::engine::graph::load::{DroppedLoads, Load};
 use crate::engine::graph::node::{AnyNode, BoxFut};
 use crate::engine::graph::parts::{
     BodyPart, PartPresent, ReplacedCode, StartedCode, StartedRun, WriteTargets, adopt_into,
 };
 use crate::engine::graph::propagation_window::{PropagationWindow, PropagationWindows};
+use crate::engine::graph::visible_state::ShownAtCreation;
 use crate::engine::lifetime::handles::SharedLease;
+use crate::engine::run::load::UnstartedLoad;
 use crate::engine::sync::{Mutex, MutexGuard};
 use crate::engine::value_cell::ValueCell;
 
@@ -47,11 +50,13 @@ pub(crate) struct CurrentBlock<K: NodeValue> {
     lease: Option<SharedLease>,
 }
 
-/// An async source block's code: its future, which gives its run's last item, or none (spec §8).
-pub(crate) struct BlockCode<K: NodeValue> {
-    pub(crate) future: BoxFut<Option<K>>,
-    /// Whether it emits its node's own value itself (spec §3.6).
-    pub(crate) emits_node: bool,
+/// The code of a source node's block (spec §3.6, §8).
+pub(crate) enum BlockCode<K: NodeValue> {
+    /// An async block: its future, which gives its run's last item, or none, and whether it emits its node's own value
+    /// itself.
+    Async { future: BoxFut<Option<K>>, emits_node: bool },
+    /// A block that ran in the call which made its node: the loads it handed over, which its run awaits.
+    Ran(Vec<UnstartedLoad>),
 }
 
 impl<K: NodeValue> CurrentBlock<K> {
@@ -77,6 +82,17 @@ impl<K: NodeValue> ReplacedCode for CurrentBlock<K> {
             lease.end();
         }
         self.code
+    }
+
+    fn shown_at_creation(&self) -> ShownAtCreation {
+        match &self.code {
+            Some(BlockCode::Async { .. }) => ShownAtCreation::Pending,
+            Some(BlockCode::Ran(loads)) => loads
+                .iter()
+                .find(|load: &&UnstartedLoad| load.load.output.is_none())
+                .map_or(ShownAtCreation::Ready, |own: &UnstartedLoad| ShownAtCreation::Awaiting(own.load.clone())),
+            None => ShownAtCreation::Ready,
+        }
     }
 }
 
@@ -139,7 +155,7 @@ impl<K: NodeValue> BodyPart for AsyncBlock<K> {
         let code: StartedCode<K> = StartedCode::Block(held.block.code.take()?);
         // `Pending` before a write or a refresh can replace the block: the write's success then clears it (spec §7.3
         // item 5).
-        node.visible_state().begin_run();
+        node.body_begins();
         let left_alone: PropagationWindows = std::mem::take(&mut held.block.left_alone);
         let id: RunId = node.scheduling().current_run.load(Ordering::SeqCst);
         Some(StartedRun { id, code, equals: held.equals.clone(), left_alone })
@@ -158,8 +174,12 @@ impl<K: NodeValue> BodyPart for AsyncBlock<K> {
         adopt_into(&mut self.lock().equals, equals)
     }
 
-    fn replace_code(&self, current_run: &AtomicBitsCell<RunId>, code: CurrentBlock<K>) -> CurrentBlock<K> {
-        self.lock().replace(current_run, code)
+    fn replace_code(&self, node: &dyn AnyNode, code: CurrentBlock<K>, dropped: &mut DroppedLoads) -> CurrentBlock<K> {
+        let mut in_place: MutexGuard<'_, BlockAndComparator<K>> = self.lock();
+        // With the block, before the next one can start and hand over a load of its own; the node shows what it did
+        // until that block decides (spec §7.3 item 4, §8).
+        dropped.add(node.visible_state().drop_load(|_: &Load| true));
+        in_place.replace(&node.scheduling().current_run, code)
     }
 
     #[inline]

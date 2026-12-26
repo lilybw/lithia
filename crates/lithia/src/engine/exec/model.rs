@@ -248,7 +248,7 @@ pub fn quiet<N: Readable>(node: &N) -> bool {
     }
     // A settled wave synchronizes with nothing a word's reader loads, so the nodes' locks come after.
     !closure.values().any(crate::engine::graph::chain::wave_under_way)
-        && closure.values().all(|node: &NodeRef| node.scheduling().lock().is_quiet())
+        && closure.values().all(|node: &NodeRef| node.scheduling().lock().is_quiet() && !node.awaits_any_load())
 }
 
 impl ModelScope {

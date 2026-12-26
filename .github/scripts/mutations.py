@@ -196,35 +196,38 @@ MUTATIONS: list[Mutation] = [
     Mutation(
         "K4", "A block a keyed refresh stopped ending as a completed run, its node `Ready` before the new block delivers",
         "crates/lithia/src/engine/protocol/lifecycle.rs",
-        "            if node.visible_state().phase() & phase::PENDING != 0 && !is_overtaken(node.scheduling(), run) {\n",
-        "            if node.visible_state().phase() & phase::PENDING != 0 {\n",
+        "            if !is_overtaken(node.scheduling(), run) {\n"
+        "                node.body_ended();\n",
+        "            {\n"
+        "                node.body_ended();\n",
         "edge", "a_pending_node_stays_pending_when_its_block_is_replaced_within_its_first_poll",
     ),
     Mutation(
-        "K5", "A block replaced within its first poll showing `Pending` as it stops, before the new block suspends "
-        "(spec §7.3 item 4, §8)",
+        "K5", "A block replaced within its first poll showing `Pending` as it stops, before the new block "
+        "suspends (spec §7.3 item 4, §8)",
         "crates/lithia/src/engine/protocol/lifecycle.rs",
-        "            if node.visible_state().phase() & phase::PENDING != 0 && !is_overtaken(node.scheduling(), run) {\n",
+        "            if !is_overtaken(node.scheduling(), run) {\n"
+        "                node.body_ended();\n",
         "            if is_overtaken(node.scheduling(), run) {\n"
-        "                node.visible_state().show_pending();\n"
-        "            } else if node.visible_state().phase() & phase::PENDING != 0 {\n",
+        "                node.body_suspended();\n"
+        "            } else {\n"
+        "                node.body_ended();\n",
         "edge", "a_ready_node_stays_ready_when_its_block_is_replaced_within_its_first_poll",
     ),
     Mutation(
-        "K17", "A run superseded in its first poll showing `Pending` as that suspends, before its successor decides "
-        "(spec §7.3 item 4, §7.6)",
+        "K17", "A run superseded in its first poll showing `Pending` as that suspends, before its successor "
+        "decides (spec §7.3 item 4, §7.6)",
         "crates/lithia/src/engine/protocol/lifecycle.rs",
-        "                    && !superseded\n"
-        "                    && !is_overtaken(node.scheduling(), control.id())\n",
-        "                    && (!superseded || !is_overtaken(node.scheduling(), control.id()) || true)\n",
+        "                if !superseded && !is_overtaken(node.scheduling(), control.id()) {\n",
+        "                if (!superseded && !is_overtaken(node.scheduling(), control.id())) || true {\n",
         "edge", "a_run_superseded_as_it_first_suspends_shows_no_reader_its_pending",
     ),
     Mutation(
         "K18", "A block replaced in its first poll, but not cancelled yet, showing `Pending` as that suspends "
         "(spec §7.3 item 4, §8)",
         "crates/lithia/src/engine/protocol/lifecycle.rs",
-        "                    && !is_overtaken(node.scheduling(), control.id())\n",
-        "",
+        "                if !superseded && !is_overtaken(node.scheduling(), control.id()) {\n",
+        "                if !superseded {\n",
         "lib", "a_run_superseded_within_its_first_poll_stabilizes_nothing_until_its_successor_decides",
     ),
     Mutation(
@@ -282,24 +285,31 @@ MUTATIONS: list[Mutation] = [
     Mutation(
         "K8", "A keyed refresh moving the run id apart from bringing the new block, past the run that took it",
         "crates/lithia/src/engine/graph/async_block.rs",
-        "        self.lock().replace(current_run, code)\n",
-        "        let old: CurrentBlock<K> = std::mem::replace(&mut self.lock().block, code);\n"
-        "        current_run.advance(Ordering::SeqCst);\n        old\n",
+        "        in_place.replace(&node.scheduling().current_run, code)\n",
+        "        let old: CurrentBlock<K> = std::mem::replace(&mut in_place.block, code);\n"
+        "        drop(in_place);\n"
+        "        node.scheduling().current_run.advance(Ordering::SeqCst);\n"
+        "        old\n",
         "loom", "a_block_refreshed_as_its_run_starts_is_not_overtaken_by_its_own_refresh",
     ),
     Mutation(
-        "K9", "A write leaving the block it overtook before its start to run", "crates/lithia/src/engine/graph/landing.rs",
-        "            displaced.overtaken_block = held.replace(&node.scheduling().current_run, CurrentBlock::default());\n",
-        "            let _: &mut BlockAndComparator<K> = held;\n"
-        "            node.scheduling().current_run.advance(Ordering::SeqCst);\n",
+        "K9", "A write leaving the block it overtook before its start to run",
+        "crates/lithia/src/engine/graph/landing.rs",
+        "    displaced.overtaken_block = in_place.replace(&node.scheduling().current_run, "
+        "CurrentBlock::default());\n",
+        "    let _: &mut BlockAndComparator<K> = &mut in_place;\n"
+        "    node.scheduling().current_run.advance(Ordering::SeqCst);\n",
         "validation", "case_g",
     ),
     Mutation(
-        "K20", "A write succeeding once it has let go of the block it replaced, so it clears the `Pending` of the block a "
-        "refresh brought and a run started meanwhile (spec §7.3 item 5, §8)",
+        "K20", "A write succeeding once it has let go of the block it replaced, so it clears the `Pending` of "
+        "the block a refresh brought and a run started meanwhile (spec §7.3 item 5, §8)",
         "crates/lithia/src/engine/graph/landing.rs",
-        "        }\n        node.visible_state().succeed(phase::PENDING | phase::FAILED);\n",
-        "        }\n        drop(in_place);\n        node.visible_state().succeed(phase::PENDING | phase::FAILED);\n",
+        "    succeed(displaced);\n"
+        "}\n",
+        "    drop(in_place);\n"
+        "    succeed(displaced);\n"
+        "}\n",
         "loom", "a_write_leaves_the_pending_of_the_block_that_came_after_it",
     ),
     Mutation(
@@ -534,15 +544,15 @@ MUTATIONS: list[Mutation] = [
         "W24", "A write's delivery carrying only a change its own stabilization made, so one another thread's "
         "stabilization made first, with nothing to release, reaches no reader of the state",
         "crates/lithia/src/engine/protocol/deliver.rs",
-        "            *stamp = (*stamp).max(node.visible_state().stamps.stabilized_stamp());\n",
-        "            *stamp = (*stamp).max(Stamp::NONE);\n",
+        "*stamp = (*stamp).max(node.stabilized_stamp());",
+        "*stamp = (*stamp).max(Stamp::NONE);",
         "loom", "a_block_failing_while_written_ends_stabilized_as_it_holds",
     ),
     Mutation(
-        "W25", "An async source's run entering `Pending` once it has let go of its block, so after the success of the "
-        "write that stops it, and its end stabilizes `Ready` for no child",
+        "W25", "An async source's run entering `Pending` once it has let go of its block, so after the success "
+        "of the write that stops it, and its end stabilizes `Ready` for no child",
         "crates/lithia/src/engine/graph/async_block.rs",
-        "        node.visible_state().begin_run();\n"
+        "        node.body_begins();\n"
         "        let left_alone: PropagationWindows = std::mem::take(&mut held.block.left_alone);\n"
         "        let id: RunId = node.scheduling().current_run.load(Ordering::SeqCst);\n"
         "        Some(StartedRun { id, code, equals: held.equals.clone(), left_alone })\n",
@@ -550,7 +560,7 @@ MUTATIONS: list[Mutation] = [
         "        let id: RunId = node.scheduling().current_run.load(Ordering::SeqCst);\n"
         "        let started: StartedRun<K> = StartedRun { id, code, equals: held.equals.clone(), left_alone };\n"
         "        drop(held);\n"
-        "        node.visible_state().begin_run();\n"
+        "        node.body_begins();\n"
         "        Some(started)\n",
         "loom", "a_block_failing_while_written_ends_stabilized_as_it_holds",
     ),
@@ -611,11 +621,10 @@ MUTATIONS: list[Mutation] = [
         "edge", "readers_of_the_state_and_error_stamps_run_when_either_changes",
     ),
     Mutation(
-        "P8", "A suspended async run's pending never stabilized, so a reader of the state never sees an async cell "
-        "pending",
+        "P8", "A suspended async run's pending never stabilized, so a reader of the state never sees an async cell pending",
         "crates/lithia/src/engine/protocol/lifecycle.rs",
-        "                if matches!(outcome, PollOutcome::Suspended { .. })\n",
-        "                if matches!(outcome, PollOutcome::Suspended { .. } if false)\n",
+        "PollOutcome::Suspended { .. } => node.body_suspended(),",
+        "PollOutcome::Suspended { .. } => {}",
         "edge", "a_reader_of_the_state_sees_an_async_cell_pending_then_ready",
     ),
     Mutation(
@@ -629,29 +638,29 @@ MUTATIONS: list[Mutation] = [
     Mutation(
         "P10", "A run's start clearing the error, so a node rerunning after a failure is `Pending` with none (spec §3.4)",
         "crates/lithia/src/engine/graph/visible_state.rs",
-        "    pub(crate) fn begin_run(&self) {\n        self.transition(phase::PENDING, phase::FAILED | phase::OWN_VALUE_ONLY);\n",
-        "    pub(crate) fn begin_run(&self) {\n        self.transition(phase::PENDING, phase::FAILED | phase::OWN_VALUE_ONLY);\n        self.succeed(0);\n",
+        "    pub(crate) fn begin_run(&self) {\n"
+        "        self.transition(phase::PENDING, phase::FAILED);\n",
+        "    pub(crate) fn begin_run(&self) {\n"
+        "        self.transition(phase::PENDING, phase::FAILED);\n"
+        "        self.succeed(0);\n",
         "edge", "the_error_is_kept_while_a_rerun_is_pending_and_cleared_by_its_success",
     ),
     Mutation(
         "P11", "An item ending `Pending` but keeping the error, so an equal item after a failure clears none (spec §3.4)",
         "crates/lithia/src/engine/graph/landing.rs",
-        "    if let CommitOrigin::Item(_) = commit {\n"
-        "        node.visible_state().succeed(phase::PENDING);\n"
-        "    }\n"
-        "    if equal {",
-        "    if let CommitOrigin::Item(_) = commit {\n"
-        "        node.visible_state().clear_bits(phase::PENDING);\n"
-        "    }\n"
-        "    if equal {",
+        "        CommitOrigin::Write(None) | CommitOrigin::Item => succeed(displaced),\n",
+        "        CommitOrigin::Write(None) => succeed(displaced),\n"
+        "        CommitOrigin::Item => {\n"
+        "            node.visible_state().clear_bits(crate::engine::graph::visible_state::phase::PENDING)\n"
+        "        }\n",
         "edge", "an_equal_item_and_a_write_are_successes_that_clear_the_error",
     ),
     Mutation(
-        "P12", "A dependency on a node's state reading its value, so its reader reruns for each change of the value "
-        "(spec §7.6)",
+        "P12", "A dependency on a node's state reading its value, so its reader reruns for each change of the "
+        "value (spec §7.6)",
         "crates/lithia/src/engine/graph/keyed.rs",
-        "                    (HandlePart::State, _) => SubNode::STATE,\n",
-        "                    (HandlePart::State, _) => SubNode::NODE,\n",
+        "(HandlePart::State, output) => SubNode::state_of(output),",
+        "(HandlePart::State, output) => SubNode::value_of(output),",
         "edge", "a_reader_of_the_state_reruns_only_when_it_changes_and_one_of_the_error_only_when_that_does",
     ),
     Mutation(
@@ -703,19 +712,11 @@ MUTATIONS: list[Mutation] = [
         "lib", "a_stabilization_under_way_is_never_found_stabilized_already_without_the_lock",
     ),
     Mutation(
-        "P18", "A run its runtime's shutdown drops ended as a success, so `Ready` is stabilized for its readers and "
-        "children and it never fails (spec §9.2, §11.3)",
+        "P18", "A run its runtime's shutdown drops ended as a success, so `Ready` is stabilized for its readers "
+        "and children and it never fails (spec §9.2, §11.3)",
         "crates/lithia/src/engine/protocol/lifecycle.rs",
-        "            if !node.visible_state().is_ghost() {\n"
-        "                node.visible_state().fail(Failure::new(\"runtime shut down\", *node.identity().site));\n"
-        "            }\n"
-        "        }\n"
-        "    }\n",
-        "            if node.visible_state().phase() & phase::PENDING != 0 {\n"
-        "                node.visible_state().succeed(phase::PENDING);\n"
-        "            }\n"
-        "        }\n"
-        "    }\n",
+        "        RunEnd::Shutdown => fail_as_the_runtime_shut_down(node, work),\n",
+        "        RunEnd::Shutdown => node.body_ended(),\n",
         "lib", "a_run_its_runtime_drops_is_stabilized_failed_and_never_ready_first",
     ),
     Mutation(
@@ -746,29 +747,28 @@ MUTATIONS: list[Mutation] = [
         "edge", "a_node_failed_by_a_disposed_parent_keeps_its_failure",
     ),
     Mutation(
-        "P22", "An output's first emit leaving its host-node's state stamp, so a reader of the output's state sees it "
-        "`Pending` until something else reruns it (spec §3.7 rule 5)",
-        "crates/lithia/src/engine/graph/landing.rs",
-        "    if first {\n"
-        "        node.visible_state().stamps.set_state_or_error(",
-        "    if false {\n"
-        "        node.visible_state().stamps.set_state_or_error(",
-        "edge", "a_reader_of_an_outputs_state_reruns_at_its_first_emit",
+        "P22", "An output's state never stabilized, so its readers see it `Pending` past its first emit (spec "
+        "§3.7 rule 5, §7.6)",
+        "crates/lithia/src/engine/graph/fed_by_body.rs",
+        "            newest.max(cell.visible_state().stabilize(ghost))\n",
+        "            let _ = cell;\n"
+        "            newest\n",
+        "edge", "an_outputs_state_changes_at_its_first_emit_though_its_host_node_stays_ready",
     ),
     Mutation(
-        "P23", "A source output's first write released to the readers of its value alone, so a reader of its state "
-        "never sees it emitted (spec §3.7 rule 5, §7.6)",
-        "crates/lithia/src/engine/protocol/write.rs",
-        "                let changed: SubNodesChanged = if first { changed.with(SubNode::STATE) } else { changed };\n",
-        "                let changed: SubNodesChanged = if false { changed.with(SubNode::STATE) } else { changed };\n",
-        "edge", "a_reader_of_a_source_outputs_state_reruns_at_its_first_write",
+        "P23", "A write that ends a wait released to the readers of the value alone, so a reader of the state "
+        "of a node without a block never sees it end (spec §3.7 rule 5, §7.6)",
+        "crates/lithia/src/engine/run/emit.rs",
+        "        if self.state { changed.with(SubNode::state_of(output))",
+        "        if false { changed.with(SubNode::state_of(output))",
+        "edge", "a_reader_of_a_plain_nodes_state_reruns_as_its_load_starts_and_as_it_lands",
     ),
     Mutation(
         "P24", "A `Pending` an item cleared still stabilized, so a later synchronous run's passing `Pending` is "
         "stabilized (spec §7.6)",
         "crates/lithia/src/engine/graph/visible_state.rs",
-        "{ bits | phase::STABILIZED_PENDING | phase::OWN_VALUE_ONLY }",
-        "{ bits | phase::OWN_VALUE_ONLY }",
+        "        let bits: u32 = if bits & phase::PENDING != 0 { bits | phase::STABILIZED_PENDING } else { bits };\n",
+        "",
         "lib", "what_a_node_stabilizes_follows_its_phase_alone",
     ),
     Mutation(
@@ -1433,8 +1433,10 @@ MUTATIONS: list[Mutation] = [
     Mutation(
         "E1", "A poll that emitted leaving a run that took over propagation windows protected",
         "crates/lithia/src/engine/protocol/lifecycle.rs",
-        "        if matches!(outcome, PollOutcome::Suspended { emitted: true }) {\n",
-        "        if false {\n",
+        "        if emitted {\n"
+        "            protection_ends(",
+        "        if false {\n"
+        "            protection_ends(",
         "edge", "an_emit_ends_the_protection_of_a_run_that_took_over",
     ),
     Mutation(
@@ -1465,8 +1467,8 @@ MUTATIONS: list[Mutation] = [
         "E14", "An item landing though a keyed refresh replaced its block while it was compared: its run asked "
         "whether it is still the node's only before its comparators ran (spec §7.3 item 4, §8)",
         "crates/lithia/src/engine/graph/node.rs",
-        "        if node.is_current(run) {\n",
-        "        if node.is_current(run) || true {\n",
+        "        if run.map_or(!self.visible_state.is_ghost(), |run: &RunControl| node.is_current(run)) {\n",
+        "        if run.map_or(!self.visible_state.is_ghost(), |run: &RunControl| node.is_current(run)) || true {\n",
         "edge", "a_block_replaced_while_its_value_is_compared_lands_nothing",
     ),
     Mutation(
@@ -1504,8 +1506,8 @@ MUTATIONS: list[Mutation] = [
     Mutation(
         "E6", "A stream of an output flagging its host-node's own streams, so the host's changes take their sender's lock",
         "crates/lithia/src/api/handle/changes.rs",
-        "subscribe(&mut cell.changes.lock(), None);",
-        "subscribe(&mut cell.changes.lock(), Some(&host.visible_state().streamed));",
+        "subscribe(&mut cell.visible_state.changes.lock(), None);",
+        "subscribe(&mut cell.visible_state.changes.lock(), Some(&host.visible_state().streamed));",
         "lib", "a_stream_of_an_output_flags_only_the_output",
     ),
     Mutation(
@@ -1516,11 +1518,13 @@ MUTATIONS: list[Mutation] = [
         "loom", "a_write_to_an_output_read_as_it_lands_reaches_the_end_of_the_chain",
     ),
     Mutation(
-        "E8", "An emit equal to its output's value leaving a run that took over propagation windows protected, so a body that never "
-        "ends is never superseded again (spec §7.3 item 4)",
+        "E8", "An emit equal to its output's value leaving a run that took over propagation windows protected, "
+        "so a body that never ends is never superseded again (spec §7.3 item 4)",
         "crates/lithia/src/engine/protocol/lifecycle.rs",
-        "        if matches!(outcome, PollOutcome::Suspended { emitted: true }) {\n",
-        "        if matches!(outcome, PollOutcome::Suspended { emitted: true }) && own_stamp.is_some() {\n",
+        "        if emitted {\n"
+        "            protection_ends(",
+        "        if emitted && own_stamp.is_some() {\n"
+        "            protection_ends(",
         "edge", "an_emit_of_its_outputs_own_value_ends_the_protection_of_a_run_that_took_over",
     ),
     Mutation(
@@ -1531,10 +1535,12 @@ MUTATIONS: list[Mutation] = [
         "edge", "a_source_host_node_is_created_inside_closures_that_may_not_write",
     ),
     Mutation(
-        "E13", "A value awaited landing though what it was handed to has been written since (spec §3.6)",
-        "crates/lithia/src/engine/graph/awaited.rs",
-        "        self.writes.load(Ordering::SeqCst) == write.0\n",
-        "        self.writes.load(Ordering::SeqCst) >= write.0\n",
+        "E13", "A write leaving in place the load it drops, which lands over it once it is there (spec §3.6, §3.7 rule 4)",
+        "crates/lithia/src/engine/graph/visible_state.rs",
+        "        self.succeed(phase::PENDING | phase::FAILED);\n"
+        "        awaited.take()\n",
+        "        self.succeed(phase::PENDING | phase::FAILED);\n"
+        "        awaited.clone()\n",
         "edge", "a_write_from_outside_drops_what_that_output_awaits_and_no_other",
     ),
     Mutation(
@@ -1562,17 +1568,19 @@ MUTATIONS: list[Mutation] = [
     Mutation(
         "O1", "An emit's own value lost: a node's value left as it was by `emit { node: value }` (spec §3.6)",
         "crates/lithia/src/engine/run/emit.rs",
-        "node.land_own(value, comparison, run));\n",
-        "{\n                let _ = (value, comparison);\n                (false, Box::new(|_: Option<&tokio::runtime::Handle>| {}) as DisplacedOwn)\n            });\n",
+        "                    let (landed, displaced): (Option<Stamp>, DisplacedOwn) = "
+        "node.land_own(value, comparison);\n",
+        "                    let _ = (value, comparison);\n"
+        "                    let (landed, displaced): (Option<Stamp>, DisplacedOwn) = (None, Box::new(|_| {}));\n",
         "edge", "a_node_emit_is_visible_at_once_and_a_returned_value_follows_it",
     ),
     Mutation(
-        "O2", "An emit of a source node's own value landing as a write from outside does, so a block stops itself "
-        "(spec §3.6, §8)",
+        "O2", "An emit of a source node's own value landing as a write from outside does, so a block stops "
+        "itself (spec §3.6, §8)",
         "crates/lithia/src/engine/graph/node.rs",
-        "next, comparison, CommitOrigin::Item(run), &mut displaced).is_some();\n",
-        "next, comparison, CommitOrigin::Item(run), &mut displaced).is_some();\n"
-        "        self.scheduling.current_run.advance(std::sync::atomic::Ordering::SeqCst);\n",
+        "        (stamp, Box::new(move |runtime: Option<&Handle>| displaced.release(runtime)))\n",
+        "        self.scheduling.current_run.advance(std::sync::atomic::Ordering::SeqCst);\n"
+        "        (stamp, Box::new(move |runtime: Option<&Handle>| displaced.release(runtime)))\n",
         "edge", "a_block_that_emits_its_node_feeds_it_until_a_write_from_outside_stops_it",
     ),
     Mutation(
@@ -1600,8 +1608,10 @@ MUTATIONS: list[Mutation] = [
     Mutation(
         "O6", "A run that ends without an item leaving its node `Pending`, with the error it had (spec §3.4, §3.6)",
         "crates/lithia/src/engine/protocol/lifecycle.rs",
-        "            if node.visible_state().phase() & phase::PENDING != 0 && !is_overtaken(node.scheduling(), run) {\n",
-        "            if false {\n",
+        "            if !is_overtaken(node.scheduling(), run) {\n"
+        "                node.body_ended();\n",
+        "            if false {\n"
+        "                node.body_ended();\n",
         "edge", "a_run_that_emits_nothing_leaves_the_value_and_ends_pending_and_an_error",
     ),
     Mutation(
@@ -1643,11 +1653,10 @@ MUTATIONS: list[Mutation] = [
         "macro", "expansions_match_their_snapshots",
     ),
     Mutation(
-        "O9", "The failure of a value an output awaits taken for its body's, so it fails every output (spec §3.7 rule 5)",
+        "O9", "The failure of a load an output awaits taken for its body's, so it fails every output (spec §3.7 rule 5)",
         "crates/lithia/src/engine/run/emit.rs",
-        "            (Err(panic), HandedTo::Output(..)) => {\n",
-        "            (Err(panic), HandedTo::Output(..)) => resume_unwind(panic),\n"
-        "            (Err(panic), HandedTo::Output(..)) => {\n",
+        "                node.visible_state_of(self.output).load_failed(failure);\n",
+        "                node.body_failed(failure, &mut DroppedLoads::default());\n",
         "edge", "a_value_that_fails_to_arrive_fails_its_output_alone",
     ),
     Mutation(
@@ -1732,11 +1741,13 @@ MUTATIONS: list[Mutation] = [
         "edge", "a_join_waits_for_a_run_in_flight_that_read_an_emit_before_its_poll_ended",
     ),
     Mutation(
-        "P28", "An output's readers taking its host-node's version for the output's own stamp, so they rerun for any "
-        "output's change, as outputs past the sixtieth once did (spec §3.7 rule 6, §7.6)",
+        "P28", "An output's readers taking its host-node's version for the output's own stamp, so they rerun "
+        "for any output's change, as outputs past the sixtieth once did (spec §3.7 rule 6, §7.6)",
         "crates/lithia/src/engine/graph/node.rs",
-        "                    cell.stamp().load(Ordering::Acquire)\n",
-        "                    self.visible_state().version.load(Ordering::Acquire).max(cell.stamp().load(Ordering::Acquire))\n",
+        "                    cell.visible_state().version.load(Ordering::Acquire)\n",
+        "                    self.visible_state().version.load(Ordering::Acquire).max(\n"
+        "                        cell.visible_state().version.load(Ordering::Acquire),\n"
+        "                    )\n",
         "edge", "a_reader_of_one_output_of_a_derived_host_node_runs_for_its_changes_alone",
     ),
     Mutation(
@@ -2131,11 +2142,12 @@ MUTATIONS: list[Mutation] = [
         "macro", "scans_no_string_of_a_known_macro_that_formats_nothing",
     ),
     Mutation(
-        "E15", "An output's streams ended under the lock of their sender, which a waker that makes a stream then takes "
-        "again (spec §11.4 step 1)",
+        "E15", "An output's streams ended under the lock of their sender, which a waker that makes a stream "
+        "then takes again (spec §11.4 step 1)",
         "crates/lithia/src/engine/graph/outputs.rs",
-        "        let sender: Option<ChangeSender> = self.changes.lock().take();\n        drop(sender);\n",
-        "        self.changes.lock().take();\n",
+        "            let sender: Option<ChangeSender> = streams.lock().take();\n"
+        "            drop(sender);\n",
+        "            streams.lock().take();\n",
         "lib", "an_outputs_streams_end_with_their_lock_released",
     ),
     Mutation(

@@ -170,6 +170,18 @@ pub trait Writable: sealed::Sealed + Send + Sync {
     fn set(&self, value: Self::Value);
     /// Like `set`, but hands the value back in `Err(SetError(value))` instead of panicking.
     fn try_set(&self, value: Self::Value) -> Result<(), SetError<Self::Value>>;
+    /// Sets the value `future` gives once it is there, `Pending` until then; a later write drops it. Panics on a ghost.
+    /// `fn refresh(user: &impl Writable<Value = User>) { user.load(fetch_user(7)); }`
+    fn load(&self, future: impl IntoFuture<Output = Self::Value, IntoFuture: Send + 'static>)
+    where
+        Self: Sized;
+    /// Like `load`, but returns `Err(DisposedError)`, dropping the future, instead of panicking.
+    fn try_load(
+        &self,
+        future: impl IntoFuture<Output = Self::Value, IntoFuture: Send + 'static>,
+    ) -> Result<(), DisposedError>
+    where
+        Self: Sized;
 }
 
 /// May be passed to `lithia::reflow`; implemented by `SourceHandle`, `DerivedHandle`, `Setter`, and every `node`,
@@ -516,6 +528,26 @@ pub(crate) fn try_set_at<K: NodeValue>(place: &ValueLocation<K>, value: K) -> Re
     written.map_err(|_: DisposedError| SetError(held.take().expect("a rejected write keeps its value")))
 }
 
+/// Loads what `future` gives into the value at `place`, panicking on a ghost: `load` of every handle that writes.
+#[track_caller]
+pub(crate) fn load_at<K: NodeValue>(
+    place: &ValueLocation<K>,
+    future: impl IntoFuture<Output = K, IntoFuture: Send + 'static>,
+) {
+    if try_load_at(place, future).is_err() {
+        place.ghost_write_panic();
+    }
+}
+
+/// Loads what `future` gives into the value at `place`, unless it is a ghost: `try_load` of every handle that writes.
+#[track_caller]
+pub(crate) fn try_load_at<K: NodeValue>(
+    place: &ValueLocation<K>,
+    future: impl IntoFuture<Output = K, IntoFuture: Send + 'static>,
+) -> Result<(), DisposedError> {
+    place.load(crate::engine::graph::load::once_there(future.into_future()))
+}
+
 macro_rules! writable {
     ($ty:ident) => {
         impl<K: NodeValue> Writable for $ty<K> {
@@ -527,6 +559,17 @@ macro_rules! writable {
             #[track_caller]
             fn try_set(&self, value: K) -> Result<(), SetError<K>> {
                 try_set_at(self.place(), value)
+            }
+            #[track_caller]
+            fn load(&self, future: impl IntoFuture<Output = K, IntoFuture: Send + 'static>) {
+                load_at(self.place(), future)
+            }
+            #[track_caller]
+            fn try_load(
+                &self,
+                future: impl IntoFuture<Output = K, IntoFuture: Send + 'static>,
+            ) -> Result<(), DisposedError> {
+                try_load_at(self.place(), future)
             }
         }
 
@@ -541,6 +584,23 @@ macro_rules! writable {
             #[track_caller]
             pub fn try_set(&self, value: K) -> Result<(), SetError<K>> {
                 try_set_at(self.place(), value)
+            }
+
+            /// Sets the value `future` gives once it is there, in a task of its own; `Pending` until then, and dropped by
+            /// a later write. Panics on a ghost. `user.load(fetch_user(7));`
+            #[track_caller]
+            pub fn load(&self, future: impl IntoFuture<Output = K, IntoFuture: Send + 'static>) {
+                load_at(self.place(), future)
+            }
+
+            /// Like `load`, but returns `Err(DisposedError)`, dropping the future, instead of panicking.
+            /// `if user.try_load(fetch_user(7)).is_err() { return; }`
+            #[track_caller]
+            pub fn try_load(
+                &self,
+                future: impl IntoFuture<Output = K, IntoFuture: Send + 'static>,
+            ) -> Result<(), DisposedError> {
+                try_load_at(self.place(), future)
             }
         }
     };

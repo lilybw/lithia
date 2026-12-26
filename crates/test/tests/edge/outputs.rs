@@ -315,7 +315,7 @@ fn nonzero(v: u32) -> Option<u32> {
 }
 
 #[lithia::test]
-async fn an_emit_after_a_macro_that_may_leave_early_is_pending_until_reached() {
+async fn an_output_whose_emit_a_macro_left_before_keeps_its_default() {
     let n: SourceHandle<u32> = node!(0);
     let b = node!(|n| (len) {
         let text: String = format!("{}", nonzero(*n.get())?);
@@ -323,70 +323,60 @@ async fn an_emit_after_a_macro_that_may_leave_early_is_pending_until_reached() {
         Some(())
     });
     lithia::flush().await;
-    assert!(b.len.node.state().get() == State::Pending, "the body left before the emit");
+    assert_eq!(
+        (*b.len.get(), *b.len.node.state().get()),
+        (0, State::Ready),
+        "the body left before the emit, and ended"
+    );
     n.set(42);
     lithia::flush().await;
     assert!(b.len.node.state().get() == State::Ready);
     assert_eq!(*b.len.get(), 2);
 }
 
+/// A reader and a stream of an output's state see it leave `Pending` at its first emit, though its host-node, whose own
+/// value the body emitted before, is `Ready` all along; and a reader of the host-node's state sees nothing (spec §3.7
+/// rule 5, §7.6).
 #[lithia::test]
-async fn a_reader_of_an_outputs_state_reruns_at_its_first_emit() {
-    let n: SourceHandle<u32> = node!(0);
-    let b = node!(|n| (len) {
-        let text: String = format!("{}", nonzero(*n.get())?);
-        emit { len: text.len() as u32 };
-        Some(())
+async fn an_outputs_state_changes_at_its_first_emit_though_its_host_node_stays_ready() {
+    let gate: Arc<Notify> = Arc::new(Notify::new());
+    let opened: Arc<Notify> = gate.clone();
+    let b = node!((len: u32) async move {
+        emit { node: 1u32 };
+        opened.notified().await;
+        emit { len: 2 };
     });
+    lithia_test::until(|| *b.node.get() == 1).await;
+    let runs: Arc<AtomicU32> = Arc::default();
     let ready: DerivedHandle<bool> = node!(|b.len.node.state() as state| *state.get() == State::Ready);
-    lithia::flush().await;
-    assert!(!*ready.get(), "the body left before the emit");
-    n.set(42); // a synchronous rerun: the host-node's state stays `Ready`
-    lithia::flush().await;
-    assert!(*ready.get(), "the first emit reruns the readers of the output's state");
-}
-
-#[lithia::test]
-async fn a_stream_of_an_outputs_state_wakes_at_its_first_emit_though_its_host_node_stays_ready() {
-    let n: SourceHandle<u32> = node!(0);
-    let b = node!(|n| (len) {
-        let text: String = format!("{}", nonzero(*n.get())?);
-        emit { len: text.len() as u32 };
-        Some(())
+    let _of_the_host: DerivedHandle<()> = node!(|b.node.state() as state| {
+        runs.fetch_add(1, Ordering::SeqCst);
+        assert_eq!(*state.get(), State::Ready);
     });
     let mut states: lithia::StateReader = b.len.node.state();
     lithia::flush().await;
-    assert_eq!(*b.node.state().get(), State::Ready, "the host-node is ready, its output not emitted yet");
-    assert_eq!(*b.len.node.state().get(), State::Pending);
-    n.set(42);
-    let seen: Option<State> = tokio::time::timeout(std::time::Duration::from_secs(10), async {
-        loop {
-            let state: Option<State> = states.next().await.map(|state: lithia::Ref<State>| *state);
-            if state != Some(State::Pending) {
-                return state;
-            }
-        }
-    })
-    .await
-    .expect("the stream woke at the first emit");
-    assert_eq!(seen, Some(State::Ready));
+    assert_eq!((*b.node.state().get(), *b.len.node.state().get()), (State::Ready, State::Pending));
+    assert_eq!((states.next().await.as_deref(), *ready.get()), (Some(&State::Pending), false));
+    gate.notify_one();
+    let seen: Option<lithia::Ref<State>> = tokio::time::timeout(std::time::Duration::from_secs(10), states.next())
+        .await
+        .expect("the emit woke the stream");
+    assert_eq!(seen.as_deref(), Some(&State::Ready));
+    lithia_test::until(|| *ready.get()).await;
+    lithia::testing::settled(&b).await;
+    assert_eq!(count(&runs), 1, "a reader of the host-node's state ran for a change of an output's");
 }
 
+/// A write from outside ends the `Pending` of an output its feed has yet to emit, and its state's readers rerun.
 #[lithia::test]
 async fn a_reader_of_a_source_outputs_state_reruns_at_its_first_write() {
-    let shown: SourceHandle<bool> = node!(false);
-    let reach: bool = *shown.get();
-    let s = node!((x { init: 0u32 }) {
-        if reach {
-            emit { x: 1 };
-        }
-    });
-    let ready: DerivedHandle<bool> = node!(|s.x.node.state() as state| *state.get() == State::Ready);
+    let s = node!((x: u32, y: u32) async { std::future::pending::<()>().await; emit { x: 1, y: 1 } });
+    let states: DerivedHandle<(State, State)> = node!(|s.x.node.state() as x, s.y.node.state() as y| (*x.get(), *y.get()), { init: (State::Ghost, State::Ghost) });
     lithia::flush().await;
-    assert!(!*ready.get(), "never emitted");
+    assert_eq!(*states.get(), (State::Pending, State::Pending), "not emitted yet");
     s.x.set(5);
     lithia::flush().await;
-    assert!(*ready.get(), "the first write reruns the readers of the output's state");
+    assert_eq!(*states.get(), (State::Ready, State::Pending), "the write ended the output's own wait");
 }
 
 /// A feed of its outputs alone is stopped by a write to its own value too, `()` as it is (spec §3.7 rule 4).
@@ -458,10 +448,10 @@ async fn the_later_of_two_emits_of_an_output_in_a_run_is_kept() {
     assert_eq!((count(&runs), *reader.get()), (3, 8));
 }
 
-/// An emit equal to an output's `init` leaves it pending, whether a poll made it once or twice; a
-/// different one ends that (spec §3.7 rule 5).
+/// An emit equal to an output's `init` changes no value and ends its `Pending`, as any item of a node does (spec §3.4,
+/// §3.7 rule 5).
 #[lithia::test]
-async fn an_output_emitted_its_init_stays_pending() {
+async fn an_output_emitted_its_init_is_ready() {
     let n: SourceHandle<u32> = node!(0);
     let b = node!(|n| (out { init: 0u32 }) {
         let v: u32 = *n.get();
@@ -472,7 +462,7 @@ async fn an_output_emitted_its_init_stays_pending() {
     });
     let _reader: DerivedHandle<u32> = node!(|b.out| *b.out.get());
     lithia::flush().await;
-    assert!(b.out.node.state().get() == State::Pending, "emitted its init only");
+    assert!(b.out.node.state().get() == State::Ready, "emitted its init only");
     n.set(3);
     lithia::flush().await;
     assert!(b.out.node.state().get() == State::Ready);

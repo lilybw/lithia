@@ -9,26 +9,23 @@ use std::sync::atomic::Ordering;
 
 use tokio::runtime::Handle;
 
-use crate::access::sub_nodes::SubNode;
+use crate::access::sub_nodes::{SubNode, SubNodeSet};
 use crate::api::options::Equals;
 use crate::engine::context::ClosureGuard;
 use crate::engine::graph::async_block::{AsyncBlock, BlockAndComparator, CurrentBlock};
 use crate::engine::graph::ids::Stamp;
+use crate::engine::graph::load::DroppedLoads;
 use crate::engine::graph::node::AnyNode;
-use crate::engine::graph::outputs::{AnyOutput, DisplacedOutputs, Emit, Emits, EmitsThatDiffer, land_together};
 use crate::engine::graph::parts::ReplacedCode;
-use crate::engine::graph::sub_nodes::SubNodesChanged;
-use crate::engine::graph::visible_state::phase;
-use crate::engine::run::control::RunControl;
 use crate::engine::sync::{ArcCell, MutexGuard};
 use crate::engine::value_cell::ValueCell;
 use crate::{NodeValue, Ref};
 
 /// Whose value a commit lands: a source write, which is a run of its own, or an item of a run.
 pub(crate) enum CommitOrigin<'a, K: NodeValue> {
-    /// A write to a source node with this block, if it is an async source, whose place the write takes.
+    /// A write to a source node with this block, if a block feeds it, whose place the write takes.
     Write(Option<&'a AsyncBlock<K>>),
-    Item(&'a RunControl),
+    Item,
 }
 
 /// Values a commit displaced, dropped once the write lock is released.
@@ -39,11 +36,18 @@ pub(crate) struct Displaced<K: NodeValue> {
     /// The block of an async source a write took the place of, which never runs if it had not started (spec §7.3
     /// item 5).
     pub(crate) overtaken_block: CurrentBlock<K>,
+    /// The loads the write dropped: its node's own, and with a block those of the block for its outputs.
+    pub(crate) dropped_loads: DroppedLoads,
 }
 
 impl<K: NodeValue> Default for Displaced<K> {
     fn default() -> Displaced<K> {
-        Displaced { discarded: None, previous: None, overtaken_block: CurrentBlock::default() }
+        Displaced {
+            discarded: None,
+            previous: None,
+            overtaken_block: CurrentBlock::default(),
+            dropped_loads: DroppedLoads::default(),
+        }
     }
 }
 
@@ -59,6 +63,7 @@ impl<K: NodeValue> Displaced<K> {
         if let Some(code) = self.overtaken_block.stop() {
             crate::engine::lifetime::drops::drop_later(code, runtime);
         }
+        self.dropped_loads.wake();
     }
 }
 
@@ -87,30 +92,12 @@ pub(crate) fn stamp_version(node: &dyn AnyNode, changed: &[SubNode]) -> Stamp {
     stamp
 }
 
-/// `stamp_version` for a change of an output, `sub_node`: its `first`, which ends the output's own `Pending`, moves the
-/// host-node's state stamp too, which a reader of the output's state reads (spec §3.7 rule 5, §7.6).
-#[inline]
-pub(crate) fn stamp_output(node: &dyn AnyNode, sub_node: SubNode, first: bool) -> Stamp {
-    let stamp: Stamp = stamp_version(node, &[sub_node]);
-    if first {
-        node.visible_state().stamps.set_state_or_error(SubNode::STATE, stamp);
-    }
-    stamp
-}
-
-/// `stamp_output` for an output whose state alone changes.
-pub(crate) fn stamp_shown(node: &dyn AnyNode) -> Stamp {
-    let stamp: Stamp = stamp_version(node, &[]);
-    node.visible_state().stamps.set_state_or_error(SubNode::STATE, stamp);
-    stamp
-}
-
 /// How a value compares with the one it would replace: whether they are equal, the parts in which they differ, and
 /// whether a reader shares the current one, which is then not replaced in place (spec §6.1, §6.4, §7.6).
 pub(crate) struct Comparison {
     equal: bool,
     shared: bool,
-    parts: crate::access::sub_nodes::SubNodeSet,
+    parts: SubNodeSet,
 }
 
 /// Compares `next` with `cell`'s value, `held` if loaded, by `equals`; without a comparator they always differ
@@ -133,7 +120,7 @@ pub(crate) fn compare<K: NodeValue>(
     };
     let _guard: ClosureGuard = ClosureGuard::enter();
     // A node with parts learns which changed, and a value is equal when none did (spec §7.6).
-    let differs: Option<crate::access::sub_nodes::SubNodeSet> = equals.differs(&current, next);
+    let differs: Option<SubNodeSet> = equals.differs(&current, next);
     // Held by the cell and this clone, unless a reader shares it.
     Comparison {
         equal: differs.is_none(),
@@ -142,8 +129,9 @@ pub(crate) fn compare<K: NodeValue>(
     }
 }
 
-/// Lands `next`, compared with `cell`'s value as `comparison` says, under the write lock; runs no user code. Its
-/// caller wakes the value's streams once its locks are released (`notify_changes`) (spec §6.1, §6.4, §7.6).
+/// Lands `next`, compared with `cell`'s value as `comparison` says, under the write lock; runs no user code. The stamp
+/// it took and the parts it changed, if it differs; its caller wakes the value's streams once its locks are released
+/// (`notify_changes`) (spec §6.1, §6.4, §7.6).
 pub(crate) fn land<K: NodeValue>(
     node: &dyn AnyNode,
     cell: &ValueCell<K>,
@@ -151,10 +139,15 @@ pub(crate) fn land<K: NodeValue>(
     Comparison { equal, shared, parts }: Comparison,
     commit: CommitOrigin<'_, K>,
     displaced: &mut Displaced<K>,
-) -> Option<(Stamp, SubNodesChanged)> {
-    // An item is a success, equal or not: it ends `Pending` and clears the error (spec §3.4).
-    if let CommitOrigin::Item(_) = commit {
-        node.visible_state().succeed(phase::PENDING);
+) -> Option<(Stamp, SubNodeSet)> {
+    // A write or an item is a success, equal or not: it ends `Pending`, clears the error, and drops the load of the write
+    // before it (spec §3.4, §3.6).
+    let succeed = |displaced: &mut Displaced<K>| {
+        displaced.dropped_loads.add(node.visible_state().value_is_there());
+    };
+    match commit {
+        CommitOrigin::Write(Some(block)) => replace_block(node, block, displaced, succeed),
+        CommitOrigin::Write(None) | CommitOrigin::Item => succeed(displaced),
     }
     if equal {
         displaced.discarded = Some(next);
@@ -166,22 +159,24 @@ pub(crate) fn land<K: NodeValue>(
     if !node.has_outputs() {
         changed.extend(parts.iter());
     }
-    if let CommitOrigin::Write(block) = commit {
-        // A write is a run whose only item is the new value: a success, which clears the error. It replaces an async
-        // source's block with none, and succeeds, in one step beside a start: one that came before entered the
-        // `Pending` this clears, one after finds no block, or the next refresh's, whose `Pending` this leaves. A block
-        // under way the writer stops once the write has landed (spec §7.3 item 5, §8).
-        let mut in_place: Option<MutexGuard<'_, BlockAndComparator<K>>> = block.map(AsyncBlock::lock);
-        if let Some(held) = in_place.as_mut() {
-            displaced.overtaken_block = held.replace(&node.scheduling().current_run, CurrentBlock::default());
-        }
-        node.visible_state().succeed(phase::PENDING | phase::FAILED);
-    }
     let stamp: Stamp = replace(cell, next, shared, displaced, || stamp_version(node, &changed));
-    if let CommitOrigin::Item(run) = commit {
-        run.note_stamp(stamp);
-    }
-    Some((stamp, SubNodesChanged::Listed(changed)))
+    Some((stamp, parts))
+}
+
+/// Puts no block in the place of `block`, `node`'s, for a write from outside, and calls `succeed` in one step beside a
+/// start: a block that started before entered the `Pending` the write ends, one after finds no block, or the next
+/// refresh's, whose `Pending` this leaves. What the block still awaited goes, and one under way the writer stops once the
+/// write has landed (spec §3.7 rule 4, §7.3 item 5, §8).
+pub(crate) fn replace_block<K: NodeValue>(
+    node: &dyn AnyNode,
+    block: &AsyncBlock<K>,
+    displaced: &mut Displaced<K>,
+    succeed: impl FnOnce(&mut Displaced<K>),
+) {
+    let mut in_place: MutexGuard<'_, BlockAndComparator<K>> = block.lock();
+    displaced.overtaken_block = in_place.replace(&node.scheduling().current_run, CurrentBlock::default());
+    node.outputs_lose_their_body(&mut displaced.dropped_loads);
+    succeed(displaced);
 }
 
 /// Stores `next` as the value, in place when no reader holds the current `Arc` and the old value
@@ -226,56 +221,4 @@ fn replace<K: NodeValue>(
     let (previous, taken): (Option<Arc<K>>, Stamp) = cell.swap_then(Some(Arc::new(next)), &stamp);
     displaced.previous = previous;
     taken
-}
-
-/// What landing an emit's outputs changed: the newest stamp, if any, the outputs whose streams to wake, and whether one
-/// was emitted for the first time, which wakes the streams of its host-node's state (spec §3.7 rule 5).
-pub(crate) struct LandedOutputs {
-    pub(crate) newest: Stamp,
-    touched: smallvec::SmallVec<[u32; 4]>,
-    shown: bool,
-}
-
-impl LandedOutputs {
-    /// Nothing landed.
-    pub(crate) fn nothing() -> LandedOutputs {
-        LandedOutputs { newest: Stamp::NONE, touched: smallvec::SmallVec::new(), shown: false }
-    }
-
-    /// Wakes the streams of what changed, once the write lock is released.
-    pub(crate) fn announce(self, node: &dyn AnyNode) {
-        let outputs: &[Arc<dyn AnyOutput>] = node.outputs();
-        for index in self.touched {
-            outputs[index as usize].notify();
-        }
-        if self.shown {
-            node.visible_state().stamps.wake();
-        }
-    }
-}
-
-/// Lands those of an emit's outputs that `differs` says change, together under the node's write lock, each stamped
-/// under its cell's lock; what they displaced goes to `left` (spec §3.7 rules 2, 3, §11.4 step 5).
-pub(crate) fn land_outputs(
-    node: &dyn AnyNode,
-    emits: &mut Emits,
-    differs: EmitsThatDiffer,
-    left: &mut DisplacedOutputs,
-) -> LandedOutputs {
-    let mut landed: LandedOutputs =
-        LandedOutputs { newest: Stamp::NONE, touched: smallvec::SmallVec::new(), shown: false };
-    land_together(
-        node.outputs(),
-        emits,
-        differs,
-        left,
-        |cell: &dyn AnyOutput, emit: Emit, left: &mut DisplacedOutputs| {
-            let sub_node: SubNode = SubNode::part_at(emit.index);
-            let first: bool = cell.shows_with_next();
-            landed.newest = cell.land_any(emit.value, left, &|| stamp_output(node, sub_node, first));
-            landed.touched.push(emit.index);
-            landed.shown |= first;
-        },
-    );
-    landed
 }

@@ -17,6 +17,7 @@ mod inferred_async;
 mod interop;
 mod keyed;
 mod lifetime;
+mod loads;
 mod node_field;
 mod output_cells;
 mod outputs;

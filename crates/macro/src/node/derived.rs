@@ -433,8 +433,8 @@ fn emitting_call(
             false => quote!(#lithia::__private::EndsWithItem),
         };
         let create: TokenStream = quote_spanned! {span=>
-            __lithia_chroma.__lithia_derived_body(
-                &__LITHIA_SITE, &__lithia_deps, &__lithia_captured, #init,
+            #lithia::__private::derived_body(
+                __lithia_chroma.__lithia_all_there(), &__LITHIA_SITE, &__lithia_deps, &__lithia_captured, #init,
                 __lithia_returned.__lithia_ending(__lithia_body, __lithia_end, #out), #options, #decls,
             )
         };

@@ -27,12 +27,12 @@ use crate::engine::graph::node::{BodyCode, BoxFut, Node, NodeRef, Parents, Typed
 use crate::engine::graph::outputs::OutputCells;
 use crate::engine::graph::parts::{
     BodyAndValue, BodyPart, ChromaPart, InputEdges, InputsPart, KeyAndCapturedInputs, NamedOutputs, NoBody, NoInputs,
-    NoOutputs, OptionalPart, OutputsPart, WriteTargets, chroma,
+    NoOutputs, OptionalPart, OutputsPart, ReplacedCode, WriteTargets, chroma,
 };
 use crate::engine::graph::scheduling::{Scheduling, SchedulingLockGuard};
 use crate::engine::graph::scope::Scope;
 use crate::engine::graph::sub_nodes::SubNodeStamps;
-use crate::engine::graph::visible_state::VisibleState;
+use crate::engine::graph::visible_state::{ShownAtCreation, VisibleState};
 use crate::engine::lifetime::handles::{HandleAnchoring, SharedLease};
 use crate::engine::lifetime::support;
 use crate::engine::protocol::batch;
@@ -142,9 +142,10 @@ where
         None
     };
     // Every node has its state and error stamps, and a node a crate gives parts their stamps too; it starts `Pending`
-    // if it has a body. A host-node's outputs keep their own stamps, so its parts are its outputs (spec §7.6).
+    // if it has a body, unless that has run already. A host-node's outputs keep their own stamps, so its parts are its outputs (spec §7.6).
     let parts: u8 = if outputs.is_empty() { options.parts.unwrap_or(0) } else { 0 };
-    let stamps: Arc<SubNodeStamps> = SubNodeStamps::new(parts, has_body);
+    let shown: ShownAtCreation = code.shown_at_creation();
+    let stamps: Arc<SubNodeStamps> = SubNodeStamps::new(parts, !matches!(shown, ShownAtCreation::Ready));
     let owned: Parents = parents.iter().map(|p: &&NodeRef| (*p).clone()).collect();
     let chain_root: Chain = Chain::of(&owned, edges.len() > 1 || options.shape.whole_batches());
     let (run, scope): (Option<Arc<RunControl>>, Arc<Scope>) = context::creation();
@@ -163,7 +164,7 @@ where
     let created: CreatedInRun = CreatedInRun { creator, lineage, held_by: Mutex::new(None) };
     let node: TypedNodeRef<K> = Node::<Chroma, Inputs, Outputs, Body, Key::RecordPart> {
         identity: Identity { id, site, writer, scope, runtime, shape: options.shape },
-        visible_state: VisibleState::new(has_body, stamps),
+        visible_state: VisibleState::new(shown, stamps),
         scheduling: Scheduling::new(has_body, Body::RUN_AT_CREATION),
         // Its handle anchors it until `node!` returns.
         lifetime: Lifetime::new(created, support::flags::SUPPORTED, supportable),
@@ -323,7 +324,7 @@ where
         Some(lease) => Box::pin(LeasedBlock { block, lease: EndsLease(lease) }),
         None => Box::pin(block),
     };
-    CurrentBlock::brought(BlockCode { future, emits_node }, lease)
+    CurrentBlock::brought(BlockCode::Async { future, emits_node }, lease)
 }
 
 pin_project_lite::pin_project! {

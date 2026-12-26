@@ -9,7 +9,7 @@ use crate::Site;
 use crate::access::sub_nodes::SubNode;
 use crate::engine::context;
 use crate::engine::context::{BatchTarget, Frame};
-use crate::engine::graph::ids::{NodeId, PropagationWindowId, Stamp, WriterId};
+use crate::engine::graph::ids::{self, NodeId, PropagationWindowId, Stamp, WriterId};
 use crate::engine::graph::node::{NodeRef, Readers};
 use crate::engine::graph::propagation_window::{PropagationWindow, PropagationWindowTokens, PropagationWindows};
 use crate::engine::graph::scheduling::SchedulingLockGuard;
@@ -162,26 +162,26 @@ fn deliver_framed(
     let framing: Framing = if seeds && framing == Framing::CutOff { Framing::Fresh } else { framing };
     let mut writes: Written = upgrade_writes(writes);
     // A written node stabilizes a changed state or error with its release (spec §7.6, State and error stamps). A plain
-    // source is `Ready`, with no error, until its disposal, which stabilizes it: its writes stabilize nothing and reach
-    // the readers of the values they changed alone, and of its state where an output's first write moved its state
-    // stamp (spec §3.7 rule 5). Any other node's write stabilizes, and reaches every edge.
+    // source is `Ready`, with no error, but for what awaits a load brought from outside: a write that ends no such wait
+    // stabilizes nothing, and each reaches the readers of what it changed alone. Any other node's write stabilizes, and
+    // reaches every edge.
     // What each release brings the changes after (spec §7.6), so a reader of what a write left alone, which every
     // edge's release visits too, takes no older change.
     let mut since: smallvec::SmallVec<[Stamp; 1]> = smallvec::smallvec![Stamp::NONE; writes.len()];
     for ((node, stamp, sub_nodes), since) in writes.iter_mut().zip(&mut since) {
-        if node.has_body() {
-            if let SubNodesChanged::Listed(listed) = &*sub_nodes {
-                let oldest: Option<Stamp> =
-                    listed.iter().map(|sub_node: &SubNode| node.sub_node_stamp(*sub_node)).min();
-                *since = oldest.unwrap_or(Stamp::NONE).before();
-            }
+        if node.has_body() || sub_nodes.names_a_state() {
+            // The changes from the first value the write changed on, or, where it changed a state alone, from now on.
+            let oldest: Option<Stamp> = sub_nodes.values().map(|value: SubNode| node.sub_node_stamp(value)).min();
+            *since = oldest.map_or_else(ids::now, Stamp::before);
             if node.stabilize().is_some() {
-                node.visible_state().stamps.wake();
+                node.wake_state_streams();
             }
             // A stabilization on another thread, such as a run's end with nothing left to release, may have stabilized
             // the write's change first: the release carries the newest stabilized stamp, which that stabilization set
             // before letting go of it.
-            *stamp = (*stamp).max(node.visible_state().stamps.stabilized_stamp());
+            *stamp = (*stamp).max(node.stabilized_stamp());
+        }
+        if node.has_body() {
             *sub_nodes = SubNodesChanged::Every;
         }
     }

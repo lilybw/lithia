@@ -11,6 +11,7 @@ use crate::engine::diag;
 use crate::engine::graph::ids;
 use crate::engine::graph::ids::{NodeId, PropagationWindowId, RunId, Stamp};
 use crate::engine::graph::lineage::{Lineage, LineagesByCreationPlace};
+use crate::engine::graph::load::{DroppedLoads, Load};
 use crate::engine::graph::node::{AnyNode, NodeRef, Readers};
 use crate::engine::graph::propagation_window::{PropagationWindowTokens, PropagationWindows};
 use crate::engine::graph::scheduling::Scheduling;
@@ -18,7 +19,6 @@ use crate::engine::graph::scheduling::entries::{OpenEntry, RunReason};
 use crate::engine::graph::scheduling::run_slot::{RunSlot, ServedList, ServedPropagationWindow, merge_served};
 use crate::engine::graph::scheduling::{CreatorState, RunSchedule, SchedulingLockGuard, SchedulingState};
 use crate::engine::graph::sub_nodes::SubNodesChanged;
-use crate::engine::graph::visible_state::phase;
 use crate::engine::protocol::after_unlock::{
     AfterUnlock, Release, drain, drain_returning_tokens, release_or_fold, wake_gated,
 };
@@ -123,8 +123,7 @@ pub(crate) fn start_run(
                 }
                 too_fast = sched.body_run_state().rate.count();
                 sched.failed_by_parents = false;
-                sched.body_run_state().run_in_flight =
-                    Some(RunSlot { id, control: control.clone(), served, restart: false, protected });
+                sched.body_run_state().run_in_flight = Some(RunSlot::new(id, control.clone(), served, protected));
                 work.take_generation(sched);
             } else {
                 // A write overtook the block it was queued for, or disposal took its body.
@@ -151,12 +150,13 @@ fn is_overtaken(scheduling: &Scheduling, run: RunId) -> bool {
 pub(super) fn close_served(node: &NodeRef, sched: &mut SchedulingState, served: ServedList, work: &mut AfterUnlock) {
     let mut released: usize = 0;
     // A node stabilizes a changed state or error through the releases (spec §7.6, State and error stamps).
+    let before: Stamp = ids::now();
     let stabilized: Stamp = node.stabilize();
     work.stabilized(node.as_node(), stabilized);
     for mut record in served {
         if !record.released {
             released += 1;
-            let since: Stamp = brought_since(record.carry, stabilized);
+            let since: Stamp = brought_since(record.carry, before);
             record.carry = record.carry.max(stabilized);
             work.release(Release::unaddressed(node, &record, since));
         }
@@ -190,39 +190,51 @@ pub(crate) enum PollOutcome {
     Panicked(String),
 }
 
+/// What a poll of a run's body, or of a load of the run, gave.
+pub(crate) struct Polled {
+    pub(crate) batch: Batch,
+    /// How the body's poll ended; a load's leaves the run suspended.
+    pub(crate) outcome: PollOutcome,
+    /// The newest stamp the items of the poll took, or none.
+    pub(crate) newest: Stamp,
+    /// The version clock as the poll began: its items changed after it.
+    pub(crate) since: Stamp,
+    /// The loads it handed over, whose tasks start once this is delivered.
+    pub(crate) loads: Vec<Arc<Load>>,
+}
+
 /// Delivers a poll's batch and, at the run's first poll, releases the children.
 /// Returns tokens for the caller to close once it holds no strong reference to the node.
 pub(crate) fn after_poll(
     node: &NodeRef,
     control: &Arc<RunControl>,
-    batch: Batch,
-    outcome: &PollOutcome,
-    own_stamp: Stamp,
+    polled: Polled,
     work: &mut AfterUnlock,
 ) -> PropagationWindowTokens {
+    let Polled { batch, outcome, newest: own_stamp, since: polled_at, loads }: Polled = polled;
     debug_assert!(work.is_drained(), "lithia: a step lent work another left undrained");
     debug_assert!(
         control.id() <= node.scheduling().current_run.load(Ordering::Relaxed),
         "lithia: a run's id is ahead of its node's count"
     );
     let mut failed: bool = false;
-    if let PollOutcome::Panicked(message) = outcome {
-        // The node fails, and its children as their resilience says (spec §9.1, §9.2).
+    if let PollOutcome::Panicked(message) = &outcome {
+        // The node fails with its outputs, and its children as their resilience says (spec §3.7 rule 5, §9.1, §9.2).
+        let mut dropped: DroppedLoads = DroppedLoads::default();
         diag::run_panicked(node.identity().site, message);
         // Only the current run fails the node, as only it publishes: disposal, run starts, and what replaces a block are
         // held off.
-        let _write: MutexGuard<'_, ()> = node.scheduling().write_lock.lock();
+        let write: MutexGuard<'_, ()> = node.scheduling().write_lock.lock();
         let guard: SchedulingLockGuard<'_> = node.scheduling().lock();
         if guard.run_slot().is_some_and(|slot: &RunSlot| slot.id == control.id()) {
-            node.while_run_is_current(control, &mut || {
-                node.visible_state().fail(Failure::new(message.clone(), *node.identity().site));
-                if control.awaited_own_value_failed() {
-                    // Its body ran to its end, so its outputs have what it wrote them (spec §3.7 rule 5).
-                    node.visible_state().transition(phase::OWN_VALUE_ONLY, 0);
-                }
+            node.while_run_is_current(Some(&**control), &mut || {
+                node.body_failed(Failure::new(message.clone(), *node.identity().site), &mut dropped);
                 failed = true;
             });
         }
+        drop(guard);
+        drop(write);
+        dropped.wake();
     }
     let first: bool = !control.first_release_done();
     let snapshot: Option<(ServedPropagationWindows, ServedPropagationWindows, bool, Stamp, bool)> = {
@@ -230,13 +242,15 @@ pub(crate) fn after_poll(
         match guard.run_slot() {
             Some(slot) if slot.id == control.id() => {
                 let superseded: bool = slot.restart || control.is_cancelled();
-                // A run's passing `Pending` is no state unless the poll leaves the run suspended, which a run
-                // superseded meanwhile, or a block a keyed refresh replaced, leaves its successor to show (spec §7.6).
-                if matches!(outcome, PollOutcome::Suspended { .. })
-                    && !superseded
-                    && !is_overtaken(node.scheduling(), control.id())
-                {
-                    node.visible_state().show_pending();
+                // A run's passing `Pending` is no state unless the poll leaves the run suspended, or its body ended with
+                // a load under way; a run superseded meanwhile, or a block a keyed refresh replaced, leaves its
+                // successor to show either (spec §7.6).
+                if !superseded && !is_overtaken(node.scheduling(), control.id()) {
+                    match &outcome {
+                        PollOutcome::Suspended { .. } => node.body_suspended(),
+                        PollOutcome::Ended => node.body_ended(),
+                        PollOutcome::Panicked(_) => {}
+                    }
                 }
                 // A node stabilizes a changed state or error with its release, or through child windows after its first
                 // poll; a run that fails after releasing its propagation windows reaches its children through child
@@ -273,12 +287,12 @@ pub(crate) fn after_poll(
         // The run was torn down meanwhile; its writes are applied and still propagate, and what it changed is
         // stabilized.
         if node.stabilize().is_some() {
-            node.visible_state().stamps.wake();
+            node.wake_state_streams();
         }
         return deliver_returning_guard_token(batch, &control.scope());
     };
     if stabilized.is_some() {
-        node.visible_state().stamps.wake();
+        node.wake_state_streams();
     }
     let mut pending: PropagationWindowTokens = PropagationWindowTokens::new();
     if first {
@@ -286,12 +300,12 @@ pub(crate) fn after_poll(
         deliver_into(batch, &served, Some(node.identity().writer), None);
         if !released.is_empty() {
             // A published item reaches the children of propagation windows released already as a later item does.
-            pending.append(deliver_children(node, &released, Batch::default(), own_stamp, control.polled_at(), false));
+            pending.append(deliver_children(node, &released, Batch::default(), own_stamp, polled_at, false));
         }
     } else {
         // A published item is delivered even if the run was superseded since it published.
         let stamp: Stamp = own_stamp.max(stabilized);
-        pending.append(deliver_children(node, &served, batch, stamp, control.polled_at(), stabilizes));
+        pending.append(deliver_children(node, &served, batch, stamp, polled_at, stabilizes));
     }
     if cancelled {
         let handed_over: Stamp = own_stamp.max(stabilized);
@@ -299,7 +313,7 @@ pub(crate) fn after_poll(
             carry_published(node, control, handed_over);
         }
         if !matches!(outcome, PollOutcome::Suspended { .. }) {
-            pending.append(finalize(node, control, RunEnd::Finished, work));
+            pending.append(end_body(node, control, work));
         }
         return pending;
     }
@@ -312,7 +326,7 @@ pub(crate) fn after_poll(
             for record in slot.served.iter_mut() {
                 if first && !record.released {
                     record.released = true;
-                    let since: Stamp = brought_since(record.carry, control.polled_at());
+                    let since: Stamp = brought_since(record.carry, polled_at);
                     record.carry = record.carry.max(own_stamp).max(stabilized);
                     released += usize::from(release_or_fold(entries, node, record, since, work));
                 }
@@ -323,15 +337,68 @@ pub(crate) fn after_poll(
             }
         }
         address_releases(sched, work, released);
-        if matches!(outcome, PollOutcome::Suspended { emitted: true }) {
+        let emitted: bool = !loads.is_empty() || matches!(outcome, PollOutcome::Suspended { emitted: true });
+        if let Some(slot) =
+            sched.body_run_state().run_in_flight.as_mut().filter(|slot: &&mut RunSlot| slot.id == control.id())
+        {
+            slot.starts(loads);
+        }
+        if emitted {
             protection_ends(node.as_node(), sched, control.id(), work);
         }
     }
     pending.append(drain_returning_tokens(work));
-    if matches!(outcome, PollOutcome::Ended | PollOutcome::Panicked(_)) {
-        pending.append(finalize(node, control, RunEnd::Finished, work));
+    match outcome {
+        PollOutcome::Suspended { .. } => {}
+        PollOutcome::Ended => pending.append(end_body(node, control, work)),
+        // A panic ends the run, whose loads were dropped with it.
+        PollOutcome::Panicked(_) => pending.append(finalize(node, control, RunEnd::Finished, work)),
     }
     pending
+}
+
+/// The body of `control`'s run has returned: the run ends with it, unless a load it handed over is under way, which
+/// keeps the run in flight (spec §7.1, §7.3 item 4).
+pub(crate) fn end_body(node: &NodeRef, control: &Arc<RunControl>, work: &mut AfterUnlock) -> PropagationWindowTokens {
+    let over: bool = {
+        let mut guard: SchedulingLockGuard<'_> = node.scheduling().lock();
+        let slot: Option<&mut RunSlot> =
+            guard.body_run_state().run_in_flight.as_mut().filter(|slot: &&mut RunSlot| slot.id == control.id());
+        slot.is_some_and(|slot: &mut RunSlot| {
+            slot.body_ended = true;
+            slot.loads.is_empty()
+        })
+    };
+    if over { finalize(node, control, RunEnd::Finished, work) } else { PropagationWindowTokens::new() }
+}
+
+/// `load`, of `control`'s run, landed, failed or was dropped: the run ends with its last load once its body has, and its
+/// protection with the last load that kept it (spec §7.3 item 4).
+pub(crate) fn load_ended(
+    node: &NodeRef,
+    control: &Arc<RunControl>,
+    load: &Arc<Load>,
+    work: &mut AfterUnlock,
+) -> PropagationWindowTokens {
+    let over: bool = {
+        let mut guard: SchedulingLockGuard<'_> = node.scheduling().lock();
+        let sched: &mut SchedulingState = &mut guard;
+        let slot: Option<&mut RunSlot> =
+            sched.body_run_state().run_in_flight.as_mut().filter(|slot: &&mut RunSlot| slot.id == control.id());
+        let (over, protected): (bool, bool) = slot.map_or((false, false), |slot: &mut RunSlot| {
+            let protected: bool = slot.ends(load);
+            (slot.body_ended && slot.loads.is_empty(), protected)
+        });
+        if protected {
+            protection_ends(node.as_node(), sched, control.id(), work);
+        }
+        over
+    };
+    let mut closes: PropagationWindowTokens = drain_returning_tokens(work);
+    if over {
+        closes.append(finalize(node, control, RunEnd::Finished, work));
+    }
+    closes
 }
 
 /// Ends, in one section, a run whose first poll returned with nothing to deliver, as `after_poll` and
@@ -339,7 +406,7 @@ pub(crate) fn after_poll(
 pub(crate) fn end_first_poll(
     node: &NodeRef,
     control: &Arc<RunControl>,
-    own_stamp: Stamp,
+    (own_stamp, polled_at): (Stamp, Stamp),
     work: &mut AfterUnlock,
 ) -> Option<PropagationWindowTokens> {
     debug_assert!(
@@ -370,15 +437,7 @@ pub(crate) fn end_first_poll(
         };
         control.set_first_release_done();
         // As `after_poll` at a first item, each record is released with the item's stamp (spec §7.3 item 2).
-        let_go = end_unsuperseded(
-            node,
-            sched,
-            slot.id,
-            slot.served,
-            (own_stamp, control.polled_at()),
-            RunEnd::Finished,
-            work,
-        );
+        let_go = end_unsuperseded(node, sched, slot.id, slot.served, (own_stamp, polled_at), RunEnd::Finished, work);
     }
     // The children are released before the tokens close, which the caller does (spec §11.4 step 6).
     Some(drain_end(node.as_node(), work, let_go))
@@ -399,23 +458,19 @@ fn end_unsuperseded(
 ) -> Option<LineagesByCreationPlace> {
     match end {
         // A run that ends is a success even if it published nothing, as a filter's is; `land` cleared `Pending`
-        // already unless it published nothing. Only a run start, under this lock, sets it, so it is tested first. The
-        // success clears the error before the release stabilizes it (spec §3.4). A block a write or a keyed refresh
+        // already unless it published nothing. The success clears the error before the release stabilizes it (spec
+        // §3.4). A block a write or a keyed refresh
         // stopped did not end but was replaced, as its node's run id says: the write succeeded for itself, and the
         // refreshed block's item is still owed, so the node shows what it did until that block decides, as after any
         // superseded run (spec §7.3 items 4 and 5, §8).
         RunEnd::Finished => {
-            if node.visible_state().phase() & phase::PENDING != 0 && !is_overtaken(node.scheduling(), run) {
-                node.visible_state().succeed(phase::PENDING);
+            if !is_overtaken(node.scheduling(), run) {
+                node.body_ended();
             }
         }
         // No success: the node fails before the release stabilizes, so nothing sees it `Ready` first (spec §9.2,
         // §11.3).
-        RunEnd::Shutdown => {
-            if !node.visible_state().is_ghost() {
-                node.visible_state().fail(Failure::new("runtime shut down", *node.identity().site));
-            }
-        }
+        RunEnd::Shutdown => fail_as_the_runtime_shut_down(node, work),
     }
     // Each record not yet released is released, or folded into an entry opened meanwhile; a poll before this end has
     // closed its tokens already.
@@ -454,6 +509,13 @@ fn end_unsuperseded(
     let_go
 }
 
+/// Fails a node and its outputs, unless it was disposed, for a runtime that shut down with its run (spec §11.3).
+fn fail_as_the_runtime_shut_down(node: &NodeRef, work: &mut AfterUnlock) {
+    if !node.visible_state().is_ghost() {
+        node.body_failed(Failure::new("runtime shut down", *node.identity().site), &mut work.dropped_loads);
+    }
+}
+
 /// Carries out a run end's `work` once its node's lock is released, after dropping the places `let_go`; returns the
 /// tokens for the caller to close.
 #[inline(always)]
@@ -486,10 +548,13 @@ pub(super) fn carry_published(node: &NodeRef, control: &Arc<RunControl>, stamp: 
 }
 
 /// Ends the protection of the run `run` that took over another's propagation windows, whose poll emitted, changed or
-/// not, and has released them: input that waited for it supersedes it now (spec §7.3 item 4).
+/// not, and has released them, once what that poll handed over has landed or gone: input that waited for it supersedes
+/// it now (spec §7.3 item 4).
 fn protection_ends(node: &dyn AnyNode, sched: &mut SchedulingState, run: RunId, work: &mut AfterUnlock) {
     let RunSchedule { run_in_flight: slot, entries, ran_at, .. } = sched.body_run_state();
-    let Some(slot) = slot.as_mut().filter(|slot: &&mut RunSlot| slot.id == run && slot.protected) else {
+    let Some(slot) =
+        slot.as_mut().filter(|slot: &&mut RunSlot| slot.id == run && slot.protected && !slot.is_kept_by_a_load())
+    else {
         return;
     };
     slot.protected = false;
@@ -558,7 +623,8 @@ fn end_run(
             wake_gated(sched, work);
             node.diagnostics().under_way.store(true, Ordering::Release);
         } else {
-            let_go = end_unsuperseded(node, sched, slot.id, slot.served, (Stamp::NONE, control.polled_at()), end, work);
+            // Every change of its polls was delivered as each ended; a release now brings no other.
+            let_go = end_unsuperseded(node, sched, slot.id, slot.served, (Stamp::NONE, ids::now()), end, work);
         }
     }
     Some(drain_end(node.as_node(), work, let_go))
@@ -589,8 +655,8 @@ pub(crate) fn abandon(node: &NodeRef, control: &Arc<RunControl>) -> PropagationW
         }
         sched.queued = false;
         // Failed before what is left settles, so each release stabilizes the failure.
-        if !failed && !node.visible_state().is_ghost() {
-            node.visible_state().fail(Failure::new("runtime shut down", *node.identity().site));
+        if !failed {
+            fail_as_the_runtime_shut_down(node, &mut work);
         }
         let ready: Vec<PropagationWindowId> = sched
             .body_run_state()
@@ -613,9 +679,9 @@ pub(crate) fn abandon(node: &NodeRef, control: &Arc<RunControl>) -> PropagationW
         Stamp::NONE
     } else {
         if node.stabilize().is_some() {
-            node.visible_state().stamps.wake();
+            node.wake_state_streams();
         }
-        node.visible_state().stamps.stabilized_stamp()
+        node.stabilized_stamp()
     };
     if !ghost && !served.is_empty() {
         // They were released before the node failed: the failure reaches them as an item that changed nothing.
@@ -636,15 +702,6 @@ pub(crate) fn kill_overtaken_run(node: &NodeRef) {
     if let Some(control) = control {
         control.cancel();
         diag::DiagnosticAfterUnlock::Superseded { site: node.identity().site, run: control.id() }.emit();
-        control.wake();
-    }
-}
-
-/// Wakes the run of `node` under way, if any.
-pub(crate) fn wake_run(node: &NodeRef) {
-    let control: Option<Arc<RunControl>> =
-        node.scheduling().lock().run_slot().map(|slot: &RunSlot| slot.control.clone());
-    if let Some(control) = control {
         control.wake();
     }
 }
@@ -691,6 +748,7 @@ mod tests {
     use crate::engine::graph::async_block::{AsyncBlock, BlockCode, CurrentBlock};
     use crate::engine::graph::node::{ChangeSender, ChangeSeq, TypedNodeRef, typed};
     use crate::engine::graph::parts::{BodyPart, ReplacedCode, StartedRun};
+    use crate::engine::graph::visible_state::phase;
     use crate::engine::sync::AtomicUsize;
     use crate::expand::capture::Captured;
     use crate::expand::create::{derived, node_handle_of, source};
@@ -998,7 +1056,12 @@ mod tests {
                 children_counted: true,
             });
         }
-        (RunSlot { id, control: control.clone(), served: list, restart: false, protected: false }, control)
+        (RunSlot::new(id, control.clone(), list, false), control)
+    }
+
+    /// A poll that ended as `outcome` says and gave nothing else.
+    fn polled(outcome: PollOutcome) -> Polled {
+        Polled { batch: Batch::default(), outcome, newest: Stamp::NONE, since: Stamp::NONE, loads: Vec::new() }
     }
 
     /// Takes `node`'s run out and closes the tokens it serves.
@@ -1034,7 +1097,7 @@ mod tests {
             }
             node.scheduling().lock().body_run_state().run_in_flight = Some(slot);
             let ended: Option<PropagationWindowTokens> =
-                end_first_poll(&node, &control, own, &mut AfterUnlock::default());
+                end_first_poll(&node, &control, (own, Stamp::NONE), &mut AfterUnlock::default());
             let case: String = format!("{id:?} {restart} {cancelled} {own:?} {released}");
             assert_eq!(ended.is_some(), ends, "{case}");
             assert_eq!(node.scheduling().lock().body_run_state().run_in_flight.is_none(), ends, "{case}");
@@ -1250,7 +1313,7 @@ mod tests {
             let mut work: AfterUnlock = AfterUnlock::default();
             let outcome: PollOutcome =
                 if suspends { PollOutcome::Suspended { emitted: false } } else { PollOutcome::Ended };
-            after_poll(&node, &control, Batch::default(), &outcome, Stamp::NONE, &mut work).close();
+            after_poll(&node, &control, polled(outcome), &mut work).close();
             assert_eq!(node.visible_state().state(), State::Failed, "restart: {restart}, suspends: {suspends}");
             assert!(node.visible_state().stabilized_error().is_some(), "the error stands until the next success");
             assert_eq!(node.stabilize(), Stamp::NONE, "another step's release stabilized a passing `Pending`");
@@ -1297,10 +1360,12 @@ mod tests {
     /// Brings `node`'s next block, as a keyed refresh does; the one it replaces stops.
     fn bring_the_next_block(node: &NodeRef) {
         let node: TypedNodeRef<u32> = typed(node).expect("a node of `u32`");
-        let next: CurrentBlock<u32> =
-            CurrentBlock::brought(BlockCode { future: Box::pin(std::future::pending()), emits_node: false }, None);
+        let next: CurrentBlock<u32> = CurrentBlock::brought(
+            BlockCode::Async { future: Box::pin(std::future::pending()), emits_node: false },
+            None,
+        );
         let block: &AsyncBlock<u32> = node.async_block().expect("an async source");
-        drop(block.replace_code(&node.as_node().scheduling().current_run, next).stop());
+        drop(block.replace_code(node.as_node(), next, &mut DroppedLoads::default()).stop());
     }
 
     /// The propagation windows the block of `node` leaves alone as it starts, for a block that has yet to.
@@ -1385,15 +1450,8 @@ mod tests {
             }
             node.scheduling().current_run.store(runs, Ordering::SeqCst);
             node.scheduling().lock().body_run_state().run_in_flight = Some(slot);
-            after_poll(
-                &node,
-                &control,
-                Batch::default(),
-                &PollOutcome::Panicked("boom".into()),
-                Stamp::NONE,
-                &mut AfterUnlock::default(),
-            )
-            .close();
+            after_poll(&node, &control, polled(PollOutcome::Panicked("boom".into())), &mut AfterUnlock::default())
+                .close();
             let case: String = format!("{cancelled} {ghost} {runs:?} {slot_id:?}");
             assert_eq!(node.visible_state().phase() & phase::FAILED != 0, fails, "{case}");
             node.scheduling().lock().body_run_state().run_in_flight = None;
@@ -1408,15 +1466,8 @@ mod tests {
             let (slot, control): (RunSlot, Arc<RunControl>) = slot_of(&node, slot_id, &[(true, 0)]);
             node.visible_state().phase.store(phase::PENDING, Ordering::SeqCst);
             node.scheduling().lock().body_run_state().run_in_flight = Some(slot);
-            after_poll(
-                &node,
-                &control,
-                Batch::default(),
-                &PollOutcome::Suspended { emitted: false },
-                Stamp::NONE,
-                &mut AfterUnlock::default(),
-            )
-            .close();
+            after_poll(&node, &control, polled(PollOutcome::Suspended { emitted: false }), &mut AfterUnlock::default())
+                .close();
             assert_eq!(node.visible_state().phase() & phase::STABILIZED_PENDING != 0, shown, "{slot_id:?}");
             node.scheduling().lock().body_run_state().run_in_flight = None;
         }

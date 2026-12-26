@@ -12,7 +12,6 @@ use crate::api::handle::NodeHandle;
 use crate::api::options::disposed::Ghost;
 use crate::api::state::{Failure, State};
 use crate::engine::graph::ids::{self, Stamp};
-use crate::engine::graph::outputs::AnyOutput;
 use crate::engine::graph::sub_nodes::SubNodeStamps;
 use crate::engine::graph::visible_state::{VisibleState, phase};
 use crate::engine::sync::MutexGuard;
@@ -194,33 +193,20 @@ impl SubNodeStamps {
 }
 
 impl NodeHandle {
-    /// The node's stabilized state; an output's is its host-node's, and `Pending` until it is first emitted
-    /// (spec §3.4, §3.7 rule 5).
+    /// What its node shows, or the output it names, which is a node of its own to its readers (spec §3.7 rule 1).
+    #[inline]
+    pub(crate) fn visible_state(&self) -> &VisibleState {
+        self.node.visible_state_of(self.output_index)
+    }
+
+    /// Its stabilized state (spec §3.4).
     pub(crate) fn state(&self) -> State {
-        let state: State = self.node.visible_state().state();
-        let Some(output) = self.output() else { return state };
-        // A wait for the host-node's own value alone is not its outputs'.
-        let own_only: bool = self.node.visible_state().phase() & phase::OWN_VALUE_ONLY != 0;
-        match state {
-            State::Pending | State::Failed if !own_only => state,
-            State::Ghost => state,
-            _ if output.latest().failure().is_some() => State::Failed,
-            _ if output.latest().is_awaiting() || !output.is_emitted() => State::Pending,
-            _ => State::Ready,
-        }
+        self.visible_state().state()
     }
 
-    /// The output's cell, for an output's handle.
-    fn output(&self) -> Option<&Arc<dyn AnyOutput>> {
-        self.node.outputs().get(self.output_index? as usize)
-    }
-
-    /// The node's stabilized error, an output's its host-node's (spec §3.4, §3.7 rule 5).
+    /// Its stabilized error (spec §3.4).
     pub(crate) fn error(&self) -> Option<Arc<Failure>> {
-        let error: Option<Arc<Failure>> = self.node.visible_state().stabilized_error();
-        let Some(output) = self.output() else { return error };
-        let own_only: bool = self.node.visible_state().phase() & phase::OWN_VALUE_ONLY != 0;
-        error.filter(|_: &Arc<Failure>| !own_only).or_else(|| output.latest().failure())
+        self.visible_state().stabilized_error()
     }
 }
 

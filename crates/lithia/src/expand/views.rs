@@ -175,6 +175,28 @@ macro_rules! __lithia_named_view {
             fn try_set(&self, value: $value) -> ::core::result::Result<(), $crate::SetError<$value>> {
                 $crate::Writable::try_set($crate::NodeOf::__lithia_inner(&self.node), value)
             }
+
+            #[track_caller]
+            fn load(
+                &self,
+                future: impl ::core::future::IntoFuture<
+                    Output = $value,
+                    IntoFuture: ::core::marker::Send + 'static,
+                >,
+            ) {
+                $crate::Writable::load($crate::NodeOf::__lithia_inner(&self.node), future);
+            }
+
+            #[track_caller]
+            fn try_load(
+                &self,
+                future: impl ::core::future::IntoFuture<
+                    Output = $value,
+                    IntoFuture: ::core::marker::Send + 'static,
+                >,
+            ) -> ::core::result::Result<(), $crate::DisposedError> {
+                $crate::Writable::try_load($crate::NodeOf::__lithia_inner(&self.node), future)
+            }
         }
     };
     // `Reflow`, for a view that holds its host-node's own handle or sets it.

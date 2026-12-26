@@ -57,7 +57,7 @@
         } ;
         let __lithia_chroma = :: lithia :: __private :: chroma_of ((__lithia_awaits_0 , (__lithia_awaits_1 , __lithia_returned ) ) ) ;
         let __lithia_end = :: lithia :: __private :: EndsWithItem ;
-        __lithia_chroma . __lithia_derived_body (& __LITHIA_SITE , & __lithia_deps , & __lithia_captured , < _ as :: lithia :: __private :: InitDefault > :: __lithia_init () , __lithia_returned . __lithia_ending (__lithia_body , __lithia_end , __lithia_out_node ) , :: lithia :: __private :: Options :: new (:: lithia :: __private :: Policies :: new () ) , | __lithia_p : :: lithia :: __private :: DefaultComparator < _ > | {
+        :: lithia :: __private :: derived_body (__lithia_chroma . __lithia_all_there () , & __LITHIA_SITE , & __lithia_deps , & __lithia_captured , < _ as :: lithia :: __private :: InitDefault > :: __lithia_init () , __lithia_returned . __lithia_ending (__lithia_body , __lithia_end , __lithia_out_node ) , :: lithia :: __private :: Options :: new (:: lithia :: __private :: Policies :: new () ) , | __lithia_p : :: lithia :: __private :: DefaultComparator < _ > | {
             # [allow (unused_imports ) ] use :: lithia :: __private :: {
                 ImplicitViaEq as _ , ImplicitViaNone as _
             } ;

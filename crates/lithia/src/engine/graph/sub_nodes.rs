@@ -22,7 +22,13 @@ pub(crate) enum SubNodesChanged {
 }
 
 impl SubNodesChanged {
+    /// No sub-node.
+    pub(crate) fn none() -> SubNodesChanged {
+        SubNodesChanged::Listed(smallvec::SmallVec::new())
+    }
+
     /// The one sub-node `sub_node`.
+    #[cfg(test)]
     pub(crate) fn one(sub_node: SubNode) -> SubNodesChanged {
         SubNodesChanged::Listed(smallvec::smallvec![sub_node])
     }
@@ -44,6 +50,24 @@ impl SubNodesChanged {
             listed.insert(at, sub_node);
         }
         self
+    }
+
+    /// Whether a state or an error is among those listed.
+    #[inline]
+    pub(crate) fn names_a_state(&self) -> bool {
+        match self {
+            SubNodesChanged::Every => true,
+            SubNodesChanged::Listed(listed) => listed.iter().any(|sub_node: &SubNode| !sub_node.is_a_value()),
+        }
+    }
+
+    /// The values among those listed.
+    pub(crate) fn values(&self) -> impl Iterator<Item = SubNode> + '_ {
+        let listed: &[SubNode] = match self {
+            SubNodesChanged::Every => &[],
+            SubNodesChanged::Listed(listed) => listed,
+        };
+        listed.iter().copied().filter(|sub_node: &SubNode| sub_node.is_a_value())
     }
 
     /// These and `other`.

@@ -152,7 +152,7 @@ async fn a_body_in_parentheses_keeps_its_future_as_the_value() {
 }
 
 #[lithia::test]
-async fn an_output_of_a_body_whose_value_is_a_future_stays_pending_when_emitted_its_init() {
+async fn an_output_of_a_body_whose_value_is_a_future_is_ready_once_emitted_even_its_init() {
     let n: SourceHandle<u32> = node!(0);
     let split = node!(|n| (low) {
         emit { low: *n.get() % 10 };
@@ -160,7 +160,7 @@ async fn an_output_of_a_body_whose_value_is_a_future_stays_pending_when_emitted_
     });
     lithia::testing::settled(split.node.handle()).await;
     assert!(split.node.state().get() == State::Ready);
-    assert!(split.low.node.state().get() == State::Pending, "emitted its init only, as an async body's output is");
+    assert!(split.low.node.state().get() == State::Ready, "emitted its init, which is a value like any other");
     n.set(13);
     lithia::testing::settled(split.node.handle()).await;
     assert!(split.low.node.state().get() == State::Ready);

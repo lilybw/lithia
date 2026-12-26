@@ -23,8 +23,8 @@ pub const NODE_ALLOCATIONS: &[usize] = {
 };
 
 pub(crate) mod async_block;
-pub(crate) mod awaited;
 pub(crate) mod chain;
+pub(crate) mod fed_by_body;
 pub(crate) mod flicker;
 pub(crate) mod identity;
 pub(crate) mod ids;
@@ -32,6 +32,7 @@ pub(crate) mod keyed;
 pub(crate) mod landing;
 pub(crate) mod lifetime;
 pub(crate) mod lineage;
+pub(crate) mod load;
 pub(crate) mod node;
 pub(crate) mod outputs;
 pub(crate) mod parts;

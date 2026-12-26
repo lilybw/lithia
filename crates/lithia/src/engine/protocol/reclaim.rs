@@ -13,6 +13,7 @@ use crate::NodeValue;
 use crate::api::options::{Equals, Policies};
 use crate::engine::context;
 use crate::engine::graph::keyed::{CapturedComparisonInputs, KeyDetector, has_key};
+use crate::engine::graph::load::DroppedLoads;
 use crate::engine::graph::node::{AnyNode, NodeRef, TypedNodeRef};
 use crate::engine::graph::parts::{BodyPart, Edge, KeyAndCapturedInputs, ReplacedCode};
 use crate::engine::graph::place::ValueLocation;
@@ -130,7 +131,8 @@ pub(crate) fn refresh<Body: BodyPart>(
     let Some(body) = node.as_node().body_as_any().downcast_ref::<Body>() else {
         unreachable!("lithia: a node reclaimed at a site that makes another kind");
     };
-    let old: Body::Code = body.replace_code(&node.as_node().scheduling().current_run, code);
+    let mut dropped: DroppedLoads = DroppedLoads::default();
+    let old: Body::Code = body.replace_code(node.as_node(), code, &mut dropped);
     let old_inputs: Option<CapturedComparisonInputs> = match node.keyed() {
         Some(keyed) => keyed.captured.lock().replace(inputs),
         None => Some(inputs),
@@ -139,6 +141,7 @@ pub(crate) fn refresh<Body: BodyPart>(
     if node.is_async_source() {
         lifecycle::kill_overtaken_run(&erased);
     }
+    dropped.wake();
     let old: Option<<Body::Code as ReplacedCode>::Dropped> = old.stop();
     // A run the node owes already, gated until now, runs the new body: no rerun is needed for it.
     let owed: bool = node.as_node().is_derived()

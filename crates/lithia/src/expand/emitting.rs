@@ -16,7 +16,6 @@ use crate::engine::graph::async_block::{AsyncBlock, CurrentBlock};
 use crate::engine::graph::node::{BodyCode, BoxFut};
 use crate::engine::graph::outputs::OutputCells;
 use crate::engine::graph::parts::{ChromaPart, NamedOutputs, NoOutputs, chroma};
-use crate::expand::awaited::awaiting_handed;
 use crate::expand::capture::Captured;
 use crate::expand::create::{block_of, derived_node, source_node};
 use crate::expand::inferred::AwaitsReturnedFuture;
@@ -184,7 +183,7 @@ impl AwaitsReturnedFuture {
         let body: Arc<B> = Arc::new(body);
         let future = move || -> BoxFut<Option<K>> {
             let body: Arc<B> = Arc::clone(&body);
-            Box::pin(awaiting_handed(giving_last_item(async move { body().await }, end)))
+            Box::pin(giving_last_item(async move { body().await }, end))
         };
         let code: BodyCode<K> = BodyCode::Async { future: Arc::new(future), emits_node: true };
         let outputs: OutputCells = outputs_of(outputs(false));
@@ -266,7 +265,7 @@ where
     E: LastItem<F::Output, K>,
     O: FnOnce(bool) -> Vec<OutputDecl>,
 {
-    let code: CurrentBlock<K> = block_of(captured, awaiting_handed(giving_last_item(block, end)), true);
+    let code: CurrentBlock<K> = block_of(captured, giving_last_item(block, end), true);
     let outputs: OutputCells = outputs_of(outputs(false));
     if outputs.is_empty() {
         source_node::<K, chroma::Async, NoOutputs, AsyncBlock<K>, Key>(

@@ -8,12 +8,14 @@ use std::sync::Arc;
 use crate::Site;
 use crate::engine::diag::DiagnosticAfterUnlock;
 use crate::engine::graph::ids::{NodeId, PropagationWindowId, Stamp};
+use crate::engine::graph::load::DroppedLoads;
 use crate::engine::graph::node::{AnyNode, NodeRef, Readers};
 use crate::engine::graph::propagation_window::{PropagationWindow, PropagationWindowTokens, PropagationWindows};
 use crate::engine::graph::scheduling::entries::{OpenEntriesByPropagationWindow, OpenEntry};
 use crate::engine::graph::scheduling::run_slot::{RunSlot, ServedPropagationWindow};
 use crate::engine::graph::scheduling::{LetGo, RunSchedule, SchedulingLockGuard, SchedulingState};
 use crate::engine::graph::sets::WriterSet;
+use crate::engine::graph::visible_state::VisibleState;
 use crate::engine::protocol::propagate::{Carry, CutRerun, release_children, rerun_cut};
 use crate::engine::run::control::RunControl;
 use crate::testing::progress;
@@ -92,6 +94,10 @@ impl RunSlot {
     pub(super) fn supersede(&mut self, site: &'static Site, work: &mut AfterUnlock) {
         self.restart = true;
         self.control.cancel();
+        // Its loads end as each finds its run superseded, and the run once they and its body have.
+        for load in &self.loads {
+            work.dropped_loads.add(Some(load.load.clone()));
+        }
         work.diags.push(DiagnosticAfterUnlock::Superseded { site, run: self.id });
     }
 }
@@ -103,6 +109,8 @@ pub(crate) struct AfterUnlock {
     pub(super) releases: Releases,
     pub(super) spawns: Spawns,
     pub(super) wakes: Wakes,
+    /// Loads a step dropped, to wake.
+    pub(super) dropped_loads: DroppedLoads,
     pub(super) closes: PropagationWindowTokens,
     pub(super) diags: Vec<DiagnosticAfterUnlock>,
     /// Strong references taken from weak lists, dropped only after every lock is released.
@@ -115,7 +123,8 @@ pub(crate) struct AfterUnlock {
     pub(super) cut_reruns: Vec<CutRerun>,
     /// What a cut rerun that never comes was to leave alone: a propagation window may be freed with its last reference.
     pub(super) cut_rerun_windows: PropagationWindows,
-    /// Stamp records whose state or error a stabilization changed, to wake their streams (spec §11.4, step 1).
+    /// Stamp records of a node and its outputs whose state or error a stabilization may have changed, to wake their
+    /// streams (spec §11.4, step 1).
     pub(super) stabilized: Vec<Arc<crate::engine::graph::sub_nodes::SubNodeStamps>>,
 }
 
@@ -130,7 +139,7 @@ impl AfterUnlock {
     #[inline(always)]
     pub(super) fn stabilized(&mut self, node: &dyn AnyNode, stabilized: Stamp) {
         if stabilized.is_some() {
-            self.stabilized.push(node.visible_state().stamps.clone());
+            self.stabilized.extend(node.every_visible_state().map(|visible: &VisibleState| visible.stamps.clone()));
         }
     }
 
@@ -161,6 +170,7 @@ impl AfterUnlock {
             releases,
             spawns,
             wakes,
+            dropped_loads,
             closes,
             diags,
             drop_after_unlock,
@@ -173,6 +183,7 @@ impl AfterUnlock {
         releases.is_empty()
             && spawns.is_empty()
             && wakes.is_empty()
+            && dropped_loads.is_empty()
             && closes.is_empty()
             && diags.is_empty()
             && drop_after_unlock.is_empty()
@@ -250,6 +261,7 @@ pub(crate) fn drain_returning_tokens(work: &mut AfterUnlock) -> PropagationWindo
     for run in std::mem::take(&mut work.wakes) {
         run.wake();
     }
+    std::mem::take(&mut work.dropped_loads).wake();
     let closes: PropagationWindowTokens = std::mem::take(&mut work.closes);
     progress::bump();
     closes
@@ -538,13 +550,8 @@ mod tests {
                     });
                 }
                 if run {
-                    sched.body_run_state().run_in_flight = Some(RunSlot {
-                        id: RunId::NONE,
-                        control: counted.controls[0].clone(),
-                        served: ServedList::new(),
-                        restart: false,
-                        protected: false,
-                    });
+                    sched.body_run_state().run_in_flight =
+                        Some(RunSlot::new(RunId::NONE, counted.controls[0].clone(), ServedList::new(), false));
                 }
             }
             if ghost {

@@ -83,7 +83,65 @@ impl SubNode {
 
     /// Its index among the node's parts, if it is a part.
     pub(crate) const fn part_index(self) -> Option<u32> {
-        if self.0 >= SubNode::FIRST_PART { Some(self.0 - SubNode::FIRST_PART) } else { None }
+        if self.0 >= SubNode::FIRST_PART && self.0 < SubNode::STATE_OF_OUTPUT {
+            Some(self.0 - SubNode::FIRST_PART)
+        } else {
+            None
+        }
+    }
+
+    /// Marks the state of the output whose index the other bits hold.
+    const STATE_OF_OUTPUT: u32 = 1 << 30;
+
+    /// Marks the error of the output whose index the other bits hold.
+    const ERROR_OF_OUTPUT: u32 = 1 << 31;
+
+    /// The state of the output at `output`, or the node's own (spec §3.7 rule 5).
+    pub(crate) const fn state_of(output: Option<u32>) -> SubNode {
+        match output {
+            Some(index) => SubNode(SubNode::STATE_OF_OUTPUT | index),
+            None => SubNode::STATE,
+        }
+    }
+
+    /// The error of the output at `output`, or the node's own (spec §3.7 rule 5).
+    pub(crate) const fn error_of(output: Option<u32>) -> SubNode {
+        match output {
+            Some(index) => SubNode(SubNode::ERROR_OF_OUTPUT | index),
+            None => SubNode::ERROR,
+        }
+    }
+
+    /// The value of the output at `output`, or the node's own.
+    pub(crate) const fn value_of(output: Option<u32>) -> SubNode {
+        match output {
+            Some(index) => SubNode::part_at(index),
+            None => SubNode::NODE,
+        }
+    }
+
+    /// The output whose state or error it is, and which of the two, `STATE` or `ERROR`; none for any other sub-node.
+    pub(crate) const fn state_or_error_of_output(self) -> Option<(u32, SubNode)> {
+        if self.0 & SubNode::ERROR_OF_OUTPUT != 0 {
+            Some((self.0 & !SubNode::ERROR_OF_OUTPUT, SubNode::ERROR))
+        } else if self.0 & SubNode::STATE_OF_OUTPUT != 0 {
+            Some((self.0 & !SubNode::STATE_OF_OUTPUT, SubNode::STATE))
+        } else {
+            None
+        }
+    }
+
+    /// Whether it is a value, the node's own or a part, and no state or error.
+    pub(crate) const fn is_a_value(self) -> bool {
+        self.0 == SubNode::NODE.0 || self.part_index().is_some()
+    }
+
+    /// The output it is of, its value, state or error; none for a sub-node of the node itself (spec §9.2).
+    pub(crate) const fn output(self) -> Option<u32> {
+        match self.state_or_error_of_output() {
+            Some((index, _)) => Some(index),
+            None => self.part_index(),
+        }
     }
 }
 
@@ -132,5 +190,22 @@ mod tests {
         assert!(SubNode::STATE.is_state_or_error() && SubNode::ERROR.is_state_or_error());
         assert!(!SubNode::NODE.is_state_or_error() && !SubNode::part(0).is_state_or_error());
         assert!(SubNode::NODE < SubNode::STATE && SubNode::ERROR < SubNode::part(0));
+    }
+
+    #[test]
+    fn an_outputs_value_state_and_error_are_three_sub_nodes_that_name_it() {
+        for output in [0, 1, 200] {
+            let output: Option<u32> = Some(output);
+            let (value, state, error): (SubNode, SubNode, SubNode) =
+                (SubNode::value_of(output), SubNode::state_of(output), SubNode::error_of(output));
+            assert!(value < state && state < error);
+            assert_eq!([value, state, error].map(SubNode::output), [output; 3]);
+            assert_eq!([value, state, error].map(SubNode::part_index), [output, None, None]);
+            assert_eq!(state.state_or_error_of_output(), output.map(|index: u32| (index, SubNode::STATE)));
+            assert_eq!(error.state_or_error_of_output(), output.map(|index: u32| (index, SubNode::ERROR)));
+        }
+        let own: [SubNode; 3] = [SubNode::value_of(None), SubNode::state_of(None), SubNode::error_of(None)];
+        assert_eq!(own, [SubNode::NODE, SubNode::STATE, SubNode::ERROR]);
+        assert_eq!(own.map(SubNode::output), [None; 3]);
     }
 }

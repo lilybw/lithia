@@ -18,7 +18,7 @@ use crate::engine::graph::scheduling::run_slot::{ServedList, ServedPropagationWi
 use crate::engine::graph::scheduling::{RunSchedule, SchedulingLockGuard, SchedulingState};
 use crate::engine::graph::sets::WriterSet;
 use crate::engine::graph::sub_nodes::{SubNodesChanged, change_for};
-use crate::engine::graph::visible_state::phase;
+use crate::engine::graph::visible_state::{VisibleState, phase};
 use crate::engine::protocol::after_unlock::{AfterUnlock, Release, drain, wake_gated};
 use crate::engine::sync::MutexGuard;
 use crate::{Failure, Site, State};
@@ -214,21 +214,25 @@ pub(super) fn parent_failures(node: &NodeRef, resilience: Resilience) -> Option<
     let parents: MutexGuard<'_, Option<Parents>> = node.lock_parents()?;
     let list: &Parents = parents.as_ref()?;
     let mut causes: Causes = Vec::new();
-    for parent in list {
-        match parent.visible_state().state() {
+    // Each node it reads is a parent, an output as any other (spec §3.7 rule 7).
+    let mut read: smallvec::SmallVec<[(NodeId, Option<u32>); 4]> =
+        node.edges().iter().map(|edge: &Edge| (edge.parent, edge.sub_node.output())).collect();
+    read.sort_unstable();
+    read.dedup();
+    let of = |id: NodeId| list.iter().find(|parent: &&NodeRef| parent.identity().id == id);
+    for (parent, output) in read.iter().filter_map(|(id, output): &(NodeId, Option<u32>)| Some((of(*id)?, *output))) {
+        let visible: &VisibleState = parent.visible_state_of(output);
+        match visible.state() {
             // Stabilized only under `disposed: FAIL`. The failure it contributes already is kept, so a failure that
             // holds again is the same one.
             State::Ghost => causes.push(disposed(node.as_node(), parent.identity().site)),
             State::Failed => causes.push(
-                parent
-                    .visible_state()
-                    .stabilized_error()
-                    .unwrap_or_else(|| Arc::new(Failure::new("failed", *parent.identity().site))),
+                visible.stabilized_error().unwrap_or_else(|| Arc::new(Failure::new("failed", *parent.identity().site))),
             ),
             _ => {}
         }
     }
-    let holds: bool = !causes.is_empty() && (!all || causes.len() == list.len());
+    let holds: bool = !causes.is_empty() && (!all || causes.len() == read.len());
     holds.then_some(causes)
 }
 
@@ -294,7 +298,8 @@ pub(super) fn fail_by_parents(node: &dyn AnyNode, sched: &mut SchedulingState, c
         return;
     }
     let parent: String = causes.first().map(|cause: &Arc<Failure>| cause.message.clone()).unwrap_or_default();
-    node.visible_state().fail(Failure { causes, ..Failure::new("parent failed", *node.identity().site) });
+    let failure: Failure = Failure { causes, ..Failure::new("parent failed", *node.identity().site) };
+    node.body_failed(failure, &mut work.dropped_loads);
     sched.failed_by_parents = true;
     work.diags.push(DiagnosticAfterUnlock::ParentsFailed { site: node.identity().site, parent });
 }
@@ -356,7 +361,7 @@ pub(super) fn decide(
             if !sched.body_run_state().ran_at.is_some() || parents_changed_since(node, sched.body_run_state().ran_at) {
                 force = true;
             } else {
-                node.visible_state().succeed(phase::FAILED);
+                node.every_visible_state().for_each(|visible: &VisibleState| visible.succeed(phase::FAILED));
                 sched.failed_by_parents = false;
             }
         }
@@ -505,6 +510,7 @@ pub(super) fn settle(node: &NodeRef, sched: &mut SchedulingState, window: Propag
         }
         None => {
             // A node stabilizes a changed state or error with the release (spec §7.6, State and error stamps).
+            let before: Stamp = crate::engine::graph::ids::now();
             let stabilized: Stamp = node.stabilize();
             work.stabilized(node.as_node(), stabilized);
             work.release(Release {
@@ -512,7 +518,7 @@ pub(super) fn settle(node: &NodeRef, sched: &mut SchedulingState, window: Propag
                 from: node.clone(),
                 readers: sched.readers(&SubNodesChanged::Every),
                 window: entry.window.id,
-                since: brought_since(entry.carry, stabilized),
+                since: brought_since(entry.carry, before),
                 carry: entry.carry.max(stabilized),
                 writers: entry.writers,
                 origin: entry.origin,
@@ -787,13 +793,12 @@ mod tests {
         assert_eq!(
             run(&whole, &|s: &mut SchedulingState| {
                 ready(s);
-                s.body_run_state().run_in_flight = Some(RunSlot {
-                    id: RunId::NONE,
-                    control: Arc::new(RunControl::new(Arc::downgrade(&whole), None, Scope::new())),
-                    served: ServedList::new(),
-                    restart: false,
-                    protected: false,
-                });
+                s.body_run_state().run_in_flight = Some(RunSlot::new(
+                    RunId::NONE,
+                    Arc::new(RunControl::new(Arc::downgrade(&whole), None, Scope::new())),
+                    ServedList::new(),
+                    false,
+                ));
             }),
             (0, false),
             "a run in flight"
@@ -833,13 +838,12 @@ mod tests {
     }
 
     fn a_run(node: &NodeRef) -> RunSlot {
-        RunSlot {
-            id: RunId::NONE,
-            control: Arc::new(RunControl::new(Arc::downgrade(node), None, Scope::new())),
-            served: ServedList::new(),
-            restart: false,
-            protected: false,
-        }
+        RunSlot::new(
+            RunId::NONE,
+            Arc::new(RunControl::new(Arc::downgrade(node), None, Scope::new())),
+            ServedList::new(),
+            false,
+        )
     }
 
     use crate::engine::fixtures::{reader_of, reader_with};

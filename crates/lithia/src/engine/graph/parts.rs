@@ -14,9 +14,11 @@ use crate::engine::graph::async_block::{AsyncBlock, BlockCode};
 use crate::engine::graph::chain::Chain;
 use crate::engine::graph::ids::{AtomicBitsCell, NodeId, RunId, Stamp};
 use crate::engine::graph::keyed::{self, Key};
+use crate::engine::graph::load::DroppedLoads;
 use crate::engine::graph::node::{AnyNode, BodyAndComparator, BodyCode, BodySlot, Parents, WeakNodeRef};
 use crate::engine::graph::outputs::OutputCells;
 use crate::engine::graph::propagation_window::PropagationWindows;
+use crate::engine::graph::visible_state::ShownAtCreation;
 use crate::engine::sync::{Mutex, MutexGuard};
 use crate::engine::value_cell::ValueCell;
 
@@ -230,6 +232,8 @@ pub(crate) trait ReplacedCode: Default + Send + 'static {
     type Dropped: Send + 'static;
     /// Ends what it held that ends at once, with no lock held; returns what is left of it to drop, if anything.
     fn stop(self) -> Option<Self::Dropped>;
+    /// What a node made with it shows until its first run.
+    fn shown_at_creation(&self) -> ShownAtCreation;
 }
 
 impl<K: NodeValue> ReplacedCode for BodySlot<K> {
@@ -238,6 +242,10 @@ impl<K: NodeValue> ReplacedCode for BodySlot<K> {
     fn stop(self) -> Option<BodyCode<K>> {
         self
     }
+
+    fn shown_at_creation(&self) -> ShownAtCreation {
+        ShownAtCreation::Pending
+    }
 }
 
 impl ReplacedCode for () {
@@ -245,6 +253,10 @@ impl ReplacedCode for () {
 
     fn stop(self) -> Option<()> {
         None
+    }
+
+    fn shown_at_creation(&self) -> ShownAtCreation {
+        ShownAtCreation::Ready
     }
 }
 
@@ -272,10 +284,10 @@ pub(crate) trait BodyPart: Send + Sync + 'static {
     /// Takes a reclaiming creation's comparator if the node has one; returns what it replaced, or the new one
     /// unused (spec §10.1, Keyed nodes).
     fn adopt_equals(&self, equals: Option<Equals<Self::Value>>) -> Option<Equals<Self::Value>>;
-    /// Puts `code` in the place of its own; a block takes its node's run id, `current_run`, along. Returns what it
-    /// replaced, to stop once no lock is held.
+    /// Puts `code` in the place of its own, `node`'s; a block takes its node's run id along, and the load the node
+    /// awaited, which goes to `dropped`. Returns what it replaced, to stop once no lock is held.
     #[must_use = "replaced code is stopped once no lock is held"]
-    fn replace_code(&self, current_run: &AtomicBitsCell<RunId>, code: Self::Code) -> Self::Code;
+    fn replace_code(&self, node: &dyn AnyNode, code: Self::Code, dropped: &mut DroppedLoads) -> Self::Code;
     /// Its block, for an async source.
     fn async_block(&self) -> Option<&AsyncBlock<Self::Value>>;
     /// Its comparator and code, taken as the node is freed.
@@ -326,7 +338,7 @@ impl<K: NodeValue> BodyPart for BodyAndValue<K> {
     fn start(&self, node: &dyn AnyNode) -> Option<StartedRun<K>> {
         let held: MutexGuard<'_, BodyAndComparator<K>> = self.code.lock();
         let code: StartedCode<K> = StartedCode::Body(held.body.clone()?);
-        node.visible_state().begin_run();
+        node.body_begins();
         let id: RunId = node.scheduling().current_run.advance(Ordering::SeqCst);
         Some(StartedRun { id, code, equals: held.equals.clone(), left_alone: Vec::new() })
     }
@@ -345,7 +357,7 @@ impl<K: NodeValue> BodyPart for BodyAndValue<K> {
         adopt_into(&mut code.equals, equals)
     }
 
-    fn replace_code(&self, _current_run: &AtomicBitsCell<RunId>, code: BodySlot<K>) -> BodySlot<K> {
+    fn replace_code(&self, _node: &dyn AnyNode, code: BodySlot<K>, _dropped: &mut DroppedLoads) -> BodySlot<K> {
         std::mem::replace(&mut self.code.lock().body, code)
     }
 
@@ -390,7 +402,7 @@ impl<K: NodeValue> BodyPart for NoBody<K> {
         adopt_into(&mut self.equals.lock(), equals)
     }
 
-    fn replace_code(&self, _current_run: &AtomicBitsCell<RunId>, (): ()) {}
+    fn replace_code(&self, _node: &dyn AnyNode, (): (), _dropped: &mut DroppedLoads) {}
 
     #[inline]
     fn async_block(&self) -> Option<&AsyncBlock<K>> {

@@ -97,6 +97,9 @@ impl<Chroma: ChromaPart, Inputs: InputsPart, Outputs: OutputsPart, Body: BodyPar
         if self.diagnostics.warn_first_run && !ghost && !self.diagnostics.under_way.load(Ordering::Acquire) {
             diag::freed_before_first_run(self.identity.site);
         }
+        // Woken, a load finds its node gone and drops its future.
+        let erased: &dyn AnyNode = self;
+        erased.drop_every_load().wake();
         let detached: Detached = detach(self);
         let EndedScheduling { generation, registered }: EndedScheduling =
             end_scheduling(self.scheduling.state.get_mut());

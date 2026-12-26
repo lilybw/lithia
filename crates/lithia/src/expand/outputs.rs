@@ -10,8 +10,7 @@ use std::sync::Arc;
 use crate::NodeValue;
 use crate::access::sub_nodes::SubNode;
 use crate::api::options::Options;
-use crate::engine::graph::outputs::{AnyOutput, AnyValue, Emit, OutputCell, OutputCells};
-use crate::engine::run::emit::RunOfBody;
+use crate::engine::graph::outputs::{AnyOutput, AnyValue, OutputCell, OutputCells};
 use crate::expand::options::PickDefaultComparator;
 
 /// What a body emits: an output of its node, by its index among the outputs, or its node's own value; `T` is the
@@ -54,18 +53,18 @@ impl<T> Copy for OutputIndex<T> {}
 pub struct OutputDecl(pub(crate) Arc<dyn AnyOutput>, pub(crate) u32);
 
 /// Declares the output `out`: its first value `init`, none where its body's creation run emits
-/// it; `never_pending` where every run emits it; its comparator from `options` (spec §3.7).
+/// it; `always_emitted` where every run emits it; its comparator from `options` (spec §3.7).
 #[doc(hidden)]
 pub fn output_decl<T: NodeValue>(
     out: OutputIndex<T>,
     init: Option<T>,
-    never_pending: bool,
+    always_emitted: bool,
     options: Options<T>,
     default_comparator: PickDefaultComparator<T>,
 ) -> OutputDecl {
     let Some(index) = out.index() else { unreachable!("lithia: a node's own value declared as an output") };
     let options: Options<T> = options.or_implicit(default_comparator);
-    let cell: OutputCell<T> = OutputCell::new(index, init, never_pending, options.equals);
+    let cell: OutputCell<T> = OutputCell::new(index, init, always_emitted, options.equals);
     OutputDecl(Arc::new(cell), index)
 }
 
@@ -80,24 +79,14 @@ pub(crate) fn outputs_of(decls: Vec<OutputDecl>) -> OutputCells {
     decls.into_iter().map(|decl: OutputDecl| decl.0).collect()
 }
 
-/// One new value in an `emit { … }`, before it commits with the others it names; no index for the node's own.
+/// One new value of an `emit { … }`, before it is written; no index for the node's own.
 #[doc(hidden)]
-pub struct Emitted(Option<u32>, AnyValue);
+pub struct Emitted(pub(crate) Option<u32>, pub(crate) AnyValue);
 
 /// `value` for `out`, as `emit { … }` names it. `let e: Emitted = emitted(OutputIndex::<u32>::new(0), 3);`
 #[doc(hidden)]
 pub fn emitted<T: NodeValue>(out: OutputIndex<T>, value: T) -> Emitted {
     Emitted(out.index(), Arc::new(value))
-}
-
-/// Commits one value, as `emit` does.
-#[track_caller]
-pub(crate) fn emit_one(written_in: RunOfBody, Emitted(index, value): Emitted) {
-    let (own, outputs): (Option<AnyValue>, Vec<Emit>) = match index {
-        Some(index) => (None, vec![Emit { index, value, awaited: None }]),
-        None => (Some(value), Vec::new()),
-    };
-    crate::engine::run::emit::emit(written_in, own, outputs);
 }
 
 #[cfg(test)]

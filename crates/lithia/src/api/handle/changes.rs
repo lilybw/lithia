@@ -88,7 +88,7 @@ impl<K: NodeValue> StabilizedWatch<K> {
     fn value(&mut self) -> Found<K> {
         let Some(node) = self.node.upgrade() else { return Found::End };
         let stamp: SubNode = if self.part == HandlePart::Error { SubNode::ERROR } else { SubNode::STATE };
-        let now: Stamp = node.visible_state().stamps.stamp(stamp);
+        let now: Stamp = node.visible_state_of(self.output).stamps.stamp(stamp);
         if self.last == Some(now) {
             // Its disposal stabilized the state alone; a stream of the error ends with it.
             return if node.visible_state().is_ghost() { Found::End } else { Found::Same };
@@ -128,7 +128,7 @@ impl<K: NodeValue> Changes<K> {
             // An output's stream wakes on the output's changes alone (spec §3.7 rule 1).
             ValueLocation::Output(host, cell) => {
                 let receiver: Option<tokio::sync::watch::Receiver<ChangeSeq>> =
-                    subscribe(&mut cell.changes.lock(), None);
+                    subscribe(&mut cell.visible_state.changes.lock(), None);
                 (Watched::Output(Arc::downgrade(host), Arc::downgrade(cell)), receiver)
             }
         };
@@ -140,7 +140,7 @@ impl<K: NodeValue> Changes<K> {
         let receiver: Option<tokio::sync::watch::Receiver<ChangeSeq>> =
             (!handle.node.visible_state().is_ghost()).then(|| {
                 let mut slot: crate::engine::sync::MutexGuard<'_, Option<ChangeSender>> =
-                    handle.node.visible_state().stamps.watchers.lock();
+                    handle.visible_state().stamps.watchers.lock();
                 slot.get_or_insert_with(|| tokio::sync::watch::channel(0).0).subscribe()
             });
         let stabilized: StabilizedWatch<K> = StabilizedWatch {

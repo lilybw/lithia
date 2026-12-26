@@ -10,11 +10,10 @@ use crate::api::handle::{DerivedHandle, NodeHandle, SourceHandle};
 use crate::api::options::{KeyOption, Options};
 use crate::engine::graph::async_block::AsyncBlock;
 use crate::engine::graph::node::{BodyCode, BoxFut, NodeRef};
-use crate::engine::graph::outputs::{OutputCell, OutputCells, typed_cell};
+use crate::engine::graph::outputs::{OutputCell, OutputCells, settle_at_creation, typed_cell};
 use crate::engine::graph::parts::{NamedOutputs, NoBody, chroma};
 use crate::engine::graph::place::ValueLocation;
 use crate::engine::run::emit::EmitCollector;
-use crate::expand::awaited::awaiting_handed;
 use crate::expand::capture::Captured;
 use crate::expand::create::{block_of, derived_node, source_node};
 use crate::expand::emitting::returned_last;
@@ -78,9 +77,8 @@ where
     O: FnOnce() -> Vec<OutputDecl>,
 {
     let code: BodyCode<K> = BodyCode::Async {
-        future: Arc::new(move || -> BoxFut<Option<K>> { Box::pin(awaiting_handed(returned_last(body()))) }),
-        // Its last value is an emit where its outputs still await theirs.
-        emits_node: true,
+        future: Arc::new(move || -> BoxFut<Option<K>> { Box::pin(returned_last(body())) }),
+        emits_node: false,
     };
     let outputs: OutputCells = outputs_of(outputs());
     derived_node::<K, chroma::Async, NamedOutputs, Key>(
@@ -130,9 +128,7 @@ pub(super) fn source_host_node<K: NodeValue, Key: KeyOption>(
     options: Options<K, Key>,
     default_comparator: PickDefaultComparator<K>,
 ) -> SourceHandle<K> {
-    for cell in outputs.iter() {
-        cell.settle_first();
-    }
+    settle_at_creation(&outputs);
     source_node::<K, chroma::Sync, NamedOutputs, NoBody<K>, Key>(
         site,
         &Captured::default(),
@@ -168,8 +164,7 @@ where
         site,
         captured,
         init,
-        // Its last value is an emit where its outputs still await theirs.
-        block_of(captured, awaiting_handed(returned_last(block)), true),
+        block_of(captured, returned_last(block), false),
         options,
         default_comparator,
         outputs,

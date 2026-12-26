@@ -9,8 +9,8 @@ use std::marker::PhantomData;
 
 use crate::api::handle::readers::{ErrorReader, StateReader};
 use crate::api::handle::{
-    DerivedHandle, Dispose, Identified, Metadata, NodeHandle, Readable, Reflow, SourceHandle, Writable, sealed, set_at,
-    try_set_at,
+    DerivedHandle, Dispose, Identified, Metadata, NodeHandle, Readable, Reflow, SourceHandle, Writable, load_at,
+    sealed, set_at, try_load_at, try_set_at,
 };
 use crate::api::sub_graph::SubGraphType;
 use crate::engine::graph::ids::NodeId;
@@ -134,6 +134,16 @@ impl<K: NodeValue> Writable for PlainNode<SourceHandle<K>> {
     #[track_caller]
     fn try_set(&self, value: K) -> Result<(), SetError<K>> {
         try_set_at(&self.place, value)
+    }
+
+    #[track_caller]
+    fn load(&self, future: impl IntoFuture<Output = K, IntoFuture: Send + 'static>) {
+        load_at(&self.place, future)
+    }
+
+    #[track_caller]
+    fn try_load(&self, future: impl IntoFuture<Output = K, IntoFuture: Send + 'static>) -> Result<(), DisposedError> {
+        try_load_at(&self.place, future)
     }
 }
 
@@ -326,6 +336,29 @@ impl<T: TraceableOrigin> NodeOf<T> {
         T::Inner: Writable,
     {
         Writable::try_set(&self.inner, value)
+    }
+
+    /// Sets the value `future` gives once it is there, in a task of its own; `Pending` until then, and dropped by a later
+    /// write. Panics on a ghost. `page.node.load(fetch(url));`
+    #[track_caller]
+    pub fn load(&self, future: impl IntoFuture<Output = <T::Inner as Writable>::Value, IntoFuture: Send + 'static>)
+    where
+        T::Inner: Writable,
+    {
+        Writable::load(&self.inner, future);
+    }
+
+    /// Like `load`, but returns `Err(DisposedError)`, dropping the future, instead of panicking.
+    /// `if page.node.try_load(fetch(url)).is_err() { return; }`
+    #[track_caller]
+    pub fn try_load(
+        &self,
+        future: impl IntoFuture<Output = <T::Inner as Writable>::Value, IntoFuture: Send + 'static>,
+    ) -> Result<(), DisposedError>
+    where
+        T::Inner: Writable,
+    {
+        Writable::try_load(&self.inner, future)
     }
 
     /// Replaces the node's value with `f(&old)` under its write lock. Panics on a ghost.

@@ -106,10 +106,12 @@ fn is_ghost_parent(node: &NodeRef, parent: NodeId) -> bool {
         .is_some_and(|p: &NodeRef| p.visible_state().is_ghost())
 }
 
-/// Enters `Ghost` under the write lock, so no write can land afterwards.
+/// Enters `Ghost`, its outputs with it, under the write lock, so no write can land afterwards.
 fn mark_ghost(node: &NodeRef) {
     let _write: MutexGuard<'_, ()> = node.scheduling().write_lock.lock();
-    node.visible_state().transition(phase::GHOST, phase::PENDING);
+    for visible in node.every_visible_state() {
+        visible.transition(phase::GHOST, phase::PENDING);
+    }
 }
 
 /// Tears a ghost down; returns the children linked when it closed.
@@ -134,6 +136,7 @@ fn teardown(node: &NodeRef) -> Vec<NodeRef> {
     let sender: Option<ChangeSender> = node.visible_state().stamps.watchers.lock().take();
     drop(sender);
     node.release_payload();
+    node.drop_every_load().wake();
     detach(node.as_node()).release(generation);
     drop(me);
     linked

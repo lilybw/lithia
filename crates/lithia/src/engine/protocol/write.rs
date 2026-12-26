@@ -6,18 +6,24 @@
 
 use std::sync::Arc;
 
-use crate::access::sub_nodes::SubNode;
+use tokio::runtime::Handle;
+
+use crate::access::sub_nodes::{SubNode, SubNodeSet};
 use crate::api::handle::changes::Changes;
 use crate::api::options::Equals;
 use crate::engine::context::{self, ClosureGuard};
 use crate::engine::graph::ids::Stamp;
-use crate::engine::graph::landing::{self, CommitOrigin, Comparison, Displaced, compare, stamp_output, stamp_shown};
+use crate::engine::graph::landing::{self, CommitOrigin, Comparison, Displaced, compare, stamp_version};
+use crate::engine::graph::load::{Load, LoadOwner, ValueOnceThere};
 use crate::engine::graph::node::{AnyNode, NodeRef};
 use crate::engine::graph::outputs::OutputCell;
 use crate::engine::graph::place::ValueLocation;
 use crate::engine::graph::sub_nodes::SubNodesChanged;
+use crate::engine::graph::visible_state::VisibleState;
 use crate::engine::lifetime::drops;
 use crate::engine::protocol::batch::{self, ClosureCreations};
+use crate::engine::run::emit::{Written, shows_with_next};
+use crate::engine::run::load::start_from_outside;
 use crate::engine::sync::MutexGuard;
 use crate::{DisposedError, NodeValue, Ref, engine::diag, engine::protocol};
 
@@ -77,12 +83,11 @@ impl<K: NodeValue> ValueLocation<K> {
         }
         let _creations: ClosureCreations = ClosureCreations::new();
         let mut displaced: Displaced<K> = Displaced::default();
-        let mut drops_awaited: bool = false;
         // Its node's comparator, copied: the last copy where a refresh replaces it meanwhile, so it drops below too.
         let equals: Option<Equals<K>>;
         // What the write lands, here until it does: a comparator that panics leaves it to drop with the lock released.
         let mut next: Option<K>;
-        let change: Option<(Stamp, SubNodesChanged)> = {
+        let written: Written = {
             let _write: MutexGuard<'_, ()> = self.as_node().scheduling().write_lock.lock();
             if self.as_node().visible_state().is_ghost() {
                 return Err(DisposedError);
@@ -98,32 +103,57 @@ impl<K: NodeValue> ValueLocation<K> {
             });
             // Copied after `compute`: an `update` closure may itself make a refresh.
             equals = self.comparator();
-            drops_awaited |= matches!(self, ValueLocation::Output(_, cell) if cell.latest.is_awaiting());
             self.land(current, &mut next, equals.as_ref(), &mut displaced)
         };
         if let Some(equals) = equals {
             equals.release(self.as_node().identity().runtime());
         }
         displaced.release(self.as_node().identity().runtime());
-        if let Some((stamp, changed)) = change {
-            self.announce(stamp, changed);
+        self.announce(&written);
+        Ok(())
+    }
+
+    /// Awaits `value` from now on, brought from outside: a write at the call, which drops what the node awaited, and
+    /// whose value lands as `set` would land it once it is there (spec §3.3, §3.6).
+    #[track_caller]
+    pub(crate) fn load(&self, value: ValueOnceThere) -> Result<(), DisposedError> {
+        let node: &dyn AnyNode = self.as_node();
+        if context::begin_write(node.identity().id, "a lithia write") {
+            return if node.visible_state().is_ghost() { Err(DisposedError) } else { Ok(()) };
         }
-        if let (true, ValueLocation::Output(host, _)) = (drops_awaited, self) {
-            // Its run drops what the output no longer awaits as it is polled next, and goes on (spec §3.7 rule 4).
-            protocol::lifecycle::wake_run(host);
+        let runtime: Option<Handle> = runtime_for_a_load(node);
+        let load: Arc<Load> = Load::new(self.output_index(), LoadOwner::Outside);
+        let mut displaced: Displaced<K> = Displaced::default();
+        {
+            let _write: MutexGuard<'_, ()> = node.scheduling().write_lock.lock();
+            if node.visible_state().is_ghost() {
+                return Err(DisposedError);
+            }
+            let await_it = |displaced: &mut Displaced<K>| {
+                let visible: &VisibleState = node.visible_state_of(load.output);
+                displaced.dropped_loads.add(visible.await_load(load.clone()));
+                visible.show_pending();
+            };
+            match self.block() {
+                Some(block) => landing::replace_block(node, block, &mut displaced, await_it),
+                None => await_it(&mut displaced),
+            }
         }
+        displaced.release(node.identity().runtime());
+        self.announce(&Written::state_alone());
+        start_from_outside(&self.erased(), load, value, context::current_scope(), runtime);
         Ok(())
     }
 
     /// Lands `next`, taken once compared, over `current` in the node's own value unless `equals` finds them equal, or in
-    /// the output's cell; the change's stamp and the sub-nodes it changed, if any.
+    /// the output's cell; what it changed.
     fn land(
         &self,
         current: Ref<K>,
         next: &mut Option<K>,
         equals: Option<&Equals<K>>,
         displaced: &mut Displaced<K>,
-    ) -> Option<(Stamp, SubNodesChanged)> {
+    ) -> Written {
         // Under the write lock, stamped before any reader can see it (spec §11.4 step 5).
         match self {
             ValueLocation::Node(node) => {
@@ -131,56 +161,51 @@ impl<K: NodeValue> ValueLocation<K> {
                 let comparison: Option<Comparison> = next.as_ref().map(|value: &K| -> Comparison {
                     compare(node.as_node(), node.value(), Some(current), value, equals)
                 });
-                next.take().zip(comparison).and_then(|(value, comparison): (K, Comparison)| {
-                    let origin: CommitOrigin<'_, K> = CommitOrigin::Write(node.async_block());
-                    landing::land(node.as_node(), node.value(), value, comparison, origin, displaced)
-                })
+                let state: bool = shows_with_next(node.as_node().visible_state());
+                let landed: Option<(Stamp, SubNodeSet)> =
+                    next.take().zip(comparison).and_then(|(value, comparison): (K, Comparison)| {
+                        let origin: CommitOrigin<'_, K> = CommitOrigin::Write(self.block());
+                        landing::land(node.as_node(), node.value(), value, comparison, origin, displaced)
+                    });
+                let (landed, parts): (Option<Stamp>, Option<SubNodeSet>) = landed.unzip();
+                Written { landed, parts: parts.unwrap_or_default(), state }
             }
             ValueLocation::Output(host, cell) => {
                 drop(current);
-                let sub_node: SubNode = SubNode::part_at(cell.index);
-                // Its first change ends the output's own `Pending`, which moves its host-node's state stamp (spec §3.7
-                // rule 5); the output changes alone, under its own change stamp.
-                let first: bool = cell.shows_with_next();
-                // Its latest write now, so it no longer takes what it awaits (spec §3.7 rule 4).
-                cell.latest.written();
-                let (stamp, previous): (Option<Stamp>, Option<Arc<K>>) =
-                    cell.land(next, || -> Stamp { stamp_output(host.as_node(), sub_node, first) });
+                let state: bool = shows_with_next(&cell.visible_state);
+                let stamp = || -> Stamp { stamp_version(host.as_node(), &[SubNode::part_at(cell.index)]) };
+                let (landed, previous): (Option<Stamp>, Option<Arc<K>>) = cell.land(next, stamp);
                 displaced.previous = previous;
-                let changed: SubNodesChanged = SubNodesChanged::one(sub_node);
-                let changed: SubNodesChanged = if first { changed.with(SubNode::STATE) } else { changed };
-                match stamp {
-                    Some(stamp) => Some((stamp, changed)),
-                    // An equal value ends its wait or its failure all the same, which only its state's readers see.
-                    None if first => Some((stamp_shown(host.as_node()), SubNodesChanged::one(SubNode::STATE))),
-                    None => None,
-                }
+                // Its latest write now, equal or not, so it no longer awaits a load (spec §3.7 rule 4).
+                displaced.dropped_loads.add(cell.visible_state.value_is_there());
+                Written { landed, state, ..Written::default() }
             }
         }
     }
 
-    /// Records a change that landed, once the write lock is released: it wakes the value's streams, and a write to a
-    /// node's own value stops its block, where one to an output stops nothing (spec §3.7 rule 4, §8).
-    fn announce(&self, stamp: Stamp, changed: SubNodesChanged) {
+    /// Records what a write did, once the write lock is released: it wakes the value's streams, and a write to a node's
+    /// own value stops its block, where one to an output stops nothing (spec §3.7 rule 4, §8).
+    fn announce(&self, written: &Written) {
+        let stamp: Stamp = written.landed.unwrap_or(Stamp::NONE);
+        let changed: SubNodesChanged = written.sub_nodes(self.output_index());
         match self {
             ValueLocation::Node(node) => {
-                node.as_node().visible_state().notify_changes();
-                let erased: NodeRef = node.clone();
                 // A plain source node is never framed or seeded, so it never has a run to stop.
                 if node.has_body() {
-                    protocol::lifecycle::kill_overtaken_run(&erased);
+                    protocol::lifecycle::kill_overtaken_run(&self.erased());
                 }
-                batch::record_write(&erased, stamp, changed);
+                if written.landed.is_some() {
+                    node.as_node().visible_state().notify_changes();
+                }
             }
-            ValueLocation::Output(host, cell) => {
-                if changed.contains(SubNode::part_at(cell.index)) {
+            ValueLocation::Output(_, cell) => {
+                if written.landed.is_some() {
                     cell.notify();
                 }
-                if changed.contains(SubNode::STATE) {
-                    host.visible_state().stamps.wake();
-                }
-                batch::record_write(host, stamp, changed);
             }
+        }
+        if written.landed.is_some() || written.state {
+            batch::record_write(&self.erased(), stamp, changed);
         }
     }
 
@@ -188,6 +213,18 @@ impl<K: NodeValue> ValueLocation<K> {
     pub(crate) fn ghost_write_panic(&self) -> ! {
         panic!("lithia: write to a disposed node ({})", self.as_node().identity().site)
     }
+}
+
+/// The runtime a load brought from outside to `node` runs on: the caller's, or else the node's; panics without either.
+#[track_caller]
+fn runtime_for_a_load(node: &dyn AnyNode) -> Option<Handle> {
+    // Loom models run every task on their own executor.
+    if cfg!(lithia_loom) {
+        return None;
+    }
+    let runtime: Option<Handle> = Handle::try_current().ok().or_else(|| node.identity().runtime().cloned());
+    assert!(runtime.is_some(), "lithia: `load` needs a tokio runtime, as tokio::spawn does ({})", node.identity().site);
+    runtime
 }
 
 /// Current value of output `cell` of `host`, honouring the host-node's `disposed` option (spec §10.5).

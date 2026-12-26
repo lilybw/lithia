@@ -1,8 +1,8 @@
 // SPDX-FileCopyrightText: 2026 lithia Authors
 // SPDX-License-Identifier: MPL-2.0
 
-//! What a node shows: its phase, error, version and the stamps of its sub-nodes, and the streams that watch them (spec
-//! §3.4, §5.3, §7.6).
+//! What a node or an output shows: its phase, error, version, the stamps of its sub-nodes and the load it awaits, and
+//! the streams that watch them (spec §3.4, §3.7, §5.3, §7.6).
 
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
@@ -10,15 +10,16 @@ use std::sync::atomic::Ordering;
 use crate::Failure;
 use crate::access::sub_nodes::SubNodeSet;
 use crate::engine::graph::ids::{AtomicBitsCell, Stamp};
+use crate::engine::graph::load::Load;
 use crate::engine::graph::node::ChangeSender;
 use crate::engine::graph::sub_nodes::SubNodeStamps;
-use crate::engine::sync::{ArcCell, AtomicBool, AtomicU32, Mutex};
+use crate::engine::sync::{ArcCell, AtomicBool, AtomicU32, Mutex, MutexGuard};
 
 /// Bits of a node's phase word; its `State` derives from it, and whether it holds an error (spec §5.3).
 pub(crate) mod phase {
-    /// A run is in flight and has produced no item yet.
+    /// The body that feeds the node is under way and has given it no item yet, or the node awaits a load.
     pub(crate) const PENDING: u32 = 1;
-    /// The last run panicked, its parents failed the node, or its runtime shut down.
+    /// The last run panicked, its load did, its parents failed the node, or its runtime shut down.
     pub(crate) const FAILED: u32 = 2;
     /// The node was disposed.
     pub(crate) const GHOST: u32 = 4;
@@ -27,12 +28,9 @@ pub(crate) mod phase {
     /// Beside `PENDING`, and cleared with it: `Pending` is stabilized, as from the node's creation to its first item,
     /// and once a poll leaves a run suspended; until then it passes, and the node stabilizes nothing (spec §7.6).
     pub(crate) const STABILIZED_PENDING: u32 = 16;
-    /// Beside `PENDING` or `FAILED`: only the node's own value is still awaited, or failed to arrive, so its outputs are
-    /// neither with it (spec §3.7 rule 5).
-    pub(crate) const OWN_VALUE_ONLY: u32 = 32;
 }
 
-/// What a node shows its readers besides its value; every node has one.
+/// What a node shows its readers besides its value; every node has one, an output too.
 pub(crate) struct VisibleState {
     /// The newest change of its own value or a part; `stamps` and a host-node's outputs keep each one's (spec §7.6).
     pub(crate) version: AtomicBitsCell<Stamp>,
@@ -41,6 +39,8 @@ pub(crate) struct VisibleState {
     /// Its latest failure, held until its next success, whatever its state; changed only under its lock, with
     /// the `ERRORED` bit (spec §3.4).
     pub(crate) error: ArcCell<Failure>,
+    /// The load of its latest write, while the node awaits it; changed with the phase, under its lock (spec §3.6).
+    pub(crate) awaited: Mutex<Option<Arc<Load>>>,
     /// The `changes()` channel, made by the first stream.
     pub(crate) changes: Mutex<Option<ChangeSender>>,
     /// Its state, and whether it holds an error: bits of `phase`.
@@ -49,16 +49,32 @@ pub(crate) struct VisibleState {
     pub(crate) streamed: AtomicBool,
 }
 
+/// What a new node shows of its value.
+pub(crate) enum ShownAtCreation {
+    /// The value is there: the node has no body, or a block that has run gave it.
+    Ready,
+    /// A body will give it, or has yet to end.
+    Pending,
+    /// A block that has run handed it over.
+    Awaiting(Arc<Load>),
+}
+
 impl VisibleState {
-    /// What a new node shows: pending if it has a body, no error and no change yet.
+    /// What a new node shows, with no error and no change yet.
     #[inline]
-    pub(crate) fn new(has_body: bool, stamps: Arc<SubNodeStamps>) -> VisibleState {
+    pub(crate) fn new(shown: ShownAtCreation, stamps: Arc<SubNodeStamps>) -> VisibleState {
+        let (pending, awaited): (bool, Option<Arc<Load>>) = match shown {
+            ShownAtCreation::Ready => (false, None),
+            ShownAtCreation::Pending => (true, None),
+            ShownAtCreation::Awaiting(load) => (true, Some(load)),
+        };
         VisibleState {
             version: AtomicBitsCell::new(Stamp::NONE),
             stamps,
             error: ArcCell::new(None),
+            awaited: Mutex::new(awaited),
             changes: Mutex::new(None),
-            phase: AtomicU32::new(if has_body { phase::PENDING | phase::STABILIZED_PENDING } else { 0 }),
+            phase: AtomicU32::new(if pending { phase::PENDING | phase::STABILIZED_PENDING } else { 0 }),
             streamed: AtomicBool::new(false),
         }
     }
@@ -98,7 +114,58 @@ impl VisibleState {
     /// succeeds (spec §3.4).
     #[inline]
     pub(crate) fn begin_run(&self) {
-        self.transition(phase::PENDING, phase::FAILED | phase::OWN_VALUE_ONLY);
+        self.transition(phase::PENDING, phase::FAILED);
+    }
+
+    /// Awaits `load`, the node's latest write, `Pending` until it lands; the load it drops, to wake (spec §3.6).
+    pub(crate) fn await_load(&self, load: Arc<Load>) -> Option<Arc<Load>> {
+        let mut awaited: MutexGuard<'_, Option<Arc<Load>>> = self.awaited.lock();
+        self.begin_run();
+        awaited.replace(load)
+    }
+
+    /// Whether the node still awaits `load`: nothing was written to it since.
+    pub(crate) fn awaits(&self, load: &Arc<Load>) -> bool {
+        self.awaited.lock().as_ref().is_some_and(|awaited: &Arc<Load>| Arc::ptr_eq(awaited, load))
+    }
+
+    /// The node's latest write is a value that is there, equal to the one before or not: a success (spec §3.4). The load
+    /// it drops, to wake, the value's own if it was one.
+    #[inline]
+    pub(crate) fn value_is_there(&self) -> Option<Arc<Load>> {
+        // A node that awaits a load is `Pending` or `Failed`, so a `Ready` one is written without the lock.
+        if self.phase() & !phase::GHOST == 0 {
+            return None;
+        }
+        let mut awaited: MutexGuard<'_, Option<Arc<Load>>> = self.awaited.lock();
+        self.succeed(phase::PENDING | phase::FAILED);
+        awaited.take()
+    }
+
+    /// The body that feeds the node gives it no more: `Ready`, unless it failed or awaits a load, whose `Pending` may be
+    /// stabilized now (spec §3.7 rule 5).
+    #[inline]
+    pub(crate) fn body_ended(&self) {
+        if self.phase() & phase::PENDING == 0 {
+            return;
+        }
+        let awaited: MutexGuard<'_, Option<Arc<Load>>> = self.awaited.lock();
+        match &*awaited {
+            Some(_) => self.show_pending(),
+            None => self.succeed(phase::PENDING),
+        }
+    }
+
+    /// The load the node awaited fails, and the node with it, keeping its value (spec §9.1).
+    pub(crate) fn load_failed(&self, failure: Failure) {
+        let mut awaited: MutexGuard<'_, Option<Arc<Load>>> = self.awaited.lock();
+        self.fail(failure);
+        *awaited = None;
+    }
+
+    /// Lets go of the load the node awaits if `drops` says so, to wake; its phase is the caller's to change.
+    pub(crate) fn drop_load(&self, drops: impl FnOnce(&Load) -> bool) -> Option<Arc<Load>> {
+        self.awaited.lock().take_if(|load: &mut Arc<Load>| drops(load))
     }
 
     /// Lets the `Pending` of a run whose poll left it suspended be stabilized, if it is still pending (spec §7.6).
@@ -112,8 +179,7 @@ impl VisibleState {
     #[inline]
     pub(crate) fn succeed(&self, bits: u32) {
         // A `Pending` cleared is no longer stabilized.
-        let bits: u32 =
-            if bits & phase::PENDING != 0 { bits | phase::STABILIZED_PENDING | phase::OWN_VALUE_ONLY } else { bits };
+        let bits: u32 = if bits & phase::PENDING != 0 { bits | phase::STABILIZED_PENDING } else { bits };
         let was: u32 = self.phase();
         // No error to clear, and a failure, which comes with one, is not cleared here: the bits alone.
         if was & phase::ERRORED == 0 && bits & phase::FAILED == 0 {
@@ -138,12 +204,11 @@ impl VisibleState {
     }
 
     /// Records a failure as the node's error and enters `Failed`.
-    pub(crate) fn fail(&self, failure: Failure) {
-        let failure: Arc<Failure> = Arc::new(failure);
+    pub(crate) fn fail(&self, failure: impl Into<Arc<Failure>>) {
+        let failure: Arc<Failure> = failure.into();
         // The record and its bit change together, under the record's lock (spec §3.4).
         let previous: Option<Arc<Failure>> = self.error.update(|record: &mut Option<Arc<Failure>>| {
-            let ended: u32 = phase::PENDING | phase::STABILIZED_PENDING | phase::OWN_VALUE_ONLY;
-            self.transition(phase::FAILED | phase::ERRORED, ended);
+            self.transition(phase::FAILED | phase::ERRORED, phase::PENDING | phase::STABILIZED_PENDING);
             record.replace(failure)
         });
         drop(previous);

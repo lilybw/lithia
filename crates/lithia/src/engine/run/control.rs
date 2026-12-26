@@ -8,9 +8,8 @@ use std::sync::atomic::Ordering;
 use std::task::Waker;
 
 use crate::api::site::SiteAddress;
-use crate::engine::graph::awaited::LatestWrite;
 use crate::engine::graph::identity::Identity;
-use crate::engine::graph::ids::{AtomicBitsCell, NodeId, RunId, Stamp};
+use crate::engine::graph::ids::{AtomicBitsCell, NodeId, RunId};
 use crate::engine::graph::lineage::Lineage;
 use crate::engine::graph::node::WeakNodeRef;
 use crate::engine::graph::scope::Scope;
@@ -41,18 +40,12 @@ pub(crate) struct RunControl {
     pub(super) cancelled: AtomicBool,
     pub(super) waker: Mutex<Option<Waker>>,
     pub(super) first_release_done: AtomicBool,
-    /// Newest change stamp of the node's own items during the current poll.
-    pub(super) stamp: AtomicBitsCell<Stamp>,
-    /// The version clock as the current poll began: the node's own items of the poll changed after it.
-    pub(super) polled_at: AtomicBitsCell<Stamp>,
     /// Creations so far at each site, by site address: an unkeyed node's place in its lineage.
     pub(super) creations: Mutex<Creations>,
     /// Nodes this run's writes and reflows leave alone: a cut writer's rerun (spec §7.4). Set under
     /// the node's scheduling lock before the body first polls, so loom need not see it.
     #[allow(clippy::disallowed_types)]
     pub(super) cut_suppressed_nodes: std::sync::OnceLock<Vec<NodeId>>,
-    /// The run's latest write of its node's own value, and what that still awaits (spec §3.6).
-    pub(super) own_value: LatestWrite,
 }
 
 impl RunControl {
@@ -67,11 +60,8 @@ impl RunControl {
             cancelled: AtomicBool::new(false),
             waker: Mutex::new(None),
             first_release_done: AtomicBool::new(false),
-            stamp: AtomicBitsCell::new(Stamp::NONE),
-            polled_at: AtomicBitsCell::new(Stamp::NONE),
             creations: Mutex::new(Creations::default()),
             cut_suppressed_nodes: std::sync::OnceLock::new(),
-            own_value: LatestWrite::default(),
         }
     }
 
@@ -168,11 +158,6 @@ impl RunControl {
         self.cancelled.store(true, Ordering::SeqCst);
     }
 
-    /// Whether the node's own value was awaited last, and failed to arrive.
-    pub(crate) fn awaited_own_value_failed(&self) -> bool {
-        self.own_value.failure().is_some()
-    }
-
     #[inline]
     pub(crate) fn is_cancelled(&self) -> bool {
         self.cancelled.load(Ordering::SeqCst)
@@ -202,25 +187,6 @@ impl RunControl {
     #[inline]
     pub(crate) fn set_first_release_done(&self) {
         self.first_release_done.store(true, Ordering::Release);
-    }
-
-    /// Records a change stamp produced by the node's own item.
-    #[inline]
-    pub(crate) fn note_stamp(&self, stamp: Stamp) {
-        self.stamp.fetch_max(stamp, Ordering::SeqCst);
-    }
-
-    /// Only the run's own task touches it, during its poll, so the store needs no ordering.
-    #[inline]
-    pub(super) fn begin_poll(&self) {
-        self.stamp.store(Stamp::NONE, Ordering::Relaxed);
-        self.polled_at.store(crate::engine::graph::ids::now(), Ordering::Relaxed);
-    }
-
-    /// The version clock as the current poll began; only the run's own task reads it.
-    #[inline]
-    pub(crate) fn polled_at(&self) -> Stamp {
-        self.polled_at.load(Ordering::Relaxed)
     }
 }
 

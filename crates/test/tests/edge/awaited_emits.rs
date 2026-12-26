@@ -203,6 +203,7 @@ async fn a_write_from_outside_drops_what_that_output_awaits_and_no_other() {
     });
     lithia::flush().await;
     host.a.set(99);
+    lithia::flush().await;
     assert_eq!(state(&host.a), State::Ready);
     until(|| dropped.load(Ordering::SeqCst) == 1).await;
     assert_eq!(state(&host.b), State::Pending);
@@ -228,6 +229,7 @@ async fn a_value_that_fails_to_arrive_fails_its_output_alone() {
     lithia::flush().await;
     assert_eq!((state(&host.a), state(&host.b)), (State::Ready, State::Failed));
     host.b.set(5);
+    lithia::flush().await;
     assert_eq!((state(&host.b), *host.b.get()), (State::Ready, 5), "a write clears it");
 }
 
@@ -499,6 +501,7 @@ async fn an_equal_write_from_outside_ends_an_outputs_wait() {
     let _state: DerivedHandle<()> = node!(|host.a.node.state() as state| states.lock().unwrap().push(*state.get()));
     until(|| states.lock().unwrap().last() == Some(&State::Pending)).await;
     host.a.set(0);
+    lithia::flush().await;
     assert_eq!(state(&host.a), State::Ready);
     until(|| states.lock().unwrap().last() == Some(&State::Ready)).await;
 }
@@ -515,4 +518,64 @@ async fn a_nodes_own_failed_load_leaves_its_outputs() {
     until(|| *host.slow.get() == 4).await;
     until(|| *host.node.state().get() == State::Failed).await;
     assert_eq!((state(&host.slow), state(&host.there)), (State::Ready, State::Ready));
+}
+
+/// Gives `value` once its task has been polled `polls` times.
+async fn after_polls(polls: u32, value: u32) -> u32 {
+    for _ in 0..polls {
+        tokio::task::yield_now().await;
+    }
+    value
+}
+
+/// A run whose loads are under way is in flight: input that comes faster than they finish waits for a run that took
+/// over another's, rather than dropping every one of them (spec §7.3 item 4, §8, Case BS).
+#[lithia::test(tokio::test(flavor = "current_thread"))]
+async fn a_node_whose_input_outpaces_its_loads_still_lands_values() {
+    let n: SourceHandle<u32> = node!(1);
+    let host = node!(|n| (slow: u32, seen: u32) {
+        emit { seen: *n.get(), slow: after_polls(8, *n.get()) };
+        after_polls(8, *n.get())
+    });
+    let mut landed: Vec<(u32, u32)> = Vec::new();
+    for value in 2..400 {
+        n.set(value);
+        tokio::task::yield_now().await;
+        landed.push((*host.slow.get(), *host.node.get()));
+    }
+    landed.dedup();
+    assert!(landed.len() > 5, "values land while the input goes on: {landed:?}");
+    settled(&host).await;
+    assert_eq!((*host.slow.get(), *host.node.get(), *host.seen.get()), (399, 399, 399), "and the last of all");
+}
+
+/// Two loads that wait for each other, holding their threads: whether each found the other under way.
+#[derive(Default)]
+struct Meeting {
+    there: Mutex<u32>,
+    came: std::sync::Condvar,
+}
+
+impl Meeting {
+    /// Comes to the meeting, and waits until another has too; whether one did.
+    fn both_come(&self) -> bool {
+        let mut there: std::sync::MutexGuard<'_, u32> = self.there.lock().unwrap();
+        *there += 1;
+        self.came.notify_all();
+        let patience: std::time::Duration = std::time::Duration::from_secs(20);
+        let (there, _) = self.came.wait_timeout_while(there, patience, |there: &mut u32| *there < 2).unwrap();
+        *there == 2
+    }
+}
+
+/// Two loads of one emit, each in a task of its own: polled at once by two workers.
+#[lithia::test(tokio::test(flavor = "multi_thread", worker_threads = 2))]
+async fn the_loads_of_one_emit_run_in_parallel() {
+    let left: Arc<Meeting> = Arc::default();
+    let right: Arc<Meeting> = left.clone();
+    let host = node!((left: bool, right: bool) {
+        emit { left: async move { left.both_come() }, right: async move { right.both_come() } }
+    });
+    settled(&host).await;
+    assert_eq!((*host.left.get(), *host.right.get()), (true, true));
 }
