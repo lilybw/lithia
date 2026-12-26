@@ -212,8 +212,7 @@ async fn a_load_of_a_fed_node_stops_what_feeds_it() {
     let load: Gated = Gated::new();
     fed.load(load.gives(8));
     until(|| running.has_dropped()).await;
-    lithia::flush().await;
-    assert_eq!((*fed.get(), state(&fed)), (5, State::Pending));
+    until(|| (*fed.get(), state(&fed)) == (5, State::Pending)).await;
     load.opens();
     settled(&fed).await;
     assert_eq!(*fed.get(), 8);
@@ -315,4 +314,43 @@ fn a_load_runs_on_the_callers_runtime_or_the_nodes_and_fails_with_its_runtime() 
     assert!(load.has_dropped());
     assert_eq!((*node.get(), state(&node)), (1, State::Failed));
     assert_eq!(why(&node).as_deref(), Some("runtime shut down"));
+}
+
+/// How a body that reads a node writes to it once it has waited.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum WritesAfterAWait {
+    AwaitThenSet,
+    Load,
+}
+
+/// A load called in a body carries the writers of the chain it was called on: one of a node the body reads is cut, as a
+/// `set` after an `.await` is (spec §7.4).
+#[lithia::test]
+async fn a_load_in_a_body_of_a_node_it_reads_is_cut_as_an_await_and_a_set_are() {
+    for how in [WritesAfterAWait::AwaitThenSet, WritesAfterAWait::Load] {
+        let a: SourceHandle<u32> = node!(1);
+        let to_a: Setter<u32> = a.setter();
+        let runs: Arc<AtomicU32> = Arc::default();
+        let writer: DerivedHandle<()> = node!(async |a| {
+            let n: u32 = *a.get();
+            // Not the test's end: a loop that goes on is stopped here.
+            assert!(runs.fetch_add(1, Ordering::SeqCst) < 50, "the loop goes on");
+            match *how {
+                WritesAfterAWait::AwaitThenSet => {
+                    tokio::task::yield_now().await;
+                    to_a.set(n + 1);
+                }
+                WritesAfterAWait::Load => to_a.load(async move {
+                    tokio::task::yield_now().await;
+                    n + 1
+                }),
+            }
+        });
+        let reader: DerivedHandle<u32> = node!(|a| *a.get() * 10);
+        settled(&writer).await;
+        a.set(10);
+        settled(&writer).await;
+        settled(&reader).await;
+        assert_eq!((*a.get() * 10, *writer.node.state().get()), (*reader.get(), State::Ready), "{how:?}");
+    }
 }

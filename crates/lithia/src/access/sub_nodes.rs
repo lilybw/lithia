@@ -131,6 +131,12 @@ impl SubNode {
         }
     }
 
+    /// Whether it is the error of the node or of an output.
+    #[inline]
+    pub(crate) const fn is_an_error(self) -> bool {
+        self.0 == SubNode::ERROR.0 || self.0 & SubNode::ERROR_OF_OUTPUT != 0
+    }
+
     /// Whether it is a value, the node's own or a part, and no state or error.
     pub(crate) const fn is_a_value(self) -> bool {
         self.0 == SubNode::NODE.0 || self.part_index().is_some()

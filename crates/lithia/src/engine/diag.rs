@@ -79,11 +79,39 @@ pub(crate) struct Diagnostics {
     pub(crate) warn_first_run: bool,
     /// The first run finished, emitted in a poll that suspended, or was polled a second time.
     pub(crate) under_way: AtomicBool,
+    /// Loads of the node that are landing: `settled` waits until what each gave is delivered.
+    #[cfg(any(feature = "test-util", lithia_loom))]
+    pub(crate) loads_landing: std::sync::atomic::AtomicU32,
 }
 
 impl Diagnostics {
     pub(crate) fn new(warn_first_run: bool) -> Diagnostics {
-        Diagnostics { warn_first_run, under_way: AtomicBool::new(false) }
+        Diagnostics {
+            warn_first_run,
+            under_way: AtomicBool::new(false),
+            #[cfg(any(feature = "test-util", lithia_loom))]
+            loads_landing: std::sync::atomic::AtomicU32::new(0),
+        }
+    }
+}
+
+/// Counts a load of a node as landing until dropped, for tests that wait until all it gave is delivered; without them,
+/// nothing.
+pub(crate) struct LoadLanding<'a>(#[allow(dead_code)] &'a Diagnostics); // read by test builds alone
+
+impl LoadLanding<'_> {
+    pub(crate) fn new(diagnostics: &Diagnostics) -> LoadLanding<'_> {
+        #[cfg(any(feature = "test-util", lithia_loom))]
+        diagnostics.loads_landing.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        LoadLanding(diagnostics)
+    }
+}
+
+impl Drop for LoadLanding<'_> {
+    fn drop(&mut self) {
+        #[cfg(any(feature = "test-util", lithia_loom))]
+        self.0.loads_landing.fetch_sub(1, std::sync::atomic::Ordering::SeqCst);
+        crate::testing::progress::bump();
     }
 }
 

@@ -19,13 +19,12 @@ use crate::engine::graph::async_block::BlockCode;
 use crate::engine::graph::identity::Identity;
 use crate::engine::graph::ids::{self, RunId, Stamp};
 use crate::engine::graph::landing::RunComparator;
-use crate::engine::graph::load::Load;
 use crate::engine::graph::node::{BodyCode, BoxFut, NodeRef, SyncFn, TypedNodeRef, WeakNodeRef, typed};
 use crate::engine::graph::parts::{StartedCode, StartedRun};
 use crate::engine::graph::propagation_window::{PropagationWindowTokens, PropagationWindows};
 use crate::engine::protocol::after_unlock::AfterUnlock;
 use crate::engine::protocol::batch::Batch;
-use crate::engine::protocol::lifecycle::{PollOutcome, Polled};
+use crate::engine::protocol::lifecycle::{PollOutcome, PolledBody, RunEnd};
 use crate::engine::run::control::RunControl;
 use crate::engine::run::emit::{EmitCollector, PolledEmits, RunOfBody, returned};
 use crate::engine::run::load::{LoadTask, UnstartedLoad, start_tasks, tasks_of};
@@ -36,7 +35,7 @@ use crate::engine::{context, protocol};
 pub(crate) type PanicPayload = Box<dyn Any + Send>;
 
 /// One poll of a body: its end with a last item or without one, or not yet.
-pub(super) type PolledBody<K> = Poll<Option<K>>;
+pub(super) type BodyPoll<K> = Poll<Option<K>>;
 
 /// Extracts the message of a caught panic.
 pub(crate) fn panic_message(payload: &(dyn Any + Send)) -> String {
@@ -81,7 +80,7 @@ pub(crate) struct RunFuture<K: NodeValue> {
 fn run_control(frame: &Frame) -> &Arc<RunControl> {
     match &frame.target {
         BatchTarget::Run(control) => control,
-        BatchTarget::Scope(_) => unreachable!("lithia: a run's frame targets its run"),
+        _ => unreachable!("lithia: a run's frame targets its run"),
     }
 }
 
@@ -198,12 +197,11 @@ impl<K: NodeValue> RunFuture<K> {
             match prepared {
                 Ok(prepared) => (*state, *emits_node) = prepared,
                 Err(panic) => {
-                    let polled: Polled = Polled {
+                    let polled: PolledBody = PolledBody {
                         batch: frame.take_batch(),
                         outcome: PollOutcome::Panicked(panic_message(&*panic)),
                         newest: Stamp::NONE,
                         since: ids::now(),
-                        loads: Vec::new(),
                     };
                     stop(state);
                     closes.append(protocol::lifecycle::after_poll(node, control, polled, &mut work));
@@ -218,7 +216,7 @@ impl<K: NodeValue> RunFuture<K> {
             }
         } else if control.is_cancelled() {
             stop(state);
-            closes.append(protocol::lifecycle::end_body(node, control, &mut work));
+            closes.append(protocol::lifecycle::finalize(node, control, RunEnd::Finished, &mut work));
             return (Poll::Ready(()), closes);
         }
 
@@ -247,7 +245,7 @@ impl<K: NodeValue> RunFuture<K> {
         }
         if control.is_cancelled() {
             stop(state);
-            closes.append(protocol::lifecycle::end_body(node, control, &mut work));
+            closes.append(protocol::lifecycle::finalize(node, control, RunEnd::Finished, &mut work));
             return (Poll::Ready(()), closes);
         }
         (Poll::Pending, closes)
@@ -267,20 +265,19 @@ fn end_poll(
     work: &mut AfterUnlock,
 ) -> PropagationWindowTokens {
     let PolledEmits { newest, loads, .. }: PolledEmits = emits;
-    // Borrowed, so a poll that recorded nothing moves no batch.
-    let at_once: bool = matches!(outcome, PollOutcome::Ended)
-        && loads.is_empty()
-        && !control.first_release_done()
-        && batch.as_ref().is_none_or(Batch::is_empty);
-    if at_once && let Some(closes) = protocol::lifecycle::end_first_poll(node, control, (newest, since), work) {
-        return closes;
-    }
     // A panic fails what the body handed them to, and drops them.
     let loads: Vec<UnstartedLoad> = if matches!(outcome, PollOutcome::Panicked(_)) { Vec::new() } else { loads };
     let tasks: Vec<LoadTask> = tasks_of(node, control, loads);
-    let loads: Vec<Arc<Load>> = tasks.iter().map(LoadTask::load).collect();
-    let polled: Polled = Polled { batch: batch.unwrap_or_default(), outcome, newest, since, loads };
-    let closes: PropagationWindowTokens = protocol::lifecycle::after_poll(node, control, polled, work);
+    // Borrowed, so a poll that recorded nothing moves no batch.
+    let at_once: bool = matches!(outcome, PollOutcome::Ended)
+        && !control.first_release_done()
+        && batch.as_ref().is_none_or(Batch::is_empty);
+    let ended: Option<PropagationWindowTokens> =
+        if at_once { protocol::lifecycle::end_first_poll(node, control, (newest, since), work) } else { None };
+    let closes: PropagationWindowTokens = ended.unwrap_or_else(|| {
+        let polled: PolledBody = PolledBody { batch: batch.unwrap_or_default(), outcome, newest, since };
+        protocol::lifecycle::after_poll(node, control, polled, work)
+    });
     start_tasks(node, tasks);
     closes
 }
@@ -294,7 +291,7 @@ fn poll_body<K: NodeValue>(
     value_cell: &ValueCell<K>,
     control: &Arc<RunControl>,
     (equals, emits_node): (Option<&Equals<K>>, bool),
-    poll: impl FnOnce() -> PolledBody<K>,
+    poll: impl FnOnce() -> BodyPoll<K>,
 ) -> (PollOutcome, PolledEmits) {
     context::entered(frame, || {
         // A body's emits are writes, each committed as it is made; one of its node's own value is compared as the value
@@ -304,7 +301,7 @@ fn poll_body<K: NodeValue>(
                 emits_node.then(|| -> RunComparator { std::rc::Rc::new(equals.cloned()) });
             EmitCollector::run(node.clone(), control.clone(), RunOfBody::of(node.as_node(), control), own_value)
         });
-        let polled: Result<PolledBody<K>, PanicPayload> = {
+        let polled: Result<BodyPoll<K>, PanicPayload> = {
             let _paused: crate::engine::exec::fast_path::FastPathPaused = crate::engine::exec::fast_path::pause();
             // A panic in the body ends the run and fails its node (spec §9.1).
             catch_unwind(AssertUnwindSafe(poll))

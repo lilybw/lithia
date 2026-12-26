@@ -1471,8 +1471,7 @@ MUTATIONS: list[Mutation] = [
         "replaced it, so what its closure owns drops there (spec §10.3)",
         "crates/lithia/src/engine/protocol/write.rs",
         "            self.land(current, &mut next, equals.as_ref(), &mut displaced)\n",
-        "            let landed: Option<(Stamp, SubNodesChanged)> =\n"
-        "                self.land(current, &mut next, equals.as_ref(), &mut displaced);\n"
+        "            let landed: Written = self.land(current, &mut next, equals.as_ref(), &mut displaced);\n"
         "            drop(equals.take());\n"
         "            landed\n",
         "lib", "a_comparator_replaced_while_a_write_compares_drops_once_the_write_lock_is_released",

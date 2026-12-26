@@ -13,7 +13,7 @@ use crate::engine::graph::ids::{self, NodeId, PropagationWindowId, Stamp, Writer
 use crate::engine::graph::node::{NodeRef, Readers};
 use crate::engine::graph::propagation_window::{PropagationWindow, PropagationWindowTokens, PropagationWindows};
 use crate::engine::graph::scheduling::SchedulingLockGuard;
-use crate::engine::graph::scheduling::run_slot::ServedPropagationWindow;
+use crate::engine::graph::scheduling::run_slot::{RunSlot, ServedPropagationWindow};
 use crate::engine::graph::scheduling::waves::Wave;
 use crate::engine::graph::scope::Scope;
 use crate::engine::graph::sets::WriterSet;
@@ -26,6 +26,7 @@ use crate::engine::protocol::propagate::{
     Carry, Seed, evaluate_ready_entries, frame, release_children, seed, seed_reflow,
 };
 use crate::engine::run::control::RunControl;
+use crate::engine::run::load::LoadOrigin;
 
 /// Propagation windows a run serves, each with the writer set its entry carried.
 pub(crate) type ServedPropagationWindows = Vec<(Arc<PropagationWindow>, WriterSet)>;
@@ -162,17 +163,18 @@ fn deliver_framed(
     let framing: Framing = if seeds && framing == Framing::CutOff { Framing::Fresh } else { framing };
     let mut writes: Written = upgrade_writes(writes);
     // A written node stabilizes a changed state or error with its release (spec §7.6, State and error stamps). A plain
-    // source is `Ready`, with no error, but for what awaits a load brought from outside: a write that ends no such wait
-    // stabilizes nothing, and each reaches the readers of what it changed alone. Any other node's write stabilizes, and
+    // source is `Ready`, with no error, but for what a load brought from outside changes: a write that ends neither a wait
+    // nor a failure stabilizes nothing, and each but one that begins or ends a failure reaches the readers of what it
+    // changed alone. Any other node's write stabilizes, and
     // reaches every edge.
     // What each release brings the changes after (spec §7.6), so a reader of what a write left alone, which every
     // edge's release visits too, takes no older change.
     let mut since: smallvec::SmallVec<[Stamp; 1]> = smallvec::smallvec![Stamp::NONE; writes.len()];
     for ((node, stamp, sub_nodes), since) in writes.iter_mut().zip(&mut since) {
+        let oldest_value: Option<Stamp> = sub_nodes.values().map(|value: SubNode| node.sub_node_stamp(value)).min();
         if node.has_body() || sub_nodes.names_a_state() {
             // The changes from the first value the write changed on, or, where it changed a state alone, from now on.
-            let oldest: Option<Stamp> = sub_nodes.values().map(|value: SubNode| node.sub_node_stamp(value)).min();
-            *since = oldest.map_or_else(ids::now, Stamp::before);
+            *since = oldest_value.map_or_else(ids::now, Stamp::before);
             if node.stabilize().is_some() {
                 node.wake_state_streams();
             }
@@ -181,8 +183,12 @@ fn deliver_framed(
             // before letting go of it.
             *stamp = (*stamp).max(node.stabilized_stamp());
         }
-        if node.has_body() {
+        if sub_nodes.names_an_error() {
+            // Every child looks at a failure that began or ended, whatever it reads (spec §9.2).
             *sub_nodes = SubNodesChanged::Every;
+        } else if node.has_body() {
+            // A write that changed no value, as `load` is at its call, releases no reader of one.
+            *sub_nodes = if oldest_value.is_some() { SubNodesChanged::Every } else { SubNodesChanged::EveryState };
         }
     }
     // Rare, so kept in a plain list; the live ones are held inline.
@@ -359,8 +365,35 @@ pub(crate) fn deliver_children(
     since: Stamp,
     failed: bool,
 ) -> PropagationWindowTokens {
+    // A failure reaches the children as an item that changed nothing: each checks its resilience.
+    let own: Option<OwnItem<'_>> = (own_stamp.is_some() || failed).then_some(OwnItem { node, stamp: own_stamp, since });
+    deliver_in_children(served, batch, Some(node.identity().writer), own)
+}
+
+/// Delivers what a load wrote, and the item it gave its node, `own`, if a body emitted it, as one child window for each
+/// it was made in, with the writers of the chain it was made on; one made outside every run opens a window of its own
+/// (spec §7.3 item 3, §7.4).
+pub(crate) fn deliver_for_load(
+    origin: &LoadOrigin,
+    batch: Batch,
+    own: Option<OwnItem<'_>>,
+) -> PropagationWindowTokens {
+    if origin.windows.is_empty() {
+        return deliver_returning_guard_token(batch, &origin.scope);
+    }
+    deliver_in_children(&origin.windows, batch, origin.writer, own)
+}
+
+/// Delivers `batch`, `writer`'s, and its item as one child window for each of `served`; they still hold their guard
+/// token, which the caller closes.
+fn deliver_in_children(
+    served: &[(Arc<PropagationWindow>, WriterSet)],
+    batch: Batch,
+    writer: Option<WriterId>,
+    own: Option<OwnItem<'_>>,
+) -> PropagationWindowTokens {
     let mut tokens: PropagationWindowTokens = PropagationWindowTokens::new();
-    if batch.is_empty() && !own_stamp.is_some() && !failed {
+    if batch.is_empty() && own.is_none() {
         return tokens;
     }
     let children: Targets = served
@@ -369,9 +402,7 @@ pub(crate) fn deliver_children(
             (PropagationWindow::child(window), writers.clone())
         })
         .collect();
-    // A failure reaches the children as an item that changed nothing: each checks its resilience.
-    let own: Option<OwnItem<'_>> = (own_stamp.is_some() || failed).then_some(OwnItem { node, stamp: own_stamp, since });
-    deliver_framed(batch, &children, Some(node.identity().writer), own, Framing::Fresh);
+    deliver_framed(batch, &children, writer, own, Framing::Fresh);
     for (window, _) in children {
         tokens.push(window);
     }
@@ -391,27 +422,30 @@ pub(crate) fn deliver(target: &BatchTarget, batch: Batch) -> PropagationWindows 
             PropagationWindows::new()
         }
         BatchTarget::Run(run) => deliver_for_run(run, batch),
+        BatchTarget::Load(origin) => {
+            let tokens: PropagationWindowTokens = deliver_for_load(origin, batch, None);
+            let windows: PropagationWindows = tokens.windows();
+            tokens.close();
+            windows
+        }
     }
 }
 
-/// The propagation windows a run serves, with their writer sets, if `run` is still in flight.
-fn served_by(run: &Arc<RunControl>) -> Option<(NodeRef, ServedPropagationWindows)> {
+/// The propagation windows a run serves, with their writer sets, while its node has it as its run, superseded or not.
+pub(crate) fn served_by(run: &Arc<RunControl>) -> Option<(NodeRef, ServedPropagationWindows)> {
     let node: NodeRef = run.node.upgrade()?;
     let served: Option<ServedPropagationWindows> = {
         let guard: SchedulingLockGuard<'_> = node.scheduling().lock();
-        match guard.run_slot() {
-            Some(slot) if slot.id == run.id() && !run.is_cancelled() => Some(
-                slot.served.iter().map(|s: &ServedPropagationWindow| (s.window.clone(), s.writers.clone())).collect(),
-            ),
-            _ => None,
-        }
+        guard.run_slot().filter(|slot: &&RunSlot| slot.id == run.id()).map(|slot: &RunSlot| {
+            slot.served.iter().map(|s: &ServedPropagationWindow| (s.window.clone(), s.writers.clone())).collect()
+        })
     };
     served.map(|served: ServedPropagationWindows| (node, served))
 }
 
 /// Delivers a run's batch as child windows while it is in flight, else as an outside batch.
 fn deliver_for_run(run: &Arc<RunControl>, batch: Batch) -> PropagationWindows {
-    match served_by(run) {
+    match served_by(run).filter(|_: &(NodeRef, ServedPropagationWindows)| !run.is_cancelled()) {
         Some((node, served)) => {
             let tokens: PropagationWindowTokens =
                 deliver_children(&node, &served, batch, Stamp::NONE, Stamp::NONE, false);

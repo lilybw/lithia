@@ -10,6 +10,7 @@ use crate::access::sub_nodes::SubNode;
 use crate::api::options::resilience::{Fails, Resilience};
 use crate::engine::diag::DiagnosticAfterUnlock;
 use crate::engine::graph::ids::{NodeId, PropagationWindowId, RunId, Stamp};
+use crate::engine::graph::load::DroppedLoads;
 use crate::engine::graph::node::{AnyNode, NodeRef, Parents, Readers};
 use crate::engine::graph::parts::Edge;
 use crate::engine::graph::propagation_window::PropagationWindow;
@@ -299,7 +300,13 @@ pub(super) fn fail_by_parents(node: &dyn AnyNode, sched: &mut SchedulingState, c
     }
     let parent: String = causes.first().map(|cause: &Arc<Failure>| cause.message.clone()).unwrap_or_default();
     let failure: Failure = Failure { causes, ..Failure::new("parent failed", *node.identity().site) };
-    node.body_failed(failure, &mut work.dropped_loads);
+    let mut dropped: DroppedLoads = DroppedLoads::default();
+    node.parents_failed(failure, &mut dropped);
+    if !dropped.is_empty() {
+        // Its last run's values never come: on recovery it runs again, as if it had not run.
+        sched.body_run_state().ran_at = Stamp::NONE;
+        work.dropped_loads.append(dropped);
+    }
     sched.failed_by_parents = true;
     work.diags.push(DiagnosticAfterUnlock::ParentsFailed { site: node.identity().site, parent });
 }
@@ -361,7 +368,7 @@ pub(super) fn decide(
             if !sched.body_run_state().ran_at.is_some() || parents_changed_since(node, sched.body_run_state().ran_at) {
                 force = true;
             } else {
-                node.every_visible_state().for_each(|visible: &VisibleState| visible.succeed(phase::FAILED));
+                node.parents_recovered();
                 sched.failed_by_parents = false;
             }
         }

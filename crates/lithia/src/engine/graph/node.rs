@@ -26,7 +26,7 @@ use crate::engine::graph::chain::Chain;
 use crate::engine::graph::identity::Identity;
 use crate::engine::graph::ids::{NodeId, RunId, Stamp};
 use crate::engine::graph::keyed::Key;
-use crate::engine::graph::landing::{CommitOrigin, Comparison, Displaced, DisplacedOwn, RunComparator, compare, land};
+use crate::engine::graph::landing::{Comparison, Displaced, DisplacedOwn, RunComparator, compare, land};
 use crate::engine::graph::lifetime::Lifetime;
 use crate::engine::graph::lineage::Lineage;
 use crate::engine::graph::load::DroppedLoads;
@@ -531,7 +531,7 @@ impl<Chroma: ChromaPart, Inputs: InputsPart, Outputs: OutputsPart, Body: BodyPar
             unreachable!("lithia: an emitted value compared, and shared before it landed");
         };
         let mut displaced: Displaced<Body::Value> = Displaced::default();
-        let stamp: Option<Stamp> = land(self, self.body.value(), next, comparison, CommitOrigin::Item, &mut displaced)
+        let stamp: Option<Stamp> = land(self, self.body.value(), next, comparison, &mut displaced)
             .map(|(stamp, _): (Stamp, SubNodeSet)| stamp);
         (stamp, Box::new(move |runtime: Option<&Handle>| displaced.release(runtime)))
     }

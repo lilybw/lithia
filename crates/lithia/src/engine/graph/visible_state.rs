@@ -9,10 +9,11 @@ use std::sync::atomic::Ordering;
 
 use crate::Failure;
 use crate::access::sub_nodes::SubNodeSet;
-use crate::engine::graph::ids::{AtomicBitsCell, Stamp};
-use crate::engine::graph::load::Load;
+use crate::engine::graph::ids::{AtomicBitsCell, RunId, Stamp};
+use crate::engine::graph::load::{AwaitedLoads, AwaitedLoadsSlot, DroppedLoads, Load, LoadOwner};
 use crate::engine::graph::node::ChangeSender;
 use crate::engine::graph::sub_nodes::SubNodeStamps;
+use crate::engine::run::load::LoadTask;
 use crate::engine::sync::{ArcCell, AtomicBool, AtomicU32, Mutex, MutexGuard};
 
 /// Bits of a node's phase word; its `State` derives from it, and whether it holds an error (spec §5.3).
@@ -39,8 +40,8 @@ pub(crate) struct VisibleState {
     /// Its latest failure, held until its next success, whatever its state; changed only under its lock, with
     /// the `ERRORED` bit (spec §3.4).
     pub(crate) error: ArcCell<Failure>,
-    /// The load of its latest write, while the node awaits it; changed with the phase, under its lock (spec §3.6).
-    pub(crate) awaited: Mutex<Option<Arc<Load>>>,
+    /// The loads the node awaits; changed with the phase, under their lock (spec §3.6).
+    pub(crate) awaited: Mutex<AwaitedLoadsSlot>,
     /// The `changes()` channel, made by the first stream.
     pub(crate) changes: Mutex<Option<ChangeSender>>,
     /// Its state, and whether it holds an error: bits of `phase`.
@@ -102,55 +103,112 @@ impl VisibleState {
         self.transition(phase::PENDING, phase::FAILED);
     }
 
-    /// Awaits `load`, the node's latest write, `Pending` until it lands; the load it drops, to wake (spec §3.6).
-    pub(crate) fn await_load(&self, load: Arc<Load>) -> Option<Arc<Load>> {
-        let mut awaited: MutexGuard<'_, Option<Arc<Load>>> = self.awaited.lock();
-        self.begin_run();
-        awaited.replace(load)
-    }
-
-    /// Whether the node still awaits `load`: nothing was written to it since.
-    pub(crate) fn awaits(&self, load: &Arc<Load>) -> bool {
-        self.awaited.lock().as_ref().is_some_and(|awaited: &Arc<Load>| Arc::ptr_eq(awaited, load))
-    }
-
-    /// The node's latest write is a value that is there, equal to the one before or not: a success (spec §3.4). The load
-    /// it drops, to wake, the value's own if it was one.
+    /// A run of the body that feeds the node starts: `Pending` until the body emits it or ends (spec §3.7 rule 5).
     #[inline]
-    pub(crate) fn value_is_there(&self) -> Option<Arc<Load>> {
-        // A node that awaits a load is `Pending` or `Failed`, so a `Ready` one is written without the lock.
-        if self.phase() & !phase::GHOST == 0 {
-            return None;
-        }
-        let mut awaited: MutexGuard<'_, Option<Arc<Load>>> = self.awaited.lock();
-        self.succeed(phase::PENDING | phase::FAILED);
-        awaited.take()
-    }
-
-    /// The body that feeds the node gives it no more: `Ready`, unless it failed or awaits a load, whose `Pending` may be
-    /// stabilized now (spec §3.7 rule 5).
-    #[inline]
-    pub(crate) fn body_ended(&self) {
+    pub(crate) fn body_begins(&self) {
         if self.phase() & phase::PENDING == 0 {
+            // Nothing is awaited.
+            self.begin_run();
             return;
         }
-        let awaited: MutexGuard<'_, Option<Arc<Load>>> = self.awaited.lock();
-        match &*awaited {
-            Some(_) => self.show_pending(),
-            None => self.succeed(phase::PENDING),
+        // Beside a load that lands: one of an earlier run leaves the wait for this one (`load_landed`).
+        let _awaited: MutexGuard<'_, AwaitedLoadsSlot> = self.awaited.lock();
+        self.begin_run();
+    }
+
+    /// Awaits `load`, the node's latest write, `Pending` until it lands; the loads it drops (spec §3.6).
+    pub(crate) fn await_load(&self, load: Arc<Load>, owner: LoadOwner) -> DroppedLoads {
+        let mut awaited: MutexGuard<'_, AwaitedLoadsSlot> = self.awaited.lock();
+        self.begin_run();
+        AwaitedLoads::place(&mut awaited, load, owner)
+    }
+
+    /// Whether what `load` gives lands: nothing that drops it was written since.
+    pub(crate) fn awaits(&self, load: &Arc<Load>) -> bool {
+        self.awaited.lock().as_deref().is_some_and(|awaited: &AwaitedLoads| awaited.is_under_way(load))
+    }
+
+    /// The task of a load handed over, to start, or none if the load waits for another or was dropped.
+    pub(crate) fn takes_in(&self, task: Box<LoadTask>) -> Option<Box<LoadTask>> {
+        self.awaited.lock().as_mut()?.takes_in(task)
+    }
+
+    /// The node's latest write is a value that is there, equal to the one before or not: a success (spec §3.4). The
+    /// loads it drops.
+    #[inline]
+    pub(crate) fn value_is_there(&self) -> DroppedLoads {
+        // A node that awaits a load is `Pending` or `Failed`, so a `Ready` one is written without the lock.
+        if self.phase() & !phase::GHOST == 0 {
+            return DroppedLoads::default();
         }
+        let mut awaited: MutexGuard<'_, AwaitedLoadsSlot> = self.awaited.lock();
+        self.succeed(phase::PENDING | phase::FAILED);
+        DroppedLoads::of(awaited.take())
     }
 
-    /// The load the node awaited fails, and the node with it, keeping its value (spec §9.1).
-    pub(crate) fn load_failed(&self, failure: Failure) {
-        let mut awaited: MutexGuard<'_, Option<Arc<Load>>> = self.awaited.lock();
-        self.fail(failure);
-        *awaited = None;
+    /// The load under way has landed, or ended without a value, under its node's write lock: a success, which ends the
+    /// wait unless a later write is to come, from `current_run` or from the load that waited, whose task to start this
+    /// returns.
+    pub(crate) fn load_landed(&self, current_run: impl FnOnce() -> RunId) -> Option<Box<LoadTask>> {
+        let mut awaited: MutexGuard<'_, AwaitedLoadsSlot> = self.awaited.lock();
+        let waits_on: bool = VisibleState::waits_on(&awaited, current_run);
+        self.succeed(if waits_on { 0 } else { phase::PENDING | phase::FAILED });
+        AwaitedLoads::under_way_ended(&mut awaited)
     }
 
-    /// Lets go of the load the node awaits if `drops` says so, to wake; its phase is the caller's to change.
-    pub(crate) fn drop_load(&self, drops: impl FnOnce(&Load) -> bool) -> Option<Arc<Load>> {
-        self.awaited.lock().take_if(|load: &mut Arc<Load>| drops(load))
+    /// The load under way has failed, and the node with it, keeping its value, unless it waits on, as `load_landed` says;
+    /// the error is the node's either way (spec §9.1).
+    pub(crate) fn load_failed(&self, failure: Failure, current_run: impl FnOnce() -> RunId) -> Option<Box<LoadTask>> {
+        let mut awaited: MutexGuard<'_, AwaitedLoadsSlot> = self.awaited.lock();
+        if VisibleState::waits_on(&awaited, current_run) {
+            self.set_error(failure.into(), 0, 0);
+        } else {
+            self.fail(failure);
+        }
+        AwaitedLoads::under_way_ended(&mut awaited)
+    }
+
+    /// Whether a write later than the load under way is to come: from the load that waits for it, or from the run after
+    /// its own, which has yet to emit the node or to end.
+    fn waits_on(awaited: &AwaitedLoadsSlot, current_run: impl FnOnce() -> RunId) -> bool {
+        awaited.as_deref().is_some_and(|awaited: &AwaitedLoads| {
+            awaited.owner_of_the_latest() != awaited.owner_under_way()
+                || matches!(awaited.owner_under_way(), LoadOwner::Run(run) if run != current_run())
+        })
+    }
+
+    /// The run `run` of the body that feeds the node has ended: `Ready`, unless the node failed or awaits a load of that
+    /// run or from outside, whose `Pending` may be stabilized now; what an earlier run left it goes (spec §3.7 rule 5).
+    #[inline]
+    pub(crate) fn body_ended(&self, run: RunId) -> DroppedLoads {
+        if self.phase() & phase::PENDING == 0 {
+            return DroppedLoads::default();
+        }
+        let mut awaited: MutexGuard<'_, AwaitedLoadsSlot> = self.awaited.lock();
+        let owner: Option<LoadOwner> = awaited.as_deref().map(|awaited: &AwaitedLoads| awaited.owner_of_the_latest());
+        match owner {
+            Some(LoadOwner::Outside) => self.show_pending(),
+            Some(LoadOwner::Run(of)) if of == run => self.show_pending(),
+            _ => {
+                self.succeed(phase::PENDING);
+                return DroppedLoads::of(awaited.take());
+            }
+        }
+        DroppedLoads::default()
+    }
+
+    /// Lets go of the loads that runs of the body emitted for the node; its phase is the caller's to change.
+    pub(crate) fn drop_loads_of_the_body(&self) -> DroppedLoads {
+        let mut awaited: MutexGuard<'_, AwaitedLoadsSlot> = self.awaited.lock();
+        let from_outside: bool = awaited.as_deref().is_some_and(|awaited: &AwaitedLoads| {
+            awaited.owner_of_the_latest() == LoadOwner::Outside
+        });
+        if from_outside { DroppedLoads::default() } else { DroppedLoads::of(awaited.take()) }
+    }
+
+    /// Lets go of every load the node awaits; its phase is the caller's to change.
+    pub(crate) fn drop_every_load(&self) -> DroppedLoads {
+        DroppedLoads::of(self.awaited.lock().take())
     }
 
     /// Lets the `Pending` of a run whose poll left it suspended be stabilized, if it is still pending (spec §7.6).
@@ -190,10 +248,14 @@ impl VisibleState {
 
     /// Records a failure as the node's error and enters `Failed`.
     pub(crate) fn fail(&self, failure: impl Into<Arc<Failure>>) {
-        let failure: Arc<Failure> = failure.into();
+        self.set_error(failure.into(), phase::FAILED, phase::PENDING | phase::STABILIZED_PENDING);
+    }
+
+    /// Records `failure` as the node's error, and sets `set` and clears `clear` with it.
+    fn set_error(&self, failure: Arc<Failure>, set: u32, clear: u32) {
         // The record and its bit change together, under the record's lock (spec §3.4).
         let previous: Option<Arc<Failure>> = self.error.update(|record: &mut Option<Arc<Failure>>| {
-            self.transition(phase::FAILED | phase::ERRORED, phase::PENDING | phase::STABILIZED_PENDING);
+            self.transition(set | phase::ERRORED, clear);
             record.replace(failure)
         });
         drop(previous);

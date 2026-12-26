@@ -7,12 +7,13 @@
 use std::cell::RefCell;
 use std::marker::PhantomData;
 use std::sync::Arc;
+use std::sync::atomic::Ordering;
 
 use crate::access::sub_nodes::{SubNode, SubNodeSet};
 use crate::api::options::Equals;
 use crate::engine::graph::ids::{NodeId, RunId, Stamp, next_node_id};
 use crate::engine::graph::landing::{
-    CommitOrigin, Comparison, Displaced, DisplacedOwn, RunComparator, compare, land, stamp_version,
+    Comparison, Displaced, DisplacedOwn, RunComparator, compare, land, stamp_version,
 };
 use crate::engine::graph::load::{DroppedLoads, Load, LoadOwner, ValueOnceThere};
 use crate::engine::graph::node::{AnyNode, NodeRef};
@@ -20,7 +21,7 @@ use crate::engine::graph::outputs::{AnyOutput, AnyValue, OutputCells};
 use crate::engine::graph::sub_nodes::SubNodesChanged;
 use crate::engine::graph::visible_state::{VisibleState, phase};
 use crate::engine::run::control::RunControl;
-use crate::engine::run::load::UnstartedLoad;
+use crate::engine::run::load::{LoadTask, UnstartedLoad};
 use crate::engine::sync::MutexGuard;
 use crate::engine::value_cell::ValueCell;
 use crate::{Failure, NodeValue, Site};
@@ -205,7 +206,7 @@ fn cell_at_creation(outputs: &OutputCells, own: Option<Arc<dyn AnyOutput>>, outp
 pub(crate) fn emit(written_in: RunOfBody, output: Option<u32>, value: AnyValue) {
     match directed(written_in) {
         EmitTarget::Run { node, run, own_value } => {
-            let write: Write<'_> = Write { run: Some(&run), arrived: None, output };
+            let write: Write<'_> = Write { by: WrittenBy::Run(&run), output };
             let written: Option<Written> = write_value(&node, &write, value, own_value);
             if let Some(stamp) = written.and_then(|written: Written| written.landed) {
                 with_innermost(|body: &mut DirectedEmits| body.polled.newest = body.polled.newest.max(stamp));
@@ -216,7 +217,7 @@ pub(crate) fn emit(written_in: RunOfBody, output: Option<u32>, value: AnyValue) 
             let cell: Arc<dyn AnyOutput> = cell_at_creation(&outputs, own, output);
             let differs: bool = cell.differs_any(&value);
             // Its load has no task yet: the body's end finds it no longer awaited.
-            let _: Option<Arc<Load>> = cell.visible_state().value_is_there();
+            cell.visible_state().value_is_there().wake();
             let left: Option<AnyValue> = if differs { cell.land_any(value, &|| Stamp::NONE).1 } else { Some(value) };
             if let Some(left) = left {
                 cell.drop_displaced(left, None);
@@ -229,20 +230,23 @@ pub(crate) fn emit(written_in: RunOfBody, output: Option<u32>, value: AnyValue) 
 /// while the body goes on, which drops what it awaited before (spec §3.6).
 #[track_caller]
 pub(crate) fn hand(written_in: RunOfBody, output: Option<u32>, value: ValueOnceThere) {
-    let load: Arc<Load> = Load::new(output, LoadOwner::Body);
+    let load: Arc<Load> = Load::new(output);
     let mut dropped: DroppedLoads = DroppedLoads::default();
     let mut awaited: bool = false;
     match directed(written_in) {
         EmitTarget::Run { node, run, .. } => {
-            let write: Write<'_> = Write { run: Some(&run), arrived: None, output };
+            let write: Write<'_> = Write { by: WrittenBy::Run(&run), output };
             let _write: MutexGuard<'_, ()> = node.scheduling().write_lock.lock();
             write.while_it_lands(node.as_node(), &mut || {
-                dropped.add(node.visible_state_of(output).await_load(load.clone()));
+                let owner: LoadOwner = LoadOwner::Run(run.id());
+                dropped = node.visible_state_of(output).await_load(load.clone(), owner);
                 awaited = true;
             });
         }
         EmitTarget::Creation { outputs, own } => {
-            dropped.add(cell_at_creation(&outputs, own, output).visible_state().await_load(load.clone()));
+            // The block's run is its node's first (`BodyPart::RUN_AT_CREATION`).
+            let owner: LoadOwner = LoadOwner::Run(RunId::FIRST);
+            dropped = cell_at_creation(&outputs, own, output).visible_state().await_load(load.clone(), owner);
             awaited = true;
         }
     }
@@ -255,72 +259,125 @@ pub(crate) fn hand(written_in: RunOfBody, output: Option<u32>, value: ValueOnceT
     }
 }
 
-/// One write to an output of a node, or to the node itself: an item of `run`, or what the load `arrived` gave.
+/// One write to an output of a node, or to the node itself.
 pub(crate) struct Write<'a> {
-    /// The run it is an item of; none for a load brought from outside.
-    pub(crate) run: Option<&'a RunControl>,
-    pub(crate) arrived: Option<&'a Arc<Load>>,
+    pub(crate) by: WrittenBy<'a>,
     pub(crate) output: Option<u32>,
 }
 
+/// What a write that is not one from outside comes of, which says whether it still lands.
+#[derive(Clone, Copy)]
+pub(crate) enum WrittenBy<'a> {
+    /// A run's item, while the run is its node's current one (spec §7.3 item 4).
+    Run(&'a RunControl),
+    /// What a load gave, while its node awaits it: its run may be over (spec §3.6).
+    Load(&'a Arc<Load>),
+}
+
 impl Write<'_> {
-    /// Whether it still lands: its run is the node's current one, and the node still awaits its load, if it has one
-    /// (spec §7.3 item 4).
+    /// Whether it still lands.
     pub(crate) fn lands(&self, node: &dyn AnyNode) -> bool {
-        let current: bool = match self.run {
-            Some(run) => node.is_current(run),
-            None => !node.visible_state().is_ghost(),
-        };
-        current && self.is_awaited(node)
+        match self.by {
+            WrittenBy::Run(run) => node.is_current(run),
+            WrittenBy::Load(_) => !node.visible_state().is_ghost() && self.is_awaited(node),
+        }
     }
 
+    /// Whether the load it comes of, if any, is under way for its node.
     fn is_awaited(&self, node: &dyn AnyNode) -> bool {
-        self.arrived.is_none_or(|load: &Arc<Load>| node.visible_state_of(self.output).awaits(load))
+        match self.by {
+            WrittenBy::Run(_) => true,
+            WrittenBy::Load(load) => node.visible_state_of(self.output).awaits(load),
+        }
     }
 
     /// Calls `act` if it still lands, and keeps it so meanwhile; under the node's write lock.
     fn while_it_lands(&self, node: &dyn AnyNode, act: &mut dyn FnMut()) {
-        node.while_run_is_current(self.run, &mut || {
+        let run: Option<&RunControl> = match self.by {
+            WrittenBy::Run(run) => Some(run),
+            WrittenBy::Load(_) => None,
+        };
+        node.while_run_is_current(run, &mut || {
             if self.is_awaited(node) {
                 act();
             }
         });
     }
 
-    /// Fails the node of the load that `arrived` with `failure`; whether it still awaited it (spec §9.1).
-    pub(crate) fn fail(&self, node: &dyn AnyNode, failure: Failure) -> bool {
-        let _write: MutexGuard<'_, ()> = node.scheduling().write_lock.lock();
-        let mut failure: Option<Failure> = Some(failure);
-        self.while_it_lands(node, &mut || {
-            if let Some(failure) = failure.take() {
-                node.visible_state_of(self.output).load_failed(failure);
+    /// Its value is there: the loads it drops, and the task of the load that waited for its own.
+    fn succeeds(&self, node: &dyn AnyNode) -> (DroppedLoads, Option<Box<LoadTask>>) {
+        let visible: &VisibleState = node.visible_state_of(self.output);
+        match self.by {
+            WrittenBy::Run(_) => (visible.value_is_there(), None),
+            WrittenBy::Load(_) => {
+                let run = || -> RunId { node.scheduling().current_run.load(Ordering::SeqCst) };
+                (DroppedLoads::default(), visible.load_landed(run))
             }
-        });
-        failure.is_none()
+        }
     }
 
-    /// Ends the wait for a load that `arrived` with no value, as a run that ends without an item (spec §3.6).
-    pub(crate) fn end_without_value(&self, node: &dyn AnyNode) {
+    /// Fails the node of a load with `failure`, if it still awaited the load (spec §9.1).
+    pub(crate) fn fails(&self, node: &dyn AnyNode, failure: Failure) -> Option<Written> {
         let _write: MutexGuard<'_, ()> = node.scheduling().write_lock.lock();
+        let mut failure: Option<Failure> = Some(failure);
+        let mut written: Option<Written> = None;
         self.while_it_lands(node, &mut || {
-            let _: Option<Arc<Load>> = node.visible_state_of(self.output).value_is_there();
+            if let Some(failure) = failure.take() {
+                let run = || -> RunId { node.scheduling().current_run.load(Ordering::SeqCst) };
+                let next: Option<Box<LoadTask>> = node.visible_state_of(self.output).load_failed(failure, run);
+                written = Some(Written { next, ..Written::of_the_state(EndedOrBegun::Failure) });
+            }
         });
+        written
+    }
+
+    /// Ends the wait for a load that gave no value, as a run that ends without an item (spec §3.6).
+    pub(crate) fn ends_without_value(&self, node: &dyn AnyNode) -> Option<Written> {
+        let _write: MutexGuard<'_, ()> = node.scheduling().write_lock.lock();
+        let mut written: Option<Written> = None;
+        self.while_it_lands(node, &mut || {
+            let ends: EndedOrBegun = ends_with_a_value(node.visible_state_of(self.output));
+            written = Some(Written { next: self.succeeds(node).1, ..Written::of_the_state(ends) });
+        });
+        written
     }
 }
 
-/// What a write that landed did: its stamp, where it changed the value, and whether it ended a wait or a failure.
+/// What of a node's state a write ended or began.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord)]
+pub(crate) enum EndedOrBegun {
+    #[default]
+    Nothing,
+    /// A wait, which concerns those who read the state.
+    Wait,
+    /// A failure, which every child looks at, whatever it reads, as its resilience says (spec §9.2).
+    Failure,
+}
+
+/// What a value written to what shows `visible` ends.
+pub(crate) fn ends_with_a_value(visible: &VisibleState) -> EndedOrBegun {
+    match visible.phase() {
+        shown if shown & phase::ERRORED != 0 => EndedOrBegun::Failure,
+        shown if shown & (phase::PENDING | phase::FAILED) != 0 => EndedOrBegun::Wait,
+        _ => EndedOrBegun::Nothing,
+    }
+}
+
+/// What a write that landed did: its stamp, where it changed the value, and what of the state it ended or began.
 #[derive(Default)]
 pub(crate) struct Written {
     pub(crate) landed: Option<Stamp>,
     /// The parts of the value it changed, for a node a crate gives parts.
     pub(crate) parts: SubNodeSet,
-    pub(crate) state: bool,
+    pub(crate) state: EndedOrBegun,
+    /// The task of the load that waited for this value, to start once the write is delivered.
+    pub(crate) next: Option<Box<LoadTask>>,
 }
 
 impl Written {
-    /// A write that changed the state alone.
-    pub(crate) fn state_alone() -> Written {
-        Written { state: true, ..Written::default() }
+    /// A write that changed no value.
+    pub(crate) fn of_the_state(state: EndedOrBegun) -> Written {
+        Written { state, ..Written::default() }
     }
 
     /// The sub-nodes of `output`, or of the node itself, that it changed, in ascending order (spec §7.6).
@@ -329,7 +386,11 @@ impl Written {
         if self.landed.is_some() {
             changed = self.parts.iter().fold(changed.with(SubNode::value_of(output)), SubNodesChanged::with);
         }
-        if self.state { changed.with(SubNode::state_of(output)).with(SubNode::error_of(output)) } else { changed }
+        match self.state {
+            EndedOrBegun::Nothing => changed,
+            EndedOrBegun::Wait => changed.with(SubNode::state_of(output)),
+            EndedOrBegun::Failure => changed.with(SubNode::state_of(output)).with(SubNode::error_of(output)),
+        }
     }
 }
 
@@ -360,12 +421,7 @@ fn write_item<Item, Compared, Landed>(
 /// What a write displaced, dropped once the write lock is released: an output's value, or all a node's own did.
 enum LeftBehind {
     Output(Option<AnyValue>, DroppedLoads),
-    Own(DisplacedOwn),
-}
-
-/// Whether `visible` shows a wait or a failure, which the next value ends.
-pub(crate) fn shows_with_next(visible: &VisibleState) -> bool {
-    visible.phase() & (phase::PENDING | phase::FAILED | phase::ERRORED) != 0
+    Own(DisplacedOwn, DroppedLoads),
 }
 
 /// Writes `value` as `write` says, the node's own compared by `equals` or else by the node's comparator; what it did, or
@@ -387,9 +443,8 @@ pub(crate) fn write_value(
                 &mut item,
                 |value: &AnyValue| -> bool { cell.differs_any(value) },
                 |value: AnyValue, differs: bool| {
-                    let state: bool = shows_with_next(cell.visible_state());
-                    let mut dropped: DroppedLoads = DroppedLoads::default();
-                    dropped.add(cell.visible_state().value_is_there());
+                    let state: EndedOrBegun = ends_with_a_value(cell.visible_state());
+                    let (dropped, next): (DroppedLoads, Option<Box<LoadTask>>) = write.succeeds(node.as_node());
                     let (landed, left): (Option<Stamp>, Option<AnyValue>) = if differs {
                         let stamp = || -> Stamp { stamp_version(node.as_node(), &[SubNode::part_at(index)]) };
                         let (stamp, previous): (Stamp, Option<AnyValue>) = cell.land_any(value, &stamp);
@@ -397,7 +452,7 @@ pub(crate) fn write_value(
                     } else {
                         (None, Some(value))
                     };
-                    (Written { landed, state, ..Written::default() }, LeftBehind::Output(left, dropped))
+                    (Written { landed, state, next, ..Written::default() }, LeftBehind::Output(left, dropped))
                 },
             )
         }
@@ -410,9 +465,10 @@ pub(crate) fn write_value(
                 &mut item,
                 |value: &AnyValue| -> Comparison { node.compare_own(value, &equals) },
                 |value: AnyValue, comparison: Comparison| {
-                    let state: bool = shows_with_next(node.visible_state());
+                    let state: EndedOrBegun = ends_with_a_value(node.visible_state());
+                    let (dropped, next): (DroppedLoads, Option<Box<LoadTask>>) = write.succeeds(node.as_node());
                     let (landed, displaced): (Option<Stamp>, DisplacedOwn) = node.land_own(value, comparison);
-                    (Written { landed, state, ..Written::default() }, LeftBehind::Own(displaced))
+                    (Written { landed, state, next, ..Written::default() }, LeftBehind::Own(displaced, dropped))
                 },
             )
         }
@@ -433,11 +489,12 @@ pub(crate) fn write_value(
                 cell.notify();
             }
         }
-        (LeftBehind::Own(displaced), _) => {
+        (LeftBehind::Own(displaced, dropped), _) => {
             if written.landed.is_some() {
                 node.visible_state().notify_changes();
             }
             displaced(runtime);
+            dropped.wake();
         }
         (LeftBehind::Output(..), None) => unreachable!("lithia: an output's value left by a write of a node's own"),
     }
@@ -453,7 +510,7 @@ pub(crate) fn returned<K: NodeValue>(
     value: K,
     equals: Option<&Equals<K>>,
 ) -> Stamp {
-    let write: Write<'_> = Write { run: Some(run), arrived: None, output: None };
+    let write: Write<'_> = Write { by: WrittenBy::Run(run), output: None };
     let mut displaced: Displaced<K> = Displaced::default();
     let mut item: Option<K> = Some(value);
     let landed: Option<Option<Stamp>> = write_item(
@@ -462,7 +519,8 @@ pub(crate) fn returned<K: NodeValue>(
         &mut item,
         |value: &K| -> Comparison { compare(node.as_node(), cell, None, value, equals) },
         |value: K, comparison: Comparison| -> Option<Stamp> {
-            land(node.as_node(), cell, value, comparison, CommitOrigin::Item, &mut displaced)
+            displaced.dropped_loads = write.succeeds(node.as_node()).0;
+            land(node.as_node(), cell, value, comparison, &mut displaced)
                 .map(|(stamp, _): (Stamp, SubNodeSet)| stamp)
         },
     );

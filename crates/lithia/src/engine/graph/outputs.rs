@@ -13,7 +13,7 @@ use tokio::runtime::Handle;
 use crate::Ref;
 use crate::api::options::Equals;
 use crate::api::value::NodeValue;
-use crate::engine::graph::ids::{NodeId, Stamp};
+use crate::engine::graph::ids::{NodeId, RunId, Stamp};
 use crate::engine::graph::node::ChangeSender;
 use crate::engine::graph::sub_nodes::SubNodeStamps;
 use crate::engine::graph::visible_state::VisibleState;
@@ -178,7 +178,8 @@ impl<T: NodeValue> AnyOutput for OutputCell<T> {
         if self.value.load().is_none() {
             panic!("lithia: output {} was neither emitted by its body nor given an init", self.index);
         }
-        self.visible_state.body_ended();
+        // The block ran as its node's first run (`BodyPart::RUN_AT_CREATION`).
+        self.visible_state.body_ended(RunId::FIRST).wake();
         // Nothing reads it yet, so no stream is woken for the stamp this takes.
         let _: Stamp = self.visible_state.stabilize(crate::api::options::disposed::Ghost::Mask);
     }

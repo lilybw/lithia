@@ -181,7 +181,7 @@ async fn a_source_output_offers_the_views_a_source_node_does() {
 }
 
 #[lithia::test]
-async fn a_write_to_an_output_leaves_its_host_nodes_failure() {
+async fn a_write_to_a_failed_output_clears_its_failure_and_leaves_its_host_nodes() {
     let (tx, mut rx): (tokio::sync::mpsc::UnboundedSender<u32>, tokio::sync::mpsc::UnboundedReceiver<u32>) =
         tokio::sync::mpsc::unbounded_channel();
     let fed = node!((level { init: 0u32 }) async move {
@@ -194,9 +194,10 @@ async fn a_write_to_an_output_leaves_its_host_nodes_failure() {
     while fed.level.node.state().get() != State::Failed {
         tokio::task::yield_now().await;
     }
-    fed.level.set(9); // the output takes the value and stays failed with its host-node
+    fed.level.set(9);
+    lithia::flush().await;
     assert_eq!(*fed.level.get(), 9);
-    assert!(fed.level.node.state().get() == State::Failed);
+    assert!(fed.level.node.state().get() == State::Ready);
     assert!(fed.node.state().get() == State::Failed);
 }
 

@@ -10,7 +10,7 @@ use std::sync::atomic::Ordering;
 use crate::NodeValue;
 use crate::api::options::Equals;
 use crate::engine::graph::ids::{AtomicBitsCell, RunId};
-use crate::engine::graph::load::{DroppedLoads, Load};
+use crate::engine::graph::load::{DroppedLoads, LoadOwner};
 use crate::engine::graph::node::{AnyNode, BoxFut};
 use crate::engine::graph::parts::{
     BodyPart, PartPresent, ReplacedCode, StartedCode, StartedRun, WriteTargets, adopt_into,
@@ -159,7 +159,8 @@ impl<K: NodeValue> BodyPart for AsyncBlock<K> {
             && let Some(own) = loads.iter().find(|load: &&UnstartedLoad| load.load.output.is_none())
         {
             // A write before this start took the block's place, so nothing was written since: the load is the latest.
-            let _: Option<Arc<Load>> = node.visible_state().await_load(own.load.clone());
+            let dropped: DroppedLoads = node.visible_state().await_load(own.load.clone(), LoadOwner::Run(started.id));
+            debug_assert!(dropped.is_empty(), "lithia: a block starts beside a load of its node");
         }
         Some(started)
     }
@@ -181,7 +182,7 @@ impl<K: NodeValue> BodyPart for AsyncBlock<K> {
         let mut in_place: MutexGuard<'_, BlockAndComparator<K>> = self.lock();
         // With the block, before the next one can start and hand over a load of its own; the node shows what it did
         // until that block decides (spec §7.3 item 4, §8).
-        dropped.add(node.visible_state().drop_load(|_: &Load| true));
+        dropped.append(node.visible_state().drop_every_load());
         in_place.replace(&node.scheduling().current_run, code)
     }
 

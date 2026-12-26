@@ -13,7 +13,7 @@ use crate::api::handle::changes::Changes;
 use crate::api::options::Equals;
 use crate::engine::context::{self, ClosureGuard};
 use crate::engine::graph::ids::Stamp;
-use crate::engine::graph::landing::{self, CommitOrigin, Comparison, Displaced, compare, stamp_version};
+use crate::engine::graph::landing::{self, Comparison, Displaced, compare, stamp_version};
 use crate::engine::graph::load::{Load, LoadOwner, ValueOnceThere};
 use crate::engine::graph::node::{AnyNode, NodeRef};
 use crate::engine::graph::outputs::OutputCell;
@@ -22,8 +22,8 @@ use crate::engine::graph::sub_nodes::SubNodesChanged;
 use crate::engine::graph::visible_state::VisibleState;
 use crate::engine::lifetime::drops;
 use crate::engine::protocol::batch::{self, ClosureCreations};
-use crate::engine::run::emit::{Written, shows_with_next};
-use crate::engine::run::load::start_from_outside;
+use crate::engine::run::emit::{EndedOrBegun, Written, ends_with_a_value};
+use crate::engine::run::load::{LoadOrigin, start_from_outside};
 use crate::engine::sync::MutexGuard;
 use crate::{DisposedError, NodeValue, Ref, engine::diag, engine::protocol};
 
@@ -122,7 +122,9 @@ impl<K: NodeValue> ValueLocation<K> {
             return if node.visible_state().is_ghost() { Err(DisposedError) } else { Ok(()) };
         }
         let runtime: Option<Handle> = runtime_for_a_load(node);
-        let load: Arc<Load> = Load::new(self.output_index(), LoadOwner::Outside);
+        let load: Arc<Load> = Load::new(self.output_index());
+        // Taken before the write lock, as it takes the scheduling lock of the run that loads it.
+        let origin: Arc<LoadOrigin> = LoadOrigin::of_a_load_made_here();
         let mut displaced: Displaced<K> = Displaced::default();
         {
             let _write: MutexGuard<'_, ()> = node.scheduling().write_lock.lock();
@@ -131,7 +133,7 @@ impl<K: NodeValue> ValueLocation<K> {
             }
             let await_it = |displaced: &mut Displaced<K>| {
                 let visible: &VisibleState = node.visible_state_of(load.output);
-                displaced.dropped_loads.add(visible.await_load(load.clone()));
+                displaced.dropped_loads.append(visible.await_load(load.clone(), LoadOwner::Outside));
                 visible.show_pending();
             };
             match self.block() {
@@ -140,8 +142,8 @@ impl<K: NodeValue> ValueLocation<K> {
             }
         }
         displaced.release(node.identity().runtime());
-        self.announce(&Written::state_alone());
-        start_from_outside(&self.erased(), load, value, context::current_scope(), runtime);
+        self.announce(&Written::of_the_state(EndedOrBegun::Wait));
+        start_from_outside(&self.erased(), load, value, origin, runtime);
         Ok(())
     }
 
@@ -161,23 +163,35 @@ impl<K: NodeValue> ValueLocation<K> {
                 let comparison: Option<Comparison> = next.as_ref().map(|value: &K| -> Comparison {
                     compare(node.as_node(), node.value(), Some(current), value, equals)
                 });
-                let state: bool = shows_with_next(node.as_node().visible_state());
+                // A block that stops ends the wait of its outputs too.
+                let state: EndedOrBegun = match self.block() {
+                    Some(_) => node.as_node().every_visible_state().map(ends_with_a_value).max().unwrap_or_default(),
+                    None => ends_with_a_value(node.as_node().visible_state()),
+                };
+                // The latest write, equal or not: a success, which drops what the node awaited, and stops the block that
+                // fed it (spec §3.4, §3.7 rule 4, §7.3 item 5).
+                let succeed = |displaced: &mut Displaced<K>| {
+                    displaced.dropped_loads.append(node.as_node().visible_state().value_is_there());
+                };
+                match self.block() {
+                    Some(block) => landing::replace_block(node.as_node(), block, displaced, succeed),
+                    None => succeed(displaced),
+                }
                 let landed: Option<(Stamp, SubNodeSet)> =
                     next.take().zip(comparison).and_then(|(value, comparison): (K, Comparison)| {
-                        let origin: CommitOrigin<'_, K> = CommitOrigin::Write(self.block());
-                        landing::land(node.as_node(), node.value(), value, comparison, origin, displaced)
+                        landing::land(node.as_node(), node.value(), value, comparison, displaced)
                     });
                 let (landed, parts): (Option<Stamp>, Option<SubNodeSet>) = landed.unzip();
-                Written { landed, parts: parts.unwrap_or_default(), state }
+                Written { landed, parts: parts.unwrap_or_default(), state, next: None }
             }
             ValueLocation::Output(host, cell) => {
                 drop(current);
-                let state: bool = shows_with_next(&cell.visible_state);
+                let state: EndedOrBegun = ends_with_a_value(&cell.visible_state);
                 let stamp = || -> Stamp { stamp_version(host.as_node(), &[SubNode::part_at(cell.index)]) };
                 let (landed, previous): (Option<Stamp>, Option<Arc<K>>) = cell.land(next, stamp);
                 displaced.previous = previous;
                 // Its latest write now, equal or not, so it no longer awaits a load (spec §3.7 rule 4).
-                displaced.dropped_loads.add(cell.visible_state.value_is_there());
+                displaced.dropped_loads.append(cell.visible_state.value_is_there());
                 Written { landed, state, ..Written::default() }
             }
         }
@@ -204,7 +218,7 @@ impl<K: NodeValue> ValueLocation<K> {
                 }
             }
         }
-        if written.landed.is_some() || written.state {
+        if written.landed.is_some() || written.state != EndedOrBegun::Nothing {
             batch::record_write(&self.erased(), stamp, changed);
         }
     }

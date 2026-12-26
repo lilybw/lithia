@@ -21,13 +21,6 @@ use crate::engine::sync::{ArcCell, MutexGuard};
 use crate::engine::value_cell::ValueCell;
 use crate::{NodeValue, Ref};
 
-/// Whose value a commit lands: a source write, which is a run of its own, or an item of a run.
-pub(crate) enum CommitOrigin<'a, K: NodeValue> {
-    /// A write to a source node with this block, if a block feeds it, whose place the write takes.
-    Write(Option<&'a AsyncBlock<K>>),
-    Item,
-}
-
 /// Values a commit displaced, dropped once the write lock is released.
 pub(crate) struct Displaced<K: NodeValue> {
     /// A value `equals` or a superseded run discarded, or the old value a commit replaced in place.
@@ -129,7 +122,8 @@ pub(crate) fn compare<K: NodeValue>(
     }
 }
 
-/// Lands `next`, compared with `cell`'s value as `comparison` says, under the write lock; runs no user code. The stamp
+/// Lands `next`, the latest write to `node`, whose state its caller has changed for it, compared with `cell`'s value as
+/// `comparison` says, under the write lock; runs no user code. The stamp
 /// it took and the parts it changed, if it differs; its caller wakes the value's streams once its locks are released
 /// (`notify_changes`) (spec §6.1, §6.4, §7.6).
 pub(crate) fn land<K: NodeValue>(
@@ -137,18 +131,8 @@ pub(crate) fn land<K: NodeValue>(
     cell: &ValueCell<K>,
     next: K,
     Comparison { equal, shared, parts }: Comparison,
-    commit: CommitOrigin<'_, K>,
     displaced: &mut Displaced<K>,
 ) -> Option<(Stamp, SubNodeSet)> {
-    // A write or an item is a success, equal or not: it ends `Pending`, clears the error, and drops the load of the write
-    // before it (spec §3.4, §3.6).
-    let succeed = |displaced: &mut Displaced<K>| {
-        displaced.dropped_loads.add(node.visible_state().value_is_there());
-    };
-    match commit {
-        CommitOrigin::Write(Some(block)) => replace_block(node, block, displaced, succeed),
-        CommitOrigin::Write(None) | CommitOrigin::Item => succeed(displaced),
-    }
     if equal {
         displaced.discarded = Some(next);
         return None;

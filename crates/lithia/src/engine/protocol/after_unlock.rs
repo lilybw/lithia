@@ -94,10 +94,6 @@ impl RunSlot {
     pub(super) fn supersede(&mut self, site: &'static Site, work: &mut AfterUnlock) {
         self.restart = true;
         self.control.cancel();
-        // Its loads end as each finds its run superseded, and the run once they and its body have.
-        for load in &self.loads {
-            work.dropped_loads.add(Some(load.load.clone()));
-        }
         work.diags.push(DiagnosticAfterUnlock::Superseded { site, run: self.id });
     }
 }

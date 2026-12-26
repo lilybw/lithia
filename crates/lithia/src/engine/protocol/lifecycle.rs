@@ -11,7 +11,7 @@ use crate::engine::diag;
 use crate::engine::graph::ids;
 use crate::engine::graph::ids::{NodeId, PropagationWindowId, RunId, Stamp};
 use crate::engine::graph::lineage::{Lineage, LineagesByCreationPlace};
-use crate::engine::graph::load::{DroppedLoads, Load};
+use crate::engine::graph::load::DroppedLoads;
 use crate::engine::graph::node::{AnyNode, NodeRef, Readers};
 use crate::engine::graph::propagation_window::{PropagationWindowTokens, PropagationWindows};
 use crate::engine::graph::scheduling::Scheduling;
@@ -190,17 +190,14 @@ pub(crate) enum PollOutcome {
     Panicked(String),
 }
 
-/// What a poll of a run's body, or of a load of the run, gave.
-pub(crate) struct Polled {
+/// What a poll of a run's body gave.
+pub(crate) struct PolledBody {
     pub(crate) batch: Batch,
-    /// How the body's poll ended; a load's leaves the run suspended.
     pub(crate) outcome: PollOutcome,
     /// The newest stamp the items of the poll took, or none.
     pub(crate) newest: Stamp,
     /// The version clock as the poll began: its items changed after it.
     pub(crate) since: Stamp,
-    /// The loads it handed over, whose tasks start once this is delivered.
-    pub(crate) loads: Vec<Arc<Load>>,
 }
 
 /// Delivers a poll's batch and, at the run's first poll, releases the children.
@@ -208,10 +205,10 @@ pub(crate) struct Polled {
 pub(crate) fn after_poll(
     node: &NodeRef,
     control: &Arc<RunControl>,
-    polled: Polled,
+    polled: PolledBody,
     work: &mut AfterUnlock,
 ) -> PropagationWindowTokens {
-    let Polled { batch, outcome, newest: own_stamp, since: polled_at, loads }: Polled = polled;
+    let PolledBody { batch, outcome, newest: own_stamp, since: polled_at }: PolledBody = polled;
     debug_assert!(work.is_drained(), "lithia: a step lent work another left undrained");
     debug_assert!(
         control.id() <= node.scheduling().current_run.load(Ordering::Relaxed),
@@ -237,6 +234,8 @@ pub(crate) fn after_poll(
         dropped.wake();
     }
     let first: bool = !control.first_release_done();
+    // What earlier runs left the outputs this one ended without emitting.
+    let mut dropped: DroppedLoads = DroppedLoads::default();
     let snapshot: Option<(ServedPropagationWindows, ServedPropagationWindows, bool, Stamp, bool)> = {
         let guard: SchedulingLockGuard<'_> = node.scheduling().lock();
         match guard.run_slot() {
@@ -248,7 +247,7 @@ pub(crate) fn after_poll(
                 if !superseded && !is_overtaken(node.scheduling(), control.id()) {
                     match &outcome {
                         PollOutcome::Suspended { .. } => node.body_suspended(),
-                        PollOutcome::Ended => node.body_ended(),
+                        PollOutcome::Ended => node.body_ended(control.id(), &mut dropped),
                         PollOutcome::Panicked(_) => {}
                     }
                 }
@@ -283,6 +282,7 @@ pub(crate) fn after_poll(
             _ => None,
         }
     };
+    dropped.wake();
     let Some((served, released, cancelled, stabilized, stabilizes)) = snapshot else {
         // The run was torn down meanwhile; its writes are applied and still propagate, and what it changed is
         // stabilized.
@@ -313,7 +313,7 @@ pub(crate) fn after_poll(
             carry_published(node, control, handed_over);
         }
         if !matches!(outcome, PollOutcome::Suspended { .. }) {
-            pending.append(end_body(node, control, work));
+            pending.append(finalize(node, control, RunEnd::Finished, work));
         }
         return pending;
     }
@@ -337,68 +337,15 @@ pub(crate) fn after_poll(
             }
         }
         address_releases(sched, work, released);
-        let emitted: bool = !loads.is_empty() || matches!(outcome, PollOutcome::Suspended { emitted: true });
-        if let Some(slot) =
-            sched.body_run_state().run_in_flight.as_mut().filter(|slot: &&mut RunSlot| slot.id == control.id())
-        {
-            slot.starts(loads);
-        }
-        if emitted {
+        if matches!(outcome, PollOutcome::Suspended { emitted: true }) {
             protection_ends(node.as_node(), sched, control.id(), work);
         }
     }
     pending.append(drain_returning_tokens(work));
-    match outcome {
-        PollOutcome::Suspended { .. } => {}
-        PollOutcome::Ended => pending.append(end_body(node, control, work)),
-        // A panic ends the run, whose loads were dropped with it.
-        PollOutcome::Panicked(_) => pending.append(finalize(node, control, RunEnd::Finished, work)),
+    if matches!(outcome, PollOutcome::Ended | PollOutcome::Panicked(_)) {
+        pending.append(finalize(node, control, RunEnd::Finished, work));
     }
     pending
-}
-
-/// The body of `control`'s run has returned: the run ends with it, unless a load it handed over is under way, which
-/// keeps the run in flight (spec §7.1, §7.3 item 4).
-pub(crate) fn end_body(node: &NodeRef, control: &Arc<RunControl>, work: &mut AfterUnlock) -> PropagationWindowTokens {
-    let over: bool = {
-        let mut guard: SchedulingLockGuard<'_> = node.scheduling().lock();
-        let slot: Option<&mut RunSlot> =
-            guard.body_run_state().run_in_flight.as_mut().filter(|slot: &&mut RunSlot| slot.id == control.id());
-        slot.is_some_and(|slot: &mut RunSlot| {
-            slot.body_ended = true;
-            slot.loads.is_empty()
-        })
-    };
-    if over { finalize(node, control, RunEnd::Finished, work) } else { PropagationWindowTokens::new() }
-}
-
-/// `load`, of `control`'s run, landed, failed or was dropped: the run ends with its last load once its body has, and its
-/// protection with the last load that kept it (spec §7.3 item 4).
-pub(crate) fn load_ended(
-    node: &NodeRef,
-    control: &Arc<RunControl>,
-    load: &Arc<Load>,
-    work: &mut AfterUnlock,
-) -> PropagationWindowTokens {
-    let over: bool = {
-        let mut guard: SchedulingLockGuard<'_> = node.scheduling().lock();
-        let sched: &mut SchedulingState = &mut guard;
-        let slot: Option<&mut RunSlot> =
-            sched.body_run_state().run_in_flight.as_mut().filter(|slot: &&mut RunSlot| slot.id == control.id());
-        let (over, protected): (bool, bool) = slot.map_or((false, false), |slot: &mut RunSlot| {
-            let protected: bool = slot.ends(load);
-            (slot.body_ended && slot.loads.is_empty(), protected)
-        });
-        if protected {
-            protection_ends(node.as_node(), sched, control.id(), work);
-        }
-        over
-    };
-    let mut closes: PropagationWindowTokens = drain_returning_tokens(work);
-    if over {
-        closes.append(finalize(node, control, RunEnd::Finished, work));
-    }
-    closes
 }
 
 /// Ends, in one section, a run whose first poll returned with nothing to deliver, as `after_poll` and
@@ -465,7 +412,7 @@ fn end_unsuperseded(
         // superseded run (spec §7.3 items 4 and 5, §8).
         RunEnd::Finished => {
             if !is_overtaken(node.scheduling(), run) {
-                node.body_ended();
+                node.body_ended(run, &mut work.dropped_loads);
             }
         }
         // No success: the node fails before the release stabilizes, so nothing sees it `Ready` first (spec §9.2,
@@ -548,13 +495,10 @@ pub(super) fn carry_published(node: &NodeRef, control: &Arc<RunControl>, stamp: 
 }
 
 /// Ends the protection of the run `run` that took over another's propagation windows, whose poll emitted, changed or
-/// not, and has released them, once what that poll handed over has landed or gone: input that waited for it supersedes
-/// it now (spec §7.3 item 4).
+/// not, and has released them: input that waited for it supersedes it now (spec §7.3 item 4).
 fn protection_ends(node: &dyn AnyNode, sched: &mut SchedulingState, run: RunId, work: &mut AfterUnlock) {
     let RunSchedule { run_in_flight: slot, entries, ran_at, .. } = sched.body_run_state();
-    let Some(slot) =
-        slot.as_mut().filter(|slot: &&mut RunSlot| slot.id == run && slot.protected && !slot.is_kept_by_a_load())
-    else {
+    let Some(slot) = slot.as_mut().filter(|slot: &&mut RunSlot| slot.id == run && slot.protected) else {
         return;
     };
     slot.protected = false;
@@ -1060,8 +1004,8 @@ mod tests {
     }
 
     /// A poll that ended as `outcome` says and gave nothing else.
-    fn polled(outcome: PollOutcome) -> Polled {
-        Polled { batch: Batch::default(), outcome, newest: Stamp::NONE, since: Stamp::NONE, loads: Vec::new() }
+    fn polled(outcome: PollOutcome) -> PolledBody {
+        PolledBody { batch: Batch::default(), outcome, newest: Stamp::NONE, since: Stamp::NONE }
     }
 
     /// Takes `node`'s run out and closes the tokens it serves.
