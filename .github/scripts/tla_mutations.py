@@ -639,12 +639,12 @@ MUTATIONS: list[SpecMutation] = [
     ),
     SpecMutation(
         "S91", "A reflow or a forced rerun a parent's failure prevents is owed", "Scheduling.tla",
-        r"!.st = @ \/ s.run.on \/ en.fo \/ en.rf \/", r"!.st = @ \/ s.run.on \/",
+        r"!.st = @ \/ s.run.on \/ Outlasts(en) \/", r"!.st = @ \/ s.run.on \/",
         "MCRecoverPrevented", "ReflowRan",
     ),
     SpecMutation(
         "S92", "So is one a start prevents", "Scheduling.tla",
-        r"\/ \E e \in take : s.ent[e].fo \/ s.ent[e].rf)", r"\/ FALSE)",
+        r"\/ \E e \in take : Outlasts(s.ent[e]))", r"\/ FALSE)",
         "MCRecoverPrevented", "ReflowRan",
     ),
     SpecMutation(
