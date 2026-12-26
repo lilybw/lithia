@@ -1027,7 +1027,7 @@ Each of these inputs gets a dedicated message instead of a generic parse or trai
 | Braces after `\|x\| name` that hold what only a struct literal can | "a struct literal returned from a body is written in parentheses: `\|x\| (name { … })`" |
 | An output without `init` whose type has no `Default`, unless a source host-node's synchronous body is seen to emit it | "this output may be read before it is emitted, and `T` has no `Default`", at the output, labelled "add `init: …` to its options" |
 | `key` on a node with outputs or fields | "`key` does not apply to a node with outputs or fields yet" |
-| An `.await` in a source node's block that runs at once, as in `node!({ emit { node: load().await } })` or `node!((a) { … })` | "this block runs as its source node is made, so it cannot await; write `async { … }` for a block that awaits", at the `.await` |
+| An `.await` in the own code of a source node's block that runs at once, outside its async blocks, closures, items and macro calls, as in `node!({ emit { node: load().await } })` or `node!((a) { … })` | "this block runs as its source node is made, so it cannot await; write `async { … }` for a block that awaits", at the `.await` |
 | `key` on a source node whose block emits its value (3.1) | "`key` does not apply to a source node whose block emits its value yet; key a node of the value, `node!(value, { key: … })`" |
 | Options given with a node as the value | "options apply to a node `node!` makes; a node given as the value is that node, with its own options" |
 | A node of fields given a body | "a node of fields has no body of its own; declare outputs to give it one: `node!((a, b) { … })`" |

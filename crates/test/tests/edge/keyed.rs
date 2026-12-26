@@ -839,9 +839,8 @@ enum ReplacedPoll {
     Suspends,
 }
 
-/// A block a keyed refresh replaces within its first poll shows nothing, as any superseded run, whether that poll
-/// returns or suspends: its node shows what it did, `before`, its error included, until the new block suspends, which it
-/// does and delivers however its creator's run ends (spec §7.3 item 4, §7.6, §8).
+/// A block a keyed refresh replaces in its first poll shows nothing, returning or suspending: the node shows `before`,
+/// error too, until the new block suspends, which delivers however its creator ends (spec §7.3 item 4, §7.6, §8).
 async fn a_block_replaced_within_its_first_poll_shows_nothing(
     before: lithia::State,
     poll: ReplacedPoll,

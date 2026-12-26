@@ -18,7 +18,7 @@ use lithia_parsing::layout::{Role, handle_type, role_of, with_option, with_type}
 use lithia_parsing::macros::{is_node_macro, node_call_at};
 use lithia_parsing::names::{module_name, nested_name, nested_shown, pascal};
 use lithia_parsing::site::{Inferred, Naming, field_call};
-use lithia_parsing::syntax::{ExitScan, YieldScan, awaits, combine, refuse_yield, regrouped, ungroup_all};
+use lithia_parsing::syntax::{ExitScan, YieldScan, await_in_own_code, combine, refuse_yield, regrouped, ungroup_all};
 
 use super::emitting::{node_token, own_token, returned_value_end, start};
 use super::full_path;
@@ -494,8 +494,7 @@ pub(super) fn expand_source_host(
     let options: &TokenStream = &chains.creation;
     // No body yields, as the derived and async forms check too (spec §4.6).
     refuse_yield(|scan: &mut YieldScan| scan.visit_block(block))?;
-    let code: Expr = Expr::Block(syn::ExprBlock { attrs: Vec::new(), label: None, block: block.clone() });
-    if let Some(at) = awaits(&code) {
+    if let Some(at) = await_in_own_code(block) {
         return Err(syn::Error::new(at, diagnostics::AWAIT_IN_A_SOURCE_BLOCK));
     }
     let mut body: syn::Block = block.clone();

@@ -1588,6 +1588,13 @@ MUTATIONS: list[Mutation] = [
         "macro", "forms_with_outputs_parse_and_expand",
     ),
     Mutation(
+        "O13", "A block run at once refused for what a macro call holds, its name or an `.await` in it (spec §4.6)",
+        "crates/macro/src/node/hosted.rs",
+        "    if let Some(at) = await_in_own_code(block) {\n",
+        "    if let Some(at) = lithia_parsing::syntax::awaits(&syn::parse_quote!(#block)) {\n",
+        "macro", "forms_with_outputs_parse_and_expand",
+    ),
+    Mutation(
         "O7", "An emit landing in whatever body is polled, not refused where another body, or a later run, carried it "
         "off (spec §3.6)",
         "crates/lithia/src/engine/run/emit.rs",
@@ -1973,8 +1980,9 @@ MUTATIONS: list[Mutation] = [
     Mutation(
         "N104", "An `.await` inside a nested closure taken for the body's, so the body is made async for it",
         "crates/parsing/src/syntax/awaits.rs",
+        "        syn::visit::visit_expr_await(self, node);\n    }\n\n"
         "    fn visit_expr_closure(&mut self, _: &'ast ExprClosure) {}\n",
-        "",
+        "        syn::visit::visit_expr_await(self, node);\n    }\n\n",
         "parsing", "a_body_awaits_where_it_awaits_itself",
     ),
     Mutation(

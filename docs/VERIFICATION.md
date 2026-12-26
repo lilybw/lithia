@@ -37,11 +37,11 @@ TLC found and how to run it. Each rule its mutation tables record is kept as cod
 `.github/scripts/tla_mutations.py`, which applies it to a copy of `docs/tla`; `extended.yml` checks that
 each still fails its own model.
 
-- Models: 107, 69 of scheduling, one of an async source's block and 37 of lifetimes, 13 of those of the counted support the engine follows
-  and the rest of the sweeps it replaced, each with its distinct states and depth in
-  `docs/tla/models/counts.tsv` and a tier. The quick tier (100 rows, the small models whole and every
-  larger one to a depth bound) takes about 16 minutes of one worker; the 69 models of the ci tier hold 8.7 million
-  states in all; `extended.yml` runs the largest, `MCCutKeyed`.
+- Models: 107, 69 of scheduling, one of an async source's block and 37 of lifetimes, 13 of those of the counted
+  support the engine follows and the rest of the sweeps it replaced, each with its distinct states and depth in
+  `docs/tla/models/counts.tsv` and a tier. The quick tier (100 rows) checks the small models whole and every
+  larger one to a depth bound; the 69 models of the ci tier hold 9.1 million states in all; `extended.yml` runs
+  the largest, `MCCutKeyed`.
 - Termination and merged steps: each model checks termination without fairness, and `Scheduling.tla` takes three
   bookkeeping steps inside the step before them; both are described in `docs/tla/README.md` (Termination without
   fairness, Merged steps).
