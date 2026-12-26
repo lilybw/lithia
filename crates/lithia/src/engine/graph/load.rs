@@ -150,7 +150,7 @@ impl AwaitedLoads {
 /// drop.
 #[must_use = "a dropped load ends once its task is woken"]
 #[derive(Default)]
-pub(crate) struct DroppedLoads(smallvec::SmallVec<[AwaitedLoad; 1]>);
+pub(crate) struct DroppedLoads(Vec<AwaitedLoad>);
 
 impl DroppedLoads {
     fn add(&mut self, load: Option<AwaitedLoad>) {
@@ -168,8 +168,12 @@ impl DroppedLoads {
         dropped
     }
 
+    #[inline]
     pub(crate) fn append(&mut self, other: DroppedLoads) {
-        self.0.extend(other.0);
+        // Most steps drop none.
+        if !other.is_empty() {
+            self.0.extend(other.0);
+        }
     }
 
     pub(crate) fn is_empty(&self) -> bool {
@@ -177,9 +181,58 @@ impl DroppedLoads {
     }
 
     /// Wakes the task of each, called with no lock held.
+    #[inline]
     pub(crate) fn wake(self) {
         for AwaitedLoad { load, .. } in self.0 {
             load.wake();
+        }
+    }
+}
+
+#[cfg(all(test, not(lithia_loom)))]
+mod tests {
+    use super::*;
+    use crate::engine::graph::ids::Bits as _;
+
+    /// Places a load for each of `owners`: those left, under way and waiting, by their order, and whether the first is
+    /// protected.
+    fn placed(owners: &[LoadOwner]) -> (usize, Option<usize>, bool) {
+        let mut slot: AwaitedLoadsSlot = None;
+        let loads: Vec<Arc<Load>> = owners.iter().map(|_: &LoadOwner| Load::new(None)).collect();
+        let mut dropped: usize = 0;
+        for (load, owner) in loads.iter().zip(owners) {
+            dropped += AwaitedLoads::place(&mut slot, load.clone(), *owner).0.len();
+        }
+        let place = |held: &AwaitedLoad| -> Option<usize> {
+            loads.iter().position(|load: &Arc<Load>| Arc::ptr_eq(load, &held.load))
+        };
+        let awaited: Box<AwaitedLoads> = slot.expect("a load was placed");
+        let waiting: Option<usize> = awaited.waiting.as_ref().and_then(place);
+        assert_eq!(dropped + 1 + usize::from(waiting.is_some()), owners.len(), "each load is held or dropped");
+        (place(&awaited.under_way).expect("one placed"), waiting, awaited.protected)
+    }
+
+    #[test]
+    fn a_reruns_load_waits_for_one_that_took_over_and_every_other_load_takes_its_place() {
+        let run = |id: u64| -> LoadOwner { LoadOwner::Run(RunId::from_bits(id)) };
+        let outside: LoadOwner = LoadOwner::Outside;
+        for (owners, left) in [
+            (&[run(1)][..], (0, None, false)),
+            (&[run(1), run(1)], (1, None, false)),
+            (&[run(1), run(2)], (1, None, true)),
+            // The newest waits, in the place of any that waited.
+            (&[run(1), run(2), run(3)], (1, Some(2), true)),
+            (&[run(1), run(2), run(3), run(4)], (1, Some(3), true)),
+            // A later emit of the run stands in for its load, and is as protected.
+            (&[run(1), run(2), run(2), run(3)], (2, Some(3), true)),
+            (&[run(1), run(2), run(3), run(3)], (1, Some(3), true)),
+            // One from outside is no rerun's, whichever it meets.
+            (&[run(1), run(2), run(3), outside], (3, None, false)),
+            (&[outside, run(1)], (1, None, false)),
+            (&[outside, run(1), run(2)], (2, None, true)),
+            (&[outside, outside], (1, None, false)),
+        ] {
+            assert_eq!(placed(owners), left, "{owners:?}");
         }
     }
 }

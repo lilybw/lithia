@@ -245,7 +245,7 @@ fn modified<K: Clone>(old: &K, f: impl FnOnce(&mut K)) -> K {
 // node's own handle's holds the node itself; a sub-graph's and a named type's hold its host-node's handle, and
 // read and write as it does, while the sub-graph keeps its own methods for its sub-nodes (spec §3.3, §3.7).
 impl<T: TraceableOrigin> NodeOf<T> {
-    /// The node's state, as a reader that reruns a child only when it changes; an output's is its host-node's.
+    /// The node's state, as a reader that reruns a child only when it changes.
     /// `node!(|count.node.state() as state| *state.get() == State::Pending)`
     #[must_use = "a reader does nothing unless it is read, depended on or polled"]
     pub fn state(&self) -> StateReader

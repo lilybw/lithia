@@ -136,7 +136,7 @@ pub trait Identified: sealed::Sealed {
 ///
 /// [spec §3.4]: https://lilybw.com/lithia/spec/#34-state-and-error
 pub trait Metadata: Readable {
-    /// The node's state, as a reader that reruns a child only when it changes; an output's is its host-node's.
+    /// The node's state, as a reader that reruns a child only when it changes.
     #[must_use = "a reader does nothing unless it is read, depended on or polled"]
     fn state(&self) -> StateReader;
     /// The node's error, its latest failure until its next success, as a reader as `state()` gives.

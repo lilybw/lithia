@@ -549,14 +549,15 @@ struct BlockThatRan<K: NodeValue, Key> {
     loads: Vec<UnstartedLoad>,
 }
 
-/// Runs a source node's block, whose emits compare and land in cells until the node exists (spec §3.6, §3.7 rule 4).
+/// Runs a source node's block, whose emits compare and land in cells until the node exists (spec §3.6, §3.7 rule 4). It is
+/// taken as a `dyn`, so that every block of one value type shares this.
 fn run_block<K: NodeValue, Key: KeyOption>(
     site: &'static Site,
     start: OwnValueStart<K>,
-    block: impl FnOnce() -> Option<K>,
+    block: &mut dyn FnMut() -> Option<K>,
     options: Options<K, Key>,
     default_comparator: PickDefaultComparator<K>,
-    outputs: impl FnOnce() -> Vec<OutputDecl>,
+    outputs: Vec<OutputDecl>,
 ) -> BlockThatRan<K, Key> {
     let mut options: Options<K, Key> = options.or_implicit(default_comparator);
     let reclaimed: Option<NodeRef> = options.keyed.given().and_then(|key: &mut KeyGiven| key.0.reclaimed.take());
@@ -566,7 +567,7 @@ fn run_block<K: NodeValue, Key: KeyOption>(
         _ => (None, true),
     };
     let own: Arc<OutputCell<K>> = Arc::new(OutputCell::new(0, start, always_emitted, options.equals.clone()));
-    let outputs: OutputCells = outputs_of(outputs());
+    let outputs: OutputCells = outputs_of(outputs);
     let emits: PolledEmits = {
         let sink: EmitCollector = EmitCollector::creation(site, outputs.clone(), Some(own.clone()));
         if let Some(last) = block() {
@@ -581,6 +582,20 @@ fn run_block<K: NodeValue, Key: KeyOption>(
     };
     let loads: Vec<UnstartedLoad> = emits.loads.into_iter().filter(awaited).collect();
     BlockThatRan { own: own.take_value(), outputs, options, reclaimed, loads }
+}
+
+/// `run_block` for a block of its own type.
+fn run_block_once<K: NodeValue, Key: KeyOption, Block: FnOnce() -> Option<K>>(
+    site: &'static Site,
+    start: OwnValueStart<K>,
+    block: Block,
+    options: Options<K, Key>,
+    default_comparator: PickDefaultComparator<K>,
+    outputs: Vec<OutputDecl>,
+) -> BlockThatRan<K, Key> {
+    let mut block: Option<Block> = Some(block);
+    let mut run_once = || -> Option<K> { block.take().and_then(|block: Block| block()) };
+    run_block(site, start, &mut run_once, options, default_comparator, outputs)
 }
 
 impl<K: NodeValue, Key: KeyOption> BlockThatRan<K, Key> {
@@ -645,7 +660,7 @@ impl AllThere {
         default_comparator: PickDefaultComparator<K>,
         outputs: impl FnOnce() -> Vec<OutputDecl>,
     ) -> SourceHandle<K> {
-        let ran: BlockThatRan<K, Key> = run_block(site, start, block, options, default_comparator, outputs);
+        let ran: BlockThatRan<K, Key> = run_block_once(site, start, block, options, default_comparator, outputs());
         let BlockThatRan { own, outputs, options, .. }: BlockThatRan<K, Key> = match ran.into_reclaimed(site) {
             Ok(reclaimed) => return reclaimed,
             Err(new) => new,
@@ -674,7 +689,7 @@ impl SomeAwaited {
         default_comparator: PickDefaultComparator<K>,
         outputs: impl FnOnce() -> Vec<OutputDecl>,
     ) -> SourceHandle<K> {
-        let ran: BlockThatRan<K, Key> = run_block(site, start, block, options, default_comparator, outputs);
+        let ran: BlockThatRan<K, Key> = run_block_once(site, start, block, options, default_comparator, outputs());
         match ran.into_reclaimed(site) {
             Ok(reclaimed) => reclaimed,
             Err(new) => source_of_block_that_awaits::<HAS_OUTPUTS, K, Key>(site, new, default_comparator),
