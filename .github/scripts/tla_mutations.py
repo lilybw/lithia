@@ -22,7 +22,7 @@ none of those names (no S56: it duplicated S42), S60-S63 the outputs table, S64-
 table, S71 the self-reflow table, S72 the seed-hold table, S73 the stamped-apart table, S74-S81 the
 flicker-suppression table, L21-L22 the TrustStarts table, L23-L31 the counted-support table (no L24 or
 L25: the fall's help they undid is gone), L32-L35 the cascade mark's, S82-S86 the emitters table,
-S90-S92 the stopped-runs table and S93-S97 the waiting-input table.
+S90-S92 the stopped-runs table and S93-S98 the waiting-input table.
 """
 
 from __future__ import annotations
@@ -656,28 +656,29 @@ MUTATIONS: list[SpecMutation] = [
         "MCWaitingReflow", "FlushNeverAwaits",
     ),
     SpecMutation(
-        "S94", "Input that waited out the poll which released settles then", "Scheduling.tla",
-        r'IF loc[p].out # "susp" \/ run[n].cx THEN {} ELSE',
-        "IF TRUE THEN {} ELSE",
+        "S94", "Input that waited out the poll which released settles with it", "Scheduling.tla",
+        r'r \in {IF WaitingSettles /\ loc[p].out = "susp" THEN', r"r \in {IF FALSE THEN",
         "MCWaiting", "FlushNeverAwaits",
     ),
     SpecMutation(
-        "S95", "Input that settled reruns the node once the body has ended", "Scheduling.tla",
-        'ELSE IF loc[p].out # "susp" THEN r.late',
-        'ELSE IF loc[p].out # "susp" THEN {}',
+        "S95", "Input that settled reruns the node as the run ends", "Scheduling.tla",
+        r"IF run[n].on /\ ~run[n].restart /\ n \notin ghost THEN SetToSeq(run[n].late) ELSE <<>>", r"<<>>",
         "MCWaitingReflow", "ReflowRan",
     ),
     SpecMutation(
-        "S96", "Input that settled reruns the node once the run has emitted, and ends its protection", "Scheduling.tla",
-        "![n].replaced = FALSE, ![n].ended",
-        "![n].ended",
-        "MCWaitingEmit", "NoAnomaly",
+        "S96", "Input that settled reruns the node once a poll of the run that emitted has released", "Scheduling.tla",
+        r"\E L \in {IF ends THEN SetToSeq({x \in s.run.late : ~x.rf}) ELSE <<>>},", r"\E L \in {<<>>},",
+        "MCWaitingEmit", "AbsorbedReleased",
     ),
     SpecMutation(
-        "S97", "An entry of a run whose body has ended waits for that end, not for another window", "Scheduling.tla",
-        r"/\ ~r.restart /\ ~r.ended",
-        r"/\ ~r.restart",
-        "MCWaitingReflow", "ReflowRan",
+        "S97", "A superseded run hands on the writers of the input that settled while it waited", "Scheduling.tla",
+        r"THEN [r.sv[e] EXCEPT !.wr = @ \cup wr]", r"THEN r.sv[e]",
+        "MCWaitingCycle", "WritersKept",
+    ),
+    SpecMutation(
+        "S98", "Input that settled reruns the node on the chain it came by", "Scheduling.tla",
+        r"[NewEntry(NoWait, l.wr, ~l.rf) EXCEPT", r"[NewEntry(NoWait, {}, ~l.rf) EXCEPT",
+        "MCWaitingCycle", "WritersKept",
     ),
     SpecMutation(
         "L10", "A rise walks from its node when support has let go of a node alive", "Lifetimes.tla",

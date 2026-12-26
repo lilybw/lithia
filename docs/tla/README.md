@@ -184,13 +184,15 @@ figures it then prints for `--record`; a TLC that stops early fails, with its ex
   names follow the state they stabilize (`MCFlickerFail`, `MCFlickerRecover`, `MCFlickerDispose`,
   `MCFlickerShutdown`, `MCFlickerPassing`).
 
-- input that waits for a run (constant `WaitingSettles`, spec §7.2, §7.3 item 4, §11.3), a rule the engine does not
-  follow yet: an entry that waits for a run which has released, a protected one or, for a reflow, any, settles its window
-  at once, unchanged, and the run keeps what it came for (`late`: the window and its writers). Entries that waited out the
-  poll that released settle after it (`T_Wait`); an entry of a run that has not released waits as before, so a join of
-  synchronous nodes stays glitch-free. Once the run has emitted, or its body has ended, it is protected no more and the
-  node is seeded again in a child window of each settled one (`T_Late`), a reflow only at the end. A run superseded first
-  hands `late` over with its windows. `FALSE` in every model but the `MCWaiting…` ones.
+- input that waits for a run (constant `WaitingSettles`, spec §7.2, §7.3 item 4, §11.3): an entry that waits for a run
+  which has released, a protected one or, for a reflow, any, settles its window at once, unchanged, and the run keeps what
+  it came for (`late`, the engine's `RunSlot::waiting_input`: the window and its writers). Entries that waited out the poll
+  that released settle in the same step (`T_Mark`); an entry of a run that has not released waits as before, so a join of
+  synchronous nodes stays glitch-free. As a poll that emitted ends the run's protection (`T_Mark`), or as the run ends
+  (`T_Fin`), that step opens an entry in a new child window of each settled one (`OpenLate`), held until the task has
+  framed the node's children and evaluates it, a reflow only at the end. A run superseded first hands `late` over with its
+  windows. The engine always does so; the constant is `FALSE` in every model but the `MCWaiting…` ones, which keeps the
+  others' states: there an entry that waits stays open until the run lets it go.
 
 The engine always takes both, so every Scheduling model sets `OneEnd = TRUE` and `CutOff = TRUE`.
 `Landing` is off in every model but `MCLanding`: under `ReadsStamped` the step that lands a value
@@ -276,6 +278,7 @@ reaches, at the same depth, every state the unmerged row reached or its twin, an
 | `RefreshRan` | When the scope's count is zero, every keyed node reclaimed with new captures has run since. |
 | `BlocksStop` | A block a write stopped has no run in flight that may still publish. |
 | `DeferAfterChanges` | A deferred function fires only once every node its batch's writes reached, as `AbsorbedReleased` counts them, has released a run started after the change. |
+| `WritersKept` | With `WaitingSettles`, a run a node starts after another reflowed it carries that writer in the window of the reflow and those that descend from it, until the node writes there itself: input that waited for a run keeps its writers whether that run ended or was superseded (§7.4). |
 | `FlushNeverAwaits` | With `WaitingSettles`, no window is open once every task is idle or suspended, but for a deferred function's scope token: `flush` waits for no async result (§11.3). |
 | `DefersRan` | When the scope's count is zero, every deferred function has run and delivered its writes. |
 | `StabilizedAtRest` | With `FlickerSuppression`, in a quiet state every node's stabilized state, which its readers and children see, is the state it holds, and no run's `Pending` is left passing: every change of a node's state is stabilized before its work ends. |
@@ -313,8 +316,9 @@ too. `CutsNeedCycles` runs on those and on every model with a body that writes o
 | `MCCreator` | A source read by a creator and by the node its run created, under two writes: the created node waits while its creator may still replace it. | 81 173 |
 | `MCCreatorFramed` | The same with the created node under `batches: WHOLE`, so the writes are framed: the creator's one-step end wakes the node it gated. | 97 563 |
 | `MCWaiting` | Three writes into an async node with a child, two deferred by the first: the last waits for a protected run. | 736 760 |
-| `MCWaitingEmit` | The same without the child, for polls that may emit: a run that suspended without an emit reruns once a later poll has emitted. | 27 760 |
-| `MCWaitingReflow` | A write into an async node defers a reflow of it, which waits for the run to end. | 47 477 |
+| `MCWaitingEmit` | The same without the child, for polls that may emit: a run that suspended without an emit reruns once a later poll has emitted. | 28 092 |
+| `MCWaitingReflow` | A write into an async node defers a reflow of it, which waits for the run to end. | 46 010 |
+| `MCWaitingCycle` | A write cycle between an async node, which writes its reader's source, and that reader, which reflows it: the reflow waits for the node's run, which ends, or a later write supersedes. | 100 843 to depth 40 |
 | `MCReflow` | A write to a source and a reflow of the async node below it: the node reruns, a run already under way is waited for, and the child sees the reflow as a change. | 220 005 |
 | `MCReflowSync` | The same with a synchronous middle node: a reflow reaching it while its run is in flight waits for that run, which ends at its first poll in one step and must start a follow-up run. | 12 135 |
 | `MCReflowBack` | A child whose body reflows its parent (Case P with a reflow): the parent reruns on the child's chain, and the child, cut, reruns once the propagation window settles. | 206 |
@@ -1116,10 +1120,11 @@ Undoing each rule of `WaitingSettles`:
 | Undone | Model | Fails |
 | --- | --- | --- |
 | Input that waits for a run which has released settles its window (S93) | `MCWaitingReflow` | `FlushNeverAwaits` |
-| Input that waited out the poll which released settles then (S94) | `MCWaiting` | `FlushNeverAwaits` |
-| Input that settled reruns the node once the body has ended (S95) | `MCWaitingReflow` | `ReflowRan` |
-| Input that settled reruns the node once the run has emitted, and ends its protection (S96) | `MCWaitingEmit` | `NoAnomaly` |
-| An entry of a run whose body has ended waits for that end, not for another window (S97) | `MCWaitingReflow` | `ReflowRan` |
+| Input that waited out the poll which released settles with it (S94) | `MCWaiting` | `FlushNeverAwaits` |
+| Input that settled reruns the node as the run ends (S95) | `MCWaitingReflow` | `ReflowRan` |
+| Input that settled reruns the node once a poll of the run that emitted has released (S96) | `MCWaitingEmit` | `AbsorbedReleased` |
+| A superseded run hands on the writers of the input that settled while it waited (S97) | `MCWaitingCycle` | `WritersKept` |
+| Input that settled reruns the node on the chain it came by (S98) | `MCWaitingCycle` | `WritersKept` |
 
 ## AsyncBlock
 
@@ -1206,8 +1211,8 @@ the small models whole and every larger one as `MODEL/D`: searched to depth D wi
 states each time. Most of these searches reach 5 to 40 thousand states in under a minute.
 
 The tables' rules are kept as code in [`.github/scripts/tla_mutations.py`](../../.github/scripts/tla_mutations.py)
-(S1–S97 but S9, whose yield is gone, and S56, which went into S42 with `MCPortsTold`, and L1–L35 but L24 and L25:
-92 of the 112 models have at least one),
+(S1–S98 but S9, whose yield is gone, and S56, which went into S42 with `MCPortsTold`, and L1–L35 but L24 and L25:
+93 of the 113 models have at least one),
 which `extended.yml` runs against their own models; `tla_mutations.py --tier quick` runs each against
 the quick tier. On 2026-12-03 every one of the first 78 failed its own model by the property its row names, and the
 quick tier caught 70. Those include all it caught before the merged steps, and, through `Progress`, the
