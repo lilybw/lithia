@@ -6,13 +6,13 @@
 use crate::captures::CaptureAnalyzer;
 use derived::{expand_derived, param_ident};
 use emitted_pieces::site;
-use hosted::{EmitScan, LowerEmit, OwnValue, bind_run, emitting_block, expand_fields, expand_source_host};
+use hosted::{EmitPlace, EmitScan, LowerEmit, OwnValue, bind_run, emitting_block, expand_fields, expand_source_host};
 use keyed::KeyArg;
 use lithia_parsing::diagnostics;
 use lithia_parsing::hosted::{DepPath, HostForm, OutputSpec};
 use lithia_parsing::input::{Form, is_internal};
 use lithia_parsing::site::{Mismatch, Naming};
-use lithia_parsing::syntax::regrouped;
+use lithia_parsing::syntax::{awaits, leaves, regrouped, ungroup_all};
 use options::{OptionChains, ResolvedOptions, resolve_options};
 use proc_macro2::{Span, TokenStream};
 use quote::{ToTokens, quote};
@@ -60,6 +60,9 @@ pub(crate) fn expand(input: NodeInput, name: NameOf, ecosystem: EcosystemAttribu
         }
         form => form,
     };
+    // A source node's value or block that awaits is an async block, though no `async` marks it (spec §3.1).
+    let awaiting: Option<syn::ExprAsync> = awaiting_block(&form)?;
+    let form: Form<'_> = awaiting.as_ref().map_or(form, Form::AsyncSource);
     let resolved: ResolvedOptions = resolve_options(&input, &form)?;
     // A leaf builds no type: its naming names its site, and checks a type its `let` names.
     let target: SubGraphTarget = match &input.hosted {
@@ -115,6 +118,30 @@ pub(crate) fn expand(input: NodeInput, name: NameOf, ecosystem: EcosystemAttribu
     Ok(hygienic(expansion))
 }
 
+/// The async block a source node's value or block that awaits stands for; an error for a value that leaves the function
+/// around `node!`, whose value stands in the node's block (spec §3.1).
+fn awaiting_block(form: &Form<'_>) -> syn::Result<Option<syn::ExprAsync>> {
+    let (code, block): (Expr, syn::Block) = match form {
+        Form::Source(value) => {
+            if let Some(at) = leaves(value) {
+                return Err(syn::Error::new(at, diagnostics::LEAVES_THE_DECLARATION));
+            }
+            let block: syn::Block = match ungroup_all(value) {
+                Expr::Block(body) if body.label.is_none() && body.attrs.is_empty() => body.block.clone(),
+                _ => syn::parse_quote!({ #value }),
+            };
+            ((*value).clone(), block)
+        }
+        Form::SourceHost(_, block) => (
+            Expr::Block(syn::ExprBlock { attrs: Vec::new(), label: None, block: (*block).clone() }),
+            (*block).clone(),
+        ),
+        _ => return Ok(None),
+    };
+    let Some(at) = awaits(&code) else { return Ok(None) };
+    Ok(Some(syn::parse_quote_spanned!(at=> async #block)))
+}
+
 /// Gives the expansion's own names mixed-site hygiene where they stand: the user's code, which
 /// cannot write them, cannot reach them either, and every use the expansion makes still does.
 fn hygienic(tokens: TokenStream) -> TokenStream {
@@ -142,12 +169,22 @@ fn typed_future(ty: Option<TokenStream>, future: TokenStream) -> TokenStream {
     }
 }
 
-/// What a body's emits may write: its node's `outputs`, and its own value, of the type `host` where one is written,
-/// unless `no_node` says why not (spec §3.6, §3.7).
+/// What a body's emits may write: its node's `outputs`, and its own value, whose type is known where it is `held`,
+/// unless `no_node` says why not; and where they stand (spec §3.6, §3.7).
 struct EmitTargets<'a> {
     outputs: Option<&'a [OutputSpec]>,
-    host: Option<&'a Type>,
+    held: bool,
     no_node: Option<&'static str>,
+    place: EmitPlace,
+}
+
+/// What lowering a body's emits found: whether it emits, whether its node's own value, and how many of its emits say
+/// whether it waits.
+#[derive(Clone, Copy, Default)]
+struct LoweredEmits {
+    any: bool,
+    node: bool,
+    waits: usize,
 }
 
 /// The error for a `key` on a node with outputs or fields.
@@ -156,29 +193,30 @@ fn key_beside_sub_nodes(key: &KeyArg) -> syn::Error {
 }
 
 /// Lowers a block body's emits, or refuses one its node does not take and a key on a node with outputs (spec §3.7);
-/// whether it emits its node's own value.
-fn lower_emits(body: &mut syn::Block, targets: &EmitTargets<'_>, key: Option<&KeyArg>) -> syn::Result<bool> {
+/// what it found.
+fn lower_emits(body: &mut syn::Block, targets: &EmitTargets<'_>, key: Option<&KeyArg>) -> syn::Result<LoweredEmits> {
     let mut expr: Expr = Expr::Block(syn::ExprBlock { attrs: Vec::new(), label: None, block: body.clone() });
-    let emits_node: bool = lower_emits_expr(&mut expr, targets, key)?;
+    let lowered: LoweredEmits = lower_emits_expr(&mut expr, targets, key)?;
     if let Expr::Block(block) = expr {
         *body = block.block;
     }
-    Ok(emits_node)
+    Ok(lowered)
 }
 
 /// `lower_emits` for an expression body.
-fn lower_emits_expr(body: &mut Expr, targets: &EmitTargets<'_>, key: Option<&KeyArg>) -> syn::Result<bool> {
-    let &EmitTargets { outputs, host, no_node }: &EmitTargets<'_> = targets;
+fn lower_emits_expr(body: &mut Expr, targets: &EmitTargets<'_>, key: Option<&KeyArg>) -> syn::Result<LoweredEmits> {
+    let &EmitTargets { outputs, held, no_node, place }: &EmitTargets<'_> = targets;
     if let (Some(_), Some(key)) = (outputs, key) {
         return Err(key_beside_sub_nodes(key));
     }
     let scan: EmitScan = EmitScan::of(body);
     // A body that emits nothing is left as it is written.
     if scan.first.is_none() {
-        return Ok(false);
+        return Ok(LoweredEmits::default());
     }
-    let mut lower: LowerEmit<'_> = LowerEmit { outputs: outputs.unwrap_or_default(), host, no_node, errors: None };
+    let mut lower: LowerEmit<'_> = LowerEmit::new(outputs.unwrap_or_default(), held, no_node, place);
     lower.visit_expr_mut(body);
+    let waits: usize = lower.waits;
     if let Some(errors) = lower.errors {
         return Err(errors);
     }
@@ -190,7 +228,7 @@ fn lower_emits_expr(body: &mut Expr, targets: &EmitTargets<'_>, key: Option<&Key
             *body = Expr::Block(syn::ExprBlock { attrs: Vec::new(), label: None, block });
         }
     }
-    Ok(scan.node)
+    Ok(LoweredEmits { any: true, node: scan.node, waits })
 }
 
 /// Records the identifiers a nested `node!` captures from the enclosing body (spec §4.2).

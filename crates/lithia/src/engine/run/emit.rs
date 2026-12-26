@@ -123,6 +123,23 @@ pub fn run_of_this_body() -> RunOfBody {
     })
 }
 
+/// Whether the body polled here is run by the call that makes its source node, before the node exists.
+pub(crate) fn in_a_creation_run() -> bool {
+    TARGETS.with(|targets: &RefCell<Vec<DirectedEmits>>| {
+        targets.borrow().last().is_some_and(|body: &DirectedEmits| matches!(body.target, EmitTarget::Creation { .. }))
+    })
+}
+
+/// Names the run of the body polled here `started_as`, for this poll: a source node's block that started in the call
+/// that made its node goes on in the node's run, and its emits name the run it started in (spec §3.6).
+pub(crate) fn polled_as(started_as: RunOfBody) {
+    TARGETS.with(|targets: &RefCell<Vec<DirectedEmits>>| {
+        if let Some(body) = targets.borrow_mut().last_mut() {
+            body.run = started_as;
+        }
+    });
+}
+
 /// Panics for an emit written in the body whose run is `written_in` that ran while `polled`, if any, was the innermost
 /// body polled here with its emits directed: it is that run's write, and no other's (spec §3.6).
 #[cold]

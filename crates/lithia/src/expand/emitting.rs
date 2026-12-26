@@ -242,7 +242,7 @@ impl AwaitsReturnedFuture {
 
 /// The derived node of a body that emits its node's value itself, a host-node where it has outputs.
 #[allow(clippy::too_many_arguments)]
-fn derived_emitting<K: NodeValue, Chroma: ChromaPart, Key: KeyOption>(
+pub(super) fn derived_emitting<K: NodeValue, Chroma: ChromaPart, Key: KeyOption>(
     site: &'static Site,
     deps: &[NodeHandle],
     captured: &Captured,
@@ -410,7 +410,7 @@ pub(super) fn returned_last<F: Future>(body: F) -> BodyGivingLastItem<F, EndsWit
 }
 
 /// `body` ending as `end` says.
-fn giving_last_item<F: Future, E: LastItem<F::Output, K>, K>(body: F, end: E) -> BodyGivingLastItem<F, E, K> {
+pub(super) fn giving_last_item<F: Future, E: LastItem<F::Output, K>, K>(body: F, end: E) -> BodyGivingLastItem<F, E, K> {
     BodyGivingLastItem { body, end, item: PhantomData }
 }
 

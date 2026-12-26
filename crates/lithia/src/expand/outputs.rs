@@ -35,6 +35,23 @@ impl<T> OutputIndex<T> {
         OutputIndex::node()
     }
 
+    /// The same output, which is at `INDEX`, lent for good, so a block that names it borrows nothing of the function around
+    /// it. `let out: &'static OutputIndex<u32> = OutputIndex::<u32>::new(1).lent::<1>();`
+    pub fn lent<const INDEX: u32>(self) -> &'static OutputIndex<T>
+    where
+        T: 'static,
+    {
+        const { &OutputIndex::new(INDEX) }
+    }
+
+    /// `lent` for the node's own value.
+    pub fn lent_node(self) -> &'static OutputIndex<T>
+    where
+        T: 'static,
+    {
+        const { &OutputIndex::node() }
+    }
+
     /// Its index among its host-node's outputs; none for a node's own value.
     pub(crate) fn index(self) -> Option<u32> {
         self.0.part_index()
@@ -95,8 +112,14 @@ pub fn emitted<T: NodeValue>(out: OutputIndex<T>, value: T) -> Emitted {
 #[doc(hidden)]
 #[track_caller]
 pub fn emit<const N: usize>(written_in: RunOfBody, emits: [Emitted; N]) {
+    emit_all(written_in, emits.into());
+}
+
+/// `emit` for values already gathered.
+#[track_caller]
+pub(crate) fn emit_all(written_in: RunOfBody, emits: Vec<Emitted>) {
     let mut own: Option<AnyValue> = None;
-    let mut outputs: Vec<Emit> = Vec::with_capacity(N);
+    let mut outputs: Vec<Emit> = Vec::with_capacity(emits.len());
     for Emitted(index, value) in emits {
         match index {
             Some(index) => outputs.push(Emit { index, value }),

@@ -20,7 +20,7 @@ use super::emitted_pieces::{
     Analysis, analyse_block, by_reference, capture_take, self_clone, session_begin, session_end,
 };
 use super::emitting::{node_token, own_token, returned_value_end};
-use super::hosted::{declarations, declarations_by_kind, out_tokens, output_sub_graph};
+use super::hosted::{EmitPlace, declarations, declarations_by_kind, out_tokens, output_sub_graph};
 use super::keyed::{KeyArg, detectors, lookup_or_create};
 use super::options::{OptionChains, ResolvedOptions};
 use super::target::{SubGraphTarget, unit_tail};
@@ -46,7 +46,8 @@ pub(super) fn expand_async_source(
     let moved: bool = block.capture.is_some();
     let mut body: syn::Block = block.block.clone();
     let no_node: Option<&'static str> = target.is_named().then(|| diagnostics::emit_of_a_unit_host(true));
-    let emits_node: bool = lower_emits(&mut body, &EmitTargets { outputs, host: None, no_node }, key)?;
+    let targets: EmitTargets<'_> = EmitTargets { outputs, held: holds.is_some(), no_node, place: EmitPlace::Async };
+    let emits_node: bool = lower_emits(&mut body, &targets, key)?.node;
     let Analysis { names, classes, self_class }: Analysis = analyse_block(&block.block);
     let probed: TokenStream = detectors(&names, self_class.is_some());
     let self_class: Option<CaptureClass> = self_class.filter(|_: &CaptureClass| !moved);

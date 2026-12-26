@@ -17,7 +17,7 @@ pub mod yields;
 
 pub use awaits::awaits;
 pub use bound_names::{imported_names, pattern_names};
-pub use exits::{ExitScan, never_completes, visit_as_code};
+pub use exits::{ExitScan, leaves, never_completes, visit_as_code};
 pub use yields::{YieldScan, refuse_yield};
 
 /// Adds `error` to those found so far, so every error is reported at once.

@@ -580,8 +580,9 @@ async fn a_nodes_type_comes_from_its_emits_its_returned_value_or_a_written_type(
         4u8,
     )
     .await;
-    // An annotation fixes a type the body leaves open.
+    // An emit's value says its type, as whether it is awaited goes by it; one emitted after it may leave it open.
     let open: DerivedHandle<u64> = node!(|n| {
+        emit { node: u64::from(*n.get()) - 1 };
         emit { node: (*n.get()).into() };
     });
     settles(&open, 7u64).await;
@@ -634,12 +635,12 @@ async fn a_type_the_emits_leave_open_is_never_fixed_by_a_body_that_returns_nothi
     let n: SourceHandle<u32> = node!(7);
     // Only the type of `log(1)` says the body returns nothing; the annotation fixes the node's.
     let wide: DerivedHandle<u64> = node!(|n| {
-        emit { node: (*n.get()).into() };
+        emit { node: u64::from(*n.get()) };
         log(1)
     });
     settles(&wide, 7u64).await;
     let awaited: DerivedHandle<u64> = node!(|n| {
-        emit { node: (*n.get()).into() };
+        emit { node: u64::from(*n.get()) };
         logged(1).await
     });
     settles(&awaited, 7u64).await;

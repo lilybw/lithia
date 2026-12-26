@@ -5,6 +5,7 @@
 
 mod api;
 mod async_bodies;
+mod awaited_emits;
 mod capture;
 mod creation;
 mod diagnostics;

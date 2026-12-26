@@ -7,11 +7,11 @@
 //! [spec §3.7]: https://lilybw.com/lithia/spec/#37-outputs-and-fields
 //! [spec §4.2]: https://lilybw.com/lithia/spec/#42-automatic-capture
 
-use proc_macro2::{TokenStream, TokenTree};
+use proc_macro2::{Span, TokenStream, TokenTree};
 use syn::visit::Visit;
 use syn::{Expr, ExprAsync, ExprClosure};
 
-use crate::macros::{KnownMacro, Matches, Select, is_node_macro, known, macro_name};
+use crate::macros::{KnownMacro, MacroArguments, Matches, Select, is_node_macro, known, macro_name};
 
 /// What counts as leaving the code a scan visits.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -122,6 +122,99 @@ impl<'ast> Visit<'ast> for ExitScan {
             self.found = true;
         }
     }
+}
+
+/// Finds where code leaves what stands around it, outside the closures, async blocks and items it holds.
+#[derive(Default)]
+struct LeavingScan {
+    /// The labels of the loops entered, `None` for one without.
+    loops: Vec<Option<String>>,
+    first: Option<Span>,
+}
+
+impl LeavingScan {
+    fn found(&mut self, at: Span) {
+        self.first = self.first.or(Some(at));
+    }
+
+    /// Notes a `break` or a `continue` at `at`, unless a loop entered takes it.
+    fn jump(&mut self, at: Span, label: Option<&syn::Lifetime>) {
+        let taken: bool = match label {
+            Some(label) => self.loops.iter().flatten().any(|entered: &String| label.ident == entered.as_str()),
+            None => !self.loops.is_empty(),
+        };
+        if !taken {
+            self.found(at);
+        }
+    }
+
+    fn deeper(&mut self, label: Option<&syn::Label>, visit: impl FnOnce(&mut LeavingScan)) {
+        self.loops.push(label.map(|label: &syn::Label| label.name.ident.to_string()));
+        visit(self);
+        self.loops.pop();
+    }
+}
+
+impl<'ast> Visit<'ast> for LeavingScan {
+    fn visit_expr_return(&mut self, node: &'ast syn::ExprReturn) {
+        self.found(node.return_token.span);
+    }
+
+    fn visit_expr_try(&mut self, node: &'ast syn::ExprTry) {
+        self.found(node.question_token.span);
+    }
+
+    fn visit_expr_break(&mut self, node: &'ast syn::ExprBreak) {
+        self.jump(node.break_token.span, node.label.as_ref());
+        syn::visit::visit_expr_break(self, node);
+    }
+
+    fn visit_expr_continue(&mut self, node: &'ast syn::ExprContinue) {
+        self.jump(node.continue_token.span, node.label.as_ref());
+    }
+
+    fn visit_expr_loop(&mut self, node: &'ast syn::ExprLoop) {
+        self.deeper(node.label.as_ref(), |scan: &mut LeavingScan| syn::visit::visit_expr_loop(scan, node));
+    }
+
+    fn visit_expr_while(&mut self, node: &'ast syn::ExprWhile) {
+        self.deeper(node.label.as_ref(), |scan: &mut LeavingScan| syn::visit::visit_expr_while(scan, node));
+    }
+
+    fn visit_expr_for_loop(&mut self, node: &'ast syn::ExprForLoop) {
+        self.deeper(node.label.as_ref(), |scan: &mut LeavingScan| syn::visit::visit_expr_for_loop(scan, node));
+    }
+
+    fn visit_expr_closure(&mut self, _: &'ast syn::ExprClosure) {}
+
+    fn visit_expr_async(&mut self, _: &'ast syn::ExprAsync) {}
+
+    fn visit_item(&mut self, _: &'ast syn::Item) {}
+
+    fn visit_macro(&mut self, mac: &'ast syn::Macro) {
+        if is_node_macro(&mac.path) || visit_as_code(mac, &mut |expr: &Expr| self.visit_expr(expr)) {
+            return;
+        }
+        match MacroArguments::read(&mac.tokens) {
+            Some(MacroArguments::Expressions(args)) => args.iter().for_each(|arg: &Expr| self.visit_expr(arg)),
+            Some(MacroArguments::Repeat(value, _, count)) => {
+                self.visit_expr(&value);
+                self.visit_expr(&count);
+            }
+            Some(MacroArguments::Statements(stmts)) => {
+                stmts.iter().for_each(|stmt: &syn::Stmt| self.visit_stmt(stmt));
+            }
+            None => {}
+        }
+    }
+}
+
+/// Where `value` leaves the code around it: a `?`, a `return`, or a `break` or a `continue` of a loop it stands in
+/// ([spec §3.1](https://lilybw.com/lithia/spec/#31-node)).
+pub fn leaves(value: &Expr) -> Option<Span> {
+    let mut scan: LeavingScan = LeavingScan::default();
+    scan.visit_expr(value);
+    scan.first
 }
 
 /// Gives `visit` each expression a `select!` or a `matches!` holds, its arms' handlers included, which run as the code

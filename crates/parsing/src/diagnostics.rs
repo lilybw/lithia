@@ -49,10 +49,9 @@ pub const YIELD_NOT_SUPPORTED: &str = "node! does not support `yield`: to publis
 pub const EMIT_OUTSIDE_A_BODY: &str =
     "`emit` writes a node's own value, `node`, and its outputs, and works only in the body of its node!";
 
-/// The message for an `.await` in a source node's block that runs as the node is made
-/// ([spec §4.6](https://lilybw.com/lithia/spec/#46-compile-errors)).
-pub const AWAIT_IN_A_SOURCE_BLOCK: &str =
-    "this block runs as its source node is made, so it cannot await; write `async { … }` for a block that awaits";
+/// The message for a `?`, `return`, `break` or `continue` in a source node's value that would leave the function around
+/// `node!` ([spec §3.1](https://lilybw.com/lithia/spec/#31-node)).
+pub const LEAVES_THE_DECLARATION: &str = "this value is the node's to compute, so nothing in it can leave the function around `node!`; compute it before: `let value = …; node!(value)`";
 
 /// The message for a `key` on a source node whose value is what its block emits
 /// ([spec §4.6](https://lilybw.com/lithia/spec/#46-compile-errors)).

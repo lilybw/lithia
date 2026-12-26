@@ -3,6 +3,7 @@
 
 //! What `node!` expansions call: node creation, keyed lookups, captures and the hidden traits (spec §4).
 
+pub(crate) mod awaited;
 pub(crate) mod capture;
 pub(crate) mod create;
 pub(crate) mod emitting;
