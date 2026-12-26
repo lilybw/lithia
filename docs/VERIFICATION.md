@@ -189,7 +189,7 @@ shows only when its test is run.
   added tokens join.
 - S1–S4, counted support: a rise's settling, a writer's marks, candidates and scoped nodes. R1–R6, its
   fences, trials that meet, a rise's walk and the cascade marks that bound it.
-- K1–K3, the wakes that end a stopped, retired or freed run, and K4–K10, K14 and K16–K19, async source blocks and
+- K1–K3, the wakes that end a stopped, retired or freed run, and K4–K10, K14 and K16–K20, async source blocks and
   cut reruns: a block a keyed refresh stopped, whose node stays `Pending`, one that started before its refresh was
   delivered, which block a write and a refresh replace, the block refused, which alone has a cut rerun (K14, K19), and
   none once the node's parents fail it (K16);

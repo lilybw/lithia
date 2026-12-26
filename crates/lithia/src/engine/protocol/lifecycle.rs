@@ -1344,10 +1344,7 @@ mod tests {
         crate::engine::protocol::propagate::rerun_cut(rerun(refused));
         assert_eq!(left_alone_by_the_next_start(&node), 0, "the refresh's block would drop its writes");
         // It has started since it was refused itself: a block runs once.
-        let entries = || -> usize { node.scheduling().lock().body_run_state().entries.values().count() };
-        let seeded: usize = entries();
-        crate::engine::protocol::propagate::rerun_cut(rerun(current()));
-        assert_eq!(entries(), seeded, "a started block was seeded again");
+        assert!(!node.refused_block_leaves_alone(current(), &cut_in), "a started block had a rerun");
         // A block refused, and not started, has its rerun.
         bring_the_next_block(&node);
         crate::engine::protocol::propagate::rerun_cut(rerun(current()));
