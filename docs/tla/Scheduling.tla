@@ -198,7 +198,7 @@ SubNodeReaders == {x[1] : x \in Reads} \cup {c \in Node : Parents[c] \cap Stabil
 RECURSIVE MaxOf(_)
 MaxOf(S) == IF S = {} THEN 0 ELSE LET x == CHOOSE y \in S : TRUE IN Max(x, MaxOf(S \ {x}))
 Newest(q, ps) == MaxOf({sver[<<q, x>>] : x \in ps})
-\* ran_at as the engine reads it: none, 0 here, for a node whose last run a parent's failure stopped.
+\* ran_at as the engine reads it: none, 0 here, once a parent's failure stops a run or prevents an owed one.
 RanAt(n) == IF stopped[n] THEN 0 ELSE ranAt[n]
 Seen(c, q, ca, si) ==
     IF Filtered(c, q) /\ ca > 0
@@ -392,7 +392,8 @@ Supersede(r) == IF r.on /\ ~r.restart THEN [r EXCEPT !.restart = TRUE, !.cx = TR
 
 \* decide (protocol/propagate.rs): a ready entry is cut, fails its node through its parents, settles
 \* unchanged, starts a run or supersedes one. A node its parents no longer fail is forced to rerun if it has
-\* no last run or a parent changed since that run started, and otherwise restored. An unchanged entry that carries a
+\* no last run or a parent changed since that run started, and otherwise restored; a failure that stops its run,
+\* or prevents a reflow or a forced rerun, leaves it none (`stopped`). An unchanged entry that carries a
 \* change absorbed by a run started after it joins that run, or the handover it left; once the run has
 \* released, the entry settles with the node's version, so its children test the change. A whole node defers its run
 \* while another entry of it waits, up to the bound. A node whose creation is not delivered yet decides
@@ -404,8 +405,8 @@ Decide(n, e, s, w) ==
     ELSE IF en.cut
     THEN Settle(n, e, s, [w EXCEPT !.hk = @ \cup {[n |-> n, e |-> e, wr |-> en.wr]}])
     ELSE IF GivesWay(n)
-    THEN Settle(n, e, [s EXCEPT !.fd = TRUE, !.ps = FALSE, !.bp = TRUE, !.st = @ \/ s.run.on, !.su = {},
-                                !.run = Supersede(@)], w)
+    THEN Settle(n, e, [s EXCEPT !.fd = TRUE, !.ps = FALSE, !.bp = TRUE, !.st = @ \/ s.run.on \/ en.fo \/ en.rf,
+                                !.su = {}, !.run = Supersede(@)], w)
     ELSE LET force == s.bp /\ (s.st \/ \E q \in Parents[n] : SeenVer(n, q) > ranAt[n])
              s0 == IF s.bp /\ ~force THEN [s EXCEPT !.fd = FALSE, !.bp = FALSE] ELSE s
              en0 == [en EXCEPT !.fo = @ \/ force]
@@ -1124,12 +1125,14 @@ T_Start(p) ==
                   /\ inh' = [inh EXCEPT ![n] = EmptyF]
                   /\ failed' = IF fails THEN [failed EXCEPT ![n] = TRUE] ELSE failed
                   /\ byPar' = IF fails THEN [byPar EXCEPT ![n] = TRUE] ELSE byPar
+                  /\ stopped' = IF fails /\ \E e \in take : s.ent[e].fo \/ s.ent[e].rf
+                                  THEN [stopped EXCEPT ![n] = TRUE] ELSE stopped
                   /\ LET w == CloseServed(n, served, WK(p)) IN rl' = [rl EXCEPT ![p] = w.rl] /\ cl' = [cl EXCEPT ![p] = w.cl]
                   /\ passing' = IF fails THEN passing \ {n} ELSE passing
                   /\ stabilized' = StabilizedNow(n, fails \/ failed[n], n \in passing')
                   /\ pc' = [pc EXCEPT ![p] = "t_fdrain"]
                   /\ suppIn' = IF fails THEN [suppIn EXCEPT ![n] = {}] ELSE suppIn
-                  /\ UNCHANGED <<run, ranAt, stopped, wdef, glitch, uw, broken, started, undecided, refreshDue, spent, loc>>
+                  /\ UNCHANGED <<run, ranAt, wdef, glitch, uw, broken, started, undecided, refreshDue, spent, loc>>
              ELSE /\ pc' = [pc EXCEPT ![p] = IF wake THEN "t_fdrain" ELSE "idle"]
                   /\ UNCHANGED <<ent, inh, run, suppIn, ranAt, failed, byPar, stopped, wdef, glitch, uw, broken, rl, cl, loc, stabilized, passing>>
                   /\ UNCHANGED <<started, undecided, refreshDue, spent>>
@@ -1843,7 +1846,8 @@ GhostsRetired == \A n \in retired : ent[n] = EmptyF /\ inh[n] = EmptyF /\ ~run[n
 \* When the scope's count is zero, every survivor of a disposal has run since.
 SurvivorsRerun == scope = 0 => \A c \in Derived \cap Live : ~byPar[c] => dueAt[c] <= ranAt[c]
 
-\* When the scope's count is zero, a node whose run a parent's failure stopped has run again, or is still failed.
+\* When the scope's count is zero, a node whose run a parent's failure stopped or prevented, the stamps not asking
+\* for it again, has run since, or is still failed.
 StoppedRunsRerun == scope = 0 => \A c \in Derived \cap Live : ~byPar[c] => ~stopped[c]
 
 \* A created node never starts a run before its creation is delivered.

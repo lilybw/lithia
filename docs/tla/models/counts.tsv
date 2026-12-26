@@ -111,7 +111,8 @@ MCOwnFeed	33343	48	ci
 MCOwnFeed/30	13752	30	quick
 MCRecover	117693	69	ci
 MCRecover/25	18491	25	quick
-MCRecoverStopped	138990	65	ci
+MCRecoverPrevented	16623	50	quick
+MCRecoverStopped	139374	65	ci
 MCRecoverStopped/24	14485	24	quick
 MCReflow	220005	60	ci
 MCReflow/25	21695	25	quick

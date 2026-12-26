@@ -37,16 +37,16 @@ TLC found and how to run it. Each rule its mutation tables record is kept as cod
 `.github/scripts/tla_mutations.py`, which applies it to a copy of `docs/tla`; `extended.yml` checks that
 each still fails its own model.
 
-- Models: 108, 70 of scheduling, one of an async source's block and 37 of lifetimes, 13 of those of the counted
+- Models: 109, 71 of scheduling, one of an async source's block and 37 of lifetimes, 13 of those of the counted
   support the engine follows and the rest of the sweeps it replaced, each with its distinct states and depth in
-  `docs/tla/models/counts.tsv` and a tier. The quick tier (101 rows) checks the small models whole and every
+  `docs/tla/models/counts.tsv` and a tier. The quick tier (102 rows) checks the small models whole and every
   larger one to a depth bound; the 70 models of the ci tier hold 9.3 million states in all; `extended.yml` runs
   the largest, `MCCutKeyed`.
 - Termination and merged steps: each model checks termination without fairness, and `Scheduling.tla` takes three
   bookkeeping steps inside the step before them; both are described in `docs/tla/README.md` (Termination without
   fairness, Merged steps).
-- Mutations: 121 rules (S1–S90 but S9 and S56, L1–L35 but L24 and L25), each failing its own model by a named
-  property but S77 and S81, two stabilizations kept as rows a model cannot catch (README, Findings); 87 of the 107 models
+- Mutations: 123 rules (S1–S92 but S9 and S56, L1–L35 but L24 and L25), each failing its own model by a named
+  property but S77 and S81, two stabilizations kept as rows a model cannot catch (README, Findings); 88 of the 108 models
   have at least one. The quick tier caught 70 of the first 78, as `docs/tla/README.md` records;
   `tla_mutations.py --tier quick` counts it anew.
 - Not modelled: no model has a node's parents fail it while a cut rerun of it is seeded, so that what the rerun
