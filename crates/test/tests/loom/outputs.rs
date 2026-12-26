@@ -203,3 +203,64 @@ fn a_write_to_an_output_read_as_it_lands_reaches_the_end_of_the_chain() {
         assert_eq!(*d.get(), 5);
     });
 }
+
+/// An output is disposed as its body emits to it and to another: the ghost takes no emit from then on, and the
+/// reader of both settles on the other's value (spec §3.7, §10.4).
+#[test]
+fn an_output_is_disposed_as_its_body_emits() {
+    check(|| {
+        let scope: ModelScope = ModelScope::new();
+        let (n, host, reader) = scope.batch(|| {
+            let n: SourceHandle<u32> = node!(1);
+            let host = node!(|n| (x: u32 { disposed: lithia::disposed::MASK }, y: u32) {
+                emit { x: *n.get() };
+                emit { y: *n.get() };
+            });
+            let reader: DerivedHandle<(u32, u32)> = node!(|host.x, host.y| (*host.x.get(), *host.y.get()));
+            (n, host, reader)
+        });
+        scope.flush();
+        scope.batch(|| n.set(2));
+        let emits: loom::thread::JoinHandle<()> = worker(1);
+        scope.batch(|| lithia::dispose(&host.x));
+        // A ghost under `MASK` shows what it held as it was disposed, so an emit that lands later shows.
+        let held: u32 = *host.x.get();
+        emits.join().unwrap();
+        while model::run_one() {}
+        scope.flush();
+        assert_eq!(*host.x.get(), held, "an emit landed in a ghost");
+        assert_eq!((*host.y.get(), *reader.get()), (2, (held, 2)));
+        assert!(model::quiet(&reader) && reader.node.state().get() == State::Ready);
+    });
+}
+
+/// A node that depends on one output, or on two, is created as the first is disposed: with nothing else it ends a ghost;
+/// with the other it lives, supported through that edge alone, and goes with its host-node (spec §10.1, §10.4).
+#[test]
+fn a_creation_races_the_disposal_of_an_output_it_depends_on() {
+    for with_another in [false, true] {
+        check(move || {
+            let scope: ModelScope = ModelScope::new();
+            let host = scope.batch(|| node!((x: u32, y: u32) {}));
+            let (x, y): (SourceHandle<u32>, SourceHandle<u32>) = (host.x.clone(), host.y.clone());
+            let creator: loom::thread::JoinHandle<ModelScope> = loom::thread::spawn(move || {
+                let there: ModelScope = ModelScope::new();
+                there.batch(|| {
+                    let _: DerivedHandle<u32> = if with_another { node!(|x, y| *y.get()) } else { node!(|x| *x.get()) };
+                });
+                drop((x, y));
+                there
+            });
+            scope.batch(|| lithia::dispose(&host.x));
+            let there: ModelScope = creator.join().unwrap();
+            scope.flush();
+            there.flush();
+            while model::run_one() {}
+            assert_eq!(there.live(), usize::from(with_another), "held by its edge to the output that is left");
+            drop(host);
+            scope.flush();
+            there.flush();
+            assert_eq!((scope.live(), there.live()), (0, 0), "an edge to the disposed output still supports it");
+        });
+    }
+}

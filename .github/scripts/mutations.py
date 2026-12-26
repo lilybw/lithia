@@ -1643,15 +1643,15 @@ MUTATIONS: list[Mutation] = [
         "            let _write: MutexGuard<'_, ()> = node.scheduling().write_lock.lock();\n"
         "            node.while_run_is_current(",
         "            node.while_run_is_current(",
-        "loom", "a_disposed_node_awaits_no_load_its_body_hands_over_meanwhile",
+        "loom", "a_disposed_node_or_output_awaits_no_load_its_body_hands_over_meanwhile",
     ),
     Mutation(
         "L3", "A load brought from outside without its node's write lock, so a node disposed meanwhile awaits "
         "it as a ghost (spec §3.6, §10.4)",
         "crates/lithia/src/engine/protocol/write.rs",
         "            let _write: MutexGuard<'_, ()> = node.scheduling().write_lock.lock();\n"
-        "            if node.visible_state()",
-        "            if node.visible_state()",
+        "            if self.visible_state()",
+        "            if self.visible_state()",
         "loom", "a_disposed_node_awaits_no_load_brought_meanwhile",
     ),
     Mutation(
@@ -2029,6 +2029,43 @@ MUTATIONS: list[Mutation] = [
         "    if !node.visible_state().holds_a_load() {\n",
         "    if true {\n",
         "edge", "a_block_dropped_while_its_value_is_first_awaited_warns",
+    ),
+    Mutation(
+        "L44", "An emit landing in an output that was disposed while its host-node's body runs on (spec §3.7, §10.5)",
+        "crates/lithia/src/engine/run/emit.rs",
+        "        !visible.is_ghost()\n            && match self.by {",
+        "        !node.visible_state().is_ghost()\n            && match self.by {",
+        "loom", "an_output_is_disposed_as_its_body_emits",
+    ),
+    Mutation(
+        "L45", "A child linked to an output as that is disposed counting on it for support, so it outlives the output "
+        "that is left it (spec §10.1, §10.4)",
+        "crates/lithia/src/engine/protocol/link.rs",
+        "                if !output_disposed {\n",
+        "                if true {\n",
+        "loom", "a_creation_races_the_disposal_of_an_output_it_depends_on",
+    ),
+    Mutation(
+        "L46", "The support an output's edges gave its readers left with them at its disposal (spec §10.4)",
+        "crates/lithia/src/engine/lifetime/support/edges.rs",
+        "    if flags & SUPPORTED != 0 {\n        add(&reader.support_edges, -1);\n",
+        "    if flags & SUPPORTED != 0 {\n        add(&reader.support_edges, 0);\n",
+        "edge", "an_effect_left_with_a_live_output_is_supported_through_it",
+    ),
+    Mutation(
+        "L47", "An output's disposal taking edges back from under a trial that walked them, which then finds a node "
+        "outside its loop unsupported (spec §10.1)",
+        "crates/lithia/src/engine/lifetime/dispose.rs",
+        "    sched.lose_edges();\n",
+        "",
+        "lib", "disposing_an_output_tells_the_trial_that_claimed_its_host_node",
+    ),
+    Mutation(
+        "L48", "A reflow of an output rerunning its host-node's body and every output's readers (spec §3.7, §7.6)",
+        "crates/lithia/src/api/free.rs",
+        "    let output: Option<SubNode> = handle.output_index.map(SubNode::part_at);\n",
+        "    let output: Option<SubNode> = handle.output_index.map(SubNode::part_at).filter(|_: &SubNode| false);\n",
+        "edge", "a_reflow_of_an_output_reruns_its_readers_alone",
     ),
     Mutation(
         "O7", "An emit landing in whatever body is polled, not refused where another body, or a later run, carried it "

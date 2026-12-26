@@ -18,6 +18,7 @@ use crate::engine::graph::ids::Stamp;
 use crate::engine::graph::node::{ChangeSender, ChangeSeq, NodeRef, TypedNodeRef, WeakNodeRef, WeakTypedNodeRef};
 use crate::engine::graph::outputs::OutputCell;
 use crate::engine::graph::place::ValueLocation;
+use crate::engine::graph::visible_state::VisibleState;
 use crate::engine::sync::AtomicBool;
 use crate::{NodeValue, Ref};
 
@@ -63,11 +64,9 @@ impl<K: NodeValue> Watched<K> {
                 .filter(|node: &TypedNodeRef<K>| !node.as_node().visible_state().is_ghost())
                 .and_then(|node: TypedNodeRef<K>| node.value().load()),
             Watched::Output(host, cell) => (|| -> Option<Ref<K>> {
-                let host: NodeRef = host.upgrade()?;
-                if host.visible_state().is_ghost() {
-                    return None;
-                }
-                cell.upgrade()?.value.load()
+                let _host: NodeRef = host.upgrade()?;
+                let cell: Arc<OutputCell<K>> = cell.upgrade()?;
+                if cell.visible_state.is_ghost() { None } else { cell.value.load() }
             })(),
             Watched::Stabilized(stabilized) => return stabilized.value(),
         };
@@ -88,10 +87,11 @@ impl<K: NodeValue> StabilizedWatch<K> {
     fn value(&mut self) -> Found<K> {
         let Some(node) = self.node.upgrade() else { return Found::End };
         let stamp: SubNode = if self.part == HandlePart::Error { SubNode::ERROR } else { SubNode::STATE };
-        let now: Stamp = node.visible_state_of(self.output).stamps.stamp(stamp);
+        let visible: &VisibleState = node.visible_state_of(self.output);
+        let now: Stamp = visible.stamps.stamp(stamp);
         if self.last == Some(now) {
             // Its disposal stabilized the state alone; a stream of the error ends with it.
-            return if node.visible_state().is_ghost() { Found::End } else { Found::Same };
+            return if visible.is_ghost() { Found::End } else { Found::Same };
         }
         self.last = Some(now);
         Found::Value((self.read)(&NodeHandle { node, output_index: self.output, part: self.part }))
@@ -105,7 +105,7 @@ impl<K: NodeValue> Changes<K> {
         let subscribe = |slot: &mut Option<ChangeSender>,
                          streamed: Option<&AtomicBool>|
          -> Option<tokio::sync::watch::Receiver<ChangeSeq>> {
-            if place.as_node().visible_state().is_ghost() {
+            if place.visible_state().is_ghost() {
                 return None;
             }
             let sender: &ChangeSender = slot.get_or_insert_with(|| tokio::sync::watch::channel(0).0);
@@ -138,7 +138,7 @@ impl<K: NodeValue> Changes<K> {
     /// A stream of the state or the error of `handle`'s node, as `read` reads it, current first (spec §3.4).
     pub(crate) fn stabilized(handle: &NodeHandle, read: fn(&NodeHandle) -> Ref<K>) -> Changes<K> {
         let receiver: Option<tokio::sync::watch::Receiver<ChangeSeq>> =
-            (!handle.node.visible_state().is_ghost()).then(|| {
+            (!handle.visible_state().is_ghost()).then(|| {
                 let mut slot: crate::engine::sync::MutexGuard<'_, Option<ChangeSender>> =
                     handle.visible_state().stamps.watchers.lock();
                 slot.get_or_insert_with(|| tokio::sync::watch::channel(0).0).subscribe()

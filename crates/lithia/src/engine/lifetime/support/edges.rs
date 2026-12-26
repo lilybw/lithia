@@ -7,10 +7,12 @@
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
 
+use crate::access::sub_nodes::SubNode;
 use crate::engine::graph::lifetime::Lifetime;
 use crate::engine::graph::node::{AnyNode, NodeRef, WeakNodeRef};
 
-use crate::engine::graph::scheduling::{LetGo, SchedulingLockGuard};
+use crate::engine::graph::scheduling::{LetGo, SchedulingLockGuard, SchedulingState};
+use crate::engine::graph::sub_nodes::SubNodesChanged;
 use crate::engine::lifetime::op::Operation;
 use crate::engine::lifetime::support::counts::{add, flags_of, settle_later};
 use crate::engine::lifetime::support::flags::{
@@ -45,6 +47,28 @@ pub(crate) fn count_creation_edge(node: &Lifetime, creator: &Lifetime) {
     }
     if flags & DOWNSTREAM_OF_TARGET != 0 {
         node.support_flags.fetch_or(DOWNSTREAM_OF_TARGET | DOWNSTREAM_OF_TARGET_DONE, Ordering::SeqCst);
+    }
+}
+
+/// The children `node`'s flags count on, once per edge; an edge to a disposed output counts nothing (spec §10.4).
+pub(super) fn counted_children(node: &dyn AnyNode, sched: &mut SchedulingState) -> impl Iterator<Item = NodeRef> {
+    sched
+        .readers(&SubNodesChanged::Every)
+        .into_iter()
+        .filter(|(_, sub_node): &(NodeRef, SubNode)| !node.is_of_a_disposed_output(*sub_node))
+        .map(|(child, _): (NodeRef, SubNode)| child)
+}
+
+/// Takes back what `node`'s flags count on `reader`, one edge of its to an output being disposed, under `node`'s
+/// scheduling lock.
+pub(crate) fn output_edge_lost(node: &dyn AnyNode, reader: &Lifetime) {
+    let flags: u32 = flags_of(node.lifetime());
+    if flags & SUPPORTED != 0 {
+        add(&reader.support_edges, -1);
+        crate::engine::lifetime::op::count_falls(1);
+    }
+    if flags & BLOCKS != 0 {
+        add(&reader.blocking_parents, -1);
     }
 }
 

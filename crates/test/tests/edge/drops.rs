@@ -298,7 +298,7 @@ fn a_disposed_host_nodes_output_comparator_drops_on_its_nodes_runtime() {
     let host = rt.block_on(async {
         let host = node!((out { init: 1u32, equals: owning(SpawnsOnDrop(seen.clone())) }) {});
         lithia::flush().await;
-        lithia::dispose(&host.out);
+        lithia::dispose(&host);
         host
     });
     drop(host);

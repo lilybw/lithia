@@ -75,6 +75,15 @@ fn with_worker(f: impl FnOnce()) {
     worker.join().unwrap();
 }
 
+/// Polls `polls` tasks on a thread of its own, as a worker does.
+fn worker(polls: u32) -> loom::thread::JoinHandle<()> {
+    loom::thread::spawn(move || {
+        for _ in 0..polls {
+            let _: bool = model::run_one();
+        }
+    })
+}
+
 /// Spins until `flag` is set, letting loom schedule other threads.
 fn wait_for(flag: &AtomicBool) {
     while !flag.load(Ordering::SeqCst) {

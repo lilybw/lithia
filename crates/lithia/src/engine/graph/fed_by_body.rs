@@ -6,10 +6,12 @@
 
 use std::sync::Arc;
 
+use crate::access::sub_nodes::SubNode;
 use crate::engine::graph::ids::{RunId, Stamp};
 use crate::engine::graph::load::DroppedLoads;
-use crate::engine::graph::node::AnyNode;
+use crate::engine::graph::node::{AnyNode, NodeRef};
 use crate::engine::graph::outputs::AnyOutput;
+use crate::engine::graph::parts::Edge;
 use crate::engine::graph::visible_state::{VisibleState, phase};
 use crate::{Failure, Site};
 
@@ -25,6 +27,19 @@ impl dyn AnyNode {
         output
             .and_then(|index: u32| self.outputs().get(index as usize))
             .map_or(self.visible_state(), |cell: &Arc<dyn AnyOutput>| cell.visible_state())
+    }
+
+    /// Whether `sub_node` is an output's that was disposed: no edge to it supports or frees a child (spec §10.4).
+    pub(crate) fn is_of_a_disposed_output(&self, sub_node: SubNode) -> bool {
+        sub_node.output().is_some_and(|index: u32| self.visible_state_of(Some(index)).is_ghost())
+    }
+
+    /// Whether the node depends on something of its parent `parent` that is not disposed (spec §10.4).
+    pub(crate) fn depends_on_a_live_part_of(&self, parent: &NodeRef) -> bool {
+        !parent.visible_state().is_ghost()
+            && self.edges().iter().any(|edge: &Edge| {
+                edge.parent == parent.identity().id && !parent.is_of_a_disposed_output(edge.sub_node)
+            })
     }
 
     /// The site of the output at `output`, or the node's (spec §4.3).

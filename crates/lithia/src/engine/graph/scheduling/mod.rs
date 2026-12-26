@@ -327,7 +327,7 @@ impl SchedulingState {
             return LetGo(from..from);
         }
         if !creations.generation.is_empty() {
-            self.lose_creations();
+            self.lose_edges();
         }
         let creations: &mut CreatorState = self.creations_mut();
         // Undecided until the release lands: a run of theirs must not start in between.
@@ -345,7 +345,7 @@ impl SchedulingState {
 
     /// Releases everything the node's runs hold into `out`, all of it let go of: generation, keyed nodes and holdover.
     pub(crate) fn release_all(&mut self, out: &mut Vec<NodeRef>) -> LetGo {
-        self.lose_creations();
+        self.lose_edges();
         let from: usize = out.len();
         if let Some(creations) = self.creations.as_deref_mut() {
             out.append(&mut creations.generation);
@@ -366,14 +366,15 @@ impl SchedulingState {
     pub(crate) fn drain_holdover(&mut self, out: &mut Vec<NodeRef>) -> LetGo {
         let from: usize = out.len();
         if self.creations.as_deref().is_some_and(|creations: &CreatorState| !creations.holdover.is_empty()) {
-            self.lose_creations();
+            self.lose_edges();
             self.creations_mut().holdover.drain_into(out);
         }
         LetGo(from..out.len())
     }
 
-    /// Records that creation edges go: a trial that claimed this node may have counted them (spec §10.1).
-    pub(crate) fn lose_creations(&self) {
+    /// Records that edges to creations or to an output's readers go: a trial that claimed this node may have counted
+    /// them (spec §10.1).
+    pub(crate) fn lose_edges(&self) {
         if let Some(trial) = &self.claim {
             trial.lost_edges();
         }
@@ -382,7 +383,7 @@ impl SchedulingState {
     /// Removes one held node, wherever it is held, and lets go of it.
     #[must_use = "a creation let go of takes back its edge under its creator's lock"]
     pub(crate) fn remove_creation(&mut self, id: NodeId) -> Option<NodeRef> {
-        self.lose_creations();
+        self.lose_edges();
         let creations: &mut CreatorState = self.creations.as_deref_mut()?;
         match creations.generation.iter().position(|member: &NodeRef| member.identity().id == id) {
             Some(at) => Some(creations.generation.swap_remove(at)),

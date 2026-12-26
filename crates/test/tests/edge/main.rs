@@ -20,6 +20,7 @@ mod lifetime;
 mod loads;
 mod node_field;
 mod output_cells;
+mod output_lifetime;
 mod outputs;
 mod own_value;
 mod propagation;

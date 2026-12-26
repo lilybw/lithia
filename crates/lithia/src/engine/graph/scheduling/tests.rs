@@ -373,12 +373,12 @@ fn a_generation_released_takes_its_creation_edges_back_and_tells_a_trial() {
 #[test]
 fn losing_creations_tells_the_trial_that_claimed_the_node_and_no_other() {
     let mut sched: Box<SchedulingState> = new_sched();
-    sched.lose_creations();
+    sched.lose_edges();
     let trial: Arc<crate::engine::lifetime::support::trial::Trial> =
         crate::engine::lifetime::support::trial::Trial::fresh();
     sched.claim = Some(trial.clone());
     assert!(!trial.is_dirty());
-    sched.lose_creations();
+    sched.lose_edges();
     assert!(trial.is_dirty());
 }
 

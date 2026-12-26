@@ -111,11 +111,14 @@ fn link_entries(node: &NodeRef, parents: &[&NodeRef]) -> bool {
         let windows: PropagationWindows = {
             let mut parent_guard: SchedulingLockGuard<'_> = parent.scheduling().lock();
             let parent_sched: &mut SchedulingState = &mut parent_guard;
-            all_closed &= parent_sched.disposed;
             for edge in to_parent {
                 parent_sched.subscribers.insert(node.identity().id, edge.sub_node, weak.clone());
+                let output_disposed: bool = parent.is_of_a_disposed_output(edge.sub_node);
+                all_closed &= parent_sched.disposed || output_disposed;
+                if !output_disposed {
+                    crate::engine::lifetime::support::edges::count_parent_edge(node.lifetime(), parent.lifetime());
+                }
             }
-            crate::engine::lifetime::support::edges::count_parent_edge(node.lifetime(), parent.lifetime());
             // An uncounted obligation releases this node anyway; the write's wave is framed again.
             // A plain source parent has no run state: no entry, run or handover to reach this node through.
             let mut list: PropagationWindows = PropagationWindows::new();

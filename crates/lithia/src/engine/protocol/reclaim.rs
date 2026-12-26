@@ -95,7 +95,7 @@ pub(crate) fn unclaim(node: &NodeRef) {
     let creator: Option<NodeRef> = creator();
     let released: Option<NodeRef> = creator.as_ref().and_then(|creator: &NodeRef| {
         let mut guard: SchedulingLockGuard<'_> = creator.scheduling().lock();
-        guard.lose_creations();
+        guard.lose_edges();
         let removed: Option<NodeRef> = guard
             .creations
             .as_deref_mut()

@@ -14,15 +14,6 @@ async fn later(value: u32) -> u32 {
     value
 }
 
-/// Polls `polls` tasks on a thread of its own, as a worker does.
-fn worker(polls: u32) -> loom::thread::JoinHandle<()> {
-    loom::thread::spawn(move || {
-        for _ in 0..polls {
-            let _: bool = model::run_one();
-        }
-    })
-}
-
 fn state(node: &SourceHandle<u32>) -> State {
     *node.node.state().get()
 }
@@ -242,29 +233,39 @@ fn a_disposal_drops_the_loads_of_a_block_as_its_run_starts() {
     }
 }
 
-/// A node is disposed as its body hands a load over: the load is refused, or dropped with the node, which awaits nothing
-/// as a ghost. Derived, so no block is held in place meanwhile.
+/// A node, or its output alone, is disposed as its body hands a load over: the load is refused, or dropped with the
+/// ghost, which awaits nothing. Derived, so no block is held in place meanwhile.
 #[test]
-fn a_disposed_node_awaits_no_load_its_body_hands_over_meanwhile() {
-    check(|| {
-        let scope: ModelScope = ModelScope::new();
-        let (_n, a): (SourceHandle<u32>, DerivedHandle<u32>) = scope.batch(|| {
-            let n: SourceHandle<u32> = node!(1);
-            let host = node!(async |n| (a: u32) {
-                let _ = n.get();
-                SuspendOnce(false).await;
-                emit { a: std::future::pending() };
-            });
-            (n, host.a.clone())
+fn a_disposed_node_or_output_awaits_no_load_its_body_hands_over_meanwhile() {
+    for output_alone in [false, true] {
+        check(move || hand_a_load_to_a_ghost(output_alone));
+    }
+}
+
+fn hand_a_load_to_a_ghost(output_alone: bool) {
+    let scope: ModelScope = ModelScope::new();
+    let (_n, host) = scope.batch(|| {
+        let n: SourceHandle<u32> = node!(1);
+        let host = node!(async |n| (a: u32) {
+            let _ = n.get();
+            SuspendOnce(false).await;
+            emit { a: std::future::pending() };
         });
-        assert!(model::run_one(), "the body's first poll");
-        let hands: loom::thread::JoinHandle<()> = worker(1);
-        scope.batch(|| lithia::dispose(&a));
-        hands.join().unwrap();
-        while model::run_one() {}
-        scope.flush();
-        assert!(model::quiet(&a), "a ghost awaits a load");
+        (n, host)
     });
+    assert!(model::run_one(), "the body's first poll");
+    let hands: loom::thread::JoinHandle<()> = worker(1);
+    scope.batch(|| {
+        if output_alone {
+            lithia::dispose(&host.a);
+        } else {
+            lithia::dispose(&host);
+        }
+    });
+    hands.join().unwrap();
+    while model::run_one() {}
+    scope.flush();
+    assert!(model::quiet(&host.a), "a ghost awaits a load");
 }
 
 /// The same for a load brought from outside, which finds the node disposed or is dropped with it.

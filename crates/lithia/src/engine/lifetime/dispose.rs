@@ -6,66 +6,119 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
+use crate::access::sub_nodes::SubNode;
 use crate::engine::context;
-use crate::engine::graph::ids::NodeId;
-use crate::engine::graph::node::{ChangeSender, NodeRef, WeakNodeRef};
-use crate::engine::graph::scheduling::{LetGo, SchedulingLockGuard};
+use crate::engine::graph::ids::{NodeId, Stamp};
+use crate::engine::graph::node::{ChangeSender, NodeRef, Parents, WeakNodeRef};
+use crate::engine::graph::outputs::AnyOutput;
+use crate::engine::graph::scheduling::{LetGo, SchedulingLockGuard, SchedulingState};
+use crate::engine::graph::sub_nodes::SubNodesChanged;
 use crate::engine::graph::visible_state::phase;
+use crate::engine::lifetime::op::{self, Operation};
 use crate::engine::lifetime::support;
 use crate::engine::lifetime::teardown::detach;
 use crate::engine::protocol;
 use crate::engine::protocol::batch;
 use crate::engine::sync::MutexGuard;
 
-/// Frees `root` and every descendant with no live parent outside the freed branch.
+/// Disposes the node `host`, or its output at `output` alone, and frees every descendant with no live parent left.
 #[track_caller]
-pub(crate) fn dispose(root: &NodeRef) {
+pub(crate) fn dispose(host: &NodeRef, output: Option<u32>) {
     context::assert_not_in_closure("lithia::dispose");
-    dispose_unchecked(root);
+    match output {
+        None => dispose_unchecked(host),
+        Some(index) => dispose_output(host, index),
+    }
 }
 
-/// `dispose`, also from inside a closure: for a new node whose parents are all ghosts.
+/// `dispose` of a node, also from inside a closure: for a new node whose parents are all ghosts.
 pub(crate) fn dispose_unchecked(root: &NodeRef) {
     if root.visible_state().is_ghost() {
         return;
     }
-    let _op: crate::engine::lifetime::op::Operation = crate::engine::lifetime::op::enter();
+    let _op: Operation = op::enter();
+    free_below(Some(root), Vec::new());
+}
 
+/// Disposes one output of `host`, whose body goes on: what it emits there is dropped (spec §3.7, §10.4).
+fn dispose_output(host: &NodeRef, index: u32) {
+    let _op: Operation = op::enter();
+    let output: &Arc<dyn AnyOutput> = &host.outputs()[index as usize];
+    let readers: Vec<NodeRef> = {
+        let _write: MutexGuard<'_, ()> = host.scheduling().write_lock.lock();
+        let mut sched: SchedulingLockGuard<'_> = host.scheduling().lock();
+        if output.visible_state().is_ghost() {
+            return;
+        }
+        let readers: Vec<NodeRef> = close_output(host, &mut sched, index);
+        // With the lock still held: a child linked later finds the output closed, and what it shows as a ghost.
+        let _: Stamp = output.visible_state().stabilize(output.disposed().0);
+        readers
+    };
+    for reader in &readers {
+        support::counts::settle_later(reader.clone(), true);
+    }
+    output.visible_state().drop_every_load().wake();
+    // Its state's streams give the ghost's state before they end (spec §3.4).
+    output.visible_state().stamps.wake();
+    output.release(false, host.identity().runtime());
+    free_below(None, readers);
+}
+
+/// Makes the output at `index` a ghost, which supports nothing, under its host-node's write and scheduling locks: no
+/// write or emit lands in it afterwards. Its readers, once per edge, to settle once the locks are released.
+fn close_output(host: &NodeRef, sched: &mut SchedulingState, index: u32) -> Vec<NodeRef> {
+    // Before the counts change: a trial that read the edges and not yet the counts walks again.
+    sched.lose_edges();
+    let readers: Vec<NodeRef> = sched
+        .readers(&SubNodesChanged::Every)
+        .into_iter()
+        .filter(|(_, sub_node): &(NodeRef, SubNode)| sub_node.output() == Some(index))
+        .map(|(reader, _): (NodeRef, SubNode)| reader)
+        .collect();
+    for reader in &readers {
+        support::edges::output_edge_lost(host.as_node(), reader.lifetime());
+    }
+    host.visible_state_of(Some(index)).transition(phase::GHOST, phase::PENDING);
+    readers
+}
+
+/// Frees `root`, if any, and every node below it, or below `readers`, those of a disposed output, that depends on
+/// nothing else that is live; the others that lost a parent rerun.
+fn free_below(root: Option<&NodeRef>, readers: Vec<NodeRef>) {
     // Every descendant, in NodeId order, which is topological.
     let mut closure: BTreeMap<NodeId, NodeRef> = BTreeMap::new();
-    let mut stack: Vec<NodeRef> = vec![root.clone()];
-    while let Some(node) = stack.pop() {
-        for child in node.scheduling().subscribers() {
-            let id: NodeId = child.identity().id;
-            if let std::collections::btree_map::Entry::Vacant(slot) = closure.entry(id) {
-                slot.insert(child.clone());
-                stack.push(child);
-            }
+    let lost_an_output: BTreeSet<NodeId> = readers.iter().map(|reader: &NodeRef| reader.identity().id).collect();
+    let mut found: Vec<NodeRef> = readers;
+    if let Some(root) = root {
+        found.extend(root.scheduling().subscribers());
+    }
+    while let Some(child) = found.pop() {
+        if let std::collections::btree_map::Entry::Vacant(slot) = closure.entry(child.identity().id) {
+            found.extend(child.scheduling().subscribers());
+            slot.insert(child);
         }
     }
 
-    let mut freed: Vec<NodeRef> = vec![root.clone()];
-    let mut freed_ids: BTreeSet<NodeId> = BTreeSet::from([root.identity().id]);
+    let mut freed: Vec<NodeRef> = root.cloned().into_iter().collect();
+    let mut freed_ids: BTreeSet<NodeId> = freed.iter().map(|node: &NodeRef| node.identity().id).collect();
     let mut survivors: Vec<NodeRef> = Vec::new();
     for (id, node) in &closure {
         if node.visible_state().is_ghost() {
             continue;
         }
-        let all_freed: bool =
-            node.parent_ids().all(|parent: NodeId| freed_ids.contains(&parent) || is_ghost_parent(node, parent));
-        if all_freed {
+        if has_no_live_parent(node, &freed_ids) {
             freed_ids.insert(*id);
             freed.push(node.clone());
         } else {
             survivors.push(node.clone());
         }
     }
-    survivors.retain(|node: &NodeRef| !freed_ids.contains(&node.identity().id));
 
     for node in &freed {
         mark_ghost(node);
         // A ghost supports nothing: its children, targets and creations lose its edges (spec §10.4).
-        crate::engine::lifetime::support::counts::settle_later(node.clone(), false);
+        support::counts::settle_later(node.clone(), false);
     }
     // Children linked after the walk but before their parent closed are handled here, as the
     // walk would have; a child linked later finds the parent closed and handles itself.
@@ -78,13 +131,15 @@ pub(crate) fn dispose_unchecked(root: &NodeRef) {
             }
         }
     }
-    let (orphans, late): (Vec<NodeRef>, Vec<NodeRef>) = late.into_iter().partition(|node: &NodeRef| {
-        node.parent_ids().all(|parent: NodeId| freed_ids.contains(&parent) || is_ghost_parent(node, parent))
-    });
+    let (orphans, late): (Vec<NodeRef>, Vec<NodeRef>) =
+        late.into_iter().partition(|node: &NodeRef| has_no_live_parent(node, &freed_ids));
     survivors.extend(late);
     let reruns: Vec<WeakNodeRef> = survivors
         .iter()
-        .filter(|node: &&NodeRef| node.parent_ids().any(|parent: NodeId| freed_ids.contains(&parent)))
+        .filter(|node: &&NodeRef| {
+            lost_an_output.contains(&node.identity().id)
+                || node.parent_ids().any(|parent: NodeId| freed_ids.contains(&parent))
+        })
         .map(Arc::downgrade)
         .collect();
     drop(closure);
@@ -96,21 +151,34 @@ pub(crate) fn dispose_unchecked(root: &NodeRef) {
     }
 }
 
-fn is_ghost_parent(node: &NodeRef, parent: NodeId) -> bool {
-    let Some(parents) = node.lock_parents() else {
-        return false;
-    };
-    parents
-        .as_ref()
-        .and_then(|list: &Vec<NodeRef>| list.iter().find(|p: &&NodeRef| p.identity().id == parent))
-        .is_some_and(|p: &NodeRef| p.visible_state().is_ghost())
+/// Whether every parent of `node` is in `freed`, or a ghost as far as the node depends on it.
+fn has_no_live_parent(node: &NodeRef, freed: &BTreeSet<NodeId>) -> bool {
+    node.lock_parents().is_some_and(|parents: MutexGuard<'_, Option<Parents>>| {
+        parents.as_ref().is_some_and(|list: &Parents| {
+            list.iter().all(|parent: &NodeRef| {
+                freed.contains(&parent.identity().id) || !node.depends_on_a_live_part_of(parent)
+            })
+        })
+    })
 }
 
 /// Enters `Ghost`, its outputs with it, under the write lock, so no write can land afterwards.
 fn mark_ghost(node: &NodeRef) {
-    let _write: MutexGuard<'_, ()> = node.scheduling().write_lock.lock();
-    for visible in node.every_visible_state() {
-        visible.transition(phase::GHOST, phase::PENDING);
+    let mut readers: Vec<NodeRef> = Vec::new();
+    {
+        let _write: MutexGuard<'_, ()> = node.scheduling().write_lock.lock();
+        if !node.outputs().is_empty() {
+            let mut sched: SchedulingLockGuard<'_> = node.scheduling().lock();
+            for (index, output) in (0u32..).zip(node.outputs()) {
+                if !output.visible_state().is_ghost() {
+                    readers.append(&mut close_output(node, &mut sched, index));
+                }
+            }
+        }
+        node.visible_state().transition(phase::GHOST, phase::PENDING);
+    }
+    for reader in readers {
+        support::counts::settle_later(reader, true);
     }
 }
 
@@ -145,23 +213,42 @@ fn teardown(node: &NodeRef) -> Vec<NodeRef> {
 #[cfg(all(test, not(lithia_loom)))]
 mod tests {
     use super::*;
-    use crate::engine::fixtures::{reader_with, source};
+    use crate::api::handle::SourceHandle;
+    use crate::api::options::{Options, Policies};
+    use crate::engine::fixtures::{SITE, reader_with, source};
+    use crate::engine::lifetime::support::trial::Trial;
+    use crate::expand::hosts::source_host;
+    use crate::expand::options::DefaultComparator;
+    use crate::expand::outputs::{OutputDecl, OutputIndex, output_decl};
 
     #[test]
-    fn a_ghost_parent_is_found_among_a_nodes_parents_by_its_id() {
-        let input: crate::api::handle::SourceHandle<u32> = source();
-        let other: crate::api::handle::SourceHandle<u32> = source();
+    fn a_node_has_no_live_parent_once_each_is_a_ghost_or_being_freed() {
+        let input: SourceHandle<u32> = source();
         let (reader, _runtime): (crate::api::handle::DerivedHandle<u32>, tokio::runtime::Runtime) =
             reader_with(&input, crate::api::options::resilience::COMPLETE);
         let (parent, child): (NodeRef, NodeRef) = (input.node.erased(), reader.node.erased());
-        let stranger: NodeRef = other.node.erased();
-        let (parent_id, stranger_id): (NodeId, NodeId) = (parent.identity().id, stranger.identity().id);
-        assert!(!is_ghost_parent(&child, parent_id), "a live parent");
-        assert!(!is_ghost_parent(&child, stranger_id), "no parent at all");
-        stranger.visible_state().phase.fetch_or(phase::GHOST, std::sync::atomic::Ordering::SeqCst);
-        assert!(!is_ghost_parent(&child, stranger_id), "a ghost that is no parent of it");
+        let none: BTreeSet<NodeId> = BTreeSet::new();
+        assert!(!has_no_live_parent(&child, &none), "a live parent");
+        assert!(!has_no_live_parent(&child, &BTreeSet::from([child.identity().id])), "a freed node that is no parent");
+        assert!(has_no_live_parent(&child, &BTreeSet::from([parent.identity().id])), "a parent being freed");
+        assert!(!has_no_live_parent(&parent, &none), "a node that has no parents loses none");
         parent.visible_state().phase.fetch_or(phase::GHOST, std::sync::atomic::Ordering::SeqCst);
-        assert!(is_ghost_parent(&child, parent_id), "a ghost parent");
-        assert!(!is_ghost_parent(&parent, parent_id), "a node with no parents");
+        assert!(has_no_live_parent(&child, &none), "a ghost parent");
+    }
+    #[test]
+    fn disposing_an_output_tells_the_trial_that_claimed_its_host_node() {
+        let output = || -> Vec<OutputDecl> {
+            let out: OutputIndex<u32> = OutputIndex::new(0);
+            let own: Options<u32> = Options::new(Policies::new());
+            vec![output_decl(&SITE, out, Some(0), true, own, |_: DefaultComparator<u32>| None)]
+        };
+        let own: Options<()> = Options::new(Policies::new());
+        let host: SourceHandle<()> = source_host(&SITE, || (), own, |_: DefaultComparator<()>| None, output);
+        let erased: NodeRef = host.node.erased();
+        let trial: Arc<Trial> = Trial::fresh();
+        erased.scheduling().lock().claim = Some(trial.clone());
+        dispose(&erased, Some(0));
+        erased.scheduling().lock().claim = None;
+        assert!(trial.is_dirty(), "the trial may have counted the edges of the output's readers");
     }
 }

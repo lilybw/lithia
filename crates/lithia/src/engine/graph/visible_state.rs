@@ -221,9 +221,9 @@ impl VisibleState {
         if AwaitedLoads::are_of_the_body(&awaited) { self.let_go(&mut awaited) } else { DroppedLoads::default() }
     }
 
-    /// Whether it is `Failed`, and awaits no load of the body that feeds it, which would end that.
+    /// Whether it is `Failed`, and awaits no load of the body that feeds it, which would end that; a ghost fails no more.
     pub(crate) fn is_failed_for_good(&self) -> bool {
-        self.phase() & phase::FAILED != 0 && !AwaitedLoads::are_of_the_body(&self.awaited.lock())
+        self.is_ghost() || self.phase() & phase::FAILED != 0 && !AwaitedLoads::are_of_the_body(&self.awaited.lock())
     }
 
     /// Lets go of every load the node awaits; its phase is the caller's to change.
@@ -291,8 +291,11 @@ impl VisibleState {
         });
     }
 
-    /// Records a failure as the node's error and enters `Failed`.
+    /// Records a failure as the node's error and enters `Failed`; a ghost shows what its `disposed` option says instead.
     pub(crate) fn fail(&self, failure: impl Into<Arc<Failure>>) {
+        if self.is_ghost() {
+            return;
+        }
         self.set_error(failure.into(), phase::FAILED, phase::PENDING | phase::STABILIZED_PENDING);
     }
 
@@ -425,20 +428,19 @@ mod tests {
     fn failing_sets_the_failure_and_the_error_and_ends_the_pending() {
         let node: SourceHandle<u32> = source();
         let erased: NodeRef = node.node.erased();
-        for before in [0, PENDING | STABILIZED_PENDING, PENDING, GHOST | PENDING] {
+        for before in [0, PENDING | STABILIZED_PENDING, PENDING] {
             put(erased.visible_state(), before, false);
             erased.visible_state().fail(Failure::new("first", SITE));
-            assert_eq!(
-                seen(erased.visible_state()),
-                ((before & GHOST) | FAILED | ERRORED, true),
-                "from phase {before}"
-            );
+            assert_eq!(seen(erased.visible_state()), (FAILED | ERRORED, true), "from phase {before}");
             erased.visible_state().fail(Failure::new("second", SITE));
             assert_eq!(
                 erased.visible_state().error().map(|failure: Arc<Failure>| failure.message.clone()).as_deref(),
                 Some("second")
             );
         }
+        put(erased.visible_state(), GHOST, false);
+        erased.visible_state().fail(Failure::new("third", SITE));
+        assert_eq!(seen(erased.visible_state()), (GHOST, false), "a ghost shows no failure of a run");
         put(erased.visible_state(), 0, false);
     }
 

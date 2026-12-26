@@ -6,17 +6,19 @@
 use std::future::Future;
 use std::panic::{AssertUnwindSafe, catch_unwind, resume_unwind};
 use std::sync::Arc;
-use std::sync::atomic::Ordering;
 
 use tokio::runtime::Handle;
 
+use crate::access::sub_nodes::SubNode;
 use crate::api::handle::NodeHandle;
 use crate::api::task;
 use crate::engine::context::{self, BatchTarget, Frame};
-use crate::engine::graph::ids::{self, Stamp};
+use crate::engine::graph::ids::Stamp;
+use crate::engine::graph::landing::stamp_version;
 use crate::engine::graph::propagation_window::PropagationWindows;
 use crate::engine::graph::scope;
 use crate::engine::graph::scope::{Scope, ScopeToken};
+use crate::engine::graph::sub_nodes::SubNodesChanged;
 use crate::engine::protocol::batch::{self, Batch, Deferred};
 use crate::engine::sync::MutexGuard;
 use crate::{Dispose, DisposedError, JoinHandle, Reflow, engine::lifetime::dispose as disposal, engine::protocol};
@@ -43,7 +45,7 @@ pub async fn flush() {
 }
 
 /// Raises the node's version and reruns it after any run in flight; its children rerun even on an equal value.
-/// `lithia::reflow(&doubled);` from the node's own body reruns only its children.
+/// `lithia::reflow(&doubled);` from the node's own body, or of an output, reruns only the children.
 #[track_caller]
 pub fn reflow<N: Reflow>(node: &N) {
     let handle: NodeHandle = node.__lithia_reflow_node();
@@ -60,33 +62,35 @@ pub fn try_reflow<N: Reflow>(node: &N) -> Result<(), DisposedError> {
     let handle: NodeHandle = node.__lithia_reflow_node();
     if context::suppressed(handle.node.identity().id) {
         // A cut writer's rerun: it reflowed this node already in the propagation window it was cut in.
-        return if handle.node.visible_state().is_ghost() { Err(DisposedError) } else { Ok(()) };
+        return if handle.visible_state().is_ghost() { Err(DisposedError) } else { Ok(()) };
     }
+    let output: Option<SubNode> = handle.output_index.map(SubNode::part_at);
     let stamp: Stamp = {
         let _write: MutexGuard<'_, ()> = handle.node.scheduling().write_lock.lock();
-        if handle.node.visible_state().is_ghost() {
+        if handle.visible_state().is_ghost() {
             return Err(DisposedError);
         }
-        let stamp: Stamp = ids::next_stamp();
-        debug_assert!(
-            stamp > handle.node.visible_state().version.load(Ordering::Relaxed),
-            "lithia: a node's version went back"
-        );
-        // A reflow changes every value, so each child reruns whichever it reads (spec §7.6, Reflow).
-        handle.node.stamp_every_value(stamp);
-        handle.node.visible_state().version.store(stamp, Ordering::Release);
-        stamp
+        // A reflow changes every value, so each child reruns whichever it reads; one of an output, that output's
+        // (spec §7.6, Reflow).
+        match output {
+            Some(output) => stamp_version(handle.node.as_node(), &[output]),
+            None => stamp_version(handle.node.as_node(), &handle.node.every_value()),
+        }
     };
-    batch::record_reflow(&handle.node, stamp);
+    match output {
+        // A write to it as far as its host-node's children see, whose body did not run (spec §3.7 rule 4).
+        Some(output) => batch::record_write(&handle.node, stamp, SubNodesChanged::one(output)),
+        None => batch::record_reflow(&handle.node, stamp),
+    }
     Ok(())
 }
 
-/// Frees the node and every descendant with no live parent outside the freed branch, regardless of handles.
+/// Frees the node, or closes the output, and every descendant left with no live parent, regardless of handles.
 /// ⚠ Use-after-free hazard: remaining handles become ghosts. `lithia::dispose(&cache);`
 #[track_caller]
 pub fn dispose<N: Dispose>(node: &N) {
     let handle: NodeHandle = node.__lithia_dispose_node();
-    disposal::dispose(&handle.node);
+    disposal::dispose(&handle.node, handle.output_index);
 }
 
 /// Runs `f` once the current batch's propagation window has settled:

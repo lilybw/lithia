@@ -30,7 +30,6 @@ impl SubNodesChanged {
     }
 
     /// The one sub-node `sub_node`.
-    #[cfg(test)]
     pub(crate) fn one(sub_node: SubNode) -> SubNodesChanged {
         SubNodesChanged::Listed(smallvec::smallvec![sub_node])
     }

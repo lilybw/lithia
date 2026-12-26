@@ -382,16 +382,13 @@ impl dyn AnyNode {
         }
     }
 
-    /// Records `stamp` as the last change of every value it has, as a reflow moves them all (spec §7.6, Reflow).
-    pub(crate) fn stamp_every_value(&self, stamp: Stamp) {
-        self.stamp_value(SubNode::NODE, stamp);
+    /// Every value it has, its own and those of its outputs or its parts.
+    pub(crate) fn every_value(&self) -> smallvec::SmallVec<[SubNode; 2]> {
         let parts: u32 = match self.named_outputs() {
             Some(outputs) => u32::try_from(outputs.cells.len()).unwrap_or(u32::MAX),
             None => u32::from(self.visible_state().stamps.parts()),
         };
-        for index in 0..parts {
-            self.stamp_value(SubNode::part_at(index), stamp);
-        }
+        std::iter::once(SubNode::NODE).chain((0..parts).map(SubNode::part_at)).collect()
     }
 
     /// The index of its edge to `parent`'s sub-node `sub_node`, if it reads it (spec §7.6).

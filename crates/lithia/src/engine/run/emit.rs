@@ -313,14 +313,14 @@ impl Write<'_> {
         }
     }
 
-    /// Whether it still lands.
+    /// Whether it still lands: neither superseded, nor for an output that was disposed (spec §3.6, §10.5).
     pub(crate) fn lands(&self, node: &dyn AnyNode) -> bool {
-        match self.by {
-            WrittenBy::Run(run) => node.is_current(run),
-            WrittenBy::Load(load) | WrittenBy::CodeOfLoad(load) => {
-                !node.visible_state().is_ghost() && node.visible_state_of(self.output).awaits(load)
+        let visible: &VisibleState = node.visible_state_of(self.output);
+        !visible.is_ghost()
+            && match self.by {
+                WrittenBy::Run(run) => node.is_current(run),
+                WrittenBy::Load(load) | WrittenBy::CodeOfLoad(load) => visible.awaits(load),
             }
-        }
     }
 
     /// Gives it its effect on the state, if it still lands, then calls `act` with that before anything takes its place; under

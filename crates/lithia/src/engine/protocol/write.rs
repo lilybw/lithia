@@ -79,7 +79,7 @@ impl<K: NodeValue> ValueLocation<K> {
     pub(crate) fn write(&self, guarded: bool, compute: impl FnOnce(&K) -> K) -> Result<(), DisposedError> {
         if context::begin_write(self.as_node().identity().id, "a lithia write") {
             // A cut writer's rerun: it wrote this node already in the propagation window it was cut in.
-            return if self.as_node().visible_state().is_ghost() { Err(DisposedError) } else { Ok(()) };
+            return if self.visible_state().is_ghost() { Err(DisposedError) } else { Ok(()) };
         }
         let _creations: ClosureCreations = ClosureCreations::new();
         let mut displaced: Displaced<K> = Displaced::default();
@@ -89,7 +89,7 @@ impl<K: NodeValue> ValueLocation<K> {
         let mut next: Option<K>;
         let written: Written = {
             let _write: MutexGuard<'_, ()> = self.as_node().scheduling().write_lock.lock();
-            if self.as_node().visible_state().is_ghost() {
+            if self.visible_state().is_ghost() {
                 return Err(DisposedError);
             }
             let Some(current) = self.cell().load() else {
@@ -119,7 +119,7 @@ impl<K: NodeValue> ValueLocation<K> {
     pub(crate) fn load(&self, value: ValueOnceThere) -> Result<(), DisposedError> {
         let node: &dyn AnyNode = self.as_node();
         if context::begin_write(node.identity().id, "a lithia write") {
-            return if node.visible_state().is_ghost() { Err(DisposedError) } else { Ok(()) };
+            return if self.visible_state().is_ghost() { Err(DisposedError) } else { Ok(()) };
         }
         let runtime: Option<Handle> = runtime_for_a_load(node);
         let load: Arc<Load> = Load::new(self.output_index());
@@ -128,7 +128,7 @@ impl<K: NodeValue> ValueLocation<K> {
         let mut displaced: Displaced<K> = Displaced::default();
         let state: EndedOrBegun = {
             let _write: MutexGuard<'_, ()> = node.scheduling().write_lock.lock();
-            if node.visible_state().is_ghost() {
+            if self.visible_state().is_ghost() {
                 return Err(DisposedError);
             }
             // A failure it ends at the call, which every child looks at (spec §9.2), or the wait it begins.

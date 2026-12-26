@@ -175,9 +175,9 @@ fn a_node_its_creator_let_go_of_settles_the_edge_it_lost_once() {
 #[test]
 fn a_trial_notes_that_a_claimed_creator_let_go_of_creations() {
     let trial: Trial = Trial::new();
-    assert!(!trial.creations_lost_since_walk.load(Ordering::SeqCst));
+    assert!(!trial.edges_lost_since_walk.load(Ordering::SeqCst));
     trial.lost_edges();
-    assert!(trial.creations_lost_since_walk.load(Ordering::SeqCst));
+    assert!(trial.edges_lost_since_walk.load(Ordering::SeqCst));
 }
 
 #[test]
