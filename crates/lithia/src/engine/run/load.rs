@@ -22,7 +22,7 @@ use crate::engine::graph::load::{Load, ValueOnceThere};
 use crate::engine::graph::node::{NodeRef, WeakNodeRef};
 use crate::engine::graph::outputs::AnyValue;
 use crate::engine::graph::propagation_window::PropagationWindowTokens;
-use crate::engine::graph::scope::Scope;
+use crate::engine::graph::scope::{HoldsNodesForNow, Scope};
 use crate::engine::protocol::batch::{self, Batch};
 use crate::engine::protocol::deliver::{OwnItem, ServedPropagationWindows, deliver_for_load, served_by};
 use crate::engine::run::control::RunControl;
@@ -70,10 +70,11 @@ impl LoadOrigin {
 /// A load a body handed over, until it has a task: once the poll that emitted it has ended, or, where the body ran in
 /// the call that made its node, once that body's run starts.
 pub(crate) struct UnstartedLoad {
+    // First, so that it drops before the load does.
+    pub(crate) value: ValueOnceThere,
     pub(crate) load: Arc<Load>,
     /// The run of the body, as the emits in the value's own code name it.
     pub(crate) written_in: RunOfBody,
-    pub(crate) value: ValueOnceThere,
 }
 
 /// The task of one load; it holds its node weakly, as a run's does (spec §10.1).
@@ -261,6 +262,7 @@ impl LoadTask {
     fn poll_load(&mut self, cx: &mut Context<'_>) -> (Poll<()>, PropagationWindowTokens) {
         // Before the check below, so a write that drops the load after it finds a waker.
         self.load.set_waker(cx.waker());
+        let _node_held: HoldsNodesForNow = HoldsNodesForNow::of(&self.origin().scope);
         let Some(node) = self.node.upgrade().filter(|node: &NodeRef| self.write().lands(node.as_node())) else {
             self.value = None;
             return (Poll::Ready(()), PropagationWindowTokens::new());

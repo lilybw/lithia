@@ -12,7 +12,7 @@ use crate::engine::graph::identity::Identity;
 use crate::engine::graph::ids::{AtomicBitsCell, NodeId, RunId};
 use crate::engine::graph::lineage::Lineage;
 use crate::engine::graph::node::WeakNodeRef;
-use crate::engine::graph::scope::Scope;
+use crate::engine::graph::scope::{HoldsNodesForNow, Scope};
 use crate::engine::sync::{AtomicBool, Mutex, MutexGuard};
 
 /// Creations so far at each site in one run: an unkeyed node's place in its lineage.
@@ -46,6 +46,17 @@ pub(crate) struct RunControl {
     /// the node's scheduling lock before the body first polls, so loom need not see it.
     #[allow(clippy::disallowed_types)]
     pub(super) cut_suppressed_nodes: std::sync::OnceLock<Vec<NodeId>>,
+    #[cfg(feature = "test-util")]
+    body: Mutex<BodyOfARun>,
+}
+
+/// The body of a run, and what it captured, as `lithia::testing::live_nodes` waits for one that was stopped to go.
+#[cfg(feature = "test-util")]
+enum BodyOfARun {
+    InPlace,
+    /// The run was superseded or killed, and its task has yet to drop the body.
+    Stopped(#[allow(dead_code)] HoldsNodesForNow), // held for its drop
+    Gone,
 }
 
 impl RunControl {
@@ -62,6 +73,8 @@ impl RunControl {
             first_release_done: AtomicBool::new(false),
             creations: Mutex::new(Creations::default()),
             cut_suppressed_nodes: std::sync::OnceLock::new(),
+            #[cfg(feature = "test-util")]
+            body: Mutex::new(BodyOfARun::InPlace),
         }
     }
 
@@ -153,9 +166,31 @@ impl RunControl {
         debug_assert!(set.is_ok(), "lithia: a run's scope was set twice");
     }
 
+    /// Held over a poll of the run, which holds its node.
+    #[inline]
+    pub(super) fn holds_nodes_for_now(&self) -> HoldsNodesForNow {
+        HoldsNodesForNow::of(&self.node_scope)
+    }
+
     /// Marks the run superseded or killed; its items are discarded from now on.
     pub(crate) fn cancel(&self) {
         self.cancelled.store(true, Ordering::SeqCst);
+        #[cfg(feature = "test-util")]
+        {
+            let mut body: MutexGuard<'_, BodyOfARun> = self.body.lock();
+            if matches!(*body, BodyOfARun::InPlace) {
+                *body = BodyOfARun::Stopped(HoldsNodesForNow::of(&self.node_scope));
+            }
+        }
+    }
+
+    /// The run's body, with what it captured, has been dropped or queued to be; nothing without `test-util`.
+    #[inline]
+    pub(super) fn body_is_gone(&self) {
+        #[cfg(feature = "test-util")]
+        {
+            *self.body.lock() = BodyOfARun::Gone;
+        }
     }
 
     #[inline]

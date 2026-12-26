@@ -22,6 +22,7 @@ use crate::engine::graph::landing::RunComparator;
 use crate::engine::graph::node::{BodyCode, BoxFut, NodeRef, SyncFn, TypedNodeRef, WeakNodeRef, typed};
 use crate::engine::graph::parts::{StartedCode, StartedRun};
 use crate::engine::graph::propagation_window::{PropagationWindowTokens, PropagationWindows};
+use crate::engine::graph::scope::HoldsNodesForNow;
 use crate::engine::protocol::after_unlock::AfterUnlock;
 use crate::engine::protocol::batch::Batch;
 use crate::engine::protocol::lifecycle::{PollOutcome, PolledBody, RunEnd};
@@ -84,10 +85,11 @@ fn run_control(frame: &Frame) -> &Arc<RunControl> {
     }
 }
 
-/// Ends a run's state, dropping its body's future.
-fn stop<K: NodeValue>(state: &mut RunState<K>) {
+/// Ends the state of the run `control`, dropping its body's future.
+fn stop<K: NodeValue>(state: &mut RunState<K>, control: &RunControl) {
     let ended: RunState<K> = std::mem::replace(state, RunState::Done);
     drop(ended);
+    control.body_is_gone();
 }
 
 /// Starts the run `control` of `node`, typed as `typed_node`: what the run took, unless it did not start, and tokens
@@ -166,11 +168,12 @@ impl<K: NodeValue> RunFuture<K> {
         if matches!(state, RunState::Item(_)) {
             control.set_waker(cx.waker());
         }
+        let _node_held: HoldsNodesForNow = control.holds_nodes_for_now();
         // Dropped as this poll returns (spec §10.1).
         let upgraded: Option<NodeRef> = control.node.upgrade();
         let Some((node, typed_node)) = upgraded.as_ref().and_then(|node: &NodeRef| Some((node, typed::<K>(node)?)))
         else {
-            stop(state);
+            stop(state, control);
             return (Poll::Ready(()), PropagationWindowTokens::new());
         };
         let mut closes: PropagationWindowTokens = PropagationWindowTokens::new();
@@ -180,7 +183,7 @@ impl<K: NodeValue> RunFuture<K> {
                 start(node, &typed_node, control, &mut work);
             closes.append(tokens);
             let Some(started) = started else {
-                stop(state);
+                stop(state, control);
                 return (Poll::Ready(()), closes);
             };
             *equals = started.equals;
@@ -202,7 +205,7 @@ impl<K: NodeValue> RunFuture<K> {
                         newest: Stamp::NONE,
                         since: ids::now(),
                     };
-                    stop(state);
+                    stop(state, control);
                     closes.append(protocol::lifecycle::after_poll(node, control, polled, &mut work));
                     return (Poll::Ready(()), closes);
                 }
@@ -214,7 +217,7 @@ impl<K: NodeValue> RunFuture<K> {
                 control.set_waker(cx.waker());
             }
         } else if control.is_cancelled() {
-            stop(state);
+            stop(state, control);
             closes.append(protocol::lifecycle::finalize(node, control, RunEnd::Finished, &mut work));
             return (Poll::Ready(()), closes);
         }
@@ -236,14 +239,14 @@ impl<K: NodeValue> RunFuture<K> {
             node.diagnostics().under_way.store(true, Ordering::Release);
         }
         if ended {
-            stop(state);
+            stop(state, control);
         }
         closes.append(end_poll(node, control, frame.take_recorded(), outcome, emits, since, &mut work));
         if ended {
             return (Poll::Ready(()), closes);
         }
         if control.is_cancelled() {
-            stop(state);
+            stop(state, control);
             closes.append(protocol::lifecycle::finalize(node, control, RunEnd::Finished, &mut work));
             return (Poll::Ready(()), closes);
         }
@@ -347,6 +350,7 @@ pub(crate) fn run_plain<K: NodeValue>(node: &NodeRef, weak: WeakNodeRef, passed_
                 });
             node.diagnostics().under_way.store(true, Ordering::Release);
             drop(call);
+            control.body_is_gone();
             closes.append(end_poll(node, control, frame.take_recorded(), outcome, emits, since, work));
         }
         // Each creation function fixes the chroma and the code together; a refresh brings its site's code.
@@ -376,6 +380,7 @@ impl<K: NodeValue> Drop for RunFuture<K> {
             None => PropagationWindowTokens::new(),
         };
         crate::engine::lifetime::drops::drop_later(state, None);
+        control.body_is_gone();
         closes.close();
     }
 }

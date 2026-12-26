@@ -44,13 +44,13 @@ pub async fn settled<N: Readable>(node: &N) {
     }
 }
 
-/// Number of live nodes created in the caller's scope, once pending payload drops have run.
-/// Exact once the scope has settled. `assert_eq!(lithia::testing::live_nodes().await, before);`
+/// Number of live nodes created in the caller's scope, once pending payload drops have run and no poll or stopped body
+/// holds one for a moment. Exact once the scope has settled. `assert_eq!(lithia::testing::live_nodes().await, before);`
 pub async fn live_nodes() -> usize {
     let scope: Arc<Scope> = context::current_scope();
     let mut quiet: u32 = 0;
     for _ in 0..10_000 {
-        if crate::engine::lifetime::drops::queued() == 0 {
+        if crate::engine::lifetime::drops::queued() == 0 && !scope.is_held_for_now() {
             quiet += 1;
             if quiet >= 3 {
                 break;

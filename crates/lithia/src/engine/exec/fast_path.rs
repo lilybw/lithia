@@ -14,7 +14,7 @@ use std::task::{Context, Poll};
 use crate::engine::graph::node::{NodeRef, WeakNodeRef};
 use crate::engine::graph::propagation_window::PropagationWindowTokens;
 use crate::engine::graph::scheduling::Scheduling;
-use crate::engine::graph::scope::Scope;
+use crate::engine::graph::scope::{HoldsNodesForNow, Scope};
 use crate::engine::protocol::after_unlock::{AfterUnlock, Spawns};
 use crate::engine::protocol::batch::Batch;
 use crate::engine::run::control::RunControl;
@@ -175,6 +175,7 @@ impl FastPathOpen {
             let Some(node) = weak.upgrade() else {
                 continue;
             };
+            let _node_held: HoldsNodesForNow = HoldsNodesForNow::of(&node.identity().scope);
             match budget.stop(cx, &node) {
                 NextRunAction::Run => {}
                 NextRunAction::HandOn(shares) => {

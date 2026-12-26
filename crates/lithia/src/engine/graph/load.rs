@@ -13,6 +13,8 @@ use std::task::Waker;
 use crate::NodeValue;
 use crate::engine::graph::ids::RunId;
 use crate::engine::graph::outputs::AnyValue;
+#[cfg(feature = "test-util")]
+use crate::engine::graph::scope::{HoldsNodesForNow, Scope};
 use crate::engine::run::load::LoadTask;
 use crate::engine::sync::{Mutex, MutexGuard};
 
@@ -29,11 +31,20 @@ pub(crate) struct Load {
     /// The output it is for, by its index; none for the node's own value.
     pub(crate) output: Option<u32>,
     waker: Mutex<Option<Waker>>,
+    /// The scope it was made in, and what holds nodes of it from when the load is dropped until its last reference goes,
+    /// which its task holds beside its future; `lithia::testing::live_nodes` alone reads it.
+    #[cfg(feature = "test-util")]
+    stopped: (Arc<Scope>, Mutex<Option<HoldsNodesForNow>>),
 }
 
 impl Load {
     pub(crate) fn new(output: Option<u32>) -> Arc<Load> {
-        Arc::new(Load { output, waker: Mutex::new(None) })
+        Arc::new(Load {
+            output,
+            waker: Mutex::new(None),
+            #[cfg(feature = "test-util")]
+            stopped: (crate::engine::context::current_scope(), Mutex::new(None)),
+        })
     }
 
     /// Has `waker` woken once the load is dropped.
@@ -47,6 +58,11 @@ impl Load {
 
     /// Wakes its task, which ends once it finds the load no longer awaited; called with no lock held.
     fn wake(&self) {
+        #[cfg(feature = "test-util")]
+        {
+            let (scope, held): &(Arc<Scope>, Mutex<Option<HoldsNodesForNow>>) = &self.stopped;
+            *held.lock() = Some(HoldsNodesForNow::of(scope));
+        }
         let waker: Option<Waker> = self.waker.lock().clone();
         if let Some(waker) = waker {
             waker.wake();
