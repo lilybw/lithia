@@ -263,6 +263,9 @@ pub(crate) trait BodyPart: Send + Sync + 'static {
     /// The nodes its body may write: only a node with a body writes (spec §7.4).
     type WriteTargets: OptionalPart<WriteTargets> + Sync;
     fn new(value: Self::Value, code: Self::Code, equals: Option<Equals<Self::Value>>) -> Self;
+    /// Starts a run of `node`, this body's, which enters `Pending`: what the run takes, or `None` if nothing is left
+    /// to run.
+    fn start(&self, node: &dyn AnyNode) -> Option<StartedRun<Self::Value>>;
     fn value(&self) -> &ValueCell<Self::Value>;
     /// The current comparator, if the node has one.
     fn comparator(&self) -> Option<Equals<Self::Value>>;
@@ -292,14 +295,6 @@ pub(super) fn adopt_into<K: NodeValue>(
     }
 }
 
-/// A body that runs, `BodyAndValue<K>` or `AsyncBlock<K>`, as its node's runs reach it.
-pub(crate) trait RunnableBody<K: NodeValue> {
-    fn value_cell(&self) -> &ValueCell<K>;
-    /// Starts a run of `node`, this body's, which enters `Pending`: what the run takes, or `None` if nothing is left to
-    /// run.
-    fn start(&self, node: &dyn AnyNode) -> Option<StartedRun<K>>;
-}
-
 /// What a run takes of its node as it starts: its id, its code, the comparator its items are compared by, and the
 /// propagation windows whose writes by its node's lineage it leaves alone (spec §7.4).
 pub(crate) struct StartedRun<K: NodeValue> {
@@ -315,21 +310,6 @@ pub(crate) enum StartedCode<K: NodeValue> {
     Block(BlockCode<K>),
 }
 
-impl<K: NodeValue> RunnableBody<K> for BodyAndValue<K> {
-    #[inline]
-    fn value_cell(&self) -> &ValueCell<K> {
-        &self.value
-    }
-
-    fn start(&self, node: &dyn AnyNode) -> Option<StartedRun<K>> {
-        let held: MutexGuard<'_, BodyAndComparator<K>> = self.code.lock();
-        let code: StartedCode<K> = StartedCode::Body(held.body.clone()?);
-        node.visible_state().begin_run();
-        let id: RunId = node.scheduling().current_run.advance(Ordering::SeqCst);
-        Some(StartedRun { id, code, equals: held.equals.clone(), left_alone: Vec::new() })
-    }
-}
-
 impl<K: NodeValue> BodyPart for BodyAndValue<K> {
     type Value = K;
     type Code = BodySlot<K>;
@@ -341,6 +321,14 @@ impl<K: NodeValue> BodyPart for BodyAndValue<K> {
     #[inline]
     fn new(value: K, body: BodySlot<K>, equals: Option<Equals<K>>) -> Self {
         BodyAndValue { value: ValueCell::new(Some(value)), code: Mutex::new(BodyAndComparator { body, equals }) }
+    }
+
+    fn start(&self, node: &dyn AnyNode) -> Option<StartedRun<K>> {
+        let held: MutexGuard<'_, BodyAndComparator<K>> = self.code.lock();
+        let code: StartedCode<K> = StartedCode::Body(held.body.clone()?);
+        node.visible_state().begin_run();
+        let id: RunId = node.scheduling().current_run.advance(Ordering::SeqCst);
+        Some(StartedRun { id, code, equals: held.equals.clone(), left_alone: Vec::new() })
     }
 
     #[inline]
@@ -383,6 +371,10 @@ impl<K: NodeValue> BodyPart for NoBody<K> {
     #[inline]
     fn new(value: K, (): (), equals: Option<Equals<K>>) -> Self {
         NoBody { value: ValueCell::new(Some(value)), equals: Mutex::new(equals) }
+    }
+
+    fn start(&self, _node: &dyn AnyNode) -> Option<StartedRun<K>> {
+        None
     }
 
     #[inline]

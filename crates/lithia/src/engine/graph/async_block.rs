@@ -12,7 +12,7 @@ use crate::api::options::Equals;
 use crate::engine::graph::ids::{AtomicBitsCell, RunId};
 use crate::engine::graph::node::{AnyNode, BoxFut};
 use crate::engine::graph::parts::{
-    BodyPart, PartPresent, ReplacedCode, RunnableBody, StartedCode, StartedRun, WriteTargets, adopt_into,
+    BodyPart, PartPresent, ReplacedCode, StartedCode, StartedRun, WriteTargets, adopt_into,
 };
 use crate::engine::graph::propagation_window::{PropagationWindow, PropagationWindows};
 use crate::engine::lifetime::handles::SharedLease;
@@ -118,24 +118,6 @@ impl<K: NodeValue> AsyncBlock<K> {
     }
 }
 
-impl<K: NodeValue> RunnableBody<K> for AsyncBlock<K> {
-    #[inline]
-    fn value_cell(&self) -> &ValueCell<K> {
-        &self.value
-    }
-
-    fn start(&self, node: &dyn AnyNode) -> Option<StartedRun<K>> {
-        let mut held: MutexGuard<'_, BlockAndComparator<K>> = self.lock();
-        let code: StartedCode<K> = StartedCode::Block(held.block.code.take()?);
-        // `Pending` before a write or a refresh can replace the block: the write's success then clears it (spec §7.3
-        // item 5).
-        node.visible_state().begin_run();
-        let left_alone: PropagationWindows = std::mem::take(&mut held.block.left_alone);
-        let id: RunId = node.scheduling().current_run.load(Ordering::SeqCst);
-        Some(StartedRun { id, code, equals: held.equals.clone(), left_alone })
-    }
-}
-
 impl<K: NodeValue> BodyPart for AsyncBlock<K> {
     type Value = K;
     type Code = CurrentBlock<K>;
@@ -150,6 +132,17 @@ impl<K: NodeValue> BodyPart for AsyncBlock<K> {
             value: ValueCell::new(Some(value)),
             in_place: Mutex::new(BlockAndComparator { block: code, equals }),
         }
+    }
+
+    fn start(&self, node: &dyn AnyNode) -> Option<StartedRun<K>> {
+        let mut held: MutexGuard<'_, BlockAndComparator<K>> = self.lock();
+        let code: StartedCode<K> = StartedCode::Block(held.block.code.take()?);
+        // `Pending` before a write or a refresh can replace the block: the write's success then clears it (spec §7.3
+        // item 5).
+        node.visible_state().begin_run();
+        let left_alone: PropagationWindows = std::mem::take(&mut held.block.left_alone);
+        let id: RunId = node.scheduling().current_run.load(Ordering::SeqCst);
+        Some(StartedRun { id, code, equals: held.equals.clone(), left_alone })
     }
 
     #[inline]

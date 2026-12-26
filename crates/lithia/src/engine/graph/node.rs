@@ -32,7 +32,7 @@ use crate::engine::graph::lineage::Lineage;
 use crate::engine::graph::outputs::AnyValue;
 use crate::engine::graph::parts::{
     BodyPart, ChromaPart, Edge, InputEdges, InputsPart, KeyAndCapturedInputs, KeyedPart, NamedOutputs, NoBody,
-    NoInputs, NoOutputs, NotKeyed, OptionalPart, OutputsPart, ReplacedCode, WriteTargets, chroma,
+    NoInputs, NoOutputs, NotKeyed, OptionalPart, OutputsPart, ReplacedCode, StartedRun, WriteTargets, chroma,
 };
 use crate::engine::graph::propagation_window::PropagationWindow;
 use crate::engine::graph::scheduling::{Scheduling, SchedulingLockGuard};
@@ -243,7 +243,7 @@ pub(crate) trait AnyNode: only_the_record::IsTheNodeRecord + Send + Sync + Any {
     /// Calls `act` if `run` is its current run, whose items land, and keeps it so meanwhile: an async source's block is
     /// held in place, and any other node's run id moves at a run start alone (spec §7.3 item 4, §8, §10.5).
     fn while_run_is_current(&self, run: &RunControl, act: &mut dyn FnMut());
-    /// Its body, as `Any`: a `BodyAndValue<K>` or an `AsyncBlock<K>` for a node with a body, which its runs reach.
+    /// Its body, as `Any`: a `BodyAndValue<K>` or an `AsyncBlock<K>` for a node with a body, which a reclaim reaches.
     fn body_as_any(&self) -> &(dyn Any + Send + Sync);
     /// Compares `next`, emitted as its own value, with the current one by `equals`, its run's comparator (spec §6.4).
     fn compare_own(&self, next: &AnyValue, equals: &RunComparator) -> Comparison;
@@ -266,6 +266,8 @@ pub(crate) trait TypedNode<K: NodeValue>: AnyNode {
     fn adopt_equals(&self, equals: Option<Equals<K>>) -> Option<Equals<K>>;
     /// Its block, for an async source.
     fn async_block(&self) -> Option<&AsyncBlock<K>>;
+    /// Starts a run of its body, which enters `Pending`: what the run takes, or `None` if nothing is left to run.
+    fn start(&self) -> Option<StartedRun<K>>;
 }
 
 impl dyn AnyNode {
@@ -567,6 +569,11 @@ impl<Chroma: ChromaPart, Inputs: InputsPart, Outputs: OutputsPart, Body: BodyPar
     #[inline]
     fn async_block(&self) -> Option<&AsyncBlock<Body::Value>> {
         self.body.async_block()
+    }
+
+    #[inline]
+    fn start(&self) -> Option<StartedRun<Body::Value>> {
+        self.body.start(self)
     }
 }
 

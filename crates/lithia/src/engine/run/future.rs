@@ -15,12 +15,12 @@ use crate::NodeValue;
 use crate::api::options::Equals;
 use crate::engine::context::{BatchTarget, Frame};
 use crate::engine::exec::fast_path::BackToBackRuns;
-use crate::engine::graph::async_block::{AsyncBlock, BlockCode};
+use crate::engine::graph::async_block::BlockCode;
 use crate::engine::graph::identity::Identity;
 use crate::engine::graph::ids::{RunId, Stamp};
 use crate::engine::graph::landing::RunComparator;
-use crate::engine::graph::node::{BodyCode, BoxFut, NodeRef, SyncFn, WeakNodeRef};
-use crate::engine::graph::parts::{BodyAndValue, RunnableBody, StartedCode, StartedRun};
+use crate::engine::graph::node::{BodyCode, BoxFut, NodeRef, SyncFn, TypedNodeRef, WeakNodeRef, typed};
+use crate::engine::graph::parts::{StartedCode, StartedRun};
 use crate::engine::graph::propagation_window::{PropagationWindowTokens, PropagationWindows};
 use crate::engine::protocol::after_unlock::AfterUnlock;
 use crate::engine::protocol::batch::Batch;
@@ -81,34 +81,24 @@ fn run_control(frame: &Frame) -> &Arc<RunControl> {
     }
 }
 
-/// The body of `node`, a node of value type `K` that runs; `None` for a node of another type, or one without a body.
-#[inline]
-fn runnable_body<K: NodeValue>(node: &NodeRef) -> Option<&dyn RunnableBody<K>> {
-    let body: &(dyn Any + Send + Sync) = node.body_as_any();
-    match body.downcast_ref::<BodyAndValue<K>>() {
-        Some(body) => Some(body),
-        None => body.downcast_ref::<AsyncBlock<K>>().map(|block: &AsyncBlock<K>| -> &dyn RunnableBody<K> { block }),
-    }
-}
-
 /// Ends a run's state, dropping its body's future.
 fn stop<K: NodeValue>(state: &mut RunState<K>) {
     let ended: RunState<K> = std::mem::replace(state, RunState::Done);
     drop(ended);
 }
 
-/// Starts the run `control` of `node`, whose body is `body`: what the run took, unless it did not start, and tokens for
-/// the caller to close (spec §7.3 item 1, §8).
+/// Starts the run `control` of `node`, typed as `typed_node`: what the run took, unless it did not start, and tokens
+/// for the caller to close (spec §7.3 item 1, §8).
 #[inline]
-fn start<K: NodeValue, Body: RunnableBody<K> + ?Sized>(
+fn start<K: NodeValue>(
     node: &NodeRef,
-    body: &Body,
+    typed_node: &TypedNodeRef<K>,
     control: &Arc<RunControl>,
     work: &mut AfterUnlock,
 ) -> (Option<StartedRun<K>>, PropagationWindowTokens) {
     let mut started: Option<StartedRun<K>> = None;
     let mut start_body = || -> Option<(RunId, PropagationWindows)> {
-        started = body.start(node.as_node());
+        started = typed_node.start();
         started.as_mut().map(|run: &mut StartedRun<K>| (run.id, std::mem::take(&mut run.left_alone)))
     };
     let closes: PropagationWindowTokens = protocol::lifecycle::start_run(node, control, &mut start_body, work);
@@ -168,7 +158,7 @@ impl<K: NodeValue> RunFuture<K> {
         }
         // Dropped as this poll returns (spec §10.1).
         let upgraded: Option<NodeRef> = control.node.upgrade();
-        let Some((node, body)) = upgraded.as_ref().and_then(|node: &NodeRef| Some((node, runnable_body::<K>(node)?)))
+        let Some((node, typed_node)) = upgraded.as_ref().and_then(|node: &NodeRef| Some((node, typed::<K>(node)?)))
         else {
             stop(state);
             return (Poll::Ready(()), PropagationWindowTokens::new());
@@ -177,7 +167,7 @@ impl<K: NodeValue> RunFuture<K> {
         let mut work: AfterUnlock = AfterUnlock::default();
         if matches!(state, RunState::Init) {
             let (started, tokens): (Option<StartedRun<K>>, PropagationWindowTokens) =
-                start(node, body, control, &mut work);
+                start(node, &typed_node, control, &mut work);
             closes.append(tokens);
             let Some(started) = started else {
                 stop(state);
@@ -223,7 +213,7 @@ impl<K: NodeValue> RunFuture<K> {
 
         control.begin_poll();
         let outcome: PollOutcome =
-            poll_body(frame, node, body.value_cell(), control, (equals.as_ref(), *emits_node), || match &mut *state {
+            poll_body(frame, node, typed_node.value(), control, (equals.as_ref(), *emits_node), || match &mut *state {
                 RunState::Sync(f) => Poll::Ready(f()),
                 RunState::Item(future) => future.as_mut().poll(cx),
                 RunState::Init | RunState::Done => Poll::Ready(None),
@@ -321,18 +311,20 @@ fn poll_body<K: NodeValue>(
 /// the allocation of the run before's, and its steps gather into that run's drained work (spec §11.4, step 4).
 pub(crate) fn run_plain<K: NodeValue>(node: &NodeRef, weak: WeakNodeRef, passed_on: &mut BackToBackRuns) {
     let BackToBackRuns { ended_control, step_work: work }: &mut BackToBackRuns = passed_on;
-    // An async source's block is no synchronous body.
-    let Some(body) = node.body_as_any().downcast_ref::<BodyAndValue<K>>() else {
+    let Some(typed_node) = typed::<K>(node) else {
         unreachable!("lithia: a node with a synchronous body keeps its value type as a runnable one");
     };
     let frame: Frame = Frame::new(BatchTarget::Run(RunControl::for_run(weak, node.identity(), ended_control.take())));
     let control: &Arc<RunControl> = run_control(&frame);
-    let (started, mut closes): (Option<StartedRun<K>>, PropagationWindowTokens) = start(node, body, control, work);
+    let (started, mut closes): (Option<StartedRun<K>>, PropagationWindowTokens) =
+        start(node, &typed_node, control, work);
     match started {
         Some(StartedRun { code: StartedCode::Body(BodyCode::Sync { call, emits_node }), equals, .. }) => {
             control.begin_poll();
             let outcome: PollOutcome =
-                poll_body(&frame, node, &body.value, control, (equals.as_ref(), emits_node), || Poll::Ready(call()));
+                poll_body(&frame, node, typed_node.value(), control, (equals.as_ref(), emits_node), || {
+                    Poll::Ready(call())
+                });
             let mut batch: Option<Batch> = frame.take_recorded();
             node.diagnostics().under_way.store(true, Ordering::Release);
             drop(call);

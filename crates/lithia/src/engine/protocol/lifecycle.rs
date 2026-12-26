@@ -35,7 +35,7 @@ use crate::engine::sync::MutexGuard;
 
 /// Starts a queued run, unless it must wait or nothing is left to run: takes over the runnable entries and the
 /// handover, and starts its body by `start_body`; returns tokens for the caller to close (spec §7.3 item 1).
-// `start_body` is `RunnableBody::start`: it enters `Pending`, and gives the run's id and what a block leaves alone.
+// `start_body` is `TypedNode::start`: it enters `Pending`, and gives the run's id and what a block leaves alone.
 pub(crate) fn start_run(
     node: &NodeRef,
     control: &Arc<RunControl>,
@@ -677,7 +677,7 @@ mod tests {
     use crate::api::site::{Site, SupportHeldCounter};
     use crate::engine::graph::async_block::{AsyncBlock, BlockCode, CurrentBlock};
     use crate::engine::graph::node::{ChangeSender, ChangeSeq, TypedNodeRef, typed};
-    use crate::engine::graph::parts::{BodyPart, ReplacedCode, RunnableBody, StartedRun};
+    use crate::engine::graph::parts::{BodyPart, ReplacedCode, StartedRun};
     use crate::engine::sync::AtomicUsize;
     use crate::expand::capture::Captured;
     use crate::expand::create::{derived, node_handle_of, source};
@@ -1293,8 +1293,7 @@ mod tests {
     /// The propagation windows the block of `node` leaves alone as it starts, for a block that has yet to.
     fn left_alone_by_the_next_start(node: &NodeRef) -> usize {
         let node: TypedNodeRef<u32> = typed(node).expect("a node of `u32`");
-        let started: Option<StartedRun<u32>> =
-            node.async_block().and_then(|block: &AsyncBlock<u32>| block.start(node.as_node()));
+        let started: Option<StartedRun<u32>> = node.start();
         let started: StartedRun<u32> = started.expect("a block that has yet to start");
         assert_eq!(started.id, node.as_node().scheduling().current_run.load(Ordering::SeqCst));
         started.left_alone.len()
