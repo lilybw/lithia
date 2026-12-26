@@ -209,8 +209,10 @@ pub(crate) fn drain(work: &mut AfterUnlock) {
 /// Like `drain`, but hands the token closes back to the caller; `work` is drained where it stands.
 pub(crate) fn drain_returning_tokens(work: &mut AfterUnlock) -> PropagationWindowTokens {
     // Most steps leave most parts empty; the parts are carried out in the order below (spec §11.4, step 1).
-    for rerun in std::mem::take(&mut work.child_window_reruns) {
-        start_child_window_rerun(rerun, work);
+    if !work.child_window_reruns.is_empty() {
+        for rerun in std::mem::take(&mut work.child_window_reruns) {
+            start_child_window_rerun(rerun, work);
+        }
     }
     // Releases in the order gathered: those a batch adds form the next batch.
     while !work.releases.is_empty() {

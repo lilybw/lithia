@@ -572,7 +572,7 @@ MUTATIONS: list[Mutation] = [
     Mutation(
         "W28", "Input that waited for a run lost as that ends (spec §7.2)",
         "crates/lithia/src/engine/protocol/lifecycle.rs",
-        "    if end == RunEnd::Finished {\n        rerun_on_waiting_input(",
+        "    if end == RunEnd::Finished && !waiting_input.is_empty() {\n        rerun_on_waiting_input(",
         "    if false {\n        rerun_on_waiting_input(",
         "loom", "input_that_waits_reruns_the_node_as_the_run_it_waits_for_ends",
     ),

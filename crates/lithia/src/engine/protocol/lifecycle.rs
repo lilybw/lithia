@@ -456,7 +456,7 @@ fn end_unsuperseded(
         sched.queued = true;
         work.spawns.push(node.clone());
     }
-    if end == RunEnd::Finished {
+    if end == RunEnd::Finished && !waiting_input.is_empty() {
         rerun_on_waiting_input(node, sched, waiting_input, work);
     }
     wake_gated(sched, work);
