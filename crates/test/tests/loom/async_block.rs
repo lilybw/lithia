@@ -32,9 +32,12 @@ const fn landed(number: u32) -> u32 {
 const WRITTEN: u32 = 5;
 
 /// The last block brought, `last`, ran at most once, and landed unless the write came after it was brought.
-fn check_last(seen: &Seen, value: u32, state: State, last: u32, write: Write) {
+fn check_last(seen: &Seen, value: u32, state: State, last: u32, write: Write, brought_as: BroughtAs) {
     assert!(state == State::Ready, "nothing is left to run: {state:?}");
-    let started: Vec<u32> = now(&seen.started);
+    let mut started: Vec<u32> = now(&seen.started);
+    if matches!(brought_as, BroughtAs::Load) {
+        started.sort_unstable();
+    }
     let mut once: Vec<u32> = started.clone();
     once.dedup();
     assert_eq!(started, once, "a block started twice");
@@ -47,6 +50,14 @@ fn check_last(seen: &Seen, value: u32, state: State, last: u32, write: Write) {
     } else {
         assert!(value == WRITTEN || value == landed(last), "{value} of {started:?}");
     }
+}
+
+/// What a refresh brings. A block starts once the one before has stopped; a load whose worker already took it up as it
+/// was dropped may start beside the next one, and what it gives lands nowhere.
+#[derive(Clone, Copy)]
+enum BroughtAs {
+    Block,
+    Load,
 }
 
 /// The newest block brought before a write began, and the newest one being brought once it had landed.
@@ -80,10 +91,45 @@ fn write_beside_a_poll(block: &SourceHandle<u32>, seen: &std::sync::Arc<Seen>, p
 
 type WriterThread = loom::thread::JoinHandle<Write>;
 
-/// A write to a keyed async source, a refresh of its block and the start of either block meet in every order, the first
-/// block not started or suspended: the last one brought runs once and lands, unless the write follows it.
+/// Notes that the block `number` started, and suspends once.
+async fn started(number: u32, seen: &Seen) {
+    seen.started.lock().unwrap().push(number);
+    SuspendOnce(false).await;
+}
+
 #[test]
 fn a_write_a_refresh_and_a_start_leave_the_last_block_brought_to_land_unless_the_write_follows_it() {
+    a_write_a_refresh_and_a_start_race(BroughtAs::Block, |number: u32, seen: std::sync::Arc<Seen>| {
+        node!(
+            async {
+                started(*number, seen).await;
+                emit { node: landed(*number) };
+            },
+            { key: 0u8 },
+        )
+    });
+}
+
+/// The same, of a block that only awaits its node's value: what a refresh brings is a load.
+#[test]
+fn a_write_a_refresh_and_a_start_leave_the_last_load_brought_to_land_unless_the_write_follows_it() {
+    a_write_a_refresh_and_a_start_race(BroughtAs::Load, |number: u32, seen: std::sync::Arc<Seen>| {
+        node!(
+            async {
+                started(*number, seen).await;
+                landed(*number)
+            },
+            { key: 0u8 },
+        )
+    });
+}
+
+/// A write to a keyed async source, a refresh of its block and the start of either block meet in every order, the first
+/// block not started or suspended: the last one brought runs once and lands, unless the write follows it.
+fn a_write_a_refresh_and_a_start_race(
+    brought_as: BroughtAs,
+    bring: fn(u32, std::sync::Arc<Seen>) -> SourceHandle<u32>,
+) {
     for (first_started, polls_first) in [(false, false), (false, true), (true, false), (true, true)] {
         check(move || {
             let scope: ModelScope = ModelScope::new();
@@ -93,14 +139,7 @@ fn a_write_a_refresh_and_a_start_leave_the_last_block_brought_to_land_unless_the
                 let creator: DerivedHandle<Option<SourceHandle<u32>>> = node!(|version| {
                     let number: u32 = *version.get();
                     *seen.bringing.lock().unwrap() = number;
-                    let block: SourceHandle<u32> = node!(
-                        async {
-                            seen.started.lock().unwrap().push(*number);
-                            SuspendOnce(false).await;
-                            landed(*number)
-                        },
-                        { key: 0u8 },
-                    );
+                    let block: SourceHandle<u32> = bring(number, seen.clone());
                     *seen.brought.lock().unwrap() = number;
                     Some(block)
                 });
@@ -114,7 +153,7 @@ fn a_write_a_refresh_and_a_start_leave_the_last_block_brought_to_land_unless_the
             scope.flush();
             let write: Write = writer.join().unwrap();
             scope.settle(&block);
-            check_last(&seen, *block.get(), *block.node.state().get(), 2, write);
+            check_last(&seen, *block.get(), *block.node.state().get(), 2, write, brought_as);
         });
     }
 }
@@ -234,7 +273,7 @@ impl Refused {
                             if *number != 1 {
                                 written.set(*number + 1);
                             }
-                            landed(*number)
+                            emit { node: landed(*number) };
                         },
                         { key: 0u8 },
                     );
@@ -293,7 +332,14 @@ fn a_write_and_the_cut_rerun_of_a_refused_block_cost_the_next_block_nothing() {
             refused.scope.flush();
             let write: Write = writer.join().unwrap();
             refused.settle();
-            check_last(&refused.seen, *refused.block.get(), *refused.block.node.state().get(), 1, write);
+            check_last(
+                &refused.seen,
+                *refused.block.get(),
+                *refused.block.node.state().get(),
+                1,
+                write,
+                BroughtAs::Block,
+            );
             refused.brings_the_next_block();
         });
     }

@@ -167,7 +167,7 @@ fn a_refreshed_block_runs_once_and_delivers_whenever_it_starts() {
                         async {
                             started.lock().unwrap().push(*number);
                             SuspendOnce(false).await;
-                            number * 10
+                            emit { node: number * 10 };
                         },
                         { key: 0u8 },
                     ))
@@ -341,7 +341,7 @@ fn a_block_started_as_the_propagation_window_that_refused_it_settles_costs_the_n
                             if *number != 1 {
                                 written.set(*number + 1);
                             }
-                            number * 10
+                            emit { node: number * 10 };
                         },
                         { key: 0u8 },
                     ))

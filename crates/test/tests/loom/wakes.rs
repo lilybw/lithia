@@ -26,7 +26,7 @@ fn a_write_wakes_the_parked_block_it_stops() {
             let (fed, copy): (SourceHandle<u32>, DerivedHandle<u32>) = scope.batch(|| {
                 let fed: SourceHandle<u32> = node!(async {
                     Parked.await;
-                    1
+                    emit { node: 1 };
                 });
                 let copy: DerivedHandle<u32> = node!(|fed| *fed.get());
                 (fed, copy)
