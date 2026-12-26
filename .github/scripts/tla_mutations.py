@@ -778,7 +778,7 @@ MUTATIONS: list[SpecMutation] = [
     ),
     SpecMutation(
         "A2", "A write replaces the block, started or not", "AsyncBlock.tla",
-        r"\/ Replace(NoBlock) /\ value'", r"\/ Replace([block EXCEPT !.alone = {}]) /\ value'",
+        r"\/ Replace(NoBlock) /\ pending'", r"\/ Replace([block EXCEPT !.alone = {}]) /\ pending'",
         "MCAsyncBlock", "AtRest",
     ),
     SpecMutation(
@@ -795,6 +795,18 @@ MUTATIONS: list[SpecMutation] = [
         "A5", "A write or a refresh stops only the block it replaced", "AsyncBlock.tla",
         r'(slot.stage # "none" /\ slot.id # runs)', '(slot.stage # "none")',
         "MCAsyncBlock", "AtRest",
+    ),
+    SpecMutation(
+        "A6", "A write succeeds in the step that replaces the block", "AsyncBlock.tla",
+        r"\/ Replace(NoBlock) /\ pending' = FALSE", r"\/ Replace(NoBlock) /\ pending' = pending",
+        "MCAsyncBlock", "PendingUntilItsItem",
+        more=((r"/\ UNCHANGED <<runs, block, refresh, seeds, due, cuts, slot, pending, left>>",
+               r"/\ pending' = FALSE /\ UNCHANGED <<runs, block, refresh, seeds, due, cuts, slot, left>>"),),
+    ),
+    SpecMutation(
+        "A7", "A replaced block's run ends without a success", "AsyncBlock.tla",
+        "pending' = (pending /\\ slot.id # runs)", "pending' = FALSE",
+        "MCAsyncBlock", "ReplacedEndsNoSuccess",
     ),
 ]
 

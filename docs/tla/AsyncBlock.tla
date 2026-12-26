@@ -32,13 +32,14 @@ VARIABLES
     due,        \* an entry of the node is ready: a run is queued, or waits for the one in flight
     cuts,       \* run ids of the blocks refused, each until its propagation window settles
     slot,       \* the run in flight: its id, stage, whether it was cancelled, what it leaves alone, its items so far
-    writer,     \* the write under way: "idle", "comparing" or "stop"
+    writer,     \* the write under way: "idle", "comparing", "storing" or "stop"
+    written,    \* the run id a write took and has yet to store its value under, else 0
     writeLock,  \* who holds the node's write lock: "free", "writer" or "run"
     value,      \* the run whose item is the node's value, 0 for its `init`
     pending,    \* whether the node is `Pending`
     left        \* refreshes and writes left to come
 
-vars == <<runs, block, refresh, seeds, due, cuts, slot, writer, writeLock, value, pending, left>>
+vars == <<runs, block, refresh, seeds, due, cuts, slot, writer, written, writeLock, value, pending, left>>
 
 NoRun == [id |-> 0, stage |-> "none", cancelled |-> FALSE, alone |-> {}, items |-> 0]
 NoBlock == [code |-> FALSE, alone |-> {}]
@@ -47,7 +48,7 @@ Brought == [code |-> TRUE, alone |-> {}]
 Init ==
     /\ runs = 1 /\ block = Brought
     /\ refresh = "idle" /\ seeds = {"due"} /\ due = FALSE /\ cuts = {}
-    /\ slot = NoRun /\ writer = "idle" /\ writeLock = "free"
+    /\ slot = NoRun /\ writer = "idle" /\ written = 0 /\ writeLock = "free"
     /\ value = 0 /\ pending = TRUE
     /\ left = [refreshes |-> Refreshes, writes |-> Writes]
 
@@ -64,25 +65,25 @@ Refresh ==
     /\ refresh = "idle" /\ seeds = {} /\ left.refreshes > 0
     /\ left' = [left EXCEPT !.refreshes = @ - 1]
     /\ Replace(Brought) /\ refresh' = "stop"
-    /\ UNCHANGED <<seeds, due, cuts, slot, writer, writeLock, value, pending>>
+    /\ UNCHANGED <<seeds, due, cuts, slot, writer, written, writeLock, value, pending>>
 
 \* The refresh stops the old block, and its creator's run brings the new one in one propagation window or in two, one
 \* of which may be the one the old block wrote in: the writer check refuses the new block there.
 RefreshStops ==
     /\ refresh = "stop" /\ StopOvertaken /\ refresh' = "idle"
     /\ \E brings \in {{"due"}, {"refused"}, {"due", "refused"}} : seeds' = brings
-    /\ UNCHANGED <<runs, block, due, cuts, writer, writeLock, value, pending, left>>
+    /\ UNCHANGED <<runs, block, due, cuts, writer, written, writeLock, value, pending, left>>
 
 \* A ready entry runs a block that has yet to start; the run that took it absorbs any other (decide).
 SeedRuns ==
     /\ "due" \in seeds /\ seeds' = seeds \ {"due"}
     /\ due' = (due \/ block.code)
-    /\ UNCHANGED <<runs, block, refresh, cuts, slot, writer, writeLock, value, pending, left>>
+    /\ UNCHANGED <<runs, block, refresh, cuts, slot, writer, written, writeLock, value, pending, left>>
 
 SeedRefused ==
     /\ "refused" \in seeds /\ seeds' = seeds \ {"refused"}
     /\ cuts' = cuts \cup {runs}
-    /\ UNCHANGED <<runs, block, refresh, due, slot, writer, writeLock, value, pending, left>>
+    /\ UNCHANGED <<runs, block, refresh, due, slot, writer, written, writeLock, value, pending, left>>
 
 \* The propagation window a block was refused in has settled: that block reruns if it is in place and has not started.
 CutRerun(refused) ==
@@ -90,7 +91,7 @@ CutRerun(refused) ==
     /\ IF block.code /\ runs = refused
        THEN block' = [block EXCEPT !.alone = @ \cup {refused}] /\ seeds' = seeds \cup {"due"}
        ELSE UNCHANGED <<block, seeds>>
-    /\ UNCHANGED <<runs, refresh, due, slot, writer, writeLock, value, pending, left>>
+    /\ UNCHANGED <<runs, refresh, due, slot, writer, written, writeLock, value, pending, left>>
 
 (* The run. *)
 \* Takes its block and enters `Pending` in one step, or finds none (AsyncBlock::start).
@@ -100,7 +101,7 @@ Start ==
        THEN /\ slot' = [id |-> runs, stage |-> "polling", cancelled |-> FALSE, alone |-> block.alone, items |-> 0]
             /\ block' = NoBlock /\ pending' = TRUE
        ELSE UNCHANGED <<slot, block, pending>>
-    /\ UNCHANGED <<runs, refresh, seeds, cuts, writer, writeLock, value, left>>
+    /\ UNCHANGED <<runs, refresh, seeds, cuts, writer, written, writeLock, value, left>>
 
 \* An item asks whether its run is the node's, then compares, which runs the user's code, with the write lock held.
 Compare ==
@@ -108,7 +109,7 @@ Compare ==
     /\ IF IsCurrent
        THEN writeLock' = "run" /\ slot' = [slot EXCEPT !.stage = "compared"]
        ELSE writeLock' = writeLock /\ slot' = [slot EXCEPT !.stage = "ending"]
-    /\ UNCHANGED <<runs, block, refresh, seeds, due, cuts, writer, value, pending, left>>
+    /\ UNCHANGED <<runs, block, refresh, seeds, due, cuts, writer, written, value, pending, left>>
 
 \* It lands if its run still is, with the block held in place (while_run_is_current): an emit, or the returned value.
 Land ==
@@ -116,44 +117,50 @@ Land ==
     /\ IF IsCurrent THEN value' = slot.id /\ pending' = FALSE ELSE UNCHANGED <<value, pending>>
     /\ \/ slot' = [slot EXCEPT !.stage = "ending"]
        \/ slot.items < Items /\ slot' = [slot EXCEPT !.stage = "polling", !.items = @ + 1]
-    /\ UNCHANGED <<runs, block, refresh, seeds, due, cuts, writer, left>>
+    /\ UNCHANGED <<runs, block, refresh, seeds, due, cuts, writer, written, left>>
 
 \* A cancelled run stops at its next poll boundary; one that returned ends, a success if its block is still in place.
 End ==
     /\ slot.stage = "ending" \/ (slot.stage = "polling" /\ slot.cancelled)
     /\ slot' = NoRun /\ pending' = (pending /\ slot.id # runs)
-    /\ UNCHANGED <<runs, block, refresh, seeds, due, cuts, writer, writeLock, value, left>>
+    /\ UNCHANGED <<runs, block, refresh, seeds, due, cuts, writer, written, writeLock, value, left>>
 
 (* A write from outside. *)
 WriteCompares ==
     /\ writer = "idle" /\ left.writes > 0 /\ writeLock = "free"
     /\ left' = [left EXCEPT !.writes = @ - 1]
     /\ writer' = "comparing" /\ writeLock' = "writer"
-    /\ UNCHANGED <<runs, block, refresh, seeds, due, cuts, slot, value, pending>>
+    /\ UNCHANGED <<runs, block, refresh, seeds, due, cuts, slot, written, value, pending>>
 
-\* Its value is equal, and nothing happens, or it replaces the block with none and lands, in one step.
-WriteLands ==
-    /\ writer = "comparing" /\ writeLock' = "free"
-    /\ \/ writer' = "idle" /\ UNCHANGED <<runs, block, value, pending>>
-       \/ Replace(NoBlock) /\ value' = runs + 1 /\ pending' = FALSE /\ writer' = "stop"
-    /\ UNCHANGED <<refresh, seeds, due, cuts, slot, left>>
+\* Its value is equal, and nothing happens, or it replaces the block with none and succeeds, in one step under the
+\* block's lock.
+WriteReplaces ==
+    /\ writer = "comparing"
+    /\ \/ writer' = "idle" /\ writeLock' = "free" /\ UNCHANGED <<runs, block, written, pending>>
+       \/ Replace(NoBlock) /\ pending' = FALSE /\ written' = runs + 1 /\ writer' = "storing" /\ writeLock' = writeLock
+    /\ UNCHANGED <<refresh, seeds, due, cuts, slot, value, left>>
+
+\* It then stores its value under the write lock alone, by when a refresh may have brought another block.
+WriteStores ==
+    /\ writer = "storing" /\ value' = written /\ written' = 0 /\ writer' = "stop" /\ writeLock' = "free"
+    /\ UNCHANGED <<runs, block, refresh, seeds, due, cuts, slot, pending, left>>
 
 WriteStops ==
     /\ writer = "stop" /\ StopOvertaken /\ writer' = "idle"
-    /\ UNCHANGED <<runs, block, refresh, seeds, due, cuts, writeLock, value, pending, left>>
+    /\ UNCHANGED <<runs, block, refresh, seeds, due, cuts, written, writeLock, value, pending, left>>
 
 \* What lithia does by itself once a refresh or a write has come.
 Engine ==
     \/ RefreshStops \/ SeedRuns \/ SeedRefused \/ \E refused \in cuts : CutRerun(refused)
     \/ Start \/ Compare \/ Land \/ End
-    \/ WriteLands \/ WriteStops
+    \/ WriteReplaces \/ WriteStores \/ WriteStops
 
 Next == Engine \/ Refresh \/ WriteCompares
 
 Spec == Init /\ [][Next]_vars
 
 TypeOK ==
-    /\ runs \in 1..(1 + Refreshes + Writes) /\ value \in 0..runs
+    /\ runs \in 1..(1 + Refreshes + Writes) /\ value \in 0..runs /\ written \in 0..runs
     /\ block.code \in BOOLEAN /\ block.alone \subseteq 1..runs /\ cuts \subseteq 1..runs
     /\ seeds \subseteq {"due", "refused"} /\ {due, pending} \subseteq BOOLEAN
     /\ slot.stage \in {"none", "polling", "compared", "ending"}
@@ -164,8 +171,12 @@ AtRest == (~ENABLED Engine) => value = runs /\ ~pending /\ ~block.code
 \* What a block leaves alone is what it was itself refused for: no other block's writes are lost (spec 7.4).
 LeavesItsOwn == block.alone \subseteq {runs} /\ slot.alone \subseteq {slot.id}
 
-\* What lands is the write's or the block's in place: a replaced block's items land no more (spec 7.3 item 4).
-LandsInPlace == [][value' # value => value' = runs']_vars
+\* What lands is the block's in place, or what a write that took its place stores: a replaced block's items land no
+\* more (spec 7.3 items 4 and 5).
+LandsInPlace == [][value' # value => value' = runs' \/ value' = written]_vars
+
+\* A replaced block's run ends without a success: the node stays as it was (spec 7.3 item 4, 8).
+ReplacedEndsNoSuccess == [][slot.stage # "none" /\ slot' = NoRun /\ slot.id # runs => pending' = pending]_vars
 
 \* The node is `Pending` from its block's start until its first item, whatever lands or ends meanwhile.
 PendingUntilItsItem ==

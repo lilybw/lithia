@@ -1085,18 +1085,20 @@ this spec leaves out what that one has, the node's children and the propagation 
 of these steps is searched whole.
 
 A run's id names a write or a block from when it is brought, as `BlockAndComparator::replace` moves it with what it
-replaces, so the value is modelled as the id of the run whose item shows.
+replaces, so the value is modelled as the id of the run whose item shows. A write replaces the block and succeeds under
+the block's lock and stores its value after that, under the write lock alone: a refresh may bring a block in between.
 
 | Property | Holds |
 | --- | --- |
 | `AtRest` | With nothing left to do, the last block brought or write shows, whichever came last, and the node is `Ready`. |
 | `LeavesItsOwn` | What a block leaves alone is what it was itself refused for, so no later block's writes are lost. |
-| `LandsInPlace` | What lands is the write or an item of the block in place: a replaced block's items land no more. |
+| `LandsInPlace` | What lands is an item of the block in place, or what a write that took its place stores: a replaced block's items land no more. |
 | `PendingUntilItsItem` | The node is `Pending` from its block's start until its first item, whatever lands or ends meanwhile. |
+| `ReplacedEndsNoSuccess` | A replaced block's run ends without a success, and so leaves the node as it was. |
 
 | Model | What it adds | States |
 | --- | --- | --- |
-| `MCAsyncBlock` | Two refreshes and two writes, each block emitting once at most before it returns its value. | 20 682 |
+| `MCAsyncBlock` | Two refreshes and two writes, each block emitting once at most before it returns its value. | 29 015 |
 
 Undoing each rule (`tla_mutations.py`):
 
@@ -1107,6 +1109,8 @@ Undoing each rule (`tla_mutations.py`):
 | An item asks again whether its block is in place once it has compared (A3) | `LandsInPlace` |
 | A cut rerun is the refused block's alone (A4) | `LeavesItsOwn` |
 | A write or a refresh stops only the block it replaced (A5) | `AtRest` |
+| A write succeeds in the step that replaces the block (A6) | `PendingUntilItsItem` |
+| A replaced block's run ends without a success (A7) | `ReplacedEndsNoSuccess` |
 
 ## Running
 
