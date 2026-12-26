@@ -281,11 +281,19 @@ MUTATIONS: list[Mutation] = [
     ),
     Mutation(
         "K9", "A write leaving the block it overtook before its start to run", "crates/lithia/src/engine/graph/landing.rs",
-        "            let overtaken: CurrentBlock<K> = in_place.replace(&node.scheduling().current_run, CurrentBlock::default());\n",
-        "            let _: &mut BlockAndComparator<K> = in_place;\n"
+        "            held.replace(&node.scheduling().current_run, CurrentBlock::default())\n",
+        "            let _: &mut BlockAndComparator<K> = held;\n"
         "            node.scheduling().current_run.advance(Ordering::SeqCst);\n"
-        "            let overtaken: CurrentBlock<K> = CurrentBlock::default();\n",
+        "            CurrentBlock::default()\n",
         "validation", "case_g",
+    ),
+    Mutation(
+        "K20", "A write succeeding once it has let go of the block it replaced, so it clears the `Pending` of the block a "
+        "refresh brought and a run started meanwhile (spec §7.3 item 5, §8)",
+        "crates/lithia/src/engine/graph/landing.rs",
+        "        });\n        node.visible_state().succeed(phase::PENDING | phase::FAILED);\n",
+        "        });\n        drop(in_place);\n        node.visible_state().succeed(phase::PENDING | phase::FAILED);\n",
+        "loom", "a_write_leaves_the_pending_of_the_block_that_came_after_it",
     ),
     Mutation(
         "W5", "A run failing after its release telling no child", "crates/lithia/src/engine/protocol/lifecycle.rs",

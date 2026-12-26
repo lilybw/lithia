@@ -174,19 +174,15 @@ pub(crate) fn land<K: NodeValue>(
     if !node.has_outputs() {
         changed.extend(parts.iter());
     }
-    // A write is a run whose only item is the new value: a success, which clears the error. An async source's block it
-    // replaces with none, and lands under that block's lock, as an item does: a start came before, and the write clears
-    // its `Pending`, or finds no block; and a refresh made by whoever saw the value brings a block that runs. One under
-    // way the writer stops once the write has landed (spec §7.3 item 5, §8).
-    let mut in_place: Option<MutexGuard<'_, BlockAndComparator<K>>> = match &commit {
-        CommitOrigin::Write(block) => block.map(AsyncBlock::lock),
-        CommitOrigin::Item(_) => None,
-    };
-    if let CommitOrigin::Write(_) = commit {
-        if let Some(in_place) = in_place.as_mut() {
-            let overtaken: CurrentBlock<K> = in_place.replace(&node.scheduling().current_run, CurrentBlock::default());
-            displaced.overtaken_block = Some(overtaken);
-        }
+    if let CommitOrigin::Write(block) = commit {
+        // A write is a run whose only item is the new value: a success, which clears the error. It replaces an async
+        // source's block with none, and succeeds, in one step beside a start: one that came before entered the
+        // `Pending` this clears, one after finds no block, or the next refresh's, whose `Pending` this leaves. A block
+        // under way the writer stops once the write has landed (spec §7.3 item 5, §8).
+        let mut in_place: Option<MutexGuard<'_, BlockAndComparator<K>>> = block.map(AsyncBlock::lock);
+        displaced.overtaken_block = in_place.as_mut().map(|held: &mut MutexGuard<'_, BlockAndComparator<K>>| {
+            held.replace(&node.scheduling().current_run, CurrentBlock::default())
+        });
         node.visible_state().succeed(phase::PENDING | phase::FAILED);
     }
     let stamp: Stamp = replace(cell, next, shared, displaced, || stamp_version(node, &changed));

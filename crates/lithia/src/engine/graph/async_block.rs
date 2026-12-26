@@ -35,9 +35,8 @@ pub(crate) struct BlockAndComparator<K: NodeValue> {
     equals: Option<Equals<K>>,
 }
 
-/// The block in place, or none after a write or a disposal. It is one run, which its node's `current_run` names from
-/// the moment the block is brought: `BlockAndComparator::replace` alone moves either, so everything kept for a block
-/// goes with it.
+/// The block in place, or none after a write or a disposal, and all that is kept for it. It is one run, which its
+/// node's `current_run` names from when it is brought: `BlockAndComparator::replace` alone moves either.
 pub(crate) struct CurrentBlock<K: NodeValue> {
     /// Its code until the run that starts it takes it: a block runs once.
     code: Option<BlockCode<K>>,

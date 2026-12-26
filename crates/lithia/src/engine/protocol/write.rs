@@ -208,21 +208,22 @@ mod tests {
     use crate::api::options::{Options, Policies};
     use crate::engine::fixtures::SITE;
     use crate::engine::graph::node::{TypedNodeRef, WeakNodeRef, typed};
+    use crate::engine::sync::{AtomicUsize, Mutex};
     use crate::expand::options::DefaultComparator;
-    use std::sync::atomic::{AtomicU32, Ordering};
-    use std::sync::{Mutex as StdMutex, Weak};
+    use std::sync::Weak;
+    use std::sync::atomic::Ordering;
 
     /// What a comparator's closure owns: dropped, it notes whether its node's write lock is held.
     struct NotesTheLock {
-        node: Arc<StdMutex<Option<WeakNodeRef>>>,
-        dropped: Arc<AtomicU32>,
-        dropped_locked: Arc<AtomicU32>,
+        node: Arc<Mutex<Option<WeakNodeRef>>>,
+        dropped: Arc<AtomicUsize>,
+        dropped_locked: Arc<AtomicUsize>,
     }
 
     impl Drop for NotesTheLock {
         fn drop(&mut self) {
             self.dropped.fetch_add(1, Ordering::SeqCst);
-            let node: Option<NodeRef> = self.node.lock().unwrap().as_ref().and_then(Weak::upgrade);
+            let node: Option<NodeRef> = self.node.lock().as_ref().and_then(Weak::upgrade);
             if node.is_some_and(|node: NodeRef| node.scheduling().write_lock.is_locked()) {
                 self.dropped_locked.fetch_add(1, Ordering::SeqCst);
             }
@@ -234,17 +235,18 @@ mod tests {
     #[test]
     fn a_comparator_replaced_while_a_write_compares_drops_once_the_write_lock_is_released() {
         for panics in [false, true] {
-            let reached: Arc<StdMutex<Option<WeakNodeRef>>> = Arc::default();
-            let (dropped, dropped_locked): (Arc<AtomicU32>, Arc<AtomicU32>) = Default::default();
+            let reached: Arc<Mutex<Option<WeakNodeRef>>> = Arc::new(Mutex::new(None));
+            let (dropped, dropped_locked): (Arc<AtomicUsize>, Arc<AtomicUsize>) =
+                (Arc::new(AtomicUsize::new(0)), Arc::new(AtomicUsize::new(0)));
             let owned: NotesTheLock = NotesTheLock {
                 node: reached.clone(),
                 dropped: dropped.clone(),
                 dropped_locked: dropped_locked.clone(),
             };
-            let refreshed: Arc<StdMutex<Option<WeakNodeRef>>> = reached.clone();
+            let refreshed: Arc<Mutex<Option<WeakNodeRef>>> = reached.clone();
             let compare = move |_: &u32, _: &u32| -> bool {
                 let _owned: &NotesTheLock = &owned;
-                let node: Option<NodeRef> = refreshed.lock().unwrap().as_ref().and_then(Weak::upgrade);
+                let node: Option<NodeRef> = refreshed.lock().as_ref().and_then(Weak::upgrade);
                 let refresh = move || {
                     let node: TypedNodeRef<u32> = typed(&node.expect("the node")).expect("a node of `u32`");
                     let next: Equals<u32> = Equals::shared(|a: &u32, b: &u32| a == b);
@@ -260,7 +262,7 @@ mod tests {
                 Options::new(Policies::new()).equals(compare),
                 |_: DefaultComparator<u32>| None,
             );
-            *reached.lock().unwrap() = Some(Arc::downgrade(&node.node.erased()));
+            *reached.lock() = Some(Arc::downgrade(&node.node.erased()));
             let written: std::thread::Result<()> =
                 std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| node.set(1)));
             assert_eq!(written.is_err(), panics);

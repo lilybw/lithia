@@ -34,8 +34,8 @@ use crate::engine::run::control::RunControl;
 use crate::engine::sync::MutexGuard;
 
 /// Starts a queued run, unless it must wait or nothing is left to run: takes over the runnable entries and the
-/// handover, and its code and run id by `take_code`, which enters `Pending` and gives the propagation windows whose
-/// writes its block leaves alone; returns tokens for the caller to close (spec §7.3 item 1).
+/// handover, and what it runs by `take_code`; returns tokens for the caller to close (spec §7.3 item 1).
+// `take_code` is `RunnableBody::start`: it enters `Pending`, and adds the windows whose writes a block leaves alone.
 pub(crate) fn start_run(
     node: &NodeRef,
     control: &Arc<RunControl>,
