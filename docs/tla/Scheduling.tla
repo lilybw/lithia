@@ -388,12 +388,14 @@ FailedFor(c, q) == FailedSeen(q)
 \* n's resilience gives way to the failures of its parents in F.
 GivesWayTo(n, F) == F # {} /\ (n \in FailAny \/ (n \in FailAll /\ F = Parents[n]))
 GivesWay(n) == GivesWayTo(n, {q \in Parents[n] : FailedFor(n, q)})
+\* A node its own panic, or a shutdown, has failed: its value is not of its inputs (spec 9.2).
+OwnFailure(s) == s.fd /\ ~s.bp
 Supersede(r) == IF r.on /\ ~r.restart THEN [r EXCEPT !.restart = TRUE, !.cx = TRUE] ELSE r
 
 \* decide (protocol/propagate.rs): a ready entry is cut, fails its node through its parents, settles
 \* unchanged, starts a run or supersedes one. A node its parents no longer fail is forced to rerun if it has
 \* no last run or a parent changed since that run started, and otherwise restored; a failure that stops its run,
-\* or prevents a reflow or a forced rerun, leaves it none (`stopped`). An unchanged entry that carries a
+\* prevents a reflow or a forced rerun, or finds it failed by itself, leaves it none (`stopped`). An unchanged entry that carries a
 \* change absorbed by a run started after it joins that run, or the handover it left; once the run has
 \* released, the entry settles with the node's version, so its children test the change. A whole node defers its run
 \* while another entry of it waits, up to the bound. A node whose creation is not delivered yet decides
@@ -405,7 +407,7 @@ Decide(n, e, s, w) ==
     ELSE IF en.cut
     THEN Settle(n, e, s, [w EXCEPT !.hk = @ \cup {[n |-> n, e |-> e, wr |-> en.wr]}])
     ELSE IF GivesWay(n)
-    THEN Settle(n, e, [s EXCEPT !.fd = TRUE, !.ps = FALSE, !.bp = TRUE, !.st = @ \/ s.run.on \/ en.fo \/ en.rf,
+    THEN Settle(n, e, [s EXCEPT !.fd = TRUE, !.ps = FALSE, !.bp = TRUE, !.st = @ \/ s.run.on \/ en.fo \/ en.rf \/ OwnFailure(s),
                                 !.su = {}, !.run = Supersede(@)], w)
     ELSE LET force == s.bp /\ (s.st \/ \E q \in Parents[n] : SeenVer(n, q) > ranAt[n])
              s0 == IF s.bp /\ ~force THEN [s EXCEPT !.fd = FALSE, !.bp = FALSE] ELSE s
@@ -1125,7 +1127,7 @@ T_Start(p) ==
                   /\ inh' = [inh EXCEPT ![n] = EmptyF]
                   /\ failed' = IF fails THEN [failed EXCEPT ![n] = TRUE] ELSE failed
                   /\ byPar' = IF fails THEN [byPar EXCEPT ![n] = TRUE] ELSE byPar
-                  /\ stopped' = IF fails /\ \E e \in take : s.ent[e].fo \/ s.ent[e].rf
+                  /\ stopped' = IF fails /\ (OwnFailure(s) \/ \E e \in take : s.ent[e].fo \/ s.ent[e].rf)
                                   THEN [stopped EXCEPT ![n] = TRUE] ELSE stopped
                   /\ LET w == CloseServed(n, served, WK(p)) IN rl' = [rl EXCEPT ![p] = w.rl] /\ cl' = [cl EXCEPT ![p] = w.cl]
                   /\ passing' = IF fails THEN passing \ {n} ELSE passing

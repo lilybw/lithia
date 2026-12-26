@@ -1767,6 +1767,14 @@ MUTATIONS: list[Mutation] = [
         "lib", "a_start_its_parents_failure_prevents",
     ),
     Mutation(
+        "P33", "A node its own panic had failed keeping its last run when its parents fail it, so it is restored `Ready` "
+        "with the value from before the inputs it panicked on (spec §9.2)",
+        "crates/lithia/src/engine/protocol/propagate.rs",
+        "    if !sched.failed_by_parents && node.visible_state().phase() & phase::FAILED != 0 {\n",
+        "    if false && !sched.failed_by_parents && node.visible_state().phase() & phase::FAILED != 0 {\n",
+        "validation", "had_panicked",
+    ),
+    Mutation(
         "P29", "A release dropping the change of a sub-node its reader's last run started after, so the reader settles "
         "beside that run and a join runs on its old value (spec §7.2, §7.6)",
         "crates/lithia/src/engine/graph/sub_nodes.rs",

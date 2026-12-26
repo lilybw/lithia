@@ -278,6 +278,10 @@ pub(super) fn whole_propagation_windows_wait(node: &dyn AnyNode, sched: &Schedul
 /// Fails a node whose resilience gave way to its parents' failures (spec §9.2). A failure that holds again with the
 /// same causes is the same failure: the node keeps it, so its error's readers do not rerun and it is logged once.
 pub(super) fn fail_by_parents(node: &dyn AnyNode, sched: &mut SchedulingState, causes: Causes, work: &mut AfterUnlock) {
+    // A node its own panic had failed keeps no last run, as its value is not of its inputs: recovery reruns it (spec §9.2).
+    if !sched.failed_by_parents && node.visible_state().phase() & phase::FAILED != 0 {
+        sched.body_run_state().ran_at = Stamp::NONE;
+    }
     // Its ready entries settle without a run, a cut rerun's among them: what that rerun was to leave alone is no later
     // run's (spec §7.4).
     if let Some(creations) = sched.creations.as_deref_mut() {

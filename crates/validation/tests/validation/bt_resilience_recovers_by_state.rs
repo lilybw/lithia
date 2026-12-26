@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: MPL-2.0
 
 //! Case BT: a child failed through a parent that recovers unchanged is restored without running, unless the failure
-//! stopped a run of it or prevented one that no stamp asks for again (spec §7.2, §9.2).
+//! left it no last run: it stopped a run, prevented an owed one, or found the child panicked (spec §7.2, §9.2).
 
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU32, Ordering};
@@ -211,4 +211,58 @@ async fn a_cut_writer_reruns_if_its_parents_failure_prevented_its_cut_rerun() {
     n.set(2); // `parent` recovers to an equal value
     lithia::flush().await;
     assert_eq!((runs.load(Ordering::SeqCst), *writer.node.state().get()), (2, State::Ready));
+}
+
+#[lithia::test]
+async fn a_node_under_none_reruns_if_it_had_panicked_when_its_parent_failed() {
+    let a: SourceHandle<u32> = node!(1);
+    let n: SourceHandle<u32> = node!(0);
+    let q: DerivedHandle<u32> = node!(|n| {
+        assert!(*n.get() != 1, "refused");
+        0
+    });
+    let runs: Arc<AtomicU32> = Arc::new(AtomicU32::new(0));
+    let h: DerivedHandle<u32> = node!(
+        |a, q| {
+            runs.fetch_add(1, Ordering::SeqCst);
+            assert!(*a.get() != 2, "own");
+            *a.get() + *q.get()
+        },
+        { resilience: NONE },
+    );
+    lithia::flush().await;
+    a.set(2); // `h` panics
+    lithia::flush().await;
+    n.set(1); // `q` fails, and `h` by it
+    lithia::flush().await;
+    n.set(2); // `q` recovers to an equal value, and `a` still refuses `h`
+    lithia::flush().await;
+    assert_eq!((runs.load(Ordering::SeqCst), *h.node.state().get()), (3, State::Failed));
+}
+
+#[lithia::test]
+async fn a_node_under_partial_reruns_if_it_had_panicked_when_its_parent_failed() {
+    let n: SourceHandle<u32> = node!(1);
+    // Fails at 0, and is 2 from 2 on, so it recovers at 3 to the value it had.
+    let parent: DerivedHandle<u32> = node!(|n| {
+        assert!(*n.get() != 0, "refused");
+        (*n.get()).min(2)
+    });
+    let runs: Arc<AtomicU32> = Arc::new(AtomicU32::new(0));
+    let child: DerivedHandle<u32> = node!(
+        |parent| {
+            runs.fetch_add(1, Ordering::SeqCst);
+            assert!(*parent.get() != 2, "own");
+            *parent.get()
+        },
+        { resilience: PARTIAL },
+    );
+    lithia::flush().await;
+    n.set(2); // `child` panics
+    lithia::flush().await;
+    n.set(0); // the only parent fails
+    lithia::flush().await;
+    n.set(3); // and recovers to the value that refuses `child`
+    lithia::flush().await;
+    assert_eq!((runs.load(Ordering::SeqCst), *child.node.state().get()), (3, State::Failed));
 }
