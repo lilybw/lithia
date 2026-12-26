@@ -1,0 +1,437 @@
+// SPDX-FileCopyrightText: 2026 lithia Authors
+// SPDX-License-Identifier: MPL-2.0
+
+//! Input that waits for a run which awaits: it holds no propagation window open, so `flush` returns, and the node
+//! reruns on it once that run has emitted or ended (spec §7.2, §7.3 item 4, §11.3).
+
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+
+use lithia::{DerivedHandle, SourceHandle, State, node};
+use lithia_test::{events, find};
+use tokio::sync::watch;
+use tracing::Level;
+
+/// Shut until it is opened, for good.
+#[derive(Clone)]
+struct Gate(Arc<watch::Sender<bool>>);
+
+impl Gate {
+    fn shut() -> Gate {
+        Gate(Arc::new(watch::channel(false).0))
+    }
+
+    fn open(&self) {
+        self.0.send_replace(true);
+    }
+
+    async fn passed(&self) {
+        let mut opened: watch::Receiver<bool> = self.0.subscribe();
+        opened.wait_for(|open: &bool| *open).await.expect("a gate outlives its bodies");
+    }
+}
+
+/// What bodies noted, in order.
+#[derive(Clone, Default)]
+struct Notes<T>(Arc<Mutex<Vec<T>>>);
+
+impl<T: Clone> Notes<T> {
+    fn add(&self, note: T) {
+        self.0.lock().unwrap().push(note);
+    }
+
+    fn all(&self) -> Vec<T> {
+        self.0.lock().unwrap().clone()
+    }
+}
+
+/// Flushes, and fails rather than hang if that waits for what only the test lets go on.
+async fn flushed(after: &str) {
+    let returned: Result<(), tokio::time::error::Elapsed> =
+        tokio::time::timeout(Duration::from_secs(10), lithia::flush()).await;
+    assert!(returned.is_ok(), "`flush` waited for an async result after {after}");
+}
+
+#[lithia::test]
+async fn flush_returns_while_input_waits_for_a_run_that_took_over() {
+    let gate: Gate = Gate::shut();
+    let (starts, seen): (Notes<u32>, Notes<u32>) = (Notes::default(), Notes::default());
+    let p: SourceHandle<u32> = node!(1);
+    let h: DerivedHandle<u32> = node!(async |p| {
+        let value: u32 = *p.get();
+        starts.add(value);
+        gate.passed().await;
+        value
+    });
+    let _child: DerivedHandle<()> = node!(|h| seen.add(*h.get()));
+    flushed("its creation").await;
+    // The run at 2 takes over from the one at 1; 3 and 4 wait for it.
+    for value in 2..=4u32 {
+        p.set(value);
+        flushed(&format!("{value}")).await;
+    }
+    assert_eq!(starts.all(), [1, 2]);
+    assert_eq!(*h.node.state().get(), State::Pending);
+    gate.open();
+    lithia::testing::settled(&h).await;
+    assert_eq!(starts.all(), [1, 2, 4], "what waited coalesces into one rerun");
+    assert_eq!(*h.get(), 4);
+    assert_eq!(seen.all().split_off(1), [2, 4], "the child sees each value once, the last one last");
+}
+
+#[lithia::test]
+async fn flush_returns_while_a_reflow_waits_for_a_run() {
+    let gate: Gate = Gate::shut();
+    let (starts, seen): (Notes<u32>, Notes<u32>) = (Notes::default(), Notes::default());
+    let p: SourceHandle<u32> = node!(1);
+    let h: DerivedHandle<u32> = node!(async |p| {
+        starts.add(*p.get());
+        gate.passed().await;
+        starts.all().len() as u32
+    });
+    let _child: DerivedHandle<()> = node!(|h| seen.add(*h.get()));
+    flushed("its creation").await;
+    lithia::reflow(&h);
+    flushed("a reflow").await;
+    lithia::reflow(&h);
+    flushed("another").await;
+    assert_eq!(starts.all(), [1], "a reflow supersedes nothing");
+    gate.open();
+    lithia::testing::settled(&h).await;
+    assert_eq!(starts.all(), [1, 1], "the reflows run once, after the run has ended");
+    assert_eq!(*h.get(), 2);
+    // Each reflow reruns the child as its propagation window settles, and each item that changed does again.
+    assert_eq!(seen.all(), [0, 0, 0, 1, 2]);
+}
+
+#[lithia::test]
+async fn a_write_after_a_reflow_that_waits_reruns_once_for_both() {
+    let gate: Gate = Gate::shut();
+    let starts: Notes<u32> = Notes::default();
+    let p: SourceHandle<u32> = node!(1);
+    let h: DerivedHandle<u32> = node!(async |p| {
+        let value: u32 = *p.get();
+        starts.add(value);
+        gate.passed().await;
+        value
+    });
+    flushed("its creation").await;
+    lithia::reflow(&h);
+    flushed("a reflow").await;
+    p.set(2);
+    flushed("a write").await;
+    gate.open();
+    lithia::testing::settled(&h).await;
+    assert_eq!((starts.all(), *h.get()), (vec![1, 2], 2));
+}
+
+#[lithia::test]
+async fn input_that_waits_supersedes_a_run_once_it_has_emitted() {
+    let gate: Gate = Gate::shut();
+    let (starts, seen): (Notes<u32>, Notes<u32>) = (Notes::default(), Notes::default());
+    let p: SourceHandle<u32> = node!(1);
+    let host = node!(async |p| (out: u32 { init: 0 }) {
+        let value: u32 = *p.get();
+        starts.add(value);
+        gate.passed().await;
+        emit { out: value };
+        std::future::pending::<()>().await;
+    });
+    let _reader: DerivedHandle<()> = node!(|host.out| seen.add(*host.out.get()));
+    flushed("its creation").await;
+    for value in 2..=4u32 {
+        p.set(value);
+        flushed(&format!("{value}")).await;
+    }
+    lithia::reflow(&host);
+    flushed("a reflow").await;
+    assert_eq!(starts.all(), [1, 2]);
+    gate.open();
+    lithia_test::until(|| seen.all().last() == Some(&4)).await;
+    assert_eq!(starts.all(), [1, 2, 4]);
+    let emitted: Vec<u32> = seen.all().into_iter().filter(|out: &u32| *out != 0).collect();
+    assert_eq!(emitted, [2, 4]);
+    lithia::dispose(&host);
+}
+
+#[lithia::test]
+async fn flush_still_waits_for_every_synchronous_rerun_beside_input_that_waits() {
+    let gate: Gate = Gate::shut();
+    let p: SourceHandle<u32> = node!(1);
+    let h: DerivedHandle<u32> = node!(async |p| {
+        let value: u32 = *p.get();
+        gate.passed().await;
+        value
+    });
+    let doubled: DerivedHandle<u32> = node!(|p| *p.get() * 2);
+    let joined: Notes<(u32, u32)> = Notes::default();
+    let _join: DerivedHandle<()> = node!(|h, doubled| joined.add((*h.get(), *doubled.get())));
+    flushed("its creation").await;
+    for value in 2..=5u32 {
+        p.set(value);
+        flushed(&format!("{value}")).await;
+        assert_eq!(joined.all().last(), Some(&(0, value * 2)), "`flush` returned before the join ran");
+    }
+    gate.open();
+    lithia::testing::settled(&h).await;
+    assert_eq!(joined.all().split_off(5), [(2, 10), (5, 10)]);
+}
+
+#[lithia::test]
+async fn a_body_that_flushes_does_not_wait_for_input_that_waits() {
+    let gate: Gate = Gate::shut();
+    let (starts, flushes): (Notes<u32>, Notes<u32>) = (Notes::default(), Notes::default());
+    let (p, k): (SourceHandle<u32>, SourceHandle<u32>) = (node!(1), node!(1));
+    let h: DerivedHandle<u32> = node!(async |p| {
+        let value: u32 = *p.get();
+        starts.add(value);
+        gate.passed().await;
+        value
+    });
+    let _writer: DerivedHandle<()> = node!(async |k| {
+        let value: u32 = *k.get();
+        p.set(value);
+        lithia::flush().await;
+        flushes.add(value);
+    });
+    for value in 1..=4u32 {
+        k.set(value);
+        flushed(&format!("{value}")).await;
+        lithia_test::until(|| flushes.all().last() == Some(&value)).await;
+    }
+    assert_eq!(starts.all(), [1, 2]);
+    gate.open();
+    lithia::testing::settled(&h).await;
+    assert_eq!((starts.all(), *h.get()), (vec![1, 2, 4], 4));
+}
+
+/// The run's write of its own input is cut, and its cut rerun waits for the run itself, which awaits its `flush`.
+#[lithia::test]
+async fn a_run_that_took_over_flushes_a_write_of_its_own_input() {
+    let gate: Gate = Gate::shut();
+    let starts: Notes<u32> = Notes::default();
+    let p: SourceHandle<u32> = node!(1);
+    let h: DerivedHandle<u32> = node!(async |p| {
+        let value: u32 = *p.get();
+        starts.add(value);
+        gate.passed().await;
+        if value == 2 {
+            p.set(5);
+            lithia::flush().await;
+        }
+        value
+    });
+    flushed("its creation").await;
+    p.set(2);
+    flushed("2").await;
+    gate.open();
+    lithia_test::until(|| *h.get() == 5).await;
+    assert_eq!(starts.all(), [1, 2, 5]);
+}
+
+#[lithia::test]
+async fn a_deferred_function_does_not_wait_for_input_that_waits() {
+    let gate: Gate = Gate::shut();
+    let (starts, deferred): (Notes<u32>, Notes<Vec<u32>>) = (Notes::default(), Notes::default());
+    let p: SourceHandle<u32> = node!(1);
+    let h: DerivedHandle<u32> = node!(async |p| {
+        let value: u32 = *p.get();
+        starts.add(value);
+        gate.passed().await;
+        value
+    });
+    flushed("its creation").await;
+    p.set(2);
+    flushed("2").await;
+    p.set(3);
+    let (at_defer, started): (Notes<Vec<u32>>, Notes<u32>) = (deferred.clone(), starts.clone());
+    lithia::defer(move || at_defer.add(started.all()));
+    flushed("3 and a deferred function").await;
+    assert_eq!(deferred.all(), [[1, 2]], "it ran before the node started on the write");
+    gate.open();
+    lithia::testing::settled(&h).await;
+    assert_eq!(*h.get(), 3);
+}
+
+#[lithia::test]
+async fn a_whole_batches_node_reruns_once_on_all_that_waited() {
+    let gate: Gate = Gate::shut();
+    let starts: Notes<(u32, u32)> = Notes::default();
+    let (a, b): (SourceHandle<u32>, SourceHandle<u32>) = (node!(1), node!(1));
+    let sum: DerivedHandle<u32> = node!(
+        async |a, b| {
+            let (left, right): (u32, u32) = (*a.get(), *b.get());
+            starts.add((left, right));
+            gate.passed().await;
+            left + right
+        },
+        { batches: WHOLE }
+    );
+    flushed("its creation").await;
+    a.set(2);
+    flushed("the write a run takes over on").await;
+    a.set(3);
+    flushed("a first write that waits").await;
+    b.set(4);
+    flushed("a second").await;
+    assert_eq!(starts.all(), [(1, 1), (2, 1)]);
+    gate.open();
+    lithia::testing::settled(&sum).await;
+    assert_eq!((starts.all(), *sum.get()), (vec![(1, 1), (2, 1), (3, 4)], 7));
+}
+
+/// The rerun its cut brings waits beside a write from outside: one run serves both, and leaves alone what it wrote.
+#[lithia::test]
+async fn a_cut_writer_reruns_once_with_the_input_that_waited() {
+    let gate: Gate = Gate::shut();
+    let starts: Notes<u32> = Notes::default();
+    let p: SourceHandle<u32> = node!(0);
+    let h: DerivedHandle<u32> = node!(async |p| {
+        let value: u32 = *p.get();
+        starts.add(value);
+        gate.passed().await;
+        if value > 0 {
+            p.set(value + 10); // always writes: only a rerun that leaves its write alone ends the loop
+        }
+        tokio::task::yield_now().await;
+        value
+    });
+    flushed("its creation").await;
+    p.set(1);
+    flushed("1").await;
+    p.set(2);
+    flushed("2").await;
+    gate.open();
+    lithia::testing::settled(&h).await;
+    assert_eq!((starts.all(), *p.get(), *h.get()), (vec![0, 1, 11], 11, 11));
+}
+
+#[lithia::test]
+async fn disposing_a_node_drops_the_input_that_waits() {
+    let gate: Gate = Gate::shut();
+    let starts: Notes<u32> = Notes::default();
+    let p: SourceHandle<u32> = node!(1);
+    let h: DerivedHandle<u32> = node!(async |p| {
+        let value: u32 = *p.get();
+        starts.add(value);
+        gate.passed().await;
+        value
+    });
+    flushed("its creation").await;
+    for value in 2..=3u32 {
+        p.set(value);
+        flushed(&format!("{value}")).await;
+    }
+    lithia::dispose(&h);
+    gate.open();
+    p.set(4);
+    flushed("its disposal").await;
+    lithia::testing::settled(&p).await;
+    assert_eq!(starts.all(), [1, 2]);
+}
+
+#[lithia::test]
+async fn a_node_whose_parent_failed_while_input_waited_reruns_on_it_once_that_recovers() {
+    let gate: Gate = Gate::shut();
+    let starts: Notes<u32> = Notes::default();
+    let (p, n): (SourceHandle<u32>, SourceHandle<u32>) = (node!(1), node!(0));
+    let checked: DerivedHandle<u32> = node!(|n| {
+        assert!(*n.get() != 1, "refused");
+        0
+    });
+    let h: DerivedHandle<u32> = node!(
+        async |p, checked| {
+            let value: u32 = *p.get() + *checked.get();
+            starts.add(value);
+            gate.passed().await;
+            value
+        },
+        { resilience: NONE }
+    );
+    flushed("its creation").await;
+    for value in 2..=3u32 {
+        p.set(value);
+        flushed(&format!("{value}")).await;
+    }
+    n.set(1);
+    flushed("its parent's failure").await;
+    assert_eq!(*h.node.state().get(), State::Failed);
+    n.set(2);
+    flushed("its parent's recovery").await;
+    gate.open();
+    lithia::testing::settled(&h).await;
+    assert_eq!((starts.all(), *h.get()), (vec![1, 2, 3], 3));
+}
+
+/// A reader reflows an async node as its input changes, and the node writes that input: a cycle, which waits for the
+/// node's run where the reflow does. The node reruns on the reader's chain, so its write reruns the reader no more
+/// (rule 6, spec §7.4), whether the run it waited for ended or a write superseded it.
+#[lithia::test]
+async fn a_cycle_through_input_that_waits_ends_where_it_began() {
+    for superseded in [false, true] {
+        let _ = events();
+        let gate: Gate = Gate::shut();
+        let (starts, reads): (Notes<u32>, Notes<u32>) = (Notes::default(), Notes::default());
+        let (a, looped): (SourceHandle<u32>, SourceHandle<u32>) = (node!(0), node!(0));
+        let slow: DerivedHandle<u32> = node!(async |a| {
+            let value: u32 = *a.get();
+            starts.add(value);
+            gate.passed().await;
+            if starts.all().len() > 1 {
+                looped.set(2);
+            }
+            value
+        });
+        let line: String = format!("waiting_input.rs:{}", line!() + 1);
+        let _reader: DerivedHandle<u32> = node!(|looped| {
+            let value: u32 = *looped.get();
+            reads.add(value);
+            if value > 0 {
+                lithia::reflow(slow);
+            }
+            value
+        });
+        flushed("its creation").await;
+        looped.set(1);
+        flushed("the reflow a write of its input brings").await;
+        assert_eq!((starts.all(), reads.all()), (vec![0], vec![0, 1]));
+        if superseded {
+            a.set(1);
+            flushed("the write that supersedes the run").await;
+            assert_eq!(starts.all(), [0, 1]);
+        }
+        gate.open();
+        lithia::testing::settled(&slow).await;
+        lithia::testing::settled(&looped).await;
+        let cut: bool =
+            find(Level::WARN, &["cut a writer that holds a value", &line], Duration::from_secs(2)).await.is_some();
+        assert!(cut, "the reader ran again on its own chain, superseded: {superseded}");
+        if !superseded {
+            assert_eq!((starts.all(), reads.all()), (vec![0, 0], vec![0, 1, 2]));
+        }
+    }
+}
+
+/// A keyed async source whose block a refresh stops awaits nothing any more: the next block starts before `flush`
+/// returns, though the one it replaces had taken over from another.
+#[lithia::test]
+async fn flush_waits_for_the_block_that_replaces_one_that_took_over() {
+    let starts: Notes<u32> = Notes::default();
+    let version: SourceHandle<u32> = node!(1);
+    let _creator: DerivedHandle<Vec<SourceHandle<u32>>> = node!(|version| {
+        let number: u32 = *version.get();
+        vec![node!(
+            async {
+                starts.add(*number);
+                std::future::pending::<u32>().await
+            },
+            { key: 0u8 },
+        )]
+    });
+    flushed("its creation").await;
+    for number in 2..=4u32 {
+        version.set(number);
+        flushed(&format!("{number}")).await;
+        assert_eq!(starts.all().last(), Some(&number), "`flush` returned before the block had started");
+    }
+}

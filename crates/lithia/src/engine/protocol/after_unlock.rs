@@ -14,7 +14,9 @@ use crate::engine::graph::scheduling::entries::{OpenEntriesByPropagationWindow, 
 use crate::engine::graph::scheduling::run_slot::{RunSlot, ServedPropagationWindow};
 use crate::engine::graph::scheduling::{LetGo, RunSchedule, SchedulingLockGuard, SchedulingState};
 use crate::engine::graph::sets::WriterSet;
-use crate::engine::protocol::propagate::{Carry, CutRerun, release_children, rerun_cut};
+use crate::engine::protocol::propagate::{
+    Carry, ChildWindowRerun, CutRerun, release_children, rerun_cut, start_child_window_rerun,
+};
 use crate::engine::run::control::RunControl;
 use crate::testing::progress;
 
@@ -111,6 +113,8 @@ pub(crate) struct AfterUnlock {
     pub(super) released: Vec<NodeRef>,
     /// Created nodes their creator gated, to start again once it has moved on.
     pub(super) resumes: Vec<crate::engine::graph::node::WeakNodeRef>,
+    /// Reruns opened in child windows under the node's lock, whose children are still to be framed.
+    pub(super) child_window_reruns: Vec<ChildWindowRerun>,
     /// Writers cut in a propagation window, to rerun once it has settled.
     pub(super) cut_reruns: Vec<CutRerun>,
     /// What a cut rerun that never comes was to leave alone: a propagation window may be freed with its last reference.
@@ -166,6 +170,7 @@ impl AfterUnlock {
             drop_after_unlock,
             released,
             resumes,
+            child_window_reruns,
             cut_reruns,
             cut_rerun_windows,
             stabilized,
@@ -178,6 +183,7 @@ impl AfterUnlock {
             && drop_after_unlock.is_empty()
             && released.is_empty()
             && resumes.is_empty()
+            && child_window_reruns.is_empty()
             && cut_reruns.is_empty()
             && cut_rerun_windows.is_empty()
             && stabilized.is_empty()
@@ -203,6 +209,9 @@ pub(crate) fn drain(work: &mut AfterUnlock) {
 /// Like `drain`, but hands the token closes back to the caller; `work` is drained where it stands.
 pub(crate) fn drain_returning_tokens(work: &mut AfterUnlock) -> PropagationWindowTokens {
     // Most steps leave most parts empty; the parts are carried out in the order below (spec §11.4, step 1).
+    for rerun in std::mem::take(&mut work.child_window_reruns) {
+        start_child_window_rerun(rerun, work);
+    }
     // Releases in the order gathered: those a batch adds form the next batch.
     while !work.releases.is_empty() {
         for Release { from, readers, window, carry, since, writers, origin, uncounted } in
@@ -544,6 +553,7 @@ mod tests {
                         served: ServedList::new(),
                         restart: false,
                         protected: false,
+                        waiting_input: Vec::new(),
                     });
                 }
             }

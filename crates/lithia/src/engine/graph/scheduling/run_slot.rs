@@ -36,6 +36,50 @@ pub(crate) struct RunSlot {
     /// It took over a superseded run's propagation windows, and no poll of it that emitted has released yet: new input
     /// waits for that instead of superseding it, so a node always makes progress (spec §7.3 item 4).
     pub(crate) protected: bool,
+    /// Input that waits for it since its first poll released, and holds no propagation window open (spec §7.2).
+    pub(crate) waiting_input: Vec<WaitingInput>,
+}
+
+/// Input that came due while a run awaited: its propagation window settled at once, and the node reruns on it in a
+/// child window of that one, once the run has emitted or ended (spec §7.2, §7.3 item 4).
+pub(crate) struct WaitingInput {
+    /// The propagation window it settled.
+    pub(crate) window: Arc<PropagationWindow>,
+    /// Writers on the chains it came by, which the rerun's chain goes on from.
+    pub(crate) writers: WriterSet,
+    /// Only a `lithia::reflow` brought it, so it waits for the run's end.
+    pub(crate) reflow_only: bool,
+}
+
+impl WaitingInput {
+    /// The record a superseded run hands on for it: its propagation window has been released, and its writers stay on
+    /// the next run's chains there.
+    pub(crate) fn into_released(self) -> ServedPropagationWindow {
+        ServedPropagationWindow {
+            window: self.window,
+            writers: self.writers,
+            tokens: 0,
+            released: true,
+            carry: Stamp::NONE,
+            children_counted: true,
+        }
+    }
+}
+
+impl RunSlot {
+    /// Whether an entry that is due waits for the run instead of superseding it: any while it is protected, and one due
+    /// for a reflow alone (spec §7.2, During a run; §7.3 item 4).
+    pub(crate) fn keeps_waiting(&self, reflow_only: bool) -> bool {
+        self.protected || reflow_only
+    }
+
+    /// Whether what waits for the run now waits for what its body awaits: its first poll has released, and nothing has
+    /// stopped it.
+    pub(crate) fn has_released(&self) -> bool {
+        !self.restart
+            && !self.control.is_cancelled()
+            && self.served.iter().all(|served: &ServedPropagationWindow| served.released)
+    }
 }
 
 /// The propagation windows a run or a handover serves; mostly one, inline.

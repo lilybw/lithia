@@ -242,7 +242,7 @@ fn control() -> Arc<RunControl> {
 }
 
 fn slot(served: ServedList, restart: bool) -> RunSlot {
-    RunSlot { id: RunId::NONE, control: control(), served, restart, protected: false }
+    RunSlot { id: RunId::NONE, control: control(), served, restart, protected: false, waiting_input: Vec::new() }
 }
 
 /// An obligation to `window`, unreleased unless `released`.

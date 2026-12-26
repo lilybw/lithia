@@ -220,7 +220,8 @@ impl SchedulingState {
 
 impl SchedulingState {
     /// Panics unless the lock's invariants hold: entries in propagation window order, a runnable entry waiting on
-    /// no parent, an unreleased obligation holding a token, and a handover only while no run is in flight.
+    /// no parent, an unreleased obligation holding a token, a handover only while no run is in flight, and input that
+    /// settled waiting only for a run that has released.
     #[cfg(debug_assertions)]
     fn check(&self) {
         let Some(runs) = self.run_state() else {
@@ -246,6 +247,11 @@ impl SchedulingState {
             assert!(record.released || record.tokens > 0, "lithia: an unreleased obligation holds no token");
         }
         assert!(runs.run_in_flight.is_none() || runs.handover.is_empty(), "lithia: a handover beside a run in flight");
+        assert!(
+            runs.run_in_flight.as_ref().is_none_or(|slot: &RunSlot| slot.waiting_input.is_empty())
+                || served.iter().all(|record: &ServedPropagationWindow| record.released),
+            "lithia: input settled while it waited for a run that has not released"
+        );
     }
 
     /// A node's scheduling state with a run part, as a derived node's, on its own.

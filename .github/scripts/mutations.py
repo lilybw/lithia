@@ -555,6 +555,74 @@ MUTATIONS: list[Mutation] = [
         "loom", "a_block_failing_while_written_ends_stabilized_as_it_holds",
     ),
     Mutation(
+        "W26", "Input that waits for a run which has released holding its propagation window open, so `flush` waits for what "
+        "the body awaits (spec §7.2, §11.3)",
+        "crates/lithia/src/engine/protocol/propagate.rs",
+        "        Some(slot) if slot.keeps_waiting(reflow_only) && slot.has_released() => {\n",
+        "        Some(slot) if false && slot.keeps_waiting(reflow_only) && slot.has_released() => {\n",
+        "loom", "writes_that_wait_side_by_side_come_to_one_rerun",
+    ),
+    Mutation(
+        "W27", "Input that came due before the run it waits for had released left open as that releases (spec §7.2)",
+        "crates/lithia/src/engine/protocol/lifecycle.rs",
+        "        if matches!(outcome, PollOutcome::Suspended { .. }) {\n            settle_input_that_waited(",
+        "        if false {\n            settle_input_that_waited(",
+        "loom", "input_that_waits_out_a_first_poll_settles_with_its_release",
+    ),
+    Mutation(
+        "W28", "Input that waited for a run lost as that ends (spec §7.2)",
+        "crates/lithia/src/engine/protocol/lifecycle.rs",
+        "    if end == RunEnd::Finished {\n        rerun_on_waiting_input(",
+        "    if false {\n        rerun_on_waiting_input(",
+        "loom", "input_that_waits_reruns_the_node_as_the_run_it_waits_for_ends",
+    ),
+    Mutation(
+        "W29", "Input that waited for a protected run left waiting once a poll of it has emitted (spec §7.3 item 4)",
+        "crates/lithia/src/engine/protocol/lifecycle.rs",
+        "|input: &mut WaitingInput| !input.reflow_only)",
+        "|_: &mut WaitingInput| false)",
+        "loom", "input_that_waits_supersedes_the_run_as_its_poll_emits",
+    ),
+    Mutation(
+        "W30", "A node rerun on input that waited without the writers it came with, so a cycle runs on past where it began "
+        "(spec §7.4)",
+        "crates/lithia/src/engine/protocol/lifecycle.rs",
+        "&input.window, &input.writers, kind, work",
+        "&input.window, &Default::default(), kind, work",
+        "edge", "a_cycle_through_input_that_waits_ends_where_it_began",
+    ),
+    Mutation(
+        "W31", "A superseded run handing on the propagation windows of the input that waited for it without their writers "
+        "(spec §7.4)",
+        "crates/lithia/src/engine/graph/scheduling/run_slot.rs",
+        "            window: self.window,\n            writers: self.writers,\n",
+        "            window: self.window,\n            writers: WriterSet::new(),\n",
+        "edge", "a_cycle_through_input_that_waits_ends_where_it_began",
+    ),
+    Mutation(
+        "W32", "Input settled while it waits for a block a refresh has stopped, so `flush` returns before the next starts "
+        "(spec §7.2)",
+        "crates/lithia/src/engine/graph/scheduling/run_slot.rs",
+        "            && !self.control.is_cancelled()\n",
+        "",
+        "edge", "flush_waits_for_the_block_that_replaces_one_that_took_over",
+    ),
+    Mutation(
+        "W33", "A reflow superseding the run in flight (spec §7.2)",
+        "crates/lithia/src/engine/graph/scheduling/run_slot.rs",
+        "        self.protected || reflow_only\n",
+        "        self.protected || (false && reflow_only)\n",
+        "loom", "a_reflow_that_waits_meets_a_write_that_supersedes_the_run",
+    ),
+    Mutation(
+        "W34", "A child framed for the rerun of a node on input that waited, though a disposal has made that node a ghost, so "
+        "the child waits for ever (spec §7.2, §10.4)",
+        "crates/lithia/src/engine/protocol/propagate.rs",
+        "        Some(_) if child.visible_state().is_ghost() || parent.visible_state().is_ghost() => None,\n",
+        "        Some(_) if child.visible_state().is_ghost() => None,\n",
+        "loom", "a_disposal_drops_input_that_waits",
+    ),
+    Mutation(
         "P1", "A release of a derived node to a sub-node reader carrying the parent's change whatever sub-nodes it changed "
         "(spec §7.6)",
         "crates/lithia/src/engine/graph/sub_nodes.rs",
@@ -1552,7 +1620,7 @@ MUTATIONS: list[Mutation] = [
         "    let first: bool = !control.first_release_done();\n"
         "    if matches!(outcome, PollOutcome::Suspended { emitted: true }) {\n"
         "        let mut work: AfterUnlock = AfterUnlock::default();\n"
-        "        protection_ends(node.as_node(), &mut node.scheduling().lock(), control.id(), &mut work);\n"
+        "        protection_ends(node, &mut node.scheduling().lock(), control.id(), &mut work);\n"
         "        drain(&mut work);\n"
         "    }\n"
         "    let snapshot:",
