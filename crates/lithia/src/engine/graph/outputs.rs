@@ -16,7 +16,7 @@ use crate::api::value::NodeValue;
 use crate::engine::graph::ids::{NodeId, Stamp};
 use crate::engine::graph::node::ChangeSender;
 use crate::engine::graph::sub_nodes::SubNodeStamps;
-use crate::engine::graph::visible_state::{ShownAtCreation, VisibleState};
+use crate::engine::graph::visible_state::VisibleState;
 use crate::engine::sync::{AtomicBool, Mutex};
 use crate::engine::value_cell::ValueCell;
 
@@ -63,7 +63,7 @@ impl<T: NodeValue> OutputCell<T> {
         OutputCell {
             value: ValueCell::new(init),
             equals: OutputComparator::new(equals),
-            visible_state: VisibleState::new(ShownAtCreation::Pending, SubNodeStamps::new(0, true)),
+            visible_state: VisibleState::new(true, SubNodeStamps::new(0, true)),
             first: AtomicBool::new(always_emitted),
             index,
             id: crate::engine::graph::ids::next_node_id(),

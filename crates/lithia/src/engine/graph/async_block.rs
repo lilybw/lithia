@@ -16,7 +16,6 @@ use crate::engine::graph::parts::{
     BodyPart, PartPresent, ReplacedCode, StartedCode, StartedRun, WriteTargets, adopt_into,
 };
 use crate::engine::graph::propagation_window::{PropagationWindow, PropagationWindows};
-use crate::engine::graph::visible_state::ShownAtCreation;
 use crate::engine::lifetime::handles::SharedLease;
 use crate::engine::run::load::UnstartedLoad;
 use crate::engine::sync::{Mutex, MutexGuard};
@@ -52,8 +51,8 @@ pub(crate) struct CurrentBlock<K: NodeValue> {
 
 /// The code of a source node's block (spec §3.6, §8).
 pub(crate) enum BlockCode<K: NodeValue> {
-    /// An async block: its future, which gives its run's last item, or none, and whether it emits its node's own value
-    /// itself.
+    /// An async block, whose future gives its run's last item, or none, and may emit its node's own value itself. A
+    /// future given as the value is one too: its first poll is the run's, whose items its window brings (spec §7.3).
     Async { future: BoxFut<Option<K>>, emits_node: bool },
     /// A block that ran in the call which made its node: the loads it handed over, which its run awaits.
     Ran(Vec<UnstartedLoad>),
@@ -84,14 +83,11 @@ impl<K: NodeValue> ReplacedCode for CurrentBlock<K> {
         self.code
     }
 
-    fn shown_at_creation(&self) -> ShownAtCreation {
+    fn begins_pending(&self) -> bool {
         match &self.code {
-            Some(BlockCode::Async { .. }) => ShownAtCreation::Pending,
-            Some(BlockCode::Ran(loads)) => loads
-                .iter()
-                .find(|load: &&UnstartedLoad| load.load.output.is_none())
-                .map_or(ShownAtCreation::Ready, |own: &UnstartedLoad| ShownAtCreation::Awaiting(own.load.clone())),
-            None => ShownAtCreation::Ready,
+            Some(BlockCode::Async { .. }) => true,
+            Some(BlockCode::Ran(loads)) => loads.iter().any(|load: &UnstartedLoad| load.load.output.is_none()),
+            None => false,
         }
     }
 }
@@ -153,12 +149,19 @@ impl<K: NodeValue> BodyPart for AsyncBlock<K> {
     fn start(&self, node: &dyn AnyNode) -> Option<StartedRun<K>> {
         let mut held: MutexGuard<'_, BlockAndComparator<K>> = self.lock();
         let code: StartedCode<K> = StartedCode::Block(held.block.code.take()?);
+        let left_alone: PropagationWindows = std::mem::take(&mut held.block.left_alone);
+        let id: RunId = node.scheduling().current_run.load(Ordering::SeqCst);
+        let started: StartedRun<K> = StartedRun { id, code, equals: held.equals.clone(), left_alone };
         // `Pending` before a write or a refresh can replace the block: the write's success then clears it (spec §7.3
         // item 5).
         node.body_begins();
-        let left_alone: PropagationWindows = std::mem::take(&mut held.block.left_alone);
-        let id: RunId = node.scheduling().current_run.load(Ordering::SeqCst);
-        Some(StartedRun { id, code, equals: held.equals.clone(), left_alone })
+        if let StartedCode::Block(BlockCode::Ran(loads)) = &started.code
+            && let Some(own) = loads.iter().find(|load: &&UnstartedLoad| load.load.output.is_none())
+        {
+            // A write before this start took the block's place, so nothing was written since: the load is the latest.
+            let _: Option<Arc<Load>> = node.visible_state().await_load(own.load.clone());
+        }
+        Some(started)
     }
 
     #[inline]

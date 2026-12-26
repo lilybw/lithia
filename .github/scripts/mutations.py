@@ -553,15 +553,10 @@ MUTATIONS: list[Mutation] = [
         "of the write that stops it, and its end stabilizes `Ready` for no child",
         "crates/lithia/src/engine/graph/async_block.rs",
         "        node.body_begins();\n"
-        "        let left_alone: PropagationWindows = std::mem::take(&mut held.block.left_alone);\n"
-        "        let id: RunId = node.scheduling().current_run.load(Ordering::SeqCst);\n"
-        "        Some(StartedRun { id, code, equals: held.equals.clone(), left_alone })\n",
-        "        let left_alone: PropagationWindows = std::mem::take(&mut held.block.left_alone);\n"
-        "        let id: RunId = node.scheduling().current_run.load(Ordering::SeqCst);\n"
-        "        let started: StartedRun<K> = StartedRun { id, code, equals: held.equals.clone(), left_alone };\n"
+        "        if let StartedCode::Block(",
         "        drop(held);\n"
         "        node.body_begins();\n"
-        "        Some(started)\n",
+        "        if let StartedCode::Block(",
         "loom", "a_block_failing_while_written_ends_stabilized_as_it_holds",
     ),
     Mutation(

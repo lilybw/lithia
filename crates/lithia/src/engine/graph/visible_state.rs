@@ -49,30 +49,15 @@ pub(crate) struct VisibleState {
     pub(crate) streamed: AtomicBool,
 }
 
-/// What a new node shows of its value.
-pub(crate) enum ShownAtCreation {
-    /// The value is there: the node has no body, or a block that has run gave it.
-    Ready,
-    /// A body will give it, or has yet to end.
-    Pending,
-    /// A block that has run handed it over.
-    Awaiting(Arc<Load>),
-}
-
 impl VisibleState {
-    /// What a new node shows, with no error and no change yet.
+    /// What a new node shows: `pending` until its body gives it a value, with no error and no change yet.
     #[inline]
-    pub(crate) fn new(shown: ShownAtCreation, stamps: Arc<SubNodeStamps>) -> VisibleState {
-        let (pending, awaited): (bool, Option<Arc<Load>>) = match shown {
-            ShownAtCreation::Ready => (false, None),
-            ShownAtCreation::Pending => (true, None),
-            ShownAtCreation::Awaiting(load) => (true, Some(load)),
-        };
+    pub(crate) fn new(pending: bool, stamps: Arc<SubNodeStamps>) -> VisibleState {
         VisibleState {
             version: AtomicBitsCell::new(Stamp::NONE),
             stamps,
             error: ArcCell::new(None),
-            awaited: Mutex::new(awaited),
+            awaited: Mutex::new(None),
             changes: Mutex::new(None),
             phase: AtomicU32::new(if pending { phase::PENDING | phase::STABILIZED_PENDING } else { 0 }),
             streamed: AtomicBool::new(false),

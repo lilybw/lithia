@@ -18,7 +18,6 @@ use crate::engine::graph::load::DroppedLoads;
 use crate::engine::graph::node::{AnyNode, BodyAndComparator, BodyCode, BodySlot, Parents, WeakNodeRef};
 use crate::engine::graph::outputs::OutputCells;
 use crate::engine::graph::propagation_window::PropagationWindows;
-use crate::engine::graph::visible_state::ShownAtCreation;
 use crate::engine::sync::{Mutex, MutexGuard};
 use crate::engine::value_cell::ValueCell;
 
@@ -232,8 +231,8 @@ pub(crate) trait ReplacedCode: Default + Send + 'static {
     type Dropped: Send + 'static;
     /// Ends what it held that ends at once, with no lock held; returns what is left of it to drop, if anything.
     fn stop(self) -> Option<Self::Dropped>;
-    /// What a node made with it shows until its first run.
-    fn shown_at_creation(&self) -> ShownAtCreation;
+    /// Whether a node made with it is `Pending` until a run gives it a value.
+    fn begins_pending(&self) -> bool;
 }
 
 impl<K: NodeValue> ReplacedCode for BodySlot<K> {
@@ -243,8 +242,8 @@ impl<K: NodeValue> ReplacedCode for BodySlot<K> {
         self
     }
 
-    fn shown_at_creation(&self) -> ShownAtCreation {
-        ShownAtCreation::Pending
+    fn begins_pending(&self) -> bool {
+        true
     }
 }
 
@@ -255,8 +254,8 @@ impl ReplacedCode for () {
         None
     }
 
-    fn shown_at_creation(&self) -> ShownAtCreation {
-        ShownAtCreation::Ready
+    fn begins_pending(&self) -> bool {
+        false
     }
 }
 

@@ -597,7 +597,6 @@ mod tests {
     use super::*;
     use crate::engine::graph::lifetime::CreatedInRun;
     use crate::engine::graph::parts::BodyAndValue;
-    use crate::engine::graph::visible_state::ShownAtCreation;
     use std::mem::size_of;
 
     /// What a record of type `R` asks the allocator for: the record and its `Arc`'s two counts.
@@ -676,7 +675,7 @@ mod tests {
                     runtime: None,
                     shape: crate::api::options::Policies::new(),
                 },
-                visible_state: VisibleState::new(ShownAtCreation::Ready, SubNodeStamps::new(0, false)),
+                visible_state: VisibleState::new(false, SubNodeStamps::new(0, false)),
                 scheduling: Scheduling::new(Body::HAS_BODY, Body::RUN_AT_CREATION),
                 lifetime: Lifetime::new(
                     CreatedInRun { creator: None, lineage: None, held_by: Mutex::new(None) },

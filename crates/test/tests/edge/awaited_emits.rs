@@ -506,18 +506,98 @@ async fn an_equal_write_from_outside_ends_an_outputs_wait() {
     until(|| states.lock().unwrap().last() == Some(&State::Ready)).await;
 }
 
+/// A node's own load that fails shows at once, whatever its outputs still await, and leaves them (spec §3.7 rule 5).
 #[lithia::test]
-async fn a_nodes_own_failed_load_leaves_its_outputs() {
+async fn a_nodes_own_failed_load_shows_at_once_and_leaves_its_outputs() {
     let (open, slow) = gated(4);
     let host = node!((slow: u32, there: u32) {
         emit { node: async { if std::hint::black_box(true) { panic!("no value") } else { 1u32 } }, slow: slow, there: 5 };
     });
-    lithia::flush().await;
+    until(|| *host.node.state().get() == State::Failed).await;
     assert_eq!((state(&host.slow), state(&host.there)), (State::Pending, State::Ready));
+    assert!(host.slow.node.error().get().is_none() && host.node.error().get().is_some());
     open.notify_one();
     until(|| *host.slow.get() == 4).await;
-    until(|| *host.node.state().get() == State::Failed).await;
+    settled(&host).await;
     assert_eq!((state(&host.slow), state(&host.there)), (State::Ready, State::Ready));
+    assert_eq!(*host.node.state().get(), State::Failed);
+}
+
+/// Each run begins anew: an output an earlier run emitted is `Pending` until this one emits it or ends, and one that
+/// failed is no longer failed once a run ends without emitting it, as a node whose run emits nothing (spec §3.7 rule 5).
+#[lithia::test]
+async fn an_output_is_pending_in_each_run_until_that_run_emits_it_or_ends() {
+    let n: SourceHandle<u32> = node!(1);
+    let gate: Arc<Notify> = Arc::new(Notify::new());
+    let host = node!(|n| (seen: u32, odd: u32) {
+        let n: u32 = *n.get();
+        emit { seen: n };
+        gate.notified().await;
+        if n % 2 == 1 {
+            emit { odd: async move { assert!(n != 3, "three"); n } };
+        }
+    });
+    let shown = || (*host.seen.node.state().get(), *host.odd.node.state().get(), *host.odd.get());
+    for (value, ended) in
+        [(1, (State::Ready, 1)), (3, (State::Failed, 1)), (4, (State::Ready, 1)), (5, (State::Ready, 5))]
+    {
+        let before: u32 = *host.odd.get();
+        n.set(value);
+        lithia::flush().await;
+        until(|| *host.seen.get() == value).await;
+        lithia::flush().await;
+        assert_eq!(shown(), (State::Ready, State::Pending, before), "run {value}");
+        gate.notify_one();
+        settled(&host).await;
+        lithia::flush().await;
+        assert_eq!(shown(), (State::Ready, ended.0, ended.1), "run {value} has ended");
+    }
+}
+
+/// A child's resilience looks at what the child depends on: an output that failed alone fails the children that read it,
+/// and none that read another, or the host-node (spec §3.7 rule 7, §9.2).
+#[lithia::test]
+async fn an_output_that_failed_alone_fails_the_children_that_depend_on_it() {
+    let host = node!((bad: u32, good: u32) {
+        emit { bad: async { if std::hint::black_box(true) { panic!("no value") } else { 1u32 } }, good: 5 };
+        9u32
+    });
+    let of_bad: DerivedHandle<u32> = node!(|host.bad| *host.bad.get() + 1, { resilience: NONE });
+    let of_good: DerivedHandle<u32> = node!(|host.good| *host.good.get() + 1, { resilience: NONE });
+    let of_host: DerivedHandle<u32> = node!(|host| *host.node.get() + 1, { resilience: NONE });
+    let of_all: DerivedHandle<u32> = node!(|host.bad, host.good, host| *host.bad.get() + *host.good.get() + *host.node.get(), { resilience: PARTIAL });
+    until(|| state(&host.bad) == State::Failed).await;
+    settled(&host).await;
+    lithia::flush().await;
+    assert_eq!(*of_bad.node.state().get(), State::Failed);
+    let causes: Option<Arc<Failure>> = (*of_bad.node.error().get()).clone();
+    assert!(causes.is_some_and(|failure: Arc<Failure>| failure.causes[0].message.contains("no value")));
+    assert_eq!((*of_good.get(), *of_good.node.state().get()), (6, State::Ready));
+    assert_eq!((*of_host.get(), *of_host.node.state().get()), (10, State::Ready));
+    assert_eq!((*of_all.get(), *of_all.node.state().get()), (14, State::Ready), "one of three parents failed");
+    host.bad.set(3);
+    lithia::flush().await;
+    assert_eq!((*of_bad.get(), *of_bad.node.state().get()), (4, State::Ready), "it recovers with its parent");
+}
+
+/// Equal or not, a write from outside is the latest write: it stops the block that feeds its node, and drops its loads
+/// (spec §3.7 rule 4, §7.3 item 5).
+#[lithia::test]
+async fn an_equal_write_from_outside_stops_what_feeds_its_node() {
+    for block in [false, true] {
+        let dropped: Arc<AtomicU32> = Arc::default();
+        let value: CountsDrop = CountsDrop(dropped.clone());
+        let never = async move {
+            let _held: CountsDrop = value;
+            std::future::pending::<u32>().await
+        };
+        let node: SourceHandle<u32> = if block { node!(never) } else { node!({ emit { node: never } }) };
+        lithia::flush().await;
+        node.set(0);
+        until(|| dropped.load(Ordering::SeqCst) == 1).await;
+        settled(&node).await;
+        assert_eq!((state(&node), *node.get()), (State::Ready, 0));
+    }
 }
 
 /// Gives `value` once its task has been polled `polls` times.
