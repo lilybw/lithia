@@ -87,6 +87,8 @@ struct AwaitedLoad {
     owner: LoadOwner,
     /// Its task, while the load waits and has one.
     task: Option<Box<LoadTask>>,
+    /// The windows it was handed over in wait for its first poll, which says whether its node is `Pending` in them.
+    first_poll_due: bool,
 }
 
 /// The loads a node awaits: those under way, and the one that waits for them to end.
@@ -147,7 +149,7 @@ impl AwaitedLoads {
         by: Option<&Arc<Load>>,
     ) -> DroppedLoads {
         let mut dropped: DroppedLoads = DroppedLoads::default();
-        let next: AwaitedLoad = AwaitedLoad { load, owner, task: None };
+        let next: AwaitedLoad = AwaitedLoad { load, owner, task: None, first_poll_due: true };
         let Some(awaited) = slot else {
             *slot = Some(AwaitedLoads::of(next));
             return dropped;
@@ -182,6 +184,20 @@ impl AwaitedLoads {
     /// Whether `load` is under way, so that its values land.
     pub(crate) fn is_under_way(&self, load: &Arc<Load>) -> bool {
         self.place_of(load).is_some()
+    }
+
+    /// Whether the first poll of all that is under way is yet to end.
+    pub(crate) fn first_poll_is_due(&self) -> bool {
+        self.under_way.iter().all(|held: &AwaitedLoad| held.first_poll_due)
+    }
+
+    /// The first poll of `load` has ended; whether `load` is under way.
+    pub(crate) fn first_poll_ended(&mut self, load: &Arc<Load>) -> bool {
+        let at: Option<usize> = self.place_of(load);
+        at.is_some_and(|at: usize| {
+            self.under_way[at].first_poll_due = false;
+            true
+        })
     }
 
     /// Whom the loads under way were brought by.
@@ -233,6 +249,8 @@ impl AwaitedLoads {
             if let Some(mut next) = awaited.waiting.take() {
                 step.dropped.0.extend(awaited.under_way.drain(..));
                 step.next = next.task.take();
+                // It held no window while it waited.
+                next.first_poll_due = false;
                 *slot = Some(AwaitedLoads::of(next));
             } else if awaited.under_way.is_empty() {
                 *slot = None;

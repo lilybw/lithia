@@ -1666,10 +1666,10 @@ MUTATIONS: list[Mutation] = [
         more=(
             (
                 "        let since: Stamp = ids::now();\n"
-                "        let (polled, emits): (LoadPoll, PolledEmits) = self.poll_value(&node, cx);\n",
+                "        let (polled, emits): (LoadPoll, PolledEmits) = self.poll_value(node, cx);\n",
                 "        self.load.set_waker(cx.waker());\n"
                 "        let since: Stamp = ids::now();\n"
-                "        let (polled, emits): (LoadPoll, PolledEmits) = self.poll_value(&node, cx);\n",
+                "        let (polled, emits): (LoadPoll, PolledEmits) = self.poll_value(node, cx);\n",
             ),
         ),
     ),
@@ -1763,16 +1763,16 @@ MUTATIONS: list[Mutation] = [
         "L13", "A run that ends without emitting an output leaving it the load of an earlier run, whose value "
         "then lands (spec §3.7 rule 5)",
         "crates/lithia/src/engine/graph/visible_state.rs",
-        "            Some(LoadOwner::Run(of)) if of == run => self.show_pending(),\n",
-        "            Some(LoadOwner::Run(_)) => self.show_pending(),\n",
+        "            Some(LoadOwner::Run(of)) if of == run => self.show_pending_beside(&awaited),\n",
+        "            Some(LoadOwner::Run(_)) => self.show_pending_beside(&awaited),\n",
         "edge", "a_value_or_a_run_without_an_emit_drops_the_load_let_land_and_the_one_that_waits",
     ),
     Mutation(
         "L14", "The load that waited not started once the one it waited for has landed, so its output is "
         "`Pending` for good (spec §8)",
         "crates/lithia/src/engine/run/load.rs",
-        "written.and_then(|written: Written| written.next);\n",
-        "written.and_then(|written: Written| written.next).filter(|_: &Box<LoadTask>| false);\n",
+        "|written: &mut Written| written.next.take());\n",
+        "|written: &mut Written| written.next.take()).filter(|_: &Box<LoadTask>| false);\n",
         "edge", "a_load_that_took_over_from_a_dropped_one_lands_and_the_newest_waits_for_it",
     ),
     Mutation(
@@ -1823,7 +1823,7 @@ MUTATIONS: list[Mutation] = [
     Mutation(
         "L19", "A load its runtime's shutdown drops leaving its node `Pending` for good (spec §11.3)",
         "crates/lithia/src/engine/run/load.rs",
-        "LoadPoll::Ended(self.fail(&node, \"runtime shut down\".to_string()));",
+        "LoadPoll::Ended(self.fail(node, \"runtime shut down\".to_string()));",
         "LoadPoll::Ended(None);",
         "edge", "a_load_runs_on_the_callers_runtime_or_the_nodes_and_fails_with_its_runtime",
     ),
@@ -1962,8 +1962,8 @@ MUTATIONS: list[Mutation] = [
     Mutation(
         "L35", "A load handed over by another's code never showing `Pending`, as its body has ended (spec §3.7 rule 5)",
         "crates/lithia/src/engine/run/load.rs",
-        "            if visible.awaits(load) {\n",
-        "            if visible.awaits(load) && false {\n",
+        "                if first_poll.is_some() {\n",
+        "                if first_poll.is_some() && false {\n",
         "edge", "a_load_handed_over_by_a_loads_code_shows_pending",
     ),
     Mutation(
@@ -1974,6 +1974,47 @@ MUTATIONS: list[Mutation] = [
         "    let _ = is_last;\n"
         "    !sched.disposed\n",
         "edge", "what_a_load_creates_once_a_newer_run_has_started_belongs_to_no_run",
+    ),
+    Mutation(
+        "L37", "A load's first poll no part of the window it was handed over in, so what is there at once reaches its "
+        "node's children in a run of their own, and a flush may end before it (spec §3.6, §7.3 item 2)",
+        "crates/lithia/src/engine/run/load.rs",
+        "                task.first_poll = Some(WindowsOfFirstPoll::wait_in(node, windows));\n",
+        "                task.first_poll = Some(WindowsOfFirstPoll::wait_in(node, &Vec::new()));\n",
+        "edge", "a_value_there_at_once_lands_with_the_items_beside_it",
+    ),
+    Mutation(
+        "L38", "The windows that wait for a load's first poll held for good where a write dropped it before (spec §7.3 "
+        "item 2)",
+        "crates/lithia/src/engine/run/load.rs",
+        "            return (Poll::Ready(()), self.never_polled(node.as_ref()));\n",
+        "            std::mem::forget(self.first_poll.take());\n"
+        "            return (Poll::Ready(()), PropagationWindowTokens::new());\n",
+        "loom", "a_write_over_a_load_as_it_is_first_polled_lets_go_of_its_readers",
+    ),
+    Mutation(
+        "L39", "The `Pending` of a node shown by its body before the load it awaits was polled, whose value may be there "
+        "at once (spec §7.6)",
+        "crates/lithia/src/engine/graph/visible_state.rs",
+        "        if !awaited.as_deref().is_some_and(AwaitedLoads::first_poll_is_due) {\n",
+        "        if !awaited.as_deref().is_some_and(AwaitedLoads::first_poll_is_due) || true {\n",
+        "edge", "a_value_there_at_once_shows_no_pending",
+    ),
+    Mutation(
+        "L40", "The items of a later poll delivered in windows other than those its loads are first polled in, so its "
+        "children run for each (spec §7.3 item 3)",
+        "crates/lithia/src/engine/run/future.rs",
+        "if control.first_release_done() { windows } else { Vec::new() };\n",
+        "if control.first_release_done() && false { windows } else { Vec::new() };\n",
+        "edge", "a_value_there_at_once_lands_with_the_items_beside_it",
+    ),
+    Mutation(
+        "L41", "The children of a node released for a load's first poll as soon as that begins to deliver, so those of "
+        "two loads that are there at once run for each (spec §7.3 item 2)",
+        "crates/lithia/src/engine/protocol/first_poll.rs",
+        "            frame(node.as_node(), &readers, window, &mut work);\n",
+        "",
+        "loom", "the_readers_of_two_loads_there_at_once_wait_for_both",
     ),
     Mutation(
         "O7", "An emit landing in whatever body is polled, not refused where another body, or a later run, carried it "

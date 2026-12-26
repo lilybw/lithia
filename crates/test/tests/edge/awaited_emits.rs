@@ -1137,3 +1137,139 @@ async fn what_a_load_creates_once_a_newer_run_has_started_belongs_to_no_run() {
     settled(&probe).await;
     assert_eq!(hits.load(Ordering::SeqCst), 2);
 }
+
+/// What each run of a reader saw.
+type Seen<T> = Arc<Mutex<Vec<T>>>;
+
+/// A load's first poll belongs to the poll that hands it over: a value that is there at once reaches the node's children
+/// with the items beside it, in one run, whichever poll of the body it is (spec §3.6, §7.3 item 2).
+#[lithia::test]
+async fn a_value_there_at_once_lands_with_the_items_beside_it() {
+    let n: SourceHandle<u32> = node!(1);
+    let at_once = node!(|n| (a: u32, b: u32) { emit { a: ready(*n.get()), b: *n.get() } });
+    let later = node!(async |n| (a: u32, b: u32) {
+        let n: u32 = *n.get();
+        emit { b: 10 * n };
+        tokio::task::yield_now().await;
+        emit { a: ready(n), b: n };
+        tokio::task::yield_now().await;
+    });
+    let first: Seen<(u32, u32)> = Arc::default();
+    let second: Seen<(u32, u32)> = Arc::default();
+    let _first: DerivedHandle<()> =
+        node!(|at_once.a as a, at_once.b as b| first.lock().unwrap().push((*a.get(), *b.get())));
+    let _second: DerivedHandle<()> =
+        node!(|later.a as a, later.b as b| second.lock().unwrap().push((*a.get(), *b.get())));
+    settled(&n).await;
+    n.set(2);
+    settled(&n).await;
+    assert_eq!(*first.lock().unwrap(), [(1, 1), (2, 2)]);
+    assert_eq!(*second.lock().unwrap(), [(0, 10), (1, 1), (1, 20), (2, 2)]);
+}
+
+/// `node!(value)` is `node!({ emit { node: value } })`, and a value that is there at once is no state of its node on the
+/// way: neither shows `Pending` (spec §7.6).
+#[lithia::test]
+async fn a_value_there_at_once_shows_no_pending() {
+    let n: SourceHandle<u32> = node!(1);
+    let host = node!(|n| (a: u32) { emit { a: ready(*n.get()) } });
+    let states: Seen<State> = Arc::default();
+    let _state: DerivedHandle<()> = node!(|host.a.node.state() as state| states.lock().unwrap().push(*state.get()));
+    settled(&n).await;
+    for value in 2..=4 {
+        n.set(value);
+        settled(&n).await;
+    }
+    assert_eq!((*host.a.get(), &states.lock().unwrap()[..]), (4, &[State::Ready][..]));
+}
+
+/// `flush` waits for the first poll of what a node awaits, never for its value (spec §3.6).
+#[lithia::test]
+async fn a_flush_waits_for_the_first_poll_of_a_load_and_not_for_its_value() {
+    let short: SourceHandle<u32> = node!(ready(4));
+    let block: SourceHandle<u32> = node!({ emit { node: ready(4) } });
+    let polled: Arc<AtomicU32> = Arc::default();
+    let polls: Arc<AtomicU32> = polled.clone();
+    let never: SourceHandle<u32> = node!({
+        emit {
+            node: async move {
+                polls.fetch_add(1, Ordering::SeqCst);
+                std::future::pending().await
+            },
+        }
+    });
+    let seen: Seen<(u32, State)> = Arc::default();
+    let _reader: DerivedHandle<()> =
+        node!(|block, never.node.state() as state| seen.lock().unwrap().push((*block.get(), *state.get())));
+    lithia::flush().await;
+    assert_eq!((*short.get(), *block.get()), (4, 4));
+    assert_eq!((polled.load(Ordering::SeqCst), state(&never)), (1, State::Pending));
+    assert_eq!(*seen.lock().unwrap(), [(4, State::Pending)]);
+}
+
+/// A load that waits for the one let land holds up no window: `flush` returns with both under way (spec §7.3 item 4).
+#[lithia::test]
+async fn a_load_that_waits_for_another_holds_up_no_flush() {
+    let n: SourceHandle<usize> = node!(0);
+    let gates: Arc<Vec<Notify>> = Arc::new((0..3).map(|_: u32| Notify::new()).collect());
+    let opens: Arc<Vec<Notify>> = gates.clone();
+    let last: DerivedHandle<usize> = node!(|n| {
+        let (n, gates): (usize, Arc<Vec<Notify>>) = (*n.get(), Arc::clone(gates));
+        emit {
+            node: async move {
+                gates[n].notified().await;
+                n
+            },
+        };
+    });
+    lithia::flush().await;
+    for value in 1..=2 {
+        n.set(value);
+        lithia::flush().await;
+    }
+    assert_eq!((*last.get(), *last.node.state().get()), (0, State::Pending));
+    opens[2].notify_one();
+    opens[1].notify_one();
+    until(|| (*last.get(), *last.node.state().get()) == (2, State::Ready)).await;
+}
+
+/// `load` of a value that is there at once is `set`: it has landed as the call returns, in the caller's batch (spec §3.3).
+#[lithia::test]
+async fn a_load_of_a_value_there_at_once_is_a_set() {
+    let (a, b): (SourceHandle<u32>, SourceHandle<u32>) = (node!(1), node!(1));
+    let seen: Seen<(u32, u32, State)> = Arc::default();
+    let _reader: DerivedHandle<()> = node!(|a, b, a.node.state() as state| {
+        seen.lock().unwrap().push((*a.get(), *b.get(), *state.get()));
+    });
+    lithia::flush().await;
+    a.load(ready(2));
+    assert_eq!((*a.get(), state(&a)), (2, State::Ready));
+    b.set(2);
+    lithia::flush().await;
+    let probe: SourceHandle<u32> = b.clone();
+    a.load(async move {
+        probe.set(3);
+        3
+    });
+    lithia::flush().await;
+    assert_eq!(*seen.lock().unwrap(), [(1, 1, State::Ready), (2, 2, State::Ready), (3, 3, State::Ready)]);
+}
+
+/// A rerun that drops a load, polled or not, lets go of what waits for its first poll.
+#[lithia::test]
+async fn a_load_dropped_before_its_first_poll_holds_up_nothing() {
+    let n: SourceHandle<u32> = node!(1);
+    let host = node!(|n| (a: u32) { emit { a: ready(*n.get()) } });
+    let seen: Seen<u32> = Arc::default();
+    let _reader: DerivedHandle<()> = node!(|host.a as a| seen.lock().unwrap().push(*a.get()));
+    lithia::flush().await;
+    for value in 2..=20 {
+        n.set(value);
+        for _ in 0..value % 5 {
+            tokio::task::yield_now().await;
+        }
+        n.set(100 * value);
+    }
+    settled(&n).await;
+    assert_eq!((*host.a.get(), seen.lock().unwrap().last().copied()), (2000, Some(2000)));
+}

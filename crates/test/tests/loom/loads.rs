@@ -83,7 +83,6 @@ fn a_later_load_from_outside_stands_over_one_that_arrives_meanwhile() {
         let scope: ModelScope = ModelScope::new();
         let node: SourceHandle<u32> = scope.batch(|| node!(1u32));
         scope.batch(|| node.load(later(2)));
-        assert!(model::run_one(), "the load's first poll");
         let arrives: loom::thread::JoinHandle<()> = worker(1);
         scope.batch(|| node.load(later(3)));
         arrives.join().unwrap();
@@ -402,5 +401,48 @@ fn a_load_that_emitted_makes_way_for_the_next_runs() {
         emits.join().unwrap();
         scope.settle(&a);
         assert_eq!((*a.get(), *a.node.state().get()), (3, State::Ready));
+    });
+}
+
+/// A load is written over from outside as it is first polled, for which its node's reader waits in the run's window: the
+/// reader sees the write last, and the window ends whichever comes first (spec §7.3 item 2).
+#[test]
+fn a_write_over_a_load_as_it_is_first_polled_lets_go_of_its_readers() {
+    check(|| {
+        let scope: ModelScope = ModelScope::new();
+        let seen: std::sync::Arc<StdMutex<Vec<u32>>> = Default::default();
+        let (a, _reader): (SourceHandle<u32>, DerivedHandle<()>) = scope.batch(|| {
+            let host = node!((a: u32) { emit { a: async { 7 } } });
+            let reader: DerivedHandle<()> = node!(|host.a as a| seen.lock().unwrap().push(*a.get()));
+            (host.a.clone(), reader)
+        });
+        assert!(model::run_one(), "the block's run");
+        let polls: loom::thread::JoinHandle<()> = worker(1);
+        scope.batch(|| a.set(5));
+        polls.join().unwrap();
+        scope.flush();
+        assert_eq!((*a.get(), state(&a)), (5, State::Ready));
+        assert_eq!(seen.lock().unwrap().last(), Some(&5));
+    });
+}
+
+/// A run's two loads, there at once, are first polled by two workers: their node's reader waits for both, and runs once.
+#[test]
+fn the_readers_of_two_loads_there_at_once_wait_for_both() {
+    check(|| {
+        let scope: ModelScope = ModelScope::new();
+        let seen: std::sync::Arc<StdMutex<Vec<(u32, u32)>>> = Default::default();
+        let _held = scope.batch(|| {
+            let host = node!((a: u32, b: u32) { emit { a: async { 7 }, b: async { 8 } } });
+            let reader: DerivedHandle<()> =
+                node!(|host.a as a, host.b as b| seen.lock().unwrap().push((*a.get(), *b.get())));
+            (host, reader)
+        });
+        assert!(model::run_one(), "the block's run");
+        let polls: loom::thread::JoinHandle<()> = worker(1);
+        let _: bool = model::run_one();
+        polls.join().unwrap();
+        scope.flush();
+        assert_eq!(*seen.lock().unwrap(), [(7, 8)]);
     });
 }

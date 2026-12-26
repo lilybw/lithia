@@ -12,6 +12,7 @@ use crate::access::sub_nodes::{SubNode, SubNodeSet};
 use crate::api::handle::changes::Changes;
 use crate::api::options::Equals;
 use crate::engine::context::{self, ClosureGuard};
+use crate::engine::exec::spawn::{RuntimeOrphan, spawn};
 use crate::engine::graph::ids::Stamp;
 use crate::engine::graph::landing::{self, Comparison, Displaced, compare, stamp_version};
 use crate::engine::graph::load::{Load, LoadOwner, ValueOnceThere};
@@ -23,7 +24,7 @@ use crate::engine::graph::visible_state::VisibleState;
 use crate::engine::lifetime::drops;
 use crate::engine::protocol::batch::{self, ClosureCreations};
 use crate::engine::run::emit::{EndedOrBegun, Written, ends_with_a_value};
-use crate::engine::run::load::{LoadOrigin, start_from_outside};
+use crate::engine::run::load::{LoadOrigin, first_poll_from_outside};
 use crate::engine::sync::MutexGuard;
 use crate::{DisposedError, NodeValue, Ref, engine::diag, engine::protocol};
 
@@ -114,7 +115,7 @@ impl<K: NodeValue> ValueLocation<K> {
     }
 
     /// Awaits `value` from now on, brought from outside: a write at the call, which drops what the node awaited, and
-    /// whose value lands as `set` would land it once it is there (spec §3.3, §3.6).
+    /// whose value lands as `set` would land it once it is there, in the call if it is there at once (spec §3.3, §3.6).
     #[track_caller]
     pub(crate) fn load(&self, value: ValueOnceThere) -> Result<(), DisposedError> {
         let node: &dyn AnyNode = self.as_node();
@@ -136,7 +137,6 @@ impl<K: NodeValue> ValueLocation<K> {
             let await_it = |displaced: &mut Displaced<K>| {
                 let visible: &VisibleState = node.visible_state_of(load.output);
                 displaced.dropped_loads.append(visible.await_load(load.clone(), LoadOwner::Outside, None));
-                visible.show_pending();
             };
             match self.block() {
                 Some(block) => landing::replace_block(node, block, &mut displaced, await_it),
@@ -145,8 +145,20 @@ impl<K: NodeValue> ValueLocation<K> {
             state
         };
         displaced.release(node.identity().runtime());
-        self.announce(&Written::of_the_state(state));
-        start_from_outside(&self.erased(), load, value, origin, runtime);
+        let node: NodeRef = self.erased();
+        match first_poll_from_outside(&node, load.clone(), value, origin, runtime.as_ref()) {
+            Ok(written) => {
+                // There at once: one write, as `set` makes it. Nothing is, if its own code wrote the node and dropped it.
+                let mut written: Written = written.unwrap_or_default();
+                written.state = written.state.max(state);
+                self.announce(&written);
+            }
+            Err(task) => {
+                node.visible_state_of(load.output).show_pending_for(&load);
+                self.announce(&Written::of_the_state(state));
+                spawn(runtime.as_ref(), task, RuntimeOrphan::Drop);
+            }
+        }
         Ok(())
     }
 

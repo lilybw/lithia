@@ -198,6 +198,9 @@ pub(crate) struct PolledBody {
     pub(crate) newest: Stamp,
     /// The version clock as the poll began: its items changed after it.
     pub(crate) since: Stamp,
+    /// The child windows opened for the first polls of the loads that a later poll of its run handed over, whose items
+    /// they take too; none in a run's first poll, or for a poll that handed nothing over.
+    pub(crate) opened: ServedPropagationWindows,
 }
 
 /// Delivers a poll's batch and, at the run's first poll, releases the children.
@@ -208,7 +211,7 @@ pub(crate) fn after_poll(
     polled: PolledBody,
     work: &mut AfterUnlock,
 ) -> PropagationWindowTokens {
-    let PolledBody { batch, outcome, newest: own_stamp, since: polled_at }: PolledBody = polled;
+    let PolledBody { batch, outcome, newest: own_stamp, since: polled_at, opened }: PolledBody = polled;
     debug_assert!(work.is_drained(), "lithia: a step lent work another left undrained");
     debug_assert!(
         control.id() <= node.scheduling().current_run.load(Ordering::Relaxed),
@@ -300,12 +303,12 @@ pub(crate) fn after_poll(
         deliver_into(batch, &served, Some(node.identity().writer), None);
         if !released.is_empty() {
             // A published item reaches the children of propagation windows released already as a later item does.
-            pending.append(deliver_children(node, &released, Batch::default(), own_stamp, polled_at, false));
+            pending.append(deliver_children(node, &released, &opened, Batch::default(), own_stamp, polled_at, false));
         }
     } else {
         // A published item is delivered even if the run was superseded since it published.
         let stamp: Stamp = own_stamp.max(stabilized);
-        pending.append(deliver_children(node, &served, batch, stamp, polled_at, stabilizes));
+        pending.append(deliver_children(node, &served, &opened, batch, stamp, polled_at, stabilizes));
     }
     if cancelled {
         let handed_over: Stamp = own_stamp.max(stabilized);
@@ -629,7 +632,7 @@ pub(crate) fn abandon(node: &NodeRef, control: &Arc<RunControl>) -> PropagationW
     };
     if !ghost && !served.is_empty() {
         // They were released before the node failed: the failure reaches them as an item that changed nothing.
-        pending.append(deliver_children(node, &served, Batch::default(), stabilized, stabilized, true));
+        pending.append(deliver_children(node, &served, &Vec::new(), Batch::default(), stabilized, stabilized, true));
     }
     pending
 }
@@ -1005,7 +1008,7 @@ mod tests {
 
     /// A poll that ended as `outcome` says and gave nothing else.
     fn polled(outcome: PollOutcome) -> PolledBody {
-        PolledBody { batch: Batch::default(), outcome, newest: Stamp::NONE, since: Stamp::NONE }
+        PolledBody { batch: Batch::default(), outcome, newest: Stamp::NONE, since: Stamp::NONE, opened: Vec::new() }
     }
 
     /// Takes `node`'s run out and closes the tokens it serves.

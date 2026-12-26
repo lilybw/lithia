@@ -97,6 +97,21 @@ pub(crate) fn record_write(node: &NodeRef, stamp: Stamp, sub_nodes: SubNodesChan
     deliver_detached(detached);
 }
 
+/// Adds what `batch` holds to the current batch, or delivers it at once.
+pub(crate) fn record_batch(batch: Batch) {
+    let mut more: Option<Batch> = Some(batch);
+    record(|batch: &mut Batch| {
+        if let Some(Batch { writes, reflows, creations, reruns, refreshes, defers }) = more.take() {
+            batch.writes.extend(writes);
+            batch.reflows.extend(reflows);
+            batch.creations.extend(creations);
+            batch.reruns.extend(reruns);
+            batch.refreshes.extend(refreshes);
+            batch.defers.extend(defers);
+        }
+    });
+}
+
 /// Notes, on the running node, a node it writes without an edge, so `lithia::testing::settled`
 /// follows the write (spec §11.3).
 #[cfg(feature = "test-util")]

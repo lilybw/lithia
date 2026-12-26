@@ -8,9 +8,9 @@ use std::future::Future;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::pin::Pin;
 use std::sync::Arc;
-use std::task::{Context, Poll};
+use std::task::{Context, Poll, Waker};
 
-use tokio::runtime::Handle;
+use tokio::runtime::{EnterGuard, Handle};
 
 use crate::Failure;
 use crate::engine::context::{self, BatchTarget, Frame};
@@ -23,9 +23,12 @@ use crate::engine::graph::node::{NodeRef, WeakNodeRef};
 use crate::engine::graph::outputs::AnyValue;
 use crate::engine::graph::propagation_window::PropagationWindowTokens;
 use crate::engine::graph::scope::{HoldsNodesForNow, Scope};
-use crate::engine::graph::visible_state::VisibleState;
 use crate::engine::protocol::batch::{self, Batch};
-use crate::engine::protocol::deliver::{OwnItem, ServedPropagationWindows, deliver_for_load, served_by};
+use crate::engine::protocol::deliver::{
+    OwnItem, ServedPropagationWindows, child_windows, deliver_into, deliver_returning_guard_token, served_by,
+    windows_of_a_poll,
+};
+use crate::engine::protocol::first_poll::WindowsOfFirstPoll;
 use crate::engine::run::control::RunControl;
 use crate::engine::run::emit::{EmitCollector, PolledEmits, RunOfBody, Write, Written, WrittenBy, write_value};
 use crate::engine::run::future::{PanicPayload, panic_message, polled_as_a_host};
@@ -90,60 +93,100 @@ pub(crate) struct LoadTask {
     written_in: Option<RunOfBody>,
     /// None once the task has ended.
     value: Option<ValueOnceThere>,
+    /// The windows it was handed over in, until it has been polled once; none for one that waited for another, or that was
+    /// brought from outside, as its call polled it.
+    first_poll: Option<WindowsOfFirstPoll>,
 }
 
-/// The tasks of `loads`, which a poll of `run` handed over, made while the run is in flight, to start once what the poll
-/// did is delivered.
-pub(crate) fn tasks_of(node: &NodeRef, run: &Arc<RunControl>, loads: Vec<UnstartedLoad>) -> Vec<LoadTask> {
+/// What the loads a poll handed over came to.
+#[derive(Default)]
+pub(crate) struct HandedOver {
+    /// The tasks of those under way, to start once what the poll did is delivered.
+    pub(crate) tasks: Vec<LoadTask>,
+    /// The windows they are first polled in, none where the poll handed none over.
+    pub(crate) windows: ServedPropagationWindows,
+    /// A token of each window, for the caller to close.
+    pub(crate) closes: PropagationWindowTokens,
+}
+
+/// Has `node` take in `loads`, which a poll of `run` handed over, while the run is in flight and before what the poll did
+/// is delivered: the first poll of each belongs to that poll's windows (spec §3.6, §7.3 item 2).
+pub(crate) fn hand_over(node: &NodeRef, run: &Arc<RunControl>, loads: Vec<UnstartedLoad>) -> HandedOver {
     if loads.is_empty() {
-        return Vec::new();
+        return HandedOver::default();
     }
-    let origin: Arc<LoadOrigin> = Arc::new(LoadOrigin::of_an_emit(node, run));
-    tasks_from(node, &origin, loads)
+    let (windows, closes): (ServedPropagationWindows, PropagationWindowTokens) = windows_of_a_poll(node, run);
+    let tasks: Vec<LoadTask> = take_in(node, &Arc::new(LoadOrigin::of_an_emit(node, run)), loads, &windows);
+    HandedOver { tasks, windows, closes }
 }
 
-fn tasks_from(node: &NodeRef, origin: &Arc<LoadOrigin>, loads: Vec<UnstartedLoad>) -> Vec<LoadTask> {
-    let task = |UnstartedLoad { load, written_in, value }: UnstartedLoad| LoadTask {
-        runtime: fast_path::runtime_key(node.identity().runtime()),
-        node: Arc::downgrade(node),
-        load,
-        frame: Frame::new(BatchTarget::Load(origin.clone())),
-        written_in: Some(written_in),
-        value: Some(value),
-    };
-    loads.into_iter().map(task).collect()
-}
-
-/// Starts `tasks`, loads a run of `node` emitted, on the node's runtime: each that is under way, while one that waits for
-/// another is kept with it, and one dropped since drops here, with no lock held.
-pub(crate) fn start_tasks(node: &NodeRef, tasks: Vec<LoadTask>) {
-    for task in tasks {
-        let output: Option<u32> = task.load.output;
-        match node.visible_state_of(output).takes_in(Box::new(task)) {
-            TaskTakenIn::Starts(task) => spawn(node.identity().runtime(), task, RuntimeOrphan::Drop),
+/// Has `node` take in `loads`, made at `origin`: the tasks of those under way, first polled in `windows`. One that waits
+/// for another is kept with it, and one dropped since drops here, with no lock held.
+fn take_in(
+    node: &NodeRef,
+    origin: &Arc<LoadOrigin>,
+    loads: Vec<UnstartedLoad>,
+    windows: &ServedPropagationWindows,
+) -> Vec<LoadTask> {
+    let mut tasks: Vec<LoadTask> = Vec::with_capacity(loads.len());
+    for UnstartedLoad { value, load, written_in } in loads {
+        let task: LoadTask = LoadTask {
+            runtime: fast_path::runtime_key(node.identity().runtime()),
+            node: Arc::downgrade(node),
+            load,
+            frame: Frame::new(BatchTarget::Load(origin.clone())),
+            written_in: Some(written_in),
+            value: Some(value),
+            first_poll: None,
+        };
+        match node.visible_state_of(task.load.output).takes_in(Box::new(task)) {
+            TaskTakenIn::Starts(mut task) => {
+                task.first_poll = Some(WindowsOfFirstPoll::wait_in(node, windows));
+                tasks.push(*task);
+            }
             TaskTakenIn::Waits => {}
             TaskTakenIn::Dropped(task) => drop(task),
         }
     }
+    tasks
 }
 
-/// Starts the task of `load`, brought to `node` by `load` where `origin` says, on `runtime`.
-pub(crate) fn start_from_outside(
+/// Starts `tasks`, loads of `node`, on its runtime.
+pub(crate) fn start_tasks(node: &NodeRef, tasks: Vec<LoadTask>) {
+    for task in tasks {
+        spawn(node.identity().runtime(), task, RuntimeOrphan::Drop);
+    }
+}
+
+/// Polls once, in the call, `load`, brought to `node` by `load` where `origin` says: what it wrote if it has ended, and
+/// else its task, which goes on on `runtime` (spec §3.3).
+pub(crate) fn first_poll_from_outside(
     node: &NodeRef,
     load: Arc<Load>,
     value: ValueOnceThere,
     origin: Arc<LoadOrigin>,
-    runtime: Option<Handle>,
-) {
-    let task: LoadTask = LoadTask {
-        runtime: fast_path::runtime_key(runtime.as_ref()),
+    runtime: Option<&Handle>,
+) -> Result<Option<Written>, Box<LoadTask>> {
+    let mut task: Box<LoadTask> = Box::new(LoadTask {
+        runtime: fast_path::runtime_key(runtime),
         node: Arc::downgrade(node),
         load,
         frame: Frame::new(BatchTarget::Load(origin)),
         written_in: None,
         value: Some(value),
+        first_poll: None,
+    });
+    let polled: LoadPoll = {
+        let _context: Option<EnterGuard<'_>> = runtime.map(Handle::enter);
+        let _landing: diag::LoadLanding<'_> = diag::LoadLanding::new(node.diagnostics());
+        // Of no body, it has no emits. Its task polls it again where it is not there yet, and wakes for it from then on.
+        task.poll_value(node, &mut Context::from_waker(Waker::noop())).0
     };
-    spawn(runtime.as_ref(), task, RuntimeOrphan::Drop);
+    batch::record_batch(task.frame.take_batch());
+    match polled {
+        LoadPoll::Pending => Err(task),
+        LoadPoll::Ended(written) => Ok(written),
+    }
 }
 
 /// What a poll of a load found.
@@ -228,46 +271,62 @@ impl LoadTask {
 
     /// Delivers what a poll that began at `since` wrote and recorded, then starts the loads it handed over in turn, and
     /// the one that waited for this one; tokens for the caller to close once it holds no strong reference to the node.
-    fn deliver(&self, node: &NodeRef, polled: LoadPoll, emits: PolledEmits, since: Stamp) -> PropagationWindowTokens {
-        let written: Option<Written> = match polled {
+    fn deliver(
+        &mut self,
+        node: &NodeRef,
+        polled: LoadPoll,
+        emits: PolledEmits,
+        since: Stamp,
+    ) -> PropagationWindowTokens {
+        let first_poll: Option<WindowsOfFirstPoll> = self.first_poll.take();
+        let mut written: Option<Written> = match polled {
             LoadPoll::Ended(written) => written,
-            LoadPoll::Pending => None,
-        };
-        let origin: &Arc<LoadOrigin> = self.origin();
-        // The body may have ended, so nothing else shows the `Pending` of what this poll handed a load (spec §7.6).
-        for UnstartedLoad { load, .. } in &emits.loads {
-            let visible: &VisibleState = node.visible_state_of(load.output);
-            if visible.awaits(load) {
-                visible.show_pending();
-            }
-        }
-        let closes: PropagationWindowTokens = if origin.run.is_some() {
-            // What it gave is an item of its body's, which makes nobody a writer; its emits are too (spec §7.4).
-            let item: Option<OwnItem<'_>> = (written.is_some() || emits.emitted).then(|| {
-                if node.stabilize().is_some() {
-                    node.wake_state_streams();
+            LoadPoll::Pending => {
+                if first_poll.is_some() {
+                    // Its value was not there at once, so its node is `Pending` for those that look (spec §7.6).
+                    node.visible_state_of(self.load.output).show_pending_for(&self.load);
                 }
-                let landed: Stamp = written.as_ref().and_then(|written: &Written| written.landed).unwrap_or_default();
+                None
+            }
+        };
+        let next: Option<Box<LoadTask>> = written.as_mut().and_then(|written: &mut Written| written.next.take());
+        let origin: &Arc<LoadOrigin> = self.origin();
+        let landed: Stamp = written.as_ref().and_then(|written: &Written| written.landed).unwrap_or_default();
+        let mut item: Option<OwnItem<'_>> = None;
+        if origin.run.is_some() {
+            let stabilized: Stamp =
+                if written.is_some() || emits.emitted || first_poll.is_some() { node.stabilize() } else { Stamp::NONE };
+            if stabilized.is_some() {
+                node.wake_state_streams();
+            }
+            // What it gave is an item of its body's, which makes nobody a writer; its emits are too (spec §7.4).
+            if written.is_some() || emits.emitted || stabilized.is_some() {
                 // The newest of the stabilized: the node's run may have stabilized what this poll changed.
                 let stamp: Stamp = landed.max(emits.newest).max(node.stabilized_stamp());
-                OwnItem { node, stamp, since }
-            });
-            deliver_for_load(origin, self.frame.take_batch(), item)
-        } else {
-            if let Some(written) = &written {
-                let landed: Stamp = written.landed.unwrap_or_default();
-                context::entered(&self.frame, || {
-                    batch::record_write(node, landed, written.sub_nodes(self.load.output));
-                });
+                item = Some(OwnItem { node, stamp, since });
             }
-            let batch: Batch = self.frame.take_batch();
-            deliver_for_load(origin, batch, None)
-        };
-        start_tasks(node, tasks_from(node, origin, emits.loads));
-        let next: Option<Box<LoadTask>> = written.and_then(|written: Written| written.next);
-        for next in emits.next.into_iter().chain(next.map(|task: Box<LoadTask>| *task)) {
-            spawn(node.identity().runtime(), next, RuntimeOrphan::Drop);
+        } else if let Some(written) = &written {
+            context::entered(&self.frame, || {
+                batch::record_write(node, landed, written.sub_nodes(self.load.output));
+            });
         }
+        let batch: Batch = self.frame.take_batch();
+        let (windows, mut closes): (ServedPropagationWindows, PropagationWindowTokens) = match &first_poll {
+            Some(first_poll) => (first_poll.windows().clone(), PropagationWindowTokens::new()),
+            None if item.is_none() && batch.is_empty() && emits.loads.is_empty() => Default::default(),
+            None => child_windows(&origin.windows),
+        };
+        let mut tasks: Vec<LoadTask> = take_in(node, origin, emits.loads, &windows);
+        if windows.is_empty() {
+            closes.append(deliver_returning_guard_token(batch, &origin.scope));
+        } else {
+            deliver_into(batch, &windows, origin.writer, item);
+        }
+        if let Some(first_poll) = first_poll {
+            closes.append(first_poll.poll_has_ended(Some(node)));
+        }
+        tasks.extend(emits.next.into_iter().chain(next.map(|task: Box<LoadTask>| *task)));
+        start_tasks(node, tasks);
         closes
     }
 
@@ -275,15 +334,22 @@ impl LoadTask {
         // Before the check below, so a write that drops the load after it finds a waker.
         self.load.set_waker(cx.waker());
         let _node_held: HoldsNodesForNow = HoldsNodesForNow::of(&self.origin().scope);
-        let Some(node) = self.node.upgrade().filter(|node: &NodeRef| self.write().lands(node.as_node())) else {
+        let node: Option<NodeRef> = self.node.upgrade();
+        let Some(node) = node.as_ref().filter(|node: &&NodeRef| self.write().lands(node.as_node())) else {
             self.value = None;
-            return (Poll::Ready(()), PropagationWindowTokens::new());
+            return (Poll::Ready(()), self.never_polled(node.as_ref()));
         };
         let _landing: diag::LoadLanding<'_> = diag::LoadLanding::new(node.diagnostics());
         let since: Stamp = ids::now();
-        let (polled, emits): (LoadPoll, PolledEmits) = self.poll_value(&node, cx);
+        let (polled, emits): (LoadPoll, PolledEmits) = self.poll_value(node, cx);
         let goes_on: Poll<()> = if matches!(polled, LoadPoll::Pending) { Poll::Pending } else { Poll::Ready(()) };
-        (goes_on, self.deliver(&node, polled, emits, since))
+        (goes_on, self.deliver(node, polled, emits, since))
+    }
+
+    /// Lets go of the windows that wait for its first poll, if any do, as `node` awaits it no more.
+    fn never_polled(&mut self, node: Option<&NodeRef>) -> PropagationWindowTokens {
+        let first_poll: Option<WindowsOfFirstPoll> = self.first_poll.take();
+        first_poll.map(|first_poll: WindowsOfFirstPoll| first_poll.poll_has_ended(node)).unwrap_or_default()
     }
 }
 
@@ -301,14 +367,15 @@ impl Drop for LoadTask {
         let Some(value) = self.value.take() else { return };
         // Dropped before it ended: a later write dropped its load, or its runtime shut down (spec §11.3).
         let mut closes: PropagationWindowTokens = PropagationWindowTokens::new();
-        if let Some(node) = self.node.upgrade()
-            && self.write().lands(node.as_node())
-        {
+        let node: Option<NodeRef> = self.node.upgrade();
+        if let Some(node) = node.as_ref().filter(|node: &&NodeRef| self.write().lands(node.as_node())) {
             let _landing: diag::LoadLanding<'_> = diag::LoadLanding::new(node.diagnostics());
             let since: Stamp = ids::now();
-            let failed: LoadPoll = LoadPoll::Ended(self.fail(&node, "runtime shut down".to_string()));
-            closes.append(self.deliver(&node, failed, PolledEmits::default(), since));
+            let failed: LoadPoll = LoadPoll::Ended(self.fail(node, "runtime shut down".to_string()));
+            closes.append(self.deliver(node, failed, PolledEmits::default(), since));
         }
+        closes.append(self.never_polled(node.as_ref()));
+        drop(node);
         crate::engine::lifetime::drops::drop_later(value, None);
         closes.close();
     }

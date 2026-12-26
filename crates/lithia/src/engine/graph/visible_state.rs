@@ -199,8 +199,8 @@ impl VisibleState {
         let mut awaited: MutexGuard<'_, AwaitedLoadsSlot> = self.awaited.lock();
         let owner: Option<LoadOwner> = awaited.as_deref().map(AwaitedLoads::owner_of_the_latest);
         match owner {
-            Some(LoadOwner::Outside) => self.show_pending(),
-            Some(LoadOwner::Run(of)) if of == run => self.show_pending(),
+            Some(LoadOwner::Outside) => self.show_pending_beside(&awaited),
+            Some(LoadOwner::Run(of)) if of == run => self.show_pending_beside(&awaited),
             _ => {
                 self.succeed(phase::PENDING);
                 return self.let_go(&mut awaited);
@@ -228,8 +228,32 @@ impl VisibleState {
 
     /// Lets the `Pending` of a run whose poll left it suspended be stabilized, if it is still pending (spec §7.6).
     pub(crate) fn show_pending(&self) {
+        if self.phase() & phase::HOLDS_LOAD == 0 {
+            self.stabilize_pending();
+        } else {
+            self.show_pending_beside(&self.awaited.lock());
+        }
+    }
+
+    /// As `show_pending`, with the loads locked: a load yet to be polled for the first time says it itself, once it has
+    /// been, as its value may be there at once.
+    fn show_pending_beside(&self, awaited: &AwaitedLoadsSlot) {
+        if !awaited.as_deref().is_some_and(AwaitedLoads::first_poll_is_due) {
+            self.stabilize_pending();
+        }
+    }
+
+    fn stabilize_pending(&self) {
         let show = |bits: u32| (bits & phase::PENDING != 0).then_some(bits | phase::STABILIZED_PENDING);
         let _ = self.phase.fetch_update(Ordering::SeqCst, Ordering::SeqCst, show);
+    }
+
+    /// Lets the `Pending` of `load`, whose first poll left it awaited, be stabilized, unless something dropped it since.
+    pub(crate) fn show_pending_for(&self, load: &Arc<Load>) {
+        let mut awaited: MutexGuard<'_, AwaitedLoadsSlot> = self.awaited.lock();
+        if awaited.as_deref_mut().is_some_and(|awaited: &mut AwaitedLoads| awaited.first_poll_ended(load)) {
+            self.stabilize_pending();
+        }
     }
 
     /// Clears `bits` for a success, an item, a run's end or a write, and the error with them unless the node

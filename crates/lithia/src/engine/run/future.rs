@@ -25,10 +25,11 @@ use crate::engine::graph::propagation_window::{PropagationWindowTokens, Propagat
 use crate::engine::graph::scope::HoldsNodesForNow;
 use crate::engine::protocol::after_unlock::AfterUnlock;
 use crate::engine::protocol::batch::Batch;
+use crate::engine::protocol::deliver::ServedPropagationWindows;
 use crate::engine::protocol::lifecycle::{PollOutcome, PolledBody, RunEnd};
 use crate::engine::run::control::RunControl;
 use crate::engine::run::emit::{EmitCollector, PolledEmits, RunOfBody, returned};
-use crate::engine::run::load::{LoadTask, UnstartedLoad, start_tasks, tasks_of};
+use crate::engine::run::load::{HandedOver, UnstartedLoad, hand_over, start_tasks};
 use crate::engine::value_cell::ValueCell;
 use crate::engine::{context, protocol};
 
@@ -204,6 +205,7 @@ impl<K: NodeValue> RunFuture<K> {
                         outcome: PollOutcome::Panicked(panic_message(&*panic)),
                         newest: Stamp::NONE,
                         since: ids::now(),
+                        opened: Vec::new(),
                     };
                     stop(state, control);
                     closes.append(protocol::lifecycle::after_poll(node, control, polled, &mut work));
@@ -269,17 +271,19 @@ fn end_poll(
     let PolledEmits { newest, loads, .. }: PolledEmits = emits;
     // A panic fails what the body handed them to, and drops them.
     let loads: Vec<UnstartedLoad> = if matches!(outcome, PollOutcome::Panicked(_)) { Vec::new() } else { loads };
-    let tasks: Vec<LoadTask> = tasks_of(node, control, loads);
+    let HandedOver { tasks, windows, mut closes }: HandedOver = hand_over(node, control, loads);
     // Borrowed, so a poll that recorded nothing moves no batch.
     let at_once: bool = matches!(outcome, PollOutcome::Ended)
         && !control.first_release_done()
         && batch.as_ref().is_none_or(Batch::is_empty);
     let ended: Option<PropagationWindowTokens> =
         if at_once { protocol::lifecycle::end_first_poll(node, control, (newest, since), work) } else { None };
-    let closes: PropagationWindowTokens = ended.unwrap_or_else(|| {
-        let polled: PolledBody = PolledBody { batch: batch.unwrap_or_default(), outcome, newest, since };
+    closes.append(ended.unwrap_or_else(|| {
+        // A run's first poll releases the windows it serves itself.
+        let opened: ServedPropagationWindows = if control.first_release_done() { windows } else { Vec::new() };
+        let polled: PolledBody = PolledBody { batch: batch.unwrap_or_default(), outcome, newest, since, opened };
         protocol::lifecycle::after_poll(node, control, polled, work)
-    });
+    }));
     start_tasks(node, tasks);
     closes
 }
