@@ -118,21 +118,36 @@ fn a_write_a_refresh_and_a_start_leave_the_last_block_brought_to_land_unless_the
     }
 }
 
+/// In a block while it runs: notes that it started, and as it is dropped, that it stopped.
+struct Running(u32, std::sync::Arc<StdMutex<Vec<u32>>>);
+
+impl Running {
+    fn new(number: u32, running: &std::sync::Arc<StdMutex<Vec<u32>>>) -> Running {
+        running.lock().unwrap().push(number);
+        Running(number, running.clone())
+    }
+}
+
+impl Drop for Running {
+    fn drop(&mut self) {
+        self.1.lock().unwrap().retain(|number: &u32| *number != self.0);
+    }
+}
+
 /// A write lands while a refresh brings the next block, which starts and suspends: the write's success leaves the node
 /// `Pending` for that block, which has yet to give its item (spec §7.3 item 5, §8).
 #[test]
 fn a_write_leaves_the_pending_of_the_block_that_came_after_it() {
     check(|| {
         let scope: ModelScope = ModelScope::new();
-        let seen: std::sync::Arc<Seen> = Default::default();
+        let running: std::sync::Arc<StdMutex<Vec<u32>>> = Default::default();
         let (version, creator): (SourceHandle<u32>, DerivedHandle<Option<SourceHandle<u32>>>) = scope.batch(|| {
             let version: SourceHandle<u32> = node!(1);
             let creator: DerivedHandle<Option<SourceHandle<u32>>> = node!(|version| {
                 let number: u32 = *version.get();
-                *seen.bringing.lock().unwrap() = number;
                 Some(node!(
                     async {
-                        let _ = number;
+                        let _running: Running = Running::new(*number, &running);
                         std::future::pending::<u32>().await
                     },
                     { key: 0u8 },
@@ -142,19 +157,18 @@ fn a_write_leaves_the_pending_of_the_block_that_came_after_it() {
         });
         assert!(model::run_one(), "the creator's run, which queues the first block's");
         let block: SourceHandle<u32> = (*creator.get()).clone().expect("block");
-        let writer: loom::thread::JoinHandle<Write> = {
-            let (block, seen): (SourceHandle<u32>, std::sync::Arc<Seen>) = (block.clone(), seen.clone());
-            loom::thread::spawn(move || write(&block, &seen))
+        let writer: loom::thread::JoinHandle<()> = {
+            let block: SourceHandle<u32> = block.clone();
+            loom::thread::spawn(move || ModelScope::new().batch(|| block.set(WRITTEN)))
         };
         // The creator's rerun, and the first poll of the block it brings.
         scope.batch(|| version.set(2));
         scope.flush();
-        let write: Write = writer.join().unwrap();
+        writer.join().unwrap();
         scope.flush();
-        let shown: State = *block.node.state().get();
-        if write.after < 2 {
-            assert_eq!(shown, State::Pending, "the write cleared the next block's `Pending`");
-        }
+        // Either a block is in place, suspended without an item, or the write's value is the last.
+        let expected: State = if now(&*running).is_empty() { State::Ready } else { State::Pending };
+        assert_eq!(*block.node.state().get(), expected);
         // Another write stops the block, which waits for good.
         scope.batch(|| block.set(WRITTEN + 1));
         scope.settle(&block);
