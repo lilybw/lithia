@@ -644,6 +644,15 @@ pub(crate) fn kill_overtaken_run(node: &NodeRef) {
     }
 }
 
+/// Wakes the run of `node` under way, if any.
+pub(crate) fn wake_run(node: &NodeRef) {
+    let control: Option<Arc<RunControl>> =
+        node.scheduling().lock().run_slot().map(|slot: &RunSlot| slot.control.clone());
+    if let Some(control) = control {
+        control.wake();
+    }
+}
+
 /// Settles every entry and run of a node that can no longer run; used by disposal.
 pub(crate) fn retire(node: &NodeRef) {
     let mut work: AfterUnlock = AfterUnlock::default();

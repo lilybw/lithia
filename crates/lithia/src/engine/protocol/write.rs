@@ -11,7 +11,7 @@ use crate::api::handle::changes::Changes;
 use crate::api::options::Equals;
 use crate::engine::context::{self, ClosureGuard};
 use crate::engine::graph::ids::Stamp;
-use crate::engine::graph::landing::{CommitOrigin, Displaced, stamp_output};
+use crate::engine::graph::landing::{CommitOrigin, Displaced, stamp_output, stamp_shown};
 use crate::engine::graph::node::{AnyNode, NodeRef};
 use crate::engine::graph::outputs::OutputCell;
 use crate::engine::graph::place::ValueLocation;
@@ -77,6 +77,7 @@ impl<K: NodeValue> ValueLocation<K> {
         }
         let _creations: ClosureCreations = ClosureCreations::new();
         let mut displaced: Displaced<K> = Displaced::default();
+        let mut drops_awaited: bool = false;
         let change: Option<(Stamp, SubNodesChanged)> = {
             let _write: MutexGuard<'_, ()> = self.as_node().scheduling().write_lock.lock();
             if self.as_node().visible_state().is_ghost() {
@@ -91,11 +92,16 @@ impl<K: NodeValue> ValueLocation<K> {
             } else {
                 compute(&current)
             };
+            drops_awaited |= matches!(self, ValueLocation::Output(_, cell) if cell.latest.is_awaiting());
             self.land(current, next, &mut displaced)
         };
         displaced.release(self.as_node().identity().runtime());
         if let Some((stamp, changed)) = change {
             self.announce(stamp, changed);
+        }
+        if let (true, ValueLocation::Output(host, _)) = (drops_awaited, self) {
+            // Its run drops what the output no longer awaits as it is polled next, and goes on (spec §3.7 rule 4).
+            protocol::lifecycle::wake_run(host);
         }
         Ok(())
     }
@@ -123,13 +129,20 @@ impl<K: NodeValue> ValueLocation<K> {
                 let sub_node: SubNode = SubNode::part_at(cell.index);
                 // Its first change ends the output's own `Pending`, which moves its host-node's state stamp (spec §3.7
                 // rule 5); the output changes alone, under its own change stamp.
-                let first: bool = !cell.emitted();
+                let first: bool = cell.shows_with_next();
+                // Its latest write now, so it no longer takes what it awaits (spec §3.7 rule 4).
+                cell.latest.written();
                 let (stamp, previous): (Option<Stamp>, Option<Arc<K>>) =
                     cell.land(next, || -> Stamp { stamp_output(host.as_node(), sub_node, first) });
                 displaced.previous = previous;
                 let changed: SubNodesChanged = SubNodesChanged::one(sub_node);
                 let changed: SubNodesChanged = if first { changed.with(SubNode::STATE) } else { changed };
-                stamp.map(|stamp: Stamp| (stamp, changed))
+                match stamp {
+                    Some(stamp) => Some((stamp, changed)),
+                    // An equal value ends its wait or its failure all the same, which only its state's readers see.
+                    None if first => Some((stamp_shown(host.as_node()), SubNodesChanged::one(SubNode::STATE))),
+                    None => None,
+                }
             }
         }
     }
@@ -148,7 +161,9 @@ impl<K: NodeValue> ValueLocation<K> {
                 batch::record_write(&erased, stamp, changed);
             }
             ValueLocation::Output(host, cell) => {
-                cell.notify();
+                if changed.contains(SubNode::part_at(cell.index)) {
+                    cell.notify();
+                }
                 if changed.contains(SubNode::STATE) {
                     host.visible_state().stamps.wake();
                 }

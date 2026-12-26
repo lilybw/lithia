@@ -20,6 +20,7 @@
     let __lithia_caps = :: std :: sync :: Arc :: new ((n , ) ) ;
     let __lithia_out_node = :: lithia :: __private :: OutputIndex :: node () ;
     let __lithia_host = {
+        let __lithia_awaits_0 = :: lithia :: __private :: EmitAwaits :: open () ;
         let __lithia_body = :: lithia :: __private :: as_fn_body (move || {
             let __lithia_caps = :: std :: sync :: Arc :: clone (& __lithia_caps ) ;
             async move {
@@ -27,12 +28,15 @@
                 let __lithia_run = :: lithia :: __private :: run_of_this_body () ;
                 tokio :: select ! {
                     v = next (& n ) => {
-                        let __lithia_value_0 = v ;
-                        # [allow (unused_imports ) ] use :: lithia :: __private :: {
-                            EmittedViaAwait as _ , EmittedViaCall as _ , EmittedViaCallAwait as _ , EmittedViaSameType as _ , EmittedViaValue as _ ,
-                        } ;
-                        let __lithia_values = :: lithia :: __private :: ValueAndMore :: new ((& & & & & :: lithia :: __private :: EmittedCandidate :: name (& __lithia_value_0 ) ) . __lithia_kind () . __lithia_value (__lithia_out_node , __lithia_value_0 ) , :: lithia :: __private :: NoMoreValues ) ;
-                        :: lithia :: __private :: emit_values (__lithia_run , __lithia_values ) . await ;
+                        {
+                            let __lithia_written = v ;
+                            # [allow (unused_imports ) ] use :: lithia :: __private :: {
+                                EmittedViaAwait as _ , EmittedViaCall as _ , EmittedViaCallAwait as _ , EmittedViaSameType as _ , EmittedViaValue as _ ,
+                            } ;
+                            let __lithia_value = (& & & & & :: lithia :: __private :: EmittedCandidate :: name (& __lithia_written ) ) . __lithia_kind () . __lithia_value (__lithia_out_node , __lithia_written ) ;
+                            __lithia_awaits_0 . __lithia_said_by (& __lithia_value ) ;
+                            :: lithia :: __private :: emit_value (__lithia_run , __lithia_value ) ;
+                        }
                     } , else => {
                     }
                 }

@@ -1,0 +1,21 @@
+error: future cannot be sent between threads safely
+  --> tests/compile_errors/async_and_yield/awaited_value_borrows.rs:19:61
+   |
+19 |     let _not_send: SourceHandle<u32> = node!({ emit { node: async move { *held } } });
+   |                                                             ^^^^^ future created by async block is not `Send`
+   |
+   = help: within `{async block@$DIR/tests/compile_errors/async_and_yield/awaited_value_borrows.rs:19:61: 19:71}`, the trait `Send` is not implemented for `Rc<u32>`
+note: captured value is not `Send`
+  --> tests/compile_errors/async_and_yield/awaited_value_borrows.rs:19:75
+   |
+19 |     let _not_send: SourceHandle<u32> = node!({ emit { node: async move { *held } } });
+   |                                                                           ^^^^ has type `Rc<u32>` which is not `Send`
+note: required by a bound in `lithia::expand::awaited::EmitsAwaited::__lithia_value`
+  --> $WORKSPACE/crates/lithia/src/expand/awaited.rs
+   |
+   |     pub fn __lithia_value<F>(self, out: OutputIndex<F::Output>, future: F) -> ValueAwaited<F::IntoFuture>
+   |            -------------- required by a bound in this associated function
+   |     where
+   |         F: IntoFuture<Output: NodeValue, IntoFuture: Send + 'static>,
+   |                                                      ^^^^ required by this bound in `EmitsAwaited::__lithia_value`
+   = note: this error originates in the macro `node` (in Nightly builds, run with -Z macro-backtrace for more info)

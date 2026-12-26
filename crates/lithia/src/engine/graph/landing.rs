@@ -95,6 +95,13 @@ pub(crate) fn stamp_output(node: &dyn AnyNode, sub_node: SubNode, first: bool) -
     stamp
 }
 
+/// `stamp_output` for an output whose state alone changes.
+pub(crate) fn stamp_shown(node: &dyn AnyNode) -> Stamp {
+    let stamp: Stamp = stamp_version(node, &[]);
+    node.visible_state().stamps.set_state_or_error(SubNode::STATE, stamp);
+    stamp
+}
+
 /// How a value compares with the one it would replace: whether they are equal, the parts in which they differ, and
 /// whether a reader shares the current one, which is then not replaced in place (spec §6.1, §6.4, §7.6).
 pub(crate) struct Comparison {
@@ -240,6 +247,11 @@ pub(crate) struct LandedOutputs {
 }
 
 impl LandedOutputs {
+    /// Nothing landed.
+    pub(crate) fn nothing() -> LandedOutputs {
+        LandedOutputs { newest: Stamp::NONE, touched: smallvec::SmallVec::new(), shown: false }
+    }
+
     /// Wakes the streams of what changed, once the write lock is released.
     pub(crate) fn announce(self, node: &dyn AnyNode) {
         let outputs: &[Arc<dyn AnyOutput>] = node.outputs();
@@ -269,7 +281,7 @@ pub(crate) fn land_outputs(
         left,
         |cell: &dyn AnyOutput, emit: Emit, left: &mut DisplacedOutputs| {
             let sub_node: SubNode = SubNode::part_at(emit.index);
-            let first: bool = !cell.is_emitted();
+            let first: bool = cell.shows_with_next();
             landed.newest = cell.land_any(emit.value, left, &|| stamp_output(node, sub_node, first));
             landed.touched.push(emit.index);
             landed.shown |= first;

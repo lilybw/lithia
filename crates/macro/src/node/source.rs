@@ -20,11 +20,11 @@ use super::emitted_pieces::{
     Analysis, analyse_block, by_reference, capture_take, self_clone, session_begin, session_end,
 };
 use super::emitting::{node_token, own_token, returned_value_end};
-use super::hosted::{EmitPlace, declarations, declarations_by_kind, out_tokens, output_sub_graph};
+use super::hosted::{awaits_tokens, declarations, declarations_by_kind, out_tokens, output_sub_graph};
 use super::keyed::{KeyArg, detectors, lookup_or_create};
 use super::options::{OptionChains, ResolvedOptions};
 use super::target::{SubGraphTarget, unit_tail};
-use super::{EmitTargets, lower_emits, typed_future};
+use super::{EmitTargets, LoweredEmits, lower_emits, typed_future};
 use crate::captures::{CaptureClass, RewriteSelf};
 
 /// A source node fed by an async block, keyed or not, a host-node where it has `outputs`; `holds` is the type a typed
@@ -46,8 +46,9 @@ pub(super) fn expand_async_source(
     let moved: bool = block.capture.is_some();
     let mut body: syn::Block = block.block.clone();
     let no_node: Option<&'static str> = target.is_named().then(|| diagnostics::emit_of_a_unit_host(true));
-    let targets: EmitTargets<'_> = EmitTargets { outputs, held: holds.is_some(), no_node, place: EmitPlace::Async };
-    let emits_node: bool = lower_emits(&mut body, &targets, key)?.node;
+    let targets: EmitTargets<'_> = EmitTargets { outputs, held: holds.is_some(), no_node };
+    let emits: LoweredEmits = lower_emits(&mut body, &targets, key)?;
+    let (emits_node, marks): (bool, TokenStream) = (emits.node, awaits_tokens(emits.awaits));
     let Analysis { names, classes, self_class }: Analysis = analyse_block(&block.block);
     let probed: TokenStream = detectors(&names, self_class.is_some());
     let self_class: Option<CaptureClass> = self_class.filter(|_: &CaptureClass| !moved);
@@ -90,6 +91,7 @@ pub(super) fn expand_async_source(
         quote! {
             #outs
             #own
+            #marks
             let __lithia_host = {
                 let __lithia_block = #future;
                 let __lithia_end = #end;
@@ -114,6 +116,7 @@ pub(super) fn expand_async_source(
         let sub_graph: TokenStream = output_sub_graph(outputs, true, target);
         quote! {
             #tokens
+            #marks
             let __lithia_host = #lithia::__private::source_host_async(
                 &__LITHIA_SITE,
                 &__lithia_captured,

@@ -5,11 +5,17 @@
 //! committed when it is made (spec §3.6, §3.7 rule 2, §6.1).
 
 use std::cell::RefCell;
+use std::future::Future;
 use std::marker::PhantomData;
+use std::panic::{AssertUnwindSafe, catch_unwind, resume_unwind};
+use std::pin::Pin;
 use std::sync::Arc;
+use std::task::{Context, Poll};
 
+use crate::access::sub_nodes::SubNode;
 use crate::api::options::Equals;
-use crate::engine::graph::ids::{NodeId, RunId, Stamp, next_node_id};
+use crate::engine::graph::awaited::{LatestWrite, WriteCount};
+use crate::engine::graph::ids::{NodeId, RunId, Stamp, next_node_id, next_stamp};
 use crate::engine::graph::landing::{
     CommitOrigin, Comparison, Displaced, DisplacedOwn, LandedOutputs, RunComparator, compare, land, land_outputs,
 };
@@ -19,9 +25,10 @@ use crate::engine::graph::outputs::{
 };
 use crate::engine::graph::visible_state::phase;
 use crate::engine::run::control::RunControl;
+use crate::engine::run::future::{PanicPayload, panic_message};
 use crate::engine::sync::MutexGuard;
 use crate::engine::value_cell::ValueCell;
-use crate::{NodeValue, Site};
+use crate::{Failure, NodeValue, Site};
 
 /// A run of a body, which each `emit` written in the body names: bound by the body as it starts (spec §3.6).
 /// `let run: RunOfBody = run_of_this_body(); emit(run, [emitted(OutputIndex::<u32>::new(0), 3)]);`
@@ -60,6 +67,241 @@ struct DirectedEmits {
     closures: u32,
     /// Whether the body has emitted since its target was entered, whether or not a value changed.
     emitted: bool,
+    /// The values handed over since then, for the run to await (spec §3.6).
+    handed: Vec<HandedValue>,
+}
+
+/// A value an emit names that can be awaited, once it is there; none where it turns out to be no value.
+pub(crate) type ValueOnceThere = Pin<Box<dyn Future<Output = Option<AnyValue>> + Send>>;
+
+/// Whose latest write a handed value is.
+enum HandedTo {
+    /// An output, at its index.
+    Output(u32, Arc<dyn AnyOutput>),
+    /// The node's own value, in a run.
+    Own(Arc<RunControl>),
+    /// The node's own value, in the call that makes the node.
+    OwnAtCreation(Arc<dyn AnyOutput>),
+}
+
+/// A value handed to an output, or to the node's own, which its run awaits while the body goes on (spec §3.6).
+pub(crate) struct HandedValue {
+    to: HandedTo,
+    write: WriteCount,
+    value: ValueOnceThere,
+}
+
+impl HandedValue {
+    fn latest(&self) -> &LatestWrite {
+        match &self.to {
+            HandedTo::Output(_, cell) | HandedTo::OwnAtCreation(cell) => cell.latest(),
+            HandedTo::Own(run) => &run.own_value,
+        }
+    }
+
+    /// Whether nothing was written since to what it was handed to.
+    pub(crate) fn is_latest(&self) -> bool {
+        self.latest().is_latest(self.write)
+    }
+
+    /// Whether it is the node's own value.
+    pub(crate) fn is_own(&self) -> bool {
+        !matches!(self.to, HandedTo::Output(..))
+    }
+
+    /// The same value, handed over in the call that made its node, in the node's `run` that goes on awaiting it.
+    fn in_run(mut self, run: &Arc<RunControl>) -> HandedValue {
+        if let HandedTo::OwnAtCreation(_) = self.to {
+            self.latest().arrived(self.write);
+            self.write = run.own_value.awaits();
+            self.to = HandedTo::Own(run.clone());
+        }
+        self
+    }
+
+    /// Polls it, and writes it to what it was handed to once it is there; whether it is done with.
+    fn poll(&mut self, body: RunOfBody, cx: &mut Context<'_>) -> Result<Poll<()>, PanicPayload> {
+        if !self.is_latest() {
+            return Ok(Poll::Ready(()));
+        }
+        let polled: Result<Poll<Option<AnyValue>>, PanicPayload> =
+            catch_unwind(AssertUnwindSafe(|| self.value.as_mut().poll(cx)));
+        match (polled, &self.to) {
+            (Ok(Poll::Pending), _) => return Ok(Poll::Pending),
+            (Ok(Poll::Ready(None)), _) => {}
+            (Ok(Poll::Ready(Some(value))), HandedTo::Output(index, _)) => {
+                emit(body, None, vec![Emit { index: *index, value, awaited: Some(self.write) }]);
+            }
+            (Ok(Poll::Ready(Some(value))), _) => {
+                self.latest().arrived(self.write);
+                emit(body, Some(value), Vec::new());
+            }
+            // An output's failure is its own (spec §3.7 rule 5).
+            (Err(panic), HandedTo::Output(..)) => {
+                self.latest().fail(self.write, Failure::new(panic_message(&*panic), *body.site));
+                show_state_of_an_output();
+            }
+            (Err(panic), _) => return Err(panic),
+        }
+        Ok(Poll::Ready(()))
+    }
+}
+
+impl Drop for HandedValue {
+    fn drop(&mut self) {
+        self.latest().arrived(self.write);
+    }
+}
+
+/// The values a run still awaits, polled together in its task.
+#[derive(Default)]
+pub(crate) struct HandedValues {
+    values: Vec<HandedValue>,
+    /// The panic of the node's own value, which ends the run once it awaits nothing more.
+    panicked: Option<PanicPayload>,
+}
+
+impl HandedValues {
+    /// Those handed over in the call that makes a node, still awaited as it ends.
+    pub(crate) fn at_creation(values: Vec<HandedValue>) -> HandedValues {
+        HandedValues { values: values.into_iter().filter(HandedValue::is_latest).collect(), panicked: None }
+    }
+
+    pub(crate) fn is_empty(&self) -> bool {
+        self.values.is_empty() && self.panicked.is_none()
+    }
+
+    /// Whether the node's own value is among them.
+    pub(crate) fn await_own(&self) -> bool {
+        self.panicked.is_some() || self.values.iter().any(HandedValue::is_own)
+    }
+
+    /// Goes on in the run polled here with what the call that made the node left.
+    pub(crate) fn go_on_in_run(&mut self) {
+        let run: Option<Arc<RunControl>> = TARGETS.with(|targets: &RefCell<Vec<DirectedEmits>>| {
+            match &targets.borrow().last()?.target {
+                EmitTarget::Run { run, .. } => Some(run.clone()),
+                EmitTarget::Creation { .. } => None,
+            }
+        });
+        if let Some(run) = run {
+            self.values = self.values.drain(..).map(|value: HandedValue| value.in_run(&run)).collect();
+        }
+    }
+
+    /// Takes over what the body polled here has handed over since.
+    pub(crate) fn take_over(&mut self) -> bool {
+        let handed: Vec<HandedValue> = handed_over();
+        let any: bool = !handed.is_empty();
+        self.values.extend(handed);
+        any
+    }
+
+    /// Polls them all, each written as it arrives, until none hands over another; panics with the own value's panic
+    /// once nothing more is awaited.
+    pub(crate) fn poll(&mut self, body: RunOfBody, cx: &mut Context<'_>) -> Poll<()> {
+        loop {
+            let mut waiting: Vec<HandedValue> = Vec::new();
+            for mut value in self.values.drain(..) {
+                match value.poll(body, cx) {
+                    Ok(Poll::Ready(())) => {}
+                    Ok(Poll::Pending) => waiting.push(value),
+                    Err(panic) => self.panicked = Some(panic),
+                }
+            }
+            self.values = waiting;
+            if !self.take_over() {
+                break;
+            }
+        }
+        if !self.values.is_empty() {
+            return Poll::Pending;
+        }
+        match self.panicked.take() {
+            Some(panic) => resume_unwind(panic),
+            None => Poll::Ready(()),
+        }
+    }
+}
+
+/// The values the body polled or called here has handed over since they were last taken.
+pub(crate) fn handed_over() -> Vec<HandedValue> {
+    TARGETS.with(|targets: &RefCell<Vec<DirectedEmits>>| {
+        targets.borrow_mut().last_mut().map(|body: &mut DirectedEmits| std::mem::take(&mut body.handed)).unwrap_or_default()
+    })
+}
+
+/// Moves the state stamp of the node whose run is polled here, whose readers read an output's state too, and wakes its
+/// streams: an output began to await a value, or failed (spec §7.6).
+fn show_state_of_an_output() {
+    let run: Option<(NodeRef, Arc<RunControl>)> = TARGETS.with(|targets: &RefCell<Vec<DirectedEmits>>| {
+        match &targets.borrow().last()?.target {
+            EmitTarget::Run { node, run, .. } => Some((node.clone(), run.clone())),
+            EmitTarget::Creation { .. } => None,
+        }
+    });
+    if let Some((node, run)) = run {
+        let stamp: Stamp = next_stamp();
+        node.visible_state().stamps.set_state_or_error(SubNode::STATE, stamp);
+        node.visible_state().stamps.set_state_or_error(SubNode::ERROR, stamp);
+        run.note_stamp(stamp);
+        node.visible_state().stamps.wake();
+    }
+}
+
+/// Hands `value` to the output at `index`, or to the node's own value, of the run `written_in`, which awaits it while
+/// the body goes on; what it still awaited there is dropped (spec §3.6).
+#[track_caller]
+pub(crate) fn hand(written_in: RunOfBody, index: Option<u32>, value: ValueOnceThere) {
+    let (target, outside): (EmitTarget, u32) = directed(written_in, false);
+    crate::engine::context::assert_no_closure_since(outside, "`emit`");
+    let output = |outputs: &[Arc<dyn AnyOutput>], index: u32| -> HandedTo {
+        HandedTo::Output(index, outputs[index as usize].clone())
+    };
+    let to: HandedTo = match (&target, index) {
+        (EmitTarget::Run { node, .. }, Some(index)) => output(node.outputs(), index),
+        (EmitTarget::Creation { outputs, .. }, Some(index)) => output(outputs, index),
+        (EmitTarget::Run { run, .. }, None) => HandedTo::Own(run.clone()),
+        (EmitTarget::Creation { own: Some(own), .. }, None) => HandedTo::OwnAtCreation(own.clone()),
+        (EmitTarget::Creation { own: None, .. }, None) => {
+            unreachable!("lithia: a body emits its node's value, undeclared")
+        }
+    };
+    let (latest, shows): (&LatestWrite, bool) = match &to {
+        HandedTo::Output(_, cell) => {
+            let shows: bool = !cell.shows_with_next();
+            cell.lands_next_if_first();
+            (cell.latest(), shows)
+        }
+        HandedTo::OwnAtCreation(cell) => (cell.latest(), false),
+        HandedTo::Own(run) => (&run.own_value, false),
+    };
+    let write: WriteCount = latest.awaits();
+    if shows {
+        show_state_of_an_output();
+    }
+    TARGETS.with(|targets: &RefCell<Vec<DirectedEmits>>| {
+        if let Some(body) = targets.borrow_mut().last_mut() {
+            body.handed.push(HandedValue { to, write, value });
+        }
+    });
+}
+
+/// Where the emits of the run `written_in` go, and the closures entered around its body; panics unless it is polled here.
+#[track_caller]
+fn directed(written_in: RunOfBody, emits: bool) -> (EmitTarget, u32) {
+    let directed: Result<(EmitTarget, u32), Option<RunOfBody>> =
+        TARGETS.with(|targets: &RefCell<Vec<DirectedEmits>>| match targets.borrow_mut().last_mut() {
+            Some(body) if body.run.is(written_in) => {
+                body.emitted |= emits;
+                Ok((body.target.clone(), body.closures))
+            }
+            polled => Err(polled.map(|body: &mut DirectedEmits| body.run)),
+        });
+    match directed {
+        Ok(directed) => directed,
+        Err(polled) => refuse_carried(written_in, polled),
+    }
 }
 
 crate::engine::sync::thread_local! {
@@ -93,7 +335,7 @@ impl EmitCollector {
 
     fn enter(run: RunOfBody, target: EmitTarget) -> EmitCollector {
         let entered: DirectedEmits =
-            DirectedEmits { run, target, closures: crate::engine::context::closure_depth(), emitted: false };
+            DirectedEmits { run, target, closures: crate::engine::context::closure_depth(), emitted: false, handed: Vec::new() };
         TARGETS.with(|targets: &RefCell<Vec<DirectedEmits>>| targets.borrow_mut().push(entered));
         EmitCollector(PhantomData)
     }
@@ -123,15 +365,8 @@ pub fn run_of_this_body() -> RunOfBody {
     })
 }
 
-/// Whether the body polled here is run by the call that makes its source node, before the node exists.
-pub(crate) fn in_a_creation_run() -> bool {
-    TARGETS.with(|targets: &RefCell<Vec<DirectedEmits>>| {
-        targets.borrow().last().is_some_and(|body: &DirectedEmits| matches!(body.target, EmitTarget::Creation { .. }))
-    })
-}
-
-/// Names the run of the body polled here `started_as`, for this poll: a source node's block that started in the call
-/// that made its node goes on in the node's run, and its emits name the run it started in (spec §3.6).
+/// Names the run of the body polled here `started_as`, for this poll: a source node's block runs in the call
+/// that makes its node, and an async block it handed over, awaited in the node's run, emits for the run it started in (spec §3.6).
 pub(crate) fn polled_as(started_as: RunOfBody) {
     TARGETS.with(|targets: &RefCell<Vec<DirectedEmits>>| {
         if let Some(body) = targets.borrow_mut().last_mut() {
@@ -166,29 +401,28 @@ fn refuse_carried(written_in: RunOfBody, polled: Option<RunOfBody>) -> ! {
 /// here: a write, visible at once, refused once that run is superseded (spec §3.6, §3.7 rule 2, §6.1).
 #[track_caller]
 pub(crate) fn emit(written_in: RunOfBody, own: Option<AnyValue>, mut emits: Emits) {
-    let directed: Result<(EmitTarget, u32), Option<RunOfBody>> =
-        TARGETS.with(|targets: &RefCell<Vec<DirectedEmits>>| match targets.borrow_mut().last_mut() {
-            Some(body) if body.run.is(written_in) => {
-                body.emitted = true;
-                Ok((body.target.clone(), body.closures))
-            }
-            polled => Err(polled.map(|body: &mut DirectedEmits| body.run)),
-        });
-    let (target, outside): (EmitTarget, u32) = match directed {
-        Ok(directed) => directed,
-        Err(polled) => refuse_carried(written_in, polled),
-    };
+    let (target, outside): (EmitTarget, u32) = directed(written_in, true);
     // An emit takes its node's write lock, as a write does, so a closure its body entered may not emit; one the
     // node was made in may, as its creation run takes no lock (spec §6.1).
     crate::engine::context::assert_no_closure_since(outside, "`emit`");
     match target {
         EmitTarget::Run { node, run, own_value } => {
             debug_assert!(own.is_none() || own_value.is_some(), "lithia: a body emits its node's value, undeclared");
+            if own.is_some() {
+                run.own_value.written();
+            }
+            for emit in emits.iter().filter(|emit: &&Emit| emit.awaited.is_none()) {
+                node.outputs()[emit.index as usize].latest().written();
+            }
             commit(&node, &run, own.zip(own_value), emits);
         }
         EmitTarget::Creation { outputs, own: own_cell } => {
             debug_assert!(own.is_none() || own_cell.is_some(), "lithia: a body emits its node's value, undeclared");
             let own: Option<(AnyValue, Arc<dyn AnyOutput>)> = own.zip(own_cell);
+            if let Some((_, cell)) = &own {
+                cell.latest().written();
+            }
+            emits.iter().for_each(|emit: &Emit| outputs[emit.index as usize].latest().written());
             // Compared before any output lands, as they are with one another (spec §3.7 rule 2).
             let differs: bool =
                 own.as_ref().is_some_and(|(value, cell): &(AnyValue, Arc<dyn AnyOutput>)| cell.differs_any(value));
@@ -263,6 +497,7 @@ fn commit(node: &NodeRef, run: &RunControl, own: Option<(AnyValue, RunComparator
     let mut items: (Option<AnyValue>, Emits) = (own, emits);
     let mut left: DisplacedOutputs = Vec::new();
     let mut landed_own: Option<(bool, DisplacedOwn)> = None;
+    let mut arrived_equal: bool = false;
     let landed: Option<LandedOutputs> = write_items(
         &**node,
         run,
@@ -277,7 +512,20 @@ fn commit(node: &NodeRef, run: &RunControl, own: Option<(AnyValue, RunComparator
             (own, compare_together(node.outputs(), emits))
         },
         |(own, emits): &mut (Option<AnyValue>, Emits), (comparison, differs): (Option<Comparison>, EmitsThatDiffer)| {
+            let awaited: Option<(u32, WriteCount)> =
+                emits.iter().find_map(|emit: &Emit| Some((emit.index, emit.awaited?)));
+            let awaited: Option<(&LatestWrite, WriteCount)> =
+                awaited.map(|(index, write): (u32, WriteCount)| (node.outputs()[index as usize].latest(), write));
+            if awaited.is_some_and(|(latest, write): (&LatestWrite, WriteCount)| !latest.is_latest(write)) {
+                // Written since, from outside: its latest write stands.
+                left.extend(emits.drain(..).map(|emit: Emit| (emit.index, emit.value)));
+                return LandedOutputs::nothing();
+            }
             let landed: LandedOutputs = land_outputs(node.as_node(), emits, differs, &mut left);
+            if let Some((latest, write)) = awaited {
+                latest.arrived(write);
+                arrived_equal = !landed.newest.is_some();
+            }
             if landed.newest.is_some() {
                 run.note_stamp(landed.newest);
             }
@@ -286,10 +534,18 @@ fn commit(node: &NodeRef, run: &RunControl, own: Option<(AnyValue, RunComparator
                 .zip(comparison)
                 .map(|(value, comparison): (AnyValue, Comparison)| node.land_own(value, comparison, run));
             // An emit is an item, changed or not: a success, which ends `Pending` (spec §3.4).
-            node.visible_state().succeed(phase::PENDING);
+            if landed_own.is_none() && run.own_value.is_awaiting() {
+                // Its outputs are there, and its own value alone is not.
+                node.visible_state().transition(phase::OWN_VALUE_ONLY, 0);
+            } else {
+                node.visible_state().succeed(phase::PENDING);
+            }
             landed
         },
     );
+    if arrived_equal {
+        show_state_of_an_output();
+    }
     let Some(landed) = landed else {
         // Refused, so nothing took them.
         crate::engine::lifetime::drops::drop_later(items, node.identity().runtime());

@@ -17,9 +17,9 @@ pub use crate::engine::graph::ids::NodeId;
 pub use crate::engine::graph::keyed::{CapturedComparisonInputs, KeyedChangeDetector};
 pub use crate::engine::run::emit::{RunOfBody, run_of_this_body};
 pub use crate::expand::awaited::{
-    EmitWaits, EmitsValue, EmittedCandidate, EmittedViaAwait, EmittedViaCall, EmittedViaCallAwait, EmittedViaSameType,
-    EmittedViaValue, NoMoreValues, ReturnedCandidate, ReturnedViaAwait, ReturnedViaSameType, ReturnedViaValue,
-    ReturnsValue, ValueAndMore, body_returned, chroma_of, emit_in_a_closure, emit_values,
+    AllThere, EmitAwaits, EmittedCandidate, EmittedViaAwait, EmittedViaCall, EmittedViaCallAwait, EmittedViaSameType,
+    EmittedViaValue, EmitsValue, ReturnedCandidate, ReturnedViaAwait, ReturnedViaSameType, ReturnedViaValue,
+    ReturnsValue, SomeAwaited, chroma_of, emit_value, source_block,
 };
 pub use crate::expand::capture::{Captured, Capturing, ReadOnly};
 pub use crate::expand::create::{derived, derived_async, move_dep, node_handle_of, output, source, source_async};
@@ -51,7 +51,7 @@ pub use crate::expand::named::{HasUnitHost, SetValues, Untyped, Values, one_batc
 pub use crate::expand::options::{
     DefaultComparator, EqualsByDefault, ImplicitViaEq, ImplicitViaNone, layer, layer_reads, no_implicit,
 };
-pub use crate::expand::outputs::{Emitted, OutputDecl, OutputIndex, emit, emitted, output_decl};
+pub use crate::expand::outputs::{Emitted, OutputDecl, OutputIndex, emitted, output_decl};
 pub use crate::expand::site::fn_path;
 pub use crate::expand::sub_graph::{HasHandle, field_of, owned, sub_graph, typed_field};
 pub use crate::expand::traits::{

@@ -305,10 +305,10 @@ async fn an_emit_of_a_creation_run_inside_an_update_closure_panics() {
     assert_eq!(*n.get(), 1, "the update did not land");
 }
 
-/// The outputs one emit names commit together or not at all: a comparator that panics leaves every one of them as it
-/// was (spec §3.7 rule 2, §6.4).
+/// Each name of an emit is a write of its own, in the order written: a comparator that panics leaves what was written
+/// before it (spec §3.7 rule 2, §6.4).
 #[lithia::test]
-async fn an_emit_whose_second_comparison_panics_lands_none_of_its_outputs() {
+async fn an_emit_whose_second_comparison_panics_has_written_the_first() {
     let n: SourceHandle<u32> = node!(1);
     let host = node!(|n| (
         first: u32 { init: 0 },
@@ -321,7 +321,7 @@ async fn an_emit_whose_second_comparison_panics_lands_none_of_its_outputs() {
     n.set(2);
     lithia::testing::settled(&host).await;
     assert_eq!(*host.node.state().get(), State::Failed);
-    assert_eq!((*host.first.get(), *host.then.get()), (1, 1), "the first output did not land alone");
+    assert_eq!((*host.first.get(), *host.then.get()), (2, 1), "the first output was written before");
 }
 
 /// What `run` panics with.

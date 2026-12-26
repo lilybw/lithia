@@ -20,36 +20,30 @@
         (n ) . __lithia_capture ()
     } ;
     let __lithia_captured : :: lithia :: __private :: Captured = __lithia_cap . finish () ;
-    let __lithia_caps = :: std :: sync :: Arc :: new ((n , ) ) ;
     let __lithia_out_0 = :: lithia :: __private :: OutputIndex :: new (0u32 ) ;
     let __lithia_out_node = :: lithia :: __private :: OutputIndex :: < u64 > :: node () ;
     let __lithia_host = {
-        let __lithia_waits_0 = :: lithia :: __private :: EmitWaits :: open () ;
-        # [allow (clippy :: async_yields_async , clippy :: await_holding_lock , clippy :: await_holding_refcell_ref ) ] let __lithia_body = :: lithia :: __private :: as_fn_body (move || {
-            let __lithia_caps = :: std :: sync :: Arc :: clone (& __lithia_caps ) ;
-            :: lithia :: __private :: output :: < u64 , _ > (async move {
-                # [allow (unused_variables , clippy :: shadow_reuse , clippy :: shadow_same , clippy :: shadow_unrelated ) ] let (n , ) = & * __lithia_caps ;
-                let __lithia_run = :: lithia :: __private :: run_of_this_body () ;
+        let __lithia_awaits_0 = :: lithia :: __private :: EmitAwaits :: open () ;
+        let __lithia_body = :: lithia :: __private :: as_fn_body (move || -> u64 {
+            # [allow (unused_variables , clippy :: shadow_reuse , clippy :: shadow_same , clippy :: shadow_unrelated ) ] let n = & n ;
+            let __lithia_run = :: lithia :: __private :: run_of_this_body () ;
+            {
                 {
-                    let __lithia_value_0 = * n . get () % 10 ;
+                    let __lithia_written = * n . get () % 10 ;
                     # [allow (unused_imports ) ] use :: lithia :: __private :: {
                         EmittedViaAwait as _ , EmittedViaCall as _ , EmittedViaCallAwait as _ , EmittedViaSameType as _ , EmittedViaValue as _ ,
                     } ;
-                    let __lithia_values = :: lithia :: __private :: ValueAndMore :: new ((& & & & & :: lithia :: __private :: EmittedCandidate :: expression (& __lithia_value_0 ) ) . __lithia_kind () . __lithia_value (__lithia_out_0 , __lithia_value_0 ) , :: lithia :: __private :: NoMoreValues ) ;
-                    __lithia_waits_0 . __lithia_said_by (& __lithia_values ) ;
-                    :: lithia :: __private :: emit_values (__lithia_run , __lithia_values ) . await ;
-                } ;
-                {
-                    let __lithia_typed : u64 = u64 :: from (* n . get () ) ;
-                    __lithia_typed
+                    let __lithia_value = (& & & & & :: lithia :: __private :: EmittedCandidate :: expression (& __lithia_written ) ) . __lithia_kind () . __lithia_value (__lithia_out_0 , __lithia_written ) ;
+                    __lithia_awaits_0 . __lithia_said_by (& __lithia_value ) ;
+                    :: lithia :: __private :: emit_value (__lithia_run , __lithia_value ) ;
                 }
-            } )
+            } ;
+            u64 :: from (* n . get () )
         } ) ;
         let __lithia_returned = :: lithia :: __private :: ReturnsValue ;
-        let __lithia_body = __lithia_returned . __lithia_body (__lithia_body ) ;
-        let __lithia_chroma = :: lithia :: __private :: chroma_of ((__lithia_waits_0 , __lithia_returned ) ) ;
+        let __lithia_chroma = :: lithia :: __private :: chroma_of ((__lithia_awaits_0 , __lithia_returned ) ) ;
         let __lithia_end = :: lithia :: __private :: EndsWithItem ;
-        __lithia_chroma . __lithia_derived_body (& __LITHIA_SITE , & __lithia_deps , & __lithia_captured , < _ as :: lithia :: __private :: InitDefault > :: __lithia_init () , __lithia_out_node , (__lithia_body , __lithia_end ) , :: lithia :: __private :: Options :: new (:: lithia :: __private :: Policies :: new () ) , | __lithia_p : :: lithia :: __private :: DefaultComparator < _ > | {
+        __lithia_chroma . __lithia_derived_body (& __LITHIA_SITE , & __lithia_deps , & __lithia_captured , < _ as :: lithia :: __private :: InitDefault > :: __lithia_init () , __lithia_returned . __lithia_ending (__lithia_body , __lithia_end , __lithia_out_node ) , :: lithia :: __private :: Options :: new (:: lithia :: __private :: Policies :: new () ) , | __lithia_p : :: lithia :: __private :: DefaultComparator < _ > | {
             # [allow (unused_imports ) ] use :: lithia :: __private :: {
                 ImplicitViaEq as _ , ImplicitViaNone as _
             } ;

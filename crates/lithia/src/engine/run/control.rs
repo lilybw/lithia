@@ -8,6 +8,7 @@ use std::sync::atomic::Ordering;
 use std::task::Waker;
 
 use crate::api::site::SiteAddress;
+use crate::engine::graph::awaited::LatestWrite;
 use crate::engine::graph::identity::Identity;
 use crate::engine::graph::ids::{AtomicBitsCell, NodeId, RunId, Stamp};
 use crate::engine::graph::lineage::Lineage;
@@ -50,6 +51,8 @@ pub(crate) struct RunControl {
     /// the node's scheduling lock before the body first polls, so loom need not see it.
     #[allow(clippy::disallowed_types)]
     pub(super) cut_suppressed_nodes: std::sync::OnceLock<Vec<NodeId>>,
+    /// The run's latest write of its node's own value, and what that still awaits (spec §3.6).
+    pub(super) own_value: LatestWrite,
 }
 
 impl RunControl {
@@ -68,6 +71,7 @@ impl RunControl {
             polled_at: AtomicBitsCell::new(Stamp::NONE),
             creations: Mutex::new(Creations::default()),
             cut_suppressed_nodes: std::sync::OnceLock::new(),
+            own_value: LatestWrite::default(),
         }
     }
 

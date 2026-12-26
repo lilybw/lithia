@@ -27,6 +27,9 @@ pub(crate) mod phase {
     /// Beside `PENDING`, and cleared with it: `Pending` is stabilized, as from the node's creation to its first item,
     /// and once a poll leaves a run suspended; until then it passes, and the node stabilizes nothing (spec §7.6).
     pub(crate) const STABILIZED_PENDING: u32 = 16;
+    /// Beside `PENDING`, and cleared with it: only the node's own value is still awaited, so its outputs are not pending
+    /// with it (spec §3.7 rule 5).
+    pub(crate) const OWN_VALUE_ONLY: u32 = 32;
 }
 
 /// What a node shows its readers besides its value; every node has one.
@@ -95,7 +98,7 @@ impl VisibleState {
     /// succeeds (spec §3.4).
     #[inline]
     pub(crate) fn begin_run(&self) {
-        self.transition(phase::PENDING, phase::FAILED);
+        self.transition(phase::PENDING, phase::FAILED | phase::OWN_VALUE_ONLY);
     }
 
     /// Lets the `Pending` of a run whose poll left it suspended be stabilized, if it is still pending (spec §7.6).
@@ -109,7 +112,11 @@ impl VisibleState {
     #[inline]
     pub(crate) fn succeed(&self, bits: u32) {
         // A `Pending` cleared is no longer stabilized.
-        let bits: u32 = if bits & phase::PENDING != 0 { bits | phase::STABILIZED_PENDING } else { bits };
+        let bits: u32 = if bits & phase::PENDING != 0 {
+            bits | phase::STABILIZED_PENDING | phase::OWN_VALUE_ONLY
+        } else {
+            bits
+        };
         let was: u32 = self.phase();
         // No error to clear, and a failure, which comes with one, is not cleared here: the bits alone.
         if was & phase::ERRORED == 0 && bits & phase::FAILED == 0 {
@@ -138,7 +145,8 @@ impl VisibleState {
         let failure: Arc<Failure> = Arc::new(failure);
         // The record and its bit change together, under the record's lock (spec §3.4).
         let previous: Option<Arc<Failure>> = self.error.update(|record: &mut Option<Arc<Failure>>| {
-            self.transition(phase::FAILED | phase::ERRORED, phase::PENDING | phase::STABILIZED_PENDING);
+            let ended: u32 = phase::PENDING | phase::STABILIZED_PENDING | phase::OWN_VALUE_ONLY;
+            self.transition(phase::FAILED | phase::ERRORED, ended);
             record.replace(failure)
         });
         drop(previous);

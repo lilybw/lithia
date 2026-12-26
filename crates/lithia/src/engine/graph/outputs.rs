@@ -12,6 +12,7 @@ use tokio::runtime::Handle;
 use crate::Ref;
 use crate::api::options::Equals;
 use crate::api::value::NodeValue;
+use crate::engine::graph::awaited::{LatestWrite, WriteCount};
 use crate::engine::graph::ids::{AtomicBitsCell, NodeId, Stamp};
 use crate::engine::graph::node::ChangeSender;
 use crate::engine::sync::{AtomicBool, Mutex};
@@ -65,6 +66,8 @@ pub(crate) struct OutputCell<T: NodeValue> {
     pub(crate) id: NodeId,
     /// The stamp of its last change, a sub-node's of its host-node (spec §7.6).
     pub(crate) stamp: AtomicBitsCell<Stamp>,
+    /// Its latest write, and what that still awaits (spec §3.6).
+    pub(crate) latest: LatestWrite,
 }
 
 impl<T: NodeValue> OutputCell<T> {
@@ -80,6 +83,7 @@ impl<T: NodeValue> OutputCell<T> {
             index,
             id: crate::engine::graph::ids::next_node_id(),
             stamp: AtomicBitsCell::new(Stamp::NONE),
+            latest: LatestWrite::default(),
         }
     }
 
@@ -133,6 +137,11 @@ impl<T: NodeValue> OutputCell<T> {
         crate::engine::graph::node::wake_streams(&self.changes);
     }
 
+    /// Whether a change now ends the output's own `Pending` or failure: its first, or that of a value it awaits.
+    pub(crate) fn shows_with_next(&self) -> bool {
+        !self.emitted() || self.latest.is_awaiting() || self.latest.failure().is_some()
+    }
+
     /// Whether the output has been emitted since its host-node was made (spec §3.7 rule 5).
     pub(crate) fn emitted(&self) -> bool {
         self.emitted.load(Ordering::Acquire)
@@ -156,6 +165,13 @@ pub(crate) trait AnyOutput: Send + Sync + 'static {
     fn notify(&self);
     /// Whether the output has been emitted.
     fn is_emitted(&self) -> bool;
+    /// `OutputCell::shows_with_next`.
+    fn shows_with_next(&self) -> bool;
+    /// Its latest write.
+    fn latest(&self) -> &LatestWrite;
+    /// Lets the next value land whatever its comparator says, where none was emitted yet: a value awaited shows as it
+    /// arrives, equal to the first value or not.
+    fn lands_next_if_first(&self);
     /// The output's own identity (spec §5.1).
     fn id(&self) -> crate::engine::graph::ids::NodeId;
     /// The stamp of its last change (spec §7.6).
@@ -211,6 +227,20 @@ impl<T: NodeValue> AnyOutput for OutputCell<T> {
         self.emitted()
     }
 
+    fn shows_with_next(&self) -> bool {
+        OutputCell::shows_with_next(self)
+    }
+
+    fn latest(&self) -> &LatestWrite {
+        &self.latest
+    }
+
+    fn lands_next_if_first(&self) {
+        if !self.emitted() {
+            self.first.store(true, Ordering::Release);
+        }
+    }
+
     fn id(&self) -> crate::engine::graph::ids::NodeId {
         self.id
     }
@@ -255,6 +285,8 @@ pub(crate) fn typed_cell<T: NodeValue>(outputs: &[Arc<dyn AnyOutput>], index: u3
 pub(crate) struct Emit {
     pub(crate) index: u32,
     pub(crate) value: AnyValue,
+    /// The write it is the value of, where it was awaited; it lands only while that is the output's latest.
+    pub(crate) awaited: Option<WriteCount>,
 }
 
 /// What one `emit { … }` names, each output once.

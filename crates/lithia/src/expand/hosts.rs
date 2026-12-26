@@ -13,6 +13,7 @@ use crate::engine::graph::outputs::{OutputCell, OutputCells, typed_cell};
 use crate::engine::graph::parts::{BodyAndValue, NamedOutputs, NoBody, chroma};
 use crate::engine::graph::place::ValueLocation;
 use crate::engine::run::emit::EmitCollector;
+use crate::expand::awaited::awaiting_handed;
 use crate::expand::capture::Captured;
 use crate::expand::create::{derived_node, source_node};
 use crate::expand::emitting::returned_last;
@@ -76,8 +77,9 @@ where
     O: FnOnce() -> Vec<OutputDecl>,
 {
     let code: BodyCode<K> = BodyCode::Async {
-        future: Arc::new(move || -> BoxFut<Option<K>> { Box::pin(returned_last(body())) }),
-        emits_node: false,
+        future: Arc::new(move || -> BoxFut<Option<K>> { Box::pin(awaiting_handed(returned_last(body()))) }),
+        // Its last value is an emit where its outputs still await theirs.
+        emits_node: true,
     };
     let outputs: OutputCells = outputs_of(outputs());
     derived_node::<K, chroma::Async, NamedOutputs, Key>(
@@ -161,7 +163,7 @@ where
     O: FnOnce() -> Vec<OutputDecl>,
 {
     let code: BodyCode<K> =
-        BodyCode::Once { block: crate::expand::create::leased(captured, returned_last(block)), emits_node: false };
+        BodyCode::Once { block: crate::expand::create::leased(captured, awaiting_handed(returned_last(block))), emits_node: true };
     let outputs: OutputCells = outputs_of(outputs());
     source_node::<K, chroma::Async, NamedOutputs, BodyAndValue<K>, Key>(
         site,

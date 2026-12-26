@@ -16,6 +16,7 @@ use crate::engine::graph::node::{BodyCode, BoxFut};
 use crate::engine::graph::outputs::{OutputCell, OutputCells};
 use crate::engine::graph::parts::{BodyAndValue, ChromaPart, NamedOutputs, NoOutputs, chroma};
 use crate::engine::run::emit::{EmitCollector, emit, run_of_this_body};
+use crate::expand::awaited::awaiting_handed;
 use crate::expand::capture::Captured;
 use crate::expand::create::{derived_node, leased, source, source_node};
 use crate::expand::hosts::source_host_node;
@@ -223,7 +224,7 @@ impl AwaitsReturnedFuture {
         let body: Arc<B> = Arc::new(body);
         let future = move || -> BoxFut<Option<K>> {
             let body: Arc<B> = Arc::clone(&body);
-            Box::pin(giving_last_item(async move { body().await }, end))
+            Box::pin(awaiting_handed(giving_last_item(async move { body().await }, end)))
         };
         let code: BodyCode<K> = BodyCode::Async { future: Arc::new(future), emits_node: true };
         let outputs: OutputCells = outputs_of(outputs(false));
@@ -305,7 +306,7 @@ where
     E: LastItem<F::Output, K>,
     O: FnOnce(bool) -> Vec<OutputDecl>,
 {
-    let code: BodyCode<K> = BodyCode::Once { block: leased(captured, giving_last_item(block, end)), emits_node: true };
+    let code: BodyCode<K> = BodyCode::Once { block: leased(captured, awaiting_handed(giving_last_item(block, end))), emits_node: true };
     let outputs: OutputCells = outputs_of(outputs(false));
     if outputs.is_empty() {
         source_node::<K, chroma::Async, NoOutputs, BodyAndValue<K>, Key>(
@@ -410,7 +411,7 @@ pub(super) fn returned_last<F: Future>(body: F) -> BodyGivingLastItem<F, EndsWit
 }
 
 /// `body` ending as `end` says.
-pub(super) fn giving_last_item<F: Future, E: LastItem<F::Output, K>, K>(
+fn giving_last_item<F: Future, E: LastItem<F::Output, K>, K>(
     body: F,
     end: E,
 ) -> BodyGivingLastItem<F, E, K> {

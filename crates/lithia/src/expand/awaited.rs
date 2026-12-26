@@ -1,67 +1,61 @@
 // SPDX-FileCopyrightText: 2026 lithia Authors
 // SPDX-License-Identifier: MPL-2.0
 
-//! Emits of values that can be awaited, and the bodies they stand in: each value's type says whether its emit waits, and
-//! a body none of whose emits waits runs at once (spec §3.1, §3.6). A body's code is one async block either way, polled
-//! once where nothing in it waits.
+//! Emits of values that can be awaited (spec §3.1, §3.6): such a value is handed to the output it is for, or to the
+//! node's own, and the body goes on. Each value's type says which, and so whether the node awaits anything once its body
+//! has run: the body itself is a plain closure either way.
 
 use std::future::{Future, IntoFuture};
 use std::marker::PhantomData;
-use std::pin::{Pin, pin};
+use std::pin::Pin;
 use std::sync::Arc;
-use std::task::{Context, Poll, Waker};
+use std::task::{Context, Poll};
 
 use crate::api::handle::{DerivedHandle, NodeHandle, SourceHandle};
 use crate::api::options::{KeyOption, Options};
 use crate::engine::graph::ids::Stamp;
 use crate::engine::graph::node::{BodyCode, BoxFut, NodeRef};
-use crate::engine::graph::outputs::{OutputCell, OutputCells};
+use crate::engine::graph::outputs::{AnyValue, OutputCell, OutputCells};
 use crate::engine::graph::parts::{BodyAndValue, NamedOutputs, NoOutputs, chroma};
 use crate::engine::graph::visible_state::phase;
-use crate::engine::run::emit::{self as run_emits, EmitCollector, RunOfBody, run_of_this_body};
+use crate::engine::run::emit::{self as run_emits, EmitCollector, HandedValues, RunOfBody, run_of_this_body};
 use crate::expand::capture::Captured;
 use crate::expand::create::{source, source_node};
-use crate::expand::emitting::{
-    LastItem, OwnValueStart, ReturnedValueTarget, derived_emitting, giving_last_item, source_host_emitting,
-};
+use crate::expand::emitting::{LastItem, OwnValueStart, ReturnedValueTarget, derived_emitting};
 use crate::expand::hosts::source_host_node;
 use crate::expand::made::{InitFor, NoInit};
 use crate::expand::options::PickDefaultComparator;
-use crate::expand::outputs::{Emitted, OutputDecl, OutputIndex, emit_all, emitted, outputs_of};
+use crate::expand::outputs::{Emitted, OutputDecl, OutputIndex, emit_one, emitted, outputs_of};
 use crate::expand::traits::OutputDefault;
 use crate::{NodeValue, Site};
 
-/// The chroma of an emit, or of a body: whether anything in it waits.
+/// Whether a value emitted, or anything a body emits, is awaited.
 #[doc(hidden)]
-pub trait BodyChroma: Copy + 'static {
-    /// Whether it waits.
-    const WAITS: bool;
-    /// This chroma beside another's: waiting where either waits.
-    type Beside<Other: BodyChroma>: BodyChroma;
+pub trait EmitChroma: Copy + 'static {
+    /// This chroma beside another's: awaited where either is.
+    type Beside<Other: EmitChroma>: EmitChroma;
     /// The one value of the type.
     const CHROMA: Self;
 }
 
-/// Nothing waits: the body ends in the call that starts it, so it may borrow and need not be `Send`.
+/// Nothing is awaited: the values are there.
 #[doc(hidden)]
 #[derive(Clone, Copy)]
-pub struct RunsAtOnce;
+pub struct AllThere;
 
-/// Something waits: the body goes on in a task of its node's, so it is `Send + 'static`.
+/// Some value is awaited, by the node's run, which goes on after its body.
 #[doc(hidden)]
 #[derive(Clone, Copy)]
-pub struct WaitsInATask;
+pub struct SomeAwaited;
 
-impl BodyChroma for RunsAtOnce {
-    const WAITS: bool = false;
-    type Beside<Other: BodyChroma> = Other;
-    const CHROMA: RunsAtOnce = RunsAtOnce;
+impl EmitChroma for AllThere {
+    type Beside<Other: EmitChroma> = Other;
+    const CHROMA: AllThere = AllThere;
 }
 
-impl BodyChroma for WaitsInATask {
-    const WAITS: bool = true;
-    type Beside<Other: BodyChroma> = WaitsInATask;
-    const CHROMA: WaitsInATask = WaitsInATask;
+impl EmitChroma for SomeAwaited {
+    type Beside<Other: EmitChroma> = SomeAwaited;
+    const CHROMA: SomeAwaited = SomeAwaited;
 }
 
 /// A value written as a bare name, which may name a function to call.
@@ -192,235 +186,116 @@ pub trait EmittedViaValue {
 
 impl<V, Written, Held> EmittedViaValue for EmittedCandidate<'_, V, Written, Held> {}
 
+/// A value as its emit takes it: there, or awaited.
+#[doc(hidden)]
+pub trait EmittedValue {
+    /// Whether it is awaited.
+    type Chroma: EmitChroma;
+    /// Emits it for the run `written_in`: writes it, or hands it over.
+    fn emit(self, written_in: RunOfBody);
+}
+
+/// A value that is there.
+#[doc(hidden)]
+pub struct ValueThere(Emitted);
+
+/// A value awaited, for an output or its node's own value.
+#[doc(hidden)]
+pub struct ValueAwaited<F: Future>(F, OutputIndex<F::Output>);
+
+impl EmittedValue for ValueThere {
+    type Chroma = AllThere;
+
+    #[track_caller]
+    fn emit(self, written_in: RunOfBody) {
+        emit_one(written_in, self.0);
+    }
+}
+
+impl<F: Future<Output: NodeValue> + Send + 'static> EmittedValue for ValueAwaited<F> {
+    type Chroma = SomeAwaited;
+
+    #[track_caller]
+    fn emit(self, written_in: RunOfBody) {
+        let ValueAwaited(future, out): ValueAwaited<F> = self;
+        let value = async move { Some(Arc::new(future.await) as AnyValue) };
+        run_emits::hand(written_in, out.index(), Box::pin(value));
+    }
+}
+
 impl EmitsValue {
-    /// `value` for `out`, there at once.
-    pub fn __lithia_value<T: NodeValue>(self, out: OutputIndex<T>, value: T) -> ValueAtOnce {
-        ValueAtOnce(Some(emitted(out, value)))
+    /// `value` for `out`.
+    pub fn __lithia_value<T: NodeValue>(self, out: OutputIndex<T>, value: T) -> ValueThere {
+        ValueThere(emitted(out, value))
     }
 }
 
 impl EmitsCallResult {
-    /// What `call` gives, for `out`, there at once.
-    pub fn __lithia_value<T: NodeValue, F: FnOnce() -> T>(self, out: OutputIndex<T>, call: F) -> ValueAtOnce {
-        ValueAtOnce(Some(emitted(out, call())))
+    /// What `call` gives, for `out`.
+    pub fn __lithia_value<T: NodeValue, F: FnOnce() -> T>(self, out: OutputIndex<T>, call: F) -> ValueThere {
+        ValueThere(emitted(out, call()))
     }
 }
 
 impl EmitsAwaited {
-    /// What `future` gives, for `out`, there once it has.
-    pub fn __lithia_value<F: IntoFuture>(
-        self,
-        out: OutputIndex<F::Output>,
-        future: F,
-    ) -> ValueOnceAwaited<F::IntoFuture>
+    /// What `future` gives, for `out`; it outlives the body, so it owns what it uses.
+    pub fn __lithia_value<F>(self, out: OutputIndex<F::Output>, future: F) -> ValueAwaited<F::IntoFuture>
     where
-        F::Output: NodeValue,
+        F: IntoFuture<Output: NodeValue, IntoFuture: Send + 'static>,
     {
-        ValueOnceAwaited { future: future.into_future(), out, value: None }
+        ValueAwaited(future.into_future(), out)
     }
 }
 
 impl EmitsAwaitedCall {
-    /// What the future `call` returns gives, for `out`, there once it has.
-    pub fn __lithia_value<C, F>(self, out: OutputIndex<F::Output>, call: C) -> ValueOnceAwaited<F::IntoFuture>
+    /// What the future `call` returns gives, for `out`.
+    pub fn __lithia_value<C, F>(self, out: OutputIndex<F::Output>, call: C) -> ValueAwaited<F::IntoFuture>
     where
         C: FnOnce() -> F,
-        F: IntoFuture,
-        F::Output: NodeValue,
+        F: IntoFuture<Output: NodeValue, IntoFuture: Send + 'static>,
     {
-        ValueOnceAwaited { future: call().into_future(), out, value: None }
+        ValueAwaited(call().into_future(), out)
     }
 }
 
-/// The values one emit names, or one of them, there at once or once awaited.
-#[doc(hidden)]
-pub trait EmittedValues {
-    /// Whether any of them is awaited.
-    type Chroma: BodyChroma;
-    /// Polls those still awaited, all of them together (spec §3.6).
-    fn poll_values(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<()>;
-    /// Moves them out, in the order written, once all are there.
-    fn take_values(self: Pin<&mut Self>, into: &mut Vec<Emitted>);
-}
-
-/// A value there at once.
-#[doc(hidden)]
-pub struct ValueAtOnce(Option<Emitted>);
-
-impl EmittedValues for ValueAtOnce {
-    type Chroma = RunsAtOnce;
-
-    fn poll_values(self: Pin<&mut Self>, _: &mut Context<'_>) -> Poll<()> {
-        Poll::Ready(())
-    }
-
-    fn take_values(self: Pin<&mut Self>, into: &mut Vec<Emitted>) {
-        into.extend(self.get_mut().0.take());
-    }
-}
-
-pin_project_lite::pin_project! {
-    /// A value there once its future has given it.
-    #[doc(hidden)]
-    pub struct ValueOnceAwaited<F: Future> {
-        #[pin]
-        future: F,
-        out: OutputIndex<F::Output>,
-        value: Option<Emitted>,
-    }
-}
-
-impl<F: Future> EmittedValues for ValueOnceAwaited<F>
-where
-    F::Output: NodeValue,
-{
-    type Chroma = WaitsInATask;
-
-    fn poll_values(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<()> {
-        let awaited = self.project();
-        if awaited.value.is_some() {
-            return Poll::Ready(());
-        }
-        awaited.future.poll(cx).map(|value: F::Output| *awaited.value = Some(emitted(*awaited.out, value)))
-    }
-
-    fn take_values(self: Pin<&mut Self>, into: &mut Vec<Emitted>) {
-        into.extend(self.project().value.take());
-    }
-}
-
-/// No further value.
-#[doc(hidden)]
-pub struct NoMoreValues;
-
-impl EmittedValues for NoMoreValues {
-    type Chroma = RunsAtOnce;
-
-    fn poll_values(self: Pin<&mut Self>, _: &mut Context<'_>) -> Poll<()> {
-        Poll::Ready(())
-    }
-
-    fn take_values(self: Pin<&mut Self>, _: &mut Vec<Emitted>) {}
-}
-
-pin_project_lite::pin_project! {
-    /// A value and those named after it.
-    #[doc(hidden)]
-    pub struct ValueAndMore<V, More> {
-        #[pin]
-        value: V,
-        #[pin]
-        more: More,
-    }
-}
-
-impl<V, More> ValueAndMore<V, More> {
-    /// `value`, before `more`.
-    pub fn new(value: V, more: More) -> ValueAndMore<V, More> {
-        ValueAndMore { value, more }
-    }
-}
-
-impl<V: EmittedValues, More: EmittedValues> EmittedValues for ValueAndMore<V, More> {
-    type Chroma = <V::Chroma as BodyChroma>::Beside<More::Chroma>;
-
-    fn poll_values(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<()> {
-        let both = self.project();
-        let (value, more): (Poll<()>, Poll<()>) = (both.value.poll_values(cx), both.more.poll_values(cx));
-        if value.is_ready() && more.is_ready() { Poll::Ready(()) } else { Poll::Pending }
-    }
-
-    fn take_values(self: Pin<&mut Self>, into: &mut Vec<Emitted>) {
-        let both = self.project();
-        both.value.take_values(into);
-        both.more.take_values(into);
-    }
-}
-
-pin_project_lite::pin_project! {
-    /// One emit: made already where it waits for nothing, else made once the values it awaits are there.
-    #[doc(hidden)]
-    #[must_use = "an emit that waits is awaited where it is written"]
-    pub struct Emitting<Values> {
-        written_in: RunOfBody,
-        #[pin]
-        values: Option<Values>,
-    }
-}
-
-/// Emits `values` for the run `written_in`: now, or, where any of them is awaited, once the future returned has them all
-/// (spec §3.6). `emit_values(run, values).await`
+/// Emits `value` for the run `written_in` (spec §3.6).
 #[doc(hidden)]
 #[track_caller]
-pub fn emit_values<Values: EmittedValues>(written_in: RunOfBody, values: Values) -> Emitting<Values> {
-    if Values::Chroma::WAITS {
-        return Emitting { written_in, values: Some(values) };
-    }
-    let mut now: Vec<Emitted> = Vec::new();
-    pin!(values).take_values(&mut now);
-    emit_all(written_in, now);
-    Emitting { written_in, values: None }
+#[inline]
+pub fn emit_value<V: EmittedValue>(written_in: RunOfBody, value: V) {
+    value.emit(written_in);
 }
 
-impl<Values: EmittedValues> Future for Emitting<Values> {
-    type Output = ();
-
-    fn poll(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<()> {
-        let mut emitting = self.project();
-        let Some(mut values) = emitting.values.as_mut().as_pin_mut() else { return Poll::Ready(()) };
-        // A source node's block runs in the call that makes the node until it first waits, and waits in the node's task.
-        if run_emits::in_a_creation_run() || values.as_mut().poll_values(cx).is_pending() {
-            return Poll::Pending;
-        }
-        let mut now: Vec<Emitted> = Vec::new();
-        values.take_values(&mut now);
-        emitting.values.set(None);
-        emit_all(*emitting.written_in, now);
-        Poll::Ready(())
-    }
-}
-
-/// An emit in a closure the body holds, which cannot await.
+/// Whether one emit of a body hands its value over, which the value says as the body is read.
+/// `let awaits = EmitAwaits::open();`
 #[doc(hidden)]
-#[diagnostic::on_unimplemented(
-    message = "this `emit` names a value that is awaited, inside a closure, which cannot await",
-    label = "emitted in a closure",
-    note = "await the value in the body and emit it there, or put it in parentheses to emit the future itself"
-)]
-pub trait EmitsAtOnceInAClosure {}
+pub struct EmitAwaits<Chroma>(PhantomData<fn() -> Chroma>);
 
-#[diagnostic::do_not_recommend]
-impl EmitsAtOnceInAClosure for RunsAtOnce {}
-
-/// Emits `values` for the run `written_in`, in a closure of its body.
-#[doc(hidden)]
-#[track_caller]
-pub fn emit_in_a_closure<Values: EmittedValues<Chroma: EmitsAtOnceInAClosure>>(written_in: RunOfBody, values: Values) {
-    let _made: Emitting<Values> = emit_values(written_in, values);
-}
-
-/// Whether one emit of a body waits, which its values say as the body is read; lent for good, so a block that names it
-/// borrows nothing of the function around it. `let waits = EmitWaits::open();`
-#[doc(hidden)]
-pub struct EmitWaits<Chroma>(PhantomData<fn() -> Chroma>);
-
-impl<Chroma: 'static> EmitWaits<Chroma> {
+impl<Chroma> EmitAwaits<Chroma> {
     /// Not said yet.
-    pub fn open() -> &'static EmitWaits<Chroma> {
-        const { &EmitWaits(PhantomData) }
+    pub fn open() -> EmitAwaits<Chroma> {
+        EmitAwaits(PhantomData)
     }
 
-    /// Said by the emit's `_values`.
-    pub fn __lithia_said_by<Values: EmittedValues<Chroma = Chroma>>(&self, _values: &Values) {}
+    /// Said by the emit's `_value`.
+    pub fn __lithia_said_by<V: EmittedValue<Chroma = Chroma>>(self, _value: &V) {}
 }
 
-/// The chroma of a body with these emits: `(waits, (waits, returned))`.
+impl<Chroma> Clone for EmitAwaits<Chroma> {
+    fn clone(&self) -> EmitAwaits<Chroma> {
+        *self
+    }
+}
+
+impl<Chroma> Copy for EmitAwaits<Chroma> {}
+
+/// The chroma of a body with these emits: `(awaits, (awaits, returned))`.
 #[doc(hidden)]
 pub trait ChromaOfEmits {
-    type Chroma: BodyChroma;
+    type Chroma: EmitChroma;
 }
 
-impl<First: BodyChroma, More: ChromaOfEmits> ChromaOfEmits for (&'static EmitWaits<First>, More) {
+impl<First: EmitChroma, More: ChromaOfEmits> ChromaOfEmits for (EmitAwaits<First>, More) {
     type Chroma = First::Beside<More::Chroma>;
 }
 
@@ -430,7 +305,7 @@ pub fn chroma_of<Emits: ChromaOfEmits>(_emits: Emits) -> Emits::Chroma {
     Emits::Chroma::CHROMA
 }
 
-/// A body made by a closure as its future, for the probes below, beside the type its node holds where that is known.
+/// A body, for the probes below, beside the type its node holds where that is known.
 /// `(&&&ReturnedCandidate::open(&body)).__lithia_returned_kind()`
 #[doc(hidden)]
 #[allow(dead_code)] // the probes read its types alone
@@ -468,12 +343,7 @@ pub trait ReturnedViaSameType {
     }
 }
 
-impl<Body, F, T> ReturnedViaSameType for &&ReturnedCandidate<'_, Body, HoldsType<T>>
-where
-    Body: FnOnce() -> F,
-    F: Future<Output = T>,
-{
-}
+impl<Body: FnOnce() -> T, T> ReturnedViaSameType for &&ReturnedCandidate<'_, Body, HoldsType<T>> {}
 
 /// Second choice: a future.
 #[doc(hidden)]
@@ -483,12 +353,7 @@ pub trait ReturnedViaAwait {
     }
 }
 
-impl<Body, F, Held> ReturnedViaAwait for &ReturnedCandidate<'_, Body, Held>
-where
-    Body: FnOnce() -> F,
-    F: Future<Output: IntoFuture>,
-{
-}
+impl<Body: FnOnce() -> F, F: IntoFuture, Held> ReturnedViaAwait for &ReturnedCandidate<'_, Body, Held> {}
 
 /// Last choice: any other value.
 #[doc(hidden)]
@@ -501,148 +366,138 @@ pub trait ReturnedViaValue {
 impl<Body, Held> ReturnedViaValue for ReturnedCandidate<'_, Body, Held> {}
 
 impl ChromaOfEmits for ReturnsValue {
-    type Chroma = RunsAtOnce;
+    type Chroma = AllThere;
 }
 
 impl ChromaOfEmits for ReturnsAwaited {
-    type Chroma = WaitsInATask;
+    type Chroma = SomeAwaited;
 }
 
 impl ReturnsValue {
-    /// The body as it is.
-    pub fn __lithia_body<Body>(self, body: Body) -> Body {
-        body
+    /// What `_body` returns, beside the type of its node's own value, `_out`.
+    pub fn __lithia_target<Body: FnOnce() -> R, R, K>(
+        self,
+        _body: &Body,
+        _out: OutputIndex<K>,
+    ) -> ReturnedValueTarget<R, K> {
+        ReturnedValueTarget::of()
+    }
+
+    /// `body`, giving its run's last item as `end` says.
+    pub fn __lithia_ending<Body, R, E, K>(
+        self,
+        body: Body,
+        end: E,
+        _out: OutputIndex<K>,
+    ) -> impl Fn() -> Option<K> + use<Body, R, E, K>
+    where
+        Body: Fn() -> R,
+        E: LastItem<R, K>,
+    {
+        move || end.last_item(body())
     }
 
     /// The same for one that runs once.
-    pub fn __lithia_block<Body>(self, body: Body) -> Body {
-        body
+    pub fn __lithia_ending_once<Body, R, E, K>(
+        self,
+        body: Body,
+        end: E,
+        _out: OutputIndex<K>,
+    ) -> impl FnOnce() -> Option<K> + use<Body, R, E, K>
+    where
+        Body: FnOnce() -> R,
+        E: LastItem<R, K>,
+    {
+        move || end.last_item(body())
     }
+}
+
+/// Hands the future a body returned over as the node's own value, or as nothing where it gives none.
+fn hand_returned<F, E, K>(returned: F, end: E) -> Option<K>
+where
+    K: NodeValue,
+    F: IntoFuture<IntoFuture: Send + 'static>,
+    E: LastItem<F::Output, K>,
+{
+    let returned: F::IntoFuture = returned.into_future();
+    let value = async move { end.last_item(returned.await).map(|last: K| Arc::new(last) as AnyValue) };
+    run_emits::hand(run_of_this_body(), None, Box::pin(value));
+    None
 }
 
 impl ReturnsAwaited {
-    /// The body, going on to await the future it returns.
-    pub fn __lithia_body<Body, F>(self, body: Body) -> impl Fn() -> AwaitsWhatItReturns<F> + use<Body, F>
+    /// What the future `_body` returns gives, beside the type of its node's own value, `_out`.
+    pub fn __lithia_target<Body: FnOnce() -> F, F: IntoFuture, K>(
+        self,
+        _body: &Body,
+        _out: OutputIndex<K>,
+    ) -> ReturnedValueTarget<F::Output, K> {
+        ReturnedValueTarget::of()
+    }
+
+    /// `body`, handing over the future it returns.
+    pub fn __lithia_ending<Body, F, E, K>(
+        self,
+        body: Body,
+        end: E,
+        _out: OutputIndex<K>,
+    ) -> impl Fn() -> Option<K> + use<Body, F, E, K>
     where
+        K: NodeValue,
         Body: Fn() -> F,
-        F: Future<Output: IntoFuture>,
+        F: IntoFuture<IntoFuture: Send + 'static>,
+        E: LastItem<F::Output, K>,
     {
-        move || AwaitsWhatItReturns::Body { body: body() }
+        move || hand_returned(body(), end)
     }
 
     /// The same for one that runs once.
-    pub fn __lithia_block<Body, F>(self, body: Body) -> impl FnOnce() -> AwaitsWhatItReturns<F> + use<Body, F>
+    pub fn __lithia_ending_once<Body, F, E, K>(
+        self,
+        body: Body,
+        end: E,
+        _out: OutputIndex<K>,
+    ) -> impl FnOnce() -> Option<K> + use<Body, F, E, K>
     where
+        K: NodeValue,
         Body: FnOnce() -> F,
-        F: Future<Output: IntoFuture>,
+        F: IntoFuture<IntoFuture: Send + 'static>,
+        E: LastItem<F::Output, K>,
     {
-        move || AwaitsWhatItReturns::Body { body: body() }
+        move || hand_returned(body(), end)
     }
 }
 
-pin_project_lite::pin_project! {
-    /// A body's future, then the future it returned.
-    #[doc(hidden)]
-    #[project = AwaitsWhatItReturnsProjected]
-    pub enum AwaitsWhatItReturns<F: Future>
-    where
-        F::Output: IntoFuture,
-    {
-        Body { #[pin] body: F },
-        Returned { #[pin] returned: <F::Output as IntoFuture>::IntoFuture },
-    }
-}
-
-impl<F: Future<Output: IntoFuture>> Future for AwaitsWhatItReturns<F> {
-    type Output = <F::Output as IntoFuture>::Output;
-
-    fn poll(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Self::Output> {
-        loop {
-            let returned: F::Output = match self.as_mut().project() {
-                AwaitsWhatItReturnsProjected::Body { body } => std::task::ready!(body.poll(cx)),
-                AwaitsWhatItReturnsProjected::Returned { .. } if run_emits::in_a_creation_run() => {
-                    return Poll::Pending;
-                }
-                AwaitsWhatItReturnsProjected::Returned { returned } => return returned.poll(cx),
-            };
-            self.set(AwaitsWhatItReturns::Returned { returned: returned.into_future() });
-        }
-    }
-}
-
-/// What the future `_body` makes gives, beside the type of its node's own value, `out`.
-#[doc(hidden)]
-pub fn body_returned<Body, F, K>(_body: &Body, _out: OutputIndex<K>) -> ReturnedValueTarget<F::Output, K>
-where
-    Body: FnOnce() -> F,
-    F: Future,
-{
-    ReturnedValueTarget::of()
-}
-
-/// What `body` ends with, polled once, as nothing in it waits.
-#[inline]
-#[track_caller]
-fn at_once<F: Future>(body: F) -> F::Output {
-    match pin!(body).poll(&mut Context::from_waker(Waker::noop())) {
-        Poll::Ready(value) => value,
-        Poll::Pending => panic!(
-            "lithia: this body awaits in a macro lithia cannot read, so it was taken for one that never waits; write it \
-             `async`"
-        ),
-    }
-}
-
-impl RunsAtOnce {
-    /// Whether the body ends in the call that starts it.
-    pub fn __lithia_at_once(self) -> bool {
-        true
-    }
-
+impl AllThere {
     /// The first value of an output given no `init`, which the body emits on every path: none.
     pub fn __lithia_output_init<T>(self, _out: OutputIndex<T>) -> Option<T> {
         None
     }
 
+    /// Whether an output the body emits on every path is there once the body has run.
+    pub fn __lithia_all_there(self) -> bool {
+        true
+    }
+
     /// What the node's own value starts with, given no `init`: what `start` says.
-    pub fn __lithia_start<K>(self, _out: OutputIndex<K>, start: impl FnOnce() -> OwnValueStart<K>) -> OwnValueStart<K> {
+    pub fn __lithia_start<K>(
+        self,
+        _out: OutputIndex<K>,
+        start: impl FnOnce() -> OwnValueStart<K>,
+    ) -> OwnValueStart<K> {
         start()
     }
 
-    /// The source node of a block that ran, whole, in this call, a host-node where it has outputs.
+    /// The derived node of a body that hands nothing over, a synchronous one; a host-node where it has outputs.
     #[allow(clippy::too_many_arguments)]
     #[inline]
-    pub fn __lithia_source_block<K, Block, F, E, O>(
-        self,
-        site: &'static Site,
-        start: OwnValueStart<K>,
-        out: OutputIndex<K>,
-        (block, end): (Block, E),
-        options: Options<K>,
-        default_comparator: PickDefaultComparator<K>,
-        outputs: O,
-    ) -> SourceHandle<K>
-    where
-        K: NodeValue,
-        Block: FnOnce() -> F,
-        F: Future,
-        E: LastItem<F::Output, K>,
-        O: FnOnce() -> Vec<OutputDecl>,
-    {
-        source_host_emitting(site, start, out, (|| at_once(block()), end), options, default_comparator, outputs)
-    }
-
-    /// The derived node of a synchronous body, a host-node where it has outputs.
-    #[allow(clippy::too_many_arguments)]
-    #[inline]
-    pub fn __lithia_derived_body<K, Body, F, E, O, Key>(
+    pub fn __lithia_derived_body<K, Body, O, Key>(
         self,
         site: &'static Site,
         deps: &[NodeHandle],
         captured: &Captured,
         init: K,
-        _out: OutputIndex<K>,
-        (body, end): (Body, E),
+        body: Body,
         options: Options<K, Key>,
         default_comparator: PickDefaultComparator<K>,
         outputs: O,
@@ -650,129 +505,48 @@ impl RunsAtOnce {
     where
         K: NodeValue,
         Key: KeyOption,
-        Body: Fn() -> F + Send + Sync + 'static,
-        F: Future,
-        E: LastItem<F::Output, K>,
+        Body: Fn() -> Option<K> + Send + Sync + 'static,
         O: FnOnce(bool) -> Vec<OutputDecl>,
     {
-        let call = move || -> Option<K> { end.last_item(at_once(body())) };
-        let code: BodyCode<K> = BodyCode::Sync { call: Arc::new(call), emits_node: true };
+        let code: BodyCode<K> = BodyCode::Sync { call: Arc::new(body), emits_node: true };
         let outputs: OutputCells = outputs_of(outputs(true));
         derived_emitting::<K, chroma::Sync, Key>(site, deps, captured, init, code, options, default_comparator, outputs)
     }
 }
 
-impl WaitsInATask {
-    /// Whether the body ends in the call that starts it.
-    pub fn __lithia_at_once(self) -> bool {
-        false
-    }
-
-    /// The first value of an output given no `init`, which may be read before the body emits it: its type's default.
+impl SomeAwaited {
+    /// The first value of an output given no `init`, which may be read before what it awaits arrives: its type's default.
     pub fn __lithia_output_init<T: OutputDefault>(self, _out: OutputIndex<T>) -> Option<T> {
         Some(T::__lithia_output_init())
     }
 
+    /// Whether an output the body emits on every path is there once the body has run.
+    pub fn __lithia_all_there(self) -> bool {
+        false
+    }
+
     /// What the node's own value starts with, given no `init`: its type's default (spec §4.4).
-    pub fn __lithia_start<K>(self, _out: OutputIndex<K>, _start: impl FnOnce() -> OwnValueStart<K>) -> OwnValueStart<K>
+    pub fn __lithia_start<K>(
+        self,
+        _out: OutputIndex<K>,
+        _start: impl FnOnce() -> OwnValueStart<K>,
+    ) -> OwnValueStart<K>
     where
         NoInit: InitFor<K>,
     {
         OwnValueStart::Given(NoInit.__lithia_init())
     }
 
-    /// The source node of a block that ran in this call until it first waited, and goes on in the node's task; `Pending`
-    /// unless it emitted the node's value before (spec §3.1, §8).
-    #[allow(clippy::too_many_arguments)]
-    pub fn __lithia_source_block<K, Block, OwnsWhatItUses, E, O>(
-        self,
-        site: &'static Site,
-        start: OwnValueStart<K>,
-        _out: OutputIndex<K>,
-        (block, end): (Block, E),
-        options: Options<K>,
-        default_comparator: PickDefaultComparator<K>,
-        outputs: O,
-    ) -> SourceHandle<K>
-    where
-        K: NodeValue,
-        Block: FnOnce() -> OwnsWhatItUses,
-        // The rest runs in a task that may outlive the function around `node!`: written `async { … }`, it owns clones.
-        OwnsWhatItUses: Future + Send + 'static,
-        E: LastItem<OwnsWhatItUses::Output, K>,
-        O: FnOnce() -> Vec<OutputDecl>,
-    {
-        let options: Options<K> = options.or_implicit(default_comparator);
-        let (start, always_emitted): (Option<K>, bool) = match start {
-            OwnValueStart::EmittedOnEveryPath => (None, true),
-            OwnValueStart::Given(value) => (Some(value), false),
-        };
-        let own: Arc<OutputCell<K>> = Arc::new(OutputCell::new(0, start, always_emitted, options.equals.clone()));
-        let outputs: OutputCells = outputs_of(outputs());
-        let sink: EmitCollector = EmitCollector::creation(site, outputs.clone(), Some(own.clone()));
-        let run: RunOfBody = run_of_this_body();
-        let mut block: BoxFut<Option<K>> = Box::pin(giving_last_item(block(), end));
-        let polled: Poll<Option<K>> = block.as_mut().poll(&mut Context::from_waker(Waker::noop()));
-        let ended: bool = polled.is_ready();
-        if let Poll::Ready(Some(last)) = polled {
-            run_emits::emit(run, Some(Arc::new(last)), Vec::new());
-        }
-        let emitted: bool = sink.emitted();
-        drop(sink);
-        let Some(own) = own.take_value() else {
-            unreachable!("lithia: a source node's block waits, and its node was given no value to start with")
-        };
-        if ended {
-            return if outputs.is_empty() {
-                source(site, own, options, default_comparator)
-            } else {
-                source_host_node(site, own, outputs, options, default_comparator)
-            };
-        }
-        let rest: BoxFut<Option<K>> = Box::pin(RestOfBlock { block, run, emitted });
-        let code: BodyCode<K> = BodyCode::Once { block: rest, emits_node: true };
-        let captured: Captured = Captured::default();
-        let node: SourceHandle<K> = if outputs.is_empty() {
-            source_node::<K, chroma::Async, NoOutputs, BodyAndValue<K>, _>(
-                site,
-                &captured,
-                own,
-                Some(code),
-                options,
-                default_comparator,
-                outputs,
-            )
-        } else {
-            source_node::<K, chroma::Async, NamedOutputs, BodyAndValue<K>, _>(
-                site,
-                &captured,
-                own,
-                Some(code),
-                options,
-                default_comparator,
-                outputs,
-            )
-        };
-        if emitted {
-            // No reader sees the node before this call returns it, so the state is set without a run's steps.
-            let node: NodeRef = node.place().erased();
-            node.visible_state().succeed(phase::PENDING);
-            let _: Stamp = node.stabilize();
-        }
-        node
-    }
-
-    /// The derived node of a body that waits: each run a task of its own (spec §8).
+    /// The derived node of a body that hands values over, which its run awaits once the body has returned.
     #[allow(clippy::too_many_arguments)]
     #[inline]
-    pub fn __lithia_derived_body<K, Body, F, E, O, Key>(
+    pub fn __lithia_derived_body<K, Body, O, Key>(
         self,
         site: &'static Site,
         deps: &[NodeHandle],
         captured: &Captured,
         init: K,
-        _out: OutputIndex<K>,
-        (body, end): (Body, E),
+        body: Body,
         options: Options<K, Key>,
         default_comparator: PickDefaultComparator<K>,
         outputs: O,
@@ -780,12 +554,14 @@ impl WaitsInATask {
     where
         K: NodeValue,
         Key: KeyOption,
-        Body: Fn() -> F + Send + Sync + 'static,
-        F: Future + Send + 'static,
-        E: LastItem<F::Output, K>,
+        Body: Fn() -> Option<K> + Send + Sync + 'static,
         O: FnOnce(bool) -> Vec<OutputDecl>,
     {
-        let future = move || -> BoxFut<Option<K>> { Box::pin(giving_last_item(body(), end)) };
+        let body: Arc<Body> = Arc::new(body);
+        let future = move || -> BoxFut<Option<K>> {
+            let body: Arc<Body> = body.clone();
+            Box::pin(awaiting_handed(async move { body() }))
+        };
         let code: BodyCode<K> = BodyCode::Async { future: Arc::new(future), emits_node: true };
         let outputs: OutputCells = outputs_of(outputs(false));
         derived_emitting::<K, chroma::Async, Key>(
@@ -801,23 +577,127 @@ impl WaitsInATask {
     }
 }
 
-/// A source node's block from its first wait on, polled in the node's task; its emits name the run it started in.
-struct RestOfBlock<K> {
-    block: BoxFut<Option<K>>,
-    run: RunOfBody,
-    /// Whether it emitted before it waited, and the node's run has not shown it yet.
-    emitted: bool,
+/// Creates a source node of a block that emits, running it now, a host-node where it has outputs. What the block hands
+/// over goes on in the node's task, and what it hands to it is `Pending` until it arrives; all else is there as this
+/// returns (spec §3.1, §3.6, §3.7 rule 4).
+#[doc(hidden)]
+#[inline(never)]
+pub fn source_block<K: NodeValue>(
+    site: &'static Site,
+    start: OwnValueStart<K>,
+    block: impl FnOnce() -> Option<K>,
+    options: Options<K>,
+    default_comparator: PickDefaultComparator<K>,
+    outputs: impl FnOnce() -> Vec<OutputDecl>,
+) -> SourceHandle<K> {
+    let options: Options<K> = options.or_implicit(default_comparator);
+    let (start, always_emitted): (Option<K>, bool) = match start {
+        OwnValueStart::EmittedOnEveryPath => (None, true),
+        OwnValueStart::Given(value) => (Some(value), false),
+    };
+    // An output's cell until the node exists: the emits compare and land there as an output's do.
+    let own: Arc<OutputCell<K>> = Arc::new(OutputCell::new(0, start, always_emitted, options.equals.clone()));
+    let outputs: OutputCells = outputs_of(outputs());
+    let (run, handed): (RunOfBody, HandedValues) = {
+        let _sink: EmitCollector = EmitCollector::creation(site, outputs.clone(), Some(own.clone()));
+        let run: RunOfBody = run_of_this_body();
+        if let Some(last) = block() {
+            run_emits::emit(run, Some(Arc::new(last)), Vec::new());
+        }
+        (run, HandedValues::at_creation(run_emits::handed_over()))
+    };
+    let Some(own) = own.take_value() else {
+        unreachable!("lithia: a source node's block emitted no value for it, and it was given none")
+    };
+    if handed.is_empty() {
+        return if outputs.is_empty() {
+            source(site, own, options, default_comparator)
+        } else {
+            source_host_node(site, own, outputs, options, default_comparator)
+        };
+    }
+    let own_awaited: bool = handed.await_own();
+    let rest: AwaitingHanded<std::future::Pending<Option<K>>> =
+        AwaitingHanded { body: None, handed, started: Some(run), went_on: false };
+    let code: BodyCode<K> = BodyCode::Once { block: Box::pin(rest), emits_node: true };
+    let captured: Captured = Captured::default();
+    let node: SourceHandle<K> = if outputs.is_empty() {
+        source_node::<K, chroma::Async, NoOutputs, BodyAndValue<K>, _>(
+            site,
+            &captured,
+            own,
+            Some(code),
+            options,
+            default_comparator,
+            outputs,
+        )
+    } else {
+        source_node::<K, chroma::Async, NamedOutputs, BodyAndValue<K>, _>(
+            site,
+            &captured,
+            own,
+            Some(code),
+            options,
+            default_comparator,
+            outputs,
+        )
+    };
+    // No reader sees the node before this call returns it, so the state is set without a run's steps.
+    let erased: NodeRef = node.place().erased();
+    if own_awaited {
+        erased.visible_state().transition(phase::OWN_VALUE_ONLY, 0);
+    } else {
+        erased.visible_state().succeed(phase::PENDING);
+        let _: Stamp = erased.stabilize();
+    }
+    node
 }
 
-impl<K> Future for RestOfBlock<K> {
+/// `body` as its node's run: the values it hands over are awaited beside it, and after it, each written as it arrives;
+/// a body that hands none over ends as it would (spec §3.6).
+pub(super) fn awaiting_handed<F: Future<Output = Option<K>>, K: NodeValue>(body: F) -> AwaitingHanded<F> {
+    AwaitingHanded { body: Some(body), handed: HandedValues::default(), started: None, went_on: true }
+}
+
+pin_project_lite::pin_project! {
+    /// A run that awaits what its body handed over.
+    pub(super) struct AwaitingHanded<F> {
+        #[pin]
+        body: Option<F>,
+        handed: HandedValues,
+        // The run the body started in: this one, or the call that made its node.
+        started: Option<RunOfBody>,
+        // Whether what the call that made the node left has been taken up in this run.
+        went_on: bool,
+    }
+}
+
+impl<F: Future<Output = Option<K>>, K: NodeValue> Future for AwaitingHanded<F> {
     type Output = Option<K>;
 
-    fn poll(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Option<K>> {
-        run_emits::polled_as(self.run);
-        if std::mem::take(&mut self.emitted) {
-            // What it emitted in the call that made the node is an item of this run, so the node stays `Ready`.
-            run_emits::emit(self.run, None, Vec::new());
+    fn poll(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Option<K>> {
+        let mut run = self.project();
+        let started: RunOfBody = *run.started.get_or_insert_with(run_of_this_body);
+        run_emits::polled_as(started);
+        if !*run.went_on {
+            *run.went_on = true;
+            run.handed.go_on_in_run();
+            // The block has run: what it did not hand over is there.
+            run_emits::emit(started, None, Vec::new());
         }
-        self.block.as_mut().poll(cx)
+        if let Some(body) = run.body.as_mut().as_pin_mut()
+            && let Poll::Ready(last) = body.poll(cx)
+        {
+            run.body.set(None);
+            run.handed.take_over();
+            if run.handed.is_empty() {
+                return Poll::Ready(last);
+            }
+            // The body's end is an item of its run, whatever its outputs still await.
+            run_emits::emit(started, last.map(|last: K| Arc::new(last) as AnyValue), Vec::new());
+        }
+        run.handed.take_over();
+        let arrived: Poll<()> = run.handed.poll(started, cx);
+        if run.body.is_some() || arrived.is_pending() { Poll::Pending } else { Poll::Ready(None) }
     }
 }

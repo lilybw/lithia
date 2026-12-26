@@ -6,7 +6,7 @@
 use crate::captures::CaptureAnalyzer;
 use derived::{expand_derived, param_ident};
 use emitted_pieces::site;
-use hosted::{EmitPlace, EmitScan, LowerEmit, OwnValue, bind_run, emitting_block, expand_fields, expand_source_host};
+use hosted::{EmitScan, LowerEmit, OwnValue, bind_run, emitting_block, expand_fields, expand_source_host};
 use keyed::KeyArg;
 use lithia_parsing::diagnostics;
 use lithia_parsing::hosted::{DepPath, HostForm, OutputSpec};
@@ -169,21 +169,20 @@ fn typed_future(ty: Option<TokenStream>, future: TokenStream) -> TokenStream {
 }
 
 /// What a body's emits may write: its node's `outputs`, and its own value, whose type is known where it is `held`,
-/// unless `no_node` says why not; and where they stand (spec §3.6, §3.7).
+/// unless `no_node` says why not (spec §3.6, §3.7).
 struct EmitTargets<'a> {
     outputs: Option<&'a [OutputSpec]>,
     held: bool,
     no_node: Option<&'static str>,
-    place: EmitPlace,
 }
 
-/// What lowering a body's emits found: whether it emits, whether its node's own value, and how many of its emits say
-/// whether it waits.
+/// What lowering a body's emits found: whether it emits, whether its node's own value, and how many values
+/// say whether they are awaited.
 #[derive(Clone, Copy, Default)]
 struct LoweredEmits {
     any: bool,
     node: bool,
-    waits: usize,
+    awaits: usize,
 }
 
 /// The error for a `key` on a node with outputs or fields.
@@ -204,7 +203,7 @@ fn lower_emits(body: &mut syn::Block, targets: &EmitTargets<'_>, key: Option<&Ke
 
 /// `lower_emits` for an expression body.
 fn lower_emits_expr(body: &mut Expr, targets: &EmitTargets<'_>, key: Option<&KeyArg>) -> syn::Result<LoweredEmits> {
-    let &EmitTargets { outputs, held, no_node, place }: &EmitTargets<'_> = targets;
+    let &EmitTargets { outputs, held, no_node }: &EmitTargets<'_> = targets;
     if let (Some(_), Some(key)) = (outputs, key) {
         return Err(key_beside_sub_nodes(key));
     }
@@ -213,9 +212,9 @@ fn lower_emits_expr(body: &mut Expr, targets: &EmitTargets<'_>, key: Option<&Key
     if scan.first.is_none() {
         return Ok(LoweredEmits::default());
     }
-    let mut lower: LowerEmit<'_> = LowerEmit::new(outputs.unwrap_or_default(), held, no_node, place);
+    let mut lower: LowerEmit<'_> = LowerEmit::new(outputs.unwrap_or_default(), held, no_node);
     lower.visit_expr_mut(body);
-    let waits: usize = lower.waits;
+    let awaits: usize = lower.awaits;
     if let Some(errors) = lower.errors {
         return Err(errors);
     }
@@ -227,7 +226,7 @@ fn lower_emits_expr(body: &mut Expr, targets: &EmitTargets<'_>, key: Option<&Key
             *body = Expr::Block(syn::ExprBlock { attrs: Vec::new(), label: None, block });
         }
     }
-    Ok(LoweredEmits { any: true, node: scan.node, waits })
+    Ok(LoweredEmits { any: true, node: scan.node, awaits })
 }
 
 /// Records the identifiers a nested `node!` captures from the enclosing body (spec §4.2).

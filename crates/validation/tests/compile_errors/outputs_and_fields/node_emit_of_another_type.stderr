@@ -10,7 +10,7 @@ error[E0308]: mismatched types
 note: method defined here
   --> $WORKSPACE/crates/lithia/src/expand/awaited.rs
    |
-   |     pub fn __lithia_value<T: NodeValue>(self, out: OutputIndex<T>, value: T) -> ValueAtOnce {
+   |     pub fn __lithia_value<T: NodeValue>(self, out: OutputIndex<T>, value: T) -> ValueThere {
    |            ^^^^^^^^^^^^^^
 
 error[E0308]: mismatched types
@@ -25,7 +25,7 @@ error[E0308]: mismatched types
 note: method defined here
   --> $WORKSPACE/crates/lithia/src/expand/awaited.rs
    |
-   |     pub fn __lithia_value<T: NodeValue>(self, out: OutputIndex<T>, value: T) -> ValueAtOnce {
+   |     pub fn __lithia_value<T: NodeValue>(self, out: OutputIndex<T>, value: T) -> ValueThere {
    |            ^^^^^^^^^^^^^^
 
 error[E0277]: this body emits its node's value as `u32`, and returns `&str`
