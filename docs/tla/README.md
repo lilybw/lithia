@@ -57,7 +57,9 @@ figures it then prints for `--record`; a TLC that stops early fails, with its ex
   `MCSelfReflow…` models have a node among its own `Targets`;
 - panics and resilience: only the current run fails its node, a child fails through its parents when
   its resilience gives way, when its entry becomes ready or its run would start, and recovers (rerun or
-  restored) once they no longer fail it; a run the failure stops is none of the node's, which then reruns, and so is a reflow or forced rerun it prevents;
+  restored) once they no longer fail it; a run the failure stops, or a reflow or forced rerun it prevents, is
+  owed: the node reruns once they recover, as it does if the failure found it failed by itself. A cut writer's
+  rerun is no forced rerun in this sense;
 - `batches: WHOLE`: a node defers its run while another of its entries waits, up to a bound;
 - creator order: a created node waits, registered with its creator, while the creator may still
   replace it, and is woken when the creator settles, starts or ends a run;
@@ -696,13 +698,18 @@ in review), though 7.2 makes both runnable whatever the stamps say. No model che
 unchanged after a failure that stopped a run, or had a failure meet a reflow. The node now has no last run
 then, and `StoppedRunsRerun` and `ReflowRan` ask for another. Tests in
 `crates/validation/tests/validation/bt_resilience_recovers_by_state.rs` and beside `decide` and `start_run`,
-kept mutations P30-P32. Undoing each rule:
+kept mutations P30-P36. Undoing each rule:
 
 | Undone | Fails | Model | States, time |
 | --- | --- | --- | --- |
 | A run a parent's failure stops is no last run of its node | `StoppedRunsRerun` | `MCRecoverStopped` | 126 153, 2 min |
 | A reflow or a forced rerun a parent's failure prevents is owed | `ReflowRan` | `MCRecoverPrevented` | 14 270, 13 s |
 | So is one a start prevents | `ReflowRan` | `MCRecoverPrevented` | 16 002, 14 s |
+
+The models check only the reflow half of the last two rules: no forced rerun meets a failure in them, and
+that half (a disposed parent, a keyed refresh, and what a cut rerun carries on) is checked by the Rust tests. So is a node that had
+failed by its own panic when its parents fail it: no model has a node that both panics and has parents that
+panic.
 
 Two rules first tried did not fail in 12 minutes: a replacement run's first item reaching propagation windows its
 predecessor released (`MCAsyncChain`, 256 000 states) and filtering every child of a node that

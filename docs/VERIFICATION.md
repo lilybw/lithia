@@ -181,11 +181,12 @@ with `--all`, as `extended.yml` does, which takes about 3 minutes on two cores, 
 from the merge base with `origin/research-and-development` and those new or changed in the script since it. A mutation of the macro or its parser whose expansion does not compile
 shows only when its test is run.
 
-- W1–W35, the protocol: W9 and W11–W15 the walk cut-off, W10 the one-step end, W16–W18 the pruning of an
+- W1–W36, the protocol: W9 and W11–W15 the walk cut-off, W10 the one-step end, W16–W18 the pruning of an
   unframed write's waves, W19–W20 the changes a run absorbed, W21 a commit's stamp, W22 a node's reflow of
   itself, W23 a seed's hold on its entry, W24 the stabilized stamp a write's delivery carries, W25 an async
-  source's run entering `Pending` as it takes its block, and W26–W35 the input that waits for a run which has released:
-  when it settles, its rerun as the run emits or ends, the writers it keeps, a block a refresh stopped and a disposal.
+  source's run entering `Pending` as it takes its block, and W26–W36 the input that waits for a run which has released:
+  when it settles, its rerun as the run emits or ends, the writers and reasons it keeps, a block
+  a refresh stopped and a disposal.
 - F1–F5 and F7, the fast path and the runs a `flush` keeps; B2, the entry
   added tokens join.
 - S1–S4, counted support: a rise's settling, a writer's marks, candidates and scoped nodes. R1–R6, its
@@ -195,11 +196,11 @@ shows only when its test is run.
   delivered, which block a write and a refresh replace, the block refused, which alone has a cut rerun (K14, K19, K21), and
   none once the node's parents fail it (K16);
   Q1–Q3, the comparator a node takes by default; D1–D4, where drops run and the runtime they run in.
-- P1–P29, sub-nodes: the filtered releases, readers of some sub-nodes, the state and error their stamps
+- P1–P36, sub-nodes: the filtered releases, readers of some sub-nodes, the state and error their stamps
   tell apart, an error kept while a rerun is pending and cleared by a success, a state dependency that
   reads no value, plain nodes' stamps, readers that read what was stabilized, a stabilization's busy mark,
   its store before its stamp, the successes and shutdowns it stabilizes and the streams it wakes after the
-  scheduling lock, a failure through the parents kept while its causes are the same, an output's first
+  scheduling lock, a failure through the parents kept while its causes are the same, what it leaves a node owed (P30–P36), an output's first
   emit stabilized for the readers of its state, an output's own stamp and the changes a release brings its readers,
   the `Pending` a phase lets be stabilized, and flicker
   suppression's loom models: a stabilization under way marked busy until its stamp is set, and the state

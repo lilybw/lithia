@@ -579,7 +579,7 @@ MUTATIONS: list[Mutation] = [
     Mutation(
         "W29", "Input that waited for a protected run left waiting once a poll of it has emitted (spec §7.3 item 4)",
         "crates/lithia/src/engine/protocol/lifecycle.rs",
-        "|input: &mut WaitingInput| !input.reflow_only)",
+        "|input: &mut WaitingInput| input.due != RunReason::REFLOW)",
         "|_: &mut WaitingInput| false)",
         "loom", "input_that_waits_supersedes_the_run_as_its_poll_emits",
     ),
@@ -587,8 +587,8 @@ MUTATIONS: list[Mutation] = [
         "W30", "A node rerun on input that waited without the writers it came with, so a cycle runs on past where it began "
         "(spec §7.4)",
         "crates/lithia/src/engine/protocol/lifecycle.rs",
-        "&input.window, &input.writers, kind, work",
-        "&input.window, &Default::default(), kind, work",
+        "&input.window, &input.writers, Seed::WaitingInput",
+        "&input.window, &Default::default(), Seed::WaitingInput",
         "edge", "a_cycle_through_input_that_waits_ends_where_it_began",
     ),
     Mutation(
@@ -628,6 +628,14 @@ MUTATIONS: list[Mutation] = [
         "        Some(slot) if slot.keeps_waiting(reflow_only) && slot.has_released() => {\n",
         "        Some(slot) if !reflow_only && slot.keeps_waiting(reflow_only) && slot.has_released() => {\n",
         "loom", "a_reflow_that_waits_meets_a_write_that_supersedes_the_run",
+    ),
+    Mutation(
+        "W36", "A cut rerun that waited for a run coming back as a forced one, so a parent's failure that prevents it leaves "
+        "the node owed a run (spec §7.2, §7.4, §9.2)",
+        "crates/lithia/src/engine/graph/scheduling/entries.rs",
+        "if self.newest > ran_at { own | RunReason::FORCE } else { own }",
+        "if self.newest > ran_at || own == RunReason::CUT_RERUN { own | RunReason::FORCE } else { own }",
+        "lib", "input_that_waits_comes_back_for_the_reasons_it_was_due_for",
     ),
     Mutation(
         "P1", "A release of a derived node to a sub-node reader carrying the parent's change whatever sub-nodes it changed "
@@ -1821,25 +1829,57 @@ MUTATIONS: list[Mutation] = [
         "P30", "A run a parent's failure stops still counting as its node's last run, so the node is restored `Ready` with "
         "the value from before the change that run was for (spec §9.2)",
         "crates/lithia/src/engine/protocol/propagate.rs",
-        "            if runs.run_in_flight.is_some() || due_whatever_the_stamps {\n",
-        "            if due_whatever_the_stamps {\n",
-        "validation", "if_the_failure_stopped",
+        "            if runs.run_in_flight.is_some() || outlasting {\n",
+        "            if outlasting {\n",
+        "lib", "a_node_whose_parent_failed_is_failed_and_its_run_in_flight_restarts_once",
     ),
     Mutation(
         "P31", "A reflow or a forced rerun that a parent's failure prevents leaving its node's last run, so the node is "
         "restored without it (spec §7.2, §9.2)",
         "crates/lithia/src/engine/protocol/propagate.rs",
-        "            if runs.run_in_flight.is_some() || due_whatever_the_stamps {\n",
-        "            if runs.run_in_flight.is_some() || (false && due_whatever_the_stamps) {\n",
+        "            if runs.run_in_flight.is_some() || outlasting {\n",
+        "            if runs.run_in_flight.is_some() || (false && outlasting) {\n",
         "validation", "prevented",
     ),
     Mutation(
         "P32", "A run start a parent's failure prevents leaving the node's last run though it took a reflow or a forced "
         "rerun (spec §7.2, §9.2)",
         "crates/lithia/src/engine/protocol/lifecycle.rs",
-        "                if due_whatever_the_stamps {\n",
-        "                if false && due_whatever_the_stamps {\n",
+        "                if protected || outlasting {\n",
+        "                if protected || (false && outlasting) {\n",
         "lib", "a_start_its_parents_failure_prevents",
+    ),
+    Mutation(
+        "P33", "A node its own panic had failed keeping its last run when its parents fail it, so it is restored `Ready` "
+        "with the value from before the inputs it panicked on (spec §9.2)",
+        "crates/lithia/src/engine/protocol/propagate.rs",
+        "    if !sched.failed_by_parents && node.visible_state().phase() & phase::FAILED != 0 {\n",
+        "    if false && !sched.failed_by_parents && node.visible_state().phase() & phase::FAILED != 0 {\n",
+        "validation", "had_panicked",
+    ),
+    Mutation(
+        "P34", "A cut rerun not carrying on the reflow or forced rerun its refused entry was due for, so a keyed refresh "
+        "that was cut is lost to a parent's failure (spec §7.4, §9.2)",
+        "crates/lithia/src/engine/protocol/propagate.rs",
+        "            reasons_outlasting_a_failure: entry.reasons_outlasting_a_failure(),\n",
+        "            reasons_outlasting_a_failure: RunReason::empty(),\n",
+        "validation", "a_cut_keyed_refresh",
+    ),
+    Mutation(
+        "P35", "A cut rerun counting as a forced one, so a write cycle through a failure runs its writer again, which "
+        "writes again (spec §7 rule 6, §9.2)",
+        "crates/lithia/src/engine/protocol/propagate.rs",
+        "Seed::CutRerun(carried) => entry.due.insert(RunReason::CUT_RERUN | carried),\n",
+        "Seed::CutRerun(carried) => entry.due.insert(RunReason::FORCE | carried),\n",
+        "validation", "a_write_cycle_through_a_failure",
+    ),
+    Mutation(
+        "P36", "A start its parents' failure prevents keeping the node's last run though it was to take over a superseded "
+        "run, so the node is restored `Ready` with the value from before what that run was for (spec §9.2)",
+        "crates/lithia/src/engine/protocol/lifecycle.rs",
+        "                if protected || outlasting {\n",
+        "                if (false && protected) || outlasting {\n",
+        "validation", "cut_rerun_from_taking_over",
     ),
     Mutation(
         "P29", "A release dropping the change of a sub-node its reader's last run started after, so the reader settles "

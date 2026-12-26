@@ -68,12 +68,12 @@ pub(crate) fn start_run(
         if !waits {
             let protected: bool = !sched.body_run_state().handover.is_empty();
             let mut served: ServedList = std::mem::take(&mut sched.body_run_state().handover);
-            // Whether an entry taken here is due whatever the stamps say.
-            let mut due_whatever_the_stamps: bool = false;
+            // Whether an entry taken here has a reason that a parent's failure does not cancel.
+            let mut outlasting: bool = false;
             sched.body_run_state().entries.take_where(
                 |entry: &OpenEntry| entry.is_ready(),
                 |entry: OpenEntry| {
-                    due_whatever_the_stamps |= entry.runs_whatever_the_stamps_say();
+                    outlasting |= !entry.reasons_outlasting_a_failure().is_empty();
                     let record: ServedPropagationWindow = ServedPropagationWindow {
                         carry: entry_carry(node.as_node(), &entry),
                         window: entry.window,
@@ -104,8 +104,8 @@ pub(crate) fn start_run(
             } else if let Some(causes) = failing {
                 // Decided before a parent failed: the node fails instead, as `decide` would now.
                 fail_by_parents(node.as_node(), sched, causes, work);
-                // As in `decide`: no stamp would ask for the run prevented here again.
-                if due_whatever_the_stamps {
+                // As in `decide`: a protected start was to take over a superseded run, which the failure so stops.
+                if protected || outlasting {
                     sched.body_run_state().ran_at = Stamp::NONE;
                 }
                 close_served(node, sched, served, work);
@@ -504,9 +504,7 @@ fn rerun_on_waiting_input(
     work: &mut AfterUnlock,
 ) {
     for input in waiting {
-        // A reflow's stamp reached the children as its propagation window settled.
-        let kind: Seed = if input.reflow_only { Seed::Reflow(Stamp::NONE) } else { Seed::Rerun };
-        rerun_in_child_window(node, sched, &input.window, &input.writers, kind, work);
+        rerun_in_child_window(node, sched, &input.window, &input.writers, Seed::WaitingInput(input.due), work);
     }
 }
 
@@ -525,7 +523,7 @@ fn protection_ends(node: &NodeRef, sched: &mut SchedulingState, run: RunId, work
         slot.supersede(node.identity().site, work);
     }
     let due: Vec<WaitingInput> =
-        slot.waiting_input.extract_if(.., |input: &mut WaitingInput| !input.reflow_only).collect();
+        slot.waiting_input.extract_if(.., |input: &mut WaitingInput| input.due != RunReason::REFLOW).collect();
     rerun_on_waiting_input(node, sched, due, work);
 }
 
@@ -1007,19 +1005,37 @@ mod tests {
         let scope: Arc<crate::engine::graph::scope::Scope> = crate::engine::graph::scope::Scope::new();
         // The entry its creation left, a first run's, goes: the node stands for one that has run.
         node.scheduling().lock().body_run_state().entries = Default::default();
-        // (what the entry the run takes is due for) -> whether the last run is forgotten
-        for (due, forgotten) in [(RunReason::empty(), false), (RunReason::REFLOW, true), (RunReason::FORCE, true)] {
+        // (what the entry the run takes is due for, whether it takes over a superseded run) -> whether the last run
+        // is forgotten
+        for (due, takes_over, forgotten) in [
+            (RunReason::empty(), false, false),
+            (RunReason::CUT_RERUN, false, false),
+            (RunReason::CUT_RERUN, true, true),
+            (RunReason::REFLOW, false, true),
+            (RunReason::FORCE, false, true),
+        ] {
             let ran: Stamp = ids::next_stamp();
             let window: Arc<crate::engine::graph::propagation_window::PropagationWindow> =
                 crate::engine::graph::propagation_window::PropagationWindow::root(&scope);
             window.open_token();
-            let mut entry: OpenEntry = OpenEntry::new(window);
+            let mut entry: OpenEntry = OpenEntry::new(window.clone());
             entry.due = due | RunReason::RUNNABLE;
             {
                 let mut sched: SchedulingLockGuard<'_> = node.scheduling().lock();
                 sched.body_run_state().ran_at = ran;
                 let id: PropagationWindowId = entry.window.id;
                 sched.body_run_state().entries.get_or_insert_with(id, || entry);
+                if takes_over {
+                    window.open_token();
+                    sched.body_run_state().handover.push(ServedPropagationWindow {
+                        window: window.clone(),
+                        writers: crate::engine::graph::sets::WriterSet::new(),
+                        tokens: 1,
+                        released: false,
+                        carry: Stamp::NONE,
+                        children_counted: true,
+                    });
+                }
             }
             let control: Arc<RunControl> = Arc::new(RunControl::new(Arc::downgrade(&node), None, scope.clone()));
             let mut work: AfterUnlock = AfterUnlock::default();
@@ -1028,7 +1044,7 @@ mod tests {
             closes.close();
             let mut sched: SchedulingLockGuard<'_> = node.scheduling().lock();
             assert!(sched.failed_by_parents && sched.body_run_state().run_in_flight.is_none(), "{due:?}");
-            assert_eq!(sched.body_run_state().ran_at == ran, !forgotten, "{due:?}");
+            assert_eq!(sched.body_run_state().ran_at == ran, !forgotten, "{due:?} {takes_over}");
         }
     }
 
@@ -1346,11 +1362,11 @@ mod tests {
         slot.restart = true;
         let (served, settled) = (slot.served[0].window.clone(), a_window());
         let (first, second): (WriterId, WriterId) = (WriterId::lineage(1), WriterId::lineage(2));
-        for (window, writer, reflow_only) in [(&served, first, false), (&settled, second, true)] {
+        for (window, writer, due) in [(&served, first, RunReason::FORCE), (&settled, second, RunReason::REFLOW)] {
             slot.waiting_input.push(WaitingInput {
                 window: window.clone(),
                 writers: WriterSet::new().with(Some(writer)),
-                reflow_only,
+                due,
             });
         }
         node.scheduling().lock().body_run_state().run_in_flight = Some(slot);
@@ -1440,6 +1456,7 @@ mod tests {
                 window: Arc::downgrade(&cut_in),
                 writers: crate::engine::graph::sets::WriterSet::default(),
                 run_at_cut,
+                reasons_outlasting_a_failure: RunReason::empty(),
             }
         };
         let current = || -> RunId { node.scheduling().current_run.load(Ordering::SeqCst) };

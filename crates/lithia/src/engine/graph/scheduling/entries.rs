@@ -141,7 +141,15 @@ bitflags::bitflags! {
         const RUNNABLE = 1 << 4;
         /// Held by the seed that opened it until that seed has framed its children (spec §7.2, Framing).
         const FRAMING = 1 << 5;
+        /// A cut writer's rerun is due in this propagation window; `CUT` is the refusal that asks for one.
+        const CUT_RERUN = 1 << 6;
     }
+}
+
+impl RunReason {
+    /// Reasons a parent's failure does not cancel: recovery runs the node for them whatever the stamps say (spec §9.2).
+    pub(crate) const OUTLASTING_A_FAILURE: RunReason =
+        RunReason::FIRST.union(RunReason::REFLOW).union(RunReason::FORCE);
 }
 
 impl OpenEntry {
@@ -168,15 +176,26 @@ impl OpenEntry {
         self.due.contains(RunReason::RUNNABLE) && self.owed_releases.is_empty()
     }
 
-    /// Due for a first run, a forced rerun or a reflow: runnable whatever the stamps say (spec §7.2).
+    /// Due for a first run, a reflow, a forced rerun or a cut rerun: runnable whatever the stamps say (spec §7.2).
     pub(crate) fn runs_whatever_the_stamps_say(&self) -> bool {
-        self.due.intersects(RunReason::FIRST | RunReason::FORCE | RunReason::REFLOW)
+        self.due.intersects(RunReason::OUTLASTING_A_FAILURE | RunReason::CUT_RERUN)
     }
 
-    /// Due only for a reflow: no first run, no forced rerun, no change newer than `ran_at`.
+    /// The reasons of the entry that a parent's failure does not cancel, which a cut rerun carries on (spec §7.4).
+    pub(crate) fn reasons_outlasting_a_failure(&self) -> RunReason {
+        self.due & RunReason::OUTLASTING_A_FAILURE
+    }
+
+    /// What a rerun in another propagation window is due for in the entry's place: its own reasons, and `FORCE` for a
+    /// change newer than `ran_at` (spec §7.2, During a run).
+    pub(crate) fn reasons_to_rerun(&self, ran_at: Stamp) -> RunReason {
+        let own: RunReason = self.due & (RunReason::OUTLASTING_A_FAILURE | RunReason::CUT_RERUN);
+        if self.newest > ran_at { own | RunReason::FORCE } else { own }
+    }
+
+    /// Due only for a reflow: no first run, no forced or cut rerun, no change newer than `ran_at`.
     pub(crate) fn reflow_only(&self, ran_at: Stamp) -> bool {
-        self.due.intersection(RunReason::FIRST | RunReason::REFLOW | RunReason::FORCE) == RunReason::REFLOW
-            && self.newest <= ran_at
+        self.reasons_to_rerun(ran_at) == RunReason::REFLOW
     }
 }
 

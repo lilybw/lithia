@@ -9,6 +9,7 @@ use std::sync::Arc;
 use crate::engine::graph::ids::{PropagationWindowId, RunId, Stamp};
 use crate::engine::graph::propagation_window::PropagationWindow;
 use crate::engine::graph::scheduling::RunSchedule;
+use crate::engine::graph::scheduling::entries::RunReason;
 use crate::engine::graph::sets::WriterSet;
 use crate::engine::run::control::RunControl;
 
@@ -47,8 +48,8 @@ pub(crate) struct WaitingInput {
     pub(crate) window: Arc<PropagationWindow>,
     /// Writers on the chains it came by, which the rerun's chain goes on from.
     pub(crate) writers: WriterSet,
-    /// Only a `lithia::reflow` brought it, so it waits for the run's end.
-    pub(crate) reflow_only: bool,
+    /// What its entry was due for, which the rerun is due for in turn; for a reflow alone, it waits for the run's end.
+    pub(crate) due: RunReason,
 }
 
 impl WaitingInput {
