@@ -7,6 +7,7 @@
 #![cfg(lithia_loom)]
 #![allow(clippy::type_complexity)]
 
+mod async_block;
 mod cases;
 mod creation;
 mod flicker;
