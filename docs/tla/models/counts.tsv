@@ -167,6 +167,11 @@ MCTrialRise	6192	34	quick
 MCTrialTrial	1596	24	quick
 MCTrialWriter	685	22	quick
 MCTrustWriter	5470	18	quick
+MCWaiting	736760	82	ci
+MCWaiting/30	17223	30	quick
+MCWaitingEmit	27760	68	quick
+MCWaitingReflow	47477	76	ci
+MCWaitingReflow/40	6749	40	quick
 MCWhole	580831	70	ci
 MCWhole/25	21859	25	quick
 MCWriteBack	335	50	quick
