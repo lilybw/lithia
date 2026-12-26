@@ -93,7 +93,7 @@ figures it then prints for `--record`; a TLC that stops early fails, with its ex
   item, put the value in the node's cell in one step and take its stamp in the next (`W_Stamp`,
   `T_Stamp`). `readAt` holds the clock reading from which a run may have read a node's value, which
   `ChangesSeen` judges carriers by; `ReadsStamped`, the engine's rule, makes it the stamp's own step,
-  since `commit` holds the value cell's lock across the swap and the stamp. A body's writes to its
+  since the landing holds the value cell's lock across the swap and the stamp. A body's writes to its
   targets and reflows stay one step.
 
 - sub-nodes (constants `SubNodes` and `Reads`, spec 7.6): a node with sub-nodes
@@ -531,14 +531,14 @@ found two faults in rc.2's engine, each fixed in both with a loom model that fai
    takes or joins releases with at least the node's version when that version is newer than the
    entry's change (`entry_carry`, `EntCa`). Loom model
    `a_change_read_after_its_run_started_reaches_the_end_of_the_chain`, kept mutation W20.
-3. Found by loom in the same review, not by TLC, as `Scheduling.tla` committed in one step: `commit`
+3. Found by loom in the same review, not by TLC, as `Scheduling.tla` committed in one step: a commit
    put a value in the cell before it took its stamp, so a run could read the value first and publish
    under an older stamp than the change's. Then no stamp showed that the run had absorbed the change,
    and the writer's `flush` returned before the nodes below had run on that run's value (loom model
    `a_change_read_as_it_lands_reaches_the_end_of_the_chain`). `Landing` splits a commit into the
    step that lands the value and the step that stamps it; with the value readable from where it
    lands (`ReadsStamped` false), `AbsorbedReleased` fails on `MCLanding` (58 732 states, depth 30, 92 s), on loom's trace.
-   `commit` takes its stamp and stores its version before it releases the value cell's lock;
+   A commit takes its stamp and stores its version before it releases the value cell's lock;
    kept mutation W21.
 
 The edge test of W6 no longer caught its mutation at rc.2: its `flush` runs the successor itself

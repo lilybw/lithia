@@ -393,7 +393,7 @@ fn end_unsuperseded(
     work: &mut AfterUnlock,
 ) -> Option<LineagesByCreationPlace> {
     match end {
-        // A run that ends is a success even if it published nothing, as a filter's is; `commit` cleared `Pending`
+        // A run that ends is a success even if it published nothing, as a filter's is; `land` cleared `Pending`
         // already unless it published nothing. Only a run start, under this lock, sets it, so it is tested first. The
         // success clears the error before the release stabilizes it (spec §3.4). A block a write or a keyed refresh
         // stopped did not end but was replaced, as its node's run id says: the write succeeded for itself, and the

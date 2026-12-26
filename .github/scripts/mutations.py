@@ -1466,11 +1466,32 @@ MUTATIONS: list[Mutation] = [
         "E16", "A write letting go of its copy of a comparator under the write lock, the last one where a refresh has "
         "replaced it, so what its closure owns drops there (spec §10.3)",
         "crates/lithia/src/engine/protocol/write.rs",
-        "            self.land(current, next, &mut equals, &mut displaced)\n",
-        "            let landed: Option<(Stamp, SubNodesChanged)> = self.land(current, next, &mut equals, &mut displaced);\n"
+        "            self.land(current, &mut next, &mut equals, &mut displaced)\n",
+        "            let landed: Option<(Stamp, SubNodesChanged)> =\n"
+        "                self.land(current, &mut next, &mut equals, &mut displaced);\n"
         "            drop(equals.take());\n"
         "            landed\n",
         "lib", "a_comparator_replaced_while_a_write_compares_drops_once_the_write_lock_is_released",
+    ),
+    Mutation(
+        "E17", "A write giving up its value before the node's comparator has compared it, so one that panics drops the "
+        "value under the write lock (spec §10.3)",
+        "crates/lithia/src/engine/protocol/write.rs",
+        "                *equals = node.comparator();\n",
+        "                *equals = node.comparator();\n"
+        "                let mut taken: Option<K> = next.take();\n"
+        "                let next: &mut Option<K> = &mut taken;\n",
+        "lib", "a_comparator_replaced_while_a_write_compares_drops_once_the_write_lock_is_released",
+    ),
+    Mutation(
+        "E18", "A write of an output giving up its value before the output's comparator has compared it, so one that "
+        "panics drops the value under the write lock (spec §10.3)",
+        "crates/lithia/src/engine/graph/outputs.rs",
+        "        let first: bool = self.first.swap(false, Ordering::AcqRel);\n",
+        "        let first: bool = self.first.swap(false, Ordering::AcqRel);\n"
+        "        let mut taken: Option<T> = next.take();\n"
+        "        let next: &mut Option<T> = &mut taken;\n",
+        "lib", "a_value_whose_outputs_comparator_panics_drops_once_the_write_lock_is_released",
     ),
     Mutation(
         "E6", "A stream of an output flagging its host-node's own streams, so the host's changes take their sender's lock",
@@ -1482,8 +1503,8 @@ MUTATIONS: list[Mutation] = [
     Mutation(
         "E7", "An output's write stamped after its value lands, so a run reads the value before its stamp",
         "crates/lithia/src/engine/graph/outputs.rs",
-        "        let (previous, taken): (Option<Arc<T>>, Stamp) = self.value.replace_then(Some(next), stamp);\n",
-        "        let previous: Option<Arc<T>> = self.value.replace(Some(next));\n        let taken: Stamp = stamp();\n",
+        "        let (previous, taken): (Option<Arc<T>>, Stamp) = self.value.replace_then(next.take(), stamp);\n",
+        "        let previous: Option<Arc<T>> = self.value.replace(next.take());\n        let taken: Stamp = stamp();\n",
         "loom", "a_write_to_an_output_read_as_it_lands_reaches_the_end_of_the_chain",
     ),
     Mutation(

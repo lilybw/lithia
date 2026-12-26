@@ -135,23 +135,8 @@ pub(crate) fn compare<K: NodeValue>(
     }
 }
 
-/// Commits `next` over `cell`'s value, `held` if loaded, under the write lock unless `equals` finds them equal; the
-/// change's stamp and the sub-nodes it changed, the own value and the parts a diff names (spec §6.1, §6.4, §7.6).
-pub(crate) fn commit<K: NodeValue>(
-    node: &dyn AnyNode,
-    cell: &ValueCell<K>,
-    held: Option<Ref<K>>,
-    next: K,
-    commit: CommitOrigin<'_, K>,
-    equals: Option<&Equals<K>>,
-    displaced: &mut Displaced<K>,
-) -> Option<(Stamp, SubNodesChanged)> {
-    let comparison: Comparison = compare(node, cell, held, &next, equals);
-    land(node, cell, next, comparison, commit, displaced)
-}
-
-/// Lands `next`, compared with `cell`'s value as `comparison` says, under the write lock; runs no user code, so what
-/// is compared first lands whole. Its caller wakes the value's streams once its locks are released (`notify_changes`).
+/// Lands `next`, compared with `cell`'s value as `comparison` says, under the write lock; runs no user code. Its
+/// caller wakes the value's streams once its locks are released (`notify_changes`) (spec §6.1, §6.4, §7.6).
 pub(crate) fn land<K: NodeValue>(
     node: &dyn AnyNode,
     cell: &ValueCell<K>,
