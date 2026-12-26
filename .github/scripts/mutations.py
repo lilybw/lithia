@@ -1644,22 +1644,22 @@ MUTATIONS: list[Mutation] = [
         ),
     ),
     Mutation(
-        "L2", "An emit handing a load over without its node's write lock, so a load that lands meanwhile takes "
-        "it for its own and drops it (spec §3.6)",
+        "L2", "An emit handing a load over without its node's write lock, so a node disposed meanwhile awaits "
+        "it as a ghost (spec §3.6, §10.4)",
         "crates/lithia/src/engine/run/emit.rs",
         "            let _write: MutexGuard<'_, ()> = node.scheduling().write_lock.lock();\n"
         "            node.while_run_is_current(",
         "            node.while_run_is_current(",
-        "loom", "a_later_emit_stands_over_a_load_that_arrives_meanwhile",
+        "loom", "a_disposed_node_awaits_no_load_its_body_hands_over_meanwhile",
     ),
     Mutation(
-        "L3", "A load brought from outside without its node's write lock, so one that lands meanwhile takes it "
-        "for its own and drops it (spec §3.6)",
+        "L3", "A load brought from outside without its node's write lock, so a node disposed meanwhile awaits "
+        "it as a ghost (spec §3.6, §10.4)",
         "crates/lithia/src/engine/protocol/write.rs",
         "            let _write: MutexGuard<'_, ()> = node.scheduling().write_lock.lock();\n"
         "            if node.visible_state()",
         "            if node.visible_state()",
-        "loom", "a_later_load_from_outside_stands_over_one_that_arrives_meanwhile",
+        "loom", "a_disposed_node_awaits_no_load_brought_meanwhile",
     ),
     Mutation(
         "L4", "A load asked whether it is still awaited before its waker is known, so what drops it in between "

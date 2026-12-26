@@ -110,6 +110,8 @@ fn a_rerun_drops_a_load_as_it_is_first_polled() {
         assert!(model::run_one(), "the first run");
         let polled: loom::thread::JoinHandle<()> = worker(1);
         scope.batch(|| n.set(2));
+        // The second run, or the load's poll where the worker took the run.
+        let _: bool = model::run_one();
         polled.join().unwrap();
         scope.flush();
         scope.settle(&a);
@@ -237,6 +239,51 @@ fn a_disposal_drops_the_loads_of_a_block_as_its_run_starts() {
             assert_eq!(*dropped.lock().unwrap(), 2, "a disposed node's load was left waiting");
         });
     }
+}
+
+/// A node is disposed as its body hands a load over: the load is refused, or dropped with the node, which awaits nothing
+/// as a ghost. Derived, so no block is held in place meanwhile.
+#[test]
+fn a_disposed_node_awaits_no_load_its_body_hands_over_meanwhile() {
+    check(|| {
+        let scope: ModelScope = ModelScope::new();
+        let (_n, a): (SourceHandle<u32>, DerivedHandle<u32>) = scope.batch(|| {
+            let n: SourceHandle<u32> = node!(1);
+            let host = node!(async |n| (a: u32) {
+                let _ = n.get();
+                SuspendOnce(false).await;
+                emit { a: std::future::pending() };
+            });
+            (n, host.a.clone())
+        });
+        assert!(model::run_one(), "the body's first poll");
+        let hands: loom::thread::JoinHandle<()> = worker(1);
+        scope.batch(|| lithia::dispose(&a));
+        hands.join().unwrap();
+        while model::run_one() {}
+        scope.flush();
+        assert!(model::quiet(&a), "a ghost awaits a load");
+    });
+}
+
+/// The same for a load brought from outside, which finds the node disposed or is dropped with it.
+#[test]
+fn a_disposed_node_awaits_no_load_brought_meanwhile() {
+    check(|| {
+        let scope: ModelScope = ModelScope::new();
+        let node: SourceHandle<u32> = scope.batch(|| node!(1u32));
+        let loaded: SourceHandle<u32> = node.clone();
+        let brings: loom::thread::JoinHandle<()> = loom::thread::spawn(move || {
+            ModelScope::new().batch(|| {
+                let _: Result<(), lithia::DisposedError> = loaded.try_load(std::future::pending());
+            });
+        });
+        scope.batch(|| lithia::dispose(&node));
+        brings.join().unwrap();
+        while model::run_one() {}
+        scope.flush();
+        assert!(model::quiet(&node), "a ghost awaits a load");
+    });
 }
 
 /// A block that ran in the call handed its node's own value over; a write comes as its run starts, or its load arrives:
