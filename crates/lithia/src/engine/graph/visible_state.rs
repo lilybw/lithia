@@ -27,8 +27,8 @@ pub(crate) mod phase {
     /// Beside `PENDING`, and cleared with it: `Pending` is stabilized, as from the node's creation to its first item,
     /// and once a poll leaves a run suspended; until then it passes, and the node stabilizes nothing (spec §7.6).
     pub(crate) const STABILIZED_PENDING: u32 = 16;
-    /// Beside `PENDING`, and cleared with it: only the node's own value is still awaited, so its outputs are not pending
-    /// with it (spec §3.7 rule 5).
+    /// Beside `PENDING` or `FAILED`: only the node's own value is still awaited, or failed to arrive, so its outputs are
+    /// neither with it (spec §3.7 rule 5).
     pub(crate) const OWN_VALUE_ONLY: u32 = 32;
 }
 
@@ -112,11 +112,8 @@ impl VisibleState {
     #[inline]
     pub(crate) fn succeed(&self, bits: u32) {
         // A `Pending` cleared is no longer stabilized.
-        let bits: u32 = if bits & phase::PENDING != 0 {
-            bits | phase::STABILIZED_PENDING | phase::OWN_VALUE_ONLY
-        } else {
-            bits
-        };
+        let bits: u32 =
+            if bits & phase::PENDING != 0 { bits | phase::STABILIZED_PENDING | phase::OWN_VALUE_ONLY } else { bits };
         let was: u32 = self.phase();
         // No error to clear, and a failure, which comes with one, is not cleared here: the bits alone.
         if was & phase::ERRORED == 0 && bits & phase::FAILED == 0 {

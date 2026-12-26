@@ -202,11 +202,11 @@ impl NodeHandle {
         // A wait for the host-node's own value alone is not its outputs'.
         let own_only: bool = self.node.visible_state().phase() & phase::OWN_VALUE_ONLY != 0;
         match state {
-            State::Pending if !own_only => state,
-            State::Ready | State::Pending if output.latest().failure().is_some() => State::Failed,
-            State::Ready | State::Pending if output.latest().is_awaiting() || !output.is_emitted() => State::Pending,
-            State::Pending => State::Ready,
-            _ => state,
+            State::Pending | State::Failed if !own_only => state,
+            State::Ghost => state,
+            _ if output.latest().failure().is_some() => State::Failed,
+            _ if output.latest().is_awaiting() || !output.is_emitted() => State::Pending,
+            _ => State::Ready,
         }
     }
 
@@ -217,8 +217,10 @@ impl NodeHandle {
 
     /// The node's stabilized error, an output's its host-node's (spec §3.4, §3.7 rule 5).
     pub(crate) fn error(&self) -> Option<Arc<Failure>> {
-        let own = || -> Option<Arc<Failure>> { self.output()?.latest().failure() };
-        self.node.visible_state().stabilized_error().or_else(own)
+        let error: Option<Arc<Failure>> = self.node.visible_state().stabilized_error();
+        let Some(output) = self.output() else { return error };
+        let own_only: bool = self.node.visible_state().phase() & phase::OWN_VALUE_ONLY != 0;
+        error.filter(|_: &Arc<Failure>| !own_only).or_else(|| output.latest().failure())
     }
 }
 

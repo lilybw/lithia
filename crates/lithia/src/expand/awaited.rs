@@ -480,11 +480,7 @@ impl AllThere {
     }
 
     /// What the node's own value starts with, given no `init`: what `start` says.
-    pub fn __lithia_start<K>(
-        self,
-        _out: OutputIndex<K>,
-        start: impl FnOnce() -> OwnValueStart<K>,
-    ) -> OwnValueStart<K> {
+    pub fn __lithia_start<K>(self, _out: OutputIndex<K>, start: impl FnOnce() -> OwnValueStart<K>) -> OwnValueStart<K> {
         start()
     }
 
@@ -526,11 +522,7 @@ impl SomeAwaited {
     }
 
     /// What the node's own value starts with, given no `init`: its type's default (spec §4.4).
-    pub fn __lithia_start<K>(
-        self,
-        _out: OutputIndex<K>,
-        _start: impl FnOnce() -> OwnValueStart<K>,
-    ) -> OwnValueStart<K>
+    pub fn __lithia_start<K>(self, _out: OutputIndex<K>, _start: impl FnOnce() -> OwnValueStart<K>) -> OwnValueStart<K>
     where
         NoInit: InitFor<K>,
     {

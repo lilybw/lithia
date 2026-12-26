@@ -95,11 +95,7 @@ pub(super) fn returned_kind(held: bool) -> TokenStream {
 
 impl<'a> LowerEmit<'a> {
     /// Lowers the emits of a body, to `outputs` and the node's own value, whose type is known if `held`.
-    pub(super) fn new(
-        outputs: &'a [OutputSpec],
-        held: bool,
-        no_node: Option<&'static str>,
-    ) -> LowerEmit<'a> {
+    pub(super) fn new(outputs: &'a [OutputSpec], held: bool, no_node: Option<&'static str>) -> LowerEmit<'a> {
         let mut typed: HashSet<String> = outputs
             .iter()
             .enumerate()
@@ -664,9 +660,7 @@ fn source_block(
     let stmts: &[syn::Stmt] = &body.stmts;
     let out: Ident = node_token();
     let end: TokenStream = match scan.node {
-        true => {
-            returned_value_end(&written, &quote!(__lithia_returned.__lithia_target(&__lithia_body, #out)))
-        }
+        true => returned_value_end(&written, &quote!(__lithia_returned.__lithia_target(&__lithia_body, #out))),
         // What it returns is its node's value (spec §3.6).
         false => quote!(#lithia::__private::EndsWithItem),
     };

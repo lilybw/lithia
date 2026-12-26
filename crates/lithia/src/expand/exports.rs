@@ -17,8 +17,8 @@ pub use crate::engine::graph::ids::NodeId;
 pub use crate::engine::graph::keyed::{CapturedComparisonInputs, KeyedChangeDetector};
 pub use crate::engine::run::emit::{RunOfBody, run_of_this_body};
 pub use crate::expand::awaited::{
-    AllThere, EmitAwaits, EmittedCandidate, EmittedViaAwait, EmittedViaCall, EmittedViaCallAwait, EmittedViaSameType,
-    EmittedViaValue, EmitsValue, ReturnedCandidate, ReturnedViaAwait, ReturnedViaSameType, ReturnedViaValue,
+    AllThere, EmitAwaits, EmitsValue, EmittedCandidate, EmittedViaAwait, EmittedViaCall, EmittedViaCallAwait,
+    EmittedViaSameType, EmittedViaValue, ReturnedCandidate, ReturnedViaAwait, ReturnedViaSameType, ReturnedViaValue,
     ReturnsValue, SomeAwaited, chroma_of, emit_value, source_block,
 };
 pub use crate::expand::capture::{Captured, Capturing, ReadOnly};
@@ -26,7 +26,7 @@ pub use crate::expand::create::{derived, derived_async, move_dep, node_handle_of
 pub use crate::expand::emitting::{
     EndsWithAnotherType, EndsWithItem, EndsWithNothing, IsNodesValue, LastItem, OwnValueStart, ReturnedValueTarget,
     ReturnedValueViaAnotherType, ReturnedValueViaItem, ReturnedValueViaNothing, ReturnsNothing, block_returned,
-    source_async_emitting, source_host_emitting,
+    source_async_emitting,
 };
 pub use crate::expand::entry::{HasTestUtil, MethodResolutionStartPaused, entry, entry_test};
 pub use crate::expand::hosts::{

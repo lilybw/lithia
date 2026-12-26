@@ -631,8 +631,8 @@ MUTATIONS: list[Mutation] = [
     Mutation(
         "P10", "A run's start clearing the error, so a node rerunning after a failure is `Pending` with none (spec §3.4)",
         "crates/lithia/src/engine/graph/visible_state.rs",
-        "    pub(crate) fn begin_run(&self) {\n        self.transition(phase::PENDING, phase::FAILED);\n",
-        "    pub(crate) fn begin_run(&self) {\n        self.transition(phase::PENDING, phase::FAILED);\n        self.succeed(0);\n",
+        "    pub(crate) fn begin_run(&self) {\n        self.transition(phase::PENDING, phase::FAILED | phase::OWN_VALUE_ONLY);\n",
+        "    pub(crate) fn begin_run(&self) {\n        self.transition(phase::PENDING, phase::FAILED | phase::OWN_VALUE_ONLY);\n        self.succeed(0);\n",
         "edge", "the_error_is_kept_while_a_rerun_is_pending_and_cleared_by_its_success",
     ),
     Mutation(
@@ -769,8 +769,8 @@ MUTATIONS: list[Mutation] = [
         "P24", "A `Pending` an item cleared still stabilized, so a later synchronous run's passing `Pending` is "
         "stabilized (spec §7.6)",
         "crates/lithia/src/engine/graph/visible_state.rs",
-        "        let bits: u32 = if bits & phase::PENDING != 0 { bits | phase::STABILIZED_PENDING } else { bits };\n",
-        "        let bits: u32 = bits;\n",
+        "{ bits | phase::STABILIZED_PENDING | phase::OWN_VALUE_ONLY }",
+        "{ bits | phase::OWN_VALUE_ONLY }",
         "lib", "what_a_node_stabilizes_follows_its_phase_alone",
     ),
     Mutation(
@@ -1502,17 +1502,11 @@ MUTATIONS: list[Mutation] = [
         "edge", "a_source_host_node_is_created_inside_closures_that_may_not_write",
     ),
     Mutation(
-        "E13", "An emit comparing each output as it lands, so a comparator that panics leaves the ones before it landed "
-        "(spec §3.7 rule 2)",
-        "crates/lithia/src/engine/graph/outputs.rs",
-        "outputs[emit.index as usize].differs_any(&emit.value)).collect()\n",
-        "(emit.index as usize) < outputs.len()).collect()\n",
-        "edge", "an_emit_whose_second_comparison_panics_lands_none_of_its_outputs",
-        more=((
-            "    for (emit, differs) in emits.drain(..).zip(differs) {\n        if differs {\n",
-            "    for (emit, differs) in emits.drain(..).zip(differs) {\n"
-            "        if differs && outputs[emit.index as usize].differs_any(&emit.value) {\n",
-        ),),
+        "E13", "A value awaited landing though what it was handed to has been written since (spec §3.6)",
+        "crates/lithia/src/engine/graph/awaited.rs",
+        "        self.writes.load(Ordering::SeqCst) == write.0\n",
+        "        self.writes.load(Ordering::SeqCst) >= write.0\n",
+        "edge", "a_write_from_outside_drops_what_that_output_awaits_and_no_other",
     ),
     Mutation(
         "E10", "Input that waits for a run that took over superseding it before the poll that emitted has released, so "
@@ -1611,26 +1605,12 @@ MUTATIONS: list[Mutation] = [
         "macro", "expansions_match_their_snapshots",
     ),
     Mutation(
-        "O9", "An emit landing its outputs before it compares the node's own value, so a comparator that panics leaves "
-        "them landed alone (spec §3.7 rule 2)",
+        "O9", "The failure of a value an output awaits taken for its body's, so it fails every output (spec §3.7 rule 5)",
         "crates/lithia/src/engine/run/emit.rs",
-        "            let own: Option<Comparison> = own\n"
-        "                .as_ref()\n"
-        "                .zip(equals.as_ref())\n"
-        "                .map(|(value, equals): (&AnyValue, &RunComparator)| node.compare_own(value, equals));\n"
-        "            (own, compare_together(node.outputs(), emits))\n",
-        "            let _ = own;\n"
-        "            (None, compare_together(node.outputs(), emits))\n",
-        "edge", "an_emit_whose_comparison_panics_lands_neither_the_nodes_value_nor_an_output",
-        more=((
-            "            let landed: LandedOutputs = land_outputs(node.as_node(), emits, differs, &mut left);\n",
-            "            let landed: LandedOutputs = land_outputs(node.as_node(), emits, differs, &mut left);\n"
-            "            let comparison: Option<Comparison> = comparison.or_else(|| {\n"
-            "                own.as_ref()\n"
-            "                    .zip(equals.as_ref())\n"
-            "                    .map(|(value, equals): (&AnyValue, &RunComparator)| node.compare_own(value, equals))\n"
-            "            });\n",
-        ),),
+        "            (Err(panic), HandedTo::Output(..)) => {\n",
+        "            (Err(panic), HandedTo::Output(..)) => resume_unwind(panic),\n"
+        "            (Err(panic), HandedTo::Output(..)) => {\n",
+        "edge", "a_value_that_fails_to_arrive_fails_its_output_alone",
     ),
     Mutation(
         "O10", "A change waking its streams under the lock of their sender, which a waker that makes a stream or "

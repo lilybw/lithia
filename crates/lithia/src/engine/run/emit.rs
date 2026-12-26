@@ -141,7 +141,10 @@ impl HandedValue {
                 self.latest().fail(self.write, Failure::new(panic_message(&*panic), *body.site));
                 show_state_of_an_output();
             }
-            (Err(panic), _) => return Err(panic),
+            (Err(panic), _) => {
+                self.latest().fail(self.write, Failure::new(panic_message(&*panic), *body.site));
+                return Err(panic);
+            }
         }
         Ok(Poll::Ready(()))
     }
@@ -157,8 +160,9 @@ impl Drop for HandedValue {
 #[derive(Default)]
 pub(crate) struct HandedValues {
     values: Vec<HandedValue>,
-    /// The panic of the node's own value, which ends the run once it awaits nothing more.
-    panicked: Option<PanicPayload>,
+    /// The panic of the node's own value, by its write, which fails the run once it awaits nothing more, unless the value
+    /// was written since.
+    panicked: Option<(WriteCount, PanicPayload)>,
 }
 
 impl HandedValues {
@@ -178,12 +182,11 @@ impl HandedValues {
 
     /// Goes on in the run polled here with what the call that made the node left.
     pub(crate) fn go_on_in_run(&mut self) {
-        let run: Option<Arc<RunControl>> = TARGETS.with(|targets: &RefCell<Vec<DirectedEmits>>| {
-            match &targets.borrow().last()?.target {
+        let run: Option<Arc<RunControl>> =
+            TARGETS.with(|targets: &RefCell<Vec<DirectedEmits>>| match &targets.borrow().last()?.target {
                 EmitTarget::Run { run, .. } => Some(run.clone()),
                 EmitTarget::Creation { .. } => None,
-            }
-        });
+            });
         if let Some(run) = run {
             self.values = self.values.drain(..).map(|value: HandedValue| value.in_run(&run)).collect();
         }
@@ -206,7 +209,7 @@ impl HandedValues {
                 match value.poll(body, cx) {
                     Ok(Poll::Ready(())) => {}
                     Ok(Poll::Pending) => waiting.push(value),
-                    Err(panic) => self.panicked = Some(panic),
+                    Err(panic) => self.panicked = Some((value.write, panic)),
                 }
             }
             self.values = waiting;
@@ -218,28 +221,41 @@ impl HandedValues {
             return Poll::Pending;
         }
         match self.panicked.take() {
-            Some(panic) => resume_unwind(panic),
-            None => Poll::Ready(()),
+            Some((write, panic)) if own_value_is_still(write) => resume_unwind(panic),
+            _ => Poll::Ready(()),
         }
     }
+}
+
+/// Whether `write` is still the latest of its node's own value by the run polled here.
+fn own_value_is_still(write: WriteCount) -> bool {
+    TARGETS.with(|targets: &RefCell<Vec<DirectedEmits>>| {
+        targets.borrow().last().is_some_and(|body: &DirectedEmits| match &body.target {
+            EmitTarget::Run { run, .. } => run.own_value.is_latest(write),
+            EmitTarget::Creation { .. } => false,
+        })
+    })
 }
 
 /// The values the body polled or called here has handed over since they were last taken.
 pub(crate) fn handed_over() -> Vec<HandedValue> {
     TARGETS.with(|targets: &RefCell<Vec<DirectedEmits>>| {
-        targets.borrow_mut().last_mut().map(|body: &mut DirectedEmits| std::mem::take(&mut body.handed)).unwrap_or_default()
+        targets
+            .borrow_mut()
+            .last_mut()
+            .map(|body: &mut DirectedEmits| std::mem::take(&mut body.handed))
+            .unwrap_or_default()
     })
 }
 
 /// Moves the state stamp of the node whose run is polled here, whose readers read an output's state too, and wakes its
 /// streams: an output began to await a value, or failed (spec §7.6).
 fn show_state_of_an_output() {
-    let run: Option<(NodeRef, Arc<RunControl>)> = TARGETS.with(|targets: &RefCell<Vec<DirectedEmits>>| {
-        match &targets.borrow().last()?.target {
+    let run: Option<(NodeRef, Arc<RunControl>)> =
+        TARGETS.with(|targets: &RefCell<Vec<DirectedEmits>>| match &targets.borrow().last()?.target {
             EmitTarget::Run { node, run, .. } => Some((node.clone(), run.clone())),
             EmitTarget::Creation { .. } => None,
-        }
-    });
+        });
     if let Some((node, run)) = run {
         let stamp: Stamp = next_stamp();
         node.visible_state().stamps.set_state_or_error(SubNode::STATE, stamp);
@@ -253,8 +269,7 @@ fn show_state_of_an_output() {
 /// the body goes on; what it still awaited there is dropped (spec §3.6).
 #[track_caller]
 pub(crate) fn hand(written_in: RunOfBody, index: Option<u32>, value: ValueOnceThere) {
-    let (target, outside): (EmitTarget, u32) = directed(written_in, false);
-    crate::engine::context::assert_no_closure_since(outside, "`emit`");
+    let target: EmitTarget = directed(written_in, false);
     let output = |outputs: &[Arc<dyn AnyOutput>], index: u32| -> HandedTo {
         HandedTo::Output(index, outputs[index as usize].clone())
     };
@@ -287,9 +302,9 @@ pub(crate) fn hand(written_in: RunOfBody, index: Option<u32>, value: ValueOnceTh
     });
 }
 
-/// Where the emits of the run `written_in` go, and the closures entered around its body; panics unless it is polled here.
+/// Where the emits of the run `written_in` go; panics unless it is polled here, outside every closure that may not write.
 #[track_caller]
-fn directed(written_in: RunOfBody, emits: bool) -> (EmitTarget, u32) {
+fn directed(written_in: RunOfBody, emits: bool) -> EmitTarget {
     let directed: Result<(EmitTarget, u32), Option<RunOfBody>> =
         TARGETS.with(|targets: &RefCell<Vec<DirectedEmits>>| match targets.borrow_mut().last_mut() {
             Some(body) if body.run.is(written_in) => {
@@ -298,10 +313,14 @@ fn directed(written_in: RunOfBody, emits: bool) -> (EmitTarget, u32) {
             }
             polled => Err(polled.map(|body: &mut DirectedEmits| body.run)),
         });
-    match directed {
+    let (target, outside): (EmitTarget, u32) = match directed {
         Ok(directed) => directed,
         Err(polled) => refuse_carried(written_in, polled),
-    }
+    };
+    // An emit takes its node's write lock, as a write does, so a closure its body entered may not emit; one the
+    // node was made in may, as its creation run takes no lock (spec §6.1).
+    crate::engine::context::assert_no_closure_since(outside, "`emit`");
+    target
 }
 
 crate::engine::sync::thread_local! {
@@ -334,8 +353,13 @@ impl EmitCollector {
     }
 
     fn enter(run: RunOfBody, target: EmitTarget) -> EmitCollector {
-        let entered: DirectedEmits =
-            DirectedEmits { run, target, closures: crate::engine::context::closure_depth(), emitted: false, handed: Vec::new() };
+        let entered: DirectedEmits = DirectedEmits {
+            run,
+            target,
+            closures: crate::engine::context::closure_depth(),
+            emitted: false,
+            handed: Vec::new(),
+        };
         TARGETS.with(|targets: &RefCell<Vec<DirectedEmits>>| targets.borrow_mut().push(entered));
         EmitCollector(PhantomData)
     }
@@ -401,10 +425,7 @@ fn refuse_carried(written_in: RunOfBody, polled: Option<RunOfBody>) -> ! {
 /// here: a write, visible at once, refused once that run is superseded (spec §3.6, §3.7 rule 2, §6.1).
 #[track_caller]
 pub(crate) fn emit(written_in: RunOfBody, own: Option<AnyValue>, mut emits: Emits) {
-    let (target, outside): (EmitTarget, u32) = directed(written_in, true);
-    // An emit takes its node's write lock, as a write does, so a closure its body entered may not emit; one the
-    // node was made in may, as its creation run takes no lock (spec §6.1).
-    crate::engine::context::assert_no_closure_since(outside, "`emit`");
+    let target: EmitTarget = directed(written_in, true);
     match target {
         EmitTarget::Run { node, run, own_value } => {
             debug_assert!(own.is_none() || own_value.is_some(), "lithia: a body emits its node's value, undeclared");
@@ -594,4 +615,15 @@ pub(crate) fn returned<K: NodeValue>(
         Some(false) => {}
     }
     displaced.release(node.identity().runtime());
+}
+
+#[cfg(all(test, target_pointer_width = "64", not(lithia_loom)))]
+mod tests {
+    use super::HandedValue;
+    use crate::engine::graph::awaited::LatestWrite;
+
+    #[test]
+    fn an_awaited_value_takes_six_words_beside_its_future_and_what_it_is_for_five() {
+        assert_eq!((size_of::<HandedValue>(), size_of::<LatestWrite>()), (48, 40));
+    }
 }

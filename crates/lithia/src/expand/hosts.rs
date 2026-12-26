@@ -162,8 +162,10 @@ where
     F: Future<Output = K> + Send + 'static,
     O: FnOnce() -> Vec<OutputDecl>,
 {
-    let code: BodyCode<K> =
-        BodyCode::Once { block: crate::expand::create::leased(captured, awaiting_handed(returned_last(block))), emits_node: true };
+    let code: BodyCode<K> = BodyCode::Once {
+        block: crate::expand::create::leased(captured, awaiting_handed(returned_last(block))),
+        emits_node: true,
+    };
     let outputs: OutputCells = outputs_of(outputs());
     source_node::<K, chroma::Async, NamedOutputs, BodyAndValue<K>, Key>(
         site,

@@ -16,13 +16,18 @@ pub(crate) struct WriteCount(u64);
 
 /// The writes one output, or one run's own value, has taken, and what the latest of them still awaits or failed with. A
 /// later write, from the body or from outside, makes both the earlier write's, which no longer counts.
-#[derive(Default)]
 pub(crate) struct LatestWrite {
     writes: AtomicU64,
     /// The write whose value is awaited; none, 0, or an earlier one where nothing is.
     awaited: AtomicU64,
     /// The write whose value failed to arrive, with why.
     failed: Mutex<Option<(WriteCount, Arc<Failure>)>>,
+}
+
+impl Default for LatestWrite {
+    fn default() -> LatestWrite {
+        LatestWrite { writes: AtomicU64::new(0), awaited: AtomicU64::new(0), failed: Mutex::new(None) }
+    }
 }
 
 impl LatestWrite {

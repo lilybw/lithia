@@ -152,7 +152,12 @@ async fn a_write_stops_what_a_node_awaits() {
     let gate: Arc<Notify> = Arc::new(Notify::new());
     let opened: Arc<Notify> = gate.clone();
     let node: SourceHandle<u32> = node!({
-        emit { node: async move { opened.notified().await; 2 } };
+        emit {
+            node: async move {
+                opened.notified().await;
+                2
+            },
+        };
     });
     lithia::flush().await;
     node.set(9);
@@ -453,4 +458,61 @@ async fn a_write_to_a_host_nodes_own_value_stops_what_its_outputs_await() {
     open.notify_one();
     settled(&host).await;
     assert_eq!((*host.a.get(), *host.there.get()), (0, 5), "a write to a source node is a run, which ends the block's");
+}
+
+#[lithia::test]
+async fn readers_of_an_output_run_as_its_value_arrives_and_as_its_state_changes() {
+    let n: SourceHandle<u32> = node!(1);
+    let gates: Arc<Vec<Notify>> = Arc::new((0..3).map(|_: u32| Notify::new()).collect());
+    let host = node!(|n| (slow: u32, quick: u32) {
+        let (n, gates): (u32, Arc<Vec<Notify>>) = (*n.get(), Arc::clone(gates));
+        emit { slow: async move { gates[n as usize].notified().await; 7 }, quick: n };
+    });
+    let values: Arc<Mutex<Vec<u32>>> = Arc::default();
+    let states: Arc<Mutex<Vec<State>>> = Arc::default();
+    let _value: DerivedHandle<()> = node!(|host.slow as slow| values.lock().unwrap().push(*slow.get()));
+    let _state: DerivedHandle<()> = node!(|host.slow.node.state() as state| states.lock().unwrap().push(*state.get()));
+    until(|| *host.quick.get() == 1).await;
+    lithia::flush().await;
+    gates[1].notify_one();
+    until(|| values.lock().unwrap().contains(&7)).await;
+    until(|| states.lock().unwrap().last() == Some(&State::Ready)).await;
+    // Awaited anew, it is `Pending` with the value it had, and an equal one ends that too.
+    n.set(2);
+    until(|| states.lock().unwrap().last() == Some(&State::Pending)).await;
+    assert_eq!(*host.slow.get(), 7);
+    gates[2].notify_one();
+    until(|| states.lock().unwrap().last() == Some(&State::Ready)).await;
+    lithia::flush().await;
+    assert_eq!(
+        values.lock().unwrap().iter().filter(|value: &&u32| **value == 7).count(),
+        1,
+        "an equal value reruns none"
+    );
+}
+
+#[lithia::test]
+async fn an_equal_write_from_outside_ends_an_outputs_wait() {
+    let (_open, a) = gated(1);
+    let host = node!((a: u32) { emit { a: 0 }; emit { a: a }; });
+    let states: Arc<Mutex<Vec<State>>> = Arc::default();
+    let _state: DerivedHandle<()> = node!(|host.a.node.state() as state| states.lock().unwrap().push(*state.get()));
+    until(|| states.lock().unwrap().last() == Some(&State::Pending)).await;
+    host.a.set(0);
+    assert_eq!(state(&host.a), State::Ready);
+    until(|| states.lock().unwrap().last() == Some(&State::Ready)).await;
+}
+
+#[lithia::test]
+async fn a_nodes_own_failed_load_leaves_its_outputs() {
+    let (open, slow) = gated(4);
+    let host = node!((slow: u32, there: u32) {
+        emit { node: async { if std::hint::black_box(true) { panic!("no value") } else { 1u32 } }, slow: slow, there: 5 };
+    });
+    lithia::flush().await;
+    assert_eq!((state(&host.slow), state(&host.there)), (State::Pending, State::Ready));
+    open.notify_one();
+    until(|| *host.slow.get() == 4).await;
+    until(|| *host.node.state().get() == State::Failed).await;
+    assert_eq!((state(&host.slow), state(&host.there)), (State::Ready, State::Ready));
 }

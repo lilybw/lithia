@@ -225,6 +225,10 @@ pub(crate) fn after_poll(
             && guard.run_slot().is_some_and(|slot: &RunSlot| slot.id == control.id());
         if current {
             node.visible_state().fail(Failure::new(message.clone(), *node.identity().site));
+            if control.awaited_own_value_failed() {
+                // Its body ran to its end, so its outputs have what it wrote them (spec §3.7 rule 5).
+                node.visible_state().transition(phase::OWN_VALUE_ONLY, 0);
+            }
             failed = true;
         }
     }

@@ -168,6 +168,11 @@ impl RunControl {
         self.cancelled.store(true, Ordering::SeqCst);
     }
 
+    /// Whether the node's own value was awaited last, and failed to arrive.
+    pub(crate) fn awaited_own_value_failed(&self) -> bool {
+        self.own_value.failure().is_some()
+    }
+
     #[inline]
     pub(crate) fn is_cancelled(&self) -> bool {
         self.cancelled.load(Ordering::SeqCst)
