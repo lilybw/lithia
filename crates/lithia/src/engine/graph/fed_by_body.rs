@@ -86,7 +86,8 @@ impl dyn AnyNode {
     /// outputs that failed with it (spec §9.2).
     pub(crate) fn parents_recovered(&self) {
         let failure: Option<Arc<Failure>> = self.visible_state().error();
-        for visible in self.every_visible_state().filter(|visible: &&VisibleState| is_same(&visible.error(), &failure)) {
+        for visible in self.every_visible_state().filter(|visible: &&VisibleState| is_same(&visible.error(), &failure))
+        {
             visible.succeed(phase::FAILED);
         }
     }

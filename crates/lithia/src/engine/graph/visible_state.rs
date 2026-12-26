@@ -111,7 +111,7 @@ impl VisibleState {
             self.begin_run();
             return;
         }
-        // Beside a load that lands: one of an earlier run leaves the wait for this one (`load_landed`).
+        // Beside a load that lands: one of an earlier run leaves the wait for this one (`load_ended`).
         let _awaited: MutexGuard<'_, AwaitedLoadsSlot> = self.awaited.lock();
         self.begin_run();
     }
@@ -146,26 +146,27 @@ impl VisibleState {
         DroppedLoads::of(awaited.take())
     }
 
-    /// The load under way has landed, or ended without a value, under its node's write lock: a success, which ends the
-    /// wait unless a later write is to come, from `current_run` or from the load that waited, whose task to start this
-    /// returns.
-    pub(crate) fn load_landed(&self, current_run: impl FnOnce() -> RunId) -> Option<Box<LoadTask>> {
+    /// `load` has ended, under its node's write lock: a success, which clears the error, or `failure`, with which the node
+    /// fails, keeping its value (spec §9.1). It ends the wait, unless a later write is to come, from `current_run` or from
+    /// the load that waited, whose task to start this returns. None if the load was dropped meanwhile: nothing it gives
+    /// lands.
+    pub(crate) fn load_ended(
+        &self,
+        load: &Arc<Load>,
+        failure: Option<Failure>,
+        current_run: impl FnOnce() -> RunId,
+    ) -> Option<Option<Box<LoadTask>>> {
         let mut awaited: MutexGuard<'_, AwaitedLoadsSlot> = self.awaited.lock();
-        let waits_on: bool = VisibleState::waits_on(&awaited, current_run);
-        self.succeed(if waits_on { 0 } else { phase::PENDING | phase::FAILED });
-        AwaitedLoads::under_way_ended(&mut awaited)
-    }
-
-    /// The load under way has failed, and the node with it, keeping its value, unless it waits on, as `load_landed` says;
-    /// the error is the node's either way (spec §9.1).
-    pub(crate) fn load_failed(&self, failure: Failure, current_run: impl FnOnce() -> RunId) -> Option<Box<LoadTask>> {
-        let mut awaited: MutexGuard<'_, AwaitedLoadsSlot> = self.awaited.lock();
-        if VisibleState::waits_on(&awaited, current_run) {
-            self.set_error(failure.into(), 0, 0);
-        } else {
-            self.fail(failure);
+        if !awaited.as_deref().is_some_and(|awaited: &AwaitedLoads| awaited.is_under_way(load)) {
+            return None;
         }
-        AwaitedLoads::under_way_ended(&mut awaited)
+        let waits_on: bool = VisibleState::waits_on(&awaited, current_run);
+        match failure {
+            Some(failure) if waits_on => self.set_error(failure.into(), 0, 0),
+            Some(failure) => self.fail(failure),
+            None => self.succeed(if waits_on { 0 } else { phase::PENDING | phase::FAILED }),
+        }
+        Some(AwaitedLoads::under_way_ended(&mut awaited))
     }
 
     /// Whether a write later than the load under way is to come: from the load that waits for it, or from the run after
@@ -200,9 +201,9 @@ impl VisibleState {
     /// Lets go of the loads that runs of the body emitted for the node; its phase is the caller's to change.
     pub(crate) fn drop_loads_of_the_body(&self) -> DroppedLoads {
         let mut awaited: MutexGuard<'_, AwaitedLoadsSlot> = self.awaited.lock();
-        let from_outside: bool = awaited.as_deref().is_some_and(|awaited: &AwaitedLoads| {
-            awaited.owner_of_the_latest() == LoadOwner::Outside
-        });
+        let from_outside: bool = awaited
+            .as_deref()
+            .is_some_and(|awaited: &AwaitedLoads| awaited.owner_of_the_latest() == LoadOwner::Outside);
         if from_outside { DroppedLoads::default() } else { DroppedLoads::of(awaited.take()) }
     }
 

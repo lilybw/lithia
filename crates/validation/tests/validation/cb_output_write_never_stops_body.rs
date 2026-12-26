@@ -29,6 +29,7 @@ async fn case_cb_a_write_to_an_output_never_stops_the_body() {
     });
     tx.send(4).unwrap();
     until(&meter.level, 4).await;
+    until(&meter.peak, 4).await; // each name of an emit is a write of its own
     assert_eq!((*meter.level.get(), *meter.peak.get()), (4, 4));
     meter.level.set(1); // written from outside: the body keeps running
     lithia::flush().await;
@@ -39,6 +40,7 @@ async fn case_cb_a_write_to_an_output_never_stops_the_body() {
     assert_eq!(*meter.level.get(), 2);
     tx.send(6).unwrap(); // the body's next emit replaces the written value
     until(&meter.level, 6).await;
+    until(&meter.peak, 6).await;
     assert_eq!((*meter.level.get(), *meter.peak.get()), (6, 6));
     let created = node!((x { init: 0u32 }) { emit { x: 1 } });
     created.x.set(5); // the creation run published before node! returned: the write replaces its emit

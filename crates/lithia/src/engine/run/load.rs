@@ -175,7 +175,8 @@ impl LoadTask {
     /// Fails the node the load is for with a panic's `message`, if it still awaits the load.
     fn fail(&self, node: &NodeRef, message: String) -> Option<Written> {
         let site: &'static crate::Site = node.identity().site;
-        let failed: Option<Written> = self.write().fails(node.as_node(), Failure::new(message.clone(), *site));
+        let failed: Option<Written> =
+            self.write().ends_without_value(node.as_node(), Some(Failure::new(message.clone(), *site)));
         if failed.is_some() {
             diag::run_panicked(site, &message);
         }
@@ -184,7 +185,7 @@ impl LoadTask {
 
     /// Lands `value`, or ends the wait where the load gave none.
     fn land(&self, node: &NodeRef, value: Option<AnyValue>) -> Option<Written> {
-        let Some(value) = value else { return self.write().ends_without_value(node.as_node()) };
+        let Some(value) = value else { return self.write().ends_without_value(node.as_node(), None) };
         // The value's comparator is the user's code, whose panic fails the node as the load's own does.
         match catch_unwind(AssertUnwindSafe(|| write_value(node, &self.write(), value, None))) {
             Ok(written) => written,

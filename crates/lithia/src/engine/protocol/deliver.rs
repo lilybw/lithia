@@ -373,11 +373,7 @@ pub(crate) fn deliver_children(
 /// Delivers what a load wrote, and the item it gave its node, `own`, if a body emitted it, as one child window for each
 /// it was made in, with the writers of the chain it was made on; one made outside every run opens a window of its own
 /// (spec §7.3 item 3, §7.4).
-pub(crate) fn deliver_for_load(
-    origin: &LoadOrigin,
-    batch: Batch,
-    own: Option<OwnItem<'_>>,
-) -> PropagationWindowTokens {
+pub(crate) fn deliver_for_load(origin: &LoadOrigin, batch: Batch, own: Option<OwnItem<'_>>) -> PropagationWindowTokens {
     if origin.windows.is_empty() {
         return deliver_returning_guard_token(batch, &origin.scope);
     }

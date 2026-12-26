@@ -849,9 +849,13 @@ async fn a_loop_through_an_emitted_load_is_cut_as_one_through_an_await() {
         let a: SourceHandle<u32> = node!(1);
         let runs: Arc<AtomicU32> = Arc::default();
         let next: DerivedHandle<u32> = if load {
-            node!(|a| { emit { node: doubled(*a.get()) }; })
+            node!(|a| {
+                emit { node: doubled(*a.get()) };
+            })
         } else {
-            node!(async |a| { emit { node: doubled(*a.get()).await }; })
+            node!(async |a| {
+                emit { node: doubled(*a.get()).await };
+            })
         };
         let to_a: Setter<u32> = a.setter();
         let writer: DerivedHandle<()> = node!(|next| {

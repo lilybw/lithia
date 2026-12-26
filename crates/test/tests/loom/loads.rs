@@ -1,9 +1,9 @@
 // SPDX-FileCopyrightText: 2026 lithia Authors
 // SPDX-License-Identifier: MPL-2.0
 
-//! Loads met by all that moves them: a value that arrives against a write from outside, a later load, a rerun and a
-//! disposal, the start of a block that ran in the call which made its node, and the end of a run with its last load
-//! (spec §3.6, §3.7 rules 4 and 5, §7.3 item 4). A load moved by a keyed refresh is in `keyed`.
+//! Loads met by all that moves them: a value that arrives against a write from outside, a later load, a rerun, a failing
+//! parent and a disposal, the start of a block that ran in the call which made its node, and the load that waits for
+//! another (spec §3.6, §3.7 rules 4 and 5, §8, §9.2). A load moved by a keyed refresh is in `keyed`.
 
 use super::*;
 use std::sync::Mutex as StdMutex;
@@ -92,17 +92,18 @@ fn a_later_load_from_outside_stands_over_one_that_arrives_meanwhile() {
     });
 }
 
-/// The input changes as the load of the run before is first polled, which never gives a value: the load is dropped, the
-/// run ends, and the next lands its own.
+/// The input changes as the load of the run before is first polled, which never gives a value: the load is dropped, its
+/// future with it, and the next lands its own.
 #[test]
 fn a_rerun_drops_a_load_as_it_is_first_polled() {
     check(|| {
         let scope: ModelScope = ModelScope::new();
+        let dropped: std::sync::Arc<StdMutex<u32>> = Default::default();
         let (n, a): (SourceHandle<u32>, DerivedHandle<u32>) = scope.batch(|| {
             let n: SourceHandle<u32> = node!(1);
             let host = node!(|n| (a: u32) {
-                let n: u32 = *n.get();
-                emit { a: async move { if n == 1 { std::future::pending::<()>().await; } n } };
+                let (n, held): (u32, NotesDrop) = (*n.get(), NotesDrop(std::sync::Arc::clone(dropped)));
+                emit { a: async move { let _held: NotesDrop = held; if n == 1 { std::future::pending::<()>().await; } n } };
             });
             (n, host.a.clone())
         });
@@ -113,6 +114,91 @@ fn a_rerun_drops_a_load_as_it_is_first_polled() {
         scope.flush();
         scope.settle(&a);
         assert_eq!((*a.get(), *a.node.state().get()), (2, State::Ready));
+        assert_eq!(*dropped.lock().unwrap(), 2, "a dropped load was left waiting");
+    });
+}
+
+/// A load that took over from a dropped one lands on another thread as the next run hands its own over, which waits for
+/// it: that one starts all the same, wherever it stood as the first landed.
+#[test]
+fn the_load_that_waits_starts_once_the_one_let_land_has_landed() {
+    check(|| {
+        let scope: ModelScope = ModelScope::new();
+        let (n, a): (SourceHandle<u32>, DerivedHandle<u32>) = scope.batch(|| {
+            let n: SourceHandle<u32> = node!(1);
+            let host = node!(|n| (a: u32) {
+                let n: u32 = *n.get();
+                emit { a: async move {
+                    match n {
+                        1 => std::future::pending().await,
+                        2 => later(2).await,
+                        _ => n,
+                    }
+                } };
+            });
+            (n, host.a.clone())
+        });
+        // The first run and its load, then the second, which drops that, and the first poll of its own load.
+        while model::run_one() {}
+        scope.batch(|| n.set(2));
+        assert!(model::run_one(), "the second run");
+        for _ in 0..2 {
+            let _: bool = model::run_one();
+        }
+        let lands: loom::thread::JoinHandle<()> = worker(1);
+        scope.batch(|| n.set(3));
+        let _: bool = model::run_one();
+        lands.join().unwrap();
+        scope.settle(&a);
+        assert_eq!((*a.get(), *a.node.state().get()), (3, State::Ready));
+    });
+}
+
+/// A load lands as the next run of its body starts: the output is `Pending` for that run, which has yet to emit it.
+#[test]
+fn a_load_that_lands_as_the_next_run_starts_leaves_its_wait() {
+    check(|| {
+        let scope: ModelScope = ModelScope::new();
+        let (n, a): (SourceHandle<u32>, DerivedHandle<u32>) = scope.batch(|| {
+            let n: SourceHandle<u32> = node!(1);
+            let host = node!(async |n| (a: u32) {
+                if *n.get() == 1 {
+                    emit { a: later(7) };
+                } else {
+                    std::future::pending::<()>().await;
+                }
+            });
+            (n, host.a.clone())
+        });
+        assert!(model::run_one() && model::run_one(), "the first run, and its load's first poll");
+        let lands: loom::thread::JoinHandle<()> = worker(1);
+        scope.batch(|| n.set(2));
+        lands.join().unwrap();
+        while model::run_one() {}
+        assert_eq!((*a.get(), *a.node.state().get()), (7, State::Pending));
+    });
+}
+
+/// A load arrives as a parent fails its node, which drops it without the node's write lock: the output stays failed.
+#[test]
+fn a_load_that_arrives_as_a_parent_fails_its_node_does_not_land() {
+    check(|| {
+        let scope: ModelScope = ModelScope::new();
+        let (parent, a): (SourceHandle<u32>, DerivedHandle<u32>) = scope.batch(|| {
+            let parent: SourceHandle<u32> = node!(1);
+            let host = node!(|parent| (a: u32) { emit { a: later(*parent.get()) } }, { resilience: NONE });
+            (parent, host.a.clone())
+        });
+        assert!(model::run_one() && model::run_one(), "the first run, and its load's first poll");
+        // Its failure is delivered on this thread, as the other lands the output's load.
+        scope.batch(|| parent.load(async { 100 / std::hint::black_box(0u32) }));
+        let other: loom::thread::JoinHandle<()> = worker(1);
+        let _: bool = model::run_one();
+        other.join().unwrap();
+        while model::run_one() {}
+        scope.flush();
+        assert_eq!(*a.node.state().get(), State::Failed);
+        assert!([0, 1].contains(&*a.get()));
     });
 }
 
@@ -188,56 +274,6 @@ fn a_run_that_ends_leaves_the_pending_of_an_output_loaded_meanwhile() {
         scope.batch(|| a.set(3));
         scope.settle(&a);
         assert_eq!((*a.get(), state(&a)), (3, State::Ready));
-    });
-}
-
-/// The two loads of a run end at once, on two threads, as its input changes or not: the run ends with the last of them,
-/// whichever that is, and the next one starts.
-#[test]
-fn a_run_ends_with_the_last_of_two_loads_that_end_at_once() {
-    check(|| {
-        let scope: ModelScope = ModelScope::new();
-        let (n, a, b): (SourceHandle<u32>, DerivedHandle<u32>, DerivedHandle<u32>) = scope.batch(|| {
-            let n: SourceHandle<u32> = node!(1);
-            let host = node!(|n| (a: u32, b: u32) {
-                let n: u32 = *n.get();
-                emit { a: async move { n }, b: async move { n * 10 } };
-            });
-            (n, host.a.clone(), host.b.clone())
-        });
-        assert!(model::run_one(), "the first run");
-        let other: loom::thread::JoinHandle<()> = worker(1);
-        let _: bool = model::run_one();
-        other.join().unwrap();
-        scope.settle(&a);
-        assert_eq!((*a.get(), *b.get()), (1, 10));
-        scope.batch(|| n.set(2));
-        scope.settle(&a);
-        assert_eq!((*a.get(), *b.get()), (2, 20), "the run after it started");
-    });
-}
-
-/// A body returns as its load lands on another thread: the run ends with whichever comes last.
-#[test]
-fn a_run_ends_though_its_body_and_its_last_load_end_at_once() {
-    check(|| {
-        let scope: ModelScope = ModelScope::new();
-        let (n, a): (SourceHandle<u32>, DerivedHandle<u32>) = scope.batch(|| {
-            let n: SourceHandle<u32> = node!(1);
-            let host = node!(async |n| (a: u32) {
-                emit { a: later(*n.get()) };
-                SuspendOnce(false).await;
-            });
-            (n, host.a.clone())
-        });
-        assert!(model::run_one() && model::run_one(), "a first poll of the body, then of either");
-        let other: loom::thread::JoinHandle<()> = worker(1);
-        let _: bool = model::run_one();
-        other.join().unwrap();
-        scope.settle(&a);
-        scope.batch(|| n.set(2));
-        scope.settle(&a);
-        assert_eq!((*a.get(), *a.node.state().get()), (2, State::Ready));
     });
 }
 

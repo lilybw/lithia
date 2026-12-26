@@ -12,9 +12,7 @@ use std::sync::atomic::Ordering;
 use crate::access::sub_nodes::{SubNode, SubNodeSet};
 use crate::api::options::Equals;
 use crate::engine::graph::ids::{NodeId, RunId, Stamp, next_node_id};
-use crate::engine::graph::landing::{
-    Comparison, Displaced, DisplacedOwn, RunComparator, compare, land, stamp_version,
-};
+use crate::engine::graph::landing::{Comparison, Displaced, DisplacedOwn, RunComparator, compare, land, stamp_version};
 use crate::engine::graph::load::{DroppedLoads, Load, LoadOwner, ValueOnceThere};
 use crate::engine::graph::node::{AnyNode, NodeRef};
 use crate::engine::graph::outputs::{AnyOutput, AnyValue, OutputCells};
@@ -235,9 +233,8 @@ pub(crate) fn hand(written_in: RunOfBody, output: Option<u32>, value: ValueOnceT
     let mut awaited: bool = false;
     match directed(written_in) {
         EmitTarget::Run { node, run, .. } => {
-            let write: Write<'_> = Write { by: WrittenBy::Run(&run), output };
             let _write: MutexGuard<'_, ()> = node.scheduling().write_lock.lock();
-            write.while_it_lands(node.as_node(), &mut || {
+            node.while_run_is_current(Some(&run), &mut || {
                 let owner: LoadOwner = LoadOwner::Run(run.id());
                 dropped = node.visible_state_of(output).await_load(load.clone(), owner);
                 awaited = true;
@@ -279,68 +276,61 @@ impl Write<'_> {
     pub(crate) fn lands(&self, node: &dyn AnyNode) -> bool {
         match self.by {
             WrittenBy::Run(run) => node.is_current(run),
-            WrittenBy::Load(_) => !node.visible_state().is_ghost() && self.is_awaited(node),
+            WrittenBy::Load(load) => {
+                !node.visible_state().is_ghost() && node.visible_state_of(self.output).awaits(load)
+            }
         }
     }
 
-    /// Whether the load it comes of, if any, is under way for its node.
-    fn is_awaited(&self, node: &dyn AnyNode) -> bool {
-        match self.by {
-            WrittenBy::Run(_) => true,
-            WrittenBy::Load(load) => node.visible_state_of(self.output).awaits(load),
-        }
-    }
-
-    /// Calls `act` if it still lands, and keeps it so meanwhile; under the node's write lock.
-    fn while_it_lands(&self, node: &dyn AnyNode, act: &mut dyn FnMut()) {
+    /// Gives it its effect on the state, if it still lands, a success or `failure`, then calls `act` with that before
+    /// anything takes its place; under the node's write lock.
+    fn while_it_lands(&self, node: &dyn AnyNode, failure: Option<Failure>, act: &mut dyn FnMut(EffectOnState)) {
         let run: Option<&RunControl> = match self.by {
             WrittenBy::Run(run) => Some(run),
             WrittenBy::Load(_) => None,
         };
+        let mut failure: Option<Failure> = failure;
         node.while_run_is_current(run, &mut || {
-            if self.is_awaited(node) {
-                act();
+            if let Some(effect) = self.takes_effect(node, failure.take()) {
+                act(effect);
             }
         });
     }
 
-    /// Its value is there: the loads it drops, and the task of the load that waited for its own.
-    fn succeeds(&self, node: &dyn AnyNode) -> (DroppedLoads, Option<Box<LoadTask>>) {
+    /// Its value is there, or `failure` in its place; none where its load was dropped, which only the load's slot tells,
+    /// as a failing parent or a run's end drops one without the node's write lock.
+    fn takes_effect(&self, node: &dyn AnyNode, failure: Option<Failure>) -> Option<EffectOnState> {
         let visible: &VisibleState = node.visible_state_of(self.output);
+        let state: EndedOrBegun = if failure.is_some() { EndedOrBegun::Failure } else { ends_with_a_value(visible) };
         match self.by {
-            WrittenBy::Run(_) => (visible.value_is_there(), None),
-            WrittenBy::Load(_) => {
+            WrittenBy::Run(_) => Some(EffectOnState { state, dropped: visible.value_is_there(), next: None }),
+            WrittenBy::Load(load) => {
                 let run = || -> RunId { node.scheduling().current_run.load(Ordering::SeqCst) };
-                (DroppedLoads::default(), visible.load_landed(run))
+                let next: Option<Box<LoadTask>> = visible.load_ended(load, failure, run)?;
+                Some(EffectOnState { state, dropped: DroppedLoads::default(), next })
             }
         }
     }
 
-    /// Fails the node of a load with `failure`, if it still awaited the load (spec §9.1).
-    pub(crate) fn fails(&self, node: &dyn AnyNode, failure: Failure) -> Option<Written> {
+    /// Ends the node's wait for a load that gave no value, if it still awaited it: with `failure`, or as a run that ends
+    /// without an item (spec §3.6, §9.1).
+    pub(crate) fn ends_without_value(&self, node: &dyn AnyNode, failure: Option<Failure>) -> Option<Written> {
         let _write: MutexGuard<'_, ()> = node.scheduling().write_lock.lock();
-        let mut failure: Option<Failure> = Some(failure);
         let mut written: Option<Written> = None;
-        self.while_it_lands(node, &mut || {
-            if let Some(failure) = failure.take() {
-                let run = || -> RunId { node.scheduling().current_run.load(Ordering::SeqCst) };
-                let next: Option<Box<LoadTask>> = node.visible_state_of(self.output).load_failed(failure, run);
-                written = Some(Written { next, ..Written::of_the_state(EndedOrBegun::Failure) });
-            }
+        self.while_it_lands(node, failure, &mut |EffectOnState { state, next, .. }: EffectOnState| {
+            written = Some(Written { state, next, ..Written::default() });
         });
         written
     }
+}
 
-    /// Ends the wait for a load that gave no value, as a run that ends without an item (spec §3.6).
-    pub(crate) fn ends_without_value(&self, node: &dyn AnyNode) -> Option<Written> {
-        let _write: MutexGuard<'_, ()> = node.scheduling().write_lock.lock();
-        let mut written: Option<Written> = None;
-        self.while_it_lands(node, &mut || {
-            let ends: EndedOrBegun = ends_with_a_value(node.visible_state_of(self.output));
-            written = Some(Written { next: self.succeeds(node).1, ..Written::of_the_state(ends) });
-        });
-        written
-    }
+/// What a write does to the state of what it is for.
+struct EffectOnState {
+    state: EndedOrBegun,
+    /// The loads it drops.
+    dropped: DroppedLoads,
+    /// The task of the load that waited for its own to end.
+    next: Option<Box<LoadTask>>,
 }
 
 /// What of a node's state a write ended or began.
@@ -401,7 +391,7 @@ fn write_item<Item, Compared, Landed>(
     write: &Write<'_>,
     item: &mut Option<Item>,
     compare: impl FnOnce(&Item) -> Compared,
-    land: impl FnOnce(Item, Compared) -> Landed,
+    land: impl FnOnce(Item, Compared, EffectOnState) -> Landed,
 ) -> Option<Landed> {
     let _write: MutexGuard<'_, ()> = node.scheduling().write_lock.lock();
     if !write.lands(node) {
@@ -410,9 +400,9 @@ fn write_item<Item, Compared, Landed>(
     // Comparators are the user's code: they run with the write lock alone held.
     let mut compared_and_land = Some((compare(item.as_ref()?), land));
     let mut landed: Option<Landed> = None;
-    write.while_it_lands(node, &mut || {
+    write.while_it_lands(node, None, &mut |effect: EffectOnState| {
         if let Some((item, (compared, land))) = item.take().zip(compared_and_land.take()) {
-            landed = Some(land(item, compared));
+            landed = Some(land(item, compared, effect));
         }
     });
     landed
@@ -442,9 +432,7 @@ pub(crate) fn write_value(
                 write,
                 &mut item,
                 |value: &AnyValue| -> bool { cell.differs_any(value) },
-                |value: AnyValue, differs: bool| {
-                    let state: EndedOrBegun = ends_with_a_value(cell.visible_state());
-                    let (dropped, next): (DroppedLoads, Option<Box<LoadTask>>) = write.succeeds(node.as_node());
+                |value: AnyValue, differs: bool, EffectOnState { state, dropped, next }: EffectOnState| {
                     let (landed, left): (Option<Stamp>, Option<AnyValue>) = if differs {
                         let stamp = || -> Stamp { stamp_version(node.as_node(), &[SubNode::part_at(index)]) };
                         let (stamp, previous): (Stamp, Option<AnyValue>) = cell.land_any(value, &stamp);
@@ -464,9 +452,7 @@ pub(crate) fn write_value(
                 write,
                 &mut item,
                 |value: &AnyValue| -> Comparison { node.compare_own(value, &equals) },
-                |value: AnyValue, comparison: Comparison| {
-                    let state: EndedOrBegun = ends_with_a_value(node.visible_state());
-                    let (dropped, next): (DroppedLoads, Option<Box<LoadTask>>) = write.succeeds(node.as_node());
+                |value: AnyValue, comparison: Comparison, EffectOnState { state, dropped, next }: EffectOnState| {
                     let (landed, displaced): (Option<Stamp>, DisplacedOwn) = node.land_own(value, comparison);
                     (Written { landed, state, next, ..Written::default() }, LeftBehind::Own(displaced, dropped))
                 },
@@ -518,10 +504,9 @@ pub(crate) fn returned<K: NodeValue>(
         &write,
         &mut item,
         |value: &K| -> Comparison { compare(node.as_node(), cell, None, value, equals) },
-        |value: K, comparison: Comparison| -> Option<Stamp> {
-            displaced.dropped_loads = write.succeeds(node.as_node()).0;
-            land(node.as_node(), cell, value, comparison, &mut displaced)
-                .map(|(stamp, _): (Stamp, SubNodeSet)| stamp)
+        |value: K, comparison: Comparison, effect: EffectOnState| -> Option<Stamp> {
+            displaced.dropped_loads = effect.dropped;
+            land(node.as_node(), cell, value, comparison, &mut displaced).map(|(stamp, _): (Stamp, SubNodeSet)| stamp)
         },
     );
     match landed {
