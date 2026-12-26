@@ -22,6 +22,13 @@ None.
 ## Follows from the design, not seen
 
 - A cut writer's rerun and a host-node's outputs: design spec §14.
+- An emission's change can reach a child in another propagation window first. A body publishes the value and then takes
+  the scheduling lock to deliver it. Between the two, another thread can settle the node unchanged in a propagation
+  window `w`, whose change the node's run may have read: a change that run absorbed, or input that waits for it. The
+  children of `w` are handed the node's newest version (spec §7.2, Settling unchanged), here the one not delivered yet.
+  They run in `w` on the new value, and the delivery then finds it read. No change is lost, but those runs carry the
+  writers of `w` and not the emission's, so a writer that the emission's chain would have cut can run once more, and a
+  child that two paths of the emission reach can run twice.
 - rust-analyzer expands a macro again only when its call changes or the server reloads, and `types!()` has no
   input to change. A type a new `let pos: Pos = node!(…)` names stays unresolved in the editor, and the names
   and node paths a hover shows stay as they were, until the call itself is edited or the server restarts
