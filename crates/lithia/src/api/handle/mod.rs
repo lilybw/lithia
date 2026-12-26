@@ -170,12 +170,12 @@ pub trait Writable: sealed::Sealed + Send + Sync {
     fn set(&self, value: Self::Value);
     /// Like `set`, but hands the value back in `Err(SetError(value))` instead of panicking.
     fn try_set(&self, value: Self::Value) -> Result<(), SetError<Self::Value>>;
-    /// Sets the value `future` gives once it is there, `Pending` until then; a later write drops it. Panics on a ghost.
+    /// Sets the value `future` gives once it is there; a later write drops it. Panics on a ghost or without a tokio runtime.
     /// `fn refresh(user: &impl Writable<Value = User>) { user.load(fetch_user(7)); }`
     fn load(&self, future: impl IntoFuture<Output = Self::Value, IntoFuture: Send + 'static>)
     where
         Self: Sized;
-    /// Like `load`, but returns `Err(DisposedError)`, dropping the future, instead of panicking.
+    /// Like `load`, but returns `Err(DisposedError)`, dropping the future, on a ghost; it too needs a tokio runtime.
     fn try_load(
         &self,
         future: impl IntoFuture<Output = Self::Value, IntoFuture: Send + 'static>,
@@ -586,14 +586,14 @@ macro_rules! writable {
                 try_set_at(self.place(), value)
             }
 
-            /// Sets the value `future` gives once it is there, in a task of its own; `Pending` until then, and dropped by
-            /// a later write. Panics on a ghost. `user.load(fetch_user(7));`
+            /// Sets the value `future` gives once it is there; a later write drops it. Panics on a ghost or without a tokio
+            /// runtime. `user.load(fetch_user(7));`
             #[track_caller]
             pub fn load(&self, future: impl IntoFuture<Output = K, IntoFuture: Send + 'static>) {
                 load_at(self.place(), future)
             }
 
-            /// Like `load`, but returns `Err(DisposedError)`, dropping the future, instead of panicking.
+            /// Like `load`, but returns `Err(DisposedError)`, dropping the future, on a ghost; it too needs a tokio runtime.
             /// `if user.try_load(fetch_user(7)).is_err() { return; }`
             #[track_caller]
             pub fn try_load(

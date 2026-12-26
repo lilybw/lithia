@@ -338,8 +338,8 @@ impl<T: TraceableOrigin> NodeOf<T> {
         Writable::try_set(&self.inner, value)
     }
 
-    /// Sets the value `future` gives once it is there, in a task of its own; `Pending` until then, and dropped by a later
-    /// write. Panics on a ghost. `page.node.load(fetch(url));`
+    /// Sets the value `future` gives once it is there; a later write drops it. Panics on a ghost or without a tokio
+    /// runtime. `page.node.load(fetch(url));`
     #[track_caller]
     pub fn load(&self, future: impl IntoFuture<Output = <T::Inner as Writable>::Value, IntoFuture: Send + 'static>)
     where
@@ -348,7 +348,7 @@ impl<T: TraceableOrigin> NodeOf<T> {
         Writable::load(&self.inner, future);
     }
 
-    /// Like `load`, but returns `Err(DisposedError)`, dropping the future, instead of panicking.
+    /// Like `load`, but returns `Err(DisposedError)`, dropping the future, on a ghost; it too needs a tokio runtime.
     /// `if page.node.try_load(fetch(url)).is_err() { return; }`
     #[track_caller]
     pub fn try_load(
