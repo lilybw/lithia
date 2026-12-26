@@ -48,7 +48,7 @@ pub async fn flush() {
 pub fn reflow<N: Reflow>(node: &N) {
     let handle: NodeHandle = node.__lithia_reflow_node();
     if try_reflow(node).is_err() {
-        panic!("lithia: reflow of a disposed node ({})", handle.node.identity().site);
+        panic!("lithia: reflow of a disposed node ({})", handle.node.site_of(handle.output_index));
     }
 }
 

@@ -86,7 +86,8 @@ pub trait Readable: sealed::Sealed + Send + Sync {
     /// Where the node was created, read without cloning a handle where the type can.
     #[doc(hidden)]
     fn __lithia_site(&self) -> &'static Site {
-        self.__lithia_node().node.identity().site
+        let handle: NodeHandle = self.__lithia_node();
+        handle.node.site_of(handle.output_index)
     }
 }
 
@@ -142,7 +143,7 @@ pub trait Metadata: Readable {
     /// The node's error, its latest failure until its next success, as a reader as `state()` gives.
     #[must_use = "a reader does nothing unless it is read, depended on or polled"]
     fn error(&self) -> ErrorReader;
-    /// Where the node was created, with its name and node path; an output's is its host-node's
+    /// Where the node was created, with its name and node path; an output has its own, at the same call
     /// ([spec §4.3](https://lilybw.com/lithia/spec/#43-site)).
     fn site(&self) -> &'static Site;
 }
@@ -431,7 +432,7 @@ pub(crate) fn debug_node<K: NodeValue>(
         .field("id", &place.id())
         .field("creator", &place.as_node().lifetime().creator())
         .field("state", &place.handle().state())
-        .field("site", &format_args!("{}", place.as_node().identity().site))
+        .field("site", &format_args!("{}", place.site()))
         .finish()
 }
 
@@ -505,7 +506,7 @@ impl<K: NodeValue> fmt::Debug for Setter<K> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("Setter")
             .field("id", &self.place().id())
-            .field("site", &format_args!("{}", self.place().as_node().identity().site))
+            .field("site", &format_args!("{}", self.place().site()))
             .finish()
     }
 }

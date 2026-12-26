@@ -237,7 +237,7 @@ mod tests {
     fn a_stream_of_an_output_flags_only_the_output() {
         let out: OutputIndex<u32> = OutputIndex::new(0);
         let outputs = || -> Vec<OutputDecl> {
-            vec![output_decl(out, Some(1), false, Options::new(Policies::new()), no_implicit)]
+            vec![output_decl(&SITE, out, Some(1), false, Options::new(Policies::new()), no_implicit)]
         };
         let host: SourceHandle<u32> = source_host(&SITE, || 0, Options::new(Policies::new()), no_implicit, outputs);
         let output: SourceHandle<u32> = source_out(&host, out);

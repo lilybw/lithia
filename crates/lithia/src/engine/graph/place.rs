@@ -5,14 +5,16 @@
 
 use std::sync::Arc;
 
-use crate::NodeValue;
 use crate::api::handle::{HandlePart, NodeHandle};
 use crate::api::options::Equals;
+use crate::api::options::disposed::Disposed;
 use crate::engine::graph::async_block::AsyncBlock;
 use crate::engine::graph::ids::NodeId;
 use crate::engine::graph::node::{AnyNode, NodeRef, TypedNodeRef};
 use crate::engine::graph::outputs::OutputCell;
+use crate::engine::graph::visible_state::VisibleState;
 use crate::engine::value_cell::ValueCell;
+use crate::{NodeValue, Site};
 
 /// A node's own value, or one output of a host-node: the output's cell and its host-node.
 pub(crate) enum ValueLocation<K: NodeValue> {
@@ -52,6 +54,31 @@ impl<K: NodeValue> ValueLocation<K> {
         match self {
             ValueLocation::Node(node) => node.as_node().identity().id,
             ValueLocation::Output(_, cell) => cell.id,
+        }
+    }
+
+    /// Its site: the node's, or the output's own (spec §4.3).
+    pub(crate) fn site(&self) -> &'static Site {
+        match self {
+            ValueLocation::Node(node) => node.as_node().identity().site,
+            ValueLocation::Output(_, cell) => cell.site,
+        }
+    }
+
+    /// What it shows.
+    #[inline]
+    pub(crate) fn visible_state(&self) -> &VisibleState {
+        match self {
+            ValueLocation::Node(node) => node.as_node().visible_state(),
+            ValueLocation::Output(_, cell) => &cell.visible_state,
+        }
+    }
+
+    /// Its `disposed` option.
+    pub(crate) fn disposed_option(&self) -> Disposed {
+        match self {
+            ValueLocation::Node(node) => node.as_node().identity().shape.disposed,
+            ValueLocation::Output(_, cell) => cell.disposed,
         }
     }
 

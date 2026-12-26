@@ -4,7 +4,7 @@ error: field `a` is named twice
 9 |     let _twice = node!(a: 1u32, a: 2u32);
   |                                 ^
 
-error: `bogus` is not an output's option here; an output takes `init: …`, and `equals: …` or `no_equals`, once each
+error: `bogus` is not an output's option here; an output takes `init: …`, `disposed: …`, and `equals: …` or `no_equals`, once each
   --> tests/compile_errors/outputs_and_fields/list_and_emit_errors.rs:10:36
    |
 10 |     let _option = node!(|n| (low { bogus: 1 }) {

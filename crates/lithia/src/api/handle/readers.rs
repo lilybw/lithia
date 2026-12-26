@@ -129,7 +129,7 @@ macro_rules! reader {
                 $ty { watch: PartReader::lazy(handle, $part), stream: None }
             }
 
-            /// The stabilized one, current once the node's children are released; an output's is its host-node's
+            /// The stabilized one, current once the node's children are released; an output has its own
             /// ([spec §3.4], [§3.7] rule 5).
             ///
             /// [spec §3.4]: https://lilybw.com/lithia/spec/#34-state-and-error

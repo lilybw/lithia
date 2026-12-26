@@ -24,7 +24,7 @@ use super::emitted_pieces::{Analysis, analyse_block};
 use super::emitting::{node_token, own_token, returned_value_end, start};
 use super::full_path;
 use super::keyed::{KeyArg, detectors, lookup_or_create};
-use super::options::{OptionChains, implicit_comparator};
+use super::options::{OptionChains, implicit_comparator, with_policy};
 use super::target::{SubGraphTarget, unit_tail};
 
 /// The internal name of output `index`'s token.
@@ -489,12 +489,18 @@ fn declared(outputs: &[OutputSpec], never: &HashSet<String>, first_run: &FirstRu
             } else {
                 implicit_comparator()
             };
+            let shape: TokenStream = quote!(#lithia::__private::Policies::new());
+            let shape: TokenStream = output
+                .disposed
+                .as_ref()
+                .map_or(shape.clone(), |disposed: &Expr| with_policy(&shape, &format_ident!("disposed"), disposed));
             quote! {
                 #lithia::__private::output_decl(
+                    &__LITHIA_OUTPUT_SITES[#index],
                     #token,
                     #init,
                     #never_pending,
-                    #lithia::__private::Options::new(#lithia::__private::Policies::new()) #equals,
+                    #lithia::__private::Options::new(#shape) #equals,
                     #implicit,
                 )
             }

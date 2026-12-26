@@ -549,7 +549,7 @@ impl<Chroma: ChromaPart, Inputs: InputsPart, Outputs: OutputsPart, Body: BodyPar
         dropped.wake();
         if let Some(outputs) = self.outputs.get() {
             for output in &outputs.cells {
-                output.release(fails, self.identity.runtime());
+                output.release(false, self.identity.runtime());
             }
         }
     }

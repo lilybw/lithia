@@ -10,6 +10,7 @@ use std::marker::PhantomData;
 use std::sync::Arc;
 
 use crate::api::handle::{DerivedHandle, NodeHandle, SourceHandle};
+use crate::api::options::disposed::Disposed;
 use crate::api::options::{KeyGiven, KeyOption, Options};
 use crate::engine::graph::async_block::{AsyncBlock, BlockCode, CurrentBlock};
 use crate::engine::graph::keyed::{CapturedComparisonInputs, Key as KeyValue};
@@ -574,7 +575,9 @@ fn run_block<K: NodeValue, Key: KeyOption>(
         OwnValueStart::Given(value) if reclaimed.is_none() => (Some(value), false),
         _ => (None, true),
     };
-    let own: Arc<OutputCell<K>> = Arc::new(OutputCell::new(0, start, always_emitted, options.equals.clone()));
+    let disposed: Disposed = options.shape.disposed;
+    let own: Arc<OutputCell<K>> =
+        Arc::new(OutputCell::new(0, site, start, always_emitted, options.equals.clone(), disposed));
     let outputs: OutputCells = outputs_of(outputs);
     let emits: PolledEmits = {
         let sink: EmitCollector = EmitCollector::creation(site, outputs.clone(), Some(own.clone()));

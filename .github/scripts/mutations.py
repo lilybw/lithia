@@ -738,7 +738,7 @@ MUTATIONS: list[Mutation] = [
         "P22", "An output's state never stabilized, so its readers see it `Pending` past its first emit (spec "
         "§3.7 rule 5, §7.6)",
         "crates/lithia/src/engine/graph/fed_by_body.rs",
-        "            newest.max(cell.visible_state().stabilize(ghost))\n",
+        "            newest.max(cell.visible_state().stabilize(cell.disposed().0))\n",
         "            let _ = cell;\n"
         "            newest\n",
         "edge", "an_outputs_state_changes_at_its_first_emit_though_its_host_node_stays_ready",

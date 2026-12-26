@@ -76,7 +76,8 @@ pub(crate) fn expand(input: NodeInput, name: NameOf, ecosystem: EcosystemAttribu
         false => input.ty.as_ref(),
     };
     let target: &SubGraphTarget = &target;
-    let site: TokenStream = site(&input.tokens, target.naming());
+    let outputs: Option<&[OutputSpec]> = input.hosted.as_ref().and_then(HostForm::outputs);
+    let site: TokenStream = site(&input.tokens, target.naming(), outputs.unwrap_or_default());
     let chains: OptionChains = OptionChains::of(&resolved);
     // Without `init`, `K::default()`, or a compile error naming `init` when `K` has none (spec §4.4).
     let init: TokenStream = match &resolved.init {
@@ -101,12 +102,10 @@ pub(crate) fn expand(input: NodeInput, name: NameOf, ecosystem: EcosystemAttribu
         }
         (Form::Fields(fields), None) => expand_fields(fields, &site, &chains, target)?,
         (Form::AsyncSource(block), key) => {
-            let outputs: Option<&[OutputSpec]> = input.hosted.as_ref().and_then(HostForm::outputs);
             let holds: Option<&Expr> = resolved.holds.as_ref();
             expand_async_source(block, &site, &init, &chains, key, outputs, holds, target)?
         }
         (Form::Derived(closure), key) => {
-            let outputs: Option<&[OutputSpec]> = input.hosted.as_ref().and_then(HostForm::outputs);
             let (paths, plain): (&[DepPath], Option<&Vec<String>>) = (&input.paths, input.plain_params.as_ref());
             let holds: Option<&Expr> = resolved.holds.as_ref();
             expand_derived(closure, &site, &init, &chains, key, paths, plain, own_type, outputs, holds, target)?

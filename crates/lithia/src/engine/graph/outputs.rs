@@ -10,8 +10,8 @@ use std::sync::atomic::Ordering;
 
 use tokio::runtime::Handle;
 
-use crate::Ref;
 use crate::api::options::Equals;
+use crate::api::options::disposed::{self, Disposed};
 use crate::api::value::NodeValue;
 use crate::engine::graph::ids::{NodeId, RunId, Stamp};
 use crate::engine::graph::node::ChangeSender;
@@ -19,6 +19,7 @@ use crate::engine::graph::sub_nodes::SubNodeStamps;
 use crate::engine::graph::visible_state::VisibleState;
 use crate::engine::sync::{AtomicBool, Mutex};
 use crate::engine::value_cell::ValueCell;
+use crate::{Ref, Site};
 
 /// An emitted value, before it lands in its output.
 pub(crate) type AnyValue = Arc<dyn Any + Send + Sync>;
@@ -54,12 +55,22 @@ pub(crate) struct OutputCell<T: NodeValue> {
     pub(crate) index: u32,
     /// The output's own identity, as its handles' `id()` gives it: a node to whoever uses it (spec §3.7 rule 1).
     pub(crate) id: NodeId,
+    pub(crate) site: &'static Site,
+    /// What its readers see once it is disposed (spec §10.5).
+    pub(crate) disposed: Disposed,
 }
 
 impl<T: NodeValue> OutputCell<T> {
     /// The cell of the output at `index`, `Pending` until its body emits it or ends: its first value `init`, which the
     /// first emit replaces whatever `equals` says where every run emits it (spec §3.7 rules 3, 5).
-    pub(crate) fn new(index: u32, init: Option<T>, always_emitted: bool, equals: Option<Equals<T>>) -> OutputCell<T> {
+    pub(crate) fn new(
+        index: u32,
+        site: &'static Site,
+        init: Option<T>,
+        always_emitted: bool,
+        equals: Option<Equals<T>>,
+        disposed: Disposed,
+    ) -> OutputCell<T> {
         OutputCell {
             value: ValueCell::new(init),
             equals: OutputComparator::new(equals),
@@ -67,6 +78,8 @@ impl<T: NodeValue> OutputCell<T> {
             first: AtomicBool::new(always_emitted),
             index,
             id: crate::engine::graph::ids::next_node_id(),
+            site,
+            disposed,
         }
     }
 
@@ -140,8 +153,13 @@ pub(crate) trait AnyOutput: Send + Sync + 'static {
     fn visible_state(&self) -> &VisibleState;
     /// The output's own identity (spec §5.1).
     fn id(&self) -> crate::engine::graph::ids::NodeId;
-    /// Ends the output's streams and, if `drop_value`, drops its value off the protocol: at disposal or freeing.
-    fn release(&self, drop_value: bool, runtime: Option<&Handle>);
+    /// The output's own site (spec §4.3).
+    fn site(&self) -> &'static Site;
+    /// What its readers see once it is disposed (spec §10.5).
+    fn disposed(&self) -> Disposed;
+    /// Ends the output's streams and drops its value off the protocol, at freeing, or at disposal as its `disposed` option
+    /// says (spec §10.5).
+    fn release(&self, freed: bool, runtime: Option<&Handle>);
     /// Drops a comparator that owns data off the protocol, as its host-node is freed (spec §10.3).
     fn release_comparator(&self, runtime: Option<&Handle>);
 }
@@ -181,7 +199,7 @@ impl<T: NodeValue> AnyOutput for OutputCell<T> {
         // The block ran as its node's first run (`BodyPart::RUN_AT_CREATION`).
         self.visible_state.body_ended(RunId::FIRST).wake();
         // Nothing reads it yet, so no stream is woken for the stamp this takes.
-        let _: Stamp = self.visible_state.stabilize(crate::api::options::disposed::Ghost::Mask);
+        let _: Stamp = self.visible_state.stabilize(self.disposed.0);
     }
 
     fn notify(&self) {
@@ -196,13 +214,23 @@ impl<T: NodeValue> AnyOutput for OutputCell<T> {
         self.id
     }
 
-    fn release(&self, drop_value: bool, runtime: Option<&Handle>) {
+    fn site(&self) -> &'static Site {
+        self.site
+    }
+
+    fn disposed(&self) -> Disposed {
+        self.disposed
+    }
+
+    fn release(&self, freed: bool, runtime: Option<&Handle>) {
         // Dropped with the lock released, as ending the streams wakes their tasks (spec §11.4 step 1).
         for streams in [&self.visible_state.changes, &self.visible_state.stamps.watchers] {
             let sender: Option<ChangeSender> = streams.lock().take();
             drop(sender);
         }
-        if drop_value && let Some(value) = self.value.replace(None) {
+        if (freed || self.disposed == disposed::FAIL)
+            && let Some(value) = self.value.replace(None)
+        {
             crate::engine::lifetime::drops::drop_value(value, runtime);
         }
     }
@@ -244,7 +272,8 @@ mod tests {
     use std::task::{Context, Poll, Wake, Waker};
 
     use super::{AnyOutput, OutputCell, OutputComparator};
-    use crate::api::options::Equals;
+    use crate::api::options::{Equals, disposed};
+    use crate::engine::fixtures::SITE;
     use crate::engine::graph::node::ChangeSeq;
     use crate::engine::sync::AtomicUsize;
 
@@ -271,7 +300,7 @@ mod tests {
 
     #[test]
     fn an_outputs_change_wakes_its_streams_with_their_lock_released() {
-        let cell: Arc<OutputCell<u32>> = Arc::new(OutputCell::new(0, Some(0), true, None));
+        let cell: Arc<OutputCell<u32>> = Arc::new(OutputCell::new(0, &SITE, Some(0), true, None, disposed::FAIL));
         let mut stream: tokio::sync::watch::Receiver<ChangeSeq> =
             cell.visible_state.changes.lock().get_or_insert_with(|| tokio::sync::watch::channel(0).0).subscribe();
         let probe: Arc<StreamLockProbe> =
@@ -286,7 +315,7 @@ mod tests {
 
     #[test]
     fn an_outputs_streams_end_with_their_lock_released() {
-        let cell: Arc<OutputCell<u32>> = Arc::new(OutputCell::new(0, Some(0), true, None));
+        let cell: Arc<OutputCell<u32>> = Arc::new(OutputCell::new(0, &SITE, Some(0), true, None, disposed::FAIL));
         let mut stream: tokio::sync::watch::Receiver<ChangeSeq> =
             cell.visible_state.changes.lock().get_or_insert_with(|| tokio::sync::watch::channel(0).0).subscribe();
         let probe: Arc<StreamLockProbe> =

@@ -229,7 +229,7 @@ impl LoadTask {
 
     /// Fails the node the load is for with a panic's `message`, if it still awaits the load.
     fn fail(&self, node: &NodeRef, message: String) -> Option<Written> {
-        let site: &'static Site = node.identity().site;
+        let site: &'static Site = node.site_of(self.load.output);
         let failed: Option<Written> =
             self.write().ends_without_value(node.as_node(), Some(Failure::new(message.clone(), *site)));
         if failed.is_some() {

@@ -113,7 +113,7 @@ impl<H: PlainHostHandle> Readable for PlainNode<H> {
     }
 
     fn __lithia_site(&self) -> &'static Site {
-        self.place.as_node().identity().site
+        self.place.site()
     }
 }
 
@@ -265,7 +265,7 @@ impl<T: TraceableOrigin> NodeOf<T> {
         Metadata::error(&self.inner)
     }
 
-    /// Where the node was created, with its name and node path; an output's is its host-node's
+    /// Where the node was created, with its name and node path; an output has its own, at the same call
     /// ([spec §4.3](https://lilybw.com/lithia/spec/#43-site)). `eprintln!("made at {}", count.node.site());`
     pub fn site(&self) -> &'static Site
     where

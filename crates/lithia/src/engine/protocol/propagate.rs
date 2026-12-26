@@ -226,9 +226,9 @@ pub(super) fn parent_failures(node: &NodeRef, resilience: Resilience) -> Option<
         match visible.state() {
             // Stabilized only under `disposed: FAIL`. The failure it contributes already is kept, so a failure that
             // holds again is the same one.
-            State::Ghost => causes.push(disposed(node.as_node(), parent.identity().site)),
+            State::Ghost => causes.push(disposed(node.as_node(), parent.site_of(output))),
             State::Failed => causes.push(
-                visible.stabilized_error().unwrap_or_else(|| Arc::new(Failure::new("failed", *parent.identity().site))),
+                visible.stabilized_error().unwrap_or_else(|| Arc::new(Failure::new("failed", *parent.site_of(output)))),
             ),
             _ => {}
         }
@@ -726,8 +726,11 @@ mod tests {
     #[test]
     fn an_output_a_run_emits_as_its_node_is_failed_fails_with_it_once_the_failure_holds_again() {
         let out: OutputIndex<u32> = OutputIndex::new(0);
-        let declared =
-            || vec![output_decl(out, Some(0), false, Options::new(Policies::new()), |_: DefaultComparator<u32>| None)];
+        let declared = || {
+            vec![output_decl(&SITE, out, Some(0), false, Options::new(Policies::new()), |_: DefaultComparator<u32>| {
+                None
+            })]
+        };
         let host: SourceHandle<u32> =
             source_host(&SITE, || 0, Options::new(Policies::new()), |_: DefaultComparator<u32>| None, declared);
         let erased: NodeRef = host.node.erased();

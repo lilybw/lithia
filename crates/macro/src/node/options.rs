@@ -52,6 +52,17 @@ pub(super) fn implicit_comparator() -> TokenStream {
     })
 }
 
+/// The `Policies` `shape` with the option `name` set to `value`, inside which the option's constants, and only its own,
+/// resolve.
+pub(super) fn with_policy(shape: &TokenStream, name: &Ident, value: &Expr) -> TokenStream {
+    let lithia: TokenStream = crate::krate::lithia();
+    quote!(#shape.#name({
+        #[allow(unused_imports)]
+        use #lithia::#name::*;
+        #value
+    }))
+}
+
 pub(super) fn resolve_options(input: &NodeInput, form: &Form<'_>) -> syn::Result<ResolvedOptions> {
     let lithia: TokenStream = crate::krate::lithia();
     let mut seen: HashSet<String> = HashSet::new();
@@ -168,13 +179,7 @@ pub(super) fn resolve_options(input: &NodeInput, form: &Form<'_>) -> syn::Result
                     );
                     continue;
                 }
-                // The option's constants, and only its own, resolve inside its value.
-                let setter: &Ident = &option.name;
-                shape = quote!(#shape.#setter({
-                    #[allow(unused_imports)]
-                    use #lithia::#setter::*;
-                    #value
-                }));
+                shape = with_policy(&shape, &option.name, value);
             }
             "__layer" => layer = Some(value.clone()),
             "__lithia_type" => match value {

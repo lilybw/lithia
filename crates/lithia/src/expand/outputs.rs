@@ -7,11 +7,11 @@
 use std::marker::PhantomData;
 use std::sync::Arc;
 
-use crate::NodeValue;
 use crate::access::sub_nodes::SubNode;
 use crate::api::options::Options;
 use crate::engine::graph::outputs::{AnyOutput, AnyValue, OutputCell, OutputCells};
 use crate::expand::options::PickDefaultComparator;
+use crate::{NodeValue, Site};
 
 /// What a body emits: an output of its node, by its index among the outputs, or its node's own value; `T` is the
 /// value's type. `let out: OutputIndex<u32> = OutputIndex::new(0);`
@@ -52,10 +52,11 @@ impl<T> Copy for OutputIndex<T> {}
 #[doc(hidden)]
 pub struct OutputDecl(pub(crate) Arc<dyn AnyOutput>, pub(crate) u32);
 
-/// Declares the output `out`: its first value `init`, none where its body's creation run emits
-/// it; `always_emitted` where every run emits it; its comparator from `options` (spec §3.7).
+/// Declares the output `out`, whose site is `site`: its first value `init`, none where its body's creation run emits
+/// it; `always_emitted` where every run emits it; its comparator and its `disposed` option from `options` (spec §3.7).
 #[doc(hidden)]
 pub fn output_decl<T: NodeValue>(
+    site: &'static Site,
     out: OutputIndex<T>,
     init: Option<T>,
     always_emitted: bool,
@@ -64,7 +65,8 @@ pub fn output_decl<T: NodeValue>(
 ) -> OutputDecl {
     let Some(index) = out.index() else { unreachable!("lithia: a node's own value declared as an output") };
     let options: Options<T> = options.or_implicit(default_comparator);
-    let cell: OutputCell<T> = OutputCell::new(index, init, always_emitted, options.equals);
+    let cell: OutputCell<T> =
+        OutputCell::new(index, site, init, always_emitted, options.equals, options.shape.disposed);
     OutputDecl(Arc::new(cell), index)
 }
 

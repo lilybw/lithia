@@ -5,8 +5,11 @@
 
 use proc_macro2::TokenStream;
 use quote::{format_ident, quote, quote_spanned};
+use syn::ext::IdentExt;
 use syn::{Expr, Ident};
 
+use lithia_parsing::hosted::OutputSpec;
+use lithia_parsing::names::pascal;
 use lithia_parsing::site::Naming;
 
 use crate::captures::{CaptureAnalyzer, CaptureClass, FieldPath};
@@ -15,14 +18,27 @@ use crate::captures::{CaptureAnalyzer, CaptureClass, FieldPath};
 const SITE_TOKENS: usize = 80;
 
 /// The expansion's static `Site`, named by `naming`; it keeps the start of the input only in builds with
-/// debug assertions, so a release binary holds no body source (spec §4.3).
-pub(super) fn site(tokens: &str, naming: &Naming) -> TokenStream {
+/// debug assertions, so a release binary holds no body source; and the `Site` of each of `outputs` (spec §4.3).
+pub(super) fn site(tokens: &str, naming: &Naming, outputs: &[OutputSpec]) -> TokenStream {
     let lithia: TokenStream = crate::krate::lithia();
     let start: String = match tokens.char_indices().nth(SITE_TOKENS) {
         Some((end, _)) => format!("{}…", tokens[..end].trim_end()),
         None => tokens.to_string(),
     };
     let Naming { name, path, .. }: &Naming = naming;
+    let of_outputs: Vec<TokenStream> = outputs
+        .iter()
+        .map(|output: &OutputSpec| -> TokenStream {
+            let output: String = output.name.unraw().to_string();
+            let path: TokenStream = super::full_path(&format!("{path}.{output}"));
+            let name: String = format!("{name}{}", pascal(&output));
+            quote!(__LITHIA_SITE.__of_output(#name, #path))
+        })
+        .collect();
+    let of_outputs: Option<TokenStream> = (!of_outputs.is_empty()).then(|| -> TokenStream {
+        let count: usize = of_outputs.len();
+        quote!(static __LITHIA_OUTPUT_SITES: [#lithia::Site; #count] = [#(#of_outputs),*];)
+    });
     let path: TokenStream = super::full_path(path);
     quote! {
         fn __lithia_scope() {}
@@ -41,6 +57,7 @@ pub(super) fn site(tokens: &str, naming: &Naming) -> TokenStream {
             #path,
             &__LITHIA_HELD,
         );
+        #of_outputs
     }
 }
 

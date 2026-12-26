@@ -10,14 +10,13 @@ use tokio::runtime::Handle;
 
 use crate::access::sub_nodes::{SubNode, SubNodeSet};
 use crate::api::handle::changes::Changes;
-use crate::api::options::Equals;
+use crate::api::options::{Equals, disposed};
 use crate::engine::context::{self, ClosureGuard};
 use crate::engine::exec::spawn::{RuntimeOrphan, spawn};
 use crate::engine::graph::ids::{RunId, Stamp};
 use crate::engine::graph::landing::{self, Comparison, Displaced, compare, stamp_version};
 use crate::engine::graph::load::{Load, LoadOwner, ValueOnceThere};
 use crate::engine::graph::node::{AnyNode, NodeRef};
-use crate::engine::graph::outputs::OutputCell;
 use crate::engine::graph::place::ValueLocation;
 use crate::engine::graph::sub_nodes::SubNodesChanged;
 use crate::engine::graph::visible_state::VisibleState;
@@ -35,10 +34,10 @@ impl<K: NodeValue> ValueLocation<K> {
     pub(crate) fn read(&self) -> Result<Ref<K>, DisposedError> {
         match self {
             ValueLocation::Node(node) => {
-                ghost_check(node.as_node())?;
+                self.ghost_check()?;
                 node.value().load().ok_or(DisposedError)
             }
-            ValueLocation::Output(host, cell) => read_output(host, cell),
+            ValueLocation::Output(..) => self.read_output(),
         }
     }
 
@@ -47,21 +46,21 @@ impl<K: NodeValue> ValueLocation<K> {
     pub(crate) fn read_or_panic(&self) -> Ref<K> {
         match self.read() {
             Ok(value) => value,
-            Err(DisposedError) => ghost_read_panic(self.as_node()),
+            Err(DisposedError) => self.ghost_read_panic(),
         }
     }
 
     /// Calls `f` with the current value, borrowed, under a closure guard, so it cannot write.
     #[track_caller]
     pub(crate) fn read_with<R>(&self, f: impl FnOnce(&K) -> R) -> R {
-        if ghost_check(self.as_node()).is_err() {
-            ghost_read_panic(self.as_node());
+        if self.ghost_check().is_err() {
+            self.ghost_read_panic();
         }
         let read: R = {
             let _guard: ClosureGuard = ClosureGuard::enter();
             self.cell().with(|value: Option<&K>| match value {
                 Some(value) => f(value),
-                None => ghost_read_panic(self.as_node()),
+                None => self.ghost_read_panic(),
             })
         };
         // What the closure let go of drops once the value is no longer borrowed (spec §10.3).
@@ -255,7 +254,34 @@ impl<K: NodeValue> ValueLocation<K> {
 
     #[track_caller]
     pub(crate) fn ghost_write_panic(&self) -> ! {
-        panic!("lithia: write to a disposed node ({})", self.as_node().identity().site)
+        panic!("lithia: write to a disposed node ({})", self.site())
+    }
+
+    /// The current value of an output.
+    #[inline(never)]
+    fn read_output(&self) -> Result<Ref<K>, DisposedError> {
+        self.ghost_check()?;
+        self.cell().load().ok_or(DisposedError)
+    }
+
+    /// Panics for a read of a disposed node under `disposed: FAIL` (spec §10.5).
+    #[cold]
+    #[inline(never)]
+    #[track_caller]
+    fn ghost_read_panic(&self) -> ! {
+        panic!("lithia: read of a disposed node under `disposed: FAIL` ({})", self.site())
+    }
+
+    /// `Err(DisposedError)` where a disposed node's `disposed` option makes reads fail (spec §10.5).
+    #[inline]
+    fn ghost_check(&self) -> Result<(), DisposedError> {
+        if self.visible_state().is_ghost() {
+            if self.disposed_option() == disposed::FAIL {
+                return Err(DisposedError);
+            }
+            diag::ghost_read(self.site(), self.disposed_option());
+        }
+        Ok(())
     }
 }
 
@@ -269,33 +295,6 @@ fn runtime_for_a_load(node: &dyn AnyNode) -> Option<Handle> {
     let runtime: Option<Handle> = Handle::try_current().ok().or_else(|| node.identity().runtime().cloned());
     assert!(runtime.is_some(), "lithia: `load` needs a tokio runtime, as tokio::spawn does ({})", node.identity().site);
     runtime
-}
-
-/// Current value of output `cell` of `host`, honouring the host-node's `disposed` option (spec §10.5).
-#[inline(never)]
-fn read_output<K: NodeValue>(host: &NodeRef, cell: &OutputCell<K>) -> Result<Ref<K>, DisposedError> {
-    ghost_check(host.as_node())?;
-    cell.value.load().ok_or(DisposedError)
-}
-
-/// Panics for a read of a disposed node under `disposed: FAIL` (spec §10.5).
-#[cold]
-#[inline(never)]
-#[track_caller]
-fn ghost_read_panic(node: &dyn AnyNode) -> ! {
-    panic!("lithia: read of a disposed node under `disposed: FAIL` ({})", node.identity().site)
-}
-
-/// `Err(DisposedError)` where a disposed node's `disposed` option makes reads fail (spec §10.5).
-#[inline]
-fn ghost_check(node: &dyn AnyNode) -> Result<(), DisposedError> {
-    if node.visible_state().is_ghost() {
-        if node.identity().shape.ghost_fails() {
-            return Err(DisposedError);
-        }
-        diag::ghost_read(node.identity().site, node.identity().shape.disposed);
-    }
-    Ok(())
 }
 
 #[cfg(all(test, not(lithia_loom)))]
@@ -408,6 +407,7 @@ mod tests {
             |_: DefaultComparator<u32>| None,
             || {
                 vec![output_decl(
+                    &SITE,
                     OutputIndex::<Noted>::new(0),
                     Some(init),
                     false,

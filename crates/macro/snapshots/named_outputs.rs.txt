@@ -10,6 +10,7 @@
     } else {
         ""
     } , "Pos" , :: core :: concat ! (:: core :: module_path ! () , "::" , "make@pos" ) , & __LITHIA_HELD , ) ;
+    static __LITHIA_OUTPUT_SITES : [:: lithia :: Site ; 1usize ] = [__LITHIA_SITE . __of_output ("PosCoins" , :: core :: concat ! (:: core :: module_path ! () , "::" , "make@pos.coins" ) ) ] ;
     let __lithia_deps : [:: lithia :: __private :: NodeHandle ; 1usize ] = [:: lithia :: __private :: node_handle_of (& n ) ] ;
     # [allow (unused_imports ) ] use :: lithia :: __private :: {
         MethodResolutionCapture as _ , MethodResolutionField as _ , MethodResolutionMove as _
@@ -49,7 +50,7 @@
             } ;
             (&& __lithia_p ) . __lithia_implicit ()
         } , | __lithia_sync : bool | -> :: std :: vec :: Vec < :: lithia :: __private :: OutputDecl > {
-            :: std :: vec ! [:: lithia :: __private :: output_decl (__lithia_out_0 , :: core :: option :: Option :: Some (< _ as :: lithia :: __private :: OutputDefault > :: __lithia_output_init () ) , __lithia_sync , :: lithia :: __private :: Options :: new (:: lithia :: __private :: Policies :: new () ) , | __lithia_p : :: lithia :: __private :: DefaultComparator < _ > | {
+            :: std :: vec ! [:: lithia :: __private :: output_decl (& __LITHIA_OUTPUT_SITES [0usize ] , __lithia_out_0 , :: core :: option :: Option :: Some (< _ as :: lithia :: __private :: OutputDefault > :: __lithia_output_init () ) , __lithia_sync , :: lithia :: __private :: Options :: new (:: lithia :: __private :: Policies :: new () ) , | __lithia_p : :: lithia :: __private :: DefaultComparator < _ > | {
                 # [allow (unused_imports ) ] use :: lithia :: __private :: {
                     ImplicitViaEq as _ , ImplicitViaNone as _
                 } ;

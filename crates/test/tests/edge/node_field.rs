@@ -44,7 +44,7 @@ async fn a_handles_node_reads_and_writes_the_nodes_own_value() {
 }
 
 #[lithia::test]
-async fn a_nodes_site_is_where_its_call_stands_and_an_outputs_its_host_nodes() {
+async fn a_nodes_site_is_where_its_call_stands_and_an_outputs_has_its_own_name() {
     let line: u32 = line!() + 1;
     let count: SourceHandle<u32> = node!(3);
     let site: &'static Site = count.node.site();
@@ -54,9 +54,31 @@ async fn a_nodes_site_is_where_its_call_stands_and_an_outputs_its_host_nodes() {
     let split = node!(|count| (low, high) {
         emit { low: *count.get() % 10, high: *count.get() / 10 };
     });
-    assert!(std::ptr::eq(split.low.node.site(), split.node.site()));
-    assert!(std::ptr::eq(split.high.node.site(), split.node.handle().node.site()));
-    assert!(!std::ptr::eq(split.node.site(), site));
+    // An output is a node of its host-node's: its own name and path, at the same call (spec §3.3).
+    let (host, high): (&'static Site, &'static Site) = (split.node.site(), split.high.node.site());
+    assert_eq!((high.file, high.line, high.module), (host.file, host.line, host.module));
+    assert_eq!((high.name, high.path), (&*format!("{}High", host.name), &*format!("{}.high", host.path)));
+    assert_eq!(split.low.node.site().path, format!("{}.low", host.path));
+    assert!(std::ptr::eq(high, split.high.accessor().node.site()));
+    assert!(std::ptr::eq(host, split.node.handle().node.site()) && !std::ptr::eq(host, site));
+}
+
+/// What fails an output alone, and what fails its reader for that, names the output (spec §3.3, §9.2).
+#[lithia::test]
+async fn an_outputs_failure_names_the_output() {
+    let host = node!((page: u32, r#type { init: 0u32 }) {
+        emit { page: async { panic!("no page") } };
+    });
+    let reader: DerivedHandle<u32> = node!(|host.page| *host.page.get(), { resilience: NONE });
+    let mut errors: ErrorReader = reader.node.error();
+    while errors.next().await.is_some_and(|error: lithia::Ref<Option<Arc<Failure>>>| error.is_none()) {}
+    let failure: Arc<Failure> = (*host.page.node.error().get()).clone().expect("the load failed");
+    assert_eq!((failure.site.name, failure.site.path), (host.page.node.site().name, host.page.node.site().path));
+    assert!(failure.site.path.ends_with("@host.page"), "{}", failure.site.path);
+    let cause: Arc<Failure> = (*reader.node.error().get()).clone().expect("its parent failed").causes[0].clone();
+    assert_eq!(cause.site.path, failure.site.path);
+    assert!(format!("{:?}", host.r#type).contains(&format!("{}", host.r#type.node.site())));
+    assert!(host.r#type.node.site().path.ends_with("@host.type"));
 }
 
 #[lithia::test]

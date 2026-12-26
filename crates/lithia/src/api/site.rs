@@ -86,6 +86,12 @@ impl Site {
     ) -> Site {
         Site { file, line, column, module, function, tokens, name, path, support_held_count }
     }
+
+    /// The site of an output of the node this one makes, by its own name and path; only `node!` does (spec §4.3).
+    #[doc(hidden)]
+    pub const fn __of_output(&self, name: &'static str, path: &'static str) -> Site {
+        Site { name, path, ..*self }
+    }
 }
 
 impl Site {

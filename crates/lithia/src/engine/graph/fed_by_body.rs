@@ -6,12 +6,12 @@
 
 use std::sync::Arc;
 
-use crate::Failure;
 use crate::engine::graph::ids::{RunId, Stamp};
 use crate::engine::graph::load::DroppedLoads;
 use crate::engine::graph::node::AnyNode;
 use crate::engine::graph::outputs::AnyOutput;
 use crate::engine::graph::visible_state::{VisibleState, phase};
+use crate::{Failure, Site};
 
 /// Whether two nodes hold the same failure.
 fn is_same(one: &Option<Arc<Failure>>, other: &Option<Arc<Failure>>) -> bool {
@@ -25,6 +25,13 @@ impl dyn AnyNode {
         output
             .and_then(|index: u32| self.outputs().get(index as usize))
             .map_or(self.visible_state(), |cell: &Arc<dyn AnyOutput>| cell.visible_state())
+    }
+
+    /// The site of the output at `output`, or the node's (spec §4.3).
+    pub(crate) fn site_of(&self, output: Option<u32>) -> &'static Site {
+        output
+            .and_then(|index: u32| self.outputs().get(index as usize))
+            .map_or(self.identity().site, |cell: &Arc<dyn AnyOutput>| cell.site())
     }
 
     /// What the node shows, then what each of its outputs does.
@@ -118,13 +125,13 @@ impl dyn AnyNode {
             || self.diagnostics().loads_landing.load(std::sync::atomic::Ordering::SeqCst) > 0
     }
 
-    /// Stabilizes each one's state and error for its readers, as the `disposed` option shows a ghost; the newest stamp
+    /// Stabilizes each one's state and error for its readers, as its `disposed` option shows a ghost; the newest stamp
     /// it moved, or none if nothing changed (spec §7.6).
     #[inline(always)]
     pub(crate) fn stabilize(&self) -> Stamp {
-        let ghost: crate::api::options::disposed::Ghost = self.identity().shape.disposed.0;
-        self.outputs().iter().fold(self.visible_state().stabilize(ghost), |newest: Stamp, cell: &Arc<dyn AnyOutput>| {
-            newest.max(cell.visible_state().stabilize(ghost))
+        let own: Stamp = self.visible_state().stabilize(self.identity().shape.disposed.0);
+        self.outputs().iter().fold(own, |newest: Stamp, cell: &Arc<dyn AnyOutput>| {
+            newest.max(cell.visible_state().stabilize(cell.disposed().0))
         })
     }
 
