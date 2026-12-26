@@ -14,9 +14,7 @@ use crate::engine::graph::node::{AnyNode, NodeRef, Parents, Readers};
 use crate::engine::graph::parts::Edge;
 use crate::engine::graph::propagation_window::PropagationWindow;
 use crate::engine::graph::scheduling::entries::{OpenEntry, RunReason};
-use crate::engine::graph::scheduling::run_slot::{
-    RunSlot, ServedList, ServedPropagationWindow, WaitingInput, merge_served,
-};
+use crate::engine::graph::scheduling::run_slot::{RunSlot, ServedPropagationWindow, WaitingInput, merge_served};
 use crate::engine::graph::scheduling::{RunSchedule, SchedulingLockGuard, SchedulingState};
 use crate::engine::graph::sets::WriterSet;
 use crate::engine::graph::sub_nodes::{SubNodesChanged, change_for};
@@ -204,7 +202,7 @@ pub(super) fn release_children(
                     if !child.visible_state().is_ghost()
                         && (stamp > sched.body_run_state().ran_at
                             || (stamp.is_some()
-                                && (sched.body_run_state().owes_any()
+                                && (sched.body_run_state().owes_a_release()
                                     || child.visible_state().version.load(Ordering::SeqCst) > stamp))
                             || !matches!(child.identity().shape.resilience.0, Fails::Never)) =>
                 {
@@ -500,12 +498,7 @@ pub(super) fn join_run(
     window: PropagationWindowId,
     work: &mut AfterUnlock,
 ) -> bool {
-    let runs: &RunSchedule = sched.body_run_state();
-    let owed: &ServedList = match runs.run_in_flight.as_ref() {
-        Some(slot) => &slot.served,
-        None => &runs.handover,
-    };
-    if !owed.iter().any(|served: &ServedPropagationWindow| !served.released) {
+    if !sched.body_run_state().owes_a_release() {
         return false;
     }
     let Some(entry) = sched.body_run_state().entries.remove(&window) else {
@@ -742,6 +735,7 @@ mod tests {
     use crate::engine::fixtures::source_with;
     use crate::engine::fixtures::{SITE, source};
     use crate::engine::graph::ids::{self, RunId};
+    use crate::engine::graph::scheduling::run_slot::ServedList;
     use crate::engine::graph::scope::Scope;
     use crate::engine::run::control::RunControl;
     use crate::expand::capture::Captured;
@@ -1030,6 +1024,13 @@ mod tests {
             let window: PropagationWindowId = open(&mut sched, due, newest, false);
             let mut work: AfterUnlock = AfterUnlock::default();
             assert!(!decide(&node, &mut sched, window, &mut work));
+            settle_input_that_waited(&node, &mut sched, &mut work);
+            assert!(
+                sched.body_run_state().entries.contains_key(&window),
+                "it settled before the run released: {due:?}"
+            );
+            sched.body_run_state().run_in_flight.as_ref().expect("the run").control.set_first_release_done();
+            settle_input_that_waited(&node, &mut sched, &mut work);
             let slot: RunSlot = sched.body_run_state().run_in_flight.take().expect("it is not superseded");
             assert!(!slot.restart && !sched.body_run_state().entries.contains_key(&window), "it settled: {due:?}");
             let waited: &WaitingInput = &slot.waiting_input[0];

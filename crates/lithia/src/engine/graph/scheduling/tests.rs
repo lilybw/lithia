@@ -422,15 +422,19 @@ fn the_unreleased_record_for_an_propagation_window_is_a_runs_or_the_handovers() 
             .as_ref()
             .is_some_and(|run: &RunSlot| run.served[1].children_counted && !run.served[2].children_counted)
     );
-    assert!(sched.body_run_state().owes_any());
+    assert!(sched.body_run_state().owes_a_release());
     sched.body_run_state().run_in_flight = Some(slot(list(vec![owed(&e1, true)]), false));
-    assert!(!sched.body_run_state().owes_any(), "a run owing nothing unreleased");
+    assert!(sched.body_run_state().owes_a_release(), "its first poll has yet to release");
+    sched.body_run_state().run_in_flight.as_ref().expect("the run").control.set_first_release_done();
+    assert!(!sched.body_run_state().owes_a_release(), "a run owing nothing unreleased");
     sched.body_run_state().run_in_flight = None;
-    assert!(!sched.body_run_state().owes_any());
+    assert!(!sched.body_run_state().owes_a_release());
     sched.body_run_state().handover = list(vec![owed(&e2, true), owed(&e3, false)]);
-    assert!(sched.body_run_state().owes_any(), "the handover's, with no run");
-    sched.body_run_state().run_in_flight = Some(slot(ServedList::new(), false));
-    assert!(!sched.body_run_state().owes_any(), "the run's list is the one that counts while it is in flight");
+    assert!(sched.body_run_state().owes_a_release(), "the handover's, with no run");
+    let released: RunSlot = slot(ServedList::new(), false);
+    released.control.set_first_release_done();
+    sched.body_run_state().run_in_flight = Some(released);
+    assert!(!sched.body_run_state().owes_a_release(), "the run's list is the one that counts while it is in flight");
 }
 
 #[test]

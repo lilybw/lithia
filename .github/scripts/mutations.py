@@ -309,9 +309,10 @@ MUTATIONS: list[Mutation] = [
         "edge", "a_failure_after_the_first_suspension_reaches_strict_children",
     ),
     Mutation(
-        "W6", "An absorbed change settling beside a superseded run's handover", "crates/lithia/src/engine/protocol/propagate.rs",
-        "        None => &runs.handover,\n",
-        "        None => return false,\n",
+        "W6", "An absorbed change settling beside a superseded run's handover",
+        "crates/lithia/src/engine/graph/scheduling/run_slot.rs",
+        "            None => self.handover.iter().any(|served: &ServedPropagationWindow| !served.released),\n",
+        "            None => false,\n",
         "loom", "a_change_absorbed_by_a_superseded_run_waits_for_its_successor",
     ),
     Mutation(
@@ -496,9 +497,9 @@ MUTATIONS: list[Mutation] = [
     Mutation(
         "W19", "An uncounted release dropped at a child whose last run absorbed its change and has released",
         "crates/lithia/src/engine/protocol/propagate.rs",
-        "                                && (sched.body_run_state().owes_any()\n"
+        "                                && (sched.body_run_state().owes_a_release()\n"
         "                                    || child.visible_state().version.load(Ordering::SeqCst) > stamp))\n",
-        "                                    && sched.body_run_state().owes_any())\n",
+        "                                    && sched.body_run_state().owes_a_release())\n",
         "loom", "a_change_absorbed_by_a_released_run_reaches_the_end_of_the_chain",
     ),
     Mutation(
@@ -603,8 +604,8 @@ MUTATIONS: list[Mutation] = [
         "W32", "Input settled while it waits for a block a refresh has stopped, so `flush` returns before the next starts "
         "(spec §7.2)",
         "crates/lithia/src/engine/graph/scheduling/run_slot.rs",
-        "            && !self.control.is_cancelled()\n",
-        "",
+        "!self.restart && !self.control.is_cancelled() && ",
+        "!self.restart && ",
         "edge", "flush_waits_for_the_block_that_replaces_one_that_took_over",
     ),
     Mutation(
@@ -636,6 +637,14 @@ MUTATIONS: list[Mutation] = [
         "if self.newest > ran_at { own | RunReason::FORCE } else { own }",
         "if self.newest > ran_at || own == RunReason::CUT_RERUN { own | RunReason::FORCE } else { own }",
         "lib", "input_that_waits_comes_back_for_the_reasons_it_was_due_for",
+    ),
+    Mutation(
+        "W37", "A run that took over only propagation windows released before counted as released from its start, so `flush` "
+        "returns within its first poll (spec §7.2)",
+        "crates/lithia/src/engine/graph/scheduling/run_slot.rs",
+        "        !self.control.first_release_done()\n            || self.served",
+        "        false\n            || self.served",
+        "edge", "a_successor_in_its_first_poll",
     ),
     Mutation(
         "P1", "A release of a derived node to a sub-node reader carrying the parent's change whatever sub-nodes it changed "

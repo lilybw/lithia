@@ -28,6 +28,14 @@ impl Gate {
         let mut opened: watch::Receiver<bool> = self.0.subscribe();
         opened.wait_for(|open: &bool| *open).await.expect("a gate outlives its bodies");
     }
+
+    /// Holds the thread until it opens, as a body that awaits nothing does; false once `limit` has passed.
+    fn blocks_for(&self, limit: Duration) -> bool {
+        tokio::task::block_in_place(|| {
+            tokio::runtime::Handle::current()
+                .block_on(async { tokio::time::timeout(limit, self.passed()).await.is_ok() })
+        })
+    }
 }
 
 /// What bodies noted, in order.
@@ -439,4 +447,69 @@ async fn flush_waits_for_the_block_that_replaces_one_that_took_over() {
         flushed(&format!("{number}")).await;
         assert_eq!(starts.all().last(), Some(&number), "`flush` returned before the block had started");
     }
+}
+
+/// A successor whose predecessor had released all it took over has released only with its own first poll: until then
+/// `flush` waits for a change it came too late for, and for one it read (spec §7.2, §11.3).
+async fn flush_waits_for_a_run_that_took_over_only_released_propagation_windows(joined_changes: bool) {
+    const LONG: Duration = Duration::from_secs(10);
+    let [awaited, polled, superseded, framed, started, flush_returned]: [Gate; 6] =
+        std::array::from_fn(|_: usize| Gate::shut());
+    let (runs, early): (Notes<(u32, u32)>, Notes<()>) = (Notes::default(), Notes::default());
+    let (p, q): (SourceHandle<u32>, SourceHandle<u32>) = (node!(1), node!(1));
+    let _writer: DerivedHandle<()> = node!(|p| {
+        if *p.get() == 2 {
+            assert!(superseded.blocks_for(LONG));
+            q.set(2);
+        }
+    });
+    let joined: DerivedHandle<u32> = node!(|q| {
+        let value: u32 = *q.get();
+        if value == 2 {
+            // The write has framed `h` again, through this node.
+            framed.open();
+            assert!(started.blocks_for(LONG));
+        }
+        if *joined_changes { value } else { 1 }
+    });
+    let h: DerivedHandle<u32> = node!(async |p, joined| {
+        let read: (u32, u32) = (*p.get(), *joined.get());
+        runs.add(read);
+        if read.0 == 1 {
+            awaited.passed().await;
+            // Superseded within this poll, it stops only after its node's entry waits again.
+            polled.open();
+            assert!(framed.blocks_for(LONG));
+            std::future::pending::<()>().await;
+        }
+        if read == (2, 1) {
+            started.open();
+            if flush_returned.blocks_for(Duration::from_millis(200)) {
+                early.add(());
+            }
+        }
+        read.0 * 10 + read.1
+    });
+    flushed("its creation").await;
+    awaited.open();
+    polled.passed().await;
+    p.set(2);
+    superseded.open();
+    flushed("a write").await;
+    flush_returned.open();
+    lithia::testing::settled(&h).await;
+    assert_eq!(early.all(), [], "`flush` returned while a run on the write was in its first poll");
+    let last: (u32, u32) = (2, if joined_changes { 2 } else { 1 });
+    assert_eq!((runs.all().last(), *h.get()), (Some(&last), last.0 * 10 + last.1));
+    assert_eq!(runs.all().len(), if joined_changes { 3 } else { 2 });
+}
+
+#[lithia::test(tokio::test(flavor = "multi_thread", worker_threads = 4))]
+async fn flush_waits_for_a_successor_in_its_first_poll_that_came_too_soon_for_a_change() {
+    flush_waits_for_a_run_that_took_over_only_released_propagation_windows(true).await;
+}
+
+#[lithia::test(tokio::test(flavor = "multi_thread", worker_threads = 4))]
+async fn flush_waits_for_a_successor_in_its_first_poll_that_read_a_change() {
+    flush_waits_for_a_run_that_took_over_only_released_propagation_windows(false).await;
 }

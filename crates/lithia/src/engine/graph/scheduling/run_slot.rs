@@ -77,9 +77,14 @@ impl RunSlot {
     /// Whether what waits for the run now waits for what its body awaits: its first poll has released, and nothing has
     /// stopped it.
     pub(crate) fn has_released(&self) -> bool {
-        !self.restart
-            && !self.control.is_cancelled()
-            && self.served.iter().all(|served: &ServedPropagationWindow| served.released)
+        !self.restart && !self.control.is_cancelled() && !self.owes_a_release()
+    }
+
+    /// Whether its first poll has yet to release, though it took over only propagation windows released before, or it
+    /// still owes one of those it serves a release (spec §7.2).
+    pub(crate) fn owes_a_release(&self) -> bool {
+        !self.control.first_release_done()
+            || self.served.iter().any(|served: &ServedPropagationWindow| !served.released)
     }
 }
 
@@ -113,12 +118,11 @@ impl RunSchedule {
         self.handover.iter_mut().find(|s: &&mut ServedPropagationWindow| s.window.id == window && !s.released)
     }
 
-    /// Whether a run in flight, or the handover a superseded one left, still owes any propagation window.
-    pub(crate) fn owes_any(&self) -> bool {
-        let owed: &ServedList = match self.run_in_flight.as_ref() {
-            Some(slot) => &slot.served,
-            None => &self.handover,
-        };
-        owed.iter().any(|served: &ServedPropagationWindow| !served.released)
+    /// Whether a run in flight, or the handover a superseded one left, still owes a release.
+    pub(crate) fn owes_a_release(&self) -> bool {
+        match self.run_in_flight.as_ref() {
+            Some(slot) => slot.owes_a_release(),
+            None => self.handover.iter().any(|served: &ServedPropagationWindow| !served.released),
+        }
     }
 }

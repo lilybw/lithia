@@ -249,8 +249,9 @@ impl SchedulingState {
         }
         assert!(runs.run_in_flight.is_none() || runs.handover.is_empty(), "lithia: a handover beside a run in flight");
         assert!(
-            runs.run_in_flight.as_ref().is_none_or(|slot: &RunSlot| slot.waiting_input.is_empty())
-                || served.iter().all(|record: &ServedPropagationWindow| record.released),
+            runs.run_in_flight
+                .as_ref()
+                .is_none_or(|slot: &RunSlot| slot.waiting_input.is_empty() || !slot.owes_a_release()),
             "lithia: input settled while it waited for a run that has not released"
         );
     }

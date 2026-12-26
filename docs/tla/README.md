@@ -193,7 +193,8 @@ figures it then prints for `--record`; a TLC that stops early fails, with its ex
   synchronous nodes stays glitch-free. As a poll that emitted ends the run's protection (`T_Mark`), or as the run ends
   (`T_Fin`), that step opens an entry in a new child window of each settled one (`OpenLate`), held until the task has
   framed the node's children and evaluates it, a reflow only at the end. A run superseded first hands `late` over with its
-  windows. The engine always does so; the constant is `FALSE` in every model but the `MCWaiting…` ones, which keeps the
+  windows. A run has released once its own first poll has (`fp`), whatever the runs before it released, and until then an
+  entry whose change it read joins it (`FlushWaitsForFirstPolls`). The engine always does so; the constant is `FALSE` in every model but the `MCWaiting…` ones, which keeps the
   others' states: there an entry that waits stays open until the run lets it go.
 
 The engine always takes both, so every Scheduling model sets `OneEnd = TRUE` and `CutOff = TRUE`.
@@ -320,6 +321,7 @@ too. `CutsNeedCycles` runs on those and on every model with a body that writes o
 | `MCWaiting` | Three writes into an async node with a child, two deferred by the first: the last waits for a protected run. | 736 760 |
 | `MCWaitingEmit` | The same without the child, for polls that may emit: a run that suspended without an emit reruns once a later poll has emitted. | 28 092 |
 | `MCWaitingReflow` | A write into an async node defers a reflow of it, which waits for the run to end. | 46 010 |
+| `MCWaitingFramed` | An async node on a source and on a join of it with another, with writes to both: a run that took over only windows released before is in its first poll when a change comes, which it read or came too soon for, and `flush` waits for that poll. | 10 470 |
 | `MCWaitingCycle` | A write cycle between an async node, which writes its reader's source, and that reader, which reflows it: the reflow waits for the node's run, which ends, or a later write supersedes. | 100 843 to depth 40 |
 | `MCReflow` | A write to a source and a reflow of the async node below it: the node reruns, a run already under way is waited for, and the child sees the reflow as a change. | 220 005 |
 | `MCReflowSync` | The same with a synchronous middle node: a reflow reaching it while its run is in flight waits for that run, which ends at its first poll in one step and must start a follow-up run. | 12 135 |
@@ -1132,6 +1134,8 @@ Undoing each rule of `WaitingSettles`:
 | Input that settled reruns the node once a poll of the run that emitted has released (S96) | `MCWaitingEmit` | `AbsorbedReleased` |
 | A superseded run hands on the writers of the input that settled while it waited (S97) | `MCWaitingCycle` | `WritersKept` |
 | Input that settled reruns the node on the chain it came by (S98) | `MCWaitingCycle` | `WritersKept` |
+| Input waits for a run that took over only released windows until its own first poll has released (S99) | `MCWaitingFramed` | `FlushWaitsForFirstPolls` |
+| A change such a run read joins it until then (S100) | `MCWaitingFramed` | `FlushWaitsForFirstPolls` |
 
 ## AsyncBlock
 
@@ -1218,8 +1222,8 @@ the small models whole and every larger one as `MODEL/D`: searched to depth D wi
 states each time. Most of these searches reach 5 to 40 thousand states in under a minute.
 
 The tables' rules are kept as code in [`.github/scripts/tla_mutations.py`](../../.github/scripts/tla_mutations.py)
-(S1–S98 but S9, whose yield is gone, and S56, which went into S42 with `MCPortsTold`, and L1–L35 but L24 and L25:
-93 of the 113 models have at least one),
+(S1–S100 but S9, whose yield is gone, and S56, which went into S42 with `MCPortsTold`, and L1–L35 but L24 and L25:
+94 of the 114 models have at least one),
 which `extended.yml` runs against their own models; `tla_mutations.py --tier quick` runs each against
 the quick tier. On 2026-12-03 every one of the first 78 failed its own model by the property its row names, and the
 quick tier caught 70. Those include all it caught before the merged steps, and, through `Progress`, the

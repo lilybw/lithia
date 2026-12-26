@@ -123,11 +123,12 @@ NodeSeq == [i \in 1..N |-> i]
 ProcSeq == SetToSeq(Procs)
 
 \* A run in flight: the propagation windows it serves (sv), superseded (restart), protected (replaced),
-\* its cancel flag (cx) and the nodes a cut rerun leaves alone (sup). With WaitingSettles, the input that settled while
+\* its cancel flag (cx), the nodes a cut rerun leaves alone (sup), and whether its own first poll is still to release
+\* (fp; RunControl::first_release_done). With WaitingSettles, the input that settled while
 \* it waited for the run (late: its window, its writers, and whether a reflow or a
 \* cut rerun alone brought it; RunSlot::waiting_input).
 NoRun == [on |-> FALSE, sv |-> EmptyF, restart |-> FALSE, replaced |-> FALSE, cx |-> FALSE, sup |-> {},
-          late |-> {}]
+          fp |-> FALSE, late |-> {}]
 \* An entry: releases each parent still owes it (w), writer set, newest change, carry, forced, due for
 \* a reflow, cut, runnable. A parent framed again in a propagation window before its earlier release arrived owes two.
 NoWait == [x \in Node |-> 0]
@@ -383,9 +384,10 @@ Join(n, e, s, w) ==
     IN <<IF due THEN [s2 EXCEPT !.q = TRUE] ELSE s2, [w EXCEPT !.rs = @ \cup s.gt, !.sp = IF due THEN @ \cup {n} ELSE @]>>
 
 \* A run in flight that has not released yet, or a superseded one's handover that has not: its first
-\* poll, or its successor's, is still to be marked.
+\* poll, or its successor's, is still to be marked. One that took over only windows its predecessor had released has not
+\* released before its own first poll has (RunSlot::has_released).
 Unreleased(s) ==
-    IF s.run.on THEN \E f \in DOMAIN s.run.sv : ~s.run.sv[f].rel ELSE \E f \in DOMAIN s.inh : ~s.inh[f].rel
+    IF s.run.on THEN s.run.fp \/ \E f \in DOMAIN s.run.sv : ~s.run.sv[f].rel ELSE \E f \in DOMAIN s.inh : ~s.inh[f].rel
 
 \* parent_failures (protocol/propagate.rs): a ghost parent counts as failed under disposed: FAIL; with
 \* ReadsStabilized, as the engine does, a parent counts as its stabilized state says (VisibleState::state).
@@ -399,7 +401,7 @@ GivesWay(n) == GivesWayTo(n, {q \in Parents[n] : FailedFor(n, q)})
 \* With WaitingSettles, whether a runnable entry of n waits for the run r, suspended or polled again since it released:
 \* a protected run, or any for a reflow. It then holds no window open (RunSlot::keeps_waiting, has_released).
 Waits(n, en, r) == /\ WaitingSettles /\ r.on /\ ~r.restart /\ ~r.cx /\ (r.replaced \/ ReflowOnly(en, n))
-                   /\ \A f \in DOMAIN r.sv : r.sv[f].rel
+                   /\ ~r.fp /\ \A f \in DOMAIN r.sv : r.sv[f].rel
 \* settle_waiting_input (protocol/propagate.rs): such an entry settles, and the run keeps what it came for.
 SettleWaiting(n, e, s, w) ==
     LET en == s.ent[e] IN
@@ -1127,7 +1129,7 @@ T_Start(p) ==
              THEN /\ ent' = [ent EXCEPT ![n] = [e \in DOMAIN s.ent \ take |-> s.ent[e]]]
                   /\ inh' = [inh EXCEPT ![n] = EmptyF]
                   /\ run' = [run EXCEPT ![n] = [on |-> TRUE, sv |-> served, restart |-> FALSE,
-                                                replaced |-> DOMAIN s.inh # {}, cx |-> FALSE, late |-> {},
+                                                replaced |-> DOMAIN s.inh # {}, cx |-> FALSE, fp |-> TRUE, late |-> {},
                                                 sup |-> WrittenBy(suppIn[n], n)]]
                   /\ suppIn' = [suppIn EXCEPT ![n] = {}]
                   /\ ranAt' = [ranAt EXCEPT ![n] = clock]
@@ -1355,8 +1357,10 @@ T_Snap(p) ==
             \* A first poll with nothing to deliver goes past deliver_into at once (T_Rec, merged).
             /\ pc' = [pc EXCEPT ![p] = IF ~loc[p].first THEN "t_child"
                                       ELSE IF loc[p].ws = {} /\ loc[p].cs = {} THEN "t_mark" ELSE "t_rec"]
+            /\ run' = [run EXCEPT ![n].fp = FALSE]
             /\ UNCHANGED anomaly
-       ELSE /\ anomaly' = IF n \in ghost /\ loc[p].ws = {} /\ loc[p].cs = {} THEN anomaly
+       ELSE /\ UNCHANGED run
+            /\ anomaly' = IF n \in ghost /\ loc[p].ws = {} /\ loc[p].cs = {} THEN anomaly
                           ELSE anomaly \cup {"poll without a run"}
             /\ loc' = [loc EXCEPT ![p].live = FALSE]
             /\ pc' = [pc EXCEPT ![p] = Closing("t_end", cl[p], cd[p], loc'[p])]
@@ -1366,7 +1370,7 @@ T_Snap(p) ==
     /\ \E r \in {run[loc[p].n]} :
           passing' = IF r.on /\ ~r.restart /\ ~r.cx /\ loc[p].out = "susp" THEN passing \ {loc[p].n} ELSE passing
     /\ stabilized' = StabilizedNow(loc[p].n, failed[loc[p].n], loc[p].n \in passing')
-    /\ UNCHANGED <<timeV, ent, run, inh, queued, wdef, failed, byPar, stopped, gated, epV, workV, spawned, suppIn, undelivered>>
+    /\ UNCHANGED <<timeV, ent, inh, queued, wdef, failed, byPar, stopped, gated, epV, workV, spawned, suppIn, undelivered>>
     /\ UNCHANGED <<hookFree, glitch, uw, lifeV, newV>>
 
 \* deliver_into for the first poll: writes, reflows, creations and refreshes go to the served propagation windows,
@@ -2012,6 +2016,9 @@ FlushNeverAwaits ==
                      \/ pc[p] = "t_susp" /\ run[loc[p].n].on /\ ~run[loc[p].n].cx
                      \/ pc[p] = "f_wait" /\ dwait[p[2]] = 0
     IN WaitingSettles /\ (\A p \in Procs : stands(p)) /\ (\A n \in Node : ~spawned[n]) => scope = Cardinality(PendingDefers)
+
+\* `flush` waits for a poll that awaits nothing: while a run's first poll has yet to release, a window is open.
+FlushWaitsForFirstPolls == scope = 0 => \A n \in Derived \ ghost : ~run[n].fp
 
 Quiet ==
     /\ \A p \in Procs : pc[p] \in {"idle", "done", "free"}

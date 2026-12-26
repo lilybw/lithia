@@ -1360,6 +1360,7 @@ mod tests {
             crate::expand::create::node_with_body_and_no_code(&SITE, &[], Policies::new()).node.erased();
         let (mut slot, control): (RunSlot, Arc<RunControl>) = slot_of(&node, RunId::NONE, &[(true, 0)]);
         slot.restart = true;
+        control.set_first_release_done();
         let (served, settled) = (slot.served[0].window.clone(), a_window());
         let (first, second): (WriterId, WriterId) = (WriterId::lineage(1), WriterId::lineage(2));
         for (window, writer, due) in [(&served, first, RunReason::FORCE), (&settled, second, RunReason::REFLOW)] {

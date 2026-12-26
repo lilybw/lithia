@@ -22,7 +22,7 @@ none of those names (no S56: it duplicated S42), S60-S63 the outputs table, S64-
 table, S71 the self-reflow table, S72 the seed-hold table, S73 the stamped-apart table, S74-S81 the
 flicker-suppression table, L21-L22 the TrustStarts table, L23-L31 the counted-support table (no L24 or
 L25: the fall's help they undid is gone), L32-L35 the cascade mark's, S82-S86 the emitters table,
-S90-S92 the stopped-runs table and S93-S98 the waiting-input table.
+S90-S92 the stopped-runs table and S93-S100 the waiting-input table.
 """
 
 from __future__ import annotations
@@ -679,6 +679,17 @@ MUTATIONS: list[SpecMutation] = [
         "S98", "Input that settled reruns the node on the chain it came by", "Scheduling.tla",
         r"[NewEntry(NoWait, l.wr, ~l.rf) EXCEPT", r"[NewEntry(NoWait, {}, ~l.rf) EXCEPT",
         "MCWaitingCycle", "WritersKept",
+    ),
+    SpecMutation(
+        "S99", "Input waits for a run that took over only released windows until its own first poll has released",
+        "Scheduling.tla",
+        r"/\ ~r.fp /\ \A f", r"/\ \A f",
+        "MCWaitingFramed", "FlushWaitsForFirstPolls",
+    ),
+    SpecMutation(
+        "S100", "A change such a run read joins it until then", "Scheduling.tla",
+        r"IF s.run.on THEN s.run.fp \/", r"IF s.run.on THEN",
+        "MCWaitingFramed", "FlushWaitsForFirstPolls",
     ),
     SpecMutation(
         "L10", "A rise walks from its node when support has let go of a node alive", "Lifetimes.tla",
