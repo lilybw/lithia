@@ -189,9 +189,9 @@ shows only when its test is run.
   added tokens join.
 - S1–S4, counted support: a rise's settling, a writer's marks, candidates and scoped nodes. R1–R6, its
   fences, trials that meet, a rise's walk and the cascade marks that bound it.
-- K1–K3, the wakes that end a stopped, retired or freed run, and K4–K10, K14 and K16–K20, async source blocks and
+- K1–K3, the wakes that end a stopped, retired or freed run, and K4–K10, K14 and K16–K21, async source blocks and
   cut reruns: a block a keyed refresh stopped, whose node stays `Pending`, one that started before its refresh was
-  delivered, which block a write and a refresh replace, the block refused, which alone has a cut rerun (K14, K19), and
+  delivered, which block a write and a refresh replace, the block refused, which alone has a cut rerun (K14, K19, K21), and
   none once the node's parents fail it (K16);
   Q1–Q3, the comparator a node takes by default; D1–D4, where drops run and the runtime they run in.
 - P1–P29, sub-nodes: the filtered releases, readers of some sub-nodes, the state and error their stamps
@@ -248,9 +248,9 @@ shows only when its test is run.
 - M1–M6, the reading of a manifest for the ecosystem's attributes.
 - A1–A3, what the public API costs: a reader counted only once it is kept, polled or not, and the trace of a
   run's writes pruned by a floor.
-- E1–E15 but E4, outputs, their streams and their emits, which commit together and end a run's protection once their poll
+- E1–E18 but E4, outputs, their streams and their emits, which commit together and end a run's protection once their poll
   has released, an item whose block is replaced while it is compared, and an output's streams ending with their
-  sender's lock released; O1–O9, a node's own value as its output `node`, runs that emit nothing and an empty output
+  sender's lock released, and a write letting go of its comparator and its value with the write lock released; O1–O9, a node's own value as its output `node`, runs that emit nothing and an empty output
   list; O10, a wake under its sender's lock; V1–V3, the word cell's count and fences.
 - I1–I7, the standard traits and the keyed lookup: outputs' own ids and the keyed change detectors that compare them, a
   `Ref` built from a primitive, sites' equality, a stream's end, the order of an operator's operands, and what a
