@@ -1452,6 +1452,7 @@ mod tests {
         let node: NodeRef = fed.node.erased();
         let cut_in: Arc<crate::engine::graph::propagation_window::PropagationWindow> = a_window();
         let rerun = |run_at_cut: RunId| -> crate::engine::protocol::propagate::CutRerun {
+            node.scheduling().lock().cut_reruns_owed.note_cut();
             crate::engine::protocol::propagate::CutRerun {
                 node: Arc::downgrade(&node),
                 window: Arc::downgrade(&cut_in),

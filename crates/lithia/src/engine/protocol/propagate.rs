@@ -93,7 +93,20 @@ pub(super) fn frame_child(
 /// Reruns a cut writer in a child of the settled propagation window, as a forced rerun on the chain without
 /// itself, leaving alone what it wrote there; one cut again reruns once more, with more left alone.
 pub(super) fn rerun_cut(rerun: CutRerun) {
-    let (Some(node), Some(parent)) = (rerun.node.upgrade(), rerun.window.upgrade()) else {
+    let Some(node) = rerun.node.upgrade() else {
+        return;
+    };
+    let mut work: AfterUnlock = AfterUnlock::default();
+    seed_cut_rerun(&node, rerun, &mut work);
+    crate::testing::cut_reruns::note_seeded(&node);
+    work.drop_after_unlock.push(node);
+    drain(&mut work);
+}
+
+/// Seeds the cut rerun of `node`, unless there is none to come: the node was disposed, or the block refused is no
+/// longer its block.
+fn seed_cut_rerun(node: &NodeRef, rerun: CutRerun, work: &mut AfterUnlock) {
+    let Some(parent) = rerun.window.upgrade() else {
         return;
     };
     if node.visible_state().is_ghost() {
@@ -107,12 +120,8 @@ pub(super) fn rerun_cut(rerun: CutRerun) {
         return;
     }
     let writers: WriterSet = rerun.writers.without(Some(node.identity().writer));
-    let mut work: AfterUnlock = AfterUnlock::default();
     let kind: Seed = Seed::CutRerun(rerun.reasons_outlasting_a_failure);
-    rerun_in_child_window(&node, &mut node.scheduling().lock(), &parent, &writers, kind, &mut work);
-    work.drop_after_unlock.push(node);
-    drop(parent);
-    drain(&mut work);
+    rerun_in_child_window(node, &mut node.scheduling().lock(), &parent, &writers, kind, work);
 }
 
 /// A rerun opened in a child window, whose guard token the step closes, with the children of its node still to frame.
@@ -371,6 +380,7 @@ pub(super) fn decide(
             run_at_cut: node.scheduling().current_run.load(Ordering::SeqCst),
             reasons_outlasting_a_failure: entry.reasons_outlasting_a_failure(),
         });
+        sched.cut_reruns_owed.note_cut();
         settle(node, sched, window, work);
         return false;
     }

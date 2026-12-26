@@ -84,6 +84,8 @@ pub(crate) struct SchedulingState {
     pub(crate) subscribers: Subscribers,
     /// What `lithia::testing::settled` follows from this node; only `testing::trace` touches it.
     pub(crate) trace: crate::testing::trace::Trace,
+    /// The cut reruns it owes, which `lithia::testing::settled` waits for.
+    pub(crate) cut_reruns_owed: crate::testing::cut_reruns::CutRerunsOwed,
     /// What its runs created and hold, made at its first creation or cut (spec §7.4, §10.1).
     pub(crate) creations: Option<Box<CreatorState>>,
     /// Disposed: creations under this node get no creator.
@@ -205,6 +207,7 @@ impl SchedulingState {
             creation_undelivered: has_body,
             subscribers: Subscribers::new(),
             trace: crate::testing::trace::Trace::new(),
+            cut_reruns_owed: crate::testing::cut_reruns::CutRerunsOwed::new(),
             creations: None,
             disposed: false,
             releasing: false,
@@ -297,6 +300,7 @@ impl SchedulingState {
     }
 
     /// Whether any entry is open.
+    #[cfg(any(feature = "test-util", lithia_loom, test))]
     #[inline]
     pub(crate) fn has_entries(&self) -> bool {
         self.run_state().is_some_and(|runs: &RunSchedule| !runs.entries.is_empty())
@@ -404,10 +408,10 @@ impl SchedulingState {
         self.run_slot().is_some() || self.queued || !self.handover().is_empty() || self.releasing
     }
 
-    /// No run work pending or in flight, no first run still to seed, and no entry open.
-    #[cfg_attr(not(any(feature = "test-util", lithia_loom, test)), allow(dead_code))]
+    /// No run work pending or in flight, no first run or cut rerun still to seed, and no entry open.
+    #[cfg(any(feature = "test-util", lithia_loom, test))]
     pub(crate) fn is_quiet(&self) -> bool {
-        !(self.busy() || self.creation_undelivered || self.has_entries())
+        !(self.busy() || self.creation_undelivered || self.cut_reruns_owed.any() || self.has_entries())
     }
 
     /// Closes the node to new children, releasing its generation into `out`; returns what it let go of and the

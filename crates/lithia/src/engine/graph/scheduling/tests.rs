@@ -466,7 +466,7 @@ fn a_node_is_busy_while_a_run_is_in_flight_queued_handed_over_or_releasing() {
     let window: Arc<PropagationWindow> = PropagationWindow::root(&scope);
     let (ep, entry): (Arc<PropagationWindow>, OpenEntry) = entry(&scope, RunReason::empty(), true);
     type Setup = fn(&mut SchedulingState, &Arc<PropagationWindow>);
-    let cases: [(&str, Setup, bool, bool); 8] = [
+    let cases: [(&str, Setup, bool, bool); 9] = [
         ("idle", |_: &mut SchedulingState, _: &Arc<PropagationWindow>| {}, false, false),
         (
             "run",
@@ -485,6 +485,7 @@ fn a_node_is_busy_while_a_run_is_in_flight_queued_handed_over_or_releasing() {
         ),
         ("releasing", |s: &mut SchedulingState, _: &Arc<PropagationWindow>| s.releasing = true, true, true),
         ("unseeded", |s: &mut SchedulingState, _: &Arc<PropagationWindow>| s.creation_undelivered = true, false, true),
+        ("cut", |s: &mut SchedulingState, _: &Arc<PropagationWindow>| s.cut_reruns_owed.note_cut(), false, true),
         ("closed", |s: &mut SchedulingState, _: &Arc<PropagationWindow>| s.disposed = true, false, false),
         (
             "both",

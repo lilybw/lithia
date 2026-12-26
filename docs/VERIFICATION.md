@@ -181,12 +181,12 @@ with `--all`, as `extended.yml` does, which takes about 3 minutes on two cores, 
 from the merge base with `origin/research-and-development` and those new or changed in the script since it. A mutation of the macro or its parser whose expansion does not compile
 shows only when its test is run.
 
-- W1–W37, the protocol: W9 and W11–W15 the walk cut-off, W10 the one-step end, W16–W18 the pruning of an
+- W1–W38, the protocol: W9 and W11–W15 the walk cut-off, W10 the one-step end, W16–W18 the pruning of an
   unframed write's waves, W19–W20 the changes a run absorbed, W21 a commit's stamp, W22 a node's reflow of
   itself, W23 a seed's hold on its entry, W24 the stabilized stamp a write's delivery carries, W25 an async
   source's run entering `Pending` as it takes its block, and W26–W37 the input that waits for a run which has released:
   when it settles, a run's own first poll, its rerun as the run emits or ends, the writers and reasons it keeps, a block
-  a refresh stopped and a disposal.
+  a refresh stopped and a disposal; W38 `settled` and the rerun a cut writer is owed.
 - F1–F5 and F7, the fast path and the runs a `flush` keeps; B2, the entry
   added tokens join.
 - S1–S4, counted support: a rise's settling, a writer's marks, candidates and scoped nodes. R1–R6, its

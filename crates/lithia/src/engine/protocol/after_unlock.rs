@@ -228,8 +228,9 @@ pub(crate) fn drain_returning_tokens(work: &mut AfterUnlock) -> PropagationWindo
         diag.emit();
     }
     for rerun in std::mem::take(&mut work.cut_reruns) {
-        if let Some(window) = rerun.window.upgrade() {
-            window.add_settle_hook(Box::new(move || rerun_cut(rerun)));
+        match rerun.window.upgrade() {
+            Some(window) => window.add_settle_hook(Box::new(move || rerun_cut(rerun))),
+            None => rerun_cut(rerun),
         }
     }
     work.cut_rerun_windows.clear();
@@ -467,6 +468,7 @@ mod tests {
             (
                 "cut_reruns",
                 Box::new(|work: &mut AfterUnlock| {
+                    node.scheduling().lock().cut_reruns_owed.note_cut();
                     work.cut_reruns.push(CutRerun {
                         node: Arc::downgrade(&node),
                         window: std::sync::Weak::new(),

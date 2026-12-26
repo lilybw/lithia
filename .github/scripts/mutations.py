@@ -647,6 +647,13 @@ MUTATIONS: list[Mutation] = [
         "edge", "a_successor_in_its_first_poll",
     ),
     Mutation(
+        "W38", "`settled` returning while a cut writer waits for its propagation window to settle before it reruns "
+        "(spec §7.4, §11.3)", "crates/lithia/src/engine/graph/scheduling/mod.rs",
+        "self.creation_undelivered || self.cut_reruns_owed.any() || self.has_entries()",
+        "self.creation_undelivered || self.has_entries()",
+        "edge", "settled_waits_for_a_cut_rerun_while_its_propagation_window_is_open",
+    ),
+    Mutation(
         "P1", "A release of a derived node to a sub-node reader carrying the parent's change whatever sub-nodes it changed "
         "(spec §7.6)",
         "crates/lithia/src/engine/graph/sub_nodes.rs",
