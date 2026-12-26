@@ -280,22 +280,98 @@ async fn a_block_that_emits_its_node_feeds_it_until_a_write_from_outside_stops_i
     assert_eq!(*feed.get(), 100, "the block stopped, and its receiver went with it");
 }
 
-/// A feed that is a host-node: a write to its own value stops no body, as one to an output does not (spec §3.7 rule 4).
+/// A write to a feed's own value stops it with outputs as without: they keep the values they have, and a write to one
+/// of them stops nothing (spec §3.7 rule 4, §8).
 #[lithia::test]
-async fn a_write_never_stops_a_feed_of_its_own_value_that_has_outputs() {
+async fn a_write_from_outside_stops_a_feed_that_has_outputs() {
     let (tx, mut rx): (mpsc::UnboundedSender<u32>, mpsc::UnboundedReceiver<u32>) = mpsc::unbounded_channel();
-    let feed = node!((last: u32) async move {
+    let feed = node!((last: u32, never: u32) async move {
         while let Some(x) = rx.recv().await {
-            emit { node: x, last: x }
+            emit { node: x, last: x };
+            if x > 5 {
+                emit { never: x };
+            }
         }
     });
     tx.send(1).unwrap();
     until(|| *feed.node.get() == 1).await;
-    feed.node.set(100);
+    feed.last.set(50);
     lithia::flush().await;
-    assert_eq!((*feed.node.get(), *feed.last.get(), tx.is_closed()), (100, 1, false));
-    tx.send(2).unwrap();
-    until(|| *feed.node.get() == 2 && *feed.last.get() == 2).await;
+    assert_eq!(
+        (*feed.node.get(), *feed.last.get(), tx.is_closed()),
+        (1, 50, false),
+        "a write to an output stops nothing"
+    );
+    feed.node.set(100);
+    until(|| tx.is_closed()).await;
+    lithia::testing::settled(&feed).await;
+    assert_eq!((*feed.node.get(), *feed.last.get(), *feed.never.get()), (100, 50, 0));
+    let states: (State, State, State) =
+        (*feed.node.state().get(), *feed.last.node.state().get(), *feed.never.node.state().get());
+    assert_eq!(states, (State::Ready, State::Ready, State::Pending), "an output never emitted stays pending");
+}
+
+/// A write to the own value of a feed with outputs stops its block from inside the block too: what it emits after that
+/// is refused, and it goes no further than its next `.await` (spec §3.7 rule 4, §7.3 item 5).
+#[lithia::test]
+async fn a_feed_with_outputs_that_writes_its_own_node_stops_itself() {
+    let gate: Arc<Notify> = Arc::new(Notify::new());
+    let handle: Arc<Mutex<Option<SourceHandle<u32>>>> = Arc::default();
+    let went_on: Arc<AtomicU32> = Arc::default();
+    let feed = node!((last: u32) async {
+        emit { node: 1, last: 1 };
+        gate.notified().await;
+        let own: SourceHandle<u32> = handle.lock().unwrap().take().expect("handed in");
+        own.set(9);
+        emit { node: 2, last: 2 };
+        tokio::task::yield_now().await;
+        went_on.fetch_add(1, Ordering::SeqCst);
+    });
+    until(|| *feed.last.get() == 1).await;
+    *handle.lock().unwrap() = Some(feed.node.handle().clone());
+    gate.notify_one();
+    until(|| *feed.node.get() == 9).await;
+    lithia::testing::settled(&feed).await;
+    assert_eq!((*feed.node.get(), *feed.last.get(), count(&went_on)), (9, 1, 0));
+    assert!(feed.node.state().get() == State::Ready);
+}
+
+/// A write to the own value of a feed with outputs before its block has started leaves the block never to start: its
+/// outputs keep their `init`, pending until one is written (spec §3.7 rules 4 and 5, §8).
+#[lithia::test(tokio::test(flavor = "current_thread"))]
+async fn a_write_before_the_block_of_a_feed_with_outputs_starts_leaves_it_unstarted() {
+    let started: Arc<AtomicU32> = Arc::default();
+    let feed = node!((last: u32 { init: 7 }) async {
+        started.fetch_add(1, Ordering::SeqCst);
+        emit { node: 1, last: 1 };
+    });
+    feed.node.set(5); // in the poll that made the node, on the runtime's one thread
+    lithia::flush().await;
+    lithia::testing::settled(&feed).await;
+    assert_eq!((*feed.node.get(), *feed.last.get(), count(&started)), (5, 7, 0));
+    assert_eq!((*feed.node.state().get(), *feed.last.node.state().get()), (State::Ready, State::Pending));
+    feed.last.set(8);
+    lithia::flush().await;
+    assert_eq!((*feed.last.get(), *feed.last.node.state().get()), (8, State::Ready));
+}
+
+/// A write to a failed feed's own value clears its failure, its outputs' with it (spec §3.4, §3.7 rules 4, 5).
+#[lithia::test]
+async fn a_write_clears_the_failure_of_a_feed_that_has_outputs() {
+    let feed = node!((last: u32) async {
+        emit { last: 3 };
+        assert!(a_hundred() < 100, "the block fails");
+        1u32
+    });
+    lithia::testing::settled(&feed).await;
+    assert!(feed.last.node.state().get() == State::Failed && feed.last.node.error().get().is_some());
+    feed.last.set(4);
+    lithia::flush().await;
+    assert!(feed.node.state().get() == State::Failed, "a write to an output clears nothing");
+    feed.node.set(6);
+    lithia::flush().await;
+    assert!(feed.last.node.state().get() == State::Ready && feed.last.node.error().get().is_none());
+    assert_eq!((*feed.node.get(), *feed.last.get()), (6, 4));
 }
 
 #[lithia::test]
@@ -338,25 +414,6 @@ async fn children_see_a_superseded_runs_emit_though_the_next_run_emits_nothing()
     assert_eq!((*b.get(), seen.lock().unwrap().last().copied()), (7, Some(7)));
 }
 
-/// An emit called inside another node's body, by a closure of the body that writes it, has no node to land in: it fails
-/// the run rather than be lost.
-#[lithia::test]
-async fn a_node_emit_inside_another_nodes_creation_fails_loudly() {
-    let n: SourceHandle<u32> = node!(1);
-    let b: DerivedHandle<u32> = node!(|n| {
-        let send = |v: u32| emit { node: v };
-        let inner = node!((a: u32) {
-            emit { a: 1 };
-            send(*n.get());
-        });
-        drop(inner);
-    });
-    lithia::testing::settled(&b).await;
-    let error: Option<Arc<lithia::Failure>> = (*b.node.error().get()).clone();
-    let message: Option<String> = error.map(|error: Arc<lithia::Failure>| error.message.clone());
-    assert_eq!(message.as_deref(), Some("lithia: `emit` of another body's node"));
-}
-
 #[lithia::test]
 async fn a_source_host_nodes_value_starts_with_what_its_body_emits() {
     // Emitted on every path, or returned: neither `init` nor a default is needed.
@@ -383,8 +440,89 @@ async fn a_source_host_nodes_value_starts_with_what_its_body_emits() {
     assert_eq!(*last.node.get(), 7);
 }
 
+/// A block that emits its value is a body, a source node's: it runs at once, and its value is what a body's is, with
+/// an empty output list as without one (spec §3.6, §3.7 rule 5).
+#[lithia::test]
+async fn a_blocks_value_is_what_it_emits() {
+    let emitted: SourceHandle<u32> = node!({ emit { node: 1 } });
+    let listed: SourceHandle<u32> = node!(() { emit { node: 1 } });
+    let both: SourceHandle<u32> = node!({
+        emit { node: 1 };
+        a_hundred()
+    });
+    let early: SourceHandle<u32> = node!({
+        if a_hundred() == 100 {
+            emit { node: 4 };
+            return;
+        }
+        emit { node: 5 };
+    });
+    let no_default: SourceHandle<Meters> = node!({ emit { node: Meters(2) } });
+    assert_eq!((*emitted.get(), *listed.get(), *both.get(), *early.get(), no_default.get().0), (1, 1, 100, 4, 2));
+    // Nothing emitted: its `init`, or its type's default, as for every body that publishes nothing.
+    let default = node!({
+        if a_hundred() < 100 {
+            emit { node: 3u32 }
+        }
+    });
+    let given = node!({ if a_hundred() < 100 { emit { node: Meters(3) } } }, { init: Meters(9) });
+    assert_eq!((*default.get(), given.get().0), (0, 9));
+    assert!(default.node.state().get() == State::Ready, "it runs at once");
+    // Each emit is compared as a body's is.
+    let tens: SourceHandle<u32> =
+        node!({ emit { node: 1 }; emit { node: 5 }; }, { equals: |a: &u32, b: &u32| a / 10 == b / 10 });
+    assert_eq!(*tens.get(), 1);
+    tens.set(7);
+    assert_eq!(*tens.get(), 1);
+    tens.set(12);
+    assert_eq!(*tens.get(), 12);
+    // As a field, whose type an open value takes, and in a body, whose captures it reads.
+    let fields = node!(wide: u64 = { emit { node: 3u32.into() } }, plain: { emit { node: 2u32 } });
+    assert_eq!((*fields.wide.get(), *fields.plain.get()), (3, 2));
+    let made: DerivedHandle<Vec<SourceHandle<u32>>> = node!(|emitted| {
+        let next: u32 = *emitted.get() + 1;
+        vec![node!({ emit { node: next } })]
+    });
+    lithia::testing::settled(&made).await;
+    assert_eq!(*made.get()[0].get(), 2);
+}
+
 fn a_hundred() -> u32 {
     100
+}
+
+/// What a macro call holds is the macro's: its name or an `.await` in it refuses no block run at once (spec §4.6).
+#[lithia::test]
+async fn a_block_run_at_once_leaves_a_macros_awaits_to_the_macro() {
+    /// Takes its argument's value, as a `select!` that blocks the thread may.
+    macro_rules! select {
+        ($value:expr) => {
+            $value
+        };
+    }
+    /// Gives its argument to an async block, which awaits it.
+    macro_rules! later {
+        ($value:expr) => {
+            async { $value }
+        };
+    }
+    let selected: SourceHandle<u32> = node!({ emit { node: select!(a_hundred()) } });
+    let host = node!((low: u32) { emit { low: select!(a_hundred()) } });
+    assert_eq!((*selected.get(), *host.low.get()), (100, 100));
+
+    let wrapped: SourceHandle<u32> = node!({
+        let _unpolled = later!(doubled(1).await);
+        emit { node: 1 }
+    });
+    let host = node!((low: u32) {
+        let _unpolled = later!(doubled(1).await);
+        emit { low: 2 }
+    });
+    assert_eq!((*wrapped.get(), *host.low.get()), (1, 2));
+
+    let written: SourceHandle<&'static str> = node!({ emit { node: stringify!(x.await) } });
+    let host = node!((low: &'static str) { emit { low: stringify!(x.await) } });
+    assert!(written.get().contains("await") && host.low.get().contains("await"));
 }
 
 #[lithia::test]

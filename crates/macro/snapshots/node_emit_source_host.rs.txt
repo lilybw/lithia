@@ -14,12 +14,13 @@
     let __lithia_out_node = :: lithia :: __private :: OutputIndex :: node () ;
     let __lithia_host = {
         let __lithia_body = || {
+            let __lithia_run = :: lithia :: __private :: run_of_this_body () ;
             if c {
                 {
-                    :: lithia :: __private :: emit ([:: lithia :: __private :: emitted (__lithia_out_node , 1u32 ) ] ) ;
+                    :: lithia :: __private :: emit (__lithia_run , [:: lithia :: __private :: emitted (__lithia_out_node , 1u32 ) ] ) ;
                 }
             } {
-                :: lithia :: __private :: emit ([:: lithia :: __private :: emitted (__lithia_out_0 , 1u32 ) ] ) ;
+                :: lithia :: __private :: emit (__lithia_run , [:: lithia :: __private :: emitted (__lithia_out_0 , 1u32 ) ] ) ;
             }
         } ;
         let __lithia_end = :: lithia :: __private :: EndsWithNothing ;

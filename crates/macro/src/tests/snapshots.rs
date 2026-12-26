@@ -54,6 +54,8 @@ const CASES: &[(&str, &str)] = &[
     ("node_emit_and_value", "|n| (low) { emit { node: 1, low: 2u32 }; doubled(*n.get()) }"),
     ("node_emit_async", "async |n|: u64 { emit { node: 1 }; u64::from(*n.get()) }"),
     ("node_emit_source", "async move { while let Some(x) = rx.recv().await { emit { node: x } } }"),
+    ("node_emit_in_select", "async |n| { tokio::select! { v = next(&n) => emit { node: v }, else => {} } }"),
+    ("node_emit_source_block", "{ if c { emit { node: 1u32 } } }"),
     ("node_emit_source_host", "(low) { if c { emit { node: 1u32 } } emit { low: 1u32 } }, { init: 7 }"),
     ("outputs_host_typed_async", "async |n|: u64 (low) { emit { low: *n.get() % 10 }; u64::from(*n.get()) }"),
 ];

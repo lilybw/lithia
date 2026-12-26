@@ -6,7 +6,7 @@
 use crate::captures::CaptureAnalyzer;
 use derived::{expand_derived, param_ident};
 use emitted_pieces::site;
-use hosted::{EmitScan, LowerEmit, expand_fields, expand_source_host};
+use hosted::{EmitScan, LowerEmit, OwnValue, bind_run, emitting_block, expand_fields, expand_source_host};
 use keyed::KeyArg;
 use lithia_parsing::diagnostics;
 use lithia_parsing::hosted::{DepPath, HostForm, OutputSpec};
@@ -53,7 +53,13 @@ pub(crate) type EcosystemAttributesFn = fn() -> TokenStream;
 /// `ecosystem` the attributes of a struct of its own.
 pub(crate) fn expand(input: NodeInput, name: NameOf, ecosystem: EcosystemAttributesFn) -> syn::Result<TokenStream> {
     let lithia: TokenStream = crate::krate::lithia();
-    let form: Form<'_> = input.form()?;
+    // A block that emits is a body, whose value is what it emits: a source host-node's, without outputs (spec §3.6).
+    let form: Form<'_> = match input.form()? {
+        Form::Source(value) => {
+            emitting_block(value).map_or(Form::Source(value), |block: &syn::Block| Form::SourceHost(&[], block))
+        }
+        form => form,
+    };
     let resolved: ResolvedOptions = resolve_options(&input, &form)?;
     // A leaf builds no type: its naming names its site, and checks a type its `let` names.
     let target: SubGraphTarget = match &input.hosted {
@@ -77,17 +83,21 @@ pub(crate) fn expand(input: NodeInput, name: NameOf, ecosystem: EcosystemAttribu
     let key: Option<&KeyArg> = resolved.key.as_ref();
     let expansion: TokenStream = match (form, key) {
         (Form::Source(value), key) => {
-            // A source node's value is no body, which alone emits (spec §3.6).
+            // A value that is no block is no body, which alone emits (spec §3.6).
             if let Some(emit) = EmitScan::of(value).first {
                 return Err(syn::Error::new_spanned(emit, diagnostics::EMIT_OUTSIDE_A_BODY));
             }
             expand_source(value, key, &input, &resolved, &site, &chains)
         }
+        (Form::SourceHost([], _), Some(key)) => {
+            return Err(syn::Error::new_spanned(key.span_token(), diagnostics::KEY_ON_AN_EMITTING_BLOCK));
+        }
         (Form::SourceHost(..) | Form::Fields(_), Some(key)) => {
             return Err(key_beside_sub_nodes(key));
         }
         (Form::SourceHost(outputs, block), None) => {
-            expand_source_host(outputs, block, &site, resolved.init.as_ref(), &chains, target)?
+            let own: OwnValue<'_> = OwnValue { init: resolved.init.as_ref(), holds: resolved.holds.as_ref() };
+            expand_source_host(outputs, block, &site, own, &chains, target)?
         }
         (Form::Fields(fields), None) => expand_fields(fields, &site, &chains, target)?,
         (Form::AsyncSource(block), key) => {
@@ -169,7 +179,18 @@ fn lower_emits_expr(body: &mut Expr, targets: &EmitTargets<'_>, key: Option<&Key
     }
     let mut lower: LowerEmit<'_> = LowerEmit { outputs: outputs.unwrap_or_default(), host, no_node, errors: None };
     lower.visit_expr_mut(body);
-    lower.errors.map_or(Ok(scan.node), Err)
+    if let Some(errors) = lower.errors {
+        return Err(errors);
+    }
+    match body {
+        Expr::Block(block) if block.attrs.is_empty() && block.label.is_none() => bind_run(&mut block.block.stmts),
+        body => {
+            let mut block: syn::Block = syn::parse_quote!({ #body });
+            bind_run(&mut block.stmts);
+            *body = Expr::Block(syn::ExprBlock { attrs: Vec::new(), label: None, block });
+        }
+    }
+    Ok(scan.node)
 }
 
 /// Records the identifiers a nested `node!` captures from the enclosing body (spec §4.2).

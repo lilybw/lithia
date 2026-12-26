@@ -196,24 +196,43 @@ MUTATIONS: list[Mutation] = [
     Mutation(
         "K4", "A block a keyed refresh stopped ending as a completed run, its node `Ready` before the new block delivers",
         "crates/lithia/src/engine/protocol/lifecycle.rs",
-        "            if is_overtaken(node.scheduling(), run) {\n",
-        "            if false {\n",
-        "edge", "a_restarted_block_leaves_its_node_pending_until_the_new_block_delivers",
+        "            if node.visible_state().phase() & phase::PENDING != 0 && !is_overtaken(node.scheduling(), run) {\n",
+        "            if node.visible_state().phase() & phase::PENDING != 0 {\n",
+        "edge", "a_pending_node_stays_pending_when_its_block_is_replaced_within_its_first_poll",
     ),
     Mutation(
-        "K5", "A block replaced within its first poll leaving its node `Ready` with the error it had",
+        "K5", "A block replaced within its first poll showing `Pending` as it stops, before the new block suspends "
+        "(spec §7.3 item 4, §8)",
         "crates/lithia/src/engine/protocol/lifecycle.rs",
+        "            if node.visible_state().phase() & phase::PENDING != 0 && !is_overtaken(node.scheduling(), run) {\n",
         "            if is_overtaken(node.scheduling(), run) {\n"
-        "                node.visible_state().show_pending();\n",
-        "            if is_overtaken(node.scheduling(), run) {\n",
-        "edge", "a_block_replaced_within_its_first_poll_leaves_its_node_pending",
+        "                node.visible_state().show_pending();\n"
+        "            } else if node.visible_state().phase() & phase::PENDING != 0 {\n",
+        "edge", "a_ready_node_stays_ready_when_its_block_is_replaced_within_its_first_poll",
     ),
     Mutation(
-        "K10", "A run superseded within its first poll stabilizing `Ready`, with the error the node had",
+        "K17", "A run superseded in its first poll showing `Pending` as that suspends, before its successor decides "
+        "(spec §7.3 item 4, §7.6)",
         "crates/lithia/src/engine/protocol/lifecycle.rs",
-        "                let stabilized: Stamp = if superseded && first && !suspended { Stamp::NONE } else { node.stabilize() };\n",
-        "                let stabilized: Stamp = node.stabilize();\n",
-        "lib", "a_block_replaced_within_its_first_poll_is_stabilized_pending_and_never_ready_first",
+        "                    && !superseded\n"
+        "                    && !is_overtaken(node.scheduling(), control.id())\n",
+        "                    && (!superseded || !is_overtaken(node.scheduling(), control.id()) || true)\n",
+        "edge", "a_run_superseded_as_it_first_suspends_shows_no_reader_its_pending",
+    ),
+    Mutation(
+        "K18", "A block replaced in its first poll, but not cancelled yet, showing `Pending` as that suspends "
+        "(spec §7.3 item 4, §8)",
+        "crates/lithia/src/engine/protocol/lifecycle.rs",
+        "                    && !is_overtaken(node.scheduling(), control.id())\n",
+        "",
+        "lib", "a_run_superseded_within_its_first_poll_stabilizes_nothing_until_its_successor_decides",
+    ),
+    Mutation(
+        "K10", "A run's passing `Pending` stabilized as `Ready`, with the error the node had (spec §7.6)",
+        "crates/lithia/src/engine/graph/flicker.rs",
+        "        (bits & phase::STABILIZED_PENDING != 0).then_some(Stabilized::PENDING)\n",
+        "        Some(if bits & phase::STABILIZED_PENDING != 0 { Stabilized::PENDING } else { Stabilized::READY })\n",
+        "edge", "a_failed_node_stays_failed_while_its_rerun_is_in_its_first_poll",
     ),
     Mutation(
         "K11", "A cut rerun of a block that has started leaving what it wrote for the next block to leave alone",
@@ -289,8 +308,8 @@ MUTATIONS: list[Mutation] = [
     ),
     Mutation(
         "K9", "A write leaving the block it overtook before its start to run", "crates/lithia/src/engine/graph/landing.rs",
-        "            displaced.overtaken_block = code.and_then(|code: &Mutex<BodyAndComparator<K>>| code.lock().body.take());\n",
-        "            let _: Option<&Mutex<BodyAndComparator<K>>> = code;\n",
+        "        displaced.overtaken_block = code.and_then(|code: &Mutex<BodyAndComparator<K>>| code.lock().body.take());\n",
+        "        let _: Option<&Mutex<BodyAndComparator<K>>> = code;\n",
         "validation", "case_g",
     ),
     Mutation(
@@ -597,10 +616,8 @@ MUTATIONS: list[Mutation] = [
         "P8", "A suspended async run's pending never stabilized, so a reader of the state never sees an async cell "
         "pending",
         "crates/lithia/src/engine/protocol/lifecycle.rs",
-        "                if suspended {\n"
-        "                    node.visible_state().show_pending();\n",
-        "                if false {\n"
-        "                    node.visible_state().show_pending();\n",
+        "                if matches!(outcome, PollOutcome::Suspended { .. })\n",
+        "                if matches!(outcome, PollOutcome::Suspended { .. } if false)\n",
         "edge", "a_reader_of_the_state_sees_an_async_cell_pending_then_ready",
     ),
     Mutation(
@@ -676,7 +693,7 @@ MUTATIONS: list[Mutation] = [
         "        Stabilized::state_of(self.stamps.last_stabilized_kind())\n",
         "        let bits: u32 = self.phase() | phase::STABILIZED_PENDING;\n"
         "        let read: u8 = self.stamps.last_stabilized_kind();\n"
-        "        Stabilized::state_of(if bits & phase::GHOST != 0 { read } else { stabilized_kind(Ghost::Fail, bits) })\n",
+        "        Stabilized::state_of(if bits & phase::GHOST != 0 { read } else { stabilized_kind(Ghost::Fail, bits).unwrap_or(read) })\n",
         "loom", "a_reader_of_an_outputs_state_reads_its_hosts_stabilized_state",
     ),
     Mutation(
@@ -767,8 +784,10 @@ MUTATIONS: list[Mutation] = [
         "P26", "A stabilization reading the state and error before it takes the stabilization lock, so it records an "
         "error another stabilization replaced meanwhile (spec §11.4 step 1)",
         "crates/lithia/src/engine/graph/flicker.rs",
-        "        self.stamps.stabilize(|| Stabilized { kind: stabilized_kind(ghost, self.phase()), error: self.error() })\n",
-        "        let now: Stabilized = Stabilized { kind: stabilized_kind(ghost, self.phase()), error: self.error() };\n"
+        "        self.stamps\n"
+        "            .stabilize(|| stabilized_kind(ghost, self.phase()).map(|kind: u8| Stabilized { kind, error: self.error() }))\n",
+        "        let now: Option<Stabilized> =\n"
+        "            stabilized_kind(ghost, self.phase()).map(|kind: u8| Stabilized { kind, error: self.error() });\n"
         "        self.stamps.stabilize(|| now)\n",
         "loom", "two_failures_stabilized_at_once_end_stabilized_on_the_error_held",
     ),
@@ -1421,11 +1440,11 @@ MUTATIONS: list[Mutation] = [
         "edge", "an_emit_ends_the_protection_of_a_run_that_took_over",
     ),
     Mutation(
-        "E2", "A write to a host-node's own value is a run that supersedes its body",
-        "crates/lithia/src/engine/graph/landing.rs",
-        "        if !host {\n            // A write is a run whose only item is the new value: a success",
-        "        if true {\n            // A write is a run whose only item is the new value: a success",
-        "edge", "a_write_to_a_feeds_own_value_never_stops_it",
+        "E2", "A write to a feed's own value stopping no block that has outputs (spec §3.7 rule 4, §8)",
+        "crates/lithia/src/engine/protocol/write.rs",
+        "                if node.has_body() {\n",
+        "                if node.has_body() && !node.has_outputs() {\n",
+        "edge", "a_write_to_a_feeds_own_value_stops_it_though_it_emits_its_outputs_alone",
     ),
     Mutation(
         "E3", "A macro before an emit is taken as never leaving the body",
@@ -1486,10 +1505,8 @@ MUTATIONS: list[Mutation] = [
         "E13", "An emit comparing each output as it lands, so a comparator that panics leaves the ones before it landed "
         "(spec §3.7 rule 2)",
         "crates/lithia/src/engine/graph/outputs.rs",
-        "            outputs.get(emit.index as usize).is_some_and(|cell: &Arc<dyn AnyOutput>| cell.differs_any(&emit.value))\n"
-        "        })\n        .collect()\n",
-        "            (emit.index as usize) < outputs.len()\n"
-        "        })\n        .collect()\n",
+        "outputs[emit.index as usize].differs_any(&emit.value)).collect()\n",
+        "(emit.index as usize) < outputs.len()).collect()\n",
         "edge", "an_emit_whose_second_comparison_panics_lands_none_of_its_outputs",
         more=((
             "    for (emit, differs) in emits.drain(..).zip(differs) {\n        if differs {\n",
@@ -1559,18 +1576,38 @@ MUTATIONS: list[Mutation] = [
     Mutation(
         "O6", "A run that ends without an item leaving its node `Pending`, with the error it had (spec §3.4, §3.6)",
         "crates/lithia/src/engine/protocol/lifecycle.rs",
-        "            } else if node.visible_state().phase() & phase::PENDING != 0 {\n"
-        "                node.visible_state().succeed(phase::PENDING);\n",
-        "            } else if false {\n"
-        "                node.visible_state().succeed(phase::PENDING);\n",
+        "            if node.visible_state().phase() & phase::PENDING != 0 && !is_overtaken(node.scheduling(), run) {\n",
+        "            if false {\n",
         "edge", "a_run_that_emits_nothing_leaves_the_value_and_ends_pending_and_an_error",
     ),
     Mutation(
-        "O7", "An emit of a node's own value inside another node's creation run lost without a word",
+        "O11", "A block that emits its value refused as a source node's value, which is no body (spec §3.1)",
+        "crates/macro/src/node/hosted.rs",
+        "            EmitScan::of_block(&body.block).first.is_some().then_some(&body.block)\n",
+        "            (EmitScan::of_block(&body.block).first.is_some() && false).then_some(&body.block)\n",
+        "macro", "forms_with_outputs_parse_and_expand",
+    ),
+    Mutation(
+        "O13", "A block run at once refused for what a macro call holds, its name or an `.await` in it (spec §4.6)",
+        "crates/macro/src/node/hosted.rs",
+        "    if let Some(at) = await_in_own_code(block) {\n",
+        "    if let Some(at) = lithia_parsing::syntax::awaits(&syn::parse_quote!(#block)) {\n",
+        "macro", "forms_with_outputs_parse_and_expand",
+    ),
+    Mutation(
+        "O7", "An emit landing in whatever body is polled, not refused where another body, or a later run, carried it "
+        "off (spec §3.6)",
         "crates/lithia/src/engine/run/emit.rs",
-        "            assert!(own.is_none() || own_cell.is_some(), \"{ANOTHER_BODYS_NODE}\");\n",
-        "",
-        "edge", "a_node_emit_inside_another_nodes_creation_fails_loudly",
+        "        self.node == other.node && self.run == other.run\n",
+        "        self.node == other.node || self.run == other.run || true\n",
+        "edge", "an_emit_carried_into_another_body_is_refused_and_changes_neither_node",
+    ),
+    Mutation(
+        "O12", "An emit taken for its node's current run though a run before it carried it off (spec §3.6)",
+        "crates/lithia/src/engine/run/emit.rs",
+        "        self.node == other.node && self.run == other.run\n",
+        "        self.node == other.node && (self.run == other.run || true)\n",
+        "edge", "an_emit_carried_out_of_its_run_is_refused_wherever_it_is_called",
     ),
     Mutation(
         "O8", "The value a body that emits `node` ends with not taken as the node's written type, so it does not coerce "
@@ -1943,8 +1980,9 @@ MUTATIONS: list[Mutation] = [
     Mutation(
         "N104", "An `.await` inside a nested closure taken for the body's, so the body is made async for it",
         "crates/parsing/src/syntax/awaits.rs",
+        "        syn::visit::visit_expr_await(self, node);\n    }\n\n"
         "    fn visit_expr_closure(&mut self, _: &'ast ExprClosure) {}\n",
-        "",
+        "        syn::visit::visit_expr_await(self, node);\n    }\n\n",
         "parsing", "a_body_awaits_where_it_awaits_itself",
     ),
     Mutation(

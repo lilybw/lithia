@@ -173,7 +173,7 @@ MUTATIONS: list[SpecMutation] = [
     ),
     SpecMutation(
         "S19", "A write cancels the block's run", "Scheduling.tla",
-        r"/\ run' = IF s \in Stops /\ run[s].on THEN [run EXCEPT ![s].cx = TRUE] ELSE run", r"/\ run' = run",
+        r"/\ run' = IF Stops(s, ch) /\ run[s].on THEN [run EXCEPT ![s].cx = TRUE] ELSE run", r"/\ run' = run",
         "MCBlock", "BlocksStop",
     ),
     SpecMutation(
@@ -457,8 +457,13 @@ MUTATIONS: list[SpecMutation] = [
     ),
     SpecMutation(
         "S60", "A write to a feed's output stops nothing", "Scheduling.tla",
-        r"Stops == Blocks \ Feeds", r"Stops == Blocks",
+        r"Stops(s, ch) == s \in Blocks /\ (s \in Feeds => ch = {OwnValue})", r"Stops(s, ch) == s \in Blocks",
         "MCOutputsFeed", "FeedsRun",
+    ),
+    SpecMutation(
+        "S87", "A write to a feed's own value stops its block", "Scheduling.tla",
+        r"Stops(s, ch) == s \in Blocks /\ (s \in Feeds => ch = {OwnValue})", r"Stops(s, ch) == s \in Blocks \ Feeds",
+        "MCOutputsFeedOwn", "FeedsRun",
     ),
     SpecMutation(
         "S61", "A superseded run's items and emits are discarded", "Scheduling.tla",
@@ -542,23 +547,23 @@ MUTATIONS: list[SpecMutation] = [
     # Scheduling: flicker suppression (FlickerSuppression, ReadsStabilized; spec 3.4, 7.6, 9.2).
     SpecMutation(
         "S74", "An entry settling with a release stabilizes its node's state", "Scheduling.tla",
-        r"s3 == IF RunOwes(s, e) \/ InhOwes(s, e) THEN s2 ELSE [s2 EXCEPT !.sk = StabilizeSk(n, s.fd, @)]",
+        r"s3 == IF RunOwes(s, e) \/ InhOwes(s, e) THEN s2 ELSE [s2 EXCEPT !.sk = StabilizeSk(n, s.fd, s.ps, @)]",
         r"s3 == s2",
         "MCFlickerFail", "StabilizedAtRest",
     ),
     SpecMutation(
         "S75", "A run's poll stabilizes its node's state as it ends (after_poll)", "Scheduling.tla",
-        r"/\ stabilized' = StabilizedNow(loc[p].n, failed[loc[p].n])", r"/\ stabilized' = stabilized",
+        r"/\ stabilized' = StabilizedNow(loc[p].n, failed[loc[p].n], loc[p].n \in passing')", r"/\ stabilized' = stabilized",
         "MCFlickerRecover", "ResilienceConsistent",
     ),
     SpecMutation(
         "S76", "A first poll ending its run in one section stabilizes its node's state (end_first_poll)", "Scheduling.tla",
-        r"/\ stabilized' = StabilizedNow(n, s.fd)", r"/\ stabilized' = stabilized",
+        r"/\ stabilized' = StabilizedNow(n, s.fd, FALSE)", r"/\ stabilized' = stabilized",
         "MCFlickerFail", "StabilizedAtRest",
     ),
     SpecMutation(
         "S77", "A run start that closes its records stabilizes its node's state (close_served)", "Scheduling.tla",
-        r"/\ stabilized' = StabilizedNow(n, fails \/ failed[n])", r"/\ stabilized' = stabilized",
+        r"/\ stabilized' = StabilizedNow(n, fails \/ failed[n], n \in passing')", r"/\ stabilized' = stabilized",
         "MCFlickerDispose", "-",
         caught=False, reason="redundant at this grain: the failure that fails the start reaches the node again as a release, "
         "whose settle stabilizes it; what the stabilization adds is the stamp its releases carry, which "
@@ -566,12 +571,12 @@ MUTATIONS: list[SpecMutation] = [
     ),
     SpecMutation(
         "S78", "A retired ghost stabilizes its state (retire's close_served)", "Scheduling.tla",
-        r"!.run = NoRun, !.sk = StabilizeSk(n, s1.fd, @)]", r"!.run = NoRun]",
+        r"!.sk = StabilizeSk(n, s1.fd, FALSE, @)", r"!.sk = @",
         "MCFlickerDispose", "StabilizedAtRest",
     ),
     SpecMutation(
         "S79", "A node a shutdown gives up stabilizes its failure (abandon)", "Scheduling.tla",
-        r"!.fd = @ \/ n \notin ghost, !.sk = StabilizeSk(n, s1.fd \/ n \notin ghost, @)]", r"!.fd = @ \/ n \notin ghost]",
+        r"!.sk = StabilizeSk(n, s1.fd \/ n \notin ghost, FALSE, @)", r"!.sk = @",
         "MCFlickerShutdown", "StabilizedAtRest",
     ),
     SpecMutation(
@@ -581,7 +586,7 @@ MUTATIONS: list[SpecMutation] = [
     ),
     SpecMutation(
         "S81", "A run ending with no successor stabilizes its node's state (end_unsuperseded)", "Scheduling.tla",
-        r"/\ stabilized' = StabilizedNow(n, s.fd \/ sh)", r"/\ stabilized' = stabilized",
+        r"/\ stabilized' = StabilizedNow(n, s.fd \/ sh, FALSE)", r"/\ stabilized' = stabilized",
         "MCFlickerShutdown", "-",
         caught=False, reason="redundant at this grain: the run's last poll stabilized the same state, and at a shutdown abandon "
         "stabilizes the failure before its child windows reach the children; the stabilization's own effect is the stamp its "
@@ -599,11 +604,11 @@ MUTATIONS: list[SpecMutation] = [
     ),
     SpecMutation(
         "S84", "The protection ends after the poll's release, not as the emit commits", "Scheduling.tla",
-        r"/\ run' = [x \in Node |-> IF x \in wr /\ x \in Stops",
+        r"/\ run' = [x \in Node |-> IF x \in wr /\ x \in Blocks",
         r"""/\ run' = [x \in Node |-> IF x = n /\ (em \/ (pub /\ out = "susp")) /\ r.on /\ ~r.cx /\ r.replaced
                                      THEN LET w == \E e \in DOMAIN ent[n] : ent[n][e].rn /\ Ready(ent[n][e].w)
                                           IN [r EXCEPT !.replaced = FALSE, !.restart = @ \/ w, !.cx = @ \/ w]
-                                     ELSE IF x \in wr /\ x \in Stops""",
+                                     ELSE IF x \in wr /\ x \in Blocks""",
         "MCEmitterStarved", "EmittedPollReleases",
     ),
     SpecMutation(
@@ -615,6 +620,16 @@ MUTATIONS: list[SpecMutation] = [
         "S86", "An emit of a block a write stopped is refused", "Scheduling.tla",
         r"pub == chg /\ r.on /\ ~r.cx /\ n \notin ghost", r"pub == chg /\ r.on /\ n \notin ghost",
         "MCOwnFeed", "SupersededDiscarded",
+    ),
+    SpecMutation(
+        "S88", "A node stabilizes nothing while a run's Pending passes", "Scheduling.tla",
+        r"FlickerSuppression /\ (~ps \/ fd \/ n \in ghost) THEN", r"FlickerSuppression THEN",
+        "MCFlickerPassing", "PassingShowsNothing",
+    ),
+    SpecMutation(
+        "S89", "A run superseded in its first poll shows nothing as that suspends", "Scheduling.tla",
+        r'IF r.on /\ ~r.restart /\ ~r.cx /\ loc[p].out = "susp" THEN', r'IF r.on /\ loc[p].out = "susp" THEN',
+        "MCFlickerPassing", "PassingShowsNothing",
     ),
     SpecMutation(
         "L10", "A rise walks from its node when support has let go of a node alive", "Lifetimes.tla",

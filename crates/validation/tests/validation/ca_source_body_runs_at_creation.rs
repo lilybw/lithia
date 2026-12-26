@@ -2,11 +2,12 @@
 // SPDX-License-Identifier: MPL-2.0
 
 //! Case CA: a source node with outputs runs its body when it is created: emitted outputs start with their values, the
-//! others with `init`, and an async body leaves them pending until emitted (spec §3.7).
+//! others with `init`, and an async body leaves them pending until emitted; a block without outputs gives its node what
+//! it emits, as its body does (spec §3.1, §3.7).
 
 use std::sync::LazyLock;
 
-use lithia::{State, node};
+use lithia::{SourceHandle, State, node};
 use tokio::sync::Notify;
 
 /// Holds the async body of Case CA until the case has seen its outputs pending.
@@ -20,6 +21,18 @@ async fn case_ca_a_source_body_runs_at_creation() {
     assert_eq!((*source.a.get(), *source.b.get(), *source.c.get()), (3, 4, 9));
     assert!(source.a.node.state().get() == State::Ready);
     assert!(source.c.node.state().get() == State::Pending); // never emitted
+    let both = node!((a) { emit { node: 5u32, a: 6u32 } });
+    let alone: SourceHandle<u32> = node!({ emit { node: 5 } });
+    let filtered: SourceHandle<u32> = node!({
+        if *both.a.get() > 9 {
+            emit { node: 1 }
+        }
+    });
+    let returned: SourceHandle<u32> = node!({
+        emit { node: 1 };
+        2
+    });
+    assert_eq!([*alone.get(), *both.node.get(), *filtered.get(), *returned.get()], [5, 5, 0, 2]);
     let later = node!((x { init: 1u32 }) async {
         GATE.notified().await;
         emit { x: 2 };

@@ -30,6 +30,9 @@ let held: SourceHandle<SourceHandle<u32>> = node!((count.clone())); // parenthes
   stays `Pending` until its first value and takes `init`.
 - An async block may emit its node's value as it goes, so a loop over a stream feeds the node,
   `node!(async move { while let Some(x) = s.next().await { emit { node: x } } })`, until a write stops it.
+- A block that emits is a body that runs as the node is made: `node!({ emit { node: 1 } })` holds what it emits, and
+  `init`, or its type's default, where it emits nothing. Its `return` and `?` leave the block, and one that awaits is
+  written `async { … }`.
 - A value in parentheses is kept as it is: a function, a closure, a future or a handle.
 - `node!(1, 2)` reads `2` as an option and fails to compile; a tuple is written `node!((1, 2))`.
 - The value's type must be known where `node!` is written: `node!(5u32)` or `node!(iter.collect::<Vec<u32>>())`,
@@ -62,6 +65,8 @@ let large: DerivedHandle<u32> = node!(|count| if count.get() > 9 { emit { node: 
 - `emit { node: value }` writes the node's own value, anywhere in a body and any number of times: a write, visible at
   once, so one before an `.await` lands while the run waits there. A returned value is short for that emit as the
   body's last act, and a body may do both; one that returns `()` and emits no `node` makes an effect.
+- An emit writes the node of the body it is written in, from a closure or a macro there too. Carried out of that body's
+  run, as by a closure another body calls or a task it spawned, it panics.
 - A run that emits nothing leaves the value as it was, and nothing downstream runs. A derived node starts with `init`,
   or its type's default, until its body emits it a value.
 - A body is async by what it does, with or without `async`: one that `.await`s (a `select!` or `join!` too) or is an

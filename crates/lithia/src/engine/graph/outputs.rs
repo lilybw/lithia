@@ -266,12 +266,7 @@ pub(crate) type EmitsThatDiffer = smallvec::SmallVec<[bool; 4]>;
 /// Compares each of `emits` with its output's value, by the output's comparator: all are compared before any lands,
 /// so a comparator that panics leaves every output as it was (spec §3.7 rule 2).
 pub(crate) fn compare_together(outputs: &[Arc<dyn AnyOutput>], emits: &Emits) -> EmitsThatDiffer {
-    emits
-        .iter()
-        .map(|emit: &Emit| {
-            outputs.get(emit.index as usize).is_some_and(|cell: &Arc<dyn AnyOutput>| cell.differs_any(&emit.value))
-        })
-        .collect()
+    emits.iter().map(|emit: &Emit| outputs[emit.index as usize].differs_any(&emit.value)).collect()
 }
 
 /// Hands each of `emits` that `differs` says changes its output to `land`, and the others' values to `displaced`.

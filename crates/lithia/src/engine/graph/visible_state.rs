@@ -25,7 +25,7 @@ pub(crate) mod phase {
     /// The node holds an error: its latest failure, until its next success (spec §3.4).
     pub(crate) const ERRORED: u32 = 8;
     /// Beside `PENDING`, and cleared with it: `Pending` is stabilized, as from the node's creation to its first item,
-    /// once a poll leaves a run suspended or a refresh replaces its block; a synchronous run's never is (spec §7.6).
+    /// and once a poll leaves a run suspended; until then it passes, and the node stabilizes nothing (spec §7.6).
     pub(crate) const STABILIZED_PENDING: u32 = 16;
 }
 

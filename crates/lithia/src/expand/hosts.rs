@@ -112,7 +112,7 @@ where
     let outputs: OutputCells = outputs_of(outputs());
     // Its emits land in the outputs' cells as they are made, before the node exists (spec §3.7 rule 4).
     let own: K = {
-        let _sink: EmitCollector = EmitCollector::creation(outputs.clone(), None);
+        let _sink: EmitCollector = EmitCollector::creation(site, outputs.clone(), None);
         body()
     };
     source_host_node(site, own, outputs, options, default_comparator)
@@ -141,8 +141,8 @@ pub(super) fn source_host_node<K: NodeValue, Key: KeyOption>(
     )
 }
 
-/// Creates a source host-node fed by an async block: its first run, which writes from outside
-/// never stop; pending with `init` until its first item (spec §3.7 rule 4, §8).
+/// Creates a source host-node fed by an async block: its first run, which a write to the node's own value stops;
+/// pending with `init` until its first item (spec §3.7 rule 4, §8).
 #[doc(hidden)]
 #[inline]
 pub fn source_host_async<K, F, O, Key>(

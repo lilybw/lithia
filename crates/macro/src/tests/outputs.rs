@@ -47,8 +47,13 @@ const FORMS: &[(&str, &str)] = &[
     ("the node's own value of a source host-node", "(low) { if c { emit { node: 1 } } emit { low: 1 } }, { init: 0 }"),
     ("the node's own value from a block", "async move { while let Some(x) = rx.recv().await { emit { node: x } } }"),
     ("the node's own value of a keyed node", "|n| { emit { node: *n.get() } }, { key: 1u8 }"),
+    ("the node's own value from a block that runs at once", "{ if c { emit { node: 1 } } }, { init: 0 }"),
     ("an empty output list", "() async { 5 }"),
     ("raw outputs emitted by their plain names", "|n| (r#high, r#low) { emit { high: 1, r#low: 2 } }"),
+    ("a macro named as an awaiting one, run at once", "{ let v = select!(3); emit { node: v } }"),
+    ("an await in a macro's arguments, run at once", "{ let f = later!(load().await); emit { node: 1 } }"),
+    ("an await a macro only writes down, run at once", "(low) { emit { low: stringify!(x.await) } }"),
+    ("an awaiting name in outputs' block, run at once", "(low) { emit { low: join!(3) } }"),
 ];
 
 /// Inputs the macro refuses, with the message the spec gives for each (spec §4.6).
@@ -63,11 +68,23 @@ const ERRORS: &[(&str, &str, &str)] = &[
         "|n| { emit { low: 0 }; *n.get() }",
         "`low` is not an output of this node, which declares none; `emit { node: value }` writes its own value",
     ),
-    ("emit in a value", "{ emit { node: 0 }; 1 }", lithia_parsing::diagnostics::EMIT_OUTSIDE_A_BODY),
     (
-        "emit in a value after an empty list",
-        "() { emit { node: 0 } }",
-        lithia_parsing::diagnostics::EMIT_OUTSIDE_A_BODY,
+        "an await in a block that runs at once",
+        "{ let x = load().await; emit { node: x } }",
+        lithia_parsing::diagnostics::AWAIT_IN_A_SOURCE_BLOCK,
+    ),
+    (
+        "an await in a source host-node's block",
+        "(low) { emit { low: load().await } }",
+        lithia_parsing::diagnostics::AWAIT_IN_A_SOURCE_BLOCK,
+    ),
+    ("emit in a value", "if c { emit { node: 0 } }", lithia_parsing::diagnostics::EMIT_OUTSIDE_A_BODY),
+    ("emit in a value taken as it is", "({ emit { node: 0 } })", lithia_parsing::diagnostics::EMIT_OUTSIDE_A_BODY),
+    ("emit of an output in a block without any", "{ emit { low: 0 } }", "`low` is not an output of this node"),
+    (
+        "a key on a block that emits its value",
+        "{ emit { node: 0 } }, { key: 1u8 }",
+        lithia_parsing::diagnostics::KEY_ON_AN_EMITTING_BLOCK,
     ),
     ("the node's own value named twice in an emit", "|n| { emit { node: 1, node: 2 } }", "`node` is named twice"),
     (

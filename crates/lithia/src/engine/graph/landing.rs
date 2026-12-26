@@ -167,25 +167,18 @@ pub(crate) fn land<K: NodeValue>(
     }
     // A host-node's own value has a change stamp of its own, its outputs the others; a node a crate gives parts changes
     // its own value and the parts its diff names (spec §7.6).
-    let host: bool = node.has_outputs();
     let mut changed: smallvec::SmallVec<[SubNode; 2]> = smallvec::smallvec![SubNode::NODE];
-    if !host {
+    if !node.has_outputs() {
         changed.extend(parts.iter());
     }
     if let CommitOrigin::Write(code) = commit {
-        if !host {
-            // A write is a run whose only item is the new value: a success, which clears the error. It overtakes the
-            // node's block, before the value shows, so a refresh made by whoever saw it brings a block that runs: one
-            // under way the writer stops once the write has landed, and one that has not started never will, as its
-            // start, under the write lock too, finds none (spec §7.3 item 5, §8).
-            node.scheduling().current_run.advance(Ordering::SeqCst);
-            displaced.overtaken_block = code.and_then(|code: &Mutex<BodyAndComparator<K>>| code.lock().body.take());
-            node.visible_state().succeed(phase::PENDING | phase::FAILED);
-        } else {
-            // A host-node's body carries its behaviour, so a write neither stops it nor clears its
-            // failure; it ends a pending host-node's `Pending`, an error with it (spec §3.4, §3.7 rule 4).
-            node.visible_state().succeed(phase::PENDING);
-        }
+        // A write is a run whose only item is the new value: a success, which clears the error. It overtakes the
+        // node's block, before the value shows, so a refresh made by whoever saw it brings a block that runs: one
+        // under way the writer stops once the write has landed, and one that has not started never will, as its
+        // start, under the write lock too, finds none (spec §7.3 item 5, §8).
+        node.scheduling().current_run.advance(Ordering::SeqCst);
+        displaced.overtaken_block = code.and_then(|code: &Mutex<BodyAndComparator<K>>| code.lock().body.take());
+        node.visible_state().succeed(phase::PENDING | phase::FAILED);
     }
     let stamp: Stamp = replace(cell, next, shared, displaced, || stamp_version(node, &changed));
     if let CommitOrigin::Item(run) = commit {

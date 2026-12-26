@@ -15,9 +15,9 @@ use crate::api::options::{KeyOption, Options};
 use crate::engine::graph::node::{BodyCode, BoxFut};
 use crate::engine::graph::outputs::{OutputCell, OutputCells};
 use crate::engine::graph::parts::{BodyAndValue, ChromaPart, NamedOutputs, NoOutputs, chroma};
-use crate::engine::run::emit::{EmitCollector, emit};
+use crate::engine::run::emit::{EmitCollector, emit, run_of_this_body};
 use crate::expand::capture::Captured;
-use crate::expand::create::{derived_node, leased, source_node};
+use crate::expand::create::{derived_node, leased, source, source_node};
 use crate::expand::hosts::source_host_node;
 use crate::expand::inferred::{AwaitsReturnedFuture, KeepsReturnedValue};
 use crate::expand::named::Never;
@@ -339,8 +339,8 @@ pub enum OwnValueStart<K> {
     Given(K),
 }
 
-/// Creates a source host-node whose body emits its node's value itself, running it now: its own value starts as an
-/// output does, with what the body emits, or `start` until then (spec §3.7 rules 4, 5).
+/// Creates a source node whose body emits its value itself, running it now, a host-node where it has outputs: its own
+/// value starts as an output does, with what the body emits, or `start` until then (spec §3.6, §3.7 rules 4, 5).
 #[doc(hidden)]
 #[allow(clippy::too_many_arguments)]
 #[inline]
@@ -368,14 +368,17 @@ where
     let own: Arc<OutputCell<K>> = Arc::new(OutputCell::new(0, start, always_emitted, options.equals.clone()));
     let outputs: OutputCells = outputs_of(outputs());
     {
-        let _sink: EmitCollector = EmitCollector::creation(outputs.clone(), Some(own.clone()));
+        let _sink: EmitCollector = EmitCollector::creation(site, outputs.clone(), Some(own.clone()));
         if let Some(last) = end.last_item(body()) {
-            emit(Some(Arc::new(last)), Vec::new());
+            emit(run_of_this_body(), Some(Arc::new(last)), Vec::new());
         }
     }
     let Some(own) = own.take_value() else {
         unreachable!("lithia: a source host-node's body emitted no value for it, and it was given none")
     };
+    if outputs.is_empty() {
+        return source(site, own, options, default_comparator);
+    }
     source_host_node(site, own, outputs, options, default_comparator)
 }
 

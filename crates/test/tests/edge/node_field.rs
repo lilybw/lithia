@@ -200,6 +200,48 @@ async fn a_reader_of_the_state_reruns_only_when_it_changes_and_one_of_the_error_
     assert_eq!((runs(), *state.get(), *failed.get()), ([3, 4, 4], State::Ready, false));
 }
 
+/// A failed node whose rerun is still in its first poll shows its failure, though it releases its children meanwhile for
+/// an input that did not change: the rerun's `Pending` passes, and the node is not `Ready` yet (spec §3.4, §7.6).
+#[lithia::test(tokio::test(flavor = "multi_thread", worker_threads = 4))]
+async fn a_failed_node_stays_failed_while_its_rerun_is_in_its_first_poll() {
+    let n: SourceHandle<u32> = node!(0);
+    let other: SourceHandle<u32> = node!(0);
+    let tens: DerivedHandle<u32> = node!(|other| *other.get() / 10);
+    let polled: Arc<tokio::sync::Notify> = Arc::new(tokio::sync::Notify::new());
+    let (go_on, wait): (std::sync::mpsc::Sender<()>, std::sync::mpsc::Receiver<()>) = std::sync::mpsc::channel();
+    let wait: Arc<std::sync::Mutex<std::sync::mpsc::Receiver<()>>> = Arc::new(std::sync::Mutex::new(wait));
+    let cell: DerivedHandle<u32> = node!(|n, tens| {
+        assert!(*n.get() != 0, "failed on purpose");
+        polled.notify_one();
+        // Ends too once a failing test drops its sender.
+        let _ = tokio::task::block_in_place(|| wait.lock().unwrap().recv());
+        *n.get() + *tens.get()
+    });
+    let seen: Arc<std::sync::Mutex<Vec<(State, bool)>>> = Arc::default();
+    let _reader: DerivedHandle<()> = node!(|cell.node.state() as state, cell.node.error() as error| {
+        seen.lock().unwrap().push((*state.get(), error.get().is_some()));
+    });
+    lithia::flush().await;
+    assert_eq!(*seen.lock().unwrap(), [(State::Failed, true)]);
+    n.set(1);
+    polled.notified().await;
+    // `tens` recomputes its value, so `cell` settles this window unchanged and releases its reader, mid-rerun.
+    let (settles, settled): (tokio::sync::oneshot::Sender<()>, tokio::sync::oneshot::Receiver<()>) =
+        tokio::sync::oneshot::channel();
+    other.set(5);
+    lithia::defer(move || {
+        let _ = settles.send(());
+    });
+    settled.await.expect("the window settles while the rerun goes on");
+    let shown: (State, bool) = (*cell.node.state().get(), cell.node.error().get().is_some());
+    go_on.send(()).unwrap();
+    lithia::flush().await;
+    lithia::testing::settled(&cell).await;
+    assert_eq!(shown, (State::Failed, true));
+    assert_eq!(*seen.lock().unwrap(), [(State::Failed, true), (State::Ready, false)]);
+    assert_eq!(*cell.get(), 1);
+}
+
 #[lithia::test(tokio::test(flavor = "multi_thread", worker_threads = 2))]
 async fn the_error_is_kept_while_a_rerun_is_pending_and_cleared_by_its_success() {
     let n: SourceHandle<u32> = node!(0);

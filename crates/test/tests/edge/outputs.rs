@@ -389,8 +389,9 @@ async fn a_reader_of_a_source_outputs_state_reruns_at_its_first_write() {
     assert!(*ready.get(), "the first write reruns the readers of the output's state");
 }
 
+/// A feed of its outputs alone is stopped by a write to its own value too, `()` as it is (spec §3.7 rule 4).
 #[lithia::test]
-async fn a_write_to_a_feeds_own_value_never_stops_it() {
+async fn a_write_to_a_feeds_own_value_stops_it_though_it_emits_its_outputs_alone() {
     let (tx, mut rx): (tokio::sync::mpsc::UnboundedSender<u32>, tokio::sync::mpsc::UnboundedReceiver<u32>) =
         tokio::sync::mpsc::unbounded_channel();
     let fed = node!((last { init: 0u32 }) async move {
@@ -398,16 +399,13 @@ async fn a_write_to_a_feeds_own_value_never_stops_it() {
             emit { last: v };
         }
     });
-    let mut stream: Changes<u32> = fed.last.changes();
-    lithia::flush().await; // the body is waiting on its channel
+    tx.send(7).expect("the body receives");
+    lithia_test::until(|| *fed.last.get() == 7).await;
     fed.node.set(()); // the host-node's own value, written from outside
-    tx.send(7).expect("the body still receives");
-    while let Some(value) = stream.next().await {
-        if *value == 7 {
-            break;
-        }
-    }
+    lithia::testing::settled(&fed).await;
+    assert!(tx.is_closed(), "the body stopped, and its receiver went with it");
     assert_eq!(*fed.last.get(), 7);
+    assert!(fed.node.state().get() == State::Ready);
 }
 
 #[lithia::test]

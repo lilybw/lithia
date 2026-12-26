@@ -68,6 +68,7 @@ MCFlickerApart/20	33595	20	quick
 MCFlickerDispose	46860	55	ci
 MCFlickerDispose/30	16007	30	quick
 MCFlickerFail	4177	35	quick
+MCFlickerPassing	135600	70	quick
 MCFlickerPlain	464916	36	ci
 MCFlickerPlain/17	36347	17	quick
 MCFlickerRecover	117357	69	ci
@@ -101,6 +102,8 @@ MCLateChildTrust	12695	17	ci
 MCOutputsFail	2352	27	quick
 MCOutputsFeed	597654	48	ci
 MCOutputsFeed/25	60155	25	quick
+MCOutputsFeedOwn	429430	48	ci
+MCOutputsFeedOwn/25	46511	25	quick
 MCOutputsWhole	45073	33	ci
 MCOutputsWhole/25	31609	25	quick
 MCOwnFeed	33343	48	ci

@@ -127,9 +127,10 @@ figures it then prints for `--record`; a TLC that stops early fails, with its ex
   `FALSE` in every model but the `MCFlicker…` ones.
 - outputs (constants `Feeds`, `Unemitted` and `Items`, spec 3.7, rc.3): a node's outputs are its
   sub-nodes, so an emit is an item and a write that changes the sub-nodes it names, committed when made, or
-  refused once its run is superseded; a feed, an async source block with outputs, is written one output at
-  a time and a write stops nothing (`Stops` leaves feeds out), so the block keeps running and its later
-  items, its emits, replace what was written; a feed's poll emits once, publishing in the step of the
+  refused once its run is superseded; a feed, an async source block with outputs, is written one sub-node at
+  a time, and a write to an output stops nothing, so the block keeps running and its later items, its emits,
+  replace what was written, while one to the feed's own value, the sub-node `OwnValue` where the model names
+  it, stops the block as it stops any (`Stops`); a feed's poll emits once, publishing in the step of the
   poll; an output is pending until an item or a write first changes it, unless its node was made
   with it emitted (`Emitted`), and it takes its node's failure and disposal first (`OutState`), so a
   reader under `resilience: NONE` fails with the node through any output; with `Items`, a run notes each
@@ -138,8 +139,8 @@ figures it then prints for `--record`; a TLC that stops early fails, with its ex
   `MCOutputs…` ones.
 - emitters (constant `Emitters`, spec 3.6, 3.7 rule 2, 7.3 item 4): async nodes whose polls emit, their own value
   or outputs, and suspend, the values changed or not (`em`), and which may return one more value as they end, as a
-  body does that emits its node's value itself; an async source block among them is stopped by a write, unlike a
-  feed, and its emits after that are refused. A run that publishes nothing, a filter's, is one that changes
+  body does that emits its node's value itself; an async source block among them is stopped by a write, as a
+  feed is by one to its own value, and its emits after that are refused. A run that publishes nothing, a filter's, is one that changes
   no value (`chg`), which every body's may be. An emit is a write, committed when made, and a poll that
   emitted ends a replacement run's protection, whether its values changed or not, in the step that releases
   what it emitted, after the release (`T_Mark`, `protection_ends`). `{}` in every model but the `MCEmitter…`
@@ -171,13 +172,15 @@ figures it then prints for `--record`; a TLC that stops early fails, with its ex
   run ending with no successor (`Fin`; at a shutdown, the failure it records first) and a node a shutdown
   gives up (`T_Abandon`). With `ReadsStabilized` resilience reads its parents' stabilized state, as
   `parent_failures` does, instead of their live one (`FailedSeen`), so a run's failure counts for its
-  children only once a stabilization has passed it on. A stabilized `Pending` is left out, as no step
-  reads it, and so is the error's identity: a node failing anew from `Failed` stabilizes only its error,
-  which the loom models check (`crates/test/tests/loom/flicker.rs`). A write to an async source block
-  clears its failure, which the spec does not model: `ASSUME` keeps blocks from failing where
+  children only once a stabilization has passed it on. A run's `Pending` passes (`passing`) from its start
+  until a poll leaves it suspended, an item, its end or a failure, or its successor's where it was superseded,
+  though that poll suspended, and the node stabilizes nothing meanwhile (`StabilizeSk`). A `Pending` that shows counts as not failed, as
+  no step reads it, and the error's identity is left out: a node failing anew from `Failed` stabilizes only
+  its error, which the loom models check (`crates/test/tests/loom/flicker.rs`). A write to an async source
+  block clears its failure, which the spec does not model: `ASSUME` keeps blocks from failing where
   `FlickerSuppression` is on. Both constants are `FALSE` in every model but the `MCFlicker…` ones whose
   names follow the state they stabilize (`MCFlickerFail`, `MCFlickerRecover`, `MCFlickerDispose`,
-  `MCFlickerShutdown`).
+  `MCFlickerShutdown`, `MCFlickerPassing`).
 
 The engine always takes both, so every Scheduling model sets `OneEnd = TRUE` and `CutOff = TRUE`.
 `Landing` is off in every model but `MCLanding`: under `ReadsStamped` the step that lands a value
@@ -195,7 +198,7 @@ and warns without changing any step. A created node stays held by its creator, a
 most once, and every run of a keyed node's creator reclaims it at its first poll. After a shutdown no
 run starts on the fast path either, though a poll under way may still start one. A block has no
 creator, so none is keyed: that a refreshed block runs once and delivers, whenever its run starts and
-its refresh is delivered, and that its node stays `Pending` until then (spec §8; §10.1, Keyed nodes),
+its refresh is delivered, and that its node shows what it did until then (spec §8; §10.1, Keyed nodes),
 the loom models (`crates/test/tests/loom/keyed.rs`) and the edge tests check.
 
 ### Merged steps
@@ -248,7 +251,7 @@ reaches, at the same depth, every state the unmerged row reached or its twin, an
 | `GhostsRetired` | A retired ghost never has an entry, a handover, a run or a queued run again. |
 | `SurvivorsRerun` | When the scope's count is zero, every survivor of a disposal has run since. |
 | `SeededFirst` | A created node never starts a run before its creation is delivered. |
-| `FeedsRun` | A write to an output of a feed never stops its block: the block is never stopped, and its run is cancelled only by its disposal (3.7 rule 4). |
+| `FeedsRun` | A write to an output of a feed never stops its block, and one to its own value always does: the block is stopped, and its run cancelled, by such a write or its disposal alone (3.7 rule 4). |
 | `EmitEndsProtection` | A suspended run that emitted in its last poll, its values changed or not, is protected no more, unless it is being superseded already (7.3 item 4, Case BS). |
 | `EmittedPollReleases` | A run that took over another's propagation windows and emitted in its first poll has released every window it serves by that poll's end, however much input waits, so input that never pauses starves no reader (7.3 item 4, Case BS). |
 | `EmitsReachReaders` | Once a propagation window the emits of a poll in `TwoEmits` were released in has no open work in its subtree, every reader of a sub-node one of them changed has released a run started after that emit (7.2, 7.6). |
@@ -262,7 +265,8 @@ reaches, at the same depth, every state the unmerged row reached or its twin, an
 | `BlocksStop` | A block a write stopped has no run in flight that may still publish. |
 | `DeferAfterChanges` | A deferred function fires only once every node its batch's writes reached, as `AbsorbedReleased` counts them, has released a run started after the change. |
 | `DefersRan` | When the scope's count is zero, every deferred function has run and delivered its writes. |
-| `StabilizedAtRest` | With `FlickerSuppression`, in a quiet state every node's stabilized state, which its readers and children see, is the state it holds: every change of a node's state is stabilized before its work ends. |
+| `StabilizedAtRest` | With `FlickerSuppression`, in a quiet state every node's stabilized state, which its readers and children see, is the state it holds, and no run's `Pending` is left passing: every change of a node's state is stabilized before its work ends. |
+| `PassingShowsNothing` | With `FlickerSuppression`, an action property: no step changes what a node stabilized while a run's `Pending` passes, nor as it stops passing, but for a failure or a run that nothing superseded, judged before the step, so a superseded run's own poll shows nothing whether it ends or suspends (7.3 item 4, 7.6). |
 | `CausesStabilized` | With `FlickerSuppression`, an action property: a step that fails a node through its parents finds them stabilized failing, enough for its resilience to give way, as their readers see them (9.2). |
 | `Terminates` | Under weak fairness, every behaviour reaches a state with no work left. Checked as `Progress` and `Acyclic` together, which imply it. |
 | `Progress` | Every state is quiet or has a step some process's weak fairness forces (`ENABLED <<ProcNext(p)>>_vars`; `Stabilize` is not fair, so it does not count). |
@@ -334,6 +338,7 @@ too. `CutsNeedCycles` runs on those and on every model with a body that writes o
 | `MCFlickerPlain` | Plain nodes stabilize their state and error, each through its own stamp: a plain source under a write, read by its state's reader alone, and a plain derived node of it that may panic, read by its state's reader and its error's, with `ParentFilter`: each reader reruns only for a change of the stamp it reads, and a write whose delivery stabilizes nothing reaches no reader of the source's state. | 464 916 |
 | `MCFlickerApart` | `MCSubNodesFlickerAsync` with `Apart`, a reader of its state and one of its error: a stabilization between polls moves either stamp or both, and each reader reruns only for its own. | 403 082 |
 | `MCOutputsFeed` | A feed with two outputs, created from outside, and a reader of each, under a write to one output: the block keeps running and emitting, and each write or item reruns only the readers of what it names. | 597 654 |
+| `MCOutputsFeedOwn` | A feed with its own value and an output, created from outside, and a reader of each, under a write to either: one to the output stops nothing, one to the own value stops the block, whose emits after that are refused. | 429 430 |
 | `MCOutputsWhole` | A derived node with two outputs over a source, and a reader of both, under two racing writes: a run's one emit names both outputs, which land together, a superseded run's is refused, and a reader's run that may have read part of an item is never its last. | 45 073 |
 | `MCEmitter` | An async derived host-node on a source, under two writes, whose suspending polls emit, changing its value or not, and which may return one more: a replacement run's poll that emitted releases, then ends its protection. | 170 153 |
 | `MCEmitterTwice` | An emitter with two outputs, whose first polls may emit twice and return one more, and a reader of the first output and of a source of its own, each source written once: the reader's run for its own source may start between the emits, and the propagation window waits for it. | 1 131 004 |
@@ -344,6 +349,7 @@ too. `CutsNeedCycles` runs on those and on every model with a body that writes o
 | `MCFlickerRecover` | `MCRecover` with both: an async node's failure in a later poll is stabilized as the poll ends, before the child windows that carry it. | 117 357 |
 | `MCFlickerDispose` | `MCDispose` with both: a ghost under `disposed: FAIL` is stabilized as it is retired, and its child fails only then. | 46 860 |
 | `MCFlickerShutdown` | `MCShutdown` with both: a run a shutdown drops stabilizes its failure, and a node given up stabilizes it as it is abandoned. | 398 |
+| `MCFlickerPassing` | An async node whose runs may panic, suspend or end, under three writes, the second made once the first has settled, with both: a rerun after a failure is superseded within its first poll, which ends or suspends, and the node shows its failure until the next run decides. A `Ready` node's flicker to `Pending` is not told apart, nor are blocks a refresh replaces: the edge tests and loom check those. No model sets `FlickerSuppression` with `Blocks` or `TwoEmits` non-empty, so none exercises the `passing` steps `Scheduling.tla` has for them (in `WStamp`, `T_Emit` and `T_Poll`). | 135 600 |
 
 States are the distinct states TLC finds once it has explored every behaviour, with `OneEnd` and
 `CutOff` on and the steps of [Merged steps](#merged-steps) merged. The `MCCut…` models name the cut-off's cases, whose sources are
@@ -673,6 +679,7 @@ rules:
 | Undone | Fails | Model | States, time |
 | --- | --- | --- | --- |
 | A write to an output of a feed stops nothing | `FeedsRun` | `MCOutputsFeed` | 4, 1 s |
+| A write to a feed's own value stops its block | `FeedsRun` | `MCOutputsFeedOwn` | 4, 1 s |
 | A superseded run's items, and the emits in them, are discarded | `SupersededDiscarded` | `MCOutputsWhole` | 690, 1 s |
 | A reader of an output sees its node's failure, the output emitted or not | `OutputsFail` | `MCOutputsFail` | 864, 1 s |
 | An entry whose change is newer than its node's run in flight reruns the node | `AbsorbedReleased` first, and `ReadsWhole` without it | `MCOutputsWhole` | 5 328, 3 s; 37 210, 13 s |
@@ -775,7 +782,7 @@ node last stabilized (`stabilized`), where the engine stabilizes it, and resilie
 (`ReadsStabilized`), as `parent_failures` has since rc.4; off, every earlier model explores the states it
 did. A run a shutdown drops stabilizes its failure as it ends, a step before `T_Abandon` records it and
 opens the child windows that carry it, so `FailUndelivered` takes that window in too when
-`FlickerSuppression` is on. The four `MCFlicker…` models pass; `MCFlickerShutdown` explores as many
+`FlickerSuppression` is on. The `MCFlicker…` models pass; `MCFlickerShutdown` explores as many
 states as `MCShutdown`, its stabilized state following from the rest, and is kept for the properties and
 the rule (S79) it checks. The loom models written beside them (`crates/test/tests/loom/flicker.rs`)
 found two engine bugs, both in how a stabilized change reaches a child that read the state before it,
@@ -796,8 +803,9 @@ and both fixed with a kept mutation:
    `Ready` with nothing left to release, for no child. The start is now decided under the node's write lock too,
    as a panicking run's failure is. Same loom model, kept mutation W25.
 
-The model does not represent either: it leaves out `Pending` and the stabilized stamps a stabilization
-carries, which `Stabilizes` models apart. Undoing each rule:
+The model does not represent either: it leaves out `Pending` where it shows, and the stabilized stamps a stabilization carries, which `Stabilizes` models apart. That a passing `Pending`
+stabilizes nothing (2026-12-25) moved no count of the four models before `MCFlickerPassing`, whose two
+writes at most supersede no rerun of a failed node. Undoing each rule:
 
 | Undone | Fails | Model | States, time |
 | --- | --- | --- | --- |
@@ -807,6 +815,8 @@ carries, which `Stabilizes` models apart. Undoing each rule:
 | A retired ghost stabilizes its state (retire's close_served) | `StabilizedAtRest` | `MCFlickerDispose` | 57 380; 39 s |
 | A node a shutdown gives up stabilizes its failure (abandon) | `StabilizedAtRest` | `MCFlickerShutdown` | 52; 2 s |
 | Resilience reads its parents' stabilized state | `CausesStabilized` | `MCFlickerDispose` | 198; 2 s |
+| A node stabilizes nothing while a run's `Pending` passes | `PassingShowsNothing` | `MCFlickerPassing` | 25 288; 15 s |
+| A run superseded in its first poll shows nothing as that suspends | `PassingShowsNothing` | `MCFlickerPassing` | 25 290; 18 s |
 
 Two stabilizations fail nothing when undone, on any of the four models: a run start's that closes its
 records, since the failure that fails the start reaches the node again as a release whose settle
@@ -1110,8 +1120,8 @@ the small models whole and every larger one as `MODEL/D`: searched to depth D wi
 states each time. Most of these searches reach 5 to 40 thousand states in under a minute.
 
 The tables' rules are kept as code in [`.github/scripts/tla_mutations.py`](../../.github/scripts/tla_mutations.py)
-(S1–S86 but S9, whose yield is gone, and S56, which went into S42 with `MCPortsTold`, and L1–L35 but L24 and L25: 84
-of the 104 models have at least one),
+(S1–S89 but S9, whose yield is gone, and S56, which went into S42 with `MCPortsTold`, and L1–L35 but L24 and L25: 86
+of the 106 models have at least one),
 which `extended.yml` runs against their own models; `tla_mutations.py --tier quick` runs each against
 the quick tier. On 2026-12-03 every one of the first 78 failed its own model by the property its row names, and the
 quick tier caught 70. Those include all it caught before the merged steps, and, through `Progress`, the

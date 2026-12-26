@@ -12,8 +12,9 @@
     } , "Pos" , :: core :: concat ! (:: core :: module_path ! () , "::" , "make@pos" ) , & __LITHIA_HELD , ) ;
     let __lithia_out_0 = :: lithia :: __private :: OutputIndex :: < u32 > :: new (0u32 ) ;
     let __lithia_host = :: lithia :: __private :: source_host (& __LITHIA_SITE , || -> () {
+        let __lithia_run = :: lithia :: __private :: run_of_this_body () ;
         {
-            :: lithia :: __private :: emit ([:: lithia :: __private :: emitted (__lithia_out_0 , {
+            :: lithia :: __private :: emit (__lithia_run , [:: lithia :: __private :: emitted (__lithia_out_0 , {
                 let __lithia_typed : u32 = 1 ;
                 __lithia_typed
             } ) ] ) ;

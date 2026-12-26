@@ -4,6 +4,7 @@
 //! Keyed nodes reclaimed across a creator's runs (spec §10.1).
 
 use super::*;
+use lithia::__private::model::FlickerModel;
 
 /// The keyed form: the child waits until its creator's run has reclaimed it with new captures.
 #[test]
@@ -183,6 +184,66 @@ fn a_refreshed_block_runs_once_and_delivers_whenever_it_starts() {
             assert!(started == [1] || started == [0, 1], "each block at most once, the new one last: {started:?}");
         });
     });
+}
+
+/// A keyed async source refreshed again, maybe within the first new block's first poll: a block that saw itself
+/// replaced before it suspended shows nothing to the readers of the node's state (spec §7.3 item 4, §7.6, §8).
+#[test]
+fn a_block_replaced_within_its_first_poll_shows_its_nodes_readers_nothing() {
+    // Across executions, with std's atomic: whether any had a block see itself replaced before it suspended.
+    let reached: std::sync::Arc<std::sync::atomic::AtomicBool> = Default::default();
+    let reaches: std::sync::Arc<std::sync::atomic::AtomicBool> = reached.clone();
+    check(move || {
+        let reaches: std::sync::Arc<std::sync::atomic::AtomicBool> = reaches.clone();
+        with_worker(move || {
+            let scope: ModelScope = ModelScope::new();
+            // Whether the last block has replaced the one before, and whether that one saw so before it suspended.
+            let refreshed: std::sync::Arc<AtomicBool> = std::sync::Arc::new(AtomicBool::new(false));
+            let replaced: std::sync::Arc<AtomicBool> = std::sync::Arc::new(AtomicBool::new(false));
+            let (version, creator): (SourceHandle<u32>, DerivedHandle<Option<SourceHandle<u32>>>) = scope.batch(|| {
+                let version: SourceHandle<u32> = node!(0);
+                let creator: DerivedHandle<Option<SourceHandle<u32>>> = node!(|version| {
+                    let number: u32 = *version.get();
+                    let block: SourceHandle<u32> = node!(
+                        async {
+                            if *number == 1 {
+                                replaced.store(refreshed.load(Ordering::SeqCst), Ordering::SeqCst);
+                                SuspendOnce(false).await;
+                            }
+                            number * 10
+                        },
+                        { key: 0u8 },
+                    );
+                    if number == 2 {
+                        refreshed.store(true, Ordering::SeqCst);
+                    }
+                    Some(block)
+                });
+                (version, creator)
+            });
+            scope.flush();
+            let block: SourceHandle<u32> = (*creator.get()).clone().expect("block");
+            scope.settle(&block);
+            let seen: std::sync::Arc<std::sync::Mutex<Vec<State>>> = Default::default();
+            let _reader: DerivedHandle<()> =
+                scope.batch(|| node!(|block.node.state() as state| seen.lock().unwrap().push(*state.get())));
+            scope.flush();
+            scope.batch(|| version.set(1));
+            scope.batch(|| version.set(2));
+            scope.flush();
+            scope.settle(&block);
+            assert_eq!(*block.get(), 20, "the last block brought delivered");
+            let seen: Vec<State> = seen.lock().unwrap().clone();
+            if replaced.load(Ordering::SeqCst) {
+                reaches.store(true, std::sync::atomic::Ordering::SeqCst);
+                assert_eq!(seen, [State::Ready], "a replaced block showed something");
+            }
+            assert_eq!(seen.last(), Some(&State::Ready));
+            // No run's `Pending` is left passing, which `held` refuses.
+            assert_eq!(FlickerModel::of(&block).held().0, State::Ready);
+        });
+    });
+    assert!(reached.load(std::sync::atomic::Ordering::SeqCst), "no execution had a block see itself replaced");
 }
 
 /// The run queued for a keyed async source's first block starts on one thread while the creator's rerun refreshes the
