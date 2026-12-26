@@ -606,6 +606,39 @@ fn an_entry_due_only_for_a_reflow_has_no_newer_change() {
 }
 
 #[test]
+fn input_that_waits_in_one_scope_folds_into_one_record() {
+    use crate::engine::graph::ids::{WriterId, next_stamp};
+    use crate::engine::graph::scheduling::run_slot::WaitingInput;
+    let (scope, other): (Arc<Scope>, Arc<Scope>) = (Scope::new(), Scope::new());
+    let (older, newer): (Arc<PropagationWindow>, Arc<PropagationWindow>) =
+        (PropagationWindow::root(&scope), PropagationWindow::root(&scope));
+    let apart: Arc<PropagationWindow> = PropagationWindow::root(&other);
+    let (first, second): (Stamp, Stamp) = (next_stamp(), next_stamp());
+    let input = |window: &Arc<PropagationWindow>, writer: u64, newest: Stamp, due: RunReason| -> WaitingInput {
+        let writers: WriterSet = WriterSet::new().with(Some(WriterId::lineage(writer)));
+        WaitingInput { window: window.clone(), writers, newest, due }
+    };
+    // Whichever settles last, the newest window and change stay.
+    for newer_first in [false, true] {
+        let mut slot: RunSlot = slot(ServedList::new(), false);
+        let mut inputs: [WaitingInput; 2] =
+            [input(&older, 1, first, RunReason::REFLOW), input(&newer, 2, second, RunReason::empty())];
+        if newer_first {
+            inputs.reverse();
+        }
+        inputs.into_iter().for_each(|input: WaitingInput| slot.keep_waiting_input(input));
+        slot.keep_waiting_input(input(&apart, 3, first, RunReason::REFLOW));
+        let [folded, alone]: &[WaitingInput; 2] = slot.waiting_input.as_slice().try_into().expect("one for each scope");
+        assert!(Arc::ptr_eq(&folded.window, &newer) && Arc::ptr_eq(&alone.window, &apart));
+        let kept = |id: u64| -> bool { folded.writers.contains(WriterId::lineage(id)) };
+        assert!(kept(1) && kept(2) && !kept(3));
+        assert_eq!((folded.newest, folded.due), (second, RunReason::REFLOW));
+        // It waits for the run's end only where a run has read its change.
+        assert!(folded.is_reflow_only(second) && !folded.is_reflow_only(first));
+    }
+}
+
+#[test]
 fn records_for_one_propagation_window_merge_into_one() {
     let scope: Arc<Scope> = Scope::new();
     let (e1, e2): (Arc<PropagationWindow>, Arc<PropagationWindow>) =

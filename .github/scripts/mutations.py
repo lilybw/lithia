@@ -580,7 +580,7 @@ MUTATIONS: list[Mutation] = [
     Mutation(
         "W29", "Input that waited for a protected run left waiting once a poll of it has emitted (spec §7.3 item 4)",
         "crates/lithia/src/engine/protocol/lifecycle.rs",
-        "|input: &mut WaitingInput| input.due != RunReason::REFLOW)",
+        "|input: &mut WaitingInput| !input.is_reflow_only(*ran_at))",
         "|_: &mut WaitingInput| false)",
         "loom", "input_that_waits_supersedes_the_run_as_its_poll_emits",
     ),
@@ -588,8 +588,8 @@ MUTATIONS: list[Mutation] = [
         "W30", "A node rerun on input that waited without the writers it came with, so a cycle runs on past where it began "
         "(spec §7.4)",
         "crates/lithia/src/engine/protocol/lifecycle.rs",
-        "&input.window, &input.writers, Seed::WaitingInput",
-        "&input.window, &Default::default(), Seed::WaitingInput",
+        "            &input.writers,\n            Seed::WaitingInput",
+        "            &Default::default(),\n            Seed::WaitingInput",
         "edge", "a_cycle_through_input_that_waits_ends_where_it_began",
     ),
     Mutation(
@@ -598,7 +598,7 @@ MUTATIONS: list[Mutation] = [
         "crates/lithia/src/engine/graph/scheduling/run_slot.rs",
         "            window: self.window,\n            writers: self.writers,\n",
         "            window: self.window,\n            writers: WriterSet::new(),\n",
-        "edge", "a_cycle_through_input_that_waits_ends_where_it_began",
+        "lib", "a_superseded_run_hands_on_the_writers_of_the_input_that_waited_for_it",
     ),
     Mutation(
         "W32", "Input settled while it waits for a block a refresh has stopped, so `flush` returns before the next starts "
@@ -634,8 +634,9 @@ MUTATIONS: list[Mutation] = [
         "W36", "A cut rerun that waited for a run coming back as a forced one, so a parent's failure that prevents it leaves "
         "the node owed a run (spec §7.2, §7.4, §9.2)",
         "crates/lithia/src/engine/graph/scheduling/entries.rs",
-        "if self.newest > ran_at { own | RunReason::FORCE } else { own }",
-        "if self.newest > ran_at || own == RunReason::CUT_RERUN { own | RunReason::FORCE } else { own }",
+        "        self.due & RunReason::WHATEVER_THE_STAMPS_SAY\n",
+        "        let own: RunReason = self.due & RunReason::WHATEVER_THE_STAMPS_SAY;\n"
+        "        if own == RunReason::CUT_RERUN { own | RunReason::FORCE } else { own }\n",
         "lib", "input_that_waits_comes_back_for_the_reasons_it_was_due_for",
     ),
     Mutation(
@@ -652,6 +653,26 @@ MUTATIONS: list[Mutation] = [
         "self.creation_undelivered || self.cut_reruns_owed.any() || self.has_entries()",
         "self.creation_undelivered || self.has_entries()",
         "edge", "settled_waits_for_a_cut_rerun_while_its_propagation_window_is_open",
+    ),
+    Mutation(
+        "W39", "Input that waited for a run coming back as a forced rerun, so the node runs twice on a change that a run "
+        "started meanwhile has read (spec §7.2)", "crates/lithia/src/engine/protocol/propagate.rs",
+        "            entry.newest = entry.newest.max(newest);\n            entry.due.insert(due);\n",
+        "            entry.newest = entry.newest.max(newest);\n            entry.due.insert(due | RunReason::FORCE);\n",
+        "lib", "input_that_waits_comes_back_for_the_reasons_it_was_due_for",
+    ),
+    Mutation(
+        "W40", "Input that waits in one scope folded without the writers of the later (spec §7.2, §7.4)",
+        "crates/lithia/src/engine/graph/scheduling/run_slot.rs",
+        "                kept.writers.union(&input.writers);\n", "",
+        "lib", "input_that_waits_in_one_scope_folds_into_one_record",
+    ),
+    Mutation(
+        "W41", "A superseded run handing on the propagation windows it served without the writers of the input that waited "
+        "for it, which may have come in one of them (spec §7.4)",
+        "crates/lithia/src/engine/protocol/lifecycle.rs",
+        "                    record.writers.union(&input.writers);\n", "",
+        "lib", "a_superseded_run_hands_on_the_writers_of_the_input_that_waited_for_it",
     ),
     Mutation(
         "P1", "A release of a derived node to a sub-node reader carrying the parent's change whatever sub-nodes it changed "

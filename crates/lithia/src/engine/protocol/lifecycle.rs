@@ -495,8 +495,8 @@ pub(super) fn carry_published(node: &NodeRef, control: &Arc<RunControl>, stamp: 
     }
 }
 
-/// Reruns `node` on input that settled while it waited for a run, each in a child window of the propagation window it
-/// settled, on the chain it came by; the runs coalesce, as those of any entries due at once (spec §7.2, §7.3 item 4).
+/// Reruns `node` on input that settled while it waited for a run, that of each scope in a child window of the newest it
+/// settled there, on the chains it came by; the runs coalesce, as those of any entries due at once (spec §7.2, §7.3 item 4).
 fn rerun_on_waiting_input(
     node: &NodeRef,
     sched: &mut SchedulingState,
@@ -504,7 +504,14 @@ fn rerun_on_waiting_input(
     work: &mut AfterUnlock,
 ) {
     for input in waiting {
-        rerun_in_child_window(node, sched, &input.window, &input.writers, Seed::WaitingInput(input.due), work);
+        rerun_in_child_window(
+            node,
+            sched,
+            &input.window,
+            &input.writers,
+            Seed::WaitingInput(input.newest, input.due),
+            work,
+        );
     }
 }
 
@@ -523,7 +530,7 @@ fn protection_ends(node: &NodeRef, sched: &mut SchedulingState, run: RunId, work
         slot.supersede(node.identity().site, work);
     }
     let due: Vec<WaitingInput> =
-        slot.waiting_input.extract_if(.., |input: &mut WaitingInput| input.due != RunReason::REFLOW).collect();
+        slot.waiting_input.extract_if(.., |input: &mut WaitingInput| !input.is_reflow_only(*ran_at)).collect();
     rerun_on_waiting_input(node, sched, due, work);
 }
 
@@ -574,10 +581,19 @@ fn end_run(
             if !work.released.is_empty() {
                 sched.releasing = true;
             }
-            // Input that waited for it goes on with the next run, which starts after it.
-            for record in slot.served.into_iter().chain(slot.waiting_input.into_iter().map(WaitingInput::into_released))
-            {
-                merge_served(&mut sched.body_run_state().handover, record);
+            let handover: &mut ServedList = &mut sched.body_run_state().handover;
+            for record in slot.served {
+                merge_served(handover, record);
+            }
+            // Input that waited for it goes on with the next run, which starts after it. Some may have come in an older
+            // propagation window of its scope that the run serves, so each of those keeps its writers too (spec §7.4).
+            for input in slot.waiting_input {
+                let same_scope =
+                    |record: &&mut ServedPropagationWindow| Arc::ptr_eq(&record.window.scope, &input.window.scope);
+                for record in handover.iter_mut().filter(same_scope) {
+                    record.writers.union(&input.writers);
+                }
+                merge_served(handover, input.into_released());
             }
             if !sched.queued {
                 sched.queued = true;
@@ -1355,19 +1371,24 @@ mod tests {
     #[test]
     fn a_superseded_run_hands_on_the_writers_of_the_input_that_waited_for_it() {
         use crate::engine::graph::ids::WriterId;
+        use crate::engine::graph::propagation_window::PropagationWindow;
         use crate::engine::graph::sets::WriterSet;
         let node: NodeRef =
             crate::expand::create::node_with_body_and_no_code(&SITE, &[], Policies::new()).node.erased();
         let (mut slot, control): (RunSlot, Arc<RunControl>) = slot_of(&node, RunId::NONE, &[(true, 0)]);
         slot.restart = true;
         control.set_first_release_done();
-        let (served, settled) = (slot.served[0].window.clone(), a_window());
-        let (first, second): (WriterId, WriterId) = (WriterId::lineage(1), WriterId::lineage(2));
-        for (window, writer, due) in [(&served, first, RunReason::FORCE), (&settled, second, RunReason::REFLOW)] {
-            slot.waiting_input.push(WaitingInput {
+        let served: Arc<PropagationWindow> = slot.served[0].window.clone();
+        let (settled, elsewhere): (Arc<PropagationWindow>, Arc<PropagationWindow>) =
+            (PropagationWindow::root(&served.scope), a_window());
+        let writers: [WriterId; 3] = [1, 2, 3].map(WriterId::lineage);
+        // The first came in the window the run serves, and folds into the second.
+        for (window, writer) in [&served, &settled, &elsewhere].into_iter().zip(writers) {
+            slot.keep_waiting_input(WaitingInput {
                 window: window.clone(),
                 writers: WriterSet::new().with(Some(writer)),
-                due,
+                newest: ids::next_stamp(),
+                due: RunReason::REFLOW,
             });
         }
         node.scheduling().lock().body_run_state().run_in_flight = Some(slot);
@@ -1375,9 +1396,18 @@ mod tests {
         node.scheduling().lock().queued = true;
         finalize(&node, &control, RunEnd::Finished, &mut AfterUnlock::default()).close();
         let handover: ServedList = std::mem::take(&mut node.scheduling().lock().body_run_state().handover);
-        assert_eq!(handover.len(), 2, "one record for each propagation window");
-        for (record, (window, writer)) in handover.iter().zip([(&served, first), (&settled, second)]) {
-            assert!(Arc::ptr_eq(&record.window, window) && record.writers.contains(writer));
+        assert_eq!(handover.len(), 3, "one record for each propagation window");
+        for (record, (window, kept)) in handover.iter().zip([
+            (&served, [true, true, false]),
+            (&settled, [true, true, false]),
+            (&elsewhere, [false, false, true]),
+        ]) {
+            assert!(Arc::ptr_eq(&record.window, window));
+            assert_eq!(
+                writers.map(|writer: WriterId| record.writers.contains(writer)),
+                kept,
+                "the writers of its scope"
+            );
             assert!(record.released && record.tokens == 0, "it was released as the input settled");
         }
     }

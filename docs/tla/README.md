@@ -187,15 +187,17 @@ figures it then prints for `--record`; a TLC that stops early fails, with its ex
   `MCFlickerShutdown`, `MCFlickerPassing`).
 
 - input that waits for a run (constant `WaitingSettles`, spec §7.2, §7.3 item 4, §11.3): an entry that waits for a run
-  which has released, a protected one or, for a reflow, any, settles its window at once, unchanged, and the run keeps what
-  it came for (`late`, the engine's `RunSlot::waiting_input`: the window and its writers). Entries that waited out the poll
-  that released settle in the same step (`T_Mark`); an entry of a run that has not released waits as before, so a join of
+  which has released, a protected one or, for a reflow, any, settles its window at once, unchanged, and the run keeps
+  what it came for (`late`, the engine's `RunSlot::waiting_input`: one record, the newest window with the writers, the
+  newest change and the other reasons of all that wait, as a model has one scope). Entries that waited out the poll that
+  released settle in the same step (`T_Mark`); an entry of a run that has not released waits as before, so a join of
   synchronous nodes stays glitch-free. As a poll that emitted ends the run's protection (`T_Mark`), or as the run ends
-  (`T_Fin`), that step opens an entry in a new child window of each settled one (`OpenLate`), held until the task has
-  framed the node's children and evaluates it, a reflow only at the end. A run superseded first hands `late` over with its
-  windows. A run has released once its own first poll has (`fp`), whatever the runs before it released, and until then an
-  entry whose change it read joins it (`FlushWaitsForFirstPolls`). The engine always does so; the constant is `FALSE` in every model but the `MCWaiting…` ones, which keeps the
-  others' states: there an entry that waits stays open until the run lets it go.
+  (`T_Fin`), that step opens an entry in a new child window of the kept one (`OpenLate`), held until the task has framed
+  the node's children and evaluates it, a reflow only at the end. A run superseded first hands `late` over with its
+  windows, each of which keeps its writers. A run has released once its own first poll has (`fp`), whatever the runs
+  before it released, and until then an entry whose change it read joins it (`FlushWaitsForFirstPolls`). The engine
+  always does so; the constant is `FALSE` in every model but the `MCWaiting…` ones, which keeps the others' states:
+  there an entry that waits stays open until the run lets it go.
 
 The engine always takes both, so every Scheduling model sets `OneEnd = TRUE` and `CutOff = TRUE`.
 `Landing` is off in every model but `MCLanding`: under `ReadsStamped` the step that lands a value

@@ -667,7 +667,7 @@ MUTATIONS: list[SpecMutation] = [
     ),
     SpecMutation(
         "S96", "Input that settled reruns the node once a poll of the run that emitted has released", "Scheduling.tla",
-        r"\E L \in {IF ends THEN SetToSeq({x \in s.run.late : ~x.rf}) ELSE <<>>},", r"\E L \in {<<>>},",
+        r"\E L \in {IF ends THEN SetToSeq({x \in s.run.late : ~ReflowOnly(x, n)}) ELSE <<>>},", r"\E L \in {<<>>},",
         "MCWaitingEmit", "AbsorbedReleased",
     ),
     SpecMutation(
@@ -677,7 +677,7 @@ MUTATIONS: list[SpecMutation] = [
     ),
     SpecMutation(
         "S98", "Input that settled reruns the node on the chain it came by", "Scheduling.tla",
-        r"[NewEntry(NoWait, l.wr, ~l.rf) EXCEPT", r"[NewEntry(NoWait, {}, ~l.rf) EXCEPT",
+        r"[NewEntry(NoWait, l.wr, l.fo) EXCEPT", r"[NewEntry(NoWait, {}, l.fo) EXCEPT",
         "MCWaitingCycle", "WritersKept",
     ),
     SpecMutation(

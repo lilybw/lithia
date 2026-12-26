@@ -37,22 +37,29 @@ pub(crate) struct RunSlot {
     /// It took over a superseded run's propagation windows, and no poll of it that emitted has released yet: new input
     /// waits for that instead of superseding it, so a node always makes progress (spec §7.3 item 4).
     pub(crate) protected: bool,
-    /// Input that waits for it since its first poll released, and holds no propagation window open (spec §7.2).
+    /// Input that waits for it since its first poll released, one for each scope it came in (spec §7.2).
     pub(crate) waiting_input: Vec<WaitingInput>,
 }
 
 /// Input that came due while a run awaited: its propagation window settled at once, and the node reruns on it in a
-/// child window of that one, once the run has emitted or ended (spec §7.2, §7.3 item 4).
+/// child window of the newest so settled, once the run has emitted or ended (spec §7.2, §7.3 item 4).
 pub(crate) struct WaitingInput {
-    /// The propagation window it settled.
+    /// The newest propagation window it settled.
     pub(crate) window: Arc<PropagationWindow>,
     /// Writers on the chains it came by, which the rerun's chain goes on from.
     pub(crate) writers: WriterSet,
-    /// What its entry was due for, which the rerun is due for in turn; for a reflow alone, it waits for the run's end.
+    /// The newest change it brought, which a run that starts before the rerun absorbs.
+    pub(crate) newest: Stamp,
+    /// What its entries were due for besides a change, which the rerun is due for in turn.
     pub(crate) due: RunReason,
 }
 
 impl WaitingInput {
+    /// Whether it waits for the run that started at `ran_at` to end: a reflow brought it, and no newer change.
+    pub(crate) fn is_reflow_only(&self, ran_at: Stamp) -> bool {
+        self.due.is_reflow_only(self.newest, ran_at)
+    }
+
     /// The record a superseded run hands on for it: its propagation window has been released, and its writers stay on
     /// the next run's chains there.
     pub(crate) fn into_released(self) -> ServedPropagationWindow {
@@ -72,6 +79,23 @@ impl RunSlot {
     /// for a reflow alone (spec §7.2, During a run; §7.3 item 4).
     pub(crate) fn keeps_waiting(&self, reflow_only: bool) -> bool {
         self.protected || reflow_only
+    }
+
+    /// Keeps `input` until the run lets it go, folded into what came before it in its scope: the newest propagation
+    /// window and the writers of all, so a body that never ends keeps one record however long input comes.
+    pub(crate) fn keep_waiting_input(&mut self, input: WaitingInput) {
+        let same_scope = |kept: &&mut WaitingInput| Arc::ptr_eq(&kept.window.scope, &input.window.scope);
+        match self.waiting_input.iter_mut().find(same_scope) {
+            Some(kept) => {
+                kept.writers.union(&input.writers);
+                kept.newest = kept.newest.max(input.newest);
+                kept.due |= input.due;
+                if input.window.id > kept.window.id {
+                    kept.window = input.window;
+                }
+            }
+            None => self.waiting_input.push(input),
+        }
     }
 
     /// Whether what waits for the run now waits for what its body awaits: its first poll has released, and nothing has

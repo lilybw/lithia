@@ -589,13 +589,14 @@ fn settle_waiting_input(
     window: PropagationWindowId,
     work: &mut AfterUnlock,
 ) {
-    let RunSchedule { run_in_flight, entries, ran_at, .. } = sched.body_run_state();
+    let RunSchedule { run_in_flight, entries, .. } = sched.body_run_state();
     if let (Some(slot), Some(entry)) = (run_in_flight.as_mut(), entries.get_mut(&window)) {
         entry.carry = entry_carry(node.as_node(), entry);
-        slot.waiting_input.push(WaitingInput {
+        slot.keep_waiting_input(WaitingInput {
             window: entry.window.clone(),
             writers: entry.writers.clone(),
-            due: entry.reasons_to_rerun(*ran_at),
+            newest: entry.newest,
+            due: entry.reasons_to_rerun(),
         });
     }
     settle(node, sched, window, work);
@@ -652,8 +653,8 @@ pub(super) enum Seed {
     Rerun,
     /// A cut writer reruns, with its refused entry's reasons that a parent's failure does not cancel.
     CutRerun(RunReason),
-    /// Input that waited for a run, for the reasons its entry was due for (spec §7.2, During a run).
-    WaitingInput(RunReason),
+    /// Input that waited for a run: its change, and what its entries were due for besides (spec §7.2, During a run).
+    WaitingInput(Stamp, RunReason),
     /// A `lithia::reflow`, which took this stamp.
     Reflow(Stamp),
 }
@@ -694,7 +695,10 @@ fn open_seeded_entry(
         Seed::First => entry.due.insert(RunReason::FIRST),
         Seed::Rerun => entry.due.insert(RunReason::FORCE),
         Seed::CutRerun(carried) => entry.due.insert(RunReason::CUT_RERUN | carried),
-        Seed::WaitingInput(due) => entry.due.insert(due),
+        Seed::WaitingInput(newest, due) => {
+            entry.newest = entry.newest.max(newest);
+            entry.due.insert(due);
+        }
         Seed::Reflow(stamp) => {
             entry.due.insert(RunReason::REFLOW);
             entry.carry = entry.carry.max(stamp);
@@ -1018,14 +1022,14 @@ mod tests {
         let (reader, _runtime): (DerivedHandle<u32>, tokio::runtime::Runtime) = reader_of(&input);
         let node: NodeRef = reader.node.erased();
         let (older, newer): (Stamp, Stamp) = (ids::next_stamp(), ids::next_stamp());
-        // (what the entry is due for, whether it brings a change since the run started) -> what its rerun is due for
-        for (due, changed, comes_back) in [
-            (RunReason::empty(), true, RunReason::FORCE),
-            (RunReason::FORCE, false, RunReason::FORCE),
-            (RunReason::CUT_RERUN, false, RunReason::CUT_RERUN),
-            (RunReason::CUT_RERUN | RunReason::REFLOW, false, RunReason::CUT_RERUN | RunReason::REFLOW),
-            (RunReason::CUT_RERUN, true, RunReason::CUT_RERUN | RunReason::FORCE),
-            (RunReason::REFLOW, false, RunReason::REFLOW),
+        // (what the entry is due for, whether it brings a change since the run started)
+        for (due, changed) in [
+            (RunReason::empty(), true),
+            (RunReason::FORCE, false),
+            (RunReason::CUT_RERUN, false),
+            (RunReason::CUT_RERUN | RunReason::REFLOW, false),
+            (RunReason::CUT_RERUN, true),
+            (RunReason::REFLOW, false),
         ] {
             let mut sched: Box<SchedulingState> = SchedulingState::with_run_state();
             sched.body_run_state().ran_at = newer;
@@ -1045,9 +1049,19 @@ mod tests {
             assert!(!slot.restart && !sched.body_run_state().entries.contains_key(&window), "it settled: {due:?}");
             let waited: &WaitingInput = &slot.waiting_input[0];
             let child: Arc<PropagationWindow> = PropagationWindow::child(&waited.window);
-            open_seeded_entry(&node, &mut sched, &child, &waited.writers, Seed::WaitingInput(waited.due));
-            let entry: &OpenEntry = sched.body_run_state().entries.get_mut(&child.id).expect("its rerun's entry");
-            assert_eq!(entry.due - RunReason::FRAMING, comes_back, "{due:?} {changed}");
+            open_seeded_entry(
+                &node,
+                &mut sched,
+                &child,
+                &waited.writers,
+                Seed::WaitingInput(waited.newest, waited.due),
+            );
+            let entry: &mut OpenEntry = sched.body_run_state().entries.get_mut(&child.id).expect("its rerun's entry");
+            assert_eq!((entry.due - RunReason::FRAMING, entry.newest), (due, newest), "{due:?} {changed}");
+            entry.due.remove(RunReason::FRAMING);
+            // A run that started on the change absorbs it, and the node reruns only for the other reasons.
+            sched.body_run_state().ran_at = ids::next_stamp();
+            assert_eq!(decide(&node, &mut sched, child.id, &mut work), !due.is_empty(), "{due:?} {changed}");
             drain(&mut work);
         }
     }
