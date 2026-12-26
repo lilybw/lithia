@@ -12,9 +12,7 @@ use crate::api::handle::{DerivedHandle, NodeHandle};
 use crate::api::options::{KeyOption, Options};
 use crate::expand::capture::Captured;
 use crate::expand::create::{derived, derived_async};
-use crate::expand::hosts::{derived_host, derived_host_async};
 use crate::expand::options::PickDefaultComparator;
-use crate::expand::outputs::OutputDecl;
 use crate::{NodeValue, Site};
 
 /// Gives a body closure the kind `Fn`, as a constructor's bound would, and keeps its value's type open.
@@ -125,29 +123,6 @@ impl KeepsReturnedValue {
     {
         derived(site, deps, captured, init, body, options, default_comparator)
     }
-
-    /// The derived host-node of a synchronous body, whose outputs it emits on every path are never pending.
-    #[allow(clippy::too_many_arguments)]
-    #[inline(always)]
-    pub fn __lithia_derived_host<K, B, O, Key>(
-        self,
-        site: &'static Site,
-        deps: &[NodeHandle],
-        captured: &Captured,
-        init: K,
-        body: B,
-        options: Options<K, Key>,
-        default_comparator: PickDefaultComparator<K>,
-        outputs: O,
-    ) -> DerivedHandle<K>
-    where
-        K: NodeValue,
-        Key: KeyOption,
-        B: Fn() -> K + Send + Sync + 'static,
-        O: FnOnce(bool) -> Vec<OutputDecl>,
-    {
-        derived_host(site, deps, captured, init, body, options, default_comparator, move || outputs(true))
-    }
 }
 
 impl AwaitsReturnedFuture {
@@ -177,34 +152,5 @@ impl AwaitsReturnedFuture {
             async move { body().await }
         };
         derived_async(site, deps, captured, init, run, options, default_comparator)
-    }
-
-    /// The derived host-node of such a body, whose outputs are pending until emitted, as an async body's are.
-    #[allow(clippy::too_many_arguments)]
-    #[inline]
-    pub fn __lithia_derived_host<K, B, F, O, Key>(
-        self,
-        site: &'static Site,
-        deps: &[NodeHandle],
-        captured: &Captured,
-        init: K,
-        body: B,
-        options: Options<K, Key>,
-        default_comparator: PickDefaultComparator<K>,
-        outputs: O,
-    ) -> DerivedHandle<K>
-    where
-        K: NodeValue,
-        Key: KeyOption,
-        B: Fn() -> F + Send + Sync + 'static,
-        F: Future<Output = K> + Send + 'static,
-        O: FnOnce(bool) -> Vec<OutputDecl>,
-    {
-        let body: Arc<B> = Arc::new(body);
-        let run = move || {
-            let body: Arc<B> = Arc::clone(&body);
-            async move { body().await }
-        };
-        derived_host_async(site, deps, captured, init, run, options, default_comparator, move || outputs(false))
     }
 }

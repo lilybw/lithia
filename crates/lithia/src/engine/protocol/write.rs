@@ -402,19 +402,16 @@ mod tests {
         let init: Noted = Noted(0, values.another());
         let host: SourceHandle<u32> = source_host(
             &SITE,
-            || 0,
+            0,
             Options::new(Policies::new()),
-            |_: DefaultComparator<u32>| None,
-            || {
-                vec![output_decl(
-                    &SITE,
-                    OutputIndex::<Noted>::new(0),
-                    Some(init),
-                    false,
-                    Options::new(Policies::new()).equals(compare),
-                    |_: DefaultComparator<Noted>| None,
-                )]
-            },
+            vec![output_decl(
+                &SITE,
+                OutputIndex::<Noted>::new(0),
+                Some(init),
+                false,
+                Options::new(Policies::new()).equals(compare),
+                |_: DefaultComparator<Noted>| None,
+            )],
         );
         *reached.lock() = Some(Arc::downgrade(&host.node.erased()));
         let output: SourceHandle<Noted> = source_out(&host, OutputIndex::<Noted>::new(0));

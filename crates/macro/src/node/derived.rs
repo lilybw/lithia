@@ -21,8 +21,7 @@ use super::emitted_pieces::{
 };
 use super::emitting::{node_token, own_token, returned_value_end, returns_nothing};
 use super::hosted::{
-    awaits_tokens, chroma_of, declarations, declarations_by_kind, never_pending, out_tokens, output_sub_graph,
-    returned_kind, typed_value,
+    awaits_tokens, chroma_of, declarations, never_pending, out_tokens, output_sub_graph, returned_kind, typed_value,
 };
 use super::keyed::{KeyArg, detectors, lookup_or_create};
 use super::options::OptionChains;
@@ -250,41 +249,25 @@ pub(super) fn expand_derived(
         kept.push(format_ident!("__self"));
     }
     let (begin, end): (TokenStream, TokenStream) = (session_begin(), session_end());
-    let create: TokenStream = if body.emits.node || (body.emits.any && !body.is_async) {
-        let call: TokenStream =
-            emitting_call(closure, &body, &kept, host, outputs, holds, init, &chains.creation, target);
-        // An async body's captures live in one Arc, cloned once per run.
-        let caps: TokenStream = match body.is_async {
-            true => quote!(let __lithia_caps = ::std::sync::Arc::new((#(#kept,)*));),
-            false => TokenStream::new(),
-        };
-        quote! {
-            #begin
-            #(#takes)*
-            #self_capture
-            #end
-            #caps
-            #call
-        }
+    // An async body's captures live in one Arc, cloned once per run.
+    let caps: TokenStream = match body.is_async {
+        true => quote!(let __lithia_caps = ::std::sync::Arc::new((#(#kept,)*));),
+        false => TokenStream::new(),
+    };
+    let call: TokenStream = if body.emits.any || outputs.is_some() {
+        emitting_call(closure, &body, &kept, host, outputs, holds, init, &chains.creation, target)
     } else if !body.is_async {
-        let call: TokenStream = sync_call(closure, &body, &kept, host, outputs, holds, init, &chains.creation, target);
-        quote! {
-            #begin
-            #(#takes)*
-            #self_capture
-            #end
-            #call
-        }
+        sync_call(closure, &body, &kept, host, holds, init, &chains.creation)
     } else {
-        let call: TokenStream = async_call(closure, &body, &kept, host, outputs, init, &chains.creation, target);
-        quote! {
-            #begin
-            #(#takes)*
-            #self_capture
-            #end
-            let __lithia_caps = ::std::sync::Arc::new((#(#kept,)*));
-            #call
-        }
+        async_call(closure, &body, &kept, host, init, &chains.creation)
+    };
+    let create: TokenStream = quote! {
+        #begin
+        #(#takes)*
+        #self_capture
+        #end
+        #caps
+        #call
     };
     Ok(wrapped(create, site, &deps, key, chains, &probed))
 }
@@ -334,17 +317,14 @@ fn wrapped(
 
 /// The creation call of a synchronous body: its captures live in the closure, which lives in one Arc; each run sees
 /// them by reference, as every other body form does.
-#[allow(clippy::too_many_arguments)]
 fn sync_call(
     closure: &ExprClosure,
     body: &AnalysedBody,
     kept: &[Ident],
     host: Option<&Type>,
-    outputs: Option<&[OutputSpec]>,
     holds: Option<&Expr>,
     init: &TokenStream,
     options: &TokenStream,
-    target: &SubGraphTarget,
 ) -> TokenStream {
     let lithia: TokenStream = crate::krate::lithia();
     let rebind: TokenStream = by_reference(kept);
@@ -356,29 +336,15 @@ fn sync_call(
         (syn::ReturnType::Default, None) => quote!(move || { #rebind #body_tokens }),
     };
     if body.by_type {
-        return by_type_call(&closure_tokens, body, outputs, holds, init, options, target);
+        return by_type_call(&closure_tokens, body, holds, init, options);
     }
-    match outputs {
-        Some(outputs) => {
-            let tokens: TokenStream = out_tokens(outputs);
-            let decls: TokenStream = declarations(outputs, &body.never);
-            let sub_graph: TokenStream = output_sub_graph(outputs, false, target);
-            quote! {
-                #tokens
-                let __lithia_host = #lithia::__private::derived_host(
-                    &__LITHIA_SITE, &__lithia_deps, &__lithia_captured, #init, #closure_tokens, #options, #decls,
-                );
-                #sub_graph
-            }
-        }
-        None => quote! {
-            #lithia::__private::derived(&__LITHIA_SITE, &__lithia_deps, &__lithia_captured, #init, #closure_tokens, #options)
-        },
+    quote! {
+        #lithia::__private::derived(&__LITHIA_SITE, &__lithia_deps, &__lithia_captured, #init, #closure_tokens, #options)
     }
 }
 
-/// The creation call of a body that emits its node's own value itself, of either chroma: its emits fix the node's type,
-/// where none is written, and what it returns, the node's type or nothing, says how its runs end (spec §3.6).
+/// The creation call of a body that emits, or whose node has outputs, of either chroma: its emits of its node's value fix
+/// the node's type, where none is written, and what it returns, that type or nothing, says how its runs end (spec §3.6).
 #[allow(clippy::too_many_arguments)]
 fn emitting_call(
     closure: &ExprClosure,
@@ -419,7 +385,7 @@ fn emitting_call(
         Some(outputs) => (out_tokens(outputs), output_sub_graph(outputs, false, target)),
         None => (TokenStream::new(), quote!(__lithia_host)),
     };
-    let decls: TokenStream = declarations_by_kind(outputs.unwrap_or_default(), &body.never);
+    let decls: TokenStream = declarations(outputs.unwrap_or_default(), &body.never);
     let span: Span = body.written.span();
     if !body.is_async {
         // A plain closure either way: its emits' values, and the value it returns, say whether its run awaits any.
@@ -452,7 +418,10 @@ fn emitting_call(
             #sub_graph
         };
     }
-    let end: TokenStream = returned_value_end(&stmts, &quote!(__lithia_kind.__lithia_returned(&__lithia_body, #out)));
+    let end: TokenStream = match body.emits.node {
+        true => returned_value_end(&stmts, &quote!(__lithia_kind.__lithia_returned(&__lithia_body, #out))),
+        false => quote!(#lithia::__private::EndsWithItem),
+    };
     let create: TokenStream = quote_spanned! {span=>
         __lithia_kind.__lithia_derived_emitting(
             &__LITHIA_SITE, &__lithia_deps, &__lithia_captured, #init, #out, (__lithia_body, __lithia_end), #options,
@@ -487,15 +456,12 @@ fn body_kind() -> TokenStream {
 /// The creation call of a body nothing written says is async: its closure's value is probed through layered
 /// references, a future to await in an async body, any other value to keep in a synchronous one; a typed field's
 /// type, `holds`, is taken first by a value whose type is still open (spec §3.1, §3.7, §4.5).
-#[allow(clippy::too_many_arguments)]
 fn by_type_call(
     closure_tokens: &TokenStream,
     body: &AnalysedBody,
-    outputs: Option<&[OutputSpec]>,
     holds: Option<&Expr>,
     init: &TokenStream,
     options: &TokenStream,
-    target: &SubGraphTarget,
 ) -> TokenStream {
     let lithia: TokenStream = crate::krate::lithia();
     // Errors of the kind the value gives, as a future that is not `Send`, point at the body.
@@ -510,84 +476,28 @@ fn by_type_call(
         }},
         None => body_kind(),
     };
-    let probe: TokenStream = quote! {
+    let create: TokenStream = quote_spanned! {span=>
+        __lithia_kind.__lithia_derived(&__LITHIA_SITE, &__lithia_deps, &__lithia_captured, #init, __lithia_body, #options)
+    };
+    quote! {{
         let __lithia_body = #lithia::__private::as_fn_body(#closure_tokens);
         let __lithia_kind = #kind;
-    };
-    match outputs {
-        Some(outputs) => {
-            let tokens: TokenStream = out_tokens(outputs);
-            let decls: TokenStream = declarations_by_kind(outputs, &body.never);
-            let sub_graph: TokenStream = output_sub_graph(outputs, false, target);
-            let create: TokenStream = quote_spanned! {span=>
-                __lithia_kind.__lithia_derived_host(
-                    &__LITHIA_SITE, &__lithia_deps, &__lithia_captured, #init, __lithia_body, #options, #decls,
-                )
-            };
-            quote! {
-                #tokens
-                let __lithia_host = {
-                    #probe
-                    #create
-                };
-                #sub_graph
-            }
-        }
-        None => {
-            let create: TokenStream = quote_spanned! {span=>
-                __lithia_kind.__lithia_derived(&__LITHIA_SITE, &__lithia_deps, &__lithia_captured, #init, __lithia_body, #options)
-            };
-            quote! {{
-                #probe
-                #create
-            }}
-        }
-    }
+        #create
+    }}
 }
 
 /// The creation call of an async body, whose captures live in one Arc, cloned once per run.
-#[allow(clippy::too_many_arguments)]
 fn async_call(
     closure: &ExprClosure,
     body: &AnalysedBody,
     kept: &[Ident],
     host: Option<&Type>,
-    outputs: Option<&[OutputSpec]>,
     init: &TokenStream,
     options: &TokenStream,
-    target: &SubGraphTarget,
 ) -> TokenStream {
     let lithia: TokenStream = crate::krate::lithia();
     let unpacked: TokenStream = unpack(kept);
     let body_tokens: &TokenStream = &body.tokens;
-    if let Some(outputs) = outputs {
-        let ty: Option<TokenStream> = match host {
-            Some(ty) => Some(ty.to_token_stream()),
-            None => never_completes(&body_stmts(&body.written)).then(|| quote!(())),
-        };
-        let future: TokenStream = typed_future(ty, quote!(async move { #unpacked #body_tokens }));
-        let tokens: TokenStream = out_tokens(outputs);
-        let marks: TokenStream = awaits_tokens(body.emits.awaits);
-        let decls: TokenStream = declarations(outputs, &HashSet::new());
-        let sub_graph: TokenStream = output_sub_graph(outputs, false, target);
-        return quote! {
-            #tokens
-            #marks
-            let __lithia_host = #lithia::__private::derived_host_async(
-                &__LITHIA_SITE,
-                &__lithia_deps,
-                &__lithia_captured,
-                #init,
-                move || {
-                    let __lithia_caps = ::std::sync::Arc::clone(&__lithia_caps);
-                    #future
-                },
-                #options,
-                #decls,
-            );
-            #sub_graph
-        };
-    }
     let ty: Option<TokenStream> = match (&closure.output, host) {
         (syn::ReturnType::Type(_, ty), _) => Some(ty.to_token_stream()),
         (syn::ReturnType::Default, Some(ty)) => Some(ty.to_token_stream()),

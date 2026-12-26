@@ -323,14 +323,13 @@ fn hold_by_support(node: &NodeRef, site: &'static Site) {
     }
 }
 
-/// `block` as an async source runs it, ending the lease of the handles it took over when it ends (spec §4.2, §8).
-pub(super) fn block_of<K, F>(captured: &Captured, block: F, emits_node: bool) -> CurrentBlock<K>
+/// The async `block`, which emits, as its source node runs it, ending the lease of the handles it took over when it ends (spec §4.2, §8).
+pub(super) fn block_of<K, F>(captured: &Captured, block: F) -> CurrentBlock<K>
 where
     K: NodeValue,
     F: Future<Output = Option<K>> + Send + 'static,
 {
-    let code: BlockCode<K> = BlockCode::Async { future: leased(captured, block), emits_node };
-    CurrentBlock::brought(code, captured.lease.clone())
+    CurrentBlock::brought(BlockCode::Async(leased(captured, block)), captured.lease.clone())
 }
 
 /// `block`, which ends the lease of the handles it took over once it drops (spec §4.2).
@@ -546,7 +545,7 @@ where
     Key: KeyOption,
     B: Fn() -> K + Send + Sync + 'static,
 {
-    let code: BodyCode<K> = BodyCode::Sync { call: Arc::new(move || -> Option<K> { Some(body()) }), emits_node: false };
+    let code: BodyCode<K> = BodyCode::Sync { call: Arc::new(move || -> Option<K> { Some(body()) }), emits: false };
     derived_node::<K, chroma::Sync, NoOutputs, Key>(
         site,
         deps,
@@ -579,7 +578,7 @@ where
 {
     let code: BodyCode<K> = BodyCode::Async {
         future: Arc::new(move || -> BoxFut<Option<K>> { Box::pin(returned_last(body())) }),
-        emits_node: false,
+        emits: false,
     };
     derived_node::<K, chroma::Async, NoOutputs, Key>(
         site,

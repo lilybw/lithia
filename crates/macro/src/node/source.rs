@@ -20,7 +20,7 @@ use super::emitted_pieces::{
     Analysis, analyse_block, by_reference, capture_take, self_clone, session_begin, session_end,
 };
 use super::emitting::{node_token, own_token, returned_value_end};
-use super::hosted::{awaits_tokens, declarations, declarations_by_kind, out_tokens, output_sub_graph};
+use super::hosted::{awaits_tokens, declarations, out_tokens, output_sub_graph};
 use super::keyed::{KeyArg, detectors, lookup_or_create};
 use super::options::{OptionChains, ResolvedOptions};
 use super::target::{SubGraphTarget, unit_tail};
@@ -48,7 +48,6 @@ pub(super) fn expand_async_source(
     let no_node: Option<&'static str> = target.is_named().then(|| diagnostics::emit_of_a_unit_host(true));
     let targets: EmitTargets<'_> = EmitTargets { outputs, held: holds.is_some(), no_node };
     let emits: LoweredEmits = lower_emits(&mut body, &targets, key)?;
-    let (emits_node, marks): (bool, TokenStream) = (emits.node, awaits_tokens(emits.awaits));
     let Analysis { names, classes, self_class }: Analysis = analyse_block(&block.block);
     let probed: TokenStream = detectors(&names, self_class.is_some());
     let self_class: Option<CaptureClass> = self_class.filter(|_: &CaptureClass| !moved);
@@ -77,17 +76,25 @@ pub(super) fn expand_async_source(
     let rebind: TokenStream = by_reference(&shared);
     let begin: TokenStream = session_begin();
     let end: TokenStream = session_end();
-    let call: TokenStream = if emits_node {
-        let ty: Option<TokenStream> = never_completes(&block.block.stmts).then(|| quote!(()));
-        let future: TokenStream = typed_future(ty, quote!(async move { #rebind #body_tokens }));
-        let (own, out): (TokenStream, Ident) = (own_token(None, holds), node_token());
-        let returned: TokenStream = quote!(#lithia::__private::block_returned(&__lithia_block, #out));
-        let end: TokenStream = returned_value_end(&block.block.stmts, &returned);
+    // A named type's source host-node holds `()`, which its block's output must be (spec §4.3).
+    let ty: Option<TokenStream> = (target.is_named() || never_completes(&block.block.stmts)).then(|| quote!(()));
+    let future: TokenStream = typed_future(ty, quote!(async move { #rebind #body_tokens }));
+    let call: TokenStream = if emits.any || outputs.is_some() {
+        let (own, out, marks): (TokenStream, Ident, TokenStream) =
+            (own_token(None, holds), node_token(), awaits_tokens(emits.awaits));
+        let end: TokenStream = match emits.node {
+            true => {
+                let returned: TokenStream = quote!(#lithia::__private::block_returned(&__lithia_block, #out));
+                returned_value_end(&block.block.stmts, &returned)
+            }
+            // What it returns is its node's value (spec §3.6).
+            false => quote!(#lithia::__private::EndsWithItem),
+        };
         let (outs, sub_graph): (TokenStream, TokenStream) = match outputs {
             Some(outputs) => (out_tokens(outputs), output_sub_graph(outputs, true, target)),
             None => (TokenStream::new(), quote!(__lithia_host)),
         };
-        let decls: TokenStream = declarations_by_kind(outputs.unwrap_or_default(), &HashSet::new());
+        let decls: TokenStream = declarations(outputs.unwrap_or_default(), &HashSet::new());
         quote! {
             #outs
             #own
@@ -107,29 +114,7 @@ pub(super) fn expand_async_source(
             };
             #sub_graph
         }
-    } else if let Some(outputs) = outputs {
-        // A named type's source host-node holds `()`, which its block's output must be (spec §4.3).
-        let ty: Option<TokenStream> = (target.is_named() || never_completes(&block.block.stmts)).then(|| quote!(()));
-        let future: TokenStream = typed_future(ty, quote!(async move { #rebind #body_tokens }));
-        let tokens: TokenStream = out_tokens(outputs);
-        let decls: TokenStream = declarations(outputs, &HashSet::new());
-        let sub_graph: TokenStream = output_sub_graph(outputs, true, target);
-        quote! {
-            #tokens
-            #marks
-            let __lithia_host = #lithia::__private::source_host_async(
-                &__LITHIA_SITE,
-                &__lithia_captured,
-                #init,
-                #future,
-                #options,
-                #decls,
-            );
-            #sub_graph
-        }
     } else {
-        let ty: Option<TokenStream> = never_completes(&block.block.stmts).then(|| quote!(()));
-        let future: TokenStream = typed_future(ty, quote!(async move { #rebind #body_tokens }));
         quote! {
             #lithia::__private::source_async(
                 &__LITHIA_SITE,

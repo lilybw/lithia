@@ -2571,18 +2571,18 @@ MUTATIONS: list[Mutation] = [
         "macro", "expansions_match_their_snapshots",
     ),
     Mutation(
-        "N109", "The outputs of a body whose value is a future never pending, as only a synchronous body's may be",
-        "crates/lithia/src/expand/inferred.rs",
-        "move || outputs(false))",
-        "move || outputs(true))",
-        "edge", "an_output_of_a_body_whose_value_is_a_future_stays_pending_when_emitted_its_init",
+        "N109", "The first emit of an output whose run awaits its own value landing whatever `equals` says",
+        "crates/lithia/src/expand/awaited.rs",
+        "outputs_of(outputs(all_there));",
+        "outputs_of(outputs(true || all_there));",
+        "edge", "the_first_emit_of_an_output_lands_equal_or_not_only_where_the_run_awaits_nothing",
     ),
     Mutation(
-        "N110", "The outputs a synchronous body nothing marks emits on every path left pending until emitted anew",
-        "crates/lithia/src/expand/inferred.rs",
-        "move || outputs(true))",
-        "move || outputs(false))",
-        "validation", "case_cg_an_output_is_pending_until_first_emitted",
+        "N110", "The first emit of an output a synchronous body emits on every path dropped where `equals` holds",
+        "crates/lithia/src/expand/awaited.rs",
+        "outputs_of(outputs(all_there));",
+        "outputs_of(outputs(false && all_there));",
+        "edge", "the_first_emit_of_an_output_lands_equal_or_not_only_where_the_run_awaits_nothing",
     ),
     Mutation(
         "N111", "A name in the invisible group of a `macro_rules!` expression not seen, so reading it counts as a "

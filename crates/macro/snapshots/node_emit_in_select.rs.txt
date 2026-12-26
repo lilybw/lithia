@@ -54,7 +54,7 @@
                 ImplicitViaEq as _ , ImplicitViaNone as _
             } ;
             (&& __lithia_p ) . __lithia_implicit ()
-        } , | __lithia_sync : bool | -> :: std :: vec :: Vec < :: lithia :: __private :: OutputDecl > {
+        } , | __lithia_all_there : bool | -> :: std :: vec :: Vec < :: lithia :: __private :: OutputDecl > {
             :: std :: vec ! []
         } , )
     } ;

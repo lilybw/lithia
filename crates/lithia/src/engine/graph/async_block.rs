@@ -51,8 +51,8 @@ pub(crate) struct CurrentBlock<K: NodeValue> {
 
 /// The code of a source node's block (spec §3.6, §8).
 pub(crate) enum BlockCode<K: NodeValue> {
-    /// An async block that emits, or feeds a node with outputs: its future gives its run's last item, or none.
-    Async { future: BoxFut<Option<K>>, emits_node: bool },
+    /// An async block that emits: its future gives its run's last item, or none.
+    Async(BoxFut<Option<K>>),
     /// The loads that its run hands over: those of a block that ran in the call which made its node, or the one of a
     /// value given as a future, an async block that emits nothing among them (spec §3.1, §3.6).
     HandsOver(Vec<UnstartedLoad>),

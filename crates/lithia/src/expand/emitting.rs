@@ -156,7 +156,7 @@ impl AwaitsReturnedFuture {
         ReturnedValueTarget::of()
     }
 
-    /// The derived node of an async body that emits its node's value itself, whose runs end as `end` says.
+    /// The derived node of an async body that emits, whose runs end as `end` says.
     #[allow(clippy::too_many_arguments)]
     #[inline]
     pub fn __lithia_derived_emitting<K, B, F, E, O, Key>(
@@ -185,7 +185,7 @@ impl AwaitsReturnedFuture {
             let body: Arc<B> = Arc::clone(&body);
             Box::pin(giving_last_item(async move { body().await }, end))
         };
-        let code: BodyCode<K> = BodyCode::Async { future: Arc::new(future), emits_node: true };
+        let code: BodyCode<K> = BodyCode::Async { future: Arc::new(future), emits: true };
         let outputs: OutputCells = outputs_of(outputs(false));
         derived_emitting::<K, chroma::Async, Key>(
             site,
@@ -200,7 +200,7 @@ impl AwaitsReturnedFuture {
     }
 }
 
-/// The derived node of a body that emits its node's value itself, a host-node where it has outputs.
+/// The derived node of a body that emits, a host-node where it has outputs.
 #[allow(clippy::too_many_arguments)]
 pub(super) fn derived_emitting<K: NodeValue, Chroma: ChromaPart, Key: KeyOption>(
     site: &'static Site,
@@ -243,7 +243,7 @@ pub fn block_returned<F: Future, K>(_block: &F, _out: OutputIndex<K>) -> Returne
     ReturnedValueTarget::of()
 }
 
-/// Creates a source node fed by an async block that emits its node's value itself, as a stream's loop does, a
+/// Creates a source node fed by an async block that emits, as a stream's loop does, a
 /// host-node where it has outputs; pending with `init` until its first item (spec §3.6, §8).
 #[doc(hidden)]
 #[allow(clippy::too_many_arguments)]
@@ -265,7 +265,7 @@ where
     E: LastItem<F::Output, K>,
     O: FnOnce(bool) -> Vec<OutputDecl>,
 {
-    let code: CurrentBlock<K> = block_of(captured, giving_last_item(block, end), true);
+    let code: CurrentBlock<K> = block_of(captured, giving_last_item(block, end));
     let outputs: OutputCells = outputs_of(outputs(false));
     if outputs.is_empty() {
         source_node::<K, chroma::Async, NoOutputs, AsyncBlock<K>, Key>(

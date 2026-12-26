@@ -71,8 +71,8 @@ pub(crate) struct RunFuture<K: NodeValue> {
     pub(super) state: RunState<K>,
     /// The comparator the node had when the run started, which its items are compared with (spec §10.1).
     pub(super) equals: Option<Equals<K>>,
-    /// Whether the body emits its node's own value itself (spec §3.6).
-    pub(super) emits_node: bool,
+    /// Whether the body emits (spec §3.6).
+    pub(super) emits: bool,
     pub(super) polls: u32,
 }
 
@@ -119,7 +119,7 @@ impl<K: NodeValue> RunFuture<K> {
             frame: Frame::new(BatchTarget::Run(control)),
             state: RunState::Init,
             equals: None,
-            emits_node: false,
+            emits: false,
             polls: 0,
         }
     }
@@ -158,7 +158,7 @@ impl<K: NodeValue> Future for RunFuture<K> {
 
 impl<K: NodeValue> RunFuture<K> {
     fn poll_run(&mut self, cx: &mut Context<'_>) -> (Poll<()>, PropagationWindowTokens) {
-        let RunFuture { frame, state, equals, emits_node, polls, .. } = self;
+        let RunFuture { frame, state, equals, emits, polls, .. } = self;
         if matches!(state, RunState::Done) {
             return (Poll::Ready(()), PropagationWindowTokens::new());
         }
@@ -190,14 +190,14 @@ impl<K: NodeValue> RunFuture<K> {
             // The bodies' futures are boxed already.
             let prepared: Result<(RunState<K>, bool), PanicPayload> = context::entered(frame, || {
                 catch_unwind(AssertUnwindSafe(|| match started.code {
-                    StartedCode::Body(BodyCode::Sync { call, emits_node }) => (RunState::Sync(call), emits_node),
-                    StartedCode::Body(BodyCode::Async { future, emits_node }) => (RunState::Item(future()), emits_node),
-                    StartedCode::Block(BlockCode::Async { future, emits_node }) => (RunState::Item(future), emits_node),
+                    StartedCode::Body(BodyCode::Sync { call, emits }) => (RunState::Sync(call), emits),
+                    StartedCode::Body(BodyCode::Async { future, emits }) => (RunState::Item(future()), emits),
+                    StartedCode::Block(BlockCode::Async(future)) => (RunState::Item(future), true),
                     StartedCode::Block(BlockCode::HandsOver(loads)) => (RunState::HandsOver(loads), false),
                 }))
             });
             match prepared {
-                Ok(prepared) => (*state, *emits_node) = prepared,
+                Ok(prepared) => (*state, *emits) = prepared,
                 Err(panic) => {
                     let polled: PolledBody = PolledBody {
                         batch: frame.take_batch(),
@@ -225,7 +225,7 @@ impl<K: NodeValue> RunFuture<K> {
 
         let since: Stamp = ids::now();
         let (outcome, mut emits): (PollOutcome, PolledEmits) =
-            poll_body(frame, node, typed_node.value(), control, (equals.as_ref(), *emits_node), || match &mut *state {
+            poll_body(frame, node, typed_node.value(), control, (equals.as_ref(), *emits), || match &mut *state {
                 RunState::Sync(f) => Poll::Ready(f()),
                 RunState::Item(future) => future.as_mut().poll(cx),
                 RunState::Init | RunState::HandsOver(_) | RunState::Done => Poll::Ready(None),
@@ -288,23 +288,22 @@ fn end_poll(
 }
 
 /// Polls a body once with `frame` current and the fast path paused, catching a panic, and publishes the value it ends
-/// with, compared with `equals`, as its emits of its node's own value are where it `emits_node` (spec §3.6, §9.1); how
+/// with, compared with `equals`, as its emits of its node's own value are where it `emits` (spec §3.6, §9.1); how
 /// the poll ended, and what it emitted.
 fn poll_body<K: NodeValue>(
     frame: &Frame,
     node: &NodeRef,
     value_cell: &ValueCell<K>,
     control: &Arc<RunControl>,
-    (equals, emits_node): (Option<&Equals<K>>, bool),
+    (equals, emits): (Option<&Equals<K>>, bool),
     poll: impl FnOnce() -> BodyPoll<K>,
 ) -> (PollOutcome, PolledEmits) {
     context::entered(frame, || {
         // A body's emits are writes, each committed as it is made; one of its node's own value is compared as the value
         // it returns is, by the comparator the run started with (spec §3.6, §3.7 rule 2, §6.1).
-        let sink: Option<EmitCollector> = (emits_node || node.has_outputs()).then(|| {
-            let own_value: Option<RunComparator> =
-                emits_node.then(|| -> RunComparator { std::rc::Rc::new(equals.cloned()) });
-            EmitCollector::run(node.clone(), control.clone(), RunOfBody::of(node.as_node(), control), own_value)
+        let sink: Option<EmitCollector> = emits.then(|| {
+            let own_value: RunComparator = std::rc::Rc::new(equals.cloned());
+            EmitCollector::run(node.clone(), control.clone(), RunOfBody::of(node.as_node(), control), Some(own_value))
         });
         let polled: Result<BodyPoll<K>, PanicPayload> = {
             let _paused: crate::engine::exec::fast_path::FastPathPaused = crate::engine::exec::fast_path::pause();
@@ -345,12 +344,10 @@ pub(crate) fn run_plain<K: NodeValue>(node: &NodeRef, weak: WeakNodeRef, passed_
     let (started, mut closes): (Option<StartedRun<K>>, PropagationWindowTokens) =
         start(node, &typed_node, control, work);
     match started {
-        Some(StartedRun { code: StartedCode::Body(BodyCode::Sync { call, emits_node }), equals, .. }) => {
+        Some(StartedRun { code: StartedCode::Body(BodyCode::Sync { call, emits }), equals, .. }) => {
             let since: Stamp = ids::now();
             let (outcome, emits): (PollOutcome, PolledEmits) =
-                poll_body(&frame, node, typed_node.value(), control, (equals.as_ref(), emits_node), || {
-                    Poll::Ready(call())
-                });
+                poll_body(&frame, node, typed_node.value(), control, (equals.as_ref(), emits), || Poll::Ready(call()));
             protocol::lifecycle::got_under_way(node);
             drop(call);
             control.body_is_gone();

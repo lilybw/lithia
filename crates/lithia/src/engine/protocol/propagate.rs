@@ -694,7 +694,7 @@ mod tests {
     use crate::expand::create::{derived, node_handle_of};
     use crate::expand::hosts::source_host;
     use crate::expand::options::DefaultComparator;
-    use crate::expand::outputs::{OutputIndex, output_decl};
+    use crate::expand::outputs::{OutputDecl, OutputIndex, output_decl};
 
     fn cause(message: &str) -> Arc<Failure> {
         Arc::new(Failure::new(message, SITE))
@@ -742,13 +742,9 @@ mod tests {
     #[test]
     fn an_output_a_run_emits_as_its_node_is_failed_fails_with_it_once_the_failure_holds_again() {
         let out: OutputIndex<u32> = OutputIndex::new(0);
-        let declared = || {
-            vec![output_decl(&SITE, out, Some(0), false, Options::new(Policies::new()), |_: DefaultComparator<u32>| {
-                None
-            })]
-        };
-        let host: SourceHandle<u32> =
-            source_host(&SITE, || 0, Options::new(Policies::new()), |_: DefaultComparator<u32>| None, declared);
+        let own: Options<u32> = Options::new(Policies::new());
+        let declared: OutputDecl = output_decl(&SITE, out, Some(0), false, own, |_: DefaultComparator<u32>| None);
+        let host: SourceHandle<u32> = source_host(&SITE, 0, Options::new(Policies::new()), vec![declared]);
         let erased: NodeRef = host.node.erased();
         let output: &VisibleState = erased.visible_state_of(Some(0));
         let mut sched: Box<SchedulingState> = SchedulingState::with_run_state();

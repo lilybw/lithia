@@ -3,123 +3,33 @@
 
 //! Host-nodes and their outputs, called by `node!` expansions of nodes with outputs (spec §3.7).
 
-use std::future::Future;
 use std::sync::Arc;
 
-use crate::api::handle::{DerivedHandle, NodeHandle, SourceHandle};
+use crate::api::handle::{DerivedHandle, SourceHandle};
 use crate::api::options::{KeyOption, Options};
-use crate::engine::graph::async_block::AsyncBlock;
-use crate::engine::graph::node::{BodyCode, BoxFut, NodeRef};
+use crate::engine::graph::node::NodeRef;
 use crate::engine::graph::outputs::{OutputCell, OutputCells, settle_at_creation, typed_cell};
 use crate::engine::graph::parts::{NamedOutputs, NoBody, chroma};
 use crate::engine::graph::place::ValueLocation;
-use crate::engine::run::emit::EmitCollector;
 use crate::expand::capture::Captured;
-use crate::expand::create::{block_of, derived_node, source_node};
-use crate::expand::emitting::returned_last;
+use crate::expand::create::source_node;
 use crate::expand::options::PickDefaultComparator;
-use crate::expand::outputs::{OutputDecl, OutputIndex, outputs_of};
+use crate::expand::outputs::OutputIndex;
 use crate::{NodeValue, Site};
 
-/// Creates a derived host-node with a synchronous body, whose emits feed `outputs` (spec §3.7).
-#[doc(hidden)]
-#[allow(clippy::too_many_arguments)]
-#[inline]
-pub fn derived_host<K, B, O, Key>(
+/// A source host-node whose block emits nothing itself: `value` and what `outputs` start with are where it starts.
+#[cfg(all(test, not(lithia_loom)))]
+pub(crate) fn source_host<K: NodeValue>(
     site: &'static Site,
-    deps: &[NodeHandle],
-    captured: &Captured,
-    init: K,
-    body: B,
-    options: Options<K, Key>,
-    default_comparator: PickDefaultComparator<K>,
-    outputs: O,
-) -> DerivedHandle<K>
-where
-    K: NodeValue,
-    Key: KeyOption,
-    B: Fn() -> K + Send + Sync + 'static,
-    O: FnOnce() -> Vec<OutputDecl>,
-{
-    let code: BodyCode<K> = BodyCode::Sync { call: Arc::new(move || -> Option<K> { Some(body()) }), emits_node: false };
-    let outputs: OutputCells = outputs_of(outputs());
-    derived_node::<K, chroma::Sync, NamedOutputs, Key>(
-        site,
-        deps,
-        captured,
-        init,
-        code,
-        options,
-        default_comparator,
-        outputs,
-    )
+    value: K,
+    options: Options<K>,
+    outputs: Vec<crate::expand::outputs::OutputDecl>,
+) -> SourceHandle<K> {
+    let outputs: OutputCells = crate::expand::outputs::outputs_of(outputs);
+    source_host_node(site, value, outputs, options, crate::expand::options::no_implicit)
 }
 
-/// Creates a derived host-node with an async body; each emit is a write, committed when made (spec §3.7 rule 2).
-#[doc(hidden)]
-#[allow(clippy::too_many_arguments)]
-#[inline]
-pub fn derived_host_async<K, B, F, O, Key>(
-    site: &'static Site,
-    deps: &[NodeHandle],
-    captured: &Captured,
-    init: K,
-    body: B,
-    options: Options<K, Key>,
-    default_comparator: PickDefaultComparator<K>,
-    outputs: O,
-) -> DerivedHandle<K>
-where
-    K: NodeValue,
-    Key: KeyOption,
-    B: Fn() -> F + Send + Sync + 'static,
-    F: Future<Output = K> + Send + 'static,
-    O: FnOnce() -> Vec<OutputDecl>,
-{
-    let code: BodyCode<K> = BodyCode::Async {
-        future: Arc::new(move || -> BoxFut<Option<K>> { Box::pin(returned_last(body())) }),
-        emits_node: false,
-    };
-    let outputs: OutputCells = outputs_of(outputs());
-    derived_node::<K, chroma::Async, NamedOutputs, Key>(
-        site,
-        deps,
-        captured,
-        init,
-        code,
-        options,
-        default_comparator,
-        outputs,
-    )
-}
-
-/// Creates a source host-node, running its synchronous body now: its value and emits are where
-/// the node and its outputs start (spec §3.7 rule 4).
-#[doc(hidden)]
-#[inline]
-pub fn source_host<K, B, O, Key>(
-    site: &'static Site,
-    body: B,
-    options: Options<K, Key>,
-    default_comparator: PickDefaultComparator<K>,
-    outputs: O,
-) -> SourceHandle<K>
-where
-    K: NodeValue,
-    Key: KeyOption,
-    B: FnOnce() -> K,
-    O: FnOnce() -> Vec<OutputDecl>,
-{
-    let outputs: OutputCells = outputs_of(outputs());
-    // Its emits land in the outputs' cells as they are made, before the node exists (spec §3.7 rule 4).
-    let own: K = {
-        let _sink: EmitCollector = EmitCollector::creation(site, outputs.clone(), None);
-        body()
-    };
-    source_host_node(site, own, outputs, options, default_comparator)
-}
-
-/// The rest of `source_host` once its body has run: the node is made.
+/// Creates a source host-node whose block has run, and left its outputs' cells where they start (spec §3.7 rule 4).
 #[inline(never)]
 pub(super) fn source_host_node<K: NodeValue, Key: KeyOption>(
     site: &'static Site,
@@ -134,37 +44,6 @@ pub(super) fn source_host_node<K: NodeValue, Key: KeyOption>(
         &Captured::default(),
         own,
         (),
-        options,
-        default_comparator,
-        outputs,
-    )
-}
-
-/// Creates a source host-node fed by an async block: its first run, which a write to the node's own value stops;
-/// pending with `init` until its first item (spec §3.7 rule 4, §8).
-#[doc(hidden)]
-#[inline]
-pub fn source_host_async<K, F, O, Key>(
-    site: &'static Site,
-    captured: &Captured,
-    init: K,
-    block: F,
-    options: Options<K, Key>,
-    default_comparator: PickDefaultComparator<K>,
-    outputs: O,
-) -> SourceHandle<K>
-where
-    K: NodeValue,
-    Key: KeyOption,
-    F: Future<Output = K> + Send + 'static,
-    O: FnOnce() -> Vec<OutputDecl>,
-{
-    let outputs: OutputCells = outputs_of(outputs());
-    source_node::<K, chroma::Async, NamedOutputs, AsyncBlock<K>, Key>(
-        site,
-        captured,
-        init,
-        block_of(captured, returned_last(block), false),
         options,
         default_comparator,
         outputs,

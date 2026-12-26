@@ -541,7 +541,7 @@ where
     Body: Fn() -> Option<K> + Send + Sync + 'static,
     O: FnOnce(bool) -> Vec<OutputDecl>,
 {
-    let code: BodyCode<K> = BodyCode::Sync { call: Arc::new(body), emits_node: true };
+    let code: BodyCode<K> = BodyCode::Sync { call: Arc::new(body), emits: true };
     let outputs: OutputCells = outputs_of(outputs(all_there));
     derived_emitting::<K, chroma::Sync, Key>(site, deps, captured, init, code, options, default_comparator, outputs)
 }

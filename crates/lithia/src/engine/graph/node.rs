@@ -99,23 +99,21 @@ pub(crate) type AsyncFn<K> = Arc<dyn Fn() -> BoxFut<Option<K>> + Send + Sync>;
 /// A node's code, once taken on disposal.
 pub(crate) type BodySlot<K> = Option<BodyCode<K>>;
 
-/// The code a derived node's body runs. The value it returns is its run's last item; one that emits its node's own
-/// value itself, as `emits_node` says, may return none (spec §3.6).
+/// The code a derived node's body runs. The value it returns is its run's last item; one that `emits` may
+/// return none (spec §3.6).
 pub(crate) enum BodyCode<K: NodeValue> {
     /// A synchronous body.
-    Sync { call: SyncFn<K>, emits_node: bool },
+    Sync { call: SyncFn<K>, emits: bool },
     /// An async body.
-    Async { future: AsyncFn<K>, emits_node: bool },
+    Async { future: AsyncFn<K>, emits: bool },
 }
 
 // Written, as a derived one asks `K` to be `Clone`: each run of the node shares its code.
 impl<K: NodeValue> Clone for BodyCode<K> {
     fn clone(&self) -> BodyCode<K> {
         match self {
-            BodyCode::Sync { call, emits_node } => BodyCode::Sync { call: call.clone(), emits_node: *emits_node },
-            BodyCode::Async { future, emits_node } => {
-                BodyCode::Async { future: future.clone(), emits_node: *emits_node }
-            }
+            BodyCode::Sync { call, emits } => BodyCode::Sync { call: call.clone(), emits: *emits },
+            BodyCode::Async { future, emits } => BodyCode::Async { future: future.clone(), emits: *emits },
         }
     }
 }

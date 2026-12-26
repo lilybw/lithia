@@ -29,9 +29,7 @@ pub use crate::expand::emitting::{
     source_async_emitting,
 };
 pub use crate::expand::entry::{HasTestUtil, MethodResolutionStartPaused, entry, entry_test};
-pub use crate::expand::hosts::{
-    derived_host, derived_host_async, derived_out, source_host, source_host_async, source_out,
-};
+pub use crate::expand::hosts::{derived_out, source_out};
 pub use crate::expand::inferred::{
     AwaitsReturnedFuture, DerivedBodyTarget, DerivedBodyViaFuture, DerivedBodyViaValue, KeepsReturnedValue,
     TypedDerivedBodyTarget, TypedDerivedBodyViaFuture, TypedDerivedBodyViaOther, TypedDerivedBodyViaValue, as_fn_body,

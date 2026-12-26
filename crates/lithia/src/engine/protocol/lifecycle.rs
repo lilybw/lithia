@@ -1394,10 +1394,7 @@ mod tests {
     /// Brings `node`'s next block, as a keyed refresh does; the one it replaces stops.
     fn bring_the_next_block(node: &NodeRef) {
         let node: TypedNodeRef<u32> = typed(node).expect("a node of `u32`");
-        let next: CurrentBlock<u32> = CurrentBlock::brought(
-            BlockCode::Async { future: Box::pin(std::future::pending()), emits_node: false },
-            None,
-        );
+        let next: CurrentBlock<u32> = CurrentBlock::brought(BlockCode::Async(Box::pin(std::future::pending())), None);
         let block: &AsyncBlock<u32> = node.async_block().expect("an async source");
         drop(block.replace_code(node.as_node(), next, &mut DroppedLoads::default()).stop());
     }

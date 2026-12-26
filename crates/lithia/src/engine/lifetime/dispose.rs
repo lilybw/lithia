@@ -230,13 +230,10 @@ mod tests {
     }
     #[test]
     fn disposing_an_output_tells_the_trial_that_claimed_its_host_node() {
-        let output = || -> Vec<OutputDecl> {
-            let out: OutputIndex<u32> = OutputIndex::new(0);
-            let own: Options<u32> = Options::new(Policies::new());
-            vec![output_decl(&SITE, out, Some(0), true, own, |_: DefaultComparator<u32>| None)]
-        };
-        let own: Options<()> = Options::new(Policies::new());
-        let host: SourceHandle<()> = source_host(&SITE, || (), own, |_: DefaultComparator<()>| None, output);
+        let out: OutputIndex<u32> = OutputIndex::new(0);
+        let own: Options<u32> = Options::new(Policies::new());
+        let output: OutputDecl = output_decl(&SITE, out, Some(0), true, own, |_: DefaultComparator<u32>| None);
+        let host: SourceHandle<()> = source_host(&SITE, (), Options::new(Policies::new()), vec![output]);
         let erased: NodeRef = host.node.erased();
         let trial: Arc<Trial> = Trial::fresh();
         erased.scheduling().lock().claim = Some(trial.clone());
