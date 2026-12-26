@@ -629,6 +629,38 @@ async fn a_node_whose_input_outpaces_its_loads_still_lands_values() {
     assert_eq!((*host.slow.get(), *host.node.get(), *host.seen.get()), (399, 399, 399), "and the last of all");
 }
 
+/// A run's protection ends with the loads of the poll that emitted: a body that goes on for good, and hands over load
+/// after load, is superseded all the same (spec §7.3 item 4, §8).
+#[lithia::test]
+async fn a_body_that_never_ends_is_superseded_once_the_loads_it_first_handed_over_have_landed() {
+    let n: SourceHandle<u32> = node!(1);
+    let gates: Arc<Vec<Notify>> = Arc::new((0..4).map(|_: u32| Notify::new()).collect());
+    let runs: Arc<Mutex<Vec<u32>>> = Arc::default();
+    let host = node!(async |n| (first: u32, more: u32) {
+        let n: u32 = *n.get();
+        runs.lock().unwrap().push(n);
+        let gates: Arc<Vec<Notify>> = Arc::clone(gates);
+        emit { first: async move { gates[n as usize].notified().await; n } };
+        loop {
+            tokio::task::yield_now().await;
+            emit { more: std::future::pending() };
+        }
+    });
+    let ran = || runs.lock().unwrap().clone();
+    until(|| ran() == [1]).await;
+    // The first run is superseded as it stands; the second took its windows over, so the third waits for its load.
+    n.set(2);
+    until(|| ran() == [1, 2]).await;
+    n.set(3);
+    for _ in 0..20 {
+        tokio::task::yield_now().await;
+    }
+    assert_eq!((ran(), *host.first.get()), (vec![1, 2], 0));
+    gates[2].notify_one();
+    until(|| ran() == [1, 2, 3]).await;
+    assert_eq!(*host.first.get(), 2, "it landed what it was kept for");
+}
+
 /// Two loads that wait for each other, holding their threads: whether each found the other under way.
 #[derive(Default)]
 struct Meeting {

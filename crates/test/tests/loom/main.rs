@@ -13,6 +13,7 @@ mod creation;
 mod flicker;
 mod keyed;
 mod lifetime;
+mod loads;
 mod outputs;
 mod propagation;
 mod sub_nodes;
