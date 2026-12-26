@@ -65,9 +65,12 @@ pub(crate) fn start_run(
         if !waits {
             let protected: bool = !sched.body_run_state().handover.is_empty();
             let mut served: ServedList = std::mem::take(&mut sched.body_run_state().handover);
+            // Whether an entry taken here is due whatever the stamps say.
+            let mut due_whatever_the_stamps: bool = false;
             sched.body_run_state().entries.take_where(
                 |entry: &OpenEntry| entry.is_ready(),
                 |entry: OpenEntry| {
+                    due_whatever_the_stamps |= entry.runs_whatever_the_stamps_say();
                     let record: ServedPropagationWindow = ServedPropagationWindow {
                         carry: entry_carry(node.as_node(), &entry),
                         window: entry.window,
@@ -98,6 +101,10 @@ pub(crate) fn start_run(
             } else if let Some(causes) = failing {
                 // Decided before a parent failed: the node fails instead, as `decide` would now.
                 fail_by_parents(node.as_node(), sched, causes, work);
+                // As in `decide`: no stamp would ask for the run prevented here again.
+                if due_whatever_the_stamps {
+                    sched.body_run_state().ran_at = Stamp::NONE;
+                }
                 close_served(node, sched, served, work);
             } else if let Some((id, left_alone)) = start_body() {
                 suppress_from = left_alone;
@@ -960,6 +967,42 @@ mod tests {
         work.spawns.clear();
         drain(&mut work);
         drop(reader);
+    }
+
+    #[test]
+    fn a_start_its_parents_failure_prevents_leaves_no_last_run_only_where_no_stamp_would_ask_for_it_again() {
+        let input: SourceHandle<u32> = crate::engine::fixtures::source();
+        let (reader, _runtime): (DerivedHandle<u32>, tokio::runtime::Runtime) =
+            crate::engine::fixtures::reader_of(&input);
+        let (input_node, node): (NodeRef, NodeRef) = (input.node.erased(), reader.node.erased());
+        input_node.visible_state().fail(Failure::new("parent", SITE));
+        assert!(input_node.stabilize().is_some());
+        let scope: Arc<crate::engine::graph::scope::Scope> = crate::engine::graph::scope::Scope::new();
+        // The entry its creation left, a first run's, goes: the node stands for one that has run.
+        node.scheduling().lock().body_run_state().entries = Default::default();
+        // (what the entry the run takes is due for) -> whether the last run is forgotten
+        for (due, forgotten) in [(RunReason::empty(), false), (RunReason::REFLOW, true), (RunReason::FORCE, true)] {
+            let ran: Stamp = ids::next_stamp();
+            let window: Arc<crate::engine::graph::propagation_window::PropagationWindow> =
+                crate::engine::graph::propagation_window::PropagationWindow::root(&scope);
+            window.open_token();
+            let mut entry: OpenEntry = OpenEntry::new(window);
+            entry.due = due | RunReason::RUNNABLE;
+            {
+                let mut sched: SchedulingLockGuard<'_> = node.scheduling().lock();
+                sched.body_run_state().ran_at = ran;
+                let id: PropagationWindowId = entry.window.id;
+                sched.body_run_state().entries.get_or_insert_with(id, || entry);
+            }
+            let control: Arc<RunControl> = Arc::new(RunControl::new(Arc::downgrade(&node), None, scope.clone()));
+            let mut work: AfterUnlock = AfterUnlock::default();
+            let closes: PropagationWindowTokens =
+                start_run(&node, &control, &mut || unreachable!("a failing node's body started"), &mut work);
+            closes.close();
+            let mut sched: SchedulingLockGuard<'_> = node.scheduling().lock();
+            assert!(sched.failed_by_parents && sched.body_run_state().run_in_flight.is_none(), "{due:?}");
+            assert_eq!(sched.body_run_state().ran_at == ran, !forgotten, "{due:?}");
+        }
     }
 
     /// A run slot of `node` with the id `id`, serving one propagation window per `(released, tokens)`; its control is

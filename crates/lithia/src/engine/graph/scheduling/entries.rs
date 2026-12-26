@@ -168,6 +168,11 @@ impl OpenEntry {
         self.due.contains(RunReason::RUNNABLE) && self.owed_releases.is_empty()
     }
 
+    /// Due for a first run, a forced rerun or a reflow: runnable whatever the stamps say (spec §7.2).
+    pub(crate) fn runs_whatever_the_stamps_say(&self) -> bool {
+        self.due.intersects(RunReason::FIRST | RunReason::FORCE | RunReason::REFLOW)
+    }
+
     /// Due only for a reflow: no first run, no forced rerun, no change newer than `ran_at`.
     pub(crate) fn reflow_only(&self, ran_at: Stamp) -> bool {
         self.due.intersection(RunReason::FIRST | RunReason::REFLOW | RunReason::FORCE) == RunReason::REFLOW

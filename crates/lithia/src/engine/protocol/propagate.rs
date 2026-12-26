@@ -334,19 +334,24 @@ pub(super) fn decide(
         settle(node, sched, window, work);
         return false;
     }
+    let due_whatever_the_stamps: bool = entry.runs_whatever_the_stamps_say();
     let mut force: bool = false;
     match parent_failures(node, node.identity().shape.resilience) {
         Some(causes) => {
             fail_by_parents(node.as_node(), sched, causes, work);
-            // A run in flight would publish over the failure: it restarts, and the restart finds the node failing in
-            // `start_run`. Stopped so, it is not the node's last run, and recovery reruns the node (spec §9.2).
             let runs: &mut RunSchedule = sched.body_run_state();
-            if let Some(slot) = runs.run_in_flight.as_mut() {
+            // A run the failure stops, or one it prevents that no parent's stamp will ask for again, leaves the node no
+            // last run, so recovery reruns it (spec §9.2).
+            if runs.run_in_flight.is_some() || due_whatever_the_stamps {
                 runs.ran_at = Stamp::NONE;
-                if !slot.restart {
-                    slot.supersede(node.identity().site, work);
-                    work.wakes.push(slot.control.clone());
-                }
+            }
+            // A run in flight would publish over the failure: it restarts, and the restart finds the node failing in
+            // `start_run`.
+            if let Some(slot) = runs.run_in_flight.as_mut()
+                && !slot.restart
+            {
+                slot.supersede(node.identity().site, work);
+                work.wakes.push(slot.control.clone());
             }
             settle(node, sched, window, work);
             return false;
@@ -374,7 +379,7 @@ pub(super) fn decide(
     let due: bool = if node.is_async_source() {
         node.has_unstarted_block()
     } else {
-        entry.due.intersects(RunReason::FIRST | RunReason::FORCE | RunReason::REFLOW) || entry.newest > ran_at
+        entry.runs_whatever_the_stamps_say() || entry.newest > ran_at
     };
     if !due {
         if entry.newest.is_some() || node.is_async_source() {
@@ -855,7 +860,7 @@ mod tests {
         assert!(input_node.stabilize().is_some());
         for restarting in [false, true] {
             let mut sched: Box<SchedulingState> = SchedulingState::with_run_state();
-            let window: PropagationWindowId = open(&mut sched, RunReason::FIRST, Stamp::NONE, false);
+            let window: PropagationWindowId = open(&mut sched, RunReason::empty(), Stamp::NONE, false);
             let mut slot: RunSlot = a_run(&node);
             slot.restart = restarting;
             sched.body_run_state().run_in_flight = Some(slot);
@@ -870,6 +875,26 @@ mod tests {
             assert!(!sched.body_run_state().ran_at.is_some(), "the stopped run is no last run");
             assert_eq!(work.wakes.len(), usize::from(!restarting), "woken to restart only if it was not restarting");
             work.wakes.clear();
+            drain(&mut work);
+        }
+    }
+
+    #[test]
+    fn a_parents_failure_leaves_no_last_run_where_it_prevents_a_run_no_stamp_would_ask_for_again() {
+        let input: SourceHandle<u32> = source();
+        let (reader, _runtime): (DerivedHandle<u32>, tokio::runtime::Runtime) = reader_of(&input);
+        let (input_node, node): (NodeRef, NodeRef) = (input.node.erased(), reader.node.erased());
+        input_node.visible_state().fail(Failure::new("parent", SITE));
+        assert!(input_node.stabilize().is_some());
+        // (what the entry is due for) -> whether the last run is forgotten
+        for (due, forgotten) in [(RunReason::empty(), false), (RunReason::REFLOW, true), (RunReason::FORCE, true)] {
+            let ran: Stamp = ids::next_stamp();
+            let mut sched: Box<SchedulingState> = SchedulingState::with_run_state();
+            sched.body_run_state().ran_at = ran;
+            let window: PropagationWindowId = open(&mut sched, due, Stamp::NONE, false);
+            let mut work: AfterUnlock = AfterUnlock::default();
+            assert!(!decide(&node, &mut sched, window, &mut work));
+            assert_eq!(sched.body_run_state().ran_at == ran, !forgotten, "{due:?}");
             drain(&mut work);
         }
     }

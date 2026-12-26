@@ -1746,9 +1746,25 @@ MUTATIONS: list[Mutation] = [
         "P30", "A run a parent's failure stops still counting as its node's last run, so the node is restored `Ready` with "
         "the value from before the change that run was for (spec §9.2)",
         "crates/lithia/src/engine/protocol/propagate.rs",
-        "                runs.ran_at = Stamp::NONE;\n",
-        "",
+        "            if runs.run_in_flight.is_some() || due_whatever_the_stamps {\n",
+        "            if due_whatever_the_stamps {\n",
         "validation", "if_the_failure_stopped",
+    ),
+    Mutation(
+        "P31", "A reflow or a forced rerun that a parent's failure prevents leaving its node's last run, so the node is "
+        "restored without it (spec §7.2, §9.2)",
+        "crates/lithia/src/engine/protocol/propagate.rs",
+        "            if runs.run_in_flight.is_some() || due_whatever_the_stamps {\n",
+        "            if runs.run_in_flight.is_some() || (false && due_whatever_the_stamps) {\n",
+        "validation", "prevented",
+    ),
+    Mutation(
+        "P32", "A run start a parent's failure prevents leaving the node's last run though it took a reflow or a forced "
+        "rerun (spec §7.2, §9.2)",
+        "crates/lithia/src/engine/protocol/lifecycle.rs",
+        "                if due_whatever_the_stamps {\n",
+        "                if false && due_whatever_the_stamps {\n",
+        "lib", "a_start_its_parents_failure_prevents",
     ),
     Mutation(
         "P29", "A release dropping the change of a sub-node its reader's last run started after, so the reader settles "

@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: MPL-2.0
 
 //! Case BT: a child failed through a parent that recovers unchanged is restored without running, unless the failure
-//! stopped its run (spec §7.2, §9.2).
+//! stopped a run of it or prevented one that no stamp asks for again (spec §7.2, §9.2).
 
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU32, Ordering};
@@ -133,4 +133,82 @@ async fn a_node_reruns_if_the_failure_stopped_a_run_that_had_emitted() {
     lithia::flush().await;
     lithia::testing::settled(&child).await;
     assert_eq!((*child.get(), *child.node.state().get()), (200, State::Ready));
+}
+
+#[lithia::test]
+async fn a_node_reflowed_while_its_parent_is_failed_reruns_once_it_recovers() {
+    let n: SourceHandle<u32> = node!(1);
+    let parent: DerivedHandle<u32> = node!(|n| {
+        assert!(*n.get() != 0, "refused");
+        1
+    });
+    let runs: Arc<AtomicU32> = Arc::new(AtomicU32::new(0));
+    let child: DerivedHandle<u32> = node!(
+        |parent| {
+            runs.fetch_add(1, Ordering::SeqCst);
+            *parent.get()
+        },
+        { resilience: NONE },
+    );
+    lithia::flush().await;
+    n.set(0);
+    lithia::flush().await;
+    lithia::reflow(&child); // asked for while the parent keeps the child from running
+    lithia::flush().await;
+    assert!(child.node.state().get() == State::Failed);
+    n.set(2); // `parent` recovers to an equal value
+    lithia::flush().await;
+    assert_eq!((runs.load(Ordering::SeqCst), *child.node.state().get()), (2, State::Ready));
+}
+
+#[lithia::test]
+async fn a_node_reruns_if_its_parents_failure_prevented_the_rerun_a_disposal_asks_for() {
+    let n: SourceHandle<u32> = node!(1);
+    let parent: DerivedHandle<u32> = node!(|n| {
+        assert!(*n.get() != 0, "refused");
+        1
+    });
+    let masked: SourceHandle<u32> = node!(1, { disposed: MASK });
+    let runs: Arc<AtomicU32> = Arc::new(AtomicU32::new(0));
+    let child: DerivedHandle<u32> = node!(
+        |parent, masked| {
+            runs.fetch_add(1, Ordering::SeqCst);
+            *parent.get() + *masked.get()
+        },
+        { resilience: NONE },
+    );
+    lithia::flush().await;
+    n.set(0);
+    lithia::flush().await;
+    lithia::dispose(&masked); // its survivors rerun, but `parent` keeps this one from it
+    lithia::flush().await;
+    assert!(child.node.state().get() == State::Failed);
+    n.set(2);
+    lithia::flush().await;
+    assert_eq!((runs.load(Ordering::SeqCst), *child.node.state().get()), (2, State::Ready));
+}
+
+#[lithia::test]
+async fn a_cut_writer_reruns_if_its_parents_failure_prevented_its_cut_rerun() {
+    let n: SourceHandle<u32> = node!(0);
+    let parent: DerivedHandle<u32> = node!(|n| {
+        assert!(*n.get() != 1, "refused");
+        0
+    });
+    let runs: Arc<AtomicU32> = Arc::new(AtomicU32::new(0));
+    // Its first run fails its own parent: it is cut on that write, and the rerun the cut brings never runs.
+    let writer: DerivedHandle<u32> = node!(
+        |parent| {
+            if runs.fetch_add(1, Ordering::SeqCst) == 0 {
+                n.set(1);
+            }
+            *parent.get()
+        },
+        { resilience: NONE },
+    );
+    lithia::flush().await;
+    assert!(writer.node.state().get() == State::Failed);
+    n.set(2); // `parent` recovers to an equal value
+    lithia::flush().await;
+    assert_eq!((runs.load(Ordering::SeqCst), *writer.node.state().get()), (2, State::Ready));
 }
