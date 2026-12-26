@@ -18,11 +18,12 @@ use crate::engine::diag;
 use crate::engine::exec::fast_path::{self, RuntimeKey};
 use crate::engine::exec::spawn::{RuntimeOrphan, spawn};
 use crate::engine::graph::ids::{self, Stamp, WriterId};
-use crate::engine::graph::load::{Load, ValueOnceThere};
+use crate::engine::graph::load::{Load, TaskTakenIn, ValueOnceThere};
 use crate::engine::graph::node::{NodeRef, WeakNodeRef};
 use crate::engine::graph::outputs::AnyValue;
 use crate::engine::graph::propagation_window::PropagationWindowTokens;
 use crate::engine::graph::scope::{HoldsNodesForNow, Scope};
+use crate::engine::graph::visible_state::VisibleState;
 use crate::engine::protocol::batch::{self, Batch};
 use crate::engine::protocol::deliver::{OwnItem, ServedPropagationWindows, deliver_for_load, served_by};
 use crate::engine::run::control::RunControl;
@@ -114,12 +115,14 @@ fn tasks_from(node: &NodeRef, origin: &Arc<LoadOrigin>, loads: Vec<UnstartedLoad
 }
 
 /// Starts `tasks`, loads a run of `node` emitted, on the node's runtime: each that is under way, while one that waits for
-/// another is kept with it, and one dropped since drops here.
+/// another is kept with it, and one dropped since drops here, with no lock held.
 pub(crate) fn start_tasks(node: &NodeRef, tasks: Vec<LoadTask>) {
     for task in tasks {
         let output: Option<u32> = task.load.output;
-        if let Some(task) = node.visible_state_of(output).takes_in(Box::new(task)) {
-            spawn(node.identity().runtime(), task, RuntimeOrphan::Drop);
+        match node.visible_state_of(output).takes_in(Box::new(task)) {
+            TaskTakenIn::Starts(task) => spawn(node.identity().runtime(), task, RuntimeOrphan::Drop),
+            TaskTakenIn::Waits => {}
+            TaskTakenIn::Dropped(task) => drop(task),
         }
     }
 }
@@ -198,11 +201,12 @@ impl LoadTask {
     fn poll_value(&mut self, node: &NodeRef, cx: &mut Context<'_>) -> (LoadPoll, PolledEmits) {
         let Some(mut value) = self.value.take() else { return (LoadPoll::Ended(None), PolledEmits::default()) };
         let polled: (LoadPoll, PolledEmits) = context::entered(&self.frame, || {
-            // An emit in the value's own code is a write of the body's run, which goes on in this task (spec §3.6).
+            // An emit in the value's own code to what the load is for is an item of the load, and any other a write of the
+            // body's run, which goes on in this task (spec §3.6).
             let run: Option<&Arc<RunControl>> = self.origin().run.as_ref();
             let sink: Option<EmitCollector> =
                 run.zip(self.written_in).map(|(run, written_in): (&Arc<RunControl>, RunOfBody)| {
-                    EmitCollector::run(node.clone(), run.clone(), written_in, None)
+                    EmitCollector::load(node.clone(), run.clone(), written_in, self.load.clone())
                 });
             let polled: Result<Poll<Option<AnyValue>>, PanicPayload> = {
                 let _paused: fast_path::FastPathPaused = fast_path::pause();
@@ -230,6 +234,13 @@ impl LoadTask {
             LoadPoll::Pending => None,
         };
         let origin: &Arc<LoadOrigin> = self.origin();
+        // The body may have ended, so nothing else shows the `Pending` of what this poll handed a load (spec §7.6).
+        for UnstartedLoad { load, .. } in &emits.loads {
+            let visible: &VisibleState = node.visible_state_of(load.output);
+            if visible.awaits(load) {
+                visible.show_pending();
+            }
+        }
         let closes: PropagationWindowTokens = if origin.run.is_some() {
             // What it gave is an item of its body's, which makes nobody a writer; its emits are too (spec §7.4).
             let item: Option<OwnItem<'_>> = (written.is_some() || emits.emitted).then(|| {
@@ -253,7 +264,8 @@ impl LoadTask {
             deliver_for_load(origin, batch, None)
         };
         start_tasks(node, tasks_from(node, origin, emits.loads));
-        if let Some(next) = written.and_then(|written: Written| written.next) {
+        let next: Option<Box<LoadTask>> = written.and_then(|written: Written| written.next);
+        for next in emits.next.into_iter().chain(next.map(|task: Box<LoadTask>| *task)) {
             spawn(node.identity().runtime(), next, RuntimeOrphan::Drop);
         }
         closes

@@ -922,3 +922,175 @@ async fn the_loads_of_one_emit_run_in_parallel() {
     settled(&host).await;
     assert_eq!((*host.left.get(), *host.right.get()), (true, true));
 }
+
+/// Two loads of one name handed over in one poll: the later is the latest write, and the earlier, which never started,
+/// goes with its future (spec §3.6).
+#[lithia::test]
+async fn of_two_loads_of_a_name_in_one_poll_the_later_lands() {
+    let a: SourceHandle<u32> = node!(1);
+    let derived: DerivedHandle<u32> = node!(|a| {
+        emit { node: doubled(*a.get()) };
+        emit { node: doubled(*a.get() + 1) };
+    });
+    let output = node!(|a| (x: u32) {
+        emit { x: doubled(*a.get()) };
+        emit { x: doubled(*a.get() + 1) };
+    });
+    let suspended = node!(async |a| (x: u32) {
+        emit { x: doubled(*a.get()) };
+        emit { x: doubled(*a.get() + 1) };
+        tokio::task::yield_now().await;
+    });
+    let block = node!((x: u32) {
+        emit { x: doubled(1) };
+        emit { x: doubled(2) };
+        tokio::task::yield_now().await;
+    });
+    settled(&a).await;
+    settled(&block.x).await;
+    assert_eq!((*derived.get(), *output.x.get(), *suspended.x.get(), *block.x.get()), (4, 4, 4, 4));
+    a.set(5);
+    settled(&a).await;
+    assert_eq!((*derived.get(), *output.x.get(), *suspended.x.get()), (12, 12, 12));
+}
+
+/// What a block handed over in the call that made its node is replaced by a load from outside before the block's run
+/// starts (spec §3.7 rule 4).
+#[lithia::test]
+async fn a_load_from_outside_drops_one_of_a_block_whose_run_has_not_started() {
+    let page = node!((x: u32, y: u32) { emit { x: doubled(1), y: doubled(2) } });
+    page.x.load(doubled(5));
+    settled(&page.x).await;
+    settled(&page.y).await;
+    assert_eq!((*page.x.get(), *page.y.get()), (10, 4));
+}
+
+/// Whatever moment of a run's end the next input comes at, no step waits for itself and the last input's load lands.
+#[lithia::test(tokio::test(flavor = "multi_thread", worker_threads = 2))]
+async fn a_load_whose_input_keeps_changing_lands_the_last() {
+    let a: SourceHandle<u32> = node!(0);
+    let b: DerivedHandle<u32> = node!(|a| { emit { node: doubled(*a.get()) } });
+    for n in 1..=2_000 {
+        a.set(n);
+        tokio::task::yield_now().await;
+    }
+    settled(&a).await;
+    assert_eq!((*b.get(), shown(&b)), (4_000, State::Ready));
+}
+
+/// A load is a run of the node it is for: what its own code emits to that node is an item of it, as an async body's emit
+/// is, and it goes on (spec §3.6).
+#[lithia::test]
+async fn what_a_loads_own_code_emits_to_its_node_does_not_drop_it() {
+    let a: SourceHandle<u32> = node!(1);
+    let gate: Arc<Notify> = Arc::new(Notify::new());
+    let opens: Arc<Notify> = gate.clone();
+    let returned: DerivedHandle<u32> = node!(|a| {
+        let (n, gate): (u32, Arc<Notify>) = (*a.get(), gate.clone());
+        async move {
+            emit { node: n };
+            gate.notified().await;
+            n + 5
+        }
+    });
+    until(|| (*returned.get(), shown(&returned)) == (1, State::Ready)).await; // an item, as the load goes on
+    opens.notify_one();
+    until(|| *returned.get() == 6).await;
+
+    // An output's, one that ends without a value, and one that hands its node another load.
+    let page = node!((x: u32, y: u32, z: u32) {
+        emit {
+            x: async move {
+                emit { x: 1 };
+                tokio::task::yield_now().await;
+                emit { x: 2 };
+                tokio::task::yield_now().await;
+                3u32
+            },
+            y: async move {
+                emit { y: doubled(4) };
+                tokio::task::yield_now().await;
+                tokio::task::yield_now().await;
+                tokio::task::yield_now().await;
+                9u32
+            }
+        };
+        emit { z: 1u32 }
+    });
+    settled(&page.x).await;
+    settled(&page.y).await;
+    assert_eq!((*page.x.get(), *page.y.get(), *page.z.get()), (3, 9, 1));
+    let handed: SourceHandle<u32> = node!({
+        async move {
+            emit { node: doubled(1) };
+            tokio::task::yield_now().await;
+            emit { node: doubled(2) };
+        }
+    });
+    settled(&handed).await;
+    assert_eq!((*handed.get(), state(&handed)), (4, State::Ready));
+}
+
+/// The body's own later emit replaces a load, whatever that load's code emitted before (spec §3.6).
+#[lithia::test]
+async fn a_later_emit_of_the_body_drops_a_load_that_has_emitted() {
+    let dropped: Arc<AtomicU32> = Arc::default();
+    let notes: Arc<AtomicU32> = dropped.clone();
+    let gate: Arc<Notify> = Arc::new(Notify::new());
+    let opens: Arc<Notify> = gate.clone();
+    let page = node!((x: u32) {
+        let held: CountsDrop = CountsDrop(notes.clone());
+        emit { x: async move {
+            let _held: CountsDrop = held;
+            emit { x: 1 };
+            std::future::pending::<u32>().await
+        } };
+        gate.notified().await;
+        emit { x: 7 };
+    });
+    until(|| *page.x.get() == 1).await;
+    assert_eq!(dropped.load(Ordering::SeqCst), 0);
+    opens.notify_one();
+    until(|| dropped.load(Ordering::SeqCst) == 1).await;
+    assert_eq!((*page.x.get(), state(&page.x)), (7, State::Ready));
+}
+
+/// A load whose code emits for as long as it runs is let land no longer than an async body is: once it has emitted, the
+/// next run's load takes its place (spec §7.3 item 4).
+#[lithia::test]
+async fn a_load_that_never_ends_gives_way_to_the_next_runs_once_it_has_emitted() {
+    let a: SourceHandle<u32> = node!(0);
+    let b: DerivedHandle<u32> = node!(|a| {
+        let n: u32 = *a.get();
+        async move {
+            loop {
+                tokio::task::yield_now().await;
+                emit { node: n };
+            }
+        }
+    });
+    for n in 1..=5 {
+        a.set(n);
+        lithia::flush().await;
+    }
+    until(|| (*b.get(), shown(&b)) == (5, State::Ready)).await;
+}
+
+/// A load handed over by another's code, after the body has ended, shows `Pending` as any does (spec §3.7 rule 5).
+#[lithia::test]
+async fn a_load_handed_over_by_a_loads_code_shows_pending() {
+    let gate: Arc<Notify> = Arc::new(Notify::new());
+    let opens: Arc<Notify> = gate.clone();
+    let page = node!((x: u32) {
+        emit { x: 1 };
+        emit { node: async move {
+            tokio::task::yield_now().await;
+            emit { x: async move { gate.notified().await; 2u32 } };
+            5u32
+        } }
+    });
+    until(|| *page.node.get() == 5).await;
+    until(|| (*page.x.get(), state(&page.x)) == (1, State::Pending)).await;
+    opens.notify_one();
+    until(|| (*page.x.get(), state(&page.x)) == (2, State::Ready)).await;
+}

@@ -126,25 +126,39 @@ impl<K: NodeValue> ValueLocation<K> {
         // Taken before the write lock, as it takes the scheduling lock of the run that loads it.
         let origin: Arc<LoadOrigin> = LoadOrigin::of_a_load_made_here();
         let mut displaced: Displaced<K> = Displaced::default();
-        {
+        let state: EndedOrBegun = {
             let _write: MutexGuard<'_, ()> = node.scheduling().write_lock.lock();
             if node.visible_state().is_ghost() {
                 return Err(DisposedError);
             }
+            // A failure it ends at the call, which every child looks at (spec §9.2), or the wait it begins.
+            let state: EndedOrBegun = self.ends_with_a_write().max(EndedOrBegun::Wait);
             let await_it = |displaced: &mut Displaced<K>| {
                 let visible: &VisibleState = node.visible_state_of(load.output);
-                displaced.dropped_loads.append(visible.await_load(load.clone(), LoadOwner::Outside));
+                displaced.dropped_loads.append(visible.await_load(load.clone(), LoadOwner::Outside, None));
                 visible.show_pending();
             };
             match self.block() {
                 Some(block) => landing::replace_block(node, block, &mut displaced, await_it),
                 None => await_it(&mut displaced),
             }
-        }
+            state
+        };
         displaced.release(node.identity().runtime());
-        self.announce(&Written::of_the_state(EndedOrBegun::Wait));
+        self.announce(&Written::of_the_state(state));
         start_from_outside(&self.erased(), load, value, origin, runtime);
         Ok(())
+    }
+
+    /// What of a state a write to it ends: a failure or a wait of its own, and with a block that stops those of its outputs.
+    fn ends_with_a_write(&self) -> EndedOrBegun {
+        match self {
+            ValueLocation::Node(node) if self.block().is_some() => {
+                node.as_node().every_visible_state().map(ends_with_a_value).max().unwrap_or_default()
+            }
+            ValueLocation::Node(node) => ends_with_a_value(node.as_node().visible_state()),
+            ValueLocation::Output(_, cell) => ends_with_a_value(&cell.visible_state),
+        }
     }
 
     /// Lands `next`, taken once compared, over `current` in the node's own value unless `equals` finds them equal, or in
@@ -156,6 +170,7 @@ impl<K: NodeValue> ValueLocation<K> {
         equals: Option<&Equals<K>>,
         displaced: &mut Displaced<K>,
     ) -> Written {
+        let state: EndedOrBegun = self.ends_with_a_write();
         // Under the write lock, stamped before any reader can see it (spec §11.4 step 5).
         match self {
             ValueLocation::Node(node) => {
@@ -163,11 +178,6 @@ impl<K: NodeValue> ValueLocation<K> {
                 let comparison: Option<Comparison> = next.as_ref().map(|value: &K| -> Comparison {
                     compare(node.as_node(), node.value(), Some(current), value, equals)
                 });
-                // A block that stops ends the wait of its outputs too.
-                let state: EndedOrBegun = match self.block() {
-                    Some(_) => node.as_node().every_visible_state().map(ends_with_a_value).max().unwrap_or_default(),
-                    None => ends_with_a_value(node.as_node().visible_state()),
-                };
                 // The latest write, equal or not: a success, which drops what the node awaited, and stops the block that
                 // fed it (spec §3.4, §3.7 rule 4, §7.3 item 5).
                 let succeed = |displaced: &mut Displaced<K>| {
@@ -186,7 +196,6 @@ impl<K: NodeValue> ValueLocation<K> {
             }
             ValueLocation::Output(host, cell) => {
                 drop(current);
-                let state: EndedOrBegun = ends_with_a_value(&cell.visible_state);
                 let stamp = || -> Stamp { stamp_version(host.as_node(), &[SubNode::part_at(cell.index)]) };
                 let (landed, previous): (Option<Stamp>, Option<Arc<K>>) = cell.land(next, stamp);
                 displaced.previous = previous;

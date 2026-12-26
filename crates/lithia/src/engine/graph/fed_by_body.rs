@@ -67,8 +67,7 @@ impl dyn AnyNode {
 
     /// The node's parents fail it, and its outputs with it, but for an output that failed by its own load, which stays as
     /// it is; what the body's runs handed over goes, as a run under way does (spec §9.2).
-    pub(crate) fn parents_failed(&self, failure: Failure, dropped: &mut DroppedLoads) {
-        let failure: Arc<Failure> = Arc::new(failure);
+    pub(crate) fn parents_failed(&self, failure: Arc<Failure>, dropped: &mut DroppedLoads) {
         let before: Option<Arc<Failure>> = self.visible_state().error();
         dropped.append(self.visible_state().drop_loads_of_the_body());
         self.visible_state().fail(failure.clone());

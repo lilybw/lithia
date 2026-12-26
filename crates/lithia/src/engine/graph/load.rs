@@ -10,6 +10,8 @@ use std::pin::Pin;
 use std::sync::Arc;
 use std::task::Waker;
 
+use smallvec::SmallVec;
+
 use crate::NodeValue;
 use crate::engine::graph::ids::RunId;
 use crate::engine::graph::outputs::AnyValue;
@@ -87,78 +89,156 @@ struct AwaitedLoad {
     task: Option<Box<LoadTask>>,
 }
 
-/// The loads a node awaits: the one under way, and the one that waits for it to end.
+/// The loads a node awaits: those under way, and the one that waits for them to end.
 pub(crate) struct AwaitedLoads {
-    under_way: AwaitedLoad,
+    /// The load let land, then what its own code handed the node in turn, each by the code of the one before: a load is
+    /// a run of its node, whose emits are items of it and end nothing before them (spec §3.6). Never empty.
+    under_way: SmallVec<[AwaitedLoad; 1]>,
     /// It took over from a load that a rerun dropped, so it is let land: a newer run's load waits beside it.
     protected: bool,
-    /// The newest run's load, the latest write, which starts once the protected one has landed or failed.
+    /// The newest run's load, the latest write, which starts once the protected one has given a value or ended.
     waiting: Option<AwaitedLoad>,
 }
 
 /// What a node awaits, if anything: boxed, as most nodes never await a load.
 pub(crate) type AwaitedLoadsSlot = Option<Box<AwaitedLoads>>;
 
+/// What became of the task of a load handed over.
+pub(crate) enum TaskTakenIn {
+    /// The load is under way: its task starts.
+    Starts(Box<LoadTask>),
+    /// It waits for another, and its task with it.
+    Waits,
+    /// It was dropped meanwhile; the task is given back, to drop once no lock is held.
+    Dropped(Box<LoadTask>),
+}
+
+/// What a load under way gave its node.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum LoadGave {
+    /// A value or a failure, as its last act.
+    LastValue,
+    /// Nothing: it has ended.
+    NoValue,
+    /// A value its own code emitted: it goes on.
+    Item,
+}
+
+/// What a load under way changed as it gave its node something.
+#[derive(Default)]
+pub(crate) struct LoadStep {
+    /// The loads it dropped.
+    pub(crate) dropped: DroppedLoads,
+    /// The task of the load that waited for it, to start, if it was taken in by now.
+    pub(crate) next: Option<Box<LoadTask>>,
+}
+
 impl AwaitedLoads {
-    /// `load`, the latest write to the node, takes its place in `slot`; the loads it drops. The one place where a load
-    /// replaces another.
-    pub(crate) fn place(slot: &mut AwaitedLoadsSlot, load: Arc<Load>, owner: LoadOwner) -> DroppedLoads {
+    fn of(load: AwaitedLoad) -> Box<AwaitedLoads> {
+        Box::new(AwaitedLoads { under_way: smallvec::smallvec![load], protected: false, waiting: None })
+    }
+
+    /// `load`, the latest write to the node, takes its place in `slot`, handed over by the code of `by` if any; the loads
+    /// it drops. The one place where a load replaces another.
+    pub(crate) fn place(
+        slot: &mut AwaitedLoadsSlot,
+        load: Arc<Load>,
+        owner: LoadOwner,
+        by: Option<&Arc<Load>>,
+    ) -> DroppedLoads {
         let mut dropped: DroppedLoads = DroppedLoads::default();
         let next: AwaitedLoad = AwaitedLoad { load, owner, task: None };
         let Some(awaited) = slot else {
-            *slot = Some(Box::new(AwaitedLoads { under_way: next, protected: false, waiting: None }));
+            *slot = Some(AwaitedLoads::of(next));
             return dropped;
         };
+        if let Some(at) = by.and_then(|by: &Arc<Load>| awaited.place_of(by)) {
+            dropped.0.extend(awaited.under_way.drain(at + 1..));
+            awaited.under_way.push(next);
+            return dropped;
+        }
         let of_a_rerun: bool = matches!(
-            (awaited.under_way.owner, owner),
+            (awaited.owner_under_way(), owner),
             (LoadOwner::Run(earlier), LoadOwner::Run(run)) if earlier != run
         );
         if of_a_rerun && awaited.protected {
             // Of the runs that came meanwhile, the last one's load alone waits.
-            dropped.add(awaited.waiting.replace(next));
+            dropped.0.extend(awaited.waiting.replace(next));
             return dropped;
         }
         // A later emit of the same run stands in for the load it drops, protected as that was.
-        awaited.protected = of_a_rerun || (awaited.protected && owner == awaited.under_way.owner);
-        dropped.add(Some(std::mem::replace(&mut awaited.under_way, next)));
-        dropped.add(awaited.waiting.take());
+        awaited.protected = of_a_rerun || (awaited.protected && owner == awaited.owner_under_way());
+        dropped.0.extend(awaited.under_way.drain(..));
+        dropped.0.extend(awaited.waiting.take());
+        awaited.under_way.push(next);
         dropped
     }
 
-    /// Whether `load` is the one under way, whose value lands.
+    /// Where `load` stands among those under way.
+    fn place_of(&self, load: &Arc<Load>) -> Option<usize> {
+        self.under_way.iter().position(|held: &AwaitedLoad| Arc::ptr_eq(&held.load, load))
+    }
+
+    /// Whether `load` is under way, so that its values land.
     pub(crate) fn is_under_way(&self, load: &Arc<Load>) -> bool {
-        Arc::ptr_eq(&self.under_way.load, load)
+        self.place_of(load).is_some()
+    }
+
+    /// Whom the loads under way were brought by.
+    pub(crate) fn owner_under_way(&self) -> LoadOwner {
+        // Those after the first come from its code.
+        self.under_way.first().map_or(LoadOwner::Outside, |first: &AwaitedLoad| first.owner)
     }
 
     /// The owner of the latest write.
     pub(crate) fn owner_of_the_latest(&self) -> LoadOwner {
-        self.waiting.as_ref().unwrap_or(&self.under_way).owner
+        self.waiting.as_ref().map_or_else(|| self.owner_under_way(), |waiting: &AwaitedLoad| waiting.owner)
     }
 
-    /// Takes in the task of a load handed over: it is given back to start if the load is under way, and kept while the
-    /// load waits.
-    pub(crate) fn takes_in(&mut self, task: Box<LoadTask>) -> Option<Box<LoadTask>> {
-        if self.is_under_way(task.load()) {
-            return Some(task);
+    /// Whether what `slot` holds, if anything, came from the body that feeds the node.
+    pub(crate) fn are_of_the_body(slot: &AwaitedLoadsSlot) -> bool {
+        slot.as_deref().is_some_and(|awaited: &AwaitedLoads| awaited.owner_of_the_latest() != LoadOwner::Outside)
+    }
+
+    /// Takes in the task of a load handed over: `slot` keeps it while the load waits.
+    pub(crate) fn takes_in(slot: &mut AwaitedLoadsSlot, task: Box<LoadTask>) -> TaskTakenIn {
+        let Some(awaited) = slot else { return TaskTakenIn::Dropped(task) };
+        if awaited.is_under_way(task.load()) {
+            return TaskTakenIn::Starts(task);
         }
-        if let Some(waiting) = self.waiting.as_mut().filter(|waiting: &&mut AwaitedLoad| task.is_of(&waiting.load)) {
-            waiting.task = Some(task);
+        match awaited.waiting.as_mut().filter(|waiting: &&mut AwaitedLoad| task.is_of(&waiting.load)) {
+            Some(waiting) => {
+                waiting.task = Some(task);
+                TaskTakenIn::Waits
+            }
+            None => TaskTakenIn::Dropped(task),
         }
-        None
     }
 
-    /// The load under way in `slot` has landed or failed: the one that waits is under way now, and its task starts, if it
-    /// was taken in by now.
-    pub(crate) fn under_way_ended(slot: &mut AwaitedLoadsSlot) -> Option<Box<LoadTask>> {
-        let mut next: AwaitedLoad = slot.take()?.waiting?;
-        let task: Option<Box<LoadTask>> = next.task.take();
-        *slot = Some(Box::new(AwaitedLoads { under_way: next, protected: false, waiting: None }));
-        task
-    }
-
-    /// Whom the load under way was brought by.
-    pub(crate) fn owner_under_way(&self) -> LoadOwner {
-        self.under_way.owner
+    /// `load`, under way in `slot`, `gave` its node something: a value drops what its code handed over before, and the
+    /// load that waits takes the place of all once there is one, or once nothing is under way. None if it was dropped.
+    pub(crate) fn gave(slot: &mut AwaitedLoadsSlot, load: &Arc<Load>, gave: LoadGave) -> Option<LoadStep> {
+        let awaited: &mut AwaitedLoads = slot.as_mut()?;
+        let at: usize = awaited.place_of(load)?;
+        let mut step: LoadStep = LoadStep::default();
+        if gave != LoadGave::NoValue {
+            step.dropped.0.extend(awaited.under_way.drain(at + 1..));
+            // It has been let land: from now on it is as any other.
+            awaited.protected = false;
+        }
+        // Its task holds it, so nothing drops here.
+        let ended: Option<AwaitedLoad> = (gave != LoadGave::Item).then(|| awaited.under_way.remove(at));
+        drop(ended);
+        if !awaited.protected || awaited.under_way.is_empty() {
+            if let Some(mut next) = awaited.waiting.take() {
+                step.dropped.0.extend(awaited.under_way.drain(..));
+                step.next = next.task.take();
+                *slot = Some(AwaitedLoads::of(next));
+            } else if awaited.under_way.is_empty() {
+                *slot = None;
+            }
+        }
+        Some(step)
     }
 }
 
@@ -169,17 +249,13 @@ impl AwaitedLoads {
 pub(crate) struct DroppedLoads(Vec<AwaitedLoad>);
 
 impl DroppedLoads {
-    fn add(&mut self, load: Option<AwaitedLoad>) {
-        self.0.extend(load);
-    }
-
     /// Those of `slot`, if it held any.
     pub(crate) fn of(slot: Option<Box<AwaitedLoads>>) -> DroppedLoads {
         let mut dropped: DroppedLoads = DroppedLoads::default();
         if let Some(awaited) = slot {
             let AwaitedLoads { under_way, waiting, .. }: AwaitedLoads = *awaited;
-            dropped.add(Some(under_way));
-            dropped.add(waiting);
+            dropped.0.extend(under_way);
+            dropped.0.extend(waiting);
         }
         dropped
     }
@@ -210,45 +286,90 @@ mod tests {
     use super::*;
     use crate::engine::graph::ids::Bits as _;
 
-    /// Places a load for each of `owners`: those left, under way and waiting, by their order, and whether the first is
-    /// protected.
-    fn placed(owners: &[LoadOwner]) -> (usize, Option<usize>, bool) {
-        let mut slot: AwaitedLoadsSlot = None;
-        let loads: Vec<Arc<Load>> = owners.iter().map(|_: &LoadOwner| Load::new(None)).collect();
-        let mut dropped: usize = 0;
-        for (load, owner) in loads.iter().zip(owners) {
-            dropped += AwaitedLoads::place(&mut slot, load.clone(), *owner).0.len();
-        }
-        let place = |held: &AwaitedLoad| -> Option<usize> {
-            loads.iter().position(|load: &Arc<Load>| Arc::ptr_eq(load, &held.load))
+    /// Each of `loads`, by its place in it, that `slot` holds under way, then the one that waits.
+    fn held(slot: &AwaitedLoadsSlot, loads: &[Arc<Load>]) -> (Vec<usize>, Option<usize>) {
+        let place = |held: &AwaitedLoad| -> usize {
+            loads.iter().position(|load: &Arc<Load>| Arc::ptr_eq(load, &held.load)).expect("one of them")
         };
-        let awaited: Box<AwaitedLoads> = slot.expect("a load was placed");
-        let waiting: Option<usize> = awaited.waiting.as_ref().and_then(place);
-        assert_eq!(dropped + 1 + usize::from(waiting.is_some()), owners.len(), "each load is held or dropped");
-        (place(&awaited.under_way).expect("one placed"), waiting, awaited.protected)
+        slot.as_deref().map_or_else(Default::default, |awaited: &AwaitedLoads| {
+            (awaited.under_way.iter().map(place).collect(), awaited.waiting.as_ref().map(place))
+        })
     }
 
     #[test]
     fn a_reruns_load_waits_for_one_that_took_over_and_every_other_load_takes_its_place() {
         let run = |id: u64| -> LoadOwner { LoadOwner::Run(RunId::from_bits(id)) };
         let outside: LoadOwner = LoadOwner::Outside;
-        for (owners, left) in [
-            (&[run(1)][..], (0, None, false)),
-            (&[run(1), run(1)], (1, None, false)),
-            (&[run(1), run(2)], (1, None, true)),
+        for (owners, left, protected) in [
+            (&[run(1)][..], (0, None), false),
+            (&[run(1), run(1)], (1, None), false),
+            (&[run(1), run(2)], (1, None), true),
             // The newest waits, in the place of any that waited.
-            (&[run(1), run(2), run(3)], (1, Some(2), true)),
-            (&[run(1), run(2), run(3), run(4)], (1, Some(3), true)),
+            (&[run(1), run(2), run(3)], (1, Some(2)), true),
+            (&[run(1), run(2), run(3), run(4)], (1, Some(3)), true),
             // A later emit of the run stands in for its load, and is as protected.
-            (&[run(1), run(2), run(2), run(3)], (2, Some(3), true)),
-            (&[run(1), run(2), run(3), run(3)], (1, Some(3), true)),
+            (&[run(1), run(2), run(2), run(3)], (2, Some(3)), true),
+            (&[run(1), run(2), run(3), run(3)], (1, Some(3)), true),
             // One from outside is no rerun's, whichever it meets.
-            (&[run(1), run(2), run(3), outside], (3, None, false)),
-            (&[outside, run(1)], (1, None, false)),
-            (&[outside, run(1), run(2)], (2, None, true)),
-            (&[outside, outside], (1, None, false)),
+            (&[run(1), run(2), run(3), outside], (3, None), false),
+            (&[outside, run(1)], (1, None), false),
+            (&[outside, run(1), run(2)], (2, None), true),
+            (&[outside, outside], (1, None), false),
         ] {
-            assert_eq!(placed(owners), left, "{owners:?}");
+            let mut slot: AwaitedLoadsSlot = None;
+            let loads: Vec<Arc<Load>> = owners.iter().map(|_: &LoadOwner| Load::new(None)).collect();
+            let mut dropped: usize = 0;
+            for (load, owner) in loads.iter().zip(owners) {
+                dropped += AwaitedLoads::place(&mut slot, load.clone(), *owner, None).0.len();
+            }
+            assert_eq!(held(&slot, &loads), (vec![left.0], left.1), "{owners:?}");
+            assert_eq!(dropped + 1 + usize::from(left.1.is_some()), owners.len(), "each load is held or dropped");
+            assert_eq!(slot.expect("a load was placed").protected, protected, "{owners:?}");
         }
+    }
+
+    #[test]
+    fn what_a_loads_code_hands_over_stands_beside_it_and_goes_with_a_value_of_it() {
+        let run = |id: u64| -> LoadOwner { LoadOwner::Run(RunId::from_bits(id)) };
+        let loads: [Arc<Load>; 4] = std::array::from_fn(|_: usize| Load::new(None));
+        let [first, second, third, last]: &[Arc<Load>; 4] = &loads;
+        // The first load, what its code handed over, what that one's did, and the next run's, if it has started.
+        let slot = |rerun: bool| -> AwaitedLoadsSlot {
+            let mut slot: AwaitedLoadsSlot = None;
+            if rerun {
+                let _: DroppedLoads = AwaitedLoads::place(&mut slot, Load::new(None), run(1), None);
+            }
+            for (load, by) in [(first, None), (second, Some(first)), (third, Some(second))] {
+                let _: DroppedLoads = AwaitedLoads::place(&mut slot, load.clone(), run(2), by);
+            }
+            if rerun {
+                assert!(AwaitedLoads::place(&mut slot, last.clone(), run(3), None).is_empty());
+            }
+            slot
+        };
+        use LoadGave::{Item, LastValue, NoValue};
+        for (load, gave, left, left_beside_the_next_run) in [
+            // An item drops what its own code handed over before, and no load whose code it stands in.
+            (first, Item, (vec![0], None), (vec![3], None)),
+            (second, Item, (vec![0, 1], None), (vec![3], None)),
+            (second, LastValue, (vec![0], None), (vec![3], None)),
+            (third, LastValue, (vec![0, 1], None), (vec![3], None)),
+            // One that ends without a value leaves those its code handed over, and whatever is let land goes on.
+            (first, NoValue, (vec![1, 2], None), (vec![1, 2], Some(3))),
+            (third, NoValue, (vec![0, 1], None), (vec![0, 1], Some(3))),
+        ] {
+            for (rerun, left) in [(false, left), (true, left_beside_the_next_run)] {
+                let mut slot: AwaitedLoadsSlot = slot(rerun);
+                assert!(AwaitedLoads::gave(&mut slot, load, gave).is_some());
+                assert_eq!(held(&slot, &loads), left, "a rerun: {rerun}");
+                if gave != Item {
+                    assert!(AwaitedLoads::gave(&mut slot, load, LastValue).is_none(), "it has ended");
+                }
+            }
+        }
+        // A later write of the body replaces them all.
+        let mut slot: AwaitedLoadsSlot = slot(false);
+        assert_eq!(AwaitedLoads::place(&mut slot, last.clone(), run(2), None).0.len(), 3);
+        assert_eq!(held(&slot, &loads), (vec![3], None));
     }
 }

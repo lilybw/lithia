@@ -10,7 +10,9 @@ use std::sync::atomic::Ordering;
 use crate::Failure;
 use crate::access::sub_nodes::SubNodeSet;
 use crate::engine::graph::ids::{AtomicBitsCell, RunId, Stamp};
-use crate::engine::graph::load::{AwaitedLoads, AwaitedLoadsSlot, DroppedLoads, Load, LoadOwner};
+use crate::engine::graph::load::{
+    AwaitedLoads, AwaitedLoadsSlot, DroppedLoads, Load, LoadGave, LoadOwner, LoadStep, TaskTakenIn,
+};
 use crate::engine::graph::node::ChangeSender;
 use crate::engine::graph::sub_nodes::SubNodeStamps;
 use crate::engine::run::load::LoadTask;
@@ -29,6 +31,9 @@ pub(crate) mod phase {
     /// Beside `PENDING`, and cleared with it: `Pending` is stabilized, as from the node's creation to its first item,
     /// and once a poll leaves a run suspended; until then it passes, and the node stabilizes nothing (spec §7.6).
     pub(crate) const STABILIZED_PENDING: u32 = 16;
+    /// The node holds a load, whether or not it is `Pending`: one whose code emitted goes on beside a `Ready` node (spec
+    /// §3.6).
+    pub(crate) const HOLDS_LOAD: u32 = 32;
 }
 
 /// What a node shows its readers besides its value; every node has one, an output too.
@@ -40,7 +45,8 @@ pub(crate) struct VisibleState {
     /// Its latest failure, held until its next success, whatever its state; changed only under its lock, with
     /// the `ERRORED` bit (spec §3.4).
     pub(crate) error: ArcCell<Failure>,
-    /// The loads the node awaits; changed with the phase, under their lock (spec §3.6).
+    /// The loads the node holds; changed with the phase, whose `HOLDS_LOAD` says whether there is one, under their lock
+    /// (spec §3.6).
     pub(crate) awaited: Mutex<AwaitedLoadsSlot>,
     /// The `changes()` channel, made by the first stream.
     pub(crate) changes: Mutex<Option<ChangeSender>>,
@@ -106,21 +112,22 @@ impl VisibleState {
     /// A run of the body that feeds the node starts: `Pending` until the body emits it or ends (spec §3.7 rule 5).
     #[inline]
     pub(crate) fn body_begins(&self) {
-        if self.phase() & phase::PENDING == 0 {
+        if self.phase() & (phase::PENDING | phase::HOLDS_LOAD) == 0 {
             // Nothing is awaited.
             self.begin_run();
             return;
         }
-        // Beside a load that lands: one of an earlier run leaves the wait for this one (`load_ended`).
+        // Beside a load that lands: one of an earlier run leaves the wait for this one (`load_gave`).
         let _awaited: MutexGuard<'_, AwaitedLoadsSlot> = self.awaited.lock();
         self.begin_run();
     }
 
-    /// Awaits `load`, the node's latest write, `Pending` until it lands; the loads it drops (spec §3.6).
-    pub(crate) fn await_load(&self, load: Arc<Load>, owner: LoadOwner) -> DroppedLoads {
+    /// Awaits `load`, the node's latest write, handed over by the code of `by` if any, `Pending` until it lands; the loads
+    /// it drops (spec §3.6).
+    pub(crate) fn await_load(&self, load: Arc<Load>, owner: LoadOwner, by: Option<&Arc<Load>>) -> DroppedLoads {
         let mut awaited: MutexGuard<'_, AwaitedLoadsSlot> = self.awaited.lock();
-        self.begin_run();
-        AwaitedLoads::place(&mut awaited, load, owner)
+        self.transition(phase::PENDING | phase::HOLDS_LOAD, phase::FAILED);
+        AwaitedLoads::place(&mut awaited, load, owner, by)
     }
 
     /// Whether what `load` gives lands: nothing that drops it was written since.
@@ -128,69 +135,75 @@ impl VisibleState {
         self.awaited.lock().as_deref().is_some_and(|awaited: &AwaitedLoads| awaited.is_under_way(load))
     }
 
-    /// The task of a load handed over, to start, or none if the load waits for another or was dropped.
-    pub(crate) fn takes_in(&self, task: Box<LoadTask>) -> Option<Box<LoadTask>> {
-        self.awaited.lock().as_mut()?.takes_in(task)
+    /// Takes in the task of a load handed over, to start unless the load waits for another or was dropped. A task given
+    /// back drops with the lock of the loads released, as it asks for them once more.
+    pub(crate) fn takes_in(&self, task: Box<LoadTask>) -> TaskTakenIn {
+        let mut awaited: MutexGuard<'_, AwaitedLoadsSlot> = self.awaited.lock();
+        AwaitedLoads::takes_in(&mut awaited, task)
+    }
+
+    /// Empties `awaited`, whose lock the caller holds; the loads it held.
+    fn let_go(&self, awaited: &mut AwaitedLoadsSlot) -> DroppedLoads {
+        self.clear_bits(phase::HOLDS_LOAD);
+        DroppedLoads::of(awaited.take())
     }
 
     /// The node's latest write is a value that is there, equal to the one before or not: a success (spec §3.4). The
     /// loads it drops.
     #[inline]
     pub(crate) fn value_is_there(&self) -> DroppedLoads {
-        // A node that awaits a load is `Pending` or `Failed`, so a `Ready` one is written without the lock.
+        // One that is `Ready` and holds no load is written without the lock.
         if self.phase() & !phase::GHOST == 0 {
             return DroppedLoads::default();
         }
         let mut awaited: MutexGuard<'_, AwaitedLoadsSlot> = self.awaited.lock();
         self.succeed(phase::PENDING | phase::FAILED);
-        DroppedLoads::of(awaited.take())
+        self.let_go(&mut awaited)
     }
 
-    /// `load` has ended, a success or with `failure`, and the wait with it unless a later write is to come; the task of
-    /// the load that waited for it, to start. None if it was dropped meanwhile: it does not land (spec §3.7, §9.1).
-    pub(crate) fn load_ended(
+    /// `load` `gave` the node something, or ended with `failure`: a success but for that, which ends the wait unless a later
+    /// write is to come. None if the load was dropped meanwhile: nothing of it lands (spec §3.6, §3.7, §9.1).
+    pub(crate) fn load_gave(
         &self,
         load: &Arc<Load>,
+        gave: LoadGave,
         failure: Option<Failure>,
         current_run: impl FnOnce() -> RunId,
-    ) -> Option<Option<Box<LoadTask>>> {
+    ) -> Option<LoadStep> {
         let mut awaited: MutexGuard<'_, AwaitedLoadsSlot> = self.awaited.lock();
-        if !awaited.as_deref().is_some_and(|awaited: &AwaitedLoads| awaited.is_under_way(load)) {
-            return None;
-        }
-        let waits_on: bool = VisibleState::waits_on(&awaited, current_run);
+        let owner: LoadOwner = awaited.as_deref().map(AwaitedLoads::owner_under_way)?;
+        let step: LoadStep = AwaitedLoads::gave(&mut awaited, load, gave)?;
+        // A later write: the load that waited, one its code handed over, or the item of a run after its own.
+        let waits_on: bool = match awaited.as_deref() {
+            Some(held) => gave == LoadGave::NoValue || held.owner_of_the_latest() != owner,
+            None => false,
+        } || matches!(owner, LoadOwner::Run(run) if run != current_run());
         match failure {
             Some(failure) if waits_on => self.set_error(failure.into(), 0, 0),
             Some(failure) => self.fail(failure),
             None => self.succeed(if waits_on { 0 } else { phase::PENDING | phase::FAILED }),
         }
-        Some(AwaitedLoads::under_way_ended(&mut awaited))
-    }
-
-    /// Whether a write later than the load under way is to come: from the load that waits for it, or from the run after
-    /// its own, which has yet to emit the node or to end.
-    fn waits_on(awaited: &AwaitedLoadsSlot, current_run: impl FnOnce() -> RunId) -> bool {
-        awaited.as_deref().is_some_and(|awaited: &AwaitedLoads| {
-            awaited.owner_of_the_latest() != awaited.owner_under_way()
-                || matches!(awaited.owner_under_way(), LoadOwner::Run(run) if run != current_run())
-        })
+        if awaited.is_none() {
+            self.clear_bits(phase::HOLDS_LOAD);
+        }
+        Some(step)
     }
 
     /// The run `run` of the body that feeds the node has ended: `Ready`, unless the node failed or awaits a load of that
     /// run or from outside, whose `Pending` may be stabilized now; what an earlier run left it goes (spec §3.7 rule 5).
     #[inline]
     pub(crate) fn body_ended(&self, run: RunId) -> DroppedLoads {
-        if self.phase() & phase::PENDING == 0 {
+        if self.phase() & (phase::PENDING | phase::HOLDS_LOAD) == 0 {
             return DroppedLoads::default();
         }
         let mut awaited: MutexGuard<'_, AwaitedLoadsSlot> = self.awaited.lock();
-        let owner: Option<LoadOwner> = awaited.as_deref().map(|awaited: &AwaitedLoads| awaited.owner_of_the_latest());
+        let owner: Option<LoadOwner> = awaited.as_deref().map(AwaitedLoads::owner_of_the_latest);
         match owner {
             Some(LoadOwner::Outside) => self.show_pending(),
             Some(LoadOwner::Run(of)) if of == run => self.show_pending(),
             _ => {
                 self.succeed(phase::PENDING);
-                return DroppedLoads::of(awaited.take());
+                return self.let_go(&mut awaited);
             }
         }
         DroppedLoads::default()
@@ -199,15 +212,18 @@ impl VisibleState {
     /// Lets go of the loads that runs of the body emitted for the node; its phase is the caller's to change.
     pub(crate) fn drop_loads_of_the_body(&self) -> DroppedLoads {
         let mut awaited: MutexGuard<'_, AwaitedLoadsSlot> = self.awaited.lock();
-        let from_outside: bool = awaited
-            .as_deref()
-            .is_some_and(|awaited: &AwaitedLoads| awaited.owner_of_the_latest() == LoadOwner::Outside);
-        if from_outside { DroppedLoads::default() } else { DroppedLoads::of(awaited.take()) }
+        if AwaitedLoads::are_of_the_body(&awaited) { self.let_go(&mut awaited) } else { DroppedLoads::default() }
+    }
+
+    /// Whether it is `Failed`, and awaits no load of the body that feeds it, which would end that.
+    pub(crate) fn is_failed_for_good(&self) -> bool {
+        self.phase() & phase::FAILED != 0 && !AwaitedLoads::are_of_the_body(&self.awaited.lock())
     }
 
     /// Lets go of every load the node awaits; its phase is the caller's to change.
     pub(crate) fn drop_every_load(&self) -> DroppedLoads {
-        DroppedLoads::of(self.awaited.lock().take())
+        let mut awaited: MutexGuard<'_, AwaitedLoadsSlot> = self.awaited.lock();
+        self.let_go(&mut awaited)
     }
 
     /// Lets the `Pending` of a run whose poll left it suspended be stabilized, if it is still pending (spec §7.6).

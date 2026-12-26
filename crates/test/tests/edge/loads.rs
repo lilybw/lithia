@@ -354,3 +354,22 @@ async fn a_load_in_a_body_of_a_node_it_reads_is_cut_as_an_await_and_a_set_are() 
         assert_eq!((*a.get() * 10, *writer.node.state().get()), (*reader.get(), State::Ready), "{how:?}");
     }
 }
+
+/// A load ends its node's failure as any write does: a child the failure failed is told at the call, not once the load has
+/// landed (spec §3.4, §9.2).
+#[lithia::test]
+async fn a_load_of_a_failed_node_ends_its_childrens_failure_at_the_call() {
+    let a: SourceHandle<u32> = node!(1);
+    let child: DerivedHandle<u32> = node!(|a| *a.get() + 1, { resilience: lithia::resilience::NONE });
+    a.load(async {
+        tokio::task::yield_now().await;
+        panic!("no value")
+    });
+    until(|| *child.node.state().get() == State::Failed).await;
+    let gated: Gated = Gated::new();
+    a.load(gated.gives(3));
+    until(|| *child.node.state().get() != State::Failed).await;
+    assert_eq!(state(&a), State::Pending);
+    gated.opens();
+    until(|| (*child.get(), *child.node.state().get()) == (4, State::Ready)).await;
+}

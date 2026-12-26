@@ -357,3 +357,50 @@ fn a_reader_of_an_outputs_state_sees_no_passing_pending() {
         assert_eq!(*seen.lock().unwrap(), [State::Ready], "a state the output only passed through");
     });
 }
+
+/// A block's run gives the load the block handed over its task as a load from outside takes that one's place: no step
+/// waits for itself, and the later load lands.
+#[test]
+fn a_load_from_outside_stands_over_one_that_is_given_its_task_meanwhile() {
+    check(|| {
+        let scope: ModelScope = ModelScope::new();
+        let a: SourceHandle<u32> = scope.batch(|| node!((a: u32) { emit { a: later(7) } }).a.clone());
+        let starts: loom::thread::JoinHandle<()> = worker(1);
+        scope.batch(|| a.load(later(5)));
+        starts.join().unwrap();
+        scope.settle(&a);
+        assert_eq!((*a.get(), state(&a)), (5, State::Ready));
+    });
+}
+
+/// The next run hands its load over as the first one's emits an item, and goes on: whichever comes first, the first makes
+/// way and the last run's value lands.
+#[test]
+fn a_load_that_emitted_makes_way_for_the_next_runs() {
+    check(|| {
+        let scope: ModelScope = ModelScope::new();
+        let (n, a): (SourceHandle<u32>, DerivedHandle<u32>) = scope.batch(|| {
+            let n: SourceHandle<u32> = node!(1);
+            let host = node!(|n| (a: u32) {
+                let n: u32 = *n.get();
+                emit { a: async move {
+                    if n == 3 { return n; }
+                    SuspendOnce(false).await;
+                    emit { a: n };
+                    std::future::pending().await
+                } };
+            });
+            (n, host.a.clone())
+        });
+        // The second run's load takes over from the first's, so it is let land.
+        while model::run_one() {}
+        scope.batch(|| n.set(2));
+        assert!(model::run_one() && model::run_one(), "the second run, and its load's first poll");
+        let emits: loom::thread::JoinHandle<()> = worker(1);
+        scope.batch(|| n.set(3));
+        let _: bool = model::run_one();
+        emits.join().unwrap();
+        scope.settle(&a);
+        assert_eq!((*a.get(), *a.node.state().get()), (3, State::Ready));
+    });
+}

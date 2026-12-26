@@ -13,7 +13,7 @@ use crate::access::sub_nodes::{SubNode, SubNodeSet};
 use crate::api::options::Equals;
 use crate::engine::graph::ids::{NodeId, RunId, Stamp, next_node_id};
 use crate::engine::graph::landing::{Comparison, Displaced, DisplacedOwn, RunComparator, compare, land, stamp_version};
-use crate::engine::graph::load::{DroppedLoads, Load, LoadOwner, ValueOnceThere};
+use crate::engine::graph::load::{DroppedLoads, Load, LoadGave, LoadOwner, LoadStep, ValueOnceThere};
 use crate::engine::graph::node::{AnyNode, NodeRef};
 use crate::engine::graph::outputs::{AnyOutput, AnyValue, OutputCells};
 use crate::engine::graph::sub_nodes::SubNodesChanged;
@@ -51,8 +51,8 @@ impl RunOfBody {
 #[derive(Clone)]
 enum EmitTarget {
     /// A run of a node: each emit commits to it, unless the run was superseded; those of its own value are compared by
-    /// `own_value`, the run's comparator, or by the node's where a load emits it (spec §3.6).
-    Run { node: NodeRef, run: Arc<RunControl>, own_value: Option<RunComparator> },
+    /// `own_value`, the run's comparator, or by the node's where the code of `load` emits it (spec §3.6).
+    Run { node: NodeRef, run: Arc<RunControl>, own_value: Option<RunComparator>, load: Option<Arc<Load>> },
     /// A source host-node's body run at its creation, before the node exists: emits land in its outputs' cells, and
     /// those of its own value in `own`, where the body emits it.
     Creation { outputs: OutputCells, own: Option<Arc<dyn AnyOutput>> },
@@ -76,6 +76,8 @@ pub(crate) struct PolledEmits {
     pub(crate) newest: Stamp,
     /// The values it handed over, whose tasks start once the poll has ended (spec §3.6).
     pub(crate) loads: Vec<UnstartedLoad>,
+    /// The tasks of loads that waited for one whose code emitted here, to start once the poll has ended.
+    pub(crate) next: Vec<LoadTask>,
 }
 
 crate::engine::sync::thread_local! {
@@ -95,14 +97,19 @@ pub(crate) struct EmitCollector(PhantomData<*const ()>);
 
 impl EmitCollector {
     /// Directs to `node` the emits of its run `run`, which name it as `written_in`; those of its own value are compared by
-    /// `own_value`, or by the node's comparator.
+    /// `own_value`.
     pub(crate) fn run(
         node: NodeRef,
         run: Arc<RunControl>,
         written_in: RunOfBody,
         own_value: Option<RunComparator>,
     ) -> EmitCollector {
-        EmitCollector::enter(written_in, EmitTarget::Run { node, run, own_value })
+        EmitCollector::enter(written_in, EmitTarget::Run { node, run, own_value, load: None })
+    }
+
+    /// Directs to `node` the emits in the code of `load`, which its run `run` handed over.
+    pub(crate) fn load(node: NodeRef, run: Arc<RunControl>, written_in: RunOfBody, load: Arc<Load>) -> EmitCollector {
+        EmitCollector::enter(written_in, EmitTarget::Run { node, run, own_value: None, load: Some(load) })
     }
 
     /// Directs the emits of the creation run of a source node made at `site` to its outputs' cells, `outputs`, and those
@@ -203,11 +210,13 @@ fn cell_at_creation(outputs: &OutputCells, own: Option<Arc<dyn AnyOutput>>, outp
 #[track_caller]
 pub(crate) fn emit(written_in: RunOfBody, output: Option<u32>, value: AnyValue) {
     match directed(written_in) {
-        EmitTarget::Run { node, run, own_value } => {
-            let write: Write<'_> = Write { by: WrittenBy::Run(&run), output };
-            let written: Option<Written> = write_value(&node, &write, value, own_value);
-            if let Some(stamp) = written.and_then(|written: Written| written.landed) {
-                with_innermost(|body: &mut DirectedEmits| body.polled.newest = body.polled.newest.max(stamp));
+        EmitTarget::Run { node, run, own_value, load } => {
+            let write: Write<'_> = Write { by: WrittenBy::of_an_emit(&run, load.as_ref(), output), output };
+            if let Some(Written { landed, next, .. }) = write_value(&node, &write, value, own_value) {
+                with_innermost(|body: &mut DirectedEmits| {
+                    body.polled.newest = body.polled.newest.max(landed.unwrap_or_default());
+                    body.polled.next.extend(next.map(|task: Box<LoadTask>| *task));
+                });
             }
         }
         // Before the node exists, so no reader can see it yet and no stamp is due.
@@ -225,25 +234,32 @@ pub(crate) fn emit(written_in: RunOfBody, output: Option<u32>, value: AnyValue) 
 }
 
 /// Hands `value` to the output at `output`, or to the node's own value, of the run `written_in`: a write the node awaits
-/// while the body goes on, which drops what it awaited before (spec §3.6).
+/// while the body goes on, which drops what it awaited before, but for the load whose code hands it over (spec §3.6).
 #[track_caller]
 pub(crate) fn hand(written_in: RunOfBody, output: Option<u32>, value: ValueOnceThere) {
     let load: Arc<Load> = Load::new(output);
     let mut dropped: DroppedLoads = DroppedLoads::default();
     let mut awaited: bool = false;
     match directed(written_in) {
-        EmitTarget::Run { node, run, .. } => {
+        EmitTarget::Run { node, run, load: by, .. } => {
+            let write: Write<'_> = Write { by: WrittenBy::of_an_emit(&run, by.as_ref(), output), output };
+            let by: Option<&Arc<Load>> = match write.by {
+                WrittenBy::CodeOfLoad(load) => Some(load),
+                WrittenBy::Run(_) | WrittenBy::Load(_) => None,
+            };
             let _write: MutexGuard<'_, ()> = node.scheduling().write_lock.lock();
-            node.while_run_is_current(Some(&run), &mut || {
-                let owner: LoadOwner = LoadOwner::Run(run.id());
-                dropped = node.visible_state_of(output).await_load(load.clone(), owner);
-                awaited = true;
+            node.while_run_is_current(write.run(), &mut || {
+                if write.lands(node.as_node()) {
+                    let owner: LoadOwner = LoadOwner::Run(run.id());
+                    dropped = node.visible_state_of(output).await_load(load.clone(), owner, by);
+                    awaited = true;
+                }
             });
         }
         EmitTarget::Creation { outputs, own } => {
             // The block's run is its node's first (`BodyPart::RUN_AT_CREATION`).
             let owner: LoadOwner = LoadOwner::Run(RunId::FIRST);
-            dropped = cell_at_creation(&outputs, own, output).visible_state().await_load(load.clone(), owner);
+            dropped = cell_at_creation(&outputs, own, output).visible_state().await_load(load.clone(), owner, None);
             awaited = true;
         }
     }
@@ -269,59 +285,101 @@ pub(crate) enum WrittenBy<'a> {
     Run(&'a RunControl),
     /// What a load gave, while its node awaits it: its run may be over (spec §3.6).
     Load(&'a Arc<Load>),
+    /// What a load's own code emitted to the node it is for: an item of the load, which goes on (spec §3.6).
+    CodeOfLoad(&'a Arc<Load>),
+}
+
+impl<'a> WrittenBy<'a> {
+    /// Whose write an emit to `output` is, in the code of `load`, if any, that `run` handed over: the load's own where it is
+    /// for that output, and the run's for any other.
+    fn of_an_emit(run: &'a RunControl, load: Option<&'a Arc<Load>>, output: Option<u32>) -> WrittenBy<'a> {
+        match load.filter(|load: &&Arc<Load>| load.output == output) {
+            Some(load) => WrittenBy::CodeOfLoad(load),
+            None => WrittenBy::Run(run),
+        }
+    }
 }
 
 impl Write<'_> {
+    /// The run it lands for, if it lands for one.
+    fn run(&self) -> Option<&RunControl> {
+        match self.by {
+            WrittenBy::Run(run) => Some(run),
+            WrittenBy::Load(_) | WrittenBy::CodeOfLoad(_) => None,
+        }
+    }
+
     /// Whether it still lands.
     pub(crate) fn lands(&self, node: &dyn AnyNode) -> bool {
         match self.by {
             WrittenBy::Run(run) => node.is_current(run),
-            WrittenBy::Load(load) => {
+            WrittenBy::Load(load) | WrittenBy::CodeOfLoad(load) => {
                 !node.visible_state().is_ghost() && node.visible_state_of(self.output).awaits(load)
             }
         }
     }
 
-    /// Gives it its effect on the state, if it still lands, a success or `failure`, then calls `act` with that before
-    /// anything takes its place; under the node's write lock.
-    fn while_it_lands(&self, node: &dyn AnyNode, failure: Option<Failure>, act: &mut dyn FnMut(EffectOnState)) {
-        let run: Option<&RunControl> = match self.by {
-            WrittenBy::Run(run) => Some(run),
-            WrittenBy::Load(_) => None,
-        };
-        let mut failure: Option<Failure> = failure;
-        node.while_run_is_current(run, &mut || {
-            if let Some(effect) = self.takes_effect(node, failure.take()) {
+    /// Gives it its effect on the state, if it still lands, then calls `act` with that before anything takes its place; under
+    /// the node's write lock.
+    fn while_it_lands(&self, node: &dyn AnyNode, effect: StateEffect, act: &mut dyn FnMut(EffectOnState)) {
+        let mut effect: Option<StateEffect> = Some(effect);
+        node.while_run_is_current(self.run(), &mut || {
+            if let Some(effect) = effect.take().and_then(|effect: StateEffect| self.takes_effect(node, effect)) {
                 act(effect);
             }
         });
     }
 
-    /// Its value is there, or `failure` in its place; none where its load was dropped, which only the load's slot tells,
-    /// as a failing parent or a run's end drops one without the node's write lock.
-    fn takes_effect(&self, node: &dyn AnyNode, failure: Option<Failure>) -> Option<EffectOnState> {
+    /// Gives it its `effect` on the state; none where its load was dropped, which only the load's slot tells, as a failing
+    /// parent or a run's end drops one without the node's write lock.
+    fn takes_effect(&self, node: &dyn AnyNode, effect: StateEffect) -> Option<EffectOnState> {
         let visible: &VisibleState = node.visible_state_of(self.output);
-        let state: EndedOrBegun = if failure.is_some() { EndedOrBegun::Failure } else { ends_with_a_value(visible) };
-        match self.by {
-            WrittenBy::Run(_) => Some(EffectOnState { state, dropped: visible.value_is_there(), next: None }),
-            WrittenBy::Load(load) => {
-                let run = || -> RunId { node.scheduling().current_run.load(Ordering::SeqCst) };
-                let next: Option<Box<LoadTask>> = visible.load_ended(load, failure, run)?;
-                Some(EffectOnState { state, dropped: DroppedLoads::default(), next })
+        let state: EndedOrBegun = match &effect {
+            StateEffect::Fails(_) => EndedOrBegun::Failure,
+            StateEffect::Value | StateEffect::NoValue => ends_with_a_value(visible),
+        };
+        let (load, gave): (&Arc<Load>, LoadGave) = match (self.by, &effect) {
+            (WrittenBy::Run(_), _) => {
+                return Some(EffectOnState { state, dropped: visible.value_is_there(), next: None });
             }
-        }
+            (WrittenBy::CodeOfLoad(load), _) => (load, LoadGave::Item),
+            (WrittenBy::Load(load), StateEffect::NoValue) => (load, LoadGave::NoValue),
+            // A panic drops what its code handed over, as a body's does (spec §9.1).
+            (WrittenBy::Load(load), StateEffect::Value | StateEffect::Fails(_)) => (load, LoadGave::LastValue),
+        };
+        let failure: Option<Failure> = match effect {
+            StateEffect::Fails(failure) => Some(failure),
+            StateEffect::Value | StateEffect::NoValue => None,
+        };
+        let run = || -> RunId { node.scheduling().current_run.load(Ordering::SeqCst) };
+        let LoadStep { dropped, next }: LoadStep = visible.load_gave(load, gave, failure, run)?;
+        Some(EffectOnState { state, dropped, next })
     }
 
     /// Ends the node's wait for a load that gave no value, if it still awaited it: with `failure`, or as a run that ends
     /// without an item (spec §3.6, §9.1).
     pub(crate) fn ends_without_value(&self, node: &dyn AnyNode, failure: Option<Failure>) -> Option<Written> {
-        let _write: MutexGuard<'_, ()> = node.scheduling().write_lock.lock();
-        let mut written: Option<Written> = None;
-        self.while_it_lands(node, failure, &mut |EffectOnState { state, next, .. }: EffectOnState| {
-            written = Some(Written { state, next, ..Written::default() });
-        });
-        written
+        let mut written: Option<(Written, DroppedLoads)> = None;
+        {
+            let _write: MutexGuard<'_, ()> = node.scheduling().write_lock.lock();
+            let effect: StateEffect = failure.map_or(StateEffect::NoValue, StateEffect::Fails);
+            self.while_it_lands(node, effect, &mut |EffectOnState { state, next, dropped }: EffectOnState| {
+                written = Some((Written { state, next, ..Written::default() }, dropped));
+            });
+        }
+        let (written, dropped): (Written, DroppedLoads) = written?;
+        dropped.wake();
+        Some(written)
     }
+}
+
+/// What a write is to do to the state of what it is for.
+enum StateEffect {
+    /// Its value is there: a success.
+    Value,
+    /// A load ended, and gave none.
+    NoValue,
+    Fails(Failure),
 }
 
 /// What a write does to the state of what it is for.
@@ -400,7 +458,7 @@ fn write_item<Item, Compared, Landed>(
     // Comparators are the user's code: they run with the write lock alone held.
     let mut compared_and_land = Some((compare(item.as_ref()?), land));
     let mut landed: Option<Landed> = None;
-    write.while_it_lands(node, None, &mut |effect: EffectOnState| {
+    write.while_it_lands(node, StateEffect::Value, &mut |effect: EffectOnState| {
         if let Some((item, (compared, land))) = item.take().zip(compared_and_land.take()) {
             landed = Some(land(item, compared, effect));
         }

@@ -288,18 +288,22 @@ pub(super) fn fail_by_parents(node: &dyn AnyNode, sched: &mut SchedulingState, c
     if let Some(creations) = sched.creations.as_deref_mut() {
         work.cut_rerun_windows.append(&mut creations.cut_rerun_windows);
     }
-    let same = |error: Arc<Failure>| -> bool {
+    let same = |error: &Arc<Failure>| -> bool {
         error.causes.len() == causes.len()
             && error.causes.iter().zip(&causes).all(|(was, is): (&Arc<Failure>, &Arc<Failure>)| Arc::ptr_eq(was, is))
     };
-    if sched.failed_by_parents
-        && node.visible_state().phase() & phase::FAILED != 0
-        && node.visible_state().error().is_some_and(same)
-    {
+    let holding: Option<Arc<Failure>> = node.visible_state().error().filter(|error: &Arc<Failure>| {
+        sched.failed_by_parents && node.visible_state().phase() & phase::FAILED != 0 && same(error)
+    });
+    // A run under way may have emitted an output, or handed it a load, since: it fails with the rest.
+    if holding.is_some() && node.every_visible_state().all(VisibleState::is_failed_for_good) {
         return;
     }
-    let parent: String = causes.first().map(|cause: &Arc<Failure>| cause.message.clone()).unwrap_or_default();
-    let failure: Failure = Failure { causes, ..Failure::new("parent failed", *node.identity().site) };
+    let failure: Arc<Failure> = holding.unwrap_or_else(|| {
+        let parent: String = causes.first().map(|cause: &Arc<Failure>| cause.message.clone()).unwrap_or_default();
+        work.diags.push(DiagnosticAfterUnlock::ParentsFailed { site: node.identity().site, parent });
+        Arc::new(Failure { causes, ..Failure::new("parent failed", *node.identity().site) })
+    });
     let mut dropped: DroppedLoads = DroppedLoads::default();
     node.parents_failed(failure, &mut dropped);
     if !dropped.is_empty() {
@@ -308,7 +312,6 @@ pub(super) fn fail_by_parents(node: &dyn AnyNode, sched: &mut SchedulingState, c
         work.dropped_loads.append(dropped);
     }
     sched.failed_by_parents = true;
-    work.diags.push(DiagnosticAfterUnlock::ParentsFailed { site: node.identity().site, parent });
 }
 
 /// Decides what a ready entry does: run, wait for the run in flight, or settle (spec §7.2). True if
@@ -673,7 +676,9 @@ mod tests {
     use crate::engine::run::control::RunControl;
     use crate::expand::capture::Captured;
     use crate::expand::create::{derived, node_handle_of};
+    use crate::expand::hosts::source_host;
     use crate::expand::options::DefaultComparator;
+    use crate::expand::outputs::{OutputIndex, output_decl};
 
     fn cause(message: &str) -> Arc<Failure> {
         Arc::new(Failure::new(message, SITE))
@@ -716,6 +721,28 @@ mod tests {
         assert_eq!(fail(erased.as_node(), &mut sched, &[&b]), 1);
         assert!(sched.failed_by_parents);
         drop(node);
+    }
+
+    #[test]
+    fn an_output_a_run_emits_as_its_node_is_failed_fails_with_it_once_the_failure_holds_again() {
+        let out: OutputIndex<u32> = OutputIndex::new(0);
+        let declared =
+            || vec![output_decl(out, Some(0), false, Options::new(Policies::new()), |_: DefaultComparator<u32>| None)];
+        let host: SourceHandle<u32> =
+            source_host(&SITE, || 0, Options::new(Policies::new()), |_: DefaultComparator<u32>| None, declared);
+        let erased: NodeRef = host.node.erased();
+        let output: &VisibleState = erased.visible_state_of(Some(0));
+        let mut sched: Box<SchedulingState> = SchedulingState::with_run_state();
+        let a: Arc<Failure> = cause("a");
+        assert_eq!(fail(erased.as_node(), &mut sched, &[&a]), 1);
+        let first: Arc<Failure> = erased.visible_state().error().expect("failed");
+        // An emit that landed between the failure and the end of its run.
+        assert!(output.value_is_there().is_empty());
+        assert_eq!(output.phase() & phase::FAILED, 0);
+        assert_eq!(fail(erased.as_node(), &mut sched, &[&a]), 0, "the same failure, logged once");
+        assert!(Arc::ptr_eq(&first, &output.error().expect("the output failed too")));
+        assert!(Arc::ptr_eq(&first, &erased.visible_state().error().expect("kept")));
+        drop(host);
     }
 
     #[test]
