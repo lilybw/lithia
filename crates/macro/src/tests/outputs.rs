@@ -50,6 +50,10 @@ const FORMS: &[(&str, &str)] = &[
     ("the node's own value from a block that runs at once", "{ if c { emit { node: 1 } } }, { init: 0 }"),
     ("an empty output list", "() async { 5 }"),
     ("raw outputs emitted by their plain names", "|n| (r#high, r#low) { emit { high: 1, r#low: 2 } }"),
+    ("a macro named as an awaiting one, run at once", "{ let v = select!(3); emit { node: v } }"),
+    ("an await in a macro's arguments, run at once", "{ let f = later!(load().await); emit { node: 1 } }"),
+    ("an await a macro only writes down, run at once", "(low) { emit { low: stringify!(x.await) } }"),
+    ("an awaiting name in outputs' block, run at once", "(low) { emit { low: join!(3) } }"),
 ];
 
 /// Inputs the macro refuses, with the message the spec gives for each (spec §4.6).
