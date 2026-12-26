@@ -144,7 +144,12 @@ async fn a_write_stops_a_block_that_waits() {
     let node: SourceHandle<u32> = node!({
         let opened: Arc<Notify> = opened;
         emit { node: 1 };
-        emit { node: async move { opened.notified().await; 2 } };
+        emit {
+            node: async move {
+                opened.notified().await;
+                2
+            },
+        };
         emit { node: 3 };
     });
     lithia::flush().await;
@@ -326,7 +331,8 @@ async fn an_emit_is_agnostic_to_the_chroma_of_its_value_in_every_body() {
 async fn an_output_declared_as_a_future_keeps_one() {
     let host = node!((held: Ready<u32> { init: ready(0) }) { emit { held: ready(1) }; });
     assert_eq!(*host.held.node.state().get(), State::Ready);
-    assert_eq!(host.held.get().clone().await, 1);
+    let held: Ready<u32> = (*host.held.get()).clone();
+    assert_eq!(held.await, 1);
 }
 
 /// A value that can be awaited and is no future itself.

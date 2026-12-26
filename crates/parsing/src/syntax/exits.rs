@@ -191,11 +191,11 @@ impl<'ast> Visit<'ast> for LeavingScan {
 
     fn visit_item(&mut self, _: &'ast syn::Item) {}
 
-    fn visit_macro(&mut self, mac: &'ast syn::Macro) {
-        if is_node_macro(&mac.path) || visit_as_code(mac, &mut |expr: &Expr| self.visit_expr(expr)) {
+    fn visit_macro(&mut self, call: &'ast syn::Macro) {
+        if is_node_macro(&call.path) || visit_as_code(call, &mut |expr: &Expr| self.visit_expr(expr)) {
             return;
         }
-        match MacroArguments::read(&mac.tokens) {
+        match MacroArguments::read(&call.tokens) {
             Some(MacroArguments::Expressions(args)) => args.iter().for_each(|arg: &Expr| self.visit_expr(arg)),
             Some(MacroArguments::Repeat(value, _, count)) => {
                 self.visit_expr(&value);

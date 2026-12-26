@@ -1606,7 +1606,7 @@ MUTATIONS: list[Mutation] = [
         "O8", "The value a body that emits `node` ends with not taken as the node's written type, so it does not coerce "
         "to it (spec §3.6, §3.7)",
         "crates/macro/src/node/derived.rs",
-        "        syn::ReturnType::Default => typed_value_of(host, true, &body.written),\n",
+        "        syn::ReturnType::Default => typed_value_of(host, body.emits.node, &body.written),\n",
         "        syn::ReturnType::Default => None,\n",
         "macro", "expansions_match_their_snapshots",
     ),

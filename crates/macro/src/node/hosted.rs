@@ -767,16 +767,15 @@ fn source_block(
             (target.is_named() || lithia_parsing::syntax::never_completes(&written)).then(|| quote!(()));
         let block: TokenStream = super::typed_future(unit, quote!(async { #(#stmts)* }));
         quote! {
-            #[allow(clippy::await_holding_lock, clippy::await_holding_refcell_ref)]
+            #[allow(clippy::async_yields_async, clippy::await_holding_lock, clippy::await_holding_refcell_ref)]
             let __lithia_block = #block;
             let __lithia_body = move || __lithia_block;
         }
     };
     let end: TokenStream = match scan.node {
-        true => returned_value_end(
-            &written,
-            &quote!(#lithia::__private::body_returned(&__lithia_body, __lithia_out_node)),
-        ),
+        true => {
+            returned_value_end(&written, &quote!(#lithia::__private::body_returned(&__lithia_body, __lithia_out_node)))
+        }
         // What it returns is its node's value (spec §3.6).
         false => quote!(#lithia::__private::EndsWithItem),
     };

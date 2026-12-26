@@ -410,7 +410,10 @@ pub(super) fn returned_last<F: Future>(body: F) -> BodyGivingLastItem<F, EndsWit
 }
 
 /// `body` ending as `end` says.
-pub(super) fn giving_last_item<F: Future, E: LastItem<F::Output, K>, K>(body: F, end: E) -> BodyGivingLastItem<F, E, K> {
+pub(super) fn giving_last_item<F: Future, E: LastItem<F::Output, K>, K>(
+    body: F,
+    end: E,
+) -> BodyGivingLastItem<F, E, K> {
     BodyGivingLastItem { body, end, item: PhantomData }
 }
 

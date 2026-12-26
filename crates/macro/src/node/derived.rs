@@ -21,8 +21,8 @@ use super::emitted_pieces::{
 };
 use super::emitting::{node_token, own_token, returned_value_end, returns_nothing};
 use super::hosted::{
-    EmitPlace, chroma_of, declarations, declarations_by_kind, never_pending, out_tokens, output_sub_graph, returned_kind,
-    typed_value, waits_tokens,
+    EmitPlace, chroma_of, declarations, declarations_by_kind, never_pending, out_tokens, output_sub_graph,
+    returned_kind, typed_value, waits_tokens,
 };
 use super::keyed::{KeyArg, detectors, lookup_or_create};
 use super::options::OptionChains;
@@ -435,7 +435,7 @@ fn emitting_call(
             #own
             let __lithia_host = {
                 #marks
-                #[allow(clippy::await_holding_lock, clippy::await_holding_refcell_ref)]
+                #[allow(clippy::async_yields_async, clippy::await_holding_lock, clippy::await_holding_refcell_ref)]
                 let __lithia_body = #lithia::__private::as_fn_body(#closure_tokens);
                 let __lithia_returned = #returned_kind;
                 let __lithia_body = __lithia_returned.__lithia_body(__lithia_body);

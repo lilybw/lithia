@@ -522,10 +522,7 @@ impl ReturnsValue {
 
 impl ReturnsAwaited {
     /// The body, going on to await the future it returns.
-    pub fn __lithia_body<Body, F>(
-        self,
-        body: Body,
-    ) -> impl Fn() -> AwaitsWhatItReturns<F> + use<Body, F>
+    pub fn __lithia_body<Body, F>(self, body: Body) -> impl Fn() -> AwaitsWhatItReturns<F> + use<Body, F>
     where
         Body: Fn() -> F,
         F: Future<Output: IntoFuture>,
@@ -608,11 +605,7 @@ impl RunsAtOnce {
     }
 
     /// What the node's own value starts with, given no `init`: what `start` says.
-    pub fn __lithia_start<K>(
-        self,
-        _out: OutputIndex<K>,
-        start: impl FnOnce() -> OwnValueStart<K>,
-    ) -> OwnValueStart<K> {
+    pub fn __lithia_start<K>(self, _out: OutputIndex<K>, start: impl FnOnce() -> OwnValueStart<K>) -> OwnValueStart<K> {
         start()
     }
 
@@ -681,11 +674,7 @@ impl WaitsInATask {
     }
 
     /// What the node's own value starts with, given no `init`: its type's default (spec §4.4).
-    pub fn __lithia_start<K>(
-        self,
-        _out: OutputIndex<K>,
-        _start: impl FnOnce() -> OwnValueStart<K>,
-    ) -> OwnValueStart<K>
+    pub fn __lithia_start<K>(self, _out: OutputIndex<K>, _start: impl FnOnce() -> OwnValueStart<K>) -> OwnValueStart<K>
     where
         NoInit: InitFor<K>,
     {

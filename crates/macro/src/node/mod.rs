@@ -132,10 +132,9 @@ fn awaiting_block(form: &Form<'_>) -> syn::Result<Option<syn::ExprAsync>> {
             };
             ((*value).clone(), block)
         }
-        Form::SourceHost(_, block) => (
-            Expr::Block(syn::ExprBlock { attrs: Vec::new(), label: None, block: (*block).clone() }),
-            (*block).clone(),
-        ),
+        Form::SourceHost(_, block) => {
+            (Expr::Block(syn::ExprBlock { attrs: Vec::new(), label: None, block: (*block).clone() }), (*block).clone())
+        }
         _ => return Ok(None),
     };
     let Some(at) = awaits(&code) else { return Ok(None) };

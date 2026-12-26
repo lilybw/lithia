@@ -17,7 +17,7 @@
         let __lithia_waits_1 = :: lithia :: __private :: EmitWaits :: open () ;
         let __lithia_out_node_lent = __lithia_out_node . lent_node () ;
         let __lithia_out_0_lent = __lithia_out_0 . lent :: < 0u32 > () ;
-        # [allow (clippy :: await_holding_lock , clippy :: await_holding_refcell_ref ) ] let __lithia_block = async {
+        # [allow (clippy :: async_yields_async , clippy :: await_holding_lock , clippy :: await_holding_refcell_ref ) ] let __lithia_block = async {
             let __lithia_run = :: lithia :: __private :: run_of_this_body () ;
             if c {
                 {
