@@ -1835,7 +1835,10 @@ MUTATIONS: list[Mutation] = [
         "L20", "An emitted load landing with no writers, so a loop through it goes on for good (spec §7.4)",
         "crates/lithia/src/engine/run/load.rs",
         "        LoadOrigin { run: Some(run.clone()), scope: run.scope(), windows, writer:",
-        "        let windows: ServedPropagationWindows = windows.into_iter().take(0).collect();\n"
+        "        let windows: ServedPropagationWindows = windows\n"
+        "            .into_iter()\n"
+        "            .map(|(window, _): (_, crate::engine::graph::sets::WriterSet)| (window, Default::default()))\n"
+        "            .collect();\n"
         "        LoadOrigin { run: Some(run.clone()), scope: run.scope(), windows, writer:",
         "edge", "a_loop_through_an_emitted_load_is_cut_as_one_through_an_await",
     ),

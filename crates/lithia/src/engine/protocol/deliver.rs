@@ -375,6 +375,7 @@ pub(crate) fn deliver_children(
 /// (spec §7.3 item 3, §7.4).
 pub(crate) fn deliver_for_load(origin: &LoadOrigin, batch: Batch, own: Option<OwnItem<'_>>) -> PropagationWindowTokens {
     if origin.windows.is_empty() {
+        debug_assert!(own.is_none(), "lithia: a load emitted by a run that served no window");
         return deliver_returning_guard_token(batch, &origin.scope);
     }
     deliver_in_children(&origin.windows, batch, origin.writer, own)
