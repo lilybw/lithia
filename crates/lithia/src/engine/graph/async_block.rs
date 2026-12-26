@@ -1,0 +1,174 @@
+// SPDX-FileCopyrightText: 2026 lithia Authors
+// SPDX-License-Identifier: MPL-2.0
+
+//! An async source's body, the block that feeds it: one record behind one lock, which a write, a keyed refresh and
+//! disposal replace whole (spec §4.2, §7.3 item 5, §7.4, §8).
+
+use std::sync::Arc;
+use std::sync::atomic::Ordering;
+
+use crate::NodeValue;
+use crate::api::options::Equals;
+use crate::engine::graph::ids::{AtomicBitsCell, RunId};
+use crate::engine::graph::node::{AnyNode, BoxFut};
+use crate::engine::graph::parts::{
+    BodyPart, PartPresent, ReplacedCode, StartedCode, StartedRun, WriteTargets, adopt_into,
+};
+use crate::engine::graph::propagation_window::{PropagationWindow, PropagationWindows};
+use crate::engine::lifetime::handles::SharedLease;
+use crate::engine::sync::{Mutex, MutexGuard};
+use crate::engine::value_cell::ValueCell;
+
+/// The body of `node!(async { … })`: the value, and its block and comparator behind one lock (spec §8).
+// In the order written, as every body is: a typed handle reads the value in place.
+#[repr(C)]
+pub(crate) struct AsyncBlock<K: NodeValue> {
+    /// Emptied only by disposal under `disposed: FAIL` (spec §5.2, §10.5).
+    value: ValueCell<K>,
+    in_place: Mutex<BlockAndComparator<K>>,
+}
+
+/// What an async source runs and compares with, behind one lock (spec §11.4 step 1).
+pub(crate) struct BlockAndComparator<K: NodeValue> {
+    block: CurrentBlock<K>,
+    /// Empty without `equals`; a reclaiming creation replaces it (spec §10.1, Keyed nodes).
+    equals: Option<Equals<K>>,
+}
+
+/// The block in place, or none after a write or a disposal, and all that is kept for it. It is one run, which its
+/// node's `current_run` names from when it is brought: `BlockAndComparator::replace` alone moves either.
+pub(crate) struct CurrentBlock<K: NodeValue> {
+    /// Its code until the run that starts it takes it: a block runs once.
+    code: Option<BlockCode<K>>,
+    /// Propagation windows whose writes by its node's lineage it leaves alone: it was refused there, and reruns (spec
+    /// §7.4).
+    left_alone: PropagationWindows,
+    /// The lease of its `move` captures, ended once it stops for good (spec §4.2).
+    lease: Option<SharedLease>,
+}
+
+/// An async source block's code: its future, which gives its run's last item, or none (spec §8).
+pub(crate) struct BlockCode<K: NodeValue> {
+    pub(crate) future: BoxFut<Option<K>>,
+    /// Whether it emits its node's own value itself (spec §3.6).
+    pub(crate) emits_node: bool,
+}
+
+impl<K: NodeValue> CurrentBlock<K> {
+    /// A block that has yet to start, whose `move` captures `lease` counts.
+    pub(crate) fn brought(code: BlockCode<K>, lease: Option<SharedLease>) -> CurrentBlock<K> {
+        CurrentBlock { code: Some(code), left_alone: Vec::new(), lease }
+    }
+}
+
+/// No block, as a write or a disposal leaves.
+impl<K: NodeValue> Default for CurrentBlock<K> {
+    fn default() -> CurrentBlock<K> {
+        CurrentBlock { code: None, left_alone: Vec::new(), lease: None }
+    }
+}
+
+impl<K: NodeValue> ReplacedCode for CurrentBlock<K> {
+    type Dropped = BlockCode<K>;
+
+    fn stop(self) -> Option<BlockCode<K>> {
+        // What it moved out counts from now on, though its run may be in a poll still.
+        if let Some(lease) = self.lease {
+            lease.end();
+        }
+        self.code
+    }
+}
+
+impl<K: NodeValue> BlockAndComparator<K> {
+    /// Puts `next` in the place of the block, and moves the node's run id, `current_run`, to it; returns what it
+    /// replaced, to stop once no lock is held.
+    #[must_use = "a replaced block is stopped once no lock is held"]
+    pub(crate) fn replace(&mut self, current_run: &AtomicBitsCell<RunId>, next: CurrentBlock<K>) -> CurrentBlock<K> {
+        current_run.advance(Ordering::SeqCst);
+        std::mem::replace(&mut self.block, next)
+    }
+}
+
+impl<K: NodeValue> AsyncBlock<K> {
+    /// The block in place and the comparator: whoever holds them keeps the block, and the node's run id, as they are.
+    pub(crate) fn lock(&self) -> MutexGuard<'_, BlockAndComparator<K>> {
+        self.in_place.lock()
+    }
+
+    /// Whether the block in place has yet to start.
+    pub(crate) fn is_unstarted(&self) -> bool {
+        self.lock().block.code.is_some()
+    }
+
+    /// Has the block that was refused in `window` leave alone what its lineage wrote there; false if it is no longer
+    /// in place, as `current_run` is not `refused`, or has started: it then has no rerun (spec §7.4).
+    pub(crate) fn leave_alone(
+        &self,
+        current_run: &AtomicBitsCell<RunId>,
+        refused: RunId,
+        window: &Arc<PropagationWindow>,
+    ) -> bool {
+        let mut held: MutexGuard<'_, BlockAndComparator<K>> = self.lock();
+        let has_rerun: bool = held.block.code.is_some() && current_run.load(Ordering::SeqCst) == refused;
+        if has_rerun {
+            held.block.left_alone.push(window.clone());
+        }
+        has_rerun
+    }
+}
+
+impl<K: NodeValue> BodyPart for AsyncBlock<K> {
+    type Value = K;
+    type Code = CurrentBlock<K>;
+    const HAS_BODY: bool = true;
+    const RUN_AT_CREATION: RunId = RunId::FIRST;
+    const VALUE_OFFSET: usize = std::mem::offset_of!(Self, value);
+    type WriteTargets = PartPresent<WriteTargets>;
+
+    #[inline]
+    fn new(value: K, code: CurrentBlock<K>, equals: Option<Equals<K>>) -> Self {
+        AsyncBlock {
+            value: ValueCell::new(Some(value)),
+            in_place: Mutex::new(BlockAndComparator { block: code, equals }),
+        }
+    }
+
+    fn start(&self, node: &dyn AnyNode) -> Option<StartedRun<K>> {
+        let mut held: MutexGuard<'_, BlockAndComparator<K>> = self.lock();
+        let code: StartedCode<K> = StartedCode::Block(held.block.code.take()?);
+        // `Pending` before a write or a refresh can replace the block: the write's success then clears it (spec §7.3
+        // item 5).
+        node.visible_state().begin_run();
+        let left_alone: PropagationWindows = std::mem::take(&mut held.block.left_alone);
+        let id: RunId = node.scheduling().current_run.load(Ordering::SeqCst);
+        Some(StartedRun { id, code, equals: held.equals.clone(), left_alone })
+    }
+
+    #[inline]
+    fn value(&self) -> &ValueCell<K> {
+        &self.value
+    }
+
+    fn comparator(&self) -> Option<Equals<K>> {
+        self.lock().equals.clone()
+    }
+
+    fn adopt_equals(&self, equals: Option<Equals<K>>) -> Option<Equals<K>> {
+        adopt_into(&mut self.lock().equals, equals)
+    }
+
+    fn replace_code(&self, current_run: &AtomicBitsCell<RunId>, code: CurrentBlock<K>) -> CurrentBlock<K> {
+        self.lock().replace(current_run, code)
+    }
+
+    #[inline]
+    fn async_block(&self) -> Option<&AsyncBlock<K>> {
+        Some(self)
+    }
+
+    fn take_all(&mut self) -> (Option<Equals<K>>, CurrentBlock<K>) {
+        let held: &mut BlockAndComparator<K> = self.in_place.get_mut();
+        (held.equals.take(), std::mem::take(&mut held.block))
+    }
+}

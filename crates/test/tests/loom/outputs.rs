@@ -124,7 +124,8 @@ fn a_write_to_an_output_races_its_feeds_emits() {
 /// of its output's state reads the state the node ends with, stabilized through the state stamp (spec §7.6).
 #[test]
 fn a_reader_of_an_outputs_state_reads_its_hosts_stabilized_state() {
-    check(|| {
+    // The reader meets the second run between its start and its failure only at the fourth preemption.
+    check_with_preemptions(4, || {
         let scope: ModelScope = ModelScope::new();
         let (n, out, stabilized): (SourceHandle<i32>, DerivedHandle<i32>, DerivedHandle<bool>) = scope.batch(|| {
             let n: SourceHandle<i32> = node!(0);

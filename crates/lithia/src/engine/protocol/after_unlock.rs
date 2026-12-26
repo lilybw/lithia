@@ -9,7 +9,7 @@ use crate::Site;
 use crate::engine::diag::DiagnosticAfterUnlock;
 use crate::engine::graph::ids::{NodeId, PropagationWindowId, Stamp};
 use crate::engine::graph::node::{AnyNode, NodeRef, Readers};
-use crate::engine::graph::propagation_window::{PropagationWindow, PropagationWindowTokens};
+use crate::engine::graph::propagation_window::{PropagationWindow, PropagationWindowTokens, PropagationWindows};
 use crate::engine::graph::scheduling::entries::{OpenEntriesByPropagationWindow, OpenEntry};
 use crate::engine::graph::scheduling::run_slot::{RunSlot, ServedPropagationWindow};
 use crate::engine::graph::scheduling::{LetGo, RunSchedule, SchedulingLockGuard, SchedulingState};
@@ -113,6 +113,8 @@ pub(crate) struct AfterUnlock {
     pub(super) resumes: Vec<crate::engine::graph::node::WeakNodeRef>,
     /// Writers cut in a propagation window, to rerun once it has settled.
     pub(super) cut_reruns: Vec<CutRerun>,
+    /// What a cut rerun that never comes was to leave alone: a propagation window may be freed with its last reference.
+    pub(super) cut_rerun_windows: PropagationWindows,
     /// Stamp records whose state or error a stabilization changed, to wake their streams (spec §11.4, step 1).
     pub(super) stabilized: Vec<Arc<crate::engine::graph::sub_nodes::SubNodeStamps>>,
 }
@@ -165,6 +167,7 @@ impl AfterUnlock {
             released,
             resumes,
             cut_reruns,
+            cut_rerun_windows,
             stabilized,
         }: &AfterUnlock = self;
         releases.is_empty()
@@ -176,6 +179,7 @@ impl AfterUnlock {
             && released.is_empty()
             && resumes.is_empty()
             && cut_reruns.is_empty()
+            && cut_rerun_windows.is_empty()
             && stabilized.is_empty()
     }
 }
@@ -217,6 +221,7 @@ pub(crate) fn drain_returning_tokens(work: &mut AfterUnlock) -> PropagationWindo
             window.add_settle_hook(Box::new(move || rerun_cut(rerun)));
         }
     }
+    work.cut_rerun_windows.clear();
     if !(work.drop_after_unlock.is_empty() && work.released.is_empty()) {
         // The step's other references and its released generations go before its spawns,
         // so an idle old child released here is freed before its task exists.
@@ -316,7 +321,7 @@ mod tests {
         crate::expand::create::source(&SITE, 0, Options::new(Policies::new()), |_: DefaultComparator<u32>| None)
     }
 
-    /// A node with a body but no code, which needs no runtime, whose references the tests count.
+    /// A node with a body but no code, whose references the tests count.
     fn node_with_body_and_no_code() -> SourceHandle<u32> {
         crate::expand::create::node_with_body_and_no_code(&SITE, &[], Policies::new())
     }

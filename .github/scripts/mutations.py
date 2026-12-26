@@ -235,50 +235,33 @@ MUTATIONS: list[Mutation] = [
         "edge", "a_failed_node_stays_failed_while_its_rerun_is_in_its_first_poll",
     ),
     Mutation(
-        "K11", "A cut rerun of a block that has started leaving what it wrote for the next block to leave alone",
-        "crates/lithia/src/engine/protocol/propagate.rs",
-        "        if node.is_async_source() && !(node.has_unstarted_block() && current == rerun.run_at_cut) {\n"
-        "            return;\n",
-        "        if false {\n            return;\n",
-        "lib", "a_cut_rerun_that_comes_once_its_block_was_replaced_starts_nothing_and_leaves_nothing",
-    ),
-    Mutation(
-        "K13", "What a cut rerun was to leave alone taken by a run it was not left for, as a block that replaced the "
-        "one refused, whose writes there are then dropped (spec §7.4, §8)",
-        "crates/lithia/src/engine/graph/scheduling/mod.rs",
-        "        (std::mem::take(&mut self.windows), self.after.is_some_and(|after: RunId| id.follows(after)))\n",
-        "        (std::mem::take(&mut self.windows), self.after != Some(id))\n",
-        "lib", "what_a_blocks_cut_rerun_was_to_leave_alone_is_no_later_blocks",
-    ),
-    Mutation(
         "K14", "A cut rerun seeded for the block a keyed refresh brought after the one refused, and leaving it what "
         "that one's rerun was to leave alone (spec §7.4, §8)",
-        "crates/lithia/src/engine/protocol/propagate.rs",
-        "        if node.is_async_source() && !(node.has_unstarted_block() && current == rerun.run_at_cut) {\n",
-        "        if node.is_async_source() && !node.has_unstarted_block() {\n",
+        "crates/lithia/src/engine/graph/async_block.rs",
+        "held.block.code.is_some() && current_run.load(Ordering::SeqCst) == refused;\n",
+        "held.block.code.is_some() && current_run.load(Ordering::SeqCst) >= refused;\n",
         "lib", "a_cut_rerun_that_comes_once_its_block_was_replaced_starts_nothing_and_leaves_nothing",
     ),
     Mutation(
-        "K15", "What a cut rerun leaves alone tied to no run: left whatever the block has done since, and taken by the "
-        "next run to start, whose writes there are lost (K11 and K13 together)",
-        "crates/lithia/src/engine/protocol/propagate.rs",
-        "        if node.is_async_source() && !(node.has_unstarted_block() && current == rerun.run_at_cut) {\n"
-        "            return;\n",
-        "        if false {\n            return;\n",
-        "loom", "a_block_started_as_the_propagation_window_that_refused_it_settles_costs_the_next_block_no_write",
-        elsewhere=(
-            (
-                "crates/lithia/src/engine/graph/scheduling/mod.rs",
-                "        (std::mem::take(&mut self.windows), self.after.is_some_and(|after: RunId| id.follows(after)))\n",
-                "        (std::mem::take(&mut self.windows), self.after != Some(id))\n",
-            ),
-        ),
+        "K19", "A cut rerun seeded for a block that has started, which runs once (spec §7.4, §8)",
+        "crates/lithia/src/engine/graph/async_block.rs",
+        "held.block.code.is_some() && current_run.load(Ordering::SeqCst) == refused;\n",
+        "current_run.load(Ordering::SeqCst) == refused;\n",
+        "lib", "a_cut_rerun_that_comes_once_its_block_was_replaced_starts_nothing_and_leaves_nothing",
+    ),
+    Mutation(
+        "K21", "A cut rerun seeded for a block that is either unstarted or the one refused, so the block a keyed refresh "
+        "brought leaves alone what an earlier one was refused for (spec §7.4, §8)",
+        "crates/lithia/src/engine/graph/async_block.rs",
+        "held.block.code.is_some() && current_run.load(Ordering::SeqCst) == refused;\n",
+        "held.block.code.is_some() || current_run.load(Ordering::SeqCst) == refused;\n",
+        "loom", "a_refresh_racing_the_cut_rerun_of_a_refused_block_brings_one_that_lands_with_its_writes",
     ),
     Mutation(
         "K16", "What a cut rerun was to leave alone kept when its node's parents fail it instead, and taken by the "
         "node's next run, whose writes there are lost (spec §7.4, §9.2)",
         "crates/lithia/src/engine/protocol/propagate.rs",
-        "        creations.cut_rerun_windows.leave_to_no_run();\n",
+        "        work.cut_rerun_windows.append(&mut creations.cut_rerun_windows);\n",
         "        let _ = creations;\n",
         "edge", "what_a_cut_rerun_its_parents_failed_was_to_leave_alone_is_no_later_runs",
     ),
@@ -298,19 +281,26 @@ MUTATIONS: list[Mutation] = [
     ),
     Mutation(
         "K8", "A keyed refresh moving the run id apart from bringing the new block, past the run that took it",
-        "crates/lithia/src/engine/protocol/reclaim.rs",
-        "            std::mem::replace(&mut code.body, body)\n",
-        "            let old: BodySlot<K> = std::mem::replace(&mut code.body, body);\n            drop(code);\n"
-        "            if node.as_node().is_async_source() {\n"
-        "                node.as_node().scheduling().current_run.advance(Ordering::SeqCst);\n            }\n"
-        "            old\n",
+        "crates/lithia/src/engine/graph/async_block.rs",
+        "        self.lock().replace(current_run, code)\n",
+        "        let old: CurrentBlock<K> = std::mem::replace(&mut self.lock().block, code);\n"
+        "        current_run.advance(Ordering::SeqCst);\n        old\n",
         "loom", "a_block_refreshed_as_its_run_starts_is_not_overtaken_by_its_own_refresh",
     ),
     Mutation(
         "K9", "A write leaving the block it overtook before its start to run", "crates/lithia/src/engine/graph/landing.rs",
-        "        displaced.overtaken_block = code.and_then(|code: &Mutex<BodyAndComparator<K>>| code.lock().body.take());\n",
-        "        let _: Option<&Mutex<BodyAndComparator<K>>> = code;\n",
+        "            displaced.overtaken_block = held.replace(&node.scheduling().current_run, CurrentBlock::default());\n",
+        "            let _: &mut BlockAndComparator<K> = held;\n"
+        "            node.scheduling().current_run.advance(Ordering::SeqCst);\n",
         "validation", "case_g",
+    ),
+    Mutation(
+        "K20", "A write succeeding once it has let go of the block it replaced, so it clears the `Pending` of the block a "
+        "refresh brought and a run started meanwhile (spec §7.3 item 5, §8)",
+        "crates/lithia/src/engine/graph/landing.rs",
+        "        }\n        node.visible_state().succeed(phase::PENDING | phase::FAILED);\n",
+        "        }\n        drop(in_place);\n        node.visible_state().succeed(phase::PENDING | phase::FAILED);\n",
+        "loom", "a_write_leaves_the_pending_of_the_block_that_came_after_it",
     ),
     Mutation(
         "W5", "A run failing after its release telling no child", "crates/lithia/src/engine/protocol/lifecycle.rs",
@@ -549,11 +539,19 @@ MUTATIONS: list[Mutation] = [
         "loom", "a_block_failing_while_written_ends_stabilized_as_it_holds",
     ),
     Mutation(
-        "W25", "An async source's run start decided outside its write lock, so it enters `Pending` after the success "
-        "of the write that stops it, and its end stabilizes `Ready` for no child",
-        "crates/lithia/src/engine/protocol/lifecycle.rs",
-        "    let write: Option<MutexGuard<'_, ()>> = node.is_async_source().then(|| node.scheduling().write_lock.lock());\n",
-        "    let write: Option<MutexGuard<'_, ()>> = None;\n",
+        "W25", "An async source's run entering `Pending` once it has let go of its block, so after the success of the "
+        "write that stops it, and its end stabilizes `Ready` for no child",
+        "crates/lithia/src/engine/graph/async_block.rs",
+        "        node.visible_state().begin_run();\n"
+        "        let left_alone: PropagationWindows = std::mem::take(&mut held.block.left_alone);\n"
+        "        let id: RunId = node.scheduling().current_run.load(Ordering::SeqCst);\n"
+        "        Some(StartedRun { id, code, equals: held.equals.clone(), left_alone })\n",
+        "        let left_alone: PropagationWindows = std::mem::take(&mut held.block.left_alone);\n"
+        "        let id: RunId = node.scheduling().current_run.load(Ordering::SeqCst);\n"
+        "        let started: StartedRun<K> = StartedRun { id, code, equals: held.equals.clone(), left_alone };\n"
+        "        drop(held);\n"
+        "        node.visible_state().begin_run();\n"
+        "        Some(started)\n",
         "loom", "a_block_failing_while_written_ends_stabilized_as_it_holds",
     ),
     Mutation(
@@ -1456,21 +1454,52 @@ MUTATIONS: list[Mutation] = [
     Mutation(
         "E5", "An emit from a run superseded already landing, so a body that lost its run still writes its outputs "
         "(spec §3.7 rule 2)",
-        "crates/lithia/src/engine/run/emit.rs",
-        "    !run.is_cancelled()\n"
-        "        && node.scheduling().current_run.load(std::sync::atomic::Ordering::SeqCst) == run.id()\n",
-        "    (run.is_cancelled() || true)\n"
-        "        && node.scheduling().current_run.load(std::sync::atomic::Ordering::SeqCst) >= run.id()\n",
+        "crates/lithia/src/engine/graph/node.rs",
+        "        !run.is_cancelled()\n"
+        "            && self.scheduling().current_run.load(Ordering::SeqCst) == run.id()\n",
+        "        (run.is_cancelled() || true)\n"
+        "            && self.scheduling().current_run.load(Ordering::SeqCst) >= run.id()\n",
         "edge", "an_emit_from_a_superseded_run_is_refused_when_made",
     ),
     Mutation(
         "E14", "An item landing though a keyed refresh replaced its block while it was compared: its run asked "
         "whether it is still the node's only before its comparators ran (spec §7.3 item 4, §8)",
-        "crates/lithia/src/engine/run/emit.rs",
-        "        if is_current(node, run)\n"
-        "            && let Some((compared, land)) = compared_and_land.take()\n",
-        "        if let Some((compared, land)) = compared_and_land.take()\n",
+        "crates/lithia/src/engine/graph/node.rs",
+        "        if node.is_current(run) {\n",
+        "        if node.is_current(run) || true {\n",
         "edge", "a_block_replaced_while_its_value_is_compared_lands_nothing",
+    ),
+    Mutation(
+        "E16", "A write letting go of its copy of a comparator under the write lock, the last one where a refresh has "
+        "replaced it, so what its closure owns drops there (spec §10.3)",
+        "crates/lithia/src/engine/protocol/write.rs",
+        "            self.land(current, &mut next, equals.as_ref(), &mut displaced)\n",
+        "            let landed: Option<(Stamp, SubNodesChanged)> =\n"
+        "                self.land(current, &mut next, equals.as_ref(), &mut displaced);\n"
+        "            drop(equals.take());\n"
+        "            landed\n",
+        "lib", "a_comparator_replaced_while_a_write_compares_drops_once_the_write_lock_is_released",
+        more=(("        let equals: Option<Equals<K>>;\n", "        let mut equals: Option<Equals<K>>;\n"),),
+    ),
+    Mutation(
+        "E17", "A write giving up its value before the node's comparator has compared it, so one that panics drops the "
+        "value under the write lock (spec §10.3)",
+        "crates/lithia/src/engine/protocol/write.rs",
+        "                let comparison: Option<Comparison> = next.as_ref().map(|value: &K| -> Comparison {\n",
+        "                let mut taken: Option<K> = next.take();\n"
+        "                let next: &mut Option<K> = &mut taken;\n"
+        "                let comparison: Option<Comparison> = next.as_ref().map(|value: &K| -> Comparison {\n",
+        "lib", "a_comparator_replaced_while_a_write_compares_drops_once_the_write_lock_is_released",
+    ),
+    Mutation(
+        "E18", "A write of an output giving up its value before the output's comparator has compared it, so one that "
+        "panics drops the value under the write lock (spec §10.3)",
+        "crates/lithia/src/engine/graph/outputs.rs",
+        "        let first: bool = self.first.swap(false, Ordering::AcqRel);\n",
+        "        let first: bool = self.first.swap(false, Ordering::AcqRel);\n"
+        "        let mut taken: Option<T> = next.take();\n"
+        "        let next: &mut Option<T> = &mut taken;\n",
+        "lib", "a_value_whose_outputs_comparator_panics_drops_once_the_write_lock_is_released",
     ),
     Mutation(
         "E6", "A stream of an output flagging its host-node's own streams, so the host's changes take their sender's lock",
@@ -1482,8 +1511,8 @@ MUTATIONS: list[Mutation] = [
     Mutation(
         "E7", "An output's write stamped after its value lands, so a run reads the value before its stamp",
         "crates/lithia/src/engine/graph/outputs.rs",
-        "        let (previous, taken): (Option<Arc<T>>, Stamp) = self.value.replace_then(Some(next), stamp);\n",
-        "        let previous: Option<Arc<T>> = self.value.replace(Some(next));\n        let taken: Stamp = stamp();\n",
+        "        let (previous, taken): (Option<Arc<T>>, Stamp) = self.value.replace_then(next.take(), stamp);\n",
+        "        let previous: Option<Arc<T>> = self.value.replace(next.take());\n        let taken: Stamp = stamp();\n",
         "loom", "a_write_to_an_output_read_as_it_lands_reaches_the_end_of_the_chain",
     ),
     Mutation(
@@ -1542,7 +1571,8 @@ MUTATIONS: list[Mutation] = [
         "(spec §3.6, §8)",
         "crates/lithia/src/engine/graph/node.rs",
         "next, comparison, CommitOrigin::Item(run), &mut displaced).is_some();\n",
-        "next, comparison, CommitOrigin::Write(None), &mut displaced).is_some();\n        let _ = run;\n",
+        "next, comparison, CommitOrigin::Item(run), &mut displaced).is_some();\n"
+        "        self.scheduling.current_run.advance(std::sync::atomic::Ordering::SeqCst);\n",
         "edge", "a_block_that_emits_its_node_feeds_it_until_a_write_from_outside_stops_it",
     ),
     Mutation(
@@ -1580,6 +1610,14 @@ MUTATIONS: list[Mutation] = [
         "            EmitScan::of_block(&body.block).first.is_some().then_some(&body.block)\n",
         "            (EmitScan::of_block(&body.block).first.is_some() && false).then_some(&body.block)\n",
         "macro", "forms_with_outputs_parse_and_expand",
+    ),
+    Mutation(
+        "O13", "A block run in the call taken for an async one by what a macro call holds, its name or an `.await` in it "
+        "(spec §4.6)",
+        "crates/macro/src/node/mod.rs",
+        "    let Some(at) = await_in_own_code(&block) else { return Ok(None) };\n",
+        "    let Some(at) = lithia_parsing::syntax::awaits(&syn::parse_quote!(#block)) else { return Ok(None) };\n",
+        "macro", "a_block_awaits_only_where_its_own_code_does",
     ),
     Mutation(
         "O7", "An emit landing in whatever body is polled, not refused where another body, or a later run, carried it "
@@ -1953,8 +1991,9 @@ MUTATIONS: list[Mutation] = [
     Mutation(
         "N104", "An `.await` inside a nested closure taken for the body's, so the body is made async for it",
         "crates/parsing/src/syntax/awaits.rs",
+        "        syn::visit::visit_expr_await(self, node);\n    }\n\n"
         "    fn visit_expr_closure(&mut self, _: &'ast ExprClosure) {}\n",
-        "",
+        "        syn::visit::visit_expr_await(self, node);\n    }\n\n",
         "parsing", "a_body_awaits_where_it_awaits_itself",
     ),
     Mutation(

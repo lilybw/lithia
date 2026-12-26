@@ -65,7 +65,7 @@ TYPES: list[tuple[str, str, str]] = [
     ("BodyState", r"BodyState", "a part: what a body keeps between runs"),
     ("NamedOutputs", r"NamedOutputs", "a part: a host-node's output cells and its own value's stamp"),
     ("{}", r"BodyAndValue<.+>", "a part: a node's value, comparator and code"),
-    ("AsyncBlock", r"AsyncBlock", "a part: an async source block's run id and lease"),
+    ("AsyncBlock", r"AsyncBlock(?:<.+>)?", "a part: an async source's value, comparator and block"),
     ("CreatedInRun", r"CreatedInRun", "a part: a node created in a run, its creator, lineage and holder"),
     ("KeyedIdentity", r"KeyedIdentity|KeyAndCapturedInputs", "a part: a keyed node's key, inputs and value type (KeyAndCapturedInputs since)"),
     ("CreatorState", r"CreatorState", "a part: a creator's generations, under its scheduling lock"),

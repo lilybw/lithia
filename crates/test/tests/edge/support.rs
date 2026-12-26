@@ -332,6 +332,27 @@ async fn a_handle_moved_out_of_a_disposed_move_block_counts_at_once() {
     assert_eq!(lithia::testing::live_nodes().await, base);
 }
 
+// One thread, so the block's run task cannot stop, and end the lease itself, before the node is disposed.
+#[lithia::test(tokio::test(flavor = "current_thread"))]
+async fn a_handle_moved_out_of_a_move_block_a_write_replaced_counts_before_its_run_stops() {
+    let seen: SourceHandle<u32> = node!(0);
+    let (tx, rx): (oneshot::Sender<SourceHandle<u32>>, oneshot::Receiver<SourceHandle<u32>>) = oneshot::channel();
+    let t: SourceHandle<u32> = node!(3);
+    let block: SourceHandle<u32> = node!(async move {
+        let _ = tx.send(t);
+        std::future::pending::<u32>().await
+    });
+    let moved: SourceHandle<u32> = rx.await.unwrap(); // out of the block, which still runs
+    node!(|moved| seen.set(*moved.get()));
+    lithia::flush().await;
+    // The write takes the block's place, so disposal finds none: the write has ended its lease.
+    block.set(1);
+    lithia::dispose(&block);
+    moved.set(5);
+    lithia::flush().await;
+    assert_eq!(*seen.get(), 5);
+}
+
 #[lithia::test]
 async fn an_anchor_that_returns_holds_again_what_support_let_go_of() {
     let go: SourceHandle<u32> = node!(0);

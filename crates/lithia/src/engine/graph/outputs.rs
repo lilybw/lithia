@@ -104,19 +104,21 @@ impl<T: NodeValue> OutputCell<T> {
         equals.differs(current, next).is_some()
     }
 
-    /// Lands `next` under the host-node's write lock unless its comparator finds it equal, stamped before any reader
-    /// sees it (spec §11.4 step 5); the stamp, if any, and the displaced value or `next`, to drop off the protocol.
-    pub(crate) fn land(&self, next: T, stamp: impl FnOnce() -> Stamp) -> (Option<Stamp>, Option<Arc<T>>) {
+    /// Takes `next` and lands it under the host-node's write lock unless its comparator finds it equal (spec §11.4 step
+    /// 5); the stamp, if any, and the value displaced or refused, to drop off the protocol.
+    pub(crate) fn land(&self, next: &mut Option<T>, stamp: impl FnOnce() -> Stamp) -> (Option<Stamp>, Option<Arc<T>>) {
         let current: Option<Ref<T>> = self.value.load();
         let first: bool = self.first.swap(false, Ordering::AcqRel);
-        if !first && !self.differs(current.as_ref(), &next) {
+        // Compared where it is: a comparator that panics leaves it with the caller (spec §10.3).
+        if !first && next.as_ref().is_some_and(|value: &T| !self.differs(current.as_ref(), value)) {
             // A word's value needs no dropping off the protocol.
-            return (None, (!crate::engine::value_cell::is_word::<T>()).then(|| Arc::new(next)));
+            let refused: Option<T> = next.take().filter(|_: &T| !crate::engine::value_cell::is_word::<T>());
+            return (None, refused.map(Arc::new));
         }
         drop(current);
         // Before the stamp, which moves its host-node's state stamp on a first emit, as a value lands before its own.
         self.emitted.store(true, Ordering::Release);
-        let (previous, taken): (Option<Arc<T>>, Stamp) = self.value.replace_then(Some(next), stamp);
+        let (previous, taken): (Option<Arc<T>>, Stamp) = self.value.replace_then(next.take(), stamp);
         (Some(taken), previous)
     }
 

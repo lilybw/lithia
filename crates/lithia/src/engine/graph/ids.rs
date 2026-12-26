@@ -96,13 +96,7 @@ impl RunId {
     /// The count before a node's first run.
     pub(crate) const NONE: RunId = RunId(0);
     /// The id of a node's first run.
-    #[cfg(all(test, not(lithia_loom)))]
     pub(crate) const FIRST: RunId = RunId(1);
-
-    /// Whether this run is the one that starts next after `earlier`: nothing moved the node's run id between them.
-    pub(crate) fn follows(self, earlier: RunId) -> bool {
-        self.0 == earlier.0 + 1
-    }
 }
 
 impl WriterId {

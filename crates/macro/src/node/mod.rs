@@ -12,7 +12,7 @@ use lithia_parsing::diagnostics;
 use lithia_parsing::hosted::{DepPath, HostForm, OutputSpec};
 use lithia_parsing::input::{Form, is_internal};
 use lithia_parsing::site::{Mismatch, Naming};
-use lithia_parsing::syntax::{awaits, leaves, regrouped, ungroup_all};
+use lithia_parsing::syntax::{await_in_own_code, leaves, regrouped, ungroup_all};
 use options::{OptionChains, ResolvedOptions, resolve_options};
 use proc_macro2::{Span, TokenStream};
 use quote::{ToTokens, quote};
@@ -121,23 +121,21 @@ pub(crate) fn expand(input: NodeInput, name: NameOf, ecosystem: EcosystemAttribu
 /// The async block a source node's value or block that awaits stands for; an error for a value that leaves the function
 /// around `node!`, whose value stands in the node's block (spec §3.1).
 fn awaiting_block(form: &Form<'_>) -> syn::Result<Option<syn::ExprAsync>> {
-    let (code, block): (Expr, syn::Block) = match form {
+    let block: syn::Block = match form {
         Form::Source(value) => {
             if let Some(at) = leaves(value) {
                 return Err(syn::Error::new(at, diagnostics::LEAVES_THE_DECLARATION));
             }
-            let block: syn::Block = match ungroup_all(value) {
+            match ungroup_all(value) {
                 Expr::Block(body) if body.label.is_none() && body.attrs.is_empty() => body.block.clone(),
                 _ => syn::parse_quote!({ #value }),
-            };
-            ((*value).clone(), block)
+            }
         }
-        Form::SourceHost(_, block) => {
-            (Expr::Block(syn::ExprBlock { attrs: Vec::new(), label: None, block: (*block).clone() }), (*block).clone())
-        }
+        Form::SourceHost(_, block) => (*block).clone(),
         _ => return Ok(None),
     };
-    let Some(at) = awaits(&code) else { return Ok(None) };
+    // What a macro call holds is the macro's, so its name or an `.await` in it makes no block async (spec §4.6).
+    let Some(at) = await_in_own_code(&block) else { return Ok(None) };
     Ok(Some(syn::parse_quote_spanned!(at=> async #block)))
 }
 

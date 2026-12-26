@@ -8,14 +8,15 @@ use std::sync::Arc;
 
 use crate::api::handle::{DerivedHandle, NodeHandle, SourceHandle};
 use crate::api::options::{KeyOption, Options};
+use crate::engine::graph::async_block::AsyncBlock;
 use crate::engine::graph::node::{BodyCode, BoxFut, NodeRef};
 use crate::engine::graph::outputs::{OutputCell, OutputCells, typed_cell};
-use crate::engine::graph::parts::{BodyAndValue, NamedOutputs, NoBody, chroma};
+use crate::engine::graph::parts::{NamedOutputs, NoBody, chroma};
 use crate::engine::graph::place::ValueLocation;
 use crate::engine::run::emit::EmitCollector;
 use crate::expand::awaited::awaiting_handed;
 use crate::expand::capture::Captured;
-use crate::expand::create::{derived_node, source_node};
+use crate::expand::create::{block_of, derived_node, source_node};
 use crate::expand::emitting::returned_last;
 use crate::expand::options::PickDefaultComparator;
 use crate::expand::outputs::{OutputDecl, OutputIndex, outputs_of};
@@ -136,7 +137,7 @@ pub(super) fn source_host_node<K: NodeValue, Key: KeyOption>(
         site,
         &Captured::default(),
         own,
-        None,
+        (),
         options,
         default_comparator,
         outputs,
@@ -162,16 +163,13 @@ where
     F: Future<Output = K> + Send + 'static,
     O: FnOnce() -> Vec<OutputDecl>,
 {
-    let code: BodyCode<K> = BodyCode::Once {
-        block: crate::expand::create::leased(captured, awaiting_handed(returned_last(block))),
-        emits_node: true,
-    };
     let outputs: OutputCells = outputs_of(outputs());
-    source_node::<K, chroma::Async, NamedOutputs, BodyAndValue<K>, Key>(
+    source_node::<K, chroma::Async, NamedOutputs, AsyncBlock<K>, Key>(
         site,
         captured,
         init,
-        Some(code),
+        // Its last value is an emit where its outputs still await theirs.
+        block_of(captured, awaiting_handed(returned_last(block)), true),
         options,
         default_comparator,
         outputs,

@@ -22,6 +22,7 @@ pub const NODE_ALLOCATIONS: &[usize] = {
     ]
 };
 
+pub(crate) mod async_block;
 pub(crate) mod awaited;
 pub(crate) mod chain;
 pub(crate) mod flicker;

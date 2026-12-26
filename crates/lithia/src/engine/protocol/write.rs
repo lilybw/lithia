@@ -11,7 +11,7 @@ use crate::api::handle::changes::Changes;
 use crate::api::options::Equals;
 use crate::engine::context::{self, ClosureGuard};
 use crate::engine::graph::ids::Stamp;
-use crate::engine::graph::landing::{CommitOrigin, Displaced, stamp_output, stamp_shown};
+use crate::engine::graph::landing::{self, CommitOrigin, Comparison, Displaced, compare, stamp_output, stamp_shown};
 use crate::engine::graph::node::{AnyNode, NodeRef};
 use crate::engine::graph::outputs::OutputCell;
 use crate::engine::graph::place::ValueLocation;
@@ -78,6 +78,10 @@ impl<K: NodeValue> ValueLocation<K> {
         let _creations: ClosureCreations = ClosureCreations::new();
         let mut displaced: Displaced<K> = Displaced::default();
         let mut drops_awaited: bool = false;
+        // Its node's comparator, copied: the last copy where a refresh replaces it meanwhile, so it drops below too.
+        let equals: Option<Equals<K>>;
+        // What the write lands, here until it does: a comparator that panics leaves it to drop with the lock released.
+        let mut next: Option<K>;
         let change: Option<(Stamp, SubNodesChanged)> = {
             let _write: MutexGuard<'_, ()> = self.as_node().scheduling().write_lock.lock();
             if self.as_node().visible_state().is_ghost() {
@@ -86,15 +90,20 @@ impl<K: NodeValue> ValueLocation<K> {
             let Some(current) = self.cell().load() else {
                 return Err(DisposedError);
             };
-            let next: K = if guarded {
+            next = Some(if guarded {
                 let _guard: ClosureGuard = ClosureGuard::enter();
                 compute(&current)
             } else {
                 compute(&current)
-            };
+            });
+            // Copied after `compute`: an `update` closure may itself make a refresh.
+            equals = self.comparator();
             drops_awaited |= matches!(self, ValueLocation::Output(_, cell) if cell.latest.is_awaiting());
-            self.land(current, next, &mut displaced)
+            self.land(current, &mut next, equals.as_ref(), &mut displaced)
         };
+        if let Some(equals) = equals {
+            equals.release(self.as_node().identity().runtime());
+        }
         displaced.release(self.as_node().identity().runtime());
         if let Some((stamp, changed)) = change {
             self.announce(stamp, changed);
@@ -106,23 +115,26 @@ impl<K: NodeValue> ValueLocation<K> {
         Ok(())
     }
 
-    /// Lands `next` over `current` in the node's own value, unless its comparator finds them equal, or in the output's
-    /// cell; the change's stamp and the sub-nodes it changed, if any.
-    fn land(&self, current: Ref<K>, next: K, displaced: &mut Displaced<K>) -> Option<(Stamp, SubNodesChanged)> {
+    /// Lands `next`, taken once compared, over `current` in the node's own value unless `equals` finds them equal, or in
+    /// the output's cell; the change's stamp and the sub-nodes it changed, if any.
+    fn land(
+        &self,
+        current: Ref<K>,
+        next: &mut Option<K>,
+        equals: Option<&Equals<K>>,
+        displaced: &mut Displaced<K>,
+    ) -> Option<(Stamp, SubNodesChanged)> {
         // Under the write lock, stamped before any reader can see it (spec §11.4 step 5).
         match self {
             ValueLocation::Node(node) => {
-                // The comparator's operand; the commit lets go of it, so it may reuse the value's allocation.
-                let equals: Option<Equals<K>> = node.comparator();
-                crate::engine::graph::landing::commit(
-                    node.as_node(),
-                    node.value(),
-                    Some(current),
-                    next,
-                    CommitOrigin::Write(node.code()),
-                    equals.as_ref(),
-                    displaced,
-                )
+                // `current` is the comparator's operand; the comparison lets go of it, so the landing may reuse it.
+                let comparison: Option<Comparison> = next.as_ref().map(|value: &K| -> Comparison {
+                    compare(node.as_node(), node.value(), Some(current), value, equals)
+                });
+                next.take().zip(comparison).and_then(|(value, comparison): (K, Comparison)| {
+                    let origin: CommitOrigin<'_, K> = CommitOrigin::Write(node.async_block());
+                    landing::land(node.as_node(), node.value(), value, comparison, origin, displaced)
+                })
             }
             ValueLocation::Output(host, cell) => {
                 drop(current);
@@ -203,4 +215,132 @@ fn ghost_check(node: &dyn AnyNode) -> Result<(), DisposedError> {
         diag::ghost_read(node.identity().site, node.identity().shape.disposed);
     }
     Ok(())
+}
+
+#[cfg(all(test, not(lithia_loom)))]
+mod tests {
+    use super::*;
+    use crate::api::handle::SourceHandle;
+    use crate::api::options::{Options, Policies};
+    use crate::engine::fixtures::SITE;
+    use crate::engine::graph::node::{TypedNodeRef, WeakNodeRef, typed};
+    use crate::engine::sync::{AtomicUsize, Mutex};
+    use crate::expand::hosts::{source_host, source_out};
+    use crate::expand::options::DefaultComparator;
+    use crate::expand::outputs::{OutputIndex, output_decl};
+    use std::sync::Weak;
+    use std::sync::atomic::Ordering;
+
+    /// What a comparator's closure or a value owns: dropped, it notes whether its node's write lock is held.
+    struct NotesTheLock {
+        node: Arc<Mutex<Option<WeakNodeRef>>>,
+        dropped: Arc<AtomicUsize>,
+        dropped_locked: Arc<AtomicUsize>,
+    }
+
+    impl NotesTheLock {
+        fn of(node: &Arc<Mutex<Option<WeakNodeRef>>>) -> NotesTheLock {
+            let (dropped, dropped_locked): (Arc<AtomicUsize>, Arc<AtomicUsize>) =
+                (Arc::new(AtomicUsize::new(0)), Arc::new(AtomicUsize::new(0)));
+            NotesTheLock { node: node.clone(), dropped, dropped_locked }
+        }
+
+        /// One more that notes into the same counts.
+        fn another(&self) -> NotesTheLock {
+            NotesTheLock {
+                node: self.node.clone(),
+                dropped: self.dropped.clone(),
+                dropped_locked: self.dropped_locked.clone(),
+            }
+        }
+
+        /// How many dropped, and how many of them under the write lock.
+        fn noted(&self) -> (usize, usize) {
+            (self.dropped.load(Ordering::SeqCst), self.dropped_locked.load(Ordering::SeqCst))
+        }
+    }
+
+    impl Drop for NotesTheLock {
+        fn drop(&mut self) {
+            self.dropped.fetch_add(1, Ordering::SeqCst);
+            let node: Option<NodeRef> = self.node.lock().as_ref().and_then(Weak::upgrade);
+            if node.is_some_and(|node: NodeRef| node.scheduling().write_lock.is_locked()) {
+                self.dropped_locked.fetch_add(1, Ordering::SeqCst);
+            }
+        }
+    }
+
+    /// A number whose drop is noted.
+    struct Noted(u32, #[allow(dead_code)] NotesTheLock);
+
+    /// Another thread's keyed refresh takes a node's comparator while a write compares with it: the write's copy is then
+    /// the last, and what its closure owns, whose drop may write the node, drops with the write lock released. So does
+    /// the value written, where the comparator panics.
+    #[test]
+    fn a_comparator_replaced_while_a_write_compares_drops_once_the_write_lock_is_released() {
+        for panics in [false, true] {
+            let reached: Arc<Mutex<Option<WeakNodeRef>>> = Arc::new(Mutex::new(None));
+            let owned: NotesTheLock = NotesTheLock::of(&reached);
+            let comparators: NotesTheLock = owned.another();
+            let values: NotesTheLock = NotesTheLock::of(&reached);
+            let refreshed: Arc<Mutex<Option<WeakNodeRef>>> = reached.clone();
+            let compare = move |_: &Noted, _: &Noted| -> bool {
+                let _owned: &NotesTheLock = &owned;
+                let node: Option<NodeRef> = refreshed.lock().as_ref().and_then(Weak::upgrade);
+                let refresh = move || {
+                    let node: TypedNodeRef<Noted> = typed(&node.expect("the node")).expect("a node of `Noted`");
+                    let next: Equals<Noted> = Equals::shared(|a: &Noted, b: &Noted| a.0 == b.0);
+                    node.adopt_equals(Some(next)).expect("the comparator it had").release(None);
+                };
+                std::thread::spawn(refresh).join().unwrap();
+                assert!(!panics, "a comparator that panics");
+                false
+            };
+            let node: SourceHandle<Noted> = crate::expand::create::source(
+                &SITE,
+                Noted(0, values.another()),
+                Options::new(Policies::new()).equals(compare),
+                |_: DefaultComparator<Noted>| None,
+            );
+            *reached.lock() = Some(Arc::downgrade(&node.node.erased()));
+            let written: std::thread::Result<()> =
+                std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| node.set(Noted(1, values.another()))));
+            assert_eq!(written.is_err(), panics);
+            assert_eq!(node.get().0, u32::from(!panics));
+            assert_eq!(comparators.noted(), (1, 0), "the write let go of the last copy, and not under its lock");
+            assert_eq!(values.noted(), (1, 0), "the value replaced or refused dropped, and not under the lock");
+        }
+    }
+
+    /// A source output's comparator that panics leaves the value written with the write, which drops it once its
+    /// host-node's write lock is released.
+    #[test]
+    fn a_value_whose_outputs_comparator_panics_drops_once_the_write_lock_is_released() {
+        let reached: Arc<Mutex<Option<WeakNodeRef>>> = Arc::new(Mutex::new(None));
+        let values: NotesTheLock = NotesTheLock::of(&reached);
+        let compare = |_: &Noted, _: &Noted| -> bool { panic!("a comparator that panics") };
+        let init: Noted = Noted(0, values.another());
+        let host: SourceHandle<u32> = source_host(
+            &SITE,
+            || 0,
+            Options::new(Policies::new()),
+            |_: DefaultComparator<u32>| None,
+            || {
+                vec![output_decl(
+                    OutputIndex::<Noted>::new(0),
+                    Some(init),
+                    false,
+                    Options::new(Policies::new()).equals(compare),
+                    |_: DefaultComparator<Noted>| None,
+                )]
+            },
+        );
+        *reached.lock() = Some(Arc::downgrade(&host.node.erased()));
+        let output: SourceHandle<Noted> = source_out(&host, OutputIndex::<Noted>::new(0));
+        let written: std::thread::Result<()> =
+            std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| output.set(Noted(1, values.another()))));
+        assert!(written.is_err());
+        assert_eq!(output.get().0, 0);
+        assert_eq!(values.noted(), (1, 0), "the value refused dropped, and not under the lock");
+    }
 }

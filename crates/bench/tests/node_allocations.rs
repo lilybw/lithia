@@ -15,14 +15,21 @@ static GLOBAL: Allocator = ALLOCATOR;
 fn a_plain_source_allocates_what_node_allocations_says() {
     const WARM: u64 = 10;
     const NODES: u64 = 1_000;
+    const COUNTS: u64 = 5;
     let (made, bytes): (u64, u64) = current_thread().block_on(lithia_task(async {
-        let mut kept: Vec<SourceHandle<u64>> = Vec::with_capacity((WARM + NODES) as usize);
+        let mut kept: Vec<SourceHandle<u64>> = Vec::with_capacity((WARM + COUNTS * NODES) as usize);
         kept.extend((0..WARM).map(workloads::source));
-        allocations::start();
-        kept.extend((WARM..WARM + NODES).map(workloads::source));
-        let counted: (u64, u64) = allocations::stop();
+        // The lowest of a few counts: every thread is counted, and another can only add to one.
+        let lowest: Option<(u64, u64)> = (0..COUNTS)
+            .map(|count: u64| -> (u64, u64) {
+                let first: u64 = WARM + count * NODES;
+                allocations::start();
+                kept.extend((first..first + NODES).map(workloads::source));
+                allocations::stop()
+            })
+            .min();
         drop(kept);
-        counted
+        lowest.expect("a count was taken")
     }));
     let sizes: &[usize] = lithia::__private::NODE_ALLOCATIONS;
     let per_node: (f64, f64) = (made as f64 / NODES as f64, bytes as f64 / NODES as f64);

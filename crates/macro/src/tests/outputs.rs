@@ -50,6 +50,10 @@ const FORMS: &[(&str, &str)] = &[
     ("the node's own value from a block that runs at once", "{ if c { emit { node: 1 } } }, { init: 0 }"),
     ("an empty output list", "() async { 5 }"),
     ("raw outputs emitted by their plain names", "|n| (r#high, r#low) { emit { high: 1, r#low: 2 } }"),
+    ("a macro named as an awaiting one, run at once", "{ let v = select!(3); emit { node: v } }"),
+    ("an await in a macro's arguments, run at once", "{ let f = later!(load().await); emit { node: 1 } }"),
+    ("an await a macro only writes down, run at once", "(low) { emit { low: stringify!(x.await) } }"),
+    ("an awaiting name in outputs' block, run at once", "(low) { emit { low: join!(3) } }"),
 ];
 
 /// Inputs the macro refuses, with the message the spec gives for each (spec §4.6).
@@ -188,6 +192,18 @@ fn expanded(input: &str, name: crate::node::NameOf) -> Result<String, String> {
     crate::node::expand(parsed, name, crate::tests::no_ecosystem)
         .map(|tokens: proc_macro2::TokenStream| tokens.to_string())
         .map_err(|error: syn::Error| error.into_compile_error().to_string())
+}
+
+#[test]
+fn a_block_awaits_only_where_its_own_code_does() {
+    let runs_in_its_task = |input: &str| -> bool {
+        expanded(input, crate::tests::fixed_naming).expect("expands").contains("source_async")
+    };
+    assert!(runs_in_its_task("{ let v = load().await; emit { node: v } }"));
+    // What a macro call holds is the macro's, its name and an `.await` in it too (spec §4.6).
+    for input in ["{ let v = select!(3); emit { node: v } }", "{ let f = later!(load().await); emit { node: 1 } }"] {
+        assert!(!runs_in_its_task(input), "{input}");
+    }
 }
 
 #[test]

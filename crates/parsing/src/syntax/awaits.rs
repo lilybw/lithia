@@ -72,6 +72,25 @@ impl<'ast> Visit<'ast> for AwaitScan {
     }
 }
 
+/// Finds the first `.await` the code itself writes, outside its closures, async blocks and items.
+#[derive(Default)]
+struct OwnCodeAwaitScan {
+    first: Option<Span>,
+}
+
+/// A macro call's arguments are not visited: only the macro reads them.
+impl<'ast> Visit<'ast> for OwnCodeAwaitScan {
+    fn visit_expr_await(&mut self, node: &'ast syn::ExprAwait) {
+        self.first = self.first.or(Some(node.await_token.span));
+    }
+
+    fn visit_expr_closure(&mut self, _: &'ast ExprClosure) {}
+
+    fn visit_expr_async(&mut self, _: &'ast ExprAsync) {}
+
+    fn visit_item(&mut self, _: &'ast syn::Item) {}
+}
+
 /// The first `.await` in tokens no parser reads, outside the `node!` calls and async blocks in them.
 fn await_in(tokens: TokenStream) -> Option<Span> {
     let trees: Vec<TokenTree> = tokens.into_iter().collect();
@@ -122,11 +141,19 @@ pub fn awaits(body: &Expr) -> Option<Span> {
     scan.first
 }
 
+/// Where a block's own code first awaits, outside closures, async blocks, items and macro calls, or `None`.
+/// Unlike [`awaits`], it guesses nothing ([spec §4.6](https://lilybw.com/lithia/spec/#46-compile-errors)).
+pub fn await_in_own_code(block: &syn::Block) -> Option<Span> {
+    let mut scan: OwnCodeAwaitScan = OwnCodeAwaitScan::default();
+    scan.visit_block(block);
+    scan.first
+}
+
 #[cfg(test)]
 mod tests {
     use syn::Expr;
 
-    use super::awaits;
+    use super::{await_in_own_code, awaits};
 
     /// Bodies, and whether each awaits, which makes it async (spec §3.1).
     const AWAITS: &[(&str, &str, bool)] = &[
@@ -155,6 +182,36 @@ mod tests {
         ("in a node! in an unparsable macro", "{ m!(=> node!(|a| a.await) <=); }", false),
         ("in an async block in an unparsable macro", "{ m!(=> async move { a.await } <=); }", false),
     ];
+
+    /// Blocks, and whether each awaits in its own code, for which a block run at once is refused (spec §4.6).
+    const AWAITS_IN_OWN_CODE: &[(&str, &str, bool)] = &[
+        ("direct", "{ let x = load().await; }", true),
+        ("in an emit's value", "{ emit { node: load().await } }", true),
+        ("in a nested block", "{ if c { g.await; } }", true),
+        ("none", "{ x.awaited; }", false),
+        ("in a closure", "{ let f = || g.await; }", false),
+        ("in an async block", "{ let f = async { g.await }; }", false),
+        ("in an item", "{ async fn inner() { g.await } }", false),
+        ("in a nested node!", "{ let n = node!(async |a| f(*a.get()).await); }", false),
+        ("in a macro's arguments", "{ println!(\"{}\", load().await); }", false),
+        ("in a macro statement", "{ m! { g.await; } }", false),
+        ("a macro named select!", "{ let v = select!(rx); }", false),
+        ("a macro named join!", "{ let v = join!(a, b); }", false),
+        ("a macro named try_join!", "{ futures::try_join!(left(), right()); }", false),
+    ];
+
+    #[test]
+    fn a_blocks_own_code_awaits_only_where_it_writes_it() {
+        let failed: Vec<String> = AWAITS_IN_OWN_CODE
+            .iter()
+            .filter_map(|(name, block, expected): &(&str, &str, bool)| {
+                let block: syn::Block = syn::parse_str(block).expect("the block parses");
+                let got: bool = await_in_own_code(&block).is_some();
+                (got != *expected).then(|| format!("{name}: got {got}, expected {expected}"))
+            })
+            .collect();
+        assert!(failed.is_empty(), "the scan of a block's own code is wrong for:\n{}", failed.join("\n"));
+    }
 
     #[test]
     fn a_body_awaits_where_it_awaits_itself() {

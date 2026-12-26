@@ -491,6 +491,40 @@ fn a_hundred() -> u32 {
     100
 }
 
+/// What a macro call holds is the macro's: its name or an `.await` in it refuses no block run at once (spec §4.6).
+#[lithia::test]
+async fn a_block_run_at_once_leaves_a_macros_awaits_to_the_macro() {
+    /// Takes its argument's value, as a `select!` that blocks the thread may.
+    macro_rules! select {
+        ($value:expr) => {
+            $value
+        };
+    }
+    /// Gives its argument to an async block, which awaits it.
+    macro_rules! later {
+        ($value:expr) => {
+            async { $value }
+        };
+    }
+    let selected: SourceHandle<u32> = node!({ emit { node: select!(a_hundred()) } });
+    let host = node!((low: u32) { emit { low: select!(a_hundred()) } });
+    assert_eq!((*selected.get(), *host.low.get()), (100, 100));
+
+    let wrapped: SourceHandle<u32> = node!({
+        let _unpolled = later!(doubled(1).await);
+        emit { node: 1 }
+    });
+    let host = node!((low: u32) {
+        let _unpolled = later!(doubled(1).await);
+        emit { low: 2 }
+    });
+    assert_eq!((*wrapped.get(), *host.low.get()), (1, 2));
+
+    let written: SourceHandle<&'static str> = node!({ emit { node: stringify!(x.await) } });
+    let host = node!((low: &'static str) { emit { low: stringify!(x.await) } });
+    assert!(written.get().contains("await") && host.low.get().contains("await"));
+}
+
 #[lithia::test]
 async fn an_empty_output_list_declares_none() {
     let gate: Arc<Notify> = Arc::new(Notify::new());

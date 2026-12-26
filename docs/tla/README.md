@@ -3,12 +3,14 @@
 
 # TLA+ models
 
-Two TLA+ specifications of the engine, checked by TLC on the small graphs in [`models/`](models):
+Three TLA+ specifications of the engine, checked by TLC on the small graphs in [`models/`](models):
 
 - [`Scheduling.tla`](Scheduling.tla): the scheduling protocol (design spec §6.3, §7.2–7.4, §8, §9,
   §10.4, §11.3, §11.4);
 - [`Lifetimes.tla`](Lifetimes.tla): node lifetimes, support (counted per node; the sweeps it replaced
-  stay as a record), keyed nodes and disposal (§10.1–10.5).
+  stay as a record), keyed nodes and disposal (§10.1–10.5);
+- [`AsyncBlock.tla`](AsyncBlock.tla): one keyed async source block under writes, refreshes and cut reruns (§7.3, §7.4,
+  §8).
 
 Each step is one lock section or one atomic operation of the engine. In `Scheduling.tla`, three steps of
 a process's own bookkeeping, which no other process can tell apart from the step before them, are taken
@@ -91,7 +93,7 @@ figures it then prints for `--record`; a TLC that stops early fails, with its ex
   item, put the value in the node's cell in one step and take its stamp in the next (`W_Stamp`,
   `T_Stamp`). `readAt` holds the clock reading from which a run may have read a node's value, which
   `ChangesSeen` judges carriers by; `ReadsStamped`, the engine's rule, makes it the stamp's own step,
-  since `commit` holds the value cell's lock across the swap and the stamp. A body's writes to its
+  since the landing holds the value cell's lock across the swap and the stamp. A body's writes to its
   targets and reflows stay one step.
 
 - sub-nodes (constants `SubNodes` and `Reads`, spec 7.6): a node with sub-nodes
@@ -199,7 +201,8 @@ most once, and every run of a keyed node's creator reclaims it at its first poll
 run starts on the fast path either, though a poll under way may still start one. A block has no
 creator, so none is keyed: that a refreshed block runs once and delivers, whenever its run starts and
 its refresh is delivered, and that its node shows what it did until then (spec §8; §10.1, Keyed nodes),
-the loom models (`crates/test/tests/loom/keyed.rs`) and the edge tests check.
+`AsyncBlock.tla` ([below](#asyncblock)), the loom models (`crates/test/tests/loom/keyed.rs` and
+`async_block.rs`) and the edge tests check.
 
 ### Merged steps
 
@@ -349,7 +352,7 @@ too. `CutsNeedCycles` runs on those and on every model with a body that writes o
 | `MCFlickerRecover` | `MCRecover` with both: an async node's failure in a later poll is stabilized as the poll ends, before the child windows that carry it. | 117 357 |
 | `MCFlickerDispose` | `MCDispose` with both: a ghost under `disposed: FAIL` is stabilized as it is retired, and its child fails only then. | 46 860 |
 | `MCFlickerShutdown` | `MCShutdown` with both: a run a shutdown drops stabilizes its failure, and a node given up stabilizes it as it is abandoned. | 398 |
-| `MCFlickerPassing` | An async node whose runs may panic, suspend or end, under three writes, the second made once the first has settled, with both: a rerun after a failure is superseded within its first poll, which ends or suspends, and the node shows its failure until the next run decides. A `Ready` node's flicker to `Pending` is not told apart, nor are blocks a refresh replaces: the edge tests and loom check those. | 135 600 |
+| `MCFlickerPassing` | An async node whose runs may panic, suspend or end, under three writes, the second made once the first has settled, with both: a rerun after a failure is superseded within its first poll, which ends or suspends, and the node shows its failure until the next run decides. A `Ready` node's flicker to `Pending` is not told apart, nor are blocks a refresh replaces: the edge tests and loom check those. No model sets `FlickerSuppression` with `Blocks` or `TwoEmits` non-empty, so none exercises the `passing` steps `Scheduling.tla` has for them (in `WStamp`, `T_Emit` and `T_Poll`). | 135 600 |
 
 States are the distinct states TLC finds once it has explored every behaviour, with `OneEnd` and
 `CutOff` on and the steps of [Merged steps](#merged-steps) merged. The `MCCut…` models name the cut-off's cases, whose sources are
@@ -528,14 +531,14 @@ found two faults in rc.2's engine, each fixed in both with a loom model that fai
    takes or joins releases with at least the node's version when that version is newer than the
    entry's change (`entry_carry`, `EntCa`). Loom model
    `a_change_read_after_its_run_started_reaches_the_end_of_the_chain`, kept mutation W20.
-3. Found by loom in the same review, not by TLC, as `Scheduling.tla` committed in one step: `commit`
+3. Found by loom in the same review, not by TLC, as `Scheduling.tla` committed in one step: a commit
    put a value in the cell before it took its stamp, so a run could read the value first and publish
    under an older stamp than the change's. Then no stamp showed that the run had absorbed the change,
    and the writer's `flush` returned before the nodes below had run on that run's value (loom model
    `a_change_read_as_it_lands_reaches_the_end_of_the_chain`). `Landing` splits a commit into the
    step that lands the value and the step that stamps it; with the value readable from where it
    lands (`ReadsStamped` false), `AbsorbedReleased` fails on `MCLanding` (58 732 states, depth 30, 92 s), on loom's trace.
-   `commit` takes its stamp and stores its version before it releases the value cell's lock;
+   A commit takes its stamp and stores its version before it releases the value cell's lock;
    kept mutation W21.
 
 The edge test of W6 no longer caught its mutation at rc.2: its `flush` runs the successor itself
@@ -800,8 +803,8 @@ and both fixed with a kept mutation:
 2. An async source's run start entered `Pending` under its node's scheduling lock alone, so a write that
    stopped the block could land between its check of the write count and that step: the write's
    success cleared a `Pending` that the start then set again, and the stopped run's end stabilized
-   `Ready` with nothing left to release, for no child. The start is now decided under the node's write lock too,
-   as a panicking run's failure is. Same loom model, kept mutation W25.
+   `Ready` with nothing left to release, for no child. The run now enters `Pending` as it takes its block, under
+   the lock of the block, which a write replaces as it lands. Same loom model, kept mutation W25.
 
 The model does not represent either: it leaves out `Pending` where it shows, and the stabilized stamps a stabilization carries, which `Stabilizes` models apart. That a passing `Pending`
 stabilizes nothing (2026-12-25) moved no count of the four models before `MCFlickerPassing`, whose two
@@ -1071,6 +1074,43 @@ A creator's next run sweeping the members it releases fails nothing in `MCGenera
 `MCGenerationFast` (68 491 and 90 428 states): the released node's parent is its creator's parent,
 the only anchor there, so a creator that can run is reached through it and the node it releases is
 still reached through the same parent.
+
+## AsyncBlock
+
+[`AsyncBlock.tla`](AsyncBlock.tla) is one keyed async source and all that moves its block (design spec §7.3 items 4
+and 5, §7.4, §8, §10.1): writes from outside, its creator's refreshes, the seeds that bring each block, the writer
+check that refuses one and the cut rerun that follows, a run's start, its polls and items, and its end. A block may
+emit and then return in one poll or over several. `Scheduling.tla` has async source blocks that no creator refreshes;
+this spec leaves out what that one has, the node's children and the propagation windows' accounting, so every order
+of these steps is searched whole.
+
+A run's id names a write or a block from when it is brought, as `BlockAndComparator::replace` moves it with what it
+replaces, so the value is modelled as the id of the run whose item shows. A write replaces the block and succeeds under
+the block's lock and stores its value after that, under the write lock alone: a refresh may bring a block in between.
+
+| Property | Holds |
+| --- | --- |
+| `AtRest` | With nothing left to do, the last block brought or write shows, whichever came last, and the node is `Ready`. |
+| `LeavesItsOwn` | What a block leaves alone is what it was itself refused for, so no later block's writes are lost. |
+| `LandsInPlace` | What lands is an item of the block in place, or what a write that took its place stores: a replaced block's items land no more. |
+| `PendingUntilItsItem` | The node is `Pending` from its block's start until its first item, whatever lands or ends meanwhile. |
+| `ReplacedEndsNoSuccess` | A replaced block's run ends without a success, and so leaves the node as it was. |
+
+| Model | What it adds | States |
+| --- | --- | --- |
+| `MCAsyncBlock` | Two refreshes and two writes, each block emitting once at most before it returns its value. | 29 015 |
+
+Undoing each rule (`tla_mutations.py`):
+
+| Undone | Fails |
+| --- | --- |
+| A refresh moves the run id with the block it brings (A1) | `LeavesItsOwn` |
+| A write replaces the block, started or not (A2) | `AtRest` |
+| An item asks again whether its block is in place once it has compared (A3) | `LandsInPlace` |
+| A cut rerun is the refused block's alone (A4) | `LeavesItsOwn` |
+| A write or a refresh stops only the block it replaced (A5) | `AtRest` |
+| A write succeeds in the step that replaces the block (A6) | `PendingUntilItsItem` |
+| A replaced block's run ends without a success (A7) | `ReplacedEndsNoSuccess` |
 
 ## Running
 

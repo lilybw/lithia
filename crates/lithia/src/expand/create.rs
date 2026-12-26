@@ -4,6 +4,7 @@
 //! Node creation, called by `node!` expansions (spec §4.5, §11.4 step 7).
 
 use std::future::Future;
+use std::marker::PhantomData;
 use std::sync::Arc;
 
 use tokio::runtime::Handle;
@@ -13,6 +14,7 @@ use crate::api::options::{Equals, KeyGiven, KeyOption, Options};
 use crate::api::site::SiteAddress;
 use crate::engine::context;
 use crate::engine::diag::Diagnostics;
+use crate::engine::graph::async_block::{AsyncBlock, BlockCode, CurrentBlock};
 use crate::engine::graph::chain::Chain;
 use crate::engine::graph::identity::Identity;
 use crate::engine::graph::ids::{self, AtomicBitsCell, NodeId, Stamp, WriterId};
@@ -21,11 +23,11 @@ use crate::engine::graph::keyed::{
 };
 use crate::engine::graph::lifetime::{CreatedInRun, Lifetime};
 use crate::engine::graph::lineage::Lineage;
-use crate::engine::graph::node::{BodyCode, BodySlot, BoxFut, Node, NodeRef, Parents, TypedNodeRef, WeakNodeRef};
+use crate::engine::graph::node::{BodyCode, BoxFut, Node, NodeRef, Parents, TypedNodeRef, WeakNodeRef};
 use crate::engine::graph::outputs::OutputCells;
 use crate::engine::graph::parts::{
-    AsyncBlock, BodyAndValue, BodyPart, ChromaPart, InputEdges, InputsPart, KeyAndCapturedInputs, NamedOutputs, NoBody,
-    NoInputs, NoOutputs, OptionalPart, OutputsPart, WriteTargets, chroma,
+    BodyAndValue, BodyPart, ChromaPart, InputEdges, InputsPart, KeyAndCapturedInputs, NamedOutputs, NoBody, NoInputs,
+    NoOutputs, OptionalPart, OutputsPart, WriteTargets, chroma,
 };
 use crate::engine::graph::scheduling::{Scheduling, SchedulingLockGuard};
 use crate::engine::graph::scope::Scope;
@@ -88,7 +90,7 @@ pub(super) fn new_node<K, Chroma, Inputs, Outputs, Body, Key>(
     deps: &[NodeHandle],
     captured: &Captured,
     value: K,
-    body: BodySlot<K>,
+    code: Body::Code,
     options: Options<K, Key>,
     outputs: OutputCells,
 ) -> TypedNodeRef<K>
@@ -123,7 +125,7 @@ where
                 let node: TypedNodeRef<K> = keyed::typed(reclaimed);
                 // The lookup matched its edges, so it reads what this creation would.
                 if same_targets(node.as_node(), &captured.write_targets) {
-                    reuse(&node, site, keyed, value, body, options.equals, captured);
+                    reuse::<Body>(&node, site, keyed, value, code, options.equals);
                     return node;
                 }
                 // Its body would write other nodes now: a new node takes the key.
@@ -134,10 +136,8 @@ where
             (Some(key), Some(captures))
         }
     };
-    // Only code runs; a node with a body always has it, but for the tests' node that has none.
-    let runs: bool = body.is_some();
-    let runtime: Option<Handle> = if needs_runtime(runs, &outputs, key.is_some(), options.equals.as_ref()) {
-        runtime_for(runs, site)
+    let runtime: Option<Handle> = if needs_runtime(has_body, &outputs, key.is_some(), options.equals.as_ref()) {
+        runtime_for(has_body, site)
     } else {
         None
     };
@@ -164,11 +164,11 @@ where
     let node: TypedNodeRef<K> = Node::<Chroma, Inputs, Outputs, Body, Key::RecordPart> {
         identity: Identity { id, site, writer, scope, runtime, shape: options.shape },
         visible_state: VisibleState::new(has_body, stamps),
-        scheduling: Scheduling::new(has_body),
+        scheduling: Scheduling::new(has_body, Body::RUN_AT_CREATION),
         // Its handle anchors it until `node!` returns.
         lifetime: Lifetime::new(created, support::flags::SUPPORTED, supportable),
         diagnostics: Diagnostics::new(warn_first_run),
-        body: Body::new(value, body, options.equals),
+        body: Body::new(value, code, options.equals),
         inputs: OptionalPart::made(|| InputEdges {
             parents: Mutex::new(Some(owned)),
             edges: edges.into_iter().collect(),
@@ -184,7 +184,7 @@ where
             None => unreachable!("lithia: a keyed record made without its key"),
         }),
         write_targets: OptionalPart::made(|| WriteTargets(targets.iter().map(Arc::downgrade).collect())),
-        block: OptionalPart::made(|| AsyncBlock { lease: Mutex::new(captured.lease.clone()) }),
+        chroma: PhantomData,
     }
     .behind_a_handle();
     let erased: NodeRef = node.clone();
@@ -225,19 +225,18 @@ fn sorted_parents(deps: &[NodeHandle]) -> smallvec::SmallVec<[&NodeRef; 4]> {
     parents
 }
 
-/// Hands a reclaimed node this creation's value, body, captures and comparator, then a rerun; it keeps its lineage
+/// Hands a reclaimed node this creation's value, code, captures and comparator, then a rerun; it keeps its lineage
 /// and the key it was created with (spec §10.1, Keyed nodes).
-fn reuse<K: NodeValue>(
-    node: &TypedNodeRef<K>,
+fn reuse<Body: BodyPart>(
+    node: &TypedNodeRef<Body::Value>,
     site: &'static Site,
     keyed: GivenKey,
-    value: K,
-    body: BodySlot<K>,
-    equals: Option<Equals<K>>,
-    captured: &Captured,
+    value: Body::Value,
+    code: Body::Code,
+    equals: Option<Equals<Body::Value>>,
 ) {
     let (key, captures): (KeyValue, CapturedInputs) = keyed.key(site);
-    refresh(node, value, body, captures, equals, captured.lease.clone());
+    refresh::<Body>(node, value, code, captures, equals);
     keep_lineage(node.as_node());
     mark_decided(node);
     // The node keeps the key it was created with; this copy may carry user drop glue.
@@ -313,12 +312,18 @@ fn hold_by_support(node: &NodeRef, site: &'static Site) {
     }
 }
 
-/// `block` boxed, ending the lease of the handles it took over when it ends (spec §4.2).
-pub(super) fn leased<T: 'static, F: Future<Output = T> + Send + 'static>(captured: &Captured, block: F) -> BoxFut<T> {
-    match captured.lease.clone() {
+/// `block` as an async source runs it, ending the lease of the handles it took over when it ends (spec §4.2, §8).
+pub(super) fn block_of<K, F>(captured: &Captured, block: F, emits_node: bool) -> CurrentBlock<K>
+where
+    K: NodeValue,
+    F: Future<Output = Option<K>> + Send + 'static,
+{
+    let lease: Option<SharedLease> = captured.lease.clone();
+    let future: BoxFut<Option<K>> = match lease.clone() {
         Some(lease) => Box::pin(LeasedBlock { block, lease: EndsLease(lease) }),
         None => Box::pin(block),
-    }
+    };
+    CurrentBlock::brought(BlockCode { future, emits_node }, lease)
 }
 
 pin_project_lite::pin_project! {
@@ -355,7 +360,7 @@ pub(super) fn source_node<K, Chroma, Outputs, Body, Key>(
     site: &'static Site,
     captured: &Captured,
     value: K,
-    body: BodySlot<K>,
+    code: Body::Code,
     options: Options<K, Key>,
     default_comparator: PickDefaultComparator<K>,
     outputs: OutputCells,
@@ -372,7 +377,7 @@ where
         &[],
         captured,
         value,
-        body,
+        code,
         options.or_implicit(default_comparator),
         outputs,
     );
@@ -436,7 +441,7 @@ pub fn source<K: NodeValue, Key: KeyOption>(
         site,
         &Captured::default(),
         value,
-        None,
+        (),
         options,
         default_comparator,
         Box::new([]),
@@ -451,6 +456,11 @@ pub(crate) fn node_with_body_and_no_code(
     targets: &[NodeRef],
     shape: crate::api::options::Policies,
 ) -> SourceHandle<u32> {
+    // A node with a body takes a runtime as it is made: one that lives as long as the tests do, and runs nothing.
+    #[allow(clippy::disallowed_types, reason = "no model of loom's reaches this fixture")]
+    static RUNTIME: std::sync::LazyLock<tokio::runtime::Runtime> =
+        std::sync::LazyLock::new(|| tokio::runtime::Builder::new_current_thread().build().expect("a runtime"));
+    let _entered: tokio::runtime::EnterGuard<'_> = RUNTIME.enter();
     let mut captured: Captured = Captured::default();
     captured.write_targets.extend(targets.iter().cloned());
     // Made in a frame whose batch is dropped, so its creation is never delivered: it has no code to run.
@@ -490,12 +500,11 @@ where
     Key: KeyOption,
     F: Future<Output = K> + Send + 'static,
 {
-    let code: BodyCode<K> = BodyCode::Once { block: leased(captured, returned_last(block)), emits_node: false };
-    source_node::<K, chroma::Async, NoOutputs, BodyAndValue<K>, Key>(
+    source_node::<K, chroma::Async, NoOutputs, AsyncBlock<K>, Key>(
         site,
         captured,
         init,
-        Some(code),
+        block_of(captured, returned_last(block), false),
         options,
         default_comparator,
         Box::new([]),

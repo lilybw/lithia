@@ -768,6 +768,46 @@ MUTATIONS: list[SpecMutation] = [
         r"              /\ inflt' = MarkIf(n, OutE(n))", r"              /\ inflt' = inflt",
         "MCReturnCounted", "LetGoSound",
     ),
+    # AsyncBlock: what replaces, starts and stops one block (spec 7.3 items 4 and 5, 7.4, 8).
+    SpecMutation(
+        "A1", "A refresh moves the run id with the block it brings", "AsyncBlock.tla",
+        r"Replace(Brought) /\ refresh'", r"block' = Brought /\ runs' = runs /\ refresh'",
+        "MCAsyncBlock", "LeavesItsOwn",
+        more=((lines("seeds' = brings", r"    /\ UNCHANGED <<runs, block, due,"),
+               lines("seeds' = brings", r"    /\ runs' = runs + 1 /\ UNCHANGED <<block, due,")),),
+    ),
+    SpecMutation(
+        "A2", "A write replaces the block, started or not", "AsyncBlock.tla",
+        r"\/ Replace(NoBlock) /\ pending'", r"\/ Replace([block EXCEPT !.alone = {}]) /\ pending'",
+        "MCAsyncBlock", "AtRest",
+    ),
+    SpecMutation(
+        "A3", "An item asks again whether its block is in place once it has compared", "AsyncBlock.tla",
+        "IF IsCurrent THEN value' = slot.id", "IF TRUE THEN value' = slot.id",
+        "MCAsyncBlock", "LandsInPlace",
+    ),
+    SpecMutation(
+        "A4", "A cut rerun is the refused block's alone", "AsyncBlock.tla",
+        r"IF block.code /\ runs = refused", "IF block.code",
+        "MCAsyncBlock", "LeavesItsOwn",
+    ),
+    SpecMutation(
+        "A5", "A write or a refresh stops only the block it replaced", "AsyncBlock.tla",
+        r'(slot.stage # "none" /\ slot.id # runs)', '(slot.stage # "none")',
+        "MCAsyncBlock", "AtRest",
+    ),
+    SpecMutation(
+        "A6", "A write succeeds in the step that replaces the block", "AsyncBlock.tla",
+        r"\/ Replace(NoBlock) /\ pending' = FALSE", r"\/ Replace(NoBlock) /\ pending' = pending",
+        "MCAsyncBlock", "PendingUntilItsItem",
+        more=((r"/\ UNCHANGED <<runs, block, refresh, seeds, due, cuts, slot, pending, left>>",
+               r"/\ pending' = FALSE /\ UNCHANGED <<runs, block, refresh, seeds, due, cuts, slot, left>>"),),
+    ),
+    SpecMutation(
+        "A7", "A replaced block's run ends without a success", "AsyncBlock.tla",
+        "pending' = (pending /\\ slot.id # runs)", "pending' = FALSE",
+        "MCAsyncBlock", "ReplacedEndsNoSuccess",
+    ),
 ]
 
 

@@ -183,9 +183,8 @@ fn a_reader_of_a_state_sees_ready_though_the_run_that_stabilized_it_was_supersed
     }));
 }
 
-/// A run superseded in its first poll before it published anything shows nothing though it suspends: a `Ready` node stays
-/// `Ready`, and a `Failed` one `Failed`, until the run that takes over decides, which here never suspends (spec §7.3
-/// item 4, §7.6).
+/// A run superseded in its first poll, unpublished, shows nothing though it suspends: `Ready` and `Failed` nodes stay
+/// so until the run that takes over, which never suspends here, decides (spec §7.3 item 4, §7.6).
 #[lithia::test(tokio::test(flavor = "current_thread"))]
 async fn a_run_superseded_as_it_first_suspends_shows_no_reader_its_pending() {
     for (first, before) in [(1, State::Ready), (0, State::Failed)] {

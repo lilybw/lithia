@@ -12,20 +12,22 @@ use tokio::runtime::Handle;
 use crate::access::sub_nodes::SubNode;
 use crate::api::options::Equals;
 use crate::engine::context::ClosureGuard;
+use crate::engine::graph::async_block::{AsyncBlock, BlockAndComparator, CurrentBlock};
 use crate::engine::graph::ids::Stamp;
-use crate::engine::graph::node::{AnyNode, BodyAndComparator, BodySlot};
+use crate::engine::graph::node::AnyNode;
 use crate::engine::graph::outputs::{AnyOutput, DisplacedOutputs, Emit, Emits, EmitsThatDiffer, land_together};
+use crate::engine::graph::parts::ReplacedCode;
 use crate::engine::graph::sub_nodes::SubNodesChanged;
 use crate::engine::graph::visible_state::phase;
 use crate::engine::run::control::RunControl;
-use crate::engine::sync::{ArcCell, Mutex};
+use crate::engine::sync::{ArcCell, MutexGuard};
 use crate::engine::value_cell::ValueCell;
 use crate::{NodeValue, Ref};
 
 /// Whose value a commit lands: a source write, which is a run of its own, or an item of a run.
 pub(crate) enum CommitOrigin<'a, K: NodeValue> {
-    /// A write to a node with this code, if it has a body: an async source, whose block the write overtakes.
-    Write(Option<&'a Mutex<BodyAndComparator<K>>>),
+    /// A write to a source node with this block, if it is an async source, whose place the write takes.
+    Write(Option<&'a AsyncBlock<K>>),
     Item(&'a RunControl),
 }
 
@@ -34,13 +36,14 @@ pub(crate) struct Displaced<K: NodeValue> {
     /// A value `equals` or a superseded run discarded, or the old value a commit replaced in place.
     pub(crate) discarded: Option<K>,
     pub(crate) previous: Option<Arc<K>>,
-    /// An async source block a write overtook before it started, which never runs (spec §7.3 item 5).
-    pub(crate) overtaken_block: BodySlot<K>,
+    /// The block of an async source a write took the place of, which never runs if it had not started (spec §7.3
+    /// item 5).
+    pub(crate) overtaken_block: CurrentBlock<K>,
 }
 
 impl<K: NodeValue> Default for Displaced<K> {
     fn default() -> Displaced<K> {
-        Displaced { discarded: None, previous: None, overtaken_block: None }
+        Displaced { discarded: None, previous: None, overtaken_block: CurrentBlock::default() }
     }
 }
 
@@ -53,8 +56,8 @@ impl<K: NodeValue> Displaced<K> {
         if let Some(old) = self.previous {
             crate::engine::lifetime::drops::drop_value(old, runtime);
         }
-        if let Some(block) = self.overtaken_block {
-            crate::engine::lifetime::drops::drop_later(block, runtime);
+        if let Some(code) = self.overtaken_block.stop() {
+            crate::engine::lifetime::drops::drop_later(code, runtime);
         }
     }
 }
@@ -139,23 +142,8 @@ pub(crate) fn compare<K: NodeValue>(
     }
 }
 
-/// Commits `next` over `cell`'s value, `held` if loaded, under the write lock unless `equals` finds them equal; the
-/// change's stamp and the sub-nodes it changed, the own value and the parts a diff names (spec §6.1, §6.4, §7.6).
-pub(crate) fn commit<K: NodeValue>(
-    node: &dyn AnyNode,
-    cell: &ValueCell<K>,
-    held: Option<Ref<K>>,
-    next: K,
-    commit: CommitOrigin<'_, K>,
-    equals: Option<&Equals<K>>,
-    displaced: &mut Displaced<K>,
-) -> Option<(Stamp, SubNodesChanged)> {
-    let comparison: Comparison = compare(node, cell, held, &next, equals);
-    land(node, cell, next, comparison, commit, displaced)
-}
-
-/// Lands `next`, compared with `cell`'s value as `comparison` says, under the write lock; runs no user code, so what
-/// is compared first lands whole. Its caller wakes the value's streams once its locks are released (`notify_changes`).
+/// Lands `next`, compared with `cell`'s value as `comparison` says, under the write lock; runs no user code. Its
+/// caller wakes the value's streams once its locks are released (`notify_changes`) (spec §6.1, §6.4, §7.6).
 pub(crate) fn land<K: NodeValue>(
     node: &dyn AnyNode,
     cell: &ValueCell<K>,
@@ -178,13 +166,15 @@ pub(crate) fn land<K: NodeValue>(
     if !node.has_outputs() {
         changed.extend(parts.iter());
     }
-    if let CommitOrigin::Write(code) = commit {
-        // A write is a run whose only item is the new value: a success, which clears the error. It overtakes the
-        // node's block, before the value shows, so a refresh made by whoever saw it brings a block that runs: one
-        // under way the writer stops once the write has landed, and one that has not started never will, as its
-        // start, under the write lock too, finds none (spec §7.3 item 5, §8).
-        node.scheduling().current_run.advance(Ordering::SeqCst);
-        displaced.overtaken_block = code.and_then(|code: &Mutex<BodyAndComparator<K>>| code.lock().body.take());
+    if let CommitOrigin::Write(block) = commit {
+        // A write is a run whose only item is the new value: a success, which clears the error. It replaces an async
+        // source's block with none, and succeeds, in one step beside a start: one that came before entered the
+        // `Pending` this clears, one after finds no block, or the next refresh's, whose `Pending` this leaves. A block
+        // under way the writer stops once the write has landed (spec §7.3 item 5, §8).
+        let mut in_place: Option<MutexGuard<'_, BlockAndComparator<K>>> = block.map(AsyncBlock::lock);
+        if let Some(held) = in_place.as_mut() {
+            displaced.overtaken_block = held.replace(&node.scheduling().current_run, CurrentBlock::default());
+        }
         node.visible_state().succeed(phase::PENDING | phase::FAILED);
     }
     let stamp: Stamp = replace(cell, next, shared, displaced, || stamp_version(node, &changed));

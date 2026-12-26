@@ -13,10 +13,11 @@ use std::task::{Context, Poll};
 
 use crate::api::handle::{DerivedHandle, NodeHandle, SourceHandle};
 use crate::api::options::{KeyOption, Options};
+use crate::engine::graph::async_block::{AsyncBlock, BlockCode, CurrentBlock};
 use crate::engine::graph::ids::Stamp;
 use crate::engine::graph::node::{BodyCode, BoxFut, NodeRef};
 use crate::engine::graph::outputs::{AnyValue, OutputCell, OutputCells};
-use crate::engine::graph::parts::{BodyAndValue, NamedOutputs, NoOutputs, chroma};
+use crate::engine::graph::parts::{NamedOutputs, NoOutputs, chroma};
 use crate::engine::graph::visible_state::phase;
 use crate::engine::run::emit::{self as run_emits, EmitCollector, HandedValues, RunOfBody, run_of_this_body};
 use crate::expand::capture::Captured;
@@ -662,24 +663,25 @@ fn source_of_block_that_awaits<const HAS_OUTPUTS: bool, K: NodeValue>(
     let own_awaited: bool = handed.await_own();
     let rest: AwaitingHanded<std::future::Pending<Option<K>>> =
         AwaitingHanded { body: None, handed, started: Some(run), went_on: false };
-    let code: BodyCode<K> = BodyCode::Once { block: Box::pin(rest), emits_node: true };
+    let code =
+        || -> CurrentBlock<K> { CurrentBlock::brought(BlockCode { future: Box::pin(rest), emits_node: true }, None) };
     let captured: Captured = Captured::default();
     let node: SourceHandle<K> = if const { HAS_OUTPUTS } {
-        source_node::<K, chroma::Async, NamedOutputs, BodyAndValue<K>, _>(
+        source_node::<K, chroma::Async, NamedOutputs, AsyncBlock<K>, _>(
             site,
             &captured,
             own,
-            Some(code),
+            code(),
             options,
             default_comparator,
             outputs,
         )
     } else {
-        source_node::<K, chroma::Async, NoOutputs, BodyAndValue<K>, _>(
+        source_node::<K, chroma::Async, NoOutputs, AsyncBlock<K>, _>(
             site,
             &captured,
             own,
-            Some(code),
+            code(),
             options,
             default_comparator,
             outputs,
