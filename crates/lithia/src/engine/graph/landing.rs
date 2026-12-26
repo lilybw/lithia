@@ -38,12 +38,12 @@ pub(crate) struct Displaced<K: NodeValue> {
     pub(crate) previous: Option<Arc<K>>,
     /// The block of an async source a write took the place of, which never runs if it had not started (spec §7.3
     /// item 5).
-    pub(crate) overtaken_block: Option<CurrentBlock<K>>,
+    pub(crate) overtaken_block: CurrentBlock<K>,
 }
 
 impl<K: NodeValue> Default for Displaced<K> {
     fn default() -> Displaced<K> {
-        Displaced { discarded: None, previous: None, overtaken_block: None }
+        Displaced { discarded: None, previous: None, overtaken_block: CurrentBlock::default() }
     }
 }
 
@@ -56,7 +56,7 @@ impl<K: NodeValue> Displaced<K> {
         if let Some(old) = self.previous {
             crate::engine::lifetime::drops::drop_value(old, runtime);
         }
-        if let Some(code) = self.overtaken_block.and_then(CurrentBlock::stop) {
+        if let Some(code) = self.overtaken_block.stop() {
             crate::engine::lifetime::drops::drop_later(code, runtime);
         }
     }
@@ -165,9 +165,9 @@ pub(crate) fn land<K: NodeValue>(
         // `Pending` this clears, one after finds no block, or the next refresh's, whose `Pending` this leaves. A block
         // under way the writer stops once the write has landed (spec §7.3 item 5, §8).
         let mut in_place: Option<MutexGuard<'_, BlockAndComparator<K>>> = block.map(AsyncBlock::lock);
-        displaced.overtaken_block = in_place.as_mut().map(|held: &mut MutexGuard<'_, BlockAndComparator<K>>| {
-            held.replace(&node.scheduling().current_run, CurrentBlock::default())
-        });
+        if let Some(held) = in_place.as_mut() {
+            displaced.overtaken_block = held.replace(&node.scheduling().current_run, CurrentBlock::default());
+        }
         node.visible_state().succeed(phase::PENDING | phase::FAILED);
     }
     let stamp: Stamp = replace(cell, next, shared, displaced, || stamp_version(node, &changed));

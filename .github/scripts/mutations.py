@@ -289,18 +289,17 @@ MUTATIONS: list[Mutation] = [
     ),
     Mutation(
         "K9", "A write leaving the block it overtook before its start to run", "crates/lithia/src/engine/graph/landing.rs",
-        "            held.replace(&node.scheduling().current_run, CurrentBlock::default())\n",
+        "            displaced.overtaken_block = held.replace(&node.scheduling().current_run, CurrentBlock::default());\n",
         "            let _: &mut BlockAndComparator<K> = held;\n"
-        "            node.scheduling().current_run.advance(Ordering::SeqCst);\n"
-        "            CurrentBlock::default()\n",
+        "            node.scheduling().current_run.advance(Ordering::SeqCst);\n",
         "validation", "case_g",
     ),
     Mutation(
         "K20", "A write succeeding once it has let go of the block it replaced, so it clears the `Pending` of the block a "
         "refresh brought and a run started meanwhile (spec §7.3 item 5, §8)",
         "crates/lithia/src/engine/graph/landing.rs",
-        "        });\n        node.visible_state().succeed(phase::PENDING | phase::FAILED);\n",
-        "        });\n        drop(in_place);\n        node.visible_state().succeed(phase::PENDING | phase::FAILED);\n",
+        "        }\n        node.visible_state().succeed(phase::PENDING | phase::FAILED);\n",
+        "        }\n        drop(in_place);\n        node.visible_state().succeed(phase::PENDING | phase::FAILED);\n",
         "loom", "a_write_leaves_the_pending_of_the_block_that_came_after_it",
     ),
     Mutation(
@@ -1474,21 +1473,22 @@ MUTATIONS: list[Mutation] = [
         "E16", "A write letting go of its copy of a comparator under the write lock, the last one where a refresh has "
         "replaced it, so what its closure owns drops there (spec §10.3)",
         "crates/lithia/src/engine/protocol/write.rs",
-        "            self.land(current, &mut next, &mut equals, &mut displaced)\n",
+        "            self.land(current, &mut next, equals.as_ref(), &mut displaced)\n",
         "            let landed: Option<(Stamp, SubNodesChanged)> =\n"
-        "                self.land(current, &mut next, &mut equals, &mut displaced);\n"
+        "                self.land(current, &mut next, equals.as_ref(), &mut displaced);\n"
         "            drop(equals.take());\n"
         "            landed\n",
         "lib", "a_comparator_replaced_while_a_write_compares_drops_once_the_write_lock_is_released",
+        more=(("        let equals: Option<Equals<K>>;\n", "        let mut equals: Option<Equals<K>>;\n"),),
     ),
     Mutation(
         "E17", "A write giving up its value before the node's comparator has compared it, so one that panics drops the "
         "value under the write lock (spec §10.3)",
         "crates/lithia/src/engine/protocol/write.rs",
-        "                *equals = node.comparator();\n",
-        "                *equals = node.comparator();\n"
+        "                let comparison: Option<Comparison> = next.as_ref().map(|value: &K| -> Comparison {\n",
         "                let mut taken: Option<K> = next.take();\n"
-        "                let next: &mut Option<K> = &mut taken;\n",
+        "                let next: &mut Option<K> = &mut taken;\n"
+        "                let comparison: Option<Comparison> = next.as_ref().map(|value: &K| -> Comparison {\n",
         "lib", "a_comparator_replaced_while_a_write_compares_drops_once_the_write_lock_is_released",
     ),
     Mutation(

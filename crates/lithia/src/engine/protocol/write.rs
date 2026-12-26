@@ -78,7 +78,7 @@ impl<K: NodeValue> ValueLocation<K> {
         let _creations: ClosureCreations = ClosureCreations::new();
         let mut displaced: Displaced<K> = Displaced::default();
         // Its node's comparator, copied: the last copy where a refresh replaces it meanwhile, so it drops below too.
-        let mut equals: Option<Equals<K>> = None;
+        let equals: Option<Equals<K>>;
         // What the write lands, here until it does: a comparator that panics leaves it to drop with the lock released.
         let mut next: Option<K>;
         let change: Option<(Stamp, SubNodesChanged)> = {
@@ -95,7 +95,9 @@ impl<K: NodeValue> ValueLocation<K> {
             } else {
                 compute(&current)
             });
-            self.land(current, &mut next, &mut equals, &mut displaced)
+            // Copied after `compute`: an `update` closure may itself make a refresh.
+            equals = self.comparator();
+            self.land(current, &mut next, equals.as_ref(), &mut displaced)
         };
         if let Some(equals) = equals {
             equals.release(self.as_node().identity().runtime());
@@ -107,22 +109,21 @@ impl<K: NodeValue> ValueLocation<K> {
         Ok(())
     }
 
-    /// Lands `next`, taken once compared, over `current` in the node's own value unless its comparator, copied to
-    /// `equals`, finds them equal, or in the output's cell; the change's stamp and the sub-nodes it changed, if any.
+    /// Lands `next`, taken once compared, over `current` in the node's own value unless `equals` finds them equal, or in
+    /// the output's cell; the change's stamp and the sub-nodes it changed, if any.
     fn land(
         &self,
         current: Ref<K>,
         next: &mut Option<K>,
-        equals: &mut Option<Equals<K>>,
+        equals: Option<&Equals<K>>,
         displaced: &mut Displaced<K>,
     ) -> Option<(Stamp, SubNodesChanged)> {
         // Under the write lock, stamped before any reader can see it (spec §11.4 step 5).
         match self {
             ValueLocation::Node(node) => {
-                // The comparator's operand; the comparison lets go of it, so the landing may reuse its allocation.
-                *equals = node.comparator();
+                // `current` is the comparator's operand; the comparison lets go of it, so the landing may reuse it.
                 let comparison: Option<Comparison> = next.as_ref().map(|value: &K| -> Comparison {
-                    compare(node.as_node(), node.value(), Some(current), value, equals.as_ref())
+                    compare(node.as_node(), node.value(), Some(current), value, equals)
                 });
                 next.take().zip(comparison).and_then(|(value, comparison): (K, Comparison)| {
                     let origin: CommitOrigin<'_, K> = CommitOrigin::Write(node.async_block());
