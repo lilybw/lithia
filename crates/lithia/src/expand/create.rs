@@ -36,7 +36,7 @@ use crate::engine::graph::visible_state::VisibleState;
 use crate::engine::lifetime::handles::{HandleAnchoring, SharedLease};
 use crate::engine::lifetime::support;
 use crate::engine::protocol::batch;
-use crate::engine::protocol::reclaim::{keep_lineage, mark_decided, refresh, unclaim};
+use crate::engine::protocol::reclaim::{holds_creations, keep_lineage, mark_decided, refresh, unclaim};
 use crate::engine::run::control::RunControl;
 use crate::engine::sync::{Mutex, MutexGuard};
 use crate::expand::capture::Captured;
@@ -155,7 +155,9 @@ where
     let id: NodeId = ids::next_node_id();
     let lineage: Option<Arc<Lineage>> = lineage_for(run.as_ref(), creator_node.as_ref(), site, key.as_ref());
     let writer: WriterId = lineage.as_ref().map_or(WriterId::node(id), |lineage: &Arc<Lineage>| lineage.id);
-    let closed: bool = creator_node.as_ref().is_some_and(|c: &NodeRef| c.scheduling().lock().disposed);
+    let closed: bool = creator_node
+        .as_ref()
+        .is_some_and(|creator: &NodeRef| !holds_creations(creator.as_node(), &creator.scheduling().lock()));
     let held: bool = creator_node.is_some() && !closed;
     let top_level: bool = run.is_none();
     let supportable: bool = top_level && !parents.is_empty() && has_body;
@@ -287,14 +289,15 @@ fn lineage_for(
 }
 
 /// Joins a node its creator's run created to the run's generation, or its keyed set, under the creator's lock, with
-/// its creation edge unless the creator is closed; a key the run created twice is reported (spec §7.2, §10.1).
+/// its creation edge unless the creator holds no creations of it any more; a key the run created twice is reported (spec §7.2, §10.1).
 fn join_creator(node: &NodeRef, creator: &NodeRef, keyed: bool, site: &'static Site) {
     let mut guard: SchedulingLockGuard<'_> = creator.scheduling().lock();
-    if !guard.disposed {
+    let held: bool = holds_creations(creator.as_node(), &guard);
+    if held {
         let _: Option<WeakNodeRef> = node.lifetime().hold_in(Some(Arc::downgrade(creator)));
         support::edges::count_creation_edge(node.lifetime(), creator.lifetime());
     }
-    let alike: Vec<NodeRef> = guard.note_created(node, keyed);
+    let alike: Vec<NodeRef> = guard.note_created(node, keyed, held);
     drop(guard);
     if is_duplicate(node, &alike) {
         crate::engine::diag::duplicate_key(site);

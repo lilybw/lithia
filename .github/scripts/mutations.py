@@ -1967,6 +1967,15 @@ MUTATIONS: list[Mutation] = [
         "edge", "a_load_handed_over_by_a_loads_code_shows_pending",
     ),
     Mutation(
+        "L36", "What a load's code creates held by its node's newest run, though a newer one has started since the run "
+        "that handed the load over (spec §10.1)",
+        "crates/lithia/src/engine/protocol/reclaim.rs",
+        "    !sched.disposed && context::run_of_a_load().is_none_or(is_last)\n",
+        "    let _ = is_last;\n"
+        "    !sched.disposed\n",
+        "edge", "what_a_load_creates_once_a_newer_run_has_started_belongs_to_no_run",
+    ),
+    Mutation(
         "O7", "An emit landing in whatever body is polled, not refused where another body, or a later run, carried it "
         "off (spec §3.6)",
         "crates/lithia/src/engine/run/emit.rs",

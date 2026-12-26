@@ -8,7 +8,7 @@ use std::cell::{Cell, RefCell, RefMut};
 use std::marker::PhantomData;
 use std::sync::Arc;
 
-use crate::engine::graph::ids::NodeId;
+use crate::engine::graph::ids::{NodeId, RunId};
 use crate::engine::graph::scope::{self, Scope};
 use crate::engine::protocol::batch::Batch;
 use crate::engine::run::control::RunControl;
@@ -149,6 +149,14 @@ pub(crate) fn with_here<R>(f: impl FnOnce(ThreadContext<'_>) -> R) -> R {
 /// The run that creates here: the one being polled, or the one whose blocking work this is.
 pub(crate) fn creating_run() -> Option<Arc<RunControl>> {
     with_here(|here: ThreadContext<'_>| here.run().cloned())
+}
+
+/// The run that handed over the load whose code runs here, if a load's does.
+pub(crate) fn run_of_a_load() -> Option<RunId> {
+    with_frame(|frame: Option<&Frame>| match frame.map(|frame: &Frame| &frame.target) {
+        Some(BatchTarget::Load(origin)) => origin.run.as_ref().map(|run: &Arc<RunControl>| run.id()),
+        _ => None,
+    })
 }
 
 /// The run that creates here, if any, and the scope a creation joins, read in one lookup (spec §11.3).

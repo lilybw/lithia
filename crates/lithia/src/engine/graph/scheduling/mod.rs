@@ -410,11 +410,11 @@ impl SchedulingState {
         (self.release_all(out), linked)
     }
 
-    /// Records a node created by this node's run in its generation, or, keyed, in its keyed set;
+    /// Records a node created by this node's run in its generation, or, keyed, in its keyed set, if it is `held` there;
     /// returns the keyed nodes created before whose key hashes alike, to check for a duplicate.
-    pub(crate) fn note_created(&mut self, node: &NodeRef, keyed: bool) -> Vec<NodeRef> {
+    pub(crate) fn note_created(&mut self, node: &NodeRef, keyed: bool, held: bool) -> Vec<NodeRef> {
         crate::testing::trace::note_created(&mut self.trace, node);
-        if self.disposed {
+        if !held {
             return Vec::new();
         }
         if keyed {

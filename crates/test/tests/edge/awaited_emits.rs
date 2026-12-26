@@ -1094,3 +1094,46 @@ async fn a_load_handed_over_by_a_loads_code_shows_pending() {
     opens.notify_one();
     until(|| (*page.x.get(), state(&page.x)) == (2, State::Ready)).await;
 }
+
+/// A node a load's code creates is the run's that handed the load over, while no newer run has started; once one has, a
+/// handle alone holds it, as a node whose creator was disposed (spec §10.1, Generations).
+#[lithia::test]
+async fn what_a_load_creates_once_a_newer_run_has_started_belongs_to_no_run() {
+    let (a, probe): (SourceHandle<usize>, SourceHandle<u32>) = (node!(1), node!(0));
+    let hits: Arc<AtomicU32> = Arc::default();
+    let counts: Arc<AtomicU32> = hits.clone();
+    let gates: Arc<[Notify; 4]> = Arc::default();
+    let opens: Arc<[Notify; 4]> = gates.clone();
+    let b: DerivedHandle<usize> = node!(|a| {
+        let (n, gates, counts): (usize, Arc<[Notify; 4]>, Arc<AtomicU32>) = (*a.get(), gates.clone(), counts.clone());
+        let probe: SourceHandle<u32> = probe.clone();
+        emit {
+            node: async move {
+                gates[n].notified().await;
+                node!(|probe| {
+                    let _: u32 = *probe.get();
+                    counts.fetch_add(1, Ordering::SeqCst);
+                });
+                n
+            },
+        };
+    });
+    lithia::flush().await;
+    // The second run's load is let land, as it took over from the first's; the third's waits for it.
+    for n in [2, 3] {
+        a.set(n);
+        lithia::flush().await;
+    }
+    opens[2].notify_one();
+    until(|| *b.get() == 2).await;
+    probe.set(1);
+    settled(&probe).await;
+    assert_eq!(hits.load(Ordering::SeqCst), 0, "created for a run that is over");
+    opens[3].notify_one();
+    until(|| *b.get() == 3).await;
+    settled(&a).await;
+    assert_eq!(hits.load(Ordering::SeqCst), 1, "the last run's");
+    probe.set(2);
+    settled(&probe).await;
+    assert_eq!(hits.load(Ordering::SeqCst), 2);
+}

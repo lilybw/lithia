@@ -6,17 +6,19 @@
 
 use std::any::TypeId;
 use std::sync::Arc;
+use std::sync::atomic::Ordering;
 
 use crate::NodeValue;
 use crate::api::options::{Equals, Policies};
 use crate::engine::context;
 use crate::engine::graph::async_block::{AsyncBlock, BlockCode, CurrentBlock};
+use crate::engine::graph::ids::RunId;
 use crate::engine::graph::keyed::{CapturedComparisonInputs, KeyDetector, has_key};
 use crate::engine::graph::load::DroppedLoads;
 use crate::engine::graph::node::{AnyNode, NodeRef, TypedNodeRef};
 use crate::engine::graph::parts::{BodyPart, Edge, KeyAndCapturedInputs, ReplacedCode};
 use crate::engine::graph::place::ValueLocation;
-use crate::engine::graph::scheduling::{CreatorState, SchedulingLockGuard};
+use crate::engine::graph::scheduling::{CreatorState, SchedulingLockGuard, SchedulingState};
 use crate::engine::lifetime::{drops, support};
 use crate::engine::protocol::{after_unlock, batch, lifecycle};
 use crate::engine::run::control::RunControl;
@@ -26,6 +28,13 @@ use crate::engine::run::load::UnstartedLoad;
 pub(crate) fn creator() -> Option<NodeRef> {
     let run: Arc<RunControl> = context::creating_run()?;
     run.node.upgrade()
+}
+
+/// Whether `creator`, whose scheduling state `sched` is locked, holds what is created here: it is not disposed and, in a
+/// load's code, no run of it has started since the one that handed the load over (spec §10.1, Generations).
+pub(crate) fn holds_creations(creator: &dyn AnyNode, sched: &SchedulingState) -> bool {
+    let is_last = |run: RunId| -> bool { creator.scheduling().current_run.load(Ordering::SeqCst) == run };
+    !sched.disposed && context::run_of_a_load().is_none_or(is_last)
 }
 
 /// Reclaims the creator's held-over node with this key, site, value type, policies and edges into the current
@@ -44,7 +53,7 @@ pub(crate) fn reclaim(key: KeyDetector<'_>, value_type: TypeId, shape: &Policies
     loop {
         let (candidates, created): (Vec<NodeRef>, Vec<NodeRef>) = {
             let guard: SchedulingLockGuard<'_> = creator.scheduling().lock();
-            if guard.disposed {
+            if !holds_creations(creator.as_node(), &guard) {
                 return None;
             }
             match guard.creations.as_deref() {
@@ -61,7 +70,7 @@ pub(crate) fn reclaim(key: KeyDetector<'_>, value_type: TypeId, shape: &Policies
             None => None,
             Some(node) => {
                 let mut guard: SchedulingLockGuard<'_> = creator.scheduling().lock();
-                if guard.disposed {
+                if !holds_creations(creator.as_node(), &guard) {
                     return None;
                 }
                 // A candidate gone meanwhile is looked for again.
