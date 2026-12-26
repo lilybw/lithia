@@ -46,6 +46,17 @@ pub(crate) struct Lifetime {
     pub(crate) undecided: AtomicBool,
 }
 
+/// What an output counts of its own towards the lives of its readers; the output lives with its host-node (spec §10.2).
+#[derive(Default)]
+pub(crate) struct OutputLifetime {
+    /// Outside handles that anchor the host-node through this output.
+    pub(crate) anchors: AtomicUsize,
+    /// Set by `.scoped()`: its readers stop once no outside handle holds it.
+    pub(crate) scoped: AtomicBool,
+    /// Whether it blocks its readers, scoped with no outside handle; changed under the host-node's scheduling lock.
+    pub(crate) blocks: AtomicBool,
+}
+
 /// What a node created in a run keeps of its creation, inline in every node (spec §7.2, §7.4, §10.1).
 pub(crate) struct CreatedInRun {
     /// The node whose run created it.

@@ -192,6 +192,15 @@ impl SchedulingState {
         self.subscribers.reading(changed)
     }
 
+    /// The live readers of the output at `output`, once per edge.
+    pub(crate) fn readers_of_output(&mut self, output: u32) -> Vec<NodeRef> {
+        self.readers(&SubNodesChanged::Every)
+            .into_iter()
+            .filter(|(_, sub_node): &(NodeRef, SubNode)| sub_node.output() == Some(output))
+            .map(|(reader, _): (NodeRef, SubNode)| reader)
+            .collect()
+    }
+
     /// Whether any node subscribes to this one.
     pub(crate) fn has_subscribers(&self) -> bool {
         !self.subscribers.is_empty()

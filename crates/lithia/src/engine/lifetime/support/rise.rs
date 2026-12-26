@@ -188,8 +188,3 @@ pub(super) fn wait_flagged() -> bool {
     }
     !flagged.is_empty()
 }
-
-/// Counts `count` more anchors on `node` as a block's lease ends.
-pub(crate) fn add_lease_anchors(lifetime: &Lifetime, count: usize, node: impl FnOnce() -> NodeRef) {
-    add_anchors(lifetime, count, node);
-}

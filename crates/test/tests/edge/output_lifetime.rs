@@ -1,15 +1,16 @@
 // SPDX-FileCopyrightText: 2026 lithia Authors
 // SPDX-License-Identifier: MPL-2.0
 
-//! `reflow` and `dispose` of one output: it alone reruns its readers or becomes a ghost, and its host-node and the
-//! other outputs go on (spec §3.7, §7.6, §10.4, §10.5).
+//! `reflow`, `dispose` and `scope` of one output: it alone reruns its readers, becomes a ghost or lets go of what
+//! depends on it, and its host-node and the other outputs go on (spec §3.7, §7.6, §10.2, §10.4, §10.5).
 
-use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use lithia::{DerivedHandle, Metadata, Readable, SourceHandle, State, node};
 use lithia_test::until;
+use tokio::sync::oneshot;
 
 use super::drops::Flags;
 
@@ -184,4 +185,116 @@ async fn an_effect_left_with_a_live_output_is_supported_through_it() {
     until(|| seen.load(Ordering::SeqCst) == 9).await;
     drop(host);
     assert_eq!(lithia::testing::live_nodes().await, 0, "the disposed output's edge still supports the effect");
+}
+
+/// What depends on a scoped output stops once nobody holds that output, whatever else it depends on; the host-node and
+/// the readers of its other outputs go on.
+#[lithia::test]
+async fn what_depends_on_a_scoped_output_stops_with_its_handles() {
+    let base: usize = lithia::testing::live_nodes().await;
+    let clock: SourceHandle<u32> = node!(0);
+    let host = node!((x: u32, y: u32) {});
+    let (x, y): (SourceHandle<u32>, SourceHandle<u32>) = (host.x.clone(), host.y.clone());
+    drop(host);
+    x.node.scope();
+    let (of_x, in_x): (Arc<AtomicU32>, Arc<AtomicU32>) = counter();
+    let (of_y, in_y): (Arc<AtomicU32>, Arc<AtomicU32>) = counter();
+    let _ = node!(|x, y, clock| in_x.store(*x.get() + *y.get() + *clock.get(), Ordering::SeqCst));
+    let _ = node!(|y| in_y.store(*y.get(), Ordering::SeqCst));
+    lithia::flush().await;
+    assert_eq!(lithia::testing::live_nodes().await, base + 4);
+    let another: SourceHandle<u32> = x.clone();
+    drop(x);
+    clock.set(1);
+    until(|| count(&of_x) == 1).await;
+    drop(another);
+    assert_eq!(lithia::testing::live_nodes().await, base + 3, "the effect outlived the scoped output's handles");
+    clock.set(2);
+    y.set(5);
+    until(|| count(&of_y) == 5).await;
+    assert_eq!(count(&of_x), 1);
+    drop((clock, y));
+    assert_eq!(lithia::testing::live_nodes().await, base, "the last output's handle held the host-node");
+}
+
+/// A scoped output held again, by a handle a body hands out, holds what depends on it as before.
+#[lithia::test]
+async fn a_scoped_output_that_is_held_again_holds_what_depends_on_it() {
+    let base: usize = lithia::testing::live_nodes().await;
+    let a: SourceHandle<u32> = node!(1);
+    let host = node!((x: u32, y: u32) {});
+    let (x, _y): (SourceHandle<u32>, SourceHandle<u32>) = (host.x.clone().scoped(), host.y.clone());
+    drop(host);
+    let (seen, sees): (Arc<AtomicU32>, Arc<AtomicU32>) = counter();
+    let d: DerivedHandle<()> = node!(|x| sees.store(*x.get(), Ordering::SeqCst));
+    let slot: Arc<Mutex<Option<SourceHandle<u32>>>> = Arc::default();
+    // Its body keeps `d` alive, and hands out `x` once `a` passes 1; scoped, it goes with its handle.
+    let w: DerivedHandle<()> = node!(|a| {
+        if *a.get() > 1 {
+            *slot.lock().unwrap() = Some(x.clone());
+        }
+        let _ = d.get();
+    })
+    .scoped();
+    lithia::flush().await;
+    drop((d, x)); // nothing holds `x` now, so support lets go of `d`
+    assert_eq!(lithia::testing::live_nodes().await, base + 4);
+    a.set(2); // `x` is held again
+    lithia::flush().await;
+    drop(w); // what kept `d` alive goes; support holds it again
+    assert_eq!(lithia::testing::live_nodes().await, base + 3);
+    let held: SourceHandle<u32> = slot.lock().unwrap().take().expect("handed out by the body");
+    held.set(3);
+    until(|| count(&seen) == 3).await;
+    drop(held);
+    assert_eq!(lithia::testing::live_nodes().await, base + 2);
+}
+
+/// A handle that outlives the `move` block it was moved into holds its scoped output from the block's end on.
+#[lithia::test]
+async fn a_handle_moved_out_of_a_finished_move_block_holds_a_scoped_output() {
+    let base: usize = lithia::testing::live_nodes().await;
+    let host = node!((x: u32, y: u32) {});
+    let (x, _y): (SourceHandle<u32>, SourceHandle<u32>) = (host.x.clone().scoped(), host.y.clone());
+    drop(host);
+    let (tx, rx): (oneshot::Sender<SourceHandle<u32>>, oneshot::Receiver<SourceHandle<u32>>) = oneshot::channel();
+    let block: SourceHandle<()> = node!(async move {
+        let _ = tx.send(x);
+    });
+    let back: SourceHandle<u32> = rx.await.unwrap();
+    lithia::testing::settled(&block).await;
+    let (seen, sees): (Arc<AtomicU32>, Arc<AtomicU32>) = counter();
+    let _ = node!(|back| sees.store(*back.get(), Ordering::SeqCst));
+    lithia::flush().await;
+    drop(back.clone()); // the effect falls if the output's count crosses zero; `back` keeps it above
+    back.set(5);
+    until(|| count(&seen) == 5).await;
+    drop((block, back));
+    assert_eq!(lithia::testing::live_nodes().await, base + 1);
+}
+
+/// A scoped output nobody holds is disposed by a body that captured it: what it held back, another output supports.
+#[lithia::test]
+async fn disposing_a_scoped_output_nobody_holds_lets_the_other_support_its_reader() {
+    let base: usize = lithia::testing::live_nodes().await;
+    let a: SourceHandle<u32> = node!(1);
+    let host = node!((x: u32, y: u32) {});
+    let (x, y): (SourceHandle<u32>, SourceHandle<u32>) = (host.x.clone().scoped(), host.y.clone());
+    drop(host);
+    let (seen, sees): (Arc<AtomicU32>, Arc<AtomicU32>) = counter();
+    let d: DerivedHandle<()> = node!(|x, y| sees.store(*y.get(), Ordering::SeqCst));
+    let w: DerivedHandle<()> = node!(|a| {
+        if *a.get() > 1 {
+            lithia::dispose(x);
+        }
+    });
+    lithia::flush().await;
+    drop(x);
+    a.set(2);
+    lithia::flush().await;
+    drop(d);
+    assert_eq!(lithia::testing::live_nodes().await, base + 4, "the ghost still holds the reader back");
+    y.set(9);
+    until(|| count(&seen) == 9).await;
+    drop(w);
 }

@@ -17,7 +17,7 @@ use crate::engine::graph::ids::NodeId;
 use crate::engine::graph::node::NodeRef;
 use crate::engine::graph::place::ValueLocation;
 use crate::engine::lifetime::handles::{
-    HandleAnchoring, count_dropped_handle, count_new_handle, record_field, take_moved,
+    HandleAnchoring, add_outside, count_dropped_handle, count_new_handle, record_field, take_moved,
 };
 use crate::{DisposedError, NodeValue, Ref, SetError, Site};
 
@@ -276,7 +276,7 @@ macro_rules! readable {
             #[allow(dead_code)]
             pub(crate) fn outside(node: &ValueLocation<K>) -> Self {
                 if PlainNode::<$ty<K>>::anchoring(node) {
-                    crate::engine::lifetime::support::rise::add_anchors(node.as_node().lifetime(), 1, || node.erased());
+                    add_outside(node, 1);
                 }
                 $ty { node: NodeOf { inner: PlainNode::new(node.clone(), HandleAnchoring::new(false)) } }
             }
@@ -659,9 +659,7 @@ impl<K: NodeValue> SourceHandle<K> {
     /// Write-only view of this node.
     #[must_use = "a setter dropped at once anchors and lets go of the node for nothing"]
     pub fn setter(&self) -> Setter<K> {
-        crate::engine::lifetime::support::rise::add_anchors(self.place().as_node().lifetime(), 1, || {
-            self.place().erased()
-        });
+        add_outside(self.place(), 1);
         Setter { place: self.place().clone(), count: HandleAnchoring::new(false) }
     }
 
@@ -671,8 +669,7 @@ impl<K: NodeValue> SourceHandle<K> {
     /// [spec §10.2]: https://lilybw.com/lithia/spec/#102-keeping-effects-alive-and-stopping-them-early
     #[must_use = "a scoped node lives only while its handles do; bind this one"]
     pub fn scoped(self) -> Self {
-        let erased: NodeRef = self.place().erased();
-        crate::engine::lifetime::support::edges::mark_scoped(&erased);
+        crate::engine::lifetime::support::edges::mark_scoped(&self.place().handle());
         self
     }
 }
@@ -690,8 +687,7 @@ impl<K: NodeValue> DerivedHandle<K> {
     /// [spec §10.2]: https://lilybw.com/lithia/spec/#102-keeping-effects-alive-and-stopping-them-early
     #[must_use = "a scoped node lives only while its handles do; bind this one"]
     pub fn scoped(self) -> Self {
-        let erased: NodeRef = self.place().erased();
-        crate::engine::lifetime::support::edges::mark_scoped(&erased);
+        crate::engine::lifetime::support::edges::mark_scoped(&self.place().handle());
         self
     }
 }

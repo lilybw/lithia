@@ -6,13 +6,11 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
-use crate::access::sub_nodes::SubNode;
 use crate::engine::context;
 use crate::engine::graph::ids::{NodeId, Stamp};
 use crate::engine::graph::node::{ChangeSender, NodeRef, Parents, WeakNodeRef};
 use crate::engine::graph::outputs::AnyOutput;
 use crate::engine::graph::scheduling::{LetGo, SchedulingLockGuard, SchedulingState};
-use crate::engine::graph::sub_nodes::SubNodesChanged;
 use crate::engine::graph::visible_state::phase;
 use crate::engine::lifetime::op::{self, Operation};
 use crate::engine::lifetime::support;
@@ -70,14 +68,9 @@ fn dispose_output(host: &NodeRef, index: u32) {
 fn close_output(host: &NodeRef, sched: &mut SchedulingState, index: u32) -> Vec<NodeRef> {
     // Before the counts change: a trial that read the edges and not yet the counts walks again.
     sched.lose_edges();
-    let readers: Vec<NodeRef> = sched
-        .readers(&SubNodesChanged::Every)
-        .into_iter()
-        .filter(|(_, sub_node): &(NodeRef, SubNode)| sub_node.output() == Some(index))
-        .map(|(reader, _): (NodeRef, SubNode)| reader)
-        .collect();
+    let readers: Vec<NodeRef> = sched.readers_of_output(index);
     for reader in &readers {
-        support::edges::output_edge_lost(host.as_node(), reader.lifetime());
+        support::edges::output_edge_lost(host.as_node(), index, reader.lifetime());
     }
     host.visible_state_of(Some(index)).transition(phase::GHOST, phase::PENDING);
     readers

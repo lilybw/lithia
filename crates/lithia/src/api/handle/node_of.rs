@@ -187,7 +187,7 @@ macro_rules! node_capabilities {
 
         impl<K: NodeValue> Scopable for PlainNode<$ty<K>> {
             fn __lithia_scope(&self) {
-                crate::engine::lifetime::support::edges::mark_scoped(&self.place.erased());
+                crate::engine::lifetime::support::edges::mark_scoped(&self.place.handle());
             }
         }
 

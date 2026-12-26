@@ -116,7 +116,11 @@ fn link_entries(node: &NodeRef, parents: &[&NodeRef]) -> bool {
                 let output_disposed: bool = parent.is_of_a_disposed_output(edge.sub_node);
                 all_closed &= parent_sched.disposed || output_disposed;
                 if !output_disposed {
-                    crate::engine::lifetime::support::edges::count_parent_edge(node.lifetime(), parent.lifetime());
+                    crate::engine::lifetime::support::edges::count_parent_edge(
+                        node.lifetime(),
+                        parent.as_node(),
+                        edge.sub_node.output(),
+                    );
                 }
             }
             // An uncounted obligation releases this node anyway; the write's wave is framed again.

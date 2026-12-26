@@ -25,7 +25,7 @@ use crate::engine::lifetime::support::flags::{
 };
 use crate::engine::lifetime::support::marks::{lift, lift_marks};
 use crate::engine::lifetime::support::rise::{
-    SEEN_INLINE, Seen, add_anchors, add_lease_anchors, flag_if_claimed, out_edges, wait_flagged,
+    SEEN_INLINE, Seen, add_anchors, flag_if_claimed, out_edges, wait_flagged,
 };
 use crate::engine::lifetime::support::trial::{ClaimResult, Member, Trial, claim, keep_reached, needs_trial, trials};
 use crate::engine::lifetime::support::{OWED_FALL, OWED_SETTLE, RISING};
@@ -95,7 +95,7 @@ fn a_new_edge_counts_what_its_parent_is_and_passes_on_its_marks() {
     for (parent_flags, edges, blocked, flags) in cases {
         reset(p.as_node(), parent_flags);
         reset(c.as_node(), 0);
-        count_parent_edge(c.lifetime(), p.lifetime());
+        count_parent_edge(c.lifetime(), p.as_node(), None);
         let counted: (i64, i64, u32) =
             (count(&c.lifetime().support_edges), count(&c.lifetime().blocking_parents), flags_of(c.lifetime()));
         assert_eq!(counted, (edges, blocked, flags), "a parent marked {parent_flags}");
@@ -708,16 +708,6 @@ fn a_cascade_mark_lifts_once_nothing_below_it_lags_or_is_marked() {
     assert!(lift(&w));
     before_w.restore(w.as_node());
     before_t.restore(t.as_node());
-}
-
-#[test]
-fn a_lease_ending_counts_its_anchors_like_any_other() {
-    let node: SourceHandle<u32> = source();
-    let n: NodeRef = node.node.erased();
-    let before: Counts = Counts::of(n.as_node());
-    add_lease_anchors(n.lifetime(), 3, || n.clone());
-    assert_eq!(n.lifetime().anchors.load(Ordering::SeqCst), before.anchors + 3);
-    before.restore(n.as_node());
 }
 
 #[test]

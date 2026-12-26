@@ -264,3 +264,71 @@ fn a_creation_races_the_disposal_of_an_output_it_depends_on() {
         });
     }
 }
+
+/// The last outside handle of a scoped output drops as a body that captured it makes a memo on it: whichever came
+/// first, support doesn't reach the memo, so it holds no effect that depends on it (spec §10.2).
+#[test]
+fn a_scoped_output_is_let_go_of_as_a_body_makes_a_memo_on_it() {
+    check(|| {
+        let scope: ModelScope = ModelScope::new();
+        let (x, y): (SourceHandle<u32>, SourceHandle<u32>) = scope.batch(|| {
+            let host = node!((x: u32, y: u32) {});
+            (host.x.clone(), host.y.clone())
+        });
+        x.node.scope();
+        let slot: Arc<loom::sync::Mutex<Option<DerivedHandle<u32>>>> = Arc::new(loom::sync::Mutex::new(None));
+        let made: Arc<loom::sync::Mutex<Option<DerivedHandle<u32>>>> = slot.clone();
+        let maker: DerivedHandle<()> = scope.batch(|| {
+            let x: SourceHandle<u32> = x.clone();
+            node!(|y| {
+                let _ = y.get();
+                *made.lock().unwrap() = Some(node!(|x| *x.get()));
+            })
+        });
+        let runs: loom::thread::JoinHandle<()> = worker(1);
+        drop(x);
+        runs.join().unwrap();
+        while model::run_one() {}
+        let memo: DerivedHandle<u32> = slot.lock().unwrap().take().expect("made by the body's run");
+        scope.batch(|| {
+            let _: DerivedHandle<u32> = node!(|memo| *memo.get());
+        });
+        drop(memo);
+        while model::run_one() {}
+        scope.flush();
+        assert_eq!(scope.live(), 3, "the effect outlived the handles of the scoped output its memo depends on");
+        drop(maker);
+    });
+}
+
+/// A body scopes an output it captured as the last outside handle of that output drops: what depends on it stops,
+/// whichever came first (spec §10.2).
+#[test]
+fn an_output_is_scoped_as_its_last_handle_drops() {
+    check(|| {
+        let scope: ModelScope = ModelScope::new();
+        let (x, y): (SourceHandle<u32>, SourceHandle<u32>) = scope.batch(|| {
+            let host = node!((x: u32, y: u32) {});
+            (host.x.clone(), host.y.clone())
+        });
+        scope.batch(|| {
+            let _: DerivedHandle<u32> = node!(|x| *x.get());
+        });
+        scope.flush();
+        while model::run_one() {}
+        let scopes: DerivedHandle<()> = scope.batch(|| {
+            let x: SourceHandle<u32> = x.clone();
+            node!(|y| {
+                let _ = y.get();
+                x.node.scope();
+            })
+        });
+        let runs: loom::thread::JoinHandle<()> = worker(1);
+        drop(x);
+        runs.join().unwrap();
+        while model::run_one() {}
+        scope.flush();
+        assert_eq!(scope.live(), 2, "the reader outlived the handles of the scoped output it depends on");
+        drop(scopes);
+    });
+}

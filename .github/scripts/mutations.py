@@ -2073,6 +2073,37 @@ MUTATIONS: list[Mutation] = [
         "edge", "a_reflow_of_an_output_reruns_its_readers_alone",
     ),
     Mutation(
+        "L49", "A node linked to a scoped output nobody holds without counting that the output holds it back, so support "
+        "reaches it (spec §10.2)",
+        "crates/lithia/src/engine/lifetime/support/edges.rs",
+        "    if output_blocks(parent, output) {\n",
+        "    if output_blocks(parent, output) && false {\n",
+        "loom", "a_scoped_output_is_let_go_of_as_a_body_makes_a_memo_on_it",
+    ),
+    Mutation(
+        "L50", "An output scoped after its last outside handle dropped, and nobody then settling what depends on it "
+        "(spec §10.2)",
+        "crates/lithia/src/engine/lifetime/support/edges.rs",
+        "            settle_scoped_output(handle);\n        }\n    }\n}\n",
+        "        }\n    }\n}\n",
+        "loom", "an_output_is_scoped_as_its_last_handle_drops",
+    ),
+    Mutation(
+        "L51", "A disposed output nobody held leaving its readers held back, so its host-node's other outputs don't "
+        "support them (spec §10.2, §10.4)",
+        "crates/lithia/src/engine/lifetime/support/edges.rs",
+        "    if output_blocks(node, Some(output)) {\n",
+        "    if output_blocks(node, Some(output)) && false {\n",
+        "edge", "disposing_a_scoped_output_nobody_holds_lets_the_other_support_its_reader",
+    ),
+    Mutation(
+        "L52", "The handles a finished `move` block handed out not counted as its scoped output's (spec §10.2)",
+        "crates/lithia/src/engine/lifetime/handles.rs",
+        "                add_outside(&held.handle, held.count);\n",
+        "                support::rise::add_anchors(held.handle.node.lifetime(), held.count, || held.handle.node.clone());\n",
+        "edge", "a_handle_moved_out_of_a_finished_move_block_holds_a_scoped_output",
+    ),
+    Mutation(
         "O7", "An emit landing in whatever body is polled, not refused where another body, or a later run, carried it "
         "off (spec §3.6)",
         "crates/lithia/src/engine/run/emit.rs",

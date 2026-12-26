@@ -14,6 +14,7 @@ use crate::api::options::Equals;
 use crate::api::options::disposed::{self, Disposed};
 use crate::api::value::NodeValue;
 use crate::engine::graph::ids::{NodeId, RunId, Stamp};
+use crate::engine::graph::lifetime::OutputLifetime;
 use crate::engine::graph::node::ChangeSender;
 use crate::engine::graph::sub_nodes::SubNodeStamps;
 use crate::engine::graph::visible_state::VisibleState;
@@ -58,6 +59,7 @@ pub(crate) struct OutputCell<T: NodeValue> {
     pub(crate) site: &'static Site,
     /// What its readers see once it is disposed (spec §10.5).
     pub(crate) disposed: Disposed,
+    lifetime: OutputLifetime,
 }
 
 impl<T: NodeValue> OutputCell<T> {
@@ -80,6 +82,7 @@ impl<T: NodeValue> OutputCell<T> {
             id: crate::engine::graph::ids::next_node_id(),
             site,
             disposed,
+            lifetime: OutputLifetime::default(),
         }
     }
 
@@ -157,6 +160,8 @@ pub(crate) trait AnyOutput: Send + Sync + 'static {
     fn site(&self) -> &'static Site;
     /// What its readers see once it is disposed (spec §10.5).
     fn disposed(&self) -> Disposed;
+    /// Its outside handles, and whether it blocks its readers (spec §10.2).
+    fn lifetime(&self) -> &OutputLifetime;
     /// Ends the output's streams and drops its value off the protocol, at freeing, or at disposal as its `disposed` option
     /// says (spec §10.5).
     fn release(&self, freed: bool, runtime: Option<&Handle>);
@@ -220,6 +225,10 @@ impl<T: NodeValue> AnyOutput for OutputCell<T> {
 
     fn disposed(&self) -> Disposed {
         self.disposed
+    }
+
+    fn lifetime(&self) -> &OutputLifetime {
+        &self.lifetime
     }
 
     fn release(&self, freed: bool, runtime: Option<&Handle>) {
