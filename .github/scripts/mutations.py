@@ -250,6 +250,14 @@ MUTATIONS: list[Mutation] = [
         "lib", "a_cut_rerun_that_comes_once_its_block_was_replaced_starts_nothing_and_leaves_nothing",
     ),
     Mutation(
+        "K21", "A cut rerun seeded for a block that is either unstarted or the one refused, so the block a keyed refresh "
+        "brought leaves alone what an earlier one was refused for (spec §7.4, §8)",
+        "crates/lithia/src/engine/graph/async_block.rs",
+        "held.block.code.is_some() && current_run.load(Ordering::SeqCst) == refused;\n",
+        "held.block.code.is_some() || current_run.load(Ordering::SeqCst) == refused;\n",
+        "loom", "a_refresh_racing_the_cut_rerun_of_a_refused_block_brings_one_that_lands_with_its_writes",
+    ),
+    Mutation(
         "K16", "What a cut rerun was to leave alone kept when its node's parents fail it instead, and taken by the "
         "node's next run, whose writes there are lost (spec §7.4, §9.2)",
         "crates/lithia/src/engine/protocol/propagate.rs",

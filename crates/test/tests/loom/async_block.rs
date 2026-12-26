@@ -2,7 +2,8 @@
 // SPDX-License-Identifier: MPL-2.0
 
 //! One async source block met by all that moves it: a write to its node, a keyed refresh that brings the next block, its
-//! start, and the cut rerun of a block refused by the writer check (spec §7.3 items 4 and 5, §7.4, §8).
+//! start, and the cut rerun of a block refused by the writer check (spec §7.3 items 4 and 5, §7.4, §8). Disposal and a
+//! block that panics are not in these models.
 
 use super::*;
 use std::sync::Mutex as StdMutex;
