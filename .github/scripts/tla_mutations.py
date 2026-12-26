@@ -21,7 +21,7 @@ tables, L1-L9 the three tables of Lifetimes, S46-S59 and L10-L20 the tables of r
 none of those names (no S56: it duplicated S42), S60-S63 the outputs table, S64-S70 the ParentFilter
 table, S71 the self-reflow table, S72 the seed-hold table, S73 the stamped-apart table, S74-S81 the
 flicker-suppression table, L21-L22 the TrustStarts table, L23-L31 the counted-support table (no L24 or
-L25: the fall's help they undid is gone), L32-L35 the cascade mark's and S82-S86 the emitters table.
+L25: the fall's help they undid is gone), L32-L35 the cascade mark's, S82-S86 the emitters table and S90-S92 the stopped-runs table.
 """
 
 from __future__ import annotations
@@ -294,24 +294,24 @@ MUTATIONS: list[SpecMutation] = [
     ),
     SpecMutation(
         "S38", "The same, but no change at all reaches a sub-node reader", "Scheduling.tla",
-        r"IF ~brings /\ nw <= ranAt[c] THEN 0 ELSE Min(nw, ca)", r"IF TRUE THEN 0 ELSE Min(nw, ca)",
+        r"IF ~brings /\ nw <= RanAt(c) THEN 0 ELSE Min(nw, ca)", r"IF TRUE THEN 0 ELSE Min(nw, ca)",
         "MCSubNodesDerived", "AbsorbedReleased",
     ),
     SpecMutation(
         "S39", "The same", "Scheduling.tla",
-        r"IF ~brings /\ nw <= ranAt[c] THEN 0 ELSE Min(nw, ca)", r"IF TRUE THEN 0 ELSE Min(nw, ca)",
+        r"IF ~brings /\ nw <= RanAt(c) THEN 0 ELSE Min(nw, ca)", r"IF TRUE THEN 0 ELSE Min(nw, ca)",
         "MCSubNodes", "AbsorbedReleased",
     ),
     SpecMutation(
         "S40", "Recovery compares the stamps of the sub-nodes read", "Scheduling.tla",
-        r"force == s.bp /\ \E q \in Parents[n] : SeenVer(n, q) > ranAt[n]",
-        r"force == s.bp /\ \E q \in Parents[n] : version[q] > ranAt[n]",
+        r"force == s.bp /\ (s.st \/ \E q \in Parents[n] : SeenVer(n, q) > ranAt[n])",
+        r"force == s.bp /\ (s.st \/ \E q \in Parents[n] : version[q] > ranAt[n])",
         "MCSubNodesRecover", "SubNodesPrecise",
     ),
     SpecMutation(
         "S41", "A release hands none only if the read sub-nodes' change is older than its own, as well as seen",
         "Scheduling.tla",
-        r"IF ~brings /\ nw <= ranAt[c] THEN 0", r"IF nw <= ranAt[c] THEN 0",
+        r"IF ~brings /\ nw <= RanAt(c) THEN 0", r"IF nw <= RanAt(c) THEN 0",
         "MCSubNodesAsync", "AbsorbedReleased",
     ),
     SpecMutation(
@@ -630,6 +630,22 @@ MUTATIONS: list[SpecMutation] = [
         "S89", "A run superseded in its first poll shows nothing as that suspends", "Scheduling.tla",
         r'IF r.on /\ ~r.restart /\ ~r.cx /\ loc[p].out = "susp" THEN', r'IF r.on /\ loc[p].out = "susp" THEN',
         "MCFlickerPassing", "PassingShowsNothing",
+    ),
+    SpecMutation(
+        "S90", "A run a parent's failure stops is no last run of its node", "Scheduling.tla",
+        r"force == s.bp /\ (s.st \/ \E q \in Parents[n] : SeenVer(n, q) > ranAt[n])",
+        r"force == s.bp /\ \E q \in Parents[n] : SeenVer(n, q) > ranAt[n]",
+        "MCRecoverStopped", "StoppedRunsRerun",
+    ),
+    SpecMutation(
+        "S91", "A reflow or a forced rerun a parent's failure prevents is owed", "Scheduling.tla",
+        r"!.st = @ \/ s.run.on \/ Outlasts(en) \/", r"!.st = @ \/ s.run.on \/",
+        "MCRecoverPrevented", "ReflowRan",
+    ),
+    SpecMutation(
+        "S92", "So is one a start prevents", "Scheduling.tla",
+        r"\/ \E e \in take : Outlasts(s.ent[e]))", r"\/ FALSE)",
+        "MCRecoverPrevented", "ReflowRan",
     ),
     SpecMutation(
         "L10", "A rise walks from its node when support has let go of a node alive", "Lifetimes.tla",

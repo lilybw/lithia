@@ -580,7 +580,7 @@ fn an_entry_due_only_for_a_reflow_has_no_newer_change() {
     let (older, newer): (Stamp, Stamp) =
         (crate::engine::graph::ids::next_stamp(), crate::engine::graph::ids::next_stamp());
     assert!(older < newer);
-    let cases: [(RunReason, Stamp, Stamp, bool); 9] = [
+    let cases: [(RunReason, Stamp, Stamp, bool); 10] = [
         (RunReason::REFLOW, older, older, true),
         (RunReason::REFLOW, older, newer, true),
         (RunReason::REFLOW, newer, older, false),
@@ -588,6 +588,7 @@ fn an_entry_due_only_for_a_reflow_has_no_newer_change() {
         (RunReason::REFLOW | RunReason::FIRST, older, newer, false),
         (RunReason::REFLOW | RunReason::FORCE, older, newer, false),
         (RunReason::FIRST | RunReason::FORCE, older, newer, false),
+        (RunReason::REFLOW | RunReason::CUT_RERUN, older, newer, false),
         (RunReason::RUNNABLE, older, newer, false),
         (RunReason::empty(), older, newer, false),
     ];

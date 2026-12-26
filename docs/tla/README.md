@@ -57,7 +57,9 @@ figures it then prints for `--record`; a TLC that stops early fails, with its ex
   `MCSelfReflow…` models have a node among its own `Targets`;
 - panics and resilience: only the current run fails its node, a child fails through its parents when
   its resilience gives way, when its entry becomes ready or its run would start, and recovers (rerun or
-  restored) once they no longer fail it;
+  restored) once they no longer fail it; a run the failure stops, or a reflow or forced rerun it prevents, is
+  owed: the node reruns once they recover, as it does if the failure found it failed by itself. A cut writer's
+  rerun is no forced rerun in this sense;
 - `batches: WHOLE`: a node defers its run while another of its entries waits, up to a bound;
 - creator order: a created node waits, registered with its creator, while the creator may still
   replace it, and is woken when the creator settles, starts or ends a run;
@@ -247,6 +249,7 @@ reaches, at the same depth, every state the unmerged row reached or its twin, an
 | `AbsorbedReleased` | Without writes from bodies or resilience, once a root window's subtree has no open work (its writer's `flush` returns), every child of a node it wrote or reflowed has released a run that started after it; and until another outside write is made or delivered, so is every node further down: below each node on the written node's chains of single synchronous parents whose value was published after its parent's change, which it may have read, each child has released a run started after that value (`ChangesSeen`); a node that may run with no change reaching it (created, keyed, reflowed, a survivor) carries nothing. A node reading only some sub-nodes of a parent is reached only by a change of a sub-node it reads. With `Landing`, a value published after its parent's value became readable carries it, and a write landed but not stamped counts as a later write. |
 | `NoGlitch` | Without writes from bodies, no run serving a propagation window publishes its first item after a run of one of its children took that window: judged by values, as `CutOff` needs, since a wave framed again releases stamps already published. With `CutOff` off, the earlier form: no run starts on an entry while a parent still owes the window. |
 | `ResilienceConsistent` | When the scope's count is zero and no failure is still to be delivered, a node is failed through its parents exactly when its resilience gives way to their failures. |
+| `StoppedRunsRerun` | When the scope's count is zero, a node whose run a parent's failure stopped, or whose reflow or forced rerun it prevented, has run again, or is still failed through its parents. |
 | `WholeTogether` | A `batches: WHOLE` node's run, started below the bound, leaves no entry of it waiting. |
 | `CreatorFirst` | A created node's run never starts while its creator may still replace or keep it. |
 | `ReflowRan` | When the scope's count is zero, every reflowed node has run since its last reflow; a node's reflow of itself from its body asks no run of it. |
@@ -293,6 +296,8 @@ too. `CutsNeedCycles` runs on those and on every model with a body that writes o
 | `MCAbsorb` | Two writers, each writing one parent of a join: a run started for one write reads the other before that write's propagation window reaches it. | 11 989 |
 | `MCRecover` | An async node whose value changes and that may panic at any poll, under two writes: its child (`resilience: NONE`) fails while it is failed, and reruns once it recovers with a new value. | 117 693 |
 | `MCResilience` | The same with a grandchild under `resilience: PARTIAL` on both, and values that never change, so a recovered child is restored without a run. | 43 989 |
+| `MCRecoverStopped` | A node that may panic and its child (`resilience: NONE`), both synchronous, under two writes and a third the second defers: a failure can stop the child's run, which then reruns once the node recovers, though to an equal value. | 139 374 |
+| `MCRecoverPrevented` | The same nodes under a write, a reflow of the child and a write that waits for the reflow's window: the failure can prevent the reflow, in the child's decision or as its run would start, and the reflow is owed once the node recovers. | 16 623 |
 | `MCWhole` | A `batches: WHOLE` join of a source and an async node on it, under two writes: a propagation window that becomes ready while the other still waits is deferred, and the run takes both. | 580 831 |
 | `MCCreator` | A source read by a creator and by the node its run created, under two writes: the created node waits while its creator may still replace it. | 81 173 |
 | `MCCreatorFramed` | The same with the created node under `batches: WHOLE`, so the writes are framed: the creator's one-step end wakes the node it gated. | 97 563 |
@@ -665,6 +670,26 @@ was named beside the model the code ran). The frame rule is the one the
 | Only a batch's solo sources go unframed | `NoGlitch` | `MCCutMixed` | 2 803, 3 s |
 | A node its parents no longer fail is restored | `ResilienceConsistent` | `MCResilience` | 32 077, 16 s |
 | A settled propagation window starts its cut reruns | `ScopeConsistent` | `MCWriteBack`, `MCBinding`, `MCCutWriteBack` | 240, 306, 117; 1-2 s |
+
+A run a parent's failure stops counted as its node's last run (found on the models of outputs and loads,
+2026-12-26): a node whose parents then recovered unchanged was restored `Ready` with the value from before
+the change that run was for. A reflow or a forced rerun the failure prevented was lost the same way (found
+in review), though 7.2 makes both runnable whatever the stamps say. No model checked either: none recovered
+unchanged after a failure that stopped a run, or had a failure meet a reflow. The node now has no last run
+then, and `StoppedRunsRerun` and `ReflowRan` ask for another. Tests in
+`crates/validation/tests/validation/bt_resilience_recovers_by_state.rs` and beside `decide` and `start_run`,
+kept mutations P30-P36. Undoing each rule:
+
+| Undone | Fails | Model | States, time |
+| --- | --- | --- | --- |
+| A run a parent's failure stops is no last run of its node | `StoppedRunsRerun` | `MCRecoverStopped` | 126 153, 2 min |
+| A reflow or a forced rerun a parent's failure prevents is owed | `ReflowRan` | `MCRecoverPrevented` | 14 270, 13 s |
+| So is one a start prevents | `ReflowRan` | `MCRecoverPrevented` | 16 002, 14 s |
+
+The models check only the reflow half of the last two rules: no forced rerun meets a failure in them, and
+that half (a disposed parent, a keyed refresh, and what a cut rerun carries on) is checked by the Rust tests. So is a node that had
+failed by its own panic when its parents fail it: no model has a node that both panics and has parents that
+panic.
 
 Two rules first tried did not fail in 12 minutes: a replacement run's first item reaching propagation windows its
 predecessor released (`MCAsyncChain`, 256 000 states) and filtering every child of a node that
