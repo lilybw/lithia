@@ -34,12 +34,12 @@ use crate::engine::run::control::RunControl;
 use crate::engine::sync::MutexGuard;
 
 /// Starts a queued run, unless it must wait or nothing is left to run: takes over the runnable entries and the
-/// handover, and what it runs by `take_code`; returns tokens for the caller to close (spec §7.3 item 1).
-// `take_code` is `RunnableBody::start`: it enters `Pending`, and adds the windows whose writes a block leaves alone.
+/// handover, and starts its body by `start_body`; returns tokens for the caller to close (spec §7.3 item 1).
+// `start_body` is `RunnableBody::start`: it enters `Pending`, and gives the run's id and what a block leaves alone.
 pub(crate) fn start_run(
     node: &NodeRef,
     control: &Arc<RunControl>,
-    take_code: &mut dyn FnMut(&mut PropagationWindows) -> Option<RunId>,
+    start_body: &mut dyn FnMut() -> Option<(RunId, PropagationWindows)>,
     work: &mut AfterUnlock,
 ) -> PropagationWindowTokens {
     debug_assert!(work.is_drained(), "lithia: a step lent work another left undrained");
@@ -99,7 +99,8 @@ pub(crate) fn start_run(
                 // Decided before a parent failed: the node fails instead, as `decide` would now.
                 fail_by_parents(node.as_node(), sched, causes, work);
                 close_served(node, sched, served, work);
-            } else if let Some(id) = take_code(&mut suppress_from) {
+            } else if let Some((id, left_alone)) = start_body() {
+                suppress_from = left_alone;
                 sched.body_run_state().ran_at = ids::now();
                 sched.body_run_state().whole_deferred = 0;
                 control.set_id(id);
@@ -1292,12 +1293,11 @@ mod tests {
     /// The propagation windows the block of `node` leaves alone as it starts, for a block that has yet to.
     fn left_alone_by_the_next_start(node: &NodeRef) -> usize {
         let node: TypedNodeRef<u32> = typed(node).expect("a node of `u32`");
-        let mut left_alone: PropagationWindows = Vec::new();
         let started: Option<StartedRun<u32>> =
-            node.async_block().and_then(|block: &AsyncBlock<u32>| block.start(node.as_node(), &mut left_alone));
+            node.async_block().and_then(|block: &AsyncBlock<u32>| block.start(node.as_node()));
         let started: StartedRun<u32> = started.expect("a block that has yet to start");
         assert_eq!(started.id, node.as_node().scheduling().current_run.load(Ordering::SeqCst));
-        left_alone.len()
+        started.left_alone.len()
     }
 
     #[test]

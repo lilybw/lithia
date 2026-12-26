@@ -298,15 +298,17 @@ pub(super) fn adopt_into<K: NodeValue>(
 pub(crate) trait RunnableBody<K: NodeValue> {
     fn value_cell(&self) -> &ValueCell<K>;
     /// Starts a run of `node`, this body's, which enters `Pending`: what the run takes, or `None` if nothing is left to
-    /// run. What a block leaves alone goes to `left_alone` (spec §7.4).
-    fn start(&self, node: &dyn AnyNode, left_alone: &mut PropagationWindows) -> Option<StartedRun<K>>;
+    /// run.
+    fn start(&self, node: &dyn AnyNode) -> Option<StartedRun<K>>;
 }
 
-/// What a run takes of its node as it starts: its id, its code and the comparator its items are compared by.
+/// What a run takes of its node as it starts: its id, its code, the comparator its items are compared by, and the
+/// propagation windows whose writes by its node's lineage it leaves alone (spec §7.4).
 pub(crate) struct StartedRun<K: NodeValue> {
     pub(crate) id: RunId,
     pub(crate) code: StartedCode<K>,
     pub(crate) equals: Option<Equals<K>>,
+    pub(crate) left_alone: PropagationWindows,
 }
 
 /// The code of a started run: a copy of a derived node's, or an async source's block itself.
@@ -321,12 +323,12 @@ impl<K: NodeValue> RunnableBody<K> for BodyAndValue<K> {
         &self.value
     }
 
-    fn start(&self, node: &dyn AnyNode, _left_alone: &mut PropagationWindows) -> Option<StartedRun<K>> {
+    fn start(&self, node: &dyn AnyNode) -> Option<StartedRun<K>> {
         let held: MutexGuard<'_, BodyAndComparator<K>> = self.code.lock();
         let code: StartedCode<K> = StartedCode::Body(held.body.clone()?);
         node.visible_state().begin_run();
         let id: RunId = node.scheduling().current_run.advance(Ordering::SeqCst);
-        Some(StartedRun { id, code, equals: held.equals.clone() })
+        Some(StartedRun { id, code, equals: held.equals.clone(), left_alone: Vec::new() })
     }
 }
 

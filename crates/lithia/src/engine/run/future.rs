@@ -107,11 +107,11 @@ fn start<K: NodeValue, Body: RunnableBody<K> + ?Sized>(
     work: &mut AfterUnlock,
 ) -> (Option<StartedRun<K>>, PropagationWindowTokens) {
     let mut started: Option<StartedRun<K>> = None;
-    let mut take_code = |left_alone: &mut PropagationWindows| -> Option<RunId> {
-        started = body.start(node.as_node(), left_alone);
-        started.as_ref().map(|run: &StartedRun<K>| run.id)
+    let mut start_body = || -> Option<(RunId, PropagationWindows)> {
+        started = body.start(node.as_node());
+        started.as_mut().map(|run: &mut StartedRun<K>| (run.id, std::mem::take(&mut run.left_alone)))
     };
-    let closes: PropagationWindowTokens = protocol::lifecycle::start_run(node, control, &mut take_code, work);
+    let closes: PropagationWindowTokens = protocol::lifecycle::start_run(node, control, &mut start_body, work);
     (started, closes)
 }
 

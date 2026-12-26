@@ -124,15 +124,15 @@ impl<K: NodeValue> RunnableBody<K> for AsyncBlock<K> {
         &self.value
     }
 
-    fn start(&self, node: &dyn AnyNode, left_alone: &mut PropagationWindows) -> Option<StartedRun<K>> {
+    fn start(&self, node: &dyn AnyNode) -> Option<StartedRun<K>> {
         let mut held: MutexGuard<'_, BlockAndComparator<K>> = self.lock();
         let code: StartedCode<K> = StartedCode::Block(held.block.code.take()?);
         // `Pending` before a write or a refresh can replace the block: the write's success then clears it (spec §7.3
         // item 5).
         node.visible_state().begin_run();
-        left_alone.append(&mut held.block.left_alone);
+        let left_alone: PropagationWindows = std::mem::take(&mut held.block.left_alone);
         let id: RunId = node.scheduling().current_run.load(Ordering::SeqCst);
-        Some(StartedRun { id, code, equals: held.equals.clone() })
+        Some(StartedRun { id, code, equals: held.equals.clone(), left_alone })
     }
 }
 

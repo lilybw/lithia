@@ -544,12 +544,12 @@ MUTATIONS: list[Mutation] = [
         "write that stops it, and its end stabilizes `Ready` for no child",
         "crates/lithia/src/engine/graph/async_block.rs",
         "        node.visible_state().begin_run();\n"
-        "        left_alone.append(&mut held.block.left_alone);\n"
+        "        let left_alone: PropagationWindows = std::mem::take(&mut held.block.left_alone);\n"
         "        let id: RunId = node.scheduling().current_run.load(Ordering::SeqCst);\n"
-        "        Some(StartedRun { id, code, equals: held.equals.clone() })\n",
-        "        left_alone.append(&mut held.block.left_alone);\n"
+        "        Some(StartedRun { id, code, equals: held.equals.clone(), left_alone })\n",
+        "        let left_alone: PropagationWindows = std::mem::take(&mut held.block.left_alone);\n"
         "        let id: RunId = node.scheduling().current_run.load(Ordering::SeqCst);\n"
-        "        let started: StartedRun<K> = StartedRun { id, code, equals: held.equals.clone() };\n"
+        "        let started: StartedRun<K> = StartedRun { id, code, equals: held.equals.clone(), left_alone };\n"
         "        drop(held);\n"
         "        node.visible_state().begin_run();\n"
         "        Some(started)\n",

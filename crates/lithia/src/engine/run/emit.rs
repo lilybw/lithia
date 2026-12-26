@@ -202,10 +202,8 @@ pub(crate) fn emit(written_in: RunOfBody, own: Option<AnyValue>, mut emits: Emit
     }
 }
 
-/// Makes one write of `items` of `run` to `node`: `compare` runs their comparators and `land` lands them, both under
-/// the node's write lock and `land` with an async source's block held in place too. Neither runs once the run is no longer its node's
-/// current one, so a superseded run's items are discarded, and so are a block's that a keyed refresh replaced while
-/// they were compared; `None` then, with the items left to the caller (spec §7.3 item 4, §8).
+/// Compares `items` of `run`, then lands them, as one write under `node`'s write lock; `None`, landing nothing, if the
+/// run is superseded before or during the comparison, as by a keyed refresh of its block (spec §7.3 item 4, §8).
 fn write_items<Items, Compared, Landed>(
     node: &dyn AnyNode,
     run: &RunControl,
