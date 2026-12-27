@@ -27,10 +27,9 @@ on:
       mutants_re:
         description: "With mutants: only the mutants matching this regex"
         default: ""
-      loom:
-        description: "Only the loom models at bound 4"
-        type: boolean
-        default: false
+      only:
+        description: "Only the loom models at bound 4 (loom) or the stress runs (stress); empty runs every job"
+        default: ""
       mutant_shards:
         description: "Run the 16 cargo-mutants shards with every other job"
         type: boolean
@@ -51,7 +50,7 @@ env:
 jobs:
   miri-shards:
     name: miri shards
-    if: ${{ !inputs.tlc && !inputs.mutants && !inputs.loom }}
+    if: ${{ !inputs.tlc && !inputs.mutants && !inputs.only }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
     outputs:
@@ -108,7 +107,7 @@ jobs:
 
   loom-deep:
     name: loom bound 4 (fast path ${{ matrix.fast_path }}, part ${{ matrix.part }} of 4)
-    if: ${{ !inputs.tlc && !inputs.mutants }}
+    if: ${{ !inputs.tlc && !inputs.mutants && (!inputs.only || inputs.only == 'loom') }}
     strategy:
       fail-fast: false
       matrix:
@@ -145,7 +144,7 @@ jobs:
 
   stress:
     name: stress (${{ matrix.os }})
-    if: ${{ !inputs.tlc && !inputs.mutants && !inputs.loom }}
+    if: ${{ !inputs.tlc && !inputs.mutants && (!inputs.only || inputs.only == 'stress') }}
     strategy:
       fail-fast: false
       matrix:
@@ -180,7 +179,7 @@ jobs:
   # summary; compare.yml measures the README's badge the same way. Neither loom nor Miri runs here.
   coverage:
     name: coverage
-    if: ${{ !inputs.tlc && !inputs.mutants && !inputs.loom }}
+    if: ${{ !inputs.tlc && !inputs.mutants && !inputs.only }}
     runs-on: ubuntu-latest
     timeout-minutes: 90
     env:
@@ -216,7 +215,7 @@ jobs:
   # them to the pull request, whose run checks them before nightly takes the work.
   tla-models:
     name: tlc models
-    if: ${{ !inputs.tlc && !inputs.mutants && !inputs.loom && (github.event_name != 'push' || github.ref == 'refs/heads/nightly') }}
+    if: ${{ !inputs.tlc && !inputs.mutants && !inputs.only && (github.event_name != 'push' || github.ref == 'refs/heads/nightly') }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
     outputs:
@@ -253,7 +252,7 @@ jobs:
   # own model: a spec change that silently weakens a property shows up here.
   tla-mutations:
     name: tla mutations
-    if: ${{ !inputs.tlc && !inputs.mutants && !inputs.loom && (github.event_name != 'push' || github.ref == 'refs/heads/nightly') }}
+    if: ${{ !inputs.tlc && !inputs.mutants && !inputs.only && (github.event_name != 'push' || github.ref == 'refs/heads/nightly') }}
     runs-on: ubuntu-latest
     timeout-minutes: 120
     steps:
@@ -269,7 +268,7 @@ jobs:
 
   mutations:
     name: mutations
-    if: ${{ !inputs.tlc && !inputs.mutants && !inputs.loom }}
+    if: ${{ !inputs.tlc && !inputs.mutants && !inputs.only }}
     runs-on: ubuntu-latest
     timeout-minutes: 240
     steps:
@@ -294,7 +293,7 @@ jobs:
   # listed for review, not failed on: many are equivalent.
   cargo-mutants:
     name: cargo-mutants (shard ${{ matrix.shard }}/16)
-    if: ${{ (github.event_name == 'schedule' || inputs.mutant_shards) && !inputs.tlc && !inputs.mutants && !inputs.loom }}
+    if: ${{ (github.event_name == 'schedule' || inputs.mutant_shards) && !inputs.tlc && !inputs.mutants && !inputs.only }}
     strategy:
       fail-fast: false
       matrix:

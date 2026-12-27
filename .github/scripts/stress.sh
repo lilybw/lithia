@@ -13,6 +13,8 @@ debug_runs="${2:?debug runs}"
 single_runs="${3:?one-core runs}"
 out="${4:-target/stress}"
 mkdir -p "$out"
+# A test that runs away fails at 8 GB instead of taking the machine and every log with it (macOS has no such cap).
+memory_cap=$((8 * 1024 * 1024))
 # The test binaries run without cargo, so they get the environment .cargo/config.toml gives cargo test.
 export LITHIA_TEST_TIMEOUT_MS="${LITHIA_TEST_TIMEOUT_MS:-20000}" LITHIA_RERUN_RATE="${LITHIA_RERUN_RATE:-1000}"
 command -v jq > /dev/null || { echo "stress.sh needs jq" >&2; exit 2; }
@@ -36,7 +38,7 @@ stress() {
     while read -r name binary; do
         local ok=0 flaky=0
         for ((i = 1; i <= runs; i++)); do
-            if output="$($prefix "$binary" --quiet 2>&1 < /dev/null)"; then
+            if output="$(ulimit -v "$memory_cap" 2> /dev/null; $prefix "$binary" --quiet 2>&1 < /dev/null)"; then
                 ok=$((ok + 1))
             else
                 printf '%s\n' "$output" > "$out/fail-$mode-$name-$i.log"
