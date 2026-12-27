@@ -71,7 +71,7 @@ VARIABLES
     entries,    \* windows whose change has reached the node and no run has taken
     handed,     \* what a superseded run left its successor: whether there is one, and the windows
     rerun,      \* whether a run is due in a window of its own
-    parent,     \* how often the parents have changed, and whether they fail the node
+    parent,     \* how often the parents have changed, whether they fail the node, and whether that has yet to settle
     unfinished, \* whether the node has no last run: a parent's failure stopped it, or found something of it failed or
                 \* awaited
     stopped,    \* whether a write to a source node's own value has stopped its block
@@ -105,7 +105,7 @@ Init ==
     /\ standing = [n \in Names |-> [val |-> 0, phase |-> IF n = 0 THEN "ready" ELSE "pending"]]
     /\ loads = {} /\ host = Idle
     /\ entries = {1} /\ handed = NothingHanded /\ rerun = FALSE
-    /\ parent = [input |-> 1, failed |-> FALSE] /\ unfinished = FALSE /\ stopped = FALSE /\ refresh = "none"
+    /\ parent = [input |-> 1, failed |-> FALSE, settles |-> FALSE] /\ unfinished = FALSE /\ stopped = FALSE /\ refresh = "none"
     /\ writeLock = 0 /\ writer = {}
     /\ owed = {1} /\ waiting = {<<1, c>> : c \in Readers} /\ twice = FALSE
     /\ seen = [r \in Reads |-> IF r[3] = "value" THEN 0 ELSE "pending"]
@@ -215,6 +215,7 @@ StandingRecovers(s) == [n \in Names |-> IF out[n].phase # "host" THEN s[n]
                                         ELSE [s[n] EXCEPT !.phase = Restored(out[n]).phase]]
 
 (* The host-node's parents. *)
+FailedByParents == [HostFails(out) EXCEPT ![0] = [In(@, "parents") EXCEPT !.held = NoLoads]]
 Superseded(r) == IF r.stage = "none" THEN r ELSE [r EXCEPT !.cancelled = TRUE]
 
 \* A change is due at the node: it supersedes the run in flight, whose loads go on, or waits for a protected one, holding
@@ -222,7 +223,7 @@ Superseded(r) == IF r.stage = "none" THEN r ELSE [r EXCEPT !.cancelled = TRUE]
 ParentChanges ==
     /\ Derived /\ ~IsGhost(0) /\ left.changes > 0
     /\ left' = [left EXCEPT !.changes = @ - 1]
-    /\ parent' = [input |-> parent.input + 1, failed |-> FALSE]
+    /\ parent' = [parent EXCEPT !.input = @ + 1, !.failed = FALSE]
     /\ waiting' = waiting \cup Framed(Window, Names) /\ UNCHANGED twice
     /\ LET waits == InFlight /\ host.protected /\ ~host.cancelled IN
        /\ IF waits /\ ~host.first
@@ -231,18 +232,23 @@ ParentChanges ==
        /\ host' = IF waits THEN host ELSE Superseded(host)
     /\ UNCHANGED <<out, standing, loads, handed, unfinished, blockV, writeLock, writer, seen>>
 
-\* A parent fails the node, which stops its run, drops the load of its own value and settles the window (fail_by_parents).
+\* A parent fails the node, and with it the outputs that do not withstand that: what they await is dropped
+\* (fail_by_parents).
 ParentsFail ==
     /\ ParentFails /\ ~parent.failed /\ ~IsGhost(0) /\ left.changes > 0
     /\ left' = [left EXCEPT !.changes = @ - 1]
-    /\ parent' = [parent EXCEPT !.failed = TRUE]
-    /\ host' = Superseded(host)
-    /\ unfinished' = \/ unfinished \/ InFlight
+    /\ parent' = [parent EXCEPT !.failed = TRUE, !.settles = TRUE]
+    /\ unfinished' = \/ unfinished
                      \/ \E n \in {0} \cup FailWithHost : Awaits(out[n]) \/ out[n].phase = "failed"
-    /\ out' = Stabilized([HostFails(out) EXCEPT ![0] = [In(@, "parents") EXCEPT !.held = NoLoads]])
-    /\ standing' = StandingFails(standing) /\ loads' = HandedOn(loads, out')
-    /\ Deliver(Names)
-    /\ UNCHANGED <<dueV, blockV, writeLock, writer, seen>>
+    /\ out' = FailedByParents /\ standing' = StandingFails(standing) /\ loads' = HandedOn(loads, out')
+    /\ UNCHANGED <<host, dueV, blockV, writeLock, writer, windowV, seen>>
+\* In the same section of the scheduling lock, it stops its run and settles the window (decide). The write lock is not held,
+\* so what the run emits, or a load gives, may land between the two.
+ParentsSettle ==
+    /\ parent.settles /\ parent' = [parent EXCEPT !.settles = FALSE]
+    /\ host' = Superseded(host) /\ unfinished' = (unfinished \/ InFlight)
+    /\ out' = Stabilized(out) /\ Deliver(Names)
+    /\ UNCHANGED <<standing, loads, dueV, blockV, writeLock, writer, seen, left>>
 
 \* It fails it no more, and has not changed: the node is restored without a run, unless it has no last run (decide).
 ParentsRecover ==
@@ -270,11 +276,17 @@ Begun ==
         aged(x) == [x EXCEPT !.held = [@ EXCEPT !.by = earlier(@), !.waits = [@ EXCEPT !.by = earlier(@)]]]
     IN [n \in Names |-> IF n = 0 THEN [aged(out[0]) EXCEPT !.phase = "pending"]
                         ELSE [Restored(aged(out[n])) EXCEPT !.showable = @ /\ out[n].phase # "host"]]
-\* Takes over what is due (start_run).
+\* Takes over what is due (start_run). While its parents fail the node there is no run: what the one they stopped emitted
+\* as they failed it fails with the rest, in a window of its own if that one had released all of its.
 Start ==
     /\ ~InFlight /\ ~IsGhost(0) /\ (entries # {} \/ handed.on \/ rerun)
     /\ entries' = {} /\ handed' = NothingHanded /\ rerun' = FALSE
-    /\ IF parent.failed \/ stopped
+    /\ IF parent.failed
+       THEN /\ out' = Stabilized(FailedByParents) /\ standing' = StandingFails(standing) /\ loads' = HandedOn(loads, out')
+            /\ IF entries \cup handed.windows # {} THEN Release(entries \cup handed.windows)
+               ELSE Deliver({n \in Names : State(out'[n]) # State(out[n])})
+            /\ UNCHANGED <<host, unfinished>>
+       ELSE IF stopped
        THEN Release(entries \cup handed.windows) /\ UNCHANGED <<out, standing, loads, host, unfinished>>
        ELSE LET own == IF rerun THEN {Window} ELSE {}
                 begun == Begun IN
@@ -582,7 +594,7 @@ ReaderReleased(x) ==
 
 \* What lithia does without waiting for anything that is awaited.
 WithoutAwaiting ==
-    \/ Start \/ PollEnds \/ RunEnds \/ WriteDelivers \/ RefreshWrites \/ RefreshStarts
+    \/ ParentsSettle \/ Start \/ PollEnds \/ RunEnds \/ WriteDelivers \/ RefreshWrites \/ RefreshStarts
     \/ \E n \in Names : EmitValue(n) \/ EmitLoad(n) \/ EmitToGhost(n)
     \/ \E l \in loads : LoadLands(l) \/ LoadDelivers(l) \/ FirstPollEnds(l) \/ LoadEnds(l)
     \/ DeadGo
@@ -594,9 +606,17 @@ Outside ==
     \/ ParentChanges \/ ParentsFail \/ ParentsRecover \/ RefreshStops
     \/ \E n \in Names : Write(n) \/ LoadFromOutside(n) \/ Dispose(n)
 
+\* What takes no scheduling lock of the node, and so may come between its failure and what settles that.
+Meanwhile ==
+    \/ \E n \in Names : EmitValue(n) \/ EmitLoad(n) \/ EmitToGhost(n)
+    \/ \E l \in loads : \/ LoadResolves(l) \/ LoadLands(l) \/ LoadGives(l) \/ LoadEnds(l)
+                       \/ \E n \in Names : LoadGivesElsewhere(l, n)
+    \/ DeadGo
+    \/ \E x \in waiting : ReaderReleased(x)
+
 \* A window is open while the node or a load has yet to release its readers there.
 Open(w) == w \in owed \/ \E l \in loads : w \in l.serves
-Next == /\ Engine \/ Outside
+Next == /\ IF parent.settles THEN ParentsSettle \/ Meanwhile ELSE Engine \/ Outside
         /\ brings' = {b \in brings : Open(b[1])'} \cup {<<w, parent'.input>> : w \in owed' \ owed}
 DeadGoFirst == Dead # {} => loads' = loads \ Dead  \* an action constraint of every model
 Spec == Init /\ [][Next]_vars
@@ -663,6 +683,10 @@ Independent == [][\A n \in Names \ ({0} \cup FailWithHost) :
 \* One that does not withstand it fails in the step that its host-node does.
 FailsWithHost == [][\A n \in FailWithHost : ~IsGhost(n) /\ ~HostFailed /\ HostFailed' => State(out'[n]) = "failed"]_vars
 
+\* And it is left failed: nothing that a run emits as the parents of its node fail it outlasts that.
+StaysFailed == AtRestNow /\ parent.failed /\ ~IsGhost(0) /\ Elsewhere = {} =>
+    \A n \in {0} \cup FailWithHost : ~IsGhost(n) => State(out[n]) = "failed"
+
 \* Nor is it failed for ever by what the host-node has recovered from: what the body emits in every run is written again,
 \* as a load that the failure dropped leaves the host-node a run to make (decide).
 RecoversWithHost == AtRestNow /\ Derived /\ ~LoadPanics /\ ~HostFailed /\ ~IsGhost(0) =>
@@ -698,9 +722,10 @@ PendingHasCause == \A n \in Names : out[n].phase = "pending" =>
                 \/ entries # {} \/ handed.on \/ rerun \/ refresh # "none"
 PendingUntilFirst == ~Equal => \A n \in Names \ {0} : out[n].val = 0 => out[n].phase # "ready"
 
-\* The host-node awaits its body, whatever its outputs show meanwhile.
-HostAwaitsItsBody == host.stage \in {"polling", "suspended"} /\ ~host.cancelled /\ 0 \notin host.emitted =>
-    out[0].phase = "pending"
+\* The host-node awaits its body, whatever its outputs show meanwhile, unless its parents have just failed it.
+HostAwaitsItsBody ==
+    host.stage \in {"polling", "suspended"} /\ ~host.cancelled /\ ~parent.settles /\ 0 \notin host.emitted =>
+        out[0].phase = "pending"
 
 \* Nothing shows a node that awaits a load as Pending before the load's first poll has ended, as its value may be there
 \* at once (spec 7.6).
@@ -734,7 +759,7 @@ SettlesWithTheChange == [][\A b \in brings : Derived /\ ~Open(b[1])' =>
 \* No release is lost: with every window closed, each reader has read what stands, but for what is yet to be delivered.
 Undelivered == writer \cup host.changed
                \cup (UNION {With(l.n) \cup l.wrote : l \in {k \in loads : k.stage \in {"landed", "gave"}}})
-               \cup (IF refresh = "none" THEN {} ELSE Names)
+               \cup (IF refresh = "none" /\ ~parent.settles THEN {} ELSE Names)
 ReadersCurrent == owed = {} /\ waiting = {} =>
     \A r \in Reads : r[2] \notin Undelivered =>
         /\ seen[r] = Reading(r)

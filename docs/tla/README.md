@@ -1249,7 +1249,12 @@ Consequences of these rules that no property forbids:
 - a replaced block's load that lands stands until something emits that output again, though the new block has read a
   later input.
 
-A step is one lock section, with three simplifications. A reader compares what it reads with what it last read, where the
+A step is one lock section, but for a parent's failure: the engine fails the node and its outputs, stops its run and
+settles the window under one scheduling lock, while what the run emits, or a load gives, needs the write lock alone and
+may land in between. So the failure and what follows it are two steps (`ParentsFail`, `ParentsSettle`), with only such
+writes and readers between them. An output with `resilience: NONE` that the run emits there is `Ready` under a failed
+host-node until the run has ended, and then fails again; where that run had released its windows, a window of its own tells
+the readers of that output. There are three simplifications. A reader compares what it reads with what it last read, where the
 engine compares stamps; a window is framed in the step that opens it; and a change reaches the node as it is made:
 `Scheduling.tla` checks stamps, framing, the window tree and writer sets, and `FirstPolls.tla` a change that arrives after
 a run took it in. Numbers no longer referred to are used again, so histories that differ in numbers alone are one, and
@@ -1270,7 +1275,8 @@ entries its parents' changes open, the records of the run that takes them, and t
 change that a released run had read before it arrived joins the first polls still due, or a run that starts meanwhile, and
 the hand-over of a poll's loads counts as a first poll, so nothing settles between the two.
 
-Left out of all four: `reflow`; the error beside the state, and so the "parent disposed" of a disposal; what a load's
+Left out of all four: a load that lands, or an emit, between the failures of two states of one node, as a parent's
+failure takes them in turn; `reflow`; the error beside the state, and so the "parent disposed" of a disposal; what a load's
 code writes to other nodes or emits to the host-node's own value; a node's lifetime and with it the support an edge
 gives ([`Lifetimes.tla`](Lifetimes.tla)); and its runtime's shutdown, which fails what it drops as a panic does. No
 property looks for a `Pending` that passes unshown.
@@ -1280,6 +1286,7 @@ property looks for a `Pending` that passes unshown.
 | `AtRest` | With nothing left to do, every run and load has ended, every window is closed, and each node has the value and the state its latest write leaves it with, or is `Failed` with its host-node. |
 | `Independent` | A run's start, end and panic, a refresh, a write to the host-node, and its failures and disposal leave an output that withstands failures as it was, with its loads. |
 | `FailsWithHost` | An output with `resilience: NONE` fails in the step that its host-node does. |
+| `StaysFailed` | Such an output is failed at rest while the parents of its host-node fail that, whatever a run emitted as they did. |
 | `RecoversWithHost` | Such an output that every run emits is not failed once its host-node has come to rest unfailed. |
 | `PendingUntilFirst` | An output is never `Ready` without a value. |
 | `HostAwaitsItsBody` | The host-node is `Pending` while a body of it is under way that has not given it its value. |
@@ -1326,9 +1333,10 @@ property looks for a `Pending` that passes unshown.
 | `MCLoadsRefresh` | A keyed refresh while the block's run emits, and its loads, or a write, are on their way. | 447 334 |
 | `MCLoadsRefreshKept` | Keyed refreshes of blocks that may panic, while a load of a replaced one is on its way and the new one may emit nothing. | 286 856 |
 | `MCLoadsFail` | A body and loads that may panic, under a change of a parent. | 39 421 |
-| `MCLoadsWithstand` | An output that withstands the failures of its host-node, its body's panics and its parents' failures alike, under two changes. | 1 375 074 |
-| `MCLoadsFailWithHost` | The same with `resilience: NONE`. | 504 700 |
-| `MCLoadsParents` | A parent that changes, fails the node and recovers while an output with `resilience: NONE`, which every run emits, awaits its load. | 196 047 |
+| `MCLoadsWithstand` | An output that withstands the failures of its host-node, its body's panics and its parents' failures alike, under two changes. | 1 401 304 |
+| `MCLoadsFailWithHost` | The same with `resilience: NONE`. | 753 166 |
+| `MCLoadsFailWithHostLater` | The same as a body past its first poll emits a value while a parent of its node fails. | 111 336 |
+| `MCLoadsParents` | A parent that changes, fails the node and recovers while an output with `resilience: NONE`, which every run emits, awaits its load. | 296 515 |
 | `MCLoadsDispose` | One of two loaded outputs disposed of, or the host-node, which one of them fails with. | 4 974 |
 | `MCLoadsDisposeWrite` | A source node disposed of under `disposed: FAIL`, whose output with `resilience: NONE` is emitted, written and loaded meanwhile. | 58 287 |
 | `MCLoadsDisposeMask` | The same under `MASK` or `PEND`, where a panic of the body fails that output too. | 77 500 |
@@ -1424,6 +1432,8 @@ Undoing each rule (`tla_mutations.py`):
 | Nothing the code of a dropped load emits to another output lands (E73) | `MCLoadsElsewhereAgain` | `DroppedGivesNothing` |
 | nor what it emits once a write from outside dropped it (E74) | `MCLoadsElsewhereDrop` | `DroppedGivesNothing` |
 | The code of a load emits to other outputs only while its run is the last (E75) | `MCLoadsElsewhereRerun` | `SupersededDiscarded` |
+| What a run emits as a parent fails its node fails with the rest once the run has ended (E76) | `MCLoadsFailWithHost` | `StaysFailed` |
+| and its readers are told, though every window of that run has been released (E77) | `MCLoadsFailWithHostLater` | `ReadersCurrent` |
 
 ## Running
 
@@ -1474,7 +1484,7 @@ states each time. Most of these searches reach 5 to 40 thousand states in under 
 
 The tables' rules are kept as code in [`.github/scripts/tla_mutations.py`](../../.github/scripts/tla_mutations.py)
 (S1–S100 but S9, whose yield is gone, and S56, which went into S42 with `MCPortsTold`, L1–L35 but L24 and L25,
-A1–A7 and E1–E75: 121 of the 148 models have at least one),
+A1–A7 and E1–E77: 122 of the 149 models have at least one),
 which `extended.yml` runs against their own models; `tla_mutations.py --tier quick` runs each against
 the quick tier. On 2026-12-03 every one of the first 78 failed its own model by the property its row names, and the
 quick tier caught 70. Those include all it caught before the merged steps, and, through `Progress`, the

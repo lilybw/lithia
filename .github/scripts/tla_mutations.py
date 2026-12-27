@@ -15,7 +15,7 @@ at a time, and reports how many the tier catches; `--minutes` stops TLC after M.
 that should be caught is not caught by its own model. The jar is TLA_TOOLS, else target/tla2tools.jar,
 fetched if missing; TLC runs with one worker.
 
-A1-A7 are the AsyncBlock table and E1-E75 the table of OutputLoads, LoadProgress, LoadCycle and FirstPolls.
+A1-A7 are the AsyncBlock table and E1-E77 the table of OutputLoads, LoadProgress, LoadCycle and FirstPolls.
 
 IDs follow the tables: S1-S22 the 2026-12-01 table of Scheduling (which supersedes the two before
 it; no S9: the yield it undid is gone), S23-S31 the OneEnd and CutOff table, S32-S36 the absorbed-change table, S37-S45 the sub-node
@@ -997,8 +997,8 @@ MUTATIONS: list[SpecMutation] = [
     ),
     SpecMutation(
         "E20", "A parent's failure fails the outputs that do not withstand it", "OutputLoads.tla",
-        "out' = Stabilized([HostFails(out) EXCEPT",
-        "out' = Stabilized([out EXCEPT",
+        "FailedByParents == [HostFails(out) EXCEPT",
+        "FailedByParents == [out EXCEPT",
         "MCLoadsParents", "FailsWithHost",
     ),
     SpecMutation(
@@ -1349,6 +1349,18 @@ MUTATIONS: list[SpecMutation] = [
         r'OfTheLastRun(l) == out[l.n].held.by = "run" /\ ~host.cancelled /\ ~handed.on /\ ~stopped /\ ~IsGhost(0)',
         "OfTheLastRun(l) == TRUE",
         "MCLoadsElsewhereRerun", "SupersededDiscarded",
+    ),
+    SpecMutation(
+        "E76", "What a run emits as a parent fails its node fails with the rest once the run has ended", "OutputLoads.tla",
+        r"THEN /\ out' = Stabilized(FailedByParents) /\ standing' = StandingFails(standing)",
+        r"THEN /\ out' = out /\ standing' = standing",
+        "MCLoadsFailWithHost", "StaysFailed",
+    ),
+    SpecMutation(
+        "E77", "and its readers are told, though every window of that run has been released", "OutputLoads.tla",
+        r"IF entries \cup handed.windows # {} THEN Release",
+        r"IF TRUE THEN Release",
+        "MCLoadsFailWithHostLater", "ReadersCurrent",
     ),
 ]
 
