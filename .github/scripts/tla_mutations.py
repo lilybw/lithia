@@ -843,6 +843,19 @@ MUTATIONS: list[SpecMutation] = [
         r"/\ anchors[n] = 0 /\ heldBy[n] = None /\ n \notin sp", r"/\ heldBy[n] = None /\ n \notin sp",
         "MCRunTask", "DeclineSound",
     ),
+    # Work, with AtWork: what starts it, and what ends it.
+    SpecMutation(
+        "L39", "A node's first run is due once it is registered with its targets", "Lifetimes.tla",
+        r"\E t \in Thread : creating[t].node = n /\ creating'[t].node = None}",
+        r"\E t \in Thread : creating[t].node # n /\ creating'[t].node = n}",
+        "MCWorkWriter", "WorkNeedsPotential",
+    ),
+    SpecMutation(
+        "L40", "A node is at work until its last value is delivered", "Lifetimes.tla",
+        r"/\ n \in atwork /\ ~\E a \in arriving : a[1] = n" "\n" r"    /\ atwork' = atwork \ {n}",
+        r"/\ n \in atwork" "\n" r"    /\ atwork' = atwork \ {n}",
+        "MCWorkChain", "WorkNeedsPotential",
+    ),
     # AsyncBlock: what replaces, starts and stops one block (spec 7.3 items 4 and 5, 7.4, 8).
     SpecMutation(
         "A1", "A refresh moves the run id with the block it brings", "AsyncBlock.tla",

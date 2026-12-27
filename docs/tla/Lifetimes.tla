@@ -45,7 +45,8 @@ CONSTANTS
     SkipSupported, \* a count that falls to zero raises no starting point while a parent anchors
     TrustStarts, \* a starting point's check counts what support holds, but itself, while no writer is registered
     Counted,    \* support counted per node, with loop marks and trial deletion, in place of sweeps
-    Runs        \* with Counted: nodes with a body whose runs are modelled, each a reference its task holds
+    Runs,       \* with Counted: nodes with a body whose runs are modelled, each a reference its task holds
+    AtWork      \* with Counted: nodes whose work is modelled, a source's too: what starts it and what it emits
 
 None == 0
 Node == 1..N
@@ -114,14 +115,19 @@ VARIABLES
     \* With Runs:
     running,    \* the node whose run's task, on this thread, holds a strong reference to it, or None
     owing,      \* nodes that declined a run and owe it (RunSchedule::owes_a_run)
-    due         \* nodes whose owed run a settling took, delivered and not started yet
+    due,        \* nodes whose owed run a settling took, delivered and not started yet
+    \* With AtWork:
+    atwork,     \* nodes at work: a run due or under way, a load awaited, or a written value not delivered yet
+    arriving    \* deliveries under way, as <<emitter, child>>: the child has yet to be told, under its lock
 
 cvars == <<cnt, supd, wa, wb, todo, xing, cand, tr, mark, fl, lend, onto, rs, inflt>>
 vars == <<made, live, hold, leased, ended, anchors, support, letGo, heldBy, gen, hover, reg, scoped,
           bodies, creating, queue, taken, keep, lock, snap, ghost, disposing, late, budget,
-          rising, dipped, cvars, running, owing, due>>
+          rising, dipped, cvars, running, owing, due, atwork, arriving>>
 \* What the steps of runs alone change.
 rvars == <<running, owing, due>>
+\* What the steps of work alone change.
+wvars == <<atwork, arriving>>
 \* What the sweeps alone change.
 swept == <<letGo, queue, taken, keep, lock, snap, dipped>>
 
@@ -148,6 +154,7 @@ RefsT(n, Tn) ==
     + Cardinality({t \in Thread : rising[t] = n})
     + (IF Counted THEN CHeld(n) ELSE 0)
     + Cardinality({t \in Thread : running[t] = n})
+    + (IF AtWork = {} THEN 0 ELSE Cardinality({a \in arriving : n \in {a[1], a[2]}}))
 Refs(n) == RefsT(n, Torn)
 
 \* A node whose last strong reference has gone can no longer be upgraded, though its Drop has not run.
@@ -663,6 +670,9 @@ Dec(t, n, an, ex) ==
     /\ xing' = [xing EXCEPT ![t] = @ \cup ex \cup (IF cnt[n] = 1 THEN {<<n, -1>>} ELSE {})]
     /\ cand' = [cand EXCEPT ![t] = IF cnt[n] > 1 /\ IsCand(n, an, supd) THEN @ \cup {n} ELSE @]
 
+\* Where work is modelled, a body does something only while its node is at work.
+BodyRuns(n) == n \in AtWork => n \in atwork
+
 \* The thread's operation is done but for its trials.
 OpDone(t) == /\ xing[t] = {} /\ todo[t] = NoTodo /\ rising[t] = None
              /\ creating[t].node = None /\ disposing[t] = {}
@@ -691,6 +701,7 @@ CDrop(t, n) ==
 CBodyClone(t, w, n) ==
     /\ Outside(t)
     /\ n \in Captures(w) /\ hold[t][n] < MaxHandles /\ w \notin Torn /\ Visible(w)
+    /\ BodyRuns(w)
     /\ anchors' = [anchors EXCEPT ![n] = @ + 1]
     /\ CASE anchors[n] # 0 /\ ~RiseUnder(n) ->
               hold' = [hold EXCEPT ![t][n] = @ + 1] /\ UNCHANGED <<cnt, rising, xing, fl, onto, rs>>
@@ -772,7 +783,7 @@ CScope(t, n) ==
 \* supported, read under its lock.
 CCreatorRun(t, c) ==
     /\ Outside(t)
-    /\ gen[c] \ hover[c] # {} /\ c \notin ghost /\ Visible(c)
+    /\ gen[c] \ hover[c] # {} /\ c \notin ghost /\ Visible(c) /\ BodyRuns(c)
     /\ \E rel \in {gen[c] \ Keyed} :
        /\ heldBy' = [n \in Node |-> IF n \in rel THEN None ELSE heldBy[n]]
        /\ gen' = [gen EXCEPT ![c] = @ \cap Keyed]
@@ -800,7 +811,7 @@ CCreateAlloc(t, n) ==
     /\ Outside(t)
     /\ n \notin made
     /\ \A x \in Captures(n) \cup Parents[n] : Visible(x)
-    /\ Creator[n] = None \/ Visible(Creator[n])
+    /\ Creator[n] = None \/ (Visible(Creator[n]) /\ BodyRuns(Creator[n]))
     /\ made' = made \cup {n}
     /\ live' = live \cup {n}
     /\ anchors' = [anchors EXCEPT ![n] = 1]
@@ -1104,6 +1115,60 @@ RunTaskEnd(t) ==
                    creating, ghost, disposing, late, budget, rising, swept, cvars, owing, due>>
 
 -----------------------------------------------------------------------------
+(* Work. A node is at work from the lock section that makes it so, before any task takes it up: a write or a  *)
+(* reflow through a handle, a body's write to a target, a creation, and what a parent emits, delivered to    *)
+(* each child under that child's own lock. Bodies emit, write and end when they please, so none of it is one *)
+(* of lithia's own steps but a delivery under way.                                                          *)
+
+StepOfWork(t) == Outside(t) /\ UNCHANGED <<made, live, hold, leased, ended, anchors, support, heldBy, gen, hover, reg,
+                                          scoped, bodies, creating, ghost, disposing, late, rising, swept, cvars, rvars>>
+
+\* A write, a load or a reflow through an outside handle; one recorded in a batch is work until it is delivered.
+WorkFromHandle(t, n) ==
+    /\ StepOfWork(t)
+    /\ n \in AtWork \ (atwork \cup ghost) /\ hold[t][n] > 0
+    /\ atwork' = atwork \cup {n}
+    /\ UNCHANGED arriving
+
+\* A body at work writes one of its targets, or hands it a load.
+WorkFromBody(t, w, n) ==
+    /\ StepOfWork(t)
+    /\ w \in atwork /\ Visible(w) /\ n \in Targets[w]
+    /\ n \in AtWork \ (atwork \cup ghost)
+    /\ atwork' = atwork \cup {n}
+    /\ UNCHANGED arriving
+
+\* A new value of n: its readers are read once, and each is told under its own lock (WorkArrives).
+Emit(t, n) ==
+    /\ StepOfWork(t)
+    /\ n \in atwork /\ Visible(n) /\ ~\E a \in arriving : a[1] = n
+    /\ arriving' = arriving \cup {<<n, c>> : c \in {m \in AtWork \cap live : n \in PP(m)}}
+    /\ UNCHANGED atwork
+
+\* protocol/propagate.rs release_children: the child's entry becomes ready under its lock.
+WorkArrives(a) ==
+    /\ a \in arriving
+    /\ arriving' = arriving \ {a}
+    /\ atwork' = IF a[2] \in ghost THEN atwork ELSE atwork \cup {a[2]}
+    /\ UNCHANGED <<made, live, hold, leased, ended, anchors, support, heldBy, gen, hover, reg, scoped, bodies, creating,
+                   ghost, disposing, late, budget, rising, swept, cvars, rvars>>
+
+\* The run, its last load or the batch is done, its last value delivered.
+WorkEnds(n) ==
+    /\ n \in atwork /\ ~\E a \in arriving : a[1] = n
+    /\ atwork' = atwork \ {n}
+    /\ UNCHANGED <<made, live, hold, leased, ended, anchors, support, heldBy, gen, hover, reg, scoped, bodies, creating,
+                   ghost, disposing, late, budget, rising, swept, cvars, rvars, arriving>>
+
+\* A node with a body has its first run due once its creation is done, registered with its targets and their rises done.
+FirstRuns == {n \in AtWork \cap Body : \E t \in Thread : creating[t].node = n /\ creating'[t].node = None}
+\* What a step of the lifetimes does to work: it makes a first run due, and cancels a freed or disposed node's work.
+WorkFollows ==
+    IF AtWork = {} THEN UNCHANGED wvars
+    ELSE /\ atwork' = ((atwork \cup FirstRuns) \cap live') \ ghost'
+         /\ UNCHANGED arriving
+
+-----------------------------------------------------------------------------
 
 Init ==
     /\ made = Born
@@ -1145,6 +1210,8 @@ Init ==
     /\ running = [t \in Thread |-> None]
     /\ owing = {}
     /\ due = {}
+    /\ atwork = {}
+    /\ arriving = {}
     \* With Counted, support and counts as the anchors and edges of Born give them, and the marks of its
     \* registered writers (the conjuncts above are assigned first).
     /\ supd = IF Counted THEN TrueSup ELSE {}
@@ -1194,13 +1261,18 @@ CountedNext ==
     \/ \E t \in Thread : CLeaseEnd(t)
 
 Internal ==
-    \/ (IF Counted THEN CountedInternal ELSE SweptInternal /\ UNCHANGED cvars) /\ UNCHANGED rvars
-    \/ Counted /\ Settling /\ UNCHANGED running
-    \/ \E t \in Thread : RunTaskEnd(t) \/ \E n \in Runs : OwedRunStart(t, n)
+    \/ (IF Counted THEN CountedInternal ELSE SweptInternal /\ UNCHANGED cvars) /\ UNCHANGED rvars /\ WorkFollows
+    \/ Counted /\ Settling /\ UNCHANGED running /\ WorkFollows
+    \/ (\E t \in Thread : RunTaskEnd(t) \/ \E n \in Runs : OwedRunStart(t, n)) /\ UNCHANGED wvars
+    \/ \E a \in arriving : WorkArrives(a)
 Next ==
-    \/ (IF Counted THEN CountedNext ELSE SweptNext /\ UNCHANGED cvars) /\ UNCHANGED rvars
-    \/ Counted /\ Settling /\ UNCHANGED running
-    \/ \E t \in Thread : RunTaskEnd(t) \/ \E n \in Runs : WrittenRunStart(t, n) \/ OwedRunStart(t, n)
+    \/ (IF Counted THEN CountedNext ELSE SweptNext /\ UNCHANGED cvars) /\ UNCHANGED rvars /\ WorkFollows
+    \/ Counted /\ Settling /\ UNCHANGED running /\ WorkFollows
+    \/ (\E t \in Thread : RunTaskEnd(t) \/ \E n \in Runs : WrittenRunStart(t, n) \/ OwedRunStart(t, n))
+       /\ UNCHANGED wvars
+    \/ \E t \in Thread, n \in AtWork : WorkFromHandle(t, n) \/ Emit(t, n) \/ \E w \in Body : WorkFromBody(t, w, n)
+    \/ \E n \in atwork : WorkEnds(n)
+    \/ \E a \in arriving : WorkArrives(a)
 
 Spec == Init /\ [][Next]_vars /\ WF_vars(Internal)
 \* The same steps without fairness: the models check Terminates through Progress and Acyclic under it.
@@ -1211,7 +1283,7 @@ Unfair == Init /\ [][Next]_vars
 
 Quiescent ==
     /\ \A t \in Thread : Idle(t) /\ running[t] = None
-    /\ due \cap live = {}
+    /\ due \cap live = {} /\ arriving = {}
     /\ lock = None /\ bodies = {}
     /\ LET Tn == Torn IN \A n \in live : RefsT(n, Tn) > 0
 
@@ -1273,6 +1345,20 @@ DeclineSound == [][owing' # owing => LET TS == TrueSup IN owing' \ owing \subset
 
 \* With Runs: once lithia has nothing left to do, no node that something reaches owes a run.
 OwedRunComes == Quiescent => \A n \in (owing \cap live) \ ghost : LetGoOf(n, support)
+
+\* With AtWork: work starts only at a node support reaches, by its count, unless it is scoped, below a scoped node, or let
+\* go of by its creator; or unless it comes from a node that was let go of while it was at work. So a node at work never
+\* has to gain support by it: keeping one at work as support falls is enough.
+ReachedByCount(n) == \/ n \notin scoped /\ cnt'[n] > 0 /\ n \notin BlockedOf(anchors', scoped')
+                     \/ n \in scoped' \cup BlockedOf(anchors', scoped')
+                     \/ Creator[n] # None /\ heldBy'[n] = None
+WorkNeedsPotential ==
+    [][\A n \in atwork' \ atwork :
+         ReachedByCount(n) \/ \E p \in atwork \ supd : p \in Parents[n] \/ n \in Targets[p]]_vars
+\* The same with nothing let go of at work excused.
+WorkOnlyWhereReached == [][\A n \in atwork' \ atwork : ReachedByCount(n)]_vars
+\* The same by the node's state in place of its count, which a crossing not made yet leaves behind.
+WorkOnlyWhereSupported == [][\A n \in atwork' \ atwork : ReachedByCount(n) => n \in supd']_vars
 
 \* Terminates without fairness. Every state is quiescent or lithia has a step left, and no behaviour
 \* changes the state forever (no cycle): a fair behaviour then ends, and ends quiescent.

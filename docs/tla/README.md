@@ -1151,6 +1151,42 @@ A creator's next run sweeping the members it releases fails nothing in `MCGenera
 the only anchor there, so a creator that can run is reached through it and the node it releases is
 still reached through the same parent.
 
+#### Work and what support reaches
+
+With `AtWork`, the models below also have the work of the nodes it names: a run due or under way, a load awaited, or a
+written value not delivered yet. A write or a reflow through a handle, a body's write to a target and a first run start
+it; a node's new value reaches each child in a step of its own, under that child's lock; and a node is at work until its
+last value is delivered. A body clones, makes nodes and starts its next run only while its node is at work. `AtWork` is
+empty in every model above.
+
+The question is whether work ever starts at a node support does not reach (`WorkNeedsPotential`): if not, a rule that
+keeps a node while it is at work needs to look only where support falls, and work need not be counted as an anchor.
+Work starts at such a node only
+
+- if it is scoped, below a scoped node, or let go of by its creator; or
+- through a node that support let go of while that was itself at work, which such a rule no longer lets happen:
+  `x`'s last handle drops while `x`'s value is on its way to `p`.
+
+"Reaches" is by the count. A node's state may lag it: `p` is raised by a clone of `x` whose cascade has not reached `p`
+yet, and `x`'s value arrives at `p` first. `WorkOnlyWhereReached`, which excuses no node let go of at work, fails on
+`MCWorkChain` in 6 states, and `WorkOnlyWhereSupported`, by the state in place of the count, in 9.
+
+| Model | Graph and load | States |
+| --- | --- | --: |
+| `MCWorkChain` | A source, a node on it and a node on that, held at both ends. | 6 000 |
+| `MCWorkWriter` | A source, a body on it made while the model runs, which writes a second source, and a node on that one, held. | 8 892 |
+| `MCWorkLoop` | A source, a body that reads and writes it, and a node on the body: work goes round while a trial decides the loop. | 33 298 |
+| `MCWorkMaker` | A source, a maker on it, and a node the maker makes that reads another source, until its next run releases it. | 16 946 |
+
+| Undone | Fails | Model | States, time |
+| --- | --- | --- | --- |
+| A node's first run is due once it is registered with its targets | `WorkNeedsPotential` | `MCWorkWriter` | 965, 3 s |
+| A node is at work until its last value is delivered | `WorkNeedsPotential` | `MCWorkChain` | 1 790, 4 s |
+
+`MCWorkLoop` leaves out `MarksLift`, which fails on it: a cascade that raises a whole loop marks each of its nodes, each
+mark waits for the next one, and none of them is ever lifted. The marks cost each later rise through the loop a walk
+round it, and change nothing else.
+
 ### Input that waits for a run
 
 Undoing each rule of `WaitingSettles`:
@@ -1251,7 +1287,7 @@ the small models whole and every larger one as `MODEL/D`: searched to depth D wi
 states each time. Most of these searches reach 5 to 40 thousand states in under a minute.
 
 The tables' rules are kept as code in [`.github/scripts/tla_mutations.py`](../../.github/scripts/tla_mutations.py)
-(S1–S100 but S9, whose yield is gone, and S56, which went into S42 with `MCPortsTold`, and L1–L38 but L24 and L25:
+(S1–S100 but S9, whose yield is gone, and S56, which went into S42 with `MCPortsTold`, and L1–L40 but L24 and L25:
 95 of the 118 models have at least one),
 which `extended.yml` runs against their own models; `tla_mutations.py --tier quick` runs each against
 the quick tier. On 2026-12-03 every one of the first 78 failed its own model by the property its row names, and the

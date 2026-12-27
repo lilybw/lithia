@@ -183,6 +183,10 @@ MCWaitingReflow	46010	73	ci
 MCWaitingReflow/40	6917	40	quick
 MCWhole	580831	70	ci
 MCWhole/25	21859	25	quick
+MCWorkChain	6000	19	quick
+MCWorkLoop	33298	36	ci
+MCWorkMaker	16946	16	ci
+MCWorkWriter	8892	16	quick
 MCWriteBack	335	50	quick
 MCWriter	66731	26	ci
 MCWriter/6	6085	6	quick
