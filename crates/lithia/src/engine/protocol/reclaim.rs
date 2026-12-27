@@ -212,15 +212,15 @@ fn keep_inputs<K: NodeValue>(node: &TypedNodeRef<K>, inputs: CapturedComparisonI
 fn replace_body<Body: BodyPart>(node: &TypedNodeRef<Body::Value>, code: Body::Code, inputs: CapturedComparisonInputs) {
     replace_code::<Body>(node, code);
     let erased: NodeRef = node.clone();
-    // A run the node owes already, gated until now, runs the new body: no rerun is needed for it.
-    let owed: bool = node.as_node().is_derived()
+    // A run that is due already, gated until now, runs the new body: no rerun is needed for it.
+    let has_a_run_to_start: bool = node.as_node().is_derived()
         && node
             .as_node()
             .scheduling()
             .lock()
             .run_state()
-            .is_some_and(crate::engine::graph::scheduling::RunSchedule::owes_a_run);
-    if !owed {
+            .is_some_and(crate::engine::graph::scheduling::RunSchedule::has_a_run_to_start);
+    if !has_a_run_to_start {
         batch::record_refresh(&erased);
     }
     keep_inputs(node, inputs);

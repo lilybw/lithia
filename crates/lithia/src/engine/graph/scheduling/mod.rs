@@ -123,8 +123,8 @@ pub(crate) struct RunSchedule {
     pub(crate) handover: ServedList,
     /// The first polls of loads yet to end, and the propagation windows that wait for those alone; made for the first.
     pub(crate) first_polls_due: Option<Box<FirstPollsDue>>,
-    /// Clock stamp when the last run started; none before the first, once it declined one, or once a parent's
-    /// failure stopped one, prevented a reflow or a forced one, or found the node failed by its own panic (spec §9.2).
+    /// Clock stamp when the run behind the node's values started; none while no run stands behind them: before the
+    /// first, once it declined one, or once a parent failed as one was stopped, kept off or had panicked (spec §9.2).
     pub(crate) ran_at: Stamp,
     /// It declined a run as nothing reached it, and owes that run once something does again (spec §7.2, Creator order).
     pub(crate) owes_a_run: bool,

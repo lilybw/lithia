@@ -742,17 +742,17 @@ fn entries_know_whether_they_are_empty_and_list_what_they_hold() {
 }
 
 #[test]
-fn a_run_is_owed_while_none_is_in_flight_and_an_entry_is_ready() {
+fn a_run_is_to_start_while_none_is_in_flight_and_an_entry_is_ready() {
     let scope: Arc<Scope> = Scope::new();
     let mut sched: Box<SchedulingState> = new_sched();
-    assert!(!sched.body_run_state().owes_a_run(), "no entry");
+    assert!(!sched.body_run_state().has_a_run_to_start(), "no entry");
     let (waiting, mut entry_waiting): (Arc<PropagationWindow>, OpenEntry) = entry(&scope, RunReason::RUNNABLE, true);
     entry_waiting.owed_releases.add(0);
     sched.body_run_state().entries.get_or_insert_with(waiting.id, || entry_waiting);
-    assert!(!sched.body_run_state().owes_a_run(), "an entry waiting on a parent");
+    assert!(!sched.body_run_state().has_a_run_to_start(), "an entry waiting on a parent");
     let (ready, entry_ready): (Arc<PropagationWindow>, OpenEntry) = entry(&scope, RunReason::RUNNABLE, true);
     sched.body_run_state().entries.get_or_insert_with(ready.id, || entry_ready);
-    assert!(sched.body_run_state().owes_a_run());
+    assert!(sched.body_run_state().has_a_run_to_start());
     sched.body_run_state().run_in_flight = Some(slot(ServedList::new(), false));
-    assert!(!sched.body_run_state().owes_a_run(), "the run in flight takes it");
+    assert!(!sched.body_run_state().has_a_run_to_start(), "the run in flight takes it");
 }

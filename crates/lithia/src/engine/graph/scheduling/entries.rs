@@ -254,8 +254,8 @@ impl RunSchedule {
         self.entries.get_or_insert_with(window.id, || OpenEntry::new(window.clone()))
     }
 
-    /// No run in flight and an entry ready to run: a run that is owed already.
-    pub(crate) fn owes_a_run(&self) -> bool {
+    /// Whether a run is due and yet to start: none is in flight, and an entry is ready.
+    pub(crate) fn has_a_run_to_start(&self) -> bool {
         self.run_in_flight.is_none() && self.entries.values().any(OpenEntry::is_ready)
     }
 }
