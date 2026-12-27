@@ -21,8 +21,8 @@ tables, L1-L9 the three tables of Lifetimes, S46-S59 and L10-L20 the tables of r
 none of those names (no S56: it duplicated S42), S60-S63 the outputs table, S64-S70 the ParentFilter
 table, S71 the self-reflow table, S72 the seed-hold table, S73 the stamped-apart table, S74-S81 the
 flicker-suppression table, L21-L22 the TrustStarts table, L23-L31 the counted-support table (no L24 or
-L25: the fall's help they undid is gone), L32-L35 the cascade mark's, S82-S86 the emitters table,
-S90-S92 the stopped-runs table and S93-S100 the waiting-input table.
+L25: the fall's help they undid is gone), L32-L35 the cascade mark's, L36-L38 the run tasks', S82-S86 the
+emitters table, S90-S92 the stopped-runs table and S93-S100 the waiting-input table.
 """
 
 from __future__ import annotations
@@ -827,6 +827,21 @@ MUTATIONS: list[SpecMutation] = [
         "L35", "A crossing up that leaves a node behind marks its node", "Lifetimes.tla",
         r"              /\ inflt' = MarkIf(n, OutE(n))", r"              /\ inflt' = inflt",
         "MCReturnCounted", "LetGoSound",
+    ),
+    SpecMutation(
+        "L36", "A node support let go of, with nothing left that can reach it, starts no run", "Lifetimes.tla",
+        r"IF LetGoOf(n, support) THEN owing \cup {n} ELSE owing \ {n}", r"owing \ {n}",
+        "MCRunTask", "LetGoStartsNoRun",
+    ),
+    SpecMutation(
+        "L37", "Settling a node that something reaches again takes the run it owes", "Lifetimes.tla",
+        r"IF n \in owing /\ ~LetGoOf(n, sp) THEN", r"IF FALSE THEN",
+        "MCRunTask", "OwedRunComes",
+    ),
+    SpecMutation(
+        "L38", "A scoped node with an outside handle declines no run", "Lifetimes.tla",
+        r"/\ anchors[n] = 0 /\ heldBy[n] = None /\ n \notin sp", r"/\ heldBy[n] = None /\ n \notin sp",
+        "MCRunTask", "DeclineSound",
     ),
     # AsyncBlock: what replaces, starts and stops one block (spec 7.3 items 4 and 5, 7.4, 8).
     SpecMutation(
