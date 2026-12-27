@@ -192,8 +192,8 @@ shows only when its test is run.
   and what it shares with other input of its scope.
 - F1–F5 and F7, the fast path and the runs a `flush` keeps; B2, the entry
   added tokens join.
-- S1–S6, counted support: a rise's settling, a writer's marks, candidates, scoped nodes, and the run a node support
-  let go of declines (S5), which support never holds again (S6). R1–R6, its fences, trials that meet, a rise's walk and the cascade marks that bound it.
+- S1–S7, counted support: a rise's settling, a writer's marks, candidates, scoped nodes, and the run a node support
+  let go of declines (S5), which support never holds again (S6); and `settled` waiting for the task that ends a run (S7). R1–R6, its fences, trials that meet, a rise's walk and the cascade marks that bound it.
 - K1–K3, the wakes that end a stopped, retired or freed run, and K4–K10, K14 and K16–K22, async source blocks and
   cut reruns: a block a keyed refresh stopped, whose node stays `Pending`, one that started before its refresh was
   delivered, which block a write and a refresh replace, the block refused, which alone has a cut rerun (K14, K19, K21)

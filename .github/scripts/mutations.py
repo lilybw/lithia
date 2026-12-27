@@ -183,6 +183,13 @@ MUTATIONS: list[Mutation] = [
         "lib", "a_node_support_let_go_of_declines_its_next_start",
     ),
     Mutation(
+        "S7", "`settled` returning while the task that ended a run still holds its node (spec §11.3)",
+        "crates/lithia/src/engine/graph/scheduling/mod.rs",
+        "            || self.has_entries()\n            || self.run_tasks_holding.any())\n",
+        "            || self.has_entries())\n",
+        "edge", "settled_waits_until_an_ending_run_has_let_go_of_its_node",
+    ),
+    Mutation(
         "K1", "A write stopping a block without waking it", "crates/lithia/src/engine/protocol/lifecycle.rs",
         "        diag::DiagnosticAfterUnlock::Superseded { site: node.identity().site, run: control.id() }.emit();\n"
         "        control.wake();\n",
@@ -679,8 +686,7 @@ MUTATIONS: list[Mutation] = [
     Mutation(
         "W38", "`settled` returning while a cut writer waits for its propagation window to settle before it reruns "
         "(spec §7.4, §11.3)", "crates/lithia/src/engine/graph/scheduling/mod.rs",
-        "self.creation_undelivered || self.cut_reruns_owed.any() || self.has_entries()",
-        "self.creation_undelivered || self.has_entries()",
+        "            || self.cut_reruns_owed.any()\n", "",
         "edge", "settled_waits_for_a_cut_rerun_while_its_propagation_window_is_open",
     ),
     Mutation(

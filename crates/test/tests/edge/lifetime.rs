@@ -464,39 +464,41 @@ impl std::task::Wake for HoldsUpItsWakingThread {
     }
 }
 
-/// A node support let go of starts no further run, though the thread that ended its last one is held up before it lets
-/// go of the node (spec §7.2, Creator order; §10.2).
-#[lithia::test(tokio::test(flavor = "multi_thread", worker_threads = 2))]
-async fn a_node_let_go_of_starts_no_run_its_ending_run_keeps_it_alive_for() {
-    use std::future::Future;
-    let runs: Arc<AtomicUsize> = Arc::new(AtomicUsize::new(0));
-    let rates: SourceHandle<u32> = node!(1);
-    let price: SourceHandle<u32> = node!(2).scoped();
-    {
-        let runs: Arc<AtomicUsize> = runs.clone();
-        node!(|price, rates| {
-            let _ = (price.get(), rates.get());
-            runs.fetch_add(1, Ordering::SeqCst);
-        });
-    }
+/// Delivers `effect`'s creation and waits until the thread that ends its run is held up, before it lets go of the node;
+/// it goes on once the sender drops. The effect's stream of its state, which holds it weakly, is what that thread wakes.
+async fn held_up_as_its_run_ends(effect: DerivedHandle<()>) -> std::sync::mpsc::Sender<()> {
+    use futures_core::Stream;
     let (woken, wakes) = std::sync::mpsc::channel::<()>();
     let (go_on, goes_on) = std::sync::mpsc::channel::<()>();
     let waker: std::task::Waker = std::task::Waker::from(Arc::new(HoldsUpItsWakingThread {
         woken: std::sync::Mutex::new(woken),
         go_on: std::sync::Mutex::new(goes_on),
     }));
-    {
-        // The first poll delivers the effect's creation; the poll that finds its run ended keeps the ending thread here.
-        let mut settled = std::pin::pin!(lithia::testing::settled(&rates));
-        let mut context: std::task::Context<'_> = std::task::Context::from_waker(&waker);
-        while settled.as_mut().poll(&mut context).is_pending() {
-            wakes.recv().unwrap();
-            if settled.as_mut().poll(&mut context).is_ready() {
-                break;
-            }
-            go_on.send(()).unwrap();
-        }
-    }
+    let mut context: std::task::Context<'_> = std::task::Context::from_waker(&waker);
+    let mut states: Changes<lithia::State> = lithia::Readable::changes(&effect.node.state());
+    drop(effect);
+    assert!(std::pin::Pin::new(&mut states).poll_next(&mut context).is_ready(), "its state before its run");
+    assert!(std::pin::Pin::new(&mut states).poll_next(&mut context).is_pending());
+    tokio::task::yield_now().await; // delivers its creation
+    wakes.recv().unwrap();
+    go_on
+}
+
+/// A node support let go of starts no further run, though the thread that ended its last one is held up before it lets
+/// go of the node (spec §7.2, Creator order; §10.2).
+#[lithia::test(tokio::test(flavor = "multi_thread", worker_threads = 2))]
+async fn a_node_let_go_of_starts_no_run_its_ending_run_keeps_it_alive_for() {
+    let runs: Arc<AtomicUsize> = Arc::new(AtomicUsize::new(0));
+    let rates: SourceHandle<u32> = node!(1);
+    let price: SourceHandle<u32> = node!(2).scoped();
+    let effect: DerivedHandle<()> = {
+        let runs: Arc<AtomicUsize> = runs.clone();
+        node!(|price, rates| {
+            let _ = (price.get(), rates.get());
+            runs.fetch_add(1, Ordering::SeqCst);
+        })
+    };
+    let go_on: std::sync::mpsc::Sender<()> = held_up_as_its_run_ends(effect).await;
     assert_eq!(runs.load(Ordering::SeqCst), 1);
     drop(price); // only the ending thread holds the effect now
     let written: SourceHandle<u32> = rates.clone();
@@ -510,4 +512,20 @@ async fn a_node_let_go_of_starts_no_run_its_ending_run_keeps_it_alive_for() {
     drop(go_on);
     lithia::flush().await;
     assert_eq!(runs.load(Ordering::SeqCst), 1, "it ran on a write made after support let go of it");
+}
+
+/// `settled` waits until the thread that ended a run has let go of its node, so what a test then lets go of is freed at
+/// once (spec §10.1, §11.3).
+#[lithia::test(tokio::test(flavor = "multi_thread", worker_threads = 2))]
+async fn settled_waits_until_an_ending_run_has_let_go_of_its_node() {
+    let rates: SourceHandle<u32> = node!(1);
+    let effect: DerivedHandle<()> = node!(|rates| {
+        let _ = rates.get();
+    });
+    let go_on: std::sync::mpsc::Sender<()> = held_up_as_its_run_ends(effect).await;
+    let mut settled = std::pin::pin!(lithia::testing::settled(&rates));
+    let mut context: std::task::Context<'_> = std::task::Context::from_waker(std::task::Waker::noop());
+    assert!(settled.as_mut().poll(&mut context).is_pending(), "the ending thread still holds the node");
+    drop(go_on);
+    settled.await;
 }

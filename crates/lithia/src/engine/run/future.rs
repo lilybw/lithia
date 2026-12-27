@@ -29,6 +29,7 @@ use crate::engine::run::control::RunControl;
 use crate::engine::run::emit::{EmitCollector, returned};
 use crate::engine::value_cell::ValueCell;
 use crate::engine::{context, protocol};
+use crate::testing::run_tasks::RunTaskReference;
 
 /// A panic's payload, as `catch_unwind` returns it.
 pub(crate) type PanicPayload = Box<dyn Any + Send>;
@@ -157,8 +158,9 @@ impl<K: NodeValue> RunFuture<K> {
             control.set_waker(cx.waker());
         }
         // Dropped as this poll returns (spec §10.1).
-        let upgraded: Option<NodeRef> = control.node.upgrade();
-        let Some((node, typed_node)) = upgraded.as_ref().and_then(|node: &NodeRef| Some((node, typed::<K>(node)?)))
+        let upgraded: Option<RunTaskReference> = RunTaskReference::upgrade(&control.node);
+        let Some((node, typed_node)) =
+            upgraded.as_ref().and_then(|node: &RunTaskReference| Some((&**node, typed::<K>(node)?)))
         else {
             stop(state);
             return (Poll::Ready(()), PropagationWindowTokens::new());
@@ -354,7 +356,7 @@ impl<K: NodeValue> Drop for RunFuture<K> {
         // Dropped before finishing: the runtime shut down (spec §11.3).
         let state: RunState<K> = std::mem::replace(&mut self.state, RunState::Done);
         let control: &Arc<RunControl> = run_control(&self.frame);
-        let closes: PropagationWindowTokens = match control.node.upgrade() {
+        let closes: PropagationWindowTokens = match RunTaskReference::upgrade(&control.node) {
             Some(node) => protocol::lifecycle::abandon(&node, control),
             None => PropagationWindowTokens::new(),
         };
