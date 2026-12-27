@@ -62,10 +62,12 @@ runs the real engine: the main thread delivers batches and polls runs, worker th
 it, and the model checks the final values once everything settles. Lifetime models also check each
 scope's live count.
 
-- Models: 91, in `crates/test/tests/loom/`. Each one's doc comment says what it races and which case
+- Models: 96, in `crates/test/tests/loom/`. Each one's doc comment says what it races and which case
   it covers.
 - Paths: every model runs with the fast path and again with `LITHIA_LOOM_FAST_PATH=off`, which gives
   every ready run a task of its own.
+- Lifetimes: no node may outlive an execution. Every scope's live count is zero at the end of each, or the model
+  fails, so one whose nodes support themselves (spec §10.1, Case AW) disposes one of them.
 - Bound: 3 in `ci.yml`, a minute or two on two threads, and 4 in `extended.yml`.
   `LOOM_MAX_PREEMPTIONS` sets it.
 - Determinism: trials and rises walk in an order the graph fixes, support's one process-wide counter
