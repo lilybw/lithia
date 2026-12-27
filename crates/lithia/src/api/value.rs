@@ -7,7 +7,8 @@
 /// `fn store<K: NodeValue>(v: K) -> SourceHandle<K> { node!(v) }`
 #[diagnostic::on_unimplemented(
     message = "`{Self}` cannot be a node value: values must be `Send + Sync + 'static`",
-    note = "replace `Rc` with `Arc`, and `RefCell` or `Cell` with `Mutex`, `RwLock` or an atomic"
+    note = "replace `Rc` with `Arc`, and `RefCell` or `Cell` with `Mutex`, `RwLock` or an atomic",
+    note = "a boxed future is awaited once it is pinned: box it with `Box::pin`, or pin the box with `Box::into_pin`"
 )]
 pub trait NodeValue: Send + Sync + 'static {}
 
