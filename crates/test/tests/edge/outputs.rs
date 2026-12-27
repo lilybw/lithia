@@ -335,6 +335,40 @@ async fn an_output_whose_emit_a_macro_left_before_keeps_its_default() {
     assert_eq!(*b.len.get(), 2);
 }
 
+macro_rules! leave_where {
+    ($leaves:expr) => {
+        if $leaves {
+            return;
+        }
+    };
+}
+
+/// A macro before an emit may leave the body, as this one does: the output shows its `init` and is `Pending` until the
+/// first run has ended, which gives it no value (spec §3.7 rule 5).
+#[lithia::test]
+async fn an_output_whose_emit_a_macro_may_leave_before_shows_its_init_as_pending() {
+    let (n, source_leaves): (SourceHandle<u32>, bool) = (node!(0), true);
+    let b = node!(|n| (len { init: 9u32 }) {
+        leave_where!(*n.get() == 0);
+        emit { len: *n.get() };
+    });
+    assert_eq!((*b.len.get(), *b.len.node.state().get()), (9, State::Pending));
+    lithia::flush().await;
+    assert_eq!(
+        (*b.len.get(), *b.len.node.state().get()),
+        (9, State::Ready),
+        "the body left before the emit, and ended"
+    );
+    n.set(4);
+    lithia::flush().await;
+    assert_eq!((*b.len.get(), *b.len.node.state().get()), (4, State::Ready));
+    let source = node!((len: u32 { init: 9 }) {
+        leave_where!(source_leaves);
+        emit { len: 4 };
+    });
+    assert_eq!((*source.len.get(), *source.len.node.state().get()), (9, State::Ready), "a source's block has run");
+}
+
 /// A reader and a stream of an output's state see it leave `Pending` at its first emit, though its host-node, whose own
 /// value the body emitted before, is `Ready` all along; and a reader of the host-node's state sees nothing (spec §3.7
 /// rule 5, §7.6).

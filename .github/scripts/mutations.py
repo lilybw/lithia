@@ -13,9 +13,9 @@ taken for a build of the code as it stands.
 
 Usage: mutations.py [--list | --check] [ID ...]. Exits 1 if a mutation that should be caught is not.
 
-`--check` only looks for each mutation's code. `--compiles [--all | ID ...]` makes each mutation and runs `cargo check`
-on the crates it edits, with no tests run, and exits 1 if one does not compile: the ones given, every one with
-`--all`, and else each in a file that differs from the merge base with `origin/research-and-development`, and each
+`--check` only looks for each mutation's code and test. `--compiles [--all | ID ...]` makes each mutation and runs
+`cargo check` on the crates it edits, with no tests run, and exits 1 if one does not compile: the ones given, every one
+with `--all`, and else each in a file that differs from the merge base with `origin/research-and-development`, and each
 whose entry in this script does.
 """
 
@@ -24,6 +24,7 @@ from __future__ import annotations
 import ast
 import fcntl
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -1456,7 +1457,7 @@ MUTATIONS: list[Mutation] = [
         "crates/parsing/src/syntax/exits.rs",
         "        if !stays || self.leaves(mac.tokens.clone()) {",
         "        if false {",
-        "edge", "an_emit_after_a_macro_that_may_leave_early_is_pending_until_reached",
+        "macro", "outputs_emitted_before_any_way_out_are_never_pending",
     ),
     Mutation(
         "E5", "An emit from a run superseded already landing, so a body that lost its run still writes its outputs "
@@ -2758,6 +2759,9 @@ MUTATIONS: list[Mutation] = [
     ),
 ]
 
+# A test function: its attribute, any others after it, and its name.
+TEST: re.Pattern[str] = re.compile(r"#\[(?:\w+::)*test\b[^\]]*\]\s*(?:(?:#\[.*\]|//.*)\s*)*(?:pub )?(?:async )?fn (\w+)")
+
 SUITES: dict[str, list[str]] = {
     "edge": ["-p", "lithia-test", "--test", "edge"],
     "deep_chain": ["-p", "lithia-test", "--test", "deep_chain"],
@@ -2959,10 +2963,27 @@ def mirror(copy: Path) -> None:
                 (there / name).rmdir()
 
 
+def tests_of(suite: str) -> set[str]:
+    """The names of the `#[test]` functions in the files the tests of `suite` stand in."""
+    args: list[str] = SUITES[suite]
+    package: str = args[args.index("-p") + 1]
+    folder: Path = next(
+        manifest.parent for manifest in ROOT.glob("crates/*/Cargo.toml")
+        if tomllib.loads(manifest.read_text())["package"]["name"] == package
+    )
+    target: str = args[args.index("--test") + 1] if "--test" in args else ""
+    files: list[Path] = (
+        [folder / "tests" / f"{target}.rs", *folder.glob(f"tests/{target}/**/*.rs")] if target
+        else list(folder.glob("src/**/*.rs"))
+    )
+    return {name for file in files if file.is_file() for name in TEST.findall(file.read_text())}
+
+
 def stale() -> list[str]:
-    """Each kept mutation whose code is not found exactly once in its file, or whose id repeats."""
+    """Each kept mutation whose code is not found exactly once in its file, whose test is gone, or whose id repeats."""
     seen: set[str] = set()
     found: list[str] = []
+    tests: dict[str, set[str]] = {suite: tests_of(suite) for suite in SUITES}
     for mutation in MUTATIONS:
         for file, replacements in mutation.edits().items():
             text: str = (ROOT / file).read_text()
@@ -2970,6 +2991,8 @@ def stale() -> list[str]:
                 count: int = text.count(old)
                 if count != 1:
                     found.append(f"{mutation.id}: found {count} times in {file}")
+        if mutation.test and not any(mutation.test in name for name in tests[mutation.suite]):
+            found.append(f"{mutation.id}: no test of {mutation.suite} is named {mutation.test}")
         if mutation.id in seen:
             found.append(f"{mutation.id}: the id repeats")
         seen.add(mutation.id)
