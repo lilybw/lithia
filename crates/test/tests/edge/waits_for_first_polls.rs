@@ -12,11 +12,17 @@ use lithia_test::until;
 
 /// The side of a gate a body holds at: the first to come waits there until the test opens it.
 #[derive(Clone)]
-struct Hold(Arc<Mutex<Option<(mpsc::Sender<()>, mpsc::Receiver<()>)>>>);
+struct Hold(Arc<Mutex<Option<BodyEnds>>>);
+
+/// A body's ends of a gate's channels.
+struct BodyEnds {
+    arrives: mpsc::Sender<()>,
+    opened: mpsc::Receiver<()>,
+}
 
 impl Hold {
     fn hold(&self) {
-        let Some((arrives, opened)) = self.0.lock().unwrap().take() else { return };
+        let Some(BodyEnds { arrives, opened }) = self.0.lock().unwrap().take() else { return };
         // The task this worker woke last would wait behind it; a newer one lets another worker take that.
         drop(tokio::spawn(async {}));
         arrives.send(()).unwrap();
@@ -44,7 +50,7 @@ impl Gate {
 fn gate() -> (Hold, Gate) {
     let (arrives, arrival): (mpsc::Sender<()>, mpsc::Receiver<()>) = mpsc::channel();
     let (opening, opened): (mpsc::Sender<()>, mpsc::Receiver<()>) = mpsc::channel();
-    (Hold(Arc::new(Mutex::new(Some((arrives, opened))))), Gate { arrival, opening })
+    (Hold(Arc::new(Mutex::new(Some(BodyEnds { arrives, opened })))), Gate { arrival, opening })
 }
 
 /// A handle no window is framed through, so a write by it is known to none before it is made.
