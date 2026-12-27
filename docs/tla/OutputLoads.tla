@@ -17,12 +17,13 @@
 (*                                                                         *)
 (* A load is a run of its output: it goes on however the body's run that   *)
 (* emitted it ends or is replaced, until a later write to that output or a *)
-(* failure of it drops it. One that took the place of an earlier           *)
-(* run's is protected: a later run's load waits beside it. A load's first  *)
-(* poll belongs to the windows of the poll that handed it over, and if it  *)
-(* is dropped before that has ended, to those of the load in its place.    *)
-(* One that waits for a load still in its first poll holds its windows     *)
-(* until that poll ends.                                                   *)
+(* failure of it drops it. The host-node's own is its body's: a panic of   *)
+(* the body, a write to that value and a keyed refresh drop it as well.    *)
+(* One that took the place of an earlier run's is protected: a later run's *)
+(* load waits beside it. A load's first poll belongs to the windows of the *)
+(* poll that handed it over, and if it is dropped before that has ended,   *)
+(* to those of the load in its place. One that waits for a load still in   *)
+(* its first poll holds its windows until that poll ends.                  *)
 (*                                                                         *)
 (* Each step is one lock section: the scheduling lock's, or the write      *)
 (* lock's, which all outputs of a node share. A write's number is its      *)
@@ -188,8 +189,8 @@ Release(es) == owed' = owed \ es /\ twice' = (twice \/ ~(es \subseteq owed)) /\ 
 \* `names` changed: their readers are framed in a new window, and released there.
 Deliver(names) == waiting' = waiting \cup Framed(Window, names) /\ UNCHANGED <<owed, twice>>
 
-(* A failure of the host-node, by its body's panic, its own load, its parents or its disposal, fails the outputs that *)
-(* do not withstand it, as a failed parent does its children: what they await is dropped (9.2). *)
+(* A failure of the host-node, by its body's panic, its own load or its parents, fails the outputs that do not *)
+(* withstand it, as a failed parent does its children: what they await is dropped (9.2). *)
 \* One that lost a load, or had failed by itself, holds no value that matches: it is "failed" until its next write.
 FailedByHost(x) == [In(x, IF Awaits(x) \/ x.phase = "failed" THEN "failed" ELSE "host") EXCEPT !.held = NoLoads]
 Falls(n) == n \in FailWithHost /\ ~IsGhost(n)
@@ -490,11 +491,13 @@ LoadFromOutside(n) ==
     /\ UNCHANGED <<dueV, parent, unfinished, refresh, writeLock, windowV, seen>>
 
 \* A keyed refresh gives the node another block: the one before is stopped first, then the values the new one emitted
-\* as it was made are written, then it has a run (refresh_by_block). The loads the one before handed over go on.
+\* as it was made are written, then it has a run (refresh_by_block). What the host-node's own value awaits goes with the
+\* block before (spec 8); what that one handed over to the outputs goes on.
 RefreshStops ==
     /\ Keyed /\ Comes /\ ~IsGhost(0) /\ refresh' = "stopped" /\ stopped' = TRUE /\ host' = Superseded(host)
+    /\ out' = [out EXCEPT ![0].held = NoLoads] /\ loads' = HandedOn(loads, out')
     /\ parent' = [parent EXCEPT !.input = @ + 1]
-    /\ UNCHANGED <<out, standing, loads, dueV, unfinished, writeLock, writer, windowV, seen>>
+    /\ UNCHANGED <<standing, dueV, unfinished, writeLock, writer, windowV, seen>>
 RefreshWrites ==
     /\ refresh = "stopped" /\ writeLock = 0 /\ refresh' = "written"
     /\ out' = [n \in Names |-> IF n \notin Values \/ IsGhost(n) THEN out[n]
@@ -508,18 +511,17 @@ RefreshStarts ==
     /\ UNCHANGED <<out, standing, loads, host, entries, handed, parent, unfinished, writeLock, writer, windowV, seen,
                    left>>
 
-\* A disposal ends its node alone. The host-node's stops the body and closes its windows (retire), and is a failure to
-\* the outputs that do not withstand it; what a poll under way hands over to the others starts as that ends.
+\* An output's disposal ends it alone. The host-node's stops the body, closes its windows (retire) and disposes of the
+\* outputs that do not withstand it; what a poll under way hands over to the others starts as that ends.
 Dispose(n) ==
     /\ n \in Disposable /\ Comes /\ ~IsGhost(n)
-    /\ out' = [(IF n = 0 THEN HostFails(out) ELSE out) EXCEPT ![n] = [In(@, "ghost") EXCEPT !.held = NoLoads]]
-    /\ standing' = IF n = 0 THEN StandingFails(standing) ELSE standing
+    /\ out' = [m \in Names |-> IF m \in With(n) THEN [In(out[m], "ghost") EXCEPT !.held = NoLoads] ELSE out[m]]
     /\ writer' = With(n) /\ loads' = HandedOn(loads, out')
     /\ IF n = 0
        THEN /\ host' = IF InFlight THEN [host EXCEPT !.cancelled = TRUE, !.first = FALSE, !.serves = {}] ELSE host
             /\ Release(owed) /\ entries' = {} /\ handed' = NothingHanded /\ rerun' = FALSE
        ELSE UNCHANGED <<host, dueV, windowV>>
-    /\ UNCHANGED <<parent, unfinished, blockV, writeLock, seen>>
+    /\ UNCHANGED <<standing, parent, unfinished, blockV, writeLock, seen>>
 
 \* The call delivers what it wrote; a load it brought is polled by now, and goes on if its value was not there at once.
 WriteDelivers ==
@@ -609,17 +611,19 @@ Independent == [][\A n \in Names \ ({0} \cup FailWithHost) :
                             /\ \A k \in loads' : k.t = l.t => k.stage # l.stage
         \/ n \in writer' \ writer]_vars
 
-\* One that does not withstand it is failed while its host-node is, but for what has been written to it since.
-FailsWithHost == [][\A n \in FailWithHost : ~IsGhost(n) /\ ~HostFailed /\ HostFailed' => State(out'[n]) = "failed"]_vars
+\* One that does not withstand it is disposed of with its host-node, and fails in the step that its host-node does.
+DisposedWithHost == IsGhost(0) => \A n \in FailWithHost : IsGhost(n)
+FailsWithHost == [][\A n \in FailWithHost : ~IsGhost(n)' /\ ~HostFailed /\ HostFailed' => State(out'[n]) = "failed"]_vars
 
 \* Nor is it failed for ever by what the host-node has recovered from: what the body emits in every run is written again,
 \* as a load that the failure dropped leaves the host-node a run to make (decide).
 RecoversWithHost == AtRestNow /\ Derived /\ ~LoadPanics /\ ~HostFailed =>
     \A n \in Always : ~IsGhost(n) => State(out[n]) # "failed"
 
-\* A write to a source node's own value stops its block and what that value awaits of it.
+\* A write to a source node's own value stops its block and what that value awaits of it, as a refresh does.
 BlockStops == stopped => /\ InFlight => host.cancelled
                          /\ refresh = "none" => ~OfTheBody(out[0]) /\ (out[0].phase = "pending" => Awaits(out[0]))
+                         /\ refresh # "none" => ~Awaits(out[0])
 
 \* What was on its way to a disposed output is dropped.
 DisposedStays == [][\A n \in Names : IsGhost(n) => out'[n].phase = "ghost"]_vars

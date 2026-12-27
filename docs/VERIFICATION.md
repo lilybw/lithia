@@ -37,17 +37,17 @@ TLC found and how to run it. Each rule its mutation tables record is kept as cod
 `.github/scripts/tla_mutations.py`, which applies it to a copy of `docs/tla`; `extended.yml` checks that
 each still fails its own model.
 
-- Models: 136, 79 of scheduling, one of an async source's block, 19 of outputs and the values handed over to be
+- Models: 142, 79 of scheduling, one of an async source's block, 25 of outputs and the values handed over to be
   awaited, and 37 of lifetimes, 13 of those of the counted support the engine follows and the rest of the sweeps it
-  replaced, each with its distinct states and depth in `docs/tla/models/counts.tsv` and a tier. The quick tier (128
-  rows) checks the small models whole and every larger one to a depth bound; the 84 models of the ci tier hold 14.5
+  replaced, each with its distinct states and depth in `docs/tla/models/counts.tsv` and a tier. The quick tier (132
+  rows) checks the small models whole and every larger one to a depth bound; the 90 models of the ci tier hold 16.9
   million states in all; `extended.yml` runs the largest, `MCCutKeyed`.
 - Termination and merged steps: each model checks termination without fairness, and `Scheduling.tla` takes three
   bookkeeping steps inside the step before them; both are described in `docs/tla/README.md` (Termination without
   fairness, Merged steps).
-- Mutations: 194 rules (S1–S100 but S9 and S56, L1–L35 but L24 and L25, A1–A7, E1–E56), each failing its own model by
-  a named property but S77 and S81, two stabilizations kept as rows a model cannot catch (README, Findings); 111 of
-  the 136 models have at least one. The quick tier caught 70 of the first 78, as `docs/tla/README.md` records;
+- Mutations: 206 rules (S1–S100 but S9 and S56, L1–L35 but L24 and L25, A1–A7, E1–E68), each failing its own model by
+  a named property but S77 and S81, two stabilizations kept as rows a model cannot catch (README, Findings); 115 of
+  the 142 models have at least one. The quick tier caught 70 of the first 78, as `docs/tla/README.md` records;
   `tla_mutations.py --tier quick` counts it anew.
 - Not modelled: no model has a node's parents fail it while a cut rerun of it is seeded, so that what the rerun
   was to leave alone is then left to no run (`Decide` and `T_Start` empty it in `Scheduling.tla`) is checked
