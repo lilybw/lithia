@@ -35,6 +35,13 @@ use crate::expand::outputs::{Emitted, OutputDecl, OutputIndex, emitted, outputs_
 use crate::expand::traits::OutputDefault;
 use crate::{NodeValue, Site};
 
+/// A value awaited where it is emitted, returned or given as it is: whatever `.await` takes. This alone says which are
+/// (spec §3.1, §3.6).
+#[doc(hidden)]
+pub trait ValueToAwait: IntoFuture {}
+
+impl<F: IntoFuture> ValueToAwait for F {}
+
 /// Whether a value emitted, or anything a body emits, is awaited.
 #[doc(hidden)]
 pub trait EmitChroma: Copy + 'static {
@@ -122,7 +129,7 @@ pub trait EmittedViaCallAwait {
 impl<F, O, Held> EmittedViaCallAwait for &&&EmittedCandidate<'_, F, WrittenAsName, Held>
 where
     F: FnOnce() -> O,
-    O: IntoFuture,
+    O: ValueToAwait,
 {
 }
 
@@ -144,7 +151,7 @@ pub trait EmittedViaAwait {
     }
 }
 
-impl<F: IntoFuture, Written, Held> EmittedViaAwait for &EmittedCandidate<'_, F, Written, Held> {}
+impl<F: ValueToAwait, Written, Held> EmittedViaAwait for &EmittedCandidate<'_, F, Written, Held> {}
 
 /// Last choice: the value itself.
 #[doc(hidden)]
@@ -336,7 +343,7 @@ pub trait ReturnedViaAwait {
     }
 }
 
-impl<Body: FnOnce() -> F, F: IntoFuture, Held> ReturnedViaAwait for &ReturnedCandidate<'_, Body, Held> {}
+impl<Body: FnOnce() -> F, F: ValueToAwait, Held> ReturnedViaAwait for &ReturnedCandidate<'_, Body, Held> {}
 
 /// Last choice: any other value.
 #[doc(hidden)]

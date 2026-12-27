@@ -201,3 +201,33 @@ async fn a_value_that_could_be_awaited_is_kept_as_its_written_type() {
     assert_eq!(function.get()().await, 11);
     drop(n);
 }
+
+fn loads_seven() -> LoadsOnce {
+    LoadsOnce(7)
+}
+
+/// What `.await` takes and is no future itself is awaited however it reaches the node: each shorthand as its explicit form.
+#[lithia::test]
+async fn a_value_that_could_be_awaited_is_awaited_in_every_form() {
+    let n: SourceHandle<u32> = node!(3);
+    let given: [SourceHandle<u32>; 4] = [
+        node!(loads_once(7)),
+        node!({ emit { node: loads_once(7) } }),
+        node!(loads_seven),
+        node!({ emit { node: loads_seven } }),
+    ];
+    let fields = node!(short: loads_once(7), named: loads_seven, typed: u32 = loads_once(7));
+    let outputs = node!((short, named, typed: u32) {
+        emit { short: loads_once(7), named: loads_seven, typed: loads_once(7) };
+    });
+    let derived: [DerivedHandle<u32>; 4] = [
+        node!(|n| loads_once(*n.get())),
+        node!(|n| { emit { node: loads_once(*n.get()) } }),
+        node!(|n|: u32 { loads_once(*n.get()) }),
+        node!(|n|: u32 { emit { node: loads_once(*n.get()) } }),
+    ];
+    lithia_test::until(|| given.iter().all(|node: &SourceHandle<u32>| *node.get() == 7)).await;
+    lithia_test::until(|| (*fields.short.get(), *fields.named.get(), *fields.typed.get()) == (7, 7, 7)).await;
+    lithia_test::until(|| (*outputs.short.get(), *outputs.named.get(), *outputs.typed.get()) == (7, 7, 7)).await;
+    lithia_test::until(|| derived.iter().all(|node: &DerivedHandle<u32>| *node.get() == 3)).await;
+}

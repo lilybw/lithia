@@ -26,8 +26,8 @@ let held: SourceHandle<SourceHandle<u32>> = node!((count.clone())); // parenthes
 ```
 
 - A value is an ordinary expression, evaluated where `node!` is written, so `node!(my_vec)` moves `my_vec`.
-- A bare name that is callable without arguments is called, and a future is awaited. An async source node
-  stays `Pending` until its first value and takes `init`.
+- A bare name that is callable without arguments is called, and a future, or whatever else `.await` takes, is awaited.
+  An async source node stays `Pending` until its first value and takes `init`.
 - An async block may emit its node's value as it goes, so a loop over a stream feeds the node,
   `node!(async move { while let Some(x) = s.next().await { emit { node: x } } })`, until a write stops it.
 - A block that emits is a body that runs as the node is made: `node!({ emit { node: 1 } })` holds what it emits, and
@@ -70,8 +70,8 @@ let large: DerivedHandle<u32> = node!(|count| if count.get() > 9 { emit { node: 
 - A run that emits nothing leaves the value as it was, and nothing downstream runs. A derived node starts with `init`,
   or its type's default, until its body emits it a value.
 - A body is async by what it does, with or without `async`: one that `.await`s (a `select!` or `join!` too) or is an
-  async block, `|id| async move { … }`, and one whose value is a future, which it awaits. Such a future owns what it
-  uses, as a source node's does; to borrow a capture, `.await` it in the body.
+  async block, `|id| async move { … }`, and one whose value is a future, or whatever else `.await` takes, which it
+  awaits. Such a future owns what it uses, as a source node's does; to borrow a capture, `.await` it in the body.
 - A body in parentheses keeps its value, a future too, and a body whose type is written, `|id|: T { … }`, has it as
   its value. The value's type must be known where the body ends: `collect::<Vec<u32>>()`, not `collect()`.
 - A bare `node!(|| x)`, `node!(async || x)` or `node!(move || x)` is a compile error.
