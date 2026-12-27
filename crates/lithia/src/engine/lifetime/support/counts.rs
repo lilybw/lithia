@@ -7,11 +7,12 @@
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
 
+use crate::engine::graph::ids::{self, Stamp};
 use crate::engine::graph::lifetime::Lifetime;
 use crate::engine::graph::node::{AnyNode, ChangeSender, NodeRef, WeakNodeRef};
 
-use crate::engine::graph::scheduling::SchedulingLockGuard;
-use crate::engine::lifetime::support::flags::{BLOCKS, BY_CREATOR, DECLINED_A_RUN, INFLIGHT, LOOPED, SUPPORTED};
+use crate::engine::graph::scheduling::{RunSchedule, SchedulingLockGuard, SchedulingState};
+use crate::engine::lifetime::support::flags::{BLOCKS, BY_CREATOR, INFLIGHT, LOOPED, SUPPORTED};
 use crate::engine::lifetime::support::rise::flag_if_claimed;
 use crate::engine::lifetime::support::trial::trials;
 use crate::engine::lifetime::support::{OWED_FALL, OWED_SETTLE, RISING};
@@ -115,23 +116,31 @@ pub(crate) fn settle_later(node: NodeRef, fell: bool) {
 /// true if a fall left it supported on a possible loop with nothing outside every loop counting it.
 pub(crate) fn settle_one(node: &NodeRef, fell: bool, reached: &mut Vec<(NodeRef, bool)>) -> bool {
     let mut change: SelfReferenceChange = SelfReferenceChange::default();
-    {
+    let (claimed, owed): (bool, Option<Stamp>) = {
         let mut sched: SchedulingLockGuard<'_> = node.scheduling().lock();
-        if sched.claim.is_some() {
+        let claimed: bool = sched.claim.is_some();
+        if claimed {
             // Its trial settles it when it lets go of its claim.
             sched.owed_to_trial |= OWED_SETTLE | if fell { OWED_FALL } else { 0 };
-            return false;
-        }
-        loop {
-            let (live, blocks): (bool, bool) = derive_support_flags(node.as_node());
-            if !apply(node, &mut sched, live, blocks, reached) {
-                break;
+        } else {
+            loop {
+                let (live, blocks): (bool, bool) = derive_support_flags(node.as_node());
+                if !apply(node, &mut sched, live, blocks, reached) {
+                    break;
+                }
             }
+            match_self_reference(node, &mut change);
         }
-        match_self_reference(node, &mut change);
-    }
+        (claimed, take_owed_run(node.as_node(), &mut sched))
+    };
     change.finish(node.as_node());
-    fell && flags_of(node.lifetime()) & (SUPPORTED | LOOPED) == SUPPORTED | LOOPED && !is_anchor(node.as_node())
+    if let Some(stamp) = owed {
+        crate::engine::protocol::batch::record_owed_run(node, stamp);
+    }
+    !claimed
+        && fell
+        && flags_of(node.lifetime()) & (SUPPORTED | LOOPED) == SUPPORTED | LOOPED
+        && !is_anchor(node.as_node())
 }
 
 /// What settling changed of a node's self-reference, reported once its lock is released.
@@ -158,8 +167,7 @@ pub(super) fn match_self_reference(node: &NodeRef, change: &mut SelfReferenceCha
     if !node.lifetime().supportable {
         return;
     }
-    let want: bool = flags_of(node.lifetime()) & (SUPPORTED | DECLINED_A_RUN) == SUPPORTED
-        && !node.lifetime().scoped.load(Ordering::SeqCst);
+    let want: bool = flags_of(node.lifetime()) & SUPPORTED != 0 && !node.lifetime().scoped.load(Ordering::SeqCst);
     let mut slot: crate::engine::sync::MutexGuard<'_, Option<NodeRef>> = node.lifetime().support.lock();
     if want && slot.is_none() && !node.visible_state().is_ghost() {
         *slot = Some(node.clone());
@@ -250,6 +258,25 @@ pub(super) fn apply(
         }
     }
     true
+}
+
+/// Whether an anchor, a capture, a child or support reaches the node; under its scheduling lock.
+pub(crate) fn is_reached(node: &dyn AnyNode, sched: &SchedulingState) -> bool {
+    let lifetime: &Lifetime = node.lifetime();
+    lifetime.anchors.load(Ordering::SeqCst) != 0
+        || lifetime.captured.load(Ordering::SeqCst) != 0
+        || sched.has_subscribers()
+        || is_held(lifetime)
+}
+
+/// Takes the run the node owes, if something reaches it again, as a change at the stamp returned, which a run started
+/// from now on has seen; under its scheduling lock (spec §7.2, Creator order).
+fn take_owed_run(node: &dyn AnyNode, sched: &mut SchedulingState) -> Option<Stamp> {
+    if !sched.run_state().is_some_and(|runs: &RunSchedule| runs.owes_a_run) || !is_reached(node, sched) {
+        return None;
+    }
+    sched.body_run_state().owes_a_run = false;
+    Some(ids::next_stamp())
 }
 
 /// Whether support currently holds the node.

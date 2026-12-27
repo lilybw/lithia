@@ -91,18 +91,15 @@ pub(crate) fn start_run(
             } else {
                 None
             };
-            // Let go of by its creator or by support, with nothing left that can reach it: it is being freed, and
-            // only a task that runs it or ends its run keeps it alive for now (spec §7.2, Creator order).
-            let orphaned: bool = standing == Standing::Free
-                && node.lifetime().anchors.load(Ordering::SeqCst) == 0
-                && node.lifetime().captured.load(Ordering::SeqCst) == 0
-                && sched.subscribers.is_empty()
-                && !support::counts::is_held(node.lifetime());
             if served.is_empty() {
                 // Every entry it was queued for has left.
-            } else if node.visible_state().is_ghost() || orphaned {
-                // Under this lock, as support takes and drops its hold.
-                node.lifetime().support_flags.fetch_or(support::flags::DECLINED_A_RUN, Ordering::SeqCst);
+            } else if node.visible_state().is_ghost() {
+                close_served(node, sched, served, work);
+            } else if standing == Standing::Free && !support::counts::is_reached(node.as_node(), sched) {
+                // Let go of, and kept alive only by a task that runs it or ends its run, or by a reader not kept yet:
+                // it owes this run, as after a failure, to what reaches it again (spec §7.2, Creator order).
+                let runs: &mut RunSchedule = sched.body_run_state();
+                (runs.owes_a_run, runs.ran_at) = (true, Stamp::NONE);
                 close_served(node, sched, served, work);
             } else if let Some(causes) = failing {
                 // Decided before a parent failed: the node fails instead, as `decide` would now.
@@ -115,6 +112,7 @@ pub(crate) fn start_run(
             } else if let Some((id, left_alone)) = start_body() {
                 suppress_from = left_alone;
                 sched.body_run_state().ran_at = ids::now();
+                sched.body_run_state().owes_a_run = false;
                 sched.body_run_state().whole_deferred = 0;
                 control.set_id(id);
                 control.set_scope(&served[0].window.scope);
@@ -1569,7 +1567,7 @@ mod tests {
     }
 
     #[test]
-    fn a_node_support_let_go_of_declines_its_next_start_and_is_held_never_again() {
+    fn a_node_support_let_go_of_declines_its_next_start_and_runs_once_held_again() {
         // Whether a write asks for a run once support let go of the node, before an anchor returns above it.
         for written in [false, true] {
             let runtime: tokio::runtime::Runtime =
@@ -1603,7 +1601,9 @@ mod tests {
                     assert_eq!(runs.load(Ordering::SeqCst), 1, "it ran though nothing held it");
                 }
                 support::rise::add_anchors(above.lifetime(), 1, || above.clone());
-                assert_eq!(support::counts::is_held(task.lifetime()), !written, "held with a write it never ran for");
+                assert!(support::counts::is_held(task.lifetime()));
+                crate::api::free::flush().await;
+                assert_eq!(runs.load(Ordering::SeqCst), 1 + usize::from(written), "it owes the run it declined");
                 above.lifetime().anchors.fetch_sub(1, Ordering::SeqCst);
                 support::counts::note_last_anchor_fell(above);
                 let freed: crate::engine::graph::node::WeakNodeRef = Arc::downgrade(&task);

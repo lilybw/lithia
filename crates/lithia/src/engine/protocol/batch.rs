@@ -41,6 +41,8 @@ pub(crate) struct Batch {
     pub(crate) reruns: Vec<WeakNodeRef>,
     /// Reclaimed keyed nodes whose captures changed, which rerun.
     pub(crate) refreshes: Vec<WeakNodeRef>,
+    /// Nodes reached again that owe a run, and the stamp each took as it was.
+    pub(crate) owed_runs: Vec<(WeakNodeRef, NodeId, Stamp)>,
     pub(crate) defers: Vec<Deferred>,
 }
 
@@ -51,6 +53,7 @@ impl Batch {
             && self.creations.is_empty()
             && self.reruns.is_empty()
             && self.refreshes.is_empty()
+            && self.owed_runs.is_empty()
             && self.defers.is_empty()
     }
 }
@@ -117,6 +120,12 @@ fn note_written(here: ThreadContext<'_>, node: &NodeRef) {
 pub(crate) fn record_refresh(node: &NodeRef) {
     let weak: WeakNodeRef = Arc::downgrade(node);
     record(move |batch: &mut Batch| batch.refreshes.push(weak));
+}
+
+/// Records the run a node reached again at `stamp` owes (spec §7.2, Creator order).
+pub(crate) fn record_owed_run(node: &NodeRef, stamp: Stamp) {
+    let owed: (WeakNodeRef, NodeId, Stamp) = (Arc::downgrade(node), node.identity().id, stamp);
+    record(move |batch: &mut Batch| batch.owed_runs.push(owed));
 }
 
 /// Records a reflow in the current batch, or delivers it at once.

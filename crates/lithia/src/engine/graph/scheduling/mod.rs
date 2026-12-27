@@ -121,9 +121,11 @@ pub(crate) struct RunSchedule {
     pub(crate) run_in_flight: Option<RunSlot>,
     /// Propagation windows a superseded run served, handed to the next run.
     pub(crate) handover: ServedList,
-    /// Clock stamp when the last run started; none before the first, or once a parent's failure stopped a run,
-    /// prevented a reflow or a forced one, or found the node failed by its own panic (spec §9.2).
+    /// Clock stamp when the last run started; none before the first, once it declined one, or once a parent's
+    /// failure stopped one, prevented a reflow or a forced one, or found the node failed by its own panic (spec §9.2).
     pub(crate) ran_at: Stamp,
+    /// It declined a run as nothing reached it, and owes that run once something does again (spec §7.2, Creator order).
+    pub(crate) owes_a_run: bool,
     /// Propagation windows that became ready while a `batches: WHOLE` node waited, since its last run started.
     pub(crate) whole_deferred: u32,
     /// Run starts in the current window, for the rerun-rate warning (spec §12).
@@ -137,6 +139,7 @@ impl RunSchedule {
             run_in_flight: None,
             handover: ServedList::new(),
             ran_at: Stamp::NONE,
+            owes_a_run: false,
             whole_deferred: 0,
             rate: crate::engine::diag::RateWindow::new(),
         }

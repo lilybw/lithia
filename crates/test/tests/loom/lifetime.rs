@@ -488,6 +488,59 @@ fn a_write_meets_the_ending_run_of_a_node_support_let_go_of() {
     });
 }
 
+/// Keeps a reader of an effect nothing else reaches, on a thread of its own, as a write reaches the effect, which has
+/// declined a run already if `owing`; what the effect's runs read.
+fn an_anchor_returns_beside_a_write(owing: bool) -> Vec<u32> {
+    let scope: ModelScope = ModelScope::new();
+    let seen: Arc<loom::sync::Mutex<Vec<u32>>> = Arc::new(loom::sync::Mutex::new(Vec::new()));
+    let (rates, price, record): (SourceHandle<u32>, SourceHandle<u32>, DerivedHandle<()>) = scope.batch(|| {
+        let rates: SourceHandle<u32> = node!(1);
+        let price: SourceHandle<u32> = node!(2).scoped();
+        let sees: Arc<loom::sync::Mutex<Vec<u32>>> = seen.clone();
+        let record: DerivedHandle<()> = node!(|price, rates| {
+            let _ = price.get();
+            sees.lock().unwrap().push(*rates.get());
+        });
+        (rates, price, record)
+    });
+    scope.flush();
+    let state: lithia::StateReader = record.node.state();
+    drop((record, price)); // only the reader holds the effect now, and it is not kept yet
+    if owing {
+        scope.batch(|| rates.set(2));
+        scope.flush();
+        assert_eq!(*seen.lock().unwrap(), [1], "nothing reaches it");
+    }
+    let there: ModelScope = scope.clone();
+    let keeping: loom::thread::JoinHandle<lithia::StateReader> =
+        loom::thread::spawn(move || there.batch(|| state.clone()));
+    scope.batch(|| rates.set(3));
+    scope.flush();
+    let kept: lithia::StateReader = keeping.join().unwrap();
+    scope.flush();
+    drop((kept, rates));
+    scope.flush();
+    assert_eq!(scope.live(), 0);
+    std::mem::take(&mut *seen.lock().unwrap())
+}
+
+/// An anchor returns to a node as a run of it is declined: the run starts for the write or for the anchor, whichever
+/// comes second, and once (spec §7.2, Creator order).
+#[test]
+fn an_anchor_returns_as_a_node_declines_a_run() {
+    check(|| assert_eq!(an_anchor_returns_beside_a_write(false), [1, 3]));
+}
+
+/// An anchor returns to a node that owes a run as a write starts one: the owed run comes first, or that run serves it
+/// (spec §7.2, Creator order).
+#[test]
+fn an_anchor_returns_to_a_node_that_owes_a_run_beside_a_write() {
+    check(|| {
+        let seen: Vec<u32> = an_anchor_returns_beside_a_write(true);
+        assert!([&[1, 3][..], &[1, 2, 3]].contains(&seen.as_slice()), "{seen:?}");
+    });
+}
+
 /// A loop `s → d → w ⇒ s` loses its last anchor on the main thread, whose trial races a body on the worker anchoring
 /// `d` again: the trial sees the rise, or lets go and the rise holds again what it reaches, `w` included (spec §10.1).
 #[test]

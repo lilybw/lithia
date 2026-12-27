@@ -7,7 +7,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Duration;
 
-use lithia::{Changes, DerivedHandle, SourceHandle, State, node};
+use lithia::{Changes, DerivedHandle, SourceHandle, State, StateReader, node};
 
 /// A value that counts its drops; every two compare equal.
 struct Counted(Arc<AtomicUsize>);
@@ -528,4 +528,103 @@ async fn settled_waits_until_an_ending_run_has_let_go_of_its_node() {
     assert!(settled.as_mut().poll(&mut context).is_pending(), "the ending thread still holds the node");
     drop(go_on);
     settled.await;
+}
+
+/// A reader not kept yet reaches nothing, so its node starts no run; kept, it brings the run the node owes, its first
+/// too, by whichever way it is kept (spec §3.4, §7.2, Creator order).
+#[lithia::test]
+async fn a_reader_kept_late_brings_its_node_s_first_run() {
+    let id: SourceHandle<u32> = node!(1);
+    let runs: Arc<AtomicUsize> = Arc::new(AtomicUsize::new(0));
+    let unread = |scoped_memo: bool| -> StateReader {
+        let runs: Arc<AtomicUsize> = runs.clone();
+        if scoped_memo {
+            node!(async |id| {
+                runs.fetch_add(1, Ordering::SeqCst);
+                *id.get() + 1
+            })
+            .scoped()
+            .node
+            .state()
+        } else {
+            node!(async {
+                runs.fetch_add(1, Ordering::SeqCst);
+                5u32
+            })
+            .node
+            .state()
+        }
+    };
+    for scoped_memo in [false, true] {
+        for kept_by in ["a poll", "a clone", "a child", "a capture"] {
+            runs.store(0, Ordering::SeqCst);
+            let case: String = format!("scoped memo {scoped_memo}, kept by {kept_by}");
+            let mut state: StateReader = unread(scoped_memo);
+            lithia::flush().await;
+            assert_eq!((runs.load(Ordering::SeqCst), *state.get()), (0, State::Pending), "{case}");
+            let mut kept: Option<StateReader> = None;
+            let mut child: Option<DerivedHandle<bool>> = None;
+            match kept_by {
+                "a poll" => assert!(state.next().await.is_some()),
+                "a clone" => kept = Some(state.clone()),
+                "a child" => child = Some(node!(|state| *state.get() == State::Ready)),
+                _ => {
+                    child = Some(node!(|id| {
+                        let _ = id.get();
+                        *state.get() == State::Ready
+                    }));
+                }
+            }
+            lithia::flush().await;
+            lithia::testing::settled(&id).await;
+            assert_eq!(runs.load(Ordering::SeqCst), 1, "{case}");
+            assert!(kept.is_none_or(|kept: StateReader| *kept.get() == State::Ready), "{case}");
+            // The child reruns as the state changes; the capture reads it only as `id` does.
+            assert!(kept_by != "a child" || child.is_some_and(|child: DerivedHandle<bool>| *child.get()), "{case}");
+        }
+    }
+}
+
+/// A write that reached a node while nothing else did is not lost: the node runs on it once a handle or support reaches
+/// it again, and support holds it as before (spec §7.2, Creator order; §10.1).
+#[lithia::test]
+async fn a_node_reached_again_runs_on_the_write_it_missed() {
+    for by_support in [false, true] {
+        let rates: SourceHandle<u32> = node!(1);
+        let give: SourceHandle<bool> = node!(false);
+        let price: SourceHandle<u32> = node!(2).scoped();
+        let returned: Arc<std::sync::Mutex<Option<SourceHandle<u32>>>> = Arc::default();
+        let given: Arc<std::sync::Mutex<Option<SourceHandle<u32>>>> = returned.clone();
+        let _keeper: DerivedHandle<()> = node!(|give, price| {
+            if *give.get() {
+                *given.lock().unwrap() = Some(price.clone());
+            }
+        });
+        let seen: Arc<std::sync::Mutex<Vec<u32>>> = Arc::default();
+        let sees: Arc<std::sync::Mutex<Vec<u32>>> = seen.clone();
+        let effect: DerivedHandle<()> = node!(|price, rates| {
+            let _ = price.get();
+            sees.lock().unwrap().push(*rates.get());
+        });
+        lithia::flush().await;
+        let mut state: StateReader = effect.node.state();
+        drop((effect, price));
+        lithia::testing::settled(&rates).await;
+        rates.set(5);
+        lithia::flush().await;
+        assert_eq!(*seen.lock().unwrap(), [1], "it ran for a reader that keeps nothing running");
+        if !by_support {
+            assert!(state.next().await.is_some());
+            lithia::flush().await;
+            assert_eq!(*seen.lock().unwrap(), [1, 5], "its reader is kept");
+        }
+        give.set(true);
+        lithia::flush().await;
+        assert!(returned.lock().unwrap().is_some());
+        assert_eq!(*seen.lock().unwrap(), [1, 5], "by support: {by_support}");
+        drop(state);
+        rates.set(9);
+        lithia::flush().await;
+        assert_eq!(*seen.lock().unwrap(), [1, 5, 9], "support holds it");
+    }
 }

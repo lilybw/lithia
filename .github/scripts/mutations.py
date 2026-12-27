@@ -156,8 +156,8 @@ MUTATIONS: list[Mutation] = [
     Mutation(
         "S3", "A fall that leaves a looped node supported never making it a candidate",
         "crates/lithia/src/engine/lifetime/support/counts.rs",
-        "    fell && flags_of(node.lifetime()) & (SUPPORTED | LOOPED) == SUPPORTED | LOOPED && !is_anchor(node.as_node())\n",
-        "    false && fell\n",
+        "    !claimed\n        && fell\n",
+        "    !claimed\n        && false\n        && fell\n",
         "validation", "case_as_move_bodies_take_internal_handles",
     ),
     Mutation(
@@ -170,17 +170,18 @@ MUTATIONS: list[Mutation] = [
         "S5", "A node support let go of started once more by a write its ending run's task keeps it alive for: only one "
         "its creator let go of declines (spec §7.2)",
         "crates/lithia/src/engine/protocol/lifecycle.rs",
-        "                && !support::counts::is_held(node.lifetime());\n",
-        "                && node.lifetime().creator().is_some();\n",
+        "            } else if standing == Standing::Free && !support::counts::is_reached(node.as_node(), sched) {\n",
+        "            } else if standing == Standing::Free && node.lifetime().creator().is_some()\n"
+        "                && !support::counts::is_reached(node.as_node(), sched) {\n",
         "loom", "a_write_meets_the_ending_run_of_a_node_support_let_go_of",
     ),
     Mutation(
-        "S6", "A node that declined a run held again by an anchor's return above it, though it missed that write "
-        "(spec §7.2, §10.1)",
+        "S6", "The run a node declined lost as something reaches it again, so its value stays behind its inputs "
+        "(spec §7.2)",
         "crates/lithia/src/engine/lifetime/support/counts.rs",
-        "flags_of(node.lifetime()) & (SUPPORTED | DECLINED_A_RUN) == SUPPORTED\n",
-        "flags_of(node.lifetime()) & SUPPORTED != 0\n",
-        "lib", "a_node_support_let_go_of_declines_its_next_start",
+        "|runs: &RunSchedule| runs.owes_a_run) || !is_reached(node, sched)",
+        "|runs: &RunSchedule| runs.owes_a_run) || is_reached(node, sched)",
+        "loom", "an_anchor_returns",
     ),
     Mutation(
         "S7", "`settled` returning while the task that ended a run still holds its node (spec §11.3)",
@@ -188,6 +189,14 @@ MUTATIONS: list[Mutation] = [
         "            || self.has_entries()\n            || self.run_tasks_holding.any())\n",
         "            || self.has_entries())\n",
         "edge", "settled_waits_until_an_ending_run_has_let_go_of_its_node",
+    ),
+    Mutation(
+        "S8", "A run that starts leaving the node owing the one it declined, which a second anchor brings again "
+        "(spec §7.2)",
+        "crates/lithia/src/engine/protocol/lifecycle.rs",
+        "                sched.body_run_state().owes_a_run = false;\n",
+        "",
+        "loom", "an_anchor_returns_to_a_node_that_owes_a_run_beside_a_write",
     ),
     Mutation(
         "K1", "A write stopping a block without waking it", "crates/lithia/src/engine/protocol/lifecycle.rs",

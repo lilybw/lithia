@@ -77,6 +77,7 @@ impl PartReader {
 
 impl Clone for PartReader {
     fn clone(&self) -> PartReader {
+        self.keep();
         PartReader::new(&self.handle, self.handle.part)
     }
 }
