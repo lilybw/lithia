@@ -152,6 +152,33 @@ async fn a_refresh_drops_the_loads_of_the_replaced_block_alone() {
     assert_eq!(*other.get(), 7);
 }
 
+/// A block that emits an output a value, then one to await, leaves it both as it refreshes the node: the first is shown
+/// until the second is there.
+#[lithia::test]
+async fn a_refresh_writes_a_value_then_awaits_the_load_emitted_after_it() {
+    let round: SourceHandle<u32> = node!(1);
+    let gate: Arc<Notify> = Arc::new(Notify::new());
+    let made: DerivedHandle<Option<TwoSources>> = node!(|round| {
+        let at: u32 = *round.get();
+        let pair = node!((one, two: u32) {
+            emit { one: at };
+            emit { one: once(gate.clone(), at * 10) };
+            emit { two: once(gate.clone(), at * 20) };
+            emit { two: at };
+        }, { key: 0u8 });
+        Some((pair.one.clone(), pair.two.clone()))
+    });
+    lithia::flush().await;
+    let (one, two): TwoSources = (*made.get()).clone().expect("made");
+    for at in [1, 2] {
+        round.set(at);
+        until(|| *one.state().get() == State::Pending && *one.get() == at).await;
+        gate.notify_one();
+        until(|| *one.state().get() == State::Ready).await;
+        assert_eq!((*one.get(), *two.get(), *two.state().get()), (at * 10, at, State::Ready));
+    }
+}
+
 /// A write to an output drops the load a refresh handed it, though the block of another output still awaits its own.
 #[lithia::test]
 async fn a_write_drops_the_load_a_refresh_brought() {

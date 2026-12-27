@@ -650,7 +650,7 @@ pub(crate) fn kill_overtaken_run(node: &NodeRef) {
         .scheduling()
         .lock()
         .run_slot()
-        .filter(|slot: &&RunSlot| is_overtaken(node.scheduling(), slot.id))
+        .filter(|slot: &&RunSlot| is_overtaken(node.scheduling(), slot.id) && !slot.control.is_cancelled())
         .map(|slot: &RunSlot| slot.control.clone());
     if let Some(control) = control {
         control.cancel();

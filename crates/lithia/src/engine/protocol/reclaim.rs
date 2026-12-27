@@ -155,6 +155,7 @@ pub(crate) fn refresh<Body: BodyPart>(
 
 /// Hands a reclaimed source node what the new creation's block left as it ran: the values it emitted to it and its
 /// outputs, as writes, where it emitted any, and the loads it handed over, for its next run (spec §3.6, §10.1, Keyed nodes).
+/// The run of the block before ends first, so nothing of it lands over them (spec §3.7 rule 3).
 pub(crate) fn refresh_by_block<K: NodeValue>(
     node: &TypedNodeRef<K>,
     emitted: Option<K>,
@@ -163,6 +164,9 @@ pub(crate) fn refresh_by_block<K: NodeValue>(
     equals: Option<Equals<K>>,
     outputs: &[Arc<dyn AnyOutput>],
 ) {
+    if node.is_async_source() {
+        replace_code::<AsyncBlock<K>>(node, CurrentBlock::default());
+    }
     adopt_comparator(node, equals);
     if let Some(value) = emitted {
         write_value(node, value);
@@ -206,17 +210,8 @@ fn keep_inputs<K: NodeValue>(node: &TypedNodeRef<K>, inputs: CapturedComparisonI
 
 /// Puts `code`, which captured `inputs`, in the place of `node`'s body, for a run of its own.
 fn replace_body<Body: BodyPart>(node: &TypedNodeRef<Body::Value>, code: Body::Code, inputs: CapturedComparisonInputs) {
-    let Some(body) = node.as_node().body_as_any().downcast_ref::<Body>() else {
-        unreachable!("lithia: a node reclaimed at a site that makes another kind");
-    };
-    let mut dropped: DroppedLoads = DroppedLoads::default();
-    let old: Body::Code = body.replace_code(node.as_node(), code, &mut dropped);
+    replace_code::<Body>(node, code);
     let erased: NodeRef = node.clone();
-    if node.is_async_source() {
-        lifecycle::kill_overtaken_run(&erased);
-    }
-    dropped.wake();
-    let old: Option<<Body::Code as ReplacedCode>::Dropped> = old.stop();
     // A run the node owes already, gated until now, runs the new body: no rerun is needed for it.
     let owed: bool = node.as_node().is_derived()
         && node
@@ -228,10 +223,24 @@ fn replace_body<Body: BodyPart>(node: &TypedNodeRef<Body::Value>, code: Body::Co
     if !owed {
         batch::record_refresh(&erased);
     }
-    if let Some(old) = old {
+    keep_inputs(node, inputs);
+}
+
+/// Puts `code` in the place of `node`'s body; a block's run ends with it, and the loads it handed over go.
+fn replace_code<Body: BodyPart>(node: &TypedNodeRef<Body::Value>, code: Body::Code) {
+    let Some(body) = node.as_node().body_as_any().downcast_ref::<Body>() else {
+        unreachable!("lithia: a node reclaimed at a site that makes another kind");
+    };
+    let mut dropped: DroppedLoads = DroppedLoads::default();
+    let old: Body::Code = body.replace_code(node.as_node(), code, &mut dropped);
+    let erased: NodeRef = node.clone();
+    if node.is_async_source() {
+        lifecycle::kill_overtaken_run(&erased);
+    }
+    dropped.wake();
+    if let Some(old) = old.stop() {
         drops::drop_later(old, node.as_node().identity().runtime());
     }
-    keep_inputs(node, inputs);
 }
 
 /// A reclaimed node keeps its lineage, which the creator's next run then finds too.

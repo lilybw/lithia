@@ -249,6 +249,14 @@ MUTATIONS: list[Mutation] = [
         "lib", "a_cut_rerun_that_comes_once_its_block_was_replaced_starts_nothing_and_leaves_nothing",
     ),
     Mutation(
+        "K23", "A keyed refresh of an async source whose replaced block still runs as the new block's values are written, so "
+        "what it emits lands over them (spec §3.7 rule 3, §10.1)",
+        "crates/lithia/src/engine/protocol/reclaim.rs",
+        "    if node.is_async_source() {\n        replace_code::<AsyncBlock<K>>",
+        "    if node.is_async_source() && false {\n        replace_code::<AsyncBlock<K>>",
+        "loom", "what_a_replaced_block_emits_lands_over_nothing_the_new_one_did",
+    ),
+    Mutation(
         "K21", "A cut rerun seeded for a block that is either unstarted or the one refused, so the block a keyed refresh "
         "brought leaves alone what an earlier one was refused for (spec §7.4, §8)",
         "crates/lithia/src/engine/graph/async_block.rs",
@@ -274,8 +282,8 @@ MUTATIONS: list[Mutation] = [
     Mutation(
         "K7", "A stalled writer stopping the block a keyed refresh started since its write",
         "crates/lithia/src/engine/protocol/lifecycle.rs",
-        "        .filter(|slot: &&RunSlot| is_overtaken(node.scheduling(), slot.id))\n",
-        "",
+        "        .filter(|slot: &&RunSlot| is_overtaken(node.scheduling(), slot.id) && !slot.control.is_cancelled())\n",
+        "        .filter(|slot: &&RunSlot| !slot.control.is_cancelled())\n",
         "edge", "a_stalled_writer_stops_only_the_block_its_write_overtook",
     ),
     Mutation(
