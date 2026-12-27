@@ -1787,9 +1787,9 @@ MUTATIONS: list[Mutation] = [
         "L16", "A load brought to an output from outside taken for the body's, so a write to its host-node's "
         "own value drops it (spec §3.7 rule 4)",
         "crates/lithia/src/engine/protocol/write.rs",
-        "visible.await_load(load.clone(), LoadOwner::Outside, None)",
+        "visible.await_load(load.clone(), LoadOwner::Outside)",
         "visible.await_load(load.clone(), "
-        "LoadOwner::Run(node.scheduling().current_run.load(std::sync::atomic::Ordering::SeqCst)), None)",
+        "LoadOwner::Run(node.scheduling().current_run.load(std::sync::atomic::Ordering::SeqCst)))",
         "edge", "a_load_of_an_output_is_that_outputs_alone",
     ),
     Mutation(
@@ -1881,6 +1881,16 @@ MUTATIONS: list[Mutation] = [
         "        let of_the_body: DroppedLoads = self.drop_loads_of_the_body();\n"
         "        let given: bool = of_the_body.is_empty() && !failed;",
         "loom", "a_load_that_fails_as_a_parent_fails_its_node_is_loaded_again_on_recovery",
+    ),
+    Mutation(
+        "L54", "What the code of a load hands over awaited though the load was dropped meanwhile, so an output is `Ready` under "
+        "a node its parent failed, or `Pending` for ever (spec §3.6, §9.2)",
+        "crates/lithia/src/engine/run/emit.rs",
+        "visible.await_load_beside(by, load.clone(), owner),",
+        "visible\n"
+        "                            .await_load_beside(by, load.clone(), owner)\n"
+        "                            .or_else(|| Some(visible.await_load(load.clone(), owner))),",
+        "loom", "a_load_whose_code_hands_the_next_over_as_a_parent_fails_its_node_hands_over_nothing",
     ),
     Mutation(
         "L25", "A body that panics leaving the loads it handed over, whose values land in outputs that failed (spec §9.1)",

@@ -140,25 +140,14 @@ impl AwaitedLoads {
         Box::new(AwaitedLoads { under_way: smallvec::smallvec![load], protected: false, waiting: None })
     }
 
-    /// `load`, the latest write to the node, takes its place in `slot`, handed over by the code of `by` if any; the loads
-    /// it drops. The one place where a load replaces another.
-    pub(crate) fn place(
-        slot: &mut AwaitedLoadsSlot,
-        load: Arc<Load>,
-        owner: LoadOwner,
-        by: Option<&Arc<Load>>,
-    ) -> DroppedLoads {
+    /// `load`, the latest write to the node, takes its place in `slot`; the loads it drops.
+    pub(crate) fn place(slot: &mut AwaitedLoadsSlot, load: Arc<Load>, owner: LoadOwner) -> DroppedLoads {
         let mut dropped: DroppedLoads = DroppedLoads::default();
         let next: AwaitedLoad = AwaitedLoad { load, owner, task: None, first_poll_due: true };
         let Some(awaited) = slot else {
             *slot = Some(AwaitedLoads::of(next));
             return dropped;
         };
-        if let Some(at) = by.and_then(|by: &Arc<Load>| awaited.place_of(by)) {
-            dropped.0.extend(awaited.under_way.drain(at + 1..));
-            awaited.under_way.push(next);
-            return dropped;
-        }
         let of_a_rerun: bool = matches!(
             (awaited.owner_under_way(), owner),
             (LoadOwner::Run(earlier), LoadOwner::Run(run)) if earlier != run
@@ -174,6 +163,21 @@ impl AwaitedLoads {
         dropped.0.extend(awaited.waiting.take());
         awaited.under_way.push(next);
         dropped
+    }
+
+    /// `load`, which the code of `by` handed over, takes its place beside `by` in `slot`, in that of what the code handed
+    /// over before; the loads it drops. None if `by` was dropped: its code writes nothing any more (spec §3.6).
+    pub(crate) fn place_beside(
+        slot: &mut AwaitedLoadsSlot,
+        by: &Arc<Load>,
+        load: Arc<Load>,
+        owner: LoadOwner,
+    ) -> Option<DroppedLoads> {
+        let awaited: &mut AwaitedLoads = slot.as_mut()?;
+        let at: usize = awaited.place_of(by)?;
+        let dropped: DroppedLoads = DroppedLoads(awaited.under_way.drain(at + 1..).collect());
+        awaited.under_way.push(AwaitedLoad { load, owner, task: None, first_poll_due: true });
+        Some(dropped)
     }
 
     /// Where `load` stands among those under way.
@@ -343,7 +347,7 @@ mod tests {
             let loads: Vec<Arc<Load>> = owners.iter().map(|_: &LoadOwner| Load::new(None)).collect();
             let mut dropped: usize = 0;
             for (load, owner) in loads.iter().zip(owners) {
-                dropped += AwaitedLoads::place(&mut slot, load.clone(), *owner, None).0.len();
+                dropped += AwaitedLoads::place(&mut slot, load.clone(), *owner).0.len();
             }
             assert_eq!(held(&slot, &loads), (vec![left.0], left.1), "{owners:?}");
             assert_eq!(dropped + 1 + usize::from(left.1.is_some()), owners.len(), "each load is held or dropped");
@@ -360,13 +364,17 @@ mod tests {
         let slot = |rerun: bool| -> AwaitedLoadsSlot {
             let mut slot: AwaitedLoadsSlot = None;
             if rerun {
-                let _: DroppedLoads = AwaitedLoads::place(&mut slot, Load::new(None), run(1), None);
+                let _: DroppedLoads = AwaitedLoads::place(&mut slot, Load::new(None), run(1));
             }
-            for (load, by) in [(first, None), (second, Some(first)), (third, Some(second))] {
-                let _: DroppedLoads = AwaitedLoads::place(&mut slot, load.clone(), run(2), by);
+            let _: DroppedLoads = AwaitedLoads::place(&mut slot, first.clone(), run(2));
+            for (load, by) in [(second, first), (third, second)] {
+                assert!(
+                    AwaitedLoads::place_beside(&mut slot, by, load.clone(), run(2))
+                        .is_some_and(|dropped| dropped.is_empty())
+                );
             }
             if rerun {
-                assert!(AwaitedLoads::place(&mut slot, last.clone(), run(3), None).is_empty());
+                assert!(AwaitedLoads::place(&mut slot, last.clone(), run(3)).is_empty());
             }
             slot
         };
@@ -392,7 +400,13 @@ mod tests {
         }
         // A later write of the body replaces them all.
         let mut slot: AwaitedLoadsSlot = slot(false);
-        assert_eq!(AwaitedLoads::place(&mut slot, last.clone(), run(2), None).0.len(), 3);
+        assert_eq!(AwaitedLoads::place(&mut slot, last.clone(), run(2)).0.len(), 3);
         assert_eq!(held(&slot, &loads), (vec![3], None));
+        // The code of one it dropped hands nothing over, whether another is held or none.
+        for mut slot in [slot, None] {
+            let before: (Vec<usize>, Option<usize>) = held(&slot, &loads);
+            assert!(AwaitedLoads::place_beside(&mut slot, first, second.clone(), run(2)).is_none());
+            assert_eq!(held(&slot, &loads), before);
+        }
     }
 }

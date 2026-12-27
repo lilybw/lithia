@@ -122,12 +122,20 @@ impl VisibleState {
         self.begin_run();
     }
 
-    /// Awaits `load`, the node's latest write, handed over by the code of `by` if any, `Pending` until it lands; the loads
-    /// it drops (spec §3.6).
-    pub(crate) fn await_load(&self, load: Arc<Load>, owner: LoadOwner, by: Option<&Arc<Load>>) -> DroppedLoads {
+    /// Awaits `load`, the node's latest write, `Pending` until it lands; the loads it drops (spec §3.6).
+    pub(crate) fn await_load(&self, load: Arc<Load>, owner: LoadOwner) -> DroppedLoads {
         let mut awaited: MutexGuard<'_, AwaitedLoadsSlot> = self.awaited.lock();
         self.transition(phase::PENDING | phase::HOLDS_LOAD, phase::FAILED);
-        AwaitedLoads::place(&mut awaited, load, owner, by)
+        AwaitedLoads::place(&mut awaited, load, owner)
+    }
+
+    /// Awaits `load` as `await_load` does, handed over by the code of `by`. None, changing nothing, if that was dropped,
+    /// which a failing parent or a run's end does without the node's write lock.
+    pub(crate) fn await_load_beside(&self, by: &Arc<Load>, load: Arc<Load>, owner: LoadOwner) -> Option<DroppedLoads> {
+        let mut awaited: MutexGuard<'_, AwaitedLoadsSlot> = self.awaited.lock();
+        let dropped: DroppedLoads = AwaitedLoads::place_beside(&mut awaited, by, load, owner)?;
+        self.transition(phase::PENDING, phase::FAILED);
+        Some(dropped)
     }
 
     /// Whether the node awaits a load.

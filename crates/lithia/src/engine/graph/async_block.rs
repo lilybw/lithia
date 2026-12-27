@@ -159,8 +159,7 @@ impl<K: NodeValue> BodyPart for AsyncBlock<K> {
             && let Some(own) = loads.iter().find(|load: &&UnstartedLoad| load.load.output.is_none())
         {
             // A write before this start took the block's place, so nothing was written since: the load is the latest.
-            let dropped: DroppedLoads =
-                node.visible_state().await_load(own.load.clone(), LoadOwner::Run(started.id), None);
+            let dropped: DroppedLoads = node.visible_state().await_load(own.load.clone(), LoadOwner::Run(started.id));
             debug_assert!(dropped.is_empty(), "lithia: a block starts beside a load of its node");
         }
         Some(started)
@@ -190,7 +189,7 @@ impl<K: NodeValue> BodyPart for AsyncBlock<K> {
             // An output awaits its load from here on, as a write to it leaves the block in place, and drops the load.
             let owner: LoadOwner = LoadOwner::Run(node.scheduling().current_run.load(Ordering::SeqCst));
             for load in loads.iter().filter(|load: &&UnstartedLoad| load.load.output.is_some()) {
-                dropped.append(node.visible_state_of(load.load.output).await_load(load.load.clone(), owner, None));
+                dropped.append(node.visible_state_of(load.load.output).await_load(load.load.clone(), owner));
             }
         }
         replaced

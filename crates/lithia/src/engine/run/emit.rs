@@ -242,34 +242,32 @@ pub(crate) fn emit(written_in: RunOfBody, output: Option<u32>, value: AnyValue) 
 #[track_caller]
 pub(crate) fn hand(written_in: RunOfBody, output: Option<u32>, value: ValueOnceThere) {
     let load: Arc<Load> = Load::new(output);
-    let mut dropped: DroppedLoads = DroppedLoads::default();
-    let mut awaited: bool = false;
+    // The loads it drops, once it is awaited.
+    let mut awaited: Option<DroppedLoads> = None;
     match directed(written_in) {
         EmitTarget::Run { node, run, load: by, .. } => {
             let write: Write<'_> = Write { by: WrittenBy::of_an_emit(&run, by.as_ref(), output), output };
-            let by: Option<&Arc<Load>> = match write.by {
-                WrittenBy::CodeOfLoad(load) => Some(load),
-                WrittenBy::Run(_) | WrittenBy::Load(_) => None,
-            };
             let _write: MutexGuard<'_, ()> = node.scheduling().write_lock.lock();
             node.while_run_is_current(write.run(), &mut || {
                 if write.lands(node.as_node()) {
-                    let owner: LoadOwner = LoadOwner::Run(run.id());
-                    dropped = node.visible_state_of(output).await_load(load.clone(), owner, by);
-                    awaited = true;
+                    let (visible, owner): (&VisibleState, LoadOwner) =
+                        (node.visible_state_of(output), LoadOwner::Run(run.id()));
+                    awaited = match write.by {
+                        WrittenBy::CodeOfLoad(by) => visible.await_load_beside(by, load.clone(), owner),
+                        WrittenBy::Run(_) | WrittenBy::Load(_) => Some(visible.await_load(load.clone(), owner)),
+                    };
                 }
             });
         }
         EmitTarget::Creation { outputs, own } => {
             // The block's run is its node's first (`BodyPart::RUN_AT_CREATION`).
             let owner: LoadOwner = LoadOwner::Run(RunId::FIRST);
-            dropped = cell_at_creation(&outputs, own, output).visible_state().await_load(load.clone(), owner, None);
-            awaited = true;
+            awaited = Some(cell_at_creation(&outputs, own, output).visible_state().await_load(load.clone(), owner));
         }
     }
-    dropped.wake();
-    // One of a superseded run is refused, as any emit of it is, and `value` drops here.
-    if awaited {
+    // One of a superseded run or a dropped load is refused, as any emit of it is, and `value` drops here.
+    if let Some(dropped) = awaited {
+        dropped.wake();
         with_innermost(|body: &mut DirectedEmits| {
             body.polled.loads.push(UnstartedLoad { load, written_in, value });
         });

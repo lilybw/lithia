@@ -480,3 +480,73 @@ fn the_readers_of_two_loads_there_at_once_wait_for_both() {
         assert_eq!(*seen.lock().unwrap(), [(7, 8)]);
     });
 }
+
+/// The code of an output's load hands the next one over as a parent fails the node, which drops the first: the next is
+/// refused, as nothing the code writes lands any more, and the output fails with its node (spec §3.6, §9.2).
+#[test]
+fn a_load_whose_code_hands_the_next_over_as_a_parent_fails_its_node_hands_over_nothing() {
+    check(|| {
+        let scope: ModelScope = ModelScope::new();
+        let (parent, a): (SourceHandle<u32>, DerivedHandle<u32>) = scope.batch(|| {
+            let parent: SourceHandle<u32> = node!(1);
+            let host = node!(|parent| (a: u32) {
+                let p: u32 = *parent.get();
+                emit { a: async move {
+                    SuspendOnce(false).await;
+                    emit { a: later(p + 6) };
+                    p + 5
+                } };
+            }, { resilience: NONE });
+            (parent, host.a.clone())
+        });
+        assert!(model::run_one() && model::run_one(), "the first run, and its load's first poll");
+        let other: loom::thread::JoinHandle<()> = worker(1);
+        scope.batch(|| parent.load(async { 100 / std::hint::black_box(0u32) }));
+        let _: bool = model::run_one();
+        other.join().unwrap();
+        while model::run_one() {}
+        scope.flush();
+        assert_eq!((*a.node.state().get(), *parent.node.state().get()), (State::Failed, State::Failed));
+    });
+}
+
+/// The code of an output's load hands the next one over as a later run ends, emitting nothing or failing, which drops the
+/// first: the next is refused, and the output shows how that run ended (spec §3.6, §3.7 rule 5, §9.1).
+fn a_load_whose_code_hands_the_next_over_as_a_later_run_ends(fails: bool, shown: State) {
+    check(move || {
+        let scope: ModelScope = ModelScope::new();
+        let (n, a): (SourceHandle<u32>, DerivedHandle<u32>) = scope.batch(|| {
+            let n: SourceHandle<u32> = node!(1);
+            let host = node!(|n| (a: u32) {
+                let n: u32 = *n.get();
+                if n == 1 {
+                    emit { a: async move {
+                        SuspendOnce(false).await;
+                        emit { a: later(7) };
+                        std::future::pending().await
+                    } };
+                } else if *fails {
+                    let _: u32 = 100 / std::hint::black_box(0u32);
+                }
+            });
+            (n, host.a.clone())
+        });
+        assert!(model::run_one() && model::run_one(), "the first run, and its load's first poll");
+        let other: loom::thread::JoinHandle<()> = worker(1);
+        scope.batch(|| n.set(2));
+        let _: bool = model::run_one();
+        other.join().unwrap();
+        while model::run_one() {}
+        assert_eq!(*a.node.state().get(), shown);
+    });
+}
+
+#[test]
+fn a_load_whose_code_hands_the_next_over_as_a_later_run_ends_hands_over_nothing() {
+    a_load_whose_code_hands_the_next_over_as_a_later_run_ends(false, State::Ready);
+}
+
+#[test]
+fn a_load_whose_code_hands_the_next_over_as_a_later_run_fails_hands_over_nothing() {
+    a_load_whose_code_hands_the_next_over_as_a_later_run_ends(true, State::Failed);
+}

@@ -135,7 +135,7 @@ impl<K: NodeValue> ValueLocation<K> {
             let state: EndedOrBegun = self.ends_with_a_write().max(EndedOrBegun::Wait);
             let await_it = |displaced: &mut Displaced<K>| {
                 let visible: &VisibleState = node.visible_state_of(load.output);
-                displaced.dropped_loads.append(visible.await_load(load.clone(), LoadOwner::Outside, None));
+                displaced.dropped_loads.append(visible.await_load(load.clone(), LoadOwner::Outside));
             };
             match self.block() {
                 Some(block) => landing::replace_block(node, block, &mut displaced, await_it),
