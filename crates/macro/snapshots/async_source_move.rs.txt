@@ -23,7 +23,7 @@
             } ;
             let __lithia_written = tx . send (1 ) ;
             let __lithia_out_node = :: lithia :: __private :: OutputIndex :: node () ;
-            (&& && & :: lithia :: __private :: EmittedCandidate :: expression (& __lithia_written ) ) . __lithia_kind () . __lithia_awaited (__lithia_out_node , __lithia_written ) . await
+            (&& && & :: lithia :: __private :: EmittedCandidate (& __lithia_written , :: lithia :: __private :: WrittenAsExpression , :: lithia :: __private :: TypeStillOpen ) ) . __lithia_kind () . __lithia_awaited (__lithia_out_node , __lithia_written ) . await
         }
     } , :: lithia :: __private :: Options :: new (:: lithia :: __private :: Policies :: new () ) , | __lithia_p : :: lithia :: __private :: DefaultComparator < _ > | {
         # [allow (unused_imports ) ] use :: lithia :: __private :: {

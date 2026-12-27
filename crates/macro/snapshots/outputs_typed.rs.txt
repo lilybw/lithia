@@ -37,7 +37,7 @@
                     # [allow (unused_imports ) ] use :: lithia :: __private :: {
                         EmittedViaAwait as _ , EmittedViaCall as _ , EmittedViaCallAwait as _ , EmittedViaSameType as _ , EmittedViaValue as _ ,
                     } ;
-                    let __lithia_value = (& & & & & :: lithia :: __private :: EmittedCandidate :: expression_to (& __lithia_written , __lithia_out_0 ) ) . __lithia_kind () . __lithia_value (__lithia_out_0 , __lithia_written ) ;
+                    let __lithia_value = (& & & & & :: lithia :: __private :: EmittedCandidate (& __lithia_written , :: lithia :: __private :: WrittenAsExpression , __lithia_out_0 ) ) . __lithia_kind () . __lithia_value (__lithia_out_0 , __lithia_written ) ;
                     __lithia_awaits_0 . __lithia_said_by (& __lithia_value ) ;
                     :: lithia :: __private :: emit_value (__lithia_run , __lithia_value ) ;
                 } {
@@ -45,7 +45,7 @@
                     # [allow (unused_imports ) ] use :: lithia :: __private :: {
                         EmittedViaAwait as _ , EmittedViaCall as _ , EmittedViaCallAwait as _ , EmittedViaSameType as _ , EmittedViaValue as _ ,
                     } ;
-                    let __lithia_value = (& & & & & :: lithia :: __private :: EmittedCandidate :: expression (& __lithia_written ) ) . __lithia_kind () . __lithia_value (__lithia_out_1 , __lithia_written ) ;
+                    let __lithia_value = (& & & & & :: lithia :: __private :: EmittedCandidate (& __lithia_written , :: lithia :: __private :: WrittenAsExpression , :: lithia :: __private :: TypeStillOpen ) ) . __lithia_kind () . __lithia_value (__lithia_out_1 , __lithia_written ) ;
                     __lithia_awaits_1 . __lithia_said_by (& __lithia_value ) ;
                     :: lithia :: __private :: emit_value (__lithia_run , __lithia_value ) ;
                 }
@@ -55,7 +55,7 @@
             # [allow (unused_imports ) ] use :: lithia :: __private :: {
                 ReturnedViaAwait as _ , ReturnedViaSameType as _ , ReturnedViaValue as _
             } ;
-            (&& & :: lithia :: __private :: ReturnedCandidate :: open (& __lithia_body ) ) . __lithia_returned_kind ()
+            (&& & :: lithia :: __private :: ReturnedCandidate (& __lithia_body , :: lithia :: __private :: TypeStillOpen ) ) . __lithia_returned_kind ()
         } ;
         let __lithia_chroma = :: lithia :: __private :: chroma_of ((__lithia_awaits_0 , (__lithia_awaits_1 , __lithia_returned ) ) ) ;
         let __lithia_end = :: lithia :: __private :: EndsWithItem ;

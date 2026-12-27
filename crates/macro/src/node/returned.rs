@@ -13,7 +13,7 @@ use syn::{Expr, ExprPath, Stmt, Type};
 use lithia_parsing::syntax::ungroup_all;
 
 use super::emitting::{node_token, own_token};
-use super::hosted::typed_value;
+use super::hosted::{held_by, typed_value};
 
 /// Has each future `body` returns awaited: by the body itself if it `is_async`, else by handing it over as what the
 /// body returns. `ty` is the type written for them, or `holds` the one a typed field gives; none can be a future where
@@ -40,10 +40,7 @@ fn awaited_or_kept(value: &Expr, own: &TokenStream, typed: bool, is_async: bool)
     let at: Span = Span::mixed_site().located_at(value.span());
     let lithia: TokenStream = crate::krate::lithia_at(at);
     let token: Ident = node_token();
-    let candidate: TokenStream = match typed {
-        true => quote_spanned!(at=> expression_to(&__lithia_written, #token)),
-        false => quote_spanned!(at=> expression(&__lithia_written)),
-    };
+    let held: TokenStream = held_by(&token, typed, at);
     let returned: TokenStream = match is_async {
         true => quote_spanned!(at=> __lithia_awaited(#token, __lithia_written).await),
         false => quote_spanned!(at=> __lithia_handed_over(#token, __lithia_written)),
@@ -53,7 +50,9 @@ fn awaited_or_kept(value: &Expr, own: &TokenStream, typed: bool, is_async: bool)
         use #lithia::__private::{EmittedViaAwait as _, EmittedViaSameType as _, EmittedViaValue as _};
         let __lithia_written = #value;
         #own
-        (&&&&&#lithia::__private::EmittedCandidate::#candidate).__lithia_kind().#returned
+        (&&&&&#lithia::__private::EmittedCandidate(
+            &__lithia_written, #lithia::__private::WrittenAsExpression, #held
+        )).__lithia_kind().#returned
     }}
 }
 

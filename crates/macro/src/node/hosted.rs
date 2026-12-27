@@ -84,19 +84,25 @@ fn awaits_for<'a>(awaits: &'a [Ident], token: &Ident) -> impl DoubleEndedIterato
     awaits.iter().enumerate().filter(move |(_, of): &(usize, &Ident)| **of == token).map(|(at, _): (usize, &Ident)| at)
 }
 
+/// What a probe is told a value is for: `token`, where the type it holds is `known`, else that the type is open.
+pub(super) fn held_by(token: &Ident, known: bool, at: Span) -> TokenStream {
+    let lithia: TokenStream = crate::krate::lithia_at(at);
+    match known {
+        true => quote_spanned!(at=> #token),
+        false => quote_spanned!(at=> #lithia::__private::TypeStillOpen),
+    }
+}
+
 /// What the body `__lithia_body` returns, a future to await or any other value, beside the type `held` of its node
 /// where it is known (spec §3.6).
 pub(super) fn returned_kind(held: bool) -> TokenStream {
     let lithia: TokenStream = crate::krate::lithia();
     let own: Ident = node_token();
-    let candidate: TokenStream = match held {
-        true => quote!(of(&__lithia_body, #own)),
-        false => quote!(open(&__lithia_body)),
-    };
+    let held: TokenStream = held_by(&own, held, Span::call_site());
     quote! {{
         #[allow(unused_imports)]
         use #lithia::__private::{ReturnedViaAwait as _, ReturnedViaSameType as _, ReturnedViaValue as _};
-        (&&&#lithia::__private::ReturnedCandidate::#candidate).__lithia_returned_kind()
+        (&&&#lithia::__private::ReturnedCandidate(&__lithia_body, #held)).__lithia_returned_kind()
     }}
 }
 
@@ -134,14 +140,15 @@ impl<'a> LowerEmit<'a> {
                 quote_spanned!(of_value=> #lithia::__private::EmitsValue.__lithia_value(#token, #kept));
             (TokenStream::new(), value)
         } else {
-            let candidate: TokenStream = match (ungroup_all(written), known) {
-                (Expr::Path(_), true) => quote_spanned!(of_value=> name_to(&__lithia_written, #token)),
-                (Expr::Path(_), false) => quote_spanned!(of_value=> name(&__lithia_written)),
-                (_, true) => quote_spanned!(of_value=> expression_to(&__lithia_written, #token)),
-                (_, false) => quote_spanned!(of_value=> expression(&__lithia_written)),
+            let written_as: TokenStream = match ungroup_all(written) {
+                Expr::Path(_) => quote_spanned!(of_value=> WrittenAsName),
+                _ => quote_spanned!(of_value=> WrittenAsExpression),
             };
+            let held: TokenStream = held_by(token, known, of_value);
             let value: TokenStream = quote_spanned! {of_value=>
-                (&&&&&#lithia::__private::EmittedCandidate::#candidate).__lithia_kind().__lithia_value(#token, __lithia_written)
+                (&&&&&#lithia::__private::EmittedCandidate(
+                    &__lithia_written, #lithia::__private::#written_as, #held
+                )).__lithia_kind().__lithia_value(#token, __lithia_written)
             };
             let probes: TokenStream = {
                 let lithia: TokenStream = crate::krate::lithia();

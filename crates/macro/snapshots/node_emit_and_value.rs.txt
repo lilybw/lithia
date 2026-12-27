@@ -47,7 +47,7 @@
             # [allow (unused_imports ) ] use :: lithia :: __private :: {
                 ReturnedViaAwait as _ , ReturnedViaSameType as _ , ReturnedViaValue as _
             } ;
-            (&& & :: lithia :: __private :: ReturnedCandidate :: open (& __lithia_body ) ) . __lithia_returned_kind ()
+            (&& & :: lithia :: __private :: ReturnedCandidate (& __lithia_body , :: lithia :: __private :: TypeStillOpen ) ) . __lithia_returned_kind ()
         } ;
         let __lithia_chroma = :: lithia :: __private :: chroma_of ((__lithia_awaits_0 , (__lithia_awaits_1 , __lithia_returned ) ) ) ;
         let __lithia_end = {

@@ -38,7 +38,7 @@
                         # [allow (unused_imports ) ] use :: lithia :: __private :: {
                             EmittedViaAwait as _ , EmittedViaCall as _ , EmittedViaCallAwait as _ , EmittedViaSameType as _ , EmittedViaValue as _ ,
                         } ;
-                        let __lithia_value = (& & & & & :: lithia :: __private :: EmittedCandidate :: expression (& __lithia_written ) ) . __lithia_kind () . __lithia_value (__lithia_out_0 , __lithia_written ) ;
+                        let __lithia_value = (& & & & & :: lithia :: __private :: EmittedCandidate (& __lithia_written , :: lithia :: __private :: WrittenAsExpression , :: lithia :: __private :: TypeStillOpen ) ) . __lithia_kind () . __lithia_value (__lithia_out_0 , __lithia_written ) ;
                         __lithia_awaits_0 . __lithia_said_by (& __lithia_value ) ;
                         :: lithia :: __private :: emit_value (__lithia_run , __lithia_value ) ;
                     }
@@ -49,7 +49,7 @@
                     } ;
                     let __lithia_written = u64 :: from (* n . get () ) ;
                     let __lithia_out_node = :: lithia :: __private :: OutputIndex :: < u64 > :: node () ;
-                    (&& && & :: lithia :: __private :: EmittedCandidate :: expression_to (& __lithia_written , __lithia_out_node ) ) . __lithia_kind () . __lithia_awaited (__lithia_out_node , __lithia_written ) . await
+                    (&& && & :: lithia :: __private :: EmittedCandidate (& __lithia_written , :: lithia :: __private :: WrittenAsExpression , __lithia_out_node ) ) . __lithia_kind () . __lithia_awaited (__lithia_out_node , __lithia_written ) . await
                 }
             } )
         } ) ;

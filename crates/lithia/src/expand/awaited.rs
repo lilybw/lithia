@@ -76,46 +76,10 @@ pub struct WrittenAsExpression;
 #[doc(hidden)]
 pub struct TypeStillOpen;
 
-/// What a value is emitted to holds a `T`, which a value whose own type is open takes.
+/// A value an emit names, for the probes below: how it is written, and what it is emitted to, an [`OutputIndex`] where
+/// its type is known. `(&&&&&EmittedCandidate(&v, WrittenAsName, TypeStillOpen)).__lithia_kind()`
 #[doc(hidden)]
-pub struct HoldsType<T>(PhantomData<fn() -> T>);
-
-/// A value an emit names, for the probes below: its type, how it is written and what it is emitted to.
-/// `(&&&&&EmittedCandidate::expression(&v)).__lithia_kind()`
-#[doc(hidden)]
-#[allow(dead_code)] // the probes read its types alone
-pub struct EmittedCandidate<'a, V, Written, Held>(&'a V, PhantomData<(Written, Held)>);
-
-impl<'a, V> EmittedCandidate<'a, V, WrittenAsName, TypeStillOpen> {
-    /// A bare name, emitted where the type is still open.
-    pub fn name(value: &'a V) -> EmittedCandidate<'a, V, WrittenAsName, TypeStillOpen> {
-        EmittedCandidate(value, PhantomData)
-    }
-}
-
-impl<'a, V> EmittedCandidate<'a, V, WrittenAsExpression, TypeStillOpen> {
-    /// Any other value, emitted where the type is still open.
-    pub fn expression(value: &'a V) -> EmittedCandidate<'a, V, WrittenAsExpression, TypeStillOpen> {
-        EmittedCandidate(value, PhantomData)
-    }
-}
-
-impl<'a, V, T> EmittedCandidate<'a, V, WrittenAsName, HoldsType<T>> {
-    /// A bare name, emitted to `_out`, whose type is known.
-    pub fn name_to(value: &'a V, _out: OutputIndex<T>) -> EmittedCandidate<'a, V, WrittenAsName, HoldsType<T>> {
-        EmittedCandidate(value, PhantomData)
-    }
-}
-
-impl<'a, V, T> EmittedCandidate<'a, V, WrittenAsExpression, HoldsType<T>> {
-    /// Any other value, emitted to `_out`, whose type is known.
-    pub fn expression_to(
-        value: &'a V,
-        _out: OutputIndex<T>,
-    ) -> EmittedCandidate<'a, V, WrittenAsExpression, HoldsType<T>> {
-        EmittedCandidate(value, PhantomData)
-    }
-}
+pub struct EmittedCandidate<'a, V, Written, Held>(pub &'a V, pub Written, pub Held);
 
 /// The kind of a value emitted as it is.
 #[doc(hidden)]
@@ -145,7 +109,7 @@ pub trait EmittedViaSameType {
     }
 }
 
-impl<T, Written> EmittedViaSameType for &&&&EmittedCandidate<'_, T, Written, HoldsType<T>> {}
+impl<T, Written> EmittedViaSameType for &&&&EmittedCandidate<'_, T, Written, OutputIndex<T>> {}
 
 /// Second choice, for a name: a function without parameters returning a future.
 #[doc(hidden)]
@@ -339,25 +303,10 @@ pub fn chroma_of<Emits: ChromaOfEmits>(_emits: Emits) -> Emits::Chroma {
     Emits::Chroma::CHROMA
 }
 
-/// A body, for the probes below, beside the type its node holds where that is known.
-/// `(&&&ReturnedCandidate::open(&body)).__lithia_returned_kind()`
+/// A body, for the probes below, beside its node's own [`OutputIndex`] where its type is known.
+/// `(&&&ReturnedCandidate(&body, TypeStillOpen)).__lithia_returned_kind()`
 #[doc(hidden)]
-#[allow(dead_code)] // the probes read its types alone
-pub struct ReturnedCandidate<'a, Body, Held>(&'a Body, PhantomData<Held>);
-
-impl<'a, Body> ReturnedCandidate<'a, Body, TypeStillOpen> {
-    /// The body of a node whose type is still open.
-    pub fn open(body: &'a Body) -> ReturnedCandidate<'a, Body, TypeStillOpen> {
-        ReturnedCandidate(body, PhantomData)
-    }
-}
-
-impl<'a, Body, T> ReturnedCandidate<'a, Body, HoldsType<T>> {
-    /// The body of a node of `T`s.
-    pub fn of(body: &'a Body, _out: OutputIndex<T>) -> ReturnedCandidate<'a, Body, HoldsType<T>> {
-        ReturnedCandidate(body, PhantomData)
-    }
-}
+pub struct ReturnedCandidate<'a, Body, Held>(pub &'a Body, pub Held);
 
 /// The kind of a body that returns no future.
 #[doc(hidden)]
@@ -377,7 +326,7 @@ pub trait ReturnedViaSameType {
     }
 }
 
-impl<Body: FnOnce() -> T, T> ReturnedViaSameType for &&ReturnedCandidate<'_, Body, HoldsType<T>> {}
+impl<Body: FnOnce() -> T, T> ReturnedViaSameType for &&ReturnedCandidate<'_, Body, OutputIndex<T>> {}
 
 /// Second choice: a future.
 #[doc(hidden)]
