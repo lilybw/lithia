@@ -1281,8 +1281,8 @@ MUTATIONS: list[SpecMutation] = [
     ),
     SpecMutation(
         "E65", "The host-node is Pending until its body has decided, though a load of an earlier one lands", "OutputLoads.tla",
-        r"""\/ n = 0 /\ InFlight /\ ~stopped""",
-        r"""\/ FALSE /\ ~stopped""",
+        r"""\/ /\ n = 0 /\ InFlight /\ ~stopped""",
+        r"""\/ /\ FALSE /\ ~stopped""",
         "MCLoadsOwnRuns", "HostAwaitsItsBody",
     ),
     SpecMutation(

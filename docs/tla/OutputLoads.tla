@@ -152,7 +152,8 @@ Gave(h, t, how) ==
 \* run in flight gives (load_gave).
 WaitsOn(n, h, after, how) == \/ h.waits.t # 0 /\ after.waits.t = 0
                              \/ after.under # <<>> /\ how = "nothing"
-                             \/ n = 0 /\ InFlight /\ ~stopped /\ 0 \notin host.emitted /\ (host.stage # "ended" \/ host.cancelled)
+                             \/ /\ n = 0 /\ InFlight /\ ~stopped /\ 0 \notin host.emitted
+                                /\ host.stage # "ended" \/ host.cancelled
 
 UnderWay(l) == l.t \in Held(out[l.n])
 IsCurrent(l) == UnderWay(l) \/ out[l.n].held.waits.t = l.t
@@ -260,7 +261,8 @@ LoadStands(l) == [val |-> l.t, phase |-> IF l.fails THEN "failed" ELSE "ready"]
 Begun ==
     LET earlier(by) == IF by = "run" THEN "earlier" ELSE by
         aged(x) == [x EXCEPT !.held = [@ EXCEPT !.by = earlier(@), !.waits = [@ EXCEPT !.by = earlier(@)]]]
-    IN [n \in Names |-> IF n = 0 THEN [aged(out[0]) EXCEPT !.phase = "pending"] ELSE [Restored(aged(out[n])) EXCEPT !.showable = @ /\ out[n].phase # "host"]]
+    IN [n \in Names |-> IF n = 0 THEN [aged(out[0]) EXCEPT !.phase = "pending"]
+                        ELSE [Restored(aged(out[n])) EXCEPT !.showable = @ /\ out[n].phase # "host"]]
 \* Takes over what is due (start_run).
 Start ==
     /\ ~InFlight /\ ~IsGhost(0) /\ (entries # {} \/ handed.on \/ rerun)
