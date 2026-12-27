@@ -199,6 +199,14 @@ MUTATIONS: list[Mutation] = [
         "loom", "an_anchor_returns_to_a_node_that_owes_a_run_beside_a_write",
     ),
     Mutation(
+        "S9", "A body's capture of a reader keeping the reader it was cloned from too, which anchors the node for as "
+        "long as a body holds it (spec §3.4)",
+        "crates/lithia/src/api/handle/readers.rs",
+        "        if !captured {\n            self.keep();\n        }\n",
+        "        self.keep();\n",
+        "edge", "a_captured_reader_does_not_keep_the_one_it_was_cloned_from",
+    ),
+    Mutation(
         "K1", "A write stopping a block without waking it", "crates/lithia/src/engine/protocol/lifecycle.rs",
         "        diag::DiagnosticAfterUnlock::Superseded { site: node.identity().site, run: control.id() }.emit();\n"
         "        control.wake();\n",

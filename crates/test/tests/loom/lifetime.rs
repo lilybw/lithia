@@ -489,8 +489,8 @@ fn a_write_meets_the_ending_run_of_a_node_support_let_go_of() {
 }
 
 /// Keeps a reader of an effect nothing else reaches, on a thread of its own, as a write reaches the effect, which has
-/// declined a run already if `owing`; what the effect's runs read.
-fn an_anchor_returns_beside_a_write(owing: bool) -> Vec<u32> {
+/// declined a run already if `owing`; a clone keeps it, or a child that captures it. What the effect's runs read.
+fn an_anchor_returns_beside_a_write(owing: bool, by_capture: bool) -> Vec<u32> {
     let scope: ModelScope = ModelScope::new();
     let seen: Arc<loom::sync::Mutex<Vec<u32>>> = Arc::new(loom::sync::Mutex::new(Vec::new()));
     let (rates, price, record): (SourceHandle<u32>, SourceHandle<u32>, DerivedHandle<()>) = scope.batch(|| {
@@ -512,11 +512,22 @@ fn an_anchor_returns_beside_a_write(owing: bool) -> Vec<u32> {
         assert_eq!(*seen.lock().unwrap(), [1], "nothing reaches it");
     }
     let there: ModelScope = scope.clone();
-    let keeping: loom::thread::JoinHandle<lithia::StateReader> =
-        loom::thread::spawn(move || there.batch(|| state.clone()));
+    let keeping: loom::thread::JoinHandle<(Option<DerivedHandle<()>>, lithia::StateReader)> =
+        loom::thread::spawn(move || {
+            there.batch(|| {
+                if by_capture {
+                    let child: DerivedHandle<()> = node!(|state| {
+                        let _ = state.get();
+                    });
+                    (Some(child), state)
+                } else {
+                    (None, state.clone())
+                }
+            })
+        });
     scope.batch(|| rates.set(3));
     scope.flush();
-    let kept: lithia::StateReader = keeping.join().unwrap();
+    let kept: (Option<DerivedHandle<()>>, lithia::StateReader) = keeping.join().unwrap();
     scope.flush();
     drop((kept, rates));
     scope.flush();
@@ -528,7 +539,14 @@ fn an_anchor_returns_beside_a_write(owing: bool) -> Vec<u32> {
 /// comes second, and once (spec §7.2, Creator order).
 #[test]
 fn an_anchor_returns_as_a_node_declines_a_run() {
-    check(|| assert_eq!(an_anchor_returns_beside_a_write(false), [1, 3]));
+    check(|| assert_eq!(an_anchor_returns_beside_a_write(false, false), [1, 3]));
+}
+
+/// A child captures a reader of a node nothing else reaches as a run of it is declined: the run starts once, for the
+/// write or for the capture (spec §3.4, §7.2, Creator order).
+#[test]
+fn a_capture_reaches_a_node_as_it_declines_a_run() {
+    check(|| assert_eq!(an_anchor_returns_beside_a_write(false, true), [1, 3]));
 }
 
 /// An anchor returns to a node that owes a run as a write starts one: the owed run comes first, or that run serves it
@@ -536,7 +554,7 @@ fn an_anchor_returns_as_a_node_declines_a_run() {
 #[test]
 fn an_anchor_returns_to_a_node_that_owes_a_run_beside_a_write() {
     check(|| {
-        let seen: Vec<u32> = an_anchor_returns_beside_a_write(true);
+        let seen: Vec<u32> = an_anchor_returns_beside_a_write(true, false);
         assert!([&[1, 3][..], &[1, 2, 3]].contains(&seen.as_slice()), "{seen:?}");
     });
 }

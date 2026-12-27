@@ -585,6 +585,74 @@ async fn a_reader_kept_late_brings_its_node_s_first_run() {
     }
 }
 
+/// A body that captures a reader not kept yet reaches its node through the capture alone: the reader it was cloned from
+/// still keeps nothing, in memory or running (spec §3.4, §10.1).
+#[lithia::test]
+async fn a_captured_reader_does_not_keep_the_one_it_was_cloned_from() {
+    let id: SourceHandle<u32> = node!(1);
+    let base: usize = lithia::testing::live_nodes().await;
+    for as_dependency in [true, false] {
+        let runs: Arc<AtomicUsize> = Arc::new(AtomicUsize::new(0));
+        let counted: Arc<AtomicUsize> = runs.clone();
+        let memo: DerivedHandle<u32> = node!(|id| {
+            counted.fetch_add(1, Ordering::SeqCst);
+            *id.get()
+        })
+        .scoped();
+        lithia::flush().await;
+        let state: StateReader = memo.node.state();
+        drop(memo);
+        let child: DerivedHandle<bool> = if as_dependency {
+            node!(|state| *state.get() == State::Ready).scoped()
+        } else {
+            node!(|id| *id.get() > 0 && *state.get() == State::Ready).scoped()
+        };
+        id.set(2);
+        lithia::flush().await;
+        assert_eq!(runs.load(Ordering::SeqCst), 2, "the child reaches it, as a dependency: {as_dependency}");
+        drop(child);
+        lithia::testing::settled(&id).await;
+        id.set(1);
+        lithia::flush().await;
+        assert_eq!(runs.load(Ordering::SeqCst), 2, "nothing reaches it, as a dependency: {as_dependency}");
+        drop(state);
+        lithia::testing::settled(&id).await;
+        assert_eq!(lithia::testing::live_nodes().await, base);
+
+        // A body that never ends holds its reader for good, and so must not hold the node it reads by it.
+        let input: SourceHandle<u32> = node!(1);
+        let memo: DerivedHandle<u32> = node!(|input| *input.get()).scoped();
+        let (at_its_wait, waits): (tokio::sync::mpsc::UnboundedSender<()>, _) = tokio::sync::mpsc::unbounded_channel();
+        let mut waits: tokio::sync::mpsc::UnboundedReceiver<()> = waits;
+        let watcher: DerivedHandle<()> = node!(async |memo| {
+            let _ = memo.get();
+            let state: StateReader = memo.node.state();
+            if *as_dependency {
+                node!(|state| {
+                    let _ = state.get();
+                });
+            } else {
+                node!(|memo| {
+                    let _ = (memo.get(), state.get());
+                });
+            }
+            let _ = at_its_wait.send(());
+            std::future::pending::<()>().await;
+            drop(state);
+        });
+        assert!(waits.recv().await.is_some());
+        drop((input, memo, watcher));
+        let freed: Result<(), tokio::time::error::Elapsed> = tokio::time::timeout(Duration::from_secs(10), async {
+            while lithia::testing::live_nodes().await != base {
+                tokio::task::yield_now().await;
+            }
+        })
+        .await;
+        let left: usize = lithia::testing::live_nodes().await - base;
+        assert!(freed.is_ok(), "{left} nodes left, as a dependency: {as_dependency}");
+    }
+}
+
 /// A write that reached a node while nothing else did is not lost: the node runs on it once a handle or support reaches
 /// it again, and support holds it as before (spec §7.2, Creator order; §10.1).
 #[lithia::test]
