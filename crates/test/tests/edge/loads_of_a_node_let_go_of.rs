@@ -110,6 +110,7 @@ async fn a_load_goes_on_as_its_node_declines_a_run() {
         let _kept: StateReader = output.state.clone();
         lithia::flush().await;
         assert_eq!(*output.state.get(), State::Pending, "the later run's load is awaited");
+        until(|| output.noted().contains(&"load 1 gone".to_owned())).await; // its task drops it
         output.load_lands().await;
         assert_eq!(*output.values.next().await.unwrap(), 2);
         assert_eq!(output.noted(), expected, "let go {let_go}, lands first {lands_first}");
@@ -182,8 +183,8 @@ async fn a_node_reached_again_during_its_loads_first_poll_runs_once_more() {
     lets_on.send(()).unwrap();
     lithia::flush().await;
     until(|| *kept.get() == State::Ready).await;
-    lithia::testing::settled(&output.input).await;
     assert_eq!(*output.values.next().await.unwrap(), 2);
+    until(|| output.noted().len() == 4).await;
     let mut noted: Vec<String> = output.noted();
     noted.sort();
     assert_eq!(noted, ["load 1 gone", "load 2 gone", "run 1", "run 2"]);
