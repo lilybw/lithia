@@ -26,6 +26,7 @@ mod outputs;
 mod own_value;
 mod propagation;
 mod random;
+mod returned_values;
 mod runtime;
 mod sub_nodes;
 mod support;

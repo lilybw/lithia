@@ -44,8 +44,12 @@
                     }
                 } ;
                 {
-                    let __lithia_typed : u64 = u64 :: from (* n . get () ) ;
-                    __lithia_typed
+                    # [allow (unused_imports ) ] use :: lithia :: __private :: {
+                        EmittedViaAwait as _ , EmittedViaSameType as _ , EmittedViaValue as _
+                    } ;
+                    let __lithia_written = u64 :: from (* n . get () ) ;
+                    let __lithia_out_node = :: lithia :: __private :: OutputIndex :: < u64 > :: node () ;
+                    (&& && & :: lithia :: __private :: EmittedCandidate :: expression_to (& __lithia_written , __lithia_out_node ) ) . __lithia_kind () . __lithia_awaited (__lithia_out_node , __lithia_written ) . await
                 }
             } )
         } ) ;

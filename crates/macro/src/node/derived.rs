@@ -25,6 +25,7 @@ use super::hosted::{awaits_tokens, chroma_of, declarations, never_pending, retur
 use super::keyed::{KeyArg, detectors};
 use super::options::OptionChains;
 use super::reads::DerefReads;
+use super::returned::{await_returned_futures, names_a_constructor};
 use super::target::{SubGraphTarget, unit_tail};
 use super::{EmitTargets, LoweredEmits, lower_emits_expr, typed_future};
 use crate::captures::{CaptureClass, RewriteSelf};
@@ -49,6 +50,8 @@ struct Dependencies {
     params: Vec<Ident>,
     checks: Vec<TokenStream>,
     plain_params: HashSet<String>,
+    /// The names that paths are bound to, `|b.c as d|`.
+    renamed: Vec<Ident>,
     tokens: TokenStream,
 }
 
@@ -121,7 +124,8 @@ fn dependencies(
         let __lithia_deps: [#lithia::__private::NodeHandle; #count] = [#(#handles),*];
         #renames
     };
-    Ok(Dependencies { params, checks, plain_params, tokens })
+    let renamed: Vec<Ident> = names.into_iter().cloned().collect();
+    Ok(Dependencies { params, checks, plain_params, renamed, tokens })
 }
 
 /// A derived node's body as its closure runs it: reads dereferenced, emits lowered, `self` renamed, and the
@@ -131,7 +135,8 @@ struct AnalysedBody {
     /// The body as written, an async block's own block where the body is one.
     written: Expr,
     is_async: bool,
-    /// Whether nothing written says if it is async, so its value's type decides (spec §3.1).
+    /// Whether nothing written says if it is async, so its value's type decides, beside the node's where that is
+    /// written (spec §3.1).
     by_type: bool,
     moved: bool,
     /// What it emits (spec §3.6).
@@ -140,6 +145,23 @@ struct AnalysedBody {
     captured: Vec<Ident>,
     classes: Vec<CaptureClass>,
     self_class: Option<CaptureClass>,
+}
+
+/// The closure of `|a| compute` as `|a| { emit { node: compute }; }`, which calls the function (spec §3.1); none where
+/// its body is no name, or names a dependency, `self`, or by its case no function.
+fn calls_a_name(closure: &ExprClosure, deps: &Dependencies) -> Option<ExprClosure> {
+    let Expr::Path(name) = ungroup_all(&closure.body) else {
+        return None;
+    };
+    let is_value: bool = name
+        .path
+        .get_ident()
+        .is_some_and(|ident: &Ident| ident == "self" || deps.params.contains(ident) || deps.renamed.contains(ident));
+    if is_value || names_a_constructor(name, false) {
+        return None;
+    }
+    let body: Expr = syn::parse_quote_spanned!(name.span()=> { emit { node: #name }; });
+    Some(ExprClosure { body: Box::new(body), ..closure.clone() })
 }
 
 /// The body a closure writes, an async block's own block where it is one, and whether it is async: written
@@ -163,7 +185,7 @@ fn body(
     deps: &Dependencies,
     paths: &[DepPath],
     host: Option<&Type>,
-    held: bool,
+    holds: Option<&Expr>,
     outputs: Option<&[OutputSpec]>,
     target: &SubGraphTarget,
 ) -> syn::Result<AnalysedBody> {
@@ -173,7 +195,7 @@ fn body(
     let parenthesized: bool = matches!(ungroup_all(&written), Expr::Paren(_));
     // Where neither `async`, an async block nor an `.await` says, and no type is written, the value's type decides
     // whether the body is async; a body in parentheses keeps its value as it is (spec §3.1).
-    let by_type: bool =
+    let mut by_type: bool =
         !is_async && !parenthesized && host.is_none() && matches!(closure.output, syn::ReturnType::Default);
     // A body in parentheses, as a struct literal must be (spec §3.7), is spliced without them.
     let mut body: Expr = match ungroup_all(&written) {
@@ -184,15 +206,25 @@ fn body(
     let never: HashSet<String> =
         if is_async { HashSet::new() } else { never_pending(&body_stmts(ungroup_all(&written))) };
     let no_node: Option<&'static str> = target.unit_host().then(|| emit_of_a_unit_host(false));
-    let held: bool = held || host.is_some();
+    let held: bool = holds.is_some() || host.is_some();
     let emits: LoweredEmits = lower_emits_expr(&mut body, &EmitTargets { outputs, held, no_node })?;
     let Analysis { names: captured, classes, self_class }: Analysis = analyse(&written);
     if self_class.is_some() && !moved {
         RewriteSelf.visit_expr_mut(&mut body);
     }
+    // What the body returns is its node's value: awaited where it is a future, which a type written for it allows as
+    // well (spec §3.1). An arrow is the closure's own type.
+    let typed: Option<&Type> = typed_value_of(host, emits.node, &written);
+    let arrow: Option<&Type> = match &closure.output {
+        syn::ReturnType::Type(_, ty) => Some(ty),
+        syn::ReturnType::Default => None,
+    };
+    let by_value: bool = !target.unit_host() && !parenthesized && (is_async || (typed.is_some() && arrow.is_none()));
+    let awaits_returned: bool = by_value && await_returned_futures(&mut body, arrow.or(typed), holds, is_async);
+    by_type |= awaits_returned && !is_async;
     // An async body's value is its future's output, which the closure's type cannot name: it is
     // taken as the node's own type where it stands, so a mismatch points at it (spec §3.7).
-    if let (Some(ty), true) = (typed_value_of(host, emits.node, &written), is_async) {
+    if let (Some(ty), true, false) = (typed, is_async, awaits_returned) {
         typed_tail(&mut body, ty);
     }
     if target.unit_host()
@@ -226,7 +258,9 @@ pub(super) fn expand_derived(
     target: &SubGraphTarget,
 ) -> syn::Result<TokenStream> {
     let deps: Dependencies = dependencies(closure, paths, plain_params)?;
-    let body: AnalysedBody = body(closure, &deps, paths, host, holds.is_some(), outputs, target)?;
+    let named: Option<ExprClosure> = calls_a_name(closure, &deps).filter(|_: &ExprClosure| !target.unit_host());
+    let closure: &ExprClosure = named.as_ref().unwrap_or(closure);
+    let body: AnalysedBody = body(closure, &deps, paths, host, holds, outputs, target)?;
     let uses_self: bool = body.self_class.is_some();
     let probed: TokenStream = detectors(&body.captured, uses_self);
     let takes: Vec<TokenStream> = body
@@ -290,10 +324,14 @@ fn sync_call(
     // The node's own type, `|…|: T`, is the closure's, so a body of another type is a mismatch at its value.
     let closure_tokens: TokenStream = match (&closure.output, host) {
         (syn::ReturnType::Type(arrow, ty), _) => quote!(move || #arrow #ty { #rebind #body_tokens }),
-        (syn::ReturnType::Default, Some(ty)) => quote!(move || -> #ty { #rebind #body_tokens }),
-        (syn::ReturnType::Default, None) => quote!(move || { #rebind #body_tokens }),
+        (syn::ReturnType::Default, Some(ty)) if !body.by_type => quote!(move || -> #ty { #rebind #body_tokens }),
+        (syn::ReturnType::Default, _) => quote!(move || { #rebind #body_tokens }),
     };
     if body.by_type {
+        let holds: Option<TokenStream> = match host {
+            Some(ty) => Some(quote!(::core::marker::PhantomData::<#ty>)),
+            None => holds.map(ToTokens::to_token_stream),
+        };
         return by_type_call(&closure_tokens, body, holds, init, options);
     }
     quote! {
@@ -320,6 +358,8 @@ fn emitting_call(
     // What the body returns is of the type its arrow writes, or the node's, unless it plainly returns nothing.
     let returned: Option<&Type> = match &closure.output {
         syn::ReturnType::Type(_, ty) => Some(ty),
+        // Its value's type decides below, beside the node's.
+        syn::ReturnType::Default if body.by_type => None,
         syn::ReturnType::Default => typed_value_of(host, body.emits.node, &body.written),
     };
     let closure_tokens: TokenStream = if body.is_async {
@@ -343,7 +383,7 @@ fn emitting_call(
     if !body.is_async {
         // A plain closure either way: its emits' values, and the value it returns, say whether its run awaits any.
         let returned_kind: TokenStream = match body.by_type {
-            true => returned_kind(holds.is_some()),
+            true => returned_kind(holds.is_some() || host.is_some()),
             false => quote!(#lithia::__private::ReturnsValue),
         };
         let chroma: TokenStream = chroma_of(0..body.emits.awaits, quote!(__lithia_returned));
@@ -399,12 +439,12 @@ fn body_kind() -> TokenStream {
 }
 
 /// The creation call of a body nothing written says is async: its closure's value is probed through layered
-/// references, a future to await in an async body, any other value to keep in a synchronous one; a typed field's
-/// type, `holds`, is taken first by a value whose type is still open (spec §3.1, §3.7, §4.5).
+/// references, a future to await in an async body, any other value to keep in a synchronous one; the
+/// type written for it, `holds`, is taken first by a value whose type is still open (spec §3.1, §3.7, §4.5).
 fn by_type_call(
     closure_tokens: &TokenStream,
     body: &AnalysedBody,
-    holds: Option<&Expr>,
+    holds: Option<TokenStream>,
     init: &TokenStream,
     options: &TokenStream,
 ) -> TokenStream {

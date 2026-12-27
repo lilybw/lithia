@@ -5,7 +5,7 @@
 //! node's own, and the body goes on. Each value's type says which, and so whether the node awaits anything once its body
 //! has run: the body itself is a plain closure either way.
 
-use std::future::{Future, IntoFuture};
+use std::future::{Future, IntoFuture, Ready, ready};
 use std::marker::PhantomData;
 use std::sync::Arc;
 
@@ -234,6 +234,16 @@ impl EmitsValue {
     pub fn __lithia_value<T: NodeValue>(self, out: OutputIndex<T>, value: T) -> ValueThere {
         ValueThere(emitted(out, value))
     }
+
+    /// `value` as a synchronous body returns it, of the type `T` written for it.
+    pub fn __lithia_handed_over<T>(self, _: OutputIndex<T>, value: T) -> T {
+        value
+    }
+
+    /// `value` as an async body returns it: there at once.
+    pub fn __lithia_awaited<T>(self, _: OutputIndex<T>, value: T) -> Ready<T> {
+        ready(value)
+    }
 }
 
 impl EmitsCallResult {
@@ -250,6 +260,16 @@ impl EmitsAwaited {
         F: IntoFuture<Output: NodeValue, IntoFuture: Send + 'static>,
     {
         ValueAwaited(future.into_future(), out)
+    }
+
+    /// `future` as a synchronous body returns it, for its run to await.
+    pub fn __lithia_handed_over<F: IntoFuture>(self, _: OutputIndex<F::Output>, future: F) -> F::IntoFuture {
+        future.into_future()
+    }
+
+    /// `future` as an async body returns it, which awaits it.
+    pub fn __lithia_awaited<F: IntoFuture>(self, _: OutputIndex<F::Output>, future: F) -> F::IntoFuture {
+        future.into_future()
     }
 }
 

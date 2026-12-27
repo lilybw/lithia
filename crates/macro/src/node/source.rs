@@ -14,7 +14,7 @@ use syn::{Expr, ExprAsync, Ident};
 use lithia_parsing::diagnostics;
 use lithia_parsing::hosted::OutputSpec;
 use lithia_parsing::input::{NodeInput, OptionArg};
-use lithia_parsing::syntax::{YieldScan, never_completes, refuse_yield, ungroup_all, unparen_one};
+use lithia_parsing::syntax::{YieldScan, body_stmts, never_completes, refuse_yield, ungroup_all, unparen_one};
 
 use super::creation::Creation;
 use super::emitted_pieces::{
@@ -24,6 +24,7 @@ use super::emitting::{node_token, own_token, returned_value_end};
 use super::hosted::{awaits_tokens, declarations};
 use super::keyed::{KeyArg, detectors, lookup_or_create};
 use super::options::{OptionChains, ResolvedOptions};
+use super::returned::await_returned_futures;
 use super::target::{SubGraphTarget, unit_tail};
 use super::{EmitTargets, LoweredEmits, lower_emits, typed_future};
 use crate::captures::{CaptureClass, RewriteSelf};
@@ -49,6 +50,12 @@ pub(super) fn expand_async_source(
     let no_node: Option<&'static str> = target.is_named().then(|| diagnostics::emit_of_a_unit_host(true));
     let targets: EmitTargets<'_> = EmitTargets { outputs, held: holds.is_some(), no_node };
     let emits: LoweredEmits = lower_emits(&mut body, &targets)?;
+    // What the block returns is its node's value, awaited where it is a future (spec §3.1).
+    if !target.is_named() && !target.unit_host() {
+        let mut returned: Expr = Expr::Block(syn::ExprBlock { attrs: Vec::new(), label: None, block: body });
+        await_returned_futures(&mut returned, None, holds, true);
+        body = syn::Block { brace_token: block.block.brace_token, stmts: body_stmts(&returned) };
+    }
     let Analysis { names, classes, self_class }: Analysis = analyse_block(&block.block);
     let probed: TokenStream = detectors(&names, self_class.is_some());
     let self_class: Option<CaptureClass> = self_class.filter(|_: &CaptureClass| !moved);

@@ -2566,8 +2566,8 @@ MUTATIONS: list[Mutation] = [
     Mutation(
         "N108", "A body nothing marks async created as a synchronous one, so the future it returns is its value",
         "crates/macro/src/node/derived.rs",
-        "    if body.by_type {\n        return by_type_call(",
-        "    if false {\n        return by_type_call(",
+        "        return by_type_call(&closure_tokens, body, holds, init, options);",
+        "        let _: TokenStream = by_type_call(&closure_tokens, body, holds, init, options);",
         "macro", "expansions_match_their_snapshots",
     ),
     Mutation(
@@ -2714,6 +2714,13 @@ MUTATIONS: list[Mutation] = [
         "|load: &&UnstartedLoad| load.load.output.is_some()",
         "|load: &&UnstartedLoad| load.load.output.is_some() && false",
         "edge", "a_write_drops_the_load_a_refresh_brought",
+    ),
+    Mutation(
+        "N129", "The future an async block returns kept as its node's value, though the block could await it (spec §3.1)",
+        "crates/macro/src/node/source.rs",
+        "    if !target.is_named() && !target.unit_host() {\n        let mut returned: Expr",
+        "    if false && !target.is_named() && !target.unit_host() {\n        let mut returned: Expr",
+        "macro", "expansions_match_their_snapshots",
     ),
 ]
 

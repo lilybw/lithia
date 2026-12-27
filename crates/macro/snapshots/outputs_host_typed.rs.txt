@@ -26,7 +26,7 @@
         let __lithia_captured : :: lithia :: __private :: Captured = __lithia_cap . finish () ;
         let __lithia_out_node = :: lithia :: __private :: OutputIndex :: < u64 > :: node () ;
         let __lithia_awaits_0 = :: lithia :: __private :: EmitAwaits :: open () ;
-        let __lithia_body = :: lithia :: __private :: as_fn_body (move || -> u64 {
+        let __lithia_body = :: lithia :: __private :: as_fn_body (move || {
             # [allow (unused_variables , clippy :: shadow_reuse , clippy :: shadow_same , clippy :: shadow_unrelated ) ] let n = & n ;
             let __lithia_run = :: lithia :: __private :: run_of_this_body () ;
             {
@@ -40,9 +40,21 @@
                     :: lithia :: __private :: emit_value (__lithia_run , __lithia_value ) ;
                 }
             } ;
-            u64 :: from (* n . get () )
+            {
+                # [allow (unused_imports ) ] use :: lithia :: __private :: {
+                    EmittedViaAwait as _ , EmittedViaSameType as _ , EmittedViaValue as _
+                } ;
+                let __lithia_written = u64 :: from (* n . get () ) ;
+                let __lithia_out_node = :: lithia :: __private :: OutputIndex :: < u64 > :: node () ;
+                (&& && & :: lithia :: __private :: EmittedCandidate :: expression_to (& __lithia_written , __lithia_out_node ) ) . __lithia_kind () . __lithia_handed_over (__lithia_out_node , __lithia_written )
+            }
         } ) ;
-        let __lithia_returned = :: lithia :: __private :: ReturnsValue ;
+        let __lithia_returned = {
+            # [allow (unused_imports ) ] use :: lithia :: __private :: {
+                ReturnedViaAwait as _ , ReturnedViaSameType as _ , ReturnedViaValue as _
+            } ;
+            (&& & :: lithia :: __private :: ReturnedCandidate :: of (& __lithia_body , __lithia_out_node ) ) . __lithia_returned_kind ()
+        } ;
         let __lithia_chroma = :: lithia :: __private :: chroma_of ((__lithia_awaits_0 , __lithia_returned ) ) ;
         let __lithia_end = :: lithia :: __private :: EndsWithItem ;
         :: lithia :: __private :: derived_body (__lithia_chroma . __lithia_all_there () , & __LITHIA_SITE , & __lithia_deps , & __lithia_captured , < _ as :: lithia :: __private :: InitDefault > :: __lithia_init () , __lithia_returned . __lithia_ending (__lithia_body , __lithia_end , __lithia_out_node ) , :: lithia :: __private :: Options :: new (:: lithia :: __private :: Policies :: new () ) , | __lithia_p : :: lithia :: __private :: DefaultComparator < _ > | {
