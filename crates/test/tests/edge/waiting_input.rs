@@ -425,7 +425,7 @@ async fn a_cycle_through_input_that_waits_ends_where_it_began() {
 }
 
 /// A keyed async source whose block a refresh stops awaits nothing any more: the next block starts before `flush`
-/// returns, though the one it replaces had taken over from another.
+/// returns, though the one it replaces had taken over from another. It emits, so its run is in flight while it awaits.
 // On one thread, so that the stopped block's task cannot end while a `flush` that need not wait for it returns.
 #[lithia::test(tokio::test(flavor = "current_thread"))]
 async fn flush_waits_for_the_block_that_replaces_one_that_took_over() {
@@ -436,7 +436,8 @@ async fn flush_waits_for_the_block_that_replaces_one_that_took_over() {
         vec![node!(
             async {
                 starts.add(*number);
-                std::future::pending::<u32>().await
+                std::future::pending::<()>().await;
+                emit { node: *number };
             },
             { key: 0u8 },
         )]
