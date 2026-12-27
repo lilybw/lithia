@@ -8,8 +8,9 @@ use proc_macro2::{Ident, Span, TokenStream};
 use quote::quote_spanned;
 use syn::spanned::Spanned;
 use syn::visit_mut::{VisitMut, visit_expr_return_mut};
-use syn::{Expr, ExprPath, Stmt, Type};
+use syn::{Expr, ExprMacro, ExprPath, MacroDelimiter, Stmt, StmtMacro, Type};
 
+use lithia_parsing::macros::{is_node_macro, known};
 use lithia_parsing::syntax::ungroup_all;
 
 use super::emitting::{node_token, own_token};
@@ -56,8 +57,8 @@ fn awaited_or_kept(value: &Expr, own: &TokenStream, typed: bool, is_async: bool)
     }}
 }
 
-/// Whether `value` is written as a future may be: a call, a name or an async block, not a constructor, as `Some(x)`.
-/// Beside a written type, `T::new(x)` counts as one, so the type still says what `x` is.
+/// Whether `value` is written as a future may be: a call, a name, a field, an async or a labelled block or a macro not
+/// known, no constructor, as `Some(x)`. Beside a written type, `T::new(x)` counts as one: the type still says what `x` is.
 fn may_be_a_future(value: &Expr, typed: bool) -> bool {
     match value {
         Expr::Call(call) => match ungroup_all(&call.func) {
@@ -65,7 +66,8 @@ fn may_be_a_future(value: &Expr, typed: bool) -> bool {
             _ => true,
         },
         Expr::Path(name) => !names_a_constructor(name, typed),
-        Expr::MethodCall(_) | Expr::Async(_) => true,
+        Expr::Macro(call) => known(&call.mac.path).is_none() && !is_node_macro(&call.mac.path),
+        Expr::MethodCall(_) | Expr::Field(_) | Expr::Async(_) | Expr::Block(_) => true,
         _ => false,
     }
 }
@@ -89,6 +91,7 @@ fn each_last(expr: &mut Expr, each: &mut dyn FnMut(&mut Expr)) {
     match expr {
         Expr::Group(group) => each_last(&mut group.expr, each),
         Expr::Block(block) if block.label.is_none() => last_of_block(&mut block.block, each),
+        Expr::Unsafe(block) => last_of_block(&mut block.block, each),
         Expr::If(branch) => {
             if let Some((_, other)) = &mut branch.else_branch {
                 last_of_block(&mut branch.then_branch, each);
@@ -96,15 +99,25 @@ fn each_last(expr: &mut Expr, each: &mut dyn FnMut(&mut Expr)) {
             }
         }
         Expr::Match(matched) => matched.arms.iter_mut().for_each(|arm: &mut syn::Arm| each_last(&mut arm.body, each)),
-        // These have no value of their own.
+        // These have no value of their own, or, as a `loop`, may have none.
         Expr::Return(_) | Expr::Break(_) | Expr::Continue(_) | Expr::While(_) | Expr::ForLoop(_) | Expr::Loop(_) => {}
         value => each(value),
     }
 }
 
 fn last_of_block(block: &mut syn::Block, each: &mut dyn FnMut(&mut Expr)) {
-    if let Some(Stmt::Expr(last, None)) = block.stmts.last_mut() {
-        each_last(last, each);
+    let Some(last) = block.stmts.last_mut() else { return };
+    match last {
+        Stmt::Expr(last, None) => each_last(last, each),
+        // `syn` reads a macro call as a statement; one in braces may stand for several.
+        Stmt::Macro(StmtMacro { attrs, mac, semi_token: None })
+            if !matches!(mac.delimiter, MacroDelimiter::Brace(_)) =>
+        {
+            let mut call: Expr = Expr::Macro(ExprMacro { attrs: attrs.clone(), mac: mac.clone() });
+            each_last(&mut call, each);
+            *last = Stmt::Expr(call, None);
+        }
+        _ => {}
     }
 }
 

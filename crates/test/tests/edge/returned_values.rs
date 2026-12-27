@@ -153,6 +153,70 @@ async fn an_async_body_awaits_the_future_it_returns() {
     assert_eq!((typed.get().as_str(), after_another.get().as_str()), ("user-3", "user-14"));
 }
 
+/// As `load_named`, and unsafe to call only by its declaration.
+unsafe fn load_unchecked(id: u32) -> impl Future<Output = String> + Send {
+    load_named(id)
+}
+
+macro_rules! loading {
+    ($id:expr) => {
+        load_named($id)
+    };
+}
+
+/// However the body writes what it returns, a future is awaited, as an emit of the same expression awaits it.
+#[lithia::test]
+async fn a_future_is_awaited_whatever_expression_returns_it() {
+    let n: SourceHandle<u32> = node!(3);
+    let typed: [DerivedHandle<String>; 4] = [
+        node!(|n|: String { loading!(*n.get()) }),
+        node!(|n|: String { unsafe { load_unchecked(*n.get()) } }),
+        node!(|n|: String {
+            let pair = (load_named(*n.get()), 1);
+            pair.0
+        }),
+        node!(|n|: String {
+            'named: {
+                if *n.get() == 3 {
+                    break 'named load_named(3);
+                }
+                load_named(0)
+            }
+        }),
+    ];
+    let sources: [SourceHandle<String>; 5] = [
+        node!(async { loading!(3) }),
+        node!(async { unsafe { load_unchecked(3) } }),
+        node!(async {
+            let pair = (load_named(3), 1);
+            pair.0
+        }),
+        node!(async {
+            'named: {
+                if seven() == 7 {
+                    break 'named load_named(3);
+                }
+                load_named(0)
+            }
+        }),
+        node!({ emit { node: loading!(3) } }),
+    ];
+    let kept: DerivedHandle<(u32, String)> = node!(|n| async {
+        let pair = ((*n.get(), String::from("kept")), 1);
+        pair.0
+    });
+    for named in &typed {
+        lithia::testing::settled(named).await;
+        assert_eq!(named.get().as_str(), "user-3");
+    }
+    for named in &sources {
+        lithia::testing::settled(named).await;
+        assert_eq!(named.get().as_str(), "user-3");
+    }
+    lithia::testing::settled(&kept).await;
+    assert_eq!(*kept.get(), (3, "kept".to_owned()));
+}
+
 #[lithia::test]
 async fn a_body_that_emits_awaits_the_future_it_returns() {
     let n: SourceHandle<u32> = node!(3);
