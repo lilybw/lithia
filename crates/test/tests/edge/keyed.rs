@@ -797,7 +797,7 @@ async fn a_block_started_before_its_refresh_is_delivered_runs_once_and_delivers(
                 blocks.lock().unwrap().push(*number);
                 started.open();
                 deliver.notified().await;
-                number * 10
+                emit { node: number * 10 }
             },
             { key: 0u8 },
         );
@@ -1075,10 +1075,31 @@ async fn a_block_that_had_not_emitted_leaves_its_node_pending_when_it_is_replace
     a_replaced_block_leaves_its_node_as_it_was(false).await;
 }
 
-/// A block a keyed refresh replaces while the value it returned is being compared lands nothing: an item asks whether
+/// A block a keyed refresh replaces while the value it emitted is being compared lands nothing: an item asks whether
 /// its run is still the node's where the refresh swaps the block, once its comparator has run (spec §7.3 item 4, §8).
 #[lithia::test(tokio::test(flavor = "multi_thread", worker_threads = 4))]
 async fn a_block_replaced_while_its_value_is_compared_lands_nothing() {
+    a_value_compared_as_its_block_is_replaced(false).await;
+}
+
+/// The same of a value the block handed over to be awaited (spec §3.7, §8).
+#[lithia::test(tokio::test(flavor = "multi_thread", worker_threads = 4))]
+async fn a_block_replaced_while_the_value_it_awaited_is_compared_lands_nothing() {
+    a_value_compared_as_its_block_is_replaced(true).await;
+}
+
+/// Holds the comparison of a new value of 1 until `replaced` opens.
+fn held_at_one(comparing: Arc<tokio::sync::Notify>, replaced: Arc<Latch>) -> impl Fn(&u32, &u32) -> bool {
+    move |old: &u32, new: &u32| {
+        if *new == 1 {
+            comparing.notify_one();
+            tokio::task::block_in_place(|| replaced.wait());
+        }
+        old == new
+    }
+}
+
+async fn a_value_compared_as_its_block_is_replaced(awaited: bool) {
     let version: SourceHandle<u32> = node!(0);
     let comparing: Arc<tokio::sync::Notify> = Arc::new(tokio::sync::Notify::new());
     let refreshed: Arc<tokio::sync::Notify> = Arc::new(tokio::sync::Notify::new());
@@ -1086,18 +1107,13 @@ async fn a_block_replaced_while_its_value_is_compared_lands_nothing() {
     let _exits: (OpenOnDrop, OpenOnDrop) = (OpenOnDrop(replaced.clone()), OpenOnDrop(resume.clone()));
     let creator: DerivedHandle<Vec<SourceHandle<u32>>> = node!(|version| {
         let number: u32 = *version.get();
-        let (comparing, replaced): (Arc<tokio::sync::Notify>, Arc<Latch>) = (comparing.clone(), replaced.clone());
-        let block: SourceHandle<u32> = node!(async { number + 1 }, {
-            key: 0u8,
-            // The first block's value is held in its comparison until the refresh has replaced the block.
-            equals: move |old: &u32, new: &u32| {
-                if *new == 1 {
-                    comparing.notify_one();
-                    tokio::task::block_in_place(|| replaced.wait());
-                }
-                old == new
-            },
-        });
+        // The first block's value is held in its comparison until the refresh has replaced the block.
+        let equals = held_at_one(comparing.clone(), replaced.clone());
+        let block: SourceHandle<u32> = if *awaited {
+            node!(async { number + 1 }, { key: 0u8, equals: equals })
+        } else {
+            node!(async { emit { node: number + 1 } }, { key: 0u8, equals: equals })
+        };
         if number == 1 {
             // The refresh has replaced the block; the new one is seeded once this poll ends.
             refreshed.notify_one();
@@ -1181,7 +1197,7 @@ async fn a_stalled_writer_stops_only_the_block_its_write_overtook() {
             async {
                 started.notify_one();
                 deliver.notified().await;
-                StallsWhenDropped(number * 10, None)
+                emit { node: StallsWhenDropped(number * 10, None) }
             },
             { key: 0u8, init: first },
         )]

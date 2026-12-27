@@ -1701,7 +1701,7 @@ MUTATIONS: list[Mutation] = [
         "crates/lithia/src/engine/lifetime/dispose.rs",
         "    node.drop_every_load().wake();\n",
         "    let _ = node.drop_every_load();\n",
-        "loom", "a_disposal_drops_the_loads_of_a_block_as_its_run_starts",
+        "edge", "a_disposed_node_drops_the_futures_it_awaits",
     ),
     Mutation(
         "L6", "The own load of a block that ran in the call awaited once its run has let go of the block, so "

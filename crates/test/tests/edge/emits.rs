@@ -149,7 +149,7 @@ fn a_reader_of_a_state_sees_ready_though_the_run_whose_item_ended_pending_was_su
     main.block_on(lithia::task::scope(async {
         let input: SourceHandle<u32> = node!(0);
         let feed: SourceHandle<u32> = input.clone();
-        let host = node!(|input| (out: u32) {
+        let host = node!(|input| (out: u32 { init: 0 }) {
             // Not emitted by every run, so equal to its `init`: an item, which ends `Pending` and changes no value.
             if *input.get() < 2 {
                 emit { out: 0 };
@@ -159,7 +159,7 @@ fn a_reader_of_a_state_sees_ready_though_the_run_whose_item_ended_pending_was_su
             }
             0u32
         });
-        its_reader_ends_ready(host.node.handle().clone(), &beside).await;
+        its_reader_ends_ready(host.out.clone(), &beside).await;
     }));
 }
 
@@ -171,15 +171,15 @@ fn a_reader_of_a_state_sees_ready_though_the_run_that_stabilized_it_was_supersed
     main.block_on(lithia::task::scope(async {
         let input: SourceHandle<u32> = node!(0);
         let feed: SourceHandle<u32> = input.clone();
-        let host = node!(async |input| (out: u32) {
-            emit { out: 0 };
+        let host = node!(async |input| (out: u32 { init: 0 }) {
+            // Both are `Ready` from here on, so the run that takes over changes nothing itself.
+            emit { node: 0u32, out: 0 };
             if *input.get() == 0 {
                 write_from_outside(feed, 1);
                 std::future::pending::<()>().await;
             }
-            0u32
         });
-        its_reader_ends_ready(host.node.handle().clone(), &beside).await;
+        its_reader_ends_ready(host.out.clone(), &beside).await;
     }));
 }
 

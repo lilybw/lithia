@@ -578,24 +578,70 @@ async fn an_output_that_failed_alone_fails_the_children_that_depend_on_it() {
     assert_eq!((*of_bad.get(), *of_bad.node.state().get()), (4, State::Ready), "it recovers with its parent");
 }
 
+/// How the block of a source node feeds it.
+#[derive(Clone, Copy, Debug)]
+enum FedBy {
+    /// It returns a future, which the node awaits.
+    Returned,
+    /// It emits one.
+    Emitted,
+    /// Its run is under way, and would emit a value.
+    ItsRun,
+}
+
 /// Equal or not, a write from outside is the latest write: it stops the block that feeds its node, and drops its loads
 /// (spec §3.7 rule 4, §7.3 item 5).
 #[lithia::test]
 async fn an_equal_write_from_outside_stops_what_feeds_its_node() {
-    for block in [false, true] {
+    for fed_by in [FedBy::Returned, FedBy::Emitted, FedBy::ItsRun] {
         let dropped: Arc<AtomicU32> = Arc::default();
         let value: CountsDrop = CountsDrop(dropped.clone());
         let never = async move {
             let _held: CountsDrop = value;
             pending::<u32>().await
         };
-        let node: SourceHandle<u32> = if block { node!(never) } else { node!({ emit { node: never } }) };
+        let node: SourceHandle<u32> = match fed_by {
+            FedBy::Returned => node!(never),
+            FedBy::Emitted => node!({ emit { node: never } }),
+            FedBy::ItsRun => node!(async move {
+                let value: u32 = never.await;
+                emit { node: value };
+            }),
+        };
         lithia::flush().await;
         node.set(0);
         until(|| dropped.load(Ordering::SeqCst) == 1).await;
         settled(&node).await;
-        assert_eq!((state(&node), *node.get()), (State::Ready, 0));
+        assert_eq!((state(&node), *node.get()), (State::Ready, 0), "{fed_by:?}");
     }
+}
+
+/// A disposed node drops the futures it awaits, whoever brought them: a run that has ended, or `load` (spec §3.7,
+/// §10.4).
+#[lithia::test]
+async fn a_disposed_node_drops_the_futures_it_awaits() {
+    let dropped: Arc<AtomicU32> = Arc::default();
+    let drops: Arc<AtomicU32> = dropped.clone();
+    let never = move || {
+        let value: CountsDrop = CountsDrop(drops.clone());
+        async move {
+            let _held: CountsDrop = value;
+            pending::<u32>().await
+        }
+    };
+    let n: SourceHandle<u32> = node!(1);
+    let written: SourceHandle<u32> = node!(0);
+    written.load(never());
+    let derived = node!(|n| (a: u32) {
+        let _ = n.get();
+        emit { node: never(), a: never() }
+    });
+    lithia::flush().await;
+    assert_eq!(dropped.load(Ordering::SeqCst), 0);
+    lithia::dispose(&derived.node);
+    until(|| dropped.load(Ordering::SeqCst) == 2).await;
+    lithia::dispose(&written);
+    until(|| dropped.load(Ordering::SeqCst) == 3).await;
 }
 
 /// Gives `value` once its task has been polled `polls` times.

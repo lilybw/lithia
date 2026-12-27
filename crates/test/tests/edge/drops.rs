@@ -189,7 +189,8 @@ impl PartialEq for SpawnsOnDrop {
     }
 }
 
-/// An output's value of a freed host-node drops on the node's runtime, so its `Drop` may spawn (spec §10.3).
+/// An output's value of a freed host-node drops on the node's runtime, so its `Drop` may spawn, though its `disposed`
+/// would have a ghost keep it (spec §10.3).
 #[test]
 fn an_output_of_a_freed_host_node_drops_on_its_nodes_runtime() {
     let rt: tokio::runtime::Runtime =
@@ -197,7 +198,7 @@ fn an_output_of_a_freed_host_node_drops_on_its_nodes_runtime() {
     let id: tokio::runtime::Id = rt.handle().id();
     let seen: Seen = Seen::default();
     let host = rt.block_on(async {
-        let host = node!((out { init: SpawnsOnDrop(seen.clone()) }) {});
+        let host = node!((out { init: SpawnsOnDrop(seen.clone()), disposed: lithia::options::disposed::MASK }) {});
         lithia::flush().await;
         host
     });
