@@ -66,6 +66,8 @@ scope's live count.
   it covers.
 - Paths: every model runs with the fast path and again with `LITHIA_LOOM_FAST_PATH=off`, which gives
   every ready run a task of its own.
+- Lifetimes: no node may outlive an execution. Every scope's live count is zero at the end of each, or the model
+  fails, so one whose nodes support themselves (spec §10.1, Case AW) disposes one of them.
 - Bound: 3 in `ci.yml`, a minute or two on two threads, and 4 in `extended.yml`.
   `LOOM_MAX_PREEMPTIONS` sets it.
 - Determinism: trials and rises walk in an order the graph fixes, support's one process-wide counter
@@ -192,10 +194,10 @@ shows only when its test is run.
   added tokens join.
 - S1–S4, counted support: a rise's settling, a writer's marks, candidates and scoped nodes. R1–R6, its
   fences, trials that meet, a rise's walk and the cascade marks that bound it.
-- K1–K3, the wakes that end a stopped, retired or freed run, and K4–K10, K14 and K16–K21, async source blocks and
+- K1–K3, the wakes that end a stopped, retired or freed run, and K4–K10, K14 and K16–K22, async source blocks and
   cut reruns: a block a keyed refresh stopped, whose node stays `Pending`, one that started before its refresh was
-  delivered, which block a write and a refresh replace, the block refused, which alone has a cut rerun (K14, K19, K21), and
-  none once the node's parents fail it (K16);
+  delivered, which block a write and a refresh replace, the block refused, which alone has a cut rerun (K14, K19, K21)
+  and whose targets no later block leaves alone (K22), and none once the node's parents fail it (K16);
   Q1–Q3, the comparator a node takes by default; D1–D4, where drops run and the runtime they run in.
 - P1–P36, sub-nodes: the filtered releases, readers of some sub-nodes, the state and error their stamps
   tell apart, an error kept while a rerun is pending and cleared by a success, a state dependency that

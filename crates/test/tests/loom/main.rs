@@ -59,6 +59,7 @@ fn check_with_preemptions(least: usize, f: impl Fn() + Sync + Send + 'static) {
         counter.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         model::reset();
         f();
+        model::assert_all_freed();
     });
     eprintln!("explored {} interleavings", executions.load(std::sync::atomic::Ordering::Relaxed));
 }

@@ -258,6 +258,19 @@ MUTATIONS: list[Mutation] = [
         "loom", "a_refresh_racing_the_cut_rerun_of_a_refused_block_brings_one_that_lands_with_its_writes",
     ),
     Mutation(
+        "K22", "What a cut rerun leaves alone tied to no block: left whatever the block has done since, and handed on to "
+        "the next one, whose writes there are lost (spec §7.4, §8)",
+        "crates/lithia/src/engine/graph/async_block.rs",
+        "held.block.code.is_some() && current_run.load(Ordering::SeqCst) == refused;\n",
+        "true || current_run.load(Ordering::SeqCst) == refused;\n",
+        "loom", "costs_the_next_block_no_write",
+        more=((
+            "        std::mem::replace(&mut self.block, next)\n",
+            "        let left_alone: PropagationWindows = std::mem::take(&mut self.block.left_alone);\n"
+            "        std::mem::replace(&mut self.block, CurrentBlock { left_alone, ..next })\n",
+        ),),
+    ),
+    Mutation(
         "K16", "What a cut rerun was to leave alone kept when its node's parents fail it instead, and taken by the "
         "node's next run, whose writes there are lost (spec §7.4, §9.2)",
         "crates/lithia/src/engine/protocol/propagate.rs",
