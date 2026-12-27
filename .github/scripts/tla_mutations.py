@@ -15,7 +15,7 @@ at a time, and reports how many the tier catches; `--minutes` stops TLC after M.
 that should be caught is not caught by its own model. The jar is TLA_TOOLS, else target/tla2tools.jar,
 fetched if missing; TLC runs with one worker.
 
-A1-A7 are the AsyncBlock table and E1-E55 the table of OutputLoads, LoadProgress, LoadCycle and FirstPolls.
+A1-A7 are the AsyncBlock table and E1-E56 the table of OutputLoads, LoadProgress, LoadCycle and FirstPolls.
 
 IDs follow the tables: S1-S22 the 2026-12-01 table of Scheduling (which supersedes the two before
 it; no S9: the yield it undid is gone), S23-S31 the OneEnd and CutOff table, S32-S36 the absorbed-change table, S37-S45 the sub-node
@@ -917,7 +917,7 @@ MUTATIONS: list[SpecMutation] = [
         "E7", "A body that ends without emitting an output drops what an earlier run left it", "OutputLoads.tla",
         r'ELSE IF Awaits(x) /\ LatestBy(x) # "earlier" THEN',
         "ELSE IF Awaits(x) THEN",
-        "MCLoadsFail", "LatestStands",
+        "MCLoadsFail", "PendingHasCause",
     ),
     SpecMutation(
         "E8", "Input that waits for a suspended, protected run holds no window open", "OutputLoads.tla",
@@ -926,10 +926,10 @@ MUTATIONS: list[SpecMutation] = [
         "MCLoadsSuspend", "FlushReturns",
     ),
     SpecMutation(
-        "E9", "A run whose windows were all released delivers what its first poll shows", "OutputLoads.tla",
-        r"LET first == host.first /\ host.serves # {}",
-        "LET first == host.first",
-        "MCLoadsParents", "ReadersCurrent",
+        "E9", "A body emits nothing once its run is superseded", "OutputLoads.tla",
+        r'CanEmit(n) == /\ host.stage = "polling" /\ ~host.cancelled /\ writeLock = 0',
+        r'CanEmit(n) == /\ host.stage = "polling" /\ writeLock = 0',
+        "MCLoadsSupersede", "SupersededDiscarded",
     ),
     SpecMutation(
         "E10", "A first poll releases its windows while its loads are awaited", "OutputLoads.tla",
@@ -959,7 +959,7 @@ MUTATIONS: list[SpecMutation] = [
         "E14", "A disposal drops what the output awaits", "OutputLoads.tla",
         '[In(out[m], "ghost") EXCEPT !.held = NoLoads]',
         'In(out[m], "ghost")',
-        "MCLoadsDispose", "DisposedStays",
+        "MCLoadsDispose", "EachHasATask",
     ),
     SpecMutation(
         "E15", "A node whose run a parent's failure stopped, or whose load it dropped, reruns once the parents recover", "OutputLoads.tla",
@@ -971,7 +971,7 @@ MUTATIONS: list[SpecMutation] = [
         "E16", "A load a parent's failure drops counts as a stopped run, though its run was over", "OutputLoads.tla",
         r'(Awaits(out[n]) \/ out[n].phase = "failed")',
         '(out[n].phase = "failed")',
-        "MCLoadsParents", "OfOneRun",
+        "MCLoadsParents", "AtRest",
     ),
     SpecMutation(
         "E17", "An equal write from outside drops what the node awaits", "OutputLoads.tla",
@@ -1002,19 +1002,19 @@ MUTATIONS: list[SpecMutation] = [
         "E20", "A parent's failure fails each output with the host-node", "OutputLoads.tla",
         r"FailWithTheParents == {n \in Names : ~IsGhost(n)}",
         r"FailWithTheParents == {n \in Names : ~IsGhost(n) /\ n = 0}",
-        "MCLoadsParents", "OfOneRun",
+        "MCLoadsParents", "PendingHasCause",
     ),
     SpecMutation(
-        "E21", "The loads of a run that panics once it is superseded go on", "OutputLoads.tla",
-        r'discarded == IF how = "panicked" /\ ~host.cancelled THEN {l \in ofThePoll : l.n \in FailWithTheBody}',
-        r'discarded == IF how = "panicked" THEN {l \in ofThePoll : l.n \in FailWithTheBody}',
-        "MCLoadsFail", "EachHasATask",
+        "E21", "An emit to a disposed output is dropped", "OutputLoads.tla",
+        r"CanEmit(n) /\ n \in Awaited /\ ~IsGhost(n)",
+        r"CanEmit(n) /\ n \in Awaited",
+        "MCLoadsDispose", "DisposedStays",
     ),
     SpecMutation(
         "E22", "What waited for a protected load starts once that has landed or failed", "OutputLoads.tla",
         r"IN IF (~protected \/ under = <<>>) /\ h.waits.t # 0",
         "IN IF FALSE",
-        "MCLoadsSupersede", "EachHasATask",
+        "MCLoadsSupersede", "PendingHasCause",
     ),
     SpecMutation(
         "E23", "A protected load that fails while another waits fails nothing", "OutputLoads.tla",
@@ -1086,22 +1086,23 @@ MUTATIONS: list[SpecMutation] = [
         "E34", "What waited for a protected load is first polled in the windows that one lands in", "OutputLoads.tla",
         r"!.serves = @ \cup ws, !.made = k.serves \cup ws] : k \in next}",
         r"!.serves = {}, !.made = k.serves \cup ws] : k \in next}",
-        "MCLoadsSupersede", "FirstPollsWait",
+        "MCLoadsSupersede", "SettlesWithTheChange",
     ),
     SpecMutation(
         "E35", "A load that fails drops what its code handed over", "OutputLoads.tla",
         'how = "last" -> SubSeq(h.under, 1, at - 1)',
         r'how = "last" -> SubSeq(h.under, 1, at - 1) \o SubSeq(h.under, at + 1, Len(h.under))',
-        "MCLoadsNested", "LatestStands",
+        "MCLoadsNested", "AtRest",
     ),
     SpecMutation(
         "E36", "What the code of a dropped load hands over is dropped", "OutputLoads.tla",
         r'l.stage = "running" /\ UnderWay(l) /\ l.emits > 0',
         r'l.stage = "running" /\ l.emits > 0',
-        "MCLoadsNested", "LatestStands",
+        "MCLoadsNested", "SettlesWithTheChange",
         more=(
             ("Beside(h, by, t) == [h EXCEPT", r'Beside(h, by, t) == IF \A i \in DOMAIN h.under : h.under[i] # by THEN Placed(h, t, "run") ELSE [h EXCEPT'),
             (r"       \/ /\ out' = [out EXCEPT ![l.n] = Given(@, [l", r"       \/ /\ UnderWay(l) /\ out' = [out EXCEPT ![l.n] = Given(@, [l"),
+            (r'(l.stage \in {"waiting", "running"} \/', r'(l.stage = "waiting" \/ (l.stage = "running" /\ l.emits = 0) \/'),
         ),
     ),
     SpecMutation(
@@ -1114,7 +1115,7 @@ MUTATIONS: list[SpecMutation] = [
         "E38", "The run of a block that emits nothing ends at once, though its load is awaited", "OutputLoads.tla",
         "!.emitted = IF HandsOver THEN {0} ELSE {},",
         "!.emitted = {},",
-        "MCLoadsBlock", "FlushReturns",
+        "MCLoadsBlock", "AtRest",
     ),
     SpecMutation(
         "E39", "A protected run that is suspended before it has emitted settles the windows of the input that waits", "OutputLoads.tla",
@@ -1221,6 +1222,12 @@ MUTATIONS: list[SpecMutation] = [
         r"load[i].waits \cup load[i].held)]]",
         r"load[i].waits)]]",
         "MCLoadCycleHanded", "ChainsKept",
+    ),
+    SpecMutation(
+        "E56", "The loads a poll handed over start, though its run was superseded meanwhile", "OutputLoads.tla",
+        r'discarded == IF how = "panicked" /\ ~host.cancelled THEN {l \in ofThePoll : l.n \in FailWithTheBody}',
+        "discarded == IF host.cancelled THEN ofThePoll",
+        "MCLoadsSupersede", "EachHasATask",
     ),
 ]
 

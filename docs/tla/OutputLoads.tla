@@ -315,7 +315,7 @@ PollEnds ==
                    ELSE (IF host.polls + 1 < Polls THEN {"suspended"} ELSE {})
                         \cup (IF Always \subseteq host.emitted THEN {"ended"} ELSE {}))
                   \cup (IF BodyPanics /\ writeLock = 0 THEN {"panicked"} ELSE {}) :
-       LET first == host.first /\ host.serves # {}
+       LET first == host.first
            ofThePoll == {l \in loads : l.stage = "handed"}
            discarded == IF how = "panicked" /\ ~host.cancelled THEN {l \in ofThePoll : l.n \in FailWithTheBody} ELSE {}
            starting == {l \in ofThePoll \ discarded : UnderWay(l)}
