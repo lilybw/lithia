@@ -15,7 +15,7 @@ at a time, and reports how many the tier catches; `--minutes` stops TLC after M.
 that should be caught is not caught by its own model. The jar is TLA_TOOLS, else target/tla2tools.jar,
 fetched if missing; TLC runs with one worker.
 
-A1-A7 are the AsyncBlock table and E1-E29 the table of OutputLoads, LoadProgress and LoadCycle.
+A1-A7 are the AsyncBlock table and E1-E55 the table of OutputLoads, LoadProgress, LoadCycle and FirstPolls.
 
 IDs follow the tables: S1-S22 the 2026-12-01 table of Scheduling (which supersedes the two before
 it; no S9: the yield it undid is gone), S23-S31 the OneEnd and CutOff table, S32-S36 the absorbed-change table, S37-S45 the sub-node
@@ -1005,10 +1005,10 @@ MUTATIONS: list[SpecMutation] = [
         "MCLoadsParents", "OfOneRun",
     ),
     SpecMutation(
-        "E21", "The loads a poll handed over start, though its run was superseded meanwhile", "OutputLoads.tla",
+        "E21", "The loads of a run that panics once it is superseded go on", "OutputLoads.tla",
         r'discarded == IF how = "panicked" /\ ~host.cancelled THEN {l \in ofThePoll : l.n \in FailWithTheBody}',
-        "discarded == IF host.cancelled THEN ofThePoll",
-        "MCLoadsSupersede", "EachHasATask",
+        r'discarded == IF how = "panicked" THEN {l \in ofThePoll : l.n \in FailWithTheBody}',
+        "MCLoadsFail", "EachHasATask",
     ),
     SpecMutation(
         "E22", "What waited for a protected load starts once that has landed or failed", "OutputLoads.tla",

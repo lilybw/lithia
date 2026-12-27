@@ -630,7 +630,8 @@ FirstPollsWait == [][\A x \in waiting \ waiting' :
     \A l \in loads : UnderWay(l) /\ l.first => x[1] \notin l.made]_vars
 
 \* When a window settles, each node the body feeds in every run shows what a run that read the window's change left it,
-\* or that it awaits something: `flush` returns with nothing older than the write (spec 7.2).
+\* or that it awaits something: `flush` returns with nothing older than the write (spec 7.2). A load polled there and still
+\* awaited has ended its part in the window, though one yet to be polled, in a later window, has taken its place since.
 SettlesWithTheChange == [][\A b \in brings : Derived /\ ~Open(b[1])' =>
     \A n \in Always : out'[n].input >= b[2] \/ ~Passes(out'[n])]_vars
 
