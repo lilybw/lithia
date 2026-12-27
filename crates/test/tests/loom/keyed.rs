@@ -371,6 +371,43 @@ fn a_block_started_as_the_propagation_window_that_refused_it_settles_costs_the_n
     });
 }
 
+/// A creator's rerun refreshes a node whose block handed its outputs their loads in the call, maybe before that block's
+/// run has started: an output the new block emits nothing to keeps what it awaits (spec §3.7 rule 5, §10.1).
+#[test]
+fn a_block_refreshed_before_it_starts_leaves_its_outputs_what_they_await() {
+    check(|| {
+        let scope: ModelScope = ModelScope::new();
+        let made: std::sync::Arc<std::sync::Mutex<Option<(SourceHandle<u32>, SourceHandle<u32>)>>> = Default::default();
+        // Not where the first change came before the creator's first run.
+        let has_first: std::sync::Arc<AtomicBool> = std::sync::Arc::new(AtomicBool::new(false));
+        let version: SourceHandle<u32> = scope.batch(|| {
+            let version: SourceHandle<u32> = node!(1);
+            node!(|version| {
+                let number: u32 = *version.get();
+                let host = node!((first_only: u32, both: u32) {
+                    if number == 1 {
+                        has_first.store(true, Ordering::SeqCst);
+                        emit { first_only: async { 9 } };
+                    }
+                    emit { both: async move { number } };
+                }, { key: 0u8 });
+                *made.lock().unwrap() = Some((host.first_only.clone(), host.both.clone()));
+            });
+            version
+        });
+        let other: loom::thread::JoinHandle<()> = worker(2);
+        scope.batch(|| version.set(2));
+        other.join().unwrap();
+        while model::run_one() {}
+        scope.flush();
+        let (first_only, both): (SourceHandle<u32>, SourceHandle<u32>) = made.lock().unwrap().take().expect("made");
+        let expected: (u32, State) =
+            if has_first.load(Ordering::SeqCst) { (9, State::Ready) } else { (0, State::Pending) };
+        assert_eq!((*first_only.get(), *first_only.node.state().get()), expected);
+        assert_eq!((*both.get(), *both.node.state().get()), (2, State::Ready));
+    });
+}
+
 /// A creator's rerun refreshes a node whose block hands its own value over, while the code of a load of the block before
 /// emits another output: whatever the new block emitted stays (spec §3.7 rule 3, §10.1, Keyed nodes).
 #[test]

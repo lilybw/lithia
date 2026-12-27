@@ -196,11 +196,11 @@ async fn a_load_of_a_fed_node_stops_what_feeds_it() {
     let host = node!((last: u32) { emit { node: own }; emit { last: for_output } });
     lithia::flush().await;
     host.node.load(async { 7 });
-    until(|| feed.has_dropped() && output.has_dropped()).await;
-    settled(&host).await;
+    until(|| feed.has_dropped() && *host.node.get() == 7).await;
     lithia::flush().await;
-    assert_eq!((*host.node.get(), *host.node.state().get()), (7, State::Ready));
-    assert_eq!((*host.last.get(), state(&host.last)), (0, State::Ready), "nothing feeds it any more");
+    assert_eq!((*host.node.state().get(), state(&host.last)), (State::Ready, State::Pending));
+    output.opens();
+    until(|| (*host.last.get(), state(&host.last)) == (1, State::Ready)).await;
 
     let running: Gated = Gated::new();
     let block = running.gives(1);
@@ -352,6 +352,30 @@ async fn a_load_in_a_body_of_a_node_it_reads_is_cut_as_an_await_and_a_set_are() 
         settled(&writer).await;
         settled(&reader).await;
         assert_eq!((*a.get() * 10, *writer.node.state().get()), (*reader.get(), State::Ready), "{how:?}");
+    }
+}
+
+/// The own value of a node whose block hands its loads over in the call is written or loaded before that block's run has
+/// started: its outputs get what they await, and the code of their loads writes to nothing else (spec §3.6, §3.7 rule 4).
+#[lithia::test]
+async fn a_write_of_the_own_value_before_the_block_starts_leaves_what_the_outputs_await() {
+    for is_loaded in [false, true] {
+        let host = node!((a: u32, b: u32, c: u32) {
+            emit { node: async { 7 }, a: async { 8 }, b: async move {
+                emit { c: 1 };
+                9
+            } }
+        });
+        if is_loaded {
+            host.node.load(async { 5 });
+        } else {
+            host.node.set(5);
+        }
+        settled(&host).await;
+        until(|| *host.node.state().get() == State::Ready).await;
+        until(|| (state(&host.a), state(&host.b)) == (State::Ready, State::Ready)).await;
+        assert_eq!((*host.node.get(), *host.a.get(), *host.b.get()), (5, 8, 9), "is loaded {is_loaded}");
+        assert_eq!((*host.c.get(), state(&host.c)), (0, State::Pending), "is loaded {is_loaded}");
     }
 }
 

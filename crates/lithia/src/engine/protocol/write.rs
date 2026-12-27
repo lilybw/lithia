@@ -133,10 +133,13 @@ impl<K: NodeValue> ValueLocation<K> {
                 return Err(DisposedError);
             }
             // A failure it ends at the call, which every child looks at (spec §9.2), or the wait it begins.
-            let state: EndedOrBegun = self.ends_with_a_write().max(EndedOrBegun::Wait);
+            let state: EndedOrBegun = ends_with_a_value(self.visible_state()).max(EndedOrBegun::Wait);
             let await_it = |displaced: &mut Displaced<K>| {
                 let visible: &VisibleState = node.visible_state_of(load.output);
                 displaced.dropped_loads.append(visible.await_load(load.clone(), LoadOwner::Outside));
+                if load.output.is_none() {
+                    displaced.dropped_loads.append(node.outputs_follow_the_host().dropped);
+                }
             };
             match self.block() {
                 Some(block) => landing::replace_block(node, block, &mut displaced, await_it),
@@ -163,17 +166,6 @@ impl<K: NodeValue> ValueLocation<K> {
         Ok(())
     }
 
-    /// What of a state a write to it ends: a failure or a wait of its own, and with a block that stops those of its outputs.
-    fn ends_with_a_write(&self) -> EndedOrBegun {
-        match self {
-            ValueLocation::Node(node) if self.block().is_some() => {
-                node.as_node().every_visible_state().map(ends_with_a_value).max().unwrap_or_default()
-            }
-            ValueLocation::Node(node) => ends_with_a_value(node.as_node().visible_state()),
-            ValueLocation::Output(_, cell) => ends_with_a_value(&cell.visible_state),
-        }
-    }
-
     /// Lands `next`, taken once compared, over `current` in the node's own value unless `equals` finds them equal, or in
     /// the output's cell; what it changed.
     fn land(
@@ -183,7 +175,7 @@ impl<K: NodeValue> ValueLocation<K> {
         equals: Option<&Equals<K>>,
         displaced: &mut Displaced<K>,
     ) -> Written {
-        let state: EndedOrBegun = self.ends_with_a_write();
+        let state: EndedOrBegun = ends_with_a_value(self.visible_state());
         // Under the write lock, stamped before any reader can see it (spec §11.4 step 5).
         match self {
             ValueLocation::Node(node) => {
@@ -195,6 +187,7 @@ impl<K: NodeValue> ValueLocation<K> {
                 // fed it (spec §3.4, §3.7 rule 4, §7.3 item 5).
                 let succeed = |displaced: &mut Displaced<K>| {
                     displaced.dropped_loads.append(node.as_node().visible_state().value_is_there());
+                    displaced.dropped_loads.append(node.as_node().outputs_follow_the_host().dropped);
                 };
                 match self.block() {
                     Some(block) => landing::replace_block(node.as_node(), block, displaced, succeed),

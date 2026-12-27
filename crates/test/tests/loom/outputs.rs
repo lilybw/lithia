@@ -120,8 +120,8 @@ fn a_write_to_an_output_races_its_feeds_emits() {
     });
 }
 
-/// Two writers race a failing and a recovering input of a host-node: whichever lands last, the reader
-/// of its output's state reads the state the node ends with, stabilized through the state stamp (spec §7.6).
+/// Two writers race a failing and a recovering input of a host-node: whichever lands last, the reader of the state of an
+/// output that fails with it reads the state the node ends with, stabilized through the state stamp (spec §7.6).
 #[test]
 fn a_reader_of_an_outputs_state_reads_its_hosts_stabilized_state() {
     // The reader meets the second run between its start and its failure only at the fourth preemption.
@@ -130,7 +130,7 @@ fn a_reader_of_an_outputs_state_reads_its_hosts_stabilized_state() {
         let (n, out, stabilized): (SourceHandle<i32>, DerivedHandle<i32>, DerivedHandle<bool>) = scope.batch(|| {
             let n: SourceHandle<i32> = node!(0);
             // An odd input divides by zero: the node fails, and recovers at the next even one.
-            let b = node!(|n| (value) { emit { value: 1 / (*n.get() % 2 - 1) } });
+            let b = node!(|n| (value { resilience: NONE }) { emit { value: 1 / (*n.get() % 2 - 1) } });
             let out: DerivedHandle<i32> = b.value.clone();
             let stabilized: DerivedHandle<bool> = node!(|b.value, b.value.node.state()| {
                 let _: i32 = *b.value.get();
@@ -330,5 +330,31 @@ fn an_output_is_scoped_as_its_last_handle_drops() {
         scope.flush();
         assert_eq!(scope.live(), 2, "the reader outlived the handles of the scoped output it depends on");
         drop(scopes);
+    });
+}
+
+/// The runtime shuts down as a body emits, which ends the run: the node fails, and with it the output that doesn't
+/// withstand that, while the other has what it was given, or waits for its first value (spec §9.2, §11.3).
+#[test]
+fn a_runtime_shuts_down_as_a_body_emits() {
+    check(|| {
+        let scope: ModelScope = ModelScope::new();
+        let host = scope.batch(|| {
+            node!((kept: u32, strict: u32 { resilience: NONE }) async {
+                SuspendOnce(false).await;
+                emit { kept: 5, strict: 6 };
+                std::future::pending::<()>().await
+            })
+        });
+        assert!(model::run_one(), "the body's first poll");
+        let emits: loom::thread::JoinHandle<()> = worker(1);
+        model::shut_down();
+        emits.join().unwrap();
+        scope.flush();
+        let kept: (State, u32) = (*host.kept.node.state().get(), *host.kept.get());
+        assert!([(State::Ready, 5), (State::Pending, 0)].contains(&kept), "{kept:?}");
+        let failure: Option<std::sync::Arc<lithia::Failure>> = (*host.strict.node.error().get()).clone();
+        assert_eq!(failure.expect("a failure").message, "runtime shut down");
+        assert_eq!([*host.strict.node.state().get(), *host.node.state().get()], [State::Failed; 2]);
     });
 }

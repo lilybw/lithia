@@ -23,6 +23,7 @@ mod loads_of_a_node_let_go_of;
 mod node_field;
 mod output_cells;
 mod output_lifetime;
+mod output_resilience;
 mod outputs;
 mod own_value;
 mod propagation;

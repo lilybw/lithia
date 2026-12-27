@@ -338,8 +338,8 @@ pub(super) fn fail_by_parents(node: &dyn AnyNode, sched: &mut SchedulingState, c
     let holding: Option<Arc<Failure>> = node.visible_state().error().filter(|error: &Arc<Failure>| {
         sched.failed_by_parents && node.visible_state().phase() & phase::FAILED != 0 && same(error)
     });
-    // A run under way may have emitted an output, or handed it a load, since: it fails with the rest.
-    if holding.is_some() && node.every_visible_state().all(VisibleState::is_failed_for_good) {
+    // A run under way may have emitted an output that fails with the node, or handed it a load, since: it fails again.
+    if holding.is_some() && node.is_failed_for_good() {
         return;
     }
     let failure: Arc<Failure> = holding.unwrap_or_else(|| {
@@ -811,7 +811,7 @@ mod tests {
     #[test]
     fn an_output_a_run_emits_as_its_node_is_failed_fails_with_it_once_the_failure_holds_again() {
         let out: OutputIndex<u32> = OutputIndex::new(0);
-        let own: Options<u32> = Options::new(Policies::new());
+        let own: Options<u32> = Options::new(Policies::new().resilience(crate::api::options::resilience::NONE));
         let declared: OutputDecl = output_decl(&SITE, out, Some(0), false, own, |_: DefaultComparator<u32>| None);
         let host: SourceHandle<u32> = source_host(&SITE, 0, Options::new(Policies::new()), vec![declared]);
         let erased: NodeRef = host.node.erased();

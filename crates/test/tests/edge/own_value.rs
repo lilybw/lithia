@@ -326,7 +326,7 @@ async fn a_write_from_outside_stops_a_feed_that_has_outputs() {
     assert_eq!((*feed.node.get(), *feed.last.get(), *feed.never.get()), (100, 50, 0));
     let states: (State, State, State) =
         (*feed.node.state().get(), *feed.last.node.state().get(), *feed.never.node.state().get());
-    assert_eq!(states, (State::Ready, State::Ready, State::Ready), "nothing feeds an output never emitted any more");
+    assert_eq!(states, (State::Ready, State::Ready, State::Pending), "an output that never had a value awaits one");
 }
 
 /// A write to the own value of a feed with outputs stops its block from inside the block too: what it emits after that
@@ -355,7 +355,7 @@ async fn a_feed_with_outputs_that_writes_its_own_node_stops_itself() {
 }
 
 /// A write to the own value of a feed with outputs before its block has started leaves the block never to start: its
-/// outputs keep their `init`, `Ready` as nothing feeds them any more (spec §3.7 rules 4 and 5, §8).
+/// outputs keep their `init`, `Pending` until something else gives them a value (spec §3.7 rules 4 and 5, §8).
 #[lithia::test(tokio::test(flavor = "current_thread"))]
 async fn a_write_before_the_block_of_a_feed_with_outputs_starts_leaves_it_unstarted() {
     let started: Arc<AtomicU32> = Arc::default();
@@ -367,17 +367,18 @@ async fn a_write_before_the_block_of_a_feed_with_outputs_starts_leaves_it_unstar
     lithia::flush().await;
     lithia::testing::settled(&feed).await;
     assert_eq!((*feed.node.get(), *feed.last.get(), count(&started)), (5, 7, 0));
-    assert_eq!((*feed.node.state().get(), *feed.last.node.state().get()), (State::Ready, State::Ready));
+    assert_eq!((*feed.node.state().get(), *feed.last.node.state().get()), (State::Ready, State::Pending));
     feed.last.set(8);
     lithia::flush().await;
     assert_eq!((*feed.last.get(), *feed.last.node.state().get()), (8, State::Ready));
 }
 
-/// A write to a failed feed's own value clears its failure, its outputs' with it (spec §3.4, §3.7 rules 4, 5).
+/// A write to a failed feed's own value clears its failure, and that of the outputs that failed with it (spec §3.4, §3.7
+/// rules 4, 5).
 #[lithia::test]
 async fn a_write_clears_the_failure_of_a_feed_that_has_outputs() {
-    let feed = node!((last: u32) async {
-        emit { last: 3 };
+    let feed = node!((last: u32 { resilience: NONE }, first: u32 { resilience: NONE }) async {
+        emit { last: 3, first: 1 };
         assert!(a_hundred() < 100, "the block fails");
         1u32
     });
@@ -385,11 +386,12 @@ async fn a_write_clears_the_failure_of_a_feed_that_has_outputs() {
     assert!(feed.last.node.state().get() == State::Failed && feed.last.node.error().get().is_some());
     feed.last.set(4);
     lithia::flush().await;
-    assert!(feed.node.state().get() == State::Failed, "a write to an output clears nothing");
+    assert!(feed.node.state().get() == State::Failed && feed.first.node.state().get() == State::Failed);
     feed.node.set(6);
     lithia::flush().await;
     assert!(feed.last.node.state().get() == State::Ready && feed.last.node.error().get().is_none());
-    assert_eq!((*feed.node.get(), *feed.last.get()), (6, 4));
+    assert!(feed.first.node.state().get() == State::Ready && feed.first.node.error().get().is_none());
+    assert_eq!((*feed.node.get(), *feed.last.get(), *feed.first.get()), (6, 4, 1));
 }
 
 #[lithia::test]

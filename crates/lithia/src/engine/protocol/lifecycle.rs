@@ -225,8 +225,8 @@ pub(crate) struct PolledBody {
     pub(crate) opened: ServedPropagationWindows,
 }
 
-/// Ends a poll of `control`'s run that panicked with `message`: the node fails with what its body feeds, and the loads
-/// it handed over leave their outputs; a superseded run's is nobody's failure (spec §3.7 rule 5, §9.1).
+/// Ends a poll of `control`'s run that panicked with `message`: the node fails, and what its runs handed over for its own
+/// value goes; a superseded run's is nobody's failure (spec §3.7 rule 5, §9.1).
 pub(crate) fn end_by_panic(node: &NodeRef, control: &RunControl, message: &str) -> PollOutcome {
     let mut outcome: PollOutcome = PollOutcome::Ended;
     let mut dropped: DroppedLoads = DroppedLoads::default();
@@ -262,7 +262,7 @@ pub(crate) fn after_poll(
         "lithia: a run's id is ahead of its node's count"
     );
     let first: bool = !control.first_release_done();
-    // What earlier runs left the outputs this one ended without emitting.
+    // What an earlier run left the node to await, where this one ends without giving it a value.
     let mut dropped: DroppedLoads = DroppedLoads::default();
     let snapshot: Option<(ServedPropagationWindows, ServedPropagationWindows, bool, Stamp, bool)> = {
         let guard: SchedulingLockGuard<'_> = node.scheduling().lock();
@@ -274,8 +274,8 @@ pub(crate) fn after_poll(
                 // successor to show either (spec §7.6).
                 if !superseded && !is_overtaken(node.scheduling(), control.id()) {
                     match &outcome {
-                        PollOutcome::Suspended { .. } => node.body_suspended(),
-                        PollOutcome::Ended => node.body_ended(control.id(), &mut dropped),
+                        PollOutcome::Suspended { .. } => node.visible_state().show_pending(),
+                        PollOutcome::Ended => dropped = node.visible_state().body_ended(control.id()),
                         PollOutcome::Failed => {}
                     }
                 }
@@ -415,7 +415,7 @@ pub(crate) fn end_first_poll(
         };
         control.set_first_release_done();
         if !is_overtaken(node.scheduling(), slot.id) {
-            node.body_ended(slot.id, &mut work.dropped_loads);
+            work.dropped_loads.append(node.visible_state().body_ended(slot.id));
         }
         // As `after_poll` at a first item, each record is released with the item's stamp (spec §7.3 item 2).
         let_go = end_unsuperseded(node, sched, slot, (own_stamp, polled_at), RunEnd::Finished, work);
@@ -476,7 +476,7 @@ fn end_unsuperseded(
     let_go
 }
 
-/// Fails a node and its outputs, unless it was disposed, for a runtime that shut down with its run (spec §11.3).
+/// Fails a node, unless it was disposed, for a runtime that shut down with its run (spec §11.3).
 fn fail_as_the_runtime_shut_down(node: &NodeRef, work: &mut AfterUnlock) {
     if !node.visible_state().is_ghost() {
         node.body_failed(Failure::new("runtime shut down", *node.identity().site), &mut work.dropped_loads);

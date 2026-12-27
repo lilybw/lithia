@@ -28,6 +28,8 @@ struct Exec {
     woken: BTreeSet<TaskId>,
     polling: usize,
     next: TaskId,
+    /// Whether the runtime was shut down.
+    shut_down: bool,
 }
 
 loom::lazy_static! {
@@ -72,12 +74,27 @@ impl Wake for TaskWaker {
     }
 }
 
-/// Queues a run or a deferred task.
+/// Queues a run or a deferred task, or drops it unpolled once the runtime was shut down.
 pub(crate) fn spawn(task: Task) {
     let mut exec: crate::engine::sync::MutexGuard<'_, Exec> = EXEC.lock();
+    if exec.shut_down {
+        drop(exec);
+        return drop(task);
+    }
     let id: TaskId = exec.next;
     exec.next += 1;
     exec.ready.push_back((id, task));
+}
+
+/// Shuts the runtime down as dropping tokio's does: each task is dropped where it waits, and one being polled as that
+/// poll ends (spec §11.3).
+pub fn shut_down() {
+    let waiting: (VecDeque<(TaskId, Task)>, BTreeMap<TaskId, Task>) = {
+        let mut exec: crate::engine::sync::MutexGuard<'_, Exec> = EXEC.lock();
+        exec.shut_down = true;
+        (std::mem::take(&mut exec.ready), std::mem::take(&mut exec.parked))
+    };
+    drop(waiting);
 }
 
 /// Clears the executor; loom resets it per execution, so this only guards against misuse.
@@ -116,7 +133,7 @@ pub fn run_one() -> bool {
     let pending: bool = task.as_mut().poll(&mut cx).is_pending();
     let mut exec: crate::engine::sync::MutexGuard<'_, Exec> = EXEC.lock();
     exec.polling -= 1;
-    if pending {
+    if pending && !exec.shut_down {
         if exec.woken.remove(&id) {
             exec.ready.push_back((id, task));
         } else {

@@ -226,7 +226,7 @@ fn replace_body<Body: BodyPart>(node: &TypedNodeRef<Body::Value>, code: Body::Co
     keep_inputs(node, inputs);
 }
 
-/// Puts `code` in the place of `node`'s body; a block's run ends with it, and the loads it handed over go.
+/// Puts `code` in the place of `node`'s body; a block's run ends with it, and what it handed over for the own value goes.
 fn replace_code<Body: BodyPart>(node: &TypedNodeRef<Body::Value>, code: Body::Code) {
     let Some(body) = node.as_node().body_as_any().downcast_ref::<Body>() else {
         unreachable!("lithia: a node reclaimed at a site that makes another kind");

@@ -70,18 +70,19 @@ policy! {
 }
 
 policy! {
-    /// Values of the `resilience` option: whether failed parents fail a derived node ([spec §9.2]).
+    /// Values of the `resilience` option: whether failed parents fail a node, or a failed host-node an output of it
+    /// ([spec §9.2]).
     /// `node!(|a, b| a.get() + b.get(), { resilience: NONE })`
     ///
     /// [spec §9.2]: https://lilybw.com/lithia/spec/#92-resilience
     mod resilience;
-    /// How many failed parents a derived node withstands; one of the constants beside it.
+    /// How many failures of what feeds it a node withstands; one of the constants beside it.
     struct Resilience(Fails) default COMPLETE;
-    /// Never fails through its parents. The default.
+    /// Never fails through its parents, nor an output through its host-node. The default.
     const COMPLETE = Never;
-    /// Fails once all of its parents are failed.
+    /// Fails once all of its parents are failed; an output, which has one host-node, as with `NONE`.
     const PARTIAL = WhenAll;
-    /// Fails once any parent is failed.
+    /// Fails once any parent is failed, and an output once its host-node is.
     const NONE = WhenAny;
 }
 

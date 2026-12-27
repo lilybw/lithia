@@ -426,11 +426,12 @@ pub(super) fn out_tokens(outputs: &[OutputSpec]) -> TokenStream {
 pub(super) fn output_policies(outputs: &[OutputSpec]) -> TokenStream {
     let lithia: TokenStream = crate::krate::lithia();
     let policies = outputs.iter().map(|output: &OutputSpec| -> TokenStream {
-        let policies: TokenStream = quote!(#lithia::__private::Policies::new());
-        match &output.disposed {
-            Some(disposed) => with_policy(&policies, &format_ident!("disposed"), disposed),
+        let given: [(&str, &Option<Expr>); 2] = [("resilience", &output.resilience), ("disposed", &output.disposed)];
+        let defaults: TokenStream = quote!(#lithia::__private::Policies::new());
+        given.into_iter().fold(defaults, |policies: TokenStream, (name, value): (&str, &Option<Expr>)| match value {
+            Some(value) => with_policy(&policies, &format_ident!("{name}"), value),
             None => policies,
-        }
+        })
     });
     quote!(let __lithia_output_policies = [#(#policies),*];)
 }

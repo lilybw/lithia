@@ -10,7 +10,6 @@ use std::marker::PhantomData;
 use std::sync::Arc;
 
 use crate::api::handle::{DerivedHandle, NodeHandle, SourceHandle};
-use crate::api::options::disposed::Disposed;
 use crate::api::options::{KeyGiven, KeyOption, Options};
 use crate::engine::graph::async_block::{AsyncBlock, BlockCode, CurrentBlock};
 use crate::engine::graph::keyed::{CapturedComparisonInputs, Key as KeyValue};
@@ -545,9 +544,8 @@ fn run_block<K: NodeValue, Key: KeyOption>(
         Some(value) if reclaimed.is_none() => (Some(value), false),
         _ => (None, true),
     };
-    let disposed: Disposed = options.shape.disposed;
     let own: Arc<OutputCell<K>> =
-        Arc::new(OutputCell::new(0, site, start, always_emitted, options.equals.clone(), disposed));
+        Arc::new(OutputCell::new(0, site, start, always_emitted, options.equals.clone(), options.shape));
     let outputs: OutputCells = outputs_of(outputs);
     if let Some(reclaimed) = &reclaimed {
         drop_first_values(&outputs, reclaimed.identity().runtime());

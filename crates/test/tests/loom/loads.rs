@@ -147,9 +147,10 @@ fn the_load_that_waits_starts_once_the_one_let_land_has_landed() {
     });
 }
 
-/// A load lands as the next run of its body starts: the output is `Pending` for that run, which has yet to emit it.
+/// A load lands as the next run of its body starts, which goes on without emitting the output: that has its value, and
+/// waits for nothing of the run's (spec §3.7 rule 5).
 #[test]
-fn a_load_that_lands_as_the_next_run_starts_leaves_its_wait() {
+fn a_load_that_lands_as_the_next_run_starts_leaves_its_output_ready() {
     check(|| {
         let scope: ModelScope = ModelScope::new();
         let (n, a): (SourceHandle<u32>, DerivedHandle<u32>) = scope.batch(|| {
@@ -170,18 +171,19 @@ fn a_load_that_lands_as_the_next_run_starts_leaves_its_wait() {
         let _: bool = model::run_one();
         lands.join().unwrap();
         while model::run_one() {}
-        assert_eq!((*a.get(), *a.node.state().get()), (7, State::Pending));
+        assert_eq!((*a.get(), *a.node.state().get()), (7, State::Ready));
     });
 }
 
-/// A load arrives as a parent fails its node, which drops it without the node's write lock: the output stays failed.
+/// A load arrives as a parent fails its node, and with it the output, which drops the load without the node's write lock:
+/// the output stays failed (spec §9.2).
 #[test]
 fn a_load_that_arrives_as_a_parent_fails_its_node_does_not_land() {
     check(|| {
         let scope: ModelScope = ModelScope::new();
         let (parent, a): (SourceHandle<u32>, DerivedHandle<u32>) = scope.batch(|| {
             let parent: SourceHandle<u32> = node!(1);
-            let host = node!(|parent| (a: u32) { emit { a: later(*parent.get()) } }, { resilience: NONE });
+            let host = node!(|parent| (a: u32 { resilience: NONE }) { emit { a: later(*parent.get()) } }, { resilience: NONE });
             (parent, host.a.clone())
         });
         assert!(model::run_one() && model::run_one(), "the first run, and its load's first poll");
@@ -206,7 +208,7 @@ fn a_load_that_fails_as_a_parent_fails_its_node_is_loaded_again_on_recovery() {
         let runs: std::sync::Arc<StdMutex<u32>> = std::sync::Arc::default();
         let (parent, a): (SourceHandle<u32>, DerivedHandle<u32>) = scope.batch(|| {
             let parent: SourceHandle<u32> = node!(1);
-            let host = node!(|parent| (a: u32) {
+            let host = node!(|parent| (a: u32 { resilience: NONE }) {
                 *runs.lock().unwrap() += 1;
                 let (parent, run): (u32, u32) = (*parent.get(), *runs.lock().unwrap());
                 // The first run's load panics, and the next one's gives a value.
@@ -323,7 +325,7 @@ fn a_disposed_node_awaits_no_load_brought_meanwhile() {
 }
 
 /// A block that ran in the call handed its node's own value over; a write comes as its run starts, or its load arrives:
-/// the write stands, what the block handed its output goes with it or had landed, and nothing is left `Pending`.
+/// the write stands, and what the block handed its output lands all the same (spec §3.7 rule 5).
 #[test]
 fn a_write_to_the_own_value_of_a_block_that_ran_stands_as_its_run_starts() {
     check(|| {
@@ -334,8 +336,7 @@ fn a_write_to_the_own_value_of_a_block_that_ran_stands_as_its_run_starts() {
         starts.join().unwrap();
         scope.settle(&host);
         assert_eq!((*host.node.get(), *host.node.state().get()), (5, State::Ready));
-        assert!([0, 8].contains(&*host.a.get()));
-        assert_eq!(state(&host.a), State::Ready, "nothing feeds the output any more");
+        assert_eq!((*host.a.get(), state(&host.a)), (8, State::Ready));
     });
 }
 
@@ -490,7 +491,7 @@ fn a_load_whose_code_hands_the_next_over_as_a_parent_fails_its_node_hands_over_n
         let scope: ModelScope = ModelScope::new();
         let (parent, a): (SourceHandle<u32>, DerivedHandle<u32>) = scope.batch(|| {
             let parent: SourceHandle<u32> = node!(1);
-            let host = node!(|parent| (a: u32) {
+            let host = node!(|parent| (a: u32 { resilience: NONE }) {
                 let p: u32 = *parent.get();
                 emit { a: async move {
                     SuspendOnce(false).await;
@@ -511,45 +512,122 @@ fn a_load_whose_code_hands_the_next_over_as_a_parent_fails_its_node_hands_over_n
     });
 }
 
-/// The code of an output's load hands the next one over as a later run ends, emitting nothing or failing, which drops the
-/// first: the next is refused, and the output shows how that run ended (spec §3.6, §3.7 rule 5, §9.1).
-fn a_load_whose_code_hands_the_next_over_as_a_later_run_ends(fails: bool, shown: State) {
-    check(move || {
+/// The code of an output's load hands the next one over as a later run ends or fails, which emits nothing: the output is
+/// not the body's, so the next lands (spec §3.6, §3.7 rule 5).
+#[test]
+fn a_load_whose_code_hands_the_next_over_as_a_later_run_ends_or_fails_goes_on() {
+    for fails in [false, true] {
+        check(move || {
+            let scope: ModelScope = ModelScope::new();
+            let (n, host) = scope.batch(|| {
+                let n: SourceHandle<u32> = node!(1);
+                let host = node!(|n| (a: u32) {
+                    let n: u32 = *n.get();
+                    if n == 1 {
+                        emit { a: async move {
+                            SuspendOnce(false).await;
+                            emit { a: later(7) };
+                            std::future::pending().await
+                        } };
+                    } else if *fails {
+                        let _: u32 = 100 / std::hint::black_box(0u32);
+                    }
+                });
+                (n, host)
+            });
+            assert!(model::run_one() && model::run_one(), "the first run, and its load's first poll");
+            let other: loom::thread::JoinHandle<()> = worker(1);
+            scope.batch(|| n.set(2));
+            let _: bool = model::run_one();
+            other.join().unwrap();
+            while model::run_one() {}
+            assert_eq!((*host.a.get(), *host.a.node.state().get()), (7, State::Ready));
+            assert_eq!(*host.node.state().get() == State::Failed, fails);
+        });
+    }
+}
+
+/// The code of an output's load gives the node its own value as the next run starts: that run's value stands, for only
+/// the last run's loads may write anything but their own output (spec §3.7 rule 5).
+#[test]
+fn a_load_gives_the_own_value_as_the_next_run_starts() {
+    check(|| {
         let scope: ModelScope = ModelScope::new();
-        let (n, a): (SourceHandle<u32>, DerivedHandle<u32>) = scope.batch(|| {
+        let (n, host) = scope.batch(|| {
             let n: SourceHandle<u32> = node!(1);
             let host = node!(|n| (a: u32) {
                 let n: u32 = *n.get();
                 if n == 1 {
                     emit { a: async move {
                         SuspendOnce(false).await;
-                        emit { a: later(7) };
-                        std::future::pending().await
+                        emit { node: 10 };
+                        7
                     } };
-                } else if *fails {
-                    let _: u32 = 100 / std::hint::black_box(0u32);
                 }
+                n
             });
-            (n, host.a.clone())
+            (n, host)
         });
         assert!(model::run_one() && model::run_one(), "the first run, and its load's first poll");
-        let other: loom::thread::JoinHandle<()> = worker(1);
+        let gives: loom::thread::JoinHandle<()> = worker(1);
         scope.batch(|| n.set(2));
         let _: bool = model::run_one();
-        other.join().unwrap();
+        gives.join().unwrap();
         while model::run_one() {}
-        assert_eq!(*a.node.state().get(), shown);
+        scope.flush();
+        assert_eq!((*host.node.get(), *host.node.state().get()), (2, State::Ready));
+        assert_eq!((*host.a.get(), *host.a.node.state().get()), (7, State::Ready), "its own output's load goes on");
     });
 }
 
+/// The code of an output's load gives the node its own value as a write from outside drops that load: nothing of it lands
+/// after the write (spec §3.6, §3.7 rule 5).
 #[test]
-fn a_load_whose_code_hands_the_next_over_as_a_later_run_ends_hands_over_nothing() {
-    a_load_whose_code_hands_the_next_over_as_a_later_run_ends(false, State::Ready);
+fn a_load_gives_the_own_value_as_a_write_drops_it() {
+    check(|| {
+        let scope: ModelScope = ModelScope::new();
+        let host = scope.batch(|| {
+            node!((a: u32) {
+                emit { a: async move {
+                    SuspendOnce(false).await;
+                    emit { node: 10 };
+                    std::future::pending().await
+                } };
+                1u32
+            })
+        });
+        assert!(model::run_one() && model::run_one(), "the block's run, and its load's first poll");
+        let gives: loom::thread::JoinHandle<()> = worker(1);
+        scope.batch(|| host.a.set(5));
+        let at_the_write: u32 = *host.node.get();
+        gives.join().unwrap();
+        while model::run_one() {}
+        scope.flush();
+        assert_eq!((*host.a.get(), state(&host.a)), (5, State::Ready));
+        assert_eq!(*host.node.get(), at_the_write, "a dropped load wrote");
+    });
 }
 
+/// The runtime shuts down as a load lands: its output has the value, or fails by itself, and waits for nothing that will
+/// never come (spec §11.3).
 #[test]
-fn a_load_whose_code_hands_the_next_over_as_a_later_run_fails_hands_over_nothing() {
-    a_load_whose_code_hands_the_next_over_as_a_later_run_ends(true, State::Failed);
+fn a_runtime_shuts_down_as_a_load_lands() {
+    check(|| {
+        let scope: ModelScope = ModelScope::new();
+        let host = scope.batch(|| node!((a: u32) { emit { a: later(7) } }));
+        assert!(model::run_one() && model::run_one(), "the block's run, and its load's first poll");
+        let lands: loom::thread::JoinHandle<()> = worker(1);
+        model::shut_down();
+        lands.join().unwrap();
+        scope.flush();
+        let failure: Option<std::sync::Arc<lithia::Failure>> = (*host.a.node.error().get()).clone();
+        match state(&host.a) {
+            State::Ready => assert_eq!((*host.a.get(), failure.is_none()), (7, true)),
+            State::Failed => assert_eq!(failure.expect("a failure").message, "runtime shut down"),
+            shown => panic!("the output is {shown:?} for a load that is gone"),
+        }
+        assert_eq!(*host.node.state().get(), State::Ready, "the block had ended");
+    });
 }
 
 /// A load that took over lands on another thread, with the next run's, there at once, waiting for it: the window it

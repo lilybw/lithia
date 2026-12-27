@@ -253,11 +253,14 @@ pub(crate) fn hand(written_in: RunOfBody, output: Option<u32>, value: ValueOnceT
                     let (visible, owner): (&VisibleState, LoadOwner) =
                         (node.visible_state_of(output), LoadOwner::Run(run.id()));
                     awaited = match write.by {
-                        WrittenBy::CodeOfLoad(by) => visible.await_load_beside(by, load.clone(), owner),
+                        WrittenBy::CodeOfLoad(by) => visible.await_load_beside(by, load.clone()),
                         WrittenBy::Run(_) | WrittenBy::CodeOfLoadElsewhere(..) | WrittenBy::Load(_) => {
                             Some(visible.await_load(load.clone(), owner))
                         }
                     };
+                    if let Some(dropped) = &mut awaited {
+                        write.outputs_follow(node.as_node(), dropped);
+                    }
                 }
             });
         }
@@ -325,7 +328,8 @@ impl Write<'_> {
                 WrittenBy::Run(run) => node.is_current(run),
                 WrittenBy::Load(load) | WrittenBy::CodeOfLoad(load) => visible.awaits(load),
                 WrittenBy::CodeOfLoadElsewhere(run, load) => {
-                    node.is_current(run) && node.visible_state_of(load.output).awaits(load)
+                    // A block that never started may have left the load to the run of the next, which didn't emit it.
+                    node.is_current(run) && node.visible_state_of(load.output).awaits_of_run(load, run.id())
                 }
             }
     }
@@ -352,7 +356,9 @@ impl Write<'_> {
         let (load, gave): (&Arc<Load>, LoadGave) = match (self.by, &effect) {
             (WrittenBy::CodeOfLoadElsewhere(..), _) if !self.lands(node) => return None,
             (WrittenBy::Run(_) | WrittenBy::CodeOfLoadElsewhere(..), _) => {
-                return Some(EffectOnState { state, dropped: visible.value_is_there(), next: None });
+                let mut dropped: DroppedLoads = visible.value_is_there();
+                self.outputs_follow(node, &mut dropped);
+                return Some(EffectOnState { state, dropped, next: None });
             }
             (WrittenBy::CodeOfLoad(load), _) => (load, LoadGave::Item),
             (WrittenBy::Load(load), StateEffect::NoValue) => (load, LoadGave::NoValue),
@@ -363,9 +369,20 @@ impl Write<'_> {
             StateEffect::Fails(failure) => Some(failure),
             StateEffect::Value | StateEffect::NoValue => None,
         };
-        let run = || -> RunId { node.scheduling().current_run.load(Ordering::SeqCst) };
-        let LoadStep { dropped, next }: LoadStep = visible.load_gave(load, gave, failure, run)?;
+        // The node's own value waits for the item of a later run, where an output may be given none.
+        let overtaken = |run: RunId| -> bool {
+            self.output.is_none() && run != node.scheduling().current_run.load(Ordering::SeqCst)
+        };
+        let LoadStep { mut dropped, next }: LoadStep = visible.load_gave(load, gave, failure, overtaken)?;
+        self.outputs_follow(node, &mut dropped);
         Some(EffectOnState { state, dropped, next })
+    }
+
+    /// Has the outputs of `node` follow its state where the write is one of its own value (spec §9.2).
+    fn outputs_follow(&self, node: &dyn AnyNode, dropped: &mut DroppedLoads) {
+        if self.output.is_none() {
+            dropped.append(node.outputs_follow_the_host().dropped);
+        }
     }
 
     /// Ends the node's wait for a load that gave no value, if it still awaited it: with `failure`, or as a run that ends
