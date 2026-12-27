@@ -377,9 +377,8 @@ pub(crate) fn cuts(writer: &str) -> usize {
     events.iter().filter(|event: &&Captured| event.text.contains("a cycle cut") && event.text.contains(writer)).count()
 }
 
-/// A reader reflows an async node as its input changes, and the node writes that input: a cycle, which waits for the
-/// node's run where the reflow does. The node reruns on the reader's chain, so its write reruns the reader no more
-/// (rule 6, spec §7.4), whether the run it waited for ended or a write superseded it.
+/// A reader reflows an async node as its input changes, and the node writes that input, a cycle: the node reruns on the
+/// reader's chain, so its write reruns the reader no more, however the run it waited for ended (rule 6, spec §7.4).
 #[lithia::test]
 async fn a_cycle_through_input_that_waits_ends_where_it_began() {
     for superseded in [false, true] {

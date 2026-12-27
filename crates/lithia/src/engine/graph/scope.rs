@@ -131,9 +131,8 @@ impl Drop for ScopeToken {
     }
 }
 
-/// Held while the engine itself may keep nodes of a scope alive for a moment: over a poll of a task of it, and until a
-/// body that was stopped has let go of its captures. `lithia::testing::live_nodes` waits for it; nothing without
-/// `test-util`.
+/// Held while the engine itself may keep nodes of a scope alive: over a poll of a task of it, and until a stopped body
+/// has let go of its captures. `lithia::testing::live_nodes` waits for it; nothing without `test-util`.
 pub(crate) struct HoldsNodesForNow(#[cfg(feature = "test-util")] Arc<Scope>);
 
 impl HoldsNodesForNow {

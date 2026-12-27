@@ -226,9 +226,7 @@ impl SchedulingState {
 }
 
 impl SchedulingState {
-    /// Panics unless the lock's invariants hold: entries in propagation window order, a runnable entry waiting on
-    /// no parent, an unreleased obligation holding a token, a handover only while no run is in flight, and input that
-    /// settled waiting only for a run that has released.
+    /// Panics unless the invariants of what the lock guards hold, each of which its assertion names.
     #[cfg(debug_assertions)]
     fn check(&self) {
         let Some(runs) = self.run_state() else {

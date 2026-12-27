@@ -295,8 +295,7 @@ fn end_poll(
 }
 
 /// Polls a body once with `frame` current and the fast path paused, catching a panic, and publishes the value it ends
-/// with, compared with `equals`, as its emits of its node's own value are where it `emits` (spec §3.6, §9.1); how
-/// the poll ended, and what it emitted.
+/// with, compared with `equals`; returns how the poll ended, and what it emitted (spec §3.6, §9.1).
 fn poll_body<K: NodeValue>(
     frame: &Frame,
     node: &NodeRef,

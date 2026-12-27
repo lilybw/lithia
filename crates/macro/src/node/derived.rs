@@ -438,9 +438,8 @@ fn body_kind() -> TokenStream {
     }}
 }
 
-/// The creation call of a body nothing written says is async: its closure's value is probed through layered
-/// references, a future to await in an async body, any other value to keep in a synchronous one; the
-/// type written for it, `holds`, is taken first by a value whose type is still open (spec §3.1, §3.7, §4.5).
+/// The creation call of a body nothing written says is async: its closure's value is probed, to await or to keep; the
+/// type written for it, `holds`, goes first to a value whose type is still open (spec §3.1, §3.7, §4.5).
 fn by_type_call(
     closure_tokens: &TokenStream,
     body: &AnalysedBody,

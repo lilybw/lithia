@@ -551,9 +551,8 @@ fn a_load_whose_code_hands_the_next_over_as_a_later_run_fails_hands_over_nothing
     a_load_whose_code_hands_the_next_over_as_a_later_run_ends(true, State::Failed);
 }
 
-/// A load that took over lands on another thread, with the next run's, there at once, waiting for it: the propagation
-/// window it lands in stays open until that one has been polled, so the reader runs once, on the newer value, and a
-/// flush waits for it (spec §7.3 item 2).
+/// A load that took over lands on another thread, with the next run's, there at once, waiting for it: the window it
+/// lands in stays open until that one was polled, so the reader runs once, on the newer value (spec §7.3 item 2).
 #[test]
 fn a_load_that_waited_is_first_polled_in_the_window_the_one_before_it_lands_in() {
     check(|| {
@@ -627,9 +626,8 @@ fn a_write_a_run_took_in_waits_for_the_first_poll_of_its_load() {
     });
 }
 
-/// A run hands over a load that takes over from the first run's, and panics as a write supersedes it: its panic fails
-/// the node and drops the load, or is nobody's and the load goes on. Whichever, the next run's load lands (spec §3.7 rule
-/// 5, §9.1).
+/// A run hands over a load that takes over from the first run's, and panics as a write supersedes it: whether that
+/// fails the node or is nobody's, the next run's load lands (spec §3.7 rule 5, §9.1).
 #[test]
 fn a_run_that_panics_as_it_is_superseded_leaves_no_output_waiting_for_good() {
     check(|| {

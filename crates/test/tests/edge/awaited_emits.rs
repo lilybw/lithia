@@ -729,9 +729,8 @@ impl LoadsByInput {
     }
 }
 
-/// Of the loads that reruns hand over for one output, the first that took over from a dropped one lands, and of those
-/// that came meanwhile the newest alone, once it has: the output is `Pending` till then, and the body waits for none of
-/// them (spec §3.7, §8).
+/// Of the loads that reruns hand over for one output, the first that took over from a dropped one lands, and then the
+/// newest of those that came meanwhile: the output is `Pending` till then, and the body waits for none (spec §3.7, §8).
 #[lithia::test]
 async fn a_load_that_took_over_from_a_dropped_one_lands_and_the_newest_waits_for_it() {
     let n: SourceHandle<u32> = node!(1);

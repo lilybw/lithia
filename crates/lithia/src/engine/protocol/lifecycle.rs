@@ -224,9 +224,8 @@ pub(crate) struct PolledBody {
     pub(crate) opened: ServedPropagationWindows,
 }
 
-/// Ends a poll of `control`'s run that panicked with `message`: the node fails with what its body feeds if the run is the
-/// current one, and the loads the body's runs handed over leave their outputs. The panic of a run that was superseded is
-/// nobody's failure, and its poll ends as one that returned (spec §3.7 rule 5, §9.1).
+/// Ends a poll of `control`'s run that panicked with `message`: the node fails with what its body feeds, and the loads
+/// it handed over leave their outputs; a superseded run's is nobody's failure (spec §3.7 rule 5, §9.1).
 pub(crate) fn end_by_panic(node: &NodeRef, control: &RunControl, message: &str) -> PollOutcome {
     let mut outcome: PollOutcome = PollOutcome::Ended;
     let mut dropped: DroppedLoads = DroppedLoads::default();
@@ -424,9 +423,8 @@ pub(crate) fn end_first_poll(
     Some(drain_end(node.as_node(), work, let_go))
 }
 
-/// Ends, under its node's lock `sched`, the run of `slot` with no successor there, stabilizing how it ended with the
-/// releases of what it served, raised to `own_stamp`, taken after `polled_at`, and reruns the node on the input that
-/// waited for it; the places it let go of, to drop unlocked (spec §7.3, §7.4, §8).
+/// Ends, under its node's lock `sched`, the run of `slot` with no successor there, releasing what it served with
+/// `own_stamp`, taken after `polled_at`; returns the places it let go of, to drop unlocked (spec §7.3, §7.4, §8).
 #[inline(always)]
 fn end_unsuperseded(
     node: &NodeRef,

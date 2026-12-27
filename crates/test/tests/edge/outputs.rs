@@ -369,9 +369,8 @@ async fn an_output_whose_emit_a_macro_may_leave_before_shows_its_init_as_pending
     assert_eq!((*source.len.get(), *source.len.node.state().get()), (9, State::Ready), "a source's block has run");
 }
 
-/// A reader and a stream of an output's state see it leave `Pending` at its first emit, though its host-node, whose own
-/// value the body emitted before, is `Ready` all along; and a reader of the host-node's state sees nothing (spec §3.7
-/// rule 5, §7.6).
+/// A reader and a stream of an output's state see it leave `Pending` at its first emit, though its host-node is `Ready`
+/// all along; and a reader of the host-node's state sees nothing (spec §3.7 rule 5, §7.6).
 #[lithia::test]
 async fn an_outputs_state_changes_at_its_first_emit_though_its_host_node_stays_ready() {
     let gate: Arc<Notify> = Arc::new(Notify::new());

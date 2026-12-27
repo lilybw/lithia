@@ -356,9 +356,8 @@ pub(crate) fn deliver_returning_guard_token(batch: Batch, scope: &Arc<Scope>) ->
     tokens
 }
 
-/// Delivers a run's later batch as one child window per window it serves, with the node's item, what changed after
-/// `since`, if it has a stamp or the node failed, or into those `opened` for the poll already; returns those it opened
-/// still holding their guard token, which the caller closes.
+/// Delivers a run's later batch, with the node's item if it has a stamp or the node failed, into those `opened` for the
+/// poll or a child of each window it serves; returns those it opened, whose guard tokens the caller closes.
 pub(crate) fn deliver_children(
     node: &NodeRef,
     served: &[(Arc<PropagationWindow>, WriterSet)],
@@ -398,10 +397,8 @@ pub(crate) fn child_windows(
     (served.iter().map(open).collect(), tokens)
 }
 
-/// The windows a poll of `run` gives its items to, each with a token for the caller to close: at its first poll, those the
-/// run serves, but for a child of each an earlier run released, and later a child of each; none once the node's run is
-/// another. The loads the poll hands over count as one first poll due until each does for itself, so no change the run
-/// took in settles between the two (spec §7.2).
+/// The windows a poll of `run` gives its items to, each with a token for the caller to close; none once the node's run
+/// is another. Counts one first poll due, till the loads it hands over count their own (spec §7.2).
 pub(crate) fn windows_of_a_poll(
     node: &NodeRef,
     run: &RunControl,
@@ -411,6 +408,7 @@ pub(crate) fn windows_of_a_poll(
     let mut tokens: PropagationWindowTokens = PropagationWindowTokens::new();
     let mut guard: SchedulingLockGuard<'_> = node.scheduling().lock();
     guard.body_run_state().first_polls_due.get_or_insert_default().count += 1;
+    // At the run's first poll the windows it serves, or a child of one an earlier run released; later a child of each.
     let slot: Option<&RunSlot> = guard.run_slot().filter(|slot: &&RunSlot| slot.id == run.id());
     for record in slot.into_iter().flat_map(|slot: &RunSlot| &slot.served) {
         let window: Arc<PropagationWindow> = if first && !record.released {
