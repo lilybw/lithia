@@ -261,6 +261,24 @@ async fn a_run_that_emits_nothing_leaves_the_value_and_ends_pending_and_an_error
 }
 
 #[lithia::test]
+async fn a_run_that_awaits_and_then_emits_nothing_ends_pending_and_an_error() {
+    let n: SourceHandle<u32> = node!(13);
+    let filter: DerivedHandle<u32> = node!(|n| {
+        let x: u32 = *n.get();
+        tokio::task::yield_now().await;
+        assert!(x != 13, "unlucky");
+        if x > 3 {
+            emit { node: x }
+        }
+    });
+    until(|| filter.node.state().get() == State::Failed).await;
+    n.set(2);
+    until(|| filter.node.state().get() == State::Ready).await;
+    assert!(filter.node.error().get().is_none());
+    assert_eq!(*filter.get(), 0, "its type's default until it emits");
+}
+
+#[lithia::test]
 async fn a_block_that_emits_its_node_feeds_it_until_a_write_from_outside_stops_it() {
     let (tx, mut rx): (mpsc::UnboundedSender<u32>, mpsc::UnboundedReceiver<u32>) = mpsc::unbounded_channel();
     let feed: SourceHandle<u32> = node!(async move {

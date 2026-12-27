@@ -196,23 +196,19 @@ MUTATIONS: list[Mutation] = [
     Mutation(
         "K4", "A block a keyed refresh stopped ending as a completed run, its node `Ready` before the new block delivers",
         "crates/lithia/src/engine/protocol/lifecycle.rs",
-        "            if !is_overtaken(node.scheduling(), run) {\n"
-        "                node.body_ended(run, &mut work.dropped_loads);\n",
-        "            {\n"
-        "                node.body_ended(run, &mut work.dropped_loads);\n",
-        "edge", "a_pending_node_stays_pending_when_its_block_is_replaced_within_its_first_poll",
+        "        if !is_overtaken(node.scheduling(), slot.id) {\n",
+        "        {\n",
+        "lib", "a_run_its_node_has_moved_past_ends_with_its_node_still_pending",
     ),
     Mutation(
         "K5", "A block replaced within its first poll showing `Pending` as it stops, before the new block "
         "suspends (spec §7.3 item 4, §8)",
         "crates/lithia/src/engine/protocol/lifecycle.rs",
-        "            if !is_overtaken(node.scheduling(), run) {\n"
-        "                node.body_ended(run, &mut work.dropped_loads);\n",
-        "            if is_overtaken(node.scheduling(), run) {\n"
-        "                node.body_suspended();\n"
-        "            } else {\n"
-        "                node.body_ended(run, &mut work.dropped_loads);\n",
-        "edge", "a_ready_node_stays_ready_when_its_block_is_replaced_within_its_first_poll",
+        "        if !is_overtaken(node.scheduling(), slot.id) {\n",
+        "        if is_overtaken(node.scheduling(), slot.id) {\n"
+        "            node.body_suspended();\n"
+        "        } else {\n",
+        "lib", "a_run_its_node_has_moved_past_ends_with_its_node_still_pending",
     ),
     Mutation(
         "K17", "A run superseded in its first poll showing `Pending` as that suspends, before its successor "
@@ -706,8 +702,8 @@ MUTATIONS: list[Mutation] = [
         "P18", "A run its runtime's shutdown drops ended as a success, so `Ready` is stabilized for its readers "
         "and children and it never fails (spec §9.2, §11.3)",
         "crates/lithia/src/engine/protocol/lifecycle.rs",
-        "        RunEnd::Shutdown => fail_as_the_runtime_shut_down(node, work),\n",
-        "        RunEnd::Shutdown => node.body_ended(run, &mut work.dropped_loads),\n",
+        "                fail_as_the_runtime_shut_down(node, work);\n            }\n",
+        "                node.body_ended(slot.id, &mut work.dropped_loads);\n            }\n",
         "lib", "a_run_its_runtime_drops_is_stabilized_failed_and_never_ready_first",
     ),
     Mutation(
@@ -1596,11 +1592,18 @@ MUTATIONS: list[Mutation] = [
     Mutation(
         "O6", "A run that ends without an item leaving its node `Pending`, with the error it had (spec §3.4, §3.6)",
         "crates/lithia/src/engine/protocol/lifecycle.rs",
-        "            if !is_overtaken(node.scheduling(), run) {\n"
-        "                node.body_ended(run, &mut work.dropped_loads);\n",
-        "            if false {\n"
-        "                node.body_ended(run, &mut work.dropped_loads);\n",
+        "        if !is_overtaken(node.scheduling(), slot.id) {\n",
+        "        if false {\n",
         "edge", "a_run_that_emits_nothing_leaves_the_value_and_ends_pending_and_an_error",
+    ),
+    Mutation(
+        "O14", "A run that awaits and then ends without an item leaving its node `Pending`, with the error it had "
+        "(spec §3.4, §3.6)",
+        "crates/lithia/src/engine/protocol/lifecycle.rs",
+        "                        PollOutcome::Ended => node.body_ended(control.id(), &mut dropped),\n"
+        "                        PollOutcome::Panicked(_) => {}\n",
+        "                        PollOutcome::Ended | PollOutcome::Panicked(_) => {}\n",
+        "edge", "a_run_that_awaits_and_then_emits_nothing_ends_pending_and_an_error",
     ),
     Mutation(
         "O11", "A block that emits its value refused as a source node's value, which is no body (spec §3.1)",
