@@ -2199,6 +2199,16 @@ MUTATIONS: list[Mutation] = [
         "loom", "a_run_declined_while_a_write_waits_for_a_first_poll_leaves_nothing_open",
     ),
     Mutation(
+        "G73", "A load's task holding its node uncounted as it lands, so `settled` returns while it still does "
+        "(spec §10.1)",
+        "crates/lithia/src/engine/run/load.rs",
+        "        let node: Option<RunTaskReference> = RunTaskReference::upgrade(&self.node);\n"
+        "        let Some(node) = node.as_deref().filter(|node: &&NodeRef| self.write().lands(node.as_node())) else {\n",
+        "        let node: Option<NodeRef> = self.node.upgrade();\n"
+        "        let Some(node) = node.as_ref().filter(|node: &&NodeRef| self.write().lands(node.as_node())) else {\n",
+        "edge", "settled_waits_until_a_load_s_task_has_let_go_of_its_node",
+    ),
+    Mutation(
         "G25", "A body that panics leaving the loads it handed over, whose values land in outputs that failed (spec §9.1)",
         "crates/lithia/src/engine/graph/fed_by_body.rs",
         "        dropped.append(self.drop_loads_of_the_body());\n",

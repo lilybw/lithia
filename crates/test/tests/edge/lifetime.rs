@@ -4,7 +4,7 @@
 //! Reference counting, disposal and ghosts (spec §10).
 
 use std::sync::Arc;
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::time::Duration;
 
 use lithia::{Changes, DerivedHandle, SourceHandle, State, StateReader, node};
@@ -480,16 +480,22 @@ impl std::task::Wake for HoldsUpItsWakingThread {
     }
 }
 
-/// Delivers `effect`'s creation and waits until the thread that ends its run is held up, before it lets go of the node;
-/// it goes on once the sender drops. The effect's stream of its state, which holds it weakly, is what that thread wakes.
-async fn held_up_as_its_run_ends(effect: DerivedHandle<()>) -> std::sync::mpsc::Sender<()> {
-    use futures_core::Stream;
+/// A waker that holds up each thread that wakes it, one `()` sent to it for each, with what says that one is held.
+fn holds_up_its_waking_thread() -> (std::task::Waker, std::sync::mpsc::Receiver<()>, std::sync::mpsc::Sender<()>) {
     let (woken, wakes) = std::sync::mpsc::channel::<()>();
     let (go_on, goes_on) = std::sync::mpsc::channel::<()>();
     let waker: std::task::Waker = std::task::Waker::from(Arc::new(HoldsUpItsWakingThread {
         woken: std::sync::Mutex::new(woken),
         go_on: std::sync::Mutex::new(goes_on),
     }));
+    (waker, wakes, go_on)
+}
+
+/// Delivers `effect`'s creation and waits until the thread that ends its run is held up, before it lets go of the node;
+/// it goes on once the sender drops. The effect's stream of its state, which holds it weakly, is what that thread wakes.
+async fn held_up_as_its_run_ends(effect: DerivedHandle<()>) -> std::sync::mpsc::Sender<()> {
+    use futures_core::Stream;
+    let (waker, wakes, go_on) = holds_up_its_waking_thread();
     let mut context: std::task::Context<'_> = std::task::Context::from_waker(&waker);
     let mut states: Changes<lithia::State> = lithia::Readable::changes(&effect.node.state());
     drop(effect);
@@ -544,6 +550,51 @@ async fn settled_waits_until_an_ending_run_has_let_go_of_its_node() {
     assert!(settled.as_mut().poll(&mut context).is_pending(), "the ending thread still holds the node");
     drop(go_on);
     settled.await;
+}
+
+/// `settled` waits until the task of a load has let go of its node too, once the load has landed (spec §10.1, §11.3).
+// One worker, so the run that hands the load over has ended once the load is polled.
+#[lithia::test(tokio::test(flavor = "multi_thread", worker_threads = 1))]
+async fn settled_waits_until_a_load_s_task_has_let_go_of_its_node() {
+    let (polled, lands): (Arc<AtomicBool>, Arc<tokio::sync::Notify>) = Default::default();
+    let id: SourceHandle<u32> = node!(1);
+    let user: DerivedHandle<u32> = {
+        let (polled, lands): (Arc<AtomicBool>, Arc<tokio::sync::Notify>) = (polled.clone(), lands.clone());
+        node!(|id| {
+            let (id, polled, lands): (u32, Arc<AtomicBool>, Arc<tokio::sync::Notify>) =
+                (*id.get(), polled.clone(), lands.clone());
+            emit {
+                node: async move {
+                    polled.store(true, Ordering::SeqCst);
+                    lands.notified().await;
+                    id
+                },
+            };
+        })
+    };
+    lithia_test::until(|| polled.load(Ordering::SeqCst)).await;
+    let (waker, wakes, go_on) = holds_up_its_waking_thread();
+    let mut context: std::task::Context<'_> = std::task::Context::from_waker(&waker);
+    {
+        // Unconstrained: a spent budget would have this thread wake itself, and be held up.
+        let mut settled = std::pin::pin!(tokio::task::unconstrained(lithia::testing::settled(&user)));
+        assert!(settled.as_mut().poll(&mut context).is_pending(), "the load is yet to land");
+        lands.notify_one();
+        loop {
+            wakes.recv().unwrap();
+            if settled.as_mut().poll(&mut context).is_ready() {
+                break;
+            }
+            go_on.send(()).unwrap();
+        }
+    }
+    // The thread that woke it is still held up, with whatever it holds.
+    let mut values: Changes<u32> = user.changes();
+    drop((user, id));
+    let mut ended = std::pin::pin!(async { while values.next().await.is_some() {} });
+    let mut noop: std::task::Context<'_> = std::task::Context::from_waker(std::task::Waker::noop());
+    assert!(ended.as_mut().poll(&mut noop).is_ready(), "the load's task still holds the node");
+    drop(go_on);
 }
 
 /// A reader not kept yet reaches nothing, so its node starts no run; kept, it brings the run the node owes, its first

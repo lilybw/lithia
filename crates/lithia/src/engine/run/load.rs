@@ -33,6 +33,7 @@ use crate::engine::protocol::first_poll::{HeldWindows, first_poll_is_due_no_more
 use crate::engine::run::control::RunControl;
 use crate::engine::run::emit::{EmitCollector, PolledEmits, RunOfBody, Write, Written, WrittenBy, write_value};
 use crate::engine::run::future::{PanicPayload, panic_message, polled_as_a_host};
+use crate::testing::run_tasks::RunTaskReference;
 use crate::{Failure, Site};
 
 /// Where a load was made: what it writes, and the value it gives, land in child windows of the ones its run served then,
@@ -386,8 +387,8 @@ impl LoadTask {
         // Before the check below, so a write that drops the load after it finds a waker.
         self.load.set_waker(cx.waker());
         let _node_held: HoldsNodesForNow = HoldsNodesForNow::of(&self.origin().scope);
-        let node: Option<NodeRef> = self.node.upgrade();
-        let Some(node) = node.as_ref().filter(|node: &&NodeRef| self.write().lands(node.as_node())) else {
+        let node: Option<RunTaskReference> = RunTaskReference::upgrade(&self.node);
+        let Some(node) = node.as_deref().filter(|node: &&NodeRef| self.write().lands(node.as_node())) else {
             self.value = None;
             return (Poll::Ready(()), PropagationWindowTokens::new());
         };
@@ -413,8 +414,8 @@ impl Drop for LoadTask {
         let Some(value) = self.value.take() else { return };
         // Dropped before it ended: a later write dropped its load, or its runtime shut down (spec §11.3).
         let mut closes: PropagationWindowTokens = PropagationWindowTokens::new();
-        let node: Option<NodeRef> = self.node.upgrade();
-        if let Some(node) = node.as_ref().filter(|node: &&NodeRef| self.write().lands(node.as_node())) {
+        let node: Option<RunTaskReference> = RunTaskReference::upgrade(&self.node);
+        if let Some(node) = node.as_deref().filter(|node: &&NodeRef| self.write().lands(node.as_node())) {
             let _landing: diag::LoadLanding<'_> = diag::LoadLanding::new(node.diagnostics());
             let since: Stamp = ids::now();
             let failed: LoadPoll = LoadPoll::Ended(self.fail(node, "runtime shut down".to_string()));
