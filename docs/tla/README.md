@@ -322,7 +322,7 @@ too. `CutsNeedCycles` runs on those and on every model with a body that writes o
 | `MCWhole` | A `batches: WHOLE` join of a source and an async node on it, under two writes: a propagation window that becomes ready while the other still waits is deferred, and the run takes both. | 580 831 |
 | `MCCreator` | A source read by a creator and by the node its run created, under two writes: the created node waits while its creator may still replace it. | 81 173 |
 | `MCCreatorFramed` | The same with the created node under `batches: WHOLE`, so the writes are framed: the creator's one-step end wakes the node it gated. | 97 563 |
-| `MCWaiting` | Three writes into an async node with a child, two deferred by the first: the last waits for a protected run. | 736 760 |
+| `MCWaiting` | Three writes into an async node with a child, two deferred by the first: the last waits for a protected run. | 746 032 |
 | `MCWaitingEmit` | The same without the child, for polls that may emit: a run that suspended without an emit reruns once a later poll has emitted. | 28 092 |
 | `MCWaitingReflow` | A write into an async node defers a reflow of it, which waits for the run to end. | 46 010 |
 | `MCWaitingFramed` | An async node on a source and on a derived node of another, which a node beside it writes as the first changes: a run that took over only windows released before is in its first poll when the derived node's change comes, which it read or came too soon for, and `flush` waits for that poll. | 90 189 |
