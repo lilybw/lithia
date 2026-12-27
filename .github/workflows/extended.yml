@@ -27,6 +27,10 @@ on:
       mutants_re:
         description: "With mutants: only the mutants matching this regex"
         default: ""
+      loom:
+        description: "Only the loom models at bound 4"
+        type: boolean
+        default: false
       mutant_shards:
         description: "Run the 16 cargo-mutants shards with every other job"
         type: boolean
@@ -47,7 +51,7 @@ env:
 jobs:
   miri-shards:
     name: miri shards
-    if: ${{ !inputs.tlc && !inputs.mutants }}
+    if: ${{ !inputs.tlc && !inputs.mutants && !inputs.loom }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
     outputs:
@@ -103,12 +107,13 @@ jobs:
           fi
 
   loom-deep:
-    name: loom bound 4 (fast path ${{ matrix.fast_path }})
+    name: loom bound 4 (fast path ${{ matrix.fast_path }}, part ${{ matrix.part }} of 4)
     if: ${{ !inputs.tlc && !inputs.mutants }}
     strategy:
       fail-fast: false
       matrix:
         fast_path: ["on", "off"]
+        part: [1, 2, 3, 4]
     runs-on: ubuntu-latest
     timeout-minutes: 300
     env:
@@ -127,12 +132,20 @@ jobs:
         with:
           key: loom-deep
 
+      # Every fourth model of the binary's own list, so a new one is never left out.
       - name: Loom models at bound 4
-        run: cargo test -p lithia-test --test loom --release --locked -- --nocapture
+        env:
+          PART: ${{ matrix.part }}
+        run: |
+          cargo test -p lithia-test --test loom --release --locked -- --list --format terse > listed.txt
+          mapfile -t models < <(sed -n 's/: test$//p' listed.txt | awk -v part="$PART" 'NR % 4 == part % 4')
+          echo "${#models[@]} of $(grep -c ': test$' listed.txt) models"
+          test "${#models[@]}" -gt 0
+          cargo test -p lithia-test --test loom --release --locked -- --nocapture --exact "${models[@]}"
 
   stress:
     name: stress (${{ matrix.os }})
-    if: ${{ !inputs.tlc && !inputs.mutants }}
+    if: ${{ !inputs.tlc && !inputs.mutants && !inputs.loom }}
     strategy:
       fail-fast: false
       matrix:
@@ -167,7 +180,7 @@ jobs:
   # summary; compare.yml measures the README's badge the same way. Neither loom nor Miri runs here.
   coverage:
     name: coverage
-    if: ${{ !inputs.tlc && !inputs.mutants }}
+    if: ${{ !inputs.tlc && !inputs.mutants && !inputs.loom }}
     runs-on: ubuntu-latest
     timeout-minutes: 90
     env:
@@ -203,7 +216,7 @@ jobs:
   # them to the pull request, whose run checks them before nightly takes the work.
   tla-models:
     name: tlc models
-    if: ${{ !inputs.tlc && !inputs.mutants && (github.event_name != 'push' || github.ref == 'refs/heads/nightly') }}
+    if: ${{ !inputs.tlc && !inputs.mutants && !inputs.loom && (github.event_name != 'push' || github.ref == 'refs/heads/nightly') }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
     outputs:
@@ -240,7 +253,7 @@ jobs:
   # own model: a spec change that silently weakens a property shows up here.
   tla-mutations:
     name: tla mutations
-    if: ${{ !inputs.tlc && !inputs.mutants && (github.event_name != 'push' || github.ref == 'refs/heads/nightly') }}
+    if: ${{ !inputs.tlc && !inputs.mutants && !inputs.loom && (github.event_name != 'push' || github.ref == 'refs/heads/nightly') }}
     runs-on: ubuntu-latest
     timeout-minutes: 120
     steps:
@@ -256,7 +269,7 @@ jobs:
 
   mutations:
     name: mutations
-    if: ${{ !inputs.tlc && !inputs.mutants }}
+    if: ${{ !inputs.tlc && !inputs.mutants && !inputs.loom }}
     runs-on: ubuntu-latest
     timeout-minutes: 240
     steps:
@@ -281,7 +294,7 @@ jobs:
   # listed for review, not failed on: many are equivalent.
   cargo-mutants:
     name: cargo-mutants (shard ${{ matrix.shard }}/16)
-    if: ${{ (github.event_name == 'schedule' || inputs.mutant_shards) && !inputs.tlc && !inputs.mutants }}
+    if: ${{ (github.event_name == 'schedule' || inputs.mutant_shards) && !inputs.tlc && !inputs.mutants && !inputs.loom }}
     strategy:
       fail-fast: false
       matrix:
