@@ -45,7 +45,7 @@ each still fails its own model.
 - Termination and merged steps: each model checks termination without fairness, and `Scheduling.tla` takes three
   bookkeeping steps inside the step before them; both are described in `docs/tla/README.md` (Termination without
   fairness, Merged steps).
-- Mutations: 215 rules (S1–S100 but S9 and S56, L1–L35 but L24 and L25, A1–A7, E1–E77), each failing its own model by
+- Mutations: 218 rules (S1–S100 but S9 and S56, L1–L35 but L24 and L25, A1–A7, E1–E80), each failing its own model by
   a named property but S77 and S81, two stabilizations kept as rows a model cannot catch (README, Findings); 122 of
   the 149 models have at least one. The quick tier caught 70 of the first 78, as `docs/tla/README.md` records;
   `tla_mutations.py --tier quick` counts it anew.

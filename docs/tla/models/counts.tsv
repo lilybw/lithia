@@ -112,8 +112,8 @@ MCLoadsBlock	43330	33	quick
 MCLoadsDispose	4974	19	quick
 MCLoadsDisposeMask	77500	24	ci
 MCLoadsDisposeMask/13	44185	13	quick
-MCLoadsDisposeWrite	58287	24	ci
-MCLoadsDisposeWrite/14	38222	14	quick
+MCLoadsDisposeWrite	69690	24	ci
+MCLoadsDisposeWrite/14	48529	14	quick
 MCLoadsElsewhere	79933	26	ci
 MCLoadsElsewhere/15	22319	15	quick
 MCLoadsElsewhereAgain	52255	29	ci

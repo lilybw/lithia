@@ -15,7 +15,7 @@ at a time, and reports how many the tier catches; `--minutes` stops TLC after M.
 that should be caught is not caught by its own model. The jar is TLA_TOOLS, else target/tla2tools.jar,
 fetched if missing; TLC runs with one worker.
 
-A1-A7 are the AsyncBlock table and E1-E77 the table of OutputLoads, LoadProgress, LoadCycle and FirstPolls.
+A1-A7 are the AsyncBlock table and E1-E80 the table of OutputLoads, LoadProgress, LoadCycle and FirstPolls.
 
 IDs follow the tables: S1-S22 the 2026-12-01 table of Scheduling (which supersedes the two before
 it; no S9: the yield it undid is gone), S23-S31 the OneEnd and CutOff table, S32-S36 the absorbed-change table, S37-S45 the sub-node
@@ -1300,19 +1300,19 @@ MUTATIONS: list[SpecMutation] = [
         "MCLoadsOwn", "EachHasATask",
     ),
     SpecMutation(
-        "E68", "It fails those that do not withstand them, under `disposed: FAIL`", "OutputLoads.tla",
+        "E68", "Under `disposed: FAIL`, a host-node's disposal fails the outputs that do not withstand its failures", "OutputLoads.tla",
         "ELSE IF GhostFails THEN HostFails(out) ELSE HostRecovers(out) IN",
         "ELSE IF GhostFails THEN out ELSE HostRecovers(out) IN",
         "MCLoadsDisposeWrite", "FailsWithHost",
     ),
     SpecMutation(
-        "E69", "It disposes of no output", "OutputLoads.tla",
+        "E69", "A host-node's disposal disposes of no output", "OutputLoads.tla",
         """out' = [told EXCEPT ![n] = [In(@, "ghost") EXCEPT !.held = NoLoads]]""",
-        r"""out' = [m \in Names |-> IF m \in With(n) THEN [In(told[m], "ghost") EXCEPT !.held = NoLoads] ELSE told[m]]""",
-        "MCLoadsDispose", "FailsWithHost",
+        r"""out' = [m \in Names |-> IF n = 0 \/ m = n THEN [In(told[m], "ghost") EXCEPT !.held = NoLoads] ELSE told[m]]""",
+        "MCLoadsDispose", "Independent",
     ),
     SpecMutation(
-        "E70", "Under `disposed: MASK` or `PEND` it ends the failure its outputs share", "OutputLoads.tla",
+        "E70", "Under `disposed: MASK` or `PEND`, a host-node's disposal ends the failure its outputs share", "OutputLoads.tla",
         "ELSE IF GhostFails THEN HostFails(out) ELSE HostRecovers(out) IN",
         "ELSE IF GhostFails THEN HostFails(out) ELSE out IN",
         "MCLoadsDisposeMask", "AtRest",
@@ -1361,6 +1361,24 @@ MUTATIONS: list[SpecMutation] = [
         r"IF entries \cup handed.windows # {} THEN Release",
         r"IF TRUE THEN Release",
         "MCLoadsFailWithHostLater", "ReadersCurrent",
+    ),
+    SpecMutation(
+        "E78", "An output that a host-node's disposal would fail is failed by it, not disposed of", "OutputLoads.tla",
+        """out' = [told EXCEPT ![n] = [In(@, "ghost") EXCEPT !.held = NoLoads]]""",
+        r"""out' = [m \in Names |-> IF m \in With(n) THEN [In(told[m], "ghost") EXCEPT !.held = NoLoads] ELSE told[m]]""",
+        "MCLoadsDisposeMask", "DisposedAlone",
+    ),
+    SpecMutation(
+        "E79", "Under `disposed: FAIL`, a host-node's disposal fails such an output though the host-node had failed before", "OutputLoads.tla",
+        "ELSE IF GhostFails THEN HostFails(out) ELSE HostRecovers(out) IN",
+        'ELSE IF GhostFails THEN (IF State(out[0]) = "failed" THEN out ELSE HostFails(out)) ELSE HostRecovers(out) IN',
+        "MCLoadsDisposeWrite", "FailsWithHost",
+    ),
+    SpecMutation(
+        "E80", "A node that has yet to run on a change of its parents runs once they fail it no more", "OutputLoads.tla",
+        r"IF host.input # parent.input \/ unfinished",
+        "IF unfinished",
+        "MCLoadsParents", "OfOneRun",
     ),
 ]
 

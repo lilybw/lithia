@@ -680,8 +680,10 @@ Independent == [][\A n \in Names \ ({0} \cup FailWithHost) :
         \/ \E l \in loads' : n \in l.wrote
         \/ n \in writer' \ writer]_vars
 
-\* One that does not withstand it fails in the step that its host-node does.
-FailsWithHost == [][\A n \in FailWithHost : ~IsGhost(n) /\ ~HostFailed /\ HostFailed' => State(out'[n]) = "failed"]_vars
+\* One that does not withstand it fails in the step that its host-node does, and in that of a disposal which counts as a
+\* failure, though the host-node had failed before and a write had given the output a value since.
+FailsWithHost == [][\A n \in FailWithHost :
+    ~IsGhost(n) /\ ((~HostFailed /\ HostFailed') \/ (GhostFails /\ ~IsGhost(0) /\ IsGhost(0)')) => State(out'[n]) = "failed"]_vars
 
 \* And it is left failed: nothing that a run emits as the parents of its node fail it outlasts that.
 StaysFailed == AtRestNow /\ parent.failed /\ ~IsGhost(0) /\ Elsewhere = {} =>

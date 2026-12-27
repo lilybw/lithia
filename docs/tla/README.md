@@ -1285,7 +1285,7 @@ property looks for a `Pending` that passes unshown.
 | --- | --- |
 | `AtRest` | With nothing left to do, every run and load has ended, every window is closed, and each node has the value and the state its latest write leaves it with, or is `Failed` with its host-node. |
 | `Independent` | A run's start, end and panic, a refresh, a write to the host-node, and its failures and disposal leave an output that withstands failures as it was, with its loads. |
-| `FailsWithHost` | An output with `resilience: NONE` fails in the step that its host-node does. |
+| `FailsWithHost` | An output with `resilience: NONE` fails in the step that its host-node does, and in that of a disposal under `disposed: FAIL`, though the host-node had failed before. |
 | `StaysFailed` | Such an output is failed at rest while the parents of its host-node fail that, whatever a run emitted as they did. |
 | `RecoversWithHost` | Such an output that every run emits is not failed once its host-node has come to rest unfailed. |
 | `PendingUntilFirst` | An output is never `Ready` without a value. |
@@ -1338,7 +1338,7 @@ property looks for a `Pending` that passes unshown.
 | `MCLoadsFailWithHostLater` | The same as a body past its first poll emits a value while a parent of its node fails. | 111 336 |
 | `MCLoadsParents` | A parent that changes, fails the node and recovers while an output with `resilience: NONE`, which every run emits, awaits its load. | 296 515 |
 | `MCLoadsDispose` | One of two loaded outputs disposed of, or the host-node, which one of them fails with. | 4 974 |
-| `MCLoadsDisposeWrite` | A source node disposed of under `disposed: FAIL`, whose output with `resilience: NONE` is emitted, written and loaded meanwhile. | 58 287 |
+| `MCLoadsDisposeWrite` | A source node disposed of under `disposed: FAIL`, or failed by its body first, whose output with `resilience: NONE` is emitted, written and loaded meanwhile. | 69 690 |
 | `MCLoadsDisposeMask` | The same under `MASK` or `PEND`, where a panic of the body fails that output too. | 77 500 |
 | `MCLoadsElsewhere` | A load whose own code emits a value or a load to its own output, or to another one. | 79 933 |
 | `MCLoadsElsewhereDrop` | The same under a write or a load from outside, which may drop that load while its code runs. | 40 119 |
@@ -1424,9 +1424,9 @@ Undoing each rule (`tla_mutations.py`):
 | The host-node is Pending until its body has decided, though a load of an earlier one lands (E65) | `MCLoadsOwnRuns` | `HostAwaitsItsBody` |
 | What the host-node's own value awaits ends with the block a keyed refresh replaces (E66) | `MCLoadsBlock` | `BlockStops` |
 | A body's panic drops what the host-node's own value awaits (E67) | `MCLoadsOwn` | `EachHasATask` |
-| It fails those that do not withstand them, under `disposed: FAIL` (E68) | `MCLoadsDisposeWrite` | `FailsWithHost` |
-| It disposes of no output (E69) | `MCLoadsDispose` | `FailsWithHost` |
-| Under `disposed: MASK` or `PEND` it ends the failure its outputs share (E70) | `MCLoadsDisposeMask` | `AtRest` |
+| Under `disposed: FAIL`, a host-node's disposal fails the outputs that do not withstand its failures (E68) | `MCLoadsDisposeWrite` | `FailsWithHost` |
+| A host-node's disposal disposes of no output (E69) | `MCLoadsDispose` | `Independent` |
+| Under `disposed: MASK` or `PEND`, a host-node's disposal ends the failure its outputs share (E70) | `MCLoadsDisposeMask` | `AtRest` |
 | What a poll of a load does settles in the load's own windows, not in those of a load it dropped (E71) | `MCLoadsElsewhere` | `InItsOwnWindows` |
 | What it emits to another output reaches that output's readers too (E72) | `MCLoadsElsewhere` | `InItsOwnWindows` |
 | Nothing the code of a dropped load emits to another output lands (E73) | `MCLoadsElsewhereAgain` | `DroppedGivesNothing` |
@@ -1434,6 +1434,9 @@ Undoing each rule (`tla_mutations.py`):
 | The code of a load emits to other outputs only while its run is the last (E75) | `MCLoadsElsewhereRerun` | `SupersededDiscarded` |
 | What a run emits as a parent fails its node fails with the rest once the run has ended (E76) | `MCLoadsFailWithHost` | `StaysFailed` |
 | and its readers are told, though every window of that run has been released (E77) | `MCLoadsFailWithHostLater` | `ReadersCurrent` |
+| An output that a host-node's disposal would fail is failed by it, not disposed of (E78) | `MCLoadsDisposeMask` | `DisposedAlone` |
+| Under `disposed: FAIL`, a host-node's disposal fails such an output though the host-node had failed before (E79) | `MCLoadsDisposeWrite` | `FailsWithHost` |
+| A node that has yet to run on a change of its parents runs once they fail it no more (E80) | `MCLoadsParents` | `OfOneRun` |
 
 ## Running
 
@@ -1484,7 +1487,7 @@ states each time. Most of these searches reach 5 to 40 thousand states in under 
 
 The tables' rules are kept as code in [`.github/scripts/tla_mutations.py`](../../.github/scripts/tla_mutations.py)
 (S1–S100 but S9, whose yield is gone, and S56, which went into S42 with `MCPortsTold`, L1–L35 but L24 and L25,
-A1–A7 and E1–E77: 122 of the 149 models have at least one),
+A1–A7 and E1–E80: 122 of the 149 models have at least one),
 which `extended.yml` runs against their own models; `tla_mutations.py --tier quick` runs each against
 the quick tier. On 2026-12-03 every one of the first 78 failed its own model by the property its row names, and the
 quick tier caught 70. Those include all it caught before the merged steps, and, through `Progress`, the
