@@ -1133,6 +1133,21 @@ A creator's next run sweeping the members it releases fails nothing in `MCGenera
 the only anchor there, so a creator that can run is reached through it and the node it releases is
 still reached through the same parent.
 
+### Input that waits for a run
+
+Undoing each rule of `WaitingSettles`:
+
+| Undone | Model | Fails |
+| --- | --- | --- |
+| Input that waits for a run which has released settles its window (S93) | `MCWaitingReflow` | `FlushNeverAwaits` |
+| Input that waited out the poll which released settles with it (S94) | `MCWaiting` | `FlushNeverAwaits` |
+| Input that settled reruns the node as the run ends (S95) | `MCWaitingReflow` | `ReflowRan` |
+| Input that settled reruns the node once a poll of the run that emitted has released (S96) | `MCWaitingEmit` | `AbsorbedReleased` |
+| A superseded run hands on the writers of the input that settled while it waited (S97) | `MCWaitingCycle` | `WritersKept` |
+| Input that settled reruns the node on the chain it came by (S98) | `MCWaitingCycle` | `WritersKept` |
+| Input waits for a run that took over only released windows until its own first poll has released (S99) | `MCWaitingFramed` | `FlushWaitsForFirstPolls` |
+| A change such a run read joins it until then (S100) | `MCWaitingFramed` | `FlushWaitsForFirstPolls` |
+
 ## AsyncBlock
 
 [`AsyncBlock.tla`](AsyncBlock.tla) is one keyed async source and all that moves its block (design spec §7.3 items 4
