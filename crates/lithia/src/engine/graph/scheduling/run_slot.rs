@@ -9,6 +9,7 @@ use std::sync::Arc;
 use crate::engine::graph::ids::{PropagationWindowId, RunId, Stamp};
 use crate::engine::graph::propagation_window::PropagationWindow;
 use crate::engine::graph::scheduling::RunSchedule;
+use crate::engine::graph::scheduling::entries::RunReason;
 use crate::engine::graph::sets::WriterSet;
 use crate::engine::run::control::RunControl;
 
@@ -36,6 +37,79 @@ pub(crate) struct RunSlot {
     /// It took over a superseded run's propagation windows, and no poll of it that emitted has released yet: new input
     /// waits for that instead of superseding it, so a node always makes progress (spec §7.3 item 4).
     pub(crate) protected: bool,
+    /// Input that waits for it since its first poll released, one for each scope it came in (spec §7.2).
+    pub(crate) waiting_input: Vec<WaitingInput>,
+}
+
+/// Input that came due while a run awaited: its propagation window settled at once, and the node reruns on it in a
+/// child window of the newest so settled, once the run has emitted or ended (spec §7.2, §7.3 item 4).
+pub(crate) struct WaitingInput {
+    /// The newest propagation window it settled.
+    pub(crate) window: Arc<PropagationWindow>,
+    /// Writers on the chains it came by, which the rerun's chain goes on from.
+    pub(crate) writers: WriterSet,
+    /// The newest change it brought, which a run that starts before the rerun absorbs.
+    pub(crate) newest: Stamp,
+    /// What its entries were due for besides a change, which the rerun is due for in turn.
+    pub(crate) due: RunReason,
+}
+
+impl WaitingInput {
+    /// Whether it waits for the run that started at `ran_at` to end: a reflow brought it, and no newer change.
+    pub(crate) fn is_reflow_only(&self, ran_at: Stamp) -> bool {
+        self.due.is_reflow_only(self.newest, ran_at)
+    }
+
+    /// The record a superseded run hands on for it: its propagation window has been released, and its writers stay on
+    /// the next run's chains there.
+    pub(crate) fn into_released(self) -> ServedPropagationWindow {
+        ServedPropagationWindow {
+            window: self.window,
+            writers: self.writers,
+            tokens: 0,
+            released: true,
+            carry: Stamp::NONE,
+            children_counted: true,
+        }
+    }
+}
+
+impl RunSlot {
+    /// Whether an entry that is due waits for the run instead of superseding it: any while it is protected, and one due
+    /// for a reflow alone (spec §7.2, During a run; §7.3 item 4).
+    pub(crate) fn keeps_waiting(&self, reflow_only: bool) -> bool {
+        self.protected || reflow_only
+    }
+
+    /// Keeps `input` until the run lets it go, folded into what came before it in its scope: the newest propagation
+    /// window and the writers of all. A plain tokio task is a scope of its own, so input from each has its own record.
+    pub(crate) fn keep_waiting_input(&mut self, input: WaitingInput) {
+        let same_scope = |kept: &&mut WaitingInput| Arc::ptr_eq(&kept.window.scope, &input.window.scope);
+        match self.waiting_input.iter_mut().find(same_scope) {
+            Some(kept) => {
+                kept.writers.union(&input.writers);
+                kept.newest = kept.newest.max(input.newest);
+                kept.due |= input.due;
+                if input.window.id > kept.window.id {
+                    kept.window = input.window;
+                }
+            }
+            None => self.waiting_input.push(input),
+        }
+    }
+
+    /// Whether what waits for the run now waits for what its body awaits: its first poll has released, and nothing has
+    /// stopped it.
+    pub(crate) fn has_released(&self) -> bool {
+        !self.restart && !self.control.is_cancelled() && !self.owes_a_release()
+    }
+
+    /// Whether its first poll has yet to release, though it took over only propagation windows released before, or it
+    /// still owes one of those it serves a release (spec §7.2).
+    pub(crate) fn owes_a_release(&self) -> bool {
+        !self.control.first_release_done()
+            || self.served.iter().any(|served: &ServedPropagationWindow| !served.released)
+    }
 }
 
 /// The propagation windows a run or a handover serves; mostly one, inline.
@@ -68,12 +142,11 @@ impl RunSchedule {
         self.handover.iter_mut().find(|s: &&mut ServedPropagationWindow| s.window.id == window && !s.released)
     }
 
-    /// Whether a run in flight, or the handover a superseded one left, still owes any propagation window.
-    pub(crate) fn owes_any(&self) -> bool {
-        let owed: &ServedList = match self.run_in_flight.as_ref() {
-            Some(slot) => &slot.served,
-            None => &self.handover,
-        };
-        owed.iter().any(|served: &ServedPropagationWindow| !served.released)
+    /// Whether a run in flight, or the handover a superseded one left, still owes a release.
+    pub(crate) fn owes_a_release(&self) -> bool {
+        match self.run_in_flight.as_ref() {
+            Some(slot) => slot.owes_a_release(),
+            None => self.handover.iter().any(|served: &ServedPropagationWindow| !served.released),
+        }
     }
 }

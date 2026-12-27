@@ -37,16 +37,16 @@ TLC found and how to run it. Each rule its mutation tables record is kept as cod
 `.github/scripts/tla_mutations.py`, which applies it to a copy of `docs/tla`; `extended.yml` checks that
 each still fails its own model.
 
-- Models: 109, 71 of scheduling, one of an async source's block and 37 of lifetimes, 13 of those of the counted
+- Models: 117, 79 of scheduling, one of an async source's block and 37 of lifetimes, 13 of those of the counted
   support the engine follows and the rest of the sweeps it replaced, each with its distinct states and depth in
-  `docs/tla/models/counts.tsv` and a tier. The quick tier (102 rows) checks the small models whole and every
-  larger one to a depth bound; the 70 models of the ci tier hold 9.3 million states in all; `extended.yml` runs
+  `docs/tla/models/counts.tsv` and a tier. The quick tier (109 rows) checks the small models whole and every
+  larger one to a depth bound; the 76 models of the ci tier hold 11.2 million states in all; `extended.yml` runs
   the largest, `MCCutKeyed`.
 - Termination and merged steps: each model checks termination without fairness, and `Scheduling.tla` takes three
   bookkeeping steps inside the step before them; both are described in `docs/tla/README.md` (Termination without
   fairness, Merged steps).
-- Mutations: 123 rules (S1–S92 but S9 and S56, L1–L35 but L24 and L25), each failing its own model by a named
-  property but S77 and S81, two stabilizations kept as rows a model cannot catch (README, Findings); 88 of the 108 models
+- Mutations: 131 rules (S1–S100 but S9 and S56, L1–L35 but L24 and L25), each failing its own model by a named
+  property but S77 and S81, two stabilizations kept as rows a model cannot catch (README, Findings); 94 of the 117 models
   have at least one. The quick tier caught 70 of the first 78, as `docs/tla/README.md` records;
   `tla_mutations.py --tier quick` counts it anew.
 - Not modelled: no model has a node's parents fail it while a cut rerun of it is seeded, so that what the rerun
@@ -62,7 +62,7 @@ runs the real engine: the main thread delivers batches and polls runs, worker th
 it, and the model checks the final values once everything settles. Lifetime models also check each
 scope's live count.
 
-- Models: 96, in `crates/test/tests/loom/`. Each one's doc comment says what it races and which case
+- Models: 103, in `crates/test/tests/loom/`. Each one's doc comment says what it races and which case
   it covers.
 - Paths: every model runs with the fast path and again with `LITHIA_LOOM_FAST_PATH=off`, which gives
   every ready run a task of its own.
@@ -183,10 +183,13 @@ with `--all`, as `extended.yml` does, which takes about 3 minutes on two cores, 
 from the merge base with `origin/research-and-development` and those new or changed in the script since it. A mutation of the macro or its parser whose expansion does not compile
 shows only when its test is run.
 
-- W1–W25, the protocol: W9 and W11–W15 the walk cut-off, W10 the one-step end, W16–W18 the pruning of an
+- W1–W41, the protocol: W9 and W11–W15 the walk cut-off, W10 the one-step end, W16–W18 the pruning of an
   unframed write's waves, W19–W20 the changes a run absorbed, W21 a commit's stamp, W22 a node's reflow of
-  itself, W23 a seed's hold on its entry, W24 the stabilized stamp a write's delivery carries and W25 an async
-  source's run entering `Pending` as it takes its block.
+  itself, W23 a seed's hold on its entry, W24 the stabilized stamp a write's delivery carries, W25 an async
+  source's run entering `Pending` as it takes its block, and W26–W37 the input that waits for a run which has released:
+  when it settles, a run's own first poll, its rerun as the run emits or ends, the writers and reasons it keeps, a block
+  a refresh stopped and a disposal; W38 `settled` and the rerun a cut writer is owed; W39–W41 the change such input keeps,
+  and what it shares with other input of its scope.
 - F1–F5 and F7, the fast path and the runs a `flush` keeps; B2, the entry
   added tokens join.
 - S1–S6, counted support: a rise's settling, a writer's marks, candidates, scoped nodes, and the run a node support
@@ -196,11 +199,11 @@ shows only when its test is run.
   delivered, which block a write and a refresh replace, the block refused, which alone has a cut rerun (K14, K19, K21)
   and whose targets no later block leaves alone (K22), and none once the node's parents fail it (K16);
   Q1–Q3, the comparator a node takes by default; D1–D4, where drops run and the runtime they run in.
-- P1–P29, sub-nodes: the filtered releases, readers of some sub-nodes, the state and error their stamps
+- P1–P36, sub-nodes: the filtered releases, readers of some sub-nodes, the state and error their stamps
   tell apart, an error kept while a rerun is pending and cleared by a success, a state dependency that
   reads no value, plain nodes' stamps, readers that read what was stabilized, a stabilization's busy mark,
   its store before its stamp, the successes and shutdowns it stabilizes and the streams it wakes after the
-  scheduling lock, a failure through the parents kept while its causes are the same, an output's first
+  scheduling lock, a failure through the parents kept while its causes are the same, what it leaves a node owed (P30–P36), an output's first
   emit stabilized for the readers of its state, an output's own stamp and the changes a release brings its readers,
   the `Pending` a phase lets be stabilized, and flicker
   suppression's loom models: a stabilization under way marked busy until its stamp is set, and the state

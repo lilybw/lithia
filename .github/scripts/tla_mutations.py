@@ -21,7 +21,8 @@ tables, L1-L9 the three tables of Lifetimes, S46-S59 and L10-L20 the tables of r
 none of those names (no S56: it duplicated S42), S60-S63 the outputs table, S64-S70 the ParentFilter
 table, S71 the self-reflow table, S72 the seed-hold table, S73 the stamped-apart table, S74-S81 the
 flicker-suppression table, L21-L22 the TrustStarts table, L23-L31 the counted-support table (no L24 or
-L25: the fall's help they undid is gone), L32-L35 the cascade mark's, S82-S86 the emitters table and S90-S92 the stopped-runs table.
+L25: the fall's help they undid is gone), L32-L35 the cascade mark's, S82-S86 the emitters table,
+S90-S92 the stopped-runs table and S93-S100 the waiting-input table.
 """
 
 from __future__ import annotations
@@ -646,6 +647,49 @@ MUTATIONS: list[SpecMutation] = [
         "S92", "So is one a start prevents", "Scheduling.tla",
         r"\/ \E e \in take : Outlasts(s.ent[e]))", r"\/ FALSE)",
         "MCRecoverPrevented", "ReflowRan",
+    ),
+    # Scheduling: input that waits for a run which has released (WaitingSettles, spec 7.2, 7.3 item 4).
+    SpecMutation(
+        "S93", "Input that waits for a run which has released settles its window", "Scheduling.tla",
+        r"Waits(n, en, r) == /\ WaitingSettles",
+        r"Waits(n, en, r) == /\ FALSE",
+        "MCWaitingReflow", "FlushNeverAwaits",
+    ),
+    SpecMutation(
+        "S94", "Input that waited out the poll which released settles with it", "Scheduling.tla",
+        r'r \in {IF WaitingSettles /\ loc[p].out = "susp" THEN', r"r \in {IF FALSE THEN",
+        "MCWaiting", "FlushNeverAwaits",
+    ),
+    SpecMutation(
+        "S95", "Input that settled reruns the node as the run ends", "Scheduling.tla",
+        r"IF run[n].on /\ ~run[n].restart /\ n \notin ghost THEN SetToSeq(run[n].late) ELSE <<>>", r"<<>>",
+        "MCWaitingReflow", "ReflowRan",
+    ),
+    SpecMutation(
+        "S96", "Input that settled reruns the node once a poll of the run that emitted has released", "Scheduling.tla",
+        r"\E L \in {IF ends THEN SetToSeq({x \in s.run.late : ~ReflowOnly(x, n)}) ELSE <<>>},", r"\E L \in {<<>>},",
+        "MCWaitingEmit", "AbsorbedReleased",
+    ),
+    SpecMutation(
+        "S97", "A superseded run hands on the writers of the input that settled while it waited", "Scheduling.tla",
+        r"THEN [r.sv[e] EXCEPT !.wr = @ \cup wr]", r"THEN r.sv[e]",
+        "MCWaitingCycle", "WritersKept",
+    ),
+    SpecMutation(
+        "S98", "Input that settled reruns the node on the chain it came by", "Scheduling.tla",
+        r"[NewEntry(NoWait, l.wr, l.fo) EXCEPT", r"[NewEntry(NoWait, {}, l.fo) EXCEPT",
+        "MCWaitingCycle", "WritersKept",
+    ),
+    SpecMutation(
+        "S99", "Input waits for a run that took over only released windows until its own first poll has released",
+        "Scheduling.tla",
+        r"/\ ~r.fp /\ \A f", r"/\ \A f",
+        "MCWaitingFramed", "FlushWaitsForFirstPolls",
+    ),
+    SpecMutation(
+        "S100", "A change such a run read joins it until then", "Scheduling.tla",
+        r"IF s.run.on THEN s.run.fp \/", r"IF s.run.on THEN",
+        "MCWaitingFramed", "FlushWaitsForFirstPolls",
     ),
     SpecMutation(
         "L10", "A rise walks from its node when support has let go of a node alive", "Lifetimes.tla",
