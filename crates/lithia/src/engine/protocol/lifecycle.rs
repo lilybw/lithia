@@ -17,7 +17,7 @@ use crate::engine::graph::propagation_window::{PropagationWindowTokens, Propagat
 use crate::engine::graph::scheduling::Scheduling;
 use crate::engine::graph::scheduling::entries::{OpenEntry, RunReason};
 use crate::engine::graph::scheduling::run_slot::{
-    RunSlot, ServedList, ServedPropagationWindow, WaitingInput, merge_served,
+    FirstPollsDue, RunSlot, ServedList, ServedPropagationWindow, WaitingInput, merge_served,
 };
 use crate::engine::graph::scheduling::{CreatorState, RunSchedule, SchedulingLockGuard, SchedulingState};
 use crate::engine::graph::sub_nodes::SubNodesChanged;
@@ -85,6 +85,17 @@ pub(crate) fn start_run(
                     merge_served(&mut served, record);
                 },
             );
+            // What waits for the last run's loads alone goes to its successor, which may serve the same window (spec §7.2).
+            if let Some(due) = sched
+                .body_run_state()
+                .first_polls_due
+                .as_deref_mut()
+                .filter(|_: &&mut FirstPollsDue| !served.is_empty())
+            {
+                for record in std::mem::take(&mut due.served) {
+                    merge_served(&mut served, record);
+                }
+            }
             let failing: Option<Causes> = if !served.is_empty() && !node.visible_state().is_ghost() {
                 parent_failures(node, node.identity().shape.resilience)
             } else {

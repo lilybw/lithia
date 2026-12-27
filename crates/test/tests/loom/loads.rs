@@ -596,3 +596,33 @@ fn a_load_that_waited_is_first_polled_in_the_window_the_one_before_it_lands_in()
         assert_eq!(*seen.lock().unwrap(), [3]);
     });
 }
+
+/// A write of another scope comes as a run starts, which takes it in, and hands over a load that is there at once: the
+/// write's propagation window waits for the load's first poll as for the run, so its flush sees the value (spec §7.2).
+#[test]
+fn a_write_a_run_took_in_waits_for_the_first_poll_of_its_load() {
+    check(|| {
+        let (scope, other): (ModelScope, ModelScope) = (ModelScope::new(), ModelScope::new());
+        let (n, a): (SourceHandle<u32>, DerivedHandle<u32>) = scope.batch(|| {
+            let n: SourceHandle<u32> = node!(1);
+            let host = node!(|n| (a: u32) {
+                let n: u32 = *n.get();
+                emit { a: async move { n } };
+            });
+            (n, host.a.clone())
+        });
+        let reads: DerivedHandle<u32> = scope.batch(|| node!(|a| *a.get()));
+        scope.flush();
+        scope.batch(|| n.set(2));
+        let polls: loom::thread::JoinHandle<()> = worker(2);
+        other.batch(|| n.set(3));
+        while !other.settled() {
+            if !model::run_one() {
+                loom::thread::yield_now();
+            }
+        }
+        assert_eq!((*a.get(), *a.node.state().get(), *reads.get()), (3, State::Ready, 3));
+        polls.join().unwrap();
+        scope.settle(&reads);
+    });
+}

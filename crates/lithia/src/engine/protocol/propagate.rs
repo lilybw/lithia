@@ -509,7 +509,8 @@ fn queue_whole(node: &NodeRef, sched: &mut SchedulingState, work: &mut AfterUnlo
 }
 
 /// Hands an entry over to the run in flight, or to the handover a superseded run left, if that has not released yet:
-/// it is released with the first item of that run or its successor, or when that run ends (spec §7.2). True if it did.
+/// it is released with the first item of that run or its successor, or when that run ends; and after that to the first
+/// polls of the loads it handed over, if any is due (spec §7.2). True if it did.
 pub(super) fn join_run(
     node: &NodeRef,
     sched: &mut SchedulingState,
@@ -530,10 +531,8 @@ pub(super) fn join_run(
     let OpenEntry { window, writers, children_counted, .. } = entry;
     let record: ServedPropagationWindow =
         ServedPropagationWindow { window, writers, tokens: 1, released: false, carry, children_counted };
-    let runs: &mut RunSchedule = sched.body_run_state();
-    match runs.run_in_flight.as_mut() {
-        Some(slot) => merge_served(&mut slot.served, record),
-        None => merge_served(&mut runs.handover, record),
+    if let Some(owing) = sched.body_run_state().owing_a_release(record.window.id) {
+        merge_served(owing, record);
     }
     queue_whole(node, sched, work);
     true

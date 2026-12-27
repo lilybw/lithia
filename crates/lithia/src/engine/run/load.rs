@@ -23,12 +23,13 @@ use crate::engine::graph::node::{NodeRef, WeakNodeRef};
 use crate::engine::graph::outputs::AnyValue;
 use crate::engine::graph::propagation_window::PropagationWindowTokens;
 use crate::engine::graph::scope::{HoldsNodesForNow, Scope};
+use crate::engine::protocol::after_unlock::{AfterUnlock, drain_returning_tokens};
 use crate::engine::protocol::batch::{self, Batch};
 use crate::engine::protocol::deliver::{
     OwnItem, ServedPropagationWindows, child_windows, deliver_into, deliver_returning_guard_token, served_by,
     windows_of_a_poll,
 };
-use crate::engine::protocol::first_poll::WindowsOfFirstPoll;
+use crate::engine::protocol::first_poll::{WindowsOfFirstPoll, first_poll_is_due_no_more};
 use crate::engine::run::control::RunControl;
 use crate::engine::run::emit::{EmitCollector, PolledEmits, RunOfBody, Write, Written, WrittenBy, write_value};
 use crate::engine::run::future::{PanicPayload, panic_message, polled_as_a_host};
@@ -123,8 +124,11 @@ pub(crate) fn hand_over(node: &NodeRef, run: &Arc<RunControl>, loads: Vec<Unstar
     if loads.is_empty() {
         return HandedOver::default();
     }
-    let (windows, closes): (ServedPropagationWindows, PropagationWindowTokens) = windows_of_a_poll(node, run);
+    let (windows, mut closes): (ServedPropagationWindows, PropagationWindowTokens) = windows_of_a_poll(node, run);
     let tasks: Vec<LoadTask> = take_in(node, &Arc::new(LoadOrigin::of_an_emit(node, run)), loads, &windows);
+    let mut work: AfterUnlock = AfterUnlock::default();
+    first_poll_is_due_no_more(node, &mut work);
+    closes.append(drain_returning_tokens(&mut work));
     HandedOver { tasks, windows, closes }
 }
 

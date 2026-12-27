@@ -395,7 +395,8 @@ pub(crate) fn child_windows(
 
 /// The windows a poll of `run` gives its items to, each with a token for the caller to close: at its first poll, those the
 /// run serves, but for a child of each an earlier run released, and later a child of each; none once the node's run is
-/// another.
+/// another. The loads the poll hands over count as one first poll due until each does for itself, so no change the run
+/// took in settles between the two (spec §7.2).
 pub(crate) fn windows_of_a_poll(
     node: &NodeRef,
     run: &RunControl,
@@ -403,7 +404,8 @@ pub(crate) fn windows_of_a_poll(
     let first: bool = !run.first_release_done();
     let mut windows: ServedPropagationWindows = ServedPropagationWindows::new();
     let mut tokens: PropagationWindowTokens = PropagationWindowTokens::new();
-    let guard: SchedulingLockGuard<'_> = node.scheduling().lock();
+    let mut guard: SchedulingLockGuard<'_> = node.scheduling().lock();
+    guard.body_run_state().first_polls_due.get_or_insert_default().count += 1;
     let slot: Option<&RunSlot> = guard.run_slot().filter(|slot: &&RunSlot| slot.id == run.id());
     for record in slot.into_iter().flat_map(|slot: &RunSlot| &slot.served) {
         let window: Arc<PropagationWindow> = if first && !record.released {

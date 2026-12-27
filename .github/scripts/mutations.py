@@ -2035,6 +2035,34 @@ MUTATIONS: list[Mutation] = [
         "loom", "a_load_whose_code_hands_the_next_over_as_a_parent_fails_its_node_hands_over_nothing",
     ),
     Mutation(
+        "L55", "A load that waited for another first polled in no window, so the reader of what the two are for runs "
+        "before its value where that is there at once (spec §7.2)",
+        "crates/lithia/src/engine/run/load.rs",
+        "        self.first_poll = Some(WindowsOfFirstPoll::wait_in(node, &windows));\n",
+        "",
+        "loom", "a_load_that_waited_is_first_polled_in_the_window_the_one_before_it_lands_in",
+    ),
+    Mutation(
+        "L56", "A change a run took in waiting for the run alone, so its window settles before the first poll of a load "
+        "the run handed over (spec §7.2)",
+        "crates/lithia/src/engine/graph/scheduling/run_slot.rs",
+        "        if of_the_first_polls.is_none() || of_a_run",
+        "        if of_the_first_polls.is_none() || of_a_run.is_none() || of_a_run",
+        "loom", "a_write_a_run_took_in_waits_for_the_first_poll_of_its_load",
+    ),
+    Mutation(
+        "L57", "A poll that hands loads over counting as a first poll due no longer than until the first of them is taken "
+        "in, so a change that joins the run between is released before the load's first poll (spec §7.2)",
+        "crates/lithia/src/engine/run/load.rs",
+        "    let tasks: Vec<LoadTask> = take_in(node, &Arc::new(LoadOrigin::of_an_emit(node, run)), loads, &windows);\n"
+        "    let mut work: AfterUnlock = AfterUnlock::default();\n"
+        "    first_poll_is_due_no_more(node, &mut work);\n",
+        "    let mut work: AfterUnlock = AfterUnlock::default();\n"
+        "    first_poll_is_due_no_more(node, &mut work);\n"
+        "    let tasks: Vec<LoadTask> = take_in(node, &Arc::new(LoadOrigin::of_an_emit(node, run)), loads, &windows);\n",
+        "loom", "a_write_a_run_took_in_waits_for_the_first_poll_of_its_load",
+    ),
+    Mutation(
         "L25", "A body that panics leaving the loads it handed over, whose values land in outputs that failed (spec §9.1)",
         "crates/lithia/src/engine/graph/fed_by_body.rs",
         "        dropped.append(self.drop_loads_of_the_body());\n",
