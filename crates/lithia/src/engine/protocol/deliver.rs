@@ -13,6 +13,7 @@ use crate::engine::graph::ids::{NodeId, PropagationWindowId, Stamp, WriterId};
 use crate::engine::graph::node::{NodeRef, Readers};
 use crate::engine::graph::propagation_window::{PropagationWindow, PropagationWindowTokens, PropagationWindows};
 use crate::engine::graph::scheduling::SchedulingLockGuard;
+use crate::engine::graph::scheduling::entries::RunReason;
 use crate::engine::graph::scheduling::run_slot::ServedPropagationWindow;
 use crate::engine::graph::scheduling::waves::Wave;
 use crate::engine::graph::scope::Scope;
@@ -39,7 +40,7 @@ pub(crate) struct OwnItem<'a> {
     pub(crate) since: Stamp,
 }
 
-/// Reflowed nodes, live, each with its newest stamp; one is held inline.
+/// Reflowed nodes and nodes that owe a run, live, each with its newest stamp; one is held inline.
 pub(super) type Upgraded = smallvec::SmallVec<[(NodeRef, Stamp); 1]>;
 
 /// Written nodes, live, each with its newest stamp and the sub-nodes its writes changed; one is held inline.
@@ -154,9 +155,13 @@ fn deliver_framed(
     if batch.is_empty() && own.is_none() {
         return;
     }
-    let Batch { writes, reflows, creations, reruns, refreshes, defers } = batch;
+    let Batch { writes, reflows, creations, reruns, refreshes, owed_runs, defers } = batch;
     // A batch that seeds anything frames its writes, so no seed lands in a region going unframed.
-    let seeds: bool = !(reflows.is_empty() && creations.is_empty() && reruns.is_empty() && refreshes.is_empty());
+    let seeds: bool = !(reflows.is_empty()
+        && creations.is_empty()
+        && reruns.is_empty()
+        && refreshes.is_empty()
+        && owed_runs.is_empty());
     let framing: Framing = if seeds && framing == Framing::CutOff { Framing::Fresh } else { framing };
     let mut writes: Written = upgrade_writes(writes);
     // A written node stabilizes a changed state or error with its release (spec §7.6, State and error stamps). A plain
@@ -188,6 +193,7 @@ fn deliver_framed(
     let creations: Vec<NodeRef> = upgrade_nodes(creations);
     let reruns: Vec<NodeRef> = upgrade_nodes(reruns);
     let refreshes: Vec<NodeRef> = upgrade_nodes(refreshes);
+    let owed_runs: Upgraded = upgrade_sorted(owed_runs);
     let mut work: AfterUnlock = AfterUnlock::default();
     if let Some(writer) = writer {
         for (window, _) in targets {
@@ -236,6 +242,12 @@ fn deliver_framed(
         for node in &refreshes {
             // A reclaimed node reruns on new captures, seeded like a creation.
             note(node, seed(node, window, &seed_writers, Seed::Rerun, &mut work));
+            seeded(node, &mut work);
+        }
+        for (node, stamp) in &owed_runs {
+            // The input of the run it declined; one started since it was reached again has seen it.
+            let missed: Seed = Seed::WaitingInput(*stamp, RunReason::empty());
+            note(node, seed(node, window, &seed_writers, missed, &mut work));
             seeded(node, &mut work);
         }
         for (node, stamp, sub_nodes) in &writes {
@@ -310,6 +322,9 @@ fn deliver_framed(
             evaluate_ready_entries(node, &held, &mut work);
         }
     }
+    for (node, _) in &owed_runs {
+        evaluate_ready_entries(node, &held, &mut work);
+    }
     if !defers.is_empty() {
         let windows: PropagationWindows =
             targets.iter().map(|(window, _): &(Arc<PropagationWindow>, WriterSet)| window.clone()).collect();
@@ -320,7 +335,7 @@ fn deliver_framed(
     for (node, _, _) in writes {
         work.drop_after_unlock(node);
     }
-    for (node, _) in reflows {
+    for (node, _) in reflows.into_iter().chain(owed_runs) {
         work.drop_after_unlock(node);
     }
     for node in creations.into_iter().chain(reruns).chain(refreshes) {

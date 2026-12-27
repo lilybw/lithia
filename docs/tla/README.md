@@ -953,14 +953,21 @@ rule:
   a rise, a creation or a lease's end is the caller's once that operation's crossings are made, and an
   anchor added onto a rise not done waits for it; a writer's edges count from when its creation returns.
   Off in the models above `MCTrialRise` in the table,
-  which keep their counts. What it found is in `research/ownership/experiments/counted-model.md`.
+  which keep their counts. What it found is in `research/ownership/experiments/counted-model.md`;
+- with `Runs`, the runs of the nodes it names, as far as they bear on lifetimes: a task takes a strong
+  reference to the node a write queued, starts its run or declines it, and drops the reference once the
+  run has ended, suspended or been declined, which may be after support let go of the node. A node that
+  support or its creator let go of, and that no anchor, capture or child reaches, declines a run and owes
+  it: settling a node that something reaches again takes the run it owes, which a task then starts, unless
+  a run that started since has served it. The run's delivery is `Scheduling.tla`'s, as any seed's. Empty in
+  every model but `MCRunTask`.
 
 The engine follows `Counted` (spec §10.1): `MCTrialRise`, `MCTrialTrial`, `MCTrialWriter` and the
 `MC…Counted` models describe its lifetimes. The models without it, the `MC…Trust` ones among them, describe
 the sweeps counted support replaced and keep their counts as their record.
 
 A sweep reads anchor counts while other threads drop handles, so it may count any anchor that fell
-during it. Not modelled: values and scheduling (in `Scheduling.tla`). The loom models and the edge
+during it. Not modelled: values and the rest of scheduling (in `Scheduling.tla`). The loom models and the edge
 tests cover those.
 
 ### Properties
@@ -981,6 +988,9 @@ tests cover those.
 | `SupportExact` | With `Counted`: once lithia has nothing left to do, the supported nodes are exactly those an anchor reaches. |
 | `MarksLift` | With `Counted`: once lithia has nothing left to do, some mark of a cascade in flight can be lifted, so none is stuck and every behaviour ends with none. |
 | `LastRefSound` | A node support's self-reference would hold loses its last strong reference only when no anchor reaches it. |
+| `LetGoStartsNoRun` | With `Runs`: a node that support or its creator let go of, and that no anchor, capture or child reaches, starts no run. |
+| `DeclineSound` | With `Runs`: a run is declined only where no anchor reaches the node. |
+| `OwedRunComes` | With `Runs`: once lithia has nothing left to do, no node that something reaches owes a run. |
 | `Acyclic` | Under `Unfair`, the spec without fairness, no behaviour changes the state forever: the state graph has no cycle. With `Progress`, a fair behaviour ends quiescent and stays so. |
 
 ### Models
@@ -1004,6 +1014,7 @@ tests cover those.
 | `MCTrialWriter` | With `Counted`: the same loop made by `e`'s registration on one thread while the other drops `a`'s last handle. | 685 |
 | `MCHubRise` | With `Counted`: a derived hub `h` on a source `a`, which only support holds, with two effects on it; one thread takes a handle on `h` from zero out of an effect's body, the other may drop `a`'s last handle. | 3 197 |
 | `MC…Counted` | Each graph above `MC…Fast` with `Counted`: `MCReturnCounted` 35 848, `MCWriterCounted` 69 203, `MCGenerationCounted` 40 275, `MCScopedCounted` 51 838, `MCKeyedCounted` 36 579, `MCDisposalCounted` 42 478, `MCLateChildCounted` 10 818, `MCFastRiseCounted` 1 496, `MCSkipCounted` 1 431. | 289 966 |
+| `MCRunTask` | With `Counted` and `Runs`: a source `a` and an effect `e` on it, whose last handles drop, `e` scoped or not, while tasks start and end `e`'s runs and `e`'s body may clone `a`, raising it again. | 4 139 |
 
 ### Findings
 
@@ -1118,6 +1129,17 @@ cost are in `research/ownership/experiments/counted-model.md`. Undoing each rule
 | A mark stays while a node below it lags | `LetGoSound` | `MCReturnCounted` | 35 285, 86 s |
 | A crossing up that leaves a node behind marks its node | `LetGoSound` | `MCReturnCounted` | 23 651, 58 s |
 
+Modelling the reference a run's task holds (2026-12-27) shows the run the engine once started: `a`'s last handle
+drops while a task that ends `e`'s run still holds `e`, support lets go of `e`, and a write starts `e` again. The rule
+of spec §7.2 declines that run. It needs a second: `e`'s body may have cloned `a` meanwhile, and support then holds
+`e` again though it missed the write, so `e` owes the run, which settling it brings. Undoing each rule:
+
+| Undone | Fails | Model | States, time |
+| --- | --- | --- | --- |
+| A node support let go of, with nothing left that can reach it, starts no run | `LetGoStartsNoRun` | `MCRunTask` | 462, 2 s |
+| Settling a node that something reaches again takes the run it owes | `OwedRunComes` | `MCRunTask` | 3 652, 5 s |
+| A scoped node with an outside handle declines no run | `DeclineSound` | `MCRunTask` | 43, 1 s |
+
 A trial's second read of the counts fails nothing on any counted model: a flag covers every increment
 after its first read (L27, kept as not caught). Neither does a mark that stays while a node below it is
 marked (L33, kept): it needs two cascades in flight on other threads below a third rise. A fall that
@@ -1229,8 +1251,8 @@ the small models whole and every larger one as `MODEL/D`: searched to depth D wi
 states each time. Most of these searches reach 5 to 40 thousand states in under a minute.
 
 The tables' rules are kept as code in [`.github/scripts/tla_mutations.py`](../../.github/scripts/tla_mutations.py)
-(S1–S100 but S9, whose yield is gone, and S56, which went into S42 with `MCPortsTold`, and L1–L35 but L24 and L25:
-94 of the 117 models have at least one),
+(S1–S100 but S9, whose yield is gone, and S56, which went into S42 with `MCPortsTold`, and L1–L38 but L24 and L25:
+95 of the 118 models have at least one),
 which `extended.yml` runs against their own models; `tla_mutations.py --tier quick` runs each against
 the quick tier. On 2026-12-03 every one of the first 78 failed its own model by the property its row names, and the
 quick tier caught 70. Those include all it caught before the merged steps, and, through `Progress`, the

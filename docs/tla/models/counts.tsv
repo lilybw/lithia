@@ -129,6 +129,7 @@ MCReturnCounted/14	28400	14	quick
 MCReturnFast	36236	21	ci
 MCReturnFast/6	3864	6	quick
 MCReturnTrust	36236	21	ci
+MCRunTask	4139	19	quick
 MCScoped	77166	23	ci
 MCScoped/6	4969	6	quick
 MCScopedCounted	51838	28	ci

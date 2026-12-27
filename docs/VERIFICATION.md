@@ -37,16 +37,16 @@ TLC found and how to run it. Each rule its mutation tables record is kept as cod
 `.github/scripts/tla_mutations.py`, which applies it to a copy of `docs/tla`; `extended.yml` checks that
 each still fails its own model.
 
-- Models: 117, 79 of scheduling, one of an async source's block and 37 of lifetimes, 13 of those of the counted
+- Models: 118, 79 of scheduling, one of an async source's block and 38 of lifetimes, 14 of those of the counted
   support the engine follows and the rest of the sweeps it replaced, each with its distinct states and depth in
-  `docs/tla/models/counts.tsv` and a tier. The quick tier (109 rows) checks the small models whole and every
+  `docs/tla/models/counts.tsv` and a tier. The quick tier (110 rows) checks the small models whole and every
   larger one to a depth bound; the 76 models of the ci tier hold 11.2 million states in all; `extended.yml` runs
   the largest, `MCCutKeyed`.
 - Termination and merged steps: each model checks termination without fairness, and `Scheduling.tla` takes three
   bookkeeping steps inside the step before them; both are described in `docs/tla/README.md` (Termination without
   fairness, Merged steps).
-- Mutations: 131 rules (S1–S100 but S9 and S56, L1–L35 but L24 and L25), each failing its own model by a named
-  property but S77 and S81, two stabilizations kept as rows a model cannot catch (README, Findings); 94 of the 117 models
+- Mutations: 134 rules (S1–S100 but S9 and S56, L1–L38 but L24 and L25), each failing its own model by a named
+  property but S77 and S81, two stabilizations kept as rows a model cannot catch (README, Findings); 95 of the 118 models
   have at least one. The quick tier caught 70 of the first 78, as `docs/tla/README.md` records;
   `tla_mutations.py --tier quick` counts it anew.
 - Not modelled: no model has a node's parents fail it while a cut rerun of it is seeded, so that what the rerun
@@ -62,7 +62,7 @@ runs the real engine: the main thread delivers batches and polls runs, worker th
 it, and the model checks the final values once everything settles. Lifetime models also check each
 scope's live count.
 
-- Models: 102, in `crates/test/tests/loom/`. Each one's doc comment says what it races and which case
+- Models: 104, in `crates/test/tests/loom/`. Each one's doc comment says what it races and which case
   it covers.
 - Paths: every model runs with the fast path and again with `LITHIA_LOOM_FAST_PATH=off`, which gives
   every ready run a task of its own.
@@ -192,7 +192,9 @@ shows only when its test is run.
   and what it shares with other input of its scope.
 - F1–F5 and F7, the fast path and the runs a `flush` keeps; B2, the entry
   added tokens join.
-- S1–S4, counted support: a rise's settling, a writer's marks, candidates and scoped nodes. R1–R6, its
+- S1–S9, counted support: a rise's settling, a writer's marks, candidates, scoped nodes, and the run a node support
+  let go of declines (S5) and owes to what reaches it again (S6), once (S8); `settled` waiting for the task that ends
+  a run (S7); and a body's capture of a reader, which does not keep the reader it was cloned from (S9). R1–R6, its
   fences, trials that meet, a rise's walk and the cascade marks that bound it.
 - K1–K3, the wakes that end a stopped, retired or freed run, and K4–K10, K14 and K16–K22, async source blocks and
   cut reruns: a block a keyed refresh stopped, whose node stays `Pending`, one that started before its refresh was
