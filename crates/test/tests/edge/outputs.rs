@@ -50,7 +50,7 @@ async fn a_reader_of_the_node_and_an_output_sees_each_run_whole() {
 async fn a_superseded_runs_emits_are_discarded() {
     let n: SourceHandle<u32> = node!(0);
     let gate: Arc<Notify> = Arc::new(Notify::new());
-    let b = node!(async |n| (out { init: 0u32 }) {
+    let b = node!(async |n| (out: u32) {
         let v: u32 = *n.get();
         if v == 1 {
             gate.notified().await;
@@ -74,7 +74,7 @@ async fn a_superseded_runs_emits_are_discarded() {
 async fn an_async_body_publishes_each_emit_as_a_yield_would() {
     let (tx, mut rx): (tokio::sync::mpsc::UnboundedSender<u32>, tokio::sync::mpsc::UnboundedReceiver<u32>) =
         tokio::sync::mpsc::unbounded_channel();
-    let fed = node!((last { init: 0u32 }) async move {
+    let fed = node!((last: u32) async move {
         while let Some(v) = rx.recv().await {
             emit { last: v };
         }
@@ -164,7 +164,7 @@ async fn outputs_share_their_nodes_state() {
 #[lithia::test]
 async fn a_write_after_creation_replaces_the_creation_emit() {
     // The creation run is part of no batch: its emits are the outputs' first values (spec §3.7 rule 4).
-    let s = node!((x { init: 0u32 }) { emit { x: 1 } });
+    let s = node!((x: u32) { emit { x: 1 } });
     s.x.set(5);
     lithia::flush().await;
     assert_eq!(*s.x.get(), 5);
@@ -172,7 +172,7 @@ async fn a_write_after_creation_replaces_the_creation_emit() {
 
 #[lithia::test]
 async fn a_source_output_offers_the_views_a_source_node_does() {
-    let s = node!((x { init: 0u32 }, label { init: String::new() }) {
+    let s = node!((x: u32, label: String) {
         emit { x: 1, label: "one".to_string() };
     });
     s.x.setter().set(2);
@@ -181,10 +181,10 @@ async fn a_source_output_offers_the_views_a_source_node_does() {
 }
 
 #[lithia::test]
-async fn a_write_to_an_output_leaves_its_host_nodes_failure() {
+async fn a_write_to_a_failed_output_clears_its_failure_and_leaves_its_host_nodes() {
     let (tx, mut rx): (tokio::sync::mpsc::UnboundedSender<u32>, tokio::sync::mpsc::UnboundedReceiver<u32>) =
         tokio::sync::mpsc::unbounded_channel();
-    let fed = node!((level { init: 0u32 }) async move {
+    let fed = node!((level: u32) async move {
         while let Some(v) = rx.recv().await {
             assert!(v != 0, "zero");
             emit { level: v };
@@ -194,15 +194,16 @@ async fn a_write_to_an_output_leaves_its_host_nodes_failure() {
     while fed.level.node.state().get() != State::Failed {
         tokio::task::yield_now().await;
     }
-    fed.level.set(9); // the output takes the value and stays failed with its host-node
+    fed.level.set(9);
+    lithia::flush().await;
     assert_eq!(*fed.level.get(), 9);
-    assert!(fed.level.node.state().get() == State::Failed);
+    assert!(fed.level.node.state().get() == State::Ready);
     assert!(fed.node.state().get() == State::Failed);
 }
 
 #[lithia::test]
 async fn every_output_has_a_change_stamp_of_its_own_however_many_there_are() {
-    let wide = node!((o0 { init: 0u32 }, o1 { init: 0u32 }, o2 { init: 0u32 }, o3 { init: 0u32 }, o4 { init: 0u32 }, o5 { init: 0u32 }, o6 { init: 0u32 }, o7 { init: 0u32 }, o8 { init: 0u32 }, o9 { init: 0u32 }, o10 { init: 0u32 }, o11 { init: 0u32 }, o12 { init: 0u32 }, o13 { init: 0u32 }, o14 { init: 0u32 }, o15 { init: 0u32 }, o16 { init: 0u32 }, o17 { init: 0u32 }, o18 { init: 0u32 }, o19 { init: 0u32 }, o20 { init: 0u32 }, o21 { init: 0u32 }, o22 { init: 0u32 }, o23 { init: 0u32 }, o24 { init: 0u32 }, o25 { init: 0u32 }, o26 { init: 0u32 }, o27 { init: 0u32 }, o28 { init: 0u32 }, o29 { init: 0u32 }, o30 { init: 0u32 }, o31 { init: 0u32 }, o32 { init: 0u32 }, o33 { init: 0u32 }, o34 { init: 0u32 }, o35 { init: 0u32 }, o36 { init: 0u32 }, o37 { init: 0u32 }, o38 { init: 0u32 }, o39 { init: 0u32 }, o40 { init: 0u32 }, o41 { init: 0u32 }, o42 { init: 0u32 }, o43 { init: 0u32 }, o44 { init: 0u32 }, o45 { init: 0u32 }, o46 { init: 0u32 }, o47 { init: 0u32 }, o48 { init: 0u32 }, o49 { init: 0u32 }, o50 { init: 0u32 }, o51 { init: 0u32 }, o52 { init: 0u32 }, o53 { init: 0u32 }, o54 { init: 0u32 }, o55 { init: 0u32 }, o56 { init: 0u32 }, o57 { init: 0u32 }, o58 { init: 0u32 }, o59 { init: 0u32 }, o60 { init: 0u32 }, o61 { init: 0u32 }, o62 { init: 0u32 }, o63 { init: 0u32 }) {});
+    let wide = node!((o0: u32, o1: u32, o2: u32, o3: u32, o4: u32, o5: u32, o6: u32, o7: u32, o8: u32, o9: u32, o10: u32, o11: u32, o12: u32, o13: u32, o14: u32, o15: u32, o16: u32, o17: u32, o18: u32, o19: u32, o20: u32, o21: u32, o22: u32, o23: u32, o24: u32, o25: u32, o26: u32, o27: u32, o28: u32, o29: u32, o30: u32, o31: u32, o32: u32, o33: u32, o34: u32, o35: u32, o36: u32, o37: u32, o38: u32, o39: u32, o40: u32, o41: u32, o42: u32, o43: u32, o44: u32, o45: u32, o46: u32, o47: u32, o48: u32, o49: u32, o50: u32, o51: u32, o52: u32, o53: u32, o54: u32, o55: u32, o56: u32, o57: u32, o58: u32, o59: u32, o60: u32, o61: u32, o62: u32, o63: u32) {});
     let (low, high): (Arc<AtomicU32>, Arc<AtomicU32>) = (Arc::default(), Arc::default());
     let _low: DerivedHandle<u32> = node!(|wide.o5| {
         low.fetch_add(1, Ordering::SeqCst);
@@ -315,7 +316,7 @@ fn nonzero(v: u32) -> Option<u32> {
 }
 
 #[lithia::test]
-async fn an_emit_after_a_macro_that_may_leave_early_is_pending_until_reached() {
+async fn an_output_whose_emit_a_macro_left_before_keeps_its_default() {
     let n: SourceHandle<u32> = node!(0);
     let b = node!(|n| (len) {
         let text: String = format!("{}", nonzero(*n.get())?);
@@ -323,70 +324,94 @@ async fn an_emit_after_a_macro_that_may_leave_early_is_pending_until_reached() {
         Some(())
     });
     lithia::flush().await;
-    assert!(b.len.node.state().get() == State::Pending, "the body left before the emit");
+    assert_eq!(
+        (*b.len.get(), *b.len.node.state().get()),
+        (0, State::Ready),
+        "the body left before the emit, and ended"
+    );
     n.set(42);
     lithia::flush().await;
     assert!(b.len.node.state().get() == State::Ready);
     assert_eq!(*b.len.get(), 2);
 }
 
-#[lithia::test]
-async fn a_reader_of_an_outputs_state_reruns_at_its_first_emit() {
-    let n: SourceHandle<u32> = node!(0);
-    let b = node!(|n| (len) {
-        let text: String = format!("{}", nonzero(*n.get())?);
-        emit { len: text.len() as u32 };
-        Some(())
-    });
-    let ready: DerivedHandle<bool> = node!(|b.len.node.state() as state| *state.get() == State::Ready);
-    lithia::flush().await;
-    assert!(!*ready.get(), "the body left before the emit");
-    n.set(42); // a synchronous rerun: the host-node's state stays `Ready`
-    lithia::flush().await;
-    assert!(*ready.get(), "the first emit reruns the readers of the output's state");
+macro_rules! leave_where {
+    ($leaves:expr) => {
+        if $leaves {
+            return;
+        }
+    };
 }
 
+/// A macro before an emit may leave the body, as this one does: the output shows its `init` and is `Pending` until the
+/// first run has ended, which gives it no value (spec §3.7 rule 5).
 #[lithia::test]
-async fn a_stream_of_an_outputs_state_wakes_at_its_first_emit_though_its_host_node_stays_ready() {
-    let n: SourceHandle<u32> = node!(0);
-    let b = node!(|n| (len) {
-        let text: String = format!("{}", nonzero(*n.get())?);
-        emit { len: text.len() as u32 };
-        Some(())
+async fn an_output_whose_emit_a_macro_may_leave_before_shows_its_init_as_pending() {
+    let (n, source_leaves): (SourceHandle<u32>, bool) = (node!(0), true);
+    let b = node!(|n| (len { init: 9u32 }) {
+        leave_where!(*n.get() == 0);
+        emit { len: *n.get() };
+    });
+    assert_eq!((*b.len.get(), *b.len.node.state().get()), (9, State::Pending));
+    lithia::flush().await;
+    assert_eq!(
+        (*b.len.get(), *b.len.node.state().get()),
+        (9, State::Ready),
+        "the body left before the emit, and ended"
+    );
+    n.set(4);
+    lithia::flush().await;
+    assert_eq!((*b.len.get(), *b.len.node.state().get()), (4, State::Ready));
+    let source = node!((len: u32 { init: 9 }) {
+        leave_where!(source_leaves);
+        emit { len: 4 };
+    });
+    assert_eq!((*source.len.get(), *source.len.node.state().get()), (9, State::Ready), "a source's block has run");
+}
+
+/// A reader and a stream of an output's state see it leave `Pending` at its first emit, though its host-node, whose own
+/// value the body emitted before, is `Ready` all along; and a reader of the host-node's state sees nothing (spec §3.7
+/// rule 5, §7.6).
+#[lithia::test]
+async fn an_outputs_state_changes_at_its_first_emit_though_its_host_node_stays_ready() {
+    let gate: Arc<Notify> = Arc::new(Notify::new());
+    let opened: Arc<Notify> = gate.clone();
+    let b = node!((len: u32) async move {
+        emit { node: 1u32 };
+        opened.notified().await;
+        emit { len: 2 };
+    });
+    lithia_test::until(|| *b.node.get() == 1).await;
+    let runs: Arc<AtomicU32> = Arc::default();
+    let ready: DerivedHandle<bool> = node!(|b.len.node.state() as state| *state.get() == State::Ready);
+    let _of_the_host: DerivedHandle<()> = node!(|b.node.state() as state| {
+        runs.fetch_add(1, Ordering::SeqCst);
+        assert_eq!(*state.get(), State::Ready);
     });
     let mut states: lithia::StateReader = b.len.node.state();
     lithia::flush().await;
-    assert_eq!(*b.node.state().get(), State::Ready, "the host-node is ready, its output not emitted yet");
-    assert_eq!(*b.len.node.state().get(), State::Pending);
-    n.set(42);
-    let seen: Option<State> = tokio::time::timeout(std::time::Duration::from_secs(10), async {
-        loop {
-            let state: Option<State> = states.next().await.map(|state: lithia::Ref<State>| *state);
-            if state != Some(State::Pending) {
-                return state;
-            }
-        }
-    })
-    .await
-    .expect("the stream woke at the first emit");
-    assert_eq!(seen, Some(State::Ready));
+    assert_eq!((*b.node.state().get(), *b.len.node.state().get()), (State::Ready, State::Pending));
+    assert_eq!((states.next().await.as_deref(), *ready.get()), (Some(&State::Pending), false));
+    gate.notify_one();
+    let seen: Option<lithia::Ref<State>> = tokio::time::timeout(std::time::Duration::from_secs(10), states.next())
+        .await
+        .expect("the emit woke the stream");
+    assert_eq!(seen.as_deref(), Some(&State::Ready));
+    lithia_test::until(|| *ready.get()).await;
+    lithia::testing::settled(&b).await;
+    assert_eq!(count(&runs), 1, "a reader of the host-node's state ran for a change of an output's");
 }
 
+/// A write from outside ends the `Pending` of an output its feed has yet to emit, and its state's readers rerun.
 #[lithia::test]
 async fn a_reader_of_a_source_outputs_state_reruns_at_its_first_write() {
-    let shown: SourceHandle<bool> = node!(false);
-    let reach: bool = *shown.get();
-    let s = node!((x { init: 0u32 }) {
-        if reach {
-            emit { x: 1 };
-        }
-    });
-    let ready: DerivedHandle<bool> = node!(|s.x.node.state() as state| *state.get() == State::Ready);
+    let s = node!((x: u32, y: u32) async { std::future::pending::<()>().await; emit { x: 1, y: 1 } });
+    let states: DerivedHandle<(State, State)> = node!(|s.x.node.state() as x, s.y.node.state() as y| (*x.get(), *y.get()), { init: (State::Ghost, State::Ghost) });
     lithia::flush().await;
-    assert!(!*ready.get(), "never emitted");
+    assert_eq!(*states.get(), (State::Pending, State::Pending), "not emitted yet");
     s.x.set(5);
     lithia::flush().await;
-    assert!(*ready.get(), "the first write reruns the readers of the output's state");
+    assert_eq!(*states.get(), (State::Ready, State::Pending), "the write ended the output's own wait");
 }
 
 /// A feed of its outputs alone is stopped by a write to its own value too, `()` as it is (spec §3.7 rule 4).
@@ -394,7 +419,7 @@ async fn a_reader_of_a_source_outputs_state_reruns_at_its_first_write() {
 async fn a_write_to_a_feeds_own_value_stops_it_though_it_emits_its_outputs_alone() {
     let (tx, mut rx): (tokio::sync::mpsc::UnboundedSender<u32>, tokio::sync::mpsc::UnboundedReceiver<u32>) =
         tokio::sync::mpsc::unbounded_channel();
-    let fed = node!((last { init: 0u32 }) async move {
+    let fed = node!((last: u32) async move {
         while let Some(v) = rx.recv().await {
             emit { last: v };
         }
@@ -412,7 +437,7 @@ async fn a_write_to_a_feeds_own_value_stops_it_though_it_emits_its_outputs_alone
 async fn emit_works_inside_select() {
     let (tx, mut rx): (tokio::sync::mpsc::UnboundedSender<u32>, tokio::sync::mpsc::UnboundedReceiver<u32>) =
         tokio::sync::mpsc::unbounded_channel();
-    let fed = node!((last { init: 0u32 }) async move {
+    let fed = node!((last: u32) async move {
         loop {
             tokio::select! {
                 Some(v) = rx.recv() => { emit { last: v } }
@@ -435,7 +460,7 @@ async fn emit_works_inside_select() {
 #[lithia::test]
 async fn the_later_of_two_emits_of_an_output_in_a_run_is_kept() {
     let n: SourceHandle<(u32, u32)> = node!((5, 5));
-    let b = node!(|n| (out { init: 0u32 }) {
+    let b = node!(|n| (out: u32) {
         let (first, then): (u32, u32) = *n.get();
         emit { out: first };
         emit { out: then };
@@ -458,12 +483,12 @@ async fn the_later_of_two_emits_of_an_output_in_a_run_is_kept() {
     assert_eq!((count(&runs), *reader.get()), (3, 8));
 }
 
-/// An emit equal to an output's `init` leaves it pending, whether a poll made it once or twice; a
-/// different one ends that (spec §3.7 rule 5).
+/// An emit equal to an output's `init` changes no value and ends its `Pending`, as any item of a node does (spec §3.4,
+/// §3.7 rule 5).
 #[lithia::test]
-async fn an_output_emitted_its_init_stays_pending() {
+async fn an_output_emitted_its_init_is_ready() {
     let n: SourceHandle<u32> = node!(0);
-    let b = node!(|n| (out { init: 0u32 }) {
+    let b = node!(|n| (out: u32) {
         let v: u32 = *n.get();
         if v < 10 {
             emit { out: v };
@@ -472,7 +497,7 @@ async fn an_output_emitted_its_init_stays_pending() {
     });
     let _reader: DerivedHandle<u32> = node!(|b.out| *b.out.get());
     lithia::flush().await;
-    assert!(b.out.node.state().get() == State::Pending, "emitted its init only");
+    assert!(b.out.node.state().get() == State::Ready, "emitted its init only");
     n.set(3);
     lithia::flush().await;
     assert!(b.out.node.state().get() == State::Ready);
@@ -498,7 +523,7 @@ async fn an_emit_commits_when_made_so_a_write_after_it_is_kept() {
         })
     };
     let started: Arc<Notify> = go.clone();
-    let fed = node!((x { init: 0u32 }) async move {
+    let fed = node!((x: u32) async move {
         started.notified().await;
         emit { x: 1 }; // a write: it commits here, so the write below comes after it
         to_writer.send(()).unwrap();
@@ -539,7 +564,7 @@ async fn a_synchronous_bodys_emits_are_visible_one_by_one() {
 #[lithia::test]
 async fn an_emit_before_a_panic_lands_as_a_write_does() {
     let n: SourceHandle<u32> = node!(0);
-    let g = node!(|n| (out { init: 0u32 }) {
+    let g = node!(|n| (out: u32) {
         let v: u32 = *n.get();
         emit { out: v };
         assert!(v != 5, "five");
@@ -615,7 +640,7 @@ async fn a_sub_graphs_accessor_and_setter_are_views_of_its_own_nodes() {
     lithia::testing::settled(&low).await;
     assert_eq!(*low.get(), 7);
     // The setter view of a source host-node sets its host by its `node`, and reflows it, as the host's own setter does.
-    let made = node!((a { init: 0u32 }) {
+    let made = node!((a: u32) {
         emit { a: 1 };
         5u32
     });
@@ -630,7 +655,7 @@ async fn a_sub_graphs_accessor_and_setter_are_views_of_its_own_nodes() {
 #[lithia::test]
 async fn typed_outputs_and_fields_hold_their_types_and_run_as_untyped_ones() {
     let n: SourceHandle<u32> = node!(42);
-    let split = node!(|n| (pub low: u64 { init: 0 }, high: u8) {
+    let split = node!(|n| (pub low: u64, high: u8) {
         emit { low: u64::from(*n.get() % 10), high: 4 };
     });
     let rect = node!(pub w: u64 = 2, h: u64 = 3, area: u64 = |w, h| *w.get() * *h.get(), pub view: u64 = w.accessor());
@@ -672,7 +697,8 @@ async fn a_write_stops_a_block_with_an_empty_output_list() {
     assert!(feed.node.state().get() == State::Pending);
     feed.node.set(5);
     lithia::testing::settled(&feed).await;
-    assert_eq!(count(&dropped), 1, "the write stopped the block");
+    // The write stopped the block, which its task lets go of.
+    lithia_test::until(|| count(&dropped) == 1).await;
     assert!(feed.node.state().get() == State::Ready);
     assert_eq!(*feed.node.get(), 5);
     let failing = node!(() async {

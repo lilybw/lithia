@@ -5,13 +5,16 @@
 
 use std::sync::Arc;
 
-use crate::NodeValue;
 use crate::api::handle::{HandlePart, NodeHandle};
 use crate::api::options::Equals;
+use crate::api::options::disposed::Disposed;
+use crate::engine::graph::async_block::AsyncBlock;
 use crate::engine::graph::ids::NodeId;
 use crate::engine::graph::node::{AnyNode, NodeRef, TypedNodeRef};
 use crate::engine::graph::outputs::OutputCell;
+use crate::engine::graph::visible_state::VisibleState;
 use crate::engine::value_cell::ValueCell;
+use crate::{NodeValue, Site};
 
 /// A node's own value, or one output of a host-node: the output's cell and its host-node.
 pub(crate) enum ValueLocation<K: NodeValue> {
@@ -37,11 +40,45 @@ impl<K: NodeValue> ValueLocation<K> {
         }
     }
 
+    /// The output's index; none for a node's own value.
+    #[inline]
+    pub(crate) fn output_index(&self) -> Option<u32> {
+        match self {
+            ValueLocation::Node(_) => None,
+            ValueLocation::Output(_, cell) => Some(cell.index),
+        }
+    }
+
     /// Its identity: the node's, or the output's own, since an output is a node to whoever uses it (spec §3.7 rule 1).
     pub(crate) fn id(&self) -> NodeId {
         match self {
             ValueLocation::Node(node) => node.as_node().identity().id,
             ValueLocation::Output(_, cell) => cell.id,
+        }
+    }
+
+    /// Its site: the node's, or the output's own (spec §4.3).
+    pub(crate) fn site(&self) -> &'static Site {
+        match self {
+            ValueLocation::Node(node) => node.as_node().identity().site,
+            ValueLocation::Output(_, cell) => cell.site,
+        }
+    }
+
+    /// What it shows.
+    #[inline]
+    pub(crate) fn visible_state(&self) -> &VisibleState {
+        match self {
+            ValueLocation::Node(node) => node.as_node().visible_state(),
+            ValueLocation::Output(_, cell) => &cell.visible_state,
+        }
+    }
+
+    /// Its `disposed` option.
+    pub(crate) fn disposed_option(&self) -> Disposed {
+        match self {
+            ValueLocation::Node(node) => node.as_node().identity().shape.disposed,
+            ValueLocation::Output(_, cell) => cell.disposed,
         }
     }
 
@@ -76,6 +113,14 @@ impl<K: NodeValue> ValueLocation<K> {
     pub(crate) fn comparator(&self) -> Option<Equals<K>> {
         match self {
             ValueLocation::Node(node) => node.comparator(),
+            ValueLocation::Output(..) => None,
+        }
+    }
+
+    /// The block that feeds the node, for an async source's own value.
+    pub(crate) fn block(&self) -> Option<&AsyncBlock<K>> {
+        match self {
+            ValueLocation::Node(node) => node.async_block(),
             ValueLocation::Output(..) => None,
         }
     }

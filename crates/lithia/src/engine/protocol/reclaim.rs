@@ -6,20 +6,25 @@
 
 use std::any::TypeId;
 use std::sync::Arc;
-
-use tokio::runtime::Handle;
+use std::sync::atomic::Ordering;
 
 use crate::NodeValue;
 use crate::api::options::{Equals, Policies};
 use crate::engine::context;
+use crate::engine::graph::async_block::{AsyncBlock, BlockCode, CurrentBlock};
+use crate::engine::graph::ids::RunId;
 use crate::engine::graph::keyed::{CapturedComparisonInputs, KeyDetector, has_key};
+use crate::engine::graph::load::DroppedLoads;
 use crate::engine::graph::node::{AnyNode, NodeRef, TypedNodeRef};
+use crate::engine::graph::outputs::{AnyOutput, OutputShape};
 use crate::engine::graph::parts::{BodyPart, Edge, KeyAndCapturedInputs, ReplacedCode};
 use crate::engine::graph::place::ValueLocation;
-use crate::engine::graph::scheduling::{CreatorState, SchedulingLockGuard};
+use crate::engine::graph::scheduling::{CreatorState, SchedulingLockGuard, SchedulingState};
+use crate::engine::graph::visible_state::VisibleState;
 use crate::engine::lifetime::{drops, support};
 use crate::engine::protocol::{after_unlock, batch, lifecycle};
 use crate::engine::run::control::RunControl;
+use crate::engine::run::load::UnstartedLoad;
 
 /// The creator of keyed creations made here: the node whose run is being polled, unless disposed.
 pub(crate) fn creator() -> Option<NodeRef> {
@@ -27,23 +32,41 @@ pub(crate) fn creator() -> Option<NodeRef> {
     run.node.upgrade()
 }
 
-/// Reclaims the creator's held-over node with this key, site, value type, policies and edges into the current
+/// Whether `creator`, whose scheduling state `sched` is locked, holds what is created here: it is not disposed and, in a
+/// load's code, no run of it has started since the one that handed the load over (spec §10.1, Generations).
+pub(crate) fn holds_creations(creator: &dyn AnyNode, sched: &SchedulingState) -> bool {
+    let is_last = |run: RunId| -> bool { creator.scheduling().current_run.load(Ordering::SeqCst) == run };
+    !sched.disposed && context::run_of_a_load().is_none_or(is_last)
+}
+
+/// Reclaims the creator's held-over node with this key, site, value type, policies, outputs and edges into the current
 /// generation's keyed set; the site decides its parts (spec §10.1, Keyed nodes).
-pub(crate) fn reclaim(key: KeyDetector<'_>, value_type: TypeId, shape: &Policies, edges: &[Edge]) -> Option<NodeRef> {
+pub(crate) fn reclaim(
+    key: KeyDetector<'_>,
+    value_type: TypeId,
+    shape: &Policies,
+    outputs: &[OutputShape],
+    edges: &[Edge],
+) -> Option<NodeRef> {
     let KeyDetector { site, hash, value } = key;
     let creator: NodeRef = creator()?;
     let fits = |candidate: &dyn AnyNode| -> bool {
         std::ptr::eq(candidate.identity().site, site)
             && candidate.keyed().is_some_and(|keyed: &KeyAndCapturedInputs| keyed.value_type == value_type)
             && candidate.identity().shape == *shape
-            && !candidate.visible_state().is_ghost()
+            && !candidate.every_visible_state().any(VisibleState::is_ghost)
+            && candidate
+                .outputs()
+                .iter()
+                .map(|cell: &Arc<dyn AnyOutput>| cell.shape())
+                .eq(outputs.iter().copied())
             // Its parents' subscriber entries hold what it reads of each, so a refresh cannot change it.
             && *candidate.edges() == *edges
     };
     loop {
         let (candidates, created): (Vec<NodeRef>, Vec<NodeRef>) = {
             let guard: SchedulingLockGuard<'_> = creator.scheduling().lock();
-            if guard.disposed {
+            if !holds_creations(creator.as_node(), &guard) {
                 return None;
             }
             match guard.creations.as_deref() {
@@ -60,7 +83,7 @@ pub(crate) fn reclaim(key: KeyDetector<'_>, value_type: TypeId, shape: &Policies
             None => None,
             Some(node) => {
                 let mut guard: SchedulingLockGuard<'_> = creator.scheduling().lock();
-                if guard.disposed {
+                if !holds_creations(creator.as_node(), &guard) {
                     return None;
                 }
                 // A candidate gone meanwhile is looked for again.
@@ -85,7 +108,7 @@ pub(crate) fn unclaim(node: &NodeRef) {
     let creator: Option<NodeRef> = creator();
     let released: Option<NodeRef> = creator.as_ref().and_then(|creator: &NodeRef| {
         let mut guard: SchedulingLockGuard<'_> = creator.scheduling().lock();
-        guard.lose_creations();
+        guard.lose_edges();
         let removed: Option<NodeRef> = guard
             .creations
             .as_deref_mut()
@@ -107,39 +130,88 @@ pub(crate) fn mark_decided<K: NodeValue>(node: &TypedNodeRef<K>) {
     after_unlock::resume(&erased);
 }
 
-/// Hands a reclaimed node what the new creation brought: its comparator, a source node its value,
-/// a body its code and captures, then a rerun (spec §10.1, Keyed nodes). Counts the returned handle as an anchor.
+/// Hands a reclaimed node what the new creation brought: its comparators, a source node its value, a body its code and
+/// captures, then a rerun (spec §10.1, Keyed nodes). Counts the returned handle as an anchor.
 pub(crate) fn refresh<Body: BodyPart>(
     node: &TypedNodeRef<Body::Value>,
     value: Body::Value,
     code: Body::Code,
     inputs: CapturedComparisonInputs,
     equals: Option<Equals<Body::Value>>,
+    outputs: &[Arc<dyn AnyOutput>],
 ) {
     support::rise::add_anchors(node.as_node().lifetime(), 1, || -> NodeRef { node.clone() });
-    let runtime: Option<&Handle> = node.as_node().identity().runtime();
-    if let Some(old) = node.adopt_equals(equals) {
-        old.release(runtime);
-    }
+    adopt_comparator(node, equals);
+    hand_over_outputs(node, outputs);
     if !Body::HAS_BODY {
-        // A write the node's `equals` may still find equal; a ghost is left alone.
-        let _ = ValueLocation::Node(node.clone()).write(false, move |_: &Body::Value| value);
-        inputs.release(runtime);
+        write_value(node, value);
+        keep_inputs(node, inputs);
         return;
     }
-    let Some(body) = node.as_node().body_as_any().downcast_ref::<Body>() else {
-        unreachable!("lithia: a node reclaimed at a site that makes another kind");
-    };
-    let old: Body::Code = body.replace_code(&node.as_node().scheduling().current_run, code);
-    let old_inputs: Option<CapturedComparisonInputs> = match node.keyed() {
+    replace_body::<Body>(node, code, inputs);
+    // The unused initial value; one whose drop can run user code drops once this thread holds no lithia lock.
+    drops::drop_owned(value, node.as_node().identity().runtime());
+}
+
+/// Hands a reclaimed source node what the new creation's block left as it ran: the values it emitted to it and its
+/// outputs, as writes, where it emitted any, and the loads it handed over, for its next run (spec §3.6, §10.1, Keyed nodes).
+/// The run of the block before ends first, so nothing of it lands over them (spec §3.7 rule 3).
+pub(crate) fn refresh_by_block<K: NodeValue>(
+    node: &TypedNodeRef<K>,
+    emitted: Option<K>,
+    loads: Vec<UnstartedLoad>,
+    inputs: CapturedComparisonInputs,
+    equals: Option<Equals<K>>,
+    outputs: &[Arc<dyn AnyOutput>],
+) {
+    if node.is_async_source() {
+        replace_code::<AsyncBlock<K>>(node, CurrentBlock::default());
+    }
+    adopt_comparator(node, equals);
+    if let Some(value) = emitted {
+        write_value(node, value);
+    }
+    hand_over_outputs(node, outputs);
+    if node.is_async_source() {
+        replace_body::<AsyncBlock<K>>(node, CurrentBlock::brought(BlockCode::HandsOver(loads), None), inputs);
+    } else {
+        keep_inputs(node, inputs);
+    }
+}
+
+/// Gives `node` a reclaiming creation's comparator, if there is one.
+fn adopt_comparator<K: NodeValue>(node: &TypedNodeRef<K>, equals: Option<Equals<K>>) {
+    if let Some(old) = node.adopt_equals(equals) {
+        old.release(node.as_node().identity().runtime());
+    }
+}
+
+/// Hands the outputs of `node` what the new creation declared `outputs` with, and what its block emitted to them.
+fn hand_over_outputs<K: NodeValue>(node: &TypedNodeRef<K>, outputs: &[Arc<dyn AnyOutput>]) {
+    let node: NodeRef = node.clone();
+    outputs.iter().for_each(|cell: &Arc<dyn AnyOutput>| cell.hand_over_to(&node));
+}
+
+/// Writes `value` to `node`, a write its `equals` may still find equal; a ghost is left alone.
+fn write_value<K: NodeValue>(node: &TypedNodeRef<K>, value: K) {
+    let _ = ValueLocation::Node(node.clone()).write(false, move |_: &K| value);
+}
+
+/// Keeps `inputs`, which the next creation with the key is compared with.
+fn keep_inputs<K: NodeValue>(node: &TypedNodeRef<K>, inputs: CapturedComparisonInputs) {
+    let old: Option<CapturedComparisonInputs> = match node.keyed() {
         Some(keyed) => keyed.captured.lock().replace(inputs),
         None => Some(inputs),
     };
-    let erased: NodeRef = node.clone();
-    if node.is_async_source() {
-        lifecycle::kill_overtaken_run(&erased);
+    if let Some(old) = old {
+        old.release(node.as_node().identity().runtime());
     }
-    let old: Option<<Body::Code as ReplacedCode>::Dropped> = old.stop();
+}
+
+/// Puts `code`, which captured `inputs`, in the place of `node`'s body, for a run of its own.
+fn replace_body<Body: BodyPart>(node: &TypedNodeRef<Body::Value>, code: Body::Code, inputs: CapturedComparisonInputs) {
+    replace_code::<Body>(node, code);
+    let erased: NodeRef = node.clone();
     // A run the node owes already, gated until now, runs the new body: no rerun is needed for it.
     let owed: bool = node.as_node().is_derived()
         && node
@@ -151,14 +223,24 @@ pub(crate) fn refresh<Body: BodyPart>(
     if !owed {
         batch::record_refresh(&erased);
     }
-    if let Some(old) = old {
-        drops::drop_later(old, runtime);
+    keep_inputs(node, inputs);
+}
+
+/// Puts `code` in the place of `node`'s body; a block's run ends with it, and the loads it handed over go.
+fn replace_code<Body: BodyPart>(node: &TypedNodeRef<Body::Value>, code: Body::Code) {
+    let Some(body) = node.as_node().body_as_any().downcast_ref::<Body>() else {
+        unreachable!("lithia: a node reclaimed at a site that makes another kind");
+    };
+    let mut dropped: DroppedLoads = DroppedLoads::default();
+    let old: Body::Code = body.replace_code(node.as_node(), code, &mut dropped);
+    let erased: NodeRef = node.clone();
+    if node.is_async_source() {
+        lifecycle::kill_overtaken_run(&erased);
     }
-    if let Some(old) = old_inputs {
-        old.release(runtime);
+    dropped.wake();
+    if let Some(old) = old.stop() {
+        drops::drop_later(old, node.as_node().identity().runtime());
     }
-    // The unused initial value; one whose drop can run user code drops once this thread holds no lithia lock.
-    drops::drop_owned(value, runtime);
 }
 
 /// A reclaimed node keeps its lineage, which the creator's next run then finds too.

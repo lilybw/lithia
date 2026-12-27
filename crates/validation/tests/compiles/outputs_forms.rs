@@ -23,10 +23,10 @@ async fn main() {
     });
     let single = node!(|n| doubled { emit { doubled: *n.get() * 2 } });
     let point: DerivedHandle<Point> = node!(|n| (Point { x: *n.get(), y: 0 }));
-    let source = node!((a { init: 0u32 }, b) {
+    let source = node!((a: u32, b) {
         emit { a: 1, b: 2u32 };
     });
-    let later = node!((x { init: 0u32 }) async {
+    let later = node!((x: u32) async {
         emit { x: twice(2).await };
     });
     let fields = node!(w: 2u32, h: 3u32, area: node!(|w, h| *w.get() * *h.get()));

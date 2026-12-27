@@ -1,0 +1,1456 @@
+// SPDX-FileCopyrightText: 2026 lithia Authors
+// SPDX-License-Identifier: MPL-2.0
+
+//! The root declaration of a source node, a block that emits its value, and emits of values that can be awaited: such a
+//! value is handed to what it is for, by its type, and the body goes on; each name is a write of its own, and the latest
+//! write of an output stands (spec §3.1, §3.6, §3.7).
+
+use std::cell::Cell;
+use std::collections::BTreeMap;
+use std::future::{Ready, pending, ready};
+use std::pin::Pin;
+use std::rc::Rc;
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+
+use lithia::testing::settled;
+use lithia::{DerivedHandle, Failure, Setter, SourceHandle, State, node};
+use lithia_test::until;
+use tokio::sync::Notify;
+
+async fn load() -> u32 {
+    tokio::task::yield_now().await;
+    4
+}
+
+async fn doubled(n: u32) -> u32 {
+    tokio::task::yield_now().await;
+    n * 2
+}
+
+async fn name(of: u32) -> String {
+    tokio::task::yield_now().await;
+    format!("n{of}")
+}
+
+fn compute() -> u32 {
+    3
+}
+
+/// A future that owns what it needs, built from a borrow.
+fn length_of(text: &str) -> impl Future<Output = u32> + Send + use<> {
+    let length: u32 = text.len() as u32;
+    async move {
+        tokio::task::yield_now().await;
+        length
+    }
+}
+
+/// A type with no default.
+#[derive(Clone, Debug, PartialEq)]
+struct Meters(u32);
+
+fn state(node: &SourceHandle<u32>) -> State {
+    *node.node.state().get()
+}
+
+#[lithia::test]
+async fn a_block_whose_last_act_emits_a_future_is_the_shorthand() {
+    let short: SourceHandle<u32> = node!(load());
+    let root: SourceHandle<u32> = node!({ emit { node: load() } });
+    let started: [(State, u32); 2] = [&short, &root].map(|node: &SourceHandle<u32>| (state(node), *node.get()));
+    assert_eq!(started, [(State::Pending, 0); 2]);
+    for node in [&short, &root] {
+        settled(node).await;
+        assert_eq!((state(node), *node.get()), (State::Ready, 4));
+        node.set(5);
+        assert_eq!(*node.get(), 5);
+    }
+}
+
+#[lithia::test]
+async fn a_name_is_called_and_what_it_gives_awaited() {
+    let called: SourceHandle<u32> = node!({ emit { node: compute } });
+    assert_eq!((state(&called), *called.get()), (State::Ready, 3));
+    let awaited: SourceHandle<u32> = node!({ emit { node: load } });
+    assert_eq!(state(&awaited), State::Pending);
+    settled(&awaited).await;
+    assert_eq!(*awaited.get(), 4);
+}
+
+#[lithia::test]
+async fn a_value_in_parentheses_is_emitted_as_it_is() {
+    let future: SourceHandle<Ready<u32>> = node!({ emit { node: (ready(2)) } });
+    assert_eq!(*future.node.state().get(), State::Ready);
+    let function: SourceHandle<fn() -> u32> = node!({ emit { node: (compute as fn() -> u32) } });
+    assert_eq!((function.get())(), 3);
+}
+
+#[lithia::test]
+async fn a_block_that_waits_for_nothing_runs_at_once_and_borrows() {
+    let text: String = String::from("ab");
+    let borrowed: &str = &text;
+    let not_send: Rc<Cell<u32>> = Rc::default();
+    let node: SourceHandle<usize> = node!({
+        let counted: Rc<Cell<u32>> = Rc::clone(&not_send);
+        emit { node: 0 };
+        for _ in 0..3 {
+            counted.set(counted.get() + 1);
+            emit { node: borrowed.len() + counted.get() as usize };
+        }
+    });
+    assert_eq!((*node.get(), not_send.get()), (5, 3));
+    assert_eq!(*node.node.state().get(), State::Ready);
+}
+
+#[lithia::test]
+async fn a_block_goes_on_after_it_hands_a_value_over_and_borrows_throughout() {
+    let text: String = String::from("abc");
+    let ran: Rc<Cell<u32>> = Rc::default();
+    let host = node!((length, letters) {
+        ran.set(1);
+        emit { length: length_of(&text) };
+        ran.set(2);
+        emit { letters: text.len() };
+    });
+    assert_eq!(ran.get(), 2, "the block has run");
+    assert_eq!((*host.letters.get(), *host.letters.node.state().get()), (3, State::Ready));
+    assert_eq!(*host.length.node.state().get(), State::Pending);
+    assert_eq!(*host.node.state().get(), State::Ready, "the block has ended, and its value is `()`");
+    until(|| *host.length.get() == 3 && *host.length.node.state().get() == State::Ready).await;
+}
+
+#[lithia::test]
+async fn an_output_takes_its_latest_write_and_drops_what_it_awaited() {
+    let node: SourceHandle<u32> = node!({
+        emit { node: load() };
+        emit { node: 1 };
+    });
+    assert_eq!((state(&node), *node.get()), (State::Ready, 1));
+    settled(&node).await;
+    assert_eq!(*node.get(), 1, "the load it no longer awaits never lands");
+    // Of loads in a row, the last.
+    let last: SourceHandle<u32> = node!({
+        for n in 1..=3 {
+            emit { node: doubled(n) };
+        }
+    });
+    settled(&last).await;
+    assert_eq!(*last.get(), 6);
+}
+
+#[lithia::test]
+async fn an_await_makes_the_body_wait_where_an_emit_does_not() {
+    let node: SourceHandle<u32> = node!({
+        emit { node: load().await };
+        emit { node: load().await + 1 };
+    });
+    assert_eq!(state(&node), State::Pending);
+    until(|| *node.get() == 5).await;
+}
+
+#[lithia::test]
+async fn a_write_stops_what_a_node_awaits() {
+    let gate: Arc<Notify> = Arc::new(Notify::new());
+    let opened: Arc<Notify> = gate.clone();
+    let node: SourceHandle<u32> = node!({
+        emit {
+            node: async move {
+                opened.notified().await;
+                2
+            },
+        };
+    });
+    lithia::flush().await;
+    node.set(9);
+    gate.notify_one();
+    settled(&node).await;
+    assert_eq!((state(&node), *node.get()), (State::Ready, 9));
+}
+
+/// Loads for two outputs, each opened by its own gate, and the gates.
+fn gated(value: u32) -> (Arc<Notify>, impl Future<Output = u32> + Send + use<>) {
+    let gate: Arc<Notify> = Arc::new(Notify::new());
+    let opened: Arc<Notify> = gate.clone();
+    (gate, async move {
+        opened.notified().await;
+        value
+    })
+}
+
+#[lithia::test]
+async fn each_value_of_an_emit_lands_when_it_is_there() {
+    let ((open_a, a), (open_b, b)) = (gated(1), gated(2));
+    let host = node!((a, b, c) { emit { a: a, b: b, c: 3u32 } });
+    let states = || [&host.a, &host.b, &host.c].map(|out: &SourceHandle<u32>| (state(out), *out.get()));
+    assert_eq!(states(), [(State::Pending, 0), (State::Pending, 0), (State::Ready, 3)]);
+    open_a.notify_one();
+    until(|| *host.a.get() == 1).await;
+    until(|| states() == [(State::Ready, 1), (State::Pending, 0), (State::Ready, 3)]).await;
+    open_b.notify_one();
+    until(|| *host.b.get() == 2).await;
+    until(|| states() == [(State::Ready, 1), (State::Ready, 2), (State::Ready, 3)]).await;
+}
+
+#[lithia::test]
+async fn a_write_from_outside_drops_what_that_output_awaits_and_no_other() {
+    let ((open_a, a), (open_b, b)) = (gated(1), gated(2));
+    let dropped: Arc<AtomicU32> = Arc::default();
+    let held: CountsDrop = CountsDrop(dropped.clone());
+    let host = node!((a, b) {
+        let a = async move { let _held: CountsDrop = held; a.await };
+        emit { a: a, b: b }
+    });
+    lithia::flush().await;
+    host.a.set(99);
+    lithia::flush().await;
+    assert_eq!(state(&host.a), State::Ready);
+    until(|| dropped.load(Ordering::SeqCst) == 1).await;
+    assert_eq!(state(&host.b), State::Pending);
+    open_a.notify_one();
+    open_b.notify_one();
+    until(|| *host.b.get() == 2).await;
+    settled(&host).await;
+    assert_eq!((*host.a.get(), *host.b.get()), (99, 2));
+}
+
+#[lithia::test]
+async fn a_value_that_fails_to_arrive_fails_its_output_alone() {
+    let (open_a, a) = gated(1);
+    let host = node!((a, b) {
+        emit { a: a, b: async { if std::hint::black_box(true) { panic!("no b today") } else { 2u32 } } }
+    });
+    until(|| state(&host.b) == State::Failed).await;
+    let why: Option<Arc<Failure>> = (*host.b.node.error().get()).clone();
+    assert!(why.is_some_and(|why: Arc<Failure>| why.to_string().contains("no b today")));
+    assert_eq!(state(&host.a), State::Pending);
+    open_a.notify_one();
+    until(|| *host.a.get() == 1).await;
+    until(|| (state(&host.a), state(&host.b)) == (State::Ready, State::Failed)).await;
+    host.b.set(5);
+    lithia::flush().await;
+    assert_eq!((state(&host.b), *host.b.get()), (State::Ready, 5), "a write clears it");
+}
+
+#[lithia::test]
+async fn a_value_equal_to_the_default_ends_an_outputs_pending() {
+    let host = node!((a) { emit { a: async { 0u32 } } });
+    assert_eq!(state(&host.a), State::Pending);
+    until(|| state(&host.a) == State::Ready).await;
+}
+
+#[lithia::test]
+async fn a_rerun_drops_what_the_run_before_still_awaits() {
+    let n: SourceHandle<u32> = node!(1);
+    let gate: Arc<Notify> = Arc::new(Notify::new());
+    let dropped: Arc<AtomicU32> = Arc::default();
+    let host = node!(|n| (slow, seen) {
+        emit { seen: *n.get() };
+        if *n.get() == 1 {
+            let (opened, held): (Arc<Notify>, CountsDrop) = (Arc::clone(gate), CountsDrop(Arc::clone(dropped)));
+            emit { slow: async move { let _held: CountsDrop = held; opened.notified().await; 7u32 } };
+        }
+    });
+    until(|| *host.seen.get() == 1).await;
+    assert_eq!(*host.slow.node.state().get(), State::Pending);
+    n.set(2);
+    until(|| *host.seen.get() == 2 && dropped.load(Ordering::SeqCst) == 1).await;
+    gate.notify_waiters();
+    settled(&host).await;
+    assert_eq!(*host.slow.get(), 0, "the first run's value never lands");
+}
+
+/// Counts the drops of what a future owns.
+#[derive(Debug)]
+struct CountsDrop(Arc<AtomicU32>);
+
+impl Drop for CountsDrop {
+    fn drop(&mut self) {
+        self.0.fetch_add(1, Ordering::SeqCst);
+    }
+}
+
+#[lithia::test]
+async fn a_nodes_own_wait_is_not_its_outputs() {
+    let (open, own) = gated(7);
+    let host = node!((there: u32) { emit { node: own, there: 1 } });
+    assert_eq!(*host.node.state().get(), State::Pending);
+    assert_eq!((state(&host.there), *host.there.get()), (State::Ready, 1));
+    lithia::flush().await;
+    assert_eq!(*host.node.state().get(), State::Pending);
+    assert_eq!(state(&host.there), State::Ready);
+    open.notify_one();
+    until(|| *host.node.get() == 7).await;
+}
+
+#[lithia::test]
+async fn an_output_is_awaited_in_every_body() {
+    let source = node!((last: u32) { emit { node: 1u32, last: load() } });
+    let marked = node!((last: u32) async { emit { node: 1u32, last: load() } });
+    let n: SourceHandle<u32> = node!(1);
+    let derived = node!(|n| (last: String) {
+        emit { last: name(*n.get()) };
+        *n.get() * 2
+    });
+    until(|| *source.last.get() == 4 && *marked.last.get() == 4 && *derived.last.get() == "n1").await;
+    n.set(2);
+    until(|| *derived.last.get() == "n2").await;
+    assert_eq!((*source.node.get(), *marked.node.get(), *derived.node.get()), (1, 1, 4));
+}
+
+#[lithia::test]
+async fn an_async_block_goes_on_while_an_output_awaits() {
+    let (open, slow) = gated(4);
+    let host = node!((slow, quick) async move {
+        emit { slow: slow };
+        emit { quick: load().await };
+    });
+    until(|| *host.quick.get() == 4).await;
+    until(|| (state(&host.slow), state(&host.quick)) == (State::Pending, State::Ready)).await;
+    open.notify_one();
+    until(|| *host.slow.get() == 4).await;
+}
+
+#[lithia::test]
+async fn a_derived_body_that_waits_for_nothing_is_synchronous() {
+    let n: SourceHandle<u32> = node!(1);
+    let node: DerivedHandle<u32> = node!(|n| {
+        let not_send: Rc<u32> = Rc::new(*n.get());
+        emit { node: *not_send };
+        emit { node: *not_send + 1 };
+    });
+    lithia::flush().await;
+    assert_eq!(*node.get(), 2);
+    let seen: Arc<Mutex<Vec<State>>> = Arc::default();
+    let _states: DerivedHandle<()> = node!(|node.node.state() as state| seen.lock().unwrap().push(*state.get()));
+    lithia::flush().await;
+    n.set(5);
+    lithia::flush().await;
+    assert_eq!(*node.get(), 6);
+    assert_eq!(*seen.lock().unwrap(), [State::Ready], "its run never shows `Pending`");
+}
+
+#[lithia::test]
+async fn a_value_returned_after_emits_is_awaited() {
+    let n: SourceHandle<u32> = node!(1);
+    let node: DerivedHandle<u32> = node!(|n| {
+        emit { node: *n.get() };
+        load()
+    });
+    until(|| *node.get() == 4).await;
+    let source: SourceHandle<u32> = node!({
+        emit { node: 1 };
+        load()
+    });
+    assert_eq!(*source.get(), 1);
+    until(|| *source.get() == 4).await;
+}
+
+#[lithia::test]
+async fn an_emit_in_a_closure_or_a_nested_async_block_is_the_bodys() {
+    let node: SourceHandle<u32> = node!({
+        (1..=3).for_each(|n: u32| emit { node: n });
+    });
+    assert_eq!((state(&node), *node.get()), (State::Ready, 3));
+    let handed: SourceHandle<u32> = node!({
+        (1..=3).for_each(|n: u32| emit { node: doubled(n) });
+    });
+    until(|| *handed.get() == 6).await;
+    let nested: SourceHandle<u32> = node!(async {
+        let inner = async { emit { node: load() } };
+        inner.await;
+    });
+    until(|| *nested.get() == 4).await;
+}
+
+#[lithia::test]
+async fn a_later_emit_takes_the_type_an_earlier_one_fixed() {
+    let node: SourceHandle<Vec<u32>> = node!({
+        emit { node: vec![1u32] };
+        emit { node: Default::default() };
+        emit { node: [2u32, 3].into_iter().collect() };
+    });
+    assert_eq!(*node.get(), [2, 3]);
+}
+
+#[lithia::test]
+async fn a_block_or_a_value_that_awaits_is_async_without_a_mark() {
+    let id: u32 = 7;
+    let value: SourceHandle<u32> = node!(load().await);
+    let named: SourceHandle<String> = node!(name(*id).await);
+    let block: SourceHandle<u32> = node!({
+        let loaded: u32 = load().await;
+        emit { node: loaded };
+        emit { node: loaded + *id }
+    });
+    assert_eq!((state(&value), state(&block)), (State::Pending, State::Pending));
+    until(|| *value.get() == 4 && *named.get() == "n7" && *block.get() == 11).await;
+}
+
+#[lithia::test]
+async fn a_type_without_a_default_takes_init_where_the_block_waits() {
+    let plain: SourceHandle<Meters> = node!({ emit { node: Meters(1) } });
+    assert_eq!(*plain.get(), Meters(1));
+    let waits: SourceHandle<Meters> = node!({ emit { node: async { Meters(2) } } }, { init: Meters(0) });
+    assert_eq!(*waits.get(), Meters(0));
+    until(|| *waits.get() == Meters(2)).await;
+}
+
+#[lithia::test]
+async fn an_emit_is_agnostic_to_the_chroma_of_its_value_in_every_body() {
+    let i: SourceHandle<u32> = node!(1);
+    let source = node!((n: i32, m: i32) { emit { n: async { 5 }, m: async { 5 }.await }; });
+    let marked = node!((n: i32, m: i32) async { emit { n: async { 5 }, m: async { 5 }.await }; });
+    let derived = node!(|i| (n: i32, m: i32) { i.get(); emit { n: async { 5 } }; emit { m: async { 5 }.await }; });
+    let moved = node!(move |i| (n: i32, m: i32) { i.get(); emit { m: 5 }; emit { n: async { 5 } }; });
+    until(|| {
+        [&source.n, &source.m, &marked.n, &marked.m].iter().all(|out: &&SourceHandle<i32>| *out.get() == 5)
+            && [&derived.n, &derived.m, &moved.n, &moved.m].iter().all(|out: &&DerivedHandle<i32>| *out.get() == 5)
+    })
+    .await;
+}
+
+#[lithia::test]
+async fn an_output_declared_as_a_future_keeps_one() {
+    let host = node!((held: Ready<u32>) { emit { held: ready(1) }; });
+    assert_eq!(*host.held.node.state().get(), State::Ready);
+    let held: Ready<u32> = (*host.held.get()).clone();
+    assert_eq!(held.await, 1);
+}
+
+/// A value that can be awaited and is no future itself.
+struct Request(u32);
+
+impl IntoFuture for Request {
+    type Output = u32;
+    type IntoFuture = Ready<u32>;
+
+    fn into_future(self) -> Ready<u32> {
+        ready(self.0)
+    }
+}
+
+#[lithia::test]
+async fn whatever_await_takes_is_awaited() {
+    let request: Request = Request(6);
+    let node: SourceHandle<u32> = node!({ emit { node: request } });
+    until(|| *node.get() == 6).await;
+}
+
+#[lithia::test]
+async fn a_guard_held_across_an_emit_that_waits_for_nothing_is_no_error() {
+    let numbers: Mutex<Vec<u32>> = Mutex::new(vec![1, 2]);
+    let node: SourceHandle<u32> = node!({
+        let held: std::sync::MutexGuard<'_, Vec<u32>> = numbers.lock().unwrap();
+        emit { node: held[0] };
+        emit { node: held[1] };
+    });
+    assert_eq!(*node.get(), 2);
+}
+
+#[lithia::test]
+async fn a_write_to_a_host_nodes_own_value_stops_what_its_outputs_await() {
+    let (open, a) = gated(1);
+    let host = node!((a, there) { emit { there: 5u32 }; emit { a: a }; });
+    lithia::flush().await;
+    assert_eq!(state(&host.a), State::Pending);
+    host.node.set(());
+    open.notify_one();
+    settled(&host).await;
+    assert_eq!((*host.a.get(), *host.there.get()), (0, 5), "a write to a source node is a run, which ends the block's");
+}
+
+#[lithia::test]
+async fn readers_of_an_output_run_as_its_value_arrives_and_as_its_state_changes() {
+    let n: SourceHandle<u32> = node!(1);
+    let gates: Arc<Vec<Notify>> = Arc::new((0..3).map(|_: u32| Notify::new()).collect());
+    let host = node!(|n| (slow: u32, quick: u32) {
+        let (n, gates): (u32, Arc<Vec<Notify>>) = (*n.get(), Arc::clone(gates));
+        emit { slow: async move { gates[n as usize].notified().await; 7 }, quick: n };
+    });
+    let values: Arc<Mutex<Vec<u32>>> = Arc::default();
+    let states: Arc<Mutex<Vec<State>>> = Arc::default();
+    let _value: DerivedHandle<()> = node!(|host.slow as slow| values.lock().unwrap().push(*slow.get()));
+    let _state: DerivedHandle<()> = node!(|host.slow.node.state() as state| states.lock().unwrap().push(*state.get()));
+    until(|| *host.quick.get() == 1).await;
+    lithia::flush().await;
+    gates[1].notify_one();
+    until(|| values.lock().unwrap().contains(&7)).await;
+    until(|| states.lock().unwrap().last() == Some(&State::Ready)).await;
+    // Awaited anew, it is `Pending` with the value it had, and an equal one ends that too.
+    n.set(2);
+    until(|| states.lock().unwrap().last() == Some(&State::Pending)).await;
+    assert_eq!(*host.slow.get(), 7);
+    gates[2].notify_one();
+    until(|| states.lock().unwrap().last() == Some(&State::Ready)).await;
+    lithia::flush().await;
+    assert_eq!(
+        values.lock().unwrap().iter().filter(|value: &&u32| **value == 7).count(),
+        1,
+        "an equal value reruns none"
+    );
+}
+
+#[lithia::test]
+async fn an_equal_write_from_outside_ends_an_outputs_wait() {
+    let (_open, a) = gated(1);
+    let host = node!((a: u32) { emit { a: 0 }; emit { a: a }; });
+    let states: Arc<Mutex<Vec<State>>> = Arc::default();
+    let _state: DerivedHandle<()> = node!(|host.a.node.state() as state| states.lock().unwrap().push(*state.get()));
+    until(|| states.lock().unwrap().last() == Some(&State::Pending)).await;
+    host.a.set(0);
+    lithia::flush().await;
+    assert_eq!(state(&host.a), State::Ready);
+    until(|| states.lock().unwrap().last() == Some(&State::Ready)).await;
+}
+
+/// A node's own load that fails shows at once, whatever its outputs still await, and leaves them (spec §3.7 rule 5).
+#[lithia::test]
+async fn a_nodes_own_failed_load_shows_at_once_and_leaves_its_outputs() {
+    let (open, slow) = gated(4);
+    let host = node!((slow: u32, there: u32) {
+        emit { node: async { if std::hint::black_box(true) { panic!("no value") } else { 1u32 } }, slow: slow, there: 5 };
+    });
+    until(|| *host.node.state().get() == State::Failed).await;
+    assert_eq!((state(&host.slow), state(&host.there)), (State::Pending, State::Ready));
+    assert!(host.slow.node.error().get().is_none() && host.node.error().get().is_some());
+    open.notify_one();
+    until(|| *host.slow.get() == 4).await;
+    settled(&host).await;
+    assert_eq!((state(&host.slow), state(&host.there)), (State::Ready, State::Ready));
+    assert_eq!(*host.node.state().get(), State::Failed);
+}
+
+/// Each run begins anew: an output an earlier run emitted is `Pending` until this one emits it or ends, and one that
+/// failed is no longer failed once a run ends without emitting it, as a node whose run emits nothing (spec §3.7 rule 5).
+#[lithia::test]
+async fn an_output_is_pending_in_each_run_until_that_run_emits_it_or_ends() {
+    let n: SourceHandle<u32> = node!(1);
+    let gate: Arc<Notify> = Arc::new(Notify::new());
+    let host = node!(|n| (seen: u32, odd: u32) {
+        let n: u32 = *n.get();
+        emit { seen: n };
+        gate.notified().await;
+        if n % 2 == 1 {
+            emit { odd: async move { assert!(n != 3, "three"); n } };
+        }
+    });
+    let shown = || (*host.seen.node.state().get(), *host.odd.node.state().get(), *host.odd.get());
+    for (value, ended) in
+        [(1, (State::Ready, 1)), (3, (State::Failed, 1)), (4, (State::Ready, 1)), (5, (State::Ready, 5))]
+    {
+        let before: u32 = *host.odd.get();
+        n.set(value);
+        lithia::flush().await;
+        until(|| *host.seen.get() == value).await;
+        until(|| shown() == (State::Ready, State::Pending, before)).await;
+        gate.notify_one();
+        settled(&host).await;
+        lithia::flush().await;
+        assert_eq!(shown(), (State::Ready, ended.0, ended.1), "run {value} has ended");
+    }
+}
+
+/// A child's resilience looks at what the child depends on: an output that failed alone fails the children that read it,
+/// and none that read another, or the host-node (spec §3.7 rule 7, §9.2).
+#[lithia::test]
+async fn an_output_that_failed_alone_fails_the_children_that_depend_on_it() {
+    let host = node!((bad: u32, good: u32) {
+        emit { bad: async { if std::hint::black_box(true) { panic!("no value") } else { 1u32 } }, good: 5 };
+        9u32
+    });
+    let of_bad: DerivedHandle<u32> = node!(|host.bad| *host.bad.get() + 1, { resilience: NONE });
+    let of_good: DerivedHandle<u32> = node!(|host.good| *host.good.get() + 1, { resilience: NONE });
+    let of_host: DerivedHandle<u32> = node!(|host| *host.node.get() + 1, { resilience: NONE });
+    let of_all: DerivedHandle<u32> = node!(|host.bad, host.good, host| *host.bad.get() + *host.good.get() + *host.node.get(), { resilience: PARTIAL });
+    until(|| state(&host.bad) == State::Failed).await;
+    settled(&host).await;
+    lithia::flush().await;
+    assert_eq!(*of_bad.node.state().get(), State::Failed);
+    let causes: Option<Arc<Failure>> = (*of_bad.node.error().get()).clone();
+    assert!(causes.is_some_and(|failure: Arc<Failure>| failure.causes[0].message.contains("no value")));
+    assert_eq!((*of_good.get(), *of_good.node.state().get()), (6, State::Ready));
+    assert_eq!((*of_host.get(), *of_host.node.state().get()), (10, State::Ready));
+    assert_eq!((*of_all.get(), *of_all.node.state().get()), (14, State::Ready), "one of three parents failed");
+    host.bad.set(3);
+    lithia::flush().await;
+    assert_eq!((*of_bad.get(), *of_bad.node.state().get()), (4, State::Ready), "it recovers with its parent");
+}
+
+/// How the block of a source node feeds it.
+#[derive(Clone, Copy, Debug)]
+enum FedBy {
+    /// It returns a future, which the node awaits.
+    Returned,
+    /// It emits one.
+    Emitted,
+    /// Its run is under way, and would emit a value.
+    ItsRun,
+}
+
+/// Equal or not, a write from outside is the latest write: it stops the block that feeds its node, and drops its loads
+/// (spec §3.7 rule 4, §7.3 item 5).
+#[lithia::test]
+async fn an_equal_write_from_outside_stops_what_feeds_its_node() {
+    for fed_by in [FedBy::Returned, FedBy::Emitted, FedBy::ItsRun] {
+        let dropped: Arc<AtomicU32> = Arc::default();
+        let value: CountsDrop = CountsDrop(dropped.clone());
+        let never = async move {
+            let _held: CountsDrop = value;
+            pending::<u32>().await
+        };
+        let node: SourceHandle<u32> = match fed_by {
+            FedBy::Returned => node!(never),
+            FedBy::Emitted => node!({ emit { node: never } }),
+            FedBy::ItsRun => node!(async move {
+                let value: u32 = never.await;
+                emit { node: value };
+            }),
+        };
+        lithia::flush().await;
+        node.set(0);
+        until(|| dropped.load(Ordering::SeqCst) == 1).await;
+        settled(&node).await;
+        assert_eq!((state(&node), *node.get()), (State::Ready, 0), "{fed_by:?}");
+    }
+}
+
+/// A disposed node drops the futures it awaits, whoever brought them: a run that has ended, or `load` (spec §3.7,
+/// §10.4).
+#[lithia::test]
+async fn a_disposed_node_drops_the_futures_it_awaits() {
+    let dropped: Arc<AtomicU32> = Arc::default();
+    let drops: Arc<AtomicU32> = dropped.clone();
+    let never = move || {
+        let value: CountsDrop = CountsDrop(drops.clone());
+        async move {
+            let _held: CountsDrop = value;
+            pending::<u32>().await
+        }
+    };
+    let n: SourceHandle<u32> = node!(1);
+    let written: SourceHandle<u32> = node!(0);
+    written.load(never());
+    let derived = node!(|n| (a: u32) {
+        let _ = n.get();
+        emit { node: never(), a: never() }
+    });
+    lithia::flush().await;
+    assert_eq!(dropped.load(Ordering::SeqCst), 0);
+    lithia::dispose(&derived.node);
+    until(|| dropped.load(Ordering::SeqCst) == 2).await;
+    lithia::dispose(&written);
+    until(|| dropped.load(Ordering::SeqCst) == 3).await;
+}
+
+/// Gives `value` once its task has been polled `polls` times.
+async fn after_polls(polls: u32, value: u32) -> u32 {
+    for _ in 0..polls {
+        tokio::task::yield_now().await;
+    }
+    value
+}
+
+/// Input that comes faster than loads finish drops none for good: the load that took over from a dropped one is let land,
+/// and the newest waits beside it. What needs no wait is never behind (spec §3.7, §8, Case BS).
+#[lithia::test(tokio::test(flavor = "current_thread"))]
+async fn a_node_whose_input_outpaces_its_loads_still_lands_values() {
+    let n: SourceHandle<u32> = node!(1);
+    let host = node!(|n| (slow: u32, seen: u32) {
+        emit { seen: *n.get(), slow: after_polls(8, *n.get()) };
+        after_polls(8, *n.get())
+    });
+    let mut landed: Vec<(u32, u32)> = Vec::new();
+    for value in 2..400 {
+        n.set(value);
+        tokio::task::yield_now().await;
+        landed.push((*host.slow.get(), *host.node.get()));
+    }
+    landed.dedup();
+    assert!(landed.len() > 5, "values land while the input goes on: {landed:?}");
+    settled(&host).await;
+    assert_eq!((*host.slow.get(), *host.node.get(), *host.seen.get()), (399, 399, 399), "and the last of all");
+}
+
+fn shown(node: &DerivedHandle<u32>) -> State {
+    *node.node.state().get()
+}
+
+/// Gates and marks for the loads of runs, each named by its input.
+#[derive(Default)]
+struct LoadsByInput {
+    gates: Mutex<BTreeMap<u32, Arc<Notify>>>,
+    started: Mutex<Vec<u32>>,
+    dropped: Mutex<Vec<u32>>,
+}
+
+/// Notes the drop of the load for its input.
+struct NotesDrop(Arc<LoadsByInput>, u32);
+
+impl Drop for NotesDrop {
+    fn drop(&mut self) {
+        self.0.dropped.lock().unwrap().push(self.1);
+    }
+}
+
+impl LoadsByInput {
+    fn gate(&self, input: u32) -> Arc<Notify> {
+        self.gates.lock().unwrap().entry(input).or_default().clone()
+    }
+
+    /// A load that gives `input` once its gate opens.
+    fn load(self: &Arc<Self>, input: u32) -> impl Future<Output = u32> + Send + use<> {
+        let (loads, gate, held): (Arc<LoadsByInput>, Arc<Notify>, NotesDrop) =
+            (self.clone(), self.gate(input), NotesDrop(self.clone(), input));
+        async move {
+            let _held: NotesDrop = held;
+            loads.started.lock().unwrap().push(input);
+            gate.notified().await;
+            input
+        }
+    }
+
+    fn started(&self) -> Vec<u32> {
+        self.started.lock().unwrap().clone()
+    }
+
+    fn dropped(&self) -> Vec<u32> {
+        self.dropped.lock().unwrap().clone()
+    }
+}
+
+/// Of the loads that reruns hand over for one output, the first that took over from a dropped one lands, and of those
+/// that came meanwhile the newest alone, once it has: the output is `Pending` till then, and the body waits for none of
+/// them (spec §3.7, §8).
+#[lithia::test]
+async fn a_load_that_took_over_from_a_dropped_one_lands_and_the_newest_waits_for_it() {
+    let n: SourceHandle<u32> = node!(1);
+    let loads: Arc<LoadsByInput> = Arc::default();
+    let host = node!(|n| (slow: u32, seen: u32) { emit { seen: *n.get(), slow: loads.load(*n.get()) } });
+    until(|| loads.started() == [1]).await;
+    for value in 2..=5 {
+        n.set(value);
+        until(|| *host.seen.get() == value).await;
+        until(|| loads.started().last() == Some(&2)).await;
+    }
+    until(|| loads.dropped() == [1, 3, 4]).await;
+    until(|| (shown(&host.slow), *host.slow.get(), shown(&host.seen)) == (State::Pending, 0, State::Ready)).await;
+    loads.gate(2).notify_one();
+    until(|| *host.slow.get() == 2).await;
+    until(|| loads.started() == [1, 2, 5]).await;
+    lithia::flush().await;
+    assert_eq!(shown(&host.slow), State::Pending, "the newest is still to come");
+    // It took over from none, so the next run's drops it.
+    n.set(6);
+    until(|| loads.started() == [1, 2, 5, 6]).await;
+    loads.gate(6).notify_one();
+    settled(&host).await;
+    assert_eq!((shown(&host.slow), *host.slow.get()), (State::Ready, 6));
+    assert_eq!(loads.dropped(), [1, 3, 4, 2, 5, 6]);
+}
+
+/// What a run does with the output in place of a load.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum InPlaceOfALoad {
+    EmitsAValue,
+    EndsWithoutAnEmit,
+}
+
+/// A load is let land before a newer run's load alone: a value that is there drops both at once, and so does a run that
+/// ends without emitting the output (spec §3.7).
+#[lithia::test]
+async fn a_value_or_a_run_without_an_emit_drops_the_load_let_land_and_the_one_that_waits() {
+    for (act, lands) in [(InPlaceOfALoad::EmitsAValue, 9), (InPlaceOfALoad::EndsWithoutAnEmit, 0)] {
+        let n: SourceHandle<u32> = node!(1);
+        let loads: Arc<LoadsByInput> = Arc::default();
+        let host = node!(|n| (slow: u32, seen: u32) {
+            emit { seen: *n.get() };
+            if *n.get() <= 3 {
+                emit { slow: loads.load(*n.get()) };
+            } else if *act == InPlaceOfALoad::EmitsAValue {
+                emit { slow: 9 };
+            }
+        });
+        until(|| loads.started() == [1]).await;
+        n.set(2);
+        until(|| loads.started() == [1, 2]).await;
+        n.set(3);
+        until(|| *host.seen.get() == 3).await;
+        until(|| shown(&host.slow) == State::Pending).await;
+        n.set(4);
+        until(|| loads.dropped().len() == 3).await;
+        settled(&host).await;
+        assert_eq!((shown(&host.slow), *host.slow.get()), (State::Ready, lands), "{act:?}");
+        assert_eq!(loads.started(), [1, 2], "the one that waited never starts: {act:?}");
+    }
+}
+
+/// A body that goes on for good hands its loads over all the same: a rerun waits for none of them (spec §7.3 item 4).
+#[lithia::test]
+async fn a_body_that_never_ends_is_superseded_while_its_loads_are_under_way() {
+    let n: SourceHandle<u32> = node!(1);
+    let loads: Arc<LoadsByInput> = Arc::default();
+    let runs: Arc<Mutex<Vec<u32>>> = Arc::default();
+    let host = node!(async |n| (first: u32, beats: u32) {
+        let n: u32 = *n.get();
+        runs.lock().unwrap().push(n);
+        emit { first: loads.load(n) };
+        for beat in 0u32.. {
+            tokio::task::yield_now().await;
+            emit { beats: beat };
+        }
+    });
+    let ran = || runs.lock().unwrap().clone();
+    until(|| loads.started() == [1]).await;
+    n.set(2);
+    until(|| loads.started() == [1, 2]).await;
+    n.set(3);
+    until(|| ran() == [1, 2, 3]).await;
+    assert_eq!(*host.first.get(), 0);
+    loads.gate(2).notify_one();
+    until(|| *host.first.get() == 2).await;
+    loads.gate(3).notify_one();
+    until(|| *host.first.get() == 3).await;
+}
+
+/// A body that panics fails all it feeds, whatever had landed, and drops the loads it handed over (spec §9.1).
+#[lithia::test]
+async fn a_panic_of_the_body_fails_every_output_and_drops_its_loads() {
+    let gate: Arc<Notify> = Arc::new(Notify::new());
+    let loads: Arc<LoadsByInput> = Arc::default();
+    let n: SourceHandle<u32> = node!(1);
+    let host = node!(async |n| (landed: u32, awaited: u32, plain: u32) {
+        let n: u32 = *n.get();
+        emit { landed: async { 5 }, awaited: loads.load(n), plain: 6 };
+        gate.notified().await;
+        assert!(n != 1, "one");
+        7u32
+    });
+    until(|| *host.landed.get() == 5 && loads.started() == [1]).await;
+    until(|| (shown(&host.landed), shown(&host.plain)) == (State::Ready, State::Ready)).await;
+    gate.notify_one();
+    until(|| loads.dropped() == [1]).await;
+    settled(&host).await;
+    let states = || [&host.landed, &host.awaited, &host.plain].map(shown);
+    assert_eq!((*host.node.state().get(), states()), (State::Failed, [State::Failed; 3]));
+    assert_eq!((*host.landed.get(), *host.plain.get()), (5, 6), "with the values they had");
+    gate.notify_one();
+    loads.gate(2).notify_one();
+    n.set(2);
+    until(|| *host.node.get() == 7 && *host.awaited.get() == 2).await;
+    settled(&host).await;
+    assert_eq!((*host.node.state().get(), states()), (State::Ready, [State::Ready; 3]));
+}
+
+/// A load whose code panics.
+async fn failing() -> u32 {
+    if std::hint::black_box(true) { panic!("alone") } else { 1 }
+}
+
+/// Parents that fail a node fail its outputs with it, and each comes back with it: restored, where what the last run gave
+/// still matches its inputs (spec §9.2).
+#[lithia::test]
+async fn outputs_fail_with_their_node_by_its_parents_and_are_restored_with_it() {
+    let parent: SourceHandle<u32> = node!(1);
+    let runs: Arc<AtomicU32> = Arc::default();
+    let host = node!(|parent| (loaded: u32, plain: u32) {
+        runs.fetch_add(1, Ordering::SeqCst);
+        emit { loaded: doubled(*parent.get()), plain: *parent.get() };
+        5u32
+    }, { resilience: NONE });
+    let shown_by_all = || [*host.node.state().get(), shown(&host.loaded), shown(&host.plain)];
+    settled(&host).await;
+    until(|| shown_by_all() == [State::Ready; 3]).await;
+    parent.load(failing());
+    until(|| shown_by_all() == [State::Failed; 3]).await;
+    parent.set(1);
+    until(|| shown_by_all() == [State::Ready; 3]).await;
+    settled(&host).await;
+    assert_eq!((*host.node.get(), *host.loaded.get(), *host.plain.get()), (5, 2, 1));
+    assert_eq!(runs.load(Ordering::SeqCst), 1, "nothing changed, so nothing reran");
+}
+
+/// A load that failed gave its node, or an output, no value of the inputs it ran on, so the node reruns once the parents
+/// that failed it since recover, as one that panicked does (spec §9.2).
+#[lithia::test]
+async fn an_output_whose_load_had_failed_loads_again_once_the_parents_that_failed_its_node_recover() {
+    for of_an_output in [false, true] {
+        let parent: SourceHandle<u32> = node!(1);
+        let fails: Arc<AtomicBool> = Arc::new(AtomicBool::new(true));
+        let runs: Arc<AtomicU32> = Arc::default();
+        let host = node!(|parent| (out: u32) {
+            let run: u32 = runs.fetch_add(1, Ordering::SeqCst) + 1;
+            let (fails, input): (bool, u32) = (fails.load(Ordering::SeqCst), *parent.get());
+            let load = async move { if fails { failing().await } else { input * 10 + run } };
+            let load: Pin<Box<dyn Future<Output = u32> + Send>> = Box::pin(load);
+            let value: Pin<Box<dyn Future<Output = u32> + Send>> = Box::pin(ready(0));
+            if *of_an_output { emit { out: load, node: value } } else { emit { out: value, node: load } }
+        }, { resilience: NONE });
+        let shown_by_both = || [*host.node.state().get(), shown(&host.out)];
+        let alone: [State; 2] =
+            if of_an_output { [State::Ready, State::Failed] } else { [State::Failed, State::Ready] };
+        until(|| shown_by_both() == alone).await;
+        settled(&host).await;
+        fails.store(false, Ordering::SeqCst);
+        parent.load(failing());
+        until(|| shown_by_both() == [State::Failed; 2]).await;
+        parent.set(1);
+        until(|| shown_by_both() == [State::Ready; 2]).await;
+        settled(&host).await;
+        assert_eq!((*host.node.get(), *host.out.get()), if of_an_output { (0, 12) } else { (12, 0) });
+        assert_eq!(runs.load(Ordering::SeqCst), 2);
+    }
+}
+
+/// A run that a failing parent stops leaves what it had emitted to an output, but is no last run: the node runs again
+/// once the parent recovers, for the values that run never gave (spec §9.2).
+#[lithia::test]
+async fn a_node_reruns_for_its_outputs_if_its_parents_failure_stopped_a_run_that_had_emitted_one() {
+    let (n, input): (SourceHandle<u32>, SourceHandle<u32>) = (node!(0), node!(1));
+    // Fails at 1, and recovers to an equal value.
+    let parent: DerivedHandle<u32> = node!(|n| {
+        assert!(*n.get() != 1, "refused");
+        0
+    });
+    let gate: Arc<Notify> = Arc::new(Notify::new());
+    let host = node!(async |input, parent| (early: u32, late: u32) {
+        let value: u32 = *input.get() + *parent.get();
+        emit { early: value };
+        gate.notified().await;
+        emit { late: value };
+        value
+    }, { resilience: NONE });
+    let values = || (*host.early.get(), *host.late.get(), *host.node.get());
+    gate.notify_one();
+    until(|| values() == (1, 1, 1)).await;
+    settled(&host).await;
+    input.set(2);
+    until(|| *host.early.get() == 2).await;
+    n.set(1); // stops the run
+    until(|| *host.node.state().get() == State::Failed).await;
+    settled(&host).await;
+    assert_eq!((shown(&host.early), shown(&host.late)), (State::Failed, State::Failed));
+    n.set(2);
+    gate.notify_one();
+    until(|| *host.node.state().get() == State::Ready).await;
+    settled(&host).await;
+    assert_eq!(values(), (2, 2, 2));
+}
+
+/// Parents that fail a node drop what it awaits, as they stop its run: it reruns once they recover, so the value comes
+/// after all (spec §9.2).
+#[lithia::test]
+async fn a_node_whose_parents_failed_it_loads_again_once_they_recover() {
+    let parent: SourceHandle<u32> = node!(1);
+    let loads: Arc<LoadsByInput> = Arc::default();
+    let host = node!(|parent| (slow: u32) { emit { slow: loads.load(*parent.get()) } }, { resilience: NONE });
+    until(|| loads.started() == [1]).await;
+    parent.load(async { if std::hint::black_box(true) { panic!("the parent") } else { 1 } });
+    until(|| loads.dropped() == [1]).await;
+    settled(&host).await;
+    assert_eq!(shown(&host.slow), State::Failed);
+    parent.set(1);
+    until(|| loads.started() == [1, 1]).await;
+    loads.gate(1).notify_one();
+    settled(&host).await;
+    assert_eq!((shown(&host.slow), *host.slow.get()), (State::Ready, 1));
+}
+
+/// A load carries the writers of the chain it was emitted on: a loop through one is cut, as when the body waits for the
+/// value itself (spec §7.4).
+#[lithia::test]
+async fn a_loop_through_an_emitted_load_is_cut_as_one_through_an_await() {
+    for load in [false, true] {
+        let a: SourceHandle<u32> = node!(1);
+        let runs: Arc<AtomicU32> = Arc::default();
+        let next: DerivedHandle<u32> = if load {
+            node!(|a| {
+                emit { node: doubled(*a.get()) };
+            })
+        } else {
+            node!(async |a| {
+                emit { node: doubled(*a.get()).await };
+            })
+        };
+        let to_a: Setter<u32> = a.setter();
+        let writer: DerivedHandle<()> = node!(|next| {
+            // Not the test's end: a loop that goes on is stopped here.
+            assert!(runs.fetch_add(1, Ordering::SeqCst) < 50, "the loop goes on");
+            to_a.set(*next.get() + 1);
+        });
+        settled(&next).await;
+        settled(&writer).await;
+        a.set(10);
+        settled(&next).await;
+        settled(&writer).await;
+        assert_eq!((*next.get(), *writer.node.state().get()), (2 * *a.get(), State::Ready));
+    }
+}
+
+/// So is one through a load that waited for another, first polled in the window that one lands in: what it gives comes
+/// on its own chain too, whose writer is cut (spec §7.4).
+#[lithia::test]
+async fn a_loop_through_a_load_that_waited_is_cut_as_any_other() {
+    let (a, starts): (SourceHandle<u32>, SourceHandle<bool>) = (node!(1), node!(false));
+    let loads: Arc<LoadsByInput> = Arc::default();
+    let inputs: Arc<Mutex<Vec<u32>>> = Arc::default();
+    let next: DerivedHandle<u32> = node!(|a| {
+        let input: u32 = *a.get();
+        inputs.lock().unwrap().push(input);
+        let loads: Arc<LoadsByInput> = loads.clone();
+        emit { node: async move { if input < 3 { loads.load(input).await } else { input } } };
+    });
+    let to_a: Setter<u32> = a.setter();
+    let writer: DerivedHandle<()> = node!(|starts, next| {
+        let next: u32 = *next.get();
+        if *starts.get() {
+            to_a.set(next.max(2) + 1);
+        }
+    });
+    // The second run's load takes over from the first's; the one the writer brings about waits for it.
+    until(|| loads.started() == [1]).await;
+    a.set(2);
+    until(|| loads.started() == [1, 2]).await;
+    starts.set(true);
+    until(|| *inputs.lock().unwrap() == [1, 2, 3]).await;
+    loads.gate(2).notify_one();
+    until(|| *next.get() >= 3).await;
+    settled(&next).await;
+    settled(&writer).await;
+    assert_eq!((inputs.lock().unwrap().as_slice(), *next.get(), *a.get()), ([1, 2, 3, 4].as_slice(), 4, 4));
+}
+
+/// `init` is what a node shows until its first value: taken where a block's value may come later, which its emits' types
+/// and paths say (spec §3.2, §3.7 rule 5).
+#[lithia::test]
+async fn a_block_takes_init_where_its_value_may_come_later() {
+    let (open, slow) = gated(4);
+    let awaited: SourceHandle<u32> = node!({ emit { node: slow } }, { init: 7 });
+    assert_eq!((state(&awaited), *awaited.get()), (State::Pending, 7));
+    open.notify_one();
+    until(|| (state(&awaited), *awaited.get()) == (State::Ready, 4)).await;
+    for emits in [false, true] {
+        let some_paths: SourceHandle<u32> = node!({ if emits { emit { node: 1 } } }, { init: 7 });
+        assert_eq!((state(&some_paths), *some_paths.get()), (State::Ready, if emits { 1 } else { 7 }));
+    }
+    let (open, slow) = gated(4);
+    let returned = node!((there: u32) { emit { there: 1 }; slow }, { init: 7 });
+    assert_eq!((*returned.node.state().get(), *returned.node.get()), (State::Pending, 7));
+    open.notify_one();
+    until(|| *returned.node.get() == 4).await;
+}
+
+/// Two loads that wait for each other, holding their threads: whether each found the other under way.
+#[derive(Default)]
+struct Meeting {
+    there: Mutex<u32>,
+    came: std::sync::Condvar,
+}
+
+impl Meeting {
+    /// Comes to the meeting, and waits until another has too; whether one did.
+    fn both_come(&self) -> bool {
+        let mut there: std::sync::MutexGuard<'_, u32> = self.there.lock().unwrap();
+        *there += 1;
+        self.came.notify_all();
+        let patience: Duration = Duration::from_secs(20);
+        let (there, _) = self.came.wait_timeout_while(there, patience, |there: &mut u32| *there < 2).unwrap();
+        *there == 2
+    }
+}
+
+/// Two loads of one emit, each in a task of its own: polled at once by two workers.
+#[lithia::test(tokio::test(flavor = "multi_thread", worker_threads = 2))]
+async fn the_loads_of_one_emit_run_in_parallel() {
+    let left: Arc<Meeting> = Arc::default();
+    let right: Arc<Meeting> = left.clone();
+    let host = node!((left: bool, right: bool) {
+        emit { left: async move { left.both_come() }, right: async move { right.both_come() } }
+    });
+    settled(&host).await;
+    assert_eq!((*host.left.get(), *host.right.get()), (true, true));
+}
+
+/// Two loads of one name handed over in one poll: the later is the latest write, and the earlier, which never started,
+/// goes with its future (spec §3.6).
+#[lithia::test]
+async fn of_two_loads_of_a_name_in_one_poll_the_later_lands() {
+    let a: SourceHandle<u32> = node!(1);
+    let derived: DerivedHandle<u32> = node!(|a| {
+        emit { node: doubled(*a.get()) };
+        emit { node: doubled(*a.get() + 1) };
+    });
+    let output = node!(|a| (x: u32) {
+        emit { x: doubled(*a.get()) };
+        emit { x: doubled(*a.get() + 1) };
+    });
+    let suspended = node!(async |a| (x: u32) {
+        emit { x: doubled(*a.get()) };
+        emit { x: doubled(*a.get() + 1) };
+        tokio::task::yield_now().await;
+    });
+    let block = node!((x: u32) {
+        emit { x: doubled(1) };
+        emit { x: doubled(2) };
+        tokio::task::yield_now().await;
+    });
+    settled(&a).await;
+    settled(&block.x).await;
+    assert_eq!((*derived.get(), *output.x.get(), *suspended.x.get(), *block.x.get()), (4, 4, 4, 4));
+    a.set(5);
+    settled(&a).await;
+    assert_eq!((*derived.get(), *output.x.get(), *suspended.x.get()), (12, 12, 12));
+}
+
+/// What a block handed over in the call that made its node is replaced by a load from outside before the block's run
+/// starts (spec §3.7 rule 4).
+#[lithia::test]
+async fn a_load_from_outside_drops_one_of_a_block_whose_run_has_not_started() {
+    let page = node!((x: u32, y: u32) { emit { x: doubled(1), y: doubled(2) } });
+    page.x.load(doubled(5));
+    settled(&page.x).await;
+    settled(&page.y).await;
+    assert_eq!((*page.x.get(), *page.y.get()), (10, 4));
+}
+
+/// Whatever moment of a run's end the next input comes at, no step waits for itself and the last input's load lands.
+#[lithia::test(tokio::test(flavor = "multi_thread", worker_threads = 2))]
+async fn a_load_whose_input_keeps_changing_lands_the_last() {
+    let a: SourceHandle<u32> = node!(0);
+    let b: DerivedHandle<u32> = node!(|a| { emit { node: doubled(*a.get()) } });
+    for n in 1..=2_000 {
+        a.set(n);
+        tokio::task::yield_now().await;
+    }
+    settled(&a).await;
+    assert_eq!((*b.get(), shown(&b)), (4_000, State::Ready));
+}
+
+/// A load is a run of the node it is for: what its own code emits to that node is an item of it, as an async body's emit
+/// is, and it goes on (spec §3.6).
+#[lithia::test]
+async fn what_a_loads_own_code_emits_to_its_node_does_not_drop_it() {
+    let a: SourceHandle<u32> = node!(1);
+    let gate: Arc<Notify> = Arc::new(Notify::new());
+    let opens: Arc<Notify> = gate.clone();
+    let returned: DerivedHandle<u32> = node!(|a| {
+        let (n, gate): (u32, Arc<Notify>) = (*a.get(), gate.clone());
+        async move {
+            emit { node: n };
+            gate.notified().await;
+            n + 5
+        }
+    });
+    until(|| (*returned.get(), shown(&returned)) == (1, State::Ready)).await; // an item, as the load goes on
+    opens.notify_one();
+    until(|| *returned.get() == 6).await;
+
+    // An output's, one that ends without a value, and one that hands its node another load.
+    let page = node!((x: u32, y: u32, z: u32) {
+        emit {
+            x: async move {
+                emit { x: 1 };
+                tokio::task::yield_now().await;
+                emit { x: 2 };
+                tokio::task::yield_now().await;
+                3u32
+            },
+            y: async move {
+                emit { y: doubled(4) };
+                tokio::task::yield_now().await;
+                tokio::task::yield_now().await;
+                tokio::task::yield_now().await;
+                9u32
+            }
+        };
+        emit { z: 1u32 }
+    });
+    settled(&page.x).await;
+    settled(&page.y).await;
+    assert_eq!((*page.x.get(), *page.y.get(), *page.z.get()), (3, 9, 1));
+    let handed: SourceHandle<u32> = node!({
+        async move {
+            emit { node: doubled(1) };
+            tokio::task::yield_now().await;
+            emit { node: doubled(2) };
+        }
+    });
+    settled(&handed).await;
+    assert_eq!((*handed.get(), state(&handed)), (4, State::Ready));
+}
+
+/// The body's own later emit replaces a load, whatever that load's code emitted before (spec §3.6).
+#[lithia::test]
+async fn a_later_emit_of_the_body_drops_a_load_that_has_emitted() {
+    let dropped: Arc<AtomicU32> = Arc::default();
+    let notes: Arc<AtomicU32> = dropped.clone();
+    let gate: Arc<Notify> = Arc::new(Notify::new());
+    let opens: Arc<Notify> = gate.clone();
+    let page = node!((x: u32) {
+        let held: CountsDrop = CountsDrop(notes.clone());
+        emit { x: async move {
+            let _held: CountsDrop = held;
+            emit { x: 1 };
+            pending::<u32>().await
+        } };
+        gate.notified().await;
+        emit { x: 7 };
+    });
+    until(|| *page.x.get() == 1).await;
+    assert_eq!(dropped.load(Ordering::SeqCst), 0);
+    opens.notify_one();
+    until(|| dropped.load(Ordering::SeqCst) == 1).await;
+    assert_eq!((*page.x.get(), state(&page.x)), (7, State::Ready));
+}
+
+/// A load whose code emits for as long as it runs is let land no longer than an async body is: once it has emitted, the
+/// next run's load takes its place (spec §7.3 item 4).
+#[lithia::test]
+async fn a_load_that_never_ends_gives_way_to_the_next_runs_once_it_has_emitted() {
+    let a: SourceHandle<u32> = node!(0);
+    let b: DerivedHandle<u32> = node!(|a| {
+        let n: u32 = *a.get();
+        async move {
+            loop {
+                tokio::task::yield_now().await;
+                emit { node: n };
+            }
+        }
+    });
+    for n in 1..=5 {
+        a.set(n);
+        lithia::flush().await;
+    }
+    until(|| (*b.get(), shown(&b)) == (5, State::Ready)).await;
+}
+
+/// A load handed over by another's code, after the body has ended, shows `Pending` as any does (spec §3.7 rule 5).
+#[lithia::test]
+async fn a_load_handed_over_by_a_loads_code_shows_pending() {
+    let gate: Arc<Notify> = Arc::new(Notify::new());
+    let opens: Arc<Notify> = gate.clone();
+    let page = node!((x: u32) {
+        emit { x: 1 };
+        emit { node: async move {
+            tokio::task::yield_now().await;
+            emit { x: async move { gate.notified().await; 2u32 } };
+            5u32
+        } }
+    });
+    until(|| *page.node.get() == 5).await;
+    until(|| (*page.x.get(), state(&page.x)) == (1, State::Pending)).await;
+    opens.notify_one();
+    until(|| (*page.x.get(), state(&page.x)) == (2, State::Ready)).await;
+}
+
+/// A node a load's code creates is the run's that handed the load over, while no newer run has started; once one has, a
+/// handle alone holds it, as a node whose creator was disposed (spec §10.1, Generations).
+#[lithia::test]
+async fn what_a_load_creates_once_a_newer_run_has_started_belongs_to_no_run() {
+    let (a, probe): (SourceHandle<usize>, SourceHandle<u32>) = (node!(1), node!(0));
+    let hits: Arc<AtomicU32> = Arc::default();
+    let counts: Arc<AtomicU32> = hits.clone();
+    let gates: Arc<[Notify; 4]> = Arc::default();
+    let opens: Arc<[Notify; 4]> = gates.clone();
+    let b: DerivedHandle<usize> = node!(|a| {
+        let (n, gates, counts): (usize, Arc<[Notify; 4]>, Arc<AtomicU32>) = (*a.get(), gates.clone(), counts.clone());
+        let probe: SourceHandle<u32> = probe.clone();
+        emit {
+            node: async move {
+                gates[n].notified().await;
+                node!(|probe| {
+                    let _: u32 = *probe.get();
+                    counts.fetch_add(1, Ordering::SeqCst);
+                });
+                n
+            },
+        };
+    });
+    lithia::flush().await;
+    // The second run's load is let land, as it took over from the first's; the third's waits for it.
+    for n in [2, 3] {
+        a.set(n);
+        lithia::flush().await;
+    }
+    opens[2].notify_one();
+    until(|| *b.get() == 2).await;
+    probe.set(1);
+    settled(&probe).await;
+    assert_eq!(hits.load(Ordering::SeqCst), 0, "created for a run that is over");
+    opens[3].notify_one();
+    until(|| *b.get() == 3).await;
+    settled(&a).await;
+    assert_eq!(hits.load(Ordering::SeqCst), 1, "the last run's");
+    probe.set(2);
+    settled(&probe).await;
+    assert_eq!(hits.load(Ordering::SeqCst), 2);
+}
+
+/// What each run of a reader saw.
+type Seen<T> = Arc<Mutex<Vec<T>>>;
+
+/// A load's first poll belongs to the poll that hands it over: a value that is there at once reaches the node's children
+/// with the items beside it, in one run, whichever poll of the body it is (spec §3.6, §7.3 item 2).
+#[lithia::test]
+async fn a_value_there_at_once_lands_with_the_items_beside_it() {
+    let n: SourceHandle<u32> = node!(1);
+    let at_once = node!(|n| (a: u32, b: u32) { emit { a: ready(*n.get()), b: *n.get() } });
+    let later = node!(async |n| (a: u32, b: u32) {
+        let n: u32 = *n.get();
+        emit { b: 10 * n };
+        tokio::task::yield_now().await;
+        emit { a: ready(n), b: n };
+        tokio::task::yield_now().await;
+    });
+    let first: Seen<(u32, u32)> = Arc::default();
+    let second: Seen<(u32, u32)> = Arc::default();
+    let _first: DerivedHandle<()> =
+        node!(|at_once.a as a, at_once.b as b| first.lock().unwrap().push((*a.get(), *b.get())));
+    let _second: DerivedHandle<()> =
+        node!(|later.a as a, later.b as b| second.lock().unwrap().push((*a.get(), *b.get())));
+    settled(&n).await;
+    n.set(2);
+    settled(&n).await;
+    assert_eq!(*first.lock().unwrap(), [(1, 1), (2, 2)]);
+    assert_eq!(*second.lock().unwrap(), [(0, 10), (1, 1), (1, 20), (2, 2)]);
+}
+
+/// `node!(value)` is `node!({ emit { node: value } })`, and a value that is there at once is no state of its node on the
+/// way: neither shows `Pending` (spec §7.6).
+#[lithia::test]
+async fn a_value_there_at_once_shows_no_pending() {
+    let n: SourceHandle<u32> = node!(1);
+    let host = node!(|n| (a: u32) { emit { a: ready(*n.get()) } });
+    let states: Seen<State> = Arc::default();
+    let _state: DerivedHandle<()> = node!(|host.a.node.state() as state| states.lock().unwrap().push(*state.get()));
+    settled(&n).await;
+    for value in 2..=4 {
+        n.set(value);
+        settled(&n).await;
+    }
+    assert_eq!((*host.a.get(), &states.lock().unwrap()[..]), (4, &[State::Ready][..]));
+}
+
+/// `flush` waits for the first poll of what a node awaits, never for its value (spec §3.6).
+#[lithia::test]
+async fn a_flush_waits_for_the_first_poll_of_a_load_and_not_for_its_value() {
+    let short: SourceHandle<u32> = node!(ready(4));
+    let block: SourceHandle<u32> = node!({ emit { node: ready(4) } });
+    let polled: Arc<AtomicU32> = Arc::default();
+    let polls: Arc<AtomicU32> = polled.clone();
+    let never: SourceHandle<u32> = node!({
+        emit {
+            node: async move {
+                polls.fetch_add(1, Ordering::SeqCst);
+                pending().await
+            },
+        }
+    });
+    let seen: Seen<(u32, State)> = Arc::default();
+    let _reader: DerivedHandle<()> =
+        node!(|block, never.node.state() as state| seen.lock().unwrap().push((*block.get(), *state.get())));
+    lithia::flush().await;
+    assert_eq!((*short.get(), *block.get()), (4, 4));
+    assert_eq!((polled.load(Ordering::SeqCst), state(&never)), (1, State::Pending));
+    assert_eq!(*seen.lock().unwrap(), [(4, State::Pending)]);
+}
+
+/// A load that waits for the one let land holds up no window: `flush` returns with both under way (spec §7.3 item 4).
+#[lithia::test]
+async fn a_load_that_waits_for_another_holds_up_no_flush() {
+    let n: SourceHandle<usize> = node!(0);
+    let gates: Arc<Vec<Notify>> = Arc::new((0..3).map(|_: u32| Notify::new()).collect());
+    let opens: Arc<Vec<Notify>> = gates.clone();
+    let last: DerivedHandle<usize> = node!(|n| {
+        let (n, gates): (usize, Arc<Vec<Notify>>) = (*n.get(), Arc::clone(gates));
+        emit {
+            node: async move {
+                gates[n].notified().await;
+                n
+            },
+        };
+    });
+    lithia::flush().await;
+    for value in 1..=2 {
+        n.set(value);
+        lithia::flush().await;
+    }
+    assert_eq!((*last.get(), *last.node.state().get()), (0, State::Pending));
+    opens[2].notify_one();
+    opens[1].notify_one();
+    until(|| (*last.get(), *last.node.state().get()) == (2, State::Ready)).await;
+}
+
+/// `load` of a value that is there at once is `set`: it has landed as the call returns, in the caller's batch (spec §3.3).
+#[lithia::test]
+async fn a_load_of_a_value_there_at_once_is_a_set() {
+    let (a, b): (SourceHandle<u32>, SourceHandle<u32>) = (node!(1), node!(1));
+    let seen: Seen<(u32, u32, State)> = Arc::default();
+    let _reader: DerivedHandle<()> = node!(|a, b, a.node.state() as state| {
+        seen.lock().unwrap().push((*a.get(), *b.get(), *state.get()));
+    });
+    lithia::flush().await;
+    a.load(ready(2));
+    assert_eq!((*a.get(), state(&a)), (2, State::Ready));
+    b.set(2);
+    lithia::flush().await;
+    let probe: SourceHandle<u32> = b.clone();
+    a.load(async move {
+        probe.set(3);
+        3
+    });
+    lithia::flush().await;
+    assert_eq!(*seen.lock().unwrap(), [(1, 1, State::Ready), (2, 2, State::Ready), (3, 3, State::Ready)]);
+}
+
+/// A rerun that drops a load, polled or not, lets go of what waits for its first poll.
+#[lithia::test]
+async fn a_load_dropped_before_its_first_poll_holds_up_nothing() {
+    let n: SourceHandle<u32> = node!(1);
+    let host = node!(|n| (a: u32) { emit { a: ready(*n.get()) } });
+    let seen: Seen<u32> = Arc::default();
+    let _reader: DerivedHandle<()> = node!(|host.a as a| seen.lock().unwrap().push(*a.get()));
+    lithia::flush().await;
+    for value in 2..=20 {
+        n.set(value);
+        for _ in 0..value % 5 {
+            tokio::task::yield_now().await;
+        }
+        n.set(100 * value);
+    }
+    settled(&n).await;
+    assert_eq!((*host.a.get(), seen.lock().unwrap().last().copied()), (2000, Some(2000)));
+}
+
+/// A write that drops the load a block awaits stops the block, and releases what the load's code created with it (spec
+/// §8, §10.1).
+#[lithia::test]
+async fn a_write_that_drops_a_blocks_load_releases_what_its_code_created() {
+    let base: usize = lithia::testing::live_nodes().await;
+    let block: SourceHandle<u32> = node!({
+        emit {
+            node: async {
+                node!(1u32); // held by the block's run
+                pending::<u32>().await
+            },
+        };
+    });
+    lithia::flush().await;
+    assert_eq!(lithia::testing::live_nodes().await, base + 2);
+    block.set(5);
+    assert_eq!((*block.get(), lithia::testing::live_nodes().await), (5, base + 1));
+    block.load(ready(6));
+    assert_eq!((*block.get(), lithia::testing::live_nodes().await), (6, base + 1));
+}
+
+/// A block dropped while its value is first awaited had not got its first run under way, whichever way it says so.
+#[lithia::test]
+async fn a_block_dropped_while_its_value_is_first_awaited_warns() {
+    let _ = lithia_test::events(); // collect from the start
+    let line: u32 = line!() + 1;
+    let block: SourceHandle<u32> = node!({ emit { node: pending::<u32>() } });
+    lithia::flush().await;
+    drop(block);
+    assert!(lithia_test::warned(file!(), "freed before its first run", line, Duration::from_secs(2)).await);
+}

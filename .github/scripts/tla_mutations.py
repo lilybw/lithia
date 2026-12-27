@@ -15,8 +15,7 @@ at a time, and reports how many the tier catches; `--minutes` stops TLC after M.
 that should be caught is not caught by its own model. The jar is TLA_TOOLS, else target/tla2tools.jar,
 fetched if missing; TLC runs with one worker.
 
-A1-A7 are the AsyncBlock table, E1-E29 the table of OutputLoads, LoadProgress and LoadCycle, and S91-S95 the
-waiting-input table.
+A1-A7 are the AsyncBlock table and E1-E29 the table of OutputLoads, LoadProgress and LoadCycle.
 
 IDs follow the tables: S1-S22 the 2026-12-01 table of Scheduling (which supersedes the two before
 it; no S9: the yield it undid is gone), S23-S31 the OneEnd and CutOff table, S32-S36 the absorbed-change table, S37-S45 the sub-node
@@ -24,7 +23,8 @@ tables, L1-L9 the three tables of Lifetimes, S46-S59 and L10-L20 the tables of r
 none of those names (no S56: it duplicated S42), S60-S63 the outputs table, S64-S70 the ParentFilter
 table, S71 the self-reflow table, S72 the seed-hold table, S73 the stamped-apart table, S74-S81 the
 flicker-suppression table, L21-L22 the TrustStarts table, L23-L31 the counted-support table (no L24 or
-L25: the fall's help they undid is gone), L32-L35 the cascade mark's and S82-S86 the emitters table.
+L25: the fall's help they undid is gone), L32-L35 the cascade mark's, S82-S86 the emitters table,
+S90-S92 the stopped-runs table and S93-S100 the waiting-input table.
 """
 
 from __future__ import annotations
@@ -297,24 +297,24 @@ MUTATIONS: list[SpecMutation] = [
     ),
     SpecMutation(
         "S38", "The same, but no change at all reaches a sub-node reader", "Scheduling.tla",
-        r"IF ~brings /\ nw <= ranAt[c] THEN 0 ELSE Min(nw, ca)", r"IF TRUE THEN 0 ELSE Min(nw, ca)",
+        r"IF ~brings /\ nw <= RanAt(c) THEN 0 ELSE Min(nw, ca)", r"IF TRUE THEN 0 ELSE Min(nw, ca)",
         "MCSubNodesDerived", "AbsorbedReleased",
     ),
     SpecMutation(
         "S39", "The same", "Scheduling.tla",
-        r"IF ~brings /\ nw <= ranAt[c] THEN 0 ELSE Min(nw, ca)", r"IF TRUE THEN 0 ELSE Min(nw, ca)",
+        r"IF ~brings /\ nw <= RanAt(c) THEN 0 ELSE Min(nw, ca)", r"IF TRUE THEN 0 ELSE Min(nw, ca)",
         "MCSubNodes", "AbsorbedReleased",
     ),
     SpecMutation(
         "S40", "Recovery compares the stamps of the sub-nodes read", "Scheduling.tla",
-        r"force == s.bp /\ \E q \in Parents[n] : SeenVer(n, q) > ranAt[n]",
-        r"force == s.bp /\ \E q \in Parents[n] : version[q] > ranAt[n]",
+        r"force == s.bp /\ (s.st \/ \E q \in Parents[n] : SeenVer(n, q) > ranAt[n])",
+        r"force == s.bp /\ (s.st \/ \E q \in Parents[n] : version[q] > ranAt[n])",
         "MCSubNodesRecover", "SubNodesPrecise",
     ),
     SpecMutation(
         "S41", "A release hands none only if the read sub-nodes' change is older than its own, as well as seen",
         "Scheduling.tla",
-        r"IF ~brings /\ nw <= ranAt[c] THEN 0", r"IF nw <= ranAt[c] THEN 0",
+        r"IF ~brings /\ nw <= RanAt(c) THEN 0", r"IF nw <= RanAt(c) THEN 0",
         "MCSubNodesAsync", "AbsorbedReleased",
     ),
     SpecMutation(
@@ -633,6 +633,65 @@ MUTATIONS: list[SpecMutation] = [
         "S89", "A run superseded in its first poll shows nothing as that suspends", "Scheduling.tla",
         r'IF r.on /\ ~r.restart /\ ~r.cx /\ loc[p].out = "susp" THEN', r'IF r.on /\ loc[p].out = "susp" THEN',
         "MCFlickerPassing", "PassingShowsNothing",
+    ),
+    SpecMutation(
+        "S90", "A run a parent's failure stops is no last run of its node", "Scheduling.tla",
+        r"force == s.bp /\ (s.st \/ \E q \in Parents[n] : SeenVer(n, q) > ranAt[n])",
+        r"force == s.bp /\ \E q \in Parents[n] : SeenVer(n, q) > ranAt[n]",
+        "MCRecoverStopped", "StoppedRunsRerun",
+    ),
+    SpecMutation(
+        "S91", "A reflow or a forced rerun a parent's failure prevents is owed", "Scheduling.tla",
+        r"!.st = @ \/ s.run.on \/ Outlasts(en) \/", r"!.st = @ \/ s.run.on \/",
+        "MCRecoverPrevented", "ReflowRan",
+    ),
+    SpecMutation(
+        "S92", "So is one a start prevents", "Scheduling.tla",
+        r"\/ \E e \in take : Outlasts(s.ent[e]))", r"\/ FALSE)",
+        "MCRecoverPrevented", "ReflowRan",
+    ),
+    # Scheduling: input that waits for a run which has released (WaitingSettles, spec 7.2, 7.3 item 4).
+    SpecMutation(
+        "S93", "Input that waits for a run which has released settles its window", "Scheduling.tla",
+        r"Waits(n, en, r) == /\ WaitingSettles",
+        r"Waits(n, en, r) == /\ FALSE",
+        "MCWaitingReflow", "FlushNeverAwaits",
+    ),
+    SpecMutation(
+        "S94", "Input that waited out the poll which released settles with it", "Scheduling.tla",
+        r'r \in {IF WaitingSettles /\ loc[p].out = "susp" THEN', r"r \in {IF FALSE THEN",
+        "MCWaiting", "FlushNeverAwaits",
+    ),
+    SpecMutation(
+        "S95", "Input that settled reruns the node as the run ends", "Scheduling.tla",
+        r"IF run[n].on /\ ~run[n].restart /\ n \notin ghost THEN SetToSeq(run[n].late) ELSE <<>>", r"<<>>",
+        "MCWaitingReflow", "ReflowRan",
+    ),
+    SpecMutation(
+        "S96", "Input that settled reruns the node once a poll of the run that emitted has released", "Scheduling.tla",
+        r"\E L \in {IF ends THEN SetToSeq({x \in s.run.late : ~ReflowOnly(x, n)}) ELSE <<>>},", r"\E L \in {<<>>},",
+        "MCWaitingEmit", "AbsorbedReleased",
+    ),
+    SpecMutation(
+        "S97", "A superseded run hands on the writers of the input that settled while it waited", "Scheduling.tla",
+        r"THEN [r.sv[e] EXCEPT !.wr = @ \cup wr]", r"THEN r.sv[e]",
+        "MCWaitingCycle", "WritersKept",
+    ),
+    SpecMutation(
+        "S98", "Input that settled reruns the node on the chain it came by", "Scheduling.tla",
+        r"[NewEntry(NoWait, l.wr, l.fo) EXCEPT", r"[NewEntry(NoWait, {}, l.fo) EXCEPT",
+        "MCWaitingCycle", "WritersKept",
+    ),
+    SpecMutation(
+        "S99", "Input waits for a run that took over only released windows until its own first poll has released",
+        "Scheduling.tla",
+        r"/\ ~r.fp /\ \A f", r"/\ \A f",
+        "MCWaitingFramed", "FlushWaitsForFirstPolls",
+    ),
+    SpecMutation(
+        "S100", "A change such a run read joins it until then", "Scheduling.tla",
+        r"IF s.run.on THEN s.run.fp \/", r"IF s.run.on THEN",
+        "MCWaitingFramed", "FlushWaitsForFirstPolls",
     ),
     SpecMutation(
         "L10", "A rise walks from its node when support has let go of a node alive", "Lifetimes.tla",
@@ -986,37 +1045,6 @@ MUTATIONS: list[SpecMutation] = [
         r"{writers \cup {i}}",
         "{{}}",
         "MCLoadCycle", "CycleEnds",
-    ),
-    # Scheduling: input that waits for a run which has released (WaitingSettles, spec 7.2, 7.3 item 4).
-    SpecMutation(
-        "S91", "Input that waits for a run which has released settles its window", "Scheduling.tla",
-        r"Waits(n, en, r) == /\ WaitingSettles",
-        r"Waits(n, en, r) == /\ FALSE",
-        "MCWaitingReflow", "FlushNeverAwaits",
-    ),
-    SpecMutation(
-        "S92", "Input that waited out the poll which released settles then", "Scheduling.tla",
-        r'IF loc[p].out # "susp" \/ run[n].cx THEN {} ELSE',
-        "IF TRUE THEN {} ELSE",
-        "MCWaiting", "FlushNeverAwaits",
-    ),
-    SpecMutation(
-        "S93", "Input that settled reruns the node once the body has ended", "Scheduling.tla",
-        'ELSE IF loc[p].out # "susp" THEN r.late',
-        'ELSE IF loc[p].out # "susp" THEN {}',
-        "MCWaitingReflow", "ReflowRan",
-    ),
-    SpecMutation(
-        "S94", "Input that settled reruns the node once the run has emitted, and ends its protection", "Scheduling.tla",
-        "![n].replaced = FALSE, ![n].ended",
-        "![n].ended",
-        "MCWaitingEmit", "NoAnomaly",
-    ),
-    SpecMutation(
-        "S95", "An entry of a run whose body has ended waits for that end, not for another window", "Scheduling.tla",
-        r"/\ ~r.restart /\ ~r.ended",
-        r"/\ ~r.restart",
-        "MCWaitingReflow", "ReflowRan",
     ),
 ]
 

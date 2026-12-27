@@ -22,39 +22,42 @@
     let __lithia_captured : :: lithia :: __private :: Captured = __lithia_cap . finish () ;
     let __lithia_caps = :: std :: sync :: Arc :: new ((n , ) ) ;
     let __lithia_out_node = :: lithia :: __private :: OutputIndex :: < u64 > :: node () ;
-    let __lithia_host = {
-        let __lithia_body = :: lithia :: __private :: as_fn_body (move || {
-            let __lithia_caps = :: std :: sync :: Arc :: clone (& __lithia_caps ) ;
-            :: lithia :: __private :: output :: < u64 , _ > (async move {
-                # [allow (unused_variables , clippy :: shadow_reuse , clippy :: shadow_same , clippy :: shadow_unrelated ) ] let (n , ) = & * __lithia_caps ;
-                let __lithia_run = :: lithia :: __private :: run_of_this_body () ;
+    let __lithia_awaits_0 = :: lithia :: __private :: EmitAwaits :: open () ;
+    let __lithia_body = :: lithia :: __private :: as_fn_body (move || {
+        let __lithia_caps = :: std :: sync :: Arc :: clone (& __lithia_caps ) ;
+        :: lithia :: __private :: output :: < u64 , _ > (async move {
+            # [allow (unused_variables , clippy :: shadow_reuse , clippy :: shadow_same , clippy :: shadow_unrelated ) ] let (n , ) = & * __lithia_caps ;
+            let __lithia_run = :: lithia :: __private :: run_of_this_body () ;
+            {
                 {
-                    :: lithia :: __private :: emit (__lithia_run , [:: lithia :: __private :: emitted (__lithia_out_node , {
-                        let __lithia_typed : u64 = 1 ;
-                        __lithia_typed
-                    } ) ] ) ;
-                } ;
-                {
-                    let __lithia_typed : u64 = u64 :: from (* n . get () ) ;
-                    __lithia_typed
+                    let __lithia_value = :: lithia :: __private :: EmitsValue . __lithia_value (__lithia_out_node , 1 ) ;
+                    __lithia_awaits_0 . __lithia_said_by (& __lithia_value ) ;
+                    :: lithia :: __private :: emit_value (__lithia_run , __lithia_value ) ;
                 }
-            } )
-        } ) ;
-        let __lithia_kind = :: lithia :: __private :: AwaitsReturnedFuture ;
-        let __lithia_end = {
-            # [allow (unused_imports ) ] use :: lithia :: __private :: {
-                ReturnedValueViaAnotherType as _ , ReturnedValueViaItem as _ , ReturnedValueViaNothing as _
             } ;
-            (&& & __lithia_kind . __lithia_returned (& __lithia_body , __lithia_out_node ) ) . __lithia_end ()
+            {
+                # [allow (unused_imports ) ] use :: lithia :: __private :: {
+                    EmittedViaAwait as _ , EmittedViaSameType as _ , EmittedViaValue as _
+                } ;
+                let __lithia_written = u64 :: from (* n . get () ) ;
+                let __lithia_out_node = :: lithia :: __private :: OutputIndex :: < u64 > :: node () ;
+                (&& && & :: lithia :: __private :: EmittedCandidate (& __lithia_written , :: lithia :: __private :: WrittenAsExpression , __lithia_out_node ) ) . __lithia_kind () . __lithia_awaited (__lithia_out_node , __lithia_written ) . await
+            }
+        } )
+    } ) ;
+    let __lithia_kind = :: lithia :: __private :: AwaitsReturnedFuture ;
+    let __lithia_end = {
+        # [allow (unused_imports ) ] use :: lithia :: __private :: {
+            ReturnedValueViaAnotherType as _ , ReturnedValueViaItem as _ , ReturnedValueViaNothing as _
         } ;
-        __lithia_kind . __lithia_derived_emitting (& __LITHIA_SITE , & __lithia_deps , & __lithia_captured , < _ as :: lithia :: __private :: InitDefault > :: __lithia_init () , __lithia_out_node , (__lithia_body , __lithia_end ) , :: lithia :: __private :: Options :: new (:: lithia :: __private :: Policies :: new () ) , | __lithia_p : :: lithia :: __private :: DefaultComparator < _ > | {
-            # [allow (unused_imports ) ] use :: lithia :: __private :: {
-                ImplicitViaEq as _ , ImplicitViaNone as _
-            } ;
-            (&& __lithia_p ) . __lithia_implicit ()
-        } , | __lithia_sync : bool | -> :: std :: vec :: Vec < :: lithia :: __private :: OutputDecl > {
-            :: std :: vec ! []
-        } , )
+        (&& & __lithia_kind . __lithia_returned (& __lithia_body , __lithia_out_node ) ) . __lithia_end ()
     } ;
-    __lithia_host
+    __lithia_kind . __lithia_derived_emitting (& __LITHIA_SITE , & __lithia_deps , & __lithia_captured , < _ as :: lithia :: __private :: InitDefault > :: __lithia_init () , __lithia_out_node , (__lithia_body , __lithia_end ) , :: lithia :: __private :: Options :: new (:: lithia :: __private :: Policies :: new () ) , | __lithia_p : :: lithia :: __private :: DefaultComparator < _ > | {
+        # [allow (unused_imports ) ] use :: lithia :: __private :: {
+            ImplicitViaEq as _ , ImplicitViaNone as _
+        } ;
+        (&& __lithia_p ) . __lithia_implicit ()
+    } , | __lithia_all_there : bool | -> :: std :: vec :: Vec < :: lithia :: __private :: OutputDecl > {
+        :: std :: vec ! []
+    } , )
 }

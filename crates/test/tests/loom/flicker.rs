@@ -202,7 +202,7 @@ fn a_block_failing_while_written_ends_stabilized_as_it_holds() {
             let (block, seen): (SourceHandle<u32>, DerivedHandle<(State, bool)>) = scope.batch(|| {
                 let block: SourceHandle<u32> = node!(async {
                     SuspendOnce(false).await;
-                    100 / std::hint::black_box(0_u32)
+                    emit { node: 100 / std::hint::black_box(0_u32) };
                 });
                 let seen: DerivedHandle<(State, bool)> = node!(
                     |block.node.state() as state, block.node.error() as error| (*state.get(), error.get().is_some()),

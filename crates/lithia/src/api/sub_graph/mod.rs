@@ -342,6 +342,16 @@ impl<K: NodeValue, F: SubNodes> Writable for SubGraph<SourceHandle<K>, F> {
     fn try_set(&self, value: K) -> Result<(), SetError<K>> {
         self.node.inner.try_set(value)
     }
+
+    #[track_caller]
+    fn load(&self, future: impl IntoFuture<Output = K, IntoFuture: Send + 'static>) {
+        self.node.inner.load(future);
+    }
+
+    #[track_caller]
+    fn try_load(&self, future: impl IntoFuture<Output = K, IntoFuture: Send + 'static>) -> Result<(), DisposedError> {
+        self.node.inner.try_load(future)
+    }
 }
 
 // A sub-graph's `setter()` view writes and reflows its host-node as the host's `Setter` does (spec §3.7).
@@ -356,6 +366,16 @@ impl<K: NodeValue, F: Send + Sync> Writable for SubGraph<Setter<K>, F> {
     #[track_caller]
     fn try_set(&self, value: K) -> Result<(), SetError<K>> {
         self.node.inner.try_set(value)
+    }
+
+    #[track_caller]
+    fn load(&self, future: impl IntoFuture<Output = K, IntoFuture: Send + 'static>) {
+        self.node.inner.load(future);
+    }
+
+    #[track_caller]
+    fn try_load(&self, future: impl IntoFuture<Output = K, IntoFuture: Send + 'static>) -> Result<(), DisposedError> {
+        self.node.inner.try_load(future)
     }
 }
 

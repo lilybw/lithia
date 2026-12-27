@@ -11,11 +11,10 @@ use std::pin::Pin;
 use std::sync::Arc;
 use std::task::{Context, Poll};
 
-use crate::engine::graph::identity::Identity;
 use crate::engine::graph::node::{NodeRef, WeakNodeRef};
 use crate::engine::graph::propagation_window::PropagationWindowTokens;
 use crate::engine::graph::scheduling::Scheduling;
-use crate::engine::graph::scope::Scope;
+use crate::engine::graph::scope::{HoldsNodesForNow, Scope};
 use crate::engine::protocol::after_unlock::{AfterUnlock, Spawns};
 use crate::engine::protocol::batch::Batch;
 use crate::engine::run::control::RunControl;
@@ -176,6 +175,7 @@ impl FastPathOpen {
             let Some(node) = weak.upgrade() else {
                 continue;
             };
+            let _node_held: HoldsNodesForNow = HoldsNodesForNow::of(&node.identity().scope);
             match budget.stop(cx, &node) {
                 NextRunAction::Run => {}
                 NextRunAction::HandOn(shares) => {
@@ -716,16 +716,16 @@ const NO_RUNTIME: RuntimeKey = None;
 const NO_RUNTIME: RuntimeKey = RuntimeKey;
 
 pub(crate) fn runtime_of(node: &NodeRef) -> RuntimeKey {
-    runtime_key(node.identity())
+    runtime_key(node.identity().runtime())
 }
 
 #[cfg(not(lithia_loom))]
-pub(crate) fn runtime_key(identity: &Identity) -> RuntimeKey {
-    identity.runtime().map(tokio::runtime::Handle::id)
+pub(crate) fn runtime_key(runtime: Option<&tokio::runtime::Handle>) -> RuntimeKey {
+    runtime.map(tokio::runtime::Handle::id)
 }
 
 #[cfg(lithia_loom)]
-pub(crate) fn runtime_key(_: &Identity) -> RuntimeKey {
+pub(crate) fn runtime_key(_: Option<&tokio::runtime::Handle>) -> RuntimeKey {
     RuntimeKey
 }
 

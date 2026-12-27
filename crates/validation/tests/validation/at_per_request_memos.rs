@@ -88,6 +88,7 @@ async fn case_at_per_request_memos() {
     until(|| *metrics.get() >= 2).await; // outside a lithia task, the child may run twice
     task.abort();
     assert!(task.await.is_err());
+    lithia::testing::settled(&rates).await; // a run under way counts once more
     let before: u32 = *metrics.get();
     rates.set(4.0);
     lithia::flush().await;

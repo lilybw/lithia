@@ -1,4 +1,4 @@
-error: `init` applies to derived nodes and async source nodes; a source node starts with its value
+error: `init` applies to nodes and outputs that may be pending; this one has its value when it is created
  --> tests/compile_errors/options/every_error_reported.rs:7:44
   |
 7 |     let _n: SourceHandle<u32> = node!(1, { init: 0, resilience: NONE, bogus: 2 });

@@ -125,8 +125,8 @@ async fn views_and_forms_tell_the_same() {
     assert_eq!(generated(&set), (written.name, written.path, written.subtles));
     assert_eq!(set.node.subtle_names(), written.subtles);
 
-    let source = node!((a { init: 0u8 }, b) { emit { a: 1, b: 2u8 } });
-    let later = node!((c: u8 { init: 0 }) async { emit { c: 3 } });
+    let source = node!((a: u8, b) { emit { a: 1, b: 2u8 } });
+    let later = node!((c: u8) async { emit { c: 3 } });
     let n: SourceHandle<u32> = node!(1);
     let typed = node!(async |n|: u32 (d) { emit { d: *n.get() }; 7 });
     let names: [&str; 3] = [told(&source).name, told(&later).name, told(&typed).name];

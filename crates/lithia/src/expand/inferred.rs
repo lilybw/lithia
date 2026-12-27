@@ -4,17 +4,16 @@
 //! What a derived body's value makes of it when no `async` or `.await` says: a future is awaited by an async body,
 //! any other value kept by a synchronous one (spec §3.1). The body's type decides, through the layered probes below.
 
-use std::future::Future;
+use std::future::IntoFuture;
 use std::marker::PhantomData;
 use std::sync::Arc;
 
 use crate::api::handle::{DerivedHandle, NodeHandle};
 use crate::api::options::{KeyOption, Options};
+use crate::expand::awaited::ValueToAwait;
 use crate::expand::capture::Captured;
 use crate::expand::create::{derived, derived_async};
-use crate::expand::hosts::{derived_host, derived_host_async};
 use crate::expand::options::PickDefaultComparator;
-use crate::expand::outputs::OutputDecl;
 use crate::{NodeValue, Site};
 
 /// Gives a body closure the kind `Fn`, as a constructor's bound would, and keeps its value's type open.
@@ -50,7 +49,7 @@ pub trait DerivedBodyViaFuture {
 impl<B, F> DerivedBodyViaFuture for &DerivedBodyTarget<'_, B>
 where
     B: Fn() -> F,
-    F: Future,
+    F: ValueToAwait,
 {
 }
 
@@ -90,7 +89,7 @@ pub trait TypedDerivedBodyViaFuture {
 impl<B, F, K> TypedDerivedBodyViaFuture for &TypedDerivedBodyTarget<'_, B, K>
 where
     B: Fn() -> F,
-    F: Future<Output = K>,
+    F: ValueToAwait<Output = K>,
 {
 }
 
@@ -125,29 +124,6 @@ impl KeepsReturnedValue {
     {
         derived(site, deps, captured, init, body, options, default_comparator)
     }
-
-    /// The derived host-node of a synchronous body, whose outputs it emits on every path are never pending.
-    #[allow(clippy::too_many_arguments)]
-    #[inline(always)]
-    pub fn __lithia_derived_host<K, B, O, Key>(
-        self,
-        site: &'static Site,
-        deps: &[NodeHandle],
-        captured: &Captured,
-        init: K,
-        body: B,
-        options: Options<K, Key>,
-        default_comparator: PickDefaultComparator<K>,
-        outputs: O,
-    ) -> DerivedHandle<K>
-    where
-        K: NodeValue,
-        Key: KeyOption,
-        B: Fn() -> K + Send + Sync + 'static,
-        O: FnOnce(bool) -> Vec<OutputDecl>,
-    {
-        derived_host(site, deps, captured, init, body, options, default_comparator, move || outputs(true))
-    }
 }
 
 impl AwaitsReturnedFuture {
@@ -168,43 +144,14 @@ impl AwaitsReturnedFuture {
         K: NodeValue,
         Key: KeyOption,
         B: Fn() -> F + Send + Sync + 'static,
-        F: Future<Output = K> + Send + 'static,
+        F: IntoFuture<Output = K, IntoFuture: Send + 'static>,
     {
         // The body runs in the run's first poll, as an async body's code before its first `.await` does (spec §8).
         let body: Arc<B> = Arc::new(body);
         let run = move || {
             let body: Arc<B> = Arc::clone(&body);
-            async move { body().await }
+            async move { body().into_future().await }
         };
         derived_async(site, deps, captured, init, run, options, default_comparator)
-    }
-
-    /// The derived host-node of such a body, whose outputs are pending until emitted, as an async body's are.
-    #[allow(clippy::too_many_arguments)]
-    #[inline]
-    pub fn __lithia_derived_host<K, B, F, O, Key>(
-        self,
-        site: &'static Site,
-        deps: &[NodeHandle],
-        captured: &Captured,
-        init: K,
-        body: B,
-        options: Options<K, Key>,
-        default_comparator: PickDefaultComparator<K>,
-        outputs: O,
-    ) -> DerivedHandle<K>
-    where
-        K: NodeValue,
-        Key: KeyOption,
-        B: Fn() -> F + Send + Sync + 'static,
-        F: Future<Output = K> + Send + 'static,
-        O: FnOnce(bool) -> Vec<OutputDecl>,
-    {
-        let body: Arc<B> = Arc::new(body);
-        let run = move || {
-            let body: Arc<B> = Arc::clone(&body);
-            async move { body().await }
-        };
-        derived_host_async(site, deps, captured, init, run, options, default_comparator, move || outputs(false))
     }
 }

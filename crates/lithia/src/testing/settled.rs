@@ -17,7 +17,7 @@ use crate::engine::graph::scope::Scope;
 use crate::testing::progress::{self, SettleSeq};
 
 /// Delivers the pending batch, then waits until no write is on its way to the node's subtree and every
-/// run in it, following creations and writes, has ended. Unstable. `lithia::testing::settled(&user).await;`
+/// run and load in it, following creations and writes, has ended. Unstable. `lithia::testing::settled(&user).await;`
 pub async fn settled<N: Readable>(node: &N) {
     if let Some((batch, target)) = crate::engine::protocol::deliver::take_pending() {
         crate::engine::protocol::deliver::deliver(&target, batch);
@@ -44,13 +44,13 @@ pub async fn settled<N: Readable>(node: &N) {
     }
 }
 
-/// Number of live nodes created in the caller's scope, once pending payload drops have run.
-/// Exact once the scope has settled. `assert_eq!(lithia::testing::live_nodes().await, before);`
+/// Number of live nodes created in the caller's scope, once pending payload drops have run and no poll or stopped body
+/// holds one for a moment. Exact once the scope has settled. `assert_eq!(lithia::testing::live_nodes().await, before);`
 pub async fn live_nodes() -> usize {
     let scope: Arc<Scope> = context::current_scope();
     let mut quiet: u32 = 0;
     for _ in 0..10_000 {
-        if crate::engine::lifetime::drops::queued() == 0 {
+        if crate::engine::lifetime::drops::queued() == 0 && !scope.is_held_for_now() {
             quiet += 1;
             if quiet >= 3 {
                 break;
@@ -80,5 +80,5 @@ fn subtree_quiet(root: &NodeRef) -> bool {
     }
     // A settled wave synchronizes with nothing a word's reader loads, so the nodes' locks come after.
     !closure.values().any(crate::engine::graph::chain::wave_under_way)
-        && closure.values().all(|node: &NodeRef| node.scheduling().lock().is_quiet())
+        && closure.values().all(|node: &NodeRef| node.scheduling().lock().is_quiet() && !node.awaits_any_load())
 }

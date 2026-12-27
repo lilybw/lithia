@@ -1,38 +1,21 @@
-error[E0283]: type annotations needed for `T`
-  --> tests/compile_errors/outputs_and_fields/node_emit_type_unknown.rs:9:9
+error[E0790]: cannot call associated function on trait without specifying the corresponding `impl` type
+  --> tests/compile_errors/outputs_and_fields/node_emit_type_unknown.rs:11:26
    |
- 9 |     let _b = node!(|n| {
-   |         ^^
-10 |         if n.get() > 3 {
 11 |             emit { node: Default::default() };
-   |                    ---- type must be known at this point
+   |                          ^^^^^^^^^^^^^^^^^^ cannot call associated function of trait
    |
-   = note: the type must implement `NodeValue`
-note: required by a bound in `lithia::__private::emitted`
-  --> $WORKSPACE/crates/lithia/src/expand/outputs.rs
+help: use a fully-qualified path to a specific available implementation
    |
-   | pub fn emitted<T: NodeValue>(out: OutputIndex<T>, value: T) -> Emitted {
-   |                   ^^^^^^^^^ required by this bound in `emitted`
-help: consider giving `_b` an explicit type, where the type for type parameter `T` is specified
-   |
- 9 |     let _b: T = node!(|n| {
-   |           +++
+11 |             emit { node: </* self type */ as Default>::default() };
+   |                          +++++++++++++++++++        +
 
-error[E0283]: type annotations needed for `T`
-  --> tests/compile_errors/outputs_and_fields/node_emit_type_unknown.rs:18:9
+error[E0790]: cannot call associated function on trait without specifying the corresponding `impl` type
+  --> tests/compile_errors/outputs_and_fields/node_emit_type_unknown.rs:19:22
    |
-18 |     let _b = node!(|n| {
-   |         ^^
 19 |         emit { node: Default::default() };
-   |                ---- type must be known at this point
+   |                      ^^^^^^^^^^^^^^^^^^ cannot call associated function of trait
    |
-   = note: the type must implement `NodeValue`
-note: required by a bound in `lithia::__private::emitted`
-  --> $WORKSPACE/crates/lithia/src/expand/outputs.rs
+help: use a fully-qualified path to a specific available implementation
    |
-   | pub fn emitted<T: NodeValue>(out: OutputIndex<T>, value: T) -> Emitted {
-   |                   ^^^^^^^^^ required by this bound in `emitted`
-help: consider giving `_b` an explicit type, where the type for type parameter `T` is specified
-   |
-18 |     let _b: T = node!(|n| {
-   |           +++
+19 |         emit { node: </* self type */ as Default>::default() };
+   |                      +++++++++++++++++++        +

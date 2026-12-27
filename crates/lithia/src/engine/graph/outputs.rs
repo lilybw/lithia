@@ -1,85 +1,97 @@
 // SPDX-FileCopyrightText: 2026 lithia Authors
 // SPDX-License-Identifier: MPL-2.0
 
-//! Outputs' cells: sub-nodes a host-node's body feeds through `emit`, each with its change stamp (spec §3.7, §7.6).
+//! Outputs' cells: sub-nodes a host-node's body feeds through `emit`, each with a value, a state and an error of its own
+//! (spec §3.7, §7.6).
 
-use std::any::Any;
+use std::any::{Any, TypeId};
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
 
 use tokio::runtime::Handle;
 
-use crate::Ref;
 use crate::api::options::Equals;
+use crate::api::options::disposed::{self, Disposed};
 use crate::api::value::NodeValue;
-use crate::engine::graph::ids::{AtomicBitsCell, NodeId, Stamp};
-use crate::engine::graph::node::ChangeSender;
+use crate::engine::graph::ids::{NodeId, RunId, Stamp};
+use crate::engine::graph::lifetime::OutputLifetime;
+use crate::engine::graph::node::{ChangeSender, NodeRef};
+use crate::engine::graph::parts::adopt_into;
+use crate::engine::graph::place::ValueLocation;
+use crate::engine::graph::sub_nodes::SubNodeStamps;
+use crate::engine::graph::visible_state::VisibleState;
 use crate::engine::sync::{AtomicBool, Mutex};
 use crate::engine::value_cell::ValueCell;
+use crate::{Ref, Site};
 
 /// An emitted value, before it lands in its output.
 pub(crate) type AnyValue = Arc<dyn Any + Send + Sync>;
 
-/// Values an item's outputs displaced, by output index, dropped once the write lock is released.
-pub(crate) type DisplacedOutputs = Vec<(u32, AnyValue)>;
-
-/// Drops what `outputs` displaced, off the protocol where a drop may run user code (spec §10.3).
-pub(crate) fn release(outputs: &[Arc<dyn AnyOutput>], displaced: DisplacedOutputs, runtime: Option<&Handle>) {
-    for (index, value) in displaced {
-        if let Some(cell) = outputs.get(index as usize) {
-            cell.drop_displaced(value, runtime);
-        }
-    }
+/// What a keyed creation compares of an output with that of a node it may reclaim (spec §10.1, Keyed nodes).
+#[doc(hidden)]
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub struct OutputShape {
+    pub(crate) value_type: TypeId,
+    pub(crate) disposed: Disposed,
 }
 
-/// An output's comparator: one that owns data stands behind a lock, for freeing to take it from a cell a handle holds.
+/// An output's comparator: a closure stands behind a lock, for a keyed creation to replace it and for freeing to take
+/// it from a cell a handle holds.
 enum OutputComparator<T: NodeValue> {
-    /// None, or one whose drop runs no user code.
-    DroppedWithCell(Option<Equals<T>>),
-    /// One that owns data, until its host-node is freed (spec §10.3).
-    ReleasedWhenFreed(Box<Mutex<Option<Equals<T>>>>),
+    /// None, or one its type decides, which every creation at its site brings alike.
+    Fixed(Option<Equals<T>>),
+    /// An `equals` closure, until its host-node is freed (spec §10.3).
+    Replaceable(Box<Mutex<Option<Equals<T>>>>),
 }
 
 impl<T: NodeValue> OutputComparator<T> {
     fn new(equals: Option<Equals<T>>) -> OutputComparator<T> {
         match equals {
-            Some(equals) if equals.owns_data() => {
-                OutputComparator::ReleasedWhenFreed(Box::new(Mutex::new(Some(equals))))
-            }
-            equals => OutputComparator::DroppedWithCell(equals),
+            Some(equals) if equals.is_closure() => OutputComparator::Replaceable(Box::new(Mutex::new(Some(equals)))),
+            equals => OutputComparator::Fixed(equals),
         }
     }
 }
 
-/// One output's cell: its value in an `Arc` of its own, its comparator, its streams and whether it
-/// has been emitted yet (spec §3.7 rules 1, 3, 5).
+/// One output's cell: its value in an `Arc` of its own, its comparator, and what it shows, as any node does (spec §3.7
+/// rules 1, 3, 5).
 pub(crate) struct OutputCell<T: NodeValue> {
     pub(crate) value: ValueCell<T>,
     equals: OutputComparator<T>,
-    pub(crate) changes: Mutex<Option<ChangeSender>>,
-    emitted: AtomicBool,
+    /// Its state, error and streams, the load it awaits, and the stamp of its last change, as its version.
+    pub(crate) visible_state: VisibleState,
     /// For an output every run emits: its first emit lands whatever it holds, which is no value of its own.
     first: AtomicBool,
     pub(crate) index: u32,
     /// The output's own identity, as its handles' `id()` gives it: a node to whoever uses it (spec §3.7 rule 1).
     pub(crate) id: NodeId,
-    /// The stamp of its last change, a sub-node's of its host-node (spec §7.6).
-    pub(crate) stamp: AtomicBitsCell<Stamp>,
+    pub(crate) site: &'static Site,
+    /// What its readers see once it is disposed (spec §10.5).
+    pub(crate) disposed: Disposed,
+    lifetime: OutputLifetime,
 }
 
 impl<T: NodeValue> OutputCell<T> {
-    /// The cell of the output at `index`: its first value `init`, emitted already where every run emits it, and
-    /// compared with `equals` (spec §3.7 rules 3, 5).
-    pub(crate) fn new(index: u32, init: Option<T>, never_pending: bool, equals: Option<Equals<T>>) -> OutputCell<T> {
+    /// The cell of the output at `index`, `Pending` until its body emits it or ends: its first value `init`, which the
+    /// first emit replaces whatever `equals` says where every run emits it (spec §3.7 rules 3, 5).
+    pub(crate) fn new(
+        index: u32,
+        site: &'static Site,
+        init: Option<T>,
+        always_emitted: bool,
+        equals: Option<Equals<T>>,
+        disposed: Disposed,
+    ) -> OutputCell<T> {
         OutputCell {
             value: ValueCell::new(init),
             equals: OutputComparator::new(equals),
-            changes: Mutex::new(None),
-            emitted: AtomicBool::new(never_pending),
-            first: AtomicBool::new(never_pending),
+            visible_state: VisibleState::new(true, SubNodeStamps::new(0, true)),
+            first: AtomicBool::new(always_emitted),
             index,
             id: crate::engine::graph::ids::next_node_id(),
-            stamp: AtomicBitsCell::new(Stamp::NONE),
+            site,
+            disposed,
+            lifetime: OutputLifetime::default(),
         }
     }
 
@@ -89,8 +101,8 @@ impl<T: NodeValue> OutputCell<T> {
         // A copy, so the comparator runs unlocked; the slot keeps its own, as no comparison overlaps freeing.
         let copy: Option<Equals<T>>;
         let equals: Option<&Equals<T>> = match &self.equals {
-            OutputComparator::DroppedWithCell(equals) => equals.as_ref(),
-            OutputComparator::ReleasedWhenFreed(slot) => {
+            OutputComparator::Fixed(equals) => equals.as_ref(),
+            OutputComparator::Replaceable(slot) => {
                 copy = slot.lock().clone();
                 copy.as_ref()
             }
@@ -112,8 +124,6 @@ impl<T: NodeValue> OutputCell<T> {
             return (None, refused.map(Arc::new));
         }
         drop(current);
-        // Before the stamp, which moves its host-node's state stamp on a first emit, as a value lands before its own.
-        self.emitted.store(true, Ordering::Release);
         let (previous, taken): (Option<Arc<T>>, Stamp) = self.value.replace_then(next.take(), stamp);
         (Some(taken), previous)
     }
@@ -121,7 +131,6 @@ impl<T: NodeValue> OutputCell<T> {
     /// Lands `next`, found to differ already, in the box an emit made it in; its stamp and the value it displaced.
     fn land_shared(&self, next: Arc<T>, stamp: impl FnOnce() -> Stamp) -> (Option<Arc<T>>, Stamp) {
         self.first.store(false, Ordering::Release);
-        self.emitted.store(true, Ordering::Release);
         self.value.replace_shared_then(next, stamp)
     }
 
@@ -130,14 +139,28 @@ impl<T: NodeValue> OutputCell<T> {
         self.value.take()
     }
 
-    /// Wakes the output's change streams.
-    pub(crate) fn notify(&self) {
-        crate::engine::graph::node::wake_streams(&self.changes);
+    /// Takes a keyed creation's comparator, if it brings one, and drops the one it replaces (spec §10.1, Keyed nodes).
+    pub(crate) fn adopt_comparator(&self, equals: Option<Equals<T>>, runtime: Option<&Handle>) {
+        let unused: Option<Equals<T>> = match &self.equals {
+            OutputComparator::Fixed(_) => equals,
+            OutputComparator::Replaceable(slot) => adopt_into(&mut slot.lock(), equals),
+        };
+        if let Some(unused) = unused {
+            unused.release(runtime);
+        }
     }
 
-    /// Whether the output has been emitted since its host-node was made (spec §3.7 rule 5).
-    pub(crate) fn emitted(&self) -> bool {
-        self.emitted.load(Ordering::Acquire)
+    /// The `equals` closure it was given, taken out.
+    fn take_comparator(&self) -> Option<Equals<T>> {
+        match &self.equals {
+            OutputComparator::Fixed(_) => None,
+            OutputComparator::Replaceable(slot) => slot.lock().take(),
+        }
+    }
+
+    /// Wakes the output's change streams.
+    pub(crate) fn notify(&self) {
+        crate::engine::graph::node::wake_streams(&self.visible_state.changes);
     }
 }
 
@@ -148,23 +171,34 @@ pub(crate) trait AnyOutput: Send + Sync + 'static {
     /// Whether landing the emitted `value` would change the output, by its comparator (spec §6.4).
     fn differs_any(&self, value: &AnyValue) -> bool;
     /// Lands an emitted value `differs_any` found to change the output, stamped with `stamp` before any reader can see
-    /// it; the stamp. The value it displaced goes to `displaced`.
-    fn land_any(&self, value: AnyValue, displaced: &mut DisplacedOutputs, stamp: &dyn Fn() -> Stamp) -> Stamp;
+    /// it; the stamp, and the value it displaced, if any.
+    fn land_any(&self, value: AnyValue, stamp: &dyn Fn() -> Stamp) -> (Stamp, Option<AnyValue>);
     /// Drops a value `land_any` displaced, off the protocol where its drop may run user code.
     fn drop_displaced(&self, value: AnyValue, runtime: Option<&Handle>);
-    /// Lands the value a creation run emitted, or the output's init when it emitted none.
-    fn settle_first(&self);
+    /// The body that ran in the call which makes the host-node has ended: the output shows what it emitted, or its first
+    /// value where it emitted none, and is `Pending` only while it awaits a load (spec §3.7 rule 5).
+    fn settle_at_creation(&self);
     /// Wakes the output's change streams.
     fn notify(&self);
-    /// Whether the output has been emitted.
-    fn is_emitted(&self) -> bool;
+    /// What the output shows.
+    fn visible_state(&self) -> &VisibleState;
     /// The output's own identity (spec §5.1).
     fn id(&self) -> crate::engine::graph::ids::NodeId;
-    /// The stamp of its last change (spec §7.6).
-    fn stamp(&self) -> &AtomicBitsCell<Stamp>;
-    /// Ends the output's streams and, if `drop_value`, drops its value off the protocol: at disposal or freeing.
-    fn release(&self, drop_value: bool, runtime: Option<&Handle>);
-    /// Drops a comparator that owns data off the protocol, as its host-node is freed (spec §10.3).
+    /// The output's own site (spec §4.3).
+    fn site(&self) -> &'static Site;
+    /// What its readers see once it is disposed (spec §10.5).
+    fn disposed(&self) -> Disposed;
+    /// What a keyed creation compares of it (spec §10.1, Keyed nodes).
+    fn shape(&self) -> OutputShape;
+    /// Hands the output in its place on `node`, which a keyed creation reclaimed, what was brought for a new one: its
+    /// comparator and the value emitted to it, if any, as a write (spec §10.1, Keyed nodes).
+    fn hand_over_to(&self, node: &NodeRef);
+    /// Its outside handles, and whether it blocks its readers (spec §10.2).
+    fn lifetime(&self) -> &OutputLifetime;
+    /// Ends the output's streams and drops its value off the protocol, at freeing, or at disposal as its `disposed` option
+    /// says (spec §10.5).
+    fn release(&self, freed: bool, runtime: Option<&Handle>);
+    /// Drops an `equals` closure, off the protocol where it owns data, as its host-node is freed (spec §10.3).
     fn release_comparator(&self, runtime: Option<&Handle>);
 }
 
@@ -180,17 +214,14 @@ impl<T: NodeValue> AnyOutput for OutputCell<T> {
         self.first.load(Ordering::Acquire) || self.differs(self.value.load().as_ref(), value)
     }
 
-    fn land_any(&self, value: AnyValue, displaced: &mut DisplacedOutputs, stamp: &dyn Fn() -> Stamp) -> Stamp {
+    fn land_any(&self, value: AnyValue, stamp: &dyn Fn() -> Stamp) -> (Stamp, Option<AnyValue>) {
         // The emit's box is the output's from now on: it is not unwrapped and boxed again.
         let value: Arc<T> = match value.downcast::<T>() {
             Ok(value) => value,
             Err(_) => panic!("lithia: an emit of output {} has the wrong type", self.index),
         };
         let (previous, taken): (Option<Arc<T>>, Stamp) = self.land_shared(value, stamp);
-        if let Some(previous) = previous {
-            displaced.push((self.index, previous));
-        }
-        taken
+        (taken, previous.map(|previous: Arc<T>| -> AnyValue { previous }))
     }
 
     fn drop_displaced(&self, value: AnyValue, runtime: Option<&Handle>) {
@@ -199,49 +230,86 @@ impl<T: NodeValue> AnyOutput for OutputCell<T> {
         }
     }
 
-    fn settle_first(&self) {
+    fn settle_at_creation(&self) {
         if self.value.load().is_none() {
             panic!("lithia: output {} was neither emitted by its body nor given an init", self.index);
         }
+        // The block ran as its node's first run (`BodyPart::RUN_AT_CREATION`).
+        self.visible_state.body_ended(RunId::FIRST).wake();
+        // Nothing reads it yet, so no stream is woken for the stamp this takes.
+        let _: Stamp = self.visible_state.stabilize(self.disposed.0);
     }
 
     fn notify(&self) {
         OutputCell::notify(self);
     }
 
-    fn is_emitted(&self) -> bool {
-        self.emitted()
+    fn visible_state(&self) -> &VisibleState {
+        &self.visible_state
     }
 
     fn id(&self) -> crate::engine::graph::ids::NodeId {
         self.id
     }
 
-    fn stamp(&self) -> &AtomicBitsCell<Stamp> {
-        &self.stamp
+    fn site(&self) -> &'static Site {
+        self.site
     }
 
-    fn release(&self, drop_value: bool, runtime: Option<&Handle>) {
+    fn disposed(&self) -> Disposed {
+        self.disposed
+    }
+
+    fn shape(&self) -> OutputShape {
+        OutputShape { value_type: TypeId::of::<T>(), disposed: self.disposed }
+    }
+
+    fn hand_over_to(&self, node: &NodeRef) {
+        let output: Arc<OutputCell<T>> = typed_cell(node.outputs(), self.index);
+        output.adopt_comparator(self.take_comparator(), node.identity().runtime());
+        if let Some(value) = self.take_value() {
+            // One disposed of meanwhile is left alone, as a node is.
+            let _ = ValueLocation::Output(node.clone(), output).write(false, move |_: &T| value);
+        }
+    }
+
+    fn lifetime(&self) -> &OutputLifetime {
+        &self.lifetime
+    }
+
+    fn release(&self, freed: bool, runtime: Option<&Handle>) {
         // Dropped with the lock released, as ending the streams wakes their tasks (spec §11.4 step 1).
-        let sender: Option<ChangeSender> = self.changes.lock().take();
-        drop(sender);
-        if drop_value && let Some(value) = self.value.replace(None) {
+        for streams in [&self.visible_state.changes, &self.visible_state.stamps.watchers] {
+            let sender: Option<ChangeSender> = streams.lock().take();
+            drop(sender);
+        }
+        if (freed || self.disposed == disposed::FAIL)
+            && let Some(value) = self.value.replace(None)
+        {
             crate::engine::lifetime::drops::drop_value(value, runtime);
         }
     }
 
     fn release_comparator(&self, runtime: Option<&Handle>) {
-        if let OutputComparator::ReleasedWhenFreed(slot) = &self.equals {
-            let taken: Option<Equals<T>> = slot.lock().take();
-            if let Some(equals) = taken {
-                equals.release(runtime);
-            }
+        if let Some(equals) = self.take_comparator() {
+            equals.release(runtime);
         }
     }
 }
 
 /// A host-node's outputs, in the order it declares them.
 pub(crate) type OutputCells = Box<[Arc<dyn AnyOutput>]>;
+
+/// `AnyOutput::settle_at_creation` of each of `outputs`.
+pub(crate) fn settle_at_creation(outputs: &[Arc<dyn AnyOutput>]) {
+    outputs.iter().for_each(|cell: &Arc<dyn AnyOutput>| cell.settle_at_creation());
+}
+
+/// Drops the first values of `outputs`, declared for a node that a keyed creation reclaims instead: its own keep what they
+/// have, so what these hold from now on was emitted (spec §10.1, Keyed nodes).
+pub(crate) fn drop_first_values(outputs: &[Arc<dyn AnyOutput>], runtime: Option<&Handle>) {
+    outputs.iter().for_each(|cell: &Arc<dyn AnyOutput>| cell.release(true, runtime));
+}
 
 /// The typed cell of the output at `index` among `outputs`.
 pub(crate) fn typed_cell<T: NodeValue>(outputs: &[Arc<dyn AnyOutput>], index: u32) -> Arc<OutputCell<T>> {
@@ -250,41 +318,6 @@ pub(crate) fn typed_cell<T: NodeValue>(outputs: &[Arc<dyn AnyOutput>], index: u3
     match cell.into_any().downcast::<OutputCell<T>>() {
         Ok(cell) => cell,
         Err(_) => panic!("lithia: output {index} has another value type"),
-    }
-}
-
-/// One emit of a poll: the output's index and its new value.
-pub(crate) struct Emit {
-    pub(crate) index: u32,
-    pub(crate) value: AnyValue,
-}
-
-/// What one `emit { … }` names, each output once.
-pub(crate) type Emits = Vec<Emit>;
-
-/// Which of the emits of one `emit { … }` change their outputs, in the emits' order.
-pub(crate) type EmitsThatDiffer = smallvec::SmallVec<[bool; 4]>;
-
-/// Compares each of `emits` with its output's value, by the output's comparator: all are compared before any lands,
-/// so a comparator that panics leaves every output as it was (spec §3.7 rule 2).
-pub(crate) fn compare_together(outputs: &[Arc<dyn AnyOutput>], emits: &Emits) -> EmitsThatDiffer {
-    emits.iter().map(|emit: &Emit| outputs[emit.index as usize].differs_any(&emit.value)).collect()
-}
-
-/// Hands each of `emits` that `differs` says changes its output to `land`, and the others' values to `displaced`.
-pub(crate) fn land_together(
-    outputs: &[Arc<dyn AnyOutput>],
-    emits: &mut Emits,
-    differs: EmitsThatDiffer,
-    displaced: &mut DisplacedOutputs,
-    mut land: impl FnMut(&dyn AnyOutput, Emit, &mut DisplacedOutputs),
-) {
-    for (emit, differs) in emits.drain(..).zip(differs) {
-        if differs {
-            land(&*outputs[emit.index as usize], emit, displaced);
-        } else {
-            displaced.push((emit.index, emit.value));
-        }
     }
 }
 
@@ -297,7 +330,8 @@ mod tests {
     use std::task::{Context, Poll, Wake, Waker};
 
     use super::{AnyOutput, OutputCell, OutputComparator};
-    use crate::api::options::Equals;
+    use crate::api::options::{Equals, disposed};
+    use crate::engine::fixtures::SITE;
     use crate::engine::graph::node::ChangeSeq;
     use crate::engine::sync::AtomicUsize;
 
@@ -311,22 +345,22 @@ mod tests {
     impl Wake for StreamLockProbe {
         fn wake(self: Arc<Self>) {
             self.wakes.fetch_add(1, Ordering::SeqCst);
-            if self.cell.changes.is_locked() {
+            if self.cell.visible_state.changes.is_locked() {
                 self.locked.fetch_add(1, Ordering::SeqCst);
             }
         }
     }
 
     #[test]
-    fn an_output_without_an_owning_comparator_pays_no_bytes_for_one() {
+    fn an_output_without_an_equals_closure_pays_no_bytes_for_one() {
         assert_eq!(size_of::<OutputComparator<u32>>(), size_of::<Option<Equals<u32>>>());
     }
 
     #[test]
     fn an_outputs_change_wakes_its_streams_with_their_lock_released() {
-        let cell: Arc<OutputCell<u32>> = Arc::new(OutputCell::new(0, Some(0), true, None));
+        let cell: Arc<OutputCell<u32>> = Arc::new(OutputCell::new(0, &SITE, Some(0), true, None, disposed::FAIL));
         let mut stream: tokio::sync::watch::Receiver<ChangeSeq> =
-            cell.changes.lock().get_or_insert_with(|| tokio::sync::watch::channel(0).0).subscribe();
+            cell.visible_state.changes.lock().get_or_insert_with(|| tokio::sync::watch::channel(0).0).subscribe();
         let probe: Arc<StreamLockProbe> =
             Arc::new(StreamLockProbe { cell: cell.clone(), wakes: AtomicUsize::new(0), locked: AtomicUsize::new(0) });
         let waker: Waker = Waker::from(probe.clone());
@@ -339,9 +373,9 @@ mod tests {
 
     #[test]
     fn an_outputs_streams_end_with_their_lock_released() {
-        let cell: Arc<OutputCell<u32>> = Arc::new(OutputCell::new(0, Some(0), true, None));
+        let cell: Arc<OutputCell<u32>> = Arc::new(OutputCell::new(0, &SITE, Some(0), true, None, disposed::FAIL));
         let mut stream: tokio::sync::watch::Receiver<ChangeSeq> =
-            cell.changes.lock().get_or_insert_with(|| tokio::sync::watch::channel(0).0).subscribe();
+            cell.visible_state.changes.lock().get_or_insert_with(|| tokio::sync::watch::channel(0).0).subscribe();
         let probe: Arc<StreamLockProbe> =
             Arc::new(StreamLockProbe { cell: cell.clone(), wakes: AtomicUsize::new(0), locked: AtomicUsize::new(0) });
         let waker: Waker = Waker::from(probe.clone());

@@ -20,6 +20,8 @@ const CASES: &[(&str, &str)] = &[
     ("async_source", "async { lookup().await }"),
     ("async_source_move", "async move { tx.send(1) }"),
     ("derived", "|n| *n.get() + offset"),
+    ("derived_name", "|n| compute"),
+    ("derived_typed_future", "|n|: String { load(*n.get()) }"),
     ("derived_reads", "|n, b.c| n.get() + b.c.get().len() + offset"),
     ("derived_paths", "|n| self.total.set(*n.get() + self.base)"),
     ("derived_move", "move |n| tx.send(*n.get())"),
@@ -56,6 +58,7 @@ const CASES: &[(&str, &str)] = &[
     ("node_emit_source", "async move { while let Some(x) = rx.recv().await { emit { node: x } } }"),
     ("node_emit_in_select", "async |n| { tokio::select! { v = next(&n) => emit { node: v }, else => {} } }"),
     ("node_emit_source_block", "{ if c { emit { node: 1u32 } } }"),
+    ("node_emit_source_keyed", "{ emit { node: size * 2 } }, { key: id }"),
     ("node_emit_source_host", "(low) { if c { emit { node: 1u32 } } emit { low: 1u32 } }, { init: 7 }"),
     ("outputs_host_typed_async", "async |n|: u64 (low) { emit { low: *n.get() % 10 }; u64::from(*n.get()) }"),
 ];

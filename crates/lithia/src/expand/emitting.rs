@@ -14,13 +14,11 @@ use crate::api::handle::{DerivedHandle, NodeHandle, SourceHandle};
 use crate::api::options::{KeyOption, Options};
 use crate::engine::graph::async_block::{AsyncBlock, CurrentBlock};
 use crate::engine::graph::node::{BodyCode, BoxFut};
-use crate::engine::graph::outputs::{OutputCell, OutputCells};
+use crate::engine::graph::outputs::OutputCells;
 use crate::engine::graph::parts::{ChromaPart, NamedOutputs, NoOutputs, chroma};
-use crate::engine::run::emit::{EmitCollector, emit, run_of_this_body};
 use crate::expand::capture::Captured;
-use crate::expand::create::{block_of, derived_node, source, source_node};
-use crate::expand::hosts::source_host_node;
-use crate::expand::inferred::{AwaitsReturnedFuture, KeepsReturnedValue};
+use crate::expand::create::{block_of, derived_node, source_node};
+use crate::expand::inferred::AwaitsReturnedFuture;
 use crate::expand::named::Never;
 use crate::expand::options::PickDefaultComparator;
 use crate::expand::outputs::{OutputDecl, OutputIndex, outputs_of};
@@ -148,45 +146,6 @@ pub trait IsNodesValue<K> {}
 #[diagnostic::do_not_recommend]
 impl<K> IsNodesValue<K> for K {}
 
-impl KeepsReturnedValue {
-    /// What `body` returns, beside the type of its node's own value, `out`.
-    pub fn __lithia_returned<B: FnOnce() -> R, R, K>(
-        self,
-        _body: &B,
-        _out: OutputIndex<K>,
-    ) -> ReturnedValueTarget<R, K> {
-        ReturnedValueTarget::of()
-    }
-
-    /// The derived node of a synchronous body that emits its node's value itself, whose runs end as `end` says.
-    #[allow(clippy::too_many_arguments)]
-    #[inline]
-    pub fn __lithia_derived_emitting<K, B, R, E, O, Key>(
-        self,
-        site: &'static Site,
-        deps: &[NodeHandle],
-        captured: &Captured,
-        init: K,
-        _out: OutputIndex<K>,
-        (body, end): (B, E),
-        options: Options<K, Key>,
-        default_comparator: PickDefaultComparator<K>,
-        outputs: O,
-    ) -> DerivedHandle<K>
-    where
-        K: NodeValue,
-        Key: KeyOption,
-        B: Fn() -> R + Send + Sync + 'static,
-        E: LastItem<R, K>,
-        O: FnOnce(bool) -> Vec<OutputDecl>,
-    {
-        let code: BodyCode<K> =
-            BodyCode::Sync { call: Arc::new(move || -> Option<K> { end.last_item(body()) }), emits_node: true };
-        let outputs: OutputCells = outputs_of(outputs(true));
-        derived_emitting::<K, chroma::Sync, Key>(site, deps, captured, init, code, options, default_comparator, outputs)
-    }
-}
-
 impl AwaitsReturnedFuture {
     /// What the future `body` returns gives, beside the type of its node's own value, `out`.
     pub fn __lithia_returned<B, F, K>(self, _body: &B, _out: OutputIndex<K>) -> ReturnedValueTarget<F::Output, K>
@@ -197,7 +156,7 @@ impl AwaitsReturnedFuture {
         ReturnedValueTarget::of()
     }
 
-    /// The derived node of an async body that emits its node's value itself, whose runs end as `end` says.
+    /// The derived node of an async body that emits, whose runs end as `end` says.
     #[allow(clippy::too_many_arguments)]
     #[inline]
     pub fn __lithia_derived_emitting<K, B, F, E, O, Key>(
@@ -226,7 +185,7 @@ impl AwaitsReturnedFuture {
             let body: Arc<B> = Arc::clone(&body);
             Box::pin(giving_last_item(async move { body().await }, end))
         };
-        let code: BodyCode<K> = BodyCode::Async { future: Arc::new(future), emits_node: true };
+        let code: BodyCode<K> = BodyCode::Async { future: Arc::new(future), emits: true };
         let outputs: OutputCells = outputs_of(outputs(false));
         derived_emitting::<K, chroma::Async, Key>(
             site,
@@ -241,9 +200,9 @@ impl AwaitsReturnedFuture {
     }
 }
 
-/// The derived node of a body that emits its node's value itself, a host-node where it has outputs.
+/// The derived node of a body that emits, a host-node where it has outputs.
 #[allow(clippy::too_many_arguments)]
-fn derived_emitting<K: NodeValue, Chroma: ChromaPart, Key: KeyOption>(
+pub(super) fn derived_emitting<K: NodeValue, Chroma: ChromaPart, Key: KeyOption>(
     site: &'static Site,
     deps: &[NodeHandle],
     captured: &Captured,
@@ -284,7 +243,7 @@ pub fn block_returned<F: Future, K>(_block: &F, _out: OutputIndex<K>) -> Returne
     ReturnedValueTarget::of()
 }
 
-/// Creates a source node fed by an async block that emits its node's value itself, as a stream's loop does, a
+/// Creates a source node fed by an async block that emits, as a stream's loop does, a
 /// host-node where it has outputs; pending with `init` until its first item (spec §3.6, §8).
 #[doc(hidden)]
 #[allow(clippy::too_many_arguments)]
@@ -306,7 +265,7 @@ where
     E: LastItem<F::Output, K>,
     O: FnOnce(bool) -> Vec<OutputDecl>,
 {
-    let code: CurrentBlock<K> = block_of(captured, giving_last_item(block, end), true);
+    let code: CurrentBlock<K> = block_of(captured, giving_last_item(block, end));
     let outputs: OutputCells = outputs_of(outputs(false));
     if outputs.is_empty() {
         source_node::<K, chroma::Async, NoOutputs, AsyncBlock<K>, Key>(
@@ -331,76 +290,24 @@ where
     }
 }
 
-/// What a source host-node's own value is until its body first emits it (spec §3.7 rules 4, 5).
-#[doc(hidden)]
-pub enum OwnValueStart<K> {
-    /// Nothing: its body emits it on every path, or returns it, so its creation run always gives it.
-    EmittedOnEveryPath,
-    /// Its `init`, or its type's default.
-    Given(K),
-}
-
-/// Creates a source node whose body emits its value itself, running it now, a host-node where it has outputs: its own
-/// value starts as an output does, with what the body emits, or `start` until then (spec §3.6, §3.7 rules 4, 5).
-#[doc(hidden)]
-#[allow(clippy::too_many_arguments)]
-#[inline]
-pub fn source_host_emitting<K, B, R, E, O>(
-    site: &'static Site,
-    start: OwnValueStart<K>,
-    _out: OutputIndex<K>,
-    (body, end): (B, E),
-    options: Options<K>,
-    default_comparator: PickDefaultComparator<K>,
-    outputs: O,
-) -> SourceHandle<K>
-where
-    K: NodeValue,
-    B: FnOnce() -> R,
-    E: LastItem<R, K>,
-    O: FnOnce() -> Vec<OutputDecl>,
-{
-    let options: Options<K> = options.or_implicit(default_comparator);
-    // An output's cell until the node exists: the emits compare and land there as an output's do.
-    let (start, always_emitted): (Option<K>, bool) = match start {
-        OwnValueStart::EmittedOnEveryPath => (None, true),
-        OwnValueStart::Given(value) => (Some(value), false),
-    };
-    let own: Arc<OutputCell<K>> = Arc::new(OutputCell::new(0, start, always_emitted, options.equals.clone()));
-    let outputs: OutputCells = outputs_of(outputs());
-    {
-        let _sink: EmitCollector = EmitCollector::creation(site, outputs.clone(), Some(own.clone()));
-        if let Some(last) = end.last_item(body()) {
-            emit(run_of_this_body(), Some(Arc::new(last)), Vec::new());
-        }
-    }
-    let Some(own) = own.take_value() else {
-        unreachable!("lithia: a source host-node's body emitted no value for it, and it was given none")
-    };
-    if outputs.is_empty() {
-        return source(site, own, options, default_comparator);
-    }
-    source_host_node(site, own, outputs, options, default_comparator)
-}
-
 impl EndsWithItem {
-    /// What a source host-node starts with until its body returns its value: nothing, as it always does.
-    pub fn __lithia_start<K>(self, _out: OutputIndex<K>) -> OwnValueStart<K> {
-        OwnValueStart::EmittedOnEveryPath
+    /// What a source node of a block that emits starts with, given no `init`, until its body returns its value: none.
+    pub fn __lithia_start<K>(self, _out: OutputIndex<K>) -> Option<K> {
+        None
     }
 }
 
 impl EndsWithNothing {
-    /// What a source host-node starts with where its body may emit it no value: its type's default (spec §4.4).
-    pub fn __lithia_start<K: InitDefault>(self, _out: OutputIndex<K>) -> OwnValueStart<K> {
-        OwnValueStart::Given(K::__lithia_init())
+    /// What it starts with where its body may emit it no value: its type's default (spec §4.4).
+    pub fn __lithia_start<K: InitDefault>(self, _out: OutputIndex<K>) -> Option<K> {
+        Some(K::__lithia_init())
     }
 }
 
 impl EndsWithAnotherType {
-    /// Nothing: its body does not compile.
-    pub fn __lithia_start<K>(self, _out: OutputIndex<K>) -> OwnValueStart<K> {
-        OwnValueStart::EmittedOnEveryPath
+    /// None: its body does not compile.
+    pub fn __lithia_start<K>(self, _out: OutputIndex<K>) -> Option<K> {
+        None
     }
 }
 

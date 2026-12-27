@@ -33,6 +33,9 @@ struct Exec {
 loom::lazy_static! {
     /// The executor's state, as a loom object so the model sees every hand-off between threads.
     static ref EXEC: crate::engine::sync::Mutex<Exec> = crate::engine::sync::Mutex::new(Exec::default());
+
+    /// The scopes this execution made, whose nodes [`assert_all_freed`] counts at its end.
+    static ref SCOPES: crate::engine::sync::Mutex<Vec<Arc<Scope>>> = crate::engine::sync::Mutex::new(Vec::new());
 }
 
 /// Batches and engine operations under way on any thread, which may still wake parked tasks. Plain
@@ -82,6 +85,16 @@ pub fn reset() {
     let stale: Exec = std::mem::take(&mut *EXEC.lock());
     drop(stale);
     BUSY.store(0, std::sync::atomic::Ordering::SeqCst);
+}
+
+/// Fails the model if a node outlives its execution, once what its last handles woke has been polled: nodes that support
+/// themselves are never freed (spec §10.1), and an async body suspended after an emit holds its node until it is stopped.
+#[cfg(feature = "test-util")]
+pub fn assert_all_freed() {
+    while run_one() {}
+    let scopes: Vec<Arc<Scope>> = std::mem::take(&mut *SCOPES.lock());
+    let live: usize = scopes.iter().map(|scope: &Arc<Scope>| scope.live()).sum();
+    assert_eq!(live, 0, "lithia model: nodes outlive the execution that made them");
 }
 
 /// Polls one ready task with a waker of its own; returns whether there was one. A pending task is
@@ -156,7 +169,9 @@ pub struct ModelScope(Arc<Scope>);
 impl ModelScope {
     /// A fresh scope.
     pub fn new() -> ModelScope {
-        ModelScope(Scope::new())
+        let scope: Arc<Scope> = Scope::new();
+        SCOPES.lock().push(scope.clone());
+        ModelScope(scope)
     }
 
     /// Runs `f` as one poll of a lithia task in this scope: its writes form one batch.
@@ -248,7 +263,7 @@ pub fn quiet<N: Readable>(node: &N) -> bool {
     }
     // A settled wave synchronizes with nothing a word's reader loads, so the nodes' locks come after.
     !closure.values().any(crate::engine::graph::chain::wave_under_way)
-        && closure.values().all(|node: &NodeRef| node.scheduling().lock().is_quiet())
+        && closure.values().all(|node: &NodeRef| node.scheduling().lock().is_quiet() && !node.awaits_any_load())
 }
 
 impl ModelScope {

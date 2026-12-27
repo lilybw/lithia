@@ -167,7 +167,7 @@ fn a_refreshed_block_runs_once_and_delivers_whenever_it_starts() {
                         async {
                             started.lock().unwrap().push(*number);
                             SuspendOnce(false).await;
-                            number * 10
+                            emit { node: number * 10 };
                         },
                         { key: 0u8 },
                     ))
@@ -341,7 +341,7 @@ fn a_block_started_as_the_propagation_window_that_refused_it_settles_costs_the_n
                             if *number != 1 {
                                 written.set(*number + 1);
                             }
-                            number * 10
+                            emit { node: number * 10 };
                         },
                         { key: 0u8 },
                     ))
@@ -366,5 +366,49 @@ fn a_block_started_as_the_propagation_window_that_refused_it_settles_costs_the_n
         assert_eq!(*block.get(), 20, "the next block ran");
         assert_eq!(*written.get(), 3, "and its write landed");
         scope.settle(&written);
+        // Its value holds a block that writes what it reads, so it supports itself until it is disposed (spec §10.1).
+        lithia::dispose(&creator);
+    });
+}
+
+/// A creator's rerun refreshes a node whose block hands its own value over, while the code of a load of the block before
+/// emits another output: whatever the new block emitted stays (spec §3.7 rule 3, §10.1, Keyed nodes).
+#[test]
+fn what_a_replaced_block_emits_lands_over_nothing_the_new_one_did() {
+    check(|| {
+        let scope: ModelScope = ModelScope::new();
+        let made: std::sync::Arc<std::sync::Mutex<Option<SourceHandle<u32>>>> = Default::default();
+        let begun: std::sync::Arc<AtomicBool> = std::sync::Arc::new(AtomicBool::new(false));
+        let version: SourceHandle<u32> = scope.batch(|| {
+            let version: SourceHandle<u32> = node!(1);
+            node!(|version| {
+                let number: u32 = *version.get();
+                let begun: std::sync::Arc<AtomicBool> = begun.clone();
+                let host = node!((value: u32, slow: u32) {
+                    emit { value: number, node: async move { number } };
+                    emit { slow: async move {
+                        if number == 1 {
+                            begun.store(true, Ordering::SeqCst);
+                            SuspendOnce(false).await;
+                            emit { value: 100 };
+                        }
+                        number
+                    } };
+                }, { key: 0u8 });
+                *made.lock().unwrap() = Some(host.value.clone());
+            });
+            version
+        });
+        while !begun.load(Ordering::SeqCst) {
+            assert!(model::run_one(), "the slow load's first poll");
+        }
+        let other: loom::thread::JoinHandle<()> = worker(1);
+        scope.batch(|| version.set(2));
+        let _: bool = model::run_one();
+        other.join().unwrap();
+        while model::run_one() {}
+        scope.flush();
+        let value: SourceHandle<u32> = made.lock().unwrap().take().expect("made");
+        assert_eq!((*value.get(), *value.node.state().get()), (2, State::Ready));
     });
 }

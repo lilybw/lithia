@@ -260,10 +260,9 @@ pub(crate) fn edges_of(deps: &[NodeHandle], given: Option<&[Vec<SubNode>]>) -> E
             Some(_) => edges.push(Edge { parent, sub_node: SubNode::NODE }),
             None => {
                 let sub_node: SubNode = match (dep.part, dep.output_index) {
-                    (HandlePart::State, _) => SubNode::STATE,
-                    (HandlePart::Error, _) => SubNode::ERROR,
-                    (HandlePart::Value, Some(output)) => SubNode::part_at(output),
-                    (HandlePart::Value, None) => SubNode::NODE,
+                    (HandlePart::State, output) => SubNode::state_of(output),
+                    (HandlePart::Error, output) => SubNode::error_of(output),
+                    (HandlePart::Value, output) => SubNode::value_of(output),
                 };
                 edges.push(Edge { parent, sub_node });
             }

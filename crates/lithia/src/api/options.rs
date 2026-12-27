@@ -157,6 +157,11 @@ impl<K: 'static> Equals<K> {
         matches!(self.0, Compare::Shared(_, true))
     }
 
+    /// Whether it is a closure, which another creation at the same site may bring anew with other captures.
+    pub(crate) fn is_closure(&self) -> bool {
+        matches!(self.0, Compare::Shared(..))
+    }
+
     /// Drops the comparator: off the protocol if dropping it may run user code, here otherwise (spec §10.3).
     pub(crate) fn release(self, runtime: Option<&tokio::runtime::Handle>) {
         if let Compare::Shared(_, true) = self.0 {
@@ -238,6 +243,8 @@ pub trait KeyOption: Send + 'static {
     type RecordPart: OptionalPart<KeyAndCapturedInputs> + Sync;
     /// The key and what the lookup by it found, if given.
     fn into_given(self) -> Option<KeyGiven>;
+    /// The same, in place.
+    fn given(&mut self) -> Option<&mut KeyGiven>;
 }
 
 impl KeyOption for NoKey {
@@ -247,6 +254,11 @@ impl KeyOption for NoKey {
     fn into_given(self) -> Option<KeyGiven> {
         None
     }
+
+    #[inline]
+    fn given(&mut self) -> Option<&mut KeyGiven> {
+        None
+    }
 }
 
 impl KeyOption for KeyGiven {
@@ -254,6 +266,11 @@ impl KeyOption for KeyGiven {
 
     #[inline]
     fn into_given(self) -> Option<KeyGiven> {
+        Some(self)
+    }
+
+    #[inline]
+    fn given(&mut self) -> Option<&mut KeyGiven> {
         Some(self)
     }
 }

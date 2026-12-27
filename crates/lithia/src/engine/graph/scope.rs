@@ -25,6 +25,9 @@ pub(crate) struct Scope {
     /// Live nodes created in this scope, which only `lithia::testing` reads.
     #[cfg(feature = "test-util")]
     live: AtomicUsize,
+    /// `HoldsNodesForNow` guards of this scope, which only `lithia::testing` reads.
+    #[cfg(feature = "test-util")]
+    holds_for_now: AtomicUsize,
     /// Most recent root window, which `defer` attaches to outside lithia tasks.
     last: Mutex<Weak<PropagationWindow>>,
 }
@@ -37,6 +40,8 @@ impl Scope {
             notify: Notify::new(),
             #[cfg(feature = "test-util")]
             live: AtomicUsize::new(0),
+            #[cfg(feature = "test-util")]
+            holds_for_now: AtomicUsize::new(0),
             last: Mutex::new(Weak::new()),
         })
     }
@@ -90,6 +95,12 @@ impl Scope {
         self.live.load(Ordering::SeqCst)
     }
 
+    /// Whether the engine holds nodes of this scope for a moment, which `live` counts until it lets go of them.
+    #[cfg(feature = "test-util")]
+    pub(crate) fn is_held_for_now(&self) -> bool {
+        self.holds_for_now.load(Ordering::SeqCst) > 0
+    }
+
     pub(crate) fn set_last(&self, window: &Arc<PropagationWindow>) {
         *self.last.lock() = Arc::downgrade(window);
     }
@@ -117,6 +128,32 @@ impl ScopeToken {
 impl Drop for ScopeToken {
     fn drop(&mut self) {
         self.0.close_work();
+    }
+}
+
+/// Held while the engine itself may keep nodes of a scope alive for a moment: over a poll of a task of it, and until a
+/// body that was stopped has let go of its captures. `lithia::testing::live_nodes` waits for it; nothing without
+/// `test-util`.
+pub(crate) struct HoldsNodesForNow(#[cfg(feature = "test-util")] Arc<Scope>);
+
+impl HoldsNodesForNow {
+    /// Counts one hold on nodes of `scope`.
+    #[inline]
+    pub(crate) fn of(#[allow(unused_variables)] scope: &Arc<Scope>) -> HoldsNodesForNow {
+        #[cfg(feature = "test-util")]
+        scope.holds_for_now.fetch_add(1, Ordering::SeqCst);
+        HoldsNodesForNow(
+            #[cfg(feature = "test-util")]
+            scope.clone(),
+        )
+    }
+}
+
+#[cfg(feature = "test-util")]
+impl Drop for HoldsNodesForNow {
+    fn drop(&mut self) {
+        let before: usize = self.0.holds_for_now.fetch_sub(1, Ordering::SeqCst);
+        debug_assert!(before > 0, "lithia: scope {} let go of more holds than it took", self.0.id);
     }
 }
 

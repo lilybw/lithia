@@ -449,3 +449,19 @@ async fn a_state_reader_that_was_polled_holds_its_node_until_it_drops() {
     drop(state);
     assert_eq!(lithia::testing::live_nodes().await, base);
 }
+
+/// An output takes a `disposed` option of its own; its host-node's is for the host-node's own value alone (spec §10.5).
+#[lithia::test]
+async fn an_output_takes_the_disposed_option() {
+    let host = node!((masked { init: 1u32, disposed: MASK }, pending { init: 2u32, disposed: PEND }, plain { init: 3u32 }) {
+        4u32
+    }, { disposed: MASK });
+    lithia::dispose(&host);
+    assert_eq!(host.masked.try_get().as_deref(), Ok(&1));
+    assert_eq!(host.pending.try_get().as_deref(), Ok(&2));
+    assert!(host.plain.try_get().is_err(), "an output without the option is read as one with `disposed: FAIL`");
+    assert_eq!(host.node.try_get().as_deref(), Ok(&4));
+    let shown: [State; 3] =
+        [&host.masked, &host.pending, &host.plain].map(|output: &SourceHandle<u32>| *output.node.state().get());
+    assert_eq!(shown, [State::Ready, State::Pending, State::Ghost]);
+}

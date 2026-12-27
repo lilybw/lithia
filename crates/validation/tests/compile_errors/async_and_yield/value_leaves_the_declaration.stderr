@@ -1,0 +1,11 @@
+error: this value is the node's to compute, so nothing in it can leave the function around `node!`; compute it before: `let value = …; node!(value)`
+  --> tests/compile_errors/async_and_yield/value_leaves_the_declaration.rs:12:58
+   |
+12 |     let _question: SourceHandle<u32> = node!(load().await?);
+   |                                                          ^
+
+error: this value is the node's to compute, so nothing in it can leave the function around `node!`; compute it before: `let value = …; node!(value)`
+  --> tests/compile_errors/async_and_yield/value_leaves_the_declaration.rs:15:17
+   |
+15 |         None => return Ok(()),
+   |                 ^^^^^^

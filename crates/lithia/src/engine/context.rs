@@ -8,10 +8,11 @@ use std::cell::{Cell, RefCell, RefMut};
 use std::marker::PhantomData;
 use std::sync::Arc;
 
-use crate::engine::graph::ids::NodeId;
+use crate::engine::graph::ids::{NodeId, RunId};
 use crate::engine::graph::scope::{self, Scope};
 use crate::engine::protocol::batch::Batch;
 use crate::engine::run::control::RunControl;
+use crate::engine::run::load::LoadOrigin;
 
 /// Whom a frame's batch is delivered for.
 #[derive(Clone)]
@@ -20,6 +21,8 @@ pub(crate) enum BatchTarget {
     Scope(Arc<Scope>),
     /// A node's run, polled or doing blocking work: child windows while in flight, an outside batch after.
     Run(Arc<RunControl>),
+    /// A load: child windows of those it was made in, though the run that made it is over (spec §7.4).
+    Load(Arc<LoadOrigin>),
 }
 
 /// One batch being collected.
@@ -58,6 +61,7 @@ impl Frame {
         match &self.target {
             BatchTarget::Scope(scope) => scope.clone(),
             BatchTarget::Run(run) => run.scope(),
+            BatchTarget::Load(origin) => origin.scope.clone(),
         }
     }
 }
@@ -77,10 +81,11 @@ pub(crate) struct ThreadContext<'a> {
 }
 
 impl ThreadContext<'_> {
-    /// The run this frame belongs to, if it is a run's.
+    /// The run this frame belongs to, if it is a run's or that of a load a run emitted.
     pub(crate) fn run(&self) -> Option<&Arc<RunControl>> {
         match self.frame.map(|frame: &Frame| &frame.target) {
             Some(BatchTarget::Run(run)) => Some(run),
+            Some(BatchTarget::Load(origin)) => origin.run.as_ref(),
             _ => None,
         }
     }
@@ -144,6 +149,14 @@ pub(crate) fn with_here<R>(f: impl FnOnce(ThreadContext<'_>) -> R) -> R {
 /// The run that creates here: the one being polled, or the one whose blocking work this is.
 pub(crate) fn creating_run() -> Option<Arc<RunControl>> {
     with_here(|here: ThreadContext<'_>| here.run().cloned())
+}
+
+/// The run that handed over the load whose code runs here, if a load's does.
+pub(crate) fn run_of_a_load() -> Option<RunId> {
+    with_frame(|frame: Option<&Frame>| match frame.map(|frame: &Frame| &frame.target) {
+        Some(BatchTarget::Load(origin)) => origin.run.as_ref().map(|run: &Arc<RunControl>| run.id()),
+        _ => None,
+    })
 }
 
 /// The run that creates here, if any, and the scope a creation joins, read in one lookup (spec §11.3).

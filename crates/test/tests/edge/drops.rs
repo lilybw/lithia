@@ -189,7 +189,8 @@ impl PartialEq for SpawnsOnDrop {
     }
 }
 
-/// An output's value of a freed host-node drops on the node's runtime, so its `Drop` may spawn (spec §10.3).
+/// An output's value of a freed host-node drops on the node's runtime, so its `Drop` may spawn, though its `disposed`
+/// would have a ghost keep it (spec §10.3).
 #[test]
 fn an_output_of_a_freed_host_node_drops_on_its_nodes_runtime() {
     let rt: tokio::runtime::Runtime =
@@ -197,7 +198,7 @@ fn an_output_of_a_freed_host_node_drops_on_its_nodes_runtime() {
     let id: tokio::runtime::Id = rt.handle().id();
     let seen: Seen = Seen::default();
     let host = rt.block_on(async {
-        let host = node!((out { init: SpawnsOnDrop(seen.clone()) }) {});
+        let host = node!((out { init: SpawnsOnDrop(seen.clone()), disposed: lithia::options::disposed::MASK }) {});
         lithia::flush().await;
         host
     });
@@ -298,7 +299,7 @@ fn a_disposed_host_nodes_output_comparator_drops_on_its_nodes_runtime() {
     let host = rt.block_on(async {
         let host = node!((out { init: 1u32, equals: owning(SpawnsOnDrop(seen.clone())) }) {});
         lithia::flush().await;
-        lithia::dispose(&host.out);
+        lithia::dispose(&host);
         host
     });
     drop(host);
@@ -336,7 +337,7 @@ async fn a_drop_that_lets_go_of_a_value_does_not_run_that_drop_inside_itself() {
 /// Nodes a body made hold their parents in a chain: letting go of them all never recurses.
 #[lithia::test]
 async fn a_chain_a_body_made_frees_without_recursion() {
-    const LENGTH: usize = 6_000;
+    const LENGTH: usize = if cfg!(miri) { 600 } else { 6_000 }; // 6 000 take Miri hours
     let trigger: SourceHandle<u32> = node!(0);
     let creator: DerivedHandle<()> = node!(|trigger| {
         let mut tail: DerivedHandle<u64> = node!(|trigger| u64::from(*trigger.get()));

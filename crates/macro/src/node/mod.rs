@@ -12,7 +12,7 @@ use lithia_parsing::diagnostics;
 use lithia_parsing::hosted::{DepPath, HostForm, OutputSpec};
 use lithia_parsing::input::{Form, is_internal};
 use lithia_parsing::site::{Mismatch, Naming};
-use lithia_parsing::syntax::regrouped;
+use lithia_parsing::syntax::{await_in_own_code, leaves, regrouped, ungroup_all};
 use options::{OptionChains, ResolvedOptions, resolve_options};
 use proc_macro2::{Span, TokenStream};
 use quote::{ToTokens, quote};
@@ -24,6 +24,7 @@ use target::{SubGraphTarget, leaf_naming, target_of};
 
 pub(crate) use lithia_parsing::input::NodeInput;
 
+mod creation;
 mod derived;
 mod emitted_pieces;
 mod emitting;
@@ -31,6 +32,7 @@ mod hosted;
 mod keyed;
 mod options;
 mod reads;
+mod returned;
 mod source;
 mod target;
 
@@ -60,6 +62,9 @@ pub(crate) fn expand(input: NodeInput, name: NameOf, ecosystem: EcosystemAttribu
         }
         form => form,
     };
+    // A source node's value or block that awaits is an async block, though no `async` marks it (spec §3.1).
+    let awaiting: Option<syn::ExprAsync> = awaiting_block(&form)?;
+    let form: Form<'_> = awaiting.as_ref().map_or(form, Form::AsyncSource);
     let resolved: ResolvedOptions = resolve_options(&input, &form)?;
     // A leaf builds no type: its naming names its site, and checks a type its `let` names.
     let target: SubGraphTarget = match &input.hosted {
@@ -73,7 +78,8 @@ pub(crate) fn expand(input: NodeInput, name: NameOf, ecosystem: EcosystemAttribu
         false => input.ty.as_ref(),
     };
     let target: &SubGraphTarget = &target;
-    let site: TokenStream = site(&input.tokens, target.naming());
+    let outputs: Option<&[OutputSpec]> = input.hosted.as_ref().and_then(HostForm::outputs);
+    let site: TokenStream = site(&input.tokens, target.naming(), outputs.unwrap_or_default());
     let chains: OptionChains = OptionChains::of(&resolved);
     // Without `init`, `K::default()`, or a compile error naming `init` when `K` has none (spec §4.4).
     let init: TokenStream = match &resolved.init {
@@ -89,30 +95,46 @@ pub(crate) fn expand(input: NodeInput, name: NameOf, ecosystem: EcosystemAttribu
             }
             expand_source(value, key, &input, &resolved, &site, &chains)
         }
-        (Form::SourceHost([], _), Some(key)) => {
-            return Err(syn::Error::new_spanned(key.span_token(), diagnostics::KEY_ON_AN_EMITTING_BLOCK));
+        (Form::Fields(_), Some(key)) => {
+            return Err(syn::Error::new_spanned(key.span_token(), "`key` does not apply to a node of fields"));
         }
-        (Form::SourceHost(..) | Form::Fields(_), Some(key)) => {
-            return Err(key_beside_sub_nodes(key));
-        }
-        (Form::SourceHost(outputs, block), None) => {
+        (Form::SourceHost(outputs, block), key) => {
             let own: OwnValue<'_> = OwnValue { init: resolved.init.as_ref(), holds: resolved.holds.as_ref() };
-            expand_source_host(outputs, block, &site, own, &chains, target)?
+            expand_source_host(outputs, block, &site, own, &chains, key, target)?
         }
         (Form::Fields(fields), None) => expand_fields(fields, &site, &chains, target)?,
         (Form::AsyncSource(block), key) => {
-            let outputs: Option<&[OutputSpec]> = input.hosted.as_ref().and_then(HostForm::outputs);
             let holds: Option<&Expr> = resolved.holds.as_ref();
             expand_async_source(block, &site, &init, &chains, key, outputs, holds, target)?
         }
         (Form::Derived(closure), key) => {
-            let outputs: Option<&[OutputSpec]> = input.hosted.as_ref().and_then(HostForm::outputs);
             let (paths, plain): (&[DepPath], Option<&Vec<String>>) = (&input.paths, input.plain_params.as_ref());
             let holds: Option<&Expr> = resolved.holds.as_ref();
             expand_derived(closure, &site, &init, &chains, key, paths, plain, own_type, outputs, holds, target)?
         }
     };
     Ok(hygienic(expansion))
+}
+
+/// The async block a source node's value or block that awaits stands for; an error for a value that leaves the function
+/// around `node!`, whose value stands in the node's block (spec §3.1).
+fn awaiting_block(form: &Form<'_>) -> syn::Result<Option<syn::ExprAsync>> {
+    let block: syn::Block = match form {
+        Form::Source(value) => {
+            if let Some(at) = leaves(value) {
+                return Err(syn::Error::new(at, diagnostics::LEAVES_THE_DECLARATION));
+            }
+            match ungroup_all(value) {
+                Expr::Block(body) if body.label.is_none() && body.attrs.is_empty() => body.block.clone(),
+                _ => syn::parse_quote!({ #value }),
+            }
+        }
+        Form::SourceHost(_, block) => (*block).clone(),
+        _ => return Ok(None),
+    };
+    // What a macro call holds is the macro's, so its name or an `.await` in it makes no block async (spec §4.6).
+    let Some(at) = await_in_own_code(&block) else { return Ok(None) };
+    Ok(Some(syn::parse_quote_spanned!(at=> async #block)))
 }
 
 /// Gives the expansion's own names mixed-site hygiene where they stand: the user's code, which
@@ -142,43 +164,44 @@ fn typed_future(ty: Option<TokenStream>, future: TokenStream) -> TokenStream {
     }
 }
 
-/// What a body's emits may write: its node's `outputs`, and its own value, of the type `host` where one is written,
+/// What a body's emits may write: its node's `outputs`, and its own value, whose type is known where it is `held`,
 /// unless `no_node` says why not (spec §3.6, §3.7).
 struct EmitTargets<'a> {
     outputs: Option<&'a [OutputSpec]>,
-    host: Option<&'a Type>,
+    held: bool,
     no_node: Option<&'static str>,
 }
 
-/// The error for a `key` on a node with outputs or fields.
-fn key_beside_sub_nodes(key: &KeyArg) -> syn::Error {
-    syn::Error::new_spanned(key.span_token(), "`key` does not apply to a node with outputs or fields yet")
+/// What lowering a body's emits found: whether it emits, whether its node's own value, and how many values
+/// say whether they are awaited.
+#[derive(Clone, Copy, Default)]
+struct LoweredEmits {
+    any: bool,
+    node: bool,
+    awaits: usize,
 }
 
-/// Lowers a block body's emits, or refuses one its node does not take and a key on a node with outputs (spec §3.7);
-/// whether it emits its node's own value.
-fn lower_emits(body: &mut syn::Block, targets: &EmitTargets<'_>, key: Option<&KeyArg>) -> syn::Result<bool> {
+/// Lowers a block body's emits, or refuses one its node does not take (spec §3.7); what it found.
+fn lower_emits(body: &mut syn::Block, targets: &EmitTargets<'_>) -> syn::Result<LoweredEmits> {
     let mut expr: Expr = Expr::Block(syn::ExprBlock { attrs: Vec::new(), label: None, block: body.clone() });
-    let emits_node: bool = lower_emits_expr(&mut expr, targets, key)?;
+    let lowered: LoweredEmits = lower_emits_expr(&mut expr, targets)?;
     if let Expr::Block(block) = expr {
         *body = block.block;
     }
-    Ok(emits_node)
+    Ok(lowered)
 }
 
 /// `lower_emits` for an expression body.
-fn lower_emits_expr(body: &mut Expr, targets: &EmitTargets<'_>, key: Option<&KeyArg>) -> syn::Result<bool> {
-    let &EmitTargets { outputs, host, no_node }: &EmitTargets<'_> = targets;
-    if let (Some(_), Some(key)) = (outputs, key) {
-        return Err(key_beside_sub_nodes(key));
-    }
+fn lower_emits_expr(body: &mut Expr, targets: &EmitTargets<'_>) -> syn::Result<LoweredEmits> {
+    let &EmitTargets { outputs, held, no_node }: &EmitTargets<'_> = targets;
     let scan: EmitScan = EmitScan::of(body);
     // A body that emits nothing is left as it is written.
     if scan.first.is_none() {
-        return Ok(false);
+        return Ok(LoweredEmits::default());
     }
-    let mut lower: LowerEmit<'_> = LowerEmit { outputs: outputs.unwrap_or_default(), host, no_node, errors: None };
+    let mut lower: LowerEmit<'_> = LowerEmit::new(outputs.unwrap_or_default(), held, no_node);
     lower.visit_expr_mut(body);
+    let awaits: usize = lower.awaits.len();
     if let Some(errors) = lower.errors {
         return Err(errors);
     }
@@ -190,7 +213,7 @@ fn lower_emits_expr(body: &mut Expr, targets: &EmitTargets<'_>, key: Option<&Key
             *body = Expr::Block(syn::ExprBlock { attrs: Vec::new(), label: None, block });
         }
     }
-    Ok(scan.node)
+    Ok(LoweredEmits { any: true, node: scan.node, awaits })
 }
 
 /// Records the identifiers a nested `node!` captures from the enclosing body (spec §4.2).

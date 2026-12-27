@@ -11,6 +11,7 @@ use crate::engine::graph::lifetime::Lifetime;
 use crate::engine::graph::node::{AnyNode, ChangeSender, NodeRef, WeakNodeRef};
 
 use crate::engine::graph::scheduling::SchedulingLockGuard;
+use crate::engine::lifetime::support::edges::counted_children;
 use crate::engine::lifetime::support::flags::{BLOCKS, BY_CREATOR, INFLIGHT, LOOPED, SUPPORTED};
 use crate::engine::lifetime::support::rise::flag_if_claimed;
 use crate::engine::lifetime::support::trial::trials;
@@ -191,7 +192,7 @@ pub(super) fn apply(
         }
         let delta: i64 = if live { 1 } else { -1 };
         let before: usize = reached.len();
-        for child in sched.children() {
+        for child in counted_children(node.as_node(), sched) {
             add(&child.lifetime().support_edges, delta);
             reached.push((child, !live));
         }
@@ -231,7 +232,7 @@ pub(super) fn apply(
             node.lifetime().support_flags.fetch_and(!BLOCKS, Ordering::SeqCst);
         }
         let delta: i64 = if blocks { 1 } else { -1 };
-        for child in sched.children() {
+        for child in counted_children(node.as_node(), sched) {
             add(&child.lifetime().blocking_parents, delta);
             reached.push((child, false));
         }

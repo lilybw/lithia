@@ -8,13 +8,17 @@ use std::sync::Arc;
 use crate::Site;
 use crate::engine::diag::DiagnosticAfterUnlock;
 use crate::engine::graph::ids::{NodeId, PropagationWindowId, Stamp};
+use crate::engine::graph::load::DroppedLoads;
 use crate::engine::graph::node::{AnyNode, NodeRef, Readers};
 use crate::engine::graph::propagation_window::{PropagationWindow, PropagationWindowTokens, PropagationWindows};
 use crate::engine::graph::scheduling::entries::{OpenEntriesByPropagationWindow, OpenEntry};
 use crate::engine::graph::scheduling::run_slot::{RunSlot, ServedPropagationWindow};
 use crate::engine::graph::scheduling::{LetGo, RunSchedule, SchedulingLockGuard, SchedulingState};
 use crate::engine::graph::sets::WriterSet;
-use crate::engine::protocol::propagate::{Carry, CutRerun, release_children, rerun_cut};
+use crate::engine::graph::visible_state::VisibleState;
+use crate::engine::protocol::propagate::{
+    Carry, ChildWindowRerun, CutRerun, release_children, rerun_cut, start_child_window_rerun,
+};
 use crate::engine::run::control::RunControl;
 use crate::testing::progress;
 
@@ -103,6 +107,8 @@ pub(crate) struct AfterUnlock {
     pub(super) releases: Releases,
     pub(super) spawns: Spawns,
     pub(super) wakes: Wakes,
+    /// Loads a step dropped, to wake.
+    pub(super) dropped_loads: DroppedLoads,
     pub(super) closes: PropagationWindowTokens,
     pub(super) diags: Vec<DiagnosticAfterUnlock>,
     /// Strong references taken from weak lists, dropped only after every lock is released.
@@ -111,11 +117,14 @@ pub(crate) struct AfterUnlock {
     pub(super) released: Vec<NodeRef>,
     /// Created nodes their creator gated, to start again once it has moved on.
     pub(super) resumes: Vec<crate::engine::graph::node::WeakNodeRef>,
+    /// Reruns opened in child windows under the node's lock, whose children are still to be framed.
+    pub(super) child_window_reruns: Vec<ChildWindowRerun>,
     /// Writers cut in a propagation window, to rerun once it has settled.
     pub(super) cut_reruns: Vec<CutRerun>,
     /// What a cut rerun that never comes was to leave alone: a propagation window may be freed with its last reference.
     pub(super) cut_rerun_windows: PropagationWindows,
-    /// Stamp records whose state or error a stabilization changed, to wake their streams (spec §11.4, step 1).
+    /// Stamp records of a node and its outputs whose state or error a stabilization may have changed, to wake their
+    /// streams (spec §11.4, step 1).
     pub(super) stabilized: Vec<Arc<crate::engine::graph::sub_nodes::SubNodeStamps>>,
 }
 
@@ -130,7 +139,7 @@ impl AfterUnlock {
     #[inline(always)]
     pub(super) fn stabilized(&mut self, node: &dyn AnyNode, stabilized: Stamp) {
         if stabilized.is_some() {
-            self.stabilized.push(node.visible_state().stamps.clone());
+            self.stabilized.extend(node.every_visible_state().map(|visible: &VisibleState| visible.stamps.clone()));
         }
     }
 
@@ -161,11 +170,13 @@ impl AfterUnlock {
             releases,
             spawns,
             wakes,
+            dropped_loads,
             closes,
             diags,
             drop_after_unlock,
             released,
             resumes,
+            child_window_reruns,
             cut_reruns,
             cut_rerun_windows,
             stabilized,
@@ -173,11 +184,13 @@ impl AfterUnlock {
         releases.is_empty()
             && spawns.is_empty()
             && wakes.is_empty()
+            && dropped_loads.is_empty()
             && closes.is_empty()
             && diags.is_empty()
             && drop_after_unlock.is_empty()
             && released.is_empty()
             && resumes.is_empty()
+            && child_window_reruns.is_empty()
             && cut_reruns.is_empty()
             && cut_rerun_windows.is_empty()
             && stabilized.is_empty()
@@ -203,6 +216,11 @@ pub(crate) fn drain(work: &mut AfterUnlock) {
 /// Like `drain`, but hands the token closes back to the caller; `work` is drained where it stands.
 pub(crate) fn drain_returning_tokens(work: &mut AfterUnlock) -> PropagationWindowTokens {
     // Most steps leave most parts empty; the parts are carried out in the order below (spec §11.4, step 1).
+    if !work.child_window_reruns.is_empty() {
+        for rerun in std::mem::take(&mut work.child_window_reruns) {
+            start_child_window_rerun(rerun, work);
+        }
+    }
     // Releases in the order gathered: those a batch adds form the next batch.
     while !work.releases.is_empty() {
         for Release { from, readers, window, carry, since, writers, origin, uncounted } in
@@ -217,8 +235,9 @@ pub(crate) fn drain_returning_tokens(work: &mut AfterUnlock) -> PropagationWindo
         diag.emit();
     }
     for rerun in std::mem::take(&mut work.cut_reruns) {
-        if let Some(window) = rerun.window.upgrade() {
-            window.add_settle_hook(Box::new(move || rerun_cut(rerun)));
+        match rerun.window.upgrade() {
+            Some(window) => window.add_settle_hook(Box::new(move || rerun_cut(rerun))),
+            None => rerun_cut(rerun),
         }
     }
     work.cut_rerun_windows.clear();
@@ -250,6 +269,7 @@ pub(crate) fn drain_returning_tokens(work: &mut AfterUnlock) -> PropagationWindo
     for run in std::mem::take(&mut work.wakes) {
         run.wake();
     }
+    std::mem::take(&mut work.dropped_loads).wake();
     let closes: PropagationWindowTokens = std::mem::take(&mut work.closes);
     progress::bump();
     closes
@@ -456,11 +476,13 @@ mod tests {
             (
                 "cut_reruns",
                 Box::new(|work: &mut AfterUnlock| {
+                    node.scheduling().lock().cut_reruns_owed.note_cut();
                     work.cut_reruns.push(CutRerun {
                         node: Arc::downgrade(&node),
                         window: std::sync::Weak::new(),
                         writers: WriterSet::default(),
                         run_at_cut: RunId::NONE,
+                        reasons_outlasting_a_failure: crate::engine::graph::scheduling::entries::RunReason::empty(),
                     });
                 }),
             ),
@@ -538,13 +560,8 @@ mod tests {
                     });
                 }
                 if run {
-                    sched.body_run_state().run_in_flight = Some(RunSlot {
-                        id: RunId::NONE,
-                        control: counted.controls[0].clone(),
-                        served: ServedList::new(),
-                        restart: false,
-                        protected: false,
-                    });
+                    sched.body_run_state().run_in_flight =
+                        Some(RunSlot::new(RunId::NONE, counted.controls[0].clone(), ServedList::new(), false));
                 }
             }
             if ghost {

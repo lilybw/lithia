@@ -17,11 +17,18 @@ use std::sync::atomic::Ordering;
 pub(crate) enum SubNodesChanged {
     /// Every sub-node: a run's change, or a change of a node with a body, which may have changed any.
     Every,
+    /// The state and the error of the node and of each output: a write to a node with a body that began or ended a wait.
+    EveryState,
     /// The sub-nodes listed, in ascending order, each once.
     Listed(smallvec::SmallVec<[SubNode; 2]>),
 }
 
 impl SubNodesChanged {
+    /// No sub-node.
+    pub(crate) fn none() -> SubNodesChanged {
+        SubNodesChanged::Listed(smallvec::SmallVec::new())
+    }
+
     /// The one sub-node `sub_node`.
     pub(crate) fn one(sub_node: SubNode) -> SubNodesChanged {
         SubNodesChanged::Listed(smallvec::smallvec![sub_node])
@@ -32,6 +39,7 @@ impl SubNodesChanged {
     pub(crate) fn contains(&self, sub_node: SubNode) -> bool {
         match self {
             SubNodesChanged::Every => true,
+            SubNodesChanged::EveryState => !sub_node.is_a_value(),
             SubNodesChanged::Listed(listed) => listed.binary_search(&sub_node).is_ok(),
         }
     }
@@ -46,10 +54,37 @@ impl SubNodesChanged {
         self
     }
 
+    /// Whether a state or an error is among those listed.
+    #[inline]
+    pub(crate) fn names_a_state(&self) -> bool {
+        match self {
+            SubNodesChanged::Every | SubNodesChanged::EveryState => true,
+            SubNodesChanged::Listed(listed) => listed.iter().any(|sub_node: &SubNode| !sub_node.is_a_value()),
+        }
+    }
+
+    /// Whether an error is among those listed: a failure began or ended.
+    #[inline]
+    pub(crate) fn names_an_error(&self) -> bool {
+        match self {
+            SubNodesChanged::Every | SubNodesChanged::EveryState => true,
+            SubNodesChanged::Listed(listed) => listed.iter().any(|sub_node: &SubNode| sub_node.is_an_error()),
+        }
+    }
+
+    /// The values among those listed.
+    pub(crate) fn values(&self) -> impl Iterator<Item = SubNode> + '_ {
+        let listed: &[SubNode] = match self {
+            SubNodesChanged::Every | SubNodesChanged::EveryState => &[],
+            SubNodesChanged::Listed(listed) => listed,
+        };
+        listed.iter().copied().filter(|sub_node: &SubNode| sub_node.is_a_value())
+    }
+
     /// These and `other`.
     pub(crate) fn union(self, other: SubNodesChanged) -> SubNodesChanged {
         match other {
-            SubNodesChanged::Every => SubNodesChanged::Every,
+            SubNodesChanged::Every | SubNodesChanged::EveryState => SubNodesChanged::Every,
             SubNodesChanged::Listed(listed) => listed.into_iter().fold(self, SubNodesChanged::with),
         }
     }
