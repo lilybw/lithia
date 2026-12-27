@@ -21,6 +21,7 @@ use crate::engine::graph::scheduling::run_slot::{
 };
 use crate::engine::graph::scheduling::{CreatorState, RunSchedule, SchedulingLockGuard, SchedulingState};
 use crate::engine::graph::sub_nodes::SubNodesChanged;
+use crate::engine::lifetime::support;
 use crate::engine::protocol::after_unlock::{
     AfterUnlock, Release, drain, drain_returning_tokens, release_or_fold, wake_gated,
 };
@@ -101,16 +102,15 @@ pub(crate) fn start_run(
             } else {
                 None
             };
-            // Let go of by its creator, with nothing left that can reach it: it is being freed, and
-            // only this task keeps it alive for now (spec §7.2, Creator order).
-            let orphaned: bool = standing == Standing::Free
-                && node.lifetime().creator().is_some()
-                && node.lifetime().anchors.load(Ordering::SeqCst) == 0
-                && node.lifetime().captured.load(Ordering::SeqCst) == 0
-                && sched.subscribers.is_empty();
             if served.is_empty() {
                 // Every entry it was queued for has left.
-            } else if node.visible_state().is_ghost() || orphaned {
+            } else if node.visible_state().is_ghost() {
+                close_served(node, sched, served, work);
+            } else if standing == Standing::Free && !support::counts::is_reached(node.as_node(), sched) {
+                // Let go of, and kept alive only by a task that runs it or ends its run, or by a reader not kept yet:
+                // it owes this run, as after a failure, to what reaches it again (spec §7.2, Creator order).
+                let runs: &mut RunSchedule = sched.body_run_state();
+                (runs.owes_a_run, runs.ran_at) = (true, Stamp::NONE);
                 close_served(node, sched, served, work);
             } else if let Some(causes) = failing {
                 // Decided before a parent failed: the node fails instead, as `decide` would now.
@@ -123,6 +123,7 @@ pub(crate) fn start_run(
             } else if let Some((id, left_alone)) = start_body() {
                 suppress_from = left_alone;
                 sched.body_run_state().ran_at = ids::now();
+                sched.body_run_state().owes_a_run = false;
                 sched.body_run_state().whole_deferred = 0;
                 control.set_id(id);
                 control.set_scope(&served[0].window.scope);
@@ -1581,6 +1582,53 @@ mod tests {
                 .close();
             assert_eq!(node.visible_state().phase() & phase::STABILIZED_PENDING != 0, shown, "{slot_id:?}");
             node.scheduling().lock().body_run_state().run_in_flight = None;
+        }
+    }
+
+    #[test]
+    fn a_node_support_let_go_of_declines_its_next_start_and_runs_once_held_again() {
+        // Whether a write asks for a run once support let go of the node, before an anchor returns above it.
+        for written in [false, true] {
+            let runtime: tokio::runtime::Runtime =
+                tokio::runtime::Builder::new_current_thread().build().expect("a runtime");
+            runtime.block_on(async {
+                let runs: Arc<AtomicUsize> = Arc::new(AtomicUsize::new(0));
+                let rates: SourceHandle<u32> = crate::engine::fixtures::source();
+                let price: SourceHandle<u32> = crate::engine::fixtures::source().scoped();
+                let reader: DerivedHandle<u32> = {
+                    let runs: Arc<AtomicUsize> = runs.clone();
+                    derived(
+                        &SITE,
+                        &[node_handle_of(&price), node_handle_of(&rates)],
+                        &Captured::default(),
+                        0,
+                        move || runs.fetch_add(1, Ordering::SeqCst) as u32,
+                        Options::new(Policies::new()),
+                        |_: DefaultComparator<u32>| None,
+                    )
+                };
+                crate::api::free::flush().await;
+                assert_eq!(runs.load(Ordering::SeqCst), 1);
+                // As the task ending its run holds it, and `price` as its child does.
+                let task: NodeRef = reader.node.erased();
+                let above: NodeRef = price.node.erased();
+                drop((reader, price));
+                assert!(!support::counts::is_held(task.lifetime()));
+                if written {
+                    rates.set(1);
+                    crate::api::free::flush().await;
+                    assert_eq!(runs.load(Ordering::SeqCst), 1, "it ran though nothing held it");
+                }
+                support::rise::add_anchors(above.lifetime(), 1, || above.clone());
+                assert!(support::counts::is_held(task.lifetime()));
+                crate::api::free::flush().await;
+                assert_eq!(runs.load(Ordering::SeqCst), 1 + usize::from(written), "it owes the run it declined");
+                above.lifetime().anchors.fetch_sub(1, Ordering::SeqCst);
+                support::counts::note_last_anchor_fell(above);
+                let freed: crate::engine::graph::node::WeakNodeRef = Arc::downgrade(&task);
+                drop(task);
+                assert!(freed.upgrade().is_none());
+            });
         }
     }
 }

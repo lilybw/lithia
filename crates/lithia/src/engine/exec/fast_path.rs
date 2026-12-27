@@ -18,6 +18,7 @@ use crate::engine::graph::scope::{HoldsNodesForNow, Scope};
 use crate::engine::protocol::after_unlock::{AfterUnlock, Spawns};
 use crate::engine::protocol::batch::Batch;
 use crate::engine::run::control::RunControl;
+use crate::testing::run_tasks::RunTaskReference;
 
 /// Ready synchronous runs grouped by runtime, to pack into runner tasks.
 type Packs = Vec<(RuntimeKey, Vec<NodeRef>)>;
@@ -195,6 +196,7 @@ impl FastPathOpen {
             };
             // The run takes over the queue's weak reference, and borrows for its call this strong one, held until
             // after it (spec §10.1).
+            let node: RunTaskReference = RunTaskReference::new(node);
             node.run_here(&node, weak, &mut passed_on);
             #[cfg(not(lithia_loom))]
             if let Some(at) = timed {

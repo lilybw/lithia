@@ -25,7 +25,7 @@ mod writer;
 use lithia::__private::model::{self, ModelScope};
 use lithia::{DerivedHandle, SourceHandle, State, node};
 use loom::sync::Arc;
-use loom::sync::atomic::{AtomicBool, Ordering};
+use loom::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 
 /// Silences panics the models cause on purpose, which the run wrapper catches: loom's threads have stacks of 32 KiB, and
 /// printing a backtrace there overflows one on Windows.

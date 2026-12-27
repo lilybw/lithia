@@ -513,3 +513,30 @@ async fn flush_waits_for_a_successor_in_its_first_poll_that_came_too_soon_for_a_
 async fn flush_waits_for_a_successor_in_its_first_poll_that_read_a_change() {
     flush_waits_for_a_run_that_took_over_only_released_propagation_windows(false).await;
 }
+
+/// Support lets go of a node whose run awaits: it is freed with the input that waits for that run (spec §10.1, §10.2).
+#[lithia::test]
+async fn a_node_let_go_of_while_its_run_awaits_drops_the_input_that_waits() {
+    let gate: Gate = Gate::shut();
+    let starts: Notes<u32> = Notes::default();
+    let p: SourceHandle<u32> = node!(1);
+    let base: usize = lithia::testing::live_nodes().await;
+    let price: SourceHandle<u32> = node!(1).scoped();
+    node!(async |p, price| {
+        starts.add(*p.get() * *price.get());
+        gate.passed().await;
+    });
+    flushed("its creation").await;
+    // The run at 2 takes over from the one at 1; 3 waits for it.
+    for value in 2..=3u32 {
+        p.set(value);
+        flushed(&format!("{value}")).await;
+    }
+    assert_eq!(starts.all(), [1, 2]);
+    drop(price);
+    assert_eq!(lithia::testing::live_nodes().await, base, "its run awaits, so nothing holds it");
+    gate.open();
+    p.set(4);
+    flushed("a write to what it read").await;
+    assert_eq!(starts.all(), [1, 2], "a node let go of ran");
+}

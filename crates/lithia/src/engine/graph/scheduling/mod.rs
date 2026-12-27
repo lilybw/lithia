@@ -86,6 +86,9 @@ pub(crate) struct SchedulingState {
     pub(crate) trace: crate::testing::trace::Trace,
     /// The cut reruns it owes, which `lithia::testing::settled` waits for.
     pub(crate) cut_reruns_owed: crate::testing::cut_reruns::CutRerunsOwed,
+    /// The run tasks that hold it, which `lithia::testing::settled` waits for.
+    #[cfg_attr(not(any(feature = "test-util", lithia_loom, test)), allow(dead_code))]
+    pub(crate) run_tasks_holding: crate::testing::run_tasks::RunTasksHolding,
     /// What its runs created and hold, made at its first creation or cut (spec §7.4, §10.1).
     pub(crate) creations: Option<Box<CreatorState>>,
     /// Disposed: creations under this node get no creator.
@@ -120,9 +123,11 @@ pub(crate) struct RunSchedule {
     pub(crate) handover: ServedList,
     /// The first polls of loads yet to end, and the propagation windows that wait for those alone; made for the first.
     pub(crate) first_polls_due: Option<Box<FirstPollsDue>>,
-    /// Clock stamp when the last run started; none before the first, or once a parent's failure stopped a run,
-    /// prevented a reflow or a forced one, or found the node failed by its own panic (spec §9.2).
+    /// Clock stamp when the last run started; none before the first, once it declined one, or once a parent's
+    /// failure stopped one, prevented a reflow or a forced one, or found the node failed by its own panic (spec §9.2).
     pub(crate) ran_at: Stamp,
+    /// It declined a run as nothing reached it, and owes that run once something does again (spec §7.2, Creator order).
+    pub(crate) owes_a_run: bool,
     /// Propagation windows that became ready while a `batches: WHOLE` node waited, since its last run started.
     pub(crate) whole_deferred: u32,
     /// Run starts in the current window, for the rerun-rate warning (spec §12).
@@ -137,6 +142,7 @@ impl RunSchedule {
             handover: ServedList::new(),
             first_polls_due: None,
             ran_at: Stamp::NONE,
+            owes_a_run: false,
             whole_deferred: 0,
             rate: crate::engine::diag::RateWindow::new(),
         }
@@ -211,6 +217,7 @@ impl SchedulingState {
             subscribers: Subscribers::new(),
             trace: crate::testing::trace::Trace::new(),
             cut_reruns_owed: crate::testing::cut_reruns::CutRerunsOwed::new(),
+            run_tasks_holding: crate::testing::run_tasks::RunTasksHolding::new(),
             creations: None,
             disposed: false,
             releasing: false,
@@ -420,10 +427,15 @@ impl SchedulingState {
             || self.run_state().is_some_and(RunSchedule::first_poll_is_due)
     }
 
-    /// No run work pending or in flight, no first run or cut rerun still to seed, and no entry open.
+    /// No run work pending or in flight, no first run or cut rerun still to seed, no entry open, and no run task that
+    /// holds the node.
     #[cfg(any(feature = "test-util", lithia_loom, test))]
     pub(crate) fn is_quiet(&self) -> bool {
-        !(self.busy() || self.creation_undelivered || self.cut_reruns_owed.any() || self.has_entries())
+        !(self.busy()
+            || self.creation_undelivered
+            || self.cut_reruns_owed.any()
+            || self.has_entries()
+            || self.run_tasks_holding.any())
     }
 
     /// Closes the node to new children, releasing its generation into `out`; returns what it let go of and the
