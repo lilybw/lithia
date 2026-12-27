@@ -4,11 +4,12 @@
 (***************************************************************************)
 (* A derived node whose parents may change for ever, faster than what its  *)
 (* body hands over to be awaited (loads) lands. Every run emits the same,  *)
-(* a run is over once its body has ended, and its loads go on when it is   *)
-(* superseded. Each output protects its own load: one that took the place  *)
-(* of an earlier run's goes on through later runs, whose loads for that    *)
-(* output wait beside it, the newest alone. The states repeat, so what     *)
-(* lands is checked as a temporal property under fairness.                 *)
+(* a run is over once its body has ended or panicked, and its loads go on, *)
+(* as they do when it is superseded. Each output protects its own load:    *)
+(* one that took the place of an earlier run's goes on through later runs, *)
+(* whose loads for that output wait beside it, the newest alone. The       *)
+(* states repeat, so what lands is checked as a temporal property under    *)
+(* fairness.                                                               *)
 (*                                                                         *)
 (* OutputLoads.tla has what lands and what readers see. Left out here: the *)
 (* values, windows and readers, and loads that fail.                       *)
@@ -71,7 +72,7 @@ Emit ==
                     /\ protected' = IF under[n] = "earlier" THEN protected \cup {n} ELSE protected
                     /\ spent' = spent \ {n} /\ turn' = [turn EXCEPT ![n] = ~@]
 
-\* The body ends, and with it the run, whatever its loads still await; or it is suspended, and input that waited for
+\* The body ends or panics, and with it the run, whatever its loads still await; or it is suspended, and input that waited for
 \* it supersedes it.
 PollEnds ==
     /\ at = Len(Script) + 1 /\ UNCHANGED due

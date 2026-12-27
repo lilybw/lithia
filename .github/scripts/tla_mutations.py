@@ -891,33 +891,35 @@ MUTATIONS: list[SpecMutation] = [
     ),
     SpecMutation(
         "E3", "A write to an output does not stop the block", "OutputLoads.tla",
-        r"ELSE IF InFlight THEN [host EXCEPT !.outside = @ \cup {n}] ELSE host",
-        "ELSE Superseded(host)",
+        r"""host' = IF n = 0 THEN Superseded(host) ELSE host
+            /\ writer'""",
+        r"""host' = Superseded(host)
+            /\ writer'""",
         "MCLoadsWrite", "ItsOwn",
     ),
     SpecMutation(
-        "E4", "A write to a source node's own value drops the loads its block emitted for the outputs", "OutputLoads.tla",
-        "IF OfTheBody(out[m]) THEN NoLoads ELSE @], loads)]",
-        "@], loads)]",
-        "MCLoadsWrite", "BlockStops",
+        "E4", "A write to a source node's own value leaves its outputs' loads", "OutputLoads.tla",
+        'AfterStop(n) == IF n = 0 THEN HostRecovers(out) ELSE out',
+        r"""AfterStop(n) == IF n = 0 THEN [m \in Names |-> [out[m] EXCEPT !.held = NoLoads]] ELSE out""",
+        "MCLoadsWrite", "Independent",
     ),
     SpecMutation(
-        "E5", "That write reaches the readers of every output it stopped", "OutputLoads.tla",
-        "writer' = IF Stopping(n) THEN Names ELSE {n}",
-        "writer' = {n}",
-        "MCLoadsWrite", "ReadersCurrent",
+        "E5", "What becomes of the host-node reaches the readers of the outputs that fail with it", "OutputLoads.tla",
+        r"""With(n) == {n} \cup IF n = 0 THEN FailWithHost ELSE {}""",
+        'With(n) == {n}',
+        "MCLoadsOwn", "ReadersCurrent",
     ),
     SpecMutation(
-        "E6", "An output its body never emitted is decided as the body ends", "OutputLoads.tla",
-        'IF x.phase = "pending" THEN In(x, "ready") ELSE x)',
-        "x)",
-        "MCLoadsFail", "PendingHasCause",
+        "E6", "An output its body never emitted is Pending until its first value", "OutputLoads.tla",
+        'ELSE [(IF fails THEN HostFails(shown) ELSE shown) EXCEPT',
+        r"""ELSE [(IF fails THEN HostFails(shown) ELSE [n \in Names |-> IF how = "ended" /\ ~Awaits(shown[n]) THEN In(shown[n], IF shown[n].phase = "pending" THEN "ready" ELSE shown[n].phase) ELSE shown[n]]) EXCEPT""",
+        "MCLoadsFail", "PendingUntilFirst",
     ),
     SpecMutation(
-        "E7", "A body that ends without emitting an output drops what an earlier run left it", "OutputLoads.tla",
-        r'ELSE IF Awaits(x) /\ LatestBy(x) # "earlier" THEN',
-        "ELSE IF Awaits(x) THEN",
-        "MCLoadsFail", "PendingHasCause",
+        "E7", "An earlier run's load goes on though a later body ends without emitting its output", "OutputLoads.tla",
+        'ELSE [(IF fails THEN HostFails(shown) ELSE shown) EXCEPT',
+        r"""ELSE [(IF fails THEN HostFails(shown) ELSE [n \in Names |-> IF how = "ended" /\ Awaits(shown[n]) /\ LatestBy(shown[n]) = "earlier" THEN [In(shown[n], "ready") EXCEPT !.held = NoLoads] ELSE shown[n]]) EXCEPT""",
+        "MCLoadsFail", "Independent",
     ),
     SpecMutation(
         "E8", "Input that waits for a suspended, protected run holds no window open", "OutputLoads.tla",
@@ -944,21 +946,21 @@ MUTATIONS: list[SpecMutation] = [
         "MCLoadsFail", "ReleasedOnce",
     ),
     SpecMutation(
-        "E12", "A body's panic fails each output", "OutputLoads.tla",
-        r"n \in FailWithTheBody -> BodyFailed(out[n])",
-        r'n \in FailWithTheBody -> IF n = 0 THEN BodyFailed(out[n]) ELSE In(BodyFailed(out[n]), "ready")',
-        "MCLoadsFail", "AtRest",
+        "E12", "A body's panic fails the outputs that do not withstand it", "OutputLoads.tla",
+        'ELSE [(IF fails THEN HostFails(shown) ELSE shown) EXCEPT',
+        'ELSE [shown EXCEPT',
+        "MCLoadsFailWithHost", "FailsWithHost",
     ),
     SpecMutation(
-        "E13", "A body's panic drops what each node it feeds awaits of it", "OutputLoads.tla",
-        "!.held = IF OfTheBody(x) THEN NoLoads ELSE @, !.input = host.input]",
-        "!.input = host.input]",
-        "MCLoadsFail", "EachHasATask",
+        "E13", "An output that fails with its host-node loses what it awaits", "OutputLoads.tla",
+        'THEN "failed" ELSE "host") EXCEPT !.held = NoLoads]',
+        'THEN "failed" ELSE "host") EXCEPT !.val = @]',
+        "MCLoadsFailWithHost", "EachHasATask",
     ),
     SpecMutation(
-        "E14", "A disposal drops what the output awaits", "OutputLoads.tla",
-        '[In(out[m], "ghost") EXCEPT !.held = NoLoads]',
-        'In(out[m], "ghost")',
+        "E14", "A disposal drops what the node awaits", "OutputLoads.tla",
+        'EXCEPT ![n] = [In(@, "ghost") EXCEPT !.held = NoLoads]]',
+        'EXCEPT ![n] = In(@, "ghost")]',
         "MCLoadsDispose", "EachHasATask",
     ),
     SpecMutation(
@@ -968,10 +970,12 @@ MUTATIONS: list[SpecMutation] = [
         "MCLoadsParents", "OfOneRun",
     ),
     SpecMutation(
-        "E16", "A load a parent's failure drops counts as a stopped run, though its run was over", "OutputLoads.tla",
-        r'(Awaits(out[n]) \/ out[n].phase = "failed")',
-        '(out[n].phase = "failed")',
-        "MCLoadsParents", "AtRest",
+        "E16", "The load of such an output that a parent's failure drops leaves the host-node a run to make", "OutputLoads.tla",
+        r"""Awaits(out[n]) \/ out[n].phase = "failed"
+""",
+        r"""out[n].phase = "failed"
+""",
+        "MCLoadsParents", "RecoversWithHost",
     ),
     SpecMutation(
         "E17", "An equal write from outside drops what the node awaits", "OutputLoads.tla",
@@ -981,28 +985,21 @@ MUTATIONS: list[SpecMutation] = [
     ),
     SpecMutation(
         "E18", "A landing reaches its output's readers", "OutputLoads.tla",
-        "ELSE Deliver(IF next = {} THEN {l.n} ELSE Names)",
-        "ELSE Deliver({})",
+        'Deliver(IF next = {} THEN With(l.n) ELSE Names)',
+        'Deliver({})',
         "MCLoadsFail", "ReadersCurrent",
     ),
     SpecMutation(
-        "E19", "A run's start keeps what an output awaits from outside", "OutputLoads.tla",
-        lines(
-            '    IN IF x.phase = "ghost" THEN x',
-            "",
-        ),
-        lines(
-            '    IN IF x.phase = "ghost" THEN x',
-            '       ELSE IF FromOutside(x) THEN [x EXCEPT !.phase = "pending", !.held = NoLoads]',
-            "",
-        ),
-        "MCLoadsWrite", "AtRest",
+        "E19", "A run's start keeps what an output awaits", "OutputLoads.tla",
+        'ELSE [Restored(aged(out[n])) EXCEPT',
+        'ELSE [Restored([out[n] EXCEPT !.held = NoLoads]) EXCEPT',
+        "MCLoadsWrite", "Independent",
     ),
     SpecMutation(
-        "E20", "A parent's failure fails each output with the host-node", "OutputLoads.tla",
-        r"FailWithTheParents == {n \in Names : ~IsGhost(n)}",
-        r"FailWithTheParents == {n \in Names : ~IsGhost(n) /\ n = 0}",
-        "MCLoadsParents", "PendingHasCause",
+        "E20", "A parent's failure fails the outputs that do not withstand it", "OutputLoads.tla",
+        "out' = Stabilized([HostFails(out) EXCEPT",
+        "out' = Stabilized([out EXCEPT",
+        "MCLoadsParents", "FailsWithHost",
     ),
     SpecMutation(
         "E21", "An emit to a disposed output is dropped", "OutputLoads.tla",
@@ -1018,8 +1015,8 @@ MUTATIONS: list[SpecMutation] = [
     ),
     SpecMutation(
         "E23", "A protected load that fails while another waits fails nothing", "OutputLoads.tla",
-        "IF WaitsOn(x.held, held, how) THEN x.phase",
-        r"IF WaitsOn(x.held, held, how) /\ ~l.fails THEN x.phase",
+        'IF WaitsOn(l.n, x.held, held, how) THEN x.phase',
+        r"""IF WaitsOn(l.n, x.held, held, how) /\ ~l.fails THEN x.phase""",
         "MCLoadsSupersede", "LatestStands",
     ),
     SpecMutation(
@@ -1060,9 +1057,9 @@ MUTATIONS: list[SpecMutation] = [
     ),
     SpecMutation(
         "E30", "Only a current run's panic discards what the poll handed over", "OutputLoads.tla",
-        r'IF how = "panicked" /\ ~host.cancelled THEN {l',
-        'IF how = "panicked" THEN {l',
-        "MCLoadsFail", "EachHasATask",
+        'discarded == IF fails THEN',
+        'discarded == IF how = "panicked" THEN',
+        "MCLoadsFailWithHost", "EachHasATask",
     ),
     SpecMutation(
         "E31", "A node that awaits a load shows Pending once the load's first poll has ended", "OutputLoads.tla",
@@ -1225,9 +1222,69 @@ MUTATIONS: list[SpecMutation] = [
     ),
     SpecMutation(
         "E56", "The loads a poll handed over start, though its run was superseded meanwhile", "OutputLoads.tla",
-        r'discarded == IF how = "panicked" /\ ~host.cancelled THEN {l \in ofThePoll : l.n \in FailWithTheBody}',
-        "discarded == IF host.cancelled THEN ofThePoll",
+        'discarded == IF fails THEN',
+        'discarded == IF host.cancelled THEN ofThePoll ELSE IF fails THEN',
         "MCLoadsSupersede", "EachHasATask",
+    ),
+    SpecMutation(
+        "E57", "What an output awaits of a body that panics goes on", "OutputLoads.tla",
+        r"""{l \in ofThePoll : l.n = 0 \/ Falls(l.n)}""",
+        'ofThePoll',
+        "MCLoadsFail", "EachHasATask",
+    ),
+    SpecMutation(
+        "E58", "What the outputs await of a block goes on as a keyed refresh gives the node another", "OutputLoads.tla",
+        r"""    /\ UNCHANGED <<out, standing, loads, dueV, unfinished, writeLock, writer, windowV, seen>>
+RefreshWrites""",
+        r"""    /\ out' = [n \in Names |-> IF OfTheBody(out[n]) THEN [out[n] EXCEPT !.held = NoLoads] ELSE out[n]] /\ loads' = HandedOn(loads, out')
+    /\ UNCHANGED <<standing, dueV, unfinished, writeLock, writer, windowV, seen>>
+RefreshWrites""",
+        "MCLoadsRefreshKept", "Independent",
+    ),
+    SpecMutation(
+        "E59", "The outputs outlive their host-node", "OutputLoads.tla",
+        r"""/\ out' = [(IF n = 0 THEN HostFails(out) ELSE out) EXCEPT""",
+        r"""/\ out' = [(IF n = 0 THEN [m \in Names |-> [In(out[m], "ghost") EXCEPT !.held = NoLoads]] ELSE out) EXCEPT""",
+        "MCLoadsDispose", "Independent",
+    ),
+    SpecMutation(
+        "E60", "An output with a value is Ready while its body awaits", "OutputLoads.tla",
+        'ELSE [Restored(aged(out[n])) EXCEPT',
+        'ELSE [Restored(aged(out[n])) EXCEPT !.phase = IF @ = "ghost" THEN @ ELSE "pending",',
+        "MCLoadsFail", "Independent",
+    ),
+    SpecMutation(
+        "E61", "The loads of a run whose body panicked go on", "LoadProgress.tla",
+        r"""guarded' = FALSE /\ UNCHANGED <<takesOver, loadV>>
+       ELSE""",
+        r"""guarded' = FALSE /\ UNCHANGED takesOver
+            /\ (UNCHANGED loadV \/ (under' = [n \in Names |-> "none"] /\ protected' = {} /\ waits' = under' /\ UNCHANGED <<spent, turn, landed>>))
+       ELSE""",
+        "MCLoadProgress", "EveryEmitLands",
+    ),
+    SpecMutation(
+        "E62", "An output is restored once its host-node is failed no more", "OutputLoads.tla",
+        'ELSE [Restored(aged(out[n])) EXCEPT',
+        'ELSE [aged(out[n]) EXCEPT',
+        "MCLoadsFailWithHost", "AtRest",
+    ),
+    SpecMutation(
+        "E63", "One that lost a load is not, as its last value is not the latest write", "OutputLoads.tla",
+        r"""[In(x, IF Awaits(x) \/ x.phase = "failed" THEN "failed" ELSE "host")""",
+        '[In(x, "host")',
+        "MCLoadsFailWithHost", "AtRest",
+    ),
+    SpecMutation(
+        "E64", "A failure of the host-node's own load fails the outputs that do not withstand it", "OutputLoads.tla",
+        'IF l.fails THEN HostFails(o) ELSE HostRecovers(o)',
+        'HostRecovers(o)',
+        "MCLoadsOwn", "FailsWithHost",
+    ),
+    SpecMutation(
+        "E65", "The host-node is Pending until its body has decided, though a load of an earlier one lands", "OutputLoads.tla",
+        r"""\/ n = 0 /\ InFlight /\ ~stopped""",
+        r"""\/ FALSE /\ ~stopped""",
+        "MCLoadsRefreshKept", "HostAwaitsItsBody",
     ),
 ]
 
