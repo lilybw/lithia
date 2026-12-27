@@ -254,7 +254,9 @@ pub(crate) fn hand(written_in: RunOfBody, output: Option<u32>, value: ValueOnceT
                         (node.visible_state_of(output), LoadOwner::Run(run.id()));
                     awaited = match write.by {
                         WrittenBy::CodeOfLoad(by) => visible.await_load_beside(by, load.clone(), owner),
-                        WrittenBy::Run(_) | WrittenBy::Load(_) => Some(visible.await_load(load.clone(), owner)),
+                        WrittenBy::Run(_) | WrittenBy::CodeOfLoadElsewhere(..) | WrittenBy::Load(_) => {
+                            Some(visible.await_load(load.clone(), owner))
+                        }
                     };
                 }
             });
@@ -289,14 +291,17 @@ pub(crate) enum WrittenBy<'a> {
     Load(&'a Arc<Load>),
     /// What a load's own code emitted to the node it is for: an item of the load, which goes on (spec §3.6).
     CodeOfLoad(&'a Arc<Load>),
+    /// What a load's own code emitted to another output: an item of the run that handed the load over, while that is its
+    /// node's current one, and while the load is awaited still (spec §3.6).
+    CodeOfLoadElsewhere(&'a RunControl, &'a Arc<Load>),
 }
 
 impl<'a> WrittenBy<'a> {
-    /// Whose write an emit to `output` is, in the code of `load`, if any, that `run` handed over: the load's own where it is
-    /// for that output, and the run's for any other.
+    /// Whose write an emit to `output` is: that of `run`, or of the code of `load`, which `run` handed over.
     fn of_an_emit(run: &'a RunControl, load: Option<&'a Arc<Load>>, output: Option<u32>) -> WrittenBy<'a> {
-        match load.filter(|load: &&Arc<Load>| load.output == output) {
-            Some(load) => WrittenBy::CodeOfLoad(load),
+        match load {
+            Some(load) if load.output == output => WrittenBy::CodeOfLoad(load),
+            Some(load) => WrittenBy::CodeOfLoadElsewhere(run, load),
             None => WrittenBy::Run(run),
         }
     }
@@ -306,18 +311,22 @@ impl Write<'_> {
     /// The run it lands for, if it lands for one.
     fn run(&self) -> Option<&RunControl> {
         match self.by {
-            WrittenBy::Run(run) => Some(run),
+            WrittenBy::Run(run) | WrittenBy::CodeOfLoadElsewhere(run, _) => Some(run),
             WrittenBy::Load(_) | WrittenBy::CodeOfLoad(_) => None,
         }
     }
 
-    /// Whether it still lands: neither superseded, nor for an output that was disposed (spec §3.6, §10.5).
+    /// Whether it still lands: neither superseded nor by a dropped load, nor for an output that was disposed (spec §3.6,
+    /// §10.5).
     pub(crate) fn lands(&self, node: &dyn AnyNode) -> bool {
         let visible: &VisibleState = node.visible_state_of(self.output);
         !visible.is_ghost()
             && match self.by {
                 WrittenBy::Run(run) => node.is_current(run),
                 WrittenBy::Load(load) | WrittenBy::CodeOfLoad(load) => visible.awaits(load),
+                WrittenBy::CodeOfLoadElsewhere(run, load) => {
+                    node.is_current(run) && node.visible_state_of(load.output).awaits(load)
+                }
             }
     }
 
@@ -341,7 +350,8 @@ impl Write<'_> {
             StateEffect::Value | StateEffect::NoValue => ends_with_a_value(visible),
         };
         let (load, gave): (&Arc<Load>, LoadGave) = match (self.by, &effect) {
-            (WrittenBy::Run(_), _) => {
+            (WrittenBy::CodeOfLoadElsewhere(..), _) if !self.lands(node) => return None,
+            (WrittenBy::Run(_) | WrittenBy::CodeOfLoadElsewhere(..), _) => {
                 return Some(EffectOnState { state, dropped: visible.value_is_there(), next: None });
             }
             (WrittenBy::CodeOfLoad(load), _) => (load, LoadGave::Item),

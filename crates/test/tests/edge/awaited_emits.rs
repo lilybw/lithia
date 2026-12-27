@@ -11,7 +11,7 @@ use std::future::{Ready, pending, poll_fn, ready};
 use std::pin::Pin;
 use std::rc::Rc;
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, OnceLock};
 use std::task::{Context, Poll};
 use std::time::Duration;
 
@@ -1829,4 +1829,39 @@ async fn a_write_beside_an_emit_that_drops_a_load_goes_out_in_the_windows_of_its
     lithia::flush().await;
     assert_eq!((*reader.get(), *host.b.get()), (7, 5));
     assert!(cuts(&writer) > cut_before, "the node whose write brought the load about ran again on its own chain");
+}
+
+/// What the code of a load does once a write has dropped it, in the poll that is under way, lands nowhere: not in the
+/// output it is for, and not in another (spec §3.6).
+#[lithia::test]
+async fn a_dropped_loads_code_writes_to_no_output() {
+    for (is_dropped, hands_over) in [(true, false), (true, true), (false, false), (false, true)] {
+        let (to_a, opened): (Arc<OnceLock<Setter<u32>>>, Arc<Notify>) = Default::default();
+        let ended: CountsDrop = CountsDrop(Arc::default());
+        let drops: Arc<AtomicU32> = ended.0.clone();
+        let host = node!((a: u32, b: u32) {
+            let (to_a, gate): (Arc<OnceLock<Setter<u32>>>, Arc<Notify>) = (to_a.clone(), opened.clone());
+            emit { b: 5 };
+            emit { a: async move {
+                let _held: CountsDrop = ended;
+                gate.notified().await;
+                if is_dropped {
+                    to_a.get().expect("the host-node is made").set(99);
+                }
+                if hands_over {
+                    emit { b: async { 7 } };
+                } else {
+                    emit { b: 7 };
+                }
+                1
+            } };
+        });
+        assert!(to_a.set(host.a.setter()).is_ok());
+        lithia::flush().await;
+        opened.notify_one();
+        until(|| drops.load(Ordering::SeqCst) == 1).await;
+        settled(&host).await;
+        let expected: (u32, u32) = if is_dropped { (99, 5) } else { (1, 7) };
+        assert_eq!((*host.a.get(), *host.b.get()), expected, "dropped {is_dropped}, hands over {hands_over}");
+    }
 }

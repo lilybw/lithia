@@ -2199,6 +2199,13 @@ MUTATIONS: list[Mutation] = [
         "loom", "a_run_declined_while_a_write_waits_for_a_first_poll_leaves_nothing_open",
     ),
     Mutation(
+        "G70", "What the code of a dropped load emits landing in an output the load is not for (spec §3.6)",
+        "crates/lithia/src/engine/run/emit.rs",
+        "                    node.is_current(run) && node.visible_state_of(load.output).awaits(load)\n",
+        "                    let _ = load;\n                    node.is_current(run)\n",
+        "edge", "a_dropped_loads_code_writes_to_no_output",
+    ),
+    Mutation(
         "G25", "A body that panics leaving the loads it handed over, whose values land in outputs that failed (spec §9.1)",
         "crates/lithia/src/engine/graph/fed_by_body.rs",
         "        dropped.append(self.drop_loads_of_the_body());\n",
@@ -2261,8 +2268,8 @@ MUTATIONS: list[Mutation] = [
         "G32", "What a load's own code emits to the node it is for taken for a later write of the body, which drops the "
         "load (spec §3.6)",
         "crates/lithia/src/engine/run/emit.rs",
-        "        match load.filter(|load: &&Arc<Load>| load.output == output) {\n",
-        "        match load.filter(|load: &&Arc<Load>| load.output == output && false) {\n",
+        "            Some(load) if load.output == output => WrittenBy::CodeOfLoad(load),\n",
+        "            Some(load) if load.output == output && false => WrittenBy::CodeOfLoad(load),\n",
         "edge", "what_a_loads_own_code_emits_to_its_node_does_not_drop_it",
     ),
     Mutation(
