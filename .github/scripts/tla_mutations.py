@@ -961,7 +961,7 @@ MUTATIONS: list[SpecMutation] = [
         "E14", "A disposal drops what the node awaits", "OutputLoads.tla",
         '![n] = [In(@, "ghost") EXCEPT !.held = NoLoads]]',
         '![n] = In(@, "ghost")]',
-        "MCLoadsDispose", "EachHasATask",
+        "MCLoadsDispose", "DisposedStays",
     ),
     SpecMutation(
         "E15", "A node whose run a parent's failure stopped, or whose load it dropped, reruns once the parents recover", "OutputLoads.tla",
@@ -987,7 +987,7 @@ MUTATIONS: list[SpecMutation] = [
         "E18", "A landing reaches its output's readers", "OutputLoads.tla",
         r"Deliver(IF next \cup waits = {} THEN With(l.n) \cup l.wrote ELSE Names)",
         'Deliver({})',
-        "MCLoadsFail", "ReadersCurrent",
+        "MCLoadsFail", "InItsOwnWindows",
     ),
     SpecMutation(
         "E19", "A run's start keeps what an output awaits", "OutputLoads.tla",
@@ -1244,7 +1244,7 @@ MUTATIONS: list[SpecMutation] = [
         "E59", "A host-node's disposal leaves the outputs that withstand its failures as they were", "OutputLoads.tla",
         "ELSE IF GhostFails THEN HostFails(out) ELSE HostRecovers(out) IN",
         r"""ELSE IF GhostFails THEN [m \in Names |-> IF IsGhost(m) THEN out[m] ELSE FailedByHost(out[m])] ELSE HostRecovers(out) IN""",
-        "MCLoadsDispose", "Independent",
+        "MCLoadsDispose", "LatestStands",
     ),
     SpecMutation(
         "E60", "An output with a value is Ready while its body awaits", "OutputLoads.tla",
@@ -1309,7 +1309,7 @@ MUTATIONS: list[SpecMutation] = [
         "E69", "It disposes of no output", "OutputLoads.tla",
         """out' = [told EXCEPT ![n] = [In(@, "ghost") EXCEPT !.held = NoLoads]]""",
         r"""out' = [m \in Names |-> IF m \in With(n) THEN [In(told[m], "ghost") EXCEPT !.held = NoLoads] ELSE told[m]]""",
-        "MCLoadsDispose", "DisposedAlone",
+        "MCLoadsDispose", "FailsWithHost",
     ),
     SpecMutation(
         "E70", "Under `disposed: MASK` or `PEND` it ends the failure its outputs share", "OutputLoads.tla",

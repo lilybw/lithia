@@ -1357,11 +1357,11 @@ Undoing each rule (`tla_mutations.py`):
 | A run releases each window once (E11) | `MCLoadsFail` | `ReleasedOnce` |
 | A body's panic fails the outputs that do not withstand it (E12) | `MCLoadsFailWithHost` | `FailsWithHost` |
 | An output that fails with its host-node loses what it awaits (E13) | `MCLoadsFailWithHost` | `EachHasATask` |
-| A disposal drops what the node awaits (E14) | `MCLoadsDispose` | `EachHasATask` |
+| A disposal drops what the node awaits (E14) | `MCLoadsDispose` | `DisposedStays` |
 | A node whose run a parent's failure stopped, or whose load it dropped, reruns once the parents recover (E15) | `MCLoadsParents` | `RecoversWithHost` |
 | The load of such an output that a parent's failure drops leaves the host-node a run to make (E16) | `MCLoadsParents` | `RecoversWithHost` |
 | An equal write from outside drops what the node awaits (E17) | `MCLoadsWrite` | `BlockStops` |
-| A landing reaches its output's readers (E18) | `MCLoadsFail` | `ReadersCurrent` |
+| A landing reaches its output's readers (E18) | `MCLoadsFail` | `InItsOwnWindows` |
 | A run's start keeps what an output awaits (E19) | `MCLoadsWrite` | `Independent` |
 | A parent's failure fails the outputs that do not withstand it (E20) | `MCLoadsParents` | `FailsWithHost` |
 | An emit to a disposed output is dropped (E21) | `MCLoadsDispose` | `DisposedStays` |
@@ -1402,7 +1402,7 @@ Undoing each rule (`tla_mutations.py`):
 | The loads a poll handed over start, though its run was superseded meanwhile (E56) | `MCLoadsSupersede` | `EachHasATask` |
 | What an output awaits of a body that panics goes on (E57) | `MCLoadsFail` | `EachHasATask` |
 | What the outputs await of a block goes on as a keyed refresh gives the node another (E58) | `MCLoadsRefreshKept` | `Independent` |
-| A host-node's disposal leaves the outputs that withstand its failures as they were (E59) | `MCLoadsDispose` | `Independent` |
+| A host-node's disposal leaves the outputs that withstand its failures as they were (E59) | `MCLoadsDispose` | `LatestStands` |
 | An output with a value is Ready while its body awaits (E60) | `MCLoadsFail` | `PendingHasCause` |
 | The loads of a run whose body panicked go on (E61) | `MCLoadProgress` | `EveryEmitLands` |
 | An output is restored once its host-node is failed no more (E62) | `MCLoadsFailWithHost` | `AtRest` |
@@ -1412,7 +1412,7 @@ Undoing each rule (`tla_mutations.py`):
 | What the host-node's own value awaits ends with the block a keyed refresh replaces (E66) | `MCLoadsBlock` | `BlockStops` |
 | A body's panic drops what the host-node's own value awaits (E67) | `MCLoadsOwn` | `EachHasATask` |
 | It fails those that do not withstand them, under `disposed: FAIL` (E68) | `MCLoadsDisposeWrite` | `FailsWithHost` |
-| It disposes of no output (E69) | `MCLoadsDispose` | `DisposedAlone` |
+| It disposes of no output (E69) | `MCLoadsDispose` | `FailsWithHost` |
 | Under `disposed: MASK` or `PEND` it ends the failure its outputs share (E70) | `MCLoadsDisposeMask` | `AtRest` |
 | What a poll of a load does settles in the load's own windows, not in those of a load it dropped (E71) | `MCLoadsElsewhere` | `InItsOwnWindows` |
 | What it emits to another output reaches that output's readers too (E72) | `MCLoadsElsewhere` | `InItsOwnWindows` |
