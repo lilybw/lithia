@@ -330,8 +330,8 @@ MUTATIONS: list[Mutation] = [
     ),
     Mutation(
         "W5", "A run failing after its release telling no child", "crates/lithia/src/engine/protocol/lifecycle.rs",
-        "                let stabilizes: bool = (failed || stabilized.is_some()) && !first;\n",
-        "                let stabilizes: bool = stabilized.is_some() && !failed && !first;\n",
+        "                let stabilizes: bool = (matches!(outcome, PollOutcome::Failed) || stabilized.is_some()) && !first;\n",
+        "                let stabilizes: bool = !matches!(outcome, PollOutcome::Failed) && stabilized.is_some() && !first;\n",
         "edge", "a_failure_after_the_first_suspension_reaches_strict_children",
     ),
     Mutation(
@@ -1687,7 +1687,7 @@ MUTATIONS: list[Mutation] = [
     Mutation(
         "E9", "A first poll that emits and suspends leaving its run not under way, so a block freed then warns",
         "crates/lithia/src/engine/run/future.rs",
-        "if ended || *polls >= 2 || matches!(outcome, PollOutcome::Suspended { emitted: true }) {",
+        "if ended || *polls >= 2 || matches!(polled, Ok(PollOutcome::Suspended { emitted: true })) {",
         "if ended || *polls >= 2 {",
         "edge", "a_block_polled_twice_or_emitting_was_under_way_and_never_warns_when_freed",
     ),
@@ -1743,8 +1743,8 @@ MUTATIONS: list[Mutation] = [
         "(spec §3.4, §3.6)",
         "crates/lithia/src/engine/protocol/lifecycle.rs",
         "                        PollOutcome::Ended => node.body_ended(control.id(), &mut dropped),\n"
-        "                        PollOutcome::Panicked(_) => {}\n",
-        "                        PollOutcome::Ended | PollOutcome::Panicked(_) => {}\n",
+        "                        PollOutcome::Failed => {}\n",
+        "                        PollOutcome::Ended | PollOutcome::Failed => {}\n",
         "edge", "a_run_that_awaits_and_then_emits_nothing_ends_pending_and_an_error",
     ),
     Mutation(
@@ -2061,6 +2061,25 @@ MUTATIONS: list[Mutation] = [
         "    first_poll_is_due_no_more(node, &mut work);\n"
         "    let tasks: Vec<LoadTask> = take_in(node, &Arc::new(LoadOrigin::of_an_emit(node, run)), loads, &windows);\n",
         "loom", "a_write_a_run_took_in_waits_for_the_first_poll_of_its_load",
+    ),
+    Mutation(
+        "L58", "A superseded run that panics dropping the loads of that poll, which leaves their outputs waiting for "
+        "loads that never start (spec §3.7 rule 5, §9.1)",
+        "crates/lithia/src/engine/run/future.rs",
+        "    let outcome: PollOutcome = polled.unwrap_or_else(|panic: PanicPayload| {\n",
+        "    let loads: Vec<UnstartedLoad> = if polled.is_err() { Vec::new() } else { loads };\n"
+        "    let outcome: PollOutcome = polled.unwrap_or_else(|panic: PanicPayload| {\n",
+        "edge", "a_load_that_took_over_goes_on_though_its_superseded_run_panics",
+    ),
+    Mutation(
+        "L59", "Whether a run that panicked drops its poll's loads asked apart from whether it failed its node, so one "
+        "superseded between the two leaves its output waiting for a load that never starts (spec §3.7 rule 5, §9.1)",
+        "crates/lithia/src/engine/run/future.rs",
+        "    let outcome: PollOutcome = polled.unwrap_or_else(|panic: PanicPayload| {\n",
+        "    let drops: bool = polled.is_err() && node.is_current(control);\n"
+        "    let loads: Vec<UnstartedLoad> = if drops { Vec::new() } else { loads };\n"
+        "    let outcome: PollOutcome = polled.unwrap_or_else(|panic: PanicPayload| {\n",
+        "loom", "a_run_that_panics_as_it_is_superseded_leaves_no_output_waiting_for_good",
     ),
     Mutation(
         "L25", "A body that panics leaving the loads it handed over, whose values land in outputs that failed (spec §9.1)",

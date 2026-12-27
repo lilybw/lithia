@@ -7,11 +7,12 @@
 
 use std::cell::Cell;
 use std::collections::BTreeMap;
-use std::future::{Ready, pending, ready};
+use std::future::{Ready, pending, poll_fn, ready};
 use std::pin::Pin;
 use std::rc::Rc;
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::{Arc, Mutex};
+use std::task::{Context, Poll};
 use std::time::Duration;
 
 use lithia::testing::settled;
@@ -718,6 +719,12 @@ impl LoadsByInput {
     fn dropped(&self) -> Vec<u32> {
         self.dropped.lock().unwrap().clone()
     }
+
+    /// Whether those for `inputs` were dropped, in whatever order.
+    fn have_dropped(&self, inputs: &[u32]) -> bool {
+        let dropped: Vec<u32> = self.dropped();
+        inputs.iter().all(|input: &u32| dropped.contains(input))
+    }
 }
 
 /// Of the loads that reruns hand over for one output, the first that took over from a dropped one lands, and of those
@@ -841,6 +848,171 @@ async fn a_panic_of_the_body_fails_every_output_and_drops_its_loads() {
     until(|| *host.node.get() == 7 && *host.awaited.get() == 2).await;
     settled(&host).await;
     assert_eq!((*host.node.state().get(), states()), (State::Ready, [State::Ready; 3]));
+}
+
+/// Holds a run within one poll, on a worker thread, until it is let go.
+#[derive(Default)]
+struct HeldInItsPoll {
+    entered: AtomicBool,
+    let_go: AtomicBool,
+}
+
+impl HeldInItsPoll {
+    fn hold(&self) {
+        self.entered.store(true, Ordering::SeqCst);
+        while !self.let_go.load(Ordering::SeqCst) {
+            std::thread::yield_now();
+        }
+    }
+
+    async fn entered(&self) {
+        until(|| self.entered.load(Ordering::SeqCst)).await;
+    }
+
+    fn let_go(&self) {
+        self.let_go.store(true, Ordering::SeqCst);
+    }
+
+    /// Supersedes it: a flush propagates in its first poll what was written, and would wait for the run after.
+    async fn superseded_by(&self, write: impl FnOnce()) {
+        write();
+        let mut flush = std::pin::pin!(lithia::flush());
+        poll_fn(|cx: &mut Context<'_>| {
+            assert!(flush.as_mut().poll(cx).is_pending(), "the run is held");
+            Poll::Ready(())
+        })
+        .await;
+    }
+}
+
+/// A run hands over the load that takes over from the first run's, is superseded, and panics, all in one poll: that is
+/// nobody's failure, and the load goes on, with the newest waiting for it (spec §3.7, §8, §9.1).
+#[lithia::test(tokio::test(flavor = "multi_thread", worker_threads = 2))]
+async fn a_load_that_took_over_goes_on_though_its_superseded_run_panics() {
+    let n: SourceHandle<u32> = node!(1);
+    let loads: Arc<LoadsByInput> = Arc::default();
+    let second: Arc<HeldInItsPoll> = Arc::default();
+    let host = node!(|n| (slow: u32) {
+        let n: u32 = *n.get();
+        emit { slow: loads.load(n) };
+        if n == 2 {
+            second.hold();
+            panic!("superseded");
+        }
+    });
+    until(|| loads.started() == [1]).await;
+    n.set(2);
+    second.entered().await;
+    second.superseded_by(|| n.set(3)).await;
+    second.let_go();
+    until(|| loads.started() == [1, 2]).await;
+    loads.gate(2).notify_one();
+    until(|| *host.slow.get() == 2).await;
+    loads.gate(3).notify_one();
+    settled(&host).await;
+    assert_eq!((shown(&host.slow), *host.slow.get(), *host.node.state().get()), (State::Ready, 3, State::Ready));
+    assert_eq!(loads.started(), [1, 2, 3]);
+}
+
+/// A run that its parents' failure or a disposal stops in the poll in which it handed a load over hands nothing over,
+/// whether it panics or returns: a node that failed so loads again once the parents recover (spec §9.2, §10.1).
+#[lithia::test(tokio::test(flavor = "multi_thread", worker_threads = 2))]
+async fn a_run_stopped_in_the_poll_that_handed_a_load_over_leaves_none_under_way() {
+    for (panics, disposed) in [(false, false), (true, false), (false, true), (true, true)] {
+        let parent: SourceHandle<u32> = node!(1);
+        let loads: Arc<LoadsByInput> = Arc::default();
+        let second: Arc<HeldInItsPoll> = Arc::default();
+        let host = node!(|parent| (slow: u32) {
+            let input: u32 = *parent.get();
+            emit { slow: loads.load(input) };
+            if input == 2 {
+                second.hold();
+                assert!(!panics, "stopped");
+            }
+        }, { resilience: NONE });
+        until(|| loads.started() == [1]).await;
+        parent.set(2);
+        second.entered().await;
+        if disposed {
+            lithia::dispose(&host.node);
+        } else {
+            parent.load(failing());
+            until(|| shown(&host.slow) == State::Failed).await;
+        }
+        second.let_go();
+        until(|| loads.have_dropped(&[1, 2])).await;
+        assert_eq!(loads.started(), [1], "panics: {panics}, disposed: {disposed}");
+        if !disposed {
+            parent.set(3);
+            until(|| loads.started() == [1, 3]).await;
+            loads.gate(3).notify_one();
+            settled(&host).await;
+            assert_eq!((shown(&host.slow), *host.slow.get()), (State::Ready, 3), "panics: {panics}");
+        }
+    }
+}
+
+/// A runtime that shuts down as a superseded run is within the poll that handed a load over drops that load, whether it
+/// started or not, and the output fails, waiting for none (spec §11.3).
+#[test]
+fn a_runtime_that_shuts_down_in_the_poll_that_handed_a_load_over_fails_its_output() {
+    for panics in [false, true] {
+        let runtime: tokio::runtime::Runtime =
+            tokio::runtime::Builder::new_multi_thread().worker_threads(2).enable_all().build().unwrap();
+        let loads: Arc<LoadsByInput> = Arc::default();
+        let second: Arc<HeldInItsPoll> = Arc::default();
+        let (_n, slow): (SourceHandle<u32>, DerivedHandle<u32>) = runtime.block_on(async {
+            let n: SourceHandle<u32> = node!(1);
+            let host = node!(|n| (slow: u32) {
+                let n: u32 = *n.get();
+                emit { slow: loads.load(n) };
+                if n == 2 {
+                    second.hold();
+                    assert!(!panics, "superseded");
+                }
+            });
+            until(|| loads.started() == [1]).await;
+            n.set(2);
+            second.entered().await;
+            second.superseded_by(|| n.set(3)).await;
+            (n, host.slow.clone())
+        });
+        runtime.shutdown_background();
+        second.let_go();
+        while !loads.have_dropped(&[1, 2]) || shown(&slow) != State::Failed {
+            std::thread::yield_now();
+        }
+    }
+}
+
+/// A load whose code hands the next one over and panics takes that one with it, and the load of a newer run that waited
+/// for it starts (spec §3.7, §8, §9.1).
+#[lithia::test]
+async fn a_load_that_panics_after_it_handed_the_next_over_leaves_the_output_to_the_newest() {
+    let n: SourceHandle<u32> = node!(1);
+    let loads: Arc<LoadsByInput> = Arc::default();
+    let host = node!(|n| (slow: u32, seen: u32) {
+        let n: u32 = *n.get();
+        let loads: Arc<LoadsByInput> = loads.clone();
+        emit { seen: n, slow: async move {
+            let value: u32 = loads.load(n).await;
+            if n == 2 {
+                emit { slow: loads.load(20) };
+                panic!("after it handed the next over");
+            }
+            value
+        } };
+    });
+    until(|| loads.started() == [1]).await;
+    n.set(2);
+    until(|| loads.started() == [1, 2]).await;
+    n.set(3);
+    until(|| *host.seen.get() == 3).await;
+    loads.gate(2).notify_one();
+    until(|| loads.started() == [1, 2, 3] && loads.have_dropped(&[2, 20])).await;
+    loads.gate(3).notify_one();
+    settled(&host).await;
+    assert_eq!((shown(&host.slow), *host.slow.get()), (State::Ready, 3));
 }
 
 /// A load whose code panics.

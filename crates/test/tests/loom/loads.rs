@@ -626,3 +626,32 @@ fn a_write_a_run_took_in_waits_for_the_first_poll_of_its_load() {
         scope.settle(&reads);
     });
 }
+
+/// A run hands over a load that takes over from the first run's, and panics as a write supersedes it: its panic fails
+/// the node and drops the load, or is nobody's and the load goes on. Whichever, the next run's load lands (spec §3.7 rule
+/// 5, §9.1).
+#[test]
+fn a_run_that_panics_as_it_is_superseded_leaves_no_output_waiting_for_good() {
+    check(|| {
+        let scope: ModelScope = ModelScope::new();
+        let (n, a): (SourceHandle<u32>, DerivedHandle<u32>) = scope.batch(|| {
+            let n: SourceHandle<u32> = node!(1);
+            let host = node!(|n| (a: u32) {
+                let n: u32 = *n.get();
+                emit { a: async move {
+                    if n == 1 { std::future::pending::<()>().await }
+                    later(n).await
+                } };
+                assert!(n != 2, "two");
+            });
+            (n, host.a.clone())
+        });
+        scope.flush();
+        scope.batch(|| n.set(2));
+        let panics: loom::thread::JoinHandle<()> = worker(1);
+        scope.batch(|| n.set(3));
+        panics.join().unwrap();
+        scope.settle(&a);
+        assert_eq!((*a.get(), *a.node.state().get()), (3, State::Ready));
+    });
+}

@@ -207,8 +207,8 @@ pub(crate) enum PollOutcome {
     Ended,
     /// The body awaits something; `emitted` if the poll emitted, whether or not a value changed.
     Suspended { emitted: bool },
-    /// The body panicked.
-    Panicked(String),
+    /// The body panicked, which failed its node (`end_by_panic`).
+    Failed,
 }
 
 /// What a poll of a run's body gave.
@@ -222,6 +222,29 @@ pub(crate) struct PolledBody {
     /// The child windows opened for the first polls of the loads that a later poll of its run handed over, whose items
     /// they take too; none in a run's first poll, or for a poll that handed nothing over.
     pub(crate) opened: ServedPropagationWindows,
+}
+
+/// Ends a poll of `control`'s run that panicked with `message`: the node fails with what its body feeds if the run is the
+/// current one, and the loads the body's runs handed over leave their outputs. The panic of a run that was superseded is
+/// nobody's failure, and its poll ends as one that returned (spec §3.7 rule 5, §9.1).
+pub(crate) fn end_by_panic(node: &NodeRef, control: &RunControl, message: &str) -> PollOutcome {
+    let mut outcome: PollOutcome = PollOutcome::Ended;
+    let mut dropped: DroppedLoads = DroppedLoads::default();
+    diag::run_panicked(node.identity().site, message);
+    {
+        // Only the current run fails the node, as only it publishes: disposal, run starts, and what replaces a block are
+        // held off.
+        let _write: MutexGuard<'_, ()> = node.scheduling().write_lock.lock();
+        let guard: SchedulingLockGuard<'_> = node.scheduling().lock();
+        if guard.run_slot().is_some_and(|slot: &RunSlot| slot.id == control.id()) {
+            node.while_run_is_current(Some(control), &mut || {
+                node.body_failed(Failure::new(message, *node.identity().site), &mut dropped);
+                outcome = PollOutcome::Failed;
+            });
+        }
+    }
+    dropped.wake();
+    outcome
 }
 
 /// Delivers a poll's batch and, at the run's first poll, releases the children.
@@ -238,25 +261,6 @@ pub(crate) fn after_poll(
         control.id() <= node.scheduling().current_run.load(Ordering::Relaxed),
         "lithia: a run's id is ahead of its node's count"
     );
-    let mut failed: bool = false;
-    if let PollOutcome::Panicked(message) = &outcome {
-        // The node fails with its outputs, and its children as their resilience says (spec §3.7 rule 5, §9.1, §9.2).
-        let mut dropped: DroppedLoads = DroppedLoads::default();
-        diag::run_panicked(node.identity().site, message);
-        // Only the current run fails the node, as only it publishes: disposal, run starts, and what replaces a block are
-        // held off.
-        let write: MutexGuard<'_, ()> = node.scheduling().write_lock.lock();
-        let guard: SchedulingLockGuard<'_> = node.scheduling().lock();
-        if guard.run_slot().is_some_and(|slot: &RunSlot| slot.id == control.id()) {
-            node.while_run_is_current(Some(&**control), &mut || {
-                node.body_failed(Failure::new(message.clone(), *node.identity().site), &mut dropped);
-                failed = true;
-            });
-        }
-        drop(guard);
-        drop(write);
-        dropped.wake();
-    }
     let first: bool = !control.first_release_done();
     // What earlier runs left the outputs this one ended without emitting.
     let mut dropped: DroppedLoads = DroppedLoads::default();
@@ -272,7 +276,7 @@ pub(crate) fn after_poll(
                     match &outcome {
                         PollOutcome::Suspended { .. } => node.body_suspended(),
                         PollOutcome::Ended => node.body_ended(control.id(), &mut dropped),
-                        PollOutcome::Panicked(_) => {}
+                        PollOutcome::Failed => {}
                     }
                 }
                 // A node stabilizes a changed state or error with its release, or through child windows after its first
@@ -280,7 +284,7 @@ pub(crate) fn after_poll(
                 // windows (spec §9.2). One superseded within its first poll before it published anything stabilizes
                 // nothing: its `Pending` passes until its successor suspends, publishes or ends.
                 let stabilized: Stamp = node.stabilize();
-                let stabilizes: bool = (failed || stabilized.is_some()) && !first;
+                let stabilizes: bool = (matches!(outcome, PollOutcome::Failed) || stabilized.is_some()) && !first;
                 // The served propagation windows are copied only when there is something to deliver into them.
                 let delivers: bool = !batch.is_empty() || (!first && (own_stamp.is_some() || stabilizes));
                 let served: ServedPropagationWindows = if delivers {
@@ -369,7 +373,7 @@ pub(crate) fn after_poll(
         }
     }
     pending.append(drain_returning_tokens(work));
-    if matches!(outcome, PollOutcome::Ended | PollOutcome::Panicked(_)) {
+    if matches!(outcome, PollOutcome::Ended | PollOutcome::Failed) {
         pending.append(finalize(node, control, RunEnd::Finished, work));
     }
     pending
@@ -1558,10 +1562,11 @@ mod tests {
             }
             node.scheduling().current_run.store(runs, Ordering::SeqCst);
             node.scheduling().lock().body_run_state().run_in_flight = Some(slot);
-            after_poll(&node, &control, polled(PollOutcome::Panicked("boom".into())), &mut AfterUnlock::default())
-                .close();
+            let outcome: PollOutcome = end_by_panic(&node, &control, "boom");
+            let failed: bool = matches!(outcome, PollOutcome::Failed);
+            after_poll(&node, &control, polled(outcome), &mut AfterUnlock::default()).close();
             let case: String = format!("{cancelled} {ghost} {runs:?} {slot_id:?}");
-            assert_eq!(node.visible_state().phase() & phase::FAILED != 0, fails, "{case}");
+            assert_eq!((failed, node.visible_state().phase() & phase::FAILED != 0), (fails, fails), "{case}");
             node.scheduling().lock().body_run_state().run_in_flight = None;
         }
     }
