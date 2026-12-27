@@ -642,7 +642,7 @@ fn a_run_that_panics_as_it_is_superseded_leaves_no_output_waiting_for_good() {
                     if n == 1 { std::future::pending::<()>().await }
                     later(n).await
                 } };
-                assert!(n != 2, "two");
+                assert!(n != 2, "panics on purpose");
             });
             (n, host.a.clone())
         });

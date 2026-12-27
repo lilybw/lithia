@@ -27,15 +27,17 @@ use lithia::{DerivedHandle, SourceHandle, State, node};
 use loom::sync::Arc;
 use loom::sync::atomic::{AtomicBool, Ordering};
 
-/// Silences panics the models cause on purpose, which the run wrapper catches.
+/// Silences panics the models cause on purpose, which the run wrapper catches: loom's threads have stacks of 32 KiB, and
+/// printing a backtrace there overflows one on Windows.
 fn quiet_expected_panics() {
     static ONCE: std::sync::Once = std::sync::Once::new();
     ONCE.call_once(|| {
         let default: Box<dyn Fn(&std::panic::PanicHookInfo<'_>) + Sync + Send + 'static> = std::panic::take_hook();
         std::panic::set_hook(Box::new(move |info: &std::panic::PanicHookInfo<'_>| {
             let message: String = info.to_string();
-            let expected: bool =
-                message.contains("attempt to divide by zero") || message.contains("read of a disposed node");
+            let expected: bool = ["attempt to divide by zero", "read of a disposed node", "panics on purpose"]
+                .iter()
+                .any(|text: &&str| message.contains(text));
             if !expected {
                 default(info);
             }
