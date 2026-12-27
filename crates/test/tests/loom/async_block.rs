@@ -245,6 +245,8 @@ struct Refused {
     /// What a block writes, one more than its number, but for block 1, which writes nothing.
     written: SourceHandle<u32>,
     step: SourceHandle<u32>,
+    /// Its value holds `block`, which writes what it reads: it supports itself until disposed (spec §10.1).
+    creator: DerivedHandle<Brought>,
     block: SourceHandle<u32>,
     /// Runs as a run of the creator releases its children, and notes that run's number.
     _child: DerivedHandle<()>,
@@ -296,7 +298,7 @@ impl Refused {
             })
         });
         assert!(model::run_one(), "the child's first run");
-        Refused { scope, seen, written, step, block, _child: child }
+        Refused { scope, seen, written, step, creator, block, _child: child }
     }
 
     fn settle(&self) {
@@ -318,6 +320,7 @@ impl Refused {
         // Where one run brought both, block 2 is itself the block refused, and leaves alone what block 0 wrote there.
         let expected: u32 = if now(&self.seen.released).contains(&1) { 3 } else { *self.written.get() };
         assert_eq!(*self.written.get(), expected, "and the write it made: {started:?}");
+        lithia::dispose(&self.creator);
     }
 }
 

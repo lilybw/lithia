@@ -366,6 +366,8 @@ fn a_block_started_as_the_propagation_window_that_refused_it_settles_costs_the_n
         assert_eq!(*block.get(), 20, "the next block ran");
         assert_eq!(*written.get(), 3, "and its write landed");
         scope.settle(&written);
+        // Its value holds a block that writes what it reads, so it supports itself until it is disposed (spec §10.1).
+        lithia::dispose(&creator);
     });
 }
 
