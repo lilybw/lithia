@@ -35,6 +35,8 @@ pub(crate) mod flags {
     pub(crate) const LOST_CREATOR: u32 = 256;
     /// A crossing up of it left a node its edges reach behind: a cascade may be in flight below it.
     pub(crate) const INFLIGHT: u32 = 512;
+    /// It declined a run, as nothing held it any more: support never holds it again, so it is freed (spec §7.2).
+    pub(crate) const DECLINED_A_RUN: u32 = 1024;
     /// Both marks: only such a node can lie on a support loop.
     pub(crate) const LOOPED: u32 = DOWNSTREAM_OF_TARGET | UPSTREAM_OF_WRITER;
 }

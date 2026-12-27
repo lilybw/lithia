@@ -167,6 +167,22 @@ MUTATIONS: list[Mutation] = [
         "edge", "a_scoped_writer_without_handles_supports_none_of_its_targets",
     ),
     Mutation(
+        "S5", "A node support let go of started once more by a write its ending run's task keeps it alive for: only one "
+        "its creator let go of declines (spec §7.2)",
+        "crates/lithia/src/engine/protocol/lifecycle.rs",
+        "                && !support::counts::is_held(node.lifetime());\n",
+        "                && node.lifetime().creator().is_some();\n",
+        "loom", "a_write_meets_the_ending_run_of_a_node_support_let_go_of",
+    ),
+    Mutation(
+        "S6", "A node that declined a run held again by an anchor's return above it, though it missed that write "
+        "(spec §7.2, §10.1)",
+        "crates/lithia/src/engine/lifetime/support/counts.rs",
+        "flags_of(node.lifetime()) & (SUPPORTED | DECLINED_A_RUN) == SUPPORTED\n",
+        "flags_of(node.lifetime()) & SUPPORTED != 0\n",
+        "lib", "a_node_support_let_go_of_declines_its_next_start",
+    ),
+    Mutation(
         "K1", "A write stopping a block without waking it", "crates/lithia/src/engine/protocol/lifecycle.rs",
         "        diag::DiagnosticAfterUnlock::Superseded { site: node.identity().site, run: control.id() }.emit();\n"
         "        control.wake();\n",

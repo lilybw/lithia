@@ -449,3 +449,65 @@ async fn a_state_reader_that_was_polled_holds_its_node_until_it_drops() {
     drop(state);
     assert_eq!(lithia::testing::live_nodes().await, base);
 }
+
+/// A waker that hands each wake to the test and holds up the thread that woke it until the test lets it go on.
+struct HoldsUpItsWakingThread {
+    woken: std::sync::Mutex<std::sync::mpsc::Sender<()>>,
+    go_on: std::sync::Mutex<std::sync::mpsc::Receiver<()>>,
+}
+
+impl std::task::Wake for HoldsUpItsWakingThread {
+    fn wake(self: Arc<Self>) {
+        // Either fails once the test has what it waited for.
+        let _ = self.woken.lock().unwrap().send(());
+        let _ = self.go_on.lock().unwrap().recv();
+    }
+}
+
+/// A node support let go of starts no further run, though the thread that ended its last one is held up before it lets
+/// go of the node (spec §7.2, Creator order; §10.2).
+#[lithia::test(tokio::test(flavor = "multi_thread", worker_threads = 2))]
+async fn a_node_let_go_of_starts_no_run_its_ending_run_keeps_it_alive_for() {
+    use std::future::Future;
+    let runs: Arc<AtomicUsize> = Arc::new(AtomicUsize::new(0));
+    let rates: SourceHandle<u32> = node!(1);
+    let price: SourceHandle<u32> = node!(2).scoped();
+    {
+        let runs: Arc<AtomicUsize> = runs.clone();
+        node!(|price, rates| {
+            let _ = (price.get(), rates.get());
+            runs.fetch_add(1, Ordering::SeqCst);
+        });
+    }
+    let (woken, wakes) = std::sync::mpsc::channel::<()>();
+    let (go_on, goes_on) = std::sync::mpsc::channel::<()>();
+    let waker: std::task::Waker = std::task::Waker::from(Arc::new(HoldsUpItsWakingThread {
+        woken: std::sync::Mutex::new(woken),
+        go_on: std::sync::Mutex::new(goes_on),
+    }));
+    {
+        // The first poll delivers the effect's creation; the poll that finds its run ended keeps the ending thread here.
+        let mut settled = std::pin::pin!(lithia::testing::settled(&rates));
+        let mut context: std::task::Context<'_> = std::task::Context::from_waker(&waker);
+        while settled.as_mut().poll(&mut context).is_pending() {
+            wakes.recv().unwrap();
+            if settled.as_mut().poll(&mut context).is_ready() {
+                break;
+            }
+            go_on.send(()).unwrap();
+        }
+    }
+    assert_eq!(runs.load(Ordering::SeqCst), 1);
+    drop(price); // only the ending thread holds the effect now
+    let written: SourceHandle<u32> = rates.clone();
+    // A scope of its own: this one's stays open while the run ends.
+    tokio::spawn(async move {
+        written.set(2);
+        lithia::flush().await;
+    })
+    .await
+    .unwrap();
+    drop(go_on);
+    lithia::flush().await;
+    assert_eq!(runs.load(Ordering::SeqCst), 1, "it ran on a write made after support let go of it");
+}

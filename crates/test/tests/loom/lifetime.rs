@@ -457,6 +457,37 @@ fn case_at_a_scoped_nodes_last_handle_races_a_fall_from_upstream() {
     });
 }
 
+/// A node support let go of starts no further run, though the task ending its last one still holds it as a write
+/// arrives (spec §7.2, Creator order; §10.2).
+#[test]
+fn a_write_meets_the_ending_run_of_a_node_support_let_go_of() {
+    check(|| {
+        let scope: ModelScope = ModelScope::new();
+        let runs: Arc<AtomicUsize> = Arc::new(AtomicUsize::new(0));
+        let (rates, price, record): (SourceHandle<u32>, SourceHandle<u32>, DerivedHandle<()>) = scope.batch(|| {
+            let rates: SourceHandle<u32> = node!(1);
+            let price: SourceHandle<u32> = node!(2).scoped();
+            let counted: Arc<AtomicUsize> = runs.clone();
+            let record: DerivedHandle<()> = node!(|price, rates| {
+                let _ = (price.get(), rates.get());
+                counted.fetch_add(1, Ordering::SeqCst);
+            });
+            (rates, price, record)
+        });
+        scope.flush();
+        let task: model::TaskReference = model::task_reference(&record);
+        drop(record);
+        let ending: loom::thread::JoinHandle<()> = loom::thread::spawn(move || drop(task));
+        drop(price); // only the ending task holds the effect now
+        scope.batch(|| rates.set(2));
+        scope.flush();
+        ending.join().unwrap();
+        assert_eq!(runs.load(Ordering::SeqCst), 1, "it ran on a write made after support let go of it");
+        assert_eq!(scope.live(), 1);
+        drop(rates);
+    });
+}
+
 /// A loop `s → d → w ⇒ s` loses its last anchor on the main thread, whose trial races a body on the worker anchoring
 /// `d` again: the trial sees the rise, or lets go and the rise holds again what it reaches, `w` included (spec §10.1).
 #[test]

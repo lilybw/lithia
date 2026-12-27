@@ -11,7 +11,7 @@ use crate::engine::graph::lifetime::Lifetime;
 use crate::engine::graph::node::{AnyNode, ChangeSender, NodeRef, WeakNodeRef};
 
 use crate::engine::graph::scheduling::SchedulingLockGuard;
-use crate::engine::lifetime::support::flags::{BLOCKS, BY_CREATOR, INFLIGHT, LOOPED, SUPPORTED};
+use crate::engine::lifetime::support::flags::{BLOCKS, BY_CREATOR, DECLINED_A_RUN, INFLIGHT, LOOPED, SUPPORTED};
 use crate::engine::lifetime::support::rise::flag_if_claimed;
 use crate::engine::lifetime::support::trial::trials;
 use crate::engine::lifetime::support::{OWED_FALL, OWED_SETTLE, RISING};
@@ -158,7 +158,8 @@ pub(super) fn match_self_reference(node: &NodeRef, change: &mut SelfReferenceCha
     if !node.lifetime().supportable {
         return;
     }
-    let want: bool = flags_of(node.lifetime()) & SUPPORTED != 0 && !node.lifetime().scoped.load(Ordering::SeqCst);
+    let want: bool = flags_of(node.lifetime()) & (SUPPORTED | DECLINED_A_RUN) == SUPPORTED
+        && !node.lifetime().scoped.load(Ordering::SeqCst);
     let mut slot: crate::engine::sync::MutexGuard<'_, Option<NodeRef>> = node.lifetime().support.lock();
     if want && slot.is_none() && !node.visible_state().is_ghost() {
         *slot = Some(node.clone());
