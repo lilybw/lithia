@@ -951,8 +951,8 @@ MUTATIONS: list[SpecMutation] = [
     ),
     SpecMutation(
         "E13", "A body's panic drops what each node it feeds awaits of it", "OutputLoads.tla",
-        "EXCEPT !.held = IF OfTheBody(x) THEN NoLoads ELSE @]",
-        "EXCEPT !.held = @]",
+        "!.held = IF OfTheBody(x) THEN NoLoads ELSE @, !.input = host.input]",
+        "!.input = host.input]",
         "MCLoadsFail", "EachHasATask",
     ),
     SpecMutation(
@@ -1078,22 +1078,14 @@ MUTATIONS: list[SpecMutation] = [
     ),
     SpecMutation(
         "E33", "It waits for no load once that has been polled", "OutputLoads.tla",
-        lines(
-            "[l EXCEPT !.first = FALSE, !.serves = {}, !.made = {}]}",
-            r"    /\ out' = Stabilized([out EXCEPT ![l.n] = Showing(@, loads')])",
-            r"    /\ UNCHANGED <<standing, host, dueV",
-        ),
-        lines(
-            "[l EXCEPT !.first = FALSE]}",
-            r"    /\ out' = Stabilized([out EXCEPT ![l.n] = Showing(@, loads')])",
-            r"    /\ UNCHANGED <<standing, host, dueV",
-        ),
+        r"HandedOn((loads \ {l}) \cup {[l EXCEPT !.first = FALSE, !.serves = {}, !.made = {}]}, out)",
+        r"HandedOn((loads \ {l}) \cup {[l EXCEPT !.first = FALSE]}, out)",
         "MCLoadsFail", "FlushReturns",
     ),
     SpecMutation(
         "E34", "What waited for a protected load is first polled in the windows that one lands in", "OutputLoads.tla",
-        r"!.serves = ws, !.made = ws] : k \in next}",
-        r"!.serves = {}, !.made = ws] : k \in next}",
+        r"!.serves = @ \cup ws, !.made = k.serves \cup ws] : k \in next}",
+        r"!.serves = {}, !.made = k.serves \cup ws] : k \in next}",
         "MCLoadsSupersede", "FirstPollsWait",
     ),
     SpecMutation(
@@ -1199,6 +1191,36 @@ MUTATIONS: list[SpecMutation] = [
         r"IF RunOwes /\ (count = 0 \/ run.records[w] > 0)",
         r"IF RunOwes",
         "MCFirstPolls", "TakenInWaits",
+    ),
+    SpecMutation(
+        "E51", "A load dropped before its first poll has ended hands its windows on", "OutputLoads.tla",
+        r"[l EXCEPT !.serves = @ \cup UNION {k.serves : k \in {d \in dropped : d.n = l.n}}]",
+        r"l",
+        "MCLoadsSupersede", "SettlesWithTheChange",
+    ),
+    SpecMutation(
+        "E52", "A load that waits for one in its first poll holds its windows", "OutputLoads.tla",
+        r"""[l EXCEPT !.stage = "waiting", !.serves = @ \cup ws]""",
+        r"""[l EXCEPT !.stage = "waiting"]""",
+        "MCLoadsSupersede", "SettlesWithTheChange",
+    ),
+    SpecMutation(
+        "E53", "What a load's code hands over holds the windows of that poll from then on", "OutputLoads.tla",
+        r"serves |-> l.serves, made",
+        r"serves |-> {}, made",
+        "MCLoadsNested", "SettlesWithTheChange",
+    ),
+    SpecMutation(
+        "E54", "The windows a dropped load hands on keep their writers", "LoadCycle.tla",
+        r"first |-> ws \cup dropped,",
+        r"first |-> ws \cup {[w EXCEPT !.writers = {}] : w \in dropped},",
+        "MCLoadCycleHanded", "WindowsGoOn",
+    ),
+    SpecMutation(
+        "E55", "and so do those a load held as it waited, with what it took over", "LoadCycle.tla",
+        r"load[i].waits \cup load[i].held)]]",
+        r"load[i].waits)]]",
+        "MCLoadCycleHanded", "ChainsKept",
     ),
 ]
 
