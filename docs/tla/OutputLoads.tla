@@ -198,7 +198,7 @@ Release(es) == owed' = owed \ es /\ twice' = (twice \/ ~(es \subseteq owed)) /\ 
 Deliver(names) == waiting' = waiting \cup Framed(Window, names) /\ UNCHANGED <<owed, twice>>
 
 (* A failure of the host-node, by its body's panic, its own load, its parents or its disposal, fails the outputs that *)
-(* do not withstand it, as a failed parent does its children: what they await is dropped (9.2). *)
+(* do not withstand it, and drops what they await. It is no parent of theirs: nothing else of it reaches them (9.2). *)
 \* One that lost a load, or had failed by itself, holds no value that matches: it is "failed" until its next write.
 FailedByHost(x) == [In(x, IF Awaits(x) \/ x.phase = "failed" THEN "failed" ELSE "host") EXCEPT !.held = NoLoads]
 Falls(n) == n \in FailWithHost /\ ~IsGhost(n)

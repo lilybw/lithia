@@ -1197,8 +1197,9 @@ disposals from outside, parents that fail it and recover, and readers of its out
 what each name's latest write leaves it with, by the rules alone, for the properties to compare with what the engine's
 steps gave.
 
-To an output, its host-node is two things: a writer, as anyone with a handle can be, and the parent its `resilience`
-speaks of. So:
+A host-node is no parent of its outputs. A parent's change always reruns a child, while no run of a body has to write an
+output: to an output, its host-node is a writer, as anyone with a handle can be, and helps to keep it alive. A failure
+of the host-node reaches an output only as that output's own `resilience` says. So:
 
 - the host-node's `Pending`, and the runs, ends and panics of its body, are its own: an output with a value stays `Ready`
   while the body awaits, and is `Pending` while it awaits a load itself, and until its first value;
@@ -1276,9 +1277,9 @@ change that a released run had read before it arrived joins the first polls stil
 the hand-over of a poll's loads counts as a first poll, so nothing settles between the two.
 
 Left out of all four: a load that lands, or an emit, between the failures of two states of one node, as a parent's
-failure takes them in turn; `reflow`; the error beside the state, and so the "parent disposed" of a disposal; what a load's
-code writes to other nodes or emits to the host-node's own value; a node's lifetime and with it the support an edge
-gives ([`Lifetimes.tla`](Lifetimes.tla)); and its runtime's shutdown, which fails what it drops as a panic does. No
+failure takes them in turn; `reflow`; the error beside the state, and so the "host disposed" of a disposal; what a
+load's code writes to other nodes or emits to the host-node's own value; a node's lifetime and with it the support an
+edge gives ([`Lifetimes.tla`](Lifetimes.tla)); and its runtime's shutdown, which fails what it drops as a panic does. No
 property looks for a `Pending` that passes unshown.
 
 | Property | Holds |
