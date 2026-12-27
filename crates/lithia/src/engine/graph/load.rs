@@ -253,8 +253,6 @@ impl AwaitedLoads {
             if let Some(mut next) = awaited.waiting.take() {
                 step.dropped.0.extend(awaited.under_way.drain(..));
                 step.next = next.task.take();
-                // It held no window while it waited.
-                next.first_poll_due = false;
                 *slot = Some(AwaitedLoads::of(next));
             } else if awaited.under_way.is_empty() {
                 *slot = None;

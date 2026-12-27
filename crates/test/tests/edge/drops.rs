@@ -337,7 +337,7 @@ async fn a_drop_that_lets_go_of_a_value_does_not_run_that_drop_inside_itself() {
 /// Nodes a body made hold their parents in a chain: letting go of them all never recurses.
 #[lithia::test]
 async fn a_chain_a_body_made_frees_without_recursion() {
-    const LENGTH: usize = 6_000;
+    const LENGTH: usize = if cfg!(miri) { 600 } else { 6_000 }; // 6 000 take Miri hours
     let trigger: SourceHandle<u32> = node!(0);
     let creator: DerivedHandle<()> = node!(|trigger| {
         let mut tail: DerivedHandle<u64> = node!(|trigger| u64::from(*trigger.get()));

@@ -422,15 +422,19 @@ fn the_unreleased_record_for_an_propagation_window_is_a_runs_or_the_handovers() 
             .as_ref()
             .is_some_and(|run: &RunSlot| run.served[1].children_counted && !run.served[2].children_counted)
     );
-    assert!(sched.body_run_state().owes_any());
+    assert!(sched.body_run_state().owes_a_release());
     sched.body_run_state().run_in_flight = Some(slot(list(vec![owed(&e1, true)]), false));
-    assert!(!sched.body_run_state().owes_any(), "a run owing nothing unreleased");
+    assert!(sched.body_run_state().owes_a_release(), "its first poll has yet to release");
+    sched.body_run_state().run_in_flight.as_ref().expect("the run").control.set_first_release_done();
+    assert!(!sched.body_run_state().owes_a_release(), "a run owing nothing unreleased");
     sched.body_run_state().run_in_flight = None;
-    assert!(!sched.body_run_state().owes_any());
+    assert!(!sched.body_run_state().owes_a_release());
     sched.body_run_state().handover = list(vec![owed(&e2, true), owed(&e3, false)]);
-    assert!(sched.body_run_state().owes_any(), "the handover's, with no run");
-    sched.body_run_state().run_in_flight = Some(slot(ServedList::new(), false));
-    assert!(!sched.body_run_state().owes_any(), "the run's list is the one that counts while it is in flight");
+    assert!(sched.body_run_state().owes_a_release(), "the handover's, with no run");
+    let released: RunSlot = slot(ServedList::new(), false);
+    released.control.set_first_release_done();
+    sched.body_run_state().run_in_flight = Some(released);
+    assert!(!sched.body_run_state().owes_a_release(), "the run's list is the one that counts while it is in flight");
 }
 
 #[test]
@@ -462,7 +466,7 @@ fn a_node_is_busy_while_a_run_is_in_flight_queued_handed_over_or_releasing() {
     let window: Arc<PropagationWindow> = PropagationWindow::root(&scope);
     let (ep, entry): (Arc<PropagationWindow>, OpenEntry) = entry(&scope, RunReason::empty(), true);
     type Setup = fn(&mut SchedulingState, &Arc<PropagationWindow>);
-    let cases: [(&str, Setup, bool, bool); 8] = [
+    let cases: [(&str, Setup, bool, bool); 9] = [
         ("idle", |_: &mut SchedulingState, _: &Arc<PropagationWindow>| {}, false, false),
         (
             "run",
@@ -481,6 +485,7 @@ fn a_node_is_busy_while_a_run_is_in_flight_queued_handed_over_or_releasing() {
         ),
         ("releasing", |s: &mut SchedulingState, _: &Arc<PropagationWindow>| s.releasing = true, true, true),
         ("unseeded", |s: &mut SchedulingState, _: &Arc<PropagationWindow>| s.creation_undelivered = true, false, true),
+        ("cut", |s: &mut SchedulingState, _: &Arc<PropagationWindow>| s.cut_reruns_owed.note_cut(), false, true),
         ("closed", |s: &mut SchedulingState, _: &Arc<PropagationWindow>| s.disposed = true, false, false),
         (
             "both",
@@ -597,6 +602,39 @@ fn an_entry_due_only_for_a_reflow_has_no_newer_change() {
         let (_, mut entry): (Arc<PropagationWindow>, OpenEntry) = entry(&scope, due, true);
         entry.newest = newest;
         assert_eq!(entry.reflow_only(ran_at), only, "{due:?} newest {newest:?} ran {ran_at:?}");
+    }
+}
+
+#[test]
+fn input_that_waits_in_one_scope_folds_into_one_record() {
+    use crate::engine::graph::ids::{WriterId, next_stamp};
+    use crate::engine::graph::scheduling::run_slot::WaitingInput;
+    let (scope, other): (Arc<Scope>, Arc<Scope>) = (Scope::new(), Scope::new());
+    let (older, newer): (Arc<PropagationWindow>, Arc<PropagationWindow>) =
+        (PropagationWindow::root(&scope), PropagationWindow::root(&scope));
+    let apart: Arc<PropagationWindow> = PropagationWindow::root(&other);
+    let (first, second): (Stamp, Stamp) = (next_stamp(), next_stamp());
+    let input = |window: &Arc<PropagationWindow>, writer: u64, newest: Stamp, due: RunReason| -> WaitingInput {
+        let writers: WriterSet = WriterSet::new().with(Some(WriterId::lineage(writer)));
+        WaitingInput { window: window.clone(), writers, newest, due }
+    };
+    // Whichever settles last, the newest window and change stay.
+    for newer_first in [false, true] {
+        let mut slot: RunSlot = slot(ServedList::new(), false);
+        let mut inputs: [WaitingInput; 2] =
+            [input(&older, 1, first, RunReason::REFLOW), input(&newer, 2, second, RunReason::empty())];
+        if newer_first {
+            inputs.reverse();
+        }
+        inputs.into_iter().for_each(|input: WaitingInput| slot.keep_waiting_input(input));
+        slot.keep_waiting_input(input(&apart, 3, first, RunReason::REFLOW));
+        let [folded, alone]: &[WaitingInput; 2] = slot.waiting_input.as_slice().try_into().expect("one for each scope");
+        assert!(Arc::ptr_eq(&folded.window, &newer) && Arc::ptr_eq(&alone.window, &apart));
+        let kept = |id: u64| -> bool { folded.writers.contains(WriterId::lineage(id)) };
+        assert!(kept(1) && kept(2) && !kept(3));
+        assert_eq!((folded.newest, folded.due), (second, RunReason::REFLOW));
+        // It waits for the run's end only where a run has read its change.
+        assert!(folded.is_reflow_only(second) && !folded.is_reflow_only(first));
     }
 }
 

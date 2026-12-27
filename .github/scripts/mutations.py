@@ -335,9 +335,10 @@ MUTATIONS: list[Mutation] = [
         "edge", "a_failure_after_the_first_suspension_reaches_strict_children",
     ),
     Mutation(
-        "W6", "An absorbed change settling beside a superseded run's handover", "crates/lithia/src/engine/protocol/propagate.rs",
-        "        None => &runs.handover,\n",
-        "        None => return false,\n",
+        "W6", "An absorbed change settling beside a superseded run's handover",
+        "crates/lithia/src/engine/graph/scheduling/run_slot.rs",
+        "            None => self.handover.iter().any(|served: &ServedPropagationWindow| !served.released),\n",
+        "            None => false,\n",
         "loom", "a_change_absorbed_by_a_superseded_run_waits_for_its_successor",
     ),
     Mutation(
@@ -522,9 +523,9 @@ MUTATIONS: list[Mutation] = [
     Mutation(
         "W19", "An uncounted release dropped at a child whose last run absorbed its change and has released",
         "crates/lithia/src/engine/protocol/propagate.rs",
-        "                                && (sched.body_run_state().owes_any()\n"
+        "                                && (sched.body_run_state().owes_a_release()\n"
         "                                    || child.visible_state().version.load(Ordering::SeqCst) > stamp))\n",
-        "                                    && sched.body_run_state().owes_any())\n",
+        "                                    && sched.body_run_state().owes_a_release())\n",
         "loom", "a_change_absorbed_by_a_released_run_reaches_the_end_of_the_chain",
     ),
     Mutation(
@@ -574,6 +575,125 @@ MUTATIONS: list[Mutation] = [
         "        node.body_begins();\n"
         "        if let StartedCode::Block(",
         "loom", "a_block_failing_while_written_ends_stabilized_as_it_holds",
+    ),
+    Mutation(
+        "W26", "Input that waits for a run which has released holding its propagation window open, so `flush` waits for what "
+        "the body awaits (spec §7.2, §11.3)",
+        "crates/lithia/src/engine/protocol/propagate.rs",
+        "        Some(slot) if slot.keeps_waiting(reflow_only) && slot.has_released() => {\n",
+        "        Some(slot) if false && slot.keeps_waiting(reflow_only) && slot.has_released() => {\n",
+        "loom", "writes_that_wait_side_by_side_come_to_one_rerun",
+    ),
+    Mutation(
+        "W27", "Input that came due before the run it waits for had released left open as that releases (spec §7.2)",
+        "crates/lithia/src/engine/protocol/lifecycle.rs",
+        "        if matches!(outcome, PollOutcome::Suspended { .. }) {\n            settle_input_that_waited(",
+        "        if false {\n            settle_input_that_waited(",
+        "loom", "input_that_waits_out_a_first_poll_settles_with_its_release",
+    ),
+    Mutation(
+        "W28", "Input that waited for a run lost as that ends (spec §7.2)",
+        "crates/lithia/src/engine/protocol/lifecycle.rs",
+        "    if end == RunEnd::Finished && !waiting_input.is_empty() {\n        rerun_on_waiting_input(",
+        "    if false {\n        rerun_on_waiting_input(",
+        "loom", "input_that_waits_reruns_the_node_as_the_run_it_waits_for_ends",
+    ),
+    Mutation(
+        "W29", "Input that waited for a protected run left waiting once a poll of it has emitted (spec §7.3 item 4)",
+        "crates/lithia/src/engine/protocol/lifecycle.rs",
+        "|input: &mut WaitingInput| !input.is_reflow_only(*ran_at))",
+        "|_: &mut WaitingInput| false)",
+        "loom", "input_that_waits_supersedes_the_run_as_its_poll_emits",
+    ),
+    Mutation(
+        "W30", "A node rerun on input that waited without the writers it came with, so a cycle runs on past where it began "
+        "(spec §7.4)",
+        "crates/lithia/src/engine/protocol/lifecycle.rs",
+        "            &input.writers,\n            Seed::WaitingInput",
+        "            &Default::default(),\n            Seed::WaitingInput",
+        "edge", "a_cycle_through_input_that_waits_ends_where_it_began",
+    ),
+    Mutation(
+        "W31", "A superseded run handing on the propagation windows of the input that waited for it without their writers "
+        "(spec §7.4)",
+        "crates/lithia/src/engine/graph/scheduling/run_slot.rs",
+        "            window: self.window,\n            writers: self.writers,\n",
+        "            window: self.window,\n            writers: WriterSet::new(),\n",
+        "lib", "a_superseded_run_hands_on_the_writers_of_the_input_that_waited_for_it",
+    ),
+    Mutation(
+        "W32", "Input settled while it waits for a block a refresh has stopped, so `flush` returns before the next starts "
+        "(spec §7.2)",
+        "crates/lithia/src/engine/graph/scheduling/run_slot.rs",
+        "!self.restart && !self.control.is_cancelled() && ",
+        "!self.restart && ",
+        "edge", "flush_waits_for_the_block_that_replaces_one_that_took_over",
+    ),
+    Mutation(
+        "W33", "A reflow superseding the run in flight (spec §7.2)",
+        "crates/lithia/src/engine/graph/scheduling/run_slot.rs",
+        "        self.protected || reflow_only\n",
+        "        self.protected || (false && reflow_only)\n",
+        "edge", "flush_returns_while_a_reflow_waits_for_a_run",
+    ),
+    Mutation(
+        "W34", "A child framed for the rerun of a node on input that waited, though a disposal has made that node a ghost, so "
+        "the child waits for ever (spec §7.2, §10.4)",
+        "crates/lithia/src/engine/protocol/propagate.rs",
+        "        Some(_) if child.visible_state().is_ghost() || parent.visible_state().is_ghost() => None,\n",
+        "        Some(_) if child.visible_state().is_ghost() => None,\n",
+        "loom", "a_disposal_drops_input_that_waits",
+    ),
+    Mutation(
+        "W35", "A reflow that waits for a run which has released holding its propagation window open (spec §7.2, §11.3)",
+        "crates/lithia/src/engine/protocol/propagate.rs",
+        "        Some(slot) if slot.keeps_waiting(reflow_only) && slot.has_released() => {\n",
+        "        Some(slot) if !reflow_only && slot.keeps_waiting(reflow_only) && slot.has_released() => {\n",
+        "loom", "a_reflow_that_waits_meets_a_write_that_supersedes_the_run",
+    ),
+    Mutation(
+        "W36", "A cut rerun that waited for a run coming back as a forced one, so a parent's failure that prevents it leaves "
+        "the node owed a run (spec §7.2, §7.4, §9.2)",
+        "crates/lithia/src/engine/graph/scheduling/entries.rs",
+        "        self.due & RunReason::WHATEVER_THE_STAMPS_SAY\n",
+        "        let own: RunReason = self.due & RunReason::WHATEVER_THE_STAMPS_SAY;\n"
+        "        if own == RunReason::CUT_RERUN { own | RunReason::FORCE } else { own }\n",
+        "lib", "input_that_waits_comes_back_for_the_reasons_it_was_due_for",
+    ),
+    Mutation(
+        "W37", "A run that took over only propagation windows released before counted as released from its start, so `flush` "
+        "returns within its first poll (spec §7.2)",
+        "crates/lithia/src/engine/graph/scheduling/run_slot.rs",
+        "        !self.control.first_release_done()\n            || self.served",
+        "        false\n            || self.served",
+        "edge", "a_successor_in_its_first_poll",
+    ),
+    Mutation(
+        "W38", "`settled` returning while a cut writer waits for its propagation window to settle before it reruns "
+        "(spec §7.4, §11.3)", "crates/lithia/src/engine/graph/scheduling/mod.rs",
+        "self.creation_undelivered || self.cut_reruns_owed.any() || self.has_entries()",
+        "self.creation_undelivered || self.has_entries()",
+        "edge", "settled_waits_for_a_cut_rerun_while_its_propagation_window_is_open",
+    ),
+    Mutation(
+        "W39", "Input that waited for a run coming back as a forced rerun, so the node runs twice on a change that a run "
+        "started meanwhile has read (spec §7.2)", "crates/lithia/src/engine/protocol/propagate.rs",
+        "            entry.newest = entry.newest.max(newest);\n            entry.due.insert(due);\n",
+        "            entry.newest = entry.newest.max(newest);\n            entry.due.insert(due | RunReason::FORCE);\n",
+        "lib", "input_that_waits_comes_back_for_the_reasons_it_was_due_for",
+    ),
+    Mutation(
+        "W40", "Input that waits in one scope folded without the writers of the later (spec §7.2, §7.4)",
+        "crates/lithia/src/engine/graph/scheduling/run_slot.rs",
+        "                kept.writers.union(&input.writers);\n", "",
+        "lib", "input_that_waits_in_one_scope_folds_into_one_record",
+    ),
+    Mutation(
+        "W41", "A superseded run handing on the propagation windows it served without the writers of the input that waited "
+        "for it, which may have come in one of them (spec §7.4)",
+        "crates/lithia/src/engine/protocol/lifecycle.rs",
+        "                    record.writers.union(&input.writers);\n", "",
+        "lib", "a_superseded_run_hands_on_the_writers_of_the_input_that_waited_for_it",
     ),
     Mutation(
         "P1", "A release of a derived node to a sub-node reader carrying the parent's change whatever sub-nodes it changed "
@@ -1558,7 +1678,7 @@ MUTATIONS: list[Mutation] = [
         "    let first: bool = !control.first_release_done();\n"
         "    if matches!(outcome, PollOutcome::Suspended { emitted: true }) {\n"
         "        let mut work: AfterUnlock = AfterUnlock::default();\n"
-        "        protection_ends(node.as_node(), &mut node.scheduling().lock(), control.id(), &mut work);\n"
+        "        protection_ends(node, &mut node.scheduling().lock(), control.id(), &mut work);\n"
         "        drain(&mut work);\n"
         "    }\n"
         "    // What earlier runs left",
@@ -2290,8 +2410,8 @@ MUTATIONS: list[Mutation] = [
         "P35", "A cut rerun counting as a forced one, so a write cycle through a failure runs its writer again, which "
         "writes again (spec §7 rule 6, §9.2)",
         "crates/lithia/src/engine/protocol/propagate.rs",
-        "            Seed::CutRerun(carried) => RunReason::CUT_RERUN | carried,\n",
-        "            Seed::CutRerun(carried) => RunReason::FORCE | carried,\n",
+        "Seed::CutRerun(carried) => entry.due.insert(RunReason::CUT_RERUN | carried),\n",
+        "Seed::CutRerun(carried) => entry.due.insert(RunReason::FORCE | carried),\n",
         "validation", "a_write_cycle_through_a_failure",
     ),
     Mutation(

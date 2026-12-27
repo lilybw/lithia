@@ -5,7 +5,7 @@
 //! its inputs, and runs if not (spec §7.2, §9.2).
 
 use std::sync::atomic::{AtomicU32, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, mpsc};
 
 use lithia::{DerivedHandle, SourceHandle, State, node};
 use tokio::sync::watch;
@@ -334,29 +334,39 @@ async fn a_node_reruns_if_its_parents_failure_kept_a_cut_rerun_from_taking_over_
     let fails: Arc<watch::Sender<bool>> = gate();
     let writing: Arc<watch::Sender<bool>> = gate();
     let stopped: Arc<watch::Sender<bool>> = gate();
-    // The input the parent's latest run has reached its gate with.
-    let failing: Arc<watch::Sender<u32>> = Arc::new(watch::channel(0).0);
+    let failing: Arc<watch::Sender<bool>> = gate();
+    let holding: Arc<watch::Sender<bool>> = gate();
+    let (lets_go, held): (mpsc::Sender<()>, mpsc::Receiver<()>) = mpsc::channel();
+    let held: Arc<Mutex<mpsc::Receiver<()>>> = Arc::new(Mutex::new(held));
     let x: SourceHandle<u32> = node!(0);
     let n: SourceHandle<u32> = node!(0);
     let m: SourceHandle<u32> = node!(0);
+    let z: SourceHandle<u32> = node!(0);
     // Reads `m` and stays as it is.
     let echo: DerivedHandle<u32> = node!(|m| {
         let _read: u32 = *m.get();
         0
     });
     let parent: DerivedHandle<u32> = node!(async |n| {
-        let input: u32 = *n.get();
-        if input > 0 {
-            failing.send_replace(input);
+        if *n.get() > 0 {
+            failing.send_replace(true);
             opened(fails).await;
             panic!("refused");
         }
         0
     });
+    // Its run for 1 stays in its only poll, so `writer`, which waits for every parent, starts nothing meanwhile.
+    let slow: DerivedHandle<u32> = node!(|z| {
+        if *z.get() > 0 {
+            holding.send_replace(true);
+            tokio::task::block_in_place(|| held.lock().unwrap().recv()).expect("sent by the test");
+        }
+        0
+    });
     // Its run for 1 writes `m`, which it reads through `echo`: the cut rerun that brings supersedes it.
     let writer: DerivedHandle<u32> = node!(
-        async |x, echo, parent| {
-            let value: u32 = *x.get() + *echo.get() + *parent.get();
+        async |x, echo, parent, slow| {
+            let value: u32 = *x.get() + *echo.get() + *parent.get() + *slow.get();
             if value == 1 {
                 let _stops: OpensOnDrop = OpensOnDrop(stopped.clone());
                 writing.send_replace(true);
@@ -371,16 +381,15 @@ async fn a_node_reruns_if_its_parents_failure_kept_a_cut_rerun_from_taking_over_
     lithia::flush().await;
     x.set(1);
     opened(&writing).await;
-    let mut reached: watch::Receiver<u32> = failing.subscribe();
     n.set(1);
-    reached.wait_for(|input: &u32| *input == 1).await.expect("sent by the parent");
-    n.set(2); // the parent's replacement run is protected until it has produced an item
-    reached.wait_for(|input: &u32| *input == 2).await.expect("sent by the parent");
-    n.set(3); // so this waits for it, and `writer` for the parent: it starts nothing meanwhile
-    tokio::task::yield_now().await;
+    opened(&failing).await;
+    z.set(1);
+    opened(&holding).await;
     writes.send_replace(true);
     opened(&stopped).await; // the superseded run has ended, and the one in its place has yet to start
     fails.send_replace(true);
+    lithia_test::until(|| *parent.node.state().get() == State::Failed).await;
+    lets_go.send(()).expect("`slow` waits for it");
     lithia::flush().await;
     lithia::testing::settled(&writer).await;
     assert!(writer.node.state().get() == State::Failed);

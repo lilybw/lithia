@@ -550,3 +550,49 @@ fn a_load_whose_code_hands_the_next_over_as_a_later_run_ends_hands_over_nothing(
 fn a_load_whose_code_hands_the_next_over_as_a_later_run_fails_hands_over_nothing() {
     a_load_whose_code_hands_the_next_over_as_a_later_run_ends(true, State::Failed);
 }
+
+/// A load that took over lands on another thread, with the next run's, there at once, waiting for it: the propagation
+/// window it lands in stays open until that one has been polled, so the reader runs once, on the newer value, and a
+/// flush waits for it (spec §7.3 item 2).
+#[test]
+fn a_load_that_waited_is_first_polled_in_the_window_the_one_before_it_lands_in() {
+    check(|| {
+        let scope: ModelScope = ModelScope::new();
+        let gate: Gate = Gate::default();
+        let seen: std::sync::Arc<StdMutex<Vec<u32>>> = Default::default();
+        let (n, a, _reader): (SourceHandle<u32>, DerivedHandle<u32>, DerivedHandle<()>) = scope.batch(|| {
+            let n: SourceHandle<u32> = node!(1);
+            let host = node!(|n| (a: u32) {
+                let n: u32 = *n.get();
+                let gate: Gate = gate.clone();
+                emit { a: async move {
+                    if n < 3 { gate.passed().await }
+                    n
+                } };
+            });
+            let reader: DerivedHandle<()> = node!(|host.a as a| seen.lock().unwrap().push(*a.get()));
+            (n, host.a.clone(), reader)
+        });
+        // The second run's load takes over from the first's; the third's waits for it, and holds no window open.
+        for value in 2..=3u32 {
+            scope.flush();
+            scope.batch(|| n.set(value));
+        }
+        scope.flush();
+        seen.lock().unwrap().clear();
+        let lands: loom::thread::JoinHandle<()> = loom::thread::spawn(move || {
+            gate.open();
+            let _: bool = model::run_one();
+        });
+        while seen.lock().unwrap().is_empty() {
+            if !model::run_one() {
+                loom::thread::yield_now();
+            }
+        }
+        lands.join().unwrap();
+        assert_eq!(*seen.lock().unwrap(), [3], "the reader waits for the load that waited");
+        scope.flush();
+        assert_eq!((*a.get(), *a.node.state().get()), (3, State::Ready));
+        assert_eq!(*seen.lock().unwrap(), [3]);
+    });
+}

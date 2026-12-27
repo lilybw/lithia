@@ -693,6 +693,39 @@ async fn settled_waits_for_an_unframed_write_still_above_the_node() {
 }
 
 #[lithia::test(tokio::test(flavor = "multi_thread", worker_threads = 2))]
+async fn settled_waits_for_a_cut_rerun_while_its_propagation_window_is_open() {
+    // `writer` is cut in the write's propagation window, which `slow` holds open, so its rerun has yet to be seeded;
+    // `settled(&writer)`, which does not reach `slow`, waits for it all the same (spec §7.4, §11.3).
+    let (limit, other, count): (SourceHandle<u32>, SourceHandle<u32>, SourceHandle<u32>) =
+        (node!(0), node!(0), node!(0));
+    let release: Arc<AtomicBool> = Arc::new(AtomicBool::new(false));
+    let runs: Arc<AtomicU32> = Arc::new(AtomicU32::new(0));
+    let _slow: DerivedHandle<()> = node!(|other| {
+        if *other.get() == 1 {
+            tokio::task::block_in_place(|| {
+                while !release.load(Ordering::SeqCst) {
+                    std::thread::sleep(Duration::from_millis(1));
+                }
+            });
+        }
+    });
+    let writer: DerivedHandle<()> = node!(|limit, count| {
+        runs.fetch_add(1, Ordering::SeqCst);
+        if *count.get() < *limit.get() {
+            count.update(|n: &u32| n + 1);
+        }
+    });
+    lithia::flush().await;
+    limit.set(1);
+    other.set(1);
+    let early: bool = tokio::time::timeout(Duration::from_millis(200), lithia::testing::settled(&writer)).await.is_ok();
+    release.store(true, Ordering::SeqCst);
+    lithia::testing::settled(&writer).await;
+    assert!(!early, "`settled` returned while `writer` still owed a rerun");
+    assert_eq!(runs.load(Ordering::SeqCst), 3, "its creation, the write, and the rerun on what it wrote itself");
+}
+
+#[lithia::test(tokio::test(flavor = "multi_thread", worker_threads = 2))]
 async fn a_reflow_waiting_on_a_synchronous_run_runs_once_that_run_ends() {
     // The reflow's entry waits for the run in flight, whose end at its first poll queues the next
     // run (spec §7.3 items 1–2, §11.4 step 3).

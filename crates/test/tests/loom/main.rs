@@ -18,6 +18,7 @@ mod outputs;
 mod propagation;
 mod sub_nodes;
 mod values;
+mod waiting_input;
 mod wakes;
 mod writer;
 
@@ -83,6 +84,44 @@ fn worker(polls: u32) -> loom::thread::JoinHandle<()> {
             let _: bool = model::run_one();
         }
     })
+}
+
+/// Shut until it is opened, for good; what awaits it stays parked, where `WaitFor` would be polled again. `std`'s lock,
+/// as it decides nothing loom should reorder: a body polled as it opens sees it open or is woken.
+#[derive(Clone, Default)]
+struct Gate(std::sync::Arc<std::sync::Mutex<(bool, Vec<std::task::Waker>)>>);
+
+impl Gate {
+    fn open(&self) {
+        let waiting: Vec<std::task::Waker> = {
+            let mut gate: std::sync::MutexGuard<'_, (bool, Vec<std::task::Waker>)> = self.0.lock().unwrap();
+            gate.0 = true;
+            std::mem::take(&mut gate.1)
+        };
+        for waker in waiting {
+            waker.wake();
+        }
+    }
+
+    fn passed(&self) -> Passed {
+        Passed(self.clone())
+    }
+}
+
+/// Ready once its gate is open.
+struct Passed(Gate);
+
+impl std::future::Future for Passed {
+    type Output = ();
+
+    fn poll(self: std::pin::Pin<&mut Self>, cx: &mut std::task::Context<'_>) -> std::task::Poll<()> {
+        let mut gate: std::sync::MutexGuard<'_, (bool, Vec<std::task::Waker>)> = self.0.0.lock().unwrap();
+        if gate.0 {
+            return std::task::Poll::Ready(());
+        }
+        gate.1.push(cx.waker().clone());
+        std::task::Poll::Pending
+    }
 }
 
 /// Spins until `flag` is set, letting loom schedule other threads.

@@ -101,8 +101,8 @@ pub(crate) struct LoadTask {
     written_in: Option<RunOfBody>,
     /// None once the task has ended.
     value: Option<ValueOnceThere>,
-    /// The windows it was handed over in, until it has been polled once; none for one that waited for another, or that was
-    /// brought from outside, as its call polled it.
+    /// The windows of the poll that started it, until it has been polled once: the one that handed it over, or in which
+    /// the load it waited for landed. None for one brought from outside, as its call polled it.
     first_poll: Option<WindowsOfFirstPoll>,
 }
 
@@ -277,6 +277,29 @@ impl LoadTask {
         polled
     }
 
+    /// The task, which waited for a load of `node` that lands in `windows`, first polled there, on the writers of both
+    /// chains, and in a child of each window it was made in of another scope, whose tokens the caller closes (spec §7.4).
+    fn starts_in(mut self, node: &NodeRef, windows: &ServedPropagationWindows) -> (LoadTask, PropagationWindowTokens) {
+        let mut windows: ServedPropagationWindows = windows.clone();
+        let mut of_other_scopes: ServedPropagationWindows = ServedPropagationWindows::new();
+        for (made_in, writers) in &self.origin().windows {
+            let mut landed: bool = false;
+            for (window, joined) in &mut windows {
+                if Arc::ptr_eq(&window.scope, &made_in.scope) {
+                    joined.union(writers);
+                    landed = true;
+                }
+            }
+            if !landed {
+                of_other_scopes.push((made_in.clone(), writers.clone()));
+            }
+        }
+        let (opened, closes): (ServedPropagationWindows, PropagationWindowTokens) = child_windows(&of_other_scopes);
+        windows.extend(opened);
+        self.first_poll = Some(WindowsOfFirstPoll::wait_in(node, &windows));
+        (self, closes)
+    }
+
     /// Delivers what a poll that began at `since` wrote and recorded, then starts the loads it handed over in turn, and
     /// the one that waited for this one; tokens for the caller to close once it holds no strong reference to the node.
     fn deliver(
@@ -329,6 +352,11 @@ impl LoadTask {
             None => child_windows(&origin.windows),
         };
         let mut tasks: Vec<LoadTask> = take_in(node, origin, emits.loads, &windows);
+        for task in emits.next.into_iter().chain(next.map(|task: Box<LoadTask>| *task)) {
+            let (task, opened): (LoadTask, PropagationWindowTokens) = task.starts_in(node, &windows);
+            tasks.push(task);
+            closes.append(opened);
+        }
         if windows.is_empty() {
             closes.append(deliver_returning_guard_token(batch, &origin.scope));
         } else {
@@ -337,7 +365,6 @@ impl LoadTask {
         if let Some(first_poll) = first_poll {
             closes.append(first_poll.poll_has_ended(Some(node)));
         }
-        tasks.extend(emits.next.into_iter().chain(next.map(|task: Box<LoadTask>| *task)));
         start_tasks(node, tasks);
         closes
     }
