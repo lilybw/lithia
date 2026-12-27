@@ -15,7 +15,7 @@ at a time, and reports how many the tier catches; `--minutes` stops TLC after M.
 that should be caught is not caught by its own model. The jar is TLA_TOOLS, else target/tla2tools.jar,
 fetched if missing; TLC runs with one worker.
 
-A1-A7 are the AsyncBlock table and E1-E80 the table of OutputLoads, LoadProgress, LoadCycle and FirstPolls.
+A1-A7 are the AsyncBlock table and E1-E85 the table of OutputLoads, LoadProgress, LoadCycle and FirstPolls.
 
 IDs follow the tables: S1-S22 the 2026-12-01 table of Scheduling (which supersedes the two before
 it; no S9: the yield it undid is gone), S23-S31 the OneEnd and CutOff table, S32-S36 the absorbed-change table, S37-S45 the sub-node
@@ -892,9 +892,9 @@ MUTATIONS: list[SpecMutation] = [
     SpecMutation(
         "E3", "A write to an output does not stop the block", "OutputLoads.tla",
         r"""host' = IF n = 0 THEN Superseded(host) ELSE host
-            /\ writer'""",
+                   /\ writer'""",
         r"""host' = Superseded(host)
-            /\ writer'""",
+                   /\ writer'""",
         "MCLoadsWrite", "ItsOwn",
     ),
     SpecMutation(
@@ -981,11 +981,11 @@ MUTATIONS: list[SpecMutation] = [
         "E17", "An equal write from outside drops what the node awaits", "OutputLoads.tla",
         "       /\\ out' = [AfterStop(n) EXCEPT ![n] = Written(@, v)]",
         "       /\\ out' = IF v = out[n].val THEN out ELSE [AfterStop(n) EXCEPT ![n] = Written(@, v)]",
-        "MCLoadsWrite", "BlockStops",
+        "MCLoadsWrite", "LatestStands",
     ),
     SpecMutation(
         "E18", "A landing reaches its output's readers", "OutputLoads.tla",
-        r"Deliver(IF next \cup waits = {} THEN With(l.n) \cup l.wrote ELSE Names)",
+        r"Deliver(IF next \cup waits = {} THEN Brought(l) ELSE Parts(Names))",
         'Deliver({})',
         "MCLoadsFail", "InItsOwnWindows",
     ),
@@ -1327,8 +1327,8 @@ MUTATIONS: list[SpecMutation] = [
     ),
     SpecMutation(
         "E72", "What it emits to another output reaches that output's readers too", "OutputLoads.tla",
-        r"THEN With(l.n) \cup l.wrote ELSE Names)",
-        "THEN With(l.n) ELSE Names)",
+        r"Brought(l) == Parts(With(l.n) \cup l.wrote)",
+        "Brought(l) == Parts(With(l.n))",
         "MCLoadsElsewhere", "InItsOwnWindows",
     ),
     SpecMutation(
@@ -1379,6 +1379,38 @@ MUTATIONS: list[SpecMutation] = [
         r"IF host.input # parent.input \/ unfinished",
         "IF unfinished",
         "MCLoadsParents", "OfOneRun",
+    ),
+    SpecMutation(
+        "E81", "A write or an emit of the value there reaches no reader of it", "OutputLoads.tla",
+        r"""IF v # out[n].val THEN Parts({n}) ELSE""",
+        r"""IF TRUE THEN Parts({n}) ELSE""",
+        "MCLoadsEqual", "EqualPropagatesNothing",
+    ),
+    SpecMutation(
+        "E82", "A landing of the value there reaches no reader of it", "OutputLoads.tla",
+        r""" \ IF l.equal THEN {<<l.n, "value">>} ELSE {}
+\* The poll""",
+        r"""
+\* The poll""",
+        "MCLoadsEqual", "EqualPropagatesNothing",
+    ),
+    SpecMutation(
+        "E83", "A poll that ends a wait with the value there tells the readers of the state alone", "OutputLoads.tla",
+        r"""# out[n].shown} \X {"state"})""",
+        r"""# out[n].shown} \X {"value", "state"})""",
+        "MCLoadsEqual", "EqualPropagatesNothing",
+    ),
+    SpecMutation(
+        "E84", "A write of the value there that ends a wait tells the readers of the state", "OutputLoads.tla",
+        r"""IF out[n].phase # "ready" THEN {<<n, "state">>} ELSE {}""",
+        r"""{}""",
+        "MCLoadsEqual", "Independent",
+    ),
+    SpecMutation(
+        "E85", "The first value of an output equals none", "OutputLoads.tla",
+        r"""IF Equal /\ out[n].val # 0 THEN""",
+        r"""IF Equal THEN""",
+        "MCLoadsEqual", "PendingUntilFirst",
     ),
 ]
 
