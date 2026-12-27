@@ -988,6 +988,39 @@ async fn a_loop_through_an_emitted_load_is_cut_as_one_through_an_await() {
     }
 }
 
+/// So is one through a load that waited for another, first polled in the window that one lands in: what it gives comes
+/// on its own chain too, whose writer is cut (spec §7.4).
+#[lithia::test]
+async fn a_loop_through_a_load_that_waited_is_cut_as_any_other() {
+    let (a, starts): (SourceHandle<u32>, SourceHandle<bool>) = (node!(1), node!(false));
+    let loads: Arc<LoadsByInput> = Arc::default();
+    let inputs: Arc<Mutex<Vec<u32>>> = Arc::default();
+    let next: DerivedHandle<u32> = node!(|a| {
+        let input: u32 = *a.get();
+        inputs.lock().unwrap().push(input);
+        let loads: Arc<LoadsByInput> = loads.clone();
+        emit { node: async move { if input < 3 { loads.load(input).await } else { input } } };
+    });
+    let to_a: Setter<u32> = a.setter();
+    let writer: DerivedHandle<()> = node!(|starts, next| {
+        let next: u32 = *next.get();
+        if *starts.get() {
+            to_a.set(next.max(2) + 1);
+        }
+    });
+    // The second run's load takes over from the first's; the one the writer brings about waits for it.
+    until(|| loads.started() == [1]).await;
+    a.set(2);
+    until(|| loads.started() == [1, 2]).await;
+    starts.set(true);
+    until(|| *inputs.lock().unwrap() == [1, 2, 3]).await;
+    loads.gate(2).notify_one();
+    until(|| *next.get() >= 3).await;
+    settled(&next).await;
+    settled(&writer).await;
+    assert_eq!((inputs.lock().unwrap().as_slice(), *next.get(), *a.get()), ([1, 2, 3, 4].as_slice(), 4, 4));
+}
+
 /// `init` is what a node shows until its first value: taken where a block's value may come later, which its emits' types
 /// and paths say (spec §3.2, §3.7 rule 5).
 #[lithia::test]
