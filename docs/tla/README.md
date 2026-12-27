@@ -1187,6 +1187,65 @@ yet, and `x`'s value arrives at `p` first. `WorkOnlyWhereReached`, which excuses
 mark waits for the next one, and none of them is ever lifted. The marks cost each later rise through the loop a walk
 round it, and change nothing else.
 
+#### One more emission
+
+The rule these models check is not in the engine yet. A node is culled unless it has potential to change, and one that is
+at work as support falls is culled after its next emission, or once a limit of ten seconds strikes, whichever comes first.
+With `OneMore`, which needs `AtWork`, settling a node reads its count and its work together under its lock:
+
+- nothing reaches it and it is at rest: it lets go, as ever;
+- nothing reaches it and it is at work: it stays supported, so that what it reads stays too, and has one more emission;
+- something reaches it again: it has potential, and its emissions no longer count.
+
+The last emission is delivered first. Then the node reads its count again under its lock, and ends: its body is dropped,
+and it lets go of what it reaches. An emission of a run that a change overtook is delivered and is not the last one. A run
+that ends without a value ends the node too, and so does the limit, a step that may come at any moment before the last
+emission; time itself is left out. A source with a written value that is not delivered yet is at work, and ends once it is
+delivered. What a node made is, once it is gone, a node like any other, settled once; what its next run let go of, or what
+it held over and had not taken over, is replaced instead, and is declined and freed as today.
+
+Work starts only at a supported node then, by its state and not only by its count (`WorkOnlyWhereSupported`, which the
+models of the section above fail): a node at work keeps what reaches it, and a rise ends before its handle is used.
+
+| Property | Says |
+| --- | --- |
+| `AtMostOneMoreEmission` | A node nothing reaches any more emits once more at most. |
+| `OneEnds` | The emission or the limit ends a node, never both, and nothing of it comes after. |
+| `LastChangeSeen` | A node that ends on an emission has emitted the last change it took, and none is on its way to it; a change on its way is taken, unless the limit struck or the child is scoped, replaced or disposed of. |
+| `NotDueWhileFed` | At rest, no node with one more emission has a handle or something supported that feeds it. |
+| `WorkIsHeld`, `WorkIsNotCutShort` | A node at work is alive and supported, and stays so until its run ends or it ends itself. |
+| `EndsUnreached` | Nothing ends that a handle or something supported reaches. |
+| `LeftBehindIsOrdinary` | What a creator that is gone made is supported when a top-level node with its edges would be. |
+| `ReplacedIsLetGo`, `HeldOverIsReplaced` | What a creator replaced is not held by support, and what an ended one held over is replaced. |
+| `GoneInTheEnd` | Once nothing is left but bodies' runs, support holds what a handle reaches and nothing else; `Progress` says a node with one more emission never stays so, whatever its body does. |
+
+| Model | Graph and load | States |
+| --- | --- | --: |
+| `MCLastChain` | A source, a node on it and a node on that, held at both ends: handles drop while any of them is at work, and a run is overtaken. | 7 530 |
+| `MCLastDiamond` | A source, two nodes on it and a node on both: one side's last value arrives while the other still runs. | 58 084 |
+| `MCLastTriangle` | A source, a node on it and a node on both: the last one's run clones the source again after it was let go of, and writes it. | 104 779 |
+| `MCLastMaker` | A maker and two nodes it makes, one reading the other, the other a source outside: the maker ends, or runs again. | 47 421 |
+| `MCLastKeyed` | A maker and a keyed node it makes, both on a source: the maker ends before its run has taken the node over. | 121 463 |
+
+| Undone | Fails | Model | States, time |
+| --- | --- | --- | --- |
+| A node at work as support falls keeps it | `WorkIsNotCutShort` | `MCLastChain` | 122, 2 s |
+| The last emission is the latest run's, not an overtaken one's | `LastChangeSeen` | `MCLastChain` | 7 174, 13 s |
+| A node ends once its last value is delivered | `OneEnds` | `MCLastChain` | 3 836, 7 s |
+| A node with one more emission emits nothing after it | `AtMostOneMoreEmission` | `MCLastChain` | 4 760, 8 s |
+| A node reads its count under its lock before it ends | `EndsUnreached` | `MCLastChain` | 5 589, 15 s |
+| The limit reads the count under the node's lock too | `EndsUnreached` | `MCLastChain` | 3 287, 9 s |
+| The limit does not strike a node that is delivering a value | `OneEnds` | `MCLastChain` | 3 843, 12 s |
+| The limit does not strike after the last emission | `OneEnds` | `MCLastChain` | 2 430, 10 s |
+| Support that comes back lifts the one more emission | `NotDueWhileFed` | `MCLastChain` | 4 203, 11 s |
+| A write not delivered yet is work of its source | `WorkIsNotCutShort` | `MCLastChain` | 122, 4 s |
+| What a creator's next run lets go of is replaced, not left behind | `ReplacedIsLetGo` | `MCLastMaker` | 2 446, 5 s |
+| What a creator that is gone made is settled as any other node | `LeftBehindIsOrdinary` | `MCLastMaker` | 3 589, 7 s |
+| A node made as its creator ends is held as any other | `LeftBehindIsOrdinary` | `MCLastMaker` | 3 652, 9 s |
+| What an ended creator held over for its run is replaced | `HeldOverIsReplaced` | `MCLastKeyed` | 15 503, 24 s |
+
+These models have no loop, no scoped node and no disposal.
+
 ### Input that waits for a run
 
 Undoing each rule of `WaitingSettles`:
@@ -1287,7 +1346,7 @@ the small models whole and every larger one as `MODEL/D`: searched to depth D wi
 states each time. Most of these searches reach 5 to 40 thousand states in under a minute.
 
 The tables' rules are kept as code in [`.github/scripts/tla_mutations.py`](../../.github/scripts/tla_mutations.py)
-(S1–S100 but S9, whose yield is gone, and S56, which went into S42 with `MCPortsTold`, and L1–L40 but L24 and L25:
+(S1–S100 but S9, whose yield is gone, and S56, which went into S42 with `MCPortsTold`, and L1–L54 but L24 and L25:
 95 of the 118 models have at least one),
 which `extended.yml` runs against their own models; `tla_mutations.py --tier quick` runs each against
 the quick tier. On 2026-12-03 every one of the first 78 failed its own model by the property its row names, and the

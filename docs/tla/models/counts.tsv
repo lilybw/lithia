@@ -94,6 +94,11 @@ MCKeyedRerun/28	10293	28	quick
 MCKeyedTrust	87735	24	ci
 MCLanding	11202	37	ci
 MCLanding/30	10048	30	quick
+MCLastChain	7530	19	quick
+MCLastDiamond	58084	24	ci
+MCLastKeyed	121463	24	ci
+MCLastMaker	47421	19	ci
+MCLastTriangle	104779	25	ci
 MCLateChild	13842	19	ci
 MCLateChild/8	7999	8	quick
 MCLateChildCounted	10818	14	quick

@@ -795,7 +795,7 @@ MUTATIONS: list[SpecMutation] = [
     ),
     SpecMutation(
         "L30", "A crossing reads the count under the node's lock", "Lifetimes.tla",
-        lines(r"SyncUp(n, d) == Want(n) /\ n \notin supd", r"SyncDown(n, d) == ~Want(n) /\ n \in supd"),
+        lines(r"SyncUp(n, d) == Keep(n) /\ n \notin supd", r"SyncDown(n, d) == ~Keep(n) /\ n \in supd"),
         lines(r"SyncUp(n, d) == d = 1 /\ n \notin supd", r"SyncDown(n, d) == d = -1 /\ n \in supd"),
         "MCFastRiseCounted", "LetGoSound",
     ),
@@ -855,6 +855,96 @@ MUTATIONS: list[SpecMutation] = [
         r"/\ n \in atwork /\ ~\E a \in arriving : a[1] = n" "\n" r"    /\ atwork' = atwork \ {n}",
         r"/\ n \in atwork" "\n" r"    /\ atwork' = atwork \ {n}",
         "MCWorkChain", "WorkNeedsPotential",
+    ),
+    # One more emission for a node at work that nothing reaches any more, with OneMore.
+    SpecMutation(
+        "L41", "A node at work as support falls keeps it", "Lifetimes.tla",
+        r"KeptAtWork(n) == OneMore /\ n \in atwork /\ n \notin ghost \cup replaced \cup scoped",
+        r"KeptAtWork(n) == FALSE",
+        "MCLastChain", "WorkIsNotCutShort",
+    ),
+    SpecMutation(
+        "L42", "The last emission is the latest run's, not an overtaken one's", "Lifetimes.tla",
+        lines(r"    /\ overtaken' = overtaken \ {n}", r"    /\ UNCHANGED <<atwork, oneMore, emitted, unheard, closed, struck, replaced>>"),
+        lines(r"    /\ overtaken' = overtaken \ {n}",
+              r"    /\ emitted' = IF n \in oneMore THEN [emitted EXCEPT ![n] = @ + 1] ELSE emitted",
+              r"    /\ UNCHANGED <<atwork, oneMore, unheard, closed, struck, replaced>>"),
+        "MCLastChain", "LastChangeSeen",
+    ),
+    SpecMutation(
+        "L43", "A node ends once its last value is delivered", "Lifetimes.tla",
+        r"    /\ n \in oneMore /\ emitted[n] > 0 /\ ~Delivering(n) /\ Idle(t)",
+        r"    /\ n \in oneMore /\ emitted[n] > 0 /\ Idle(t)",
+        "MCLastChain", "OneEnds",
+    ),
+    SpecMutation(
+        "L44", "A node with one more emission emits nothing after it", "Lifetimes.tla",
+        lines(r"    /\ OneMore => n \in Body", r"    /\ n \in oneMore => emitted[n] = 0"),
+        r"    /\ OneMore => n \in Body",
+        "MCLastChain", "AtMostOneMoreEmission",
+    ),
+    SpecMutation(
+        "L45", "A node reads its count under its lock before it ends", "Lifetimes.tla",
+        lines(r"    /\ n \in oneMore /\ emitted[n] > 0 /\ ~Delivering(n) /\ Idle(t)",
+              r"    /\ IF Want(n) THEN LiftOneMore(n) ELSE EndForGood(t, n) /\ UNCHANGED struck"),
+        lines(r"    /\ n \in oneMore /\ emitted[n] > 0 /\ ~Delivering(n) /\ Idle(t)",
+              r"    /\ EndForGood(t, n) /\ UNCHANGED struck"),
+        "MCLastChain", "EndsUnreached",
+    ),
+    SpecMutation(
+        "L46", "The limit reads the count under the node's lock too", "Lifetimes.tla",
+        lines(r"    /\ ~Want(n)", r"    /\ EndForGood(t, n)"), r"    /\ EndForGood(t, n)",
+        "MCLastChain", "EndsUnreached",
+    ),
+    SpecMutation(
+        "L47", "The limit does not strike a node that is delivering a value", "Lifetimes.tla",
+        r"    /\ n \in oneMore \cap Body /\ emitted[n] = 0 /\ ~Delivering(n) /\ Idle(t)",
+        r"    /\ n \in oneMore \cap Body /\ emitted[n] = 0 /\ Idle(t)",
+        "MCLastChain", "OneEnds",
+    ),
+    SpecMutation(
+        "L48", "What a creator's next run lets go of is replaced, not left behind", "Lifetimes.tla",
+        r"/\ n \notin replaced" "\n" r"                 /\ ~\E t",
+        r"/\ TRUE" "\n" r"                 /\ ~\E t",
+        "MCLastMaker", "ReplacedIsLetGo",
+        more=((
+            lines(r"       /\ hover' = [hover EXCEPT ![c] = gen[c] \cap Keyed]",
+                  r"       /\ IF c \in supd THEN ApplyK(t, Delta(rel, -1), supd, {}) ELSE"),
+            lines(r"       /\ hover' = [hover EXCEPT ![c] = gen[c] \cap Keyed]",
+                  r"       /\ IF c \in supd THEN ApplyKX(t, Delta(rel, -1), supd, {}, SettleLeft(rel)) ELSE"),
+        ),),
+    ),
+    SpecMutation(
+        "L49", "What a creator that is gone made is settled as any other node", "Lifetimes.tla",
+        "SettleLeft(S) == IF OneMore THEN", "SettleLeft(S) == IF FALSE THEN",
+        "MCLastMaker", "LeftBehindIsOrdinary",
+    ),
+    SpecMutation(
+        "L50", "Support that comes back lifts the one more emission", "Lifetimes.tla",
+        r"oneMore' = IF kept THEN oneMore \cup {n} ELSE oneMore \ {n}",
+        r"oneMore' = IF kept THEN oneMore \cup {n} ELSE oneMore",
+        "MCLastChain", "NotDueWhileFed",
+    ),
+    SpecMutation(
+        "L51", "A node made as its creator ends is held as any other", "Lifetimes.tla",
+        r"(Supportable(n) \/ (OneMore /\ ~held /\ c # None))", "Supportable(n)",
+        "MCLastMaker", "LeftBehindIsOrdinary",
+    ),
+    SpecMutation(
+        "L52", "A write not delivered yet is work of its source", "Lifetimes.tla",
+        r"KeptAtWork(n) == OneMore /\ n \in atwork", r"KeptAtWork(n) == OneMore /\ n \in atwork \cap Body",
+        "MCLastChain", "WorkIsNotCutShort",
+    ),
+    SpecMutation(
+        "L53", "The limit does not strike after the last emission", "Lifetimes.tla",
+        r"    /\ n \in oneMore \cap Body /\ emitted[n] = 0 /\ ~Delivering(n) /\ Idle(t)",
+        r"    /\ n \in oneMore \cap Body /\ ~Delivering(n) /\ Idle(t)",
+        "MCLastChain", "OneEnds",
+    ),
+    SpecMutation(
+        "L54", "What an ended creator held over for its run is replaced", "Lifetimes.tla",
+        r"    /\ replaced' = replaced \cup hover[n]", r"    /\ replaced' = replaced",
+        "MCLastKeyed", "HeldOverIsReplaced",
     ),
     # AsyncBlock: what replaces, starts and stops one block (spec 7.3 items 4 and 5, 7.4, 8).
     SpecMutation(
