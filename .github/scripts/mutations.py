@@ -2118,6 +2118,22 @@ MUTATIONS: list[Mutation] = [
         "edge", "a_value_that_takes_the_place_of_a_load_reaches_the_windows_that_waited_for_it",
     ),
     Mutation(
+        "L65", "A new child not framed for what waits for its parent's first poll alone, so that window settles before "
+        "the child has seen its change (spec §7.2)",
+        "crates/lithia/src/engine/protocol/link.rs",
+        "                        .chain(waiting)\n",
+        "                        .chain(waiting.take(0))\n",
+        "loom", "a_reader_made_while_a_write_waits_for_a_first_poll_is_framed_for_it",
+    ),
+    Mutation(
+        "L66", "A freed node keeping the tokens of what waits for its load's first poll, so that window never settles "
+        "(spec §10.1)",
+        "crates/lithia/src/engine/lifetime/teardown.rs",
+        "        for served in std::mem::take(&mut runs.handover).into_iter().chain(waiting) {\n",
+        "        for served in std::mem::take(&mut runs.handover).into_iter().chain(waiting.into_iter().take(0)) {\n",
+        "loom", "a_node_let_go_of_while_a_write_waits_for_a_first_poll_settles_it",
+    ),
+    Mutation(
         "L67", "What a load's code writes delivered in the windows of another output's load that it dropped, not its own, "
         "so a flush of its scope returns before the readers have run (spec §7.3 item 3)",
         "crates/lithia/src/engine/protocol/first_poll.rs",

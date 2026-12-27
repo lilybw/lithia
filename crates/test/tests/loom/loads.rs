@@ -716,3 +716,58 @@ fn a_load_that_waits_for_one_in_its_first_poll_holds_its_windows() {
         scope.settle(&a);
     });
 }
+
+/// Two sources and the output of a node that reads both, given a load of `10 * n + p`, there at once, by each run.
+fn a_node_of_two_with_a_load(scope: &ModelScope) -> (SourceHandle<u32>, SourceHandle<u32>, DerivedHandle<u32>) {
+    let made: (SourceHandle<u32>, SourceHandle<u32>, DerivedHandle<u32>) = scope.batch(|| {
+        let (n, p): (SourceHandle<u32>, SourceHandle<u32>) = (node!(1), node!(1));
+        let host = node!(|n, p| (a: u32) {
+            let both: u32 = *n.get() * 10 + *p.get();
+            emit { a: async move { both } };
+        });
+        (n, p, host.a.clone())
+    });
+    scope.flush();
+    made
+}
+
+/// Has another scope write 3 to `n` and `p`, which the run `p` made due reads before they are delivered: their window
+/// waits for the first poll of the load that run hands over, which is next to come, with the node's children counted.
+fn waits_for_a_first_poll(scope: &ModelScope, other: &ModelScope, n: &SourceHandle<u32>, p: &SourceHandle<u32>) {
+    scope.batch(|| p.set(2));
+    other.batch(|| {
+        n.set(3);
+        p.set(3);
+        assert!(model::run_one(), "the run that reads them");
+    });
+    assert!(!other.settled(), "the load was not polled yet");
+}
+
+/// A reader is made as another scope's writes, which a run took in, wait for the first poll of its load: it is framed
+/// for them, so their scope settles with the reader on them (spec §7.2).
+#[test]
+fn a_reader_made_while_a_write_waits_for_a_first_poll_is_framed_for_it() {
+    check(|| {
+        let (scope, other): (ModelScope, ModelScope) = (ModelScope::new(), ModelScope::new());
+        let (n, p, a): (SourceHandle<u32>, SourceHandle<u32>, DerivedHandle<u32>) = a_node_of_two_with_a_load(&scope);
+        waits_for_a_first_poll(&scope, &other, &n, &p);
+        let reads: DerivedHandle<u32> = scope.batch(|| node!(|a| *a.get()));
+        run_until(|| other.settled());
+        assert_eq!(*reads.get(), 33);
+        scope.settle(&reads);
+    });
+}
+
+/// A node is let go of, with its sources, as another scope's writes wait for the first poll of its load: their scope
+/// settles all the same (spec §7.2, §10.1).
+#[test]
+fn a_node_let_go_of_while_a_write_waits_for_a_first_poll_settles_it() {
+    check(|| {
+        let (scope, other): (ModelScope, ModelScope) = (ModelScope::new(), ModelScope::new());
+        let (n, p, a): (SourceHandle<u32>, SourceHandle<u32>, DerivedHandle<u32>) = a_node_of_two_with_a_load(&scope);
+        waits_for_a_first_poll(&scope, &other, &n, &p);
+        drop((n, p, a));
+        while model::run_one() {}
+        assert!(other.settled(), "nothing is left to wait for");
+    });
+}
