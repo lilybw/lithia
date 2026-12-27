@@ -201,7 +201,7 @@ impl<K: NodeValue> RunFuture<K> {
                 Err(panic) => {
                     let polled: PolledBody = PolledBody {
                         batch: frame.take_batch(),
-                        outcome: PollOutcome::Panicked(panic_message(&*panic)),
+                        outcome: protocol::lifecycle::end_by_panic(node, control, &panic_message(&*panic)),
                         newest: Stamp::NONE,
                         since: ids::now(),
                         opened: Vec::new(),
@@ -224,7 +224,7 @@ impl<K: NodeValue> RunFuture<K> {
         }
 
         let since: Stamp = ids::now();
-        let (outcome, mut emits): (PollOutcome, PolledEmits) =
+        let (polled, mut emits): (Result<PollOutcome, PanicPayload>, PolledEmits) =
             poll_body(frame, node, typed_node.value(), control, (equals.as_ref(), *emits), || match &mut *state {
                 RunState::Sync(f) => Poll::Ready(f()),
                 RunState::Item(future) => future.as_mut().poll(cx),
@@ -234,15 +234,15 @@ impl<K: NodeValue> RunFuture<K> {
             emits.loads.append(loads);
         }
         *polls = polls.saturating_add(1);
-        let ended: bool = matches!(outcome, PollOutcome::Ended | PollOutcome::Panicked(_));
+        let ended: bool = !matches!(polled, Ok(PollOutcome::Suspended { .. }));
         // A first poll that suspends after emitting got its run under way, as an end does (spec §12).
-        if ended || *polls >= 2 || matches!(outcome, PollOutcome::Suspended { emitted: true }) {
+        if ended || *polls >= 2 || matches!(polled, Ok(PollOutcome::Suspended { emitted: true })) {
             protocol::lifecycle::got_under_way(node);
         }
         if ended {
             stop(state, control);
         }
-        closes.append(end_poll(node, control, frame.take_recorded(), outcome, emits, since, &mut work));
+        closes.append(end_poll(node, control, frame.take_recorded(), polled, emits, since, &mut work));
         if ended {
             return (Poll::Ready(()), closes);
         }
@@ -262,14 +262,17 @@ fn end_poll(
     node: &NodeRef,
     control: &Arc<RunControl>,
     batch: Option<Batch>,
-    outcome: PollOutcome,
+    polled: Result<PollOutcome, PanicPayload>,
     emits: PolledEmits,
     since: Stamp,
     work: &mut AfterUnlock,
 ) -> PropagationWindowTokens {
     let PolledEmits { newest, loads, .. }: PolledEmits = emits;
-    // A panic fails what the body handed them to, and drops them.
-    let loads: Vec<UnstartedLoad> = if matches!(outcome, PollOutcome::Panicked(_)) { Vec::new() } else { loads };
+    let outcome: PollOutcome = polled.unwrap_or_else(|panic: PanicPayload| {
+        protocol::lifecycle::end_by_panic(node, control, &panic_message(&*panic))
+    });
+    // A node that failed has none under way; a panic that failed nothing leaves its run's to go on (spec §9.1).
+    let loads: Vec<UnstartedLoad> = if matches!(outcome, PollOutcome::Failed) { Vec::new() } else { loads };
     let HandedOver { tasks, windows, mut closes }: HandedOver = hand_over(node, control, loads);
     // Borrowed, so a poll that recorded nothing moves no batch.
     let at_once: bool = matches!(outcome, PollOutcome::Ended)
@@ -297,7 +300,7 @@ fn poll_body<K: NodeValue>(
     control: &Arc<RunControl>,
     (equals, emits): (Option<&Equals<K>>, bool),
     poll: impl FnOnce() -> BodyPoll<K>,
-) -> (PollOutcome, PolledEmits) {
+) -> (Result<PollOutcome, PanicPayload>, PolledEmits) {
     context::entered(frame, || {
         // A body's emits are writes, each committed as it is made; one of its node's own value is compared as the value
         // it returns is, by the comparator the run started with (spec §3.6, §3.7 rule 2, §6.1).
@@ -311,22 +314,22 @@ fn poll_body<K: NodeValue>(
             catch_unwind(AssertUnwindSafe(poll))
         };
         let mut emits: PolledEmits = sink.map(EmitCollector::finish).unwrap_or_default();
-        let outcome: PollOutcome = match polled {
+        let outcome: Result<PollOutcome, PanicPayload> = match polled {
             // The value a body returns is its run's last item, after the emits it committed as it went (spec §3.6).
             Ok(Poll::Ready(Some(value))) => {
                 let written = || returned(node, value_cell, control, value, equals);
                 match catch_unwind(AssertUnwindSafe(written)) {
                     Ok(stamp) => {
                         emits.newest = emits.newest.max(stamp);
-                        PollOutcome::Ended
+                        Ok(PollOutcome::Ended)
                     }
-                    Err(panic) => PollOutcome::Panicked(panic_message(&*panic)),
+                    Err(panic) => Err(panic),
                 }
             }
             // A run may end without a last item, and one that emitted nothing at all is a filter's (spec §3.6).
-            Ok(Poll::Ready(None)) => PollOutcome::Ended,
-            Ok(Poll::Pending) => PollOutcome::Suspended { emitted: emits.emitted },
-            Err(panic) => PollOutcome::Panicked(panic_message(&*panic)),
+            Ok(Poll::Ready(None)) => Ok(PollOutcome::Ended),
+            Ok(Poll::Pending) => Ok(PollOutcome::Suspended { emitted: emits.emitted }),
+            Err(panic) => Err(panic),
         };
         (outcome, emits)
     })
@@ -346,12 +349,12 @@ pub(crate) fn run_plain<K: NodeValue>(node: &NodeRef, weak: WeakNodeRef, passed_
     match started {
         Some(StartedRun { code: StartedCode::Body(BodyCode::Sync { call, emits }), equals, .. }) => {
             let since: Stamp = ids::now();
-            let (outcome, emits): (PollOutcome, PolledEmits) =
+            let (polled, emits): (Result<PollOutcome, PanicPayload>, PolledEmits) =
                 poll_body(&frame, node, typed_node.value(), control, (equals.as_ref(), emits), || Poll::Ready(call()));
             protocol::lifecycle::got_under_way(node);
             drop(call);
             control.body_is_gone();
-            closes.append(end_poll(node, control, frame.take_recorded(), outcome, emits, since, work));
+            closes.append(end_poll(node, control, frame.take_recorded(), polled, emits, since, work));
         }
         // Each creation function fixes the chroma and the code together; a refresh brings its site's code.
         Some(_) => {
