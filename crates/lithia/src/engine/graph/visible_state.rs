@@ -15,6 +15,7 @@ use crate::engine::graph::load::{
 };
 use crate::engine::graph::node::ChangeSender;
 use crate::engine::graph::sub_nodes::SubNodeStamps;
+use crate::engine::protocol::first_poll::HeldWindows;
 use crate::engine::run::load::LoadTask;
 use crate::engine::sync::{ArcCell, AtomicBool, AtomicU32, Mutex, MutexGuard};
 
@@ -156,6 +157,11 @@ impl VisibleState {
         AwaitedLoads::takes_in(&mut awaited, task)
     }
 
+    /// Holds `windows` as well while a first poll of what it awaits is due; given back where none is.
+    pub(crate) fn hold(&self, windows: HeldWindows) -> HeldWindows {
+        AwaitedLoads::hold(&mut self.awaited.lock(), windows)
+    }
+
     /// Empties `awaited`, whose lock the caller holds; the loads it held.
     fn let_go(&self, awaited: &mut AwaitedLoadsSlot) -> DroppedLoads {
         self.clear_bits(phase::HOLDS_LOAD);
@@ -267,12 +273,16 @@ impl VisibleState {
         let _ = self.phase.fetch_update(Ordering::SeqCst, Ordering::SeqCst, show);
     }
 
-    /// Lets the `Pending` of `load`, whose first poll left it awaited, be stabilized, unless something dropped it since.
-    pub(crate) fn show_pending_for(&self, load: &Arc<Load>) {
+    /// Lets the `Pending` of `load`, whose first poll left it awaited, be stabilized unless something dropped it since;
+    /// the windows to deliver that poll into.
+    pub(crate) fn show_pending_for(&self, load: &Arc<Load>) -> HeldWindows {
         let mut awaited: MutexGuard<'_, AwaitedLoadsSlot> = self.awaited.lock();
-        if awaited.as_deref_mut().is_some_and(|awaited: &mut AwaitedLoads| awaited.first_poll_ended(load)) {
+        let ended: Option<HeldWindows> =
+            awaited.as_deref_mut().and_then(|awaited: &mut AwaitedLoads| awaited.first_poll_ended(load));
+        if ended.is_some() {
             self.stabilize_pending();
         }
+        ended.unwrap_or_default()
     }
 
     /// Clears `bits` for a success, an item, a run's end or a write, and the error with them unless the node

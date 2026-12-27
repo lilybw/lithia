@@ -325,7 +325,7 @@ pub(crate) fn after_poll(
     let mut pending: PropagationWindowTokens = PropagationWindowTokens::new();
     if first {
         control.set_first_release_done();
-        deliver_into(batch, &served, Some(node.identity().writer), None);
+        pending.append(deliver_into(batch, &served, Some(node.identity().writer), None));
         if !released.is_empty() {
             // A published item reaches the children of propagation windows released already as a later item does.
             pending.append(deliver_children(node, &released, &opened, Batch::default(), own_stamp, polled_at, false));

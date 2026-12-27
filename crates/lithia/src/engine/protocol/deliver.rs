@@ -130,15 +130,20 @@ fn reruns_on_reflow(node: &NodeRef, writer: Option<WriterId>) -> bool {
     node.is_derived() && writer != Some(node.identity().writer)
 }
 
-/// Delivers a batch into `targets`, each a propagation window with its base writer set (spec §7.1, §7.4);
-/// `writer`'s writes route against the base set plus itself, its creations seed with it removed.
+/// Delivers a batch into `targets`, windows with their base writer sets, to which its writes add `writer` and its
+/// creations don't (spec §7.1, §7.4); tokens of the windows it lets go of, for the caller to close.
 pub(crate) fn deliver_into(
     batch: Batch,
     targets: &[(Arc<PropagationWindow>, WriterSet)],
     writer: Option<WriterId>,
     own: Option<OwnItem<'_>>,
-) {
-    deliver_framed(batch, targets, writer, own, Framing::Served);
+) -> PropagationWindowTokens {
+    deliver_framed(batch, targets, writer, own, Framing::Served)
+}
+
+/// Delivers a node's `item` into `windows`, with nothing beside it.
+pub(super) fn deliver_item(windows: &ServedPropagationWindows, item: OwnItem<'_>) {
+    deliver_framed(Batch::default(), windows, None, Some(item), Framing::Served).close();
 }
 
 /// Like `deliver_into`, framing as `framing` says.
@@ -148,11 +153,11 @@ fn deliver_framed(
     writer: Option<WriterId>,
     own: Option<OwnItem<'_>>,
     framing: Framing,
-) {
+) -> PropagationWindowTokens {
     if batch.is_empty() && own.is_none() {
-        return;
+        return PropagationWindowTokens::new();
     }
-    let Batch { writes, reflows, creations, reruns, refreshes, defers } = batch;
+    let Batch { writes, reflows, creations, reruns, refreshes, defers, held: held_windows }: Batch = batch;
     // A batch that seeds anything frames its writes, so no seed lands in a region going unframed.
     let seeds: bool = !(reflows.is_empty() && creations.is_empty() && reruns.is_empty() && refreshes.is_empty());
     let framing: Framing = if seeds && framing == Framing::CutOff { Framing::Fresh } else { framing };
@@ -330,6 +335,7 @@ fn deliver_framed(
         work.drop_after_unlock(node);
     }
     drain(&mut work);
+    held_windows.bring_what_took_its_place(writer)
 }
 
 /// Delivers an outside batch as a new root window of `scope`, with an empty writer set.
@@ -345,7 +351,7 @@ pub(crate) fn deliver_returning_guard_token(batch: Batch, scope: &Arc<Scope>) ->
     }
     let window: Arc<PropagationWindow> = PropagationWindow::root(scope);
     scope.set_last(&window);
-    deliver_framed(batch, &[(window.clone(), WriterSet::new())], None, None, Framing::CutOff);
+    tokens.append(deliver_framed(batch, &[(window.clone(), WriterSet::new())], None, None, Framing::CutOff));
     tokens.push(window);
     tokens
 }
@@ -367,8 +373,7 @@ pub(crate) fn deliver_children(
     if opened.is_empty() {
         return deliver_in_children(served, batch, Some(node.identity().writer), own);
     }
-    deliver_into(batch, opened, Some(node.identity().writer), own);
-    PropagationWindowTokens::new()
+    deliver_into(batch, opened, Some(node.identity().writer), own)
 }
 
 /// Delivers what the code of a load wrote in a child of each window the load was made in, with their writers, or in a
@@ -431,8 +436,8 @@ fn deliver_in_children(
     if batch.is_empty() && own.is_none() {
         return PropagationWindowTokens::new();
     }
-    let (children, tokens): (ServedPropagationWindows, PropagationWindowTokens) = child_windows(served);
-    deliver_framed(batch, &children, writer, own, Framing::Fresh);
+    let (children, mut tokens): (ServedPropagationWindows, PropagationWindowTokens) = child_windows(served);
+    tokens.append(deliver_framed(batch, &children, writer, own, Framing::Fresh));
     tokens
 }
 

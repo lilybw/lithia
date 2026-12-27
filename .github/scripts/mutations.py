@@ -2038,8 +2038,8 @@ MUTATIONS: list[Mutation] = [
         "L55", "A load that waited for another first polled in no window, so the reader of what the two are for runs "
         "before its value where that is there at once (spec §7.2)",
         "crates/lithia/src/engine/run/load.rs",
-        "        self.first_poll = Some(WindowsOfFirstPoll::wait_in(node, &windows));\n",
-        "",
+        "        (hold(node, self.load.output, &windows), closes)\n",
+        "        (HeldWindows::default(), closes)\n",
         "loom", "a_load_that_waited_is_first_polled_in_the_window_the_one_before_it_lands_in",
     ),
     Mutation(
@@ -2054,12 +2054,14 @@ MUTATIONS: list[Mutation] = [
         "L57", "A poll that hands loads over counting as a first poll due no longer than until the first of them is taken "
         "in, so a change that joins the run between is released before the load's first poll (spec §7.2)",
         "crates/lithia/src/engine/run/load.rs",
-        "    let tasks: Vec<LoadTask> = take_in(node, &Arc::new(LoadOrigin::of_an_emit(node, run)), loads, &windows);\n"
+        "    let (tasks, held): (Vec<LoadTask>, HeldWindows) =\n"
+        "        take_in(node, &Arc::new(LoadOrigin::of_an_emit(node, run)), loads, &windows);\n"
         "    let mut work: AfterUnlock = AfterUnlock::default();\n"
         "    first_poll_is_due_no_more(node, &mut work);\n",
         "    let mut work: AfterUnlock = AfterUnlock::default();\n"
         "    first_poll_is_due_no_more(node, &mut work);\n"
-        "    let tasks: Vec<LoadTask> = take_in(node, &Arc::new(LoadOrigin::of_an_emit(node, run)), loads, &windows);\n",
+        "    let (tasks, held): (Vec<LoadTask>, HeldWindows) =\n"
+        "        take_in(node, &Arc::new(LoadOrigin::of_an_emit(node, run)), loads, &windows);\n",
         "loom", "a_write_a_run_took_in_waits_for_the_first_poll_of_its_load",
     ),
     Mutation(
@@ -2080,6 +2082,40 @@ MUTATIONS: list[Mutation] = [
         "    let loads: Vec<UnstartedLoad> = if drops { Vec::new() } else { loads };\n"
         "    let outcome: PollOutcome = polled.unwrap_or_else(|panic: PanicPayload| {\n",
         "loom", "a_run_that_panics_as_it_is_superseded_leaves_no_output_waiting_for_good",
+    ),
+    Mutation(
+        "L60", "The windows a load held through its first poll let go of as a later one drops it, so a flush returns with "
+        "a value older than its write (spec §3.6, §7.2)",
+        "crates/lithia/src/engine/graph/load.rs",
+        "        dropped.loads.extend(awaited.waiting.take());\n",
+        "        dropped.loads.extend(awaited.waiting.take());\n"
+        "        dropped.held = std::mem::take(&mut awaited.held);\n",
+        "loom", "a_load_dropped_before_its_first_poll_leaves_its_windows_to_the_one_in_its_place",
+    ),
+    Mutation(
+        "L61", "A load that waits for one in its first poll holding no window open, so a flush returns before either, "
+        "both there at once (spec §7.3 item 4)",
+        "crates/lithia/src/engine/graph/load.rs",
+        "        match slot.as_deref_mut().filter(|awaited: &&mut AwaitedLoads| awaited.holds_windows()) {\n",
+        "        let holds = |awaited: &&mut AwaitedLoads| awaited.holds_windows() && awaited.waiting.is_none();\n"
+        "        match slot.as_deref_mut().filter(holds) {\n",
+        "loom", "a_load_that_waits_for_one_in_its_first_poll_holds_its_windows",
+    ),
+    Mutation(
+        "L62", "The windows an output holds let go of with a value the code of its load emits, though the load's first "
+        "poll goes on, so one dropped then settles them before the next (spec §3.6, §7.2)",
+        "crates/lithia/src/engine/graph/load.rs",
+        "        if self.holds_windows() { self.held.shared() } else { std::mem::take(&mut self.held) }\n",
+        "        std::mem::take(&mut self.held)\n",
+        "edge", "a_load_dropped_in_its_first_poll_leaves_its_windows_to_what_takes_its_place",
+    ),
+    Mutation(
+        "L63", "The windows that waited for a load let go of without the value that took its place, so a reader sees it "
+        "only in a later window (spec §3.6, §7.2)",
+        "crates/lithia/src/engine/protocol/first_poll.rs",
+        "            deliver_item(&windows, item);\n",
+        "            let _ = (&windows, item);\n",
+        "edge", "a_value_that_takes_the_place_of_a_load_reaches_the_windows_that_waited_for_it",
     ),
     Mutation(
         "L25", "A body that panics leaving the loads it handed over, whose values land in outputs that failed (spec §9.1)",
@@ -2152,6 +2188,7 @@ MUTATIONS: list[Mutation] = [
         "L33", "A load let land staying so once its code has emitted, so one that never ends holds up every later "
         "run's (spec §7.3 item 4)",
         "crates/lithia/src/engine/graph/load.rs",
+        "            // It has been let land: from now on it is as any other.\n"
         "            awaited.protected = false;\n",
         "",
         "loom", "a_load_that_emitted_makes_way_for_the_next_runs",
@@ -2167,8 +2204,8 @@ MUTATIONS: list[Mutation] = [
     Mutation(
         "L35", "A load handed over by another's code never showing `Pending`, as its body has ended (spec §3.7 rule 5)",
         "crates/lithia/src/engine/run/load.rs",
-        "                if first_poll.is_some() {\n",
-        "                if first_poll.is_some() && false {\n",
+        "                if first {\n",
+        "                if first && false {\n",
         "edge", "a_load_handed_over_by_a_loads_code_shows_pending",
     ),
     Mutation(
@@ -2184,17 +2221,16 @@ MUTATIONS: list[Mutation] = [
         "L37", "A load's first poll no part of the window it was handed over in, so what is there at once reaches its "
         "node's children in a run of their own, and a flush may end before it (spec §3.6, §7.3 item 2)",
         "crates/lithia/src/engine/run/load.rs",
-        "                task.first_poll = Some(WindowsOfFirstPoll::wait_in(node, windows));\n",
-        "                task.first_poll = Some(WindowsOfFirstPoll::wait_in(node, &Vec::new()));\n",
+        "        left.append(hold(node, task.load.output, windows));\n",
+        "        left.append(hold(node, task.load.output, &ServedPropagationWindows::new()));\n",
         "edge", "a_value_there_at_once_lands_with_the_items_beside_it",
     ),
     Mutation(
         "L38", "The windows that wait for a load's first poll held for good where a write dropped it before (spec §7.3 "
         "item 2)",
-        "crates/lithia/src/engine/run/load.rs",
-        "            return (Poll::Ready(()), self.never_polled(node.as_ref()));\n",
-        "            std::mem::forget(self.first_poll.take());\n"
-        "            return (Poll::Ready(()), PropagationWindowTokens::new());\n",
+        "crates/lithia/src/engine/graph/load.rs",
+        "        batch::record_held_windows(self.held);\n",
+        "        std::mem::forget(self.held);\n",
         "loom", "a_write_over_a_load_as_it_is_first_polled_lets_go_of_its_readers",
     ),
     Mutation(

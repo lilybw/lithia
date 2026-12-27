@@ -273,7 +273,11 @@ fn end_poll(
     });
     // A node that failed has none under way; a panic that failed nothing leaves its run's to go on (spec §9.1).
     let loads: Vec<UnstartedLoad> = if matches!(outcome, PollOutcome::Failed) { Vec::new() } else { loads };
-    let HandedOver { tasks, windows, mut closes }: HandedOver = hand_over(node, control, loads);
+    let HandedOver { tasks, windows, held, mut closes }: HandedOver = hand_over(node, control, loads);
+    let mut batch: Option<Batch> = batch;
+    if !held.is_empty() {
+        batch.get_or_insert_default().held.append(held);
+    }
     // Borrowed, so a poll that recorded nothing moves no batch.
     let at_once: bool = matches!(outcome, PollOutcome::Ended)
         && !control.first_release_done()

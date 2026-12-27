@@ -655,3 +655,66 @@ fn a_run_that_panics_as_it_is_superseded_leaves_no_output_waiting_for_good() {
         assert_eq!((*a.get(), *a.node.state().get()), (3, State::Ready));
     });
 }
+
+/// Runs what is due, here or on another thread, until `settled`.
+fn run_until(settled: impl Fn() -> bool) {
+    while !settled() {
+        if !model::run_one() {
+            loom::thread::yield_now();
+        }
+    }
+}
+
+/// Another scope writes as a load, there at once, is first polled on another thread: whether that is dropped before or
+/// lands, its scope settles with a value as new as its own write (spec §3.6, §7.2).
+#[test]
+fn a_load_dropped_before_its_first_poll_leaves_its_windows_to_the_one_in_its_place() {
+    check(|| {
+        let (scope, other): (ModelScope, ModelScope) = (ModelScope::new(), ModelScope::new());
+        let (n, a): (SourceHandle<u32>, DerivedHandle<u32>) = scope.batch(|| {
+            let n: SourceHandle<u32> = node!(1);
+            let host = node!(|n| (a: u32) {
+                let n: u32 = *n.get();
+                emit { a: async move { n } };
+            });
+            (n, host.a.clone())
+        });
+        scope.flush();
+        scope.batch(|| n.set(2));
+        let polls: loom::thread::JoinHandle<()> = worker(2);
+        other.batch(|| n.set(3));
+        run_until(|| scope.settled());
+        assert!(*a.get() >= 2, "the write of 2 settled with {}", *a.get());
+        polls.join().unwrap();
+        scope.settle(&a);
+    });
+}
+
+/// A load that took over is first polled on another thread as the next run's, there at once too, comes to wait for it:
+/// that run's window waits for the first poll of both, so its flush sees the last value (spec §3.7, §7.3 item 4).
+#[test]
+fn a_load_that_waits_for_one_in_its_first_poll_holds_its_windows() {
+    check(|| {
+        let (scope, other): (ModelScope, ModelScope) = (ModelScope::new(), ModelScope::new());
+        let (n, a): (SourceHandle<u32>, DerivedHandle<u32>) = scope.batch(|| {
+            let n: SourceHandle<u32> = node!(1);
+            let host = node!(|n| (a: u32) {
+                let n: u32 = *n.get();
+                emit { a: async move {
+                    if n == 1 { std::future::pending::<()>().await }
+                    n
+                } };
+            });
+            (n, host.a.clone())
+        });
+        scope.flush();
+        scope.batch(|| n.set(2));
+        assert!(model::run_one(), "the second run, whose load takes over from the first's");
+        let polls: loom::thread::JoinHandle<()> = worker(1);
+        other.batch(|| n.set(3));
+        run_until(|| other.settled());
+        assert_eq!((*a.get(), *a.node.state().get()), (3, State::Ready));
+        polls.join().unwrap();
+        scope.settle(&a);
+    });
+}

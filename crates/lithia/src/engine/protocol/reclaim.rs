@@ -22,6 +22,7 @@ use crate::engine::graph::place::ValueLocation;
 use crate::engine::graph::scheduling::{CreatorState, SchedulingLockGuard, SchedulingState};
 use crate::engine::graph::visible_state::VisibleState;
 use crate::engine::lifetime::{drops, support};
+use crate::engine::protocol::first_poll::HeldWindows;
 use crate::engine::protocol::{after_unlock, batch, lifecycle};
 use crate::engine::run::control::RunControl;
 use crate::engine::run::load::UnstartedLoad;
@@ -237,7 +238,10 @@ fn replace_code<Body: BodyPart>(node: &TypedNodeRef<Body::Value>, code: Body::Co
     if node.is_async_source() {
         lifecycle::kill_overtaken_run(&erased);
     }
+    // The new code runs once the creator's poll is delivered, in that poll's windows alone, as after a stopped run.
+    let held: HeldWindows = dropped.take_windows();
     dropped.wake();
+    held.let_go().close();
     if let Some(old) = old.stop() {
         drops::drop_later(old, node.as_node().identity().runtime());
     }

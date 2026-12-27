@@ -29,7 +29,7 @@ use crate::engine::protocol::deliver::{
     OwnItem, ServedPropagationWindows, child_windows, deliver_into, deliver_returning_guard_token, served_by,
     windows_of_a_poll,
 };
-use crate::engine::protocol::first_poll::{WindowsOfFirstPoll, first_poll_is_due_no_more};
+use crate::engine::protocol::first_poll::{HeldWindows, first_poll_is_due_no_more};
 use crate::engine::run::control::RunControl;
 use crate::engine::run::emit::{EmitCollector, PolledEmits, RunOfBody, Write, Written, WrittenBy, write_value};
 use crate::engine::run::future::{PanicPayload, panic_message, polled_as_a_host};
@@ -102,9 +102,8 @@ pub(crate) struct LoadTask {
     written_in: Option<RunOfBody>,
     /// None once the task has ended.
     value: Option<ValueOnceThere>,
-    /// The windows of the poll that started it, until it has been polled once: the one that handed it over, or in which
-    /// the load it waited for landed. None for one brought from outside, as its call polled it.
-    first_poll: Option<WindowsOfFirstPoll>,
+    /// Whether its first poll has ended, which the windows its output holds wait for (spec §3.6).
+    polled_once: bool,
 }
 
 /// What the loads a poll handed over came to.
@@ -114,6 +113,8 @@ pub(crate) struct HandedOver {
     pub(crate) tasks: Vec<LoadTask>,
     /// The windows they are first polled in, none where the poll handed none over.
     pub(crate) windows: ServedPropagationWindows,
+    /// Windows for the poll to let go of once it is delivered: the output awaited no first poll any more.
+    pub(crate) held: HeldWindows,
     /// A token of each window, for the caller to close.
     pub(crate) closes: PropagationWindowTokens,
 }
@@ -125,22 +126,24 @@ pub(crate) fn hand_over(node: &NodeRef, run: &Arc<RunControl>, loads: Vec<Unstar
         return HandedOver::default();
     }
     let (windows, mut closes): (ServedPropagationWindows, PropagationWindowTokens) = windows_of_a_poll(node, run);
-    let tasks: Vec<LoadTask> = take_in(node, &Arc::new(LoadOrigin::of_an_emit(node, run)), loads, &windows);
+    let (tasks, held): (Vec<LoadTask>, HeldWindows) =
+        take_in(node, &Arc::new(LoadOrigin::of_an_emit(node, run)), loads, &windows);
     let mut work: AfterUnlock = AfterUnlock::default();
     first_poll_is_due_no_more(node, &mut work);
     closes.append(drain_returning_tokens(&mut work));
-    HandedOver { tasks, windows, closes }
+    HandedOver { tasks, windows, held, closes }
 }
 
-/// Has `node` take in `loads`, made at `origin`: the tasks of those under way, first polled in `windows`. One that waits
-/// for another is kept with it, and one dropped since drops here, with no lock held.
+/// Has `node` take in `loads`, made at `origin`, with no lock held: the tasks of those under way, and what is left of
+/// `windows`, which the output of each load holds while it awaits a first poll, whichever that is (spec §3.6).
 fn take_in(
     node: &NodeRef,
     origin: &Arc<LoadOrigin>,
     loads: Vec<UnstartedLoad>,
     windows: &ServedPropagationWindows,
-) -> Vec<LoadTask> {
+) -> (Vec<LoadTask>, HeldWindows) {
     let mut tasks: Vec<LoadTask> = Vec::with_capacity(loads.len());
+    let mut left: HeldWindows = HeldWindows::default();
     for UnstartedLoad { value, load, written_in } in loads {
         let task: LoadTask = LoadTask {
             runtime: fast_path::runtime_key(node.identity().runtime()),
@@ -149,18 +152,21 @@ fn take_in(
             frame: Frame::new(BatchTarget::Load(origin.clone())),
             written_in: Some(written_in),
             value: Some(value),
-            first_poll: None,
+            polled_once: false,
         };
+        left.append(hold(node, task.load.output, windows));
         match node.visible_state_of(task.load.output).takes_in(Box::new(task)) {
-            TaskTakenIn::Starts(mut task) => {
-                task.first_poll = Some(WindowsOfFirstPoll::wait_in(node, windows));
-                tasks.push(*task);
-            }
+            TaskTakenIn::Starts(task) => tasks.push(*task),
             TaskTakenIn::Waits => {}
             TaskTakenIn::Dropped(task) => drop(task),
         }
     }
-    tasks
+    (tasks, left)
+}
+
+/// Has `output` of `node` hold `windows`; given back where it awaits no first poll.
+fn hold(node: &NodeRef, output: Option<u32>, windows: &ServedPropagationWindows) -> HeldWindows {
+    node.visible_state_of(output).hold(HeldWindows::wait_in(node, output, windows))
 }
 
 /// Starts `tasks`, loads of `node`, on its runtime.
@@ -186,7 +192,7 @@ pub(crate) fn first_poll_from_outside(
         frame: Frame::new(BatchTarget::Load(origin)),
         written_in: None,
         value: Some(value),
-        first_poll: None,
+        polled_once: false,
     });
     let polled: LoadPoll = {
         let _context: Option<EnterGuard<'_>> = runtime.map(Handle::enter);
@@ -194,6 +200,7 @@ pub(crate) fn first_poll_from_outside(
         // Of no body, it has no emits. Its task polls it again where it is not there yet, and wakes for it from then on.
         task.poll_value(node, &mut Context::from_waker(Waker::noop())).0
     };
+    task.polled_once = true;
     batch::record_batch(task.frame.take_batch());
     match polled {
         LoadPoll::Pending => Err(task),
@@ -281,9 +288,9 @@ impl LoadTask {
         polled
     }
 
-    /// The task, which waited for a load of `node` that lands in `windows`, first polled there, on the writers of both
+    /// The task waited for a load of `node` that lands in `windows`: it is first polled there, on the writers of both
     /// chains, and in a child of each window it was made in of another scope, whose tokens the caller closes (spec §7.4).
-    fn starts_in(mut self, node: &NodeRef, windows: &ServedPropagationWindows) -> (LoadTask, PropagationWindowTokens) {
+    fn starts_in(&self, node: &NodeRef, windows: &ServedPropagationWindows) -> (HeldWindows, PropagationWindowTokens) {
         let mut windows: ServedPropagationWindows = windows.clone();
         let mut of_other_scopes: ServedPropagationWindows = ServedPropagationWindows::new();
         for (made_in, writers) in &self.origin().windows {
@@ -300,8 +307,7 @@ impl LoadTask {
         }
         let (opened, closes): (ServedPropagationWindows, PropagationWindowTokens) = child_windows(&of_other_scopes);
         windows.extend(opened);
-        self.first_poll = Some(WindowsOfFirstPoll::wait_in(node, &windows));
-        (self, closes)
+        (hold(node, self.load.output, &windows), closes)
     }
 
     /// Delivers what a poll that began at `since` wrote and recorded, then starts the loads it handed over in turn, and
@@ -313,17 +319,20 @@ impl LoadTask {
         emits: PolledEmits,
         since: Stamp,
     ) -> PropagationWindowTokens {
-        let first_poll: Option<WindowsOfFirstPoll> = self.first_poll.take();
-        if first_poll.is_none() || emits.emitted || matches!(polled, LoadPoll::Ended(_)) {
+        let first: bool = !std::mem::replace(&mut self.polled_once, true);
+        if !first || emits.emitted || matches!(polled, LoadPoll::Ended(_)) {
             // The run that handed it over is under way, as one of its own polls would have it (spec §12).
             node.diagnostics().under_way.store(true, Ordering::Release);
         }
+        // Its landing recorded the windows its output held for it, and so did each value its code emitted.
+        let mut batch: Batch = self.frame.take_batch();
+        let mut held: HeldWindows = batch.held.take_those_of(node);
         let mut written: Option<Written> = match polled {
             LoadPoll::Ended(written) => written,
             LoadPoll::Pending => {
-                if first_poll.is_some() {
+                if first {
                     // Its value was not there at once, so its node is `Pending` for those that look (spec §7.6).
-                    node.visible_state_of(self.load.output).show_pending_for(&self.load);
+                    held.append(node.visible_state_of(self.load.output).show_pending_for(&self.load));
                 }
                 None
             }
@@ -334,7 +343,7 @@ impl LoadTask {
         let mut item: Option<OwnItem<'_>> = None;
         if origin.run.is_some() {
             let stabilized: Stamp =
-                if written.is_some() || emits.emitted || first_poll.is_some() { node.stabilize() } else { Stamp::NONE };
+                if written.is_some() || emits.emitted || first { node.stabilize() } else { Stamp::NONE };
             if stabilized.is_some() {
                 node.wake_state_streams();
             }
@@ -348,27 +357,27 @@ impl LoadTask {
             context::entered(&self.frame, || {
                 batch::record_write(node, landed, written.sub_nodes(self.load.output));
             });
+            batch.append(self.frame.take_batch());
         }
-        let batch: Batch = self.frame.take_batch();
-        let (windows, mut closes): (ServedPropagationWindows, PropagationWindowTokens) = match &first_poll {
-            Some(first_poll) => (first_poll.windows().clone(), PropagationWindowTokens::new()),
-            None if item.is_none() && batch.is_empty() && emits.loads.is_empty() => Default::default(),
-            None => child_windows(&origin.windows),
+        let (windows, mut closes): (ServedPropagationWindows, PropagationWindowTokens) = match held.windows() {
+            windows if !windows.is_empty() => (windows, PropagationWindowTokens::new()),
+            _ if item.is_none() && batch.is_empty() && emits.loads.is_empty() => Default::default(),
+            _ => child_windows(&origin.windows),
         };
-        let mut tasks: Vec<LoadTask> = take_in(node, origin, emits.loads, &windows);
+        let (mut tasks, left): (Vec<LoadTask>, HeldWindows) = take_in(node, origin, emits.loads, &windows);
+        batch.held.append(left);
         for task in emits.next.into_iter().chain(next.map(|task: Box<LoadTask>| *task)) {
-            let (task, opened): (LoadTask, PropagationWindowTokens) = task.starts_in(node, &windows);
+            let (left, opened): (HeldWindows, PropagationWindowTokens) = task.starts_in(node, &windows);
+            batch.held.append(left);
             tasks.push(task);
             closes.append(opened);
         }
         if windows.is_empty() {
             closes.append(deliver_returning_guard_token(batch, &origin.scope));
         } else {
-            deliver_into(batch, &windows, origin.writer, item);
+            closes.append(deliver_into(batch, &windows, origin.writer, item));
         }
-        if let Some(first_poll) = first_poll {
-            closes.append(first_poll.poll_has_ended(Some(node)));
-        }
+        closes.append(held.let_go());
         start_tasks(node, tasks);
         closes
     }
@@ -380,19 +389,13 @@ impl LoadTask {
         let node: Option<NodeRef> = self.node.upgrade();
         let Some(node) = node.as_ref().filter(|node: &&NodeRef| self.write().lands(node.as_node())) else {
             self.value = None;
-            return (Poll::Ready(()), self.never_polled(node.as_ref()));
+            return (Poll::Ready(()), PropagationWindowTokens::new());
         };
         let _landing: diag::LoadLanding<'_> = diag::LoadLanding::new(node.diagnostics());
         let since: Stamp = ids::now();
         let (polled, emits): (LoadPoll, PolledEmits) = self.poll_value(node, cx);
         let goes_on: Poll<()> = if matches!(polled, LoadPoll::Pending) { Poll::Pending } else { Poll::Ready(()) };
         (goes_on, self.deliver(node, polled, emits, since))
-    }
-
-    /// Lets go of the windows that wait for its first poll, if any do, as `node` awaits it no more.
-    fn never_polled(&mut self, node: Option<&NodeRef>) -> PropagationWindowTokens {
-        let first_poll: Option<WindowsOfFirstPoll> = self.first_poll.take();
-        first_poll.map(|first_poll: WindowsOfFirstPoll| first_poll.poll_has_ended(node)).unwrap_or_default()
     }
 }
 
@@ -417,7 +420,6 @@ impl Drop for LoadTask {
             let failed: LoadPoll = LoadPoll::Ended(self.fail(node, "runtime shut down".to_string()));
             closes.append(self.deliver(node, failed, PolledEmits::default(), since));
         }
-        closes.append(self.never_polled(node.as_ref()));
         drop(node);
         crate::engine::lifetime::drops::drop_later(value, None);
         closes.close();
