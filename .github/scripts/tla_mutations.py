@@ -885,8 +885,8 @@ MUTATIONS: list[SpecMutation] = [
     ),
     SpecMutation(
         "E2", "A body's value drops what its output awaits", "OutputLoads.tla",
-        "!.val = v, !.held = NoLoads, !.input = host.input]]",
-        "!.val = v, !.input = host.input]]",
+        "Written(@, v) EXCEPT !.input = host.input]]",
+        """In(@, "ready") EXCEPT !.val = v, !.input = host.input]]""",
         "MCLoadsFail", "LatestStands",
     ),
     SpecMutation(
@@ -959,11 +959,9 @@ MUTATIONS: list[SpecMutation] = [
     ),
     SpecMutation(
         "E14", "A disposal drops what the node awaits", "OutputLoads.tla",
-        r"""THEN [In(out[m], "ghost") EXCEPT !.held = NoLoads] ELSE out[m]]
-    /\ writer""",
-        r"""THEN In(out[m], "ghost") ELSE out[m]]
-    /\ writer""",
-        "MCLoadsDispose", "DisposedWithHost",
+        '![n] = [In(@, "ghost") EXCEPT !.held = NoLoads]]',
+        '![n] = In(@, "ghost")]',
+        "MCLoadsDispose", "EachHasATask",
     ),
     SpecMutation(
         "E15", "A node whose run a parent's failure stopped, or whose load it dropped, reruns once the parents recover", "OutputLoads.tla",
@@ -981,13 +979,13 @@ MUTATIONS: list[SpecMutation] = [
     ),
     SpecMutation(
         "E17", "An equal write from outside drops what the node awaits", "OutputLoads.tla",
-        "       /\\ out' = [AfterStop(n) EXCEPT ![n] = [In(@, \"ready\")",
-        "       /\\ out' = IF v = out[n].val THEN out ELSE [AfterStop(n) EXCEPT ![n] = [In(@, \"ready\")",
+        "       /\\ out' = [AfterStop(n) EXCEPT ![n] = Written(@, v)]",
+        "       /\\ out' = IF v = out[n].val THEN out ELSE [AfterStop(n) EXCEPT ![n] = Written(@, v)]",
         "MCLoadsWrite", "BlockStops",
     ),
     SpecMutation(
         "E18", "A landing reaches its output's readers", "OutputLoads.tla",
-        'Deliver(IF next = {} THEN With(l.n) ELSE Names)',
+        r"Deliver(IF next \cup waits = {} THEN With(l.n) \cup l.wrote ELSE Names)",
         'Deliver({})',
         "MCLoadsFail", "ReadersCurrent",
     ),
@@ -1083,8 +1081,8 @@ MUTATIONS: list[SpecMutation] = [
     ),
     SpecMutation(
         "E34", "What waited for a protected load is first polled in the windows that one lands in", "OutputLoads.tla",
-        r"!.serves = @ \cup ws, !.made = k.serves \cup ws] : k \in next}",
-        r"!.serves = {}, !.made = k.serves \cup ws] : k \in next}",
+        r"!.serves = @ \cup ws, !.made = k.serves \cup ws, !.from = 0]",
+        r"!.serves = {}, !.made = k.serves \cup ws, !.from = 0]",
         "MCLoadsSupersede", "SettlesWithTheChange",
     ),
     SpecMutation(
@@ -1095,8 +1093,10 @@ MUTATIONS: list[SpecMutation] = [
     ),
     SpecMutation(
         "E36", "What the code of a dropped load hands over is dropped", "OutputLoads.tla",
-        r'l.stage = "running" /\ UnderWay(l) /\ l.emits > 0',
-        r'l.stage = "running" /\ l.emits > 0',
+        """LoadGives(l) ==
+    /\\ l.stage = "running" /\\ UnderWay(l) /""",
+        """LoadGives(l) ==
+    /\\ l.stage = "running" /""",
         "MCLoadsNested", "SettlesWithTheChange",
         more=(
             ("Beside(h, by, t) == [h EXCEPT", r'Beside(h, by, t) == IF \A i \in DOMAIN h.under : h.under[i] # by THEN Placed(h, t, "run") ELSE [h EXCEPT'),
@@ -1241,9 +1241,9 @@ MUTATIONS: list[SpecMutation] = [
         "MCLoadsRefreshKept", "Independent",
     ),
     SpecMutation(
-        "E59", "The outputs that withstand it outlive their host-node", "OutputLoads.tla",
-        r"""IF m \in With(n) THEN [In(out[m], "ghost")""",
-        r"""IF n = 0 \/ m = n THEN [In(out[m], "ghost")""",
+        "E59", "A host-node's disposal leaves the outputs that withstand its failures as they were", "OutputLoads.tla",
+        "ELSE IF GhostFails THEN HostFails(out) ELSE HostRecovers(out) IN",
+        r"""ELSE IF GhostFails THEN [m \in Names |-> IF IsGhost(m) THEN out[m] ELSE FailedByHost(out[m])] ELSE HostRecovers(out) IN""",
         "MCLoadsDispose", "Independent",
     ),
     SpecMutation(
@@ -1300,10 +1300,36 @@ MUTATIONS: list[SpecMutation] = [
         "MCLoadsOwn", "EachHasATask",
     ),
     SpecMutation(
-        "E68", "An output that does not withstand it is disposed of with its host-node", "OutputLoads.tla",
-        r"""IF m \in With(n) THEN [In(out[m], "ghost")""",
-        'IF m = n THEN [In(out[m], "ghost")',
-        "MCLoadsDispose", "DisposedWithHost",
+        "E68", "It fails those that do not withstand them, under `disposed: FAIL`", "OutputLoads.tla",
+        "ELSE IF GhostFails THEN HostFails(out) ELSE HostRecovers(out) IN",
+        "ELSE IF GhostFails THEN out ELSE HostRecovers(out) IN",
+        "MCLoadsDisposeWrite", "FailsWithHost",
+    ),
+    SpecMutation(
+        "E69", "It disposes of no output", "OutputLoads.tla",
+        """out' = [told EXCEPT ![n] = [In(@, "ghost") EXCEPT !.held = NoLoads]]""",
+        r"""out' = [m \in Names |-> IF m \in With(n) THEN [In(told[m], "ghost") EXCEPT !.held = NoLoads] ELSE told[m]]""",
+        "MCLoadsDispose", "DisposedAlone",
+    ),
+    SpecMutation(
+        "E70", "Under `disposed: MASK` or `PEND` it ends the failure its outputs share", "OutputLoads.tla",
+        "ELSE IF GhostFails THEN HostFails(out) ELSE HostRecovers(out) IN",
+        "ELSE IF GhostFails THEN HostFails(out) ELSE out IN",
+        "MCLoadsDisposeMask", "AtRest",
+    ),
+    SpecMutation(
+        "E71", "What a poll of a load does settles in the load's own windows, not in those of a load it dropped", "OutputLoads.tla",
+        """LET gives == [l EXCEPT !.stage = "gave", !.emits = @ - 1, !.wrote = {n}] IN""",
+        r"""LET theirs == UNION {k.serves : k \in {d \in loads : d.n = n /\ IsCurrent(d) /\ d.first}}
+           gives == [l EXCEPT !.stage = "gave", !.emits = @ - 1, !.wrote = {n},
+                              !.serves = IF theirs = {} THEN @ ELSE theirs] IN""",
+        "MCLoadsElsewhere", "InItsOwnWindows",
+    ),
+    SpecMutation(
+        "E72", "What it emits to another output reaches that output's readers too", "OutputLoads.tla",
+        r"THEN With(l.n) \cup l.wrote ELSE Names)",
+        "THEN With(l.n) ELSE Names)",
+        "MCLoadsElsewhere", "InItsOwnWindows",
     ),
 ]
 
