@@ -104,7 +104,7 @@ impl dyn AnyNode {
     }
 
     /// Lets go of the loads of the body that the node awaits, for itself or an output.
-    fn drop_loads_of_the_body(&self) -> DroppedLoads {
+    pub(crate) fn drop_loads_of_the_body(&self) -> DroppedLoads {
         let mut dropped: DroppedLoads = DroppedLoads::default();
         for visible in self.every_visible_state() {
             dropped.append(visible.drop_loads_of_the_body());

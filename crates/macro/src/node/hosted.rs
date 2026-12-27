@@ -20,10 +20,11 @@ use lithia_parsing::names::{module_name, nested_name, nested_shown, pascal};
 use lithia_parsing::site::{Inferred, Naming, field_call};
 use lithia_parsing::syntax::{ExitScan, YieldScan, combine, refuse_yield, regrouped, ungroup_all, unparen_one};
 
+use super::creation::Creation;
 use super::emitted_pieces::{Analysis, analyse_block};
 use super::emitting::{node_token, own_token, returned_value_end, start};
 use super::full_path;
-use super::keyed::{KeyArg, detectors, lookup_or_create};
+use super::keyed::{KeyArg, detectors};
 use super::options::{OptionChains, implicit_comparator, with_policy};
 use super::target::{SubGraphTarget, unit_tail};
 
@@ -414,6 +415,19 @@ pub(super) fn out_tokens(outputs: &[OutputSpec]) -> TokenStream {
     quote!(#(#tokens)*)
 }
 
+/// Binds the policies of a node's outputs, which their declarations and a lookup by key read.
+pub(super) fn output_policies(outputs: &[OutputSpec]) -> TokenStream {
+    let lithia: TokenStream = crate::krate::lithia();
+    let policies = outputs.iter().map(|output: &OutputSpec| -> TokenStream {
+        let policies: TokenStream = quote!(#lithia::__private::Policies::new());
+        match &output.disposed {
+            Some(disposed) => with_policy(&policies, &format_ident!("disposed"), disposed),
+            None => policies,
+        }
+    });
+    quote!(let __lithia_output_policies = [#(#policies),*];)
+}
+
 /// When the body that feeds a node's outputs first runs, which decides what each output starts with.
 enum FirstRun<'a> {
     /// Once the node is made: an output starts with its `init` or its type's default, and one emitted on every path is
@@ -478,18 +492,13 @@ fn declared(outputs: &[OutputSpec], never: &HashSet<String>, first_run: &FirstRu
             } else {
                 implicit_comparator()
             };
-            let shape: TokenStream = quote!(#lithia::__private::Policies::new());
-            let shape: TokenStream = output
-                .disposed
-                .as_ref()
-                .map_or(shape.clone(), |disposed: &Expr| with_policy(&shape, &format_ident!("disposed"), disposed));
             quote! {
                 #lithia::__private::output_decl(
                     &__LITHIA_OUTPUT_SITES[#index],
                     #token,
                     #init,
                     #never_pending,
-                    #lithia::__private::Options::new(#shape) #equals,
+                    #lithia::__private::Options::new(__lithia_output_policies[#index]) #equals,
                     #implicit,
                 )
             }
@@ -678,7 +687,6 @@ pub(super) fn expand_source_host(
             }
         }
     };
-    let tokens: TokenStream = out_tokens(outputs);
     let (marks, chroma): (TokenStream, TokenStream) =
         (awaits_tokens(awaits.len()), chroma_of(0..awaits.len(), returned));
     let returned: TokenStream = returned_kind(own.holds.is_some());
@@ -686,54 +694,35 @@ pub(super) fn expand_source_host(
         .map(|index: usize| chroma_of(awaits_for(&awaits, &out_token(index)), quote!(#lithia::__private::NothingMore)))
         .collect();
     let decls: Vec<TokenStream> = declared(outputs, &never, &FirstRun::InTheCall(&chromas));
-    let sub_graph: TokenStream =
-        if outputs.is_empty() { quote!(__lithia_host) } else { output_sub_graph(outputs, true, target) };
     let own: TokenStream = own_token(None, own.holds);
     let has_outputs: bool = !outputs.is_empty();
     // A named type's source host-node holds `()`, which its body's value must be (spec §4.3).
     let unit: TokenStream = if target.is_named() { quote!(-> ()) } else { TokenStream::new() };
     let create: TokenStream = quote! {
-        #tokens
         #own
-        let __lithia_host = {
-            #marks
-            let __lithia_body = || #unit { #(#stmts)* };
-            let __lithia_returned = #returned;
-            let __lithia_chroma = #chroma;
-            let __lithia_end = #end;
-            let __lithia_start = #start;
-            __lithia_chroma.__lithia_source_block::<#has_outputs, _, _>(
-                &__LITHIA_SITE,
-                __lithia_start,
-                __lithia_returned.__lithia_ending_once(__lithia_body, __lithia_end, #out),
-                #options,
-                || -> ::std::vec::Vec<#lithia::__private::OutputDecl> { ::std::vec![#(#decls),*] },
-            )
-        };
-        #sub_graph
+        #marks
+        let __lithia_body = || #unit { #(#stmts)* };
+        let __lithia_returned = #returned;
+        let __lithia_chroma = #chroma;
+        let __lithia_end = #end;
+        let __lithia_start = #start;
+        __lithia_chroma.__lithia_source_block::<#has_outputs, _, _>(
+            &__LITHIA_SITE,
+            __lithia_start,
+            __lithia_returned.__lithia_ending_once(__lithia_body, __lithia_end, #out),
+            #options,
+            || -> ::std::vec::Vec<#lithia::__private::OutputDecl> { ::std::vec![#(#decls),*] },
+        )
     };
-    let Some(key) = key else {
-        return Ok(quote! {{
-            #site
-            #create
-        }});
-    };
-    let (key_value, key_ref): (TokenStream, TokenStream) = (key.value(), key.lookup());
-    let probed: TokenStream = detectors(&captured.names, captured.self_class.is_some());
-    let bind: &TokenStream = &chains.binding;
-    let body: TokenStream = lookup_or_create(
-        quote!(#lithia::__private::reclaim_source_block(#key_ref, &__lithia_shape, &__lithia_probes)),
-        quote!(source),
-        &chains.reclaim,
+    let creation: Creation<'_> = Creation {
+        site,
+        dependencies: TokenStream::new(),
+        detectors: detectors(&captured.names, captured.self_class.is_some()),
+        source: true,
+        outputs: has_outputs.then_some(outputs),
         create,
-    );
-    Ok(quote! {{
-        #site
-        let __lithia_key = #key_value;
-        #bind
-        #probed
-        #body
-    }})
+    };
+    Ok(creation.expand(key, chains, target))
 }
 
 /// Expands a node of fields: each field `node!(value)` in order, seeing those before it, and a host-node of

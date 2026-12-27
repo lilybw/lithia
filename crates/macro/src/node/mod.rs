@@ -24,6 +24,7 @@ use target::{SubGraphTarget, leaf_naming, target_of};
 
 pub(crate) use lithia_parsing::input::NodeInput;
 
+mod creation;
 mod derived;
 mod emitted_pieces;
 mod emitting;
@@ -93,8 +94,8 @@ pub(crate) fn expand(input: NodeInput, name: NameOf, ecosystem: EcosystemAttribu
             }
             expand_source(value, key, &input, &resolved, &site, &chains)
         }
-        (Form::SourceHost([_, ..], _) | Form::Fields(_), Some(key)) => {
-            return Err(key_beside_sub_nodes(key));
+        (Form::Fields(_), Some(key)) => {
+            return Err(syn::Error::new_spanned(key.span_token(), "`key` does not apply to a node of fields"));
         }
         (Form::SourceHost(outputs, block), key) => {
             let own: OwnValue<'_> = OwnValue { init: resolved.init.as_ref(), holds: resolved.holds.as_ref() };
@@ -179,16 +180,10 @@ struct LoweredEmits {
     awaits: usize,
 }
 
-/// The error for a `key` on a node with outputs or fields.
-fn key_beside_sub_nodes(key: &KeyArg) -> syn::Error {
-    syn::Error::new_spanned(key.span_token(), "`key` does not apply to a node with outputs or fields yet")
-}
-
-/// Lowers a block body's emits, or refuses one its node does not take and a key on a node with outputs (spec §3.7);
-/// what it found.
-fn lower_emits(body: &mut syn::Block, targets: &EmitTargets<'_>, key: Option<&KeyArg>) -> syn::Result<LoweredEmits> {
+/// Lowers a block body's emits, or refuses one its node does not take (spec §3.7); what it found.
+fn lower_emits(body: &mut syn::Block, targets: &EmitTargets<'_>) -> syn::Result<LoweredEmits> {
     let mut expr: Expr = Expr::Block(syn::ExprBlock { attrs: Vec::new(), label: None, block: body.clone() });
-    let lowered: LoweredEmits = lower_emits_expr(&mut expr, targets, key)?;
+    let lowered: LoweredEmits = lower_emits_expr(&mut expr, targets)?;
     if let Expr::Block(block) = expr {
         *body = block.block;
     }
@@ -196,11 +191,8 @@ fn lower_emits(body: &mut syn::Block, targets: &EmitTargets<'_>, key: Option<&Ke
 }
 
 /// `lower_emits` for an expression body.
-fn lower_emits_expr(body: &mut Expr, targets: &EmitTargets<'_>, key: Option<&KeyArg>) -> syn::Result<LoweredEmits> {
+fn lower_emits_expr(body: &mut Expr, targets: &EmitTargets<'_>) -> syn::Result<LoweredEmits> {
     let &EmitTargets { outputs, held, no_node }: &EmitTargets<'_> = targets;
-    if let (Some(_), Some(key)) = (outputs, key) {
-        return Err(key_beside_sub_nodes(key));
-    }
     let scan: EmitScan = EmitScan::of(body);
     // A body that emits nothing is left as it is written.
     if scan.first.is_none() {

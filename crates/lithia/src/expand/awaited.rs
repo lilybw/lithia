@@ -16,7 +16,7 @@ use crate::engine::graph::async_block::{AsyncBlock, BlockCode, CurrentBlock};
 use crate::engine::graph::keyed::{CapturedComparisonInputs, Key as KeyValue};
 use crate::engine::graph::load::once_there;
 use crate::engine::graph::node::{BodyCode, NodeRef, TypedNodeRef};
-use crate::engine::graph::outputs::{AnyOutput, AnyValue, OutputCell, OutputCells};
+use crate::engine::graph::outputs::{AnyOutput, AnyValue, OutputCell, OutputCells, drop_first_values};
 use crate::engine::graph::parts::{NamedOutputs, NoOutputs, chroma};
 use crate::engine::graph::place::ValueLocation;
 use crate::engine::protocol::reclaim::refresh_by_block;
@@ -579,6 +579,9 @@ fn run_block<K: NodeValue, Key: KeyOption>(
     let own: Arc<OutputCell<K>> =
         Arc::new(OutputCell::new(0, site, start, always_emitted, options.equals.clone(), disposed));
     let outputs: OutputCells = outputs_of(outputs);
+    if let Some(reclaimed) = &reclaimed {
+        drop_first_values(&outputs, reclaimed.identity().runtime());
+    }
     let emits: PolledEmits = {
         let sink: EmitCollector = EmitCollector::creation(site, outputs.clone(), Some(own.clone()));
         if let Some(last) = block() {
@@ -621,7 +624,7 @@ impl<K: NodeValue, Key: KeyOption> BlockThatRan<K, Key> {
             unreachable!("lithia: a node reclaimed without a key")
         };
         let (key, captures): (KeyValue, CapturedComparisonInputs) = keyed.key(site);
-        refresh_by_block(&node, own, loads, captures, options.equals);
+        refresh_by_block(&node, own, loads, captures, options.equals, &outputs);
         settle_reclaimed(&node, key);
         Ok(SourceHandle::outside(&ValueLocation::Node(node)))
     }

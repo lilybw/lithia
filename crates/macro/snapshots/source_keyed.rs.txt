@@ -38,11 +38,13 @@
                 } ;
                 (&& __lithia_p ) . __lithia_implicit ()
             } )
-        } :: lithia :: __private :: KeyedLookupOutcome :: ReclaimUnchanged (__lithia_node ) => __lithia_node . source (:: lithia :: __private :: Options :: new (__lithia_shape ) , | __lithia_p : :: lithia :: __private :: DefaultComparator < _ > | {
-            # [allow (unused_imports ) ] use :: lithia :: __private :: {
-                ImplicitViaEq as _ , ImplicitViaNone as _
-            } ;
-            (&& __lithia_p ) . __lithia_implicit ()
-        } ) ,
+        } :: lithia :: __private :: KeyedLookupOutcome :: ReclaimUnchanged (__lithia_node ) => {
+            __lithia_node . source (:: lithia :: __private :: Options :: new (__lithia_shape ) , | __lithia_p : :: lithia :: __private :: DefaultComparator < _ > | {
+                # [allow (unused_imports ) ] use :: lithia :: __private :: {
+                    ImplicitViaEq as _ , ImplicitViaNone as _
+                } ;
+                (&& __lithia_p ) . __lithia_implicit ()
+            } )
+        }
     }
 }

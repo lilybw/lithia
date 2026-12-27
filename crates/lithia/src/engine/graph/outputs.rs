@@ -4,7 +4,7 @@
 //! Outputs' cells: sub-nodes a host-node's body feeds through `emit`, each with a value, a state and an error of its own
 //! (spec §3.7, §7.6).
 
-use std::any::Any;
+use std::any::{Any, TypeId};
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
 
@@ -15,7 +15,9 @@ use crate::api::options::disposed::{self, Disposed};
 use crate::api::value::NodeValue;
 use crate::engine::graph::ids::{NodeId, RunId, Stamp};
 use crate::engine::graph::lifetime::OutputLifetime;
-use crate::engine::graph::node::ChangeSender;
+use crate::engine::graph::node::{ChangeSender, NodeRef};
+use crate::engine::graph::parts::adopt_into;
+use crate::engine::graph::place::ValueLocation;
 use crate::engine::graph::sub_nodes::SubNodeStamps;
 use crate::engine::graph::visible_state::VisibleState;
 use crate::engine::sync::{AtomicBool, Mutex};
@@ -25,21 +27,28 @@ use crate::{Ref, Site};
 /// An emitted value, before it lands in its output.
 pub(crate) type AnyValue = Arc<dyn Any + Send + Sync>;
 
-/// An output's comparator: one that owns data stands behind a lock, for freeing to take it from a cell a handle holds.
+/// What a keyed creation compares of an output with that of a node it may reclaim (spec §10.1, Keyed nodes).
+#[doc(hidden)]
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub struct OutputShape {
+    pub(crate) value_type: TypeId,
+    pub(crate) disposed: Disposed,
+}
+
+/// An output's comparator: a closure stands behind a lock, for a keyed creation to replace it and for freeing to take
+/// it from a cell a handle holds.
 enum OutputComparator<T: NodeValue> {
-    /// None, or one whose drop runs no user code.
-    DroppedWithCell(Option<Equals<T>>),
-    /// One that owns data, until its host-node is freed (spec §10.3).
-    ReleasedWhenFreed(Box<Mutex<Option<Equals<T>>>>),
+    /// None, or one its type decides, which every creation at its site brings alike.
+    Fixed(Option<Equals<T>>),
+    /// An `equals` closure, until its host-node is freed (spec §10.3).
+    Replaceable(Box<Mutex<Option<Equals<T>>>>),
 }
 
 impl<T: NodeValue> OutputComparator<T> {
     fn new(equals: Option<Equals<T>>) -> OutputComparator<T> {
         match equals {
-            Some(equals) if equals.owns_data() => {
-                OutputComparator::ReleasedWhenFreed(Box::new(Mutex::new(Some(equals))))
-            }
-            equals => OutputComparator::DroppedWithCell(equals),
+            Some(equals) if equals.is_closure() => OutputComparator::Replaceable(Box::new(Mutex::new(Some(equals)))),
+            equals => OutputComparator::Fixed(equals),
         }
     }
 }
@@ -92,8 +101,8 @@ impl<T: NodeValue> OutputCell<T> {
         // A copy, so the comparator runs unlocked; the slot keeps its own, as no comparison overlaps freeing.
         let copy: Option<Equals<T>>;
         let equals: Option<&Equals<T>> = match &self.equals {
-            OutputComparator::DroppedWithCell(equals) => equals.as_ref(),
-            OutputComparator::ReleasedWhenFreed(slot) => {
+            OutputComparator::Fixed(equals) => equals.as_ref(),
+            OutputComparator::Replaceable(slot) => {
                 copy = slot.lock().clone();
                 copy.as_ref()
             }
@@ -130,6 +139,25 @@ impl<T: NodeValue> OutputCell<T> {
         self.value.take()
     }
 
+    /// Takes a keyed creation's comparator, if it brings one, and drops the one it replaces (spec §10.1, Keyed nodes).
+    pub(crate) fn adopt_comparator(&self, equals: Option<Equals<T>>, runtime: Option<&Handle>) {
+        let unused: Option<Equals<T>> = match &self.equals {
+            OutputComparator::Fixed(_) => equals,
+            OutputComparator::Replaceable(slot) => adopt_into(&mut slot.lock(), equals),
+        };
+        if let Some(unused) = unused {
+            unused.release(runtime);
+        }
+    }
+
+    /// The `equals` closure it was given, taken out.
+    fn take_comparator(&self) -> Option<Equals<T>> {
+        match &self.equals {
+            OutputComparator::Fixed(_) => None,
+            OutputComparator::Replaceable(slot) => slot.lock().take(),
+        }
+    }
+
     /// Wakes the output's change streams.
     pub(crate) fn notify(&self) {
         crate::engine::graph::node::wake_streams(&self.visible_state.changes);
@@ -160,12 +188,17 @@ pub(crate) trait AnyOutput: Send + Sync + 'static {
     fn site(&self) -> &'static Site;
     /// What its readers see once it is disposed (spec §10.5).
     fn disposed(&self) -> Disposed;
+    /// What a keyed creation compares of it (spec §10.1, Keyed nodes).
+    fn shape(&self) -> OutputShape;
+    /// Hands the output in its place on `node`, which a keyed creation reclaimed, what was brought for a new one: its
+    /// comparator and the value emitted to it, if any, as a write (spec §10.1, Keyed nodes).
+    fn hand_over_to(&self, node: &NodeRef);
     /// Its outside handles, and whether it blocks its readers (spec §10.2).
     fn lifetime(&self) -> &OutputLifetime;
     /// Ends the output's streams and drops its value off the protocol, at freeing, or at disposal as its `disposed` option
     /// says (spec §10.5).
     fn release(&self, freed: bool, runtime: Option<&Handle>);
-    /// Drops a comparator that owns data off the protocol, as its host-node is freed (spec §10.3).
+    /// Drops an `equals` closure, off the protocol where it owns data, as its host-node is freed (spec §10.3).
     fn release_comparator(&self, runtime: Option<&Handle>);
 }
 
@@ -227,6 +260,19 @@ impl<T: NodeValue> AnyOutput for OutputCell<T> {
         self.disposed
     }
 
+    fn shape(&self) -> OutputShape {
+        OutputShape { value_type: TypeId::of::<T>(), disposed: self.disposed }
+    }
+
+    fn hand_over_to(&self, node: &NodeRef) {
+        let output: Arc<OutputCell<T>> = typed_cell(node.outputs(), self.index);
+        output.adopt_comparator(self.take_comparator(), node.identity().runtime());
+        if let Some(value) = self.take_value() {
+            // One disposed of meanwhile is left alone, as a node is.
+            let _ = ValueLocation::Output(node.clone(), output).write(false, move |_: &T| value);
+        }
+    }
+
     fn lifetime(&self) -> &OutputLifetime {
         &self.lifetime
     }
@@ -245,11 +291,8 @@ impl<T: NodeValue> AnyOutput for OutputCell<T> {
     }
 
     fn release_comparator(&self, runtime: Option<&Handle>) {
-        if let OutputComparator::ReleasedWhenFreed(slot) = &self.equals {
-            let taken: Option<Equals<T>> = slot.lock().take();
-            if let Some(equals) = taken {
-                equals.release(runtime);
-            }
+        if let Some(equals) = self.take_comparator() {
+            equals.release(runtime);
         }
     }
 }
@@ -260,6 +303,12 @@ pub(crate) type OutputCells = Box<[Arc<dyn AnyOutput>]>;
 /// `AnyOutput::settle_at_creation` of each of `outputs`.
 pub(crate) fn settle_at_creation(outputs: &[Arc<dyn AnyOutput>]) {
     outputs.iter().for_each(|cell: &Arc<dyn AnyOutput>| cell.settle_at_creation());
+}
+
+/// Drops the first values of `outputs`, declared for a node that a keyed creation reclaims instead: its own keep what they
+/// have, so what these hold from now on was emitted (spec §10.1, Keyed nodes).
+pub(crate) fn drop_first_values(outputs: &[Arc<dyn AnyOutput>], runtime: Option<&Handle>) {
+    outputs.iter().for_each(|cell: &Arc<dyn AnyOutput>| cell.release(true, runtime));
 }
 
 /// The typed cell of the output at `index` among `outputs`.
@@ -303,7 +352,7 @@ mod tests {
     }
 
     #[test]
-    fn an_output_without_an_owning_comparator_pays_no_bytes_for_one() {
+    fn an_output_without_an_equals_closure_pays_no_bytes_for_one() {
         assert_eq!(size_of::<OutputComparator<u32>>(), size_of::<Option<Equals<u32>>>());
     }
 

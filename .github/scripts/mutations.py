@@ -285,11 +285,11 @@ MUTATIONS: list[Mutation] = [
     Mutation(
         "K8", "A keyed refresh moving the run id apart from bringing the new block, past the run that took it",
         "crates/lithia/src/engine/graph/async_block.rs",
-        "        in_place.replace(&node.scheduling().current_run, code)\n",
-        "        let old: CurrentBlock<K> = std::mem::replace(&mut in_place.block, code);\n"
+        "        let replaced: CurrentBlock<K> = in_place.replace(&node.scheduling().current_run, code);\n",
+        "        let replaced: CurrentBlock<K> = std::mem::replace(&mut in_place.block, code);\n"
         "        drop(in_place);\n"
         "        node.scheduling().current_run.advance(Ordering::SeqCst);\n"
-        "        old\n",
+        "        let in_place: MutexGuard<'_, BlockAndComparator<K>> = self.lock();\n",
         "loom", "a_block_refreshed_as_its_run_starts_is_not_overtaken_by_its_own_refresh",
     ),
     Mutation(
@@ -2700,6 +2700,20 @@ MUTATIONS: list[Mutation] = [
         "found.value == *literal",
         "found.value == *literal && false",
         "macro", "reads_are_dereferenced_where_a_ref_cannot_stand",
+    ),
+    Mutation(
+        "N127", "A keyed node with outputs of other types or options reclaimed (spec §10.1, Keyed nodes)",
+        "crates/lithia/src/engine/protocol/reclaim.rs",
+        ".eq(outputs.iter().copied())",
+        ".count() == outputs.len()",
+        "edge", "one_site_with_two_output_types_never_mixes_them",
+    ),
+    Mutation(
+        "N128", "A load a refresh hands an output left to the block's next run, so a write to the output before it does "
+        "not drop the load (spec §7.3, §10.1)", "crates/lithia/src/engine/graph/async_block.rs",
+        "|load: &&UnstartedLoad| load.load.output.is_some()",
+        "|load: &&UnstartedLoad| load.load.output.is_some() && false",
+        "edge", "a_write_drops_the_load_a_refresh_brought",
     ),
 ]
 

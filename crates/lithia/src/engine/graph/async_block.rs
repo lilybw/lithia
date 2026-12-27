@@ -182,9 +182,18 @@ impl<K: NodeValue> BodyPart for AsyncBlock<K> {
     fn replace_code(&self, node: &dyn AnyNode, code: CurrentBlock<K>, dropped: &mut DroppedLoads) -> CurrentBlock<K> {
         let mut in_place: MutexGuard<'_, BlockAndComparator<K>> = self.lock();
         // With the block, before the next one can start and hand over a load of its own; the node shows what it did
-        // until that block decides (spec §7.3 item 4, §8).
+        // until that block decides, and its outputs keep what was written to them (spec §7.3 item 4, §8).
+        dropped.append(node.drop_loads_of_the_body());
         dropped.append(node.visible_state().drop_every_load());
-        in_place.replace(&node.scheduling().current_run, code)
+        let replaced: CurrentBlock<K> = in_place.replace(&node.scheduling().current_run, code);
+        if let Some(BlockCode::HandsOver(loads)) = &in_place.block.code {
+            // An output awaits its load from here on, as a write to it leaves the block in place, and drops the load.
+            let owner: LoadOwner = LoadOwner::Run(node.scheduling().current_run.load(Ordering::SeqCst));
+            for load in loads.iter().filter(|load: &&UnstartedLoad| load.load.output.is_some()) {
+                dropped.append(node.visible_state_of(load.load.output).await_load(load.load.clone(), owner, None));
+            }
+        }
+        replaced
     }
 
     #[inline]

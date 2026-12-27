@@ -16,14 +16,13 @@ use lithia_parsing::diagnostics::{PARAM, emit_of_a_unit_host};
 use lithia_parsing::hosted::{DepPath, OutputSpec};
 use lithia_parsing::syntax::{YieldScan, awaits, body_stmts, combine, never_completes, refuse_yield, ungroup_all};
 
+use super::creation::Creation;
 use super::emitted_pieces::{
     Analysis, analyse, by_reference, capture_take, self_clone, session_begin, session_end, unpack,
 };
 use super::emitting::{node_token, own_token, returned_value_end, returns_nothing};
-use super::hosted::{
-    awaits_tokens, chroma_of, declarations, never_pending, out_tokens, output_sub_graph, returned_kind, typed_value,
-};
-use super::keyed::{KeyArg, detectors, lookup_or_create};
+use super::hosted::{awaits_tokens, chroma_of, declarations, never_pending, returned_kind, typed_value};
+use super::keyed::{KeyArg, detectors};
 use super::options::OptionChains;
 use super::reads::DerefReads;
 use super::target::{SubGraphTarget, unit_tail};
@@ -166,7 +165,6 @@ fn body(
     host: Option<&Type>,
     held: bool,
     outputs: Option<&[OutputSpec]>,
-    key: Option<&KeyArg>,
     target: &SubGraphTarget,
 ) -> syn::Result<AnalysedBody> {
     let (written, is_async): (Expr, bool) = written_body(closure);
@@ -187,7 +185,7 @@ fn body(
         if is_async { HashSet::new() } else { never_pending(&body_stmts(ungroup_all(&written))) };
     let no_node: Option<&'static str> = target.unit_host().then(|| emit_of_a_unit_host(false));
     let held: bool = held || host.is_some();
-    let emits: LoweredEmits = lower_emits_expr(&mut body, &EmitTargets { outputs, held, no_node }, key)?;
+    let emits: LoweredEmits = lower_emits_expr(&mut body, &EmitTargets { outputs, held, no_node })?;
     let Analysis { names: captured, classes, self_class }: Analysis = analyse(&written);
     if self_class.is_some() && !moved {
         RewriteSelf.visit_expr_mut(&mut body);
@@ -228,7 +226,7 @@ pub(super) fn expand_derived(
     target: &SubGraphTarget,
 ) -> syn::Result<TokenStream> {
     let deps: Dependencies = dependencies(closure, paths, plain_params)?;
-    let body: AnalysedBody = body(closure, &deps, paths, host, holds.is_some(), outputs, key, target)?;
+    let body: AnalysedBody = body(closure, &deps, paths, host, holds.is_some(), outputs, target)?;
     let uses_self: bool = body.self_class.is_some();
     let probed: TokenStream = detectors(&body.captured, uses_self);
     let takes: Vec<TokenStream> = body
@@ -255,7 +253,7 @@ pub(super) fn expand_derived(
         false => TokenStream::new(),
     };
     let call: TokenStream = if body.emits.any || outputs.is_some() {
-        emitting_call(closure, &body, &kept, host, outputs, holds, init, &chains.creation, target)
+        emitting_call(closure, &body, &kept, host, outputs, holds, init, &chains.creation)
     } else if !body.is_async {
         sync_call(closure, &body, &kept, host, holds, init, &chains.creation)
     } else {
@@ -269,50 +267,10 @@ pub(super) fn expand_derived(
         #caps
         #call
     };
-    Ok(wrapped(create, site, &deps, key, chains, &probed))
-}
-
-/// The creation of a derived node, around `create`: a keyed node is looked up first, so a reclaimed one with equal
-/// captures clones nothing (spec §4.7).
-fn wrapped(
-    create: TokenStream,
-    site: &TokenStream,
-    deps: &Dependencies,
-    key: Option<&KeyArg>,
-    chains: &OptionChains,
-    probed: &TokenStream,
-) -> TokenStream {
-    let lithia: TokenStream = crate::krate::lithia();
-    let Dependencies { checks, tokens: deps, .. }: &Dependencies = deps;
-    let Some(key) = key else {
-        return quote! {{
-            #site
-            #deps
-            #(#checks)*
-            #create
-        }};
-    };
-    let key_value: TokenStream = key.value();
-    let key_ref: TokenStream = key.lookup();
-    let body: TokenStream = lookup_or_create(
-        {
-            let reads: &TokenStream = &chains.reads;
-            quote!(#lithia::__private::reclaim_derived(#key_ref, &__lithia_shape, &__lithia_deps, &__lithia_probes, #reads))
-        },
-        quote!(derived),
-        &chains.reclaim,
-        create,
-    );
-    let bind: &TokenStream = &chains.binding;
-    quote! {{
-        #site
-        #deps
-        #(#checks)*
-        let __lithia_key = #key_value;
-        #bind
-        #probed
-        #body
-    }}
+    let Dependencies { checks, tokens, .. }: &Dependencies = &deps;
+    let dependencies: TokenStream = quote!(#tokens #(#checks)*);
+    let creation: Creation<'_> = Creation { site, dependencies, detectors: probed, source: false, outputs, create };
+    Ok(creation.expand(key, chains, target))
 }
 
 /// The creation call of a synchronous body: its captures live in the closure, which lives in one Arc; each run sees
@@ -355,7 +313,6 @@ fn emitting_call(
     holds: Option<&Expr>,
     init: &TokenStream,
     options: &TokenStream,
-    target: &SubGraphTarget,
 ) -> TokenStream {
     let lithia: TokenStream = crate::krate::lithia();
     let stmts: Vec<syn::Stmt> = body_stmts(ungroup_all(&body.written));
@@ -381,10 +338,6 @@ fn emitting_call(
     };
     let marks: TokenStream = awaits_tokens(body.emits.awaits);
     let (own, out): (TokenStream, Ident) = (own_token(host, holds), node_token());
-    let (outs, sub_graph): (TokenStream, TokenStream) = match outputs {
-        Some(outputs) => (out_tokens(outputs), output_sub_graph(outputs, false, target)),
-        None => (TokenStream::new(), quote!(__lithia_host)),
-    };
     let decls: TokenStream = declarations(outputs.unwrap_or_default(), &body.never);
     let span: Span = body.written.span();
     if !body.is_async {
@@ -405,17 +358,13 @@ fn emitting_call(
             )
         };
         return quote! {
-            #outs
             #own
-            let __lithia_host = {
-                #marks
-                let __lithia_body = #lithia::__private::as_fn_body(#closure_tokens);
-                let __lithia_returned = #returned_kind;
-                let __lithia_chroma = #chroma;
-                let __lithia_end = #end;
-                #create
-            };
-            #sub_graph
+            #marks
+            let __lithia_body = #lithia::__private::as_fn_body(#closure_tokens);
+            let __lithia_returned = #returned_kind;
+            let __lithia_chroma = #chroma;
+            let __lithia_end = #end;
+            #create
         };
     }
     let end: TokenStream = match body.emits.node {
@@ -429,16 +378,12 @@ fn emitting_call(
         )
     };
     quote! {
-        #outs
         #own
-        let __lithia_host = {
-            #marks
-            let __lithia_body = #lithia::__private::as_fn_body(#closure_tokens);
-            let __lithia_kind = #lithia::__private::AwaitsReturnedFuture;
-            let __lithia_end = #end;
-            #create
-        };
-        #sub_graph
+        #marks
+        let __lithia_body = #lithia::__private::as_fn_body(#closure_tokens);
+        let __lithia_kind = #lithia::__private::AwaitsReturnedFuture;
+        let __lithia_end = #end;
+        #create
     }
 }
 

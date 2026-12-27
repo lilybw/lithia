@@ -157,6 +157,11 @@ impl<K: 'static> Equals<K> {
         matches!(self.0, Compare::Shared(_, true))
     }
 
+    /// Whether it is a closure, which another creation at the same site may bring anew with other captures.
+    pub(crate) fn is_closure(&self) -> bool {
+        matches!(self.0, Compare::Shared(..))
+    }
+
     /// Drops the comparator: off the protocol if dropping it may run user code, here otherwise (spec §10.3).
     pub(crate) fn release(self, runtime: Option<&tokio::runtime::Handle>) {
         if let Compare::Shared(_, true) = self.0 {

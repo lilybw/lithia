@@ -16,9 +16,11 @@ use crate::engine::graph::ids::RunId;
 use crate::engine::graph::keyed::{CapturedComparisonInputs, KeyDetector, has_key};
 use crate::engine::graph::load::DroppedLoads;
 use crate::engine::graph::node::{AnyNode, NodeRef, TypedNodeRef};
+use crate::engine::graph::outputs::{AnyOutput, OutputShape};
 use crate::engine::graph::parts::{BodyPart, Edge, KeyAndCapturedInputs, ReplacedCode};
 use crate::engine::graph::place::ValueLocation;
 use crate::engine::graph::scheduling::{CreatorState, SchedulingLockGuard, SchedulingState};
+use crate::engine::graph::visible_state::VisibleState;
 use crate::engine::lifetime::{drops, support};
 use crate::engine::protocol::{after_unlock, batch, lifecycle};
 use crate::engine::run::control::RunControl;
@@ -37,16 +39,27 @@ pub(crate) fn holds_creations(creator: &dyn AnyNode, sched: &SchedulingState) ->
     !sched.disposed && context::run_of_a_load().is_none_or(is_last)
 }
 
-/// Reclaims the creator's held-over node with this key, site, value type, policies and edges into the current
+/// Reclaims the creator's held-over node with this key, site, value type, policies, outputs and edges into the current
 /// generation's keyed set; the site decides its parts (spec §10.1, Keyed nodes).
-pub(crate) fn reclaim(key: KeyDetector<'_>, value_type: TypeId, shape: &Policies, edges: &[Edge]) -> Option<NodeRef> {
+pub(crate) fn reclaim(
+    key: KeyDetector<'_>,
+    value_type: TypeId,
+    shape: &Policies,
+    outputs: &[OutputShape],
+    edges: &[Edge],
+) -> Option<NodeRef> {
     let KeyDetector { site, hash, value } = key;
     let creator: NodeRef = creator()?;
     let fits = |candidate: &dyn AnyNode| -> bool {
         std::ptr::eq(candidate.identity().site, site)
             && candidate.keyed().is_some_and(|keyed: &KeyAndCapturedInputs| keyed.value_type == value_type)
             && candidate.identity().shape == *shape
-            && !candidate.visible_state().is_ghost()
+            && !candidate.every_visible_state().any(VisibleState::is_ghost)
+            && candidate
+                .outputs()
+                .iter()
+                .map(|cell: &Arc<dyn AnyOutput>| cell.shape())
+                .eq(outputs.iter().copied())
             // Its parents' subscriber entries hold what it reads of each, so a refresh cannot change it.
             && *candidate.edges() == *edges
     };
@@ -117,17 +130,19 @@ pub(crate) fn mark_decided<K: NodeValue>(node: &TypedNodeRef<K>) {
     after_unlock::resume(&erased);
 }
 
-/// Hands a reclaimed node what the new creation brought: its comparator, a source node its value,
-/// a body its code and captures, then a rerun (spec §10.1, Keyed nodes). Counts the returned handle as an anchor.
+/// Hands a reclaimed node what the new creation brought: its comparators, a source node its value, a body its code and
+/// captures, then a rerun (spec §10.1, Keyed nodes). Counts the returned handle as an anchor.
 pub(crate) fn refresh<Body: BodyPart>(
     node: &TypedNodeRef<Body::Value>,
     value: Body::Value,
     code: Body::Code,
     inputs: CapturedComparisonInputs,
     equals: Option<Equals<Body::Value>>,
+    outputs: &[Arc<dyn AnyOutput>],
 ) {
     support::rise::add_anchors(node.as_node().lifetime(), 1, || -> NodeRef { node.clone() });
     adopt_comparator(node, equals);
+    hand_over_outputs(node, outputs);
     if !Body::HAS_BODY {
         write_value(node, value);
         keep_inputs(node, inputs);
@@ -138,19 +153,21 @@ pub(crate) fn refresh<Body: BodyPart>(
     drops::drop_owned(value, node.as_node().identity().runtime());
 }
 
-/// Hands a reclaimed source node what the new creation's block left as it ran: the value it emitted, as a write, or else
-/// the one the node has, and the loads it handed over, for its next run (spec §3.6, §10.1, Keyed nodes).
+/// Hands a reclaimed source node what the new creation's block left as it ran: the values it emitted to it and its
+/// outputs, as writes, where it emitted any, and the loads it handed over, for its next run (spec §3.6, §10.1, Keyed nodes).
 pub(crate) fn refresh_by_block<K: NodeValue>(
     node: &TypedNodeRef<K>,
     emitted: Option<K>,
     loads: Vec<UnstartedLoad>,
     inputs: CapturedComparisonInputs,
     equals: Option<Equals<K>>,
+    outputs: &[Arc<dyn AnyOutput>],
 ) {
     adopt_comparator(node, equals);
     if let Some(value) = emitted {
         write_value(node, value);
     }
+    hand_over_outputs(node, outputs);
     if node.is_async_source() {
         replace_body::<AsyncBlock<K>>(node, CurrentBlock::brought(BlockCode::HandsOver(loads), None), inputs);
     } else {
@@ -163,6 +180,12 @@ fn adopt_comparator<K: NodeValue>(node: &TypedNodeRef<K>, equals: Option<Equals<
     if let Some(old) = node.adopt_equals(equals) {
         old.release(node.as_node().identity().runtime());
     }
+}
+
+/// Hands the outputs of `node` what the new creation declared `outputs` with, and what its block emitted to them.
+fn hand_over_outputs<K: NodeValue>(node: &TypedNodeRef<K>, outputs: &[Arc<dyn AnyOutput>]) {
+    let node: NodeRef = node.clone();
+    outputs.iter().for_each(|cell: &Arc<dyn AnyOutput>| cell.hand_over_to(&node));
 }
 
 /// Writes `value` to `node`, a write its `equals` may still find equal; a ghost is left alone.

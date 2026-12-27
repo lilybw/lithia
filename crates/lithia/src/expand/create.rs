@@ -25,7 +25,7 @@ use crate::engine::graph::lifetime::{CreatedInRun, Lifetime};
 use crate::engine::graph::lineage::Lineage;
 use crate::engine::graph::load::ValueOnceThere;
 use crate::engine::graph::node::{BodyCode, BoxFut, Node, NodeRef, Parents, TypedNodeRef, WeakNodeRef};
-use crate::engine::graph::outputs::{AnyValue, OutputCells};
+use crate::engine::graph::outputs::{AnyValue, OutputCells, drop_first_values};
 use crate::engine::graph::parts::{
     BodyAndValue, BodyPart, ChromaPart, InputEdges, InputsPart, KeyAndCapturedInputs, NamedOutputs, NoBody, NoInputs,
     NoOutputs, OptionalPart, OutputsPart, ReplacedCode, WriteTargets, chroma,
@@ -127,7 +127,7 @@ where
                 let node: TypedNodeRef<K> = keyed::typed(reclaimed);
                 // The lookup matched its edges, so it reads what this creation would.
                 if same_targets(node.as_node(), &captured.write_targets) {
-                    reuse::<Body>(&node, site, keyed, value, code, options.equals);
+                    reuse::<Body>(&node, site, keyed, value, code, options.equals, &outputs);
                     return node;
                 }
                 // Its body would write other nodes now: a new node takes the key.
@@ -230,8 +230,8 @@ fn sorted_parents(deps: &[NodeHandle]) -> smallvec::SmallVec<[&NodeRef; 4]> {
     parents
 }
 
-/// Hands a reclaimed node this creation's value, code, captures and comparator, then a rerun; it keeps its lineage
-/// and the key it was created with (spec §10.1, Keyed nodes).
+/// Hands a reclaimed node this creation's value, code, captures and comparators, then a rerun; it keeps its lineage
+/// and the key it was created with, and its outputs their values (spec §10.1, Keyed nodes).
 fn reuse<Body: BodyPart>(
     node: &TypedNodeRef<Body::Value>,
     site: &'static Site,
@@ -239,9 +239,11 @@ fn reuse<Body: BodyPart>(
     value: Body::Value,
     code: Body::Code,
     equals: Option<Equals<Body::Value>>,
+    outputs: &OutputCells,
 ) {
     let (key, captures): (KeyValue, CapturedInputs) = keyed.key(site);
-    refresh::<Body>(node, value, code, captures, equals);
+    drop_first_values(outputs, node.as_node().identity().runtime());
+    refresh::<Body>(node, value, code, captures, equals, outputs);
     settle_reclaimed(node, key);
 }
 

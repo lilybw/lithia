@@ -4,12 +4,13 @@
 //! Outputs as `node!` declares and emits them, before and after their host-node is made, and the emits of a node's own
 //! value, its output `node` (spec §3.6, §3.7).
 
+use std::any::TypeId;
 use std::marker::PhantomData;
 use std::sync::Arc;
 
 use crate::access::sub_nodes::SubNode;
-use crate::api::options::Options;
-use crate::engine::graph::outputs::{AnyOutput, AnyValue, OutputCell, OutputCells};
+use crate::api::options::{Options, Policies};
+use crate::engine::graph::outputs::{AnyOutput, AnyValue, OutputCell, OutputCells, OutputShape};
 use crate::expand::options::PickDefaultComparator;
 use crate::{NodeValue, Site};
 
@@ -37,6 +38,13 @@ impl<T> OutputIndex<T> {
     /// Its index among its host-node's outputs; none for a node's own value.
     pub(crate) fn index(self) -> Option<u32> {
         self.0.part_index()
+    }
+}
+
+impl<T: NodeValue> OutputIndex<T> {
+    /// What a keyed creation compares of the output, whose options `policies` hold (spec §10.1, Keyed nodes).
+    pub fn __lithia_shape(self, policies: Policies) -> OutputShape {
+        OutputShape { value_type: TypeId::of::<T>(), disposed: policies.disposed }
     }
 }
 

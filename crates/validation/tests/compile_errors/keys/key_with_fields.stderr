@@ -1,0 +1,5 @@
+error: `key` does not apply to a node of fields
+ --> tests/compile_errors/keys/key_with_fields.rs:8:50
+  |
+8 |     let _fields = node!(w: 2u32, h: 3u32, { key: 3 });
+  |                                                  ^

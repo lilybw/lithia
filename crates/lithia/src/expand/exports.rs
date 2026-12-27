@@ -15,6 +15,7 @@ pub use crate::api::sub_graph::{HandleViews, SubNodes, SubViews, SubtleIds};
 pub use crate::engine::graph::NODE_ALLOCATIONS;
 pub use crate::engine::graph::ids::NodeId;
 pub use crate::engine::graph::keyed::{CapturedComparisonInputs, KeyedChangeDetector};
+pub use crate::engine::graph::outputs::OutputShape;
 pub use crate::engine::run::emit::{RunOfBody, run_of_this_body};
 pub use crate::expand::awaited::{
     AllThere, EmitAwaits, EmitsValue, EmittedCandidate, EmittedViaAwait, EmittedViaCall, EmittedViaCallAwait,

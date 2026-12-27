@@ -16,6 +16,7 @@ mod generated;
 mod inferred_async;
 mod interop;
 mod keyed;
+mod keyed_outputs;
 mod lifetime;
 mod loads;
 mod node_field;
