@@ -19,6 +19,7 @@ mod keyed;
 mod keyed_outputs;
 mod lifetime;
 mod loads;
+mod loads_of_a_node_let_go_of;
 mod node_field;
 mod output_cells;
 mod output_lifetime;

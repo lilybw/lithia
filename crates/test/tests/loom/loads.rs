@@ -6,6 +6,7 @@
 //! another (spec §3.6, §3.7 rules 4 and 5, §8, §9.2). A load moved by a keyed refresh is in `keyed`.
 
 use super::*;
+use lithia::StateReader;
 use std::sync::Mutex as StdMutex;
 
 /// A load that suspends once, then gives `value`.
@@ -769,5 +770,43 @@ fn a_node_let_go_of_while_a_write_waits_for_a_first_poll_settles_it() {
         drop((n, p, a));
         while model::run_one() {}
         assert!(other.settled(), "nothing is left to wait for");
+    });
+}
+
+/// A node nothing reaches declines a run beside the first poll of its load, for which another scope's writes wait:
+/// every scope settles, and what reaches the node again has it run once more (spec §7.2, Creator order).
+#[test]
+fn a_run_declined_while_a_write_waits_for_a_first_poll_leaves_nothing_open() {
+    check(|| {
+        let (scope, other, third): (ModelScope, ModelScope, ModelScope) =
+            (ModelScope::new(), ModelScope::new(), ModelScope::new());
+        let runs: Arc<StdMutex<Vec<u32>>> = Arc::default();
+        let (n, p, a): (SourceHandle<u32>, SourceHandle<u32>, DerivedHandle<u32>) = scope.batch(|| {
+            let (n, p): (SourceHandle<u32>, SourceHandle<u32>) = (node!(1), node!(1).scoped());
+            let runs: Arc<StdMutex<Vec<u32>>> = runs.clone();
+            let host = node!(|n, p| (a: u32) {
+                let both: u32 = *n.get() * 10 + *p.get();
+                runs.lock().unwrap().push(both);
+                emit { a: async move { both } };
+            });
+            (n, p, host.a.clone())
+        });
+        scope.flush();
+        waits_for_a_first_poll(&scope, &other, &n, &p);
+        let state: StateReader = a.node.state();
+        drop((p, a)); // only the reader holds the node now, and it is not kept yet
+        third.batch(|| n.set(4));
+        let works: loom::thread::JoinHandle<()> = worker(1);
+        run_until(|| other.settled() && third.settled());
+        works.join().unwrap();
+        while model::run_one() {}
+        assert!(scope.settled(), "nothing is left to wait for");
+        assert_eq!(*runs.lock().unwrap(), [11, 33], "nothing reaches the node");
+        let kept: StateReader = scope.batch(|| state.clone());
+        scope.settle(&kept);
+        assert_eq!((runs.lock().unwrap().clone(), *kept.get()), (vec![11, 33, 43], State::Ready));
+        drop((kept, state, n));
+        scope.flush();
+        assert_eq!(scope.live(), 0);
     });
 }

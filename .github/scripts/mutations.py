@@ -2181,6 +2181,24 @@ MUTATIONS: list[Mutation] = [
         "edge", "a_write_beside_an_emit_that_drops_a_load_goes_out_in_the_windows_of_its_own_code",
     ),
     Mutation(
+        "G68", "What a load's code does losing the owed run it brought as it reached a node, whose value stays behind its "
+        "inputs (spec §7.2)",
+        "crates/lithia/src/engine/protocol/batch.rs",
+        "        self.owed_runs.extend(owed_runs);\n",
+        "        let _ = owed_runs;\n",
+        "edge", "a_load_whose_code_reaches_its_node_starts_the_run_it_owes",
+    ),
+    Mutation(
+        "G69", "A node that declines a run keeping what the run would have served, and what waits for its load's first "
+        "poll, so those windows never settle (spec §7.2)",
+        "crates/lithia/src/engine/protocol/lifecycle.rs",
+        "                (runs.owes_a_run, runs.ran_at) = (true, Stamp::NONE);\n"
+        "                close_served(node, sched, served, work);\n",
+        "                (runs.owes_a_run, runs.ran_at) = (true, Stamp::NONE);\n"
+        "                let _ = served;\n",
+        "loom", "a_run_declined_while_a_write_waits_for_a_first_poll_leaves_nothing_open",
+    ),
+    Mutation(
         "G25", "A body that panics leaving the loads it handed over, whose values land in outputs that failed (spec §9.1)",
         "crates/lithia/src/engine/graph/fed_by_body.rs",
         "        dropped.append(self.drop_loads_of_the_body());\n",
