@@ -75,10 +75,12 @@ impl HeldWindows {
         HeldWindows(self.0.iter().map(share).collect())
     }
 
-    /// Takes out those held for an output of `node`.
-    pub(crate) fn take_those_of(&mut self, node: &NodeRef) -> HeldWindows {
-        let of_node = |held: &mut WindowsOfFirstPoll| std::ptr::addr_eq(held.node.as_ptr(), Arc::as_ptr(node));
-        HeldWindows(self.0.extract_if(.., of_node).collect())
+    /// Takes out those held for `output` of `node`; another output's are for its value alone (spec §7.3 item 3).
+    pub(crate) fn take_those_of(&mut self, node: &NodeRef, output: Option<u32>) -> HeldWindows {
+        let of_the_output = |held: &mut WindowsOfFirstPoll| {
+            held.output == output && std::ptr::addr_eq(held.node.as_ptr(), Arc::as_ptr(node))
+        };
+        HeldWindows(self.0.extract_if(.., of_the_output).collect())
     }
 
     /// Each window once, with the writers of every chain it is held on, to deliver into what the poll did.

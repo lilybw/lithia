@@ -326,7 +326,7 @@ impl LoadTask {
         }
         // Its landing recorded the windows its output held for it, and so did each value its code emitted.
         let mut batch: Batch = self.frame.take_batch();
-        let mut held: HeldWindows = batch.held.take_those_of(node);
+        let mut held: HeldWindows = batch.held.take_those_of(node, self.load.output);
         let mut written: Option<Written> = match polled {
             LoadPoll::Ended(written) => written,
             LoadPoll::Pending => {

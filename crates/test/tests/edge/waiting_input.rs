@@ -371,7 +371,7 @@ async fn a_node_whose_parent_failed_while_input_waited_reruns_on_it_once_that_re
 }
 
 /// How many events so far tell of a cut and hold `writer`, a cut writer's field.
-fn cuts(writer: &str) -> usize {
+pub(crate) fn cuts(writer: &str) -> usize {
     let events: Arc<Mutex<Vec<Captured>>> = events();
     let events: std::sync::MutexGuard<'_, Vec<Captured>> = events.lock().unwrap();
     events.iter().filter(|event: &&Captured| event.text.contains("a cycle cut") && event.text.contains(writer)).count()

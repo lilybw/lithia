@@ -2118,6 +2118,14 @@ MUTATIONS: list[Mutation] = [
         "edge", "a_value_that_takes_the_place_of_a_load_reaches_the_windows_that_waited_for_it",
     ),
     Mutation(
+        "L67", "What a load's code writes delivered in the windows of another output's load that it dropped, not its own, "
+        "so a flush of its scope returns before the readers have run (spec §7.3 item 3)",
+        "crates/lithia/src/engine/protocol/first_poll.rs",
+        "            held.output == output && std::ptr::addr_eq(held.node.as_ptr(), Arc::as_ptr(node))\n",
+        "            (held.output == output || true) && std::ptr::addr_eq(held.node.as_ptr(), Arc::as_ptr(node))\n",
+        "edge", "a_write_beside_an_emit_that_drops_a_load_goes_out_in_the_windows_of_its_own_code",
+    ),
+    Mutation(
         "L25", "A body that panics leaving the loads it handed over, whose values land in outputs that failed (spec §9.1)",
         "crates/lithia/src/engine/graph/fed_by_body.rs",
         "        dropped.append(self.drop_loads_of_the_body());\n",
