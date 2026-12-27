@@ -68,7 +68,9 @@ CONSTANTS
     Items,      \* TRUE: a run notes the items of its parents it may have read part of (spec 3.7 rule 2)
     ParentFilter, \* TRUE: a write frames and releases only the readers of the sub-nodes it changed (spec 7.6)
     FlickerSuppression, \* TRUE: each node's stabilized state (stabilized) is recorded as graph/flicker.rs does
-    ReadsStabilized     \* TRUE: resilience reads parents' stabilized state, not their live one (parent_failures)
+    ReadsStabilized,    \* TRUE: resilience reads parents' stabilized state, not their live one (parent_failures)
+    WaitingSettles      \* TRUE: input that waits for a run which has released settles its window, and reruns the node in
+                        \* one of its own once the run has emitted or ended
 
 Node == 1..N
 Derived == Node \ Sources
@@ -121,8 +123,12 @@ NodeSeq == [i \in 1..N |-> i]
 ProcSeq == SetToSeq(Procs)
 
 \* A run in flight: the propagation windows it serves (sv), superseded (restart), protected (replaced),
-\* its cancel flag (cx) and the nodes a cut rerun leaves alone (sup).
-NoRun == [on |-> FALSE, sv |-> EmptyF, restart |-> FALSE, replaced |-> FALSE, cx |-> FALSE, sup |-> {}]
+\* its cancel flag (cx), the nodes a cut rerun leaves alone (sup), and whether its own first poll is still to release
+\* (fp; RunControl::first_release_done). With WaitingSettles, the input that settled while
+\* it waited for the run (late, one record at most: the newest window it settled, its writers, its newest change, and
+\* whether a forced rerun, a reflow or a cut rerun alone brought it; RunSlot::waiting_input).
+NoRun == [on |-> FALSE, sv |-> EmptyF, restart |-> FALSE, replaced |-> FALSE, cx |-> FALSE, sup |-> {},
+          fp |-> FALSE, late |-> {}]
 \* An entry: releases each parent still owes it (w), writer set, newest change, carry, forced, due for
 \* a reflow, cut, runnable. A parent framed again in a propagation window before its earlier release arrived owes two.
 NoWait == [x \in Node |-> 0]
@@ -378,9 +384,10 @@ Join(n, e, s, w) ==
     IN <<IF due THEN [s2 EXCEPT !.q = TRUE] ELSE s2, [w EXCEPT !.rs = @ \cup s.gt, !.sp = IF due THEN @ \cup {n} ELSE @]>>
 
 \* A run in flight that has not released yet, or a superseded one's handover that has not: its first
-\* poll, or its successor's, is still to be marked.
+\* poll, or its successor's, is still to be marked. One that took over only windows its predecessor had released has not
+\* released before its own first poll has (RunSlot::has_released).
 Unreleased(s) ==
-    IF s.run.on THEN \E f \in DOMAIN s.run.sv : ~s.run.sv[f].rel ELSE \E f \in DOMAIN s.inh : ~s.inh[f].rel
+    IF s.run.on THEN s.run.fp \/ \E f \in DOMAIN s.run.sv : ~s.run.sv[f].rel ELSE \E f \in DOMAIN s.inh : ~s.inh[f].rel
 
 \* parent_failures (protocol/propagate.rs): a ghost parent counts as failed under disposed: FAIL; with
 \* ReadsStabilized, as the engine does, a parent counts as its stabilized state says (VisibleState::state).
@@ -391,6 +398,27 @@ FailedFor(c, q) == FailedSeen(q)
 \* n's resilience gives way to the failures of its parents in F.
 GivesWayTo(n, F) == F # {} /\ (n \in FailAny \/ (n \in FailAll /\ F = Parents[n]))
 GivesWay(n) == GivesWayTo(n, {q \in Parents[n] : FailedFor(n, q)})
+\* With WaitingSettles, whether a runnable entry of n waits for the run r, suspended or polled again since it released:
+\* a protected run, or any for a reflow. It then holds no window open (RunSlot::keeps_waiting, has_released).
+Waits(n, en, r) == /\ WaitingSettles /\ r.on /\ ~r.restart /\ ~r.cx /\ (r.replaced \/ ReflowOnly(en, n))
+                   /\ ~r.fp /\ \A f \in DOMAIN r.sv : r.sv[f].rel
+\* keep_waiting_input (graph/scheduling/run_slot.rs): the inputs that wait fold into one, as they come in one scope.
+FoldLate(late, x) ==
+    IF late = {} THEN {x}
+    ELSE {[e |-> Max(y.e, x.e), wr |-> y.wr \cup x.wr, nw |-> Max(y.nw, x.nw), fo |-> y.fo \/ x.fo, rf |-> y.rf \/ x.rf,
+           co |-> (y.co \/ x.co) /\ (y.fo => y.co) /\ (x.fo => x.co)] : y \in late}
+\* settle_waiting_input (protocol/propagate.rs): such an entry settles, and the run keeps what it came for.
+SettleWaiting(n, e, s, w) ==
+    LET en == s.ent[e] IN
+    Settle(n, e, [s EXCEPT !.ent[e].ca = EntCa(n, en),
+                           !.run.late = FoldLate(@, [e |-> e, wr |-> en.wr, nw |-> en.nw, fo |-> en.fo, rf |-> en.rf,
+                                                     co |-> en.co])], w)
+\* settle_input_that_waited: the entries that waited out the poll which released settle with it, as those to come will.
+RECURSIVE SettleWaited(_, _, _, _)
+SettleWaited(n, es, s, w) ==
+    IF es = <<>> THEN <<s, w>>
+    ELSE LET r == IF s.ent[Head(es)].rn /\ Waits(n, s.ent[Head(es)], s.run) THEN SettleWaiting(n, Head(es), s, w) ELSE <<s, w>>
+         IN SettleWaited(n, Tail(es), r[1], r[2])
 \* A node its own panic, or a shutdown, has failed: its value is not of its inputs (spec 9.2).
 OwnFailure(s) == s.fd /\ ~s.bp
 Supersede(r) == IF r.on /\ ~r.restart THEN [r EXCEPT !.restart = TRUE, !.cx = TRUE] ELSE r
@@ -429,6 +457,8 @@ Decide(n, e, s, w) ==
                      s2 == [s1 EXCEPT !.wd = wd2]
                  IN IF ~s2.run.on
                     THEN IF wait \/ s2.q THEN <<s2, w>> ELSE <<[s2 EXCEPT !.q = TRUE], [w EXCEPT !.sp = @ \cup {n}]>>
+                    ELSE IF Waits(n, en0, s2.run)
+                    THEN SettleWaiting(n, e, s2, w)
                     ELSE IF ~ReflowOnly(en0, n) /\ ~s2.run.restart /\ ~s2.run.replaced
                     THEN <<[s2 EXCEPT !.run.restart = TRUE, !.run.cx = TRUE], w>>
                     ELSE <<s2, w>>
@@ -567,7 +597,7 @@ LinkAll(NewN, p) ==
 (* Generic steps: framing, seeding, releasing, resuming, the end of a      *)
 (* drain, closing tokens.                                                  *)
 
-FramePC == {"w_frame", "t_frame", "h_frame", "d_frame", "t_shframe", "t_lframe", "c_lframe"}
+FramePC == {"w_frame", "t_frame", "t_mframe", "t_fframe", "h_frame", "d_frame", "t_shframe", "t_lframe", "c_lframe"}
 DrainPC == {"w_drain", "t_drain", "t_mdrain", "t_fdrain", "t_sdrain", "h_drain", "d_rdrain", "d_drain",
             "t_shdrain", "t_shdrain2", "t_ldrain", "c_ldrain"}
 ClosePC == {"w_close", "t_close", "t_end", "h_close", "d_rclose", "d_close", "t_shclose", "t_lclose", "c_lclose"}
@@ -734,6 +764,8 @@ FrameEnd(p) ==
           nx \in {CASE pc[p] = "w_frame" -> "w_drain"
                     [] pc[p] = "t_frame" -> "t_drain"
                     [] pc[p] = "d_frame" -> "d_drain"
+                    [] pc[p] = "t_mframe" -> "t_mdrain"
+                    [] pc[p] = "t_fframe" -> "t_fdrain"
                     [] pc[p] = "t_shframe" -> "t_shdrain2"
                     [] pc[p] = "t_lframe" -> "t_ldrain"
                     [] pc[p] = "c_lframe" -> "c_ldrain"
@@ -830,6 +862,8 @@ Carried(s, t) ==
 LaterWrite(e) == \/ undelivered # {}
                  \/ \E p \in Procs : loc[p].lw # 0
                  \/ \E x \in epOn : x > e /\ \E y \in wlog[x] : Len(y) = 3
+\* Nodes whose rerun waits, in no window, for a run to emit or end, as an async result does (WaitingSettles).
+OwedLater == {n \in Node : run[n].late # {} \/ (WaitingSettles /\ ~run[n].on /\ inh[n] # EmptyF)}
 \* Every node in `cs` a change of the outside write y reached has released a run started after it: the
 \* write's own children, and, until a later outside write is made (after one, a newer value may be
 \* that write's alone), the children of each node on its chains that carries it, all the way down. A
@@ -842,7 +876,7 @@ ChangesSeen(e, y, cs) ==
 \* The nodes downstream of the nodes an outside batch wrote in e have released runs that saw the
 \* write's change: what a deferred function waits for.
 DeferSeen(e) ==
-    \A y \in wlog[e] : Len(y) = 3 => ChangesSeen(e, y, (Derived \cap made) \ ghost)
+    \A y \in wlog[e] : Len(y) = 3 => ChangesSeen(e, y, (Derived \cap made) \ (ghost \cup OwedLater))
 
 \* close_tokens (graph/propagation_window.rs): the last open entry settles the window, which starts its cut reruns,
 \* each in a new child window, and fires its deferred functions, before the propagation window's own count leaves the tree.
@@ -1100,7 +1134,7 @@ T_Start(p) ==
              THEN /\ ent' = [ent EXCEPT ![n] = [e \in DOMAIN s.ent \ take |-> s.ent[e]]]
                   /\ inh' = [inh EXCEPT ![n] = EmptyF]
                   /\ run' = [run EXCEPT ![n] = [on |-> TRUE, sv |-> served, restart |-> FALSE,
-                                                replaced |-> DOMAIN s.inh # {}, cx |-> FALSE,
+                                                replaced |-> DOMAIN s.inh # {}, cx |-> FALSE, fp |-> TRUE, late |-> {},
                                                 sup |-> WrittenBy(suppIn[n], n)]]
                   /\ suppIn' = [suppIn EXCEPT ![n] = {}]
                   /\ ranAt' = [ranAt EXCEPT ![n] = clock]
@@ -1328,8 +1362,10 @@ T_Snap(p) ==
             \* A first poll with nothing to deliver goes past deliver_into at once (T_Rec, merged).
             /\ pc' = [pc EXCEPT ![p] = IF ~loc[p].first THEN "t_child"
                                       ELSE IF loc[p].ws = {} /\ loc[p].cs = {} THEN "t_mark" ELSE "t_rec"]
+            /\ run' = [run EXCEPT ![n].fp = FALSE]
             /\ UNCHANGED anomaly
-       ELSE /\ anomaly' = IF n \in ghost /\ loc[p].ws = {} /\ loc[p].cs = {} THEN anomaly
+       ELSE /\ UNCHANGED run
+            /\ anomaly' = IF n \in ghost /\ loc[p].ws = {} /\ loc[p].cs = {} THEN anomaly
                           ELSE anomaly \cup {"poll without a run"}
             /\ loc' = [loc EXCEPT ![p].live = FALSE]
             /\ pc' = [pc EXCEPT ![p] = Closing("t_end", cl[p], cd[p], loc'[p])]
@@ -1339,7 +1375,7 @@ T_Snap(p) ==
     /\ \E r \in {run[loc[p].n]} :
           passing' = IF r.on /\ ~r.restart /\ ~r.cx /\ loc[p].out = "susp" THEN passing \ {loc[p].n} ELSE passing
     /\ stabilized' = StabilizedNow(loc[p].n, failed[loc[p].n], loc[p].n \in passing')
-    /\ UNCHANGED <<timeV, ent, run, inh, queued, wdef, failed, byPar, stopped, gated, epV, workV, spawned, suppIn, undelivered>>
+    /\ UNCHANGED <<timeV, ent, inh, queued, wdef, failed, byPar, stopped, gated, epV, workV, spawned, suppIn, undelivered>>
     /\ UNCHANGED <<hookFree, glitch, uw, lifeV, newV>>
 
 \* deliver_into for the first poll: writes, reflows, creations and refreshes go to the served propagation windows,
@@ -1416,11 +1452,37 @@ T_Child(p) ==
        /\ ChildDel(p, loc[p].snap, Raised(loc[p].ws, TS, t), loc[p].cs, loc[p].own, loc[p].fl, ch)
     /\ UNCHANGED <<version, ranAt, relAt, readAt, nodeV, rl, sp, hk, cl, rs, spawned, suppIn, hookFree, glitch, uw, lifeV, newV, loc>>
 
+\* rerun_in_child_window (protocol/propagate.rs), with WaitingSettles: under its node's lock, the step that lets the input
+\* L of n go (a sequence) opens an entry for each in a new child window of the one it settled, on the chain it came by and
+\* with the change it brought, which a run started meanwhile absorbs, held until p has framed n's children and evaluates it.
+LateEntries(n, L) ==
+    [x \in nextE..(nextE + Len(L) - 1) |->
+        LET l == L[x - nextE + 1] IN
+        [NewEntry(NoWait, l.wr, l.fo) EXCEPT !.nw = l.nw, !.rf = l.rf, !.co = l.co, !.cut = n \in l.wr, !.hd = Children(n) # {}]]
+WithLate(en, late) == [x \in DOMAIN en \cup DOMAIN late |-> IF x \in DOMAIN late THEN late[x] ELSE en[x]]
+OpenLate(p, n, L) ==
+    LET New(x) == x >= nextE /\ x < nextE + Len(L)
+        es == nextE..(nextE + Len(L) - 1)
+    IN \E si \in {SubIncAll(sub, scope, [i \in 1..Len(L) |-> L[i].e], epPar)} :
+       /\ nextE' = nextE + Len(L)
+       /\ epOn' = epOn \cup es
+       /\ epPar' = [x \in PropagationWindow |-> IF New(x) THEN L[x - nextE + 1].e ELSE epPar[x]]
+       \* The entry's token, and the guard, which p closes once its poll's work is done.
+       /\ own' = [x \in PropagationWindow |-> IF New(x) THEN 2 ELSE own[x]]
+       /\ sub' = [x \in PropagationWindow |-> IF New(x) THEN 2 ELSE si[1][x]]
+       /\ scope' = si[2]
+       /\ cd' = [cd EXCEPT ![p] = [x \in PropagationWindow |-> IF New(x) THEN @[x] + 1 ELSE @[x]]]
+       /\ fr' = [fr EXCEPT ![p] = @ \cup {<<n, c, x>> : c \in Children(n), x \in es}]
+       /\ ev' = [ev EXCEPT ![p] = @ \cup {<<n, x>> : x \in es}]
+OutOfWindows(L) == nextE + Len(L) - 1 > MaxPropagationWindows
+
 \* after_poll once the batch is delivered: a first item reaches the propagation windows released already through
 \* child windows; a superseded run hands its item's stamp to the run replacing it; otherwise, under the node's
 \* lock, the first poll releases the children (or hands the release to an entry that took it over), every poll
 \* closes the run's tokens, and a suspending poll that emitted, changed values or not, then ends a replacement
-\* run's protection, so input that waited for it supersedes it (protection_ends, spec 7.3 item 4, Case BS).
+\* run's protection, so input that waited for it supersedes it (protection_ends, spec 7.3 item 4, Case BS): with
+\* WaitingSettles, input that settled meanwhile once p evaluates the entries it opens here. A suspending poll then settles
+\* the entries that still wait for the run.
 T_Mark(p) ==
     /\ pc[p] = "t_mark"
     \* Values bound by \E over a singleton, not LET: TLC evaluates an action's LET at every use.
@@ -1446,21 +1508,36 @@ T_Mark(p) ==
                                                           !.tok = 0]]} :
             LET toEnt == {e \in DOMAIN sv : Mk(e) /\ e \in DOMAIN s.ent}
                 toRel == {e \in DOMAIN sv : Mk(e) /\ e \notin DOMAIN s.ent}
-            IN /\ ent' = [ent EXCEPT ![n] = [e \in DOMAIN s.ent |->
+                s2 == [s EXCEPT !.ent = [e \in DOMAIN s.ent |->
                               IF e \in toEnt
                               THEN [s.ent[e] EXCEPT !.ca = Max(@, sv2[e].ca), !.wr = @ \cup sv[e].wr, !.fm = @ \/ sv[e].fm]
-                              ELSE s.ent[e]]]
-               /\ run' = [run EXCEPT ![n].sv = sv2, ![n].replaced = @ /\ ~ends, ![n].restart = @ \/ (ends /\ waiting),
-                                     ![n].cx = @ \/ (ends /\ waiting)]
+                              ELSE s.ent[e]],
+                                !.run = [@ EXCEPT !.sv = sv2, !.replaced = @ /\ ~ends, !.restart = @ \/ (ends /\ waiting),
+                                                  !.cx = @ \/ (ends /\ waiting),
+                                                  !.late = IF ends THEN {x \in @ : ReflowOnly(x, n)} ELSE @]]
+                w2 == [WK(p) EXCEPT !.rl = @ \cup (UNION {RelSince(n, e, sv2[e].ca, sv[e].wr, sv[e].fm, Since(p, sv[e].ca, it)) : e \in toRel}),
+                                    !.cl = [e \in PropagationWindow |-> @[e] + (IF e \in DOMAIN sv THEN sv[e].tok ELSE 0)]]
+            IN
+            \E L \in {IF ends THEN SetToSeq({x \in s.run.late : ~ReflowOnly(x, n)}) ELSE <<>>},
+               r \in {IF WaitingSettles /\ loc[p].out = "susp" THEN SettleWaited(n, SetToSeq(DOMAIN s2.ent), s2, w2) ELSE <<s2, w2>>} :
                /\ wlog' = [e \in PropagationWindow |-> IF e \in DOMAIN sv /\ Mk(e) THEN wlog[e] \cup EmitLog(p, it) ELSE wlog[e]]
-               /\ loc' = [loc EXCEPT ![p].e1 = 0]
-               /\ \E w \in {[WK(p) EXCEPT !.rl = @ \cup (UNION {RelSince(n, e, sv2[e].ca, sv[e].wr, sv[e].fm, Since(p, sv[e].ca, it)) : e \in toRel}),
-                                          !.cl = [e \in PropagationWindow |-> @[e] + (IF e \in DOMAIN sv THEN sv[e].tok ELSE 0)]]} :
-                     /\ rl' = [rl EXCEPT ![p] = w.rl] /\ cl' = [cl EXCEPT ![p] = w.cl]
-                     /\ EndDrain(p, "t_mdrain", w, scope, own, loc[p])
+               /\ rl' = [rl EXCEPT ![p] = r[2].rl] /\ cl' = [cl EXCEPT ![p] = r[2].cl] /\ rs' = [rs EXCEPT ![p] = r[2].rs]
+               /\ IF L = <<>> \/ OutOfWindows(L)
+                  THEN /\ SetNS(n, r[1])
+                       /\ loc' = [loc EXCEPT ![p].e1 = 0]
+                       /\ UNCHANGED <<epOn, epPar, own, sub, nextE, fr, cd, ev>>
+                       /\ IF L = <<>> THEN EndDrain(p, "t_mdrain", r[2], scope, own, loc[p])
+                          ELSE /\ anomaly' = anomaly \cup {"out of windows or cut-rerun slots"}
+                               /\ UNCHANGED <<hooks, spawned, hk, sp, pc, scope>>
+                  ELSE /\ SetNS(n, [r[1] EXCEPT !.ent = WithLate(@, LateEntries(n, L))])
+                       /\ loc' = [loc EXCEPT ![p].e1 = 0, ![p].hd = @ \cup {<<n, x>> : x \in {y \in DOMAIN LateEntries(n, L) : Children(n) # {}}}]
+                       /\ OpenLate(p, n, L)
+                       /\ sp' = [sp EXCEPT ![p] = r[2].sp] /\ hk' = [hk EXCEPT ![p] = r[2].hk]
+                       /\ pc' = [pc EXCEPT ![p] = "t_mframe"]
+                       /\ UNCHANGED <<hooks, spawned, anomaly>>
                /\ relAt' = IF first /\ s.run.on THEN [relAt EXCEPT ![n] = ranAt[n]] ELSE relAt
-               /\ UNCHANGED <<clock, version, ranAt, readAt, stampV, inh, queued, nodeX, epOn, epPar, own, sub, settled, nextE>>
-               /\ UNCHANGED <<fr, plan, cd, sd, ev, rs, suppIn, undelivered, hookFree, glitch, uw, lifeV, newV>>
+               /\ UNCHANGED <<clock, version, ranAt, readAt, stampV, settled>>
+               /\ UNCHANGED <<plan, sd, undelivered, hookFree, glitch, uw, lifeV, newV>>
 
 \* poll_run after after_poll: an ended or failed run finalizes; a suspended one finalizes if superseded
 \* or torn down.
@@ -1472,8 +1549,9 @@ T_AfterMark(p) ==
 
 \* finalize: a superseded run hands its propagation windows over; otherwise it releases what it still owes, closes
 \* its tokens, and starts a follow-up run for entries that waited for it. It wakes the nodes it gated.
-\* A run disposal tore down finds nothing to finalize. At a shutdown nothing is handed over or followed up.
-Fin(n, p, sh) ==
+\* A run disposal tore down finds nothing to finalize. At a shutdown nothing is handed over or followed up. `late` are
+\* the entries it opens for input that settled while it waited (LateDue).
+Fin(n, p, sh, late) ==
     \* Values bound by \E over a singleton, not LET: TLC evaluates an action's LET at every use.
     \E s \in {NS(n)} : LET r == s.run IN
     IF ~r.on
@@ -1482,7 +1560,12 @@ Fin(n, p, sh) ==
          /\ gated' = [gated EXCEPT ![n] = {}]
          /\ rs' = [rs EXCEPT ![p] = @ \cup s.gt]
          /\ IF r.restart /\ ~sh
-            THEN /\ inh' = [inh EXCEPT ![n] = r.sv]
+            \* Input that settled while it waited goes with the windows: released, its writers kept, and on each window
+            \* the run serves, as some may have come in it before a newer one took its place.
+            THEN /\ inh' = [inh EXCEPT ![n] = [e \in DOMAIN r.sv \cup {x.e : x \in r.late} |->
+                               LET wr == UNION {x.wr : x \in r.late} IN
+                               IF e \in DOMAIN r.sv THEN [r.sv[e] EXCEPT !.wr = @ \cup wr]
+                               ELSE [tok |-> 0, rel |-> TRUE, wr |-> wr, ca |-> 0, fm |-> TRUE]]]
                  /\ queued' = [queued EXCEPT ![n] = TRUE]
                  /\ sp' = [sp EXCEPT ![p] = IF s.q THEN @ ELSE @ \cup {n}]
                  /\ UNCHANGED <<ent, rl, cl, stabilized, passing>>
@@ -1493,7 +1576,7 @@ Fin(n, p, sh) ==
                                 ELSE s.ent[e]]} :
                  LET follow == /\ ~sh /\ ~WholeWait(n, [s EXCEPT !.ent = ent2]) /\ n \notin ghost
                                /\ \E e \in DOMAIN ent2 : ent2[e].rn /\ Ready(ent2[e].w)
-                 IN /\ ent' = [ent EXCEPT ![n] = ent2]
+                 IN /\ ent' = [ent EXCEPT ![n] = WithLate(ent2, late)]
                     /\ rl' = [rl EXCEPT ![p] = @ \cup (UNION {RelToC(n, e, r.sv[e].ca, r.sv[e].wr, r.sv[e].fm) : e \in unrel \ DOMAIN s.ent})]
                     /\ cl' = [cl EXCEPT ![p] = [e \in PropagationWindow |-> @[e] + (IF e \in DOMAIN r.sv THEN r.sv[e].tok ELSE 0)]]
                     /\ queued' = [queued EXCEPT ![n] = s.q \/ follow]
@@ -1503,12 +1586,24 @@ Fin(n, p, sh) ==
                     /\ passing' = passing \ {n}
                     /\ UNCHANGED inh
          /\ UNCHANGED <<wdef, failed, byPar, stopped>>
+\* With WaitingSettles, the input that waited for n's run and is due as that ends with no successor.
+LateDue(n) == IF run[n].on /\ ~run[n].restart /\ n \notin ghost THEN SetToSeq(run[n].late) ELSE <<>>
 T_Fin(p) ==
     /\ pc[p] = "t_fin"
-    /\ Fin(loc[p].n, p, FALSE)
-    /\ loc' = [loc EXCEPT ![p].live = FALSE]
-    /\ pc' = [pc EXCEPT ![p] = "t_fdrain"]
-    /\ UNCHANGED <<timeV, epV, fr, plan, hk, cd, sd, ev, miscV, lifeV, newV>>
+    /\ \E n \in {loc[p].n} : \E L \in {LateDue(n)} :
+       IF L = <<>> \/ OutOfWindows(L)
+       THEN /\ Fin(n, p, FALSE, EmptyF)
+            /\ loc' = [loc EXCEPT ![p].live = FALSE]
+            /\ pc' = [pc EXCEPT ![p] = "t_fdrain"]
+            /\ anomaly' = IF L = <<>> THEN anomaly ELSE anomaly \cup {"out of windows or cut-rerun slots"}
+            /\ UNCHANGED <<epV, fr, cd, ev>>
+       ELSE /\ Fin(n, p, FALSE, LateEntries(n, L))
+            /\ loc' = [loc EXCEPT ![p].live = FALSE,
+                                  ![p].hd = @ \cup {<<n, x>> : x \in {y \in DOMAIN LateEntries(n, L) : Children(n) # {}}}]
+            /\ OpenLate(p, n, L)
+            /\ pc' = [pc EXCEPT ![p] = "t_fframe"]
+            /\ UNCHANGED <<settled, wlog, hooks, anomaly>>
+    /\ UNCHANGED <<timeV, plan, hk, sd, spawned, suppIn, undelivered, hookFree, glitch, uw, lifeV, newV>>
 
 \* A suspended run is polled again: superseded or torn down, it finalizes instead.
 T_Resume(p) ==
@@ -1521,7 +1616,7 @@ T_Resume(p) ==
 \* noting the propagation windows it served.
 T_Shut(p) ==
     /\ pc[p] = "t_susp" /\ down
-    /\ Fin(loc[p].n, p, TRUE)
+    /\ Fin(loc[p].n, p, TRUE, EmptyF)
     /\ loc' = [loc EXCEPT ![p].live = FALSE,
                           ![p].snap = LET r == run[loc[p].n] IN
                                       IF r.on THEN {<<e, r.sv[e].wr>> : e \in DOMAIN r.sv} ELSE {}]
@@ -1786,7 +1881,7 @@ Live == (made \ (unseeded \cup ghost \cup shut))
 \* When the scope's count is zero (flush returns), every node's last run started after its parents'
 \* last changes, except changes not yet delivered, ghosts and nodes their parents fail.
 ScopeConsistent ==
-    scope = 0 => \A c \in Derived \cap Live : ~byPar[c] => \A q \in Parents[c] :
+    scope = 0 => \A c \in (Derived \cap Live) \ OwedLater : ~byPar[c] => \A q \in Parents[c] :
         SeenVer(c, q) <= ranAt[c] \/ <<q, SeenVer(c, q)>> \in undelivered
 
 \* flush in a writer's scope returns once its root window has no open work in its subtree; by then
@@ -1795,7 +1890,7 @@ ScopeConsistent ==
 \* this holds without writes from bodies; a node its parents fail does not run.
 AbsorbedReleased == NoBodyWrites /\ Resilient =>
     \A e \in epOn : epPar[e] = 0 /\ sub[e] = 0 =>
-        \A y \in wlog[e] : Len(y) = 3 => ChangesSeen(e, y, (Derived \cap made) \ (ghost \cup shut))
+        \A y \in wlog[e] : Len(y) = 3 => ChangesSeen(e, y, (Derived \cap made) \ (ghost \cup shut \cup OwedLater))
 
 \* Without writes from bodies, no glitch: by obligations without CutOff, by values under it (GlitchAt,
 \* Stale); a ghost's value no longer changes, and disposal reruns its survivors.
@@ -1822,7 +1917,7 @@ ResilienceConsistent ==
     scope = 0 /\ ~FailUndelivered => \A c \in Derived \cap (made \ (unseeded \cup ghost)) : byPar[c] <=> GivesWay(c)
 
 \* When the scope's count is zero, every reflowed node has run since its last reflow.
-ReflowRan == scope = 0 => \A n \in Derived \cap Live : ~byPar[n] =>
+ReflowRan == scope = 0 => \A n \in (Derived \cap Live) \ OwedLater : ~byPar[n] =>
     reflowAt[n] <= ranAt[n] \/ <<n, reflowAt[n]>> \in undelivered
 
 \* A cut needs a write cycle (spec 7.4): every cut decided or queued names, on its chain, a writer whose
@@ -1906,6 +2001,30 @@ OutputsFail == scope = 0 /\ ~FailUndelivered =>
 \* released a run started after the write; the scope does not settle while one has not delivered.
 DeferAfterChanges == "defer" \notin broken
 DefersRan == scope = 0 => PendingDefers = {} /\ \A j \in DeferJ : dwait[j] # 0 => pc[DeferProc(j)] = "done"
+
+\* With WaitingSettles, a run a node starts after another reflowed it carries that writer in the window of the reflow and
+\* in every one that descends from it, however the reflow waited for the run before it: its writes are routed against the
+\* whole chain (rule 6, spec 7.4). Read where one node reflows it, whose last reflow is delivered and seeded, and until
+\* the node writes there itself: a reflow that comes back to it is then cut, and its cut rerun has a window of its own.
+WritersKept ==
+    WaitingSettles => \A m \in Derived \ ghost :
+        /\ run[m].on /\ reflowAt[m] <= ranAt[m] /\ <<m, reflowAt[m]>> \notin undelivered
+        /\ \A p \in Procs : \A x \in sd[p] : x.n # m
+        => \A e \in DOMAIN run[m].sv : \A n \in Node \ {m} :
+               (\E a \in Line(e) : <<n, m>> \in wlog[a]) /\ (\A a \in Line(e) : \A y \in wlog[a] : y[1] # m) =>
+               \/ n \in run[m].sv[e].wr
+               \/ e \in DOMAIN ent[m] /\ n \in ent[m][e].wr
+               \/ \E x \in run[m].late : x.e = e /\ n \in x.wr
+
+\* With WaitingSettles, `flush` never waits for an async result: once every task is idle or suspended, no window is open.
+FlushNeverAwaits ==
+    LET stands(p) == \/ pc[p] \in {"idle", "done", "free", "w_apply"}
+                     \/ pc[p] = "t_susp" /\ run[loc[p].n].on /\ ~run[loc[p].n].cx
+                     \/ pc[p] = "f_wait" /\ dwait[p[2]] = 0
+    IN WaitingSettles /\ (\A p \in Procs : stands(p)) /\ (\A n \in Node : ~spawned[n]) => scope = Cardinality(PendingDefers)
+
+\* `flush` waits for a poll that awaits nothing: while a run's first poll has yet to release, a window is open.
+FlushWaitsForFirstPolls == scope = 0 => \A n \in Derived \ ghost : ~run[n].fp
 
 Quiet ==
     /\ \A p \in Procs : pc[p] \in {"idle", "done", "free"}

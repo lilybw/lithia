@@ -17,6 +17,7 @@ mod outputs;
 mod propagation;
 mod sub_nodes;
 mod values;
+mod waiting_input;
 mod wakes;
 mod writer;
 

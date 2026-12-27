@@ -22,9 +22,7 @@ use crate::engine::protocol::after_unlock::{AfterUnlock, drain};
 use crate::engine::protocol::batch::{Batch, Changed};
 use crate::engine::protocol::defer::attach_defers;
 use crate::engine::protocol::link::reframe_for_seed;
-use crate::engine::protocol::propagate::{
-    Carry, Seed, evaluate_ready_entries, frame, release_children, seed, seed_reflow,
-};
+use crate::engine::protocol::propagate::{Carry, Seed, evaluate_ready_entries, frame, release_children, seed};
 use crate::engine::run::control::RunControl;
 
 /// Propagation windows a run serves, each with the writer set its entry carried.
@@ -249,7 +247,7 @@ fn deliver_framed(
         }
         for (node, stamp) in &reflows {
             if reruns_on_reflow(node, writer) {
-                note(node, seed_reflow(node, window, &chain, *stamp, &mut work));
+                note(node, seed(node, window, &chain, Seed::Reflow(*stamp), &mut work));
                 seeded(node, &mut work);
             } else {
                 let readers: Readers = node.scheduling().readers(&SubNodesChanged::Every);

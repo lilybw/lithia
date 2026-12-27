@@ -15,7 +15,9 @@ use crate::engine::graph::node::{AnyNode, NodeRef, Readers};
 use crate::engine::graph::propagation_window::{PropagationWindowTokens, PropagationWindows};
 use crate::engine::graph::scheduling::Scheduling;
 use crate::engine::graph::scheduling::entries::{OpenEntry, RunReason};
-use crate::engine::graph::scheduling::run_slot::{RunSlot, ServedList, ServedPropagationWindow, merge_served};
+use crate::engine::graph::scheduling::run_slot::{
+    RunSlot, ServedList, ServedPropagationWindow, WaitingInput, merge_served,
+};
 use crate::engine::graph::scheduling::{CreatorState, RunSchedule, SchedulingLockGuard, SchedulingState};
 use crate::engine::graph::sub_nodes::SubNodesChanged;
 use crate::engine::graph::visible_state::phase;
@@ -28,7 +30,8 @@ use crate::engine::protocol::deliver::{
 };
 use crate::engine::protocol::link::{Standing, standing};
 use crate::engine::protocol::propagate::{
-    Causes, brought_since, entry_carry, fail_by_parents, parent_failures, settle, whole_propagation_windows_wait,
+    Causes, Seed, brought_since, entry_carry, fail_by_parents, parent_failures, rerun_in_child_window, settle,
+    settle_input_that_waited, whole_propagation_windows_wait,
 };
 use crate::engine::run::control::RunControl;
 use crate::engine::sync::MutexGuard;
@@ -130,8 +133,14 @@ pub(crate) fn start_run(
                 }
                 too_fast = sched.body_run_state().rate.count();
                 sched.failed_by_parents = false;
-                sched.body_run_state().run_in_flight =
-                    Some(RunSlot { id, control: control.clone(), served, restart: false, protected });
+                sched.body_run_state().run_in_flight = Some(RunSlot {
+                    id,
+                    control: control.clone(),
+                    served,
+                    restart: false,
+                    protected,
+                    waiting_input: Vec::new(),
+                });
                 work.take_generation(sched);
             } else {
                 // A write overtook the block it was queued for, or disposal took its body.
@@ -327,7 +336,10 @@ pub(crate) fn after_poll(
         }
         address_releases(sched, work, released);
         if matches!(outcome, PollOutcome::Suspended { emitted: true }) {
-            protection_ends(node.as_node(), sched, control.id(), work);
+            protection_ends(node, sched, control.id(), work);
+        }
+        if matches!(outcome, PollOutcome::Suspended { .. }) {
+            settle_input_that_waited(node, sched, work);
         }
     }
     pending.append(drain_returning_tokens(work));
@@ -373,33 +385,25 @@ pub(crate) fn end_first_poll(
         };
         control.set_first_release_done();
         // As `after_poll` at a first item, each record is released with the item's stamp (spec §7.3 item 2).
-        let_go = end_unsuperseded(
-            node,
-            sched,
-            slot.id,
-            slot.served,
-            (own_stamp, control.polled_at()),
-            RunEnd::Finished,
-            work,
-        );
+        let_go = end_unsuperseded(node, sched, slot, (own_stamp, control.polled_at()), RunEnd::Finished, work);
     }
     // The children are released before the tokens close, which the caller does (spec §11.4 step 6).
     Some(drain_end(node.as_node(), work, let_go))
 }
 
-/// Ends, under its node's lock `sched`, the run `run` with no successor in its slot, stabilizing how it ended with the
-/// releases of `served`, raised to `own_stamp`, taken after `polled_at`; the places it let go of, to drop unlocked
-/// (spec §7.3, §7.4, §8).
+/// Ends, under its node's lock `sched`, the run of `slot` with no successor there, stabilizing how it ended with the
+/// releases of what it served, raised to `own_stamp`, taken after `polled_at`, and reruns the node on the input that
+/// waited for it; the places it let go of, to drop unlocked (spec §7.3, §7.4, §8).
 #[inline(always)]
 fn end_unsuperseded(
     node: &NodeRef,
     sched: &mut SchedulingState,
-    run: RunId,
-    served: ServedList,
+    slot: RunSlot,
     (own_stamp, polled_at): (Stamp, Stamp),
     end: RunEnd,
     work: &mut AfterUnlock,
 ) -> Option<LineagesByCreationPlace> {
+    let RunSlot { id: run, served, waiting_input, .. }: RunSlot = slot;
     match end {
         // A run that ends is a success even if it published nothing, as a filter's is; `land` cleared `Pending`
         // already unless it published nothing. Only a run start, under this lock, sets it, so it is tested first. The
@@ -452,6 +456,9 @@ fn end_unsuperseded(
         sched.queued = true;
         work.spawns.push(node.clone());
     }
+    if end == RunEnd::Finished && !waiting_input.is_empty() {
+        rerun_on_waiting_input(node, sched, waiting_input, work);
+    }
     wake_gated(sched, work);
     node.diagnostics().under_way.store(true, Ordering::Release);
     let_go
@@ -488,9 +495,29 @@ pub(super) fn carry_published(node: &NodeRef, control: &Arc<RunControl>, stamp: 
     }
 }
 
+/// Reruns `node` on input that settled while it waited for a run, that of each scope in a child window of the newest it
+/// settled there, on the chains it came by; the runs coalesce, as those of any entries due at once (spec §7.2, §7.3 item 4).
+fn rerun_on_waiting_input(
+    node: &NodeRef,
+    sched: &mut SchedulingState,
+    waiting: Vec<WaitingInput>,
+    work: &mut AfterUnlock,
+) {
+    for input in waiting {
+        rerun_in_child_window(
+            node,
+            sched,
+            &input.window,
+            &input.writers,
+            Seed::WaitingInput(input.newest, input.due),
+            work,
+        );
+    }
+}
+
 /// Ends the protection of the run `run` that took over another's propagation windows, whose poll emitted, changed or
 /// not, and has released them: input that waited for it supersedes it now (spec §7.3 item 4).
-fn protection_ends(node: &dyn AnyNode, sched: &mut SchedulingState, run: RunId, work: &mut AfterUnlock) {
+fn protection_ends(node: &NodeRef, sched: &mut SchedulingState, run: RunId, work: &mut AfterUnlock) {
     let RunSchedule { run_in_flight: slot, entries, ran_at, .. } = sched.body_run_state();
     let Some(slot) = slot.as_mut().filter(|slot: &&mut RunSlot| slot.id == run && slot.protected) else {
         return;
@@ -502,6 +529,9 @@ fn protection_ends(node: &dyn AnyNode, sched: &mut SchedulingState, run: RunId, 
     if waiting && !slot.restart {
         slot.supersede(node.identity().site, work);
     }
+    let due: Vec<WaitingInput> =
+        slot.waiting_input.extract_if(.., |input: &mut WaitingInput| !input.is_reflow_only(*ran_at)).collect();
+    rerun_on_waiting_input(node, sched, due, work);
 }
 
 /// Why a run stopped.
@@ -551,8 +581,19 @@ fn end_run(
             if !work.released.is_empty() {
                 sched.releasing = true;
             }
+            let handover: &mut ServedList = &mut sched.body_run_state().handover;
             for record in slot.served {
-                merge_served(&mut sched.body_run_state().handover, record);
+                merge_served(handover, record);
+            }
+            // Input that waited for it goes on with the next run, which starts after it. Some may have come in an older
+            // propagation window of its scope that the run serves, so each of those keeps its writers too (spec §7.4).
+            for input in slot.waiting_input {
+                let same_scope =
+                    |record: &&mut ServedPropagationWindow| Arc::ptr_eq(&record.window.scope, &input.window.scope);
+                for record in handover.iter_mut().filter(same_scope) {
+                    record.writers.union(&input.writers);
+                }
+                merge_served(handover, input.into_released());
             }
             if !sched.queued {
                 sched.queued = true;
@@ -561,7 +602,7 @@ fn end_run(
             wake_gated(sched, work);
             node.diagnostics().under_way.store(true, Ordering::Release);
         } else {
-            let_go = end_unsuperseded(node, sched, slot.id, slot.served, (Stamp::NONE, control.polled_at()), end, work);
+            let_go = end_unsuperseded(node, sched, slot, (Stamp::NONE, control.polled_at()), end, work);
         }
     }
     Some(drain_end(node.as_node(), work, let_go))
@@ -1046,7 +1087,17 @@ mod tests {
                 children_counted: true,
             });
         }
-        (RunSlot { id, control: control.clone(), served: list, restart: false, protected: false }, control)
+        (
+            RunSlot {
+                id,
+                control: control.clone(),
+                served: list,
+                restart: false,
+                protected: false,
+                waiting_input: Vec::new(),
+            },
+            control,
+        )
     }
 
     /// Takes `node`'s run out and closes the tokens it serves.
@@ -1156,7 +1207,7 @@ mod tests {
                 }
             }
             let mut work: AfterUnlock = AfterUnlock::default();
-            protection_ends(node.as_node(), &mut node.scheduling().lock(), control.id(), &mut work);
+            protection_ends(&node, &mut node.scheduling().lock(), control.id(), &mut work);
             drain(&mut work);
             let sched: SchedulingLockGuard<'_> = node.scheduling().lock();
             let slot: &RunSlot = sched.run_slot().expect("run");
@@ -1173,7 +1224,7 @@ mod tests {
         node.scheduling().lock().body_run_state().run_in_flight = Some(slot);
         let (_, other): (RunSlot, Arc<RunControl>) = slot_of(&node, RunId::NONE, &[]);
         let mut work: AfterUnlock = AfterUnlock::default();
-        protection_ends(node.as_node(), &mut node.scheduling().lock(), other.id(), &mut work);
+        protection_ends(&node, &mut node.scheduling().lock(), other.id(), &mut work);
         drain(&mut work);
         assert!(node.scheduling().lock().body_run_state().run_in_flight.as_ref().expect("run").protected);
         close_run(&node);
@@ -1229,8 +1280,7 @@ mod tests {
                 drop(end_unsuperseded(
                     &node,
                     &mut sched,
-                    run,
-                    ServedList::new(),
+                    slot_of(&node, run, &[]).0,
                     (Stamp::NONE, Stamp::NONE),
                     end,
                     &mut work,
@@ -1261,8 +1311,7 @@ mod tests {
                 let let_go: Option<LineagesByCreationPlace> = end_unsuperseded(
                     &node,
                     &mut sched,
-                    run,
-                    ServedList::new(),
+                    slot_of(&node, run, &[]).0,
                     (Stamp::NONE, Stamp::NONE),
                     RunEnd::Finished,
                     &mut work,
@@ -1316,6 +1365,50 @@ mod tests {
             for record in handover {
                 record.window.close_tokens(record.tokens as usize);
             }
+        }
+    }
+
+    #[test]
+    fn a_superseded_run_hands_on_the_writers_of_the_input_that_waited_for_it() {
+        use crate::engine::graph::ids::WriterId;
+        use crate::engine::graph::propagation_window::PropagationWindow;
+        use crate::engine::graph::sets::WriterSet;
+        let node: NodeRef =
+            crate::expand::create::node_with_body_and_no_code(&SITE, &[], Policies::new()).node.erased();
+        let (mut slot, control): (RunSlot, Arc<RunControl>) = slot_of(&node, RunId::NONE, &[(true, 0)]);
+        slot.restart = true;
+        control.set_first_release_done();
+        let served: Arc<PropagationWindow> = slot.served[0].window.clone();
+        let (settled, elsewhere): (Arc<PropagationWindow>, Arc<PropagationWindow>) =
+            (PropagationWindow::root(&served.scope), a_window());
+        let writers: [WriterId; 3] = [1, 2, 3].map(WriterId::lineage);
+        // The first came in the window the run serves, and folds into the second.
+        for (window, writer) in [&served, &settled, &elsewhere].into_iter().zip(writers) {
+            slot.keep_waiting_input(WaitingInput {
+                window: window.clone(),
+                writers: WriterSet::new().with(Some(writer)),
+                newest: ids::next_stamp(),
+                due: RunReason::REFLOW,
+            });
+        }
+        node.scheduling().lock().body_run_state().run_in_flight = Some(slot);
+        // The step its successor starts in is not carried out.
+        node.scheduling().lock().queued = true;
+        finalize(&node, &control, RunEnd::Finished, &mut AfterUnlock::default()).close();
+        let handover: ServedList = std::mem::take(&mut node.scheduling().lock().body_run_state().handover);
+        assert_eq!(handover.len(), 3, "one record for each propagation window");
+        for (record, (window, kept)) in handover.iter().zip([
+            (&served, [true, true, false]),
+            (&settled, [true, true, false]),
+            (&elsewhere, [false, false, true]),
+        ]) {
+            assert!(Arc::ptr_eq(&record.window, window));
+            assert_eq!(
+                writers.map(|writer: WriterId| record.writers.contains(writer)),
+                kept,
+                "the writers of its scope"
+            );
+            assert!(record.released && record.tokens == 0, "it was released as the input settled");
         }
     }
 
@@ -1389,6 +1482,7 @@ mod tests {
         let node: NodeRef = fed.node.erased();
         let cut_in: Arc<crate::engine::graph::propagation_window::PropagationWindow> = a_window();
         let rerun = |run_at_cut: RunId| -> crate::engine::protocol::propagate::CutRerun {
+            node.scheduling().lock().cut_reruns_owed.note_cut();
             crate::engine::protocol::propagate::CutRerun {
                 node: Arc::downgrade(&node),
                 window: Arc::downgrade(&cut_in),

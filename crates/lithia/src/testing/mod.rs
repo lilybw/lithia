@@ -6,6 +6,7 @@
 //!
 //! [spec §11.3]: https://lilybw.com/lithia/spec/#113-scopes
 
+pub(crate) mod cut_reruns;
 pub(crate) mod progress;
 #[cfg(feature = "test-util")]
 mod settled;
