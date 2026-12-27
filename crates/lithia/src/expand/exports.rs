@@ -26,7 +26,7 @@ pub use crate::expand::awaited::{
 pub use crate::expand::capture::{Captured, Capturing, ReadOnly};
 pub use crate::expand::create::{derived, derived_async, move_dep, node_handle_of, output, source, source_async};
 pub use crate::expand::emitting::{
-    EndsWithAnotherType, EndsWithItem, EndsWithNothing, IsNodesValue, LastItem, OwnValueStart, ReturnedValueTarget,
+    EndsWithAnotherType, EndsWithItem, EndsWithNothing, IsNodesValue, LastItem, ReturnedValueTarget,
     ReturnedValueViaAnotherType, ReturnedValueViaItem, ReturnedValueViaNothing, ReturnsNothing, block_returned,
     source_async_emitting,
 };

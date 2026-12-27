@@ -24,15 +24,12 @@ use crate::engine::run::emit::{self as run_emits, EmitCollector, PolledEmits, Ru
 use crate::engine::run::load::UnstartedLoad;
 use crate::expand::capture::Captured;
 use crate::expand::create::{settle_reclaimed, source, source_node};
-use crate::expand::emitting::{
-    EndsWithAnotherType, EndsWithNothing, LastItem, OwnValueStart, ReturnedValueTarget, derived_emitting,
-};
+use crate::expand::emitting::{EndsWithAnotherType, EndsWithNothing, LastItem, ReturnedValueTarget, derived_emitting};
 use crate::expand::hosts::source_host_node;
 use crate::expand::keyed::typed;
-use crate::expand::made::{InitFor, NoInit};
 use crate::expand::options::PickDefaultComparator;
 use crate::expand::outputs::{Emitted, OutputDecl, OutputIndex, emitted, outputs_of};
-use crate::expand::traits::OutputDefault;
+use crate::expand::traits::{InitDefault, OutputDefault};
 use crate::{NodeValue, Site};
 
 /// A value awaited where it is emitted, returned or given as it is: whatever `.await` takes. This alone says which are
@@ -470,7 +467,7 @@ impl AllThere {
     }
 
     /// What the node's own value starts with, given no `init`: what `start` says.
-    pub fn __lithia_start<K>(self, _out: OutputIndex<K>, start: impl FnOnce() -> OwnValueStart<K>) -> OwnValueStart<K> {
+    pub fn __lithia_start<K>(self, _out: OutputIndex<K>, start: impl FnOnce() -> Option<K>) -> Option<K> {
         start()
     }
 }
@@ -487,11 +484,8 @@ impl SomeAwaited {
     }
 
     /// What the node's own value starts with, given no `init`: its type's default (spec §4.4).
-    pub fn __lithia_start<K>(self, _out: OutputIndex<K>, _start: impl FnOnce() -> OwnValueStart<K>) -> OwnValueStart<K>
-    where
-        NoInit: InitFor<K>,
-    {
-        OwnValueStart::Given(NoInit.__lithia_init())
+    pub fn __lithia_start<K: InitDefault>(self, _: OutputIndex<K>, _start: impl FnOnce() -> Option<K>) -> Option<K> {
+        Some(K::__lithia_init())
     }
 }
 
@@ -534,11 +528,11 @@ struct BlockThatRan<K: NodeValue, Key> {
     loads: Vec<UnstartedLoad>,
 }
 
-/// Runs a source node's block, whose emits compare and land in cells until the node exists (spec §3.6, §3.7 rule 4). It is
-/// taken as a `dyn`, so that every block of one value type shares this.
+/// Runs a source node's block, whose emits land in cells until the node exists (spec §3.6, §3.7 rule 4), a `dyn` so that
+/// all blocks of one value type share this. `start` is none where the block emits the node's value on every path.
 fn run_block<K: NodeValue, Key: KeyOption>(
     site: &'static Site,
-    start: OwnValueStart<K>,
+    start: Option<K>,
     block: &mut dyn FnMut() -> Option<K>,
     options: Options<K, Key>,
     default_comparator: PickDefaultComparator<K>,
@@ -548,7 +542,7 @@ fn run_block<K: NodeValue, Key: KeyOption>(
     let reclaimed: Option<NodeRef> = options.keyed.given().and_then(|key: &mut KeyGiven| key.0.reclaimed.take());
     // A node reclaimed has a value, which it keeps where the block emits none.
     let (start, always_emitted): (Option<K>, bool) = match start {
-        OwnValueStart::Given(value) if reclaimed.is_none() => (Some(value), false),
+        Some(value) if reclaimed.is_none() => (Some(value), false),
         _ => (None, true),
     };
     let disposed: Disposed = options.shape.disposed;
@@ -577,7 +571,7 @@ fn run_block<K: NodeValue, Key: KeyOption>(
 /// `run_block` for a block of its own type.
 fn run_block_once<K: NodeValue, Key: KeyOption, Block: FnOnce() -> Option<K>>(
     site: &'static Site,
-    start: OwnValueStart<K>,
+    start: Option<K>,
     block: Block,
     options: Options<K, Key>,
     default_comparator: PickDefaultComparator<K>,
@@ -618,9 +612,9 @@ fn first_value<K>(own: Option<K>) -> K {
 /// not where it is surely there at once, as `init` could never be shown (spec §3.2, §3.7 rule 5).
 #[doc(hidden)]
 #[diagnostic::on_unimplemented(
-    message = "`init` applies to derived nodes and async source nodes; a source node starts with its value",
-    label = "the block emits this value on every path, so it is there when the node is created",
-    note = "a future emitted, as `emit {{ node: load() }}`, is awaited, and `init` is shown until its value is there"
+    message = "`init` applies to nodes and outputs that may be pending; this one has its value when it is created",
+    label = "the block emits this value at once on every path",
+    note = "a value is pending where the block awaits it, as in `emit {{ node: load() }}`, or may leave it unemitted"
 )]
 pub trait TakesInitBefore<End> {}
 
@@ -644,7 +638,7 @@ impl AllThere {
     pub fn __lithia_source_block<const HAS_OUTPUTS: bool, K: NodeValue, Key: KeyOption>(
         self,
         site: &'static Site,
-        start: OwnValueStart<K>,
+        start: Option<K>,
         block: impl FnOnce() -> Option<K>,
         options: Options<K, Key>,
         default_comparator: PickDefaultComparator<K>,
@@ -672,7 +666,7 @@ impl SomeAwaited {
     pub fn __lithia_source_block<const HAS_OUTPUTS: bool, K: NodeValue, Key: KeyOption>(
         self,
         site: &'static Site,
-        start: OwnValueStart<K>,
+        start: Option<K>,
         block: impl FnOnce() -> Option<K>,
         options: Options<K, Key>,
         default_comparator: PickDefaultComparator<K>,

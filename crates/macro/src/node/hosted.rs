@@ -686,7 +686,7 @@ pub(super) fn expand_source_host(
         match own.init {
             Some(init) => {
                 let init: TokenStream = given_init(&own_chroma, always_emitted, &init.to_token_stream(), init);
-                quote!(#lithia::__private::OwnValueStart::Given(#init))
+                quote!(::core::option::Option::Some(#init))
             }
             None => {
                 let start: TokenStream = start(always_emitted);
@@ -713,13 +713,15 @@ pub(super) fn expand_source_host(
         let __lithia_chroma = #chroma;
         let __lithia_end = #end;
         let __lithia_start = #start;
-        __lithia_chroma.__lithia_source_block::<#has_outputs, _, _>(
+        // Bound first, so that a handle of another type is told of as one, not as an argument of this call.
+        let __lithia_made = __lithia_chroma.__lithia_source_block::<#has_outputs, _, _>(
             &__LITHIA_SITE,
             __lithia_start,
             __lithia_returned.__lithia_ending_once(__lithia_body, __lithia_end, #out),
             #options,
             || -> ::std::vec::Vec<#lithia::__private::OutputDecl> { ::std::vec![#(#decls),*] },
-        )
+        );
+        __lithia_made
     };
     let creation: Creation<'_> = Creation {
         site,

@@ -133,26 +133,14 @@ pub(super) fn resolve_options(input: &NodeInput, form: &Form<'_>) -> syn::Result
                             | Expr::Repeat(_)
                     )
                 {
-                    combine(
-                        &mut errors,
-                        syn::Error::new_spanned(
-                            &option.name,
-                            "`init` applies to derived nodes and async source nodes; a source node starts with its value",
-                        ),
-                    );
+                    combine(&mut errors, value_there_at_creation(&option.name));
                     continue;
                 }
                 // Whether a source node's block that emits takes `init`, its values' types say (spec §3.7 rule 5).
                 let emits: bool =
                     matches!(form, Form::SourceHost(_, block) if EmitScan::of_block(block).first.is_some());
                 if matches!(form, Form::SourceHost(..) | Form::Fields(_)) && !emits {
-                    combine(
-                        &mut errors,
-                        syn::Error::new_spanned(
-                            &option.name,
-                            "`init` applies to derived nodes and async source nodes; a source node starts with its value",
-                        ),
-                    );
+                    combine(&mut errors, value_there_at_creation(&option.name));
                     continue;
                 }
                 init = Some(value.clone());
@@ -201,18 +189,19 @@ pub(super) fn resolve_options(input: &NodeInput, form: &Form<'_>) -> syn::Result
         }
     }
     if let (Form::Source(_), Some(name), Some(_)) = (form, &init_name, &key) {
-        combine(
-            &mut errors,
-            syn::Error::new_spanned(
-                name,
-                "`init` applies to derived nodes and async source nodes; a keyed source node starts with its value",
-            ),
-        );
+        combine(&mut errors, value_there_at_creation(name));
     }
     match errors {
         Some(errors) => Err(errors),
         None => Ok(ResolvedOptions { init, shape, equals, implicit, key, layer, named, naming, holds }),
     }
+}
+
+/// The error at an `init`, named `name`, of a node that could never show it.
+fn value_there_at_creation(name: &Ident) -> syn::Error {
+    let message: &str =
+        "`init` applies to nodes and outputs that may be pending; this one has its value when it is created";
+    syn::Error::new_spanned(name, message)
 }
 
 /// The naming `__lithia_name: ("Name", "make@pos.size")` gives.

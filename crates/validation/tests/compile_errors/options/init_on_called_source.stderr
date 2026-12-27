@@ -1,4 +1,4 @@
-error[E0277]: `init` applies to derived nodes and async source nodes; a source node starts with its value
+error[E0277]: `init` applies to nodes and outputs that may be pending; this one has its value when it is created
   --> tests/compile_errors/options/init_on_called_source.rs:11:13
    |
 11 |     let _ = node!(answer, { init: 1 });

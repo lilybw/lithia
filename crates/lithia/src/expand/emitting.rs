@@ -290,33 +290,24 @@ where
     }
 }
 
-/// What a source host-node's own value is until its body first emits it (spec §3.7 rules 4, 5).
-#[doc(hidden)]
-pub enum OwnValueStart<K> {
-    /// Nothing: its body emits it on every path, or returns it, so its creation run always gives it.
-    EmittedOnEveryPath,
-    /// Its `init`, or its type's default.
-    Given(K),
-}
-
 impl EndsWithItem {
-    /// What a source host-node starts with until its body returns its value: nothing, as it always does.
-    pub fn __lithia_start<K>(self, _out: OutputIndex<K>) -> OwnValueStart<K> {
-        OwnValueStart::EmittedOnEveryPath
+    /// What a source node of a block that emits starts with, given no `init`, until its body returns its value: none.
+    pub fn __lithia_start<K>(self, _out: OutputIndex<K>) -> Option<K> {
+        None
     }
 }
 
 impl EndsWithNothing {
-    /// What a source host-node starts with where its body may emit it no value: its type's default (spec §4.4).
-    pub fn __lithia_start<K: InitDefault>(self, _out: OutputIndex<K>) -> OwnValueStart<K> {
-        OwnValueStart::Given(K::__lithia_init())
+    /// What it starts with where its body may emit it no value: its type's default (spec §4.4).
+    pub fn __lithia_start<K: InitDefault>(self, _out: OutputIndex<K>) -> Option<K> {
+        Some(K::__lithia_init())
     }
 }
 
 impl EndsWithAnotherType {
-    /// Nothing: its body does not compile.
-    pub fn __lithia_start<K>(self, _out: OutputIndex<K>) -> OwnValueStart<K> {
-        OwnValueStart::EmittedOnEveryPath
+    /// None: its body does not compile.
+    pub fn __lithia_start<K>(self, _out: OutputIndex<K>) -> Option<K> {
+        None
     }
 }
 

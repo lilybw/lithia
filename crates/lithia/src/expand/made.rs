@@ -142,7 +142,7 @@ pub struct GivenInit<F>(pub F);
 /// Refuses `init` where the node starts with its value.
 #[doc(hidden)]
 #[diagnostic::on_unimplemented(
-    message = "`init` applies to derived nodes and async source nodes; a source node starts with its value",
+    message = "`init` applies to nodes and outputs that may be pending; this one has its value when it is created",
     label = "this value is ready when the node is created",
     note = "an async function or a future given to `node!` makes an async source node, which takes `init`"
 )]

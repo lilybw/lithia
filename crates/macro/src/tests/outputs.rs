@@ -85,7 +85,7 @@ const ERRORS: &[(&str, &str, &str)] = &[
     (
         "`init` on a source host-node that returns its value",
         "(low) { 2 }, { init: 0 }",
-        "a source node starts with its value",
+        "this one has its value when it is created",
     ),
     ("output named twice in the list", "|n| (low, low) { emit { low: 1 } }", "output `low` is named twice"),
     ("output named twice in an emit", "|n| (low) { emit { low: 1, low: 2 } }", "output `low` is named twice"),

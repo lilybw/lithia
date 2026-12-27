@@ -52,9 +52,8 @@ pub(super) fn returned_value_end(stmts: &[Stmt], returned: &TokenStream) -> Toke
 /// path, else what its end says (spec §3.7 rule 5).
 pub(super) fn start(always_emitted: bool) -> TokenStream {
     let out: Ident = node_token();
-    let lithia: TokenStream = crate::krate::lithia();
     match always_emitted {
-        true => quote!(#lithia::__private::OwnValueStart::EmittedOnEveryPath),
+        true => quote!(::core::option::Option::None),
         false => quote!(__lithia_end.__lithia_start(#out)),
     }
 }

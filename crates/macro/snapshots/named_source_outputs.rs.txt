@@ -36,8 +36,8 @@
         } ;
         let __lithia_chroma = :: lithia :: __private :: chroma_of ((__lithia_awaits_0 , __lithia_returned ) ) ;
         let __lithia_end = :: lithia :: __private :: EndsWithItem ;
-        let __lithia_start = :: lithia :: __private :: chroma_of (__lithia_returned ) . __lithia_start (__lithia_out_node , || :: lithia :: __private :: OwnValueStart :: EmittedOnEveryPath ) ;
-        __lithia_chroma . __lithia_source_block :: < true , _ , _ > (& __LITHIA_SITE , __lithia_start , __lithia_returned . __lithia_ending_once (__lithia_body , __lithia_end , __lithia_out_node ) , :: lithia :: __private :: Options :: new (:: lithia :: __private :: Policies :: new () ) , | __lithia_p : :: lithia :: __private :: DefaultComparator < _ > | {
+        let __lithia_start = :: lithia :: __private :: chroma_of (__lithia_returned ) . __lithia_start (__lithia_out_node , || :: core :: option :: Option :: None ) ;
+        let __lithia_made = __lithia_chroma . __lithia_source_block :: < true , _ , _ > (& __LITHIA_SITE , __lithia_start , __lithia_returned . __lithia_ending_once (__lithia_body , __lithia_end , __lithia_out_node ) , :: lithia :: __private :: Options :: new (:: lithia :: __private :: Policies :: new () ) , | __lithia_p : :: lithia :: __private :: DefaultComparator < _ > | {
             # [allow (unused_imports ) ] use :: lithia :: __private :: {
                 ImplicitViaEq as _ , ImplicitViaNone as _
             } ;
@@ -49,7 +49,8 @@
                 } ;
                 (&& __lithia_p ) . __lithia_implicit ()
             } , ) ]
-        } , )
+        } , ) ;
+        __lithia_made
     } ;
     self :: lithia_types :: Pos {
         __lithia_nodes : self :: lithia_types :: Pos__lithia_Nodes {
