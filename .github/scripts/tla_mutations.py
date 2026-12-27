@@ -1044,7 +1044,7 @@ MUTATIONS: list[SpecMutation] = [
         "E27", "Input that waited for a run supersedes it once it is suspended", "LoadProgress.tla",
         r"IF due THEN Superseded ELSE guarded' = FALSE",
         r"guarded' = FALSE",
-        "MCLoadProgressSuspend", "EveryEmitLands",
+        "MCLoadProgressSuspend", "ChangeIsRun",
     ),
     SpecMutation(
         "E28", "Input waits for a run that took over from a superseded one", "LoadProgress.tla",

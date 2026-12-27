@@ -101,6 +101,9 @@ Expected == {Script[i] : i \in {j \in 1..Len(Script) : Script[j][2] # "value" =>
 \* However often the parents change, each emit a due run makes lands, if not that run's then a later one's.
 EveryEmitLands == \A x \in Expected : due ~> x \in landed
 
+\* Every change gets its run, though it may wait for the one in flight.
+ChangeIsRun == due ~> ~due
+
 \* The load that waits is the newest: none is awaited beside one of its own run.
 WaitsBesideAnEarlierOne == \A n \in Names : waits[n] # "none" => under[n] = "earlier" /\ n \in protected
 ===========================================================================

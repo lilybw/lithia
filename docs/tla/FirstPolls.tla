@@ -192,9 +192,9 @@ HeldOpen == \A w \in All : tokens[w] =
 \* `flush` returns: with nothing left to do, no window is open.
 FlushReturns == (~ENABLED Engine) => \A w \in All : ~Open(w)
 
-\* A change that a run read settles only once the first polls of the loads that run handed over have ended, so its
-\* children run once for both. In a load's own windows, those linked as it was taken in wait for it.
-TakenInWaits == [][\A w \in All : \A c \in linked : owes[c][w] > 0 /\ owes'[c][w] = 0 =>
+\* The node releases a change that a run read only once the first polls of the loads that run handed over have ended, so
+\* its children run once for both. In a load's own windows, those linked as it was taken in wait for it.
+TakenInWaits == [][\A w \in Owing \ Owing' : ~freed' =>
     \A l \in loads : l.run = runs /\ l.stage \in {"handed", "due"} /\ l \in loads' /\ w \notin l.in => changed[w] > l.read]_vars
 
 \* No behaviour changes the state for ever, so each ends at rest.

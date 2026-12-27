@@ -20,6 +20,7 @@ EXTENDS Naturals
 CONSTANTS
     N,      \* sources 1..N, and as many bodies: body i reads source i, and it or its output's reader writes the next
     Handed, \* whether each body hands its load to its own output, where a rerun's waits for a protected one
+    Batched,\* whether one batch may write every source, whose chains then meet at each body
     Writes  \* how many writes come from outside
 
 VARIABLES
@@ -42,9 +43,9 @@ Uncut(ws, i) == {w \in ws : i \notin w.writers}
 Init == entries = [i \in Node |-> {}] /\ load = [i \in Node |-> NoLoad] /\ left = Writes
 
 \* A write from outside, on no chain and in a scope of its own, which drops what the source awaits.
-Write(i) == /\ left > 0 /\ left' = left - 1
-            /\ entries' = [entries EXCEPT ![i] = @ \cup {[scope |-> left, writers |-> {}]}]
-            /\ load' = IF Handed THEN load ELSE [load EXCEPT ![i] = NoLoad]
+Write(is) == /\ left > 0 /\ left' = left - 1
+             /\ entries' = [i \in Node |-> entries[i] \cup IF i \in is THEN {[scope |-> left, writers |-> {}]} ELSE {}]
+             /\ load' = [i \in Node |-> IF Handed \/ i \notin is THEN load[i] ELSE NoLoad]
 
 \* The body runs for every window that waits, but for those it wrote on.
 Run(i) ==
@@ -72,7 +73,7 @@ Lands(i) ==
                      ELSE [entries EXCEPT ![i] = @ \cup ws]
 
 Engine == \E i \in Node : Lands(i) \/ Run(i)
-Next == Engine \/ \E i \in Node : Write(i)
+Next == Engine \/ (\E i \in Node : Write({i})) \/ (Batched /\ Write(Node))
 Spec == Init /\ [][Next]_vars /\ WF_vars(Engine)
 
 \* The cycle ends where it began: once outside writes stop, nothing is awaited and no body has a run to make.
