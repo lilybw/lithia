@@ -116,6 +116,12 @@ MCLoadsDisposeWrite	58287	24	ci
 MCLoadsDisposeWrite/14	38222	14	quick
 MCLoadsElsewhere	79933	26	ci
 MCLoadsElsewhere/15	22319	15	quick
+MCLoadsElsewhereAgain	52255	29	ci
+MCLoadsElsewhereAgain/17	28809	17	quick
+MCLoadsElsewhereDrop	40119	22	ci
+MCLoadsElsewhereDrop/14	27811	14	quick
+MCLoadsElsewhereRerun	69148	31	ci
+MCLoadsElsewhereRerun/17	24827	17	quick
 MCLoadsEmit	384148	39	ci
 MCLoadsEmit/14	13195	14	quick
 MCLoadsFail	39421	23	quick

@@ -15,7 +15,7 @@ at a time, and reports how many the tier catches; `--minutes` stops TLC after M.
 that should be caught is not caught by its own model. The jar is TLA_TOOLS, else target/tla2tools.jar,
 fetched if missing; TLC runs with one worker.
 
-A1-A7 are the AsyncBlock table and E1-E68 the table of OutputLoads, LoadProgress, LoadCycle and FirstPolls.
+A1-A7 are the AsyncBlock table and E1-E75 the table of OutputLoads, LoadProgress, LoadCycle and FirstPolls.
 
 IDs follow the tables: S1-S22 the 2026-12-01 table of Scheduling (which supersedes the two before
 it; no S9: the yield it undid is gone), S23-S31 the OneEnd and CutOff table, S32-S36 the absorbed-change table, S37-S45 the sub-node
@@ -1097,7 +1097,7 @@ MUTATIONS: list[SpecMutation] = [
     /\\ l.stage = "running" /\\ UnderWay(l) /""",
         """LoadGives(l) ==
     /\\ l.stage = "running" /""",
-        "MCLoadsNested", "SettlesWithTheChange",
+        "MCLoadsNested", "DroppedGivesNothing",
         more=(
             ("Beside(h, by, t) == [h EXCEPT", r'Beside(h, by, t) == IF \A i \in DOMAIN h.under : h.under[i] # by THEN Placed(h, t, "run") ELSE [h EXCEPT'),
             (r"       \/ /\ out' = [out EXCEPT ![l.n] = Given(@, [l", r"       \/ /\ UnderWay(l) /\ out' = [out EXCEPT ![l.n] = Given(@, [l"),
@@ -1330,6 +1330,25 @@ MUTATIONS: list[SpecMutation] = [
         r"THEN With(l.n) \cup l.wrote ELSE Names)",
         "THEN With(l.n) ELSE Names)",
         "MCLoadsElsewhere", "InItsOwnWindows",
+    ),
+    SpecMutation(
+        "E73", "Nothing the code of a dropped load emits to another output lands", "OutputLoads.tla",
+        r"/\ UnderWay(l) /\ l.emits > 0 /\ writeLock = 0 /\ OfTheLastRun(l)",
+        r"/\ l.emits > 0 /\ writeLock = 0 /\ OfTheLastRun(l)",
+        "MCLoadsElsewhereAgain", "DroppedGivesNothing",
+    ),
+    SpecMutation(
+        "E74", "nor what it emits once a write from outside dropped it", "OutputLoads.tla",
+        r"/\ UnderWay(l) /\ l.emits > 0 /\ writeLock = 0 /\ OfTheLastRun(l)",
+        r"/\ l.emits > 0 /\ writeLock = 0 /\ OfTheLastRun(l)",
+        "MCLoadsElsewhereDrop", "DroppedGivesNothing",
+        more=((r'OfTheLastRun(l) == out[l.n].held.by = "run" /\ ~host.cancelled', "OfTheLastRun(l) == ~host.cancelled"),),
+    ),
+    SpecMutation(
+        "E75", "The code of a load emits to other outputs only while its run is the last", "OutputLoads.tla",
+        r'OfTheLastRun(l) == out[l.n].held.by = "run" /\ ~host.cancelled /\ ~handed.on /\ ~stopped /\ ~IsGhost(0)',
+        "OfTheLastRun(l) == TRUE",
+        "MCLoadsElsewhereRerun", "SupersededDiscarded",
     ),
 ]
 

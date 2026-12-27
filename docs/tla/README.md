@@ -1253,7 +1253,8 @@ A step is one lock section, with three simplifications. A reader compares what i
 engine compares stamps; a window is framed in the step that opens it; and a change reaches the node as it is made:
 `Scheduling.tla` checks stamps, framing, the window tree and writer sets, and `FirstPolls.tla` a change that arrives after
 a run took it in. Numbers no longer referred to are used again, so histories that differ in numbers alone are one, and
-dropped loads go before any other step (`DeadGoFirst`), as they can do nothing more.
+dropped loads go before any other step (`DeadGoFirst`), as they can do nothing more. One whose code is about to emit to
+another output goes on for as long as it likes, so that the models show that nothing it emits lands.
 
 [`LoadProgress.tla`](LoadProgress.tla) is the same node under parents that may change for ever, with neither windows nor
 readers. Its states repeat, so what lands is a temporal property, under weak fairness of the run's steps and of each load
@@ -1283,7 +1284,8 @@ property looks for a `Pending` that passes unshown.
 | `PendingUntilFirst` | An output is never `Ready` without a value. |
 | `HostAwaitsItsBody` | The host-node is `Pending` while a body of it is under way that has not given it its value. |
 | `LatestStands` | What lands is the latest write, or an earlier run's load that the last run has yet to follow with its own, or an item of a load that goes on; what fails a node is its latest write or a failure of the host-node. |
-| `SupersededDiscarded` | Nothing a superseded body emits lands, and no output goes back to an older run's value (§7, rule 5). |
+| `SupersededDiscarded` | Nothing a superseded body emits lands, nor what the code of its loads emits to other outputs from then on, and no output goes back to an older run's value (§7, rule 5). |
+| `DroppedGivesNothing` | Nothing the code of a dropped load emits lands, on its own output or another. |
 | `OfOneRun` | At rest, the outputs every run emits hold what the last run emitted, but for one that failed or whose host-node did. |
 | `ItsOwn` | A write, landing or failure changes its own node alone, and a write to an output does not stop the block. |
 | `BlockStops` | A write to a source node's own value stops its block and what that value awaits, as a keyed refresh does. |
@@ -1331,6 +1333,9 @@ property looks for a `Pending` that passes unshown.
 | `MCLoadsDisposeWrite` | A source node disposed of under `disposed: FAIL`, whose output with `resilience: NONE` is emitted, written and loaded meanwhile. | 58 287 |
 | `MCLoadsDisposeMask` | The same under `MASK` or `PEND`, where a panic of the body fails that output too. | 77 500 |
 | `MCLoadsElsewhere` | A load whose own code emits a value or a load to its own output, or to another one. | 79 933 |
+| `MCLoadsElsewhereDrop` | The same under a write or a load from outside, which may drop that load while its code runs. | 40 119 |
+| `MCLoadsElsewhereAgain` | The same where a later poll of the body drops it, as it emits the output once more. | 52 255 |
+| `MCLoadsElsewhereRerun` | The same in a derived node, whose parent changes while that code runs. | 69 148 |
 | `MCLoadProgress` | A value, two loads and one that never resolves, under changes that never stop. | 7 380 |
 | `MCLoadProgressTwice` | Two loads a run for one output. | 155 |
 | `MCLoadProgressSuspend` | A body that emits a value and two loads, one of which never resolves, and is then suspended for ever. | 325 |
@@ -1379,7 +1384,7 @@ Undoing each rule (`tla_mutations.py`):
 | It waits for no load once that has been polled (E33) | `MCLoadsFail` | `FlushReturns` |
 | What waited for a protected load is first polled in the windows that one lands in (E34) | `MCLoadsSupersede` | `SettlesWithTheChange` |
 | A load that fails drops what its code handed over (E35) | `MCLoadsNested` | `AtRest` |
-| What the code of a dropped load hands over is dropped (E36) | `MCLoadsNested` | `SettlesWithTheChange` |
+| What the code of a dropped load hands over is dropped (E36) | `MCLoadsNested` | `DroppedGivesNothing` |
 | A refresh stops the block before it writes what the next one emitted (E37) | `MCLoadsRefresh` | `BlockStops` |
 | The run of a block that emits nothing ends at once, though its load is awaited (E38) | `MCLoadsBlock` | `AtRest` |
 | A protected run that is suspended before it has emitted settles the windows of the input that waits (E39) | `MCLoadsSuspend` | `FlushReturns` |
@@ -1416,6 +1421,9 @@ Undoing each rule (`tla_mutations.py`):
 | Under `disposed: MASK` or `PEND` it ends the failure its outputs share (E70) | `MCLoadsDisposeMask` | `AtRest` |
 | What a poll of a load does settles in the load's own windows, not in those of a load it dropped (E71) | `MCLoadsElsewhere` | `InItsOwnWindows` |
 | What it emits to another output reaches that output's readers too (E72) | `MCLoadsElsewhere` | `InItsOwnWindows` |
+| Nothing the code of a dropped load emits to another output lands (E73) | `MCLoadsElsewhereAgain` | `DroppedGivesNothing` |
+| nor what it emits once a write from outside dropped it (E74) | `MCLoadsElsewhereDrop` | `DroppedGivesNothing` |
+| The code of a load emits to other outputs only while its run is the last (E75) | `MCLoadsElsewhereRerun` | `SupersededDiscarded` |
 
 ## Running
 
@@ -1466,7 +1474,7 @@ states each time. Most of these searches reach 5 to 40 thousand states in under 
 
 The tables' rules are kept as code in [`.github/scripts/tla_mutations.py`](../../.github/scripts/tla_mutations.py)
 (S1–S100 but S9, whose yield is gone, and S56, which went into S42 with `MCPortsTold`, L1–L35 but L24 and L25,
-A1–A7 and E1–E72: 118 of the 145 models have at least one),
+A1–A7 and E1–E75: 121 of the 148 models have at least one),
 which `extended.yml` runs against their own models; `tla_mutations.py --tier quick` runs each against
 the quick tier. On 2026-12-03 every one of the first 78 failed its own model by the property its row names, and the
 quick tier caught 70. Those include all it caught before the merged steps, and, through `Progress`, the

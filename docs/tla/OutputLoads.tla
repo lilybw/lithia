@@ -396,10 +396,14 @@ LoadResolves(l) ==
     /\ writeLock' = l.t /\ loads' = (loads \ {l}) \cup {[l EXCEPT !.stage = "compared"]}
     /\ UNCHANGED <<out, standing, host, dueV, parent, unfinished, blockV, writer, windowV, seen, left>>
 
-\* The task of a load that something dropped ends. It does nothing more, so it goes first.
-Dead == {l \in loads : ~IsCurrent(l) /\ (l.stage \in {"waiting", "running"} \/ (l.stage = "handed" /\ ~InFlight))}
+\* The task of a load that something dropped ends. It does nothing more, so it goes first, unless a poll of code that
+\* emits is under way: that goes on for a while, and nothing it emits lands.
+PollsOn(l) == l.stage = "running" /\ l.emits > 0 /\ Elsewhere # {}
+Dead == {l \in loads : /\ ~IsCurrent(l) /\ ~PollsOn(l)
+                       /\ (l.stage \in {"waiting", "running"} \/ (l.stage = "handed" /\ ~InFlight))}
 DeadGo ==
-    /\ Dead # {} /\ loads' = loads \ Dead
+    /\ \/ Dead # {} /\ loads' = loads \ Dead
+       \/ \E l \in loads : ~IsCurrent(l) /\ PollsOn(l) /\ loads' = loads \ {l}
     /\ UNCHANGED <<out, standing, host, dueV, parent, unfinished, blockV, writeLock, writer, windowV, seen, left>>
 
 \* What load `l`, under way, gave its node, whose value is `v` from now on (load_gave).
@@ -618,11 +622,18 @@ LatestStands == [][\A n \in Names :
                                    \/ \E l \in loads' : l.t \in Held(out[n]) /\ l.emits < LoadEmits
     /\ State(out'[n]) = "failed" /\ State(out[n]) # "failed" /\ n # 0 => standing'[n].phase = "failed"]_vars
 
-\* Nothing a superseded run emits once it is superseded is written, and no output goes back to an older run's value,
-\* though the loads the run handed over go on (spec 7, rule 5).
+\* Nothing a superseded run emits once it is superseded is written, nor what the code of its loads then emits to the
+\* other outputs, and no output goes back to an older run's value, though the loads the run handed over go on (spec 7,
+\* rule 5).
 SupersededDiscarded == [][
     /\ InFlight /\ host.cancelled /\ host'.cancelled => host'.emits = host.emits
+    /\ host.cancelled \/ handed.on \/ stopped \/ IsGhost(0) =>
+        \A l \in loads : \A k \in loads' : k.t = l.t => k.wrote \subseteq l.wrote
     /\ \A n \in Names : out'[n].val # out[n].val => out'[n].input >= out[n].input]_vars
+
+\* Nothing that the code of a load emits lands once the load has been dropped, on its own output or another.
+DroppedGivesNothing == [][\A l \in loads : \A k \in loads' :
+    k.t = l.t /\ (k.emits # l.emits \/ ~(k.wrote \subseteq l.wrote)) => UnderWay(l)]_vars
 
 \* What a body emits in every run is of one run at rest, the last, but for an output that failed (spec 8), unless the
 \* host-node has failed: an output that withstands that keeps what it had.
