@@ -329,7 +329,8 @@ dropped. One bug came out of it: a key a run created twice at one site was repor
 `.github/scripts/stress.sh <release runs> <debug runs> <one-core runs>` runs every test binary that
 many times, in release, in debug and pinned to one core (Linux only), and keeps the output of every
 failed run. A failure in a test listed in `.github/scripts/known-flaky.txt`, each described in
-`known_bugs.md`, is reported without failing the run. `extended.yml` runs it 200, 100 and 100 times.
+`known_bugs.md`, is reported without failing the run. `extended.yml` runs it 200, 100 and 100 times. On Linux
+each run may use 8 GB, so a test that runs away fails by itself, with its output kept.
 
 ## Miri
 
