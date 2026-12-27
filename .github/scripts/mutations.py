@@ -2199,6 +2199,22 @@ MUTATIONS: list[Mutation] = [
         "loom", "a_run_declined_while_a_write_waits_for_a_first_poll_leaves_nothing_open",
     ),
     Mutation(
+        "G71", "A starting run leaving what waits for the last run's loads alone to them, so a node below misses what "
+        "it serves of the same window (spec §7.2)",
+        "crates/lithia/src/engine/protocol/lifecycle.rs",
+        "                .filter(|_: &&mut FirstPollsDue| !served.is_empty())\n",
+        "                .filter(|_: &&mut FirstPollsDue| false)\n",
+        "edge", "a_run_takes_over_what_waits_for_the_first_poll_of_an_earlier_run_s_load",
+    ),
+    Mutation(
+        "G72", "A first poll's end releasing a window that is open again apart from its entry, so the node's children "
+        "are lost to the release to come (spec §7.2)",
+        "crates/lithia/src/engine/protocol/first_poll.rs",
+        "        released += usize::from(release_or_fold(&mut runs.entries, node, &record, since, work));\n",
+        "        work.release(Release::unaddressed(node, &record, since));\n        released += 1;\n",
+        "edge", "a_first_poll_that_ends_as_its_node_waits_again_leaves_the_release_to_the_run_to_come",
+    ),
+    Mutation(
         "G73", "A load's task holding its node uncounted as it lands, so `settled` returns while it still does "
         "(spec §10.1)",
         "crates/lithia/src/engine/run/load.rs",
