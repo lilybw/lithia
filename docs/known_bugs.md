@@ -11,6 +11,24 @@ generations keep alive until they are scoped, disposed or dropped (§10.1, §10.
 
 ## Reproduced, not yet fixed
 
+- A parent's failure can let `flush` return while a run it stopped is still in its first poll. `h`, an async node with
+  `resilience: NONE`, reads `p` and `j`, and its first run is suspended. `p.set(2)` starts a successor, and in the same
+  propagation window a node that reads `p` writes to what `j` reads. If `j` panics while the successor is in its first
+  poll, `flush` returns with `h` `Failed` and its body still running, and what that poll writes lands after `flush`
+  (38 of 40 rounds of a probe with a 6 ms poll). In `decide`, a failure supersedes the run and settles the entry without
+  asking whether the run owes a release, and here it serves only propagation windows released before. The spec's rule
+  stands (§7.2, During a run: a run has released once its first poll has). The likely fix is for the entry to join the
+  superseded run when that run owes a release. In the TLA+ models only `MCWaitingFramed` checks
+  `FlushWaitsForFirstPolls`, and none of its nodes fails.
+- An emission's change can reach a child in another propagation window first. A body publishes the value at the emit, and
+  its poll's batch delivers it when the poll ends. Until then, for as long as the body goes on working in that poll,
+  another thread can settle the node unchanged in a propagation window `w` whose change is older than the emission. The
+  children of `w` are handed the node's newest version (spec §7.2, Settling unchanged), here the one not delivered yet.
+  They run in `w` on the new value, and the delivery then finds it read. No change is lost, but those runs carry the
+  writers of `w` and not the emission's, so a writer that the emission's chain would have cut can run once more, and a
+  child that two paths of the emission reach can run twice; neither of these two has been seen. The early run has, in 20
+  of 20 rounds of a probe whose body works on for 15 ms, by either route: a change the run absorbed, as in every release
+  candidate since rc.2, and input that waits for the run, new with 1.0.0-rc.4.
 - clippy's `zero_prefixed_literal` warns "this is a decimal constant" at a field given the literal `0`
   under a written type, `node!(w: u32 = 0)`, where the field's value is `0` alone. Under
   `#![deny(warnings)]` that fails the build. Written `0u32`, or as any other number, the value passes.
@@ -22,13 +40,6 @@ None.
 ## Follows from the design, not seen
 
 - A cut writer's rerun and a host-node's outputs: design spec §14.
-- An emission's change can reach a child in another propagation window first. A body publishes the value and then takes
-  the scheduling lock to deliver it. Between the two, another thread can settle the node unchanged in a propagation
-  window `w`, whose change the node's run may have read: a change that run absorbed, or input that waits for it. The
-  children of `w` are handed the node's newest version (spec §7.2, Settling unchanged), here the one not delivered yet.
-  They run in `w` on the new value, and the delivery then finds it read. No change is lost, but those runs carry the
-  writers of `w` and not the emission's, so a writer that the emission's chain would have cut can run once more, and a
-  child that two paths of the emission reach can run twice.
 - rust-analyzer expands a macro again only when its call changes or the server reloads, and `types!()` has no
   input to change. A type a new `let pos: Pos = node!(…)` names stays unresolved in the editor, and the names
   and node paths a hover shows stay as they were, until the call itself is edited or the server restarts

@@ -82,7 +82,7 @@ impl RunSlot {
     }
 
     /// Keeps `input` until the run lets it go, folded into what came before it in its scope: the newest propagation
-    /// window and the writers of all, so a body that never ends keeps one record however long input comes.
+    /// window and the writers of all. A plain tokio task is a scope of its own, so input from each has its own record.
     pub(crate) fn keep_waiting_input(&mut self, input: WaitingInput) {
         let same_scope = |kept: &&mut WaitingInput| Arc::ptr_eq(&kept.window.scope, &input.window.scope);
         match self.waiting_input.iter_mut().find(same_scope) {
