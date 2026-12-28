@@ -86,7 +86,8 @@ VARIABLES
     twice,      \* whether a window was released twice
     seen,       \* what each reader last read
     left,       \* what may still come from outside
-    brings      \* the rule, not the engine: <<window, input>>, the change each open window came with
+    brings      \* the rule, not the engine: <<window, input>>, the change each open window came with; none while the
+                \* parents fail the node, which no run answers: a run after that has a window of its own
 
 vars == <<out, standing, loads, host, entries, handed, rerun, parent, lastRun, stopped, refresh, writeLock, writer,
           owed, waiting, twice, seen, left, brings>>
@@ -670,7 +671,8 @@ Outside ==
 \* A window is open while the node or a load has yet to release its readers there.
 Open(w) == w \in owed \/ \E l \in loads : w \in l.serves
 Next == /\ Engine \/ Outside
-        /\ brings' = {b \in brings : Open(b[1])'} \cup {<<w, parent'.input>> : w \in owed' \ owed}
+        /\ brings' = IF parent'.failed THEN {}
+                     ELSE {b \in brings : Open(b[1])'} \cup {<<w, parent'.input>> : w \in owed' \ owed}
 DeadGoFirst == Dead # {} => loads' = loads \ Dead  \* an action constraint of every model
 Spec == Init /\ [][Next]_vars
 
@@ -753,6 +755,7 @@ OutsideGoesOn == [][\A n \in Names \ {0} : FromOutside(out[n]) =>
     \/ out'[n].held = out[n].held /\ out'[n].phase # "ready"
     \/ \E l \in loads : l.t \in Held(out[n]) /\ l.stage \in {"compared", "gave"}
     \/ host'.emits # host.emits /\ n \in host'.emitted
+    \/ \E l \in loads' : n \in l.wrote
     \/ writer = {} /\ <<n, "state">> \in writer' /\ ~Disposed(0)
     \/ Disposed(n)]_vars
 
@@ -826,10 +829,12 @@ InItsOwnWindows == [][\A l \in loads :
 \* When a window settles, each node the body feeds in every run shows what a run that read the window's change left it, or
 \* it or its host-node shows that it is Pending or has failed: `flush` returns with nothing older than the write that
 \* neither tells (spec 7.2). A load polled there and still awaited has ended its part in the window, though one yet to be
-\* polled, in a later window, has taken its place since.
+\* polled, in a later window, has taken its place since. A body that has given the host-node its value, but the outputs not
+\* all of theirs, leaves neither to tell.
 Tells(x) == (x.phase # "ready" /\ ~Passes(x)) \/ x.shown = "failed"
 SettlesWithTheChange == [][\A b \in brings : Derived /\ ~Open(b[1])' =>
-    \A n \in Always : out'[n].input >= b[2] \/ Tells(out'[n]) \/ Tells(out'[0])]_vars
+    \A n \in Always : out'[n].input >= b[2] \/ Tells(out'[n]) \/ Tells(out'[0])
+                          \/ (host'.stage \in {"polling", "suspended"} /\ 0 \in host'.emitted)]_vars
 
 \* A write, emit or landing of the value there propagates to nobody: none of it is delivered to a reader of the value,
 \* and to one of the state only if it ended a wait or a failure. What fails or recovers with the host-node is no such

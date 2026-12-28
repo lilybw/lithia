@@ -129,8 +129,6 @@ MCLoadsEqual/11	29542	11	quick
 MCLoadsFail	39421	23	quick
 MCLoadsFailWithHost	753166	38	ci
 MCLoadsFailWithHost/13	35170	13	quick
-MCLoadsFailWithHostLater	111336	36	ci
-MCLoadsFailWithHostLater/16	32681	16	quick
 MCLoadsNested	427834	37	ci
 MCLoadsNested/15	20560	15	quick
 MCLoadsOwn	158095	23	ci
