@@ -464,6 +464,94 @@ MUTATIONS: list[Mutation] = [
         "edge", "host_nodes_output_comparator",
     ),
     Mutation(
+        "D5", "A disposed node's last item not read by the runs that keep it (spec §10.5)",
+        "crates/lithia/src/engine/lifetime/last_item.rs",
+        "|lost: &LostParents| lost.keeps(node, output)",
+        "|lost: &LostParents| false && lost.keeps(node, output)",
+        "edge", "the_last_change_before_a_disposal_reaches_every_child",
+    ),
+    Mutation(
+        "D6", "A node at rest letting go of a chain below it that the last change of a disposed parent is still "
+        "under way in (spec §10.5)",
+        "crates/lithia/src/engine/lifetime/last_item.rs",
+        "    if seen.anchors > 0 {\n"
+        "        hold_what_is_under_way_below(reader);\n"
+        "    }\n",
+        "",
+        "edge", "an_unheld_chain_passes_the_last_change_on_from_wherever_it_is",
+    ),
+    Mutation(
+        "D7", "The same as the node comes to rest itself (spec §10.5)",
+        "crates/lithia/src/engine/lifetime/last_item.rs",
+        "        hold_what_is_under_way_below(node);\n"
+        "    }\n"
+        "    kept.release(node);\n",
+        "    }\n"
+        "    kept.release(node);\n",
+        "loom", "a_chain_nothing_holds_runs_on_the_last_change_and_is_freed",
+    ),
+    Mutation(
+        "D8", "A constant that leaves its children no constants (spec §10.5)",
+        "crates/lithia/src/engine/lifetime/constant.rs",
+        "        last_item::come_to_rest(&reader);\n",
+        "",
+        "edge", "a_chain_at_rest_is_constant_at_once_all_the_way_down",
+    ),
+    Mutation(
+        "D9", "A node at rest, and so a constant, with a load of its own under way (spec §10.5)",
+        "crates/lithia/src/engine/lifetime/last_item.rs",
+        "        && !node.every_visible_state().any(VisibleState::holds_a_load)\n",
+        "",
+        "edge", "a_child_with_a_load_under_way_is_a_constant_once_it_has_landed",
+    ),
+    Mutation(
+        "D10", "A disposed node's value kept once no child has yet to run on it (spec §10.5)",
+        "crates/lithia/src/engine/lifetime/last_item.rs",
+        "            None if self.node.identity().shape.ghost_fails() => self.node.release_own_value(),\n",
+        "",
+        "edge", "a_disposed_nodes_value_drops_with_the_last_child_to_run_on_it",
+    ),
+    Mutation(
+        "D11", "An output under `resilience: NONE` that withstands its host-node's disposal (spec §10.5)",
+        "crates/lithia/src/engine/lifetime/dispose.rs",
+        "    closed.dropped.append(host.outputs_follow_the_disposal(failure.as_ref()));\n",
+        "    closed.dropped.append(host.outputs_follow_the_disposal(failure.as_ref().filter(|_: &&Arc<Fai"
+        "lure>| false)));\n",
+        "edge", "an_outputs_resilience_says_whether_its_hosts_disposal_fails_it",
+    ),
+    Mutation(
+        "D12", "A keyed node that its creator may still refresh sealed as a constant (spec §10.1, Keyed nodes; "
+        "§10.5)",
+        "crates/lithia/src/engine/lifetime/constant.rs",
+        "    node.keyed().is_some() && node.lifetime().is_held()\n",
+        "    false && node.keyed().is_some() && node.lifetime().is_held()\n",
+        "edge", "a_keyed_child_of_a_disposed_node_is_refreshed_by_its_creator",
+    ),
+    Mutation(
+        "D13", "A child linked as its parent is disposed of taken for one made afterwards (spec §10.5)",
+        "crates/lithia/src/engine/lifetime/dispose.rs",
+        "    if readers.iter().any(is_new) {\n",
+        "    if known.is_empty() && readers.iter().any(is_new) {\n",
+        "loom", "a_creation_races_the_disposal_of_its_only_parent",
+    ),
+    Mutation(
+        "D14", "What a body emitted before its host-node was disposed of kept from the outputs' readers (spec "
+        "§10.5)",
+        "crates/lithia/src/engine/protocol/lifecycle.rs",
+        "        return deliver_after_the_run(node, batch, own_stamp.max(stabilized), polled_at, &control"
+        ".scope());\n",
+        "        return deliver_after_the_run(node, batch, Stamp::NONE, polled_at, &control.scope());\n",
+        "edge", "what_landed_in_an_output_before_the_disposal_reaches_its_readers",
+    ),
+    Mutation(
+        "D15", "The loads a block handed to outputs lost where its host-node is disposed of before they start "
+        "(spec §10.5)",
+        "crates/lithia/src/engine/lifetime/dispose.rs",
+        "    load::start_without_a_run(node, node.take_unstarted_loads());\n",
+        "",
+        "edge", "a_host_node_disposed_of_at_once_leaves_its_outputs_their_loads",
+    ),
+    Mutation(
         "Q1", "No comparator by default for a value type with `PartialEq`", "crates/lithia/src/expand/options.rs",
         "        Some(Equals::plain(|old: &K, new: &K| -> bool { old == new }))\n",
         "        None\n",
@@ -2729,7 +2817,8 @@ MUTATIONS: list[Mutation] = [
         "of a host-node is refreshed to read another and never reruns on it",
         "crates/lithia/src/engine/protocol/reclaim.rs",
         "            && *candidate.edges() == *edges\n",
-        "            && candidate.parent_ids().eq(edges.iter().map(|edge: &Edge| edge.parent))\n",
+        "            && candidate.edges().iter().map(|edge: &Edge| edge.parent)\n"
+        "                .eq(edges.iter().map(|edge: &Edge| edge.parent))\n",
         "edge", "a_dependency_moved_to_another_output_of_one_host_node_makes_a_new_node",
     ),
     Mutation(

@@ -22,8 +22,9 @@ use crate::engine::graph::lifetime::Lifetime;
 use crate::engine::graph::load::{Load, TaskTakenIn, ValueOnceThere};
 use crate::engine::graph::node::{NodeRef, WeakNodeRef};
 use crate::engine::graph::outputs::AnyValue;
-use crate::engine::graph::propagation_window::PropagationWindowTokens;
+use crate::engine::graph::propagation_window::{PropagationWindow, PropagationWindowTokens};
 use crate::engine::graph::scope::{HoldsNodesForNow, Scope};
+use crate::engine::graph::sets::WriterSet;
 use crate::engine::lifetime::last_item;
 use crate::engine::protocol::after_unlock::{AfterUnlock, drain_returning_tokens};
 use crate::engine::protocol::batch::{self, Batch};
@@ -135,6 +136,28 @@ pub(crate) fn hand_over(node: &NodeRef, run: &Arc<RunControl>, loads: Vec<Unstar
     first_poll_is_due_no_more(node, &mut work);
     closes.append(drain_returning_tokens(&mut work));
     HandedOver { tasks, windows, held, closes }
+}
+
+/// Starts `loads`, handed to outputs by a block of `node` that never runs as the node was disposed of first: they are the
+/// outputs' own, and what they give lands in a new window of the current scope (spec §3.6, §10.5).
+pub(crate) fn start_without_a_run(node: &NodeRef, loads: Vec<UnstartedLoad>) {
+    if loads.is_empty() {
+        return;
+    }
+    let run: Arc<RunControl> = RunControl::for_run(Arc::downgrade(node), node.identity(), None);
+    let scope: Arc<Scope> = context::current_scope();
+    run.set_scope(&scope);
+    let window: Arc<PropagationWindow> = PropagationWindow::root(&scope);
+    scope.set_last(&window);
+    let windows: ServedPropagationWindows = vec![(window.clone(), WriterSet::new())];
+    let writer: Option<WriterId> = Some(node.identity().writer);
+    let origin: Arc<LoadOrigin> = Arc::new(LoadOrigin { run: Some(run), scope, windows: windows.clone(), writer });
+    let (tasks, held): (Vec<LoadTask>, HeldWindows) = take_in(node, &origin, loads, &windows);
+    start_tasks(node, tasks);
+    batch::record_held_windows(held);
+    let mut tokens: PropagationWindowTokens = PropagationWindowTokens::new();
+    tokens.push(window);
+    tokens.close();
 }
 
 /// Has `node` take in `loads`, made at `origin`, with no lock held: the tasks of those under way, and what is left of

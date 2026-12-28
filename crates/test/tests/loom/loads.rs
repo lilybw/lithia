@@ -302,7 +302,7 @@ impl Drop for NotesDrop {
 }
 
 /// A host-node whose block ran in the call, with a load for its own value and one for its output, is disposed as its run
-/// starts and its loads are first polled: both futures drop, whether they were polled or not.
+/// starts and its loads are first polled: its own future drops, polled or not, and the output's with the output.
 #[test]
 fn a_disposal_drops_the_loads_of_a_block_as_its_run_starts() {
     for polled_before in [0, 1] {
@@ -324,7 +324,10 @@ fn a_disposal_drops_the_loads_of_a_block_as_its_run_starts() {
             scope.batch(|| lithia::dispose(&host.node));
             starts.join().unwrap();
             scope.flush();
-            assert_eq!(*dropped.lock().unwrap(), 2, "a disposed node's load was left waiting");
+            assert_eq!(*dropped.lock().unwrap(), 1, "a disposed node's load was left waiting, or an output's dropped");
+            scope.batch(|| lithia::dispose(&host.a));
+            while model::run_one() {}
+            assert_eq!(*dropped.lock().unwrap(), 2, "a disposed output's load was left waiting");
         });
     }
 }
@@ -361,7 +364,15 @@ fn hand_a_load_to_a_ghost(output_alone: bool) {
     hands.join().unwrap();
     while model::run_one() {}
     scope.flush();
-    assert!(model::quiet(&host.a), "a ghost awaits a load");
+    if output_alone {
+        assert!(model::quiet(&host.a), "a ghost awaits a load");
+    } else {
+        // Handed over before the disposal, it is the output's own, which goes on.
+        assert_eq!(*host.a.node.state().get(), State::Pending);
+        scope.batch(|| lithia::dispose(&host.a));
+        scope.flush();
+        assert!(model::quiet(&host.a), "a ghost awaits a load");
+    }
 }
 
 /// The same for a load brought from outside, which finds the node disposed or is dropped with it.

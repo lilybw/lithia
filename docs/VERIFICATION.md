@@ -200,7 +200,9 @@ shows only when its test is run.
   cut reruns: a block a keyed refresh stopped, whose node stays `Pending`, one that started before its refresh was
   delivered, which block a write and a refresh replace, the block refused, which alone has a cut rerun (K14, K19, K21)
   and whose targets no later block leaves alone (K22), and none once the node's parents fail it (K16);
-  Q1–Q3, the comparator a node takes by default; D1–D4, where drops run and the runtime they run in.
+  Q1–Q3, the comparator a node takes by default; D1–D4, where drops run and the runtime they run in;
+  D5–D15, what a disposal leaves: the last item each child still runs on and what is held for it, the constants, a
+  disposed host-node's outputs, and what its body gave them or was to.
 - P1–P36, sub-nodes: the filtered releases, readers of some sub-nodes, the state and error their stamps
   tell apart, an error kept while a rerun is pending and cleared by a success, a state dependency that
   reads no value, plain nodes' stamps, readers that read what was stabilized, a stabilization's busy mark,

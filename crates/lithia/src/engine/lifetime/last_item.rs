@@ -4,6 +4,7 @@
 //! The last item of a disposed node, which each of its children still runs on: the last change before a disposal reaches
 //! them all (spec §10.5).
 
+use std::collections::BTreeSet;
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
 
@@ -155,6 +156,9 @@ pub(crate) fn lost(reader: &NodeRef, item: Option<&Arc<LastItem>>, newest: Stamp
             }
         }
     }
+    if seen.anchors > 0 {
+        hold_what_is_under_way_below(reader);
+    }
     seen.release(reader);
 }
 
@@ -177,19 +181,31 @@ pub(crate) fn come_to_rest(node: &NodeRef) {
     };
     let _op: Operation = op::enter();
     if kept.anchors > 0 {
-        // Nothing but this may hold a chain below it, whose last change is still under way (spec §10.5).
-        for reader in node.scheduling().subscribers() {
-            hold_until_rest(&reader, node);
-        }
+        hold_what_is_under_way_below(node);
     }
     kept.release(node);
     constant::settle_if_constant(node);
 }
 
-/// Keeps `reader` until it comes to rest, if a change of its parent `from` is under way to it.
-fn hold_until_rest(reader: &NodeRef, from: &NodeRef) {
+/// Keeps each node below `node` that a change is still under way to until it comes to rest: nothing but `node`, at rest
+/// itself, may hold a chain there, through which its last change goes on (spec §10.5).
+fn hold_what_is_under_way_below(node: &NodeRef) {
+    let mut passed: BTreeSet<NodeId> = BTreeSet::new();
+    let mut at_rest: Vec<NodeRef> = vec![node.clone()];
+    while let Some(parent) = at_rest.pop() {
+        for reader in parent.scheduling().subscribers() {
+            // One held passes on what is below it as it comes to rest.
+            if !hold_until_rest(&reader, &parent) && passed.insert(reader.identity().id) {
+                at_rest.push(reader);
+            }
+        }
+    }
+}
+
+/// Keeps `reader` until it comes to rest, if a change of its parent `from` is under way to it; whether it does.
+fn hold_until_rest(reader: &NodeRef, from: &NodeRef) -> bool {
     if !is_supported(reader.as_node()) {
-        return;
+        return false;
     }
     support::rise::add_anchors(reader.lifetime(), 1, || reader.clone());
     let mut sched: SchedulingLockGuard<'_> = reader.scheduling().lock();
@@ -203,6 +219,7 @@ fn hold_until_rest(reader: &NodeRef, from: &NodeRef) {
     if !changing {
         give_back_anchors(reader, 1);
     }
+    changing
 }
 
 /// The newest change of the parts of `parent` that `reader` reads, among those `reads` accepts, by their output.

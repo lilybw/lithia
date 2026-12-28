@@ -129,6 +129,14 @@ impl<K: NodeValue> AsyncBlock<K> {
         self.in_place.lock()
     }
 
+    /// The loads that the block in place, which never starts, was to hand over.
+    pub(crate) fn take_unstarted_loads(&self) -> Vec<UnstartedLoad> {
+        match self.lock().block.code.take() {
+            Some(BlockCode::HandsOver(loads)) => loads,
+            Some(BlockCode::Async(_)) | None => Vec::new(),
+        }
+    }
+
     /// Whether the block in place has yet to start.
     pub(crate) fn is_unstarted(&self) -> bool {
         self.lock().block.code.is_some()

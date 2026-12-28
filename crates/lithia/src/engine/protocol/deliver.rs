@@ -383,6 +383,27 @@ pub(crate) fn deliver_returning_guard_token(batch: Batch, scope: &Arc<Scope>) ->
     tokens
 }
 
+/// Delivers a poll's batch, with the node's item if it has a stamp, once the run is no longer the node's: as a new root
+/// window of `scope`, whose guard token the caller closes.
+pub(crate) fn deliver_after_the_run(
+    node: &NodeRef,
+    batch: Batch,
+    own_stamp: Stamp,
+    since: Stamp,
+    scope: &Arc<Scope>,
+) -> PropagationWindowTokens {
+    if !own_stamp.is_some() {
+        return deliver_returning_guard_token(batch, scope);
+    }
+    let window: Arc<PropagationWindow> = PropagationWindow::root(scope);
+    scope.set_last(&window);
+    let own: OwnItem<'_> = OwnItem { node, stamp: own_stamp, since };
+    let into: [(Arc<PropagationWindow>, WriterSet); 1] = [(window.clone(), WriterSet::new())];
+    let mut tokens: PropagationWindowTokens = deliver_framed(batch, &into, None, Some(own), Framing::Fresh);
+    tokens.push(window);
+    tokens
+}
+
 /// Delivers a run's later batch, with the node's item if it has a stamp or the node failed, into those `opened` for the
 /// poll or a child of each window it serves; returns those it opened, whose guard tokens the caller closes.
 pub(crate) fn deliver_children(

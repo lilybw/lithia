@@ -16,6 +16,9 @@ use super::drops::Flags;
 /// Where a body leaves the node it made.
 type Made = Arc<Mutex<Option<DerivedHandle<u32>>>>;
 
+/// What a body calls to dispose of its own node, once it is there.
+type Ends = Arc<Mutex<Option<Box<dyn FnOnce() + Send>>>>;
+
 fn count(runs: &AtomicU32) -> u32 {
     runs.load(Ordering::SeqCst)
 }
@@ -156,6 +159,19 @@ async fn a_node_whose_parents_are_all_gone_is_a_constant() {
     assert!(again.next().await.is_none(), "a constant's value changes no more");
 }
 
+/// A chain at rest is constant all the way down once its only source is disposed of, though nothing in it runs again.
+#[lithia::test]
+async fn a_chain_at_rest_is_constant_at_once_all_the_way_down() {
+    let x: SourceHandle<u32> = node!(1);
+    let child: DerivedHandle<u32> = node!(|x| *x.get());
+    let below: DerivedHandle<u32> = node!(|child| *child.get() + 1);
+    lithia::flush().await;
+    let mut of_below: Changes<u32> = below.changes();
+    lithia::dispose(&x);
+    while of_below.next().await.is_some() {}
+    assert_eq!((*child.get(), *below.get()), (1, 2), "each keeps its value");
+}
+
 /// A load a child's last run handed over still lands, and only then is the child a constant.
 #[lithia::test]
 async fn a_child_with_a_load_under_way_is_a_constant_once_it_has_landed() {
@@ -201,6 +217,36 @@ async fn an_unheld_chain_runs_on_the_last_change_and_goes() {
     lithia::dispose(&x);
     lithia::flush().await;
     assert_eq!(*seen.lock().unwrap(), [3, 11]);
+    assert_eq!(lithia::testing::live_nodes().await, before);
+}
+
+/// The same where the node above is done with the last change, and only one below it is still running on it.
+#[lithia::test]
+async fn an_unheld_chain_passes_the_last_change_on_from_wherever_it_is() {
+    let before: usize = lithia::testing::live_nodes().await;
+    let x: SourceHandle<u32> = node!(1);
+    let seen: Arc<Mutex<Vec<u32>>> = Arc::default();
+    let sees: Arc<Mutex<Vec<u32>>> = seen.clone();
+    let (go_on, started): (Arc<Notify>, Arc<AtomicU32>) = Default::default();
+    let (waits, starts): (Arc<Notify>, Arc<AtomicU32>) = (go_on.clone(), started.clone());
+    {
+        let doubled: DerivedHandle<u32> = node!(|x| *x.get() * 2);
+        let halved: DerivedHandle<u32> = node!(|doubled| *doubled.get() / 2);
+        let plus: DerivedHandle<u32> = node!(async |halved| {
+            starts.fetch_add(1, Ordering::SeqCst);
+            waits.notified().await;
+            *halved.get() + 1
+        });
+        let _ = node!(|plus| sees.lock().unwrap().push(*plus.get()));
+    }
+    go_on.notify_one();
+    until(|| seen.lock().unwrap().last() == Some(&2)).await;
+    x.set(5);
+    until(|| count(&started) == 2).await;
+    lithia::dispose(&x);
+    go_on.notify_one();
+    until(|| seen.lock().unwrap().last() == Some(&6)).await;
+    lithia::flush().await;
     assert_eq!(lithia::testing::live_nodes().await, before);
 }
 
@@ -282,6 +328,52 @@ async fn the_outputs_of_a_disposed_host_node_go_on() {
     n.set(7);
     lithia::flush().await;
     assert_eq!((*reader.get(), *host.node.state().get()), (3, State::Ghost), "a disposed body ran");
+}
+
+/// A load its block handed to an output is the output's own, though the host-node goes before it was first polled.
+#[lithia::test]
+async fn a_host_node_disposed_of_at_once_leaves_its_outputs_their_loads() {
+    let dropped: Arc<AtomicBool> = Arc::default();
+    let own: Flags = Flags(dropped.clone());
+    let host = node!((a: u32) {
+        emit {
+            node: async move {
+                let _held: Flags = own;
+                std::future::pending::<u32>().await
+            },
+            a: async { 7 },
+        }
+    });
+    let reader: DerivedHandle<u32> = node!(|host.a| *host.a.get() + 1);
+    lithia::dispose(&host);
+    lithia::flush().await;
+    assert!(dropped.load(Ordering::SeqCst), "a load of a disposed node goes on");
+    assert_eq!((*host.a.get(), state_of(&host.a)), (7, State::Ready));
+    assert_eq!((*reader.get(), state_of(&reader)), (8, State::Ready));
+}
+
+/// What a body emitted before its host-node was disposed of, here by the body itself, reaches the outputs' readers.
+#[lithia::test]
+async fn what_landed_in_an_output_before_the_disposal_reaches_its_readers() {
+    let n: SourceHandle<u32> = node!(1);
+    let ends_itself: Ends = Arc::default();
+    let ends: Ends = ends_itself.clone();
+    let host = node!(|n| (before: u32, after: u32) {
+        emit { before: *n.get() };
+        if let Some(dispose) = ends.lock().unwrap().take() {
+            dispose();
+        }
+        emit { after: *n.get() };
+    });
+    let reader: DerivedHandle<(u32, u32)> = node!(|host.before, host.after| (*host.before.get(), *host.after.get()));
+    lithia::flush().await;
+    assert_eq!(*reader.get(), (1, 1));
+    let (before, after): (DerivedHandle<u32>, DerivedHandle<u32>) = (host.before.clone(), host.after.clone());
+    *ends_itself.lock().unwrap() = Some(Box::new(move || lithia::dispose(&host)));
+    n.set(2);
+    lithia::flush().await;
+    assert_eq!((*before.get(), *after.get()), (2, 1));
+    assert_eq!((*reader.get(), state_of(&reader)), ((2, 1), State::Ready));
 }
 
 /// Under `disposed: MASK` an output that had failed with its host-node, and lost nothing, is as it was again; under `FAIL`

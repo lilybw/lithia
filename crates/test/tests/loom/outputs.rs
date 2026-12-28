@@ -234,7 +234,7 @@ fn an_output_is_disposed_as_its_body_emits() {
     });
 }
 
-/// A node that depends on one output, or on two, is created as the first is disposed: with nothing else it ends a ghost;
+/// A node that depends on one output, or on two, is created as the first is disposed: with nothing else nothing keeps it;
 /// with the other it lives, supported through that edge alone, and goes with its host-node (spec §10.1, §10.4).
 #[test]
 fn a_creation_races_the_disposal_of_an_output_it_depends_on() {

@@ -10,6 +10,7 @@
 mod async_block;
 mod cases;
 mod creation;
+mod disposal;
 mod flicker;
 mod keyed;
 mod lifetime;

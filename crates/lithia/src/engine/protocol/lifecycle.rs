@@ -27,7 +27,7 @@ use crate::engine::protocol::after_unlock::{
 };
 use crate::engine::protocol::batch::Batch;
 use crate::engine::protocol::deliver::{
-    ServedPropagationWindows, deliver_children, deliver_into, deliver_returning_guard_token,
+    ServedPropagationWindows, deliver_after_the_run, deliver_children, deliver_into,
 };
 use crate::engine::protocol::link::{Standing, standing};
 use crate::engine::protocol::propagate::{
@@ -312,12 +312,13 @@ pub(crate) fn after_poll(
     };
     dropped.wake();
     let Some((served, released, cancelled, stabilized, stabilizes)) = snapshot else {
-        // The run was torn down meanwhile; its writes are applied and still propagate, and what it changed is
-        // stabilized.
-        if node.stabilize().is_some() {
+        // The run was torn down meanwhile; its writes and what it emitted are applied and still propagate, and what it
+        // changed is stabilized: outputs outlive a host-node disposed of as its body emits (spec §10.5).
+        let stabilized: Stamp = node.stabilize();
+        if stabilized.is_some() {
             node.wake_state_streams();
         }
-        return deliver_returning_guard_token(batch, &control.scope());
+        return deliver_after_the_run(node, batch, own_stamp.max(stabilized), polled_at, &control.scope());
     };
     if stabilized.is_some() {
         node.wake_state_streams();

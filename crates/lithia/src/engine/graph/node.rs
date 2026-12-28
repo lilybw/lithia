@@ -39,6 +39,7 @@ use crate::engine::graph::propagation_window::PropagationWindow;
 use crate::engine::graph::scheduling::{Scheduling, SchedulingLockGuard};
 use crate::engine::graph::visible_state::VisibleState;
 use crate::engine::run::control::RunControl;
+use crate::engine::run::load::UnstartedLoad;
 
 /// The record of any node: what every node shares, a field per domain, then one field per part of `node!`'s syntax and
 /// the one that follows from its body (spec §4.5, §5). Its `Drop`, which frees it, is `lifetime::teardown`'s.
@@ -255,6 +256,8 @@ pub(crate) trait AnyNode: only_the_record::IsTheNodeRecord + Send + Sync + Any {
     fn release_own_value(&self);
     /// Stops the code and drops it: a block's lease ends.
     fn release_code(&self);
+    /// The loads its outputs still await of a block whose code was released before it started (spec §3.6, §10.5).
+    fn take_unstarted_loads(&self) -> Vec<UnstartedLoad>;
     /// Puts itself, typed, into `slot` if `slot` is an `Option<TypedNodeRef<K>>` of its value type `K`; a keyed
     /// creation's reclaim recovers the value type so, whatever the node's parts.
     fn fill_typed_slot(self: Arc<Self>, slot: &mut dyn Any);
@@ -540,6 +543,10 @@ impl<Chroma: ChromaPart, Inputs: InputsPart, Outputs: OutputsPart, Body: BodyPar
             crate::engine::lifetime::drops::drop_later(code, self.identity.runtime());
         }
         dropped.wake();
+    }
+
+    fn take_unstarted_loads(&self) -> Vec<UnstartedLoad> {
+        self.body.async_block().map(AsyncBlock::take_unstarted_loads).unwrap_or_default()
     }
 
     fn fill_typed_slot(self: Arc<Self>, slot: &mut dyn Any) {

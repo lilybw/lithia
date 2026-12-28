@@ -24,6 +24,7 @@ use crate::engine::lifetime::support::edges::RecountedReaders;
 use crate::engine::lifetime::teardown::detach;
 use crate::engine::protocol;
 use crate::engine::protocol::batch;
+use crate::engine::run::load;
 use crate::engine::sync::MutexGuard;
 
 /// The error of an output that fails with its disposed host-node (spec §10.5).
@@ -214,6 +215,7 @@ fn teardown(node: &NodeRef) {
     let sender: Option<ChangeSender> = node.visible_state().stamps.watchers.lock().take();
     drop(sender);
     node.release_code();
+    load::start_without_a_run(node, node.take_unstarted_loads());
     node.visible_state().drop_every_load().wake();
     detach(node.as_node()).release(generation);
     drop(me);

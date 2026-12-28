@@ -5,7 +5,7 @@
 
 use super::*;
 
-/// Disposing a node while its run may be in flight settles the scope and leaves a ghost.
+/// A node is disposed of while its run may be in flight: its child ends on the last value it had, whichever that is.
 #[test]
 fn dispose_during_a_run_settles() {
     check(|| {
@@ -17,19 +17,21 @@ fn dispose_during_a_run_settles() {
                 let tail: DerivedHandle<i32> = node!(|d| *d.get() * 10);
                 (a, d, tail)
             });
+            scope.flush();
             scope.batch(|| a.set(2));
             model::run_one();
             lithia::dispose(&d);
             scope.flush();
             assert!(d.node.state().get() == State::Ghost);
-            assert!(tail.node.state().get() == State::Ghost);
-            assert!(model::quiet(&a));
+            assert_eq!(*tail.node.state().get(), State::Ready);
+            assert!([20, 30].contains(&*tail.get()), "{}", *tail.get());
+            assert!(model::quiet(&a) && model::quiet(&tail));
         });
     });
 }
 
-/// A write frames through a node another thread disposes of: the ghost's retire may release its
-/// surviving child before the write's walk reaches the child, which then skips the ghost (spec §10.4).
+/// A write frames through a node another thread disposes of: the ghost's retire may release its child before the write's
+/// walk reaches it, which then skips the ghost. The child runs on the node's last item, or finds it gone (spec §10.4).
 #[test]
 fn a_write_frames_through_a_node_being_disposed() {
     check(|| {
@@ -37,7 +39,7 @@ fn a_write_frames_through_a_node_being_disposed() {
         let (x, m, c): (SourceHandle<u32>, DerivedHandle<u32>, DerivedHandle<u32>) = scope.batch(|| {
             let x: SourceHandle<u32> = node!(1);
             let m: DerivedHandle<u32> = node!(|x| *x.get() + 1);
-            // Reading the ghost fails, so the survivor's rerun counts it as 0.
+            // A run that has no part in `m`'s last item counts the ghost as 0.
             let c: DerivedHandle<u32> = node!(|x, m| *x.get() + m.try_get().map_or(0, |v: lithia::Ref<u32>| *v));
             (x, m, c)
         });
@@ -48,8 +50,8 @@ fn a_write_frames_through_a_node_being_disposed() {
         disposer.join().unwrap();
         scope.flush();
         assert!(m.node.state().get() == State::Ghost);
-        assert_eq!(*c.get(), 2);
-        assert!(model::quiet(&x));
+        assert!([2, 4, 5].contains(&*c.get()), "{}", *c.get());
+        assert!(model::quiet(&x) && model::quiet(&c));
     });
 }
 
@@ -76,8 +78,8 @@ fn a_last_handle_drop_races_a_creation() {
     });
 }
 
-/// A node created while its only parent is disposed ends a ghost: disposal frees it, finds it
-/// linked when the parent closes, or it finds the parent closed itself.
+/// A node created while its only parent is disposed runs once: on the parent's value, made before the disposal, or made
+/// after it, it fails as it reads the ghost.
 #[test]
 fn a_creation_races_the_disposal_of_its_only_parent() {
     check(|| {
@@ -93,12 +95,16 @@ fn a_creation_races_the_disposal_of_its_only_parent() {
         let (there, orphan): (ModelScope, DerivedHandle<u32>) = creator.join().unwrap();
         scope.flush();
         there.flush();
-        assert!(orphan.node.state().get() == State::Ghost);
+        match *orphan.node.state().get() {
+            State::Ready => assert_eq!(*orphan.get(), 1),
+            shown => assert_eq!(shown, State::Failed),
+        }
+        assert!(model::quiet(&orphan));
     });
 }
 
 /// A non-resilient node created, and run on the worker, while one of its parents is disposed ends
-/// failed: it reruns as a surviving child, or its first run already sees the ghost.
+/// failed: the disposal fails it, or its first run already sees the ghost.
 #[test]
 fn a_creation_races_the_disposal_of_one_parent() {
     check(|| {
