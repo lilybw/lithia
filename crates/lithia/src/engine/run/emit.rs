@@ -248,7 +248,7 @@ pub(crate) fn hand(written_in: RunOfBody, output: Option<u32>, value: ValueOnceT
         EmitTarget::Run { node, run, load: by, .. } => {
             let write: Write<'_> = Write { by: WrittenBy::of_an_emit(&run, by.as_ref(), output), output };
             let _write: MutexGuard<'_, ()> = node.scheduling().write_lock.lock();
-            node.while_run_is_current(write.run(), &mut || {
+            node.while_run_is_current(write.run(), output, &mut || {
                 let (visible, owner): (&VisibleState, LoadOwner) =
                     (node.visible_state_of(output), LoadOwner::Run(run.id()));
                 awaited = match write.by {
@@ -336,7 +336,7 @@ impl Write<'_> {
     /// the node's write lock.
     fn while_it_lands(&self, node: &dyn AnyNode, effect: StateEffect, act: &mut dyn FnMut(EffectOnState)) {
         let mut effect: Option<StateEffect> = Some(effect);
-        node.while_run_is_current(self.run(), &mut || {
+        node.while_run_is_current(self.run(), self.output, &mut || {
             if let Some(effect) = effect.take().and_then(|effect: StateEffect| self.takes_effect(node, effect)) {
                 act(effect);
             }

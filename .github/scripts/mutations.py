@@ -383,7 +383,7 @@ MUTATIONS: list[Mutation] = [
     ),
     Mutation(
         "W7", "A framing walk opening entries below a ghost", "crates/lithia/src/engine/protocol/propagate.rs",
-        "        Some(_) if child.visible_state().is_ghost() || parent.visible_state().is_ghost() => None,\n",
+        "        Some(_) if child.visible_state().is_ghost() || parent.sub_node_is_disposed(sub_node) => None,\n",
         "        Some(_) if child.visible_state().is_ghost() => None,\n",
         "loom", "a_write_frames_through_a_node_being_disposed",
     ),
@@ -680,7 +680,7 @@ MUTATIONS: list[Mutation] = [
         "W34", "A child framed for the rerun of a node on input that waited, though a disposal has made that node a ghost, so "
         "the child waits for ever (spec §7.2, §10.4)",
         "crates/lithia/src/engine/protocol/propagate.rs",
-        "        Some(_) if child.visible_state().is_ghost() || parent.visible_state().is_ghost() => None,\n",
+        "        Some(_) if child.visible_state().is_ghost() || parent.sub_node_is_disposed(sub_node) => None,\n",
         "        Some(_) if child.visible_state().is_ghost() => None,\n",
         "loom", "a_disposal_drops_input_that_waits",
     ),
@@ -1632,8 +1632,8 @@ MUTATIONS: list[Mutation] = [
         "E14", "An item landing though a keyed refresh replaced its block while it was compared: its run asked "
         "whether it is still the node's only before its comparators ran (spec §7.3 item 4, §8)",
         "crates/lithia/src/engine/graph/node.rs",
-        "        if run.map_or(!self.visible_state.is_ghost(), |run: &RunControl| node.is_current(run)) {\n",
-        "        if run.map_or(!self.visible_state.is_ghost(), |run: &RunControl| node.is_current(run)) || true {\n",
+        "        if run.map_or(!node.visible_state_of(written).is_ghost(), |run: &RunControl| node.is_current(run)) {\n",
+        "        if run.map_or(!node.visible_state_of(written).is_ghost(), |run: &RunControl| node.is_current(run)) || true {\n",
         "edge", "a_block_replaced_while_its_value_is_compared_lands_nothing",
     ),
     Mutation(

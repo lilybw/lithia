@@ -39,12 +39,16 @@ impl dyn AnyNode {
         sub_node.output().is_some_and(|index: u32| self.visible_state_of(Some(index)).is_ghost())
     }
 
+    /// Whether what `sub_node` belongs to was disposed: the output it is of, or the node (spec §10.4).
+    pub(crate) fn sub_node_is_disposed(&self, sub_node: SubNode) -> bool {
+        self.visible_state_of(sub_node.output()).is_ghost()
+    }
+
     /// Whether the node depends on something of its parent `parent` that is not disposed (spec §10.4).
     pub(crate) fn depends_on_a_live_part_of(&self, parent: &NodeRef) -> bool {
-        !parent.visible_state().is_ghost()
-            && self.edges().iter().any(|edge: &Edge| {
-                edge.parent == parent.identity().id && !parent.is_of_a_disposed_output(edge.sub_node)
-            })
+        self.edges()
+            .iter()
+            .any(|edge: &Edge| edge.parent == parent.identity().id && !parent.sub_node_is_disposed(edge.sub_node))
     }
 
     /// The site of the output at `output`, or the node's (spec §4.3).

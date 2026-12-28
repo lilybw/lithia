@@ -80,7 +80,7 @@ pub(super) fn frame_child(
     match child.edge_index(parent.identity().id, sub_node) {
         None => None,
         // A ghost parent's release may have gone by already; disposal reruns its survivors.
-        Some(_) if child.visible_state().is_ghost() || parent.visible_state().is_ghost() => None,
+        Some(_) if child.visible_state().is_ghost() || parent.sub_node_is_disposed(sub_node) => None,
         Some(index) => {
             let (entry, framed): (&mut OpenEntry, Option<Readers>) = sched.open_entry(window);
             entry.owed_releases.add(index);

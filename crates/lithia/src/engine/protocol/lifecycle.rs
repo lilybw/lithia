@@ -237,7 +237,7 @@ pub(crate) fn end_by_panic(node: &NodeRef, control: &RunControl, message: &str) 
         let _write: MutexGuard<'_, ()> = node.scheduling().write_lock.lock();
         let guard: SchedulingLockGuard<'_> = node.scheduling().lock();
         if guard.run_slot().is_some_and(|slot: &RunSlot| slot.id == control.id()) {
-            node.while_run_is_current(Some(control), &mut || {
+            node.while_run_is_current(Some(control), None, &mut || {
                 node.body_failed(Failure::new(message, *node.identity().site), &mut dropped);
                 outcome = PollOutcome::Failed;
             });
