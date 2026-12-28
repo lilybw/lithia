@@ -14,7 +14,7 @@ commands to run them, and [`known_bugs.md`](known_bugs.md) lists what they have 
 | Edge-case tests, one module per area, and the random differential test | `crates/test/tests/edge` | `ci.yml` |
 | Loom models of the real engine, one module per area | `crates/test/tests/loom` | `ci.yml` at bound 3, `extended.yml` at bound 4 |
 | TLA+ models of scheduling and lifetimes, each against its recorded state count | `docs/tla` | `ci.yml`: the quick tier on every push, the larger models to a depth bound; every model whole on pull requests but the largest, `MCCutKeyed`, which runs in `extended.yml` |
-| Kept mutations, cargo-mutants | `.github/scripts/mutations.py`, `.github/scripts/mutants.py` | `extended.yml`; cargo-mutants weekly, or on given files by a manual run; that each kept mutation still finds its code, `ci.yml` and `check.py`, that each new, changed or in a changed file compiles, `ci.yml` and `check.py full`, and that every one does, `extended.yml` |
+| Kept mutations, cargo-mutants | `.github/scripts/mutations.py`, `.github/scripts/mutants.py` | `extended.yml`; cargo-mutants by a manual run, in full or on given files; that each kept mutation still finds its code, `ci.yml` and `check.py`, that each new, changed or in a changed file compiles, `ci.yml` and `check.py full`, and that every one does, `extended.yml` |
 | TLA+ spec mutations, each failing its own model | `.github/scripts/tla_mutations.py` | `extended.yml`, on pull requests, nightly and weekly; that each still finds its text, `ci.yml` and `check.py` |
 | Stress runs of every test binary | `.github/scripts/stress.sh` | `extended.yml`, on Linux x86-64 and ARM and macOS |
 | Miri | `extended.yml` | unit tests, validation cases and edge-case tests |
@@ -290,8 +290,8 @@ such a mark; the TLA+ model catches it (L34).
 
 ### cargo-mutants
 
-`extended.yml` runs cargo-mutants weekly, and on a manual run, over `crates/lithia` in 16 shards, each
-taking every 16th mutant. It runs the tests of `lithia-core`, `lithia-validation` and `lithia-test`, but
+`extended.yml` runs cargo-mutants on a manual run, over `crates/lithia` in 16 shards, each taking every
+16th mutant; the weekly run leaves it out while the engine is still changing. It runs the tests of `lithia-core`, `lithia-validation` and `lithia-test`, but
 not the compile-fail cases, and lists the mutants they leave alive. `.cargo/mutants.toml` leaves out the
 mutants reviewed as unable to change what lithia does, one pattern each, under its reason:
 

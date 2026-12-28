@@ -38,7 +38,7 @@ on:
 permissions:
   contents: read
 
-# A push cancels the run of an older push; weekly and manual runs, which mutation-test for hours, run on.
+# A push cancels the run of an older push; weekly and manual runs, which take hours, run on.
 concurrency:
   group: extended-${{ github.ref }}-${{ github.event_name }}-${{ (github.event_name == 'push' || github.event_name == 'pull_request') && 'latest' || github.run_id }}
   cancel-in-progress: ${{ github.event_name == 'push' || github.event_name == 'pull_request' }}
@@ -289,11 +289,11 @@ jobs:
         if: ${{ !cancelled() }}
         run: python3 .github/scripts/mutations.py
 
-  # Every mutant cargo-mutants can make of the engine, in 16 shards, weekly only. Surviving mutants are
-  # listed for review, not failed on: many are equivalent.
+  # Every mutant cargo-mutants can make of the engine, in 16 shards, on manual runs only while the engine is
+  # still changing. Surviving mutants are listed for review, not failed on: many are equivalent.
   cargo-mutants:
     name: cargo-mutants (shard ${{ matrix.shard }}/16)
-    if: ${{ (github.event_name == 'schedule' || inputs.mutant_shards) && !inputs.tlc && !inputs.mutants && !inputs.only }}
+    if: ${{ inputs.mutant_shards && !inputs.tlc && !inputs.mutants && !inputs.only }}
     strategy:
       fail-fast: false
       matrix:
