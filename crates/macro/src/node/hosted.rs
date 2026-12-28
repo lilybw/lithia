@@ -4,6 +4,7 @@
 //! Host-nodes: lowering `emit`, declaring outputs, their sub-graphs and nodes of fields (spec §3.7).
 
 use std::collections::HashSet;
+use std::iter;
 
 use proc_macro2::{Span, TokenStream, TokenTree};
 use quote::{ToTokens, format_ident, quote, quote_spanned};
@@ -70,15 +71,29 @@ pub(super) fn awaits_tokens(count: usize) -> TokenStream {
 }
 
 /// The chroma of the `emits` among a body's values and of `last`: what it returns, `__lithia_returned`, or nothing more.
-pub(super) fn chroma_of(emits: impl DoubleEndedIterator<Item = usize>, last: TokenStream) -> TokenStream {
+pub(super) fn chroma_of(emits: impl Iterator<Item = usize>, last: TokenStream) -> TokenStream {
     let lithia: TokenStream = crate::krate::lithia();
-    let emits: TokenStream =
-        emits.rev().map(emit_awaits).fold(last, |more: TokenStream, awaits: Ident| quote!((#awaits, #more)));
-    quote!(#lithia::__private::chroma_of(#emits))
+    let said: Vec<TokenStream> =
+        emits.map(|index: usize| emit_awaits(index).into_token_stream()).chain(iter::once(last)).collect();
+    let paired: TokenStream = paired_by_halves(&said);
+    quote!(#lithia::__private::chroma_of(#paired))
+}
+
+/// `items` as pairs of pairs, `((a, b), (c, d))`, so that rustc's recursion limit bounds no node's number of outputs.
+fn paired_by_halves(items: &[TokenStream]) -> TokenStream {
+    match items {
+        [] => TokenStream::new(),
+        [only] => only.clone(),
+        _ => {
+            let (first, second): (&[TokenStream], &[TokenStream]) = items.split_at(items.len() / 2);
+            let (first, second): (TokenStream, TokenStream) = (paired_by_halves(first), paired_by_halves(second));
+            quote!((#first, #second))
+        }
+    }
 }
 
 /// Those of `awaits`, by what each is for, that are for `token`.
-fn awaits_for<'a>(awaits: &'a [Ident], token: &Ident) -> impl DoubleEndedIterator<Item = usize> + 'a {
+fn awaits_for<'a>(awaits: &'a [Ident], token: &Ident) -> impl Iterator<Item = usize> + 'a {
     let token: Ident = token.clone();
     awaits.iter().enumerate().filter(move |(_, of): &(usize, &Ident)| **of == token).map(|(at, _): (usize, &Ident)| at)
 }

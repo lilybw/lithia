@@ -268,17 +268,22 @@ impl<Chroma> Clone for EmitAwaits<Chroma> {
 
 impl<Chroma> Copy for EmitAwaits<Chroma> {}
 
-/// The chroma of a body with these emits: `(awaits, (awaits, returned))`.
+/// The chroma of a body with these emits, paired by halves, so any number of them nests a few types deep:
+/// `((awaits, awaits), (awaits, returned))`.
 #[doc(hidden)]
 pub trait ChromaOfEmits {
     type Chroma: EmitChroma;
 }
 
-impl<First: EmitChroma, More: ChromaOfEmits> ChromaOfEmits for (EmitAwaits<First>, More) {
-    type Chroma = First::Beside<More::Chroma>;
+impl<Chroma: EmitChroma> ChromaOfEmits for EmitAwaits<Chroma> {
+    type Chroma = Chroma;
 }
 
-/// Ends the emits whose chroma is asked where no returned value does. `(awaits, NothingMore)`
+impl<First: ChromaOfEmits, Second: ChromaOfEmits> ChromaOfEmits for (First, Second) {
+    type Chroma = <First::Chroma as EmitChroma>::Beside<Second::Chroma>;
+}
+
+/// Ends the emits whose chroma is asked where no returned value does: `(awaits, NothingMore)`.
 #[doc(hidden)]
 pub struct NothingMore;
 
