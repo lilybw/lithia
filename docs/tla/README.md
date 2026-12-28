@@ -1226,16 +1226,28 @@ of the host-node reaches an output only as that output's own `resilience` says. 
 - the host-node's `Pending`, and the runs, ends and panics of its body, are its own: an output with a value stays `Ready`
   while the body awaits, and is `Pending` while it awaits a load itself, and until its first value;
 - a panic of the body, a parent's failure and a failure of the host-node's own load fail the host-node, and of its outputs
-  those with `resilience: NONE` (`FailWithHost`), dropping what they await. Such an output is as it was once the host-node
-  recovers, but where it lost a load: that one stays `Failed` until its next write, as its last value is not the latest.
-  A parent's failure that drops one, or finds one so, leaves the host-node a run to make;
-- the host-node's disposal disposes of no output. Under `disposed: FAIL` (`GhostFails`) it fails those with
-  `resilience: NONE`, and for good, as a disposed node never recovers: only a write from outside, to a source node's
-  output, ends it. Under `MASK` and `PEND` it fails none, and one that had failed with the host-node alone is as it was
-  before. The others live on as they were, with what they await;
+  those with `resilience: NONE` (`FailWithHost`), dropping what the body's loads would have given them. Such an output is
+  as it was once the host-node recovers, but where it lost a load: that one stays `Failed` until its next write, as its
+  last value is not the latest. A parent's failure that drops one, or finds one so, leaves the host-node a run to make;
+- a load brought from outside is no part of the host-node: it goes on though its output fails with that, and ends the
+  failure as it lands;
+- a host-node whose own load failed, but that waits for a later write of its value, has not failed, nor do its outputs;
+- the host-node's disposal disposes of no output, and is no change: nobody reruns for it, not even a reader of the
+  host-node's state, and every change before it is still delivered. What the body emitted in the poll that it is disposed
+  in lands, and the loads it handed over to outputs in that poll start as the poll ends; what it emits after is dropped.
+  Loads that a block handed over for its outputs as the node was made start with the disposal, or with a write that
+  replaces the block, if that had yet to run (`Unstarted`);
+- under `disposed: FAIL` (`GhostFails`) the disposal fails the outputs with `resilience: NONE`, and for good, as a
+  disposed node never recovers: only a write or load from outside, to a source node's output, ends it. Under `MASK` and
+  `PEND` it fails none, and one that had failed with the host-node alone is as it was before. The others live on as they
+  were, with what they await;
+- a parent's disposal (`ParentsEnd`) is no change either: the node keeps the parent's last item until it is at rest, and a
+  second disposal takes nothing from it. Where another parent's failure holds back its run on that item, it keeps it for
+  as long as that failure may end, and runs on it then; once the other parent is disposed of too, it lets go;
 - a write, an emit or a landing of a value equal to the one there is the latest write as any other: it drops what the
   node awaits and leaves it `Ready`. It propagates to nobody, but that readers of the state learn that a wait or a
-  failure is over;
+  failure is over. That holds for an output's first value too, which is compared with what the output holds from `init`
+  or its default;
 - a write to the host-node's own value stops its body, and drops what that value awaits, not what its outputs await;
 - the host-node's own value belongs to its body: a panic, a keyed refresh and a write to it drop what it awaits. A change
   of a parent leaves it, as it does an output's.
@@ -1256,8 +1268,11 @@ A load is its output's own run:
 - one that waits for a load still in its first poll holds its windows until that poll ends: with a value, it starts in
   them; without one, they settle, as its node then awaits an async result;
 - the output shows `Pending` only once that first poll has ended without the value;
-- its code may emit to another output (`Elsewhere`) while its run is the last one, as that run's body would, and what one
-  poll of it does settles in the load's own windows: those of a load it drops there are for that output's readers alone.
+- its code may emit to the host-node's own value or to another output (`Elsewhere`) while the run that handed it over
+  stands, as that run's body would: a newer run, a write to the own value, and a failure of the host-node by its parents
+  or a panic each end that, while what the code gives its own output still lands;
+- what one poll of it does settles in the load's own windows: those of a load it drops there are for that output's readers
+  alone.
 
 A block that emits nothing is a run that ends at once and a load of the host-node (`HandsOver`).
 
@@ -1271,14 +1286,17 @@ Consequences of these rules that no property forbids:
 - a load that never ends holds up its own output: a later load of another run, or of the block a keyed refresh brings,
   waits beside it once it is protected;
 - a replaced block's load that lands stands until something emits that output again, though the new block has read a
-  later input.
+  later input;
+- once the parents or a panic have failed the host-node, the code of that run's loads emits nothing to it or to another
+  output any more, also after the parents recover unchanged, which reruns nothing: an output that only such code gives
+  keeps its older value, or stays `Pending` without a first one, until a later run or a write;
+- a body that gives the host-node its value and awaits before it emits an output leaves nobody `Pending`: the window may
+  settle, and `flush` return, with that output's older value `Ready`.
 
-A step is one lock section, but for a parent's failure: the engine fails the node and its outputs, stops its run and
-settles the window under one scheduling lock, while what the run emits, or a load gives, needs the write lock alone and
-may land in between. So the failure and what follows it are two steps (`ParentsFail`, `ParentsSettle`), with only such
-writes and readers between them. An output with `resilience: NONE` that the run emits there is `Ready` under a failed
-host-node until the run has ended, and then fails again; where that run had released its windows, a window of its own
-tells the readers of that output. There are three simplifications. A reader compares what it reads with what it last
+A step is one lock section. A parent's failure is one as well: the engine stops the node's run before it writes the
+failure, so what the run emits lands before that or not at all. A poll's emits are steps of their own, and an emit of the
+value there to an output that is `Ready` and awaits nothing, which the engine compares without the lock, is one step like
+the others. There are three simplifications. A reader compares what it reads with what it last
 read, where the engine compares stamps; a window is framed in the step that opens it; and a change reaches the node as
 it is made: `Scheduling.tla` checks stamps, framing, the window tree and writer sets, and `FirstPolls.tla` a change that
 arrives after a run took it in. Numbers no longer referred to are used again, so histories that differ in numbers alone
@@ -1299,30 +1317,36 @@ entries its parents' changes open, the records of the run that takes them, and t
 change that a released run had read before it arrived joins the first polls still due, or a run that starts meanwhile, and
 the hand-over of a poll's loads counts as a first poll, so nothing settles between the two.
 
-Left out of all four: a load that lands, or an emit, between the failures of two states of one node, as a parent's
-failure takes them in turn; `reflow`; the error beside the state, and so the "host disposed" of a disposal; what a
-load's code writes to other nodes or emits to the host-node's own value; a node's lifetime and with it the support an
-edge gives ([`Lifetimes.tla`](Lifetimes.tla)); and its runtime's shutdown, which fails what it drops as a panic does. No
-property looks for a `Pending` that passes unshown.
+Left out of all four: a load that lands, or what its code emits, between the failures of two states of one node, as a
+parent's failure takes them in turn; what a run on a disposed parent's last item makes, which starts with that item
+too, and that a child held back is not kept alive for it; a keyed node that becomes a constant as its creator lets go
+of it; `reflow`; the error beside the state, and so the "host disposed" of a disposal; what a load's code writes to
+other nodes; a node's lifetime and with it the support an edge gives ([`Lifetimes.tla`](Lifetimes.tla)); and its
+runtime's shutdown, which fails what it drops as a panic does. No property looks for a `Pending` that passes unshown.
 
 | Property | Holds |
 | --- | --- |
 | `AtRest` | With nothing left to do, every run and load has ended, every window is closed, and each node has the value and the state its latest write leaves it with, or is `Failed` with its host-node. |
 | `Independent` | A run's start, end and panic, a refresh, a write to the host-node, and its failures and disposal leave an output that withstands failures as it was, with its loads. |
 | `FailsWithHost` | An output with `resilience: NONE` fails in the step that its host-node does, and in that of a disposal under `disposed: FAIL`, though the host-node had failed before. |
-| `StaysFailed` | Such an output is failed at rest while the parents of its host-node fail that, whatever a run emitted as they did. |
+| `FailsOnlyWithHost` | No output is failed by a host-node that has not failed itself, as one that waits for a later write of its value has not. |
+| `OutsideGoesOn` | A load brought from outside outlasts the failures and the disposal of the host-node, and its output is not `Ready` before it lands, unless it is written again or disposed. |
+| `RunsOnTheItem` | No run starts once the last item of a disposed parent has gone. |
+| `LastChangeReaches` | At rest without that item, what every run emits is of a run on the last change before the disposal, unless another parent's failure is for good. |
+| `ItemLetGo` | At rest, the node keeps such an item only while a failure that may end holds it back. |
 | `RecoversWithHost` | Such an output that every run emits is not failed once its host-node has come to rest unfailed. |
 | `EqualPropagatesNothing` | A write, an emit or a landing of the value there reaches no reader of it, and one of the state only where it ends a wait or a failure. |
-| `PendingUntilFirst` | An output is never `Ready` without a value. |
+| `PendingUntilFirst` | An output is never `Ready` before something has given it a value, be that equal to what it held. |
 | `HostAwaitsItsBody` | The host-node is `Pending` while a body of it is under way that has not given it its value. |
 | `LatestStands` | What lands is the latest write, or an earlier run's load that the last run has yet to follow with its own, or an item of a load that goes on; what fails a node is its latest write or a failure of the host-node. |
-| `SupersededDiscarded` | Nothing a superseded body emits lands, nor what the code of its loads emits to other outputs from then on, and no output goes back to an older run's value (§7, rule 5). |
+| `SupersededDiscarded` | Nothing a superseded body emits lands, nor what the code of its loads emits to the host-node's own value and to other outputs from then on, or once the parents or a panic have failed the node, and no output goes back to an older run's value (§7, rule 5). |
 | `DroppedGivesNothing` | Nothing the code of a dropped load emits lands, on its own output or another. |
 | `OfOneRun` | At rest, the outputs every run emits hold what the last run emitted, but for one that failed or whose host-node did. |
 | `ItsOwn` | A write, landing or failure changes its own node alone, and a write to an output does not stop the block. |
 | `BlockStops` | A write to a source node's own value stops its block and what that value awaits, as a keyed refresh does. |
 | `DisposedStays` | Nothing lands on a disposed output. |
 | `DisposedAlone` | A disposal disposes of one node: no output goes with its host-node, nor it with one. |
+| `DisposalRerunsNobody` | A disposal tells no reader anything, but that the outputs which fail with the host-node have. |
 | `EachHasATask` | Each load a node awaits has a task, or waits beside one that has: nothing is awaited for ever, whatever became of the run that emitted it. |
 | `PendingHasCause` | A `Pending` node has a load or a run under way for it. |
 | `FirstPollShows` | No node that awaits a load is shown `Pending` before the load's first poll has ended (§7.6). |
@@ -1330,7 +1354,7 @@ property looks for a `Pending` that passes unshown.
 | `InItsOwnWindows` | What a poll of a load does, to its own output and to others, reaches their readers in the load's own windows. |
 | `FlushReturns` | With only loads and suspended bodies to wait for, no window is open. |
 | `ReadersCurrent` | With every window closed, each reader has read the value and the state that stand, but for what is yet to be delivered. |
-| `SettlesWithTheChange` | When a window settles, each output every run emits has the value of a run that read the window's change, is `Pending` for a load whose first poll there has ended, or its host-node says that it is `Pending` or failed: `flush` returns with nothing older than the write (§7.2). |
+| `SettlesWithTheChange` | When a window settles, each output every run emits has the value of a run that read the window's change, is `Pending` for a load whose first poll there has ended, or its host-node says that it is `Pending` or failed, unless its body has given that a value already and awaits before it emits the output: `flush` returns with nothing older than the write (§7.2). |
 | `ReleasedOnce` | No window is released twice; `AtRest` has that each is released. In `FirstPolls`, each child waits in a window for one release by the node, if it owes one, and one by each load it waited for. |
 | `EveryEmitLands` | In `LoadProgress`, each emit a due run makes lands in the end, that run's or a later one's, but for a load that never resolves. |
 | `ChangeIsRun` | In `LoadProgress`, every change of the parents gets its run, though it may wait for the protected one in flight. |
@@ -1351,25 +1375,31 @@ property looks for a `Pending` that passes unshown.
 | `MCLoadsEmit` | A body of two polls that emits a value or a load up to twice, under a change of a parent. | 379 036 |
 | `MCLoadsNested` | Loads whose own code emits a value or hands over another load, and may panic after it, under a change of a parent. | 427 834 |
 | `MCLoadsSuspend` | A body that may suspend before or after it emits a load, under two changes of a parent. | 973 340 |
-| `MCLoadsOwn` | A source node's own load, which may panic as its body may, beside an output that fails with the host-node. | 158 095 |
+| `MCLoadsOwn` | A source node's own load, which may panic as its body may, beside an output that fails with the host-node. | 165 820 |
 | `MCLoadsOwnRuns` | A derived node whose runs give its own value or a load of it, or panic, under two changes of a parent. | 54 328 |
-| `MCLoadsWrite` | A source node whose block loads its own value or its output, under two writes or loads from outside. | 83 081 |
-| `MCLoadsEqual` | A source node whose block gives its output a value or a load, up to twice in two polls, under one write or load from outside, where each value may equal the one there. | 756 277 |
+| `MCLoadsOwnFails` | The loads that two runs hand over for the node's own value, which may fail, with an output that fails with it. | 144 577 |
+| `MCLoadsWrite` | A source node whose block loads its own value or its output, under two writes or loads from outside. | 204 145 |
+| `MCLoadsEqual` | A source node whose block gives its output a value or a load, up to twice in two polls, under one write or load from outside, where each value may equal the one there. | 1 179 066 |
 | `MCLoadsBlock` | A block that emits nothing, whose own value is a load, written, loaded or refreshed meanwhile. | 43 330 |
 | `MCLoadsRefresh` | A keyed refresh while the block's run emits, and its loads, or a write, are on their way. | 447 334 |
 | `MCLoadsRefreshKept` | Keyed refreshes of blocks that may panic, while a load of a replaced one is on its way and the new one may emit nothing. | 286 856 |
 | `MCLoadsFail` | A body and loads that may panic, under a change of a parent. | 39 421 |
-| `MCLoadsWithstand` | An output that withstands the failures of its host-node, its body's panics and its parents' failures alike, under two changes. | 1 401 304 |
-| `MCLoadsFailWithHost` | The same with `resilience: NONE`. | 753 166 |
-| `MCLoadsFailWithHostLater` | The same as a body past its first poll emits a value while a parent of its node fails. | 111 336 |
-| `MCLoadsParents` | A parent that changes, fails the node and recovers while an output with `resilience: NONE`, which every run emits, awaits its load. | 296 515 |
-| `MCLoadsDispose` | One of two loaded outputs disposed of, or the host-node, which one of them fails with. | 4 962 |
-| `MCLoadsDisposeWrite` | A source node disposed of under `disposed: FAIL`, or failed by its body first, whose output with `resilience: NONE` is emitted, written and loaded meanwhile. | 69 690 |
-| `MCLoadsDisposeMask` | The same under `MASK` or `PEND`, where a panic of the body fails that output too. | 77 500 |
+| `MCLoadsWithstand` | An output that withstands the failures of its host-node, its body's panics and its parents' failures alike, under two changes. | 1 354 896 |
+| `MCLoadsFailWithHost` | The same with `resilience: NONE`. | 505 976 |
+| `MCLoadsParents` | A parent that changes, fails the node and recovers while an output with `resilience: NONE`, which every run emits, awaits its load. | 199 226 |
+| `MCLoadsLastItem` | A parent that changes and is then disposed of, while another one fails the node, recovers or is disposed of too. | 665 250 |
+| `MCLoadsDispose` | One of two loaded outputs disposed of, or the host-node, which one of them fails with. | 2 684 |
+| `MCLoadsDisposeWrite` | A source node disposed of under `disposed: FAIL`, or failed by its body first, whose output with `resilience: NONE` is emitted, written and loaded meanwhile. | 71 684 |
+| `MCLoadsDisposeMask` | The same under `MASK` or `PEND`, where the output had a value and a panic of the body fails it too. | 83 440 |
 | `MCLoadsElsewhere` | A load whose own code emits a value or a load to its own output, or to another one. | 79 933 |
 | `MCLoadsElsewhereDrop` | The same under a write or a load from outside, which may drop that load while its code runs. | 40 119 |
 | `MCLoadsElsewhereAgain` | The same where a later poll of the body drops it, as it emits the output once more. | 52 219 |
 | `MCLoadsElsewhereRerun` | The same in a derived node, whose parent changes while that code runs. | 69 148 |
+| `MCLoadsElsewhereFails` | The code of an output's load emits the host-node's own value, whose parents or body may fail it meanwhile. | 717 835 |
+| `MCLoadsElsewhereOwn` | A source node whose own load may fail, while the code of an output's load emits its own value, and with an output that fails with it. | 64 270 |
+| `MCLoadsEqualFails` | An output with `resilience: NONE` whose first value may equal what it holds from `init`, and a parent that fails the node. | 36 861 |
+| `MCLoadsEqualDispose` | A source node disposed of in a poll that gave its output a value that may equal the one there. | 37 381 |
+| `MCLoadsUnstarted` | A load that a block handed over for its output as the node was made, which is written, loaded or disposed of before the block has run. | 262 774 |
 | `MCLoadProgress` | A value, two loads and one that never resolves, under changes that never stop. | 7 380 |
 | `MCLoadProgressTwice` | Two loads a run for one output. | 155 |
 | `MCLoadProgressSuspend` | A body that emits a value and two loads, one of which never resolves, and is then suspended for ever. | 325 |
@@ -1383,8 +1413,8 @@ Undoing each rule (`tla_mutations.py`):
 
 | Undone | Model | Fails |
 | --- | --- | --- |
-| A load asks again whether it is current once it has compared (E1) | `MCLoadsParents` | `ReadersCurrent` |
-| A body's value drops what its output awaits (E2) | `MCLoadsFail` | `LatestStands` |
+| A load asks again whether it is current once it has compared (E1) | `MCLoadsParents` | `PendingUntilFirst` |
+| A body's value drops what its output awaits (E2) | `MCLoadsFail` | `PendingUntilFirst` |
 | A write to an output does not stop the block (E3) | `MCLoadsWrite` | `ItsOwn` |
 | A write to a source node's own value leaves its outputs' loads (E4) | `MCLoadsWrite` | `Independent` |
 | What becomes of the host-node reaches the readers of the outputs that fail with it (E5) | `MCLoadsOwn` | `ReadersCurrent` |
@@ -1399,7 +1429,7 @@ Undoing each rule (`tla_mutations.py`):
 | A disposal drops what the node awaits (E14) | `MCLoadsDispose` | `DisposedStays` |
 | A node whose run a parent's failure stopped, or whose load it dropped, reruns once the parents recover (E15) | `MCLoadsParents` | `RecoversWithHost` |
 | The load of such an output that a parent's failure drops leaves the host-node a run to make (E16) | `MCLoadsParents` | `RecoversWithHost` |
-| An equal write from outside drops what the node awaits (E17) | `MCLoadsWrite` | `LatestStands` |
+| An equal write from outside drops what the node awaits (E17) | `MCLoadsWrite` | `BlockStops` |
 | A landing reaches its output's readers (E18) | `MCLoadsFail` | `InItsOwnWindows` |
 | A run's start keeps what an output awaits (E19) | `MCLoadsWrite` | `Independent` |
 | A parent's failure fails the outputs that do not withstand it (E20) | `MCLoadsParents` | `FailsWithHost` |
@@ -1444,30 +1474,45 @@ Undoing each rule (`tla_mutations.py`):
 | A host-node's disposal leaves the outputs that withstand its failures as they were (E59) | `MCLoadsDispose` | `LatestStands` |
 | An output with a value is Ready while its body awaits (E60) | `MCLoadsFail` | `PendingHasCause` |
 | The loads of a run whose body panicked go on (E61) | `MCLoadProgress` | `EveryEmitLands` |
-| An output is restored once its host-node is failed no more (E62) | `MCLoadsFailWithHost` | `AtRest` |
+| An output is restored once its host-node is failed no more (E62) | `MCLoadsFailWithHost` | `FailsOnlyWithHost` |
 | One that lost a load is not, as its last value is not the latest write (E63) | `MCLoadsFailWithHost` | `AtRest` |
 | A failure of the host-node's own load fails the outputs that do not withstand it (E64) | `MCLoadsOwn` | `FailsWithHost` |
 | The host-node is Pending until its body has decided, though a load of an earlier one lands (E65) | `MCLoadsOwnRuns` | `HostAwaitsItsBody` |
 | What the host-node's own value awaits ends with the block a keyed refresh replaces (E66) | `MCLoadsBlock` | `BlockStops` |
 | A body's panic drops what the host-node's own value awaits (E67) | `MCLoadsOwn` | `EachHasATask` |
 | Under `disposed: FAIL`, a host-node's disposal fails the outputs that do not withstand its failures (E68) | `MCLoadsDisposeWrite` | `FailsWithHost` |
-| A host-node's disposal disposes of no output (E69) | `MCLoadsDispose` | `Independent` |
-| Under `disposed: MASK` or `PEND`, a host-node's disposal ends the failure its outputs share (E70) | `MCLoadsDisposeMask` | `AtRest` |
+| A host-node's disposal disposes of no output (E69) | `MCLoadsDispose` | `ItsOwn` |
+| Under `disposed: MASK` or `PEND`, a host-node's disposal ends the failure its outputs share (E70) | `MCLoadsDisposeMask` | `FailsOnlyWithHost` |
 | What a poll of a load does settles in the load's own windows, not in those of a load it dropped (E71) | `MCLoadsElsewhere` | `InItsOwnWindows` |
 | What it emits to another output reaches that output's readers too (E72) | `MCLoadsElsewhere` | `InItsOwnWindows` |
 | Nothing the code of a dropped load emits to another output lands (E73) | `MCLoadsElsewhereAgain` | `DroppedGivesNothing` |
 | nor what it emits once a write from outside dropped it (E74) | `MCLoadsElsewhereDrop` | `DroppedGivesNothing` |
 | The code of a load emits to other outputs only while its run is the last (E75) | `MCLoadsElsewhereRerun` | `SupersededDiscarded` |
-| What a run emits as a parent fails its node fails with the rest once the run has ended (E76) | `MCLoadsFailWithHost` | `StaysFailed` |
-| and its readers are told, though every window of that run has been released (E77) | `MCLoadsFailWithHostLater` | `ReadersCurrent` |
-| An output that a host-node's disposal would fail is failed by it, not disposed of (E78) | `MCLoadsDisposeMask` | `DisposedAlone` |
+| An output that a host-node's disposal would fail is failed by it, not disposed of (E78) | `MCLoadsDisposeMask` | `ItsOwn` |
 | Under `disposed: FAIL`, a host-node's disposal fails such an output though the host-node had failed before (E79) | `MCLoadsDisposeWrite` | `FailsWithHost` |
 | A node that has yet to run on a change of its parents runs once they fail it no more (E80) | `MCLoadsParents` | `OfOneRun` |
 | A write or an emit of the value there reaches no reader of it (E81) | `MCLoadsEqual` | `EqualPropagatesNothing` |
 | A landing of the value there reaches no reader of it (E82) | `MCLoadsEqual` | `EqualPropagatesNothing` |
 | A poll that ends a wait with the value there tells the readers of the state alone (E83) | `MCLoadsEqual` | `EqualPropagatesNothing` |
 | A write of the value there that ends a wait tells the readers of the state (E84) | `MCLoadsEqual` | `Independent` |
-| The first value of an output equals none (E85) | `MCLoadsEqual` | `PendingUntilFirst` |
+| An emit or a write of what an output holds from `init` or its default is an equal one (E86) | `MCLoadsEqualDispose` | `EqualPropagatesNothing` |
+| It ends the output's wait for a first value all the same (E87) | `MCLoadsEqualFails` | `PendingHasCause` |
+| A parents' failure stops the run before it fails the node (E88) | `MCLoadsFailWithHost` | `HostAwaitsItsBody` |
+| What the code of a load emits once the parents have failed the node is dropped (E89) | `MCLoadsElsewhereFails` | `SupersededDiscarded` |
+| and once its body's panic has (E90) | `MCLoadsElsewhereFails` | `SupersededDiscarded` |
+| The host-node's own value from the code of a load ends the failure its outputs share (E91) | `MCLoadsElsewhereOwn` | `FailsOnlyWithHost` |
+| A load brought from outside goes on though its output fails with its host-node (E92) | `MCLoadsDisposeWrite` | `LatestStands` |
+| An output restored while it awaits such a load is `Pending` (E93) | `MCLoadsDisposeMask` | `OutsideGoesOn` |
+| A host-node whose load failed, but that waits for a later write, has not failed (E94) | `MCLoadsOwnFails` | `FailsOnlyWithHost` |
+| A disposal reruns nobody (E95) | `MCLoadsDispose` | `DisposalRerunsNobody` |
+| What a body emitted in the poll its node is disposed in is delivered (E96) | `MCLoadsEqualDispose` | `ReadersCurrent` |
+| and so is a wait that it ended with the value there (E97) | `MCLoadsEqualDispose` | `ReadersCurrent` |
+| The loads of a block that never ran start as its node is disposed of (E98) | `MCLoadsUnstarted` | `EachHasATask` |
+| and with the run that is left of it once a write has put an end to it (E99) | `MCLoadsUnstarted` | `EachHasATask` |
+| A failure that may end keeps a disposed parent's last item for the run it holds back (E100) | `MCLoadsLastItem` | `LastChangeReaches` |
+| and one that can't end keeps nothing (E101) | `MCLoadsLastItem` | `ItemLetGo` |
+| A second disposal of the parent lets go of nothing (E102) | `MCLoadsLastItem` | `RunsOnTheItem` |
+| The item stays while a run on the last change is due (E103) | `MCLoadsLastItem` | `RunsOnTheItem` |
 
 ## Running
 
@@ -1518,7 +1563,7 @@ states each time. Most of these searches reach 5 to 40 thousand states in under 
 
 The tables' rules are kept as code in [`.github/scripts/tla_mutations.py`](../../.github/scripts/tla_mutations.py)
 (S1–S100 but S9, whose yield is gone, and S56, which went into S42 with `MCPortsTold`, L1–L38 but L24 and L25,
-A1–A7 and E1–E85: 124 of the 151 models have at least one),
+A1–A7 and E1–E103 but E76, E77 and E85, whose rules are gone: 130 of the 157 models have at least one),
 which `extended.yml` runs against their own models; `tla_mutations.py --tier quick` runs each against
 the quick tier. On 2026-12-03 every one of the first 78 failed its own model by the property its row names, and the
 quick tier caught 70. Those include all it caught before the merged steps, and, through `Progress`, the
