@@ -408,7 +408,10 @@ pub(super) fn decide(
             if runs.run_in_flight.is_some() || outlasting {
                 runs.ran_at = Stamp::NONE;
             }
-            settle(node, sched, window, work);
+            // The run it stopped may still be in its first poll, which releases this window with its own (spec §7.2).
+            if !join_run(node, sched, window, work) {
+                settle(node, sched, window, work);
+            }
             return false;
         }
         // Recovered: a change of state, which reruns the node only if it has no last run or a parent changed,

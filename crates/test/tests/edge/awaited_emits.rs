@@ -997,14 +997,17 @@ async fn a_run_stopped_in_the_poll_that_handed_a_load_over_leaves_none_under_way
                 assert!(!panics, "stopped");
             }
         }, { resilience: NONE });
+        let told_of_the_failure = node!(|parent.node.state() as state| *state.get() == State::Failed);
         until(|| loads.started() == [1]).await;
         parent.set(2);
         second.entered().await;
         if disposed {
             lithia::dispose(&host.node);
         } else {
+            // The parent's failure reaches all its children before any runs, so the held run is stopped by then; the
+            // output's readers hear of it as that run's first poll ends (spec §7.2, §7.3).
             parent.load(failing());
-            until(|| shown(&host.slow) == State::Failed).await;
+            until(|| *told_of_the_failure.get()).await;
         }
         second.let_go();
         until(|| loads.have_dropped(&[1, 2])).await;

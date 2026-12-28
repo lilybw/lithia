@@ -2318,6 +2318,14 @@ MUTATIONS: list[Mutation] = [
         "loom", "an_output_emitted_as_a_parent_fails_its_node_tells_its_readers_it_failed",
     ),
     Mutation(
+        "G79", "A window closed at the failure that stops a run still in its first poll, so `flush` returns before that poll "
+        "has ended (spec §7.2, During a run)",
+        "crates/lithia/src/engine/protocol/propagate.rs",
+        "            if !join_run(node, sched, window, work) {\n",
+        "            if true {\n",
+        "edge", "flush_waits_for_a_successor_in_its_first_poll_that_a_parents_failure_stops",
+    ),
+    Mutation(
         "G32", "What a load's own code emits to the node it is for taken for a later write of the body, which drops the "
         "load (spec §3.6)",
         "crates/lithia/src/engine/run/emit.rs",
