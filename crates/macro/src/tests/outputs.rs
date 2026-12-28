@@ -252,12 +252,10 @@ fn a_field_written_as_a_node_call_is_named_by_its_field() {
         expanded("pub x: u32 = node!(5u32), z: u8 = node!(1u8) + 1u8", crate::tests::named_naming).expect("expands");
     let holds = |ty: &str| -> String { format!("__lithia_holds : :: core :: marker :: PhantomData :: < {ty} >") };
     assert!(named.contains(&format!(r#"(5u32 , {{ __lithia_name : ("PosX" , "make@pos.x") , {} }})"#, holds("u32"))));
-    assert!(
-        named.contains(&format!(
-            r#"node ! (1u8) + 1u8 , {{ __lithia_name : ("PosZ" , "make@pos.z") , {} }}"#,
-            holds("u8")
-        ))
-    );
+    assert!(named.contains(&format!(
+        r#"node ! (1u8) + 1u8 , {{ __lithia_name : ("PosZ" , "make@pos.z") , {} , __lithia_field : () }}"#,
+        holds("u8")
+    )));
 }
 
 #[test]
@@ -269,9 +267,11 @@ fn a_typed_fields_value_is_given_the_type_its_field_writes() {
         crate::tests::fixed_naming,
     )
     .expect("expands");
-    let holds = |ty: &str| -> String { format!(", __lithia_holds : :: core :: marker :: PhantomData :: < {ty} > }}") };
-    assert!(built.contains(&format!(r#"__lithia_name : ("NodeL1C1A" , "@L1C1.a") {}"#, holds("String"))), "{built}");
-    assert!(built.contains(&format!(r#"__lithia_name : ("NodeL1C1B" , "@L1C1.b") {}"#, holds("u8"))), "{built}");
+    let field = |ty: &str| -> String {
+        format!(", __lithia_holds : :: core :: marker :: PhantomData :: < {ty} > , __lithia_field : () }}")
+    };
+    assert!(built.contains(&format!(r#"__lithia_name : ("NodeL1C1A" , "@L1C1.a") {}"#, field("String"))), "{built}");
+    assert!(built.contains(&format!(r#"__lithia_name : ("NodeL1C1B" , "@L1C1.b") {}"#, field("u8"))), "{built}");
     assert_eq!(built.matches("__lithia_holds :").count(), 2, "{built}");
     // Its node's value takes it ahead of the probes that read its kind; only an expansion writes the option.
     let input: proc_macro2::TokenStream =

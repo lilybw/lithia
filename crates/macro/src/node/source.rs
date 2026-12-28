@@ -11,7 +11,7 @@ use syn::{Expr, ExprAsync, Ident};
 
 use lithia_parsing::diagnostics;
 use lithia_parsing::hosted::OutputSpec;
-use lithia_parsing::input::{NodeInput, OptionArg};
+use lithia_parsing::input::{HIDDEN_OPTIONS, NodeInput, OptionArg};
 use lithia_parsing::syntax::{YieldScan, body_stmts, never_completes, refuse_yield, ungroup_all, unparen_one};
 
 use super::creation::Creation;
@@ -39,6 +39,7 @@ pub(super) fn expand_async_source(
     outputs: Option<&[OutputSpec]>,
     holds: Option<&Expr>,
     target: &SubGraphTarget,
+    field: Option<&TokenStream>,
 ) -> syn::Result<TokenStream> {
     let lithia: TokenStream = crate::krate::lithia();
     let options: &TokenStream = &chains.creation;
@@ -106,13 +107,19 @@ pub(super) fn expand_async_source(
     // A plain block's future alone says the type of its value.
     let own: Option<TokenStream> = (emits.any || outputs.is_some()).then(|| own_token(None, holds));
     let marks: TokenStream = awaits_tokens(emits.awaits);
+    let made: TokenStream = match field {
+        Some(implicit) => {
+            quote!(#lithia::__private::field_value(&__LITHIA_SITE, __lithia_captured, #init, #runs, #implicit))
+        }
+        None => quote!(#lithia::__private::source(
+            &__LITHIA_SITE, &__lithia_captured, ::core::option::Option::Some(#init), #runs, #options, #decls,
+        )),
+    };
     let call: TokenStream = quote! {
         #own
         #marks
         let __lithia_block = #future;
-        #lithia::__private::source(
-            &__LITHIA_SITE, &__lithia_captured, ::core::option::Option::Some(#init), #runs, #options, #decls,
-        )
+        #made
     };
     let create: TokenStream = quote! {
         #begin
@@ -146,7 +153,7 @@ pub(super) fn expand_source(
     };
     // A node given as the value keeps its own options, so giving it options is refused (spec §3.1); the name and the
     // type a field's node is given by its outer `node!` are none of them.
-    let outer = |option: &OptionArg| -> bool { option.name == "__lithia_name" || option.name == "__lithia_holds" };
+    let outer = |option: &OptionArg| -> bool { HIDDEN_OPTIONS.iter().any(|hidden: &&str| option.name == hidden) };
     let given: TokenStream = if input.options.iter().all(outer) {
         quote!(#lithia::__private::NoOptions)
     } else {
@@ -172,7 +179,13 @@ pub(super) fn expand_source(
     };
     match key {
         None if probe.is_none() => {
-            let plain: TokenStream = source_of(&unparen_one(value).to_token_stream(), options);
+            let value: TokenStream = unparen_one(value).to_token_stream();
+            let plain: TokenStream = match resolved.field() {
+                Some(implicit) => quote!(#lithia::__private::field_value(
+                    &__LITHIA_SITE, #lithia::__private::Captured::default(), #value, (), #implicit,
+                )),
+                None => source_of(&value, options),
+            };
             quote! {{
                 #site
                 #plain
@@ -183,12 +196,16 @@ pub(super) fn expand_source(
                 Some(init) => quote!(#lithia::__private::GivenInit(|| #init)),
                 None => quote!(#lithia::__private::NoInit),
             };
+            let made: TokenStream = match resolved.field() {
+                Some(implicit) => quote!(__lithia_field_value(&__LITHIA_SITE, #implicit)),
+                None => quote!(__lithia_source(&__LITHIA_SITE, #given, #options)),
+            };
             quote! {{
                 #site
                 let __lithia_raw = #value;
                 #holds
                 let __lithia_made = #kind.__lithia_make(__lithia_raw, #init_arg);
-                __lithia_made.__lithia_source(&__LITHIA_SITE, #given, #options)
+                __lithia_made.#made
             }}
         }
         Some(key) => {

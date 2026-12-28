@@ -102,10 +102,9 @@ where
     Key: KeyOption,
 {
     let has_body: bool = Body::HAS_BODY;
-    debug_assert_eq!(
-        <Outputs as OptionalPart<NamedOutputs>>::is_present(),
-        !outputs.is_empty(),
-        "lithia: a host-node has outputs, and no other node does"
+    debug_assert!(
+        <Outputs as OptionalPart<NamedOutputs>>::is_present() || outputs.is_empty(),
+        "lithia: outputs for a node that is no host-node"
     );
     debug_assert!(
         <Inputs as OptionalPart<InputEdges>>::is_present() || deps.is_empty(),

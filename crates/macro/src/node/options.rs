@@ -20,7 +20,7 @@ pub(super) const OPTIONS: &[&str] = &["init", "equals", "no_equals", "key", "bat
 
 /// Undocumented options: `__layer`, for crates built on lithia, and those an outer `node!` alone gives a field's node
 /// (spec §3.2, §4.3).
-const HIDDEN: &[&str] = &["__layer", HIDDEN_OPTIONS[0], HIDDEN_OPTIONS[1], HIDDEN_OPTIONS[2]];
+const HIDDEN: &[&str] = &["__layer", HIDDEN_OPTIONS[0], HIDDEN_OPTIONS[1], HIDDEN_OPTIONS[2], HIDDEN_OPTIONS[3]];
 
 /// Validated options, as token streams ready for the expansion.
 pub(super) struct ResolvedOptions {
@@ -40,6 +40,8 @@ pub(super) struct ResolvedOptions {
     pub(super) naming: Option<Naming>,
     /// The type a typed field writes, as `PhantomData::<T>`, which its value takes where its type is open (spec §3.7).
     pub(super) holds: Option<Expr>,
+    /// Whether the node is a field's value, which its outer node has as an output (spec §3.7).
+    field: bool,
 }
 
 /// What picks the comparator by type, for a node or an output given neither `equals` nor `no_equals` (spec §6.4).
@@ -75,6 +77,7 @@ pub(super) fn resolve_options(input: &NodeInput, form: &Form<'_>) -> syn::Result
     let mut named: Option<syn::Path> = None;
     let mut naming: Option<Naming> = None;
     let mut holds: Option<Expr> = None;
+    let mut field: bool = false;
     let mut implicit: TokenStream = implicit_comparator();
     let mut errors: Option<syn::Error> = None;
     for option in &input.options {
@@ -174,6 +177,7 @@ pub(super) fn resolve_options(input: &NodeInput, form: &Form<'_>) -> syn::Result
                 Expr::Path(path) if path.qself.is_none() => named = Some(path.path.clone()),
                 _ => combine(&mut errors, syn::Error::new_spanned(value, "`__lithia_type` takes a type's path")),
             },
+            "__lithia_field" => field = true,
             "__lithia_holds" => holds = Some(value.clone()),
             "__lithia_name" => match name_and_path(value) {
                 Some(given) => naming = Some(given),
@@ -193,7 +197,7 @@ pub(super) fn resolve_options(input: &NodeInput, form: &Form<'_>) -> syn::Result
     }
     match errors {
         Some(errors) => Err(errors),
-        None => Ok(ResolvedOptions { init, shape, equals, implicit, key, layer, named, naming, holds }),
+        None => Ok(ResolvedOptions { init, shape, equals, implicit, key, layer, named, naming, holds, field }),
     }
 }
 
@@ -216,6 +220,13 @@ fn name_and_path(value: &Expr) -> Option<Naming> {
     match pair.elems.iter().collect::<Vec<&Expr>>().as_slice() {
         [name, path] => Some(Naming { name: text(name)?, path: text(path)?, named: None }),
         _ => None,
+    }
+}
+
+impl ResolvedOptions {
+    /// For a field's value, the comparator picked by its type, the one option it has.
+    pub(super) fn field(&self) -> Option<&TokenStream> {
+        self.field.then_some(&self.implicit)
     }
 }
 

@@ -86,15 +86,6 @@ fn without_places(text: &str) -> String {
     without_numbers_after(&without_numbers_after(text, "two_forms.rs:"), "ByNobodyNode")
 }
 
-/// What still tells the forms apart, as a field is a node of its own where the explicit form has an output of the whole:
-/// the scope and the load of a part are not the whole's, and a part held alone doesn't keep the others.
-const STILL_DIFFER: [&str; 4] = [
-    "y awaited, the whole is settled",
-    "x held alone, dropped",
-    "whole scoped and dropped, x held false, readers of whole and x",
-    "whole scoped and dropped, x held true, readers of whole and x",
-];
-
 /// An effect's count of its runs.
 macro_rules! readers {
     ($whole:ident, $of_whole:ident, $of_x:ident, $of_y:ident, $of_both:ident, $runs:ident) => {
@@ -303,6 +294,22 @@ macro_rules! observed {
             let _: usize = lithia::testing::live_nodes().await;
             seen.note("nothing held, dropped", state());
         }
+        // What a body that writes one part keeps of a reader of another.
+        {
+            let other: SourceHandle<u32> = node!(0);
+            let base: usize = lithia::testing::live_nodes().await;
+            let whole = plain();
+            node!(|other| whole.y.set(*other.get() + 1));
+            node!(|whole.x as part| {
+                let _: u32 = *part.get();
+            });
+            lithia::flush().await;
+            let all: usize = lithia::testing::live_nodes().await - base;
+            drop(whole);
+            seen.note("y written by a body, x read, nodes left", all - (lithia::testing::live_nodes().await - base));
+            drop(other);
+            seen.note("nothing writes, nodes left", lithia::testing::live_nodes().await < base);
+        }
         {
             let gate: Arc<Notify> = Arc::default();
             let whole = awaited(gate.clone());
@@ -426,11 +433,5 @@ async fn the_short_form_and_the_explicit_one_are_told_apart_by_nobody() {
         .zip(&explicit.lines)
         .filter(|(short, explicit): &(&String, &String)| short != explicit)
         .collect();
-    let what: Vec<&str> = told_apart
-        .iter()
-        .map(|(short, _): &(&String, &String)| {
-            short.split_once(": ").map_or(short.as_str(), |(what, _): (&str, &str)| what)
-        })
-        .collect();
-    assert_eq!(what, STILL_DIFFER, "told apart, the short form first: {told_apart:#?}");
+    assert!(told_apart.is_empty(), "told apart, the short form first: {told_apart:#?}");
 }

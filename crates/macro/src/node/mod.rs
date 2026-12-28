@@ -6,7 +6,8 @@
 use crate::captures::CaptureAnalyzer;
 use derived::{expand_derived, param_ident};
 use emitted_pieces::site;
-use hosted::{EmitScan, LowerEmit, OwnValue, bind_run, emitting_block, expand_fields, expand_source_host};
+use fields::expand_fields;
+use hosted::{EmitScan, LowerEmit, OwnValue, bind_run, emitting_block, expand_source_host};
 use keyed::KeyArg;
 use lithia_parsing::diagnostics;
 use lithia_parsing::hosted::{DepPath, HostForm, OutputSpec};
@@ -28,6 +29,7 @@ mod creation;
 mod derived;
 mod emitted_pieces;
 mod emitting;
+mod fields;
 mod hosted;
 mod keyed;
 mod options;
@@ -95,17 +97,14 @@ pub(crate) fn expand(input: NodeInput, name: NameOf, ecosystem: EcosystemAttribu
             }
             expand_source(value, key, &input, &resolved, &site, &chains)
         }
-        (Form::Fields(_), Some(key)) => {
-            return Err(syn::Error::new_spanned(key.span_token(), "`key` does not apply to a node of fields"));
-        }
         (Form::SourceHost(outputs, block), key) => {
             let own: OwnValue<'_> = OwnValue { init: resolved.init.as_ref(), holds: resolved.holds.as_ref() };
             expand_source_host(outputs, block, &site, own, &chains, key, target)?
         }
-        (Form::Fields(fields), None) => expand_fields(fields, &site, &chains, target)?,
+        (Form::Fields(fields), key) => expand_fields(fields, &site, &chains, key, target)?,
         (Form::AsyncSource(block), key) => {
             let holds: Option<&Expr> = resolved.holds.as_ref();
-            expand_async_source(block, &site, &init, &chains, key, outputs, holds, target)?
+            expand_async_source(block, &site, &init, &chains, key, outputs, holds, target, resolved.field())?
         }
         (Form::Derived(closure), key) => {
             let (paths, plain): (&[DepPath], Option<&Vec<String>>) = (&input.paths, input.plain_params.as_ref());

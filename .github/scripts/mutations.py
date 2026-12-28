@@ -1214,7 +1214,7 @@ MUTATIONS: list[Mutation] = [
         "named", "code_generic_over_generated_takes_a_named_sub_graph_and_an_unnamed_one_alike",
     ),
     Mutation(
-        "N17", "A field's sub-graph in an unnamed one not given its outer's node path", "crates/macro/src/node/hosted.rs",
+        "N17", "A field's sub-graph in an unnamed one not given its outer's node path", "crates/macro/src/node/fields.rs",
         "let field_path: String = format!(\"{path}.{field_name}\");",
         "let field_path: String = format!(\"@{field_name}\");",
         "macro", "a_fields_sub_graph_takes_its_outers_name_and_node_path",
@@ -1289,9 +1289,9 @@ MUTATIONS: list[Mutation] = [
     ),
     Mutation(
         "N28", "A named site's field given a reference to a handle keeps the reference, which its type cannot hold",
-        "crates/macro/src/node/hosted.rs",
-        "                        quote_spanned!(span=> #lithia::__private::owned(#made))\n",
-        "                        { let _ = lithia; made }\n",
+        "crates/macro/src/node/fields.rs",
+        "SubGraphTarget::Named { .. } => quote_spanned!(at=> #lithia::__private::owned(#checked)),",
+        "SubGraphTarget::Named { .. } => checked,",
         "compile", "compile_errors",
     ),
     Mutation(
@@ -1446,9 +1446,9 @@ MUTATIONS: list[Mutation] = [
     ),
     Mutation(
         "N50", "A field's own node given no name by its outer `node!`, so its site falls back to its position",
-        "crates/macro/src/node/hosted.rs",
-        "                    Some(with_option(form, quote!(__lithia_name: (#joined, #field_path) #holds)))\n",
-        "                    drop(form);\n                    None\n",
+        "crates/macro/src/node/fields.rs",
+        "                with_option(form, quote!(__lithia_name: (#joined, #field_path) #holds #output))\n",
+        "                with_option(form, quote!(__lithia_site: () #holds #output))\n",
         "macro", "a_fields_sub_graph_takes_its_outers_name_and_node_path",
     ),
     Mutation(
@@ -1563,7 +1563,7 @@ MUTATIONS: list[Mutation] = [
     ),
     Mutation(
         "N67", "A field written as a `node!` built by that call, so a fallback names it as an unbound call",
-        "crates/macro/src/node/hosted.rs",
+        "crates/macro/src/node/fields.rs",
         "field_call(&field.form).map_or_else(",
         "field_call(&field.form).filter(|_: &syn::Macro| false).map_or_else(",
         "macro", "a_field_written_as_a_node_call_is_named_by_its_field",
@@ -1679,9 +1679,9 @@ MUTATIONS: list[Mutation] = [
     Mutation(
         "N82", "A typed field's type not given to its node, so a value of an open type, `z: String = \"z\".into()`, "
         "cannot infer it",
-        "crates/macro/src/node/hosted.rs",
-        "                    Some(with_option(form, quote!(__lithia_name: (#joined, #field_path) #holds)))\n",
-        "                    Some(with_option(form, quote!(__lithia_name: (#joined, #field_path))))\n",
+        "crates/macro/src/node/fields.rs",
+        "                with_option(form, quote!(__lithia_name: (#joined, #field_path) #holds #output))\n",
+        "                { let _ = holds; with_option(form, quote!(__lithia_name: (#joined, #field_path) #output)) }\n",
         "compile", "compile_errors",
     ),
     Mutation(
@@ -3305,6 +3305,13 @@ MUTATIONS: list[Mutation] = [
         "    if !target.is_named() && !target.unit_host() {\n        let mut returned: Expr",
         "    if false && !target.is_named() && !target.unit_host() {\n        let mut returned: Expr",
         "macro", "expansions_match_their_snapshots",
+    ),
+    Mutation(
+        "N130", "A field after a value that reads an earlier field evaluated before it, out of the order written (spec §3.7)",
+        "crates/macro/src/node/fields.rs",
+        "            all_after |= after && !derived;\n",
+        "            all_after |= after && !derived && false;\n",
+        "edge", "fields_are_evaluated_in_the_order_written",
     ),
 ]
 

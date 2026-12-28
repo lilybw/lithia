@@ -113,6 +113,14 @@ pub struct Captured {
     pub(crate) lease: Option<SharedLease>,
 }
 
+impl Captured {
+    /// Adds what `other` captured, whose lease stays with the block that ends it.
+    pub(super) fn join(&mut self, mut other: Captured) {
+        self.write_targets.append(&mut other.write_targets);
+        self.moved.append(&mut other.moved);
+    }
+}
+
 impl Drop for Captured {
     fn drop(&mut self) {
         // Handles moved into the body stop counting only now, after creation registered its edges.

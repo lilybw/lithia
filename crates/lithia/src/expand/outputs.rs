@@ -107,6 +107,15 @@ impl<const N: usize> DeclaredOutputs for [OutputDecl; N] {
     }
 }
 
+/// Those of a node of fields, where a field may turn out to be a node of its own.
+impl DeclaredOutputs for Vec<OutputDecl> {
+    type Part = NamedOutputs;
+
+    fn into_cells(self) -> OutputCells {
+        self.into_iter().map(|decl: OutputDecl| decl.0).collect()
+    }
+}
+
 /// One new value of an `emit { … }`, before it is written; no index for the node's own.
 #[doc(hidden)]
 pub struct Emitted(pub(crate) Option<u32>, pub(crate) AnyValue);

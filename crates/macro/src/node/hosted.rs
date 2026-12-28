@@ -13,11 +13,10 @@ use syn::visit_mut::VisitMut;
 use syn::{Expr, Ident, Type, Visibility};
 
 use lithia_parsing::diagnostics;
-use lithia_parsing::hosted::{FieldSpec, OutputSpec};
-use lithia_parsing::layout::{Role, handle_type, role_of, with_option, with_type};
+use lithia_parsing::hosted::OutputSpec;
 use lithia_parsing::macros::{is_node_macro, node_call_at};
-use lithia_parsing::names::{module_name, nested_name, nested_shown, pascal};
-use lithia_parsing::site::{Inferred, Naming, field_call};
+use lithia_parsing::names::{module_name, nested_name};
+use lithia_parsing::site::Naming;
 use lithia_parsing::syntax::{ExitScan, YieldScan, combine, refuse_yield, regrouped, ungroup_all, unparen_one};
 
 use super::creation::Creation;
@@ -26,7 +25,6 @@ use super::emitting::{node_token, own_token, returned_value_end, start};
 use super::full_path;
 use super::keyed::{KeyArg, detectors};
 use super::options::{OptionChains, implicit_comparator, with_policy};
-use super::source::source_of;
 use super::target::{SubGraphTarget, unit_tail};
 
 /// The internal name of output `index`'s token.
@@ -531,7 +529,12 @@ fn given_init(chroma: &TokenStream, always_emitted: bool, init: &TokenStream, wr
 
 /// The sub-graph of `__lithia_host`, whose sub-nodes `names`, of visibility `vis`, hold `values`: a struct
 /// local to the call, or the named type `types!()` defines (spec §3.7, §4.3).
-fn sub_graph_of(vis: &[&Visibility], names: &[&Ident], values: &[TokenStream], target: &SubGraphTarget) -> TokenStream {
+pub(super) fn sub_graph_of(
+    vis: &[&Visibility],
+    names: &[&Ident],
+    values: &[TokenStream],
+    target: &SubGraphTarget,
+) -> TokenStream {
     let lithia: TokenStream = crate::krate::lithia();
     let (naming, attributes): (&Naming, &TokenStream) = match target {
         SubGraphTarget::Local(naming, attributes) => (naming, attributes),
@@ -732,155 +735,6 @@ pub(super) fn expand_source_host(
         create,
     };
     Ok(creation.expand(key, chains, target))
-}
-
-/// Expands a node of fields: each field `node!(value)` in order, seeing those before it, and a host-node of
-/// `()` holding the node's options (spec §3.7); a nested sub-graph is given its type or its naming (spec §4.3).
-pub(super) fn expand_fields(
-    fields: &[FieldSpec],
-    site: &TokenStream,
-    chains: &OptionChains,
-    target: &SubGraphTarget,
-) -> syn::Result<TokenStream> {
-    let options: &TokenStream = &chains.creation;
-    let mut errors: Option<syn::Error> = None;
-    // The fields written with a named type, `m: other::Size = made`: that type is what the field holds, not a
-    // node's value's (spec §4.3).
-    let held: Vec<String> = match target {
-        SubGraphTarget::Named { fields: Some(inferred), .. } => inferred
-            .iter()
-            .filter(|found: &&Inferred| found.path.len() == 1 && found.named)
-            .map(|found: &Inferred| found.path[0].clone())
-            .collect(),
-        _ => Vec::new(),
-    };
-    let Naming { name: outer, path, .. }: &Naming = target.naming();
-    let lets: Vec<TokenStream> = fields
-        .iter()
-        .map(|field: &FieldSpec| -> TokenStream {
-            let name: &Ident = &field.name;
-            // Each field's node takes its outer's name and node path with its field's: `MakeRectW` and
-            // `make@rect.w`, and a nested named type its type's name, `pos::Size` (spec §4.3).
-            let field_name: String = name.unraw().to_string();
-            let field_path: String = format!("{path}.{field_name}");
-            let joined: String = format!("{outer}{}", pascal(&field_name));
-            let role: Role = role_of(&field.form);
-            let graph: bool = matches!(role, Role::Graph(_));
-            // The value's type a typed field writes, at the field or in its handle's type, is given to its node, whose
-            // value takes it where its own type is open, as `z: String = "z".into()` (spec §3.7).
-            let holds: Option<Type> = match (&field.ty, field.ty.as_ref().and_then(handle_type)) {
-                (Some(_), Some((_, Some(value)))) => Some(value),
-                (Some(ty), None) if !held.contains(&field_name) => Some(ty.clone()),
-                _ => None,
-            }
-            .filter(|ty: &Type| !matches!(ty, Type::Infer(_)));
-            let holds: TokenStream = match holds {
-                Some(ty) => quote!(, __lithia_holds: ::core::marker::PhantomData::<#ty>),
-                None => TokenStream::new(),
-            };
-            let nested: Option<TokenStream> = match (target, role) {
-                (SubGraphTarget::Named { path, .. }, Role::Graph(tokens)) => match nested_path(path, name) {
-                    Ok(nested) => {
-                        let shown: String = nested_shown(outer, &field_name).unwrap_or(joined);
-                        Some(with_option(with_type(tokens, &nested), quote!(__lithia_name: (#shown, #field_path))))
-                    }
-                    Err(why) => {
-                        let message: String =
-                            format!("this sub-graph has no type of its own: {why}; name the field apart");
-                        combine(&mut errors, syn::Error::new_spanned(name, message));
-                        None
-                    }
-                },
-                (_, Role::Graph(tokens)) => Some(with_option(tokens, quote!(__lithia_name: (#joined, #field_path)))),
-                // A field written `x: node!(5u32)` is that `node!`'s input, so the node it makes is named by the
-                // field, as a field's own node is, rather than as a call of the file no `let` binds (spec §4.3).
-                _ => {
-                    let form: TokenStream =
-                        field_call(&field.form).map_or_else(|| field.form.clone(), |call: syn::Macro| call.tokens);
-                    Some(with_option(form, quote!(__lithia_name: (#joined, #field_path) #holds)))
-                }
-            };
-            let form: &TokenStream = nested.as_ref().unwrap_or(&field.form);
-            // A node's own form is pointed at where the field writes it, its `node!` included.
-            let written: &TokenStream = if graph { form } else { &field.form };
-            let at: Span =
-                written.clone().into_iter().next().map_or(name.span(), |tree: proc_macro2::TokenTree| tree.span());
-            // A named type's field owns its handle, so a reference to one is cloned, by its type; an unnamed
-            // sub-graph's struct is generic over its fields' types, and holds a `'static` reference (spec §4.3).
-            let owned = |span: Span, made: TokenStream| -> TokenStream {
-                match target {
-                    SubGraphTarget::Named { .. } => {
-                        let lithia: TokenStream = crate::krate::lithia_at(span);
-                        quote_spanned!(span=> #lithia::__private::owned(#made))
-                    }
-                    SubGraphTarget::Local(..) => made,
-                }
-            };
-            match (&field.ty, field.ty.as_ref().and_then(handle_type)) {
-                // A handle's type written at a field is its node's, and its argument the value's (spec §4.3).
-                (Some(handle), Some((_, Some(value)))) => {
-                    let made: TokenStream = owned(at, {
-                        let lithia: TokenStream = crate::krate::lithia_at(at);
-                        quote_spanned!(at=> #lithia::__private::typed_field::<#value, _>(#lithia::node!(#form)))
-                    });
-                    quote_spanned!(at=> let #name: #handle = #made;)
-                }
-                (Some(handle), Some((_, None))) => {
-                    let made: TokenStream = owned(at, {
-                        let lithia: TokenStream = crate::krate::lithia_at(at);
-                        quote_spanned!(at=> #lithia::node!(#form))
-                    });
-                    quote_spanned!(at=> let #name: #handle = #made;)
-                }
-                (Some(_), None) if held.contains(&name.unraw().to_string()) => {
-                    let made: TokenStream = owned(at, {
-                        let lithia: TokenStream = crate::krate::lithia_at(at);
-                        quote_spanned!(at=> #lithia::node!(#form))
-                    });
-                    quote_spanned!(at=> let #name = #made;)
-                }
-                // A typed field's node holds its type, whatever node its form makes; a mismatch points at its value.
-                (Some(ty), None) => {
-                    let made: TokenStream = owned(at, {
-                        let lithia: TokenStream = crate::krate::lithia_at(at);
-                        quote_spanned!(at=> #lithia::__private::typed_field::<#ty, _>(#lithia::node!(#form)))
-                    });
-                    quote_spanned!(at=> let #name = #made;)
-                }
-                (None, _) => {
-                    let made: TokenStream = owned(name.span(), {
-                        let lithia: TokenStream = crate::krate::lithia_at(name.span());
-                        quote_spanned!(name.span()=> #lithia::node!(#form))
-                    });
-                    quote_spanned!(name.span()=> let #name = #made;)
-                }
-            }
-        })
-        .collect();
-    let vis: Vec<&Visibility> = fields.iter().map(|field: &FieldSpec| &field.vis).collect();
-    let names: Vec<&Ident> = fields.iter().map(|field: &FieldSpec| &field.name).collect();
-    // Each value is its field's binding, placed at the field's form, where rustc points at a mismatch.
-    let values: Vec<TokenStream> = fields
-        .iter()
-        .map(|field: &FieldSpec| -> TokenStream {
-            let mut value: Ident = field.name.clone();
-            if let Some(first) = field.form.clone().into_iter().next() {
-                value.set_span(field.name.span().located_at(first.span()));
-            }
-            quote!(#value)
-        })
-        .collect();
-    if let Some(errors) = errors {
-        return Err(errors);
-    }
-    let sub_graph: TokenStream = sub_graph_of(&vis, &names, &values, target);
-    let host: TokenStream = source_of(&quote!(()), options);
-    Ok(quote! {{
-        #site
-        #(#lets)*
-        let __lithia_host = #host;
-        #sub_graph
-    }})
 }
 
 /// The path of the type nested in the named type at `outer` for its field `field`: the type's module,

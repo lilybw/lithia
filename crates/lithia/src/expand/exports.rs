@@ -31,6 +31,9 @@ pub use crate::expand::emitting::{
     ReturnedValueViaAnotherType, ReturnedValueViaItem, ReturnedValueViaNothing, ReturnsNothing, block_returned,
 };
 pub use crate::expand::entry::{HasTestUtil, MethodResolutionStartPaused, entry, entry_test};
+pub use crate::expand::fields::{
+    FieldAsOutput, FieldOutputs, FieldValue, IsOutput, field_value, is_output, source_of_fields,
+};
 pub use crate::expand::hosts::{derived_out, source_out};
 pub use crate::expand::keyed::{
     DetectTarget, DetectViaArc, DetectViaEq, DetectViaHandle, DetectViaOpaque, KeyArg, KeyLookupArg,

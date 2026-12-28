@@ -1,5 +1,34 @@
-error: `key` does not apply to a node of fields
- --> tests/compile_errors/keys/key_with_fields.rs:8:50
+error: `key` keeps a node together with its outputs, and the field `double`, which reads an earlier field, is a node of its own; give that node its own `key`, or make it beside this one
+ --> tests/compile_errors/keys/key_with_fields.rs:8:68
   |
-8 |     let _fields = node!(w: 2u32, h: 3u32, { key: 3 });
-  |                                                  ^
+8 |     let _derived = node!(w: 2u32, double: |w| *w.get() * 2, { key: 3 });
+  |                                                                    ^
+
+error: `key` keeps a node together with its outputs, and the field `h` is a node of its own; give that node its own `key`, or make it beside this one
+ --> tests/compile_errors/keys/key_with_fields.rs:9:58
+  |
+9 |     let _written = node!(w: 2u32, h: node!(3u32), { key: 3 });
+  |                                                          ^
+
+error: `key` keeps a node together with its outputs, and the field `h`, which reads an earlier field, is a node of its own; give that node its own `key`, or make it beside this one
+  --> tests/compile_errors/keys/key_with_fields.rs:10:57
+   |
+10 |     let _reads = node!(w: 2u32, h: *w.get() + 1, { key: 3 });
+   |                                                         ^
+
+error[E0277]: `key` keeps a node together with its outputs, and this field's value is a node of its own
+  --> tests/compile_errors/keys/key_with_fields.rs:12:24
+   |
+12 |     let _by_its_type = node!(w: 2u32, h: made, { key: 3 });
+   |                        ^^^^^^^^^^^^^^^^^^----^^^^^^^^^^^^^
+   |                        |                 |
+   |                        |                 required by a bound introduced by this call
+   |                        this value is a node
+   |
+   = help: the trait `lithia::__private::IsOutput<_>` is not implemented for `lithia::__private::ExistingNodeSource<SourceHandle<u32>>`
+   = note: give that node its own `key`, or keep it beside this one
+note: required by a bound in `lithia::__private::is_output`
+  --> $WORKSPACE/crates/lithia/src/expand/fields.rs
+   |
+   | pub fn is_output<T, Field: IsOutput<T>>(_field: &Field, _out: OutputIndex<T>) {}
+   |                            ^^^^^^^^^^^ required by this bound in `is_output`

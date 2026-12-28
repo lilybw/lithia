@@ -1,0 +1,164 @@
+// SPDX-FileCopyrightText: 2026 lithia Authors
+// SPDX-License-Identifier: MPL-2.0
+
+//! Which fields of `node!(x: …, y: …)` are outputs of one node and which are nodes beside them, and the order they are
+//! evaluated in (spec §3.7).
+
+use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::{Arc, Mutex};
+
+use lithia::{DerivedHandle, Metadata, SourceHandle, State, node};
+use tokio::sync::Notify;
+
+/// The names given, in order.
+type Order = Arc<Mutex<Vec<&'static str>>>;
+
+/// Two sources of one node.
+type TwoSources = (SourceHandle<u32>, SourceHandle<u32>);
+
+/// Notes that `name` was evaluated, and gives `value`.
+fn noted<T>(order: &Order, name: &'static str, value: T) -> T {
+    order.lock().unwrap().push(name);
+    value
+}
+
+/// `value` once `gate` lets it through.
+async fn once(gate: Arc<Notify>, value: u32) -> u32 {
+    gate.notified().await;
+    value
+}
+
+/// How many nodes `make` adds, kept until counted.
+async fn nodes_of<Made>(make: impl FnOnce() -> Made) -> usize {
+    let base: usize = lithia::testing::live_nodes().await;
+    let made: Made = make();
+    let nodes: usize = lithia::testing::live_nodes().await - base;
+    drop(made);
+    nodes
+}
+
+#[lithia::test]
+async fn values_and_futures_are_outputs_of_one_node_and_other_fields_are_nodes_beside_it() {
+    let one: usize = nodes_of(|| node!((x, y) { emit { x: 1u32, y: 2u32 } })).await;
+    let gate: Arc<Notify> = Arc::new(Notify::new());
+    assert_eq!(nodes_of(|| node!(x: 1u32, y: 2u32)).await, one);
+    assert_eq!(nodes_of(|| node!(x: 1u32, y: once(gate.clone(), 2), z: async { 3u32 })).await, one);
+    assert_eq!(nodes_of(|| node!(x: 1u32, y: node!(2u32))).await, one + 1);
+    assert_eq!(nodes_of(|| node!(x: 1u32, double: |x| *x.get() * 2)).await, one + 1);
+    assert_eq!(nodes_of(|| node!(x: 1u32, inner: node!(a: 1u32, b: 2u32))).await, one + 1);
+    // A value that turns out to be a node is that node.
+    let beside: SourceHandle<u32> = node!(5);
+    let same: SourceHandle<u32> = beside.clone();
+    assert_eq!(nodes_of(|| node!(x: 1u32, y: same)).await, one);
+    let kept = node!(x: 1u32, y: beside.clone());
+    beside.set(6);
+    assert_eq!((*kept.x.get(), *kept.y.get()), (1, 6));
+}
+
+#[lithia::test]
+async fn fields_are_evaluated_in_the_order_written() {
+    let order: Order = Order::default();
+    let at: Order = order.clone();
+    let made = node!(
+        a: noted(&at, "a", 1u32),
+        b: node!(noted(&at, "b", 2u32)),
+        c: node!(d: noted(&at, "c.d", 3u32)),
+        e: noted(&at, "e", 5u32),
+        f: noted(&at, "f", *a.get() + 10),
+        g: noted(&at, "g", 7u32),
+    );
+    assert_eq!(*order.lock().unwrap(), ["a", "b", "c.d", "e", "f", "g"]);
+    assert_eq!((*made.a.get(), *made.b.get(), *made.c.d.get(), *made.e.get()), (1, 2, 3, 5));
+    assert_eq!((*made.f.get(), *made.g.get()), (11, 7));
+}
+
+/// A value reads an earlier field where it is written, in a macro's text too, once.
+#[lithia::test]
+async fn a_value_may_read_an_earlier_field() {
+    #[expect(non_snake_case, reason = "a name written like a constant's is a field's like any other")]
+    let made = node!(
+        x: 1u32,
+        shown: format!("{}", *x.get() + 1),
+        inline: { let now: u32 = *x.get(); format!("{now}") },
+        Upper: 4u32,
+        next: *Upper.get() + 1,
+        same: x.clone(),
+    );
+    assert_eq!((made.shown.get().as_str(), made.inline.get().as_str(), *made.next.get()), ("2", "1", 5));
+    made.x.set(9);
+    lithia::flush().await;
+    assert_eq!((made.shown.get().as_str(), *made.same.get()), ("2", 9), "a value is computed once");
+}
+
+/// A field written as a `node!` is a node of its own, with its own options, beside the outputs.
+#[lithia::test]
+async fn a_field_keeps_its_own_options() {
+    let gate: Arc<Notify> = Arc::new(Notify::new());
+    let made = node!(
+        x: node!(1u32, { no_equals }),
+        y: 1u32,
+        z: node!(once(gate.clone(), 8), { init: 3 }),
+    );
+    let runs: Arc<AtomicU32> = Arc::new(AtomicU32::new(0));
+    let (x, y): TwoSources = (made.x.clone(), made.y.clone());
+    let seen: Arc<AtomicU32> = runs.clone();
+    let _of_x: DerivedHandle<()> = node!(|x| {
+        let _ = x.get();
+        seen.fetch_add(1, Ordering::SeqCst);
+    });
+    let seen: Arc<AtomicU32> = runs.clone();
+    let _of_y: DerivedHandle<()> = node!(|y| {
+        let _ = y.get();
+        seen.fetch_add(100, Ordering::SeqCst);
+    });
+    lithia::flush().await;
+    assert_eq!((runs.load(Ordering::SeqCst), *made.z.get(), *made.z.state().get()), (101, 3, State::Pending));
+    made.x.set(1);
+    made.y.set(1);
+    lithia::flush().await;
+    assert_eq!(runs.load(Ordering::SeqCst), 102, "x takes every write, y a changed one alone");
+    gate.notify_one();
+    lithia::testing::settled(&made.z).await;
+    assert_eq!(*made.z.get(), 8);
+}
+
+#[lithia::test]
+async fn each_field_is_shown_where_its_value_is_written() {
+    let made = node!(
+        x: 1u32,
+        y: 2u32,
+    );
+    let (x, y): (String, String) = (format!("{:?}", made.x), format!("{:?}", made.y));
+    let line = |shown: &str| -> u32 {
+        let after: &str = shown.split_once("fields_as_outputs.rs:").expect("names the file").1;
+        after.chars().take_while(char::is_ascii_digit).collect::<String>().parse().expect("a line")
+    };
+    assert_eq!(line(&y), line(&x) + 1, "{x} and {y}");
+}
+
+/// `key` keeps the node with all its outputs, written with fields as with a block (spec §4.7).
+#[lithia::test]
+async fn a_keyed_node_of_fields_is_found_again_and_refreshed_as_the_explicit_form_is() {
+    let picked: SourceHandle<u32> = node!(1);
+    let rerun: SourceHandle<u32> = node!(0);
+    let made: DerivedHandle<Option<(TwoSources, TwoSources)>> = node!(|picked, rerun| {
+        let _ = rerun.get();
+        let from: u32 = *picked.get();
+        let short = node!(low: from, double: from * 2, { key: 0u8 });
+        let explicit = node!((low, double) { emit { low: from, double: from * 2 } }, { key: 0u8 });
+        Some(((short.low.clone(), short.double.clone()), (explicit.low.clone(), explicit.double.clone())))
+    });
+    lithia::flush().await;
+    let (short, explicit): (TwoSources, TwoSources) = (*made.get()).clone().expect("made");
+    let read = |(low, double): &TwoSources| -> (u32, u32) { (*low.get(), *double.get()) };
+    assert_eq!((read(&short), read(&explicit)), ((1, 2), (1, 2)));
+    for (low, _) in [&short, &explicit] {
+        low.set(5);
+    }
+    rerun.set(1);
+    lithia::flush().await;
+    assert_eq!((read(&short), read(&explicit)), ((5, 2), (5, 2)), "the same captures write nothing");
+    picked.set(20);
+    lithia::flush().await;
+    assert_eq!((read(&short), read(&explicit)), ((20, 40), (20, 40)), "a refresh writes what is emitted");
+}

@@ -79,8 +79,7 @@ impl<F: Future<Output: NodeValue> + Send + 'static> SourceBlock<F::Output> for A
         self,
         given: GivenSource<'_, F::Output, Key>,
     ) -> SourceHandle<F::Output> {
-        let value: F = self.0;
-        let value: ValueOnceThere = leased(given.captured, async move { Some(Arc::new(value.await) as AnyValue) });
+        let value: ValueOnceThere = leased_value(given.captured, self.0);
         let load: UnstartedLoad = UnstartedLoad::of_a_new_node(given.site, value);
         let code: BlockCode<F::Output> = BlockCode::HandsOver(vec![load]);
         let lease: Option<SharedLease> = given.captured.lease.clone();
@@ -106,6 +105,14 @@ where
         let lease: Option<SharedLease> = given.captured.lease.clone();
         given.fed_by::<chroma::Async, Outputs, AsyncBlock<K>>(CurrentBlock::brought(BlockCode::Async(block), lease))
     }
+}
+
+/// What `value` gives, as its load awaits it; it ends the lease of the handles it took over once it drops (spec §4.2).
+pub(super) fn leased_value<T: NodeValue>(
+    captured: &Captured,
+    value: impl Future<Output = T> + Send + 'static,
+) -> ValueOnceThere {
+    leased(captured, async move { Some(Arc::new(value.await) as AnyValue) })
 }
 
 /// `block`, which ends the lease of the handles it took over once it drops (spec §4.2).
