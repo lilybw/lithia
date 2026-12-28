@@ -81,8 +81,7 @@ None.
   children of a node that `decide` settles at once, and `settle`'s fold of a release into an owed entry's frames;
   `start_run`'s tests of a creator standing over its child and of an orphaned one (creator gating), `after_poll`'s
   and `end_run`'s and `abandon`'s tests of the run a slot still holds, `end_unsuperseded`'s release count, and
-  `drain_end`'s `releasing` flag, which differ only while another thread's run ends; `dispose_unchecked`'s
-  partition of children linked while a parent is disposed, which they find the parent closed for anyway;
+  `drain_end`'s `releasing` flag, which differ only while another thread's run ends;
   `SharedKey::drop` and `CapturedComparisonInputs::release`, which hand a key's copies to the drop gather, and `Detached::release`,
   whose chain frees without recursion at any depth a test builds; `link`'s `standing` for a child whose creator is
   let go of, `AfterUnlock::resume`, `keep_lineage` above, `publish` below, and the `open` of the

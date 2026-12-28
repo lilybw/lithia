@@ -7,7 +7,7 @@
 use std::sync::Arc;
 
 use crate::access::sub_nodes::SubNode;
-use crate::engine::graph::ids::Stamp;
+use crate::engine::graph::ids::{NodeId, Stamp};
 use crate::engine::graph::load::DroppedLoads;
 use crate::engine::graph::node::{AnyNode, NodeRef};
 use crate::engine::graph::outputs::AnyOutput;
@@ -50,6 +50,13 @@ impl dyn AnyNode {
         self.edges()
             .iter()
             .any(|edge: &Edge| edge.parent == parent.identity().id && !parent.sub_node_is_disposed(edge.sub_node))
+    }
+
+    /// The identity of the output at `output`, or the node's (spec §5.1).
+    pub(crate) fn id_of(&self, output: Option<u32>) -> NodeId {
+        output
+            .and_then(|index: u32| self.outputs().get(index as usize))
+            .map_or(self.identity().id, |cell: &Arc<dyn AnyOutput>| cell.id())
     }
 
     /// The site of the output at `output`, or the node's (spec §4.3).

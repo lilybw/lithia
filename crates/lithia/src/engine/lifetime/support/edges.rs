@@ -279,6 +279,10 @@ pub(crate) fn release_generation(members: Vec<NodeRef>) {
     for member in members {
         let _: Option<WeakNodeRef> = member.lifetime().hold_in(None);
         crate::engine::lifetime::op::defer_resume(&member);
+        // A keyed one may be a constant now that nothing refreshes it.
+        if member.keyed().is_some() {
+            crate::engine::lifetime::last_item::come_to_rest(&member);
+        }
         if lost_creator(member.lifetime()) {
             settle_later(member, true);
         }

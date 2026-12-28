@@ -18,6 +18,7 @@ mod inferred_async;
 mod interop;
 mod keyed;
 mod keyed_outputs;
+mod last_item;
 mod lifetime;
 mod loads;
 mod loads_of_a_node_let_go_of;

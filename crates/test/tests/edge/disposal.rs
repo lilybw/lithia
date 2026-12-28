@@ -14,16 +14,16 @@ use tokio::sync::Notify;
 use super::drops::Flags;
 
 /// Where a body leaves the node it made.
-type Made = Arc<Mutex<Option<DerivedHandle<u32>>>>;
+pub(super) type Made = Arc<Mutex<Option<DerivedHandle<u32>>>>;
 
 /// What a body calls to dispose of its own node, once it is there.
 type Ends = Arc<Mutex<Option<Box<dyn FnOnce() + Send>>>>;
 
-fn count(runs: &AtomicU32) -> u32 {
+pub(super) fn count(runs: &AtomicU32) -> u32 {
     runs.load(Ordering::SeqCst)
 }
 
-fn state_of(node: &impl Metadata) -> State {
+pub(super) fn state_of(node: &impl Metadata) -> State {
     *node.state().get()
 }
 
@@ -32,7 +32,7 @@ fn message_of(node: &impl Metadata) -> Option<String> {
 }
 
 /// A counter, and the clone a body moves in.
-fn counter() -> (Arc<AtomicU32>, Arc<AtomicU32>) {
+pub(super) fn counter() -> (Arc<AtomicU32>, Arc<AtomicU32>) {
     let runs: Arc<AtomicU32> = Arc::default();
     (runs.clone(), runs)
 }

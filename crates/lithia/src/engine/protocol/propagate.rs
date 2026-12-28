@@ -19,6 +19,8 @@ use crate::engine::graph::scheduling::{RunSchedule, SchedulingLockGuard, Schedul
 use crate::engine::graph::sets::WriterSet;
 use crate::engine::graph::sub_nodes::{SubNodesChanged, change_for};
 use crate::engine::graph::visible_state::{VisibleState, phase};
+use crate::engine::lifetime::constant::changes_no_more;
+use crate::engine::lifetime::last_item;
 use crate::engine::protocol::after_unlock::{AfterUnlock, Release, drain, moved_on};
 use crate::engine::sync::MutexGuard;
 use crate::{Failure, Site, State};
@@ -257,15 +259,9 @@ pub(super) fn parent_failures(node: &NodeRef, resilience: Resilience) -> Option<
         Fails::WhenAll => true,
     };
     let parents: MutexGuard<'_, Option<Parents>> = node.lock_parents()?;
-    let list: &Parents = parents.as_ref()?;
+    let read: PartsRead<'_> = parts_read(node, parents.as_ref()?);
     let mut causes: Causes = Vec::new();
-    // Each node it reads is a parent, an output as any other (spec §3.7 rule 7).
-    let mut read: smallvec::SmallVec<[(NodeId, Option<u32>); 4]> =
-        node.edges().iter().map(|edge: &Edge| (edge.parent, edge.sub_node.output())).collect();
-    read.sort_unstable();
-    read.dedup();
-    let of = |id: NodeId| list.iter().find(|parent: &&NodeRef| parent.identity().id == id);
-    for (parent, output) in read.iter().filter_map(|(id, output): &(NodeId, Option<u32>)| Some((of(*id)?, *output))) {
+    for (parent, output) in read.iter().copied() {
         let visible: &VisibleState = parent.visible_state_of(output);
         match visible.state() {
             // Stabilized only under `disposed: FAIL`. The failure it contributes already is kept, so a failure that
@@ -279,6 +275,41 @@ pub(super) fn parent_failures(node: &NodeRef, resilience: Resilience) -> Option<
     }
     let holds: bool = !causes.is_empty() && (!all || causes.len() == read.len());
     holds.then_some(causes)
+}
+
+/// Whether the parents that fail `node` for good, which can't change any more, would not fail it by themselves: the
+/// others may still recover, and `node` with them (spec §9.2, §10.5).
+pub(crate) fn may_recover(node: &NodeRef) -> bool {
+    let parents: MutexGuard<'_, Option<Parents>> = match node.lock_parents() {
+        Some(parents) => parents,
+        None => return false,
+    };
+    let Some(list) = parents.as_ref() else {
+        return false;
+    };
+    let fails_for_good = |(parent, output): &(&NodeRef, Option<u32>)| {
+        matches!(parent.visible_state_of(*output).state(), State::Ghost | State::Failed)
+            && changes_no_more(parent, *output)
+    };
+    let read: PartsRead<'_> = parts_read(node, list);
+    match node.identity().shape.resilience.0 {
+        Fails::Never => true,
+        Fails::WhenAny => !read.iter().any(fails_for_good),
+        Fails::WhenAll => !read.iter().all(fails_for_good),
+    }
+}
+
+/// The nodes a child reads, by their host-node where one is an output.
+type PartsRead<'a> = smallvec::SmallVec<[(&'a NodeRef, Option<u32>); 4]>;
+
+/// Each node that `node`, of the parents `list`, reads, once: an output is a parent as any other (spec §3.7 rule 7).
+fn parts_read<'a>(node: &NodeRef, list: &'a Parents) -> PartsRead<'a> {
+    let mut read: smallvec::SmallVec<[(NodeId, Option<u32>); 4]> =
+        node.edges().iter().map(|edge: &Edge| (edge.parent, edge.sub_node.output())).collect();
+    read.sort_unstable();
+    read.dedup();
+    let of = |id: NodeId| list.iter().find(|parent: &&NodeRef| parent.identity().id == id);
+    read.into_iter().filter_map(|(id, output): (NodeId, Option<u32>)| Some((of(id)?, output))).collect()
 }
 
 /// The failure a ghost parent created at `site` contributes to `node`: the one its error names already, if
@@ -300,16 +331,8 @@ pub(super) fn parents_changed_since(node: &NodeRef, ran_at: Stamp) -> bool {
     let Some(parents) = node.lock_parents() else {
         return false;
     };
-    let edges: &[Edge] = node.edges();
     parents.as_ref().is_some_and(|list: &Parents| {
-        list.iter().any(|parent: &NodeRef| {
-            edges
-                .iter()
-                .filter(|edge: &&Edge| edge.parent == parent.identity().id)
-                // Its disposal changed the state it shows, which is no change to run on.
-                .filter(|edge: &&Edge| edge.sub_node.is_a_value() || !parent.sub_node_is_disposed(edge.sub_node))
-                .any(|edge: &Edge| parent.sub_node_stamp(edge.sub_node) > ran_at)
-        })
+        list.iter().any(|parent: &NodeRef| last_item::newest_change_from(node.as_node(), parent) > ran_at)
     })
 }
 

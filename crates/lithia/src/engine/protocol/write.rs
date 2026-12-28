@@ -273,7 +273,7 @@ impl<K: NodeValue> ValueLocation<K> {
         if self.visible_state().is_ghost() {
             if self.disposed_option() == disposed::FAIL {
                 // A child still runs on the last change before the disposal, wherever its body reads it.
-                let kept: bool = last_item::is_kept_here(self.id(), self.output_index());
+                let kept: bool = last_item::is_kept_here(self.id());
                 return if kept { Ok(()) } else { Err(DisposedError) };
             }
             diag::ghost_read(self.site(), self.disposed_option());

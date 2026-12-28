@@ -81,20 +81,16 @@ fn every_parent_changes_no_more(node: &NodeRef) -> bool {
         node.edges()
             .iter()
             .filter(|edge: &&Edge| edge.parent == parent.identity().id)
-            .all(|edge: &Edge| changes_no_more(parent, edge))
-            && !last_item::owes_itself(
-                &node.scheduling().lock(),
-                last_item::newest_change_from(node.as_node(), parent, |output: Option<u32>| {
-                    !parent.visible_state_of(output).is_ghost()
-                }),
-            )
+            .all(|edge: &Edge| changes_no_more(parent, edge.sub_node.output()))
+            && !last_item::owes_itself(&node.scheduling().lock(), last_item::newest_change_from(node.as_node(), parent))
     };
     !parents.is_empty() && parents.iter().all(changes_no_more)
 }
 
-/// Whether what `edge` reads of `parent` changes no more: an output of a constant can still be written.
-pub(crate) fn changes_no_more(parent: &NodeRef, edge: &Edge) -> bool {
-    parent.sub_node_is_disposed(edge.sub_node) || (parent.is_constant() && parent.output_of(edge.sub_node).is_none())
+/// Whether `node`, or its output at `output`, changes no more: an output of a constant can still be written.
+pub(crate) fn changes_no_more(node: &NodeRef, output: Option<u32>) -> bool {
+    let is_an_output: bool = output.is_some_and(|index: u32| (index as usize) < node.outputs().len());
+    node.visible_state_of(output).is_ghost() || (node.is_constant() && !is_an_output)
 }
 
 /// Whether its creator may still refresh it with new captures: a keyed node it holds (spec §10.1, Keyed nodes).

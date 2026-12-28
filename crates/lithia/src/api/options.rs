@@ -92,7 +92,7 @@ policy! {
     mod disposed;
     /// What a disposed node shows; one of the constants beside it.
     struct Disposed(Ghost) default FAIL;
-    /// `get` panics, children see a failed parent, and the value is dropped at disposal. The default.
+    /// `get` panics and children see a failed parent; the value drops once the last child has run on it. The default.
     const FAIL = Fail;
     /// `get` returns the last value, and children see a ready parent, frozen.
     const MASK = Mask;

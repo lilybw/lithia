@@ -8,7 +8,10 @@ use std::collections::BTreeSet;
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
 
+use smallvec::SmallVec;
+
 use crate::api::options::disposed;
+use crate::engine::context;
 use crate::engine::graph::ids::{NodeId, Stamp};
 use crate::engine::graph::node::{AnyNode, NodeRef};
 use crate::engine::graph::parts::Edge;
@@ -17,26 +20,39 @@ use crate::engine::graph::visible_state::VisibleState;
 use crate::engine::lifetime::constant;
 use crate::engine::lifetime::op::{self, Operation};
 use crate::engine::lifetime::support::{self, flags};
+use crate::engine::protocol::propagate;
+use crate::engine::run::control::RunControl;
+use crate::engine::sync::AtomicBool;
 
-/// The last value of a disposed node or output. Under `disposed: FAIL` it goes with the last child that keeps it.
+/// The last value of a node or output a disposal closes. Under `disposed: FAIL` it goes with the last child that keeps it.
 pub(crate) struct LastItem {
     node: NodeRef,
     output: Option<u32>,
+    /// Whether its disposal closed the node: that of one which came second is no item, and lets go of nothing.
+    closed: AtomicBool,
 }
 
 impl LastItem {
     pub(crate) fn of(node: &NodeRef, output: Option<u32>) -> Arc<LastItem> {
-        Arc::new(LastItem { node: node.clone(), output })
+        Arc::new(LastItem { node: node.clone(), output, closed: AtomicBool::new(false) })
     }
 
-    /// Whether it is the last value of the node `node`, or of its output at `output`.
-    fn is_of(&self, node: NodeId, output: Option<u32>) -> bool {
-        self.node.identity().id == node && self.output == output
+    /// Its disposal closes the node or output, whose locks the caller holds, before that shows it.
+    pub(super) fn close(&self) {
+        self.closed.store(true, Ordering::SeqCst);
+    }
+
+    /// Whether it is the last value of the node or output `id`.
+    fn is_of(&self, id: NodeId) -> bool {
+        self.closed.load(Ordering::SeqCst) && self.node.id_of(self.output) == id
     }
 }
 
 impl Drop for LastItem {
     fn drop(&mut self) {
+        if !self.closed.load(Ordering::SeqCst) {
+            return;
+        }
         match self.output.and_then(|index: u32| self.node.outputs().get(index as usize)) {
             Some(output) if output.disposed() == disposed::FAIL => {
                 output.release_value(self.node.identity().runtime());
@@ -47,21 +63,25 @@ impl Drop for LastItem {
     }
 }
 
+/// Last items, each with its stamp.
+type LastItems = SmallVec<[(Arc<LastItem>, Stamp); 1]>;
+
 /// What a node keeps for the parents it lost, disposed of or constant, until it comes to rest (spec §10.5).
 #[derive(Default)]
 pub(crate) struct LostParents {
     /// The last item of each parent disposed of that it has yet to run on or is running on, and that item's stamp.
-    last_items: Vec<(Arc<LastItem>, Stamp)>,
-    /// Anchors that keep it for a change still to come: one for each last item, and those a parent coming to rest handed on.
+    last_items: LastItems,
+    /// Anchors that keep it for a change still to come: one for each last item but those a failure holds it back from, and
+    /// those a parent coming to rest handed on.
     anchors: usize,
     /// Disposals of parents that a batch has yet to deliver to it.
     undelivered: usize,
 }
 
 impl LostParents {
-    /// Whether the last value of `node`, or of its output at `output`, is among what it keeps.
-    fn keeps(&self, node: NodeId, output: Option<u32>) -> bool {
-        self.last_items.iter().any(|(item, _): &(Arc<LastItem>, Stamp)| item.is_of(node, output))
+    /// The last value of the node or output `id`, if it is among what it keeps.
+    fn kept(&self, id: NodeId) -> Option<&(Arc<LastItem>, Stamp)> {
+        self.last_items.iter().find(|(item, _): &&(Arc<LastItem>, Stamp)| item.is_of(id))
     }
 
     /// Takes `item` out, and the anchor kept with it.
@@ -71,7 +91,7 @@ impl LostParents {
             return LostParents::default();
         };
         self.anchors -= 1;
-        LostParents { last_items: vec![self.last_items.swap_remove(at)], anchors: 1, undelivered: 0 }
+        LostParents { last_items: smallvec::smallvec![self.last_items.swap_remove(at)], anchors: 1, undelivered: 0 }
     }
 
     /// Lets go of it all, which `node` kept, with no lock held.
@@ -82,17 +102,32 @@ impl LostParents {
     }
 }
 
-/// Whether the run or load whose code runs here is of a node that keeps the last value of `node`, or of its output at
-/// `output`, to run on (spec §10.5).
-pub(crate) fn is_kept_here(node: NodeId, output: Option<u32>) -> bool {
-    let Some(reader) = crate::engine::context::creating_run()
-        .and_then(|run: Arc<crate::engine::run::control::RunControl>| run.node.upgrade())
-    else {
-        return false;
+/// Whether the run or load whose code runs here is of a node that keeps the last value of the node or output `id` to run
+/// on (spec §10.5).
+pub(crate) fn is_kept_here(id: NodeId) -> bool {
+    kept_here(|lost: &LostParents| lost.kept(id).is_some())
+}
+
+/// Has the new node locked as `sched`, linked to the disposed `parents`, run on the last values of theirs that the run
+/// which makes it runs on: what a run makes is part of its result (spec §10.5).
+pub(crate) fn take_along(sched: &mut SchedulingState, parents: &[NodeId]) {
+    if parents.is_empty() {
+        return;
+    }
+    let kept: LastItems = kept_here(|lost: &LostParents| {
+        parents.iter().filter_map(|id: &NodeId| lost.kept(*id).cloned()).collect::<LastItems>()
+    });
+    sched.body_run_state().lost_parents.get_or_insert_default().last_items.extend(kept);
+}
+
+/// What `of` finds in what the node whose run or load runs here keeps, if one does.
+fn kept_here<T: Default>(of: impl FnOnce(&LostParents) -> T) -> T {
+    let running: Option<Arc<RunControl>> = context::creating_run();
+    let Some(reader) = running.and_then(|run: Arc<RunControl>| run.node.upgrade()) else {
+        return T::default();
     };
-    let kept: bool =
-        lost_parents(&reader.scheduling().lock()).is_some_and(|lost: &LostParents| lost.keeps(node, output));
-    kept
+    let found: T = lost_parents(&reader.scheduling().lock()).map(of).unwrap_or_default();
+    found
 }
 
 /// Has `reader`, if anything supports it, keep `item`, of a parent about to be disposed of, and lets nothing free it
@@ -143,7 +178,9 @@ pub(crate) fn lost(reader: &NodeRef, item: Option<&Arc<LastItem>>, newest: Stamp
             }
             return;
         };
-        let idle: bool = has_nothing_under_way(reader.as_node(), &sched) && !owes_itself(&sched, newest);
+        let idle: bool = has_nothing_under_way(reader.as_node(), &sched)
+            && !owes_itself(&sched, newest)
+            && !is_held_back_from(reader, &sched, newest);
         if let Some(lost) = lost_parents_mut(&mut sched) {
             if idle {
                 seen = lost.take(item);
@@ -169,15 +206,24 @@ pub(crate) fn delivered(reader: &NodeRef) {
     }
 }
 
-/// `node`, which lost a parent, may have come to rest: what it kept for that goes, its children keep themselves for the
-/// change it gave them, and it is a constant if nothing can change it any more. With no lock held.
+/// `node`, which lost a parent, may have come to rest: what it kept for that goes, but for the last items a failure holds
+/// it back from, its children keep themselves for the change it gave them, and it is a constant if nothing can change it
+/// any more. With no lock held.
 pub(crate) fn come_to_rest(node: &NodeRef) {
     let kept: LostParents = {
         let mut sched: SchedulingLockGuard<'_> = node.scheduling().lock();
         if lost_parents(&sched).is_none() || !is_at_rest(node.as_node(), &sched) {
             return;
         }
-        lost_parents_mut(&mut sched).map(std::mem::take).unwrap_or_default()
+        let mut kept: LostParents = lost_parents_mut(&mut sched).map(std::mem::take).unwrap_or_default();
+        let (held_back, seen): (LastItems, LastItems) = std::mem::take(&mut kept.last_items)
+            .into_iter()
+            .partition(|(_, stamp): &(Arc<LastItem>, Stamp)| is_held_back_from(node, &sched, *stamp));
+        kept.last_items = seen;
+        if let Some(lost) = lost_parents_mut(&mut sched) {
+            lost.last_items = held_back;
+        }
+        kept
     };
     let _op: Operation = op::enter();
     if kept.anchors > 0 {
@@ -211,7 +257,7 @@ fn hold_until_rest(reader: &NodeRef, from: &NodeRef) -> bool {
     let mut sched: SchedulingLockGuard<'_> = reader.scheduling().lock();
     let changing: bool = !reader.runs_no_more()
         && (!has_nothing_under_way(reader.as_node(), &sched)
-            || owes_itself(&sched, newest_change_from(reader.as_node(), from, |_: Option<u32>| true)));
+            || owes_itself(&sched, newest_change_from(reader.as_node(), from)));
     if changing && let Some(runs) = sched.run_state_mut() {
         runs.lost_parents.get_or_insert_default().anchors += 1;
     }
@@ -222,12 +268,19 @@ fn hold_until_rest(reader: &NodeRef, from: &NodeRef) -> bool {
     changing
 }
 
-/// The newest change of the parts of `parent` that `reader` reads, among those `reads` accepts, by their output.
-pub(crate) fn newest_change_from(reader: &dyn AnyNode, parent: &NodeRef, reads: impl Fn(Option<u32>) -> bool) -> Stamp {
+/// The newest change of what `reader` reads of `parent`. Its disposal changed the state a disposed part shows, which is
+/// none.
+pub(crate) fn newest_change_from(reader: &dyn AnyNode, parent: &NodeRef) -> Stamp {
+    let is_a_change = |edge: &Edge| edge.sub_node.is_a_value() || !parent.sub_node_is_disposed(edge.sub_node);
+    newest_change_among(reader, parent, is_a_change)
+}
+
+/// The newest change of what `reader` reads of `parent` through the edges `counts` accepts.
+pub(super) fn newest_change_among(reader: &dyn AnyNode, parent: &NodeRef, counts: impl Fn(&Edge) -> bool) -> Stamp {
     reader
         .edges()
         .iter()
-        .filter(|edge: &&Edge| edge.parent == parent.identity().id && reads(parent.output_of(edge.sub_node)))
+        .filter(|edge: &&Edge| edge.parent == parent.identity().id && counts(edge))
         .map(|edge: &Edge| parent.sub_node_stamp(edge.sub_node))
         .max()
         .unwrap_or(Stamp::NONE)
@@ -260,6 +313,13 @@ fn has_nothing_under_way(node: &dyn AnyNode, sched: &SchedulingState) -> bool {
 /// Whether the node locked as `sched` has yet to run on a change of the stamp `newest`; one its parents fail runs on none.
 pub(crate) fn owes_itself(sched: &SchedulingState, newest: Stamp) -> bool {
     !sched.failed_by_parents && sched.run_state().is_some_and(|runs: &RunSchedule| newest > runs.ran_at)
+}
+
+/// Whether a failure of its parents that may still end keeps `node`, locked as `sched`, from the run it owes itself on a
+/// change of the stamp `newest`: it runs on that as they recover (spec §9.2, §10.5).
+fn is_held_back_from(node: &NodeRef, sched: &SchedulingState, newest: Stamp) -> bool {
+    let owes = |runs: &RunSchedule| !runs.ran_at.is_some() || newest > runs.ran_at;
+    sched.failed_by_parents && sched.run_state().is_some_and(owes) && propagate::may_recover(node)
 }
 
 fn lost_parents(sched: &SchedulingState) -> Option<&LostParents> {
