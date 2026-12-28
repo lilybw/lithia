@@ -240,9 +240,9 @@ shows only when its test is run.
   - N96–N99, the visibility of the glob that brings named types in, the read-only view's `Accessor` for a derived
     sub-node, the handles' views that deref to their nodes without `DerefMut`, and `set_values` in one batch;
   - N100–N102, an unnamed sub-graph's `Debug`, a keyed node whose crate gave masks and `Identified` sealed;
-  - N103–N110, the bodies that are async without `async |…|`: an `.await` seen, one in a nested closure not, the
+  - N103–N108 and N110, the bodies that are async without `async |…|`: an `.await` seen, one in a nested closure not, the
     macros that await, an async block as the body, parentheses that keep a future, the probe of a body's value, and
-    which of its outputs are never pending;
+    an output's first value, a change whatever it equals;
   - N111–N114, what the captures read in macros: a `macro_rules!` expression's invisible group, a `let` in
     a macro's arguments bound inside them alone, a keyword before a call's path and `{self}` renamed in the
     strings it is captured from; N115–N116, an output's option written with `=` and a keyword-named module

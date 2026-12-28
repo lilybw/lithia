@@ -21,7 +21,7 @@ use super::emitted_pieces::{
     Analysis, analyse, by_reference, capture_take, self_clone, session_begin, session_end, unpack,
 };
 use super::emitting::{node_token, own_token, returned_value_end, returns_nothing};
-use super::hosted::{awaits_tokens, chroma_of, declarations, never_pending, returned_kind, typed_value};
+use super::hosted::{awaits_tokens, chroma_of, declarations, returned_kind, typed_value};
 use super::keyed::{KeyArg, detectors};
 use super::options::OptionChains;
 use super::reads::DerefReads;
@@ -129,7 +129,7 @@ fn dependencies(
 }
 
 /// A derived node's body as its closure runs it: reads dereferenced, emits lowered, `self` renamed, and the
-/// captures it takes, with whether it is async, `move` and never pending where it emits.
+/// captures it takes, with whether it is async and `move`.
 struct AnalysedBody {
     tokens: TokenStream,
     /// The body as written, an async block's own block where the body is one.
@@ -141,7 +141,6 @@ struct AnalysedBody {
     moved: bool,
     /// What it emits (spec §3.6).
     emits: LoweredEmits,
-    never: HashSet<String>,
     captured: Vec<Ident>,
     classes: Vec<CaptureClass>,
     self_class: Option<CaptureClass>,
@@ -203,8 +202,6 @@ fn body(
         _ => written.clone(),
     };
     DerefReads::new(&deps.plain_params, paths).visit_expr_mut(&mut body);
-    let never: HashSet<String> =
-        if is_async { HashSet::new() } else { never_pending(&body_stmts(ungroup_all(&written))) };
     let no_node: Option<&'static str> = target.unit_host().then(|| emit_of_a_unit_host(false));
     let held: bool = holds.is_some() || host.is_some();
     let emits: LoweredEmits = lower_emits_expr(&mut body, &EmitTargets { outputs, held, no_node })?;
@@ -240,7 +237,7 @@ fn body(
         }
         _ => body.to_token_stream(),
     };
-    Ok(AnalysedBody { tokens, written, is_async, by_type, moved, emits, never, captured, classes, self_class })
+    Ok(AnalysedBody { tokens, written, is_async, by_type, moved, emits, captured, classes, self_class })
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -378,7 +375,7 @@ fn emitting_call(
     };
     let marks: TokenStream = awaits_tokens(body.emits.awaits);
     let (own, out): (TokenStream, Ident) = (own_token(host, holds), node_token());
-    let decls: TokenStream = declarations(outputs.unwrap_or_default(), &body.never);
+    let decls: TokenStream = declarations(outputs.unwrap_or_default());
     let span: Span = body.written.span();
     if !body.is_async {
         // A plain closure either way: its emits' values, and the value it returns, say whether its run awaits any.
@@ -393,7 +390,7 @@ fn emitting_call(
         };
         let create: TokenStream = quote_spanned! {span=>
             #lithia::__private::derived_body(
-                __lithia_chroma.__lithia_all_there(), &__LITHIA_SITE, &__lithia_deps, &__lithia_captured, #init,
+                &__LITHIA_SITE, &__lithia_deps, &__lithia_captured, #init,
                 __lithia_returned.__lithia_ending(__lithia_body, __lithia_end, #out), #options, #decls,
             )
         };

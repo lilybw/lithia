@@ -257,6 +257,7 @@ fn a_freed_host_nodes_output_comparator_drops_on_its_nodes_runtime() {
     let seen: Seen = Seen::default();
     let host = rt.block_on(async {
         let host = node!((out { init: 1u32, equals: owning(SpawnsOnDrop(seen.clone())) }) {});
+        host.out.set(1); // its first value
         host.out.set(3); // equal by the comparator
         assert_eq!(*host.out.get(), 1);
         host.out.set(4);

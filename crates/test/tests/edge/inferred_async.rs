@@ -4,8 +4,10 @@
 //! Derived bodies that are async without `async |…|`: one that awaits, an async block, and one whose value is a
 //! future, each run as an async body is; and a future kept as the value in parentheses (spec §3.1, §8).
 
+use std::pin::pin;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU32, Ordering};
+use std::task::{Context, Poll};
 use std::time::Duration;
 
 use lithia::{Changes, DerivedHandle, Ref, SourceHandle, State, node};
@@ -168,24 +170,40 @@ async fn an_output_of_a_body_whose_value_is_a_future_is_ready_once_emitted_even_
     assert_eq!((*split.node.get(), *split.low.get()), (1, 3));
 }
 
-/// The first value a body emits to an output on every path lands though it equals the output's `init`, but where the
-/// run awaits a value. One thread, so no body runs before the streams of changes are there.
+/// The first value an output is given lands though it equals its `init`, whichever way the body emits it (spec §3.7 rule
+/// 5). One thread, so no body runs before the streams of changes are there.
 #[lithia::test(tokio::test(flavor = "current_thread"))]
-async fn the_first_emit_of_an_output_lands_equal_or_not_only_where_the_run_awaits_nothing() {
+async fn the_first_emit_of_an_output_is_a_change_whatever_it_equals() {
     let n: SourceHandle<u32> = node!(0);
     let plain = node!(|n| (low) { emit { low: *n.get() % 10 }; });
     let awaiting = node!(|n| (low) {
         emit { low: *n.get() % 10 };
         std::future::ready(*n.get() / 10)
     });
-    let (mut landed, mut compared): (Changes<u32>, Changes<u32>) = (plain.low.changes(), awaiting.low.changes());
-    assert_eq!((*landed.next().await.unwrap(), *compared.next().await.unwrap()), (0, 0));
+    let on_a_path = node!(|n| (low) {
+        if *n.get() == 0 {
+            emit { low: *n.get() % 10 };
+        }
+    });
+    let mut streams: [(&str, Changes<u32>); 3] = [
+        ("on every path", plain.low.changes()),
+        ("beside an await", awaiting.low.changes()),
+        ("on one path", on_a_path.low.changes()),
+    ];
+    for (case, changes) in &mut streams {
+        assert_eq!(*changes.next().await.unwrap(), 0, "{case}");
+    }
+    for (case, changes) in &mut streams {
+        let first: Option<Ref<u32>> =
+            tokio::time::timeout(Duration::from_secs(5), changes.next()).await.expect("the first emit is a change");
+        assert_eq!(*first.unwrap(), 0, "{case}");
+    }
+    n.set(100);
     lithia::testing::settled(plain.node.handle()).await;
-    lithia::testing::settled(awaiting.node.handle()).await;
-    assert_eq!(*landed.next().await.unwrap(), 0, "the first emit is a change");
-    let next: Result<Option<Ref<u32>>, tokio::time::error::Elapsed> =
-        tokio::time::timeout(Duration::from_millis(30), compared.next()).await;
-    assert!(next.is_err(), "an emit equal to the value there is none");
+    let [(_, plain), ..] = &mut streams;
+    let none: bool =
+        std::future::poll_fn(|cx: &mut Context<'_>| Poll::Ready(pin!(plain.next()).poll(cx).is_pending())).await;
+    assert!(none, "a later emit of the value there is none");
 }
 
 #[lithia::test]

@@ -175,6 +175,33 @@ fn a_load_that_lands_as_the_next_run_starts_leaves_its_output_ready() {
     });
 }
 
+/// A load for the node's own value lands as the next run of its body starts: the node is `Pending` for that run, which has
+/// yet to give it a value (spec §3.4, §8).
+#[test]
+fn a_load_of_the_own_value_that_lands_as_the_next_run_starts_leaves_its_wait() {
+    check(|| {
+        let scope: ModelScope = ModelScope::new();
+        let (n, node): (SourceHandle<u32>, DerivedHandle<u32>) = scope.batch(|| {
+            let n: SourceHandle<u32> = node!(1);
+            let node: DerivedHandle<u32> = node!(async |n| {
+                if *n.get() == 1 {
+                    emit { node: later(7) };
+                } else {
+                    std::future::pending::<()>().await;
+                }
+            });
+            (n, node)
+        });
+        assert!(model::run_one() && model::run_one(), "the first run, and its load's first poll");
+        let lands: loom::thread::JoinHandle<()> = worker(1);
+        scope.batch(|| n.set(2));
+        let _: bool = model::run_one();
+        lands.join().unwrap();
+        while model::run_one() {}
+        assert_eq!((*node.get(), *node.node.state().get()), (7, State::Pending));
+    });
+}
+
 /// A load arrives as a parent fails its node, and with it the output, which drops the load without the node's write lock:
 /// the output stays failed (spec §9.2).
 #[test]
@@ -229,6 +256,36 @@ fn a_load_that_fails_as_a_parent_fails_its_node_is_loaded_again_on_recovery() {
         while model::run_one() {}
         scope.flush();
         assert_eq!((*a.node.state().get(), *a.get()), (State::Ready, 1));
+    });
+}
+
+/// As above, of a load for the node's own value.
+#[test]
+fn a_load_of_the_own_value_that_fails_as_a_parent_fails_its_node_is_loaded_again_on_recovery() {
+    check(|| {
+        let scope: ModelScope = ModelScope::new();
+        let runs: std::sync::Arc<StdMutex<u32>> = std::sync::Arc::default();
+        let (parent, node): (SourceHandle<u32>, DerivedHandle<u32>) = scope.batch(|| {
+            let parent: SourceHandle<u32> = node!(1);
+            let node: DerivedHandle<u32> = node!(|parent| {
+                *runs.lock().unwrap() += 1;
+                let (parent, run): (u32, u32) = (*parent.get(), *runs.lock().unwrap());
+                emit { node: async move { later(parent).await / (run - 1) } };
+            }, { resilience: NONE });
+            (parent, node)
+        });
+        assert!(model::run_one() && model::run_one(), "the first run, and its load's first poll");
+        let other: loom::thread::JoinHandle<()> = worker(1);
+        scope.batch(|| parent.load(async { 100 / std::hint::black_box(0u32) }));
+        let _: bool = model::run_one();
+        other.join().unwrap();
+        while model::run_one() {}
+        scope.flush();
+        assert_eq!(*node.node.state().get(), State::Failed);
+        scope.batch(|| parent.set(1));
+        while model::run_one() {}
+        scope.flush();
+        assert_eq!((*node.node.state().get(), *node.get()), (State::Ready, 1));
     });
 }
 

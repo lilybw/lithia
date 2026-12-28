@@ -403,17 +403,19 @@ mod tests {
                 &SITE,
                 OutputIndex::<Noted>::new(0),
                 Some(init),
-                false,
                 Options::new(Policies::new()).equals(compare),
                 |_: DefaultComparator<Noted>| None,
             )],
         );
         *reached.lock() = Some(Arc::downgrade(&host.node.erased()));
         let output: SourceHandle<Noted> = source_out(&host, OutputIndex::<Noted>::new(0));
+        // The first value, which nothing compares.
+        output.set(Noted(1, values.another()));
+        assert_eq!(values.noted(), (1, 0), "the `init` dropped, and not under the lock");
         let written: std::thread::Result<()> =
-            std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| output.set(Noted(1, values.another()))));
+            std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| output.set(Noted(2, values.another()))));
         assert!(written.is_err());
-        assert_eq!(output.get().0, 0);
-        assert_eq!(values.noted(), (1, 0), "the value refused dropped, and not under the lock");
+        assert_eq!(output.get().0, 1);
+        assert_eq!(values.noted(), (2, 0), "the value refused dropped, and not under the lock");
     }
 }

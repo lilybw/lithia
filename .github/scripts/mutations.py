@@ -347,7 +347,7 @@ MUTATIONS: list[Mutation] = [
         "        let mut replaced: CurrentBlock<K> = std::mem::replace(&mut in_place.block, code);\n"
         "        drop(in_place);\n"
         "        node.scheduling().current_run.advance(Ordering::SeqCst);\n"
-        "        let in_place: MutexGuard<'_, BlockAndComparator<K>> = self.lock();\n",
+        "        let mut in_place: MutexGuard<'_, BlockAndComparator<K>> = self.lock();\n",
         "loom", "a_block_refreshed_as_its_run_starts_is_not_overtaken_by_its_own_refresh",
     ),
     Mutation(
@@ -1661,8 +1661,7 @@ MUTATIONS: list[Mutation] = [
         "E18", "A write of an output giving up its value before the output's comparator has compared it, so one that "
         "panics drops the value under the write lock (spec §10.3)",
         "crates/lithia/src/engine/graph/outputs.rs",
-        "        let first: bool = self.first.swap(false, Ordering::AcqRel);\n",
-        "        let first: bool = self.first.swap(false, Ordering::AcqRel);\n"
+        "        // Compared where it is: a comparator that panics leaves it with the caller (spec §10.3).\n",
         "        let mut taken: Option<T> = next.take();\n"
         "        let next: &mut Option<T> = &mut taken;\n",
         "lib", "a_value_whose_outputs_comparator_panics_drops_once_the_write_lock_is_released",
@@ -1910,7 +1909,7 @@ MUTATIONS: list[Mutation] = [
         "        let _awaited: MutexGuard<'_, AwaitedLoadsSlot> = self.awaited.lock();\n"
         "        self.begin_run();\n",
         "        self.begin_run();\n",
-        "loom", "a_load_gives_the_own_value_as_the_next_run_starts",
+        "loom", "a_load_of_the_own_value_that_lands_as_the_next_run_starts_leaves_its_wait",
     ),
     Mutation(
         "G11", "A load landing though it was dropped since its node was asked for it, by a parent that failed "
@@ -1954,13 +1953,13 @@ MUTATIONS: list[Mutation] = [
         "edge", "a_refreshed_async_node_stops_its_old_block",
     ),
     Mutation(
-        "G16", "A load brought to an output from outside taken for the body's, so a write to its host-node's "
-        "own value drops it (spec §3.7 rule 4)",
+        "G16", "A load brought to an output from outside taken for the body's, so its host-node's "
+        "failure drops it (spec §9.2)",
         "crates/lithia/src/engine/protocol/write.rs",
         "visible.await_load(load.clone(), LoadOwner::Outside)",
         "visible.await_load(load.clone(), "
         "LoadOwner::Run(node.scheduling().current_run.load(std::sync::atomic::Ordering::SeqCst)))",
-        "edge", "a_load_of_an_output_is_that_outputs_alone",
+        "edge", "a_load_from_outside_goes_on_as_the_host_node_fails_and_ends_the_outputs_failure",
     ),
     Mutation(
         "G17", "An equal write from outside leaving what feeds its node, whose value then lands over it (spec "
@@ -2039,7 +2038,7 @@ MUTATIONS: list[Mutation] = [
         "crates/lithia/src/engine/graph/fed_by_body.rs",
         "of_the_body.is_empty() && !self.visible_state().has_failed();",
         "!self.visible_state().has_failed();",
-        "edge", "a_node_whose_parents_failed_it_loads_again_once_they_recover",
+        "edge", "a_node_whose_parents_failed_it_loads_its_own_value_again_once_they_recover",
     ),
     Mutation(
         "G53", "Parents that fail a node looking at what had failed before its loads are dropped, so one that fails "
@@ -2050,7 +2049,7 @@ MUTATIONS: list[Mutation] = [
         "        let failed: bool = self.visible_state().has_failed();\n"
         "        let of_the_body: DroppedLoads = self.visible_state().drop_loads_of_the_body();\n"
         "        let given: bool = of_the_body.is_empty() && !failed;",
-        "loom", "a_load_that_fails_as_a_parent_fails_its_node_is_loaded_again_on_recovery",
+        "loom", "a_load_of_the_own_value_that_fails_as_a_parent_fails_its_node_is_loaded_again_on_recovery",
     ),
     Mutation(
         "G54", "What the code of a load hands over awaited though the load was dropped meanwhile, so an output is `Ready` under "
@@ -2254,7 +2253,7 @@ MUTATIONS: list[Mutation] = [
         "        node.body_begins();\n",
         "        node.body_begins();\n"
         "        let id: RunId = node.scheduling().current_run.advance(Ordering::SeqCst);\n",
-        "loom", "a_load_gives_the_own_value_as_the_next_run_starts",
+        "loom", "a_load_of_the_own_value_that_lands_as_the_next_run_starts_leaves_its_wait",
     ),
     Mutation(
         "G30", "The task of a load replaced meanwhile dropped with the lock of its node's loads held, which it asks "
@@ -2911,18 +2910,10 @@ MUTATIONS: list[Mutation] = [
         "macro", "expansions_match_their_snapshots",
     ),
     Mutation(
-        "N109", "The first emit of an output whose run awaits its own value landing whatever `equals` says",
-        "crates/lithia/src/expand/awaited.rs",
-        "outputs_of(outputs(all_there));",
-        "outputs_of(outputs(true || all_there));",
-        "edge", "the_first_emit_of_an_output_lands_equal_or_not_only_where_the_run_awaits_nothing",
-    ),
-    Mutation(
-        "N110", "The first emit of an output a synchronous body emits on every path dropped where `equals` holds",
-        "crates/lithia/src/expand/awaited.rs",
-        "outputs_of(outputs(all_there));",
-        "outputs_of(outputs(false && all_there));",
-        "edge", "the_first_emit_of_an_output_lands_equal_or_not_only_where_the_run_awaits_nothing",
+        "N110", "An output's first value dropped where `equals` finds its `init` the same (spec §3.7 rule 5)",
+        "crates/lithia/src/engine/graph/outputs.rs",
+        "        if self.visible_state.awaits_first_value() {\n            return true;\n        }\n", "",
+        "edge", "the_first_emit_of_an_output_is_a_change_whatever_it_equals",
     ),
     Mutation(
         "N111", "A name in the invisible group of a `macro_rules!` expression not seen, so reading it counts as a "

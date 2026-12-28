@@ -438,25 +438,22 @@ pub(super) fn output_policies(outputs: &[OutputSpec]) -> TokenStream {
 
 /// When the body that feeds a node's outputs first runs, which decides what each output starts with.
 enum FirstRun<'a> {
-    /// Once the node is made: an output starts with its `init` or its type's default, and one emitted on every path is
-    /// never pending where all is there as the body ends, which the name given says.
-    Later(&'a Ident),
-    /// In the call that makes the node: one emitted on every path is there by then, unless its chroma here says that a
-    /// value of it is awaited.
-    InTheCall(&'a [TokenStream]),
+    /// Once the node is made: an output starts with its `init` or its type's default.
+    Later,
+    /// In the call that makes the node: one that `on_every_path` names is there by then, unless its chroma here says that
+    /// a value of it is awaited.
+    InTheCall { on_every_path: &'a HashSet<String>, chromas: &'a [TokenStream] },
 }
 
-/// A closure making the outputs' declarations, called after the body's emits fix their types: it takes whether all the
-/// body emits is there as a run of it ends, as only then are outputs emitted on every path never pending (spec §3.7 rule 5).
-pub(super) fn declarations(outputs: &[OutputSpec], never: &HashSet<String>) -> TokenStream {
+/// A closure making the outputs' declarations, called after the body's emits fix their types.
+pub(super) fn declarations(outputs: &[OutputSpec]) -> TokenStream {
     let lithia: TokenStream = crate::krate::lithia();
-    let all_there: Ident = Ident::new("__lithia_all_there", proc_macro2::Span::call_site());
-    let decls: Vec<TokenStream> = declared(outputs, never, &FirstRun::Later(&all_there));
-    quote!(|#all_there: bool| -> ::std::vec::Vec<#lithia::__private::OutputDecl> { ::std::vec![#(#decls),*] })
+    let decls: Vec<TokenStream> = declared(outputs, &FirstRun::Later);
+    quote!(|| -> ::std::vec::Vec<#lithia::__private::OutputDecl> { ::std::vec![#(#decls),*] })
 }
 
-/// Each output's declaration, those `never` names emitted by the body on every path.
-fn declared(outputs: &[OutputSpec], never: &HashSet<String>, first_run: &FirstRun<'_>) -> Vec<TokenStream> {
+/// Each output's declaration, for a body whose first run is `first_run`.
+fn declared(outputs: &[OutputSpec], first_run: &FirstRun<'_>) -> Vec<TokenStream> {
     let lithia: TokenStream = crate::krate::lithia();
     outputs
         .iter()
@@ -464,31 +461,25 @@ fn declared(outputs: &[OutputSpec], never: &HashSet<String>, first_run: &FirstRu
         .map(|(index, output): (usize, &OutputSpec)| -> TokenStream {
             let token: Ident = out_token(index);
             let name: &Ident = &output.name;
-            let emitted_on_every_path: bool = never.contains(&name.unraw().to_string());
             let init: Option<TokenStream> =
                 output.init.as_ref().map(|init: &Expr| typed_value(output.ty.as_ref(), init));
-            let (init, never_pending): (TokenStream, TokenStream) = match first_run {
-                FirstRun::InTheCall(chromas) if emitted_on_every_path => {
+            let init: TokenStream = match first_run {
+                FirstRun::InTheCall { on_every_path, chromas } if on_every_path.contains(&name.unraw().to_string()) => {
                     let chroma: &TokenStream = &chromas[index];
-                    let init: TokenStream = match (init, &output.init) {
+                    match (init, &output.init) {
                         (Some(init), Some(written)) => {
                             let init: TokenStream = given_init(chroma, true, &init, written);
                             quote!(::core::option::Option::Some(#init))
                         }
                         _ => quote!(#chroma.__lithia_output_init(#token)),
-                    };
-                    (init, quote!(#chroma.__lithia_all_there()))
+                    }
                 }
                 _ => {
                     let init: TokenStream = init.unwrap_or_else(|| {
                         let lithia: TokenStream = crate::krate::lithia_at(name.span());
                         quote_spanned!(name.span()=> <_ as #lithia::__private::OutputDefault>::__lithia_output_init())
                     });
-                    let never_pending: TokenStream = match first_run {
-                        FirstRun::Later(all_there) if emitted_on_every_path => quote!(#all_there),
-                        _ => quote!(false),
-                    };
-                    (quote_spanned!(name.span()=> ::core::option::Option::Some(#init)), never_pending)
+                    quote_spanned!(name.span()=> ::core::option::Option::Some(#init))
                 }
             };
             let equals: TokenStream = match &output.equals {
@@ -505,7 +496,6 @@ fn declared(outputs: &[OutputSpec], never: &HashSet<String>, first_run: &FirstRu
                     &__LITHIA_OUTPUT_SITES[#index],
                     #token,
                     #init,
-                    #never_pending,
                     #lithia::__private::Options::new(__lithia_output_policies[#index]) #equals,
                     #implicit,
                 )
@@ -701,7 +691,7 @@ pub(super) fn expand_source_host(
     let chromas: Vec<TokenStream> = (0..outputs.len())
         .map(|index: usize| chroma_of(awaits_for(&awaits, &out_token(index)), quote!(#lithia::__private::NothingMore)))
         .collect();
-    let decls: Vec<TokenStream> = declared(outputs, &never, &FirstRun::InTheCall(&chromas));
+    let decls: Vec<TokenStream> = declared(outputs, &FirstRun::InTheCall { on_every_path: &never, chromas: &chromas });
     let own: TokenStream = own_token(None, own.holds);
     let has_outputs: bool = !outputs.is_empty();
     // A named type's source host-node holds `()`, which its body's value must be (spec §4.3).

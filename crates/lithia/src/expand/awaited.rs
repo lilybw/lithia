@@ -460,11 +460,6 @@ impl AllThere {
         None
     }
 
-    /// Whether an output the body emits on every path is there once the body has run.
-    pub fn __lithia_all_there(self) -> bool {
-        true
-    }
-
     /// What the node's own value starts with, given no `init`: what `start` says.
     pub fn __lithia_start<K>(self, _out: OutputIndex<K>, start: impl FnOnce() -> Option<K>) -> Option<K> {
         start()
@@ -477,11 +472,6 @@ impl SomeAwaited {
         Some(T::__lithia_output_init())
     }
 
-    /// Whether an output the body emits on every path is there once the body has run.
-    pub fn __lithia_all_there(self) -> bool {
-        false
-    }
-
     /// What the node's own value starts with, given no `init`: its type's default (spec §4.4).
     pub fn __lithia_start<K: InitDefault>(self, _: OutputIndex<K>, _start: impl FnOnce() -> Option<K>) -> Option<K> {
         Some(K::__lithia_init())
@@ -489,12 +479,11 @@ impl SomeAwaited {
 }
 
 /// The derived node of a plain body that emits, a host-node where it has outputs: what it hands over is a load of its
-/// run, each in a task of its own once the body has returned; `all_there` where it hands nothing over (spec §3.6, §8).
+/// run, each in a task of its own once the body has returned (spec §3.6, §8).
 #[doc(hidden)]
 #[allow(clippy::too_many_arguments)]
 #[inline]
 pub fn derived_body<K, Body, O, Key>(
-    all_there: bool,
     site: &'static Site,
     deps: &[NodeHandle],
     captured: &Captured,
@@ -508,10 +497,10 @@ where
     K: NodeValue,
     Key: KeyOption,
     Body: Fn() -> Option<K> + Send + Sync + 'static,
-    O: FnOnce(bool) -> Vec<OutputDecl>,
+    O: FnOnce() -> Vec<OutputDecl>,
 {
     let code: BodyCode<K> = BodyCode::Sync { call: Arc::new(body), emits: true };
-    let outputs: OutputCells = outputs_of(outputs(all_there));
+    let outputs: OutputCells = outputs_of(outputs());
     derived_emitting::<K, chroma::Sync, Key>(site, deps, captured, init, code, options, default_comparator, outputs)
 }
 
@@ -540,12 +529,8 @@ fn run_block<K: NodeValue, Key: KeyOption>(
     let mut options: Options<K, Key> = options.or_implicit(default_comparator);
     let reclaimed: Option<NodeRef> = options.keyed.given().and_then(|key: &mut KeyGiven| key.0.reclaimed.take());
     // A node reclaimed has a value, which it keeps where the block emits none.
-    let (start, always_emitted): (Option<K>, bool) = match start {
-        Some(value) if reclaimed.is_none() => (Some(value), false),
-        _ => (None, true),
-    };
-    let own: Arc<OutputCell<K>> =
-        Arc::new(OutputCell::new(0, site, start, always_emitted, options.equals.clone(), options.shape));
+    let start: Option<K> = start.filter(|_: &K| reclaimed.is_none());
+    let own: Arc<OutputCell<K>> = Arc::new(OutputCell::new(0, site, start, options.equals.clone(), options.shape));
     let outputs: OutputCells = outputs_of(outputs);
     if let Some(reclaimed) = &reclaimed {
         drop_first_values(&outputs, reclaimed.identity().runtime());

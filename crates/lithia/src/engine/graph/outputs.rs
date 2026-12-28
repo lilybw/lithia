@@ -6,7 +6,6 @@
 
 use std::any::{Any, TypeId};
 use std::sync::Arc;
-use std::sync::atomic::Ordering;
 
 use tokio::runtime::Handle;
 
@@ -20,7 +19,7 @@ use crate::engine::graph::node::{ChangeSender, NodeRef};
 use crate::engine::graph::parts::adopt_into;
 use crate::engine::graph::place::ValueLocation;
 use crate::engine::graph::visible_state::VisibleState;
-use crate::engine::sync::{AtomicBool, Mutex};
+use crate::engine::sync::Mutex;
 use crate::engine::value_cell::ValueCell;
 use crate::{Ref, Site};
 
@@ -61,8 +60,6 @@ pub(crate) struct OutputCell<T: NodeValue> {
     equals: OutputComparator<T>,
     /// Its state, error and streams, the load it awaits, and the stamp of its last change, as its version.
     pub(crate) visible_state: VisibleState,
-    /// For an output every run emits: its first emit lands whatever it holds, which is no value of its own.
-    first: AtomicBool,
     pub(crate) index: u32,
     /// The output's own identity, as its handles' `id()` gives it: a node to whoever uses it (spec §3.7 rule 1).
     pub(crate) id: NodeId,
@@ -75,13 +72,12 @@ pub(crate) struct OutputCell<T: NodeValue> {
 }
 
 impl<T: NodeValue> OutputCell<T> {
-    /// The cell of the output at `index`, `Pending` until something gives it a value: until then its value is `init`, which
-    /// the first emit replaces whatever `equals` says where every run emits it (spec §3.7 rules 3, 5).
+    /// The cell of the output at `index`, `Pending` until something gives it a value: until then it holds `init`, which the
+    /// first value replaces whatever `equals` says, as an `init` is none (spec §3.7 rules 3, 5).
     pub(crate) fn new(
         index: u32,
         site: &'static Site,
         init: Option<T>,
-        always_emitted: bool,
         equals: Option<Equals<T>>,
         policies: Policies,
     ) -> OutputCell<T> {
@@ -89,7 +85,6 @@ impl<T: NodeValue> OutputCell<T> {
             value: ValueCell::new(init),
             equals: OutputComparator::new(equals),
             visible_state: VisibleState::of_an_output(),
-            first: AtomicBool::new(always_emitted),
             index,
             id: crate::engine::graph::ids::next_node_id(),
             site,
@@ -99,9 +94,12 @@ impl<T: NodeValue> OutputCell<T> {
         }
     }
 
-    /// Whether `next` differs from the current value; a cell with no value yet always differs.
+    /// Whether `next` differs from the current value, as an output's first value does from anything.
     fn differs(&self, current: Option<&Ref<T>>, next: &T) -> bool {
         let Some(current) = current else { return true };
+        if self.visible_state.awaits_first_value() {
+            return true;
+        }
         // A copy, so the comparator runs unlocked; the slot keeps its own, as no comparison overlaps freeing.
         let copy: Option<Equals<T>>;
         let equals: Option<&Equals<T>> = match &self.equals {
@@ -120,9 +118,8 @@ impl<T: NodeValue> OutputCell<T> {
     /// 5); the stamp, if any, and the value displaced or refused, to drop off the protocol.
     pub(crate) fn land(&self, next: &mut Option<T>, stamp: impl FnOnce() -> Stamp) -> (Option<Stamp>, Option<Arc<T>>) {
         let current: Option<Ref<T>> = self.value.load();
-        let first: bool = self.first.swap(false, Ordering::AcqRel);
         // Compared where it is: a comparator that panics leaves it with the caller (spec §10.3).
-        if !first && next.as_ref().is_some_and(|value: &T| !self.differs(current.as_ref(), value)) {
+        if next.as_ref().is_some_and(|value: &T| !self.differs(current.as_ref(), value)) {
             // A word's value needs no dropping off the protocol.
             let refused: Option<T> = next.take().filter(|_: &T| !crate::engine::value_cell::is_word::<T>());
             return (None, refused.map(Arc::new));
@@ -134,7 +131,6 @@ impl<T: NodeValue> OutputCell<T> {
 
     /// Lands `next`, found to differ already, in the box an emit made it in; its stamp and the value it displaced.
     fn land_shared(&self, next: Arc<T>, stamp: impl FnOnce() -> Stamp) -> (Option<Arc<T>>, Stamp) {
-        self.first.store(false, Ordering::Release);
         self.value.replace_shared_then(next, stamp)
     }
 
@@ -218,7 +214,7 @@ impl<T: NodeValue> AnyOutput for OutputCell<T> {
         let Some(value) = value.downcast_ref::<T>() else {
             panic!("lithia: an emit of output {} has the wrong type", self.index);
         };
-        self.first.load(Ordering::Acquire) || self.differs(self.value.load().as_ref(), value)
+        self.differs(self.value.load().as_ref(), value)
     }
 
     fn land_any(&self, value: AnyValue, stamp: &dyn Fn() -> Stamp) -> (Stamp, Option<AnyValue>) {
@@ -367,7 +363,7 @@ mod tests {
 
     #[test]
     fn an_outputs_change_wakes_its_streams_with_their_lock_released() {
-        let cell: Arc<OutputCell<u32>> = Arc::new(OutputCell::new(0, &SITE, Some(0), true, None, Policies::new()));
+        let cell: Arc<OutputCell<u32>> = Arc::new(OutputCell::new(0, &SITE, Some(0), None, Policies::new()));
         let mut stream: tokio::sync::watch::Receiver<ChangeSeq> =
             cell.visible_state.changes.lock().get_or_insert_with(|| tokio::sync::watch::channel(0).0).subscribe();
         let probe: Arc<StreamLockProbe> =
@@ -382,7 +378,7 @@ mod tests {
 
     #[test]
     fn an_outputs_streams_end_with_their_lock_released() {
-        let cell: Arc<OutputCell<u32>> = Arc::new(OutputCell::new(0, &SITE, Some(0), true, None, Policies::new()));
+        let cell: Arc<OutputCell<u32>> = Arc::new(OutputCell::new(0, &SITE, Some(0), None, Policies::new()));
         let mut stream: tokio::sync::watch::Receiver<ChangeSeq> =
             cell.visible_state.changes.lock().get_or_insert_with(|| tokio::sync::watch::channel(0).0).subscribe();
         let probe: Arc<StreamLockProbe> =

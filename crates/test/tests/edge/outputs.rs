@@ -483,8 +483,7 @@ async fn the_later_of_two_emits_of_an_output_in_a_run_is_kept() {
     assert_eq!((count(&runs), *reader.get()), (3, 8));
 }
 
-/// An emit equal to an output's `init` changes no value and ends its `Pending`, as any item of a node does (spec §3.4,
-/// §3.7 rule 5).
+/// An emit equal to an output's `init` is its first value: a change, which ends its `Pending` (spec §3.4, §3.7 rule 5).
 #[lithia::test]
 async fn an_output_emitted_its_init_is_ready() {
     let n: SourceHandle<u32> = node!(0);
@@ -502,6 +501,27 @@ async fn an_output_emitted_its_init_is_ready() {
     lithia::flush().await;
     assert!(b.out.node.state().get() == State::Ready);
     assert_eq!(*b.out.get(), 3);
+}
+
+/// The first value of an output its body never emits is a change as well, though it equals the default the output held;
+/// a write equal to that one is none (spec §3.7 rule 5).
+#[lithia::test]
+async fn a_first_write_equal_to_the_default_of_an_output_reruns_its_reader() {
+    let host = node!((first: u32) {});
+    let runs: Arc<AtomicU32> = Arc::default();
+    let counted: Arc<AtomicU32> = runs.clone();
+    let reader: DerivedHandle<u32> = node!(|host.first| {
+        counted.fetch_add(1, Ordering::SeqCst);
+        *host.first.get()
+    });
+    lithia::testing::settled(&reader).await;
+    assert_eq!((*host.first.node.state().get(), count(&runs)), (State::Pending, 1));
+    host.first.set(0);
+    lithia::testing::settled(&reader).await;
+    assert_eq!((*host.first.node.state().get(), count(&runs)), (State::Ready, 2));
+    host.first.set(0);
+    lithia::testing::settled(&reader).await;
+    assert_eq!(count(&runs), 2, "a second write of it");
 }
 
 /// An emit commits when it is made, so a write made after it in the same poll replaces it (spec §3.7 rule 4, Case CB).

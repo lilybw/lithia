@@ -812,7 +812,7 @@ mod tests {
     fn an_output_a_run_emits_as_its_node_is_failed_fails_with_it_once_the_failure_holds_again() {
         let out: OutputIndex<u32> = OutputIndex::new(0);
         let own: Options<u32> = Options::new(Policies::new().resilience(crate::api::options::resilience::NONE));
-        let declared: OutputDecl = output_decl(&SITE, out, Some(0), false, own, |_: DefaultComparator<u32>| None);
+        let declared: OutputDecl = output_decl(&SITE, out, Some(0), own, |_: DefaultComparator<u32>| None);
         let host: SourceHandle<u32> = source_host(&SITE, 0, Options::new(Policies::new()), vec![declared]);
         let erased: NodeRef = host.node.erased();
         let output: &VisibleState = erased.visible_state_of(Some(0));

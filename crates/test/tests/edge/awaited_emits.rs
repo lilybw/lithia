@@ -1200,6 +1200,24 @@ async fn a_node_whose_parents_failed_it_loads_again_once_they_recover() {
     assert_eq!((shown(&host.slow), *host.slow.get()), (State::Ready, 1));
 }
 
+/// As above, of a load for the node's own value.
+#[lithia::test]
+async fn a_node_whose_parents_failed_it_loads_its_own_value_again_once_they_recover() {
+    let parent: SourceHandle<u32> = node!(1);
+    let loads: Arc<LoadsByInput> = Arc::default();
+    let slow: DerivedHandle<u32> = node!(|parent| { emit { node: loads.load(*parent.get()) } }, { resilience: NONE });
+    until(|| loads.started() == [1]).await;
+    parent.load(async { if std::hint::black_box(true) { panic!("the parent") } else { 1 } });
+    until(|| loads.dropped() == [1]).await;
+    settled(&slow).await;
+    assert_eq!(shown(&slow), State::Failed);
+    parent.set(1);
+    until(|| loads.started() == [1, 1]).await;
+    loads.gate(1).notify_one();
+    settled(&slow).await;
+    assert_eq!((shown(&slow), *slow.get()), (State::Ready, 1));
+}
+
 /// A load carries the writers of the chain it was emitted on: a loop through one is cut, as when the body waits for the
 /// value itself (spec §7.4).
 #[lithia::test]

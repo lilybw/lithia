@@ -152,6 +152,12 @@ impl VisibleState {
         Some(dropped)
     }
 
+    /// Whether it is an output that nothing has given a value yet (spec §3.7 rule 5).
+    #[inline]
+    pub(crate) fn awaits_first_value(&self) -> bool {
+        self.phase() & phase::AWAITS_FIRST_VALUE != 0
+    }
+
     /// Whether the node awaits a load.
     #[inline]
     pub(crate) fn holds_a_load(&self) -> bool {
@@ -223,7 +229,7 @@ impl VisibleState {
             Some(failure) => self.fail(failure),
             None if gave != LoadGave::NoValue => self.succeed(ended | phase::AWAITS_FIRST_VALUE),
             // An output that has had no value goes on waiting for one.
-            None if self.phase() & phase::AWAITS_FIRST_VALUE != 0 => {
+            None if self.awaits_first_value() => {
                 self.succeed(0);
                 self.show_pending_beside(&awaited);
             }
