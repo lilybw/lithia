@@ -127,7 +127,8 @@ impl<Chroma: ChromaPart, Inputs: InputsPart, Outputs: OutputsPart, Body: BodyPar
         }
         if let Some(outputs) = self.outputs.get() {
             for output in &outputs.cells {
-                output.release(true, runtime.as_ref());
+                output.end_streams();
+                output.release_value(runtime.as_ref());
                 output.release_comparator(runtime.as_ref());
             }
         }

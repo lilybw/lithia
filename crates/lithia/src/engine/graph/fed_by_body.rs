@@ -111,7 +111,8 @@ impl dyn AnyNode {
     #[inline]
     pub(crate) fn outputs_follow_the_host(&self) -> OutputsFollowed {
         let mut followed: OutputsFollowed = OutputsFollowed::default();
-        if self.outputs().is_empty() {
+        // A disposed host-node's go on without it.
+        if self.outputs().is_empty() || self.visible_state().is_ghost() {
             return followed;
         }
         loop {
@@ -133,6 +134,19 @@ impl dyn AnyNode {
         }
     }
 
+    /// The node is disposed of: the outputs whose `resilience` says so fail as `failure`, or, without one, go on as they were
+    /// before the node failed them last (spec §10.5).
+    pub(crate) fn outputs_follow_the_disposal(&self, failure: Option<&Arc<Failure>>) -> DroppedLoads {
+        let mut dropped: DroppedLoads = DroppedLoads::default();
+        for visible in self.outputs_failing_with_the_host() {
+            match failure {
+                Some(failure) => dropped.append(visible.fail_with_the_host(failure).0),
+                None => visible.recover_with_the_host(),
+            }
+        }
+        dropped
+    }
+
     /// What failed the node, while it is `Failed`.
     fn failure(&self) -> Option<Arc<Failure>> {
         if self.visible_state().has_failed() { self.visible_state().error() } else { None }
@@ -142,11 +156,11 @@ impl dyn AnyNode {
     fn outputs_failing_with_the_host(&self) -> impl Iterator<Item = &VisibleState> {
         self.outputs()
             .iter()
-            .filter(|cell: &&Arc<dyn AnyOutput>| cell.fails_with_the_host())
+            .filter(|cell: &&Arc<dyn AnyOutput>| cell.fails_with_the_host() && !cell.visible_state().is_ghost())
             .map(|cell: &Arc<dyn AnyOutput>| cell.visible_state())
     }
 
-    /// Lets go of every load the node awaits, for itself or an output: it was disposed or is being freed.
+    /// Lets go of every load the node awaits, for itself or an output: it is being freed.
     pub(crate) fn drop_every_load(&self) -> DroppedLoads {
         let mut dropped: DroppedLoads = DroppedLoads::default();
         for visible in self.every_visible_state() {
@@ -160,7 +174,7 @@ impl dyn AnyNode {
     pub(crate) fn awaits_any_load(&self) -> bool {
         // In this order: a load counts as landing before it leaves its slot.
         self.every_visible_state().any(|visible: &VisibleState| visible.awaited.lock().is_some())
-            || self.diagnostics().loads_landing.load(std::sync::atomic::Ordering::SeqCst) > 0
+            || self.lifetime().loads_landing.load(std::sync::atomic::Ordering::SeqCst) > 0
     }
 
     /// Stabilizes each one's state and error for its readers, as its `disposed` option shows a ghost; the newest stamp

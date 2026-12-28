@@ -15,7 +15,9 @@ use crate::engine::graph::scheduling::run_slot::{ServedList, merge_served};
 use crate::engine::graph::scheduling::{SchedulingLockGuard, SchedulingState};
 use crate::engine::graph::sets::WriterSet;
 use crate::engine::graph::sub_nodes::SubNodesChanged;
-use crate::engine::protocol::after_unlock::{AfterUnlock, Release, drain, drain_returning_tokens, release_or_fold};
+use crate::engine::protocol::after_unlock::{
+    AfterUnlock, Release, drain, drain_returning_tokens, look_for_rest, release_or_fold,
+};
 use crate::engine::protocol::deliver::{OwnItem, ServedPropagationWindows, deliver_item};
 use crate::engine::protocol::lifecycle::address_releases;
 use crate::engine::protocol::propagate::{brought_since, frame};
@@ -186,7 +188,11 @@ pub(crate) fn first_poll_is_due_no_more(node: &NodeRef, work: &mut AfterUnlock) 
     let Some(runs) = sched.run_state_mut() else { return };
     let Some(due) = runs.first_polls_due.as_deref_mut() else { return };
     due.count -= 1;
-    if due.count > 0 || due.served.is_empty() {
+    if due.count > 0 {
+        return;
+    }
+    if due.served.is_empty() {
+        look_for_rest(node, sched, work);
         return;
     }
     let waited: ServedList = std::mem::take(&mut due.served);
@@ -207,4 +213,5 @@ pub(crate) fn first_poll_is_due_no_more(node: &NodeRef, work: &mut AfterUnlock) 
         work.closes.add(record.window, record.tokens);
     }
     address_releases(sched, work, released);
+    look_for_rest(node, sched, work);
 }

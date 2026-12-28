@@ -9,6 +9,7 @@ mod awaited_emits;
 mod capture;
 mod creation;
 mod diagnostics;
+mod disposal;
 mod drops;
 mod emits;
 mod formatting;

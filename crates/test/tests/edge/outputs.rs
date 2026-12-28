@@ -164,8 +164,12 @@ async fn an_output_fails_with_its_host_node_only_if_its_resilience_says_so() {
     lithia::flush().await;
     assert!(b.c.node.state().get() == State::Ready);
     lithia::dispose(&b);
-    assert!(b.a.node.state().get() == State::Ghost);
-    assert!(b.c.node.state().get() == State::Ghost);
+    assert!(b.a.node.state().get() == State::Ready);
+    assert!(b.c.node.state().get() == State::Failed);
+    assert_eq!(
+        (*b.c.node.error().get()).as_ref().map(|error: &Arc<lithia::Failure>| error.message.clone()),
+        Some("host disposed".to_string())
+    );
 }
 
 #[lithia::test]

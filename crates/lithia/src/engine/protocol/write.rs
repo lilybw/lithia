@@ -20,7 +20,7 @@ use crate::engine::graph::node::{AnyNode, NodeRef};
 use crate::engine::graph::place::ValueLocation;
 use crate::engine::graph::sub_nodes::SubNodesChanged;
 use crate::engine::graph::visible_state::VisibleState;
-use crate::engine::lifetime::drops;
+use crate::engine::lifetime::{drops, last_item};
 use crate::engine::protocol::batch::{self, ClosureCreations};
 use crate::engine::protocol::first_poll::HeldWindows;
 use crate::engine::run::emit::{EndedOrBegun, Written, ends_with_a_value};
@@ -272,7 +272,9 @@ impl<K: NodeValue> ValueLocation<K> {
     fn ghost_check(&self) -> Result<(), DisposedError> {
         if self.visible_state().is_ghost() {
             if self.disposed_option() == disposed::FAIL {
-                return Err(DisposedError);
+                // A child still runs on the last change before the disposal, wherever its body reads it.
+                let kept: bool = last_item::is_kept_here(self.id(), self.output_index());
+                return if kept { Ok(()) } else { Err(DisposedError) };
             }
             diag::ghost_read(self.site(), self.disposed_option());
         }

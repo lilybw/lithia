@@ -105,7 +105,9 @@ impl<K: NodeValue> Changes<K> {
         let subscribe = |slot: &mut Option<ChangeSender>,
                          streamed: Option<&AtomicBool>|
          -> Option<tokio::sync::watch::Receiver<ChangeSeq>> {
-            if place.visible_state().is_ghost() {
+            // The value of a constant changes no more.
+            let constant: bool = matches!(place, ValueLocation::Node(node) if node.as_node().is_constant());
+            if constant || place.visible_state().is_ghost() {
                 return None;
             }
             let sender: &ChangeSender = slot.get_or_insert_with(|| tokio::sync::watch::channel(0).0);

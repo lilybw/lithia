@@ -637,8 +637,8 @@ async fn an_equal_write_from_outside_stops_what_feeds_its_node() {
     }
 }
 
-/// A disposed node drops the futures it awaits, whoever brought them: a run that has ended, or `load` (spec §3.7,
-/// §10.4).
+/// A disposed node drops the futures it awaits, whoever brought them: a run that has ended, or `load`; an output's is its
+/// own, and goes with the output (spec §3.7, §10.4).
 #[lithia::test]
 async fn a_disposed_node_drops_the_futures_it_awaits() {
     let dropped: Arc<AtomicU32> = Arc::default();
@@ -660,6 +660,9 @@ async fn a_disposed_node_drops_the_futures_it_awaits() {
     lithia::flush().await;
     assert_eq!(dropped.load(Ordering::SeqCst), 0);
     lithia::dispose(&derived.node);
+    until(|| dropped.load(Ordering::SeqCst) == 1).await;
+    assert_eq!(*derived.a.node.state().get(), State::Pending);
+    lithia::dispose(&derived.a);
     until(|| dropped.load(Ordering::SeqCst) == 2).await;
     lithia::dispose(&written);
     until(|| dropped.load(Ordering::SeqCst) == 3).await;

@@ -43,6 +43,10 @@ pub(crate) struct Lifetime {
     /// A node its creator has yet to finish deciding: being let go of, in the holdover, or being
     /// reclaimed until its refresh is done (spec §7.2, Creator order).
     pub(crate) undecided: AtomicBool,
+    /// Loads of the node that are being polled: it isn't at rest before what each gave is delivered.
+    pub(crate) loads_landing: AtomicU32,
+    /// Whether it can change no more, set for good under its scheduling lock (spec §10.5).
+    pub(crate) constant: AtomicBool,
 }
 
 /// The nodes whose bodies may write a node.
@@ -96,6 +100,8 @@ impl Lifetime {
             writing_nodes: Mutex::new(None),
             created,
             undecided: AtomicBool::new(false),
+            loads_landing: AtomicU32::new(0),
+            constant: AtomicBool::new(false),
         }
     }
 

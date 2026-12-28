@@ -59,8 +59,8 @@ the last three live in the modules [`batches`], [`resilience`] and [`disposed`]:
 - [`flush`] delivers the pending batch and waits until every run of the caller's scope has ended or
   suspended; it never waits for async results.
 - [`reflow`] and [`try_reflow`] rerun a node and its children even on an equal value.
-- [`dispose`] frees a node and the descendants nothing outside holds up; its other handles become ghosts,
-  and [`DisposedError`] is what a read of one says, [`SetError`] a write's.
+- [`dispose`] stops one node for good. No child reruns for it, and each still runs on the last change before
+  it. The node's handles become ghosts: [`DisposedError`] is what a read of one says, [`SetError`] a write's.
 - [`defer`] runs a closure once the current batch has settled.
 - [`spawn`] and [`spawn_blocking`] start tasks whose writes form batches, and return a [`JoinHandle`] that
   gives the task's output; [`JoinError`] is its error. [`task::scope`] runs a future in place as such a task.

@@ -383,8 +383,8 @@ MUTATIONS: list[Mutation] = [
     ),
     Mutation(
         "W7", "A framing walk opening entries below a ghost", "crates/lithia/src/engine/protocol/propagate.rs",
-        "        Some(_) if child.visible_state().is_ghost() || parent.sub_node_is_disposed(sub_node) => None,\n",
-        "        Some(_) if child.visible_state().is_ghost() => None,\n",
+        "        Some(_) if child.runs_no_more() || parent.sub_node_is_disposed(sub_node) => None,\n",
+        "        Some(_) if child.runs_no_more() => None,\n",
         "loom", "a_write_frames_through_a_node_being_disposed",
     ),
     Mutation(
@@ -452,8 +452,8 @@ MUTATIONS: list[Mutation] = [
     Mutation(
         "D3", "A freed host-node's output values left to drop with its record (spec §10.3)",
         "crates/lithia/src/engine/lifetime/teardown.rs",
-        "                output.release(true, runtime.as_ref());\n",
-        "                output.release(false, runtime.as_ref());\n",
+        "                output.release_value(runtime.as_ref());\n",
+        "",
         "edge", "an_output_of_a_freed_host_node",
     ),
     Mutation(
@@ -680,8 +680,8 @@ MUTATIONS: list[Mutation] = [
         "W34", "A child framed for the rerun of a node on input that waited, though a disposal has made that node a ghost, so "
         "the child waits for ever (spec §7.2, §10.4)",
         "crates/lithia/src/engine/protocol/propagate.rs",
-        "        Some(_) if child.visible_state().is_ghost() || parent.sub_node_is_disposed(sub_node) => None,\n",
-        "        Some(_) if child.visible_state().is_ghost() => None,\n",
+        "        Some(_) if child.runs_no_more() || parent.sub_node_is_disposed(sub_node) => None,\n",
+        "        Some(_) if child.runs_no_more() => None,\n",
         "loom", "a_disposal_drops_input_that_waits",
     ),
     Mutation(
@@ -1857,8 +1857,8 @@ MUTATIONS: list[Mutation] = [
     Mutation(
         "G5", "A disposed node's loads left waiting, their futures held for good (spec §10.4)",
         "crates/lithia/src/engine/lifetime/dispose.rs",
-        "    node.drop_every_load().wake();\n",
-        "    let _ = node.drop_every_load();\n",
+        "    node.visible_state().drop_every_load().wake();\n",
+        "    let _ = node.visible_state().drop_every_load();\n",
         "edge", "a_disposed_node_drops_the_futures_it_awaits",
     ),
     Mutation(
@@ -2485,7 +2485,7 @@ MUTATIONS: list[Mutation] = [
         "G45", "A child linked to an output as that is disposed counting on it for support, so it outlives the output "
         "that is left it (spec §10.1, §10.4)",
         "crates/lithia/src/engine/protocol/link.rs",
-        "                if !disposed {\n",
+        "                if !parent.sub_node_is_disposed(edge.sub_node) {\n",
         "                if true {\n",
         "loom", "a_creation_races_the_disposal_of_an_output_it_depends_on",
     ),

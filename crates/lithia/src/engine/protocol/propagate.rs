@@ -19,7 +19,7 @@ use crate::engine::graph::scheduling::{RunSchedule, SchedulingLockGuard, Schedul
 use crate::engine::graph::sets::WriterSet;
 use crate::engine::graph::sub_nodes::{SubNodesChanged, change_for};
 use crate::engine::graph::visible_state::{VisibleState, phase};
-use crate::engine::protocol::after_unlock::{AfterUnlock, Release, drain, wake_gated};
+use crate::engine::protocol::after_unlock::{AfterUnlock, Release, drain, moved_on};
 use crate::engine::sync::MutexGuard;
 use crate::{Failure, Site, State};
 
@@ -79,8 +79,8 @@ pub(super) fn frame_child(
     let sched: &mut SchedulingState = &mut guard;
     match child.edge_index(parent.identity().id, sub_node) {
         None => None,
-        // A ghost parent's release may have gone by already; disposal reruns its survivors.
-        Some(_) if child.visible_state().is_ghost() || parent.sub_node_is_disposed(sub_node) => None,
+        // A ghost parent's release may have gone by already.
+        Some(_) if child.runs_no_more() || parent.sub_node_is_disposed(sub_node) => None,
         Some(index) => {
             let (entry, framed): (&mut OpenEntry, Option<Readers>) = sched.open_entry(window);
             entry.owed_releases.add(index);
@@ -109,7 +109,7 @@ fn seed_cut_rerun(node: &NodeRef, rerun: CutRerun, work: &mut AfterUnlock) {
     let Some(parent) = rerun.window.upgrade() else {
         return;
     };
-    if node.visible_state().is_ghost() {
+    if node.runs_no_more() {
         return;
     }
     if !node.is_async_source() {
@@ -141,7 +141,7 @@ pub(super) fn rerun_in_child_window(
     kind: Seed,
     work: &mut AfterUnlock,
 ) {
-    if node.visible_state().is_ghost() {
+    if node.runs_no_more() {
         return;
     }
     let window: Arc<PropagationWindow> = PropagationWindow::child(parent);
@@ -205,10 +205,11 @@ pub(super) fn release_children(
                 // `decide` joins that to a run still owing a propagation window or, once the run has released,
                 // settles it with the child's newer version, so the child's own children test it (spec §7.2,
                 // Settling unchanged). It also opens one for a parent's failure or recovery, which a child under
-                // `resilience: PARTIAL` or `NONE` sees (spec §9.2). A ghost, which framing skips too, is left to
-                // disposal.
+                // `resilience: PARTIAL` or `NONE` sees (spec §9.2). A ghost or a constant runs no more, and what a
+                // disposed parent changed last its disposal delivers.
                 (Some(_), Some(opens))
-                    if !child.visible_state().is_ghost()
+                    if !child.runs_no_more()
+                        && !from.sub_node_is_disposed(sub_node)
                         && (stamp > sched.body_run_state().ran_at
                             || (stamp.is_some()
                                 && (sched.body_run_state().owes_a_release()
@@ -305,6 +306,8 @@ pub(super) fn parents_changed_since(node: &NodeRef, ran_at: Stamp) -> bool {
             edges
                 .iter()
                 .filter(|edge: &&Edge| edge.parent == parent.identity().id)
+                // Its disposal changed the state it shows, which is no change to run on.
+                .filter(|edge: &&Edge| edge.sub_node.is_a_value() || !parent.sub_node_is_disposed(edge.sub_node))
                 .any(|edge: &Edge| parent.sub_node_stamp(edge.sub_node) > ran_at)
         })
     })
@@ -525,7 +528,7 @@ pub(super) fn join_run(
     if sched.body_run_state().entries.is_empty() {
         sched.body_run_state().whole_deferred = 0;
     }
-    wake_gated(sched, work);
+    moved_on(node, sched, work);
     let carry: Stamp = entry_carry(node.as_node(), &entry);
     let OpenEntry { window, writers, children_counted, .. } = entry;
     let record: ServedPropagationWindow =
@@ -559,7 +562,7 @@ pub(super) fn settle(node: &NodeRef, sched: &mut SchedulingState, window: Propag
     if sched.body_run_state().entries.is_empty() {
         sched.body_run_state().whole_deferred = 0;
     }
-    wake_gated(sched, work);
+    moved_on(node, sched, work);
     queue_whole(node, sched, work);
     match sched.body_run_state().owed_mut(window) {
         Some(served) => {
@@ -656,7 +659,7 @@ pub(super) fn evaluate_ready_entries(node: &NodeRef, held: &[(NodeId, Propagatio
 pub(super) enum Seed {
     /// A new node's first run.
     First,
-    /// A surviving child of a disposed node reruns, or a refreshed node.
+    /// A refreshed node reruns.
     Rerun,
     /// A cut writer reruns, with its refused entry's reasons that a parent's failure does not cancel.
     CutRerun(RunReason),
@@ -677,7 +680,7 @@ pub(super) fn seed(
 ) -> bool {
     let created: Option<Readers> = {
         let mut guard: SchedulingLockGuard<'_> = node.scheduling().lock();
-        if node.visible_state().is_ghost() {
+        if node.runs_no_more() {
             return false;
         }
         open_seeded_entry(node, &mut guard, window, writers, kind)

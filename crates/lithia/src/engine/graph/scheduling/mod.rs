@@ -23,6 +23,7 @@ use crate::engine::graph::scheduling::run_slot::{FirstPollsDue, RunSlot, ServedL
 use crate::engine::graph::scheduling::subscribers::Subscribers;
 use crate::engine::graph::scheduling::waves::UnframedWaves;
 use crate::engine::graph::sub_nodes::SubNodesChanged;
+use crate::engine::lifetime::last_item::LostParents;
 use crate::engine::sync::{Mutex, MutexGuard};
 
 /// What a node is scheduled by: its scheduling lock and state, its current run and the lock its writers take.
@@ -128,6 +129,9 @@ pub(crate) struct RunSchedule {
     pub(crate) ran_at: Stamp,
     /// It declined a run as nothing reached it, and owes that run once something does again (spec §7.2, Creator order).
     pub(crate) owes_a_run: bool,
+    /// What it keeps for the parents it lost, disposed of or constant; made for the first, and there for good, so that the
+    /// node is looked at each time it may have come to rest (spec §10.5).
+    pub(crate) lost_parents: Option<Box<LostParents>>,
     /// Propagation windows that became ready while a `batches: WHOLE` node waited, since its last run started.
     pub(crate) whole_deferred: u32,
     /// Run starts in the current window, for the rerun-rate warning (spec §12).
@@ -143,6 +147,7 @@ impl RunSchedule {
             first_polls_due: None,
             ran_at: Stamp::NONE,
             owes_a_run: false,
+            lost_parents: None,
             whole_deferred: 0,
             rate: crate::engine::diag::RateWindow::new(),
         }
@@ -438,12 +443,10 @@ impl SchedulingState {
             || self.run_tasks_holding.any())
     }
 
-    /// Closes the node to new children, releasing its generation into `out`; returns what it let go of and the
-    /// children linked so far.
-    pub(crate) fn close(&mut self, out: &mut Vec<NodeRef>) -> (LetGo, Vec<NodeRef>) {
+    /// Closes the node to new children, releasing its generation into `out`; returns what it let go of.
+    pub(crate) fn close(&mut self, out: &mut Vec<NodeRef>) -> LetGo {
         self.disposed = true;
-        let linked: Vec<NodeRef> = self.subscribers.live().into_vec();
-        (self.release_all(out), linked)
+        self.release_all(out)
     }
 
     /// Records a node created by this node's run in its generation, or, keyed, in its keyed set, if it is `held` there;

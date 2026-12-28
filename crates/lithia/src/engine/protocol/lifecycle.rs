@@ -23,7 +23,7 @@ use crate::engine::graph::scheduling::{CreatorState, RunSchedule, SchedulingLock
 use crate::engine::graph::sub_nodes::SubNodesChanged;
 use crate::engine::lifetime::support;
 use crate::engine::protocol::after_unlock::{
-    AfterUnlock, Release, drain, drain_returning_tokens, release_or_fold, wake_gated,
+    AfterUnlock, Release, drain, drain_returning_tokens, moved_on, release_or_fold,
 };
 use crate::engine::protocol::batch::Batch;
 use crate::engine::protocol::deliver::{
@@ -152,7 +152,7 @@ pub(crate) fn start_run(
                 close_served(node, sched, served, work);
             }
         }
-        wake_gated(sched, work);
+        moved_on(node, sched, work);
     }
     drop(creator);
     drop(suppress_from);
@@ -475,7 +475,7 @@ fn end_unsuperseded(
     if end == RunEnd::Finished && !waiting_input.is_empty() {
         rerun_on_waiting_input(node, sched, waiting_input, work);
     }
-    wake_gated(sched, work);
+    moved_on(node, sched, work);
     got_under_way(node);
     let_go
 }
@@ -631,7 +631,7 @@ fn end_run(
                 sched.queued = true;
                 work.spawns.push(node.clone());
             }
-            wake_gated(sched, work);
+            moved_on(node, sched, work);
             got_under_way(node);
         } else {
             if end == RunEnd::Shutdown {
@@ -754,7 +754,7 @@ pub(crate) fn retire(node: &NodeRef) {
             sched.run_state_mut().map(|runs: &mut RunSchedule| std::mem::take(&mut runs.handover)).unwrap_or_default();
         close_served(node, sched, handover, &mut work);
         sched.queued = false;
-        wake_gated(sched, &mut work);
+        moved_on(node, sched, &mut work);
         match sched.run_state_mut().and_then(|runs: &mut RunSchedule| runs.run_in_flight.take()) {
             Some(slot) => {
                 let control: Arc<RunControl> = slot.control.clone();

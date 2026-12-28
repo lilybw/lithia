@@ -19,7 +19,8 @@ async fn case_f_ghosts_and_views() {
     lithia::dispose(&s); // second disposal does nothing
     assert!(reader.try_get().is_err());
     assert!(writer.try_set(2).is_err());
-    assert!(child.try_get().is_err()); // its only parent was freed, so the cascade took it too
+    lithia::flush().await;
+    assert_eq!(*child.get(), 2); // it keeps its value, a constant now
 
     lithia::dispose(&t);
     assert_eq!(*t.get(), 5); // latest value stays readable

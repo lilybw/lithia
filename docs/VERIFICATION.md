@@ -127,8 +127,6 @@ Each of these made the named test fail. Newer mutations are kept as code (next s
 | Comparing an `Arc` whose target has no `PartialEq` as opaque | Case BK |
 | Not seeding a refreshed node to rerun | Cases BD, BH |
 | Disposal leaving the holdover | the mid-run disposal edge test; the keyed disposal model reports a causality violation |
-| Not disposing a node created with only ghosts for parents | Case BO, the only-parent creation model |
-| Teardown not handing back the children linked when a node closes | the creation models |
 | Not checking failed parents again at a run start | the one-parent creation model |
 | Leaving the policies out of the reclaim conditions | Case BN |
 | Keeping the first creation's comparator | Case BN |

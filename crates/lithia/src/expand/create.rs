@@ -193,9 +193,10 @@ where
     }
     .behind_a_handle();
     let erased: NodeRef = node.clone();
-    // A new child of ghosts is linked as disposal leaves a surviving one; with only ghosts for
-    // parents, it is disposed as disposal would have (spec §10.5).
-    let orphan: bool = !parents.is_empty() && protocol::link::link(&erased, &parents);
+    // A child of disposed parents is linked like any other, and runs once as written (spec §10.5).
+    if !parents.is_empty() {
+        protocol::link::link(&erased, &parents);
+    }
     let keyed: bool = erased.keyed().is_some();
     if keyed && top_level {
         crate::engine::diag::key_outside_run(site);
@@ -214,9 +215,6 @@ where
     drop(targets);
     if has_body {
         batch::record_creation(&erased);
-    }
-    if orphan {
-        crate::engine::lifetime::dispose::dispose_unchecked(&erased);
     }
     node
 }

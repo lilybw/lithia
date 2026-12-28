@@ -251,8 +251,10 @@ pub(crate) trait AnyNode: only_the_record::IsTheNodeRecord + Send + Sync + Any {
     /// Lands `next`, compared so, as an item, under the write lock; its stamp if it changed the value, and what it
     /// displaced, to drop after the lock.
     fn land_own(&self, next: AnyValue, comparison: Comparison) -> (Option<Stamp>, DisplacedOwn);
-    /// Drops the value where the `disposed` option says so, and stops the code: a block's lease ends.
-    fn release_payload(&self);
+    /// Drops its own value.
+    fn release_own_value(&self);
+    /// Stops the code and drops it: a block's lease ends.
+    fn release_code(&self);
     /// Puts itself, typed, into `slot` if `slot` is an `Option<TypedNodeRef<K>>` of its value type `K`; a keyed
     /// creation's reclaim recovers the value type so, whatever the node's parts.
     fn fill_typed_slot(self: Arc<Self>, slot: &mut dyn Any);
@@ -298,12 +300,6 @@ impl dyn AnyNode {
     #[inline]
     pub(crate) fn lock_parents(&self) -> Option<MutexGuard<'_, Option<Parents>>> {
         self.inputs().map(|inputs: &InputEdges| inputs.parents.lock())
-    }
-
-    /// Its parents' ids, in order, once per edge; empty for a node without inputs.
-    #[inline]
-    pub(crate) fn parent_ids(&self) -> impl Iterator<Item = NodeId> + '_ {
-        self.edges().iter().map(|edge: &Edge| edge.parent)
     }
 
     /// Its edges to its parents, sorted; empty for a node without inputs (spec §7.6).
@@ -531,22 +527,19 @@ impl<Chroma: ChromaPart, Inputs: InputsPart, Outputs: OutputsPart, Body: BodyPar
         (stamp, Box::new(move |runtime: Option<&Handle>| displaced.release(runtime)))
     }
 
-    fn release_payload(&self) {
-        let fails: bool = self.identity.shape.ghost_fails();
-        if fails && let Some(value) = self.body.value().replace(None) {
+    fn release_own_value(&self) {
+        if let Some(value) = self.body.value().replace(None) {
             crate::engine::lifetime::drops::drop_value(value, self.identity.runtime());
         }
+    }
+
+    fn release_code(&self) {
         let mut dropped: DroppedLoads = DroppedLoads::default();
         let code: Body::Code = self.body.replace_code(self, Body::Code::default(), &mut dropped);
         if let Some(code) = code.stop() {
             crate::engine::lifetime::drops::drop_later(code, self.identity.runtime());
         }
         dropped.wake();
-        if let Some(outputs) = self.outputs.get() {
-            for output in &outputs.cells {
-                output.release(false, self.identity.runtime());
-            }
-        }
     }
 
     fn fill_typed_slot(self: Arc<Self>, slot: &mut dyn Any) {

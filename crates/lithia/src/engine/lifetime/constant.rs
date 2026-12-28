@@ -1,0 +1,134 @@
+// SPDX-FileCopyrightText: 2026 lithia Authors
+// SPDX-License-Identifier: MPL-2.0
+
+//! A node that can change no more: each of its parents was disposed of or can't change either. It is a constant, which
+//! keeps its value and lets go of what a run would need (spec §10.5).
+
+use std::sync::atomic::Ordering;
+
+use crate::engine::graph::node::{AnyNode, ChangeSender, NodeRef, Parents};
+use crate::engine::graph::parts::{Edge, InputEdges, KeyAndCapturedInputs};
+use crate::engine::graph::scheduling::{RunSchedule, SchedulingLockGuard, SchedulingState};
+use crate::engine::lifetime::last_item::{self, LostParents};
+use crate::engine::lifetime::op::{self, Operation};
+use crate::engine::lifetime::{drops, support};
+
+impl dyn AnyNode {
+    /// Whether the node can change no more, its outputs aside (spec §10.5).
+    #[inline]
+    pub(crate) fn is_constant(&self) -> bool {
+        self.lifetime().constant.load(Ordering::SeqCst)
+    }
+
+    /// Whether its body never runs again: it was disposed of, or is a constant.
+    #[inline]
+    pub(crate) fn runs_no_more(&self) -> bool {
+        self.visible_state().is_ghost() || self.is_constant()
+    }
+}
+
+/// Makes `node` a constant if it is at rest and nothing can change it any more, and then the children it leaves so.
+pub(super) fn settle_if_constant(node: &NodeRef) {
+    if !every_parent_changes_no_more(node) || may_be_refreshed(node.as_node()) {
+        return;
+    }
+    let kept: Option<Box<LostParents>> = {
+        let mut sched: SchedulingLockGuard<'_> = node.scheduling().lock();
+        if node.runs_no_more() || !last_item::is_at_rest(node.as_node(), &sched) {
+            return;
+        }
+        node.lifetime().constant.store(true, Ordering::SeqCst);
+        sched.run_state_mut().and_then(|runs: &mut RunSchedule| runs.lost_parents.take())
+    };
+    let _op: Operation = op::enter();
+    if let Some(kept) = kept {
+        kept.release(node);
+    }
+    node.release_code();
+    let runtime: Option<&tokio::runtime::Handle> = node.identity().runtime();
+    if let Some(captured) = node.keyed().and_then(|keyed: &KeyAndCapturedInputs| keyed.captured.lock().take()) {
+        captured.release(runtime);
+    }
+    // The streams of its value end once they gave the last one; its state and error can still be watched.
+    let sender: Option<ChangeSender> = node.visible_state().changes.lock().take();
+    drop(sender);
+    let_go_of_parents(node);
+    let readers: Vec<NodeRef> = {
+        let mut sched: SchedulingLockGuard<'_> = node.scheduling().lock();
+        sched.readers_where(|sub_node: crate::access::sub_nodes::SubNode| node.output_of(sub_node).is_none())
+    };
+    for reader in readers {
+        if let Some(runs) = reader.scheduling().lock().run_state_mut() {
+            runs.lost_parents.get_or_insert_default();
+        }
+        last_item::come_to_rest(&reader);
+    }
+}
+
+/// Whether each part it reads of its parents was disposed of, or is the value of a constant whose last change it ran on;
+/// a node without parents is written instead. Once it is so, it stays so.
+fn every_parent_changes_no_more(node: &NodeRef) -> bool {
+    let parents: Vec<NodeRef> = {
+        let Some(parents) = node.lock_parents() else {
+            return false;
+        };
+        let Some(list) = parents.as_ref() else {
+            return false;
+        };
+        list.to_vec()
+    };
+    let changes_no_more = |parent: &NodeRef| {
+        node.edges()
+            .iter()
+            .filter(|edge: &&Edge| edge.parent == parent.identity().id)
+            .all(|edge: &Edge| changes_no_more(parent, edge))
+            && !last_item::owes_itself(
+                &node.scheduling().lock(),
+                last_item::newest_change_from(node.as_node(), parent, |output: Option<u32>| {
+                    !parent.visible_state_of(output).is_ghost()
+                }),
+            )
+    };
+    !parents.is_empty() && parents.iter().all(changes_no_more)
+}
+
+/// Whether what `edge` reads of `parent` changes no more: an output of a constant can still be written.
+pub(crate) fn changes_no_more(parent: &NodeRef, edge: &Edge) -> bool {
+    parent.sub_node_is_disposed(edge.sub_node) || (parent.is_constant() && parent.output_of(edge.sub_node).is_none())
+}
+
+/// Whether its creator may still refresh it with new captures: a keyed node it holds (spec §10.1, Keyed nodes).
+fn may_be_refreshed(node: &dyn AnyNode) -> bool {
+    node.keyed().is_some() && node.lifetime().is_held()
+}
+
+/// Has a constant's parents forget it, which supports it no more.
+fn let_go_of_parents(node: &NodeRef) {
+    let parents: Option<Parents> = node.inputs().and_then(|inputs: &InputEdges| inputs.parents.lock().take());
+    let Some(list) = parents else {
+        return;
+    };
+    for parent in &list {
+        let left_unread: bool = {
+            let mut guard: SchedulingLockGuard<'_> = parent.scheduling().lock();
+            let sched: &mut SchedulingState = &mut guard;
+            sched.lose_edges();
+            for edge in node.edges().iter().filter(|edge: &&Edge| edge.parent == parent.identity().id) {
+                if !parent.sub_node_is_disposed(edge.sub_node) {
+                    support::edges::parent_edge_lost(
+                        node.lifetime(),
+                        parent.as_node(),
+                        parent.output_of(edge.sub_node),
+                    );
+                }
+            }
+            sched.subscribers.remove(node.identity().id) && sched.subscribers.is_empty()
+        };
+        // The last reader leaving may leave a memo unread (spec §12).
+        if left_unread {
+            support::counts::check_unread(&**parent);
+        }
+    }
+    support::counts::settle_later(node.clone(), true);
+    drops::release_parents(list);
+}

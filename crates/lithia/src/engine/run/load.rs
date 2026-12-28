@@ -18,11 +18,13 @@ use crate::engine::diag;
 use crate::engine::exec::fast_path::{self, RuntimeKey};
 use crate::engine::exec::spawn::{RuntimeOrphan, spawn};
 use crate::engine::graph::ids::{self, Stamp, WriterId};
+use crate::engine::graph::lifetime::Lifetime;
 use crate::engine::graph::load::{Load, TaskTakenIn, ValueOnceThere};
 use crate::engine::graph::node::{NodeRef, WeakNodeRef};
 use crate::engine::graph::outputs::AnyValue;
 use crate::engine::graph::propagation_window::PropagationWindowTokens;
 use crate::engine::graph::scope::{HoldsNodesForNow, Scope};
+use crate::engine::lifetime::last_item;
 use crate::engine::protocol::after_unlock::{AfterUnlock, drain_returning_tokens};
 use crate::engine::protocol::batch::{self, Batch};
 use crate::engine::protocol::deliver::{
@@ -197,7 +199,7 @@ pub(crate) fn first_poll_from_outside(
     });
     let polled: LoadPoll = {
         let _context: Option<EnterGuard<'_>> = runtime.map(Handle::enter);
-        let _landing: diag::LoadLanding<'_> = diag::LoadLanding::new(node.diagnostics());
+        let _landing: LoadLanding<'_> = LoadLanding::new(node.lifetime());
         // Of no body, it has no emits. Its task polls it again where it is not there yet, and wakes for it from then on.
         task.poll_value(node, &mut Context::from_waker(Waker::noop())).0
     };
@@ -206,6 +208,23 @@ pub(crate) fn first_poll_from_outside(
     match polled {
         LoadPoll::Pending => Err(task),
         LoadPoll::Ended(written) => Ok(written),
+    }
+}
+
+/// Counts a load of a node as landing until dropped, once all it gave is delivered.
+struct LoadLanding<'a>(&'a Lifetime);
+
+impl LoadLanding<'_> {
+    fn new(lifetime: &Lifetime) -> LoadLanding<'_> {
+        lifetime.loads_landing.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        LoadLanding(lifetime)
+    }
+}
+
+impl Drop for LoadLanding<'_> {
+    fn drop(&mut self) {
+        self.0.loads_landing.fetch_sub(1, std::sync::atomic::Ordering::SeqCst);
+        crate::testing::progress::bump();
     }
 }
 
@@ -392,7 +411,7 @@ impl LoadTask {
             self.value = None;
             return (Poll::Ready(()), PropagationWindowTokens::new());
         };
-        let _landing: diag::LoadLanding<'_> = diag::LoadLanding::new(node.diagnostics());
+        let _landing: LoadLanding<'_> = LoadLanding::new(node.lifetime());
         let since: Stamp = ids::now();
         let (polled, emits): (LoadPoll, PolledEmits) = self.poll_value(node, cx);
         let goes_on: Poll<()> = if matches!(polled, LoadPoll::Pending) { Poll::Pending } else { Poll::Ready(()) };
@@ -405,7 +424,13 @@ impl Future for LoadTask {
 
     fn poll(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<()> {
         let this: &mut LoadTask = self.get_mut();
-        polled_as_a_host(this.runtime, cx, |cx: &mut Context<'_>| this.poll_load(cx))
+        let polled: Poll<()> = polled_as_a_host(this.runtime, cx, |cx: &mut Context<'_>| this.poll_load(cx));
+        if polled.is_ready()
+            && let Some(node) = RunTaskReference::upgrade(&this.node)
+        {
+            last_item::come_to_rest(&node);
+        }
+        polled
     }
 }
 
@@ -416,10 +441,13 @@ impl Drop for LoadTask {
         let mut closes: PropagationWindowTokens = PropagationWindowTokens::new();
         let node: Option<RunTaskReference> = RunTaskReference::upgrade(&self.node);
         if let Some(node) = node.as_deref().filter(|node: &&NodeRef| self.write().lands(node.as_node())) {
-            let _landing: diag::LoadLanding<'_> = diag::LoadLanding::new(node.diagnostics());
-            let since: Stamp = ids::now();
-            let failed: LoadPoll = LoadPoll::Ended(self.fail(node, "runtime shut down".to_string()));
-            closes.append(self.deliver(node, failed, PolledEmits::default(), since));
+            {
+                let _landing: LoadLanding<'_> = LoadLanding::new(node.lifetime());
+                let since: Stamp = ids::now();
+                let failed: LoadPoll = LoadPoll::Ended(self.fail(node, "runtime shut down".to_string()));
+                closes.append(self.deliver(node, failed, PolledEmits::default(), since));
+            }
+            last_item::come_to_rest(node);
         }
         drop(node);
         crate::engine::lifetime::drops::drop_later(value, None);

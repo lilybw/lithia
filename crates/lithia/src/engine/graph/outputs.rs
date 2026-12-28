@@ -9,7 +9,7 @@ use std::sync::Arc;
 
 use tokio::runtime::Handle;
 
-use crate::api::options::disposed::{self, Disposed};
+use crate::api::options::disposed::Disposed;
 use crate::api::options::resilience::{self, Resilience};
 use crate::api::options::{Equals, Policies};
 use crate::api::value::NodeValue;
@@ -196,9 +196,10 @@ pub(crate) trait AnyOutput: Send + Sync + 'static {
     fn hand_over_to(&self, node: &NodeRef);
     /// Its outside handles, and whether it blocks its readers (spec §10.2).
     fn lifetime(&self) -> &OutputLifetime;
-    /// Ends the output's streams and drops its value off the protocol, at freeing, or at disposal as its `disposed` option
-    /// says (spec §10.5).
-    fn release(&self, freed: bool, runtime: Option<&Handle>);
+    /// Ends the output's streams, at its disposal or freeing.
+    fn end_streams(&self);
+    /// Drops the output's value off the protocol.
+    fn release_value(&self, runtime: Option<&Handle>);
     /// Drops an `equals` closure, off the protocol where it owns data, as its host-node is freed (spec §10.3).
     fn release_comparator(&self, runtime: Option<&Handle>);
 }
@@ -280,15 +281,16 @@ impl<T: NodeValue> AnyOutput for OutputCell<T> {
         &self.lifetime
     }
 
-    fn release(&self, freed: bool, runtime: Option<&Handle>) {
+    fn end_streams(&self) {
         // Dropped with the lock released, as ending the streams wakes their tasks (spec §11.4 step 1).
         for streams in [&self.visible_state.changes, &self.visible_state.stamps.watchers] {
             let sender: Option<ChangeSender> = streams.lock().take();
             drop(sender);
         }
-        if (freed || self.disposed == disposed::FAIL)
-            && let Some(value) = self.value.replace(None)
-        {
+    }
+
+    fn release_value(&self, runtime: Option<&Handle>) {
+        if let Some(value) = self.value.replace(None) {
             crate::engine::lifetime::drops::drop_value(value, runtime);
         }
     }
@@ -311,7 +313,7 @@ pub(crate) fn settle_at_creation(outputs: &[Arc<dyn AnyOutput>]) {
 /// Drops the first values of `outputs`, declared for a node that a keyed creation reclaims instead: its own keep what they
 /// have, so what these hold from now on was emitted (spec §10.1, Keyed nodes).
 pub(crate) fn drop_first_values(outputs: &[Arc<dyn AnyOutput>], runtime: Option<&Handle>) {
-    outputs.iter().for_each(|cell: &Arc<dyn AnyOutput>| cell.release(true, runtime));
+    outputs.iter().for_each(|cell: &Arc<dyn AnyOutput>| cell.release_value(runtime));
 }
 
 /// The typed cell of the output at `index` among `outputs`.
@@ -384,7 +386,7 @@ mod tests {
         let waker: Waker = Waker::from(probe.clone());
         let mut changed = pin!(stream.changed());
         assert!(matches!(changed.as_mut().poll(&mut Context::from_waker(&waker)), Poll::Pending));
-        cell.release(false, None);
+        cell.end_streams();
         assert_eq!(probe.wakes.load(Ordering::SeqCst), 1, "the end of the output's streams woke none");
         assert_eq!(probe.locked.load(Ordering::SeqCst), 0, "a stream was woken under the lock of the output's streams");
     }
