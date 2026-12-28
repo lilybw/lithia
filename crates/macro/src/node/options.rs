@@ -9,14 +9,12 @@ use proc_macro2::TokenStream;
 use quote::quote;
 use syn::{Expr, Ident};
 
-use lithia_parsing::input::{Form, HIDDEN_OPTIONS, NodeInput};
+use lithia_parsing::input::{Form, HIDDEN_OPTIONS, NodeInput, OPTIONS};
 use lithia_parsing::site::Naming;
 use lithia_parsing::syntax::{combine, ungroup_all};
 
 use super::hosted::EmitScan;
 use super::keyed::KeyArg;
-
-pub(super) const OPTIONS: &[&str] = &["init", "equals", "no_equals", "key", "batches", "resilience", "disposed"];
 
 /// Undocumented options: `__layer`, for crates built on lithia, and those an outer `node!` alone gives a field's node
 /// (spec §3.2, §4.3).
@@ -41,7 +39,7 @@ pub(super) struct ResolvedOptions {
     /// The type a typed field writes, as `PhantomData::<T>`, which its value takes where its type is open (spec §3.7).
     pub(super) holds: Option<Expr>,
     /// Whether the node is a field's value, which its outer node has as an output (spec §3.7).
-    field: bool,
+    pub(super) field: bool,
 }
 
 /// What picks the comparator by type, for a node or an output given neither `equals` nor `no_equals` (spec §6.4).
@@ -231,11 +229,6 @@ impl ResolvedOptions {
             Some(init) => quote!(#init),
             None => quote!(<_ as #lithia::__private::InitDefault>::__lithia_init()),
         }
-    }
-
-    /// For a field's value, the comparator picked by its type, the one option it has.
-    pub(super) fn field(&self) -> Option<&TokenStream> {
-        self.field.then_some(&self.implicit)
     }
 }
 

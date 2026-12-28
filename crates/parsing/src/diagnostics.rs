@@ -354,6 +354,18 @@ pub const TYPED_PATH: &str = "a dependency on an output takes no type; it has th
 pub const HOST_BODY: &str =
     "after the node's own type come its outputs and a block, or a block: `|x|: T (a, b) { … }`, `|x|: T { … }`";
 
+/// The message for options on a dependency, `|x { … }|`.
+pub const DEPENDENCY_OPTIONS: &str = "a dependency takes no options yet; the node's own go in braces after its body";
+
+/// The message for options after a `node!` that is a field's value ([spec §3.2](https://lilybw.com/lithia/spec/#32-options)).
+pub const OPTIONS_AFTER_NODE: &str = "this node is made by its own `node!`, which takes its options: `node!(…, { … })`";
+
+/// The message for a struct literal of `path` as a field's value, outside parentheses.
+pub fn struct_literal_in_field(path: &syn::Path) -> String {
+    let name: String = crate::syntax::spell(quote::quote!(#path));
+    format!("braces after a field's value hold its options; write a struct literal in parentheses: `({name} {{ … }})`")
+}
+
 /// The message for a struct literal written as a body; `typed` after the node's own type.
 pub fn struct_literal(typed: bool) -> &'static str {
     if typed {

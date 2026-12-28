@@ -98,6 +98,7 @@ let typed = node!(|count|: u32 (even: bool, odd: bool) { // its own type, then e
 // Fields: a node of fields, each field any form of `node!`, naming the fields before it.
 let rect = node!(w: 2, h: 3, area: node!(|w, h| w.get() * h.get()));
 let sized = node!(pub w: u32 = 2, pub label: String = "box".into());
+let page = node!(offset: 0u32 { no_equals }, half: |offset| offset.get() / 2 { init: 1 }, { disposed: MASK });
 rect.w.set(4);
 
 // An output as a dependency.
@@ -112,13 +113,16 @@ let twice: DerivedHandle<u32> = node!(|rect.area as area| area.get() * 2);
   host-node's own. An output not emitted keeps its value.
 - An output or a field takes a visibility before its name, which goes on its field of the sub-graph's
   struct, and a type, `name: T`. A field also takes `name: T = form`.
+- A field's own options follow its value with no comma, `offset: 0 { no_equals }`; a `node!` holds its own. So a struct
+  literal that is a field's value is written in parentheses, `at: (Point { x: 1, y: 2 })`.
 - An output takes `init`, `equals` and `no_equals` in braces after its name and type. Every handle reserves
   `node` for the node itself, so a field or output cannot be named `node`: `rect.node` is the host-node.
 - A node with outputs or fields is a `SubGraph`, which `lithia::types!` can give a name.
 
 # Options
 
-Options follow the closure or value after a comma, in one group in braces, which is last in the call:
+Options follow the closure or value after a comma, in one group in braces, which is last in the call; those of one
+field follow its value, with no comma:
 
 ```rust
 # use lithia::{DerivedHandle, SourceHandle, node};

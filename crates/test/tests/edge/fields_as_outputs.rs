@@ -175,6 +175,70 @@ async fn a_field_keeps_its_own_options() {
     assert_eq!(*made.z.get(), 8);
 }
 
+/// Options follow a field's value with no comma, whatever its form is; the store's own come last, after one (spec §3.2).
+#[lithia::test]
+async fn options_follow_a_fields_value_in_every_form() {
+    struct Point {
+        x: u32,
+    }
+    let gate: Arc<Notify> = Arc::new(Notify::new());
+    let outer: SourceHandle<u32> = node!(1);
+    let made = node!(
+        value: 1u32 { no_equals },
+        typed: Vec<u32> = Vec::new() { equals: |a: &Vec<u32>, b: &Vec<u32>| a.len() == b.len() },
+        called: Vec::<u8>::new() {},
+        braced: vec! { 1u32 } { no_equals },
+        future: once(gate.clone(), 8) { init: 3 },
+        block: async { once(gate.clone(), 9).await } { init: 4 },
+        emits: { emit { node: 5u32 } } { no_equals },
+        computed: { let two: u32 = 2; two * 3 } { no_equals },
+        matched: match *outer.get() { 1 => 7u32, _ => 0 } { no_equals },
+        chosen: if *outer.get() == 1 { 8u32 } else { 0 } { no_equals },
+        unsafely: unsafe { std::mem::zeroed::<u32>() } { no_equals },
+        literal: (Point { x: 6 }).x { no_equals },
+        double: |outer| *outer.get() * 2 { init: 11, no_equals },
+        half: |outer| { *outer.get() / 2 } { no_equals },
+        renamed: |outer| match *outer.get() { 1 => 10u32, _ => 0 } { no_equals },
+        both: (one, two) { emit { one: 1u32, two: 2u32 } } { disposed: MASK },
+        nested: node!(12u32, { no_equals }),
+        { disposed: MASK },
+    );
+    lithia::flush().await;
+    assert_eq!((*made.value.get(), made.typed.get().len(), made.called.get().len()), (1, 0, 0));
+    assert_eq!((made.braced.get().as_slice(), *made.future.get(), *made.block.get()), (&[1u32][..], 3, 4));
+    assert_eq!((*made.emits.get(), *made.computed.get(), *made.matched.get(), *made.chosen.get()), (5, 6, 7, 8));
+    assert_eq!((*made.unsafely.get(), *made.literal.get()), (0, 6));
+    assert_eq!((*made.double.get(), *made.half.get(), *made.renamed.get()), (2, 0, 10));
+    assert_eq!((*made.both.one.get(), *made.both.two.get(), *made.nested.get()), (1, 2, 12));
+    let runs: Arc<AtomicU32> = Arc::new(AtomicU32::new(0));
+    let count: Arc<AtomicU32> = runs.clone();
+    let _reader: DerivedHandle<()> = node!(|made.value as value, made.typed as typed| {
+        let _ = (*value.get(), typed.get().len());
+        count.fetch_add(1, Ordering::SeqCst);
+    });
+    lithia::flush().await;
+    made.typed.set(Vec::new());
+    lithia::flush().await;
+    assert_eq!(runs.load(Ordering::SeqCst), 1, "its own comparator finds them equal");
+    made.value.set(1);
+    lithia::flush().await;
+    assert_eq!(runs.load(Ordering::SeqCst), 2, "every write of a field with `no_equals` counts");
+    gate.notify_waiters();
+    lithia::testing::settled(&made.future).await;
+    lithia::testing::settled(&made.block).await;
+    assert_eq!((*made.future.get(), *made.block.get()), (8, 9));
+}
+
+/// `disposed` on a field says what that field alone shows once it is disposed of (spec §10.5).
+#[lithia::test]
+async fn a_fields_disposed_option_is_its_own() {
+    let made = node!(kept: 1u32 { disposed: MASK }, failed: 2u32);
+    lithia::dispose(&made.kept);
+    lithia::dispose(&made.failed);
+    assert_eq!((*made.kept.state().get(), *made.kept.get()), (State::Ready, 1));
+    assert_eq!(*made.failed.state().get(), State::Ghost);
+}
+
 #[lithia::test]
 async fn each_field_is_shown_where_its_value_is_written() {
     let made = node!(

@@ -9,7 +9,7 @@ use std::marker::PhantomData;
 use std::sync::Arc;
 
 use crate::api::handle::{Readable, SourceHandle};
-use crate::api::options::{KeyOption, Options, Policies};
+use crate::api::options::{KeyOption, Options};
 use crate::engine::graph::load::ValueOnceThere;
 use crate::engine::graph::outputs::AnyValue;
 use crate::engine::run::emit::{self as run_emits, RunOfBody, run_of_this_body};
@@ -30,19 +30,21 @@ pub struct FieldValue<K, Block> {
     captured: Captured,
     start: K,
     block: Block,
+    options: Options<K>,
     default_comparator: PickDefaultComparator<K>,
 }
 
-/// A field's value `start`, or the future `block` that gives it and starts with it. A field has no options of its own.
+/// A field's value `start`, or the future `block` that gives it and starts with it, with the field's options.
 #[doc(hidden)]
 pub fn field_value<K: NodeValue, Block>(
     site: &'static Site,
     captured: Captured,
     start: K,
     block: Block,
+    options: Options<K>,
     default_comparator: PickDefaultComparator<K>,
 ) -> FieldValue<K, Block> {
-    FieldValue { site, captured, start, block, default_comparator }
+    FieldValue { site, captured, start, block, options, default_comparator }
 }
 
 /// What the block of a node of fields does with one field's value.
@@ -108,11 +110,14 @@ impl<K, Block> FieldValue<K, Block> {
         K: NodeValue,
         Block: FieldBlock<K>,
     {
-        let FieldValue { site, captured: captured_here, start, block, default_comparator }: FieldValue<K, Block> = self;
+        let FieldValue { site, captured: captured_here, start, block, options, default_comparator }: FieldValue<
+            K,
+            Block,
+        > = self;
         let FieldOutputs { mut outputs, mut emits, mut captured, .. }: FieldOutputs<Chroma> = fields;
         let out: OutputIndex<K> = OutputIndex::new(outputs.len() as u32);
         let (init, emit): (Option<K>, FirstEmit) = block.first_emit(start, &captured_here);
-        outputs.push(output_decl(site, out, init, Options::new(Policies::new()), default_comparator));
+        outputs.push(output_decl(site, out, init, options, default_comparator));
         emits.push(emit);
         captured.join(captured_here);
         (FieldAsOutput(out), FieldOutputs { outputs, emits, captured, chroma: PhantomData })

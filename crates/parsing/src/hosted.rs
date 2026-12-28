@@ -6,16 +6,17 @@
 
 use std::collections::HashSet;
 
-use proc_macro2::{Span, TokenStream};
+use proc_macro2::{Group, Span, TokenStream};
 use quote::quote;
 use syn::buffer::Cursor;
 use syn::ext::IdentExt;
-use syn::parse::{Parse, ParseBuffer, ParseStream, discouraged::Speculative};
+use syn::parse::{Parse, ParseBuffer, ParseStream, Parser, discouraged::Speculative};
 use syn::punctuated::Punctuated;
 use syn::{Expr, ExprAsync, ExprClosure, Ident, Token, Type, Visibility};
 
 use crate::diagnostics;
-use crate::input::{assign_ahead, refuse_assigned};
+use crate::input::{OPTIONS, OptionArg, assign_ahead, refuse_assigned};
+use crate::macros::is_node_macro;
 use crate::syntax::{combine, named_ahead};
 
 /// An error at `name` if it is `node` or `r#node`, which `what`, a field or an output, may not be named.
@@ -113,8 +114,8 @@ pub struct OutputSpec {
     pub disposed: Option<Expr>,
 }
 
-/// One field of a node of fields: `name: form`, where the form is any of `node!`'s own, or
-/// `name: Type = form` ([spec §3.7](https://lilybw.com/lithia/spec/#37-outputs-and-fields)).
+/// One field of a node of fields: `name: form { options }`, where the form is any of `node!`'s own, or
+/// `name: Type = form { options }` ([spec §3.7](https://lilybw.com/lithia/spec/#37-outputs-and-fields)).
 pub struct FieldSpec {
     /// Its visibility as a field of the sub-graph; `Inherited`, private, where none is written.
     pub vis: Visibility,
@@ -122,7 +123,7 @@ pub struct FieldSpec {
     pub name: Ident,
     /// The type of its node's value, `name: Type = form`, if written.
     pub ty: Option<Type>,
-    /// The form's tokens, which a nested `node!` reads again.
+    /// The input of the `node!` it stands for: its form, and after a comma its options, if any.
     pub form: TokenStream,
 }
 
@@ -238,8 +239,31 @@ pub(crate) struct DerivedInput {
     pub(super) host: Option<Type>,
 }
 
-/// Parses a derived node's closure; see `DerivedInput`.
-pub(super) fn parse_derived(input: ParseStream<'_>) -> syn::Result<DerivedInput> {
+/// Whether braces after a name hold options and nothing else: `name { no_equals }`.
+fn options_after_name(input: ParseStream<'_>) -> bool {
+    let ahead: ParseBuffer<'_> = input.fork();
+    let group: syn::Result<Group> = ahead.parse::<Ident>().and_then(|_: Ident| ahead.parse());
+    group.is_ok_and(|group: Group| {
+        !group.stream().is_empty() && options_of(&group).is_ok_and(|all: Options| known(&all))
+    })
+}
+
+/// The options a group in braces holds.
+type Options = Punctuated<OptionArg, Token![,]>;
+
+/// Reads `group` as options.
+fn options_of(group: &Group) -> syn::Result<Options> {
+    Punctuated::parse_terminated.parse2(group.stream())
+}
+
+/// Whether `node!` has every one of `options`.
+fn known(options: &Options) -> bool {
+    options.iter().all(|option: &OptionArg| OPTIONS.contains(&option.name.to_string().as_str()))
+}
+
+/// Parses a derived node's closure; see `DerivedInput`. Braces after an expression that is the body of one `in_field` are
+/// the field's options, and no struct literal's.
+pub(super) fn parse_derived(input: ParseStream<'_>, in_field: bool) -> syn::Result<DerivedInput> {
     let asyncness: Option<Token![async]> = input.parse()?;
     let capture: Option<Token![move]> = input.parse()?;
     let open: Token![|] = input.parse()?;
@@ -308,6 +332,9 @@ pub(super) fn parse_derived(input: ParseStream<'_>) -> syn::Result<DerivedInput>
                 }
                 plain.push((base, ty));
             }
+            if input.peek(syn::token::Brace) {
+                message = diagnostics::DEPENDENCY_OPTIONS;
+            }
             (input.peek(Token![,]) || input.peek(Token![|])).then_some(())
         })();
         match parsed {
@@ -346,7 +373,7 @@ pub(super) fn parse_derived(input: ParseStream<'_>) -> syn::Result<DerivedInput>
         syn::parenthesized!(content in input);
         outputs = given_outputs(parse_outputs(&content, false)?);
         Expr::Block(syn::ExprBlock { attrs: Vec::new(), label: None, block: input.parse()? })
-    } else if bare && input.peek(Ident) && input.peek2(syn::token::Brace) {
+    } else if bare && input.peek(Ident) && input.peek2(syn::token::Brace) && !(in_field && options_after_name(input)) {
         let ahead: ParseBuffer<'_> = input.fork();
         let name: Ident = ahead.parse()?;
         let content: ParseBuffer<'_>;
@@ -383,6 +410,8 @@ pub(super) fn parse_derived(input: ParseStream<'_>) -> syn::Result<DerivedInput>
             return Err(input.error(diagnostics::struct_literal(true)));
         }
         Expr::Block(syn::ExprBlock { attrs: Vec::new(), label: None, block: input.parse()? })
+    } else if in_field {
+        input.call(Expr::parse_without_eager_brace)?
     } else {
         input.parse()?
     };
@@ -536,17 +565,17 @@ pub(super) fn parse_source_host(input: ParseStream<'_>) -> syn::Result<(Expr, Op
     Ok((value, outputs.map(|outputs: Vec<OutputSpec>| HostForm::Source(outputs, block))))
 }
 
-/// A field's form, read as `node!` reads its own input but without options: a derived node's closure,
-/// a source host-node or an expression. Returns its tokens for the field's nested `node!` (spec §3.7).
+/// A field's form, read as `node!` reads its own input: a derived node's closure, a source host-node or an expression,
+/// then its options with no comma. Returns the input of the field's nested `node!` (spec §3.2, §3.7).
 fn parse_field_form(input: ParseStream<'_>) -> syn::Result<TokenStream> {
     let begin: Cursor<'_> = input.cursor();
-    if closure_ahead(input) {
-        parse_derived(input)?;
+    let value: Expr = if closure_ahead(input) {
+        Expr::Closure(parse_derived(input, true)?.closure)
     } else if source_host_ahead(input) {
-        parse_source_host(input)?;
+        parse_source_host(input)?.0
     } else {
-        input.parse::<Expr>()?;
-    }
+        input.call(Expr::parse_without_eager_brace)?
+    };
     let end: Cursor<'_> = input.cursor();
     let mut form: TokenStream = TokenStream::new();
     let mut at: Cursor<'_> = begin;
@@ -555,7 +584,52 @@ fn parse_field_form(input: ParseStream<'_>) -> syn::Result<TokenStream> {
         form.extend([tree]);
         at = next;
     }
+    if input.peek(syn::token::Brace) {
+        let options: Group = parse_field_options(input, &value)?;
+        form.extend(quote!(, #options));
+    }
     Ok(form)
+}
+
+/// The options in braces after a field's `value`; an error for a struct literal, which goes in parentheses, for a
+/// `node!`, which holds its own, and for a second group (spec §3.2, §4.6).
+fn parse_field_options(input: ParseStream<'_>, value: &Expr) -> syn::Result<Group> {
+    let group: Group = input.parse()?;
+    if matches!(value, Expr::Macro(call) if is_node_macro(&call.mac.path)) {
+        return Err(syn::Error::new(group.span(), diagnostics::OPTIONS_AFTER_NODE));
+    }
+    let options: syn::Result<Options> = options_of(&group);
+    if let Some(literal) = last_path(value).filter(|path: &&syn::ExprPath| names_a_type(path))
+        && !options.as_ref().is_ok_and(|all: &Options| !all.is_empty() && known(all))
+    {
+        let message: String = diagnostics::struct_literal_in_field(&literal.path);
+        return Err(syn::Error::new_spanned(quote!(#literal #group), message));
+    }
+    options?;
+    if input.peek(syn::token::Brace) {
+        return Err(input.error(diagnostics::NOT_LAST));
+    }
+    Ok(group)
+}
+
+/// The path `value` ends in, after which braces would make a struct literal: `Point` in `&Point` and in `|x| Point`.
+fn last_path(value: &Expr) -> Option<&syn::ExprPath> {
+    match value {
+        Expr::Path(path) => Some(path),
+        Expr::Closure(closure) => last_path(&closure.body),
+        Expr::Binary(binary) => last_path(&binary.right),
+        Expr::Reference(reference) => last_path(&reference.expr),
+        Expr::Unary(unary) => last_path(&unary.expr),
+        Expr::Range(range) => range.end.as_deref().and_then(last_path),
+        _ => None,
+    }
+}
+
+/// Whether `path` is written as a type is, `Point` or `T`, rather than as a variable or a constant.
+fn names_a_type(path: &syn::ExprPath) -> bool {
+    let name: String =
+        path.path.segments.last().map(|last: &syn::PathSegment| last.ident.unraw().to_string()).unwrap_or_default();
+    name.starts_with(char::is_uppercase) && (name.chars().count() == 1 || name.contains(char::is_lowercase))
 }
 
 /// A field's type, `Type =`, where a type parses and a top-level `=` follows it; `x: a = b` is typed.

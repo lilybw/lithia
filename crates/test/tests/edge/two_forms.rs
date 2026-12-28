@@ -86,7 +86,9 @@ fn without_numbers_after(text: &str, mark: &str) -> String {
 
 /// `text` without where a node is written: its site's place, and its ordinal among the function's nodes.
 fn without_places(text: &str) -> String {
-    without_numbers_after(&without_numbers_after(text, "two_forms.rs:"), "ByNobodyNode")
+    ["two_forms.rs:", "ByNobodyNode", "ExplicitOneNode"]
+        .into_iter()
+        .fold(text.to_string(), |text: String, mark: &str| without_numbers_after(&text, mark))
 }
 
 /// An effect's count of its runs.
@@ -415,6 +417,17 @@ macro_rules! observed {
     }};
 }
 
+/// The lines of `short` and `explicit` that differ.
+fn told_apart(short: Seen, explicit: Seen) -> Vec<(String, String)> {
+    assert_eq!(short.lines.len(), explicit.lines.len());
+    short
+        .lines
+        .into_iter()
+        .zip(explicit.lines)
+        .filter(|(short, explicit): &(String, String)| short != explicit)
+        .collect()
+}
+
 #[lithia::test]
 async fn the_short_form_and_the_explicit_one_are_told_apart_by_nobody() {
     let short: Seen = observed!(
@@ -429,12 +442,25 @@ async fn the_short_form_and_the_explicit_one_are_told_apart_by_nobody() {
         |gate: Arc<Notify>| node!((x, y) { emit { x: 1u32, y: fails(gate) } }),
         |one: Arc<AtomicBool>, other: Arc<AtomicBool>| node!((x, y) { emit { x: Flags(one), y: Flags(other) } })
     );
-    assert_eq!(short.lines.len(), explicit.lines.len());
-    let told_apart: Vec<(&String, &String)> = short
-        .lines
-        .iter()
-        .zip(&explicit.lines)
-        .filter(|(short, explicit): &(&String, &String)| short != explicit)
-        .collect();
-    assert!(told_apart.is_empty(), "told apart, the short form first: {told_apart:#?}");
+    let differ: Vec<(String, String)> = told_apart(short, explicit);
+    assert!(differ.is_empty(), "told apart, the short form first: {differ:#?}");
+}
+
+/// Options after a field's value are those after the output's name in the explicit form.
+#[lithia::test]
+async fn options_say_the_same_in_the_short_form_and_the_explicit_one() {
+    let short: Seen = observed!(
+        || node!(x: 1u32 { no_equals }, y: 2u32 { disposed: MASK }, { disposed: PEND }),
+        |gate: Arc<Notify>| node!(x: 1u32 { disposed: PEND }, y: once(gate, 7) { init: 3 }),
+        |gate: Arc<Notify>| node!(x: 1u32 { no_equals }, y: fails(gate) { disposed: MASK }),
+        |one: Arc<AtomicBool>, other: Arc<AtomicBool>| node!(x: Flags(one) { no_equals }, y: Flags(other))
+    );
+    let explicit: Seen = observed!(
+        || node!((x { no_equals }, y { disposed: MASK }) { emit { x: 1u32, y: 2u32 } }, { disposed: PEND }),
+        |gate: Arc<Notify>| node!((x { disposed: PEND }, y { init: 3 }) { emit { x: 1u32, y: once(gate, 7) } }),
+        |gate: Arc<Notify>| node!((x { no_equals }, y { disposed: MASK }) { emit { x: 1u32, y: fails(gate) } }),
+        |one: Arc<AtomicBool>, other: Arc<AtomicBool>| node!((x { no_equals }, y) { emit { x: Flags(one), y: Flags(other) } })
+    );
+    let differ: Vec<(String, String)> = told_apart(short, explicit);
+    assert!(differ.is_empty(), "told apart, the short form first: {differ:#?}");
 }

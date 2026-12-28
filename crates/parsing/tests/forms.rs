@@ -125,6 +125,26 @@ fn outputs_fields_and_options_keep_what_was_written() {
 }
 
 #[test]
+fn a_fields_options_join_the_input_of_its_own_node() {
+    let forms = |src: &str| -> Vec<String> {
+        fields_of(src).into_iter().map(|(.., form): (String, String, String, String)| form).collect()
+    };
+    assert_eq!(forms("x: 0 { no_equals }, y: 1, { key: 2 }"), ["0 , { no_equals }", "1"]);
+    assert_eq!(forms("x: vec!{1} { no_equals }"), ["vec ! { 1 } , { no_equals }"]);
+    assert_eq!(forms("x: vec!{1}, y: Vec::<u8>::new() {}"), ["vec ! { 1 }", "Vec ::< u8 >:: new () , { }"]);
+    assert_eq!(forms("x: LIMIT { no_equals }, y: LIMIT"), ["LIMIT , { no_equals }", "LIMIT"]);
+    assert_eq!(forms("x: 0, y: |x| *x.get() { init: 1 }"), ["0", "| x | * x . get () , { init : 1 }"]);
+    assert_eq!(forms("y: |x| { 1 } { no_equals }"), ["| x | { 1 } , { no_equals }"]);
+    assert_eq!(forms("y: |x| limit { no_equals }"), ["| x | limit , { no_equals }"]);
+    assert_eq!(forms("y: |x| low { emit { low: 1 } } { key: 1 }"), ["| x | low { emit { low : 1 } } , { key : 1 }"]);
+    assert_eq!(forms("y: |x|: u32 { 1 } { key: 1 }"), ["| x |: u32 { 1 } , { key : 1 }"]);
+    assert_eq!(forms("y: (a, b) { } { key: 1 }"), ["(a , b) { } , { key : 1 }"]);
+    assert_eq!(forms("y: unsafe { f() } { key: 1 }"), ["unsafe { f () } , { key : 1 }"]);
+    assert_eq!(forms("y: if a { 1 } else { 2 } { key: 1 }"), ["if a { 1 } else { 2 } , { key : 1 }"]);
+    assert_eq!(forms("y: (Point { x: 1 }), z: f(Point { x: 1 })"), ["(Point { x : 1 })", "f (Point { x : 1 })"]);
+}
+
+#[test]
 fn parsing_refuses_what_no_form_can_hold() {
     let cases: &[(&str, &str)] = &[
         ("|__lithia_deps| 0", "names starting with `__lithia` are node!'s own"),
@@ -140,6 +160,16 @@ fn parsing_refuses_what_no_form_can_hold() {
         ("0, { equals: f }, 1", "options come last, in one group in braces"),
         ("0, { equals: f }, { no_equals }", "options come last, in one group in braces"),
         ("0, { equals = f }", "options in braces are written `name: value`, as `equals: f`"),
+        ("x: 0 { no_equals } { key: 1 }", lithia_parsing::diagnostics::NOT_LAST),
+        ("x: node!(0) { no_equals }", lithia_parsing::diagnostics::OPTIONS_AFTER_NODE),
+        ("x: lithia::node!(0) {}", lithia_parsing::diagnostics::OPTIONS_AFTER_NODE),
+        ("x: 0 { equals = f }", "options in braces are written `name: value`, as `equals: f`"),
+        ("p: Point { x: 1 }", "braces after a field's value hold its options"),
+        ("p: shapes::Empty {}", "braces after a field's value hold its options"),
+        ("p: a + Point { x: 1 }", "braces after a field's value hold its options"),
+        ("p: |a| shapes::Point { x: 1 }", "braces after a field's value hold its options"),
+        ("|a { disposed: MASK }| 0", lithia_parsing::diagnostics::DEPENDENCY_OPTIONS),
+        ("|a.b as c { disposed: MASK }| 0", lithia_parsing::diagnostics::DEPENDENCY_OPTIONS),
         ("0, { lithia::eq }", "expected `:` and the value of `lithia`"),
         // An output's option says how to write it as a node's does.
         ("(a { equals = f }) { }", "options in braces are written `name: value`, as `equals: f`"),
@@ -322,7 +352,7 @@ fn a_field_is_typed_where_a_type_parses_before_a_top_level_assignment() {
         ("x: a == b", "", "a == b"),
         ("x: (a, b)", "", "(a , b)"),
         ("x: (a, b) { emit { a: 1, b: 2 } }", "", "(a , b) { emit { a : 1 , b : 2 } }"),
-        ("x: Point { x: 1 }", "", "Point { x : 1 }"),
+        ("x: (Point { x: 1 })", "", "(Point { x : 1 })"),
         ("x: &y", "", "& y"),
         ("x: compute", "", "compute"),
     ];
@@ -472,6 +502,7 @@ fn the_type_option_joins_any_options_given() {
     assert_eq!(typed("w: 1"), "w : 1 , { __lithia_type : pos :: Size }");
     assert_eq!(typed("w: 1,"), "w : 1 , { __lithia_type : pos :: Size }");
     assert_eq!(typed("w: 1, { disposed: MASK }"), "w : 1 , { __lithia_type : pos :: Size , disposed : MASK }");
+    assert_eq!(typed("w: 1 { key: 2 }"), "w : 1 { key : 2 } , { __lithia_type : pos :: Size }");
     assert_eq!(typed("w: 1, {}"), "w : 1 , { __lithia_type : pos :: Size }");
     assert_eq!(typed("|x| (a) { emit { a: 1 } }"), "| x | (a) { emit { a : 1 } } , { __lithia_type : pos :: Size }");
     // The option the expansion writes is its own, which only an expansion's tokens pass (spec §3.2).

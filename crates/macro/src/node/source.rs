@@ -105,11 +105,9 @@ pub(super) fn expand_async_source(
     // A plain block's future alone says the type of its value.
     let own: Option<TokenStream> = (emits.any || outputs.is_some()).then(|| own_token(None, holds));
     let marks: TokenStream = awaits_tokens(emits.awaits);
-    let made: TokenStream = match resolved.field() {
-        Some(implicit) => {
-            quote!(#lithia::__private::field_value(&__LITHIA_SITE, __lithia_captured, #init, #runs, #implicit))
-        }
-        None => quote!(#lithia::__private::source(
+    let made: TokenStream = match resolved.field {
+        true => quote!(#lithia::__private::field_value(&__LITHIA_SITE, __lithia_captured, #init, #runs, #options)),
+        false => quote!(#lithia::__private::source(
             &__LITHIA_SITE, &__lithia_captured, ::core::option::Option::Some(#init), #runs, #options, #decls,
         )),
     };
@@ -178,11 +176,11 @@ pub(super) fn expand_source(
     match key {
         None if probe.is_none() => {
             let value: TokenStream = unparen_one(value).to_token_stream();
-            let plain: TokenStream = match resolved.field() {
-                Some(implicit) => quote!(#lithia::__private::field_value(
-                    &__LITHIA_SITE, #lithia::__private::Captured::default(), #value, (), #implicit,
+            let plain: TokenStream = match resolved.field {
+                true => quote!(#lithia::__private::field_value(
+                    &__LITHIA_SITE, #lithia::__private::Captured::default(), #value, (), #options,
                 )),
-                None => source_of(&value, options),
+                false => source_of(&value, options),
             };
             quote! {{
                 #site
@@ -194,16 +192,16 @@ pub(super) fn expand_source(
                 Some(init) => quote!(#lithia::__private::GivenInit(|| #init)),
                 None => quote!(#lithia::__private::NoInit),
             };
-            let made: TokenStream = match resolved.field() {
-                Some(implicit) => quote!(__lithia_field_value(&__LITHIA_SITE, #implicit)),
-                None => quote!(__lithia_source(&__LITHIA_SITE, #given, #options)),
+            let made: TokenStream = match resolved.field {
+                true => quote!(__lithia_field_value),
+                false => quote!(__lithia_source),
             };
             quote! {{
                 #site
                 let __lithia_raw = #value;
                 #holds
                 let __lithia_made = #kind.__lithia_make(__lithia_raw, #init_arg);
-                __lithia_made.#made
+                __lithia_made.#made(&__LITHIA_SITE, #given, #options)
             }}
         }
         Some(key) => {

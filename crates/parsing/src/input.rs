@@ -17,6 +17,9 @@ use crate::hosted::{
 };
 use crate::syntax::{combine, plain, spell, ungroup_all};
 
+/// The options `node!` takes ([spec §3.2](https://lilybw.com/lithia/spec/#32-options)).
+pub const OPTIONS: [&str; 7] = ["init", "equals", "no_equals", "key", "batches", "resilience", "disposed"];
+
 /// One option in the braces after the value: `name: value`, or a bare `name` flag
 /// ([spec §3.2](https://lilybw.com/lithia/spec/#32-options)).
 pub struct OptionArg {
@@ -157,7 +160,7 @@ impl Parse for NodeInput {
         let (value, hosted, paths): (Expr, Option<HostForm>, Vec<DepPath>) = if fields_ahead(input) {
             (syn::parse_quote!(()), Some(HostForm::Fields(parse_fields(input)?)), Vec::new())
         } else if closure_ahead(input) {
-            let derived: DerivedInput = parse_derived(input)?;
+            let derived: DerivedInput = parse_derived(input, false)?;
             plain_params = Some(derived.plain_params);
             ty = derived.host;
             (Expr::Closure(derived.closure), derived.outputs.map(HostForm::Derived), derived.paths)

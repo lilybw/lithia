@@ -1,0 +1,23 @@
+error: braces after a field's value hold its options; write a struct literal in parentheses: `(Point { … })`
+  --> tests/compile_errors/outputs_and_fields/struct_literal_as_a_field.rs:19:23
+   |
+19 |     let _a = node!(p: Point { x: 1 }, y: 1u32);
+   |                       ^^^^^^^^^^^^^^
+
+error: braces after a field's value hold its options; write a struct literal in parentheses: `(Point { … })`
+  --> tests/compile_errors/outputs_and_fields/struct_literal_as_a_field.rs:20:31
+   |
+20 |     let _b = node!(p: Point = Point { x: *n.get() }, y: 1u32);
+   |                               ^^^^^^^^^^^^^^^^^^^^^
+
+error: braces after a field's value hold its options; write a struct literal in parentheses: `(shapes::Empty { … })`
+  --> tests/compile_errors/outputs_and_fields/struct_literal_as_a_field.rs:21:23
+   |
+21 |     let _c = node!(p: shapes::Empty {}, y: 1u32);
+   |                       ^^^^^^^^^^^^^^^^
+
+error: a struct literal returned from a body is written in parentheses: `|x| (name { … })`
+  --> tests/compile_errors/outputs_and_fields/struct_literal_as_a_field.rs:22:27
+   |
+22 |     let _d = node!(p: |n| Point { x: *n.get() }, y: 1u32);
+   |                           ^^^^^

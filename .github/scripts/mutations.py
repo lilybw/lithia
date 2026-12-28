@@ -1185,8 +1185,8 @@ MUTATIONS: list[Mutation] = [
     Mutation(
         "N6", "A field's value read as a plain expression, so a bare `|pair.x| …` field fails to parse",
         "crates/parsing/src/hosted.rs",
-        "    if closure_ahead(input) {\n        parse_derived(input)?;\n",
-        "    if false {\n        parse_derived(input)?;\n",
+        "    let value: Expr = if closure_ahead(input) {\n",
+        "    let value: Expr = if false {\n",
         "compile", "compile_errors",
     ),
     Mutation(

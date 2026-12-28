@@ -10,7 +10,7 @@ use syn::ext::IdentExt;
 use syn::{Ident, Type, Visibility};
 
 use lithia_parsing::hosted::{FieldSpec, OutputSpec};
-use lithia_parsing::input::{Form, NodeInput};
+use lithia_parsing::input::{Form, NodeInput, OptionArg};
 use lithia_parsing::layout::{Role, handle_type, role_of, with_option, with_type};
 use lithia_parsing::names::{nested_shown, pascal};
 use lithia_parsing::site::{Inferred, Naming, field_call};
@@ -236,9 +236,10 @@ fn roles_of(fields: &[FieldSpec]) -> Vec<FieldRole> {
 }
 
 /// Whether the form is a value or a future, and no node of its own: `node!(…)`, a derived node, a sub-graph or a body
-/// that emits (spec §3.7).
+/// that emits (spec §3.7); nor one with a key of its own, which is found again apart from the others (spec §4.7).
 fn is_value(input: &NodeInput, field: &FieldSpec) -> bool {
-    if input.hosted.is_some() || field_call(&field.form).is_some() {
+    let keyed: bool = input.options.iter().any(|option: &OptionArg| option.name == "key");
+    if keyed || input.hosted.is_some() || field_call(&field.form).is_some() {
         return false;
     }
     match input.form() {
@@ -355,15 +356,18 @@ impl Fields<'_> {
 
     /// The field as the output it is short for.
     fn as_output(&self, field: &FieldSpec) -> OutputSpec {
+        let options: Vec<OptionArg> = input_of(field).map(|input: NodeInput| input.options).unwrap_or_default();
+        let given =
+            |name: &str| -> Option<&OptionArg> { options.iter().find(|option: &&OptionArg| option.name == name) };
         OutputSpec {
             vis: field.vis.clone(),
             name: field.name.clone(),
             ty: self.value_type(field),
             init: None,
-            equals: None,
-            no_equals: false,
+            equals: given("equals").and_then(|option: &OptionArg| option.value.clone()),
+            no_equals: given("no_equals").is_some(),
             resilience: None,
-            disposed: None,
+            disposed: given("disposed").and_then(|option: &OptionArg| option.value.clone()),
         }
     }
 }
