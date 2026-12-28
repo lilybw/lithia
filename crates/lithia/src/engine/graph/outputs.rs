@@ -72,8 +72,8 @@ pub(crate) struct OutputCell<T: NodeValue> {
 }
 
 impl<T: NodeValue> OutputCell<T> {
-    /// The cell of the output at `index`, `Pending` until something gives it a value: until then it holds `init`, which the
-    /// first value replaces whatever `equals` says, as an `init` is none (spec §3.7 rules 3, 5).
+    /// The cell of the output at `index`, `Pending` until something gives it a value: until then it holds `init`, with which
+    /// the first value compares as any other does (spec §3.7 rules 3, 5, §6.4).
     pub(crate) fn new(
         index: u32,
         site: &'static Site,
@@ -94,12 +94,10 @@ impl<T: NodeValue> OutputCell<T> {
         }
     }
 
-    /// Whether `next` differs from the current value, as an output's first value does from anything.
+    /// Whether `next` differs from the current value, the output's `init` until something gives it another; where there is
+    /// none, it does.
     fn differs(&self, current: Option<&Ref<T>>, next: &T) -> bool {
         let Some(current) = current else { return true };
-        if self.visible_state.awaits_first_value() {
-            return true;
-        }
         // A copy, so the comparator runs unlocked; the slot keeps its own, as no comparison overlaps freeing.
         let copy: Option<Equals<T>>;
         let equals: Option<&Equals<T>> = match &self.equals {

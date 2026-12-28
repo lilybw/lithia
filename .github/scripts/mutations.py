@@ -2995,10 +2995,14 @@ MUTATIONS: list[Mutation] = [
         "macro", "expansions_match_their_snapshots",
     ),
     Mutation(
-        "N110", "An output's first value dropped where `equals` finds its `init` the same (spec §3.7 rule 5)",
+        "N110", "An output's first value taken for a change where `equals` finds what it held before the same, unlike a "
+        "derived node's (spec §3.7 rule 5, §6.4)",
         "crates/lithia/src/engine/graph/outputs.rs",
-        "        if self.visible_state.awaits_first_value() {\n            return true;\n        }\n", "",
-        "edge", "the_first_emit_of_an_output_is_a_change_whatever_it_equals",
+        "        let Some(current) = current else { return true };\n        // A copy",
+        "        let Some(current) = current else { return true };\n"
+        "        if self.visible_state.phase() & crate::engine::graph::visible_state::phase::AWAITS_FIRST_VALUE != 0 {\n"
+        "            return true;\n        }\n        // A copy",
+        "edge", "a_first_value_equal_to_the_one_there_ends_the_wait_and_is_no_change",
     ),
     Mutation(
         "N111", "A name in the invisible group of a `macro_rules!` expression not seen, so reading it counts as a "

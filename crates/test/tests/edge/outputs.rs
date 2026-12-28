@@ -93,9 +93,12 @@ async fn an_async_body_publishes_each_emit_as_a_yield_would() {
     assert_eq!(*fed.last.get(), 5);
 }
 
+/// `equals` decides from the first value on, for which an output holds its `init` or its type's default, as a derived node
+/// does (spec §3.7 rule 5, §6.4).
 #[lithia::test]
 async fn an_outputs_equals_decides_whether_it_changed() {
     let n: SourceHandle<u32> = node!(1);
+    let own: DerivedHandle<u32> = node!(|n| *n.get(), { equals: |a: &u32, b: &u32| a / 10 == b / 10 });
     let b = node!(|n| (tens { equals: |a: &u32, b: &u32| a / 10 == b / 10 }) {
         emit { tens: *n.get() };
     });
@@ -105,12 +108,13 @@ async fn an_outputs_equals_decides_whether_it_changed() {
         *b.tens.get()
     });
     lithia::flush().await;
-    n.set(7); // equal by tens: nothing changes
-    lithia::flush().await;
-    assert_eq!((count(&runs), *b.tens.get()), (1, 1));
+    assert_eq!((count(&runs), *b.tens.get(), *own.get()), (1, 0, 0), "equal by tens to the default");
     n.set(12);
     lithia::flush().await;
-    assert_eq!((count(&runs), *b.tens.get()), (2, 12));
+    assert_eq!((count(&runs), *b.tens.get(), *own.get()), (2, 12, 12));
+    n.set(17);
+    lithia::flush().await;
+    assert_eq!((count(&runs), *b.tens.get(), *own.get()), (2, 12, 12));
 }
 
 #[lithia::test]
@@ -510,7 +514,7 @@ async fn the_later_of_two_emits_of_an_output_in_a_run_is_kept() {
     assert_eq!((count(&runs), *reader.get()), (3, 8));
 }
 
-/// An emit equal to an output's `init` is its first value: a change, which ends its `Pending` (spec §3.4, §3.7 rule 5).
+/// An emit equal to an output's `init` is its first value, which ends its `Pending` (spec §3.4, §3.7 rule 5).
 #[lithia::test]
 async fn an_output_emitted_its_init_is_ready() {
     let n: SourceHandle<u32> = node!(0);
@@ -530,10 +534,10 @@ async fn an_output_emitted_its_init_is_ready() {
     assert_eq!(*b.out.get(), 3);
 }
 
-/// The first value of an output its body never emits is a change as well, though it equals the default the output held;
-/// a write equal to that one is none (spec §3.7 rule 5).
+/// A first write equal to the default an output holds makes it `Ready`, which readers of its state hear, and is no change
+/// to readers of its value (spec §3.7 rule 5, §6.4).
 #[lithia::test]
-async fn a_first_write_equal_to_the_default_of_an_output_reruns_its_reader() {
+async fn a_first_write_equal_to_the_default_of_an_output_reaches_readers_of_its_state_alone() {
     let host = node!((first: u32) {});
     let runs: Arc<AtomicU32> = Arc::default();
     let counted: Arc<AtomicU32> = runs.clone();
@@ -541,14 +545,13 @@ async fn a_first_write_equal_to_the_default_of_an_output_reruns_its_reader() {
         counted.fetch_add(1, Ordering::SeqCst);
         *host.first.get()
     });
+    let ready: DerivedHandle<bool> = node!(|host.first.node.state() as state| *state.get() == State::Ready);
     lithia::testing::settled(&reader).await;
-    assert_eq!((*host.first.node.state().get(), count(&runs)), (State::Pending, 1));
+    lithia::testing::settled(&ready).await;
+    assert_eq!((*host.first.node.state().get(), *ready.get(), count(&runs)), (State::Pending, false, 1));
     host.first.set(0);
-    lithia::testing::settled(&reader).await;
-    assert_eq!((*host.first.node.state().get(), count(&runs)), (State::Ready, 2));
-    host.first.set(0);
-    lithia::testing::settled(&reader).await;
-    assert_eq!(count(&runs), 2, "a second write of it");
+    lithia::flush().await;
+    assert_eq!((*host.first.node.state().get(), *ready.get(), count(&runs)), (State::Ready, true, 1));
 }
 
 /// An emit commits when it is made, so a write made after it in the same poll replaces it (spec §3.7 rule 4, Case CB).

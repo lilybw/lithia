@@ -244,7 +244,7 @@ shows only when its test is run.
   - N100–N102, an unnamed sub-graph's `Debug`, a keyed node whose crate gave masks and `Identified` sealed;
   - N103–N108 and N110, the bodies that are async without `async |…|`: an `.await` seen, one in a nested closure not, the
     macros that await, an async block as the body, parentheses that keep a future, the probe of a body's value, and
-    an output's first value, a change whatever it equals;
+    an output's first value, compared with what the output held before;
   - N111–N114, what the captures read in macros: a `macro_rules!` expression's invisible group, a `let` in
     a macro's arguments bound inside them alone, a keyword before a call's path and `{self}` renamed in the
     strings it is captured from; N115–N116, an output's option written with `=` and a keyword-named module
