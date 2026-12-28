@@ -51,7 +51,9 @@ each still fails its own model.
   `tla_mutations.py --tier quick` counts it anew.
 - Not modelled: no model has a node's parents fail it while a cut rerun of it is seeded, so that what the rerun
   was to leave alone is then left to no run (`Decide` and `T_Start` empty it in `Scheduling.tla`) is checked
-  by no model and no rule, only by the edge test of spec §7.4 and kept mutation K16.
+  by no model and no rule, only by the edge test of spec §7.4 and kept mutation K16. No node fails in
+  `MCWaitingFramed`, the only model that checks `FlushWaitsForFirstPolls`, so that `flush` waits for the first poll a
+  parent's failure stops is checked only by an edge test and kept mutation G79.
 
 ## Loom
 
