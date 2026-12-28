@@ -379,13 +379,10 @@ impl dyn AnyNode {
         }
     }
 
-    /// Every value it has, its own and those of its outputs or its parts.
-    pub(crate) fn every_value(&self) -> smallvec::SmallVec<[SubNode; 2]> {
-        let parts: u32 = match self.named_outputs() {
-            Some(outputs) => u32::try_from(outputs.cells.len()).unwrap_or(u32::MAX),
-            None => u32::from(self.visible_state().stamps.parts()),
-        };
-        std::iter::once(SubNode::NODE).chain((0..parts).map(SubNode::part_at)).collect()
+    /// Its own value and the parts of that value; an output is a node of its own, and none of them (spec §7.6).
+    pub(crate) fn own_value(&self) -> smallvec::SmallVec<[SubNode; 2]> {
+        let parts: u8 = if self.named_outputs().is_some() { 0 } else { self.visible_state().stamps.parts() };
+        std::iter::once(SubNode::NODE).chain((0..u32::from(parts)).map(SubNode::part_at)).collect()
     }
 
     /// The index of its edge to `parent`'s sub-node `sub_node`, if it reads it (spec §7.6).

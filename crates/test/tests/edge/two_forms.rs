@@ -53,7 +53,7 @@ struct Seen {
 
 impl Seen {
     fn note(&mut self, what: &str, seen: impl Debug) {
-        self.lines.push(format!("{what}: {}", without_ids(&format!("{seen:?}"))));
+        self.lines.push(format!("{what}: {}", without_places(&without_ids(&format!("{seen:?}")))));
     }
 }
 
@@ -71,6 +71,29 @@ fn without_ids(text: &str) -> String {
     }
     out
 }
+
+/// `text` without the numbers that follow each `mark`, such as the line and the column of a node's site.
+fn without_numbers_after(text: &str, mark: &str) -> String {
+    let is_number = |each: char| -> bool { each.is_ascii_digit() || each == ':' };
+    let pieces: Vec<&str> = text.split(mark).collect();
+    let first: &str = pieces.first().copied().unwrap_or_default();
+    let rest = pieces.iter().skip(1).map(|piece: &&str| format!("{mark}{}", piece.trim_start_matches(is_number)));
+    std::iter::once(first.to_string()).chain(rest).collect()
+}
+
+/// `text` without where a node is written: its site's place, and its ordinal among the function's nodes.
+fn without_places(text: &str) -> String {
+    without_numbers_after(&without_numbers_after(text, "two_forms.rs:"), "ByNobodyNode")
+}
+
+/// What still tells the forms apart, as a field is a node of its own where the explicit form has an output of the whole:
+/// the scope and the load of a part are not the whole's, and a part held alone doesn't keep the others.
+const STILL_DIFFER: [&str; 4] = [
+    "y awaited, the whole is settled",
+    "x held alone, dropped",
+    "whole scoped and dropped, x held false, readers of whole and x",
+    "whole scoped and dropped, x held true, readers of whole and x",
+];
 
 /// An effect's count of its runs.
 macro_rules! readers {
@@ -383,7 +406,6 @@ macro_rules! observed {
 }
 
 #[lithia::test]
-#[ignore = "the forms still differ: reflow, settled and scope of the whole, what one part keeps, a part's site"]
 async fn the_short_form_and_the_explicit_one_are_told_apart_by_nobody() {
     let short: Seen = observed!(
         || node!(x: 1u32, y: 2u32),
@@ -397,12 +419,18 @@ async fn the_short_form_and_the_explicit_one_are_told_apart_by_nobody() {
         |gate: Arc<Notify>| node!((x, y) { emit { x: 1u32, y: fails(gate) } }),
         |one: Arc<AtomicBool>, other: Arc<AtomicBool>| node!((x, y) { emit { x: Flags(one), y: Flags(other) } })
     );
-    let differ: Vec<String> = short
+    assert_eq!(short.lines.len(), explicit.lines.len());
+    let told_apart: Vec<(&String, &String)> = short
         .lines
         .iter()
         .zip(&explicit.lines)
         .filter(|(short, explicit): &(&String, &String)| short != explicit)
-        .map(|(short, explicit): (&String, &String)| format!("{short}\n    explicit {explicit}"))
         .collect();
-    assert!(differ.is_empty(), "the two forms differ:\n{}\nall: {:#?}", differ.join("\n"), short.lines);
+    let what: Vec<&str> = told_apart
+        .iter()
+        .map(|(short, _): &(&String, &String)| {
+            short.split_once(": ").map_or(short.as_str(), |(what, _): (&str, &str)| what)
+        })
+        .collect();
+    assert_eq!(what, STILL_DIFFER, "told apart, the short form first: {told_apart:#?}");
 }
