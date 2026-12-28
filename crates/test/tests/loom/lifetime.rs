@@ -457,6 +457,108 @@ fn case_at_a_scoped_nodes_last_handle_races_a_fall_from_upstream() {
     });
 }
 
+/// A node support let go of starts no further run, though the task ending its last one still holds it as a write
+/// arrives (spec §7.2, Creator order; §10.2).
+#[test]
+fn a_write_meets_the_ending_run_of_a_node_support_let_go_of() {
+    check(|| {
+        let scope: ModelScope = ModelScope::new();
+        let runs: Arc<AtomicUsize> = Arc::new(AtomicUsize::new(0));
+        let (rates, price, record): (SourceHandle<u32>, SourceHandle<u32>, DerivedHandle<()>) = scope.batch(|| {
+            let rates: SourceHandle<u32> = node!(1);
+            let price: SourceHandle<u32> = node!(2).scoped();
+            let counted: Arc<AtomicUsize> = runs.clone();
+            let record: DerivedHandle<()> = node!(|price, rates| {
+                let _ = (price.get(), rates.get());
+                counted.fetch_add(1, Ordering::SeqCst);
+            });
+            (rates, price, record)
+        });
+        scope.flush();
+        let task: model::TaskReference = model::task_reference(&record);
+        drop(record);
+        let ending: loom::thread::JoinHandle<()> = loom::thread::spawn(move || drop(task));
+        drop(price); // only the ending task holds the effect now
+        scope.batch(|| rates.set(2));
+        scope.flush();
+        ending.join().unwrap();
+        assert_eq!(runs.load(Ordering::SeqCst), 1, "it ran on a write made after support let go of it");
+        assert_eq!(scope.live(), 1);
+        drop(rates);
+    });
+}
+
+/// Keeps a reader of an effect nothing else reaches, on a thread of its own, as a write reaches the effect, which has
+/// declined a run already if `owing`; a clone keeps it, or a child that captures it. What the effect's runs read.
+fn an_anchor_returns_beside_a_write(owing: bool, by_capture: bool) -> Vec<u32> {
+    let scope: ModelScope = ModelScope::new();
+    let seen: Arc<loom::sync::Mutex<Vec<u32>>> = Arc::new(loom::sync::Mutex::new(Vec::new()));
+    let (rates, price, record): (SourceHandle<u32>, SourceHandle<u32>, DerivedHandle<()>) = scope.batch(|| {
+        let rates: SourceHandle<u32> = node!(1);
+        let price: SourceHandle<u32> = node!(2).scoped();
+        let sees: Arc<loom::sync::Mutex<Vec<u32>>> = seen.clone();
+        let record: DerivedHandle<()> = node!(|price, rates| {
+            let _ = price.get();
+            sees.lock().unwrap().push(*rates.get());
+        });
+        (rates, price, record)
+    });
+    scope.flush();
+    let state: lithia::StateReader = record.node.state();
+    drop((record, price)); // only the reader holds the effect now, and it is not kept yet
+    if owing {
+        scope.batch(|| rates.set(2));
+        scope.flush();
+        assert_eq!(*seen.lock().unwrap(), [1], "nothing reaches it");
+    }
+    let there: ModelScope = scope.clone();
+    let keeping: loom::thread::JoinHandle<(Option<DerivedHandle<()>>, lithia::StateReader)> =
+        loom::thread::spawn(move || {
+            there.batch(|| {
+                if by_capture {
+                    let child: DerivedHandle<()> = node!(|state| {
+                        let _ = state.get();
+                    });
+                    (Some(child), state)
+                } else {
+                    (None, state.clone())
+                }
+            })
+        });
+    scope.batch(|| rates.set(3));
+    scope.flush();
+    let kept: (Option<DerivedHandle<()>>, lithia::StateReader) = keeping.join().unwrap();
+    scope.flush();
+    drop((kept, rates));
+    scope.flush();
+    assert_eq!(scope.live(), 0);
+    std::mem::take(&mut *seen.lock().unwrap())
+}
+
+/// An anchor returns to a node as a run of it is declined: the run starts for the write or for the anchor, whichever
+/// comes second, and once (spec §7.2, Creator order).
+#[test]
+fn an_anchor_returns_as_a_node_declines_a_run() {
+    check(|| assert_eq!(an_anchor_returns_beside_a_write(false, false), [1, 3]));
+}
+
+/// A child captures a reader of a node nothing else reaches as a run of it is declined: the run starts once, for the
+/// write or for the capture (spec §3.4, §7.2, Creator order).
+#[test]
+fn a_capture_reaches_a_node_as_it_declines_a_run() {
+    check(|| assert_eq!(an_anchor_returns_beside_a_write(false, true), [1, 3]));
+}
+
+/// An anchor returns to a node that owes a run as a write starts one: the owed run comes first, or that run serves it
+/// (spec §7.2, Creator order).
+#[test]
+fn an_anchor_returns_to_a_node_that_owes_a_run_beside_a_write() {
+    check(|| {
+        let seen: Vec<u32> = an_anchor_returns_beside_a_write(true, false);
+        assert!([&[1, 3][..], &[1, 2, 3]].contains(&seen.as_slice()), "{seen:?}");
+    });
+}
+
 /// A loop `s → d → w ⇒ s` loses its last anchor on the main thread, whose trial races a body on the worker anchoring
 /// `d` again: the trial sees the rise, or lets go and the rise holds again what it reaches, `w` included (spec §10.1).
 #[test]

@@ -22,6 +22,7 @@ use crate::engine::graph::sub_nodes::SubNodesChanged;
 use crate::engine::graph::visible_state::VisibleState;
 use crate::engine::lifetime::drops;
 use crate::engine::protocol::batch::{self, ClosureCreations};
+use crate::engine::protocol::first_poll::HeldWindows;
 use crate::engine::run::emit::{EndedOrBegun, Written, ends_with_a_value};
 use crate::engine::run::load::{LoadOrigin, first_poll_from_outside};
 use crate::engine::sync::MutexGuard;
@@ -153,8 +154,9 @@ impl<K: NodeValue> ValueLocation<K> {
                 self.announce(&written);
             }
             Err(task) => {
-                node.visible_state_of(load.output).show_pending_for(&load);
+                let held: HeldWindows = node.visible_state_of(load.output).show_pending_for(&load);
                 self.announce(&Written::of_the_state(state));
+                batch::record_held_windows(held);
                 spawn(runtime.as_ref(), task, RuntimeOrphan::Drop);
             }
         }

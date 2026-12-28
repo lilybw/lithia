@@ -168,9 +168,8 @@ async fn an_output_of_a_body_whose_value_is_a_future_is_ready_once_emitted_even_
     assert_eq!((*split.node.get(), *split.low.get()), (1, 3));
 }
 
-/// The first value a body emits to an output on every path lands though it equals the output's `init`, except where the
-/// run awaits a value, whose outputs are compared from the first emit on. One thread, so no body runs before the streams
-/// of changes are there.
+/// The first value a body emits to an output on every path lands though it equals the output's `init`, but where the
+/// run awaits a value. One thread, so no body runs before the streams of changes are there.
 #[lithia::test(tokio::test(flavor = "current_thread"))]
 async fn the_first_emit_of_an_output_lands_equal_or_not_only_where_the_run_awaits_nothing() {
     let n: SourceHandle<u32> = node!(0);

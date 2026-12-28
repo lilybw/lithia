@@ -16,9 +16,8 @@ use lithia_parsing::syntax::ungroup_all;
 use super::emitting::{node_token, own_token};
 use super::hosted::{held_by, typed_value};
 
-/// Has each future `body` returns awaited: by the body itself if it `is_async`, else by handing it over as what the
-/// body returns. `ty` is the type written for them, or `holds` the one a typed field gives; none can be a future where
-/// this is `false`, and `body` is as it was.
+/// Has each future `body` returns awaited, by the body itself if it `is_async`, else by handing it over; `ty` is the
+/// type written for them, `holds` the one a typed field gives. `false` where none can be one, `body` as it was.
 pub(super) fn await_returned_futures(body: &mut Expr, ty: Option<&Type>, holds: Option<&Expr>, is_async: bool) -> bool {
     let typed: bool = ty.is_some() || holds.is_some();
     let own: TokenStream = own_token(ty, holds);

@@ -37,17 +37,17 @@ TLC found and how to run it. Each rule its mutation tables record is kept as cod
 `.github/scripts/tla_mutations.py`, which applies it to a copy of `docs/tla`; `extended.yml` checks that
 each still fails its own model.
 
-- Models: 136, 79 of scheduling, one of an async source's block, 19 of outputs and the values handed over to be
-  awaited, and 37 of lifetimes, 13 of those of the counted support the engine follows and the rest of the sweeps it
-  replaced, each with its distinct states and depth in `docs/tla/models/counts.tsv` and a tier. The quick tier (128
+- Models: 137, 79 of scheduling, one of an async source's block, 19 of outputs and the values handed over to be
+  awaited, and 38 of lifetimes, 14 of those of the counted support the engine follows and the rest of the sweeps it
+  replaced, each with its distinct states and depth in `docs/tla/models/counts.tsv` and a tier. The quick tier (129
   rows) checks the small models whole and every larger one to a depth bound; the 84 models of the ci tier hold 14.5
   million states in all; `extended.yml` runs the largest, `MCCutKeyed`.
 - Termination and merged steps: each model checks termination without fairness, and `Scheduling.tla` takes three
   bookkeeping steps inside the step before them; both are described in `docs/tla/README.md` (Termination without
   fairness, Merged steps).
-- Mutations: 194 rules (S1–S100 but S9 and S56, L1–L35 but L24 and L25, A1–A7, E1–E56), each failing its own model by
-  a named property but S77 and S81, two stabilizations kept as rows a model cannot catch (README, Findings); 111 of
-  the 136 models have at least one. The quick tier caught 70 of the first 78, as `docs/tla/README.md` records;
+- Mutations: 197 rules (S1–S100 but S9 and S56, L1–L38 but L24 and L25, A1–A7, E1–E56), each failing its own model by
+  a named property but S77 and S81, two stabilizations kept as rows a model cannot catch (README, Findings); 112 of
+  the 137 models have at least one. The quick tier caught 70 of the first 78, as `docs/tla/README.md` records;
   `tla_mutations.py --tier quick` counts it anew.
 - Not modelled: no model has a node's parents fail it while a cut rerun of it is seeded, so that what the rerun
   was to leave alone is then left to no run (`Decide` and `T_Start` empty it in `Scheduling.tla`) is checked
@@ -62,7 +62,7 @@ runs the real engine: the main thread delivers batches and polls runs, worker th
 it, and the model checks the final values once everything settles. Lifetime models also check each
 scope's live count.
 
-- Models: 133, in `crates/test/tests/loom/`. Each one's doc comment says what it races and which case
+- Models: 143, in `crates/test/tests/loom/`. Each one's doc comment says what it races and which case
   it covers.
 - Paths: every model runs with the fast path and again with `LITHIA_LOOM_FAST_PATH=off`, which gives
   every ready run a task of its own.
@@ -192,7 +192,9 @@ shows only when its test is run.
   and what it shares with other input of its scope.
 - F1–F5 and F7, the fast path and the runs a `flush` keeps; B2, the entry
   added tokens join.
-- S1–S4, counted support: a rise's settling, a writer's marks, candidates and scoped nodes. R1–R6, its
+- S1–S9, counted support: a rise's settling, a writer's marks, candidates, scoped nodes, and the run a node support
+  let go of declines (S5) and owes to what reaches it again (S6), once (S8); `settled` waiting for the task that ends
+  a run (S7); and a body's capture of a reader, which does not keep the reader it was cloned from (S9). R1–R6, its
   fences, trials that meet, a rise's walk and the cascade marks that bound it.
 - K1–K3, the wakes that end a stopped, retired or freed run, and K4–K10, K14 and K16–K22, async source blocks and
   cut reruns: a block a keyed refresh stopped, whose node stays `Pending`, one that started before its refresh was
@@ -257,6 +259,21 @@ shows only when its test is run.
   has released, an item whose block is replaced while it is compared, and an output's streams ending with their
   sender's lock released, and a write letting go of its comparator and its value with the write lock released; O1–O9, a node's own value as its output `node`, runs that emit nothing and an empty output
   list; O10, a wake under its sender's lock; V1–V3, the word cell's count and fences.
+- G1–G69 and G71–G73 but G29 and G64, loads and the outputs they are for, lettered apart from the L of the lifetime specs:
+  - G1–G5, G11, G15, G19, G28 and G30, a load beside what drops it: a write, a disposal, a parent's failure, a
+    shutdown or a later run, the wake its task is owed and the locks it is dropped and awaited under;
+  - G7–G10, G34, G35 and G39, the `Pending` it leaves on its node, whose it is and who sees it;
+  - G6, G13, G16, G17, G26, G27 and G32, what a write, an emit and a run's end replace, as the block, its body, the
+    load's own code or code outside brings it;
+  - G12, G14 and G33, the load that waits behind another; G20 and G21, the writers a value lands with, which end a loop;
+  - G18, G22–G25, G31, G53, G54, G58 and G59, failures: an output's own, a parent's, a body's panic and that of a run
+    already superseded;
+  - G37, G38, G40, G41, G55–G57, G60–G63, G65–G67, G69, G71 and G72, the windows that wait for a load's first poll:
+    which are held for it, what lets go of them as it is dropped or replaced, the readers and nodes that come and go
+    meanwhile, and the windows of what its code writes;
+  - G36, G42, G43, G52 and G68, what a load's code creates, reaches or hands out and who holds it;
+  - G44–G51, an output as a node of its own: its disposal, its support, its reflow and its scope;
+  - G73, the hold a load's task has on its node, which `settled` waits for.
 - I1–I7, the standard traits and the keyed lookup: outputs' own ids and the keyed change detectors that compare them, a
   `Ref` built from a primitive, sites' equality, a stream's end, the order of an operator's operands, and what a
   lookup and a refresh compare of the sub-nodes a node reads.
@@ -312,7 +329,8 @@ dropped. One bug came out of it: a key a run created twice at one site was repor
 `.github/scripts/stress.sh <release runs> <debug runs> <one-core runs>` runs every test binary that
 many times, in release, in debug and pinned to one core (Linux only), and keeps the output of every
 failed run. A failure in a test listed in `.github/scripts/known-flaky.txt`, each described in
-`known_bugs.md`, is reported without failing the run. `extended.yml` runs it 200, 100 and 100 times.
+`known_bugs.md`, is reported without failing the run. `extended.yml` runs it 200, 100 and 100 times. On Linux
+each run may use 8 GB, so a test that runs away fails by itself, with its output kept.
 
 ## Miri
 

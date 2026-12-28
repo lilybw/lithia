@@ -508,9 +508,8 @@ fn queue_whole(node: &NodeRef, sched: &mut SchedulingState, work: &mut AfterUnlo
     }
 }
 
-/// Hands an entry over to the run in flight, or to the handover a superseded run left, if that has not released yet:
-/// it is released with the first item of that run or its successor, or when that run ends; and after that to the first
-/// polls of the loads it handed over, if any is due (spec §7.2). True if it did.
+/// Hands an entry over to what releases it with its own item or end, and returns whether any does: the run in flight or
+/// the handover of a superseded one, or once that has released, the first polls due of its loads (spec §7.2).
 pub(super) fn join_run(
     node: &NodeRef,
     sched: &mut SchedulingState,

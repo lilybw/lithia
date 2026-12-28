@@ -6,6 +6,7 @@
 //! another (spec §3.6, §3.7 rules 4 and 5, §8, §9.2). A load moved by a keyed refresh is in `keyed`.
 
 use super::*;
+use lithia::StateReader;
 use std::sync::Mutex as StdMutex;
 
 /// A load that suspends once, then gives `value`.
@@ -551,9 +552,8 @@ fn a_load_whose_code_hands_the_next_over_as_a_later_run_fails_hands_over_nothing
     a_load_whose_code_hands_the_next_over_as_a_later_run_ends(true, State::Failed);
 }
 
-/// A load that took over lands on another thread, with the next run's, there at once, waiting for it: the propagation
-/// window it lands in stays open until that one has been polled, so the reader runs once, on the newer value, and a
-/// flush waits for it (spec §7.3 item 2).
+/// A load that took over lands on another thread, with the next run's, there at once, waiting for it: the window it
+/// lands in stays open until that one was polled, so the reader runs once, on the newer value (spec §7.3 item 2).
 #[test]
 fn a_load_that_waited_is_first_polled_in_the_window_the_one_before_it_lands_in() {
     check(|| {
@@ -627,9 +627,8 @@ fn a_write_a_run_took_in_waits_for_the_first_poll_of_its_load() {
     });
 }
 
-/// A run hands over a load that takes over from the first run's, and panics as a write supersedes it: its panic fails
-/// the node and drops the load, or is nobody's and the load goes on. Whichever, the next run's load lands (spec §3.7 rule
-/// 5, §9.1).
+/// A run hands over a load that takes over from the first run's, and panics as a write supersedes it: whether that
+/// fails the node or is nobody's, the next run's load lands (spec §3.7 rule 5, §9.1).
 #[test]
 fn a_run_that_panics_as_it_is_superseded_leaves_no_output_waiting_for_good() {
     check(|| {
@@ -642,7 +641,7 @@ fn a_run_that_panics_as_it_is_superseded_leaves_no_output_waiting_for_good() {
                     if n == 1 { std::future::pending::<()>().await }
                     later(n).await
                 } };
-                assert!(n != 2, "two");
+                assert!(n != 2, "panics on purpose");
             });
             (n, host.a.clone())
         });
@@ -653,5 +652,160 @@ fn a_run_that_panics_as_it_is_superseded_leaves_no_output_waiting_for_good() {
         panics.join().unwrap();
         scope.settle(&a);
         assert_eq!((*a.get(), *a.node.state().get()), (3, State::Ready));
+    });
+}
+
+/// Runs what is due, here or on another thread, until `settled`.
+fn run_until(settled: impl Fn() -> bool) {
+    while !settled() {
+        if !model::run_one() {
+            loom::thread::yield_now();
+        }
+    }
+}
+
+/// Another scope writes as a load, there at once, is first polled on another thread: whether that is dropped before or
+/// lands, its scope settles with a value as new as its own write (spec §3.6, §7.2).
+#[test]
+fn a_load_dropped_before_its_first_poll_leaves_its_windows_to_the_one_in_its_place() {
+    check(|| {
+        let (scope, other): (ModelScope, ModelScope) = (ModelScope::new(), ModelScope::new());
+        let (n, a): (SourceHandle<u32>, DerivedHandle<u32>) = scope.batch(|| {
+            let n: SourceHandle<u32> = node!(1);
+            let host = node!(|n| (a: u32) {
+                let n: u32 = *n.get();
+                emit { a: async move { n } };
+            });
+            (n, host.a.clone())
+        });
+        scope.flush();
+        scope.batch(|| n.set(2));
+        let polls: loom::thread::JoinHandle<()> = worker(2);
+        other.batch(|| n.set(3));
+        run_until(|| scope.settled());
+        assert!(*a.get() >= 2, "the write of 2 settled with {}", *a.get());
+        polls.join().unwrap();
+        scope.settle(&a);
+    });
+}
+
+/// A load that took over is first polled on another thread as the next run's, there at once too, comes to wait for it:
+/// that run's window waits for the first poll of both, so its flush sees the last value (spec §3.7, §7.3 item 4).
+#[test]
+fn a_load_that_waits_for_one_in_its_first_poll_holds_its_windows() {
+    check(|| {
+        let (scope, other): (ModelScope, ModelScope) = (ModelScope::new(), ModelScope::new());
+        let (n, a): (SourceHandle<u32>, DerivedHandle<u32>) = scope.batch(|| {
+            let n: SourceHandle<u32> = node!(1);
+            let host = node!(|n| (a: u32) {
+                let n: u32 = *n.get();
+                emit { a: async move {
+                    if n == 1 { std::future::pending::<()>().await }
+                    n
+                } };
+            });
+            (n, host.a.clone())
+        });
+        scope.flush();
+        scope.batch(|| n.set(2));
+        assert!(model::run_one(), "the second run, whose load takes over from the first's");
+        let polls: loom::thread::JoinHandle<()> = worker(1);
+        other.batch(|| n.set(3));
+        run_until(|| other.settled());
+        assert_eq!((*a.get(), *a.node.state().get()), (3, State::Ready));
+        polls.join().unwrap();
+        scope.settle(&a);
+    });
+}
+
+/// Two sources and the output of a node that reads both, given a load of `10 * n + p`, there at once, by each run.
+fn a_node_of_two_with_a_load(scope: &ModelScope) -> (SourceHandle<u32>, SourceHandle<u32>, DerivedHandle<u32>) {
+    let made: (SourceHandle<u32>, SourceHandle<u32>, DerivedHandle<u32>) = scope.batch(|| {
+        let (n, p): (SourceHandle<u32>, SourceHandle<u32>) = (node!(1), node!(1));
+        let host = node!(|n, p| (a: u32) {
+            let both: u32 = *n.get() * 10 + *p.get();
+            emit { a: async move { both } };
+        });
+        (n, p, host.a.clone())
+    });
+    scope.flush();
+    made
+}
+
+/// Has another scope write 3 to `n` and `p`, which the run `p` made due reads before they are delivered: their window
+/// waits for the first poll of the load that run hands over, which is next to come, with the node's children counted.
+fn waits_for_a_first_poll(scope: &ModelScope, other: &ModelScope, n: &SourceHandle<u32>, p: &SourceHandle<u32>) {
+    scope.batch(|| p.set(2));
+    other.batch(|| {
+        n.set(3);
+        p.set(3);
+        assert!(model::run_one(), "the run that reads them");
+    });
+    assert!(!other.settled(), "the load was not polled yet");
+}
+
+/// A reader is made as another scope's writes, which a run took in, wait for the first poll of its load: it is framed
+/// for them, so their scope settles with the reader on them (spec §7.2).
+#[test]
+fn a_reader_made_while_a_write_waits_for_a_first_poll_is_framed_for_it() {
+    check(|| {
+        let (scope, other): (ModelScope, ModelScope) = (ModelScope::new(), ModelScope::new());
+        let (n, p, a): (SourceHandle<u32>, SourceHandle<u32>, DerivedHandle<u32>) = a_node_of_two_with_a_load(&scope);
+        waits_for_a_first_poll(&scope, &other, &n, &p);
+        let reads: DerivedHandle<u32> = scope.batch(|| node!(|a| *a.get()));
+        run_until(|| other.settled());
+        assert_eq!(*reads.get(), 33);
+        scope.settle(&reads);
+    });
+}
+
+/// A node is let go of, with its sources, as another scope's writes wait for the first poll of its load: their scope
+/// settles all the same (spec §7.2, §10.1).
+#[test]
+fn a_node_let_go_of_while_a_write_waits_for_a_first_poll_settles_it() {
+    check(|| {
+        let (scope, other): (ModelScope, ModelScope) = (ModelScope::new(), ModelScope::new());
+        let (n, p, a): (SourceHandle<u32>, SourceHandle<u32>, DerivedHandle<u32>) = a_node_of_two_with_a_load(&scope);
+        waits_for_a_first_poll(&scope, &other, &n, &p);
+        drop((n, p, a));
+        while model::run_one() {}
+        assert!(other.settled(), "nothing is left to wait for");
+    });
+}
+
+/// A node nothing reaches declines a run beside the first poll of its load, for which another scope's writes wait:
+/// every scope settles, and what reaches the node again has it run once more (spec §7.2, Creator order).
+#[test]
+fn a_run_declined_while_a_write_waits_for_a_first_poll_leaves_nothing_open() {
+    check(|| {
+        let (scope, other, third): (ModelScope, ModelScope, ModelScope) =
+            (ModelScope::new(), ModelScope::new(), ModelScope::new());
+        let runs: Arc<StdMutex<Vec<u32>>> = Arc::default();
+        let (n, p, a): (SourceHandle<u32>, SourceHandle<u32>, DerivedHandle<u32>) = scope.batch(|| {
+            let (n, p): (SourceHandle<u32>, SourceHandle<u32>) = (node!(1), node!(1).scoped());
+            let runs: Arc<StdMutex<Vec<u32>>> = runs.clone();
+            let host = node!(|n, p| (a: u32) {
+                let both: u32 = *n.get() * 10 + *p.get();
+                runs.lock().unwrap().push(both);
+                emit { a: async move { both } };
+            });
+            (n, p, host.a.clone())
+        });
+        scope.flush();
+        waits_for_a_first_poll(&scope, &other, &n, &p);
+        let state: StateReader = a.node.state();
+        drop((p, a)); // only the reader holds the node now, and it is not kept yet
+        third.batch(|| n.set(4));
+        let works: loom::thread::JoinHandle<()> = worker(1);
+        works.join().unwrap();
+        while model::run_one() {}
+        assert!(other.settled() && third.settled() && scope.settled(), "nothing is left to wait for");
+        assert_eq!(*runs.lock().unwrap(), [11, 33], "nothing reaches the node");
+        let kept: StateReader = scope.batch(|| state.clone());
+        scope.settle(&kept);
+        assert_eq!((runs.lock().unwrap().clone(), *kept.get()), (vec![11, 33, 43], State::Ready));
+        drop((kept, state, n));
+        scope.flush();
+        assert_eq!(scope.live(), 0);
     });
 }

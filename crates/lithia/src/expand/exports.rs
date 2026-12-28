@@ -71,5 +71,7 @@ pub mod linbo {
 pub mod model {
     #[cfg(feature = "test-util")]
     pub use crate::engine::exec::model::assert_all_freed;
-    pub use crate::engine::exec::model::{FlickerModel, ModelScope, WordModel, quiet, reset, run_one, work_until};
+    pub use crate::engine::exec::model::{
+        FlickerModel, ModelScope, TaskReference, WordModel, quiet, reset, run_one, task_reference, work_until,
+    };
 }

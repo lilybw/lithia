@@ -8,6 +8,7 @@
 
 pub(crate) mod cut_reruns;
 pub(crate) mod progress;
+pub(crate) mod run_tasks;
 #[cfg(feature = "test-util")]
 mod settled;
 pub(crate) mod trace;

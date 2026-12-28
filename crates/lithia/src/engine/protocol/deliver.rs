@@ -13,6 +13,7 @@ use crate::engine::graph::ids::{self, NodeId, PropagationWindowId, Stamp, Writer
 use crate::engine::graph::node::{NodeRef, Readers};
 use crate::engine::graph::propagation_window::{PropagationWindow, PropagationWindowTokens, PropagationWindows};
 use crate::engine::graph::scheduling::SchedulingLockGuard;
+use crate::engine::graph::scheduling::entries::RunReason;
 use crate::engine::graph::scheduling::run_slot::{RunSlot, ServedPropagationWindow};
 use crate::engine::graph::scheduling::waves::Wave;
 use crate::engine::graph::scope::Scope;
@@ -37,7 +38,7 @@ pub(crate) struct OwnItem<'a> {
     pub(crate) since: Stamp,
 }
 
-/// Reflowed nodes, live, each with its newest stamp; one is held inline.
+/// Reflowed nodes and nodes that owe a run, live, each with its newest stamp; one is held inline.
 pub(super) type Upgraded = smallvec::SmallVec<[(NodeRef, Stamp); 1]>;
 
 /// Written nodes, live, each with its newest stamp and the sub-nodes its writes changed; one is held inline.
@@ -130,15 +131,20 @@ fn reruns_on_reflow(node: &NodeRef, writer: Option<WriterId>) -> bool {
     node.is_derived() && writer != Some(node.identity().writer)
 }
 
-/// Delivers a batch into `targets`, each a propagation window with its base writer set (spec §7.1, §7.4);
-/// `writer`'s writes route against the base set plus itself, its creations seed with it removed.
+/// Delivers a batch into `targets`, windows with their base writer sets, to which its writes add `writer` and its
+/// creations don't (spec §7.1, §7.4); tokens of the windows it lets go of, for the caller to close.
 pub(crate) fn deliver_into(
     batch: Batch,
     targets: &[(Arc<PropagationWindow>, WriterSet)],
     writer: Option<WriterId>,
     own: Option<OwnItem<'_>>,
-) {
-    deliver_framed(batch, targets, writer, own, Framing::Served);
+) -> PropagationWindowTokens {
+    deliver_framed(batch, targets, writer, own, Framing::Served)
+}
+
+/// Delivers a node's `item` into `windows`, with nothing beside it.
+pub(super) fn deliver_item(windows: &ServedPropagationWindows, item: OwnItem<'_>) {
+    deliver_framed(Batch::default(), windows, None, Some(item), Framing::Served).close();
 }
 
 /// Like `deliver_into`, framing as `framing` says.
@@ -148,13 +154,17 @@ fn deliver_framed(
     writer: Option<WriterId>,
     own: Option<OwnItem<'_>>,
     framing: Framing,
-) {
+) -> PropagationWindowTokens {
     if batch.is_empty() && own.is_none() {
-        return;
+        return PropagationWindowTokens::new();
     }
-    let Batch { writes, reflows, creations, reruns, refreshes, defers } = batch;
+    let Batch { writes, reflows, creations, reruns, refreshes, owed_runs, defers, held: held_windows }: Batch = batch;
     // A batch that seeds anything frames its writes, so no seed lands in a region going unframed.
-    let seeds: bool = !(reflows.is_empty() && creations.is_empty() && reruns.is_empty() && refreshes.is_empty());
+    let seeds: bool = !(reflows.is_empty()
+        && creations.is_empty()
+        && reruns.is_empty()
+        && refreshes.is_empty()
+        && owed_runs.is_empty());
     let framing: Framing = if seeds && framing == Framing::CutOff { Framing::Fresh } else { framing };
     let mut writes: Written = upgrade_writes(writes);
     // A written node stabilizes a changed state or error with its release (spec §7.6, State and error stamps). A plain
@@ -191,6 +201,7 @@ fn deliver_framed(
     let creations: Vec<NodeRef> = upgrade_nodes(creations);
     let reruns: Vec<NodeRef> = upgrade_nodes(reruns);
     let refreshes: Vec<NodeRef> = upgrade_nodes(refreshes);
+    let owed_runs: Upgraded = upgrade_sorted(owed_runs);
     let mut work: AfterUnlock = AfterUnlock::default();
     if let Some(writer) = writer {
         for (window, _) in targets {
@@ -239,6 +250,12 @@ fn deliver_framed(
         for node in &refreshes {
             // A reclaimed node reruns on new captures, seeded like a creation.
             note(node, seed(node, window, &seed_writers, Seed::Rerun, &mut work));
+            seeded(node, &mut work);
+        }
+        for (node, stamp) in &owed_runs {
+            // The input of the run it declined; one started since it was reached again has seen it.
+            let missed: Seed = Seed::WaitingInput(*stamp, RunReason::empty());
+            note(node, seed(node, window, &seed_writers, missed, &mut work));
             seeded(node, &mut work);
         }
         for (node, stamp, sub_nodes) in &writes {
@@ -313,6 +330,9 @@ fn deliver_framed(
             evaluate_ready_entries(node, &held, &mut work);
         }
     }
+    for (node, _) in &owed_runs {
+        evaluate_ready_entries(node, &held, &mut work);
+    }
     if !defers.is_empty() {
         let windows: PropagationWindows =
             targets.iter().map(|(window, _): &(Arc<PropagationWindow>, WriterSet)| window.clone()).collect();
@@ -323,13 +343,14 @@ fn deliver_framed(
     for (node, _, _) in writes {
         work.drop_after_unlock(node);
     }
-    for (node, _) in reflows {
+    for (node, _) in reflows.into_iter().chain(owed_runs) {
         work.drop_after_unlock(node);
     }
     for node in creations.into_iter().chain(reruns).chain(refreshes) {
         work.drop_after_unlock(node);
     }
     drain(&mut work);
+    held_windows.bring_what_took_its_place(writer)
 }
 
 /// Delivers an outside batch as a new root window of `scope`, with an empty writer set.
@@ -345,14 +366,13 @@ pub(crate) fn deliver_returning_guard_token(batch: Batch, scope: &Arc<Scope>) ->
     }
     let window: Arc<PropagationWindow> = PropagationWindow::root(scope);
     scope.set_last(&window);
-    deliver_framed(batch, &[(window.clone(), WriterSet::new())], None, None, Framing::CutOff);
+    tokens.append(deliver_framed(batch, &[(window.clone(), WriterSet::new())], None, None, Framing::CutOff));
     tokens.push(window);
     tokens
 }
 
-/// Delivers a run's later batch as one child window per window it serves, with the node's item, what changed after
-/// `since`, if it has a stamp or the node failed, or into those `opened` for the poll already; returns those it opened
-/// still holding their guard token, which the caller closes.
+/// Delivers a run's later batch, with the node's item if it has a stamp or the node failed, into those `opened` for the
+/// poll or a child of each window it serves; returns those it opened, whose guard tokens the caller closes.
 pub(crate) fn deliver_children(
     node: &NodeRef,
     served: &[(Arc<PropagationWindow>, WriterSet)],
@@ -367,8 +387,7 @@ pub(crate) fn deliver_children(
     if opened.is_empty() {
         return deliver_in_children(served, batch, Some(node.identity().writer), own);
     }
-    deliver_into(batch, opened, Some(node.identity().writer), own);
-    PropagationWindowTokens::new()
+    deliver_into(batch, opened, Some(node.identity().writer), own)
 }
 
 /// Delivers what the code of a load wrote in a child of each window the load was made in, with their writers, or in a
@@ -393,10 +412,8 @@ pub(crate) fn child_windows(
     (served.iter().map(open).collect(), tokens)
 }
 
-/// The windows a poll of `run` gives its items to, each with a token for the caller to close: at its first poll, those the
-/// run serves, but for a child of each an earlier run released, and later a child of each; none once the node's run is
-/// another. The loads the poll hands over count as one first poll due until each does for itself, so no change the run
-/// took in settles between the two (spec §7.2).
+/// The windows a poll of `run` gives its items to, each with a token for the caller to close; none once the node's run
+/// is another. Counts one first poll due, till the loads it hands over count their own (spec §7.2).
 pub(crate) fn windows_of_a_poll(
     node: &NodeRef,
     run: &RunControl,
@@ -406,6 +423,7 @@ pub(crate) fn windows_of_a_poll(
     let mut tokens: PropagationWindowTokens = PropagationWindowTokens::new();
     let mut guard: SchedulingLockGuard<'_> = node.scheduling().lock();
     guard.body_run_state().first_polls_due.get_or_insert_default().count += 1;
+    // At the run's first poll the windows it serves, or a child of one an earlier run released; later a child of each.
     let slot: Option<&RunSlot> = guard.run_slot().filter(|slot: &&RunSlot| slot.id == run.id());
     for record in slot.into_iter().flat_map(|slot: &RunSlot| &slot.served) {
         let window: Arc<PropagationWindow> = if first && !record.released {
@@ -431,8 +449,8 @@ fn deliver_in_children(
     if batch.is_empty() && own.is_none() {
         return PropagationWindowTokens::new();
     }
-    let (children, tokens): (ServedPropagationWindows, PropagationWindowTokens) = child_windows(served);
-    deliver_framed(batch, &children, writer, own, Framing::Fresh);
+    let (children, mut tokens): (ServedPropagationWindows, PropagationWindowTokens) = child_windows(served);
+    tokens.append(deliver_framed(batch, &children, writer, own, Framing::Fresh));
     tokens
 }
 
