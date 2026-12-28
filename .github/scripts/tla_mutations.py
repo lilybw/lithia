@@ -865,10 +865,10 @@ MUTATIONS: list[SpecMutation] = [
     ),
     SpecMutation(
         "L42", "The last emission is the latest run's, not an overtaken one's", "Lifetimes.tla",
-        lines(r"    /\ overtaken' = overtaken \ {n}", r"    /\ UNCHANGED <<atwork, oneMore, emitted, unheard, closed, struck, replaced, stirred>>"),
+        lines(r"    /\ overtaken' = overtaken \ {n}", r"    /\ UNCHANGED <<atwork, oneMore, emitted, unheard, closed, struck, replaced, blocking, stirred>>"),
         lines(r"    /\ overtaken' = overtaken \ {n}",
               r"    /\ emitted' = IF n \in oneMore THEN [emitted EXCEPT ![n] = @ + 1] ELSE emitted",
-              r"    /\ UNCHANGED <<atwork, oneMore, unheard, closed, struck, replaced, stirred>>"),
+              r"    /\ UNCHANGED <<atwork, oneMore, unheard, closed, struck, replaced, blocking, stirred>>"),
         "MCLastChain", "LastChangeSeen",
     ),
     SpecMutation(
@@ -975,12 +975,12 @@ MUTATIONS: list[SpecMutation] = [
     ),
     SpecMutation(
         "L61", "A node with one more emission below one that has none lags, and a rise helps it", "Lifetimes.tla",
-        r"\/ m \in oneMore /\ (anchors[m] > 0 \/ InE(m) \cap (supd \ oneMore) # {})", r"\/ FALSE",
+        lines(r"\/ /\ m \in oneMore"), lines(r"\/ /\ FALSE"),
         "MCLastTriangle", "EndsUnreached",
     ),
     SpecMutation(
         "L62", "A cascade marks a node above one with one more emission", "Lifetimes.tla",
-        r"u \notin supd \/ u \in oneMore THEN", r"u \notin supd THEN",
+        r"u \notin supd \/ u \in oneMore \/", r"u \notin supd \/",
         "MCLastTriangle", "EndsUnreached",
     ),
     SpecMutation(
@@ -1004,14 +1004,59 @@ MUTATIONS: list[SpecMutation] = [
         "MCLastDisposed", "LastChangeSeen",
     ),
     SpecMutation(
-        "L67", "A node that reads a scoped one is asked to go with it", "Lifetimes.tla",
-        r"AskedToGo == replaced \cup scoped \cup BlockedOf(anchors, scoped)", r"AskedToGo == replaced \cup scoped",
-        "MCLastScoped", "WorkOnlyWhereSupported",
+        "L67", "A node at work below a scoped one has its last emission", "Lifetimes.tla",
+        r"n \notin ghost \cup AskedToGo", r"n \notin ghost \cup AskedToGo \cup BlockedOf(anchors, scoped)",
+        "MCLastScoped", "WorkIsNotCutShort",
     ),
     SpecMutation(
-        "L68", "A scoped node has no last emission", "Lifetimes.tla",
-        r"AskedToGo == replaced \cup scoped \cup BlockedOf(anchors, scoped)", r"AskedToGo == replaced \cup BlockedOf(anchors, scoped)",
-        "MCLastScoped", "LetGoSound",
+        "L68", "A scoped node with a body has no last emission", "Lifetimes.tla",
+        r"AskedToGo == replaced \cup (scoped \cap Body)", r"AskedToGo == replaced",
+        "MCLastScoped", "ScopedRunIsCancelled",
+    ),
+    SpecMutation(
+        "L69", "A scoped source goes once what was written to it is delivered", "Lifetimes.tla",
+        r"AskedToGo == replaced \cup (scoped \cap Body)", r"AskedToGo == replaced \cup scoped",
+        "MCLastPrice", "LastChangeSeen",
+    ),
+    SpecMutation(
+        "L70", "A node below a scoped one blocks what reads it only once it is let go of", "Lifetimes.tla",
+        r"ELSE IF OneMore THEN {n \in Node", r"ELSE IF FALSE THEN {n \in Node",
+        "MCLastPrice", "LetGoSound",
+    ),
+    SpecMutation(
+        "L71", "A scoped node's readers have its last value before they are blocked", "Lifetimes.tla",
+        r"/\ OneMore /\ n \in scoped => ~Delivering(n)", r"/\ TRUE",
+        "MCLastScoped", "LastChangeSeen",
+    ),
+    SpecMutation(
+        "L72", "A rise above another thread's cascade in flight waits for it", "Lifetimes.tla",
+        r"\/ (OneMore /\ u \in inflt)", r"",
+        "MCLastPrice", "EndsUnreached",
+    ),
+    SpecMutation(
+        "L73", "What ends below a scoped node still blocks what reads it", "Lifetimes.tla",
+        r"/\ blocking' = IF BlocksOnceLetGo(n, supd \ {n}) THEN blocking \cup {n} ELSE blocking", r"/\ blocking' = blocking",
+        "MCLastPriceRates", "GoneInTheEnd",
+    ),
+    SpecMutation(
+        "L74", "It blocks for good, whatever handle is cloned as it ends", "Lifetimes.tla",
+        r"ELSE blocking \ ({n} \ closed)", r"ELSE blocking \ {n}",
+        "MCLastPriceRates", "GoneInTheEnd",
+    ),
+    SpecMutation(
+        "L75", "A node let go of below a scoped one declines what a parent that lives gives it", "Lifetimes.tla",
+        r"c \in AskedToGo \cup blocking /\ ~Want(c)", r"c \in AskedToGo /\ ~Want(c)",
+        "MCLastPriceRates", "WorkOnlyWhereSupported",
+    ),
+    SpecMutation(
+        "L76", "A parent that lives does not lift the last emission of a node below a scoped one", "Lifetimes.tla",
+        r"(InE(m) \cap (supd \ oneMore) # {} /\ m \notin BlockedOf(anchors, scoped))", r"InE(m) \cap (supd \ oneMore) # {}",
+        "MCLastPriceRates", "MarksLift",
+    ),
+    SpecMutation(
+        "L77", "Scoping a node that has ended changes nothing", "Lifetimes.tla",
+        r"/\ Outside(t) /\ n \notin closed", r"/\ Outside(t)",
+        "MCLastPriceRates", "GoneInTheEnd",
     ),
     # AsyncBlock: what replaces, starts and stops one block (spec 7.3 items 4 and 5, 7.4, 8).
     SpecMutation(

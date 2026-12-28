@@ -128,19 +128,20 @@ VARIABLES
     closed,     \* the ghosts that ended by an emission, a run's end or the limit, not by disposal
     struck,     \* history: the closed nodes the limit ended
     replaced,   \* nodes their creator's next run let go of
+    blocking,   \* scoped nodes without handles that have been let go of, and what was let go of or ended below one
     stirred     \* nodes a trial has claimed that were at work then, or that work has arrived at since
 
 cvars == <<cnt, supd, wa, wb, todo, xing, cand, tr, mark, fl, lend, onto, rs, inflt>>
 vars == <<made, live, hold, leased, ended, anchors, support, letGo, heldBy, gen, hover, reg, scoped,
           bodies, creating, queue, taken, keep, lock, snap, ghost, disposing, late, budget,
           rising, dipped, cvars, running, owing, due, atwork, arriving,
-          oneMore, emitted, unheard, overtaken, closed, struck, replaced, stirred>>
+          oneMore, emitted, unheard, overtaken, closed, struck, replaced, blocking, stirred>>
 \* What the steps of runs alone change.
 rvars == <<running, owing, due>>
 \* What the steps of work alone change.
-wvars == <<atwork, arriving, oneMore, emitted, unheard, overtaken, closed, struck, replaced, stirred>>
+wvars == <<atwork, arriving, oneMore, emitted, unheard, overtaken, closed, struck, replaced, blocking, stirred>>
 \* What OneMore adds to them.
-ovars == <<oneMore, emitted, unheard, overtaken, closed, struck, replaced, stirred>>
+ovars == <<oneMore, emitted, unheard, overtaken, closed, struck, replaced, blocking, stirred>>
 \* What the sweeps alone change.
 swept == <<letGo, queue, taken, keep, lock, snap, dipped>>
 
@@ -184,7 +185,7 @@ PredIn(n, V) == (PP(n) \cap V) \cup {w \in RegDone \cap V : n \in Targets[w]} \c
 
 \* Nodes that depend on a scoped node with no anchor, directly or through nodes without one.
 BlockedBy(A) ==
-    LET B[n \in Node] == n \notin A /\ \E p \in PP(n) : (p \in scoped /\ p \notin A) \/ B[p]
+    LET B[n \in Node] == n \notin A /\ \E p \in PP(n) : (p \in scoped /\ p \notin A) \/ B[p] \/ p \in blocking \cap closed
     IN {n \in Node : B[n]}
 
 RECURSIVE FixIn(_, _, _)
@@ -605,9 +606,11 @@ InE(n) == IF n \in scoped THEN {}
 Looped == wa \cap wb
 AnchorBit(n) == IF anchors[n] # 0 THEN 1 ELSE 0
 
-\* BlockedBy with the anchor counts an and the scoped nodes sc; the blocked count, kept exact.
+\* BlockedBy with the anchor counts an and the scoped nodes sc; the blocked count, kept exact. With OneMore a node blocks
+\* what reads it once it is let go of or ends, not as its last handle goes: until then it may have a value to give.
 BlockedOf(an, sc) ==
     IF sc = {} THEN {}
+    ELSE IF OneMore THEN {n \in Node : an[n] = 0 /\ PP(n) \cap blocking # {}}
     ELSE LET A == {m \in Node \ ghost : an[m] # 0}
              B[n \in Node] == n \notin A /\ \E p \in PP(n) : (p \in sc /\ p \notin A) \/ B[p]
          IN {n \in Node : B[n]}
@@ -625,11 +628,18 @@ Want(n) == /\ n \notin ghost
 \* every loop still counts it: an anchor, or an in-edge from a supported node that is not looped.
 IsCand(n, an, sp) == n \in Looped /\ an[n] = 0 /\ ~\E p \in InE(n) : p \in sp /\ p \notin Looped
 
-\* The nodes whose creator or handles ask for no last emission: replaced ones, scoped ones, and those that read a scoped
-\* one whose handles are gone.
-AskedToGo == replaced \cup scoped \cup BlockedOf(anchors, scoped)
+\* The nodes whose creator or handles ask for no last emission: replaced ones, and scoped ones with a body. A scoped
+\* source goes once what was written to it is delivered, and a node that reads a scoped one didn't opt out.
+AskedToGo == replaced \cup (scoped \cap Body)
 \* With OneMore: a node at work that nothing reaches is kept, unless it was asked to go.
 KeptAtWork(n) == OneMore /\ n \in atwork /\ n \notin ghost \cup AskedToGo
+\* A value of n is under way to its readers.
+Delivering(n) == \E a \in arriving : a[1] = n
+\* With OneMore: whether n, let go of once support is sp, blocks what reads it, and the crossings of those it blocks then.
+BlocksOnceLetGo(n, sp) == /\ OneMore /\ n \notin sp \cup ghost
+                          /\ n \in scoped \/ (anchors[n] = 0 /\ PP(n) \cap blocking # {})
+BlockBelow(n, sp) == IF BlocksOnceLetGo(n, sp) /\ n \notin blocking
+                     THEN {<<m, 0>> : m \in {c \in live : n \in PP(c) /\ anchors[c] = 0}} ELSE {}
 \* What a node's state should be, as Want has it or because it is at work.
 Keep(n) == Want(n) \/ KeptAtWork(n)
 
@@ -673,15 +683,17 @@ Gathered(t, S, d, sp, xr) == ApplyK(t, Delta(S, d), sp, xr) /\ UNCHANGED todo
 \* A node whose state is behind its count: a crossing up counted and not made yet. With OneMore, a node that still has
 \* its one more emission lags too, once a handle or a supported node without one reaches it.
 Lagging(m) == \/ m \notin supd /\ Want(m)
-              \/ m \in oneMore /\ (anchors[m] > 0 \/ InE(m) \cap (supd \ oneMore) # {})
+              \/ /\ m \in oneMore
+                 /\ anchors[m] > 0 \/ (InE(m) \cap (supd \ oneMore) # {} /\ m \notin BlockedOf(anchors, scoped))
 RECURSIVE BelowF(_, _)
 BelowF(S, acc) ==
     LET nx == (UNION {OutE(m) : m \in S \cap supd \cap inflt}) \ acc IN IF nx = {} THEN acc ELSE BelowF(nx, acc \cup nx)
 \* What a rise from the nodes S walks to finish the cascades below it: S, and below each supported node it
 \* meets that is marked with a cascade in flight. Where nothing is marked it stops at S.
 Below(S) == BelowF(S, S)
-\* A crossing up of n whose increments leave a node of S behind marks n.
-MarkIf(n, S) == IF \E u \in S \ scoped : u \notin supd \/ u \in oneMore THEN inflt \cup {n} ELSE inflt
+\* A crossing up of n whose increments leave a node of S behind marks n. With OneMore so does one that finds another
+\* thread's cascade in flight below: a node behind there may be at work, and end before that cascade comes to it.
+MarkIf(n, S) == IF \E u \in S \ scoped : u \notin supd \/ u \in oneMore \/ (OneMore /\ u \in inflt) THEN inflt \cup {n} ELSE inflt
 \* A mark is lifted once nothing its edges reach lags or is marked.
 Settled(m) == m \notin live \/ \A c \in OutE(m) : ~Lagging(c) /\ c \notin inflt
 \* A node a trial has claimed is the trial's: the trial carries out what reaches it.
@@ -794,9 +806,9 @@ CLeaseDone(t) ==
                    mark, fl, onto, inflt>>
 
 \* Scoping: the node's in-edges stop counting, so its count is its anchor alone; its creator lets go
-\* of it, and what it blocks is brought in line.
+\* of it, and what it blocks is brought in line. Scoping a node that has ended changes nothing.
 CScope(t, n) ==
-    /\ Outside(t)
+    /\ Outside(t) /\ n \notin closed
     /\ n \in Scopable /\ n \notin scoped /\ hold[t][n] > 0
     /\ scoped' = scoped \cup {n}
     /\ support' = support \ {n}
@@ -890,7 +902,7 @@ CCreateRegister(t) ==
                    ghost, disposing, late, budget, rising, swept, supd, todo, cand, tr, mark, lend, onto, inflt>>
 
 \* Teardown under Counted: as TearDown, and a supported ghost lets go of what its edges reach.
-CTearDown(t, F) ==
+CTearDown(t, F, blocked) ==
     LET members == UNION {gen[f] : f \in F}
     IN /\ support' = support \ F
        /\ heldBy' = [m \in Node |-> IF m \in members THEN None ELSE heldBy[m]]
@@ -899,7 +911,7 @@ CTearDown(t, F) ==
        /\ bodies' = bodies \cup {f \in F : Captures(f) # {}}
        /\ supd' = supd \ F
        /\ \E k \in {[m \in Node |-> -Cardinality({f \in F \cap supd : m \in OutE(f)})]} :
-             ApplyKX(t, k, supd \ F, {}, SettleLeft(members \ F))
+             ApplyKX(t, k, supd \ F, {}, SettleLeft(members \ F) \cup blocked)
 
 \* With OneMore each child has the node's last value before it loses the edge that reaches it from there.
 CDisposeTear(t) ==
@@ -909,7 +921,7 @@ CDisposeTear(t) ==
            O == IF OneMore THEN {} ELSE {c \in late[t] \cap live : Parents[c] \subseteq ghost /\ c \notin ghost}
            G == UNION {FreeWalk(Desc(o), {o}) : o \in O}
        IN /\ ghost' = ghost \cup G
-          /\ CTearDown(t, F \cup G)
+          /\ CTearDown(t, F \cup G, {})
     /\ disposing' = [disposing EXCEPT ![t] = {}]
     /\ late' = [late EXCEPT ![t] = {}]
     /\ UNCHANGED <<made, live, hold, leased, ended, anchors, reg, scoped, creating, budget, rising, swept,
@@ -919,7 +931,7 @@ CCreateOrphan(t) ==
     /\ creating[t].node # None /\ creating[t].step = "orphan"
     /\ LET n == creating[t].node IN
        /\ ghost' = ghost \cup {n}
-       /\ CTearDown(t, {n})
+       /\ CTearDown(t, {n}, {})
     /\ creating' = [creating EXCEPT ![t] = NoCreation]
     /\ UNCHANGED <<made, live, hold, leased, ended, anchors, reg, scoped, disposing, late, budget, rising,
                    swept, wa, wb, todo, tr, mark, lend, onto, rs, inflt>>
@@ -995,14 +1007,16 @@ CSync(t, x) ==
          [] SyncDown(n, x[2]) ->
               /\ supd' = supd \ {n}
               /\ support' = support \ {n}
-              /\ Gathered(t, OutE(n), -1, supd \ {n}, {x})
+              \* What a scoped node emitted before it goes is given to its readers before they are blocked.
+              /\ OneMore /\ n \in scoped => ~Delivering(n)
+              /\ ApplyKX(t, Delta(OutE(n), -1), supd \ {n}, {x}, BlockBelow(n, supd \ {n})) /\ UNCHANGED todo
               /\ UNCHANGED inflt
          [] OneMore /\ n \in supd /\ Keep(n) ->
               \* A rise that finds a node with one more emission goes on to the ones below it.
               /\ \E below \in {IF x[2] = 1 /\ n \in oneMore /\ Want(n) THEN OutE(n) \cap oneMore ELSE {}} :
                  /\ xing' = [xing EXCEPT ![t] = (@ \ {x}) \cup {<<m, 1>> : m \in {u \in below : mark[u] = None}}]
                  /\ fl' = [fl EXCEPT ![t] = @ \cup {m \in below : mark[m] # None}]
-                 /\ inflt' = IF below = {} THEN inflt ELSE inflt \cup {n}
+                 /\ inflt' = IF x[2] = 1 /\ n \in oneMore /\ Want(n) THEN MarkIf(n, OutE(n)) ELSE inflt
               /\ support' = IF HeldAtWork(n) THEN support \cup {n} ELSE support
               /\ UNCHANGED <<supd, cnt, cand, todo>>
          [] OTHER ->
@@ -1128,7 +1142,7 @@ TrialKeeps(t, n) ==
     /\ UNCHANGED <<made, live, hold, leased, ended, anchors, support, heldBy, gen, hover, reg, scoped, bodies, creating,
                    ghost, disposing, late, budget, rising, swept, cnt, supd, wa, wb, todo, xing, mark, fl, lend,
                    onto, rs, inflt>>
-    /\ UNCHANGED <<atwork, arriving, unheard, overtaken, closed, struck, replaced, stirred, rvars>>
+    /\ UNCHANGED <<atwork, arriving, unheard, overtaken, closed, struck, replaced, blocking, stirred, rvars>>
 
 \* Once its decrements are made, the trial clears its marks. If an increment left a flag, it carries
 \* the increments out: it brings every node it walked in line with its count, holding them until that
@@ -1202,7 +1216,7 @@ TakesChange(n) ==
                        /\ overtaken' = IF n \in atwork \cap Body THEN overtaken \cup {n} ELSE overtaken
                        \* Read under n's lock, which a trial's claim takes too: the trial learns of the work.
                        /\ stirred' = IF mark[n] # None THEN stirred \cup {n} ELSE stirred
-                       /\ UNCHANGED <<oneMore, emitted, closed, struck, replaced>>
+                       /\ UNCHANGED <<oneMore, emitted, closed, struck, replaced, blocking>>
        ELSE UNCHANGED ovars
 
 \* A write, a load or a reflow through an outside handle; one recorded in a batch is work until it is delivered.
@@ -1223,7 +1237,6 @@ WorkFromBody(t, w, n) ==
 \* The deliveries of a new value of n: its readers are read once, and each is told under its own lock (WorkArrives).
 DeliveriesOf(n) == {<<n, c>> : c \in {m \in AtWork \cap live : n \in PP(m)}}
 Delivers(n) == arriving' = arriving \cup DeliveriesOf(n)
-Delivering(n) == \E a \in arriving : a[1] = n
 
 \* A new value of n, by its latest run or a source's write. With OneMore a source delivers a write once (SourceDelivers),
 \* and a node on its last emission has only that one.
@@ -1235,7 +1248,7 @@ Emit(t, n) ==
     /\ Delivers(n)
     /\ emitted' = IF n \in oneMore THEN [emitted EXCEPT ![n] = @ + 1] ELSE emitted
     /\ unheard' = unheard \ {n}
-    /\ UNCHANGED <<atwork, oneMore, overtaken, closed, struck, replaced, stirred>>
+    /\ UNCHANGED <<atwork, oneMore, overtaken, closed, struck, replaced, blocking, stirred>>
 
 \* A value of a run that a change overtook: it is delivered, and is not the last one of a node with one more.
 EmitOvertaken(t, n) ==
@@ -1244,7 +1257,7 @@ EmitOvertaken(t, n) ==
     /\ n \in oneMore => emitted[n] = 0
     /\ Delivers(n)
     /\ overtaken' = overtaken \ {n}
-    /\ UNCHANGED <<atwork, oneMore, emitted, unheard, closed, struck, replaced, stirred>>
+    /\ UNCHANGED <<atwork, oneMore, emitted, unheard, closed, struck, replaced, blocking, stirred>>
 
 \* With OneMore: a source's written value is delivered, once.
 SourceDelivers(n) ==
@@ -1252,10 +1265,11 @@ SourceDelivers(n) ==
     /\ Delivers(n)
     /\ unheard' = unheard \ {n}
     /\ LifetimesStay
-    /\ UNCHANGED <<atwork, oneMore, emitted, overtaken, closed, struck, replaced, stirred>>
+    /\ UNCHANGED <<atwork, oneMore, emitted, overtaken, closed, struck, replaced, blocking, stirred>>
 
-\* What declines a change: a disposed or ended node, and one asked to go that nothing reaches.
-Declines(c) == c \in ghost \/ (OneMore /\ c \in AskedToGo /\ ~Want(c))
+\* What declines a change: a disposed or ended node, one asked to go that nothing reaches, and one that was let go of
+\* below a scoped node though a parent of it lives.
+Declines(c) == c \in ghost \/ (OneMore /\ c \in AskedToGo \cup blocking /\ ~Want(c))
 \* protocol/propagate.rs release_children: the child's entry becomes ready under its lock.
 WorkArrives(a) ==
     /\ a \in arriving
@@ -1271,7 +1285,7 @@ WorkEnds(n) ==
     /\ unheard' = unheard \ {n}
     /\ overtaken' = overtaken \ {n}
     /\ LifetimesStay
-    /\ UNCHANGED <<arriving, oneMore, emitted, closed, struck, replaced, stirred>>
+    /\ UNCHANGED <<arriving, oneMore, emitted, closed, struck, replaced, blocking, stirred>>
 
 \* A node on its last chance ends: its body is dropped, and it lets go of what it reaches, as a ghost does. What it made
 \* is left behind; what it held over for its run is replaced.
@@ -1283,7 +1297,8 @@ EndForGood(t, n) ==
     /\ unheard' = unheard \ {n}
     /\ overtaken' = overtaken \ {n}
     /\ replaced' = replaced \cup hover[n]
-    /\ CTearDown(t, {n})
+    /\ blocking' = IF BlocksOnceLetGo(n, supd \ {n}) THEN blocking \cup {n} ELSE blocking
+    /\ CTearDown(t, {n}, BlockBelow(n, supd \ {n}))
     /\ UNCHANGED <<made, live, hold, leased, ended, anchors, reg, scoped, creating, disposing, late, budget, rising,
                    swept, wa, wb, todo, tr, mark, lend, onto, rs, inflt, rvars, arriving, emitted, stirred>>
 
@@ -1317,6 +1332,7 @@ WorkFollows ==
             ELSE /\ oneMore' = (oneMore \cap supd') \ ghost'
                  /\ unheard' = (unheard \cup FirstRuns) \cap atwork'
                  /\ overtaken' = overtaken \cap atwork'
+                 /\ blocking' = blocking \cap live'
                  /\ replaced' = replaced \cup {n \in Node : heldBy[n] # None /\ heldBy'[n] = None
                                                             /\ heldBy[n] \in live' \ ghost'}
                  /\ stirred' = {n \in stirred \cup atwork : mark'[n] # None /\ (n \in stirred \/ mark[n] = None)}
@@ -1331,6 +1347,8 @@ WorkSettled(n, d) ==
          /\ atwork' = IF n \in supd' THEN atwork ELSE atwork \ {n}
          /\ unheard' = unheard \cap atwork'
          /\ overtaken' = overtaken \cap atwork'
+         \* One that ended blocks for good.
+         /\ blocking' = IF BlocksOnceLetGo(n, supd') THEN blocking \cup {n} ELSE blocking \ ({n} \ closed)
          /\ UNCHANGED <<arriving, closed, struck, replaced, stirred>>
 
 -----------------------------------------------------------------------------
@@ -1384,6 +1402,7 @@ Init ==
     /\ closed = {}
     /\ struck = {}
     /\ replaced = {}
+    /\ blocking = {}
     /\ stirred = {}
     \* With Counted, support and counts as the anchors and edges of Born give them, and the marks of its
     \* registered writers (the conjuncts above are assigned first).
@@ -1544,12 +1563,18 @@ WorkNeedsPotential ==
          ReachedByCount(n) \/ \E p \in atwork \ supd : p \in Parents[n] \/ n \in Targets[p]]_vars
 \* The same with nothing let go of at work excused.
 WorkOnlyWhereReached == [][\A n \in atwork' \ atwork : ReachedByCount(n)]_vars
+\* A node let go of below a scoped one that a rise reaches again: a parent that lives may give it a change before that
+\* rise has come to it.
+OnItsWayUp(n) == n \in blocking /\ Want(n)
 \* The same by the node's state in place of its count, which a crossing not made yet leaves behind.
 WorkOnlyWhereSupported ==
-    [][\A n \in atwork' \ atwork : n \in supd' \/ n \in AskedToGo' \/ (Creator[n] # None /\ heldBy'[n] = None)]_vars
+    [][\A n \in atwork' \ atwork : n \in supd' \/ n \in AskedToGo' \/ OnItsWayUp(n)
+                                      \/ (Creator[n] # None /\ heldBy'[n] = None)]_vars
 
 \* With OneMore. A node with one more emission has no more than one.
 AtMostOneMoreEmission == \A n \in Node : emitted[n] <= 1
+\* A scoped node's run is cancelled as its last handle goes: it has no last emission.
+ScopedRunIsCancelled == oneMore \cap scoped \cap Body = {}
 \* It ends once, by the emission, its work's end or the limit, never by the limit after the emission; nothing of it
 \* comes after.
 OneEnds ==
@@ -1558,12 +1583,16 @@ OneEnds ==
 \* No change is lost: a node that ends on an emission has emitted the last change it took, and has none on its way; and a
 \* change on its way is taken, unless the limit ended the node or it was asked to go or disposed of. What was written to a
 \* source is delivered, whether it ends then or is disposed of first.
-\* In a loop what a node emitted or wrote last may come round to it as the next change: that one it does not take.
+\* In a loop what a node emitted or wrote last may come round to it as the next change: that one it does not take. Nor does
+\* a node below a scoped one take what a parent that lives gives it after its last emission.
+\* A parent support holds, where another one was scoped: a node below both may end on its last emission before this one's.
+StillGives(p) == scoped # {} /\ p \in supd \ scoped
 LastChangeSeen ==
     [][/\ \A n \in closed' \ closed :
-             emitted[n] > 0 /\ n \notin Looped => n \notin unheard /\ ~\E a \in arriving : a[2] = n
+             emitted[n] > 0 /\ n \notin Looped /\ ~(\E p \in PP(n) : StillGives(p)) => n \notin unheard /\ ~\E a \in arriving : a[2] = n
        /\ \A a \in arriving \ arriving' :
-             a[2] \in unheard' \cup struck \cup AskedToGo \cup (ghost \ (closed \ Looped))
+             \/ a[2] \in unheard' \cup struck \cup AskedToGo \cup (ghost \ (closed \ Looped))
+             \/ a[2] \in blocking \cup closed /\ StillGives(a[1])
        /\ \A n \in (unheard \ unheard') \ Body : DeliveriesOf(n) \subseteq arriving']_vars
 \* What a handle in someone's hands reaches.
 FedFromOutside == SupportedBy({n \in Vis \ ghost : Total(hold, n) > 0}, {})
@@ -1574,7 +1603,8 @@ WorkIsHeld == \A n \in atwork : n \in live /\ (n \in supd \/ cnt[n] > 0 \/ n \in
 \* Work is not cut short by support: a node stops being at work supported and alive, as its run ends, unless it ended for
 \* good, was disposed of or was asked to go.
 WorkIsNotCutShort ==
-    [][\A n \in atwork \ (atwork' \cup ghost' \cup AskedToGo \cup AskedToGo') : n \in supd /\ n \in supd' /\ n \in live']_vars
+    [][\A n \in atwork \ (atwork' \cup ghost' \cup AskedToGo \cup AskedToGo') :
+         n \in live' /\ ((n \in supd /\ n \in supd') \/ OnItsWayUp(n))]_vars
 \* Nothing ends that a handle in someone's hands reaches as it ends.
 EndsUnreached == [][closed' \cap FedFromOutside \subseteq closed]_vars
 \* What a node that ends held over for the run it was in, and that run had not taken over, is replaced.

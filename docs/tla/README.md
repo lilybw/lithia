@@ -1225,8 +1225,22 @@ work in the second only, the first is let go of at once. For that
   though its count is not zero, and a trial that carries out an increment lifts what it gave;
 - a flag need not stop a trial that gives nodes one more emission: the rise that left it waits for the trial anyway.
 
-Some nodes are asked to go, and have no last emission: what a creator's next run replaced, a scoped node whose handles are
-gone, and what reads one. With `OneMore` a disposal is one node's too: it stops at once, its descendants go by their own
+Some nodes are asked to go, and have no last emission: what a creator's next run replaced, and a scoped node with a body
+whose handles are gone. What only reads a scoped node didn't opt out: a parent that lives doesn't keep it, but it goes as
+any node does that nothing reaches, at once if it is at rest and after one more emission if it is at work. For that a
+scoped node may not block what reads it as its last handle goes:
+
+- it blocks its readers as it is let go of, and a node below it blocks its own only as that one is let go of or ends, step
+  by step. Blocking the whole chain at once would let go of a node at rest before the last emission above it arrives;
+- a value already written to a scoped source, or emitted by a scoped node, is given to each reader before that is blocked;
+- a node that ends below a scoped one, or is one, blocks what reads it for good, or a parent that lives would keep that;
+- a node let go of below a scoped one declines what a parent that lives gives it, and such a parent does not lift its last
+  emission. What that parent gives after the last emission is not taken either.
+
+A rise that finds another thread's cascade in flight below it has to wait for that one, which has nothing to do with
+scoping: a node the cascade has not come to yet may be on its last emission, and end below a handle that is in use.
+
+With `OneMore` a disposal is one node's too: it stops at once, its descendants go by their own
 support, and nothing is lost that came before it. A value written to it is delivered, and it lets go of its children only
 once each has had its last value; one that let go first would find the child at rest and cull it with the change on its way.
 
@@ -1238,12 +1252,13 @@ so it does not take that change: `b` reads and writes `x`, nothing holds either,
 | --- | --- |
 | `AtMostOneMoreEmission` | A node nothing reaches any more emits once more at most. |
 | `OneEnds` | The emission or the limit ends a node, never both, and nothing of it comes after. |
-| `LastChangeSeen` | A node that ends on an emission has emitted the last change it took, and none is on its way to it; a change on its way is taken, unless the limit struck or the child was asked to go or disposed of. A value written to a source is delivered, disposed of or not. In a loop, not the change that comes round from the node itself. |
+| `LastChangeSeen` | A node that ends on an emission has emitted the last change it took, and none is on its way to it; a change on its way is taken, unless the limit struck or the child was asked to go or disposed of. A value written to a source is delivered, disposed of or not. In a loop, not the change that comes round from the node itself; below a scoped node, not what a parent that lives gives after the last emission. |
 | `NotDueWhileFed` | At rest, no handle reaches a node with one more emission. |
 | `WorkIsHeld`, `WorkIsNotCutShort` | A node at work is alive and supported, and stays so until its run ends or it ends itself. |
 | `EndsUnreached` | Nothing ends that a handle in someone's hands reaches. |
 | `LeftBehindIsOrdinary` | What a creator that is gone made is supported when a top-level node with its edges would be. |
 | `ReplacedIsLetGo`, `HeldOverIsReplaced` | What a creator replaced is not held by support, and what an ended one held over is replaced. |
+| `ScopedRunIsCancelled` | A scoped node with a body has no last emission. |
 | `GoneInTheEnd` | Once nothing is left but bodies' runs, support holds what a handle reaches and nothing else; `Progress` says a node with one more emission never stays so, whatever its body does. |
 
 | Model | Graph and load | States |
@@ -1257,7 +1272,11 @@ so it does not take that change: `b` reads and writes `x`, nothing holds either,
 | `MCLastLoopFed` | The same loop, whose body also reads a second source that nothing holds and may clone it: the loop is fed again from outside. | 80 913 |
 | `MCLastFigureEight` | Two loops through one source, each of it and a body that reads and writes it: one body's end leaves the other's loop. | 1 522 511 |
 | `MCLastLoopsInARow` | Two loops, the second on the first, held at the first: the handle drops with work in either. | 83 349 |
-| `MCLastScoped` | A source, a scoped node on it and a node on that, each held: the scoped one's handle drops with work at it, below it or on its way. | 30 061 |
+| `MCLastScoped` | A source, a scoped node on it and a node on that, each held: the scoped one's handle drops with work at it, below it or on its way: its run is cancelled, its reader's is not. | 29 902 |
+| `MCLastPrice` | A scoped source that one handle holds, a node on it and a node on that: the handle drops with a value on its way, or with work at either node. | 86 516 |
+| `MCLastPriceRates` | A scoped source, one that stays held, and a node on both: it goes with the first. | 51 508 |
+| `MCLastPriceBelow` | The same with a node between the scoped source and the one on both. | 31 712 |
+| `MCLastPriceLoop` | A scoped source, and a body that reads it in a loop with another source. | 362 763 |
 | `MCLastDisposed` | A source, a node on it and a node on both, the first two held: either of them is disposed of while any is at work. | 22 358 |
 
 | Undone | Fails | Model | States, time |
@@ -1288,8 +1307,17 @@ so it does not take that change: `b` reads and writes `x`, nothing holds either,
 | A trial keeps what a node that has ended since reached | `EndsUnreached` | `MCLastLoopFed` | 50 152, 2 min |
 | A disposed node's children have its last value before they lose the edge from it | `WorkNeedsPotential` | `MCLastDisposed` | 1 178, 8 s |
 | What was written to a source before it was disposed of is delivered | `LastChangeSeen` | `MCLastDisposed` | 50, 3 s |
-| A scoped node has no last emission | `LetGoSound` | `MCLastScoped` | 10 301, 24 s |
-| A node that reads a scoped one is asked to go with it | `WorkOnlyWhereSupported` | `MCLastScoped` | 14 922, 50 s |
+| A node at work below a scoped one has its last emission | `WorkIsNotCutShort` | `MCLastScoped` | 10 510, 39 s |
+| A scoped node with a body has no last emission | `ScopedRunIsCancelled` | `MCLastScoped` | 2 804, 8 s |
+| A scoped source goes once what was written to it is delivered | `LastChangeSeen` | `MCLastPrice` | 139, 2 s |
+| A node below a scoped one blocks what reads it only once it is let go of | `LetGoSound` | `MCLastPrice` | 305, 3 s |
+| A scoped node's readers have its last value before they are blocked | `LastChangeSeen` | `MCLastScoped` | 19 059, 46 s |
+| A rise above another thread's cascade in flight waits for it | `EndsUnreached` | `MCLastPrice` | 52 630, 3 min |
+| What ends below a scoped node still blocks what reads it | `GoneInTheEnd` | `MCLastPriceRates` | 9 614, 28 s |
+| It blocks for good, whatever handle is cloned as it ends | `GoneInTheEnd` | `MCLastPriceRates` | 28 217, 93 s |
+| A node let go of below a scoped one declines what a parent that lives gives it | `WorkOnlyWhereSupported` | `MCLastPriceRates` | 5 037, 18 s |
+| A parent that lives does not lift the last emission of a node below a scoped one | `MarksLift` | `MCLastPriceRates` | 45 859, 3 min |
+| Scoping a node that has ended changes nothing | `GoneInTheEnd` | `MCLastPriceRates` | 25 005, 93 s |
 
 The loops leave out `MarksLift`, as `MCWorkLoop` does.
 
@@ -1393,7 +1421,7 @@ the small models whole and every larger one as `MODEL/D`: searched to depth D wi
 states each time. Most of these searches reach 5 to 40 thousand states in under a minute.
 
 The tables' rules are kept as code in [`.github/scripts/tla_mutations.py`](../../.github/scripts/tla_mutations.py)
-(S1–S100 but S9, whose yield is gone, and S56, which went into S42 with `MCPortsTold`, and L1–L68 but L24 and L25:
+(S1–S100 but S9, whose yield is gone, and S56, which went into S42 with `MCPortsTold`, and L1–L77 but L24 and L25:
 95 of the 118 models have at least one),
 which `extended.yml` runs against their own models; `tla_mutations.py --tier quick` runs each against
 the quick tier. On 2026-12-03 every one of the first 78 failed its own model by the property its row names, and the
