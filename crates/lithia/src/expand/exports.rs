@@ -8,7 +8,7 @@ pub use crate::__lithia_linbo_subtles as linbo_subtles;
 pub use crate::__lithia_named_view as named_view;
 pub use crate::api::handle::node_of::{PlainNode, TraceableOrigin};
 pub use crate::api::handle::sealed::Sealed;
-pub use crate::api::handle::{Identified, NodeHandle};
+pub use crate::api::handle::{HeldStamp, Identified, NodeHandle};
 pub use crate::api::options::{Options, Policies};
 pub use crate::api::site::SupportHeldCounter;
 pub use crate::api::sub_graph::{HandleViews, SubNodes, SubViews, SubtleIds};
@@ -31,18 +31,16 @@ pub use crate::expand::emitting::{
     ReturnedValueViaAnotherType, ReturnedValueViaItem, ReturnedValueViaNothing, ReturnsNothing, block_returned,
 };
 pub use crate::expand::entry::{HasTestUtil, MethodResolutionStartPaused, entry, entry_test};
-pub use crate::expand::fields::{
-    FieldAsOutput, FieldOutputs, FieldValue, IsOutput, field_value, is_output, source_of_fields,
-};
+pub use crate::expand::fields::{FieldAsOutput, FieldOutputs, FieldValue, field_value, source_of_fields};
 pub use crate::expand::hosts::{derived_out, source_out};
 pub use crate::expand::keyed::{
-    DetectTarget, DetectViaArc, DetectViaEq, DetectViaHandle, DetectViaOpaque, KeyArg, KeyLookupArg,
-    KeyedLookupOutcome, NodeKey, Reclaimed, reclaim_derived, reclaim_source, reclaim_source_block,
+    DetectTarget, DetectViaArc, DetectViaEq, DetectViaHandle, DetectViaOpaque, HandleComparison, KeyArg, KeyLookupArg,
+    KeyedLookupOutcome, NodeKey, Reclaimed, reclaim_derived, reclaim_source,
 };
 pub use crate::expand::made::{
     BareNameCandidate, ExistingNodeSource, FieldInferenceOther, FieldInferenceSame, FieldInferenceTarget, GivenInit,
-    GivenOptions, HasKeyableSource, HasNoInitGiven, HasNoNodeOptions, InitFor, LiteralCandidate, NoInit, NoOptions,
-    RetrieveAsNode, RetrieveByAwait, RetrieveByCall, RetrieveByCallAwait, SourceStart, SourceValueRetrieverViaAwait,
+    GivenOptions, HasNoInitGiven, HasNoNodeOptions, InitFor, LiteralCandidate, NoInit, NoOptions, RetrieveAsNode,
+    RetrieveByAwait, RetrieveByCall, RetrieveByCallAwait, SourceStart, SourceValueRetrieverViaAwait,
     SourceValueRetrieverViaCall, SourceValueRetrieverViaCallAwait, SourceValueRetrieverViaLiteral,
     SourceValueRetrieverViaNode, Value,
 };

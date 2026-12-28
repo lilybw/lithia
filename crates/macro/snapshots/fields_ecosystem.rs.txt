@@ -57,6 +57,8 @@
         fn __lithia_ids (& self , each : & mut dyn :: core :: ops :: FnMut (& 'static str , :: lithia :: NodeId ) ) {
             each ("w" , :: lithia :: __private :: Identified :: __lithia_node_id (& self . w ) ) ;
             each ("h" , :: lithia :: __private :: Identified :: __lithia_node_id (& self . h ) ) ;
+        } fn __lithia_held_stamp (& self ) -> :: lithia :: __private :: HeldStamp {
+            < :: lithia :: __private :: HeldStamp as :: core :: default :: Default > :: default () . max (:: lithia :: __private :: Identified :: __lithia_held_stamp (& self . w ) ) . max (:: lithia :: __private :: Identified :: __lithia_held_stamp (& self . h ) )
         }
     } impl < __lithia_T0 , __lithia_T1 > :: lithia :: SubGraphType for __lithia_Subs < __lithia_T0 , __lithia_T1 > {
         const NAME : & 'static str = "NodeL1C1" ;

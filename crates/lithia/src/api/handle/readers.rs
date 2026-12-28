@@ -13,7 +13,7 @@ use futures_core::Stream;
 use futures_core::stream::FusedStream;
 
 use crate::api::handle::changes::Changes;
-use crate::api::handle::{HandlePart, NodeHandle, Readable};
+use crate::api::handle::{HandlePart, HeldStamp, NodeHandle, Readable};
 use crate::engine::graph::ids::NodeId;
 use crate::engine::lifetime::handles::{
     HandleAnchoring, anchor_outside, count_dropped_handle, count_new_handle, record_field, take_moved,
@@ -248,6 +248,9 @@ macro_rules! reader {
         impl crate::api::handle::Identified for $ty {
             fn __lithia_node_id(&self) -> NodeId {
                 self.watch.id()
+            }
+            fn __lithia_held_stamp(&self) -> HeldStamp {
+                self.watch.handle.held_stamp()
             }
         }
     };

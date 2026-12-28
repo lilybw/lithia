@@ -19,6 +19,7 @@ mod inferred_async;
 mod interop;
 mod keyed;
 mod keyed_outputs;
+mod keyed_sources;
 mod last_item;
 mod lifetime;
 mod loads;

@@ -18,8 +18,9 @@ use crate::engine::graph::outputs::{
 };
 use crate::engine::graph::parts::{BodyPart, ChromaPart, NoBody, OutputsPart, chroma};
 use crate::engine::graph::place::ValueLocation;
+use crate::engine::lifetime::drops;
 use crate::engine::lifetime::handles::SharedLease;
-use crate::engine::protocol::reclaim::refresh_by_block;
+use crate::engine::protocol::reclaim::{SameCaptures, refresh_by_block, refresh_unchanged};
 use crate::engine::run::emit::{self as run_emits, EmitCollector, PolledEmits, run_of_this_body};
 use crate::engine::run::load::UnstartedLoad;
 use crate::expand::awaited::{AllThere, SomeAwaited};
@@ -80,6 +81,14 @@ impl<F: Future<Output: NodeValue> + Send + 'static> SourceBlock<F::Output> for A
         given: GivenSource<'_, F::Output, Key>,
     ) -> SourceHandle<F::Output> {
         let value: ValueOnceThere = leased_value(given.captured, self.0);
+        let given: GivenSource<'_, F::Output, Key> = match found_unchanged(given) {
+            Ok(node) => {
+                // It would load what the future before it, of the same captures, does.
+                drops::drop_later(value, node.as_node().identity().runtime());
+                return SourceHandle::outside(&ValueLocation::Node(node));
+            }
+            Err(given) => given,
+        };
         let load: UnstartedLoad = UnstartedLoad::of_a_new_node(given.site, value);
         let code: BlockCode<F::Output> = BlockCode::HandsOver(vec![load]);
         let lease: Option<SharedLease> = given.captured.lease.clone();
@@ -230,6 +239,27 @@ fn run_block<'a, K: NodeValue, Key: KeyOption>(
     }
 }
 
+/// The node found by its key whose maker captured what it did before, as it is but for its comparator (spec §4.7).
+fn found_unchanged<'a, K: NodeValue, Key: KeyOption>(
+    mut given: GivenSource<'a, K, Key>,
+) -> Result<TypedNodeRef<K>, GivenSource<'a, K, Key>> {
+    let reclaimed: Option<NodeRef> = given
+        .options
+        .keyed
+        .given()
+        .filter(|key: &&mut KeyGiven| key.0.unchanged)
+        .and_then(|key: &mut KeyGiven| take_reclaimed(&mut key.0, given.captured));
+    let Some(reclaimed) = reclaimed else { return Err(given) };
+    let node: TypedNodeRef<K> = typed(reclaimed);
+    let Some(KeyGiven(keyed)) = given.options.keyed.into_given() else {
+        unreachable!("lithia: a node reclaimed without a key")
+    };
+    let (key, captures): (KeyValue, CapturedComparisonInputs) = keyed.key(given.site);
+    refresh_unchanged(&node, captures, given.options.equals);
+    settle_reclaimed(&node, key);
+    Ok(node)
+}
+
 /// The node `reclaimed` by its key, given what its creation's block left (spec §10.1, Keyed nodes).
 fn refreshed<K: NodeValue, Key: KeyOption>(
     given: GivenSource<'_, K, Key>,
@@ -241,8 +271,9 @@ fn refreshed<K: NodeValue, Key: KeyOption>(
     let Some(KeyGiven(keyed)) = given.options.keyed.into_given() else {
         unreachable!("lithia: a node reclaimed without a key")
     };
+    let same_captures: SameCaptures = SameCaptures(keyed.unchanged);
     let (key, captures): (KeyValue, CapturedComparisonInputs) = keyed.key(given.site);
-    refresh_by_block(&node, own, loads, captures, given.options.equals, &given.outputs);
+    refresh_by_block(&node, own, loads, (captures, same_captures), given.options.equals, &given.outputs);
     settle_reclaimed(&node, key);
     SourceHandle::outside(&ValueLocation::Node(node))
 }

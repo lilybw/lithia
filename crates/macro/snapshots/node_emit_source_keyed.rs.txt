@@ -16,52 +16,41 @@
         # [allow (unused_imports ) ] use :: lithia :: __private :: {
             MethodResolutionCapture as _ , DetectViaArc as _ , DetectViaEq as _ , DetectViaHandle as _ , DetectViaOpaque as _ ,
         } ;
-        (&& && :: lithia :: __private :: DetectTarget ((size ) . __lithia_capture_ref () ) ) . __lithia_probe ()
+        (&& && :: lithia :: __private :: DetectTarget ((size ) . __lithia_capture_ref () , :: lithia :: __private :: HandleComparison :: ByHeldValue , ) ) . __lithia_probe ()
     } ;
     let __lithia_probes : [& dyn :: lithia :: __private :: KeyedChangeDetector ; 1usize ] = [& __lithia_p0 ] ;
-    let __lithia_reclaim = :: lithia :: __private :: reclaim_source_block (& :: lithia :: __private :: KeyLookupArg :: new (& __LITHIA_SITE , & __lithia_key ) , & __lithia_shape , & [] , & __lithia_probes ) ;
-    match __lithia_reclaim {
-        __lithia_reclaim @ (:: lithia :: __private :: KeyedLookupOutcome :: ReclaimChanged (_ ) | :: lithia :: __private :: KeyedLookupOutcome :: CreateFresh ) => {
-            let __lithia_inputs : :: lithia :: __private :: CapturedComparisonInputs = :: lithia :: __private :: CapturedComparisonInputs :: of (& __lithia_probes ) ;
-            let __lithia_out_node = :: lithia :: __private :: OutputIndex :: node () ;
-            let __lithia_awaits_0 = :: lithia :: __private :: EmitAwaits :: open () ;
-            let __lithia_body = || {
-                let __lithia_run = :: lithia :: __private :: run_of_this_body () ;
-                {
-                    {
-                        let __lithia_written = size * 2 ;
-                        # [allow (unused_imports ) ] use :: lithia :: __private :: {
-                            EmittedViaAwait as _ , EmittedViaCall as _ , EmittedViaCallAwait as _ , EmittedViaSameType as _ , EmittedViaValue as _ ,
-                        } ;
-                        let __lithia_value = (& & & & & :: lithia :: __private :: EmittedCandidate (& __lithia_written , :: lithia :: __private :: WrittenAsExpression , :: lithia :: __private :: TypeStillOpen ) ) . __lithia_kind () . __lithia_value (__lithia_out_node , __lithia_written ) ;
-                        __lithia_awaits_0 . __lithia_said_by (& __lithia_value ) ;
-                        :: lithia :: __private :: emit_value (__lithia_run , __lithia_value ) ;
-                    }
-                }
-            } ;
-            let __lithia_returned = {
+    let __lithia_reclaim = :: lithia :: __private :: reclaim_source (& :: lithia :: __private :: KeyLookupArg :: new (& __LITHIA_SITE , & __lithia_key ) , & __lithia_shape , & [] , & __lithia_probes ) ;
+    let __lithia_inputs = :: lithia :: __private :: CapturedComparisonInputs :: of (& __lithia_probes ) ;
+    let __lithia_out_node = :: lithia :: __private :: OutputIndex :: node () ;
+    let __lithia_awaits_0 = :: lithia :: __private :: EmitAwaits :: open () ;
+    let __lithia_body = || {
+        let __lithia_run = :: lithia :: __private :: run_of_this_body () ;
+        {
+            {
+                let __lithia_written = size * 2 ;
                 # [allow (unused_imports ) ] use :: lithia :: __private :: {
-                    ReturnedViaAwait as _ , ReturnedViaSameType as _ , ReturnedViaValue as _
+                    EmittedViaAwait as _ , EmittedViaCall as _ , EmittedViaCallAwait as _ , EmittedViaSameType as _ , EmittedViaValue as _ ,
                 } ;
-                (&& & :: lithia :: __private :: ReturnedCandidate (& __lithia_body , :: lithia :: __private :: TypeStillOpen ) ) . __lithia_returned_kind ()
-            } ;
-            let __lithia_chroma = :: lithia :: __private :: chroma_of ((__lithia_awaits_0 , __lithia_returned ) ) ;
-            let __lithia_end = :: lithia :: __private :: EndsWithNothing ;
-            let __lithia_start = :: lithia :: __private :: chroma_of ((__lithia_awaits_0 , __lithia_returned ) ) . __lithia_start (__lithia_out_node , || :: core :: option :: Option :: None ) ;
-            let __lithia_made = :: lithia :: __private :: source (& __LITHIA_SITE , & :: lithia :: __private :: Captured :: default () , __lithia_start , :: lithia :: __private :: BlockInTheCall (__lithia_chroma , __lithia_returned . __lithia_ending_once (__lithia_body , __lithia_end , __lithia_out_node ) , ) , :: lithia :: __private :: Options :: new (__lithia_shape ) . keyed (__lithia_reclaim , __lithia_key , __lithia_inputs ) , | __lithia_p : :: lithia :: __private :: DefaultComparator < _ > | {
-                # [allow (unused_imports ) ] use :: lithia :: __private :: {
-                    ImplicitViaEq as _ , ImplicitViaNone as _
-                } ;
-                (&& __lithia_p ) . __lithia_implicit ()
-            } , () , ) ;
-            __lithia_made
-        } :: lithia :: __private :: KeyedLookupOutcome :: ReclaimUnchanged (__lithia_node ) => {
-            __lithia_node . source (:: lithia :: __private :: Options :: new (__lithia_shape ) , | __lithia_p : :: lithia :: __private :: DefaultComparator < _ > | {
-                # [allow (unused_imports ) ] use :: lithia :: __private :: {
-                    ImplicitViaEq as _ , ImplicitViaNone as _
-                } ;
-                (&& __lithia_p ) . __lithia_implicit ()
-            } )
+                let __lithia_value = (& & & & & :: lithia :: __private :: EmittedCandidate (& __lithia_written , :: lithia :: __private :: WrittenAsExpression , :: lithia :: __private :: TypeStillOpen ) ) . __lithia_kind () . __lithia_value (__lithia_out_node , __lithia_written ) ;
+                __lithia_awaits_0 . __lithia_said_by (& __lithia_value ) ;
+                :: lithia :: __private :: emit_value (__lithia_run , __lithia_value ) ;
+            }
         }
-    }
+    } ;
+    let __lithia_returned = {
+        # [allow (unused_imports ) ] use :: lithia :: __private :: {
+            ReturnedViaAwait as _ , ReturnedViaSameType as _ , ReturnedViaValue as _
+        } ;
+        (&& & :: lithia :: __private :: ReturnedCandidate (& __lithia_body , :: lithia :: __private :: TypeStillOpen ) ) . __lithia_returned_kind ()
+    } ;
+    let __lithia_chroma = :: lithia :: __private :: chroma_of ((__lithia_awaits_0 , __lithia_returned ) ) ;
+    let __lithia_end = :: lithia :: __private :: EndsWithNothing ;
+    let __lithia_start = :: lithia :: __private :: chroma_of ((__lithia_awaits_0 , __lithia_returned ) ) . __lithia_start (__lithia_out_node , || :: core :: option :: Option :: None ) ;
+    let __lithia_made = :: lithia :: __private :: source (& __LITHIA_SITE , & :: lithia :: __private :: Captured :: default () , __lithia_start , :: lithia :: __private :: BlockInTheCall (__lithia_chroma , __lithia_returned . __lithia_ending_once (__lithia_body , __lithia_end , __lithia_out_node ) , ) , :: lithia :: __private :: Options :: new (__lithia_shape ) . keyed (__lithia_reclaim , __lithia_key , __lithia_inputs ) , | __lithia_p : :: lithia :: __private :: DefaultComparator < _ > | {
+        # [allow (unused_imports ) ] use :: lithia :: __private :: {
+            ImplicitViaEq as _ , ImplicitViaNone as _
+        } ;
+        (&& __lithia_p ) . __lithia_implicit ()
+    } , () , ) ;
+    __lithia_made
 }

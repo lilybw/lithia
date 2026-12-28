@@ -3,6 +3,8 @@
 
 //! Source nodes: of a value, a function or a future, keyed or not, and of an async block (spec §3.1, §4.7).
 
+use std::collections::HashSet;
+
 use proc_macro2::TokenStream;
 use quote::{ToTokens, format_ident, quote};
 use syn::visit::Visit;
@@ -14,13 +16,13 @@ use lithia_parsing::hosted::OutputSpec;
 use lithia_parsing::input::{HIDDEN_OPTIONS, NodeInput, OptionArg};
 use lithia_parsing::syntax::{YieldScan, body_stmts, never_completes, refuse_yield, ungroup_all, unparen_one};
 
-use super::creation::Creation;
+use super::creation::{Creation, RunsBody};
 use super::emitted_pieces::{
-    Analysis, analyse_block, by_reference, capture_take, self_clone, session_begin, session_end,
+    Analysis, analyse, analyse_block, by_reference, capture_take, self_clone, session_begin, session_end,
 };
 use super::emitting::{node_token, own_token, returned_value_end};
 use super::hosted::{awaits_tokens, declarations};
-use super::keyed::{KeyArg, detectors, lookup_or_create};
+use super::keyed::{KeyArg, detectors, looked_up_first};
 use super::options::{OptionChains, ResolvedOptions};
 use super::returned::await_returned_futures;
 use super::target::{SubGraphTarget, unit_tail};
@@ -53,8 +55,9 @@ pub(super) fn expand_async_source(
         await_returned_futures(&mut returned, None, holds, true);
         body = syn::Block { brace_token: block.block.brace_token, stmts: body_stmts(&returned) };
     }
-    let Analysis { names, classes, self_class }: Analysis = analyse_block(&block.block);
-    let probed: TokenStream = detectors(&names, self_class.is_some());
+    let Analysis { names, classes, self_class, .. }: Analysis = analyse_block(&block.block);
+    // The block is a body of its own, so a handle it reads without a dependency is left untracked (spec §4.7).
+    let probed: TokenStream = detectors(&names, self_class.is_some(), &HashSet::new());
     let self_class: Option<CaptureClass> = self_class.filter(|_: &CaptureClass| !moved);
     let uses_self: bool = self_class.is_some();
     let takes: Vec<TokenStream> = names
@@ -124,8 +127,14 @@ pub(super) fn expand_async_source(
         #end
         #call
     };
-    let creation: Creation<'_> =
-        Creation { site, dependencies: TokenStream::new(), detectors: probed, source: true, outputs, create };
+    let creation: Creation<'_> = Creation {
+        site,
+        dependencies: TokenStream::new(),
+        detectors: probed,
+        body: RunsBody::InATask,
+        outputs,
+        create,
+    };
     Ok(creation.expand(resolved.key.as_ref(), chains, target))
 }
 
@@ -140,7 +149,7 @@ pub(super) fn expand_source(
     chains: &OptionChains,
 ) -> TokenStream {
     let lithia: TokenStream = crate::krate::lithia();
-    let OptionChains { binding, creation: options, reclaim: same_options, .. }: &OptionChains = chains;
+    let OptionChains { binding, creation: options, .. }: &OptionChains = chains;
     // The value's type decides between a function and a future (spec §3.1).
     let probe: Option<TokenStream> = match ungroup_all(value) {
         Expr::Paren(_) => None,
@@ -174,20 +183,33 @@ pub(super) fn expand_source(
         None => TokenStream::new(),
     };
     match key {
-        None if probe.is_none() => {
+        None if probe.is_none() && resolved.field => {
             let value: TokenStream = unparen_one(value).to_token_stream();
-            let plain: TokenStream = match resolved.field {
-                true => quote!(#lithia::__private::field_value(
-                    &__LITHIA_SITE, #lithia::__private::Captured::default(), #value, (), #options,
-                )),
-                false => source_of(&value, options),
-            };
             quote! {{
                 #site
-                #plain
+                #lithia::__private::field_value(
+                    &__LITHIA_SITE, #lithia::__private::Captured::default(), #value, (), #options,
+                )
             }}
         }
-        None => {
+        _ if probe.is_none() => {
+            // No load, so what it captures decides nothing.
+            let found: Option<TokenStream> = key.map(|key: &KeyArg| {
+                looked_up_first(key, binding, &detectors(&[], false, &HashSet::new()), &quote!(&[]))
+            });
+            let made: TokenStream = source_of(&unparen_one(value).to_token_stream(), options);
+            quote! {{
+                #site
+                #found
+                #made
+            }}
+        }
+        _ => {
+            let found: Option<TokenStream> = key.map(|key: &KeyArg| {
+                let Analysis { names, self_class, evaluated, .. }: Analysis = analyse(value);
+                let probed: TokenStream = detectors(&names, self_class.is_some(), &evaluated);
+                looked_up_first(key, binding, &probed, &quote!(&[]))
+            });
             let init_arg: TokenStream = match &resolved.init {
                 Some(init) => quote!(#lithia::__private::GivenInit(|| #init)),
                 None => quote!(#lithia::__private::NoInit),
@@ -198,44 +220,11 @@ pub(super) fn expand_source(
             };
             quote! {{
                 #site
+                #found
                 let __lithia_raw = #value;
                 #holds
                 let __lithia_made = #kind.__lithia_make(__lithia_raw, #init_arg);
                 __lithia_made.#made(&__LITHIA_SITE, #given, #options)
-            }}
-        }
-        Some(key) => {
-            let value: TokenStream = match &probe {
-                Some(_) => quote!({
-                    let __lithia_raw = #value;
-                    #holds
-                    #lithia::__private::HasKeyableSource::__lithia_keyed(#kind, __lithia_raw)
-                }),
-                None => unparen_one(value).to_token_stream(),
-            };
-            let key_value: TokenStream = key.value();
-            let key_ref: TokenStream = key.lookup();
-            let body: TokenStream = lookup_or_create(
-                quote!(#lithia::__private::reclaim_source(#key_ref, &__lithia_shape, &__lithia_probe)),
-                quote!(source),
-                same_options,
-                &[],
-                source_of(&quote!(__lithia_value), options),
-            );
-            quote! {{
-                #site
-                let __lithia_key = #key_value;
-                #binding
-                let __lithia_value = #value;
-                let __lithia_probe = {
-                    #[allow(unused_imports)]
-                    use #lithia::__private::{
-                        DetectViaArc as _, DetectViaEq as _, DetectViaHandle as _, DetectViaOpaque as _,
-                    };
-                    (&&&&#lithia::__private::DetectTarget(&__lithia_value)).__lithia_probe()
-                };
-                let __lithia_probes: [&dyn #lithia::__private::KeyedChangeDetector; 0] = [];
-                #body
             }}
         }
     }

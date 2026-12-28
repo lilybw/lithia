@@ -9,7 +9,7 @@ use std::marker::PhantomData;
 use std::sync::Arc;
 
 use crate::api::handle::{Readable, SourceHandle};
-use crate::api::options::{KeyOption, Options};
+use crate::api::options::Options;
 use crate::engine::graph::load::ValueOnceThere;
 use crate::engine::graph::outputs::AnyValue;
 use crate::engine::run::emit::{self as run_emits, RunOfBody, run_of_this_body};
@@ -143,28 +143,13 @@ impl<N: Readable> ExistingNodeSource<N> {
     }
 }
 
-/// A field of a keyed node, found again by its key as an output of it (spec §4.7).
-#[doc(hidden)]
-#[diagnostic::on_unimplemented(
-    message = "`key` keeps a node together with its outputs, and this field's value is a node of its own",
-    label = "this value is a node",
-    note = "give that node its own `key`, or keep it beside this one"
-)]
-pub trait IsOutput<T> {}
-
-impl<T> IsOutput<T> for FieldAsOutput<T> {}
-
-/// Says that `field` is the output `_out`. `is_output(&field, out);`
-#[doc(hidden)]
-pub fn is_output<T, Field: IsOutput<T>>(_field: &Field, _out: OutputIndex<T>) {}
-
 /// The source node of `fields`, whose block emits each in the order written (spec §3.7).
 #[doc(hidden)]
 #[allow(private_bounds, reason = "only `node!` calls this")]
-pub fn source_of_fields<Chroma: EmitChroma, Key: KeyOption>(
+pub fn source_of_fields<Chroma: EmitChroma>(
     site: &'static Site,
     fields: FieldOutputs<Chroma>,
-    options: Options<(), Key>,
+    options: Options<()>,
     default_comparator: PickDefaultComparator<()>,
 ) -> SourceHandle<()>
 where

@@ -11,7 +11,7 @@ use std::sync::Arc;
 
 use crate::Site;
 use crate::access::sub_nodes::SubNode;
-use crate::api::handle::{HandlePart, NodeHandle};
+use crate::api::handle::NodeHandle;
 use crate::engine::graph::ids::NodeId;
 use crate::engine::graph::node::{AnyNode, NodeRef, WeakNodeRef};
 use crate::engine::graph::parts::Edge;
@@ -142,6 +142,52 @@ impl CapturedComparisonInputs {
     }
 }
 
+/// What the maker of a keyed source node gave one of its values last, which its next run's is compared with, so that a
+/// write from outside stays until the maker gives another (spec §4.7, §10.1, Keyed nodes).
+#[derive(Default)]
+pub(crate) enum LastGiven {
+    /// Nothing yet.
+    #[default]
+    Nothing,
+    /// A `Ref` of the value.
+    Value(StoredInput),
+    /// A load, which no other can be compared with: what the maker captured decides.
+    Load,
+}
+
+/// What a keyed source node's maker gave its own value last, then each output; empty for a node its body alone writes.
+#[derive(Default)]
+pub(crate) struct LastGivenValues(Vec<LastGiven>);
+
+impl LastGivenValues {
+    /// Takes what `output`, or the own value, was given.
+    pub(crate) fn take(&mut self, output: Option<u32>) -> LastGiven {
+        self.0.get_mut(LastGivenValues::place_of(output)).map(std::mem::take).unwrap_or_default()
+    }
+
+    /// Notes what `output`, or the own value, is given; returns what it was given before.
+    pub(crate) fn note(&mut self, output: Option<u32>, given: LastGiven) -> LastGiven {
+        let place: usize = LastGivenValues::place_of(output);
+        if self.0.len() <= place {
+            self.0.resize_with(place + 1, LastGiven::default);
+        }
+        std::mem::replace(&mut self.0[place], given)
+    }
+
+    /// Whether `output`, or the own value, was given a load.
+    pub(crate) fn is_a_load(&self, output: Option<u32>) -> bool {
+        matches!(self.0.get(LastGivenValues::place_of(output)), Some(LastGiven::Load))
+    }
+
+    pub(crate) fn is_empty(&self) -> bool {
+        self.0.is_empty()
+    }
+
+    fn place_of(output: Option<u32>) -> usize {
+        output.map_or(0, |index: u32| index as usize + 1)
+    }
+}
+
 /// Keyed nodes of one creator, by key hash, each list in creation order.
 #[derive(Default)]
 pub(crate) struct KeyedSet(BTreeMap<KeyHash, Bucket>);
@@ -263,12 +309,7 @@ pub(crate) fn edges_of(deps: &[NodeHandle], given: Option<&[Vec<SubNode>]>) -> E
             }
             Some(_) => edges.push(Edge { parent, sub_node: SubNode::NODE }),
             None => {
-                let sub_node: SubNode = match (dep.part, dep.output_index) {
-                    (HandlePart::State, output) => SubNode::state_of(output),
-                    (HandlePart::Error, output) => SubNode::error_of(output),
-                    (HandlePart::Value, output) => SubNode::value_of(output),
-                };
-                edges.push(Edge { parent, sub_node });
+                edges.push(Edge { parent, sub_node: dep.sub_node() });
             }
         }
     }

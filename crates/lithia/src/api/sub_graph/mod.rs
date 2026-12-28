@@ -233,6 +233,9 @@ impl<N: Clone, F: Clone> Clone for SubGraph<N, F> {
 pub trait SubtleIds {
     /// Calls `each` with each subtle's name and id, in the order they are declared.
     fn __lithia_ids(&self, each: &mut dyn FnMut(&'static str, NodeId));
+
+    /// The stamp of the subtle that changed last.
+    fn __lithia_held_stamp(&self) -> crate::api::handle::HeldStamp;
 }
 
 /// Shows the sub-graph's name, its host-node's id and each subtle's, and no value
@@ -400,8 +403,11 @@ impl<N: Readable + Dispose, F: SubNodes> Dispose for SubGraph<N, F> {
 // Sealed whatever it holds; each trait's impl above states which sub-graphs have it.
 impl<N, F> crate::api::handle::sealed::Sealed for SubGraph<N, F> {}
 
-impl<N: crate::api::handle::Identified, F> crate::api::handle::Identified for SubGraph<N, F> {
+impl<N: crate::api::handle::Identified, F: SubtleIds> crate::api::handle::Identified for SubGraph<N, F> {
     fn __lithia_node_id(&self) -> crate::engine::graph::ids::NodeId {
         self.node.inner.__lithia_node_id()
+    }
+    fn __lithia_held_stamp(&self) -> crate::api::handle::HeldStamp {
+        self.node.inner.__lithia_held_stamp().max(self.subs.__lithia_held_stamp())
     }
 }

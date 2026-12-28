@@ -99,6 +99,8 @@
     } impl < __lithia_T0 : :: lithia :: __private :: Identified > :: lithia :: __private :: SubtleIds for __lithia_Subs < __lithia_T0 > {
         fn __lithia_ids (& self , each : & mut dyn :: core :: ops :: FnMut (& 'static str , :: lithia :: NodeId ) ) {
             each ("low" , :: lithia :: __private :: Identified :: __lithia_node_id (& self . low ) ) ;
+        } fn __lithia_held_stamp (& self ) -> :: lithia :: __private :: HeldStamp {
+            < :: lithia :: __private :: HeldStamp as :: core :: default :: Default > :: default () . max (:: lithia :: __private :: Identified :: __lithia_held_stamp (& self . low ) )
         }
     } impl < __lithia_T0 > :: lithia :: SubGraphType for __lithia_Subs < __lithia_T0 > {
         const NAME : & 'static str = "NodeL1C1" ;

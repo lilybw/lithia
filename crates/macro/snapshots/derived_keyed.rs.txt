@@ -17,13 +17,13 @@
         # [allow (unused_imports ) ] use :: lithia :: __private :: {
             MethodResolutionCapture as _ , DetectViaArc as _ , DetectViaEq as _ , DetectViaHandle as _ , DetectViaOpaque as _ ,
         } ;
-        (&& && :: lithia :: __private :: DetectTarget ((n ) . __lithia_capture_ref () ) ) . __lithia_probe ()
+        (&& && :: lithia :: __private :: DetectTarget ((n ) . __lithia_capture_ref () , :: lithia :: __private :: HandleComparison :: ByNode , ) ) . __lithia_probe ()
     } ;
     let __lithia_p1 = {
         # [allow (unused_imports ) ] use :: lithia :: __private :: {
             MethodResolutionCapture as _ , DetectViaArc as _ , DetectViaEq as _ , DetectViaHandle as _ , DetectViaOpaque as _ ,
         } ;
-        (&& && :: lithia :: __private :: DetectTarget ((factor ) . __lithia_capture_ref () ) ) . __lithia_probe ()
+        (&& && :: lithia :: __private :: DetectTarget ((factor ) . __lithia_capture_ref () , :: lithia :: __private :: HandleComparison :: ByNode , ) ) . __lithia_probe ()
     } ;
     let __lithia_probes : [& dyn :: lithia :: __private :: KeyedChangeDetector ; 2usize ] = [& __lithia_p0 , & __lithia_p1 ] ;
     let __lithia_reclaim = :: lithia :: __private :: reclaim_derived (& :: lithia :: __private :: KeyLookupArg :: new (& __LITHIA_SITE , & __lithia_key ) , & __lithia_shape , & [] , & __lithia_deps , & __lithia_probes , :: core :: option :: Option :: None , ) ;

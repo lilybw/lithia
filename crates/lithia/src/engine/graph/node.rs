@@ -688,6 +688,7 @@ mod tests {
                 keyed: OptionalPart::made(|| KeyAndCapturedInputs {
                     key: None,
                     captured: Mutex::new(None),
+                    last_given: Mutex::default(),
                     value_type: TypeId::of::<Body::Value>(),
                 }),
                 write_targets: OptionalPart::made(|| WriteTargets(Box::new([]))),

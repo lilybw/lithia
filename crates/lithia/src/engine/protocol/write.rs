@@ -14,6 +14,7 @@ use crate::api::options::{Equals, disposed};
 use crate::engine::context::{self, ClosureGuard};
 use crate::engine::exec::spawn::{RuntimeOrphan, spawn};
 use crate::engine::graph::ids::{RunId, Stamp};
+use crate::engine::graph::keyed::LastGiven;
 use crate::engine::graph::landing::{self, Comparison, Displaced, compare, stamp_version};
 use crate::engine::graph::load::{Load, LoadOwner, ValueOnceThere};
 use crate::engine::graph::node::{AnyNode, NodeRef};
@@ -26,6 +27,7 @@ use crate::engine::protocol::first_poll::HeldWindows;
 use crate::engine::run::emit::{EndedOrBegun, Written, ends_with_a_value};
 use crate::engine::run::load::{LoadOrigin, first_poll_from_outside};
 use crate::engine::sync::MutexGuard;
+use crate::engine::value_cell::ValueCell;
 use crate::{DisposedError, NodeValue, Ref, engine::diag, engine::protocol};
 
 impl<K: NodeValue> ValueLocation<K> {
@@ -78,9 +80,70 @@ impl<K: NodeValue> ValueLocation<K> {
     /// source output, a change of that output alone, which stops nothing (spec §3.7 rule 4).
     #[track_caller]
     pub(crate) fn write(&self, guarded: bool, compute: impl FnOnce(&K) -> K) -> Result<(), DisposedError> {
+        self.write_then(guarded, compute, |_: &ValueCell<K>| ()).map(|_: Option<()>| ())
+    }
+
+    /// Gives what a reclaiming creation brings: written as `set` would write it, unless it equals what the maker gave
+    /// last, which leaves whatever was written since (spec §4.7, §10.1, Keyed nodes).
+    #[track_caller]
+    pub(crate) fn give(&self, value: K) {
+        let Some(keyed) = self.as_node().keyed() else { unreachable!("lithia: a node reclaimed by its key has one") };
+        let runtime: Option<&Handle> = self.as_node().identity().runtime();
+        // Compared with no lock held; only its maker's run, one at a time, gives a node anything.
+        let last: LastGiven = keyed.last_given.lock().take(self.output_index());
+        let is_the_same: bool = match &last {
+            LastGiven::Value(last) => {
+                last.downcast_ref::<Ref<K>>().is_some_and(|last: &Ref<K>| self.finds_equal(last, &value))
+            }
+            LastGiven::Nothing | LastGiven::Load => false,
+        };
+        let (given, let_go): (LastGiven, LastGiven) = if is_the_same {
+            drops::drop_owned(value, runtime);
+            (last, LastGiven::Nothing)
+        } else {
+            match self.write_then(false, move |_: &K| value, ValueCell::load) {
+                Ok(Some(Some(landed))) => (LastGiven::Value(Box::new(landed)), last),
+                // A cut writer's rerun gave it already.
+                Ok(None) => (last, LastGiven::Nothing),
+                // One disposed of meanwhile is left alone.
+                Ok(Some(None)) | Err(DisposedError) => (LastGiven::Nothing, last),
+            }
+        };
+        keyed.last_given.lock().note(self.output_index(), given);
+        if drops::drops_inline::<K>() {
+            drop(let_go);
+        } else {
+            drops::drop_later(let_go, runtime);
+        }
+    }
+
+    /// Whether the value's comparator, if it has one, finds `next` equal to `last`.
+    fn finds_equal(&self, last: &Ref<K>, next: &K) -> bool {
+        match self {
+            ValueLocation::Node(node) => node.comparator().is_some_and(|equals: Equals<K>| {
+                let same: bool = {
+                    let _guard: ClosureGuard = ClosureGuard::enter();
+                    equals.differs(last, next).is_none()
+                };
+                equals.release(node.as_node().identity().runtime());
+                same
+            }),
+            ValueLocation::Output(_, cell) => !cell.differs(Some(last), next),
+        }
+    }
+
+    /// `write`, which calls `then` with the value's cell once the write has landed, before another write can; none for a
+    /// write made already.
+    #[track_caller]
+    fn write_then<R>(
+        &self,
+        guarded: bool,
+        compute: impl FnOnce(&K) -> K,
+        then: impl FnOnce(&ValueCell<K>) -> R,
+    ) -> Result<Option<R>, DisposedError> {
         if context::begin_write(self.as_node().identity().id, "a lithia write") {
             // A cut writer's rerun: it wrote this node already in the propagation window it was cut in.
-            return if self.visible_state().is_ghost() { Err(DisposedError) } else { Ok(()) };
+            return if self.visible_state().is_ghost() { Err(DisposedError) } else { Ok(None) };
         }
         let _creations: ClosureCreations = ClosureCreations::new();
         let mut displaced: Displaced<K> = Displaced::default();
@@ -88,7 +151,7 @@ impl<K: NodeValue> ValueLocation<K> {
         let equals: Option<Equals<K>>;
         // What the write lands, here until it does: a comparator that panics leaves it to drop with the lock released.
         let mut next: Option<K>;
-        let written: Written = {
+        let (written, after): (Written, R) = {
             let _write: MutexGuard<'_, ()> = self.as_node().scheduling().write_lock.lock();
             if self.visible_state().is_ghost() {
                 return Err(DisposedError);
@@ -104,14 +167,15 @@ impl<K: NodeValue> ValueLocation<K> {
             });
             // Copied after `compute`: an `update` closure may itself make a refresh.
             equals = self.comparator();
-            self.land(current, &mut next, equals.as_ref(), &mut displaced)
+            let written: Written = self.land(current, &mut next, equals.as_ref(), &mut displaced);
+            (written, then(self.cell()))
         };
         if let Some(equals) = equals {
             equals.release(self.as_node().identity().runtime());
         }
         self.let_go(displaced);
         self.announce(&written);
-        Ok(())
+        Ok(Some(after))
     }
 
     /// Awaits `value` from now on, brought from outside: a write at the call, which drops what the node awaited, and

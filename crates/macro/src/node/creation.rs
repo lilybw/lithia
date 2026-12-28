@@ -9,9 +9,20 @@ use quote::quote;
 use lithia_parsing::hosted::OutputSpec;
 
 use super::hosted::{out_token, out_tokens, output_policies, output_sub_graph};
-use super::keyed::{KeyArg, lookup_or_create};
+use super::keyed::{KeyArg, looked_up_first, lookup_or_create};
 use super::options::OptionChains;
 use super::target::SubGraphTarget;
+
+/// What runs a node's body.
+#[derive(Clone, Copy, PartialEq)]
+pub(super) enum RunsBody {
+    /// A derived node, as a parent changes.
+    Derived,
+    /// A source node's task, for an async block.
+    InATask,
+    /// The call that makes the source node, so that a keyed one's runs each time its maker does (spec §4.7).
+    InTheCall,
+}
 
 /// A node made with a body, a source's block or a derived node's closure.
 pub(super) struct Creation<'a> {
@@ -21,8 +32,8 @@ pub(super) struct Creation<'a> {
     pub(super) dependencies: TokenStream,
     /// Binds the change detectors of what the body captures.
     pub(super) detectors: TokenStream,
-    /// Whether it is a source node.
-    pub(super) source: bool,
+    /// What runs its body, and when.
+    pub(super) body: RunsBody,
     /// The outputs its body feeds, if it is a host-node.
     pub(super) outputs: Option<&'a [OutputSpec]>,
     /// Statements that end in the new node's handle.
@@ -31,20 +42,24 @@ pub(super) struct Creation<'a> {
 
 impl Creation<'_> {
     /// The whole expansion: a keyed node is looked up first, so that a reclaimed one with equal captures makes and clones
-    /// nothing, and either gives the handle or the sub-graph (spec §3.7, §4.7).
+    /// nothing unless its body runs in the call, and either gives the handle or the sub-graph (spec §3.7, §4.7).
     pub(super) fn expand(self, key: Option<&KeyArg>, chains: &OptionChains, target: &SubGraphTarget) -> TokenStream {
         let lithia: TokenStream = crate::krate::lithia();
-        let Creation { site, dependencies, detectors, source, outputs, create }: Creation<'_> = self;
+        let Creation { site, dependencies, detectors, body, outputs, create }: Creation<'_> = self;
         let specs: &[OutputSpec] = outputs.unwrap_or_default();
         let (looked_up, node): (TokenStream, TokenStream) = match key {
             None => (TokenStream::new(), create),
+            Some(key) if body == RunsBody::InTheCall => {
+                let found: TokenStream = looked_up_first(key, &chains.binding, &detectors, &output_shapes(specs));
+                (TokenStream::new(), quote!(#found #create))
+            }
             Some(key) => {
                 let (value, lookup, bind): (TokenStream, TokenStream, &TokenStream) =
                     (key.value(), key.lookup(), &chains.binding);
                 let shapes: TokenStream = output_shapes(specs);
-                let (reclaim, handle): (TokenStream, TokenStream) = match source {
+                let (reclaim, handle): (TokenStream, TokenStream) = match body != RunsBody::Derived {
                     true => (
-                        quote!(#lithia::__private::reclaim_source_block(#lookup, &__lithia_shape, #shapes, &__lithia_probes)),
+                        quote!(#lithia::__private::reclaim_source(#lookup, &__lithia_shape, #shapes, &__lithia_probes)),
                         quote!(source),
                     ),
                     false => {
@@ -70,7 +85,7 @@ impl Creation<'_> {
         };
         let given: TokenStream = match outputs {
             Some(outputs) => {
-                let sub_graph: TokenStream = output_sub_graph(outputs, source, target);
+                let sub_graph: TokenStream = output_sub_graph(outputs, body != RunsBody::Derived, target);
                 quote!(let __lithia_host = { #node }; #sub_graph)
             }
             None => node,

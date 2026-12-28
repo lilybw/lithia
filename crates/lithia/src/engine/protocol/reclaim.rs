@@ -9,13 +9,14 @@ use std::sync::Arc;
 use std::sync::atomic::Ordering;
 
 use smallvec::SmallVec;
+use tokio::runtime::Handle;
 
 use crate::NodeValue;
 use crate::api::options::{Equals, Policies};
 use crate::engine::context;
 use crate::engine::graph::async_block::{AsyncBlock, BlockCode, CurrentBlock};
 use crate::engine::graph::ids::{NodeId, RunId};
-use crate::engine::graph::keyed::{CapturedComparisonInputs, KeyDetector, has_key};
+use crate::engine::graph::keyed::{CapturedComparisonInputs, KeyDetector, LastGiven, LastGivenValues, has_key};
 use crate::engine::graph::load::DroppedLoads;
 use crate::engine::graph::node::{AnyNode, NodeRef, Parents, TypedNodeRef};
 use crate::engine::graph::outputs::{AnyOutput, OutputShape};
@@ -148,7 +149,7 @@ pub(crate) fn refresh<Body: BodyPart>(
     adopt_comparator(node, equals);
     hand_over_outputs(node, outputs);
     if !Body::HAS_BODY {
-        write_value(node, value);
+        ValueLocation::Node(node.clone()).give(value);
         keep_inputs(node, inputs);
         return;
     }
@@ -157,29 +158,74 @@ pub(crate) fn refresh<Body: BodyPart>(
     drops::drop_owned(value, node.as_node().identity().runtime());
 }
 
-/// Hands a reclaimed source node what the new creation's block left as it ran, once the run of the block before has
-/// ended: the values it emitted, as writes, and the loads it handed over (spec §3.6, §3.7 rule 3, §10.1, Keyed nodes).
+/// Hands a reclaimed source node what the new creation's block left as it ran: the values it emitted, each written
+/// where it is not what the block before gave, and the loads it handed over, which end that block's run. With the
+/// `same_captures` as then, loads would load the same again, and are dropped (spec §4.7, §10.1, Keyed nodes).
 pub(crate) fn refresh_by_block<K: NodeValue>(
     node: &TypedNodeRef<K>,
     emitted: Option<K>,
     loads: Vec<UnstartedLoad>,
-    inputs: CapturedComparisonInputs,
+    captures: (CapturedComparisonInputs, SameCaptures),
     equals: Option<Equals<K>>,
     outputs: &[Arc<dyn AnyOutput>],
 ) {
-    if node.is_async_source() {
+    let (inputs, SameCaptures(same_captures)): (CapturedComparisonInputs, SameCaptures) = captures;
+    let given: Vec<Option<u32>> = loads.iter().map(|load: &UnstartedLoad| load.load.output).collect();
+    let loads_the_same: bool = same_captures
+        && node.keyed().is_some_and(|keyed: &KeyAndCapturedInputs| {
+            let last_given: MutexGuard<'_, LastGivenValues> = keyed.last_given.lock();
+            given.iter().all(|output: &Option<u32>| last_given.is_a_load(*output))
+        });
+    let starts_loads: bool = node.is_async_source() && !loads_the_same;
+    if starts_loads {
         replace_code::<AsyncBlock<K>>(node, CurrentBlock::default());
     }
     adopt_comparator(node, equals);
-    if let Some(value) = emitted {
-        write_value(node, value);
+    let runtime: Option<&Handle> = node.as_node().identity().runtime();
+    // A value emitted before a load that is dropped stood in for what that load gave already.
+    let (own, stood_in): (Option<K>, Option<K>) =
+        if loads_the_same && given.contains(&None) { (None, emitted) } else { (emitted, None) };
+    if let Some(value) = own {
+        ValueLocation::Node(node.clone()).give(value);
+    }
+    if let Some(value) = stood_in {
+        drops::drop_owned(value, runtime);
+    }
+    if loads_the_same {
+        given.iter().flatten().for_each(|index: &u32| outputs[*index as usize].release_value(runtime));
     }
     hand_over_outputs(node, outputs);
-    if node.is_async_source() {
-        replace_body::<AsyncBlock<K>>(node, CurrentBlock::brought(BlockCode::HandsOver(loads), None), inputs);
-    } else {
+    if !starts_loads {
+        drops::drop_later(loads, runtime);
         keep_inputs(node, inputs);
+        return;
     }
+    replace_body::<AsyncBlock<K>>(node, CurrentBlock::brought(BlockCode::HandsOver(loads), None), inputs);
+    note_loads(node.as_node(), &given);
+}
+
+/// Leaves a reclaimed node as it is, whose creation captured what the one before it did, but for its comparator.
+pub(crate) fn refresh_unchanged<K: NodeValue>(
+    node: &TypedNodeRef<K>,
+    inputs: CapturedComparisonInputs,
+    equals: Option<Equals<K>>,
+) {
+    adopt_comparator(node, equals);
+    keep_inputs(node, inputs);
+}
+
+/// Whether a reclaiming creation captured what the creation before it did.
+#[derive(Clone, Copy)]
+pub(crate) struct SameCaptures(pub(crate) bool);
+
+/// Notes that the maker of `node` gave each of `outputs`, or its own value, a load.
+fn note_loads(node: &dyn AnyNode, outputs: &[Option<u32>]) {
+    let Some(keyed) = node.keyed() else { return };
+    let replaced: Vec<LastGiven> = {
+        let mut last_given: MutexGuard<'_, LastGivenValues> = keyed.last_given.lock();
+        outputs.iter().map(|output: &Option<u32>| last_given.note(*output, LastGiven::Load)).collect()
+    };
+    drops::drop_later(replaced, node.identity().runtime());
 }
 
 /// Gives `node` a reclaiming creation's comparator, if there is one.
@@ -193,11 +239,6 @@ fn adopt_comparator<K: NodeValue>(node: &TypedNodeRef<K>, equals: Option<Equals<
 fn hand_over_outputs<K: NodeValue>(node: &TypedNodeRef<K>, outputs: &[Arc<dyn AnyOutput>]) {
     let node: NodeRef = node.clone();
     outputs.iter().for_each(|cell: &Arc<dyn AnyOutput>| cell.hand_over_to(&node));
-}
-
-/// Writes `value` to `node`, a write its `equals` may still find equal; a ghost is left alone.
-fn write_value<K: NodeValue>(node: &TypedNodeRef<K>, value: K) {
-    let _ = ValueLocation::Node(node.clone()).write(false, move |_: &K| value);
 }
 
 /// Keeps `inputs`, which the next creation with the key is compared with.

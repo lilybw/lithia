@@ -280,13 +280,14 @@ async fn a_keyed_node_of_fields_is_found_again_and_refreshed_as_the_explicit_for
     assert_eq!((read(&short), read(&explicit)), ((20, 40), (20, 40)), "a refresh writes what is emitted");
 }
 
-/// A keyed node of fields one of which would write another node now is a new node, as any keyed node is (spec §4.7).
+/// A field of a keyed store whose block would write another node now is a new node, as any keyed node is, and the
+/// store's other fields stay the nodes they are (spec §4.7).
 #[lithia::test]
-async fn a_new_write_target_of_a_keyed_node_of_fields_makes_a_new_node() {
+async fn a_new_write_target_of_a_field_of_a_keyed_store_makes_that_field_a_new_node() {
     let targets: TwoSources = (node!(0), node!(0));
     let to_first: SourceHandle<bool> = node!(true);
     let rerun: SourceHandle<u32> = node!(0);
-    let made: DerivedHandle<Option<SourceHandle<u32>>> = node!(|to_first, rerun| {
+    let made: DerivedHandle<Option<TwoSources>> = node!(|to_first, rerun| {
         let _ = rerun.get();
         let target: SourceHandle<u32> = if *to_first.get() { targets.0.clone() } else { targets.1.clone() };
         let store = node!(
@@ -297,14 +298,19 @@ async fn a_new_write_target_of_a_keyed_node_of_fields_makes_a_new_node() {
             },
             { key: 0u8 },
         );
-        Some(store.x.clone())
+        Some((store.x.clone(), store.y.clone()))
     });
     lithia::flush().await;
-    let first: SourceHandle<u32> = (*made.get()).clone().expect("made");
+    let ids = || -> (lithia::NodeId, lithia::NodeId) {
+        let made: TwoSources = (*made.get()).clone().expect("made");
+        (made.0.id(), made.1.id())
+    };
+    let first: (lithia::NodeId, lithia::NodeId) = ids();
     rerun.set(1);
     lithia::flush().await;
-    assert_eq!((*made.get()).as_ref().expect("made").id(), first.id());
+    assert_eq!(ids(), first);
     to_first.set(false);
     lithia::flush().await;
-    assert_ne!((*made.get()).as_ref().expect("made").id(), first.id());
+    assert_eq!(ids().0, first.0, "the field that writes nothing stays");
+    assert_ne!(ids().1, first.1, "the field that writes another node is a new one");
 }

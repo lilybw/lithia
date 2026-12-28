@@ -84,6 +84,11 @@ macro_rules! __lithia_named_view {
             fn __lithia_node_id(&self) -> $crate::__private::NodeId {
                 $crate::__private::Identified::__lithia_node_id($crate::NodeOf::__lithia_inner(&self.node))
             }
+
+            fn __lithia_held_stamp(&self) -> $crate::__private::HeldStamp {
+                $crate::__private::Identified::__lithia_held_stamp($crate::NodeOf::__lithia_inner(&self.node))
+                    $(.max($crate::__private::Identified::__lithia_held_stamp(&self.$field)))*
+            }
         }
     };
     // `Readable`, its host-node's value and its sub-nodes moved with it, and what a body's expansion calls.

@@ -18,7 +18,8 @@ use crate::engine::graph::chain::Chain;
 use crate::engine::graph::identity::Identity;
 use crate::engine::graph::ids::{self, AtomicBitsCell, NodeId, Stamp, WriterId};
 use crate::engine::graph::keyed::{
-    CapturedComparisonInputs as CapturedInputs, Edges, Key as KeyValue, edges_of, is_duplicate, same_targets,
+    CapturedComparisonInputs as CapturedInputs, Edges, Key as KeyValue, LastGiven, LastGivenValues, edges_of,
+    is_duplicate, same_targets,
 };
 use crate::engine::graph::lifetime::{CreatedInRun, Lifetime};
 use crate::engine::graph::lineage::Lineage;
@@ -174,6 +175,7 @@ where
             Some(key) => KeyAndCapturedInputs {
                 key: Some(key),
                 captured: Mutex::new(captures),
+                last_given: Mutex::default(),
                 value_type: std::any::TypeId::of::<K>(),
             },
             None => unreachable!("lithia: a keyed record made without its key"),
@@ -182,6 +184,9 @@ where
         chroma: PhantomData,
     }
     .behind_a_handle();
+    if !<Inputs as OptionalPart<InputEdges>>::is_present() {
+        note_first_given(&node, pending);
+    }
     let erased: NodeRef = node.clone();
     // A child of disposed parents is linked like any other, and runs once as written (spec §10.5).
     if !parents.is_empty() {
@@ -207,6 +212,23 @@ where
         batch::record_creation(&erased);
     }
     node
+}
+
+/// Notes what the maker of a keyed source node gives it as it is made, which its next run's values are compared with
+/// (spec §10.1, Keyed nodes).
+fn note_first_given<K: NodeValue>(node: &TypedNodeRef<K>, pending: bool) {
+    let Some(keyed) = node.keyed() else { return };
+    let own: LastGiven = match node.value().load() {
+        _ if pending => LastGiven::Load,
+        Some(value) => LastGiven::Value(Box::new(value)),
+        None => LastGiven::Nothing,
+    };
+    let mut last_given: MutexGuard<'_, LastGivenValues> = keyed.last_given.lock();
+    last_given.note(None, own);
+    for (index, cell) in (0..).zip(node.as_node().outputs()) {
+        let index: u32 = index;
+        last_given.note(Some(index), cell.first_given());
+    }
 }
 
 /// The nodes `deps` depend on, sorted by id and distinct, borrowed from `deps`, which hold them for the whole

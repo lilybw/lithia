@@ -20,7 +20,7 @@ use lithia_parsing::names::{module_name, nested_name};
 use lithia_parsing::site::Naming;
 use lithia_parsing::syntax::{ExitScan, YieldScan, combine, refuse_yield, regrouped, ungroup_all, unparen_one};
 
-use super::creation::Creation;
+use super::creation::{Creation, RunsBody};
 use super::emitted_pieces::{Analysis, analyse_block};
 use super::emitting::{node_token, own_token, returned_value_end, start};
 use super::full_path;
@@ -605,6 +605,10 @@ pub(super) fn sub_graph_of(
             fn __lithia_ids(&self, each: &mut dyn ::core::ops::FnMut(&'static str, #lithia::NodeId)) {
                 #(each(#labels, #lithia::__private::Identified::__lithia_node_id(&self.#names));)*
             }
+            fn __lithia_held_stamp(&self) -> #lithia::__private::HeldStamp {
+                <#lithia::__private::HeldStamp as ::core::default::Default>::default()
+                    #(.max(#lithia::__private::Identified::__lithia_held_stamp(&self.#names)))*
+            }
         }
         #generated
         let __lithia_subs = __lithia_Subs { #(#names: #values,)* };
@@ -744,8 +748,8 @@ pub(super) fn expand_source_host(
     let creation: Creation<'_> = Creation {
         site,
         dependencies: TokenStream::new(),
-        detectors: detectors(&captured.names, captured.self_class.is_some()),
-        source: true,
+        detectors: detectors(&captured.names, captured.self_class.is_some(), &captured.evaluated),
+        body: RunsBody::InTheCall,
         outputs: has_outputs.then_some(outputs),
         create,
     };

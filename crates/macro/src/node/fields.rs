@@ -4,22 +4,22 @@
 //! Nodes of fields: `node!(x: 1, y: 2)` is short for `node!((x, y) { emit { x: 1, y: 2 } })`, and a field that is a node
 //! of its own stands beside the outputs (spec §3.7).
 
+use std::collections::HashSet;
+
 use proc_macro2::{Span, TokenStream, TokenTree};
 use quote::{format_ident, quote, quote_spanned};
 use syn::ext::IdentExt;
 use syn::{Ident, Type, Visibility};
 
-use lithia_parsing::hosted::{FieldSpec, OutputSpec};
+use lithia_parsing::hosted::FieldSpec;
 use lithia_parsing::input::{Form, NodeInput, OptionArg};
 use lithia_parsing::layout::{Role, handle_type, role_of, with_option, with_type};
 use lithia_parsing::names::{nested_shown, pascal};
 use lithia_parsing::site::{Inferred, Naming, field_call};
 use lithia_parsing::syntax::combine;
 
-use super::creation::Creation;
-use super::emitted_pieces::{Analysis, analysed};
-use super::hosted::{EmitScan, nested_path, out_token, sub_graph_of};
-use super::keyed::{KeyArg, detectors};
+use super::hosted::{EmitScan, nested_path, sub_graph_of};
+use super::keyed::{KeyArg, detectors, looked_up_first};
 use super::options::OptionChains;
 use super::source::source_of;
 use super::target::SubGraphTarget;
@@ -43,6 +43,8 @@ struct Fields<'a> {
     /// The fields written with a named type, `m: other::Size = made`: that type is what the field holds, not a
     /// node's value's (spec §4.3).
     held: Vec<String>,
+    /// Whether the node of fields has a key, which its fields' nodes share.
+    keyed: bool,
 }
 
 /// Expands a node of fields, evaluated and made in the order written: the values up to the first field that names an
@@ -54,7 +56,7 @@ pub(super) fn expand_fields(
     key: Option<&KeyArg>,
     target: &SubGraphTarget,
 ) -> syn::Result<TokenStream> {
-    let roles: Vec<FieldRole> = roles_of(fields);
+    let roles: Vec<FieldRole> = roles_of(fields, key.is_some());
     let held: Vec<String> = match target {
         SubGraphTarget::Named { fields: Some(inferred), .. } => inferred
             .iter()
@@ -63,7 +65,7 @@ pub(super) fn expand_fields(
             .collect(),
         _ => Vec::new(),
     };
-    let written: Fields<'_> = Fields { target, held };
+    let written: Fields<'_> = Fields { target, held, keyed: key.is_some() };
     let mut errors: Option<syn::Error> = None;
     let nodes: Vec<TokenStream> = fields
         .iter()
@@ -78,25 +80,10 @@ pub(super) fn expand_fields(
     if let Some(errors) = errors {
         return Err(errors);
     }
-    match key {
-        Some(key) => keyed(fields, &roles, &nodes, &written, site, chains, key),
-        None => Ok(unkeyed(fields, &roles, &nodes, &written, site, chains)),
-    }
-}
-
-/// The expansion without a key.
-fn unkeyed(
-    fields: &[FieldSpec],
-    roles: &[FieldRole],
-    nodes: &[TokenStream],
-    written: &Fields<'_>,
-    site: &TokenStream,
-    chains: &OptionChains,
-) -> TokenStream {
     let mut before: Vec<TokenStream> = Vec::new();
     let mut handles: Vec<TokenStream> = Vec::new();
     let mut after: Vec<TokenStream> = Vec::new();
-    for (index, (field, (role, node))) in fields.iter().zip(roles.iter().zip(nodes)).enumerate() {
+    for (index, (field, (role, node))) in fields.iter().zip(roles.iter().zip(&nodes)).enumerate() {
         match role {
             FieldRole::Output => {
                 before.push(evaluated(index, field, node));
@@ -110,7 +97,7 @@ fn unkeyed(
         }
     }
     let (declared, host): (TokenStream, TokenStream) = match handles.is_empty() {
-        true => (TokenStream::new(), source_of(&quote!(()), &chains.creation)),
+        true => (TokenStream::new(), plain_host(key.is_some(), chains)),
         false => (outputs_token(), host_of(chains)),
     };
     let vis: Vec<&Visibility> = fields.iter().map(|field: &FieldSpec| &field.vis).collect();
@@ -127,64 +114,40 @@ fn unkeyed(
         })
         .collect();
     let sub_graph: TokenStream = sub_graph_of(&vis, &names, &values, written.target);
-    quote! {{
+    let shared: Option<TokenStream> = key.map(shared_key_binding);
+    Ok(quote! {{
         #site
+        #shared
         #declared
         #(#before)*
         let __lithia_host = #host;
         #(#handles)*
         #(#after)*
         #sub_graph
-    }}
+    }})
 }
 
-/// The expansion with a key, which finds the node again with all its outputs, so that each field is one (spec §4.7).
-fn keyed(
-    fields: &[FieldSpec],
-    roles: &[FieldRole],
-    nodes: &[TokenStream],
-    written: &Fields<'_>,
-    site: &TokenStream,
-    chains: &OptionChains,
-    key: &KeyArg,
-) -> syn::Result<TokenStream> {
-    if let Some(at) = roles.iter().position(|role: &FieldRole| *role != FieldRole::Output) {
-        let name: &Ident = &fields[at].name;
-        let why: &str = if roles[at] == FieldRole::NodeAfterHost { ", which reads an earlier field," } else { "" };
-        let message: String = format!(
-            "`key` keeps a node together with its outputs, and the field `{name}`{why} is a node of its own; \
-             give that node its own `key`, or make it beside this one"
-        );
-        return Err(syn::Error::new_spanned(key.span_token(), message));
-    }
-    let outputs: Vec<OutputSpec> = fields.iter().map(|field: &FieldSpec| written.as_output(field)).collect();
-    let mut captures: CaptureAnalyzer = CaptureAnalyzer::new();
-    for input in fields.iter().filter_map(input_of) {
-        visit_captures(&input, &mut captures);
-    }
-    let Analysis { names, self_class, .. }: Analysis = analysed(captures);
-    let declared: TokenStream = outputs_token();
-    let values: Vec<TokenStream> = fields
-        .iter()
-        .zip(nodes)
-        .enumerate()
-        .map(|(index, (field, node)): (usize, (&FieldSpec, &TokenStream))| -> TokenStream {
-            let (evaluated, at): (TokenStream, Span) = (evaluated(index, field, node), start_of(field));
-            let (value, token): (Ident, Ident) = (value_token(index, field), out_token(index));
-            let lithia: TokenStream = crate::krate::lithia_at(at);
-            quote_spanned!(at=> #evaluated #lithia::__private::is_output(&#value, #token);)
-        })
-        .collect();
-    let host: TokenStream = host_of(chains);
-    let creation: Creation<'_> = Creation {
-        site,
-        dependencies: TokenStream::new(),
-        detectors: detectors(&names, self_class.is_some()),
-        source: true,
-        outputs: Some(&outputs),
-        create: quote!(#declared #(#values)* #host),
-    };
-    Ok(creation.expand(Some(key), chains, written.target))
+/// The name a keyed node of fields binds its key to, evaluated once, for its nodes.
+fn shared_key() -> Ident {
+    // Without the prefix of the expansion's own names, which each field's `node!` takes for its own.
+    Ident::new("store_key", Span::mixed_site())
+}
+
+/// Evaluates the key of a node of fields.
+fn shared_key_binding(key: &KeyArg) -> TokenStream {
+    let (name, value): (Ident, TokenStream) = (shared_key(), key.value());
+    quote!(let #name = #value.share();)
+}
+
+/// The host-node of a node of fields that has no outputs, found again by its key (spec §4.7).
+fn plain_host(keyed: bool, chains: &OptionChains) -> TokenStream {
+    let name: Ident = shared_key();
+    let found: Option<TokenStream> = keyed.then(|| {
+        let key: KeyArg = KeyArg::Shared(syn::parse_quote!(#name));
+        looked_up_first(&key, &chains.binding, &detectors(&[], false, &HashSet::new()), &quote!(&[]))
+    });
+    let made: TokenStream = source_of(&quote!(()), &chains.creation);
+    quote!({ #found #made })
 }
 
 /// The internal name of the evaluated value of field `index`, placed at its form, where rustc points at a mismatch.
@@ -216,8 +179,9 @@ fn input_of(field: &FieldSpec) -> Option<NodeInput> {
 }
 
 /// What each field is. A field that names an earlier one reads its handle, which an output has once the node is made; so
-/// that field and all after it are made then, one by one, which keeps the order they are written in.
-fn roles_of(fields: &[FieldSpec]) -> Vec<FieldRole> {
+/// that field and all after it are made then, one by one, which keeps the order they are written in. The fields of a
+/// `keyed` node are each found again by its key, and compared with the value given last, as a node alone is (spec §4.7).
+fn roles_of(fields: &[FieldSpec], keyed: bool) -> Vec<FieldRole> {
     let names: Vec<&Ident> = fields.iter().map(|field: &FieldSpec| &field.name).collect();
     let mut after_host: bool = false;
     fields
@@ -228,7 +192,7 @@ fn roles_of(fields: &[FieldSpec]) -> Vec<FieldRole> {
             after_host |= input.as_ref().is_some_and(|input: &NodeInput| names_any(input, field, &names[..index]));
             match input {
                 _ if after_host => FieldRole::NodeAfterHost,
-                Some(input) if is_value(&input, field) => FieldRole::Output,
+                Some(input) if !keyed && is_value(&input, field) => FieldRole::Output,
                 _ => FieldRole::NodeInPlace,
             }
         })
@@ -297,6 +261,10 @@ impl Fields<'_> {
         let field_name: String = field.name.unraw().to_string();
         let field_path: String = format!("{path}.{field_name}");
         let joined: String = format!("{outer}{}", pascal(&field_name));
+        let key: Option<TokenStream> = self.keyed.then(|| {
+            let name: Ident = shared_key();
+            quote!(, __lithia_key: #name)
+        });
         let form: TokenStream = match (self.target, role_of(&field.form)) {
             (SubGraphTarget::Named { path, .. }, Role::Graph(tokens)) => {
                 let nested: TokenStream = nested_path(path, &field.name).map_err(|why: String| {
@@ -304,9 +272,9 @@ impl Fields<'_> {
                     syn::Error::new_spanned(&field.name, message)
                 })?;
                 let shown: String = nested_shown(outer, &field_name).unwrap_or(joined);
-                with_option(with_type(tokens, &nested), quote!(__lithia_name: (#shown, #field_path)))
+                with_option(with_type(tokens, &nested), quote!(__lithia_name: (#shown, #field_path) #key))
             }
-            (_, Role::Graph(tokens)) => with_option(tokens, quote!(__lithia_name: (#joined, #field_path))),
+            (_, Role::Graph(tokens)) => with_option(tokens, quote!(__lithia_name: (#joined, #field_path) #key)),
             // A field written `x: node!(5u32)` is that `node!`'s input, so the node it makes is named by the field,
             // rather than as a call of the file no `let` binds (spec §4.3).
             _ => {
@@ -317,7 +285,7 @@ impl Fields<'_> {
                 let holds: Option<TokenStream> =
                     self.value_type(field).map(|ty: Type| quote!(, __lithia_holds: ::core::marker::PhantomData::<#ty>));
                 let output: Option<TokenStream> = (role == FieldRole::Output).then(|| quote!(, __lithia_field: ()));
-                with_option(form, quote!(__lithia_name: (#joined, #field_path) #holds #output))
+                with_option(form, quote!(__lithia_name: (#joined, #field_path) #holds #output #key))
             }
         };
         let lithia: TokenStream = crate::krate::lithia_at(spanned_at(field));
@@ -351,23 +319,6 @@ impl Fields<'_> {
             (Some(_), Some((_, value))) => value,
             (Some(ty), None) if !self.held.contains(&field.name.unraw().to_string()) => Some(ty.clone()),
             _ => None,
-        }
-    }
-
-    /// The field as the output it is short for.
-    fn as_output(&self, field: &FieldSpec) -> OutputSpec {
-        let options: Vec<OptionArg> = input_of(field).map(|input: NodeInput| input.options).unwrap_or_default();
-        let given =
-            |name: &str| -> Option<&OptionArg> { options.iter().find(|option: &&OptionArg| option.name == name) };
-        OutputSpec {
-            vis: field.vis.clone(),
-            name: field.name.clone(),
-            ty: self.value_type(field),
-            init: None,
-            equals: given("equals").and_then(|option: &OptionArg| option.value.clone()),
-            no_equals: given("no_equals").is_some(),
-            resilience: None,
-            disposed: given("disposed").and_then(|option: &OptionArg| option.value.clone()),
         }
     }
 }

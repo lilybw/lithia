@@ -294,8 +294,8 @@ MUTATIONS: list[Mutation] = [
         "K23", "A keyed refresh of an async source whose replaced block still runs as the new block's values are written, so "
         "what it emits lands over them (spec §3.7 rule 3, §10.1)",
         "crates/lithia/src/engine/protocol/reclaim.rs",
-        "    if node.is_async_source() {\n        replace_code::<AsyncBlock<K>>",
-        "    if node.is_async_source() && false {\n        replace_code::<AsyncBlock<K>>",
+        "    if starts_loads {\n        replace_code::<AsyncBlock<K>>",
+        "    if starts_loads && false {\n        replace_code::<AsyncBlock<K>>",
         "loom", "what_a_replaced_block_emits_lands_over_nothing_the_new_one_did",
     ),
     Mutation(
@@ -613,9 +613,9 @@ MUTATIONS: list[Mutation] = [
     Mutation(
         "D24", "The captures of a keyed node compared with their lock held (spec §10.1, Keyed nodes)",
         "crates/lithia/src/expand/keyed.rs",
-        "        captured.is_some_and(|captured: CapturedComparisonInputs| {\n",
-        "        let _held = node.keyed().map(|keyed: &KeyAndCapturedInputs| keyed.captured.lock());\n"
-        "        captured.is_some_and(|captured: CapturedComparisonInputs| {\n",
+        "    let same: bool = captured.is_some_and(|captured: CapturedComparisonInputs| {\n",
+        "    let _held = node.keyed().map(|keyed: &KeyAndCapturedInputs| keyed.captured.lock());\n"
+        "    let same: bool = captured.is_some_and(|captured: CapturedComparisonInputs| {\n",
         "edge", "a_comparison_of_captures_may_wait_for_a_disposal",
     ),
     Mutation(
@@ -961,8 +961,8 @@ MUTATIONS: list[Mutation] = [
     Mutation(
         "P6", "A reader of a node's value reading its state and error too, so a stabilized state or error reruns it",
         "crates/lithia/src/engine/graph/keyed.rs",
-        "                edges.push(Edge { parent, sub_node });\n",
-        "                edges.extend([sub_node, SubNode::STATE, SubNode::ERROR].map(|sub_node: SubNode| Edge { parent, sub_node }));\n",
+        "                edges.push(Edge { parent, sub_node: dep.sub_node() });\n",
+        "                edges.extend([dep.sub_node(), SubNode::STATE, SubNode::ERROR].map(|sub_node: SubNode| Edge { parent, sub_node }));\n",
         "edge", "readers_of_the_state_and_error_stamps_run_when_either_changes",
     ),
     Mutation(
@@ -1009,9 +1009,9 @@ MUTATIONS: list[Mutation] = [
     Mutation(
         "P12", "A dependency on a node's state reading its value, so its reader reruns for each change of the "
         "value (spec §7.6)",
-        "crates/lithia/src/engine/graph/keyed.rs",
-        "(HandlePart::State, output) => SubNode::state_of(output),",
-        "(HandlePart::State, output) => SubNode::value_of(output),",
+        "crates/lithia/src/api/handle/mod.rs",
+        "HandlePart::State => SubNode::state_of(self.output_index),",
+        "HandlePart::State => SubNode::value_of(self.output_index),",
         "edge", "a_reader_of_the_state_reruns_only_when_it_changes_and_one_of_the_error_only_when_that_does",
     ),
     Mutation(
@@ -1492,8 +1492,8 @@ MUTATIONS: list[Mutation] = [
     Mutation(
         "N50", "A field's own node given no name by its outer `node!`, so its site falls back to its position",
         "crates/macro/src/node/fields.rs",
-        "                with_option(form, quote!(__lithia_name: (#joined, #field_path) #holds #output))\n",
-        "                with_option(form, quote!(__lithia_site: () #holds #output))\n",
+        "                with_option(form, quote!(__lithia_name: (#joined, #field_path) #holds #output #key))\n",
+        "                with_option(form, quote!(__lithia_site: () #holds #output #key))\n",
         "macro", "a_fields_sub_graph_takes_its_outers_name_and_node_path",
     ),
     Mutation(
@@ -1725,8 +1725,8 @@ MUTATIONS: list[Mutation] = [
         "N82", "A typed field's type not given to its node, so a value of an open type, `z: String = \"z\".into()`, "
         "cannot infer it",
         "crates/macro/src/node/fields.rs",
-        "                with_option(form, quote!(__lithia_name: (#joined, #field_path) #holds #output))\n",
-        "                { let _ = holds; with_option(form, quote!(__lithia_name: (#joined, #field_path) #output)) }\n",
+        "                with_option(form, quote!(__lithia_name: (#joined, #field_path) #holds #output #key))\n",
+        "                { let _ = holds; with_option(form, quote!(__lithia_name: (#joined, #field_path) #output #key)) }\n",
         "compile", "compile_errors",
     ),
     Mutation(
@@ -1823,10 +1823,9 @@ MUTATIONS: list[Mutation] = [
         "E16", "A write letting go of its copy of a comparator under the write lock, the last one where a refresh has "
         "replaced it, so what its closure owns drops there (spec §10.3)",
         "crates/lithia/src/engine/protocol/write.rs",
-        "            self.land(current, &mut next, equals.as_ref(), &mut displaced)\n",
-        "            let landed: Written = self.land(current, &mut next, equals.as_ref(), &mut displaced);\n"
-        "            drop(equals.take());\n"
-        "            landed\n",
+        "            let written: Written = self.land(current, &mut next, equals.as_ref(), &mut displaced);\n",
+        "            let written: Written = self.land(current, &mut next, equals.as_ref(), &mut displaced);\n"
+        "            drop(equals.take());\n",
         "lib", "a_comparator_replaced_while_a_write_compares_drops_once_the_write_lock_is_released",
         more=(("        let equals: Option<Equals<K>>;\n", "        let mut equals: Option<Equals<K>>;\n"),),
     ),
@@ -2444,20 +2443,20 @@ MUTATIONS: list[Mutation] = [
     Mutation(
         "G26", "A refresh by a block that emits dropping the value the block emitted as it ran (spec §3.6, §10.1)",
         "crates/lithia/src/engine/protocol/reclaim.rs",
-        "    if let Some(value) = emitted {\n",
-        "    if let Some(value) = emitted.filter(|_: &K| false) {\n",
-        "edge", "a_keyed_block_that_emits_runs_again_only_where_its_captures_changed",
+        "    if let Some(value) = own {\n",
+        "    if let Some(value) = own.filter(|_: &K| false) {\n",
+        "edge", "a_keyed_block_that_emits_loads_again_only_where_its_captures_changed",
     ),
     Mutation(
         "G27", "A node refreshed by a block that ran keeping the captures of the block before, so the next "
-        "equal creation runs its block again (spec §4.7)",
+        "equal creation loads again (spec §4.7)",
         "crates/lithia/src/engine/protocol/reclaim.rs",
         "    let old: Option<CapturedComparisonInputs> = match node.keyed() {\n"
         "        Some(keyed) => ",
         "    let old: Option<CapturedComparisonInputs> = match node.keyed() {\n"
         "        Some(_) if !node.as_node().has_body() => Some(inputs),\n"
         "        Some(keyed) => ",
-        "edge", "a_keyed_block_that_emits_runs_again_only_where_its_captures_changed",
+        "edge", "a_keyed_block_that_emits_loads_again_only_where_its_captures_changed",
     ),
     Mutation(
         "G28", "A run entering `Pending` before its node's run id moves to it, so a load of the run before that "
@@ -2576,6 +2575,25 @@ MUTATIONS: list[Mutation] = [
         "            None => self.visible_state().stamps.parts(),\n"
         "        };\n",
         "edge", "a_reflow_of_a_host_node_reruns_no_reader_of_an_output_that_stays_as_it_was",
+    ),
+    Mutation(
+        "G88", "What the maker of a keyed source node gives compared with what the node holds, not with what it gave "
+        "last, so a write from outside goes as the maker runs again (spec §4.7)",
+        "crates/lithia/src/engine/protocol/write.rs",
+        "        let last: LastGiven = keyed.last_given.lock().take(self.output_index());\n",
+        "        let last: LastGiven = match self.cell().load() {\n"
+        "            Some(held) => LastGiven::Value(Box::new(held)),\n"
+        "            None => LastGiven::Nothing,\n"
+        "        };\n",
+        "edge", "a_write_from_outside_stays_until_the_maker_gives_another_value",
+    ),
+    Mutation(
+        "G89", "A handle that the maker of a keyed source node reads to make a load compared by its node, so the load of a "
+        "value replaced since stays (spec §4.7)",
+        "crates/lithia/src/expand/keyed.rs",
+        "            HandleComparison::ByHeldValue => Some(self.0.__lithia_held_stamp()),\n",
+        "            HandleComparison::ByHeldValue => None,\n",
+        "edge", "a_load_starts_again_only_as_what_it_is_made_from_changed",
     ),
     Mutation(
         "G32", "What a load's own code emits to the node it is for taken for a later write of the body, which drops the "
@@ -3364,6 +3382,21 @@ MUTATIONS: list[Mutation] = [
         "            after_host |= input",
         "            after_host = input",
         "edge", "fields_are_evaluated_in_the_order_written",
+    ),
+    Mutation(
+        "N131", "What an async block that a keyed block emits reads taken for what the maker reads, so a change of it starts "
+        "the load again (spec §4.7)",
+        "crates/macro/src/captures/mod.rs",
+        "        uses.evaluated |= self.async_blocks == 0;\n",
+        "        uses.evaluated = true;\n",
+        "edge", "what_an_async_block_reads_without_naming_starts_no_load_again",
+    ),
+    Mutation(
+        "N132", "A field's own key passed over for that of its node of fields (spec §4.7)",
+        "crates/macro/src/node/options.rs",
+        "    let key: Option<KeyArg> = key.or(shared_key);\n",
+        "    let key: Option<KeyArg> = shared_key.or(key);\n",
+        "edge", "a_field_with_a_key_starts_over_though_its_node_stays",
     ),
 ]
 

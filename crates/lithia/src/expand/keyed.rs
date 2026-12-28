@@ -8,8 +8,7 @@ use std::hash::Hash;
 use std::sync::Arc;
 
 use crate::access::sub_nodes::SubNode;
-use crate::api::handle::Identified;
-use crate::api::handle::{DerivedHandle, NodeHandle, SourceHandle};
+use crate::api::handle::{DerivedHandle, HeldStamp, Identified, NodeHandle, SourceHandle};
 use crate::api::options::{Equals, Options, Policies};
 use crate::engine::graph::ids::NodeId;
 use crate::engine::graph::keyed::{
@@ -53,6 +52,11 @@ impl<T> KeyArg<T> {
         KeyArg { value, erase: |value: &T| value, shared: |value: T| Arc::new(value) }
     }
 
+    /// The key, for a node of fields to give to each of its nodes.
+    pub fn share(self) -> Arc<T> {
+        Arc::new(self.value)
+    }
+
     fn into_shared(self) -> Arc<dyn DynKey> {
         (self.shared)(self.value)
     }
@@ -71,13 +75,27 @@ impl<'a> KeyLookupArg<'a> {
     }
 }
 
-/// A captured value borrowed for change detection. `(&&&&DetectTarget(&row)).__lithia_probe()`
+/// What makes a captured handle the same as the one captured last (spec §4.7).
 #[doc(hidden)]
-pub struct DetectTarget<'a, T: ?Sized>(pub &'a T);
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum HandleComparison {
+    /// That it is of the same node: a body names what it depends on.
+    ByNode,
+    /// That what it reads has not changed since either: the node's maker reads it as it evaluates the node's value.
+    ByHeldValue,
+}
 
-/// A handle compares by its node.
+/// A captured value borrowed for change detection. `(&&&&DetectTarget(&row, ByNode)).__lithia_probe()`
 #[doc(hidden)]
-pub struct HandleDetector(NodeId);
+pub struct DetectTarget<'a, T: ?Sized>(pub &'a T, pub HandleComparison);
+
+/// A handle compares by its node, and by when what it reads changed last where its value counts.
+#[doc(hidden)]
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub struct HandleDetector {
+    node: NodeId,
+    held: Option<HeldStamp>,
+}
 
 /// A value compares with `PartialEq`.
 #[doc(hidden)]
@@ -87,17 +105,20 @@ pub struct EqDetector<'a, T>(&'a T);
 #[doc(hidden)]
 pub struct ArcDetector<'a, T: ?Sized>(&'a Arc<T>);
 
-/// A value with no `PartialEq` the macro can see never compares equal.
+/// A value with no `PartialEq` the macro can see never compares equal, unless it holds nothing, as a function's name
+/// does, and is of the same type.
 #[doc(hidden)]
-pub struct OpaqueDetector;
+pub struct OpaqueDetector {
+    holds_nothing: Option<&'static str>,
+}
 
 impl KeyedChangeDetector for HandleDetector {
     fn matches(&self, stored: &(dyn Any + Send + Sync)) -> bool {
-        stored.downcast_ref::<NodeId>() == Some(&self.0)
+        stored.downcast_ref::<HandleDetector>() == Some(self)
     }
 
     fn keep(&self) -> Option<StoredInput> {
-        Some(Box::new(self.0))
+        Some(Box::new(*self))
     }
 }
 
@@ -122,12 +143,12 @@ impl<T: ?Sized + Send + Sync + 'static> KeyedChangeDetector for ArcDetector<'_, 
 }
 
 impl KeyedChangeDetector for OpaqueDetector {
-    fn matches(&self, _stored: &(dyn Any + Send + Sync)) -> bool {
-        false
+    fn matches(&self, stored: &(dyn Any + Send + Sync)) -> bool {
+        self.holds_nothing.is_some() && stored.downcast_ref::<&'static str>() == self.holds_nothing.as_ref()
     }
 
     fn keep(&self) -> Option<StoredInput> {
-        None
+        self.holds_nothing.map(|type_name: &'static str| -> StoredInput { Box::new(type_name) })
     }
 }
 
@@ -139,7 +160,11 @@ pub trait DetectViaHandle {
 
 impl<T: Identified> DetectViaHandle for &&&DetectTarget<'_, T> {
     fn __lithia_probe(&self) -> HandleDetector {
-        HandleDetector(self.0.__lithia_node_id())
+        let held: Option<HeldStamp> = match self.1 {
+            HandleComparison::ByNode => None,
+            HandleComparison::ByHeldValue => Some(self.0.__lithia_held_stamp()),
+        };
+        HandleDetector { node: self.0.__lithia_node_id(), held }
     }
 }
 
@@ -175,7 +200,8 @@ pub trait DetectViaOpaque {
 
 impl<T: ?Sized> DetectViaOpaque for DetectTarget<'_, T> {
     fn __lithia_probe(&self) -> OpaqueDetector {
-        OpaqueDetector
+        let holds_nothing: bool = std::mem::size_of_val(self.0) == 0;
+        OpaqueDetector { holds_nothing: holds_nothing.then(|| std::any::type_name_of_val(self.0)) }
     }
 }
 
@@ -230,6 +256,8 @@ pub enum KeyedLookupOutcome<K: NodeValue> {
 /// What `Options::keyed` carries to node creation.
 pub(crate) struct GivenKey {
     pub(crate) reclaimed: Option<NodeRef>,
+    /// Whether the creation captures what the one that made the node reclaimed did.
+    pub(crate) unchanged: bool,
     value: Arc<dyn DynKey>,
     pub(crate) inputs: CapturedComparisonInputs,
 }
@@ -240,12 +268,12 @@ impl GivenKey {
         key: KeyArg<T>,
         inputs: CapturedComparisonInputs,
     ) -> GivenKey {
-        let reclaimed: Option<NodeRef> = match reclaim_or_create {
-            KeyedLookupOutcome::ReclaimUnchanged(Reclaimed(node))
-            | KeyedLookupOutcome::ReclaimChanged(Reclaimed(node)) => Some(node),
-            KeyedLookupOutcome::CreateFresh => None,
+        let (reclaimed, unchanged): (Option<NodeRef>, bool) = match reclaim_or_create {
+            KeyedLookupOutcome::ReclaimUnchanged(Reclaimed(node)) => (Some(node), true),
+            KeyedLookupOutcome::ReclaimChanged(Reclaimed(node)) => (Some(node), false),
+            KeyedLookupOutcome::CreateFresh => (None, false),
         };
-        GivenKey { reclaimed, value: key.into_shared(), inputs }
+        GivenKey { reclaimed, unchanged, value: key.into_shared(), inputs }
     }
 
     pub(crate) fn key(self, site: &'static Site) -> (Key, CapturedComparisonInputs) {
@@ -261,11 +289,9 @@ pub(crate) fn typed<K: NodeValue>(node: NodeRef) -> TypedNodeRef<K> {
     }
 }
 
-/// Looks up a keyed node by `key`; a plain source, `by_value`, is the same if its value matches `probes`, any other node
-/// if what its body captured does (spec §10.1, Keyed nodes).
+/// Looks up a keyed node by `key`, unchanged if what its creation captured matches `probes` (spec §10.1, Keyed nodes).
 fn reclaim_or_create<K: NodeValue>(
     key: &KeyLookupArg<'_>,
-    by_value: bool,
     shape: &Policies,
     outputs: &[OutputShape],
     edges: &[Edge],
@@ -275,20 +301,14 @@ fn reclaim_or_create<K: NodeValue>(
         return KeyedLookupOutcome::CreateFresh;
     };
     let node: TypedNodeRef<K> = typed(node);
-    let same: bool = if by_value {
-        node.value().load().is_some_and(|current: crate::Ref<K>| {
-            probes.iter().all(|probe: &&dyn KeyedChangeDetector| probe.matches(&*current))
-        })
-    } else {
-        // Compared with the lock released, as that runs user code, which may dispose of the node's creator.
-        let captured: Option<CapturedComparisonInputs> =
-            node.keyed().and_then(|keyed: &KeyAndCapturedInputs| keyed.captured.lock().clone());
-        captured.is_some_and(|captured: CapturedComparisonInputs| {
-            let same: bool = captured.matches(probes);
-            captured.release(node.as_node().identity().runtime());
-            same
-        })
-    };
+    // Compared with the lock released, as that runs user code, which may dispose of the node's creator.
+    let captured: Option<CapturedComparisonInputs> =
+        node.keyed().and_then(|keyed: &KeyAndCapturedInputs| keyed.captured.lock().clone());
+    let same: bool = captured.is_some_and(|captured: CapturedComparisonInputs| {
+        let same: bool = captured.matches(probes);
+        captured.release(node.as_node().identity().runtime());
+        same
+    });
     if same {
         KeyedLookupOutcome::ReclaimUnchanged(Reclaimed(node))
     } else {
@@ -308,26 +328,16 @@ pub fn reclaim_derived<K: NodeValue>(
 ) -> KeyedLookupOutcome<K> {
     // What the dependencies read of each parent, or what a crate's layer names (spec §7.6, Access).
     let edges: Edges = edges_of(deps, reads);
-    reclaim_or_create(key, false, shape, outputs, &edges, probes)
+    reclaim_or_create(key, shape, outputs, &edges, probes)
 }
 
-/// Looks up a keyed source node with a block, async or one that emits; `probes` are its captures. Called by `node!`.
+/// Looks up a keyed source node; `probes` are what its value or block captures. Called by `node!`.
 #[doc(hidden)]
-pub fn reclaim_source_block<K: NodeValue>(
+pub fn reclaim_source<K: NodeValue>(
     key: &KeyLookupArg<'_>,
     shape: &Policies,
     outputs: &[OutputShape],
     probes: &[&dyn KeyedChangeDetector],
 ) -> KeyedLookupOutcome<K> {
-    reclaim_or_create(key, false, shape, outputs, &[], probes)
-}
-
-/// Looks up a keyed source node; `probe` is its new value. Called by `node!`.
-#[doc(hidden)]
-pub fn reclaim_source<K: NodeValue>(
-    key: &KeyLookupArg<'_>,
-    shape: &Policies,
-    probe: &dyn KeyedChangeDetector,
-) -> KeyedLookupOutcome<K> {
-    reclaim_or_create(key, true, shape, &[], &[], &[probe])
+    reclaim_or_create(key, shape, outputs, &[], probes)
 }

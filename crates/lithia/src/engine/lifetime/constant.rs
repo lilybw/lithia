@@ -7,7 +7,7 @@
 use std::sync::atomic::Ordering;
 
 use crate::engine::graph::node::{AnyNode, ChangeSender, NodeRef, Parents};
-use crate::engine::graph::parts::{Edge, InputEdges, KeyAndCapturedInputs};
+use crate::engine::graph::parts::{Edge, InputEdges};
 use crate::engine::graph::scheduling::{CreatorState, RunSchedule, SchedulingLockGuard, SchedulingState};
 use crate::engine::lifetime::last_item::{self, LostParents};
 use crate::engine::lifetime::op::{self, Operation};
@@ -100,11 +100,11 @@ fn may_be_refreshed(node: &dyn AnyNode) -> bool {
     node.keyed().is_some() && node.lifetime().holder().is_some_and(|creator: NodeRef| !creator.is_constant())
 }
 
-/// Lets go of the code of a constant, which never runs, and of what a keyed one captured.
+/// Lets go of the code of a constant, which never runs, and of what a keyed one captured and was given.
 pub(crate) fn let_go_of_body(node: &dyn AnyNode) {
     node.release_code();
-    if let Some(captured) = node.keyed().and_then(|keyed: &KeyAndCapturedInputs| keyed.captured.lock().take()) {
-        captured.release(node.identity().runtime());
+    if let Some(keyed) = node.keyed() {
+        keyed.let_go_of_kept(node.identity().runtime());
     }
 }
 

@@ -16,7 +16,7 @@ use lithia_parsing::diagnostics::{PARAM, emit_of_a_unit_host};
 use lithia_parsing::hosted::{DepPath, OutputSpec};
 use lithia_parsing::syntax::{YieldScan, awaits, body_stmts, combine, never_completes, refuse_yield, ungroup_all};
 
-use super::creation::Creation;
+use super::creation::{Creation, RunsBody};
 use super::emitted_pieces::{
     Analysis, analyse, by_reference, capture_take, self_clone, session_begin, session_end, unpack,
 };
@@ -205,7 +205,7 @@ fn body(
     let no_node: Option<&'static str> = target.unit_host().then(|| emit_of_a_unit_host(false));
     let held: bool = holds.is_some() || host.is_some();
     let emits: LoweredEmits = lower_emits_expr(&mut body, &EmitTargets { outputs, held, no_node })?;
-    let Analysis { names: captured, classes, self_class }: Analysis = analyse(&written);
+    let Analysis { names: captured, classes, self_class, .. }: Analysis = analyse(&written);
     if self_class.is_some() && !moved {
         RewriteSelf.visit_expr_mut(&mut body);
     }
@@ -259,7 +259,7 @@ pub(super) fn expand_derived(
     let closure: &ExprClosure = named.as_ref().unwrap_or(closure);
     let body: AnalysedBody = body(closure, &deps, paths, host, holds, outputs, target)?;
     let uses_self: bool = body.self_class.is_some();
-    let probed: TokenStream = detectors(&body.captured, uses_self);
+    let probed: TokenStream = detectors(&body.captured, uses_self, &HashSet::new());
     let takes: Vec<TokenStream> = body
         .captured
         .iter()
@@ -294,7 +294,8 @@ pub(super) fn expand_derived(
     };
     let Dependencies { checks, tokens, .. }: &Dependencies = &deps;
     let dependencies: TokenStream = quote!(#tokens #(#checks)*);
-    let creation: Creation<'_> = Creation { site, dependencies, detectors: probed, source: false, outputs, create };
+    let creation: Creation<'_> =
+        Creation { site, dependencies, detectors: probed, body: RunsBody::Derived, outputs, create };
     Ok(creation.expand(key, chains, target))
 }
 

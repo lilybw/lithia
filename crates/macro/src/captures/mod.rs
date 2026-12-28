@@ -56,6 +56,8 @@ pub(crate) struct CaptureAnalyzer {
     uses: HashMap<String, Uses>,
     /// Depth of macros the analysis cannot see into; every use inside one may write.
     opaque: u32,
+    /// Depth of async blocks, each a body of its own that runs once it is polled.
+    async_blocks: u32,
 }
 
 /// The uses of one captured name.
@@ -67,6 +69,8 @@ struct Uses {
     written: bool,
     /// Field paths used, each with whether a use of it may write.
     paths: Vec<(FieldPath, bool)>,
+    /// Used outside every async block, so by the code that evaluates the expression.
+    evaluated: bool,
 }
 
 /// How a capture's handles are classified for writer edges.
@@ -174,19 +178,24 @@ impl CaptureAnalyzer {
         }
     }
 
+    /// The captured names, `self` included, that the code evaluating the expression uses itself.
+    pub(crate) fn evaluated(&self) -> HashSet<String> {
+        let used_there = self.uses.iter().filter(|(_, uses): &(&String, &Uses)| uses.evaluated);
+        used_there.map(|(name, _): (&String, &Uses)| name.clone()).collect()
+    }
+
     fn capture(&mut self, ident: &Ident) -> Option<&mut Uses> {
         let name: String = ident.to_string();
         if name == "self" {
             self.uses_self = true;
-            return Some(self.uses.entry(name).or_default());
-        }
-        if !is_lowercase(&name) || self.is_bound(&name) {
+        } else if !is_lowercase(&name) || self.is_bound(&name) {
             return None;
-        }
-        if self.seen.insert(name.clone()) {
+        } else if self.seen.insert(name.clone()) {
             self.found.push(ident.clone());
         }
-        Some(self.uses.entry(name).or_default())
+        let uses: &mut Uses = self.uses.entry(name).or_default();
+        uses.evaluated |= self.async_blocks == 0;
+        Some(uses)
     }
 
     /// A field path: a captured name, or `self`, followed by named fields only; read through parentheses and the
@@ -286,7 +295,11 @@ impl CaptureAnalyzer {
                 self.pop();
             }
             Expr::Block(block) => self.block(&block.block),
-            Expr::Async(block) => self.block(&block.block),
+            Expr::Async(block) => {
+                self.async_blocks += 1;
+                self.block(&block.block);
+                self.async_blocks -= 1;
+            }
             Expr::Unsafe(block) => self.block(&block.block),
             Expr::Const(block) => self.block(&block.block),
             Expr::TryBlock(block) => self.block(&block.block),
@@ -751,6 +764,8 @@ fn push_name(out: &mut Vec<String>, name: &str) {
 
 #[cfg(test)]
 mod tests {
+    use std::collections::HashSet;
+
     use proc_macro2::{Delimiter, Group, Ident, Span, TokenStream};
     use quote::{ToTokens, quote};
     use syn::Expr;
@@ -908,6 +923,15 @@ mod tests {
         assert_eq!(classes("my_macro!(a.get())"), vec![("a".into(), write)]);
         assert_eq!(classes("vec![a.get()]"), vec![("a".into(), read.clone())]);
         assert_eq!(classes("node!(|a| b.get())"), vec![("a".into(), read.clone()), ("b".into(), read)]);
+    }
+
+    #[test]
+    fn an_async_block_is_a_body_of_its_own() {
+        let mut captures: CaptureAnalyzer = CaptureAnalyzer::new();
+        captures.expr(&syn::parse_str("{ a.get(); load(async move { b.get(); a.get(); self.c.get() }) }").unwrap());
+        assert_eq!(captures.evaluated(), HashSet::from(["a".to_owned()]));
+        captures.expr(&syn::parse_str("self.c.get()").unwrap());
+        assert_eq!(captures.evaluated(), HashSet::from(["a".to_owned(), "self".to_owned()]));
     }
 
     #[test]

@@ -8,7 +8,7 @@ use std::future::IntoFuture;
 use std::marker::PhantomData;
 
 use crate::api::handle::{Readable, SourceHandle};
-use crate::api::options::Options;
+use crate::api::options::{KeyOption, Options};
 use crate::expand::awaited::ValueToAwait;
 use crate::expand::capture::Captured;
 use crate::expand::create::source;
@@ -240,16 +240,17 @@ impl HasNoNodeOptions for NoOptions {}
 impl<K, Block> SourceStart<K, Block> {
     /// The new source node, ready or pending (spec §3.1, §8).
     #[allow(private_bounds, reason = "only `node!` calls this")]
-    pub fn __lithia_source<O>(
+    pub fn __lithia_source<O, Key>(
         self,
         site: &'static Site,
         _given: O,
-        options: Options<K>,
+        options: Options<K, Key>,
         default_comparator: PickDefaultComparator<K>,
     ) -> SourceHandle<K>
     where
         K: NodeValue,
         Block: SourceBlock<K>,
+        Key: KeyOption,
     {
         source(site, &Captured::default(), Some(self.start), self.block, options, default_comparator, ())
     }
@@ -282,39 +283,13 @@ impl<N: Readable> ExistingNodeSource<N> {
     }
 
     /// The node given, as it is; a node's options are its own (spec §3.1).
-    pub fn __lithia_source<O: HasNoNodeOptions>(
+    pub fn __lithia_source<O: HasNoNodeOptions, Key>(
         self,
         _site: &'static Site,
         _given: O,
-        _options: Options<N::Value>,
+        _options: Options<N::Value, Key>,
         _default_comparator: PickDefaultComparator<N::Value>,
     ) -> N {
         self.0
-    }
-}
-
-/// The value a keyed source node holds: a value, or a function's result; a future cannot be keyed.
-#[doc(hidden)]
-#[diagnostic::on_unimplemented(
-    message = "`key` keeps a source node made from a value or a function's result, not from a future",
-    label = "this value is awaited",
-    note = "write `node!(async {{ … .await }}, {{ key: … }})` to key a node fed by a future"
-)]
-pub trait HasKeyableSource<T> {
-    type Value;
-    fn __lithia_keyed(self, value: T) -> Self::Value;
-}
-
-impl<T> HasKeyableSource<T> for Value {
-    type Value = T;
-    fn __lithia_keyed(self, value: T) -> T {
-        value
-    }
-}
-
-impl<F: FnOnce() -> R, R> HasKeyableSource<F> for RetrieveByCall {
-    type Value = R;
-    fn __lithia_keyed(self, f: F) -> R {
-        f()
     }
 }

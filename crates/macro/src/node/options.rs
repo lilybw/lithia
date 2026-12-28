@@ -18,7 +18,8 @@ use super::keyed::KeyArg;
 
 /// Undocumented options: `__layer`, for crates built on lithia, and those an outer `node!` alone gives a field's node
 /// (spec §3.2, §4.3).
-const HIDDEN: &[&str] = &["__layer", HIDDEN_OPTIONS[0], HIDDEN_OPTIONS[1], HIDDEN_OPTIONS[2], HIDDEN_OPTIONS[3]];
+const HIDDEN: &[&str] =
+    &["__layer", HIDDEN_OPTIONS[0], HIDDEN_OPTIONS[1], HIDDEN_OPTIONS[2], HIDDEN_OPTIONS[3], HIDDEN_OPTIONS[4]];
 
 /// Validated options, as token streams ready for the expansion.
 pub(super) struct ResolvedOptions {
@@ -67,10 +68,10 @@ pub(super) fn resolve_options(input: &NodeInput, form: &Form<'_>) -> syn::Result
     let lithia: TokenStream = crate::krate::lithia();
     let mut seen: HashSet<String> = HashSet::new();
     let mut init: Option<Expr> = None;
-    let mut init_name: Option<Ident> = None;
     let mut shape: TokenStream = quote!(#lithia::__private::Policies::new());
     let mut equals: TokenStream = TokenStream::new();
     let mut key: Option<KeyArg> = None;
+    let mut shared_key: Option<KeyArg> = None;
     let mut layer: Option<Expr> = None;
     let mut named: Option<syn::Path> = None;
     let mut naming: Option<Naming> = None;
@@ -145,7 +146,6 @@ pub(super) fn resolve_options(input: &NodeInput, form: &Form<'_>) -> syn::Result
                     continue;
                 }
                 init = Some(value.clone());
-                init_name = Some(option.name.clone());
             }
             "equals" => {
                 if seen.contains("no_equals") {
@@ -183,6 +183,7 @@ pub(super) fn resolve_options(input: &NodeInput, form: &Form<'_>) -> syn::Result
                     combine(&mut errors, syn::Error::new_spanned(value, "`__lithia_name` takes a name and a node path"))
                 }
             },
+            "__lithia_key" => shared_key = Some(KeyArg::Shared(value.clone())),
             "key" => match KeyArg::parse(value) {
                 Ok(parsed) => key = Some(parsed),
                 Err(error) => combine(&mut errors, error),
@@ -190,9 +191,8 @@ pub(super) fn resolve_options(input: &NodeInput, form: &Form<'_>) -> syn::Result
             _ => unreachable!(),
         }
     }
-    if let (Form::Source(_), Some(name), Some(_)) = (form, &init_name, &key) {
-        combine(&mut errors, value_there_at_creation(name));
-    }
+    // A field's own key says for that field alone; without one it follows its store's (spec §4.7).
+    let key: Option<KeyArg> = key.or(shared_key);
     match errors {
         Some(errors) => Err(errors),
         None => Ok(ResolvedOptions { init, shape, equals, implicit, key, layer, named, naming, holds, field }),
