@@ -35,10 +35,9 @@ pub(crate) struct Lifetime {
     pub(crate) scoped: AtomicBool,
     /// Whether support holds the node while an anchor reaches it: a top-level node with parents.
     pub(crate) supportable: bool,
-    /// Nodes whose bodies may write this node, made when the first registers: a word in every node for a list few
-    /// nodes have.
-    #[allow(clippy::box_collection)]
-    pub(crate) writing_nodes: Mutex<Option<Box<Vec<WeakNodeRef>>>>,
+    /// Nodes whose bodies may write this node, made when the first registers: a word in every node for what few nodes
+    /// have.
+    pub(crate) writing_nodes: Mutex<Option<Box<WritingNodes>>>,
     /// What a node created in a run keeps of its creation; empty for a node no run created (spec §7.2, §7.4).
     pub(crate) created: CreatedInRun,
     /// A node its creator has yet to finish deciding: being let go of, in the holdover, or being
@@ -46,15 +45,26 @@ pub(crate) struct Lifetime {
     pub(crate) undecided: AtomicBool,
 }
 
-/// What an output counts of its own towards the lives of its readers; the output lives with its host-node (spec §10.2).
+/// The nodes whose bodies may write a node.
+#[derive(Default)]
+pub(crate) struct WritingNodes {
+    pub(crate) nodes: Vec<WeakNodeRef>,
+    /// How many support it: of its support edges, those a disposed node still has (spec §10.4).
+    pub(crate) supporting: i64,
+}
+
+/// What an output counts of its own towards the lives of its readers, beside what its host-node does (spec §10.2).
 #[derive(Default)]
 pub(crate) struct OutputLifetime {
-    /// Outside handles that anchor the host-node through this output.
+    /// Outside handles that anchor the host-node through this output, or once that is disposed, the output alone.
     pub(crate) anchors: AtomicUsize,
     /// Set by `.scoped()`: its readers stop once no outside handle holds it.
     pub(crate) scoped: AtomicBool,
     /// Whether it blocks its readers, scoped with no outside handle; changed under the host-node's scheduling lock.
     pub(crate) blocks: AtomicBool,
+    /// Whether it supports its readers on its own, its host-node disposed and an outside handle left; changed under the
+    /// host-node's scheduling lock.
+    pub(crate) supports: AtomicBool,
 }
 
 /// What a node created in a run keeps of its creation, inline in every node (spec §7.2, §7.4, §10.1).
@@ -92,8 +102,13 @@ impl Lifetime {
     /// Appends to `out` the nodes whose bodies may write this node and are alive.
     pub(crate) fn live_writers_into(&self, out: &mut Vec<NodeRef>) {
         if let Some(writers) = self.writing_nodes.lock().as_deref() {
-            out.extend(writers.iter().filter_map(WeakNodeRef::upgrade));
+            out.extend(writers.nodes.iter().filter_map(WeakNodeRef::upgrade));
         }
+    }
+
+    /// How many of the node's support edges come from the nodes that may write it.
+    pub(crate) fn supporting_writers(&self) -> i64 {
+        self.writing_nodes.lock().as_deref().map_or(0, |writers: &WritingNodes| writers.supporting)
     }
 
     /// The node whose run created it, if a run did.

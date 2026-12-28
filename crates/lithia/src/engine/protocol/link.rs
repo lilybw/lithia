@@ -113,9 +113,9 @@ fn link_entries(node: &NodeRef, parents: &[&NodeRef]) -> bool {
             let parent_sched: &mut SchedulingState = &mut parent_guard;
             for edge in to_parent {
                 parent_sched.subscribers.insert(node.identity().id, edge.sub_node, weak.clone());
-                let output_disposed: bool = parent.is_of_a_disposed_output(edge.sub_node);
-                all_closed &= parent_sched.disposed || output_disposed;
-                if !output_disposed {
+                let disposed: bool = parent.sub_node_is_disposed(edge.sub_node);
+                all_closed &= disposed;
+                if !disposed {
                     crate::engine::lifetime::support::edges::count_parent_edge(
                         node.lifetime(),
                         parent.as_node(),

@@ -163,8 +163,8 @@ MUTATIONS: list[Mutation] = [
     ),
     Mutation(
         "S4", "A scoped node still counting its in-edges", "crates/lithia/src/engine/lifetime/support/counts.rs",
-        "    let live: bool = !ghost && (anchored || (!scoped && !blocked && count(&node.lifetime().support_edges) > 0));\n",
-        "    let live: bool = !ghost && (anchored || (!blocked && count(&node.lifetime().support_edges) > 0));\n",
+        "    let live: bool = anchored || (!scoped && !blocked && support_edges_of(node) > 0);\n",
+        "    let live: bool = anchored || (!blocked && support_edges_of(node) > 0);\n",
         "edge", "a_scoped_writer_without_handles_supports_none_of_its_targets",
     ),
     Mutation(
@@ -2363,6 +2363,21 @@ MUTATIONS: list[Mutation] = [
         "loom", "a_load_of_the_own_value_that_fails_as_a_parent_fails_its_node_is_loaded_again_on_recovery",
     ),
     Mutation(
+        "G84", "A disposed node counting the edges its parents and creator once gave it as support of its outputs' "
+        "readers (spec §10.4)",
+        "crates/lithia/src/engine/lifetime/support/counts.rs",
+        "    if node.visible_state().is_ghost() {\n        node.lifetime().supporting_writers()\n",
+        "    if false {\n        node.lifetime().supporting_writers()\n",
+        "lib", "a_node_that_writes_a_ghosts_living_output_supports_its_readers",
+    ),
+    Mutation(
+        "G85", "An output held by its own handle supporting nothing once its host-node is disposed of (spec §10.4)",
+        "crates/lithia/src/engine/lifetime/support/edges.rs",
+        "    let supports: bool = held && host.visible_state().is_ghost();\n",
+        "    let supports: bool = false && held && host.visible_state().is_ghost();\n",
+        "lib", "a_ghosts_living_output_supports_its_readers_while_it_is_held_itself",
+    ),
+    Mutation(
         "G32", "What a load's own code emits to the node it is for taken for a later write of the body, which drops the "
         "load (spec §3.6)",
         "crates/lithia/src/engine/run/emit.rs",
@@ -2470,15 +2485,15 @@ MUTATIONS: list[Mutation] = [
         "G45", "A child linked to an output as that is disposed counting on it for support, so it outlives the output "
         "that is left it (spec §10.1, §10.4)",
         "crates/lithia/src/engine/protocol/link.rs",
-        "                if !output_disposed {\n",
+        "                if !disposed {\n",
         "                if true {\n",
         "loom", "a_creation_races_the_disposal_of_an_output_it_depends_on",
     ),
     Mutation(
         "G46", "The support an output's edges gave its readers left with them at its disposal (spec §10.4)",
         "crates/lithia/src/engine/lifetime/support/edges.rs",
-        "    if flags & SUPPORTED != 0 {\n        add(&reader.support_edges, -1);\n",
-        "    if flags & SUPPORTED != 0 {\n        add(&reader.support_edges, 0);\n",
+        "    add(&reader.support_edges, -supporting);\n",
+        "    add(&reader.support_edges, supporting - supporting);\n",
         "edge", "an_effect_left_with_a_live_output_is_supported_through_it",
     ),
     Mutation(
@@ -2500,15 +2515,15 @@ MUTATIONS: list[Mutation] = [
         "G49", "A node linked to a scoped output nobody holds without counting that the output holds it back, so support "
         "reaches it (spec §10.2)",
         "crates/lithia/src/engine/lifetime/support/edges.rs",
-        "    if output_blocks(parent, output) {\n",
-        "    if output_blocks(parent, output) && false {\n",
+        "    add(&child.blocking_parents, blocking);\n",
+        "    add(&child.blocking_parents, blocking.min(i64::from(flags_of(parent.lifetime()) & BLOCKS != 0)));\n",
         "loom", "a_scoped_output_is_let_go_of_as_a_body_makes_a_memo_on_it",
     ),
     Mutation(
         "G50", "An output scoped after its last outside handle dropped, and nobody then settling what depends on it "
         "(spec §10.2)",
         "crates/lithia/src/engine/lifetime/support/edges.rs",
-        "            settle_scoped_output(handle);\n        }\n    }\n}\n",
+        "            settle_output(&handle.node, index);\n        }\n    }\n}\n",
         "        }\n    }\n}\n",
         "loom", "an_output_is_scoped_as_its_last_handle_drops",
     ),
@@ -2516,8 +2531,8 @@ MUTATIONS: list[Mutation] = [
         "G51", "A disposed output nobody held leaving its readers held back, so its host-node's other outputs don't "
         "support them (spec §10.2, §10.4)",
         "crates/lithia/src/engine/lifetime/support/edges.rs",
-        "    if output_blocks(node, Some(output)) {\n",
-        "    if output_blocks(node, Some(output)) && false {\n",
+        "    add(&reader.blocking_parents, -blocking);\n",
+        "    add(&reader.blocking_parents, blocking - blocking);\n",
         "edge", "disposing_a_scoped_output_nobody_holds_lets_the_other_support_its_reader",
     ),
     Mutation(

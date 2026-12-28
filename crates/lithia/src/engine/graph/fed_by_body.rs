@@ -34,12 +34,13 @@ impl dyn AnyNode {
             .map_or(self.visible_state(), |cell: &Arc<dyn AnyOutput>| cell.visible_state())
     }
 
-    /// Whether `sub_node` is an output's that was disposed: no edge to it supports or frees a child (spec §10.4).
-    pub(crate) fn is_of_a_disposed_output(&self, sub_node: SubNode) -> bool {
-        sub_node.output().is_some_and(|index: u32| self.visible_state_of(Some(index)).is_ghost())
+    /// The output `sub_node` is of; none for a sub-node of the node itself, a layer's among them.
+    pub(crate) fn output_of(&self, sub_node: SubNode) -> Option<u32> {
+        sub_node.output().filter(|index: &u32| (*index as usize) < self.outputs().len())
     }
 
-    /// Whether what `sub_node` belongs to was disposed: the output it is of, or the node (spec §10.4).
+    /// Whether what `sub_node` belongs to was disposed, the output it is of, or the node: no edge to it supports or
+    /// frees a child (spec §10.4).
     pub(crate) fn sub_node_is_disposed(&self, sub_node: SubNode) -> bool {
         self.visible_state_of(sub_node.output()).is_ghost()
     }

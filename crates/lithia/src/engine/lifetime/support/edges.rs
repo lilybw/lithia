@@ -9,7 +9,7 @@ use std::sync::atomic::Ordering;
 
 use crate::access::sub_nodes::SubNode;
 use crate::api::handle::NodeHandle;
-use crate::engine::graph::lifetime::Lifetime;
+use crate::engine::graph::lifetime::{Lifetime, OutputLifetime, WritingNodes};
 use crate::engine::graph::node::{AnyNode, NodeRef, WeakNodeRef};
 use crate::engine::graph::outputs::AnyOutput;
 
@@ -23,31 +23,29 @@ use crate::engine::lifetime::support::flags::{
 };
 use crate::engine::lifetime::support::marks::spread;
 use crate::engine::lifetime::support::rise::rise;
+use crate::engine::sync::MutexGuard;
 
 /// Counts a new child's edge from `parent`, or from its output at `output`, read under the parent's scheduling lock as
 /// the child subscribes (spec §11.4 step 7), and passes on the parent's mark.
 pub(crate) fn count_parent_edge(child: &Lifetime, parent: &dyn AnyNode, output: Option<u32>) {
-    let flags: u32 = flags_of(parent.lifetime());
-    if flags & SUPPORTED != 0 {
-        add(&child.support_edges, 1);
-    }
-    if flags & BLOCKS != 0 {
-        add(&child.blocking_parents, 1);
-    }
-    if output_blocks(parent, output) {
-        add(&child.blocking_parents, 1);
-    }
-    if flags & DOWNSTREAM_OF_TARGET != 0 {
+    let (supporting, blocking): (i64, i64) = counted_through(parent, output);
+    add(&child.support_edges, supporting);
+    add(&child.blocking_parents, blocking);
+    if flags_of(parent.lifetime()) & DOWNSTREAM_OF_TARGET != 0 {
         child.support_flags.fetch_or(DOWNSTREAM_OF_TARGET | DOWNSTREAM_OF_TARGET_DONE, Ordering::SeqCst);
     }
 }
 
-/// Whether the output of `host` at `output`, if any, blocks its readers on its own (spec §10.2); a layer's sub-nodes
-/// are no outputs.
-fn output_blocks(host: &dyn AnyNode, output: Option<u32>) -> bool {
-    output
-        .and_then(|index: u32| host.outputs().get(index as usize))
-        .is_some_and(|output: &Arc<dyn AnyOutput>| output.lifetime().blocks.load(Ordering::SeqCst))
+/// What an edge to the output of `parent` at `output`, or to `parent` itself, counts on its child as support and as
+/// blocking: what `parent` does, and what the output does on its own (spec §10.2, §10.4).
+fn counted_through(parent: &dyn AnyNode, output: Option<u32>) -> (i64, i64) {
+    let flags: u32 = flags_of(parent.lifetime());
+    let own: Option<&OutputLifetime> = output
+        .and_then(|index: u32| parent.outputs().get(index as usize))
+        .map(|output: &Arc<dyn AnyOutput>| output.lifetime());
+    let supports: bool = own.is_some_and(|output: &OutputLifetime| output.supports.load(Ordering::SeqCst));
+    let blocks: bool = own.is_some_and(|output: &OutputLifetime| output.blocks.load(Ordering::SeqCst));
+    (i64::from(flags & SUPPORTED != 0) + i64::from(supports), i64::from(flags & BLOCKS != 0) + i64::from(blocks))
 }
 
 /// Counts a new node's creation edge from `creator`, read under the creator's scheduling lock as the
@@ -63,28 +61,43 @@ pub(crate) fn count_creation_edge(node: &Lifetime, creator: &Lifetime) {
     }
 }
 
-/// The children `node`'s flags count on, once per edge; an edge to a disposed output counts nothing (spec §10.4).
+/// The children `node`'s flags count on, once per edge; one to an output or a node disposed counts nothing (spec §10.4).
 pub(super) fn counted_children(node: &dyn AnyNode, sched: &mut SchedulingState) -> impl Iterator<Item = NodeRef> {
     sched
         .readers(&SubNodesChanged::Every)
         .into_iter()
-        .filter(|(_, sub_node): &(NodeRef, SubNode)| !node.is_of_a_disposed_output(*sub_node))
+        .filter(|(_, sub_node): &(NodeRef, SubNode)| !node.sub_node_is_disposed(*sub_node))
         .map(|(child, _): (NodeRef, SubNode)| child)
 }
 
-/// Takes back what `node` counts on `reader` for one edge of its to the output at `output`, which is being disposed,
-/// under `node`'s scheduling lock.
-pub(crate) fn output_edge_lost(node: &dyn AnyNode, output: u32, reader: &Lifetime) {
-    let flags: u32 = flags_of(node.lifetime());
-    if flags & SUPPORTED != 0 {
-        add(&reader.support_edges, -1);
+/// Takes back what `count_parent_edge` counted on `reader` for one edge to `output` of `parent`, or to `parent` itself,
+/// which is being disposed, under `parent`'s scheduling lock.
+pub(crate) fn parent_edge_lost(reader: &Lifetime, parent: &dyn AnyNode, output: Option<u32>) {
+    let (supporting, blocking): (i64, i64) = counted_through(parent, output);
+    add(&reader.support_edges, -supporting);
+    add(&reader.blocking_parents, -blocking);
+    crate::engine::lifetime::op::count_falls(supporting as u64);
+}
+
+/// Counts `delta` more support edges into `target` from a node that may write it.
+pub(super) fn count_writer_edge(target: &Lifetime, delta: i64) {
+    if let Some(writers) = target.writing_nodes.lock().as_deref_mut() {
+        writers.supporting += delta;
+    }
+    add(&target.support_edges, delta);
+}
+
+/// Takes back the writer's edges of a node that is being disposed, whose body writes no more, into `reached`; under its
+/// scheduling lock (spec §10.4).
+pub(crate) fn stop_writing(node: &dyn AnyNode, sched: &mut SchedulingState, reached: &mut Vec<NodeRef>) {
+    let registered: bool = std::mem::take(&mut sched.registered);
+    if !registered || flags_of(node.lifetime()) & SUPPORTED == 0 {
+        return;
+    }
+    for target in node.write_targets().iter().filter_map(WeakNodeRef::upgrade) {
+        count_writer_edge(target.lifetime(), -1);
         crate::engine::lifetime::op::count_falls(1);
-    }
-    if flags & BLOCKS != 0 {
-        add(&reader.blocking_parents, -1);
-    }
-    if output_blocks(node, Some(output)) {
-        add(&reader.blocking_parents, -1);
+        reached.push(target);
     }
 }
 
@@ -103,9 +116,12 @@ pub(crate) fn add_writer(node: &NodeRef, targets: &[NodeRef]) {
         sched.registered = true;
         let live: bool = flags_of(node.lifetime()) & SUPPORTED != 0;
         for target in targets {
-            target.lifetime().writing_nodes.lock().get_or_insert_with(Box::default).push(Arc::downgrade(node));
+            {
+                let mut writers: MutexGuard<'_, Option<Box<WritingNodes>>> = target.lifetime().writing_nodes.lock();
+                writers.get_or_insert_with(Box::default).nodes.push(Arc::downgrade(node));
+            }
             if live {
-                add(&target.lifetime().support_edges, 1);
+                count_writer_edge(target.lifetime(), 1);
                 reached.push(target.clone());
             }
         }
@@ -122,7 +138,7 @@ pub(crate) fn writer_freed(node: &dyn AnyNode, registered: bool) {
         return;
     }
     for target in node.write_targets().iter().filter_map(WeakNodeRef::upgrade) {
-        add(&target.lifetime().support_edges, -1);
+        count_writer_edge(target.lifetime(), -1);
         crate::engine::lifetime::op::count_falls(1);
         settle_later(target, true);
     }
@@ -137,36 +153,68 @@ pub(crate) fn mark_scoped(handle: &NodeHandle) {
             handle.node.outputs()[index as usize].lifetime().scoped.store(true, Ordering::SeqCst);
             // Beside `crossed_zero`'s: a handle that comes or goes meanwhile sees the flag, or its count is seen below.
             crate::engine::sync::fence(Ordering::SeqCst);
-            settle_scoped_output(handle);
+            settle_output(&handle.node, index);
         }
     }
 }
 
-/// Brings in line whether the scoped output `handle` names blocks its readers, after its count of outside handles
+/// Brings in line what `host`'s output at `index` counts on its readers by its own, after its count of outside handles
 /// crossed zero or it was scoped: they are up again before this returns, or settle with this thread's operation.
-pub(crate) fn settle_scoped_output(handle: &NodeHandle) {
-    let Some(index) = handle.output_index else { return };
-    let output: &Arc<dyn AnyOutput> = &handle.node.outputs()[index as usize];
+pub(crate) fn settle_output(host: &NodeRef, index: u32) {
     let _op: Operation = crate::engine::lifetime::op::enter();
-    let mut sched: SchedulingLockGuard<'_> = handle.node.scheduling().lock();
-    // Read under the lock, so of two threads that each cross zero the later leaves it as both counts say.
-    let blocks: bool = output.lifetime().anchors.load(Ordering::SeqCst) == 0;
-    // A ghost supports and blocks nothing: its disposal took back what it counted.
-    if output.visible_state().is_ghost() || output.lifetime().blocks.swap(blocks, Ordering::SeqCst) == blocks {
-        return;
-    }
-    let readers: Vec<NodeRef> = sched.readers_of_output(index);
-    for reader in &readers {
-        add(&reader.lifetime().blocking_parents, if blocks { 1 } else { -1 });
-    }
-    drop(sched);
-    if blocks {
-        for reader in readers {
-            settle_later(reader, false);
+    let recounted: RecountedReaders = recount_output(host, &mut host.scheduling().lock(), index);
+    recounted.settle();
+}
+
+/// The readers of an output whose own count of support or blocking changed on them, to settle once the lock is released.
+#[derive(Default)]
+#[must_use]
+pub(crate) struct RecountedReaders {
+    readers: Vec<NodeRef>,
+    /// Whether they lost support or were blocked, rather than won it or were freed.
+    lost: bool,
+    /// Whether support fell.
+    fell: bool,
+}
+
+impl RecountedReaders {
+    /// Brings the readers in line with their counts, in this thread's operation.
+    pub(crate) fn settle(self) {
+        if !self.lost {
+            rise(&self.readers);
+            return;
         }
-    } else {
-        rise(&readers);
+        if self.fell {
+            crate::engine::lifetime::op::count_falls(self.readers.len() as u64);
+        }
+        for reader in self.readers {
+            settle_later(reader, self.fell);
+        }
     }
+}
+
+/// Recounts on its readers what `host`'s output at `index` counts by its own, from its handles and whether `host` was
+/// disposed; under `host`'s scheduling lock, so that of two threads the later leaves it as the counts say.
+pub(crate) fn recount_output(host: &NodeRef, sched: &mut SchedulingState, index: u32) -> RecountedReaders {
+    let output: &Arc<dyn AnyOutput> = &host.outputs()[index as usize];
+    // A ghost supports and blocks nothing: its disposal took back what it counted.
+    if output.visible_state().is_ghost() {
+        return RecountedReaders::default();
+    }
+    let held: bool = output.lifetime().anchors.load(Ordering::SeqCst) > 0;
+    let supports: bool = held && host.visible_state().is_ghost();
+    let blocks: bool = !held && output.lifetime().scoped.load(Ordering::SeqCst);
+    let supported: bool = output.lifetime().supports.swap(supports, Ordering::SeqCst);
+    let blocked: bool = output.lifetime().blocks.swap(blocks, Ordering::SeqCst);
+    if (supports, blocks) == (supported, blocked) {
+        return RecountedReaders::default();
+    }
+    let readers: Vec<NodeRef> = sched.readers_where(|sub_node: SubNode| host.output_of(sub_node) == Some(index));
+    for reader in &readers {
+        add(&reader.lifetime().support_edges, i64::from(supports) - i64::from(supported));
+        add(&reader.lifetime().blocking_parents, i64::from(blocks) - i64::from(blocked));
+    }
+    RecountedReaders { readers, lost: !held, fell: supported && !supports }
 }
 
 /// Marks `node` scoped: support and its run's generation let go of it, and only its own

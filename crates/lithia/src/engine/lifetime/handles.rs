@@ -104,11 +104,14 @@ pub(crate) fn drop_outside<P: Held>(held: &P) {
     }
 }
 
-/// The count of outside handles of `held`, an `output`, crossed zero: if it is scoped, what depends on it stops or goes on.
+/// The count of outside handles of `held`, an `output`, crossed zero: if it is scoped or its host-node disposed, what
+/// depends on it stops or goes on.
 fn crossed_zero<P: Held>(held: &P, output: &OutputLifetime) {
     crate::engine::sync::fence(Ordering::SeqCst);
-    if output.scoped.load(Ordering::SeqCst) {
-        support::edges::settle_scoped_output(&held.handle());
+    if (output.scoped.load(Ordering::SeqCst) || held.as_node().visible_state().is_ghost())
+        && let NodeHandle { node, output_index: Some(index), .. } = held.handle()
+    {
+        support::edges::settle_output(&node, index);
     }
 }
 

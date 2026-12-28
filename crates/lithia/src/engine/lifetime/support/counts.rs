@@ -12,7 +12,7 @@ use crate::engine::graph::lifetime::Lifetime;
 use crate::engine::graph::node::{AnyNode, ChangeSender, NodeRef, WeakNodeRef};
 
 use crate::engine::graph::scheduling::{RunSchedule, SchedulingLockGuard, SchedulingState};
-use crate::engine::lifetime::support::edges::counted_children;
+use crate::engine::lifetime::support::edges::{count_writer_edge, counted_children};
 use crate::engine::lifetime::support::flags::{BLOCKS, BY_CREATOR, INFLIGHT, LOOPED, SUPPORTED};
 use crate::engine::lifetime::support::rise::flag_if_claimed;
 use crate::engine::lifetime::support::trial::trials;
@@ -55,8 +55,21 @@ pub(super) fn derive_support_flags_fenced(node: &dyn AnyNode) -> (bool, bool) {
     let anchored: bool = !ghost && node.lifetime().anchors.load(Ordering::SeqCst) & !RISING > 0;
     let scoped: bool = node.lifetime().scoped.load(Ordering::SeqCst);
     let blocked: bool = count(&node.lifetime().blocking_parents) > 0;
-    let live: bool = !ghost && (anchored || (!scoped && !blocked && count(&node.lifetime().support_edges) > 0));
+    if ghost {
+        return (support_edges_of(node) > 0, false);
+    }
+    let live: bool = anchored || (!scoped && !blocked && support_edges_of(node) > 0);
     (live, !anchored && (scoped || blocked))
+}
+
+/// The support edges into the node that count. A disposed node's body gives its outputs no value any more, so of
+/// its own only the nodes that may write one of them still do (spec §10.4).
+pub(super) fn support_edges_of(node: &dyn AnyNode) -> i64 {
+    if node.visible_state().is_ghost() {
+        node.lifetime().supporting_writers()
+    } else {
+        count(&node.lifetime().support_edges)
+    }
 }
 
 /// Whether the node's flags lag its counts, read after the change that asks.
@@ -219,7 +232,7 @@ pub(super) fn apply(
         }
         if sched.registered {
             for target in node.write_targets().iter().filter_map(WeakNodeRef::upgrade) {
-                add(&target.lifetime().support_edges, delta);
+                count_writer_edge(target.lifetime(), delta);
                 reached.push((target, !live));
             }
         }

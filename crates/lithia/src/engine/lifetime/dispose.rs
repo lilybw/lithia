@@ -6,6 +6,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
+use crate::access::sub_nodes::SubNode;
 use crate::engine::context;
 use crate::engine::graph::ids::{NodeId, Stamp};
 use crate::engine::graph::node::{ChangeSender, NodeRef, Parents, WeakNodeRef};
@@ -14,6 +15,7 @@ use crate::engine::graph::scheduling::{LetGo, SchedulingLockGuard, SchedulingSta
 use crate::engine::graph::visible_state::phase;
 use crate::engine::lifetime::op::{self, Operation};
 use crate::engine::lifetime::support;
+use crate::engine::lifetime::support::edges::RecountedReaders;
 use crate::engine::lifetime::teardown::detach;
 use crate::engine::protocol;
 use crate::engine::protocol::batch;
@@ -48,7 +50,7 @@ fn dispose_output(host: &NodeRef, index: u32) {
         if output.visible_state().is_ghost() {
             return;
         }
-        let readers: Vec<NodeRef> = close_output(host, &mut sched, index);
+        let readers: Vec<NodeRef> = close_part(host, &mut sched, Some(index));
         // With the lock still held: a child linked later finds the output closed, and what it shows as a ghost.
         let _: Stamp = output.visible_state().stabilize(output.disposed().0);
         readers
@@ -63,16 +65,16 @@ fn dispose_output(host: &NodeRef, index: u32) {
     free_below(None, readers);
 }
 
-/// Makes the output at `index` a ghost, which supports nothing, under its host-node's write and scheduling locks: no
-/// write or emit lands in it afterwards. Its readers, once per edge, to settle once the locks are released.
-fn close_output(host: &NodeRef, sched: &mut SchedulingState, index: u32) -> Vec<NodeRef> {
+/// Makes `host`'s output at `output`, or its own value, a ghost, which supports nothing, under its write and scheduling
+/// locks: no write or emit lands in it afterwards. Its readers, once per edge, to settle once the locks are released.
+fn close_part(host: &NodeRef, sched: &mut SchedulingState, output: Option<u32>) -> Vec<NodeRef> {
     // Before the counts change: a trial that read the edges and not yet the counts walks again.
     sched.lose_edges();
-    let readers: Vec<NodeRef> = sched.readers_of_output(index);
+    let readers: Vec<NodeRef> = sched.readers_where(|sub_node: SubNode| host.output_of(sub_node) == output);
     for reader in &readers {
-        support::edges::output_edge_lost(host.as_node(), index, reader.lifetime());
+        support::edges::parent_edge_lost(reader.lifetime(), host.as_node(), output);
     }
-    host.visible_state_of(Some(index)).transition(phase::GHOST, phase::PENDING);
+    host.visible_state_of(output).transition(phase::GHOST, phase::PENDING);
     readers
 }
 
@@ -157,21 +159,30 @@ fn has_no_live_parent(node: &NodeRef, freed: &BTreeSet<NodeId>) -> bool {
 
 /// Enters `Ghost`, its outputs with it, under the write lock, so no write can land afterwards.
 fn mark_ghost(node: &NodeRef) {
-    let mut readers: Vec<NodeRef> = Vec::new();
+    let mut reached: Vec<NodeRef> = Vec::new();
+    let mut recounted: Vec<RecountedReaders> = Vec::new();
     {
         let _write: MutexGuard<'_, ()> = node.scheduling().write_lock.lock();
-        if !node.outputs().is_empty() {
-            let mut sched: SchedulingLockGuard<'_> = node.scheduling().lock();
-            for (index, output) in (0u32..).zip(node.outputs()) {
-                if !output.visible_state().is_ghost() {
-                    readers.append(&mut close_output(node, &mut sched, index));
-                }
+        let mut sched: SchedulingLockGuard<'_> = node.scheduling().lock();
+        for (index, output) in (0u32..).zip(node.outputs()) {
+            if !output.visible_state().is_ghost() {
+                reached.append(&mut close_part(node, &mut sched, Some(index)));
             }
         }
-        node.visible_state().transition(phase::GHOST, phase::PENDING);
+        reached.append(&mut close_part(node, &mut sched, None));
+        support::edges::stop_writing(node.as_node(), &mut sched, &mut reached);
+        // Beside `crossed_zero`'s: a handle that comes or goes meanwhile sees the ghost, or its count is seen here. Before
+        // the node's own flags fall, so a reader of an output that is held never goes without support.
+        crate::engine::sync::fence(std::sync::atomic::Ordering::SeqCst);
+        for index in 0..node.outputs().len() as u32 {
+            recounted.push(support::edges::recount_output(node, &mut sched, index));
+        }
     }
-    for reader in readers {
-        support::counts::settle_later(reader, true);
+    for readers in recounted {
+        readers.settle();
+    }
+    for node in reached {
+        support::counts::settle_later(node, true);
     }
 }
 

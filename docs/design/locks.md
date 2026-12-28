@@ -51,7 +51,7 @@ no lock of its node held, the lock of the stream's sender included.
 | Support's self-reference (`Lifetime::support`) | the reference support holds to a node it keeps alive | a scheduling lock (settling), or nothing (creation) | nothing | yes |
 | Trial (`Lifetime::trial`) | the trial that claimed the node | a scheduling lock | nothing | yes |
 | Held by (`CreatedInRun::held_by`) | the creator that holds a created node | the creator's scheduling lock, or nothing | nothing | yes |
-| Writers (`Lifetime::writing_nodes`) | the writers that may write a node | the writer's scheduling lock, or nothing | nothing | yes |
+| Writers (`Lifetime::writing_nodes`) | the writers that may write a node, and how many of them support it | the writer's scheduling lock, or nothing | nothing | yes |
 | Kept inputs (`KeyAndCapturedInputs::captured`) | what a keyed node's body last captured | nothing | nothing | yes |
 | Handed (`Trial::handed_candidates`) | the roots a later trial handed to an older one | nothing | nothing | yes |
 | Propagation window's writes (`PropagationWindow::writes`) | the writers and nodes a propagation window's batches wrote | nothing | nothing | yes |
