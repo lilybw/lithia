@@ -114,6 +114,10 @@ MCLastPriceBelow	31712	23	ci
 MCLastPriceLoop	362763	48	ci
 MCLastPriceLoop/14	30692	14	quick
 MCLastPriceRates	51508	22	ci
+MCLastRun	13033	18	quick
+MCLastRunDisposed	111727	25	ci
+MCLastRunMaker	29224	19	ci
+MCLastRunScoped	27941	20	ci
 MCLastScoped	29902	20	ci
 MCLastTriangle	121312	25	ci
 MCLateChild	13842	19	ci

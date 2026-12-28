@@ -865,10 +865,11 @@ MUTATIONS: list[SpecMutation] = [
     ),
     SpecMutation(
         "L42", "The last emission is the latest run's, not an overtaken one's", "Lifetimes.tla",
-        lines(r"    /\ overtaken' = overtaken \ {n}", r"    /\ UNCHANGED <<atwork, oneMore, emitted, unheard, closed, struck, replaced, blocking, stirred>>"),
+        lines(r"    /\ overtaken' = overtaken \ {n}",
+              r"    /\ UNCHANGED <<atwork, oneMore, emitted, unheard, closed, struck, replaced, blocking, stirred, rvars>>"),
         lines(r"    /\ overtaken' = overtaken \ {n}",
               r"    /\ emitted' = IF n \in oneMore THEN [emitted EXCEPT ![n] = @ + 1] ELSE emitted",
-              r"    /\ UNCHANGED <<atwork, oneMore, unheard, closed, struck, replaced, blocking, stirred>>"),
+              r"    /\ UNCHANGED <<atwork, oneMore, unheard, closed, struck, replaced, blocking, stirred, rvars>>"),
         "MCLastChain", "LastChangeSeen",
     ),
     SpecMutation(
@@ -1065,13 +1066,48 @@ MUTATIONS: list[SpecMutation] = [
     ),
     SpecMutation(
         "L79", "Work that arrives at a claimed node does not stop the trial", "Lifetimes.tla",
-        "    /\\ IF Declines(a[2]) THEN UNCHANGED <<atwork, ovars>> ELSE TakesChange(a[2])\n    /\\ LifetimesStay",
-        "    /\\ IF Declines(a[2]) THEN UNCHANGED <<atwork, ovars>> ELSE TakesChange(a[2])\n"
+        "    /\\ IF Declines(a[2]) THEN UNCHANGED <<atwork, ovars, rvars>> ELSE TakesChange(a[2])\n    /\\ LifetimesStay",
+        "    /\\ IF Declines(a[2]) THEN UNCHANGED <<atwork, ovars, rvars>> ELSE TakesChange(a[2])\n"
         "    /\\ fl' = IF mark[a[2]] # None THEN [fl EXCEPT ![mark[a[2]]] = @ \\cup {a[2]}] ELSE fl\n"
         "    /\\ UNCHANGED <<made, live, hold, leased, ended, anchors, support, heldBy, gen, hover, reg, scoped, bodies,\n"
         "                   creating, ghost, disposing, late, budget, rising, swept, cnt, supd, wa, wb, todo, xing, cand, tr,\n"
-        "                   mark, lend, onto, rs, inflt, rvars>>",
+        "                   mark, lend, onto, rs, inflt>>",
         "MCLastForever", "UnreachedIsCulled",
+    ),
+    SpecMutation(
+        "L80", "A due run is declined for what was asked, not because nothing reaches the node yet", "Lifetimes.tla",
+        r"(n \in AskedToGo /\ (~Want(n) \/ LetGoOf(n, support)))", r"LetGoOf(n, support)",
+        "MCLastRunMaker", "DeclineOnlyWhereAsked",
+    ),
+    SpecMutation(
+        "L81", "A replaced node that only a task keeps starts no run", "Lifetimes.tla",
+        r"(n \in AskedToGo /\ (~Want(n) \/ LetGoOf(n, support)))", r"(n \in AskedToGo /\ ~Want(n))",
+        "MCLastRunMaker", "CancelledStartsNoRun",
+    ),
+    SpecMutation(
+        "L82", "A scoped node without a handle starts no run, though a reader holds it", "Lifetimes.tla",
+        r"(n \in AskedToGo /\ (~Want(n) \/ LetGoOf(n, support)))", r"(n \in AskedToGo /\ LetGoOf(n, support))",
+        "MCLastRunScoped", "CancelledStartsNoRun",
+    ),
+    SpecMutation(
+        "L83", "A node disposed of starts no run", "Lifetimes.tla",
+        r"DeclinesRun(n) == n \in ghost \/ ", r"DeclinesRun(n) == ",
+        "MCLastRunDisposed", "CancelledStartsNoRun",
+    ),
+    SpecMutation(
+        "L84", "The limit of a run that is due begins as it starts", "Lifetimes.tla",
+        "/\\ Idle(t)\n    /\\ n \\notin due", "/\\ Idle(t)",
+        "MCLastRun", "LastRunStarts",
+    ),
+    SpecMutation(
+        "L85", "A node's work is not over while its run is due", "Lifetimes.tla",
+        r"/\ n \notin oneMore \cup due /\ (OneMore", r"/\ n \notin oneMore /\ (OneMore",
+        "MCLastRun", "DueIsAtWork",
+    ),
+    SpecMutation(
+        "L86", "A run that has not started emits nothing", "Lifetimes.tla",
+        r"/\ n \in atwork \ due /\ Visible(n)", r"/\ n \in atwork /\ Visible(n)",
+        "MCLastRun", "DueIsAtWork",
     ),
     # AsyncBlock: what replaces, starts and stops one block (spec 7.3 items 4 and 5, 7.4, 8).
     SpecMutation(

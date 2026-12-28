@@ -116,7 +116,8 @@ VARIABLES
     \* With Runs:
     running,    \* the node whose run's task, on this thread, holds a strong reference to it, or None
     owing,      \* nodes that declined a run and owe it (RunSchedule::owes_a_run)
-    due,        \* nodes whose owed run a settling took, delivered and not started yet
+    due,        \* nodes whose owed run a settling took, delivered and not started yet; with OneMore, nodes whose run
+                \* for the latest change has not started yet
     \* With AtWork:
     atwork,     \* nodes at work: a run due or under way, a load awaited, or a written value not delivered yet
     arriving,   \* deliveries under way, as <<emitter, child>>: the child has yet to be told, under its lock
@@ -710,7 +711,8 @@ Dec(t, n, an, ex) ==
     /\ cand' = [cand EXCEPT ![t] = IF cnt[n] > 1 /\ IsCand(n, an, supd) THEN @ \cup {n} ELSE @]
 
 \* Where work is modelled, a body does something only while its node is at work, and nothing after its last emission.
-BodyRuns(n) == n \in AtWork => n \in atwork /\ ~(n \in oneMore /\ emitted[n] > 0)
+\* With Runs too, a body whose run is due does nothing before the run starts, but for an older run still under way.
+BodyRuns(n) == n \in AtWork => n \in atwork /\ (n \in due => n \in overtaken) /\ ~(n \in oneMore /\ emitted[n] > 0)
 \* What a creator that is gone leaves behind is settled once, as nodes like any other: <<m, 0>> for each.
 SettleLeft(S) == IF OneMore THEN {<<m, 0>> : m \in S} ELSE {}
 
@@ -1178,7 +1180,7 @@ TrialCarried(t) ==
 \* The run starts, and serves one the node owed, unless the node is a ghost or was let go of, which only a task keeps
 \* alive then: such a node owes the run.
 StartRun(t, n) ==
-    /\ n \in Runs /\ running[t] = None /\ Visible(n)
+    /\ ~OneMore /\ n \in Runs /\ running[t] = None /\ Visible(n)
     /\ running' = [running EXCEPT ![t] = n]
     /\ owing' = IF n \in ghost THEN owing ELSE IF LetGoOf(n, support) THEN owing \cup {n} ELSE owing \ {n}
     /\ due' = due \ {n}
@@ -1191,10 +1193,30 @@ OwedRunStart(t, n) == n \in due /\ StartRun(t, n) /\ UNCHANGED budget
 
 \* The task drops its reference, once its run has ended or suspended, or was declined.
 RunTaskEnd(t) ==
-    /\ running[t] # None
+    /\ running[t] # None /\ (OneMore => running[t] \notin due)
     /\ running' = [running EXCEPT ![t] = None]
     /\ UNCHANGED <<made, live, hold, leased, ended, anchors, support, heldBy, gen, hover, reg, scoped, bodies,
                    creating, ghost, disposing, late, budget, rising, swept, cvars, owing, due>>
+
+\* With OneMore no node owes a run. A task takes a reference to a node with a run due, off its lock; then, under it, the
+\* run starts, unless the node is a ghost, or was asked to go and nothing but the task keeps it: its work is cancelled.
+\* That nothing reaches a node is not enough: what a creator that ended leaves behind is held by nothing until it is settled.
+RunTaken(t, n) ==
+    /\ OneMore /\ n \in due /\ running[t] = None /\ Visible(n)
+    /\ running' = [running EXCEPT ![t] = n]
+    /\ UNCHANGED <<made, live, hold, leased, ended, anchors, support, heldBy, gen, hover, reg, scoped, bodies,
+                   creating, ghost, disposing, late, budget, rising, swept, cvars, owing, due, wvars>>
+DeclinesRun(n) == n \in ghost \/ (n \in AskedToGo /\ (~Want(n) \/ LetGoOf(n, support)))
+RunStarts(t) ==
+    /\ OneMore /\ running[t] \in due
+    /\ \E n \in {running[t]} :
+       /\ due' = due \ {n}
+       /\ IF DeclinesRun(n)
+          THEN atwork' = atwork \ {n} /\ unheard' = unheard \ {n} /\ overtaken' = overtaken \ {n}
+          ELSE atwork' = atwork \cup {n} /\ unheard' = unheard \cup {n} /\ UNCHANGED overtaken
+    /\ UNCHANGED <<made, live, hold, leased, ended, anchors, support, heldBy, gen, hover, reg, scoped, bodies,
+                   creating, ghost, disposing, late, budget, rising, swept, cvars, running, owing,
+                   arriving, oneMore, emitted, closed, struck, replaced, blocking, stirred>>
 
 -----------------------------------------------------------------------------
 (* Work. A node is at work from the lock section that makes it so, before any task takes it up: a write or a  *)
@@ -1206,17 +1228,19 @@ RunTaskEnd(t) ==
 \* FALSE: Budget then bounds the rest.
 WorkIsBounded == TRUE
 StepOfWork(t) == (IF WorkIsBounded THEN Outside(t) ELSE Idle(t) /\ UNCHANGED budget) /\ UNCHANGED <<made, live, hold, leased, ended, anchors, support, heldBy, gen, hover, reg,
-                                          scoped, bodies, creating, ghost, disposing, late, rising, swept, cvars, rvars>>
+                                          scoped, bodies, creating, ghost, disposing, late, rising, swept, cvars>>
 
 \* What the lifetimes' variables keep in a step of work.
 LifetimesStay == UNCHANGED <<made, live, hold, leased, ended, anchors, support, heldBy, gen, hover, reg, scoped, bodies,
-                             creating, ghost, disposing, late, budget, rising, swept, cvars, rvars>>
+                             creating, ghost, disposing, late, budget, rising, swept, cvars>>
 
 \* A change that n takes: a run of it, or a source's value, is due. One that finds a run under way overtakes that run.
 TakesChange(n) ==
     /\ atwork' = atwork \cup {n}
+    /\ due' = IF OneMore /\ n \in Runs THEN due \cup {n} ELSE due
+    /\ UNCHANGED <<running, owing>>
     /\ IF OneMore THEN /\ unheard' = unheard \cup {n}
-                       /\ overtaken' = IF n \in atwork \cap Body THEN overtaken \cup {n} ELSE overtaken
+                       /\ overtaken' = IF n \in (atwork \cap Body) \ due THEN overtaken \cup {n} ELSE overtaken
                        \* Read under n's lock, which a trial's claim takes too: the trial learns of the work.
                        /\ stirred' = IF mark[n] # None THEN stirred \cup {n} ELSE stirred
                        /\ UNCHANGED <<oneMore, emitted, closed, struck, replaced, blocking>>
@@ -1245,13 +1269,13 @@ Delivers(n) == arriving' = arriving \cup DeliveriesOf(n)
 \* and a node on its last emission has only that one.
 Emit(t, n) ==
     /\ StepOfWork(t)
-    /\ n \in atwork /\ Visible(n) /\ ~Delivering(n)
+    /\ n \in atwork \ due /\ Visible(n) /\ ~Delivering(n)
     /\ OneMore => n \in Body
     /\ n \in oneMore => emitted[n] = 0
     /\ Delivers(n)
     /\ emitted' = IF n \in oneMore THEN [emitted EXCEPT ![n] = @ + 1] ELSE emitted
     /\ unheard' = unheard \ {n}
-    /\ UNCHANGED <<atwork, oneMore, overtaken, closed, struck, replaced, blocking, stirred>>
+    /\ UNCHANGED <<atwork, oneMore, overtaken, closed, struck, replaced, blocking, stirred, rvars>>
 
 \* A value of a run that a change overtook: it is delivered, and is not the last one of a node with one more.
 EmitOvertaken(t, n) ==
@@ -1260,7 +1284,7 @@ EmitOvertaken(t, n) ==
     /\ n \in oneMore => emitted[n] = 0
     /\ Delivers(n)
     /\ overtaken' = overtaken \ {n}
-    /\ UNCHANGED <<atwork, oneMore, emitted, unheard, closed, struck, replaced, blocking, stirred>>
+    /\ UNCHANGED <<atwork, oneMore, emitted, unheard, closed, struck, replaced, blocking, stirred, rvars>>
 
 \* With OneMore: a source's written value is delivered, once.
 SourceDelivers(n) ==
@@ -1268,7 +1292,7 @@ SourceDelivers(n) ==
     /\ Delivers(n)
     /\ unheard' = unheard \ {n}
     /\ LifetimesStay
-    /\ UNCHANGED <<atwork, oneMore, emitted, overtaken, closed, struck, replaced, blocking, stirred>>
+    /\ UNCHANGED <<atwork, oneMore, emitted, overtaken, closed, struck, replaced, blocking, stirred, rvars>>
 
 \* What declines a change: a disposed or ended node, one asked to go that nothing reaches, and one that was let go of
 \* below a scoped node though a parent of it lives.
@@ -1277,18 +1301,18 @@ Declines(c) == c \in ghost \/ (OneMore /\ c \in AskedToGo \cup blocking /\ ~Want
 WorkArrives(a) ==
     /\ a \in arriving
     /\ arriving' = arriving \ {a}
-    /\ IF Declines(a[2]) THEN UNCHANGED <<atwork, ovars>> ELSE TakesChange(a[2])
+    /\ IF Declines(a[2]) THEN UNCHANGED <<atwork, ovars, rvars>> ELSE TakesChange(a[2])
     /\ LifetimesStay
 
 \* The run, its last load or the batch is done, its last value delivered.
 WorkEnds(n) ==
     /\ n \in atwork /\ ~\E a \in arriving : a[1] = n
     /\ atwork' = atwork \ {n}
-    /\ n \notin oneMore /\ (OneMore /\ n \notin Body => n \notin unheard)
+    /\ n \notin oneMore \cup due /\ (OneMore /\ n \notin Body => n \notin unheard)
     /\ unheard' = unheard \ {n}
     /\ overtaken' = overtaken \ {n}
     /\ LifetimesStay
-    /\ UNCHANGED <<arriving, oneMore, emitted, closed, struck, replaced, blocking, stirred>>
+    /\ UNCHANGED <<arriving, oneMore, emitted, closed, struck, replaced, blocking, stirred, rvars>>
 
 \* A node on its last chance ends: its body is dropped, and it lets go of what it reaches, as a ghost does. What it made
 \* is left behind; what it held over for its run is replaced.
@@ -1312,12 +1336,14 @@ EndsByEmission(t, n) ==
     /\ EndForGood(t, n) /\ UNCHANGED struck
 \* Its run ends without a value, or a source's last write is delivered.
 EndsWithItsWork(t, n) ==
-    /\ n \in oneMore \cap atwork /\ emitted[n] = 0 /\ ~Delivering(n) /\ Idle(t)
+    /\ n \in oneMore \cap atwork /\ n \notin due /\ emitted[n] = 0 /\ ~Delivering(n) /\ Idle(t)
     /\ n \notin Body => n \notin unheard
     /\ EndForGood(t, n) /\ UNCHANGED struck
-\* Ten seconds: the limit may strike at any moment before the last emission. A write under way is not a run.
+\* Ten seconds: the limit may strike at any moment before the last emission. A write under way is not a run. The ten
+\* seconds of a run that is due begin as it starts.
 LimitStrikes(t, n) ==
     /\ n \in oneMore \cap atwork \cap Body /\ emitted[n] = 0 /\ ~Delivering(n) /\ Idle(t)
+    /\ n \notin due
     /\ EndForGood(t, n)
     /\ struck' = struck \cup {n}
 
@@ -1340,6 +1366,9 @@ WorkFollows ==
                                                             /\ heldBy[n] \in live' \ ghost'}
                  /\ stirred' = {n \in stirred \cup atwork : mark'[n] # None /\ (n \in stirred \/ mark[n] = None)}
                  /\ UNCHANGED <<emitted, closed, struck>>
+\* What such a step does to runs. A run stays due as its node ends or is let go of: a task finds that as it takes it up.
+RunsFollow == IF OneMore THEN due' = (due \cup (FirstRuns \cap Runs)) \cap live' /\ UNCHANGED <<running, owing>>
+              ELSE UNCHANGED rvars
 \* What settling n, read under its lock, does to work: it keeps a node at work that nothing reaches, for one more emission,
 \* lifts that from a node a rise reaches again (d = 1), and cancels the work of a node it lets go of.
 WorkSettled(n, d) ==
@@ -1465,16 +1494,18 @@ LastChances ==
           EndsByEmission(t, n) \/ LimitStrikes(t, n) \/ (n \notin Body /\ EndsWithItsWork(t, n))
 
 Internal ==
-    \/ (IF Counted THEN CountedInternal ELSE SweptInternal /\ UNCHANGED cvars) /\ UNCHANGED rvars /\ WorkFollows
+    \/ (IF Counted THEN CountedInternal ELSE SweptInternal /\ UNCHANGED cvars) /\ RunsFollow /\ WorkFollows
     \/ Counted /\ Settling /\ UNCHANGED running
     \/ (\E t \in Thread : RunTaskEnd(t) \/ \E n \in Runs : OwedRunStart(t, n)) /\ UNCHANGED wvars
+    \/ \E t \in Thread : RunStarts(t) \/ \E n \in due : RunTaken(t, n)
     \/ \E a \in arriving : WorkArrives(a)
     \/ LastChances
 Next ==
-    \/ (IF Counted THEN CountedNext ELSE SweptNext /\ UNCHANGED cvars) /\ UNCHANGED rvars /\ WorkFollows
+    \/ (IF Counted THEN CountedNext ELSE SweptNext /\ UNCHANGED cvars) /\ RunsFollow /\ WorkFollows
     \/ Counted /\ Settling /\ UNCHANGED running
     \/ (\E t \in Thread : RunTaskEnd(t) \/ \E n \in Runs : WrittenRunStart(t, n) \/ OwedRunStart(t, n))
        /\ UNCHANGED wvars
+    \/ \E t \in Thread : RunStarts(t) \/ \E n \in due : RunTaken(t, n)
     \/ \E t \in Thread, n \in AtWork :
           \/ WorkFromHandle(t, n) \/ Emit(t, n) \/ EmitOvertaken(t, n) \/ EndsWithItsWork(t, n)
           \/ \E w \in Body : WorkFromBody(t, w, n)
@@ -1489,7 +1520,7 @@ Unfair == Init /\ [][Next]_vars
 \* With OneMore and WorkIsBounded FALSE: bodies go on as they please, or hang, and none of it is fair. What lithia does is,
 \* step by step, so that a body's work can't pass for progress: each thread's operation goes on, what is under way
 \* arrives, and the limit strikes a node that stays on its last emission.
-ThreadGoesOn(t) == \/ CountedInternalBy(t) /\ UNCHANGED rvars /\ WorkFollows
+ThreadGoesOn(t) == \/ CountedInternalBy(t) /\ RunsFollow /\ WorkFollows
                    \/ SettlingBy(t) /\ UNCHANGED running
                    \/ \E n \in Node : TrialKeeps(t, n)
 SourceGoesOn(n) == \/ SourceDelivers(n) \/ (n \notin Body /\ WorkEnds(n))
@@ -1571,6 +1602,27 @@ DeclineSound == [][owing' # owing => LET TS == TrueSup IN owing' \ owing \subset
 
 \* With Runs: once lithia has nothing left to do, no node that something reaches owes a run.
 OwedRunComes == Quiescent => \A n \in (owing \cap live) \ ghost : LetGoOf(n, support)
+
+\* With OneMore: a node declines a change that reaches it, or, with Runs, a due run that a task takes up, only if it was
+\* asked to go, itself scoped or replaced by its creator's next run, or was let go of below a scoped one; or as a ghost.
+\* It does so only with no handle on it, nor on what reaches it where that would keep it.
+Declined == {n \in ((due \ due') \cup {a[2] : a \in arriving \ arriving'}) \cap live' : n \notin atwork'}
+DeclineOnlyWhereAsked ==
+    [][Declined # {} => LET TS == TrueSup IN
+         \A n \in Declined \ ghost : Total(hold, n) = 0 /\ n \in replaced \cup ((scoped \cup blocking) \ TS)]_vars
+\* No run starts once its work was cancelled: at a scoped node without a handle, at a replaced one that no handle, reader
+\* or capture holds, or at a node let go of with its run due.
+CancelledStartsNoRun ==
+    [][\A n \in (due \ due') \cap atwork' :
+         /\ n \in atwork \/ Want(n)
+         /\ n \in scoped => anchors[n] # 0
+         /\ n \in replaced => ~LetGoOf(n, support)]_vars
+
+\* A due run is there for a change that nothing has served yet, and its node is at work until it starts, unless its work
+\* was cancelled as it was asked to go.
+DueIsAtWork == \A n \in due \ ghost : n \in atwork \cap unheard \/ n \in AskedToGo
+\* A node ends with its last run not started only if a change came after its last emission.
+LastRunStarts == [][\A n \in (closed' \ closed) \cap due : emitted[n] > 0]_vars
 
 \* With AtWork: work starts only at a node support reaches, by its count, unless it is scoped, below a scoped node, or let
 \* go of by its creator; or unless it comes from a node that was let go of while it was at work. So a node at work never
