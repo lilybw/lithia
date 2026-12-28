@@ -705,16 +705,18 @@ Delta(S, d) == [m \in Node |-> IF m \in S THEN d ELSE 0]
 
 \* An atomic change of each count m by k[m] on thread t, and what it leaves: a crossing for a count that
 \* falls to zero or an increment that finds its node behind, a candidate, or a flag on a claimed node.
-\* sp: the supported nodes after the step; xr and xa: crossings the step takes off t's list and adds to it.
+\* sp: the supported nodes after the step; xr and xa: crossings the step takes off t's list and adds to it; rise: 1 if an
+\* increment's crossing is a rise's, 0 if it only brings the node in line.
 \* A scoped node's count is its anchor alone.
-ApplyKX(t, k, sp, xr, xa) ==
+ApplyRise(t, k, sp, xr, xa, rise) ==
     \E up \in {{m \in Node : k[m] > 0 /\ m \notin scoped}}, dn \in {{m \in Node : k[m] < 0 /\ m \notin scoped}} :
     /\ cnt' = [m \in Node |-> IF m \in up \cup dn THEN cnt[m] + k[m] ELSE cnt[m]]
     /\ fl' = [fl EXCEPT ![t] = @ \cup {m \in up : mark[m] # None}]
-    /\ xing' = [xing EXCEPT ![t] = (@ \ xr) \cup xa \cup {<<m, 1>> : m \in {u \in up : mark[u] = None /\ Behind(u)}}
+    /\ xing' = [xing EXCEPT ![t] = (@ \ xr) \cup xa \cup {<<m, rise>> : m \in {u \in up : mark[u] = None /\ Behind(u)}}
                                         \cup {<<m, -1>> : m \in {u \in dn : cnt[u] + k[u] = 0}}]
     /\ cand' = [cand EXCEPT ![t] = @ \cup {m \in dn : cnt[m] + k[m] > 0 /\ IsCand(m, anchors, sp)}]
 
+ApplyKX(t, k, sp, xr, xa) == ApplyRise(t, k, sp, xr, xa, 1)
 ApplyK(t, k, sp, xr) == ApplyKX(t, k, sp, xr, {})
 
 \* H1: a crossing makes the changes it gathers, d on each node of S, before it releases its node's lock,
@@ -741,9 +743,11 @@ MarkIf(n, S) == IF \E u \in S \ scoped : u \notin supd \/ u \in oneMore \/ (OneM
 Settled(m) == m \notin live \/ \A c \in OutE(m) : ~Lagging(c) /\ c \notin inflt
 \* A node a trial has claimed is the trial's: the trial carries out what reaches it.
 Helpable(m) == Lagging(m) /\ mark[m] = None /\ Visible(m)
+\* With OneMore: one it has claimed whose last emission a rise is to lift. The rise leaves a flag, and waits for the trial.
+Flaggable(m) == OneMore /\ m \in oneMore /\ Lagging(m) /\ mark[m] # None /\ Visible(m)
 \* A rise not done and not waiting onto another, or a lease's end, and whether it has finished below.
 RiseOp(t) == (rising[t] # None /\ t \notin onto) \/ lend = t
-Finished(t) == ~\E m \in Below(rs[t]) : Helpable(m)
+Finished(t) == ~\E m \in Below(rs[t]) : Helpable(m) \/ Flaggable(m)
 
 \* An atomic decrement of n's count on thread t, then a crossing to zero or a candidate; ex: crossings
 \* the same step adds.
@@ -1054,7 +1058,10 @@ CSync(t, x) ==
          [] SyncUp(n, x[2]) ->
               /\ supd' = supd \cup {n}
               /\ support' = IF HeldAtWork(n) THEN support \cup {n} ELSE support
-              /\ Gathered(t, OutE(n), 1, supd \cup {n}, {x})
+              \* A settling that finds its node behind, without being a rise's, makes no rise below it: it may come once the
+              \* handle that made the count is dropped again. A rise under way finds what is behind below on its own walk.
+              /\ ApplyRise(t, Delta(OutE(n), 1), supd \cup {n}, {x}, {}, IF OneMore /\ x[2] # 1 THEN 0 ELSE 1)
+              /\ UNCHANGED todo
               /\ inflt' = MarkIf(n, OutE(n))
          [] SyncDown(n, x[2]) ->
               /\ supd' = supd \ {n}
@@ -1062,16 +1069,14 @@ CSync(t, x) ==
               /\ ApplyKX(t, Delta(OutE(n), -1), supd \ {n}, {x}, BlockBelow(n, supd \ {n}) \cup NoMoreFrom({n})) /\ UNCHANGED todo
               /\ UNCHANGED inflt
          [] OneMore /\ n \in supd /\ Keep(n) ->
-              \* A rise that finds a node with one more emission goes on to the ones below it. It may come late, once the
-              \* handle that made it is gone again: a node on a loop that loses its last emission is a candidate.
+              \* A rise that finds a node with one more emission goes on to the ones below it.
               /\ \E below \in {IF x[2] = 1 /\ n \in oneMore /\ Want(n) THEN OutE(n) \cap oneMore ELSE {}} :
                  /\ xing' = [xing EXCEPT ![t] = (@ \ {x}) \cup {<<m, 1>> : m \in {u \in below : mark[u] = None}}
                                         \cup (IF x[2] = 1 /\ n \in oneMore /\ ~CannotChange(n) THEN NoMoreFrom({n}) ELSE {})]
                  /\ fl' = [fl EXCEPT ![t] = @ \cup {m \in below : mark[m] # None}]
                  /\ inflt' = IF x[2] = 1 /\ n \in oneMore /\ Want(n) THEN MarkIf(n, OutE(n)) ELSE inflt
               /\ support' = IF HeldAtWork(n) THEN support \cup {n} ELSE support
-              /\ cand' = IF x[2] = 1 /\ n \in oneMore /\ Want(n) /\ IsCand(n, anchors, supd) THEN [cand EXCEPT ![t] = @ \cup {n}] ELSE cand
-              /\ UNCHANGED <<supd, cnt, todo>>
+              /\ UNCHANGED <<supd, cnt, cand, todo>>
          [] OTHER ->
               /\ xing' = [xing EXCEPT ![t] = @ \ {x}]
               /\ UNCHANGED <<supd, support, cnt, fl, cand, todo, inflt>>
@@ -1097,6 +1102,13 @@ RiseHelp(t, m) ==
     /\ RiseOp(t) /\ CreationDone(t) /\ RiseDone(t)
     /\ m \in Below(rs[t]) /\ Helpable(m)
     /\ RaiseLagging(t, m)
+RiseFlags(t, m) ==
+    /\ RiseOp(t) /\ CreationDone(t) /\ RiseDone(t)
+    /\ m \in Below(rs[t]) /\ Flaggable(m)
+    /\ fl' = [fl EXCEPT ![t] = @ \cup {m}]
+    /\ UNCHANGED <<made, live, hold, leased, ended, anchors, support, heldBy, gen, hover, reg, scoped, bodies,
+                   creating, ghost, disposing, late, budget, rising, swept, cnt, supd, wa, wb, todo, xing, cand, tr,
+                   mark, lend, onto, rs, inflt>>
 
 \* Any thread may lift a mark once nothing below it lags or is marked: the crossing that set it, at the
 \* end of its cascade, or a thread that lifted a mark on a node it reaches.
@@ -1540,6 +1552,7 @@ CountedInternalBy(t) ==
     \/ CLeaseDone(t)
     \/ TrialStart(t) \/ TrialDecide(t) \/ TrialEnd(t) \/ TrialCarried(t)
     \/ \E n \in Node : CFree(t, n) \/ CDec(t, n) \/ CInc(t, n) \/ TrialClaim(t, n) \/ TrialLetGo(t, n)
+                     \/ RiseFlags(t, n)
 CountedInternal ==
     \/ \E t \in Thread : CountedInternalBy(t)
     \/ \E w \in Node : BodyDrop(w) /\ UNCHANGED cvars

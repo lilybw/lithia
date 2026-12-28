@@ -1235,9 +1235,11 @@ work in the second only, the first is let go of at once. For that
 - a node with one more emission lags once a handle, or a supported node without one, reaches it. A cascade marks the node
   above it as it does above any lagging node, and every rise walks on through it. An increment of such a node is a rise,
   though its count is not zero, and a trial that carries out an increment lifts what it gave;
-- a rise may come late, after the handle that made it is dropped again: one thread carries out a crossing for another,
-  whose rise is done before the first goes on. It would lift the last emission of a loop that nothing reaches any more,
-  so a node of a loop that loses its last emission to a rise is a candidate for a trial;
+- only a rise lifts it. A settling that isn't one may find its node behind and bring it back, but what it increments in
+  turn is told of no rise: it may come once the handle that made the count is dropped again, and would lift the last
+  emission of a loop that nothing reaches any more. A rise under way finds those nodes on its own walk, and where a trial
+  has claimed one of them it leaves a flag there and waits, as an increment does: its handle isn't the caller's before
+  the last emission is lifted;
 - a flag need not stop a trial that gives nodes one more emission: the rise that left it waits for the trial anyway.
 
 Some nodes are asked to go, and have no last emission: what a creator's next run replaced, and a scoped node with a body
