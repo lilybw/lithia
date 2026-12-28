@@ -865,10 +865,10 @@ MUTATIONS: list[SpecMutation] = [
     ),
     SpecMutation(
         "L42", "The last emission is the latest run's, not an overtaken one's", "Lifetimes.tla",
-        lines(r"    /\ overtaken' = overtaken \ {n}", r"    /\ UNCHANGED <<atwork, oneMore, emitted, unheard, closed, struck, replaced>>"),
+        lines(r"    /\ overtaken' = overtaken \ {n}", r"    /\ UNCHANGED <<atwork, oneMore, emitted, unheard, closed, struck, replaced, stirred>>"),
         lines(r"    /\ overtaken' = overtaken \ {n}",
               r"    /\ emitted' = IF n \in oneMore THEN [emitted EXCEPT ![n] = @ + 1] ELSE emitted",
-              r"    /\ UNCHANGED <<atwork, oneMore, unheard, closed, struck, replaced>>"),
+              r"    /\ UNCHANGED <<atwork, oneMore, unheard, closed, struck, replaced, stirred>>"),
         "MCLastChain", "LastChangeSeen",
     ),
     SpecMutation(
@@ -884,22 +884,19 @@ MUTATIONS: list[SpecMutation] = [
         "MCLastChain", "AtMostOneMoreEmission",
     ),
     SpecMutation(
-        "L45", "A node reads its count under its lock before it ends", "Lifetimes.tla",
-        lines(r"    /\ n \in oneMore /\ emitted[n] > 0 /\ ~Delivering(n) /\ Idle(t)",
-              r"    /\ IF Want(n) THEN LiftOneMore(n) ELSE EndForGood(t, n) /\ UNCHANGED struck"),
-        lines(r"    /\ n \in oneMore /\ emitted[n] > 0 /\ ~Delivering(n) /\ Idle(t)",
-              r"    /\ EndForGood(t, n) /\ UNCHANGED struck"),
-        "MCLastChain", "EndsUnreached",
+        "L45", "A rise goes on through nodes with one more emission", "Lifetimes.tla",
+        r"IF x[2] = 1 /\ n \in oneMore /\ Want(n) THEN OutE(n) \cap oneMore ELSE {}", "{}",
+        "MCLastLoop", "EndsUnreached",
     ),
     SpecMutation(
-        "L46", "The limit reads the count under the node's lock too", "Lifetimes.tla",
-        lines(r"    /\ ~Want(n)", r"    /\ EndForGood(t, n)"), r"    /\ EndForGood(t, n)",
-        "MCLastChain", "EndsUnreached",
+        "L46", "An increment of a node with one more emission is a rise", "Lifetimes.tla",
+        r"Behind(n) == cnt[n] = 0 \/ n \notin supd \/ n \in oneMore", r"Behind(n) == cnt[n] = 0 \/ n \notin supd",
+        "MCLastLoopFed", "NotDueWhileFed",
     ),
     SpecMutation(
         "L47", "The limit does not strike a node that is delivering a value", "Lifetimes.tla",
-        r"    /\ n \in oneMore \cap Body /\ emitted[n] = 0 /\ ~Delivering(n) /\ Idle(t)",
-        r"    /\ n \in oneMore \cap Body /\ emitted[n] = 0 /\ Idle(t)",
+        r"    /\ n \in oneMore \cap atwork \cap Body /\ emitted[n] = 0 /\ ~Delivering(n) /\ Idle(t)",
+        r"    /\ n \in oneMore \cap atwork \cap Body /\ emitted[n] = 0 /\ Idle(t)",
         "MCLastChain", "OneEnds",
     ),
     SpecMutation(
@@ -921,9 +918,9 @@ MUTATIONS: list[SpecMutation] = [
     ),
     SpecMutation(
         "L50", "Support that comes back lifts the one more emission", "Lifetimes.tla",
-        r"oneMore' = IF kept THEN oneMore \cup {n} ELSE oneMore \ {n}",
-        r"oneMore' = IF kept THEN oneMore \cup {n} ELSE oneMore",
-        "MCLastChain", "NotDueWhileFed",
+        r"ELSE IF d = 1 \/ n \notin supd' THEN oneMore \ {n} ELSE oneMore",
+        r"ELSE IF n \notin supd' THEN oneMore \ {n} ELSE oneMore",
+        "MCLastChain", "Progress",
     ),
     SpecMutation(
         "L51", "A node made as its creator ends is held as any other", "Lifetimes.tla",
@@ -937,14 +934,54 @@ MUTATIONS: list[SpecMutation] = [
     ),
     SpecMutation(
         "L53", "The limit does not strike after the last emission", "Lifetimes.tla",
-        r"    /\ n \in oneMore \cap Body /\ emitted[n] = 0 /\ ~Delivering(n) /\ Idle(t)",
-        r"    /\ n \in oneMore \cap Body /\ ~Delivering(n) /\ Idle(t)",
+        r"    /\ n \in oneMore \cap atwork \cap Body /\ emitted[n] = 0 /\ ~Delivering(n) /\ Idle(t)",
+        r"    /\ n \in oneMore \cap atwork \cap Body /\ ~Delivering(n) /\ Idle(t)",
         "MCLastChain", "OneEnds",
     ),
     SpecMutation(
         "L54", "What an ended creator held over for its run is replaced", "Lifetimes.tla",
         r"    /\ replaced' = replaced \cup hover[n]", r"    /\ replaced' = replaced",
         "MCLastKeyed", "HeldOverIsReplaced",
+    ),
+    SpecMutation(
+        "L55", "A trial lets go of no loop with a node at work", "Lifetimes.tla",
+        r'IF OneMore /\ L \cap stirred # {} THEN "keep" ELSE "go"', '"go"',
+        "MCLastLoop", "WorkIsHeld",
+    ),
+    SpecMutation(
+        "L56", "A trial learns of work that arrives at a node it has claimed", "Lifetimes.tla",
+        r"stirred' = IF mark[n] # None THEN stirred \cup {n} ELSE stirred", "stirred' = stirred",
+        "MCLastLoop", "WorkIsHeld",
+    ),
+    SpecMutation(
+        "L57", "A trial reads a node's work as it claims it", "Lifetimes.tla",
+        r"stirred' = {n \in stirred \cup atwork :", r"stirred' = {n \in stirred :",
+        "MCLastLoop", "WorkIsHeld",
+    ),
+    SpecMutation(
+        "L58", "A loop whose work ended as a trial gave it one more emission is tried again", "Lifetimes.tla",
+        r'AllAtRest(t) == tr[t].ph = "keep" /\ stirred \cap oneMore \cap tr[t].W = {}', "AllAtRest(t) == FALSE",
+        "MCLastLoop", "NoLeak",
+    ),
+    SpecMutation(
+        "L59", "A loop's nodes at rest have one more emission too", "Lifetimes.tla",
+        r"oneMore' = IF n \in supd THEN", r"oneMore' = IF n \in supd \cap atwork THEN",
+        "MCLastLoop", "NotDueWhileFed",
+    ),
+    SpecMutation(
+        "L60", "A trial that carries out an increment lifts the one more emission", "Lifetimes.tla",
+        "{<<m, IF OneMore THEN 1 ELSE 0>> : m", "{<<m, 0>> : m",
+        "MCLastLoopFed", "EndsUnreached",
+    ),
+    SpecMutation(
+        "L61", "A node with one more emission below one that has none lags, and a rise helps it", "Lifetimes.tla",
+        r"\/ m \in oneMore /\ (anchors[m] > 0 \/ InE(m) \cap (supd \ oneMore) # {})", r"\/ FALSE",
+        "MCLastTriangle", "EndsUnreached",
+    ),
+    SpecMutation(
+        "L62", "A cascade marks a node above one with one more emission", "Lifetimes.tla",
+        r"u \notin supd \/ u \in oneMore THEN", r"u \notin supd THEN",
+        "MCLastTriangle", "EndsUnreached",
     ),
     # AsyncBlock: what replaces, starts and stops one block (spec 7.3 items 4 and 5, 7.4, 8).
     SpecMutation(
