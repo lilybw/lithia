@@ -776,7 +776,7 @@ MUTATIONS: list[SpecMutation] = [
     ),
     SpecMutation(
         "L27", "A trial reads the counts again before letting go", "Lifetimes.tla",
-        r"\E D \in {{n \in W : cnt[n] # tr[t].rd[n] \/ n \in closed}} :", r"\E D \in {{n \in W : n \in closed}} :",
+        r"\E D \in {{n \in W : cnt[n] # tr[t].rd[n]}} :", r"\E D \in {{}} :",
         "MCTrialRise", "-",
         caught=False, reason="redundant: the first read follows the claim, so an increment after it finds the mark and leaves a flag, which stops the let-go",
     ),
@@ -990,8 +990,8 @@ MUTATIONS: list[SpecMutation] = [
         "MCLastLoopsInARow", "NoLeak",
     ),
     SpecMutation(
-        "L64", "A trial keeps what a node that has ended since reached", "Lifetimes.tla",
-        r"cnt[n] # tr[t].rd[n] \/ n \in closed", r"cnt[n] # tr[t].rd[n]",
+        "L64", "A trial walks again where an edge it counted is gone", "Lifetimes.tla",
+        r"\E again \in {OneMore /\ \E n", r"\E again \in {FALSE /\ \E n",
         "MCLastLoopFed", "EndsUnreached",
     ),
     SpecMutation(
@@ -1021,12 +1021,12 @@ MUTATIONS: list[SpecMutation] = [
     ),
     SpecMutation(
         "L70", "A node below a scoped one blocks what reads it only once it is let go of", "Lifetimes.tla",
-        r"ELSE IF OneMore THEN {n \in Node", r"ELSE IF FALSE THEN {n \in Node",
+        "ELSE IF OneMore\n         THEN \\* A parent", "ELSE IF FALSE\n         THEN \\* A parent",
         "MCLastPrice", "LetGoSound",
     ),
     SpecMutation(
         "L71", "A scoped node's readers have its last value before they are blocked", "Lifetimes.tla",
-        r"/\ OneMore /\ n \in scoped => ~Delivering(n)", r"/\ TRUE",
+        r"anchors[n] # 0 \/ (OneMore /\ Delivering(n)) ELSE", "anchors[n] # 0 ELSE",
         "MCLastScoped", "LastChangeSeen",
     ),
     SpecMutation(
@@ -1046,7 +1046,7 @@ MUTATIONS: list[SpecMutation] = [
     ),
     SpecMutation(
         "L75", "A node let go of below a scoped one declines what a parent that lives gives it", "Lifetimes.tla",
-        r"c \in AskedToGo \cup blocking /\ ~Want(c)", r"c \in AskedToGo /\ ~Want(c)",
+        r"(c \in replaced \cup blocking /\ ~Want(c))", r"(c \in replaced /\ ~Want(c))",
         "MCLastPriceRates", "WorkOnlyWhereSupported",
     ),
     SpecMutation(
@@ -1067,32 +1067,34 @@ MUTATIONS: list[SpecMutation] = [
     ),
     SpecMutation(
         "L79", "Work that arrives at a claimed node does not stop the trial", "Lifetimes.tla",
-        "    /\\ IF Declines(a[2]) THEN UNCHANGED <<atwork, ovars, rvars>> ELSE TakesChange(a[2])\n    /\\ LifetimesStay",
-        "    /\\ IF Declines(a[2]) THEN UNCHANGED <<atwork, ovars, rvars>> ELSE TakesChange(a[2])\n"
-        "    /\\ fl' = IF mark[a[2]] # None THEN [fl EXCEPT ![mark[a[2]]] = @ \\cup {a[2]}] ELSE fl\n"
-        "    /\\ UNCHANGED <<made, live, hold, leased, ended, anchors, support, heldBy, gen, hover, reg, scoped, bodies,\n"
-        "                   creating, ghost, disposing, late, budget, rising, swept, cnt, supd, wa, wb, todo, xing, cand, tr,\n"
-        "                   mark, lend, onto, rs, inflt>>",
+        "onto, rs, inflt>>\n       ELSE LifetimesStay",
+        "onto, rs, inflt>>\n"
+        "       ELSE /\\ fl' = IF mark[a[2]] # None THEN [fl EXCEPT ![mark[a[2]]] = @ \\cup {a[2]}] ELSE fl\n"
+        "            /\\ UNCHANGED <<made, live, hold, leased, ended, anchors, support, heldBy, gen, hover, reg, scoped, bodies,\n"
+        "                           creating, ghost, disposing, late, budget, rising, swept, cnt, supd, wa, wb, todo, xing,\n"
+        "                           cand, tr, mark, lend, onto, rs, inflt>>",
         "MCLastForever", "UnreachedIsCulled",
     ),
     SpecMutation(
         "L80", "A due run is declined for what was asked, not because nothing reaches the node yet", "Lifetimes.tla",
-        r"(n \in AskedToGo /\ (~Want(n) \/ LetGoOf(n, support)))", r"LetGoOf(n, support)",
+        r"(n \in replaced /\ LetGoOf(n, support))", r"LetGoOf(n, support)",
         "MCLastRunMaker", "DeclineOnlyWhereAsked",
     ),
     SpecMutation(
         "L81", "A replaced node that only a task keeps starts no run", "Lifetimes.tla",
-        r"(n \in AskedToGo /\ (~Want(n) \/ LetGoOf(n, support)))", r"(n \in AskedToGo /\ ~Want(n))",
+        r"DeclinesRun(n) == n \in ghost \cup Cancelled \/ (n \in replaced /\ LetGoOf(n, support))",
+        r"DeclinesRun(n) == n \in ghost \cup Cancelled",
         "MCLastRunMaker", "CancelledStartsNoRun",
     ),
     SpecMutation(
         "L82", "A scoped node without a handle starts no run, though a reader holds it", "Lifetimes.tla",
-        r"(n \in AskedToGo /\ (~Want(n) \/ LetGoOf(n, support)))", r"(n \in AskedToGo /\ LetGoOf(n, support))",
+        r"DeclinesRun(n) == n \in ghost \cup Cancelled",
+        r"DeclinesRun(n) == n \in ghost \/ (n \in Cancelled /\ LetGoOf(n, support))",
         "MCLastRunScoped", "CancelledStartsNoRun",
     ),
     SpecMutation(
         "L83", "A node disposed of starts no run", "Lifetimes.tla",
-        r"DeclinesRun(n) == n \in ghost \/ ", r"DeclinesRun(n) == ",
+        r"DeclinesRun(n) == n \in ghost \cup Cancelled", r"DeclinesRun(n) == n \in Cancelled",
         "MCLastRunDisposed", "CancelledStartsNoRun",
     ),
     SpecMutation(
@@ -1142,17 +1144,17 @@ MUTATIONS: list[SpecMutation] = [
     ),
     SpecMutation(
         "L93", "A keyed node its maker holds is a constant once its parents are gone", "Lifetimes.tla",
-        r"/\ m \in Keyed => heldBy[m] = None /\ \A t \in Thread : creating[t].node # m", r"/\ TRUE",
+        r"/\ m \in Keyed => heldBy[m] = None", r"/\ TRUE",
         "MCLastKeyedDisposed", "EndsUnreached",
     ),
     SpecMutation(
         "L94", "A scoped node's run goes on after its last handle", "Lifetimes.tla",
-        r"/\ atwork' = IF n \in supd' THEN", r"/\ atwork' = IF n \in supd' \cup scoped THEN",
+        r"IF n \in supd' \ Cancelled' \/", r"IF n \in supd' \cup scoped \/",
         "MCLastRunScoped", "CancelledRunStops",
     ),
     SpecMutation(
-        "L95", "The run of a replaced node goes on", "Lifetimes.tla",
-        r"/\ atwork' = IF n \in supd' THEN", r"/\ atwork' = IF n \in supd' \cup replaced THEN",
+        "L95", "The run of a replaced node that nothing holds goes on", "Lifetimes.tla",
+        r"(n \in replaced /\ ~LetGoOf(n, support')) THEN atwork", r"n \in replaced THEN atwork",
         "MCLastMaker", "CancelledRunStops",
     ),
     SpecMutation(
@@ -1171,6 +1173,49 @@ MUTATIONS: list[SpecMutation] = [
         "L98", "A cancelled run says nothing to the node's children", "Lifetimes.tla",
         r"/\ oneMore' = NewlyConstant \cup", r"/\ oneMore' =",
         "MCLastScoped", "DueOnceNothingChangesIt",
+    ),
+    SpecMutation(
+        "L99", "A scoped node that is gone blocks what reads it at once, though another parent has a value to give", "Lifetimes.tla",
+        "PP(n) \\cap StillBlocking(an) # {}\n                               /\\ n \\in blocking \\cup oneMore \\/ ~\\E p \\in PP(n) : p \\in G \\/ GivesIn(p, n, ar)}",
+        "PP(n) \\cap StillBlocking(an) # {}}",
+        "MCLastScopedDiamond", "NothingComesOnceBlocked",
+    ),
+    SpecMutation(
+        "L100", "It blocks what reads it while a parent of that waits for a last value itself", "Lifetimes.tla",
+        r"~\E p \in PP(n) : p \in G \/ GivesIn(p, n, ar)}", r"~\E p \in PP(n) : GivesIn(p, n, ar)}",
+        "MCLastScopedArms", "NothingComesOnceBlocked",
+    ),
+    SpecMutation(
+        "L101", "A scoped node a handle came back to blocks until its rise is carried out", "Lifetimes.tla",
+        r"StillBlocking(an) == {b \in blocking : b \in closed \/ an[b] = 0}", "StillBlocking(an) == blocking",
+        "MCLastScopedArms", "LetGoSound",
+    ),
+    SpecMutation(
+        "L102", "A trial decides over a walk that its maker's run took an edge from", "Lifetimes.tla",
+        r"\E again \in {OneMore /\ \E n", r"\E again \in {FALSE /\ \E n",
+        "MCLastMakerLoop", "EndsUnreached",
+    ),
+    SpecMutation(
+        "L103", "A replaced node a reader holds starts no run", "Lifetimes.tla",
+        r"DeclinesRun(n) == n \in ghost \cup Cancelled \/ (n \in replaced /\ LetGoOf(n, support))",
+        r"DeclinesRun(n) == n \in ghost \cup Cancelled \/ n \in replaced",
+        "MCLastRunReplaced", "DeclineOnlyWhereAsked",
+    ),
+    SpecMutation(
+        "L104", "The hold for a disposed parent's last value has a replaced node run", "Lifetimes.tla",
+        r"DeclinesRun(n) == n \in ghost \cup Cancelled \/ (n \in replaced /\ LetGoOf(n, support))",
+        r"DeclinesRun(n) == n \in ghost \cup Cancelled \/ (n \in replaced /\ LetGoOf(n, support) /\ ~Want(n))",
+        "MCLastRunReplaced", "CancelledStartsNoRun",
+    ),
+    SpecMutation(
+        "L105", "A node is a constant before its first run", "Lifetimes.tla",
+        r"/\ \A t \in Thread : creating[t].node # m", r"/\ TRUE",
+        "MCLastMaker", "LastChangeSeen",
+    ),
+    SpecMutation(
+        "L106", "A replaced node a reader holds is cut in mid-run", "Lifetimes.tla",
+        r"IF n \in supd' \ Cancelled' \/ (n \in replaced /\ ~LetGoOf(n, support')) THEN atwork", r"IF n \in supd' \ Cancelled' THEN atwork",
+        "MCLastRunReplaced", "WorkIsNotCutShort",
     ),
     # AsyncBlock: what replaces, starts and stops one block (spec 7.3 items 4 and 5, 7.4, 8).
     SpecMutation(
