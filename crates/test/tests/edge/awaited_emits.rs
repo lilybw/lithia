@@ -21,6 +21,7 @@ use lithia_test::until;
 use tokio::sync::Notify;
 
 use crate::waiting_input::cuts;
+use crate::waits_for_first_polls::{Gate, Hold, gate};
 
 async fn load() -> u32 {
     tokio::task::yield_now().await;
@@ -1161,37 +1162,65 @@ async fn a_loop_through_an_emitted_load_is_cut_as_one_through_an_await() {
     }
 }
 
-/// So is one through a load that waited for another, first polled in the window that one lands in: what it gives comes
-/// on its own chain too, whose writer is cut (spec §7.4).
-#[lithia::test]
-async fn a_loop_through_a_load_that_waited_is_cut_as_any_other() {
+/// The inputs, `next` and `a` that a loop through emitted loads ends with. The writer brings about the load for 3 while
+/// the one for 2 is under way: it is handed over before that one lands if `waits`, else once the writer has read 2.
+async fn ends_of_a_loop_through_loads(waits: bool) -> (Vec<u32>, u32, u32) {
     let (a, starts): (SourceHandle<u32>, SourceHandle<bool>) = (node!(1), node!(false));
     let loads: Arc<LoadsByInput> = Arc::default();
     let inputs: Arc<Mutex<Vec<u32>>> = Arc::default();
+    let read: Arc<Mutex<Vec<u32>>> = Arc::default();
+    let (held, third_run): (Hold, Gate) = gate();
     let next: DerivedHandle<u32> = node!(|a| {
         let input: u32 = *a.get();
         inputs.lock().unwrap().push(input);
+        if input == 3 {
+            held.hold();
+        }
         let loads: Arc<LoadsByInput> = loads.clone();
         emit { node: async move { if input < 3 { loads.load(input).await } else { input } } };
     });
     let to_a: Setter<u32> = a.setter();
     let writer: DerivedHandle<()> = node!(|starts, next| {
         let next: u32 = *next.get();
+        read.lock().unwrap().push(next);
         if *starts.get() {
             to_a.set(next.max(2) + 1);
         }
     });
-    // The second run's load takes over from the first's; the one the writer brings about waits for it.
+    // The second run's load takes over from the first's.
     until(|| loads.started() == [1]).await;
     a.set(2);
     until(|| loads.started() == [1, 2]).await;
     starts.set(true);
     until(|| *inputs.lock().unwrap() == [1, 2, 3]).await;
-    loads.gate(2).notify_one();
+    if waits {
+        third_run.open();
+        lithia::flush().await; // The third run has ended, and so handed its load over.
+        loads.gate(2).notify_one();
+    } else {
+        loads.gate(2).notify_one();
+        until(|| read.lock().unwrap().contains(&2)).await;
+        third_run.open();
+    }
     until(|| *next.get() >= 3).await;
     settled(&next).await;
     settled(&writer).await;
-    assert_eq!((inputs.lock().unwrap().as_slice(), *next.get(), *a.get()), ([1, 2, 3, 4].as_slice(), 4, 4));
+    let inputs: Vec<u32> = inputs.lock().unwrap().clone();
+    (inputs, *next.get(), *a.get())
+}
+
+/// A loop through a load that waited is cut in the window the load before it lands in. The writer did not write there,
+/// so its rerun writes `a` once more, and the loop ends a round later (spec §7.4).
+#[lithia::test(tokio::test(flavor = "multi_thread", worker_threads = 4))]
+async fn a_loop_through_a_load_that_waited_is_cut_as_any_other() {
+    assert_eq!(ends_of_a_loop_through_loads(true).await, (vec![1, 2, 3, 4], 4, 4));
+}
+
+/// A load handed over once the one before it has landed waits for none, and comes in the window the writer wrote `a` in:
+/// the cut writer's rerun leaves `a` alone (spec §7.4).
+#[lithia::test(tokio::test(flavor = "multi_thread", worker_threads = 4))]
+async fn a_loop_through_a_load_that_came_too_late_to_wait_is_cut_where_its_writer_wrote() {
+    assert_eq!(ends_of_a_loop_through_loads(false).await, (vec![1, 2, 3], 3, 3));
 }
 
 /// `init` is what a node shows until its first value: taken where a block's value may come later, which its emits' types

@@ -12,7 +12,7 @@ use lithia_test::until;
 
 /// The side of a gate a body holds at: the first to come waits there until the test opens it.
 #[derive(Clone)]
-struct Hold(Arc<Mutex<Option<BodyEnds>>>);
+pub(crate) struct Hold(Arc<Mutex<Option<BodyEnds>>>);
 
 /// A body's ends of a gate's channels.
 struct BodyEnds {
@@ -21,7 +21,7 @@ struct BodyEnds {
 }
 
 impl Hold {
-    fn hold(&self) {
+    pub(crate) fn hold(&self) {
         let Some(BodyEnds { arrives, opened }) = self.0.lock().unwrap().take() else { return };
         // The task this worker woke last would wait behind it; a newer one lets another worker take that.
         drop(tokio::spawn(async {}));
@@ -31,7 +31,7 @@ impl Hold {
 }
 
 /// The test's side of a gate.
-struct Gate {
+pub(crate) struct Gate {
     arrival: mpsc::Receiver<()>,
     opening: mpsc::Sender<()>,
 }
@@ -42,12 +42,12 @@ impl Gate {
         self.arrival.recv_timeout(Duration::from_secs(10)).expect("a body comes to the gate");
     }
 
-    fn open(&self) {
+    pub(crate) fn open(&self) {
         self.opening.send(()).unwrap();
     }
 }
 
-fn gate() -> (Hold, Gate) {
+pub(crate) fn gate() -> (Hold, Gate) {
     let (arrives, arrival): (mpsc::Sender<()>, mpsc::Receiver<()>) = mpsc::channel();
     let (opening, opened): (mpsc::Sender<()>, mpsc::Receiver<()>) = mpsc::channel();
     (Hold(Arc::new(Mutex::new(Some(BodyEnds { arrives, opened })))), Gate { arrival, opening })
