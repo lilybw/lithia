@@ -86,7 +86,11 @@ fn every_parent_changes_no_more(node: &NodeRef) -> bool {
             .iter()
             .filter(|edge: &&Edge| edge.parent == parent.identity().id)
             .all(|edge: &Edge| changes_no_more(parent, edge.sub_node.output()))
-            && !last_item::owes_itself(&node.scheduling().lock(), last_item::newest_change_from(node.as_node(), parent))
+            && !last_item::owes_itself(
+                node.as_node(),
+                &node.scheduling().lock(),
+                last_item::newest_change_from(node.as_node(), parent),
+            )
     };
     !parents.is_empty() && parents.iter().all(changes_no_more)
 }

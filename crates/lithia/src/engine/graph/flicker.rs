@@ -92,7 +92,11 @@ impl VisibleState {
             // A passing `Pending` leaves what was stabilized as it is; a state of the kind last stabilized, with no
             // error now or then, is tested without the lock.
             None => Stamp::NONE,
-            Some(kind) if self.stamps.stabilized_already(kind, bits & phase::ERRORED != 0) => Stamp::NONE,
+            Some(kind)
+                if self.stamps.stabilized_already(kind, bits & (phase::ERRORED | phase::INHERITS_A_FAILURE) != 0) =>
+            {
+                Stamp::NONE
+            }
             Some(_) => self.stabilize_state(ghost),
         }
     }
@@ -117,7 +121,7 @@ fn stabilized_kind(ghost: Ghost, bits: u32) -> Option<u8> {
             Ghost::Mask => Stabilized::READY,
             Ghost::Pend => Stabilized::PENDING,
         })
-    } else if bits & phase::FAILED != 0 {
+    } else if bits & (phase::FAILED | phase::INHERITS_A_FAILURE) != 0 {
         Some(Stabilized::FAILED)
     } else if bits & phase::PENDING == 0 {
         Some(Stabilized::READY)

@@ -156,33 +156,32 @@ async fn an_output_without_a_value_is_pending_again_once_its_host_node_recovers(
     assert_eq!(shown_by_both(), (State::Ready, State::Ready));
 }
 
-/// What a run handed over before it panicked still comes, to every output but one that fails with the host-node.
+/// What a run handed over before it panicked still comes, also to an output that fails with the host-node, which shows it
+/// once that has failed no more.
 #[lithia::test]
-async fn a_load_handed_over_before_a_panic_lands_unless_its_output_fails_with_the_host_node() {
+async fn a_load_handed_over_before_a_panic_lands_in_every_output() {
     let n: SourceHandle<u32> = node!(1);
     let gate: Arc<Notify> = Arc::new(Notify::new());
-    let dropped: Arc<AtomicBool> = Arc::default();
     let host = node!(|n| (lasting: u32, strict: u32 { resilience: NONE }) {
         let n: u32 = *n.get();
         if n == 1 {
-            emit { lasting: once(gate.clone(), 5) };
-            let ends: EndsWith = EndsWith(dropped.clone());
-            emit { strict: async move {
-                let _ends: EndsWith = ends;
-                std::future::pending::<u32>().await
-            } };
+            emit { lasting: once(gate.clone(), 5), strict: once(gate.clone(), 6) };
             panic!("refused");
         }
     });
-    until(|| dropped.load(Ordering::SeqCst)).await;
+    lithia::flush().await; // the loads wait at the gate since their first poll
+    until(|| *host.node.state().get() == State::Failed).await;
     assert_eq!((shown(&host.lasting), shown(&host.strict)), (State::Pending, State::Failed));
-    gate.notify_one();
-    until(|| shown(&host.lasting) == State::Ready).await;
-    assert_eq!((*host.lasting.get(), *host.node.state().get()), (5, State::Failed));
+    gate.notify_waiters();
+    until(|| (*host.lasting.get(), *host.strict.get()) == (5, 6)).await;
+    settled(&host).await;
+    assert_eq!(
+        (*host.node.state().get(), shown(&host.lasting), shown(&host.strict)),
+        (State::Failed, State::Ready, State::Failed)
+    );
     n.set(2);
     settled(&host).await;
-    assert_eq!(*host.node.state().get(), State::Ready);
-    assert_eq!(shown(&host.strict), State::Failed, "its load is lost, and nothing has written it since");
+    assert_eq!((*host.node.state().get(), shown(&host.strict)), (State::Ready, State::Ready));
 }
 
 /// Sets the flag as it is dropped.

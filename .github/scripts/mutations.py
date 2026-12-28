@@ -515,9 +515,8 @@ MUTATIONS: list[Mutation] = [
     Mutation(
         "D11", "An output under `resilience: NONE` that withstands its host-node's disposal (spec §10.5)",
         "crates/lithia/src/engine/lifetime/dispose.rs",
-        "    closed.dropped.append(host.outputs_follow_the_disposal(failure.as_ref()));\n",
-        "    closed.dropped.append(host.outputs_follow_the_disposal(failure.as_ref().filter(|_: &&Arc<Fai"
-        "lure>| false)));\n",
+        "    host.outputs_inherit(failure.as_ref());\n",
+        "    host.outputs_inherit(failure.as_ref().filter(|_: &&Arc<Failure>| false));\n",
         "edge", "an_outputs_resilience_says_whether_its_hosts_disposal_fails_it",
     ),
     Mutation(
@@ -569,15 +568,17 @@ MUTATIONS: list[Mutation] = [
     Mutation(
         "D18", "A child that a parent's failure holds back letting go of the last item of another (spec §9.2, §10.5)",
         "crates/lithia/src/engine/lifetime/last_item.rs",
-        "    sched.failed_by_parents && sched.run_state().is_some_and(owes) && propagate::may_recover(node)\n",
-        "    false && sched.failed_by_parents && sched.run_state().is_some_and(owes) && propagate::may_recover(node)\n",
+        "    node.visible_state().inherits_a_failure() && sched.run_state().is_some_and(owes) && propagate::may_recover(node)\n",
+        "    false\n        && node.visible_state().inherits_a_failure()\n"
+        "        && sched.run_state().is_some_and(owes) && propagate::may_recover(node)\n",
         "edge", "a_child_held_back_by_a_failure_runs_on_the_last_change_once_that_is_over",
     ),
     Mutation(
         "D19", "A child whose parents fail it for good keeping the last item of a disposed one (spec §10.5)",
         "crates/lithia/src/engine/lifetime/last_item.rs",
-        "    sched.failed_by_parents && sched.run_state().is_some_and(owes) && propagate::may_recover(node)\n",
-        "    sched.failed_by_parents && sched.run_state().is_some_and(owes) && (true || propagate::may_recover(node))\n",
+        "    node.visible_state().inherits_a_failure() && sched.run_state().is_some_and(owes) && propagate::may_recover(node)\n",
+        "    node.visible_state().inherits_a_failure()\n"
+        "        && sched.run_state().is_some_and(owes) && (true || propagate::may_recover(node))\n",
         "edge", "a_child_that_never_recovers_lets_go_of_the_last_item",
     ),
     Mutation(
@@ -984,19 +985,16 @@ MUTATIONS: list[Mutation] = [
     Mutation(
         "P10", "A run's start clearing the error, so a node rerunning after a failure is `Pending` with none (spec §3.4)",
         "crates/lithia/src/engine/graph/visible_state.rs",
-        "    pub(crate) fn begin_run(&self) {\n"
-        "        self.transition(phase::PENDING, phase::FAILED | phase::LAST_RUN_FAILED);\n",
-        "    pub(crate) fn begin_run(&self) {\n"
-        "        self.transition(phase::PENDING, phase::FAILED | phase::LAST_RUN_FAILED);\n"
-        "        self.succeed(0);\n",
+        "            self.transition(phase::PENDING, phase::FAILED);\n            return;\n",
+        "            self.transition(phase::PENDING, phase::FAILED);\n            self.succeed(0);\n            return;\n",
         "edge", "the_error_is_kept_while_a_rerun_is_pending_and_cleared_by_its_success",
     ),
     Mutation(
         "P11", "An item ending `Pending` but keeping the error, so an equal item after a failure clears none (spec §3.4)",
         "crates/lithia/src/engine/run/emit.rs",
-        "                let mut dropped: DroppedLoads = visible.emitted_value_is_there(|| self.lands(node))?;\n",
+        "                let dropped: DroppedLoads = self.with_outputs_following(node, || visible.value_is_there());\n",
         "                visible.clear_bits(phase::PENDING);\n"
-        "                let mut dropped: DroppedLoads = DroppedLoads::default();\n",
+        "                let dropped: DroppedLoads = DroppedLoads::default();\n",
         "edge", "an_equal_item_and_a_write_are_successes_that_clear_the_error",
     ),
     Mutation(
@@ -1059,7 +1057,7 @@ MUTATIONS: list[Mutation] = [
         "P18", "A run its runtime's shutdown drops ended as a success, so `Ready` is stabilized for its readers "
         "and children and it never fails (spec §9.2, §11.3)",
         "crates/lithia/src/engine/protocol/lifecycle.rs",
-        "                fail_as_the_runtime_shut_down(node, work);\n            }\n",
+        "                fail_as_the_runtime_shut_down(node);\n            }\n",
         "                work.dropped_loads.append(node.visible_state().body_ended(slot.id));\n            }\n",
         "lib", "a_run_its_runtime_drops_is_stabilized_failed_and_never_ready_first",
     ),
@@ -1075,8 +1073,8 @@ MUTATIONS: list[Mutation] = [
         "P20", "A node its parents keep failing failed anew at each propagation window, so its error's readers rerun though its "
         "causes are the same (spec §9.2)",
         "crates/lithia/src/engine/protocol/propagate.rs",
-        "        && node.visible_state().error().as_ref().is_some_and(same);\n",
-        "        && node.visible_state().error().as_ref().is_some_and(same)\n        && false;\n",
+        "    if node.visible_state().inherited_failure().as_ref().is_some_and(same) {\n",
+        "    if node.visible_state().inherited_failure().as_ref().is_some_and(same) && false {\n",
         "edge", "a_node_failed_by_a_parent_that_stays_failed_keeps_its_failure",
     ),
     Mutation(
@@ -1876,11 +1874,11 @@ MUTATIONS: list[Mutation] = [
     Mutation(
         "E13", "A write leaving in place the load it drops, which lands over it once it is there (spec §3.6, §3.7 rule 4)",
         "crates/lithia/src/engine/graph/visible_state.rs",
-        "            self.succeed(phase::PENDING | phase::FAILED | phase::AWAITS_FIRST_VALUE);\n"
-        "            self.let_go(&mut awaited)\n",
-        "            self.succeed(phase::PENDING | phase::FAILED | phase::AWAITS_FIRST_VALUE);\n"
-        "            let _ = &mut awaited;\n"
-        "            DroppedLoads::default()\n",
+        "        self.succeed(phase::PENDING | phase::FAILED | phase::AWAITS_FIRST_VALUE);\n"
+        "        self.let_go(&mut awaited)\n",
+        "        self.succeed(phase::PENDING | phase::FAILED | phase::AWAITS_FIRST_VALUE);\n"
+        "        let _ = &mut awaited;\n"
+        "        DroppedLoads::default()\n",
         "edge", "a_write_from_outside_drops_what_that_output_awaits_and_no_other",
     ),
     Mutation(
@@ -1956,8 +1954,9 @@ MUTATIONS: list[Mutation] = [
         "O14", "A run that awaits and then ends without an item leaving its node `Pending`, with the error it had "
         "(spec §3.4, §3.6)",
         "crates/lithia/src/engine/protocol/lifecycle.rs",
-        "                        PollOutcome::Ended => dropped = node.visible_state().body_ended(control.id()),\n"
-        "                        PollOutcome::Failed => {}\n",
+        "                        PollOutcome::Ended | PollOutcome::Failed => {\n"
+        "                            dropped = node.visible_state().body_ended(control.id());\n"
+        "                        }\n",
         "                        PollOutcome::Ended | PollOutcome::Failed => {}\n",
         "edge", "a_run_that_awaits_and_then_emits_nothing_ends_pending_and_an_error",
     ),
@@ -2088,14 +2087,13 @@ MUTATIONS: list[Mutation] = [
         "loom", "a_load_of_the_own_value_that_lands_as_the_next_run_starts_leaves_its_wait",
     ),
     Mutation(
-        "G11", "A load landing though it was dropped since its node was asked for it, by a parent that failed "
-        "the node, which it leaves `Ready` (spec §9.2)",
+        "G11", "A load landing though a write dropped it since its node was asked for it (spec §3.6)",
         "crates/lithia/src/engine/graph/visible_state.rs",
         "map(AwaitedLoads::owner_under_way)?;\n"
         "        let step: LoadStep = AwaitedLoads::gave(&mut awaited, load, gave)?;\n",
         "map(AwaitedLoads::owner_under_way).unwrap_or(LoadOwner::Outside);\n"
         "        let step: LoadStep = AwaitedLoads::gave(&mut awaited, load, gave).unwrap_or_default();\n",
-        "loom", "a_load_that_arrives_as_a_parent_fails_its_node_does_not_land",
+        "loom", "a_write_stands_over_a_load_that_arrives_meanwhile",
     ),
     Mutation(
         "G12", "A rerun's load dropping the one that took over from a dropped one, so input that outpaces a "
@@ -2204,38 +2202,20 @@ MUTATIONS: list[Mutation] = [
         "G23", "A node keeping its last run when its parents fail it though the load of an output had failed, so the output "
         "is restored `Ready` with a value from before that load (spec §9.2)",
         "crates/lithia/src/engine/graph/fed_by_body.rs",
-        "        given && !followed.lost\n",
-        "        given\n",
+        "self.visible_state().failed_by_itself()\n"
+        "            || self.outputs_failing_with_the_host().any(VisibleState::failed_by_itself)",
+        "self.visible_state().failed_by_itself()",
         "edge", "an_output_whose_load_had_failed_loads_again_once_the_parents_that_failed_its_node_recover",
     ),
     Mutation(
-        "G24", "A node whose loads a failing parent dropped restored as it was once the parent recovers, though "
-        "their values never came (spec §9.2)",
-        "crates/lithia/src/engine/graph/fed_by_body.rs",
-        "of_the_body.is_empty() && !self.visible_state().has_failed();",
-        "!self.visible_state().has_failed();",
-        "edge", "a_node_whose_parents_failed_it_loads_its_own_value_again_once_they_recover",
-    ),
-    Mutation(
-        "G53", "Parents that fail a node looking at what had failed before its loads are dropped, so one that fails "
-        "between the two leaves its run a last run, and the node is restored without the value (spec §9.2)",
-        "crates/lithia/src/engine/graph/fed_by_body.rs",
-        "        let of_the_body: DroppedLoads = self.visible_state().last_run_fails();\n"
-        "        let given: bool = of_the_body.is_empty() && !self.visible_state().has_failed();",
-        "        let failed: bool = self.visible_state().has_failed();\n"
-        "        let of_the_body: DroppedLoads = self.visible_state().last_run_fails();\n"
-        "        let given: bool = of_the_body.is_empty() && !failed;",
-        "loom", "a_load_of_the_own_value_that_fails_as_a_parent_fails_its_node_is_loaded_again_on_recovery",
-    ),
-    Mutation(
-        "G54", "What the code of a load hands over awaited though the load was dropped meanwhile, so an output is `Ready` under "
-        "a node its parent failed, or `Pending` for ever (spec §3.6, §9.2)",
+        "G54", "What the code of a load hands over awaited though the load was dropped meanwhile, by the end of a "
+        "later run, so its node is `Pending` for ever (spec §3.6)",
         "crates/lithia/src/engine/run/emit.rs",
         "visible.await_load_beside(by, load.clone()),",
         "visible\n"
         "                            .await_load_beside(by, load.clone())\n"
-        "                            .or_else(|| Some(visible.await_load(load.clone(), owner))),",
-        "loom", "a_load_whose_code_hands_the_next_over_as_a_parent_fails_its_node_hands_over_nothing",
+        "                            .or_else(|| Some(visible.await_load(load.clone(), LoadOwner::Run(run.id())))),",
+        "loom", "a_load_whose_code_hands_the_next_over_as_a_later_run_ends_without_the_own_value_hands_over_nothing",
     ),
     Mutation(
         "G55", "A load that waited for another first polled in no window, so the reader of what the two are for runs "
@@ -2365,8 +2345,9 @@ MUTATIONS: list[Mutation] = [
     Mutation(
         "G70", "What the code of a dropped load emits landing in an output the load is not for (spec §3.6)",
         "crates/lithia/src/engine/run/emit.rs",
-        "                    node.is_current(run) && node.visible_state_of(load.output).awaits_of_run(load, run.id())\n",
-        "                    let _ = load;\n                    node.is_current(run)\n",
+        "node.is_current(run)\n"
+        "                        && node.visible_state_of(load.output).awaits_from(load, LoadOwner::Run(run.id()))",
+        "{\n                        let _ = load;\n                        node.is_current(run)\n                    }",
         "edge", "a_dropped_loads_code_writes_to_no_output",
     ),
     Mutation(
@@ -2422,16 +2403,21 @@ MUTATIONS: list[Mutation] = [
         "G76", "The code of a load whose block a later one replaced before it started emitting to the host-node's other "
         "outputs (spec §3.6)",
         "crates/lithia/src/engine/run/emit.rs",
-        "node.visible_state_of(load.output).awaits_of_run(load, run.id())",
+        "node.visible_state_of(load.output).awaits_from(load, LoadOwner::Run(run.id()))",
         "node.visible_state_of(load.output).awaits(load)",
         "edge", "a_write_of_the_own_value_before_the_block_starts_leaves_what_the_outputs_await",
     ),
     Mutation(
-        "G25", "A body that panics leaving the loads handed over for its node's own value, which land though it failed (spec §9.1)",
-        "crates/lithia/src/engine/graph/fed_by_body.rs",
-        "        dropped.append(self.visible_state().last_run_fails());\n"
-        "        self.visible_state().fail(failure);\n",
-        "        self.visible_state().fail(failure);\n",
+        "G25", "A body that panics leaving its node's own value to a load of an earlier run, which lands though the last run "
+        "gave none (spec §3.7 rule 5, §9.1)",
+        "crates/lithia/src/engine/protocol/lifecycle.rs",
+        "                        PollOutcome::Ended | PollOutcome::Failed => {\n"
+        "                            dropped = node.visible_state().body_ended(control.id());\n"
+        "                        }\n",
+        "                        PollOutcome::Ended => {\n"
+        "                            dropped = node.visible_state().body_ended(control.id());\n"
+        "                        }\n"
+        "                        PollOutcome::Failed => {}\n",
         "edge", "a_run_that_ends_without_the_own_value_drops_the_loads_of_the_runs_before",
     ),
     Mutation(
@@ -2479,34 +2465,12 @@ MUTATIONS: list[Mutation] = [
         "loom", "a_load_from_outside_stands_over_one_that_is_given_its_task_meanwhile",
     ),
     Mutation(
-        "G77", "A node failed by its parents before the run that feeds it is stopped, so an output that run emits in between "
-        "takes the value, fails once the failure holds again, and its reader is not told (spec §9.2)",
-        "crates/lithia/src/engine/protocol/propagate.rs",
-        "            // A run in flight would publish over the failure: it is stopped first, so that what it emits lands before the\n",
-        "            fail_by_parents(node.as_node(), sched, causes.clone(), work);\n"
-        "            // A run in flight would publish over the failure: it is stopped first, so that what it emits lands before the\n",
-        "loom", "an_output_emitted_as_a_parent_fails_its_node_tells_its_readers_it_failed",
-    ),
-    Mutation(
-        "G78", "An emit asking whether its run was stopped before it has the lock a failure of its output takes, so it lands "
-        "over that (spec §9.2)",
-        "crates/lithia/src/engine/graph/visible_state.rs",
-        "        let mut awaited: MutexGuard<'_, AwaitedLoadsSlot> = self.awaited.lock();\n"
-        "        still_lands().then(|| {\n"
-        "            self.succeed(",
-        "        let lands: bool = still_lands();\n"
-        "        let mut awaited: MutexGuard<'_, AwaitedLoadsSlot> = self.awaited.lock();\n"
-        "        lands.then(|| {\n"
-        "            self.succeed(",
-        "loom", "an_output_emitted_as_a_parent_fails_its_node_tells_its_readers_it_failed",
-    ),
-    Mutation(
-        "G79", "A window closed at the failure that stops a run still in its first poll, so `flush` returns before that poll "
+        "G79", "A window closed as a parent fails a node whose run is still in its first poll, so `flush` returns before that poll "
         "has ended (spec §7.2, During a run)",
         "crates/lithia/src/engine/protocol/propagate.rs",
         "            if !join_run(node, sched, window, work) {\n",
         "            if true {\n",
-        "edge", "flush_waits_for_a_successor_in_its_first_poll_that_a_parents_failure_stops",
+        "edge", "flush_waits_for_a_successor_in_its_first_poll_whose_node_a_parent_fails",
     ),
     Mutation(
         "G80", "A node failed between the two steps that end its first poll releasing its children without stabilizing the "
@@ -2517,31 +2481,10 @@ MUTATIONS: list[Mutation] = [
         "loom", "a_node_failed_by_a_parent_as_its_first_poll_suspends_tells_its_children",
     ),
     Mutation(
-        "G81", "A run that ended before a failure of its node taken for its current one still, so what the code of an "
-        "output's load emits elsewhere makes the failed node `Ready` (spec §3.6, §9.2)",
-        "crates/lithia/src/engine/graph/node.rs",
-        "            && !self.visible_state().last_run_has_failed()\n",
-        "",
-        "edge", "the_code_of_a_load_emits_elsewhere_no_more_once_its_node_has_failed",
-    ),
-    Mutation(
-        "G82", "A node's failure that ends its run only once it shows, so what the code of an output's load emits between "
-        "the two ends the failure (spec §3.6, §9.2)",
-        "crates/lithia/src/engine/graph/fed_by_body.rs",
-        "        let of_the_body: DroppedLoads = self.visible_state().last_run_fails();\n"
-        "        let given: bool = of_the_body.is_empty() && !self.visible_state().has_failed();\n"
-        "        dropped.append(of_the_body);\n"
-        "        self.visible_state().fail(failure.clone());\n",
-        "        let given: bool = !self.visible_state().holds_a_load() && !self.visible_state().has_failed();\n"
-        "        self.visible_state().fail(failure.clone());\n"
-        "        dropped.append(self.visible_state().last_run_fails());\n",
-        "loom", "a_load_gives_the_own_value_as_a_parent_fails_its_node",
-    ),
-    Mutation(
         "G83", "An output that fails with its host-node keeping an earlier error than the node ends with, where two "
         "failures of the node meet (spec §9.2)",
         "crates/lithia/src/engine/graph/fed_by_body.rs",
-        "            if self.failure().as_ref().map(Arc::as_ptr) == failure.as_ref().map(Arc::as_ptr) {\n",
+        "            if is_the_same(self.failure().as_ref(), failure.as_ref()) {\n",
         "            if self.failure().is_some() == failure.is_some() {\n",
         "loom", "a_load_of_the_own_value_that_fails_as_a_parent_fails_its_node_is_loaded_again_on_recovery",
     ),
@@ -2753,9 +2696,8 @@ MUTATIONS: list[Mutation] = [
         "crates/lithia/src/engine/run/emit.rs",
         "        // The node's own value waits for the item of a later run",
         "        if failure.is_some() {\n"
-        "            let mut dropped: DroppedLoads = DroppedLoads::default();\n"
-        "            node.body_failed(failure?, &mut dropped);\n"
-        "            return Some(EffectOnState { state, dropped, next: None });\n"
+        "            node.body_failed(failure?);\n"
+        "            return Some(EffectOnState { state, dropped: DroppedLoads::default(), next: None });\n"
         "        }\n"
         "        // The node's own value waits for the item of a later run",
         "edge", "a_value_that_fails_to_arrive_fails_its_output_alone",
@@ -2834,19 +2776,19 @@ MUTATIONS: list[Mutation] = [
         "edge", "a_read_computes_iterates_and_converts_as_its_value",
     ),
     Mutation(
-        "P30", "A run a parent's failure stops still counting as its node's last run, so the node is restored `Ready` with "
-        "the value from before the change that run was for (spec §9.2)",
+        "P30", "A run that goes on as its node's parents fail no last run once they recover, so the body runs again on what it "
+        "has read (spec §9.2)",
         "crates/lithia/src/engine/protocol/propagate.rs",
-        "            if runs.run_in_flight.is_some() || outlasting {\n",
-        "            if outlasting {\n",
-        "lib", "a_node_whose_parent_failed_is_failed_and_its_run_in_flight_restarts_once",
+        "(runs.run_in_flight.is_some() || !node.failed_by_itself())",
+        "runs.run_in_flight.is_none() && !node.failed_by_itself()",
+        "edge", "a_parent_that_recovers_as_the_body_runs_leaves_the_node_to_that_run_or_a_newer_one",
     ),
     Mutation(
         "P31", "A reflow or a forced rerun that a parent's failure prevents leaving its node's last run, so the node is "
         "restored without it (spec §7.2, §9.2)",
         "crates/lithia/src/engine/protocol/propagate.rs",
-        "            if runs.run_in_flight.is_some() || outlasting {\n",
-        "            if runs.run_in_flight.is_some() || (false && outlasting) {\n",
+        "            if outlasting {\n                sched.body_run_state().ran_at = Stamp::NONE;\n",
+        "            if false && outlasting {\n                sched.body_run_state().ran_at = Stamp::NONE;\n",
         "validation", "prevented",
     ),
     Mutation(
@@ -2858,11 +2800,11 @@ MUTATIONS: list[Mutation] = [
         "lib", "a_start_its_parents_failure_prevents",
     ),
     Mutation(
-        "P33", "A node its own panic had failed keeping its last run when its parents fail it, so it is restored `Ready` "
-        "with the value from before the inputs it panicked on (spec §9.2)",
-        "crates/lithia/src/engine/graph/fed_by_body.rs",
-        "of_the_body.is_empty() && !self.visible_state().has_failed();",
-        "of_the_body.is_empty();",
+        "P33", "A node its own panic had failed keeping its last run as its parents recover, so it is restored without the inputs "
+        "it panicked on (spec §9.2)",
+        "crates/lithia/src/engine/protocol/propagate.rs",
+        "(runs.run_in_flight.is_some() || !node.failed_by_itself())",
+        "{\n        let _ = node;\n        true\n    }",
         "validation", "had_panicked",
     ),
     Mutation(
@@ -2888,6 +2830,21 @@ MUTATIONS: list[Mutation] = [
         "                if protected || outlasting {\n",
         "                if (false && protected) || outlasting {\n",
         "validation", "cut_rerun_from_taking_over",
+    ),
+    Mutation(
+        "P37", "A value the node is given while its parents fail it ending that failure (spec §9.2)",
+        "crates/lithia/src/engine/graph/visible_state.rs",
+        "        self.succeed(phase::PENDING | phase::FAILED | phase::AWAITS_FIRST_VALUE);\n        self.let_go(&mut awaited)\n",
+        "        self.inherit_no_more();\n        self.succeed(phase::PENDING | phase::FAILED | phase::AWAITS_FIRST_VALUE);\n"
+        "        self.let_go(&mut awaited)\n",
+        "edge", "a_body_goes_on_as_its_nodes_parent_fails_and_its_value_stands_once_that_recovers",
+    ),
+    Mutation(
+        "P38", "A node whose parents fail it showing the failure of its own (spec §9.2)",
+        "crates/lithia/src/engine/graph/visible_state.rs",
+        "        if let Some(inherited) = self.inherited_failure() {\n            return Some(inherited);\n        }\n",
+        "",
+        "edge", "a_body_that_panics_after_its_nodes_parent_failed_runs_again_once_that_recovers",
     ),
     Mutation(
         "P29", "A release dropping the change of a sub-node its reader's last run started after, so the reader settles "
