@@ -280,8 +280,13 @@ fn reclaim_or_create<K: NodeValue>(
             probes.iter().all(|probe: &&dyn KeyedChangeDetector| probe.matches(&*current))
         })
     } else {
-        node.keyed().is_some_and(|keyed: &KeyAndCapturedInputs| {
-            keyed.captured.lock().as_ref().is_some_and(|captured: &CapturedComparisonInputs| captured.matches(probes))
+        // Compared with the lock released, as that runs user code, which may dispose of the node's creator.
+        let captured: Option<CapturedComparisonInputs> =
+            node.keyed().and_then(|keyed: &KeyAndCapturedInputs| keyed.captured.lock().clone());
+        captured.is_some_and(|captured: CapturedComparisonInputs| {
+            let same: bool = captured.matches(probes);
+            captured.release(node.as_node().identity().runtime());
+            same
         })
     };
     if same {

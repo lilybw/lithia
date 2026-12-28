@@ -15,6 +15,28 @@ use tokio::sync::Notify;
 use super::disposal::{Made, count, counter, state_of};
 use super::drops::Flags;
 
+/// What a comparison of captures does, once.
+type Act = Arc<Mutex<Option<Box<dyn FnOnce() + Send>>>>;
+
+/// A capture whose comparison runs an action, as any user's `PartialEq` may.
+#[derive(Clone)]
+struct ActsAsCompared {
+    label: u32,
+    act: Act,
+    /// Counts the copies left.
+    _counted: Arc<()>,
+}
+
+impl PartialEq for ActsAsCompared {
+    fn eq(&self, other: &ActsAsCompared) -> bool {
+        let act: Option<Box<dyn FnOnce() + Send>> = self.act.lock().unwrap().take();
+        if let Some(act) = act {
+            act();
+        }
+        self.label == other.label
+    }
+}
+
 /// What a disposed node may show; its children run on its last change under each.
 const EVERY_DISPOSED: [Disposed; 3] = [disposed::FAIL, disposed::MASK, disposed::PEND];
 
@@ -258,5 +280,48 @@ async fn what_the_last_run_replaces_does_not_run_on_the_last_item() {
         lithia::flush().await;
         assert_eq!((*outer.get(), readers.lock().unwrap().len()), (5, 2), "{shows:?}");
         assert_eq!(*runs.lock().unwrap(), [(1, 1), (5, 5)], "{shows:?}");
+    }
+}
+
+/// A keyed child of a disposed node, whose creator is disposed of on another thread as its rerun compares the child's
+/// captures; whether that disposal ended meanwhile, and the copies left of what the rerun captured.
+async fn disposed_as_it_compares(shows: Disposed) -> (DerivedHandle<u32>, bool, Arc<()>) {
+    let (n, x): (SourceHandle<u32>, SourceHandle<u32>) = (node!(1), node!(1, { disposed: shows }));
+    let (act, made, ended): (Act, Made, Arc<AtomicBool>) = Default::default();
+    let captured: Arc<Mutex<Arc<()>>> = Arc::default();
+    let (acts, makes, captures): (Act, Made, Arc<Mutex<Arc<()>>>) = (act.clone(), made.clone(), captured.clone());
+    let maker: DerivedHandle<()> = node!(|n| {
+        let _counted: Arc<()> = captures.lock().unwrap().clone();
+        let given: ActsAsCompared = ActsAsCompared { label: *n.get(), act: acts.clone(), _counted };
+        let child: DerivedHandle<u32> = node!(|x| *x.get() * 10 + given.label, { key: 1 });
+        *makes.lock().unwrap() = Some(child);
+    });
+    lithia::flush().await;
+    lithia::dispose(&x);
+    lithia::flush().await;
+    let counted: Arc<()> = Arc::default();
+    *captured.lock().unwrap() = counted.clone();
+    let ends: Arc<AtomicBool> = ended.clone();
+    *act.lock().unwrap() = Some(Box::new(move || {
+        let (done, is_done): (std::sync::mpsc::Sender<()>, std::sync::mpsc::Receiver<()>) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            lithia::dispose(&maker);
+            let _ = done.send(());
+        });
+        ends.store(is_done.recv_timeout(std::time::Duration::from_secs(5)).is_ok(), Ordering::SeqCst);
+    }));
+    n.set(2);
+    lithia::flush().await;
+    *captured.lock().unwrap() = Arc::default();
+    let child: DerivedHandle<u32> = made.lock().unwrap().take().expect("the body ran");
+    (child, ended.load(Ordering::SeqCst), counted)
+}
+
+/// A comparison of captures runs with no lock of lithia's held: what it waits for may dispose of the node's creator.
+#[lithia::test]
+async fn a_comparison_of_captures_may_wait_for_a_disposal() {
+    for shows in EVERY_DISPOSED {
+        let (_child, ended, _): (DerivedHandle<u32>, bool, Arc<()>) = disposed_as_it_compares(shows).await;
+        assert!(ended, "{shows:?}: the disposal waited for the comparison");
     }
 }

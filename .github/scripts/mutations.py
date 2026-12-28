@@ -610,6 +610,14 @@ MUTATIONS: list[Mutation] = [
         "edge", "what_the_last_run_replaces_does_not_run_on_the_last_item",
     ),
     Mutation(
+        "D24", "The captures of a keyed node compared with their lock held (spec §10.1, Keyed nodes)",
+        "crates/lithia/src/expand/keyed.rs",
+        "        captured.is_some_and(|captured: CapturedComparisonInputs| {\n",
+        "        let _held = node.keyed().map(|keyed: &KeyAndCapturedInputs| keyed.captured.lock());\n"
+        "        captured.is_some_and(|captured: CapturedComparisonInputs| {\n",
+        "edge", "a_comparison_of_captures_may_wait_for_a_disposal",
+    ),
+    Mutation(
         "Q1", "No comparator by default for a value type with `PartialEq`", "crates/lithia/src/expand/options.rs",
         "        Some(Equals::plain(|old: &K, new: &K| -> bool { old == new }))\n",
         "        None\n",
