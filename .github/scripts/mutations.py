@@ -523,8 +523,8 @@ MUTATIONS: list[Mutation] = [
         "D12", "A keyed node that its creator may still refresh sealed as a constant (spec §10.1, Keyed nodes; "
         "§10.5)",
         "crates/lithia/src/engine/lifetime/constant.rs",
-        "    node.keyed().is_some() && node.lifetime().is_held()\n",
-        "    false && node.keyed().is_some() && node.lifetime().is_held()\n",
+        "    node.keyed().is_some() && node.lifetime().holder()",
+        "    false && node.keyed().is_some() && node.lifetime().holder()",
         "edge", "a_keyed_child_of_a_disposed_node_is_refreshed_by_its_creator",
     ),
     Mutation(
@@ -623,6 +623,20 @@ MUTATIONS: list[Mutation] = [
         "    last_item::take_along(&mut node.as_node().scheduling().lock(), &disposed);\n",
         "    let _ = &disposed;\n",
         "edge", "a_keyed_child_refreshed_by_the_last_run_runs_on_the_last_item_again",
+    ),
+    Mutation(
+        "D26", "The keyed nodes of a constant taken for ones it may still refresh (spec §10.1, Keyed nodes; §10.5)",
+        "crates/lithia/src/engine/lifetime/constant.rs",
+        "node.lifetime().holder().is_some_and(|creator: NodeRef| !creator.is_constant())",
+        "node.lifetime().is_held()",
+        "edge", "a_keyed_child_of_a_constant_is_a_constant",
+    ),
+    Mutation(
+        "D27", "The keyed nodes of a node that becomes a constant not asked whether they are too (spec §10.5)",
+        "crates/lithia/src/engine/lifetime/constant.rs",
+        "    keyed.iter().for_each(last_item::come_to_rest);\n",
+        "    drop(keyed);\n",
+        "edge", "a_keyed_child_of_a_constant_is_a_constant",
     ),
     Mutation(
         "Q1", "No comparator by default for a value type with `PartialEq`", "crates/lithia/src/expand/options.rs",

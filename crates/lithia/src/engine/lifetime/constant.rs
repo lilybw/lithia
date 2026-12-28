@@ -8,7 +8,7 @@ use std::sync::atomic::Ordering;
 
 use crate::engine::graph::node::{AnyNode, ChangeSender, NodeRef, Parents};
 use crate::engine::graph::parts::{Edge, InputEdges, KeyAndCapturedInputs};
-use crate::engine::graph::scheduling::{RunSchedule, SchedulingLockGuard, SchedulingState};
+use crate::engine::graph::scheduling::{CreatorState, RunSchedule, SchedulingLockGuard, SchedulingState};
 use crate::engine::lifetime::last_item::{self, LostParents};
 use crate::engine::lifetime::op::{self, Operation};
 use crate::engine::lifetime::{drops, support};
@@ -53,10 +53,15 @@ pub(super) fn settle_if_constant(node: &NodeRef) {
     let sender: Option<ChangeSender> = node.visible_state().changes.lock().take();
     drop(sender);
     let_go_of_parents(node);
-    let readers: Vec<NodeRef> = {
+    let (readers, keyed): (Vec<NodeRef>, Vec<NodeRef>) = {
         let mut sched: SchedulingLockGuard<'_> = node.scheduling().lock();
-        sched.readers_where(|sub_node: crate::access::sub_nodes::SubNode| node.output_of(sub_node).is_none())
+        let readers: Vec<NodeRef> =
+            sched.readers_where(|sub_node: crate::access::sub_nodes::SubNode| node.output_of(sub_node).is_none());
+        let keyed = |creations: &CreatorState| creations.keyed_nodes.iter().cloned().collect::<Vec<NodeRef>>();
+        (readers, sched.creations.as_deref().map(keyed).unwrap_or_default())
     };
+    // It refreshes the keyed nodes it made no more.
+    keyed.iter().for_each(last_item::come_to_rest);
     for reader in readers {
         if let Some(runs) = reader.scheduling().lock().run_state_mut() {
             runs.lost_parents.get_or_insert_default();
@@ -93,9 +98,10 @@ pub(crate) fn changes_no_more(node: &NodeRef, output: Option<u32>) -> bool {
     node.visible_state_of(output).is_ghost() || (node.is_constant() && !is_an_output)
 }
 
-/// Whether its creator may still refresh it with new captures: a keyed node it holds (spec §10.1, Keyed nodes).
+/// Whether its creator may still refresh it with new captures: a keyed node held by one that can run again (spec §10.1,
+/// Keyed nodes).
 fn may_be_refreshed(node: &dyn AnyNode) -> bool {
-    node.keyed().is_some() && node.lifetime().is_held()
+    node.keyed().is_some() && node.lifetime().holder().is_some_and(|creator: NodeRef| !creator.is_constant())
 }
 
 /// Has a constant's parents forget it, which supports it no more.

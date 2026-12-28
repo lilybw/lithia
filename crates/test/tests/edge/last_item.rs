@@ -315,6 +315,30 @@ async fn a_keyed_child_refreshed_by_the_last_run_runs_on_the_last_item_again() {
     }
 }
 
+/// A constant refreshes nothing: the keyed nodes it made are constants too, if they read nothing that can change.
+#[lithia::test]
+async fn a_keyed_child_of_a_constant_is_a_constant() {
+    for shows in EVERY_DISPOSED {
+        let x: SourceHandle<u32> = node!(1, { disposed: shows });
+        let made: Made = Arc::default();
+        let makes: Made = made.clone();
+        let maker: DerivedHandle<u32> = node!(|x| {
+            let child: DerivedHandle<u32> = node!(|x| *x.get() * 10, { key: 1 });
+            *makes.lock().unwrap() = Some(child);
+            *x.get()
+        });
+        lithia::flush().await;
+        x.set(5);
+        lithia::dispose(&x);
+        lithia::flush().await;
+        let child: DerivedHandle<u32> = made.lock().unwrap().take().expect("the body ran");
+        let mut values: Changes<u32> = child.changes();
+        let ended: Result<_, _> = tokio::time::timeout(std::time::Duration::from_secs(5), values.next()).await;
+        assert!(ended.expect("nothing changes it any more").is_none(), "{shows:?}");
+        assert_eq!((*maker.get(), *child.get(), state_of(&child)), (5, 50, State::Ready), "{shows:?}");
+    }
+}
+
 /// A keyed child of a disposed node, whose creator is disposed of on another thread as its rerun compares the child's
 /// captures; whether that disposal ended meanwhile, and the copies left of what the rerun captured.
 async fn disposed_as_it_compares(shows: Disposed) -> (DerivedHandle<u32>, bool, Arc<()>) {
