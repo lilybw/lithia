@@ -19,6 +19,8 @@ pub(crate) struct Lifetime {
     pub(crate) counted: AtomicBool,
     /// Outside handles that anchor the node.
     pub(crate) anchors: AtomicUsize,
+    /// What keeps the node supported until it comes to rest, though nothing else may reach it (spec §10.5).
+    pub(crate) kept_until_rest: AtomicU32,
     /// Handles that bodies captured; readers for the unread-memo warning.
     pub(crate) captured: AtomicUsize,
     /// Self-reference while support holds the node.
@@ -89,6 +91,7 @@ impl Lifetime {
             #[cfg(feature = "test-util")]
             counted: AtomicBool::new(true),
             anchors: AtomicUsize::new(1),
+            kept_until_rest: AtomicU32::new(0),
             captured: AtomicUsize::new(0),
             support: Mutex::new(None),
             support_edges: AtomicU64::new(0),

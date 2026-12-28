@@ -474,7 +474,7 @@ MUTATIONS: list[Mutation] = [
         "D6", "A node at rest letting go of a chain below it that the last change of a disposed parent is still "
         "under way in (spec §10.5)",
         "crates/lithia/src/engine/lifetime/last_item.rs",
-        "    if seen.anchors > 0 {\n"
+        "    if seen.keeps > 0 {\n"
         "        hold_what_is_under_way_below(reader);\n"
         "    }\n",
         "",
@@ -600,6 +600,14 @@ MUTATIONS: list[Mutation] = [
         "    if parents.is_empty() {\n",
         "    if true || parents.is_empty() {\n",
         "edge", "what_the_last_run_makes_runs_on_the_last_item_too",
+    ),
+    Mutation(
+        "D23", "A node that its creator let go of reached by the last item it is kept for, so that it runs on the input "
+        "that has it replaced (spec §7.2, Creator order; §10.5)",
+        "crates/lithia/src/engine/lifetime/support/counts.rs",
+        "    lifetime.anchors.load(Ordering::SeqCst) != 0\n",
+        "    is_anchored(lifetime)\n",
+        "edge", "what_the_last_run_replaces_does_not_run_on_the_last_item",
     ),
     Mutation(
         "Q1", "No comparator by default for a value type with `PartialEq`", "crates/lithia/src/expand/options.rs",

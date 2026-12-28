@@ -19,7 +19,7 @@ use crate::engine::graph::scheduling::{RunSchedule, SchedulingLockGuard, Schedul
 use crate::engine::graph::visible_state::VisibleState;
 use crate::engine::lifetime::constant;
 use crate::engine::lifetime::op::{self, Operation};
-use crate::engine::lifetime::support::{self, flags};
+use crate::engine::lifetime::support::{flags, rise};
 use crate::engine::protocol::propagate;
 use crate::engine::run::control::RunControl;
 use crate::engine::sync::AtomicBool;
@@ -71,11 +71,11 @@ type LastItems = SmallVec<[(Arc<LastItem>, Stamp); 1]>;
 pub(crate) struct LostParents {
     /// The last item of each parent disposed of that it has yet to run on or is running on, and that item's stamp.
     last_items: LastItems,
-    /// Anchors that keep it for a change still to come: one for each last item but those a failure holds it back from, and
-    /// those a parent coming to rest handed on.
-    anchors: usize,
+    /// How often it is kept for a change still to come: once for each last item but those a failure holds it back from, and
+    /// once for each parent that came to rest above it.
+    keeps: u32,
     /// Disposals of parents that a batch has yet to deliver to it.
-    undelivered: usize,
+    undelivered: u32,
 }
 
 impl LostParents {
@@ -84,20 +84,20 @@ impl LostParents {
         self.last_items.iter().find(|(item, _): &&(Arc<LastItem>, Stamp)| item.is_of(id))
     }
 
-    /// Takes `item` out, and the anchor kept with it.
+    /// Takes `item` out, and what kept its node for it.
     fn take(&mut self, item: &Arc<LastItem>) -> LostParents {
         let Some(at) = self.last_items.iter().position(|(kept, _): &(Arc<LastItem>, Stamp)| Arc::ptr_eq(kept, item))
         else {
             return LostParents::default();
         };
-        self.anchors -= 1;
-        LostParents { last_items: smallvec::smallvec![self.last_items.swap_remove(at)], anchors: 1, undelivered: 0 }
+        self.keeps -= 1;
+        LostParents { last_items: smallvec::smallvec![self.last_items.swap_remove(at)], keeps: 1, undelivered: 0 }
     }
 
     /// Lets go of it all, which `node` kept, with no lock held.
     pub(crate) fn release(self, node: &NodeRef) {
         let _op: Operation = op::enter();
-        give_back_anchors(node, self.anchors);
+        rise::let_rest(node, self.keeps);
         drop(self.last_items);
     }
 }
@@ -136,18 +136,18 @@ pub(crate) fn expect(reader: &NodeRef, item: &Arc<LastItem>) -> bool {
     if !is_supported(reader.as_node()) {
         return false;
     }
-    support::rise::add_anchors(reader.lifetime(), 1, || reader.clone());
+    rise::keep_until_rest(reader);
     let mut sched: SchedulingLockGuard<'_> = reader.scheduling().lock();
     let expects: bool = !reader.runs_no_more();
     if expects && let Some(runs) = sched.run_state_mut() {
         let lost: &mut LostParents = runs.lost_parents.get_or_insert_default();
         lost.last_items.push((item.clone(), Stamp::NONE));
-        lost.anchors += 1;
+        lost.keeps += 1;
         lost.undelivered += 1;
     }
     drop(sched);
     if !expects {
-        give_back_anchors(reader, 1);
+        rise::let_rest(reader, 1);
     }
     expects
 }
@@ -157,7 +157,7 @@ pub(crate) fn expect_no_more(reader: &NodeRef, item: &Arc<LastItem>) {
     let mut taken: LostParents = LostParents::default();
     if let Some(lost) = lost_parents_mut(&mut reader.scheduling().lock()) {
         taken = lost.take(item);
-        lost.undelivered -= taken.anchors;
+        lost.undelivered -= taken.keeps;
     }
     taken.release(reader);
     come_to_rest(reader);
@@ -193,7 +193,7 @@ pub(crate) fn lost(reader: &NodeRef, item: Option<&Arc<LastItem>>, newest: Stamp
             }
         }
     }
-    if seen.anchors > 0 {
+    if seen.keeps > 0 {
         hold_what_is_under_way_below(reader);
     }
     seen.release(reader);
@@ -226,7 +226,7 @@ pub(crate) fn come_to_rest(node: &NodeRef) {
         kept
     };
     let _op: Operation = op::enter();
-    if kept.anchors > 0 {
+    if kept.keeps > 0 {
         hold_what_is_under_way_below(node);
     }
     kept.release(node);
@@ -253,17 +253,17 @@ fn hold_until_rest(reader: &NodeRef, from: &NodeRef) -> bool {
     if !is_supported(reader.as_node()) {
         return false;
     }
-    support::rise::add_anchors(reader.lifetime(), 1, || reader.clone());
+    rise::keep_until_rest(reader);
     let mut sched: SchedulingLockGuard<'_> = reader.scheduling().lock();
     let changing: bool = !reader.runs_no_more()
         && (!has_nothing_under_way(reader.as_node(), &sched)
             || owes_itself(&sched, newest_change_from(reader.as_node(), from)));
     if changing && let Some(runs) = sched.run_state_mut() {
-        runs.lost_parents.get_or_insert_default().anchors += 1;
+        runs.lost_parents.get_or_insert_default().keeps += 1;
     }
     drop(sched);
     if !changing {
-        give_back_anchors(reader, 1);
+        rise::let_rest(reader, 1);
     }
     changing
 }
@@ -332,15 +332,4 @@ fn lost_parents_mut(sched: &mut SchedulingState) -> Option<&mut LostParents> {
 
 fn is_supported(node: &dyn AnyNode) -> bool {
     node.lifetime().support_flags.load(Ordering::SeqCst) & flags::SUPPORTED != 0
-}
-
-/// Takes back `count` anchors of `node`, whose last may let go of it.
-fn give_back_anchors(node: &NodeRef, count: usize) {
-    if count == 0 {
-        return;
-    }
-    let before: usize = node.lifetime().anchors.fetch_sub(count, Ordering::SeqCst) & !support::RISING;
-    if before == count {
-        support::counts::note_last_anchor_fell(node.clone());
-    }
 }

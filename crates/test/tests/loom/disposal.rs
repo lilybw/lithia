@@ -91,6 +91,35 @@ fn a_chain_nothing_holds_runs_on_the_last_change_and_is_freed() {
     });
 }
 
+/// The same where a child's body makes another child: the one that its last run replaces doesn't run on the last change.
+#[test]
+fn what_a_last_run_replaces_does_not_run_on_the_last_change() {
+    check(|| {
+        let scope: ModelScope = ModelScope::new();
+        let runs: std::sync::Arc<StdMutex<Vec<(u32, u32)>>> = Default::default();
+        let (x, outer): (SourceHandle<u32>, DerivedHandle<()>) = scope.batch(|| {
+            let sees: std::sync::Arc<StdMutex<Vec<(u32, u32)>>> = runs.clone();
+            let x: SourceHandle<u32> = node!(1);
+            let outer: DerivedHandle<()> = node!(|x| {
+                let made_on: u32 = *x.get();
+                let sees: std::sync::Arc<StdMutex<Vec<(u32, u32)>>> = sees.clone();
+                let _ = node!(|x| sees.lock().unwrap().push((*made_on, *x.get())));
+            });
+            (x, outer)
+        });
+        scope.flush();
+        let others: loom::thread::JoinHandle<()> = worker(2);
+        scope.batch(|| {
+            x.set(5);
+            lithia::dispose(&x);
+        });
+        others.join().unwrap();
+        run_all(&scope);
+        assert_eq!(*runs.lock().unwrap(), [(1, 1), (5, 5)]);
+        drop(outer);
+    });
+}
+
 /// A run suspended as its parent is disposed of still reads that parent once it goes on, on whichever thread.
 #[test]
 fn a_suspended_run_reads_its_parent_as_that_is_disposed() {

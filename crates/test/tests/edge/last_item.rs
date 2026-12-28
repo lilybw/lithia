@@ -234,3 +234,29 @@ async fn what_the_last_run_makes_runs_on_the_last_item_too() {
         assert_eq!(shown, [(50, State::Ready), (500, State::Ready), (5000, State::Ready)], "{shows:?}");
     }
 }
+
+/// What the run before made is replaced by that last run, and doesn't run on the last item: that keeps it for nothing, though
+/// a reader no one uses still keeps its memory.
+#[lithia::test]
+async fn what_the_last_run_replaces_does_not_run_on_the_last_item() {
+    for shows in EVERY_DISPOSED {
+        let x: SourceHandle<u32> = node!(1, { disposed: shows });
+        let runs: Arc<Mutex<Vec<(u32, u32)>>> = Arc::default();
+        let readers: Arc<Mutex<Vec<lithia::StateReader>>> = Arc::default();
+        let ran: Arc<Mutex<Vec<(u32, u32)>>> = runs.clone();
+        let unused: Arc<Mutex<Vec<lithia::StateReader>>> = readers.clone();
+        let outer: DerivedHandle<u32> = node!(|x| {
+            let made_on: u32 = *x.get();
+            let runs: Arc<Mutex<Vec<(u32, u32)>>> = ran.clone();
+            let child: DerivedHandle<()> = node!(|x| runs.lock().unwrap().push((*made_on, *x.get())));
+            unused.lock().unwrap().push(child.node.state());
+            made_on
+        });
+        lithia::flush().await;
+        x.set(5);
+        lithia::dispose(&x);
+        lithia::flush().await;
+        assert_eq!((*outer.get(), readers.lock().unwrap().len()), (5, 2), "{shows:?}");
+        assert_eq!(*runs.lock().unwrap(), [(1, 1), (5, 5)], "{shows:?}");
+    }
+}
