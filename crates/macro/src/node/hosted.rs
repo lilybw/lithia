@@ -26,6 +26,7 @@ use super::emitting::{node_token, own_token, returned_value_end, start};
 use super::full_path;
 use super::keyed::{KeyArg, detectors};
 use super::options::{OptionChains, implicit_comparator, with_policy};
+use super::source::source_of;
 use super::target::{SubGraphTarget, unit_tail};
 
 /// The internal name of output `index`'s token.
@@ -445,11 +446,14 @@ enum FirstRun<'a> {
     InTheCall { on_every_path: &'a HashSet<String>, chromas: &'a [TokenStream] },
 }
 
-/// A closure making the outputs' declarations, called after the body's emits fix their types.
+/// The outputs' declarations, after the body's emits have fixed their types; `()` for a node without any.
 pub(super) fn declarations(outputs: &[OutputSpec]) -> TokenStream {
-    let lithia: TokenStream = crate::krate::lithia();
-    let decls: Vec<TokenStream> = declared(outputs, &FirstRun::Later);
-    quote!(|| -> ::std::vec::Vec<#lithia::__private::OutputDecl> { ::std::vec![#(#decls),*] })
+    listed(&declared(outputs, &FirstRun::Later))
+}
+
+/// The declarations a creation call takes: `()` for a node without outputs.
+fn listed(decls: &[TokenStream]) -> TokenStream {
+    if decls.is_empty() { quote!(()) } else { quote!([#(#decls),*]) }
 }
 
 /// Each output's declaration, for a body whose first run is `first_run`.
@@ -691,7 +695,8 @@ pub(super) fn expand_source_host(
     let chromas: Vec<TokenStream> = (0..outputs.len())
         .map(|index: usize| chroma_of(awaits_for(&awaits, &out_token(index)), quote!(#lithia::__private::NothingMore)))
         .collect();
-    let decls: Vec<TokenStream> = declared(outputs, &FirstRun::InTheCall { on_every_path: &never, chromas: &chromas });
+    let decls: TokenStream =
+        listed(&declared(outputs, &FirstRun::InTheCall { on_every_path: &never, chromas: &chromas }));
     let own: TokenStream = own_token(None, own.holds);
     let has_outputs: bool = !outputs.is_empty();
     // A named type's source host-node holds `()`, which its body's value must be (spec §4.3).
@@ -705,12 +710,16 @@ pub(super) fn expand_source_host(
         let __lithia_end = #end;
         let __lithia_start = #start;
         // Bound first, so that a handle of another type is told of as one, not as an argument of this call.
-        let __lithia_made = __lithia_chroma.__lithia_source_block::<#has_outputs, _, _>(
+        let __lithia_made = #lithia::__private::source(
             &__LITHIA_SITE,
+            &#lithia::__private::Captured::default(),
             __lithia_start,
-            __lithia_returned.__lithia_ending_once(__lithia_body, __lithia_end, #out),
+            #lithia::__private::BlockInTheCall(
+                __lithia_chroma,
+                __lithia_returned.__lithia_ending_once(__lithia_body, __lithia_end, #out),
+            ),
             #options,
-            || -> ::std::vec::Vec<#lithia::__private::OutputDecl> { ::std::vec![#(#decls),*] },
+            #decls,
         );
         __lithia_made
     };
@@ -733,7 +742,6 @@ pub(super) fn expand_fields(
     chains: &OptionChains,
     target: &SubGraphTarget,
 ) -> syn::Result<TokenStream> {
-    let lithia: TokenStream = crate::krate::lithia();
     let options: &TokenStream = &chains.creation;
     let mut errors: Option<syn::Error> = None;
     // The fields written with a named type, `m: other::Size = made`: that type is what the field holds, not a
@@ -866,10 +874,11 @@ pub(super) fn expand_fields(
         return Err(errors);
     }
     let sub_graph: TokenStream = sub_graph_of(&vis, &names, &values, target);
+    let host: TokenStream = source_of(&quote!(()), options);
     Ok(quote! {{
         #site
         #(#lets)*
-        let __lithia_host = #lithia::__private::source(&__LITHIA_SITE, (), #options);
+        let __lithia_host = #host;
         #sub_graph
     }})
 }

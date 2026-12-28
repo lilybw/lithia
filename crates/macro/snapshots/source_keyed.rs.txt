@@ -32,12 +32,12 @@
     match __lithia_reclaim {
         __lithia_reclaim @ (:: lithia :: __private :: KeyedLookupOutcome :: ReclaimChanged (_ ) | :: lithia :: __private :: KeyedLookupOutcome :: CreateFresh ) => {
             let __lithia_inputs : :: lithia :: __private :: CapturedComparisonInputs = :: lithia :: __private :: CapturedComparisonInputs :: of (& __lithia_probes ) ;
-            :: lithia :: __private :: source (& __LITHIA_SITE , __lithia_value , :: lithia :: __private :: Options :: new (__lithia_shape ) . keyed (__lithia_reclaim , __lithia_key , __lithia_inputs ) , | __lithia_p : :: lithia :: __private :: DefaultComparator < _ > | {
+            :: lithia :: __private :: source (& __LITHIA_SITE , & :: lithia :: __private :: Captured :: default () , :: core :: option :: Option :: Some (__lithia_value ) , () , :: lithia :: __private :: Options :: new (__lithia_shape ) . keyed (__lithia_reclaim , __lithia_key , __lithia_inputs ) , | __lithia_p : :: lithia :: __private :: DefaultComparator < _ > | {
                 # [allow (unused_imports ) ] use :: lithia :: __private :: {
                     ImplicitViaEq as _ , ImplicitViaNone as _
                 } ;
                 (&& __lithia_p ) . __lithia_implicit ()
-            } )
+            } , () , )
         } :: lithia :: __private :: KeyedLookupOutcome :: ReclaimUnchanged (__lithia_node ) => {
             __lithia_node . source (:: lithia :: __private :: Options :: new (__lithia_shape ) , | __lithia_p : :: lithia :: __private :: DefaultComparator < _ > | {
                 # [allow (unused_imports ) ] use :: lithia :: __private :: {

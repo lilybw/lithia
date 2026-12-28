@@ -21,7 +21,7 @@ use super::emitted_pieces::{
     Analysis, analyse, by_reference, capture_take, self_clone, session_begin, session_end, unpack,
 };
 use super::emitting::{node_token, own_token, returned_value_end, returns_nothing};
-use super::hosted::{awaits_tokens, chroma_of, declarations, returned_kind, typed_value};
+use super::hosted::{awaits_tokens, declarations, returned_kind, typed_value};
 use super::keyed::{KeyArg, detectors};
 use super::options::OptionChains;
 use super::reads::DerefReads;
@@ -283,13 +283,7 @@ pub(super) fn expand_derived(
         true => quote!(let __lithia_caps = ::std::sync::Arc::new((#(#kept,)*));),
         false => TokenStream::new(),
     };
-    let call: TokenStream = if body.emits.any || outputs.is_some() {
-        emitting_call(closure, &body, &kept, host, outputs, holds, init, &chains.creation)
-    } else if !body.is_async {
-        sync_call(closure, &body, &kept, host, holds, init, &chains.creation)
-    } else {
-        async_call(closure, &body, &kept, host, init, &chains.creation)
-    };
+    let call: TokenStream = creation_call(closure, &body, &kept, host, outputs, holds, init, &chains.creation);
     let create: TokenStream = quote! {
         #begin
         #(#takes)*
@@ -304,42 +298,10 @@ pub(super) fn expand_derived(
     Ok(creation.expand(key, chains, target))
 }
 
-/// The creation call of a synchronous body: its captures live in the closure, which lives in one Arc; each run sees
-/// them by reference, as every other body form does.
-fn sync_call(
-    closure: &ExprClosure,
-    body: &AnalysedBody,
-    kept: &[Ident],
-    host: Option<&Type>,
-    holds: Option<&Expr>,
-    init: &TokenStream,
-    options: &TokenStream,
-) -> TokenStream {
-    let lithia: TokenStream = crate::krate::lithia();
-    let rebind: TokenStream = by_reference(kept);
-    let body_tokens: &TokenStream = &body.tokens;
-    // The node's own type, `|…|: T`, is the closure's, so a body of another type is a mismatch at its value.
-    let closure_tokens: TokenStream = match (&closure.output, host) {
-        (syn::ReturnType::Type(arrow, ty), _) => quote!(move || #arrow #ty { #rebind #body_tokens }),
-        (syn::ReturnType::Default, Some(ty)) if !body.by_type => quote!(move || -> #ty { #rebind #body_tokens }),
-        (syn::ReturnType::Default, _) => quote!(move || { #rebind #body_tokens }),
-    };
-    if body.by_type {
-        let holds: Option<TokenStream> = match host {
-            Some(ty) => Some(quote!(::core::marker::PhantomData::<#ty>)),
-            None => holds.map(ToTokens::to_token_stream),
-        };
-        return by_type_call(&closure_tokens, body, holds, init, options);
-    }
-    quote! {
-        #lithia::__private::derived(&__LITHIA_SITE, &__lithia_deps, &__lithia_captured, #init, #closure_tokens, #options)
-    }
-}
-
-/// The creation call of a body that emits, or whose node has outputs, of either chroma: its emits of its node's value fix
-/// the node's type, where none is written, and what it returns, that type or nothing, says how its runs end (spec §3.6).
+/// The creation call of a derived node, whatever its body: the closure its runs call, its kind, and, for a body that
+/// emits or whose node has outputs, how its runs end (spec §3.1, §3.6, §3.7, §8).
 #[allow(clippy::too_many_arguments)]
-fn emitting_call(
+fn creation_call(
     closure: &ExprClosure,
     body: &AnalysedBody,
     kept: &[Ident],
@@ -351,153 +313,72 @@ fn emitting_call(
 ) -> TokenStream {
     let lithia: TokenStream = crate::krate::lithia();
     let stmts: Vec<syn::Stmt> = body_stmts(ungroup_all(&body.written));
-    let body_tokens: &TokenStream = &body.tokens;
-    // What the body returns is of the type its arrow writes, or the node's, unless it plainly returns nothing.
-    let returned: Option<&Type> = match &closure.output {
-        syn::ReturnType::Type(_, ty) => Some(ty),
-        // Its value's type decides below, beside the node's.
-        syn::ReturnType::Default if body.by_type => None,
-        syn::ReturnType::Default => typed_value_of(host, body.emits.node, &body.written),
-    };
-    let closure_tokens: TokenStream = if body.is_async {
-        let unpacked: TokenStream = unpack(kept);
-        let unit: Option<TokenStream> = never_completes(&stmts).then(|| quote!(()));
-        let ty: Option<TokenStream> = returned.map(ToTokens::to_token_stream).or(unit);
-        let future: TokenStream = typed_future(ty, quote!(async move { #unpacked #body_tokens }));
-        quote!(move || {
-            let __lithia_caps = ::std::sync::Arc::clone(&__lithia_caps);
-            #future
-        })
-    } else {
-        let rebind: TokenStream = by_reference(kept);
-        let output: Option<TokenStream> = returned.map(|ty: &Type| quote!(-> #ty));
-        quote!(move || #output { #rebind #body_tokens })
+    let closure_tokens: TokenStream = runs_closure(closure, body, kept, host, &stmts);
+    let kind: TokenStream = match (body.is_async, body.by_type) {
+        (true, _) => quote!(#lithia::__private::WrittenAsync),
+        // Its value's type says, as an emit's does.
+        (false, true) => returned_kind(holds.is_some() || host.is_some()),
+        (false, false) => quote!(#lithia::__private::ReturnsValue),
     };
     let marks: TokenStream = awaits_tokens(body.emits.awaits);
     let (own, out): (TokenStream, Ident) = (own_token(host, holds), node_token());
     let decls: TokenStream = declarations(outputs.unwrap_or_default());
+    // Errors of the kind its value gives, as a future that is not `Send`, point at the body.
     let span: Span = body.written.span();
-    if !body.is_async {
-        // A plain closure either way: its emits' values, and the value it returns, say whether its run awaits any.
-        let returned_kind: TokenStream = match body.by_type {
-            true => returned_kind(holds.is_some() || host.is_some()),
-            false => quote!(#lithia::__private::ReturnsValue),
-        };
-        let chroma: TokenStream = chroma_of(0..body.emits.awaits, quote!(__lithia_returned));
+    let runs: TokenStream = if body.emits.any || outputs.is_some() {
         let end: TokenStream = match body.emits.node {
             true => returned_value_end(&stmts, &quote!(__lithia_returned.__lithia_target(&__lithia_body, #out))),
             false => quote!(#lithia::__private::EndsWithItem),
         };
-        let create: TokenStream = quote_spanned! {span=>
-            #lithia::__private::derived_body(
-                &__LITHIA_SITE, &__lithia_deps, &__lithia_captured, #init,
-                __lithia_returned.__lithia_ending(__lithia_body, __lithia_end, #out), #options, #decls,
-            )
-        };
-        return quote! {
-            #own
-            #marks
-            let __lithia_body = #lithia::__private::as_fn_body(#closure_tokens);
-            let __lithia_returned = #returned_kind;
-            let __lithia_chroma = #chroma;
-            let __lithia_end = #end;
-            #create
-        };
-    }
-    let end: TokenStream = match body.emits.node {
-        true => returned_value_end(&stmts, &quote!(__lithia_kind.__lithia_returned(&__lithia_body, #out))),
-        false => quote!(#lithia::__private::EndsWithItem),
-    };
-    let create: TokenStream = quote_spanned! {span=>
-        __lithia_kind.__lithia_derived_emitting(
-            &__LITHIA_SITE, &__lithia_deps, &__lithia_captured, #init, #out, (__lithia_body, __lithia_end), #options,
-            #decls,
-        )
+        // The body is borrowed by its end's probe before it moves.
+        let runs: TokenStream =
+            quote_spanned!(span=> __lithia_returned.__lithia_emitting_body(__lithia_body, __lithia_end, #out));
+        quote!({ let __lithia_end = #end; #runs })
+    } else {
+        quote_spanned!(span=> __lithia_returned.__lithia_body(__lithia_body, #out))
     };
     quote! {
         #own
         #marks
         let __lithia_body = #lithia::__private::as_fn_body(#closure_tokens);
-        let __lithia_kind = #lithia::__private::AwaitsReturnedFuture;
-        let __lithia_end = #end;
-        #create
+        let __lithia_returned = #kind;
+        let __lithia_runs = #runs;
+        #lithia::__private::derived(
+            &__LITHIA_SITE, &__lithia_deps, &__lithia_captured, #init, __lithia_runs, #options, #decls,
+        )
     }
 }
 
-/// The kind of a body nothing written says is async, by its value's type: a future to await, or any other value to
-/// keep (spec §3.1).
-fn body_kind() -> TokenStream {
-    let lithia: TokenStream = crate::krate::lithia();
-    quote! {{
-        #[allow(unused_imports)]
-        use #lithia::__private::{DerivedBodyViaFuture as _, DerivedBodyViaValue as _};
-        (&&#lithia::__private::DerivedBodyTarget(&__lithia_body)).__lithia_body_kind()
-    }}
-}
-
-/// The creation call of a body nothing written says is async: its closure's value is probed, to await or to keep; the
-/// type written for it, `holds`, goes first to a value whose type is still open (spec §3.1, §3.7, §4.5).
-fn by_type_call(
-    closure_tokens: &TokenStream,
-    body: &AnalysedBody,
-    holds: Option<TokenStream>,
-    init: &TokenStream,
-    options: &TokenStream,
-) -> TokenStream {
-    let lithia: TokenStream = crate::krate::lithia();
-    // Errors of the kind the value gives, as a future that is not `Send`, point at the body.
-    let span: Span = body.written.span();
-    let kind: TokenStream = match holds {
-        Some(holds) => quote! {{
-            #[allow(unused_imports)]
-            use #lithia::__private::{
-                TypedDerivedBodyViaFuture as _, TypedDerivedBodyViaOther as _, TypedDerivedBodyViaValue as _,
-            };
-            (&&&#lithia::__private::TypedDerivedBodyTarget(&__lithia_body, #holds)).__lithia_body_kind()
-        }},
-        None => body_kind(),
-    };
-    let create: TokenStream = quote_spanned! {span=>
-        __lithia_kind.__lithia_derived(&__LITHIA_SITE, &__lithia_deps, &__lithia_captured, #init, __lithia_body, #options)
-    };
-    quote! {{
-        let __lithia_body = #lithia::__private::as_fn_body(#closure_tokens);
-        let __lithia_kind = #kind;
-        #create
-    }}
-}
-
-/// The creation call of an async body, whose captures live in one Arc, cloned once per run.
-fn async_call(
+/// The closure a derived node's runs call. A plain body's captures live in it, and each run sees them by reference;
+/// an async body's live in one Arc, cloned once per run.
+fn runs_closure(
     closure: &ExprClosure,
     body: &AnalysedBody,
     kept: &[Ident],
     host: Option<&Type>,
-    init: &TokenStream,
-    options: &TokenStream,
+    stmts: &[syn::Stmt],
 ) -> TokenStream {
-    let lithia: TokenStream = crate::krate::lithia();
-    let unpacked: TokenStream = unpack(kept);
     let body_tokens: &TokenStream = &body.tokens;
-    let ty: Option<TokenStream> = match (&closure.output, host) {
-        (syn::ReturnType::Type(_, ty), _) => Some(ty.to_token_stream()),
-        (syn::ReturnType::Default, Some(ty)) => Some(ty.to_token_stream()),
-        (syn::ReturnType::Default, None) => never_completes(&body_stmts(&body.written)).then(|| quote!(())),
+    // What the body returns is of the type its arrow writes, or the node's, unless it plainly returns nothing.
+    let returned: Option<&Type> = match &closure.output {
+        syn::ReturnType::Type(_, ty) => Some(ty),
+        // Its value's type decides, beside the node's.
+        syn::ReturnType::Default if body.by_type => None,
+        syn::ReturnType::Default => typed_value_of(host, body.emits.node, &body.written),
     };
-    let future: TokenStream = typed_future(ty, quote!(async move { #unpacked #body_tokens }));
-    quote! {
-        #lithia::__private::derived_async(
-            &__LITHIA_SITE,
-            &__lithia_deps,
-            &__lithia_captured,
-            #init,
-            move || {
-                let __lithia_caps = ::std::sync::Arc::clone(&__lithia_caps);
-                #future
-            },
-            #options,
-        )
+    if !body.is_async {
+        let rebind: TokenStream = by_reference(kept);
+        let output: Option<TokenStream> = returned.map(|ty: &Type| quote!(-> #ty));
+        return quote!(move || #output { #rebind #body_tokens });
     }
+    let unpacked: TokenStream = unpack(kept);
+    let unit: Option<TokenStream> = never_completes(stmts).then(|| quote!(()));
+    let ty: Option<TokenStream> = returned.map(ToTokens::to_token_stream).or(unit);
+    let future: TokenStream = typed_future(ty, quote!(async move { #unpacked #body_tokens }));
+    quote!(move || {
+        let __lithia_caps = ::std::sync::Arc::clone(&__lithia_caps);
+        #future
+    })
 }
 
 /// The type the value a body returns is written to have, the node's own type `host`: none for a body that emits its

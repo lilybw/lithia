@@ -192,7 +192,7 @@ fn expanded(input: &str, name: crate::node::NameOf) -> Result<String, String> {
 #[test]
 fn a_block_awaits_only_where_its_own_code_does() {
     let runs_in_its_task = |input: &str| -> bool {
-        expanded(input, crate::tests::fixed_naming).expect("expands").contains("source_async")
+        expanded(input, crate::tests::fixed_naming).expect("expands").contains(":: EmittingBlock")
     };
     assert!(runs_in_its_task("{ let v = load().await; emit { node: v } }"));
     // What a macro call holds is the macro's, its name and an `.await` in it too (spec §4.6).

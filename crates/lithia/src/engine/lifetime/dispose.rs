@@ -229,9 +229,8 @@ mod tests {
     use super::*;
     use crate::api::handle::SourceHandle;
     use crate::api::options::{Options, Policies};
-    use crate::engine::fixtures::SITE;
+    use crate::engine::fixtures::{SITE, source_host};
     use crate::engine::lifetime::support::trial::Trial;
-    use crate::expand::hosts::source_host;
     use crate::expand::options::DefaultComparator;
     use crate::expand::outputs::{OutputDecl, OutputIndex, output_decl};
 
@@ -240,7 +239,7 @@ mod tests {
         let out: OutputIndex<u32> = OutputIndex::new(0);
         let own: Options<u32> = Options::new(Policies::new());
         let output: OutputDecl = output_decl(&SITE, out, Some(0), own, |_: DefaultComparator<u32>| None);
-        let host: SourceHandle<()> = source_host(&SITE, (), Options::new(Policies::new()), vec![output]);
+        let host: SourceHandle<()> = source_host((), output);
         let erased: NodeRef = host.node.erased();
         let trial: Arc<Trial> = Trial::fresh();
         erased.scheduling().lock().claim = Some(trial.clone());

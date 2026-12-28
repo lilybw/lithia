@@ -222,7 +222,7 @@ mod tests {
     use crate::SourceHandle;
     use crate::api::options::{Options, Policies};
     use crate::api::site::{Site, SupportHeldCounter};
-    use crate::expand::hosts::{source_host, source_out};
+    use crate::expand::hosts::source_out;
     use crate::expand::options::no_implicit;
     use crate::expand::outputs::{OutputDecl, OutputIndex, output_decl};
 
@@ -239,7 +239,7 @@ mod tests {
     fn a_stream_of_an_output_flags_only_the_output() {
         let out: OutputIndex<u32> = OutputIndex::new(0);
         let output: OutputDecl = output_decl(&SITE, out, Some(1), Options::new(Policies::new()), no_implicit);
-        let host: SourceHandle<u32> = source_host(&SITE, 0, Options::new(Policies::new()), vec![output]);
+        let host: SourceHandle<u32> = crate::engine::fixtures::source_host(0, output);
         let output: SourceHandle<u32> = source_out(&host, out);
         let streamed =
             |node: &SourceHandle<u32>| -> bool { node.node.as_node().visible_state().streamed.load(Ordering::Acquire) };

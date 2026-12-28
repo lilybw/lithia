@@ -3154,8 +3154,8 @@ MUTATIONS: list[Mutation] = [
     Mutation(
         "N108", "A body nothing marks async created as a synchronous one, so the future it returns is its value",
         "crates/macro/src/node/derived.rs",
-        "        return by_type_call(&closure_tokens, body, holds, init, options);",
-        "        let _: TokenStream = by_type_call(&closure_tokens, body, holds, init, options);",
+        "        (false, true) => returned_kind(holds.is_some() || host.is_some()),",
+        "        (false, true) => quote!(#lithia::__private::ReturnsValue),",
         "macro", "expansions_match_their_snapshots",
     ),
     Mutation(

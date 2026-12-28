@@ -778,14 +778,15 @@ mod tests {
     use crate::api::handle::{DerivedHandle, SourceHandle};
     use crate::api::options::{Options, Policies};
     use crate::api::site::{Site, SupportHeldCounter};
+    use crate::engine::fixtures::{derived_running, reader_of, source};
     use crate::engine::graph::async_block::{AsyncBlock, BlockCode, CurrentBlock};
     use crate::engine::graph::node::{ChangeSender, ChangeSeq, TypedNodeRef, typed};
     use crate::engine::graph::parts::{BodyPart, ReplacedCode, StartedRun};
     use crate::engine::graph::visible_state::phase;
     use crate::engine::sync::AtomicUsize;
     use crate::expand::capture::Captured;
-    use crate::expand::create::{derived, node_handle_of, source};
-    use crate::expand::options::DefaultComparator;
+    use crate::expand::create::node_handle_of;
+
     use crate::{ErrorReader, State, StateReader};
     use futures_core::Stream;
     use std::pin::Pin;
@@ -857,17 +858,18 @@ mod tests {
         let doomed: tokio::runtime::Runtime =
             tokio::runtime::Builder::new_current_thread().enable_all().build().expect("a runtime");
         let (input, node): (SourceHandle<u32>, DerivedHandle<u32>) = doomed.block_on(async {
-            let input: SourceHandle<u32> =
-                source(&SITE, 0, Options::new(Policies::new()), |_: DefaultComparator<u32>| None);
+            let input: SourceHandle<u32> = source();
             // Suspended for good once its first poll has released its propagation windows.
-            let node: DerivedHandle<u32> = crate::expand::create::derived_async(
+            let node: DerivedHandle<u32> = crate::expand::create::derived(
                 &SITE,
                 &[node_handle_of(&input)],
                 &Captured::default(),
                 0,
-                std::future::pending::<u32>,
+                crate::expand::derived_body::WrittenAsync
+                    .__lithia_body(std::future::pending::<u32>, crate::expand::outputs::OutputIndex::node()),
                 Options::new(Policies::new()),
-                |_: DefaultComparator<u32>| None,
+                crate::expand::options::no_implicit,
+                (),
             );
             crate::api::free::flush().await;
             (input, node)
@@ -888,17 +890,9 @@ mod tests {
         let runtime: tokio::runtime::Runtime =
             tokio::runtime::Builder::new_current_thread().enable_all().build().expect("a runtime");
         runtime.block_on(async {
-            let input: SourceHandle<u32> =
-                source(&SITE, 0, Options::new(Policies::new()), |_: DefaultComparator<u32>| None);
-            let node: DerivedHandle<u32> = derived(
-                &SITE,
-                &[node_handle_of(&input)],
-                &Captured::default(),
-                0,
-                || 0,
-                Options::new(Policies::new()),
-                |_: DefaultComparator<u32>| None,
-            );
+            let input: SourceHandle<u32> = source();
+            let node: DerivedHandle<u32> =
+                derived_running(&[node_handle_of(&input)], || 0, Options::new(Policies::new()));
             // Not run yet, on a runtime of one thread this task holds: `Pending` from its creation, which its first
             // run's passage leaves stabilized.
             let erased: NodeRef = node.node.erased();
@@ -925,32 +919,23 @@ mod tests {
         let runtime: tokio::runtime::Runtime =
             tokio::runtime::Builder::new_current_thread().enable_all().build().expect("a runtime");
         runtime.block_on(async {
-            let input: SourceHandle<u32> =
-                source(&SITE, 0, Options::new(Policies::new()), |_: DefaultComparator<u32>| None);
+            let input: SourceHandle<u32> = source();
             let read: SourceHandle<u32> = input.clone();
             // Fails on an odd input: its next run, which succeeds, ends in one section that stabilizes under its lock.
-            let failing: DerivedHandle<u32> = derived(
-                &SITE,
+            let failing: DerivedHandle<u32> = derived_running(
                 &[node_handle_of(&input)],
-                &Captured::default(),
-                0,
                 move || -> u32 {
                     let value: u32 = *read.get();
                     assert!(value.is_multiple_of(2), "an odd input");
                     value
                 },
                 Options::new(Policies::new()),
-                |_: DefaultComparator<u32>| None,
             );
             // Fails through its parent as an entry settles, which stabilizes under its lock too (spec §9.2).
-            let strict: DerivedHandle<u32> = derived(
-                &SITE,
+            let strict: DerivedHandle<u32> = derived_running(
                 &[node_handle_of(&failing)],
-                &Captured::default(),
-                0,
                 || 0,
                 Options::new(Policies::new().resilience(crate::api::options::resilience::NONE)),
-                |_: DefaultComparator<u32>| None,
             );
             crate::api::free::flush().await;
             let state: Arc<LockProbe> = LockProbe::new(failing.node.erased());
@@ -984,17 +969,12 @@ mod tests {
         let runtime: tokio::runtime::Runtime =
             tokio::runtime::Builder::new_current_thread().enable_all().build().expect("a runtime");
         runtime.block_on(async {
-            let input: SourceHandle<u32> =
-                source(&SITE, 0, Options::new(Policies::new()), |_: DefaultComparator<u32>| None);
+            let input: SourceHandle<u32> = source();
             let read: SourceHandle<u32> = input.clone();
-            let doubled: DerivedHandle<u32> = derived(
-                &SITE,
+            let doubled: DerivedHandle<u32> = derived_running(
                 &[node_handle_of(&input)],
-                &Captured::default(),
-                0,
                 move || -> u32 { *read.get() * 2 },
                 Options::new(Policies::new()),
-                |_: DefaultComparator<u32>| None,
             );
             crate::api::free::flush().await;
             // A write lands under its node's write lock, a run's item under its code's lock too (spec §11.4 step 1).
@@ -1025,17 +1005,9 @@ mod tests {
         let runtime: tokio::runtime::Runtime =
             tokio::runtime::Builder::new_current_thread().enable_all().build().expect("a runtime");
         let _guard: tokio::runtime::EnterGuard<'_> = runtime.enter();
-        let input: SourceHandle<u32> =
-            source(&SITE, 0, Options::new(Policies::new()), |_: DefaultComparator<u32>| None);
-        let reader: DerivedHandle<u32> = derived(
-            &SITE,
-            &[node_handle_of(&input)],
-            &Captured::default(),
-            0,
-            || 0,
-            Options::new(Policies::new()),
-            |_: DefaultComparator<u32>| None,
-        );
+        let input: SourceHandle<u32> = source();
+        let reader: DerivedHandle<u32> =
+            derived_running(&[node_handle_of(&input)], || 0, Options::new(Policies::new()));
         let node: NodeRef = input.node.erased();
         let scope: Arc<crate::engine::graph::scope::Scope> = crate::engine::graph::scope::Scope::new();
         let mut served: ServedList = ServedList::new();
@@ -1068,9 +1040,8 @@ mod tests {
 
     #[test]
     fn a_start_its_parents_failure_prevents_leaves_no_last_run_only_where_no_stamp_would_ask_for_it_again() {
-        let input: SourceHandle<u32> = crate::engine::fixtures::source();
-        let (reader, _runtime): (DerivedHandle<u32>, tokio::runtime::Runtime) =
-            crate::engine::fixtures::reader_of(&input);
+        let input: SourceHandle<u32> = source();
+        let (reader, _runtime): (DerivedHandle<u32>, tokio::runtime::Runtime) = reader_of(&input);
         let (input_node, node): (NodeRef, NodeRef) = (input.node.erased(), reader.node.erased());
         input_node.visible_state().fail(Failure::new("parent", SITE));
         assert!(input_node.stabilize().is_some());
@@ -1458,13 +1429,14 @@ mod tests {
         // Nothing polls the runtime, so no block starts.
         let fed: SourceHandle<u32> = {
             let _guard: tokio::runtime::EnterGuard<'_> = runtime.enter();
-            crate::expand::create::source_async(
+            crate::expand::create::source(
                 &SITE,
                 &Captured::default(),
-                0,
-                std::future::pending::<u32>(),
+                Some(0),
+                crate::expand::source_block::AwaitedValue(std::future::pending::<u32>()),
                 Options::new(Policies::new()),
-                |_: DefaultComparator<u32>| None,
+                crate::expand::options::no_implicit,
+                (),
             )
         };
         (runtime, fed)
@@ -1598,18 +1570,14 @@ mod tests {
                 tokio::runtime::Builder::new_current_thread().build().expect("a runtime");
             runtime.block_on(async {
                 let runs: Arc<AtomicUsize> = Arc::new(AtomicUsize::new(0));
-                let rates: SourceHandle<u32> = crate::engine::fixtures::source();
-                let price: SourceHandle<u32> = crate::engine::fixtures::source().scoped();
+                let rates: SourceHandle<u32> = source();
+                let price: SourceHandle<u32> = source().scoped();
                 let reader: DerivedHandle<u32> = {
                     let runs: Arc<AtomicUsize> = runs.clone();
-                    derived(
-                        &SITE,
+                    derived_running(
                         &[node_handle_of(&price), node_handle_of(&rates)],
-                        &Captured::default(),
-                        0,
                         move || runs.fetch_add(1, Ordering::SeqCst) as u32,
                         Options::new(Policies::new()),
-                        |_: DefaultComparator<u32>| None,
                     )
                 };
                 crate::api::free::flush().await;

@@ -28,23 +28,23 @@
         (self ) . __lithia_capture ()
     } ;
     let __lithia_captured : :: lithia :: __private :: Captured = __lithia_cap . finish () ;
-    {
-        let __lithia_body = :: lithia :: __private :: as_fn_body (move || {
-            # [allow (unused_variables , clippy :: shadow_reuse , clippy :: shadow_same , clippy :: shadow_unrelated ) ] let n = & n ;
-            # [allow (unused_variables , clippy :: shadow_reuse , clippy :: shadow_same , clippy :: shadow_unrelated ) ] let __self = & __self ;
-            __self . total . set (* n . get () + __self . base )
-        } ) ;
-        let __lithia_kind = {
-            # [allow (unused_imports ) ] use :: lithia :: __private :: {
-                DerivedBodyViaFuture as _ , DerivedBodyViaValue as _
-            } ;
-            (&& :: lithia :: __private :: DerivedBodyTarget (& __lithia_body ) ) . __lithia_body_kind ()
+    let __lithia_out_node = :: lithia :: __private :: OutputIndex :: node () ;
+    let __lithia_body = :: lithia :: __private :: as_fn_body (move || {
+        # [allow (unused_variables , clippy :: shadow_reuse , clippy :: shadow_same , clippy :: shadow_unrelated ) ] let n = & n ;
+        # [allow (unused_variables , clippy :: shadow_reuse , clippy :: shadow_same , clippy :: shadow_unrelated ) ] let __self = & __self ;
+        __self . total . set (* n . get () + __self . base )
+    } ) ;
+    let __lithia_returned = {
+        # [allow (unused_imports ) ] use :: lithia :: __private :: {
+            ReturnedViaAwait as _ , ReturnedViaSameType as _ , ReturnedViaValue as _
         } ;
-        __lithia_kind . __lithia_derived (& __LITHIA_SITE , & __lithia_deps , & __lithia_captured , < _ as :: lithia :: __private :: InitDefault > :: __lithia_init () , __lithia_body , :: lithia :: __private :: Options :: new (:: lithia :: __private :: Policies :: new () ) , | __lithia_p : :: lithia :: __private :: DefaultComparator < _ > | {
-            # [allow (unused_imports ) ] use :: lithia :: __private :: {
-                ImplicitViaEq as _ , ImplicitViaNone as _
-            } ;
-            (&& __lithia_p ) . __lithia_implicit ()
-        } )
-    }
+        (&& & :: lithia :: __private :: ReturnedCandidate (& __lithia_body , :: lithia :: __private :: TypeStillOpen ) ) . __lithia_returned_kind ()
+    } ;
+    let __lithia_runs = __lithia_returned . __lithia_body (__lithia_body , __lithia_out_node ) ;
+    :: lithia :: __private :: derived (& __LITHIA_SITE , & __lithia_deps , & __lithia_captured , < _ as :: lithia :: __private :: InitDefault > :: __lithia_init () , __lithia_runs , :: lithia :: __private :: Options :: new (:: lithia :: __private :: Policies :: new () ) , | __lithia_p : :: lithia :: __private :: DefaultComparator < _ > | {
+        # [allow (unused_imports ) ] use :: lithia :: __private :: {
+            ImplicitViaEq as _ , ImplicitViaNone as _
+        } ;
+        (&& __lithia_p ) . __lithia_implicit ()
+    } , () , )
 }

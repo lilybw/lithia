@@ -779,15 +779,13 @@ mod tests {
     use crate::api::handle::{DerivedHandle, SourceHandle};
     use crate::api::options::batches;
     use crate::api::options::{Options, Policies};
-    use crate::engine::fixtures::source_with;
-    use crate::engine::fixtures::{SITE, source};
+    use crate::engine::fixtures::{SITE, derived_running, source, source_with};
     use crate::engine::graph::ids::{self, RunId};
     use crate::engine::graph::scheduling::run_slot::ServedList;
     use crate::engine::graph::scope::Scope;
     use crate::engine::run::control::RunControl;
-    use crate::expand::capture::Captured;
-    use crate::expand::create::{derived, node_handle_of};
-    use crate::expand::options::DefaultComparator;
+
+    use crate::expand::create::node_handle_of;
 
     fn cause(message: &str) -> Arc<Failure> {
         Arc::new(Failure::new(message, SITE))
@@ -838,15 +836,8 @@ mod tests {
             tokio::runtime::Builder::new_current_thread().enable_all().build().expect("a runtime");
         let _guard: tokio::runtime::EnterGuard<'_> = runtime.enter();
         let input: SourceHandle<u32> = source();
-        let reader: DerivedHandle<u32> = derived(
-            &SITE,
-            &[node_handle_of(&input)],
-            &Captured::default(),
-            0,
-            || 0,
-            Options::new(Policies::new()),
-            |_: DefaultComparator<u32>| None,
-        );
+        let reader: DerivedHandle<u32> =
+            derived_running(&[node_handle_of(&input)], || 0, Options::new(Policies::new()));
         let erased: NodeRef = reader.node.erased();
         let before: Stamp = ids::now();
         assert!(!parents_changed_since(&erased, before), "nothing written");

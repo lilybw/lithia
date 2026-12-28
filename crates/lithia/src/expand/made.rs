@@ -4,24 +4,24 @@
 //! What a source node's value becomes: itself, the result of the function it names, or the output of
 //! its future (spec §3.1). The value's type decides, through the layered probes below.
 
-use std::future::{Future, IntoFuture};
+use std::future::IntoFuture;
 use std::marker::PhantomData;
-use std::pin::Pin;
 
 use crate::api::handle::{Readable, SourceHandle};
 use crate::api::options::Options;
 use crate::expand::awaited::ValueToAwait;
 use crate::expand::capture::Captured;
-use crate::expand::create::{source, source_async};
+use crate::expand::create::source;
 use crate::expand::options::PickDefaultComparator;
+use crate::expand::source_block::{AwaitedValue, SourceBlock};
 use crate::expand::traits::InitDefault;
 use crate::{NodeValue, Site};
 
-/// A source node's first value: ready now, or the output of a future, pending with an initial value.
+/// What a source node starts with, and what feeds it: nothing, or the future it awaits.
 #[doc(hidden)]
-pub enum SourceStart<K> {
-    Ready(K),
-    Later(K, Pin<Box<dyn Future<Output = K> + Send>>),
+pub struct SourceStart<K, Block> {
+    start: K,
+    block: Block,
 }
 
 /// A value written as a bare name, which may name a function to call. `(&&&&&BareNameCandidate(&f)).__lithia_kind()`
@@ -169,41 +169,41 @@ impl<K, F: FnOnce() -> K> InitFor<K> for GivenInit<F> {
 }
 
 impl RetrieveByCallAwait {
-    pub fn __lithia_make<F, O, I>(self, f: F, init: I) -> SourceStart<O::Output>
+    pub fn __lithia_make<F, O, I>(self, f: F, init: I) -> SourceStart<O::Output, AwaitedValue<O::IntoFuture>>
     where
         F: FnOnce() -> O,
         O: IntoFuture<IntoFuture: Send + 'static>,
         I: InitFor<O::Output>,
     {
         let start: O::Output = init.__lithia_init();
-        SourceStart::Later(start, Box::pin(f().into_future()))
+        SourceStart { start, block: AwaitedValue(f().into_future()) }
     }
 }
 
 impl RetrieveByCall {
-    pub fn __lithia_make<F, R, I>(self, f: F, _init: I) -> SourceStart<R>
+    pub fn __lithia_make<F, R, I>(self, f: F, _init: I) -> SourceStart<R, ()>
     where
         F: FnOnce() -> R,
         I: HasNoInitGiven,
     {
-        SourceStart::Ready(f())
+        SourceStart { start: f(), block: () }
     }
 }
 
 impl RetrieveByAwait {
-    pub fn __lithia_make<T, I>(self, future: T, init: I) -> SourceStart<T::Output>
+    pub fn __lithia_make<T, I>(self, future: T, init: I) -> SourceStart<T::Output, AwaitedValue<T::IntoFuture>>
     where
         T: IntoFuture<IntoFuture: Send + 'static>,
         I: InitFor<T::Output>,
     {
         let start: T::Output = init.__lithia_init();
-        SourceStart::Later(start, Box::pin(future.into_future()))
+        SourceStart { start, block: AwaitedValue(future.into_future()) }
     }
 }
 
 impl Value {
-    pub fn __lithia_make<T, I: HasNoInitGiven>(self, value: T, _init: I) -> SourceStart<T> {
-        SourceStart::Ready(value)
+    pub fn __lithia_make<T, I: HasNoInitGiven>(self, value: T, _init: I) -> SourceStart<T, ()> {
+        SourceStart { start: value, block: () }
     }
 }
 
@@ -236,8 +236,9 @@ pub trait HasNoNodeOptions {}
 
 impl HasNoNodeOptions for NoOptions {}
 
-impl<K> SourceStart<K> {
+impl<K, Block> SourceStart<K, Block> {
     /// The new source node, ready or pending (spec §3.1, §8).
+    #[allow(private_bounds, reason = "only `node!` calls this")]
     pub fn __lithia_source<O>(
         self,
         site: &'static Site,
@@ -247,8 +248,9 @@ impl<K> SourceStart<K> {
     ) -> SourceHandle<K>
     where
         K: NodeValue,
+        Block: SourceBlock<K>,
     {
-        source_made(site, self, options, default_comparator)
+        source(site, &Captured::default(), Some(self.start), self.block, options, default_comparator, ())
     }
 }
 
@@ -288,21 +290,5 @@ impl<F: FnOnce() -> R, R> HasKeyableSource<F> for RetrieveByCall {
     type Value = R;
     fn __lithia_keyed(self, f: F) -> R {
         f()
-    }
-}
-
-/// Creates a source node from a value made ready or pending (spec §3.1, §8).
-#[doc(hidden)]
-pub fn source_made<K: NodeValue>(
-    site: &'static Site,
-    made: SourceStart<K>,
-    options: Options<K>,
-    default_comparator: PickDefaultComparator<K>,
-) -> SourceHandle<K> {
-    match made {
-        SourceStart::Ready(value) => source(site, value, options, default_comparator),
-        SourceStart::Later(start, future) => {
-            source_async(site, &Captured::default(), start, future, options, default_comparator)
-        }
     }
 }

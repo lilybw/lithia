@@ -254,10 +254,9 @@ mod tests {
     use super::*;
     use crate::api::options::{Options, Policies};
     use crate::engine::context::ClosureGuard;
-    use crate::engine::fixtures::{SITE, source};
-    use crate::expand::capture::Captured;
-    use crate::expand::create::{derived, node_handle_of};
-    use crate::expand::options::DefaultComparator;
+    use crate::engine::fixtures::{derived_running, source};
+
+    use crate::expand::create::node_handle_of;
 
     #[test]
     fn a_node_made_in_a_closure_outside_every_task_gets_its_seed_once_the_closure_ends() {
@@ -267,15 +266,7 @@ mod tests {
         let input: crate::api::handle::SourceHandle<u32> = source();
         let creations: ClosureCreations = ClosureCreations::new();
         let closure: ClosureGuard = ClosureGuard::enter();
-        let reader = derived(
-            &SITE,
-            &[node_handle_of(&input)],
-            &Captured::default(),
-            0,
-            || 0,
-            Options::new(Policies::new()),
-            |_: DefaultComparator<u32>| None,
-        );
+        let reader = derived_running(&[node_handle_of(&input)], || 0, Options::new(Policies::new()));
         let node: NodeRef = reader.node.erased();
         assert!(node.scheduling().lock().creation_undelivered, "its creation waits for the closure to end");
         drop(closure);

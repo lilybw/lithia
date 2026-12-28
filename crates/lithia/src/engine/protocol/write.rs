@@ -299,10 +299,10 @@ mod tests {
     use super::*;
     use crate::api::handle::SourceHandle;
     use crate::api::options::{Options, Policies};
-    use crate::engine::fixtures::SITE;
+    use crate::engine::fixtures::{SITE, source_holding, source_host};
     use crate::engine::graph::node::{TypedNodeRef, WeakNodeRef, typed};
     use crate::engine::sync::{AtomicUsize, Mutex};
-    use crate::expand::hosts::{source_host, source_out};
+    use crate::expand::hosts::source_out;
     use crate::expand::options::DefaultComparator;
     use crate::expand::outputs::{OutputIndex, output_decl};
     use std::sync::Weak;
@@ -373,12 +373,8 @@ mod tests {
                 assert!(!panics, "a comparator that panics");
                 false
             };
-            let node: SourceHandle<Noted> = crate::expand::create::source(
-                &SITE,
-                Noted(0, values.another()),
-                Options::new(Policies::new()).equals(compare),
-                |_: DefaultComparator<Noted>| None,
-            );
+            let node: SourceHandle<Noted> =
+                source_holding(Noted(0, values.another()), Options::new(Policies::new()).equals(compare));
             *reached.lock() = Some(Arc::downgrade(&node.node.erased()));
             let written: std::thread::Result<()> =
                 std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| node.set(Noted(1, values.another()))));
@@ -398,16 +394,14 @@ mod tests {
         let compare = |_: &Noted, _: &Noted| -> bool { panic!("a comparator that panics") };
         let init: Noted = Noted(0, values.another());
         let host: SourceHandle<u32> = source_host(
-            &SITE,
             0,
-            Options::new(Policies::new()),
-            vec![output_decl(
+            output_decl(
                 &SITE,
                 OutputIndex::<Noted>::new(0),
                 Some(init),
                 Options::new(Policies::new()).equals(compare),
                 |_: DefaultComparator<Noted>| None,
-            )],
+            ),
         );
         *reached.lock() = Some(Arc::downgrade(&host.node.erased()));
         let output: SourceHandle<Noted> = source_out(&host, OutputIndex::<Noted>::new(0));

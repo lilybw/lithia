@@ -141,10 +141,10 @@ macro_rules! present_by_type {
 /// Whether a node's body is `async`, as `node!` writes it: `chroma::Sync` or `chroma::Async` (spec §3.1, §8).
 pub(crate) mod chroma {
     /// A body that is not `async`, or no body: a run of it may take the fast path (spec §11.4 step 4).
-    pub(crate) struct Sync;
+    pub struct Sync;
 
     /// An `async` body or block: each run is a task of its own (spec §8).
-    pub(crate) struct Async;
+    pub struct Async;
 }
 
 /// A node's chroma, `chroma::Sync` or `chroma::Async`. `fn runs_inline<C: ChromaPart>() -> bool { C::SYNC }`

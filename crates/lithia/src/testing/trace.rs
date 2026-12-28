@@ -107,10 +107,8 @@ mod tests {
 
     use super::{Trace, note_wrote};
     use crate::api::handle::SourceHandle;
-    use crate::api::options::{Options, Policies};
-    use crate::api::site::{Site, SupportHeldCounter};
+
     use crate::engine::graph::node::NodeRef;
-    use crate::expand::options::DefaultComparator;
 
     std::thread_local! {
         /// The entries of a trace's lists this thread has looked at.
@@ -122,20 +120,9 @@ mod tests {
         VISITED.with(|visited: &Cell<usize>| visited.set(visited.get() + 1));
     }
 
-    fn here() -> &'static str {
-        "tests"
-    }
-
-    static HELD: SupportHeldCounter = SupportHeldCounter::new();
-    static SITE: Site = Site::__new(file!(), line!(), column!(), module_path!(), here, "node", "", "", &HELD);
-
     #[test]
     fn a_run_writing_many_nodes_looks_at_each_a_few_times() {
-        let nodes: Vec<SourceHandle<u32>> = (0..2_000)
-            .map(|_| {
-                crate::expand::create::source(&SITE, 0, Options::new(Policies::new()), |_: DefaultComparator<u32>| None)
-            })
-            .collect();
+        let nodes: Vec<SourceHandle<u32>> = (0..2_000).map(|_| crate::engine::fixtures::source()).collect();
         let mut trace: Trace = Trace::new();
         VISITED.with(|visited: &Cell<usize>| visited.set(0));
         for node in &nodes {

@@ -89,22 +89,12 @@ pub fn one_batch(f: impl FnOnce()) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::api::options::{Options, Policies};
-    use crate::api::site::SupportHeldCounter;
-    use crate::expand::options::DefaultComparator;
-    use crate::{Site, SourceHandle};
 
-    fn here() -> &'static str {
-        "tests"
-    }
-
-    static HELD: SupportHeldCounter = SupportHeldCounter::new();
-    static SITE: Site = Site::__new(file!(), line!(), column!(), module_path!(), here, "source", "", "", &HELD);
+    use crate::SourceHandle;
 
     #[test]
     fn one_batch_collects_the_writes_made_outside_a_task_into_one_batch() {
-        let n: SourceHandle<u32> =
-            crate::expand::create::source(&SITE, 0, Options::new(Policies::new()), |_: DefaultComparator<u32>| None);
+        let n: SourceHandle<u32> = crate::engine::fixtures::source();
         let pending = || -> Option<usize> {
             context::with_frame(|frame: Option<&Frame>| frame.map(|frame: &Frame| frame.batch_mut().writes.len()))
         };
