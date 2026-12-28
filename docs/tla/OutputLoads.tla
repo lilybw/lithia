@@ -13,7 +13,8 @@
 (* An output is an independent node (9.2). The body writes it, and a       *)
 (* failure of the host-node reaches it only by its `resilience`: the run,  *)
 (* its panic, its end and its Pending are the host-node's own. It is       *)
-(* Pending until its first value and while it awaits a load.               *)
+(* Pending until its first value, which is compared with what it held as   *)
+(* any other is, and while it awaits a load.                               *)
 (*                                                                         *)
 (* A load is a run of its output: it goes on however the body's run that   *)
 (* emitted it ends or is replaced, until a later write to that output or a *)
@@ -50,7 +51,8 @@ CONSTANTS
     Writes,     \* how many writes, loads, refreshes and disposals come from outside
     Emits,      \* how many emits a run makes at most
     LoadEmits,  \* how many emits the code of a load the body emitted makes at most
-    Elsewhere,  \* the outputs that the code of the others' loads may emit to; that of their own emits nothing
+    Unstarted,  \* the outputs that a block which ran as the node was made handed loads over for: its run starts them
+    Elsewhere,  \* the names that the code of the others' loads may emit to; that of their own emits nothing
     Polls,      \* how many polls a body takes at most
     Equal,      \* whether a value may equal the one it would replace
     Keyed,      \* whether a keyed refresh may give a source node another block
@@ -60,9 +62,9 @@ CONSTANTS
     GhostFails      \* whether a disposed host-node counts as failed (`disposed: FAIL`), or not (`MASK`, `PEND`)
 
 VARIABLES
-    out,        \* each name: its value and the run's input behind it, its phase, whether its Pending may be stabilized,
-                \* the state shown, and what it awaits: the loads under way, whose they are, whether they are protected,
-                \* and the load that waits beside them
+    out,        \* each name: its value and the run's input behind it, whether anything has given it one, its phase,
+                \* whether its Pending may be stabilized, the state shown, and what it awaits: the loads under way, whose
+                \* they are, whether they are protected, and the load that waits beside them
     standing,   \* the rule, not the engine: what each name's latest write leaves it with
     loads,      \* the loads' tasks: number, name, stage, whether it panics, its run's input, whether its first poll is
                 \* due, the windows that wait for that, those it was handed over in, how many emits its code has left,
@@ -72,9 +74,9 @@ VARIABLES
     entries,    \* windows whose change has reached the node and no run has taken
     handed,     \* what a superseded run left its successor: whether there is one, and the windows
     rerun,      \* whether a run is due in a window of its own
-    parent,     \* how often the parents have changed, whether they fail the node, and whether that has yet to settle
-    unfinished, \* whether the node has no last run: a parent's failure stopped it, or found something of it failed or
-                \* awaited
+    parent,     \* how often the parents have changed, and whether they fail the node
+    lastRun,    \* whether the node has none to be restored to, as a parent's failure stopped it or found something of it
+                \* failed or awaited, and whether its parents or a panic have failed the node since it began
     stopped,    \* whether a write to a source node's own value has stopped its block
     refresh,    \* how far a keyed refresh has come
     writeLock,  \* 0, or the load that compares its value
@@ -86,7 +88,7 @@ VARIABLES
     left,       \* what may still come from outside
     brings      \* the rule, not the engine: <<window, input>>, the change each open window came with
 
-vars == <<out, standing, loads, host, entries, handed, rerun, parent, unfinished, stopped, refresh, writeLock, writer,
+vars == <<out, standing, loads, host, entries, handed, rerun, parent, lastRun, stopped, refresh, writeLock, writer,
           owed, waiting, twice, seen, left, brings>>
 dueV == <<entries, handed, rerun>>
 windowV == <<owed, waiting, twice>>
@@ -102,22 +104,6 @@ Idle == [stage |-> "none", first |-> FALSE, cancelled |-> FALSE, protected |-> F
          emits |-> 0, polls |-> 0, input |-> 0, serves |-> {}, changed |-> {}]
 NothingHanded == [on |-> FALSE, windows |-> {}]
 
-Init ==
-    /\ out = [n \in Names |-> [val |-> 0, input |-> 0, phase |-> "pending", showable |-> FALSE, shown |-> "pending",
-                               held |-> NoLoads]]
-    /\ standing = [n \in Names |-> [val |-> 0, phase |-> IF n = 0 THEN "ready" ELSE "pending"]]
-    /\ loads = {} /\ host = Idle
-    /\ entries = {1} /\ handed = NothingHanded /\ rerun = FALSE
-    /\ parent = [input |-> 1, failed |-> FALSE, settles |-> FALSE]
-    /\ unfinished = FALSE /\ stopped = FALSE /\ refresh = "none"
-    /\ writeLock = 0 /\ writer = {}
-    /\ owed = {1} /\ waiting = {<<1, c>> : c \in Readers} /\ twice = FALSE
-    /\ seen = [r \in Reads |-> IF r[3] = "value" THEN 0 ELSE "pending"]
-    /\ left = [changes |-> Changes, writes |-> Writes]
-    /\ brings = {<<1, 1>>}
-
-\* What a read of a disposed node gives: no write's number.
-Gone == 1000
 \* The smallest number not in `used`: a write or a window takes one that nothing refers to any more, so histories that
 \* differ in their numbers alone are one.
 Unused(used) == CHOOSE i \in 1..(Cardinality(used) + 1) : i \notin used /\ \A j \in 1..(i - 1) : j \in used
@@ -162,6 +148,28 @@ WaitsOn(n, h, after, how) == \/ h.waits.t # 0 /\ after.waits.t = 0
                              \/ /\ n = 0 /\ InFlight /\ ~stopped /\ 0 \notin host.emitted
                                 /\ host.stage # "ended" \/ host.cancelled
 
+\* A load for `n` of a run with `input`, numbered `t`.
+ANewLoad(t, n, stage, input, emits, fails) ==
+    [t |-> t, n |-> n, stage |-> stage, fails |-> fails, input |-> input, first |-> TRUE, serves |-> {},
+     made |-> {}, emits |-> emits, wrote |-> {}, equal |-> FALSE, from |-> 0]
+
+Init ==
+    \* The loads of a block that ran as the node was made are numbered as their outputs are.
+    /\ out = [n \in Names |-> [val |-> 0, input |-> 0, given |-> n = 0, phase |-> "pending", showable |-> FALSE,
+                               shown |-> "pending", held |-> IF n \in Unstarted THEN Placed(NoLoads, n, "run")
+                                                             ELSE NoLoads]]
+    /\ standing = [n \in Names |-> IF n \in Unstarted THEN [val |-> n, phase |-> "ready"]
+                                    ELSE [val |-> 0, phase |-> IF n = 0 THEN "ready" ELSE "pending"]]
+    /\ loads = {ANewLoad(n, n, "unstarted", 1, 0, FALSE) : n \in Unstarted} /\ host = Idle
+    /\ entries = {1} /\ handed = NothingHanded /\ rerun = FALSE
+    /\ parent = [input |-> 1, failed |-> FALSE]
+    /\ lastRun = [unfinished |-> FALSE, failed |-> FALSE] /\ stopped = FALSE /\ refresh = "none"
+    /\ writeLock = 0 /\ writer = {}
+    /\ owed = {1} /\ waiting = {<<1, c>> : c \in Readers} /\ twice = FALSE
+    /\ seen = [r \in Reads |-> IF r[3] = "value" THEN 0 ELSE "pending"]
+    /\ left = [changes |-> Changes, writes |-> Writes]
+    /\ brings = {<<1, 1>>}
+
 UnderWay(l) == l.t \in Held(out[l.n])
 IsCurrent(l) == UnderWay(l) \/ out[l.n].held.waits.t = l.t
 \* No load under way has been polled yet: until one has, none says that its node is Pending.
@@ -192,9 +200,9 @@ Stabilized(o) == [n \in Names |-> [o[n] EXCEPT !.shown = IF Passes(o[n]) THEN @ 
 
 \* What a write of `v`, or its emit, makes of a node: equal to the value there or not, it is the latest write, ends as
 \* Ready and drops what the node awaits.
-Written(x, v) == [In(x, "ready") EXCEPT !.val = v, !.held = NoLoads]
-\* The value there, which a write may give once more.
-Same(n) == IF Equal /\ out[n].val # 0 THEN {out[n].val} ELSE {}
+Written(x, v) == [In(x, "ready") EXCEPT !.val = v, !.given = TRUE, !.held = NoLoads]
+\* The value there, which a write may give once more: a first one what an output holds from `init` or its default.
+Same(n) == IF Equal THEN {out[n].val} ELSE {}
 \* What a write of `v` to `n` changes. An equal one propagates to nobody, but for the readers of the state where it ends
 \* a wait or a failure.
 Changed(n, v) == IF v # out[n].val THEN Parts({n}) ELSE IF out[n].phase # "ready" THEN {<<n, "state">>} ELSE {}
@@ -208,20 +216,30 @@ Deliver(parts) == waiting' = waiting \cup Framed(Window, parts) /\ UNCHANGED <<o
 
 (* A failure of the host-node, by its body's panic, its own load, its parents or its disposal, fails the outputs that *)
 (* do not withstand it, and drops what they await. It is no parent of theirs: nothing else of it reaches them (9.2). *)
-\* One that lost a load, or had failed by itself, holds no value that matches: it is "failed" until its next write.
-FailedByHost(x) == [In(x, IF Awaits(x) \/ x.phase = "failed" THEN "failed" ELSE "host") EXCEPT !.held = NoLoads]
+\* One that lost a load, or had failed by itself, holds no value that matches: it is "failed" until its next write. A load
+\* brought from outside is no part of the host-node: it goes on, and ends the failure as it lands (fail_with_the_host).
+FromOutside(x) == Awaits(x) /\ LatestBy(x) = "outside"
+FailedByHost(x) == IF FromOutside(x) THEN In(x, "host")
+                   ELSE [In(x, IF Awaits(x) \/ x.phase = "failed" THEN "failed" ELSE "host") EXCEPT !.held = NoLoads]
 Falls(n) == n \in FailWithHost /\ ~IsGhost(n)
-\* The host-node is failed no more: any other is restored to its last value, or to its wait for a first one.
+\* The host-node is failed no more: any other is restored to its last value, or to its wait for a first one or a load.
 Restored(x) == IF x.phase # "host" THEN x
-               ELSE [x EXCEPT !.phase = IF x.val = 0 THEN "pending" ELSE "ready", !.showable = x.val = 0]
+               ELSE LET waits == ~x.given \/ Awaits(x) IN
+                    [x EXCEPT !.phase = IF waits THEN "pending" ELSE "ready",
+                              !.showable = waits /\ ~FirstPollIsDue(x, loads)]
 HostFails(o) == [n \in Names |-> IF Falls(n) THEN FailedByHost(o[n]) ELSE o[n]]
 HostRecovers(o) == [n \in Names |-> Restored(o[n])]
 \* The nodes that what happens to `n` alone may change.
 With(n) == {n} \cup IF n = 0 THEN FailWithHost ELSE {}
-\* The rule for the same.
-StandingFails(s) == [n \in Names |-> IF Falls(n) THEN [s[n] EXCEPT !.phase = "failed"] ELSE s[n]]
-StandingRecovers(s) == [n \in Names |-> IF out[n].phase # "host" THEN s[n]
+\* The rule for the same: the load from outside still stands.
+StandingFails(s) == [n \in Names |-> IF Falls(n) /\ ~FromOutside(out[n]) THEN [s[n] EXCEPT !.phase = "failed"] ELSE s[n]]
+StandingRecovers(s) == [n \in Names |-> IF out[n].phase # "host" \/ FromOutside(out[n]) THEN s[n]
                                         ELSE [s[n] EXCEPT !.phase = Restored(out[n]).phase]]
+\* A step has given `n` something, or failed it, and left the nodes as `o`: where that is the host-node's own value, the
+\* outputs follow by what it leaves the host-node as, which is still Pending where a later write is to come
+\* (outputs_follow_the_host).
+Followed(n, o) == IF n # 0 THEN o ELSE IF State(o[0]) = "failed" THEN HostFails(o) ELSE HostRecovers(o)
+StandingFollowed(n, o, s) == IF n # 0 THEN s ELSE IF State(o[0]) = "failed" THEN StandingFails(s) ELSE StandingRecovers(s)
 
 (* The host-node's parents. *)
 FailedByParents == [HostFails(out) EXCEPT ![0] = [In(@, "parents") EXCEPT !.held = NoLoads]]
@@ -239,69 +257,81 @@ ParentChanges ==
           THEN rerun' = TRUE /\ UNCHANGED <<entries, owed>>
           ELSE entries' = entries \cup {Window} /\ owed' = owed \cup {Window} /\ UNCHANGED rerun
        /\ host' = IF waits THEN host ELSE Superseded(host)
-    /\ UNCHANGED <<out, standing, loads, handed, unfinished, blockV, writeLock, writer, seen>>
+    /\ UNCHANGED <<out, standing, loads, handed, lastRun, blockV, writeLock, writer, seen>>
 
-\* A parent fails the node, and with it the outputs that do not withstand that: what they await is dropped
-\* (fail_by_parents).
+\* A parent fails the node. In one section of the scheduling lock that stops its run first, so what the run emits lands
+\* before the failure or not at all, then fails the node and the outputs that do not withstand it, whose awaited loads are
+\* dropped (decide, fail_by_parents). Its window waits with those that the stopped run, its successor or the first poll of
+\* a load has yet to release, or else settles at once (join_run, settle).
 ParentsFail ==
     /\ ParentFails /\ ~parent.failed /\ ~IsGhost(0) /\ left.changes > 0
     /\ left' = [left EXCEPT !.changes = @ - 1]
-    /\ parent' = [parent EXCEPT !.failed = TRUE, !.settles = TRUE]
-    /\ unfinished' = \/ unfinished
-                     \/ \E n \in {0} \cup FailWithHost : Awaits(out[n]) \/ out[n].phase = "failed"
-    /\ out' = FailedByParents /\ standing' = StandingFails(standing) /\ loads' = HandedOn(loads, out')
-    /\ UNCHANGED <<host, dueV, blockV, writeLock, writer, windowV, seen>>
-\* In the same section of the scheduling lock, it stops its run and settles the window (decide). The write lock is not
-\* held, so what the run emits, or a load gives, may land between the two.
-ParentsSettle ==
-    /\ parent.settles /\ parent' = [parent EXCEPT !.settles = FALSE]
-    /\ host' = Superseded(host) /\ unfinished' = (unfinished \/ InFlight)
-    /\ out' = Stabilized(out) /\ Deliver(Parts(Names))
-    /\ UNCHANGED <<standing, loads, dueV, blockV, writeLock, writer, seen, left>>
+    /\ parent' = [parent EXCEPT !.failed = TRUE]
+    /\ lastRun' = [unfinished |-> \/ lastRun.unfinished \/ InFlight
+                                  \/ \E n \in {0} \cup FailWithHost : Awaits(out[n]) \/ out[n].phase = "failed",
+                   failed |-> Elsewhere # {}]
+    /\ standing' = StandingFails(standing)
+    /\ LET polled == {l \in loads : l.first /\ l.serves # {} /\ UnderWay(l)}
+           joins == IF polled # {} THEN "polls" ELSE IF InFlight /\ host.serves # {} THEN "run"
+                    ELSE IF handed.windows # {} THEN "successor" ELSE "nothing"
+           halted == Superseded(host)
+       IN /\ host' = IF joins = "run" THEN [halted EXCEPT !.serves = @ \cup {Window}] ELSE halted
+          /\ handed' = IF joins = "successor" THEN [handed EXCEPT !.windows = @ \cup {Window}] ELSE handed
+          /\ out' = IF joins \in {"run", "successor"} THEN FailedByParents ELSE Stabilized(FailedByParents)
+          /\ loads' = HandedOn({IF l \in polled THEN [l EXCEPT !.serves = @ \cup {Window}] ELSE l : l \in loads}, out')
+          /\ owed' = IF joins \in {"run", "successor"} THEN owed \cup {Window} ELSE owed
+          /\ waiting' = waiting \cup Framed(Window, Parts(Names)) /\ UNCHANGED twice
+    /\ UNCHANGED <<entries, rerun, blockV, writeLock, writer, seen>>
 
 \* It fails it no more, and has not changed: the node is restored without a run, unless it has no last run (decide).
 ParentsRecover ==
     /\ parent.failed /\ ~IsGhost(0)
     /\ parent' = [parent EXCEPT !.failed = FALSE]
-    /\ IF host.input # parent.input \/ unfinished
+    /\ IF host.input # parent.input \/ lastRun.unfinished
        THEN /\ entries' = entries \cup {Window} /\ owed' = owed \cup {Window}
             /\ waiting' = waiting \cup Framed(Window, Parts(Names)) /\ UNCHANGED <<out, standing, twice>>
        ELSE /\ out' = Stabilized([HostRecovers(out) EXCEPT ![0] = IF @.phase = "parents" THEN In(@, "ready") ELSE @])
             /\ standing' = StandingRecovers(standing) /\ Deliver(Parts(Names)) /\ UNCHANGED entries
-    /\ UNCHANGED <<loads, host, handed, rerun, unfinished, blockV, writeLock, writer, seen, left>>
+    /\ UNCHANGED <<loads, host, handed, rerun, lastRun, blockV, writeLock, writer, seen, left>>
 
 (* The run. *)
 \* Another load, for `n`, of a run with `input`.
 NewLoad(n, stage, input, emits) ==
-    {[t |-> Number, n |-> n, stage |-> stage, fails |-> f, input |-> input, first |-> TRUE, serves |-> {},
-      made |-> {}, emits |-> emits, wrote |-> {}, equal |-> FALSE, from |-> 0]
-     : f \in {FALSE} \cup (IF LoadPanics THEN {TRUE} ELSE {})}
+    {ANewLoad(Number, n, stage, input, emits, fails) : fails \in {FALSE} \cup (IF LoadPanics THEN {TRUE} ELSE {})}
 \* The rule: the latest write is the load's, whose value stands once it has landed.
 LoadStands(l) == [val |-> l.t, phase |-> IF l.fails THEN "failed" ELSE "ready"]
+
+\* The loads that a block which never ran had handed over start in the windows `ws`.
+Starting(ws) == {IF l.stage = "unstarted" THEN [l EXCEPT !.stage = "running", !.serves = ws, !.made = ws] ELSE l
+                 : l \in loads}
 
 \* The host-node is Pending until its body ends, and an output as it was; the loads they await go on, an earlier run's
 \* from now on.
 Begun ==
     LET earlier(by) == IF by = "run" THEN "earlier" ELSE by
-        aged(x) == [x EXCEPT !.held = [@ EXCEPT !.by = earlier(@), !.waits = [@ EXCEPT !.by = earlier(@)]]]
+        unstarted(x) == \E l \in loads : l.stage = "unstarted" /\ l.t \in Held(x)
+        aged(x) == IF unstarted(x) THEN x
+                   ELSE [x EXCEPT !.held = [@ EXCEPT !.by = earlier(@), !.waits = [@ EXCEPT !.by = earlier(@)]]]
     IN [n \in Names |-> IF n = 0 THEN [aged(out[0]) EXCEPT !.phase = "pending"]
                         ELSE [Restored(aged(out[n])) EXCEPT !.showable = @ /\ out[n].phase # "host"]]
-\* Takes over what is due (start_run). While its parents fail the node there is no run: what the one they stopped
-\* emitted as they failed it fails with the rest, in a window of its own if that one had released all of its.
+\* Takes over what is due (start_run). While its parents fail the node there is no run, and all that is due is released. A
+\* block that a write put an end to has none either, but for the loads it handed over to outputs as the node was made, if it
+\* had yet to start: they start all the same, each its output's latest write (take_over_loads_of_outputs).
 Start ==
     /\ ~InFlight /\ ~IsGhost(0) /\ (entries # {} \/ handed.on \/ rerun)
     /\ entries' = {} /\ handed' = NothingHanded /\ rerun' = FALSE
     /\ IF parent.failed
-       THEN /\ out' = Stabilized(FailedByParents) /\ standing' = StandingFails(standing)
-            /\ loads' = HandedOn(loads, out')
-            /\ IF entries \cup handed.windows # {} THEN Release(entries \cup handed.windows)
-               ELSE Deliver({n \in Names : State(out'[n]) # State(out[n])} \X {"state"})
-            /\ UNCHANGED <<host, unfinished>>
+       THEN /\ Release(entries \cup handed.windows) /\ out' = Stabilized(out)
+            /\ UNCHANGED <<standing, loads, host, lastRun>>
        ELSE IF stopped
-       THEN Release(entries \cup handed.windows) /\ UNCHANGED <<out, standing, loads, host, unfinished>>
+       THEN /\ Release(entries \cup handed.windows)
+            /\ loads' = Starting(entries \cup handed.windows)
+            /\ UNCHANGED <<out, standing, host, lastRun>>
        ELSE LET own == IF rerun THEN {Window} ELSE {}
-                begun == Begun IN
-            /\ unfinished' = FALSE
+                begun == Begun
+                handedOver == {IF l.stage = "unstarted" THEN [l EXCEPT !.stage = "handed"] ELSE l : l \in loads}
+            IN
+            /\ lastRun' = [unfinished |-> FALSE, failed |-> FALSE]
             /\ owed' = owed \cup own /\ UNCHANGED twice
             /\ waiting' = waiting \cup UNION {Framed(e, Parts(Names)) : e \in own}
             /\ host' = [Idle EXCEPT !.stage = "polling", !.first = TRUE, !.protected = handed.on,
@@ -310,9 +340,9 @@ Start ==
                                     !.emits = IF HandsOver THEN Emits ELSE 0]
             /\ IF HandsOver
                THEN \E l \in NewLoad(0, "handed", parent.input, 0) :
-                    /\ out' = [begun EXCEPT ![0].held = Placed(@, l.t, "run")] /\ loads' = HandedOn(loads \cup {l}, out')
+                    /\ out' = [begun EXCEPT ![0].held = Placed(@, l.t, "run")] /\ loads' = HandedOn(handedOver \cup {l}, out')
                     /\ standing' = [StandingRecovers(standing) EXCEPT ![0] = LoadStands(l)]
-               ELSE out' = begun /\ standing' = StandingRecovers(standing) /\ UNCHANGED loads
+               ELSE /\ out' = begun /\ standing' = StandingRecovers(standing) /\ loads' = handedOver
     /\ UNCHANGED <<parent, blockV, writeLock, writer, seen, left>>
 
 CanEmit(n) == /\ host.stage = "polling" /\ ~host.cancelled /\ writeLock = 0
@@ -324,25 +354,25 @@ EmitValue(n) ==
     /\ CanEmit(n) /\ n \in Values /\ ~IsGhost(n)
     /\ \E v \in {Number} \cup Same(n) :
        /\ host' = Emitted(n, Changed(n, v))
-       /\ out' = [out EXCEPT ![n] = [Written(@, v) EXCEPT !.input = host.input]]
-       /\ standing' = [standing EXCEPT ![n] = [val |-> v, phase |-> "ready"]]
+       /\ out' = Followed(n, [out EXCEPT ![n] = [Written(@, v) EXCEPT !.input = host.input]])
+       /\ standing' = [StandingFollowed(n, out', standing) EXCEPT ![n] = [val |-> v, phase |-> "ready"]]
     /\ loads' = HandedOn(loads, out')
-    /\ UNCHANGED <<dueV, parent, unfinished, blockV, writeLock, writer, windowV, seen, left>>
+    /\ UNCHANGED <<dueV, parent, lastRun, blockV, writeLock, writer, windowV, seen, left>>
 
 \* A load for `n`: a write whose value lands later. Its task starts once the poll that emitted it has ended.
 EmitLoad(n) ==
     /\ CanEmit(n) /\ n \in Awaited /\ ~IsGhost(n)
     /\ host' = Emitted(n, Parts({n}))
     /\ \E l \in NewLoad(n, "handed", host.input, IF n \in Elsewhere THEN 0 ELSE LoadEmits) :
-       /\ standing' = [standing EXCEPT ![n] = LoadStands(l)]
-       /\ out' = [out EXCEPT ![n] = [In(@, "pending") EXCEPT !.held = Placed(@, l.t, "run")]]
+       /\ out' = Followed(n, [out EXCEPT ![n] = [In(@, "pending") EXCEPT !.held = Placed(@, l.t, "run")]])
+       /\ standing' = [StandingFollowed(n, out', standing) EXCEPT ![n] = LoadStands(l)]
        /\ loads' = HandedOn(loads \cup {l}, out')
-    /\ UNCHANGED <<dueV, parent, unfinished, blockV, writeLock, writer, windowV, seen, left>>
+    /\ UNCHANGED <<dueV, parent, lastRun, blockV, writeLock, writer, windowV, seen, left>>
 
 \* An emit to a disposed output is dropped, and the body goes on.
 EmitToGhost(n) ==
     /\ CanEmit(n) /\ IsGhost(n) /\ host' = [host EXCEPT !.emits = @ + 1, !.emitted = @ \cup {n}]
-    /\ UNCHANGED <<out, standing, loads, dueV, parent, unfinished, blockV, writeLock, writer, windowV, seen, left>>
+    /\ UNCHANGED <<out, standing, loads, dueV, parent, lastRun, blockV, writeLock, writer, windowV, seen, left>>
 
 \* What the end of a poll makes of the host-node's own value: Ready once the body has ended, unless it awaits a load.
 OwnValue(x, how, ls) ==
@@ -391,11 +421,12 @@ PollEnds ==
           /\ standing' = IF fails THEN [StandingFails(standing) EXCEPT ![0] = [val |-> 0, phase |-> "failed"]]
                          ELSE IF ~host.cancelled /\ how = "ended" /\ ~Awaits(out[0])
                               THEN [standing EXCEPT ![0] = [val |-> out[0].val, phase |-> "ready"]] ELSE standing
-    /\ UNCHANGED <<handed, parent, unfinished, blockV, writeLock, writer, seen, left>>
+          /\ lastRun' = [lastRun EXCEPT !.failed = @ \/ (fails /\ Elsewhere # {})]
+    /\ UNCHANGED <<handed, parent, blockV, writeLock, writer, seen, left>>
 
 Resume ==
     /\ host.stage = "suspended" /\ ~host.cancelled /\ host' = [host EXCEPT !.stage = "polling"]
-    /\ UNCHANGED <<out, standing, loads, dueV, parent, unfinished, blockV, writeLock, writer, windowV, seen, left>>
+    /\ UNCHANGED <<out, standing, loads, dueV, parent, lastRun, blockV, writeLock, writer, windowV, seen, left>>
 
 \* A superseded run hands its windows to its successor, or closes them if a write stopped it. Any other is over once its
 \* body has ended, whatever it handed over to be awaited (finalize).
@@ -405,7 +436,7 @@ RunEnds ==
     /\ IF host.cancelled /\ ~stopped /\ ~IsGhost(0)
        THEN handed' = [on |-> TRUE, windows |-> host.serves] /\ UNCHANGED windowV
        ELSE Release(host.serves) /\ UNCHANGED handed
-    /\ UNCHANGED <<out, standing, loads, entries, rerun, parent, unfinished, blockV, writeLock, writer, seen, left>>
+    /\ UNCHANGED <<out, standing, loads, entries, rerun, parent, lastRun, blockV, writeLock, writer, seen, left>>
 
 (* A load's task. *)
 \* Its first poll leaves it awaited: its node is Pending for those that look, and the windows wait for it no more.
@@ -413,97 +444,103 @@ FirstPollEnds(l) ==
     /\ l.stage = "running" /\ l.first /\ l.made # {} /\ UnderWay(l)
     /\ loads' = HandedOn((loads \ {l}) \cup {[l EXCEPT !.first = FALSE, !.serves = {}, !.made = {}]}, out)
     /\ out' = Stabilized([out EXCEPT ![l.n] = Showing(@, loads')])
-    /\ UNCHANGED <<standing, host, dueV, parent, unfinished, blockV, writeLock, writer, windowV, seen, left>>
+    /\ UNCHANGED <<standing, host, dueV, parent, lastRun, blockV, writeLock, writer, windowV, seen, left>>
 
 \* It has its value, or has panicked, and takes the write lock, under which `equals` runs.
 LoadResolves(l) ==
     /\ l.stage = "running" /\ UnderWay(l) /\ writeLock = 0
     /\ writeLock' = l.t /\ loads' = (loads \ {l}) \cup {[l EXCEPT !.stage = "compared"]}
-    /\ UNCHANGED <<out, standing, host, dueV, parent, unfinished, blockV, writer, windowV, seen, left>>
+    /\ UNCHANGED <<out, standing, host, dueV, parent, lastRun, blockV, writer, windowV, seen, left>>
 
 \* The task of a load that something dropped ends. It does nothing more, so it goes first, unless a poll of code that
 \* emits is under way: that goes on for a while, and nothing it emits lands.
 PollsOn(l) == l.stage = "running" /\ l.emits > 0 /\ Elsewhere # {}
 Dead == {l \in loads : /\ ~IsCurrent(l) /\ ~PollsOn(l)
-                       /\ (l.stage \in {"waiting", "running"} \/ (l.stage = "handed" /\ ~InFlight))}
+                       /\ (l.stage \in {"unstarted", "waiting", "running"} \/ (l.stage = "handed" /\ ~InFlight))}
 DeadGo ==
     /\ \/ Dead # {} /\ loads' = loads \ Dead
        \/ \E l \in loads : ~IsCurrent(l) /\ PollsOn(l) /\ loads' = loads \ {l}
-    /\ UNCHANGED <<out, standing, host, dueV, parent, unfinished, blockV, writeLock, writer, windowV, seen, left>>
+    /\ UNCHANGED <<out, standing, host, dueV, parent, lastRun, blockV, writeLock, writer, windowV, seen, left>>
 
 \* What load `l`, under way, gave its node, whose value is `v` from now on (load_gave).
 Given(x, l, how, v) ==
     LET held == Gave(x.held, l.t, how)
         phase == IF WaitsOn(l.n, x.held, held, how) THEN x.phase ELSE IF how = "last" /\ l.fails THEN "failed" ELSE "ready"
-    IN [In(x, phase) EXCEPT !.held = held, !.val = v, !.input = IF how = "nothing" THEN @ ELSE l.input]
-
-\* What becomes of the outputs as the host-node's own load lands or fails.
-WithOwn(l, o) == IF l.n # 0 THEN o ELSE IF l.fails THEN HostFails(o) ELSE HostRecovers(o)
-StandingWithOwn(l, s) == IF l.n # 0 THEN s ELSE IF l.fails THEN StandingFails(s) ELSE StandingRecovers(s)
+    IN [In(x, phase) EXCEPT !.held = held, !.val = v, !.input = IF how = "nothing" THEN @ ELSE l.input,
+                            !.given = @ \/ how = "item" \/ (how = "last" /\ ~l.fails)]
 
 \* It lands, or fails its node, unless something dropped it while it compared.
 LoadLands(l) ==
     /\ l.stage = "compared" /\ writeLock' = 0
     /\ IF UnderWay(l)
        THEN \E v \in IF l.fails THEN {out[l.n].val} ELSE {l.t} \cup Same(l.n) :
-            /\ out' = WithOwn(l, [out EXCEPT ![l.n] = Given(@, l, "last", v)])
-            /\ standing' = StandingWithOwn(l, [standing EXCEPT ![l.n].val =
-                                                   IF standing[l.n] = LoadStands(l) /\ ~l.fails THEN v ELSE @])
+            /\ out' = Followed(l.n, [out EXCEPT ![l.n] = Given(@, l, "last", v)])
+            /\ standing' = StandingFollowed(l.n, out',
+                   [standing EXCEPT ![l.n].val = IF standing[l.n] = LoadStands(l) /\ ~l.fails THEN v ELSE @])
             \* One from outside that lands within the call that brought it is delivered by that call.
             /\ LET equal == v = out[l.n].val /\ ~l.fails
                    landed == IF l.first /\ l.made = {} THEN {} ELSE {[l EXCEPT !.stage = "landed", !.equal = equal]} IN
                loads' = HandedOn((loads \ {l}) \cup landed, out')
        ELSE /\ loads' = (loads \ {l}) \cup {[l EXCEPT !.stage = "running"]}
             /\ UNCHANGED <<out, standing>>
-    /\ UNCHANGED <<host, dueV, parent, unfinished, blockV, writer, windowV, seen, left>>
+    /\ UNCHANGED <<host, dueV, parent, lastRun, blockV, writer, windowV, seen, left>>
 
 \* The code of a load emits to the load's own node: a value there, an item of the load, or another load, which holds the
 \* windows of that poll from then on.
 LoadGives(l) ==
     /\ l.stage = "running" /\ UnderWay(l) /\ l.emits > 0 /\ writeLock = 0
     /\ LET gives == [l EXCEPT !.stage = "gave", !.emits = @ - 1] IN
-       \/ /\ out' = [out EXCEPT ![l.n] = Given(@, [l EXCEPT !.fails = FALSE], "item", Number)]
+       \/ /\ out' = Followed(l.n, [out EXCEPT ![l.n] = Given(@, [l EXCEPT !.fails = FALSE], "item", Number)])
+          /\ standing' = StandingFollowed(l.n, out', standing)
           /\ loads' = HandedOn((loads \ {l}) \cup {gives}, out')
        \/ \E k \in {[t |-> Number, n |-> l.n, stage |-> "beside", fails |-> FALSE, input |-> l.input, first |-> TRUE,
                      serves |-> l.serves, made |-> {}, emits |-> 0, wrote |-> {}, equal |-> FALSE,
                      from |-> l.t]} :
-          /\ out' = [out EXCEPT ![l.n] = [In(@, "pending") EXCEPT !.held = Beside(@, l.t, k.t)]]
+          /\ out' = Followed(l.n, [out EXCEPT ![l.n] = [In(@, "pending") EXCEPT !.held = Beside(@, l.t, k.t)]])
+          /\ standing' = StandingFollowed(l.n, out', standing)
           /\ loads' = HandedOn((loads \ {l}) \cup {gives, k}, out')
-    /\ UNCHANGED <<standing, host, dueV, parent, unfinished, blockV, writeLock, writer, windowV, seen, left>>
+    /\ UNCHANGED <<host, dueV, parent, lastRun, blockV, writeLock, writer, windowV, seen, left>>
 
-\* To another output of its node, the code of a load emits as the body's run does, while that is the last one: its load
-\* takes the place there that one of the run's would (of_an_emit).
-OfTheLastRun(l) == out[l.n].held.by = "run" /\ ~host.cancelled /\ ~handed.on /\ ~stopped /\ ~IsGhost(0)
+\* To the host-node's own value and to another output of its node, the code of a load emits as the body's run does, while
+\* that is the last one and the node has not failed since by its parents or a panic: its load takes the place there that one
+\* of the run's would (of_an_emit, is_current).
+OfTheLastRun(l) ==
+    /\ out[l.n].held.by = "run"
+    /\ ~host.cancelled
+    /\ ~handed.on
+    /\ ~stopped
+    /\ ~lastRun.failed
+    /\ ~IsGhost(0)
 LoadGivesElsewhere(l, n) ==
     /\ l.stage = "running" /\ UnderWay(l) /\ l.emits > 0 /\ writeLock = 0 /\ OfTheLastRun(l)
     /\ n \in Elsewhere \ {l.n} /\ ~IsGhost(n)
     /\ LET gives == [l EXCEPT !.stage = "gave", !.emits = @ - 1, !.wrote = {n}] IN
        \/ /\ n \in Values
-          /\ out' = [out EXCEPT ![n] = [Written(@, Number) EXCEPT !.input = l.input]]
-          /\ standing' = [standing EXCEPT ![n] = [val |-> Number, phase |-> "ready"]]
+          /\ out' = Followed(n, [out EXCEPT ![n] = [Written(@, Number) EXCEPT !.input = l.input]])
+          /\ standing' = [StandingFollowed(n, out', standing) EXCEPT ![n] = [val |-> Number, phase |-> "ready"]]
           /\ loads' = HandedOn((loads \ {l}) \cup {gives}, out')
        \/ /\ n \in Awaited
           /\ \E k \in NewLoad(n, "beside", l.input, 0) :
-             /\ out' = [out EXCEPT ![n] = [In(@, "pending") EXCEPT !.held = Placed(@, k.t, "run")]]
-             /\ standing' = [standing EXCEPT ![n] = LoadStands(k)]
+             /\ out' = Followed(n, [out EXCEPT ![n] = [In(@, "pending") EXCEPT !.held = Placed(@, k.t, "run")]])
+             /\ standing' = [StandingFollowed(n, out', standing) EXCEPT ![n] = LoadStands(k)]
              /\ loads' = HandedOn((loads \ {l}) \cup {gives, [k EXCEPT !.serves = l.serves, !.from = l.t]}, out')
-    /\ UNCHANGED <<host, dueV, parent, unfinished, blockV, writeLock, writer, windowV, seen, left>>
+    /\ UNCHANGED <<host, dueV, parent, lastRun, blockV, writeLock, writer, windowV, seen, left>>
 
 \* The poll that gave something ends the load too: it panics, or has nothing more to give, and what its code emitted last
 \* stands; one that emitted elsewhere gives its value.
 LoadEnds(l) ==
     /\ l.stage = "gave" /\ UnderWay(l) /\ writeLock = 0
-    /\ out' = WithOwn(l, [out EXCEPT ![l.n] = IF l.wrote # {} /\ ~l.fails THEN Given(@, l, "last", l.t)
+    /\ out' = Followed(l.n, [out EXCEPT ![l.n] = IF l.wrote # {} /\ ~l.fails THEN Given(@, l, "last", l.t)
                                               ELSE Given(@, l, IF l.fails THEN "last" ELSE "nothing", @.val)])
     /\ loads' = HandedOn((loads \ {l}) \cup {[l EXCEPT !.stage = "landed"]}, out')
     /\ LET under == out[l.n].held.under  at == PlaceOf(out[l.n].held, l.t) IN
-       standing' = StandingWithOwn(l, [standing EXCEPT ![l.n] =
+       standing' = StandingFollowed(l.n, out', [standing EXCEPT ![l.n] =
            IF l.fails \/ l.wrote # {} \/ @ # LoadStands(l) THEN @
            ELSE [val |-> IF at < Len(under) THEN under[at + 1] ELSE out[l.n].val, phase |-> "ready"]])
-    /\ UNCHANGED <<host, dueV, parent, unfinished, blockV, writeLock, writer, windowV, seen, left>>
+    /\ UNCHANGED <<host, dueV, parent, lastRun, blockV, writeLock, writer, windowV, seen, left>>
 
 \* What a poll of it changed. A value equal to the one there ends the wait, and that alone.
-Brought(l) == Parts(With(l.n) \cup l.wrote) \ IF l.equal THEN {<<l.n, "value">>} ELSE {}
+Brought(l) == Parts(UNION {With(n) : n \in {l.n} \cup l.wrote}) \ IF l.equal THEN {<<l.n, "value">>} ELSE {}
 \* The poll in which it gave something, or ended, delivers in the windows of its first poll, or in a new one, where the
 \* load that waited for it, and one its code handed over, are first polled in turn (deliver).
 LoadDelivers(l) ==
@@ -522,7 +559,7 @@ LoadDelivers(l) ==
           /\ out' = Stabilized([out EXCEPT ![l.n] = IF goesOn # {} /\ UnderWay(l) THEN Showing(@, loads') ELSE @])
           /\ IF first THEN UNCHANGED windowV
              ELSE Deliver(IF next \cup waits = {} THEN Brought(l) ELSE Parts(Names))
-    /\ UNCHANGED <<standing, host, dueV, parent, unfinished, blockV, writeLock, writer, seen, left>>
+    /\ UNCHANGED <<standing, host, dueV, parent, lastRun, blockV, writeLock, writer, seen, left>>
 
 (* Writes, loads, refreshes and disposals from outside. *)
 Comes == /\ writer = {} /\ refresh = "none" /\ left.writes > 0 /\ left' = [left EXCEPT !.writes = @ - 1]
@@ -543,7 +580,7 @@ Write(n) ==
        /\ out' = [AfterStop(n) EXCEPT ![n] = Written(@, v)]
        /\ Stops(n, Changed(n, v))
     /\ loads' = HandedOn(loads, out')
-    /\ UNCHANGED <<dueV, parent, unfinished, refresh, writeLock, windowV, seen>>
+    /\ UNCHANGED <<dueV, parent, lastRun, refresh, writeLock, windowV, seen>>
 
 \* `a.load(f)`: a write at the call, which polls the load once before it returns.
 LoadFromOutside(n) ==
@@ -552,7 +589,7 @@ LoadFromOutside(n) ==
        /\ standing' = [StandingStop(n) EXCEPT ![n] = LoadStands(l)]
        /\ out' = [AfterStop(n) EXCEPT ![n] = [In(@, "pending") EXCEPT !.held = Placed(@, l.t, "outside")]]
        /\ loads' = HandedOn(loads \cup {l}, out')
-    /\ UNCHANGED <<dueV, parent, unfinished, refresh, writeLock, windowV, seen>>
+    /\ UNCHANGED <<dueV, parent, lastRun, refresh, writeLock, windowV, seen>>
 
 \* A keyed refresh gives the node another block: the one before is stopped first, then the values the new one emitted
 \* as it was made are written, then it has a run (refresh_by_block). What the host-node's own value awaits goes with the
@@ -561,7 +598,7 @@ RefreshStops ==
     /\ Keyed /\ Comes /\ ~IsGhost(0) /\ refresh' = "stopped" /\ stopped' = TRUE /\ host' = Superseded(host)
     /\ out' = [out EXCEPT ![0].held = NoLoads] /\ loads' = HandedOn(loads, out')
     /\ parent' = [parent EXCEPT !.input = @ + 1]
-    /\ UNCHANGED <<standing, dueV, unfinished, writeLock, writer, windowV, seen>>
+    /\ UNCHANGED <<standing, dueV, lastRun, writeLock, writer, windowV, seen>>
 RefreshWrites ==
     /\ refresh = "stopped" /\ writeLock = 0 /\ refresh' = "written"
     /\ out' = [n \in Names |-> IF n \notin Values \/ IsGhost(n) THEN out[n]
@@ -569,27 +606,34 @@ RefreshWrites ==
     /\ standing' = [n \in Names |-> IF n \notin Values \/ IsGhost(n) THEN standing[n]
                                     ELSE [val |-> Number, phase |-> "ready"]]
     /\ writer' = Parts(Values) /\ loads' = HandedOn(loads, out')
-    /\ UNCHANGED <<host, dueV, parent, unfinished, stopped, writeLock, windowV, seen, left>>
+    /\ UNCHANGED <<host, dueV, parent, lastRun, stopped, writeLock, windowV, seen, left>>
 RefreshStarts ==
     /\ refresh = "written" /\ writer = {} /\ refresh' = "none" /\ stopped' = FALSE /\ rerun' = TRUE
-    /\ UNCHANGED <<out, standing, loads, host, entries, handed, parent, unfinished, writeLock, writer, windowV, seen,
+    /\ UNCHANGED <<out, standing, loads, host, entries, handed, parent, lastRun, writeLock, writer, windowV, seen,
                    left>>
 
-\* A disposal ends its node alone. The host-node's stops the body and closes its windows (retire); what a poll under way
-\* hands over to an output starts as that poll ends. The outputs that do not withstand the host-node's failures fail for
-\* good under `disposed: FAIL`, and are failed no more under `MASK` or `PEND`.
+\* A disposal ends its node alone, and is no change: it reruns nobody, and what changed before it still reaches every
+\* reader. The host-node's stops the body and closes its windows (retire); what a poll under way has emitted is delivered as
+\* that poll ends, and what it handed over to an output starts then, while the loads of a block that never ran start here, in
+\* a window of their own (start_without_a_run). The outputs that do not withstand the host-node's failures fail until a write
+\* from outside under `disposed: FAIL`, and are failed no more under `MASK` or `PEND`: a change of theirs, told as one.
 Dispose(n) ==
     /\ n \in Disposable /\ Comes /\ ~IsGhost(n)
-    /\ LET told == IF n # 0 THEN out ELSE IF GhostFails THEN HostFails(out) ELSE HostRecovers(out) IN
-       out' = [told EXCEPT ![n] = [In(@, "ghost") EXCEPT !.held = NoLoads]]
+    /\ LET told == IF n # 0 THEN out ELSE IF GhostFails THEN HostFails(out) ELSE HostRecovers(out)
+           after == [told EXCEPT ![n] = [In(@, "ghost") EXCEPT !.held = NoLoads, !.shown = "ghost"]] IN
+       out' = IF n = 0 THEN Stabilized(after) ELSE after
     /\ standing' = IF n # 0 THEN standing
                    ELSE IF GhostFails THEN StandingFails(standing) ELSE StandingRecovers(standing)
-    /\ writer' = Parts(With(n)) /\ loads' = HandedOn(loads, out')
+    /\ writer' = IF n = 0 THEN {m \in FailWithHost : ~IsGhost(m)} \X {"state"} ELSE {}
     /\ IF n = 0
-       THEN /\ host' = IF InFlight THEN [host EXCEPT !.cancelled = TRUE, !.first = FALSE, !.serves = {}] ELSE host
-            /\ Release(owed) /\ entries' = {} /\ handed' = NothingHanded /\ rerun' = FALSE
-       ELSE UNCHANGED <<host, dueV, windowV>>
-    /\ UNCHANGED <<parent, unfinished, blockV, writeLock, seen>>
+       THEN LET starts == \E l \in loads : l.stage = "unstarted" /\ UnderWay(l) IN
+            /\ loads' = HandedOn(Starting({Window}), out')
+            /\ host' = IF InFlight THEN [host EXCEPT !.cancelled = TRUE, !.first = FALSE, !.serves = {}] ELSE host
+            /\ owed' = {} /\ UNCHANGED twice
+            /\ waiting' = waiting \cup IF starts THEN Framed(Window, Parts(Names)) ELSE {}
+            /\ entries' = {} /\ handed' = NothingHanded /\ rerun' = FALSE
+       ELSE loads' = HandedOn(loads, out') /\ UNCHANGED <<host, dueV, windowV>>
+    /\ UNCHANGED <<parent, lastRun, blockV, writeLock, seen>>
 
 \* The call delivers what it wrote; a load it brought is polled by now, and goes on if its value was not there at once.
 WriteDelivers ==
@@ -598,20 +642,20 @@ WriteDelivers ==
        /\ \A l \in brought : l.stage = "running"
        /\ loads' = (loads \ brought) \cup {[l EXCEPT !.first = FALSE, !.serves = {}] : l \in brought}
        /\ out' = Stabilized([n \in Names |-> IF \E l \in brought : l.n = n THEN Showing(out[n], loads') ELSE out[n]])
-    /\ UNCHANGED <<standing, host, dueV, parent, unfinished, blockV, writeLock, seen, left>>
+    /\ UNCHANGED <<standing, host, dueV, parent, lastRun, blockV, writeLock, seen, left>>
 
 (* A reader framed in a window is released once the node and the first polls due there have released it, and runs if *)
 (* what it reads is no longer what it last read. *)
-Reading(r) == IF r[3] = "state" THEN out[r[2]].shown ELSE IF IsGhost(r[2]) THEN Gone ELSE out[r[2]].val
+Reading(r) == IF r[3] = "state" THEN out[r[2]].shown ELSE out[r[2]].val
 ReaderReleased(x) ==
     /\ x \in waiting /\ x[1] \notin owed /\ (\A l \in loads : x[1] \notin l.serves)
     /\ waiting' = waiting \ {x}
     /\ seen' = [r \in Reads |-> IF r[1] = x[2] THEN Reading(r) ELSE seen[r]]
-    /\ UNCHANGED <<out, standing, loads, host, dueV, parent, unfinished, blockV, writeLock, writer, owed, twice, left>>
+    /\ UNCHANGED <<out, standing, loads, host, dueV, parent, lastRun, blockV, writeLock, writer, owed, twice, left>>
 
 \* What lithia does without waiting for anything that is awaited.
 WithoutAwaiting ==
-    \/ ParentsSettle \/ Start \/ PollEnds \/ RunEnds \/ WriteDelivers \/ RefreshWrites \/ RefreshStarts
+    \/ Start \/ PollEnds \/ RunEnds \/ WriteDelivers \/ RefreshWrites \/ RefreshStarts
     \/ \E n \in Names : EmitValue(n) \/ EmitLoad(n) \/ EmitToGhost(n)
     \/ \E l \in loads : LoadLands(l) \/ LoadDelivers(l) \/ FirstPollEnds(l) \/ LoadEnds(l)
     \/ DeadGo
@@ -623,17 +667,9 @@ Outside ==
     \/ ParentChanges \/ ParentsFail \/ ParentsRecover \/ RefreshStops
     \/ \E n \in Names : Write(n) \/ LoadFromOutside(n) \/ Dispose(n)
 
-\* What takes no scheduling lock of the node, and so may come between its failure and what settles that.
-Meanwhile ==
-    \/ \E n \in Names : EmitValue(n) \/ EmitLoad(n) \/ EmitToGhost(n)
-    \/ \E l \in loads : \/ LoadResolves(l) \/ LoadLands(l) \/ LoadGives(l) \/ LoadEnds(l)
-                       \/ \E n \in Names : LoadGivesElsewhere(l, n)
-    \/ DeadGo
-    \/ \E x \in waiting : ReaderReleased(x)
-
 \* A window is open while the node or a load has yet to release its readers there.
 Open(w) == w \in owed \/ \E l \in loads : w \in l.serves
-Next == /\ IF parent.settles THEN ParentsSettle \/ Meanwhile ELSE Engine \/ Outside
+Next == /\ Engine \/ Outside
         /\ brings' = {b \in brings : Open(b[1])'} \cup {<<w, parent'.input>> : w \in owed' \ owed}
 DeadGoFirst == Dead # {} => loads' = loads \ Dead  \* an action constraint of every model
 Spec == Init /\ [][Next]_vars
@@ -657,14 +693,16 @@ LatestStands == [][\A n \in Names :
     /\ out'[n].val # out[n].val => \/ out'[n].val = standing'[n].val
                                    \/ out[n].held.by = "earlier" /\ out'[n].phase = "pending"
                                    \/ \E l \in loads' : l.t \in Held(out[n]) /\ l.emits < LoadEmits
-    /\ State(out'[n]) = "failed" /\ State(out[n]) # "failed" /\ n # 0 => standing'[n].phase = "failed"]_vars
+    /\ State(out'[n]) = "failed" /\ State(out[n]) # "failed" /\ n # 0 =>
+           standing'[n].phase = "failed" \/ (n \in FailWithHost /\ FromOutside(out'[n]))]_vars
 
 \* Nothing a superseded run emits once it is superseded is written, nor what the code of its loads then emits to the
-\* other outputs, and no output goes back to an older run's value, though the loads the run handed over go on (spec 7,
-\* rule 5).
+\* host-node's own value and the other outputs, or once the parents or a panic have failed the node, and no output goes
+\* back to an older run's value, though the loads the run handed over go on (spec 7, rule 5).
 SupersededDiscarded == [][
     /\ InFlight /\ host.cancelled /\ host'.cancelled => host'.emits = host.emits
-    /\ host.cancelled \/ handed.on \/ stopped \/ IsGhost(0) =>
+    /\ \/ host.cancelled \/ handed.on \/ stopped \/ lastRun.failed \/ IsGhost(0)
+       \/ Derived /\ ~LoadPanics /\ State(out[0]) = "failed" =>
         \A l \in loads : \A k \in loads' : k.t = l.t => k.wrote \subseteq l.wrote
     /\ \A n \in Names : out'[n].val # out[n].val => out'[n].input >= out[n].input]_vars
 
@@ -680,9 +718,11 @@ OfOneRun == AtRestNow /\ Derived /\ ~HostFailed /\ ~IsGhost(0) =>
 \* A write, a load that lands or fails and a disposal change their own node alone, and no write to an output stops the
 \* block; the exception is a write to the host-node's own value, or its disposal.
 Touched(n) == LET told(x) == <<x.val, x.phase, x.held>> IN told(out[n]) # told(out'[n])
+Disposed(n) == IsGhost(n)' /\ ~IsGhost(n)
 ItsOwn == [][
-    /\ writer = {} /\ writer' # {} /\ <<0, "state">> \notin writer' /\ refresh = "none" =>
+    /\ writer = {} /\ writer' # {} /\ <<0, "state">> \notin writer' /\ refresh = "none" /\ ~Disposed(0) =>
         host' = host /\ \A n \in Names : Touched(n) => <<n, "state">> \in writer'
+    /\ \A n \in Names \ {0} : Disposed(n) => host' = host /\ \A m \in Names \ {n} : ~Touched(m)
     /\ \A l \in loads : l.stage = "compared" /\ (\A k \in loads' : k.t = l.t => k.stage # "compared") =>
         \A n \in Names : Touched(n) => n = l.n \/ (l.n = 0 /\ n \in FailWithHost)]_vars
 
@@ -695,7 +735,8 @@ Independent == [][\A n \in Names \ ({0} \cup FailWithHost) :
         \/ \E l \in loads : /\ l.n = n /\ l.stage \in {"running", "compared", "gave"}
                             /\ \A k \in loads' : k.t = l.t => k.stage # l.stage
         \/ \E l \in loads' : n \in l.wrote
-        \/ <<n, "state">> \in writer' \ writer]_vars
+        \/ <<n, "state">> \in writer' \ writer
+        \/ Disposed(n)]_vars
 
 \* One that does not withstand it fails in the step that its host-node does, and in that of a disposal which counts as a
 \* failure, though the host-node had failed before and a write had given the output a value since.
@@ -703,9 +744,17 @@ FailsWithHost == [][\A n \in FailWithHost :
     ~IsGhost(n) /\ ((~HostFailed /\ HostFailed') \/ (GhostFails /\ ~IsGhost(0) /\ IsGhost(0)'))
         => State(out'[n]) = "failed"]_vars
 
-\* And it is left failed: nothing that a run emits as the parents of its node fail it outlasts that.
-StaysFailed == AtRestNow /\ parent.failed /\ ~IsGhost(0) /\ Elsewhere = {} =>
-    \A n \in {0} \cup FailWithHost : ~IsGhost(n) => State(out[n]) = "failed"
+\* And it is failed by it no longer than that: a host-node whose own load failed, but that waits for a later write, has not.
+FailsOnlyWithHost == \A n \in Names : out[n].phase = "host" => HostFailed
+
+\* Of a load brought from outside, neither the host-node's failure nor its recovery makes anything: it goes on until its
+\* output is written again or disposed.
+OutsideGoesOn == [][\A n \in Names \ {0} : FromOutside(out[n]) =>
+    \/ out'[n].held = out[n].held /\ out'[n].phase # "ready"
+    \/ \E l \in loads : l.t \in Held(out[n]) /\ l.stage \in {"compared", "gave"}
+    \/ host'.emits # host.emits /\ n \in host'.emitted
+    \/ writer = {} /\ <<n, "state">> \in writer' /\ ~Disposed(0)
+    \/ Disposed(n)]_vars
 
 \* Nor is it failed for ever by what the host-node has recovered from: what the body emits in every run is written again,
 \* as a load that the failure dropped leaves the host-node a run to make (decide).
@@ -719,7 +768,11 @@ BlockStops == stopped => /\ InFlight => host.cancelled
 
 \* What was on its way to a disposed output is dropped, and a disposal ends one node: no output goes with its host-node.
 DisposedStays == [][\A n \in Names : IsGhost(n) => out'[n].phase = "ghost"]_vars
-DisposedAlone == [][Cardinality({n \in Names : IsGhost(n)' /\ ~IsGhost(n)}) <= 1]_vars
+DisposedAlone == [][Cardinality({n \in Names : Disposed(n)}) <= 1]_vars
+\* It is no change either: no reader is due for it, but for what the host-node's failure makes of an output (spec 10.5).
+DisposalRerunsNobody == [][\A n \in Names : Disposed(n) =>
+    /\ writer' \subseteq (IF n = 0 THEN FailWithHost ELSE {}) \X {"state"}
+    /\ waiting' # waiting => \E l \in loads' : l.first /\ l.made # {} /\ l \notin loads]_vars
 
 \* Each load a node awaits has a task, or gets one as the poll that handed it over ends or the load it waits for makes
 \* way: nothing is awaited for ever, whatever became of the run that emitted it.
@@ -731,21 +784,22 @@ EachHasATask == \A n \in Names :
        /\ \A t \in Held(out[n]) : \E l \in loads :
             /\ l.t = t /\ l.n = n
             /\ l.stage = "handed" => host.stage = "polling"
+            /\ l.stage = "unstarted" => ~IsGhost(0) /\ (entries # {} \/ handed.on \/ rerun)
             /\ l.stage \in {"waiting", "beside"} => makesWay(l)
 
 \* A Pending host-node has something under way: its load, or a run. An output is Pending while it awaits a load or has
 \* yet to have a value, and never for what its host-node does.
 PendingHasCause == \A n \in Names : out[n].phase = "pending" =>
     \/ \E l \in loads : l.n = n /\ IsCurrent(l)
-    \/ n # 0 /\ out[n].val = 0
+    \/ n # 0 /\ ~out[n].given
     \/ n = 0 /\ \/ host.stage \in {"polling", "suspended"} \/ (InFlight /\ host.cancelled)
                 \/ entries # {} \/ handed.on \/ rerun \/ refresh # "none"
-PendingUntilFirst == \A n \in Names \ {0} : out[n].val = 0 => out[n].phase # "ready"
+PendingUntilFirst == \A n \in Names \ {0} : ~out[n].given => out[n].phase # "ready"
 
-\* The host-node awaits its body, whatever its outputs show meanwhile, unless its parents have just failed it.
+\* The host-node awaits its body, whatever its outputs show meanwhile, unless the code of a load emitted its value.
 HostAwaitsItsBody ==
-    host.stage \in {"polling", "suspended"} /\ ~host.cancelled /\ ~parent.settles /\ 0 \notin host.emitted =>
-        out[0].phase = "pending"
+    host.stage \in {"polling", "suspended"} /\ ~host.cancelled /\ 0 \notin host.emitted =>
+        out[0].phase = "pending" \/ (0 \in Elsewhere /\ out[0].input = host.input)
 
 \* Nothing shows a node that awaits a load as Pending before the load's first poll has ended, as its value may be there
 \* at once (spec 7.6).
@@ -773,7 +827,7 @@ InItsOwnWindows == [][\A l \in loads :
 \* it or its host-node shows that it is Pending or has failed: `flush` returns with nothing older than the write that
 \* neither tells (spec 7.2). A load polled there and still awaited has ended its part in the window, though one yet to be
 \* polled, in a later window, has taken its place since.
-Tells(x) == x.phase # "ready" /\ ~Passes(x)
+Tells(x) == (x.phase # "ready" /\ ~Passes(x)) \/ x.shown = "failed"
 SettlesWithTheChange == [][\A b \in brings : Derived /\ ~Open(b[1])' =>
     \A n \in Always : out'[n].input >= b[2] \/ Tells(out'[n]) \/ Tells(out'[0])]_vars
 
@@ -791,12 +845,13 @@ EqualPropagatesNothing == [][
        /\ host.stage = "polling" /\ host'.stage # "polling" /\ loads' = loads =>
               delivers(host.changed \cup (Names \X {"state"}))]_vars
 
-\* No release is lost: with every window closed, each reader has read what stands, but for what is yet to be delivered.
+\* No release is lost: with every window closed, each reader has read what stands, but for what is yet to be delivered. Of
+\* a disposed node that is its last value; that it is disposed is no change, and told to nobody.
 Undelivered == writer \cup host.changed
-               \cup Parts(UNION {With(l.n) \cup l.wrote : l \in {k \in loads : k.stage \in {"landed", "gave"}}})
-               \cup (IF refresh = "none" /\ ~parent.settles THEN {} ELSE Parts(Names))
+               \cup Parts(UNION {UNION {With(n) : n \in {l.n} \cup l.wrote} : l \in {k \in loads : k.stage \in {"landed", "gave"}}})
+               \cup (IF refresh = "none" THEN {} ELSE Parts(Names))
 ReadersCurrent == owed = {} /\ waiting = {} =>
-    \A r \in Reads : <<r[2], r[3]>> \notin Undelivered =>
+    \A r \in Reads : <<r[2], r[3]>> \notin Undelivered /\ ~(IsGhost(r[2]) /\ r[3] = "state") =>
         /\ seen[r] = Reading(r)
         /\ r[3] = "state" => Passes(out[r[2]]) \/ out[r[2]].shown = State(out[r[2]])
 
