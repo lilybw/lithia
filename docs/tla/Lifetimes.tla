@@ -686,7 +686,8 @@ Keep(n) == Want(n) \/ KeptAtWork(n)
 \* atomic change that crossed zero.
 SyncUp(n, d) == Keep(n) /\ n \notin supd
 SyncDown(n, d) == ~Keep(n) /\ n \in supd
-LeftToTrial(t, x) == OneMore /\ SyncDown(x[1], x[2]) /\ mark[x[1]] \notin {None, t}
+LeftToTrial(x) == /\ OneMore /\ mark[x[1]] # None
+                  /\ SyncDown(x[1], x[2]) \/ (x[2] # 1 /\ SyncUp(x[1], x[2]))
 
 \* The nodes of W an increment has left a flag on.
 Flagged(W) == (UNION {fl[u] : u \in Thread}) \cap W
@@ -1040,13 +1041,14 @@ TakeOwedRun(n, sp) ==
 
 \* A crossing under the node's lock: its state and support's self-reference follow its count, and
 \* what its edges reach changes by one before the lock is released (H1). A crossing up that leaves a node
-\* below it behind marks its node with a cascade in flight. With OneMore, a fall that comes to a node another thread's
-\* trial has claimed is left to that trial, which counted the node's edges and settles it once its claims are gone.
+\* below it behind marks its node with a cascade in flight. With OneMore, what a node a trial has claimed is to be
+\* brought in line with is left to that trial, which counted the node's edges and settles it once its claims are gone; but
+\* an increment's own crossing up isn't, as that began before the claim.
 CSync(t, x) ==
     /\ x \in xing[t]
-    /\ tr' = IF LeftToTrial(t, x) THEN [tr EXCEPT ![mark[x[1]]].owed = @ \cup {x}] ELSE tr
+    /\ tr' = IF LeftToTrial(x) THEN [tr EXCEPT ![mark[x[1]]].owed = @ \cup {x}] ELSE tr
     /\ \E n \in {x[1]} :
-       CASE LeftToTrial(t, x) ->
+       CASE LeftToTrial(x) ->
               /\ xing' = [xing EXCEPT ![t] = @ \ {x}]
               /\ UNCHANGED <<supd, support, cnt, fl, cand, todo, inflt>>
          [] SyncUp(n, x[2]) ->
@@ -1155,7 +1157,7 @@ TrialDecide(t) ==
     /\ \E W \in {tr[t].W} :
        \E K0 \in {{n \in W : tr[t].rd[n] - tr[t].inn[n] > 0}} :
        \E D \in {{n \in W : cnt[n] # tr[t].rd[n]}} :
-       \E again \in {OneMore /\ \E n \in W : Cardinality({u \in W : n \in OutE(u)}) < tr[t].inn[n]} :
+       \E again \in {OneMore /\ \E n \in W : Cardinality({u \in W \cap supd : n \in OutE(u)}) < tr[t].inn[n]} :
        \E L \in {IF again THEN {} ELSE W \ ReachW(K0 \cup D, W)} :
        \* With OneMore, what work reaches inside is given one more emission; only the rest is let go of.
        \E K \in {IF OneMore THEN ReachW(L \cap stirred, L) ELSE {}} :
@@ -1295,8 +1297,8 @@ TakesChange(n, last) ==
                        /\ overtaken' = IF n \in (atwork \cap Body) \ due THEN overtaken \cup {n} ELSE overtaken
                        \* Read under n's lock, which a trial's claim takes too: the trial learns of the work.
                        /\ stirred' = IF mark[n] # None THEN stirred \cup {n} ELSE stirred
-                       /\ oneMore' = IF last THEN oneMore \cup {n} ELSE oneMore
                        /\ UNCHANGED <<emitted, closed, struck, replaced, blocking>>
+                       /\ oneMore' = oneMore \cup NewlyConstant \cup (IF last THEN {n} ELSE {})
        ELSE UNCHANGED ovars
 
 \* A write, a load or a reflow through an outside handle; one recorded in a batch is work until it is delivered.
@@ -1355,15 +1357,15 @@ Declines(c) == c \in ghost \/ (OneMore /\ (c \in Cancelled \/ (c \in replaced \c
 WorkArrives(a) ==
     /\ a \in arriving
     /\ arriving' = arriving \ {a}
-    /\ IF Declines(a[2]) THEN UNCHANGED <<atwork, ovars, rvars>>
-       ELSE \* The last value on its way below a scoped node: nothing keeps the child but the run it is due.
-            TakesChange(a[2], a[2] \in supd \cap BlockedIn(anchors, scoped, arriving \ {a}))
     /\ IF OneMore /\ a[1] \in scoped \ ghost /\ anchors[a[1]] = 0 /\ ~Delivering(a[1])'
        THEN /\ \E t \in Thread : xing' = [xing EXCEPT ![t] = @ \cup {<<a[1], -1>>}]
             /\ UNCHANGED <<made, live, hold, leased, ended, anchors, support, heldBy, gen, hover, reg, scoped, bodies, creating,
                            ghost, disposing, late, budget, rising, swept, cnt, supd, wa, wb, todo, cand, tr, mark, fl, lend,
                            onto, rs, inflt>>
        ELSE LifetimesStay
+    /\ IF Declines(a[2]) THEN UNCHANGED <<atwork, ovars, rvars>>
+       ELSE \* The last value on its way below a scoped node: nothing keeps the child but the run it is due.
+            TakesChange(a[2], a[2] \in supd \cap BlockedIn(anchors, scoped, arriving \ {a}))
 
 \* The run, its last load or the batch is done, its last value delivered.
 WorkEnds(n) ==
