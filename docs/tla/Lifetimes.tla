@@ -705,16 +705,18 @@ Delta(S, d) == [m \in Node |-> IF m \in S THEN d ELSE 0]
 
 \* An atomic change of each count m by k[m] on thread t, and what it leaves: a crossing for a count that
 \* falls to zero or an increment that finds its node behind, a candidate, or a flag on a claimed node.
-\* sp: the supported nodes after the step; xr and xa: crossings the step takes off t's list and adds to it.
+\* sp: the supported nodes after the step; xr and xa: crossings the step takes off t's list and adds to it; rise: 1 if an
+\* increment's crossing is a rise's, 0 if it only brings the node in line.
 \* A scoped node's count is its anchor alone.
-ApplyKX(t, k, sp, xr, xa) ==
+ApplyRise(t, k, sp, xr, xa, rise) ==
     \E up \in {{m \in Node : k[m] > 0 /\ m \notin scoped}}, dn \in {{m \in Node : k[m] < 0 /\ m \notin scoped}} :
     /\ cnt' = [m \in Node |-> IF m \in up \cup dn THEN cnt[m] + k[m] ELSE cnt[m]]
     /\ fl' = [fl EXCEPT ![t] = @ \cup {m \in up : mark[m] # None}]
-    /\ xing' = [xing EXCEPT ![t] = (@ \ xr) \cup xa \cup {<<m, 1>> : m \in {u \in up : mark[u] = None /\ Behind(u)}}
+    /\ xing' = [xing EXCEPT ![t] = (@ \ xr) \cup xa \cup {<<m, rise>> : m \in {u \in up : mark[u] = None /\ Behind(u)}}
                                         \cup {<<m, -1>> : m \in {u \in dn : cnt[u] + k[u] = 0}}]
     /\ cand' = [cand EXCEPT ![t] = @ \cup {m \in dn : cnt[m] + k[m] > 0 /\ IsCand(m, anchors, sp)}]
 
+ApplyKX(t, k, sp, xr, xa) == ApplyRise(t, k, sp, xr, xa, 1)
 ApplyK(t, k, sp, xr) == ApplyKX(t, k, sp, xr, {})
 
 \* H1: a crossing makes the changes it gathers, d on each node of S, before it releases its node's lock,
@@ -1054,7 +1056,9 @@ CSync(t, x) ==
          [] SyncUp(n, x[2]) ->
               /\ supd' = supd \cup {n}
               /\ support' = IF HeldAtWork(n) THEN support \cup {n} ELSE support
-              /\ Gathered(t, OutE(n), 1, supd \cup {n}, {x})
+              \* A settling that finds its node behind, without being a rise's, makes no rise below it.
+              /\ ApplyRise(t, Delta(OutE(n), 1), supd \cup {n}, {x}, {}, IF OneMore /\ x[2] # 1 THEN 0 ELSE 1)
+              /\ UNCHANGED todo
               /\ inflt' = MarkIf(n, OutE(n))
          [] SyncDown(n, x[2]) ->
               /\ supd' = supd \ {n}
@@ -1305,16 +1309,16 @@ TakesChange(n, last) ==
 WorkFromHandle(t, n) ==
     /\ StepOfWork(t)
     /\ n \in AtWork \ (atwork \cup ghost) /\ hold[t][n] > 0 /\ ~CannotChange(n)
-    /\ TakesChange(n, FALSE)
     /\ UNCHANGED arriving
+    /\ TakesChange(n, FALSE)
 
 \* A body at work writes one of its targets, or hands it a load.
 WorkFromBody(t, w, n) ==
     /\ StepOfWork(t)
     /\ w \in atwork /\ BodyRuns(w) /\ Visible(w) /\ n \in Targets[w]
     /\ n \in AtWork \ (atwork \cup ghost)
-    /\ TakesChange(n, FALSE)
     /\ UNCHANGED arriving
+    /\ TakesChange(n, FALSE)
 
 \* The deliveries of a new value of n: its readers are read once, and each is told under its own lock (WorkArrives).
 DeliveriesOf(n) == {<<n, c>> : c \in {m \in AtWork \cap live : n \in PP(m)}}
