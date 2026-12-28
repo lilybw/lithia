@@ -242,7 +242,7 @@ fn control() -> Arc<RunControl> {
 }
 
 fn slot(served: ServedList, restart: bool) -> RunSlot {
-    RunSlot { id: RunId::NONE, control: control(), served, restart, protected: false, waiting_input: Vec::new() }
+    RunSlot { restart, ..RunSlot::new(RunId::NONE, control(), served, false) }
 }
 
 /// An obligation to `window`, unreleased unless `released`.
@@ -373,12 +373,12 @@ fn a_generation_released_takes_its_creation_edges_back_and_tells_a_trial() {
 #[test]
 fn losing_creations_tells_the_trial_that_claimed_the_node_and_no_other() {
     let mut sched: Box<SchedulingState> = new_sched();
-    sched.lose_creations();
+    sched.lose_edges();
     let trial: Arc<crate::engine::lifetime::support::trial::Trial> =
         crate::engine::lifetime::support::trial::Trial::fresh();
     sched.claim = Some(trial.clone());
     assert!(!trial.is_dirty());
-    sched.lose_creations();
+    sched.lose_edges();
     assert!(trial.is_dirty());
 }
 
@@ -742,17 +742,17 @@ fn entries_know_whether_they_are_empty_and_list_what_they_hold() {
 }
 
 #[test]
-fn a_run_is_owed_while_none_is_in_flight_and_an_entry_is_ready() {
+fn a_run_is_to_start_while_none_is_in_flight_and_an_entry_is_ready() {
     let scope: Arc<Scope> = Scope::new();
     let mut sched: Box<SchedulingState> = new_sched();
-    assert!(!sched.body_run_state().owes_a_run(), "no entry");
+    assert!(!sched.body_run_state().has_a_run_to_start(), "no entry");
     let (waiting, mut entry_waiting): (Arc<PropagationWindow>, OpenEntry) = entry(&scope, RunReason::RUNNABLE, true);
     entry_waiting.owed_releases.add(0);
     sched.body_run_state().entries.get_or_insert_with(waiting.id, || entry_waiting);
-    assert!(!sched.body_run_state().owes_a_run(), "an entry waiting on a parent");
+    assert!(!sched.body_run_state().has_a_run_to_start(), "an entry waiting on a parent");
     let (ready, entry_ready): (Arc<PropagationWindow>, OpenEntry) = entry(&scope, RunReason::RUNNABLE, true);
     sched.body_run_state().entries.get_or_insert_with(ready.id, || entry_ready);
-    assert!(sched.body_run_state().owes_a_run());
+    assert!(sched.body_run_state().has_a_run_to_start());
     sched.body_run_state().run_in_flight = Some(slot(ServedList::new(), false));
-    assert!(!sched.body_run_state().owes_a_run(), "the run in flight takes it");
+    assert!(!sched.body_run_state().has_a_run_to_start(), "the run in flight takes it");
 }

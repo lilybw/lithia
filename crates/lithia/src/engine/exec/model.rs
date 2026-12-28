@@ -87,9 +87,11 @@ pub fn reset() {
     BUSY.store(0, std::sync::atomic::Ordering::SeqCst);
 }
 
-/// Fails the model if a node outlives its execution: nodes that support themselves are never freed (spec §10.1).
+/// Fails the model if a node outlives its execution, once what its last handles woke has been polled: nodes that support
+/// themselves are never freed (spec §10.1), and an async body suspended after an emit holds its node until it is stopped.
 #[cfg(feature = "test-util")]
 pub fn assert_all_freed() {
+    while run_one() {}
     let scopes: Vec<Arc<Scope>> = std::mem::take(&mut *SCOPES.lock());
     let live: usize = scopes.iter().map(|scope: &Arc<Scope>| scope.live()).sum();
     assert_eq!(live, 0, "lithia model: nodes outlive the execution that made them");
@@ -270,7 +272,7 @@ pub fn quiet<N: Readable>(node: &N) -> bool {
     }
     // A settled wave synchronizes with nothing a word's reader loads, so the nodes' locks come after.
     !closure.values().any(crate::engine::graph::chain::wave_under_way)
-        && closure.values().all(|node: &NodeRef| node.scheduling().lock().is_quiet())
+        && closure.values().all(|node: &NodeRef| node.scheduling().lock().is_quiet() && !node.awaits_any_load())
 }
 
 impl ModelScope {

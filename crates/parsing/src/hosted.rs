@@ -107,6 +107,8 @@ pub struct OutputSpec {
     pub equals: Option<Expr>,
     /// Whether it is given `no_equals`.
     pub no_equals: bool,
+    /// Its `disposed: …`, if given.
+    pub disposed: Option<Expr>,
 }
 
 /// One field of a node of fields: `name: form`, where the form is any of `node!`'s own, or
@@ -427,7 +429,7 @@ fn field_in_outputs(content: ParseStream<'_>) -> bool {
 impl OutputSpec {
     /// An output without options.
     fn named(vis: Visibility, name: Ident, ty: Option<Type>) -> OutputSpec {
-        OutputSpec { vis, name, ty, init: None, equals: None, no_equals: false }
+        OutputSpec { vis, name, ty, init: None, equals: None, no_equals: false, disposed: None }
     }
 }
 
@@ -464,13 +466,14 @@ pub(super) fn parse_outputs(content: ParseStream<'_>, in_source: bool) -> syn::R
                 match (option.name.to_string().as_str(), option.value) {
                     ("init", Some(value)) if spec.init.is_none() => spec.init = Some(value),
                     ("equals", Some(value)) if spec.equals.is_none() && !spec.no_equals => spec.equals = Some(value),
+                    ("disposed", Some(value)) if spec.disposed.is_none() => spec.disposed = Some(value),
                     ("no_equals", None) if spec.equals.is_none() && !spec.no_equals => spec.no_equals = true,
                     (name, _) => combine(
                         &mut errors,
                         syn::Error::new_spanned(
                             &option.name,
                             format!(
-                                "`{name}` is not an output's option here; an output takes `init: …`, and `equals: …` or `no_equals`, once each"
+                                "`{name}` is not an output's option here; an output takes `init: …`, `disposed: …`, and `equals: …` or `no_equals`, once each"
                             ),
                         ),
                     ),

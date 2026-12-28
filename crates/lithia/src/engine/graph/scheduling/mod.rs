@@ -19,7 +19,7 @@ use crate::engine::graph::lineage::Lineage;
 use crate::engine::graph::node::{AnyNode, Children, NodeRef, Readers, WeakNodeRef};
 use crate::engine::graph::propagation_window::PropagationWindows;
 use crate::engine::graph::scheduling::entries::{OpenEntriesByPropagationWindow, OpenEntry, RunReason};
-use crate::engine::graph::scheduling::run_slot::{RunSlot, ServedList, ServedPropagationWindow};
+use crate::engine::graph::scheduling::run_slot::{FirstPollsDue, RunSlot, ServedList, ServedPropagationWindow};
 use crate::engine::graph::scheduling::subscribers::Subscribers;
 use crate::engine::graph::scheduling::waves::UnframedWaves;
 use crate::engine::graph::sub_nodes::SubNodesChanged;
@@ -121,8 +121,10 @@ pub(crate) struct RunSchedule {
     pub(crate) run_in_flight: Option<RunSlot>,
     /// Propagation windows a superseded run served, handed to the next run.
     pub(crate) handover: ServedList,
-    /// Clock stamp when the last run started; none before the first, once it declined one, or once a parent's
-    /// failure stopped one, prevented a reflow or a forced one, or found the node failed by its own panic (spec §9.2).
+    /// The first polls of loads yet to end, and the propagation windows that wait for those alone; made for the first.
+    pub(crate) first_polls_due: Option<Box<FirstPollsDue>>,
+    /// Clock stamp when the run behind the node's values started; none while no run stands behind them: before the
+    /// first, once it declined one, or once a parent failed as one was stopped, kept off or had panicked (spec §9.2).
     pub(crate) ran_at: Stamp,
     /// It declined a run as nothing reached it, and owes that run once something does again (spec §7.2, Creator order).
     pub(crate) owes_a_run: bool,
@@ -138,6 +140,7 @@ impl RunSchedule {
             entries: OpenEntriesByPropagationWindow::default(),
             run_in_flight: None,
             handover: ServedList::new(),
+            first_polls_due: None,
             ran_at: Stamp::NONE,
             owes_a_run: false,
             whole_deferred: 0,
@@ -230,9 +233,7 @@ impl SchedulingState {
 }
 
 impl SchedulingState {
-    /// Panics unless the lock's invariants hold: entries in propagation window order, a runnable entry waiting on
-    /// no parent, an unreleased obligation holding a token, a handover only while no run is in flight, and input that
-    /// settled waiting only for a run that has released.
+    /// Panics unless the invariants of what the lock guards hold, each of which its assertion names.
     #[cfg(debug_assertions)]
     fn check(&self) {
         let Some(runs) = self.run_state() else {
@@ -254,9 +255,15 @@ impl SchedulingState {
         }
         let served: &[ServedPropagationWindow] =
             runs.run_in_flight.as_ref().map_or(&[], |slot: &RunSlot| slot.served.as_slice());
-        for record in served.iter().chain(&runs.handover) {
+        let waiting: &[ServedPropagationWindow] =
+            runs.first_polls_due.as_deref().map_or(&[], |due: &FirstPollsDue| due.served.as_slice());
+        for record in served.iter().chain(&runs.handover).chain(waiting) {
             assert!(record.released || record.tokens > 0, "lithia: an unreleased obligation holds no token");
         }
+        assert!(
+            runs.first_poll_is_due() || waiting.is_empty(),
+            "lithia: a propagation window waits for a first poll that has ended"
+        );
         assert!(runs.run_in_flight.is_none() || runs.handover.is_empty(), "lithia: a handover beside a run in flight");
         assert!(
             runs.run_in_flight
@@ -346,7 +353,7 @@ impl SchedulingState {
             return LetGo(from..from);
         }
         if !creations.generation.is_empty() {
-            self.lose_creations();
+            self.lose_edges();
         }
         let creations: &mut CreatorState = self.creations_mut();
         // Undecided until the release lands: a run of theirs must not start in between.
@@ -364,7 +371,7 @@ impl SchedulingState {
 
     /// Releases everything the node's runs hold into `out`, all of it let go of: generation, keyed nodes and holdover.
     pub(crate) fn release_all(&mut self, out: &mut Vec<NodeRef>) -> LetGo {
-        self.lose_creations();
+        self.lose_edges();
         let from: usize = out.len();
         if let Some(creations) = self.creations.as_deref_mut() {
             out.append(&mut creations.generation);
@@ -385,14 +392,15 @@ impl SchedulingState {
     pub(crate) fn drain_holdover(&mut self, out: &mut Vec<NodeRef>) -> LetGo {
         let from: usize = out.len();
         if self.creations.as_deref().is_some_and(|creations: &CreatorState| !creations.holdover.is_empty()) {
-            self.lose_creations();
+            self.lose_edges();
             self.creations_mut().holdover.drain_into(out);
         }
         LetGo(from..out.len())
     }
 
-    /// Records that creation edges go: a trial that claimed this node may have counted them (spec §10.1).
-    pub(crate) fn lose_creations(&self) {
+    /// Records that edges to creations or to an output's readers go: a trial that claimed this node may have counted
+    /// them (spec §10.1).
+    pub(crate) fn lose_edges(&self) {
         if let Some(trial) = &self.claim {
             trial.lost_edges();
         }
@@ -401,7 +409,7 @@ impl SchedulingState {
     /// Removes one held node, wherever it is held, and lets go of it.
     #[must_use = "a creation let go of takes back its edge under its creator's lock"]
     pub(crate) fn remove_creation(&mut self, id: NodeId) -> Option<NodeRef> {
-        self.lose_creations();
+        self.lose_edges();
         let creations: &mut CreatorState = self.creations.as_deref_mut()?;
         match creations.generation.iter().position(|member: &NodeRef| member.identity().id == id) {
             Some(at) => Some(creations.generation.swap_remove(at)),
@@ -412,7 +420,11 @@ impl SchedulingState {
     /// Whether any run work is pending or in flight.
     #[cfg_attr(not(any(feature = "test-util", lithia_loom, test)), allow(dead_code))]
     pub(crate) fn busy(&self) -> bool {
-        self.run_slot().is_some() || self.queued || !self.handover().is_empty() || self.releasing
+        self.run_slot().is_some()
+            || self.queued
+            || !self.handover().is_empty()
+            || self.releasing
+            || self.run_state().is_some_and(RunSchedule::first_poll_is_due)
     }
 
     /// No run work pending or in flight, no first run or cut rerun still to seed, no entry open, and no run task that
@@ -434,11 +446,11 @@ impl SchedulingState {
         (self.release_all(out), linked)
     }
 
-    /// Records a node created by this node's run in its generation, or, keyed, in its keyed set;
+    /// Records a node created by this node's run in its generation, or, keyed, in its keyed set, if it is `held` there;
     /// returns the keyed nodes created before whose key hashes alike, to check for a duplicate.
-    pub(crate) fn note_created(&mut self, node: &NodeRef, keyed: bool) -> Vec<NodeRef> {
+    pub(crate) fn note_created(&mut self, node: &NodeRef, keyed: bool, held: bool) -> Vec<NodeRef> {
         crate::testing::trace::note_created(&mut self.trace, node);
-        if self.disposed {
+        if !held {
             return Vec::new();
         }
         if keyed {

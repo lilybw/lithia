@@ -12,7 +12,6 @@ use crate::api::handle::NodeHandle;
 use crate::api::options::disposed::Ghost;
 use crate::api::state::{Failure, State};
 use crate::engine::graph::ids::{self, Stamp};
-use crate::engine::graph::outputs::AnyOutput;
 use crate::engine::graph::sub_nodes::SubNodeStamps;
 use crate::engine::graph::visible_state::{VisibleState, phase};
 use crate::engine::sync::MutexGuard;
@@ -194,27 +193,20 @@ impl SubNodeStamps {
 }
 
 impl NodeHandle {
-    /// The node's stabilized state; an output's is its host-node's, and `Pending` until it is first emitted
-    /// (spec §3.4, §3.7 rule 5).
-    pub(crate) fn state(&self) -> State {
-        let state: State = self.node.visible_state().state();
-        match (self.output_index, state) {
-            (Some(index), State::Ready)
-                if self
-                    .node
-                    .outputs()
-                    .get(index as usize)
-                    .is_some_and(|output: &Arc<dyn AnyOutput>| !output.is_emitted()) =>
-            {
-                State::Pending
-            }
-            _ => state,
-        }
+    /// What its node shows, or the output it names, which is a node of its own to its readers (spec §3.7 rule 1).
+    #[inline]
+    pub(crate) fn visible_state(&self) -> &VisibleState {
+        self.node.visible_state_of(self.output_index)
     }
 
-    /// The node's stabilized error, an output's its host-node's (spec §3.4, §3.7 rule 5).
+    /// Its stabilized state (spec §3.4).
+    pub(crate) fn state(&self) -> State {
+        self.visible_state().state()
+    }
+
+    /// Its stabilized error (spec §3.4).
     pub(crate) fn error(&self) -> Option<Arc<Failure>> {
-        self.node.visible_state().stabilized_error()
+        self.visible_state().stabilized_error()
     }
 }
 

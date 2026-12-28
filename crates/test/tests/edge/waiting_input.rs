@@ -371,15 +371,14 @@ async fn a_node_whose_parent_failed_while_input_waited_reruns_on_it_once_that_re
 }
 
 /// How many events so far tell of a cut and hold `writer`, a cut writer's field.
-fn cuts(writer: &str) -> usize {
+pub(crate) fn cuts(writer: &str) -> usize {
     let events: Arc<Mutex<Vec<Captured>>> = events();
     let events: std::sync::MutexGuard<'_, Vec<Captured>> = events.lock().unwrap();
     events.iter().filter(|event: &&Captured| event.text.contains("a cycle cut") && event.text.contains(writer)).count()
 }
 
-/// A reader reflows an async node as its input changes, and the node writes that input: a cycle, which waits for the
-/// node's run where the reflow does. The node reruns on the reader's chain, so its write reruns the reader no more
-/// (rule 6, spec §7.4), whether the run it waited for ended or a write superseded it.
+/// A reader reflows an async node as its input changes, and the node writes that input, a cycle: the node reruns on the
+/// reader's chain, so its write reruns the reader no more, however the run it waited for ended (rule 6, spec §7.4).
 #[lithia::test]
 async fn a_cycle_through_input_that_waits_ends_where_it_began() {
     for superseded in [false, true] {
@@ -425,7 +424,7 @@ async fn a_cycle_through_input_that_waits_ends_where_it_began() {
 }
 
 /// A keyed async source whose block a refresh stops awaits nothing any more: the next block starts before `flush`
-/// returns, though the one it replaces had taken over from another.
+/// returns, though the one it replaces had taken over from another. It emits, so its run is in flight while it awaits.
 // On one thread, so that the stopped block's task cannot end while a `flush` that need not wait for it returns.
 #[lithia::test(tokio::test(flavor = "current_thread"))]
 async fn flush_waits_for_the_block_that_replaces_one_that_took_over() {
@@ -436,7 +435,8 @@ async fn flush_waits_for_the_block_that_replaces_one_that_took_over() {
         vec![node!(
             async {
                 starts.add(*number);
-                std::future::pending::<u32>().await
+                std::future::pending::<()>().await;
+                emit { node: *number };
             },
             { key: 0u8 },
         )]

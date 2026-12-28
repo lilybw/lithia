@@ -37,7 +37,7 @@ FORMS: dict[str, tuple[str, str, int]] = {
                 "let n{i} = node!(|s| (low, high) {{ emit {{ low: *s.get() % {m} }}; emit {{ high: *s.get() / {m} }}; }});", 1),
     "fields": ("two source fields and a derived one",
                "let n{i} = node!(w: {i}u64, h: 3u64, area: node!(|w, h| *w.get() * *h.get()));", 2),
-    "source-host": ("a source node with two outputs", "let n{i} = node!((a {{ init: 0u64 }}, b) {{ emit {{ a: {i}, b: 2u64 }}; }});", 1),
+    "source-host": ("a source node with two outputs", "let n{i} = node!((a: u64, b: u64) {{ emit {{ a: {i}, b: 2 }}; }});", 1),
 }
 HEADER: str = "let s = node!(0u64); let t = node!(0u64); let u = node!(0u64); let v = node!(0u64);"
 # rustc's passes the report splits a build into, by the name -Z time-passes gives each.

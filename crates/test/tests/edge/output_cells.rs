@@ -23,7 +23,7 @@ async fn an_emit_equal_to_the_output_changes_nothing() {
         tokio::sync::mpsc::unbounded_channel();
     let emitted: Arc<AtomicU32> = Arc::default();
     let done: Arc<AtomicU32> = emitted.clone();
-    let fed = node!((last { init: 0u32 }) async move {
+    let fed = node!((last: u32) async move {
         while let Some(v) = rx.recv().await {
             emit { last: v };
             tokio::task::yield_now().await; // the poll ends, and the emit commits
@@ -55,7 +55,7 @@ async fn an_emit_equal_to_the_output_changes_nothing() {
 /// A write of the value an output holds changes nothing either.
 #[lithia::test]
 async fn a_write_equal_to_the_output_changes_nothing() {
-    let host = node!((x { init: 0u32 }) {});
+    let host = node!((x: u32) {});
     let runs: Arc<AtomicU32> = Arc::default();
     let counted: Arc<AtomicU32> = runs.clone();
     let reader: DerivedHandle<u32> = node!(|host.x| {
@@ -91,7 +91,7 @@ async fn disposing_a_host_node_ends_its_outputs_streams_and_drops_their_values()
 #[lithia::test]
 async fn emit_outside_a_body_panics_after_a_body_ran_on_the_thread() {
     let mut carried: Option<Box<dyn Fn()>> = None;
-    let host = node!((x { init: 0u32 }) {
+    let host = node!((x: u32) {
         emit { x: 1 };
         carried = Some(Box::new(move || emit { x: 3 }));
     });
@@ -106,7 +106,7 @@ async fn emit_outside_a_body_panics_after_a_body_ran_on_the_thread() {
 #[lithia::test]
 async fn the_last_emit_of_an_output_past_the_sixty_fourth_lands() {
     let n: SourceHandle<u32> = node!(0);
-    let wide = node!(|n| (o0 { init: 0u32 }, o1 { init: 0u32 }, o2 { init: 0u32 }, o3 { init: 0u32 }, o4 { init: 0u32 }, o5 { init: 0u32 }, o6 { init: 0u32 }, o7 { init: 0u32 }, o8 { init: 0u32 }, o9 { init: 0u32 }, o10 { init: 0u32 }, o11 { init: 0u32 }, o12 { init: 0u32 }, o13 { init: 0u32 }, o14 { init: 0u32 }, o15 { init: 0u32 }, o16 { init: 0u32 }, o17 { init: 0u32 }, o18 { init: 0u32 }, o19 { init: 0u32 }, o20 { init: 0u32 }, o21 { init: 0u32 }, o22 { init: 0u32 }, o23 { init: 0u32 }, o24 { init: 0u32 }, o25 { init: 0u32 }, o26 { init: 0u32 }, o27 { init: 0u32 }, o28 { init: 0u32 }, o29 { init: 0u32 }, o30 { init: 0u32 }, o31 { init: 0u32 }, o32 { init: 0u32 }, o33 { init: 0u32 }, o34 { init: 0u32 }, o35 { init: 0u32 }, o36 { init: 0u32 }, o37 { init: 0u32 }, o38 { init: 0u32 }, o39 { init: 0u32 }, o40 { init: 0u32 }, o41 { init: 0u32 }, o42 { init: 0u32 }, o43 { init: 0u32 }, o44 { init: 0u32 }, o45 { init: 0u32 }, o46 { init: 0u32 }, o47 { init: 0u32 }, o48 { init: 0u32 }, o49 { init: 0u32 }, o50 { init: 0u32 }, o51 { init: 0u32 }, o52 { init: 0u32 }, o53 { init: 0u32 }, o54 { init: 0u32 }, o55 { init: 0u32 }, o56 { init: 0u32 }, o57 { init: 0u32 }, o58 { init: 0u32 }, o59 { init: 0u32 }, o60 { init: 0u32 }, o61 { init: 0u32 }, o62 { init: 0u32 }, o63 { init: 0u32 }, o64 { init: 0u32 }) {
+    let wide = node!(|n| (o0: u32, o1: u32, o2: u32, o3: u32, o4: u32, o5: u32, o6: u32, o7: u32, o8: u32, o9: u32, o10: u32, o11: u32, o12: u32, o13: u32, o14: u32, o15: u32, o16: u32, o17: u32, o18: u32, o19: u32, o20: u32, o21: u32, o22: u32, o23: u32, o24: u32, o25: u32, o26: u32, o27: u32, o28: u32, o29: u32, o30: u32, o31: u32, o32: u32, o33: u32, o34: u32, o35: u32, o36: u32, o37: u32, o38: u32, o39: u32, o40: u32, o41: u32, o42: u32, o43: u32, o44: u32, o45: u32, o46: u32, o47: u32, o48: u32, o49: u32, o50: u32, o51: u32, o52: u32, o53: u32, o54: u32, o55: u32, o56: u32, o57: u32, o58: u32, o59: u32, o60: u32, o61: u32, o62: u32, o63: u32, o64: u32) {
         let _ = n.get();
         emit { o64: 5 };
         emit { o64: 0 }; // equal to what the output held before the body

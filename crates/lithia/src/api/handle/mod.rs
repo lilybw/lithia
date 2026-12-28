@@ -17,7 +17,7 @@ use crate::engine::graph::ids::NodeId;
 use crate::engine::graph::node::NodeRef;
 use crate::engine::graph::place::ValueLocation;
 use crate::engine::lifetime::handles::{
-    HandleAnchoring, count_dropped_handle, count_new_handle, record_field, take_moved,
+    HandleAnchoring, add_outside, count_dropped_handle, count_new_handle, record_field, take_moved,
 };
 use crate::{DisposedError, NodeValue, Ref, SetError, Site};
 
@@ -86,7 +86,8 @@ pub trait Readable: sealed::Sealed + Send + Sync {
     /// Where the node was created, read without cloning a handle where the type can.
     #[doc(hidden)]
     fn __lithia_site(&self) -> &'static Site {
-        self.__lithia_node().node.identity().site
+        let handle: NodeHandle = self.__lithia_node();
+        handle.node.site_of(handle.output_index)
     }
 }
 
@@ -136,13 +137,13 @@ pub trait Identified: sealed::Sealed {
 ///
 /// [spec §3.4]: https://lilybw.com/lithia/spec/#34-state-and-error
 pub trait Metadata: Readable {
-    /// The node's state, as a reader that reruns a child only when it changes; an output's is its host-node's.
+    /// The node's state, as a reader that reruns a child only when it changes.
     #[must_use = "a reader does nothing unless it is read, depended on or polled"]
     fn state(&self) -> StateReader;
     /// The node's error, its latest failure until its next success, as a reader as `state()` gives.
     #[must_use = "a reader does nothing unless it is read, depended on or polled"]
     fn error(&self) -> ErrorReader;
-    /// Where the node was created, with its name and node path; an output's is its host-node's
+    /// Where the node was created, with its name and node path; an output has its own, at the same call
     /// ([spec §4.3](https://lilybw.com/lithia/spec/#43-site)).
     fn site(&self) -> &'static Site;
 }
@@ -170,6 +171,18 @@ pub trait Writable: sealed::Sealed + Send + Sync {
     fn set(&self, value: Self::Value);
     /// Like `set`, but hands the value back in `Err(SetError(value))` instead of panicking.
     fn try_set(&self, value: Self::Value) -> Result<(), SetError<Self::Value>>;
+    /// Sets the value `future` gives once it is there; a later write drops it. Panics on a ghost or without a tokio runtime.
+    /// `fn refresh(user: &impl Writable<Value = User>) { user.load(fetch_user(7)); }`
+    fn load(&self, future: impl IntoFuture<Output = Self::Value, IntoFuture: Send + 'static>)
+    where
+        Self: Sized;
+    /// Like `load`, but returns `Err(DisposedError)`, dropping the future, on a ghost; it too needs a tokio runtime.
+    fn try_load(
+        &self,
+        future: impl IntoFuture<Output = Self::Value, IntoFuture: Send + 'static>,
+    ) -> Result<(), DisposedError>
+    where
+        Self: Sized;
 }
 
 /// May be passed to `lithia::reflow`; implemented by `SourceHandle`, `DerivedHandle`, `Setter`, and every `node`,
@@ -263,7 +276,7 @@ macro_rules! readable {
             #[allow(dead_code)]
             pub(crate) fn outside(node: &ValueLocation<K>) -> Self {
                 if PlainNode::<$ty<K>>::anchoring(node) {
-                    crate::engine::lifetime::support::rise::add_anchors(node.as_node().lifetime(), 1, || node.erased());
+                    add_outside(node, 1);
                 }
                 $ty { node: NodeOf { inner: PlainNode::new(node.clone(), HandleAnchoring::new(false)) } }
             }
@@ -419,7 +432,7 @@ pub(crate) fn debug_node<K: NodeValue>(
         .field("id", &place.id())
         .field("creator", &place.as_node().lifetime().creator())
         .field("state", &place.handle().state())
-        .field("site", &format_args!("{}", place.as_node().identity().site))
+        .field("site", &format_args!("{}", place.site()))
         .finish()
 }
 
@@ -493,7 +506,7 @@ impl<K: NodeValue> fmt::Debug for Setter<K> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("Setter")
             .field("id", &self.place().id())
-            .field("site", &format_args!("{}", self.place().as_node().identity().site))
+            .field("site", &format_args!("{}", self.place().site()))
             .finish()
     }
 }
@@ -516,6 +529,26 @@ pub(crate) fn try_set_at<K: NodeValue>(place: &ValueLocation<K>, value: K) -> Re
     written.map_err(|_: DisposedError| SetError(held.take().expect("a rejected write keeps its value")))
 }
 
+/// Loads what `future` gives into the value at `place`, panicking on a ghost: `load` of every handle that writes.
+#[track_caller]
+pub(crate) fn load_at<K: NodeValue>(
+    place: &ValueLocation<K>,
+    future: impl IntoFuture<Output = K, IntoFuture: Send + 'static>,
+) {
+    if try_load_at(place, future).is_err() {
+        place.ghost_write_panic();
+    }
+}
+
+/// Loads what `future` gives into the value at `place`, unless it is a ghost: `try_load` of every handle that writes.
+#[track_caller]
+pub(crate) fn try_load_at<K: NodeValue>(
+    place: &ValueLocation<K>,
+    future: impl IntoFuture<Output = K, IntoFuture: Send + 'static>,
+) -> Result<(), DisposedError> {
+    place.load(crate::engine::graph::load::once_there(future.into_future()))
+}
+
 macro_rules! writable {
     ($ty:ident) => {
         impl<K: NodeValue> Writable for $ty<K> {
@@ -527,6 +560,17 @@ macro_rules! writable {
             #[track_caller]
             fn try_set(&self, value: K) -> Result<(), SetError<K>> {
                 try_set_at(self.place(), value)
+            }
+            #[track_caller]
+            fn load(&self, future: impl IntoFuture<Output = K, IntoFuture: Send + 'static>) {
+                load_at(self.place(), future)
+            }
+            #[track_caller]
+            fn try_load(
+                &self,
+                future: impl IntoFuture<Output = K, IntoFuture: Send + 'static>,
+            ) -> Result<(), DisposedError> {
+                try_load_at(self.place(), future)
             }
         }
 
@@ -541,6 +585,23 @@ macro_rules! writable {
             #[track_caller]
             pub fn try_set(&self, value: K) -> Result<(), SetError<K>> {
                 try_set_at(self.place(), value)
+            }
+
+            /// Sets the value `future` gives once it is there; a later write drops it. Panics on a ghost or without a tokio
+            /// runtime. `user.load(fetch_user(7));`
+            #[track_caller]
+            pub fn load(&self, future: impl IntoFuture<Output = K, IntoFuture: Send + 'static>) {
+                load_at(self.place(), future)
+            }
+
+            /// Like `load`, but returns `Err(DisposedError)`, dropping the future, on a ghost; it too needs a tokio runtime.
+            /// `if user.try_load(fetch_user(7)).is_err() { return; }`
+            #[track_caller]
+            pub fn try_load(
+                &self,
+                future: impl IntoFuture<Output = K, IntoFuture: Send + 'static>,
+            ) -> Result<(), DisposedError> {
+                try_load_at(self.place(), future)
             }
         }
     };
@@ -598,9 +659,7 @@ impl<K: NodeValue> SourceHandle<K> {
     /// Write-only view of this node.
     #[must_use = "a setter dropped at once anchors and lets go of the node for nothing"]
     pub fn setter(&self) -> Setter<K> {
-        crate::engine::lifetime::support::rise::add_anchors(self.place().as_node().lifetime(), 1, || {
-            self.place().erased()
-        });
+        add_outside(self.place(), 1);
         Setter { place: self.place().clone(), count: HandleAnchoring::new(false) }
     }
 
@@ -610,8 +669,7 @@ impl<K: NodeValue> SourceHandle<K> {
     /// [spec §10.2]: https://lilybw.com/lithia/spec/#102-keeping-effects-alive-and-stopping-them-early
     #[must_use = "a scoped node lives only while its handles do; bind this one"]
     pub fn scoped(self) -> Self {
-        let erased: NodeRef = self.place().erased();
-        crate::engine::lifetime::support::edges::mark_scoped(&erased);
+        crate::engine::lifetime::support::edges::mark_scoped(&self.place().handle());
         self
     }
 }
@@ -629,8 +687,7 @@ impl<K: NodeValue> DerivedHandle<K> {
     /// [spec §10.2]: https://lilybw.com/lithia/spec/#102-keeping-effects-alive-and-stopping-them-early
     #[must_use = "a scoped node lives only while its handles do; bind this one"]
     pub fn scoped(self) -> Self {
-        let erased: NodeRef = self.place().erased();
-        crate::engine::lifetime::support::edges::mark_scoped(&erased);
+        crate::engine::lifetime::support::edges::mark_scoped(&self.place().handle());
         self
     }
 }

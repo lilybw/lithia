@@ -15,25 +15,30 @@ pub use crate::api::sub_graph::{HandleViews, SubNodes, SubViews, SubtleIds};
 pub use crate::engine::graph::NODE_ALLOCATIONS;
 pub use crate::engine::graph::ids::NodeId;
 pub use crate::engine::graph::keyed::{CapturedComparisonInputs, KeyedChangeDetector};
+pub use crate::engine::graph::outputs::OutputShape;
 pub use crate::engine::run::emit::{RunOfBody, run_of_this_body};
+pub use crate::expand::awaited::{
+    AllThere, EmitAwaits, EmitsValue, EmittedCandidate, EmittedViaAwait, EmittedViaCall, EmittedViaCallAwait,
+    EmittedViaSameType, EmittedViaValue, NothingMore, ReturnedCandidate, ReturnedViaAwait, ReturnedViaSameType,
+    ReturnedViaValue, ReturnsValue, SomeAwaited, TakesInitBefore, TypeStillOpen, WrittenAsExpression, WrittenAsName,
+    chroma_of, derived_body, emit_value, given_init,
+};
 pub use crate::expand::capture::{Captured, Capturing, ReadOnly};
 pub use crate::expand::create::{derived, derived_async, move_dep, node_handle_of, output, source, source_async};
 pub use crate::expand::emitting::{
-    EndsWithAnotherType, EndsWithItem, EndsWithNothing, IsNodesValue, LastItem, OwnValueStart, ReturnedValueTarget,
+    EndsWithAnotherType, EndsWithItem, EndsWithNothing, IsNodesValue, LastItem, ReturnedValueTarget,
     ReturnedValueViaAnotherType, ReturnedValueViaItem, ReturnedValueViaNothing, ReturnsNothing, block_returned,
-    source_async_emitting, source_host_emitting,
+    source_async_emitting,
 };
 pub use crate::expand::entry::{HasTestUtil, MethodResolutionStartPaused, entry, entry_test};
-pub use crate::expand::hosts::{
-    derived_host, derived_host_async, derived_out, source_host, source_host_async, source_out,
-};
+pub use crate::expand::hosts::{derived_out, source_out};
 pub use crate::expand::inferred::{
     AwaitsReturnedFuture, DerivedBodyTarget, DerivedBodyViaFuture, DerivedBodyViaValue, KeepsReturnedValue,
     TypedDerivedBodyTarget, TypedDerivedBodyViaFuture, TypedDerivedBodyViaOther, TypedDerivedBodyViaValue, as_fn_body,
 };
 pub use crate::expand::keyed::{
     DetectTarget, DetectViaArc, DetectViaEq, DetectViaHandle, DetectViaOpaque, KeyArg, KeyLookupArg,
-    KeyedLookupOutcome, NodeKey, Reclaimed, reclaim_derived, reclaim_source, reclaim_source_async,
+    KeyedLookupOutcome, NodeKey, Reclaimed, reclaim_derived, reclaim_source, reclaim_source_block,
 };
 pub use crate::expand::made::{
     BareNameCandidate, ExistingNodeSource, FieldInferenceOther, FieldInferenceSame, FieldInferenceTarget, GivenInit,
@@ -46,7 +51,7 @@ pub use crate::expand::named::{HasUnitHost, SetValues, Untyped, Values, one_batc
 pub use crate::expand::options::{
     DefaultComparator, EqualsByDefault, ImplicitViaEq, ImplicitViaNone, layer, layer_reads, no_implicit,
 };
-pub use crate::expand::outputs::{Emitted, OutputDecl, OutputIndex, emit, emitted, output_decl};
+pub use crate::expand::outputs::{Emitted, OutputDecl, OutputIndex, emitted, output_decl};
 pub use crate::expand::site::fn_path;
 pub use crate::expand::sub_graph::{HasHandle, field_of, owned, sub_graph, typed_field};
 pub use crate::expand::traits::{

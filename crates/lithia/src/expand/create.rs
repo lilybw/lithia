@@ -23,11 +23,12 @@ use crate::engine::graph::keyed::{
 };
 use crate::engine::graph::lifetime::{CreatedInRun, Lifetime};
 use crate::engine::graph::lineage::Lineage;
+use crate::engine::graph::load::ValueOnceThere;
 use crate::engine::graph::node::{BodyCode, BoxFut, Node, NodeRef, Parents, TypedNodeRef, WeakNodeRef};
-use crate::engine::graph::outputs::OutputCells;
+use crate::engine::graph::outputs::{AnyValue, OutputCells, drop_first_values};
 use crate::engine::graph::parts::{
     BodyAndValue, BodyPart, ChromaPart, InputEdges, InputsPart, KeyAndCapturedInputs, NamedOutputs, NoBody, NoInputs,
-    NoOutputs, OptionalPart, OutputsPart, WriteTargets, chroma,
+    NoOutputs, OptionalPart, OutputsPart, ReplacedCode, WriteTargets, chroma,
 };
 use crate::engine::graph::scheduling::{Scheduling, SchedulingLockGuard};
 use crate::engine::graph::scope::Scope;
@@ -36,8 +37,9 @@ use crate::engine::graph::visible_state::VisibleState;
 use crate::engine::lifetime::handles::{HandleAnchoring, SharedLease};
 use crate::engine::lifetime::support;
 use crate::engine::protocol::batch;
-use crate::engine::protocol::reclaim::{keep_lineage, mark_decided, refresh, unclaim};
+use crate::engine::protocol::reclaim::{holds_creations, keep_lineage, mark_decided, refresh, unclaim};
 use crate::engine::run::control::RunControl;
+use crate::engine::run::load::UnstartedLoad;
 use crate::engine::sync::{Mutex, MutexGuard};
 use crate::expand::capture::Captured;
 use crate::expand::emitting::returned_last;
@@ -125,7 +127,7 @@ where
                 let node: TypedNodeRef<K> = keyed::typed(reclaimed);
                 // The lookup matched its edges, so it reads what this creation would.
                 if same_targets(node.as_node(), &captured.write_targets) {
-                    reuse::<Body>(&node, site, keyed, value, code, options.equals);
+                    reuse::<Body>(&node, site, keyed, value, code, options.equals, &outputs);
                     return node;
                 }
                 // Its body would write other nodes now: a new node takes the key.
@@ -142,9 +144,10 @@ where
         None
     };
     // Every node has its state and error stamps, and a node a crate gives parts their stamps too; it starts `Pending`
-    // if it has a body. A host-node's outputs keep their own stamps, so its parts are its outputs (spec §7.6).
+    // if it has a body, unless that has run already. A host-node's outputs keep their own stamps, so its parts are its outputs (spec §7.6).
     let parts: u8 = if outputs.is_empty() { options.parts.unwrap_or(0) } else { 0 };
-    let stamps: Arc<SubNodeStamps> = SubNodeStamps::new(parts, has_body);
+    let pending: bool = code.begins_pending();
+    let stamps: Arc<SubNodeStamps> = SubNodeStamps::new(parts, pending);
     let owned: Parents = parents.iter().map(|p: &&NodeRef| (*p).clone()).collect();
     let chain_root: Chain = Chain::of(&owned, edges.len() > 1 || options.shape.whole_batches());
     let (run, scope): (Option<Arc<RunControl>>, Arc<Scope>) = context::creation();
@@ -154,7 +157,9 @@ where
     let id: NodeId = ids::next_node_id();
     let lineage: Option<Arc<Lineage>> = lineage_for(run.as_ref(), creator_node.as_ref(), site, key.as_ref());
     let writer: WriterId = lineage.as_ref().map_or(WriterId::node(id), |lineage: &Arc<Lineage>| lineage.id);
-    let closed: bool = creator_node.as_ref().is_some_and(|c: &NodeRef| c.scheduling().lock().disposed);
+    let closed: bool = creator_node
+        .as_ref()
+        .is_some_and(|creator: &NodeRef| !holds_creations(creator.as_node(), &creator.scheduling().lock()));
     let held: bool = creator_node.is_some() && !closed;
     let top_level: bool = run.is_none();
     let supportable: bool = top_level && !parents.is_empty() && has_body;
@@ -163,7 +168,7 @@ where
     let created: CreatedInRun = CreatedInRun { creator, lineage, held_by: Mutex::new(None) };
     let node: TypedNodeRef<K> = Node::<Chroma, Inputs, Outputs, Body, Key::RecordPart> {
         identity: Identity { id, site, writer, scope, runtime, shape: options.shape },
-        visible_state: VisibleState::new(has_body, stamps),
+        visible_state: VisibleState::new(pending, stamps),
         scheduling: Scheduling::new(has_body, Body::RUN_AT_CREATION),
         // Its handle anchors it until `node!` returns.
         lifetime: Lifetime::new(created, support::flags::SUPPORTED, supportable),
@@ -225,8 +230,8 @@ fn sorted_parents(deps: &[NodeHandle]) -> smallvec::SmallVec<[&NodeRef; 4]> {
     parents
 }
 
-/// Hands a reclaimed node this creation's value, code, captures and comparator, then a rerun; it keeps its lineage
-/// and the key it was created with (spec §10.1, Keyed nodes).
+/// Hands a reclaimed node this creation's value, code, captures and comparators, then a rerun; it keeps its lineage
+/// and the key it was created with, and its outputs their values (spec §10.1, Keyed nodes).
 fn reuse<Body: BodyPart>(
     node: &TypedNodeRef<Body::Value>,
     site: &'static Site,
@@ -234,9 +239,16 @@ fn reuse<Body: BodyPart>(
     value: Body::Value,
     code: Body::Code,
     equals: Option<Equals<Body::Value>>,
+    outputs: &OutputCells,
 ) {
     let (key, captures): (KeyValue, CapturedInputs) = keyed.key(site);
-    refresh::<Body>(node, value, code, captures, equals);
+    drop_first_values(outputs, node.as_node().identity().runtime());
+    refresh::<Body>(node, value, code, captures, equals, outputs);
+    settle_reclaimed(node, key);
+}
+
+/// Has a refreshed node keep its lineage, and lets it run again (spec §7.2, §10.1, Keyed nodes).
+pub(super) fn settle_reclaimed<K: NodeValue>(node: &TypedNodeRef<K>, key: KeyValue) {
     keep_lineage(node.as_node());
     mark_decided(node);
     // The node keeps the key it was created with; this copy may carry user drop glue.
@@ -281,14 +293,15 @@ fn lineage_for(
 }
 
 /// Joins a node its creator's run created to the run's generation, or its keyed set, under the creator's lock, with
-/// its creation edge unless the creator is closed; a key the run created twice is reported (spec §7.2, §10.1).
+/// its creation edge unless the creator holds no creations of it any more; a key the run created twice is reported (spec §7.2, §10.1).
 fn join_creator(node: &NodeRef, creator: &NodeRef, keyed: bool, site: &'static Site) {
     let mut guard: SchedulingLockGuard<'_> = creator.scheduling().lock();
-    if !guard.disposed {
+    let held: bool = holds_creations(creator.as_node(), &guard);
+    if held {
         let _: Option<WeakNodeRef> = node.lifetime().hold_in(Some(Arc::downgrade(creator)));
         support::edges::count_creation_edge(node.lifetime(), creator.lifetime());
     }
-    let alike: Vec<NodeRef> = guard.note_created(node, keyed);
+    let alike: Vec<NodeRef> = guard.note_created(node, keyed, held);
     drop(guard);
     if is_duplicate(node, &alike) {
         crate::engine::diag::duplicate_key(site);
@@ -312,18 +325,21 @@ fn hold_by_support(node: &NodeRef, site: &'static Site) {
     }
 }
 
-/// `block` as an async source runs it, ending the lease of the handles it took over when it ends (spec §4.2, §8).
-pub(super) fn block_of<K, F>(captured: &Captured, block: F, emits_node: bool) -> CurrentBlock<K>
+/// The async `block`, which emits, as its source node runs it, ending the lease of the handles it took over when it ends (spec §4.2, §8).
+pub(super) fn block_of<K, F>(captured: &Captured, block: F) -> CurrentBlock<K>
 where
     K: NodeValue,
     F: Future<Output = Option<K>> + Send + 'static,
 {
-    let lease: Option<SharedLease> = captured.lease.clone();
-    let future: BoxFut<Option<K>> = match lease.clone() {
+    CurrentBlock::brought(BlockCode::Async(leased(captured, block)), captured.lease.clone())
+}
+
+/// `block`, which ends the lease of the handles it took over once it drops (spec §4.2).
+fn leased<T, F: Future<Output = T> + Send + 'static>(captured: &Captured, block: F) -> BoxFut<T> {
+    match captured.lease.clone() {
         Some(lease) => Box::pin(LeasedBlock { block, lease: EndsLease(lease) }),
         None => Box::pin(block),
-    };
-    CurrentBlock::brought(BlockCode { future, emits_node }, lease)
+    }
 }
 
 pin_project_lite::pin_project! {
@@ -484,14 +500,15 @@ pub(crate) fn node_with_body_and_no_code(
     node
 }
 
-/// Creates a source node fed by an async block, pending with `init` until its first item (spec §8).
+/// Creates a source node that awaits `value`, a future or an async block that emits nothing, pending with `init` until
+/// then: its run hands `value` over, as `emit { node: value }` would (spec §3.1, §3.6, §8).
 #[doc(hidden)]
 #[inline]
 pub fn source_async<K, F, Key>(
     site: &'static Site,
     captured: &Captured,
     init: K,
-    block: F,
+    value: F,
     options: Options<K, Key>,
     default_comparator: PickDefaultComparator<K>,
 ) -> SourceHandle<K>
@@ -500,11 +517,13 @@ where
     Key: KeyOption,
     F: Future<Output = K> + Send + 'static,
 {
+    let value: ValueOnceThere = leased(captured, async move { Some(Arc::new(value.await) as AnyValue) });
+    let load: UnstartedLoad = UnstartedLoad::of_a_new_node(site, value);
     source_node::<K, chroma::Async, NoOutputs, AsyncBlock<K>, Key>(
         site,
         captured,
         init,
-        block_of(captured, returned_last(block), false),
+        CurrentBlock::brought(BlockCode::HandsOver(vec![load]), captured.lease.clone()),
         options,
         default_comparator,
         Box::new([]),
@@ -528,7 +547,7 @@ where
     Key: KeyOption,
     B: Fn() -> K + Send + Sync + 'static,
 {
-    let code: BodyCode<K> = BodyCode::Sync { call: Arc::new(move || -> Option<K> { Some(body()) }), emits_node: false };
+    let code: BodyCode<K> = BodyCode::Sync { call: Arc::new(move || -> Option<K> { Some(body()) }), emits: false };
     derived_node::<K, chroma::Sync, NoOutputs, Key>(
         site,
         deps,
@@ -561,7 +580,7 @@ where
 {
     let code: BodyCode<K> = BodyCode::Async {
         future: Arc::new(move || -> BoxFut<Option<K>> { Box::pin(returned_last(body())) }),
-        emits_node: false,
+        emits: false,
     };
     derived_node::<K, chroma::Async, NoOutputs, Key>(
         site,

@@ -15,6 +15,7 @@ use crate::engine::lifetime::support::OWED_FALL;
 use crate::engine::lifetime::support::counts::{
     SelfReferenceChange, apply, count, flags_of, is_anchor, looped, match_self_reference, settle_later, settle_now,
 };
+use crate::engine::lifetime::support::edges::counted_children;
 use crate::engine::lifetime::support::flags::{BLOCKS, BY_CREATOR, CLAIMED, LOOPED, SUPPORTED};
 use crate::engine::sync::{AtomicBool, Mutex, MutexGuard};
 
@@ -29,8 +30,8 @@ pub(crate) struct Trial {
     pub(super) age: u64,
     /// Candidates younger trials handed over; `None` once it takes no more.
     pub(super) handed_candidates: Mutex<Option<Vec<NodeRef>>>,
-    /// A claimed creator let go of creations since the walk read its edges.
-    pub(super) creations_lost_since_walk: AtomicBool,
+    /// A claimed node let go of creations, or of the readers of an output, since the walk read its edges.
+    pub(super) edges_lost_since_walk: AtomicBool,
     /// An increment reached a node it claimed: it lets go of nothing more and carries the increment out.
     pub(super) flagged: AtomicBool,
     /// Its claims are gone and every node it claimed is in line: the rises it was flagged by are done.
@@ -42,7 +43,7 @@ impl Trial {
         Trial {
             age: AGES.fetch_add(1, Ordering::Relaxed),
             handed_candidates: Mutex::new(Some(Vec::new())),
-            creations_lost_since_walk: AtomicBool::new(false),
+            edges_lost_since_walk: AtomicBool::new(false),
             flagged: AtomicBool::new(false),
             carried_out: AtomicBool::new(false),
         }
@@ -50,7 +51,7 @@ impl Trial {
 
     /// Records that a claimed node let go of creation edges the walk may have counted.
     pub(crate) fn lost_edges(&self) {
-        self.creations_lost_since_walk.store(true, Ordering::SeqCst);
+        self.edges_lost_since_walk.store(true, Ordering::SeqCst);
     }
 
     /// A trial for the tests of other modules.
@@ -62,7 +63,7 @@ impl Trial {
     /// Whether a claimed node let go of creation edges.
     #[cfg(test)]
     pub(crate) fn is_dirty(&self) -> bool {
-        self.creations_lost_since_walk.load(Ordering::SeqCst)
+        self.edges_lost_since_walk.load(Ordering::SeqCst)
     }
 }
 
@@ -135,7 +136,9 @@ pub(super) fn needs_trial(node: &NodeRef) -> bool {
     let outside = |other: &NodeRef| -> bool { flags_of(other.lifetime()) & (SUPPORTED | LOOPED) != SUPPORTED | LOOPED };
     let supported = |other: &NodeRef| -> bool { flags_of(other.lifetime()) & SUPPORTED != 0 };
     if node.lock_parents().is_some_and(|parents: MutexGuard<'_, Option<Parents>>| {
-        parents.as_ref().is_some_and(|parents: &Parents| parents.iter().any(|p: &NodeRef| supported(p) && outside(p)))
+        parents.as_ref().is_some_and(|parents: &Parents| {
+            parents.iter().any(|p: &NodeRef| supported(p) && outside(p) && node.depends_on_a_live_part_of(p))
+        })
     }) {
         return false;
     }
@@ -192,7 +195,7 @@ pub(super) fn attempt(trial: &Arc<Trial>, roots: &[NodeRef]) -> TrialOutcome {
     keep_reached(&members, &index, &mut kept);
     // An increment that lands on a claimed node after its count was read flags the trial instead of
     // crossing it; the counts are not read again.
-    if trial.creations_lost_since_walk.load(Ordering::SeqCst) {
+    if trial.edges_lost_since_walk.load(Ordering::SeqCst) {
         release(trial, &members);
         crate::engine::diag::trial(roots.len(), members.len(), 0, false);
         return TrialOutcome::Again;
@@ -257,7 +260,7 @@ pub(super) fn claim(node: &NodeRef, trial: &Arc<Trial>) -> ClaimResult {
                 let edges: i64 = count(&node.lifetime().support_edges);
                 let mut out: Vec<NodeRef> = Vec::new();
                 if !anchored {
-                    out.extend(sched.children());
+                    out.extend(counted_children(node.as_node(), &mut sched));
                     out.extend(
                         sched.creations().filter(|m: &&NodeRef| flags_of(m.lifetime()) & BY_CREATOR != 0).cloned(),
                     );

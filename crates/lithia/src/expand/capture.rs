@@ -7,8 +7,9 @@
 use std::cell::{Cell, RefCell};
 use std::marker::PhantomData;
 
+use crate::api::handle::NodeHandle;
 use crate::engine::graph::node::NodeRef;
-use crate::engine::lifetime::handles::{Lease, SharedLease};
+use crate::engine::lifetime::handles::{Lease, SharedLease, drop_outside};
 
 /// The nodes captures that may write recorded.
 type Recorded = Vec<NodeRef>;
@@ -18,7 +19,7 @@ type Recorded = Vec<NodeRef>;
 struct CaptureState {
     recording: RefCell<Option<Recorded>>,
     read_only: Cell<bool>,
-    moved: RefCell<Vec<NodeRef>>,
+    moved: RefCell<Vec<NodeHandle>>,
     lease: RefCell<Option<SharedLease>>,
 }
 
@@ -39,7 +40,7 @@ fn set_read_only(read_only: bool) -> bool {
 }
 
 /// Takes the handles a `move` body took over and their lease, ending this expansion's capture state.
-fn take_moved() -> (Vec<NodeRef>, Option<SharedLease>) {
+fn take_moved() -> (Vec<NodeHandle>, Option<SharedLease>) {
     CAPTURE
         .try_with(|state: &CaptureState| {
             (std::mem::take(&mut *state.moved.borrow_mut()), state.lease.borrow_mut().take())
@@ -56,8 +57,8 @@ pub(crate) fn lease() -> SharedLease {
 
 /// Records an anchoring handle a `move` body took over: its count drops once the new node's
 /// edges exist, when the expansion's `Captured` is dropped.
-pub(crate) fn moved(node: NodeRef) {
-    let _ = CAPTURE.try_with(|state: &CaptureState| state.moved.borrow_mut().push(node));
+pub(crate) fn moved(handle: NodeHandle) {
+    let _ = CAPTURE.try_with(|state: &CaptureState| state.moved.borrow_mut().push(handle));
 }
 
 /// Whether handle clones on this thread are captures right now.
@@ -107,8 +108,8 @@ pub(crate) fn read_only<T>(f: impl FnOnce() -> T) -> T {
 pub struct Captured {
     /// The nodes the body may write.
     pub(crate) write_targets: Recorded,
-    /// The nodes whose handles moved into the body, each an anchor until creation has its edges.
-    moved: Vec<NodeRef>,
+    /// The handles that moved into the body, each an outside one until creation has its edges.
+    moved: Vec<NodeHandle>,
     pub(crate) lease: Option<SharedLease>,
 }
 
@@ -116,13 +117,8 @@ impl Drop for Captured {
     fn drop(&mut self) {
         // Handles moved into the body stop counting only now, after creation registered its edges.
         let _op: crate::engine::lifetime::op::Operation = crate::engine::lifetime::op::enter();
-        for node in std::mem::take(&mut self.moved) {
-            let before: usize = node.lifetime().anchors.fetch_sub(1, std::sync::atomic::Ordering::SeqCst)
-                & !crate::engine::lifetime::support::RISING;
-            debug_assert!(before > 0, "lithia: a moved handle dropped an anchor it did not hold");
-            if before == 1 {
-                crate::engine::lifetime::support::counts::note_last_anchor_fell(node);
-            }
+        for handle in std::mem::take(&mut self.moved) {
+            drop_outside(&handle);
         }
     }
 }
@@ -164,7 +160,7 @@ impl Capturing {
     pub fn finish(mut self) -> Captured {
         self.done = true;
         let recorded: Recorded = self.restore();
-        let (moved, lease): (Vec<NodeRef>, Option<SharedLease>) = take_moved();
+        let (moved, lease): (Vec<NodeHandle>, Option<SharedLease>) = take_moved();
         Captured { write_targets: recorded, moved, lease }
     }
 
@@ -182,7 +178,7 @@ impl Drop for Capturing {
     fn drop(&mut self) {
         if !self.done {
             drop(self.restore());
-            let (moved, lease): (Vec<NodeRef>, Option<SharedLease>) = take_moved();
+            let (moved, lease): (Vec<NodeHandle>, Option<SharedLease>) = take_moved();
             drop(Captured { write_targets: Vec::new(), moved, lease });
         }
     }

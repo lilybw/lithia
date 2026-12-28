@@ -18,7 +18,7 @@ const FORMS: &[(&str, &str)] = &[
     ("struct literal in parentheses", "|n| (Point { x: *n.get(), y: 0 })"),
     ("an empty output list", "|n| () { *n.get() }"),
     ("an empty output list of a source", "() { 3 }"),
-    ("source outputs", "(out_a { init: 0 }, out_b) { emit { out_a: 3, out_b: 4 } }"),
+    ("source outputs", "(out_a: u64, out_b) { emit { out_a: 3, out_b: 4 } }"),
     ("async source outputs", "(x { init: 1 }) async { gate.notified().await; emit { x: 2 } }"),
     (
         "async move source outputs",
@@ -31,7 +31,7 @@ const FORMS: &[(&str, &str)] = &[
     ("renamed output dependency", "|rect.area as area| *area.get() * 2"),
     ("output and node dependencies", "|b, b.c, n| *b.get() + *b.c.get() + *n.get()"),
     ("typed outputs", "|n| (pub low: u32 { init: 0 }, high: u32, mid) { emit { low: 1, high: 2, mid: 3 } }"),
-    ("typed source outputs", "(pub(crate) x: u32 { init: 0 }, y: f32) { emit { x: 1, y: 2.0 } }"),
+    ("typed source outputs", "(pub(crate) x: u32, y: f32) { emit { x: 1, y: 2.0 } }"),
     ("typed async source outputs", "(pub x: u32 { init: 0 }) async { emit { x: 1 } }"),
     ("typed one output", "|n| pub next: u64 { emit { next: 1 } }"),
     ("typed fields", "pub w: u64 = 2, h: 3u64, pub(super) area: u64 = |w, h| *w.get() * *h.get()"),
@@ -69,28 +69,23 @@ const ERRORS: &[(&str, &str, &str)] = &[
         "`low` is not an output of this node, which declares none; `emit { node: value }` writes its own value",
     ),
     (
-        "an await in a block that runs at once",
-        "{ let x = load().await; emit { node: x } }",
-        lithia_parsing::diagnostics::AWAIT_IN_A_SOURCE_BLOCK,
+        "a value that leaves the function around it",
+        "load().await?",
+        lithia_parsing::diagnostics::LEAVES_THE_DECLARATION,
     ),
     (
-        "an await in a source host-node's block",
-        "(low) { emit { low: load().await } }",
-        lithia_parsing::diagnostics::AWAIT_IN_A_SOURCE_BLOCK,
+        "a value that returns from the function around it",
+        "match found { Some(found) => found, None => return }",
+        lithia_parsing::diagnostics::LEAVES_THE_DECLARATION,
     ),
     ("emit in a value", "if c { emit { node: 0 } }", lithia_parsing::diagnostics::EMIT_OUTSIDE_A_BODY),
     ("emit in a value taken as it is", "({ emit { node: 0 } })", lithia_parsing::diagnostics::EMIT_OUTSIDE_A_BODY),
     ("emit of an output in a block without any", "{ emit { low: 0 } }", "`low` is not an output of this node"),
-    (
-        "a key on a block that emits its value",
-        "{ emit { node: 0 } }, { key: 1u8 }",
-        lithia_parsing::diagnostics::KEY_ON_AN_EMITTING_BLOCK,
-    ),
     ("the node's own value named twice in an emit", "|n| { emit { node: 1, node: 2 } }", "`node` is named twice"),
     (
         "`init` on a source host-node that returns its value",
-        "(low) { emit { low: 1 }; 2 }, { init: 0 }",
-        "a source node starts with its value",
+        "(low) { 2 }, { init: 0 }",
+        "this one has its value when it is created",
     ),
     ("output named twice in the list", "|n| (low, low) { emit { low: 1 } }", "output `low` is named twice"),
     ("output named twice in an emit", "|n| (low) { emit { low: 1, low: 2 } }", "output `low` is named twice"),
@@ -192,6 +187,18 @@ fn expanded(input: &str, name: crate::node::NameOf) -> Result<String, String> {
     crate::node::expand(parsed, name, crate::tests::no_ecosystem)
         .map(|tokens: proc_macro2::TokenStream| tokens.to_string())
         .map_err(|error: syn::Error| error.into_compile_error().to_string())
+}
+
+#[test]
+fn a_block_awaits_only_where_its_own_code_does() {
+    let runs_in_its_task = |input: &str| -> bool {
+        expanded(input, crate::tests::fixed_naming).expect("expands").contains("source_async")
+    };
+    assert!(runs_in_its_task("{ let v = load().await; emit { node: v } }"));
+    // What a macro call holds is the macro's, its name and an `.await` in it too (spec §4.6).
+    for input in ["{ let v = select!(3); emit { node: v } }", "{ let f = later!(load().await); emit { node: 1 } }"] {
+        assert!(!runs_in_its_task(input), "{input}");
+    }
 }
 
 #[test]

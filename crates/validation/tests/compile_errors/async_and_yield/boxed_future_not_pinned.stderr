@@ -1,0 +1,56 @@
+error[E0277]: `Box<dyn Future<Output = u32> + Send>` cannot be a node value: values must be `Send + Sync + 'static`
+  --> tests/compile_errors/async_and_yield/boxed_future_not_pinned.rs:15:59
+   |
+15 |     let _loaded: SourceHandle<u32> = node!({ emit { node: boxed } });
+   |                                                           ^^^^^ the trait `NodeValue` is not implemented for `Box<dyn Future<Output = u32> + Send>`
+   |
+   = note: replace `Rc` with `Arc`, and `RefCell` or `Cell` with `Mutex`, `RwLock` or an atomic
+   = note: a boxed future is awaited once it is pinned: box it with `Box::pin`, or pin the box with `Box::into_pin`
+note: required by a bound in `lithia::__private::EmitsValue::__lithia_value`
+  --> $WORKSPACE/crates/lithia/src/expand/awaited.rs
+   |
+   |     pub fn __lithia_value<T: NodeValue>(self, out: OutputIndex<T>, value: T) -> ValueThere {
+   |                              ^^^^^^^^^ required by this bound in `EmitsValue::__lithia_value`
+   = note: this error originates in the macro `node` (in Nightly builds, run with -Z macro-backtrace for more info)
+
+error[E0277]: `Box<dyn Future<Output = u32> + Send>` cannot be a node value: values must be `Send + Sync + 'static`
+  --> tests/compile_errors/async_and_yield/boxed_future_not_pinned.rs:15:38
+   |
+15 |     let _loaded: SourceHandle<u32> = node!({ emit { node: boxed } });
+   |                                      ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ the trait `NodeValue` is not implemented for `Box<dyn Future<Output = u32> + Send>`
+   |
+   = note: replace `Rc` with `Arc`, and `RefCell` or `Cell` with `Mutex`, `RwLock` or an atomic
+   = note: a boxed future is awaited once it is pinned: box it with `Box::pin`, or pin the box with `Box::into_pin`
+note: required by a bound in `lithia::__private::AllThere::__lithia_source_block`
+  --> $WORKSPACE/crates/lithia/src/expand/awaited.rs
+   |
+   |     pub fn __lithia_source_block<const HAS_OUTPUTS: bool, K: NodeValue, Key: KeyOption>(
+   |                                                              ^^^^^^^^^ required by this bound in `AllThere::__lithia_source_block`
+   = note: this error originates in the macro `node` (in Nightly builds, run with -Z macro-backtrace for more info)
+
+error[E0308]: mismatched types
+  --> tests/compile_errors/async_and_yield/boxed_future_not_pinned.rs:15:38
+   |
+15 |     let _loaded: SourceHandle<u32> = node!({ emit { node: boxed } });
+   |                                      ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ expected `SourceHandle<u32>`, found `SourceHandle<Box<...>>`
+   |
+   = note: expected struct `SourceHandle<u32>`
+              found struct `SourceHandle<Box<dyn Future<Output = u32> + Send>>`
+   = note: this error originates in the macro `node` (in Nightly builds, run with -Z macro-backtrace for more info)
+
+error[E0277]: `Box<dyn Future<Output = u32> + Send>` cannot be a node value: values must be `Send + Sync + 'static`
+  --> tests/compile_errors/async_and_yield/boxed_future_not_pinned.rs:15:38
+   |
+15 |     let _loaded: SourceHandle<u32> = node!({ emit { node: boxed } });
+   |                                      ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ the trait `NodeValue` is not implemented for `Box<dyn Future<Output = u32> + Send>`
+   |
+   = note: replace `Rc` with `Arc`, and `RefCell` or `Cell` with `Mutex`, `RwLock` or an atomic
+   = note: a boxed future is awaited once it is pinned: box it with `Box::pin`, or pin the box with `Box::into_pin`
+   = note: required for `SourceHandle<Box<dyn Future<Output = u32> + Send>>` to implement `lithia::__private::TraceableOrigin`
+note: required because it appears within the type `SourceHandle<Box<dyn Future<Output = u32> + Send>>`
+  --> $WORKSPACE/crates/lithia/src/api/handle/mod.rs
+   |
+   | pub struct SourceHandle<K: NodeValue> {
+   |            ^^^^^^^^^^^^
+   = note: all local variables must have a statically known size
+   = note: this error originates in the macro `node` (in Nightly builds, run with -Z macro-backtrace for more info)

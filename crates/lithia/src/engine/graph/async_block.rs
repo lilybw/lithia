@@ -10,12 +10,14 @@ use std::sync::atomic::Ordering;
 use crate::NodeValue;
 use crate::api::options::Equals;
 use crate::engine::graph::ids::{AtomicBitsCell, RunId};
+use crate::engine::graph::load::{DroppedLoads, LoadOwner};
 use crate::engine::graph::node::{AnyNode, BoxFut};
 use crate::engine::graph::parts::{
     BodyPart, PartPresent, ReplacedCode, StartedCode, StartedRun, WriteTargets, adopt_into,
 };
 use crate::engine::graph::propagation_window::{PropagationWindow, PropagationWindows};
 use crate::engine::lifetime::handles::SharedLease;
+use crate::engine::run::load::UnstartedLoad;
 use crate::engine::sync::{Mutex, MutexGuard};
 use crate::engine::value_cell::ValueCell;
 
@@ -47,11 +49,13 @@ pub(crate) struct CurrentBlock<K: NodeValue> {
     lease: Option<SharedLease>,
 }
 
-/// An async source block's code: its future, which gives its run's last item, or none (spec §8).
-pub(crate) struct BlockCode<K: NodeValue> {
-    pub(crate) future: BoxFut<Option<K>>,
-    /// Whether it emits its node's own value itself (spec §3.6).
-    pub(crate) emits_node: bool,
+/// The code of a source node's block (spec §3.6, §8).
+pub(crate) enum BlockCode<K: NodeValue> {
+    /// An async block that emits: its future gives its run's last item, or none.
+    Async(BoxFut<Option<K>>),
+    /// The loads that its run hands over: those of a block that ran in the call which made its node, or the one of a
+    /// value given as a future, an async block that emits nothing among them (spec §3.1, §3.6).
+    HandsOver(Vec<UnstartedLoad>),
 }
 
 impl<K: NodeValue> CurrentBlock<K> {
@@ -77,6 +81,14 @@ impl<K: NodeValue> ReplacedCode for CurrentBlock<K> {
             lease.end();
         }
         self.code
+    }
+
+    fn begins_pending(&self) -> bool {
+        match &self.code {
+            Some(BlockCode::Async { .. }) => true,
+            Some(BlockCode::HandsOver(loads)) => loads.iter().any(|load: &UnstartedLoad| load.load.output.is_none()),
+            None => false,
+        }
     }
 }
 
@@ -137,12 +149,20 @@ impl<K: NodeValue> BodyPart for AsyncBlock<K> {
     fn start(&self, node: &dyn AnyNode) -> Option<StartedRun<K>> {
         let mut held: MutexGuard<'_, BlockAndComparator<K>> = self.lock();
         let code: StartedCode<K> = StartedCode::Block(held.block.code.take()?);
-        // `Pending` before a write or a refresh can replace the block: the write's success then clears it (spec §7.3
-        // item 5).
-        node.visible_state().begin_run();
         let left_alone: PropagationWindows = std::mem::take(&mut held.block.left_alone);
         let id: RunId = node.scheduling().current_run.load(Ordering::SeqCst);
-        Some(StartedRun { id, code, equals: held.equals.clone(), left_alone })
+        let started: StartedRun<K> = StartedRun { id, code, equals: held.equals.clone(), left_alone };
+        // `Pending` before a write or a refresh can replace the block: the write's success then clears it (spec §7.3
+        // item 5).
+        node.body_begins();
+        if let StartedCode::Block(BlockCode::HandsOver(loads)) = &started.code
+            && let Some(own) = loads.iter().find(|load: &&UnstartedLoad| load.load.output.is_none())
+        {
+            // A write before this start took the block's place, so nothing was written since: the load is the latest.
+            let dropped: DroppedLoads = node.visible_state().await_load(own.load.clone(), LoadOwner::Run(started.id));
+            debug_assert!(dropped.is_empty(), "lithia: a block starts beside a load of its node");
+        }
+        Some(started)
     }
 
     #[inline]
@@ -158,8 +178,21 @@ impl<K: NodeValue> BodyPart for AsyncBlock<K> {
         adopt_into(&mut self.lock().equals, equals)
     }
 
-    fn replace_code(&self, current_run: &AtomicBitsCell<RunId>, code: CurrentBlock<K>) -> CurrentBlock<K> {
-        self.lock().replace(current_run, code)
+    fn replace_code(&self, node: &dyn AnyNode, code: CurrentBlock<K>, dropped: &mut DroppedLoads) -> CurrentBlock<K> {
+        let mut in_place: MutexGuard<'_, BlockAndComparator<K>> = self.lock();
+        // With the block, before the next one can start and hand over a load of its own; the node shows what it did
+        // until that block decides, and its outputs keep what was written to them (spec §7.3 item 4, §8).
+        dropped.append(node.drop_loads_of_the_body());
+        dropped.append(node.visible_state().drop_every_load());
+        let replaced: CurrentBlock<K> = in_place.replace(&node.scheduling().current_run, code);
+        if let Some(BlockCode::HandsOver(loads)) = &in_place.block.code {
+            // An output awaits its load from here on, as a write to it leaves the block in place, and drops the load.
+            let owner: LoadOwner = LoadOwner::Run(node.scheduling().current_run.load(Ordering::SeqCst));
+            for load in loads.iter().filter(|load: &&UnstartedLoad| load.load.output.is_some()) {
+                dropped.append(node.visible_state_of(load.load.output).await_load(load.load.clone(), owner));
+            }
+        }
+        replaced
     }
 
     #[inline]

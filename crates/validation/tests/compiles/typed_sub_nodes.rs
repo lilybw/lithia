@@ -41,7 +41,7 @@ async fn main() {
     });
     let low: &DerivedHandle<u32> = &split.low;
     let mid: &DerivedHandle<u8> = &split.mid;
-    let source = node!((pub x: u32 { init: 0 }, y: f32, z) {
+    let source = node!((pub x: u32, y: f32, z) {
         emit { x: 1, y: 2.0, z: "z" };
     });
     let y: &SourceHandle<f32> = &source.y;

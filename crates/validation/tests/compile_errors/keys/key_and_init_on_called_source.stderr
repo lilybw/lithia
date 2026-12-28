@@ -1,4 +1,4 @@
-error: `init` applies to derived nodes and async source nodes; a keyed source node starts with its value
+error: `init` applies to nodes and outputs that may be pending; this one has its value when it is created
   --> tests/compile_errors/keys/key_and_init_on_called_source.rs:12:40
    |
 12 |     let _ = node!(make(), { key: 1u32, init: 0 });

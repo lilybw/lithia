@@ -6,8 +6,9 @@
 
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU32, Ordering};
+use std::time::Duration;
 
-use lithia::{DerivedHandle, SourceHandle, State, node};
+use lithia::{Changes, DerivedHandle, Ref, SourceHandle, State, node};
 use tokio::sync::Notify;
 
 /// `value` once `gate` lets it through; its future owns what it uses.
@@ -152,7 +153,7 @@ async fn a_body_in_parentheses_keeps_its_future_as_the_value() {
 }
 
 #[lithia::test]
-async fn an_output_of_a_body_whose_value_is_a_future_stays_pending_when_emitted_its_init() {
+async fn an_output_of_a_body_whose_value_is_a_future_is_ready_once_emitted_even_its_init() {
     let n: SourceHandle<u32> = node!(0);
     let split = node!(|n| (low) {
         emit { low: *n.get() % 10 };
@@ -160,11 +161,31 @@ async fn an_output_of_a_body_whose_value_is_a_future_stays_pending_when_emitted_
     });
     lithia::testing::settled(split.node.handle()).await;
     assert!(split.node.state().get() == State::Ready);
-    assert!(split.low.node.state().get() == State::Pending, "emitted its init only, as an async body's output is");
+    assert!(split.low.node.state().get() == State::Ready, "emitted its init, which is a value like any other");
     n.set(13);
     lithia::testing::settled(split.node.handle()).await;
     assert!(split.low.node.state().get() == State::Ready);
     assert_eq!((*split.node.get(), *split.low.get()), (1, 3));
+}
+
+/// The first value a body emits to an output on every path lands though it equals the output's `init`, but where the
+/// run awaits a value. One thread, so no body runs before the streams of changes are there.
+#[lithia::test(tokio::test(flavor = "current_thread"))]
+async fn the_first_emit_of_an_output_lands_equal_or_not_only_where_the_run_awaits_nothing() {
+    let n: SourceHandle<u32> = node!(0);
+    let plain = node!(|n| (low) { emit { low: *n.get() % 10 }; });
+    let awaiting = node!(|n| (low) {
+        emit { low: *n.get() % 10 };
+        std::future::ready(*n.get() / 10)
+    });
+    let (mut landed, mut compared): (Changes<u32>, Changes<u32>) = (plain.low.changes(), awaiting.low.changes());
+    assert_eq!((*landed.next().await.unwrap(), *compared.next().await.unwrap()), (0, 0));
+    lithia::testing::settled(plain.node.handle()).await;
+    lithia::testing::settled(awaiting.node.handle()).await;
+    assert_eq!(*landed.next().await.unwrap(), 0, "the first emit is a change");
+    let next: Result<Option<Ref<u32>>, tokio::time::error::Elapsed> =
+        tokio::time::timeout(Duration::from_millis(30), compared.next()).await;
+    assert!(next.is_err(), "an emit equal to the value there is none");
 }
 
 #[lithia::test]

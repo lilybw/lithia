@@ -92,7 +92,7 @@ async fn a_node_emit_beside_outputs_commits_with_them() {
 #[lithia::test]
 async fn a_node_emit_changes_no_output_and_an_outputs_emit_not_the_node() {
     let n: SourceHandle<u32> = node!(1);
-    let b = node!(|n| (odd { init: 0u32 }) {
+    let b = node!(|n| (odd: u32) {
         if n.get() % 2 == 1 {
             emit { odd: *n.get() };
         } else {
@@ -139,11 +139,11 @@ async fn a_node_emit_equal_to_the_value_changes_nothing() {
     assert_eq!((*tens.get(), count(&runs)), (15, 2));
 }
 
-/// Whichever of the values an emit names has a comparator that panics, the node's own or an output's, none lands.
+/// Of the values an emit names, the node's own like an output's, those written before a comparator panics stay.
 #[lithia::test]
-async fn an_emit_whose_comparison_panics_lands_neither_the_nodes_value_nor_an_output() {
+async fn an_emit_whose_comparison_panics_leaves_what_it_wrote_before() {
     let n: SourceHandle<u32> = node!(1);
-    let at_node = node!(|n| (out: u32 { init: 0 }) {
+    let at_node = node!(|n| (out: u32) {
         emit { node: *n.get(), out: *n.get() };
     }, { init: 0, equals: |old: &u32, new: &u32| { assert!(*new != 2, "two"); old == new } });
     let at_output = node!(|n| (out: u32 { init: 0, equals: |old: &u32, new: &u32| { assert!(*new != 2, "two"); old == new } }) {
@@ -156,8 +156,8 @@ async fn an_emit_whose_comparison_panics_lands_neither_the_nodes_value_nor_an_ou
     lithia::testing::settled(&at_node).await;
     lithia::testing::settled(&at_output).await;
     assert_eq!((*at_node.node.state().get(), *at_output.node.state().get()), (State::Failed, State::Failed));
-    assert_eq!((*at_node.node.get(), *at_node.out.get()), (1, 1), "the output did not land alone");
-    assert_eq!((*at_output.node.get(), *at_output.out.get()), (1, 1), "the node's value did not land alone");
+    assert_eq!((*at_node.node.get(), *at_node.out.get()), (1, 1), "the output comes after the panic");
+    assert_eq!((*at_output.node.get(), *at_output.out.get()), (2, 1), "the node's value was written before");
 }
 
 /// Where a body waits, mid-poll, for a write from another thread to supersede its run.
@@ -261,6 +261,24 @@ async fn a_run_that_emits_nothing_leaves_the_value_and_ends_pending_and_an_error
 }
 
 #[lithia::test]
+async fn a_run_that_awaits_and_then_emits_nothing_ends_pending_and_an_error() {
+    let n: SourceHandle<u32> = node!(13);
+    let filter: DerivedHandle<u32> = node!(|n| {
+        let x: u32 = *n.get();
+        tokio::task::yield_now().await;
+        assert!(x != 13, "unlucky");
+        if x > 3 {
+            emit { node: x }
+        }
+    });
+    until(|| filter.node.state().get() == State::Failed).await;
+    n.set(2);
+    until(|| filter.node.state().get() == State::Ready).await;
+    assert!(filter.node.error().get().is_none());
+    assert_eq!(*filter.get(), 0, "its type's default until it emits");
+}
+
+#[lithia::test]
 async fn a_block_that_emits_its_node_feeds_it_until_a_write_from_outside_stops_it() {
     let (tx, mut rx): (mpsc::UnboundedSender<u32>, mpsc::UnboundedReceiver<u32>) = mpsc::unbounded_channel();
     let feed: SourceHandle<u32> = node!(async move {
@@ -308,7 +326,7 @@ async fn a_write_from_outside_stops_a_feed_that_has_outputs() {
     assert_eq!((*feed.node.get(), *feed.last.get(), *feed.never.get()), (100, 50, 0));
     let states: (State, State, State) =
         (*feed.node.state().get(), *feed.last.node.state().get(), *feed.never.node.state().get());
-    assert_eq!(states, (State::Ready, State::Ready, State::Pending), "an output never emitted stays pending");
+    assert_eq!(states, (State::Ready, State::Ready, State::Ready), "nothing feeds an output never emitted any more");
 }
 
 /// A write to the own value of a feed with outputs stops its block from inside the block too: what it emits after that
@@ -337,7 +355,7 @@ async fn a_feed_with_outputs_that_writes_its_own_node_stops_itself() {
 }
 
 /// A write to the own value of a feed with outputs before its block has started leaves the block never to start: its
-/// outputs keep their `init`, pending until one is written (spec §3.7 rules 4 and 5, §8).
+/// outputs keep their `init`, `Ready` as nothing feeds them any more (spec §3.7 rules 4 and 5, §8).
 #[lithia::test(tokio::test(flavor = "current_thread"))]
 async fn a_write_before_the_block_of_a_feed_with_outputs_starts_leaves_it_unstarted() {
     let started: Arc<AtomicU32> = Arc::default();
@@ -349,7 +367,7 @@ async fn a_write_before_the_block_of_a_feed_with_outputs_starts_leaves_it_unstar
     lithia::flush().await;
     lithia::testing::settled(&feed).await;
     assert_eq!((*feed.node.get(), *feed.last.get(), count(&started)), (5, 7, 0));
-    assert_eq!((*feed.node.state().get(), *feed.last.node.state().get()), (State::Ready, State::Pending));
+    assert_eq!((*feed.node.state().get(), *feed.last.node.state().get()), (State::Ready, State::Ready));
     feed.last.set(8);
     lithia::flush().await;
     assert_eq!((*feed.last.get(), *feed.last.node.state().get()), (8, State::Ready));
@@ -614,8 +632,9 @@ async fn a_nodes_type_comes_from_its_emits_its_returned_value_or_a_written_type(
         4u8,
     )
     .await;
-    // An annotation fixes a type the body leaves open.
+    // An emit's value says its type, as whether it is awaited goes by it; one emitted after it may leave it open.
     let open: DerivedHandle<u64> = node!(|n| {
+        emit { node: u64::from(*n.get()) - 1 };
         emit { node: (*n.get()).into() };
     });
     settles(&open, 7u64).await;
@@ -668,12 +687,12 @@ async fn a_type_the_emits_leave_open_is_never_fixed_by_a_body_that_returns_nothi
     let n: SourceHandle<u32> = node!(7);
     // Only the type of `log(1)` says the body returns nothing; the annotation fixes the node's.
     let wide: DerivedHandle<u64> = node!(|n| {
-        emit { node: (*n.get()).into() };
+        emit { node: u64::from(*n.get()) };
         log(1)
     });
     settles(&wide, 7u64).await;
     let awaited: DerivedHandle<u64> = node!(|n| {
-        emit { node: (*n.get()).into() };
+        emit { node: u64::from(*n.get()) };
         logged(1).await
     });
     settles(&awaited, 7u64).await;

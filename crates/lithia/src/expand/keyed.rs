@@ -10,16 +10,18 @@ use std::sync::Arc;
 use crate::access::sub_nodes::SubNode;
 use crate::api::handle::Identified;
 use crate::api::handle::{DerivedHandle, NodeHandle, SourceHandle};
-use crate::api::options::{Options, Policies};
+use crate::api::options::{Equals, Options, Policies};
 use crate::engine::graph::ids::NodeId;
 use crate::engine::graph::keyed::{
     CapturedComparisonInputs, DynKey, Edges, Key, KeyDetector, KeyedChangeDetector, StoredInput, edges_of,
 };
-use crate::engine::graph::node::{NodeRef, TypedNodeRef};
+use crate::engine::graph::node::{AnyNode, NodeRef, TypedNodeRef};
+use crate::engine::graph::outputs::{OutputShape, typed_cell};
 use crate::engine::graph::parts::{Edge, KeyAndCapturedInputs};
 use crate::engine::graph::place::ValueLocation;
 use crate::engine::protocol::reclaim::{mark_decided, reclaim};
 use crate::expand::options::PickDefaultComparator;
+use crate::expand::outputs::OutputIndex;
 use crate::{NodeValue, Site};
 
 /// A value `node!`'s `key` option accepts.
@@ -194,6 +196,18 @@ impl<K: NodeValue> Reclaimed<K> {
         SourceHandle::outside(&ValueLocation::Node(self.0.clone()))
     }
 
+    /// Gives the reclaimed node's output `out` the comparator the creation brings for it.
+    pub fn output_equals<T: NodeValue>(
+        &self,
+        out: OutputIndex<T>,
+        equals: impl Fn(&T, &T) -> bool + Send + Sync + 'static,
+    ) {
+        let Some(index) = out.index() else { unreachable!("lithia: a node's own comparator given as an output's") };
+        let node: &dyn AnyNode = self.0.as_node();
+        typed_cell::<T>(node.outputs(), index)
+            .adopt_comparator(Some(Equals::shared(equals)), node.identity().runtime());
+    }
+
     fn adopt(&self, options: Options<K>) {
         if let Some(old) = self.0.adopt_equals(options.equals) {
             old.release(self.0.as_node().identity().runtime());
@@ -253,10 +267,11 @@ fn reclaim_or_create<K: NodeValue>(
     key: &KeyLookupArg<'_>,
     by_value: bool,
     shape: &Policies,
+    outputs: &[OutputShape],
     edges: &[Edge],
     probes: &[&dyn KeyedChangeDetector],
 ) -> KeyedLookupOutcome<K> {
-    let Some(node) = reclaim(key.0, TypeId::of::<K>(), shape, edges) else {
+    let Some(node) = reclaim(key.0, TypeId::of::<K>(), shape, outputs, edges) else {
         return KeyedLookupOutcome::CreateFresh;
     };
     let node: TypedNodeRef<K> = typed(node);
@@ -281,23 +296,25 @@ fn reclaim_or_create<K: NodeValue>(
 pub fn reclaim_derived<K: NodeValue>(
     key: &KeyLookupArg<'_>,
     shape: &Policies,
+    outputs: &[OutputShape],
     deps: &[NodeHandle],
     probes: &[&dyn KeyedChangeDetector],
     reads: Option<&[Vec<SubNode>]>,
 ) -> KeyedLookupOutcome<K> {
     // What the dependencies read of each parent, or what a crate's layer names (spec §7.6, Access).
     let edges: Edges = edges_of(deps, reads);
-    reclaim_or_create(key, false, shape, &edges, probes)
+    reclaim_or_create(key, false, shape, outputs, &edges, probes)
 }
 
-/// Looks up a keyed async source block; `probes` are its captures. Called by `node!`.
+/// Looks up a keyed source node with a block, async or one that emits; `probes` are its captures. Called by `node!`.
 #[doc(hidden)]
-pub fn reclaim_source_async<K: NodeValue>(
+pub fn reclaim_source_block<K: NodeValue>(
     key: &KeyLookupArg<'_>,
     shape: &Policies,
+    outputs: &[OutputShape],
     probes: &[&dyn KeyedChangeDetector],
 ) -> KeyedLookupOutcome<K> {
-    reclaim_or_create(key, false, shape, &[], probes)
+    reclaim_or_create(key, false, shape, outputs, &[], probes)
 }
 
 /// Looks up a keyed source node; `probe` is its new value. Called by `node!`.
@@ -307,5 +324,5 @@ pub fn reclaim_source<K: NodeValue>(
     shape: &Policies,
     probe: &dyn KeyedChangeDetector,
 ) -> KeyedLookupOutcome<K> {
-    reclaim_or_create(key, true, shape, &[], &[probe])
+    reclaim_or_create(key, true, shape, &[], &[], &[probe])
 }

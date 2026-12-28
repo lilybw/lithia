@@ -11,25 +11,35 @@
         ""
     } , "NodeL1C1" , :: core :: concat ! (:: core :: module_path ! () , "" , "@L1C1" ) , & __LITHIA_HELD , ) ;
     let __lithia_out_node = :: lithia :: __private :: OutputIndex :: node () ;
-    let __lithia_host = {
-        let __lithia_body = || {
-            let __lithia_run = :: lithia :: __private :: run_of_this_body () ;
-            if c {
+    let __lithia_awaits_0 = :: lithia :: __private :: EmitAwaits :: open () ;
+    let __lithia_body = || {
+        let __lithia_run = :: lithia :: __private :: run_of_this_body () ;
+        if c {
+            {
                 {
-                    :: lithia :: __private :: emit (__lithia_run , [:: lithia :: __private :: emitted (__lithia_out_node , 1u32 ) ] ) ;
+                    let __lithia_value = :: lithia :: __private :: EmitsValue . __lithia_value (__lithia_out_node , 1u32 ) ;
+                    __lithia_awaits_0 . __lithia_said_by (& __lithia_value ) ;
+                    :: lithia :: __private :: emit_value (__lithia_run , __lithia_value ) ;
                 }
             }
-        } ;
-        let __lithia_end = :: lithia :: __private :: EndsWithNothing ;
-        let __lithia_start = __lithia_end . __lithia_start (__lithia_out_node ) ;
-        :: lithia :: __private :: source_host_emitting (& __LITHIA_SITE , __lithia_start , __lithia_out_node , (__lithia_body , __lithia_end ) , :: lithia :: __private :: Options :: new (:: lithia :: __private :: Policies :: new () ) , | __lithia_p : :: lithia :: __private :: DefaultComparator < _ > | {
-            # [allow (unused_imports ) ] use :: lithia :: __private :: {
-                ImplicitViaEq as _ , ImplicitViaNone as _
-            } ;
-            (&& __lithia_p ) . __lithia_implicit ()
-        } , || -> :: std :: vec :: Vec < :: lithia :: __private :: OutputDecl > {
-            :: std :: vec ! []
-        } , )
+        }
     } ;
-    __lithia_host
+    let __lithia_returned = {
+        # [allow (unused_imports ) ] use :: lithia :: __private :: {
+            ReturnedViaAwait as _ , ReturnedViaSameType as _ , ReturnedViaValue as _
+        } ;
+        (&& & :: lithia :: __private :: ReturnedCandidate (& __lithia_body , :: lithia :: __private :: TypeStillOpen ) ) . __lithia_returned_kind ()
+    } ;
+    let __lithia_chroma = :: lithia :: __private :: chroma_of ((__lithia_awaits_0 , __lithia_returned ) ) ;
+    let __lithia_end = :: lithia :: __private :: EndsWithNothing ;
+    let __lithia_start = :: lithia :: __private :: chroma_of ((__lithia_awaits_0 , __lithia_returned ) ) . __lithia_start (__lithia_out_node , || __lithia_end . __lithia_start (__lithia_out_node ) ) ;
+    let __lithia_made = __lithia_chroma . __lithia_source_block :: < false , _ , _ > (& __LITHIA_SITE , __lithia_start , __lithia_returned . __lithia_ending_once (__lithia_body , __lithia_end , __lithia_out_node ) , :: lithia :: __private :: Options :: new (:: lithia :: __private :: Policies :: new () ) , | __lithia_p : :: lithia :: __private :: DefaultComparator < _ > | {
+        # [allow (unused_imports ) ] use :: lithia :: __private :: {
+            ImplicitViaEq as _ , ImplicitViaNone as _
+        } ;
+        (&& __lithia_p ) . __lithia_implicit ()
+    } , || -> :: std :: vec :: Vec < :: lithia :: __private :: OutputDecl > {
+        :: std :: vec ! []
+    } , ) ;
+    __lithia_made
 }

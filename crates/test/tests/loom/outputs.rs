@@ -48,7 +48,7 @@ fn racing_writes_to_two_outputs_run_each_reader_once() {
         let scope: ModelScope = ModelScope::new();
         let runs: Arc<(AtomicUsize, AtomicUsize)> = Default::default();
         let (s, first, second): (_, DerivedHandle<i32>, DerivedHandle<i32>) = scope.batch(|| {
-            let s = node!((x { init: 0i32 }, y { init: 0i32 }) { emit { x: 0, y: 0 } });
+            let s = node!((x: i32, y: i32) { emit { x: 0, y: 0 } });
             let counts: Arc<(AtomicUsize, AtomicUsize)> = runs.clone();
             let first: DerivedHandle<i32> = node!(|s.x| {
                 counts.0.fetch_add(1, Ordering::SeqCst);
@@ -92,7 +92,7 @@ fn a_write_to_an_output_races_its_feeds_emits() {
         let ended: Arc<AtomicBool> = Arc::new(AtomicBool::new(false));
         let (x, reader): (SourceHandle<i32>, DerivedHandle<i32>) = scope.batch(|| {
             let ends: Arc<AtomicBool> = ended.clone();
-            let fed = node!((x { init: 0i32 }) async move {
+            let fed = node!((x: i32) async move {
                 emit { x: 1 };
                 SuspendOnce(false).await;
                 emit { x: 2 };
@@ -169,7 +169,7 @@ fn a_write_to_an_output_read_as_it_lands_reaches_the_end_of_the_chain() {
         // Set until the first runs are done, so they do not wait.
         let started: Arc<AtomicBool> = Arc::new(AtomicBool::new(true));
         let (x, d): (SourceHandle<i32>, DerivedHandle<i32>) = scope.batch(|| {
-            let s = node!((x { init: 0i32 }) { emit { x: 0 } });
+            let s = node!((x: i32) { emit { x: 0 } });
             let started: Arc<AtomicBool> = started.clone();
             let c: DerivedHandle<i32> = node!(|s.x| {
                 // The run for `x = 1`, the first since the mark was cleared, waits to read `x = 2`.
@@ -201,5 +201,134 @@ fn a_write_to_an_output_read_as_it_lands_reaches_the_end_of_the_chain() {
         scope.flush_batch(|| x.set(1));
         other.join().unwrap();
         assert_eq!(*d.get(), 5);
+    });
+}
+
+/// An output is disposed as its body emits to it and to another: the ghost takes no emit from then on, and the
+/// reader of both settles on the other's value (spec §3.7, §10.4).
+#[test]
+fn an_output_is_disposed_as_its_body_emits() {
+    check(|| {
+        let scope: ModelScope = ModelScope::new();
+        let (n, host, reader) = scope.batch(|| {
+            let n: SourceHandle<u32> = node!(1);
+            let host = node!(|n| (x: u32 { disposed: lithia::disposed::MASK }, y: u32) {
+                emit { x: *n.get() };
+                emit { y: *n.get() };
+            });
+            let reader: DerivedHandle<(u32, u32)> = node!(|host.x, host.y| (*host.x.get(), *host.y.get()));
+            (n, host, reader)
+        });
+        scope.flush();
+        scope.batch(|| n.set(2));
+        let emits: loom::thread::JoinHandle<()> = worker(1);
+        scope.batch(|| lithia::dispose(&host.x));
+        // A ghost under `MASK` shows what it held as it was disposed, so an emit that lands later shows.
+        let held: u32 = *host.x.get();
+        emits.join().unwrap();
+        while model::run_one() {}
+        scope.flush();
+        assert_eq!(*host.x.get(), held, "an emit landed in a ghost");
+        assert_eq!((*host.y.get(), *reader.get()), (2, (held, 2)));
+        assert!(model::quiet(&reader) && reader.node.state().get() == State::Ready);
+    });
+}
+
+/// A node that depends on one output, or on two, is created as the first is disposed: with nothing else it ends a ghost;
+/// with the other it lives, supported through that edge alone, and goes with its host-node (spec §10.1, §10.4).
+#[test]
+fn a_creation_races_the_disposal_of_an_output_it_depends_on() {
+    for with_another in [false, true] {
+        check(move || {
+            let scope: ModelScope = ModelScope::new();
+            let host = scope.batch(|| node!((x: u32, y: u32) {}));
+            let (x, y): (SourceHandle<u32>, SourceHandle<u32>) = (host.x.clone(), host.y.clone());
+            let creator: loom::thread::JoinHandle<ModelScope> = loom::thread::spawn(move || {
+                let there: ModelScope = ModelScope::new();
+                there.batch(|| {
+                    let _: DerivedHandle<u32> = if with_another { node!(|x, y| *y.get()) } else { node!(|x| *x.get()) };
+                });
+                drop((x, y));
+                there
+            });
+            scope.batch(|| lithia::dispose(&host.x));
+            let there: ModelScope = creator.join().unwrap();
+            scope.flush();
+            there.flush();
+            while model::run_one() {}
+            assert_eq!(there.live(), usize::from(with_another), "held by its edge to the output that is left");
+            drop(host);
+            scope.flush();
+            there.flush();
+            assert_eq!((scope.live(), there.live()), (0, 0), "an edge to the disposed output still supports it");
+        });
+    }
+}
+
+/// The last outside handle of a scoped output drops as a body that captured it makes a memo on it: whichever came
+/// first, support doesn't reach the memo, so it holds no effect that depends on it (spec §10.2).
+#[test]
+fn a_scoped_output_is_let_go_of_as_a_body_makes_a_memo_on_it() {
+    check(|| {
+        let scope: ModelScope = ModelScope::new();
+        let (x, y): (SourceHandle<u32>, SourceHandle<u32>) = scope.batch(|| {
+            let host = node!((x: u32, y: u32) {});
+            (host.x.clone(), host.y.clone())
+        });
+        x.node.scope();
+        let slot: Arc<loom::sync::Mutex<Option<DerivedHandle<u32>>>> = Arc::new(loom::sync::Mutex::new(None));
+        let made: Arc<loom::sync::Mutex<Option<DerivedHandle<u32>>>> = slot.clone();
+        let maker: DerivedHandle<()> = scope.batch(|| {
+            let x: SourceHandle<u32> = x.clone();
+            node!(|y| {
+                let _ = y.get();
+                *made.lock().unwrap() = Some(node!(|x| *x.get()));
+            })
+        });
+        let runs: loom::thread::JoinHandle<()> = worker(1);
+        drop(x);
+        runs.join().unwrap();
+        while model::run_one() {}
+        let memo: DerivedHandle<u32> = slot.lock().unwrap().take().expect("made by the body's run");
+        scope.batch(|| {
+            let _: DerivedHandle<u32> = node!(|memo| *memo.get());
+        });
+        drop(memo);
+        while model::run_one() {}
+        scope.flush();
+        assert_eq!(scope.live(), 3, "the effect outlived the handles of the scoped output its memo depends on");
+        drop(maker);
+    });
+}
+
+/// A body scopes an output it captured as the last outside handle of that output drops: what depends on it stops,
+/// whichever came first (spec §10.2).
+#[test]
+fn an_output_is_scoped_as_its_last_handle_drops() {
+    check(|| {
+        let scope: ModelScope = ModelScope::new();
+        let (x, y): (SourceHandle<u32>, SourceHandle<u32>) = scope.batch(|| {
+            let host = node!((x: u32, y: u32) {});
+            (host.x.clone(), host.y.clone())
+        });
+        scope.batch(|| {
+            let _: DerivedHandle<u32> = node!(|x| *x.get());
+        });
+        scope.flush();
+        while model::run_one() {}
+        let scopes: DerivedHandle<()> = scope.batch(|| {
+            let x: SourceHandle<u32> = x.clone();
+            node!(|y| {
+                let _ = y.get();
+                x.node.scope();
+            })
+        });
+        let runs: loom::thread::JoinHandle<()> = worker(1);
+        drop(x);
+        runs.join().unwrap();
+        while model::run_one() {}
+        scope.flush();
+        assert_eq!(scope.live(), 2, "the reader outlived the handles of the scoped output it depends on");
+        drop(scopes);
     });
 }

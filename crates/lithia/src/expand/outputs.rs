@@ -4,15 +4,15 @@
 //! Outputs as `node!` declares and emits them, before and after their host-node is made, and the emits of a node's own
 //! value, its output `node` (spec §3.6, §3.7).
 
+use std::any::TypeId;
 use std::marker::PhantomData;
 use std::sync::Arc;
 
-use crate::NodeValue;
 use crate::access::sub_nodes::SubNode;
-use crate::api::options::Options;
-use crate::engine::graph::outputs::{AnyOutput, AnyValue, Emit, OutputCell, OutputCells};
-use crate::engine::run::emit::RunOfBody;
+use crate::api::options::{Options, Policies};
+use crate::engine::graph::outputs::{AnyOutput, AnyValue, OutputCell, OutputCells, OutputShape};
 use crate::expand::options::PickDefaultComparator;
+use crate::{NodeValue, Site};
 
 /// What a body emits: an output of its node, by its index among the outputs, or its node's own value; `T` is the
 /// value's type. `let out: OutputIndex<u32> = OutputIndex::new(0);`
@@ -41,6 +41,13 @@ impl<T> OutputIndex<T> {
     }
 }
 
+impl<T: NodeValue> OutputIndex<T> {
+    /// What a keyed creation compares of the output, whose options `policies` hold (spec §10.1, Keyed nodes).
+    pub fn __lithia_shape(self, policies: Policies) -> OutputShape {
+        OutputShape { value_type: TypeId::of::<T>(), disposed: policies.disposed }
+    }
+}
+
 impl<T> Clone for OutputIndex<T> {
     fn clone(&self) -> OutputIndex<T> {
         *self
@@ -53,19 +60,21 @@ impl<T> Copy for OutputIndex<T> {}
 #[doc(hidden)]
 pub struct OutputDecl(pub(crate) Arc<dyn AnyOutput>, pub(crate) u32);
 
-/// Declares the output `out`: its first value `init`, none where its body's creation run emits
-/// it; `never_pending` where every run emits it; its comparator from `options` (spec §3.7).
+/// Declares the output `out`, whose site is `site`: its first value `init`, none where its body's creation run emits
+/// it; `always_emitted` where every run emits it; its comparator and its `disposed` option from `options` (spec §3.7).
 #[doc(hidden)]
 pub fn output_decl<T: NodeValue>(
+    site: &'static Site,
     out: OutputIndex<T>,
     init: Option<T>,
-    never_pending: bool,
+    always_emitted: bool,
     options: Options<T>,
     default_comparator: PickDefaultComparator<T>,
 ) -> OutputDecl {
     let Some(index) = out.index() else { unreachable!("lithia: a node's own value declared as an output") };
     let options: Options<T> = options.or_implicit(default_comparator);
-    let cell: OutputCell<T> = OutputCell::new(index, init, never_pending, options.equals);
+    let cell: OutputCell<T> =
+        OutputCell::new(index, site, init, always_emitted, options.equals, options.shape.disposed);
     OutputDecl(Arc::new(cell), index)
 }
 
@@ -80,30 +89,14 @@ pub(crate) fn outputs_of(decls: Vec<OutputDecl>) -> OutputCells {
     decls.into_iter().map(|decl: OutputDecl| decl.0).collect()
 }
 
-/// One new value in an `emit { … }`, before it commits with the others it names; no index for the node's own.
+/// One new value of an `emit { … }`, before it is written; no index for the node's own.
 #[doc(hidden)]
-pub struct Emitted(Option<u32>, AnyValue);
+pub struct Emitted(pub(crate) Option<u32>, pub(crate) AnyValue);
 
 /// `value` for `out`, as `emit { … }` names it. `let e: Emitted = emitted(OutputIndex::<u32>::new(0), 3);`
 #[doc(hidden)]
 pub fn emitted<T: NodeValue>(out: OutputIndex<T>, value: T) -> Emitted {
     Emitted(out.index(), Arc::new(value))
-}
-
-/// Commits one `emit { … }`, the values it names together, to the node of the run `written_in`, whose body it is written
-/// in: a write, visible at once (spec §3.6, §3.7 rule 2, §6.1). `emit(run, [emitted(OutputIndex::<u32>::new(0), 3)]);`
-#[doc(hidden)]
-#[track_caller]
-pub fn emit<const N: usize>(written_in: RunOfBody, emits: [Emitted; N]) {
-    let mut own: Option<AnyValue> = None;
-    let mut outputs: Vec<Emit> = Vec::with_capacity(N);
-    for Emitted(index, value) in emits {
-        match index {
-            Some(index) => outputs.push(Emit { index, value }),
-            None => own = Some(value),
-        }
-    }
-    crate::engine::run::emit::emit(written_in, own, outputs);
 }
 
 #[cfg(test)]

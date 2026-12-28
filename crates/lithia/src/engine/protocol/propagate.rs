@@ -18,7 +18,7 @@ use crate::engine::graph::scheduling::run_slot::{RunSlot, ServedPropagationWindo
 use crate::engine::graph::scheduling::{RunSchedule, SchedulingLockGuard, SchedulingState};
 use crate::engine::graph::sets::WriterSet;
 use crate::engine::graph::sub_nodes::{SubNodesChanged, change_for};
-use crate::engine::graph::visible_state::phase;
+use crate::engine::graph::visible_state::{VisibleState, phase};
 use crate::engine::protocol::after_unlock::{AfterUnlock, Release, drain, wake_gated};
 use crate::engine::sync::MutexGuard;
 use crate::{Failure, Site, State};
@@ -258,21 +258,25 @@ pub(super) fn parent_failures(node: &NodeRef, resilience: Resilience) -> Option<
     let parents: MutexGuard<'_, Option<Parents>> = node.lock_parents()?;
     let list: &Parents = parents.as_ref()?;
     let mut causes: Causes = Vec::new();
-    for parent in list {
-        match parent.visible_state().state() {
+    // Each node it reads is a parent, an output as any other (spec §3.7 rule 7).
+    let mut read: smallvec::SmallVec<[(NodeId, Option<u32>); 4]> =
+        node.edges().iter().map(|edge: &Edge| (edge.parent, edge.sub_node.output())).collect();
+    read.sort_unstable();
+    read.dedup();
+    let of = |id: NodeId| list.iter().find(|parent: &&NodeRef| parent.identity().id == id);
+    for (parent, output) in read.iter().filter_map(|(id, output): &(NodeId, Option<u32>)| Some((of(*id)?, *output))) {
+        let visible: &VisibleState = parent.visible_state_of(output);
+        match visible.state() {
             // Stabilized only under `disposed: FAIL`. The failure it contributes already is kept, so a failure that
             // holds again is the same one.
-            State::Ghost => causes.push(disposed(node.as_node(), parent.identity().site)),
+            State::Ghost => causes.push(disposed(node.as_node(), parent.site_of(output))),
             State::Failed => causes.push(
-                parent
-                    .visible_state()
-                    .stabilized_error()
-                    .unwrap_or_else(|| Arc::new(Failure::new("failed", *parent.identity().site))),
+                visible.stabilized_error().unwrap_or_else(|| Arc::new(Failure::new("failed", *parent.site_of(output)))),
             ),
             _ => {}
         }
     }
-    let holds: bool = !causes.is_empty() && (!all || causes.len() == list.len());
+    let holds: bool = !causes.is_empty() && (!all || causes.len() == read.len());
     holds.then_some(causes)
 }
 
@@ -322,29 +326,33 @@ pub(super) fn whole_propagation_windows_wait(node: &dyn AnyNode, sched: &Schedul
 /// Fails a node whose resilience gave way to its parents' failures (spec §9.2). A failure that holds again with the
 /// same causes is the same failure: the node keeps it, so its error's readers do not rerun and it is logged once.
 pub(super) fn fail_by_parents(node: &dyn AnyNode, sched: &mut SchedulingState, causes: Causes, work: &mut AfterUnlock) {
-    // A node its own panic had failed keeps no last run, as its value is not of its inputs: recovery reruns it (spec §9.2).
-    if !sched.failed_by_parents && node.visible_state().phase() & phase::FAILED != 0 {
-        sched.body_run_state().ran_at = Stamp::NONE;
-    }
     // Its ready entries settle without a run, a cut rerun's among them: what that rerun was to leave alone is no later
     // run's (spec §7.4).
     if let Some(creations) = sched.creations.as_deref_mut() {
         work.cut_rerun_windows.append(&mut creations.cut_rerun_windows);
     }
-    let same = |error: Arc<Failure>| -> bool {
+    let same = |error: &Arc<Failure>| -> bool {
         error.causes.len() == causes.len()
             && error.causes.iter().zip(&causes).all(|(was, is): (&Arc<Failure>, &Arc<Failure>)| Arc::ptr_eq(was, is))
     };
-    if sched.failed_by_parents
-        && node.visible_state().phase() & phase::FAILED != 0
-        && node.visible_state().error().is_some_and(same)
-    {
+    let holding: Option<Arc<Failure>> = node.visible_state().error().filter(|error: &Arc<Failure>| {
+        sched.failed_by_parents && node.visible_state().phase() & phase::FAILED != 0 && same(error)
+    });
+    // A run under way may have emitted an output, or handed it a load, since: it fails with the rest.
+    if holding.is_some() && node.every_visible_state().all(VisibleState::is_failed_for_good) {
         return;
     }
-    let parent: String = causes.first().map(|cause: &Arc<Failure>| cause.message.clone()).unwrap_or_default();
-    node.visible_state().fail(Failure { causes, ..Failure::new("parent failed", *node.identity().site) });
+    let failure: Arc<Failure> = holding.unwrap_or_else(|| {
+        let parent: String = causes.first().map(|cause: &Arc<Failure>| cause.message.clone()).unwrap_or_default();
+        work.diags.push(DiagnosticAfterUnlock::ParentsFailed { site: node.identity().site, parent });
+        Arc::new(Failure { causes, ..Failure::new("parent failed", *node.identity().site) })
+    });
+    // It keeps no last run whose values never came, or that its own panic or a load's failed: recovery reruns it. While
+    // its parents fail it already, that was decided.
+    if !node.parents_failed(&failure, &mut work.dropped_loads) && !sched.failed_by_parents {
+        sched.body_run_state().ran_at = Stamp::NONE;
+    }
     sched.failed_by_parents = true;
-    work.diags.push(DiagnosticAfterUnlock::ParentsFailed { site: node.identity().site, parent });
 }
 
 /// Decides what a ready entry does: run, wait for the run in flight, or settle (spec §7.2). True if
@@ -413,7 +421,7 @@ pub(super) fn decide(
             if !sched.body_run_state().ran_at.is_some() || parents_changed_since(node, sched.body_run_state().ran_at) {
                 force = true;
             } else {
-                node.visible_state().succeed(phase::FAILED);
+                node.parents_recovered();
                 sched.failed_by_parents = false;
             }
         }
@@ -500,8 +508,8 @@ fn queue_whole(node: &NodeRef, sched: &mut SchedulingState, work: &mut AfterUnlo
     }
 }
 
-/// Hands an entry over to the run in flight, or to the handover a superseded run left, if that has not released yet:
-/// it is released with the first item of that run or its successor, or when that run ends (spec §7.2). True if it did.
+/// Hands an entry over to what releases it with its own item or end, and returns whether any does: the run in flight or
+/// the handover of a superseded one, or once that has released, the first polls due of its loads (spec §7.2).
 pub(super) fn join_run(
     node: &NodeRef,
     sched: &mut SchedulingState,
@@ -522,10 +530,8 @@ pub(super) fn join_run(
     let OpenEntry { window, writers, children_counted, .. } = entry;
     let record: ServedPropagationWindow =
         ServedPropagationWindow { window, writers, tokens: 1, released: false, carry, children_counted };
-    let runs: &mut RunSchedule = sched.body_run_state();
-    match runs.run_in_flight.as_mut() {
-        Some(slot) => merge_served(&mut slot.served, record),
-        None => merge_served(&mut runs.handover, record),
+    if let Some(owing) = sched.body_run_state().owing_a_release(record.window.id) {
+        merge_served(owing, record);
     }
     queue_whole(node, sched, work);
     true
@@ -563,6 +569,7 @@ pub(super) fn settle(node: &NodeRef, sched: &mut SchedulingState, window: Propag
         }
         None => {
             // A node stabilizes a changed state or error with the release (spec §7.6, State and error stamps).
+            let before: Stamp = crate::engine::graph::ids::now();
             let stabilized: Stamp = node.stabilize();
             work.stabilized(node.as_node(), stabilized);
             work.release(Release {
@@ -570,7 +577,7 @@ pub(super) fn settle(node: &NodeRef, sched: &mut SchedulingState, window: Propag
                 from: node.clone(),
                 readers: sched.readers(&SubNodesChanged::Every),
                 window: entry.window.id,
-                since: brought_since(entry.carry, stabilized),
+                since: brought_since(entry.carry, before),
                 carry: entry.carry.max(stabilized),
                 writers: entry.writers,
                 origin: entry.origin,
@@ -754,7 +761,9 @@ mod tests {
     use crate::engine::run::control::RunControl;
     use crate::expand::capture::Captured;
     use crate::expand::create::{derived, node_handle_of};
+    use crate::expand::hosts::source_host;
     use crate::expand::options::DefaultComparator;
+    use crate::expand::outputs::{OutputDecl, OutputIndex, output_decl};
 
     fn cause(message: &str) -> Arc<Failure> {
         Arc::new(Failure::new(message, SITE))
@@ -797,6 +806,27 @@ mod tests {
         assert_eq!(fail(erased.as_node(), &mut sched, &[&b]), 1);
         assert!(sched.failed_by_parents);
         drop(node);
+    }
+
+    #[test]
+    fn an_output_a_run_emits_as_its_node_is_failed_fails_with_it_once_the_failure_holds_again() {
+        let out: OutputIndex<u32> = OutputIndex::new(0);
+        let own: Options<u32> = Options::new(Policies::new());
+        let declared: OutputDecl = output_decl(&SITE, out, Some(0), false, own, |_: DefaultComparator<u32>| None);
+        let host: SourceHandle<u32> = source_host(&SITE, 0, Options::new(Policies::new()), vec![declared]);
+        let erased: NodeRef = host.node.erased();
+        let output: &VisibleState = erased.visible_state_of(Some(0));
+        let mut sched: Box<SchedulingState> = SchedulingState::with_run_state();
+        let a: Arc<Failure> = cause("a");
+        assert_eq!(fail(erased.as_node(), &mut sched, &[&a]), 1);
+        let first: Arc<Failure> = erased.visible_state().error().expect("failed");
+        // An emit that landed between the failure and the end of its run.
+        assert!(output.value_is_there().is_empty());
+        assert_eq!(output.phase() & phase::FAILED, 0);
+        assert_eq!(fail(erased.as_node(), &mut sched, &[&a]), 0, "the same failure, logged once");
+        assert!(Arc::ptr_eq(&first, &output.error().expect("the output failed too")));
+        assert!(Arc::ptr_eq(&first, &erased.visible_state().error().expect("kept")));
+        drop(host);
     }
 
     #[test]
@@ -881,14 +911,12 @@ mod tests {
         assert_eq!(
             run(&whole, &|s: &mut SchedulingState| {
                 ready(s);
-                s.body_run_state().run_in_flight = Some(RunSlot {
-                    id: RunId::NONE,
-                    control: Arc::new(RunControl::new(Arc::downgrade(&whole), None, Scope::new())),
-                    served: ServedList::new(),
-                    restart: false,
-                    protected: false,
-                    waiting_input: Vec::new(),
-                });
+                s.body_run_state().run_in_flight = Some(RunSlot::new(
+                    RunId::NONE,
+                    Arc::new(RunControl::new(Arc::downgrade(&whole), None, Scope::new())),
+                    ServedList::new(),
+                    false,
+                ));
             }),
             (0, false),
             "a run in flight"
@@ -928,14 +956,12 @@ mod tests {
     }
 
     fn a_run(node: &NodeRef) -> RunSlot {
-        RunSlot {
-            id: RunId::NONE,
-            control: Arc::new(RunControl::new(Arc::downgrade(node), None, Scope::new())),
-            served: ServedList::new(),
-            restart: false,
-            protected: false,
-            waiting_input: Vec::new(),
-        }
+        RunSlot::new(
+            RunId::NONE,
+            Arc::new(RunControl::new(Arc::downgrade(node), None, Scope::new())),
+            ServedList::new(),
+            false,
+        )
     }
 
     use crate::engine::fixtures::{reader_of, reader_with};

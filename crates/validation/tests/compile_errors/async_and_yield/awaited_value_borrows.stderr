@@ -1,0 +1,14 @@
+error[E0597]: `name` does not live long enough
+  --> tests/compile_errors/async_and_yield/awaited_value_borrows.rs:15:70
+   |
+13 |     let name: String = String::from("a");
+   |         ---- binding `name` declared here
+14 |     let _there: SourceHandle<usize> = node!({ emit { node: name.len() } });
+15 |     let _borrows: SourceHandle<usize> = node!({ emit { node: length(&name) } });
+   |                                         -----------------------------^^^^------
+   |                                         |                    |       |
+   |                                         |                    |       borrowed value does not live long enough
+   |                                         |                    argument requires that `name` is borrowed for `'static`
+   |                                         value captured here
+16 | }
+   | - `name` dropped here while still borrowed

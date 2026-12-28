@@ -4,12 +4,13 @@
 //! What a source node's value becomes: itself, the result of the function it names, or the output of
 //! its future (spec §3.1). The value's type decides, through the layered probes below.
 
-use std::future::Future;
+use std::future::{Future, IntoFuture};
 use std::marker::PhantomData;
 use std::pin::Pin;
 
 use crate::api::handle::{Readable, SourceHandle};
 use crate::api::options::Options;
+use crate::expand::awaited::ValueToAwait;
 use crate::expand::capture::Captured;
 use crate::expand::create::{source, source_async};
 use crate::expand::options::PickDefaultComparator;
@@ -73,7 +74,7 @@ pub trait SourceValueRetrieverViaCallAwait {
 impl<F, O> SourceValueRetrieverViaCallAwait for &&&BareNameCandidate<'_, F>
 where
     F: FnOnce() -> O,
-    O: Future,
+    O: ValueToAwait,
 {
 }
 
@@ -95,8 +96,8 @@ pub trait SourceValueRetrieverViaAwait {
     }
 }
 
-impl<T: Future> SourceValueRetrieverViaAwait for &BareNameCandidate<'_, T> {}
-impl<T: Future> SourceValueRetrieverViaAwait for &LiteralCandidate<'_, T> {}
+impl<T: ValueToAwait> SourceValueRetrieverViaAwait for &BareNameCandidate<'_, T> {}
+impl<T: ValueToAwait> SourceValueRetrieverViaAwait for &LiteralCandidate<'_, T> {}
 
 /// Last choice: the value itself.
 #[doc(hidden)]
@@ -141,7 +142,7 @@ pub struct GivenInit<F>(pub F);
 /// Refuses `init` where the node starts with its value.
 #[doc(hidden)]
 #[diagnostic::on_unimplemented(
-    message = "`init` applies to derived nodes and async source nodes; a source node starts with its value",
+    message = "`init` applies to nodes and outputs that may be pending; this one has its value when it is created",
     label = "this value is ready when the node is created",
     note = "an async function or a future given to `node!` makes an async source node, which takes `init`"
 )]
@@ -171,11 +172,11 @@ impl RetrieveByCallAwait {
     pub fn __lithia_make<F, O, I>(self, f: F, init: I) -> SourceStart<O::Output>
     where
         F: FnOnce() -> O,
-        O: Future + Send + 'static,
+        O: IntoFuture<IntoFuture: Send + 'static>,
         I: InitFor<O::Output>,
     {
         let start: O::Output = init.__lithia_init();
-        SourceStart::Later(start, Box::pin(f()))
+        SourceStart::Later(start, Box::pin(f().into_future()))
     }
 }
 
@@ -192,11 +193,11 @@ impl RetrieveByCall {
 impl RetrieveByAwait {
     pub fn __lithia_make<T, I>(self, future: T, init: I) -> SourceStart<T::Output>
     where
-        T: Future + Send + 'static,
+        T: IntoFuture<IntoFuture: Send + 'static>,
         I: InitFor<T::Output>,
     {
         let start: T::Output = init.__lithia_init();
-        SourceStart::Later(start, Box::pin(future))
+        SourceStart::Later(start, Box::pin(future.into_future()))
     }
 }
 

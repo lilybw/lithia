@@ -112,8 +112,23 @@ impl RunSlot {
     }
 }
 
+impl RunSlot {
+    /// A run that starts, serving `served`; `protected` if it takes over a superseded run's.
+    pub(crate) fn new(id: RunId, control: Arc<RunControl>, served: ServedList, protected: bool) -> RunSlot {
+        RunSlot { id, control, served, restart: false, protected, waiting_input: Vec::new() }
+    }
+}
+
 /// The propagation windows a run or a handover serves; mostly one, inline.
 pub(crate) type ServedList = smallvec::SmallVec<[ServedPropagationWindow; 1]>;
+
+/// The first polls of loads yet to end, and the propagation windows that wait for those alone: a run that has released
+/// took their change in, and may have handed over a load whose value is there at once (spec §3.6, §7.2).
+#[derive(Default)]
+pub(crate) struct FirstPollsDue {
+    pub(crate) count: u32,
+    pub(crate) served: ServedList,
+}
 
 /// Merges `incoming` into `list`, keeping one record per propagation window.
 #[inline(always)]
@@ -131,7 +146,7 @@ pub(crate) fn merge_served(list: &mut ServedList, incoming: ServedPropagationWin
 }
 
 impl RunSchedule {
-    /// The unreleased record a run, or the handover to the next run, holds for `window`.
+    /// The unreleased record a run, the handover to the next run or the first polls still due hold for `window`.
     pub(crate) fn owed_mut(&mut self, window: PropagationWindowId) -> Option<&mut ServedPropagationWindow> {
         if let Some(slot) = self.run_in_flight.as_mut()
             && let Some(served) =
@@ -139,14 +154,47 @@ impl RunSchedule {
         {
             return Some(served);
         }
-        self.handover.iter_mut().find(|s: &&mut ServedPropagationWindow| s.window.id == window && !s.released)
+        self.handover
+            .iter_mut()
+            .chain(self.first_polls_due.iter_mut().flat_map(|due: &mut Box<FirstPollsDue>| &mut due.served))
+            .find(|s: &&mut ServedPropagationWindow| s.window.id == window && !s.released)
     }
 
-    /// Whether a run in flight, or the handover a superseded one left, still owes a release.
+    /// Whether a run in flight, the handover a superseded one left or a load's first poll still owes a release.
     pub(crate) fn owes_a_release(&self) -> bool {
-        match self.run_in_flight.as_ref() {
-            Some(slot) => slot.owes_a_release(),
-            None => self.handover.iter().any(|served: &ServedPropagationWindow| !served.released),
+        self.first_poll_is_due()
+            || match self.run_in_flight.as_ref() {
+                Some(slot) => slot.owes_a_release(),
+                None => self.handover.iter().any(|served: &ServedPropagationWindow| !served.released),
+            }
+    }
+
+    /// Whether the first poll of a load the node awaits has yet to end.
+    pub(crate) fn first_poll_is_due(&self) -> bool {
+        self.first_polls_due.as_deref().is_some_and(|due: &FirstPollsDue| due.count > 0)
+    }
+
+    /// The records `window`, whose change a run took in, waits among for what that run gives: that run's or its
+    /// successor's until it has released, or else those of the first polls due; none once nothing is owed (spec §7.2).
+    pub(crate) fn owing_a_release(&mut self, window: PropagationWindowId) -> Option<&mut ServedList> {
+        let of_a_run: Option<&mut ServedList> = match self.run_in_flight.as_mut() {
+            Some(slot) => slot.owes_a_release().then_some(&mut slot.served),
+            None => Some(&mut self.handover).filter(|handover: &&mut ServedList| {
+                handover.iter().any(|served: &ServedPropagationWindow| !served.released)
+            }),
+        };
+        let holds_the_window = |list: &ServedList| {
+            list.iter().any(|served: &ServedPropagationWindow| served.window.id == window && !served.released)
+        };
+        // A run that has yet to release may have handed its loads over already, whose polls end after it has.
+        let of_the_first_polls: Option<&mut ServedList> = self
+            .first_polls_due
+            .as_deref_mut()
+            .filter(|due: &&mut FirstPollsDue| due.count > 0)
+            .map(|due: &mut FirstPollsDue| &mut due.served);
+        if of_the_first_polls.is_none() || of_a_run.as_deref().is_some_and(holds_the_window) {
+            return of_a_run;
         }
+        of_the_first_polls
     }
 }

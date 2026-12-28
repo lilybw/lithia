@@ -13,6 +13,7 @@ mod creation;
 mod flicker;
 mod keyed;
 mod lifetime;
+mod loads;
 mod outputs;
 mod propagation;
 mod sub_nodes;
@@ -26,15 +27,17 @@ use lithia::{DerivedHandle, SourceHandle, State, node};
 use loom::sync::Arc;
 use loom::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 
-/// Silences panics the models cause on purpose, which the run wrapper catches.
+/// Silences panics the models cause on purpose, which the run wrapper catches: loom's threads have stacks of 32 KiB, and
+/// printing a backtrace there overflows one on Windows.
 fn quiet_expected_panics() {
     static ONCE: std::sync::Once = std::sync::Once::new();
     ONCE.call_once(|| {
         let default: Box<dyn Fn(&std::panic::PanicHookInfo<'_>) + Sync + Send + 'static> = std::panic::take_hook();
         std::panic::set_hook(Box::new(move |info: &std::panic::PanicHookInfo<'_>| {
             let message: String = info.to_string();
-            let expected: bool =
-                message.contains("attempt to divide by zero") || message.contains("read of a disposed node");
+            let expected: bool = ["attempt to divide by zero", "read of a disposed node", "panics on purpose"]
+                .iter()
+                .any(|text: &&str| message.contains(text));
             if !expected {
                 default(info);
             }
@@ -74,6 +77,53 @@ fn with_worker(f: impl FnOnce()) {
     f();
     stop.store(true, Ordering::SeqCst);
     worker.join().unwrap();
+}
+
+/// Polls `polls` tasks on a thread of its own, as a worker does.
+fn worker(polls: u32) -> loom::thread::JoinHandle<()> {
+    loom::thread::spawn(move || {
+        for _ in 0..polls {
+            let _: bool = model::run_one();
+        }
+    })
+}
+
+/// Shut until it is opened, for good; what awaits it stays parked, where `WaitFor` would be polled again. `std`'s lock,
+/// as it decides nothing loom should reorder: a body polled as it opens sees it open or is woken.
+#[derive(Clone, Default)]
+struct Gate(std::sync::Arc<std::sync::Mutex<(bool, Vec<std::task::Waker>)>>);
+
+impl Gate {
+    fn open(&self) {
+        let waiting: Vec<std::task::Waker> = {
+            let mut gate: std::sync::MutexGuard<'_, (bool, Vec<std::task::Waker>)> = self.0.lock().unwrap();
+            gate.0 = true;
+            std::mem::take(&mut gate.1)
+        };
+        for waker in waiting {
+            waker.wake();
+        }
+    }
+
+    fn passed(&self) -> Passed {
+        Passed(self.clone())
+    }
+}
+
+/// Ready once its gate is open.
+struct Passed(Gate);
+
+impl std::future::Future for Passed {
+    type Output = ();
+
+    fn poll(self: std::pin::Pin<&mut Self>, cx: &mut std::task::Context<'_>) -> std::task::Poll<()> {
+        let mut gate: std::sync::MutexGuard<'_, (bool, Vec<std::task::Waker>)> = self.0.0.lock().unwrap();
+        if gate.0 {
+            return std::task::Poll::Ready(());
+        }
+        gate.1.push(cx.waker().clone());
+        std::task::Poll::Pending
+    }
 }
 
 /// Spins until `flag` is set, letting loom schedule other threads.

@@ -8,6 +8,7 @@ pub(crate) mod after_unlock;
 pub(crate) mod batch;
 pub(crate) mod defer;
 pub(crate) mod deliver;
+pub(crate) mod first_poll;
 pub(crate) mod lifecycle;
 pub(crate) mod link;
 pub(crate) mod propagate;

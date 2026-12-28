@@ -8,7 +8,10 @@ use quote::{ToTokens, format_ident, quote, quote_spanned};
 use syn::spanned::Spanned;
 use syn::{Expr, Ident};
 
+use lithia_parsing::hosted::OutputSpec;
+
 use super::derived::param_ident;
+use super::hosted::out_token;
 
 /// The `key` option: an expression, or a closure whose parameters name variables in scope.
 pub(super) enum KeyArg {
@@ -123,15 +126,20 @@ pub(super) fn detectors(names: &[Ident], uses_self: bool) -> TokenStream {
 }
 
 /// Wraps a creation in the lookup by key, which `__lithia_shape` joins: an equal reclaimed node is
-/// returned with the comparator of `same_options`, otherwise `create` runs (spec §4.7).
+/// returned with the comparators of `same_options` and `outputs`, otherwise `create` runs (spec §4.7).
 pub(super) fn lookup_or_create(
     lookup: TokenStream,
     same: TokenStream,
     same_options: &TokenStream,
+    outputs: &[OutputSpec],
     create: TokenStream,
 ) -> TokenStream {
     let lithia: TokenStream = crate::krate::lithia();
-    // The creation is checked first, so the value type is known where the comparator is.
+    let output_equals = outputs.iter().enumerate().filter_map(|(index, output): (usize, &OutputSpec)| {
+        let token: Ident = out_token(index);
+        output.equals.as_ref().map(|equals: &Expr| quote!(__lithia_node.output_equals(#token, #equals);))
+    });
+    // The creation is checked first, so the value types are known where the comparators are.
     quote! {
         let __lithia_reclaim = #lookup;
         match __lithia_reclaim {
@@ -139,7 +147,10 @@ pub(super) fn lookup_or_create(
                 let __lithia_inputs: #lithia::__private::CapturedComparisonInputs = #lithia::__private::CapturedComparisonInputs::of(&__lithia_probes);
                 #create
             }
-            #lithia::__private::KeyedLookupOutcome::ReclaimUnchanged(__lithia_node) => __lithia_node.#same(#same_options),
+            #lithia::__private::KeyedLookupOutcome::ReclaimUnchanged(__lithia_node) => {
+                #(#output_equals)*
+                __lithia_node.#same(#same_options)
+            }
         }
     }
 }
