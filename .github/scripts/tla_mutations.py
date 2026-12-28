@@ -1230,8 +1230,8 @@ MUTATIONS: list[SpecMutation] = [
         "MCLastScoped", "DueOnceNothingChangesIt",
     ),
     SpecMutation(
-        "L109", "A settling that finds its node behind passes on no rise", "Lifetimes.tla",
-        r"IF OneMore /\ x[2] # 1 THEN 0 ELSE 1)", "1)",
+        "L109", "A loop is tried again where a rise lifts a last emission in it", "Lifetimes.tla",
+        r"/\ cand' = IF x[2] = 1 /\ n \in oneMore", r"/\ cand' = IF FALSE /\ n \in oneMore",
         "MCLastPriceLoop", "GoneInTheEnd",
     ),
     # AsyncBlock: what replaces, starts and stops one block (spec 7.3 items 4 and 5, 7.4, 8).

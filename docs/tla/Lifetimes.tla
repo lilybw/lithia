@@ -705,18 +705,16 @@ Delta(S, d) == [m \in Node |-> IF m \in S THEN d ELSE 0]
 
 \* An atomic change of each count m by k[m] on thread t, and what it leaves: a crossing for a count that
 \* falls to zero or an increment that finds its node behind, a candidate, or a flag on a claimed node.
-\* sp: the supported nodes after the step; xr and xa: crossings the step takes off t's list and adds to it; rise: 1 if an
-\* increment's crossing is a rise's, 0 if it only brings the node in line.
+\* sp: the supported nodes after the step; xr and xa: crossings the step takes off t's list and adds to it.
 \* A scoped node's count is its anchor alone.
-ApplyRise(t, k, sp, xr, xa, rise) ==
+ApplyKX(t, k, sp, xr, xa) ==
     \E up \in {{m \in Node : k[m] > 0 /\ m \notin scoped}}, dn \in {{m \in Node : k[m] < 0 /\ m \notin scoped}} :
     /\ cnt' = [m \in Node |-> IF m \in up \cup dn THEN cnt[m] + k[m] ELSE cnt[m]]
     /\ fl' = [fl EXCEPT ![t] = @ \cup {m \in up : mark[m] # None}]
-    /\ xing' = [xing EXCEPT ![t] = (@ \ xr) \cup xa \cup {<<m, rise>> : m \in {u \in up : mark[u] = None /\ Behind(u)}}
+    /\ xing' = [xing EXCEPT ![t] = (@ \ xr) \cup xa \cup {<<m, 1>> : m \in {u \in up : mark[u] = None /\ Behind(u)}}
                                         \cup {<<m, -1>> : m \in {u \in dn : cnt[u] + k[u] = 0}}]
     /\ cand' = [cand EXCEPT ![t] = @ \cup {m \in dn : cnt[m] + k[m] > 0 /\ IsCand(m, anchors, sp)}]
 
-ApplyKX(t, k, sp, xr, xa) == ApplyRise(t, k, sp, xr, xa, 1)
 ApplyK(t, k, sp, xr) == ApplyKX(t, k, sp, xr, {})
 
 \* H1: a crossing makes the changes it gathers, d on each node of S, before it releases its node's lock,
@@ -1056,9 +1054,7 @@ CSync(t, x) ==
          [] SyncUp(n, x[2]) ->
               /\ supd' = supd \cup {n}
               /\ support' = IF HeldAtWork(n) THEN support \cup {n} ELSE support
-              \* A settling that finds its node behind, without being a rise's, makes no rise below it.
-              /\ ApplyRise(t, Delta(OutE(n), 1), supd \cup {n}, {x}, {}, IF OneMore /\ x[2] # 1 THEN 0 ELSE 1)
-              /\ UNCHANGED todo
+              /\ Gathered(t, OutE(n), 1, supd \cup {n}, {x})
               /\ inflt' = MarkIf(n, OutE(n))
          [] SyncDown(n, x[2]) ->
               /\ supd' = supd \ {n}
@@ -1066,14 +1062,16 @@ CSync(t, x) ==
               /\ ApplyKX(t, Delta(OutE(n), -1), supd \ {n}, {x}, BlockBelow(n, supd \ {n}) \cup NoMoreFrom({n})) /\ UNCHANGED todo
               /\ UNCHANGED inflt
          [] OneMore /\ n \in supd /\ Keep(n) ->
-              \* A rise that finds a node with one more emission goes on to the ones below it.
+              \* A rise that finds a node with one more emission goes on to the ones below it. It may come late, once the
+              \* handle that made it is gone again: a node on a loop that loses its last emission is a candidate.
               /\ \E below \in {IF x[2] = 1 /\ n \in oneMore /\ Want(n) THEN OutE(n) \cap oneMore ELSE {}} :
                  /\ xing' = [xing EXCEPT ![t] = (@ \ {x}) \cup {<<m, 1>> : m \in {u \in below : mark[u] = None}}
                                         \cup (IF x[2] = 1 /\ n \in oneMore /\ ~CannotChange(n) THEN NoMoreFrom({n}) ELSE {})]
                  /\ fl' = [fl EXCEPT ![t] = @ \cup {m \in below : mark[m] # None}]
                  /\ inflt' = IF x[2] = 1 /\ n \in oneMore /\ Want(n) THEN MarkIf(n, OutE(n)) ELSE inflt
               /\ support' = IF HeldAtWork(n) THEN support \cup {n} ELSE support
-              /\ UNCHANGED <<supd, cnt, cand, todo>>
+              /\ cand' = IF x[2] = 1 /\ n \in oneMore /\ Want(n) /\ IsCand(n, anchors, supd) THEN [cand EXCEPT ![t] = @ \cup {n}] ELSE cand
+              /\ UNCHANGED <<supd, cnt, todo>>
          [] OTHER ->
               /\ xing' = [xing EXCEPT ![t] = @ \ {x}]
               /\ UNCHANGED <<supd, support, cnt, fl, cand, todo, inflt>>
@@ -1731,8 +1729,9 @@ OneEnds ==
 \* source is delivered, whether it ends then or is disposed of first.
 \* In a loop what a node emitted or wrote last may come round to it as the next change: that one it does not take. Nor does
 \* a node below a scoped one take what a parent that lives gives it after its last emission.
-\* A parent support holds, where another one was scoped: a node below both may end on its last emission before this one's.
-StillGives(p) == scoped # {} /\ p \in supd \ scoped
+\* A parent that lives, where another one was scoped: a node below both may end on its last emission before this one's.
+\* A scoped one that a handle came back to lives too.
+StillGives(p) == scoped # {} /\ p \in supd /\ (p \in scoped => anchors[p] # 0)
 LastChangeSeen ==
     [][/\ \A n \in closed' \ closed :
              emitted[n] > 0 /\ n \notin Looped /\ ~(\E p \in PP(n) : StillGives(p)) => n \notin unheard /\ ~\E a \in arriving : a[2] = n
