@@ -203,6 +203,7 @@ fn a_written_node_is_disposed_as_another_parent_fails_or_recovers() {
                 there
             });
             scope.batch(|| lithia::dispose(&x));
+            scope.flush();
             let there: ModelScope = changer.join().unwrap();
             run_all(&scope);
             there.flush();
