@@ -1225,6 +1225,11 @@ work in the second only, the first is let go of at once. For that
   though its count is not zero, and a trial that carries out an increment lifts what it gave;
 - a flag need not stop a trial that gives nodes one more emission: the rise that left it waits for the trial anyway.
 
+Some nodes are asked to go, and have no last emission: what a creator's next run replaced, a scoped node whose handles are
+gone, and what reads one. With `OneMore` a disposal is one node's too: it stops at once, its descendants go by their own
+support, and nothing is lost that came before it. A value written to it is delivered, and it lets go of its children only
+once each has had its last value; one that let go first would find the child at rest and cull it with the change on its way.
+
 What a node of a loop emits or writes last may come round to it as its next change. It is culled after its next emission,
 so it does not take that change: `b` reads and writes `x`, nothing holds either, and `b`'s last write to `x` does not run
 `b` again. `LastChangeSeen` leaves this one change out.
@@ -1233,7 +1238,7 @@ so it does not take that change: `b` reads and writes `x`, nothing holds either,
 | --- | --- |
 | `AtMostOneMoreEmission` | A node nothing reaches any more emits once more at most. |
 | `OneEnds` | The emission or the limit ends a node, never both, and nothing of it comes after. |
-| `LastChangeSeen` | A node that ends on an emission has emitted the last change it took, and none is on its way to it; a change on its way is taken, unless the limit struck or the child is scoped, replaced or disposed of. In a loop, not the change that comes round from the node itself. |
+| `LastChangeSeen` | A node that ends on an emission has emitted the last change it took, and none is on its way to it; a change on its way is taken, unless the limit struck or the child was asked to go or disposed of. A value written to a source is delivered, disposed of or not. In a loop, not the change that comes round from the node itself. |
 | `NotDueWhileFed` | At rest, no handle reaches a node with one more emission. |
 | `WorkIsHeld`, `WorkIsNotCutShort` | A node at work is alive and supported, and stays so until its run ends or it ends itself. |
 | `EndsUnreached` | Nothing ends that a handle in someone's hands reaches. |
@@ -1250,12 +1255,15 @@ so it does not take that change: `b` reads and writes `x`, nothing holds either,
 | `MCLastKeyed` | A maker and a keyed node it makes, both on a source: the maker ends before its run has taken the node over. | 128 543 |
 | `MCLastLoop` | A source and a body that reads and writes it, held at the source: the handle drops at work or at rest, and the body clones the source again. | 155 488 |
 | `MCLastLoopFed` | The same loop, whose body also reads a second source that nothing holds and may clone it: the loop is fed again from outside. | 80 913 |
+| `MCLastFigureEight` | Two loops through one source, each of it and a body that reads and writes it: one body's end leaves the other's loop. | 1 522 511 |
 | `MCLastLoopsInARow` | Two loops, the second on the first, held at the first: the handle drops with work in either. | 83 349 |
+| `MCLastScoped` | A source, a scoped node on it and a node on that, each held: the scoped one's handle drops with work at it, below it or on its way. | 30 061 |
+| `MCLastDisposed` | A source, a node on it and a node on both, the first two held: either of them is disposed of while any is at work. | 22 358 |
 
 | Undone | Fails | Model | States, time |
 | --- | --- | --- | --- |
 | A node at work as support falls keeps it | `WorkIsNotCutShort` | `MCLastChain` | 122, 2 s |
-| The last emission is the latest run's, not an overtaken one's | `LastChangeSeen` | `MCLastChain` | 7 174, 13 s |
+| The last emission is the latest run's, not an overtaken one's | `LastChangeSeen` | `MCLastChain` | 7 651, 21 s |
 | A node ends once its last value is delivered | `OneEnds` | `MCLastChain` | 3 836, 7 s |
 | A node with one more emission emits nothing after it | `AtMostOneMoreEmission` | `MCLastChain` | 4 760, 8 s |
 | The limit does not strike a node that is delivering a value | `OneEnds` | `MCLastChain` | 3 843, 12 s |
@@ -1263,14 +1271,14 @@ so it does not take that change: `b` reads and writes `x`, nothing holds either,
 | Support that comes back lifts the one more emission | `Progress` | `MCLastChain` | 2 879, 14 s |
 | A write not delivered yet is work of its source | `WorkIsNotCutShort` | `MCLastChain` | 122, 4 s |
 | What a creator's next run lets go of is replaced, not left behind | `ReplacedIsLetGo` | `MCLastMaker` | 2 446, 5 s |
-| What a creator that is gone made is settled as any other node | `LeftBehindIsOrdinary` | `MCLastMaker` | 3 589, 7 s |
-| A node made as its creator ends is held as any other | `LeftBehindIsOrdinary` | `MCLastMaker` | 3 652, 9 s |
+| What a creator that is gone made is settled as any other node | `LeftBehindIsOrdinary` | `MCLastMaker` | 9 295, 22 s |
+| A node made as its creator ends is held as any other | `LeftBehindIsOrdinary` | `MCLastMaker` | 9 374, 20 s |
 | What an ended creator held over for its run is replaced | `HeldOverIsReplaced` | `MCLastKeyed` | 15 503, 24 s |
 | A node with one more emission below one that has none lags, and a rise helps it | `EndsUnreached` | `MCLastTriangle` | 52 848, 2 min |
 | A cascade marks a node above one with one more emission | `EndsUnreached` | `MCLastTriangle` | 52 533, 3 min |
-| A rise goes on through nodes with one more emission | `EndsUnreached` | `MCLastLoop` | 12 357, 21 s |
-| An increment of a node with one more emission is a rise | `NotDueWhileFed` | `MCLastLoopFed` | 27 653, 50 s |
-| A trial that carries out an increment lifts the one more emission | `EndsUnreached` | `MCLastLoopFed` | 17 656, 31 s |
+| A rise goes on through nodes with one more emission | `EndsUnreached` | `MCLastLoop` | 13 042, 20 s |
+| An increment of a node with one more emission is a rise | `EndsUnreached` | `MCLastLoopFed` | 25 005, 41 s |
+| A trial that carries out an increment lifts the one more emission | `EndsUnreached` | `MCLastLoopFed` | 19 726, 48 s |
 | A trial lets go of no loop with a node at work | `WorkIsHeld` | `MCLastLoop` | 767, 6 s |
 | A trial reads a node's work as it claims it | `WorkIsHeld` | `MCLastLoop` | 767, 6 s |
 | A trial learns of work that arrives at a node it has claimed | `WorkIsHeld` | `MCLastLoop` | 8 783, 22 s |
@@ -1278,8 +1286,12 @@ so it does not take that change: `b` reads and writes `x`, nothing holds either,
 | A loop's nodes at rest have one more emission too | `NotDueWhileFed` | `MCLastLoop` | 15 188, 29 s |
 | A trial lets go of what no work in the loop reaches | `NoLeak` | `MCLastLoopsInARow` | 9 119, 34 s |
 | A trial keeps what a node that has ended since reached | `EndsUnreached` | `MCLastLoopFed` | 50 152, 2 min |
+| A disposed node's children have its last value before they lose the edge from it | `WorkNeedsPotential` | `MCLastDisposed` | 1 178, 8 s |
+| What was written to a source before it was disposed of is delivered | `LastChangeSeen` | `MCLastDisposed` | 50, 3 s |
+| A scoped node has no last emission | `LetGoSound` | `MCLastScoped` | 10 301, 24 s |
+| A node that reads a scoped one is asked to go with it | `WorkOnlyWhereSupported` | `MCLastScoped` | 14 922, 50 s |
 
-These models have no scoped node and no disposal. The loops leave out `MarksLift`, as `MCWorkLoop` does.
+The loops leave out `MarksLift`, as `MCWorkLoop` does.
 
 ### Input that waits for a run
 
@@ -1381,7 +1393,7 @@ the small models whole and every larger one as `MODEL/D`: searched to depth D wi
 states each time. Most of these searches reach 5 to 40 thousand states in under a minute.
 
 The tables' rules are kept as code in [`.github/scripts/tla_mutations.py`](../../.github/scripts/tla_mutations.py)
-(S1–S100 but S9, whose yield is gone, and S56, which went into S42 with `MCPortsTold`, and L1–L64 but L24 and L25:
+(S1–S100 but S9, whose yield is gone, and S56, which went into S42 with `MCPortsTold`, and L1–L68 but L24 and L25:
 95 of the 118 models have at least one),
 which `extended.yml` runs against their own models; `tla_mutations.py --tier quick` runs each against
 the quick tier. On 2026-12-03 every one of the first 78 failed its own model by the property its row names, and the

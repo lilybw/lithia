@@ -859,7 +859,7 @@ MUTATIONS: list[SpecMutation] = [
     # One more emission for a node at work that nothing reaches any more, with OneMore.
     SpecMutation(
         "L41", "A node at work as support falls keeps it", "Lifetimes.tla",
-        r"KeptAtWork(n) == OneMore /\ n \in atwork /\ n \notin ghost \cup replaced \cup scoped",
+        r"KeptAtWork(n) == OneMore /\ n \in atwork /\ n \notin ghost \cup AskedToGo",
         r"KeptAtWork(n) == FALSE",
         "MCLastChain", "WorkIsNotCutShort",
     ),
@@ -891,7 +891,7 @@ MUTATIONS: list[SpecMutation] = [
     SpecMutation(
         "L46", "An increment of a node with one more emission is a rise", "Lifetimes.tla",
         r"Behind(n) == cnt[n] = 0 \/ n \notin supd \/ n \in oneMore", r"Behind(n) == cnt[n] = 0 \/ n \notin supd",
-        "MCLastLoopFed", "NotDueWhileFed",
+        "MCLastLoopFed", "EndsUnreached",
     ),
     SpecMutation(
         "L47", "The limit does not strike a node that is delivering a value", "Lifetimes.tla",
@@ -992,6 +992,26 @@ MUTATIONS: list[SpecMutation] = [
         "L64", "A trial keeps what a node that has ended since reached", "Lifetimes.tla",
         r"cnt[n] # tr[t].rd[n] \/ n \in closed", r"cnt[n] # tr[t].rd[n]",
         "MCLastLoopFed", "EndsUnreached",
+    ),
+    SpecMutation(
+        "L65", "A disposed node's children have its last value before they lose the edge from it", "Lifetimes.tla",
+        r"    /\ OneMore => ~\E a \in arriving : a[1] \in disposing[t]", "    /\\ TRUE",
+        "MCLastDisposed", "WorkNeedsPotential",
+    ),
+    SpecMutation(
+        "L66", "What was written to a source before it was disposed of is delivered", "Lifetimes.tla",
+        r"IF OneMore THEN arriving \cup UNION {DeliveriesOf(n) : n \in WrittenAndDisposed} ELSE arriving", "arriving",
+        "MCLastDisposed", "LastChangeSeen",
+    ),
+    SpecMutation(
+        "L67", "A node that reads a scoped one is asked to go with it", "Lifetimes.tla",
+        r"AskedToGo == replaced \cup scoped \cup BlockedOf(anchors, scoped)", r"AskedToGo == replaced \cup scoped",
+        "MCLastScoped", "WorkOnlyWhereSupported",
+    ),
+    SpecMutation(
+        "L68", "A scoped node has no last emission", "Lifetimes.tla",
+        r"AskedToGo == replaced \cup scoped \cup BlockedOf(anchors, scoped)", r"AskedToGo == replaced \cup BlockedOf(anchors, scoped)",
+        "MCLastScoped", "LetGoSound",
     ),
     # AsyncBlock: what replaces, starts and stops one block (spec 7.3 items 4 and 5, 7.4, 8).
     SpecMutation(

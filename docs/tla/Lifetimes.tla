@@ -450,10 +450,11 @@ FreeWalk(cs, fs) ==
              free == x \notin ghost /\ \A q \in Parents[x] : q \in fs \/ q \in ghost
          IN FreeWalk(cs \ {x}, IF free THEN fs \cup {x} ELSE fs)
 
+\* With OneMore the node stops alone, and its descendants go by their own support.
 DisposeMark(t, r) ==
     /\ Outside(t)
     /\ r \in Disposable /\ hold[t][r] > 0 /\ r \notin ghost /\ Visible(r)
-    /\ LET F == FreeWalk(Desc(r), {r}) IN
+    /\ LET F == IF OneMore THEN {r} ELSE FreeWalk(Desc(r), {r}) IN
        /\ ghost' = ghost \cup F
        /\ disposing' = [disposing EXCEPT ![t] = F]
     /\ UNCHANGED <<made, live, hold, leased, ended, anchors, support, letGo, heldBy, gen, hover, reg,
@@ -624,8 +625,11 @@ Want(n) == /\ n \notin ghost
 \* every loop still counts it: an anchor, or an in-edge from a supported node that is not looped.
 IsCand(n, an, sp) == n \in Looped /\ an[n] = 0 /\ ~\E p \in InE(n) : p \in sp /\ p \notin Looped
 
-\* With OneMore: a node at work that nothing reaches is kept, unless its creator replaced it or it is scoped.
-KeptAtWork(n) == OneMore /\ n \in atwork /\ n \notin ghost \cup replaced \cup scoped
+\* The nodes whose creator or handles ask for no last emission: replaced ones, scoped ones, and those that read a scoped
+\* one whose handles are gone.
+AskedToGo == replaced \cup scoped \cup BlockedOf(anchors, scoped)
+\* With OneMore: a node at work that nothing reaches is kept, unless it was asked to go.
+KeptAtWork(n) == OneMore /\ n \in atwork /\ n \notin ghost \cup AskedToGo
 \* What a node's state should be, as Want has it or because it is at work.
 Keep(n) == Want(n) \/ KeptAtWork(n)
 
@@ -897,10 +901,12 @@ CTearDown(t, F) ==
        /\ \E k \in {[m \in Node |-> -Cardinality({f \in F \cap supd : m \in OutE(f)})]} :
              ApplyKX(t, k, supd \ F, {}, SettleLeft(members \ F))
 
+\* With OneMore each child has the node's last value before it loses the edge that reaches it from there.
 CDisposeTear(t) ==
     /\ disposing[t] # {}
+    /\ OneMore => ~\E a \in arriving : a[1] \in disposing[t]
     /\ LET F == disposing[t]
-           O == {c \in late[t] \cap live : Parents[c] \subseteq ghost /\ c \notin ghost}
+           O == IF OneMore THEN {} ELSE {c \in late[t] \cap live : Parents[c] \subseteq ghost /\ c \notin ghost}
            G == UNION {FreeWalk(Desc(o), {o}) : o \in O}
        IN /\ ghost' = ghost \cup G
           /\ CTearDown(t, F \cup G)
@@ -1215,7 +1221,8 @@ WorkFromBody(t, w, n) ==
     /\ UNCHANGED arriving
 
 \* The deliveries of a new value of n: its readers are read once, and each is told under its own lock (WorkArrives).
-Delivers(n) == arriving' = arriving \cup {<<n, c>> : c \in {m \in AtWork \cap live : n \in PP(m)}}
+DeliveriesOf(n) == {<<n, c>> : c \in {m \in AtWork \cap live : n \in PP(m)}}
+Delivers(n) == arriving' = arriving \cup DeliveriesOf(n)
 Delivering(n) == \E a \in arriving : a[1] = n
 
 \* A new value of n, by its latest run or a source's write. With OneMore a source delivers a write once (SourceDelivers),
@@ -1247,8 +1254,8 @@ SourceDelivers(n) ==
     /\ LifetimesStay
     /\ UNCHANGED <<atwork, oneMore, emitted, overtaken, closed, struck, replaced, stirred>>
 
-\* What declines a change: a disposed or ended node, and a scoped or replaced one that nothing reaches.
-Declines(c) == c \in ghost \/ (OneMore /\ c \in replaced \cup scoped /\ ~Want(c))
+\* What declines a change: a disposed or ended node, and one asked to go that nothing reaches.
+Declines(c) == c \in ghost \/ (OneMore /\ c \in AskedToGo /\ ~Want(c))
 \* protocol/propagate.rs release_children: the child's entry becomes ready under its lock.
 WorkArrives(a) ==
     /\ a \in arriving
@@ -1298,11 +1305,14 @@ LimitStrikes(t, n) ==
 
 \* A node with a body has its first run due once its creation is done, registered with its targets and their rises done.
 FirstRuns == {n \in AtWork \cap Body : \E t \in Thread : creating[t].node = n /\ creating'[t].node = None}
-\* What a step of the lifetimes does to work: it makes a first run due, and cancels a freed or disposed node's work.
+\* The sources a step disposes of whose written value is not delivered yet.
+WrittenAndDisposed == ((ghost' \ ghost) \cap unheard) \ Body
+\* What a step of the lifetimes does to work: it makes a first run due, and cancels a freed or disposed node's work. With
+\* OneMore a value written to a source before it was disposed of is delivered all the same.
 WorkFollows ==
     IF AtWork = {} THEN UNCHANGED wvars
     ELSE /\ atwork' = ((atwork \cup FirstRuns) \cap live') \ ghost'
-         /\ UNCHANGED arriving
+         /\ arriving' = IF OneMore THEN arriving \cup UNION {DeliveriesOf(n) : n \in WrittenAndDisposed} ELSE arriving
          /\ IF ~OneMore THEN UNCHANGED ovars
             ELSE /\ oneMore' = (oneMore \cap supd') \ ghost'
                  /\ unheard' = (unheard \cup FirstRuns) \cap atwork'
@@ -1535,7 +1545,8 @@ WorkNeedsPotential ==
 \* The same with nothing let go of at work excused.
 WorkOnlyWhereReached == [][\A n \in atwork' \ atwork : ReachedByCount(n)]_vars
 \* The same by the node's state in place of its count, which a crossing not made yet leaves behind.
-WorkOnlyWhereSupported == [][\A n \in atwork' \ atwork : ReachedByCount(n) => n \in supd']_vars
+WorkOnlyWhereSupported ==
+    [][\A n \in atwork' \ atwork : n \in supd' \/ n \in AskedToGo' \/ (Creator[n] # None /\ heldBy'[n] = None)]_vars
 
 \* With OneMore. A node with one more emission has no more than one.
 AtMostOneMoreEmission == \A n \in Node : emitted[n] <= 1
@@ -1545,23 +1556,25 @@ OneEnds ==
     /\ closed \subseteq ghost /\ struck \subseteq closed /\ \A n \in struck : emitted[n] = 0
     /\ closed \cap (atwork \cup oneMore) = {} /\ \A a \in arriving : a[1] \notin closed
 \* No change is lost: a node that ends on an emission has emitted the last change it took, and has none on its way; and a
-\* change on its way is taken, unless the limit ended the node or it is scoped, replaced or disposed of.
+\* change on its way is taken, unless the limit ended the node or it was asked to go or disposed of. What was written to a
+\* source is delivered, whether it ends then or is disposed of first.
 \* In a loop what a node emitted or wrote last may come round to it as the next change: that one it does not take.
 LastChangeSeen ==
     [][/\ \A n \in closed' \ closed :
              emitted[n] > 0 /\ n \notin Looped => n \notin unheard /\ ~\E a \in arriving : a[2] = n
        /\ \A a \in arriving \ arriving' :
-             a[2] \in unheard' \cup struck \cup scoped \cup replaced \cup (ghost \ (closed \ Looped))]_vars
+             a[2] \in unheard' \cup struck \cup AskedToGo \cup (ghost \ (closed \ Looped))
+       /\ \A n \in (unheard \ unheard') \ Body : DeliveriesOf(n) \subseteq arriving']_vars
 \* What a handle in someone's hands reaches.
 FedFromOutside == SupportedBy({n \in Vis \ ghost : Total(hold, n) > 0}, {})
 \* No node is on its last chance while something outside feeds it: a handle on it, or on what reaches it.
 NotDueWhileFed == Quiescent => oneMore \cap FedFromOutside = {}
-\* A node at work is supported, or about to be, and lives; unless it is scoped, or its creator replaced it.
-WorkIsHeld == \A n \in atwork : n \in live /\ (n \in supd \/ cnt[n] > 0 \/ n \in scoped \cup replaced)
+\* A node at work is supported, or about to be, and lives; unless it was asked to go.
+WorkIsHeld == \A n \in atwork : n \in live /\ (n \in supd \/ cnt[n] > 0 \/ n \in AskedToGo)
 \* Work is not cut short by support: a node stops being at work supported and alive, as its run ends, unless it ended for
-\* good, was disposed of, is scoped, or its creator replaced it.
+\* good, was disposed of or was asked to go.
 WorkIsNotCutShort ==
-    [][\A n \in atwork \ (atwork' \cup ghost' \cup scoped \cup replaced') : n \in supd /\ n \in supd' /\ n \in live']_vars
+    [][\A n \in atwork \ (atwork' \cup ghost' \cup AskedToGo \cup AskedToGo') : n \in supd /\ n \in supd' /\ n \in live']_vars
 \* Nothing ends that a handle in someone's hands reaches as it ends.
 EndsUnreached == [][closed' \cap FedFromOutside \subseteq closed]_vars
 \* What a node that ends held over for the run it was in, and that run had not taken over, is replaced.
