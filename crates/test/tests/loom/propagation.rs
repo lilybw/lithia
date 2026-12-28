@@ -86,7 +86,7 @@ fn an_inline_chain_races_a_second_write() {
 /// release per write, so every node below settles (found by TLC, `docs/tla`).
 #[test]
 fn two_runs_write_one_source_in_one_propagation_window() {
-    check(|| {
+    check_slow_path_up_to(3, || {
         with_worker(|| {
             let scope: ModelScope = ModelScope::new();
             let (a, f): (SourceHandle<i32>, DerivedHandle<i32>) = scope.batch(|| {

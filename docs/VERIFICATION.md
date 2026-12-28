@@ -69,7 +69,8 @@ scope's live count.
 - Lifetimes: no node may outlive an execution. Every scope's live count is zero at the end of each, or the model
   fails, so one whose nodes support themselves (spec §10.1, Case AW) disposes one of them.
 - Bound: 3 in `ci.yml`, a minute or two on two threads, and 4 in `extended.yml`.
-  `LOOM_MAX_PREEMPTIONS` sets it.
+  `LOOM_MAX_PREEMPTIONS` sets it. A model that takes hours at 4 with the fast path off stays at 3 there
+  (`check_slow_path_up_to`).
 - Determinism: trials and rises walk in an order the graph fixes, support's one process-wide counter
   orders trials by age and only the order of ages is compared, and tokens that close together close in
   propagation window order. Models running side by side in one process therefore explore the same interleavings.

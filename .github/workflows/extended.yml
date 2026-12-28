@@ -28,7 +28,7 @@ on:
         description: "With mutants: only the mutants matching this regex"
         default: ""
       only:
-        description: "Only the loom models at bound 4 (loom) or the stress runs (stress); empty runs every job"
+        description: "Only the loom models at bound 4 (loom), the stress runs (stress) or the kept mutations (mutations); empty runs every job"
         default: ""
       mutant_shards:
         description: "Run the 16 cargo-mutants shards with every other job"
@@ -267,8 +267,12 @@ jobs:
         run: python3 .github/scripts/tla_mutations.py --jobs 4
 
   mutations:
-    name: mutations
-    if: ${{ !inputs.tlc && !inputs.mutants && !inputs.only }}
+    name: mutations (part ${{ matrix.part }} of 3)
+    if: ${{ !inputs.tlc && !inputs.mutants && (!inputs.only || inputs.only == 'mutations') }}
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [1, 2, 3]
     runs-on: ubuntu-latest
     timeout-minutes: 240
     steps:
@@ -283,11 +287,12 @@ jobs:
           key: mutations
 
       - name: Each kept mutation compiles
+        if: ${{ matrix.part == 1 }}
         run: python3 .github/scripts/mutations.py --compiles --all
 
       - name: Each kept mutation fails the test named for it
         if: ${{ !cancelled() }}
-        run: python3 .github/scripts/mutations.py
+        run: python3 .github/scripts/mutations.py --part ${{ matrix.part }}/3
 
   # Every mutant cargo-mutants can make of the engine, in 16 shards, on manual runs only while the engine is
   # still changing. Surviving mutants are listed for review, not failed on: many are equivalent.
