@@ -20,7 +20,8 @@
 (*                                                                         *)
 (* A child linked to a ghost before the ghost's teardown is handled by     *)
 (* that teardown: disposed of if all its parents are ghosts, otherwise a   *)
-(* survivor. Left out: values and scheduling (Scheduling.tla).             *)
+(* survivor. A run is a reference its task holds, and whether it starts    *)
+(* (Runs). Left out: values and the rest of scheduling (Scheduling.tla).   *)
 (***************************************************************************)
 EXTENDS Integers, FiniteSets
 
@@ -43,7 +44,8 @@ CONSTANTS
                 \* or a node support let go of lives
     SkipSupported, \* a count that falls to zero raises no starting point while a parent anchors
     TrustStarts, \* a starting point's check counts what support holds, but itself, while no writer is registered
-    Counted     \* support counted per node, with loop marks and trial deletion, in place of sweeps
+    Counted,    \* support counted per node, with loop marks and trial deletion, in place of sweeps
+    Runs        \* with Counted: nodes with a body whose runs are modelled, each a reference its task holds
 
 None == 0
 Node == 1..N
@@ -108,12 +110,18 @@ VARIABLES
     lend,       \* the thread whose lease end is still raising counts, or None
     onto,       \* threads whose rising handle was added onto another thread's rise not done yet
     rs,         \* the nodes whose counts a thread's rise, creation or lease's end raised
-    inflt       \* nodes marked with a cascade in flight: a crossing of theirs left a node below them behind
+    inflt,      \* nodes marked with a cascade in flight: a crossing of theirs left a node below them behind
+    \* With Runs:
+    running,    \* the node whose run's task, on this thread, holds a strong reference to it, or None
+    owing,      \* nodes that declined a run and owe it (RunSchedule::owes_a_run)
+    due         \* nodes whose owed run a settling took, delivered and not started yet
 
 cvars == <<cnt, supd, wa, wb, todo, xing, cand, tr, mark, fl, lend, onto, rs, inflt>>
 vars == <<made, live, hold, leased, ended, anchors, support, letGo, heldBy, gen, hover, reg, scoped,
           bodies, creating, queue, taken, keep, lock, snap, ghost, disposing, late, budget,
-          rising, dipped, cvars>>
+          rising, dipped, cvars, running, owing, due>>
+\* What the steps of runs alone change.
+rvars == <<running, owing, due>>
 \* What the sweeps alone change.
 swept == <<letGo, queue, taken, keep, lock, snap, dipped>>
 
@@ -139,6 +147,7 @@ RefsT(n, Tn) ==
     + Cardinality({t \in Thread : creating[t].node # None /\ Creator[creating[t].node] = n})
     + Cardinality({t \in Thread : rising[t] = n})
     + (IF Counted THEN CHeld(n) ELSE 0)
+    + Cardinality({t \in Thread : running[t] = n})
 Refs(n) == RefsT(n, Torn)
 
 \* A node whose last strong reference has gone can no longer be upgraded, though its Drop has not run.
@@ -910,6 +919,21 @@ CInc(t, n) ==
                    bodies, creating, ghost, disposing, late, budget, rising, swept, supd, wa, wb, cand, tr,
                    mark, lend, onto, rs, inflt>>
 
+\* What support's self-reference holds once supported.
+Holdable(n) == Supportable(n) /\ n \notin scoped
+
+\* Nothing that outlasts a run's task reaches n, with support holding sp: no anchor, no creator, no hold of support's,
+\* no child and no captured or leased handle.
+LetGoOf(n, sp) ==
+    /\ anchors[n] = 0 /\ heldBy[n] = None /\ n \notin sp /\ Total(leased, n) = 0
+    /\ \A c \in live \ Torn : n \notin Parents[c]
+    /\ \A w \in (live \ Torn) \cup bodies : n \notin Captures(w)
+
+\* engine/lifetime/support/counts.rs take_owed_run, as settling n leaves support holding sp, under n's lock: something
+\* that reaches n again takes the run it owes, which is due from then on.
+TakeOwedRun(n, sp) ==
+    IF n \in owing /\ ~LetGoOf(n, sp) THEN owing' = owing \ {n} /\ due' = due \cup {n} ELSE UNCHANGED <<owing, due>>
+
 \* A crossing under the node's lock: its state and support's self-reference follow its count, and
 \* what its edges reach changes by one before the lock is released (H1). A crossing up that leaves a node
 \* below it behind marks its node with a cascade in flight.
@@ -918,7 +942,7 @@ CSync(t, x) ==
     /\ \E n \in {x[1]} :
        CASE SyncUp(n, x[2]) ->
               /\ supd' = supd \cup {n}
-              /\ support' = IF Supportable(n) /\ n \notin scoped THEN support \cup {n} ELSE support
+              /\ support' = IF Holdable(n) THEN support \cup {n} ELSE support
               /\ Gathered(t, OutE(n), 1, supd \cup {n}, {x})
               /\ inflt' = MarkIf(n, OutE(n))
          [] SyncDown(n, x[2]) ->
@@ -929,6 +953,7 @@ CSync(t, x) ==
          [] OTHER ->
               /\ xing' = [xing EXCEPT ![t] = @ \ {x}]
               /\ UNCHANGED <<supd, support, cnt, fl, cand, todo, inflt>>
+    /\ TakeOwedRun(x[1], support')
     /\ UNCHANGED <<made, live, hold, leased, ended, anchors, heldBy, gen, hover, reg, scoped, bodies,
                    creating, ghost, disposing, late, budget, rising, swept, wa, wb, tr, mark, lend, onto, rs>>
 
@@ -939,9 +964,10 @@ RiseHelp(t, m) ==
     /\ RiseOp(t) /\ CreationDone(t) /\ RiseDone(t)
     /\ m \in Below(rs[t]) /\ Helpable(m)
     /\ supd' = supd \cup {m}
-    /\ support' = IF Supportable(m) /\ m \notin scoped THEN support \cup {m} ELSE support
+    /\ support' = IF Holdable(m) THEN support \cup {m} ELSE support
     /\ Gathered(t, OutE(m), 1, supd \cup {m}, {})
     /\ inflt' = MarkIf(m, OutE(m))
+    /\ TakeOwedRun(m, support')
     /\ UNCHANGED <<made, live, hold, leased, ended, anchors, heldBy, gen, hover, reg, scoped, bodies,
                    creating, ghost, disposing, late, budget, rising, swept, wa, wb, tr, mark, lend, onto, rs>>
 
@@ -1052,6 +1078,32 @@ TrialCarried(t) ==
                    xing, mark, lend, onto, rs, inflt>>
 
 -----------------------------------------------------------------------------
+(* Runs. A run's task holds a strong reference to its node while it starts, polls or ends the run, and *)
+(* nothing else: what a body does meanwhile is any thread's outside actions.                           *)
+
+\* engine/protocol/lifecycle.rs start_run, under the node's lock: a task takes a reference to a node with a run queued.
+\* The run starts, and serves one the node owed, unless the node is a ghost or was let go of, which only a task keeps
+\* alive then: such a node owes the run.
+StartRun(t, n) ==
+    /\ n \in Runs /\ running[t] = None /\ Visible(n)
+    /\ running' = [running EXCEPT ![t] = n]
+    /\ owing' = IF n \in ghost THEN owing ELSE IF LetGoOf(n, support) THEN owing \cup {n} ELSE owing \ {n}
+    /\ due' = due \ {n}
+    /\ UNCHANGED <<made, live, hold, leased, ended, anchors, support, heldBy, gen, hover, reg, scoped, bodies,
+                   creating, ghost, disposing, late, rising, swept, cvars>>
+
+\* A run a write queued, and the owed run a settling took.
+WrittenRunStart(t, n) == Outside(t) /\ StartRun(t, n)
+OwedRunStart(t, n) == n \in due /\ StartRun(t, n) /\ UNCHANGED budget
+
+\* The task drops its reference, once its run has ended or suspended, or was declined.
+RunTaskEnd(t) ==
+    /\ running[t] # None
+    /\ running' = [running EXCEPT ![t] = None]
+    /\ UNCHANGED <<made, live, hold, leased, ended, anchors, support, heldBy, gen, hover, reg, scoped, bodies,
+                   creating, ghost, disposing, late, budget, rising, swept, cvars, owing, due>>
+
+-----------------------------------------------------------------------------
 
 Init ==
     /\ made = Born
@@ -1090,6 +1142,9 @@ Init ==
     /\ onto = {}
     /\ rs = [t \in Thread |-> {}]
     /\ inflt = {}
+    /\ running = [t \in Thread |-> None]
+    /\ owing = {}
+    /\ due = {}
     \* With Counted, support and counts as the anchors and edges of Born give them, and the marks of its
     \* registered writers (the conjuncts above are assigned first).
     /\ supd = IF Counted THEN TrueSup ELSE {}
@@ -1114,14 +1169,16 @@ SweptNext ==
           \/ \E u \in Thread : Send(t, u, n)
     \/ \E t \in Thread : LeaseEnd(t)
 
+\* The steps that settle a node, which also take the run it owes.
+Settling ==
+    \E t \in Thread : (\E x \in xing[t] : CSync(t, x)) \/ (\E n \in Node : RiseHelp(t, n))
+
 CountedInternal ==
     \/ \E t \in Thread :
           \/ CCreateHold(t) \/ CCreateRegister(t) \/ CCreateOrphan(t) \/ CDisposeTear(t) \/ CRiseEnd(t)
           \/ CLeaseDone(t)
           \/ TrialStart(t) \/ TrialDecide(t) \/ TrialEnd(t) \/ TrialCarried(t)
-          \/ \E x \in xing[t] : CSync(t, x)
           \/ \E n \in Node : CFree(t, n) \/ CDec(t, n) \/ CInc(t, n) \/ TrialClaim(t, n) \/ TrialLetGo(t, n)
-                                   \/ RiseHelp(t, n)
     \/ \E w \in Node : BodyDrop(w) /\ UNCHANGED cvars
     \/ \E m \in Node : CLift(m)
 
@@ -1136,8 +1193,14 @@ CountedNext ==
              /\ UNCHANGED cvars
     \/ \E t \in Thread : CLeaseEnd(t)
 
-Internal == IF Counted THEN CountedInternal ELSE SweptInternal /\ UNCHANGED cvars
-Next == IF Counted THEN CountedNext ELSE SweptNext /\ UNCHANGED cvars
+Internal ==
+    \/ (IF Counted THEN CountedInternal ELSE SweptInternal /\ UNCHANGED cvars) /\ UNCHANGED rvars
+    \/ Counted /\ Settling /\ UNCHANGED running
+    \/ \E t \in Thread : RunTaskEnd(t) \/ \E n \in Runs : OwedRunStart(t, n)
+Next ==
+    \/ (IF Counted THEN CountedNext ELSE SweptNext /\ UNCHANGED cvars) /\ UNCHANGED rvars
+    \/ Counted /\ Settling /\ UNCHANGED running
+    \/ \E t \in Thread : RunTaskEnd(t) \/ \E n \in Runs : WrittenRunStart(t, n) \/ OwedRunStart(t, n)
 
 Spec == Init /\ [][Next]_vars /\ WF_vars(Internal)
 \* The same steps without fairness: the models check Terminates through Progress and Acyclic under it.
@@ -1147,7 +1210,8 @@ Unfair == Init /\ [][Next]_vars
 (* Properties. *)
 
 Quiescent ==
-    /\ \A t \in Thread : Idle(t)
+    /\ \A t \in Thread : Idle(t) /\ running[t] = None
+    /\ due \cap live = {}
     /\ lock = None /\ bodies = {}
     /\ LET Tn == Torn IN \A n \in live : RefsT(n, Tn) > 0
 
@@ -1165,7 +1229,7 @@ LetGoSound == [][LET TS == TrueSup IN \A n \in support \ support' : n \in scoped
 \* Once lithia has nothing left to do, support holds exactly the supportable nodes an anchor reaches.
 NoLeak == Quiescent => support \subseteq TrueSup
 SupportHolds ==
-    Quiescent => LET TS == TrueSup IN \A n \in Vis \ ghost : (Supportable(n) /\ n \notin scoped /\ n \in TS) => n \in support
+    Quiescent => LET TS == TrueSup IN \A n \in Vis \ ghost : (Holdable(n) /\ n \in TS) => n \in support
 
 \* A node is in its creator's generation exactly when it names that creator, and a holdover holds
 \* only keyed members of it.
@@ -1198,6 +1262,17 @@ SupportExact == Quiescent => LET TS == TrueSup IN \A n \in live \ ghost : n \in 
 LastRefSound ==
     [][LET TS == TrueSup
        IN \A n \in Vis \ Vis' : ~(Supportable(n) /\ n \notin ghost' /\ n \notin scoped' /\ n \in TS)]_vars
+
+\* With Runs: a node that support or its creator let go of, and that no anchor, capture or child reaches, starts no run.
+LetGoStartsNoRun ==
+    [][\A t \in Thread : LET n == running'[t] IN
+          n # running[t] /\ n # None /\ n \notin ghost /\ LetGoOf(n, support) => n \in owing']_vars
+
+\* With Runs: a run is declined only where no anchor reaches the node.
+DeclineSound == [][owing' # owing => LET TS == TrueSup IN owing' \ owing \subseteq Node \ TS]_vars
+
+\* With Runs: once lithia has nothing left to do, no node that something reaches owes a run.
+OwedRunComes == Quiescent => \A n \in (owing \cap live) \ ghost : LetGoOf(n, support)
 
 \* Terminates without fairness. Every state is quiescent or lithia has a step left, and no behaviour
 \* changes the state forever (no cycle): a fair behaviour then ends, and ends quiescent.

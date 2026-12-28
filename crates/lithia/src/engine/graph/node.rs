@@ -239,9 +239,8 @@ pub(crate) trait AnyNode: only_the_record::IsTheNodeRecord + Send + Sync + Any {
     fn has_unstarted_block(&self) -> bool;
     /// `AsyncBlock::leave_alone` of an async source's block; false for any other node.
     fn refused_block_leaves_alone(&self, refused: RunId, window: &Arc<PropagationWindow>) -> bool;
-    /// Calls `act` if `run` is its current run, whose items land, or, with none given, if it was not disposed; and keeps
-    /// it so meanwhile: an async source's block is held in place, and any other node's run id moves at a run start alone
-    /// (spec §7.3 item 4, §8, §10.5).
+    /// Calls `act` if `run` is its current run, whose items land, or, with none given, if it was not disposed; an async
+    /// source's block is held in place meanwhile (spec §7.3 item 4, §8, §10.5).
     fn while_run_is_current(&self, run: Option<&RunControl>, act: &mut dyn FnMut());
     /// Its body, as `Any`: a `BodyAndValue<K>` or an `AsyncBlock<K>` for a node with a body, which a reclaim reaches.
     fn body_as_any(&self) -> &(dyn Any + Send + Sync);

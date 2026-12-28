@@ -4,10 +4,10 @@
 //! Reference counting, disposal and ghosts (spec §10).
 
 use std::sync::Arc;
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::time::Duration;
 
-use lithia::{Changes, DerivedHandle, SourceHandle, State, node};
+use lithia::{Changes, DerivedHandle, SourceHandle, State, StateReader, node};
 
 /// A value that counts its drops; every two compare equal.
 struct Counted(Arc<AtomicUsize>);
@@ -464,4 +464,302 @@ async fn an_output_takes_the_disposed_option() {
     let shown: [State; 3] =
         [&host.masked, &host.pending, &host.plain].map(|output: &SourceHandle<u32>| *output.node.state().get());
     assert_eq!(shown, [State::Ready, State::Pending, State::Ghost]);
+}
+
+/// A waker that hands each wake to the test and holds up the thread that woke it until the test lets it go on.
+struct HoldsUpItsWakingThread {
+    woken: std::sync::Mutex<std::sync::mpsc::Sender<()>>,
+    go_on: std::sync::Mutex<std::sync::mpsc::Receiver<()>>,
+}
+
+impl std::task::Wake for HoldsUpItsWakingThread {
+    fn wake(self: Arc<Self>) {
+        // Either fails once the test has what it waited for.
+        let _ = self.woken.lock().unwrap().send(());
+        let _ = self.go_on.lock().unwrap().recv();
+    }
+}
+
+/// A waker that holds up each thread that wakes it, one `()` sent to it for each, with what says that one is held.
+fn holds_up_its_waking_thread() -> (std::task::Waker, std::sync::mpsc::Receiver<()>, std::sync::mpsc::Sender<()>) {
+    let (woken, wakes) = std::sync::mpsc::channel::<()>();
+    let (go_on, goes_on) = std::sync::mpsc::channel::<()>();
+    let waker: std::task::Waker = std::task::Waker::from(Arc::new(HoldsUpItsWakingThread {
+        woken: std::sync::Mutex::new(woken),
+        go_on: std::sync::Mutex::new(goes_on),
+    }));
+    (waker, wakes, go_on)
+}
+
+/// Delivers `effect`'s creation and waits until the thread that ends its run is held up, before it lets go of the node;
+/// it goes on once the sender drops. The effect's stream of its state, which holds it weakly, is what that thread wakes.
+async fn held_up_as_its_run_ends(effect: DerivedHandle<()>) -> std::sync::mpsc::Sender<()> {
+    use futures_core::Stream;
+    let (waker, wakes, go_on) = holds_up_its_waking_thread();
+    let mut context: std::task::Context<'_> = std::task::Context::from_waker(&waker);
+    let mut states: Changes<lithia::State> = lithia::Readable::changes(&effect.node.state());
+    drop(effect);
+    assert!(std::pin::Pin::new(&mut states).poll_next(&mut context).is_ready(), "its state before its run");
+    assert!(std::pin::Pin::new(&mut states).poll_next(&mut context).is_pending());
+    tokio::task::yield_now().await; // delivers its creation
+    wakes.recv().unwrap();
+    go_on
+}
+
+/// A node support let go of starts no further run, though the thread that ended its last one is held up before it lets
+/// go of the node (spec §7.2, Creator order; §10.2).
+#[lithia::test(tokio::test(flavor = "multi_thread", worker_threads = 2))]
+async fn a_node_let_go_of_starts_no_run_its_ending_run_keeps_it_alive_for() {
+    let runs: Arc<AtomicUsize> = Arc::new(AtomicUsize::new(0));
+    let rates: SourceHandle<u32> = node!(1);
+    let price: SourceHandle<u32> = node!(2).scoped();
+    let effect: DerivedHandle<()> = {
+        let runs: Arc<AtomicUsize> = runs.clone();
+        node!(|price, rates| {
+            let _ = (price.get(), rates.get());
+            runs.fetch_add(1, Ordering::SeqCst);
+        })
+    };
+    let go_on: std::sync::mpsc::Sender<()> = held_up_as_its_run_ends(effect).await;
+    assert_eq!(runs.load(Ordering::SeqCst), 1);
+    drop(price); // only the ending thread holds the effect now
+    let written: SourceHandle<u32> = rates.clone();
+    // A scope of its own: this one's stays open while the run ends.
+    tokio::spawn(async move {
+        written.set(2);
+        lithia::flush().await;
+    })
+    .await
+    .unwrap();
+    drop(go_on);
+    lithia::flush().await;
+    assert_eq!(runs.load(Ordering::SeqCst), 1, "it ran on a write made after support let go of it");
+}
+
+/// `settled` waits until the thread that ended a run has let go of its node, so what a test then lets go of is freed at
+/// once (spec §10.1, §11.3).
+#[lithia::test(tokio::test(flavor = "multi_thread", worker_threads = 2))]
+async fn settled_waits_until_an_ending_run_has_let_go_of_its_node() {
+    let rates: SourceHandle<u32> = node!(1);
+    let effect: DerivedHandle<()> = node!(|rates| {
+        let _ = rates.get();
+    });
+    let go_on: std::sync::mpsc::Sender<()> = held_up_as_its_run_ends(effect).await;
+    let mut settled = std::pin::pin!(lithia::testing::settled(&rates));
+    let mut context: std::task::Context<'_> = std::task::Context::from_waker(std::task::Waker::noop());
+    assert!(settled.as_mut().poll(&mut context).is_pending(), "the ending thread still holds the node");
+    drop(go_on);
+    settled.await;
+}
+
+/// `settled` waits until the task of a load has let go of its node too, once the load has landed (spec §10.1, §11.3).
+// One worker, so the run that hands the load over has ended once the load is polled.
+#[lithia::test(tokio::test(flavor = "multi_thread", worker_threads = 1))]
+async fn settled_waits_until_a_load_s_task_has_let_go_of_its_node() {
+    let (polled, lands): (Arc<AtomicBool>, Arc<tokio::sync::Notify>) = Default::default();
+    let id: SourceHandle<u32> = node!(1);
+    let user: DerivedHandle<u32> = {
+        let (polled, lands): (Arc<AtomicBool>, Arc<tokio::sync::Notify>) = (polled.clone(), lands.clone());
+        node!(|id| {
+            let (id, polled, lands): (u32, Arc<AtomicBool>, Arc<tokio::sync::Notify>) =
+                (*id.get(), polled.clone(), lands.clone());
+            emit {
+                node: async move {
+                    polled.store(true, Ordering::SeqCst);
+                    lands.notified().await;
+                    id
+                },
+            };
+        })
+    };
+    lithia_test::until(|| polled.load(Ordering::SeqCst)).await;
+    let (waker, wakes, go_on) = holds_up_its_waking_thread();
+    let mut context: std::task::Context<'_> = std::task::Context::from_waker(&waker);
+    {
+        // Unconstrained: a spent budget would have this thread wake itself, and be held up.
+        let mut settled = std::pin::pin!(tokio::task::unconstrained(lithia::testing::settled(&user)));
+        assert!(settled.as_mut().poll(&mut context).is_pending(), "the load is yet to land");
+        lands.notify_one();
+        loop {
+            wakes.recv().unwrap();
+            if settled.as_mut().poll(&mut context).is_ready() {
+                break;
+            }
+            go_on.send(()).unwrap();
+        }
+    }
+    // The thread that woke it is still held up, with whatever it holds.
+    let mut values: Changes<u32> = user.changes();
+    drop((user, id));
+    let mut ended = std::pin::pin!(async { while values.next().await.is_some() {} });
+    let mut noop: std::task::Context<'_> = std::task::Context::from_waker(std::task::Waker::noop());
+    assert!(ended.as_mut().poll(&mut noop).is_ready(), "the load's task still holds the node");
+    drop(go_on);
+}
+
+/// A reader not kept yet reaches nothing, so its node starts no run; kept, it brings the run the node owes, its first
+/// too, by whichever way it is kept (spec §3.4, §7.2, Creator order).
+#[lithia::test]
+async fn a_reader_kept_late_brings_its_node_s_first_run() {
+    let id: SourceHandle<u32> = node!(1);
+    let runs: Arc<AtomicUsize> = Arc::new(AtomicUsize::new(0));
+    let unread = |scoped_memo: bool| -> StateReader {
+        let runs: Arc<AtomicUsize> = runs.clone();
+        if scoped_memo {
+            node!(async |id| {
+                runs.fetch_add(1, Ordering::SeqCst);
+                *id.get() + 1
+            })
+            .scoped()
+            .node
+            .state()
+        } else {
+            node!(async {
+                runs.fetch_add(1, Ordering::SeqCst);
+                5u32
+            })
+            .node
+            .state()
+        }
+    };
+    for scoped_memo in [false, true] {
+        for kept_by in ["a poll", "a clone", "a child", "a capture"] {
+            runs.store(0, Ordering::SeqCst);
+            let case: String = format!("scoped memo {scoped_memo}, kept by {kept_by}");
+            let mut state: StateReader = unread(scoped_memo);
+            lithia::flush().await;
+            assert_eq!((runs.load(Ordering::SeqCst), *state.get()), (0, State::Pending), "{case}");
+            let mut kept: Option<StateReader> = None;
+            let mut child: Option<DerivedHandle<bool>> = None;
+            match kept_by {
+                "a poll" => assert!(state.next().await.is_some()),
+                "a clone" => kept = Some(state.clone()),
+                "a child" => child = Some(node!(|state| *state.get() == State::Ready)),
+                _ => {
+                    child = Some(node!(|id| {
+                        let _ = id.get();
+                        *state.get() == State::Ready
+                    }));
+                }
+            }
+            lithia::flush().await;
+            lithia::testing::settled(&id).await;
+            assert_eq!(runs.load(Ordering::SeqCst), 1, "{case}");
+            assert!(kept.is_none_or(|kept: StateReader| *kept.get() == State::Ready), "{case}");
+            // The child reruns as the state changes; the capture reads it only as `id` does.
+            assert!(kept_by != "a child" || child.is_some_and(|child: DerivedHandle<bool>| *child.get()), "{case}");
+        }
+    }
+}
+
+/// A body that captures a reader not kept yet reaches its node through the capture alone: the reader it was cloned from
+/// still keeps nothing, in memory or running (spec §3.4, §10.1).
+#[lithia::test]
+async fn a_captured_reader_does_not_keep_the_one_it_was_cloned_from() {
+    let id: SourceHandle<u32> = node!(1);
+    let base: usize = lithia::testing::live_nodes().await;
+    for as_dependency in [true, false] {
+        let runs: Arc<AtomicUsize> = Arc::new(AtomicUsize::new(0));
+        let counted: Arc<AtomicUsize> = runs.clone();
+        let memo: DerivedHandle<u32> = node!(|id| {
+            counted.fetch_add(1, Ordering::SeqCst);
+            *id.get()
+        })
+        .scoped();
+        lithia::flush().await;
+        let state: StateReader = memo.node.state();
+        drop(memo);
+        let child: DerivedHandle<bool> = if as_dependency {
+            node!(|state| *state.get() == State::Ready).scoped()
+        } else {
+            node!(|id| *id.get() > 0 && *state.get() == State::Ready).scoped()
+        };
+        id.set(2);
+        lithia::flush().await;
+        assert_eq!(runs.load(Ordering::SeqCst), 2, "the child reaches it, as a dependency: {as_dependency}");
+        drop(child);
+        lithia::testing::settled(&id).await;
+        id.set(1);
+        lithia::flush().await;
+        assert_eq!(runs.load(Ordering::SeqCst), 2, "nothing reaches it, as a dependency: {as_dependency}");
+        drop(state);
+        lithia::testing::settled(&id).await;
+        assert_eq!(lithia::testing::live_nodes().await, base);
+
+        // A body that never ends holds its reader for good, and so must not hold the node it reads by it.
+        let input: SourceHandle<u32> = node!(1);
+        let memo: DerivedHandle<u32> = node!(|input| *input.get()).scoped();
+        let (at_its_wait, waits): (tokio::sync::mpsc::UnboundedSender<()>, _) = tokio::sync::mpsc::unbounded_channel();
+        let mut waits: tokio::sync::mpsc::UnboundedReceiver<()> = waits;
+        let watcher: DerivedHandle<()> = node!(async |memo| {
+            let _ = memo.get();
+            let state: StateReader = memo.node.state();
+            if *as_dependency {
+                node!(|state| {
+                    let _ = state.get();
+                });
+            } else {
+                node!(|memo| {
+                    let _ = (memo.get(), state.get());
+                });
+            }
+            let _ = at_its_wait.send(());
+            std::future::pending::<()>().await;
+            drop(state);
+        });
+        assert!(waits.recv().await.is_some());
+        drop((input, memo, watcher));
+        let freed: Result<(), tokio::time::error::Elapsed> = tokio::time::timeout(Duration::from_secs(10), async {
+            while lithia::testing::live_nodes().await != base {
+                tokio::task::yield_now().await;
+            }
+        })
+        .await;
+        let left: usize = lithia::testing::live_nodes().await - base;
+        assert!(freed.is_ok(), "{left} nodes left, as a dependency: {as_dependency}");
+    }
+}
+
+/// A write that reached a node while nothing else did is not lost: the node runs on it once a handle or support reaches
+/// it again, and support holds it as before (spec §7.2, Creator order; §10.1).
+#[lithia::test]
+async fn a_node_reached_again_runs_on_the_write_it_missed() {
+    for by_support in [false, true] {
+        let rates: SourceHandle<u32> = node!(1);
+        let give: SourceHandle<bool> = node!(false);
+        let price: SourceHandle<u32> = node!(2).scoped();
+        let returned: Arc<std::sync::Mutex<Option<SourceHandle<u32>>>> = Arc::default();
+        let given: Arc<std::sync::Mutex<Option<SourceHandle<u32>>>> = returned.clone();
+        let _keeper: DerivedHandle<()> = node!(|give, price| {
+            if *give.get() {
+                *given.lock().unwrap() = Some(price.clone());
+            }
+        });
+        let seen: Arc<std::sync::Mutex<Vec<u32>>> = Arc::default();
+        let sees: Arc<std::sync::Mutex<Vec<u32>>> = seen.clone();
+        let effect: DerivedHandle<()> = node!(|price, rates| {
+            let _ = price.get();
+            sees.lock().unwrap().push(*rates.get());
+        });
+        lithia::flush().await;
+        let mut state: StateReader = effect.node.state();
+        drop((effect, price));
+        lithia::testing::settled(&rates).await;
+        rates.set(5);
+        lithia::flush().await;
+        assert_eq!(*seen.lock().unwrap(), [1], "it ran for a reader that keeps nothing running");
+        if !by_support {
+            assert!(state.next().await.is_some());
+            lithia::flush().await;
+            assert_eq!(*seen.lock().unwrap(), [1, 5], "its reader is kept");
+        }
+        give.set(true);
+        lithia::flush().await;
+        assert!(returned.lock().unwrap().is_some());
+        assert_eq!(*seen.lock().unwrap(), [1, 5], "by support: {by_support}");
+        drop(state);
+        rates.set(9);
+        lithia::flush().await;
+        assert_eq!(*seen.lock().unwrap(), [1, 5, 9], "support holds it");
+    }
 }

@@ -371,15 +371,14 @@ async fn a_node_whose_parent_failed_while_input_waited_reruns_on_it_once_that_re
 }
 
 /// How many events so far tell of a cut and hold `writer`, a cut writer's field.
-fn cuts(writer: &str) -> usize {
+pub(crate) fn cuts(writer: &str) -> usize {
     let events: Arc<Mutex<Vec<Captured>>> = events();
     let events: std::sync::MutexGuard<'_, Vec<Captured>> = events.lock().unwrap();
     events.iter().filter(|event: &&Captured| event.text.contains("a cycle cut") && event.text.contains(writer)).count()
 }
 
-/// A reader reflows an async node as its input changes, and the node writes that input: a cycle, which waits for the
-/// node's run where the reflow does. The node reruns on the reader's chain, so its write reruns the reader no more
-/// (rule 6, spec §7.4), whether the run it waited for ended or a write superseded it.
+/// A reader reflows an async node as its input changes, and the node writes that input, a cycle: the node reruns on the
+/// reader's chain, so its write reruns the reader no more, however the run it waited for ended (rule 6, spec §7.4).
 #[lithia::test]
 async fn a_cycle_through_input_that_waits_ends_where_it_began() {
     for superseded in [false, true] {
@@ -513,4 +512,31 @@ async fn flush_waits_for_a_successor_in_its_first_poll_that_came_too_soon_for_a_
 #[lithia::test(tokio::test(flavor = "multi_thread", worker_threads = 4))]
 async fn flush_waits_for_a_successor_in_its_first_poll_that_read_a_change() {
     flush_waits_for_a_run_that_took_over_only_released_propagation_windows(false).await;
+}
+
+/// Support lets go of a node whose run awaits: it is freed with the input that waits for that run (spec §10.1, §10.2).
+#[lithia::test]
+async fn a_node_let_go_of_while_its_run_awaits_drops_the_input_that_waits() {
+    let gate: Gate = Gate::shut();
+    let starts: Notes<u32> = Notes::default();
+    let p: SourceHandle<u32> = node!(1);
+    let base: usize = lithia::testing::live_nodes().await;
+    let price: SourceHandle<u32> = node!(1).scoped();
+    node!(async |p, price| {
+        starts.add(*p.get() * *price.get());
+        gate.passed().await;
+    });
+    flushed("its creation").await;
+    // The run at 2 takes over from the one at 1; 3 waits for it.
+    for value in 2..=3u32 {
+        p.set(value);
+        flushed(&format!("{value}")).await;
+    }
+    assert_eq!(starts.all(), [1, 2]);
+    drop(price);
+    assert_eq!(lithia::testing::live_nodes().await, base, "its run awaits, so nothing holds it");
+    gate.open();
+    p.set(4);
+    flushed("a write to what it read").await;
+    assert_eq!(starts.all(), [1, 2], "a node let go of ran");
 }

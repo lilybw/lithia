@@ -17,6 +17,8 @@ use crate::engine::graph::ids::RunId;
 use crate::engine::graph::outputs::AnyValue;
 #[cfg(feature = "test-util")]
 use crate::engine::graph::scope::{HoldsNodesForNow, Scope};
+use crate::engine::protocol::batch;
+use crate::engine::protocol::first_poll::HeldWindows;
 use crate::engine::run::load::LoadTask;
 use crate::engine::sync::{Mutex, MutexGuard};
 
@@ -100,6 +102,8 @@ pub(crate) struct AwaitedLoads {
     protected: bool,
     /// The newest run's load, the latest write, which starts once the protected one has given a value or ended.
     waiting: Option<AwaitedLoad>,
+    /// The windows that wait for the first polls of what is awaited, held while one of those under way is yet to end.
+    held: HeldWindows,
 }
 
 /// What a node awaits, if anything: boxed, as most nodes never await a load.
@@ -129,7 +133,7 @@ pub(crate) enum LoadGave {
 /// What a load under way changed as it gave its node something.
 #[derive(Default)]
 pub(crate) struct LoadStep {
-    /// The loads it dropped.
+    /// The loads it dropped, and the windows for the step to deliver into.
     pub(crate) dropped: DroppedLoads,
     /// The task of the load that waited for it, to start, if it was taken in by now.
     pub(crate) next: Option<Box<LoadTask>>,
@@ -137,10 +141,12 @@ pub(crate) struct LoadStep {
 
 impl AwaitedLoads {
     fn of(load: AwaitedLoad) -> Box<AwaitedLoads> {
-        Box::new(AwaitedLoads { under_way: smallvec::smallvec![load], protected: false, waiting: None })
+        let under_way: SmallVec<[AwaitedLoad; 1]> = smallvec::smallvec![load];
+        Box::new(AwaitedLoads { under_way, protected: false, waiting: None, held: HeldWindows::default() })
     }
 
-    /// `load`, the latest write to the node, takes its place in `slot`; the loads it drops.
+    /// `load`, the latest write to the node, takes its place in `slot`, whose windows then wait for it; the loads it
+    /// drops.
     pub(crate) fn place(slot: &mut AwaitedLoadsSlot, load: Arc<Load>, owner: LoadOwner) -> DroppedLoads {
         let mut dropped: DroppedLoads = DroppedLoads::default();
         let next: AwaitedLoad = AwaitedLoad { load, owner, task: None, first_poll_due: true };
@@ -154,13 +160,13 @@ impl AwaitedLoads {
         );
         if of_a_rerun && awaited.protected {
             // Of the runs that came meanwhile, the last one's load alone waits.
-            dropped.0.extend(awaited.waiting.replace(next));
+            dropped.loads.extend(awaited.waiting.replace(next));
             return dropped;
         }
         // A later emit of the same run stands in for the load it drops, protected as that was.
         awaited.protected = of_a_rerun || (awaited.protected && owner == awaited.owner_under_way());
-        dropped.0.extend(awaited.under_way.drain(..));
-        dropped.0.extend(awaited.waiting.take());
+        dropped.loads.extend(awaited.under_way.drain(..));
+        dropped.loads.extend(awaited.waiting.take());
         awaited.under_way.push(next);
         dropped
     }
@@ -175,9 +181,9 @@ impl AwaitedLoads {
     ) -> Option<DroppedLoads> {
         let awaited: &mut AwaitedLoads = slot.as_mut()?;
         let at: usize = awaited.place_of(by)?;
-        let dropped: DroppedLoads = DroppedLoads(awaited.under_way.drain(at + 1..).collect());
+        let loads: Vec<AwaitedLoad> = awaited.under_way.drain(at + 1..).collect();
         awaited.under_way.push(AwaitedLoad { load, owner, task: None, first_poll_due: true });
-        Some(dropped)
+        Some(DroppedLoads { loads, held: HeldWindows::default() })
     }
 
     /// Where `load` stands among those under way.
@@ -195,13 +201,32 @@ impl AwaitedLoads {
         self.under_way.iter().all(|held: &AwaitedLoad| held.first_poll_due)
     }
 
-    /// The first poll of `load` has ended; whether `load` is under way.
-    pub(crate) fn first_poll_ended(&mut self, load: &Arc<Load>) -> bool {
-        let at: Option<usize> = self.place_of(load);
-        at.is_some_and(|at: usize| {
-            self.under_way[at].first_poll_due = false;
-            true
-        })
+    /// The first poll of `load` has ended; the windows to deliver it into, or none where the load is not under way.
+    pub(crate) fn first_poll_ended(&mut self, load: &Arc<Load>) -> Option<HeldWindows> {
+        let at: usize = self.place_of(load)?;
+        self.under_way[at].first_poll_due = false;
+        Some(self.windows_of_a_poll())
+    }
+
+    /// Whether the first poll of one that is under way is yet to end.
+    fn holds_windows(&self) -> bool {
+        self.under_way.iter().any(|held: &AwaitedLoad| held.first_poll_due)
+    }
+
+    /// The windows a poll delivers into: those held, let go of unless another first poll is due that holds them on.
+    fn windows_of_a_poll(&mut self) -> HeldWindows {
+        if self.holds_windows() { self.held.shared() } else { std::mem::take(&mut self.held) }
+    }
+
+    /// Has `slot` hold `windows` as well; given back where it awaits no first poll.
+    pub(crate) fn hold(slot: &mut AwaitedLoadsSlot, windows: HeldWindows) -> HeldWindows {
+        match slot.as_deref_mut().filter(|awaited: &&mut AwaitedLoads| awaited.holds_windows()) {
+            Some(awaited) => {
+                awaited.held.append(windows);
+                HeldWindows::default()
+            }
+            None => windows,
+        }
     }
 
     /// Whom the loads under way were brought by.
@@ -242,40 +267,47 @@ impl AwaitedLoads {
         let at: usize = awaited.place_of(load)?;
         let mut step: LoadStep = LoadStep::default();
         if gave != LoadGave::NoValue {
-            step.dropped.0.extend(awaited.under_way.drain(at + 1..));
+            step.dropped.loads.extend(awaited.under_way.drain(at + 1..));
             // It has been let land: from now on it is as any other.
             awaited.protected = false;
         }
         // Its task holds it, so nothing drops here.
         let ended: Option<AwaitedLoad> = (gave != LoadGave::Item).then(|| awaited.under_way.remove(at));
         drop(ended);
-        if !awaited.protected || awaited.under_way.is_empty() {
-            if let Some(mut next) = awaited.waiting.take() {
-                step.dropped.0.extend(awaited.under_way.drain(..));
-                step.next = next.task.take();
-                *slot = Some(AwaitedLoads::of(next));
-            } else if awaited.under_way.is_empty() {
-                *slot = None;
-            }
+        if (!awaited.protected || awaited.under_way.is_empty())
+            && let Some(mut next) = awaited.waiting.take()
+        {
+            step.dropped.loads.extend(awaited.under_way.drain(..));
+            step.next = next.task.take();
+            awaited.under_way.push(next);
+            awaited.protected = false;
+        }
+        step.dropped.held = awaited.windows_of_a_poll();
+        if awaited.under_way.is_empty() {
+            *slot = None;
         }
         Some(step)
     }
 }
 
 /// Loads a step dropped: once it holds no lock, the tasks of those under way are woken, and the futures of the others
-/// drop.
+/// drop, and the windows no load of the node holds any more go with the step's writes.
 #[must_use = "a dropped load ends once its task is woken"]
 #[derive(Default)]
-pub(crate) struct DroppedLoads(Vec<AwaitedLoad>);
+pub(crate) struct DroppedLoads {
+    loads: Vec<AwaitedLoad>,
+    held: HeldWindows,
+}
 
 impl DroppedLoads {
     /// Those of `slot`, if it held any.
     pub(crate) fn of(slot: Option<Box<AwaitedLoads>>) -> DroppedLoads {
         let mut dropped: DroppedLoads = DroppedLoads::default();
         if let Some(awaited) = slot {
-            let AwaitedLoads { under_way, waiting, .. }: AwaitedLoads = *awaited;
-            dropped.0.extend(under_way);
-            dropped.0.extend(waiting);
+            let AwaitedLoads { under_way, waiting, held, .. }: AwaitedLoads = *awaited;
+            dropped.loads.extend(under_way);
+            dropped.loads.extend(waiting);
+            dropped.held = held;
         }
         dropped
     }
@@ -284,25 +316,33 @@ impl DroppedLoads {
     pub(crate) fn append(&mut self, other: DroppedLoads) {
         // Most steps drop none.
         if !other.is_empty() {
-            self.0.extend(other.0);
+            self.loads.extend(other.loads);
+            self.held.append(other.held);
         }
     }
 
     pub(crate) fn is_empty(&self) -> bool {
-        self.0.is_empty()
+        self.loads.is_empty() && self.held.is_empty()
+    }
+
+    /// Takes the windows out, for a step that brings nothing in the loads' place.
+    pub(crate) fn take_windows(&mut self) -> HeldWindows {
+        std::mem::take(&mut self.held)
     }
 
     /// Whether a run of a body brought any of them.
     pub(crate) fn any_of_a_run(&self) -> bool {
-        self.0.iter().any(|held: &AwaitedLoad| held.owner != LoadOwner::Outside)
+        self.loads.iter().any(|held: &AwaitedLoad| held.owner != LoadOwner::Outside)
     }
 
-    /// Wakes the task of each, called with no lock held.
+    /// Wakes the task of each, and records the windows in the current batch, or lets go of them at once; called with no
+    /// lock held.
     #[inline]
     pub(crate) fn wake(self) {
-        for AwaitedLoad { load, .. } in self.0 {
+        for AwaitedLoad { load, .. } in self.loads {
             load.wake();
         }
+        batch::record_held_windows(self.held);
     }
 }
 
@@ -345,7 +385,7 @@ mod tests {
             let loads: Vec<Arc<Load>> = owners.iter().map(|_: &LoadOwner| Load::new(None)).collect();
             let mut dropped: usize = 0;
             for (load, owner) in loads.iter().zip(owners) {
-                dropped += AwaitedLoads::place(&mut slot, load.clone(), *owner).0.len();
+                dropped += AwaitedLoads::place(&mut slot, load.clone(), *owner).loads.len();
             }
             assert_eq!(held(&slot, &loads), (vec![left.0], left.1), "{owners:?}");
             assert_eq!(dropped + 1 + usize::from(left.1.is_some()), owners.len(), "each load is held or dropped");
@@ -398,7 +438,7 @@ mod tests {
         }
         // A later write of the body replaces them all.
         let mut slot: AwaitedLoadsSlot = slot(false);
-        assert_eq!(AwaitedLoads::place(&mut slot, last.clone(), run(2)).0.len(), 3);
+        assert_eq!(AwaitedLoads::place(&mut slot, last.clone(), run(2)).loads.len(), 3);
         assert_eq!(held(&slot, &loads), (vec![3], None));
         // The code of one it dropped hands nothing over, whether another is held or none.
         for mut slot in [slot, None] {

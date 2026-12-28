@@ -13,6 +13,7 @@ use crate::engine::graph::node::{NodeRef, WeakNodeRef};
 use crate::engine::graph::propagation_window::PropagationWindow;
 use crate::engine::graph::scope::{self, ScopeToken};
 use crate::engine::graph::sub_nodes::SubNodesChanged;
+use crate::engine::protocol::first_poll::HeldWindows;
 #[cfg(feature = "test-util")]
 use crate::engine::run::control::RunControl;
 
@@ -41,7 +42,11 @@ pub(crate) struct Batch {
     pub(crate) reruns: Vec<WeakNodeRef>,
     /// Reclaimed keyed nodes whose captures changed, which rerun.
     pub(crate) refreshes: Vec<WeakNodeRef>,
+    /// Nodes reached again that owe a run, and the stamp each took as it was.
+    pub(crate) owed_runs: Vec<(WeakNodeRef, NodeId, Stamp)>,
     pub(crate) defers: Vec<Deferred>,
+    /// Windows that waited for the first polls of loads it dropped, let go of once the writes above are delivered.
+    pub(crate) held: HeldWindows,
 }
 
 impl Batch {
@@ -51,7 +56,22 @@ impl Batch {
             && self.creations.is_empty()
             && self.reruns.is_empty()
             && self.refreshes.is_empty()
+            && self.owed_runs.is_empty()
             && self.defers.is_empty()
+            && self.held.is_empty()
+    }
+
+    /// Adds what `more` holds.
+    pub(crate) fn append(&mut self, more: Batch) {
+        let Batch { writes, reflows, creations, reruns, refreshes, owed_runs, defers, held }: Batch = more;
+        self.writes.extend(writes);
+        self.reflows.extend(reflows);
+        self.creations.extend(creations);
+        self.reruns.extend(reruns);
+        self.refreshes.extend(refreshes);
+        self.owed_runs.extend(owed_runs);
+        self.defers.extend(defers);
+        self.held.append(held);
     }
 }
 
@@ -100,16 +120,25 @@ pub(crate) fn record_write(node: &NodeRef, stamp: Stamp, sub_nodes: SubNodesChan
 /// Adds what `batch` holds to the current batch, or delivers it at once.
 pub(crate) fn record_batch(batch: Batch) {
     let mut more: Option<Batch> = Some(batch);
-    record(|batch: &mut Batch| {
-        if let Some(Batch { writes, reflows, creations, reruns, refreshes, defers }) = more.take() {
-            batch.writes.extend(writes);
-            batch.reflows.extend(reflows);
-            batch.creations.extend(creations);
-            batch.reruns.extend(reruns);
-            batch.refreshes.extend(refreshes);
-            batch.defers.extend(defers);
+    record(|batch: &mut Batch| batch.append(more.take().unwrap_or_default()));
+}
+
+/// Records windows that loads dropped here held, in the current batch, or lets go of them at once with what took the
+/// loads' place.
+pub(crate) fn record_held_windows(held: HeldWindows) {
+    if held.is_empty() {
+        return;
+    }
+    let left: Option<HeldWindows> = context::with_frame(move |frame: Option<&Frame>| match frame {
+        Some(frame) => {
+            frame.batch_mut().held.append(held);
+            None
         }
+        None => Some(held),
     });
+    if let Some(held) = left {
+        held.bring_what_took_its_place(None).close();
+    }
 }
 
 /// Notes, on the running node, a node it writes without an edge, so `lithia::testing::settled`
@@ -132,6 +161,12 @@ fn note_written(here: ThreadContext<'_>, node: &NodeRef) {
 pub(crate) fn record_refresh(node: &NodeRef) {
     let weak: WeakNodeRef = Arc::downgrade(node);
     record(move |batch: &mut Batch| batch.refreshes.push(weak));
+}
+
+/// Records the run a node reached again at `stamp` owes (spec §7.2, Creator order).
+pub(crate) fn record_owed_run(node: &NodeRef, stamp: Stamp) {
+    let owed: (WeakNodeRef, NodeId, Stamp) = (Arc::downgrade(node), node.identity().id, stamp);
+    record(move |batch: &mut Batch| batch.owed_runs.push(owed));
 }
 
 /// Records a reflow in the current batch, or delivers it at once.

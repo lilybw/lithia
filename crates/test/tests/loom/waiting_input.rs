@@ -250,3 +250,45 @@ fn a_reflow_that_waits_meets_a_write_that_supersedes_the_run() {
         assert!([&[0, 1][..], &[0, 1, 1]].contains(&started.as_slice()), "{started:?}");
     });
 }
+
+/// Support lets go of the node in the last poll of the run its input waits for, and a worker takes up the rerun as the
+/// task ending that run still holds the node: nothing starts, and the node is freed (spec §7.2, Creator order).
+#[test]
+fn a_node_support_lets_go_of_drops_input_that_waits() {
+    check(|| {
+        let scope: ModelScope = ModelScope::new();
+        let gate: Gate = Gate::default();
+        let starts: Notes = Notes::default();
+        let last: std::sync::Arc<StdMutex<Option<SourceHandle<u32>>>> = std::sync::Arc::default();
+        let (input, price, slow): (SourceHandle<u32>, SourceHandle<u32>, DerivedHandle<()>) = scope.batch(|| {
+            let input: SourceHandle<u32> = node!(0);
+            let price: SourceHandle<u32> = node!(0).scoped();
+            let slow: DerivedHandle<()> = node!(async |input, price| {
+                let value: u32 = *input.get() + *price.get();
+                starts.lock().unwrap().push(value);
+                gate.passed().await;
+                let last: Option<SourceHandle<u32>> = last.lock().unwrap().take();
+                drop(last);
+            });
+            (input, price, slow)
+        });
+        scope.flush();
+        // The run at 1 takes over from the one at 0; 2 waits for it.
+        for value in [1, 2] {
+            scope.batch(|| input.set(value));
+            scope.flush();
+        }
+        assert_eq!(all(&starts), [0, 1]);
+        let task: model::TaskReference = model::task_reference(&slow);
+        drop(slow);
+        *last.lock().unwrap() = Some(price);
+        gate.open();
+        assert!(model::run_one(), "the run ends, and queues the rerun its input waits for");
+        scope.flush();
+        drop(task);
+        assert!(scope.settled(), "a propagation window the node left never settles");
+        assert_eq!(all(&starts), [0, 1], "it ran on input that waited, let go of before");
+        assert_eq!(scope.live(), 1, "only the input is left");
+        drop(input);
+    });
+}

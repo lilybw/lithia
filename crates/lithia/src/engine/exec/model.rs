@@ -247,6 +247,15 @@ pub fn work_until(stop: &loom::sync::atomic::AtomicBool) {
     }
 }
 
+/// The strong reference a run task has to its node while it polls, dropped by the thread that ends the run. The engine's
+/// `Arc`s are std's, so a model has it apart for loom to try every place of its drop.
+pub struct TaskReference(#[allow(dead_code)] NodeRef);
+
+/// A run task's reference to `node`, which anchors nothing (spec §10.1).
+pub fn task_reference<N: Readable>(node: &N) -> TaskReference {
+    TaskReference(node.__lithia_node().node)
+}
+
 /// Whether `node` and its descendants hold no open entry, no run, queued or in flight, and no unframed
 /// write on its way; waves first, then nodes parents first, so each lock sees the run that idled it.
 pub fn quiet<N: Readable>(node: &N) -> bool {

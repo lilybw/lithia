@@ -22,6 +22,7 @@ use crate::engine::graph::place::ValueLocation;
 use crate::engine::graph::scheduling::{CreatorState, SchedulingLockGuard, SchedulingState};
 use crate::engine::graph::visible_state::VisibleState;
 use crate::engine::lifetime::{drops, support};
+use crate::engine::protocol::first_poll::HeldWindows;
 use crate::engine::protocol::{after_unlock, batch, lifecycle};
 use crate::engine::run::control::RunControl;
 use crate::engine::run::load::UnstartedLoad;
@@ -153,9 +154,8 @@ pub(crate) fn refresh<Body: BodyPart>(
     drops::drop_owned(value, node.as_node().identity().runtime());
 }
 
-/// Hands a reclaimed source node what the new creation's block left as it ran: the values it emitted to it and its
-/// outputs, as writes, where it emitted any, and the loads it handed over, for its next run (spec §3.6, §10.1, Keyed nodes).
-/// The run of the block before ends first, so nothing of it lands over them (spec §3.7 rule 3).
+/// Hands a reclaimed source node what the new creation's block left as it ran, once the run of the block before has
+/// ended: the values it emitted, as writes, and the loads it handed over (spec §3.6, §3.7 rule 3, §10.1, Keyed nodes).
 pub(crate) fn refresh_by_block<K: NodeValue>(
     node: &TypedNodeRef<K>,
     emitted: Option<K>,
@@ -212,15 +212,15 @@ fn keep_inputs<K: NodeValue>(node: &TypedNodeRef<K>, inputs: CapturedComparisonI
 fn replace_body<Body: BodyPart>(node: &TypedNodeRef<Body::Value>, code: Body::Code, inputs: CapturedComparisonInputs) {
     replace_code::<Body>(node, code);
     let erased: NodeRef = node.clone();
-    // A run the node owes already, gated until now, runs the new body: no rerun is needed for it.
-    let owed: bool = node.as_node().is_derived()
+    // A run that is due already, gated until now, runs the new body: no rerun is needed for it.
+    let has_a_run_to_start: bool = node.as_node().is_derived()
         && node
             .as_node()
             .scheduling()
             .lock()
             .run_state()
-            .is_some_and(crate::engine::graph::scheduling::RunSchedule::owes_a_run);
-    if !owed {
+            .is_some_and(crate::engine::graph::scheduling::RunSchedule::has_a_run_to_start);
+    if !has_a_run_to_start {
         batch::record_refresh(&erased);
     }
     keep_inputs(node, inputs);
@@ -237,7 +237,10 @@ fn replace_code<Body: BodyPart>(node: &TypedNodeRef<Body::Value>, code: Body::Co
     if node.is_async_source() {
         lifecycle::kill_overtaken_run(&erased);
     }
+    // The new code runs once the creator's poll is delivered, in that poll's windows alone, as after a stopped run.
+    let held: HeldWindows = dropped.take_windows();
     dropped.wake();
+    held.let_go().close();
     if let Some(old) = old.stop() {
         drops::drop_later(old, node.as_node().identity().runtime());
     }

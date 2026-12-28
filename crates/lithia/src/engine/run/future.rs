@@ -31,6 +31,7 @@ use crate::engine::run::emit::{EmitCollector, PolledEmits, RunOfBody, returned};
 use crate::engine::run::load::{HandedOver, UnstartedLoad, hand_over, start_tasks};
 use crate::engine::value_cell::ValueCell;
 use crate::engine::{context, protocol};
+use crate::testing::run_tasks::RunTaskReference;
 
 /// A panic's payload, as `catch_unwind` returns it.
 pub(crate) type PanicPayload = Box<dyn Any + Send>;
@@ -170,8 +171,9 @@ impl<K: NodeValue> RunFuture<K> {
         }
         let _node_held: HoldsNodesForNow = control.holds_nodes_for_now();
         // Dropped as this poll returns (spec §10.1).
-        let upgraded: Option<NodeRef> = control.node.upgrade();
-        let Some((node, typed_node)) = upgraded.as_ref().and_then(|node: &NodeRef| Some((node, typed::<K>(node)?)))
+        let upgraded: Option<RunTaskReference> = RunTaskReference::upgrade(&control.node);
+        let Some((node, typed_node)) =
+            upgraded.as_ref().and_then(|node: &RunTaskReference| Some((&**node, typed::<K>(node)?)))
         else {
             stop(state, control);
             return (Poll::Ready(()), PropagationWindowTokens::new());
@@ -273,7 +275,11 @@ fn end_poll(
     });
     // A node that failed has none under way; a panic that failed nothing leaves its run's to go on (spec §9.1).
     let loads: Vec<UnstartedLoad> = if matches!(outcome, PollOutcome::Failed) { Vec::new() } else { loads };
-    let HandedOver { tasks, windows, mut closes }: HandedOver = hand_over(node, control, loads);
+    let HandedOver { tasks, windows, held, mut closes }: HandedOver = hand_over(node, control, loads);
+    let mut batch: Option<Batch> = batch;
+    if !held.is_empty() {
+        batch.get_or_insert_default().held.append(held);
+    }
     // Borrowed, so a poll that recorded nothing moves no batch.
     let at_once: bool = matches!(outcome, PollOutcome::Ended)
         && !control.first_release_done()
@@ -291,8 +297,7 @@ fn end_poll(
 }
 
 /// Polls a body once with `frame` current and the fast path paused, catching a panic, and publishes the value it ends
-/// with, compared with `equals`, as its emits of its node's own value are where it `emits` (spec §3.6, §9.1); how
-/// the poll ended, and what it emitted.
+/// with, compared with `equals`; returns how the poll ended, and what it emitted (spec §3.6, §9.1).
 fn poll_body<K: NodeValue>(
     frame: &Frame,
     node: &NodeRef,
@@ -378,7 +383,7 @@ impl<K: NodeValue> Drop for RunFuture<K> {
         // Dropped before finishing: the runtime shut down (spec §11.3).
         let state: RunState<K> = std::mem::replace(&mut self.state, RunState::Done);
         let control: &Arc<RunControl> = run_control(&self.frame);
-        let closes: PropagationWindowTokens = match control.node.upgrade() {
+        let closes: PropagationWindowTokens = match RunTaskReference::upgrade(&control.node) {
             Some(node) => protocol::lifecycle::abandon(&node, control),
             None => PropagationWindowTokens::new(),
         };
