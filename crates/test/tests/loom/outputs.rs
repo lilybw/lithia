@@ -392,14 +392,14 @@ fn an_output_emitted_as_a_parent_fails_its_node_tells_its_readers_it_failed() {
     });
 }
 
-/// As above, with two outputs in one `emit`, each a write of its own: neither lands over the failure, so the reader of
-/// each is told (spec §3.6, §9.2).
+/// As above, with two outputs in one `emit`, each a write of its own: neither lands over the failure, so a reader of the
+/// second is told too (spec §3.6, §9.2).
 #[test]
 fn two_outputs_emitted_as_a_parent_fails_their_node_both_fail() {
     check(|| {
         let scope: ModelScope = ModelScope::new();
         let gate: Gate = Gate::default();
-        let (n, readers) = scope.batch(|| {
+        let (n, host, reader) = scope.batch(|| {
             let n: SourceHandle<u32> = node!(1);
             let parent: DerivedHandle<u32> = node!(|n| 100 / *n.get());
             let host = node!(async |parent| (a: u32 { resilience: NONE }, b: u32 { resilience: NONE }) {
@@ -407,9 +407,8 @@ fn two_outputs_emitted_as_a_parent_fails_their_node_both_fail() {
                 gate.passed().await;
                 emit { a: value, b: value };
             }, { resilience: NONE });
-            let of_a: DerivedHandle<u32> = node!(|host.a| *host.a.get(), { resilience: NONE });
-            let of_b: DerivedHandle<u32> = node!(|host.b| *host.b.get(), { resilience: NONE });
-            (n, [of_a, of_b])
+            let reader: DerivedHandle<u32> = node!(|host.b| *host.b.get(), { resilience: NONE });
+            (n, host, reader)
         });
         scope.flush();
         gate.open();
@@ -420,10 +419,8 @@ fn two_outputs_emitted_as_a_parent_fails_their_node_both_fail() {
         // The poll that emits.
         model::run_one();
         fails.join().unwrap();
-        for reader in &readers {
-            scope.settle(reader);
-        }
-        let told: [State; 2] = readers.each_ref().map(|reader: &DerivedHandle<u32>| *reader.node.state().get());
-        assert_eq!(told, [State::Failed; 2], "the reader of each");
+        scope.settle(&reader);
+        let states: [State; 3] = [*host.a.node.state().get(), *host.b.node.state().get(), *reader.node.state().get()];
+        assert_eq!(states, [State::Failed; 3], "each output, and the reader of the second");
     });
 }
