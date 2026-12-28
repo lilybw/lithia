@@ -2395,11 +2395,18 @@ MUTATIONS: list[Mutation] = [
         "G73", "A load's task holding its node uncounted as it lands, so `settled` returns while it still does "
         "(spec §10.1)",
         "crates/lithia/src/engine/run/load.rs",
-        "        let node: Option<RunTaskReference> = RunTaskReference::upgrade(&self.node);\n"
-        "        let Some(node) = node.as_deref().filter(|node: &&NodeRef| self.write().lands(node.as_node())) else {\n",
-        "        let node: Option<NodeRef> = self.node.upgrade();\n"
-        "        let Some(node) = node.as_ref().filter(|node: &&NodeRef| self.write().lands(node.as_node())) else {\n",
+        "        let Some(node) = RunTaskReference::upgrade(&self.node) else {\n",
+        "        let Some(node) = self.node.upgrade() else {\n",
         "edge", "settled_waits_until_a_load_s_task_has_let_go_of_its_node",
+    ),
+    Mutation(
+        "G86", "A load's task taking its node again to bring it to rest, so `settled` returns before that (spec §10.1, §10.5)",
+        "crates/lithia/src/engine/run/load.rs",
+        "        if polled.is_ready() {\n            last_item::come_to_rest(&node);\n        }\n",
+        "        drop(node);\n        if polled.is_ready()\n"
+        "            && let Some(node) = RunTaskReference::upgrade(&self.node)\n        {\n"
+        "            last_item::come_to_rest(&node);\n        }\n",
+        "edge", "settled_waits_until_a_load_that_landed_has_its_node_at_rest",
     ),
     Mutation(
         "G74", "A write of a node's own value dropping what a block that never started handed to its outputs, which stay "

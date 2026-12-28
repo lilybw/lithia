@@ -263,7 +263,7 @@ shows only when its test is run.
   has released, an item whose block is replaced while it is compared, and an output's streams ending with their
   sender's lock released, and a write letting go of its comparator and its value with the write lock released; O1–O9, a node's own value as its output `node`, runs that emit nothing and an empty output
   list; O10, a wake under its sender's lock; V1–V3, the word cell's count and fences.
-- G1–G85 but G10, G29, G31 and G64, loads and the outputs they are for, lettered apart from the L of the lifetime specs:
+- G1–G86 but G10, G29, G31 and G64, loads and the outputs they are for, lettered apart from the L of the lifetime specs:
   - G1–G5, G11, G15, G19, G28 and G30, a load beside what drops it: a write, a disposal, a parent's failure, a
     shutdown or a later run, the wake its task is owed and the locks it is dropped and awaited under;
   - G7–G9, G34, G35 and G39, the `Pending` it leaves on its node, whose it is and who sees it;
@@ -278,7 +278,7 @@ shows only when its test is run.
   - G36, G42, G43, G52 and G68, what a load's code creates, reaches or hands out and who holds it;
   - G44–G51, G84 and G85, an output as a node of its own: its disposal, its support, its host-node's disposal, its
     reflow and its scope;
-  - G73, the hold a load's task has on its node, which `settled` waits for.
+  - G73 and G86, the hold a load's task has on its node, which `settled` waits for.
 - I1–I7, the standard traits and the keyed lookup: outputs' own ids and the keyed change detectors that compare them, a
   `Ref` built from a primitive, sites' equality, a stream's end, the order of an operator's operands, and what a
   lookup and a refresh compare of the sub-nodes a node reads.
