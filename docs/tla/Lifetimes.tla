@@ -1075,7 +1075,9 @@ CSync(t, x) ==
                                         \cup (IF x[2] = 1 /\ n \in oneMore /\ ~CannotChange(n) THEN NoMoreFrom({n}) ELSE {})]
                  /\ fl' = [fl EXCEPT ![t] = @ \cup {m \in below : mark[m] # None}]
                  /\ inflt' = IF x[2] = 1 /\ n \in oneMore /\ Want(n) THEN MarkIf(n, OutE(n)) ELSE inflt
-              /\ support' = IF HeldAtWork(n) THEN support \cup {n} ELSE support
+              \* What support held for a last emission it holds no more once the node is replaced, though a rise came first.
+              /\ support' = IF HeldAtWork(n) THEN support \cup {n}
+                            ELSE IF n \in replaced THEN support \ {n} ELSE support
               /\ UNCHANGED <<supd, cnt, cand, todo>>
          [] OTHER ->
               /\ xing' = [xing EXCEPT ![t] = @ \ {x}]

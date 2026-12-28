@@ -1203,9 +1203,12 @@ emission from every node it reaches before its handle is the caller's, as it bri
 that the last emission is out, or the node would end at its next fall without one. An emission of a run that a change
 overtook is delivered and is not the last one. A run that ends without a value ends the node too, and so does the limit,
 a step that may come at any moment before the last emission; time itself is left out. A source with a written value that
-is not delivered yet is at work, and ends once it is delivered. What a node made is, once it is gone, a node like any other, settled once; what its next run let go of, or what
-it held over and had not taken over, is replaced instead, and is declined and freed as today. That holds for a creator
-disposed of in mid-run too, whichever of the run's end and the teardown comes first.
+is not delivered yet is at work, and ends once it is delivered. What a node made is, once it is gone, a node like any
+other, settled once; what its next run let go of, or what it held over and had not taken over, is replaced instead, and
+is declined and freed as today. That holds for a creator disposed of in mid-run too, whichever of the run's end and the
+teardown comes first. Support may hold a replaced node already, for a last emission it was on as it still had its creator:
+settling it takes that hold back whatever its count says, or a rise that comes first keeps the old node beside the one
+that replaces it for as long as its parent lives (L111).
 
 A handle gives a node potential, but not one whose parents are all disposed of, or constants: nothing can change it any
 more. At rest it is a constant, and at work it has one more emission, which no rise lifts, though the handle holds it. It

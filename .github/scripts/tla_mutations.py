@@ -1168,7 +1168,7 @@ MUTATIONS: list[SpecMutation] = [
         "L97", "What a run held over is looked at as it ends, though its creator was let go of", "Lifetimes.tla",
         r"ELSE xing' = [xing EXCEPT ![t] = @ \cup SettleLeft(rel)] /\ UNCHANGED <<cnt, fl, cand>>",
         "ELSE UNCHANGED <<xing, cnt, fl, cand>>",
-        "MCLastKeyedDisposed", "CancelledRunStops",
+        "MCLastKeyedMade", "ReplacedIsLetGo",
     ),
     SpecMutation(
         "L98", "The children of a node whose run is cancelled are looked at again", "Lifetimes.tla",
@@ -1238,6 +1238,11 @@ MUTATIONS: list[SpecMutation] = [
         "L110", "A rise waits for the trial that has claimed a node whose last emission it is to lift", "Lifetimes.tla",
         r"Flaggable(m) == OneMore /\ m \in oneMore", r"Flaggable(m) == FALSE /\ m \in oneMore",
         "MCLastMakerLoop", "EndsUnreached",
+    ),
+    SpecMutation(
+        "L111", "What support held for a last emission goes once the node is replaced, though a rise came first",
+        "Lifetimes.tla", r"ELSE IF n \in replaced THEN support \ {n} ELSE support", "ELSE support",
+        "MCLastKeyedMade", "ReplacedIsLetGo",
     ),
     # AsyncBlock: what replaces, starts and stops one block (spec 7.3 items 4 and 5, 7.4, 8).
     SpecMutation(
