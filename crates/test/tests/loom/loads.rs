@@ -409,24 +409,31 @@ fn a_write_to_the_own_value_of_a_block_that_ran_stands_as_its_run_starts() {
     });
 }
 
-/// An output is loaded from outside as the run of its host-node ends without emitting it: it stays `Pending` for that
-/// load, which the run's end is none of (spec §3.7 rule 5).
+/// The code of an output's load hands the node its own value over as the body ends without one: the node awaits it, which
+/// the run's end is none of (spec §3.7 rule 5).
 #[test]
-fn a_run_that_ends_leaves_the_pending_of_an_output_loaded_meanwhile() {
+fn a_run_that_ends_leaves_the_own_value_a_loads_code_hands_over_meanwhile() {
     check(|| {
         let scope: ModelScope = ModelScope::new();
-        let a: SourceHandle<u32> = scope.batch(|| {
-            let host = node!((a: u32, b: u32) async { emit { b: 1 } });
-            host.a.clone()
+        let (_n, host) = scope.batch(|| {
+            let n: SourceHandle<u32> = node!(1);
+            let host = node!(async |n| (a: u32) {
+                let n: u32 = *n.get();
+                emit { a: async move {
+                    emit { node: later(7) };
+                    n
+                } };
+                SuspendOnce(false).await;
+            }, { init: 0 });
+            (n, host)
         });
-        let ends: loom::thread::JoinHandle<()> = worker(1);
-        scope.batch(|| a.load(std::future::pending()));
-        ends.join().unwrap();
-        scope.flush();
-        assert_eq!(state(&a), State::Pending, "the run's end took the load's wait for its own");
-        scope.batch(|| a.set(3));
-        scope.settle(&a);
-        assert_eq!((*a.get(), state(&a)), (3, State::Ready));
+        assert!(model::run_one(), "the body's first poll");
+        let other: loom::thread::JoinHandle<()> = worker(1);
+        let _: bool = model::run_one();
+        other.join().unwrap();
+        while model::run_one() {}
+        assert_eq!((*host.node.get(), *host.node.state().get()), (7, State::Ready), "the run's end dropped the load");
+        assert_eq!((*host.a.get(), *host.a.node.state().get()), (1, State::Ready));
     });
 }
 

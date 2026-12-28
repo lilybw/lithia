@@ -267,8 +267,8 @@ shows only when its test is run.
 - G1–G86 but G10, G24, G29, G31, G53, G64, G77, G78, G81 and G82, loads and the outputs they are for, lettered apart from the L of the lifetime specs:
   - G1–G5, G11, G15, G19, G28 and G30, a load beside what drops it: a write, a disposal, a shutdown or a
     later run, the wake its task is owed and the locks it is dropped and awaited under;
-  - G7–G9, G34, G35 and G39, the `Pending` it leaves on its node, whose it is and who sees it;
-  - G6, G13, G16, G17, G26, G27, G32, G70 and G74–G76, what a write, an emit and a run's end replace, as the block, its body,
+  - G8, G9, G34, G35 and G39, the `Pending` it leaves on its node, whose it is and who sees it;
+  - G6, G7, G13, G16, G17, G26, G27, G32, G70 and G74–G76, what a write, an emit and a run's end replace, as the block, its body,
     the load's own code or code outside brings it;
   - G12, G14 and G33, the load that waits behind another; G20 and G21, the writers a value lands with, which end a loop;
   - G18, G22, G23, G25, G54, G58, G59, G79, G80 and G83, failures: an output's own, a parent's, a body's panic, that of a
