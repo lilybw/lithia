@@ -3351,10 +3351,10 @@ MUTATIONS: list[Mutation] = [
         "macro", "expansions_match_their_snapshots",
     ),
     Mutation(
-        "N130", "A field after a value that reads an earlier field evaluated before it, out of the order written (spec §3.7)",
+        "N130", "A field after one that names an earlier field evaluated before it, out of the order written (spec §3.7)",
         "crates/macro/src/node/fields.rs",
-        "            all_after |= after && !derived;\n",
-        "            all_after |= after && !derived && false;\n",
+        "            after_host |= input",
+        "            after_host = input",
         "edge", "fields_are_evaluated_in_the_order_written",
     ),
 ]

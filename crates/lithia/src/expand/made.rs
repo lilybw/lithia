@@ -253,15 +253,16 @@ impl<K, Block> SourceStart<K, Block> {
     {
         source(site, &Captured::default(), Some(self.start), self.block, options, default_comparator, ())
     }
-}
 
-impl<K: NodeValue, Block> SourceStart<K, Block> {
     /// The value of a field, for the node of fields that has it as an output (spec §3.7).
     pub fn __lithia_field_value(
         self,
         site: &'static Site,
         default_comparator: PickDefaultComparator<K>,
-    ) -> FieldValue<K, Block> {
+    ) -> FieldValue<K, Block>
+    where
+        K: NodeValue,
+    {
         field_value(site, Captured::default(), self.start, self.block, default_comparator)
     }
 }
@@ -271,7 +272,7 @@ impl<N: Readable> ExistingNodeSource<N> {
     pub fn __lithia_field_value(
         self,
         _site: &'static Site,
-        _implicit: PickDefaultComparator<N::Value>,
+        _default_comparator: PickDefaultComparator<N::Value>,
     ) -> ExistingNodeSource<N> {
         self
     }
@@ -282,7 +283,7 @@ impl<N: Readable> ExistingNodeSource<N> {
         _site: &'static Site,
         _given: O,
         _options: Options<N::Value>,
-        _implicit: PickDefaultComparator<N::Value>,
+        _default_comparator: PickDefaultComparator<N::Value>,
     ) -> N {
         self.0
     }

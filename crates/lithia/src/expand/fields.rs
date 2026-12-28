@@ -97,13 +97,17 @@ impl FieldOutputs<AllThere> {
 #[doc(hidden)]
 pub struct FieldAsOutput<K>(OutputIndex<K>);
 
-#[allow(private_bounds, reason = "only `node!` calls this")]
-impl<K: NodeValue, Block: FieldBlock<K>> FieldValue<K, Block> {
+impl<K, Block> FieldValue<K, Block> {
     /// The next of `fields`, which starts with this value; and the fields with it.
-    pub fn __lithia_field<Chroma: EmitChroma>(
+    #[allow(private_bounds, reason = "only `node!` calls this")]
+    pub fn __lithia_add_to<Chroma: EmitChroma>(
         self,
         fields: FieldOutputs<Chroma>,
-    ) -> (FieldAsOutput<K>, FieldOutputs<<Block::Chroma as EmitChroma>::Beside<Chroma>>) {
+    ) -> (FieldAsOutput<K>, FieldOutputs<<Block::Chroma as EmitChroma>::Beside<Chroma>>)
+    where
+        K: NodeValue,
+        Block: FieldBlock<K>,
+    {
         let FieldValue { site, captured: captured_here, start, block, default_comparator }: FieldValue<K, Block> = self;
         let FieldOutputs { mut outputs, mut emits, mut captured, .. }: FieldOutputs<Chroma> = fields;
         let out: OutputIndex<K> = OutputIndex::new(outputs.len() as u32);
@@ -124,7 +128,7 @@ impl<K: NodeValue> FieldAsOutput<K> {
 
 impl<N: Readable> ExistingNodeSource<N> {
     /// A field whose value is a node is that node, beside the outputs (spec §3.1, §3.7).
-    pub fn __lithia_field<Chroma>(self, fields: FieldOutputs<Chroma>) -> (Self, FieldOutputs<Chroma>) {
+    pub fn __lithia_add_to<Chroma>(self, fields: FieldOutputs<Chroma>) -> (Self, FieldOutputs<Chroma>) {
         (self, fields)
     }
 

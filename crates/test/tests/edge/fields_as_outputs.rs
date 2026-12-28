@@ -72,6 +72,59 @@ async fn fields_are_evaluated_in_the_order_written() {
     assert_eq!((*made.f.get(), *made.g.get()), (11, 7));
 }
 
+/// The fields up to the first that names an earlier one are outputs; it and all after it are nodes of their own.
+#[lithia::test]
+async fn from_the_first_field_that_names_an_earlier_one_on_fields_are_nodes() {
+    let one: usize = nodes_of(|| node!(x: 1u32, y: 2u32)).await;
+    assert_eq!(nodes_of(|| node!(w: 2u32, h: 3u32, area: |w, h| *w.get() * *h.get())).await, one + 1);
+    assert_eq!(nodes_of(|| node!(w: 2u32, double: |w| *w.get() * 2, h: 3u32)).await, one + 2);
+    assert_eq!(nodes_of(|| node!(w: 2u32, next: *w.get() + 1, h: 3u32)).await, one + 2);
+    // One that names no earlier field is made in its place, and those after it are outputs still.
+    let outer: SourceHandle<u32> = node!(1);
+    assert_eq!(nodes_of(|| node!(double: |outer| *outer.get() * 2, h: 3u32)).await, one + 1);
+}
+
+/// A name a field reads is what it is where that field is written: a later field is not there yet.
+#[lithia::test]
+async fn a_field_does_not_see_a_later_one() {
+    let limit: SourceHandle<u32> = node!(5);
+    let captured = node!(w: 1u32, d: |w| *w.get() + *limit.get(), limit: 100u32);
+    let depended = node!(w: 1u32, d: |w, limit| *w.get() + *limit.get(), limit: 100u32);
+    let alone = node!(w: 1u32, d: |limit| *limit.get(), limit: 100u32);
+    lithia::flush().await;
+    assert_eq!((*captured.d.get(), *depended.d.get(), *alone.d.get()), (6, 6, 5));
+    limit.set(6);
+    lithia::flush().await;
+    assert_eq!((*captured.d.get(), *depended.d.get(), *alone.d.get()), (6, 7, 6));
+}
+
+/// A derived field takes its captures and evaluates its options where it is written, before a later field's value.
+#[lithia::test]
+async fn a_derived_field_is_made_before_a_later_value_is_evaluated() {
+    let mut n: u32 = 1;
+    let counted = node!(
+        w: 1u32,
+        d: |w| n + *w.get(),
+        h: { n += 10; n },
+    );
+    let order: Order = Order::default();
+    let at: Order = order.clone();
+    let gate: Arc<Notify> = Arc::new(Notify::new());
+    let awaited: Arc<Notify> = gate.clone();
+    let options = node!(
+        w: 1u32,
+        d: node!(async |w| *w.get() + once(awaited.clone(), 1).await, { init: noted(&at, "d", 7) }),
+        h: noted(&at, "h", 3u32),
+    );
+    assert_eq!(*order.lock().unwrap(), ["d", "h"]);
+    lithia::flush().await;
+    assert_eq!((*counted.d.get(), *counted.h.get()), (2, 11));
+    assert_eq!((*options.d.get(), *options.h.get()), (7, 3));
+    gate.notify_one();
+    lithia::testing::settled(&options.d).await;
+    assert_eq!(*options.d.get(), 2);
+}
+
 /// A value reads an earlier field where it is written, in a macro's text too, once.
 #[lithia::test]
 async fn a_value_may_read_an_earlier_field() {

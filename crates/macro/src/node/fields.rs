@@ -33,7 +33,7 @@ enum FieldRole {
     Output,
     /// A node of its own, made where it is written.
     NodeInPlace,
-    /// A node of its own that names an earlier output, or follows one that does, made once the outputs have handles.
+    /// A node of its own from the first field that names an earlier one on, made once the outputs have handles.
     NodeAfterHost,
 }
 
@@ -45,8 +45,8 @@ struct Fields<'a> {
     held: Vec<String>,
 }
 
-/// Expands a node of fields: the values are evaluated in the order written and are the outputs of a host-node of `()`,
-/// which holds the node's options; the other fields are nodes beside them (spec §3.7).
+/// Expands a node of fields, evaluated and made in the order written: the values up to the first field that names an
+/// earlier one are outputs of a host-node of `()`, which holds the node's options; the others are nodes (spec §3.7).
 pub(super) fn expand_fields(
     fields: &[FieldSpec],
     site: &TokenStream,
@@ -102,7 +102,7 @@ fn unkeyed(
                 before.push(evaluated(index, field, node));
                 // Placed at the form throughout, where rustc points at a mismatch.
                 let (value, host): (Ident, TokenStream) = (value_token(index, field), quote!(__lithia_host));
-                let handle: TokenStream = quote_spanned!(start_of(field)=> #value.__lithia_handle(&#host));
+                let handle: TokenStream = quote_spanned!(start_of(field)=> (#value).__lithia_handle(&#host));
                 handles.push(written.bound(field, &handle));
             }
             FieldRole::NodeInPlace => before.push(written.bound(field, node)),
@@ -201,7 +201,7 @@ fn outputs_token() -> TokenStream {
 /// Evaluates field `index`, whose `node!` is `node`, and adds it to the outputs.
 fn evaluated(index: usize, field: &FieldSpec, node: &TokenStream) -> TokenStream {
     let value: Ident = value_token(index, field);
-    quote_spanned!(spanned_at(field)=> let (#value, __lithia_fields) = #node.__lithia_field(__lithia_fields);)
+    quote_spanned!(spanned_at(field)=> let (#value, __lithia_fields) = #node.__lithia_add_to(__lithia_fields);)
 }
 
 /// The creation call of the host-node whose block emits the fields that are outputs.
@@ -215,30 +215,22 @@ fn input_of(field: &FieldSpec) -> Option<NodeInput> {
     syn::parse2::<NodeInput>(field.form.clone()).ok()
 }
 
-/// What each field is. A field that names an earlier output reads its handle, which exists once the node does, so it is
-/// made after it; where its form runs in the call, so are those after it, which keeps the order they are written in.
+/// What each field is. A field that names an earlier one reads its handle, which an output has once the node is made; so
+/// that field and all after it are made then, one by one, which keeps the order they are written in.
 fn roles_of(fields: &[FieldSpec]) -> Vec<FieldRole> {
-    // The fields whose names are bound only once the host-node is made.
-    let mut later: Vec<&Ident> = Vec::new();
-    let mut all_after: bool = false;
+    let names: Vec<&Ident> = fields.iter().map(|field: &FieldSpec| &field.name).collect();
+    let mut after_host: bool = false;
     fields
         .iter()
-        .map(|field: &FieldSpec| -> FieldRole {
+        .enumerate()
+        .map(|(index, field): (usize, &FieldSpec)| -> FieldRole {
             let input: Option<NodeInput> = input_of(field);
-            let after: bool =
-                all_after || input.as_ref().is_some_and(|input: &NodeInput| names_any(input, field, &later));
-            let derived: bool = matches!(role_of(&field.form), Role::Derived);
-            all_after |= after && !derived;
-            let role: FieldRole = match (after, input.as_ref().is_some_and(|input: &NodeInput| is_value(input, field)))
-            {
-                (true, _) => FieldRole::NodeAfterHost,
-                (false, true) => FieldRole::Output,
-                (false, false) => FieldRole::NodeInPlace,
-            };
-            if role != FieldRole::NodeInPlace {
-                later.push(&field.name);
+            after_host |= input.as_ref().is_some_and(|input: &NodeInput| names_any(input, field, &names[..index]));
+            match input {
+                _ if after_host => FieldRole::NodeAfterHost,
+                Some(input) if is_value(&input, field) => FieldRole::Output,
+                _ => FieldRole::NodeInPlace,
             }
-            role
         })
         .collect()
 }
