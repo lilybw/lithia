@@ -1453,7 +1453,7 @@ MUTATIONS: list[SpecMutation] = [
         "E92", "A load brought from outside goes on though its output fails with its host-node", "OutputLoads.tla",
         'FromOutside(x) == Awaits(x) /\\ LatestBy(x) = "outside"\nFailedByHost(x) == IF FromOutside(x) THEN',
         'FromOutside(x) == Awaits(x) /\\ LatestBy(x) = "outside"\nFailedByHost(x) == IF FALSE THEN',
-        "MCLoadsDisposeWrite", "OutsideGoesOn",
+        "MCLoadsDisposeWrite", "LatestStands",
     ),
     SpecMutation(
         "E93", "An output restored while it awaits such a load is `Pending`", "OutputLoads.tla",
@@ -1466,7 +1466,7 @@ MUTATIONS: list[SpecMutation] = [
         "/\\ out' = Followed(l.n, [out EXCEPT ![l.n] = Given(@, l, \"last\", v)])",
         "/\\ out' = (IF l.n = 0 /\\ l.fails THEN HostFails([out EXCEPT ![l.n] = Given(@, l, \"last\", v)])\n"
         "                       ELSE Followed(l.n, [out EXCEPT ![l.n] = Given(@, l, \"last\", v)]))",
-        "MCLoadsOwnRuns", "FailsOnlyWithHost",
+        "MCLoadsOwnFails", "FailsOnlyWithHost",
     ),
     SpecMutation(
         "E95", "A disposal reruns nobody", "OutputLoads.tla",
@@ -1478,7 +1478,7 @@ MUTATIONS: list[SpecMutation] = [
         "E96", "What a body emitted in the poll its node is disposed in is delivered", "OutputLoads.tla",
         r"""moved == host.changed \cup""",
         r"""moved == (IF IsGhost(0) THEN {} ELSE host.changed) \cup""",
-        "MCLoadsDispose", "ReadersCurrent",
+        "MCLoadsEqualDispose", "ReadersCurrent",
     ),
     SpecMutation(
         "E97", "and so is a wait that it ended with the value there", "OutputLoads.tla",
