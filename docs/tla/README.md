@@ -1235,6 +1235,9 @@ work in the second only, the first is let go of at once. For that
 - a node with one more emission lags once a handle, or a supported node without one, reaches it. A cascade marks the node
   above it as it does above any lagging node, and every rise walks on through it. An increment of such a node is a rise,
   though its count is not zero, and a trial that carries out an increment lifts what it gave;
+- only a rise lifts it. A settling that isn't one may find its node behind and bring it back, but what it increments in
+  turn is told of no rise: it may come late, after the rise it helped is done and its handle dropped, and would lift the
+  last emission of a loop that nothing reaches any more. The rise walks on through those nodes itself;
 - a flag need not stop a trial that gives nodes one more emission: the rise that left it waits for the trial anyway.
 
 Some nodes are asked to go, and have no last emission: what a creator's next run replaced, and a scoped node with a body

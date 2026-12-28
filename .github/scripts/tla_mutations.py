@@ -1229,6 +1229,11 @@ MUTATIONS: list[SpecMutation] = [
         r"/\ oneMore' = oneMore \cup NewlyConstant \cup (IF last", r"/\ oneMore' = oneMore \cup (IF last",
         "MCLastScoped", "DueOnceNothingChangesIt",
     ),
+    SpecMutation(
+        "L109", "A settling that finds its node behind passes on no rise", "Lifetimes.tla",
+        r"IF OneMore /\ x[2] # 1 THEN 0 ELSE 1)", "1)",
+        "MCLastPriceLoop", "GoneInTheEnd",
+    ),
     # AsyncBlock: what replaces, starts and stops one block (spec 7.3 items 4 and 5, 7.4, 8).
     SpecMutation(
         "A1", "A refresh moves the run id with the block it brings", "AsyncBlock.tla",
