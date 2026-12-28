@@ -532,7 +532,7 @@ MUTATIONS: list[Mutation] = [
         "crates/lithia/src/engine/lifetime/dispose.rs",
         "    if readers.iter().any(is_new) {\n",
         "    if known.is_empty() && readers.iter().any(is_new) {\n",
-        "loom", "a_creation_races_the_disposal_of_its_only_parent",
+        "loom", "a_second_child_made_before_the_disposal_ends_runs_on_the_last_value",
     ),
     Mutation(
         "D14", "What a body emitted before its host-node was disposed of kept from the outputs' readers (spec "

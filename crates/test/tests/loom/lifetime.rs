@@ -103,6 +103,37 @@ fn a_creation_races_the_disposal_of_its_only_parent() {
     });
 }
 
+/// A node made while its parent is there, as the disposal of that notes the children it had, runs on the last value too.
+#[test]
+fn a_second_child_made_before_the_disposal_ends_runs_on_the_last_value() {
+    check(|| {
+        let scope: ModelScope = ModelScope::new();
+        let p: SourceHandle<u32> = scope.batch(|| node!(1));
+        let parent: SourceHandle<u32> = p.clone();
+        let first: DerivedHandle<u32> = scope.batch(|| node!(|parent| *parent.get()));
+        scope.flush();
+        let parent: SourceHandle<u32> = p.clone();
+        let creator: loom::thread::JoinHandle<(ModelScope, DerivedHandle<u32>, bool)> =
+            loom::thread::spawn(move || {
+                let there: ModelScope = ModelScope::new();
+                let (second, made_before): (DerivedHandle<u32>, bool) = there.batch(|| {
+                    let of_second: SourceHandle<u32> = parent.clone();
+                    let second: DerivedHandle<u32> = node!(|of_second| *of_second.get());
+                    (second, *parent.node.state().get() == State::Ready)
+                });
+                (there, second, made_before)
+            });
+        lithia::dispose(&p);
+        let (there, second, made_before): (ModelScope, DerivedHandle<u32>, bool) = creator.join().unwrap();
+        scope.flush();
+        there.flush();
+        if made_before {
+            assert_eq!((*second.node.state().get(), *second.get()), (State::Ready, 1));
+        }
+        assert_eq!((*first.node.state().get(), *first.get()), (State::Ready, 1));
+    });
+}
+
 /// A non-resilient node created, and run on the worker, while one of its parents is disposed ends
 /// failed: the disposal fails it, or its first run already sees the ghost.
 #[test]
