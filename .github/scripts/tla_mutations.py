@@ -1207,7 +1207,7 @@ MUTATIONS: list[SpecMutation] = [
         r"DeclinesRun(n) == n \in ghost \cup Cancelled \/ (n \in replaced /\ LetGoOf(n, support))",
         r"DeclinesRun(n) == n \in ghost \cup Cancelled"
         r" \/ (n \in replaced /\ LetGoOf(n, support) /\ PP(n) \cap UNION {disposing[t] : t \in Thread} = {})",
-        "MCLastRunReplaced", "CancelledStartsNoRun",
+        "MCLastReplacedDisposed", "CancelledStartsNoRun",
     ),
     SpecMutation(
         "L105", "A node is no constant before its first run", "Lifetimes.tla",
