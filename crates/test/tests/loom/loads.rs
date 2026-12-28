@@ -559,8 +559,8 @@ fn the_readers_of_two_loads_there_at_once_wait_for_both() {
     });
 }
 
-/// The code of an output's load hands the next one over as a parent fails the node: both land, and the output fails with
-/// its node (spec §3.6, §9.2).
+/// The code of an output's load hands the next one over as a parent fails the node: the value it ends with, the latest,
+/// lands, and the output fails with its node (spec §3.6, §9.2).
 #[test]
 fn a_load_whose_code_hands_the_next_over_as_a_parent_fails_its_node_goes_on() {
     check(|| {
@@ -584,7 +584,7 @@ fn a_load_whose_code_hands_the_next_over_as_a_parent_fails_its_node_goes_on() {
         other.join().unwrap();
         while model::run_one() {}
         scope.flush();
-        assert_eq!((*a.node.state().get(), *a.get(), *parent.node.state().get()), (State::Failed, 7, State::Failed));
+        assert_eq!((*a.node.state().get(), *a.get(), *parent.node.state().get()), (State::Failed, 6, State::Failed));
     });
 }
 

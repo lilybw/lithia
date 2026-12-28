@@ -539,6 +539,23 @@ mod tests {
     }
 
     #[test]
+    fn what_a_load_gives_that_was_dropped_meanwhile_changes_nothing() {
+        let node: SourceHandle<u32> = source();
+        let erased: NodeRef = node.node.erased();
+        let visible: &VisibleState = erased.visible_state();
+        for gave in [LoadGave::LastValue, LoadGave::Item, LoadGave::NoValue] {
+            let load: Arc<Load> = Load::new(None);
+            visible.await_load(load.clone(), LoadOwner::Run(RunId::FIRST)).wake();
+            visible.drop_every_load().wake();
+            // The next run is under way, and has yet to give a value.
+            put(visible, PENDING, false);
+            assert!(visible.load_gave(&load, gave, None, |_: RunId| false).is_none());
+            assert_eq!(visible.phase(), PENDING);
+        }
+        put(visible, 0, false);
+    }
+
+    #[test]
     fn the_own_value_of_a_node_without_outputs_is_stamped_by_its_version() {
         let node: SourceHandle<u32> = source();
         let erased: NodeRef = node.node.erased();

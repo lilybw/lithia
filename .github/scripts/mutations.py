@@ -2090,13 +2090,13 @@ MUTATIONS: list[Mutation] = [
         "loom", "a_load_of_the_own_value_that_lands_as_the_next_run_starts_leaves_its_wait",
     ),
     Mutation(
-        "G11", "A load landing though a write dropped it since its node was asked for it (spec §3.6)",
+        "G11", "A load landing though a run's end dropped it since its node was asked for it (spec §3.6)",
         "crates/lithia/src/engine/graph/visible_state.rs",
         "map(AwaitedLoads::owner_under_way)?;\n"
         "        let step: LoadStep = AwaitedLoads::gave(&mut awaited, load, gave)?;\n",
         "map(AwaitedLoads::owner_under_way).unwrap_or(LoadOwner::Outside);\n"
         "        let step: LoadStep = AwaitedLoads::gave(&mut awaited, load, gave).unwrap_or_default();\n",
-        "loom", "a_write_stands_over_a_load_that_arrives_meanwhile",
+        "lib", "what_a_load_gives_that_was_dropped_meanwhile_changes_nothing",
     ),
     Mutation(
         "G12", "A rerun's load dropping the one that took over from a dropped one, so input that outpaces a "
