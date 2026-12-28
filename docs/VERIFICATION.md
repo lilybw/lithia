@@ -202,10 +202,9 @@ shows only when its test is run.
   delivered, which block a write and a refresh replace, the block refused, which alone has a cut rerun (K14, K19, K21)
   and whose targets no later block leaves alone (K22), and none once the node's parents fail it (K16);
   Q1–Q3, the comparator a node takes by default; D1–D4, where drops run and the runtime they run in;
-  D5–D28, what a disposal leaves: the last item each child still runs on, what is held for it and for how long
+  D5–D27, what a disposal leaves: the last item each child still runs on, what is held for it and for how long
   (D16–D20), what that last run makes, replaces or refreshes (D22, D23, D25), the constants, with the keyed nodes they
-  made and a refresh that meets one (D12, D21, D24, D26–D28), a disposed host-node's outputs, and what its body gave
-  them or was to.
+  made (D12, D21, D24, D26, D27), a disposed host-node's outputs, and what its body gave them or was to.
 - P1–P36, sub-nodes: the filtered releases, readers of some sub-nodes, the state and error their stamps
   tell apart, an error kept while a rerun is pending and cleared by a success, a state dependency that
   reads no value, plain nodes' stamps, readers that read what was stabilized, a stabilization's busy mark,

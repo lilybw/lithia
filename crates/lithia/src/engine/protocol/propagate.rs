@@ -703,6 +703,9 @@ pub(super) fn seed(
 ) -> bool {
     let created: Option<Readers> = {
         let mut guard: SchedulingLockGuard<'_> = node.scheduling().lock();
+        if kind == Seed::First {
+            guard.creation_undelivered = false;
+        }
         if node.runs_no_more() {
             return false;
         }
@@ -720,9 +723,6 @@ fn open_seeded_entry(
     writers: &WriterSet,
     kind: Seed,
 ) -> Option<Readers> {
-    if kind == Seed::First {
-        sched.creation_undelivered = false;
-    }
     let (entry, framed): (&mut OpenEntry, Option<Readers>) = sched.open_entry(window);
     match kind {
         Seed::First => entry.due.insert(RunReason::FIRST),

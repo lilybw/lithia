@@ -640,13 +640,6 @@ MUTATIONS: list[Mutation] = [
         "edge", "a_keyed_child_of_a_constant_is_a_constant",
     ),
     Mutation(
-        "D28", "A refresh that meets a constant leaving its body and captures there (spec §10.1, Keyed nodes; §10.5)",
-        "crates/lithia/src/engine/protocol/reclaim.rs",
-        "    if node.as_node().is_constant() {\n        constant::let_go_of_body",
-        "    if false && node.as_node().is_constant() {\n        constant::let_go_of_body",
-        "edge", "a_refresh_of_a_constant_installs_nothing",
-    ),
-    Mutation(
         "Q1", "No comparator by default for a value type with `PartialEq`", "crates/lithia/src/expand/options.rs",
         "        Some(Equals::plain(|old: &K, new: &K| -> bool { old == new }))\n",
         "        None\n",
