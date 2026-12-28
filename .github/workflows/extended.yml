@@ -227,7 +227,7 @@ jobs:
       - id: list
         run: echo "matrix=$(python3 .github/scripts/tlc.py --list extended)" >> "$GITHUB_OUTPUT"
 
-  # The largest model, MCCutKeyed, checked against its recorded count. tlc.py still takes a model
+  # The largest models, each checked against its recorded count. tlc.py still takes a model
   # recorded as bounded, which it stops after its minutes and passes if TLC found no error by then.
   tla:
     name: tlc (${{ matrix.model }})
