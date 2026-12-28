@@ -381,3 +381,13 @@ async fn a_comparison_of_captures_may_wait_for_a_disposal() {
         assert!(ended, "{shows:?}: the disposal waited for the comparison");
     }
 }
+
+/// A refresh that meets a constant leaves nothing in it: neither the new body nor what that captured.
+#[lithia::test]
+async fn a_refresh_of_a_constant_installs_nothing() {
+    for shows in EVERY_DISPOSED {
+        let (child, _, counted): (DerivedHandle<u32>, bool, Arc<()>) = disposed_as_it_compares(shows).await;
+        until(|| Arc::strong_count(&counted) == 1).await;
+        assert_eq!((*child.get(), state_of(&child)), (11, State::Ready), "{shows:?}");
+    }
+}

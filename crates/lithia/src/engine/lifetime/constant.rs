@@ -44,11 +44,7 @@ pub(super) fn settle_if_constant(node: &NodeRef) {
     if let Some(kept) = kept {
         kept.release(node);
     }
-    node.release_code();
-    let runtime: Option<&tokio::runtime::Handle> = node.identity().runtime();
-    if let Some(captured) = node.keyed().and_then(|keyed: &KeyAndCapturedInputs| keyed.captured.lock().take()) {
-        captured.release(runtime);
-    }
+    let_go_of_body(node.as_node());
     // The streams of its value end once they gave the last one; its state and error can still be watched.
     let sender: Option<ChangeSender> = node.visible_state().changes.lock().take();
     drop(sender);
@@ -102,6 +98,14 @@ pub(crate) fn changes_no_more(node: &NodeRef, output: Option<u32>) -> bool {
 /// Keyed nodes).
 fn may_be_refreshed(node: &dyn AnyNode) -> bool {
     node.keyed().is_some() && node.lifetime().holder().is_some_and(|creator: NodeRef| !creator.is_constant())
+}
+
+/// Lets go of the code of a constant, which never runs, and of what a keyed one captured.
+pub(crate) fn let_go_of_body(node: &dyn AnyNode) {
+    node.release_code();
+    if let Some(captured) = node.keyed().and_then(|keyed: &KeyAndCapturedInputs| keyed.captured.lock().take()) {
+        captured.release(node.identity().runtime());
+    }
 }
 
 /// Has a constant's parents forget it, which supports it no more.

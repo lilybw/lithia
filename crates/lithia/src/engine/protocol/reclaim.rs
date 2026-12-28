@@ -23,7 +23,7 @@ use crate::engine::graph::parts::{BodyPart, Edge, KeyAndCapturedInputs, Replaced
 use crate::engine::graph::place::ValueLocation;
 use crate::engine::graph::scheduling::{CreatorState, SchedulingLockGuard, SchedulingState};
 use crate::engine::graph::visible_state::VisibleState;
-use crate::engine::lifetime::{drops, last_item, support};
+use crate::engine::lifetime::{constant, drops, last_item, support};
 use crate::engine::protocol::first_poll::HeldWindows;
 use crate::engine::protocol::{after_unlock, batch, lifecycle};
 use crate::engine::run::control::RunControl;
@@ -211,7 +211,7 @@ fn keep_inputs<K: NodeValue>(node: &TypedNodeRef<K>, inputs: CapturedComparisonI
     }
 }
 
-/// Puts `code`, which captured `inputs`, in the place of `node`'s body, for a run of its own.
+/// Puts `code`, which captured `inputs`, in the place of `node`'s body, for a run of its own; a constant keeps neither.
 fn replace_body<Body: BodyPart>(node: &TypedNodeRef<Body::Value>, code: Body::Code, inputs: CapturedComparisonInputs) {
     replace_code::<Body>(node, code);
     let disposed: SmallVec<[NodeId; 1]> = disposed_parents(node.as_node());
@@ -229,6 +229,10 @@ fn replace_body<Body: BodyPart>(node: &TypedNodeRef<Body::Value>, code: Body::Co
         batch::record_refresh(&erased);
     }
     keep_inputs(node, inputs);
+    // It may have become one meanwhile, before it got these.
+    if node.as_node().is_constant() {
+        constant::let_go_of_body(node.as_node());
+    }
 }
 
 /// The nodes and outputs `node` reads that were disposed of.
