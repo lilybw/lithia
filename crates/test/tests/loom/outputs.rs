@@ -392,6 +392,45 @@ fn an_output_emitted_as_a_parent_fails_its_node_tells_its_readers_it_failed() {
     });
 }
 
+/// A parent fails a node as its first poll suspends: whether the failure comes before the poll's release or after it, a
+/// strict child and a reader of the node's state are told (spec §7.2, §7.6, §9.2).
+#[test]
+fn a_node_failed_by_a_parent_as_its_first_poll_suspends_tells_its_children() {
+    check(|| {
+        let scope: ModelScope = ModelScope::new();
+        let (input, n, host, child, told) = scope.batch(|| {
+            let input: SourceHandle<u32> = node!(1);
+            let n: SourceHandle<u32> = node!(1);
+            let parent: DerivedHandle<u32> = node!(|n| 100 / *n.get());
+            let host: DerivedHandle<u32> = node!(async |input, parent| {
+                let value: u32 = *input.get() + *parent.get();
+                if *input.get() == 2 {
+                    std::future::pending::<()>().await;
+                }
+                value
+            }, { resilience: NONE });
+            let child: DerivedHandle<u32> = node!(|host| *host.get(), { resilience: NONE });
+            let told: DerivedHandle<bool> = node!(|host.node.state() as state| *state.get() == State::Failed);
+            (input, n, host, child, told)
+        });
+        scope.flush();
+        scope.batch(|| input.set(2));
+        let fails: loom::thread::JoinHandle<()> = {
+            let scope: ModelScope = scope.clone();
+            loom::thread::spawn(move || {
+                scope.batch(|| n.set(0));
+                model::run_one();
+            })
+        };
+        // The poll that suspends, or the parent's run.
+        model::run_one();
+        fails.join().unwrap();
+        scope.flush();
+        assert_eq!([*host.node.state().get(), *child.node.state().get()], [State::Failed; 2], "the node and its child");
+        assert!(*told.get(), "the reader of its state");
+    });
+}
+
 /// As above, with two outputs in one `emit`, each a write of its own: neither lands over the failure, so a reader of the
 /// second is told too (spec §3.6, §9.2).
 #[test]

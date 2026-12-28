@@ -351,6 +351,10 @@ pub(crate) fn after_poll(
         let mut released: usize = 0;
         let RunSchedule { run_in_flight, entries, .. } = sched.body_run_state();
         if let Some(slot) = run_in_flight.as_mut().filter(|slot: &&mut RunSlot| slot.id == control.id()) {
+            // What failed the node meanwhile left its window among these, to be released with the state it made.
+            let joined: Stamp = if first { node.stabilize() } else { Stamp::NONE };
+            work.stabilized(node.as_node(), joined);
+            let stabilized: Stamp = stabilized.max(joined);
             for record in slot.served.iter_mut() {
                 if first && !record.released {
                     record.released = true;

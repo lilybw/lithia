@@ -2326,6 +2326,14 @@ MUTATIONS: list[Mutation] = [
         "edge", "flush_waits_for_a_successor_in_its_first_poll_that_a_parents_failure_stops",
     ),
     Mutation(
+        "G80", "A node failed between the two steps that end its first poll releasing its children without stabilizing the "
+        "failure, which no release brings them then (spec §7.6, State and error stamps)",
+        "crates/lithia/src/engine/protocol/lifecycle.rs",
+        "            let joined: Stamp = if first { node.stabilize() } else { Stamp::NONE };\n",
+        "            let joined: Stamp = Stamp::NONE;\n",
+        "loom", "a_node_failed_by_a_parent_as_its_first_poll_suspends_tells_its_children",
+    ),
+    Mutation(
         "G32", "What a load's own code emits to the node it is for taken for a later write of the body, which drops the "
         "load (spec §3.6)",
         "crates/lithia/src/engine/run/emit.rs",
