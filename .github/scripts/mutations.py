@@ -613,9 +613,9 @@ MUTATIONS: list[Mutation] = [
     Mutation(
         "D24", "The captures of a keyed node compared with their lock held (spec §10.1, Keyed nodes)",
         "crates/lithia/src/expand/keyed.rs",
-        "    let same: bool = captured.is_some_and(|captured: CapturedComparisonInputs| {\n",
-        "    let _held = node.keyed().map(|keyed: &KeyAndCapturedInputs| keyed.captured.lock());\n"
-        "    let same: bool = captured.is_some_and(|captured: CapturedComparisonInputs| {\n",
+        "        let same: bool = captured.matches(probes);\n        captured.release(",
+        "        let held = node.keyed().map(|keyed: &KeyAndCapturedInputs| keyed.captured.lock());\n"
+        "        let same: bool = captured.matches(probes);\n        drop(held);\n        captured.release(",
         "edge", "a_comparison_of_captures_may_wait_for_a_disposal",
     ),
     Mutation(
@@ -2454,7 +2454,7 @@ MUTATIONS: list[Mutation] = [
         "    let old: Option<CapturedComparisonInputs> = match node.keyed() {\n"
         "        Some(keyed) => ",
         "    let old: Option<CapturedComparisonInputs> = match node.keyed() {\n"
-        "        Some(_) if !node.as_node().has_body() => Some(inputs),\n"
+        "        Some(_) if node.is_async_source() => Some(inputs),\n"
         "        Some(keyed) => ",
         "edge", "a_keyed_block_that_emits_loads_again_only_where_its_captures_changed",
     ),

@@ -175,7 +175,7 @@ where
             Some(key) => KeyAndCapturedInputs {
                 key: Some(key),
                 captured: Mutex::new(captures),
-                last_given: Mutex::default(),
+                last_given: Mutex::new(LastGivenValues::default()),
                 value_type: std::any::TypeId::of::<K>(),
             },
             None => unreachable!("lithia: a keyed record made without its key"),

@@ -587,6 +587,7 @@ pub(crate) fn dangling() -> WeakNodeRef {
 #[cfg(all(test, target_pointer_width = "64", not(lithia_loom)))]
 mod tests {
     use super::*;
+    use crate::engine::graph::keyed::LastGivenValues;
     use crate::engine::graph::lifetime::CreatedInRun;
     use crate::engine::graph::parts::BodyAndValue;
     use std::mem::size_of;
@@ -688,7 +689,7 @@ mod tests {
                 keyed: OptionalPart::made(|| KeyAndCapturedInputs {
                     key: None,
                     captured: Mutex::new(None),
-                    last_given: Mutex::default(),
+                    last_given: Mutex::new(LastGivenValues::default()),
                     value_type: TypeId::of::<Body::Value>(),
                 }),
                 write_targets: OptionalPart::made(|| WriteTargets(Box::new([]))),

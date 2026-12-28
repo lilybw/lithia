@@ -10,7 +10,7 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use lithia::node::Changes;
-use lithia::{DerivedHandle, Metadata, NodeValue, SourceHandle, State, node};
+use lithia::{DerivedHandle, Metadata, NodeValue, Ref, SourceHandle, State, node};
 use tokio::sync::Notify;
 
 use super::drops::Flags;
@@ -463,4 +463,56 @@ async fn options_say_the_same_in_the_short_form_and_the_explicit_one() {
     );
     let differ: Vec<(String, String)> = told_apart(short, explicit);
     assert!(differ.is_empty(), "told apart, the short form first: {differ:#?}");
+}
+
+/// What the two sources a maker makes hold through its reruns and a write from outside, and which of them are kept.
+macro_rules! kept_by {
+    ($make:expr) => {{
+        let make = $make;
+        let (n, again): (SourceHandle<u32>, SourceHandle<u32>) = (node!(1), node!(0));
+        let maker: DerivedHandle<Vec<SourceHandle<u32>>> = node!(|n, again| {
+            let _ = again.get();
+            make(*n.get())
+        });
+        lithia::flush().await;
+        let first: Ref<Vec<SourceHandle<u32>>> = maker.get();
+        let mut seen: Vec<(u32, u32, bool, bool)> = Vec::new();
+        for step in 0..4u32 {
+            match step {
+                0 => first[0].set(9),
+                1 | 2 => again.set(step),
+                _ => n.set(5),
+            }
+            lithia::flush().await;
+            let now: Ref<Vec<SourceHandle<u32>>> = maker.get();
+            let kept = |a: &SourceHandle<u32>, b: &SourceHandle<u32>| -> bool { a.id() == b.id() };
+            seen.push((*now[0].get(), *now[1].get(), kept(&first[0], &now[0]), kept(&first[1], &now[1])));
+        }
+        seen
+    }};
+}
+
+/// A key on the whole or on one field keeps the same nodes, with the same values, in either form (spec §10.1).
+#[lithia::test]
+async fn keys_say_the_same_in_the_short_form_and_the_explicit_one() {
+    let whole_short: Vec<(u32, u32, bool, bool)> = kept_by!(|given: u32| {
+        let store = node!(x: given, y: 2u32, { key: 0u8 });
+        vec![store.x.clone(), store.y.clone()]
+    });
+    let whole_explicit: Vec<(u32, u32, bool, bool)> = kept_by!(|given: u32| {
+        let store = node!((x, y) { emit { x: given, y: 2u32 } }, { key: 0u8 });
+        vec![store.x.clone(), store.y.clone()]
+    });
+    assert_eq!(whole_short, [(9, 2, true, true), (9, 2, true, true), (9, 2, true, true), (5, 2, true, true)]);
+    assert_eq!(whole_explicit, whole_short);
+    let field_short: Vec<(u32, u32, bool, bool)> = kept_by!(|given: u32| {
+        let store = node!(x: given { key: 0u8 }, y: 2u32);
+        vec![store.x.clone(), store.y.clone()]
+    });
+    let field_explicit: Vec<(u32, u32, bool, bool)> = kept_by!(|given: u32| {
+        let store = node!(x: node!(given, { key: 0u8 }), y: node!(2u32));
+        vec![store.x.clone(), store.y.clone()]
+    });
+    assert_eq!(field_short, [(9, 2, true, true), (9, 2, true, false), (9, 2, true, false), (5, 2, true, false)]);
+    assert_eq!(field_explicit, field_short);
 }
