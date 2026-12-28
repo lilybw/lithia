@@ -140,13 +140,6 @@ impl dyn AnyNode {
             .map(|cell: &Arc<dyn AnyOutput>| cell.visible_state())
     }
 
-    /// Whether the node is `Failed` with each output that fails with it, and nothing awaited is to end that.
-    pub(crate) fn is_failed_for_good(&self) -> bool {
-        std::iter::once(self.visible_state())
-            .chain(self.outputs_failing_with_the_host())
-            .all(VisibleState::is_failed_for_good)
-    }
-
     /// Lets go of every load the node awaits, for itself or an output: it was disposed or is being freed.
     pub(crate) fn drop_every_load(&self) -> DroppedLoads {
         let mut dropped: DroppedLoads = DroppedLoads::default();

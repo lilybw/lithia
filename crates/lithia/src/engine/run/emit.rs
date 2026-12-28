@@ -249,18 +249,16 @@ pub(crate) fn hand(written_in: RunOfBody, output: Option<u32>, value: ValueOnceT
             let write: Write<'_> = Write { by: WrittenBy::of_an_emit(&run, by.as_ref(), output), output };
             let _write: MutexGuard<'_, ()> = node.scheduling().write_lock.lock();
             node.while_run_is_current(write.run(), &mut || {
-                if write.lands(node.as_node()) {
-                    let (visible, owner): (&VisibleState, LoadOwner) =
-                        (node.visible_state_of(output), LoadOwner::Run(run.id()));
-                    awaited = match write.by {
-                        WrittenBy::CodeOfLoad(by) => visible.await_load_beside(by, load.clone()),
-                        WrittenBy::Run(_) | WrittenBy::CodeOfLoadElsewhere(..) | WrittenBy::Load(_) => {
-                            Some(visible.await_load(load.clone(), owner))
-                        }
-                    };
-                    if let Some(dropped) = &mut awaited {
-                        write.outputs_follow(node.as_node(), dropped);
+                let (visible, owner): (&VisibleState, LoadOwner) =
+                    (node.visible_state_of(output), LoadOwner::Run(run.id()));
+                awaited = match write.by {
+                    WrittenBy::CodeOfLoad(by) => visible.await_load_beside(by, load.clone()),
+                    WrittenBy::Run(_) | WrittenBy::CodeOfLoadElsewhere(..) | WrittenBy::Load(_) => {
+                        visible.await_emitted_load(load.clone(), owner, || write.lands(node.as_node()))
                     }
+                };
+                if let Some(dropped) = &mut awaited {
+                    write.outputs_follow(node.as_node(), dropped);
                 }
             });
         }
@@ -345,8 +343,8 @@ impl Write<'_> {
         });
     }
 
-    /// Gives it its `effect` on the state; none where its load was dropped, which only the load's slot tells, as a failing
-    /// parent or a run's end drops one without the node's write lock.
+    /// Gives it its `effect` on the state; none where its run was stopped or its load dropped since, as a failing parent
+    /// or a run's end does without the node's write lock.
     fn takes_effect(&self, node: &dyn AnyNode, effect: StateEffect) -> Option<EffectOnState> {
         let visible: &VisibleState = node.visible_state_of(self.output);
         let state: EndedOrBegun = match &effect {
@@ -354,9 +352,8 @@ impl Write<'_> {
             StateEffect::Value | StateEffect::NoValue => ends_with_a_value(visible),
         };
         let (load, gave): (&Arc<Load>, LoadGave) = match (self.by, &effect) {
-            (WrittenBy::CodeOfLoadElsewhere(..), _) if !self.lands(node) => return None,
             (WrittenBy::Run(_) | WrittenBy::CodeOfLoadElsewhere(..), _) => {
-                let mut dropped: DroppedLoads = visible.value_is_there();
+                let mut dropped: DroppedLoads = visible.emitted_value_is_there(|| self.lands(node))?;
                 self.outputs_follow(node, &mut dropped);
                 return Some(EffectOnState { state, dropped, next: None });
             }

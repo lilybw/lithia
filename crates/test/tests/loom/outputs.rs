@@ -358,3 +358,72 @@ fn a_runtime_shuts_down_as_a_body_emits() {
         assert_eq!([*host.strict.node.state().get(), *host.node.state().get()], [State::Failed; 2]);
     });
 }
+
+/// A body past its first poll emits an output as a parent fails its node: the emit comes before the failure or not at
+/// all, so the output fails with its host-node, and its reader, which fails with it, is told (spec §3.6, §9.2).
+#[test]
+fn an_output_emitted_as_a_parent_fails_its_node_tells_its_readers_it_failed() {
+    check(|| {
+        let scope: ModelScope = ModelScope::new();
+        let gate: Gate = Gate::default();
+        let (n, host, reader) = scope.batch(|| {
+            let n: SourceHandle<u32> = node!(1);
+            let parent: DerivedHandle<u32> = node!(|n| 100 / *n.get());
+            let host = node!(async |parent| (y: u32 { resilience: NONE }) {
+                let value: u32 = *parent.get();
+                gate.passed().await;
+                emit { y: value };
+            }, { resilience: NONE });
+            let reader: DerivedHandle<u32> = node!(|host.y| *host.y.get(), { resilience: NONE });
+            (n, host, reader)
+        });
+        scope.flush();
+        gate.open();
+        let fails: loom::thread::JoinHandle<()> = {
+            let scope: ModelScope = scope.clone();
+            loom::thread::spawn(move || scope.flush_batch(|| n.set(0)))
+        };
+        // The poll that emits.
+        model::run_one();
+        fails.join().unwrap();
+        scope.settle(&reader);
+        let states: [State; 3] = [*host.node.state().get(), *host.y.node.state().get(), *reader.node.state().get()];
+        assert_eq!(states, [State::Failed; 3], "the host-node, its output and that output's reader");
+    });
+}
+
+/// As above, with two outputs in one `emit`, each a write of its own: neither lands over the failure, so the reader of
+/// each is told (spec §3.6, §9.2).
+#[test]
+fn two_outputs_emitted_as_a_parent_fails_their_node_both_fail() {
+    check(|| {
+        let scope: ModelScope = ModelScope::new();
+        let gate: Gate = Gate::default();
+        let (n, readers) = scope.batch(|| {
+            let n: SourceHandle<u32> = node!(1);
+            let parent: DerivedHandle<u32> = node!(|n| 100 / *n.get());
+            let host = node!(async |parent| (a: u32 { resilience: NONE }, b: u32 { resilience: NONE }) {
+                let value: u32 = *parent.get();
+                gate.passed().await;
+                emit { a: value, b: value };
+            }, { resilience: NONE });
+            let of_a: DerivedHandle<u32> = node!(|host.a| *host.a.get(), { resilience: NONE });
+            let of_b: DerivedHandle<u32> = node!(|host.b| *host.b.get(), { resilience: NONE });
+            (n, [of_a, of_b])
+        });
+        scope.flush();
+        gate.open();
+        let fails: loom::thread::JoinHandle<()> = {
+            let scope: ModelScope = scope.clone();
+            loom::thread::spawn(move || scope.flush_batch(|| n.set(0)))
+        };
+        // The poll that emits.
+        model::run_one();
+        fails.join().unwrap();
+        for reader in &readers {
+            scope.settle(reader);
+        }
+        let told: [State; 2] = readers.each_ref().map(|reader: &DerivedHandle<u32>| *reader.node.state().get());
+        assert_eq!(told, [State::Failed; 2], "the reader of each");
+    });
+}

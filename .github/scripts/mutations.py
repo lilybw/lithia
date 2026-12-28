@@ -818,7 +818,7 @@ MUTATIONS: list[Mutation] = [
     Mutation(
         "P11", "An item ending `Pending` but keeping the error, so an equal item after a failure clears none (spec §3.4)",
         "crates/lithia/src/engine/run/emit.rs",
-        "                let mut dropped: DroppedLoads = visible.value_is_there();\n",
+        "                let mut dropped: DroppedLoads = visible.emitted_value_is_there(|| self.lands(node))?;\n",
         "                visible.clear_bits(phase::PENDING);\n"
         "                let mut dropped: DroppedLoads = DroppedLoads::default();\n",
         "edge", "an_equal_item_and_a_write_are_successes_that_clear_the_error",
@@ -899,8 +899,8 @@ MUTATIONS: list[Mutation] = [
         "P20", "A node its parents keep failing failed anew at each propagation window, so its error's readers rerun though its "
         "causes are the same (spec §9.2)",
         "crates/lithia/src/engine/protocol/propagate.rs",
-        "        sched.failed_by_parents && node.visible_state().phase() & phase::FAILED != 0 && same(error)\n",
-        "        false && same(error)\n",
+        "        && node.visible_state().error().as_ref().is_some_and(same);\n",
+        "        && node.visible_state().error().as_ref().is_some_and(same)\n        && false;\n",
         "edge", "a_node_failed_by_a_parent_that_stays_failed_keeps_its_failure",
     ),
     Mutation(
@@ -1700,11 +1700,11 @@ MUTATIONS: list[Mutation] = [
     Mutation(
         "E13", "A write leaving in place the load it drops, which lands over it once it is there (spec §3.6, §3.7 rule 4)",
         "crates/lithia/src/engine/graph/visible_state.rs",
-        "        self.succeed(phase::PENDING | phase::FAILED | phase::AWAITS_FIRST_VALUE);\n"
-        "        self.let_go(&mut awaited)\n",
-        "        self.succeed(phase::PENDING | phase::FAILED | phase::AWAITS_FIRST_VALUE);\n"
-        "        let _ = &mut awaited;\n"
-        "        DroppedLoads::default()\n",
+        "            self.succeed(phase::PENDING | phase::FAILED | phase::AWAITS_FIRST_VALUE);\n"
+        "            self.let_go(&mut awaited)\n",
+        "            self.succeed(phase::PENDING | phase::FAILED | phase::AWAITS_FIRST_VALUE);\n"
+        "            let _ = &mut awaited;\n"
+        "            DroppedLoads::default()\n",
         "edge", "a_write_from_outside_drops_what_that_output_awaits_and_no_other",
     ),
     Mutation(
@@ -2296,12 +2296,26 @@ MUTATIONS: list[Mutation] = [
         "loom", "a_load_from_outside_stands_over_one_that_is_given_its_task_meanwhile",
     ),
     Mutation(
-        "G31", "A node failed again by its parents looking at itself alone, so an output its run emitted meanwhile "
-        "stays `Ready` (spec §9.2)",
+        "G77", "A node failed by its parents before the run that feeds it is stopped, so an output that run emits in between "
+        "takes the value, fails once the failure holds again, and its reader is not told (spec §9.2)",
         "crates/lithia/src/engine/protocol/propagate.rs",
-        "node.is_failed_for_good()",
-        "node.visible_state().is_failed_for_good()",
-        "lib", "an_output_a_run_emits_as_its_node_is_failed_fails_with_it_once_the_failure_holds_again",
+        "            // A run in flight would publish over the failure: it is stopped first, so that what it emits lands before the\n",
+        "            fail_by_parents(node.as_node(), sched, causes.clone(), work);\n"
+        "            // A run in flight would publish over the failure: it is stopped first, so that what it emits lands before the\n",
+        "loom", "an_output_emitted_as_a_parent_fails_its_node_tells_its_readers_it_failed",
+    ),
+    Mutation(
+        "G78", "An emit asking whether its run was stopped before it has the lock a failure of its output takes, so it lands "
+        "over that (spec §9.2)",
+        "crates/lithia/src/engine/graph/visible_state.rs",
+        "        let mut awaited: MutexGuard<'_, AwaitedLoadsSlot> = self.awaited.lock();\n"
+        "        still_lands().then(|| {\n"
+        "            self.succeed(",
+        "        let lands: bool = still_lands();\n"
+        "        let mut awaited: MutexGuard<'_, AwaitedLoadsSlot> = self.awaited.lock();\n"
+        "        lands.then(|| {\n"
+        "            self.succeed(",
+        "loom", "an_output_emitted_as_a_parent_fails_its_node_tells_its_readers_it_failed",
     ),
     Mutation(
         "G32", "What a load's own code emits to the node it is for taken for a later write of the body, which drops the "

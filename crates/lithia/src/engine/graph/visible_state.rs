@@ -138,9 +138,21 @@ impl VisibleState {
 
     /// Awaits `load`, the node's latest write, `Pending` until it lands; the loads it drops (spec §3.6).
     pub(crate) fn await_load(&self, load: Arc<Load>, owner: LoadOwner) -> DroppedLoads {
+        self.await_emitted_load(load, owner, || true).unwrap_or_default()
+    }
+
+    /// Awaits `load` as `await_load` does, for an emit that `still_lands`: see `emitted_value_is_there`.
+    pub(crate) fn await_emitted_load(
+        &self,
+        load: Arc<Load>,
+        owner: LoadOwner,
+        still_lands: impl FnOnce() -> bool,
+    ) -> Option<DroppedLoads> {
         let mut awaited: MutexGuard<'_, AwaitedLoadsSlot> = self.awaited.lock();
-        self.transition(phase::PENDING | phase::HOLDS_LOAD, phase::FAILED | phase::FAILED_BY_HOST);
-        AwaitedLoads::place(&mut awaited, load, owner)
+        still_lands().then(|| {
+            self.transition(phase::PENDING | phase::HOLDS_LOAD, phase::FAILED | phase::FAILED_BY_HOST);
+            AwaitedLoads::place(&mut awaited, load, owner)
+        })
     }
 
     /// Awaits `load` as `await_load` does, handed over by the code of `by`. None, changing nothing, if that was dropped,
@@ -197,13 +209,22 @@ impl VisibleState {
     /// loads it drops.
     #[inline]
     pub(crate) fn value_is_there(&self) -> DroppedLoads {
+        self.emitted_value_is_there(|| true).unwrap_or_default()
+    }
+
+    /// `value_is_there` for an emit that `still_lands`; none, changing nothing, where it doesn't. A failure stops what
+    /// emits first and then takes the lock this asks under, so an emit comes before it or not at all (spec §9.2).
+    #[inline]
+    pub(crate) fn emitted_value_is_there(&self, still_lands: impl FnOnce() -> bool) -> Option<DroppedLoads> {
         // One that is `Ready` and holds no load is written without the lock.
         if self.phase() & !phase::GHOST == 0 {
-            return DroppedLoads::default();
+            return still_lands().then(DroppedLoads::default);
         }
         let mut awaited: MutexGuard<'_, AwaitedLoadsSlot> = self.awaited.lock();
-        self.succeed(phase::PENDING | phase::FAILED | phase::AWAITS_FIRST_VALUE);
-        self.let_go(&mut awaited)
+        still_lands().then(|| {
+            self.succeed(phase::PENDING | phase::FAILED | phase::AWAITS_FIRST_VALUE);
+            self.let_go(&mut awaited)
+        })
     }
 
     /// `load` `gave` the node something, or ended with `failure`: a success but for that, which ends the wait unless a later
@@ -304,11 +325,6 @@ impl VisibleState {
     /// Whether it is `Failed`; a ghost fails no more.
     pub(crate) fn has_failed(&self) -> bool {
         !self.is_ghost() && self.phase() & phase::FAILED != 0
-    }
-
-    /// Whether it is `Failed`, and awaits no load of the body that feeds it, which would end that; a ghost fails no more.
-    pub(crate) fn is_failed_for_good(&self) -> bool {
-        self.is_ghost() || self.phase() & phase::FAILED != 0 && !AwaitedLoads::are_of_the_body(&self.awaited.lock())
     }
 
     /// Lets go of every load the node awaits; its phase is the caller's to change.

@@ -335,18 +335,15 @@ pub(super) fn fail_by_parents(node: &dyn AnyNode, sched: &mut SchedulingState, c
         error.causes.len() == causes.len()
             && error.causes.iter().zip(&causes).all(|(was, is): (&Arc<Failure>, &Arc<Failure>)| Arc::ptr_eq(was, is))
     };
-    let holding: Option<Arc<Failure>> = node.visible_state().error().filter(|error: &Arc<Failure>| {
-        sched.failed_by_parents && node.visible_state().phase() & phase::FAILED != 0 && same(error)
-    });
-    // A run under way may have emitted an output that fails with the node, or handed it a load, since: it fails again.
-    if holding.is_some() && node.is_failed_for_good() {
+    let holding: bool = sched.failed_by_parents
+        && node.visible_state().phase() & phase::FAILED != 0
+        && node.visible_state().error().as_ref().is_some_and(same);
+    if holding {
         return;
     }
-    let failure: Arc<Failure> = holding.unwrap_or_else(|| {
-        let parent: String = causes.first().map(|cause: &Arc<Failure>| cause.message.clone()).unwrap_or_default();
-        work.diags.push(DiagnosticAfterUnlock::ParentsFailed { site: node.identity().site, parent });
-        Arc::new(Failure { causes, ..Failure::new("parent failed", *node.identity().site) })
-    });
+    let parent: String = causes.first().map(|cause: &Arc<Failure>| cause.message.clone()).unwrap_or_default();
+    work.diags.push(DiagnosticAfterUnlock::ParentsFailed { site: node.identity().site, parent });
+    let failure: Arc<Failure> = Arc::new(Failure { causes, ..Failure::new("parent failed", *node.identity().site) });
     // It keeps no last run whose values never came, or that its own panic or a load's failed: recovery reruns it. While
     // its parents fail it already, that was decided.
     if !node.parents_failed(&failure, &mut work.dropped_loads) && !sched.failed_by_parents {
@@ -396,20 +393,20 @@ pub(super) fn decide(
     let mut force: bool = false;
     match parent_failures(node, node.identity().shape.resilience) {
         Some(causes) => {
-            fail_by_parents(node.as_node(), sched, causes, work);
-            let runs: &mut RunSchedule = sched.body_run_state();
-            // A run the failure stops, or a reason it does not cancel, leaves the node no last run, so recovery reruns
-            // it (spec §9.2).
-            if runs.run_in_flight.is_some() || outlasting {
-                runs.ran_at = Stamp::NONE;
-            }
-            // A run in flight would publish over the failure: it restarts, and the restart finds the node failing in
-            // `start_run`.
-            if let Some(slot) = runs.run_in_flight.as_mut()
+            // A run in flight would publish over the failure: it is stopped first, so that what it emits lands before the
+            // failure or not at all, and its restart finds the node failing in `start_run`.
+            if let Some(slot) = sched.body_run_state().run_in_flight.as_mut()
                 && !slot.restart
             {
                 slot.supersede(node.identity().site, work);
                 work.wakes.push(slot.control.clone());
+            }
+            fail_by_parents(node.as_node(), sched, causes, work);
+            // A run the failure stops, or a reason it does not cancel, leaves the node no last run, so recovery reruns
+            // it (spec §9.2).
+            let runs: &mut RunSchedule = sched.body_run_state();
+            if runs.run_in_flight.is_some() || outlasting {
+                runs.ran_at = Stamp::NONE;
             }
             settle(node, sched, window, work);
             return false;
@@ -761,9 +758,7 @@ mod tests {
     use crate::engine::run::control::RunControl;
     use crate::expand::capture::Captured;
     use crate::expand::create::{derived, node_handle_of};
-    use crate::expand::hosts::source_host;
     use crate::expand::options::DefaultComparator;
-    use crate::expand::outputs::{OutputDecl, OutputIndex, output_decl};
 
     fn cause(message: &str) -> Arc<Failure> {
         Arc::new(Failure::new(message, SITE))
@@ -806,27 +801,6 @@ mod tests {
         assert_eq!(fail(erased.as_node(), &mut sched, &[&b]), 1);
         assert!(sched.failed_by_parents);
         drop(node);
-    }
-
-    #[test]
-    fn an_output_a_run_emits_as_its_node_is_failed_fails_with_it_once_the_failure_holds_again() {
-        let out: OutputIndex<u32> = OutputIndex::new(0);
-        let own: Options<u32> = Options::new(Policies::new().resilience(crate::api::options::resilience::NONE));
-        let declared: OutputDecl = output_decl(&SITE, out, Some(0), own, |_: DefaultComparator<u32>| None);
-        let host: SourceHandle<u32> = source_host(&SITE, 0, Options::new(Policies::new()), vec![declared]);
-        let erased: NodeRef = host.node.erased();
-        let output: &VisibleState = erased.visible_state_of(Some(0));
-        let mut sched: Box<SchedulingState> = SchedulingState::with_run_state();
-        let a: Arc<Failure> = cause("a");
-        assert_eq!(fail(erased.as_node(), &mut sched, &[&a]), 1);
-        let first: Arc<Failure> = erased.visible_state().error().expect("failed");
-        // An emit that landed between the failure and the end of its run.
-        assert!(output.value_is_there().is_empty());
-        assert_eq!(output.phase() & phase::FAILED, 0);
-        assert_eq!(fail(erased.as_node(), &mut sched, &[&a]), 0, "the same failure, logged once");
-        assert!(Arc::ptr_eq(&first, &output.error().expect("the output failed too")));
-        assert!(Arc::ptr_eq(&first, &erased.visible_state().error().expect("kept")));
-        drop(host);
     }
 
     #[test]
