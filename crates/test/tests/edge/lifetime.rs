@@ -556,10 +556,11 @@ async fn settled_waits_until_an_ending_run_has_let_go_of_its_node() {
     settled.await;
 }
 
-/// `settled` waits until the task of a load has let go of its node too, once the load has landed (spec §10.1, §11.3).
-// One worker, so the run that hands the load over has ended once the load is polled.
-#[lithia::test(tokio::test(flavor = "multi_thread", worker_threads = 1))]
-async fn settled_waits_until_a_load_s_task_has_let_go_of_its_node() {
+/// A node with a source it reads, once `settled` returned for it as its load landed; `then` got the source before that.
+/// The thread that landed the load is still held up, with whatever it holds, until the sender drops.
+async fn settled_as_its_load_lands(
+    then: fn(&SourceHandle<u32>),
+) -> (SourceHandle<u32>, DerivedHandle<u32>, std::sync::mpsc::Sender<()>) {
     let (polled, lands): (Arc<AtomicBool>, Arc<tokio::sync::Notify>) = Default::default();
     let id: SourceHandle<u32> = node!(1);
     let user: DerivedHandle<u32> = {
@@ -577,6 +578,8 @@ async fn settled_waits_until_a_load_s_task_has_let_go_of_its_node() {
         })
     };
     lithia_test::until(|| polled.load(Ordering::SeqCst)).await;
+    then(&id);
+    lithia::flush().await;
     let (waker, wakes, go_on) = holds_up_its_waking_thread();
     let mut context: std::task::Context<'_> = std::task::Context::from_waker(&waker);
     {
@@ -592,12 +595,30 @@ async fn settled_waits_until_a_load_s_task_has_let_go_of_its_node() {
             go_on.send(()).unwrap();
         }
     }
-    // The thread that woke it is still held up, with whatever it holds.
+    (id, user, go_on)
+}
+
+/// `settled` waits until the task of a load has let go of its node too, once the load has landed (spec §10.1, §11.3).
+// One worker, so the run that hands the load over has ended once the load is polled.
+#[lithia::test(tokio::test(flavor = "multi_thread", worker_threads = 1))]
+async fn settled_waits_until_a_load_s_task_has_let_go_of_its_node() {
+    let (id, user, go_on) = settled_as_its_load_lands(|_: &SourceHandle<u32>| {}).await;
     let mut values: Changes<u32> = user.changes();
     drop((user, id));
     let mut ended = std::pin::pin!(async { while values.next().await.is_some() {} });
     let mut noop: std::task::Context<'_> = std::task::Context::from_waker(std::task::Waker::noop());
     assert!(ended.as_mut().poll(&mut noop).is_ready(), "the load's task still holds the node");
+    drop(go_on);
+}
+
+/// `settled` returns once a node that nothing can change is a constant, which it is as its load lands (spec §10.5, §11.3).
+#[lithia::test(tokio::test(flavor = "multi_thread", worker_threads = 1))]
+async fn settled_waits_until_a_load_that_landed_has_its_node_at_rest() {
+    let (_id, user, go_on) = settled_as_its_load_lands(lithia::dispose).await;
+    let mut values: Changes<u32> = user.changes();
+    let mut ended = std::pin::pin!(async { while values.next().await.is_some() {} });
+    let mut noop: std::task::Context<'_> = std::task::Context::from_waker(std::task::Waker::noop());
+    assert!(ended.as_mut().poll(&mut noop).is_ready(), "its load's task goes on with the node");
     drop(go_on);
 }
 

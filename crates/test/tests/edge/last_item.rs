@@ -319,23 +319,26 @@ async fn a_keyed_child_refreshed_by_the_last_run_runs_on_the_last_item_again() {
 #[lithia::test]
 async fn a_keyed_child_of_a_constant_is_a_constant() {
     for shows in EVERY_DISPOSED {
-        let x: SourceHandle<u32> = node!(1, { disposed: shows });
+        let (x, n): (SourceHandle<u32>, SourceHandle<u32>) = (node!(1, { disposed: shows }), node!(1));
         let made: Made = Arc::default();
         let makes: Made = made.clone();
-        let maker: DerivedHandle<u32> = node!(|x| {
+        let maker: DerivedHandle<u32> = node!(|x, n| {
             let child: DerivedHandle<u32> = node!(|x| *x.get() * 10, { key: 1 });
             *makes.lock().unwrap() = Some(child);
-            *x.get()
+            *x.get() + *n.get()
         });
         lithia::flush().await;
         x.set(5);
         lithia::dispose(&x);
         lithia::flush().await;
+        // At rest by now, the child asks no more by itself whether its maker can still refresh it.
+        lithia::dispose(&n);
+        lithia::flush().await;
         let child: DerivedHandle<u32> = made.lock().unwrap().take().expect("the body ran");
         let mut values: Changes<u32> = child.changes();
         let ended: Result<_, _> = tokio::time::timeout(std::time::Duration::from_secs(5), values.next()).await;
         assert!(ended.expect("nothing changes it any more").is_none(), "{shows:?}");
-        assert_eq!((*maker.get(), *child.get(), state_of(&child)), (5, 50, State::Ready), "{shows:?}");
+        assert_eq!((*maker.get(), *child.get(), state_of(&child)), (6, 50, State::Ready), "{shows:?}");
     }
 }
 

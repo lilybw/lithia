@@ -429,11 +429,24 @@ impl LoadTask {
         // Before the check below, so a write that drops the load after it finds a waker.
         self.load.set_waker(cx.waker());
         let _node_held: HoldsNodesForNow = HoldsNodesForNow::of(&self.origin().scope);
-        let node: Option<RunTaskReference> = RunTaskReference::upgrade(&self.node);
-        let Some(node) = node.as_deref().filter(|node: &&NodeRef| self.write().lands(node.as_node())) else {
+        // The one reference of this poll: `settled` may return once it is gone (spec §11.3).
+        let Some(node) = RunTaskReference::upgrade(&self.node) else {
             self.value = None;
             return (Poll::Ready(()), PropagationWindowTokens::new());
         };
+        let (polled, closes): (Poll<()>, PropagationWindowTokens) = self.poll_for(&node, cx);
+        if polled.is_ready() {
+            last_item::come_to_rest(&node);
+        }
+        (polled, closes)
+    }
+
+    /// Polls the load for `node` and delivers what it gave, or drops it where `node` awaits it no more.
+    fn poll_for(&mut self, node: &NodeRef, cx: &mut Context<'_>) -> (Poll<()>, PropagationWindowTokens) {
+        if !self.write().lands(node.as_node()) {
+            self.value = None;
+            return (Poll::Ready(()), PropagationWindowTokens::new());
+        }
         let _landing: LoadLanding<'_> = LoadLanding::new(node.lifetime());
         let since: Stamp = ids::now();
         let (polled, emits): (LoadPoll, PolledEmits) = self.poll_value(node, cx);
@@ -447,13 +460,7 @@ impl Future for LoadTask {
 
     fn poll(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<()> {
         let this: &mut LoadTask = self.get_mut();
-        let polled: Poll<()> = polled_as_a_host(this.runtime, cx, |cx: &mut Context<'_>| this.poll_load(cx));
-        if polled.is_ready()
-            && let Some(node) = RunTaskReference::upgrade(&this.node)
-        {
-            last_item::come_to_rest(&node);
-        }
-        polled
+        polled_as_a_host(this.runtime, cx, |cx: &mut Context<'_>| this.poll_load(cx))
     }
 }
 

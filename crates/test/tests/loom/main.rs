@@ -48,14 +48,24 @@ fn quiet_expected_panics() {
 
 /// Explores every interleaving of `f` within the preemption bound; prints how many.
 fn check(f: impl Fn() + Sync + Send + 'static) {
-    check_with_preemptions(0, f);
+    explore(0..=usize::MAX, f);
 }
 
 /// As `check`, with a preemption bound of `least` or more, for a race that a lower one does not reach.
 fn check_with_preemptions(least: usize, f: impl Fn() + Sync + Send + 'static) {
+    explore(least..=usize::MAX, f);
+}
+
+/// As `check`, with a preemption bound of `most` or less where the fast path is off, for a model that takes hours there.
+fn check_slow_path_up_to(most: usize, f: impl Fn() + Sync + Send + 'static) {
+    let slow: bool = std::env::var("LITHIA_LOOM_FAST_PATH").is_ok_and(|path: String| path == "off");
+    explore(0..=if slow { most } else { usize::MAX }, f);
+}
+
+fn explore(bounds: std::ops::RangeInclusive<usize>, f: impl Fn() + Sync + Send + 'static) {
     quiet_expected_panics();
     let mut builder: loom::model::Builder = loom::model::Builder::new();
-    builder.preemption_bound = Some(builder.preemption_bound.unwrap_or(3).max(least));
+    builder.preemption_bound = Some(builder.preemption_bound.unwrap_or(3).clamp(*bounds.start(), *bounds.end()));
     builder.max_branches = 1_000_000;
     let executions: std::sync::Arc<std::sync::atomic::AtomicUsize> = Default::default();
     let counter: std::sync::Arc<std::sync::atomic::AtomicUsize> = executions.clone();

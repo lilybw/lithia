@@ -11,7 +11,8 @@ A file's time in the copy is therefore the time it last changed there, by an edi
 or taken back, which is what cargo compares its builds with: a build of an earlier mutation is never
 taken for a build of the code as it stands.
 
-Usage: mutations.py [--list | --check] [ID ...]. Exits 1 if a mutation that should be caught is not.
+Usage: mutations.py [--list | --check] [--part K/N] [ID ...]. Exits 1 if a mutation that should be caught is not.
+`--part K/N` takes the K-th of N parts of them, every N-th mutation.
 
 `--check` only looks for each mutation's code and test. `--compiles [--all | ID ...]` makes each mutation and runs
 `cargo check` on the crates it edits, with no tests run, and exits 1 if one does not compile: the ones given, every one
@@ -2395,11 +2396,18 @@ MUTATIONS: list[Mutation] = [
         "G73", "A load's task holding its node uncounted as it lands, so `settled` returns while it still does "
         "(spec §10.1)",
         "crates/lithia/src/engine/run/load.rs",
-        "        let node: Option<RunTaskReference> = RunTaskReference::upgrade(&self.node);\n"
-        "        let Some(node) = node.as_deref().filter(|node: &&NodeRef| self.write().lands(node.as_node())) else {\n",
-        "        let node: Option<NodeRef> = self.node.upgrade();\n"
-        "        let Some(node) = node.as_ref().filter(|node: &&NodeRef| self.write().lands(node.as_node())) else {\n",
+        "        let Some(node) = RunTaskReference::upgrade(&self.node) else {\n",
+        "        let Some(node) = self.node.upgrade() else {\n",
         "edge", "settled_waits_until_a_load_s_task_has_let_go_of_its_node",
+    ),
+    Mutation(
+        "G86", "A load's task taking its node again to bring it to rest, so `settled` returns before that (spec §10.1, §10.5)",
+        "crates/lithia/src/engine/run/load.rs",
+        "        if polled.is_ready() {\n            last_item::come_to_rest(&node);\n        }\n",
+        "        drop(node);\n        if polled.is_ready()\n"
+        "            && let Some(node) = RunTaskReference::upgrade(&self.node)\n        {\n"
+        "            last_item::come_to_rest(&node);\n        }\n",
+        "edge", "settled_waits_until_a_load_that_landed_has_its_node_at_rest",
     ),
     Mutation(
         "G74", "A write of a node's own value dropping what a block that never started handed to its outputs, which stay "
@@ -3611,7 +3619,14 @@ def main(argv: list[str]) -> int:
         for mutation in MUTATIONS:
             print(f"{mutation.id}  {mutation.what}")
         return 0
-    chosen: list[Mutation] = [m for m in MUTATIONS if not argv or m.id in argv]
+    part: slice = slice(None)
+    if "--part" in argv:
+        at: int = argv.index("--part")
+        k, n = (int(number) for number in argv[at + 1].split("/"))
+        assert 1 <= k <= n, f"no part {k} of {n}"
+        part = slice(k - 1, None, n)
+        argv = argv[:at] + argv[at + 2:]
+    chosen: list[Mutation] = [m for m in MUTATIONS if not argv or m.id in argv][part]
     failed: bool = False
     with workspace_copy() as (copy, target):
         for mutation in chosen:
