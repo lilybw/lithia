@@ -1,0 +1,408 @@
+// SPDX-FileCopyrightText: 2026 lithia Authors
+// SPDX-License-Identifier: MPL-2.0
+
+//! `node!(x: 1, y: 2)` beside `node!((x, y) { emit { x: 1, y: 2 } })`, which it is short for: whatever is done to the
+//! whole or to one part, nobody can tell which of the two was written (spec §3.7).
+
+use std::fmt::Debug;
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+
+use lithia::node::Changes;
+use lithia::{DerivedHandle, Metadata, NodeValue, SourceHandle, State, node};
+use tokio::sync::Notify;
+
+use super::drops::Flags;
+
+/// Gives `value` once `gate` opens.
+async fn once(gate: Arc<Notify>, value: u32) -> u32 {
+    gate.notified().await;
+    value
+}
+
+/// Fails once `gate` opens.
+async fn fails(gate: Arc<Notify>) -> u32 {
+    gate.notified().await;
+    panic!("no answer")
+}
+
+/// The state and error of `node`, and whether it refuses a read.
+fn condition<N: Metadata>(node: &N) -> String {
+    let error: String = match &*node.error().get() {
+        Some(error) => format!("{error}"),
+        None => String::from("no error"),
+    };
+    format!("{:?}, {error}", *node.state().get())
+}
+
+/// What `stream` has at once.
+async fn waiting<K: NodeValue + Debug>(stream: &mut Changes<K>) -> String {
+    match tokio::time::timeout(Duration::from_millis(20), stream.next()).await {
+        Ok(Some(value)) => format!("{:?}", value.as_ref()),
+        Ok(None) => String::from("ended"),
+        Err(_) => String::from("nothing"),
+    }
+}
+
+/// What was seen, one line each, with the ids of nodes numbered as they first appear.
+#[derive(Default)]
+struct Seen {
+    lines: Vec<String>,
+}
+
+impl Seen {
+    fn note(&mut self, what: &str, seen: impl Debug) {
+        self.lines.push(format!("{what}: {}", without_ids(&format!("{seen:?}"))));
+    }
+}
+
+fn without_ids(text: &str) -> String {
+    let mut parts: std::str::Split<'_, &str> = text.split("NodeId(");
+    let mut out: String = parts.next().unwrap_or_default().to_string();
+    let mut known: Vec<&str> = Vec::new();
+    for part in parts {
+        let (id, rest): (&str, &str) = part.split_once(')').unwrap_or((part, ""));
+        let at: usize = known.iter().position(|other: &&str| *other == id).unwrap_or_else(|| {
+            known.push(id);
+            known.len() - 1
+        });
+        out.push_str(&format!("NodeId(#{at}){rest}"));
+    }
+    out
+}
+
+/// An effect's count of its runs.
+macro_rules! readers {
+    ($whole:ident, $of_whole:ident, $of_x:ident, $of_y:ident, $of_both:ident, $runs:ident) => {
+        let [$of_whole, $of_x, $of_y, $of_both]: [Arc<AtomicU32>; 4] = Default::default();
+        let (w, x, y, both): (Arc<AtomicU32>, Arc<AtomicU32>, Arc<AtomicU32>, Arc<AtomicU32>) =
+            ($of_whole.clone(), $of_x.clone(), $of_y.clone(), $of_both.clone());
+        let _w: DerivedHandle<()> = node!(|$whole| {
+            let _: () = *$whole.node.get();
+            w.fetch_add(1, Ordering::SeqCst);
+        });
+        let _x: DerivedHandle<()> = node!(|$whole.x as part| {
+            let _: u32 = *part.get();
+            x.fetch_add(1, Ordering::SeqCst);
+        });
+        let _y: DerivedHandle<()> = node!(|$whole.y as part| {
+            let _: u32 = *part.get();
+            y.fetch_add(1, Ordering::SeqCst);
+        });
+        let _both: DerivedHandle<()> = node!(|$whole.x as one, $whole.y as other| {
+            let _: u32 = *one.get() + *other.get();
+            both.fetch_add(1, Ordering::SeqCst);
+        });
+        lithia::flush().await;
+        // What each reader ran since it was asked last.
+        let $runs = || -> [u32; 4] {
+            [$of_whole.swap(0, Ordering::SeqCst), $of_x.swap(0, Ordering::SeqCst), $of_y.swap(0, Ordering::SeqCst), $of_both.swap(0, Ordering::SeqCst)]
+        };
+        let _: [u32; 4] = $runs();
+    };
+}
+
+/// All that is seen of the forms `$plain`, whose values are there, `$awaited`, whose `y` a load gives, `$failing`, whose
+/// `y` fails, and `$flags`, whose values say when they drop.
+macro_rules! observed {
+    ($plain:expr, $awaited:expr, $failing:expr, $flags:expr) => {{
+        let mut seen: Seen = Seen::default();
+        let (plain, awaited, failing, flags) = ($plain, $awaited, $failing, $flags);
+
+        // Dispose of the whole.
+        {
+            let whole = plain();
+            readers!(whole, of_whole, of_x, of_y, of_both, runs);
+            lithia::dispose(&whole);
+            lithia::flush().await;
+            seen.note("dispose(whole), runs", runs());
+            seen.note("dispose(whole), whole", condition(&whole));
+            seen.note("dispose(whole), x", condition(&whole.x));
+            seen.note("dispose(whole), whole.try_set", whole.node.try_set(()).is_ok());
+            seen.note("dispose(whole), x.try_set", whole.x.try_set(5).is_ok());
+            lithia::flush().await;
+            seen.note("dispose(whole), x set, runs", runs());
+            seen.note("dispose(whole), values", (*whole.x.get(), *whole.y.get()));
+        }
+        // Dispose of one part.
+        {
+            let whole = plain();
+            readers!(whole, of_whole, of_x, of_y, of_both, runs);
+            lithia::dispose(&whole.x);
+            lithia::flush().await;
+            seen.note("dispose(x), runs", runs());
+            seen.note("dispose(x), whole", condition(&whole));
+            seen.note("dispose(x), x", condition(&whole.x));
+            seen.note("dispose(x), whole.try_set", whole.node.try_set(()).is_ok());
+            seen.note("dispose(x), y.try_set", whole.y.try_set(5).is_ok());
+            lithia::flush().await;
+            seen.note("dispose(x), y set, runs", runs());
+        }
+        // Reflow, writes.
+        {
+            let whole = plain();
+            readers!(whole, of_whole, of_x, of_y, of_both, runs);
+            lithia::reflow(&whole);
+            lithia::flush().await;
+            seen.note("reflow(whole), runs", runs());
+            lithia::reflow(&whole.x);
+            lithia::flush().await;
+            seen.note("reflow(x), runs", runs());
+            whole.x.set(7);
+            lithia::flush().await;
+            seen.note("x.set, runs", runs());
+            whole.x.set(7);
+            lithia::flush().await;
+            seen.note("x.set to the same, runs", runs());
+            whole.node.set(());
+            lithia::flush().await;
+            seen.note("whole.set, runs", runs());
+            // Two parts written by one body.
+            let trigger: SourceHandle<bool> = node!(false);
+            let writer: DerivedHandle<()> = {
+                let (x, y): (SourceHandle<u32>, SourceHandle<u32>) = (whole.x.clone(), whole.y.clone());
+                node!(|trigger| {
+                    if *trigger.get() {
+                        x.set(20);
+                        y.set(21);
+                    }
+                })
+            };
+            trigger.set(true);
+            lithia::testing::settled(&writer).await;
+            lithia::flush().await;
+            seen.note("x.set and y.set in a body, runs", runs());
+            let gate: Arc<Notify> = Arc::default();
+            whole.x.load(once(gate.clone(), 9));
+            lithia::flush().await;
+            seen.note("x.load, whole", condition(&whole));
+            seen.note("x.load, x", condition(&whole.x));
+            seen.note("x.load, y", condition(&whole.y));
+            gate.notify_one();
+            lithia::testing::settled(&whole.x).await;
+            lithia::flush().await;
+            seen.note("x.load landed, runs", runs());
+        }
+        // An awaited part, from the start until it lands.
+        {
+            let gate: Arc<Notify> = Arc::default();
+            let whole = awaited(gate.clone());
+            seen.note("y awaited, whole at once", condition(&whole));
+            seen.note("y awaited, x at once", condition(&whole.x));
+            seen.note("y awaited, y at once", condition(&whole.y));
+            readers!(whole, of_whole, of_x, of_y, of_both, runs);
+            seen.note("y awaited, whole", condition(&whole));
+            seen.note("y awaited, values", (*whole.x.get(), *whole.y.get()));
+            let settles: bool =
+                tokio::time::timeout(Duration::from_millis(20), lithia::testing::settled(&whole)).await.is_ok();
+            seen.note("y awaited, the whole is settled", settles);
+            gate.notify_one();
+            lithia::testing::settled(&whole.y).await;
+            lithia::flush().await;
+            seen.note("y landed, runs", runs());
+            seen.note("y landed, whole", condition(&whole));
+            seen.note("y landed, values", (*whole.x.get(), *whole.y.get()));
+        }
+        // An awaited part, and a write or a dispose before it lands.
+        {
+            let gate: Arc<Notify> = Arc::default();
+            let whole = awaited(gate.clone());
+            whole.x.set(5);
+            lithia::flush().await;
+            seen.note("y awaited, x.set, y", condition(&whole.y));
+            whole.node.set(());
+            lithia::flush().await;
+            seen.note("y awaited, whole.set, y", condition(&whole.y));
+            gate.notify_one();
+            lithia::testing::settled(&whole.y).await;
+            seen.note("y awaited, whole.set, landed", *whole.y.get());
+        }
+        {
+            let gate: Arc<Notify> = Arc::default();
+            let whole = awaited(gate.clone());
+            lithia::reflow(&whole);
+            lithia::flush().await;
+            seen.note("y awaited, reflow(whole), y", condition(&whole.y));
+            whole.y.set(5);
+            lithia::flush().await;
+            seen.note("y awaited, y.set, y", condition(&whole.y));
+            gate.notify_one();
+            lithia::flush().await;
+            seen.note("y awaited, y.set, value", *whole.y.get());
+        }
+        {
+            let gate: Arc<Notify> = Arc::default();
+            let whole = awaited(gate.clone());
+            lithia::flush().await;
+            lithia::dispose(&whole);
+            lithia::flush().await;
+            seen.note("y awaited, dispose(whole), y", condition(&whole.y));
+            gate.notify_one();
+            lithia::testing::settled(&whole.y).await;
+            seen.note("y awaited, dispose(whole), landed", *whole.y.get());
+        }
+        {
+            let gate: Arc<Notify> = Arc::default();
+            let whole = awaited(gate.clone());
+            lithia::dispose(&whole.y);
+            lithia::flush().await;
+            seen.note("y awaited, dispose(y), whole", condition(&whole));
+            seen.note("y awaited, dispose(y), y", condition(&whole.y));
+        }
+        // A part that fails.
+        {
+            let gate: Arc<Notify> = Arc::default();
+            let whole = failing(gate.clone());
+            readers!(whole, of_whole, of_x, of_y, of_both, runs);
+            gate.notify_one();
+            lithia_test::until(|| *whole.y.node.state().get() != State::Pending).await;
+            lithia::flush().await;
+            seen.note("y failed, runs", runs());
+            seen.note("y failed, whole", condition(&whole));
+            seen.note("y failed, x", condition(&whole.x));
+            seen.note("y failed, y", condition(&whole.y).replace(char::is_numeric, "_"));
+            seen.note("y failed, x.try_set", whole.x.try_set(3).is_ok());
+            whole.y.set(4);
+            lithia::flush().await;
+            seen.note("y failed, y.set, y", condition(&whole.y));
+        }
+        // What one part held keeps.
+        {
+            let dropped: [Arc<AtomicBool>; 2] = Default::default();
+            let whole = flags(dropped[0].clone(), dropped[1].clone());
+            let x: SourceHandle<Flags> = whole.x.clone();
+            drop(whole);
+            let _: usize = lithia::testing::live_nodes().await;
+            let state = || -> [bool; 2] { [dropped[0].load(Ordering::SeqCst), dropped[1].load(Ordering::SeqCst)] };
+            seen.note("x held alone, dropped", state());
+            drop(x);
+            let _: usize = lithia::testing::live_nodes().await;
+            seen.note("nothing held, dropped", state());
+        }
+        {
+            let gate: Arc<Notify> = Arc::default();
+            let whole = awaited(gate.clone());
+            let last: Arc<AtomicU32> = Arc::default();
+            let reads: Arc<AtomicU32> = last.clone();
+            let reader: DerivedHandle<()> = node!(|whole.y| reads.store(*whole.y.get(), Ordering::SeqCst));
+            drop(whole);
+            lithia::flush().await;
+            gate.notify_one();
+            lithia_test::until(|| last.load(Ordering::SeqCst) == 7).await;
+            seen.note("whole dropped, y read, landed", condition(&reader));
+        }
+        // A scope on the whole.
+        for held in [false, true] {
+            let whole = plain();
+            whole.node.scope();
+            let trigger: SourceHandle<u32> = node!(0);
+            let [of_whole, of_x]: [Arc<AtomicU32>; 2] = Default::default();
+            {
+                let (w, x): (Arc<AtomicU32>, Arc<AtomicU32>) = (of_whole.clone(), of_x.clone());
+                let _ = node!(|whole, trigger| {
+                    let _: () = *whole.node.get();
+                    w.store(*trigger.get(), Ordering::SeqCst);
+                });
+                let _ = node!(|whole.x as part, trigger| x.store(*part.get() + *trigger.get(), Ordering::SeqCst));
+            }
+            lithia::flush().await;
+            let x: Option<SourceHandle<u32>> = held.then(|| whole.x.clone());
+            drop(whole);
+            let _: usize = lithia::testing::live_nodes().await;
+            trigger.set(10);
+            lithia::flush().await;
+            seen.note(
+                &format!("whole scoped and dropped, x held {held}, readers of whole and x"),
+                (of_whole.load(Ordering::SeqCst), of_x.load(Ordering::SeqCst)),
+            );
+            drop(x);
+        }
+        // Streams.
+        {
+            let whole = plain();
+            let (mut of_whole, mut of_x, mut of_y): (Changes<()>, Changes<u32>, Changes<u32>) =
+                (whole.node.changes(), whole.x.changes(), whole.y.changes());
+            seen.note("changes, first", (waiting(&mut of_whole).await, waiting(&mut of_x).await, waiting(&mut of_y).await));
+            whole.x.set(8);
+            lithia::flush().await;
+            seen.note("changes, x.set", (waiting(&mut of_whole).await, waiting(&mut of_x).await, waiting(&mut of_y).await));
+            whole.node.set(());
+            lithia::flush().await;
+            seen.note("changes, whole.set", (waiting(&mut of_whole).await, waiting(&mut of_x).await, waiting(&mut of_y).await));
+            lithia::reflow(&whole);
+            lithia::flush().await;
+            seen.note("changes, reflow", (waiting(&mut of_whole).await, waiting(&mut of_x).await, waiting(&mut of_y).await));
+            lithia::dispose(&whole);
+            lithia::flush().await;
+            seen.note("changes, dispose(whole)", (waiting(&mut of_whole).await, waiting(&mut of_x).await, waiting(&mut of_y).await));
+        }
+        // How they print.
+        {
+            let gate: Arc<Notify> = Arc::default();
+            for whole in [plain()] {
+                seen.note("Debug of the whole", format!("{whole:?}"));
+                seen.note("Debug of the whole's node", format!("{:?}", whole.node.handle()));
+                seen.note("Debug of x", format!("{:?}", whole.x));
+                seen.note("Display of x", format!("{}", whole.x));
+                seen.note("names", whole.node.subtle_names());
+            }
+            let whole = awaited(gate);
+            seen.note("y awaited, Debug of the whole", format!("{whole:?}"));
+            seen.note("y awaited, Debug of y", format!("{:?}", whole.y));
+            seen.note("y awaited, Display of y", format!("{}", whole.y));
+            lithia::dispose(&whole);
+            seen.note("disposed, Debug of the whole", format!("{whole:?}"));
+            seen.note("disposed, Debug of y", format!("{:?}", whole.y));
+        }
+        // Made in a body: replaced as it reruns.
+        {
+            let base: usize = lithia::testing::live_nodes().await;
+            let again: SourceHandle<u32> = node!(0);
+            let made: Arc<Mutex<Vec<SourceHandle<u32>>>> = Arc::default();
+            let maker: DerivedHandle<u32> = {
+                let (made, plain) = (made.clone(), plain);
+                node!(|again| {
+                    let whole = plain();
+                    made.lock().unwrap().push(whole.x.clone());
+                    *again.get() + *whole.y.get()
+                })
+            };
+            lithia::testing::settled(&maker).await;
+            again.set(1);
+            lithia::flush().await;
+            lithia::testing::settled(&maker).await;
+            let states: Vec<String> =
+                made.lock().unwrap().iter().map(|x: &SourceHandle<u32>| condition(&x)).collect();
+            seen.note("made by a body that reran, x", states);
+            made.lock().unwrap().clear();
+            let _ = base;
+        }
+        seen
+    }};
+}
+
+#[lithia::test]
+#[ignore = "the forms still differ: reflow, settled and scope of the whole, what one part keeps, a part's site"]
+async fn the_short_form_and_the_explicit_one_are_told_apart_by_nobody() {
+    let short: Seen = observed!(
+        || node!(x: 1u32, y: 2u32),
+        |gate: Arc<Notify>| node!(x: 1u32, y: once(gate, 7)),
+        |gate: Arc<Notify>| node!(x: 1u32, y: fails(gate)),
+        |one: Arc<AtomicBool>, other: Arc<AtomicBool>| node!(x: Flags(one), y: Flags(other))
+    );
+    let explicit: Seen = observed!(
+        || node!((x, y) { emit { x: 1u32, y: 2u32 } }),
+        |gate: Arc<Notify>| node!((x, y) { emit { x: 1u32, y: once(gate, 7) } }),
+        |gate: Arc<Notify>| node!((x, y) { emit { x: 1u32, y: fails(gate) } }),
+        |one: Arc<AtomicBool>, other: Arc<AtomicBool>| node!((x, y) { emit { x: Flags(one), y: Flags(other) } })
+    );
+    let differ: Vec<String> = short
+        .lines
+        .iter()
+        .zip(&explicit.lines)
+        .filter(|(short, explicit): &(&String, &String)| short != explicit)
+        .map(|(short, explicit): (&String, &String)| format!("{short}\n    explicit {explicit}"))
+        .collect();
+    assert!(differ.is_empty(), "the two forms differ:\n{}\nall: {:#?}", differ.join("\n"), short.lines);
+}
