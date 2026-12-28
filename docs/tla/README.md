@@ -1265,13 +1265,13 @@ so it does not take that change: `b` reads and writes `x`, nothing holds either,
 | --- | --- | --: |
 | `MCLastChain` | A source, a node on it and a node on that, held at both ends: handles drop while any of them is at work, and a run is overtaken. | 8 215 |
 | `MCLastDiamond` | A source, two nodes on it and a node on both: one side's last value arrives while the other still runs. | 73 501 |
-| `MCLastTriangle` | A source, a node on it and a node on both: the last one's run clones the source again after it was let go of, and writes it. | 121 328 |
+| `MCLastTriangle` | A source, a node on it and a node on both: the last one's run clones the source again after it was let go of, and writes it. | 121 312 |
 | `MCLastMaker` | A maker and two nodes it makes, one reading the other, the other a source outside: the maker ends, or runs again. | 47 373 |
 | `MCLastKeyed` | A maker and a keyed node it makes, both on a source: the maker ends before its run has taken the node over. | 128 543 |
-| `MCLastLoop` | A source and a body that reads and writes it, held at the source: the handle drops at work or at rest, and the body clones the source again. | 155 488 |
-| `MCLastLoopFed` | The same loop, whose body also reads a second source that nothing holds and may clone it: the loop is fed again from outside. | 80 913 |
-| `MCLastFigureEight` | Two loops through one source, each of it and a body that reads and writes it: one body's end leaves the other's loop. | 1 522 511 |
-| `MCLastLoopsInARow` | Two loops, the second on the first, held at the first: the handle drops with work in either. | 83 349 |
+| `MCLastLoop` | A source and a body that reads and writes it, held at the source: the handle drops at work or at rest, and the body clones the source again. | 142 407 |
+| `MCLastLoopFed` | The same loop, whose body also reads a second source that nothing holds and may clone it: the loop is fed again from outside. | 74 718 |
+| `MCLastFigureEight` | Two loops through one source, each of it and a body that reads and writes it: one body's end leaves the other's loop. | 1 269 670 |
+| `MCLastLoopsInARow` | Two loops, the second on the first, held at the first: the handle drops with work in either. | 82 575 |
 | `MCLastScoped` | A source, a scoped node on it and a node on that, each held: the scoped one's handle drops with work at it, below it or on its way: its run is cancelled, its reader's is not. | 29 902 |
 | `MCLastPrice` | A scoped source that one handle holds, a node on it and a node on that: the handle drops with a value on its way, or with work at either node. | 86 516 |
 | `MCLastPriceRates` | A scoped source, one that stays held, and a node on both: it goes with the first. | 51 508 |
@@ -1295,16 +1295,16 @@ so it does not take that change: `b` reads and writes `x`, nothing holds either,
 | What an ended creator held over for its run is replaced | `HeldOverIsReplaced` | `MCLastKeyed` | 15 503, 24 s |
 | A node with one more emission below one that has none lags, and a rise helps it | `EndsUnreached` | `MCLastTriangle` | 52 848, 2 min |
 | A cascade marks a node above one with one more emission | `EndsUnreached` | `MCLastTriangle` | 52 533, 3 min |
-| A rise goes on through nodes with one more emission | `EndsUnreached` | `MCLastLoop` | 13 042, 20 s |
-| An increment of a node with one more emission is a rise | `EndsUnreached` | `MCLastLoopFed` | 25 005, 41 s |
-| A trial that carries out an increment lifts the one more emission | `EndsUnreached` | `MCLastLoopFed` | 19 726, 48 s |
+| A rise goes on through nodes with one more emission | `EndsUnreached` | `MCLastLoop` | 38 136, 67 s |
+| An increment of a node with one more emission is a rise | `EndsUnreached` | `MCLastLoopFed` | 24 280, 51 s |
+| A trial that carries out an increment lifts the one more emission | `EndsUnreached` | `MCLastLoopFed` | 19 535, 32 s |
 | A trial lets go of no loop with a node at work | `WorkIsHeld` | `MCLastLoop` | 767, 6 s |
 | A trial reads a node's work as it claims it | `WorkIsHeld` | `MCLastLoop` | 767, 6 s |
 | A trial learns of work that arrives at a node it has claimed | `WorkIsHeld` | `MCLastLoop` | 8 783, 22 s |
 | A loop is tried again where work the trial saw is over before its node has one more emission | `NoLeak` | `MCLastLoop` | 6 890, 18 s |
-| A loop's nodes at rest have one more emission too | `NotDueWhileFed` | `MCLastLoop` | 15 188, 29 s |
-| A trial lets go of what no work in the loop reaches | `NoLeak` | `MCLastLoopsInARow` | 9 119, 34 s |
-| A trial keeps what a node that has ended since reached | `EndsUnreached` | `MCLastLoopFed` | 50 152, 2 min |
+| A loop's nodes at rest have one more emission too | `NotDueWhileFed` | `MCLastLoop` | 15 182, 22 s |
+| A trial lets go of what no work in the loop reaches | `NoLeak` | `MCLastLoopsInARow` | 9 105, 23 s |
+| A trial keeps what a node that has ended since reached | `EndsUnreached` | `MCLastLoopFed` | 45 435, 83 s |
 | A disposed node's children have its last value before they lose the edge from it | `WorkNeedsPotential` | `MCLastDisposed` | 1 178, 8 s |
 | What was written to a source before it was disposed of is delivered | `LastChangeSeen` | `MCLastDisposed` | 50, 3 s |
 | A node at work below a scoped one has its last emission | `WorkIsNotCutShort` | `MCLastScoped` | 10 510, 39 s |
