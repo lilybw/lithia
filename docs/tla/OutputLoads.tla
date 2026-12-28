@@ -57,6 +57,7 @@ CONSTANTS
     Equal,      \* whether a value may equal the one it would replace
     Keyed,      \* whether a keyed refresh may give a source node another block
     BodyPanics, LoadPanics, ParentFails,    \* what may fail
+    ParentsEnd, \* whether the parent that changes may be disposed of, and then the other one, while it fails the node
     Disposable, \* the names that may be disposed
     FailWithHost,   \* the outputs with `resilience: NONE`, which fail as the host-node does; the others withstand it
     GhostFails      \* whether a disposed host-node counts as failed (`disposed: FAIL`), or not (`MASK`, `PEND`)
@@ -74,7 +75,8 @@ VARIABLES
     entries,    \* windows whose change has reached the node and no run has taken
     handed,     \* what a superseded run left its successor: whether there is one, and the windows
     rerun,      \* whether a run is due in a window of its own
-    parent,     \* how often the parents have changed, and whether they fail the node
+    parent,     \* how often the parents have changed, whether they fail the node, whether they do for good, and the last
+                \* item of the one that changes: its value while it is "living", then "kept" for the node, or "gone"
     lastRun,    \* whether the node has none to be restored to, as a parent's failure stopped it or found something of it
                 \* failed or awaited, and whether its parents or a panic have failed the node since it began
     stopped,    \* whether a write to a source node's own value has stopped its block
@@ -163,7 +165,7 @@ Init ==
                                     ELSE [val |-> 0, phase |-> IF n = 0 THEN "ready" ELSE "pending"]]
     /\ loads = {ANewLoad(n, n, "unstarted", 1, 0, FALSE) : n \in Unstarted} /\ host = Idle
     /\ entries = {1} /\ handed = NothingHanded /\ rerun = FALSE
-    /\ parent = [input |-> 1, failed |-> FALSE]
+    /\ parent = [input |-> 1, failed |-> FALSE, forGood |-> FALSE, item |-> "living"]
     /\ lastRun = [unfinished |-> FALSE, failed |-> FALSE] /\ stopped = FALSE /\ refresh = "none"
     /\ writeLock = 0 /\ writer = {}
     /\ owed = {1} /\ waiting = {<<1, c>> : c \in Readers} /\ twice = FALSE
@@ -249,7 +251,7 @@ Superseded(r) == IF r.stage = "none" THEN r ELSE [r EXCEPT !.cancelled = TRUE]
 \* A change is due at the node: it supersedes the run in flight, whose loads go on, or waits for a protected one, holding
 \* no window open once that has released (decide, settle_waiting_input).
 ParentChanges ==
-    /\ Derived /\ ~IsGhost(0) /\ left.changes > 0
+    /\ Derived /\ ~IsGhost(0) /\ left.changes > 0 /\ parent.item = "living"
     /\ left' = [left EXCEPT !.changes = @ - 1]
     /\ parent' = [parent EXCEPT !.input = @ + 1, !.failed = FALSE]
     /\ waiting' = waiting \cup Framed(Window, Parts(Names)) /\ UNCHANGED twice
@@ -284,16 +286,40 @@ ParentsFail ==
           /\ waiting' = waiting \cup Framed(Window, Parts(Names)) /\ UNCHANGED twice
     /\ UNCHANGED <<entries, rerun, blockV, writeLock, writer, seen>>
 
-\* It fails it no more, and has not changed: the node is restored without a run, unless it has no last run (decide).
+\* Whether the node has yet to run on its parents' last change, or has no last run to be restored to.
+OwesARun == host.input # parent.input \/ lastRun.unfinished
+\* It fails it no more, and has not changed: the node is restored without a run, unless it has no last run (decide). One
+\* whose other parent's last item is gone is failed by that from then on.
 ParentsRecover ==
-    /\ parent.failed /\ ~IsGhost(0)
+    /\ parent.failed /\ ~parent.forGood /\ parent.item # "gone" /\ ~IsGhost(0)
     /\ parent' = [parent EXCEPT !.failed = FALSE]
-    /\ IF host.input # parent.input \/ lastRun.unfinished
+    /\ IF OwesARun
        THEN /\ entries' = entries \cup {Window} /\ owed' = owed \cup {Window}
             /\ waiting' = waiting \cup Framed(Window, Parts(Names)) /\ UNCHANGED <<out, standing, twice>>
        ELSE /\ out' = Stabilized([HostRecovers(out) EXCEPT ![0] = IF @.phase = "parents" THEN In(@, "ready") ELSE @])
             /\ standing' = StandingRecovers(standing) /\ Deliver(Parts(Names)) /\ UNCHANGED entries
     /\ UNCHANGED <<loads, host, handed, rerun, lastRun, blockV, writeLock, writer, seen, left>>
+
+\* The parent that changes is disposed of. That is no change; the node keeps its last item (expect), and another disposal
+\* does nothing, as the first closed the parent (expect_no_more).
+ParentEnds ==
+    /\ ParentsEnd /\ parent.item = "living" /\ ~IsGhost(0) /\ parent' = [parent EXCEPT !.item = "kept"]
+    /\ UNCHANGED <<out, standing, loads, host, dueV, lastRun, blockV, writeLock, writer, windowV, seen, left>>
+ParentEndsAgain ==
+    /\ ParentsEnd /\ parent.item = "kept" /\ parent' = parent
+    /\ UNCHANGED <<out, standing, loads, host, dueV, lastRun, blockV, writeLock, writer, windowV, seen, left>>
+\* The other one is, while it fails the node: that can't recover any more (may_recover).
+FailingParentEnds ==
+    /\ parent.item = "kept" /\ parent.failed /\ ~parent.forGood /\ parent' = [parent EXCEPT !.forGood = TRUE]
+    /\ UNCHANGED <<out, standing, loads, host, dueV, lastRun, blockV, writeLock, writer, windowV, seen, left>>
+\* The node lets go of the item once it has nothing under way, unless a failure that may end holds it back from a run on
+\* it, which it makes as it recovers (come_to_rest, is_held_back_from).
+HeldBack == parent.failed /\ ~parent.forGood /\ OwesARun
+LetsGo ==
+    /\ parent.item = "kept" /\ ~HeldBack /\ ~IsGhost(0) /\ ~InFlight /\ entries = {} /\ ~handed.on /\ ~rerun
+    /\ \A l \in loads : ~IsCurrent(l) /\ l.stage \notin {"landed", "gave"}
+    /\ parent' = [parent EXCEPT !.item = "gone"]
+    /\ UNCHANGED <<out, standing, loads, host, dueV, lastRun, blockV, writeLock, writer, windowV, seen, left>>
 
 (* The run. *)
 \* Another load, for `n`, of a run with `input`.
@@ -659,13 +685,14 @@ WithoutAwaiting ==
     \/ Start \/ PollEnds \/ RunEnds \/ WriteDelivers \/ RefreshWrites \/ RefreshStarts
     \/ \E n \in Names : EmitValue(n) \/ EmitLoad(n) \/ EmitToGhost(n)
     \/ \E l \in loads : LoadLands(l) \/ LoadDelivers(l) \/ FirstPollEnds(l) \/ LoadEnds(l)
-    \/ DeadGo
+    \/ DeadGo \/ LetsGo
     \/ \E x \in waiting : ReaderReleased(x)
 Engine ==
     \/ WithoutAwaiting \/ Resume
     \/ \E l \in loads : LoadResolves(l) \/ LoadGives(l) \/ \E n \in Names : LoadGivesElsewhere(l, n)
 Outside ==
     \/ ParentChanges \/ ParentsFail \/ ParentsRecover \/ RefreshStops
+    \/ ParentEnds \/ ParentEndsAgain \/ FailingParentEnds
     \/ \E n \in Names : Write(n) \/ LoadFromOutside(n) \/ Dispose(n)
 
 \* A window is open while the node or a load has yet to release its readers there.
@@ -716,6 +743,14 @@ DroppedGivesNothing == [][\A l \in loads : \A k \in loads' :
 \* host-node has failed: an output that withstands that keeps what it had.
 OfOneRun == AtRestNow /\ Derived /\ ~HostFailed /\ ~IsGhost(0) =>
     \A n \in Always : Settled(n) /\ out[n].phase = "ready" => out[n].input = parent.input
+
+\* The last change before a parent's disposal reaches the node, though another parent's failure held it back: no run starts
+\* without the item, and by the time that has gone, what the body emits in every run is of a run on it, unless the
+\* failure is for good. It has gone once the node is at rest, but while such a failure may still end (spec 10.5).
+RunsOnTheItem == [][~InFlight /\ InFlight' => parent.item # "gone"]_vars
+LastChangeReaches == AtRestNow /\ parent.item = "gone" /\ ~parent.forGood =>
+    \A n \in Always : ~IsGhost(n) => out[n].input = parent.input
+ItemLetGo == AtRestNow /\ parent.item = "kept" => parent.failed /\ ~parent.forGood
 
 \* A write, a load that lands or fails and a disposal change their own node alone, and no write to an output stops the
 \* block; the exception is a write to the host-node's own value, or its disposal.

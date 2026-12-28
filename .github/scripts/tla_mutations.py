@@ -15,7 +15,7 @@ at a time, and reports how many the tier catches; `--minutes` stops TLC after M.
 that should be caught is not caught by its own model. The jar is TLA_TOOLS, else target/tla2tools.jar,
 fetched if missing; TLC runs with one worker.
 
-A1-A7 are the AsyncBlock table and E1-E99 the table of OutputLoads, LoadProgress, LoadCycle and FirstPolls (no E76, E77
+A1-A7 are the AsyncBlock table and E1-E103 the table of OutputLoads, LoadProgress, LoadCycle and FirstPolls (no E76, E77
 or E85: the rules they undid are gone).
 
 IDs follow the tables: S1-S22 the 2026-12-01 table of Scheduling (which supersedes the two before
@@ -897,13 +897,13 @@ MUTATIONS: list[SpecMutation] = [
             "            /\\ out' = [out EXCEPT ![l.n].val = l.t, ![l.n].phase = \"ready\"] /\\ UNCHANGED standing",
             r"    /\ UNCHANGED <<host, dueV, parent, lastRun, blockV, writer, windowV, seen, left>>",
         ),
-        "MCLoadsParents", "ReadersCurrent",
+        "MCLoadsParents", "PendingUntilFirst",
     ),
     SpecMutation(
         "E2", "A body's value drops what its output awaits", "OutputLoads.tla",
         "Written(@, v) EXCEPT !.input = host.input]]",
         """In(@, "ready") EXCEPT !.val = v, !.input = host.input]]""",
-        "MCLoadsFail", "LatestStands",
+        "MCLoadsFail", "PendingUntilFirst",
     ),
     SpecMutation(
         "E3", "A write to an output does not stop the block", "OutputLoads.tla",
@@ -995,7 +995,7 @@ MUTATIONS: list[SpecMutation] = [
         "E17", "An equal write from outside drops what the node awaits", "OutputLoads.tla",
         "       /\\ out' = [AfterStop(n) EXCEPT ![n] = Written(@, v)]",
         "       /\\ out' = IF v = out[n].val THEN out ELSE [AfterStop(n) EXCEPT ![n] = Written(@, v)]",
-        "MCLoadsWrite", "LatestStands",
+        "MCLoadsWrite", "BlockStops",
     ),
     SpecMutation(
         "E18", "A landing reaches its output's readers", "OutputLoads.tla",
@@ -1279,7 +1279,7 @@ MUTATIONS: list[SpecMutation] = [
         "E62", "An output is restored once its host-node is failed no more", "OutputLoads.tla",
         'ELSE [Restored(aged(out[n])) EXCEPT',
         'ELSE [aged(out[n]) EXCEPT',
-        "MCLoadsFailWithHost", "AtRest",
+        "MCLoadsFailWithHost", "FailsOnlyWithHost",
     ),
     SpecMutation(
         "E63", "One that lost a load is not, as its last value is not the latest write", "OutputLoads.tla",
@@ -1323,13 +1323,13 @@ MUTATIONS: list[SpecMutation] = [
         "E69", "A host-node's disposal disposes of no output", "OutputLoads.tla",
         """after == [told EXCEPT ![n] = [In(@, "ghost") EXCEPT !.held = NoLoads, !.shown = "ghost"]]""",
         r"""after == [m \in Names |-> IF n = 0 \/ m = n THEN [In(told[m], "ghost") EXCEPT !.held = NoLoads, !.shown = "ghost"] ELSE told[m]]""",
-        "MCLoadsDispose", "Independent",
+        "MCLoadsDispose", "ItsOwn",
     ),
     SpecMutation(
         "E70", "Under `disposed: MASK` or `PEND`, a host-node's disposal ends the failure its outputs share", "OutputLoads.tla",
         "ELSE IF GhostFails THEN HostFails(out) ELSE HostRecovers(out)",
-        "ELSE IF GhostFails THEN HostFails(out) ELSE out IN",
-        "MCLoadsDisposeMask", "AtRest",
+        "ELSE IF GhostFails THEN HostFails(out) ELSE out",
+        "MCLoadsDisposeMask", "FailsOnlyWithHost",
     ),
     SpecMutation(
         "E71", "What a poll of a load does settles in the load's own windows, not in those of a load it dropped", "OutputLoads.tla",
@@ -1371,7 +1371,7 @@ MUTATIONS: list[SpecMutation] = [
         "E78", "An output that a host-node's disposal would fail is failed by it, not disposed of", "OutputLoads.tla",
         """after == [told EXCEPT ![n] = [In(@, "ghost") EXCEPT !.held = NoLoads, !.shown = "ghost"]]""",
         r"""after == [m \in Names |-> IF m \in With(n) THEN [In(told[m], "ghost") EXCEPT !.held = NoLoads, !.shown = "ghost"] ELSE told[m]]""",
-        "MCLoadsDisposeMask", "DisposedAlone",
+        "MCLoadsDisposeMask", "ItsOwn",
     ),
     SpecMutation(
         "E79", "Under `disposed: FAIL`, a host-node's disposal fails such an output though the host-node had failed before", "OutputLoads.tla",
@@ -1381,7 +1381,7 @@ MUTATIONS: list[SpecMutation] = [
     ),
     SpecMutation(
         "E80", "A node that has yet to run on a change of its parents runs once they fail it no more", "OutputLoads.tla",
-        r"IF host.input # parent.input \/ lastRun.unfinished",
+        r"IF OwesARun",
         "IF lastRun.unfinished",
         "MCLoadsParents", "OfOneRun",
     ),
@@ -1498,6 +1498,30 @@ MUTATIONS: list[SpecMutation] = [
         r"/\ loads' = Starting(entries \cup handed.windows)",
         r"/\ UNCHANGED loads",
         "MCLoadsUnstarted", "EachHasATask",
+    ),
+    SpecMutation(
+        "E100", "A failure that may end keeps a disposed parent's last item for the run it holds back", "OutputLoads.tla",
+        r"HeldBack == parent.failed /\ ~parent.forGood /\ OwesARun",
+        r"HeldBack == FALSE",
+        "MCLoadsLastItem", "LastChangeReaches",
+    ),
+    SpecMutation(
+        "E101", "and one that can't end keeps nothing", "OutputLoads.tla",
+        r"HeldBack == parent.failed /\ ~parent.forGood /\ OwesARun",
+        r"HeldBack == parent.failed /\ OwesARun",
+        "MCLoadsLastItem", "ItemLetGo",
+    ),
+    SpecMutation(
+        "E102", "A second disposal of the parent lets go of nothing", "OutputLoads.tla",
+        r"""/\ ParentsEnd /\ parent.item = "kept" /\ parent' = parent""",
+        r"""/\ ParentsEnd /\ parent.item = "kept" /\ parent' = [parent EXCEPT !.item = "gone"]""",
+        "MCLoadsLastItem", "RunsOnTheItem",
+    ),
+    SpecMutation(
+        "E103", "The item stays for a run that a stopped one hands its windows to", "OutputLoads.tla",
+        r"/\ ~InFlight /\ entries = {} /\ ~handed.on /\ ~rerun",
+        r"/\ ~InFlight /\ entries = {} /\ ~rerun",
+        "MCLoadsLastItem", "RunsOnTheItem",
     ),
 ]
 
