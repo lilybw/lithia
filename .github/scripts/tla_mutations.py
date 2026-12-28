@@ -1518,9 +1518,9 @@ MUTATIONS: list[SpecMutation] = [
         "MCLoadsLastItem", "RunsOnTheItem",
     ),
     SpecMutation(
-        "E103", "The item stays for a run that a stopped one hands its windows to", "OutputLoads.tla",
+        "E103", "The item stays while a run on the last change is due", "OutputLoads.tla",
         r"/\ ~InFlight /\ entries = {} /\ ~handed.on /\ ~rerun",
-        r"/\ ~InFlight /\ entries = {} /\ ~rerun",
+        r"/\ ~InFlight /\ ~handed.on /\ ~rerun",
         "MCLoadsLastItem", "RunsOnTheItem",
     ),
 ]
