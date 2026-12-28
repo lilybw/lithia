@@ -173,7 +173,7 @@ async fn a_chain_at_rest_is_constant_at_once_all_the_way_down() {
 }
 
 /// A load a child's last run handed over still lands, and only then is the child a constant.
-#[lithia::test]
+#[lithia::test(tokio::test(flavor = "current_thread"))]
 async fn a_child_with_a_load_under_way_is_a_constant_once_it_has_landed() {
     let x: SourceHandle<u32> = node!(1);
     let go_on: Arc<Notify> = Arc::default();
