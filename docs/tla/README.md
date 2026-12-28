@@ -1331,76 +1331,112 @@ handle that drops then.
 
 | Model | Graph and load | States |
 | --- | --- | --: |
-| `MCLastChain` | A source, a node on it and a node on that, held at both ends: handles drop while any of them is at work, and a run is overtaken. | 8 215 |
-| `MCLastDiamond` | A source, two nodes on it and a node on both: one side's last value arrives while the other still runs. | 73 501 |
-| `MCLastTriangle` | A source, a node on it and a node on both: the last one's run clones the source again after it was let go of, and writes it. | 121 312 |
-| `MCLastMaker` | A maker and two nodes it makes, one reading the other, the other a source outside: the maker ends, or runs again. | 47 373 |
-| `MCLastKeyed` | A maker and a keyed node it makes, both on a source: the maker ends before its run has taken the node over. | 128 543 |
-| `MCLastLoop` | A source and a body that reads and writes it, held at the source: the handle drops at work or at rest, and the body clones the source again. | 142 407 |
-| `MCLastLoopFed` | The same loop, whose body also reads a second source that nothing holds and may clone it: the loop is fed again from outside. | 74 718 |
-| `MCLastFigureEight` | Two loops through one source, each of it and a body that reads and writes it: one body's end leaves the other's loop. | 1 269 670 |
-| `MCLastLoopsInARow` | Two loops, the second on the first, held at the first: the handle drops with work in either. | 82 575 |
-| `MCLastScoped` | A source, a scoped node on it and a node on that, each held: the scoped one's handle drops with work at it, below it or on its way: its run is cancelled, its reader's is not. | 29 902 |
-| `MCLastPrice` | A scoped source that one handle holds, a node on it and a node on that: the handle drops with a value on its way, or with work at either node. | 86 516 |
-| `MCLastPriceRates` | A scoped source, one that stays held, and a node on both: it goes with the first. | 51 508 |
-| `MCLastPriceBelow` | The same with a node between the scoped source and the one on both. | 31 712 |
-| `MCLastPriceLoop` | A scoped source, and a body that reads it in a loop with another source. | 362 763 |
-| `MCLastDisposed` | A source, a node on it and a node on both, the first two held: either of them is disposed of while any is at work. | 22 358 |
-| `MCLastForever` | The loop of `MCLastLoop`, whose body goes on for ever or hangs. | 12 842 |
-| `MCLastForeverBelow` | The same with a node below it, held at first, which that body gives changes for ever. | 171 012 |
-| `MCLastRun` | With `Runs`: a source and a node on it, scoped or not, whose handles drop while its run is due, taken up or started; its body may clone the source. | 13 033 |
-| `MCLastRunScoped` | With `Runs`: the graph of `MCLastScoped`, and the scoped node's runs. | 27 941 |
-| `MCLastRunMaker` | With `Runs`: the graph of `MCLastMaker`, and the runs of the made node that reads the source outside. | 29 224 |
-| `MCLastRunDisposed` | With `Runs`: the graph of `MCLastDisposed`, and the runs of the node between. | 111 727 |
+| `MCLastChain` | A source, a node on it and a node on that, held at both ends: handles drop while any of them is at work, and a run is overtaken. | 12 150 |
+| `MCLastChainLonger` | The same with steps enough for a last emission, a handle again, a change and the handle's drop, before the emission is delivered. | 220 471 |
+| `MCLastDiamond` | A source, two nodes on it and a node on both: one side's last value arrives while the other still runs. | 147 995 |
+| `MCLastScopedDiamond` | The same with the source scoped and held alone: one side may end before the other's last value reaches the node below. | 648 439 |
+| `MCLastScopedArms` | A scoped source, a node on it, a node on that, and one on the source and the last of these: the source's last value comes round the longer way. | 2 448 079 |
+| `MCLastTriangle` | A source, a node on it and a node on both: the last one's run clones the source again after it was let go of, and writes it. | 153 522 |
+| `MCLastMaker` | A maker and two nodes it makes, one reading the other, the other a source outside: the maker ends, or runs again. | 47 917 |
+| `MCLastMakerLoop` | A source, a maker on it and a node it made that reads and writes the source: the maker lies on a loop of its own as it ends or runs again. | 2 652 984 |
+| `MCLastKeyed` | A maker and a keyed node it makes, both on a source: the maker ends before its run has taken the node over. | 186 252 |
+| `MCLastKeyedDisposed` | The same graph, the maker disposed of in mid-rerun: before its run has taken the keyed node over or after, the run's end and the teardown in either order. | 227 305 |
+| `MCLastKeyedMade` | The same graph with the keyed node made already, held at the source alone: the handle comes back as the maker, let go of in mid-run, replaces the node. | 61 944 |
+| `MCLastLoop` | A source and a body that reads and writes it, held at the source: the handle drops at work or at rest, and the body clones the source again. | 144 223 |
+| `MCLastLoopFed` | The same loop, whose body also reads a second source that nothing holds and may clone it: the loop is fed again from outside. | 76 483 |
+| `MCLastFigureEight` | Two loops through one source, each of it and a body that reads and writes it: one body's end leaves the other's loop. | 1 280 297 |
+| `MCLastLoopsInARow` | Two loops, the second on the first, held at the first: the handle drops with work in either. | 92 522 |
+| `MCLastScoped` | A source, a scoped node on it and a node on that, each held: the scoped one's handle drops with work at it, below it or on its way: its run is cancelled, its reader's is not. | 45 707 |
+| `MCLastPrice` | A scoped source that one handle holds, a node on it and a node on that: the handle drops with a value on its way, or with work at either node. | 121 765 |
+| `MCLastPriceRates` | A scoped source, one that stays held, and a node on both: it goes with the first. | 62 781 |
+| `MCLastPriceBelow` | The same with a node between the scoped source and the one on both. | 40 795 |
+| `MCLastPriceLoop` | A scoped source, and a body that reads it in a loop with another source. | 435 887 |
+| `MCLastDisposed` | A source, a node on it and a node on both, the first two held: either of them is disposed of while any is at work. | 40 623 |
+| `MCLastHeldConstant` | A source, a node on it and a node on that, both held: the source is disposed of, and neither can change any more, one after the other. | 48 762 |
+| `MCLastForever` | The loop of `MCLastLoop`, whose body goes on for ever or hangs. | 12 980 |
+| `MCLastForeverBelow` | The same with a node below it, held at first, which that body gives changes for ever. | 232 690 |
+| `MCLastRun` | With `Runs`: a source and a node on it, scoped or not, whose handles drop while its run is due, taken up or started; its body may clone the source. | 14 887 |
+| `MCLastRunScoped` | With `Runs`: the graph of `MCLastScoped`, and the scoped node's runs. | 36 576 |
+| `MCLastRunMaker` | With `Runs`: the graph of `MCLastMaker`, and the runs of the made node that reads the source outside. | 29 256 |
+| `MCLastRunDisposed` | With `Runs`: the graph of `MCLastDisposed`, and the runs of the node between. | 187 081 |
+| `MCLastRunReplaced` | With `Runs`: a source that is disposed of, a maker on it, a node it made on the source too and a reader of that: the maker's last run replaces the node with its run due, which starts only where the reader holds it. | 653 321 |
+| `MCLastReplacedDisposed` | The same without the reader: only the source's last value holds the replaced node, and that starts no run. | 224 011 |
 
 | Undone | Fails | Model | States, time |
 | --- | --- | --- | --- |
-| A node at work as support falls keeps it | `WorkIsNotCutShort` | `MCLastChain` | 122, 2 s |
-| The last emission is the latest run's, not an overtaken one's | `LastChangeSeen` | `MCLastChain` | 7 651, 21 s |
-| A node ends once its last value is delivered | `OneEnds` | `MCLastChain` | 3 836, 7 s |
-| A node with one more emission emits nothing after it | `AtMostOneMoreEmission` | `MCLastChain` | 4 760, 8 s |
-| The limit does not strike a node that is delivering a value | `OneEnds` | `MCLastChain` | 3 843, 12 s |
-| The limit does not strike after the last emission | `OneEnds` | `MCLastChain` | 2 430, 10 s |
-| Support that comes back lifts the one more emission | `Progress` | `MCLastChain` | 2 879, 14 s |
+| A node at work as support falls keeps it | `WorkIsNotCutShort` | `MCLastChain` | 122, 5 s |
+| The last emission is the latest run's, not an overtaken one's | `LastChangeSeen` | `MCLastChain` | 9 701, 65 s |
+| A node ends once its last value is delivered | `OneEnds` | `MCLastChain` | 2 936, 21 s |
+| A node with one more emission emits nothing after it | `AtMostOneMoreEmission` | `MCLastChain` | 3 943, 28 s |
+| The limit does not strike a node that is delivering a value | `OneEnds` | `MCLastChain` | 2 948, 22 s |
+| What a creator's next run lets go of is replaced, not left behind | `ReplacedIsLetGo` | `MCLastMaker` | 2 445, 15 s |
+| What a creator that is gone made is settled as any other node | `LeftBehindIsOrdinary` | `MCLastMaker` | 9 246, 49 s |
+| Support that comes back lifts the one more emission | `Progress` | `MCLastChain` | 2 909, 19 s |
+| A node made as its creator ends is held as any other | `LeftBehindIsOrdinary` | `MCLastMaker` | 9 325, 50 s |
 | A write not delivered yet is work of its source | `WorkIsNotCutShort` | `MCLastChain` | 122, 4 s |
-| What a creator's next run lets go of is replaced, not left behind | `ReplacedIsLetGo` | `MCLastMaker` | 2 446, 5 s |
-| What a creator that is gone made is settled as any other node | `LeftBehindIsOrdinary` | `MCLastMaker` | 9 295, 22 s |
-| A node made as its creator ends is held as any other | `LeftBehindIsOrdinary` | `MCLastMaker` | 9 374, 20 s |
-| What an ended creator held over for its run is replaced | `HeldOverIsReplaced` | `MCLastKeyed` | 15 503, 24 s |
-| A node with one more emission below one that has none lags, and a rise helps it | `EndsUnreached` | `MCLastTriangle` | 52 848, 2 min |
-| A cascade marks a node above one with one more emission | `EndsUnreached` | `MCLastTriangle` | 52 533, 3 min |
-| A rise goes on through nodes with one more emission | `EndsUnreached` | `MCLastLoop` | 38 136, 67 s |
-| An increment of a node with one more emission is a rise | `EndsUnreached` | `MCLastLoopFed` | 24 280, 51 s |
-| A trial that carries out an increment lifts the one more emission | `EndsUnreached` | `MCLastLoopFed` | 19 535, 32 s |
+| The limit does not strike after the last emission | `OneEnds` | `MCLastChain` | 2 434, 16 s |
+| What an ended creator held over for its run is replaced | `HeldOverIsReplaced` | `MCLastKeyed` | 15 542, 74 s |
 | A trial lets go of no loop with a node at work | `WorkIsHeld` | `MCLastLoop` | 767, 6 s |
+| A trial learns of work that arrives at a node it has claimed | `WorkIsHeld` | `MCLastLoop` | 8 834, 20 s |
 | A trial reads a node's work as it claims it | `WorkIsHeld` | `MCLastLoop` | 767, 6 s |
-| A trial learns of work that arrives at a node it has claimed | `WorkIsHeld` | `MCLastLoop` | 8 783, 22 s |
-| A loop is tried again where work the trial saw is over before its node has one more emission | `NoLeak` | `MCLastLoop` | 6 890, 18 s |
-| A loop's nodes at rest have one more emission too | `NotDueWhileFed` | `MCLastLoop` | 15 182, 22 s |
-| A trial lets go of what no work in the loop reaches | `NoLeak` | `MCLastLoopsInARow` | 9 105, 23 s |
-| A trial keeps what a node that has ended since reached | `EndsUnreached` | `MCLastLoopFed` | 45 435, 83 s |
-| A disposed node's children have its last value before they lose the edge from it | `WorkNeedsPotential` | `MCLastDisposed` | 1 178, 8 s |
-| What was written to a source before it was disposed of is delivered | `LastChangeSeen` | `MCLastDisposed` | 50, 3 s |
-| A node at work below a scoped one has its last emission | `WorkIsNotCutShort` | `MCLastScoped` | 10 510, 39 s |
-| A scoped node with a body has no last emission | `ScopedRunIsCancelled` | `MCLastScoped` | 2 804, 8 s |
-| A scoped source goes once what was written to it is delivered | `LastChangeSeen` | `MCLastPrice` | 139, 2 s |
-| A node below a scoped one blocks what reads it only once it is let go of | `LetGoSound` | `MCLastPrice` | 305, 3 s |
-| A scoped node's readers have its last value before they are blocked | `LastChangeSeen` | `MCLastScoped` | 19 059, 46 s |
-| A rise above another thread's cascade in flight waits for it | `EndsUnreached` | `MCLastPrice` | 52 630, 3 min |
-| What ends below a scoped node still blocks what reads it | `GoneInTheEnd` | `MCLastPriceRates` | 9 614, 28 s |
-| It blocks for good, whatever handle is cloned as it ends | `GoneInTheEnd` | `MCLastPriceRates` | 28 217, 93 s |
-| A node let go of below a scoped one declines what a parent that lives gives it | `WorkOnlyWhereSupported` | `MCLastPriceRates` | 5 037, 18 s |
-| A parent that lives does not lift the last emission of a node below a scoped one | `MarksLift` | `MCLastPriceRates` | 45 859, 3 min |
-| Scoping a node that has ended changes nothing | `GoneInTheEnd` | `MCLastPriceRates` | 25 005, 93 s |
-| The limit strikes a node whose body hangs | `UnreachedIsCulled` | `MCLastForever` | 10 366, 18 s |
-| Work that arrives at a claimed node does not stop the trial | `UnreachedIsCulled` | `MCLastForever` | 39 881, 65 s |
-| A due run is declined for what was asked, not because nothing reaches the node yet | `DeclineOnlyWhereAsked` | `MCLastRunMaker` | 11 543, 27 s |
-| A replaced node that only a task keeps starts no run | `CancelledStartsNoRun` | `MCLastRunMaker` | 4 631, 13 s |
-| A scoped node without a handle starts no run, though a reader holds it | `CancelledStartsNoRun` | `MCLastRunScoped` | 4 110, 12 s |
+| A loop is tried again where work the trial saw is over before its node has one more emission | `NoLeak` | `MCLastLoop` | 6 941, 16 s |
+| A loop's nodes at rest have one more emission too | `NotDueWhileFed` | `MCLastLoop` | 15 219, 31 s |
+| A trial that carries out an increment lifts the one more emission | `EndsUnreached` | `MCLastLoopFed` | 19 810, 58 s |
+| A node with one more emission below one that has none lags, and a rise helps it | `EndsUnreached` | `MCLastTriangle` | 56 816, 5 min |
+| A cascade marks a node above one with one more emission | `EndsUnreached` | `MCLastTriangle` | 56 502, 5 min |
+| A trial lets go of what no work in the loop reaches | `NoLeak` | `MCLastLoopsInARow` | 9 383, 62 s |
+| A trial whose walk counted a node that has ended since walks again | `EndsUnreached` | `MCLastLoopFed` | 46 255, 2 min |
+| A disposed node's children have its last value before they lose the edge from it | `WorkNeedsPotential` | `MCLastDisposed` | 1 221, 9 s |
+| What was written to a source before it was disposed of is delivered | `LastChangeSeen` | `MCLastDisposed` | 50, 4 s |
+| A node at work below a scoped one has its last emission | `WorkIsNotCutShort` | `MCLastScoped` | 10 521, 59 s |
+| A scoped node with a body has no last emission | `ScopedRunIsCancelled` | `MCLastScoped` | 2 804, 17 s |
+| A scoped source goes once what was written to it is delivered | `LastChangeSeen` | `MCLastPrice` | 139, 4 s |
+| A node below a scoped one blocks what reads it only once it is let go of | `LetGoSound` | `MCLastPrice` | 305, 5 s |
+| A scoped node's readers have its last value before they are blocked | `NothingComesOnceBlocked` | `MCLastScoped` | 14 789, 86 s |
+| A rise above another thread's cascade in flight waits for it | `EndsUnreached` | `MCLastPrice` | 76 623, 6 min |
+| What ends below a scoped node still blocks what reads it | `GoneInTheEnd` | `MCLastPriceRates` | 10 053, 30 s |
+| It blocks for good, whatever handle is cloned as it ends | `GoneInTheEnd` | `MCLastPriceRates` | 16 212, 80 s |
+| A node let go of below a scoped one declines what a parent that lives gives it | `WorkOnlyWhereSupported` | `MCLastPriceRates` | 5 094, 26 s |
+| A parent that lives does not lift the last emission of a node below a scoped one | `MarksLift` | `MCLastPriceRates` | 58 390, 5 min |
+| Scoping a node that has ended changes nothing | `GoneInTheEnd` | `MCLastPriceRates` | 26 881, 2 min |
+| The limit strikes a node whose body hangs | `UnreachedIsCulled` | `MCLastForever` | 10 456, 42 s |
+| Work that arrives at a claimed node does not stop the trial | `UnreachedIsCulled` | `MCLastForever` | 35 735, 2 min |
+| A due run is declined for what was asked, not because nothing reaches the node yet | `DeclineOnlyWhereAsked` | `MCLastRunMaker` | 11 509, 35 s |
+| A replaced node that only a task keeps starts no run | `CancelledStartsNoRun` | `MCLastRunMaker` | 4 629, 25 s |
+| A scoped node without a handle starts no run, though a reader holds it | `CancelledStartsNoRun` | `MCLastRunScoped` | 4 110, 26 s |
 | A node disposed of starts no run | `CancelledStartsNoRun` | `MCLastRunDisposed` | 631, 6 s |
-| The limit of a run that is due begins as it starts | `LastRunStarts` | `MCLastRun` | 1 118, 3 s |
-| A node's work is not over while its run is due | `DueIsAtWork` | `MCLastRun` | 50, 1 s |
-| A run that has not started emits nothing | `DueIsAtWork` | `MCLastRun` | 50, 2 s |
+| The limit of a run that is due begins as it starts | `LastRunStarts` | `MCLastRun` | 1 118, 5 s |
+| A node's work is not over while its run is due | `DueIsAtWork` | `MCLastRun` | 50, 3 s |
+| A run that has not started emits nothing | `DueIsAtWork` | `MCLastRun` | 50, 3 s |
+| A creator's end replaces what it held over, not what its last run made | `HeldOverIsReplaced` | `MCLastMaker` | 2 382, 15 s |
+| What a creator disposed of in mid-run held over is replaced | `HeldOverIsReplaced` | `MCLastKeyedDisposed` | 4 125, 20 s |
+| A rise that lifts the one more emission forgets that the last is out | `LastChangeSeen` | `MCLastChainLonger` | 190 684, 16 min |
+| A handle does not lift the last emission of a node that can't change | `DueOnceNothingChangesIt` | `MCLastHeldConstant` | 16 547, 93 s |
+| A held node has its last emission once its last parent is gone | `DueOnceNothingChangesIt` | `MCLastHeldConstant` | 141, 5 s |
+| A node is no constant before its parents' last values are delivered | `LastChangeSeen` | `MCLastDisposed` | 12 591, 67 s |
+| A keyed node its creator holds is no constant | `EndsUnreached` | `MCLastKeyedDisposed` | 47 823, 4 min |
+| A scoped node's run stops with its last handle | `CancelledRunStops` | `MCLastRunScoped` | 11 049, 57 s |
+| Disposing of a node reruns nothing that reads it | `DisposalRerunsNobody` | `MCLastDisposed` | 3, 2 s |
+| What a run held over is looked at as it ends, though its creator was let go of | `ReplacedIsLetGo` | `MCLastKeyedMade` | 17 282, 75 s |
+| The children of a node whose run is cancelled are looked at again | `DueOnceNothingChangesIt` | `MCLastScoped` | 28 246, 3 min |
+| A scoped node that is gone does not block a reader another parent has a value for | `NothingComesOnceBlocked` | `MCLastScopedDiamond` | 280, 6 s |
+| It does not block one whose parent waits for a last value itself | `NothingComesOnceBlocked` | `MCLastScopedArms` | 139, 5 s |
+| A scoped node a handle came back to blocks nothing, though its rise is not carried out yet | `LetGoSound` | `MCLastScopedArms` | 60 887, 6 min |
+| A trial whose walk lost an edge walks again | `Progress` | `MCLastMakerLoop` | ? |
+| A replaced node a reader holds runs | `DeclineOnlyWhereAsked` | `MCLastRunReplaced` | 9 867, 63 s |
+| The hold for a disposed parent's last value does not have a replaced node run | `CancelledStartsNoRun` | `MCLastReplacedDisposed` | 4 386, 22 s |
+| A node is no constant before its first run | `LastChangeSeen` | `MCLastMaker` | 33 664, 4 min |
+| The run of a replaced node a reader holds goes on | `WorkIsNotCutShort` | `MCLastRunReplaced` | 9 861, 64 s |
+| What a node a trial has claimed is brought in line with is left to that trial | `EndsUnreached` | `MCLastMakerLoop` | ? |
+| The last value of a parent that can't change gives a reader at rest its last emission | `DueOnceNothingChangesIt` | `MCLastScoped` | 37 411, 4 min |
+| A settling that finds its node behind passes on no rise | `GoneInTheEnd` | `MCLastPriceLoop` | 408 412, 32 min |
+| A rise waits for the trial that has claimed a node whose last emission it is to lift | `EndsUnreached` | `MCLastMakerLoop` | ? |
+| What support held for a last emission goes once the node is replaced, though a rise came first | `ReplacedIsLetGo` | `MCLastKeyedMade` | 49 317, 4 min |
+
+Three more fail nothing, and stay as rows no model catches. A crossing need not pass a rise on through nodes with one
+more emission (L45), nor count an increment of one as a rise (L46): the rise's own walk goes on through them, and waits,
+before its handle is the caller's; both undone together fail nothing on six models, `MCLastLoop` and `MCLastTriangle`
+among them. A replaced node that nothing holds is freed, and its run stops with it (L95).
 
 The loops leave out `MarksLift`, as `MCWorkLoop` does.
 

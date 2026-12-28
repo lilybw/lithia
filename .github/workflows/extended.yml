@@ -255,7 +255,7 @@ jobs:
     name: tla mutations
     if: ${{ !inputs.tlc && !inputs.mutants && !inputs.loom && (github.event_name != 'push' || github.ref == 'refs/heads/nightly') }}
     runs-on: ubuntu-latest
-    timeout-minutes: 120
+    timeout-minutes: 300
     steps:
       - uses: actions/checkout@v7
 

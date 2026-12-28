@@ -721,7 +721,7 @@ ApplyK(t, k, sp, xr) == ApplyKX(t, k, sp, xr, {})
 
 \* H1: a crossing makes the changes it gathers, d on each node of S, before it releases its node's lock,
 \* so a cascade's work is never on a thread's list alone: what it has not crossed yet is lagging.
-Gathered(t, S, d, sp, xr) == ApplyK(t, Delta(S, d), sp, xr) /\ UNCHANGED todo
+Gathered(t, S, d, sp, xr, rise) == ApplyRise(t, Delta(S, d), sp, xr, {}, rise) /\ UNCHANGED todo
 
 \* A node whose state is behind its count: a crossing up counted and not made yet. With OneMore, a node that still has
 \* its one more emission lags too, once a handle or a supported node without one reaches it, unless it can't change any more.
@@ -1060,8 +1060,7 @@ CSync(t, x) ==
               /\ support' = IF HeldAtWork(n) THEN support \cup {n} ELSE support
               \* A settling that finds its node behind, without being a rise's, makes no rise below it: it may come once the
               \* handle that made the count is dropped again. A rise under way finds what is behind below on its own walk.
-              /\ ApplyRise(t, Delta(OutE(n), 1), supd \cup {n}, {x}, {}, IF OneMore /\ x[2] # 1 THEN 0 ELSE 1)
-              /\ UNCHANGED todo
+              /\ Gathered(t, OutE(n), 1, supd \cup {n}, {x}, IF OneMore /\ x[2] # 1 THEN 0 ELSE 1)
               /\ inflt' = MarkIf(n, OutE(n))
          [] SyncDown(n, x[2]) ->
               /\ supd' = supd \ {n}
@@ -1091,7 +1090,7 @@ CSync(t, x) ==
 RaiseLagging(t, m) ==
     /\ supd' = supd \cup {m}
     /\ support' = IF Holdable(m) THEN support \cup {m} ELSE support
-    /\ IF m \in supd THEN xing' = [xing EXCEPT ![t] = @ \cup NoMoreFrom({m})] /\ UNCHANGED <<cnt, fl, cand, todo>> ELSE Gathered(t, OutE(m), 1, supd \cup {m}, {})
+    /\ IF m \in supd THEN xing' = [xing EXCEPT ![t] = @ \cup NoMoreFrom({m})] /\ UNCHANGED <<cnt, fl, cand, todo>> ELSE Gathered(t, OutE(m), 1, supd \cup {m}, {}, 1)
     /\ inflt' = MarkIf(m, OutE(m))
     /\ TakeOwedRun(m, support')
     /\ UNCHANGED <<made, live, hold, leased, ended, anchors, heldBy, gen, hover, reg, scoped, bodies,

@@ -763,8 +763,8 @@ MUTATIONS: list[SpecMutation] = [
     # Lifetimes: counted support (Counted) with helping.
     SpecMutation(
         "L23", "A crossing makes its +-1s before it releases its node's lock (H1)", "Lifetimes.tla",
-        r"Gathered(t, S, d, sp, xr) == ApplyK(t, Delta(S, d), sp, xr) /\ UNCHANGED todo",
-        r"Gathered(t, S, d, sp, xr) == /\ todo' = [todo EXCEPT ![t] = Push(@, S, d > 0)]"
+        r"Gathered(t, S, d, sp, xr, rise) == ApplyRise(t, Delta(S, d), sp, xr, {}, rise) /\ UNCHANGED todo",
+        r"Gathered(t, S, d, sp, xr, rise) == /\ todo' = [todo EXCEPT ![t] = Push(@, S, d > 0)]"
         "\n" r"                              /\ xing' = [xing EXCEPT ![t] = @ \ xr] /\ UNCHANGED <<cnt, fl, cand>>",
         "MCFastRiseCounted", "LetGoSound",
     ),
@@ -887,12 +887,14 @@ MUTATIONS: list[SpecMutation] = [
     SpecMutation(
         "L45", "A rise goes on through nodes with one more emission", "Lifetimes.tla",
         r"IF x[2] = 1 /\ n \in oneMore /\ Want(n) THEN OutE(n) \cap oneMore ELSE {}", "{}",
-        "MCLastLoop", "EndsUnreached",
+        "MCLastLoop", "-", caught=False,
+        reason="redundant: the rise walks on through marked nodes itself, and waits, before its handle is the caller's (L61, L110)",
     ),
     SpecMutation(
         "L46", "An increment of a node with one more emission is a rise", "Lifetimes.tla",
         r"Behind(n) == cnt[n] = 0 \/ n \notin supd \/ n \in oneMore", r"Behind(n) == cnt[n] = 0 \/ n \notin supd",
-        "MCLastLoopFed", "EndsUnreached",
+        "MCLastLoopFed", "-", caught=False,
+        reason="redundant: the rise walks on through marked nodes itself, and waits, before its handle is the caller's (L61, L110)",
     ),
     SpecMutation(
         "L47", "The limit does not strike a node that is delivering a value", "Lifetimes.tla",
@@ -1194,7 +1196,7 @@ MUTATIONS: list[SpecMutation] = [
     SpecMutation(
         "L102", "A trial whose walk lost an edge walks again", "Lifetimes.tla",
         r"\E again \in {OneMore /\ \E n", r"\E again \in {FALSE /\ \E n",
-        "MCLastMakerLoop", "EndsUnreached",
+        "MCLastMakerLoop", "Progress",
     ),
     SpecMutation(
         "L103", "A replaced node a reader holds runs", "Lifetimes.tla",
