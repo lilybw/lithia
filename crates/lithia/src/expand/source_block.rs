@@ -24,7 +24,7 @@ use crate::engine::run::emit::{self as run_emits, EmitCollector, PolledEmits, ru
 use crate::engine::run::load::UnstartedLoad;
 use crate::expand::awaited::{AllThere, SomeAwaited};
 use crate::expand::capture::Captured;
-use crate::expand::create::{settle_reclaimed, source_node};
+use crate::expand::create::{settle_reclaimed, source_node, take_reclaimed};
 use crate::expand::emitting::{LastItem, giving_last_item};
 use crate::expand::keyed::typed;
 use crate::expand::outputs::OutputIndex;
@@ -198,7 +198,8 @@ fn run_block<'a, K: NodeValue, Key: KeyOption>(
     mut given: GivenSource<'a, K, Key>,
     block: &mut dyn FnMut() -> Option<K>,
 ) -> BlockRan<'a, K, Key> {
-    let reclaimed: Option<NodeRef> = given.options.keyed.given().and_then(|key: &mut KeyGiven| key.0.reclaimed.take());
+    let reclaimed: Option<NodeRef> =
+        given.options.keyed.given().and_then(|key: &mut KeyGiven| take_reclaimed(&mut key.0, given.captured));
     // A node reclaimed has a value, which it keeps where the block emits none.
     let start: Option<K> = given.start.take().filter(|_: &K| reclaimed.is_none());
     let (site, outputs): (&'static Site, &OutputCells) = (given.site, &given.outputs);

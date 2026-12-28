@@ -162,3 +162,32 @@ async fn a_keyed_node_of_fields_is_found_again_and_refreshed_as_the_explicit_for
     lithia::flush().await;
     assert_eq!((read(&short), read(&explicit)), ((20, 40), (20, 40)), "a refresh writes what is emitted");
 }
+
+/// A keyed node of fields one of which would write another node now is a new node, as any keyed node is (spec §4.7).
+#[lithia::test]
+async fn a_new_write_target_of_a_keyed_node_of_fields_makes_a_new_node() {
+    let targets: TwoSources = (node!(0), node!(0));
+    let to_first: SourceHandle<bool> = node!(true);
+    let rerun: SourceHandle<u32> = node!(0);
+    let made: DerivedHandle<Option<SourceHandle<u32>>> = node!(|to_first, rerun| {
+        let _ = rerun.get();
+        let target: SourceHandle<u32> = if *to_first.get() { targets.0.clone() } else { targets.1.clone() };
+        let store = node!(
+            x: 1u32,
+            y: async {
+                target.set(5);
+                2u32
+            },
+            { key: 0u8 },
+        );
+        Some(store.x.clone())
+    });
+    lithia::flush().await;
+    let first: SourceHandle<u32> = (*made.get()).clone().expect("made");
+    rerun.set(1);
+    lithia::flush().await;
+    assert_eq!((*made.get()).as_ref().expect("made").id(), first.id());
+    to_first.set(false);
+    lithia::flush().await;
+    assert_ne!((*made.get()).as_ref().expect("made").id(), first.id());
+}

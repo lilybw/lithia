@@ -119,16 +119,10 @@ where
     let (key, captures): (Option<KeyValue>, Option<CapturedInputs>) = match options.keyed.into_given() {
         None => (None, None),
         Some(KeyGiven(mut keyed)) => {
-            if let Some(reclaimed) = keyed.reclaimed.take() {
+            if let Some(reclaimed) = take_reclaimed(&mut keyed, captured) {
                 let node: TypedNodeRef<K> = keyed::typed(reclaimed);
-                // The lookup matched its edges, so it reads what this creation would.
-                if same_targets(node.as_node(), &captured.write_targets) {
-                    reuse::<Body>(&node, site, keyed, value, code, options.equals, &outputs);
-                    return node;
-                }
-                // Its body would write other nodes now: a new node takes the key.
-                let erased: NodeRef = node;
-                unclaim(&erased);
+                reuse::<Body>(&node, site, keyed, value, code, options.equals, &outputs);
+                return node;
             }
             let (key, captures): (KeyValue, CapturedInputs) = GivenKey::key(keyed, site);
             (Some(key), Some(captures))
@@ -222,6 +216,17 @@ fn sorted_parents(deps: &[NodeHandle]) -> smallvec::SmallVec<[&NodeRef; 4]> {
     parents.sort_by_key(|p: &&NodeRef| p.identity().id);
     parents.dedup_by_key(|p: &mut &NodeRef| p.identity().id);
     parents
+}
+
+/// The node `keyed` reclaimed, which the lookup matched to what this creation reads; where its body would write other
+/// nodes now it is given back, and a new node takes the key.
+pub(super) fn take_reclaimed(keyed: &mut GivenKey, captured: &Captured) -> Option<NodeRef> {
+    let reclaimed: NodeRef = keyed.reclaimed.take()?;
+    if same_targets(reclaimed.as_node(), &captured.write_targets) {
+        return Some(reclaimed);
+    }
+    unclaim(&reclaimed);
+    None
 }
 
 /// Hands a reclaimed node this creation's value, code, captures and comparators, then a rerun; it keeps its lineage
