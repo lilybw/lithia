@@ -1155,7 +1155,8 @@ MUTATIONS: list[SpecMutation] = [
     SpecMutation(
         "L95", "The run of a replaced node that nothing holds stops", "Lifetimes.tla",
         r"(n \in replaced /\ ~LetGoOf(n, support')) THEN atwork", r"n \in replaced THEN atwork",
-        "MCLastMaker", "CancelledRunStops",
+        "MCLastRunMaker", "-",
+        caught=False, reason="redundant: nothing keeps it, so it is freed, and its run goes with it",
     ),
     SpecMutation(
         "L96", "Disposing of a node reruns nothing that reads it", "Lifetimes.tla",

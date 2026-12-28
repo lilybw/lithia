@@ -67,7 +67,7 @@ Total(h, n) == SumF(Thread, [t \in Thread |-> h[t][n]])
 \* With Counted: a thread's pending decrements and increments of one node's count.
 Zero == [dn |-> 0, up |-> 0]
 NoTodo == [n \in Node |-> Zero]
-NoTrial == [ph |-> "none", roots |-> {}, fr |-> {}, W |-> {}, L |-> {}, K |-> {}, old |-> {},
+NoTrial == [ph |-> "none", roots |-> {}, fr |-> {}, W |-> {}, L |-> {}, K |-> {}, old |-> {}, owed |-> {},
             rd |-> [n \in Node |-> 0], inn |-> [n \in Node |-> 0]]
 
 VARIABLES
@@ -686,6 +686,7 @@ Keep(n) == Want(n) \/ KeptAtWork(n)
 \* atomic change that crossed zero.
 SyncUp(n, d) == Keep(n) /\ n \notin supd
 SyncDown(n, d) == ~Keep(n) /\ n \in supd
+LeftToTrial(t, x) == OneMore /\ SyncDown(x[1], x[2]) /\ mark[x[1]] \notin {None, t}
 
 \* The nodes of W an increment has left a flag on.
 Flagged(W) == (UNION {fl[u] : u \in Thread}) \cap W
@@ -1039,11 +1040,16 @@ TakeOwedRun(n, sp) ==
 
 \* A crossing under the node's lock: its state and support's self-reference follow its count, and
 \* what its edges reach changes by one before the lock is released (H1). A crossing up that leaves a node
-\* below it behind marks its node with a cascade in flight.
+\* below it behind marks its node with a cascade in flight. With OneMore, a fall that comes to a node another thread's
+\* trial has claimed is left to that trial, which counted the node's edges and settles it once its claims are gone.
 CSync(t, x) ==
     /\ x \in xing[t]
+    /\ tr' = IF LeftToTrial(t, x) THEN [tr EXCEPT ![mark[x[1]]].owed = @ \cup {x}] ELSE tr
     /\ \E n \in {x[1]} :
-       CASE SyncUp(n, x[2]) ->
+       CASE LeftToTrial(t, x) ->
+              /\ xing' = [xing EXCEPT ![t] = @ \ {x}]
+              /\ UNCHANGED <<supd, support, cnt, fl, cand, todo, inflt>>
+         [] SyncUp(n, x[2]) ->
               /\ supd' = supd \cup {n}
               /\ support' = IF HeldAtWork(n) THEN support \cup {n} ELSE support
               /\ Gathered(t, OutE(n), 1, supd \cup {n}, {x})
@@ -1067,7 +1073,7 @@ CSync(t, x) ==
               /\ UNCHANGED <<supd, support, cnt, fl, cand, todo, inflt>>
     /\ TakeOwedRun(x[1], support')
     /\ UNCHANGED <<made, live, hold, leased, ended, anchors, heldBy, gen, hover, reg, scoped, bodies,
-                   creating, ghost, disposing, late, budget, rising, swept, wa, wb, tr, mark, lend, onto, rs>>
+                   creating, ghost, disposing, late, budget, rising, swept, wa, wb, mark, lend, onto, rs>>
 
 \* The crossing up of a lagging node m, made by thread t. One that is supported and has one more emission only loses that
 \* (WorkSettled): what it reaches counts it already.
@@ -1130,7 +1136,7 @@ TrialClaim(t, n) ==
          [] mark[n] \in tr[t].old ->
               /\ mark' = [m \in Node |-> IF mark[m] = t THEN None ELSE mark[m]]
               /\ cand' = [cand EXCEPT ![mark[n]] = @ \cup tr[t].roots]
-              /\ xing' = [xing EXCEPT ![t] = @ \cup {<<m, 0>> : m \in Flagged(tr[t].W)}]
+              /\ xing' = [xing EXCEPT ![t] = @ \cup tr[t].owed \cup {<<m, 0>> : m \in Flagged(tr[t].W)}]
               /\ fl' = [u \in Thread |-> fl[u] \ tr[t].W]
               /\ tr' = [u \in Thread |-> IF u = t THEN NoTrial ELSE [tr[u] EXCEPT !.old = @ \ {t}]]
          [] OTHER -> FALSE
@@ -1198,10 +1204,10 @@ TrialEnd(t) ==
     /\ mark' = [m \in Node |-> IF mark[m] = t THEN None ELSE mark[m]]
     /\ IF Flagged(tr[t].W) = {}
        THEN tr' = [u \in Thread |-> IF u = t THEN NoTrial ELSE [tr[u] EXCEPT !.old = @ \ {t}]]
-            /\ UNCHANGED xing
+            /\ xing' = [xing EXCEPT ![t] = tr[t].owed]
        ELSE /\ tr' = [u \in Thread |-> IF u = t THEN [tr[t] EXCEPT !.ph = "carry"]
                                        ELSE [tr[u] EXCEPT !.old = @ \ {t}]]
-            /\ xing' = [xing EXCEPT ![t] = {<<m, IF OneMore THEN 1 ELSE 0>> : m \in tr[t].W}]
+            /\ xing' = [xing EXCEPT ![t] = tr[t].owed \cup {<<m, IF OneMore THEN 1 ELSE 0>> : m \in tr[t].W}]
     /\ UNCHANGED <<made, live, hold, leased, ended, anchors, support, heldBy, gen, hover, reg, scoped,
                    bodies, creating, ghost, disposing, late, budget, rising, swept, cnt, supd, wa, wb, todo,
                    cand, fl, lend, onto, rs, inflt>>
