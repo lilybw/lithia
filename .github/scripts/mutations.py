@@ -466,8 +466,8 @@ MUTATIONS: list[Mutation] = [
     Mutation(
         "D5", "A disposed node's last item not read by the runs that keep it (spec §10.5)",
         "crates/lithia/src/engine/lifetime/last_item.rs",
-        "|lost: &LostParents| lost.keeps(node, output)",
-        "|lost: &LostParents| false && lost.keeps(node, output)",
+        "|lost: &LostParents| lost.kept(id).is_some()",
+        "|lost: &LostParents| false && lost.kept(id).is_some()",
         "edge", "the_last_change_before_a_disposal_reaches_every_child",
     ),
     Mutation(
@@ -550,6 +550,56 @@ MUTATIONS: list[Mutation] = [
         "    load::start_without_a_run(node, node.take_unstarted_loads());\n",
         "",
         "edge", "a_host_node_disposed_of_at_once_leaves_its_outputs_their_loads",
+    ),
+    Mutation(
+        "D16", "The last item of an output taken for its host-node's (spec §10.5)",
+        "crates/lithia/src/engine/lifetime/last_item.rs",
+        "self.node.id_of(self.output) == id",
+        "self.node.identity().id == id",
+        "edge", "the_last_change_of_an_output_reaches_every_child",
+    ),
+    Mutation(
+        "D17", "A second disposal of a node letting go of the value the first kept for its children (spec §10.5)",
+        "crates/lithia/src/engine/lifetime/last_item.rs",
+        "        if !self.closed.load(Ordering::SeqCst) {\n",
+        "        if false && !self.closed.load(Ordering::SeqCst) {\n",
+        "edge", "a_second_disposal_does_nothing",
+    ),
+    Mutation(
+        "D18", "A child that a parent's failure holds back letting go of the last item of another (spec §9.2, §10.5)",
+        "crates/lithia/src/engine/lifetime/last_item.rs",
+        "    sched.failed_by_parents && sched.run_state().is_some_and(owes) && propagate::may_recover(node)\n",
+        "    false && sched.failed_by_parents && sched.run_state().is_some_and(owes) && propagate::may_recover(node)\n",
+        "edge", "a_child_held_back_by_a_failure_runs_on_the_last_change_once_that_is_over",
+    ),
+    Mutation(
+        "D19", "A child whose parents fail it for good keeping the last item of a disposed one (spec §10.5)",
+        "crates/lithia/src/engine/lifetime/last_item.rs",
+        "    sched.failed_by_parents && sched.run_state().is_some_and(owes) && propagate::may_recover(node)\n",
+        "    sched.failed_by_parents && sched.run_state().is_some_and(owes) && (true || propagate::may_recover(node))\n",
+        "edge", "a_child_that_never_recovers_lets_go_of_the_last_item",
+    ),
+    Mutation(
+        "D20", "The state a disposed output shows taken for a change its readers have yet to run on (spec §10.5)",
+        "crates/lithia/src/engine/lifetime/last_item.rs",
+        "    let is_a_change = |edge: &Edge| edge.sub_node.is_a_value() || !parent.sub_node_is_disposed(edge.sub_node);\n",
+        "    let is_a_change = |_: &Edge| true;\n",
+        "edge", "a_reader_of_a_disposed_outputs_state_is_not_kept_for_it",
+    ),
+    Mutation(
+        "D21", "A keyed node of parents that change no more left open as its creator lets go of it (spec §10.1, Keyed "
+        "nodes; §10.5)",
+        "crates/lithia/src/engine/lifetime/support/edges.rs",
+        "        if member.keyed().is_some() {\n",
+        "        if false && member.keyed().is_some() {\n",
+        "edge", "a_keyed_child_ends_its_streams_as_its_creator_lets_go_of_it",
+    ),
+    Mutation(
+        "D22", "A node that the last run on a disposed node makes on that failing, not run on the last item (spec §10.5)",
+        "crates/lithia/src/engine/lifetime/last_item.rs",
+        "    if parents.is_empty() {\n",
+        "    if true || parents.is_empty() {\n",
+        "edge", "what_the_last_run_makes_runs_on_the_last_item_too",
     ),
     Mutation(
         "Q1", "No comparator by default for a value type with `PartialEq`", "crates/lithia/src/expand/options.rs",
@@ -841,11 +891,11 @@ MUTATIONS: list[Mutation] = [
     Mutation(
         "P3", "A sub-node reader recovering from its parents' failure rerunning for a change of a sub-node it does not read",
         "crates/lithia/src/engine/protocol/propagate.rs",
-        "                .any(|edge: &Edge| parent.sub_node_stamp(edge.sub_node) > ran_at)\n",
-        "                .any(|_: &Edge| {\n"
-        "                    let version: Stamp = parent.visible_state().version.load(Ordering::SeqCst);\n"
-        "                    version.max(parent.visible_state().stamps.stabilized_stamp()) > ran_at\n"
-        "                })\n",
+        "        list.iter().any(|parent: &NodeRef| last_item::newest_change_from(node.as_node(), parent) > ran_at)\n",
+        "        list.iter().any(|parent: &NodeRef| {\n"
+        "            let version: Stamp = parent.visible_state().version.load(Ordering::SeqCst);\n"
+        "            version.max(parent.visible_state().stamps.stabilized_stamp()) > ran_at\n"
+        "        })\n",
         "edge", "a_recovered_child_ignores_changes_to_sub_nodes_it_does_not_read",
     ),
     Mutation(
@@ -2573,8 +2623,8 @@ MUTATIONS: list[Mutation] = [
         "G45", "A child linked to an output as that is disposed counting on it for support, so it outlives the output "
         "that is left it (spec §10.1, §10.4)",
         "crates/lithia/src/engine/protocol/link.rs",
-        "                if !parent.sub_node_is_disposed(edge.sub_node) {\n",
-        "                if true {\n",
+        "                } else {\n                    crate::engine::lifetime::support::edges::count_parent_edge(\n",
+        "                }\n                {\n                    crate::engine::lifetime::support::edges::count_parent_edge(\n",
         "loom", "a_creation_races_the_disposal_of_an_output_it_depends_on",
     ),
     Mutation(

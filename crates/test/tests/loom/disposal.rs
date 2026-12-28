@@ -5,12 +5,16 @@
 //! the outputs of a host-node, which go on without it (spec §10.4, §10.5).
 
 use super::*;
+use lithia::options::disposed::{self, Disposed};
 use std::sync::Mutex as StdMutex;
 
 type Failed = Option<std::sync::Arc<lithia::Failure>>;
 
 /// What the runs of a body saw, in order.
 type Seen = std::sync::Arc<StdMutex<Vec<u32>>>;
+
+/// What a disposed node may show; its children run on its last change under each.
+const EVERY_DISPOSED: [Disposed; 3] = [disposed::FAIL, disposed::MASK, disposed::PEND];
 
 fn shown(node: &DerivedHandle<u32>) -> (State, u32) {
     (*node.node.state().get(), *node.get())
@@ -142,6 +146,112 @@ fn two_parents_are_disposed_at_once() {
         drop(sum);
         assert_eq!(scope.live(), 0);
     });
+}
+
+/// A node is disposed of on two threads at once with a write its child has yet to run on: whichever comes second takes
+/// nothing from the child, which runs on that.
+#[test]
+fn a_written_node_is_disposed_twice_at_once() {
+    for shows in EVERY_DISPOSED {
+        check(move || {
+            let scope: ModelScope = ModelScope::new();
+            let (x, child): (SourceHandle<u32>, DerivedHandle<u32>) = scope.batch(|| {
+                let x: SourceHandle<u32> = node!(1, { disposed: shows });
+                let child: DerivedHandle<u32> = node!(|x| *x.get() * 10);
+                (x, child)
+            });
+            scope.flush();
+            scope.batch(|| x.set(5));
+            let again: SourceHandle<u32> = x.clone();
+            let other: loom::thread::JoinHandle<()> = loom::thread::spawn(move || {
+                let there: ModelScope = ModelScope::new();
+                there.batch(|| lithia::dispose(&again));
+                there.flush();
+            });
+            scope.batch(|| lithia::dispose(&x));
+            other.join().unwrap();
+            run_all(&scope);
+            assert_eq!(shown(&child), (State::Ready, 50));
+            assert!(model::quiet(&child));
+        });
+    }
+}
+
+/// A node with a write its child has yet to run on is disposed of as the child's other parent recovers, or fails and
+/// recovers after: the child runs on the write.
+#[test]
+fn a_written_node_is_disposed_as_another_parent_fails_or_recovers() {
+    for (shows, recovers) in EVERY_DISPOSED.into_iter().flat_map(|shows: Disposed| [(shows, false), (shows, true)]) {
+        check(move || {
+            let scope: ModelScope = ModelScope::new();
+            let (n, x, child) = scope.batch(|| {
+                let (n, x): (SourceHandle<u32>, SourceHandle<u32>) = (node!(1), node!(1, { disposed: shows }));
+                let other: DerivedHandle<u32> = node!(|n| 100 / *n.get());
+                let child: DerivedHandle<u32> = node!(|other, x| *other.get() + *x.get(), { resilience: PARTIAL });
+                (n, x, child)
+            });
+            scope.flush();
+            if recovers {
+                scope.batch(|| n.set(0));
+                scope.flush();
+            }
+            scope.batch(|| x.set(5));
+            let changes: SourceHandle<u32> = n.clone();
+            let changer: loom::thread::JoinHandle<ModelScope> = loom::thread::spawn(move || {
+                let there: ModelScope = ModelScope::new();
+                there.batch(|| changes.set(if recovers { 2 } else { 0 }));
+                there
+            });
+            scope.batch(|| lithia::dispose(&x));
+            scope.flush();
+            let there: ModelScope = changer.join().unwrap();
+            run_all(&scope);
+            there.flush();
+            if !recovers {
+                scope.batch(|| n.set(2));
+                run_all(&scope);
+            }
+            assert_eq!(*child.get() % 50, 5, "it never ran on the write");
+        });
+    }
+}
+
+/// A node with a write its keyed child has yet to run on is disposed of as the child's creator refreshes it: a run of the
+/// child is on the write, and where the disposed node still shows its value, the last has the new captures too.
+#[test]
+fn a_written_node_is_disposed_as_a_keyed_child_is_refreshed() {
+    for shows in EVERY_DISPOSED {
+        check(move || {
+            let scope: ModelScope = ModelScope::new();
+            let runs: std::sync::Arc<StdMutex<Vec<(u32, u32)>>> = Default::default();
+            let (n, x, creator) = scope.batch(|| {
+                let (n, x): (SourceHandle<u32>, SourceHandle<u32>) = (node!(1), node!(1, { disposed: shows }));
+                let sees: std::sync::Arc<StdMutex<Vec<(u32, u32)>>> = runs.clone();
+                let creator: DerivedHandle<()> = node!(|n| {
+                    let label: u32 = *n.get();
+                    node!(|x| sees.lock().unwrap().push((*label, *x.get())), { key: 0u8 });
+                });
+                (n, x, creator)
+            });
+            scope.flush();
+            scope.batch(|| x.set(5));
+            let refreshes: loom::thread::JoinHandle<ModelScope> = loom::thread::spawn(move || {
+                let there: ModelScope = ModelScope::new();
+                there.batch(|| n.set(2));
+                there
+            });
+            scope.batch(|| lithia::dispose(&x));
+            let there: ModelScope = refreshes.join().unwrap();
+            run_all(&scope);
+            there.flush();
+            let runs: Vec<(u32, u32)> = runs.lock().unwrap().clone();
+            assert!(runs.iter().any(|(_, x): &(u32, u32)| *x == 5), "it never ran on the write");
+            if shows != disposed::FAIL {
+                assert_eq!(runs.last(), Some(&(2, 5)));
+            }
+            drop(creator);
+        });
+    }
 }
 
 /// A node is made on one that turns constant: it runs on its value, and is a constant then too, made before that or after.

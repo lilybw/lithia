@@ -14,6 +14,7 @@ use crate::engine::graph::ids::{NodeId, Stamp};
 use crate::engine::graph::load::DroppedLoads;
 use crate::engine::graph::node::{ChangeSender, NodeRef};
 use crate::engine::graph::outputs::AnyOutput;
+use crate::engine::graph::parts::Edge;
 use crate::engine::graph::scheduling::{LetGo, RunSchedule, SchedulingLockGuard, SchedulingState};
 use crate::engine::graph::sub_nodes::SubNodesChanged;
 use crate::engine::graph::visible_state::{VisibleState, phase};
@@ -39,7 +40,7 @@ pub(crate) fn dispose(host: &NodeRef, output: Option<u32>) {
     let item: Arc<LastItem> = LastItem::of(host, output);
     let mut children: Children = Children::new();
     let closed: Closed = loop {
-        match close(host, output, &children) {
+        match close(host, output, &item, &children) {
             Closing::Closed(closed) => break closed,
             Closing::Read(readers) => {
                 for reader in readers {
@@ -129,8 +130,8 @@ struct Closed {
 }
 
 /// Makes `host`, or its output at `output`, a ghost, under its write and scheduling locks: no write or emit lands in it
-/// afterwards, and it supports none of its readers, all of which must be among `known`.
-fn close(host: &NodeRef, output: Option<u32>, known: &Children) -> Closing {
+/// afterwards, and it supports none of its readers, all of which must be among `known`. `item` is its last from here on.
+fn close(host: &NodeRef, output: Option<u32>, item: &LastItem, known: &Children) -> Closing {
     let visible: &VisibleState = host.visible_state_of(output);
     let _write: MutexGuard<'_, ()> = host.scheduling().write_lock.lock();
     let mut guard: SchedulingLockGuard<'_> = host.scheduling().lock();
@@ -150,9 +151,11 @@ fn close(host: &NodeRef, output: Option<u32>, known: &Children) -> Closing {
         support::edges::parent_edge_lost(reader.lifetime(), host.as_node(), output);
         // Before the ghost's state is stabilized: that is no change to run on.
         lost_by.entry(reader.identity().id).or_insert_with(|| {
-            last_item::newest_change_from(reader.as_node(), host, |read: Option<u32>| read == output)
+            let is_of_it = |edge: &Edge| host.output_of(edge.sub_node) == output;
+            last_item::newest_change_among(reader.as_node(), host, is_of_it)
         });
     }
+    item.close();
     visible.transition(phase::GHOST, phase::PENDING);
     let mut closed: Closed = Closed {
         lost_by,

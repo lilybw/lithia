@@ -5,6 +5,8 @@
 
 use std::sync::Arc;
 
+use smallvec::SmallVec;
+
 use crate::Site;
 use crate::engine::graph::chain::chain_root;
 use crate::engine::graph::ids::{NodeId, Stamp};
@@ -17,6 +19,7 @@ use crate::engine::graph::scheduling::waves::Wave;
 use crate::engine::graph::scheduling::{SchedulingLockGuard, SchedulingState};
 use crate::engine::graph::sets::WriterSet;
 use crate::engine::lifetime::constant::changes_no_more;
+use crate::engine::lifetime::last_item;
 use crate::engine::protocol::after_unlock::{AfterUnlock, drain};
 use crate::engine::protocol::propagate::{Carry, frame, release_children};
 use crate::testing::progress;
@@ -103,6 +106,7 @@ fn link_entries(node: &NodeRef, parents: &[&NodeRef]) {
     let weak: crate::engine::graph::node::WeakNodeRef = Arc::downgrade(node);
     let mut guard: SchedulingLockGuard<'_> = node.scheduling().lock();
     let mut lost_a_parent: bool = false;
+    let mut disposed: SmallVec<[NodeId; 1]> = SmallVec::new();
     for parent in parents {
         let edges: &[Edge] = node.edges();
         let first: usize = edges.partition_point(|edge: &Edge| edge.parent < parent.identity().id);
@@ -113,15 +117,18 @@ fn link_entries(node: &NodeRef, parents: &[&NodeRef]) {
             let parent_sched: &mut SchedulingState = &mut parent_guard;
             for edge in to_parent {
                 parent_sched.subscribers.insert(node.identity().id, edge.sub_node, weak.clone());
-                if !parent.sub_node_is_disposed(edge.sub_node) {
+                let output: Option<u32> = edge.sub_node.output();
+                lost_a_parent |= changes_no_more(parent, output);
+                if parent.sub_node_is_disposed(edge.sub_node) {
+                    disposed.push(parent.id_of(output));
+                } else {
                     crate::engine::lifetime::support::edges::count_parent_edge(
                         node.lifetime(),
                         parent.as_node(),
-                        edge.sub_node.output(),
+                        output,
                     );
                 }
             }
-            lost_a_parent |= to_parent.iter().any(|edge: &Edge| changes_no_more(parent, edge));
             // An uncounted obligation releases this node anyway; the write's wave is framed again.
             // A plain source parent has no run state: no entry, run or handover to reach this node through.
             let mut list: PropagationWindows = PropagationWindows::new();
@@ -163,6 +170,7 @@ fn link_entries(node: &NodeRef, parents: &[&NodeRef]) {
         // It may be a constant once it has run.
         guard.body_run_state().lost_parents.get_or_insert_default();
     }
+    last_item::take_along(&mut guard, &disposed);
     drop(guard);
     progress::bump();
 }

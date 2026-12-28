@@ -14,16 +14,16 @@ use tokio::sync::Notify;
 use super::drops::Flags;
 
 /// Where a body leaves the node it made.
-type Made = Arc<Mutex<Option<DerivedHandle<u32>>>>;
+pub(super) type Made = Arc<Mutex<Option<DerivedHandle<u32>>>>;
 
 /// What a body calls to dispose of its own node, once it is there.
 type Ends = Arc<Mutex<Option<Box<dyn FnOnce() + Send>>>>;
 
-fn count(runs: &AtomicU32) -> u32 {
+pub(super) fn count(runs: &AtomicU32) -> u32 {
     runs.load(Ordering::SeqCst)
 }
 
-fn state_of(node: &impl Metadata) -> State {
+pub(super) fn state_of(node: &impl Metadata) -> State {
     *node.state().get()
 }
 
@@ -32,7 +32,7 @@ fn message_of(node: &impl Metadata) -> Option<String> {
 }
 
 /// A counter, and the clone a body moves in.
-fn counter() -> (Arc<AtomicU32>, Arc<AtomicU32>) {
+pub(super) fn counter() -> (Arc<AtomicU32>, Arc<AtomicU32>) {
     let runs: Arc<AtomicU32> = Arc::default();
     (runs.clone(), runs)
 }
@@ -173,7 +173,7 @@ async fn a_chain_at_rest_is_constant_at_once_all_the_way_down() {
 }
 
 /// A load a child's last run handed over still lands, and only then is the child a constant.
-#[lithia::test]
+#[lithia::test(tokio::test(flavor = "current_thread"))]
 async fn a_child_with_a_load_under_way_is_a_constant_once_it_has_landed() {
     let x: SourceHandle<u32> = node!(1);
     let go_on: Arc<Notify> = Arc::default();

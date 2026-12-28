@@ -15,6 +15,7 @@ use crate::engine::graph::propagation_window::PropagationWindowTokens;
 use crate::engine::graph::scheduling::run_slot::{FirstPollsDue, ServedList};
 use crate::engine::graph::scheduling::{LetGo, SchedulingState};
 use crate::engine::lifetime::drops;
+use crate::engine::lifetime::last_item::LostParents;
 use crate::engine::lifetime::op::{self, Operation};
 use crate::engine::lifetime::support;
 
@@ -55,6 +56,8 @@ impl Detached {
 /// What a freed node's scheduling state still held, released once nothing it held depends on the order.
 struct EndedScheduling {
     generation: Vec<NodeRef>,
+    /// The last items a failure held it back from.
+    lost_parents: Option<Box<LostParents>>,
     /// Whether its writer edges counted on its targets.
     registered: bool,
 }
@@ -62,7 +65,9 @@ struct EndedScheduling {
 /// Closes the open work of a freed node, whose scheduling state `sched` nothing else reaches.
 fn end_scheduling(sched: &mut SchedulingState) -> EndedScheduling {
     let mut tokens: PropagationWindowTokens = PropagationWindowTokens::new();
+    let mut lost_parents: Option<Box<LostParents>> = None;
     if let Some(runs) = sched.run_state_mut() {
+        lost_parents = runs.lost_parents.take();
         for (_, entry) in std::mem::take(&mut runs.entries) {
             tokens.push(entry.window);
         }
@@ -86,7 +91,7 @@ fn end_scheduling(sched: &mut SchedulingState) -> EndedScheduling {
     let let_go: LetGo = sched.release_all(&mut generation);
     support::edges::creations_lost(&generation, let_go);
     tokens.close();
-    EndedScheduling { generation, registered: sched.registered }
+    EndedScheduling { generation, lost_parents, registered: sched.registered }
 }
 
 /// Freeing a node once its last reference drops: its open work closes, and what it holds is released, off the protocol
@@ -104,7 +109,7 @@ impl<Chroma: ChromaPart, Inputs: InputsPart, Outputs: OutputsPart, Body: BodyPar
         let erased: &dyn AnyNode = self;
         erased.drop_every_load().wake();
         let detached: Detached = detach(self);
-        let EndedScheduling { generation, registered }: EndedScheduling =
+        let EndedScheduling { generation, lost_parents, registered }: EndedScheduling =
             end_scheduling(self.scheduling.state.get_mut());
         // Taken, not cloned: its count is one every thread on the runtime changes.
         let runtime: Option<Handle> = self.identity.runtime.take();
@@ -112,6 +117,7 @@ impl<Chroma: ChromaPart, Inputs: InputsPart, Outputs: OutputsPart, Body: BodyPar
         // A freed writer no longer supports its targets; its generation loses its creation edges.
         support::edges::writer_freed(self, registered);
         detached.release(generation);
+        drop(lost_parents);
         crate::testing::progress::bump();
     }
 }
