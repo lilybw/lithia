@@ -11,7 +11,8 @@ A file's time in the copy is therefore the time it last changed there, by an edi
 or taken back, which is what cargo compares its builds with: a build of an earlier mutation is never
 taken for a build of the code as it stands.
 
-Usage: mutations.py [--list | --check] [ID ...]. Exits 1 if a mutation that should be caught is not.
+Usage: mutations.py [--list | --check] [--part K/N] [ID ...]. Exits 1 if a mutation that should be caught is not.
+`--part K/N` takes the K-th of N parts of them, every N-th mutation.
 
 `--check` only looks for each mutation's code and test. `--compiles [--all | ID ...]` makes each mutation and runs
 `cargo check` on the crates it edits, with no tests run, and exits 1 if one does not compile: the ones given, every one
@@ -3601,7 +3602,14 @@ def main(argv: list[str]) -> int:
         for mutation in MUTATIONS:
             print(f"{mutation.id}  {mutation.what}")
         return 0
-    chosen: list[Mutation] = [m for m in MUTATIONS if not argv or m.id in argv]
+    part: slice = slice(None)
+    if "--part" in argv:
+        at: int = argv.index("--part")
+        k, n = (int(number) for number in argv[at + 1].split("/"))
+        assert 1 <= k <= n, f"no part {k} of {n}"
+        part = slice(k - 1, None, n)
+        argv = argv[:at] + argv[at + 2:]
+    chosen: list[Mutation] = [m for m in MUTATIONS if not argv or m.id in argv][part]
     failed: bool = False
     with workspace_copy() as (copy, target):
         for mutation in chosen:
