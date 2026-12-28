@@ -201,7 +201,7 @@ SupportedBy(A, trusted) ==
     IN FixIn((A \cup trusted) \cap V, {n \in V : n \notin closed /\ n \notin scoped /\ n \notin B}, V)
 
 \* What the specification means: a node with an outside handle anchors, unless it is a ghost.
-TrueAnchors == {n \in Vis \ ghost : Total(hold, n) > 0} \cup (oneMore \cap atwork)
+TrueAnchors == {n \in Vis \ ghost : Total(hold, n) > 0} \cup ((oneMore \cap atwork) \ replaced)
 TrueSup == SupportedBy(TrueAnchors, {})
 
 \* What the engine reads: the anchor counts of nodes that are not ghosts.
@@ -606,6 +606,14 @@ InE(n) == IF n \in scoped THEN {}
 \* Nodes with both marks: only these can lie on a support loop.
 Looped == wa \cap wb
 AnchorBit(n) == IF anchors[n] # 0 THEN 1 ELSE 0
+\* With OneMore: a node nothing can change any more, though a handle holds it. Each parent was disposed of, or has ended, or
+\* is such a node itself, at rest, its last value delivered. Not one its creator holds, or is creating, under its key: that
+\* creator's next run may refresh it.
+CannotChange(n) ==
+    LET C[m \in Node] == /\ m \in Body /\ Parents[m] # {}
+                         /\ m \in Keyed => heldBy[m] = None /\ \A t \in Thread : creating[t].node # m
+                         /\ \A p \in Parents[m] : p \in Torn \/ (C[p] /\ p \notin atwork /\ \A a \in arriving : a[1] # p)
+    IN OneMore /\ ghost # {} /\ C[n]
 
 \* BlockedBy with the anchor counts an and the scoped nodes sc; the blocked count, kept exact. With OneMore a node blocks
 \* what reads it once it is let go of or ends, not as its last handle goes: until then it may have a value to give.
@@ -632,8 +640,12 @@ IsCand(n, an, sp) == n \in Looped /\ an[n] = 0 /\ ~\E p \in InE(n) : p \in sp /\
 \* The nodes whose creator or handles ask for no last emission: replaced ones, and scoped ones with a body. A scoped
 \* source goes once what was written to it is delivered, and a node that reads a scoped one didn't opt out.
 AskedToGo == replaced \cup (scoped \cap Body)
+\* The scoped nodes with a body whose last handle is gone: their runs are cancelled.
+Cancelled == {n \in scoped \cap Body : anchors[n] = 0}
 \* With OneMore: a node at work that nothing reaches is kept, unless it was asked to go.
 KeptAtWork(n) == OneMore /\ n \in atwork /\ n \notin ghost \cup AskedToGo
+\* The nodes at work that a step leaves with nothing that can change them: each has one more emission, whatever holds it.
+NewlyConstant == {c \in (atwork' \cap supd') \ (replaced' \cup Cancelled') : CannotChange(c)' /\ (c \notin atwork \/ ~CannotChange(c))}
 \* A value of n is under way to its readers.
 Delivering(n) == \E a \in arriving : a[1] = n
 \* With OneMore: whether n, let go of once support is sp, blocks what reads it, and the crossings of those it blocks then.
@@ -682,10 +694,12 @@ ApplyK(t, k, sp, xr) == ApplyKX(t, k, sp, xr, {})
 Gathered(t, S, d, sp, xr) == ApplyK(t, Delta(S, d), sp, xr) /\ UNCHANGED todo
 
 \* A node whose state is behind its count: a crossing up counted and not made yet. With OneMore, a node that still has
-\* its one more emission lags too, once a handle or a supported node without one reaches it.
+\* its one more emission lags too, once a handle or a supported node without one reaches it, unless it can't change any more.
 Lagging(m) == \/ m \notin supd /\ Want(m)
-              \/ /\ m \in oneMore
-                 /\ anchors[m] > 0 \/ (InE(m) \cap (supd \ oneMore) # {} /\ m \notin BlockedOf(anchors, scoped))
+              \/ /\ m \in oneMore /\ ~CannotChange(m)
+                 /\ \/ anchors[m] > 0
+                    \/ /\ \E p \in InE(m) \cap supd : p \notin oneMore \/ (CannotChange(p) /\ Want(p))
+                       /\ m \notin BlockedOf(anchors, scoped)
 RECURSIVE BelowF(_, _)
 BelowF(S, acc) ==
     LET nx == (UNION {OutE(m) : m \in S \cap supd \cap inflt}) \ acc IN IF nx = {} THEN acc ELSE BelowF(nx, acc \cup nx)
@@ -843,7 +857,8 @@ CRunEnd(t, c) ==
        /\ heldBy' = [n \in Node |-> IF n \in rel THEN None ELSE heldBy[n]]
        /\ gen' = [gen EXCEPT ![c] = @ \ rel]
        /\ hover' = [hover EXCEPT ![c] = {}]
-       /\ IF c \in supd THEN ApplyK(t, Delta(rel, -1), supd, {}) ELSE UNCHANGED <<cnt, fl, xing, cand>>
+       /\ IF c \in supd THEN ApplyK(t, Delta(rel, -1), supd, {})
+          ELSE xing' = [xing EXCEPT ![t] = @ \cup SettleLeft(rel)] /\ UNCHANGED <<cnt, fl, cand>>
     /\ UNCHANGED <<made, live, hold, leased, ended, anchors, support, reg, scoped, bodies, creating, ghost,
                    disposing, late, rising, swept, supd, wa, wb, todo, tr, mark, lend, onto, rs, inflt>>
 
@@ -1216,7 +1231,8 @@ RunStarts(t) ==
           ELSE atwork' = atwork \cup {n} /\ unheard' = unheard \cup {n} /\ UNCHANGED overtaken
     /\ UNCHANGED <<made, live, hold, leased, ended, anchors, support, heldBy, gen, hover, reg, scoped, bodies,
                    creating, ghost, disposing, late, budget, rising, swept, cvars, running, owing,
-                   arriving, oneMore, emitted, closed, struck, replaced, blocking, stirred>>
+                   arriving, emitted, closed, struck, replaced, blocking, stirred>>
+    /\ oneMore' = oneMore \cup NewlyConstant
 
 -----------------------------------------------------------------------------
 (* Work. A node is at work from the lock section that makes it so, before any task takes it up: a write or a  *)
@@ -1249,7 +1265,7 @@ TakesChange(n) ==
 \* A write, a load or a reflow through an outside handle; one recorded in a batch is work until it is delivered.
 WorkFromHandle(t, n) ==
     /\ StepOfWork(t)
-    /\ n \in AtWork \ (atwork \cup ghost) /\ hold[t][n] > 0
+    /\ n \in AtWork \ (atwork \cup ghost) /\ hold[t][n] > 0 /\ ~CannotChange(n)
     /\ TakesChange(n)
     /\ UNCHANGED arriving
 
@@ -1312,14 +1328,14 @@ WorkEnds(n) ==
     /\ unheard' = unheard \ {n}
     /\ overtaken' = overtaken \ {n}
     /\ LifetimesStay
-    /\ UNCHANGED <<arriving, oneMore, emitted, closed, struck, replaced, blocking, stirred, rvars>>
+    /\ UNCHANGED <<arriving, emitted, closed, struck, replaced, blocking, stirred, rvars>>
+    /\ oneMore' = oneMore \cup NewlyConstant
 
 \* A node on its last chance ends: its body is dropped, and it lets go of what it reaches, as a ghost does. What it made
-\* is left behind; what it held over for its run is replaced.
+\* is left behind; what it held over for its run is replaced. A node at work that can't change without it is on its last run.
 EndForGood(t, n) ==
     /\ ghost' = ghost \cup {n}
     /\ closed' = closed \cup {n}
-    /\ oneMore' = oneMore \ {n}
     /\ atwork' = atwork \ {n}
     /\ unheard' = unheard \ {n}
     /\ overtaken' = overtaken \ {n}
@@ -1328,6 +1344,7 @@ EndForGood(t, n) ==
     /\ CTearDown(t, {n}, BlockBelow(n, supd \ {n}))
     /\ UNCHANGED <<made, live, hold, leased, ended, anchors, reg, scoped, creating, disposing, late, budget, rising,
                    swept, wa, wb, todo, tr, mark, lend, onto, rs, inflt, rvars, arriving, emitted, stirred>>
+    /\ oneMore' = (oneMore \ {n}) \cup NewlyConstant
 
 \* The last emission is delivered: the node ends, under its lock. A rise that reached it would have lifted oneMore
 \* before its handle was anyone's; the count cannot say, as a loop's nodes count each other.
@@ -1358,30 +1375,33 @@ WorkFollows ==
     ELSE /\ atwork' = ((atwork \cup FirstRuns) \cap live') \ ghost'
          /\ arriving' = IF OneMore THEN arriving \cup UNION {DeliveriesOf(n) : n \in WrittenAndDisposed} ELSE arriving
          /\ IF ~OneMore THEN UNCHANGED ovars
-            ELSE /\ oneMore' = (oneMore \cap supd') \ ghost'
+            ELSE /\ UNCHANGED <<emitted, closed, struck>>
                  /\ unheard' = (unheard \cup FirstRuns) \cap atwork'
                  /\ overtaken' = overtaken \cap atwork'
                  /\ blocking' = blocking \cap live'
-                 /\ replaced' = replaced \cup {n \in Node : heldBy[n] # None /\ heldBy'[n] = None
-                                                            /\ heldBy[n] \in live' \ ghost'}
+                 \* A creator that lives replaces what it lets go of; one that is gone, what it held over and nothing else.
+                 /\ replaced' = replaced \cup {n \in Node \ scoped' : heldBy[n] # None /\ heldBy'[n] = None
+                                                 /\ (heldBy[n] \in live' \ ghost' \/ n \in hover[heldBy[n]])}
                  /\ stirred' = {n \in stirred \cup atwork : mark'[n] # None /\ (n \in stirred \/ mark[n] = None)}
-                 /\ UNCHANGED <<emitted, closed, struck>>
+                 /\ oneMore' = ((oneMore \cap supd') \ (ghost' \cup Cancelled')) \cup NewlyConstant
 \* What such a step does to runs. A run stays due as its node ends or is let go of: a task finds that as it takes it up.
 RunsFollow == IF OneMore THEN due' = (due \cup (FirstRuns \cap Runs)) \cap live' /\ UNCHANGED <<running, owing>>
               ELSE UNCHANGED rvars
 \* What settling n, read under its lock, does to work: it keeps a node at work that nothing reaches, for one more emission,
-\* lifts that from a node a rise reaches again (d = 1), and cancels the work of a node it lets go of.
+\* lifts that from a node a rise reaches again (d = 1) if it can still change, and cancels the work of a node it lets go of.
 WorkSettled(n, d) ==
     IF ~OneMore THEN WorkFollows
     ELSE \E kept \in {(n \in supd') /\ ~Want(n)} :
-         /\ oneMore' = IF kept THEN oneMore \cup {n} ELSE IF d = 1 \/ n \notin supd' THEN oneMore \ {n} ELSE oneMore
-         /\ emitted' = IF n \in oneMore \cap oneMore' THEN emitted ELSE [emitted EXCEPT ![n] = 0]
          /\ atwork' = IF n \in supd' THEN atwork ELSE atwork \ {n}
          /\ unheard' = unheard \cap atwork'
          /\ overtaken' = overtaken \cap atwork'
          \* One that ended blocks for good.
          /\ blocking' = IF BlocksOnceLetGo(n, supd') THEN blocking \cup {n} ELSE blocking \ ({n} \ closed)
          /\ UNCHANGED <<arriving, closed, struck, replaced, stirred>>
+         /\ oneMore' = NewlyConstant \cup
+                (IF kept \/ (n \in oneMore \cap supd' /\ CannotChange(n)) THEN oneMore \cup {n}
+                 ELSE IF d = 1 \/ n \notin supd' THEN oneMore \ {n} ELSE oneMore)
+         /\ emitted' = IF n \in oneMore \cap oneMore' THEN emitted ELSE [emitted EXCEPT ![n] = 0]
 
 -----------------------------------------------------------------------------
 
@@ -1646,7 +1666,7 @@ WorkOnlyWhereSupported ==
 \* With OneMore. A node with one more emission has no more than one.
 AtMostOneMoreEmission == \A n \in Node : emitted[n] <= 1
 \* A scoped node's run is cancelled as its last handle goes: it has no last emission.
-ScopedRunIsCancelled == oneMore \cap scoped \cap Body = {}
+ScopedRunIsCancelled == oneMore \cap Cancelled = {}
 \* It ends once, by the emission, its work's end or the limit, never by the limit after the emission; nothing of it
 \* comes after.
 OneEnds ==
@@ -1669,7 +1689,9 @@ LastChangeSeen ==
 \* What a handle in someone's hands reaches.
 FedFromOutside == SupportedBy({n \in Vis \ ghost : Total(hold, n) > 0}, {})
 \* No node is on its last chance while something outside feeds it: a handle on it, or on what reaches it.
-NotDueWhileFed == Quiescent => oneMore \cap FedFromOutside = {}
+NotDueWhileFed == Quiescent => {n \in oneMore : ~CannotChange(n)} \cap FedFromOutside = {}
+\* A node at work that nothing can change any more is on its last chance, whatever holds it.
+DueOnceNothingChangesIt == Quiescent => \A n \in atwork \ (ghost \cup replaced \cup Cancelled) : CannotChange(n) => n \in oneMore
 \* A node at work is supported, or about to be, and lives; unless it was asked to go.
 WorkIsHeld == \A n \in atwork : n \in live /\ (n \in supd \/ cnt[n] > 0 \/ n \in AskedToGo)
 \* Work is not cut short by support: a node stops being at work supported and alive, as its run ends, unless it ended for
@@ -1677,10 +1699,18 @@ WorkIsHeld == \A n \in atwork : n \in live /\ (n \in supd \/ cnt[n] > 0 \/ n \in
 WorkIsNotCutShort ==
     [][\A n \in atwork \ (atwork' \cup ghost' \cup AskedToGo \cup AskedToGo') :
          n \in live' /\ ((n \in supd /\ n \in supd') \/ OnItsWayUp(n))]_vars
-\* Nothing ends that a handle in someone's hands reaches as it ends.
-EndsUnreached == [][closed' \cap FedFromOutside \subseteq closed]_vars
-\* What a node that ends held over for the run it was in, and that run had not taken over, is replaced.
-HeldOverIsReplaced == [][\A n \in closed' \ closed : hover[n] \subseteq replaced']_vars
+\* Nothing ends that a handle in someone's hands reaches as it ends and that can still change, as a keyed node its creator
+\* holds can.
+EndsUnreached == [][\A n \in closed' \ closed : n \notin FedFromOutside \/ (CannotChange(n) /\ (n \in Keyed => heldBy[n] = None))]_vars
+\* What was asked to go and nothing keeps is not at work.
+CancelledRunStops == Quiescent => \A n \in (atwork \cap AskedToGo) \ ghost : Want(n)
+\* Disposing of a node reruns nothing.
+DisposalRerunsNobody == [][ghost' # ghost \/ disposing' # disposing => atwork' \subseteq atwork]_vars
+\* What a creator that is gone lets go of is replaced exactly if it held it over for the run it was in, and that run had
+\* not taken it over; the rest is left behind. A creator that lives replaces all it lets go of.
+HeldOverIsReplaced ==
+    [][\A c \in Node : \A n \in gen[c] :
+         heldBy'[n] = None /\ n \notin scoped' => (n \in replaced' <=> n \in hover[c] \/ c \in live' \ ghost')]_vars
 \* A node its creator replaced is not held by support, whatever else it reads.
 ReplacedIsLetGo == Quiescent => \A n \in (replaced \cap live) \ ghost : n \notin support
 \* What a creator that is gone made is supported as a top-level node with its edges is, and held by support then.

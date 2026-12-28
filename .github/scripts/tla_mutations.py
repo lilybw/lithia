@@ -1051,7 +1051,8 @@ MUTATIONS: list[SpecMutation] = [
     ),
     SpecMutation(
         "L76", "A parent that lives does not lift the last emission of a node below a scoped one", "Lifetimes.tla",
-        r"(InE(m) \cap (supd \ oneMore) # {} /\ m \notin BlockedOf(anchors, scoped))", r"InE(m) \cap (supd \ oneMore) # {}",
+        r"(CannotChange(p) /\ Want(p))" + "\n                       /\\ m \\notin BlockedOf(anchors, scoped)",
+        r"(CannotChange(p) /\ Want(p))",
         "MCLastPriceRates", "MarksLift",
     ),
     SpecMutation(
@@ -1108,6 +1109,68 @@ MUTATIONS: list[SpecMutation] = [
         "L86", "A run that has not started emits nothing", "Lifetimes.tla",
         r"/\ n \in atwork \ due /\ Visible(n)", r"/\ n \in atwork /\ Visible(n)",
         "MCLastRun", "DueIsAtWork",
+    ),
+    SpecMutation(
+        "L87", "What a node made and its last run did not make again goes with it", "Lifetimes.tla",
+        r"/\ replaced' = replaced \cup hover[n]", r"/\ replaced' = replaced \cup gen[n]",
+        "MCLastMaker", "HeldOverIsReplaced",
+    ),
+    SpecMutation(
+        "L88", "What a maker disposed of in mid-run held over is left behind", "Lifetimes.tla",
+        r"/\ (heldBy[n] \in live' \ ghost' \/ n \in hover[heldBy[n]])", r"/\ heldBy[n] \in live' \ ghost'",
+        "MCLastKeyedDisposed", "HeldOverIsReplaced",
+    ),
+    SpecMutation(
+        "L89", "That a last emission is out outlives the rise that lifts it", "Lifetimes.tla",
+        r"/\ emitted' = IF n \in oneMore \cap oneMore' THEN emitted ELSE [emitted EXCEPT ![n] = 0]", r"/\ emitted' = emitted",
+        "MCLastChainLonger", "LastChangeSeen",
+    ),
+    SpecMutation(
+        "L90", "A handle lifts the last emission of a node that can't change", "Lifetimes.tla",
+        r"IF kept \/ (n \in oneMore \cap supd' /\ CannotChange(n)) THEN", "IF kept THEN",
+        "MCLastHeldConstant", "DueOnceNothingChangesIt",
+    ),
+    SpecMutation(
+        "L91", "A held node goes on once its last parent is gone", "Lifetimes.tla",
+        r"NewlyConstant == {c", r"NewlyConstant == {c \in {} : TRUE} \cap {c",
+        "MCLastHeldConstant", "DueOnceNothingChangesIt",
+    ),
+    SpecMutation(
+        "L92", "A node is a constant before its parent's last value is delivered", "Lifetimes.tla",
+        r" /\ \A a \in arriving : a[1] # p)", ")",
+        "MCLastDisposed", "LastChangeSeen",
+    ),
+    SpecMutation(
+        "L93", "A keyed node its maker holds is a constant once its parents are gone", "Lifetimes.tla",
+        r"/\ m \in Keyed => heldBy[m] = None /\ \A t \in Thread : creating[t].node # m", r"/\ TRUE",
+        "MCLastKeyedDisposed", "EndsUnreached",
+    ),
+    SpecMutation(
+        "L94", "A scoped node's run goes on after its last handle", "Lifetimes.tla",
+        r"/\ atwork' = IF n \in supd' THEN", r"/\ atwork' = IF n \in supd' \cup scoped THEN",
+        "MCLastRunScoped", "CancelledRunStops",
+    ),
+    SpecMutation(
+        "L95", "The run of a replaced node goes on", "Lifetimes.tla",
+        r"/\ atwork' = IF n \in supd' THEN", r"/\ atwork' = IF n \in supd' \cup replaced THEN",
+        "MCLastMaker", "CancelledRunStops",
+    ),
+    SpecMutation(
+        "L96", "Disposing of a node reruns what reads it", "Lifetimes.tla",
+        r"/\ atwork' = ((atwork \cup FirstRuns) \cap live') \ ghost'",
+        r"/\ atwork' = ((atwork \cup FirstRuns \cup {c \in AtWork \cap Body \cap supd' : Parents[c] \cap (ghost' \ ghost) # {}}) \cap live') \ ghost'",
+        "MCLastDisposed", "DisposalRerunsNobody",
+    ),
+    SpecMutation(
+        "L97", "What a run held over is not looked at as it ends, where its maker was let go of", "Lifetimes.tla",
+        r"ELSE xing' = [xing EXCEPT ![t] = @ \cup SettleLeft(rel)] /\ UNCHANGED <<cnt, fl, cand>>",
+        "ELSE UNCHANGED <<xing, cnt, fl, cand>>",
+        "MCLastKeyedDisposed", "CancelledRunStops",
+    ),
+    SpecMutation(
+        "L98", "A cancelled run says nothing to the node's children", "Lifetimes.tla",
+        r"/\ oneMore' = NewlyConstant \cup", r"/\ oneMore' =",
+        "MCLastScoped", "DueOnceNothingChangesIt",
     ),
     # AsyncBlock: what replaces, starts and stops one block (spec 7.3 items 4 and 5, 7.4, 8).
     SpecMutation(
