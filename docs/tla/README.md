@@ -3,14 +3,20 @@
 
 # TLA+ models
 
-Three TLA+ specifications of the engine, checked by TLC on the small graphs in [`models/`](models):
+Seven TLA+ specifications of the engine, checked by TLC on the small graphs in [`models/`](models):
 
 - [`Scheduling.tla`](Scheduling.tla): the scheduling protocol (design spec §6.3, §7.2–7.4, §8, §9,
   §10.4, §11.3, §11.4);
 - [`Lifetimes.tla`](Lifetimes.tla): node lifetimes, support (counted per node; the sweeps it replaced
   stay as a record), keyed nodes and disposal (§10.1–10.5);
 - [`AsyncBlock.tla`](AsyncBlock.tla): one keyed async source block under writes, refreshes and cut reruns (§7.3, §7.4,
-  §8).
+  §8);
+- [`OutputLoads.tla`](OutputLoads.tla): one host-node whose outputs have a state and a value of their own, and the
+  values its body hands over to be awaited (§3.6, §3.7, §7.3, §8, §9);
+- [`LoadProgress.tla`](LoadProgress.tla): that those land though the node's inputs change for ever (§7.3 item 4);
+- [`LoadCycle.tla`](LoadCycle.tla): that a write cycle through such values ends (§7, rule 6, §7.4), and on which writers'
+  chains they are first polled;
+- [`FirstPolls.tla`](FirstPolls.tla): when a node settles a propagation window that waits for them (§7.2, §7.3).
 
 Each step is one lock section or one atomic operation of the engine. In `Scheduling.tla`, three steps of
 a process's own bookkeeping, which no other process can tell apart from the step before them, are taken
@@ -1203,6 +1209,170 @@ Undoing each rule (`tla_mutations.py`):
 | A write succeeds in the step that replaces the block (A6) | `PendingUntilItsItem` |
 | A replaced block's run ends without a success (A7) | `ReplacedEndsNoSuccess` |
 
+## OutputLoads, LoadProgress, LoadCycle and FirstPolls
+
+[`OutputLoads.tla`](OutputLoads.tla) models a host-node and its outputs. An output is a node, with a state and a value of
+its own; an emit is one write per name; and an emitted value that must be awaited, a load, is handed to a task of its own
+while the body goes on. A run is over once its body has ended, whatever it handed over. One host-node, derived or a
+source, has runs that are superseded, a body that emits, suspends, ends or panics, loads that land or fail and whose code
+may emit in turn, writes, loads, refreshes and disposals from outside, parents that fail it and recover, and readers of
+its outputs' values and states. `standing` holds what each name's latest write leaves it with, by the rules alone, for
+the properties to compare with what the engine's steps gave.
+
+A load is its output's own run:
+
+- it goes on when the run that handed it over ends, is superseded, or panics once superseded;
+- a later run's load takes its place, protected from then on, and the loads of the runs after that wait beside it, the
+  newest alone; one starts, unprotected, once the protected load has landed, failed or emitted an item;
+- a later load of the same run takes the place of that run's own;
+- a value, a write or load from outside, a current run's panic, a parent's failure, or a later run that ends without an
+  emit for the output drops both, and what the code of a dropped load hands over is dropped with it;
+- its first poll belongs to the propagation windows of the poll that handed it over, which wait for it but not for its
+  result; one that waited is first polled in the windows the protected load lands in;
+- dropped before that first poll has ended, it hands those windows, with their writers, to the load that takes its place;
+  where a value, a failure or nothing does, they settle with that;
+- one that waits for a load still in its first poll holds its windows until that poll ends: with a value, it starts in
+  them; without one, they settle, as its node then awaits an async result;
+- the output shows `Pending` only once that first poll has ended without the value.
+
+A block that emits nothing is a run that ends at once and a load (`HandsOver`). What fails with the host-node is
+`FailWithTheBody` for a panic of its body and `FailWithTheParents` for a failure of its parents.
+
+A step is one lock section, with three simplifications. A reader compares what it reads with what it last read, where the
+engine compares stamps; a window is framed in the step that opens it; and a change reaches the node as it is made:
+`Scheduling.tla` checks stamps, framing, the window tree and writer sets, and `FirstPolls.tla` a change that arrives after
+a run took it in. Numbers no longer referred to are used again, so histories that differ in numbers alone are one, and
+dropped loads go before any other step (`DeadGoFirst`), as they can do nothing more.
+
+[`LoadProgress.tla`](LoadProgress.tla) is the same node under parents that may change for ever, with neither windows nor
+readers. Its states repeat, so what lands is a temporal property, under weak fairness of the run's steps and of each load
+that resolves; two loads of one output are told apart, as fairness to one is none to the next. A body that emits a value
+and then a load for the same output is not in its models: each run's value drops the load before it, so that one may
+starve by the rules.
+
+[`LoadCycle.tla`](LoadCycle.tla) is a ring of source nodes, each loaded by the body that reads the one before it, or by a
+reader of that body's output. Windows are told apart by their scope and their writers.
+
+[`FirstPolls.tla`](FirstPolls.tla) counts what a node owes its children in each window while first polls are due: the
+entries its parents' changes open, the records of the run that takes them, and those that wait for first polls alone. A
+change that a released run had read before it arrived joins the first polls still due, or a run that starts meanwhile, and
+the hand-over of a poll's loads counts as a first poll, so nothing settles between the two.
+
+Left out of all four: `reflow`, the error beside the state, a node's lifetime and with it the support an edge gives
+([`Lifetimes.tla`](Lifetimes.tla)), and its runtime's shutdown, which fails what it drops as a panic does. No property
+looks for a `Pending` that passes unshown.
+
+| Property | Holds |
+| --- | --- |
+| `AtRest` | With nothing left to do, every run and load has ended, every window is closed, and each node has the value and the state its latest write leaves it with. |
+| `LatestStands` | What lands is the latest write, or an earlier run's load that the last run has yet to follow with its own, or an item of a load that goes on; what fails a node is its latest write or its body's panic. |
+| `SupersededDiscarded` | Nothing a superseded body emits lands, and no output goes back to an older run's value (§7, rule 5). |
+| `OfOneRun` | At rest, the outputs every run emits hold what the last run emitted, but for one that failed. |
+| `ItsOwn` | A write, landing or failure changes its own node alone, and a write to an output does not stop the block. |
+| `BlockStops` | A write to a source node's own value stops its block and every load it emitted. |
+| `DisposedStays` | Nothing lands on a disposed output. |
+| `EachHasATask` | Each load a node awaits has a task, or waits beside one that has: nothing is awaited for ever, whatever became of the run that emitted it. |
+| `PendingHasCause` | A `Pending` node has a load or a run under way for it. |
+| `FirstPollShows` | No node that awaits a load is shown `Pending` before the load's first poll has ended (§7.6). |
+| `FirstPollsWait` | A window releases a reader only once every load handed over there has been polled. |
+| `FlushReturns` | With only loads and suspended bodies to wait for, no window is open. |
+| `ReadersCurrent` | With every window closed, each reader has read the value and the state that stand, but for what is yet to be delivered. |
+| `SettlesWithTheChange` | When a window settles, each output every run emits has the value of a run that read the window's change, or is `Pending` for a load whose first poll there has ended: `flush` returns with nothing older than the write (§7.2). |
+| `ReleasedOnce` | No window is released twice; `AtRest` has that each is released. In `FirstPolls`, each child waits in a window for one release by the node, if it owes one, and one by each load it waited for. |
+| `EveryEmitLands` | In `LoadProgress`, each emit a due run makes lands in the end, that run's or a later one's, but for a load that never resolves. |
+| `ChangeIsRun` | In `LoadProgress`, every change of the parents gets its run, though it may wait for the protected one in flight. |
+| `WaitsBesideAnEarlierOne` | In `LoadProgress`, a load waits only beside a protected one of an earlier run. |
+| `CycleEnds` | In `LoadCycle`, once outside writes stop, nothing is awaited and no body has a run to make (§7, rule 6). |
+| `ChainsKept` | In `LoadCycle`, a load that waited is first polled on every chain it and the load before it were made on. |
+| `WindowsGoOn` | In `LoadCycle`, what a body hands over takes on the windows of the load it drops, each on a chain with that window's writers. |
+| `HeldOpen` | In `FirstPolls`, a window has the tokens of those that hold it, no more and no fewer. |
+| `TakenInWaits` | In `FirstPolls`, a change that a run read settles only once the first polls of that run's loads have ended. |
+
+`Acyclic` is checked with them, but in `LoadProgress` and `LoadCycle`, so every behaviour of the other two comes to rest.
+
+| Model | What it covers | States |
+| --- | --- | --: |
+| `MCLoadsSupersede` | An output whose load, which may panic, every run emits, under two changes of a parent: one goes on, one is protected and one waits. | 112 942 |
+| `MCLoadsPair` | An output each run gives a value and one it gives a load, and a reader of both, under two changes of a parent. | 438 320 |
+| `MCLoadsEmit` | A body of two polls that emits a value or a load up to twice, under a change of a parent. | 394 501 |
+| `MCLoadsNested` | Loads whose own code emits a value or hands over another load, and may panic after it, under a change of a parent. | 569 562 |
+| `MCLoadsSuspend` | A body that may suspend before or after it emits a load, under two changes of a parent. | 1 054 878 |
+| `MCLoadsWrite` | A source node whose block loads its own value or its output, under two writes or loads from outside. | 254 974 |
+| `MCLoadsBlock` | A block that emits nothing, whose own value is a load, written, loaded or refreshed meanwhile. | 43 230 |
+| `MCLoadsRefresh` | A keyed refresh while the block's run emits, and its loads, or a write, are on their way. | 341 594 |
+| `MCLoadsFail` | A body and loads that may panic, under a change of a parent. | 19 404 |
+| `MCLoadsParents` | A parent that changes, fails the node and recovers while an output awaits its load. | 185 236 |
+| `MCLoadsDispose` | One of two loaded outputs disposed, or the host-node. | 3 459 |
+| `MCLoadProgress` | A value, two loads and one that never resolves, under changes that never stop. | 7 380 |
+| `MCLoadProgressTwice` | Two loads a run for one output. | 155 |
+| `MCLoadProgressSuspend` | A body that emits a value and two loads, one of which never resolves, and is then suspended for ever. | 325 |
+| `MCLoadProgressItems` | A load whose code emits a value and then awaits for ever, beside one that lands. | 1 777 |
+| `MCLoadCycle` | Two bodies that each load what the other reads, under two writes from outside. | 169 |
+| `MCLoadCycleHanded` | Two bodies whose outputs await what they were handed, each output's reader writing what the other body reads. | 4 587 |
+| `MCFirstPolls` | Three changes in two windows, two loads and runs of two polls, over a child linked before and one that links meanwhile. | 39 240 |
+| `MCFirstPollsFreed` | The same without children, over a node that may be freed at any moment. | 13 468 |
+
+Undoing each rule (`tla_mutations.py`):
+
+| Undone | Model | Fails |
+| --- | --- | --- |
+| A load asks again whether it is current once it has compared (E1) | `MCLoadsFail` | `LatestStands` |
+| A body's value drops what its output awaits (E2) | `MCLoadsFail` | `LatestStands` |
+| A write to an output does not stop the block (E3) | `MCLoadsWrite` | `ItsOwn` |
+| A write to a source node's own value drops the loads its block emitted for the outputs (E4) | `MCLoadsWrite` | `BlockStops` |
+| That write reaches the readers of every output it stopped (E5) | `MCLoadsWrite` | `ReadersCurrent` |
+| An output its body never emitted is decided as the body ends (E6) | `MCLoadsFail` | `PendingHasCause` |
+| A body that ends without emitting an output drops what an earlier run left it (E7) | `MCLoadsFail` | `PendingHasCause` |
+| Input that waits for a suspended, protected run holds no window open (E8) | `MCLoadsSuspend` | `FlushReturns` |
+| A body emits nothing once its run is superseded (E9) | `MCLoadsSupersede` | `SupersededDiscarded` |
+| A first poll releases its windows while its loads are awaited (E10) | `MCLoadsFail` | `FlushReturns` |
+| A run releases each window once (E11) | `MCLoadsFail` | `ReleasedOnce` |
+| A body's panic fails each output (E12) | `MCLoadsFail` | `AtRest` |
+| A body's panic drops what each node it feeds awaits of it (E13) | `MCLoadsFail` | `EachHasATask` |
+| A disposal drops what the output awaits (E14) | `MCLoadsDispose` | `EachHasATask` |
+| A node whose run a parent's failure stopped, or whose load it dropped, reruns once the parents recover (E15) | `MCLoadsParents` | `OfOneRun` |
+| A load a parent's failure drops counts as a stopped run, though its run was over (E16) | `MCLoadsParents` | `AtRest` |
+| An equal write from outside drops what the node awaits (E17) | `MCLoadsWrite` | `BlockStops` |
+| A landing reaches its output's readers (E18) | `MCLoadsFail` | `ReadersCurrent` |
+| A run's start keeps what an output awaits from outside (E19) | `MCLoadsWrite` | `AtRest` |
+| A parent's failure fails each output with the host-node (E20) | `MCLoadsParents` | `PendingHasCause` |
+| An emit to a disposed output is dropped (E21) | `MCLoadsDispose` | `DisposedStays` |
+| What waited for a protected load starts once that has landed or failed (E22) | `MCLoadsSupersede` | `PendingHasCause` |
+| A protected load that fails while another waits fails nothing (E23) | `MCLoadsSupersede` | `LatestStands` |
+| A load that takes the place of an earlier run's is protected (E24) | `MCLoadProgress` | `EveryEmitLands` |
+| A later load of a run takes the place of that run's own, protected or not (E25) | `MCLoadProgressTwice` | `WaitsBesideAnEarlierOne` |
+| The loads a superseded run handed over go on (E26) | `MCLoadProgress` | `EveryEmitLands` |
+| Input that waited for a run supersedes it once it is suspended (E27) | `MCLoadProgressSuspend` | `ChangeIsRun` |
+| Input waits for a run that took over from a superseded one (E28) | `MCLoadProgress` | `EveryEmitLands` |
+| A load made in a body carries the writers of its chain, and that body (E29) | `MCLoadCycle` | `CycleEnds` |
+| Only a current run's panic discards what the poll handed over (E30) | `MCLoadsFail` | `EachHasATask` |
+| A node that awaits a load shows Pending once the load's first poll has ended (E31) | `MCLoadsFail` | `FirstPollShows` |
+| A window waits for the first polls of the loads handed over there (E32) | `MCLoadsFail` | `FirstPollsWait` |
+| It waits for no load once that has been polled (E33) | `MCLoadsFail` | `FlushReturns` |
+| What waited for a protected load is first polled in the windows that one lands in (E34) | `MCLoadsSupersede` | `SettlesWithTheChange` |
+| A load that fails drops what its code handed over (E35) | `MCLoadsNested` | `AtRest` |
+| What the code of a dropped load hands over is dropped (E36) | `MCLoadsNested` | `SettlesWithTheChange` |
+| A refresh stops the block before it writes what the next one emitted (E37) | `MCLoadsRefresh` | `BlockStops` |
+| The run of a block that emits nothing ends at once, though its load is awaited (E38) | `MCLoadsBlock` | `AtRest` |
+| A protected run that is suspended before it has emitted settles the windows of the input that waits (E39) | `MCLoadsSuspend` | `FlushReturns` |
+| Input that waited for a protected run supersedes it once it has emitted (E40) | `MCLoadsSuspend` | `FlushReturns` |
+| A load waits beside an earlier run's protected one (E41) | `MCLoadProgress` | `EveryEmitLands` |
+| A load that has emitted an item protects nothing from then on (E42) | `MCLoadProgressItems` | `EveryEmitLands` |
+| A load that waited is first polled on the writers of both chains (E43) | `MCLoadCycleHanded` | `ChainsKept` |
+| and in a child of each window it was made in of another scope (E44) | `MCLoadCycleHanded` | `ChainsKept` |
+| A new child waits for the records that wait for first polls (E45) | `MCFirstPolls` | `ReleasedOnce` |
+| A run that starts takes those records over (E46) | `MCFirstPolls` | `ReleasedOnce` |
+| Teardown closes their tokens (E47) | `MCFirstPollsFreed` | `HeldOpen` |
+| A release folds into an entry its window has reopened (E48) | `MCFirstPolls` | `ReleasedOnce` |
+| The hand-over of a poll's loads counts as a first poll (E49) | `MCFirstPolls` | `TakenInWaits` |
+| A change a run read waits for the first polls due, not for that run alone (E50) | `MCFirstPolls` | `TakenInWaits` |
+| A load dropped before its first poll has ended hands its windows on (E51) | `MCLoadsSupersede` | `SettlesWithTheChange` |
+| A load that waits for one in its first poll holds its windows (E52) | `MCLoadsSupersede` | `SettlesWithTheChange` |
+| What a load's code hands over holds the windows of that poll from then on (E53) | `MCLoadsNested` | `SettlesWithTheChange` |
+| The windows a dropped load hands on keep their writers (E54) | `MCLoadCycleHanded` | `WindowsGoOn` |
+| and so do those a load held as it waited, with what it took over (E55) | `MCLoadCycleHanded` | `ChainsKept` |
+| The loads a poll handed over start, though its run was superseded meanwhile (E56) | `MCLoadsSupersede` | `EachHasATask` |
+
 ## Running
 
 [`tlc.sh`](tlc.sh) fetches the TLA+ tools' current release (v1.8.0; v1.7.4 takes hours over
@@ -1251,8 +1421,8 @@ the small models whole and every larger one as `MODEL/D`: searched to depth D wi
 states each time. Most of these searches reach 5 to 40 thousand states in under a minute.
 
 The tables' rules are kept as code in [`.github/scripts/tla_mutations.py`](../../.github/scripts/tla_mutations.py)
-(S1–S100 but S9, whose yield is gone, and S56, which went into S42 with `MCPortsTold`, and L1–L38 but L24 and L25:
-95 of the 118 models have at least one),
+(S1–S100 but S9, whose yield is gone, and S56, which went into S42 with `MCPortsTold`, L1–L38 but L24 and L25,
+A1–A7 and E1–E56: 112 of the 137 models have at least one),
 which `extended.yml` runs against their own models; `tla_mutations.py --tier quick` runs each against
 the quick tier. On 2026-12-03 every one of the first 78 failed its own model by the property its row names, and the
 quick tier caught 70. Those include all it caught before the merged steps, and, through `Progress`, the

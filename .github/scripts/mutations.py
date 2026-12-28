@@ -474,7 +474,7 @@ MUTATIONS: list[Mutation] = [
         "D6", "A node at rest letting go of a chain below it that the last change of a disposed parent is still "
         "under way in (spec §10.5)",
         "crates/lithia/src/engine/lifetime/last_item.rs",
-        "    if seen.anchors > 0 {\n"
+        "    if seen.keeps > 0 {\n"
         "        hold_what_is_under_way_below(reader);\n"
         "    }\n",
         "",
@@ -523,8 +523,8 @@ MUTATIONS: list[Mutation] = [
         "D12", "A keyed node that its creator may still refresh sealed as a constant (spec §10.1, Keyed nodes; "
         "§10.5)",
         "crates/lithia/src/engine/lifetime/constant.rs",
-        "    node.keyed().is_some() && node.lifetime().is_held()\n",
-        "    false && node.keyed().is_some() && node.lifetime().is_held()\n",
+        "    node.keyed().is_some() && node.lifetime().holder()",
+        "    false && node.keyed().is_some() && node.lifetime().holder()",
         "edge", "a_keyed_child_of_a_disposed_node_is_refreshed_by_its_creator",
     ),
     Mutation(
@@ -600,6 +600,50 @@ MUTATIONS: list[Mutation] = [
         "    if parents.is_empty() {\n",
         "    if true || parents.is_empty() {\n",
         "edge", "what_the_last_run_makes_runs_on_the_last_item_too",
+    ),
+    Mutation(
+        "D23", "A node that its creator let go of reached by the last item it is kept for, so that it runs on the input "
+        "that has it replaced (spec §7.2, Creator order; §10.5)",
+        "crates/lithia/src/engine/lifetime/support/counts.rs",
+        "    lifetime.anchors.load(Ordering::SeqCst) != 0\n",
+        "    is_anchored(lifetime)\n",
+        "edge", "what_the_last_run_replaces_does_not_run_on_the_last_item",
+    ),
+    Mutation(
+        "D24", "The captures of a keyed node compared with their lock held (spec §10.1, Keyed nodes)",
+        "crates/lithia/src/expand/keyed.rs",
+        "        captured.is_some_and(|captured: CapturedComparisonInputs| {\n",
+        "        let _held = node.keyed().map(|keyed: &KeyAndCapturedInputs| keyed.captured.lock());\n"
+        "        captured.is_some_and(|captured: CapturedComparisonInputs| {\n",
+        "edge", "a_comparison_of_captures_may_wait_for_a_disposal",
+    ),
+    Mutation(
+        "D25", "A keyed node that the last run on a disposed node refreshes failing, not run on the last item (spec §10.5)",
+        "crates/lithia/src/engine/protocol/reclaim.rs",
+        "    last_item::take_along(&mut node.as_node().scheduling().lock(), &disposed);\n",
+        "    let _ = &disposed;\n",
+        "edge", "a_keyed_child_refreshed_by_the_last_run_runs_on_the_last_item_again",
+    ),
+    Mutation(
+        "D26", "The keyed nodes of a constant taken for ones it may still refresh (spec §10.1, Keyed nodes; §10.5)",
+        "crates/lithia/src/engine/lifetime/constant.rs",
+        "node.lifetime().holder().is_some_and(|creator: NodeRef| !creator.is_constant())",
+        "node.lifetime().is_held()",
+        "edge", "a_keyed_child_of_a_constant_is_a_constant",
+    ),
+    Mutation(
+        "D27", "The keyed nodes of a node that becomes a constant not asked whether they are too (spec §10.5)",
+        "crates/lithia/src/engine/lifetime/constant.rs",
+        "    keyed.iter().for_each(last_item::come_to_rest);\n",
+        "    drop(keyed);\n",
+        "edge", "a_keyed_child_of_a_constant_is_a_constant",
+    ),
+    Mutation(
+        "D28", "A refresh that meets a constant leaving its body and captures there (spec §10.1, Keyed nodes; §10.5)",
+        "crates/lithia/src/engine/protocol/reclaim.rs",
+        "    if node.as_node().is_constant() {\n        constant::let_go_of_body",
+        "    if false && node.as_node().is_constant() {\n        constant::let_go_of_body",
+        "edge", "a_refresh_of_a_constant_installs_nothing",
     ),
     Mutation(
         "Q1", "No comparator by default for a value type with `PartialEq`", "crates/lithia/src/expand/options.rs",

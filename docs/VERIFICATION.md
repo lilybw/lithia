@@ -14,7 +14,7 @@ commands to run them, and [`known_bugs.md`](known_bugs.md) lists what they have 
 | Edge-case tests, one module per area, and the random differential test | `crates/test/tests/edge` | `ci.yml` |
 | Loom models of the real engine, one module per area | `crates/test/tests/loom` | `ci.yml` at bound 3, `extended.yml` at bound 4 |
 | TLA+ models of scheduling and lifetimes, each against its recorded state count | `docs/tla` | `ci.yml`: the quick tier on every push, the larger models to a depth bound; every model whole on pull requests but the largest, `MCCutKeyed`, which runs in `extended.yml` |
-| Kept mutations, cargo-mutants | `.github/scripts/mutations.py`, `.github/scripts/mutants.py` | `extended.yml`; cargo-mutants weekly, or on given files by a manual run; that each kept mutation still finds its code, `ci.yml` and `check.py`, that each new, changed or in a changed file compiles, `ci.yml` and `check.py full`, and that every one does, `extended.yml` |
+| Kept mutations, cargo-mutants | `.github/scripts/mutations.py`, `.github/scripts/mutants.py` | `extended.yml`; cargo-mutants by a manual run, in full or on given files; that each kept mutation still finds its code, `ci.yml` and `check.py`, that each new, changed or in a changed file compiles, `ci.yml` and `check.py full`, and that every one does, `extended.yml` |
 | TLA+ spec mutations, each failing its own model | `.github/scripts/tla_mutations.py` | `extended.yml`, on pull requests, nightly and weekly; that each still finds its text, `ci.yml` and `check.py` |
 | Stress runs of every test binary | `.github/scripts/stress.sh` | `extended.yml`, on Linux x86-64 and ARM and macOS |
 | Miri | `extended.yml` | unit tests, validation cases and edge-case tests |
@@ -32,22 +32,22 @@ replays one.
 
 ## TLA+
 
-[`docs/tla/README.md`](tla/README.md) describes both specifications, their properties and models, what
+[`docs/tla/README.md`](tla/README.md) describes the seven specifications, their properties and models, what
 TLC found and how to run it. Each rule its mutation tables record is kept as code in
 `.github/scripts/tla_mutations.py`, which applies it to a copy of `docs/tla`; `extended.yml` checks that
 each still fails its own model.
 
-- Models: 118, 79 of scheduling, one of an async source's block and 38 of lifetimes, 14 of those of the counted
-  support the engine follows and the rest of the sweeps it replaced, each with its distinct states and depth in
-  `docs/tla/models/counts.tsv` and a tier. The quick tier (110 rows) checks the small models whole and every
-  larger one to a depth bound; the 76 models of the ci tier hold 11.2 million states in all; `extended.yml` runs
-  the largest, `MCCutKeyed`.
+- Models: 137, 79 of scheduling, one of an async source's block, 19 of outputs and the values handed over to be
+  awaited, and 38 of lifetimes, 14 of those of the counted support the engine follows and the rest of the sweeps it
+  replaced, each with its distinct states and depth in `docs/tla/models/counts.tsv` and a tier. The quick tier (129
+  rows) checks the small models whole and every larger one to a depth bound; the 84 models of the ci tier hold 14.5
+  million states in all; `extended.yml` runs the largest, `MCCutKeyed`.
 - Termination and merged steps: each model checks termination without fairness, and `Scheduling.tla` takes three
   bookkeeping steps inside the step before them; both are described in `docs/tla/README.md` (Termination without
   fairness, Merged steps).
-- Mutations: 134 rules (S1–S100 but S9 and S56, L1–L38 but L24 and L25), each failing its own model by a named
-  property but S77 and S81, two stabilizations kept as rows a model cannot catch (README, Findings); 95 of the 118 models
-  have at least one. The quick tier caught 70 of the first 78, as `docs/tla/README.md` records;
+- Mutations: 197 rules (S1–S100 but S9 and S56, L1–L38 but L24 and L25, A1–A7, E1–E56), each failing its own model by
+  a named property but S77 and S81, two stabilizations kept as rows a model cannot catch (README, Findings); 112 of
+  the 137 models have at least one. The quick tier caught 70 of the first 78, as `docs/tla/README.md` records;
   `tla_mutations.py --tier quick` counts it anew.
 - Not modelled: no model has a node's parents fail it while a cut rerun of it is seeded, so that what the rerun
   was to leave alone is then left to no run (`Decide` and `T_Start` empty it in `Scheduling.tla`) is checked
@@ -201,8 +201,10 @@ shows only when its test is run.
   delivered, which block a write and a refresh replace, the block refused, which alone has a cut rerun (K14, K19, K21)
   and whose targets no later block leaves alone (K22), and none once the node's parents fail it (K16);
   Q1–Q3, the comparator a node takes by default; D1–D4, where drops run and the runtime they run in;
-  D5–D15, what a disposal leaves: the last item each child still runs on and what is held for it, the constants, a
-  disposed host-node's outputs, and what its body gave them or was to.
+  D5–D28, what a disposal leaves: the last item each child still runs on, what is held for it and for how long
+  (D16–D20), what that last run makes, replaces or refreshes (D22, D23, D25), the constants, with the keyed nodes they
+  made and a refresh that meets one (D12, D21, D24, D26–D28), a disposed host-node's outputs, and what its body gave
+  them or was to.
 - P1–P36, sub-nodes: the filtered releases, readers of some sub-nodes, the state and error their stamps
   tell apart, an error kept while a rerun is pending and cleared by a success, a state dependency that
   reads no value, plain nodes' stamps, readers that read what was stabilized, a stabilization's busy mark,
@@ -293,8 +295,8 @@ such a mark; the TLA+ model catches it (L34).
 
 ### cargo-mutants
 
-`extended.yml` runs cargo-mutants weekly, and on a manual run, over `crates/lithia` in 16 shards, each
-taking every 16th mutant. It runs the tests of `lithia-core`, `lithia-validation` and `lithia-test`, but
+`extended.yml` runs cargo-mutants on a manual run, over `crates/lithia` in 16 shards, each taking every
+16th mutant; the weekly run leaves it out while the engine is still changing. It runs the tests of `lithia-core`, `lithia-validation` and `lithia-test`, but
 not the compile-fail cases, and lists the mutants they leave alive. `.cargo/mutants.toml` leaves out the
 mutants reviewed as unable to change what lithia does, one pattern each, under its reason:
 

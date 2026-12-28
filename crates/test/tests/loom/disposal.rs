@@ -91,6 +91,35 @@ fn a_chain_nothing_holds_runs_on_the_last_change_and_is_freed() {
     });
 }
 
+/// The same where a child's body makes another child: the one that its last run replaces doesn't run on the last change.
+#[test]
+fn what_a_last_run_replaces_does_not_run_on_the_last_change() {
+    check(|| {
+        let scope: ModelScope = ModelScope::new();
+        let runs: std::sync::Arc<StdMutex<Vec<(u32, u32)>>> = Default::default();
+        let (x, outer): (SourceHandle<u32>, DerivedHandle<()>) = scope.batch(|| {
+            let sees: std::sync::Arc<StdMutex<Vec<(u32, u32)>>> = runs.clone();
+            let x: SourceHandle<u32> = node!(1);
+            let outer: DerivedHandle<()> = node!(|x| {
+                let made_on: u32 = *x.get();
+                let sees: std::sync::Arc<StdMutex<Vec<(u32, u32)>>> = sees.clone();
+                let _ = node!(|x| sees.lock().unwrap().push((*made_on, *x.get())));
+            });
+            (x, outer)
+        });
+        scope.flush();
+        let others: loom::thread::JoinHandle<()> = worker(2);
+        scope.batch(|| {
+            x.set(5);
+            lithia::dispose(&x);
+        });
+        others.join().unwrap();
+        run_all(&scope);
+        assert_eq!(*runs.lock().unwrap(), [(1, 1), (5, 5)]);
+        drop(outer);
+    });
+}
+
 /// A run suspended as its parent is disposed of still reads that parent once it goes on, on whichever thread.
 #[test]
 fn a_suspended_run_reads_its_parent_as_that_is_disposed() {
@@ -229,7 +258,13 @@ fn a_written_node_is_disposed_as_a_keyed_child_is_refreshed() {
                 let sees: std::sync::Arc<StdMutex<Vec<(u32, u32)>>> = runs.clone();
                 let creator: DerivedHandle<()> = node!(|n| {
                     let label: u32 = *n.get();
-                    node!(|x| sees.lock().unwrap().push((*label, *x.get())), { key: 0u8 });
+                    let _ = node!(
+                        |x| {
+                            let read: u32 = *x.get();
+                            sees.lock().unwrap().push((*label, read));
+                        },
+                        { key: 0u8 }
+                    );
                 });
                 (n, x, creator)
             });
@@ -241,6 +276,7 @@ fn a_written_node_is_disposed_as_a_keyed_child_is_refreshed() {
                 there
             });
             scope.batch(|| lithia::dispose(&x));
+            scope.flush();
             let there: ModelScope = refreshes.join().unwrap();
             run_all(&scope);
             there.flush();
@@ -252,6 +288,52 @@ fn a_written_node_is_disposed_as_a_keyed_child_is_refreshed() {
             drop(creator);
         });
     }
+}
+
+/// The creator of a keyed child that reads nothing that can change is disposed of as it refreshes the child, which is a
+/// constant from then on: it keeps none of the captures it was given, before that or after.
+#[test]
+fn a_creator_is_disposed_as_it_refreshes_a_child_of_a_disposed_node() {
+    check(|| {
+        let scope: ModelScope = ModelScope::new();
+        let (drops, captured): (std::sync::Arc<StdMutex<u32>>, std::sync::Arc<CountsDrop>) = counts_drop();
+        let gives: std::sync::Arc<StdMutex<Option<std::sync::Arc<CountsDrop>>>> = Default::default();
+        let made: std::sync::Arc<StdMutex<Option<DerivedHandle<u32>>>> = Default::default();
+        let (n, x, creator) = scope.batch(|| {
+            let (n, x): (SourceHandle<u32>, SourceHandle<u32>) = (node!(1), node!(1, { disposed: disposed::MASK }));
+            let (given, makes) = (gives.clone(), made.clone());
+            let creator: DerivedHandle<()> = node!(|n| {
+                let label: u32 = *n.get();
+                let brought: Option<std::sync::Arc<CountsDrop>> = given.lock().unwrap().take();
+                let child: DerivedHandle<u32> = node!(
+                    |x| {
+                        let _: &Option<std::sync::Arc<CountsDrop>> = brought;
+                        *x.get() + label
+                    },
+                    { key: 0u8 }
+                );
+                *makes.lock().unwrap() = Some(child);
+            });
+            (n, x, creator)
+        });
+        scope.flush();
+        scope.batch(|| lithia::dispose(&x));
+        scope.flush();
+        *gives.lock().unwrap() = Some(captured);
+        let disposes: loom::thread::JoinHandle<ModelScope> = loom::thread::spawn(move || {
+            let there: ModelScope = ModelScope::new();
+            there.batch(|| lithia::dispose(&creator));
+            there
+        });
+        scope.batch(|| n.set(2));
+        run_all(&scope);
+        let there: ModelScope = disposes.join().unwrap();
+        there.flush();
+        run_all(&scope);
+        drop(gives.lock().unwrap().take());
+        assert_eq!(*drops.lock().unwrap(), 1, "the constant kept what it was given");
+        drop(made);
+    });
 }
 
 /// A node is made on one that turns constant: it runs on its value, and is a constant then too, made before that or after.

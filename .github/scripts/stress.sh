@@ -42,7 +42,7 @@ stress() {
                 ok=$((ok + 1))
             else
                 printf '%s\n' "$output" > "$out/fail-$mode-$name-$i.log"
-                printf '%s\n' "$output" | grep -E -m 8 "^---- |panicked at|timed out|left:|right:" | sed "s/^/  run $i: /"
+                printf '%s\n' "$output" | grep -E -m 8 "^---- |panicked at|^assertion|timed out|left:|right:" | sed "s/^/  run $i: /"
                 # A run counts as known only if every test that failed in it is listed.
                 tests="$(printf '%s\n' "$output" | sed -n 's/^---- \(.*\) stdout ----$/\1/p')"
                 if [[ -n "$tests" && -n "$known" ]] && ! grep -vxF -f <(printf '%s\n' "$known") <<< "$tests" > /dev/null; then

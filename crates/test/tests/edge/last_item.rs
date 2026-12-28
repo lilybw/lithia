@@ -15,6 +15,28 @@ use tokio::sync::Notify;
 use super::disposal::{Made, count, counter, state_of};
 use super::drops::Flags;
 
+/// What a comparison of captures does, once.
+type Act = Arc<Mutex<Option<Box<dyn FnOnce() + Send>>>>;
+
+/// A capture whose comparison runs an action, as any user's `PartialEq` may.
+#[derive(Clone)]
+struct ActsAsCompared {
+    label: u32,
+    act: Act,
+    /// Counts the copies left.
+    _counted: Arc<()>,
+}
+
+impl PartialEq for ActsAsCompared {
+    fn eq(&self, other: &ActsAsCompared) -> bool {
+        let act: Option<Box<dyn FnOnce() + Send>> = self.act.lock().unwrap().take();
+        if let Some(act) = act {
+            act();
+        }
+        self.label == other.label
+    }
+}
+
 /// What a disposed node may show; its children run on its last change under each.
 const EVERY_DISPOSED: [Disposed; 3] = [disposed::FAIL, disposed::MASK, disposed::PEND];
 
@@ -232,5 +254,140 @@ async fn what_the_last_run_makes_runs_on_the_last_item_too() {
         shown.sort_by_key(|(value, _): &(u32, State)| *value);
         assert_eq!(*outer.get(), 5, "{shows:?}");
         assert_eq!(shown, [(50, State::Ready), (500, State::Ready), (5000, State::Ready)], "{shows:?}");
+    }
+}
+
+/// What the run before made is replaced by that last run, and doesn't run on the last item: that keeps it for nothing, though
+/// a reader no one uses still keeps its memory.
+#[lithia::test]
+async fn what_the_last_run_replaces_does_not_run_on_the_last_item() {
+    for shows in EVERY_DISPOSED {
+        let x: SourceHandle<u32> = node!(1, { disposed: shows });
+        let runs: Arc<Mutex<Vec<(u32, u32)>>> = Arc::default();
+        let readers: Arc<Mutex<Vec<lithia::StateReader>>> = Arc::default();
+        let ran: Arc<Mutex<Vec<(u32, u32)>>> = runs.clone();
+        let unused: Arc<Mutex<Vec<lithia::StateReader>>> = readers.clone();
+        let outer: DerivedHandle<u32> = node!(|x| {
+            let made_on: u32 = *x.get();
+            let runs: Arc<Mutex<Vec<(u32, u32)>>> = ran.clone();
+            let child: DerivedHandle<()> = node!(|x| runs.lock().unwrap().push((*made_on, *x.get())));
+            unused.lock().unwrap().push(child.node.state());
+            made_on
+        });
+        lithia::flush().await;
+        x.set(5);
+        lithia::dispose(&x);
+        lithia::flush().await;
+        assert_eq!((*outer.get(), readers.lock().unwrap().len()), (5, 2), "{shows:?}");
+        assert_eq!(*runs.lock().unwrap(), [(1, 1), (5, 5)], "{shows:?}");
+    }
+}
+
+/// What such a run refreshes counts as made by it: a keyed child that let go of the last item, with its creator held back,
+/// runs on it again with the new captures.
+#[lithia::test(tokio::test(flavor = "current_thread"))]
+async fn a_keyed_child_refreshed_by_the_last_run_runs_on_the_last_item_again() {
+    for shows in EVERY_DISPOSED {
+        let (n, x): (SourceHandle<u32>, SourceHandle<u32>) = (node!(1), node!(1, { disposed: shows }));
+        let failing: DerivedHandle<u32> = node!(|n| 100 / *n.get());
+        let made: Made = Arc::default();
+        let makes: Made = made.clone();
+        let maker: DerivedHandle<u32> = node!(
+            |failing, x| {
+                let label: u32 = *failing.get();
+                let child: DerivedHandle<u32> = node!(|x| *x.get() * 1000 + label, { key: 1 });
+                *makes.lock().unwrap() = Some(child);
+                *x.get() + label
+            },
+            { resilience: PARTIAL }
+        );
+        lithia::flush().await;
+        n.set(0);
+        lithia::flush().await;
+        x.set(5);
+        lithia::dispose(&x);
+        lithia::flush().await;
+        n.set(2);
+        lithia::flush().await;
+        let child: DerivedHandle<u32> = made.lock().unwrap().take().expect("the body ran");
+        assert_eq!((*maker.get(), state_of(&maker)), (55, State::Ready), "{shows:?}");
+        assert_eq!((*child.get(), state_of(&child)), (5050, State::Ready), "{shows:?}");
+    }
+}
+
+/// A constant refreshes nothing: the keyed nodes it made are constants too, if they read nothing that can change.
+#[lithia::test]
+async fn a_keyed_child_of_a_constant_is_a_constant() {
+    for shows in EVERY_DISPOSED {
+        let x: SourceHandle<u32> = node!(1, { disposed: shows });
+        let made: Made = Arc::default();
+        let makes: Made = made.clone();
+        let maker: DerivedHandle<u32> = node!(|x| {
+            let child: DerivedHandle<u32> = node!(|x| *x.get() * 10, { key: 1 });
+            *makes.lock().unwrap() = Some(child);
+            *x.get()
+        });
+        lithia::flush().await;
+        x.set(5);
+        lithia::dispose(&x);
+        lithia::flush().await;
+        let child: DerivedHandle<u32> = made.lock().unwrap().take().expect("the body ran");
+        let mut values: Changes<u32> = child.changes();
+        let ended: Result<_, _> = tokio::time::timeout(std::time::Duration::from_secs(5), values.next()).await;
+        assert!(ended.expect("nothing changes it any more").is_none(), "{shows:?}");
+        assert_eq!((*maker.get(), *child.get(), state_of(&child)), (5, 50, State::Ready), "{shows:?}");
+    }
+}
+
+/// A keyed child of a disposed node, whose creator is disposed of on another thread as its rerun compares the child's
+/// captures; whether that disposal ended meanwhile, and the copies left of what the rerun captured.
+async fn disposed_as_it_compares(shows: Disposed) -> (DerivedHandle<u32>, bool, Arc<()>) {
+    let (n, x): (SourceHandle<u32>, SourceHandle<u32>) = (node!(1), node!(1, { disposed: shows }));
+    let (act, made, ended): (Act, Made, Arc<AtomicBool>) = Default::default();
+    let captured: Arc<Mutex<Arc<()>>> = Arc::default();
+    let (acts, makes, captures): (Act, Made, Arc<Mutex<Arc<()>>>) = (act.clone(), made.clone(), captured.clone());
+    let maker: DerivedHandle<()> = node!(|n| {
+        let _counted: Arc<()> = captures.lock().unwrap().clone();
+        let given: ActsAsCompared = ActsAsCompared { label: *n.get(), act: acts.clone(), _counted };
+        let child: DerivedHandle<u32> = node!(|x| *x.get() * 10 + given.label, { key: 1 });
+        *makes.lock().unwrap() = Some(child);
+    });
+    lithia::flush().await;
+    lithia::dispose(&x);
+    lithia::flush().await;
+    let counted: Arc<()> = Arc::default();
+    *captured.lock().unwrap() = counted.clone();
+    let ends: Arc<AtomicBool> = ended.clone();
+    *act.lock().unwrap() = Some(Box::new(move || {
+        let (done, is_done): (std::sync::mpsc::Sender<()>, std::sync::mpsc::Receiver<()>) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            lithia::dispose(&maker);
+            let _ = done.send(());
+        });
+        ends.store(is_done.recv_timeout(std::time::Duration::from_secs(5)).is_ok(), Ordering::SeqCst);
+    }));
+    n.set(2);
+    lithia::flush().await;
+    *captured.lock().unwrap() = Arc::default();
+    let child: DerivedHandle<u32> = made.lock().unwrap().take().expect("the body ran");
+    (child, ended.load(Ordering::SeqCst), counted)
+}
+
+/// A comparison of captures runs with no lock of lithia's held: what it waits for may dispose of the node's creator.
+#[lithia::test]
+async fn a_comparison_of_captures_may_wait_for_a_disposal() {
+    for shows in EVERY_DISPOSED {
+        let (_child, ended, _): (DerivedHandle<u32>, bool, Arc<()>) = disposed_as_it_compares(shows).await;
+        assert!(ended, "{shows:?}: the disposal waited for the comparison");
+    }
+}
+
+/// A refresh that meets a constant leaves nothing in it: neither the new body nor what that captured.
+#[lithia::test]
+async fn a_refresh_of_a_constant_installs_nothing() {
+    for shows in EVERY_DISPOSED {
+        let (child, _, counted): (DerivedHandle<u32>, bool, Arc<()>) = disposed_as_it_compares(shows).await;
+        until(|| Arc::strong_count(&counted) == 1).await;
+        assert_eq!((*child.get(), state_of(&child)), (11, State::Ready), "{shows:?}");
     }
 }
