@@ -1223,7 +1223,10 @@ work in the second only, the first is let go of at once. For that
 
 - a trial reads a node's work as it claims it, under the same lock, and work that arrives at a claimed node tells the
   trial so. It does not stop the trial as an increment does, or a loop that runs fast would stop every trial;
-- a trial that finds an edge of its walk gone, as a creator's run let go of what it made, walks again;
+- a trial that finds an edge of its walk gone, as a creator's run let go of what it made or a node ended, walks again;
+- a node a trial has claimed is brought in line with its count by that trial, once its claims are gone, as the engine
+  does. Whoever finds the node to be let go of in mid-walk would take away edges the walk has counted, and one that
+  settles a node the trial has just let go of would bring it back;
 - where work the trial saw at a node is over before the node has its one more emission, the loop may be at rest with
   nothing to end it, so the trial's roots are candidates again;
 - a node may end while a trial goes round, which no node let go of by a count could: its own count need not have changed,

@@ -990,8 +990,8 @@ MUTATIONS: list[SpecMutation] = [
         "MCLastLoopsInARow", "NoLeak",
     ),
     SpecMutation(
-        "L64", "A trial walks again where an edge it counted is gone", "Lifetimes.tla",
-        r"\E again \in {OneMore /\ \E n", r"\E again \in {FALSE /\ \E n",
+        "L64", "A trial whose walk counted a node that has ended since walks again", "Lifetimes.tla",
+        r"Cardinality({u \in W \cap supd : n \in OutE(u)})", r"Cardinality({u \in W : n \in OutE(u)})",
         "MCLastLoopFed", "EndsUnreached",
     ),
     SpecMutation(
@@ -1228,11 +1228,6 @@ MUTATIONS: list[SpecMutation] = [
         "L108", "The last value of a parent that can't change gives a reader at rest its last emission", "Lifetimes.tla",
         r"/\ oneMore' = oneMore \cup NewlyConstant \cup (IF last", r"/\ oneMore' = oneMore \cup (IF last",
         "MCLastScoped", "DueOnceNothingChangesIt",
-    ),
-    SpecMutation(
-        "L109", "A trial whose walk counted a node that has ended since walks again", "Lifetimes.tla",
-        r"Cardinality({u \in W \cap supd : n \in OutE(u)})", r"Cardinality({u \in W : n \in OutE(u)})",
-        "MCLastLoopFed", "EndsUnreached",
     ),
     # AsyncBlock: what replaces, starts and stops one block (spec 7.3 items 4 and 5, 7.4, 8).
     SpecMutation(
