@@ -1821,6 +1821,13 @@ MUTATIONS: list[Mutation] = [
         "        if run.map_or(!node.visible_state_of(written).is_ghost(), |run: &RunControl| node.is_current(run)) {\n",
         "        if run.map_or(!node.visible_state_of(written).is_ghost(), |run: &RunControl| node.is_current(run)) || true {\n",
         "edge", "a_block_replaced_while_its_value_is_compared_lands_nothing",
+        elsewhere=(
+            (
+                "crates/lithia/src/engine/run/emit.rs",
+                "visible.emitted_value_is_there(|| self.lands(node))?;",
+                "visible.emitted_value_is_there(|| true)?;",
+            ),
+        ),
     ),
     Mutation(
         "E16", "A write letting go of its copy of a comparator under the write lock, the last one where a refresh has "
@@ -2013,6 +2020,12 @@ MUTATIONS: list[Mutation] = [
         "            node.while_run_is_current(",
         "            node.while_run_is_current(",
         "loom", "a_disposed_node_or_output_awaits_no_load_its_body_hands_over_meanwhile",
+        more=(
+            (
+                "visible.await_emitted_load(load.clone(), owner, || write.lands(node.as_node()))",
+                "visible.await_emitted_load(load.clone(), owner, || true)",
+            ),
+        ),
     ),
     Mutation(
         "G3", "A load brought from outside without its node's write lock, so a node disposed meanwhile awaits "
@@ -2059,14 +2072,14 @@ MUTATIONS: list[Mutation] = [
         "loom", "a_write_to_the_own_value_of_a_block_that_ran_stands_as_its_run_starts",
     ),
     Mutation(
-        "G7", "A body's end taking the `Pending` of a load brought to an output meanwhile for its own (spec §3.7 rule 5)",
+        "G7", "A body's end dropping the node's own value that the code of a load hands over meanwhile (spec §3.7 rule 5)",
         "crates/lithia/src/engine/graph/visible_state.rs",
         "        let mut awaited: MutexGuard<'_, AwaitedLoadsSlot> = self.awaited.lock();\n"
         "        let owner: Option<LoadOwner> = awaited.as_deref().map(AwaitedLoads::owner_of_the_latest);\n",
         "        let owner: Option<LoadOwner> =\n"
         "            self.awaited.lock().as_deref().map(AwaitedLoads::owner_of_the_latest);\n"
         "        let mut awaited: MutexGuard<'_, AwaitedLoadsSlot> = self.awaited.lock();\n",
-        "loom", "a_run_that_ends_leaves_the_pending_of_an_output_loaded_meanwhile",
+        "loom", "a_run_that_ends_leaves_the_own_value_a_loads_code_hands_over_meanwhile",
     ),
     Mutation(
         "G8", "A load's task asking whether its load is under way, then waiting with it in another step, so "
@@ -2496,6 +2509,13 @@ MUTATIONS: list[Mutation] = [
         "            fail_by_parents(node.as_node(), sched, causes.clone(), work);\n"
         "            // A run in flight would publish over the failure: it is stopped first, so that what it emits lands before the\n",
         "loom", "an_output_emitted_as_a_parent_fails_its_node_tells_its_readers_it_failed",
+        elsewhere=(
+            (
+                "crates/lithia/src/engine/graph/node.rs",
+                "            && !self.visible_state().last_run_has_failed()\n",
+                "",
+            ),
+        ),
     ),
     Mutation(
         "G78", "An emit asking whether its run was stopped before it has the lock a failure of its output takes, so it lands "
@@ -2575,7 +2595,7 @@ MUTATIONS: list[Mutation] = [
         "load (spec §3.6)",
         "crates/lithia/src/engine/run/emit.rs",
         "            Some(load) if load.output == output => WrittenBy::CodeOfLoad(load),\n",
-        "            Some(load) if load.output == output && false => WrittenBy::CodeOfLoad(load),\n",
+        "            Some(load) if load.output == output => WrittenBy::Run(run),\n",
         "edge", "what_a_loads_own_code_emits_to_its_node_does_not_drop_it",
     ),
     Mutation(
@@ -2857,7 +2877,7 @@ MUTATIONS: list[Mutation] = [
         "crates/lithia/src/engine/protocol/propagate.rs",
         "            if runs.run_in_flight.is_some() || outlasting {\n",
         "            if runs.run_in_flight.is_some() || (false && outlasting) {\n",
-        "validation", "prevented",
+        "validation", "a_node_reflowed_while_its_parent_is_failed_reruns_once_it_recovers",
     ),
     Mutation(
         "P32", "A run start a parent's failure prevents leaving the node's last run though it took a reflow or a forced "

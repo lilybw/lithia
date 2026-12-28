@@ -1430,17 +1430,23 @@ async fn what_a_loads_own_code_emits_to_its_node_does_not_drop_it() {
     let a: SourceHandle<u32> = node!(1);
     let gate: Arc<Notify> = Arc::new(Notify::new());
     let opens: Arc<Notify> = gate.clone();
+    let ended: Arc<AtomicU32> = Arc::default();
+    let notes: Arc<AtomicU32> = ended.clone();
     let returned: DerivedHandle<u32> = node!(|a| {
-        let (n, gate): (u32, Arc<Notify>) = (*a.get(), gate.clone());
+        let (n, gate, held): (u32, Arc<Notify>, CountsDrop) = (*a.get(), gate.clone(), CountsDrop(notes.clone()));
         async move {
+            let _held: CountsDrop = held;
             emit { node: n };
             gate.notified().await;
             n + 5
         }
     });
-    until(|| (*returned.get(), shown(&returned)) == (1, State::Ready)).await; // an item, as the load goes on
+    lithia::flush().await; // the load's first poll
+    assert_eq!((*returned.get(), shown(&returned)), (1, State::Ready), "an item, as the load goes on");
     opens.notify_one();
-    until(|| *returned.get() == 6).await;
+    until(|| ended.load(Ordering::SeqCst) == 1).await; // to its end, or dropped
+    settled(&returned).await;
+    assert_eq!((*returned.get(), shown(&returned)), (6, State::Ready));
 
     // An output's, one that ends without a value, and one that hands its node another load.
     let page = node!((x: u32, y: u32, z: u32) {
@@ -1617,15 +1623,29 @@ async fn a_value_there_at_once_lands_with_the_items_beside_it() {
 #[lithia::test]
 async fn a_value_there_at_once_shows_no_pending() {
     let n: SourceHandle<u32> = node!(1);
-    let host = node!(|n| (a: u32) { emit { a: ready(*n.get()) } });
+    let shown_then: Seen<State> = Arc::default();
+    let made: Arc<OnceLock<DerivedHandle<u32>>> = Arc::default();
+    let node: DerivedHandle<u32> = node!(|n| {
+        let (n, made, seen): (u32, Arc<OnceLock<DerivedHandle<u32>>>, Seen<State>) =
+            (*n.get(), made.clone(), shown_then.clone());
+        // It looks at its node in its first poll, as the body has ended.
+        emit {
+            node: async move {
+                seen.lock().unwrap().extend(made.get().map(|node: &DerivedHandle<u32>| shown(node)));
+                n
+            },
+        }
+    });
+    settled(&node).await;
+    assert!(made.set(node.clone()).is_ok());
     let states: Seen<State> = Arc::default();
-    let _state: DerivedHandle<()> = node!(|host.a.node.state() as state| states.lock().unwrap().push(*state.get()));
-    settled(&n).await;
+    let _state: DerivedHandle<()> = node!(|node.node.state() as state| states.lock().unwrap().push(*state.get()));
     for value in 2..=4 {
         n.set(value);
-        settled(&n).await;
+        settled(&node).await;
     }
-    assert_eq!((*host.a.get(), &states.lock().unwrap()[..]), (4, &[State::Ready][..]));
+    assert_eq!((*node.get(), &states.lock().unwrap()[..]), (4, &[State::Ready][..]));
+    assert_eq!(*shown_then.lock().unwrap(), [State::Ready; 3]);
 }
 
 /// `flush` waits for the first poll of what a node awaits, never for its value (spec §3.6).
