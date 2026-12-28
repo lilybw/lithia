@@ -2568,7 +2568,7 @@ MUTATIONS: list[Mutation] = [
         "lib", "a_ghosts_living_output_supports_its_readers_while_it_is_held_itself",
     ),
     Mutation(
-        "G86", "A reflow of a host-node rerunning the readers of its outputs, which are nodes of their own (spec §7.6)",
+        "G87", "A reflow of a host-node rerunning the readers of its outputs, which are nodes of their own (spec §7.6)",
         "crates/lithia/src/engine/graph/node.rs",
         "        let parts: u8 = if self.named_outputs().is_some() { 0 } else { self.visible_state().stamps.parts() };\n",
         "        let parts: u8 = match self.named_outputs() {\n"
