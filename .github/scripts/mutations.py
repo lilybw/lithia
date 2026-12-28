@@ -39,6 +39,9 @@ ROOT: Path = Path(__file__).resolve().parents[2]
 LOOM: dict[str, str] = {"RUSTFLAGS": "--cfg lithia_loom", "LOOM_MAX_PREEMPTIONS": "3"}
 # What `--compiles` with no id takes a file's change against.
 DEVELOPMENT_BRANCH: str = "origin/research-and-development"
+# How long a mutation's build and test may take, in seconds: a loom model explores for minutes, any other test ends at once.
+LIMIT_LOOM: int = 3600
+LIMIT: int = 900
 NOT_FOUND: str = "STALE: the code to mutate is not found exactly once"
 
 
@@ -3411,9 +3414,10 @@ def run(mutation: Mutation, copy: Path, target: Path) -> str:
         if not found:
             return NOT_FOUND
         args: list[str] = ["cargo", "test", "--locked", *SUITES[mutation.suite], "--", mutation.test]
+        limit: int = LIMIT_LOOM if mutation.suite == "loom" else LIMIT
         try:
             proc: subprocess.CompletedProcess[str] = subprocess.run(
-                args, cwd=copy, env=environment(mutation, target), capture_output=True, text=True, timeout=3600
+                args, cwd=copy, env=environment(mutation, target), capture_output=True, text=True, timeout=limit
             )
         except subprocess.TimeoutExpired:
             return "caught (timed out)"
