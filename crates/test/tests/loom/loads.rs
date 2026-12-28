@@ -637,6 +637,35 @@ fn a_load_gives_the_own_value_as_the_next_run_starts() {
     });
 }
 
+/// The code of an output's load gives the node its own value as a parent fails the node: the value comes before the
+/// failure or not at all, and the load goes on for its output (spec §3.6, §9.2).
+#[test]
+fn a_load_gives_the_own_value_as_a_parent_fails_its_node() {
+    check(|| {
+        let scope: ModelScope = ModelScope::new();
+        let parent: SourceHandle<u32> = node!(1);
+        let host = scope.batch(|| {
+            node!(|parent| (a: u32) {
+                let _ = parent.get();
+                emit { a: async move {
+                    SuspendOnce(false).await;
+                    emit { node: 10 };
+                    7
+                } };
+            }, { resilience: NONE, init: 0 })
+        });
+        assert!(model::run_one() && model::run_one(), "the first run, and its load's first poll");
+        let gives: loom::thread::JoinHandle<()> = worker(1);
+        scope.batch(|| parent.load(async { 100 / std::hint::black_box(0u32) }));
+        let _: bool = model::run_one();
+        gives.join().unwrap();
+        while model::run_one() {}
+        scope.flush();
+        let states: [State; 2] = [*host.node.state().get(), *host.a.node.state().get()];
+        assert_eq!((states, *host.a.get()), ([State::Failed, State::Ready], 7));
+    });
+}
+
 /// The code of an output's load gives the node its own value as a write from outside drops that load: nothing of it lands
 /// after the write (spec §3.6, §3.7 rule 5).
 #[test]

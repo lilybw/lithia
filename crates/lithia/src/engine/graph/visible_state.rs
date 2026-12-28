@@ -41,6 +41,9 @@ pub(crate) mod phase {
     /// Beside `FAILED`, and cleared with it: an output failed as its host-node did, and lost nothing by it, so it recovers
     /// as that does (spec §9.2).
     pub(crate) const FAILED_BY_HOST: u32 = 128;
+    /// The node has failed since the last run of its body started, by that body or by its parents: the run is over, and
+    /// nothing emitted for it lands any more, whether or not the node recovers since (spec §3.6).
+    pub(crate) const LAST_RUN_FAILED: u32 = 256;
 }
 
 /// What a node shows its readers besides its value; every node has one, an output too.
@@ -120,7 +123,7 @@ impl VisibleState {
     /// succeeds (spec §3.4).
     #[inline]
     pub(crate) fn begin_run(&self) {
-        self.transition(phase::PENDING, phase::FAILED);
+        self.transition(phase::PENDING, phase::FAILED | phase::LAST_RUN_FAILED);
     }
 
     /// A run of the node's body starts: `Pending` until the body gives it a value or ends (spec §3.4, §8).
@@ -282,10 +285,18 @@ impl VisibleState {
         DroppedLoads::default()
     }
 
-    /// Lets go of the loads that runs of the body emitted for the node; its phase is the caller's to change.
-    pub(crate) fn drop_loads_of_the_body(&self) -> DroppedLoads {
+    /// The body of the node fails it, or its parents do, and its last run is over with that: first, so that no emit for the
+    /// run ends the failure. The loads that runs emitted for the node's own value, which go (spec §3.6, §9.2).
+    pub(crate) fn last_run_fails(&self) -> DroppedLoads {
+        self.transition(phase::LAST_RUN_FAILED, 0);
         let mut awaited: MutexGuard<'_, AwaitedLoadsSlot> = self.awaited.lock();
         if AwaitedLoads::are_of_the_body(&awaited) { self.let_go(&mut awaited) } else { DroppedLoads::default() }
+    }
+
+    /// Whether the node has failed since its last run started.
+    #[inline]
+    pub(crate) fn last_run_has_failed(&self) -> bool {
+        self.phase() & phase::LAST_RUN_FAILED != 0
     }
 
     /// An output's: its host-node failed with `failure`, and it with that, whatever landed before; the loads of the body it

@@ -285,11 +285,12 @@ impl dyn AnyNode {
     }
 
     /// Whether `run` is its current run, whose items land: neither superseded, nor a block a write or a keyed refresh
-    /// replaced, nor a ghost's (spec §7.3 item 4, §8, §10.5).
+    /// replaced, nor followed by a failure of the node, nor a ghost's (spec §7.3 item 4, §8, §9.2, §10.5).
     #[inline]
     pub(crate) fn is_current(&self, run: &RunControl) -> bool {
         !run.is_cancelled()
             && self.scheduling().current_run.load(Ordering::SeqCst) == run.id()
+            && !self.visible_state().last_run_has_failed()
             && !self.visible_state().is_ghost()
     }
 

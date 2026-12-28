@@ -1985,3 +1985,43 @@ async fn a_dropped_loads_code_writes_to_no_output() {
         assert_eq!((*host.a.get(), *host.b.get()), expected, "dropped {is_dropped}, hands over {hands_over}");
     }
 }
+
+/// What the code of an output's load emits elsewhere is an item of the run that handed it over, which a failure of the
+/// node ends, by its parents or by a panic: the load goes on for its output alone (spec §3.6, §9.2).
+#[lithia::test]
+async fn the_code_of_a_load_emits_elsewhere_no_more_once_its_node_has_failed() {
+    for (panics, recovers, hands_over) in
+        [(false, false, false), (false, false, true), (false, true, false), (true, false, false), (true, false, true)]
+    {
+        let (parent, opened): (SourceHandle<u32>, Arc<Notify>) = (node!(1), Arc::default());
+        let host = node!(|parent| (slow: u32, beside: u32) {
+            let (gate, hands_over): (Arc<Notify>, bool) = (opened.clone(), *hands_over);
+            emit { node: 5, beside: *parent.get(), slow: async move {
+                gate.notified().await;
+                if hands_over {
+                    emit { node: async { 50 }, beside: async { 60 } };
+                } else {
+                    emit { node: 50, beside: 60 };
+                }
+                70
+            } };
+            assert!(!*panics, "after its emits");
+        }, { resilience: NONE });
+        if !panics {
+            until(|| *host.node.state().get() == State::Ready).await;
+            parent.load(failing());
+        }
+        until(|| *host.node.state().get() == State::Failed).await;
+        if recovers {
+            parent.set(1);
+            until(|| *host.node.state().get() == State::Ready).await;
+        }
+        opened.notify_one();
+        until(|| *host.slow.get() == 70).await;
+        settled(&host).await;
+        let case: String = format!("panics {panics}, recovers {recovers}, hands over {hands_over}");
+        let state: State = if recovers { State::Ready } else { State::Failed };
+        assert_eq!((*host.node.state().get(), *host.node.get(), *host.beside.get()), (state, 5, 1), "{case}");
+        assert_eq!((shown(&host.slow), shown(&host.beside)), (State::Ready, State::Ready), "{case}");
+    }
+}

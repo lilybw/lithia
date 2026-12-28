@@ -809,9 +809,9 @@ MUTATIONS: list[Mutation] = [
         "P10", "A run's start clearing the error, so a node rerunning after a failure is `Pending` with none (spec §3.4)",
         "crates/lithia/src/engine/graph/visible_state.rs",
         "    pub(crate) fn begin_run(&self) {\n"
-        "        self.transition(phase::PENDING, phase::FAILED);\n",
+        "        self.transition(phase::PENDING, phase::FAILED | phase::LAST_RUN_FAILED);\n",
         "    pub(crate) fn begin_run(&self) {\n"
-        "        self.transition(phase::PENDING, phase::FAILED);\n"
+        "        self.transition(phase::PENDING, phase::FAILED | phase::LAST_RUN_FAILED);\n"
         "        self.succeed(0);\n",
         "edge", "the_error_is_kept_while_a_rerun_is_pending_and_cleared_by_its_success",
     ),
@@ -2044,10 +2044,10 @@ MUTATIONS: list[Mutation] = [
         "G53", "Parents that fail a node looking at what had failed before its loads are dropped, so one that fails "
         "between the two leaves its run a last run, and the node is restored without the value (spec §9.2)",
         "crates/lithia/src/engine/graph/fed_by_body.rs",
-        "        let of_the_body: DroppedLoads = self.visible_state().drop_loads_of_the_body();\n"
+        "        let of_the_body: DroppedLoads = self.visible_state().last_run_fails();\n"
         "        let given: bool = of_the_body.is_empty() && !self.visible_state().has_failed();",
         "        let failed: bool = self.visible_state().has_failed();\n"
-        "        let of_the_body: DroppedLoads = self.visible_state().drop_loads_of_the_body();\n"
+        "        let of_the_body: DroppedLoads = self.visible_state().last_run_fails();\n"
         "        let given: bool = of_the_body.is_empty() && !failed;",
         "loom", "a_load_of_the_own_value_that_fails_as_a_parent_fails_its_node_is_loaded_again_on_recovery",
     ),
@@ -2246,7 +2246,7 @@ MUTATIONS: list[Mutation] = [
     Mutation(
         "G25", "A body that panics leaving the loads handed over for its node's own value, which land though it failed (spec §9.1)",
         "crates/lithia/src/engine/graph/fed_by_body.rs",
-        "        dropped.append(self.visible_state().drop_loads_of_the_body());\n"
+        "        dropped.append(self.visible_state().last_run_fails());\n"
         "        self.visible_state().fail(failure);\n",
         "        self.visible_state().fail(failure);\n",
         "edge", "a_run_that_ends_without_the_own_value_drops_the_loads_of_the_runs_before",
@@ -2332,6 +2332,27 @@ MUTATIONS: list[Mutation] = [
         "            let joined: Stamp = if first { node.stabilize() } else { Stamp::NONE };\n",
         "            let joined: Stamp = Stamp::NONE;\n",
         "loom", "a_node_failed_by_a_parent_as_its_first_poll_suspends_tells_its_children",
+    ),
+    Mutation(
+        "G81", "A run that ended before a failure of its node taken for its current one still, so what the code of an "
+        "output's load emits elsewhere makes the failed node `Ready` (spec §3.6, §9.2)",
+        "crates/lithia/src/engine/graph/node.rs",
+        "            && !self.visible_state().last_run_has_failed()\n",
+        "",
+        "edge", "the_code_of_a_load_emits_elsewhere_no_more_once_its_node_has_failed",
+    ),
+    Mutation(
+        "G82", "A node's failure that ends its run only once it shows, so what the code of an output's load emits between "
+        "the two ends the failure (spec §3.6, §9.2)",
+        "crates/lithia/src/engine/graph/fed_by_body.rs",
+        "        let of_the_body: DroppedLoads = self.visible_state().last_run_fails();\n"
+        "        let given: bool = of_the_body.is_empty() && !self.visible_state().has_failed();\n"
+        "        dropped.append(of_the_body);\n"
+        "        self.visible_state().fail(failure.clone());\n",
+        "        let given: bool = !self.visible_state().holds_a_load() && !self.visible_state().has_failed();\n"
+        "        self.visible_state().fail(failure.clone());\n"
+        "        dropped.append(self.visible_state().last_run_fails());\n",
+        "loom", "a_load_gives_the_own_value_as_a_parent_fails_its_node",
     ),
     Mutation(
         "G32", "What a load's own code emits to the node it is for taken for a later write of the body, which drops the "

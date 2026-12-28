@@ -78,7 +78,7 @@ impl dyn AnyNode {
     /// The body panicked, or its runtime shut down: the node fails, and what a run handed over for its own value goes (spec
     /// §9.1).
     pub(crate) fn body_failed(&self, failure: Failure, dropped: &mut DroppedLoads) {
-        dropped.append(self.visible_state().drop_loads_of_the_body());
+        dropped.append(self.visible_state().last_run_fails());
         self.visible_state().fail(failure);
         dropped.append(self.outputs_follow_the_host().dropped);
     }
@@ -87,7 +87,7 @@ impl dyn AnyNode {
     /// with it have what its last run gave them: none awaited anything, and none had failed by itself (spec §9.2).
     pub(crate) fn parents_failed(&self, failure: &Arc<Failure>, dropped: &mut DroppedLoads) -> bool {
         // First, so that no load fails it after the look at whether it has.
-        let of_the_body: DroppedLoads = self.visible_state().drop_loads_of_the_body();
+        let of_the_body: DroppedLoads = self.visible_state().last_run_fails();
         let given: bool = of_the_body.is_empty() && !self.visible_state().has_failed();
         dropped.append(of_the_body);
         self.visible_state().fail(failure.clone());
