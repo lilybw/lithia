@@ -9,6 +9,8 @@ use std::sync::{Arc, Mutex};
 use lithia::{Accessor, Changes, DerivedHandle, Setter, SourceHandle, State, Unsettable, node};
 use tokio::sync::Notify;
 
+use crate::waits_for_first_polls::{Gate, Hold, gate};
+
 fn count(runs: &AtomicU32) -> u32 {
     runs.load(Ordering::SeqCst)
 }
@@ -380,7 +382,9 @@ async fn an_outputs_state_changes_at_its_first_emit_though_its_host_node_stays_r
         opened.notified().await;
         emit { len: 2 };
     });
-    lithia_test::until(|| *b.node.get() == 1).await;
+    // Not on the value, which shows from the emit on: the state shows once the poll has ended.
+    lithia_test::until(|| *b.node.state().get() == State::Ready).await;
+    assert_eq!(*b.node.get(), 1);
     let runs: Arc<AtomicU32> = Arc::default();
     let ready: DerivedHandle<bool> = node!(|b.len.node.state() as state| *state.get() == State::Ready);
     let _of_the_host: DerivedHandle<()> = node!(|b.node.state() as state| {
@@ -399,6 +403,29 @@ async fn an_outputs_state_changes_at_its_first_emit_though_its_host_node_stays_r
     lithia_test::until(|| *ready.get()).await;
     lithia::testing::settled(&b).await;
     assert_eq!(count(&runs), 1, "a reader of the host-node's state ran for a change of an output's");
+}
+
+/// A value shows from its emit on, and the state it changes once the emitting poll has ended: a reader of the state made
+/// between the two sees `Pending`, and reruns (spec §3.4, §7.6).
+#[lithia::test(tokio::test(flavor = "multi_thread", worker_threads = 4))]
+async fn an_emitted_value_shows_before_the_state_it_changes() {
+    let (held, first_poll): (Hold, Gate) = gate();
+    let b: SourceHandle<u32> = node!(async move {
+        emit { node: 1u32 };
+        held.hold();
+        std::future::pending::<()>().await;
+    });
+    lithia_test::until(|| *b.get() == 1).await;
+    assert_eq!(*b.node.state().get(), State::Pending);
+    let seen: Arc<Mutex<Vec<State>>> = Arc::default();
+    let _reader: DerivedHandle<()> = node!(|b.node.state() as state| seen.lock().unwrap().push(*state.get()));
+    lithia_test::until(|| *seen.lock().unwrap() == [State::Pending]).await;
+    first_poll.open();
+    lithia::flush().await;
+    assert_eq!(
+        (*b.node.state().get(), seen.lock().unwrap().as_slice()),
+        (State::Ready, [State::Pending, State::Ready].as_slice())
+    );
 }
 
 /// A write from outside ends the `Pending` of an output its feed has yet to emit, and its state's readers rerun.
