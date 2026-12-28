@@ -2,13 +2,13 @@
 # SPDX-FileCopyrightText: 2026 lithia Authors
 # SPDX-License-Identifier: MPL-2.0
 
-"""Runs cargo-mutants in place on a few files, as the weekly job does, and summarises what it found.
+"""Runs cargo-mutants in place on a few files, as `extended.yml` does, and summarises what it found.
 
   mutants.py FILE... [--re REGEX] [--list] [-- CARGO_TEST_ARGS...]
 
 In place means the warm `target/` is reused, so a handful of mutants takes minutes, not hours. The
 files are saved first and put back afterwards even if cargo-mutants is interrupted. Without test
-arguments it runs the tests the weekly job runs: `--skip compile_errors` over lithia,
+arguments it runs the tests `extended.yml` runs: `--skip compile_errors` over lithia,
 lithia-validation and lithia-test. Results stay in target/mutants.out. Each mutant's outcome is
 printed as it lands. On Linux every process it starts may map at most LITHIA_MUTANTS_MEMORY_GB
 (default 10) of memory, so a mutant that leaks without bound fails its tests instead of exhausting the

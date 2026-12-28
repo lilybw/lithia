@@ -41,7 +41,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from tlc import NAME, jar, read_counts, shallow  # noqa: E402  (tlc.py beside this script)
+from tlc import HEAP, NAME, jar, read_counts, shallow  # noqa: E402  (tlc.py beside this script)
 
 ROOT: Path = Path(__file__).resolve().parents[2]
 TLA: Path = ROOT / "docs/tla"
@@ -1324,8 +1324,8 @@ class Outcome:
 
 
 def heap_share(jobs: int) -> int:
-    """The percentage of memory each of `jobs` TLC processes may take: together three quarters."""
-    return max(10, 75 // jobs)
+    """The percentage of memory each of `jobs` TLC processes may take: together what one alone may."""
+    return max(10, HEAP // jobs)
 
 
 def check(m: SpecMutation, model: str, minutes: float | None, heap: int) -> Outcome:

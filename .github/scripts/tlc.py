@@ -19,6 +19,7 @@ tiers counts.tsv gives (quick, ci, extended); `--list` prints their names as JSO
 `--jobs N` runs N models at once, each on one worker with a fingerprint set an Nth of TLC's default.
 `--record-from` records the figures of every finished model in saved output of this script, such as
 the log of a CI job.
+`TLC_HEAP_PERCENT` is the share of memory Java's heap may take, 75 unless given.
 The full output of each run goes to `target/tlc/MODEL.log`; a failure also prints TLC's error and the
 start of its trace.
 """
@@ -45,6 +46,8 @@ ROOT: Path = Path(__file__).resolve().parents[2]
 MODELS: Path = ROOT / "docs/tla/models"
 COUNTS: Path = MODELS / "counts.tsv"
 LOGS: Path = ROOT / "target/tlc"
+# The heap in percent of memory: less where TLC shares the machine with a build.
+HEAP: int = int(os.environ.get("TLC_HEAP_PERCENT", "75"))
 TIERS: tuple[str, ...] = ("quick", "ci", "extended")
 # The release TLC runs from, as `docs/tla/tlc.sh` fetches it.
 JAR_URL: str = "https://github.com/tlaplus/tlaplus/releases/download/v1.8.0/tla2tools.jar"
@@ -139,7 +142,7 @@ def run(model: str, workers: str, minutes: int | None, models: Path = MODELS, fp
     # Java directly, as tlc.sh would start it: on Windows `bash` may be WSL's launcher, not Git's.
     states: tempfile.TemporaryDirectory[str] = tempfile.TemporaryDirectory(prefix="tlc-states-")
     command: list[str] = [
-        "java", "-XX:+UseParallelGC", "-XX:MaxRAMPercentage=75", "-DTLA-Library=..", "-cp", str(jar()),
+        "java", "-XX:+UseParallelGC", f"-XX:MaxRAMPercentage={HEAP}", "-DTLA-Library=..", "-cp", str(jar()),
         "tlc2.TLC", "-workers", workers, "-checkpoint", "0", "-metadir", states.name,
     ]
     command += ["-fpmem", fpmem] if fpmem else []
