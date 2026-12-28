@@ -2355,6 +2355,14 @@ MUTATIONS: list[Mutation] = [
         "loom", "a_load_gives_the_own_value_as_a_parent_fails_its_node",
     ),
     Mutation(
+        "G83", "An output that fails with its host-node keeping an earlier error than the node ends with, where two "
+        "failures of the node meet (spec §9.2)",
+        "crates/lithia/src/engine/graph/fed_by_body.rs",
+        "            if self.failure().as_ref().map(Arc::as_ptr) == failure.as_ref().map(Arc::as_ptr) {\n",
+        "            if self.failure().is_some() == failure.is_some() {\n",
+        "loom", "a_load_of_the_own_value_that_fails_as_a_parent_fails_its_node_is_loaded_again_on_recovery",
+    ),
+    Mutation(
         "G32", "What a load's own code emits to the node it is for taken for a later write of the body, which drops the "
         "load (spec §3.6)",
         "crates/lithia/src/engine/run/emit.rs",

@@ -259,20 +259,19 @@ fn a_load_that_fails_as_a_parent_fails_its_node_is_loaded_again_on_recovery() {
     });
 }
 
-/// As above, of a load for the node's own value.
+/// As above, of a load for the node's own value; an output that fails with the node has the error the node ends with.
 #[test]
 fn a_load_of_the_own_value_that_fails_as_a_parent_fails_its_node_is_loaded_again_on_recovery() {
     check(|| {
         let scope: ModelScope = ModelScope::new();
         let runs: std::sync::Arc<StdMutex<u32>> = std::sync::Arc::default();
-        let (parent, node): (SourceHandle<u32>, DerivedHandle<u32>) = scope.batch(|| {
-            let parent: SourceHandle<u32> = node!(1);
-            let node: DerivedHandle<u32> = node!(|parent| {
+        let parent: SourceHandle<u32> = node!(1);
+        let host = scope.batch(|| {
+            node!(|parent| (beside: u32 { resilience: NONE }) {
                 *runs.lock().unwrap() += 1;
                 let (parent, run): (u32, u32) = (*parent.get(), *runs.lock().unwrap());
                 emit { node: async move { later(parent).await / (run - 1) } };
-            }, { resilience: NONE });
-            (parent, node)
+            }, { resilience: NONE })
         });
         assert!(model::run_one() && model::run_one(), "the first run, and its load's first poll");
         let other: loom::thread::JoinHandle<()> = worker(1);
@@ -281,11 +280,15 @@ fn a_load_of_the_own_value_that_fails_as_a_parent_fails_its_node_is_loaded_again
         other.join().unwrap();
         while model::run_one() {}
         scope.flush();
-        assert_eq!(*node.node.state().get(), State::Failed);
+        assert_eq!([*host.node.state().get(), *host.beside.node.state().get()], [State::Failed; 2]);
+        let message = |error: &Option<std::sync::Arc<lithia::Failure>>| -> Option<String> {
+            error.as_ref().map(|failure: &std::sync::Arc<lithia::Failure>| failure.message.clone())
+        };
+        assert_eq!(message(&host.beside.node.error().get()), message(&host.node.error().get()));
         scope.batch(|| parent.set(1));
         while model::run_one() {}
         scope.flush();
-        assert_eq!((*node.node.state().get(), *node.get()), (State::Ready, 1));
+        assert_eq!((*host.node.state().get(), *host.node.get()), (State::Ready, 1));
     });
 }
 

@@ -124,8 +124,9 @@ impl dyn AnyNode {
                 followed.dropped.append(dropped);
                 followed.lost |= lost;
             }
-            // A load that lands and parents that fail share no lock: the last to change the state is followed.
-            if self.failure().is_some() == failure.is_some() {
+            // A load that lands and parents that fail share no lock: the last to change the state is followed, so an output
+            // has the error its host-node ends with.
+            if self.failure().as_ref().map(Arc::as_ptr) == failure.as_ref().map(Arc::as_ptr) {
                 return followed;
             }
         }

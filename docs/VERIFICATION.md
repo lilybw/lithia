@@ -259,15 +259,15 @@ shows only when its test is run.
   has released, an item whose block is replaced while it is compared, and an output's streams ending with their
   sender's lock released, and a write letting go of its comparator and its value with the write lock released; O1–O9, a node's own value as its output `node`, runs that emit nothing and an empty output
   list; O10, a wake under its sender's lock; V1–V3, the word cell's count and fences.
-- G1–G82 but G10, G29, G31 and G64, loads and the outputs they are for, lettered apart from the L of the lifetime specs:
+- G1–G83 but G10, G29, G31 and G64, loads and the outputs they are for, lettered apart from the L of the lifetime specs:
   - G1–G5, G11, G15, G19, G28 and G30, a load beside what drops it: a write, a disposal, a parent's failure, a
     shutdown or a later run, the wake its task is owed and the locks it is dropped and awaited under;
   - G7–G9, G34, G35 and G39, the `Pending` it leaves on its node, whose it is and who sees it;
   - G6, G13, G16, G17, G26, G27, G32, G70 and G74–G76, what a write, an emit and a run's end replace, as the block, its body,
     the load's own code or code outside brings it;
   - G12, G14 and G33, the load that waits behind another; G20 and G21, the writers a value lands with, which end a loop;
-  - G18, G22–G25, G53, G54, G58, G59 and G77–G82, failures: an output's own, a parent's, a body's panic, that of a run
-    already superseded, and an emit or a first poll beside the failure that stops its run;
+  - G18, G22–G25, G53, G54, G58, G59 and G77–G83, failures: an output's own, a parent's, a body's panic, that of a run
+    already superseded, an emit or a first poll beside the failure that stops its run, and two failures that meet;
   - G37, G38, G40, G41, G55–G57, G60–G63, G65–G67, G69, G71 and G72, the windows that wait for a load's first poll:
     which are held for it, what lets go of them as it is dropped or replaced, the readers and nodes that come and go
     meanwhile, and the windows of what its code writes;
