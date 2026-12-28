@@ -776,7 +776,7 @@ MUTATIONS: list[SpecMutation] = [
     ),
     SpecMutation(
         "L27", "A trial reads the counts again before letting go", "Lifetimes.tla",
-        r"\E D \in {{n \in W : cnt[n] # tr[t].rd[n]}} :", r"\E D \in {{}} :",
+        r"\E D \in {{n \in W : cnt[n] # tr[t].rd[n] \/ n \in closed}} :", r"\E D \in {{n \in W : n \in closed}} :",
         "MCTrialRise", "-",
         caught=False, reason="redundant: the first read follows the claim, so an increment after it finds the mark and leaves a flag, which stops the let-go",
     ),
@@ -945,7 +945,7 @@ MUTATIONS: list[SpecMutation] = [
     ),
     SpecMutation(
         "L55", "A trial lets go of no loop with a node at work", "Lifetimes.tla",
-        r'IF OneMore /\ L \cap stirred # {} THEN "keep" ELSE "go"', '"go"',
+        "{IF OneMore THEN ReachW(L \\cap stirred, L) ELSE {}}", "{{}}",
         "MCLastLoop", "WorkIsHeld",
     ),
     SpecMutation(
@@ -959,8 +959,8 @@ MUTATIONS: list[SpecMutation] = [
         "MCLastLoop", "WorkIsHeld",
     ),
     SpecMutation(
-        "L58", "A loop whose work ended as a trial gave it one more emission is tried again", "Lifetimes.tla",
-        r'AllAtRest(t) == tr[t].ph = "keep" /\ stirred \cap oneMore \cap tr[t].W = {}', "AllAtRest(t) == FALSE",
+        "L58", "A loop is tried again where work the trial saw is over before its node has one more emission", "Lifetimes.tla",
+        r"cand' = IF n \in stirred \ atwork THEN [cand EXCEPT ![t] = @ \cup tr[t].roots] ELSE cand", "cand' = cand",
         "MCLastLoop", "NoLeak",
     ),
     SpecMutation(
@@ -982,6 +982,16 @@ MUTATIONS: list[SpecMutation] = [
         "L62", "A cascade marks a node above one with one more emission", "Lifetimes.tla",
         r"u \notin supd \/ u \in oneMore THEN", r"u \notin supd THEN",
         "MCLastTriangle", "EndsUnreached",
+    ),
+    SpecMutation(
+        "L63", "A trial lets go of what no work in the loop reaches", "Lifetimes.tla",
+        r"ReachW(L \cap stirred, L)", r"(IF L \cap stirred = {} THEN {} ELSE L)",
+        "MCLastLoopsInARow", "NoLeak",
+    ),
+    SpecMutation(
+        "L64", "A trial keeps what a node that has ended since reached", "Lifetimes.tla",
+        r"cnt[n] # tr[t].rd[n] \/ n \in closed", r"cnt[n] # tr[t].rd[n]",
+        "MCLastLoopFed", "EndsUnreached",
     ),
     # AsyncBlock: what replaces, starts and stops one block (spec 7.3 items 4 and 5, 7.4, 8).
     SpecMutation(

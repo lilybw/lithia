@@ -1208,14 +1208,18 @@ it held over and had not taken over, is replaced instead, and is declined and fr
 Work starts only at a supported node then, by its state and not only by its count (`WorkOnlyWhereSupported`, which the
 models of the section above fail): a node at work keeps what reaches it, and a rise ends before its handle is used.
 
-A loop nothing outside reaches is a trial's to find. Where none of its nodes is at work the trial lets go of them, as
-ever. Where one is, it gives each of them one more emission, those at rest too: work goes round to them. The first to end
-opens the loop, and what is left falls by its counts or by an ordinary trial. For that
+A loop nothing outside reaches is a trial's to find. The trial lets go of its nodes, as ever, but for those at work and
+those their work can reach: each of these is given one more emission, at rest or not, since work goes round to it. The
+first to end opens the loop, and what is left falls by its counts or by an ordinary trial. Of two loops in a row, with
+work in the second only, the first is let go of at once. For that
 
 - a trial reads a node's work as it claims it, under the same lock, and work that arrives at a claimed node tells the
   trial so. It does not stop the trial as an increment does, or a loop that runs fast would stop every trial;
-- if the last work ends while the trial goes round, its nodes would all be at rest with one more emission and nothing to
-  end them, so the trial's roots are candidates again;
+- where work the trial saw at a node is over before the node has its one more emission, the loop may be at rest with
+  nothing to end it, so the trial's roots are candidates again;
+- a node may end while a trial goes round, which no node let go of by a count could: its own count need not have changed,
+  yet what it reaches no longer counts it. As the trial reads the counts again, it reads who has ended too, and keeps
+  what they reached;
 - a node with one more emission lags once a handle, or a supported node without one, reaches it. A cascade marks the node
   above it as it does above any lagging node, and every rise walks on through it. An increment of such a node is a rise,
   though its count is not zero, and a trial that carries out an increment lifts what it gave;
@@ -1240,12 +1244,13 @@ so it does not take that change: `b` reads and writes `x`, nothing holds either,
 | Model | Graph and load | States |
 | --- | --- | --: |
 | `MCLastChain` | A source, a node on it and a node on that, held at both ends: handles drop while any of them is at work, and a run is overtaken. | 8 215 |
-| `MCLastDiamond` | A source, two nodes on it and a node on both: one side's last value arrives while the other still runs. | 58 084 |
+| `MCLastDiamond` | A source, two nodes on it and a node on both: one side's last value arrives while the other still runs. | 73 501 |
 | `MCLastTriangle` | A source, a node on it and a node on both: the last one's run clones the source again after it was let go of, and writes it. | 121 328 |
-| `MCLastMaker` | A maker and two nodes it makes, one reading the other, the other a source outside: the maker ends, or runs again. | 47 421 |
+| `MCLastMaker` | A maker and two nodes it makes, one reading the other, the other a source outside: the maker ends, or runs again. | 47 373 |
 | `MCLastKeyed` | A maker and a keyed node it makes, both on a source: the maker ends before its run has taken the node over. | 128 543 |
-| `MCLastLoop` | A source and a body that reads and writes it, held at the source: the handle drops at work or at rest, and the body clones the source again. | 129 779 |
-| `MCLastLoopFed` | The same loop, whose body also reads a second source that nothing holds and may clone it: the loop is fed again from outside. | 66 550 |
+| `MCLastLoop` | A source and a body that reads and writes it, held at the source: the handle drops at work or at rest, and the body clones the source again. | 155 488 |
+| `MCLastLoopFed` | The same loop, whose body also reads a second source that nothing holds and may clone it: the loop is fed again from outside. | 80 913 |
+| `MCLastLoopsInARow` | Two loops, the second on the first, held at the first: the handle drops with work in either. | 83 349 |
 
 | Undone | Fails | Model | States, time |
 | --- | --- | --- | --- |
@@ -1268,9 +1273,11 @@ so it does not take that change: `b` reads and writes `x`, nothing holds either,
 | A trial that carries out an increment lifts the one more emission | `EndsUnreached` | `MCLastLoopFed` | 17 656, 31 s |
 | A trial lets go of no loop with a node at work | `WorkIsHeld` | `MCLastLoop` | 767, 6 s |
 | A trial reads a node's work as it claims it | `WorkIsHeld` | `MCLastLoop` | 767, 6 s |
-| A trial learns of work that arrives at a node it has claimed | `WorkIsHeld` | `MCLastLoop` | 8 612, 16 s |
-| A loop whose work ended as a trial gave it one more emission is tried again | `NoLeak` | `MCLastLoop` | 6 795, 14 s |
-| A loop's nodes at rest have one more emission too | `NotDueWhileFed` | `MCLastLoop` | 14 005, 21 s |
+| A trial learns of work that arrives at a node it has claimed | `WorkIsHeld` | `MCLastLoop` | 8 783, 22 s |
+| A loop is tried again where work the trial saw is over before its node has one more emission | `NoLeak` | `MCLastLoop` | 6 890, 18 s |
+| A loop's nodes at rest have one more emission too | `NotDueWhileFed` | `MCLastLoop` | 15 188, 29 s |
+| A trial lets go of what no work in the loop reaches | `NoLeak` | `MCLastLoopsInARow` | 9 119, 34 s |
+| A trial keeps what a node that has ended since reached | `EndsUnreached` | `MCLastLoopFed` | 50 152, 2 min |
 
 These models have no scoped node and no disposal. The loops leave out `MarksLift`, as `MCWorkLoop` does.
 
@@ -1374,7 +1381,7 @@ the small models whole and every larger one as `MODEL/D`: searched to depth D wi
 states each time. Most of these searches reach 5 to 40 thousand states in under a minute.
 
 The tables' rules are kept as code in [`.github/scripts/tla_mutations.py`](../../.github/scripts/tla_mutations.py)
-(S1–S100 but S9, whose yield is gone, and S56, which went into S42 with `MCPortsTold`, and L1–L62 but L24 and L25:
+(S1–S100 but S9, whose yield is gone, and S56, which went into S42 with `MCPortsTold`, and L1–L64 but L24 and L25:
 95 of the 118 models have at least one),
 which `extended.yml` runs against their own models; `tla_mutations.py --tier quick` runs each against
 the quick tier. On 2026-12-03 every one of the first 78 failed its own model by the property its row names, and the

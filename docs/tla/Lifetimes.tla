@@ -67,7 +67,7 @@ Total(h, n) == SumF(Thread, [t \in Thread |-> h[t][n]])
 \* With Counted: a thread's pending decrements and increments of one node's count.
 Zero == [dn |-> 0, up |-> 0]
 NoTodo == [n \in Node |-> Zero]
-NoTrial == [ph |-> "none", roots |-> {}, fr |-> {}, W |-> {}, L |-> {}, old |-> {},
+NoTrial == [ph |-> "none", roots |-> {}, fr |-> {}, W |-> {}, L |-> {}, K |-> {}, old |-> {},
             rd |-> [n \in Node |-> 0], inn |-> [n \in Node |-> 0]]
 
 VARIABLES
@@ -1079,14 +1079,17 @@ RECURSIVE ReachW(_, _)
 ReachW(S, W) == LET U == S \cup {m \in W : \E s \in S : m \in OutE(s)} IN IF U = S THEN S ELSE ReachW(U, W)
 
 \* After a fence the trial reads the counts again (the delta test): a node counted from outside the
-\* walk at its first read, or whose count changed since, is kept with what it reaches.
+\* walk at its first read, or whose count changed since, is kept with what it reaches. With OneMore so is one that has
+\* ended since: its own count need not have changed, and what it reaches no longer counts it, as the walk took it to.
 TrialDecide(t) ==
     /\ tr[t].ph = "walk" /\ tr[t].fr = {}
     /\ \E W \in {tr[t].W} :
        \E K0 \in {{n \in W : tr[t].rd[n] - tr[t].inn[n] > 0}} :
-       \E D \in {{n \in W : cnt[n] # tr[t].rd[n]}} :
+       \E D \in {{n \in W : cnt[n] # tr[t].rd[n] \/ n \in closed}} :
        \E L \in {W \ ReachW(K0 \cup D, W)} :
-          tr' = [tr EXCEPT ![t].ph = IF OneMore /\ L \cap stirred # {} THEN "keep" ELSE "go", ![t].L = L]
+       \* With OneMore, what work reaches inside is given one more emission; only the rest is let go of.
+       \E K \in {IF OneMore THEN ReachW(L \cap stirred, L) ELSE {}} :
+          tr' = [tr EXCEPT ![t].ph = "go", ![t].L = L \ K, ![t].K = K]
     /\ UNCHANGED <<made, live, hold, leased, ended, anchors, support, heldBy, gen, hover, reg, scoped,
                    bodies, creating, ghost, disposing, late, budget, rising, swept, cnt, supd, wa, wb, todo,
                    xing, cand, mark, fl, lend, onto, rs, inflt>>
@@ -1106,29 +1109,27 @@ TrialLetGo(t, n) ==
     /\ UNCHANGED <<made, live, hold, leased, ended, anchors, heldBy, gen, hover, reg, scoped, bodies,
                    creating, ghost, disposing, late, budget, rising, swept, wa, wb, todo, mark, lend, onto, rs, inflt>>
 
-\* With OneMore, where one of the nodes counted only inside the walk is at work, none is let go of: each is given one more
-\* emission, under its lock. The first of them to end opens the loop. A flag need not stop it: a rise that left one is not
-\* done until the trial has carried it out, which lifts what the trial gave.
+\* With OneMore, a node counted only inside the walk that work reaches there, one at rest too, is given one more emission,
+\* under its lock. The first of them to end opens the loop. A flag need not stop it: a rise that left one is not done until
+\* the trial has carried it out, which lifts what the trial gave. Work the trial saw at n that has left n before n had its
+\* one more emission ends nothing, and may have left the loop: the roots are candidates again.
 TrialKeeps(t, n) ==
-    /\ tr[t].ph = "keep" /\ n \in tr[t].L
+    /\ tr[t].ph = "go" /\ n \in tr[t].K
     /\ oneMore' = IF n \in supd THEN oneMore \cup {n} ELSE oneMore
     /\ emitted' = IF n \in oneMore THEN emitted ELSE [emitted EXCEPT ![n] = 0]
-    /\ stirred' = IF n \in atwork THEN stirred ELSE stirred \ {n}
-    /\ tr' = [tr EXCEPT ![t].L = @ \ {n}]
+    /\ cand' = IF n \in stirred \ atwork THEN [cand EXCEPT ![t] = @ \cup tr[t].roots] ELSE cand
+    /\ tr' = [tr EXCEPT ![t].K = @ \ {n}]
     /\ UNCHANGED <<made, live, hold, leased, ended, anchors, support, heldBy, gen, hover, reg, scoped, bodies, creating,
-                   ghost, disposing, late, budget, rising, swept, cnt, supd, wa, wb, todo, xing, cand, mark, fl, lend,
+                   ghost, disposing, late, budget, rising, swept, cnt, supd, wa, wb, todo, xing, mark, fl, lend,
                    onto, rs, inflt>>
-    /\ UNCHANGED <<atwork, arriving, unheard, overtaken, closed, struck, replaced, rvars>>
-\* None of them was at work when it was given that, nor since: the work the trial saw is over, and nothing would end them.
-AllAtRest(t) == tr[t].ph = "keep" /\ stirred \cap oneMore \cap tr[t].W = {}
+    /\ UNCHANGED <<atwork, arriving, unheard, overtaken, closed, struck, replaced, stirred, rvars>>
 
 \* Once its decrements are made, the trial clears its marks. If an increment left a flag, it carries
 \* the increments out: it brings every node it walked in line with its count, holding them until that
 \* is done, and only then lets the flags go, so the rises that left them are done after it. Its candidates
 \* are then candidates again: a let-go cut short may leave the loop holding itself up.
 TrialEnd(t) ==
-    /\ tr[t].ph \in {"go", "keep"} /\ tr[t].L = {} /\ todo[t] = NoTodo /\ xing[t] = {}
-    /\ cand' = IF AllAtRest(t) THEN [cand EXCEPT ![t] = @ \cup tr[t].roots] ELSE cand
+    /\ tr[t].ph = "go" /\ tr[t].L = {} /\ tr[t].K = {} /\ todo[t] = NoTodo /\ xing[t] = {}
     /\ mark' = [m \in Node |-> IF mark[m] = t THEN None ELSE mark[m]]
     /\ IF Flagged(tr[t].W) = {}
        THEN tr' = [u \in Thread |-> IF u = t THEN NoTrial ELSE [tr[u] EXCEPT !.old = @ \ {t}]]
@@ -1138,7 +1139,7 @@ TrialEnd(t) ==
             /\ xing' = [xing EXCEPT ![t] = {<<m, IF OneMore THEN 1 ELSE 0>> : m \in tr[t].W}]
     /\ UNCHANGED <<made, live, hold, leased, ended, anchors, support, heldBy, gen, hover, reg, scoped,
                    bodies, creating, ghost, disposing, late, budget, rising, swept, cnt, supd, wa, wb, todo,
-                   fl, lend, onto, rs, inflt>>
+                   cand, fl, lend, onto, rs, inflt>>
 
 TrialCarried(t) ==
     /\ tr[t].ph = "carry" /\ todo[t] = NoTodo /\ xing[t] = {}
