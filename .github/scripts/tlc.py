@@ -19,8 +19,8 @@ tiers counts.tsv gives (quick, ci, extended); `--list` prints their names as JSO
 `--jobs N` runs N models at once, each on one worker with a fingerprint set an Nth of TLC's default.
 `--record-from` records the figures of every finished model in saved output of this script, such as
 the log of a CI job.
-The full output of each run goes to `target/tlc/MODEL.log`; a failure also prints TLC's error and the
-start of its trace.
+The full output of each run goes to `target/tlc/MODEL.log`; a failure also prints TLC's error and its
+trace, as the first state and what each step changes.
 """
 
 from __future__ import annotations
@@ -52,6 +52,8 @@ NAME: re.Pattern[str] = re.compile(r"(MC\w+?)(?:/(\d+))?")
 ERRORS: re.Pattern[str] = re.compile(r"^Error:|is violated|Deadlock reached|Temporal properties were violated|^TLC threw")
 # TLC's own lines once it has explored every state the model (or its depth bound) allows.
 FINISHED: re.Pattern[str] = re.compile(r"^Model checking completed|depth of the complete state graph search is", re.MULTILINE)
+# How many lines of a violation's trace a failure prints: the first state, then what each step changes.
+TRACE: int = 600
 # How many of TLC's last lines a run that stopped early prints.
 TAIL: int = 40
 
@@ -140,7 +142,7 @@ def run(model: str, workers: str, minutes: int | None, models: Path = MODELS, fp
     states: tempfile.TemporaryDirectory[str] = tempfile.TemporaryDirectory(prefix="tlc-states-")
     command: list[str] = [
         "java", "-XX:+UseParallelGC", "-XX:MaxRAMPercentage=75", "-DTLA-Library=..", "-cp", str(jar()),
-        "tlc2.TLC", "-workers", workers, "-checkpoint", "0", "-metadir", states.name,
+        "tlc2.TLC", "-workers", workers, "-checkpoint", "0", "-difftrace", "-metadir", states.name,
     ]
     command += ["-fpmem", fpmem] if fpmem else []
     command.append(module)
@@ -220,7 +222,7 @@ def check(
     if errors:
         lines: list[str] = output.splitlines()
         first: int = next(i for i, line in enumerate(lines) if ERRORS.search(line))
-        return False, None, "\n".join([f"FAIL     {model}: {errors[0]} ({took}; log {log})", *lines[first : first + 150]])
+        return False, None, "\n".join([f"FAIL     {model}: {errors[0]} ({took}; log {log})", *lines[first : first + TRACE]])
     found: list[str] = [states[-1].replace(",", ""), depth[-1]] if states and depth else []
     figures: str = f"{int(found[0]):,}".replace(",", " ") + f" states, depth {found[1]}" if found else ""
     if bounded is not None:

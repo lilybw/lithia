@@ -1199,11 +1199,19 @@ With `OneMore`, which needs `AtWork`, settling a node reads its count and its wo
 
 The last emission is delivered first. Then the node ends: its body is dropped, and it lets go of what it reaches. It does
 not read its count again, which would say nothing in a loop, where it is never zero; instead a rise takes the one more
-emission from every node it reaches before its handle is the caller's, as it brings a lagging node in line. An emission of a run that a change overtook is delivered and is not the last one. A run
-that ends without a value ends the node too, and so does the limit, a step that may come at any moment before the last
-emission; time itself is left out. A source with a written value that is not delivered yet is at work, and ends once it is
-delivered. What a node made is, once it is gone, a node like any other, settled once; what its next run let go of, or what
-it held over and had not taken over, is replaced instead, and is declined and freed as today.
+emission from every node it reaches before its handle is the caller's, as it brings a lagging node in line. With it goes
+that the last emission is out, or the node would end at its next fall without one. An emission of a run that a change
+overtook is delivered and is not the last one. A run that ends without a value ends the node too, and so does the limit,
+a step that may come at any moment before the last emission; time itself is left out. A source with a written value that
+is not delivered yet is at work, and ends once it is delivered. What a node made is, once it is gone, a node like any other, settled once; what its next run let go of, or what
+it held over and had not taken over, is replaced instead, and is declined and freed as today. That holds for a creator
+disposed of in mid-run too, whichever of the run's end and the teardown comes first.
+
+A handle gives a node potential, but not one whose parents are all disposed of, or constants: nothing can change it any
+more. At rest it is a constant, and at work it has one more emission, which no rise lifts, though the handle holds it. It
+is no constant while a last value of a parent is on its way to it, before its own first run, or while a creator that can
+change holds it by key, as that may refresh it. As a node becomes a constant, or its run is cancelled, its children are
+looked at in turn. A parent whose handle was only dropped is not disposed of: the node that is held keeps it.
 
 Work starts only at a supported node then, by its state and not only by its count (`WorkOnlyWhereSupported`, which the
 models of the section above fail): a node at work keeps what reaches it, and a rise ends before its handle is used.
@@ -1215,6 +1223,7 @@ work in the second only, the first is let go of at once. For that
 
 - a trial reads a node's work as it claims it, under the same lock, and work that arrives at a claimed node tells the
   trial so. It does not stop the trial as an increment does, or a loop that runs fast would stop every trial;
+- a trial that finds an edge of its walk gone, as a creator's run let go of what it made, walks again;
 - where work the trial saw at a node is over before the node has its one more emission, the loop may be at rest with
   nothing to end it, so the trial's roots are candidates again;
 - a node may end while a trial goes round, which no node let go of by a count could: its own count need not have changed,
@@ -1232,7 +1241,14 @@ scoped node may not block what reads it as its last handle goes:
 
 - it blocks its readers as it is let go of, and a node below it blocks its own only as that one is let go of or ends, step
   by step. Blocking the whole chain at once would let go of a node at rest before the last emission above it arrives;
-- a value already written to a scoped source, or emitted by a scoped node, is given to each reader before that is blocked;
+- a value already written to a scoped source, or emitted by a scoped node, is given to each reader before that is blocked:
+  whoever delivers it holds the scoped node until the readers are told, so that nothing waits;
+- a reader is not blocked yet while another of its parents has something for it: one more emission, or a value on its way.
+  Nor is it while a parent that goes too, scoped or below a scoped node and without a handle, is still supported, as that
+  one has a last emission to give or waits for one itself. A diamond below a scoped source sees the last change on both
+  sides then. A parent that lives counts only for a value on its way to the reader itself: what it gives later, or has
+  not passed on yet, is not waited for;
+- a scoped node that has a handle again blocks nothing, though the rise that handle brought is not carried out yet;
 - a node that ends below a scoped one, or is one, blocks what reads it for good, or a parent that lives would keep that;
 - a node let go of below a scoped one declines what a parent that lives gives it, and such a parent does not lift its last
   emission. What that parent gives after the last emission is not taken either.
@@ -1265,7 +1281,9 @@ declines it under the lock. It declines at
 
 - a node that was disposed of;
 - a scoped node whose handles are gone, or a node let go of below one;
-- a node its creator's next run replaced, which no handle, reader or capture holds but the task.
+- a node its creator's next run replaced, which no handle, reader or capture holds. The task's own reference does not
+  count, nor does what holds a disposed node's child until its last value has come (`Want`): with either, an old child
+  runs once more on the change that replaces it (L104). What a reader or a capture holds runs, and is not cut in mid-run.
 
 It may not decline because nothing reaches the node, as the engine does now: a creator that ended leaves its nodes held
 by nothing until they are settled as nodes of their own, and a run declined in between is lost, though a parent that
@@ -1274,18 +1292,24 @@ seconds begins as the last run starts, or a run that waits for a worker would be
 A change that comes while a run is due overtakes nothing: that run reads it. No count shows this, as the same
 states are reached by other ways.
 
-Left out: a node that is both scoped and disposed of, and scoped nodes that make others or are keyed.
+Left out: a node that is both scoped and disposed of, scoped nodes that make others or are keyed, sub-nodes, a load that
+hangs until the limit stops it, and an async source that holds itself until its block ends, which is to the models a
+handle that drops then.
 
 | Property | Says |
 | --- | --- |
 | `AtMostOneMoreEmission` | A node nothing reaches any more emits once more at most. |
 | `OneEnds` | The emission or the limit ends a node, never both, and nothing of it comes after. |
 | `LastChangeSeen` | A node that ends on an emission has emitted the last change it took, and none is on its way to it; a change on its way is taken, unless the limit struck or the child was asked to go or disposed of. A value written to a source is delivered, disposed of or not. In a loop, not the change that comes round from the node itself; below a scoped node, not what a parent that lives gives after the last emission. |
-| `NotDueWhileFed` | At rest, no handle reaches a node with one more emission. |
-| `WorkIsHeld`, `WorkIsNotCutShort` | A node at work is alive and supported, and stays so until its run ends or it ends itself. |
-| `EndsUnreached` | Nothing ends that a handle in someone's hands reaches. |
+| `NothingComesOnceBlocked` | A node below a scoped one is let go of, or has its one more emission, only once no parent has anything left for it: no value on its way, no last emission, and none that goes too still waits for one. |
+| `DueOnceNothingChangesIt` | At rest, a node at work that nothing can change any more has one more emission, whatever holds it. |
+| `NotDueWhileFed` | At rest, no handle reaches a node with one more emission that something can still change. |
+| `WorkIsHeld`, `WorkIsNotCutShort` | A node at work is alive and supported, and stays so until its run ends or it ends itself; so does a replaced one that a reader or a capture holds. |
+| `CancelledRunStops` | At rest, no node that was asked to go is at work, but a replaced one something holds. |
+| `DisposalRerunsNobody` | Disposing of a node starts no work at another. |
+| `EndsUnreached` | Nothing ends that a handle in someone's hands reaches, unless nothing can change it any more. |
 | `LeftBehindIsOrdinary` | What a creator that is gone made is supported when a top-level node with its edges would be. |
-| `ReplacedIsLetGo`, `HeldOverIsReplaced` | What a creator replaced is not held by support, and what an ended one held over is replaced. |
+| `ReplacedIsLetGo`, `HeldOverIsReplaced` | What a creator replaced is not held by support, and what one that is gone made is replaced exactly if it held it over. |
 | `ScopedRunIsCancelled` | A scoped node with a body has no last emission. |
 | `GoneInTheEnd` | Once nothing is left but bodies' runs, support holds what a handle reaches and nothing else; `Progress` says a node with one more emission never stays so, whatever its body does. |
 | `DeclineOnlyWhereAsked` | A node declines a change or a due run only if it was disposed of or, with no handle on it, asked to go: scoped, let go of below a scoped one, or replaced. |
