@@ -1238,7 +1238,9 @@ scoped node may not block what reads it as its last handle goes:
   emission. What that parent gives after the last emission is not taken either.
 
 A rise that finds another thread's cascade in flight below it has to wait for that one, which has nothing to do with
-scoping: a node the cascade has not come to yet may be on its last emission, and end below a handle that is in use.
+scoping: a node the cascade has not come to yet may be on its last emission, and end below a handle that is in use (L72).
+The engine needs this with the rule: `behind` in `apply` (`support/counts.rs`) counts the children that are not supported,
+and has to count those marked `INFLIGHT` too. Without the rule a run in that gap is declined and owed, and comes later.
 
 With `OneMore` a disposal is one node's too: it stops at once, its descendants go by their own
 support, and nothing is lost that came before it. A value written to it is delivered, and it lets go of its children only
@@ -1247,6 +1249,15 @@ once each has had its last value; one that let go first would find the child at 
 What a node of a loop emits or writes last may come round to it as its next change. It is culled after its next emission,
 so it does not take that change: `b` reads and writes `x`, nothing holds either, and `b`'s last write to `x` does not run
 `b` again. `LastChangeSeen` leaves this one change out.
+
+All this holds whatever bodies do. The models above bound their steps by `Budget`, so that every behaviour ends;
+`MCLastForever` and `MCLastForeverBelow` do not (`WorkIsBounded`): there a body may go round its loop for ever, or hang.
+Nothing it does is fair. What is: each thread's operation goes on, what is under way arrives, a delivered last emission
+ends its node, and the limit strikes a node that stays on its last emission (`WhateverBodiesDo`). `UnreachedIsCulled` then
+says that the loop goes. A trial that work arriving at a claimed node could stop would be stopped again each time round,
+and lift the last emission it gave before the limit comes to it; no other property sees that.
+
+Left out: a node that is both scoped and disposed of, and scoped nodes that make others or are keyed.
 
 | Property | Says |
 | --- | --- |
@@ -1260,6 +1271,7 @@ so it does not take that change: `b` reads and writes `x`, nothing holds either,
 | `ReplacedIsLetGo`, `HeldOverIsReplaced` | What a creator replaced is not held by support, and what an ended one held over is replaced. |
 | `ScopedRunIsCancelled` | A scoped node with a body has no last emission. |
 | `GoneInTheEnd` | Once nothing is left but bodies' runs, support holds what a handle reaches and nothing else; `Progress` says a node with one more emission never stays so, whatever its body does. |
+| `UnreachedIsCulled` | Where bodies go on for ever or hang, support at last holds what a handle reaches and nothing else, for good. Checked under fairness (`WhateverBodiesDo`), as these behaviours don't end. |
 
 | Model | Graph and load | States |
 | --- | --- | --: |
@@ -1278,6 +1290,8 @@ so it does not take that change: `b` reads and writes `x`, nothing holds either,
 | `MCLastPriceBelow` | The same with a node between the scoped source and the one on both. | 31 712 |
 | `MCLastPriceLoop` | A scoped source, and a body that reads it in a loop with another source. | 362 763 |
 | `MCLastDisposed` | A source, a node on it and a node on both, the first two held: either of them is disposed of while any is at work. | 22 358 |
+| `MCLastForever` | The loop of `MCLastLoop`, whose body goes on for ever or hangs. | 12 842 |
+| `MCLastForeverBelow` | The same with a node below it, held at first, which that body gives changes for ever. | 171 012 |
 
 | Undone | Fails | Model | States, time |
 | --- | --- | --- | --- |
@@ -1318,6 +1332,8 @@ so it does not take that change: `b` reads and writes `x`, nothing holds either,
 | A node let go of below a scoped one declines what a parent that lives gives it | `WorkOnlyWhereSupported` | `MCLastPriceRates` | 5 037, 18 s |
 | A parent that lives does not lift the last emission of a node below a scoped one | `MarksLift` | `MCLastPriceRates` | 45 859, 3 min |
 | Scoping a node that has ended changes nothing | `GoneInTheEnd` | `MCLastPriceRates` | 25 005, 93 s |
+| The limit strikes a node whose body hangs | `UnreachedIsCulled` | `MCLastForever` | 10 366, 18 s |
+| Work that arrives at a claimed node does not stop the trial | `UnreachedIsCulled` | `MCLastForever` | 39 881, 65 s |
 
 The loops leave out `MarksLift`, as `MCWorkLoop` does.
 
@@ -1421,7 +1437,7 @@ the small models whole and every larger one as `MODEL/D`: searched to depth D wi
 states each time. Most of these searches reach 5 to 40 thousand states in under a minute.
 
 The tables' rules are kept as code in [`.github/scripts/tla_mutations.py`](../../.github/scripts/tla_mutations.py)
-(S1–S100 but S9, whose yield is gone, and S56, which went into S42 with `MCPortsTold`, and L1–L77 but L24 and L25:
+(S1–S100 but S9, whose yield is gone, and S56, which went into S42 with `MCPortsTold`, and L1–L79 but L24 and L25:
 95 of the 118 models have at least one),
 which `extended.yml` runs against their own models; `tla_mutations.py --tier quick` runs each against
 the quick tier. On 2026-12-03 every one of the first 78 failed its own model by the property its row names, and the

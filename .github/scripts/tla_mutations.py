@@ -1058,6 +1058,21 @@ MUTATIONS: list[SpecMutation] = [
         r"/\ Outside(t) /\ n \notin closed", r"/\ Outside(t)",
         "MCLastPriceRates", "GoneInTheEnd",
     ),
+    SpecMutation(
+        "L78", "The limit strikes a node whose body hangs", "Lifetimes.tla",
+        r"/\ n \in oneMore \cap atwork \cap Body /\ emitted[n] = 0", r"/\ FALSE /\ emitted[n] = 0",
+        "MCLastForever", "UnreachedIsCulled",
+    ),
+    SpecMutation(
+        "L79", "Work that arrives at a claimed node does not stop the trial", "Lifetimes.tla",
+        "    /\\ IF Declines(a[2]) THEN UNCHANGED <<atwork, ovars>> ELSE TakesChange(a[2])\n    /\\ LifetimesStay",
+        "    /\\ IF Declines(a[2]) THEN UNCHANGED <<atwork, ovars>> ELSE TakesChange(a[2])\n"
+        "    /\\ fl' = IF mark[a[2]] # None THEN [fl EXCEPT ![mark[a[2]]] = @ \\cup {a[2]}] ELSE fl\n"
+        "    /\\ UNCHANGED <<made, live, hold, leased, ended, anchors, support, heldBy, gen, hover, reg, scoped, bodies,\n"
+        "                   creating, ghost, disposing, late, budget, rising, swept, cnt, supd, wa, wb, todo, xing, cand, tr,\n"
+        "                   mark, lend, onto, rs, inflt, rvars>>",
+        "MCLastForever", "UnreachedIsCulled",
+    ),
     # AsyncBlock: what replaces, starts and stops one block (spec 7.3 items 4 and 5, 7.4, 8).
     SpecMutation(
         "A1", "A refresh moves the run id with the block it brings", "AsyncBlock.tla",

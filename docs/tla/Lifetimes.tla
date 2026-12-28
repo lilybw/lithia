@@ -1202,7 +1202,10 @@ RunTaskEnd(t) ==
 (* each child under that child's own lock. Bodies emit, write and end when they please, so none of it is one *)
 (* of lithia's own steps but a delivery under way.                                                          *)
 
-StepOfWork(t) == Outside(t) /\ UNCHANGED <<made, live, hold, leased, ended, anchors, support, heldBy, gen, hover, reg,
+\* Budget bounds bodies' steps as it does every outside action. A model of bodies that go on for ever overrides this by
+\* FALSE: Budget then bounds the rest.
+WorkIsBounded == TRUE
+StepOfWork(t) == (IF WorkIsBounded THEN Outside(t) ELSE Idle(t) /\ UNCHANGED budget) /\ UNCHANGED <<made, live, hold, leased, ended, anchors, support, heldBy, gen, hover, reg,
                                           scoped, bodies, creating, ghost, disposing, late, rising, swept, cvars, rvars>>
 
 \* What the lifetimes' variables keep in a step of work.
@@ -1429,16 +1432,17 @@ SweptNext ==
     \/ \E t \in Thread : LeaseEnd(t)
 
 \* The steps that settle a node, which also take the run it owes.
-Settling ==
-    \E t \in Thread : \/ \E x \in xing[t] : CSync(t, x) /\ WorkSettled(x[1], x[2])
-                      \/ \E n \in Node : RiseHelp(t, n) /\ WorkSettled(n, 1)
+SettlingBy(t) == \/ \E x \in xing[t] : CSync(t, x) /\ WorkSettled(x[1], x[2])
+                 \/ \E n \in Node : RiseHelp(t, n) /\ WorkSettled(n, 1)
+Settling == \E t \in Thread : SettlingBy(t)
 
+CountedInternalBy(t) ==
+    \/ CCreateHold(t) \/ CCreateRegister(t) \/ CCreateOrphan(t) \/ CDisposeTear(t) \/ CRiseEnd(t)
+    \/ CLeaseDone(t)
+    \/ TrialStart(t) \/ TrialDecide(t) \/ TrialEnd(t) \/ TrialCarried(t)
+    \/ \E n \in Node : CFree(t, n) \/ CDec(t, n) \/ CInc(t, n) \/ TrialClaim(t, n) \/ TrialLetGo(t, n)
 CountedInternal ==
-    \/ \E t \in Thread :
-          \/ CCreateHold(t) \/ CCreateRegister(t) \/ CCreateOrphan(t) \/ CDisposeTear(t) \/ CRiseEnd(t)
-          \/ CLeaseDone(t)
-          \/ TrialStart(t) \/ TrialDecide(t) \/ TrialEnd(t) \/ TrialCarried(t)
-          \/ \E n \in Node : CFree(t, n) \/ CDec(t, n) \/ CInc(t, n) \/ TrialClaim(t, n) \/ TrialLetGo(t, n)
+    \/ \E t \in Thread : CountedInternalBy(t)
     \/ \E w \in Node : BodyDrop(w) /\ UNCHANGED cvars
     \/ \E m \in Node : CLift(m)
 
@@ -1481,6 +1485,22 @@ Next ==
 Spec == Init /\ [][Next]_vars /\ WF_vars(Internal)
 \* The same steps without fairness: the models check Terminates through Progress and Acyclic under it.
 Unfair == Init /\ [][Next]_vars
+
+\* With OneMore and WorkIsBounded FALSE: bodies go on as they please, or hang, and none of it is fair. What lithia does is,
+\* step by step, so that a body's work can't pass for progress: each thread's operation goes on, what is under way
+\* arrives, and the limit strikes a node that stays on its last emission.
+ThreadGoesOn(t) == \/ CountedInternalBy(t) /\ UNCHANGED rvars /\ WorkFollows
+                   \/ SettlingBy(t) /\ UNCHANGED running
+                   \/ \E n \in Node : TrialKeeps(t, n)
+SourceGoesOn(n) == \/ SourceDelivers(n) \/ (n \notin Body /\ WorkEnds(n))
+                   \/ \E t \in Thread : n \notin Body /\ EndsWithItsWork(t, n)
+WhateverBodiesDo ==
+    /\ Unfair
+    /\ \A t \in Thread : WF_vars(ThreadGoesOn(t))
+    /\ \A c \in Node : \A p \in Parents[c] : WF_vars(WorkArrives(<<p, c>>))
+    /\ \A n \in Node : /\ WF_vars(SourceGoesOn(n))
+                       /\ WF_vars(\E t \in Thread : EndsByEmission(t, n))
+                       /\ WF_vars(\E t \in Thread : LimitStrikes(t, n))
 
 -----------------------------------------------------------------------------
 (* Properties. *)
@@ -1620,6 +1640,9 @@ LeftBehindIsOrdinary ==
 \* Whatever bodies do, what has no potential to change is let go of: once nothing is left but bodies' runs, support holds
 \* what a handle reaches and nothing else. Progress says a node on its last chance never stays there.
 GoneInTheEnd == Quiescent /\ oneMore = {} => supd \subseteq FedFromOutside
+
+\* The same where bodies go on for ever (WhateverBodiesDo): at last support holds what a handle reaches and nothing else.
+UnreachedIsCulled == <>[](supd \subseteq FedFromOutside)
 
 \* Terminates without fairness. Every state is quiescent or lithia has a step left, and no behaviour
 \* changes the state forever (no cycle): a fair behaviour then ends, and ends quiescent.
