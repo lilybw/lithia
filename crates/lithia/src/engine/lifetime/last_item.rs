@@ -108,8 +108,8 @@ pub(crate) fn is_kept_here(id: NodeId) -> bool {
     kept_here(|lost: &LostParents| lost.kept(id).is_some())
 }
 
-/// Has the new node locked as `sched`, linked to the disposed `parents`, run on the last values of theirs that the run
-/// which makes it runs on: what a run makes is part of its result (spec §10.5).
+/// Has the node locked as `sched`, which the run here makes or refreshes, run on the last values of its disposed
+/// `parents` that this run runs on: what a run makes is part of its result (spec §10.5).
 pub(crate) fn take_along(sched: &mut SchedulingState, parents: &[NodeId]) {
     if parents.is_empty() {
         return;
@@ -117,7 +117,18 @@ pub(crate) fn take_along(sched: &mut SchedulingState, parents: &[NodeId]) {
     let kept: LastItems = kept_here(|lost: &LostParents| {
         parents.iter().filter_map(|id: &NodeId| lost.kept(*id).cloned()).collect::<LastItems>()
     });
-    sched.body_run_state().lost_parents.get_or_insert_default().last_items.extend(kept);
+    if kept.is_empty() {
+        return;
+    }
+    let runs: &mut RunSchedule = sched.body_run_state();
+    // A refreshed node has yet to run on them again, and may keep them itself.
+    runs.ran_at = Stamp::NONE;
+    let lost: &mut LostParents = runs.lost_parents.get_or_insert_default();
+    let is_new = |(item, _): &(Arc<LastItem>, Stamp)| -> bool {
+        !lost.last_items.iter().any(|(kept, _): &(Arc<LastItem>, Stamp)| Arc::ptr_eq(kept, item))
+    };
+    let new: LastItems = kept.into_iter().filter(is_new).collect();
+    lost.last_items.extend(new);
 }
 
 /// What `of` finds in what the node whose run or load runs here keeps, if one does.

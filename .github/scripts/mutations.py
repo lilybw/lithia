@@ -618,6 +618,13 @@ MUTATIONS: list[Mutation] = [
         "edge", "a_comparison_of_captures_may_wait_for_a_disposal",
     ),
     Mutation(
+        "D25", "A keyed node that the last run on a disposed node refreshes failing, not run on the last item (spec §10.5)",
+        "crates/lithia/src/engine/protocol/reclaim.rs",
+        "    last_item::take_along(&mut node.as_node().scheduling().lock(), &disposed);\n",
+        "    let _ = &disposed;\n",
+        "edge", "a_keyed_child_refreshed_by_the_last_run_runs_on_the_last_item_again",
+    ),
+    Mutation(
         "Q1", "No comparator by default for a value type with `PartialEq`", "crates/lithia/src/expand/options.rs",
         "        Some(Equals::plain(|old: &K, new: &K| -> bool { old == new }))\n",
         "        None\n",
