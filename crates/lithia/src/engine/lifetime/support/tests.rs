@@ -8,7 +8,6 @@ use std::sync::atomic::Ordering;
 use crate::access::sub_nodes::SubNode;
 use crate::api::handle::SourceHandle;
 use crate::api::options::{Options, Policies};
-use crate::api::site::SupportHeldCounter;
 use crate::engine::fixtures::SITE;
 use crate::engine::graph::ids::NodeId;
 use crate::engine::graph::lifetime::OutputLifetime;
