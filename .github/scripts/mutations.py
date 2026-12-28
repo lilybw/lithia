@@ -2194,6 +2194,32 @@ MUTATIONS: list[Mutation] = [
         "edge", "a_dropped_loads_code_writes_to_no_output",
     ),
     Mutation(
+        "G71", "A starting run leaving what waits for the last run's loads alone to them, so a node below misses what "
+        "it serves of the same window (spec §7.2)",
+        "crates/lithia/src/engine/protocol/lifecycle.rs",
+        "                .filter(|_: &&mut FirstPollsDue| !served.is_empty())\n",
+        "                .filter(|_: &&mut FirstPollsDue| false)\n",
+        "edge", "a_run_takes_over_what_waits_for_the_first_poll_of_an_earlier_run_s_load",
+    ),
+    Mutation(
+        "G72", "A first poll's end releasing a window that is open again apart from its entry, so the node's children "
+        "are lost to the release to come (spec §7.2)",
+        "crates/lithia/src/engine/protocol/first_poll.rs",
+        "        released += usize::from(release_or_fold(&mut runs.entries, node, &record, since, work));\n",
+        "        work.release(Release::unaddressed(node, &record, since));\n        released += 1;\n",
+        "edge", "a_first_poll_that_ends_as_its_node_waits_again_leaves_the_release_to_the_run_to_come",
+    ),
+    Mutation(
+        "G73", "A load's task holding its node uncounted as it lands, so `settled` returns while it still does "
+        "(spec §10.1)",
+        "crates/lithia/src/engine/run/load.rs",
+        "        let node: Option<RunTaskReference> = RunTaskReference::upgrade(&self.node);\n"
+        "        let Some(node) = node.as_deref().filter(|node: &&NodeRef| self.write().lands(node.as_node())) else {\n",
+        "        let node: Option<NodeRef> = self.node.upgrade();\n"
+        "        let Some(node) = node.as_ref().filter(|node: &&NodeRef| self.write().lands(node.as_node())) else {\n",
+        "edge", "settled_waits_until_a_load_s_task_has_let_go_of_its_node",
+    ),
+    Mutation(
         "G74", "A write of a node's own value dropping what a block that never started handed to its outputs, which stay "
         "`Pending` for good (spec §3.6, §3.7 rule 4)",
         "crates/lithia/src/engine/graph/landing.rs",

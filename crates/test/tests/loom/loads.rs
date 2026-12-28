@@ -932,10 +932,9 @@ fn a_run_declined_while_a_write_waits_for_a_first_poll_leaves_nothing_open() {
         drop((p, a)); // only the reader holds the node now, and it is not kept yet
         third.batch(|| n.set(4));
         let works: loom::thread::JoinHandle<()> = worker(1);
-        run_until(|| other.settled() && third.settled());
         works.join().unwrap();
         while model::run_one() {}
-        assert!(scope.settled(), "nothing is left to wait for");
+        assert!(other.settled() && third.settled() && scope.settled(), "nothing is left to wait for");
         assert_eq!(*runs.lock().unwrap(), [11, 33], "nothing reaches the node");
         let kept: StateReader = scope.batch(|| state.clone());
         scope.settle(&kept);
