@@ -27,21 +27,19 @@ use super::target::{SubGraphTarget, unit_tail};
 use super::{EmitTargets, LoweredEmits, lower_emits, typed_future};
 use crate::captures::{CaptureClass, RewriteSelf};
 
-/// A source node fed by an async block, keyed or not, a host-node where it has `outputs`; `holds` is the type a typed
-/// field gives a body that emits its node's own value itself (spec §3.6, §3.7, §8).
-#[allow(clippy::too_many_arguments)]
+/// A source node fed by an async block, keyed or not, a host-node where it has `outputs` (spec §3.6, §3.7, §8).
 pub(super) fn expand_async_source(
     block: &ExprAsync,
     site: &TokenStream,
-    init: &TokenStream,
+    resolved: &ResolvedOptions,
     chains: &OptionChains,
-    key: Option<&KeyArg>,
     outputs: Option<&[OutputSpec]>,
-    holds: Option<&Expr>,
     target: &SubGraphTarget,
-    field: Option<&TokenStream>,
 ) -> syn::Result<TokenStream> {
     let lithia: TokenStream = crate::krate::lithia();
+    // The type a typed field gives a body that emits its node's own value itself (spec §3.7).
+    let holds: Option<&Expr> = resolved.holds.as_ref();
+    let init: TokenStream = resolved.init_or_default();
     let options: &TokenStream = &chains.creation;
     refuse_yield(|scan: &mut YieldScan| scan.visit_block(&block.block))?;
     let moved: bool = block.capture.is_some();
@@ -107,7 +105,7 @@ pub(super) fn expand_async_source(
     // A plain block's future alone says the type of its value.
     let own: Option<TokenStream> = (emits.any || outputs.is_some()).then(|| own_token(None, holds));
     let marks: TokenStream = awaits_tokens(emits.awaits);
-    let made: TokenStream = match field {
+    let made: TokenStream = match resolved.field() {
         Some(implicit) => {
             quote!(#lithia::__private::field_value(&__LITHIA_SITE, __lithia_captured, #init, #runs, #implicit))
         }
@@ -130,7 +128,7 @@ pub(super) fn expand_async_source(
     };
     let creation: Creation<'_> =
         Creation { site, dependencies: TokenStream::new(), detectors: probed, source: true, outputs, create };
-    Ok(creation.expand(key, chains, target))
+    Ok(creation.expand(resolved.key.as_ref(), chains, target))
 }
 
 /// A source node of a value, a function or a future, keyed or not: a bare name may be a function to call, any other

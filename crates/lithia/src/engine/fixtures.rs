@@ -7,9 +7,11 @@ use crate::NodeValue;
 use crate::api::handle::{DerivedHandle, NodeHandle, SourceHandle};
 use crate::api::options::{Options, Policies};
 use crate::api::site::SupportHeldCounter;
+use crate::engine::graph::parts::chroma;
 use crate::expand::awaited::{AllThere, ReturnsValue};
 use crate::expand::capture::Captured;
 use crate::expand::create::node_handle_of;
+use crate::expand::derived_body::DerivedBody;
 use crate::expand::options::no_implicit;
 use crate::expand::outputs::{OutputDecl, OutputIndex};
 use crate::expand::source_block::BlockInTheCall;
@@ -46,7 +48,7 @@ pub(crate) fn source_holding<K: NodeValue>(value: K, options: Options<K>) -> Sou
 /// A source host-node with the output `output`, whose block emits nothing: `value` and what `output` starts with are
 /// where it starts.
 pub(crate) fn source_host<K: NodeValue>(value: K, output: OutputDecl) -> SourceHandle<K> {
-    let block = BlockInTheCall(AllThere, || None);
+    let block: BlockInTheCall<AllThere, fn() -> Option<K>> = BlockInTheCall(AllThere, || None);
     let options: Options<K> = Options::new(Policies::new());
     crate::expand::create::source(&SITE, &Captured::default(), Some(value), block, options, no_implicit, [output])
 }
@@ -57,7 +59,7 @@ pub(crate) fn derived_running(
     body: impl Fn() -> u32 + Send + Sync + 'static,
     options: Options<u32>,
 ) -> DerivedHandle<u32> {
-    let body = ReturnsValue.__lithia_body(body, OutputIndex::node());
+    let body: DerivedBody<u32, chroma::Sync> = ReturnsValue.__lithia_body(body, OutputIndex::node());
     crate::expand::create::derived(&SITE, inputs, &Captured::default(), 0, body, options, no_implicit, ())
 }
 

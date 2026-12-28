@@ -74,10 +74,13 @@ fn without_ids(text: &str) -> String {
 
 /// `text` without the numbers that follow each `mark`, such as the line and the column of a node's site.
 fn without_numbers_after(text: &str, mark: &str) -> String {
-    let is_number = |each: char| -> bool { each.is_ascii_digit() || each == ':' };
+    fn is_number(each: char) -> bool {
+        each.is_ascii_digit() || each == ':'
+    }
     let pieces: Vec<&str> = text.split(mark).collect();
     let first: &str = pieces.first().copied().unwrap_or_default();
-    let rest = pieces.iter().skip(1).map(|piece: &&str| format!("{mark}{}", piece.trim_start_matches(is_number)));
+    let rest: Vec<String> =
+        pieces.iter().skip(1).map(|piece: &&str| format!("{mark}{}", piece.trim_start_matches(is_number))).collect();
     std::iter::once(first.to_string()).chain(rest).collect()
 }
 

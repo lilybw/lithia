@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 lithia Authors
 // SPDX-License-Identifier: MPL-2.0
 
-//! Host-nodes: lowering `emit`, declaring outputs, their sub-graphs and nodes of fields (spec §3.7).
+//! Host-nodes: lowering `emit`, declaring outputs, and their sub-graphs (spec §3.7).
 
 use std::collections::HashSet;
 use std::iter;

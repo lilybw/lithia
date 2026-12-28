@@ -224,6 +224,15 @@ fn name_and_path(value: &Expr) -> Option<Naming> {
 }
 
 impl ResolvedOptions {
+    /// Without `init`, `K::default()`, or a compile error naming `init` where `K` has none (spec §4.4).
+    pub(super) fn init_or_default(&self) -> TokenStream {
+        let lithia: TokenStream = crate::krate::lithia();
+        match &self.init {
+            Some(init) => quote!(#init),
+            None => quote!(<_ as #lithia::__private::InitDefault>::__lithia_init()),
+        }
+    }
+
     /// For a field's value, the comparator picked by its type, the one option it has.
     pub(super) fn field(&self) -> Option<&TokenStream> {
         self.field.then_some(&self.implicit)

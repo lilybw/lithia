@@ -9,7 +9,7 @@ use std::marker::PhantomData;
 use std::sync::Arc;
 
 use crate::NodeValue;
-use crate::engine::graph::node::{BodyCode, BoxFut};
+use crate::engine::graph::node::{AsyncFn, BodyCode, BoxFut};
 use crate::engine::graph::parts::chroma;
 use crate::expand::awaited::{ReturnsAwaited, ReturnsValue, hand_returned};
 use crate::expand::emitting::{EndsWithItem, LastItem, ReturnedValueTarget, giving_last_item};
@@ -45,8 +45,8 @@ impl<K: NodeValue> DerivedBody<K, chroma::Async> {
         F: Future + Send + 'static,
         E: LastItem<F::Output, K>,
     {
-        let future = move || -> BoxFut<Option<K>> { Box::pin(giving_last_item(body(), end)) };
-        DerivedBody { code: BodyCode::Async { future: Arc::new(future), emits }, chroma: PhantomData }
+        let future: AsyncFn<K> = Arc::new(move || -> BoxFut<Option<K>> { Box::pin(giving_last_item(body(), end)) });
+        DerivedBody { code: BodyCode::Async { future, emits }, chroma: PhantomData }
     }
 }
 
@@ -130,11 +130,14 @@ impl ReturnsAwaited {
         F: IntoFuture<Output: NodeValue, IntoFuture: Send + 'static>,
     {
         let body: Arc<B> = Arc::new(body);
-        let awaited = move || {
-            let body: Arc<B> = Arc::clone(&body);
-            async move { body().await }
-        };
-        DerivedBody::awaited(awaited, EndsWithItem, false)
+        DerivedBody::awaited(
+            move || {
+                let body: Arc<B> = Arc::clone(&body);
+                async move { body().await }
+            },
+            EndsWithItem,
+            false,
+        )
     }
 
     /// `body`, which emits, or whose node has outputs, and hands the future it returns over (spec §3.6).

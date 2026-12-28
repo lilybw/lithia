@@ -16,7 +16,7 @@ use lithia_parsing::site::{Mismatch, Naming};
 use lithia_parsing::syntax::{await_in_own_code, leaves, regrouped, ungroup_all};
 use options::{OptionChains, ResolvedOptions, resolve_options};
 use proc_macro2::{Span, TokenStream};
-use quote::{ToTokens, quote};
+use quote::quote;
 use source::{expand_async_source, expand_source};
 use std::collections::HashSet;
 use syn::visit_mut::VisitMut;
@@ -56,7 +56,6 @@ pub(crate) type EcosystemAttributesFn = fn() -> TokenStream;
 /// Expands `input`; `name` gives its sub-graph type's naming from the input's tokens, if it makes one, and
 /// `ecosystem` the attributes of a struct of its own.
 pub(crate) fn expand(input: NodeInput, name: NameOf, ecosystem: EcosystemAttributesFn) -> syn::Result<TokenStream> {
-    let lithia: TokenStream = crate::krate::lithia();
     // A block that emits is a body, whose value is what it emits: a source host-node's, without outputs (spec §3.6).
     let form: Form<'_> = match input.form()? {
         Form::Source(value) => {
@@ -83,11 +82,6 @@ pub(crate) fn expand(input: NodeInput, name: NameOf, ecosystem: EcosystemAttribu
     let outputs: Option<&[OutputSpec]> = input.hosted.as_ref().and_then(HostForm::outputs);
     let site: TokenStream = site(&input.tokens, target.naming(), outputs.unwrap_or_default());
     let chains: OptionChains = OptionChains::of(&resolved);
-    // Without `init`, `K::default()`, or a compile error naming `init` when `K` has none (spec §4.4).
-    let init: TokenStream = match &resolved.init {
-        Some(init) => init.to_token_stream(),
-        None => quote!(<_ as #lithia::__private::InitDefault>::__lithia_init()),
-    };
     let key: Option<&KeyArg> = resolved.key.as_ref();
     let expansion: TokenStream = match (form, key) {
         (Form::Source(value), key) => {
@@ -102,13 +96,10 @@ pub(crate) fn expand(input: NodeInput, name: NameOf, ecosystem: EcosystemAttribu
             expand_source_host(outputs, block, &site, own, &chains, key, target)?
         }
         (Form::Fields(fields), key) => expand_fields(fields, &site, &chains, key, target)?,
-        (Form::AsyncSource(block), key) => {
-            let holds: Option<&Expr> = resolved.holds.as_ref();
-            expand_async_source(block, &site, &init, &chains, key, outputs, holds, target, resolved.field())?
-        }
+        (Form::AsyncSource(block), _) => expand_async_source(block, &site, &resolved, &chains, outputs, target)?,
         (Form::Derived(closure), key) => {
             let (paths, plain): (&[DepPath], Option<&Vec<String>>) = (&input.paths, input.plain_params.as_ref());
-            let holds: Option<&Expr> = resolved.holds.as_ref();
+            let (init, holds): (TokenStream, Option<&Expr>) = (resolved.init_or_default(), resolved.holds.as_ref());
             expand_derived(closure, &site, &init, &chains, key, paths, plain, own_type, outputs, holds, target)?
         }
     };
