@@ -388,13 +388,13 @@ pub struct SubGraph<N, F> { pub node: NodeOf<SubGraph<N, F>>, … }
 pub struct NodeOf<T> { … }
 
 impl<T> NodeOf<T> {   // where `T` reads: `SourceHandle`, `DerivedHandle`, `Accessor`, a sub-graph, a named type's `Pos`, `PosAccessor`
-    /// The node's state, as a reader that reruns a child only when it changes; an output's is its host-node's.
+    /// The node's state, as a reader that reruns a child only when it changes.
     #[must_use = "a reader does nothing unless it is read, depended on or polled"]
     pub fn state(&self) -> StateReader;
     /// The node's error, its latest failure until its next success, as a reader as `state()` gives.
     #[must_use = "a reader does nothing unless it is read, depended on or polled"]
     pub fn error(&self) -> ErrorReader;
-    /// Where the node was created, with its name and node path; an output's is its host-node's (4.3).
+    /// Where the node was created, with its name and node path; an output has its own, at the same call (4.3).
     pub fn site(&self) -> &'static Site;
     /// The node's current value. Panics if it is a ghost under `disposed: FAIL`.
     pub fn get(&self) -> Ref<K>;
@@ -418,6 +418,11 @@ impl<T> NodeOf<T> {   // where `T` writes: `SourceHandle`, a sub-graph or `Pos` 
     pub fn set(&self, value: K);
     /// Like `set`, but hands the value back in `Err(SetError(value))` instead of panicking.
     pub fn try_set(&self, value: K) -> Result<(), SetError<K>>;
+    /// Sets the value `future` gives once it is there; a later write drops it. Panics on a ghost or without a tokio
+    /// runtime. `page.node.load(fetch(url));`
+    pub fn load(&self, future: impl IntoFuture<Output = K, IntoFuture: Send + 'static>);
+    /// Like `load`, but returns `Err(DisposedError)`, dropping the future, on a ghost; it too needs a tokio runtime.
+    pub fn try_load(&self, future: impl IntoFuture<Output = K, IntoFuture: Send + 'static>) -> Result<(), DisposedError>;
 }
 
 impl<T> NodeOf<T> {   // where `T` holds a source node itself: `SourceHandle`, a sub-graph or `Pos` of a source host-node
@@ -513,6 +518,12 @@ pub trait Writable: Sealed + Send + Sync {
     fn set(&self, value: Self::Value);
     /// Like `set`, but hands the value back in `Err(SetError(value))` instead of panicking.
     fn try_set(&self, value: Self::Value) -> Result<(), SetError<Self::Value>>;
+    /// Sets the value `future` gives once it is there; a later write drops it. Panics on a ghost or without a tokio runtime.
+    /// `fn refresh(user: &impl Writable<Value = User>) { user.load(fetch_user(7)); }`
+    fn load(&self, future: impl IntoFuture<Output = Self::Value, IntoFuture: Send + 'static>) where Self: Sized;
+    /// Like `load`, but returns `Err(DisposedError)`, dropping the future, on a ghost; it too needs a tokio runtime.
+    fn try_load(&self, future: impl IntoFuture<Output = Self::Value, IntoFuture: Send + 'static>) -> Result<(), DisposedError>
+    where Self: Sized;
 }
 
 /// May be passed to `lithia::reflow`; implemented by `SourceHandle`, `DerivedHandle`, `Setter`, the `node` of a handle that
@@ -534,13 +545,13 @@ pub trait Identified: Sealed {
 /// A readable node's state, error and site, for code generic over handles; implemented by every `Readable` (3.4).
 /// `fn failed(n: &impl Metadata) -> bool { n.state().get() == State::Failed }`
 pub trait Metadata: Readable {
-    /// The node's state, as a reader that reruns a child only when it changes; an output's is its host-node's.
+    /// The node's state, as a reader that reruns a child only when it changes.
     #[must_use = "a reader does nothing unless it is read, depended on or polled"]
     fn state(&self) -> StateReader;
     /// The node's error, its latest failure until its next success, as a reader as `state()` gives.
     #[must_use = "a reader does nothing unless it is read, depended on or polled"]
     fn error(&self) -> ErrorReader;
-    /// Where the node was created, with its name and node path; an output's is its host-node's (4.3).
+    /// Where the node was created, with its name and node path; an output has its own, at the same call (4.3).
     fn site(&self) -> &'static Site;
 }
 
@@ -596,11 +607,11 @@ A named sub-graph's type, `Pos`, holds its nodes, and comes with three more stru
 
 **The node.** Every handle that reads has a reserved sub-node, `node`: a public field holding the node the handle stands for. It holds everything about the node itself, its state and error (3.4), its site, its identity and its own value: `count.node.state()`, `count.node.error()`, `count.node.site()`, `count.node.id()`, `count.node.get()` and, where the handle writes, `count.node.set(4)`. A `SourceHandle`, a `DerivedHandle` and an `Accessor` hold their node in it, at no cost beyond what the handle held already. A sub-graph holds its host-node's handle in it, so its `node` is its host-node (3.7), and so do a named type's `Pos`, `PosAccessor` and `PosSetter` (4.3).
 
-`node` is a `NodeOf<T>`, `T` the handle's type, which decides which of its methods it has. Everything on it is a method, and it is neither `Clone` nor built outside lithia: it is borrowed, and moving it out of a handle fails to compile, as handles implement `Drop` (E0509). Its reads and writes are the node's own value's, as the handle's are: `get`, `try_get`, `with` and `changes`, `set` and `try_set`, a source node's `update`, `modify` and their `try_` forms, and `scope()`, which marks the node in place, borrowing it (10.2). It is reflowed and disposed of as its handle is, `lithia::reflow(&count.node)` and `lithia::dispose(&rect.node)`. One impl declares all of these, each method bounded by what the handle it holds can do, and `NodeOf`'s page tabulates which each handle's `node` has. A sub-graph's and a named type's are its host-node's, whose handle `node.handle()` lends, and `node.subtle_names()` names the sub-graph's subtles (4.3).
+`node` is a `NodeOf<T>`, `T` the handle's type, which decides which of its methods it has. Everything on it is a method, and it is neither `Clone` nor built outside lithia: it is borrowed, and moving it out of a handle fails to compile, as handles implement `Drop` (E0509). Its reads and writes are the node's own value's, as the handle's are: `get`, `try_get`, `with` and `changes`, `set`, `load` and their `try_` forms, a source node's `update`, `modify` and their `try_` forms, and `scope()`, which marks the node in place, borrowing it (10.2). It is reflowed and disposed of as its handle is, `lithia::reflow(&count.node)` and `lithia::dispose(&rect.node)`. One impl declares all of these, each method bounded by what the handle it holds can do, and `NodeOf`'s page tabulates which each handle's `node` has. A sub-graph's and a named type's are its host-node's, whose handle `node.handle()` lends, and `node.subtle_names()` names the sub-graph's subtles (4.3).
 
 A plain node's handle, a `SourceHandle`, a `DerivedHandle` or an `Accessor`, keeps these as its own methods too: `count.get()` beside `count.node.get()`. A sub-graph and a named type keep none of them, as a node with sub-nodes keeps its own names for its subtles. Everything about its host-node is its `node`'s, and the sub-graph's own methods, `accessor()`, `setter()` and `into_parts()`, concern all its nodes (3.7, 4.3), so a subtle named `get`, `name` or `id` is never hidden.
 
-A `Setter`, which reads nothing, an `Unsettable` and a named type's `PosDto` have no `node`, so a `Setter` and an `Unsettable` keep their own `id()`, and a `Setter` its `set` and `try_set`. The set-only view of a node with sub-nodes, a sub-graph's `setter()` view and a named type's `PosSetter`, has a `node` that only sets and names, as the view does: `set` and `try_set` where its host-node is a source, `id()`, `handle()`, which lends the host-node's `Setter` or `Unsettable`, and `subtle_names()`, so `pos.setter().node.set(())`. Like every view of a node with sub-nodes, it keeps none of them as its own.
+A `Setter`, which reads nothing, an `Unsettable` and a named type's `PosDto` have no `node`, so a `Setter` and an `Unsettable` keep their own `id()`, and a `Setter` its `set`, `load` and their `try_` forms. The set-only view of a node with sub-nodes, a sub-graph's `setter()` view and a named type's `PosSetter`, has a `node` that only sets and names, as the view does: `set`, `load` and their `try_` forms where its host-node is a source, `id()`, `handle()`, which lends the host-node's `Setter` or `Unsettable`, and `subtle_names()`, so `pos.setter().node.set(())`. Like every view of a node with sub-nodes, it keeps none of them as its own.
 
 `node` is the only reserved name: a field or an output named `node` or `r#node`, in every form that declares one, is a compile error (4.6). Rust keeps a struct's fields apart from its methods, so neither the methods of a sub-graph or a view, `accessor()`, `setter()` and `into_parts()` included, nor those of the traits it implements, `Readable`, `Writable`, `Reflow`, `Dispose`, `Identified` and `Metadata`, take a name from its subtles. A subtle may be called `get`, `set`, `id` or `setter`, and `rect.get` is that subtle where `Readable::get(&rect)` reads the host-node. Only a named type's getters share names with methods, as `PosFields` names each by its `pub` subtle: one named like a trait's method is called through its trait's path where both traits are in scope, `PosFields::get(&pos)` beside `Readable::get(&pos)` (4.3).
 
@@ -612,9 +623,11 @@ Handles have no `==`; `id()` tells whether two reach one node. Every handle and 
 
 A handle's `Debug` names its node, by its id and site, and for a handle that reads its creator and state too, never by its value; a `NodeOf`'s is its handle's. `Display` prints the value: `SourceHandle`, `DerivedHandle`, `Accessor` and a sub-graph whose host-node's handle reads (3.7) implement it when `K` does, reading once as `try_get` does and handing the formatter on, so `println!("{count}")` prints the count and `{count:>4}` pads it. A ghost under `disposed: FAIL` prints `DisposedError`'s message instead, since formatting must not panic (10.5); under `MASK` and `PEND` it prints the last value.
 
+**Writing.** `set` replaces a node's value now, and `load` replaces it once a future gives the next one: `user.load(fetch_user(7))` is `user.set(fetch_user(7).await)` in a task of its own, which nobody waits for. Whatever has `set` has `load`, an output of a source node too, and whatever can be awaited can be loaded (3.6). Until the value lands the node keeps the one it has and is `Pending`, which shows once the future's first poll has ended (7.6), so one that is there at once shows no `Pending`. The value lands as a `set` would. Whatever writes the node first drops the load, a later `load` too, and so does the node's disposal; a panic in the future fails the node (9.1). A load keeps no node alive. `load` needs a tokio runtime, and panics without one.
+
 **Capabilities**
 
-| Handle | `get`, `try_get`, `node.state()`, `node.error()` | `set`, `try_set` | `update`, `modify` and their `try_` forms | Usable as a dependency | `reflow` | `dispose` |
+| Handle | `get`, `try_get`, `node.state()`, `node.error()` | `set`, `load` and their `try_` forms | `update`, `modify` and their `try_` forms | Usable as a dependency | `reflow` | `dispose` |
 | --- | --- | --- | --- | --- | --- | --- |
 | `SourceHandle<K>` | yes | yes | yes | yes | yes | yes |
 | `DerivedHandle<K>` | yes | no | no | yes | yes | yes |
@@ -654,7 +667,7 @@ pub struct StateReader { … }
 pub struct ErrorReader { … }
 
 impl StateReader {   // and `ErrorReader` alike, of `Option<Arc<Failure>>`
-    /// The stabilized one, current once the node's children are released; an output's is its host-node's (3.7).
+    /// The stabilized one, current once the node's children are released; an output has its own (3.7).
     pub fn get(&self) -> Ref<State>;
     /// The identity of the node it reads, as its handle's `id()` gives it (5.1).
     pub fn id(&self) -> NodeId;
@@ -694,7 +707,7 @@ A node's state and its error are apart. The state says where the node stands, by
 
 `get()` returns the stabilized one, the one the node last released to its children, in a `Ref`, as a read of a value does (3.3): `*state.get() == State::Ready` or `state.get() == State::Ready`, and `error.get().is_some()`. That is the current one once the node has released its children, by a write's delivery (which in a batch comes at its end), a run's release or end, or its disposal. This is flicker suppression: it is never one the node passes through between releases, such as a synchronous rerun's `Pending`, so a body that read one is rerun whenever what it read changes. A child's resilience reads its parents' state and error the same way (9.2). A value is read as it is written (6.1), so a write's change of state or error shows only once delivered, while its value shows at once; the two rules differ, which is tolerated for now (14).
 
-A reader is a dependency (4.1), written as in Rust, `node!(|count.node.state()| …)` and `|count.node.error() as error|`, or given by a name bound to it. Its child reruns only when what it reads changes, the state's when the state does and the error's when the error does, as each is stabilized (7.6); a reader of the node's value reruns for neither. A reader is also a capture, which a body reads as a captured handle (4.2), and a stream of what it reads: current first, then each change, never a repeat, as `changes()` is (3.6). Its stream ends once the node is disposed, after the ghost's state. An output's state and error are its host-node's (3.7 rule 5).
+A reader is a dependency (4.1), written as in Rust, `node!(|count.node.state()| …)` and `|count.node.error() as error|`, or given by a name bound to it. Its child reruns only when what it reads changes, the state's when the state does and the error's when the error does, as each is stabilized (7.6); a reader of the node's value reruns for neither. A reader is also a capture, which a body reads as a captured handle (4.2), and a stream of what it reads: current first, then each change, never a repeat, as `changes()` is (3.6). Its stream ends once the node is disposed, after the ghost's state. An output has a state and an error of its own, as every node has (3.7).
 
 `State` is `Copy`, `Eq` and `Hash`, and non-exhaustive: a match needs a wildcard arm, so a later version can add a state, such as one for children waiting on pending parents (16), without breaking it. A reader's `Debug` names its node and what it reads; `Clone` gives a reader whose stream starts anew.
 
