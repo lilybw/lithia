@@ -802,45 +802,70 @@ Arguments written as lithia's own, `#[lithia::test(flavor = "current_thread")]`,
 
 ### 3.6 Bodies, items and changes()
 
-Any node body of any chroma may or may not emit to any amount of outputs any amount of times. Every body is an async iterator: a run is a stream of items, and every node and output a stream of its own, whose latest item is its value. A synchronous body is one that resolves at once, an async one may emit across its `.await`s, and either may emit nothing in a run: a run that emits nothing is no failure, but a filter, such as a networked lookup deciding whether a parent's change goes any further. A body emits its node's own value as the output `node`, `emit { node: value }`, beside any outputs it declares (3.7), and a returned value is short for that emit as its last act; ordinary async code observes a node with `changes()`.
+Any node body of any chroma may or may not emit to any amount of outputs any amount of times. Every body is an async iterator: a run is a stream of items, and every node a stream of its own, whose latest item is its value. A run that emits nothing is no failure but a filter, which decides whether a change goes any further. Ordinary async code observes a node with `changes()`.
 
 ```rust
 let page = node!(|url| (fetch { init: Fetch::Loading }) {
-    emit { fetch: Fetch::Loading };            // visible at once, while the body awaits below
-    let body: Page = load(&url.get()).await;
+    emit { fetch: Fetch::Loading };                        // seen at once, while the body awaits below
+    let body: String = load(*url.get()).await;
     emit { fetch: Fetch::Done(body) };
 });
-
 let mut updates: Changes<Fetch> = page.fetch.changes();
-while let Some(f) = updates.next().await { render(&f); } // may skip values; never blocks the graph
+while let Some(state) = updates.next().await { render(&state); } // may skip values, never blocks the graph
 
-let admitted: DerivedHandle<u32> = node!(|id| {            // a filter: a run may publish nothing
+let admitted: DerivedHandle<u32> = node!(|id| {            // a filter: a run may emit nothing
     if known(*id.get()).await { emit { node: *id.get() } }
 });
 let level: SourceHandle<u32> = node!(async move {          // a feed: a stream's items are the node's
     while let Some(x) = stream.next().await { emit { node: x } }
 });
-let total: DerivedHandle<u32> = node!(|order| {            // both: an estimate, then the value it returns
-    emit { node: estimate(&order.get()) };
-    price(&order.get()).await
+let quote: DerivedHandle<u32> = node!(|order| {            // both: an estimate, then the value it returns
+    emit { node: estimate(*order.get()) };
+    offer(*order.get()).await
 });
 ```
 
-- An emit is a write (6.1): each `emit { … }` commits when it is made, the values it names together, the node's own and its outputs', and is visible to every read at once; only the reruns it causes wait for a batch boundary, as a write's do (6.2). A synchronous body's emits are visible one by one, and an async body's emits made before an `.await` while the run waits there. Items arriving mid-propagation coalesce (3.7 rule 2, 7.2).
-- An emit is a write by the run of the body it is written in. A closure, a macro or an async block the body holds emits for that body, wherever in the run's polls it is called, and a `node!` nested in it has a body, and emits, of its own. Carried out of its run, an emit is refused, never redirected and never lost: called while another body is polled, in a later run of its node, or outside every body, as in a task the body spawned, it panics naming the body it was written in and where it ran (Case CU), "an `emit` written in the body at `src/app.rs:4:13 in app::load` ran inside the body at …". A closure or an async block that emits and must own what it captures is written with `move`, as any other.
-- `emit { node: value }` writes the node's own value, in a body of either chroma, with outputs or without, any number of times. It is a write as any emit is: compared by the node's `equals` (6.4), ending `Pending`, and at its poll's end a replacement run's protection (7.3), and refused from a superseded run.
-- A returned value is the shorthand: it means exactly `emit { node: value }` as the body's last act, its run's last item, after the emits it committed as it went. So a body may do both, and publishes both: `{ emit { node: 1 }; work().await; 2 }` gives 1, then 2. A body that emits its node's value itself and returns `()` emits nothing more at its end; one that does not emit it publishes what it returns, so an effect publishes its `()` once each run.
-- The node's type is that of the emits, of the returned value, or the type written, `|x|: T` (3.7). A body that emits its node's value ends with a value of that type or with `()`, a future it returns giving either (3.1); any other is a compile error at the value (4.6). What it returns has its type known where the body ends, as any body's (3.1). Where the node's type is written, a value the body ends with is of it, as an emit's is, and coerces to it; so a body of a written type that returns nothing ends in no value, and a call of a unit function there ends in `;`. `-> T` writes the type of the value the body returns, as Rust has it.
-- A value a run does not emit, the node's own or an output's, keeps its latest item, so a node or an output that has a value always keeps one (Cases BZ, CS).
-- A run that emits nothing completes like any other: it ends `Pending`, so its node is `Ready` with the value it had, and clears an earlier error (5.3; Case CS). Only a run superseded or killed does not complete (7.3).
-- An emit from a run superseded already is refused when it is made, and nothing of it lands; one made before the run was superseded stays, as a write does (3.7 rule 2, 7.3).
-- An existing `Stream` becomes a node with a short loop in an async source block, written with `move` so the stream is moved in rather than cloned (4.2): `node!(async move { while let Some(x) = s.next().await { emit { node: x } } })`. The block's own emits stop nothing, while a write to the node from outside stops the block, with outputs or without (3.7 rule 4, 8; Case CT).
+**Emits.**
+
+- An emit is a write (6.1). It is there for every read at once, and the reruns it causes wait for a batch boundary, as any write's do (6.2). It is compared by the `equals` of the node it writes (6.4), and it clears that node's failure.
+- `emit { a: x, b: y }` evaluates and writes the names in the order they stand. Each is a write of its own, and a reader of both sees them together. What separate emits write may stand apart, if the body waits, panics or is replaced between them. Use one `emit` for what belongs together.
+- `node` is the node's own value, in every body. A returned value is short for `emit { node: value }` as the body's last act, so a body may do both: `{ emit { node: 1 }; work().await; 2 }` gives 1, then 2. A body that emits `node` itself and returns `()` writes nothing more at its end. A body that never names `node` writes what it returns, so an effect writes its `()` once each run.
+- The node's type is the one written, `|x|: T`, or else that of what the body emits as `node` and returns, all of which must agree (4.6).
+- What a run does not write keeps its value: the node's own, and each output's. A run that emits nothing ends like any other, and leaves its node `Ready` with the value it had (Case CS).
+- An emit belongs to the body it is written in. A closure, a macro or an async block that the body holds emits for that body, while the run that made it goes on, and a nested `node!` has emits of its own. Called anywhere else, in another body, a later run or a task the body spawned, it panics, and names the body it was written in and the place it ran (Case CU). Written with `move`, such a block owns what it emits, as any other.
+- A run that newer input has replaced writes nothing more (7.3). What it wrote before stands.
+
+**Loads.** A node may be given a value that is still to come:
+
+```rust
+let profile = node!(|id| (user { init: User::guest() }, visits) {
+    emit { user: fetch_user(*id.get()) };                  // `user` awaits it
+    emit { visits: count_visits(*id.get()) };              // `visits` awaits this, at the same time
+});
+let last: SourceHandle<u32> = node!(0);
+last.load(count_visits(7));                                // the same from outside
+last.set(3);                                               // the latest write: drops the load
+```
+
+- The future runs in a task of its own, and the body goes on. The node it is for is `Pending` with the value it has, until the value arrives and is written as any value is. It is `Pending` for its readers once the future's first poll has ended, so one that is there at once shows no `Pending` (7.6).
+- The latest write stands, and a load counts from where it was handed over, not from where it lands. Another value or another load for the same node drops it. So does a write of the value the node already has, which is how to cancel one: `last.set(*last.get())` (6.4).
+- A load belongs to the node it is for. A load for an output goes on when the body ends, panics or is replaced, by newer input or by a keyed refresh, until that output is written again. A load of the node's own value belongs to the run that gave it: it ends when the body panics, runs again or is refreshed.
+- So a load that never ends holds up its own node and no other. How long a future may take is up to its author.
+- A future that panics fails the node that awaits it, and no other (9.1). One that ends as its runtime shuts down does too, with "runtime shut down".
+- A load's own code may emit, with `async move`: `emit { user: async move { let u = fetch_user(id).await; emit { visits: u.visits }; u } }`. What it emits lands while the load is still awaited and no newer run of the body has begun.
+- A placeholder for the same output, `emit { user: User::guest() }; emit { user: fetch_user(id) }`, is written in every run. While input changes faster than the fetch, readers see only the guest. Leave it out to keep the last user on show.
+
+Prefer `emit { user: fetch_user(id) }` to awaiting in the body. lithia then knows what `user` awaits, shows it as `Pending`, and lets the rest of the body go on. Awaiting in the body is no error: it is the node itself that waits then, and its outputs keep what they have.
+
+**Streams.**
+
+- A `Stream` becomes a node by a loop in an `async move` block, as `level` above. The block's own emits never stop it. A write to the node's own value from outside does (8; Case CT).
+- `changes()` behaves like `tokio::sync::watch`: a slow consumer sees the latest value, not every value. A source node's reflow sends nothing to it, since the value did not change (8).
 - `Changes` is a `FusedStream` (futures-core): once it has returned `None` it says it has ended, so `futures::select!` polls it without `fuse()`.
-- `changes()` behaves like `tokio::sync::watch`: a slow consumer sees the latest value, not every value. A source node's reflow sends nothing to `changes()`, since the value did not change (8).
 
 ### 3.7 Outputs and fields
 
-A node can declare nodes inside it, in the slots it offers: its outputs, or the fields of a node of fields. A node declared in such a slot is a sub-node, and the node it is declared in is its host-node. A sub-node is a node of its own to whoever uses it, held by a `DerivedHandle<T>` or a `SourceHandle<T>` reached as a field of what `node!` returns. Hosting is not depending: a sub-node is not a child of its host-node, nor the host-node a parent of its sub-nodes (5.1), though a field may depend on the fields before it and an output is fed by its host-node's body. Sub-nodes follow the rules every node follows; the rules below say how one body feeds several outputs. The engine keeps an output in its host-node, with a change stamp and subscribers of its own, so a dependency on it is an edge to it, as on any parent (7.6); a field is a node apart.
+An output is a node, and so is a field. Whoever holds one reads it, depends on it, writes it if it is a source node, disposes of it and streams it as any other, and need not know where it was made. This section says how they are declared, and what the node they are declared in has to do with them.
 
 ```rust
 // A derived node with two outputs and a value of its own.
@@ -848,56 +873,82 @@ let derived = node!(|input| (out_a, out_b) {
     emit { out_a: input.get() + 5, out_b: input.get() + 3 };
     "hi"
 });
-let a: &DerivedHandle<i32> = &derived.out_a;                 // derived.node.get() reads "hi"
+let a: &DerivedHandle<i32> = &derived.out_a;               // `derived.node.get()` reads "hi"
 
-// One output needs no parentheses.
-let next = node!(|count| following { emit { following: count.get() + 1 } });
+// A source node whose block runs when it is created. Its outputs are source nodes.
+let source = node!((low, high { init: 9 }) {
+    emit { low: 3 };
+    if early { emit { high: 4 } }
+});
+source.low.set(5);
 
-// A source node whose body runs when it is created; its outputs are source nodes.
-let source = node!((out_a { init: 0 }, out_b) { emit { out_a: 3, out_b: 4 } });
-source.out_a.set(5);
-
-// A node of fields: each field any node! form, naming the fields before it.
-let rect = node!(w: 2, h: 3, area: node!(|w, h| w.get() * h.get()));
+// A store: each field any form of node, and free to name the fields before it.
+let rect = node!(w: 2, h: 3, area: |w, h| w.get() * h.get(), label: fetch_label() { init: String::new() });
 rect.w.set(4);
 
-// An output as a dependency, renamed for the body.
+// An output or a field as a dependency, renamed for the body.
 let twice: DerivedHandle<i32> = node!(|rect.area as area| area.get() * 2);
 ```
 
-**Forms**
+The node whose body feeds an output, or whose list holds a field, is its *host-node*, and they are its *sub-nodes*. A host-node is not a parent. A parent's change always reruns its child, while a host-node's body need not write an output when it runs. The host-node writes an output through its body, and helps to keep it alive (10.1). It may fail one, if the output's `resilience` lets it.
 
-- `node!(|p…| (o₁, …, oₘ) { … })` creates a derived node of the body's value whose outputs `o₁` to `oₘ` are held by `DerivedHandle`s. A body that neither returns nor emits a value of its own gives `DerivedHandle<()>`. A body that is async (3.1), one that awaits, ends in a future or is written `node!(async |p…| (o₁, …, oₘ) { … })`, gives the node an async body (3.6), whose value is the future's output.
-- `node!((o₁, …, oₘ) { … })` creates a source node of the body's value whose outputs are held by `SourceHandle`s. Its body runs when the node is created, as `node!(func)` does (3.1): a synchronous body has run before `node!` returns. An `async` block in that place, `node!((o₁, …) async { … })`, leaves the node `Pending` until its first item (8).
-- `node!(name₁: e₁, …, nameₘ: eₘ)` creates a node of fields, a source node of `()` with no body of its own, whose handle is a `SourceHandle<()>`. Each field is `node!(eᵢ)`: a value, a function, a future, a node or any `node!` form, read as `node!` reads its own input, so `x1: |a.x| *a.x.get() + 1` and `split: |n| (low, high) { … }` need no `node!(…)` around them. A field is the node its form makes, a source node, a derived node, a sub-graph or an accessor, and `node!(b: 5)` gives a source node with the one field `b`. A field may name the fields before it, as a later `let` sees an earlier one: in `area` above, `w` and `h` are the fields, shadowing any outer `w` and `h`. Fields therefore cannot form a cycle, and a field's parents are created before it (5.1). Fields and a node's options differ by the braces: `node!(b: 5, c: 3, { disposed: MASK })`.
-- An empty list declares no outputs: `|x| () { … }`, `() async { … }` and `() { … }` make the node the form makes without the list, no sub-graph and no host-node, so nothing about such a node is a host-node's.
-- A name or a parenthesised list followed by a block is an output list: `|x| out { … }` has the output `out`. `|x| out` and `|x| (a, b)` with no block stay closures returning `out` and a tuple, and `node!((a, b))` stays a source node of a tuple. A struct literal returned from a body is written in parentheses, `|x| (Point { … })`; braces that hold what only a struct literal can, `name: value` pairs or `..base`, are a compile error saying so (4.6), and `|x| out {}` and `|x| out { y }` are outputs (Case CF).
-- A host-node may write its own type after its parameters, `|x|: T (o₁, …, oₘ) { … }`; `|x|: T o { … }` has the one output `o`, and `|x|: T { … }` has none. An async closure, `async |x|: T (…) { … }`, and a field's form, `h: |w|: T (…) { … }`, take it too. The type is the node's, so its handle is a `DerivedHandle<T>`, and a body's value or an `emit { node: … }` of another type is rustc's mismatched-types error at that value, beside the type; a body that emits `node` may return `()` instead (3.6). Without it the type is inferred from the body, as before. After the type come outputs and a block, or a block; an expression right after it is a compile error, and so are braces that hold what only a struct literal can, which are written in the block (4.6). `-> T` takes no outputs.
-- An output may write its type, `name: T { … }`; its emits and `init` are then of `T`, and a value of another type is rustc's mismatched-types error at the value. Without a type the output's type is inferred, as before. An output takes options in braces, `name: value`: `init` and `equals`, and the flag `no_equals`, as a node does (3.2); they follow its name and its type, and take no visibility.
-- A field may be `name: T = form`; its node holds `T`, and a form of another type is rustc's error at the form. A value whose type is still open takes `T`, as a `let` would give it, or the value type of a handle's type written at the field. So `z: String = "z".into()`, `n: u32 = Default::default()`, `v: Vec<u8> = vec![]` and `s: SourceHandle<String> = "s".into()` need nothing more, where a `node!` alone needs its value's type said (3.1). A function, a future or a node keeps its own type, read as `node!` reads it, and a closure's body whose value's type is still open takes `T` too, while one whose value is a future of `T` awaits it (3.1), so `v: Vec<u32> = |n| n.get().iter().copied().collect()` needs nothing more. The typed reading applies when a type parses and a top-level `=` follows it, so `x: a = b` is typed and `x: a == b` is not. A closure, a nested `node!`, an accessor or an async block may be typed too.
-- Fields and outputs take a visibility before their name, `pub`, `pub(crate)`, `pub(super)` or `pub(in path)`, which goes on the field of the sub-graph's struct; with none written the field is private. A struct local to its call is unnameable, so there a field is read only where the call's value is used; once the sub-graph is named (4.3) its type is a struct of its module, and a field with no visibility is private to that module and below it, as any struct's field is. A visibility on a dependency, a node option or an output option is a compile error (4.6). A node's own options follow the form after a comma, in one group in braces, `{ name: value, … }`, last in the call.
+**Outputs.**
 
-**The sub-graph.** A `node!` with outputs or fields declares a sub-graph: the host-node and its sub-nodes. It returns a `lithia::SubGraph<N, F>`: the host-node's handle `N`, which its reserved sub-node `node` holds, and `F`, a struct the macro defines at the call site, unnameable like a closure's, with one field per sub-node holding its handle. A field is private unless its sub-node is written with a visibility, which the field takes.
+- `|p…| (o₁, …, oₘ) { … }` declares a derived node with outputs, each held by a `DerivedHandle`. `(o₁, …, oₘ) { … }` declares a source node with outputs, each held by a `SourceHandle`; its block runs once, as the node is made, and a synchronous one has run before `node!` returns. Either body may be async.
+- One output needs no parentheses in a derived node: `|x| out { … }`. Without a block, `|x| out` and `|x| (a, b)` return `out` and a tuple. An empty list, `|x| () { … }`, declares nothing, as if it were left out.
+- An output may have a visibility, a type and options, in that order: `pub high: u32 { init: 9, no_equals }`. Without a type, its emits and its `init` decide it.
+- The node's own type comes before its outputs, `|x|: T (o₁, …) { … }`. Without a value of its own it is a `DerivedHandle<()>` or a `SourceHandle<()>`. `-> T` takes no outputs.
 
-A node with sub-nodes keeps its own names for its subtles, and everything about the node itself lives on its `node` (3.3). `node` is the host-node, with the host-node's methods (`get`, `try_get`, `with`, `changes` and `scope`, and for a source host-node `set`, `try_set`, `update`, `try_update`, `modify` and `try_modify`), its state and error, its site, which holds the sub-graph's name and node path, its identity, `node.id()`, the host-node's handle, which `node.handle()` lends, and `node.subtle_names()`. So `derived.node.get()` reads the host-node and `derived.out_a` an output. The sub-graph itself has none of these: it reaches its sub-nodes through `Deref` to `F`, gives its views by `accessor()` and `setter()` (below), and `into_parts()` takes the host-node's handle and the sub-nodes apart.
+An output takes these options, each its own and none taken over from its host-node:
 
-A sub-graph is a dependency and a capture as its host-node is, through `Readable`, and `Writable`, `Reflow` and `Dispose` where its host-node's handle is, and displays as its host-node's handle does (3.3). Its `Debug` shows its struct's `NAME`, its host-node's id as `node` and each subtle's id by its name, and never a value: `MakeRect { node: NodeId(3), w: NodeId(4), h: NodeId(5) }`; those traits' methods are called with the trait in scope, `Readable::get(&rect)`. The struct implements `lithia::SubGraphType`, whose `NAME` and `PATH` the host-node's site holds and whose `SUBTLE_NAMES` its `node.subtle_names()` gives, and so does the sub-graph, by the struct's constants (4.3). A function takes the outputs it needs, or the sub-graph as a generic or `impl` type, or, for a sub-graph its `let` names, its type (4.3); a named site builds that type in place of this one.
+| Option | For an output |
+| --- | --- |
+| `init` | its value until it is first written, or its type's default (4.4) |
+| `equals`, `no_equals` | as for any node (6.4); its first emit is compared with that first value |
+| `disposed` | what is seen once the output itself is disposed of (10.5) |
+| `resilience` | how it withstands its host-node's failure: `COMPLETE`, the default, not at all affected; `PARTIAL` and `NONE`, fails with it (9.2) |
 
-`accessor()` and `setter()` give views of the whole sub-graph, the same nodes with other handles, as a source node's give views of it. `accessor()` makes each node, source or derived, the host-node and nested sub-graphs' included, its `Accessor`, which reads and neither disposes, reflows nor scopes it (3.3). `setter()` makes each source node its `Setter` and each other sub-node an `Unsettable<K>`, a placeholder that keeps the field and says it cannot be set. So `let view = rect.accessor();` hands out `rect` read-only, its fields keeping their names, and `rect.setter().w.set(4)` writes `rect.w`. A `setter()` view whose host-node is a source sets and `try_set`s it by its `node`, `set.node.set(())`, and reflows it, as the host's `Setter` does.
+**Fields.**
+
+- `node!(name₁: form₁, …, nameₘ: formₘ)` declares a store: a source node of `()` with a field for each name. A field is the node that `node!(form)` would make: from a value, a function, a future, a block, a closure, `outputs` and a body, or a node that is there already, which it holds as it is. No nested `node!` is needed: `split: |n| (low, high) { … }`.
+- Everything in a store is evaluated and made in the order it is written. A field may name the fields before it, as a later `let` sees an earlier one, and a name that is no field yet is the one outside. So in `node!(limit: 10, half: |limit| limit.get() / 2)` the closure depends on the field, and fields cannot form a cycle.
+- A field may have a visibility, a type and options: `pub size: u32 = 20 { no_equals }`. The type is the one its node holds. A value whose own type is open takes it, `tags: Vec<u8> = vec![]`, and so does a closure's body, `v: Vec<u32> = |n| n.get().iter().copied().collect()`. A future gives it once awaited.
+- `name: a = b` is typed and `name: a == b` is not: the type is read where one parses and a single `=` follows.
+- Options right after a field's value are the field's. Those after the last comma are the store's own (3.2).
+
+**Visibility.** `pub`, `pub(crate)`, `pub(super)` or `pub(in path)` before the name of an output or a field goes on the field of the struct that `node!` defines. Without one it is private, as a struct's field is: it can be used where the call stands, and, once the sub-graph is named (4.3), in that module and below it.
+
+**The sub-graph.** A `node!` with outputs or fields returns a `lithia::SubGraph<N, F>`: its own handle `N`, which the reserved field `node` holds, and `F`, a struct the macro defines at the call site, with one field for each sub-node, holding its handle.
+
+A sub-graph keeps its own names for its subtles, so everything about the node itself lives on `node` (3.3): `derived.node.get()`, `rect.node.state()`, `rect.node.id()`, `rect.node.handle()`. The sub-graph has only what concerns all its nodes: `accessor()`, `setter()`, and `into_parts()`, which takes its handle and its sub-nodes apart.
+
+`accessor()` and `setter()` give views of the whole sub-graph, the same nodes with other handles. `accessor()` holds each node by its `Accessor`, `node` and nested sub-graphs included. `setter()` holds each source node by its `Setter` and every other by an `Unsettable<K>`, which keeps the field and says it cannot be set. So `let view = rect.accessor();` hands out `rect` read-only, and `rect.setter().w.set(4)` writes `rect.w`.
+
+A sub-graph is a dependency, a capture and a `Readable` as its host-node is, and `Writable`, `Reflow` and `Dispose` where its host-node's handle is. Those traits' methods are called with the trait in scope, `Readable::get(&rect)`. It displays as its host-node does. Its `Debug` shows its name and each node's id, never a value: `MakeRect { node: NodeId(3), w: NodeId(4), h: NodeId(5) }`. Its struct implements `lithia::SubGraphType`, which gives the sub-graph's name, node path and subtles' names (4.3). A function takes the nodes it needs, the sub-graph as a generic or `impl` type, or its named type.
 
 **Rules**
 
-1. An output is a node to whoever uses it: readable, a dependency, a stream of items (`changes()`), with a state and an error, its host-node's (rule 5), and a handle that keeps its host-node alive. A source output can be `set`, `update`d and `modify`d, and has `.accessor()` and `.setter()` views. Disposing, reflowing or scoping an output acts on its host-node, so on every output of it. A field that is a node already is that node.
-2. `emit { o: v, … }` is an item and a write (3.6, 6.1, 7.3): it commits when it is made, under the host-node's write lock, the outputs it names together, matched by name without `r#`, as a struct's field is (an output `r#high` is written `emit { high: … }`), and `node`, the host-node's own value, among them, as `emit { node: v, high: w }`, with their new values, and every other keeps its own. They commit together or not at all: each is compared (rule 3) before any lands, so a comparator that panics (6.4) leaves every one as it was. A run's returned value is its last item, `emit { node: value }` after its emits (3.6). A reader's run that reads part of an emit, because the emit committed while it ran, is always run again, so a reader's last run sees each emit whole, and a run's emits one by one, as a reader of separate nodes sees their writes (8). An emit from a run superseded already is refused when made; one made before stays (Case BZ).
-3. An output not emitted keeps its value, and its readers do not run; an emitted value equal to the output's, by its `equals` (6.4), changes nothing, though it is an item all the same: it ends `Pending`, and its poll's end a run's protection (7.3). A derived output is thus a memo. An emit is compared where it commits, when it is made. An `emit` inside an `update`, `modify` or `equals` closure its body entered panics, as a write there does (6.1).
-4. A source output's `set` and its body's `emit` are the same write, and a write from outside changes that output alone. The body carries the host-node's behaviour. A write to an output never stops it, and the body's next emit of that output replaces the written value: of a write and an emit, the later to commit is kept, and an emit commits when it is made (Case CB). A body's run at creation publishes before `node!` returns, so its emits are the outputs' first values and a write after it replaces them. A write to an output does not clear its host-node's failure: the output takes the value and, sharing its host-node's state and error (rule 5), stays failed. A write to the host-node's own value, `host.node.set(…)`, is a write to a source node like any other: it stops an async block that feeds the node, whether the block emits that value or outputs alone, and clears a failure (7.3 item 5, 8). The outputs keep the values they have, and one never emitted stays `Pending` until it is written (Case CT).
-5. Outputs share their host-node's state and error (3.4, 5.3). A pending, failed or disposed host-node makes every output pending, failed or disposed, whether it was emitted or not, and a panic fails them all. An output's `node.state()` and `node.error()` read its host-node's, and a dependency on them is an edge to its host-node's state or error (7.6). An output is also `Pending` until it is first emitted, which its `node.state()` reads while its host-node is `Ready`; that first emit, or a first write to a source output, moves its host-node's state stamp, so the readers of the output's state rerun then, and those of its host-node's state and its other outputs' with them (7.6). Meanwhile its value is its `init`, or its type's default (4.4). An emit its `equals` finds equal to that value changes nothing, so the output stays `Pending` until it is emitted a different one.
+1. An output is a node to whoever uses it, with its own value, state, error, `id()`, site and handle, and its own readers. `lithia::dispose`, `lithia::reflow` and `scope()` on an output concern that output alone, and on `derived.node` the host-node alone.
+2. An emit is a write to each node it names, in order, made when it is reached (3.6). The names of one `emit` reach a reader together. A run that read some of an output's writes before the body had gone on is run again, so a reader's last run has seen them all (8).
+3. An output that a run does not emit keeps its value, and its readers do not run. Nor do they where the emitted value is equal, by the output's `equals` (6.4). A derived output is thus a memo. An `emit` inside an `update`, `modify` or `equals` closure panics, as any write there does (6.1).
+4. A write to a source output from outside and an emit of the block are the same write. Neither stops the block, and the later one stands (Case CB). A block that runs at once has run before `node!` returns, so a write after that replaces what it emitted.
+5. What the body's run does is the host-node's: its wait, its panic, its end. It reaches an output only by what the body emits, and by that output's `resilience`:
 
-   The host-node's own value starts as an output does: a source host-node's, and that of a source node without outputs whose block emits it (3.1), with what its body emits it on every path, a returned value counting, and otherwise with its `init`, or its type's default, until its body emits it (4.4). It has no `Pending` of its own: the host-node's state is its state, `Ready` once a run has completed, whether or not the run emitted it (3.6).
+   | What happens | The output |
+   | --- | --- |
+   | nothing was written to it yet | is `Pending` until something writes it, though the body has ended, panicked or been disposed of, unless its `resilience` fails it |
+   | the body awaits | stays as it is: `Ready`, if it awaits nothing itself |
+   | the body runs and does not emit it | keeps its value, and its readers do not run |
+   | the body panics, or a parent fails the host-node | stays as it is; under `NONE` or `PARTIAL` it is `Failed`, until its host-node recovers |
+   | it fails so while it awaits a load the body gave it | loses the load, and is `Failed` until its next write; a load from outside goes on, and lands |
+   | its own load panics | is `Failed` until its next write; its host-node and its siblings do not notice |
+   | it is written, by an emit or from outside | takes the value and is `Ready`; the write clears its failure, and no other node's |
+   | the host-node's own value is written from outside | keeps its value, and still gets what it awaits; the block stops, and writes it no more (8; Case CT) |
+   | the host-node is disposed of | stays, with its value, and still gets what it awaits; the body writes it no more; under the host-node's `disposed: FAIL`, one with `NONE` or `PARTIAL` fails with "host disposed" (10.4) |
 
-   Where the macro sees an `emit` of an output as a statement at the top level of a synchronous body, whose value is no future (3.1), with no `return`, `?`, `break` or `continue` before it, the output is never pending, and its first emit lands whatever `equals` says. A source host-node's body runs when it is created, so such an output of it needs neither `init` nor a default, while a derived host-node's still starts with one until its first run. A panic before the emit is no exit: it fails a derived host-node, and a source host-node's body, which runs inside `node!`, panics out of the call. A macro before the emit counts as a way out unless it is one of the standard library's or `tracing`'s that never leave, or lithia's own `node!`, and holds no `?`, `return`, `break` or `continue`; a `select!` or a `matches!` whose arguments parse is read as the body's code, its arms' handlers included (Case CG).
-6. A node may have any number of outputs, each with a change stamp of its own, so a reader of one runs for its changes alone (7.6; Case CH).
-7. A dependency on an output, `|b.c|`, is an edge to that output alone: the dependent node reruns when `c` changes, not when `b`'s own value does, and `b`, the host-node, is held alive. A dependency on `b` itself depends on `b`'s own value alone, not on its outputs. The body reads it as `b.c`. `|b.c as color|` renames it for the body, as an import's `as` does in a JavaScript module: the parameter brings only `color` into the body, and `color` is `b.c` (Case CD). An output's state or error is a dependency as any node's is, `|b.c.node.state()|`, and is its host-node's (rule 5).
+   Where the macro sees that a synchronous block always emits an output, or its own `node`, the value is there as the node is made. An output of a source node then needs neither `init` nor a default, and refuses an `init`, which nothing could show (4.6). The macro sees it where the `emit` is a statement of the block itself, its value is no future, and no `return`, `?`, `break`, `continue` or macro that could hold one stands before it; the standard library's and `tracing`'s macros that never leave do not count (Case CG). An output of a derived node starts with its `init` or its type's default in any case, until the first run.
+6. A node may have any number of outputs. A reader of one runs for its changes alone (Case CH).
+7. `|b.c|` depends on `c` alone: the body reruns when `c` changes, not when `b`'s own value does. `|b|` depends on `b`'s own value alone. The body reads the first as `b.c.get()`. `|b.c as color|` brings `color` into the body in place of `b.c`, as an import's `as` does in a JavaScript module (Case CD). `|b.c.node.state()|` depends on the state of `c`, and `|b.c.node.error()|` on its error (3.4).
 
 ## 4. Macro expansion
 
