@@ -27,7 +27,7 @@ parameter changes; anything else makes a source node you write to. A closure tha
 effect, and one that `.await`s is async, with or without `async`. A body writes its node with
 `emit { node: value }`, as often as it likes or not at all, and a returned value is short for one at its end. A future
 given as a value is awaited by the node it is for. Options follow in braces, `node!(|a, b| a.get() + b.get(), { init: 0 })`.
-A body may feed further nodes, its outputs, `|x| (a, b) { emit { a: …, b: … } }`, and a store has a node for each field,
+A body may feed further nodes, its outputs, `|x| (a, b) { emit { a: …, b: … } }`, and the store form declares a node for each field,
 `node!(w: 2, h: 3)`. Either comes as a sub-graph, a struct whose fields are those nodes, and [`types!`] gives it a name
 to write in a signature. Every form and option is on the page of [`node!`]. A derived node needs a tokio runtime
 to exist in, as [`tokio::spawn`](https://docs.rs/tokio/latest/tokio/fn.spawn.html) does; start with

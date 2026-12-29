@@ -90,8 +90,8 @@ Solid 2.0 behaviour as described in RFC 01: reactivity, batching and effects.
 | Error | A node's latest failure, held whatever its state until the node's next success (3.4). |
 | Reader | What `node.state()` or `node.error()` returns: read as a value, a dependency, a capture and a stream, as a handle is, without being a node (3.4). |
 | Output | A node declared in another node's `node!` and written by its body's `emit`; an output of a source node is written from outside as well. A node to whoever uses it, held by a `DerivedHandle` or a `SourceHandle` (3.7). |
-| Field | A node declared in a store, given in any form `node!` takes (3.7). |
-| Store | What `node!(name: …, …)` declares: a source node of `()` with a field for each name (3.7). |
+| Field | A node declared by name in the store form, given in any form `node!` takes (3.7). |
+| Store form | `node!(name: …, …)`, a convenient way to declare nodes together: a field for each name, and a source node of `()` as their host-node (3.7). |
 | Emit | `emit { name: value, … }` in a body: a write to each node it names, in order: the node itself, as `node`, and its outputs (3.6). |
 | Sub-graph | What a `node!` with outputs or fields declares: the host-node and its sub-nodes. `node!` returns it as a `SubGraph<N, F>`, the host-node's handle with its sub-nodes as fields of a struct the macro defines (3.7). |
 | Scope | A task started by `lithia::spawn`, `#[lithia::main]` or `#[lithia::test]`. It roots a subtree of propagation windows, which `flush()` waits for; any other task or thread acts as its own scope (11.3). |
@@ -301,7 +301,7 @@ Options are written `name: value`, or a bare name for a flag, separated by comma
 let total: DerivedHandle<i32> = node!(|a, b| a.get() + b.get(),
     { init: 0, equals: lithia::eq, resilience: NONE, disposed: MASK });      // after the last comma: the node's
 let form = node!(at: 5 { no_equals }, half: |at| at.get() / 2 { init: 1 },   // after a field's value, no comma: the field's
-    { disposed: MASK });                                                     // after the last comma: the whole store's
+    { disposed: MASK });                                                     // after the last comma: the host-node's
 let feed = node!(|a| (low { init: 9 }, high) { emit { high: *a.get() } });   // after an output's name and type: the output's
 ```
 
@@ -314,7 +314,7 @@ A field that is a `node!` of its own takes its options there, `x: node!(5, { no_
 | `no_equals` | none: a flag, which leaves the node without a comparator, so every write propagates | off | all nodes |
 | `key` | an expression whose type is `Hash + Eq + Send + Sync + 'static`, or a closure `\|a, b\| expr` whose parameters name variables in scope | none: every run makes a new node | all nodes and fields; it finds something only for one made in a body |
 | `batches` | `WHOLE`: run once every batch that reached the node is ready at it; `PARTIAL`: run on each batch as it is ready (8) | `PARTIAL` | derived nodes |
-| `resilience` | `COMPLETE`: never fail because of others; `PARTIAL`: fail once all parents are failed; `NONE`: fail once any parent is (9.2). For an output, the one it withstands is its host-node (3.7) | `COMPLETE` | derived nodes and outputs |
+| `resilience` | `COMPLETE`: never fail because of others; `PARTIAL`: fail once all parents are failed; `NONE`: fail once any parent is (9.2). An output or a field withstands its host-node's failure by it too (3.7) | `COMPLETE` | derived nodes, outputs and fields |
 | `disposed` | `FAIL`, `MASK`, `PEND`: what readers and children see once the node is disposed (10.5) | `FAIL` | all nodes |
 
 **`init`** is what a node shows until its first value. A node may be without one when it awaits its value, when its body may end without emitting it, and always when it is derived. Where the value is surely there as the node is made, `node!(1)` or `node!({ emit { node: 1 } })`, nothing could show it, and `init` is a compile error (4.6).
@@ -337,13 +337,13 @@ let editor = node!(|user, name| {
 - *A derived body or an `async` block* runs again only if something it captured changed. A captured node counts as the same while it is the same node, whatever it holds: read what the block should follow in the body around it, `let id = *user.get();`, and let the block use `id`.
 - *A future* made in the body, `node!(fetch(*user.get()), { key: 0 })`, loads again when a value its expression reads changed.
 - *A block that emits* is evaluated in every run, and each emit in it is compared for itself, a value or a future as above. In `node!((b, c) { emit { b: load(*x.get()) }; emit { c: load(*z.get()) } }, { key: 0 })`, a change of `x` loads `b` again, and what `set` wrote to `c` stays.
-- *A field* follows its store's key. A key of its own decides for that field alone. In a store without a key it keeps that field while the rest is made anew. In a keyed store it makes that field start over while the rest is kept. Use it at your own risk: a field that outlives its store is easy to lose track of.
+- *A field* follows its host-node's key. A key of its own decides for that field alone. Where the host-node has no key, it keeps that field while the rest is made anew. Where it has one, it makes that field start over while the rest is kept. Use it at your own risk: a field that outlives its host-node is easy to lose track of.
 - *An output* that the new run does not emit keeps the value it has. Once an `async` block is replaced nothing further of it lands, except what a node was already awaiting from it.
 - Two nodes made at the same place in one run need keys that differ. Outside a body there is nothing to find: the node is made as usual, with a debug event (12).
 
 `key` is evaluated once, before the value and before any capture is taken. In the closure form, `{ key: |row| row.id }`, each parameter is bound by reference to the variable of that name in scope and the body is evaluated at once, so it takes no `async` or `move` (4.6). The key's type must implement the private trait `NodeKey`, which every `Hash + Eq + Send + Sync + 'static` type does. A key is hashed together with its site and its type, so keys of different places, or of different types, never meet (4.7, 10.1).
 
-Each option appears once. These are compile errors (4.6): options outside braces; a group that is not last, or a second one; `=` in place of `:`; an unknown name; a repeated option; `equals` together with `no_equals`; a value given to `no_equals`, or none to another option; `init` where the value is there at once; and `batches` or `resilience` on a source node.
+Each option appears once. These are compile errors (4.6): options outside braces; a group that is not last, or a second one; `=` in place of `:`; an unknown name; a repeated option; `equals` together with `no_equals`; a value given to `no_equals`, or none to another option; `init` where the value is there at once; `batches` on a source node; and `resilience` on one that is no output or field.
 
 Each option's constants live in a module of its name, at the crate root and in `lithia::options` beside `eq`: `batches` takes a `lithia::batches::Batches`, `resilience` a `lithia::resilience::Resilience` and `disposed` a `lithia::disposed::Disposed`. The types are opaque, so their constants are their only values, and each prints as its path, such as `resilience::NONE`. Inside an option, that option's constants resolve without an import and no other option's do, so `{ resilience: WHOLE }` does not compile; any other expression of the right type works too, such as `{ resilience: my_policy }` (Case BM).
 
@@ -885,7 +885,7 @@ let source = node!((low, high { init: 9 }) {
 });
 source.low.set(5);
 
-// A store: each field any form of node, and free to name the fields before it.
+// The store form: each field any form of node, and free to name the fields before it.
 let rect = node!(w: 2, h: 3, area: |w, h| w.get() * h.get(), label: fetch_label() { init: String::new() });
 rect.w.set(4);
 
@@ -893,7 +893,9 @@ rect.w.set(4);
 let twice: DerivedHandle<i32> = node!(|rect.area as area| area.get() * 2);
 ```
 
-The node whose body feeds an output, or whose list holds a field, is its *host-node*, and they are its *sub-nodes*. A host-node is not a parent. A parent's change always reruns its child, while a host-node's body need not write an output when it runs. The host-node writes an output through its body, and helps to keep it alive (10.1). It may fail one, if the output's `resilience` lets it.
+The node whose body feeds an output, or whose list holds a field, is its *host-node*, and they are its *sub-nodes*. A host-node is not a parent. A parent's change always reruns its child, while a host-node's body need not write an output when it runs. The host-node writes an output through its body, and helps to keep it alive (10.1). Its failure is its own.
+
+An output or a field has a `resilience` of its own, `COMPLETE` unless it says otherwise. That alone decides whether a failure of its host-node reaches it, and the host-node's own options never do. Under `NONE` or `PARTIAL` it fails with its host-node, as a child does with a parent, and stays failed as long as its host-node is, whatever is written to it. So with `node!((a, b { resilience: NONE }) { … })`, a panic of the body leaves `a` as it is and fails `b`; after `b.set(2)`, `b` reads 2 and is still `Failed`.
 
 **Outputs.**
 
@@ -909,15 +911,15 @@ An output takes these options, each its own and none taken over from its host-no
 | `init` | its value until it is first written, or its type's default (4.4) |
 | `equals`, `no_equals` | as for any node (6.4); its first emit is compared with that first value |
 | `disposed` | what is seen once the output itself is disposed of (10.5) |
-| `resilience` | how it withstands its host-node's failure: `COMPLETE`, the default, not at all affected; `PARTIAL` and `NONE`, fails with it (9.2) |
+| `resilience` | whether its host-node's failure reaches it: `COMPLETE`, the default, never; `PARTIAL` and `NONE`, it fails with it |
 
 **Fields.**
 
-- `node!(name₁: form₁, …, nameₘ: formₘ)` declares a store: a source node of `()` with a field for each name. A field is the node that `node!(form)` would make: from a value, a function, a future, a block, a closure, `outputs` and a body, or a node that is there already, which it holds as it is. No nested `node!` is needed: `split: |n| (low, high) { … }`.
-- Everything in a store is evaluated and made in the order it is written. A field may name the fields before it, as a later `let` sees an earlier one, and a name that is no field yet is the one outside. So in `node!(limit: 10, half: |limit| limit.get() / 2)` the closure depends on the field, and fields cannot form a cycle.
+- `node!(name₁: form₁, …, nameₘ: formₘ)`, the store form, is a convenient way to declare nodes: a field for each name, and a source node of `()` as their host-node. A field is the node that `node!(form)` would make: from a value, a function, a future, a block, a closure, `outputs` and a body, or a node that is there already, which it holds as it is. No nested `node!` is needed: `split: |n| (low, high) { … }`.
+- Everything in the store form is evaluated and made in the order it is written. A field may name the fields before it, as a later `let` sees an earlier one, and a name that is no field yet is the one outside. So in `node!(limit: 10, half: |limit| limit.get() / 2)` the closure depends on the field, and fields cannot form a cycle.
 - A field may have a visibility, a type and options: `pub size: u32 = 20 { no_equals }`. The type is the one its node holds. A value whose own type is open takes it, `tags: Vec<u8> = vec![]`, and so does a closure's body, `v: Vec<u32> = |n| n.get().iter().copied().collect()`. A future gives it once awaited.
 - `name: a = b` is typed and `name: a == b` is not: the type is read where one parses and a single `=` follows.
-- Options right after a field's value are the field's. Those after the last comma are the store's own (3.2).
+- Options right after a field's value are the field's. Those after the last comma are the host-node's (3.2). A field takes every option an output takes, a plain value too, `size: 20 { resilience: NONE }`, and `key`.
 
 **Visibility.** `pub`, `pub(crate)`, `pub(super)` or `pub(in path)` before the name of an output or a field goes on the field of the struct that `node!` defines. Without one it is private, as a struct's field is: it can be used where the call stands, and, once the sub-graph is named (4.3), in that module and below it.
 
@@ -942,12 +944,12 @@ A sub-graph is a dependency, a capture and a `Readable` as its host-node is, and
    | nothing was written to it yet | is `Pending` until something writes it, though the body has ended, panicked or been disposed of, unless its `resilience` fails it |
    | the body awaits | stays as it is: `Ready`, if it awaits nothing itself |
    | the body runs and does not emit it | keeps its value, and its readers do not run |
-   | the body panics, or a parent fails the host-node | stays as it is; under `NONE` or `PARTIAL` it is `Failed`, until its host-node recovers |
-   | it fails so while it awaits a load the body gave it | loses the load, and is `Failed` until its next write; a load from outside goes on, and lands |
+   | the body panics, or a parent fails the host-node | stays as it is; under a `NONE` or `PARTIAL` of its own it is `Failed`, as long as its host-node is |
+   | it fails so while it awaits a load | still gets the value, which can be read, and stays `Failed` as long as its host-node is |
    | its own load panics | is `Failed` until its next write; its host-node and its siblings do not notice |
-   | it is written, by an emit or from outside | takes the value and is `Ready`; the write clears its failure, and no other node's |
+   | it is written, by an emit or from outside | takes the value and is `Ready`; the write clears its own failure, and no other node's. One its host-node has failed stays `Failed` as long as that is, with the new value to read |
    | the host-node's own value is written from outside | keeps its value, and still gets what it awaits; the block stops, and writes it no more (8; Case CT) |
-   | the host-node is disposed of | stays, with its value, and still gets what it awaits; the body writes it no more; under the host-node's `disposed: FAIL`, one with `NONE` or `PARTIAL` fails with "host disposed" (10.4) |
+   | the host-node is disposed of | stays, with its value, and still gets what it awaits; the body writes it no more; under the host-node's `disposed: FAIL`, one with `NONE` or `PARTIAL` fails for good, with "host disposed" (10.4) |
 
    Where the macro sees that a synchronous block always emits an output, or its own `node`, the value is there as the node is made. An output of a source node then needs neither `init` nor a default, and refuses an `init`, which nothing could show (4.6). The macro sees it where the `emit` is a statement of the block itself, its value is no future, and no `return`, `?`, `break`, `continue` or macro that could hold one stands before it; the standard library's and `tracing`'s macros that never leave do not count (Case CG). An output of a derived node starts with its `init` or its type's default in any case, until the first run.
 6. A node may have any number of outputs. A reader of one runs for its changes alone (Case CH).
@@ -1152,7 +1154,7 @@ A value is bound once, and its type is probed through layered references, as for
 
 **Outputs** are declared after the body, once its emits have fixed their types, each with its own site, first value and options. The node comes back as a sub-graph type declared inside the expansion, generic over the outputs' types. The type carries the attributes for every view that the ecosystem's crates the crate depends on add (4.3).
 
-**Fields** expand into one `node!` per field, in order, each binding its name for the fields after it, and one for the store itself. A field written as a `node!`, `x: node!(5u32)`, gives that call's input as the field's, so its node is built and named as the field's own (4.3).
+**Fields** expand into one `node!` per field, in order, each binding its name for the fields after it, and one for their host-node. A field written as a `node!`, `x: node!(5u32)`, gives that call's input as the field's, so its node is built and named as the field's own (4.3).
 
 A named site (4.3) builds the named type `types!()` defines in place of that local type. The sub-graph is a struct literal of it, by its path in the types' module, `self::lithia_types::Pos { … }`, which no import of the site's module can make ambiguous. Its fields are the handles the site makes, each placed at its field's form, so a field of another handle than its role takes is rustc's mismatch at the field's value. A named leaf expands as an unnamed one; its `node!` reads its file only to check what 4.3 asks of it, and an unnamed leaf's at the cost of a lookup.
 
@@ -1187,7 +1189,7 @@ Each of these inputs gets a dedicated message instead of a generic parse or trai
 | `init` where the value is there as the node is made, and the macro can see so: a literal, array, struct, range or repetition, or a value in parentheses | "`init` applies to nodes and outputs that may be pending; this one has its value when it is created", at the option |
 | `init` where only the value's type says so, as with a function's result | the same message, labelled "this value is ready when the node is created", noting that an async function or a future given to `node!` makes an async source node, which takes `init`. rustc shows this `HasNoInitGiven` message. |
 | `init` on an output, or for the node's own value, that a block running in the call emits on every path (3.7, rule 5) | the same message, labelled "the block emits this value at once on every path", noting that a value is pending where the block awaits it, as in `emit { node: load() }`, or may leave it unemitted. rustc shows this `TakesInitBefore` message. |
-| `batches` or `resilience` on any source node | "`x` applies to derived nodes only; a source node has no parents" |
+| `batches` on any source node, or `resilience` on one that is no output or field (3.7) | "`x` applies to derived nodes only; a source node has no parents" |
 | Another option's constant, or a value of another option's type | rustc's "cannot find value" or mismatched-types error at the value |
 | A parameter that is neither a plain identifier, an output's path nor a node's `.node.state()` or `.node.error()`, or one named twice | "dependencies are named by plain identifiers, outputs' paths, and a node's `.node.state()` or `.node.error()`, each once" |
 | A handle's `node` itself as a dependency, `\|count.node\|`, or another method of it, `\|count.node.get()\|` | "a handle's `node` is the node itself: depend on the handle for its value, or on `.node.state()` or `.node.error()` after it for its state or its error" |
@@ -1317,7 +1319,7 @@ A keyed `node!` looks its key up before it creates anything, and compares what i
   - a function's name, or another value that holds nothing, is the same while its type is;
   - anything else is opaque, keeps nothing and always counts as changed, so a keyed node that captures one reruns whenever its creator does, as an unkeyed child is rebuilt (Case BK).
 - *What follows.* `ReclaimUnchanged` returns a new handle to the node as it is, which takes the creation's comparator. `ReclaimChanged` and `CreateFresh` go on to create as in 4.5, with the lookup's result, the key and what the change detectors kept. Creation then refreshes a `ReclaimChanged` node in place (10.1): a derived node reruns with its new body, an async block restarts (8), and an emit that changed is a write. `CreateFresh` makes a new node that keeps the key.
-- *A store's key* is given to each of its nodes. A field's own key takes its place for that field, and one in a store without a key stands for that field alone. Fields are looked up one by one, in the order written.
+- *The key of a node with fields* is given to each of them. A field's own key takes its place for that field, and where the host-node has none it stands for that field alone. Fields are looked up one by one, in the order written.
 - Only the key's constructor requires `NodeKey`, so a key of the wrong type gets one error, on the key (4.6). A closure key `|row| row.id` is applied to the row's reference.
 
 ## 5. Node model

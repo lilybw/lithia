@@ -136,15 +136,16 @@ let twice: DerivedHandle<u32> = node!(|rect.area as area| area.get() * 2);
   what one `emit` writes together. An output not emitted keeps its value, and one never written yet is `Pending`.
 - A future for an output, `emit { a: load(1) }`, is awaited by that output alone, and goes on when the body ends or runs
   again, until the output is written again.
-- What a body's run does is its own node's: where it waits or panics, its outputs stay as they are, unless an output's
-  `resilience` is `NONE` or `PARTIAL`.
+- What a body's run does is its own node's: where it waits or panics, its outputs and fields stay as they are. Only one
+  whose own `resilience` is `NONE` or `PARTIAL` fails with it, for as long as its host-node is failed.
 - An output or a field takes a visibility before its name, which goes on its field of the sub-graph's
   struct, and a type, `name: T`. A field also takes `name: T = form`.
 - Fields are evaluated and made in the order written, and a closure among them may name the fields before it.
 - A field's own options follow its value with no comma, `offset: 0 { no_equals }`; a `node!` holds its own. So a struct
   literal that is a field's value is written in parentheses, and takes options after them,
   `at: (Point { x: 1, y: 2 }) { no_equals }`.
-- An output takes `init`, `equals`, `no_equals`, `resilience` and `disposed` in braces after its name and type. Every
+- An output takes `init`, `equals`, `no_equals`, `resilience` and `disposed` in braces after its name and type, and
+  a field takes them after its value. Every
   handle reserves `node` for the node itself, so a field or output cannot be named `node`: `rect.node` is the host-node.
 - A node with outputs or fields is a `SubGraph`, which `lithia::types!` can give a name.
 
@@ -177,7 +178,7 @@ let kept: DerivedHandle<Vec<SourceHandle<u32>>> = node!(|ids| {
 | `no_equals` | none, a flag: every write propagates | off | all nodes |
 | `key` | an expression that is `Hash + Eq + Send + Sync + 'static`, or a closure `\|a, b\| expr` | none | all nodes and fields, in a body |
 | `batches` | `WHOLE` or `PARTIAL` | `PARTIAL` | derived nodes |
-| `resilience` | `COMPLETE`, `PARTIAL` or `NONE` | `COMPLETE` | derived nodes and outputs |
+| `resilience` | `COMPLETE`, `PARTIAL` or `NONE` | `COMPLETE` | derived nodes, outputs and fields |
 | `disposed` | `FAIL`, `MASK` or `PEND` | `FAIL` | all nodes |
 
 - Each option may appear once, as `name: value`, and `no_equals` as its bare name. `equals` and `no_equals`
@@ -198,11 +199,11 @@ let name: SourceHandle<String> = node!("Ada".to_string());
 
 let table = node!(|user, name| {
     let id: u32 = *user.get();
-    // The whole store is kept: `size` holds what was set, until the body gives another value.
+    // Every field is kept: `size` holds what was set, until the body gives another value.
     let kept = node!(title: name.get().clone(), size: 20u32, { key: "table" });
     // One field is: the draft stays while `id` does, though `title` is made anew.
     let form = node!(title: name.get().clone(), draft: String::new() { key: id });
-    // Another key than the store's: the page starts over with another user, the rows' size stays.
+    // Another key than the host-node's: the page starts over with another user, the rows' size stays.
     let list = node!(rows: 20u32, page: 1u32 { key: id }, { key: "list" });
     // Loaded once for each user: the block follows `id`, which it is made from.
     let profile: SourceHandle<String> = node!(async { fetch(*id).await }, { key: id });
@@ -220,7 +221,7 @@ let table = node!(|user, name| {
   so what a `set` from outside wrote stays, and another is written.
 - A future the maker makes, `node!(fetch(*user.get()), { key: 0 })`, cannot be compared: it loads again if what its
   expression uses changed, the values of the nodes in it included. A node only passed on, `poll(user)`, counts as read.
-- A field without a key of its own follows its store's. A key is evaluated once, and two nodes one run makes at the same
+- A field without a key of its own follows its host-node's. A key is evaluated once, and two nodes one run makes at the same
   place need keys that differ.
 
 # Names and errors
