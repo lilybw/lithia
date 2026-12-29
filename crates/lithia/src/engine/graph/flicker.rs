@@ -36,10 +36,10 @@ impl Stabilized {
     const BUSY: u32 = 8;
 
     /// Whether `now` differs from a state of kind `kind` with the error `error` in its state's kind and in its error,
-    /// compared by identity: the state's and the error's sub-nodes it changes.
+    /// by whether it is the same failure: the state's and the error's sub-nodes it changes.
     fn changed(kind: u8, error: Option<&Failure>, now: &Stabilized) -> (bool, bool) {
         let error: bool = match (error, now.error.as_deref()) {
-            (Some(was), Some(is)) => !std::ptr::eq(was, is),
+            (Some(was), Some(is)) => !was.is_the_same_as(is),
             (was, is) => was.is_some() != is.is_some(),
         };
         (kind != now.kind, error)

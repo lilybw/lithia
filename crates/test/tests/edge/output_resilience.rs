@@ -62,6 +62,56 @@ async fn each_output_withstands_its_host_nodes_panic_as_its_own_resilience_says(
     assert_eq!(message(&host.none), None);
 }
 
+/// The options after the last comma are the host-node's alone: under `NONE` it fails, through its parent and by its own
+/// panic, and its outputs, each a node with a `resilience` of its own, stay as they are.
+#[lithia::test]
+async fn the_host_nodes_own_resilience_is_none_of_its_outputs() {
+    let x: SourceHandle<u32> = node!(1);
+    let host = node!(|x| (a: u32, b: u32 { no_equals }) {
+        let x: u32 = *x.get();
+        emit { a: x, b: x };
+        assert!(x != 2, "refused");
+    }, { resilience: NONE });
+    let shown_by_all = || (*host.node.state().get(), shown(&host.a), shown(&host.b));
+    settled(&host).await;
+    x.set(2);
+    until(|| *host.node.state().get() == State::Failed).await;
+    settled(&host).await;
+    assert_eq!((shown_by_all(), *host.a.get()), ((State::Failed, State::Ready, State::Ready), 2), "its own panic");
+    x.set(3);
+    until(|| *host.node.state().get() == State::Ready).await;
+    x.load(async { if std::hint::black_box(true) { panic!("of the parent") } else { 1 } });
+    until(|| *host.node.state().get() == State::Failed).await;
+    settled(&host).await;
+    assert_eq!((shown_by_all(), *host.b.get()), ((State::Failed, State::Ready, State::Ready), 3), "its parent's");
+    assert_eq!((message(&host.a), message(&host.b)), (None, None));
+}
+
+/// An output that fails with its host-node names what it failed with itself as well, until a write of it.
+#[lithia::test]
+async fn an_error_from_the_host_node_names_the_outputs_own_failure_until_a_write() {
+    let host = node!((out: u32 { resilience: NONE }) {
+        emit { out: 1 };
+        1u32
+    });
+    let out: SourceHandle<u32> = host.out.clone();
+    host.node.load(async { if std::hint::black_box(true) { panic!("refused") } else { 1 } });
+    until(|| *out.node.state().get() == State::Failed).await;
+    let shown_by_out = || -> (State, String, Vec<String>) {
+        let error: Arc<Failure> = (*out.node.error().get()).clone().expect("failed");
+        let causes: Vec<String> = error.causes.iter().map(|cause: &Arc<Failure>| cause.message.clone()).collect();
+        (*out.node.state().get(), error.message.clone(), causes)
+    };
+    let refused: String = "refused".to_owned();
+    assert_eq!(shown_by_out(), (State::Failed, refused.clone(), vec![]));
+    out.load(async { if std::hint::black_box(true) { panic!("of its own") } else { 1 } });
+    until(|| shown_by_out().2 == ["of its own"]).await;
+    assert_eq!(shown_by_out(), (State::Failed, refused.clone(), vec!["of its own".to_owned()]));
+    out.set(5);
+    settled(&host).await;
+    assert_eq!((shown_by_out(), *out.get()), ((State::Failed, refused, vec![]), 5));
+}
+
 /// A child under `NONE` of an output under `NONE` fails with the host-node, and comes back once a run of that ends well.
 #[lithia::test]
 async fn a_strict_child_of_an_output_fails_and_recovers_with_the_outputs_host_node() {

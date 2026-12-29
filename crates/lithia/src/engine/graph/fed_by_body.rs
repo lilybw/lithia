@@ -110,7 +110,7 @@ impl dyn AnyNode {
             self.outputs_inherit(failure.as_ref());
             // A load that lands and parents that fail share no lock: the last to change the state is followed, so an output
             // has the error its host-node ends with.
-            if is_the_same(self.failure().as_ref(), failure.as_ref()) {
+            if is_the_same(self.failure().as_deref(), failure.as_deref()) {
                 return;
             }
         }
@@ -189,6 +189,9 @@ impl dyn AnyNode {
 }
 
 /// Whether both are one failure, or none.
-fn is_the_same(one: Option<&Arc<Failure>>, other: Option<&Arc<Failure>>) -> bool {
-    one.map(Arc::as_ptr) == other.map(Arc::as_ptr)
+fn is_the_same(one: Option<&Failure>, other: Option<&Failure>) -> bool {
+    match (one, other) {
+        (Some(one), Some(other)) => one.is_the_same_as(other),
+        (one, other) => one.is_none() && other.is_none(),
+    }
 }

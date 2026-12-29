@@ -52,6 +52,84 @@ fn saving(
     }, { resilience: NONE })
 }
 
+/// A run that took over another's change goes on as the parents fail its node, which fails no more as soon as they
+/// recover, nor does what fails with it, though the run that change asks for waits (spec §7.2, §9.2).
+#[lithia::test]
+async fn a_node_whose_run_is_not_superseded_fails_no_more_once_its_parents_recover() {
+    let (x, gate): (SourceHandle<u32>, Arc<Notify>) = (node!(1), Arc::default());
+    let (began, saved): (Arc<AtomicU32>, Arc<AtomicU32>) = (Arc::default(), Arc::default());
+    let page: DerivedHandle<u32> = saving(&x, &gate, &began, &saved, AfterItsWait::Returns);
+    let below: DerivedHandle<u32> = node!(|page| *page.get() + 1, { resilience: NONE });
+    until(|| began.load(Ordering::SeqCst) == 1).await;
+    x.set(2);
+    until(|| began.load(Ordering::SeqCst) == 2).await;
+    x.load(failing());
+    until(|| (shown(&page), shown(&below)) == (State::Failed, State::Failed)).await;
+    x.set(3);
+    until(|| (shown(&page), shown(&below)) == (State::Pending, State::Ready)).await;
+    assert_eq!((message(&page), message(&below)), (None, None));
+    assert_eq!((began.load(Ordering::SeqCst), saved.load(Ordering::SeqCst)), (2, 0), "that run goes on");
+    gate.notify_one();
+    until(|| began.load(Ordering::SeqCst) == 3).await;
+    gate.notify_one();
+    settled(&page).await;
+    assert_eq!((shown(&page), *page.get(), saved.load(Ordering::SeqCst)), (State::Ready, 7, 2));
+    until(|| *below.get() == 8).await;
+}
+
+/// A `lithia::reflow` of a node its parents fail waits for the run under way, as one of any other node does, whether they
+/// recover before that ends or after (spec §7.2, §9.2).
+#[lithia::test]
+async fn a_reflow_of_a_failed_node_waits_for_the_run_under_way() {
+    for recovers_first in [true, false] {
+        let (x, gate): (SourceHandle<u32>, Arc<Notify>) = (node!(1), Arc::default());
+        let (began, saved): (Arc<AtomicU32>, Arc<AtomicU32>) = (Arc::default(), Arc::default());
+        let page: DerivedHandle<u32> = saving(&x, &gate, &began, &saved, AfterItsWait::Returns);
+        let runs = || -> (u32, u32) { (began.load(Ordering::SeqCst), saved.load(Ordering::SeqCst)) };
+        until(|| runs() == (1, 0)).await;
+        x.load(failing());
+        until(|| shown(&page) == State::Failed).await;
+        lithia::reflow(&page);
+        lithia::flush().await;
+        if recovers_first {
+            x.set(1);
+            until(|| shown(&page) == State::Pending).await;
+            lithia::flush().await;
+            assert_eq!(runs(), (1, 0), "the run under way goes on");
+            gate.notify_one();
+        } else {
+            gate.notify_one();
+            until(|| runs() == (1, 1)).await;
+            lithia::flush().await;
+            assert_eq!((runs(), shown(&page)), ((1, 1), State::Failed));
+            x.set(1);
+        }
+        until(|| runs() == (2, 1)).await;
+        gate.notify_one();
+        settled(&page).await;
+        assert_eq!((runs(), shown(&page), *page.get()), ((2, 2), State::Ready, 5), "recovers first: {recovers_first}");
+    }
+}
+
+/// A node without a value yet shows no `Pending` between the failure of its parents and the value of a run that gives it
+/// one at once (spec §7.6).
+#[lithia::test]
+async fn a_node_that_never_ran_goes_from_failed_to_ready_as_its_parents_recover() {
+    let x: SourceHandle<u32> = node!(1);
+    x.load(failing());
+    until(|| *x.node.state().get() == State::Failed).await;
+    let page: DerivedHandle<u32> = node!(|x| *x.get() + 1, { resilience: NONE });
+    let state: lithia::StateReader = page.node.state();
+    let states: Arc<Mutex<Vec<State>>> = Arc::default();
+    let _reader: DerivedHandle<()> = node!(|state| states.lock().unwrap().push(*state.get()));
+    until(|| states.lock().unwrap().last() == Some(&State::Failed)).await;
+    states.lock().unwrap().clear();
+    x.set(3);
+    settled(&page).await;
+    until(|| states.lock().unwrap().last() == Some(&State::Ready)).await;
+    assert_eq!((*page.get(), &*states.lock().unwrap()), (4, &vec![State::Ready]));
+}
+
 /// A body whose parent fails as it runs goes on to its end; its value is there to read at once, by readers that run on
 /// it, and counts once the parent recovers, unless that brings a new one.
 #[lithia::test]
@@ -121,6 +199,59 @@ async fn a_body_that_panics_after_its_nodes_parent_failed_runs_again_once_that_r
     until(|| shown(&sum) == State::Ready).await;
     settled(&sum).await;
     assert_eq!((*sum.get(), message(&sum), began.load(Ordering::SeqCst)), (5, None, 2));
+}
+
+/// The messages of the causes `error` names, in their order.
+fn causes(error: &Option<Arc<Failure>>) -> Vec<String> {
+    error
+        .iter()
+        .flat_map(|error: &Arc<Failure>| &error.causes)
+        .map(|cause: &Arc<Failure>| cause.message.clone())
+        .collect()
+}
+
+/// While its parents fail a node its error is theirs, and names what the node failed with itself after them, whichever
+/// came first: the readers of its error see each change once.
+#[lithia::test]
+async fn an_error_through_the_parents_names_the_nodes_own_failure_too() {
+    for parent_first in [true, false] {
+        let (x, gate): (SourceHandle<u32>, Arc<Notify>) = (node!(1), Arc::default());
+        let page: DerivedHandle<u32> = node!(async |x| {
+            let _: u32 = *x.get();
+            gate.notified().await;
+            assert!(std::hint::black_box(false), "of its own");
+            1
+        }, { init: 0, resilience: NONE });
+        let error_of_page = page.node.error();
+        let seen: Arc<Mutex<Vec<Vec<String>>>> = Arc::default();
+        let _reader: DerivedHandle<()> = node!(|error_of_page| {
+            seen.lock().unwrap().push(causes(&error_of_page.get()));
+        });
+        let last_seen = || -> Vec<String> { seen.lock().unwrap().last().cloned().unwrap_or_default() };
+        // The node's run has read its parent and waits.
+        lithia::flush().await;
+        if parent_first {
+            x.load(failing());
+            until(|| last_seen() == ["refused"]).await;
+            gate.notify_one();
+        } else {
+            gate.notify_one();
+            until(|| message(&page).as_deref() == Some("of its own")).await;
+            x.load(failing());
+        }
+        until(|| last_seen() == ["refused", "of its own"]).await;
+        settled(&page).await;
+        assert_eq!((shown(&page), message(&page).as_deref()), (State::Failed, Some("parent failed")));
+        // Once the parent recovers the node runs again, as it had failed by itself.
+        gate.notify_one();
+        x.set(1);
+        until(|| message(&page).as_deref() == Some("of its own")).await;
+        settled(&page).await;
+        let of_the_parent: Vec<Vec<String>> =
+            seen.lock().unwrap().iter().filter(|causes: &&Vec<String>| !causes.is_empty()).cloned().collect();
+        let both: Vec<String> = vec!["refused".to_owned(), "of its own".to_owned()];
+        assert_eq!(of_the_parent, if parent_first { vec![vec!["refused".to_owned()], both] } else { vec![both] });
+    }
 }
 
 /// What failed the host-node before the code of its output's load emits.

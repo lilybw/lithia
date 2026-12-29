@@ -418,22 +418,29 @@ pub(super) fn decide(
         Some(causes) => {
             // A run in flight goes on: what it read had not failed.
             fail_by_parents(node.as_node(), sched, causes, work);
-            // A reason the failure does not cancel leaves the node no last run, so recovery reruns it (spec §9.2).
-            if outlasting {
-                sched.body_run_state().ran_at = Stamp::NONE;
+            let runs: &mut RunSchedule = sched.body_run_state();
+            let for_a_reflow: bool =
+                runs.entries.get(&window).is_some_and(|entry: &OpenEntry| entry.reflow_only(runs.ran_at));
+            // A reflow waits for that run, failed or not.
+            if !for_a_reflow || runs.run_in_flight.is_none() {
+                // A reason the failure does not cancel leaves the node no last run, so recovery reruns it (spec §9.2).
+                if outlasting {
+                    runs.ran_at = Stamp::NONE;
+                }
+                // The run may still be in its first poll, which releases this window with its own (spec §7.2).
+                if !join_run(node, sched, window, work) {
+                    settle(node, sched, window, work);
+                }
+                return false;
             }
-            // That run may still be in its first poll, which releases this window with its own (spec §7.2).
-            if !join_run(node, sched, window, work) {
-                settle(node, sched, window, work);
-            }
-            return false;
         }
         // Recovered: a change of state, which reruns the node only if its last run doesn't stand or a parent changed, as
         // it reads that parent, since that run; otherwise it shows what it does by itself (spec §9.2).
         None if node.visible_state().inherits_a_failure() => {
             let runs: &RunSchedule = sched.body_run_state();
             force = !last_run_stands(node.as_node(), runs) || parents_changed_since(node, runs.ran_at);
-            if !force {
+            // A run that is to start ends the failure as it begins; one that goes on shows what the node is meanwhile.
+            if !force || runs.run_in_flight.is_some() {
                 node.parents_recovered();
             }
         }
@@ -808,8 +815,8 @@ mod tests {
         assert_eq!(erased.visible_state().error().expect("failed").causes.len(), 2);
         assert_eq!(fail(erased.as_node(), &mut sched, &[&b]), 1, "a cause fewer");
         // One whose parents fail it no more, or that failed by itself, is failed anew by the same causes.
-        erased.visible_state().begin_run();
-        assert!(erased.visible_state().error().is_some(), "the error is kept while the rerun is pending");
+        erased.visible_state().body_begins();
+        assert!(erased.visible_state().error().is_none(), "a run begins as they fail it no more");
         assert_eq!(fail(erased.as_node(), &mut sched, &[&b]), 1, "pending, no longer failed");
         erased.parents_recovered();
         erased.visible_state().fail(cause("its own"));
@@ -1119,6 +1126,9 @@ mod tests {
             assert_eq!(queued, forced && !in_flight, "{case}");
             let superseded: bool = sched.run_slot().is_some_and(|slot: &RunSlot| slot.restart);
             assert_eq!(superseded, forced && in_flight, "{case}");
+            // Its rerun ends the failure of its parents as it begins, unless a run goes on until then.
+            let fails_still: bool = by_parents && forced && !in_flight;
+            assert_eq!(node.visible_state().inherits_a_failure(), fails_still, "{case}");
             assert_eq!(sched.body_run_state().entries.get(&window).is_some(), forced, "{case}");
             if forced {
                 let due: RunReason = sched.body_run_state().entries.get(&window).expect("kept").due;

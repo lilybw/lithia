@@ -205,13 +205,13 @@ shows only when its test is run.
   D5–D27, what a disposal leaves: the last item each child still runs on, what is held for it and for how long
   (D16–D20), what that last run makes, replaces or refreshes (D22, D23, D25), the constants, with the keyed nodes they
   made (D12, D21, D24, D26, D27), a disposed host-node's outputs, and what its body gave them or was to.
-- P1–P38, sub-nodes: the filtered releases, readers of some sub-nodes, the state and error their stamps
+- P1–P45, sub-nodes: the filtered releases, readers of some sub-nodes, the state and error their stamps
   tell apart, an error kept while a rerun is pending and cleared by a success, a state dependency that
   reads no value, plain nodes' stamps, readers that read what was stabilized, a stabilization's busy mark,
   its store before its stamp, the successes and shutdowns it stabilizes and the streams it wakes after the
-  scheduling lock, a failure through the parents kept while its causes are the same, what it leaves a node owed (P30–P36), what it shows
-  meanwhile (P37, P38), an output's first
-  emit stabilized for the readers of its state, an output's own stamp and the changes a release brings its readers,
+  scheduling lock, a failure through the parents kept while its causes are the same, what it leaves a node owed (P30–P36, P44), what
+  the node shows meanwhile (P37–P40) and as it ends (P42, P43, P45), a load's value while a later one is to come (P41), an
+  output's first emit stabilized for the readers of its state, an output's own stamp and the changes a release brings its readers,
   the `Pending` a phase lets be stabilized, and flicker
   suppression's loom models: a stabilization under way marked busy until its stamp is set, and the state
   and error read under the stabilization lock.

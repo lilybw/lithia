@@ -16,7 +16,7 @@ use std::task::{Context, Poll};
 use std::time::Duration;
 
 use lithia::testing::settled;
-use lithia::{DerivedHandle, Failure, Setter, SourceHandle, State, node};
+use lithia::{DerivedHandle, Failure, Setter, SourceHandle, State, StateReader, node};
 use lithia_test::until;
 use tokio::sync::Notify;
 
@@ -1010,6 +1010,75 @@ async fn a_run_stopped_by_a_disposal_in_the_poll_that_handed_a_load_over_leaves_
         loads.gate(2).notify_one();
         until(|| *host.slow.get() == 2).await;
         assert_eq!(shown(&host.slow), State::Failed, "panics: {panics}");
+    }
+}
+
+/// A run whose load waits for the one let land panics: that one gives the node a value, which ends the failure, and as
+/// the last run's is still to come the node is `Pending` for it (spec §3.6, §9.1).
+#[lithia::test]
+async fn a_failed_node_is_pending_once_a_load_gives_it_a_value_while_a_later_one_is_to_come() {
+    let n: SourceHandle<u32> = node!(1);
+    let loads: Arc<LoadsByInput> = Arc::default();
+    let page: DerivedHandle<u32> = node!(|n| {
+        let input: u32 = *n.get();
+        emit { node: loads.load(input) };
+        assert!(input != 3, "its own");
+    });
+    until(|| loads.started() == [1]).await;
+    n.set(2);
+    until(|| loads.started() == [1, 2]).await;
+    n.set(3);
+    until(|| shown(&page) == State::Failed).await;
+    loads.gate(2).notify_one();
+    until(|| *page.get() == 2).await;
+    until(|| loads.started() == [1, 2, 3]).await;
+    lithia::flush().await;
+    assert_eq!((shown(&page), page.node.error().get().is_some()), (State::Pending, false));
+    loads.gate(3).notify_one();
+    settled(&page).await;
+    assert_eq!((shown(&page), *page.get()), (State::Ready, 3));
+}
+
+/// A node without a value yet, whose parents recover before the first poll of a load handed over to it has ended, shows no
+/// `Pending`: the load may have its value at once, as after a failure of its own (spec §7.6).
+#[lithia::test(tokio::test(flavor = "multi_thread", worker_threads = 3))]
+async fn a_node_restored_before_its_loads_first_poll_has_ended_shows_no_pending() {
+    for of_an_output in [false, true] {
+        let parent: SourceHandle<u32> = node!(1);
+        let handed_over: Arc<HeldInItsPoll> = Arc::default();
+        let watched: Arc<Notify> = Arc::default();
+        let host = node!(async |parent| (slow: u32 { resilience: NONE }) {
+            let _: u32 = *parent.get();
+            watched.notified().await;
+            let at_once = async { 7 };
+            if *of_an_output {
+                emit { slow: at_once, node: 7 };
+            } else {
+                emit { node: at_once, slow: 7 };
+            }
+            // The load is polled once this poll of the body has ended.
+            handed_over.hold();
+        }, { resilience: NONE });
+        let state: StateReader = if of_an_output { host.slow.node.state() } else { host.node.state() };
+        let value = || if of_an_output { *host.slow.get() } else { *host.node.get() };
+        let states: Arc<Mutex<Vec<State>>> = Arc::default();
+        let _reader: DerivedHandle<()> = node!(|state| states.lock().unwrap().push(*state.get()));
+        let parent_is_ready = node!(|parent.node.state() as state| *state.get() == State::Ready);
+        until(|| states.lock().unwrap().last() == Some(&State::Pending)).await;
+        watched.notify_one();
+        handed_over.entered().await;
+        parent.load(failing());
+        until(|| *state.get() == State::Failed).await;
+        until(|| states.lock().unwrap().last() == Some(&State::Failed) && !*parent_is_ready.get()).await;
+        states.lock().unwrap().clear();
+        // Equal to the value the run read, so the node is restored without another.
+        parent.set(1);
+        until(|| *parent_is_ready.get()).await;
+        assert_eq!(*state.get(), State::Failed, "until the first poll says which, of an output: {of_an_output}");
+        handed_over.let_go();
+        until(|| *state.get() == State::Ready).await;
+        settled(&host).await;
+        assert_eq!((value(), &*states.lock().unwrap()), (7, &vec![State::Ready]), "of an output: {of_an_output}");
     }
 }
 

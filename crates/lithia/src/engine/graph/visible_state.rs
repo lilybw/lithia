@@ -112,16 +112,37 @@ impl VisibleState {
         self.phase.fetch_and(!bits, Ordering::SeqCst);
     }
 
-    /// The node's error: the failure it inherits, or its latest until its next success, whatever its state (spec §3.4).
+    /// The node's error: the failure it inherits, with its own among the causes while it has failed by itself as well, or
+    /// its latest until its next success, whatever its state (spec §3.4, §9.2).
     pub(crate) fn error(&self) -> Option<Arc<Failure>> {
         if let Some(inherited) = self.inherited_failure() {
-            return Some(inherited);
+            return Some(match self.own_failure() {
+                Some(own) => {
+                    let mut both: Failure = (*inherited).clone();
+                    both.causes.push(own);
+                    Arc::new(both)
+                }
+                None => inherited,
+            });
         }
         if self.phase() & phase::ERRORED == 0 {
             return None;
         }
         // A success clearing it between the bit and the record leaves none, as the bit would say.
         self.error.load_full()
+    }
+
+    /// What the node failed with by itself, while it is failed so.
+    fn own_failure(&self) -> Option<Arc<Failure>> {
+        if self.phase() & phase::FAILED == 0 {
+            return None;
+        }
+        // The bit once more, under the record's lock: a run that starts leaves the record and clears it.
+        self.error.update(
+            |record: &mut Option<Arc<Failure>>| {
+                if self.phase() & phase::FAILED == 0 { None } else { record.clone() }
+            },
+        )
     }
 
     /// The failure its parents or its host-node bring it, if they do.
@@ -145,16 +166,21 @@ impl VisibleState {
         drop(previous);
     }
 
-    /// Its parents or its host-node fail it no more: it shows what it does by itself (spec §9.2).
+    /// Its parents or its host-node fail it no more: it shows what it does by itself (spec §9.2), `Pending` for a load only
+    /// once its first poll left it awaited, whatever was shown before the failure (spec §7.6).
     #[inline]
     pub(crate) fn inherit_no_more(&self) {
         if !self.inherits_a_failure() {
             return;
         }
+        let awaited: MutexGuard<'_, AwaitedLoadsSlot> = self.awaited.lock();
+        let unpolled: bool = awaited.as_deref().is_some_and(AwaitedLoads::first_poll_is_due);
+        let ended: u32 = phase::INHERITS_A_FAILURE | if unpolled { phase::STABILIZED_PENDING } else { 0 };
         let previous: Option<Arc<Failure>> = self.inherited_failure.update(|record: &mut Option<Arc<Failure>>| {
-            self.clear_bits(phase::INHERITS_A_FAILURE);
+            self.clear_bits(ended);
             record.take()
         });
+        drop(awaited);
         drop(previous);
     }
 
@@ -162,18 +188,18 @@ impl VisibleState {
     /// succeeds (spec §3.4).
     #[inline]
     pub(crate) fn begin_run(&self) {
-        let Some(inherited) = self.inherited_failure() else {
-            self.transition(phase::PENDING, phase::FAILED);
-            return;
-        };
-        let ended: u32 = phase::FAILED | phase::STABILIZED_PENDING | phase::INHERITS_A_FAILURE;
-        self.set_error(inherited, phase::PENDING, ended);
-        drop(self.inherited_failure.update(Option::take));
+        self.transition(phase::PENDING, phase::FAILED);
     }
 
-    /// A run of the node's body starts: `Pending` until the body gives it a value or ends (spec §3.4, §8).
+    /// A run of the node's body starts, as its parents fail it no more: `Pending` until the body gives it a value or ends
+    /// (spec §3.4, §8).
     #[inline]
     pub(crate) fn body_begins(&self) {
+        if self.inherits_a_failure() {
+            // Its first poll says whether it is `Pending` (spec §7.6).
+            self.clear_bits(phase::STABILIZED_PENDING);
+            self.inherit_no_more();
+        }
         if self.phase() & (phase::PENDING | phase::HOLDS_LOAD) == 0 {
             // Nothing is awaited.
             self.begin_run();
@@ -259,17 +285,24 @@ impl VisibleState {
         let mut awaited: MutexGuard<'_, AwaitedLoadsSlot> = self.awaited.lock();
         let owner: LoadOwner = awaited.as_deref().map(AwaitedLoads::owner_under_way)?;
         let step: LoadStep = AwaitedLoads::gave(&mut awaited, load, gave)?;
+        let a_later_load: bool =
+            awaited.as_deref().is_some_and(|held: &AwaitedLoads| held.owner_of_the_latest() != owner);
         // A later write: the load that waited, one its code handed over, or the item of a run after its own.
-        let waits_on: bool = match awaited.as_deref() {
-            Some(held) => (gave == LoadGave::NoValue && failure.is_none()) || held.owner_of_the_latest() != owner,
-            None => false,
-        } || matches!(owner, LoadOwner::Run(run) if overtaken(run));
+        let waits_on: bool = a_later_load
+            || (gave == LoadGave::NoValue && failure.is_none() && awaited.is_some())
+            || matches!(owner, LoadOwner::Run(run) if overtaken(run));
         let ended: u32 = if waits_on { 0 } else { phase::PENDING };
         match failure {
             Some(failure) if waits_on => self.set_error(failure.into(), 0, 0),
             Some(failure) => self.fail(failure),
             None if gave != LoadGave::NoValue => {
-                self.succeed(ended | phase::FAILED | phase::AWAITS_FIRST_VALUE);
+                if a_later_load {
+                    // The panic of the run that handed that over ended the wait, and this ends the failure.
+                    self.transition(phase::PENDING, 0);
+                }
+                // A run after its own that failed without a load of its own stays failed: this was written before.
+                let failed: u32 = if waits_on && !a_later_load { 0 } else { phase::FAILED };
+                self.succeed(ended | failed | phase::AWAITS_FIRST_VALUE);
             }
             // An output that has had no value goes on waiting for one.
             None if self.phase() & phase::AWAITS_FIRST_VALUE != 0 => {
@@ -552,6 +585,28 @@ mod tests {
             assert_eq!(visible.phase(), PENDING);
         }
         put(visible, 0, false);
+    }
+
+    #[test]
+    fn a_value_of_a_load_ends_the_failure_of_no_run_after_the_one_that_handed_it_over() {
+        let node: SourceHandle<u32> = source();
+        let erased: NodeRef = node.node.erased();
+        let visible: &VisibleState = erased.visible_state();
+        for (gave, overtaken, after) in [
+            (LoadGave::LastValue, false, 0),
+            (LoadGave::Item, false, 0),
+            (LoadGave::LastValue, true, FAILED | ERRORED),
+            (LoadGave::Item, true, FAILED | ERRORED),
+        ] {
+            let load: Arc<Load> = Load::new(None);
+            visible.await_load(load.clone(), LoadOwner::Run(RunId::FIRST)).wake();
+            visible.fail(Failure::new("its own", SITE));
+            let step: Option<LoadStep> = visible.load_gave(&load, gave, None, |_: RunId| overtaken);
+            step.expect("it is awaited").dropped.wake();
+            assert_eq!(visible.phase() & (PENDING | FAILED | ERRORED), after, "overtaken {overtaken}");
+            visible.drop_every_load().wake();
+            put(visible, 0, false);
+        }
     }
 
     #[test]

@@ -988,8 +988,8 @@ MUTATIONS: list[Mutation] = [
     Mutation(
         "P10", "A run's start clearing the error, so a node rerunning after a failure is `Pending` with none (spec §3.4)",
         "crates/lithia/src/engine/graph/visible_state.rs",
-        "            self.transition(phase::PENDING, phase::FAILED);\n            return;\n",
-        "            self.transition(phase::PENDING, phase::FAILED);\n            self.succeed(0);\n            return;\n",
+        "        self.transition(phase::PENDING, phase::FAILED);\n    }\n",
+        "        self.transition(phase::PENDING, phase::FAILED);\n        self.succeed(0);\n    }\n",
         "edge", "the_error_is_kept_while_a_rerun_is_pending_and_cleared_by_its_success",
     ),
     Mutation(
@@ -2487,7 +2487,7 @@ MUTATIONS: list[Mutation] = [
         "G83", "An output that fails with its host-node keeping an earlier error than the node ends with, where two "
         "failures of the node meet (spec §9.2)",
         "crates/lithia/src/engine/graph/fed_by_body.rs",
-        "            if is_the_same(self.failure().as_ref(), failure.as_ref()) {\n",
+        "            if is_the_same(self.failure().as_deref(), failure.as_deref()) {\n",
         "            if self.failure().is_some() == failure.is_some() {\n",
         "loom", "a_load_of_the_own_value_that_fails_as_a_parent_fails_its_node_is_loaded_again_on_recovery",
     ),
@@ -2790,8 +2790,8 @@ MUTATIONS: list[Mutation] = [
         "P31", "A reflow or a forced rerun that a parent's failure prevents leaving its node's last run, so the node is "
         "restored without it (spec §7.2, §9.2)",
         "crates/lithia/src/engine/protocol/propagate.rs",
-        "            if outlasting {\n                sched.body_run_state().ran_at = Stamp::NONE;\n",
-        "            if false && outlasting {\n                sched.body_run_state().ran_at = Stamp::NONE;\n",
+        "                if outlasting {\n                    runs.ran_at = Stamp::NONE;\n",
+        "                if false && outlasting {\n                    runs.ran_at = Stamp::NONE;\n",
         "validation", "a_node_reflowed_while_its_parent_is_failed_reruns_once_it_recovers",
     ),
     Mutation(
@@ -2837,16 +2837,17 @@ MUTATIONS: list[Mutation] = [
     Mutation(
         "P37", "A value the node is given while its parents fail it ending that failure (spec §9.2)",
         "crates/lithia/src/engine/graph/visible_state.rs",
-        "        self.succeed(phase::PENDING | phase::FAILED | phase::AWAITS_FIRST_VALUE);\n        self.let_go(&mut awaited)\n",
-        "        self.inherit_no_more();\n        self.succeed(phase::PENDING | phase::FAILED | phase::AWAITS_FIRST_VALUE);\n"
-        "        self.let_go(&mut awaited)\n",
+        "            return DroppedLoads::default();\n        }\n        let mut awaited: MutexGuard<'_, AwaitedLoadsSlot> = "
+        "self.awaited.lock();\n        self.succeed(",
+        "            return DroppedLoads::default();\n        }\n        self.inherit_no_more();\n"
+        "        let mut awaited: MutexGuard<'_, AwaitedLoadsSlot> = self.awaited.lock();\n        self.succeed(",
         "edge", "a_body_goes_on_as_its_nodes_parent_fails_and_its_value_stands_once_that_recovers",
     ),
     Mutation(
         "P38", "A node whose parents fail it showing the failure of its own (spec §9.2)",
         "crates/lithia/src/engine/graph/visible_state.rs",
-        "        if let Some(inherited) = self.inherited_failure() {\n            return Some(inherited);\n        }\n",
-        "",
+        "        if let Some(inherited) = self.inherited_failure() {\n            return Some(match",
+        "        if let Some(inherited) = None::<Arc<Failure>> {\n            return Some(match",
         "edge", "a_body_that_panics_after_its_nodes_parent_failed_runs_again_once_that_recovers",
     ),
     Mutation(
@@ -2857,6 +2858,51 @@ MUTATIONS: list[Mutation] = [
         "                displaced.dropped_loads.append(cell.visible_state.value_is_there());\n"
         "                cell.visible_state.inherit_no_more();\n",
         "edge", "a_write_to_an_output_ends_no_failure_of_its_host_node_whoever_makes_it",
+    ),
+    Mutation(
+        "P40", "An error through the parents leaving out what the node failed with itself (spec §9.2)",
+        "crates/lithia/src/engine/graph/visible_state.rs",
+        "                    both.causes.push(own);\n",
+        "                    drop(own);\n",
+        "edge", "an_error_through_the_parents_names_the_nodes_own_failure_too",
+    ),
+    Mutation(
+        "P41", "A failed node `Ready` with an earlier load's value while a later one is to come (spec §9.1)",
+        "crates/lithia/src/engine/graph/visible_state.rs",
+        "                if a_later_load {\n",
+        "                if false {\n",
+        "edge", "a_failed_node_is_pending_once_a_load_gives_it_a_value_while_a_later_one_is_to_come",
+    ),
+    Mutation(
+        "P42", "The end of an inherited failure showing a `Pending` before the first poll of the load awaited (spec §7.6)",
+        "crates/lithia/src/engine/graph/visible_state.rs",
+        "if unpolled { phase::STABILIZED_PENDING } else { 0 }",
+        "if unpolled { 0 } else { 0 }",
+        "edge", "a_node_restored_before_its_loads_first_poll_has_ended_shows_no_pending",
+    ),
+    Mutation(
+        "P43", "A node whose parents recovered failed on until the run that goes on ends, where the rerun it is due for "
+        "waits for that (spec §7.2, §9.2)",
+        "crates/lithia/src/engine/protocol/propagate.rs",
+        "            if !force || runs.run_in_flight.is_some() {\n",
+        "            if !force {\n",
+        "edge", "a_node_whose_run_is_not_superseded_fails_no_more_once_its_parents_recover",
+    ),
+    Mutation(
+        "P44", "A reflow of a node its parents fail leaving it no last run though one goes on, which their recovery then "
+        "supersedes (spec §7.2, §9.2)",
+        "crates/lithia/src/engine/protocol/propagate.rs",
+        "            if !for_a_reflow || runs.run_in_flight.is_none() {\n",
+        "            if true || !for_a_reflow {\n",
+        "edge", "a_reflow_of_a_failed_node_waits_for_the_run_under_way",
+    ),
+    Mutation(
+        "P45", "A run of a node without a value yet that starts as its parents recover showing a `Pending` before its "
+        "first poll ended (spec §7.6)",
+        "crates/lithia/src/engine/graph/visible_state.rs",
+        "            self.clear_bits(phase::STABILIZED_PENDING);\n            self.inherit_no_more();\n",
+        "            self.inherit_no_more();\n",
+        "edge", "a_node_that_never_ran_goes_from_failed_to_ready_as_its_parents_recover",
     ),
     Mutation(
         "P29", "A release dropping the change of a sub-node its reader's last run started after, so the reader settles "
