@@ -13,7 +13,6 @@ use syn::{Expr, Ident};
 use lithia_parsing::hosted::OutputSpec;
 
 use super::derived::param_ident;
-use super::emitted_pieces::{Analysis, analyse};
 use super::hosted::out_token;
 
 /// The `key` option: an expression, or a closure whose parameters name variables in scope.
@@ -134,12 +133,11 @@ pub(super) fn detectors(names: &[Ident], uses_self: bool, evaluated: &HashSet<St
     }
 }
 
-/// What the load that `written` gives is compared by with the one given before: each input of the expression where it
-/// stands, a handle by the value it holds (spec §4.7).
-pub(super) fn made_of(written: &Expr) -> TokenStream {
+/// What a load is compared by with the one given before: `names`, as they are where this stands, a handle by the value it
+/// holds where it is `evaluated` (spec §4.7).
+pub(super) fn inputs_of(names: &[Ident], uses_self: bool, evaluated: &HashSet<String>) -> TokenStream {
     let lithia: TokenStream = crate::krate::lithia();
-    let Analysis { names, self_class, evaluated, .. }: Analysis = analyse(written);
-    let probed: TokenStream = detectors(&names, self_class.is_some(), &evaluated);
+    let probed: TokenStream = detectors(names, uses_self, evaluated);
     quote!({
         #probed
         #lithia::__private::CapturedComparisonInputs::of(&__lithia_probes)

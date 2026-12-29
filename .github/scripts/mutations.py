@@ -2632,6 +2632,14 @@ MUTATIONS: list[Mutation] = [
         "edge", "an_output_disposed_of_beside_its_hosts_refresh_is_waited_for_by_nothing",
     ),
     Mutation(
+        "G102", "A local that a keyed node's load is made of compared by the names its own statement uses alone, so a change "
+        "that reaches it through another local starts nothing (spec §4.7)",
+        "crates/macro/src/node/load_inputs.rs",
+        "            reached.extend(part.used());\n",
+        "",
+        "edge", "a_local_counts_as_what_it_was_made_from",
+    ),
+    Mutation(
         "N133", "Two dependencies let through under one name, `|a as c, b as c|`, so the body reads only the last",
         "crates/parsing/src/hosted.rs",
         "            if bound_twice {\n",
@@ -3367,9 +3375,10 @@ MUTATIONS: list[Mutation] = [
     Mutation(
         "N112", "A `let` in an expression macro's arguments bound for the code after it, so a name it shares is no "
         "longer captured (spec §4.2)", "crates/macro/src/captures/mod.rs",
-        "            self.push();\n        }\n        self.mac_arguments(mac);\n        if !statement {\n"
-        "            self.pop();\n",
-        "        }\n        self.mac_arguments(mac);\n        if !statement {\n",
+        "        self.in_unknown_statement = outside;\n        if !statement {\n            self.pop();\n",
+        "        self.in_unknown_statement = outside;\n        if !statement {\n"
+        "            let bound: Bindings = self.scopes.pop().unwrap_or_default();\n"
+        "            self.scopes.last_mut().into_iter().for_each(|scope: &mut Bindings| scope.extend(bound.clone()));\n",
         "macro", "a_let_in_a_macros_arguments_binds_inside_them_alone",
     ),
     Mutation(
@@ -3424,8 +3433,8 @@ MUTATIONS: list[Mutation] = [
     Mutation(
         "N121", "A function called through a `macro_rules!` expression captured as a value it may write (spec §4.2)",
         "crates/macro/src/captures/mod.rs",
-        "                if !matches!(ungroup_all(&call.func), Expr::Path(_)) {\n",
-        "                if !matches!(&*call.func, Expr::Path(_)) {\n",
+        "                match ungroup_all(&call.func) {\n",
+        "                match &*call.func {\n",
         "macro", "a_function_called_through_a_macro_rules_expression_is_no_capture",
     ),
     Mutation(

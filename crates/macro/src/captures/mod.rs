@@ -58,6 +58,16 @@ pub(crate) struct CaptureAnalyzer {
     opaque: u32,
     /// Depth of async blocks, each a body of its own that runs once it is polled.
     async_blocks: u32,
+    /// Every name the code binds, in whichever scope.
+    pub(crate) bound: HashSet<String>,
+    /// The free names the code calls as functions, which are no captures.
+    pub(crate) called: HashSet<String>,
+    /// The names whose value the code may change in place: assigned, borrowed `&mut`, or given to a method's call.
+    pub(crate) changed: HashSet<String>,
+    /// Whether what is read is a statement macro the analysis doesn't know, which may bind the names it is given.
+    in_unknown_statement: bool,
+    /// The captured names seen first in such a macro, so perhaps the code's own.
+    pub(crate) perhaps_bound: HashSet<String>,
 }
 
 /// The uses of one captured name.
@@ -113,7 +123,13 @@ impl CaptureAnalyzer {
         self.scopes.iter().any(|scope: &Bindings| scope.contains(name))
     }
 
+    /// The names bound so far in the outermost scope, which the statements after these see.
+    pub(crate) fn outermost(&self) -> HashSet<String> {
+        self.scopes.first().cloned().unwrap_or_default()
+    }
+
     pub(crate) fn bind(&mut self, name: &Ident) {
+        self.bound.insert(name.to_string());
         if let Some(scope) = self.scopes.last_mut() {
             scope.insert(name.to_string());
         }
@@ -192,10 +208,33 @@ impl CaptureAnalyzer {
             return None;
         } else if self.seen.insert(name.clone()) {
             self.found.push(ident.clone());
+            if self.in_unknown_statement {
+                self.perhaps_bound.insert(name.clone());
+            }
+        }
+        if self.opaque > 0 {
+            self.changed.insert(name.clone());
         }
         let uses: &mut Uses = self.uses.entry(name).or_default();
         uses.evaluated |= self.async_blocks == 0;
         Some(uses)
+    }
+
+    /// Notes that the code may change what `place` is of: the name it starts from, through fields, indices and calls.
+    fn change(&mut self, place: &Expr) {
+        match ungroup_all(place) {
+            Expr::Path(path) => {
+                self.changed.extend(single_name(path).map(ToString::to_string));
+            }
+            Expr::Field(field) => self.change(&field.base),
+            Expr::Index(index) => self.change(&index.expr),
+            Expr::MethodCall(call) => self.change(&call.receiver),
+            Expr::Paren(paren) => self.change(&paren.expr),
+            Expr::Reference(reference) => self.change(&reference.expr),
+            Expr::Unary(unary) => self.change(&unary.expr),
+            Expr::Tuple(places) => places.elems.iter().for_each(|place: &Expr| self.change(place)),
+            _ => {}
+        }
     }
 
     /// A field path: a captured name, or `self`, followed by named fields only; read through parentheses and the
@@ -248,8 +287,12 @@ impl CaptureAnalyzer {
             }
             Expr::Call(call) => {
                 // A function called by its path is no capture.
-                if !matches!(ungroup_all(&call.func), Expr::Path(_)) {
-                    self.expr(&call.func);
+                match ungroup_all(&call.func) {
+                    Expr::Path(path) => {
+                        let called: Option<String> = single_name(path).map(ToString::to_string);
+                        self.called.extend(called.filter(|name: &String| !self.is_bound(name)));
+                    }
+                    _ => self.expr(&call.func),
                 }
                 for arg in &call.args {
                     self.expr(arg);
@@ -257,6 +300,9 @@ impl CaptureAnalyzer {
             }
             Expr::MethodCall(call) => {
                 let method: String = call.method.to_string();
+                if !call.args.is_empty() || method.ends_with("_mut") {
+                    self.change(&call.receiver);
+                }
                 // A method of a handle's `node` is a use of the handle: `x.node.get()` reads `x`, `x.node.set(v)`
                 // may write it, as `x.get()` and `x.set(v)` do.
                 if let Expr::Field(field) = ungroup_all(&call.receiver)
@@ -349,10 +395,14 @@ impl CaptureAnalyzer {
                 }
             }
             Expr::Assign(assign) => {
+                self.change(&assign.left);
                 self.expr(&assign.left);
                 self.expr(&assign.right);
             }
             Expr::Binary(binary) => {
+                if assigns(&binary.op) {
+                    self.change(&binary.left);
+                }
                 self.expr(&binary.left);
                 self.expr(&binary.right);
             }
@@ -369,7 +419,12 @@ impl CaptureAnalyzer {
                     self.expr(end);
                 }
             }
-            Expr::Reference(reference) => self.expr(&reference.expr),
+            Expr::Reference(reference) => {
+                if reference.mutability.is_some() {
+                    self.change(&reference.expr);
+                }
+                self.expr(&reference.expr);
+            }
             Expr::RawAddr(raw) => self.expr(&raw.expr),
             Expr::Paren(paren) => self.expr(&paren.expr),
             Expr::Group(group) => self.expr(&group.expr),
@@ -442,7 +497,13 @@ impl CaptureAnalyzer {
                 self.pat(&local.pat);
             }
             Stmt::Item(_) => {}
-            Stmt::Expr(expr, _) => self.expr(expr),
+            Stmt::Expr(expr, _) => {
+                // A method called for what it does, as `rows.clear();`.
+                if matches!(expr, Expr::MethodCall(_)) {
+                    self.change(expr);
+                }
+                self.expr(expr);
+            }
             Stmt::Macro(mac) => self.mac(&mac.mac, true),
         }
     }
@@ -468,7 +529,10 @@ impl CaptureAnalyzer {
         if !statement {
             self.push();
         }
+        let outside: bool = self.in_unknown_statement;
+        self.in_unknown_statement |= statement && known(&mac.path).is_none() && !is_node_macro(&mac.path);
         self.mac_arguments(mac);
+        self.in_unknown_statement = outside;
         if !statement {
             self.pop();
         }
@@ -510,6 +574,8 @@ impl CaptureAnalyzer {
     fn format_mac(&mut self, mac: &Macro, at: usize) -> Option<ArgumentReading> {
         let args: Punctuated<Expr, Token![,]> = Punctuated::parse_terminated.parse2(mac.tokens.clone()).ok()?;
         let mut named: HashSet<String> = HashSet::new();
+        // What `write!` writes to.
+        args.iter().take(at).for_each(|arg: &Expr| self.change(arg));
         for arg in &args {
             if let Expr::Assign(assign) = arg
                 && let Expr::Path(path) = &*assign.left
@@ -655,6 +721,24 @@ impl CaptureAnalyzer {
             }
         }
     }
+}
+
+/// Whether `op` assigns to its left side, as `+=` does.
+fn assigns(op: &syn::BinOp) -> bool {
+    use syn::BinOp;
+    matches!(
+        op,
+        BinOp::AddAssign(_)
+            | BinOp::SubAssign(_)
+            | BinOp::MulAssign(_)
+            | BinOp::DivAssign(_)
+            | BinOp::RemAssign(_)
+            | BinOp::BitXorAssign(_)
+            | BinOp::BitAndAssign(_)
+            | BinOp::BitOrAssign(_)
+            | BinOp::ShlAssign(_)
+            | BinOp::ShrAssign(_)
+    )
 }
 
 /// Where among the trees of `tokens`, expressions between commas, each expression starts: a comma inside one, as a

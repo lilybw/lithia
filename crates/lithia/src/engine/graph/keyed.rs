@@ -143,6 +143,12 @@ impl CapturedComparisonInputs {
         CapturedComparisonInputs(Arc::new(probes.iter().map(|probe: &&dyn KeyedChangeDetector| probe.keep()).collect()))
     }
 
+    /// Inputs that nothing equals, for a load of which it isn't known what it is made of.
+    /// `CapturedComparisonInputs::equal_to_none()`
+    pub fn equal_to_none() -> CapturedComparisonInputs {
+        CapturedComparisonInputs(Arc::new(vec![None]))
+    }
+
     /// Drops the kept copies off the protocol, if no clone is left; with nothing kept, no user code can run and it drops
     /// here.
     pub(crate) fn release(self, runtime: Option<&tokio::runtime::Handle>) {

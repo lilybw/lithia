@@ -286,8 +286,8 @@ async fn an_emits_load_is_compared_by_what_its_own_expression_is_made_of() {
     assert_eq!(ids(&made_by(&maker)), ids(&made));
 }
 
-/// A load is made of what its expression names where the emit stands: a local by its value, a handle by the value it
-/// holds. What the block reads or writes beside it starts nothing again.
+/// A load is made of what its expression names, a local as what it was made from, a handle by the value it holds. What
+/// the block reads or writes beside it starts nothing again.
 #[lithia::test]
 async fn what_a_block_does_beside_an_emit_starts_no_load_again() {
     let (x, y): (SourceHandle<u32>, SourceHandle<u32>) = read();
@@ -310,14 +310,223 @@ async fn what_a_block_does_beside_an_emit_starts_no_load_again() {
     assert_eq!((held_by(&made).await, loads.load(Ordering::SeqCst)), (vec![0, 10], 2));
     y.set(2);
     lithia::flush().await;
-    assert_eq!((held_by(&made).await, loads.load(Ordering::SeqCst)), (vec![0, 10], 2), "`id` is the same");
+    assert_eq!((held_by(&made).await, loads.load(Ordering::SeqCst)), (vec![0, 10], 3), "`id` is made from `y`");
     x.set(2);
     lithia::flush().await;
-    assert_eq!((held_by(&made).await, loads.load(Ordering::SeqCst)), (vec![10, 20], 4));
+    assert_eq!((held_by(&made).await, loads.load(Ordering::SeqCst)), (vec![10, 20], 5));
     x.set(3);
     lithia::flush().await;
-    assert_eq!((held_by(&made).await, loads.load(Ordering::SeqCst)), (vec![10, 30], 5), "`id` is the same");
+    assert_eq!((held_by(&made).await, loads.load(Ordering::SeqCst)), (vec![10, 30], 7), "`id` is made from `x`");
     assert_eq!(*attempts.get(), 4);
+}
+
+/// A load that goes through the block's own locals starts again exactly when it does with their expressions written out.
+#[lithia::test]
+async fn a_local_counts_as_what_it_was_made_from() {
+    let (x, y): (SourceHandle<u32>, SourceHandle<u32>) = read();
+    macro_rules! same_as_written_out {
+        ($case:literal, |$x:ident, $y:ident, $load:ident| $made:expr) => {{
+            let loads: Arc<AtomicU32> = Arc::new(AtomicU32::new(0));
+            let (x, y): (SourceHandle<u32>, SourceHandle<u32>) = (x.clone(), y.clone());
+            x.set(2);
+            y.set(1);
+            lithia::flush().await;
+            let started: Arc<AtomicU32> = loads.clone();
+            let maker: DerivedHandle<Vec<SourceHandle<u32>>> = node!(|x, y| {
+                let ($x, $y): (u32, u32) = (*x.get(), *y.get());
+                let $load = |id: u32| load(started.clone(), id);
+                let store = $made;
+                vec![store.c.clone()]
+            });
+            lithia::flush().await;
+            let first: Vec<u32> = held_by(&made_by(&maker)).await;
+            assert_eq!(loads.load(Ordering::SeqCst), 1, "{}", $case);
+            y.set(2);
+            lithia::flush().await;
+            let beside: (Vec<u32>, u32) = (held_by(&made_by(&maker)).await, loads.load(Ordering::SeqCst));
+            assert_eq!(beside, (first.clone(), 1), "{}: only `y` changed", $case);
+            x.set(4);
+            lithia::flush().await;
+            let after: Vec<u32> = held_by(&made_by(&maker)).await;
+            assert!(after != first && loads.load(Ordering::SeqCst) == 2, "{}: {after:?} after `x` changed", $case);
+        }};
+    }
+    same_as_written_out!("written out", |x, y, load| node!(
+        (b, c) { emit { b: y }; emit { c: load(x / 2) }; }, { key: 0u8 }
+    ));
+    same_as_written_out!("a local", |x, y, load| node!(
+        (b, c) { let half = x / 2; emit { b: y }; emit { c: load(half) }; }, { key: 0u8 }
+    ));
+    same_as_written_out!("one local by another, beside one of `y`", |x, y, load| node!(
+        (b, c) {
+            let half = x / 2;
+            let other = y + 1;
+            let more = half + 1;
+            emit { b: other, c: load(more) };
+        },
+        { key: 0u8 }
+    ));
+    same_as_written_out!("a local of the same name", |x, y, load| node!(
+        (b, c) { emit { b: y }; let x = x / 2; emit { c: load(x) }; }, { key: 0u8 }
+    ));
+    same_as_written_out!("a list filled in a loop", |x, y, load| node!(
+        (b, c) {
+            emit { b: y };
+            let mut all = Vec::new();
+            for id in 0..x {
+                all.push(id);
+            }
+            emit { c: load(all.len() as u32) };
+        },
+        { key: 0u8 }
+    ));
+    same_as_written_out!("a local assigned later", |x, y, load| node!(
+        (b, c) {
+            emit { b: y };
+            let id;
+            if x > 2 {
+                id = 7;
+            } else {
+                id = 3;
+            }
+            emit { c: load(id) };
+        },
+        { key: 0u8 }
+    ));
+    same_as_written_out!("a local borrowed to be changed", |x, y, load| node!(
+        (b, c) {
+            emit { b: y };
+            let mut total = 0u32;
+            let into = &mut total;
+            *into += x;
+            emit { c: load(total) };
+        },
+        { key: 0u8 }
+    ));
+    same_as_written_out!("a pattern in the emit's own statement", |x, y, load| node!(
+        (b, c) {
+            emit { b: y };
+            for id in x..x + 1 {
+                emit { c: load(id) };
+            }
+        },
+        { key: 0u8 }
+    ));
+    same_as_written_out!("a closure of the block's own", |x, y, load| node!(
+        (b, c) { emit { b: y }; let half = || x / 2; emit { c: load(half()) }; }, { key: 0u8 }
+    ));
+    same_as_written_out!("a name from outside that the block changes", |x, y, load| {
+        let mut total: u32 = 0;
+        node!(
+            (b, c) {
+                emit { b: y };
+                total += x;
+                let half = total / 2;
+                emit { c: load(half) };
+            },
+            { key: 0u8 }
+        )
+    });
+    same_as_written_out!("a list from outside that the block changes", |x, y, load| {
+        let mut all: Vec<u32> = Vec::new();
+        node!(
+            (b, c) {
+                emit { b: y };
+                all.push(x);
+                let last = all[0];
+                emit { c: load(last) };
+            },
+            { key: 0u8 }
+        )
+    });
+}
+
+/// What the block returns is compared as its emits are, a local of its own as what it was made from.
+#[lithia::test]
+async fn a_returned_load_through_a_local_is_compared_by_what_the_local_was_made_from() {
+    let (x, y): (SourceHandle<u32>, SourceHandle<u32>) = read();
+    let loads: Arc<AtomicU32> = Arc::new(AtomicU32::new(0));
+    let maker: DerivedHandle<Vec<SourceHandle<u32>>> = node!(|x, y| {
+        let (x, y): (u32, u32) = (*x.get(), *y.get());
+        let last = node!((b) { let id = x * 2; emit { b: y }; load(loads.clone(), id) }, { key: 0u8 });
+        let left = node!((b) { let id = x * 2; emit { b: y }; return load(loads.clone(), id); }, { key: 0u8 });
+        vec![last.node.handle().clone(), left.node.handle().clone()]
+    });
+    lithia::flush().await;
+    assert_eq!((held_by(&made_by(&maker)).await, loads.load(Ordering::SeqCst)), (vec![20; 2], 2));
+    y.set(2);
+    lithia::flush().await;
+    assert_eq!((held_by(&made_by(&maker)).await, loads.load(Ordering::SeqCst)), (vec![20; 2], 2));
+    x.set(2);
+    lithia::flush().await;
+    assert_eq!((held_by(&made_by(&maker)).await, loads.load(Ordering::SeqCst)), (vec![40; 2], 4));
+}
+
+/// A `key` asks nothing of the locals a load goes through: one may borrow, have its type inferred later, be assigned
+/// later, be no `Clone`, or be moved into the load (spec §4.7).
+#[lithia::test]
+async fn a_key_asks_nothing_of_the_blocks_own_locals() {
+    struct NoClone(u32);
+    async fn length(text: String) -> u32 {
+        text.len() as u32
+    }
+    async fn itself(value: u32) -> u32 {
+        value
+    }
+
+    let source: SourceHandle<u32> = node!(1);
+    let rows: Vec<(u32, String)> = vec![(1, "a".to_owned()), (2, "bc".to_owned())];
+    let maker: DerivedHandle<Vec<SourceHandle<u32>>> = node!(|source| {
+        let _ = source.get();
+        let borrowed =
+            node!((c: u32) { let name: &str = &rows[1].1; emit { c: length(name.to_string()) }; }, { key: 0u8 });
+        let inferred = node!((c: u32) { let id = "7".parse().unwrap(); emit { c: itself(id) }; }, { key: 0u8 });
+        let assigned = node!((c: u32) { let id; emit { c: { id = 5; itself(id) } }; }, { key: 0u8 });
+        let changed = node!(
+            (c: u32) {
+                let mut count: u32 = 0;
+                let into: &mut u32 = &mut count;
+                emit { c: { *into += 1; itself(*into) } };
+            },
+            { key: 0u8 }
+        );
+        let formatted = node!(
+            (c: u32) {
+                let name: String = rows[1].1.clone();
+                emit { c: length(format!("{name}")) };
+                drop(name);
+            },
+            { key: 0u8 }
+        );
+        let own_type = node!((c: u32) { let held = NoClone(4); emit { c: itself(held.0) }; }, { key: 0u8 });
+        let moved = node!((c: u32) { let all: Vec<u32> = vec![4]; emit { c: { let all = all; itself(all[0]) } }; }, { key: 0u8 });
+        let looped = node!(
+            (c: u32) {
+                let mut left = 1u32..4;
+                while let Some(id) = left.next() {
+                    emit { c: itself(id) };
+                }
+            },
+            { key: 0u8 }
+        );
+        let each = node!((c: u32) { for row in rows.iter() { emit { c: itself(row.0) }; } }, { key: 0u8 });
+        vec![
+            borrowed.c.clone(),
+            inferred.c.clone(),
+            assigned.c.clone(),
+            changed.c.clone(),
+            formatted.c.clone(),
+            own_type.c.clone(),
+            moved.c.clone(),
+            looped.c.clone(),
+            each.c.clone(),
+        ]
+    });
+    lithia::flush().await;
+    assert_eq!(held_by(&made_by(&maker)).await, [2, 7, 5, 1, 2, 4, 4, 3, 2]);
+    source.set(2);
+    lithia::flush().await;
+    assert_eq!(held_by(&made_by(&maker)).await, [2, 7, 5, 1, 2, 4, 4, 3, 2]);
 }
 
 /// In a loop the last emit is what the output was given, and an output whose branch isn't taken is given nothing: its
