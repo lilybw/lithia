@@ -90,15 +90,11 @@ impl dyn AnyNode {
         self.outputs_follow_the_host();
     }
 
-    /// Makes `change` to the node's own state; its outputs follow only where that began or ended its failure, so one that a
-    /// write from outside brought back stays so (spec §3.7 rule 4, §9.2).
+    /// Makes `change` to the node's own state, and its outputs follow (spec §9.2).
     #[inline]
     pub(crate) fn with_outputs_following<Changed>(&self, change: impl FnOnce() -> Changed) -> Changed {
-        let before: Option<Arc<Failure>> = self.failure();
         let changed: Changed = change();
-        if !is_the_same(before.as_ref(), self.failure().as_ref()) {
-            self.outputs_follow_the_host();
-        }
+        self.outputs_follow_the_host();
         changed
     }
 

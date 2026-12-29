@@ -358,8 +358,6 @@ impl Write<'_> {
             (WrittenBy::Load(load), StateEffect::NoValue | StateEffect::Fails(_)) => (load, LoadGave::NoValue),
             (WrittenBy::Load(load), StateEffect::Value) => (load, LoadGave::LastValue),
         };
-        // A write from outside to an output is nothing of its host-node's, whose failure it ends there (spec §3.7 rule 4).
-        let from_outside: bool = self.output.is_some() && visible.awaits_from(load, LoadOwner::Outside);
         let failure: Option<Failure> = match effect {
             StateEffect::Fails(failure) => Some(failure),
             StateEffect::Value | StateEffect::NoValue => None,
@@ -370,9 +368,6 @@ impl Write<'_> {
         };
         let LoadStep { dropped, next }: LoadStep =
             self.with_outputs_following(node, || visible.load_gave(load, gave, failure, overtaken))?;
-        if from_outside && gave == LoadGave::LastValue {
-            visible.inherit_no_more();
-        }
         Some(EffectOnState { state, dropped, next })
     }
 
@@ -430,7 +425,7 @@ pub(crate) enum EndedOrBegun {
 /// What a value written to what shows `visible` ends.
 pub(crate) fn ends_with_a_value(visible: &VisibleState) -> EndedOrBegun {
     match visible.phase() {
-        shown if shown & (phase::ERRORED | phase::INHERITS_A_FAILURE) != 0 => EndedOrBegun::Failure,
+        shown if shown & phase::ERRORED != 0 => EndedOrBegun::Failure,
         shown if shown & phase::PENDING != 0 => EndedOrBegun::Wait,
         _ => EndedOrBegun::Nothing,
     }

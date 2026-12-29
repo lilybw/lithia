@@ -138,9 +138,6 @@ impl<K: NodeValue> ValueLocation<K> {
                 let visible: &VisibleState = node.visible_state_of(load.output);
                 let awaited = || -> DroppedLoads { visible.await_load(load.clone(), LoadOwner::Outside) };
                 displaced.dropped_loads.append(node.with_outputs_following(awaited));
-                if load.output.is_some() {
-                    visible.inherit_no_more();
-                }
             };
             match self.block() {
                 Some(block) => landing::replace_block(node, block, &mut displaced, await_it),
@@ -208,7 +205,6 @@ impl<K: NodeValue> ValueLocation<K> {
                 displaced.previous = previous;
                 // Its latest write now, equal or not, so it no longer awaits a load (spec §3.7 rule 4).
                 displaced.dropped_loads.append(cell.visible_state.value_is_there());
-                cell.visible_state.inherit_no_more();
                 Written { landed, state, ..Written::default() }
             }
         }

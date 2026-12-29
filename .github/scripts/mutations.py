@@ -2136,7 +2136,7 @@ MUTATIONS: list[Mutation] = [
         "visible.await_load(load.clone(), LoadOwner::Outside)",
         "visible.await_load(load.clone(), "
         "LoadOwner::Run(node.scheduling().current_run.load(std::sync::atomic::Ordering::SeqCst)))",
-        "edge", "a_load_from_outside_goes_on_as_the_host_node_fails_and_ends_the_outputs_failure",
+        "edge", "a_load_from_outside_goes_on_as_the_host_node_fails",
     ),
     Mutation(
         "G17", "An equal write from outside leaving what feeds its node, whose value then lands over it (spec "
@@ -2848,6 +2848,15 @@ MUTATIONS: list[Mutation] = [
         "        if let Some(inherited) = self.inherited_failure() {\n            return Some(inherited);\n        }\n",
         "",
         "edge", "a_body_that_panics_after_its_nodes_parent_failed_runs_again_once_that_recovers",
+    ),
+    Mutation(
+        "P39", "A write from outside to an output ending the failure its host-node brings it, which an emit leaves (spec §3.7 "
+        "rule 4)",
+        "crates/lithia/src/engine/protocol/write.rs",
+        "                displaced.dropped_loads.append(cell.visible_state.value_is_there());\n",
+        "                displaced.dropped_loads.append(cell.visible_state.value_is_there());\n"
+        "                cell.visible_state.inherit_no_more();\n",
+        "edge", "a_write_to_an_output_ends_no_failure_of_its_host_node_whoever_makes_it",
     ),
     Mutation(
         "P29", "A release dropping the change of a sub-node its reader's last run started after, so the reader settles "

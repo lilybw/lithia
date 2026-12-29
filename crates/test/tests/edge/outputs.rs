@@ -192,7 +192,7 @@ async fn a_source_output_offers_the_views_a_source_node_does() {
 }
 
 #[lithia::test]
-async fn a_write_to_an_output_failed_with_its_host_node_clears_its_failure_alone() {
+async fn a_write_to_an_output_failed_with_its_host_node_shows_once_that_recovers() {
     let (tx, mut rx): (tokio::sync::mpsc::UnboundedSender<u32>, tokio::sync::mpsc::UnboundedReceiver<u32>) =
         tokio::sync::mpsc::unbounded_channel();
     let fed = node!((level: u32 { resilience: NONE }) async move {
@@ -207,9 +207,11 @@ async fn a_write_to_an_output_failed_with_its_host_node_clears_its_failure_alone
     }
     fed.level.set(9);
     lithia::flush().await;
-    assert_eq!(*fed.level.get(), 9);
-    assert!(fed.level.node.state().get() == State::Ready);
-    assert!(fed.node.state().get() == State::Failed);
+    let both = || -> (State, State) { (*fed.node.state().get(), *fed.level.node.state().get()) };
+    assert_eq!((*fed.level.get(), both()), (9, (State::Failed, State::Failed)));
+    fed.node.set(());
+    lithia::flush().await;
+    assert_eq!((*fed.level.get(), both()), (9, (State::Ready, State::Ready)));
 }
 
 #[lithia::test]

@@ -145,8 +145,7 @@ impl VisibleState {
         drop(previous);
     }
 
-    /// Its parents or its host-node fail it no more, or a write from outside to an output ended that: it shows what it does
-    /// by itself (spec §3.7 rule 4, §9.2).
+    /// Its parents or its host-node fail it no more: it shows what it does by itself (spec §9.2).
     #[inline]
     pub(crate) fn inherit_no_more(&self) {
         if !self.inherits_a_failure() {

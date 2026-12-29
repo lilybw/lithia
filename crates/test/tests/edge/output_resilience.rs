@@ -193,9 +193,44 @@ impl Drop for EndsWith {
     }
 }
 
-/// A load brought from outside is none of the body's: the host-node's failure leaves it alone, and it ends the output's.
+/// A write to an output that fails with its host-node, by the body or from outside, is there to read at once and ends no
+/// failure of the host-node's: the output shows it `Ready` once that recovers.
 #[lithia::test]
-async fn a_load_from_outside_goes_on_as_the_host_node_fails_and_ends_the_outputs_failure() {
+async fn a_write_to_an_output_ends_no_failure_of_its_host_node_whoever_makes_it() {
+    for emitted in [true, false] {
+        let gate: Arc<Notify> = Arc::default();
+        let of_the_body: Arc<Notify> = gate.clone();
+        let host = node!((out: u32 { resilience: NONE }) async move {
+            let gate: Arc<Notify> = of_the_body;
+            emit { out: 1, node: async { 100 / std::hint::black_box(0u32) } };
+            gate.notified().await;
+            if emitted {
+                emit { out: 2 };
+            }
+            gate.notified().await;
+            emit { node: 7 };
+        });
+        let shown_by_both = || -> (State, State) { (*host.node.state().get(), *host.out.node.state().get()) };
+        until(|| shown_by_both() == (State::Failed, State::Failed)).await;
+        gate.notify_one();
+        if !emitted {
+            host.out.set(2);
+        }
+        until(|| *host.out.get() == 2).await;
+        lithia::flush().await;
+        assert_eq!(shown_by_both(), (State::Failed, State::Failed), "emitted: {emitted}");
+        until(|| {
+            gate.notify_one();
+            shown_by_both() == (State::Ready, State::Ready)
+        })
+        .await;
+        assert_eq!((*host.out.get(), (*host.out.node.error().get()).is_none()), (2, true), "emitted: {emitted}");
+    }
+}
+
+/// A load brought from outside is none of the body's: the host-node's failure leaves it alone, and it lands beneath that.
+#[lithia::test]
+async fn a_load_from_outside_goes_on_as_the_host_node_fails() {
     let gate: Arc<Notify> = Arc::new(Notify::new());
     let host = node!((out: u32 { resilience: NONE }) {
         emit { out: 1 };
@@ -206,8 +241,11 @@ async fn a_load_from_outside_goes_on_as_the_host_node_fails_and_ends_the_outputs
     host.node.load(async { 100 / std::hint::black_box(0u32) });
     until(|| *host.out.node.state().get() == State::Failed).await;
     gate.notify_one();
+    until(|| *host.out.get() == 9).await;
+    assert_eq!((*host.node.state().get(), *host.out.node.state().get()), (State::Failed, State::Failed));
+    host.node.set(1);
     until(|| *host.out.node.state().get() == State::Ready).await;
-    assert_eq!((*host.out.get(), *host.node.state().get()), (9, State::Failed));
+    assert_eq!(*host.out.get(), 9);
 }
 
 /// A write that changes nothing drops what an output awaited and shows it settled, and no reader of its value reruns.
