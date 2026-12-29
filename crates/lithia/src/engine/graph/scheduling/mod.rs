@@ -11,6 +11,7 @@ mod tests;
 pub(crate) mod waves;
 
 use std::sync::Arc;
+use std::sync::atomic::Ordering;
 
 use crate::engine::exec::fast_path::SlowRunHint;
 use crate::engine::graph::ids::{AtomicBitsCell, NodeId, RunId, Stamp};
@@ -23,6 +24,7 @@ use crate::engine::graph::scheduling::run_slot::{FirstPollsDue, RunSlot, ServedL
 use crate::engine::graph::scheduling::subscribers::Subscribers;
 use crate::engine::graph::scheduling::waves::UnframedWaves;
 use crate::engine::graph::sub_nodes::SubNodesChanged;
+use crate::engine::graph::visible_state::VisibleState;
 use crate::engine::lifetime::last_item::LostParents;
 use crate::engine::sync::{Mutex, MutexGuard};
 
@@ -427,6 +429,23 @@ impl SchedulingState {
             || !self.handover().is_empty()
             || self.releasing
             || self.run_state().is_some_and(RunSchedule::first_poll_is_due)
+    }
+
+    /// Whether `node`, whose state this is, is at work: a run of it is under way, queued or owed, or it awaits a load, so it
+    /// may still emit (spec §10.1).
+    pub(crate) fn is_at_work(&self, node: &dyn AnyNode) -> bool {
+        let runs = |runs: &RunSchedule| {
+            runs.run_in_flight.is_some()
+                || !runs.handover.is_empty()
+                || !runs.entries.is_empty()
+                || runs.first_poll_is_due()
+                || runs.owes_a_run
+        };
+        self.queued
+            || self.creation_undelivered
+            || self.run_state().is_some_and(runs)
+            || node.every_visible_state().any(VisibleState::holds_a_load)
+            || node.lifetime().loads_landing.load(Ordering::SeqCst) != 0
     }
 
     /// No run work pending or in flight, no first run or cut rerun still to seed, no entry open, and no run task that

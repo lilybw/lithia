@@ -9,6 +9,7 @@ use std::sync::atomic::Ordering;
 use crate::Site;
 use crate::access::sub_nodes::SubNode;
 use crate::engine::graph::ids::{NodeId, PropagationWindowId, RunId, Stamp};
+use crate::engine::graph::load::{Load, LoadOwner};
 use crate::engine::graph::node::{Children, NodeRef, Readers, WeakNodeRef};
 use crate::engine::graph::propagation_window::PropagationWindow;
 use crate::engine::graph::scheduling::entries::{OpenEntriesByPropagationWindow, OpenEntry, RunReason};
@@ -506,6 +507,39 @@ fn a_node_is_busy_while_a_run_is_in_flight_queued_handed_over_or_releasing() {
     assert!(sched.is_quiet());
     sched.body_run_state().entries.get_or_insert_with(ep.id, || entry);
     assert!(!sched.busy() && !sched.is_quiet(), "an open entry is no run work, but not quiet");
+}
+
+#[test]
+fn a_node_is_at_work_while_a_run_is_under_way_queued_or_owed_or_it_awaits_a_load() {
+    let scope: Arc<Scope> = Scope::new();
+    let window: Arc<PropagationWindow> = PropagationWindow::root(&scope);
+    let node: NodeRef = source().node.erased();
+    let at_work = |setup: &dyn Fn(&mut SchedulingState)| -> bool {
+        let mut sched: Box<SchedulingState> = new_sched();
+        setup(&mut sched);
+        sched.is_at_work(node.as_node())
+    };
+    assert!(!at_work(&|_: &mut SchedulingState| {}));
+    assert!(!at_work(&|s: &mut SchedulingState| s.releasing = true), "it only lets go of what a run created");
+    assert!(!SchedulingState::new(false).is_at_work(node.as_node()), "one without a body has no run");
+    assert!(
+        at_work(&|s: &mut SchedulingState| s.body_run_state().run_in_flight = Some(slot(ServedList::new(), false)))
+    );
+    assert!(at_work(&|s: &mut SchedulingState| s.body_run_state().handover.push(owed(&window, false))));
+    assert!(at_work(&|s: &mut SchedulingState| {
+        s.body_run_state().entries.get_or_insert_with(window.id, || OpenEntry::new(window.clone()));
+    }));
+    assert!(at_work(&|s: &mut SchedulingState| s.body_run_state().owes_a_run = true));
+    assert!(at_work(&|s: &mut SchedulingState| s.queued = true));
+    assert!(at_work(&|s: &mut SchedulingState| s.creation_undelivered = true));
+    let idle = |_: &mut SchedulingState| {};
+    node.lifetime().loads_landing.fetch_add(1, Ordering::SeqCst);
+    assert!(at_work(&idle), "a load lands");
+    node.lifetime().loads_landing.fetch_sub(1, Ordering::SeqCst);
+    node.visible_state().await_load(Load::new(None), LoadOwner::Outside).wake();
+    assert!(at_work(&idle), "it awaits a load");
+    node.visible_state().drop_every_load().wake();
+    assert!(!at_work(&idle));
 }
 
 #[test]

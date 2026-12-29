@@ -523,8 +523,8 @@ MUTATIONS: list[Mutation] = [
     ),
     Mutation(
         "D9", "A node at rest, and so a constant, with a load of its own under way (spec §10.5)",
-        "crates/lithia/src/engine/lifetime/last_item.rs",
-        "        && !node.every_visible_state().any(VisibleState::holds_a_load)\n",
+        "crates/lithia/src/engine/graph/scheduling/mod.rs",
+        "            || node.every_visible_state().any(VisibleState::holds_a_load)\n",
         "",
         "edge", "a_child_with_a_load_under_way_is_a_constant_once_it_has_landed",
     ),
