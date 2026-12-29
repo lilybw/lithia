@@ -265,10 +265,10 @@ shows only when its test is run.
   has released, an item whose block is replaced while it is compared, and an output's streams ending with their
   sender's lock released, and a write letting go of its comparator and its value with the write lock released; O1–O9, a node's own value as its output `node`, runs that emit nothing and an empty output
   list; O10, a wake under its sender's lock; V1–V3, the word cell's count and fences.
-- G1–G97 but G10, G24, G29, G31, G53, G64, G77, G78, G81 and G82, loads and the outputs they are for, lettered apart from the L of the lifetime specs:
+- G1–G98 but G10, G24, G29, G31, G53, G64, G77, G78, G81 and G82, loads and the outputs they are for, lettered apart from the L of the lifetime specs:
   - G1–G5, G11, G15, G19, G28 and G30, a load beside what drops it: a write, a disposal, a shutdown or a
     later run, the wake its task is owed and the locks it is dropped and awaited under;
-  - G8, G9, G34, G35 and G39, the `Pending` it leaves on its node, whose it is and who sees it;
+  - G8, G9, G34, G35, G39 and G98, the `Pending` it leaves on its node, whose it is and who sees it;
   - G6, G7, G13, G16, G17, G26, G27, G32, G70 and G74–G76, what a write, an emit and a run's end replace, as the block, its body,
     the load's own code or code outside brings it;
   - G12, G14 and G33, the load that waits behind another; G20 and G21, the writers a value lands with, which end a loop;

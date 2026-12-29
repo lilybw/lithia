@@ -995,9 +995,9 @@ MUTATIONS: list[Mutation] = [
     Mutation(
         "P11", "An item ending `Pending` but keeping the error, so an equal item after a failure clears none (spec §3.4)",
         "crates/lithia/src/engine/run/emit.rs",
-        "                let dropped: DroppedLoads = self.with_outputs_following(node, || visible.value_is_there());\n",
-        "                visible.clear_bits(phase::PENDING);\n"
-        "                let dropped: DroppedLoads = DroppedLoads::default();\n",
+        "            let dropped: DroppedLoads = self.with_outputs_following(node, || visible.value_is_there());\n",
+        "            visible.clear_bits(phase::PENDING);\n"
+        "            let dropped: DroppedLoads = DroppedLoads::default();\n",
         "edge", "an_equal_item_and_a_write_are_successes_that_clear_the_error",
     ),
     Mutation(
@@ -2594,6 +2594,19 @@ MUTATIONS: list[Mutation] = [
         "        node.block_begins();\n",
         "        node.body_begins();\n",
         "edge", "an_awaited_field_made_beside_a_failed_host_node_stays_failed_as_its_block_starts",
+    ),
+    Mutation(
+        "G98", "What the code of an output's load gives the node itself landed as the next run starts, whose wait it ends, "
+        "as it was decided before the scheduling lock was held (spec §3.4, §8)",
+        "crates/lithia/src/engine/run/emit.rs",
+        "                let _no_run_starts: Option<SchedulingLockGuard<'_>> =\n"
+        "                    (self.output.is_none() && node.is_derived()).then(|| node.scheduling().lock());\n"
+        "                return self.lands(node).then(value_is_there);\n",
+        "                let lands: bool = self.lands(node);\n"
+        "                let _no_run_starts: Option<SchedulingLockGuard<'_>> =\n"
+        "                    (self.output.is_none() && node.is_derived()).then(|| node.scheduling().lock());\n"
+        "                return lands.then(value_is_there);\n",
+        "loom", "a_load_that_gives_the_own_value_as_the_next_run_starts_leaves_its_wait",
     ),
     Mutation(
         "N133", "Two dependencies let through under one name, `|a as c, b as c|`, so the body reads only the last",

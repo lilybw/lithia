@@ -17,6 +17,7 @@ use crate::engine::graph::landing::{Comparison, Displaced, DisplacedOwn, RunComp
 use crate::engine::graph::load::{DroppedLoads, Load, LoadGave, LoadOwner, LoadStep, ValueOnceThere};
 use crate::engine::graph::node::{AnyNode, NodeRef};
 use crate::engine::graph::outputs::{AnyOutput, AnyValue, OutputCells};
+use crate::engine::graph::scheduling::SchedulingLockGuard;
 use crate::engine::graph::sub_nodes::SubNodesChanged;
 use crate::engine::graph::visible_state::{VisibleState, phase};
 use crate::engine::run::control::RunControl;
@@ -374,12 +375,19 @@ impl Write<'_> {
             StateEffect::Fails(_) => EndedOrBegun::Failure,
             StateEffect::Value | StateEffect::NoValue => ends_with_a_value(visible),
         };
+        let value_is_there = || -> EffectOnState {
+            let dropped: DroppedLoads = self.with_outputs_following(node, || visible.value_is_there());
+            EffectOnState { state, dropped, next: None }
+        };
         let (load, gave): (&Arc<Load>, LoadGave) = match (self.by, &effect) {
-            (WrittenBy::CodeOfLoadElsewhere(..), _) if !self.lands(node) => return None,
-            (WrittenBy::Run(_) | WrittenBy::CodeOfLoadElsewhere(..), _) => {
-                let dropped: DroppedLoads = self.with_outputs_following(node, || visible.value_is_there());
-                return Some(EffectOnState { state, dropped, next: None });
+            (WrittenBy::CodeOfLoadElsewhere(..), _) => {
+                // A derived node's run starts under the scheduling lock: the own value lands before it, or no more, and
+                // ends no wait of that run. A block's is held in place already.
+                let _no_run_starts: Option<SchedulingLockGuard<'_>> =
+                    (self.output.is_none() && node.is_derived()).then(|| node.scheduling().lock());
+                return self.lands(node).then(value_is_there);
             }
+            (WrittenBy::Run(_), _) => return Some(value_is_there()),
             (WrittenBy::CodeOfLoad(load), _) => (load, LoadGave::Item),
             (WrittenBy::Load(load), StateEffect::NoValue | StateEffect::Fails(_)) => (load, LoadGave::NoValue),
             (WrittenBy::Load(load), StateEffect::Value) => (load, LoadGave::LastValue),
