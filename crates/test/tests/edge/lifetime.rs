@@ -3,6 +3,7 @@
 
 //! Reference counting, disposal and ghosts (spec §10).
 
+use std::pin::Pin;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::time::Duration;
@@ -602,10 +603,11 @@ async fn settled_as_its_load_lands(
 // One worker, so the run that hands the load over has ended once the load is polled.
 #[lithia::test(tokio::test(flavor = "multi_thread", worker_threads = 1))]
 async fn settled_waits_until_a_load_s_task_has_let_go_of_its_node() {
-    let (id, user, go_on) = settled_as_its_load_lands(|_: &SourceHandle<u32>| {}).await;
+    let (id, user, go_on): (SourceHandle<u32>, DerivedHandle<u32>, std::sync::mpsc::Sender<()>) =
+        settled_as_its_load_lands(|_: &SourceHandle<u32>| {}).await;
     let mut values: Changes<u32> = user.changes();
     drop((user, id));
-    let mut ended = std::pin::pin!(async { while values.next().await.is_some() {} });
+    let mut ended: Pin<&mut dyn Future<Output = ()>> = std::pin::pin!(async { while values.next().await.is_some() {} });
     let mut noop: std::task::Context<'_> = std::task::Context::from_waker(std::task::Waker::noop());
     assert!(ended.as_mut().poll(&mut noop).is_ready(), "the load's task still holds the node");
     drop(go_on);
@@ -614,12 +616,23 @@ async fn settled_waits_until_a_load_s_task_has_let_go_of_its_node() {
 /// `settled` returns once a node that nothing can change is a constant, which it is as its load lands (spec §10.5, §11.3).
 #[lithia::test(tokio::test(flavor = "multi_thread", worker_threads = 1))]
 async fn settled_waits_until_a_load_that_landed_has_its_node_at_rest() {
-    let (_id, user, go_on) = settled_as_its_load_lands(lithia::dispose).await;
+    let (_id, user, go_on): (SourceHandle<u32>, DerivedHandle<u32>, std::sync::mpsc::Sender<()>) =
+        settled_as_its_load_lands(lithia::dispose).await;
     let mut values: Changes<u32> = user.changes();
-    let mut ended = std::pin::pin!(async { while values.next().await.is_some() {} });
+    let mut ended: Pin<&mut dyn Future<Output = ()>> = std::pin::pin!(async { while values.next().await.is_some() {} });
     let mut noop: std::task::Context<'_> = std::task::Context::from_waker(std::task::Waker::noop());
     assert!(ended.as_mut().poll(&mut noop).is_ready(), "its load's task goes on with the node");
     drop(go_on);
+}
+
+/// `settled` returns for a node disposed of before its first run was due, which has none any more (spec §10.5, §11.3).
+#[lithia::test]
+async fn settled_returns_for_a_node_disposed_of_as_soon_as_it_was_made() {
+    let id: SourceHandle<u32> = node!(1);
+    let user: DerivedHandle<u32> = node!(|id| *id.get());
+    lithia::dispose(&user);
+    let settled: Result<(), _> = tokio::time::timeout(Duration::from_secs(5), lithia::testing::settled(&user)).await;
+    assert!(settled.is_ok(), "it waits for a run that never comes");
 }
 
 /// A reader not kept yet reaches nothing, so its node starts no run; kept, it brings the run the node owes, its first

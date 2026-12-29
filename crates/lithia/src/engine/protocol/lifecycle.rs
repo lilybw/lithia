@@ -115,7 +115,7 @@ pub(crate) fn start_run(
             } else if let Some(causes) = failing {
                 // Decided before a parent failed: the node fails instead, as `decide` would now.
                 fail_by_parents(node.as_node(), sched, causes, work);
-                // As in `decide`: a protected start was to take over a superseded run, which the failure so stops.
+                // As in `decide`; and a protected start was to take over a superseded run, whose items nothing brings now.
                 if protected || outlasting {
                     sched.body_run_state().ran_at = Stamp::NONE;
                 }
@@ -144,7 +144,6 @@ pub(crate) fn start_run(
                     control.set_cut_suppressed(suppress);
                 }
                 too_fast = sched.body_run_state().rate.count();
-                sched.failed_by_parents = false;
                 sched.body_run_state().run_in_flight = Some(RunSlot::new(id, control.clone(), served, protected));
                 work.take_generation(sched);
             } else {
@@ -225,11 +224,10 @@ pub(crate) struct PolledBody {
     pub(crate) opened: ServedPropagationWindows,
 }
 
-/// Ends a poll of `control`'s run that panicked with `message`: the node fails, and what its runs handed over for its own
-/// value goes; a superseded run's is nobody's failure (spec §3.7 rule 5, §9.1).
+/// Ends a poll of `control`'s run that panicked with `message`: the node fails, and what its runs handed over goes on; a
+/// superseded run's is nobody's failure (spec §3.7 rule 5, §9.1).
 pub(crate) fn end_by_panic(node: &NodeRef, control: &RunControl, message: &str) -> PollOutcome {
     let mut outcome: PollOutcome = PollOutcome::Ended;
-    let mut dropped: DroppedLoads = DroppedLoads::default();
     diag::run_panicked(node.identity().site, message);
     {
         // Only the current run fails the node, as only it publishes: disposal, run starts, and what replaces a block are
@@ -238,12 +236,11 @@ pub(crate) fn end_by_panic(node: &NodeRef, control: &RunControl, message: &str) 
         let guard: SchedulingLockGuard<'_> = node.scheduling().lock();
         if guard.run_slot().is_some_and(|slot: &RunSlot| slot.id == control.id()) {
             node.while_run_is_current(Some(control), None, &mut || {
-                node.body_failed(Failure::new(message, *node.identity().site), &mut dropped);
+                node.body_failed(Failure::new(message, *node.identity().site));
                 outcome = PollOutcome::Failed;
             });
         }
     }
-    dropped.wake();
     outcome
 }
 
@@ -275,8 +272,9 @@ pub(crate) fn after_poll(
                 if !superseded && !is_overtaken(node.scheduling(), control.id()) {
                     match &outcome {
                         PollOutcome::Suspended { .. } => node.visible_state().show_pending(),
-                        PollOutcome::Ended => dropped = node.visible_state().body_ended(control.id()),
-                        PollOutcome::Failed => {}
+                        PollOutcome::Ended | PollOutcome::Failed => {
+                            dropped = node.visible_state().body_ended(control.id());
+                        }
                     }
                 }
                 // A node stabilizes a changed state or error with its release, or through child windows after its first
@@ -482,9 +480,9 @@ fn end_unsuperseded(
 }
 
 /// Fails a node, unless it was disposed, for a runtime that shut down with its run (spec §11.3).
-fn fail_as_the_runtime_shut_down(node: &NodeRef, work: &mut AfterUnlock) {
+fn fail_as_the_runtime_shut_down(node: &NodeRef) {
     if !node.visible_state().is_ghost() {
-        node.body_failed(Failure::new("runtime shut down", *node.identity().site), &mut work.dropped_loads);
+        node.body_failed(Failure::new("runtime shut down", *node.identity().site));
     }
 }
 
@@ -637,7 +635,7 @@ fn end_run(
         } else {
             if end == RunEnd::Shutdown {
                 // The node fails before the release stabilizes, so nothing sees it `Ready` first (spec §9.2, §11.3).
-                fail_as_the_runtime_shut_down(node, work);
+                fail_as_the_runtime_shut_down(node);
             }
             // Every change of its polls was delivered as each ended; a release now brings no other.
             let_go = end_unsuperseded(node, sched, slot, (Stamp::NONE, ids::now()), end, work);
@@ -672,7 +670,7 @@ pub(crate) fn abandon(node: &NodeRef, control: &Arc<RunControl>) -> PropagationW
         sched.queued = false;
         // Failed before what is left settles, so each release stabilizes the failure.
         if !failed {
-            fail_as_the_runtime_shut_down(node, &mut work);
+            fail_as_the_runtime_shut_down(node);
         }
         let ready: Vec<PropagationWindowId> = sched
             .body_run_state()
@@ -1115,7 +1113,8 @@ mod tests {
                 start_run(&node, &control, &mut || unreachable!("a failing node's body started"), &mut work);
             closes.close();
             let mut sched: SchedulingLockGuard<'_> = node.scheduling().lock();
-            assert!(sched.failed_by_parents && sched.body_run_state().run_in_flight.is_none(), "{due:?}");
+            let failed: bool = node.visible_state().inherits_a_failure();
+            assert!(failed && sched.body_run_state().run_in_flight.is_none(), "{due:?}");
             assert_eq!(sched.body_run_state().ran_at == ran, !forgotten, "{due:?} {takes_over}");
         }
     }

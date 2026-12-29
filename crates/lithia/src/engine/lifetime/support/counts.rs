@@ -42,7 +42,7 @@ fn is_anchored(lifetime: &Lifetime) -> bool {
     has_outside_handles(lifetime) || lifetime.kept_until_rest.load(Ordering::SeqCst) > 0
 }
 
-/// Whether an outside handle, its rise done, anchors a node.
+/// Whether an outside handle anchors a node, its rise under way or done.
 pub(super) fn has_outside_handles(lifetime: &Lifetime) -> bool {
     lifetime.anchors.load(Ordering::SeqCst) & !RISING > 0
 }
