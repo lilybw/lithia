@@ -1224,7 +1224,7 @@ MUTATIONS: list[SpecMutation] = [
     SpecMutation(
         "L107", "What a node a trial has claimed is brought in line with is left to that trial", "Lifetimes.tla",
         r"LeftToTrial(x) == /\ OneMore /\ mark[x[1]] # None", r"LeftToTrial(x) == /\ FALSE /\ mark[x[1]] # None",
-        "MCLastMakerLoop", "EndsUnreached",
+        "MCLastMakerLoop", "Acyclic",
     ),
     SpecMutation(
         "L108", "The last value of a parent that can't change gives a reader at rest its last emission", "Lifetimes.tla",

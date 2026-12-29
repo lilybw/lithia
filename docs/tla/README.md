@@ -1422,15 +1422,15 @@ handle that drops then.
 | A scoped node that is gone does not block a reader another parent has a value for | `NothingComesOnceBlocked` | `MCLastScopedDiamond` | 280, 6 s |
 | It does not block one whose parent waits for a last value itself | `NothingComesOnceBlocked` | `MCLastScopedArms` | 139, 5 s |
 | A scoped node a handle came back to blocks nothing, though its rise is not carried out yet | `LetGoSound` | `MCLastScopedArms` | 60 887, 6 min |
-| A trial whose walk lost an edge walks again | `Progress` | `MCLastMakerLoop` | ? |
+| A trial whose walk lost an edge walks again | `Progress` | `MCLastMakerLoop` | 694 454, 17 min |
 | A replaced node a reader holds runs | `DeclineOnlyWhereAsked` | `MCLastRunReplaced` | 9 867, 63 s |
 | The hold for a disposed parent's last value does not have a replaced node run | `CancelledStartsNoRun` | `MCLastReplacedDisposed` | 4 386, 22 s |
 | A node is no constant before its first run | `LastChangeSeen` | `MCLastMaker` | 33 664, 4 min |
 | The run of a replaced node a reader holds goes on | `WorkIsNotCutShort` | `MCLastRunReplaced` | 9 861, 64 s |
-| What a node a trial has claimed is brought in line with is left to that trial | `EndsUnreached` | `MCLastMakerLoop` | ? |
+| What a node a trial has claimed is brought in line with is left to that trial | `Acyclic` | `MCLastMakerLoop` | 2 682 143, 67 min |
 | The last value of a parent that can't change gives a reader at rest its last emission | `DueOnceNothingChangesIt` | `MCLastScoped` | 37 411, 4 min |
 | A settling that finds its node behind passes on no rise | `GoneInTheEnd` | `MCLastPriceLoop` | 408 412, 32 min |
-| A rise waits for the trial that has claimed a node whose last emission it is to lift | `EndsUnreached` | `MCLastMakerLoop` | ? |
+| A rise waits for the trial that has claimed a node whose last emission it is to lift | `EndsUnreached` | `MCLastMakerLoop` | 2 646 765, 74 min |
 | What support held for a last emission goes once the node is replaced, though a rise came first | `ReplacedIsLetGo` | `MCLastKeyedMade` | 49 317, 4 min |
 
 Three more fail nothing, and stay as rows no model catches. A crossing need not pass a rise on through nodes with one
