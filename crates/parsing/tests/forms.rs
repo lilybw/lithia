@@ -144,6 +144,38 @@ fn a_fields_options_join_the_input_of_its_own_node() {
     assert_eq!(forms("y: (Point { x: 1 }), z: f(Point { x: 1 })"), ["(Point { x : 1 })", "f (Point { x : 1 })"]);
 }
 
+/// What isn't a list of outputs is a value, and so is a name before braces that hold options.
+#[test]
+fn a_field_in_parentheses_is_a_value_unless_it_lists_outputs() {
+    let values: &[(&str, &str)] = &[
+        ("(Point { x: 1 }) { no_equals }", "(Point { x : 1 }) , { no_equals }"),
+        ("(n + 1) { no_equals }", "(n + 1) , { no_equals }"),
+        ("(1u32..4) { key: 1 }", "(1u32 .. 4) , { key : 1 }"),
+        ("(shapes::LIMIT) { no_equals }", "(shapes :: LIMIT) , { no_equals }"),
+        ("(n) { no_equals }", "(n) , { no_equals }"),
+        ("(a, b) { no_equals }", "(a , b) , { no_equals }"),
+        ("() { no_equals }", "() , { no_equals }"),
+        ("|a| (*a.get()) { no_equals }", "| a | (* a . get ()) , { no_equals }"),
+        ("|a| (n) { no_equals }", "| a | (n) , { no_equals }"),
+    ];
+    let hosts: &[&str] = &[
+        "(n) { emit { n : 1 } }",
+        "(a , b) { }",
+        "(n : u8) { }",
+        "(pub n) { }",
+        "(n { no_equals }) { f () }",
+        "(n) async { }",
+        "| a | (n) { emit { n : 1 } }",
+    ];
+    let kept = |src: &str| -> String { fields_of(&format!("x: {src}")).remove(0).3 };
+    for (src, expected) in values {
+        assert_eq!(kept(src), *expected, "`{src}`");
+    }
+    for src in hosts {
+        assert_eq!(kept(src), *src, "`{src}`");
+    }
+}
+
 #[test]
 fn parsing_refuses_what_no_form_can_hold() {
     let cases: &[(&str, &str)] = &[

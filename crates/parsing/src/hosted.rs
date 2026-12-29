@@ -175,6 +175,37 @@ pub(super) fn source_host_ahead(input: ParseStream<'_>) -> bool {
     skip_parens(&ahead).is_ok() && (ahead.peek(syn::token::Brace) || ahead.peek(Token![async]))
 }
 
+/// Whether the input starts a source host-node as a field's form: what isn't a list of outputs is a value, and so is
+/// what could be both where the braces after it hold options, `(n) { no_equals }` (spec §3.7).
+fn source_host_in_field_ahead(input: ParseStream<'_>) -> bool {
+    source_host_ahead(input) && !value_in_parens_ahead(input)
+}
+
+/// Whether the input starts a field's value in parentheses and its options, rather than outputs and a body.
+fn value_in_parens_ahead(input: ParseStream<'_>) -> bool {
+    let ahead: ParseBuffer<'_> = input.fork();
+    let outputs: syn::Result<bool> = (|| {
+        let content: ParseBuffer<'_>;
+        syn::parenthesized!(content in ahead);
+        Ok(content.is_empty() || output_ahead(&content))
+    })();
+    let Ok(outputs) = outputs else { return false };
+    ahead.peek(syn::token::Brace) && (!outputs || options_ahead(&ahead))
+}
+
+/// Whether the input starts as an output does: a name, alone or before `,`, `: Type` or its options.
+fn output_ahead(input: ParseStream<'_>) -> bool {
+    let ahead: ParseBuffer<'_> = input.fork();
+    let visible: bool = matches!(ahead.parse(), Ok(vis) if !matches!(vis, Visibility::Inherited));
+    let name: Option<Ident> = ahead.call(Ident::parse_any).ok();
+    let is_a_literal: bool = ahead.peek(syn::token::Brace) && name.as_ref().is_some_and(names_a_type);
+    let goes_on: bool = ahead.is_empty()
+        || ahead.peek(Token![,])
+        || (ahead.peek(Token![:]) && !ahead.peek(Token![::]))
+        || (ahead.peek(syn::token::Brace) && !is_a_literal);
+    visible || (name.is_some() && goes_on)
+}
+
 /// Moves past a group in parentheses.
 fn skip_parens(input: ParseStream<'_>) -> syn::Result<()> {
     let _content: ParseBuffer<'_>;
@@ -242,8 +273,12 @@ pub(crate) struct DerivedInput {
 /// Whether braces after a name hold options and nothing else: `name { no_equals }`.
 fn options_after_name(input: ParseStream<'_>) -> bool {
     let ahead: ParseBuffer<'_> = input.fork();
-    let group: syn::Result<Group> = ahead.parse::<Ident>().and_then(|_: Ident| ahead.parse());
-    group.is_ok_and(|group: Group| {
+    ahead.parse::<Ident>().is_ok() && options_ahead(&ahead)
+}
+
+/// Whether the input continues with braces that hold options and nothing else: `{ no_equals }`.
+fn options_ahead(input: ParseStream<'_>) -> bool {
+    input.fork().parse::<Group>().is_ok_and(|group: Group| {
         !group.stream().is_empty() && options_of(&group).is_ok_and(|all: Options| known(&all))
     })
 }
@@ -367,7 +402,7 @@ pub(super) fn parse_derived(input: ParseStream<'_>, in_field: bool) -> syn::Resu
     let mut outputs: Option<Vec<OutputSpec>> = None;
     let body: Expr = if bare && input.peek(syn::token::Paren) && {
         let ahead: ParseBuffer<'_> = input.fork();
-        skip_parens(&ahead).is_ok() && ahead.peek(syn::token::Brace)
+        skip_parens(&ahead).is_ok() && ahead.peek(syn::token::Brace) && !(in_field && value_in_parens_ahead(input))
     } {
         let content: ParseBuffer<'_>;
         syn::parenthesized!(content in input);
@@ -571,7 +606,7 @@ fn parse_field_form(input: ParseStream<'_>) -> syn::Result<TokenStream> {
     let begin: Cursor<'_> = input.cursor();
     let value: Expr = if closure_ahead(input) {
         Expr::Closure(parse_derived(input, true)?.closure)
-    } else if source_host_ahead(input) {
+    } else if source_host_in_field_ahead(input) {
         parse_source_host(input)?.0
     } else {
         input.call(Expr::parse_without_eager_brace)?
@@ -599,8 +634,9 @@ fn parse_field_options(input: ParseStream<'_>, value: &Expr) -> syn::Result<Grou
         return Err(syn::Error::new(group.span(), diagnostics::OPTIONS_AFTER_NODE));
     }
     let options: syn::Result<Options> = options_of(&group);
-    if let Some(literal) = last_path(value).filter(|path: &&syn::ExprPath| names_a_type(path))
-        && !options.as_ref().is_ok_and(|all: &Options| !all.is_empty() && known(all))
+    if let Some(literal) = last_path(value).filter(|path: &&syn::ExprPath| {
+        path.path.segments.last().is_some_and(|last: &syn::PathSegment| names_a_type(&last.ident))
+    }) && !options.as_ref().is_ok_and(|all: &Options| !all.is_empty() && known(all))
     {
         let message: String = diagnostics::struct_literal_in_field(&literal.path);
         return Err(syn::Error::new_spanned(quote!(#literal #group), message));
@@ -625,10 +661,9 @@ fn last_path(value: &Expr) -> Option<&syn::ExprPath> {
     }
 }
 
-/// Whether `path` is written as a type is, `Point` or `T`, rather than as a variable or a constant.
-fn names_a_type(path: &syn::ExprPath) -> bool {
-    let name: String =
-        path.path.segments.last().map(|last: &syn::PathSegment| last.ident.unraw().to_string()).unwrap_or_default();
+/// Whether `name` is written as a type is, `Point` or `T`, rather than as a variable or a constant.
+fn names_a_type(name: &Ident) -> bool {
+    let name: String = name.unraw().to_string();
     name.starts_with(char::is_uppercase) && (name.chars().count() == 1 || name.contains(char::is_lowercase))
 }
 

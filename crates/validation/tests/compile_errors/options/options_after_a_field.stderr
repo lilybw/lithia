@@ -40,6 +40,12 @@ error: `init` applies to nodes and outputs that may be pending; this one has its
 15 |     let _g = node!(x: 5u32 { init: 1 }, y: 1u32);
    |                              ^^^^
 
+error: unknown option `no_equal`; expected one of init, equals, no_equals, key, batches, resilience, disposed
+  --> tests/compile_errors/options/options_after_a_field.rs:17:36
+   |
+17 |     let _i = node!(x: (5u32 + 1) { no_equal }, y: 1u32);
+   |                                    ^^^^^^^^
+
 error[E0277]: options apply to a node `node!` makes; a node given as the value is that node, with its own options
   --> tests/compile_errors/options/options_after_a_field.rs:16:20
    |

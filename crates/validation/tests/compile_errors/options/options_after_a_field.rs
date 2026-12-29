@@ -14,4 +14,5 @@ fn main() {
     let _f = node!(|n { disposed: MASK }| *n.get());
     let _g = node!(x: 5u32 { init: 1 }, y: 1u32);
     let _h = node!(x: n.clone() { no_equals }, y: 1u32);
+    let _i = node!(x: (5u32 + 1) { no_equal }, y: 1u32);
 }

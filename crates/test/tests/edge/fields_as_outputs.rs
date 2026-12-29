@@ -229,6 +229,43 @@ async fn options_follow_a_fields_value_in_every_form() {
     assert_eq!((*made.future.get(), *made.block.get()), (8, 9));
 }
 
+/// A value in parentheses takes options as any other; a list of outputs is one before a body alone (spec §3.2, §3.7).
+#[lithia::test]
+async fn options_follow_a_fields_value_in_parentheses() {
+    #[derive(Clone)]
+    struct Point {
+        x: u32,
+    }
+    let count: u32 = 2;
+    let outer: SourceHandle<u32> = node!(1);
+    let made = node!(
+        literal: (Point { x: 1 }) { no_equals },
+        sum: (count + 1) { no_equals },
+        range: (1u32..4) { no_equals },
+        name: (count) { no_equals },
+        unit: () { no_equals },
+        half: |outer| (*outer.get()) { no_equals },
+        host: (count) { emit { count: 5u32 } },
+        body: |outer| (low) { emit { low: *outer.get() } } { disposed: MASK },
+    );
+    lithia::flush().await;
+    assert_eq!((made.literal.get().x, *made.sum.get(), (*made.range.get()).clone()), (1, 3, 1..4));
+    assert_eq!((*made.name.get(), *made.unit.get(), *made.half.get()), (2, (), 1));
+    assert_eq!((*made.host.count.get(), *made.body.low.get()), (5, 1));
+    let runs: Arc<AtomicU32> = Arc::new(AtomicU32::new(0));
+    let counted: Arc<AtomicU32> = runs.clone();
+    let _reader: DerivedHandle<()> = node!(|made.name as name, made.sum as sum| {
+        let _ = (*name.get(), *sum.get());
+        counted.fetch_add(1, Ordering::SeqCst);
+    });
+    lithia::flush().await;
+    made.name.set(2);
+    lithia::flush().await;
+    made.sum.set(3);
+    lithia::flush().await;
+    assert_eq!(runs.load(Ordering::SeqCst), 3, "every write of a field with `no_equals` counts");
+}
+
 /// `disposed` on a field says what that field alone shows once it is disposed of (spec §10.5).
 #[lithia::test]
 async fn a_fields_disposed_option_is_its_own() {
