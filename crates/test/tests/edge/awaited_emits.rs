@@ -13,7 +13,7 @@ use std::rc::Rc;
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::task::{Context, Poll};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use lithia::testing::settled;
 use lithia::{DerivedHandle, Failure, Setter, SourceHandle, State, StateReader, node};
@@ -906,7 +906,7 @@ async fn a_panic_of_the_body_fails_the_outputs_that_do_not_withstand_it_and_leav
     loads.gate(1).notify_one();
     loads.gate(11).notify_one();
     until(|| (*host.awaited.get(), *host.lasting.get()) == (1, 11)).await;
-    lithia::flush().await;
+    settled(&host).await;
     assert_eq!(states(), (failed, [failed, failed, ready, ready]));
     gate.notify_one();
     n.set(2);
@@ -928,9 +928,12 @@ struct HeldInItsPoll {
 }
 
 impl HeldInItsPoll {
+    /// Gives up once a failed test won't let it go any more, or its runtime would wait for this thread for ever.
     fn hold(&self) {
+        let since: Instant = Instant::now();
         self.entered.store(true, Ordering::SeqCst);
         while !self.let_go.load(Ordering::SeqCst) {
+            assert!(since.elapsed() < Duration::from_secs(120), "never let go of");
             std::thread::yield_now();
         }
     }
