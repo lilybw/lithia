@@ -162,6 +162,11 @@ impl AwaitedLoads {
         Box::new(AwaitedLoads { under_way, protected: false, waiting: None, held: HeldWindows::default() })
     }
 
+    /// `load`, which a node that awaits nothing any more was handed: dropped as it comes.
+    pub(crate) fn refused(load: Arc<Load>, owner: LoadOwner) -> DroppedLoads {
+        DroppedLoads::of(Some(AwaitedLoads::of(AwaitedLoad { load, owner, task: None, first_poll_due: true })))
+    }
+
     /// `load`, the latest write to the node, takes its place in `slot`, whose windows then wait for it; the loads it
     /// drops.
     pub(crate) fn place(slot: &mut AwaitedLoadsSlot, load: Arc<Load>, owner: LoadOwner) -> DroppedLoads {

@@ -410,3 +410,79 @@ async fn a_load_from_outside_beside_the_comparison_of_loads_stays() {
     lithia::testing::settled(&own).await;
     assert_eq!((*own.get(), *own.state().get()), (42, State::Ready));
 }
+
+/// An output disposed of while its keyed host's block runs again takes no load the block gives it: neither `flush` nor
+/// `settled` waits for what nothing shows any more.
+#[lithia::test(tokio::test(flavor = "multi_thread", worker_threads = 4))]
+async fn an_output_disposed_of_beside_its_hosts_refresh_is_waited_for_by_nothing() {
+    macro_rules! ends {
+        ($case:literal, |$v:ident, $within:ident| $made:expr) => {{
+            let source: SourceHandle<u32> = node!(1);
+            // Whether the block is to wait, and whether it does.
+            let parked: Arc<(AtomicBool, AtomicBool)> = Arc::default();
+            let made: Made<(SourceHandle<u32>, SourceHandle<u32>)> = Made::default();
+            let (kept, parking): (Made<(SourceHandle<u32>, SourceHandle<u32>)>, Arc<(AtomicBool, AtomicBool)>) =
+                (made.clone(), parked.clone());
+            let maker = node!(|source| {
+                let $v: u32 = *source.get();
+                let $within = || {
+                    if parking.0.load(Ordering::SeqCst) {
+                        parking.1.store(true, Ordering::SeqCst);
+                        while parking.0.load(Ordering::SeqCst) {
+                            std::thread::yield_now();
+                        }
+                    }
+                };
+                let store = $made;
+                keep(&kept, (store.b.clone(), store.c.clone()));
+            });
+            let (b, c): (SourceHandle<u32>, SourceHandle<u32>) = made_after(&made, 1).await;
+            lithia_test::until(|| *b.state().get() == State::Ready && *c.state().get() == State::Ready).await;
+            parked.0.store(true, Ordering::SeqCst);
+            source.set(2);
+            lithia_test::until(|| parked.1.load(Ordering::SeqCst)).await;
+            lithia::dispose(&c);
+            parked.0.store(false, Ordering::SeqCst);
+            let all_end = async {
+                lithia::flush().await;
+                lithia::testing::settled(&maker).await;
+                lithia::testing::settled(&b).await;
+            };
+            let ended: bool = tokio::time::timeout(std::time::Duration::from_secs(10), all_end).await.is_ok();
+            assert!(ended, "{}: c is {:?}", $case, *c.state().get());
+            assert_eq!((*b.get(), *c.state().get()), (2, State::Ready), "{}", $case);
+        }};
+    }
+    ends!("another load for c", |v, parks| node!(
+        (b { init: 0 }, c { init: 0, disposed: lithia::disposed::MASK }) {
+            parks();
+            emit { b: there(v) };
+            emit { c: there(v + 1) };
+        },
+        { key: 1u8 }
+    ));
+    ends!("a value for c", |v, parks| node!(
+        (b { init: 0 }, c { disposed: lithia::disposed::MASK }) {
+            parks();
+            emit { b: there(v) };
+            emit { c: v };
+        },
+        { key: 1u8 }
+    ));
+    ends!("the same load for c", |v, parks| node!(
+        (b { init: 0 }, c { init: 0, disposed: lithia::disposed::MASK }) {
+            parks();
+            emit { b: there(v) };
+            emit { c: there(7) };
+        },
+        { key: 1u8 }
+    ));
+    ends!("the short form", |v, parks| node!(
+        b: {
+            parks();
+            there(v)
+        } { init: 0 },
+        c: there(v + 1) { init: 0, disposed: lithia::disposed::MASK },
+        { key: 1u8 }
+    ));
+}

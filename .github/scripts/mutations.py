@@ -2625,6 +2625,13 @@ MUTATIONS: list[Mutation] = [
         "edge", "a_write_from_outside_stays_as_an_async_block_gives_nothing",
     ),
     Mutation(
+        "G101", "A load handed to an output disposed of meanwhile awaited, so `flush` and `settled` never end (spec §10.5)",
+        "crates/lithia/src/engine/graph/visible_state.rs",
+        "        if self.is_ghost() {\n            return AwaitedLoads::refused(load, owner);\n",
+        "        if self.is_ghost() && false {\n            return AwaitedLoads::refused(load, owner);\n",
+        "edge", "an_output_disposed_of_beside_its_hosts_refresh_is_waited_for_by_nothing",
+    ),
+    Mutation(
         "N133", "Two dependencies let through under one name, `|a as c, b as c|`, so the body reads only the last",
         "crates/parsing/src/hosted.rs",
         "            if bound_twice {\n",

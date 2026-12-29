@@ -292,7 +292,11 @@ impl<K: NodeValue> BodyPart for AsyncBlock<K> {
         {
             // A write before this start took the block's place, so nothing was written since: the load is the latest.
             let dropped: DroppedLoads = node.visible_state().await_load(own.load.clone(), LoadOwner::Run(started.id));
-            debug_assert!(dropped.is_empty(), "lithia: a block starts beside a load of its node");
+            // But for a disposal under way, which refuses it.
+            debug_assert!(
+                dropped.is_empty() || node.visible_state().is_ghost(),
+                "lithia: a block starts beside a load of its node"
+            );
         }
         Some(started)
     }

@@ -216,9 +216,14 @@ impl VisibleState {
         self.begin_run();
     }
 
-    /// Awaits `load`, the node's latest write, `Pending` until it lands; the loads it drops (spec §3.6).
+    /// Awaits `load`, the node's latest write, `Pending` until it lands; the loads it drops, `load` itself where the node
+    /// was disposed of, which awaits nothing (spec §3.6, §10.5).
     pub(crate) fn await_load(&self, load: Arc<Load>, owner: LoadOwner) -> DroppedLoads {
         let mut awaited: MutexGuard<'_, AwaitedLoadsSlot> = self.awaited.lock();
+        // Beside a disposal, which takes this lock once the node is a ghost, to drop what it awaits.
+        if self.is_ghost() {
+            return AwaitedLoads::refused(load, owner);
+        }
         self.transition(phase::PENDING | phase::HOLDS_LOAD, phase::FAILED);
         AwaitedLoads::place(&mut awaited, load, owner)
     }
