@@ -76,8 +76,8 @@ VARIABLES
     standing,   \* the rule, not the engine: what each name's latest write leaves it with by itself
     loads,      \* the loads' tasks: number, name, stage, whether it panics, its run's input, whether its first poll is
                 \* due, the windows that wait for that, those it was handed over in, how many emits its code has left,
-                \* the other outputs its poll under way wrote, whether its value equalled the one there, and the load
-                \* whose code handed it over in one
+                \* the other outputs its poll under way wrote, whether its value equalled the one there, the load
+                \* whose code handed it over in one, and whether a poll after its giver's first handed it over
     host,       \* the run in flight
     entries,    \* windows whose change has reached the node and no run has taken
     handed,     \* what a superseded run left its successor: whether there is one, and the windows
@@ -158,7 +158,7 @@ WaitsOn(n, h, after, how) == \/ h.waits.t # 0
 \* A load for `n` of a run with `input`, numbered `t`.
 ANewLoad(t, n, stage, input, emits, fails) ==
     [t |-> t, n |-> n, stage |-> stage, fails |-> fails, input |-> input, first |-> TRUE, serves |-> {},
-     made |-> {}, emits |-> emits, wrote |-> {}, equal |-> FALSE, from |-> 0]
+     made |-> {}, emits |-> emits, wrote |-> {}, equal |-> FALSE, from |-> 0, later |-> FALSE]
 
 Init ==
     \* The loads of a block that ran as the node was made are numbered as their outputs are.
@@ -431,8 +431,9 @@ PollEnds ==
            waits == {l \in ofThePoll : ~UnderWay(l) /\ IsCurrent(l)}
            ws == IF first THEN host.serves ELSE {Window}
            ls == (loads \ ofThePoll)
-                 \cup {[l EXCEPT !.stage = "running", !.serves = @ \cup ws, !.made = l.serves \cup ws] : l \in starting}
-                 \cup {[l EXCEPT !.stage = "waiting", !.serves = @ \cup ws] : l \in waits}
+                 \cup {[l EXCEPT !.stage = "running", !.serves = @ \cup ws, !.made = l.serves \cup ws,
+                                        !.later = ~first] : l \in starting}
+                 \cup {[l EXCEPT !.stage = "waiting", !.serves = @ \cup ws, !.later = ~first] : l \in waits}
            shown == [n \in Names |-> IF n = 0 THEN out[0] ELSE Showing(out[n], ls)]
            o == IF host.cancelled THEN shown ELSE Followed(0, [shown EXCEPT ![0] = OwnValue(@, how, ls)])
            after == Stabilized(o)
@@ -474,7 +475,7 @@ RunEnds ==
 \* Its first poll leaves it awaited: its node is Pending for those that look, and the windows wait for it no more.
 FirstPollEnds(l) ==
     /\ l.stage = "running" /\ l.first /\ l.made # {} /\ UnderWay(l)
-    /\ loads' = HandedOn((loads \ {l}) \cup {[l EXCEPT !.first = FALSE, !.serves = {}, !.made = {}]}, out)
+    /\ loads' = HandedOn((loads \ {l}) \cup {[l EXCEPT !.first = FALSE, !.serves = {}, !.made = {}, !.later = FALSE]}, out)
     /\ out' = Stabilized([out EXCEPT ![l.n] = Showing(@, loads')])
     /\ UNCHANGED <<standing, host, dueV, parent, blockV, writeLock, writer, windowV, seen, left>>
 
@@ -531,7 +532,7 @@ LoadGives(l) ==
           /\ loads' = HandedOn((loads \ {l}) \cup {gives}, out')
        \/ \E k \in {[t |-> Number, n |-> l.n, stage |-> "beside", fails |-> FALSE, input |-> l.input, first |-> TRUE,
                      serves |-> l.serves, made |-> {}, emits |-> 0, wrote |-> {}, equal |-> FALSE,
-                     from |-> l.t]} :
+                     from |-> l.t, later |-> ~l.first]} :
           /\ out' = Followed(l.n, [out EXCEPT ![l.n] = Awaiting(@, Beside(@.held, l.t, k.t))])
           /\ loads' = HandedOn((loads \ {l}) \cup {gives, k}, out')
     /\ UNCHANGED <<standing, host, dueV, parent, blockV, writeLock, writer, windowV, seen, left>>
@@ -556,7 +557,8 @@ LoadGivesElsewhere(l, n) ==
           /\ \E k \in NewLoad(n, "beside", l.input, 0) :
              /\ out' = Followed(n, [out EXCEPT ![n] = Awaiting(@, Placed(@.held, k.t, "run"))])
              /\ standing' = [standing EXCEPT ![n] = LoadStands(k)]
-             /\ loads' = HandedOn((loads \ {l}) \cup {gives, [k EXCEPT !.serves = l.serves, !.from = l.t]}, out')
+             /\ loads' = HandedOn((loads \ {l})
+                                  \cup {gives, [k EXCEPT !.serves = l.serves, !.from = l.t, !.later = ~l.first]}, out')
     /\ UNCHANGED <<host, dueV, parent, blockV, writeLock, writer, windowV, seen, left>>
 
 \* The poll that gave something ends the load too: it panics, or has nothing more to give, and what its code emitted last
@@ -582,7 +584,8 @@ LoadDelivers(l) ==
            next == {k \in others : UnderWay(k) /\ (k \in handedOver \/ (k.n = l.n /\ k.stage = "waiting"))}
            waits == (others \cap handedOver) \ next
            goesOn == IF l.stage = "landed" THEN {}
-                     ELSE {[l EXCEPT !.stage = "running", !.first = FALSE, !.serves = {}, !.made = {}, !.wrote = {}]}
+                     ELSE {[l EXCEPT !.stage = "running", !.first = FALSE, !.serves = {}, !.made = {}, !.wrote = {},
+                                       !.later = FALSE]}
            started(k) == [k EXCEPT !.stage = "running", !.serves = @ \cup ws, !.made = k.serves \cup ws, !.from = 0]
        IN /\ loads' = HandedOn((others \ (next \cup waits)) \cup goesOn \cup {started(k) : k \in next}
                       \cup {[k EXCEPT !.stage = "waiting", !.serves = @ \cup ws, !.from = 0] : k \in waits}, out)
@@ -871,11 +874,11 @@ InItsOwnWindows == [][\A l \in loads :
 \* When a window settles, each node the body feeds in every run shows what a run that read the window's change left it, or
 \* it or its host-node tells its readers that it is Pending or has failed: `flush` returns with nothing older than the
 \* write that neither tells (spec 7.2). A Pending that readers have seen tells of a load of a later change, but not of one
-\* of this change whose first poll the window waits for (spec 7.6). One that a later poll handed over is first polled in
-\* windows of its own, unless a load waits for it. A body that has given the host-node its value, but the outputs not all of
-\* theirs, leaves neither to tell.
+\* of this change whose first poll the window waits for (spec 7.6). One that a later poll handed over (`later`) is first
+\* polled in a window of its own, so no other waits for it, unless a load beside it does. A body that has given the
+\* host-node its value, but the outputs not all of theirs, leaves neither to tell.
 Tells(x, ls, b) ==
-    LET itsOwnWindows(l) == l.stage = "beside" \/ (l.serves # {} /\ b[1] \notin l.serves /\ x.held.waits.t = 0)
+    LET itsOwnWindows(l) == l.later /\ x.held.waits.t = 0
         waitsForAFirstPoll == /\ FirstPollIsDue(x, ls)
                               /\ \E l \in ls : l.t \in Held(x) /\ l.input <= b[2] /\ ~itsOwnWindows(l) IN
     \/ State(x) # "ready" /\ (~Passes(x) \/ (x.shown = "pending" /\ ~waitsForAFirstPoll))

@@ -425,7 +425,8 @@ SettleWaited(n, es, s, w) ==
          IN SettleWaited(n, Tail(es), r[1], r[2])
 \* decide (protocol/propagate.rs): a ready entry is cut, fails its node through its parents, settles
 \* unchanged, starts a run or supersedes one. A failure through the parents ends no run: the one in flight goes on, and
-\* releases the failure's window with its own if it has yet to release. A node its parents no longer fail is forced to
+\* releases the failure's window with its own if it has yet to release; a reflow waits for that run, failed or not, so that
+\* the failure prevents none. A node its parents no longer fail is forced to
 \* rerun if a parent changed since its last run started, that run failed, or the failure prevented one the stamps don't
 \* ask for, a reflow or a forced rerun (`prevented`). It otherwise shows what it does by itself, as it does until that rerun
 \* begins where a run is in flight. An unchanged entry that carries a change absorbed by a run started after it joins that run, or the handover it left; once the run has
@@ -438,11 +439,12 @@ Decide(n, e, s, w) ==
     ELSE IF n \in unseeded THEN <<s, w>>
     ELSE IF en.cut
     THEN Settle(n, e, s, [w EXCEPT !.hk = @ \cup {[n |-> n, e |-> e, wr |-> en.wr, ow |-> ~Resilient /\ Outlasts(en)]}])
-    ELSE IF GivesWay(n)
+    ELSE IF GivesWay(n) /\ ~(ReflowOnly(en, n) /\ s.run.on)
     THEN LET sf == [s EXCEPT !.bp = TRUE, !.pv = @ \/ Outlasts(en), !.su = {}]
          IN IF Unreleased(sf) THEN Join(n, e, sf, w) ELSE Settle(n, e, sf, w)
-    ELSE LET force == s.bp /\ (s.pv \/ (s.fd /\ ~s.run.on) \/ \E q \in Parents[n] : SeenVer(n, q) > ranAt[n])
-             s0 == IF s.bp /\ (~force \/ s.run.on) THEN [s EXCEPT !.bp = FALSE] ELSE s
+    ELSE LET force == ~GivesWay(n) /\ s.bp /\ (s.pv \/ (s.fd /\ ~s.run.on) \/ \E q \in Parents[n] : SeenVer(n, q) > ranAt[n])
+             s0 == IF GivesWay(n) THEN [s EXCEPT !.bp = TRUE, !.su = {}]
+                   ELSE IF s.bp /\ (~force \/ s.run.on) THEN [s EXCEPT !.bp = FALSE] ELSE s
              en0 == [en EXCEPT !.fo = @ \/ force, !.co = @ /\ ~force]
              sx == [s0 EXCEPT !.ent[e] = en0]
          IN IF ~(en0.fo \/ en0.rf \/ en0.nw > ranAt[n])
@@ -1964,6 +1966,10 @@ RecoversPrecisely == [][\A n \in Derived : byPar[n] /\ ~byPar'[n] /\ ranAt'[n] #
 \* While a run is in flight it shows what it does by itself from then on, though it is to run again.
 RecoversWhileItRuns == [][\A n \in Derived \ ghost : byPar[n] /\ ~GivesWay(n) /\ run[n].on /\ ~run[n].restart /\ run'[n].restart =>
                           ~byPar'[n]]_vars
+\* It supersedes that run only for a change it has yet to read: a reflow alone waits for the run (spec 7.2). A run its
+\* parents prevented is owed as well, so not for the models with cuts.
+RecoveriesLetReflowsWait == [][\A n \in Derived \ ghost : byPar[n] /\ ~byPar'[n] /\ run[n].on /\ ~run[n].restart
+                               /\ run'[n].restart => \E q \in Parents[n] : SeenVer(n, q) > ranAt[n]]_vars
 \* And it isn't left with that failure: a panic of its own beneath theirs is run again as they recover.
 OwnFailureRetried == [][\A n \in Derived \ ghost' : byPar[n] /\ ~byPar'[n] /\ failed[n] /\ ~run[n].on => ~failed'[n]]_vars
 

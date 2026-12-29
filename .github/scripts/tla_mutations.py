@@ -442,7 +442,7 @@ MUTATIONS: list[SpecMutation] = [
     ),
     SpecMutation(
         "S55", "A node its parents no longer fail is restored", "Scheduling.tla",
-        r"s0 == IF s.bp /\ (~force \/ s.run.on) THEN [s EXCEPT !.bp = FALSE] ELSE s", r"s0 == s",
+        r"ELSE IF s.bp /\ (~force \/ s.run.on) THEN [s EXCEPT !.bp = FALSE] ELSE s", r"ELSE s",
         "MCResilience", "ResilienceConsistent",
     ),
     SpecMutation(
@@ -661,13 +661,18 @@ MUTATIONS: list[SpecMutation] = [
     ),
     SpecMutation(
         "S105", "A node whose last run its inputs still match recovers without another", "Scheduling.tla",
-        r"force == s.bp /\ (", r"force == s.bp /\ (TRUE \/ ",
+        r"force == ~GivesWay(n) /\ s.bp /\ (", r"force == ~GivesWay(n) /\ s.bp /\ (TRUE \/ ",
         "MCRecoverRunning", "RecoversPrecisely",
     ),
     SpecMutation(
         "S106", "A node with a run in flight is failed by its parents no longer than they fail it", "Scheduling.tla",
         r"IF s.bp /\ (~force \/ s.run.on) THEN", r"IF s.bp /\ ~force THEN",
         "MCRecoverInFlight", "RecoversWhileItRuns",
+    ),
+    SpecMutation(
+        "S107", "A reflow of a node its parents fail waits for the run in flight, which goes on as they recover", "Scheduling.tla",
+        r"GivesWay(n) /\ ~(ReflowOnly(en, n) /\ s.run.on)", r"GivesWay(n)",
+        "MCWaitingRecovers", "RecoveriesLetReflowsWait",
     ),
     SpecMutation(
         "S91", "A reflow or a forced rerun a parent's failure prevents is owed", "Scheduling.tla",
@@ -1119,7 +1124,7 @@ MUTATIONS: list[SpecMutation] = [
     ),
     SpecMutation(
         "E33", "It waits for no load once that has been polled", "OutputLoads.tla",
-        r"HandedOn((loads \ {l}) \cup {[l EXCEPT !.first = FALSE, !.serves = {}, !.made = {}]}, out)",
+        r"HandedOn((loads \ {l}) \cup {[l EXCEPT !.first = FALSE, !.serves = {}, !.made = {}, !.later = FALSE]}, out)",
         r"HandedOn((loads \ {l}) \cup {[l EXCEPT !.first = FALSE]}, out)",
         "MCLoadsFail", "FlushReturns",
     ),
@@ -1244,8 +1249,8 @@ MUTATIONS: list[SpecMutation] = [
     ),
     SpecMutation(
         "E52", "A load that waits for one in its first poll holds its windows", "OutputLoads.tla",
-        r"""[l EXCEPT !.stage = "waiting", !.serves = @ \cup ws]""",
-        r"""[l EXCEPT !.stage = "waiting"]""",
+        r"""[l EXCEPT !.stage = "waiting", !.serves = @ \cup ws, !.later = ~first]""",
+        r"""[l EXCEPT !.stage = "waiting", !.later = ~first]""",
         "MCLoadsSupersede", "SettlesWithTheChange",
     ),
     SpecMutation(
@@ -1571,6 +1576,28 @@ MUTATIONS: list[SpecMutation] = [
         "FailsNoMore == IF InFlight THEN Followed(0, [out EXCEPT ![0].inherits = FALSE]) ELSE out",
         "FailsNoMore == out",
         "MCLoadsParents", "InheritsWhileItFails",
+    ),
+    SpecMutation(
+        "E111", "What a run's first poll hands over is first polled in the windows the run serves", "OutputLoads.tla",
+        "!.serves = @ \\cup ws, !.made = l.serves \\cup ws,\n",
+        "!.serves = {Window}, !.made = {Window},\n",
+        "MCLoadsSupersede", "SettlesWithTheChange",
+        more=((r"waiting' = waiting \cup IF first THEN {}", r"waiting' = waiting \cup IF first /\ starting = {} THEN {}"),),
+    ),
+    SpecMutation(
+        "E112", "What a load's first poll hands over is first polled in that poll's windows", "OutputLoads.tla",
+        r"started(k) == [k EXCEPT !.stage",
+        r"started(k) == IF k \in handedOver THEN [k EXCEPT !.stage = "
+        '"running", '
+        r"!.serves = {Window}, !.made = {Window}, !.from = 0] ELSE [k EXCEPT !.stage",
+        "MCLoadsNested", "SettlesWithTheChange",
+        more=((r"/\ IF first THEN UNCHANGED windowV", r"/\ IF first /\ next \cap handedOver = {} THEN UNCHANGED windowV"),),
+    ),
+    SpecMutation(
+        "E113", "What the code of a load emits to another output lands though the run's body has panicked since", "OutputLoads.tla",
+        r"/\ out' = Followed(n, [out EXCEPT ![n] = [Written(@, Number) EXCEPT !.input = l.input]])",
+        r"""/\ out' = IF out[0].phase = "failed" THEN out ELSE Followed(n, [out EXCEPT ![n] = [Written(@, Number) EXCEPT !.input = l.input]])""",
+        "MCLoadsElsewhereFails", "AtRest",
     ),
 ]
 
