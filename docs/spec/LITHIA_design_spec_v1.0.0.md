@@ -302,7 +302,7 @@ let form = node!(at: 5 { no_equals }, half: |at| at.get() / 2 { init: 1 },   // 
 let feed = node!(|a| (low { init: 9 }, high) { emit { high: *a.get() } });   // after an output's name and type: the output's
 ```
 
-A field that is a `node!` of its own takes its options there, `x: node!(5, { no_equals })`; a second group after it is a compile error. A struct literal as a field's value goes in parentheses, since braces after a value hold its options: `at: (Point { x: 1 })`.
+A field that is a `node!` of its own takes its options there, `x: node!(5, { no_equals })`; a second group after it is a compile error. A struct literal as a field's value goes in parentheses, since braces after a value hold its options, and its own options follow them: `at: (Point { x: 1 }) { no_equals }`. Braces that hold nothing but options are options after a name and after parentheses alike, `at: start { no_equals }` and `at: (start) { no_equals }`.
 
 | Option | Values | Default | Applies to |
 | --- | --- | --- | --- |
@@ -331,10 +331,11 @@ let editor = node!(|user, name| {
 ```
 
 - *A value* is evaluated in every run, and compared with the one the body gave last. The same value leaves the node alone, so what `set` wrote from outside stays. Another value is a write. With `no_equals`, or a type that cannot be compared, every run writes.
-- *A derived body or an `async` block* runs again only if what it captured changed. A captured node counts as the same while it is the same node, whatever it holds: read what the block should follow in the body around it, `let id = *user.get();`, and let the block use `id`.
+- *A derived body or an `async` block* runs again only if something it captured changed. A captured node counts as the same while it is the same node, whatever it holds: read what the block should follow in the body around it, `let id = *user.get();`, and let the block use `id`.
 - *A future* made in the body, `node!(fetch(*user.get()), { key: 0 })`, loads again when a value its expression reads changed.
+- *A block that emits* is evaluated in every run, and each emit in it is compared for itself, a value or a future as above. In `node!((b, c) { emit { b: load(*x.get()) }; emit { c: load(*z.get()) } }, { key: 0 })`, a change of `x` loads `b` again, and what `set` wrote to `c` stays.
 - *A field* follows its store's key. A key of its own decides for that field alone. In a store without a key it keeps that field while the rest is made anew. In a keyed store it makes that field start over while the rest is kept. Use it at your own risk: a field that outlives its store is easy to lose track of.
-- *Outputs* that a rerun block no longer emits keep the value they have. Nothing further of the replaced block lands, except what a node was already awaiting.
+- *An output* that the new run does not emit keeps the value it has. Once an `async` block is replaced nothing further of it lands, except what a node was already awaiting from it.
 - Two nodes made at the same place in one run need keys that differ. Outside a body there is nothing to find: the node is made as usual, with a debug event (12).
 
 `key` is evaluated once, before the value and before any capture is taken. In the closure form, `{ key: |row| row.id }`, each parameter is bound by reference to the variable of that name in scope and the body is evaluated at once, so it takes no `async` or `move` (4.6). The key's type must implement the private trait `NodeKey`, which every `Hash + Eq + Send + Sync + 'static` type does. A key is hashed together with its site and its type, so keys of different places, or of different types, never meet (4.7, 10.1).
