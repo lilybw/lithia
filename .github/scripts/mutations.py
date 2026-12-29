@@ -1588,8 +1588,9 @@ MUTATIONS: list[Mutation] = [
     Mutation(
         "N64", "The values' view holding its host-node's value, which has no visibility of its own",
         "crates/macro/src/types/define.rs",
-        "            ViewKind::Dto => TokenStream::new(),\n            ViewKind::Own | ViewKind::Accessor | ViewKind::Setter => quote! {\n",
-        "            ViewKind::Own | ViewKind::Accessor | ViewKind::Setter | ViewKind::Dto => quote! {\n",
+        "                #vis struct #view_ident {\n                    #(#view_fields)*\n",
+        "                #vis struct #view_ident {\n                    pub node: #lithia::NodeOf<#view_ident>,\n"
+        "                    #(#view_fields)*\n",
         "macro", "the_values_view_holds_only_pub_sub_nodes_and_no_host_nodes_value",
     ),
     Mutation(
@@ -2634,7 +2635,6 @@ MUTATIONS: list[Mutation] = [
         "edge", "a_comparator_that_panics_loses_nothing_the_maker_gave",
     ),
     Mutation(
-    Mutation(
         "G95", "A store settled once its host-node is, whatever its fields still load (spec §3.7)",
         "crates/lithia/src/api/sub_graph/mod.rs",
         "        self.subs.__lithia_each_node(each);\n",
@@ -2655,6 +2655,7 @@ MUTATIONS: list[Mutation] = [
         "    let has_options: bool = false;\n",
         "forms", "one_output_takes_its_options_without_parentheses",
     ),
+    Mutation(
         "G32", "What a load's own code emits to the node it is for taken for a later write of the body, which drops the "
         "load (spec §3.6)",
         "crates/lithia/src/engine/run/emit.rs",
