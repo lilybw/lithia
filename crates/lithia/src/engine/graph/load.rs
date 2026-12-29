@@ -122,9 +122,9 @@ pub(crate) enum TaskTakenIn {
 /// What a load under way gave its node.
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(crate) enum LoadGave {
-    /// A value or a failure, as its last act.
+    /// A value, as its last act.
     LastValue,
-    /// Nothing: it has ended.
+    /// None: it has ended, or failed, and what its code handed over goes on, as what a body did (spec §9.1).
     NoValue,
     /// A value its own code emitted: it goes on.
     Item,
@@ -239,11 +239,6 @@ impl AwaitedLoads {
     /// The owner of the latest write.
     pub(crate) fn owner_of_the_latest(&self) -> LoadOwner {
         self.waiting.as_ref().map_or_else(|| self.owner_under_way(), |waiting: &AwaitedLoad| waiting.owner)
-    }
-
-    /// Whether what `slot` holds, if anything, came from the body that feeds the node.
-    pub(crate) fn are_of_the_body(slot: &AwaitedLoadsSlot) -> bool {
-        slot.as_deref().is_some_and(|awaited: &AwaitedLoads| awaited.owner_of_the_latest() != LoadOwner::Outside)
     }
 
     /// Takes in the task of a load handed over: `slot` keeps it while the load waits.

@@ -39,7 +39,7 @@ async fn case_bt_resilience_recovers_by_state() {
 }
 
 #[lithia::test]
-async fn a_node_under_none_reruns_if_the_failure_stopped_its_run() {
+async fn a_node_under_none_goes_on_with_its_run_as_a_parent_fails_and_does_not_rerun() {
     let gate: Arc<watch::Sender<bool>> = Arc::new(watch::channel(true).0);
     let p: SourceHandle<u32> = node!(1);
     let n: SourceHandle<u32> = node!(0);
@@ -47,8 +47,10 @@ async fn a_node_under_none_reruns_if_the_failure_stopped_its_run() {
         assert!(*n.get() != 1, "refused");
         0
     });
+    let runs: Arc<AtomicU32> = Arc::new(AtomicU32::new(0));
     let h: DerivedHandle<u32> = node!(
         async |p, q| {
+            runs.fetch_add(1, Ordering::SeqCst);
             let value: u32 = *p.get() + *q.get();
             opened(gate).await;
             value
@@ -59,19 +61,20 @@ async fn a_node_under_none_reruns_if_the_failure_stopped_its_run() {
     gate.send_replace(false);
     p.set(2);
     lithia::flush().await; // the run for 2 is in flight
-    n.set(1); // `q` fails, and `h` with it, which stops the run
+    n.set(1); // `q` fails, and `h` with it, whose run goes on
     lithia::flush().await;
-    lithia::testing::settled(&h).await; // the stopped run has ended, and nothing runs in its place
-    assert!(h.node.state().get() == State::Failed);
+    assert_eq!((*h.get(), *h.node.state().get()), (1, State::Failed));
     gate.send_replace(true);
+    lithia::testing::settled(&h).await;
+    assert_eq!((*h.get(), *h.node.state().get()), (2, State::Failed));
     n.set(2); // `q` recovers to an equal value
     lithia::flush().await;
     lithia::testing::settled(&h).await;
-    assert_eq!((*h.get(), *h.node.state().get()), (2, State::Ready));
+    assert_eq!((*h.get(), *h.node.state().get(), runs.load(Ordering::SeqCst)), (2, State::Ready, 2));
 }
 
 #[lithia::test]
-async fn a_node_under_partial_reruns_if_the_failure_stopped_its_run() {
+async fn a_node_under_partial_goes_on_with_its_run_as_its_parents_fail_and_does_not_rerun() {
     let gate: Arc<watch::Sender<bool>> = Arc::new(watch::channel(true).0);
     let n: SourceHandle<u32> = node!(1);
     // Fails at 0, and is 2 from 2 on, so it recovers at 3 to the value it had.
@@ -79,8 +82,10 @@ async fn a_node_under_partial_reruns_if_the_failure_stopped_its_run() {
         assert!(*n.get() != 0, "refused");
         (*n.get()).min(2)
     });
+    let runs: Arc<AtomicU32> = Arc::new(AtomicU32::new(0));
     let child: DerivedHandle<u32> = node!(
         async |parent| {
+            runs.fetch_add(1, Ordering::SeqCst);
             let value: u32 = *parent.get();
             opened(gate).await;
             value
@@ -93,25 +98,28 @@ async fn a_node_under_partial_reruns_if_the_failure_stopped_its_run() {
     lithia::flush().await;
     n.set(0); // the only parent fails
     lithia::flush().await;
-    lithia::testing::settled(&child).await; // the stopped run has ended, and nothing runs in its place
-    assert!(child.node.state().get() == State::Failed);
+    assert_eq!((*child.get(), *child.node.state().get()), (1, State::Failed));
     gate.send_replace(true);
+    lithia::testing::settled(&child).await;
+    assert_eq!((*child.get(), *child.node.state().get()), (2, State::Failed));
     n.set(3);
     lithia::flush().await;
     lithia::testing::settled(&child).await;
-    assert_eq!((*child.get(), *child.node.state().get()), (2, State::Ready));
+    assert_eq!((*child.get(), *child.node.state().get(), runs.load(Ordering::SeqCst)), (2, State::Ready, 2));
 }
 
 #[lithia::test]
-async fn a_node_reruns_if_the_failure_stopped_a_run_that_had_emitted() {
+async fn a_node_that_had_emitted_as_its_parent_failed_returns_its_value_and_does_not_rerun() {
     let gate: Arc<watch::Sender<bool>> = Arc::new(watch::channel(true).0);
     let n: SourceHandle<u32> = node!(1);
     let parent: DerivedHandle<u32> = node!(|n| {
         assert!(*n.get() != 0, "refused");
         (*n.get()).min(2)
     });
+    let runs: Arc<AtomicU32> = Arc::new(AtomicU32::new(0));
     let child: DerivedHandle<u32> = node!(
         async |parent| {
+            runs.fetch_add(1, Ordering::SeqCst);
             let value: u32 = *parent.get();
             emit { node: value * 10 };
             opened(gate).await;
@@ -126,13 +134,14 @@ async fn a_node_reruns_if_the_failure_stopped_a_run_that_had_emitted() {
     assert_eq!(*child.get(), 20);
     n.set(0);
     lithia::flush().await;
-    lithia::testing::settled(&child).await; // the stopped run has ended, and nothing runs in its place
-    assert!(child.node.state().get() == State::Failed);
+    assert_eq!((*child.get(), *child.node.state().get()), (20, State::Failed));
     gate.send_replace(true);
+    lithia::testing::settled(&child).await;
+    assert_eq!((*child.get(), *child.node.state().get()), (200, State::Failed));
     n.set(3);
     lithia::flush().await;
     lithia::testing::settled(&child).await;
-    assert_eq!((*child.get(), *child.node.state().get()), (200, State::Ready));
+    assert_eq!((*child.get(), *child.node.state().get(), runs.load(Ordering::SeqCst)), (200, State::Ready, 2));
 }
 
 #[lithia::test]

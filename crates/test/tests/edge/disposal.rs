@@ -376,8 +376,7 @@ async fn what_landed_in_an_output_before_the_disposal_reaches_its_readers() {
     assert_eq!((*reader.get(), state_of(&reader)), ((2, 1), State::Ready));
 }
 
-/// Under `disposed: MASK` an output that had failed with its host-node, and lost nothing, is as it was again; under `FAIL`
-/// it fails, and loses what it awaited.
+/// Under `disposed: MASK` an output that had failed with its host-node alone is as it was again; under `FAIL` it fails.
 #[lithia::test]
 async fn an_outputs_resilience_says_whether_its_hosts_disposal_fails_it() {
     let n: SourceHandle<u32> = node!(1);

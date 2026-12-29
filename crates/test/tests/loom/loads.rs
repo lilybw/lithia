@@ -202,10 +202,9 @@ fn a_load_of_the_own_value_that_lands_as_the_next_run_starts_leaves_its_wait() {
     });
 }
 
-/// A load arrives as a parent fails its node, and with it the output, which drops the load without the node's write lock:
-/// the output stays failed (spec §9.2).
+/// A load arrives as a parent fails its node, and with it the output: it lands, and the output stays failed (spec §9.2).
 #[test]
-fn a_load_that_arrives_as_a_parent_fails_its_node_does_not_land() {
+fn a_load_that_arrives_as_a_parent_fails_its_node_lands_and_leaves_it_failed() {
     check(|| {
         let scope: ModelScope = ModelScope::new();
         let (parent, a): (SourceHandle<u32>, DerivedHandle<u32>) = scope.batch(|| {
@@ -221,8 +220,7 @@ fn a_load_that_arrives_as_a_parent_fails_its_node_does_not_land() {
         other.join().unwrap();
         while model::run_one() {}
         scope.flush();
-        assert_eq!(*a.node.state().get(), State::Failed);
-        assert!([0, 1].contains(&*a.get()));
+        assert_eq!((*a.node.state().get(), *a.get()), (State::Failed, 1));
     });
 }
 
@@ -561,10 +559,10 @@ fn the_readers_of_two_loads_there_at_once_wait_for_both() {
     });
 }
 
-/// The code of an output's load hands the next one over as a parent fails the node, which drops the first: the next is
-/// refused, as nothing the code writes lands any more, and the output fails with its node (spec §3.6, §9.2).
+/// The code of an output's load hands the next one over as a parent fails the node: the value it ends with, the latest,
+/// lands, and the output fails with its node (spec §3.6, §9.2).
 #[test]
-fn a_load_whose_code_hands_the_next_over_as_a_parent_fails_its_node_hands_over_nothing() {
+fn a_load_whose_code_hands_the_next_over_as_a_parent_fails_its_node_goes_on() {
     check(|| {
         let scope: ModelScope = ModelScope::new();
         let (parent, a): (SourceHandle<u32>, DerivedHandle<u32>) = scope.batch(|| {
@@ -586,7 +584,7 @@ fn a_load_whose_code_hands_the_next_over_as_a_parent_fails_its_node_hands_over_n
         other.join().unwrap();
         while model::run_one() {}
         scope.flush();
-        assert_eq!((*a.node.state().get(), *parent.node.state().get()), (State::Failed, State::Failed));
+        assert_eq!((*a.node.state().get(), *a.get(), *parent.node.state().get()), (State::Failed, 6, State::Failed));
     });
 }
 
@@ -625,6 +623,35 @@ fn a_load_whose_code_hands_the_next_over_as_a_later_run_ends_or_fails_goes_on() 
     }
 }
 
+/// The code of a load of the node's own value hands the next one over as a later run ends without that value, which drops
+/// the load: the node waits for nothing (spec §3.6, §3.7 rule 5).
+#[test]
+fn a_load_whose_code_hands_the_next_over_as_a_later_run_ends_without_the_own_value_hands_over_nothing() {
+    check(|| {
+        let scope: ModelScope = ModelScope::new();
+        let (n, host) = scope.batch(|| {
+            let n: SourceHandle<u32> = node!(1);
+            let host = node!(|n| (_beside: u32) {
+                if *n.get() == 1 {
+                    emit { node: async move {
+                        SuspendOnce(false).await;
+                        emit { node: std::future::pending::<u32>() };
+                        7
+                    } };
+                }
+            }, { init: 0 });
+            (n, host)
+        });
+        assert!(model::run_one() && model::run_one(), "the first run, and its load's first poll");
+        let other: loom::thread::JoinHandle<()> = worker(1);
+        scope.batch(|| n.set(2));
+        let _: bool = model::run_one();
+        other.join().unwrap();
+        while model::run_one() {}
+        assert_eq!(*host.node.state().get(), State::Ready);
+    });
+}
+
 /// The code of an output's load gives the node its own value as the next run starts: that run's value stands, for only
 /// the last run's loads may write anything but their own output (spec §3.7 rule 5).
 #[test]
@@ -658,8 +685,8 @@ fn a_load_gives_the_own_value_as_the_next_run_starts() {
     });
 }
 
-/// The code of an output's load gives the node its own value as a parent fails the node: the value comes before the
-/// failure or not at all, and the load goes on for its output (spec §3.6, §9.2).
+/// The code of an output's load gives the node its own value as a parent fails the node: the value lands, the node stays
+/// failed, and the load goes on for its output (spec §3.6, §9.2).
 #[test]
 fn a_load_gives_the_own_value_as_a_parent_fails_its_node() {
     check(|| {
@@ -683,7 +710,7 @@ fn a_load_gives_the_own_value_as_a_parent_fails_its_node() {
         while model::run_one() {}
         scope.flush();
         let states: [State; 2] = [*host.node.state().get(), *host.a.node.state().get()];
-        assert_eq!((states, *host.a.get()), ([State::Failed, State::Ready], 7));
+        assert_eq!((states, *host.node.get(), *host.a.get()), ([State::Failed, State::Ready], 10, 7));
     });
 }
 

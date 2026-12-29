@@ -12,6 +12,7 @@ mod diagnostics;
 mod disposal;
 mod drops;
 mod emits;
+mod failures;
 mod formatting;
 mod generated;
 mod inferred_async;

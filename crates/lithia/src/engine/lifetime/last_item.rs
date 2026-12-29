@@ -190,7 +190,7 @@ pub(crate) fn lost(reader: &NodeRef, item: Option<&Arc<LastItem>>, newest: Stamp
             return;
         };
         let idle: bool = has_nothing_under_way(reader.as_node(), &sched)
-            && !owes_itself(&sched, newest)
+            && !owes_itself(reader.as_node(), &sched, newest)
             && !is_held_back_from(reader, &sched, newest);
         if let Some(lost) = lost_parents_mut(&mut sched) {
             if idle {
@@ -268,7 +268,7 @@ fn hold_until_rest(reader: &NodeRef, from: &NodeRef) -> bool {
     let mut sched: SchedulingLockGuard<'_> = reader.scheduling().lock();
     let changing: bool = !reader.runs_no_more()
         && (!has_nothing_under_way(reader.as_node(), &sched)
-            || owes_itself(&sched, newest_change_from(reader.as_node(), from)));
+            || owes_itself(reader.as_node(), &sched, newest_change_from(reader.as_node(), from)));
     if changing && let Some(runs) = sched.run_state_mut() {
         runs.lost_parents.get_or_insert_default().keeps += 1;
     }
@@ -303,7 +303,7 @@ pub(crate) fn is_at_rest(node: &dyn AnyNode, sched: &SchedulingState) -> bool {
     has_nothing_under_way(node, sched)
         && lost_parents(sched).is_none_or(|lost: &LostParents| {
             lost.undelivered == 0
-                && !lost.last_items.iter().any(|(_, stamp): &(Arc<LastItem>, Stamp)| owes_itself(sched, *stamp))
+                && !lost.last_items.iter().any(|(_, stamp): &(Arc<LastItem>, Stamp)| owes_itself(node, sched, *stamp))
         })
 }
 
@@ -322,15 +322,16 @@ fn has_nothing_under_way(node: &dyn AnyNode, sched: &SchedulingState) -> bool {
 }
 
 /// Whether the node locked as `sched` has yet to run on a change of the stamp `newest`; one its parents fail runs on none.
-pub(crate) fn owes_itself(sched: &SchedulingState, newest: Stamp) -> bool {
-    !sched.failed_by_parents && sched.run_state().is_some_and(|runs: &RunSchedule| newest > runs.ran_at)
+pub(crate) fn owes_itself(node: &dyn AnyNode, sched: &SchedulingState, newest: Stamp) -> bool {
+    !node.visible_state().inherits_a_failure()
+        && sched.run_state().is_some_and(|runs: &RunSchedule| newest > runs.ran_at)
 }
 
 /// Whether a failure of its parents that may still end keeps `node`, locked as `sched`, from the run it owes itself on a
 /// change of the stamp `newest`: it runs on that as they recover (spec §9.2, §10.5).
 fn is_held_back_from(node: &NodeRef, sched: &SchedulingState, newest: Stamp) -> bool {
-    let owes = |runs: &RunSchedule| !runs.ran_at.is_some() || newest > runs.ran_at;
-    sched.failed_by_parents && sched.run_state().is_some_and(owes) && propagate::may_recover(node)
+    let owes = |runs: &RunSchedule| !propagate::last_run_stands(node.as_node(), runs) || newest > runs.ran_at;
+    node.visible_state().inherits_a_failure() && sched.run_state().is_some_and(owes) && propagate::may_recover(node)
 }
 
 fn lost_parents(sched: &SchedulingState) -> Option<&LostParents> {

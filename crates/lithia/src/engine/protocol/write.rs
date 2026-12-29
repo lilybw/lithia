@@ -15,7 +15,7 @@ use crate::engine::context::{self, ClosureGuard};
 use crate::engine::exec::spawn::{RuntimeOrphan, spawn};
 use crate::engine::graph::ids::{RunId, Stamp};
 use crate::engine::graph::landing::{self, Comparison, Displaced, compare, stamp_version};
-use crate::engine::graph::load::{Load, LoadOwner, ValueOnceThere};
+use crate::engine::graph::load::{DroppedLoads, Load, LoadOwner, ValueOnceThere};
 use crate::engine::graph::node::{AnyNode, NodeRef};
 use crate::engine::graph::place::ValueLocation;
 use crate::engine::graph::sub_nodes::SubNodesChanged;
@@ -136,10 +136,8 @@ impl<K: NodeValue> ValueLocation<K> {
             let state: EndedOrBegun = ends_with_a_value(self.visible_state()).max(EndedOrBegun::Wait);
             let await_it = |displaced: &mut Displaced<K>| {
                 let visible: &VisibleState = node.visible_state_of(load.output);
-                displaced.dropped_loads.append(visible.await_load(load.clone(), LoadOwner::Outside));
-                if load.output.is_none() {
-                    displaced.dropped_loads.append(node.outputs_follow_the_host().dropped);
-                }
+                let awaited = || -> DroppedLoads { visible.await_load(load.clone(), LoadOwner::Outside) };
+                displaced.dropped_loads.append(node.with_outputs_following(awaited));
             };
             match self.block() {
                 Some(block) => landing::replace_block(node, block, &mut displaced, await_it),
@@ -186,8 +184,8 @@ impl<K: NodeValue> ValueLocation<K> {
                 // The latest write, equal or not: a success, which drops what the node awaited, and stops the block that
                 // fed it (spec §3.4, §3.7 rule 4, §7.3 item 5).
                 let succeed = |displaced: &mut Displaced<K>| {
-                    displaced.dropped_loads.append(node.as_node().visible_state().value_is_there());
-                    displaced.dropped_loads.append(node.as_node().outputs_follow_the_host().dropped);
+                    let written = || -> DroppedLoads { node.as_node().visible_state().value_is_there() };
+                    displaced.dropped_loads.append(node.as_node().with_outputs_following(written));
                 };
                 match self.block() {
                     Some(block) => landing::replace_block(node.as_node(), block, displaced, succeed),
