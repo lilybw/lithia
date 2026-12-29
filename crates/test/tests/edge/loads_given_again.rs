@@ -486,3 +486,36 @@ async fn an_output_disposed_of_beside_its_hosts_refresh_is_waited_for_by_nothing
         { key: 1u8 }
     ));
 }
+
+/// What a keyed host-node's block returns is read as the expression it is, as in a block without a key.
+#[lithia::test]
+async fn a_returned_match_or_block_goes_on_as_an_expression() {
+    let source: SourceHandle<u32> = node!(1);
+    let maker = node!(|source| {
+        let read: u32 = *source.get();
+        let matched = node!(
+            (c: u32) {
+                emit { c: read };
+                return match read { 1 => 5u32, _ => 0 } + 2;
+            },
+            { key: 1u8 }
+        );
+        let block = node!(
+            (c: u32) {
+                emit { c: read };
+                if read == 2 {
+                    return { read } + 20;
+                }
+                return { read } + 2;
+            },
+            { key: 1u8 }
+        );
+        Some((matched.node.handle().clone(), block.node.handle().clone()))
+    });
+    lithia::flush().await;
+    let (matched, block): (SourceHandle<u32>, SourceHandle<u32>) = (*maker.get()).clone().expect("what the maker made");
+    assert_eq!((*matched.get(), *block.get()), (7, 3));
+    source.set(2);
+    lithia::flush().await;
+    assert_eq!((*matched.get(), *block.get()), (2, 22));
+}

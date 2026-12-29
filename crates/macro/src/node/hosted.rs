@@ -364,10 +364,11 @@ impl NotesReturned {
             return;
         }
         let (lithia, inputs): (TokenStream, TokenStream) = (crate::krate::lithia(), made_of(returned));
-        *returned = syn::parse_quote!({
-            #lithia::__private::returned_value_made_of(#inputs);
-            #returned
-        });
+        let noted: syn::Stmt = syn::parse_quote!(#lithia::__private::returned_value_made_of(#inputs););
+        // Not read again as a statement, which `match x { … } + 2` would end at its `}`.
+        let value: syn::Stmt = syn::Stmt::Expr(returned.clone(), None);
+        let block: syn::Block = syn::Block { brace_token: syn::token::Brace::default(), stmts: vec![noted, value] };
+        *returned = Expr::Block(syn::ExprBlock { attrs: Vec::new(), label: None, block });
     }
 }
 
