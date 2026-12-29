@@ -38,6 +38,8 @@ impl<N, F> TraceableOrigin for SubGraph<N, F> {
 pub trait SubNodes: Clone + Send + Sync + 'static {
     /// Flags each sub-node's handle as one a `move` body takes over (spec §4.2).
     fn __lithia_move_dep(&self, read_only: bool);
+    /// Calls `each` with every node its sub-nodes reach.
+    fn __lithia_each_node(&self, each: &mut dyn FnMut(NodeHandle));
     /// Records each sub-node as one a body reaching it by a field path may write.
     fn __lithia_field(&self);
 }
@@ -287,6 +289,11 @@ impl<N: Readable, F: SubNodes> Readable for SubGraph<N, F> {
 
     fn __lithia_node(&self) -> NodeHandle {
         self.node.inner.__lithia_node()
+    }
+
+    fn __lithia_each_node(&self, each: &mut dyn FnMut(NodeHandle)) {
+        self.node.inner.__lithia_each_node(each);
+        self.subs.__lithia_each_node(each);
     }
 
     fn __lithia_move_dep(&self, read_only: bool) {

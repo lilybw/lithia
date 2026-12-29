@@ -692,6 +692,9 @@ pub(super) fn sub_graph_of(
         #lithia::__private::sub_graph(__lithia_host, __lithia_subs)
     }
 }
+            fn __lithia_each_node(&self, each: &mut dyn ::core::ops::FnMut(#lithia::__private::NodeHandle)) {
+                #(#lithia::Readable::__lithia_each_node(&self.#names, each);)*
+            }
 
 /// The `SubGraphType` impl of the sub-nodes struct, beside it in the call's block, so the impl is
 /// local and `non_local_definitions` has nothing to say (spec §4.3).

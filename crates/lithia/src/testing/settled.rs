@@ -10,26 +10,28 @@ use std::time::Duration;
 use tokio::sync::futures::Notified;
 
 use crate::Readable;
+use crate::api::handle::NodeHandle;
 use crate::engine::context;
 use crate::engine::graph::ids::NodeId;
 use crate::engine::graph::node::{NodeRef, WeakNodeRef};
 use crate::engine::graph::scope::Scope;
 use crate::testing::progress::{self, SettleSeq};
 
-/// Delivers the pending batch, then waits until no write is on its way to the node's subtree and every
-/// run and load in it, following creations and writes, has ended. Unstable. `lithia::testing::settled(&user).await;`
+/// Delivers the pending batch, then waits until no write is on its way to `node`'s subtree, a store's nodes included,
+/// and every run and load in it has ended, those of what it creates and writes too. Unstable. `settled(&user).await;`
 pub async fn settled<N: Readable>(node: &N) {
     if let Some((batch, target)) = crate::engine::protocol::deliver::take_pending() {
         crate::engine::protocol::deliver::deliver(&target, batch);
     }
-    let root: NodeRef = node.__lithia_node().node;
+    let mut roots: Vec<NodeRef> = Vec::new();
+    node.__lithia_each_node(&mut |handle: NodeHandle| roots.push(handle.node));
     let waiter: progress::Waiter = progress::Waiter::new();
     loop {
         let notified: Notified<'_> = waiter.notify().notified();
         tokio::pin!(notified);
         notified.as_mut().enable();
         let before: SettleSeq = waiter.seq();
-        let quiet: bool = subtree_quiet(&root);
+        let quiet: bool = subtrees_quiet(&roots);
         let after: SettleSeq = waiter.seq();
         if quiet && before == after {
             return;
@@ -63,11 +65,11 @@ pub async fn live_nodes() -> usize {
     scope.live()
 }
 
-/// Whether `root`, its descendants and the nodes their runs created or wrote have no work left and
+/// Whether `roots`, their descendants and the nodes their runs created or wrote have no work left and
 /// no unframed write on its way: waves first, then nodes parents first, each lock after its run (spec §7.2).
-fn subtree_quiet(root: &NodeRef) -> bool {
+fn subtrees_quiet(roots: &[NodeRef]) -> bool {
     let mut closure: BTreeMap<NodeId, NodeRef> = BTreeMap::new();
-    let mut stack: Vec<NodeRef> = vec![root.clone()];
+    let mut stack: Vec<NodeRef> = roots.to_vec();
     while let Some(node) = stack.pop() {
         if closure.contains_key(&node.identity().id) {
             continue;
