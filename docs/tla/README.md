@@ -1195,7 +1195,8 @@ With `OneMore`, which needs `AtWork`, settling a node reads its count and its wo
 
 - nothing reaches it and it is at rest: it lets go, as ever;
 - nothing reaches it and it is at work: it stays supported, so that what it reads stays too, and has one more emission;
-- something reaches it again: it has potential, and its emissions no longer count.
+- its count is above zero: it has potential, and its emissions no longer count. In a loop the count may be the loop's own,
+  so a trial looks at the loop again, and gives its nodes one more emission anew if nothing outside reaches them.
 
 The last emission is delivered first. Then the node ends: its body is dropped, and it lets go of what it reaches. It does
 not read its count again, which would say nothing in a loop, where it is never zero; instead a rise takes the one more
@@ -1236,13 +1237,13 @@ work in the second only, the first is let go of at once. For that
   yet what it reaches no longer counts it. As the trial reads the counts again, it reads who has ended too, and keeps
   what they reached;
 - a node with one more emission lags once a handle, or a supported node without one, reaches it. A cascade marks the node
-  above it as it does above any lagging node, and every rise walks on through it. An increment of such a node is a rise,
-  though its count is not zero, and a trial that carries out an increment lifts what it gave;
-- only a rise lifts it. A settling that isn't one may find its node behind and bring it back, but what it increments in
-  turn is told of no rise: it may come once the handle that made the count is dropped again, and would lift the last
-  emission of a loop that nothing reaches any more. A rise under way finds those nodes on its own walk, and where a trial
-  has claimed one of them it leaves a flag there and waits, as an increment does: its handle isn't the caller's before
+  above it as it does above any lagging node, and every rise walks on through it. Where a trial has claimed a node a rise
+  is to bring in line, the rise leaves a flag there and waits, as an increment does: its handle isn't the caller's before
   the last emission is lifted;
+- any settling lifts it from a node whose count is above zero, though what made the count may be gone by then: in a loop
+  the node is a candidate again, and the next trial gives it one more emission anew (L112). A node of a loop may emit once
+  more than it had to for each time a count of the loop changes, and no change is asked whether a handle is behind it.
+  `MCLastForeverMaker` says that the loop still goes when its bodies go on for ever meanwhile;
 - a flag need not stop a trial that gives nodes one more emission: the rise that left it waits for the trial anyway.
 
 Some nodes are asked to go, and have no last emission: what a creator's next run replaced, and a scoped node with a body
@@ -1278,10 +1279,10 @@ so it does not take that change: `b` reads and writes `x`, nothing holds either,
 `b` again. `LastChangeSeen` leaves this one change out.
 
 All this holds whatever bodies do. The models above bound their steps by `Budget`, so that every behaviour ends;
-`MCLastForever` and `MCLastForeverBelow` do not (`WorkIsBounded`): there a body may go round its loop for ever, or hang.
-Nothing it does is fair. What is: each thread's operation goes on, what is under way arrives, a delivered last emission
-ends its node, and the limit strikes a node that stays on its last emission (`WhateverBodiesDo`). `UnreachedIsCulled` then
-says that the loop goes. A trial that work arriving at a claimed node could stop would be stopped again each time round,
+`MCLastForever`, `MCLastForeverBelow` and `MCLastForeverMaker` do not (`WorkIsBounded`): there a body may go round its
+loop for ever, or hang. Nothing it does is fair. What is: each thread's operation goes on, what is under way arrives, a
+delivered last emission ends its node, and the limit strikes a node that stays on its last emission (`WhateverBodiesDo`).
+`UnreachedIsCulled` then says that the loop goes. A trial that work arriving at a claimed node could stop would be stopped again each time round,
 and lift the last emission it gave before the limit comes to it; no other property sees that.
 
 No node owes a run then. A run that is declined today, since nothing reaches its node, comes later if something does
@@ -1355,6 +1356,7 @@ handle that drops then.
 | `MCLastHeldConstant` | A source, a node on it and a node on that, both held: the source is disposed of, and neither can change any more, one after the other. | 48 762 |
 | `MCLastForever` | The loop of `MCLastLoop`, whose body goes on for ever or hangs. | 12 980 |
 | `MCLastForeverBelow` | The same with a node below it, held at first, which that body gives changes for ever. | 232 690 |
+| `MCLastForeverMaker` | A loop of a source, a maker on it and a node it makes that reads and writes the source, whose bodies go on for ever while the maker's next run lets go of that node and makes it. | not counted yet |
 | `MCLastRun` | With `Runs`: a source and a node on it, scoped or not, whose handles drop while its run is due, taken up or started; its body may clone the source. | 14 887 |
 | `MCLastRunScoped` | With `Runs`: the graph of `MCLastScoped`, and the scoped node's runs. | 36 576 |
 | `MCLastRunMaker` | With `Runs`: the graph of `MCLastMaker`, and the runs of the made node that reads the source outside. | 29 256 |
@@ -1371,7 +1373,7 @@ handle that drops then.
 | The limit does not strike a node that is delivering a value | `OneEnds` | `MCLastChain` | 2 948, 22 s |
 | What a creator's next run lets go of is replaced, not left behind | `ReplacedIsLetGo` | `MCLastMaker` | 2 445, 15 s |
 | What a creator that is gone made is settled as any other node | `LeftBehindIsOrdinary` | `MCLastMaker` | 9 246, 49 s |
-| Support that comes back lifts the one more emission | `Progress` | `MCLastChain` | 2 909, 19 s |
+| Settling a node that has a count lifts its one more emission | `Progress` | `MCLastChain` | 2 909, 19 s |
 | A node made as its creator ends is held as any other | `LeftBehindIsOrdinary` | `MCLastMaker` | 9 325, 50 s |
 | A write not delivered yet is work of its source | `WorkIsNotCutShort` | `MCLastChain` | 122, 4 s |
 | The limit does not strike after the last emission | `OneEnds` | `MCLastChain` | 2 434, 16 s |
@@ -1429,14 +1431,13 @@ handle that drops then.
 | The run of a replaced node a reader holds goes on | `WorkIsNotCutShort` | `MCLastRunReplaced` | 9 861, 64 s |
 | What a node a trial has claimed is brought in line with is left to that trial | `Acyclic` | `MCLastMakerLoop` | 2 682 143, 67 min |
 | The last value of a parent that can't change gives a reader at rest its last emission | `DueOnceNothingChangesIt` | `MCLastScoped` | 37 411, 4 min |
-| A settling that finds its node behind passes on no rise | `GoneInTheEnd` | `MCLastPriceLoop` | 408 412, 32 min |
-| A rise waits for the trial that has claimed a node whose last emission it is to lift | `EndsUnreached` | `MCLastMakerLoop` | 2 646 765, 74 min |
+| A rise waits for the trial that has claimed a node it is to bring in line | `EndsUnreached` | `MCLastMakerLoop` | 2 646 765, 74 min |
+| A node of a loop whose one more emission was lifted is tried again | `NotDueWhileFed` | `MCLastPriceLoop` | 130 568, 169 s |
 | What support held for a last emission goes once the node is replaced, though a rise came first | `ReplacedIsLetGo` | `MCLastKeyedMade` | 49 317, 4 min |
 
-Three more fail nothing, and stay as rows no model catches. A crossing need not pass a rise on through nodes with one
-more emission (L45), nor count an increment of one as a rise (L46): the rise's own walk goes on through them, and waits,
-before its handle is the caller's; both undone together fail nothing on six models, `MCLastLoop` and `MCLastTriangle`
-among them. A replaced node that nothing holds is freed, and its run stops with it (L95).
+Two more fail nothing, and stay as rows no model catches. An increment of a node with one more emission need not settle it
+(L46): the rise's own walk goes on through such nodes, and waits, before its handle is the caller's. A replaced node
+that nothing holds is freed, and its run stops with it (L95).
 
 The loops leave out `MarksLift`, as `MCWorkLoop` does.
 

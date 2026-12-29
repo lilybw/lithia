@@ -1238,7 +1238,7 @@ MUTATIONS: list[SpecMutation] = [
     SpecMutation(
         "L112", "A node of a loop whose one more emission was lifted is tried again", "Lifetimes.tla",
         r"TriedAgain(n) == IF Lifted(n) /\ IsCand(n, anchors, supd) THEN {n} ELSE {}", "TriedAgain(n) == {}",
-        "MCLastLoop", "GoneInTheEnd",
+        "MCLastPriceLoop", "NotDueWhileFed",
     ),
     # AsyncBlock: what replaces, starts and stops one block (spec 7.3 items 4 and 5, 7.4, 8).
     SpecMutation(
