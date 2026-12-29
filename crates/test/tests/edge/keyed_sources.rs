@@ -382,6 +382,41 @@ async fn a_load_under_way_goes_on_beside_one_that_starts_again() {
     assert_eq!((held_by(&made).await, loads.load(Ordering::SeqCst)), (vec![20, 10, 10], 2));
 }
 
+/// A load that the code of another gave the node itself goes on while an output's starts again: the block gives the same
+/// value as before, which leaves the node as it is.
+#[lithia::test]
+async fn a_load_that_another_loads_code_gave_the_node_goes_on() {
+    let (x, y): (SourceHandle<u32>, SourceHandle<u32>) = read();
+    let gate: Arc<tokio::sync::Semaphore> = Arc::new(tokio::sync::Semaphore::new(0));
+    let loads: Arc<AtomicU32> = Arc::new(AtomicU32::new(0));
+    let maker: DerivedHandle<Vec<SourceHandle<u32>>> = node!(|x| {
+        let id: u32 = *y.get();
+        let (gate, loads): (Arc<tokio::sync::Semaphore>, Arc<AtomicU32>) = (gate.clone(), loads.clone());
+        let store = node!(
+            (b, c) {
+                emit { b: load(Arc::default(), *x.get()) };
+                emit {
+                    c: async move {
+                        emit { node: gated(gate, loads, id) };
+                        id
+                    }
+                };
+                5
+            },
+            { key: 0u8 }
+        );
+        vec![store.b.clone(), store.c.clone(), store.node.handle().clone()]
+    });
+    lithia::flush().await;
+    let made: Vec<SourceHandle<u32>> = made_by(&maker);
+    lithia_test::until(|| loads.load(Ordering::SeqCst) == 1 && *made[1].get() == 1).await;
+    x.set(2);
+    lithia_test::until(|| *made[0].get() == 20).await;
+    assert_eq!(*made[2].get(), 5);
+    gate.add_permits(4);
+    assert_eq!((held_by(&made).await, loads.load(Ordering::SeqCst)), (vec![20, 1, 10], 1));
+}
+
 /// What the code of a load emits to another output lands though the load beside it has started again meanwhile.
 #[lithia::test]
 async fn the_code_of_a_load_that_goes_on_still_emits_elsewhere() {

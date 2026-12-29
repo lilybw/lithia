@@ -2610,12 +2610,12 @@ MUTATIONS: list[Mutation] = [
         "edge", "the_code_of_a_load_that_goes_on_still_emits_elsewhere",
     ),
     Mutation(
-        "G92", "The own load of a keyed source node whose block starts one for an output left to the run before, whose "
-        "successor ends it (spec §4.7)",
+        "G92", "What the code of another load handed to a keyed source node itself left to the run before, so a block that "
+        "starts a load for an output ends it (spec §3.6, §4.7)",
         "crates/lithia/src/engine/graph/async_block.rs",
         "        if own_goes_on {\n            node.visible_state().loads_go_on_for(run);\n        }\n",
         "",
-        "edge", "a_load_under_way_goes_on_beside_one_that_starts_again",
+        "edge", "a_load_that_another_loads_code_gave_the_node_goes_on",
     ),
     Mutation(
         "G93", "A load that a keyed source node's maker ended by giving nothing noted as given still, so it never starts "
@@ -2638,7 +2638,7 @@ MUTATIONS: list[Mutation] = [
         "G95", "A store settled once its host-node is, whatever its fields still load (spec §3.7)",
         "crates/lithia/src/api/sub_graph/mod.rs",
         "        self.subs.__lithia_each_node(each);\n",
-        "",
+        "        if false {\n            self.subs.__lithia_each_node(each);\n        }\n",
         "edge", "a_store_has_settled_once_each_of_its_fields_has",
     ),
     Mutation(
