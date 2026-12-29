@@ -906,7 +906,7 @@ async fn a_panic_of_the_body_fails_the_outputs_that_do_not_withstand_it_and_leav
     loads.gate(1).notify_one();
     loads.gate(11).notify_one();
     until(|| (*host.awaited.get(), *host.lasting.get()) == (1, 11)).await;
-    lithia::flush().await;
+    settled(&host).await;
     assert_eq!(states(), (failed, [failed, failed, ready, ready]));
     gate.notify_one();
     n.set(2);
