@@ -70,32 +70,34 @@ Solid 2.0 behaviour as described in RFC 01: reactivity, batching and effects.
 | Term | Meaning |
 | --- | --- |
 | Node | A unit of reactive state created by `node!`. Always holds exactly one value. |
-| Source node | A node with no dependencies, created by `node!(value)` and reached through a `SourceHandle<K>`. Each write to it starts a new run whose only item is the written value. |
-| Derived node | A node with one or more dependencies whose body produces its value, reached through a `DerivedHandle<K>`. Covers memos, and effects when `K = ()`. |
+| Source node | A node with no dependencies: `node!` of a value, or of a block that runs once. Reached through a `SourceHandle<K>`, by which it is written. Each write to it starts a new run whose only item is the written value. |
+| Derived node | A node with one or more dependencies, whose body runs whenever one of them changes. Reached through a `DerivedHandle<K>`. Covers memos, and effects when `K = ()`. |
 | Parent | A node listed as a dependency of another node. |
 | Child (subscriber) | A node that lists another node as a dependency. |
-| Sub-node | A node declared in a slot of another node: an output, or a field of a node of fields (3.7). Not a child: hosting is not depending. |
-| Host-node | The node a sub-node is declared in. Not a parent of its sub-nodes; an output's host-node feeds it through `emit` (3.7). |
+| Sub-node | A node declared in another node's `node!`: an output, or a field (3.7). Not a child: hosting is not depending. |
+| Host-node | The node a sub-node is declared in. Not a parent of its sub-nodes: it writes its outputs through `emit`, and helps to keep its sub-nodes alive (3.7, 10.1). |
 | Subtle | A sub-node, seen among the other sub-nodes of its host-node; `SubGraphType::SUBTLE_NAMES` names a sub-graph's (4.3). |
 | Creator | The node whose run created another node; its run's generation holds what it created (10.1). |
-| Body | The closure a derived node runs. |
-| Run | One execution of a body, one write to a source node, or the async block feeding one. Every run is a stream of items. |
-| Item | What a run publishes at once: an emit, the value a body returns, which is its last, or the value a write gives (3.6, 7.3). A node's value is its latest item. |
+| Body | The code that feeds a node and its outputs: a derived node's, which runs again and again, or a source node's block, which runs once. |
+| Run | One execution of a body, one write to a source node, the async block feeding one, or a load. Every run is a stream of items. |
+| Load | A future given to a node, which the node awaits: it is `Pending` until the value arrives and is written (3.6). |
+| Item | What a run publishes at once: an emitted value, the one a body returns, which is its last, or the value a write or a load gives (3.6, 7.3). A node's value is its latest item. |
 | View | A restricted handle to a node: `Accessor<K>` can only read, `Setter<K>` can only write. |
 | Handle | What stands for a node and reaches it, without being it: a `SourceHandle<K>`, a `DerivedHandle<K>` or a view. |
 | `node` | Every handle's reserved sub-node: the node it stands for, a sub-graph's host-node, which holds everything about the node itself, its state, error, site, identity and own value (3.3), and by whose name a body emits that value (3.6). |
 | State | Where a node stands: `Ready`, `Pending`, `Failed` or `Ghost` (3.4, 5.3). |
 | Error | A node's latest failure, held whatever its state until the node's next success (3.4). |
 | Reader | What `node.state()` or `node.error()` returns: read as a value, a dependency, a capture and a stream, as a handle is, without being a node (3.4). |
-| Output | A node declared inside another node's `node!`, fed by its body's `emit` or, for a source output, set from outside; whoever uses it holds a `DerivedHandle` or a `SourceHandle` (3.7). |
-| Field | A node declared in a node of fields, `node!(name: …, …)`, given by a value or by any `node!` form (3.7). |
-| Emit | `emit { name: value, … }` in a body: a write by the run of the body it is written in, an item that changes only the values it names, the node's own, `node`, and its outputs' (3.6, 3.7). |
+| Output | A node declared in another node's `node!` and written by its body's `emit`; an output of a source node is written from outside as well. A node to whoever uses it, held by a `DerivedHandle` or a `SourceHandle` (3.7). |
+| Field | A node declared in a store, given in any form `node!` takes (3.7). |
+| Store | What `node!(name: …, …)` declares: a source node of `()` with a field for each name (3.7). |
+| Emit | `emit { name: value, … }` in a body: a write to each node it names, in order: the node itself, as `node`, and its outputs (3.6). |
 | Sub-graph | What a `node!` with outputs or fields declares: the host-node and its sub-nodes. `node!` returns it as a `SubGraph<N, F>`, the host-node's handle with its sub-nodes as fields of a struct the macro defines (3.7). |
 | Scope | A task started by `lithia::spawn`, `#[lithia::main]` or `#[lithia::test]`. It roots a subtree of propagation windows, which `flush()` waits for; any other task or thread acts as its own scope (11.3). |
 | Batch | The writes, node creations, reflow calls and deferrals made between two batch boundaries. |
 | Propagation window | The part of the graph the changes of one delivery can reach, which its framing marks out before anything runs in it (7, rule 2): an outside batch's, or one later delivery's from a run for one of the windows it serves. Propagation windows form a tree (7.1). |
 | Causal chain | The sequence of runs and writes that led to a run, recorded as its writer set (7.4). |
-| Site | Where a node was created: file, line, column, module, function and the macro's tokens, and the stable name and node path of that place. |
+| Site | Where a node was created: file, line, column, module, function and the macro's tokens, and the stable name and node path of that place. An output or a field has one of its own (4.3). |
 | Node path | lithia's variant of a URL, for nodes: where a node's call stands: the Rust path of its code, `@` and the site, then `.` and each field below it, `app::shop::make@pos.size.w` (4.3). A site carries it, and `SubGraphType::PATH` gives a sub-graph's. |
 | Ghost | A handle whose node was freed by `lithia::dispose` (10.4). |
 
@@ -112,17 +114,17 @@ Solid 2.0 behaviour as described in RFC 01: reactivity, batching and effects.
 | Capture mode | The thread-local mode under which an expansion's clones become internal handles and are recorded (4.2). |
 | Read-only capture | A captured handle the body only reads; it gets no writer edge (4.2). |
 | Field path | A captured name or `self` followed by named fields only, such as `self.theme` (4.2). |
-| Scoped node | A node marked with `.scoped()`: it lives by its handles alone, and what depends on it needs it (10.2). |
+| Scoped node | A node marked with `.scoped()`, or an output with `page.status.scope()`: it lives by its handles alone, and what depends on it needs it (10.2). |
 | Settling | Bringing a node's support in line with its counts, under its own scheduling lock, and counting the change on every node its edges reach (10.1). |
 | Trial | The check that lets go of a support loop no anchor reaches any more, run from a node a fall left counted only by loops (10.1). |
 | Let go | A holder dropping its reference; the node is freed only if nothing else holds it (10.1). |
 | Operation context | The thread-local context in which an operation settles the nodes whose counts it changed, runs its trials, and drops what it let go of (10.1). |
 | Closed | A disposed node, whose body creates under no creator from then on (10.4). |
-| Key | The value of `node!`'s `key` option, which names a node among the nodes its creator makes at one site (3.2). |
+| Key | The value of the `key` option of a node or a field, which names it among the nodes its creator makes at one site (3.2). |
 | Keyed node | A node created with a key inside a body; its creator's next run can reclaim it (10.1, Keyed nodes). |
 | Reclaim | A creation taking over a keyed node its creator's previous run made, instead of creating a new one (10.1, Keyed nodes). |
 | Holdover | The keyed nodes of a creator's released generations, held until a run of the creator has had the chance to reclaim them (10.1, Keyed nodes). |
-| Inputs | What a keyed node keeps of its captures, to compare a later creation's against (4.7). |
+| Inputs | What a keyed node keeps of what it was made from, its maker's last value or its captures, to compare a later creation's against (4.7). |
 | Change detector | A capture borrowed by a keyed creation, with the comparison its type allows, and compared against a node's inputs before anything is cloned; comparing them is change detection (4.7). |
 | Policies | A node's `batches`, `resilience` and `disposed` options, which a reclaim must match (10.1, Keyed nodes). |
 | Lease | The hold an expansion keeps on the handles a `move` body took over, until its block ends (4.2). |
@@ -1350,7 +1352,7 @@ For diagnostics, a node also points at its `Site`, one static per macro call sit
 
 ### 5.2 Value
 
-A value is never missing. Source nodes start with their value, derived and async source nodes with `init` or `K::default()`, and an output not yet emitted holds its `init` or its type's default (3.7). `()` is a real, zero-sized value, so an effect without a return value can still be a parent.
+A value is never missing. A node whose value is there as it is made starts with it. Any other, an output not yet written included, holds its `init` or `K::default()` until its first value (4.4). `()` is a real, zero-sized value, so an effect without a return value can still be a parent.
 
 ### 5.3 State
 
@@ -1358,12 +1360,12 @@ The state derives from the phase bits in priority order: `GHOST`, then `FAILED`,
 
 | State | `get()` returns | Entered when | Left when |
 | --- | --- | --- | --- |
-| `Ready` | the latest item | a synchronous source node is created, a run produces an item or ends without one, the node is restored after its parents recover (9.2), or the node is disposed under `disposed: MASK`, for good | a new run starts, a run panics, its parents fail it (9.2), its runtime shuts down (11.3), or the node is disposed |
-| `Pending` | the latest item | a derived or async source node is created, a run starts, including on a failed node, or the node is disposed under `disposed: PEND`, for good | the run produces an item, ends or panics, or the node is disposed |
-| `Failed` | the latest item before the failure | a run panics, its parents fail it (9.2), or the node's runtime has shut down (11.3) | a new run starts, a write to a source node clears it (6.1), its parents recover without a run (9.2), or the node is disposed |
+| `Ready` | the latest item | a source node is created with its value, a run produces an item or ends without one while nothing the node awaits is outstanding, the node is restored after its parents recover (9.2), or the node is disposed under `disposed: MASK`, for good | a new run starts, a run panics, its parents fail it (9.2), its runtime shuts down (11.3), or the node is disposed |
+| `Pending` | the latest item | a derived node, one that awaits its value or an output not yet written is created, a run starts, including on a failed node, the node is given a load, once its first poll has ended (7.6), or the node is disposed under `disposed: PEND`, for good | the run produces an item, ends or panics, the value it awaits arrives or its load fails, or the node is disposed |
+| `Failed` | the latest item before the failure | a run or a load of its own panics, its parents, or an output's host-node, fail it (9.2), or the node's runtime has shut down (11.3) | a new run starts, a write to a source node clears it (6.1), its parents recover without a run (9.2), or the node is disposed |
 | `Ghost` | panics; `try_get` returns `Err(DisposedError)` | the node is disposed under `disposed: FAIL` | never |
 
-An output reports its host-node's state, except that an output of a host-node otherwise `Ready` is `Pending` until it is first emitted a value its `equals` finds different from its `init` (3.7).
+An output has a state of its own. A run of its host-node's body is no run of the output: the output is `Pending` until it is first written, whether that value is equal to its `init` or not, and after that only while it awaits a load (3.7, rule 5).
 
 The error is apart from the state (3.4). A failure stores it and sets `ERRORED` with `FAILED`. A run's start leaves `Failed` for `Pending` and keeps the error. A success clears it with `ERRORED`, unless the node stays `Failed`. The successes are an item, equal or not, a run that ends without one, a write to the node's own value, and a restore after its parents recover. The error and its bit change together under the error's lock, so a failure landing beside a success keeps both. A ghost keeps the error it had.
 
@@ -1374,7 +1376,9 @@ A write is visible to every read immediately; only the reruns it causes wait for
 ### 6.1 Writes
 
 - `set`, `update` and `modify` take the node's write lock, store the new value and record the node as changed in the current batch. A write to a source node is a run whose only item is the new value, so it supersedes, and is superseded, like any other run (7.3). It also clears a failure the node carried, such as one left by a panicked async block, and its error with it (3.4).
-- `emit` does the same for a node's own value and its outputs, from its body: an item naming the values it writes, committed when it is made, under the node's write lock (3.6, 3.7). It is an item of its run, not a run of its own, so a block's emits of its node's value do not stop the block, as a write from outside does (7.3 item 5). A write to a source output changes that output alone and supersedes nothing: the host-node's body keeps running, its next emit of the output replaces the written value, and of a write and an emit the later to commit is kept (3.7).
+- `emit` does the same from a node's body, for the node's own value and its outputs, one name after the other (3.6). What it writes to its own node is an item of its run, not a run of its own, so a block's emits do not stop the block, as a write from outside does (7.3 item 5).
+- A write to an output changes that output alone, and drops what it was awaiting. The host-node's body keeps running, and of a write and an emit the later to commit is kept (3.7).
+- `load` hands a node a future, as an emit of one does. It is a write from where it is called: it drops what the node awaited, and its value is written when it arrives (3.6).
 - `update(|old: &K| -> K)` runs its closure synchronously on the caller's thread, so the closure needs neither `'static` nor `move`.
 - `modify(|v: &mut K|)` does the same through a mutable reference: it clones the current value, runs the closure on the copy and publishes the copy. Reads may begin at any moment, so the copy cannot be skipped; for large values a persistent collection (such as the `im` crate) makes it cheap.
 - Any lithia write inside an `update` or `modify` closure, or inside an `equals` comparator, panics, through a thread-local flag, and so do `lithia::reflow` and `lithia::dispose`. Otherwise two threads updating A and B in opposite nesting order would deadlock on each other's locks. Reading nodes and creating nodes are allowed there, a source host-node whose body emits as it is created included (3.7 rule 4): its outputs are out of every other thread's reach until `node!` returns, so those emits take no lock.
@@ -1421,7 +1425,7 @@ let tick: SourceHandle<u64> = node!(0, { no_equals }); // every write propagates
 - `lithia::eq` is a ready-made comparator for `K: PartialEq` that requires the trait only where it is used.
 - When a new value equals the current one, the node keeps its old value, `changes()` skips the new one, and nothing propagates. This holds for `set`, `update` and `modify` on source nodes, and for return values and emits on derived nodes.
 - Because an equal value is discarded, a comparator that tolerates small differences (an epsilon) also swallows a series of small changes for good; compare identities or versions instead.
-- An equal write is no run, so it does not supersede an async block feeding the node.
+- An equal write is still a write. It clears the node's failure, drops what the node was awaiting and stops the block that feeds it, and the node is `Ready`. It only reaches no reader of the value. So `last.set(*last.get())` cancels what `last` is loading.
 - If the comparator panics, a write panics in its caller and leaves the value unchanged, and an item from a run fails that run (9.1).
 
 With a comparator, most write cycles converge on their own; the writer-only cut (7.4) remains the backstop.
@@ -1519,6 +1523,8 @@ Only nodes that already wrote on the chain are skipped. A pure node inside a loo
 ### 7.5 Determinism
 
 Scheduling ties are broken in `NodeId` order, which is topological; between nodes that neither depend on nor created one another, that order is unspecified (5.1). Whether a write joins, restarts or reruns a subscriber depends on timing. Concurrent runs may also observe each other's writes, from the moment they are made (8). Which writer of a cycle is cut may depend on timing, but every cut writer reruns on the settled values (7.4), so a cycle's final values do not. Outside lithia tasks, how far a top-level node's first run gets before support frees an unreachable node depends on timing; the first-run warning reports one that had not got under way (10.1, 12). All of this is accepted.
+
+Consistency is an eventuality and the graph may never settle. A graph may loop for as long as the program likes, but a loop is explicit: it comes from dependencies the body names, as nothing follows a node only because it reads it (3).
 
 ### 7.6 Outputs and sub-nodes
 
@@ -1679,7 +1685,7 @@ The lookup then compares the creation's change detectors against the node's inpu
 
 - All equal: the creation returns a new handle to the node as it is. Nothing is cloned, nothing runs, and no edge changes.
 - One differs, on a derived node or an async source block: the node is refreshed in place, its body and inputs replaced, the old body dropped off the creating thread (10.3). A derived node is seeded to rerun in the batch that records the creation, with the writer set a creation carries (7.1, 7.4); an async source block restarts (8, Case BH).
-- A plain source node whose new value differs from its current one is written, and its `equals` may still find the two equal (Case BE); an equal value leaves it alone. A write from elsewhere is therefore replaced by its creator's value at the creator's next run, whenever the two differ.
+- A source node of a value is written when the value its creator gives differs from the one it gave last, by the node's `equals` (Case BE); the same value leaves the node alone. A write from elsewhere therefore stays until the creator gives another value (4.7).
 - When the new body would write a node the old body could not, or no longer write one it could, the creator lets go of the reclaimed node and a new node takes the key; a handle to the old node keeps it as it was.
 - What a crate names for each dependency (7.6, Access) is part of the edges compared: a keyed node's layer is called for it before the lookup, so it is `Fn`, and a node a crate told to read other sub-nodes is not found, even with equal captures, so the creation makes a new node that takes the key. What a crate names for one key's node may change from run to run without a capture changing with it.
 
@@ -2012,7 +2018,7 @@ All 97 cases pass on Linux (x86-64 and ARM), macOS and Windows, repeatedly, in d
 | BB | An effect owned by a struct field through `.scoped()` | `bb_scoped_field.rs` |
 | BC | A plain source node and an async source block behave alike | `bc_both_kinds_of_source_alike.rs` |
 | BD | Rows keep their nodes by key; only a changed or new row runs, a removed one is freed | `bd_rows_keep_their_nodes.rs` |
-| BE | A keyed source node takes the list's value when it differs, and keeps its watchers | `be_keyed_source_takes_new_values.rs` |
+| BE | A keyed source node takes the list's value when the list gives another, keeps what was written from elsewhere until then, and keeps its watchers | `be_keyed_source_takes_new_values.rs` |
 | BF | A keyed node is reclaimed only with the same parents; otherwise a new one is created | `bf_new_parents_make_new_node.rs` |
 | BG | Duplicate keys are matched in creation order and warned about | `bg_duplicate_keys.rs` |
 | BH | Keyed async nodes keep running when their captures are equal and restart when not | `bh_keyed_async_nodes.rs` |
@@ -2034,13 +2040,13 @@ All 97 cases pass on Linux (x86-64 and ARM), macOS and Windows, repeatedly, in d
 | BX | A reader of one sub-node of a node reruns only when that sub-node changes, and a reader of its state stamp when its state does | `bx_sub_node_readers.rs` |
 | BY | A function named by `node!` is called and an async one awaited, a future value is awaited, and a value in parentheses or of a generic type is kept | `by_functions_and_futures_make_sources.rs` |
 | BZ | A derived node's `emit` changes only the outputs it names: readers of outputs not emitted do not run, and a reader of two outputs settles on each run whole | `bz_emit_changes_only_named_outputs.rs` |
-| CA | A source node with outputs runs its body when it is created: emitted outputs start with their values, the others with `init`, and an async body leaves them pending until emitted; a block without outputs gives its node what it emits | `ca_source_body_runs_at_creation.rs` |
-| CB | A source output is a source node: a write to it never stops the body, the body's next emit replaces it, the later of a write and an emit is kept, and a write after creation replaces the creation run's emits | `cb_output_write_never_stops_body.rs` |
+| CA | A source node with outputs runs its body when it is created: emitted outputs start with their values, `Ready`, and the others with `init`, `Pending` until something gives them a value; a block without outputs gives its node what it emits | `ca_source_body_runs_at_creation.rs` |
+| CB | A source output is a source node: a write to it never stops the body, the body's next emit replaces it, the later of the two is kept, and a write after creation replaces the creation run's emits | `cb_output_write_never_stops_body.rs` |
 | CC | A node of fields: each field any `node!` form, written bare or in `node!(…)`, a field naming the fields before it, and `node!(node!(b: 5))` the same as `node!(b: 5)` | `cc_fields.rs` |
 | CD | A dependency on an output, `\|b.c\|`, reruns only when that output changes, and one on `\|b\|` only when `b`'s own value does; `\|b.c as color\|` gives the body `color` alone | `cd_output_dependencies.rs` |
 | CE | A node given as the value of `node!` is that node; in parentheses it is held as a value | `ce_node_as_value.rs` |
 | CF | `\|x\| name { … }` declares an output with a body; a struct literal returned in parentheses; braces only a struct literal can hold are refused with a hint | `cf_named_output_with_body.rs`, `struct_literal_in_braces.rs` |
-| CG | An output is pending with `init`, or its type's default, until first emitted a different value, unless a top-level `emit` makes it never pending; outputs share their node's failure, emitted or not | `cg_output_pending_until_emitted.rs` |
+| CG | An output is pending with `init`, or its type's default, until its first value, whatever its body does; then no run changes its state but by an emit, and a panic fails those whose `resilience` says so | `cg_output_pending_until_emitted.rs` |
 | CH | A node of 200 outputs: a write of one runs only that output's readers | `ch_any_number_of_outputs.rs` |
 | CI | A dependency's read is dereferenced where a `Ref` cannot stand, in every body form, and a comparison of values that are not `Copy` moves neither, and a `Ref` compares with a read on either side; elsewhere it is the `Ref`, and taking it as the value fails as outside `node!` | `dereferenced_reads.rs`, `read_is_a_ref.rs` |
 | CJ | A sub-graph named by its `let` is the type `types!()` defines: written in signatures in other modules and in another crate, which reads `SubGraphType` of it and of its nested types, with its views `PosAccessor` and `PosSetter` and its values `PosDto`, `pub` sub-nodes only, of every role, nested and named leaves' too, plain data written by a struct literal in other modules and in another crate, with no host-node's value, no field that is not `pub`, a nested sub-graph that is not `pub` left out with all it holds, and no field at all where none is `pub`, with no `Clone` of its own, all four linked by `Views` and read by the type's trait `PosFields`, `pub` sub-nodes only, nested ones by their own trait, its nodes' sites carrying its type's name and node path and a field's node its outer's with its field's, kept in collections and moved to tasks and threads, nested three deep, built by each branch of an `if` or arm of a `match` one named `let` takes, named by its function's return type where a function, method or associated function returns it by its tail or a `return`, a field written as a `node!` named by its outer and its field, named from their file in an `include!`d file and a build script's and typed by the including module, and named in merged and standalone doctests, nested sub-graphs in a module of the outer type's name, which hide no type of the module, fields private across modules, types and visibilities spelled with `self::` and `super::` as written, and every operation of an unnamed sub-graph; a leaf named by its `let` is its handle's type, `BarAccessor` and `BarSetter` taking `a.accessor()` and `a.setter()` and `BarDto` its value, named from another module, of the type a suffix, a cast, a typed closure, a typed `init` or a binding says; a field given a cast or a named leaf by name holds a source node of its type; code generic over `SubGraphType` takes a named sub-graph and an unnamed one alike; a crate built on lithia reads each `pub` subtle of each view of handles through the hidden hook, by its path, role and handle, reads them into the values, writes values back to the sources and subscribes to each; a field given by name an existing derived node, an accessor, a source node, a named sub-graph or an earlier field holds what its binding says, a named type of another module of the file held by its path in each view, of the type found there, given a reference to a handle it holds a clone of it, the same node, and a handle's type written at a field is its role; a name taken twice, taken by an item, by a type alias or an import by name, which says what it is and the handle to write in its place, in a module with `types!()` or without, a view's or trait's name taken by an item or another site's, or by no `types!()`, a name a glob import brings in too (E0659), a named leaf whose value says no type, a sub-node whose type is neither written nor found, a field given by name whose binding says too little or an unnamed sub-graph, a field given a reference to a value or to a readable value that is no handle, a handle written at a field that its node is not, a body whose value is not `()`, a generic parameter or a function's import in a type, `pub` sub-nodes alike in PascalCase, `node!`s of one named `let` or the values of one function that differ, a `let` naming the type its function's value is named by, a named site in a `macro_rules!` body, a `types!()` inside a function or twice in a module are errors, a user's `Display` beside one of a written host type conflicts while one for a host of `()` is the type's, and a typed field given a node by a name whose binding says nothing is taken for a source node; the attributes `types!(…)` is given go on the structs of the views they are labelled for, or of every view, nested ones too, and on no leaf's alias, the values deriving what their values' types have, a field of another module's values included, `Clone` and `Debug` left out of a derive on the views of handles and kept on the values, a user's `Clone`, `Debug`, `Display` and methods on the values, and `#[cfg]`, an unlabelled derive no handle can have, said to go on the values, a derive of `Default` labelled for a view of handles, a derive the fields lack and a label out of the grammar errors | `named_types/`, `compiles/named_types.rs`, `compiles/named_types_user_impls.rs`, `compiles/named_types_derives.rs`, `compiles/dto.rs`, `compile_errors/named_types/`, the library's own items and doctests (`src/lib.rs`, `src/included.rs`, `build.rs`) |
@@ -2050,7 +2056,7 @@ All 97 cases pass on Linux (x86-64 and ARM), macOS and Windows, repeatedly, in d
 | CN | A derived body is async without being marked: one that awaits, one that is an async block and one whose value is a future run as an `async \|…\|` body does, pending while they wait and starting with `init`, and a future in parentheses is kept as the value | `cn_async_without_marking.rs` |
 | CO | A keyed creation reclaims a node only if it reads the same sub-nodes of each parent: a dependency moved to another output of one host-node makes a new node, which reruns on the output it reads | `co_keyed_reclaim_by_read_masks.rs` |
 | CP | A run its runtime drops while it waits ends as a failure, `Pending` then `Failed`, and never `Ready` first, to a reader on another runtime | `cp_runtime_shutdown_fails_its_runs.rs` |
-| CQ | An output's first emit moves its state from `Pending` to `Ready` though its host-node stays `Ready`, and a reader of the output's state reruns then | `cq_first_emit_moves_state.rs` |
+| CQ | An output's first emit moves its state from `Pending` to `Ready`, whatever its host-node's state, and a reader of the output's state reruns then | `cq_first_emit_moves_state.rs` |
 | CR | A node its parents keep failing keeps its failure while the causes stay the same failures: its error does not change and no reader of it reruns | `cr_failure_kept_while_causes_stay.rs` |
 | CS | A run that emits nothing leaves its node's value and completes, so a body is a filter, and clears a failure as any success does | `cs_run_that_emits_nothing_is_a_filter.rs` |
 | CT | An async block that emits its node's own value feeds it: `Ready` from the first emit, its own emits stopping nothing, until a write from outside stops it, with outputs or without | `ct_block_feeds_its_own_node.rs` |
