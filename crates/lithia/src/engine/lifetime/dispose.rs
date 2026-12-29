@@ -8,7 +8,6 @@ use std::sync::Arc;
 use std::sync::atomic::Ordering;
 
 use crate::access::sub_nodes::SubNode;
-use crate::api::state::Failure;
 use crate::engine::context;
 use crate::engine::graph::ids::{NodeId, Stamp};
 use crate::engine::graph::node::{ChangeSender, NodeRef};
@@ -26,9 +25,6 @@ use crate::engine::protocol;
 use crate::engine::protocol::batch;
 use crate::engine::run::load;
 use crate::engine::sync::MutexGuard;
-
-/// The error of an output that fails with its disposed host-node (spec §10.5).
-const HOST_DISPOSED: &str = "host disposed";
 
 /// Stops the node `host`, or its output at `output` alone, for good. It is neither an item nor a change: no child reruns
 /// for it, and each still runs on the last change before it (spec §10.4).
@@ -94,8 +90,9 @@ pub(crate) fn dispose(host: &NodeRef, output: Option<u32>) {
         }
     }
     let (stamp, failed): (Stamp, SubNodesChanged) = outputs;
-    if stamp.is_some() {
-        batch::record_write(host, stamp, failed);
+    let fields: Vec<NodeRef> = if output.is_none() { host.fields_follow_the_host() } else { Vec::new() };
+    if stamp.is_some() || !fields.is_empty() {
+        batch::record_write_beside_fields(host, stamp, failed, &fields);
     }
     batch::record_lost_parents(&lost);
 }
@@ -173,9 +170,7 @@ fn close(host: &NodeRef, output: Option<u32>, item: &LastItem, known: &Children)
 
 /// The rest of closing a whole node: its living outputs go on without it, those whose `resilience` says so failed.
 fn close_host(host: &NodeRef, sched: &mut SchedulingState, closed: &mut Closed) {
-    let fails: bool = host.identity().shape.ghost_fails();
-    let failure: Option<Arc<Failure>> = fails.then(|| Arc::new(Failure::new(HOST_DISPOSED, *host.identity().site)));
-    host.outputs_inherit(failure.as_ref());
+    host.outputs_inherit(host.failure_of_its_disposal().as_ref());
     let mut failed: SubNodesChanged = SubNodesChanged::none();
     for (index, output) in (0u32..).zip(host.outputs()) {
         if !output.visible_state().is_ghost() && output.fails_with_the_host() {

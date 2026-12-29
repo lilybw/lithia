@@ -518,8 +518,8 @@ MUTATIONS: list[Mutation] = [
     Mutation(
         "D11", "An output under `resilience: NONE` that withstands its host-node's disposal (spec §10.5)",
         "crates/lithia/src/engine/lifetime/dispose.rs",
-        "    host.outputs_inherit(failure.as_ref());\n",
-        "    host.outputs_inherit(failure.as_ref().filter(|_: &&Arc<Failure>| false));\n",
+        "    host.outputs_inherit(host.failure_of_its_disposal().as_ref());\n",
+        "    host.outputs_inherit(None);\n",
         "edge", "an_outputs_resilience_says_whether_its_hosts_disposal_fails_it",
     ),
     Mutation(
@@ -789,10 +789,10 @@ MUTATIONS: list[Mutation] = [
         "W25", "An async source's run entering `Pending` once it has let go of its block, so after the success "
         "of the write that stops it, and its end stabilizes `Ready` for no child",
         "crates/lithia/src/engine/graph/async_block.rs",
-        "        node.body_begins();\n"
+        "        node.block_begins();\n"
         "        if let StartedCode::Block(",
         "        drop(held);\n"
-        "        node.body_begins();\n"
+        "        node.block_begins();\n"
         "        if let StartedCode::Block(",
         "loom", "a_block_failing_while_written_ends_stabilized_as_it_holds",
     ),
@@ -2043,9 +2043,9 @@ MUTATIONS: list[Mutation] = [
         "G6", "The own load of a block that ran in the call awaited once its run has let go of the block, so "
         "after a write that took its place, which leaves its node `Pending` for good (spec §7.3 item 5)",
         "crates/lithia/src/engine/graph/async_block.rs",
-        "        node.body_begins();\n"
+        "        node.block_begins();\n"
         "        if let StartedCode::Block(",
-        "        node.body_begins();\n"
+        "        node.block_begins();\n"
         "        drop(held);\n"
         "        if let StartedCode::Block(",
         "loom", "a_write_to_the_own_value_of_a_block_that_ran_stands_as_its_run_starts",
@@ -2578,6 +2578,22 @@ MUTATIONS: list[Mutation] = [
         "        self.subs.__lithia_each_node(each);\n",
         "        if false {\n            self.subs.__lithia_each_node(each);\n        }\n",
         "edge", "a_store_has_settled_once_each_of_its_fields_has",
+    ),
+    Mutation(
+        "G96", "A field whose record lies apart from its host-node's goes on as that fails, whatever its `resilience` "
+        "(spec §3.7, §9.2)",
+        "crates/lithia/src/engine/protocol/batch.rs",
+        "if sub_nodes.names_an_error() { node.fields_follow_the_host() } else { Vec::new() };",
+        "if false { node.fields_follow_the_host() } else { Vec::new() };",
+        "edge", "a_field_of_a_store_with_a_key_fails_as_its_output_does",
+    ),
+    Mutation(
+        "G97", "A field that awaits its value, failed by its host-node before its block starts, recovers as it starts "
+        "(spec §9.2)",
+        "crates/lithia/src/engine/graph/async_block.rs",
+        "        node.block_begins();\n",
+        "        node.body_begins();\n",
+        "edge", "an_awaited_field_made_beside_a_failed_host_node_stays_failed_as_its_block_starts",
     ),
     Mutation(
         "N133", "Two dependencies let through under one name, `|a as c, b as c|`, so the body reads only the last",

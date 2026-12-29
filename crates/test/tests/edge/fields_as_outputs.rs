@@ -5,7 +5,7 @@
 //! evaluated in (spec §3.7).
 
 use std::sync::atomic::{AtomicU32, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, OnceLock};
 
 use lithia::{DerivedHandle, Metadata, SourceHandle, State, node};
 use tokio::sync::Notify;
@@ -350,4 +350,154 @@ async fn a_new_write_target_of_a_field_of_a_keyed_store_makes_that_field_a_new_n
     lithia::flush().await;
     assert_eq!(ids().0, first.0, "the field that writes nothing stays");
     assert_ne!(ids().1, first.1, "the field that writes another node is a new one");
+}
+
+/// A host-node and a field of a record of its own that fails with it: neither keeps the other, and the host-node is no
+/// parent of the field, which is evaluated once (spec §3.7, §9.2).
+#[lithia::test]
+async fn a_field_that_fails_with_its_host_node_is_neither_kept_nor_rerun_by_it() {
+    let evaluated: Arc<AtomicU32> = Arc::default();
+    let counts: Arc<AtomicU32> = evaluated.clone();
+    let make = move || {
+        node!(x: 1u32, y: {
+            counts.fetch_add(1, Ordering::SeqCst);
+            *x.get() + 1
+        } { resilience: NONE })
+    };
+    let base: usize = lithia::testing::live_nodes().await;
+    let store = make();
+    assert_eq!(lithia::testing::live_nodes().await, base + 2, "the host-node with `x`, and `y`");
+    store.node.set(());
+    lithia::reflow(&store.node);
+    lithia::flush().await;
+    let y: SourceHandle<u32> = store.y.clone();
+    drop(store);
+    assert_eq!(lithia::testing::live_nodes().await, base + 1, "`y` alone");
+    assert_eq!((*y.get(), *y.state().get()), (2, State::Ready));
+    drop(y);
+    assert_eq!(lithia::testing::live_nodes().await, base);
+    let host: SourceHandle<()> = make().node.handle().clone();
+    assert_eq!(lithia::testing::live_nodes().await, base + 1, "the host-node alone");
+    lithia::dispose(&host);
+    lithia::flush().await;
+    assert_eq!(evaluated.load(Ordering::SeqCst), 2, "once a store");
+}
+
+/// The host-node of a store and its field `x`, or none before the first run of the node that makes them.
+type MadeStore = Option<(SourceHandle<()>, SourceHandle<u32>)>;
+
+/// A key no other creation has.
+fn a_key_of_its_own() -> u32 {
+    static LAST: AtomicU32 = AtomicU32::new(0);
+    LAST.fetch_add(1, Ordering::SeqCst)
+}
+
+/// What `maker` made last.
+fn made_by(maker: &DerivedHandle<MadeStore>) -> (SourceHandle<()>, SourceHandle<u32>) {
+    (*maker.get()).clone().expect("the maker has run")
+}
+
+/// A field its key finds again, beside a new host-node, fails with that one, and no more as the one disposed of does
+/// (spec §4.7, §9.2).
+#[lithia::test]
+async fn a_field_found_again_by_its_key_fails_with_the_host_node_it_is_found_beside() {
+    let again: SourceHandle<u32> = node!(0);
+    let maker: DerivedHandle<MadeStore> = node!(|again| {
+        let _: u32 = *again.get();
+        let store = node!(x: 1u32 { key: 0u8, resilience: NONE }, y: 2u32);
+        Some((store.node.handle().clone(), store.x.clone()))
+    });
+    lithia::flush().await;
+    let (host, x): (SourceHandle<()>, SourceHandle<u32>) = made_by(&maker);
+    lithia::dispose(&host);
+    lithia::flush().await;
+    assert_eq!(*x.state().get(), State::Failed);
+    again.set(1);
+    lithia::flush().await;
+    let (host_anew, x_again): (SourceHandle<()>, SourceHandle<u32>) = made_by(&maker);
+    assert_ne!(host_anew.id(), host.id());
+    assert_eq!(x_again.id(), x.id());
+    assert_eq!(*x.state().get(), State::Ready);
+    host_anew.load(async { panic!("no answer") });
+    lithia_test::until(|| *x.state().get() == State::Failed).await;
+}
+
+/// The host-node a key finds again, once there is one to fail.
+type HostToFail = Arc<OnceLock<SourceHandle<()>>>;
+
+/// Fails the host-node, if there is one, and gives `value`: what a field after it is made of, evaluated once the host-node is
+/// there.
+fn made_as_the_host_node_fails<T>(host: &HostToFail, value: T) -> T {
+    if let Some(host) = host.get() {
+        host.load(async { panic!("no answer") });
+    }
+    value
+}
+
+/// A field made beside a host-node that has failed since its key found it fails at once (spec §4.7, §9.2).
+#[lithia::test]
+async fn a_field_made_beside_a_failed_host_node_fails_at_once() {
+    let again: SourceHandle<u32> = node!(0);
+    let found: HostToFail = Arc::default();
+    let maker: DerivedHandle<MadeStore> = {
+        let found: HostToFail = found.clone();
+        node!(|again| {
+            let _: u32 = *again.get();
+            let store = node!(
+                first: 1u32,
+                x: made_as_the_host_node_fails(found, *first.get()) { key: a_key_of_its_own(), resilience: NONE },
+                { key: 0u8 }
+            );
+            Some((store.node.handle().clone(), store.x.clone()))
+        })
+    };
+    lithia::flush().await;
+    let (host, x): (SourceHandle<()>, SourceHandle<u32>) = made_by(&maker);
+    assert_eq!(*x.state().get(), State::Ready);
+    found.set(host.clone()).expect("set once");
+    again.set(1);
+    lithia::flush().await;
+    let (host_again, x_anew): (SourceHandle<()>, SourceHandle<u32>) = made_by(&maker);
+    assert_eq!(host_again.id(), host.id());
+    assert_ne!(x_anew.id(), x.id());
+    assert_eq!(*x_anew.state().get(), State::Failed);
+    host.set(());
+    lithia::flush().await;
+    assert_eq!(*x_anew.state().get(), State::Ready);
+}
+
+/// The block of an awaited field starts, which ends no failure of the host-node (spec §9.2).
+#[lithia::test]
+async fn an_awaited_field_made_beside_a_failed_host_node_stays_failed_as_its_block_starts() {
+    let gate: Arc<Notify> = Arc::default();
+    let again: SourceHandle<u32> = node!(0);
+    let found: HostToFail = Arc::default();
+    let maker: DerivedHandle<MadeStore> = {
+        let (gate, found): (Arc<Notify>, HostToFail) = (gate.clone(), found.clone());
+        node!(|again| {
+            let _: u32 = *again.get();
+            let store = node!(
+                first: 7u32,
+                x: made_as_the_host_node_fails(found, once(gate.clone(), *first.get())) {
+                    init: 0, key: a_key_of_its_own(), resilience: NONE
+                },
+                { key: 0u8 }
+            );
+            Some((store.node.handle().clone(), store.x.clone()))
+        })
+    };
+    lithia::flush().await;
+    let (host, _): (SourceHandle<()>, SourceHandle<u32>) = made_by(&maker);
+    found.set(host.clone()).expect("set once");
+    again.set(1);
+    lithia::flush().await;
+    let (host_again, x): (SourceHandle<()>, SourceHandle<u32>) = made_by(&maker);
+    assert_eq!(host_again.id(), host.id());
+    assert_eq!(*x.state().get(), State::Failed);
+    gate.notify_waiters();
+    lithia_test::until(|| *x.get() == 7).await;
+    assert_eq!(*x.state().get(), State::Failed, "a value landed, and the host-node fails still");
+    host.set(());
+    lithia::flush().await;
+    assert_eq!(*x.state().get(), State::Ready);
 }

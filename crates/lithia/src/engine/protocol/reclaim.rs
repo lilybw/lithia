@@ -282,6 +282,8 @@ fn replace_body<Body: BodyPart>(
     inputs: CapturedComparisonInputs,
     replace: impl FnOnce(&Body, &mut DroppedLoads) -> Body::Code,
 ) {
+    // Its creator is one that can run, which keeps a keyed node of its own from becoming one (`may_be_refreshed`).
+    debug_assert!(!node.as_node().is_constant(), "lithia: a constant refreshed");
     replace_code(node, replace);
     let disposed: SmallVec<[NodeId; 1]> = disposed_parents(node.as_node());
     last_item::take_along(&mut node.as_node().scheduling().lock(), &disposed);

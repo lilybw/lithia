@@ -197,7 +197,7 @@ pub(super) fn expand_source(
             let found: Option<TokenStream> = key.map(|key: &KeyArg| {
                 looked_up_first(key, binding, &detectors(&[], false, &HashSet::new()), &quote!(&[]))
             });
-            let made: TokenStream = source_of(&unparen_one(value).to_token_stream(), options);
+            let made: TokenStream = source_of(&unparen_one(value).to_token_stream(), options, &quote!(()));
             quote! {{
                 #site
                 #found
@@ -230,8 +230,8 @@ pub(super) fn expand_source(
     }
 }
 
-/// The creation call of a source node that holds `value` and runs nothing.
-pub(super) fn source_of(value: &TokenStream, options: &TokenStream) -> TokenStream {
+/// The creation call of a source node that holds `value`, declares `outputs` and runs nothing.
+pub(super) fn source_of(value: &TokenStream, options: &TokenStream, outputs: &TokenStream) -> TokenStream {
     let lithia: TokenStream = crate::krate::lithia();
     quote! {
         #lithia::__private::source(
@@ -240,7 +240,7 @@ pub(super) fn source_of(value: &TokenStream, options: &TokenStream) -> TokenStre
             ::core::option::Option::Some(#value),
             (),
             #options,
-            (),
+            #outputs,
         )
     }
 }

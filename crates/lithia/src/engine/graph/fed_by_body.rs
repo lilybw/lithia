@@ -15,6 +15,9 @@ use crate::engine::graph::parts::Edge;
 use crate::engine::graph::visible_state::VisibleState;
 use crate::{Failure, Site};
 
+/// The error of an output that fails with its disposed host-node (spec §10.5).
+const HOST_DISPOSED: &str = "host disposed";
+
 impl dyn AnyNode {
     /// What the output at `output` shows, or the node itself.
     #[inline]
@@ -69,6 +72,13 @@ impl dyn AnyNode {
     #[inline]
     pub(crate) fn body_begins(&self) {
         self.visible_state().body_begins();
+        self.outputs_follow_the_host();
+    }
+
+    /// The block of an async source starts, as a body does, but ends no failure: only a host-node fails it, as a field of
+    /// it, and whether that has ended is the host-node's to say (spec §9.2).
+    pub(crate) fn block_begins(&self) {
+        self.visible_state().awaits_its_body();
         self.outputs_follow_the_host();
     }
 
@@ -132,6 +142,16 @@ impl dyn AnyNode {
     pub(crate) fn failed_by_itself(&self) -> bool {
         self.visible_state().failed_by_itself()
             || self.outputs_failing_with_the_host().any(VisibleState::failed_by_itself)
+    }
+
+    /// The failure a disposal of the node, a ghost, gives those that fail with it, by its `disposed` option (spec §10.5).
+    pub(crate) fn failure_of_its_disposal(&self) -> Option<Arc<Failure>> {
+        self.identity().shape.ghost_fails().then(|| Arc::new(Failure::new(HOST_DISPOSED, *self.identity().site)))
+    }
+
+    /// What fails the fields that fail with the node: its own failure, or that of its disposal.
+    pub(crate) fn failure_reaching_fields(&self) -> Option<Arc<Failure>> {
+        if self.visible_state().is_ghost() { self.failure_of_its_disposal() } else { self.failure() }
     }
 
     /// What fails the node, while it is `Failed`.

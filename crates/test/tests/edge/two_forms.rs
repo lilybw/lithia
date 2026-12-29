@@ -549,6 +549,167 @@ async fn a_field_disposed_under_pend_shows_what_its_output_does() {
     a_field_takes!({ disposed: PEND }, { disposed: PEND, init: 3 });
 }
 
+/// All that is seen of the forms `$plain`, whose values are there, and `$awaited`, whose `y` a load gives, as the whole
+/// fails, recovers and is disposed of.
+macro_rules! observed_failures {
+    ($plain:expr, $awaited:expr) => {{
+        let mut seen: Seen = Seen::default();
+        let (plain, awaited) = ($plain, $awaited);
+
+        // Dispose of the whole.
+        {
+            let whole = plain();
+            readers!(whole, of_whole, of_x, of_y, of_both, runs);
+            let mut states: Changes<State> = lithia::Readable::changes(&whole.y.state());
+            seen.note("dispose(whole), y's states before", waiting(&mut states).await);
+            lithia::dispose(&whole.node);
+            lithia::flush().await;
+            seen.note("dispose(whole), y's states", waiting(&mut states).await);
+            seen.note("dispose(whole), runs", runs());
+            seen.note("dispose(whole), x", condition(&whole.x));
+            seen.note("dispose(whole), y", condition(&whole.y));
+            whole.y.set(5);
+            lithia::flush().await;
+            seen.note("dispose(whole), y.set, runs", runs());
+            seen.note("dispose(whole), y.set, y", condition(&whole.y));
+            seen.note("dispose(whole), values", (*whole.x.get(), *whole.y.get()));
+        }
+        // A load of the whole that fails, writes of the parts, and the write that ends the failure.
+        {
+            let gate: Arc<Notify> = Arc::default();
+            let whole = plain();
+            readers!(whole, of_whole, of_x, of_y, of_both, runs);
+            let failing: Arc<Notify> = gate.clone();
+            whole.node.load(async move {
+                let _: u32 = fails(failing).await;
+            });
+            lithia::flush().await;
+            seen.note("whole awaited, y", condition(&whole.y));
+            gate.notify_one();
+            lithia_test::until(|| *whole.node.state().get() == State::Failed).await;
+            lithia::flush().await;
+            seen.note("whole failed, runs", runs());
+            seen.note("whole failed, x", condition(&whole.x).replace(char::is_numeric, "_"));
+            seen.note("whole failed, y", condition(&whole.y).replace(char::is_numeric, "_"));
+            whole.y.set(5);
+            lithia::flush().await;
+            seen.note("whole failed, y.set, runs", runs());
+            seen.note("whole failed, y.set, y", condition(&whole.y).replace(char::is_numeric, "_"));
+            whole.node.set(());
+            lithia::flush().await;
+            seen.note("whole recovered, runs", runs());
+            seen.note("whole recovered, x", condition(&whole.x));
+            seen.note("whole recovered, y", condition(&whole.y));
+            seen.note("whole recovered, values", (*whole.x.get(), *whole.y.get()));
+        }
+        // The same beside a part that is awaited, whose load lands meanwhile.
+        {
+            let (gate, of_y_gate): (Arc<Notify>, Arc<Notify>) = Default::default();
+            let whole = awaited(of_y_gate.clone());
+            readers!(whole, of_whole, of_x, of_y, of_both, runs);
+            let failing: Arc<Notify> = gate.clone();
+            whole.node.load(async move {
+                let _: u32 = fails(failing).await;
+            });
+            gate.notify_one();
+            lithia_test::until(|| *whole.node.state().get() == State::Failed).await;
+            lithia::flush().await;
+            seen.note("y awaited, whole failed, y", condition(&whole.y).replace(char::is_numeric, "_"));
+            of_y_gate.notify_one();
+            lithia_test::until(|| *whole.y.get() == 7).await;
+            lithia::flush().await;
+            seen.note("y landed, whole failed, y", condition(&whole.y).replace(char::is_numeric, "_"));
+            whole.node.set(());
+            lithia::flush().await;
+            seen.note("y landed, whole recovered, y", condition(&whole.y));
+        }
+        // A part disposed of before.
+        {
+            let whole = plain();
+            lithia::dispose(&whole.y);
+            lithia::flush().await;
+            lithia::dispose(&whole.node);
+            lithia::flush().await;
+            seen.note("dispose(y), dispose(whole), y", condition(&whole.y));
+        }
+        seen
+    }};
+}
+
+/// Asserts that fields which are nodes of their own fail and recover as the outputs they are short for do, with the
+/// `resilience` in brackets: those of a store with a key, or a field that names an earlier one.
+macro_rules! fails_as_outputs_do {
+    (keyed, [$($resilience:tt)*]) => {
+        fails_as_outputs_do!(
+            [$($resilience)*],
+            || node!(x: 1u32 { $($resilience)* }, y: 2u32 { $($resilience)* }, { key: 0u8 }),
+            |gate: Arc<Notify>| node!(
+                x: 1u32 { $($resilience)* },
+                y: once(gate, 7) { init: 0, $($resilience)* },
+                { key: 0u8 }
+            )
+        )
+    };
+    (after_another, [$($resilience:tt)*]) => {
+        fails_as_outputs_do!(
+            [$($resilience)*],
+            || node!(x: 1u32 { $($resilience)* }, y: *x.get() + 1 { $($resilience)* }),
+            |gate: Arc<Notify>| node!(
+                x: 1u32 { $($resilience)* },
+                y: once(gate, *x.get() + 6) { init: 0, $($resilience)* }
+            )
+        )
+    };
+    ([$($resilience:tt)*], $plain:expr, $awaited:expr) => {{
+        let explicit: Seen = observed_failures!(
+            || node!((x { $($resilience)* }, y { $($resilience)* }) { emit { x: 1u32, y: 2u32 } }),
+            |gate: Arc<Notify>| node!((x { $($resilience)* }, y { init: 0, $($resilience)* }) {
+                emit { x: 1u32, y: once(gate, 7) }
+            })
+        );
+        let short: Seen = observed_failures!($plain, $awaited);
+        let differ: Vec<(String, String)> = told_apart(short, explicit);
+        assert!(differ.is_empty(), "told apart, the short form first: {differ:#?}");
+    }};
+}
+
+/// The `resilience` of a field works wherever its record lies: beside its store's, as where the store has a key (spec
+/// §3.7, §9.2).
+#[lithia::test]
+async fn a_field_of_a_store_with_a_key_fails_as_its_output_does() {
+    fails_as_outputs_do!(keyed, [resilience: NONE]);
+}
+
+/// The same under `PARTIAL`.
+#[lithia::test]
+async fn a_field_of_partial_resilience_and_a_key_fails_as_its_output_does() {
+    fails_as_outputs_do!(keyed, [resilience: PARTIAL]);
+}
+
+/// The same under `COMPLETE`: it goes on.
+#[lithia::test]
+async fn a_field_of_complete_resilience_and_a_key_stays_as_its_output_does() {
+    fails_as_outputs_do!(keyed, [resilience: COMPLETE]);
+}
+
+/// And where a field names an earlier one.
+#[lithia::test]
+async fn a_field_that_names_an_earlier_one_fails_as_its_output_does() {
+    fails_as_outputs_do!(after_another, [resilience: NONE]);
+}
+
+/// The same under `PARTIAL`.
+#[lithia::test]
+async fn a_field_of_partial_resilience_that_names_an_earlier_one_fails_as_its_output_does() {
+    fails_as_outputs_do!(after_another, [resilience: PARTIAL]);
+}
+
+/// The same under `COMPLETE`: it goes on.
+#[lithia::test]
+async fn a_field_of_complete_resilience_that_names_an_earlier_one_stays_as_its_output_does() {
+    fails_as_outputs_do!(after_another, [resilience: COMPLETE]);
+}
+
 /// What the two sources a maker makes hold through its reruns and a write from outside, and which of them are kept.
 macro_rules! kept_by {
     ($make:expr) => {{

@@ -10,6 +10,7 @@ use std::sync::Arc;
 
 use crate::access::sub_nodes::SubNode;
 use crate::api::options::{Options, Policies};
+use crate::engine::graph::linked_fields::OutputsBesideLinkedFields;
 use crate::engine::graph::outputs::{AnyOutput, AnyValue, OutputCell, OutputCells, OutputShape};
 use crate::engine::graph::parts::{NamedOutputs, NoOutputs, OutputsPart};
 use crate::expand::options::PickDefaultComparator;
@@ -113,6 +114,18 @@ impl DeclaredOutputs for Vec<OutputDecl> {
 
     fn into_cells(self) -> OutputCells {
         self.into_iter().map(|decl: OutputDecl| decl.0).collect()
+    }
+}
+
+/// `Outputs`, and room to link the fields that are nodes of their own and fail with the node (spec §3.7, §9.2).
+#[doc(hidden)]
+pub struct BesideFieldsThatFail<Outputs>(pub Outputs);
+
+impl<Outputs: DeclaredOutputs> DeclaredOutputs for BesideFieldsThatFail<Outputs> {
+    type Part = OutputsBesideLinkedFields<Outputs::Part>;
+
+    fn into_cells(self) -> OutputCells {
+        self.0.into_cells()
     }
 }
 

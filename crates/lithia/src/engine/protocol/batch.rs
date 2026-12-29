@@ -7,6 +7,7 @@
 use std::cell::RefCell;
 use std::sync::Arc;
 
+use crate::access::sub_nodes::SubNode;
 use crate::engine::context::{self, Frame, ThreadContext};
 use crate::engine::graph::ids::{NodeId, Stamp};
 use crate::engine::graph::node::{NodeRef, WeakNodeRef};
@@ -25,9 +26,11 @@ pub(crate) struct Deferred {
     pub(crate) runtime: Option<tokio::runtime::Handle>,
 }
 
-/// Nodes a batch wrote, each with the stamp it took and the sub-nodes it changed; one is held inline, so
-/// a write from outside lithia, a batch of its own, allocates nothing for it.
-pub(crate) type Changed = smallvec::SmallVec<[(WeakNodeRef, NodeId, Stamp, SubNodesChanged); 1]>;
+/// A node written, the stamp it took and the sub-nodes it changed.
+type Written = (WeakNodeRef, NodeId, Stamp, SubNodesChanged);
+
+/// Nodes a batch wrote; one is held inline, so a write from outside lithia, a batch of its own, allocates nothing for it.
+pub(crate) type Changed = smallvec::SmallVec<[Written; 1]>;
 
 /// Writes, node creations, reflows and deferrals made between two batch boundaries.
 #[derive(Default)]
@@ -105,14 +108,31 @@ impl Drop for ClosureCreations {
     }
 }
 
-/// Records a change to a source node, and the sub-nodes it changed, in the current batch, or delivers it at once.
+/// Records a change to a source node, and the sub-nodes it changed, in the current batch, or delivers it at once. The
+/// fields that fail with it follow a failure that began or ended (spec §9.2).
 pub(crate) fn record_write(node: &NodeRef, stamp: Stamp, sub_nodes: SubNodesChanged) {
-    let write: (WeakNodeRef, NodeId, Stamp, SubNodesChanged) =
-        (Arc::downgrade(node), node.identity().id, stamp, sub_nodes);
+    let fields: Vec<NodeRef> = if sub_nodes.names_an_error() { node.fields_follow_the_host() } else { Vec::new() };
+    record_write_beside_fields(node, stamp, sub_nodes, &fields);
+}
+
+/// Records a change to `node` as `record_write` does, and that of the state and error of `fields`, which followed it, so
+/// that a reader of several runs once.
+pub(crate) fn record_write_beside_fields(node: &NodeRef, stamp: Stamp, sub_nodes: SubNodesChanged, fields: &[NodeRef]) {
+    let written = |node: &NodeRef, stamp: Stamp, sub_nodes: SubNodesChanged| -> Written {
+        (Arc::downgrade(node), node.identity().id, stamp, sub_nodes)
+    };
+    let write: Written = written(node, stamp, sub_nodes);
     let detached: Option<Batch> = context::with_here(|here: ThreadContext<'_>| {
         #[cfg(feature = "test-util")]
-        note_written(here, node);
-        record_in(here.frame, |batch: &mut Batch| batch.writes.push(write))
+        for node in std::iter::once(node).chain(fields) {
+            note_written(here, node);
+        }
+        record_in(here.frame, |batch: &mut Batch| {
+            batch.writes.push(write);
+            batch.writes.extend(fields.iter().map(|field: &NodeRef| {
+                written(field, Stamp::NONE, SubNodesChanged::one(SubNode::STATE).with(SubNode::ERROR))
+            }));
+        })
     });
     deliver_detached(detached);
 }

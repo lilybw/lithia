@@ -8,10 +8,15 @@ use std::future::Future;
 use std::marker::PhantomData;
 use std::sync::Arc;
 
+use crate::access::sub_nodes::SubNode;
 use crate::api::handle::{Readable, SourceHandle};
-use crate::api::options::Options;
+use crate::api::options::{Options, resilience};
+use crate::engine::graph::ids::Stamp;
 use crate::engine::graph::load::ValueOnceThere;
+use crate::engine::graph::node::NodeRef;
 use crate::engine::graph::outputs::AnyValue;
+use crate::engine::graph::sub_nodes::SubNodesChanged;
+use crate::engine::protocol::batch;
 use crate::engine::run::emit::{self as run_emits, RunOfBody, run_of_this_body};
 use crate::expand::awaited::{AllThere, EmitChroma, SomeAwaited};
 use crate::expand::capture::Captured;
@@ -19,7 +24,7 @@ use crate::expand::create::source;
 use crate::expand::hosts::source_out;
 use crate::expand::made::ExistingNodeSource;
 use crate::expand::options::PickDefaultComparator;
-use crate::expand::outputs::{OutputDecl, OutputIndex, output_decl};
+use crate::expand::outputs::{BesideFieldsThatFail, DeclaredOutputs, OutputDecl, OutputIndex, output_decl};
 use crate::expand::source_block::{AwaitedValue, BlockInTheCall, SourceBlock, leased_value};
 use crate::{NodeValue, Site};
 
@@ -155,6 +160,35 @@ pub fn source_of_fields<Chroma: EmitChroma>(
 where
     BlockInTheCall<Chroma, Box<dyn FnOnce() -> Option<()>>>: SourceBlock<()>,
 {
+    source_beside(site, fields, options, default_comparator, |outputs: Vec<OutputDecl>| outputs)
+}
+
+/// `source_of_fields`, for a node some of whose fields are nodes of their own that fail with it (spec §3.7, §9.2).
+#[doc(hidden)]
+#[allow(private_bounds, reason = "only `node!` calls this")]
+pub fn source_of_fields_beside_nodes<Chroma: EmitChroma>(
+    site: &'static Site,
+    fields: FieldOutputs<Chroma>,
+    options: Options<()>,
+    default_comparator: PickDefaultComparator<()>,
+) -> SourceHandle<()>
+where
+    BlockInTheCall<Chroma, Box<dyn FnOnce() -> Option<()>>>: SourceBlock<()>,
+{
+    source_beside(site, fields, options, default_comparator, BesideFieldsThatFail)
+}
+
+/// The source node of `fields`, which declares them as `declared` makes of them.
+fn source_beside<Chroma: EmitChroma, Declared: DeclaredOutputs>(
+    site: &'static Site,
+    fields: FieldOutputs<Chroma>,
+    options: Options<()>,
+    default_comparator: PickDefaultComparator<()>,
+    declared: impl FnOnce(Vec<OutputDecl>) -> Declared,
+) -> SourceHandle<()>
+where
+    BlockInTheCall<Chroma, Box<dyn FnOnce() -> Option<()>>>: SourceBlock<()>,
+{
     let FieldOutputs { outputs, emits, captured, .. }: FieldOutputs<Chroma> = fields;
     let block: Box<dyn FnOnce() -> Option<()>> = Box::new(move || -> Option<()> {
         let run: RunOfBody = run_of_this_body();
@@ -166,5 +200,16 @@ where
         }
         None
     });
-    source(site, &captured, Some(()), BlockInTheCall(Chroma::CHROMA, block), options, default_comparator, outputs)
+    let block: BlockInTheCall<Chroma, Box<dyn FnOnce() -> Option<()>>> = BlockInTheCall(Chroma::CHROMA, block);
+    source(site, &captured, Some(()), block, options, default_comparator, declared(outputs))
+}
+
+/// Fails `field`, a node of its own, while `host` fails, unless its `resilience` is `COMPLETE`: as an output's does
+/// (spec §3.7, §9.2). The host-node is no parent of it, and neither keeps the other alive.
+#[doc(hidden)]
+pub fn link_field_to_host<Field: Readable>(field: &Field, host: &SourceHandle<()>) {
+    let field: NodeRef = field.__lithia_node().node;
+    if field.identity().shape.resilience != resilience::COMPLETE && host.__lithia_node().node.link_field(&field) {
+        batch::record_write(&field, Stamp::NONE, SubNodesChanged::one(SubNode::STATE).with(SubNode::ERROR));
+    }
 }

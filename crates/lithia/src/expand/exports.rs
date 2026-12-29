@@ -31,7 +31,10 @@ pub use crate::expand::emitting::{
     ReturnedValueViaAnotherType, ReturnedValueViaItem, ReturnedValueViaNothing, ReturnsNothing, block_returned,
 };
 pub use crate::expand::entry::{HasTestUtil, MethodResolutionStartPaused, entry, entry_test};
-pub use crate::expand::fields::{FieldAsOutput, FieldOutputs, FieldValue, field_value, source_of_fields};
+pub use crate::expand::fields::{
+    FieldAsOutput, FieldOutputs, FieldValue, field_value, link_field_to_host, source_of_fields,
+    source_of_fields_beside_nodes,
+};
 pub use crate::expand::hosts::{derived_out, source_out};
 pub use crate::expand::keyed::{
     DetectTarget, DetectViaArc, DetectViaEq, DetectViaHandle, DetectViaOpaque, HandleComparison, KeyArg, KeyLookupArg,
@@ -48,7 +51,7 @@ pub use crate::expand::named::{HasUnitHost, SetValues, Untyped, Values, one_batc
 pub use crate::expand::options::{
     DefaultComparator, EqualsByDefault, ImplicitViaEq, ImplicitViaNone, layer, layer_reads, no_implicit,
 };
-pub use crate::expand::outputs::{Emitted, OutputDecl, OutputIndex, emitted, output_decl};
+pub use crate::expand::outputs::{BesideFieldsThatFail, Emitted, OutputDecl, OutputIndex, emitted, output_decl};
 pub use crate::expand::site::fn_path;
 pub use crate::expand::source_block::{AwaitedValue, BlockInTheCall, EmittingBlock};
 pub use crate::expand::sub_graph::{HasHandle, field_of, owned, sub_graph, typed_field};

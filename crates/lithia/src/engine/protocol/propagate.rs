@@ -436,7 +436,8 @@ pub(super) fn decide(
         }
         // Recovered: a change of state, which reruns the node only if its last run doesn't stand or a parent changed, as
         // it reads that parent, since that run; otherwise it shows what it does by itself (spec §9.2).
-        None if node.visible_state().inherits_a_failure() => {
+        // A source inherits one only as a field, from its host-node.
+        None if node.is_derived() && node.visible_state().inherits_a_failure() => {
             let runs: &RunSchedule = sched.body_run_state();
             force = !last_run_stands(node.as_node(), runs) || parents_changed_since(node, runs.ran_at);
             // A run that is to start ends the failure as it begins; one that goes on shows what the node is meanwhile.
@@ -778,7 +779,6 @@ mod tests {
     use crate::engine::graph::scope::Scope;
     use crate::engine::graph::visible_state::phase;
     use crate::engine::run::control::RunControl;
-
     use crate::expand::create::node_handle_of;
 
     fn cause(message: &str) -> Arc<Failure> {

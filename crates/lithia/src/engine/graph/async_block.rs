@@ -239,7 +239,7 @@ impl<K: NodeValue> BodyPart for AsyncBlock<K> {
         let started: StartedRun<K> = StartedRun { id, code, equals: held.equals.clone(), left_alone };
         // `Pending` before a write or a refresh can replace the block: the write's success then clears it (spec §7.3
         // item 5).
-        node.body_begins();
+        node.block_begins();
         if let StartedCode::Block(BlockCode::HandsOver(loads)) = &started.code
             && let Some(own) = loads.iter().find(|load: &&UnstartedLoad| load.load.output.is_none())
         {

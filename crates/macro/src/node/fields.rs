@@ -9,7 +9,7 @@ use std::collections::HashSet;
 use proc_macro2::{Span, TokenStream, TokenTree};
 use quote::{format_ident, quote, quote_spanned};
 use syn::ext::IdentExt;
-use syn::{Ident, Type, Visibility};
+use syn::{Expr, Ident, PathSegment, Type, Visibility};
 
 use lithia_parsing::hosted::FieldSpec;
 use lithia_parsing::input::{Form, NodeInput, OptionArg};
@@ -96,9 +96,16 @@ pub(super) fn expand_fields(
             FieldRole::NodeAfterHost => after.push(written.bound(field, node)),
         }
     }
+    // Each links itself to the host-node, which it fails with, as its `resilience` says.
+    let linked: Vec<TokenStream> = fields
+        .iter()
+        .zip(&roles)
+        .filter(|(field, role): &(&FieldSpec, &FieldRole)| **role != FieldRole::Output && fails_with_the_host(field))
+        .map(|(field, _): (&FieldSpec, &FieldRole)| link_of(field))
+        .collect();
     let (declared, host): (TokenStream, TokenStream) = match handles.is_empty() {
-        true => (TokenStream::new(), plain_host(key.is_some(), chains)),
-        false => (outputs_token(), host_of(chains)),
+        true => (TokenStream::new(), plain_host(key.is_some(), chains, !linked.is_empty())),
+        false => (outputs_token(), host_of(chains, !linked.is_empty())),
     };
     let vis: Vec<&Visibility> = fields.iter().map(|field: &FieldSpec| &field.vis).collect();
     let names: Vec<&Ident> = fields.iter().map(|field: &FieldSpec| &field.name).collect();
@@ -123,6 +130,7 @@ pub(super) fn expand_fields(
         let __lithia_host = #host;
         #(#handles)*
         #(#after)*
+        #(#linked)*
         #sub_graph
     }})
 }
@@ -140,13 +148,15 @@ fn shared_key_binding(key: &KeyArg) -> TokenStream {
 }
 
 /// The host-node of a node of fields that has no outputs, found again by its key (spec §4.7).
-fn plain_host(keyed: bool, chains: &OptionChains) -> TokenStream {
+fn plain_host(keyed: bool, chains: &OptionChains, links: bool) -> TokenStream {
     let name: Ident = shared_key();
     let found: Option<TokenStream> = keyed.then(|| {
         let key: KeyArg = KeyArg::Shared(syn::parse_quote!(#name));
         looked_up_first(&key, &chains.binding, &detectors(&[], false, &HashSet::new()), &quote!(&[]))
     });
-    let made: TokenStream = source_of(&quote!(()), &chains.creation);
+    let lithia: TokenStream = crate::krate::lithia();
+    let outputs: TokenStream = if links { quote!(#lithia::__private::BesideFieldsThatFail(())) } else { quote!(()) };
+    let made: TokenStream = source_of(&quote!(()), &chains.creation, &outputs);
     quote!({ #found #made })
 }
 
@@ -168,9 +178,36 @@ fn evaluated(index: usize, field: &FieldSpec, node: &TokenStream) -> TokenStream
 }
 
 /// The creation call of the host-node whose block emits the fields that are outputs.
-fn host_of(chains: &OptionChains) -> TokenStream {
+fn host_of(chains: &OptionChains, links: bool) -> TokenStream {
     let (lithia, options): (TokenStream, &TokenStream) = (crate::krate::lithia(), &chains.creation);
-    quote!(#lithia::__private::source_of_fields(&__LITHIA_SITE, __lithia_fields, #options))
+    let made: TokenStream = if links { quote!(source_of_fields_beside_nodes) } else { quote!(source_of_fields) };
+    quote!(#lithia::__private::#made(&__LITHIA_SITE, __lithia_fields, #options))
+}
+
+/// Links the node of `field` to the host-node.
+fn link_of(field: &FieldSpec) -> TokenStream {
+    let (lithia, name, at): (TokenStream, &Ident, Span) = (crate::krate::lithia(), &field.name, spanned_at(field));
+    quote_spanned!(at=> #lithia::__private::link_field_to_host(&#name, &__lithia_host);)
+}
+
+/// Whether the field is a value that gives a `resilience` other than `COMPLETE`, and so may fail with its host-node; a
+/// node's own `resilience`, that of a derived node, is about its parents (spec §9.2).
+fn fails_with_the_host(field: &FieldSpec) -> bool {
+    let is_complete = |value: &Expr| -> bool {
+        let last: Option<&PathSegment> = match value {
+            Expr::Path(path) => path.path.segments.last(),
+            _ => None,
+        };
+        last.is_some_and(|last: &PathSegment| last.ident == "COMPLETE")
+    };
+    field_call(&field.form).is_none()
+        && !matches!(role_of(&field.form), Role::Graph(_))
+        && input_of(field).is_some_and(|input: NodeInput| {
+            matches!(input.form(), Ok(Form::Source(_) | Form::AsyncSource(_)))
+                && input.options.iter().any(|option: &OptionArg| {
+                    option.name == "resilience" && !option.value.as_ref().is_some_and(is_complete)
+                })
+        })
 }
 
 /// The input `node!` reads of a field's form; `None` where it refuses it, which its own `node!` says.
