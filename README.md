@@ -43,9 +43,34 @@ In lithia, everything is but a node, but that gets hard to reason about, so in a
 <i>Why is there a difference between siblings and subtles? Mental model and batch processing. </i>
 </details>
 <br/>
-All of them are made with the `node!` macro. The design spec has every form and option:
+All of them are made with the `node!` macro. Its value or body writes nodes with `emit`: `node` is the node itself, any other
+name one of its outputs. The rest is shorthand, `node!(5)` for `node!({ emit { node: 5 } })`. The design spec has every form and option:
 [`node!`](https://lilybw.com/lithia/spec/#31-node), [options](https://lilybw.com/lithia/spec/#32-options)
 and [outputs and fields](https://lilybw.com/lithia/spec/#37-outputs-and-fields).
+
+<details>
+<summary>Shared EBNF Definitions</summary>
+
+```ebnf
+visibility = ? Rust visibility ? ;
+identifier = ? Rust identifier ? ;
+type       = ? Rust type ? ;
+expression = ? Rust expression; a struct literal goes in parentheses ? ;
+statement  = ? Rust statement ? ;
+
+option     = identifier, [ ":", expression ] ;
+options    = "{", [ option, { ",", option }, [ "," ] ], "}" ;
+call shape = "node!(", ( source | derived ), [ ",", options ], ")" ;
+
+emit  = "emit", "{", identifier, ":", expression, { ",", identifier, ":", expression }, [ "," ], "}" ;
+block = "{", { statement | emit }, [ expression ], "}" ;
+body  = [ "async", [ "move" ] ], block ;
+
+output  = [ visibility ], identifier, [ ":", type ], [ options ] ;
+outputs = "(", [ output, { ",", output }, [ "," ] ], ")" ;
+```
+<i>ISO/IEC 14977 EBNF</i>
+</details>
 
 ### Source 
 The general form of a source node. Each field is a sub-node.
@@ -55,6 +80,17 @@ let user = node!(name: "Gertrude", age: "how dare you...", favorite_animal: "def
 println!("{}", user.age.get()); // => "how dare you..."
 ``` 
 <i>For those who know Stores: lithia aims to make related source nodes so convenient that, hopefully, a dedicated Store is never needed.</i>
+
+<details>
+<summary>EBNF Syntax Definition</summary>
+
+```ebnf
+field value = expression | [ outputs ], body | derived ;
+field       = [ visibility ], identifier, ":", [ type, "=" ], field value, [ options ] ;
+
+source = expression | [ outputs ], body | field, { ",", field }, [ "," ] ;
+```
+</details>
 
 ### Derived
 The general form of a derived (reactive) computation, a derived node. Its outputs are sub-nodes too.
@@ -71,6 +107,18 @@ let channels = node!(|color| (r_chan, g_chan, b_chan) {
 # }
 ```
 
+<details>
+<summary>EBNF Syntax Definition</summary>
+
+```ebnf
+path    = identifier, { ".", identifier }, [ ".node.", ( "state()" | "error()" ) ] ;
+input   = path, [ "as", identifier ], [ options ] ;     (* options: later *)
+inputs  = "|", input, { ",", input }, [ "," ], "|" ;
+derived = [ "async" ], [ "move" ], inputs,
+          ( expression | "->", type, block | [ ":", type ], [ outputs ], body ) ;
+```
+</details>
+
 <br/>
 
 # Usage Overview
@@ -85,13 +133,13 @@ async fn main() {
     let count: SourceHandle<u32> = node!(0);                           // source node
     let doubled: DerivedHandle<u32> = node!(|count| count.get() * 2); // derived node
     let log: DerivedHandle<()> = node!(|doubled| println!("{}", doubled.get())); // effect
-    // A body that awaits, or returns a future, is async: pending with `init` until the future resolves.
+    // A future a body gives is awaited by its node: pending with `init` until the value arrives.
     let _half: DerivedHandle<u32> = node!(|count| halve(*count.get()), { init: 0 });
 
     // Fields: a host-node with any number of sub-nodes, reached as the fields of a struct.
     let user = node!(x: 4u32, y: 1u32, name: "hiiii", sum: node!(|x, y| x.get() + y.get()));
 
-    // Named outputs, each a node! shorthand too. With fields, they define sub-graphs of any size and shape.
+    // Named outputs, each a node of its own. With fields, they define sub-graphs of any size and shape.
     let mediator = node!(|user.x as stored, doubled| (equal { init: false }, value, note { init: "always valid" }) {
         emit { equal: stored.get() == doubled.get() };                // one output
         emit { value: *stored.get(), note: "just for showcase purposes" }; // or several
@@ -173,7 +221,7 @@ Other design decisions:
 - Handles are `Send + Sync`, and bodies run on tokio's worker threads. Within one batch of writes,
   propagation is glitch-free: a node reached along two paths runs once, with both inputs updated.
   Batches written concurrently can still meet at such a node; `{ batches: WHOLE }` makes it wait for both.
-- Bodies can `.await`, and one that awaits or returns a future is async without `async`; any body
+- Bodies can `.await`, without being marked `async`, and a future a body gives a node is awaited by that node. Any body
   publishes values as it goes with `emit { node: value }`, or emits none, as a filter does. Pending and failed are states of a node, and a panic fails its node, not the
   program: `foo.node.state()` and `foo.node.error()` read its state and its last failure apart, and a body
   that depends on one reruns only when it changes.
