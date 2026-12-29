@@ -1,6 +1,6 @@
 # LITHIA design spec v1.0.0
 
-2026-12-27 · Lily
+2026-12-29 · Lily
 
 What changed in each version is in [`CHANGELOG.md`](https://github.com/lilybw/lithia/blob/nightly/CHANGELOG.md). This spec states the design as it
 stands; the validation cases it names live in `crates/validation`, the details of how lithia is verified in
@@ -156,6 +156,37 @@ Solid 2.0 behaviour as described in RFC 01: reactivity, batching and effects.
 
 ## 3. Public API
 
+`node!` declares every node. A node holds a value of some type `K`. A *source* node takes its value from outside, or from a block that runs once. A *derived* node has a body that runs again whenever a node it names as a dependency changes. A body may feed further nodes, its *outputs*. An output is a node like any other.
+
+These four are the root declarations. Every other form is short for one of them:
+
+```rust
+let user = node!({ emit { node: fetch_user(7) } }, { init: User::guest() });        // a source node
+let total = node!(|price, count| { emit { node: price.get() * count.get() } });     // a derived node
+let feed = node!((last, seen) { emit { last: load_last(), seen: 0 } });             // a source node with outputs
+let page = node!(|id| (status) { emit { node: load(*id.get()), status: 200 } });    // a derived node with an output
+```
+
+1. **An emit is a write.** `emit { x: a, y: b }` writes `x`, then `y`. `node` is the node's own value, any other name an output. A body emits any number of times, or never (3.6).
+2. **What can be awaited is handed over.** Emit a future, and the node it is for awaits it: that node is `Pending` until the value arrives, and the body goes on. Write `.await`, and the body waits instead. A value in parentheses is kept as it is (3.1).
+3. **The latest write stands.** It drops what the node was still awaiting, and touches no other node. One write reaches further: written from outside, a source node's own value also stops the block that feeds it.
+4. **What happens to a node is its own.** It has its own state, error, options and lifetime. A body that waits or panics does so for the node it belongs to. Its failure reaches an output only where that output's `resilience` lets it (3.7).
+5. **A dependency is named.** It stands between the bars, `|price, count|`. Nothing follows a node only because it reads it.
+6. **A handle stands for a node.** `total.get()` reads it and `price.set(5)` writes it. With outputs or fields, each is a field of what `node!` returns, `page.status`, and the node itself is `page.node`.
+
+A shorthand means exactly what it stands for:
+
+| Written | Stands for |
+| --- | --- |
+| `node!(5)`, any value | `node!({ emit { node: 5 } })` |
+| `node!(\|a\| a.get() + 1)`, any expression as a body | `node!(\|a\| { emit { node: a.get() + 1 } })` |
+| a body that ends in a value, `{ …; value }` | the same body ending in `emit { node: value }` |
+| `node!(x: 2, y: 3)`, fields | `node!((x, y) { emit { x: 2, y: 3 } })`, where each field may be any form of node, and may name the fields before it (3.7) |
+| `node!(compute)`, the name of a function without parameters | `node!(compute())`, in an emit and in a body too |
+| `\|a\| out { … }` | `\|a\| (out) { … }` |
+| `count.get() + 1` in a body | `*count.get() + 1` (3.1) |
+| `node!(count.clone())`, a value that is a node | that node: nothing is made |
+
 The whole surface is:
 
 - `node!` and `types!`, two node types and two views (3.3), and `SubGraph`, which `node!` returns for a node with outputs or fields (3.7);
@@ -173,80 +204,146 @@ The crate root holds all of it, and public modules group it by what it is: `lith
 
 ### 3.1 node!
 
-A closure with parameters creates a derived node that depends on them. Any other expression creates a source node holding its value, the result of the function it names, or the output of its future. A value that reads as a node (a node, an `Accessor`, a sub-graph or a reference to one) is that node. Outputs and fields declare nodes inside a node (3.7). Annotations are optional: `let count = node!(0);` infers `SourceHandle<i32>`.
+A closure with parameters declares a derived node; anything else a source node, or a node of fields. Annotations are optional: `let count = node!(0);` infers `SourceHandle<i32>`.
 
 ```rust
-let count: SourceHandle<u32> = node!(0);                                          // source node
+let count: SourceHandle<u32> = node!(0);                                          // a value
 let answer: SourceHandle<u32> = node!(compute);                                   // calls `fn compute() -> u32`
-let loaded: SourceHandle<User> = node!(fetch_user(7), { init: User::guest() });    // awaits the future
-let handler: SourceHandle<fn() -> u32> = node!((compute));                        // stores the function
-let guest: SourceHandle<User> = node!(async { fetch_user(7).await }, { init: User::guest() }); // async source node
-let doubled: DerivedHandle<u32> = node!(|count| count.get() * 2);                 // derived node
-let id: SourceHandle<u32> = node!(7);
-let user: DerivedHandle<User> = node!(|id| fetch_user(*id.get()), { init: User::guest() }); // awaits the future: async derived node
-let same_user: DerivedHandle<User> = node!(|id| fetch_user(*id.get()).await);     // a body that awaits is async too
-let marked: DerivedHandle<User> = node!(async |id| fetch_user(*id.get()).await);  // as is one written `async`
-let kept: DerivedHandle<Ready<u32>> = node!(|id| (ready(*id.get())), { init: ready(0) }); // parentheses store the future
-let started: SourceHandle<u32> = node!({ emit { node: 1 } });                     // a block that emits its value
-let log: DerivedHandle<()> = node!(|count| println!("count = {}", count.get())); // effect
+let loaded: SourceHandle<User> = node!(fetch_user(7), { init: User::guest() });   // awaits the future
+let handler: SourceHandle<fn() -> u32> = node!((compute));                        // parentheses keep the function
+let ticks: SourceHandle<u32> = node!(async { for i in 1..=3 { emit { node: i }; sleep(SECOND).await; } }); // emits as it goes
+let doubled: DerivedHandle<u32> = node!(|count| count.get() * 2);                 // a derived node
+let log: DerivedHandle<()> = node!(|count| println!("count = {}", count.get())); // an effect
 let large: DerivedHandle<u32> = node!(|count| if count.get() > 9 { emit { node: *count.get() } }); // a filter (3.6)
+let user: DerivedHandle<User> = node!(|id| fetch_user(*id.get()), { init: User::guest() }); // awaits the future
+let same_user: DerivedHandle<User> = node!(|id| fetch_user(*id.get()).await);     // the body awaits it
+let kept: DerivedHandle<Ready<u32>> = node!(|id| (ready(*id.get())), { init: ready(0) }); // parentheses keep the future
 let view: DerivedHandle<Vec<DerivedHandle<String>>> = node!(|rows| rows.get().iter()
     .map(|row: &Row| node!(|suffix| format!("{}{}", row.title, suffix.get()), { key: row.id }))
-    .collect::<Vec<DerivedHandle<String>>>()); // keyed children
-let same: SourceHandle<u32> = node!(id.clone());                                  // a node given as the value is that node
-let held: SourceHandle<SourceHandle<u32>> = node!((id.clone()));                    // a node holding a handle
-let sums = node!(|count| (double, square) {                                     // outputs (3.7)
+    .collect::<Vec<DerivedHandle<String>>>());                                    // nodes kept by key (3.2)
+let same: SourceHandle<u32> = node!(count.clone());                               // the same node
+let held: SourceHandle<SourceHandle<u32>> = node!((count.clone()));               // a node that holds a handle
+let sums = node!(|count| (double, square) {                                       // outputs (3.7)
     emit { double: count.get() * 2, square: count.get() * count.get() };
 });
-let rect = node!(w: 2, h: 3, area: node!(|w, h| w.get() * h.get()));            // fields (3.7)
+let rect = node!(w: 2, h: 3, area: |w, h| w.get() * h.get());                     // fields (3.7)
 ```
 
-- Parameters name readable handles in scope: a node, an `Accessor`, or an output by its path, `b.c`, which `as` may rename for the body, `b.c as color` (3.7). Inside the body they refer to the same handles; nothing is shadowed but by `as`.
-- A parameter may carry a type annotation, which the macro turns into a type check: `|count: SourceHandle<i32>|` fails to compile when \`count\` is not a \`SourceHandle\<i32>\`. Without one, the macro still checks the dependency through `Readable`.
-- A parameter may not repeat, and may not be a pattern, `ref`, `mut` or `_` binding (4.6). An output's path takes no type, since it has the output's, and no dependency takes a visibility (4.6).
-- A source node's value is an ordinary expression evaluated at the call site: a literal, a call, a block or a bound name. Normal Rust moves apply, so `node!(my_vec)` moves `my_vec` into the node.
-- A bare name or path that names something callable without arguments, such as a function or a closure bound to a name, is called when the node is created, and the node holds the result: `node!(compute)` gives `SourceHandle<u32>` for `fn compute() -> u32`. An async function is called and its future awaited.
-- A value that is a future is awaited, so `node!(fetch_user(7))` gives `SourceHandle<User>`. Such a node, like one made from an async function, is an async source node: it takes `init` and stays `Pending` until the future completes (section 8). The future is `Send + 'static`.
-- A value that reads as a node (a node, an `Accessor`, a sub-graph or a reference to one) is that node, as a future given as the value is awaited: `node!(count.clone())` returns a handle of `count`'s node, not a node holding one, and `node!(node!(b: 5))` is `node!(b: 5)` (Case CE). A `Setter` does not read, so `node!(count.setter())` is a source node holding it.
-- A value in parentheses is kept as it is: `node!((compute))` stores the function, `node!((|| 0))` a closure, `node!((future))` a future and `node!((count))` the handle `count`. A bare `node!(|| x)`, `node!(async || x)` or `node!(move || x)` is a compile error (4.6).
-- The value's type decides, so it must be known where `node!` is written. A value whose type only the annotation fixes, such as `node!(iter.collect())`, `node!(Default::default())` or `node!(text.parse().unwrap())`, fails with rustc's "type annotations needed". Name the type in the value (`collect::<Vec<u32>>()`), wrap the value in parentheses, or, for a field, write its type, `v: Vec<u32> = iter.collect()` (3.7). In generic code a value of a type parameter is kept as it is, unless its bounds make it callable or a future (Case BY).
-- A tuple value is written in parentheses, `node!((1, 2))`; `node!(1, 2)` reads `2` as an option and fails to compile.
-- `|x| name { … }` declares the output `name` with a body (3.7). A body that returns a struct literal writes it in parentheses, `|x| (Point { x: 1, y: 2 })` (Case CF).
-- A derived body is async or synchronous by what it does, never by how it is marked (Effectively Monochrome, 1). A body that awaits is async: an `.await` in it, outside the closures, async blocks and items it holds, a macro's arguments included, or a `select!`, `join!` or `try_join!`, which await by themselves (a `crossbeam` path's `select!` blocks instead, and does not count). So is a body that is an async block, `|id| async move { … }`, whose block is the body. `async |…|` says it outright and is never needed. An async body runs as section 8 says: in a task of its own, `Pending` while it waits, superseded by new input, starting with `init`.
-- A body whose value is a future is an async body that awaits it, as a source node's future is awaited: `node!(|id| fetch_user(*id.get()))` gives `DerivedHandle<User>`, as `node!(|id| fetch_user(*id.get()).await)` does. Its code runs in the run's first poll, as an async body's code before its first `.await` does, and the future, which outlives that call, owns what it uses (`Send + 'static`), so it cannot borrow what the body captures: a body that borrows a capture awaits instead, `|id| client.fetch(*id.get()).await`, or rustc reports that references to captured variables cannot escape the closure (4.6). A future that is not `Send` is rustc's "future cannot be sent between threads safely".
-- A body in parentheses keeps its value as it is, a future too: `|id| (ready(*id.get()))` holds the future, a `std::future::Ready<u32>`. A body whose type is written, `|…|: T { … }` or `|…| -> T { … }`, has that type as its value, so a future there is rustc's mismatched-types error, "expected `T`, found future", and is awaited in the body instead (3.7, 4.6).
-- The value's type decides, so it must be known where the body ends, as a source node's value must be where `node!` is written. A body whose type only the annotation fixes, such as `node!(|v| v.get().iter().copied().collect())` under `let doubled: DerivedHandle<Vec<u32>>`, fails with rustc's "type annotations needed". Name the type in the body (`collect::<Vec<u32>>()`), write the node's type, `|v|: Vec<u32> { … }`, or for a field its type, `v: Vec<u32> = |n| …` (3.7), or wrap the body in parentheses.
-- An `async { … }` block creates a source node that stays `Pending` with its initial value until the block produces its first item (section 8).
-- A body publishes its node's value with `emit { node: value }`, anywhere in it and any number of times, and its outputs' the same way; the value it returns is short for one more such emit, its run's last item. Each `emit` is a write, visible at once, so a value emitted before an `.await` is published while the run waits there (3.6, 3.7). A block that emits is a body in a source node too, one that runs as the node is made: `node!({ emit { node: 1 } })` holds what it emits, as `node!((a) { emit { node: 1 } })` does beside its output. Its `return` and `?` leave the block, not the function around it, and it runs at once, so an `.await` in it is a compile error, where an `async` block awaits (4.6). Emitting nothing, it leaves the node its `init`, or its type's default, as every body that publishes nothing leaves its node the value it has (3.6, 3.7 rule 5). A block that emits nothing anywhere is a value like any other, and any other value is no body: an `emit` in it is a compile error (4.6). A `yield` in the body's own code is a compile error; one in a macro call, a closure, an async block or an item the body holds is that code's own (4.6).
-- `get()` returns a `Ref<K>`, which shares the value without copying it, so values need no `Clone` (3.3). In a body, the macro adds `*` to a dependency's read only where a `Ref` may not stand, since a `Ref<K>` has only the operators `&K` has (3.3), and a value on the left of an operator or a comparison need not take a `Ref`. Those places are an operand of an arithmetic, bitwise, logical or comparison operator, of unary `-` or `!` or of `as`; the right side of a compound assignment, as in `total += count.get()`; an `if` or `while` condition or a match guard; and a range's end beside an end that is not a read, as in `0..count.get()`. So `node!(|count| count.get() + 1)` reads as `node!(|count| *count.get() + 1)`, and code that compiles as plain Rust means the same inside `node!` (Case CI). A `Ref` compares with its value on either side (3.3), so `first == count.get()`, where `first` is a `Ref`, compares the two values. A comparison takes its operands by reference, so `name.get() == "lithia"` moves nothing.
-- Elsewhere a read is the `Ref` it is outside `node!`: bound, passed, returned, matched on, formatted or borrowed, followed by a method call, a field, an index, a call, `?` or `.await`, or in a range of two reads or of one end. Where the value is wanted there, the body writes the `*`, as in `fetch_user(*id.get())`; without it rustc reports mismatched types at the read (4.6).
-- A read is `name.get()` for a name the parameters bring into the body, or `b.c.get()` for `|b.c|`, where the name still means the parameter: a `let`, a pattern or a closure parameter of the same name shadows it, as in Rust. Reads in a macro's arguments are dereferenced where the macro parses them for captures (4.2); a nested `node!` dereferences its own dependencies' reads, and other handles' reads and `try_get()` are left alone. The name itself stays a handle, which the body can pass to a nested `node!`, call `.accessor()` on or keep.
-- Inside a body, the `key` option, `{ key: … }`, keeps a child across its creator's runs: a rerun reclaims the node with the same key instead of creating a new one, and runs it again only if one of its captures changed (3.2, 10.1).
+**Grammar.** In ISO/IEC 14977 EBNF:
+
+```ebnf
+visibility = ? Rust visibility ? ;
+identifier = ? Rust identifier ? ;
+type       = ? Rust type ? ;
+expression = ? Rust expression; a struct literal goes in parentheses ? ;
+statement  = ? Rust statement ? ;
+
+option     = identifier, [ ":", expression ] ;
+options    = "{", [ option, { ",", option }, [ "," ] ], "}" ;
+call shape = "node!(", ( source | derived ), [ ",", options ], ")" ;
+
+emit  = "emit", "{", identifier, ":", expression, { ",", identifier, ":", expression }, [ "," ], "}" ;
+block = "{", { statement | emit }, [ expression ], "}" ;
+body  = [ "async", [ "move" ] ], block ;
+
+output  = [ visibility ], identifier, [ ":", type ], [ options ] ;
+outputs = "(", [ output, { ",", output }, [ "," ] ], ")" ;
+
+field value = expression | [ outputs ], body | derived ;
+field       = [ visibility ], identifier, ":", [ type, "=" ], field value, [ options ] ;
+source      = expression | [ outputs ], body | field, { ",", field }, [ "," ] ;
+
+path    = identifier, { ".", identifier }, [ ".node.", ( "state()" | "error()" ) ] ;
+input   = path, [ "as", identifier ], [ options ] ;     (* options: later *)
+inputs  = "|", input, { ",", input }, [ "," ], "|" ;
+derived = [ "async" ], [ "move" ], inputs,
+          ( expression | "->", type, block | [ ":", type ], [ outputs ], body ) ;
+```
+
+**Dependencies.**
+
+- A parameter names a readable handle in scope: a node, an `Accessor`, an output or a field by its path, `b.c`, or a node's state or error, `b.node.state()` (3.4). `as` renames a path for the body, `|b.c as color|`. Inside the body the name is the same handle.
+- A path names one sub-node. Bind a deeper one first: `let inner = a.b.clone();`, then `|inner.c|`. A dependency takes no options yet.
+- A parameter may carry a type, which the macro checks: `|count: SourceHandle<i32>|` fails to compile where `count` is another handle. A path takes none, since it has its sub-node's.
+- Each dependency stands once. A pattern, `ref`, `mut` or `_`, or a visibility is a compile error (4.6).
+
+**Values.** What follows holds wherever a value is given to a node: a source node's value, a field's, an emitted one and the one a body ends in.
+
+- *Evaluated in place.* A value is an ordinary expression, so `node!(my_vec)` moves `my_vec`. `node!(1, 2)` reads `2` as an option: a tuple is `node!((1, 2))`.
+- *Called.* A bare name or path of something callable without arguments, a function or a closure bound to a name, is called. A closure written out as a value, `node!(|| x)`, is a compile error (4.6).
+- *Awaited.* Whatever `.await` takes (`IntoFuture`) is awaited: a future, an async function, an `async` block. The node takes `init` and is `Pending` until the value arrives (section 8). The future outlives the call that made it, so it owns what it uses, `Send + 'static`; to borrow, write `.await` in the body. Two places at a body's end are not looked into where the body is async or its type is written: `loop { break … }`, and a macro called with braces. Emit such a future, or bind it first.
+- *The same node.* As a source node's or a field's value, what reads as a node (a node, an `Accessor`, a sub-graph or a reference to one) is that node (Case CE). A `Setter` does not read, so `node!(count.setter())` is a node that holds it.
+- *Kept.* A value in parentheses is kept as it is: `(compute)` is the function, `(|| 0)` the closure, `(future)` the future and `(count)` the handle.
+- *Of a known type.* The value's type decides which of these applies, so it must be known where the value stands. `node!(iter.collect())` fails with rustc's "type annotations needed": write `collect::<Vec<u32>>()`, or the node's type, `|v|: Vec<u32> { … }` or `v: Vec<u32> = iter.collect()` (3.7), or parentheses. In generic code a value of a type parameter is kept, unless its bounds make it callable or a future (Case BY).
+
+**Bodies.**
+
+- A source node's block runs once, as the node is made. A block that emits is a body: its `return` and `?` leave the block. A block that emits nothing is a value like any other, and a value cannot leave the function around `node!`: compute it before, `let value = load()?; node!(value)` (4.6).
+- A body is async by what it does, never by how it is marked (Effectively Monochrome, 1). One with an `.await` of its own is async, a macro's arguments included, and so is one with a `select!`, `join!` or `try_join!`, which await by themselves (a `crossbeam` path's `select!` blocks instead, and does not count). An `async { … }` block is an async body too, `|id| async move { … }` as well. Writing `async |…|` is never needed.
+- An async body runs in a task of its own, is `Pending` while it waits, and is replaced by newer input (section 8). A body without an `.await` runs at once, borrows what it likes, and hands over what is to be awaited.
+- `|x| name { … }` is an output with a body (3.7), so a struct literal as a body goes in parentheses, `|x| (Point { x: 1, y: 2 })` (Case CF).
+- A `yield` in the body's own code is a compile error; one in a macro call, a closure, an async block or an item the body holds is that code's own (4.6).
+
+**Reads.** `get()` returns a `Ref<K>`, which shares the value without copying it, so values need no `Clone` (3.3).
+
+- In a body, the macro adds the `*` to a dependency's read where a `Ref` may not stand, since a `Ref<K>` has only the operators `&K` has. So `|count| count.get() + 1` is `|count| *count.get() + 1`, and code that compiles as plain Rust means the same inside `node!` (Case CI). Those places are an operand of an arithmetic, bitwise, logical or comparison operator, of unary `-` or `!` or of `as`; the right side of a compound assignment; an `if` or `while` condition or a match guard; and a range's end beside an end that is not a read, `0..count.get()`. A comparison takes its operands by reference, so `name.get() == "lithia"` moves nothing.
+- Elsewhere a read is the `Ref` it is outside `node!`, and the body writes the `*` where it wants the value, `fetch_user(*id.get())`; without it rustc reports mismatched types at the read (4.6).
+- A read is `name.get()` for a name the parameters bring in, or `b.c.get()` for `|b.c|`, while the name still means the parameter. Reads in a macro's arguments are dereferenced where the macro parses them for captures (4.2). A nested `node!` dereferences its own dependencies' reads. Other handles' reads and `try_get()` are left alone.
 
 ### 3.2 Options
 
-Options follow the closure or value, after a comma, in one group in braces:
+Options are written `name: value`, or a bare name for a flag, separated by commas in one group in braces. Where the group stands says whose they are:
 
 ```rust
 let total: DerivedHandle<i32> = node!(|a, b| a.get() + b.get(),
-    { init: 0, equals: lithia::eq, resilience: NONE, disposed: MASK });
+    { init: 0, equals: lithia::eq, resilience: NONE, disposed: MASK });      // after the last comma: the node's
+let form = node!(at: 5 { no_equals }, half: |at| at.get() / 2 { init: 1 },   // after a field's value, no comma: the field's
+    { disposed: MASK });                                                     // after the last comma: the whole store's
+let feed = node!(|a| (low { init: 9 }, high) { emit { high: *a.get() } });   // after an output's name and type: the output's
 ```
+
+A field that is a `node!` of its own takes its options there, `x: node!(5, { no_equals })`; a second group after it is a compile error. A struct literal as a field's value goes in parentheses, since braces after a value hold its options: `at: (Point { x: 1 })`.
 
 | Option | Values | Default | Applies to |
 | --- | --- | --- | --- |
-| `init` | an expression of type `K` | `K::default()` | derived nodes, async source nodes, and a source node whose synchronous body emits its value itself (3.1, 3.7 rule 5) |
+| `init` | an expression of type `K` | `K::default()` | a node or output that may be without a value at first |
 | `equals` | a comparator taking `(&K, &K)` and returning `bool`, or `lithia::eq` | `PartialEq` where `K` implements it, except for `()`; otherwise none (6.4) | all nodes |
-| `no_equals` | none: a flag on its own, which leaves the node without a comparator, so every write propagates | off | all nodes |
-| `key` | an expression whose type is `Hash + Eq + Send + Sync + 'static`, or a closure `\|a, b\| expr` whose parameters name variables in scope | none: every run creates new nodes | nodes created inside a body, except host-nodes and nodes of fields, which refuse a key (4.6; 10.1, Keyed nodes) |
+| `no_equals` | none: a flag, which leaves the node without a comparator, so every write propagates | off | all nodes |
+| `key` | an expression whose type is `Hash + Eq + Send + Sync + 'static`, or a closure `\|a, b\| expr` whose parameters name variables in scope | none: every run makes a new node | all nodes and fields; it finds something only for one made in a body |
 | `batches` | `WHOLE`: run once every batch that reached the node is ready at it; `PARTIAL`: run on each batch as it is ready (8) | `PARTIAL` | derived nodes |
-| `resilience` | `COMPLETE`: never fail because of parents; `PARTIAL`: fail once all parents are failed; `NONE`: fail once any parent is (9.2) | `COMPLETE` | derived nodes |
+| `resilience` | `COMPLETE`: never fail because of others; `PARTIAL`: fail once all parents are failed; `NONE`: fail once any parent is (9.2). For an output, the one it withstands is its host-node (3.7) | `COMPLETE` | derived nodes and outputs |
 | `disposed` | `FAIL`, `MASK`, `PEND`: what readers and children see once the node is disposed (10.5) | `FAIL` | all nodes |
 
-The group is the last argument. Inside it options are written `name: value`, separated by commas, and a flag is its bare name, `{ no_equals }`. An output takes `init`, `equals` and `no_equals` in braces after its name and type, in the same form, and no visibility (3.7). `node!` also takes a hidden `__layer` option, for crates built on lithia (7.6); it is not part of this API. The options an outer `node!` gives the `node!`s it writes for its fields, `__lithia_type`, `__lithia_name` and `__lithia_holds`, a field's type, its name and node path, and its value's type (4.3), pass only where an expansion writes them: written in code or by a `macro_rules!`, each is refused as every name starting with `__lithia` is (4.6). The reserved slot lets options be added later without a breaking change. Each option may appear once. These are compile errors (4.6): options outside braces, written `name = value` or as a bare name; a group that is not last, or a second group; `=` in place of `:` inside the braces; an unknown name; a repeated option; `equals` together with `no_equals`; a value given to `no_equals`, or none to another option; `init` on a source node that starts with its value; and `batches` or `resilience` on any source node.
+**`init`** is what a node shows until its first value. A node may be without one when it awaits its value, when its body may end without emitting it, and always when it is derived. Where the value is surely there as the node is made, `node!(1)` or `node!({ emit { node: 1 } })`, nothing could show it, and `init` is a compile error (4.6).
+
+**`key`** keeps a node that a body makes. Without one, each run of the body makes the node anew. With one, a run that gives the same key at the same place finds the node of the run before, with the value, the readers and the handles it has.
+
+```rust
+let editor = node!(|user, name| {
+    let id: u32 = *user.get();
+    // The table is kept through every run, and so is the `size` a reader has set.
+    let table = node!(title: name.get().clone(), size: 20, { key: "table" });
+    // Only the draft is kept, for as long as the user is the same. `title` is made anew.
+    let form = node!(title: name.get().clone(), draft: String::new() { key: id });
+    // The list is kept, and its `page` starts over with each user.
+    let list = node!(rows: 20, page: 1 { key: id }, { key: "list" });
+});
+```
+
+- *A value* is evaluated in every run, and compared with the one the body gave last. The same value leaves the node alone, so what `set` wrote from outside stays. Another value is a write. With `no_equals`, or a type that cannot be compared, every run writes.
+- *A derived body or an `async` block* runs again only if what it captured changed. A captured node counts as the same while it is the same node, whatever it holds: read what the block should follow in the body around it, `let id = *user.get();`, and let the block use `id`.
+- *A future* made in the body, `node!(fetch(*user.get()), { key: 0 })`, loads again when a value its expression reads changed.
+- *A field* follows its store's key. A key of its own decides for that field alone. In a store without a key it keeps that field while the rest is made anew. In a keyed store it makes that field start over while the rest is kept. Use it at your own risk: a field that outlives its store is easy to lose track of.
+- *Outputs* that a rerun block no longer emits keep the value they have. Nothing further of the replaced block lands, except what a node was already awaiting.
+- Two nodes made at the same place in one run need keys that differ. Outside a body there is nothing to find: the node is made as usual, with a debug event (12).
+
+`key` is evaluated once, before the value and before any capture is taken. In the closure form, `{ key: |row| row.id }`, each parameter is bound by reference to the variable of that name in scope and the body is evaluated at once, so it takes no `async` or `move` (4.6). The key's type must implement the private trait `NodeKey`, which every `Hash + Eq + Send + Sync + 'static` type does. A key is hashed together with its site and its type, so keys of different places, or of different types, never meet (4.7, 10.1).
+
+Each option appears once. These are compile errors (4.6): options outside braces; a group that is not last, or a second one; `=` in place of `:`; an unknown name; a repeated option; `equals` together with `no_equals`; a value given to `no_equals`, or none to another option; `init` where the value is there at once; and `batches` or `resilience` on a source node.
 
 Each option's constants live in a module of its name, at the crate root and in `lithia::options` beside `eq`: `batches` takes a `lithia::batches::Batches`, `resilience` a `lithia::resilience::Resilience` and `disposed` a `lithia::disposed::Disposed`. The types are opaque, so their constants are their only values, and each prints as its path, such as `resilience::NONE`. Inside an option, that option's constants resolve without an import and no other option's do, so `{ resilience: WHOLE }` does not compile; any other expression of the right type works too, such as `{ resilience: my_policy }` (Case BM).
 
-`key` is evaluated once, at creation, before the value and before any capture is taken. In the closure form, `{ key: |row| row.id }`, the parameters name the variables the key reads: each is bound by reference to the variable of that name in scope, and the body is evaluated at once, never stored or called later, so the closure is written without `async` or `move` (4.6). The key's type must implement the private trait `NodeKey`, which every `Hash + Eq + Send + Sync + 'static` type does. A key is hashed together with its site and its type, so keys of different sites, or of different types at one site, never meet. Outside a body there is nothing to reclaim: the node is created as usual, with a debug event (12).
+`node!` also takes a hidden `__layer` option, for crates built on lithia (7.6), which is not part of this API. The options an outer `node!` gives the `node!`s it writes for its fields, `__lithia_type`, `__lithia_name` and `__lithia_holds` (4.3), pass only where an expansion writes them: written in code or by a `macro_rules!`, each is refused as every name starting with `__lithia` is (4.6).
 
 ### 3.3 Nodes and views
 
