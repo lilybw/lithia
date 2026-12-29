@@ -723,15 +723,15 @@ A reader is a dependency (4.1), written as in Rust, `node!(|count.node.state()| 
 pub async fn flush();
 
 /// Raises the node's version and reruns it after any run in flight; its children rerun even on an equal value.
-/// `lithia::reflow(&doubled);` from the node's own body reruns only its children.
+/// `lithia::reflow(&doubled);` from the node's own body, or of an output, reruns only the children.
 pub fn reflow<N: Reflow>(node: &N);
 
 /// Like `reflow`, but returns `Err(DisposedError)` instead of panicking on a ghost.
 /// `assert_eq!(lithia::try_reflow(&disposed), Err(lithia::DisposedError));`
 pub fn try_reflow<N: Reflow>(node: &N) -> Result<(), DisposedError>;
 
-/// Frees the node and every descendant with no live parent outside the freed branch, regardless of handles.
-/// ⚠ Use-after-free hazard: remaining handles become ghosts. `lithia::dispose(&cache);`
+/// Stops the node, or the output, and its current run, regardless of handles; its children keep their values, and rerun
+/// only for a change made before. ⚠ Use-after-free hazard: remaining handles become ghosts. `lithia::dispose(&cache);`
 pub fn dispose<N: Dispose>(node: &N);
 
 /// Runs `f` once the current batch's propagation window has settled (7.1).
