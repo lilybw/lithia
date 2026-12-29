@@ -276,6 +276,7 @@ reaches, at the same depth, every state the unmerged row reached or its twin, an
 | `FailuresEndNoRun` | An action property: a step that fails a node through its parents leaves the run in flight as it was, neither superseded nor cancelled by it (9.2). |
 | `RecoversPrecisely` | An action property: a node whose parents fail it no longer reruns only for a change it reads since its last run started, a run they prevented, or a failure of its own. |
 | `RecoversWhileItRuns` | An action property: a run in flight that is asked to begin again as the parents recover shows them failed no more. |
+| `RecoveriesLetReflowsWait` | An action property: and is asked to only for a change it has yet to read, not for a reflow that waits for it (7.2). Not for the models with cuts, whose prevented rerun is owed too. |
 | `OwnFailureRetried` | An action property: nor is it left with a failure of its own from before they recovered. |
 | `WholeTogether` | A `batches: WHOLE` node's run, started below the bound, leaves no entry of it waiting. |
 | `CreatorFirst` | A created node's run never starts while its creator may still replace or keep it. |
@@ -331,6 +332,7 @@ too. `CutsNeedCycles` runs on those and on every model with a body that writes o
 | `MCResilience` | The same with a grandchild under `resilience: PARTIAL` on both, and values that never change, so a recovered child is restored without a run. | 43 989 |
 | `MCRecoverRunning` | A node that may panic and its child (`resilience: NONE`), both synchronous, under two writes and a third the second defers: a failure can reach the child as it runs, which goes on, so the child doesn't rerun once the node recovers to an equal value. | 134 880 |
 | `MCRecoverInFlight` | A node whose value changes and that may panic and its async child (`resilience: NONE`), under three writes, two of them once the first has settled: the parent can fail and recover while the child's run is suspended. | 227 780 |
+| `MCWaitingRecovers` | An async node and its parent (`resilience: NONE`), in one order of events: a reflow of the node, a write that may fail the parent, a second reflow, which waits for the run of the first, and a write by which the parent recovers. | 18 492 |
 | `MCRecoverOwn` | The same nodes, of which the child may panic too, under a reflow of it, a write, and another once that has settled: a child that failed by itself, and which its parent then fails as well, runs again as that recovers to an equal value. | 38 412 |
 | `MCRecoverPrevented` | The same nodes under a write, a reflow of the child and a write that waits for the reflow's window: the failure can prevent the reflow, in the child's decision or as its run would start, and the reflow is owed once the node recovers. | 16 827 |
 | `MCWhole` | A `batches: WHOLE` join of a source and an async node on it, under two writes: a propagation window that becomes ready while the other still waits is deferred, and the run takes both. | 580 831 |
@@ -730,6 +732,7 @@ rule:
 | A node whose last run its inputs still match recovers without another | `RecoversPrecisely` | `MCRecoverRunning` | 19 852, 15 s |
 | A reflow or a forced rerun a parent's failure prevents is owed | `ReflowRan` | `MCRecoverPrevented` | 14 495, 13 s |
 | So is one a start prevents | `ReflowRan` | `MCRecoverPrevented` | 16 466, 17 s |
+| A reflow of a node its parents fail waits for the run in flight, which goes on as they recover | `RecoveriesLetReflowsWait` | `MCWaitingRecovers` | 1 352, 13 s |
 
 That the failure's window is released with those the run has yet to release fails nothing when undone (`MCFlickerRunning`,
 47 873 states): settled at once, it tells the node's children of the failure sooner, and of what the run brings after
@@ -1311,10 +1314,15 @@ Consequences of these rules that no property forbids:
 
 A step is one lock section. A poll's emits are steps of their own, and an emit of the
 value there to an output that is `Ready` and awaits nothing, which the engine compares without the lock, is one step like
-the others. There are three simplifications. A reader compares what it reads with what it last
+the others. There are six simplifications. A reader compares what it reads with what it last
 read, where the engine compares stamps; a window is framed in the step that opens it; and a change reaches the node as
 it is made: `Scheduling.tla` checks stamps, framing, the window tree and writer sets, and `FirstPolls.tla` a change that
-arrives after a run took it in. Numbers no longer referred to are used again, so histories that differ in numbers alone
+arrives after a run took it in. The nodes that fail with their host-node follow it in the step that changes it, where the
+engine writes them one by one after it and looks again whether the host-node's failure is still the one they were given
+(`outputs_follow_the_host`), as a load that lands beside it shares no lock with it. A failure's window that joins first
+polls is stabilized at once, where the engine does so as the last of them ends. A poll's end is one step, where
+`after_poll` shows the state in one lock section, wakes those that await it, and delivers in another; `Scheduling.tla` has
+them apart. Numbers no longer referred to are used again, so histories that differ in numbers alone
 are one, and dropped loads go before any other step (`DeadGoFirst`), as they can do nothing more. One whose code is
 about to emit to another output goes on for as long as it likes, so that the models show that nothing it emits lands.
 
@@ -1531,6 +1539,9 @@ Undoing each rule (`tla_mutations.py`):
 | A run still in flight as the parents recover is not made again, though the one before it failed (E108) | `MCLoadsFailWithHost` | `RecoversPrecisely` |
 | A value of an earlier run's load ends no failure of the run after it (E109) | `MCLoadsOwnRuns` | `LatestStands` |
 | A run in flight goes on as the parents recover, and the node inherits their failure no more (E110) | `MCLoadsParents` | `InheritsWhileItFails` |
+| What a run's first poll hands over is first polled in the windows the run serves (E111) | `MCLoadsSupersede` | `SettlesWithTheChange` |
+| What a load's first poll hands over is first polled in that poll's windows (E112) | `MCLoadsNested` | `SettlesWithTheChange` |
+| What the code of a load emits to another output lands though the run's body has panicked since (E113) | `MCLoadsElsewhereFails` | `AtRest` |
 
 ## Running
 
@@ -1580,8 +1591,8 @@ the small models whole and every larger one as `MODEL/D`: searched to depth D wi
 states each time. Most of these searches reach 5 to 40 thousand states in under a minute.
 
 The tables' rules are kept as code in [`.github/scripts/tla_mutations.py`](../../.github/scripts/tla_mutations.py)
-(S1–S106 but S9, whose yield is gone, S56, which went into S42 with `MCPortsTold`, and S90, L1–L38 but L24 and L25,
-A1–A7 and E1–E110 but E76, E77, E85, E89, E90, E92 and E93, whose rules are gone: 134 of the 161 models have at least
+(S1–S107 but S9, whose yield is gone, S56, which went into S42 with `MCPortsTold`, and S90, L1–L38 but L24 and L25,
+A1–A7 and E1–E113 but E76, E77, E85, E89, E90, E92 and E93, whose rules are gone: 136 of the 162 models have at least
 one), which `extended.yml` runs against their own models; `tla_mutations.py --tier quick` runs each against the quick
 tier. On 2026-12-03 every one of the first 78 failed its own model by the property its row names, and the quick tier
 caught 70. Those include all it caught before the merged steps, and, through `Progress`, the four that failed only
