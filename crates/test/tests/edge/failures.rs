@@ -130,6 +130,45 @@ async fn a_node_that_never_ran_goes_from_failed_to_ready_as_its_parents_recover(
     assert_eq!((*page.get(), &*states.lock().unwrap()), (4, &vec![State::Ready]));
 }
 
+/// Nor does a propagation window that settles within that run's first poll show one: only the poll's end says which.
+#[lithia::test(tokio::test(flavor = "multi_thread", worker_threads = 2))]
+async fn a_node_that_never_ran_stays_failed_while_its_first_run_is_in_its_first_poll() {
+    let (x, other): (SourceHandle<u32>, SourceHandle<u32>) = (node!(1), node!(0));
+    x.load(failing());
+    until(|| *x.node.state().get() == State::Failed).await;
+    let tens: DerivedHandle<u32> = node!(|other| *other.get() / 10);
+    let polled: Arc<Notify> = Arc::default();
+    let (go_on, wait): (std::sync::mpsc::Sender<()>, std::sync::mpsc::Receiver<()>) = std::sync::mpsc::channel();
+    let wait: Arc<Mutex<std::sync::mpsc::Receiver<()>>> = Arc::new(Mutex::new(wait));
+    let page: DerivedHandle<u32> = node!(|x, tens| {
+        polled.notify_one();
+        // Ends too once a failing test drops its sender.
+        let _ = tokio::task::block_in_place(|| wait.lock().unwrap().recv());
+        *x.get() + *tens.get()
+    }, { resilience: NONE });
+    let state: lithia::StateReader = page.node.state();
+    let states: Arc<Mutex<Vec<State>>> = Arc::default();
+    let _reader: DerivedHandle<()> = node!(|state| states.lock().unwrap().push(*state.get()));
+    until(|| states.lock().unwrap().last() == Some(&State::Failed)).await;
+    lithia::flush().await;
+    states.lock().unwrap().clear();
+    x.set(3);
+    polled.notified().await;
+    // `tens` keeps its value, so `page` settles this window unchanged and releases its reader, mid-run.
+    let (settles, window_settled): (tokio::sync::oneshot::Sender<()>, tokio::sync::oneshot::Receiver<()>) =
+        tokio::sync::oneshot::channel();
+    other.set(5);
+    lithia::defer(move || {
+        let _ = settles.send(());
+    });
+    window_settled.await.expect("the window settles while the run goes on");
+    let shown_meanwhile: State = shown(&page);
+    go_on.send(()).unwrap();
+    until(|| states.lock().unwrap().last() == Some(&State::Ready)).await;
+    settled(&page).await;
+    assert_eq!((shown_meanwhile, *page.get(), &*states.lock().unwrap()), (State::Failed, 3, &vec![State::Ready]));
+}
+
 /// A body whose parent fails as it runs goes on to its end; its value is there to read at once, by readers that run on
 /// it, and counts once the parent recovers, unless that brings a new one.
 #[lithia::test]

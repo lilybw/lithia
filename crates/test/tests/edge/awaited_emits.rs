@@ -13,7 +13,7 @@ use std::rc::Rc;
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::task::{Context, Poll};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use lithia::testing::settled;
 use lithia::{DerivedHandle, Failure, Setter, SourceHandle, State, StateReader, node};
@@ -928,9 +928,12 @@ struct HeldInItsPoll {
 }
 
 impl HeldInItsPoll {
+    /// Gives up once a failed test won't let it go any more, or its runtime would wait for this thread for ever.
     fn hold(&self) {
+        let since: Instant = Instant::now();
         self.entered.store(true, Ordering::SeqCst);
         while !self.let_go.load(Ordering::SeqCst) {
+            assert!(since.elapsed() < Duration::from_secs(120), "never let go of");
             std::thread::yield_now();
         }
     }

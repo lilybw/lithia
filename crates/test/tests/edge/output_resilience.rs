@@ -298,6 +298,44 @@ async fn a_load_from_outside_goes_on_as_the_host_node_fails() {
     assert_eq!(*host.out.get(), 9);
 }
 
+/// Nor does a later run drop it that gives the node nothing, as it does with what a run before it handed over (spec §9.2).
+#[lithia::test]
+async fn a_load_from_outside_goes_on_through_a_run_that_gives_its_node_nothing() {
+    let gate: Arc<Notify> = Arc::new(Notify::new());
+    let n: SourceHandle<u32> = node!(1);
+    let let_through: Arc<Notify> = gate.clone();
+    let maker = node!(|n| {
+        let run: u32 = *n.get();
+        // Without parents, it runs again only as its maker makes it again.
+        let host = node!(
+            (out: u32) {
+                if run == 1 {
+                    emit { out: 1 };
+                }
+                run
+            },
+            { key: 0u8 },
+        );
+        if run == 1 {
+            host.out.load(once(let_through.clone(), 9));
+        }
+        Some(host.accessor())
+    });
+    let shown_as = || -> (u32, u32, State) {
+        let held = maker.get();
+        (*held)
+            .as_ref()
+            .map_or((0, 0, State::Pending), |host| (*host.node.get(), *host.out.get(), *host.out.node.state().get()))
+    };
+    until(|| shown_as() == (1, 1, State::Pending)).await;
+    n.set(2);
+    until(|| shown_as().0 == 2).await;
+    lithia::flush().await;
+    assert_eq!(shown_as(), (2, 1, State::Pending));
+    gate.notify_one();
+    until(|| shown_as() == (2, 9, State::Ready)).await;
+}
+
 /// A write that changes nothing drops what an output awaited and shows it settled, and no reader of its value reruns.
 #[lithia::test]
 async fn an_equal_write_of_an_output_drops_its_load_and_reruns_no_reader() {
