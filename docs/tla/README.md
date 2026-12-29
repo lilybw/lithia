@@ -1529,7 +1529,7 @@ Undoing each rule (`tla_mutations.py`):
 | A Pending that a failure hid shows once the first poll of the load awaited since has ended (E106) | `MCLoadsParents` | `FirstPollShows` |
 | A landing that ends a failure leaves the node Pending where a later write is to come (E107) | `MCLoadsOwnRuns` | `LatestStands` |
 | A run still in flight as the parents recover is not made again, though the one before it failed (E108) | `MCLoadsFailWithHost` | `RecoversPrecisely` |
-| A value of an earlier run's load ends no failure of the run after it (E109) | `MCLoadsOwnRuns` | `AtRest` |
+| A value of an earlier run's load ends no failure of the run after it (E109) | `MCLoadsOwnRuns` | `LatestStands` |
 | A run in flight goes on as the parents recover, and the node inherits their failure no more (E110) | `MCLoadsParents` | `InheritsWhileItFails` |
 
 ## Running

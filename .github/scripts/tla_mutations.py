@@ -1564,7 +1564,7 @@ MUTATIONS: list[SpecMutation] = [
         "E109", "A value of an earlier run's load ends no failure of the run after it", "OutputLoads.tla",
         'ELSE IF waitsOn THEN x.phase ELSE "ready"',
         r'ELSE IF waitsOn /\ x.phase # "failed" THEN x.phase ELSE "ready"',
-        "MCLoadsOwnRuns", "AtRest",
+        "MCLoadsOwnRuns", "LatestStands",
     ),
     SpecMutation(
         "E110", "A run in flight goes on as the parents recover, and the node inherits their failure no more", "OutputLoads.tla",
