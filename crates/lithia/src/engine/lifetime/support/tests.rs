@@ -1038,6 +1038,30 @@ fn a_crossing_counts_every_node_it_reaches_and_tells_which_of_them_it_let_fall()
 }
 
 #[test]
+fn a_crossing_up_marks_its_node_while_a_node_it_reaches_is_marked() {
+    let (node, child): (SourceHandle<u32>, SourceHandle<u32>) = (source(), source());
+    let (p, c): (NodeRef, NodeRef) = (node.node.erased(), child.node.erased());
+    let (before_p, before_c): (Counts, Counts) = (Counts::of(p.as_node()), Counts::of(c.as_node()));
+    p.scheduling().lock().subscribers.insert(
+        c.identity().id,
+        crate::access::sub_nodes::SubNode::NODE,
+        Arc::downgrade(&c),
+    );
+    // The child is up already: what it reaches may not be, unless it is scoped, which reaches nothing.
+    for (marks, scoped, marked) in [(0, false, 0), (INFLIGHT, false, INFLIGHT), (INFLIGHT, true, 0)] {
+        counted(p.as_node(), 0, 0, 0, false, 0);
+        counted(c.as_node(), 0, 1, 0, scoped, SUPPORTED | marks);
+        let mut reached: Vec<(NodeRef, bool)> = Vec::new();
+        assert!(apply(&p, &mut p.scheduling().lock(), true, false, &mut reached));
+        assert_eq!(flags_of(p.lifetime()) & INFLIGHT, marked, "marks {marks}, scoped {scoped}");
+    }
+    p.scheduling().lock().subscribers.clear();
+    counted(c.as_node(), 0, 0, 0, false, 0);
+    before_p.restore(p.as_node());
+    before_c.restore(c.as_node());
+}
+
+#[test]
 fn a_node_that_blocks_or_unblocks_alone_is_never_marked_for_what_it_reaches() {
     let (node, child): (SourceHandle<u32>, SourceHandle<u32>) = (source(), source());
     let (p, c): (NodeRef, NodeRef) = (node.node.erased(), child.node.erased());

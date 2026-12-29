@@ -218,7 +218,8 @@ pub(super) fn apply(
     let first: usize = reached.len();
     if live != was_live {
         if live {
-            node.lifetime().support_flags.fetch_or(SUPPORTED, Ordering::SeqCst);
+            // Marked at once, for the rises that meet it before what it reaches is counted.
+            node.lifetime().support_flags.fetch_or(SUPPORTED | INFLIGHT, Ordering::SeqCst);
         } else {
             node.lifetime().support_flags.fetch_and(!SUPPORTED, Ordering::SeqCst);
         }
@@ -270,15 +271,17 @@ pub(super) fn apply(
         }
     }
     if live && !was_live {
-        // A crossing up that leaves a node it reaches still down marks its node until that cascade is
-        // done, so a rise walks below it only then (spec §10.1).
+        // A crossing up that leaves a node it reaches still down, or finds it marked, leaves its node marked until that
+        // cascade is done, so a rise walks below it only then (spec §10.1).
         crate::engine::sync::fence(Ordering::SeqCst);
         let behind: bool = reached[first..].iter().any(|(after, _): &(NodeRef, bool)| {
-            !after.lifetime().scoped.load(Ordering::SeqCst) && flags_of(after.lifetime()) & SUPPORTED == 0
+            !after.lifetime().scoped.load(Ordering::SeqCst)
+                && flags_of(after.lifetime()) & (SUPPORTED | INFLIGHT) != SUPPORTED
         });
         if behind {
-            node.lifetime().support_flags.fetch_or(INFLIGHT, Ordering::SeqCst);
             crate::engine::lifetime::op::note_marked(Arc::downgrade(node));
+        } else {
+            node.lifetime().support_flags.fetch_and(!INFLIGHT, Ordering::SeqCst);
         }
     }
     true

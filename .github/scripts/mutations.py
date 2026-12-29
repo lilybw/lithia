@@ -426,9 +426,29 @@ MUTATIONS: list[Mutation] = [
     ),
     Mutation(
         "R5", "A crossing up that leaves a node behind marking nothing", "crates/lithia/src/engine/lifetime/support/counts.rs",
-        "            node.lifetime().support_flags.fetch_or(INFLIGHT, Ordering::SeqCst);\n",
-        "",
+        "        if behind {\n",
+        "        if behind && first == usize::MAX {\n",
         "loom", "an_absorbed_rise_finishes_the_cascade_below_it",
+    ),
+    Mutation(
+        "R7", "A crossing up onto a node whose own cascade is under way marking nothing",
+        "crates/lithia/src/engine/lifetime/support/counts.rs",
+        "                && flags_of(after.lifetime()) & (SUPPORTED | INFLIGHT) != SUPPORTED\n",
+        "                && flags_of(after.lifetime()) & SUPPORTED == 0\n",
+        "loom", "a_rise_onto_a_cascade_of_another_thread_finishes_it",
+    ),
+    Mutation(
+        "R8", "A crossing up that shows its node supported before it marks it",
+        "crates/lithia/src/engine/lifetime/support/counts.rs",
+        "            node.lifetime().support_flags.fetch_or(SUPPORTED | INFLIGHT, Ordering::SeqCst);\n",
+        "            node.lifetime().support_flags.fetch_or(SUPPORTED, Ordering::SeqCst);\n",
+        "loom", "a_rise_onto_a_cascade_of_another_thread_finishes_it",
+        more=(
+            (
+                "        if behind {\n",
+                "        if behind {\n            node.lifetime().support_flags.fetch_or(INFLIGHT, Ordering::SeqCst);\n",
+            ),
+        ),
     ),
     # Survives: only a lift through a node below, on a third thread, meets a mark whose cascade still
     # lags, and a rise's own walk crosses what lags below the marks it meets; the TLA+ model's L34 is
