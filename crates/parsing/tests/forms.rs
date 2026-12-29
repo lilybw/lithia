@@ -100,6 +100,34 @@ fn a_closure_depends_on_a_nodes_state_and_error_as_written() {
 }
 
 #[test]
+fn a_dependency_is_a_path_of_any_length_under_any_name() {
+    let input: NodeInput =
+        parsed("|a as b, b as a, form.pos.x, form.pos.y as y, form.pos.node.state() as s, form.pos.x.node.error()| 1");
+    let paths: Vec<String> =
+        input.paths.iter().map(|path: &DepPath| format!("{} {}", path.key(), path.binding())).collect();
+    assert_eq!(
+        paths,
+        ["a b", "b a", "form.pos.x form", "form.pos.y y", "form.pos.node.state() s", "form.pos.x.node.error() form"]
+    );
+    assert_eq!(input.plain_params, Some(Vec::new()));
+    let refused: [(&str, &str); 9] = [
+        ("|a, a as b| 1", "each once"),
+        ("|a.b, a.b as c| 1", "each once"),
+        ("|a, b as a| 1", "two dependencies are named `a`"),
+        ("|a as c, b as c| 1", "two dependencies are named `c`"),
+        ("|a.b as c, c.d| 1", "two dependencies are named `c`"),
+        ("|a as b: u32| 1", "only a plain name takes a type"),
+        ("|a: u32 as b| 1", "only a plain name takes a type"),
+        ("|a.b.node| 1", "a handle's `node` is the node itself"),
+        ("|a.node.state().b| 1", "each once"),
+    ];
+    for (input, expected) in refused {
+        let error: String = syn::parse_str::<NodeInput>(input).err().expect(input).to_string();
+        assert!(error.contains(expected), "`{input}`: {error}");
+    }
+}
+
+#[test]
 fn a_closure_binds_its_parameters_once_more_in_order() {
     let input: NodeInput = parsed("|count: u32, b.c as color, b.d| *count.get()");
     let Form::Derived(closure) = input.form().expect("a derived node") else { panic!("not a derived node") };
@@ -181,7 +209,7 @@ fn parsing_refuses_what_no_form_can_hold() {
     let cases: &[(&str, &str)] = &[
         ("|__lithia_deps| 0", "names starting with `__lithia` are node!'s own"),
         ("|count, count| 0", lithia_parsing::diagnostics::PARAM),
-        ("|a.b.c| 0", lithia_parsing::diagnostics::PARAM),
+        ("|a.b.c, a.b.c| 0", lithia_parsing::diagnostics::PARAM),
         ("(a, a) { }", "output `a` is named twice"),
         ("(a { init: 0, init: 1 }) { }", "`init` is not an output's option here"),
         ("x: 0, x: 1", "field `x` is named twice"),
@@ -401,8 +429,8 @@ fn visibilities_and_types_are_refused_where_none_is_taken() {
         ("|n, pub(crate) m| *n.get()", lithia_parsing::diagnostics::NO_VISIBILITY),
         ("0, { pub equals: f }", lithia_parsing::diagnostics::NO_VISIBILITY),
         ("(low { pub init: 0 }) { }", lithia_parsing::diagnostics::NO_VISIBILITY),
-        ("|b.c: u32| 0", "a dependency on an output takes no type"),
-        ("|b.c as d: u32| 0", "a dependency on an output takes no type"),
+        ("|b.c: u32| 0", lithia_parsing::diagnostics::TYPED_PATH),
+        ("|b.c as d: u32| 0", lithia_parsing::diagnostics::TYPED_PATH),
         ("|n| (x: 2) { }", "expected the output's type after `:`"),
         ("(w: 2, h: 3) { }", "a node of fields has no body of its own"),
         ("(w: u32 = 2) { }", "a node of fields has no body of its own"),

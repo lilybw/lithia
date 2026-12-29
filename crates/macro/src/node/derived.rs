@@ -30,17 +30,17 @@ use super::target::{SubGraphTarget, unit_tail};
 use super::{EmitTargets, LoweredEmits, lower_emits_expr, typed_future};
 use crate::captures::{CaptureClass, RewriteSelf};
 
-/// The handle a dependency path names, as the body would write it, and the span an error about it points at: `b.c`,
-/// or `b.node.state()` and `b.c.node.error()`, a reader (spec §3.4, §3.7 rule 7).
+/// The handle a dependency path names, as the body would write it, and the span an error about it points at: `b`,
+/// `b.c`, or `b.node.state()` and `b.c.node.error()`, a reader (spec §3.4, §3.7 rule 7).
 fn path_handle(path: &DepPath) -> (TokenStream, Span) {
     let base: &Ident = &path.base;
-    let node: TokenStream = match &path.field {
-        Some(field) => quote_spanned!(field.span()=> #base.#field),
-        None => quote!(#base),
-    };
+    let node: TokenStream = path
+        .fields
+        .iter()
+        .fold(quote!(#base), |node: TokenStream, field: &Ident| quote_spanned!(field.span()=> #node.#field));
     match &path.part {
         Some((_, method)) => (quote_spanned!(method.span()=> #node.node.#method()), method.span()),
-        None => (node, path.field.as_ref().map_or(base.span(), Ident::span)),
+        None => (node, path.fields.last().map_or(base.span(), Ident::span)),
     }
 }
 
@@ -55,7 +55,7 @@ struct Dependencies {
     tokens: TokenStream,
 }
 
-/// Reads a closure's dependencies: plain identifiers and outputs' paths, each once (spec §4.1, §3.7 rule 7).
+/// Reads a closure's dependencies: plain identifiers and sub-nodes' paths, each once (spec §4.1, §3.7 rule 7).
 fn dependencies(
     closure: &ExprClosure,
     paths: &[DepPath],
@@ -80,7 +80,7 @@ fn dependencies(
     if let Some(errors) = errors {
         return Err(errors);
     }
-    // A parameter that only binds outputs' paths is no dependency of its own; each path is one, and
+    // A parameter that only binds paths is no dependency of its own; each path is one, and
     // a name written plain as well is one too (spec §3.7 rule 7).
     let plain_params: HashSet<String> = match plain_params {
         Some(plain_params) => plain_params.iter().cloned().collect(),
@@ -103,14 +103,14 @@ fn dependencies(
         });
     }
     let count: usize = handles.len();
-    // A renamed output, state or error is a handle of its own, which a `move` body may take over (spec §3.4,
+    // A renamed node, state or error is a handle of its own, which a `move` body may take over (spec §3.4,
     // §3.7 rule 7). All are bound at once after the dependencies, so a new name may be any dependency's, `|b.c as b|`.
     let (names, values): (Vec<&Ident>, Vec<TokenStream>) = paths
         .iter()
         .filter_map(|path: &DepPath| -> Option<(&Ident, TokenStream)> {
             let rename: &Ident = path.rename.as_ref()?;
             let (handle, _): (TokenStream, Span) = path_handle(path);
-            // A state's or an error's reader is made anew; an output's handle is cloned.
+            // A state's or an error's reader is made anew; a node's handle is cloned.
             let value: TokenStream = match path.part {
                 Some(_) => quote_spanned!(rename.span()=> #handle),
                 None => quote_spanned!(rename.span()=> ::core::clone::Clone::clone(&#handle)),

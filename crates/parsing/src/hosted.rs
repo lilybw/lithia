@@ -4,6 +4,7 @@
 //! Host-node forms: outputs, dependencies on outputs, and nodes of fields
 //! ([spec §3.7](https://lilybw.com/lithia/spec/#37-outputs-and-fields)).
 
+use std::borrow::Cow;
 use std::collections::HashSet;
 
 use proc_macro2::{Group, Span, TokenStream};
@@ -34,8 +35,8 @@ pub enum DepPart {
     Error,
 }
 
-/// A dependency on an output, `|b.c|` or `|b.c as color|`, or on a node's state or error, as written in Rust:
-/// `|b.node.state()|`, `|b.c.node.error() as failure|` ([spec §3.4], [§3.7]).
+/// A dependency on a sub-node, `|b.c|`, however deep, on a node under another name, `|b as color|`, or on a node's
+/// state or error, `|b.node.state()|` and `|b.c.node.error() as failure|` ([spec §3.4], [§3.7]).
 ///
 /// [spec §3.4]: https://lilybw.com/lithia/spec/#34-state-and-error
 /// [§3.7]: https://lilybw.com/lithia/spec/#37-outputs-and-fields
@@ -43,8 +44,8 @@ pub enum DepPart {
 pub struct DepPath {
     /// The handle's name, `b`.
     pub base: Ident,
-    /// The output's name, `c`, if the path names one.
-    pub field: Option<Ident>,
+    /// The sub-nodes' names after it, `c`; none where the path names the handle's own node.
+    pub fields: Vec<Ident>,
     /// The state or the error it reads, with the method's name as written, if it reads one.
     pub part: Option<(DepPart, Ident)>,
     /// The name given with `as`, if any.
@@ -59,13 +60,13 @@ impl DepPath {
 
     /// The path as written, without its rename: `b.c`, `b.node.state()`.
     pub fn key(&self) -> String {
-        let field: String = self.field.as_ref().map(|field: &Ident| format!(".{field}")).unwrap_or_default();
+        let fields: String = self.fields.iter().map(|field: &Ident| format!(".{field}")).collect();
         let part: &str = match self.part {
             Some((DepPart::State, _)) => ".node.state()",
             Some((DepPart::Error, _)) => ".node.error()",
             None => "",
         };
-        format!("{}{field}{part}", self.base)
+        format!("{}{fields}{part}", self.base)
     }
 }
 
@@ -92,6 +93,25 @@ fn node_part(input: ParseStream<'_>) -> Option<(DepPart, Ident)> {
     let part: (DepPart, Ident) = parsed(&ahead).ok().flatten()?;
     input.advance_to(&ahead);
     Some(part)
+}
+
+/// What follows a dependency's handle: the sub-nodes' names, then the state or the error it reads of the last. An
+/// error's message where the path ends in `node` itself, or goes on after the state or the error.
+fn path_after(input: ParseStream<'_>) -> Result<(Vec<Ident>, Option<(DepPart, Ident)>), &'static str> {
+    let goes_on = |input: ParseStream<'_>| -> bool { input.peek(Token![.]) && !input.peek(Token![..]) };
+    let mut fields: Vec<Ident> = Vec::new();
+    while goes_on(input) {
+        if let Some(part) = node_part(input) {
+            return if goes_on(input) { Err(diagnostics::PARAM) } else { Ok((fields, Some(part))) };
+        }
+        let _dot: Option<Token![.]> = input.parse().ok();
+        let field: Ident = input.parse().map_err(|_: syn::Error| diagnostics::PARAM)?;
+        if field == "node" {
+            return Err(diagnostics::NODE_ITSELF);
+        }
+        fields.push(field);
+    }
+    Ok((fields, None))
 }
 
 /// One output: its visibility, name and type, and the options in braces after it.
@@ -305,7 +325,10 @@ pub(super) fn parse_derived(input: ParseStream<'_>, in_field: bool) -> syn::Resu
     let mut plain: Vec<(Ident, Option<Type>)> = Vec::new();
     let mut paths: Vec<DepPath> = Vec::new();
     let mut errors: Option<syn::Error> = None;
-    let mut names: HashSet<String> = HashSet::new();
+    // Each dependency is written once, and each name `as` gives is one no other dependency goes by in the body.
+    let mut written: HashSet<String> = HashSet::new();
+    let mut given: HashSet<String> = HashSet::new();
+    let mut handles: HashSet<String> = HashSet::new();
     while !input.peek(Token![|]) {
         if input.is_empty() {
             return Err(input.error("expected `|` after the dependencies"));
@@ -315,60 +338,57 @@ pub(super) fn parse_derived(input: ParseStream<'_>, in_field: bool) -> syn::Resu
         }
         let start: Span = input.span();
         let ahead: ParseBuffer<'_> = input.fork();
-        let mut message: &str = diagnostics::PARAM;
+        let mut message: Cow<'_, str> = Cow::Borrowed(diagnostics::PARAM);
         let parsed: Option<()> = (|| -> Option<()> {
             let input: &ParseBuffer<'_> = &ahead;
             if !input.peek(Ident) {
                 return None;
             }
             let base: Ident = input.parse().ok()?;
-            if input.peek(Token![.]) && !input.peek(Token![..]) {
-                let mut part: Option<(DepPart, Ident)> = node_part(input);
-                let mut field: Option<Ident> = None;
-                if part.is_none() {
-                    input.parse::<Token![.]>().ok()?;
-                    let named: Ident = input.parse().ok()?;
-                    part = node_part(input);
-                    if named == "node" && part.is_none() {
-                        message = diagnostics::NODE_ITSELF;
-                        return None;
-                    }
-                    field = Some(named);
-                }
-                if input.peek(Token![.]) {
-                    return None;
-                }
-                let rename: Option<Ident> = if input.peek(Token![as]) {
-                    input.parse::<Token![as]>().ok()?;
-                    Some(input.parse().ok()?)
-                } else {
-                    None
-                };
-                if input.peek(Token![:]) && !input.peek(Token![::]) {
-                    message = diagnostics::TYPED_PATH;
-                    return None;
-                }
-                let path: DepPath = DepPath { base, field, part, rename };
-                if !names.insert(path.key())
-                    || path.rename.as_ref().is_some_and(|r: &Ident| !names.insert(r.to_string()))
-                {
-                    return None;
-                }
-                paths.push(path);
+            let (fields, part): (Vec<Ident>, Option<(DepPart, Ident)>) =
+                path_after(input).map_err(|error: &'static str| message = Cow::Borrowed(error)).ok()?;
+            let rename: Option<Ident> = match input.parse::<Option<Token![as]>>().ok()? {
+                Some(_) => Some(input.parse().ok()?),
+                None => None,
+            };
+            let typed: bool = input.peek(Token![:]) && !input.peek(Token![::]);
+            let plainly: bool = fields.is_empty() && part.is_none() && rename.is_none();
+            if typed && !plainly {
+                message = Cow::Borrowed(diagnostics::TYPED_PATH);
+                return None;
+            }
+            let path: DepPath = DepPath { base, fields, part, rename };
+            if !written.insert(path.key()) {
+                return None;
+            }
+            let binding: String = path.binding().to_string();
+            let bound_twice: bool = given.contains(&binding) || (path.rename.is_some() && handles.contains(&binding));
+            if bound_twice {
+                message = Cow::Owned(diagnostics::bound_twice(&binding));
+                return None;
+            }
+            if path.rename.is_some() {
+                given.insert(binding)
             } else {
-                let ty: Option<Type> = if input.peek(Token![:]) && !input.peek(Token![::]) {
-                    input.parse::<Token![:]>().ok()?;
-                    Some(input.parse().ok()?)
-                } else {
-                    None
+                handles.insert(binding)
+            };
+            if plainly {
+                let ty: Option<Type> = match typed {
+                    true => {
+                        input.parse::<Token![:]>().ok()?;
+                        Some(input.parse().ok()?)
+                    }
+                    false => None,
                 };
-                if !names.insert(base.to_string()) {
-                    return None;
+                if input.peek(Token![as]) {
+                    message = Cow::Borrowed(diagnostics::TYPED_PATH);
                 }
-                plain.push((base, ty));
+                plain.push((path.base, ty));
+            } else {
+                paths.push(path);
             }
             if input.peek(syn::token::Brace) {
-                message = diagnostics::DEPENDENCY_OPTIONS;
+                message = Cow::Borrowed(diagnostics::DEPENDENCY_OPTIONS);
             }
             (input.peek(Token![,]) || input.peek(Token![|])).then_some(())
         })();

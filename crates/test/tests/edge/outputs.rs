@@ -781,3 +781,37 @@ async fn every_form_with_an_empty_output_list_is_the_node_without_one() {
     lithia::testing::settled(&n).await;
     assert_eq!((*n.node.get(), *twice.node.get(), *later.node.get(), *awaited.node.get()), (2, 4, 6, 8));
 }
+
+/// A dependency on a sub-node may lie any depth down, and any may go by another name in the body, its state and its
+/// error too; each is an edge to that node alone (spec §3.7 rule 7).
+#[lithia::test]
+async fn a_dependency_lies_any_depth_down_and_goes_by_the_name_it_is_given() {
+    let form = node!(pos: node!(x: 1u32, y: 2u32), count: 0u32);
+    let count: SourceHandle<u32> = node!(10);
+    let runs: Arc<AtomicU32> = Arc::default();
+    let sum: DerivedHandle<u32> = node!(|form.pos.x, form.pos.y as y, count as base| {
+        runs.fetch_add(1, Ordering::SeqCst);
+        form.pos.x.get() + y.get() + base.get()
+    });
+    let state: DerivedHandle<(bool, bool)> = node!(|form.pos.x.node.state() as state, sum.node.error() as error| (state.get() == State::Ready, error.get().is_none()));
+    lithia::flush().await;
+    assert_eq!((*sum.get(), *state.get()), (13, (true, true)));
+    form.count.set(5);
+    lithia::testing::settled(&form).await;
+    assert_eq!(runs.load(Ordering::SeqCst), 1, "a field it doesn't name reruns nothing");
+    form.pos.x.set(3);
+    form.pos.y.set(4);
+    count.set(20);
+    lithia::testing::settled(&form).await;
+    lithia::testing::settled(&count).await;
+    assert_eq!(*sum.get(), 27);
+}
+
+/// Two nodes may swap names, as the names are given to all dependencies at once.
+#[lithia::test]
+async fn dependencies_may_swap_their_names() {
+    let (a, b): (SourceHandle<u32>, SourceHandle<u32>) = (node!(1), node!(10));
+    let difference: DerivedHandle<u32> = node!(|a as b, b as a| a.get() - b.get());
+    lithia::flush().await;
+    assert_eq!(*difference.get(), 9);
+}

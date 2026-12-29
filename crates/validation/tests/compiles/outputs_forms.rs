@@ -34,6 +34,11 @@ async fn main() {
     let renamed: DerivedHandle<u32> = node!(|split.high as tens| *tens.get());
     let moved: DerivedHandle<u32> = node!(move |split.high as tens| *tens.get() * 2);
     let written: SourceHandle<u32> = source.a.clone();
+    let named: DerivedHandle<u32> = node!(move |n as count| *count.get());
+    let typed: DerivedHandle<u32> = node!(|n: SourceHandle<u32>| *n.get());
+    let form = node!(pos: node!(x: 1u32, y: 2u32), title: "form");
+    let deep: DerivedHandle<u32> = node!(|form.pos.x, form.pos.y as y| form.pos.x.get() + y.get());
+    let _ = (named, typed, deep, started.tens.clone());
     written.set(3);
     let _ = (single.doubled.clone(), point, later.x.clone(), fields.area.clone(), low, renamed, moved);
 }
