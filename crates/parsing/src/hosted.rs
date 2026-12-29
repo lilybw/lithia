@@ -95,14 +95,26 @@ fn node_part(input: ParseStream<'_>) -> Option<(DepPart, Ident)> {
     Some(part)
 }
 
-/// What follows a dependency's handle: the sub-nodes' names, then the state or the error it reads of the last. An
-/// error's message where the path ends in `node` itself, or goes on after the state or the error.
-fn path_after(input: ParseStream<'_>) -> Result<(Vec<Ident>, Option<(DepPart, Ident)>), &'static str> {
+/// What follows a dependency's handle: the sub-nodes' names, then the state or the error it reads of the last.
+struct PathAfterHandle {
+    /// The sub-nodes' names, as `DepPath::fields` has them.
+    fields: Vec<Ident>,
+    /// The state or the error, as `DepPath::part` has it.
+    part: Option<(DepPart, Ident)>,
+}
+
+/// Reads a path from after its handle; an error's message where it ends in `node` itself, or goes on after the state
+/// or the error.
+fn path_after(input: ParseStream<'_>) -> Result<PathAfterHandle, &'static str> {
     let goes_on = |input: ParseStream<'_>| -> bool { input.peek(Token![.]) && !input.peek(Token![..]) };
     let mut fields: Vec<Ident> = Vec::new();
     while goes_on(input) {
         if let Some(part) = node_part(input) {
-            return if goes_on(input) { Err(diagnostics::PARAM) } else { Ok((fields, Some(part))) };
+            return if goes_on(input) {
+                Err(diagnostics::PARAM)
+            } else {
+                Ok(PathAfterHandle { fields, part: Some(part) })
+            };
         }
         let _dot: Option<Token![.]> = input.parse().ok();
         let field: Ident = input.parse().map_err(|_: syn::Error| diagnostics::PARAM)?;
@@ -111,7 +123,7 @@ fn path_after(input: ParseStream<'_>) -> Result<(Vec<Ident>, Option<(DepPart, Id
         }
         fields.push(field);
     }
-    Ok((fields, None))
+    Ok(PathAfterHandle { fields, part: None })
 }
 
 /// One output: its visibility, name and type, and the options in braces after it.
@@ -339,7 +351,7 @@ pub(super) fn parse_derived(input: ParseStream<'_>, in_field: bool) -> syn::Resu
                 return None;
             }
             let base: Ident = input.parse().ok()?;
-            let (fields, part): (Vec<Ident>, Option<(DepPart, Ident)>) =
+            let PathAfterHandle { fields, part }: PathAfterHandle =
                 path_after(input).map_err(|error: &'static str| message = Cow::Borrowed(error)).ok()?;
             let rename: Option<Ident> = match input.parse::<Option<Token![as]>>().ok()? {
                 Some(_) => Some(input.parse().ok()?),
@@ -586,10 +598,10 @@ pub(super) fn parse_outputs(content: ParseStream<'_>, in_source: bool) -> syn::R
         }
         let ty: Option<Type> = output_type(content)?;
         let mut spec: OutputSpec = OutputSpec::named(vis, name, ty);
-        if content.peek(syn::token::Brace) {
-            if let Err(error) = spec.parse_options(content) {
-                combine(&mut errors, error);
-            }
+        if content.peek(syn::token::Brace)
+            && let Err(error) = spec.parse_options(content)
+        {
+            combine(&mut errors, error);
         }
         outputs.push(spec);
         if content.is_empty() {

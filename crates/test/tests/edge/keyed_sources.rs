@@ -297,7 +297,7 @@ async fn what_a_block_does_beside_an_emit_starts_no_load_again() {
         let store = node!(
             (local, held) {
                 attempts.update(|attempts: &u32| attempts + 1);
-                let id: u32 = *x.get() / 2 + (*y.get()).min(0);
+                let id: u32 = (*x.get() + *y.get() / 4) / 2;
                 emit { local: load(loads.clone(), id) };
                 emit { held: load(loads.clone(), *x.get()) };
             },
