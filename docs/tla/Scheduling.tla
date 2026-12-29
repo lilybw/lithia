@@ -151,7 +151,7 @@ InitLoc(p) == [n |-> IF p[1] \in {"T", "D", "C"} THEN p[2] ELSE 0, todo |-> IF p
 
 VARIABLES
     clock, version, ranAt, relAt, readAt,
-    ent, run, inh, queued, wdef, failed, byPar, stopped, gated, spawned, suppIn,
+    ent, run, inh, queued, wdef, failed, byPar, prevented, gated, spawned, suppIn,
     epOn, epPar, own, sub, settled, wlog, hooks, scope, nextE,
     undelivered,
     pc, fr, plan, rl, sp, hk, cl, cd, sd, ev, rs, loc,
@@ -166,7 +166,7 @@ VARIABLES
 \* <<node, stamp, sub-nodes>>, a history for the checks). Both stay empty without SubNodes.
 stampV == <<sver, schg>>
 timeV == <<clock, version, ranAt, relAt, readAt, stampV>>
-shownX == <<wdef, failed, byPar, stopped, gated, stabilized>>
+shownX == <<wdef, failed, byPar, prevented, gated, stabilized>>
 nodeX == <<shownX, passing>>
 nodeV == <<ent, run, inh, queued, nodeX>>
 epV == <<epOn, epPar, own, sub, settled, wlog, hooks, scope, nextE>>
@@ -207,8 +207,8 @@ SubNodeReaders == {x[1] : x \in Reads} \cup {c \in Node : Parents[c] \cap Stabil
 RECURSIVE MaxOf(_)
 MaxOf(S) == IF S = {} THEN 0 ELSE LET x == CHOOSE y \in S : TRUE IN Max(x, MaxOf(S \ {x}))
 Newest(q, ps) == MaxOf({sver[<<q, x>>] : x \in ps})
-\* ran_at as the engine reads it: none, 0 here, once a parent's failure stops a run or prevents an owed one.
-RanAt(n) == IF stopped[n] THEN 0 ELSE ranAt[n]
+\* ran_at as the engine reads it: none, 0 here, once a parent's failure has prevented a run that was owed.
+RanAt(n) == IF prevented[n] THEN 0 ELSE ranAt[n]
 Seen(c, q, ca, si) ==
     IF Filtered(c, q) /\ ca > 0
     THEN LET nw == Newest(q, EffReads(c, q))
@@ -250,18 +250,21 @@ StabilizeAt(TT, t) ==
     /\ schg' = schg \cup StabilizedAt(TT, t)
 \* A run of a node reading sub-nodes starts for a change of one it reads since its last run started, or
 \* for a reason other than a parent's change: its first run, a reflow, a disposal's or a cut's rerun,
-\* a reclaim with new captures, or a run a parent's failure stopped.
+\* a reclaim with new captures, a run a parent's failure prevented, or a failure of its own under one of its parents'.
 Justified(n) == \/ \E q \in Parents[n] : SeenVer(n, q) > ranAt[n]
-                \/ stopped[n]
+                \/ prevented[n] \/ (byPar[n] /\ failed[n])
                 \/ n \in Creations /\ n \notin started
                 \/ reflowAt[n] > ranAt[n] \/ dueAt[n] > ranAt[n] \/ n \in refreshDue \/ ~NoBodyWrites
 \* Outputs (spec 3.7) are sub-nodes. An output is emitted once an item or a write has changed it, unless
 \* its node was made with it emitted; an emit equal to its value changes nothing (rule 3) and is not told
 \* apart from none.
 Emitted(n, x) == <<n, x>> \notin Unemitted \/ \E y \in schg : y[1] = n /\ x \in y[3]
+\* A node shows Failed for a failure of its own (`failed`), which its next run clears, and for one it has through its
+\* parents (`byPar`), as long as they fail it (spec 9.2).
+ShowsFailed(n) == failed[n] \/ byPar[n]
 \* An output's state (3.7 rule 5, 5.3): its node's, by the phase bits' order, and pending while not
 \* emitted. A node's own pending phase is left out: no step reads it.
-OutState(n, x) == IF n \in ghost THEN "ghost" ELSE IF failed[n] THEN "failed"
+OutState(n, x) == IF n \in ghost THEN "ghost" ELSE IF ShowsFailed(n) THEN "failed"
                    ELSE IF ~Emitted(n, x) THEN "pending" ELSE "ready"
 \* Items of n's parents published since n's run started (with Items), each changing two or more sub-nodes
 \* n reads: a body reads its parents while it runs, one sub-node at a time, so it may have read part of one.
@@ -288,7 +291,7 @@ Solo(s) == \A c \in Desc(s) : Root(c) = s
 (* Node and work records, so Decide and Settle can be composed in one step. *)
 
 NS(n) == [ent |-> ent[n], run |-> run[n], inh |-> inh[n], q |-> queued[n], wd |-> wdef[n],
-          fd |-> failed[n], bp |-> byPar[n], st |-> stopped[n], gt |-> gated[n], sk |-> stabilized[n],
+          fd |-> failed[n], bp |-> byPar[n], pv |-> prevented[n], gt |-> gated[n], sk |-> stabilized[n],
           ps |-> n \in passing, su |-> suppIn[n]]
 WK(p) == [rl |-> rl[p], sp |-> sp[p], hk |-> hk[p], cl |-> cl[p], rs |-> rs[p]]
 SetNS(n, s) ==
@@ -296,7 +299,7 @@ SetNS(n, s) ==
     /\ inh' = [inh EXCEPT ![n] = s.inh] /\ queued' = [queued EXCEPT ![n] = s.q]
     /\ wdef' = [wdef EXCEPT ![n] = s.wd] /\ failed' = [failed EXCEPT ![n] = s.fd]
     /\ byPar' = [byPar EXCEPT ![n] = s.bp] /\ gated' = [gated EXCEPT ![n] = s.gt]
-    /\ stopped' = [stopped EXCEPT ![n] = s.st]
+    /\ prevented' = [prevented EXCEPT ![n] = s.pv]
     /\ stabilized' = [stabilized EXCEPT ![n] = s.sk] /\ suppIn' = [suppIn EXCEPT ![n] = s.su]
     /\ passing' = IF s.ps THEN passing \cup {n} ELSE passing \ {n}
 SetWK(p, w) ==
@@ -336,12 +339,13 @@ WholeDue(n, s) == /\ n \in Whole /\ ~s.run.on /\ ~s.q /\ ~WholeWait(n, s)
 \* failure's (README, flicker suppression).
 KindOf(n, fd) == IF n \in ghost THEN IF n \in GhostFails THEN "ghost" ELSE "ready"
                  ELSE IF fd THEN "failed" ELSE "ready"
-StateOf(n) == KindOf(n, failed[n])
+StateOf(n) == KindOf(n, ShowsFailed(n))
 \* AnyNode::stabilize, at a release site or a run's poll or end: the kind n's phase decides, read now, is
 \* stabilized; fd is whether n is failed then, sk what was stabilized before. ps: a run's Pending passes, from its
 \* start until a poll leaves it suspended, an item, its end or a failure, its successor's where it was superseded:
 \* the node then stabilizes nothing (spec 7.6).
 StabilizeSk(n, fd, ps, sk) == IF FlickerSuppression /\ (~ps \/ fd \/ n \in ghost) THEN KindOf(n, fd) ELSE sk
+Shows(s) == s.fd \/ s.bp
 StabilizedNow(n, fd, ps) == [stabilized EXCEPT ![n] = StabilizeSk(n, fd, ps, @)]
 
 \* settle (protocol/propagate.rs): close the entry, wake the nodes it gated, queue a whole node's run
@@ -360,7 +364,7 @@ Settle(n, e, s, w) ==
         w0 == [w EXCEPT !.rs = @ \cup s.gt, !.sp = IF due THEN @ \cup {n} ELSE @]
         w1 == IF RunOwes(s, e) \/ InhOwes(s, e) THEN w0
               ELSE [w0 EXCEPT !.rl = @ \cup RelToC(n, e, en.ca, en.wr, en.fm)]
-        s3 == IF RunOwes(s, e) \/ InhOwes(s, e) THEN s2 ELSE [s2 EXCEPT !.sk = StabilizeSk(n, s.fd, s.ps, @)]
+        s3 == IF RunOwes(s, e) \/ InhOwes(s, e) THEN s2 ELSE [s2 EXCEPT !.sk = StabilizeSk(n, Shows(s), s.ps, @)]
     IN <<s3, [w1 EXCEPT !.cl[e] = @ + 1]>>
 
 \* entry_carry (protocol/propagate.rs): what a run taking or joined by an entry releases it with: its
@@ -391,7 +395,7 @@ Unreleased(s) ==
 
 \* parent_failures (protocol/propagate.rs): a ghost parent counts as failed under disposed: FAIL; with
 \* ReadsStabilized, as the engine does, a parent counts as its stabilized state says (VisibleState::state).
-FailedLive(q) == IF q \in ghost THEN q \in GhostFails ELSE failed[q]
+FailedLive(q) == IF q \in ghost THEN q \in GhostFails ELSE ShowsFailed(q)
 FailedSeen(q) == IF ReadsStabilized THEN stabilized[q] # "ready" ELSE FailedLive(q)
 \* A child sees its parent's failure through whatever sub-nodes it reads, emitted or not (3.7 rule 5).
 FailedFor(c, q) == FailedSeen(q)
@@ -419,14 +423,11 @@ SettleWaited(n, es, s, w) ==
     IF es = <<>> THEN <<s, w>>
     ELSE LET r == IF s.ent[Head(es)].rn /\ Waits(n, s.ent[Head(es)], s.run) THEN SettleWaiting(n, Head(es), s, w) ELSE <<s, w>>
          IN SettleWaited(n, Tail(es), r[1], r[2])
-\* A node its own panic, or a shutdown, has failed: its value is not of its inputs (spec 9.2).
-OwnFailure(s) == s.fd /\ ~s.bp
-Supersede(r) == IF r.on /\ ~r.restart THEN [r EXCEPT !.restart = TRUE, !.cx = TRUE] ELSE r
-
 \* decide (protocol/propagate.rs): a ready entry is cut, fails its node through its parents, settles
-\* unchanged, starts a run or supersedes one. A node its parents no longer fail is forced to rerun if it has
-\* no last run or a parent changed since that run started, and otherwise restored; a failure that stops its run,
-\* prevents a reflow or a forced rerun, or finds it failed by itself, leaves it none (`stopped`). An unchanged entry that carries a
+\* unchanged, starts a run or supersedes one. A failure through the parents ends no run: the one in flight goes on, and
+\* releases the failure's window with its own if it has yet to release. A node its parents no longer fail is forced to
+\* rerun if a parent changed since its last run started, that run failed, or the failure prevented one the stamps don't
+\* ask for, a reflow or a forced rerun (`prevented`); it otherwise shows what it does by itself. An unchanged entry that carries a
 \* change absorbed by a run started after it joins that run, or the handover it left; once the run has
 \* released, the entry settles with the node's version, so its children test the change. A whole node defers its run
 \* while another entry of it waits, up to the bound. A node whose creation is not delivered yet decides
@@ -438,10 +439,10 @@ Decide(n, e, s, w) ==
     ELSE IF en.cut
     THEN Settle(n, e, s, [w EXCEPT !.hk = @ \cup {[n |-> n, e |-> e, wr |-> en.wr, ow |-> ~Resilient /\ Outlasts(en)]}])
     ELSE IF GivesWay(n)
-    THEN Settle(n, e, [s EXCEPT !.fd = TRUE, !.ps = FALSE, !.bp = TRUE, !.st = @ \/ s.run.on \/ Outlasts(en) \/ OwnFailure(s),
-                                !.su = {}, !.run = Supersede(@)], w)
-    ELSE LET force == s.bp /\ (s.st \/ \E q \in Parents[n] : SeenVer(n, q) > ranAt[n])
-             s0 == IF s.bp /\ ~force THEN [s EXCEPT !.fd = FALSE, !.bp = FALSE] ELSE s
+    THEN LET sf == [s EXCEPT !.bp = TRUE, !.pv = @ \/ Outlasts(en), !.su = {}]
+         IN IF Unreleased(sf) THEN Join(n, e, sf, w) ELSE Settle(n, e, sf, w)
+    ELSE LET force == s.bp /\ (s.pv \/ (s.fd /\ ~s.run.on) \/ \E q \in Parents[n] : SeenVer(n, q) > ranAt[n])
+             s0 == IF s.bp /\ ~force THEN [s EXCEPT !.bp = FALSE] ELSE s
              en0 == [en EXCEPT !.fo = @ \/ force, !.co = @ /\ ~force]
              sx == [s0 EXCEPT !.ent[e] = en0]
          IN IF ~(en0.fo \/ en0.rf \/ en0.nw > ranAt[n])
@@ -494,7 +495,7 @@ Retire(n, s, w) ==
         w1 == CloseServed(n, s1.inh, r1[2])
         w2 == IF s1.run.on THEN CloseServed(n, s1.run.sv, w1) ELSE w1
     IN <<[s1 EXCEPT !.inh = EmptyF, !.q = FALSE, !.gt = {}, !.run = NoRun, !.ps = FALSE,
-                    !.sk = StabilizeSk(n, s1.fd, FALSE, @)],
+                    !.sk = StabilizeSk(n, Shows(s1), FALSE, @)],
          [w2 EXCEPT !.rs = @ \cup s1.gt]>>
 
 \* SchedulingState::decides (graph/scheduling): the creator may still replace or keep what it created, or a keyed
@@ -1141,7 +1142,7 @@ T_Start(p) ==
                   /\ failed' = [failed EXCEPT ![n] = FALSE]
                   /\ passing' = IF FlickerSuppression THEN passing \cup {n} ELSE passing
                   /\ byPar' = [byPar EXCEPT ![n] = FALSE]
-                  /\ stopped' = [stopped EXCEPT ![n] = FALSE]
+                  /\ prevented' = [prevented EXCEPT ![n] = FALSE]
                   /\ wdef' = [wdef EXCEPT ![n] = 0]
                   /\ glitch' = (glitch \/ \E e \in take : GlitchAt(n, e))
                   /\ broken' = broken
@@ -1163,18 +1164,17 @@ T_Start(p) ==
              ELSE IF try
              THEN /\ ent' = [ent EXCEPT ![n] = [e \in DOMAIN s.ent \ take |-> s.ent[e]]]
                   /\ inh' = [inh EXCEPT ![n] = EmptyF]
-                  /\ failed' = IF fails THEN [failed EXCEPT ![n] = TRUE] ELSE failed
+                  /\ UNCHANGED <<failed, passing>>
                   /\ byPar' = IF fails THEN [byPar EXCEPT ![n] = TRUE] ELSE byPar
-                  /\ stopped' = IF fails /\ (OwnFailure(s) \/ s.inh # EmptyF \/ \E e \in take : Outlasts(s.ent[e]))
-                                  THEN [stopped EXCEPT ![n] = TRUE] ELSE stopped
+                  /\ prevented' = IF fails /\ (s.inh # EmptyF \/ \E e \in take : Outlasts(s.ent[e]))
+                                    THEN [prevented EXCEPT ![n] = TRUE] ELSE prevented
                   /\ LET w == CloseServed(n, served, WK(p)) IN rl' = [rl EXCEPT ![p] = w.rl] /\ cl' = [cl EXCEPT ![p] = w.cl]
-                  /\ passing' = IF fails THEN passing \ {n} ELSE passing
-                  /\ stabilized' = StabilizedNow(n, fails \/ failed[n], n \in passing')
+                  /\ stabilized' = StabilizedNow(n, fails \/ ShowsFailed(n), n \in passing)
                   /\ pc' = [pc EXCEPT ![p] = "t_fdrain"]
                   /\ suppIn' = IF fails THEN [suppIn EXCEPT ![n] = {}] ELSE suppIn
                   /\ UNCHANGED <<run, ranAt, wdef, glitch, uw, broken, started, undecided, refreshDue, spent, loc>>
              ELSE /\ pc' = [pc EXCEPT ![p] = IF wake THEN "t_fdrain" ELSE "idle"]
-                  /\ UNCHANGED <<ent, inh, run, suppIn, ranAt, failed, byPar, stopped, wdef, glitch, uw, broken, rl, cl, loc, stabilized, passing>>
+                  /\ UNCHANGED <<ent, inh, run, suppIn, ranAt, failed, byPar, prevented, wdef, glitch, uw, broken, rl, cl, loc, stabilized, passing>>
                   /\ UNCHANGED <<started, undecided, refreshDue, spent>>
     /\ UNCHANGED <<clock, version, relAt, readAt, stampV, epV, fr, plan, sp, hk, cd, sd, ev, spawned, undelivered, hookFree, anomaly, uw>>
     /\ UNCHANGED <<ghost, retired, reflowAt, dueAt, made, unseeded, linkAt, killed, down, shut, dwait>>
@@ -1289,7 +1289,7 @@ T_Fail(p) ==
        /\ loc' = [loc EXCEPT ![p].fl = cur /\ ~loc[p].first]
     /\ pc' = [pc EXCEPT ![p] = "t_snap"]
     /\ passing' = IF failed' = failed THEN passing ELSE passing \ {loc[p].n}
-    /\ UNCHANGED <<timeV, ent, run, inh, queued, wdef, byPar, stopped, gated, stabilized, epV, workV, miscV, lifeV, newV>>
+    /\ UNCHANGED <<timeV, ent, run, inh, queued, wdef, byPar, prevented, gated, stabilized, epV, workV, miscV, lifeV, newV>>
 
 \* With Landing, the item T_Poll landed takes its stamp (run/future.rs publish, graph/node.rs commit),
 \* after any link frames of the poll, which do not read it.
@@ -1335,7 +1335,7 @@ T_End(p) ==
           /\ relAt' = [relAt EXCEPT ![n] = ranAt[n]]
           /\ gated' = [gated EXCEPT ![n] = {}]
           /\ queued' = [queued EXCEPT ![n] = s.q \/ follow]
-          /\ stabilized' = StabilizedNow(n, s.fd, FALSE)
+          /\ stabilized' = StabilizedNow(n, Shows(s), FALSE)
           /\ passing' = passing \ {n}
           /\ loc' = [loc EXCEPT ![p].snap = {<<e, sv[e].wr>> : e \in DOMAIN sv},
                                 ![p].rel = {<<e, sv[e].wr>> : e \in {x \in DOMAIN sv : sv[x].rel}},
@@ -1347,7 +1347,7 @@ T_End(p) ==
                                      !.sp = IF follow /\ ~s.q THEN @ \cup {n} ELSE @]} :
                 /\ rl' = [rl EXCEPT ![p] = w.rl] /\ cl' = [cl EXCEPT ![p] = w.cl] /\ rs' = [rs EXCEPT ![p] = w.rs]
                 /\ EndDrain(p, "t_fdrain", w, scope, own, loc'[p])
-    /\ UNCHANGED <<clock, version, ranAt, readAt, stampV, inh, wdef, failed, byPar, stopped, epOn, epPar, own, sub, settled, nextE>>
+    /\ UNCHANGED <<clock, version, ranAt, readAt, stampV, inh, wdef, failed, byPar, prevented, epOn, epPar, own, sub, settled, nextE>>
     /\ UNCHANGED <<fr, plan, cd, sd, ev, suppIn, undelivered, hookFree, glitch, uw, lifeV, newV>>
 
 \* after_poll's snapshot of the run under its node's lock. A run disposal tore down has nothing to
@@ -1374,8 +1374,8 @@ T_Snap(p) ==
     \* superseded or stopped meanwhile: its successor decides (spec 7.3 item 4).
     /\ \E r \in {run[loc[p].n]} :
           passing' = IF r.on /\ ~r.restart /\ ~r.cx /\ loc[p].out = "susp" THEN passing \ {loc[p].n} ELSE passing
-    /\ stabilized' = StabilizedNow(loc[p].n, failed[loc[p].n], loc[p].n \in passing')
-    /\ UNCHANGED <<timeV, ent, inh, queued, wdef, failed, byPar, stopped, gated, epV, workV, spawned, suppIn, undelivered>>
+    /\ stabilized' = StabilizedNow(loc[p].n, ShowsFailed(loc[p].n), loc[p].n \in passing')
+    /\ UNCHANGED <<timeV, ent, inh, queued, wdef, failed, byPar, prevented, gated, epV, workV, spawned, suppIn, undelivered>>
     /\ UNCHANGED <<hookFree, glitch, uw, lifeV, newV>>
 
 \* deliver_into for the first poll: writes, reflows, creations and refreshes go to the served propagation windows,
@@ -1512,6 +1512,8 @@ T_Mark(p) ==
                               IF e \in toEnt
                               THEN [s.ent[e] EXCEPT !.ca = Max(@, sv2[e].ca), !.wr = @ \cup sv[e].wr, !.fm = @ \/ sv[e].fm]
                               ELSE s.ent[e]],
+                                \* What its parents have failed it with meanwhile left its window among the run's.
+                                !.sk = IF first THEN StabilizeSk(n, Shows(s), s.ps, @) ELSE @,
                                 !.run = [@ EXCEPT !.sv = sv2, !.replaced = @ /\ ~ends, !.restart = @ \/ (ends /\ waiting),
                                                   !.cx = @ \/ (ends /\ waiting),
                                                   !.late = IF ends THEN {x \in @ : ReflowOnly(x, n)} ELSE @]]
@@ -1582,10 +1584,10 @@ Fin(n, p, sh, late) ==
                     /\ queued' = [queued EXCEPT ![n] = s.q \/ follow]
                     /\ sp' = [sp EXCEPT ![p] = IF follow /\ ~s.q THEN @ \cup {n} ELSE @]
                     \* end_unsuperseded stabilizes; at a shutdown, the failure abandon records (T_Abandon).
-                    /\ stabilized' = StabilizedNow(n, s.fd \/ sh, FALSE)
+                    /\ stabilized' = StabilizedNow(n, Shows(s) \/ sh, FALSE)
                     /\ passing' = passing \ {n}
                     /\ UNCHANGED inh
-         /\ UNCHANGED <<wdef, failed, byPar, stopped>>
+         /\ UNCHANGED <<wdef, failed, byPar, prevented>>
 \* With WaitingSettles, the input that waited for n's run and is due as that ends with no successor.
 LateDue(n) == IF run[n].on /\ ~run[n].restart /\ n \notin ghost THEN SetToSeq(run[n].late) ELSE <<>>
 T_Fin(p) ==
@@ -1781,7 +1783,7 @@ Init ==
     /\ readAt = [n \in Node |-> 0]
     /\ ent = [n \in Node |-> EmptyF] /\ run = [n \in Node |-> NoRun] /\ inh = [n \in Node |-> EmptyF]
     /\ queued = [n \in Node |-> FALSE] /\ wdef = [n \in Node |-> 0] /\ failed = [n \in Node |-> FALSE]
-    /\ byPar = [n \in Node |-> FALSE] /\ stopped = [n \in Node |-> FALSE] /\ gated = [n \in Node |-> {}]
+    /\ byPar = [n \in Node |-> FALSE] /\ prevented = [n \in Node |-> FALSE] /\ gated = [n \in Node |-> {}]
     /\ spawned = [n \in Node |-> FALSE] /\ suppIn = [n \in Node |-> {}]
     /\ epOn = {} /\ epPar = [e \in PropagationWindow |-> 0] /\ own = Zero /\ sub = Zero
     /\ settled = [e \in PropagationWindow |-> FALSE] /\ wlog = [e \in PropagationWindow |-> {}] /\ hooks = [e \in PropagationWindow |-> {}]
@@ -1949,9 +1951,18 @@ GhostsRetired == \A n \in retired : ent[n] = EmptyF /\ inh[n] = EmptyF /\ ~run[n
 \* When the scope's count is zero, every survivor of a disposal has run since.
 SurvivorsRerun == scope = 0 => \A c \in Derived \cap Live : ~byPar[c] => dueAt[c] <= ranAt[c]
 
-\* When the scope's count is zero, a node whose run a parent's failure stopped or prevented, the stamps not asking
-\* for it again, has run since, or is still failed.
-StoppedRunsRerun == scope = 0 => \A c \in Derived \cap Live : ~byPar[c] => ~stopped[c]
+\* When the scope's count is zero, a node a run of which a parent's failure prevented, the stamps not asking for it
+\* again, has run since, or is still failed through its parents.
+PreventedRunsRerun == scope = 0 => \A c \in Derived \cap Live : ~byPar[c] => ~prevented[c]
+\* A step that fails a node through its parents ends no run: the one in flight is superseded and cancelled by it no
+\* more than before, and may still publish, release and suspend (spec 9.2).
+FailuresEndNoRun == [][\A n \in Node \ ghost' : byPar'[n] /\ ~byPar[n] /\ run[n].on =>
+                       run'[n].on /\ run'[n].restart = run[n].restart /\ run'[n].cx = run[n].cx]_vars
+\* A node its parents fail no longer reruns only for what its last run lacks: a change it reads since that run started, a
+\* run they prevented, or a failure of its own.
+RecoversPrecisely == [][\A n \in Derived : byPar[n] /\ ~byPar'[n] /\ ranAt'[n] # ranAt[n] => Justified(n)]_vars
+\* And it isn't left with that failure: a panic of its own beneath theirs is run again as they recover.
+OwnFailureRetried == [][\A n \in Derived \ ghost' : byPar[n] /\ ~byPar'[n] /\ failed[n] /\ ~run[n].on => ~failed'[n]]_vars
 
 \* A created node never starts a run before its creation is delivered.
 SeededFirst == "seed" \notin broken
@@ -2034,12 +2045,13 @@ Terminates == <>Quiet
 \* With FlickerSuppression, once no work is left, every node's stabilized state, which its readers and
 \* children see, is the state it holds: each change of it is followed by a stabilization before the node's
 \* work ends (spec 3.4, 7.6).
-\* No run's Pending is left passing then, which would hide it: every superseded run has a successor that decides.
-StabilizedAtRest == FlickerSuppression /\ Quiet => passing = {} /\ \A n \in Node : stabilized[n] = StateOf(n)
+\* No run's Pending is left passing then, which would hide it, but beneath a failure through the parents, which reruns
+\* the node as they recover: every superseded run has a successor that decides.
+StabilizedAtRest == FlickerSuppression /\ Quiet => passing \subseteq {n \in Node : byPar[n] /\ prevented[n]} /\ \A n \in Node : stabilized[n] = StateOf(n)
 \* No step changes what a node stabilized while a run's Pending passes, nor as it stops passing but for a failure or
 \* a run that nothing superseded, judged before the step: a superseded run's own steps show nothing (spec 7.3 item 4, 7.6).
 PassingShowsNothing == [][\A n \in Node \ ghost' : stabilized'[n] # stabilized[n] =>
-                          /\ n \notin passing'
+                          /\ n \in passing' => stabilized'[n] = "failed" /\ byPar'[n]
                           /\ n \in passing => \/ stabilized'[n] = "failed"
                                               \/ run[n].on /\ ~run[n].restart /\ ~run[n].cx]_vars
 \* With FlickerSuppression, a node fails through its parents only on failures they stabilized, as their

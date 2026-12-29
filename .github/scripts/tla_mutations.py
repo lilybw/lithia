@@ -25,7 +25,8 @@ none of those names (no S56: it duplicated S42), S60-S63 the outputs table, S64-
 table, S71 the self-reflow table, S72 the seed-hold table, S73 the stamped-apart table, S74-S81 the
 flicker-suppression table, L21-L22 the TrustStarts table, L23-L31 the counted-support table (no L24 or
 L25: the fall's help they undid is gone), L32-L35 the cascade mark's, L36-L38 the run tasks', S82-S86 the
-emitters table, S90-S92 the stopped-runs table and S93-S100 the waiting-input table.
+emitters table, S91-S92 the prevented-runs table (no S90: a parent's
+failure stops no run any more), S93-S100 the waiting-input table and S101-S105 the table of a parent's failure as a state.
 """
 
 from __future__ import annotations
@@ -308,8 +309,8 @@ MUTATIONS: list[SpecMutation] = [
     ),
     SpecMutation(
         "S40", "Recovery compares the stamps of the sub-nodes read", "Scheduling.tla",
-        r"force == s.bp /\ (s.st \/ \E q \in Parents[n] : SeenVer(n, q) > ranAt[n])",
-        r"force == s.bp /\ (s.st \/ \E q \in Parents[n] : version[q] > ranAt[n])",
+        r"\/ (s.fd /\ ~s.run.on) \/ \E q \in Parents[n] : SeenVer(n, q) > ranAt[n])",
+        r"\/ (s.fd /\ ~s.run.on) \/ \E q \in Parents[n] : version[q] > ranAt[n])",
         "MCSubNodesRecover", "SubNodesPrecise",
     ),
     SpecMutation(
@@ -441,7 +442,7 @@ MUTATIONS: list[SpecMutation] = [
     ),
     SpecMutation(
         "S55", "A node its parents no longer fail is restored", "Scheduling.tla",
-        r"s0 == IF s.bp /\ ~force THEN [s EXCEPT !.fd = FALSE, !.bp = FALSE] ELSE s", r"s0 == s",
+        r"s0 == IF s.bp /\ ~force THEN [s EXCEPT !.bp = FALSE] ELSE s", r"s0 == s",
         "MCResilience", "ResilienceConsistent",
     ),
     SpecMutation(
@@ -551,23 +552,23 @@ MUTATIONS: list[SpecMutation] = [
     # Scheduling: flicker suppression (FlickerSuppression, ReadsStabilized; spec 3.4, 7.6, 9.2).
     SpecMutation(
         "S74", "An entry settling with a release stabilizes its node's state", "Scheduling.tla",
-        r"s3 == IF RunOwes(s, e) \/ InhOwes(s, e) THEN s2 ELSE [s2 EXCEPT !.sk = StabilizeSk(n, s.fd, s.ps, @)]",
+        r"s3 == IF RunOwes(s, e) \/ InhOwes(s, e) THEN s2 ELSE [s2 EXCEPT !.sk = StabilizeSk(n, Shows(s), s.ps, @)]",
         r"s3 == s2",
         "MCFlickerFail", "StabilizedAtRest",
     ),
     SpecMutation(
         "S75", "A run's poll stabilizes its node's state as it ends (after_poll)", "Scheduling.tla",
-        r"/\ stabilized' = StabilizedNow(loc[p].n, failed[loc[p].n], loc[p].n \in passing')", r"/\ stabilized' = stabilized",
+        r"/\ stabilized' = StabilizedNow(loc[p].n, ShowsFailed(loc[p].n), loc[p].n \in passing')", r"/\ stabilized' = stabilized",
         "MCFlickerRecover", "ResilienceConsistent",
     ),
     SpecMutation(
         "S76", "A first poll ending its run in one section stabilizes its node's state (end_first_poll)", "Scheduling.tla",
-        r"/\ stabilized' = StabilizedNow(n, s.fd, FALSE)", r"/\ stabilized' = stabilized",
+        r"/\ stabilized' = StabilizedNow(n, Shows(s), FALSE)", r"/\ stabilized' = stabilized",
         "MCFlickerFail", "StabilizedAtRest",
     ),
     SpecMutation(
         "S77", "A run start that closes its records stabilizes its node's state (close_served)", "Scheduling.tla",
-        r"/\ stabilized' = StabilizedNow(n, fails \/ failed[n], n \in passing')", r"/\ stabilized' = stabilized",
+        r"/\ stabilized' = StabilizedNow(n, fails \/ ShowsFailed(n), n \in passing)", r"/\ stabilized' = stabilized",
         "MCFlickerDispose", "-",
         caught=False, reason="redundant at this grain: the failure that fails the start reaches the node again as a release, "
         "whose settle stabilizes it; what the stabilization adds is the stamp its releases carry, which "
@@ -575,7 +576,7 @@ MUTATIONS: list[SpecMutation] = [
     ),
     SpecMutation(
         "S78", "A retired ghost stabilizes its state (retire's close_served)", "Scheduling.tla",
-        r"!.sk = StabilizeSk(n, s1.fd, FALSE, @)", r"!.sk = @",
+        r"!.sk = StabilizeSk(n, Shows(s1), FALSE, @)", r"!.sk = @",
         "MCFlickerDispose", "StabilizedAtRest",
     ),
     SpecMutation(
@@ -590,7 +591,7 @@ MUTATIONS: list[SpecMutation] = [
     ),
     SpecMutation(
         "S81", "A run ending with no successor stabilizes its node's state (end_unsuperseded)", "Scheduling.tla",
-        r"/\ stabilized' = StabilizedNow(n, s.fd \/ sh, FALSE)", r"/\ stabilized' = stabilized",
+        r"/\ stabilized' = StabilizedNow(n, Shows(s) \/ sh, FALSE)", r"/\ stabilized' = stabilized",
         "MCFlickerShutdown", "-",
         caught=False, reason="redundant at this grain: the run's last poll stabilized the same state, and at a shutdown abandon "
         "stabilizes the failure before its child windows reach the children; the stabilization's own effect is the stamp its "
@@ -635,15 +636,37 @@ MUTATIONS: list[SpecMutation] = [
         r'IF r.on /\ ~r.restart /\ ~r.cx /\ loc[p].out = "susp" THEN', r'IF r.on /\ loc[p].out = "susp" THEN',
         "MCFlickerPassing", "PassingShowsNothing",
     ),
+    # Scheduling: a failure through the parents is a state, not the end of a run (spec 9.2).
     SpecMutation(
-        "S90", "A run a parent's failure stops is no last run of its node", "Scheduling.tla",
-        r"force == s.bp /\ (s.st \/ \E q \in Parents[n] : SeenVer(n, q) > ranAt[n])",
-        r"force == s.bp /\ \E q \in Parents[n] : SeenVer(n, q) > ranAt[n]",
-        "MCRecoverStopped", "StoppedRunsRerun",
+        "S101", "A parent's failure lets the run in flight go on", "Scheduling.tla",
+        r"sf == [s EXCEPT !.bp = TRUE,", r"sf == [s EXCEPT !.run = IF @.on THEN [@ EXCEPT !.restart = TRUE, !.cx = TRUE] ELSE @, !.bp = TRUE,",
+        "MCRecoverRunning", "FailuresEndNoRun",
+    ),
+    SpecMutation(
+        "S102", "Its window is released with those that the run has yet to release", "Scheduling.tla",
+        r"IN IF Unreleased(sf) THEN Join(n, e, sf, w) ELSE Settle(n, e, sf, w)", r"IN Settle(n, e, sf, w)",
+        "MCFlickerRunning", "-",
+        caught=False, reason="conservative: settled at once, it tells the node's children of the failure sooner, and of what "
+        "the run brings after that; joining tells them both in one release",
+    ),
+    SpecMutation(
+        "S103", "The run's first release shows what its parents have failed the node with meanwhile", "Scheduling.tla",
+        r"!.sk = IF first THEN StabilizeSk(n, Shows(s), s.ps, @) ELSE @,", r"!.sk = @,",
+        "MCFlickerRunning", "ResilienceConsistent",
+    ),
+    SpecMutation(
+        "S104", "A node that failed by itself beneath its parents' failure reruns as they recover", "Scheduling.tla",
+        r"(s.pv \/ (s.fd /\ ~s.run.on) \/ \E q", r"(s.pv \/ \E q",
+        "MCRecoverOwn", "OwnFailureRetried",
+    ),
+    SpecMutation(
+        "S105", "A node whose last run its inputs still match recovers without another", "Scheduling.tla",
+        r"force == s.bp /\ (", r"force == s.bp /\ (TRUE \/ ",
+        "MCRecoverRunning", "RecoversPrecisely",
     ),
     SpecMutation(
         "S91", "A reflow or a forced rerun a parent's failure prevents is owed", "Scheduling.tla",
-        r"!.st = @ \/ s.run.on \/ Outlasts(en) \/", r"!.st = @ \/ s.run.on \/",
+        r"!.pv = @ \/ Outlasts(en), !.su", r"!.pv = @, !.su",
         "MCRecoverPrevented", "ReflowRan",
     ),
     SpecMutation(
