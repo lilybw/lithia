@@ -124,8 +124,8 @@ impl Seen {
     }
 }
 
-/// Walks from `raised`, crossing each lagging node it meets that no trial has claimed, and below a node only
-/// while it is supported and marked; again until a pass crosses nothing and flags no trial (spec §10.1).
+/// Walks from `raised`, crossing each lagging node it meets, or flagging the trial that claimed it, and below a node only
+/// while it is supported and marked or claimed; again until a pass crosses nothing and flags no trial (spec §10.1).
 pub(super) fn rise_walk(raised: &[NodeRef]) -> usize {
     let mut walked: usize = 0;
     let mut next: Vec<NodeRef> = Vec::new();
@@ -139,12 +139,15 @@ pub(super) fn rise_walk(raised: &[NodeRef]) -> usize {
                 continue;
             }
             walked += 1;
-            if flags_of(node.lifetime()) & (SUPPORTED | CLAIMED) == 0 && crossing_up_pending(node.as_node()) {
-                settle_now(&node, false);
+            if crossing_up_pending(node.as_node()) {
+                if !flag_if_claimed(node.lifetime()) {
+                    settle_now(&node, false);
+                }
                 crossed = true;
             }
-            // Only a crossing up that left a node behind marks its node: elsewhere nothing below lags.
-            if flags_of(node.lifetime()) & (SUPPORTED | INFLIGHT) != SUPPORTED | INFLIGHT {
+            // A supported node with one below it that lags is marked, or a trial has claimed one of the two.
+            let flags: u32 = flags_of(node.lifetime());
+            if flags & SUPPORTED == 0 || flags & (INFLIGHT | CLAIMED) == 0 {
                 continue;
             }
             {

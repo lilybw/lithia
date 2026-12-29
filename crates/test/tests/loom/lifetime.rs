@@ -826,6 +826,111 @@ fn a_rise_onto_a_cascade_of_another_thread_finishes_it() {
     });
 }
 
+/// A loop `s ⇄ d` with `c` reading `s` and `e` reading `c`: the state reader of `d`, and the handles on `s`, `c` and `e`.
+type LoopAndReaders = (lithia::StateReader, SourceHandle<u32>, DerivedHandle<u32>, DerivedHandle<u32>);
+
+/// Makes the loop, held by `s`, `c` and `e`; `d` writes `s`, so what holds `d` holds all four.
+fn loop_with_two_readers_below() -> LoopAndReaders {
+    let s: SourceHandle<u32> = node!(1, { equals: lithia::eq });
+    let back: SourceHandle<u32> = s.clone();
+    let d: DerivedHandle<u32> = node!(|s| {
+        if *s.get() > 5 {
+            back.set(5);
+        }
+        *s.get()
+    });
+    let c: DerivedHandle<u32> = node!(|s| *s.get());
+    let e: DerivedHandle<u32> = node!(|c| *c.get());
+    (d.node.state(), s, c, e)
+}
+
+/// A trial lets go of `s` before a new handle on `d` flags it, and raises `s` again: `c`, which fell meanwhile, is
+/// raised by that rise or by the trial's thread, whichever comes later, and holds `e` (spec §10.1).
+#[test]
+fn a_rise_that_flagged_a_trial_finishes_what_the_trial_raised_again() {
+    check(|| {
+        let scope: ModelScope = ModelScope::new();
+        let (of_d, s, c, e): LoopAndReaders = scope.batch(loop_with_two_readers_below);
+        scope.flush();
+        let other: loom::thread::JoinHandle<[lithia::StateReader; 2]> = loom::thread::spawn(move || {
+            drop(c); // only `s` holds `c` from now on
+            let raised: [lithia::StateReader; 2] = [of_d.clone(), of_d];
+            drop(e); // and only `d`, by way of `s` and `c`, holds `e`
+            raised
+        });
+        drop(s); // the loop's last anchor: a trial from `s`, which lets go of it before `d`
+        let raised: [lithia::StateReader; 2] = other.join().unwrap();
+        scope.flush();
+        assert_eq!(scope.live(), 4, "the handle on `d` reaches `s`, `c` and `e`");
+        drop(raised);
+        scope.flush();
+        assert_eq!(scope.live(), 0);
+    });
+}
+
+/// Two handles of a node, taken beside another thread's work unless that was over.
+type Raising = loom::thread::JoinHandle<Option<[lithia::StateReader; 2]>>;
+
+/// Whether the main thread's work is yet to end: what would come after it all has nothing to meet, and is left out, so
+/// that three threads stay few enough interleavings.
+struct InTime(loom::sync::Arc<loom::sync::atomic::AtomicBool>);
+
+impl InTime {
+    fn new() -> InTime {
+        InTime(loom::sync::Arc::new(loom::sync::atomic::AtomicBool::new(true)))
+    }
+
+    /// Takes a handle through `reader` on a thread of its own, then does `next`, unless the work is over.
+    fn raise(&self, reader: lithia::StateReader, next: impl FnOnce() + 'static) -> Raising {
+        let in_time: loom::sync::Arc<loom::sync::atomic::AtomicBool> = self.0.clone();
+        loom::thread::spawn(move || {
+            in_time.load(loom::sync::atomic::Ordering::SeqCst).then(|| {
+                let raised: [lithia::StateReader; 2] = [reader.clone(), reader];
+                next();
+                raised
+            })
+        })
+    }
+
+    fn is_over(&self) {
+        self.0.store(false, loom::sync::atomic::Ordering::SeqCst);
+    }
+}
+
+/// The last handle on `c` goes as one on `a` comes, whose rise counts on `c` before `c`'s fall is made. A handle on `b`,
+/// between them, finds no mark to follow: the fall must take nothing from `d`, or `e` below it is lost (spec §10.1).
+#[test]
+fn a_rise_beside_a_fall_that_has_begun_keeps_what_is_below_it() {
+    check_with_preemptions(2, || {
+        let scope: ModelScope = ModelScope::new();
+        let (of_a, of_b, c, d): (lithia::StateReader, lithia::StateReader, DerivedHandle<u32>, DerivedHandle<u32>) =
+            scope.batch(|| {
+                let s: SourceHandle<u32> = node!(1);
+                let a: DerivedHandle<u32> = node!(|s| *s.get());
+                let b: DerivedHandle<u32> = node!(|a| *a.get());
+                let c: DerivedHandle<u32> = node!(|b| *b.get());
+                let d: DerivedHandle<u32> = node!(|c| *c.get());
+                node!(|d| _ = *d.get());
+                (a.node.state(), b.node.state(), c, d)
+            });
+        scope.flush();
+        let fall: InTime = InTime::new();
+        let above: Raising = fall.raise(of_a, || {});
+        // From then on only `b`, by way of `c`, holds `d`.
+        let between: Raising = fall.raise(of_b, move || drop(d));
+        drop(c);
+        fall.is_over();
+        let raised: [Option<[lithia::StateReader; 2]>; 2] = [above.join().unwrap(), between.join().unwrap()];
+        scope.flush();
+        if raised.iter().all(Option::is_some) {
+            assert_eq!(scope.live(), 6, "the handle on `b` reaches `c`, `d` and `e`");
+        }
+        drop(raised);
+        scope.flush();
+        assert_eq!(scope.live(), 0);
+    });
+}
+
 /// Two loops lose their anchors on two threads, `x ⇄ z` writing into `a ⇄ b`: a trial from `a` keeps its loop, which
 /// `x`'s side writes, and a younger trial from `x` meeting it hands its candidates over (spec §10.1).
 #[test]

@@ -10,11 +10,13 @@ use crate::engine::graph::node::{NodeRef, WeakNodeRef};
 
 use crate::engine::graph::scheduling::SchedulingLockGuard;
 use crate::engine::lifetime::support::counts::{derive_support_flags_fenced, flags_of};
-use crate::engine::lifetime::support::flags::{DOWNSTREAM_OF_TARGET, INFLIGHT, SUPPORTED};
+use crate::engine::lifetime::support::flags::{CLAIMED, DOWNSTREAM_OF_TARGET, INFLIGHT, SUPPORTED};
 use crate::engine::lifetime::support::rise::out_edges;
 
-/// Lifts `node`'s mark if nothing its edges reach lags or is marked, under its scheduling lock, so no
-/// crossing of it marks it again meanwhile; true if it lifted it (spec §10.1).
+/// Lifts `node`'s mark if nothing its edges reach lags, is marked or is claimed by a trial, under its scheduling lock, so
+/// no crossing of it marks it again meanwhile; true if it lifted it (spec §10.1).
+// Marks on a loop can wait for each other, and one can stay above a claim after its trial: a rise then walks further
+// than it needs to, and nothing else comes of it.
 pub(super) fn lift(node: &NodeRef) -> bool {
     if flags_of(node.lifetime()) & INFLIGHT == 0 {
         return false;
@@ -25,8 +27,9 @@ pub(super) fn lift(node: &NodeRef) -> bool {
         out_edges(node.as_node(), &mut sched, &mut out);
         crate::engine::sync::fence(Ordering::SeqCst);
         let settled: bool = out.iter().all(|after: &NodeRef| {
-            flags_of(after.lifetime()) & INFLIGHT == 0
-                && !(flags_of(after.lifetime()) & SUPPORTED == 0 && derive_support_flags_fenced(after.as_node()).0)
+            let flags: u32 = flags_of(after.lifetime());
+            flags & (INFLIGHT | CLAIMED) == 0
+                && (flags & SUPPORTED != 0 || !derive_support_flags_fenced(after.as_node()).0)
         });
         if settled {
             node.lifetime().support_flags.fetch_and(!INFLIGHT, Ordering::SeqCst);

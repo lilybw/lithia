@@ -13,7 +13,7 @@ use crate::engine::graph::node::{AnyNode, ChangeSender, NodeRef, WeakNodeRef};
 
 use crate::engine::graph::scheduling::{RunSchedule, SchedulingLockGuard, SchedulingState};
 use crate::engine::lifetime::support::edges::{count_writer_edge, counted_children};
-use crate::engine::lifetime::support::flags::{BLOCKS, BY_CREATOR, INFLIGHT, LOOPED, SUPPORTED};
+use crate::engine::lifetime::support::flags::{BLOCKS, BY_CREATOR, CLAIMED, INFLIGHT, LOOPED, SUPPORTED};
 use crate::engine::lifetime::support::rise::flag_if_claimed;
 use crate::engine::lifetime::support::trial::trials;
 use crate::engine::lifetime::support::{OWED_FALL, OWED_SETTLE, RISING};
@@ -201,8 +201,18 @@ pub(super) fn match_self_reference(node: &NodeRef, change: &mut SelfReferenceCha
     }
 }
 
-/// Sets the node's flags to `live` and `blocks`, counting the change on every node its edges reach;
-/// false if they were so already. Under its scheduling lock, so a new edge reads the flags as they are.
+/// Whether something reaches a node about to fall after all: an edge counted since, or, for one a trial lets go of, whose
+/// loop keeps its count up, an increment that flagged the trial (spec §10.1).
+fn is_reached_meanwhile(node: &NodeRef, sched: &SchedulingState) -> bool {
+    crate::engine::sync::fence(Ordering::SeqCst);
+    match &sched.claim {
+        None => derive_support_flags_fenced(node.as_node()).0,
+        Some(trial) => trial.flagged.load(Ordering::SeqCst),
+    }
+}
+
+/// Sets the node's flags to `live` and `blocks`, counting the change on every node its edges reach, unless it is to fall
+/// and something reaches it by then; false if they were so already. Under its scheduling lock, so a new edge reads the flags as they are.
 pub(super) fn apply(
     node: &NodeRef,
     sched: &mut SchedulingLockGuard<'_>,
@@ -222,6 +232,11 @@ pub(super) fn apply(
             node.lifetime().support_flags.fetch_or(SUPPORTED | INFLIGHT, Ordering::SeqCst);
         } else {
             node.lifetime().support_flags.fetch_and(!SUPPORTED, Ordering::SeqCst);
+            // A rise that found it supported until now has its handle: the node stays so, before anything below it falls.
+            if is_reached_meanwhile(node, sched) {
+                node.lifetime().support_flags.fetch_or(SUPPORTED, Ordering::SeqCst);
+                return true;
+            }
         }
         let delta: i64 = if live { 1 } else { -1 };
         let before: usize = reached.len();
@@ -271,12 +286,12 @@ pub(super) fn apply(
         }
     }
     if live && !was_live {
-        // A crossing up that leaves a node it reaches still down, or finds it marked, leaves its node marked until that
-        // cascade is done, so a rise walks below it only then (spec §10.1).
+        // A crossing up that leaves a node it reaches still down, or finds it marked or claimed, leaves its node marked
+        // until that cascade or trial is done, so a rise walks below it only then (spec §10.1).
         crate::engine::sync::fence(Ordering::SeqCst);
         let behind: bool = reached[first..].iter().any(|(after, _): &(NodeRef, bool)| {
             !after.lifetime().scoped.load(Ordering::SeqCst)
-                && flags_of(after.lifetime()) & (SUPPORTED | INFLIGHT) != SUPPORTED
+                && flags_of(after.lifetime()) & (SUPPORTED | INFLIGHT | CLAIMED) != SUPPORTED
         });
         if behind {
             crate::engine::lifetime::op::note_marked(Arc::downgrade(node));

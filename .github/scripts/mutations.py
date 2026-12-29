@@ -420,8 +420,8 @@ MUTATIONS: list[Mutation] = [
     ),
     Mutation(
         "R4", "A rise's walk that goes below every supported node, marked or not", "crates/lithia/src/engine/lifetime/support/rise.rs",
-        "            if flags_of(node.lifetime()) & (SUPPORTED | INFLIGHT) != SUPPORTED | INFLIGHT {\n",
-        "            if flags_of(node.lifetime()) & SUPPORTED == 0 {\n",
+        "            if flags & SUPPORTED == 0 || flags & (INFLIGHT | CLAIMED) == 0 {\n",
+        "            if flags & SUPPORTED == 0 {\n",
         "edge", "a_temporary_anchor_on_a_supported_node_walks_little",
     ),
     Mutation(
@@ -433,7 +433,7 @@ MUTATIONS: list[Mutation] = [
     Mutation(
         "R7", "A crossing up onto a node whose own cascade is under way marking nothing",
         "crates/lithia/src/engine/lifetime/support/counts.rs",
-        "                && flags_of(after.lifetime()) & (SUPPORTED | INFLIGHT) != SUPPORTED\n",
+        "                && flags_of(after.lifetime()) & (SUPPORTED | INFLIGHT | CLAIMED) != SUPPORTED\n",
         "                && flags_of(after.lifetime()) & SUPPORTED == 0\n",
         "loom", "a_rise_onto_a_cascade_of_another_thread_finishes_it",
     ),
@@ -450,14 +450,41 @@ MUTATIONS: list[Mutation] = [
             ),
         ),
     ),
+    Mutation(
+        "R9", "A trial cut short leaving the nodes it still holds unmarked above those it let go of",
+        "crates/lithia/src/engine/lifetime/support/trial.rs",
+        "    if trial.flagged.load(Ordering::SeqCst) && members.iter().any(let_go) {\n",
+        "    if false {\n",
+        "lib", "a_trial_cut_short_after_it_let_go_of_a_node_marks_those_it_still_holds",
+    ),
+    Mutation(
+        "R10", "A fall that takes away what its node held on a count read before", "crates/lithia/src/engine/lifetime/support/counts.rs",
+        "            if is_reached_meanwhile(node, sched) {\n",
+        "            if false {\n",
+        "loom", "a_rise_beside_a_fall_that_has_begun_keeps_what_is_below_it",
+    ),
+    Mutation(
+        "R11", "A rise's walk that stops above a node a trial claimed", "crates/lithia/src/engine/lifetime/support/rise.rs",
+        "                if !flag_if_claimed(node.lifetime()) {\n",
+        "                if flags_of(node.lifetime()) & CLAIMED == 0 {\n",
+        "loom", "a_rise_that_flagged_a_trial_finishes_what_the_trial_raised_again",
+    ),
+    # Read before the node shows its fall, the flag misses a rise that found it supported; that takes three threads, and is
+    # the TLA+ model's L120.
+    Mutation(
+        "R12", "A trial that lets go of a node an increment flagged it for", "crates/lithia/src/engine/lifetime/support/counts.rs",
+        "        Some(trial) => trial.flagged.load(Ordering::SeqCst),\n",
+        "        Some(_) => false,\n",
+        "lib", "a_fall_whose_node_is_reached_meanwhile_leaves_it_supported_and_reaches_nothing",
+    ),
     # Survives: only a lift through a node below, on a third thread, meets a mark whose cascade still
     # lags, and a rise's own walk crosses what lags below the marks it meets; the TLA+ model's L34 is
     # caught only by the full MCReturnCounted.
     Mutation(
         "R6", "A mark lifted while a node below it lags", "crates/lithia/src/engine/lifetime/support/marks.rs",
-        "            flags_of(after.lifetime()) & INFLIGHT == 0\n"
-        "                && !(flags_of(after.lifetime()) & SUPPORTED == 0 && derive_support_flags_fenced(after.as_node()).0)\n",
-        "            flags_of(after.lifetime()) & INFLIGHT == 0\n",
+        "            flags & (INFLIGHT | CLAIMED) == 0\n"
+        "                && (flags & SUPPORTED != 0 || !derive_support_flags_fenced(after.as_node()).0)\n",
+        "            flags & (INFLIGHT | CLAIMED) == 0\n",
         "loom", "an_absorbed_rise_finishes_the_cascade_below_it", caught=False,
     ),
     Mutation(

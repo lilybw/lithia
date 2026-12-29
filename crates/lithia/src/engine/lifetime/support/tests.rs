@@ -30,7 +30,7 @@ use crate::engine::lifetime::support::rise::{
     SEEN_INLINE, Seen, add_anchors, flag_if_claimed, out_edges, wait_flagged,
 };
 use crate::engine::lifetime::support::trial::{
-    ClaimResult, Member, Trial, TrialOutcome, attempt, claim, keep_reached, needs_trial, trials,
+    ClaimResult, Member, Trial, TrialOutcome, attempt, claim, keep_reached, needs_trial, release, trials,
 };
 use crate::engine::lifetime::support::{OWED_FALL, OWED_SETTLE, RISING};
 use crate::expand::hosts::source_host;
@@ -817,6 +817,10 @@ fn a_cascade_mark_lifts_once_nothing_below_it_lags_or_is_marked() {
     reset(t.as_node(), SUPPORTED | INFLIGHT);
     assert!(!lift(&w));
     assert_eq!(flags_of(w.lifetime()), SUPPORTED | INFLIGHT);
+    // Claimed by a trial below: it stays until the trial has settled that node.
+    reset(t.as_node(), SUPPORTED | CLAIMED);
+    assert!(!lift(&w));
+    assert_eq!(flags_of(w.lifetime()), SUPPORTED | INFLIGHT);
     // What it reaches lags its counts: not lifted either.
     reset(t.as_node(), 0);
     t.lifetime().support_edges.store(1, Ordering::SeqCst);
@@ -972,6 +976,36 @@ fn a_claimed_node_leaves_its_settling_and_its_fall_to_its_trial() {
 }
 
 #[test]
+fn a_trial_cut_short_after_it_let_go_of_a_node_marks_those_it_still_holds() {
+    let (held, dropped): (SourceHandle<u32>, SourceHandle<u32>) = (source(), source());
+    let nodes: [NodeRef; 2] = [held.node.erased(), dropped.node.erased()];
+    let before: [Counts; 2] = [Counts::of(nodes[0].as_node()), Counts::of(nodes[1].as_node())];
+    for (flagged, let_go, mark) in [(true, true, INFLIGHT), (true, false, 0), (false, true, 0)] {
+        let trial: Arc<Trial> = Trial::fresh();
+        let members: Vec<Member> = nodes
+            .iter()
+            .map(|node: &NodeRef| {
+                counted(node.as_node(), 0, 1, 0, false, SUPPORTED);
+                let ClaimResult::Claimed(member) = claim(node, &trial) else { panic!("nothing else claims it") };
+                member
+            })
+            .collect();
+        if let_go {
+            nodes[1].lifetime().support_edges.store(0, Ordering::SeqCst);
+            apply(&nodes[1], &mut nodes[1].scheduling().lock(), false, false, &mut Vec::new());
+        }
+        trial.flagged.store(flagged, Ordering::SeqCst);
+        release(&trial, &members);
+        let left: u32 = if let_go { 0 } else { SUPPORTED };
+        assert_eq!(flags_of(nodes[0].lifetime()), SUPPORTED | mark, "flagged: {flagged}, let go: {let_go}");
+        assert_eq!(flags_of(nodes[1].lifetime()), left, "flagged: {flagged}, let go: {let_go}");
+    }
+    for (node, before) in nodes.iter().zip(before) {
+        before.restore(node.as_node());
+    }
+}
+
+#[test]
 fn a_crossing_counts_every_node_it_reaches_and_tells_which_of_them_it_let_fall() {
     let target: SourceHandle<u32> = source();
     let t: NodeRef = target.node.erased();
@@ -994,7 +1028,7 @@ fn a_crossing_counts_every_node_it_reaches_and_tells_which_of_them_it_let_fall()
     let sub = |id: usize| -> NodeId { all[id].identity().id };
     let falls_before: u64 = crate::engine::lifetime::op::falls();
     // A fall with one entry already reached: the child, the creation and the target lose an edge.
-    reset(p.as_node(), SUPPORTED);
+    counted(p.as_node(), 0, 0, 0, false, SUPPORTED);
     reset(c.as_node(), SUPPORTED);
     counted(c.as_node(), 0, 1, 0, false, SUPPORTED);
     counted(m.as_node(), 0, 1, 0, false, SUPPORTED | BY_CREATOR);
@@ -1048,7 +1082,13 @@ fn a_crossing_up_marks_its_node_while_a_node_it_reaches_is_marked() {
         Arc::downgrade(&c),
     );
     // The child is up already: what it reaches may not be, unless it is scoped, which reaches nothing.
-    for (marks, scoped, marked) in [(0, false, 0), (INFLIGHT, false, INFLIGHT), (INFLIGHT, true, 0)] {
+    for (marks, scoped, marked) in [
+        (0, false, 0),
+        (INFLIGHT, false, INFLIGHT),
+        (INFLIGHT, true, 0),
+        (CLAIMED, false, INFLIGHT),
+        (CLAIMED, true, 0),
+    ] {
         counted(p.as_node(), 0, 0, 0, false, 0);
         counted(c.as_node(), 0, 1, 0, scoped, SUPPORTED | marks);
         let mut reached: Vec<(NodeRef, bool)> = Vec::new();
@@ -1057,6 +1097,44 @@ fn a_crossing_up_marks_its_node_while_a_node_it_reaches_is_marked() {
     }
     p.scheduling().lock().subscribers.clear();
     counted(c.as_node(), 0, 0, 0, false, 0);
+    before_p.restore(p.as_node());
+    before_c.restore(c.as_node());
+}
+
+#[test]
+fn a_fall_whose_node_is_reached_meanwhile_leaves_it_supported_and_reaches_nothing() {
+    let (node, child): (SourceHandle<u32>, SourceHandle<u32>) = (source(), source());
+    let (p, c): (NodeRef, NodeRef) = (node.node.erased(), child.node.erased());
+    let (before_p, before_c): (Counts, Counts) = (Counts::of(p.as_node()), Counts::of(c.as_node()));
+    p.scheduling().lock().subscribers.insert(
+        c.identity().id,
+        crate::access::sub_nodes::SubNode::NODE,
+        Arc::downgrade(&c),
+    );
+    let flagged: Arc<Trial> = Trial::fresh();
+    flagged.flagged.store(true, Ordering::SeqCst);
+    // The caller read no count and settles a fall, and by then an edge has been added; or a trial lets go of a node of its
+    // loop, whose count tells nothing, and by then an increment has flagged it.
+    for (edges, claim, falls) in [
+        (1, None, false),
+        (0, None, true),
+        (1, Some(flagged.clone()), false),
+        (0, Some(flagged), false),
+        (1, Some(Trial::fresh()), true),
+    ] {
+        let trial: bool = claim.is_some();
+        counted(p.as_node(), 0, edges, 0, false, SUPPORTED);
+        counted(c.as_node(), 0, 1, 0, false, SUPPORTED);
+        let mut reached: Vec<(NodeRef, bool)> = Vec::new();
+        let mut sched: SchedulingLockGuard<'_> = p.scheduling().lock();
+        sched.claim = claim;
+        apply(&p, &mut sched, false, false, &mut reached);
+        sched.claim = None;
+        assert_eq!(flags_of(p.lifetime()), if falls { 0 } else { SUPPORTED }, "{edges} edges, trial: {trial}");
+        assert_eq!(reached.len(), usize::from(falls), "the child keeps its edge if its parent stays");
+        assert_eq!(count(&c.lifetime().support_edges), i64::from(!falls));
+    }
+    p.scheduling().lock().subscribers.clear();
     before_p.restore(p.as_node());
     before_c.restore(c.as_node());
 }

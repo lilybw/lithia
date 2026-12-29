@@ -9,6 +9,7 @@ use std::sync::Arc;
 use std::sync::atomic::Ordering;
 
 use crate::engine::graph::ids::NodeId;
+use crate::engine::graph::lifetime::Lifetime;
 use crate::engine::graph::node::{NodeRef, Parents, WeakNodeRef};
 use crate::engine::graph::scheduling::SchedulingLockGuard;
 use crate::engine::lifetime::support::OWED_FALL;
@@ -17,7 +18,7 @@ use crate::engine::lifetime::support::counts::{
     support_edges_of,
 };
 use crate::engine::lifetime::support::edges::counted_children;
-use crate::engine::lifetime::support::flags::{BLOCKS, BY_CREATOR, CLAIMED, LOOPED, SUPPORTED};
+use crate::engine::lifetime::support::flags::{BLOCKS, BY_CREATOR, CLAIMED, INFLIGHT, LOOPED, SUPPORTED};
 use crate::engine::sync::{AtomicBool, Mutex, MutexGuard};
 
 // Ages of trials, which decide which of two that meet goes on. Unique and only compared, never
@@ -222,13 +223,13 @@ pub(super) fn attempt(trial: &Arc<Trial>, roots: &[NodeRef]) -> TrialOutcome {
         let mut change: SelfReferenceChange = SelfReferenceChange::default();
         {
             let mut sched: SchedulingLockGuard<'_> = member.node.scheduling().lock();
-            // Once a flag is up the trial lets go of nothing more.
-            if trial.flagged.load(Ordering::SeqCst) {
-                break;
-            }
             let blocks: bool = flags_of(member.node.lifetime()) & BLOCKS != 0;
             // H1 of `Lifetimes.tla`: the decrements are made before the lock is released.
             apply(&member.node, &mut sched, false, blocks, &mut reached);
+            // Once a flag is up the trial lets go of nothing more.
+            if flags_of(member.node.lifetime()) & SUPPORTED != 0 {
+                break;
+            }
             match_self_reference(&member.node, &mut change);
         }
         change.finish(member.node.as_node());
@@ -305,9 +306,27 @@ pub(super) fn claim(node: &NodeRef, trial: &Arc<Trial>) -> ClaimResult {
     }
 }
 
+/// Marks the members a trial cut short left supported, while its claims stand: they may reach one it let go of, which is
+/// raised again only once the claims are gone.
+fn mark_supported(members: &[Member]) {
+    for member in members {
+        let lifetime: &Lifetime = member.node.lifetime();
+        // Under its lock: a lift that looked below it before its mark is set would take that mark away.
+        let _sched: SchedulingLockGuard<'_> = member.node.scheduling().lock();
+        if flags_of(lifetime) & SUPPORTED != 0 {
+            lifetime.support_flags.fetch_or(INFLIGHT, Ordering::SeqCst);
+            crate::engine::lifetime::op::note_marked(Arc::downgrade(&member.node));
+        }
+    }
+}
+
 /// Carries out the trial: lets go of its claims, then brings every node it claimed in line with its count
 /// on this thread, so a rise it was flagged by holds again what it reaches; only then are those rises done.
 pub(super) fn release(trial: &Trial, members: &[Member]) {
+    let let_go = |member: &Member| -> bool { flags_of(member.node.lifetime()) & SUPPORTED == 0 };
+    if trial.flagged.load(Ordering::SeqCst) && members.iter().any(let_go) {
+        mark_supported(members);
+    }
     let mut owed: Vec<u8> = Vec::with_capacity(members.len());
     for member in members {
         let mut sched: SchedulingLockGuard<'_> = member.node.scheduling().lock();
