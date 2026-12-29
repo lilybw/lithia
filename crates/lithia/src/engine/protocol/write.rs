@@ -5,6 +5,7 @@
 //! honouring the `disposed` option (spec §3.7 rule 4, §6.1, §10.5).
 
 use std::sync::Arc;
+use std::sync::atomic::Ordering;
 
 use tokio::runtime::Handle;
 
@@ -101,7 +102,14 @@ impl<K: NodeValue> ValueLocation<K> {
             drops::drop_owned(value, runtime);
             None
         } else {
-            match self.write_then(false, move |_: &K| value, ValueCell::load) {
+            // A block's write of its own value stops none of the loads that it gave again.
+            let before: RunId = self.as_node().scheduling().current_run.load(Ordering::SeqCst);
+            let landed = |cell: &ValueCell<K>| -> Option<Ref<K>> {
+                let node: &dyn AnyNode = self.as_node();
+                node.loads_go_on_for(before, node.scheduling().current_run.load(Ordering::SeqCst));
+                cell.load()
+            };
+            match self.write_then(false, move |_: &K| value, landed) {
                 Ok(Some(Some(landed))) => Some(LastGiven::Value(Arc::new(landed))),
                 // A cut writer's rerun gave it already.
                 Ok(None) => None,

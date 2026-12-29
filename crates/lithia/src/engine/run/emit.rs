@@ -264,10 +264,14 @@ pub(crate) fn hand(
     value: ValueOnceThere,
     made_of: Option<CapturedComparisonInputs>,
 ) {
-    let load: Arc<Load> = Load::new(output);
+    let target: EmitTarget = directed(written_in);
+    let load: Arc<Load> = match &target {
+        EmitTarget::Run { load: Some(by), .. } => Load::handed_over_by(by, output),
+        EmitTarget::Run { load: None, .. } | EmitTarget::Creation { .. } => Load::new(output),
+    };
     // The loads it drops, once it is awaited.
     let mut awaited: Option<DroppedLoads> = None;
-    match directed(written_in) {
+    match target {
         EmitTarget::Run { node, run, load: by, .. } => {
             let write: Write<'_> = Write { by: WrittenBy::of_an_emit(&run, by.as_ref(), output), output };
             let _write: MutexGuard<'_, ()> = node.scheduling().write_lock.lock();

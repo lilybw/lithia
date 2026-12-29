@@ -296,9 +296,9 @@ MUTATIONS: list[Mutation] = [
     Mutation(
         "K23", "A keyed refresh of an async source whose replaced block still runs as the new block's values are written, so "
         "what it emits lands over them (spec §3.7 rule 3, §10.1)",
-        "crates/lithia/src/engine/protocol/reclaim.rs",
-        "    if hands_over {\n",
-        "    if hands_over && false {\n",
+        "crates/lithia/src/engine/graph/async_block.rs",
+        "        for output in node.outputs() {\n",
+        "        for output in node.outputs().iter().take(0) {\n",
         "loom", "what_a_replaced_block_emits_lands_over_nothing_the_new_one_did",
     ),
     Mutation(
@@ -2543,24 +2543,24 @@ MUTATIONS: list[Mutation] = [
         "G91", "A load given again beside one that starts left to the run that gave it first, so what its code emits to "
         "another output is refused (spec §3.6, §4.7)",
         "crates/lithia/src/engine/graph/async_block.rs",
-        "        going_on.iter().for_each(|output: &Option<u32>| node.visible_state_of(*output).loads_go_on_for(run));\n",
-        "        let _ = going_on;\n",
+        "            node.loads_go_on_for(before, run);\n",
+        "            let _ = before;\n",
         "edge", "the_code_of_a_load_that_goes_on_still_emits_elsewhere",
     ),
     Mutation(
         "G92", "What the code of another load handed to a keyed source node itself left to the run before, so a block that "
         "starts a load for an output ends it (spec §3.6, §4.7)",
-        "crates/lithia/src/engine/graph/async_block.rs",
-        "        if own_goes_on {\n            node.visible_state().loads_go_on_for(run);\n        }\n",
-        "",
+        "crates/lithia/src/engine/graph/load.rs",
+        "            || latest.owner == LoadOwner::Run(run) && given_again.contains(given_through)\n",
+        "            || latest.owner == LoadOwner::Run(run) && given_again.contains(given_through) && false\n",
         "edge", "a_load_that_another_loads_code_gave_the_node_goes_on",
     ),
     Mutation(
         "G93", "A load that a keyed source node's maker ended by giving nothing noted as given still, so it never starts "
         "again (spec §4.7)",
         "crates/lithia/src/engine/protocol/reclaim.rs",
-        "    if own_load_ends {\n        note_given(node.as_node(), [(None, LastGiven::Nothing)]);\n    }\n",
-        "",
+        "        if was_given {\n",
+        "        if was_given && false {\n",
         "edge", "a_load_that_has_ended_starts_again_as_it_is_given_again",
     ),
     Mutation(
@@ -2607,6 +2607,22 @@ MUTATIONS: list[Mutation] = [
         "                    (self.output.is_none() && node.is_derived()).then(|| node.scheduling().lock());\n"
         "                return lands.then(value_is_there);\n",
         "loom", "a_load_that_gives_the_own_value_as_the_next_run_starts_leaves_its_wait",
+    ),
+    Mutation(
+        "G99", "A load given again left to the run that gave it first as the block writes its node, so what its code emits to "
+        "another output is refused (spec §3.6, §4.7)",
+        "crates/lithia/src/engine/protocol/write.rs",
+        "                node.loads_go_on_for(before, node.scheduling().current_run.load(Ordering::SeqCst));\n",
+        "                let _ = (node, before);\n",
+        "edge", "the_code_of_a_load_given_again_emits_elsewhere_beside_another_value",
+    ),
+    Mutation(
+        "G100", "A load brought from outside to a keyed node dropped as its maker makes it again with an async block, which "
+        "leaves an output's (spec §4.7, §8)",
+        "crates/lithia/src/engine/graph/async_block.rs",
+        "                dropped.append(node.visible_state().drop_loads_of_the_body());\n",
+        "                dropped.append(node.visible_state().drop_every_load());\n",
+        "edge", "a_write_from_outside_stays_as_an_async_block_gives_nothing",
     ),
     Mutation(
         "N133", "Two dependencies let through under one name, `|a as c, b as c|`, so the body reads only the last",

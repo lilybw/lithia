@@ -24,6 +24,7 @@ mod keyed_sources;
 mod last_item;
 mod lifetime;
 mod loads;
+mod loads_given_again;
 mod loads_of_a_node_let_go_of;
 mod node_field;
 mod output_cells;

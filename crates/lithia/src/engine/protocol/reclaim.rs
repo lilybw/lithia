@@ -14,7 +14,7 @@ use tokio::runtime::Handle;
 use crate::NodeValue;
 use crate::api::options::{Equals, Policies};
 use crate::engine::context;
-use crate::engine::graph::async_block::{AsyncBlock, CurrentBlock};
+use crate::engine::graph::async_block::{AsyncBlock, CurrentBlock, EndedLoad};
 use crate::engine::graph::ids::{NodeId, RunId};
 use crate::engine::graph::keyed::{
     CapturedComparisonInputs, KeyDetector, LastGiven, LastGivenValues, LoadGiven, has_key,
@@ -174,21 +174,23 @@ pub(crate) fn refresh_by_block<K: NodeValue>(
 ) {
     let runtime: Option<&Handle> = node.as_node().identity().runtime();
     let gives_its_own: bool = emitted.is_some() || loads.iter().any(|load: &UnstartedLoad| load.load.output.is_none());
-    let own_load_ends: bool = !gives_its_own && awaits_its_own_load(node);
+    // Compared first, as that runs user code: whatever comes from outside meanwhile is the later write.
     let (given_already, mut starting): (Vec<UnstartedLoad>, Vec<UnstartedLoad>) =
         loads.into_iter().partition(|load: &UnstartedLoad| was_given(node.as_node(), load));
-    let going_on: Vec<Option<u32>> = given_already.iter().map(|load: &UnstartedLoad| load.load.output).collect();
-    let hands_over: bool = own_load_ends || !starting.is_empty();
-    if hands_over {
-        // The code of the block before ends before anything is given, or what it emits yet could land over that.
-        let nothing: CurrentBlock<K> =
-            if own_load_ends { CurrentBlock::default() } else { CurrentBlock::that_hands_over(Vec::new()) };
-        replace_code(node, |body: &AsyncBlock<K>, dropped: &mut DroppedLoads| -> CurrentBlock<K> {
-            body.replace_beside(node.as_node(), nothing, &going_on, dropped)
-        });
-    }
-    if own_load_ends {
-        note_given(node.as_node(), [(None, LastGiven::Nothing)]);
+    let given_again: Vec<Option<u32>> = given_already.iter().map(|load: &UnstartedLoad| load.load.output).collect();
+    // Before anything is given, or what the code of the block before emits yet could land over that; a block that hands no
+    // loads over leaves a node none.
+    let block: Option<&AsyncBlock<K>> = node.as_node().body_as_any().downcast_ref::<AsyncBlock<K>>();
+    let ended: Option<EndedLoad> =
+        block.and_then(|block: &AsyncBlock<K>| block.a_newer_block_came(node.as_node(), &given_again, gives_its_own));
+    let own_load_ended: bool = ended.is_some();
+    if let Some(EndedLoad { awaited, unstarted, was_given }) = ended {
+        let_go_of(awaited);
+        drops::drop_later(unstarted, runtime);
+        if was_given {
+            // The same load starts anew once a block gives it again.
+            note_given(node.as_node(), [(None, LastGiven::Nothing)]);
+        }
     }
     adopt_comparator(node, equals);
     // What the block emitted before a load given already stood in for what that load gives.
@@ -204,22 +206,17 @@ pub(crate) fn refresh_by_block<K: NodeValue>(
     }
     hand_over_outputs(node, outputs);
     drops::drop_later(given_already, runtime);
-    if !hands_over {
+    // A load that ended leaves its wait for the block's run to end.
+    if starting.is_empty() && !own_load_ended {
         keep_inputs(node, inputs);
         return;
     }
     let given: Vec<LoadGiven> = UnstartedLoad::take_what_each_is_made_of(&mut starting);
     replace_body(node, inputs, |body: &AsyncBlock<K>, dropped: &mut DroppedLoads| -> CurrentBlock<K> {
-        body.replace_beside(node.as_node(), CurrentBlock::that_hands_over(starting), &going_on, dropped)
+        body.replace_beside(node.as_node(), CurrentBlock::that_hands_over(starting), dropped)
     });
     let given = given.into_iter().map(|(output, made_of): LoadGiven| (output, LastGiven::Load(made_of)));
     note_given(node.as_node(), given);
-}
-
-/// Whether `node`, a source node whose block ran as it was made, awaits a load that a block gave its own value.
-fn awaits_its_own_load<K: NodeValue>(node: &TypedNodeRef<K>) -> bool {
-    let block: Option<&AsyncBlock<K>> = node.as_node().body_as_any().downcast_ref::<AsyncBlock<K>>();
-    block.is_some_and(|block: &AsyncBlock<K>| block.awaits_its_own_load(node.as_node()))
 }
 
 /// Whether the maker of `node` gave a load made of the same last where `load` goes; compared with no lock held.
@@ -314,6 +311,14 @@ fn disposed_parents(node: &dyn AnyNode) -> SmallVec<[NodeId; 1]> {
     list.iter().flatten().flat_map(disposed_of).collect()
 }
 
+/// Ends the loads that a refresh `dropped`, with no lock held: what comes in their place runs once the creator's poll is
+/// delivered, in that poll's windows alone, as after a stopped run.
+fn let_go_of(mut dropped: DroppedLoads) {
+    let held: HeldWindows = dropped.take_windows();
+    dropped.wake();
+    held.let_go().close();
+}
+
 /// Has `replace` put other code in the place of `node`'s body, and return what it replaced: a block's run ends with it.
 fn replace_code<Body: BodyPart>(
     node: &TypedNodeRef<Body::Value>,
@@ -328,10 +333,7 @@ fn replace_code<Body: BodyPart>(
     if node.is_async_source() {
         lifecycle::kill_overtaken_run(&erased);
     }
-    // The new code runs once the creator's poll is delivered, in that poll's windows alone, as after a stopped run.
-    let held: HeldWindows = dropped.take_windows();
-    dropped.wake();
-    held.let_go().close();
+    let_go_of(dropped);
     if let Some(old) = old.stop() {
         drops::drop_later(old, node.as_node().identity().runtime());
     }
