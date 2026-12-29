@@ -112,10 +112,10 @@ let channels = node!(|color| (r_chan, g_chan, b_chan) {
 
 ```ebnf
 path    = identifier, { ".", identifier }, [ ".node.", ( "state()" | "error()" ) ] ;
-input   = path, [ "as", identifier ], [ options ] ;     (* options: later *)
+input   = ( path, [ "as", identifier ] | identifier, ":", type ), [ options ] ;     (* options: later *)
 inputs  = "|", input, { ",", input }, [ "," ], "|" ;
 derived = [ "async" ], [ "move" ], inputs,
-          ( expression | "->", type, block | [ ":", type ], [ outputs ], body ) ;
+          ( expression | "->", type, block | [ ":", type ], [ outputs | output ], body ) ;
 ```
 </details>
 

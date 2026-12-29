@@ -256,16 +256,16 @@ field       = [ visibility ], identifier, ":", [ type, "=" ], field value, [ opt
 source      = expression | [ outputs ], body | field, { ",", field }, [ "," ] ;
 
 path    = identifier, { ".", identifier }, [ ".node.", ( "state()" | "error()" ) ] ;
-input   = path, [ "as", identifier ], [ options ] ;     (* options: later *)
+input   = ( path, [ "as", identifier ] | identifier, ":", type ), [ options ] ;     (* options: later *)
 inputs  = "|", input, { ",", input }, [ "," ], "|" ;
 derived = [ "async" ], [ "move" ], inputs,
-          ( expression | "->", type, block | [ ":", type ], [ outputs ], body ) ;
+          ( expression | "->", type, block | [ ":", type ], [ outputs | output ], body ) ;
 ```
 
 **Dependencies.**
 
-- A parameter names a readable handle in scope: a node, an `Accessor`, an output or a field by its path, `b.c`, or a node's state or error, `b.node.state()` (3.4). `as` renames a path for the body, `|b.c as color|`. Inside the body the name is the same handle.
-- A path names one sub-node. Bind a deeper one first: `let inner = a.b.clone();`, then `|inner.c|`. A dependency takes no options yet.
+- A parameter names a readable handle in scope: a node, an `Accessor`, an output or a field by its path, `b.c`, or a node's state or error, `b.node.state()` (3.4). `as` renames it for the body, `|b.c as color|` or `|count as n|`. Inside the body the name is the same handle.
+- A path goes as deep as the sub-graph does, `|a.b.c|`. A dependency takes no options yet.
 - A parameter may carry a type, which the macro checks: `|count: SourceHandle<i32>|` fails to compile where `count` is another handle. A path takes none, since it has its sub-node's.
 - Each dependency stands once. A pattern, `ref`, `mut` or `_`, or a visibility is a compile error (4.6).
 
@@ -950,7 +950,7 @@ A sub-graph is a dependency, a capture and a `Readable` as its host-node is, and
 
    Where the macro sees that a synchronous block always emits an output, or its own `node`, the value is there as the node is made. An output of a source node then needs neither `init` nor a default, and refuses an `init`, which nothing could show (4.6). The macro sees it where the `emit` is a statement of the block itself, its value is no future, and no `return`, `?`, `break`, `continue` or macro that could hold one stands before it; the standard library's and `tracing`'s macros that never leave do not count (Case CG). An output of a derived node starts with its `init` or its type's default in any case, until the first run.
 6. A node may have any number of outputs. A reader of one runs for its changes alone (Case CH).
-7. `|b.c|` depends on `c` alone: the body reruns when `c` changes, not when `b`'s own value does. `|b|` depends on `b`'s own value alone. The body reads the first as `b.c.get()`. `|b.c as color|` brings `color` into the body in place of `b.c`, as an import's `as` does in a JavaScript module (Case CD). `|b.c.node.state()|` depends on the state of `c`, and `|b.c.node.error()|` on its error (3.4).
+7. `|b.c|` depends on `c` alone: the body reruns when `c` changes, not when `b`'s own value does. `|b|` depends on `b`'s own value alone. The body reads the first as `b.c.get()`. `|b.c as color|` brings `color` into the body in place of `b.c`, as an import's `as` does in a JavaScript module (Case CD), and `|b as rest|` brings `rest` in place of `b`. `|b.c.node.state()|` depends on the state of `c`, and `|b.c.node.error()|` on its error (3.4).
 
 ## 4. Macro expansion
 
@@ -960,7 +960,7 @@ A sub-graph is a dependency, a capture and a `Readable` as its host-node is, and
 
 - Each parameter must implement `Readable` and contributes its node id to the subscription list. Mixed value types need no tuple trait. A `Setter` does not read, so it fails to compile here.
 - An annotated parameter becomes a type check: `let _: &SourceHandle<i32> = &count;`.
-- A path, `|b.c|`, subscribes to the sub-node it names. Without `as` the body reads it as written, `b.c.get()`, and `b` still means the sub-graph; with it, `|b.c as x|`, the body has `x`. A plain name is not renamed. A struct's field that is no output or field of a `node!` is bound to a local first.
+- A path, `|b.c|` or `|a.b.c|`, subscribes to the sub-node it names. Without `as` the body reads it as written, `b.c.get()`, and `b` still means the sub-graph; with it, `|b.c as x|`, the body has `x`. A plain name is renamed alike, `|count as n|`. A struct's field that is no output or field of a `node!` is bound to a local first.
 - A node's state or error, `|count.node.state()|` or `|b.c.node.error()|` (3.4), subscribes to that alone (7.6). It is read as written too, `count.node.state().get()`, or by the name `as` gives it. A handle's `node` itself, and any other method of it, is no dependency (4.6).
 - Naming one node twice, through two handles, gives one dependency; repeating a name is a compile error.
 - A parameter the body never mentions is still a dependency, but it is not captured: only the handles the body uses are cloned into it.

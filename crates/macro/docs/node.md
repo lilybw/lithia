@@ -75,8 +75,8 @@ let large: DerivedHandle<u32> = node!(|count| if count.get() > 9 { emit { node: 
 # }
 ```
 
-- Parameters name readable handles in scope: a node, an `Accessor`, or an output by its path, `b.c`, which
-  `as` renames for the body, `b.c as color`. A node's state or error is one too, `|count.node.state() as state|`.
+- Parameters name readable handles in scope: a node, an `Accessor`, or an output or field by its path, `b.c` or `a.b.c`.
+  `as` renames one for the body, `b.c as color`, `count as n`. A node's state or error is one too, `|count.node.state() as state|`.
 - A parameter may carry a type, `|count: SourceHandle<i32>|`, which the macro checks. It may not repeat, nor be a
   pattern, `ref`, `mut` or `_`.
 - In the body, `count.get()` is a `Ref`. The macro adds the `*` where a `Ref` may not stand, as in `count.get() * 2`;
