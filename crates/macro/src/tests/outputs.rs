@@ -11,7 +11,7 @@ const FORMS: &[(&str, &str)] = &[
     ("one output", "|count| following { emit { following: *count.get() + 1 } }"),
     (
         "output options",
-        "|n| (low, high { init: 0, equals: |a: &u32, b: &u32| a == b }, mid { no_equals }) { emit { low: 1 } }",
+        "|n| (low, high { init: 0, equals: |a: &u32, b: &u32| a == b }, mid { no_equals }) { emit { low: 1, mid: 2 } }",
     ),
     ("async derived outputs", "async |n| (out { init: 0 }) { tokio::task::yield_now().await; emit { out: *n.get() } }"),
     ("node options after outputs", "|n| (low) { emit { low: *n.get() } }, { disposed: MASK }"),
@@ -64,6 +64,12 @@ const ERRORS: &[(&str, &str, &str)] = &[
         "|n| (low, high) { emit { low: 1, middle: 0 } }",
         "`middle` is not an output of this node",
     ),
+    (
+        "an output that nothing gives a type",
+        "(out) { }",
+        "`out` is read as an output here, and the braces after it as the body, which never emits it, so it has no type",
+    ),
+    ("a body read as options", "p: (out) { init }", "`{ init }` is read as options here, and `init` needs a value"),
     (
         "emit without outputs",
         "|n| { emit { low: 0 }; *n.get() }",

@@ -7,7 +7,7 @@ use crate::captures::CaptureAnalyzer;
 use derived::{expand_derived, param_ident};
 use emitted_pieces::site;
 use fields::expand_fields;
-use hosted::{EmitScan, LowerEmit, OwnValue, bind_run, emitting_block, expand_source_host};
+use hosted::{EmitScan, LowerEmit, OwnValue, bind_run, emitting_block, expand_source_host, refuse_untyped};
 use keyed::KeyArg;
 use lithia_parsing::diagnostics;
 use lithia_parsing::hosted::{DepPath, HostForm, OutputSpec};
@@ -81,6 +81,7 @@ pub(crate) fn expand(input: NodeInput, name: NameOf, ecosystem: EcosystemAttribu
     };
     let target: &SubGraphTarget = &target;
     let outputs: Option<&[OutputSpec]> = input.hosted.as_ref().and_then(HostForm::outputs);
+    let emits: Option<EmitScan> = outputs.is_some().then(|| emits_of(&form));
     let site: TokenStream = site(&input.tokens, target.naming(), outputs.unwrap_or_default());
     let chains: OptionChains = OptionChains::of(&resolved);
     let key: Option<&KeyArg> = resolved.key.as_ref();
@@ -104,7 +105,22 @@ pub(crate) fn expand(input: NodeInput, name: NameOf, ecosystem: EcosystemAttribu
             expand_derived(closure, &site, &init, &chains, key, paths, plain, own_type, outputs, holds, target)?
         }
     };
+    // Last, as an emit to a name that is no output says more of an output that nothing emits.
+    if let Some((outputs, emits)) = outputs.zip(emits) {
+        refuse_untyped(outputs, &emits)?;
+    }
     Ok(hygienic(expansion))
+}
+
+/// The emits of the body a form with outputs has.
+fn emits_of(form: &Form<'_>) -> EmitScan {
+    match form {
+        Form::SourceHost(_, block) => EmitScan::of_block(block),
+        Form::AsyncSource(block) => EmitScan::of_block(&block.block),
+        Form::Derived(closure) => EmitScan::of(&closure.body),
+        Form::Source(value) => EmitScan::of(value),
+        Form::Fields(_) => EmitScan::default(),
+    }
 }
 
 /// The async block a source node's value or block that awaits stands for; an error for a value that leaves the function
@@ -209,7 +225,7 @@ fn lower_emits_expr(body: &mut Expr, targets: &EmitTargets<'_>) -> syn::Result<L
             *body = Expr::Block(syn::ExprBlock { attrs: Vec::new(), label: None, block });
         }
     }
-    Ok(LoweredEmits { any: true, node: scan.node, awaits })
+    Ok(LoweredEmits { any: true, node: scan.node(), awaits })
 }
 
 /// Records the identifiers a nested `node!` captures from the enclosing body (spec §4.2).

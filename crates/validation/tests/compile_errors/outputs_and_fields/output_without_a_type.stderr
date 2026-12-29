@@ -1,0 +1,35 @@
+error: `n` is read as an output here, and the braces after it as the body, which never emits it, so it has no type: emit it, `emit { n: … }`, or write its type, `n: T`; options after a value are `{ name: value }`
+  --> tests/compile_errors/outputs_and_fields/output_without_a_type.rs:11:43
+   |
+11 |     let _braces_after_a_value = node!(p: (n) {});
+   |                                           ^
+
+error: `n` is read as an output here, and the braces after it as the body, which never emits it, so it has no type: emit it, `emit { n: … }`, or write its type, `n: T`; options after a value are `{ name: value }`
+  --> tests/compile_errors/outputs_and_fields/output_without_a_type.rs:12:48
+   |
+12 |     let _a_body_that_emits_nothing = node!(p: (n) { n + 1 });
+   |                                                ^
+
+error: `out` is read as an output here, and the braces after it as the body, which never emits it, so it has no type: emit it, `emit { out: … }`, or write its type, `out: T`; options after a value are `{ name: value }`
+  --> tests/compile_errors/outputs_and_fields/output_without_a_type.rs:13:31
+   |
+13 |     let _derived = node!(|a| (out) {});
+   |                               ^^^
+
+error: `two` is read as an output here, and the braces after it as the body, which never emits it, so it has no type: emit it, `emit { two: … }`, or write its type, `two: T`; options after a value are `{ name: value }`
+  --> tests/compile_errors/outputs_and_fields/output_without_a_type.rs:14:32
+   |
+14 |     let _two = node!(|a| (one, two) { emit { one: *a.get() }; });
+   |                                ^^^
+
+error: `{ init }` is read as options here, and `init` needs a value: `{ init: … }`; to make it a body with outputs before it, write `{ (init) }`
+  --> tests/compile_errors/outputs_and_fields/output_without_a_type.rs:15:49
+   |
+15 |     let _options_or_a_body = node!(p: |a| out { init });
+   |                                                 ^^^^
+
+error: `{ init }` is read as options here, and `init` needs a value: `{ init: … }`; to make it a body with outputs before it, write `{ (init) }`
+  --> tests/compile_errors/outputs_and_fields/output_without_a_type.rs:16:51
+   |
+16 |     let _the_same_in_parentheses = node!(p: (n) { init }, q: 1u32);
+   |                                                   ^^^^

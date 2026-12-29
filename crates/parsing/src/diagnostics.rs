@@ -365,6 +365,20 @@ pub const DEPENDENCY_OPTIONS: &str = "a dependency takes no options yet; the nod
 /// The message for options after a `node!` that is a field's value ([spec §3.2](https://lilybw.com/lithia/spec/#32-options)).
 pub const OPTIONS_AFTER_NODE: &str = "this node is made by its own `node!`, which takes its options: `node!(…, { … })`";
 
+/// The message for `{ name }` after what may be a value or outputs, read as options of which `name` has no value.
+pub fn option_or_body(name: &str) -> String {
+    format!(
+        "`{{ {name} }}` is read as options here, and `{name}` needs a value: `{{ {name}: … }}`; to make it a body with outputs before it, write `{{ ({name}) }}`"
+    )
+}
+
+/// The message for the output `name` that nothing gives a type, which may have been meant as a value and its options.
+pub fn untyped_output(name: &str) -> String {
+    format!(
+        "`{name}` is read as an output here, and the braces after it as the body, which never emits it, so it has no type: emit it, `emit {{ {name}: … }}`, or write its type, `{name}: T`; options after a value are `{{ name: value }}`"
+    )
+}
+
 /// The message for a struct literal of `path` as a field's value, outside parentheses.
 pub fn struct_literal_in_field(path: &syn::Path) -> String {
     let name: String = crate::syntax::spell(quote::quote!(#path));

@@ -419,11 +419,12 @@ impl VisitMut for NotesReturned<'_> {
     fn visit_item_mut(&mut self, _: &mut syn::Item) {}
 }
 
-/// Finds the emits in a body or a value: the first one's `emit`, and whether any names `node`, the node's own value.
+/// Finds the emits in a body or a value: the first one's `emit`, and what they name, outputs and `node`, the node's own
+/// value.
 #[derive(Default)]
 pub(super) struct EmitScan {
     pub(super) first: Option<syn::Path>,
-    pub(super) node: bool,
+    pub(super) names: HashSet<String>,
     pub(super) count: usize,
 }
 
@@ -441,6 +442,26 @@ impl EmitScan {
         scan.visit_block(body);
         scan
     }
+
+    /// Whether any emits `node`, the node's own value.
+    pub(super) fn node(&self) -> bool {
+        self.names.contains("node")
+    }
+}
+
+/// Refuses each of `outputs` that nothing written at the `node!` gives a type: it writes none, has no option that takes a
+/// value of it, and `body` never emits it (spec §3.7, §4.6).
+pub(super) fn refuse_untyped(outputs: &[OutputSpec], body: &EmitScan) -> syn::Result<()> {
+    let mut errors: Option<syn::Error> = None;
+    for output in outputs {
+        let name: String = output.name.unraw().to_string();
+        let typed: bool =
+            output.ty.is_some() || [&output.init, &output.equals, &output.disposed].into_iter().any(Option::is_some);
+        if !typed && !body.names.contains(&name) {
+            combine(&mut errors, syn::Error::new_spanned(&output.name, diagnostics::untyped_output(&name)));
+        }
+    }
+    errors.map_or(Ok(()), Err)
 }
 
 impl<'ast> Visit<'ast> for EmitScan {
@@ -458,9 +479,10 @@ impl<'ast> Visit<'ast> for EmitScan {
         if let Some(lit) = as_emit(expr) {
             self.first.get_or_insert_with(|| lit.path.clone());
             self.count += 1;
-            self.node |= lit.fields.iter().any(
-                |field: &syn::FieldValue| matches!(&field.member, syn::Member::Named(name) if name.unraw() == "node"),
-            );
+            self.names.extend(lit.fields.iter().filter_map(|field: &syn::FieldValue| match &field.member {
+                syn::Member::Named(name) => Some(name.unraw().to_string()),
+                syn::Member::Unnamed(_) => None,
+            }));
         }
         syn::visit::visit_expr(self, expr);
     }
@@ -834,12 +856,12 @@ pub(super) fn expand_source_host(
     }
     let stmts: &[syn::Stmt] = &body.stmts;
     let out: Ident = node_token();
-    let end: TokenStream = match scan.node {
+    let end: TokenStream = match scan.node() {
         true => returned_value_end(&written, &quote!(__lithia_returned.__lithia_target(&__lithia_body, #out))),
         // What it returns is its node's value (spec §3.6).
         false => quote!(#lithia::__private::EndsWithItem),
     };
-    let always_emitted: bool = never.contains("node") || !scan.node;
+    let always_emitted: bool = never.contains("node") || !scan.node();
     let returned: TokenStream = quote!(__lithia_returned);
     let start: TokenStream = {
         // The node's own value alone decides what it starts with.

@@ -697,11 +697,29 @@ fn parse_field_options(input: ParseStream<'_>, value: &Expr) -> syn::Result<Grou
         let message: String = diagnostics::struct_literal_in_field(&literal.path);
         return Err(syn::Error::new_spanned(quote!(#literal #group), message));
     }
-    options?;
+    let options: Options = options?;
+    if options.len() == 1
+        && let Some(OptionArg { name, value: None }) = options.first()
+        && name != "no_equals"
+        && may_be_outputs(value)
+    {
+        return Err(syn::Error::new_spanned(name, diagnostics::option_or_body(&name.to_string())));
+    }
     if input.peek(syn::token::Brace) {
         return Err(input.error(diagnostics::NOT_LAST));
     }
     Ok(group)
+}
+
+/// Whether `value`, before braces, could as well be outputs before a body: `(a)` or `(a, b)`, and after parameters `a`.
+fn may_be_outputs(value: &Expr) -> bool {
+    let is_a_name = |expr: &Expr| -> bool { matches!(expr, Expr::Path(path) if path.path.get_ident().is_some()) };
+    match value {
+        Expr::Closure(closure) => is_a_name(&closure.body) || may_be_outputs(&closure.body),
+        Expr::Paren(inner) => is_a_name(&inner.expr),
+        Expr::Tuple(tuple) => tuple.elems.iter().all(is_a_name),
+        _ => false,
+    }
 }
 
 /// The path `value` ends in, after which braces would make a struct literal: `Point` in `&Point` and in `|x| Point`.

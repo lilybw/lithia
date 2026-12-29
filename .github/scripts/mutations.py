@@ -3526,6 +3526,14 @@ MUTATIONS: list[Mutation] = [
         "    let key: Option<KeyArg> = shared_key.or(key);\n",
         "edge", "a_field_with_a_key_starts_over_though_its_node_stays",
     ),
+    Mutation(
+        "N135", "An output that nothing gives a type left to the compiler, whose error names what `node!` made of it "
+        "(spec §4.6)",
+        "crates/macro/src/node/hosted.rs",
+        "        if !typed && !body.names.contains(&name) {\n",
+        "        if false && !typed && !body.names.contains(&name) {\n",
+        "macro", "errors_of_outputs_carry_the_specs_messages",
+    ),
 ]
 
 # A test function: its attribute, any others after it, and its name.
