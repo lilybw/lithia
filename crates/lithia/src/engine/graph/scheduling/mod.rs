@@ -96,8 +96,6 @@ pub(crate) struct SchedulingState {
     pub(crate) disposed: bool,
     /// A stopped run's generation is being released; the node is not quiet until it is.
     pub(crate) releasing: bool,
-    /// Failed through its parents rather than its own panic.
-    pub(crate) failed_by_parents: bool,
     /// On a chain root: no node below has two parents or `batches: WHOLE`, so a write may go
     /// unframed (spec §7.2, Framing).
     pub(crate) unframed_writes_allowed: bool,
@@ -125,7 +123,7 @@ pub(crate) struct RunSchedule {
     /// The first polls of loads yet to end, and the propagation windows that wait for those alone; made for the first.
     pub(crate) first_polls_due: Option<Box<FirstPollsDue>>,
     /// Clock stamp when the run behind the node's values started; none while no run stands behind them: before the
-    /// first, once it declined one, or once a parent failed as one was stopped, kept off or had panicked (spec §9.2).
+    /// first, once it declined one, or once a parent's failure kept one off that the stamps don't tell of (spec §9.2).
     pub(crate) ran_at: Stamp,
     /// It declined a run as nothing reached it, and owes that run once something does again (spec §7.2, Creator order).
     pub(crate) owes_a_run: bool,
@@ -226,7 +224,6 @@ impl SchedulingState {
             creations: None,
             disposed: false,
             releasing: false,
-            failed_by_parents: false,
             unframed_writes_allowed: true,
             waves: None,
             claim: None,

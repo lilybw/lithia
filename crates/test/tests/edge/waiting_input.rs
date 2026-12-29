@@ -458,7 +458,7 @@ enum JoinedRun {
 }
 
 /// A successor whose predecessor had released all it took over has released only with its own first poll: until then
-/// `flush` waits for a change it came too late for, one it read, or a failure that stops it (spec §7.2, §11.3).
+/// `flush` waits for a change it came too late for, one it read, or a parent's failure (spec §7.2, §11.3).
 async fn flush_waits_for_a_run_that_took_over_only_released_propagation_windows(joined_run: JoinedRun) {
     const LONG: Duration = Duration::from_secs(10);
     let [awaited, polled, superseded, framed, started, flush_returned]: [Gate; 6] =
@@ -528,7 +528,7 @@ async fn flush_waits_for_a_successor_in_its_first_poll_that_read_a_change() {
 }
 
 #[lithia::test(tokio::test(flavor = "multi_thread", worker_threads = 4))]
-async fn flush_waits_for_a_successor_in_its_first_poll_that_a_parents_failure_stops() {
+async fn flush_waits_for_a_successor_in_its_first_poll_whose_node_a_parent_fails() {
     flush_waits_for_a_run_that_took_over_only_released_propagation_windows(JoinedRun::Panics).await;
 }
 

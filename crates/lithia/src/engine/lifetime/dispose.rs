@@ -11,7 +11,6 @@ use crate::access::sub_nodes::SubNode;
 use crate::api::state::Failure;
 use crate::engine::context;
 use crate::engine::graph::ids::{NodeId, Stamp};
-use crate::engine::graph::load::DroppedLoads;
 use crate::engine::graph::node::{ChangeSender, NodeRef};
 use crate::engine::graph::outputs::AnyOutput;
 use crate::engine::graph::parts::Edge;
@@ -56,7 +55,7 @@ pub(crate) fn dispose(host: &NodeRef, output: Option<u32>) {
             }
         }
     };
-    let Closed { lost_by, reached, recounted, outputs, kept, dropped } = closed;
+    let Closed { lost_by, reached, recounted, outputs, kept } = closed;
     for readers in recounted {
         readers.settle();
     }
@@ -79,7 +78,6 @@ pub(crate) fn dispose(host: &NodeRef, output: Option<u32>) {
     if let Some(kept) = kept {
         kept.release(host);
     }
-    dropped.wake();
     match output {
         None => {
             // A ghost supports nothing: its targets, creations and the children of its own value lose its edges.
@@ -126,7 +124,6 @@ struct Closed {
     outputs: (Stamp, SubNodesChanged),
     /// What it kept for the parents it lost itself.
     kept: Option<Box<LostParents>>,
-    dropped: DroppedLoads,
 }
 
 /// Makes `host`, or its output at `output`, a ghost, under its write and scheduling locks: no write or emit lands in it
@@ -163,7 +160,6 @@ fn close(host: &NodeRef, output: Option<u32>, item: &LastItem, known: &Children)
         recounted: Vec::new(),
         outputs: (Stamp::NONE, SubNodesChanged::none()),
         kept: None,
-        dropped: DroppedLoads::default(),
     };
     // With the lock still held: a child linked later finds it closed, and what it shows as a ghost.
     match output {
@@ -179,7 +175,7 @@ fn close(host: &NodeRef, output: Option<u32>, item: &LastItem, known: &Children)
 fn close_host(host: &NodeRef, sched: &mut SchedulingState, closed: &mut Closed) {
     let fails: bool = host.identity().shape.ghost_fails();
     let failure: Option<Arc<Failure>> = fails.then(|| Arc::new(Failure::new(HOST_DISPOSED, *host.identity().site)));
-    closed.dropped.append(host.outputs_follow_the_disposal(failure.as_ref()));
+    host.outputs_inherit(failure.as_ref());
     let mut failed: SubNodesChanged = SubNodesChanged::none();
     for (index, output) in (0u32..).zip(host.outputs()) {
         if !output.visible_state().is_ghost() && output.fails_with_the_host() {

@@ -122,9 +122,9 @@ pub(crate) enum TaskTakenIn {
 /// What a load under way gave its node.
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(crate) enum LoadGave {
-    /// A value or a failure, as its last act.
+    /// A value, as its last act.
     LastValue,
-    /// Nothing: it has ended.
+    /// None: it has ended, or failed, and what its code handed over goes on, as what a body did (spec §9.1).
     NoValue,
     /// A value its own code emitted: it goes on.
     Item,

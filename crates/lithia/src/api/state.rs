@@ -31,7 +31,7 @@ pub struct Failure {
     pub message: String,
     /// Where the failed node was created.
     pub site: Site,
-    /// The failures of the parents that caused this one.
+    /// The failures of the parents that caused this one, then the node's own while it has failed by itself as well.
     pub causes: Vec<Arc<Failure>>,
 }
 
@@ -39,6 +39,22 @@ impl Failure {
     /// A failure with no causes.
     pub(crate) fn new(message: impl Into<String>, site: Site) -> Failure {
         Failure { message: message.into(), site, causes: Vec::new() }
+    }
+
+    /// Whether both are one failure: the same one, or two put together from the same causes (spec §9.2).
+    pub(crate) fn is_the_same_as(&self, other: &Failure) -> bool {
+        let of_the_same_causes = || -> bool {
+            !self.causes.is_empty()
+                && self.causes.len() == other.causes.len()
+                && self
+                    .causes
+                    .iter()
+                    .zip(&other.causes)
+                    .all(|(one, two): (&Arc<Failure>, &Arc<Failure>)| Arc::ptr_eq(one, two))
+                && self.message == other.message
+                && self.site == other.site
+        };
+        std::ptr::eq(self, other) || of_the_same_causes()
     }
 }
 

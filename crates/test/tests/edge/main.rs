@@ -12,6 +12,7 @@ mod diagnostics;
 mod disposal;
 mod drops;
 mod emits;
+mod failures;
 mod fields_as_outputs;
 mod formatting;
 mod generated;

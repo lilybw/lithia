@@ -273,7 +273,7 @@ fn end_poll(
     let outcome: PollOutcome = polled.unwrap_or_else(|panic: PanicPayload| {
         protocol::lifecycle::end_by_panic(node, control, &panic_message(&*panic))
     });
-    // Those a panic dropped are not taken in; what it handed to an output that withstands it goes on (spec §9.1).
+    // What the body handed over goes on, whether it panicked since or not (spec §9.1).
     let HandedOver { tasks, windows, held, mut closes }: HandedOver = hand_over(node, control, loads);
     let mut batch: Option<Batch> = batch;
     if !held.is_empty() {

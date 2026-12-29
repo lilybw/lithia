@@ -37,23 +37,23 @@ TLC found and how to run it. Each rule its mutation tables record is kept as cod
 `.github/scripts/tla_mutations.py`, which applies it to a copy of `docs/tla`; `extended.yml` checks that
 each still fails its own model.
 
-- Models: 137, 79 of scheduling, one of an async source's block, 19 of outputs and the values handed over to be
+- Models: 157, 79 of scheduling, one of an async source's block, 39 of outputs and the values handed over to be
   awaited, and 38 of lifetimes, 14 of those of the counted support the engine follows and the rest of the sweeps it
-  replaced, each with its distinct states and depth in `docs/tla/models/counts.tsv` and a tier. The quick tier (129
-  rows) checks the small models whole and every larger one to a depth bound; the 84 models of the ci tier hold 14.5
+  replaced, each with its distinct states and depth in `docs/tla/models/counts.tsv` and a tier. The quick tier (147
+  rows) checks the small models whole and every larger one to a depth bound; the 102 models of the ci tier hold 20.1
   million states in all; `extended.yml` runs the largest, `MCCutKeyed`.
 - Termination and merged steps: each model checks termination without fairness, and `Scheduling.tla` takes three
   bookkeeping steps inside the step before them; both are described in `docs/tla/README.md` (Termination without
   fairness, Merged steps).
-- Mutations: 197 rules (S1–S100 but S9 and S56, L1–L38 but L24 and L25, A1–A7, E1–E56), each failing its own model by
-  a named property but S77 and S81, two stabilizations kept as rows a model cannot catch (README, Findings); 112 of
-  the 137 models have at least one. The quick tier caught 70 of the first 78, as `docs/tla/README.md` records;
-  `tla_mutations.py --tier quick` counts it anew.
+- Mutations: 241 rules (S1–S100 but S9 and S56, L1–L38 but L24 and L25, A1–A7, E1–E103 but E76, E77 and E85), each
+  failing its own model by a named property but S77 and S81, two stabilizations kept as rows a model cannot catch
+  (README, Findings); 130 of the 157 models have at least one. The quick tier caught 70 of the first 78, as
+  `docs/tla/README.md` records; `tla_mutations.py --tier quick` counts it anew.
 - Not modelled: no model has a node's parents fail it while a cut rerun of it is seeded, so that what the rerun
   was to leave alone is then left to no run (`Decide` and `T_Start` empty it in `Scheduling.tla`) is checked
   by no model and no rule, only by the edge test of spec §7.4 and kept mutation K16. No node fails in
-  `MCWaitingFramed`, the only model that checks `FlushWaitsForFirstPolls`, so that `flush` waits for the first poll a
-  parent's failure stops is checked only by an edge test and kept mutation G79.
+  `MCWaitingFramed`, the only model that checks `FlushWaitsForFirstPolls`, so that `flush` waits for the first poll of a
+  node its parent fails is checked only by an edge test and kept mutation G79.
 
 ## Loom
 
@@ -202,16 +202,16 @@ shows only when its test is run.
   delivered, which block a write and a refresh replace, the block refused, which alone has a cut rerun (K14, K19, K21)
   and whose targets no later block leaves alone (K22), and none once the node's parents fail it (K16);
   Q1–Q3, the comparator a node takes by default; D1–D4, where drops run and the runtime they run in;
-  D5–D28, what a disposal leaves: the last item each child still runs on, what is held for it and for how long
+  D5–D27, what a disposal leaves: the last item each child still runs on, what is held for it and for how long
   (D16–D20), what that last run makes, replaces or refreshes (D22, D23, D25), the constants, with the keyed nodes they
-  made and a refresh that meets one (D12, D21, D24, D26–D28), a disposed host-node's outputs, and what its body gave
-  them or was to.
-- P1–P36, sub-nodes: the filtered releases, readers of some sub-nodes, the state and error their stamps
+  made (D12, D21, D24, D26, D27), a disposed host-node's outputs, and what its body gave them or was to.
+- P1–P45, sub-nodes: the filtered releases, readers of some sub-nodes, the state and error their stamps
   tell apart, an error kept while a rerun is pending and cleared by a success, a state dependency that
   reads no value, plain nodes' stamps, readers that read what was stabilized, a stabilization's busy mark,
   its store before its stamp, the successes and shutdowns it stabilizes and the streams it wakes after the
-  scheduling lock, a failure through the parents kept while its causes are the same, what it leaves a node owed (P30–P36), an output's first
-  emit stabilized for the readers of its state, an output's own stamp and the changes a release brings its readers,
+  scheduling lock, a failure through the parents kept while its causes are the same, what it leaves a node owed (P30–P36, P44), what
+  the node shows meanwhile (P37–P40) and as it ends (P42, P43, P45), a load's value while a later one is to come (P41), an
+  output's first emit stabilized for the readers of its state, an output's own stamp and the changes a release brings its readers,
   the `Pending` a phase lets be stabilized, and flicker
   suppression's loom models: a stabilization under way marked busy until its stamp is set, and the state
   and error read under the stabilization lock.
@@ -265,23 +265,24 @@ shows only when its test is run.
   has released, an item whose block is replaced while it is compared, and an output's streams ending with their
   sender's lock released, and a write letting go of its comparator and its value with the write lock released; O1–O9, a node's own value as its output `node`, runs that emit nothing and an empty output
   list; O10, a wake under its sender's lock; V1–V3, the word cell's count and fences.
-- G1–G89 but G10, G29, G31 and G64, loads and the outputs they are for, lettered apart from the L of the lifetime specs:
-  - G1–G5, G11, G15, G19, G28 and G30, a load beside what drops it: a write, a disposal, a parent's failure, a
-    shutdown or a later run, the wake its task is owed and the locks it is dropped and awaited under;
-  - G7–G9, G34, G35 and G39, the `Pending` it leaves on its node, whose it is and who sees it;
-  - G6, G13, G16, G17, G26, G27, G32, G70 and G74–G76, what a write, an emit and a run's end replace, as the block, its body,
+- G1–G95 but G10, G24, G29, G31, G53, G64, G77, G78, G81 and G82, loads and the outputs they are for, lettered apart from the L of the lifetime specs:
+  - G1–G5, G11, G15, G19, G28 and G30, a load beside what drops it: a write, a disposal, a shutdown or a
+    later run, the wake its task is owed and the locks it is dropped and awaited under;
+  - G8, G9, G34, G35 and G39, the `Pending` it leaves on its node, whose it is and who sees it;
+  - G6, G7, G13, G16, G17, G26, G27, G32, G70 and G74–G76, what a write, an emit and a run's end replace, as the block, its body,
     the load's own code or code outside brings it;
   - G12, G14 and G33, the load that waits behind another; G20 and G21, the writers a value lands with, which end a loop;
-  - G18, G22–G25, G53, G54, G58, G59 and G77–G83, failures: an output's own, a parent's, a body's panic, that of a run
-    already superseded, an emit or a first poll beside the failure that stops its run, and two failures that meet;
+  - G18, G22, G23, G25, G54, G58, G59, G79, G80 and G83, failures: an output's own, a parent's, a body's panic, that of a
+    run already superseded, a first poll beside a failure, and two failures that meet;
   - G37, G38, G40, G41, G55–G57, G60–G63, G65–G67, G69, G71 and G72, the windows that wait for a load's first poll:
     which are held for it, what lets go of them as it is dropped or replaced, the readers and nodes that come and go
     meanwhile, and the windows of what its code writes;
   - G36, G42, G43, G52 and G68, what a load's code creates, reaches or hands out and who holds it;
   - G44–G51, G84, G85 and G87, an output as a node of its own: its disposal, its support, its host-node's disposal, its
     reflow and its scope;
-  - G88 and G89, what the maker of a keyed source node gives, compared with what it gave last, and a load made from a
-    node's value, which that node's change starts again;
+  - G88–G94, what the maker of a keyed source node gives, compared with what it gave last: a load made from a node's
+    value, which that node's change starts again, a load given again, which goes on, and one it gives no more;
+  - G95, a store, which settles once what its fields load has landed;
   - G73 and G86, the hold a load's task has on its node, which `settled` waits for.
 - I1–I7, the standard traits and the keyed lookup: outputs' own ids and the keyed change detectors that compare them, a
   `Ref` built from a primitive, sites' equality, a stream's end, the order of an operator's operands, and what a
