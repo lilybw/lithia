@@ -13,7 +13,6 @@ use crate::engine::graph::parts::{NamedOutputs, OptionalPart, OutputsPart};
 use crate::engine::sync::{Mutex, MutexGuard};
 
 /// The fields linked to a host-node, by weak references.
-#[derive(Default)]
 pub(crate) struct FieldsFailingWithTheHost(Mutex<Vec<WeakNodeRef>>);
 
 impl FieldsFailingWithTheHost {
@@ -76,7 +75,8 @@ impl<Outputs: OutputsPart> OptionalPart<NamedOutputs> for OutputsBesideLinkedFie
     }
 
     fn made(make: impl FnOnce() -> NamedOutputs) -> Self {
-        OutputsBesideLinkedFields { outputs: Outputs::made(make), fields: FieldsFailingWithTheHost::default() }
+        let fields: FieldsFailingWithTheHost = FieldsFailingWithTheHost(Mutex::new(Vec::new()));
+        OutputsBesideLinkedFields { outputs: Outputs::made(make), fields }
     }
 
     #[inline]
