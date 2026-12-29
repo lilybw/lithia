@@ -503,24 +503,49 @@ fn same_parity(one: &u32, other: &u32) -> bool {
 
 /// A field is the output it is short for, so it takes each of an output's options, a plain value's too (spec §3.7).
 #[lithia::test]
-async fn a_field_takes_each_option_of_its_output() {
+async fn a_field_takes_equals_as_its_output_does() {
     a_field_takes!({ equals: same_parity }, { equals: same_parity });
+}
+
+/// `no_equals` is one of them.
+#[lithia::test]
+async fn a_field_takes_no_equals_as_its_output_does() {
     a_field_takes!({ no_equals }, { no_equals });
+}
+
+/// `init` is for a value that is awaited.
+#[lithia::test]
+async fn a_field_takes_init_as_its_output_does() {
     a_field_takes!({}, { init: 3 });
 }
 
-/// A field fails with its store only where its own `resilience` says so, as an output does with its host-node (spec §9.2).
+/// A field fails with its store only where its own `resilience` says so, as an output with its host-node (spec §9.2).
 #[lithia::test]
-async fn a_field_takes_the_resilience_of_its_output() {
+async fn a_field_without_resilience_fails_as_its_output_does() {
     a_field_takes!({ resilience: NONE }, { resilience: NONE });
+}
+
+/// The same under `PARTIAL`.
+#[lithia::test]
+async fn a_field_of_partial_resilience_fails_as_its_output_does() {
     a_field_takes!({ resilience: PARTIAL }, { resilience: PARTIAL, init: 3 });
+}
+
+/// The same under `COMPLETE`, the default.
+#[lithia::test]
+async fn a_field_of_complete_resilience_stays_as_its_output_does() {
     a_field_takes!({ resilience: COMPLETE }, { resilience: COMPLETE });
 }
 
 /// A disposed field shows what its own `disposed` says, as an output does (spec §10.5).
 #[lithia::test]
-async fn a_field_takes_the_disposed_option_of_its_output() {
+async fn a_field_disposed_under_mask_shows_what_its_output_does() {
     a_field_takes!({ disposed: MASK }, { disposed: MASK });
+}
+
+/// The same under `PEND`.
+#[lithia::test]
+async fn a_field_disposed_under_pend_shows_what_its_output_does() {
     a_field_takes!({ disposed: PEND }, { disposed: PEND, init: 3 });
 }
 
