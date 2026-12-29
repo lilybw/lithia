@@ -667,7 +667,7 @@ MUTATIONS: list[SpecMutation] = [
     SpecMutation(
         "S106", "A node with a run in flight is failed by its parents no longer than they fail it", "Scheduling.tla",
         r"IF s.bp /\ (~force \/ s.run.on) THEN", r"IF s.bp /\ ~force THEN",
-        "MCRecoverRunning", "RecoversWhileItRuns",
+        "MCRecoverInFlight", "RecoversWhileItRuns",
     ),
     SpecMutation(
         "S91", "A reflow or a forced rerun a parent's failure prevents is owed", "Scheduling.tla",
@@ -993,8 +993,8 @@ MUTATIONS: list[SpecMutation] = [
     ),
     SpecMutation(
         "E12", "A body's panic fails the outputs that do not withstand it", "OutputLoads.tla",
-        "ELSE Followed(0, [shown EXCEPT ![0] = OwnValue(@, how, ls)])",
-        "ELSE [shown EXCEPT ![0] = OwnValue(@, how, ls)]",
+        """out' = Followed(0, [out EXCEPT ![0] = In(@, "failed")])""",
+        """out' = [out EXCEPT ![0] = In(@, "failed")]""",
         "MCLoadsFailWithHost", "InheritsWhileItFails",
     ),
     SpecMutation(

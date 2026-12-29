@@ -330,6 +330,7 @@ too. `CutsNeedCycles` runs on those and on every model with a body that writes o
 | `MCRecover` | An async node whose value changes and that may panic at any poll, under two writes: its child (`resilience: NONE`) fails while it is failed, and reruns once it recovers with a new value. | 120 269 |
 | `MCResilience` | The same with a grandchild under `resilience: PARTIAL` on both, and values that never change, so a recovered child is restored without a run. | 43 989 |
 | `MCRecoverRunning` | A node that may panic and its child (`resilience: NONE`), both synchronous, under two writes and a third the second defers: a failure can reach the child as it runs, which goes on, so the child doesn't rerun once the node recovers to an equal value. | 134 880 |
+| `MCRecoverInFlight` | A node whose value changes and that may panic and its async child (`resilience: NONE`), under three writes, two of them once the first has settled: the parent can fail and recover while the child's run is suspended. | 1 |
 | `MCRecoverOwn` | The same nodes, of which the child may panic too, under a reflow of it, a write, and another once that has settled: a child that failed by itself, and which its parent then fails as well, runs again as that recovers to an equal value. | 38 412 |
 | `MCRecoverPrevented` | The same nodes under a write, a reflow of the child and a write that waits for the reflow's window: the failure can prevent the reflow, in the child's decision or as its run would start, and the reflow is owed once the node recovers. | 16 827 |
 | `MCWhole` | A `batches: WHOLE` join of a source and an async node on it, under two writes: a propagation window that becomes ready while the other still waits is deferred, and the run takes both. | 580 831 |
@@ -725,7 +726,7 @@ rule:
 | A parent's failure lets the run in flight go on | `FailuresEndNoRun` | `MCRecoverRunning` | 12 794, 16 s |
 | The run's first release shows what its parents have failed the node with meanwhile | `ResilienceConsistent` | `MCFlickerRunning` | 47 751, 35 s |
 | A node that failed by itself beneath its parents' failure reruns as they recover | `OwnFailureRetried` | `MCRecoverOwn` | 32 382, 26 s |
-| A node with a run in flight is failed by its parents no longer than they fail it | `RecoversWhileItRuns` | `MCRecoverRunning` | not counted yet |
+| A node with a run in flight is failed by its parents no longer than they fail it | `RecoversWhileItRuns` | `MCRecoverInFlight` | 120 281, 100 s |
 | A node whose last run its inputs still match recovers without another | `RecoversPrecisely` | `MCRecoverRunning` | 19 852, 15 s |
 | A reflow or a forced rerun a parent's failure prevents is owed | `ReflowRan` | `MCRecoverPrevented` | 14 495, 13 s |
 | So is one a start prevents | `ReflowRan` | `MCRecoverPrevented` | 16 466, 17 s |
@@ -1580,7 +1581,7 @@ states each time. Most of these searches reach 5 to 40 thousand states in under 
 
 The tables' rules are kept as code in [`.github/scripts/tla_mutations.py`](../../.github/scripts/tla_mutations.py)
 (S1–S106 but S9, whose yield is gone, S56, which went into S42 with `MCPortsTold`, and S90, L1–L38 but L24 and L25,
-A1–A7 and E1–E110 but E76, E77, E85, E89, E90, E92 and E93, whose rules are gone: 132 of the 158 models have at least
+A1–A7 and E1–E110 but E76, E77, E85, E89, E90, E92 and E93, whose rules are gone: 133 of the 159 models have at least
 one), which `extended.yml` runs against their own models; `tla_mutations.py --tier quick` runs each against the quick
 tier. On 2026-12-03 every one of the first 78 failed its own model by the property its row names, and the quick tier
 caught 70. Those include all it caught before the merged steps, and, through `Progress`, the four that failed only
