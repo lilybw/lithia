@@ -2580,11 +2580,8 @@ MUTATIONS: list[Mutation] = [
         "G88", "What the maker of a keyed source node gives compared with what the node holds, not with what it gave "
         "last, so a write from outside goes as the maker runs again (spec §4.7)",
         "crates/lithia/src/engine/protocol/write.rs",
-        "        let last: LastGiven = keyed.last_given.lock().note(self.output_index(), LastGiven::Nothing);\n",
-        "        let last: LastGiven = match self.cell().load() {\n"
-        "            Some(held) => LastGiven::Value(Arc::new(held)),\n"
-        "            None => LastGiven::Nothing,\n"
-        "        };\n",
+        "        let last: Option<AnyValue> = keyed.last_given.lock().value(self.output_index());\n",
+        "        let last: Option<AnyValue> = self.cell().load().map(|held: Ref<K>| -> AnyValue { Arc::new(held) });\n",
         "edge", "a_write_from_outside_stays_until_the_maker_gives_another_value",
     ),
     Mutation(
@@ -2626,6 +2623,15 @@ MUTATIONS: list[Mutation] = [
         "    if own_load_ends {\n        note_given(node.as_node(), [(None, LastGiven::Nothing)]);\n    }\n",
         "",
         "edge", "a_load_that_has_ended_starts_again_as_it_is_given_again",
+    ),
+    Mutation(
+        "G94", "What the maker of a keyed source node gave last taken out while it is compared, so a comparator that panics "
+        "loses it and the maker's next run writes over what was written since (spec §4.7)",
+        "crates/lithia/src/engine/protocol/write.rs",
+        "        let is_the_same: bool = last\n",
+        "        drop(keyed.last_given.lock().note(self.output_index(), LastGiven::Nothing));\n"
+        "        let is_the_same: bool = last\n",
+        "edge", "a_comparator_that_panics_loses_nothing_the_maker_gave",
     ),
     Mutation(
         "G32", "What a load's own code emits to the node it is for taken for a later write of the body, which drops the "

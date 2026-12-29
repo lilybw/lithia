@@ -5,9 +5,9 @@
 //! so that a write from outside stays until it gives another value (spec §4.7, §10.1, Keyed nodes).
 
 use std::sync::Arc;
-use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 
-use lithia::{DerivedHandle, Ref, SourceHandle, node};
+use lithia::{DerivedHandle, Ref, SourceHandle, State, node};
 
 /// Two sources a maker reads: `x`, which its nodes are made from, and `y`, which only runs it again.
 fn read() -> (SourceHandle<u32>, SourceHandle<u32>) {
@@ -564,6 +564,46 @@ async fn a_keyed_node_of_fields_is_found_again_whatever_its_fields_are() {
     let again: Ref<Made> = maker.get();
     assert_eq!(ids(&again.0), ids(sources));
     assert_eq!(again.1.as_ref().expect("made").id(), area.id());
+}
+
+/// Whether comparing two `Fragile` panics.
+static FRAGILE_PANICS: AtomicBool = AtomicBool::new(false);
+
+/// A number that cannot always be compared.
+#[derive(Clone, Default)]
+struct Fragile(u32);
+
+impl PartialEq for Fragile {
+    fn eq(&self, other: &Fragile) -> bool {
+        assert!(!FRAGILE_PANICS.load(Ordering::SeqCst), "compared");
+        self.0 == other.0
+    }
+}
+
+/// A comparator that panics as its maker gives a value again leaves what was given last to compare the next with.
+#[lithia::test]
+async fn a_comparator_that_panics_loses_nothing_the_maker_gave() {
+    let y: SourceHandle<u32> = node!(1);
+    let maker: DerivedHandle<Option<SourceHandle<Fragile>>> = node!(
+        |y| {
+            let _ = y.get();
+            Some(node!(Fragile(1), { key: 1u32 }))
+        },
+        { no_equals },
+    );
+    lithia::flush().await;
+    let made: SourceHandle<Fragile> = (*maker.get()).clone().expect("made");
+    made.set(Fragile(50));
+    lithia::flush().await;
+    FRAGILE_PANICS.store(true, Ordering::SeqCst);
+    y.set(2);
+    lithia::flush().await;
+    assert!(maker.node.state().get() == State::Failed, "its run compared the two");
+    FRAGILE_PANICS.store(false, Ordering::SeqCst);
+    y.set(3);
+    lithia::flush().await;
+    let again: SourceHandle<Fragile> = (*maker.get()).clone().expect("made");
+    assert_eq!((again.get().0, again.id() == made.id()), (50, true));
 }
 
 /// A field with a key of its own, in a node of fields without one, stays as long as its key does.

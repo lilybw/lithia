@@ -192,8 +192,16 @@ pub(crate) type LoadGiven = (Option<u32>, CapturedComparisonInputs);
 pub(crate) struct LastGivenValues(Vec<LastGiven>);
 
 impl LastGivenValues {
-    /// What the load `output`, or the own value, was given is made of, unless that was a value; shared, for a
-    /// comparison with no lock held.
+    /// The value `output`, or the own value, was given, unless that was a load; shared, for a comparison with no lock
+    /// held.
+    pub(crate) fn value(&self, output: Option<u32>) -> Option<AnyValue> {
+        match self.0.get(LastGivenValues::place_of(output))? {
+            LastGiven::Value(value) => Some(value.clone()),
+            LastGiven::Nothing | LastGiven::Load(_) => None,
+        }
+    }
+
+    /// What the load `output`, or the own value, was given is made of, unless that was a value; shared alike.
     pub(crate) fn load(&self, output: Option<u32>) -> Option<CapturedComparisonInputs> {
         match self.0.get(LastGivenValues::place_of(output))? {
             LastGiven::Load(made_of) => Some(made_of.clone()),

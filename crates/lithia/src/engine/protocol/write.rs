@@ -18,6 +18,7 @@ use crate::engine::graph::keyed::LastGiven;
 use crate::engine::graph::landing::{self, Comparison, Displaced, compare, stamp_version};
 use crate::engine::graph::load::{Load, LoadOwner, ValueOnceThere};
 use crate::engine::graph::node::{AnyNode, NodeRef};
+use crate::engine::graph::outputs::AnyValue;
 use crate::engine::graph::place::ValueLocation;
 use crate::engine::graph::sub_nodes::SubNodesChanged;
 use crate::engine::graph::visible_state::VisibleState;
@@ -89,27 +90,28 @@ impl<K: NodeValue> ValueLocation<K> {
     pub(crate) fn give(&self, value: K) {
         let Some(keyed) = self.as_node().keyed() else { unreachable!("lithia: a node reclaimed by its key has one") };
         let runtime: Option<&Handle> = self.as_node().identity().runtime();
-        // Compared with no lock held; only its maker's run, one at a time, gives a node anything.
-        let last: LastGiven = keyed.last_given.lock().note(self.output_index(), LastGiven::Nothing);
-        let is_the_same: bool = match &last {
-            LastGiven::Value(last) => {
-                last.downcast_ref::<Ref<K>>().is_some_and(|last: &Ref<K>| self.finds_equal(last, &value))
-            }
-            LastGiven::Nothing | LastGiven::Load(_) => false,
-        };
-        let (given, let_go): (LastGiven, LastGiven) = if is_the_same {
+        // Compared with no lock held, and kept meanwhile, as a comparator may panic; only its maker's run, one at a time,
+        // gives a node anything.
+        let last: Option<AnyValue> = keyed.last_given.lock().value(self.output_index());
+        let is_the_same: bool = last
+            .as_ref()
+            .and_then(|last: &AnyValue| last.downcast_ref::<Ref<K>>())
+            .is_some_and(|last: &Ref<K>| self.finds_equal(last, &value));
+        let given: Option<LastGiven> = if is_the_same {
             drops::drop_owned(value, runtime);
-            (last, LastGiven::Nothing)
+            None
         } else {
             match self.write_then(false, move |_: &K| value, ValueCell::load) {
-                Ok(Some(Some(landed))) => (LastGiven::Value(Arc::new(landed)), last),
+                Ok(Some(Some(landed))) => Some(LastGiven::Value(Arc::new(landed))),
                 // A cut writer's rerun gave it already.
-                Ok(None) => (last, LastGiven::Nothing),
+                Ok(None) => None,
                 // One disposed of meanwhile is left alone.
-                Ok(Some(None)) | Err(DisposedError) => (LastGiven::Nothing, last),
+                Ok(Some(None)) | Err(DisposedError) => Some(LastGiven::Nothing),
             }
         };
-        keyed.last_given.lock().note(self.output_index(), given);
+        let replaced: Option<LastGiven> =
+            given.map(|given: LastGiven| keyed.last_given.lock().note(self.output_index(), given));
+        let let_go: (Option<LastGiven>, Option<AnyValue>) = (replaced, last);
         if drops::drops_inline::<K>() {
             drop(let_go);
         } else {
