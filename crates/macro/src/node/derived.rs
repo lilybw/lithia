@@ -235,7 +235,8 @@ fn body(
             let stmts: &[syn::Stmt] = &block.block.stmts;
             quote!(#(#stmts)*)
         }
-        _ => body.to_token_stream(),
+        // As a statement, so that `match n { … } + 2` keeps its operator.
+        _ => syn::Stmt::Expr(body, None).to_token_stream(),
     };
     Ok(AnalysedBody { tokens, written, is_async, by_type, moved, emits, captured, classes, self_class })
 }

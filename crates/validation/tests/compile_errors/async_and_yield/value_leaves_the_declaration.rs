@@ -17,6 +17,10 @@ async fn leaves(found: Option<u32>) -> Result<(), std::fmt::Error> {
     let _own_loop: SourceHandle<u32> = node!(loop {
         break 1;
     });
+    let _own_block: SourceHandle<u32> = node!('own: { break 'own 1 });
+    'around: {
+        let _breaks: SourceHandle<u32> = node!('own: { if found.is_none() { break 'around } else { break 'own 1 } });
+    }
     let value: u32 = load().await?;
     let _before: SourceHandle<u32> = node!(value);
     Ok(())

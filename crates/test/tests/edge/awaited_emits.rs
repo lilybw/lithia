@@ -393,6 +393,56 @@ async fn a_block_or_a_value_that_awaits_is_async_without_a_mark() {
     until(|| *value.get() == 4 && *named.get() == "n7" && *block.get() == 11).await;
 }
 
+/// A value that starts with braces and goes on after them is one value, whatever form holds it (spec §3.1).
+#[lithia::test]
+async fn a_value_may_start_with_braces_and_go_on() {
+    let id: u32 = 7;
+    let held: SourceHandle<u32> = node!({ 1u32 } + 2);
+    let value: SourceHandle<u32> = node!(
+        match id {
+            7 => 1u32,
+            _ => 0,
+        } + 2
+    );
+    let waits: SourceHandle<u32> = node!(
+        match *id {
+            7 => 1u32,
+            _ => 0,
+        } + load().await
+    );
+    let body: DerivedHandle<u32> = node!(|held| match *held.get() {
+        3 => 5u32,
+        _ => 0,
+    } + 2);
+    let body_waits: DerivedHandle<u32> = node!(|held| { *held.get() } + load().await);
+    let store = node!(field: |held| { *held.get() } * 2 { no_equals }, value: if id > 1 { 3u32 } else { 0 } - 1);
+    lithia::flush().await;
+    assert_eq!((*held.get(), *value.get(), *body.get()), (3, 3, 7));
+    assert_eq!((*store.field.get(), *store.value.get()), (6, 2));
+    until(|| *waits.get() == 5 && *body_waits.get() == 7).await;
+}
+
+/// A `break` with a value to a label of the value's own block stays in the value (spec §3.1).
+#[lithia::test]
+async fn a_break_out_of_the_values_own_block_stays_in_it() {
+    let id: u32 = 7;
+    let held: SourceHandle<u32> = node!('found: {
+        if id > 3 {
+            break 'found 6;
+        }
+        1
+    });
+    let waits: SourceHandle<u32> = node!('found: {
+        let loaded: u32 = load().await;
+        if loaded > 3 {
+            break 'found loaded;
+        }
+        1
+    });
+    assert_eq!(*held.get(), 6);
+    until(|| *waits.get() == 4).await;
+}
+
 #[lithia::test]
 async fn a_type_without_a_default_takes_init_where_the_block_waits() {
     let plain: SourceHandle<Meters> = node!({ emit { node: Meters(1) } });

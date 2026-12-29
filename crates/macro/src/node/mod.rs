@@ -116,7 +116,7 @@ fn awaiting_block(form: &Form<'_>) -> syn::Result<Option<syn::ExprAsync>> {
             }
             match ungroup_all(value) {
                 Expr::Block(body) if body.label.is_none() && body.attrs.is_empty() => body.block.clone(),
-                _ => syn::parse_quote!({ #value }),
+                _ => block_ending_in(value),
             }
         }
         Form::SourceHost(_, block) => (*block).clone(),
@@ -125,6 +125,11 @@ fn awaiting_block(form: &Form<'_>) -> syn::Result<Option<syn::ExprAsync>> {
     // What a macro call holds is the macro's, so its name or an `.await` in it makes no block async (spec §4.6).
     let Some(at) = await_in_own_code(&block) else { return Ok(None) };
     Ok(Some(syn::parse_quote_spanned!(at=> async #block)))
+}
+
+/// A block of one expression, put in as it is: as tokens, a statement would end at the braces of `match n { … } + 2`.
+fn block_ending_in(value: &Expr) -> syn::Block {
+    syn::Block { brace_token: syn::token::Brace::default(), stmts: vec![syn::Stmt::Expr(value.clone(), None)] }
 }
 
 /// Gives the expansion's own names mixed-site hygiene where they stand: the user's code, which
@@ -198,7 +203,7 @@ fn lower_emits_expr(body: &mut Expr, targets: &EmitTargets<'_>) -> syn::Result<L
     match body {
         Expr::Block(block) if block.attrs.is_empty() && block.label.is_none() => bind_run(&mut block.block.stmts),
         body => {
-            let mut block: syn::Block = syn::parse_quote!({ #body });
+            let mut block: syn::Block = block_ending_in(body);
             bind_run(&mut block.stmts);
             *body = Expr::Block(syn::ExprBlock { attrs: Vec::new(), label: None, block });
         }
