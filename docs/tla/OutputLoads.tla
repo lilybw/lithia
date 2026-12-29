@@ -871,14 +871,17 @@ InItsOwnWindows == [][\A l \in loads :
 \* When a window settles, each node the body feeds in every run shows what a run that read the window's change left it, or
 \* it or its host-node tells its readers that it is Pending or has failed: `flush` returns with nothing older than the
 \* write that neither tells (spec 7.2). A Pending that readers have seen tells of a load of a later change, but not of one
-\* of this change whose first poll the window waits for (spec 7.6). A body that has given the host-node its value, but
-\* the outputs not all of theirs, leaves neither to tell.
-Tells(x, ls, input) ==
-    LET waitsForAFirstPoll == FirstPollIsDue(x, ls) /\ \E l \in ls : l.t \in Held(x) /\ l.input <= input IN
+\* of this change whose first poll the window waits for (spec 7.6). One that a later poll handed over is first polled in
+\* windows of its own, unless a load waits for it. A body that has given the host-node its value, but the outputs not all of
+\* theirs, leaves neither to tell.
+Tells(x, ls, b) ==
+    LET itsOwnWindows(l) == l.stage = "beside" \/ (l.serves # {} /\ b[1] \notin l.serves /\ x.held.waits.t = 0)
+        waitsForAFirstPoll == /\ FirstPollIsDue(x, ls)
+                              /\ \E l \in ls : l.t \in Held(x) /\ l.input <= b[2] /\ ~itsOwnWindows(l) IN
     \/ State(x) # "ready" /\ (~Passes(x) \/ (x.shown = "pending" /\ ~waitsForAFirstPoll))
     \/ x.shown = "failed"
 SettlesWithTheChange == [][\A b \in brings : Derived /\ ~Open(b[1])' =>
-    \A n \in Always : out'[n].input >= b[2] \/ Tells(out'[n], loads', b[2]) \/ Tells(out'[0], loads', b[2])
+    \A n \in Always : out'[n].input >= b[2] \/ Tells(out'[n], loads', b) \/ Tells(out'[0], loads', b)
                           \/ (host'.stage \in {"polling", "suspended"} /\ 0 \in host'.emitted)]_vars
 
 \* A write, emit or landing of the value there propagates to nobody: none of it is delivered to a reader of the value,

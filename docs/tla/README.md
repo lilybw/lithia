@@ -330,7 +330,7 @@ too. `CutsNeedCycles` runs on those and on every model with a body that writes o
 | `MCRecover` | An async node whose value changes and that may panic at any poll, under two writes: its child (`resilience: NONE`) fails while it is failed, and reruns once it recovers with a new value. | 120 269 |
 | `MCResilience` | The same with a grandchild under `resilience: PARTIAL` on both, and values that never change, so a recovered child is restored without a run. | 43 989 |
 | `MCRecoverRunning` | A node that may panic and its child (`resilience: NONE`), both synchronous, under two writes and a third the second defers: a failure can reach the child as it runs, which goes on, so the child doesn't rerun once the node recovers to an equal value. | 134 880 |
-| `MCRecoverInFlight` | A node whose value changes and that may panic and its async child (`resilience: NONE`), under three writes, two of them once the first has settled: the parent can fail and recover while the child's run is suspended. | 1 |
+| `MCRecoverInFlight` | A node whose value changes and that may panic and its async child (`resilience: NONE`), under three writes, two of them once the first has settled: the parent can fail and recover while the child's run is suspended. | 227 780 |
 | `MCRecoverOwn` | The same nodes, of which the child may panic too, under a reflow of it, a write, and another once that has settled: a child that failed by itself, and which its parent then fails as well, runs again as that recovers to an equal value. | 38 412 |
 | `MCRecoverPrevented` | The same nodes under a write, a reflow of the child and a write that waits for the reflow's window: the failure can prevent the reflow, in the child's decision or as its run would start, and the reflow is owed once the node recovers. | 16 827 |
 | `MCWhole` | A `batches: WHOLE` join of a source and an async node on it, under two writes: a propagation window that becomes ready while the other still waits is deferred, and the run takes both. | 580 831 |
@@ -1390,27 +1390,27 @@ runtime's shutdown, which fails what it drops as a panic does. No property looks
 | `MCLoadsNested` | Loads whose own code emits a value or hands over another load, and may panic after it, under a change of a parent. | 625 925 |
 | `MCLoadsNestedAgain` | The same under two changes, without readers and panics: the windows alone. | 871 630 |
 | `MCLoadsSuspend` | A body that may suspend before or after it emits a load, under two changes of a parent. | 963 141 |
-| `MCLoadsOwn` | A source node's own load, which may panic as its body may, beside an output that fails with the host-node. | 252 913 |
+| `MCLoadsOwn` | A source node's own load, which may panic as its body may, beside an output that fails with the host-node. | 257 545 |
 | `MCLoadsOwnRuns` | A derived node whose runs give its own value or a load of it, or panic, under two changes of a parent. | 117 184 |
-| `MCLoadsOwnFails` | The loads that two runs hand over for the node's own value, which may fail, with an output that fails with it. | 122 036 |
+| `MCLoadsOwnFails` | The loads that two runs hand over for the node's own value, which may fail, with an output that fails with it. | 122 008 |
 | `MCLoadsWrite` | A source node whose block loads its own value or its output, under two writes or loads from outside. | 202 917 |
 | `MCLoadsEqual` | A source node whose block gives its output a value or a load, up to twice in two polls, under one write or load from outside, where each value may equal the one there. | 1 173 916 |
 | `MCLoadsBlock` | A block that emits nothing, whose own value is a load, written, loaded or refreshed meanwhile. | 43 230 |
 | `MCLoadsRefresh` | A keyed refresh while the block's run emits, and its loads, or a write, are on their way. | 445 905 |
-| `MCLoadsRefreshKept` | Keyed refreshes of blocks that may panic, while a load of a replaced one is on its way and the new one may emit nothing. | 282 980 |
+| `MCLoadsRefreshKept` | Keyed refreshes of blocks that may panic, while a load of a replaced one is on its way and the new one may emit nothing. | 261 320 |
 | `MCLoadsFail` | A body and loads that may panic, under a change of a parent. | 37 900 |
-| `MCLoadsWithstand` | An output that withstands the failures of its host-node, its body's panics and its parents' failures alike, under two changes. | 745 499 |
-| `MCLoadsFailWithHost` | The same with `resilience: NONE`. | 852 758 |
-| `MCLoadsParents` | A parent that changes, fails the node and recovers while an output with `resilience: NONE`, which every run emits, awaits its load. | 40 094 |
-| `MCLoadsLastItem` | A parent that changes and is then disposed of, while another one fails the node, recovers or is disposed of too. | 97 320 |
+| `MCLoadsWithstand` | An output that withstands the failures of its host-node, its body's panics and its parents' failures alike, under two changes. | 768 860 |
+| `MCLoadsFailWithHost` | The same with `resilience: NONE`. | 928 581 |
+| `MCLoadsParents` | A parent that changes, fails the node and recovers while an output with `resilience: NONE`, which every run emits, awaits its load. | 40 391 |
+| `MCLoadsLastItem` | A parent that changes and is then disposed of, while another one fails the node, recovers or is disposed of too. | 97 958 |
 | `MCLoadsDispose` | One of two loaded outputs disposed of, or the host-node, which one of them fails with. | 5 128 |
-| `MCLoadsDisposeWrite` | A source node disposed of under `disposed: FAIL`, or failed by its body first, whose output with `resilience: NONE` is emitted, written and loaded meanwhile. | 91 179 |
-| `MCLoadsDisposeMask` | The same under `MASK` or `PEND`, where the output had a value and a panic of the body fails it too. | 96 799 |
+| `MCLoadsDisposeWrite` | A source node disposed of under `disposed: FAIL`, or failed by its body first, whose output with `resilience: NONE` is emitted, written and loaded meanwhile. | 98 037 |
+| `MCLoadsDisposeMask` | The same under `MASK` or `PEND`, where the output had a value and a panic of the body fails it too. | 109 620 |
 | `MCLoadsElsewhere` | A load whose own code emits a value or a load to its own output, or to another one. | 79 881 |
 | `MCLoadsElsewhereDrop` | The same under a write or a load from outside, which may drop that load while its code runs. | 39 600 |
 | `MCLoadsElsewhereAgain` | The same where a later poll of the body drops it, as it emits the output once more. | 51 750 |
 | `MCLoadsElsewhereRerun` | The same in a derived node, whose parent changes while that code runs. | 69 223 |
-| `MCLoadsElsewhereFails` | The code of an output's load emits the host-node's own value, whose parents or body may fail it meanwhile. | 573 055 |
+| `MCLoadsElsewhereFails` | The code of an output's load emits the host-node's own value, whose parents or body may fail it meanwhile. | 539 261 |
 | `MCLoadsElsewhereOwn` | A source node whose own load may fail, while the code of an output's load emits its own value, and with an output that fails with it. | 69 436 |
 | `MCLoadsEqualFails` | An output with `resilience: NONE` whose first value may equal what it holds from `init`, and a parent that fails the node. | 10 322 |
 | `MCLoadsEqualDispose` | A source node disposed of in a poll that gave its output a value that may equal the one there. | 37 309 |
@@ -1581,7 +1581,7 @@ states each time. Most of these searches reach 5 to 40 thousand states in under 
 
 The tables' rules are kept as code in [`.github/scripts/tla_mutations.py`](../../.github/scripts/tla_mutations.py)
 (S1–S106 but S9, whose yield is gone, S56, which went into S42 with `MCPortsTold`, and S90, L1–L38 but L24 and L25,
-A1–A7 and E1–E110 but E76, E77, E85, E89, E90, E92 and E93, whose rules are gone: 133 of the 159 models have at least
+A1–A7 and E1–E110 but E76, E77, E85, E89, E90, E92 and E93, whose rules are gone: 134 of the 161 models have at least
 one), which `extended.yml` runs against their own models; `tla_mutations.py --tier quick` runs each against the quick
 tier. On 2026-12-03 every one of the first 78 failed its own model by the property its row names, and the quick tier
 caught 70. Those include all it caught before the merged steps, and, through `Progress`, the four that failed only
