@@ -2130,13 +2130,13 @@ MUTATIONS: list[Mutation] = [
         "edge", "a_refreshed_async_node_stops_its_old_block",
     ),
     Mutation(
-        "G16", "A load brought to an output from outside taken for the body's, so the body's next run, which gives the "
-        "output nothing, drops it (spec §9.2)",
+        "G16", "A load brought to an output from outside taken for a run's, so that a run's load in its place holds back "
+        "the next run's (spec §9.2)",
         "crates/lithia/src/engine/protocol/write.rs",
         "visible.await_load(load.clone(), LoadOwner::Outside)",
         "visible.await_load(load.clone(), "
         "LoadOwner::Run(node.scheduling().current_run.load(std::sync::atomic::Ordering::SeqCst)))",
-        "edge", "a_load_from_outside_goes_on_through_a_run_that_gives_its_node_nothing",
+        "edge", "a_run_s_load_over_one_from_outside_gives_way_to_the_next_run_s",
     ),
     Mutation(
         "G17", "An equal write from outside leaving what feeds its node, whose value then lands over it (spec "

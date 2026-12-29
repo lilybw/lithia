@@ -298,7 +298,7 @@ async fn a_load_from_outside_goes_on_as_the_host_node_fails() {
     assert_eq!(*host.out.get(), 9);
 }
 
-/// Nor does a later run drop it that gives the node nothing, as it does with what a run before it handed over (spec §9.2).
+/// Nor does a later run drop it that gives the node nothing (spec §9.2).
 #[lithia::test]
 async fn a_load_from_outside_goes_on_through_a_run_that_gives_its_node_nothing() {
     let gate: Arc<Notify> = Arc::new(Notify::new());
@@ -334,6 +334,42 @@ async fn a_load_from_outside_goes_on_through_a_run_that_gives_its_node_nothing()
     assert_eq!(shown_as(), (2, 1, State::Pending));
     gate.notify_one();
     until(|| shown_as() == (2, 9, State::Ready)).await;
+}
+
+/// A run's load in the place of one brought from outside gives way to the next run's at once: only one in the place of an
+/// earlier run's holds the next back until it has ended (spec §9.2).
+#[lithia::test]
+async fn a_run_s_load_over_one_from_outside_gives_way_to_the_next_run_s() {
+    let n: SourceHandle<u32> = node!(1);
+    let maker = node!(|n| {
+        let run: u32 = *n.get();
+        let host = node!(
+            (out: u32) {
+                match run {
+                    1 => { emit { out: 1 }; }
+                    2 => { emit { out: async { std::future::pending::<u32>().await } }; }
+                    _ => { emit { out: async { 9u32 } }; }
+                }
+                run
+            },
+            { key: 0u8 },
+        );
+        if run == 1 {
+            host.out.load(std::future::pending::<u32>());
+        }
+        Some(host.accessor())
+    });
+    let shown_as = || -> (u32, u32, State) {
+        let held = maker.get();
+        (*held)
+            .as_ref()
+            .map_or((0, 0, State::Pending), |host| (*host.node.get(), *host.out.get(), *host.out.node.state().get()))
+    };
+    until(|| shown_as() == (1, 1, State::Pending)).await;
+    n.set(2);
+    until(|| shown_as() == (2, 1, State::Pending)).await;
+    n.set(3);
+    until(|| shown_as() == (3, 9, State::Ready)).await;
 }
 
 /// A write that changes nothing drops what an output awaited and shows it settled, and no reader of its value reruns.
