@@ -45,9 +45,13 @@ CONSTANTS
     SkipSupported, \* a count that falls to zero raises no starting point while a parent anchors
     TrustStarts, \* a starting point's check counts what support holds, but itself, while no writer is registered
     Counted,    \* support counted per node, with loop marks and trial deletion, in place of sweeps
+    InSteps,    \* with Counted: nodes brought down, let go of by a trial, released by it and unmarked in two steps or
+                \* more, their scheduling lock held between
     Runs,       \* with Counted: nodes with a body whose runs are modelled, each a reference its task holds
     AtWork,     \* with Counted: nodes whose work is modelled, a source's too: what starts it and what it emits
     OneMore     \* with AtWork: a node at work as support falls keeps it for one more emission, or until a limit strikes
+
+ASSUME InSteps # {} => ~OneMore
 
 None == 0
 Node == 1..N
@@ -68,6 +72,7 @@ Total(h, n) == SumF(Thread, [t \in Thread |-> h[t][n]])
 Zero == [dn |-> 0, up |-> 0]
 NoTodo == [n \in Node |-> Zero]
 NoTrial == [ph |-> "none", roots |-> {}, fr |-> {}, W |-> {}, L |-> {}, K |-> {}, old |-> {}, owed |-> {},
+            claims |-> {}, marks |-> FALSE,
             rd |-> [n \in Node |-> 0], inn |-> [n \in Node |-> 0]]
 
 VARIABLES
@@ -113,6 +118,7 @@ VARIABLES
     onto,       \* threads whose rising handle was added onto another thread's rise not done yet
     rs,         \* the nodes whose counts a thread's rise, creation or lease's end raised
     inflt,      \* nodes marked with a cascade in flight: a crossing of theirs left a node below them behind
+    locked,     \* the thread between two steps under a node's lock, Unmarking, or None
     \* With Runs:
     running,    \* the node whose run's task, on this thread, holds a strong reference to it, or None
     owing,      \* nodes that declined a run and owe it (RunSchedule::owes_a_run)
@@ -132,7 +138,7 @@ VARIABLES
     blocking,   \* scoped nodes without handles that have been let go of, and what was let go of or ended below one
     stirred     \* nodes a trial has claimed that were at work then, or that work has arrived at since
 
-cvars == <<cnt, supd, wa, wb, todo, xing, cand, tr, mark, fl, lend, onto, rs, inflt>>
+cvars == <<cnt, supd, wa, wb, todo, xing, cand, tr, mark, fl, lend, onto, rs, inflt, locked>>
 vars == <<made, live, hold, leased, ended, anchors, support, letGo, heldBy, gen, hover, reg, scoped,
           bodies, creating, queue, taken, keep, lock, snap, ghost, disposing, late, budget,
           rising, dipped, cvars, running, owing, due, atwork, arriving,
@@ -677,7 +683,11 @@ Lifted(n) == n \in oneMore /\ Want(n) /\ ~CannotChange(n)
 TriedAgain(n) == IF Lifted(n) /\ IsCand(n, anchors, supd) THEN {n} ELSE {}
 \* With OneMore a trial settles what it has claimed, once it has marked all that it marks: a node lifted before that
 \* would hide from a rise those that are marked after it.
-LeftToTrial(x) == OneMore /\ mark[x[1]] # None /\ (SyncUp(x[1]) \/ SyncDown(x[1]) \/ Lifted(x[1]))
+\* Who holds a node's lock between two steps: a thread, or whoever lifts its mark.
+Unmarking == -1
+Unlocked(n) == locked[n] = None
+HoldsNoLock(t) == \A n \in InSteps : locked[n] # t
+LeftToTrial(x) == mark[x[1]] # None /\ (SyncUp(x[1]) \/ SyncDown(x[1]) \/ Lifted(x[1]))
 
 \* The nodes of W an increment has left a flag on.
 Flagged(W) == (UNION {fl[u] : u \in Thread}) \cap W
@@ -718,21 +728,24 @@ Lagging(m) == \/ m \notin supd /\ Want(m)
                  /\ \/ anchors[m] > 0
                     \/ /\ \E p \in InE(m) \cap supd : p \notin oneMore \/ (CannotChange(p) /\ Want(p))
                        /\ m \notin BlockedOf(anchors, scoped)
+\* Marked with a cascade in flight, or claimed: a trial may have let go of what a claimed node reaches.
+InFlight(m) == m \in inflt \/ mark[m] # None
 RECURSIVE BelowF(_, _)
 BelowF(S, acc) ==
-    LET nx == (UNION {OutE(m) : m \in S \cap supd \cap inflt}) \ acc IN IF nx = {} THEN acc ELSE BelowF(nx, acc \cup nx)
+    LET nx == (UNION {OutE(m) : m \in {u \in S \cap supd : InFlight(u)}}) \ acc IN
+    IF nx = {} THEN acc ELSE BelowF(nx, acc \cup nx)
 \* What a rise from the nodes S walks to finish the cascades below it: S, and below each supported node it
 \* meets that is marked with a cascade in flight. Where nothing is marked it stops at S.
 Below(S) == BelowF(S, S)
 \* A crossing up of n whose increments leave a node of S behind marks n. With OneMore so does one that finds another
 \* thread's cascade in flight below: a node behind there may be at work, and end before that cascade comes to it.
-MarkIf(n, S) == IF \E u \in S \ scoped : u \notin supd \/ u \in oneMore \/ (OneMore /\ u \in inflt) THEN inflt \cup {n} ELSE inflt
+MarkIf(n, S) == IF \E u \in S \ scoped : u \notin supd \/ u \in oneMore \/ InFlight(u) THEN inflt \cup {n} ELSE inflt
 \* A mark is lifted once nothing its edges reach lags or is marked.
-Settled(m) == m \notin live \/ \A c \in OutE(m) : ~Lagging(c) /\ c \notin inflt
+Settled(m) == m \notin live \/ \A c \in OutE(m) : ~Lagging(c) /\ ~InFlight(c)
 \* A node a trial has claimed is the trial's: the trial carries out what reaches it.
 Helpable(m) == Lagging(m) /\ mark[m] = None /\ Visible(m)
 \* With OneMore: one it has claimed that a rise is to bring in line. The rise leaves a flag, and waits for the trial.
-Flaggable(m) == OneMore /\ Lagging(m) /\ mark[m] # None /\ Visible(m)
+Flaggable(m) == Lagging(m) /\ mark[m] # None /\ Visible(m)
 \* A rise not done and not waiting onto another, or a lease's end, and whether it has finished below.
 RiseOp(t) == (rising[t] # None /\ t \notin onto) \/ lend = t
 Finished(t) == ~\E m \in Below(rs[t]) : Helpable(m) \/ Flaggable(m)
@@ -771,7 +784,8 @@ CDrop(t, n) ==
     /\ IF anchors[n] = 1 THEN Dec(t, n, anchors', Reblock(anchors', scoped))
        ELSE UNCHANGED <<cnt, xing, cand>>
     /\ UNCHANGED <<made, live, leased, ended, support, heldBy, gen, hover, reg, scoped, bodies, creating,
-                   ghost, disposing, late, rising, swept, supd, wa, wb, todo, tr, mark, fl, lend, onto, rs, inflt>>
+                   ghost, disposing, late, rising, swept, supd, wa, wb, todo, tr, mark, fl, lend, onto, rs, inflt,
+                   locked>>
 
 \* A body clones a handle it captured. From zero the count rises and, after a fence, the rise reads
 \* the node's mark: a claimed node is left to its trial with a flag; otherwise the rise brings the
@@ -799,7 +813,7 @@ CBodyClone(t, w, n) ==
                     /\ UNCHANGED fl
             /\ UNCHANGED <<hold, onto>>
     /\ UNCHANGED <<made, live, leased, ended, support, heldBy, gen, hover, reg, scoped, bodies, creating,
-                   ghost, disposing, late, swept, supd, wa, wb, todo, cand, tr, mark, lend, inflt>>
+                   ghost, disposing, late, swept, supd, wa, wb, todo, cand, tr, mark, lend, inflt, locked>>
 
 CRiseEnd(t) ==
     /\ rising[t] # None /\ CreationDone(t) /\ RiseDone(t) /\ Finished(t)
@@ -811,7 +825,7 @@ CRiseEnd(t) ==
     /\ onto' = onto \ {t}
     /\ UNCHANGED <<made, live, leased, ended, anchors, support, heldBy, gen, hover, reg, scoped, bodies,
                    ghost, disposing, late, budget, swept, cnt, supd, wa, wb, todo, xing, cand, tr,
-                   mark, fl, lend, inflt>>
+                   mark, fl, lend, inflt, locked>>
 
 \* The block ends: its handles count as anchors, and counts that rise from zero read marks as a
 \* body's clone does. They are outside handles once those rises are done (CLeaseDone).
@@ -829,7 +843,7 @@ CLeaseEnd(t) ==
     /\ ended' = TRUE
     /\ lend' = t
     /\ UNCHANGED <<made, live, hold, leased, support, heldBy, gen, hover, reg, scoped, bodies, creating, ghost,
-                   disposing, late, rising, swept, supd, wa, wb, todo, cand, tr, mark, onto, inflt>>
+                   disposing, late, rising, swept, supd, wa, wb, todo, cand, tr, mark, onto, inflt, locked>>
 
 CLeaseDone(t) ==
     /\ lend = t /\ RiseDone(t) /\ Finished(t)
@@ -840,11 +854,12 @@ CLeaseDone(t) ==
     /\ lend' = None
     /\ UNCHANGED <<made, live, ended, anchors, support, heldBy, gen, hover, reg, scoped, bodies, creating,
                    ghost, disposing, late, budget, rising, swept, cnt, supd, wa, wb, todo, xing, cand, tr,
-                   mark, fl, onto, inflt>>
+                   mark, fl, onto, inflt, locked>>
 
 \* Scoping: the node's in-edges stop counting, so its count is its anchor alone; its creator lets go
 \* of it, and what it blocks is brought in line. Scoping a node that has ended changes nothing.
 CScope(t, n) ==
+    /\ Unlocked(n)
     /\ Outside(t) /\ n \notin closed
     /\ n \in Scopable /\ n \notin scoped /\ hold[t][n] > 0
     /\ scoped' = scoped \cup {n}
@@ -855,24 +870,24 @@ CScope(t, n) ==
     /\ cnt' = [cnt EXCEPT ![n] = 1]
     /\ xing' = [xing EXCEPT ![t] = @ \cup {<<n, 0>>} \cup Reblock(anchors, scoped')]
     /\ UNCHANGED <<made, live, hold, leased, ended, anchors, reg, bodies, creating, ghost, disposing, late,
-                   rising, swept, supd, wa, wb, todo, cand, tr, mark, fl, lend, onto, rs, inflt>>
+                   rising, swept, supd, wa, wb, todo, cand, tr, mark, fl, lend, onto, rs, inflt, locked>>
 
 \* A creator's next run releases its generation: one from each unkeyed member if the creator is
 \* supported, read under its lock.
 CCreatorRun(t, c) ==
     /\ Outside(t)
-    /\ gen[c] \ hover[c] # {} /\ c \notin ghost /\ Visible(c) /\ BodyRuns(c)
+    /\ gen[c] \ hover[c] # {} /\ c \notin ghost /\ Visible(c) /\ BodyRuns(c) /\ Unlocked(c)
     /\ \E rel \in {gen[c] \ Keyed} :
        /\ heldBy' = [n \in Node |-> IF n \in rel THEN None ELSE heldBy[n]]
        /\ gen' = [gen EXCEPT ![c] = @ \cap Keyed]
        /\ hover' = [hover EXCEPT ![c] = gen[c] \cap Keyed]
        /\ IF c \in supd THEN ApplyK(t, Delta(rel, -1), supd, {}) ELSE UNCHANGED <<cnt, fl, xing, cand>>
     /\ UNCHANGED <<made, live, hold, leased, ended, anchors, support, reg, scoped, bodies, creating, ghost,
-                   disposing, late, rising, swept, supd, wa, wb, todo, tr, mark, lend, onto, rs, inflt>>
+                   disposing, late, rising, swept, supd, wa, wb, todo, tr, mark, lend, onto, rs, inflt, locked>>
 
 \* The run ended without a successor: the holdover it did not reclaim is released.
 CRunEnd(t, c) ==
-    /\ Outside(t)
+    /\ Outside(t) /\ Unlocked(c)
     /\ hover[c] # {}
     /\ \E rel \in {hover[c]} :
        /\ heldBy' = [n \in Node |-> IF n \in rel THEN None ELSE heldBy[n]]
@@ -881,13 +896,13 @@ CRunEnd(t, c) ==
        /\ IF c \in supd THEN ApplyK(t, Delta(rel, -1), supd, {})
           ELSE xing' = [xing EXCEPT ![t] = @ \cup SettleLeft(rel)] /\ UNCHANGED <<cnt, fl, cand>>
     /\ UNCHANGED <<made, live, hold, leased, ended, anchors, support, reg, scoped, bodies, creating, ghost,
-                   disposing, late, rising, swept, supd, wa, wb, todo, tr, mark, lend, onto, rs, inflt>>
+                   disposing, late, rising, swept, supd, wa, wb, todo, tr, mark, lend, onto, rs, inflt, locked>>
 
 \* The node counts its handle and each supported parent, read under that parent's lock as it
 \* subscribes, and inherits written above from its parents. The handle is the caller's once the
 \* creation is done (CRiseEnd).
 CCreateAlloc(t, n) ==
-    /\ Outside(t)
+    /\ Outside(t) /\ \A p \in Parents[n] : Unlocked(p)
     /\ n \notin made
     /\ \A x \in Captures(n) \cup Parents[n] : Visible(x)
     /\ Creator[n] = None \/ (Visible(Creator[n]) /\ BodyRuns(Creator[n]))
@@ -902,12 +917,13 @@ CCreateAlloc(t, n) ==
     /\ supd' = supd \cup {n}
     /\ wa' = IF Parents[n] \cap wa # {} THEN wa \cup {n} ELSE wa
     /\ UNCHANGED <<hold, leased, ended, support, heldBy, gen, hover, reg, scoped, bodies, ghost, disposing,
-                   swept, wb, todo, xing, cand, tr, mark, fl, lend, onto, rs, inflt>>
+                   swept, wb, todo, xing, cand, tr, mark, fl, lend, onto, rs, inflt, locked>>
 
 \* The creator's generation, counted if the creator is supported, and its mark; then support's
 \* self-reference, unless disposal made the node a ghost meanwhile.
 CCreateHold(t) ==
     /\ creating[t].node # None /\ creating[t].step = "hold"
+    /\ Creator[creating[t].node] \notin {n \in Node : ~Unlocked(n)}
     /\ \E n \in {creating[t].node} :
        \E c \in {Creator[n]} :
        \E held \in {c # None /\ c \notin Torn} :
@@ -919,7 +935,8 @@ CCreateHold(t) ==
           /\ creating' = [creating EXCEPT ![t] =
                             IF Targets[n] = {} THEN AfterHoldC(creating[t]) ELSE [@ EXCEPT !.step = "register"]]
     /\ UNCHANGED <<made, live, hold, leased, ended, anchors, hover, reg, scoped, bodies, ghost, disposing,
-                   late, budget, rising, swept, supd, wb, todo, xing, cand, tr, mark, fl, lend, onto, rs, inflt>>
+                   late, budget, rising, swept, supd, wb, todo, xing, cand, tr, mark, fl, lend, onto, rs, inflt,
+                   locked>>
 
 \* The writer joins each target's writer list under the target's lock, adding one to its count; the
 \* marks spread, written above down from the targets and writes below up from the writer. An
@@ -937,12 +954,14 @@ CCreateRegister(t) ==
        /\ xing' = [xing EXCEPT ![t] = @ \cup {<<m, 1>> : m \in {x \in X : mark[x] = None /\ Behind(x)}}]
     /\ creating' = [creating EXCEPT ![t] = AfterHoldC(creating[t])]
     /\ UNCHANGED <<made, live, hold, leased, ended, anchors, support, heldBy, gen, hover, scoped, bodies,
-                   ghost, disposing, late, budget, rising, swept, supd, todo, cand, tr, mark, lend, onto, inflt>>
+                   ghost, disposing, late, budget, rising, swept, supd, todo, cand, tr, mark, lend, onto, inflt,
+                   locked>>
 
 \* Teardown under Counted: as TearDown, and a supported ghost lets go of what its edges reach.
 CTearDown(t, F, blocked) ==
     LET members == UNION {gen[f] : f \in F}
-    IN /\ support' = support \ F
+    IN /\ \A f \in F : Unlocked(f)
+       /\ support' = support \ F
        /\ heldBy' = [m \in Node |-> IF m \in members THEN None ELSE heldBy[m]]
        /\ gen' = [c \in Node |-> IF c \in F THEN {} ELSE gen[c]]
        /\ hover' = [c \in Node |-> IF c \in F THEN {} ELSE hover[c]]
@@ -963,7 +982,7 @@ CDisposeTear(t) ==
     /\ disposing' = [disposing EXCEPT ![t] = {}]
     /\ late' = [late EXCEPT ![t] = {}]
     /\ UNCHANGED <<made, live, hold, leased, ended, anchors, reg, scoped, creating, budget, rising, swept,
-                   wa, wb, todo, tr, mark, lend, onto, rs, inflt>>
+                   wa, wb, todo, tr, mark, lend, onto, rs, inflt, locked>>
 
 CCreateOrphan(t) ==
     /\ creating[t].node # None /\ creating[t].step = "orphan"
@@ -972,11 +991,11 @@ CCreateOrphan(t) ==
        /\ CTearDown(t, {n}, {})
     /\ creating' = [creating EXCEPT ![t] = NoCreation]
     /\ UNCHANGED <<made, live, hold, leased, ended, anchors, reg, scoped, disposing, late, budget, rising,
-                   swept, wa, wb, todo, tr, mark, lend, onto, rs, inflt>>
+                   swept, wa, wb, todo, tr, mark, lend, onto, rs, inflt, locked>>
 
 \* graph/node.rs Drop: a supported node freed takes one from each node its edges reach.
 CFree(t, n) ==
-    /\ n \in live /\ Refs(n) = 0
+    /\ n \in live /\ Refs(n) = 0 /\ Unlocked(n)
     /\ \E out \in {OutE(n)} :
        /\ live' = live \ {n}
        /\ heldBy' = [m \in Node |-> IF m \in gen[n] THEN None ELSE heldBy[m]]
@@ -988,7 +1007,7 @@ CFree(t, n) ==
     /\ reg' = reg \ {n}
     /\ bodies' = IF Captures(n) # {} /\ n \notin Torn THEN bodies \cup {n} ELSE bodies
     /\ UNCHANGED <<made, hold, leased, ended, anchors, support, scoped, creating, ghost, disposing, late,
-                   budget, rising, swept, wa, wb, todo, tr, mark, lend, onto, rs, inflt>>
+                   budget, rising, swept, wa, wb, todo, tr, mark, lend, onto, rs, inflt, locked>>
 
 \* One gathered decrement or increment, an atomic change of the count. An increment reads the mark
 \* after a fence, as a rise does. A scoped node's count is its anchor alone.
@@ -997,7 +1016,8 @@ CDec(t, n) ==
     /\ todo' = [todo EXCEPT ![t][n].dn = @ - 1]
     /\ IF n \in scoped THEN UNCHANGED <<cnt, xing, cand>> ELSE Dec(t, n, anchors, {})
     /\ UNCHANGED <<made, live, hold, leased, ended, anchors, support, heldBy, gen, hover, reg, scoped,
-                   bodies, creating, ghost, disposing, late, budget, rising, swept, supd, wa, wb, tr, mark, fl, lend, onto, rs, inflt>>
+                   bodies, creating, ghost, disposing, late, budget, rising, swept, supd, wa, wb, tr, mark, fl, lend,
+                   onto, rs, inflt, locked>>
 
 CInc(t, n) ==
     /\ todo[t][n].up > 0
@@ -1010,7 +1030,7 @@ CInc(t, n) ==
                     /\ UNCHANGED fl
     /\ UNCHANGED <<made, live, hold, leased, ended, anchors, support, heldBy, gen, hover, reg, scoped,
                    bodies, creating, ghost, disposing, late, budget, rising, swept, supd, wa, wb, cand, tr,
-                   mark, lend, onto, rs, inflt>>
+                   mark, lend, onto, rs, inflt, locked>>
 
 \* A node whose creator is gone, not replaced by its next run, is a node like any other.
 LeftBehind(n) == OneMore /\ Creator[n] # None /\ heldBy[n] = None /\ n \notin replaced
@@ -1036,12 +1056,13 @@ TakeOwedRun(n, sp) ==
 \* below it behind marks its node with a cascade in flight. With OneMore, bringing a node that a trial has claimed in line is
 \* left to that trial, which counted the node's edges and settles it once its claims are gone.
 CSync(t, x) ==
-    /\ x \in xing[t]
+    /\ x \in xing[t] /\ Unlocked(x[1]) /\ HoldsNoLock(t)
+    /\ x[1] \in InSteps => LeftToTrial(x) \/ ~SyncDown(x[1])
     /\ tr' = IF LeftToTrial(x) THEN [tr EXCEPT ![mark[x[1]]].owed = @ \cup {x}] ELSE tr
     /\ \E n \in {x[1]} :
        CASE LeftToTrial(x) ->
               /\ xing' = [xing EXCEPT ![t] = @ \ {x}]
-              /\ UNCHANGED <<supd, support, cnt, fl, cand, todo, inflt>>
+              /\ UNCHANGED <<supd, support, cnt, fl, cand, todo, inflt, locked>>
          [] SyncUp(n) ->
               /\ supd' = supd \cup {n}
               /\ support' = IF HeldAtWork(n) THEN support \cup {n} ELSE support
@@ -1063,14 +1084,40 @@ CSync(t, x) ==
               /\ UNCHANGED <<supd, cnt, fl, todo>>
          [] OTHER ->
               /\ xing' = [xing EXCEPT ![t] = @ \ {x}]
-              /\ UNCHANGED <<supd, support, cnt, fl, cand, todo, inflt>>
+              /\ UNCHANGED <<supd, support, cnt, fl, cand, todo, inflt, locked>>
     /\ TakeOwedRun(x[1], support')
     /\ UNCHANGED <<made, live, hold, leased, ended, anchors, heldBy, gen, hover, reg, scoped, bodies,
-                   creating, ghost, disposing, late, budget, rising, swept, wa, wb, mark, lend, onto, rs>>
+                   creating, ghost, disposing, late, budget, rising, swept, wa, wb, mark, lend, onto, rs, locked>>
+
+\* The fall in steps: the node shows itself let go of, reads its count again, and shows itself supported as before where
+\* that has risen meanwhile, before anything below it has lost a count. An increment is either read or sees the node down.
+CFalls(t, x) ==
+    /\ x \in xing[t] /\ Unlocked(x[1]) /\ HoldsNoLock(t)
+    /\ x[1] \in InSteps /\ SyncDown(x[1]) /\ ~LeftToTrial(x)
+    /\ supd' = supd \ {x[1]}
+    /\ locked' = [locked EXCEPT ![x[1]] = t]
+    /\ UNCHANGED <<made, live, hold, leased, ended, anchors, support, heldBy, gen, hover, reg, scoped, bodies,
+                   creating, ghost, disposing, late, budget, rising, swept, cnt, wa, wb, todo, xing, cand, tr, mark, fl,
+                   lend, onto, rs, inflt, owing, due>>
+CFallEnds(t, x) ==
+    /\ x \in xing[t] /\ locked[x[1]] = t /\ mark[x[1]] = None
+    /\ \E n \in {x[1]} :
+       /\ IF Keep(n)
+          THEN /\ supd' = supd \cup {n}
+               /\ xing' = [xing EXCEPT ![t] = @ \ {x}]
+               /\ UNCHANGED <<support, cnt, fl, cand>>
+          ELSE /\ support' = support \ {n}
+               /\ ApplyKX(t, Delta(OutE(n), -1), supd, {x}, BlockBelow(n, supd))
+               /\ UNCHANGED supd
+       /\ locked' = [locked EXCEPT ![n] = None]
+       /\ TakeOwedRun(n, support')
+    /\ UNCHANGED <<made, live, hold, leased, ended, anchors, heldBy, gen, hover, reg, scoped, bodies,
+                   creating, ghost, disposing, late, budget, rising, swept, wa, wb, todo, tr, mark, lend, onto, rs, inflt>>
 
 \* The crossing up of a lagging node m, made by thread t. One that is supported and has one more emission only loses that
 \* (WorkSettled): what it reaches counts it already.
 RaiseLagging(t, m) ==
+    /\ Unlocked(m) /\ HoldsNoLock(t)
     /\ supd' = supd \cup {m}
     /\ support' = IF Holdable(m) THEN support \cup {m} ELSE support
     /\ IF m \in supd
@@ -1080,7 +1127,7 @@ RaiseLagging(t, m) ==
     /\ inflt' = MarkIf(m, OutE(m))
     /\ TakeOwedRun(m, support')
     /\ UNCHANGED <<made, live, hold, leased, ended, anchors, heldBy, gen, hover, reg, scoped, bodies,
-                   creating, ghost, disposing, late, budget, rising, swept, wa, wb, tr, mark, lend, onto, rs>>
+                   creating, ghost, disposing, late, budget, rising, swept, wa, wb, tr, mark, lend, onto, rs, locked>>
 
 \* The rise side: before its handle is the caller's, a rise, creation or lease's end walks down from the
 \* nodes it raised through supported nodes and crosses each lagging node it meets, a cascade another
@@ -1095,16 +1142,30 @@ RiseFlags(t, m) ==
     /\ fl' = [fl EXCEPT ![t] = @ \cup {m}]
     /\ UNCHANGED <<made, live, hold, leased, ended, anchors, support, heldBy, gen, hover, reg, scoped, bodies,
                    creating, ghost, disposing, late, budget, rising, swept, cnt, supd, wa, wb, todo, xing, cand, tr,
-                   mark, lend, onto, rs, inflt>>
+                   mark, lend, onto, rs, inflt, locked>>
 
-\* Any thread may lift a mark once nothing below it lags or is marked: the crossing that set it, at the
-\* end of its cascade, or a thread that lifted a mark on a node it reaches.
-CLift(m) ==
-    /\ m \in inflt /\ Settled(m)
+\* In steps: what the node reaches is read, then the mark goes, under the node's lock.
+CReadsBelow(m) ==
+    /\ m \in inflt \cap InSteps /\ Unlocked(m) /\ Settled(m)
+    /\ locked' = [locked EXCEPT ![m] = Unmarking]
+    /\ UNCHANGED <<made, live, hold, leased, ended, anchors, support, letGo, heldBy, gen, hover, reg, scoped,
+                   bodies, creating, queue, taken, keep, lock, snap, ghost, disposing, late, budget, rising,
+                   dipped, cnt, supd, wa, wb, todo, xing, cand, tr, mark, fl, lend, onto, rs, inflt>>
+CUnmarks(m) ==
+    /\ locked[m] = Unmarking
     /\ inflt' = inflt \ {m}
+    /\ locked' = [locked EXCEPT ![m] = None]
     /\ UNCHANGED <<made, live, hold, leased, ended, anchors, support, letGo, heldBy, gen, hover, reg, scoped,
                    bodies, creating, queue, taken, keep, lock, snap, ghost, disposing, late, budget, rising,
                    dipped, cnt, supd, wa, wb, todo, xing, cand, tr, mark, fl, lend, onto, rs>>
+\* Any thread may lift a mark once nothing below it lags or is marked: the crossing that set it, at the
+\* end of its cascade, or a thread that lifted a mark on a node it reaches.
+CLift(m) ==
+    /\ m \in inflt \ InSteps /\ Settled(m)
+    /\ inflt' = inflt \ {m}
+    /\ UNCHANGED <<made, live, hold, leased, ended, anchors, support, letGo, heldBy, gen, hover, reg, scoped,
+                   bodies, creating, queue, taken, keep, lock, snap, ghost, disposing, late, budget, rising,
+                   dipped, cnt, supd, wa, wb, todo, xing, cand, tr, mark, fl, lend, onto, rs, locked>>
 
 \* Trials. A trial starts once the thread's operation is done, from the candidates that still need
 \* one; it is younger than every trial then under way.
@@ -1117,7 +1178,7 @@ TrialStart(t) ==
     /\ cand' = [cand EXCEPT ![t] = {}]
     /\ UNCHANGED <<made, live, hold, leased, ended, anchors, support, heldBy, gen, hover, reg, scoped,
                    bodies, creating, ghost, disposing, late, budget, rising, swept, cnt, supd, wa, wb, todo,
-                   xing, mark, fl, lend, onto, rs, inflt>>
+                   xing, mark, fl, lend, onto, rs, inflt, locked>>
 
 \* The walk claims a supported looped node by compare-and-swap on its mark, reads its count, and
 \* subtracts one from each looped node its edges reach. Meeting an older trial's mark, it yields:
@@ -1128,7 +1189,7 @@ TrialClaim(t, n) ==
     /\ CASE n \in tr[t].W \/ n \notin supd \/ ~Visible(n) ->
               /\ tr' = [tr EXCEPT ![t].fr = @ \ {n}]
               /\ UNCHANGED <<cand, xing, mark, fl>>
-         [] mark[n] = None ->
+         [] mark[n] = None /\ Unlocked(n) ->
               \E nx \in {OutE(n) \cap Looped} :
               /\ mark' = [mark EXCEPT ![n] = t]
               /\ tr' = [tr EXCEPT ![t].W = @ \cup {n},
@@ -1144,7 +1205,8 @@ TrialClaim(t, n) ==
               /\ tr' = [u \in Thread |-> IF u = t THEN NoTrial ELSE [tr[u] EXCEPT !.old = @ \ {t}]]
          [] OTHER -> FALSE
     /\ UNCHANGED <<made, live, hold, leased, ended, anchors, support, heldBy, gen, hover, reg, scoped,
-                   bodies, creating, ghost, disposing, late, budget, rising, swept, cnt, supd, wa, wb, todo, lend, onto, rs, inflt>>
+                   bodies, creating, ghost, disposing, late, budget, rising, swept, cnt, supd, wa, wb, todo, lend,
+                   onto, rs, inflt, locked>>
 
 RECURSIVE ReachW(_, _)
 \* S and what it reaches by edges inside W.
@@ -1166,12 +1228,13 @@ TrialDecide(t) ==
           /\ cand' = IF again THEN [cand EXCEPT ![t] = @ \cup tr[t].roots] ELSE cand
     /\ UNCHANGED <<made, live, hold, leased, ended, anchors, support, heldBy, gen, hover, reg, scoped,
                    bodies, creating, ghost, disposing, late, budget, rising, swept, cnt, supd, wa, wb, todo,
-                   xing, mark, fl, lend, onto, rs, inflt>>
+                   xing, mark, fl, lend, onto, rs, inflt, locked>>
 
 \* Letting go of a node the trial found counted only inside the walk, under the node's lock. Once an
 \* increment has left a flag on a walked node, the trial lets go of nothing more.
 TrialLetGo(t, n) ==
-    /\ tr[t].ph = "go" /\ n \in tr[t].L
+    /\ tr[t].ph = "go" /\ n \in tr[t].L /\ Unlocked(n) /\ HoldsNoLock(t)
+    /\ n \in InSteps => Flagged(tr[t].W) # {}
     /\ IF Flagged(tr[t].W) = {}
        THEN /\ \E out \in {IF n \in supd THEN OutE(n) ELSE {}} :
                /\ supd' = supd \ {n}
@@ -1181,6 +1244,32 @@ TrialLetGo(t, n) ==
        ELSE /\ tr' = [tr EXCEPT ![t].L = {}]
             /\ UNCHANGED <<supd, support, cnt, fl, xing, cand>>
     /\ UNCHANGED <<made, live, hold, leased, ended, anchors, heldBy, gen, hover, reg, scoped, bodies,
+                   creating, ghost, disposing, late, budget, rising, swept, wa, wb, todo, mark, lend, onto, rs, inflt,
+                   locked>>
+
+\* The same in steps, as a fall's: the node shows itself let go of, and the trial reads its flag again before anything
+\* below has lost a count. A rise that met the node while it showed itself supported has left the flag by then. The read before
+\* it only saves the work, and is left out.
+TrialFalls(t, n) ==
+    /\ tr[t].ph = "go" /\ n \in tr[t].L \cap InSteps /\ Unlocked(n) /\ HoldsNoLock(t)
+    /\ supd' = supd \ {n}
+    /\ locked' = IF n \in supd THEN [locked EXCEPT ![n] = t] ELSE locked
+    /\ tr' = IF n \in supd THEN tr ELSE [tr EXCEPT ![t].L = @ \ {n}]
+    /\ UNCHANGED <<made, live, hold, leased, ended, anchors, support, heldBy, gen, hover, reg, scoped, bodies,
+                   creating, ghost, disposing, late, budget, rising, swept, cnt, wa, wb, todo, xing, cand, mark, fl,
+                   lend, onto, rs, inflt>>
+TrialFallEnds(t, n) ==
+    /\ tr[t].ph = "go" /\ n \in tr[t].L /\ locked[n] = t
+    /\ IF Flagged(tr[t].W) = {}
+       THEN /\ support' = support \ {n}
+            /\ ApplyK(t, Delta(OutE(n), -1), supd, {})
+            /\ tr' = [tr EXCEPT ![t].L = @ \ {n}]
+            /\ UNCHANGED supd
+       ELSE /\ supd' = supd \cup {n}
+            /\ tr' = [tr EXCEPT ![t].L = {}]
+            /\ UNCHANGED <<support, cnt, fl, xing, cand>>
+    /\ locked' = [locked EXCEPT ![n] = None]
+    /\ UNCHANGED <<made, live, hold, leased, ended, anchors, heldBy, gen, hover, reg, scoped, bodies,
                    creating, ghost, disposing, late, budget, rising, swept, wa, wb, todo, mark, lend, onto, rs, inflt>>
 
 \* With OneMore, a node counted only inside the walk that work reaches there, one at rest too, is given one more emission,
@@ -1188,14 +1277,14 @@ TrialLetGo(t, n) ==
 \* the trial has carried it out, which lifts what the trial gave. Work the trial saw at n that has left n before n had its
 \* one more emission ends nothing, and may have left the loop: the roots are candidates again.
 TrialKeeps(t, n) ==
-    /\ tr[t].ph = "go" /\ n \in tr[t].K
+    /\ tr[t].ph = "go" /\ n \in tr[t].K /\ Unlocked(n)
     /\ oneMore' = IF n \in supd THEN oneMore \cup {n} ELSE oneMore
     /\ emitted' = IF n \in oneMore THEN emitted ELSE [emitted EXCEPT ![n] = 0]
     /\ cand' = IF n \in stirred \ atwork THEN [cand EXCEPT ![t] = @ \cup tr[t].roots] ELSE cand
     /\ tr' = [tr EXCEPT ![t].K = @ \ {n}]
     /\ UNCHANGED <<made, live, hold, leased, ended, anchors, support, heldBy, gen, hover, reg, scoped, bodies, creating,
                    ghost, disposing, late, budget, rising, swept, cnt, supd, wa, wb, todo, xing, mark, fl, lend,
-                   onto, rs, inflt>>
+                   onto, rs, inflt, locked>>
     /\ UNCHANGED <<atwork, arriving, unheard, overtaken, closed, struck, replaced, blocking, stirred, rvars>>
 
 \* Once its decrements are made, the trial clears its marks. If an increment left a flag, it carries
@@ -1203,26 +1292,52 @@ TrialKeeps(t, n) ==
 \* is done, and only then lets the flags go, so the rises that left them are done after it. Its candidates
 \* are then candidates again: a let-go cut short may leave the loop holding itself up.
 TrialEnd(t) ==
-    /\ tr[t].ph = "go" /\ tr[t].L = {} /\ tr[t].K = {} /\ todo[t] = NoTodo /\ xing[t] = {}
+    /\ tr[t].ph = "go" /\ tr[t].L = {} /\ tr[t].K = {} /\ todo[t] = NoTodo /\ tr[t].W \cap InSteps = {}
     /\ mark' = [m \in Node |-> IF mark[m] = t THEN None ELSE mark[m]]
     /\ IF Flagged(tr[t].W) = {}
        THEN tr' = [u \in Thread |-> IF u = t THEN NoTrial ELSE [tr[u] EXCEPT !.old = @ \ {t}]]
-            /\ xing' = [xing EXCEPT ![t] = tr[t].owed]
+            /\ xing' = [xing EXCEPT ![t] = @ \cup tr[t].owed]
        ELSE /\ tr' = [u \in Thread |-> IF u = t THEN [tr[t] EXCEPT !.ph = "carry"]
                                        ELSE [tr[u] EXCEPT !.old = @ \ {t}]]
-            /\ xing' = [xing EXCEPT ![t] = tr[t].owed \cup {<<m, 0>> : m \in tr[t].W}]
+            /\ xing' = [xing EXCEPT ![t] = @ \cup tr[t].owed \cup {<<m, 0>> : m \in tr[t].W}]
+    /\ inflt' = IF Flagged(tr[t].W) = {} \/ tr[t].W \subseteq supd THEN inflt ELSE inflt \cup (tr[t].W \cap supd)
     /\ UNCHANGED <<made, live, hold, leased, ended, anchors, support, heldBy, gen, hover, reg, scoped,
                    bodies, creating, ghost, disposing, late, budget, rising, swept, cnt, supd, wa, wb, todo,
-                   cand, fl, lend, onto, rs, inflt>>
+                   cand, fl, lend, onto, rs, locked>>
+
+\* The same in steps: the claims go one by one, each under its node's lock, with the mark a node still supported is left.
+TrialReleases(t) ==
+    /\ tr[t].ph = "go" /\ tr[t].L = {} /\ tr[t].K = {} /\ todo[t] = NoTodo /\ tr[t].W \cap InSteps # {}
+    /\ tr' = [tr EXCEPT ![t].ph = "release", ![t].claims = tr[t].W,
+                        ![t].marks = Flagged(tr[t].W) # {} /\ ~(tr[t].W \subseteq supd)]
+    /\ UNCHANGED <<made, live, hold, leased, ended, anchors, support, heldBy, gen, hover, reg, scoped, bodies,
+                   creating, ghost, disposing, late, budget, rising, swept, cnt, supd, wa, wb, todo, xing, cand, mark, fl,
+                   lend, onto, rs, inflt, locked>>
+TrialUnclaims(t, m) ==
+    /\ tr[t].ph = "release" /\ m \in tr[t].claims /\ Unlocked(m)
+    /\ mark' = [mark EXCEPT ![m] = None]
+    /\ inflt' = IF tr[t].marks /\ m \in supd THEN inflt \cup {m} ELSE inflt
+    /\ tr' = [tr EXCEPT ![t].claims = @ \ {m}]
+    /\ UNCHANGED <<made, live, hold, leased, ended, anchors, support, heldBy, gen, hover, reg, scoped, bodies,
+                   creating, ghost, disposing, late, budget, rising, swept, cnt, supd, wa, wb, todo, xing, cand, fl,
+                   lend, onto, rs, locked>>
+TrialReleased(t) ==
+    /\ tr[t].ph = "release" /\ tr[t].claims = {}
+    /\ xing' = [xing EXCEPT ![t] = @ \cup tr[t].owed \cup {<<m, 0>> : m \in tr[t].W}]
+    /\ tr' = [u \in Thread |-> IF u = t THEN [tr[t] EXCEPT !.ph = "carry", !.marks = FALSE]
+                              ELSE [tr[u] EXCEPT !.old = @ \ {t}]]
+    /\ UNCHANGED <<made, live, hold, leased, ended, anchors, support, heldBy, gen, hover, reg, scoped, bodies,
+                   creating, ghost, disposing, late, budget, rising, swept, cnt, supd, wa, wb, todo, cand, mark, fl,
+                   lend, onto, rs, inflt, locked>>
 
 TrialCarried(t) ==
-    /\ tr[t].ph = "carry" /\ todo[t] = NoTodo /\ xing[t] = {}
+    /\ tr[t].ph = "carry" /\ todo[t] = NoTodo /\ {x \in xing[t] : x[1] \in tr[t].W} = {}
     /\ fl' = [u \in Thread |-> fl[u] \ tr[t].W]
     /\ tr' = [tr EXCEPT ![t] = NoTrial]
-    /\ cand' = [cand EXCEPT ![t] = @ \cup tr[t].roots]
+    /\ cand' = [cand EXCEPT ![t] = IF Flagged(tr[t].W) = {} THEN @ ELSE @ \cup tr[t].roots]
     /\ UNCHANGED <<made, live, hold, leased, ended, anchors, support, heldBy, gen, hover, reg, scoped,
                    bodies, creating, ghost, disposing, late, budget, rising, swept, cnt, supd, wa, wb, todo,
-                   xing, mark, lend, onto, rs, inflt>>
+                   xing, mark, lend, onto, rs, inflt, locked>>
 
 -----------------------------------------------------------------------------
 (* Runs. A run's task holds a strong reference to its node while it starts, polls or ends the run, and *)
@@ -1362,7 +1477,7 @@ WorkArrives(a) ==
        THEN /\ \E t \in Thread : xing' = [xing EXCEPT ![t] = @ \cup {<<a[1], -1>>}]
             /\ UNCHANGED <<made, live, hold, leased, ended, anchors, support, heldBy, gen, hover, reg, scoped, bodies, creating,
                            ghost, disposing, late, budget, rising, swept, cnt, supd, wa, wb, todo, cand, tr, mark, fl, lend,
-                           onto, rs, inflt>>
+                           onto, rs, inflt, locked>>
        ELSE LifetimesStay
     /\ IF Declines(a[2]) THEN UNCHANGED <<atwork, ovars, rvars>>
        ELSE TakesChange(a[2])
@@ -1390,7 +1505,7 @@ EndForGood(t, n) ==
     /\ blocking' = IF BlocksOnceLetGo(n, supd \ {n}) THEN blocking \cup {n} ELSE blocking
     /\ CTearDown(t, {n}, BlockBelow(n, supd \ {n}))
     /\ UNCHANGED <<made, live, hold, leased, ended, anchors, reg, scoped, creating, disposing, late, budget, rising,
-                   swept, wa, wb, todo, tr, mark, lend, onto, rs, inflt, rvars, arriving, emitted, stirred>>
+                   swept, wa, wb, todo, tr, mark, lend, onto, rs, inflt, rvars, arriving, emitted, stirred, locked>>
     /\ oneMore' = (oneMore \ {n}) \cup NewlyConstant
 
 \* The last emission is delivered: the node ends, under its lock. A rise that reached it would have lifted oneMore
@@ -1490,6 +1605,7 @@ Init ==
     /\ onto = {}
     /\ rs = [t \in Thread |-> {}]
     /\ inflt = {}
+    /\ locked = [n \in Node |-> None]
     /\ running = [t \in Thread |-> None]
     /\ owing = {}
     /\ due = {}
@@ -1529,7 +1645,7 @@ SweptNext ==
     \/ \E t \in Thread : LeaseEnd(t)
 
 \* The steps that settle a node, which also take the run it owes.
-SettlingBy(t) == \/ \E x \in xing[t] : CSync(t, x) /\ WorkSettled(x[1])
+SettlingBy(t) == \/ \E x \in xing[t] : (CSync(t, x) \/ CFalls(t, x) \/ CFallEnds(t, x)) /\ WorkSettled(x[1])
                  \/ \E n \in Node : RiseHelp(t, n) /\ WorkSettled(n)
 Settling == \E t \in Thread : SettlingBy(t)
 
@@ -1537,12 +1653,13 @@ CountedInternalBy(t) ==
     \/ CCreateHold(t) \/ CCreateRegister(t) \/ CCreateOrphan(t) \/ CDisposeTear(t) \/ CRiseEnd(t)
     \/ CLeaseDone(t)
     \/ TrialStart(t) \/ TrialDecide(t) \/ TrialEnd(t) \/ TrialCarried(t)
+    \/ TrialReleases(t) \/ TrialReleased(t)
     \/ \E n \in Node : CFree(t, n) \/ CDec(t, n) \/ CInc(t, n) \/ TrialClaim(t, n) \/ TrialLetGo(t, n)
-                     \/ RiseFlags(t, n)
+                     \/ RiseFlags(t, n) \/ TrialFalls(t, n) \/ TrialFallEnds(t, n) \/ TrialUnclaims(t, n)
 CountedInternal ==
     \/ \E t \in Thread : CountedInternalBy(t)
     \/ \E w \in Node : BodyDrop(w) /\ UNCHANGED cvars
-    \/ \E m \in Node : CLift(m)
+    \/ \E m \in Node : CLift(m) \/ CReadsBelow(m) \/ CUnmarks(m)
 
 CountedNext ==
     \/ CountedInternal
@@ -1610,7 +1727,7 @@ Quiescent ==
     /\ due \cap live = {} /\ arriving = {}
     \* What is left of work is a body's to do, or the limit's.
     /\ OneMore => (atwork \subseteq Body /\ \A n \in oneMore : emitted[n] = 0)
-    /\ lock = None /\ bodies = {}
+    /\ lock = None /\ bodies = {} /\ \A n \in InSteps : Unlocked(n)
     /\ LET Tn == Torn IN \A n \in live : RefsT(n, Tn) > 0
 
 \* Every anchor count is the number of outside handles.
@@ -1652,6 +1769,10 @@ CountsMatch ==
 \* With Counted: once lithia has nothing left to do, some mark left can be lifted, so none is stuck and
 \* a behaviour, which ends where no step of lithia's is enabled, ends with none.
 MarksLift == Quiescent => inflt = {} \/ \E m \in inflt : Settled(m)
+\* With Counted: a supported node that counts one whose state is behind its count shows it, by its mark or by a trial's
+\* claim: a rise walks on below it only then. Not so one still being created, whose thread's own rise is to come.
+BehindIsShown == Counted => \A n \in supd \cap live : (\E c \in OutE(n) \ scoped : Lagging(c)) =>
+                                InFlight(n) \/ \E t \in Thread : creating[t].node = n
 \* With Counted: once lithia has nothing left to do, the supported nodes are those an anchor reaches.
 SupportExact == Quiescent => LET TS == TrueSup IN \A n \in live \ ghost : n \in supd <=> n \in TS
 

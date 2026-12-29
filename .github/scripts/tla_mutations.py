@@ -22,7 +22,8 @@ none of those names (no S56: it duplicated S42), S60-S63 the outputs table, S64-
 table, S71 the self-reflow table, S72 the seed-hold table, S73 the stamped-apart table, S74-S81 the
 flicker-suppression table, L21-L22 the TrustStarts table, L23-L31 the counted-support table (no L24 or
 L25: the fall's help they undid is gone), L32-L35 the cascade mark's, L36-L38 the run tasks', S82-S86 the
-emitters table, S90-S92 the stopped-runs table and S93-S100 the waiting-input table.
+emitters table, S90-S92 the stopped-runs table, S93-S100 the waiting-input table and L114-L120 the table of rules in
+the engine's steps.
 """
 
 from __future__ import annotations
@@ -801,7 +802,8 @@ MUTATIONS: list[SpecMutation] = [
     ),
     SpecMutation(
         "L31", "A trial cut short by a flag makes its candidates candidates again", "Lifetimes.tla",
-        r"    /\ cand' = [cand EXCEPT ![t] = @ \cup tr[t].roots]", r"    /\ cand' = cand",
+        r"    /\ cand' = [cand EXCEPT ![t] = IF Flagged(tr[t].W) = {} THEN @ ELSE @ \cup tr[t].roots]",
+        r"    /\ cand' = cand",
         "MCTrialWriter", "NoLeak",
     ),
     # Lifetimes: the mark of a cascade in flight, which bounds a rise's walk.
@@ -812,15 +814,15 @@ MUTATIONS: list[SpecMutation] = [
     ),
     SpecMutation(
         "L33", "A mark stays while a node below it is marked", "Lifetimes.tla",
-        r"Settled(m) == m \notin live \/ \A c \in OutE(m) : ~Lagging(c) /\ c \notin inflt",
+        r"Settled(m) == m \notin live \/ \A c \in OutE(m) : ~Lagging(c) /\ ~InFlight(c)",
         r"Settled(m) == m \notin live \/ \A c \in OutE(m) : ~Lagging(c)",
         "MCReturnCounted", "-",
         caught=False, reason="conservative: needs two cascades in flight on other threads below a third rise, past these models' size",
     ),
     SpecMutation(
         "L34", "A mark stays while a node below it lags", "Lifetimes.tla",
-        r"Settled(m) == m \notin live \/ \A c \in OutE(m) : ~Lagging(c) /\ c \notin inflt",
-        r"Settled(m) == m \notin live \/ \A c \in OutE(m) : c \notin inflt",
+        r"Settled(m) == m \notin live \/ \A c \in OutE(m) : ~Lagging(c) /\ ~InFlight(c)",
+        r"Settled(m) == m \notin live \/ \A c \in OutE(m) : ~InFlight(c)",
         "MCReturnCounted", "LetGoSound",
     ),
     SpecMutation(
@@ -967,7 +969,10 @@ MUTATIONS: list[SpecMutation] = [
     ),
     SpecMutation(
         "L60", "A trial that carries out an increment lifts the one more emission", "Lifetimes.tla",
-        r"tr[t].owed \cup {<<m, 0>> : m \in tr[t].W}", r"tr[t].owed \cup {<<m, 0>> : m \in tr[t].W \ oneMore}",
+        lines(r"ELSE [tr[u] EXCEPT !.old = @ \ {t}]]",
+              r"            /\ xing' = [xing EXCEPT ![t] = @ \cup tr[t].owed \cup {<<m, 0>> : m \in tr[t].W}]"),
+        lines(r"ELSE [tr[u] EXCEPT !.old = @ \ {t}]]",
+              r"            /\ xing' = [xing EXCEPT ![t] = @ \cup tr[t].owed \cup {<<m, 0>> : m \in tr[t].W \ oneMore}]"),
         "MCLastLoopFed", "EndsUnreached",
     ),
     SpecMutation(
@@ -1027,7 +1032,7 @@ MUTATIONS: list[SpecMutation] = [
     ),
     SpecMutation(
         "L72", "A rise above another thread's cascade in flight waits for it", "Lifetimes.tla",
-        r"\/ (OneMore /\ u \in inflt)", r"",
+        r"\/ InFlight(u) THEN", r"\/ mark[u] # None THEN",
         "MCLastPrice", "EndsUnreached",
     ),
     SpecMutation(
@@ -1063,12 +1068,12 @@ MUTATIONS: list[SpecMutation] = [
     ),
     SpecMutation(
         "L79", "Work that arrives at a claimed node does not stop the trial", "Lifetimes.tla",
-        "onto, rs, inflt>>\n       ELSE LifetimesStay",
-        "onto, rs, inflt>>\n"
+        "onto, rs, inflt, locked>>\n       ELSE LifetimesStay",
+        "onto, rs, inflt, locked>>\n"
         "       ELSE /\\ fl' = IF mark[a[2]] # None THEN [fl EXCEPT ![mark[a[2]]] = @ \\cup {a[2]}] ELSE fl\n"
         "            /\\ UNCHANGED <<made, live, hold, leased, ended, anchors, support, heldBy, gen, hover, reg, scoped, bodies,\n"
         "                           creating, ghost, disposing, late, budget, rising, swept, cnt, supd, wa, wb, todo, xing,\n"
-        "                           cand, tr, mark, lend, onto, rs, inflt>>",
+        "                           cand, tr, mark, lend, onto, rs, inflt, locked>>",
         "MCLastForever", "UnreachedIsCulled",
     ),
     SpecMutation(
@@ -1206,7 +1211,7 @@ MUTATIONS: list[SpecMutation] = [
     ),
     SpecMutation(
         "L107", "What a node a trial has claimed is brought in line with is left to that trial", "Lifetimes.tla",
-        r"LeftToTrial(x) == OneMore /\ mark", r"LeftToTrial(x) == FALSE /\ mark",
+        r"LeftToTrial(x) == mark", r"LeftToTrial(x) == FALSE /\ mark",
         "MCLastMakerLoop", "Acyclic",
     ),
     SpecMutation(
@@ -1216,7 +1221,7 @@ MUTATIONS: list[SpecMutation] = [
     ),
     SpecMutation(
         "L110", "A rise waits for the trial that has claimed a node it is to bring in line", "Lifetimes.tla",
-        r"Flaggable(m) == OneMore /\ Lagging(m)", r"Flaggable(m) == FALSE /\ Lagging(m)",
+        r"Flaggable(m) == Lagging(m)", r"Flaggable(m) == FALSE /\ Lagging(m)",
         "MCLastMakerLoop", "EndsUnreached",
     ),
     SpecMutation(
@@ -1233,6 +1238,47 @@ MUTATIONS: list[SpecMutation] = [
         "L113", "A node a trial has claimed is lifted by that trial, once it has marked the rest", "Lifetimes.tla",
         r" \/ SyncDown(x[1]) \/ Lifted(x[1]))", r" \/ SyncDown(x[1]))", "MCLastPriceLoop", "NotDueWhileFed",
         more=((r"/\ (CannotChange(n) \/ mark[n] # None)) THEN", r"/\ CannotChange(n)) THEN"),),
+    ),
+    SpecMutation(
+        "L114", "A rise walks on below a claimed node, whose trial may have let go of what it reaches", "Lifetimes.tla",
+        r"m \in {u \in S \cap supd : InFlight(u)}", r"m \in {u \in S \cap supd : u \in inflt}",
+        "MCRiseAboveTrial", "LetGoSound",
+    ),
+    SpecMutation(
+        "L115", "A crossing up that finds a claimed node leaves its node marked", "Lifetimes.tla",
+        r"\/ InFlight(u) THEN", r"\/ u \in inflt THEN",
+        "MCRiseAboveTrial", "BehindIsShown",
+    ),
+    SpecMutation(
+        "L116", "A mark stays while a node below it is claimed", "Lifetimes.tla",
+        r"~Lagging(c) /\ ~InFlight(c)", r"~Lagging(c) /\ c \notin inflt",
+        "MCRiseAboveTrial", "BehindIsShown",
+    ),
+    SpecMutation(
+        "L117", "A trial cut short by a flag leaves the nodes still supported marked as it gives up its claims", "Lifetimes.tla",
+        r"inflt' = IF tr[t].marks /\ m \in supd THEN inflt \cup {m} ELSE inflt", r"inflt' = inflt",
+        "MCTrialPassedBy", "BehindIsShown",
+    ),
+    SpecMutation(
+        "L118", "A fall shows the node let go of before it reads the count that decides", "Lifetimes.tla",
+        r"    /\ supd' = supd \ {x[1]}", r"    /\ supd' = supd",
+        "MCRaisedInItsFall", "BehindIsShown",
+        more=((r"       /\ IF Keep(n)", r"       /\ IF FALSE"),
+              (lines(r"Delta(OutE(n), -1), supd, {x}, BlockBelow(n, supd))", r"               /\ UNCHANGED supd"),
+               lines(r"Delta(OutE(n), -1), supd \ {n}, {}, BlockBelow(n, supd \ {n}))",
+                     r"               /\ supd' = supd \ {n}"))),
+    ),
+    SpecMutation(
+        "L120", "A trial shows a node let go of before it reads the flag that decides", "Lifetimes.tla",
+        lines(r"    /\ supd' = supd \ {n}", r"    /\ locked' = IF n \in supd"),
+        lines(r"    /\ supd' = supd", r"    /\ locked' = IF n \in supd"),
+        "MCRiseAboveTrial", "LetGoSound",
+        more=((lines(r"n \in tr[t].L /\ locked[n] = t", r"    /\ IF Flagged(tr[t].W) = {}"),
+               lines(r"n \in tr[t].L /\ locked[n] = t", r"    /\ IF TRUE")),
+              (lines(r"            /\ ApplyK(t, Delta(OutE(n), -1), supd, {})",
+                     r"            /\ tr' = [tr EXCEPT ![t].L = @ \ {n}]", r"            /\ UNCHANGED supd"),
+               lines(r"            /\ ApplyK(t, Delta(OutE(n), -1), supd \ {n}, {})",
+                     r"            /\ tr' = [tr EXCEPT ![t].L = @ \ {n}]", r"            /\ supd' = supd \ {n}"))),
     ),
     # AsyncBlock: what replaces, starts and stops one block (spec 7.3 items 4 and 5, 7.4, 8).
     SpecMutation(

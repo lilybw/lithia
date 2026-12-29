@@ -952,6 +952,11 @@ rule:
   walk counts; increments into claimed nodes that leave a flag for the trial to carry out. A handle from
   a rise, a creation or a lease's end is the caller's once that operation's crossings are made, and an
   anchor added onto a rise not done waits for it; a writer's edges count from when its creation returns.
+  A node of `InSteps` takes these in the engine's steps, other threads' between them, its lock held where
+  the engine holds it: a fall shows the node let go of, reads the count again and takes that back if the
+  node is live; a trial does the same with each node it lets go of, reading whether an increment has flagged
+  it; it marks the nodes still supported and gives up its claims one by one; and a mark is lifted a step after
+  the nodes below were read. Every other node takes each in one step, and so do all with `OneMore`.
   Off in the models above `MCTrialRise` in the table,
   which keep their counts. What it found is in `research/ownership/experiments/counted-model.md`;
 - with `Runs`, the runs of the nodes it names, as far as they bear on lifetimes: a task takes a strong
@@ -986,7 +991,8 @@ tests cover those.
 | `Progress` | Every state is quiescent or lithia has a step left (`ENABLED <<Internal>>_vars`; outside steps are not fair, so they do not count). |
 | `CountsMatch` | With `Counted`: once lithia has nothing left to do, every count is its anchor plus its in-edges from supported nodes, and every node's state follows its count. |
 | `SupportExact` | With `Counted`: once lithia has nothing left to do, the supported nodes are exactly those an anchor reaches. |
-| `MarksLift` | With `Counted`: once lithia has nothing left to do, some mark of a cascade in flight can be lifted, so none is stuck and every behaviour ends with none. |
+| `MarksLift` | With `Counted`: once lithia has nothing left to do, some mark of a cascade in flight can be lifted, so none is stuck and every behaviour ends with none. Not of a loop: see below the table of the counted rules. |
+| `BehindIsShown` | With `Counted`: a supported node that counts one whose state is behind its count shows it, by its mark or by a trial's claim, unless it is still being created. A rise walks on below a node only then, so without it a rise returns a handle on a node about to be let go of. Unlike the others it holds between any two steps, so it fails where the fault begins. |
 | `LastRefSound` | A node support's self-reference would hold loses its last strong reference only when no anchor reaches it. |
 | `LetGoStartsNoRun` | With `Runs`, without `OneMore`: a node that support or its creator let go of, and that no anchor, capture or child reaches, starts no run. |
 | `DeclineSound` | With `Runs`, without `OneMore`: a run is declined only where no anchor reaches the node. |
@@ -1009,10 +1015,15 @@ tests cover those.
 | `MC…Fast` | Each model above `MCFastRise` with `FastRise` and `SkipSupported` on: `MCReturnFast` 36 236, `MCWriterFast` 91 167, `MCGenerationFast` 101 780, `MCScopedFast` 117 418, `MCKeyedFast` 87 730, `MCDisposalFast` 93 074, `MCLateChildFast` 12 695. | 540 100 |
 | `MC…Trust` | Each `…Fast` model with `TrustStarts` on: `MCReturnTrust` 36 236, `MCWriterTrust` 91 167, `MCGenerationTrust` 101 792, `MCScopedTrust` 117 418, `MCKeyedTrust` 87 735, `MCDisposalTrust` 93 074, `MCLateChildTrust` 12 695. | 540 117 |
 | `MCTrustWriter` | A source `x`, an effect `d` on it and an effect `w` on `d` that writes `x`: support flows round the cycle, so once `x`'s last handle drops, the node behind its starting point, `w`, owes its support to `x`. | 5 470 |
-| `MCTrialRise` | With `Counted`: a source `a` and an effect `e` on `a` that writes `a`, a support loop; one thread drops `a`'s last handle and runs the trial, the other clones `a` out of `e`'s body or creates an effect on `a` at any point of it. | 6 192 |
-| `MCTrialTrial` | With `Counted`: the same loop, `a`'s and `e`'s last handles dropped on two threads, so two trials meet. | 1 596 |
-| `MCTrialWriter` | With `Counted`: the same loop made by `e`'s registration on one thread while the other drops `a`'s last handle. | 685 |
-| `MCHubRise` | With `Counted`: a derived hub `h` on a source `a`, which only support holds, with two effects on it; one thread takes a handle on `h` from zero out of an effect's body, the other may drop `a`'s last handle. | 3 197 |
+| `MCTrialRise` | With `Counted`: a source `a` and an effect `e` on `a` that writes `a`, a support loop; one thread drops `a`'s last handle and runs the trial, the other clones `a` out of `e`'s body or creates an effect on `a` at any point of it. | 14 657 |
+| `MCTrialTrial` | With `Counted`: the same loop, `a`'s and `e`'s last handles dropped on two threads, so two trials meet. | 2 892 |
+| `MCTrialWriter` | With `Counted`: the same loop made by `e`'s registration on one thread while the other drops `a`'s last handle, each node in steps. | 8 015 |
+| `MCTrialRiseInSteps` | `MCTrialRise` with each node in steps. | not counted yet |
+| `MCTrialBelow` | With `Counted`: the same loop with a reader `c` of `e` and a reader `d` of `c`, each node in steps; one thread drops `a`'s last handle and runs the trial, the other clones `a` out of `e`'s body meanwhile, then drops its handle on `d`. The handles move in that order. | 5 575 |
+| `MCTrialPassedBy` | With `Counted`: the same loop with a reader `c` of `e`, each node in steps; one thread runs the trial, another raises `e` meanwhile, and a third raises `a`, then drops its handle on `c`. The handles move in that order. | 9 331 |
+| `MCRaisedInItsFall` | With `Counted`: a chain `a`, `b`, `c`, each node in steps; one thread drops `b`'s only handle, another raises `b` while it falls, and a third raises `a`, which finds `b` as it was, then drops its handle on `c`. | 12 754 |
+| `MCRiseAboveTrial` | With `Counted`: a chain `q`, `p`, the loop of `a` and `b`, and a reader `c` of `b`; one thread runs the trial of the loop, another raises `p` beside it, and a third raises `q`, which finds `p` marked and `a` claimed. The handles move in that order. | 13 697 |
+| `MCHubRise` | With `Counted`: a derived hub `h` on a source `a`, which only support holds, with two effects on it; one thread takes a handle on `h` from zero out of an effect's body, the other may drop `a`'s last handle. | 3 155 |
 | `MC…Counted` | Each graph above `MC…Fast` with `Counted`: `MCReturnCounted` 35 848, `MCWriterCounted` 69 203, `MCGenerationCounted` 40 275, `MCScopedCounted` 51 838, `MCKeyedCounted` 36 579, `MCDisposalCounted` 42 478, `MCLateChildCounted` 10 818, `MCFastRiseCounted` 1 496, `MCSkipCounted` 1 431. | 289 966 |
 | `MCRunTask` | With `Counted` and `Runs`: a source `a` and an effect `e` on it, whose last handles drop, `e` scoped or not, while tasks start and end `e`'s runs and `e`'s body may clone `a`, raising it again. | 4 139 |
 
@@ -1128,6 +1139,35 @@ cost are in `research/ownership/experiments/counted-model.md`. Undoing each rule
 | A rise walks below a node marked with a cascade in flight | `LetGoSound` | `MCReturnCounted` | 30 674, 71 s |
 | A mark stays while a node below it lags | `LetGoSound` | `MCReturnCounted` | 35 285, 86 s |
 | A crossing up that leaves a node behind marks its node | `LetGoSound` | `MCReturnCounted` | 23 651, 58 s |
+
+Taking a trial, a fall and the lifting of a mark in the steps the engine takes them in (`InSteps`, 2026-12-29), and
+without a wait of the trial's for other threads' cascades that the engine doesn't have, shows three ways a rise returns
+its handle while a node it reaches may still be let go of:
+
+- a trial that a rise has flagged gives up its claims, then brings the nodes it let go of in line. A second rise, of a
+  supported node above those, finds nothing marked and returns between the two (`MCTrialPassedBy`, `MCTrialBelow`);
+- a fall reads a count of zero, then shows the node let go of. An increment in between leaves the node behind its
+  count, and a rise of a node above it still finds it supported (`MCRaisedInItsFall`);
+- a trial reads that nothing has flagged it, then lets go of a node. A rise flags it in between and waits; a second
+  rise, of a node above the first, finds the claimed node supported, and has nothing to wait for (`MCRiseAboveTrial`).
+
+One invariant covers them: a supported node that counts one behind its count shows it, by its mark or by a trial's claim
+(`BehindIsShown`). A claim therefore counts as a mark wherever marks are read, a flagged trial marks each node still
+supported as it gives up its claim, and a fall and a trial both show a node let go of before the read that decides
+whether they do let go, and take that back before anything below has lost a count. Undoing each rule:
+
+| Undone | Fails | Model | States, time |
+| --- | --- | --- | --- |
+| A rise walks on below a claimed node, whose trial may have let go of what it reaches | `LetGoSound` | `MCRiseAboveTrial` | 2 180, 32 s |
+| A crossing up that finds a claimed node leaves its node marked | `BehindIsShown` | `MCRiseAboveTrial` | 354, 11 s |
+| A mark stays while a node below it is claimed | `BehindIsShown` | `MCRiseAboveTrial` | 690, 17 s |
+| A trial cut short by a flag leaves the nodes still supported marked as it gives up its claims | `BehindIsShown` | `MCTrialPassedBy` | 252, 8 s |
+| A fall shows the node let go of before it reads the count that decides | `BehindIsShown` | `MCRaisedInItsFall` | 1 931, 10 s |
+| A trial shows a node let go of before it reads the flag that decides | `LetGoSound` | `MCRiseAboveTrial` | 764, 14 s |
+
+Without `BehindIsShown` among the invariants the fall's rule fails `LetGoSound` in the same model, in 6 048 states.
+The marks of a loop may wait for each other for good, each node finding the next one's, so `MCTrialRise`,
+`MCTrialTrial` and `MCTrialWriter` leave out `MarksLift`. A mark that stays costs longer walks and lets go of nothing.
 
 Modelling the reference a run's task holds (2026-12-27) shows the run the engine once started: `a`'s last handle
 drops while a task that ends `e`'s run still holds `e`, support lets go of `e`, and a write starts `e` again. The rule

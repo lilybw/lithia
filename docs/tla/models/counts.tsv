@@ -82,7 +82,7 @@ MCGenerationCounted/15	31379	15	quick
 MCGenerationFast	101780	24	ci
 MCGenerationFast/8	5953	8	quick
 MCGenerationTrust	101792	24	ci
-MCHubRise	3197	22	quick
+MCHubRise	3155	22	quick
 MCKeyed	53870	24	ci
 MCKeyed/8	6228	8	quick
 MCKeyedCounted	36579	25	ci
@@ -161,6 +161,7 @@ MCOutputsWhole	45073	33	ci
 MCOutputsWhole/25	31609	25	quick
 MCOwnFeed	33343	48	ci
 MCOwnFeed/30	13752	30	quick
+MCRaisedInItsFall	12754	26	quick
 MCRecover	117693	69	ci
 MCRecover/25	18491	25	quick
 MCRecoverPrevented	16623	50	quick
@@ -181,6 +182,7 @@ MCReturnCounted/14	28400	14	quick
 MCReturnFast	36236	21	ci
 MCReturnFast/6	3864	6	quick
 MCReturnTrust	36236	21	ci
+MCRiseAboveTrial	13697	33	quick
 MCRunTask	4139	19	quick
 MCScoped	77166	23	ci
 MCScoped/6	4969	6	quick
@@ -216,9 +218,11 @@ MCSubNodesReachLink/22	29634	22	quick
 MCSubNodesReachRecover	1102	41	quick
 MCSubNodesReachReflow	14270	48	quick
 MCSubNodesRecover	1137	41	quick
-MCTrialRise	6192	34	quick
-MCTrialTrial	1596	24	quick
-MCTrialWriter	685	22	quick
+MCTrialBelow	5575	26	quick
+MCTrialPassedBy	9331	34	quick
+MCTrialRise	14657	34	quick
+MCTrialTrial	2892	25	quick
+MCTrialWriter	8015	37	quick
 MCTrustWriter	5470	18	quick
 MCWaiting	746032	79	ci
 MCWaiting/30	17223	30	quick
