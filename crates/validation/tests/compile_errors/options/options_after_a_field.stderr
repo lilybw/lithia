@@ -1,55 +1,61 @@
 error: this node is made by its own `node!`, which takes its options: `node!(…, { … })`
- --> tests/compile_errors/options/options_after_a_field.rs:9:35
-  |
-9 |     let _a = node!(x: node!(5u32) { no_equals }, y: 1u32);
-  |                                   ^^^^^^^^^^^^^
+  --> tests/compile_errors/options/options_after_a_field.rs:10:35
+   |
+10 |     let _a = node!(x: node!(5u32) { no_equals }, y: 1u32);
+   |                                   ^^^^^^^^^^^^^
 
 error: options come last, in one group in braces
-  --> tests/compile_errors/options/options_after_a_field.rs:10:42
+  --> tests/compile_errors/options/options_after_a_field.rs:11:42
    |
-10 |     let _b = node!(x: 5u32 { no_equals } { disposed: MASK }, y: 1u32);
+11 |     let _b = node!(x: 5u32 { no_equals } { disposed: MASK }, y: 1u32);
    |                                          ^
 
 error: unknown option `no_equal`; expected one of init, equals, no_equals, key, batches, resilience, disposed
-  --> tests/compile_errors/options/options_after_a_field.rs:11:30
-   |
-11 |     let _c = node!(x: 5u32 { no_equal }, y: 1u32);
-   |                              ^^^^^^^^
-
-error: `resilience` applies to derived nodes only; a source node has no parents
   --> tests/compile_errors/options/options_after_a_field.rs:12:30
    |
-12 |     let _d = node!(x: 5u32 { resilience: NONE }, y: 1u32);
-   |                              ^^^^^^^^^^
+12 |     let _c = node!(x: 5u32 { no_equal }, y: 1u32);
+   |                              ^^^^^^^^
+
+error: `batches` applies to derived nodes only; a source node has no parents
+  --> tests/compile_errors/options/options_after_a_field.rs:13:30
+   |
+13 |     let _d = node!(x: 5u32 { batches: DISABLED }, y: node!(1u32, { resilience: NONE }));
+   |                              ^^^^^^^
+
+error: `resilience` applies to derived nodes only; a source node has no parents
+  --> tests/compile_errors/options/options_after_a_field.rs:13:68
+   |
+13 |     let _d = node!(x: 5u32 { batches: DISABLED }, y: node!(1u32, { resilience: NONE }));
+   |                                                                    ^^^^^^^^^^
 
 error: a dependency takes no options yet; the node's own go in braces after its body
-  --> tests/compile_errors/options/options_after_a_field.rs:13:24
+  --> tests/compile_errors/options/options_after_a_field.rs:14:24
    |
-13 |     let _e = node!(x: |n { disposed: MASK }| *n.get(), y: 1u32);
+14 |     let _e = node!(x: |n { disposed: MASK }| *n.get(), y: 1u32);
    |                        ^^^^^^^^^^^^^^^^^^^^
 
 error: a dependency takes no options yet; the node's own go in braces after its body
-  --> tests/compile_errors/options/options_after_a_field.rs:14:21
+  --> tests/compile_errors/options/options_after_a_field.rs:15:21
    |
-14 |     let _f = node!(|n { disposed: MASK }| *n.get());
+15 |     let _f = node!(|n { disposed: MASK }| *n.get());
    |                     ^^^^^^^^^^^^^^^^^^^^
 
 error: `init` applies to nodes and outputs that may be pending; this one has its value when it is created
-  --> tests/compile_errors/options/options_after_a_field.rs:15:30
+  --> tests/compile_errors/options/options_after_a_field.rs:16:30
    |
-15 |     let _g = node!(x: 5u32 { init: 1 }, y: 1u32);
+16 |     let _g = node!(x: 5u32 { init: 1 }, y: 1u32);
    |                              ^^^^
 
 error: unknown option `no_equal`; expected one of init, equals, no_equals, key, batches, resilience, disposed
-  --> tests/compile_errors/options/options_after_a_field.rs:17:36
+  --> tests/compile_errors/options/options_after_a_field.rs:18:36
    |
-17 |     let _i = node!(x: (5u32 + 1) { no_equal }, y: 1u32);
+18 |     let _i = node!(x: (5u32 + 1) { no_equal }, y: 1u32);
    |                                    ^^^^^^^^
 
 error[E0277]: options apply to a node `node!` makes; a node given as the value is that node, with its own options
-  --> tests/compile_errors/options/options_after_a_field.rs:16:20
+  --> tests/compile_errors/options/options_after_a_field.rs:17:20
    |
-16 |     let _h = node!(x: n.clone() { no_equals }, y: 1u32);
+17 |     let _h = node!(x: n.clone() { no_equals }, y: 1u32);
    |                    ^
    |                    |
    |                    this value is a node
