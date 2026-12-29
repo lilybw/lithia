@@ -763,8 +763,8 @@ MUTATIONS: list[SpecMutation] = [
     # Lifetimes: counted support (Counted) with helping.
     SpecMutation(
         "L23", "A crossing makes its +-1s before it releases its node's lock (H1)", "Lifetimes.tla",
-        r"Gathered(t, S, d, sp, xr, rise) == ApplyRise(t, Delta(S, d), sp, xr, {}, rise) /\ UNCHANGED todo",
-        r"Gathered(t, S, d, sp, xr, rise) == /\ todo' = [todo EXCEPT ![t] = Push(@, S, d > 0)]"
+        r"Gathered(t, S, d, sp, xr) == ApplyKX(t, Delta(S, d), sp, xr, {}) /\ UNCHANGED todo",
+        r"Gathered(t, S, d, sp, xr) == /\ todo' = [todo EXCEPT ![t] = Push(@, S, d > 0)]"
         "\n" r"                              /\ xing' = [xing EXCEPT ![t] = @ \ xr] /\ UNCHANGED <<cnt, fl, cand>>",
         "MCFastRiseCounted", "LetGoSound",
     ),
@@ -795,9 +795,9 @@ MUTATIONS: list[SpecMutation] = [
     ),
     SpecMutation(
         "L30", "A crossing reads the count under the node's lock", "Lifetimes.tla",
-        lines(r"SyncUp(n, d) == Keep(n) /\ n \notin supd", r"SyncDown(n, d) == ~Keep(n) /\ n \in supd"),
-        lines(r"SyncUp(n, d) == d = 1 /\ n \notin supd", r"SyncDown(n, d) == d = -1 /\ n \in supd"),
+        "[] SyncUp(n) ->", r"[] x[2] = 1 /\ n \notin supd ->",
         "MCFastRiseCounted", "LetGoSound",
+        more=(("[] SyncDown(n) ->", r"[] x[2] = -1 /\ n \in supd ->"),),
     ),
     SpecMutation(
         "L31", "A trial cut short by a flag makes its candidates candidates again", "Lifetimes.tla",
@@ -885,13 +885,7 @@ MUTATIONS: list[SpecMutation] = [
         "MCLastChain", "AtMostOneMoreEmission",
     ),
     SpecMutation(
-        "L45", "A rise goes on through nodes with one more emission", "Lifetimes.tla",
-        r"IF x[2] = 1 /\ n \in oneMore /\ Want(n) THEN OutE(n) \cap oneMore ELSE {}", "{}",
-        "MCLastLoop", "-", caught=False,
-        reason="redundant: the rise walks on through marked nodes itself, and waits, before its handle is the caller's (L61, L110)",
-    ),
-    SpecMutation(
-        "L46", "An increment of a node with one more emission is a rise", "Lifetimes.tla",
+        "L46", "An increment of a node with one more emission lifts that", "Lifetimes.tla",
         r"Behind(n) == cnt[n] = 0 \/ n \notin supd \/ n \in oneMore", r"Behind(n) == cnt[n] = 0 \/ n \notin supd",
         "MCLastLoopFed", "-", caught=False,
         reason="redundant: the rise walks on through marked nodes itself, and waits, before its handle is the caller's (L61, L110)",
@@ -920,9 +914,9 @@ MUTATIONS: list[SpecMutation] = [
         "MCLastMaker", "LeftBehindIsOrdinary",
     ),
     SpecMutation(
-        "L50", "Support that comes back lifts the one more emission", "Lifetimes.tla",
-        r"ELSE IF d = 1 \/ n \notin supd' THEN oneMore \ {n} ELSE oneMore",
-        r"ELSE IF n \notin supd' THEN oneMore \ {n} ELSE oneMore",
+        "L50", "Settling a node that has a count lifts its one more emission", "Lifetimes.tla",
+        "THEN oneMore \\cup {n}\n                 ELSE oneMore \\ {n})",
+        "THEN oneMore \\cup {n}\n                 ELSE IF n \\notin supd' THEN oneMore \\ {n} ELSE oneMore)",
         "MCLastChain", "Progress",
     ),
     SpecMutation(
@@ -973,7 +967,7 @@ MUTATIONS: list[SpecMutation] = [
     ),
     SpecMutation(
         "L60", "A trial that carries out an increment lifts the one more emission", "Lifetimes.tla",
-        "{<<m, IF OneMore THEN 1 ELSE 0>> : m", "{<<m, 0>> : m",
+        r"tr[t].owed \cup {<<m, 0>> : m \in tr[t].W}", r"tr[t].owed \cup {<<m, 0>> : m \in tr[t].W \ oneMore}",
         "MCLastLoopFed", "EndsUnreached",
     ),
     SpecMutation(
@@ -1223,7 +1217,7 @@ MUTATIONS: list[SpecMutation] = [
     ),
     SpecMutation(
         "L107", "What a node a trial has claimed is brought in line with is left to that trial", "Lifetimes.tla",
-        r"LeftToTrial(x) == /\ OneMore /\ mark[x[1]] # None", r"LeftToTrial(x) == /\ FALSE /\ mark[x[1]] # None",
+        r"LeftToTrial(x) == OneMore /\ mark", r"LeftToTrial(x) == FALSE /\ mark",
         "MCLastMakerLoop", "Acyclic",
     ),
     SpecMutation(
@@ -1232,19 +1226,19 @@ MUTATIONS: list[SpecMutation] = [
         "MCLastScoped", "DueOnceNothingChangesIt",
     ),
     SpecMutation(
-        "L109", "A settling that finds its node behind passes on no rise", "Lifetimes.tla",
-        r"IF OneMore /\ x[2] # 1 THEN 0 ELSE 1)", "1)",
-        "MCLastPriceLoop", "GoneInTheEnd",
-    ),
-    SpecMutation(
-        "L110", "A rise waits for the trial that has claimed a node whose last emission it is to lift", "Lifetimes.tla",
-        r"Flaggable(m) == OneMore /\ m \in oneMore", r"Flaggable(m) == FALSE /\ m \in oneMore",
+        "L110", "A rise waits for the trial that has claimed a node it is to bring in line", "Lifetimes.tla",
+        r"Flaggable(m) == OneMore /\ Lagging(m)", r"Flaggable(m) == FALSE /\ Lagging(m)",
         "MCLastMakerLoop", "EndsUnreached",
     ),
     SpecMutation(
         "L111", "What support held for a last emission goes once the node is replaced, though a rise came first",
         "Lifetimes.tla", r"ELSE IF n \in replaced THEN support \ {n} ELSE support", "ELSE support",
         "MCLastKeyedMade", "ReplacedIsLetGo",
+    ),
+    SpecMutation(
+        "L112", "A node of a loop whose one more emission was lifted is tried again", "Lifetimes.tla",
+        r"TriedAgain(n) == IF Lifted(n) /\ IsCand(n, anchors, supd) THEN {n} ELSE {}", "TriedAgain(n) == {}",
+        "MCLastLoop", "GoneInTheEnd",
     ),
     # AsyncBlock: what replaces, starts and stops one block (spec 7.3 items 4 and 5, 7.4, 8).
     SpecMutation(

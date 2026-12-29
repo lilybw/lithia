@@ -682,12 +682,17 @@ NoMoreFrom(S) == IF ~OneMore THEN {}
 \* What a node's state should be, as Want has it or because it is at work.
 Keep(n) == Want(n) \/ KeptAtWork(n)
 
-\* A crossing brings the node in line with its count, read under the lock; d is the direction of the
-\* atomic change that crossed zero.
-SyncUp(n, d) == Keep(n) /\ n \notin supd
-SyncDown(n, d) == ~Keep(n) /\ n \in supd
-LeftToTrial(x) == /\ OneMore /\ mark[x[1]] # None
-                  /\ SyncDown(x[1], x[2]) \/ (x[2] # 1 /\ SyncUp(x[1], x[2]))
+\* A crossing <<n, d>> brings n in line with its count, read under the lock, whichever way d the atomic change went that
+\* left it. With OneMore, one whose node a trial has claimed is the trial's (CSync).
+SyncUp(n) == Keep(n) /\ n \notin supd
+SyncDown(n) == ~Keep(n) /\ n \in supd
+LeftToTrial(x) == OneMore /\ mark[x[1]] # None /\ (SyncUp(x[1]) \/ SyncDown(x[1]))
+
+\* With OneMore: whether settling n lifts its one more emission, as its count is above zero and something can change it. In a
+\* loop that count may be the loop's own, so the node is a candidate then, and a trial that finds the loop unfed gives it one
+\* again.
+Lifted(n) == n \in oneMore /\ Want(n) /\ ~CannotChange(n)
+TriedAgain(n) == IF Lifted(n) /\ IsCand(n, anchors, supd) THEN {n} ELSE {}
 
 \* The nodes of W an increment has left a flag on.
 Flagged(W) == (UNION {fl[u] : u \in Thread}) \cap W
@@ -705,23 +710,21 @@ Delta(S, d) == [m \in Node |-> IF m \in S THEN d ELSE 0]
 
 \* An atomic change of each count m by k[m] on thread t, and what it leaves: a crossing for a count that
 \* falls to zero or an increment that finds its node behind, a candidate, or a flag on a claimed node.
-\* sp: the supported nodes after the step; xr and xa: crossings the step takes off t's list and adds to it; rise: 1 if an
-\* increment's crossing is a rise's, 0 if it only brings the node in line.
+\* sp: the supported nodes after the step; xr and xa: crossings the step takes off t's list and adds to it.
 \* A scoped node's count is its anchor alone.
-ApplyRise(t, k, sp, xr, xa, rise) ==
+ApplyKX(t, k, sp, xr, xa) ==
     \E up \in {{m \in Node : k[m] > 0 /\ m \notin scoped}}, dn \in {{m \in Node : k[m] < 0 /\ m \notin scoped}} :
     /\ cnt' = [m \in Node |-> IF m \in up \cup dn THEN cnt[m] + k[m] ELSE cnt[m]]
     /\ fl' = [fl EXCEPT ![t] = @ \cup {m \in up : mark[m] # None}]
-    /\ xing' = [xing EXCEPT ![t] = (@ \ xr) \cup xa \cup {<<m, rise>> : m \in {u \in up : mark[u] = None /\ Behind(u)}}
+    /\ xing' = [xing EXCEPT ![t] = (@ \ xr) \cup xa \cup {<<m, 1>> : m \in {u \in up : mark[u] = None /\ Behind(u)}}
                                         \cup {<<m, -1>> : m \in {u \in dn : cnt[u] + k[u] = 0}}]
     /\ cand' = [cand EXCEPT ![t] = @ \cup {m \in dn : cnt[m] + k[m] > 0 /\ IsCand(m, anchors, sp)}]
 
-ApplyKX(t, k, sp, xr, xa) == ApplyRise(t, k, sp, xr, xa, 1)
 ApplyK(t, k, sp, xr) == ApplyKX(t, k, sp, xr, {})
 
 \* H1: a crossing makes the changes it gathers, d on each node of S, before it releases its node's lock,
 \* so a cascade's work is never on a thread's list alone: what it has not crossed yet is lagging.
-Gathered(t, S, d, sp, xr, rise) == ApplyRise(t, Delta(S, d), sp, xr, {}, rise) /\ UNCHANGED todo
+Gathered(t, S, d, sp, xr) == ApplyKX(t, Delta(S, d), sp, xr, {}) /\ UNCHANGED todo
 
 \* A node whose state is behind its count: a crossing up counted and not made yet. With OneMore, a node that still has
 \* its one more emission lags too, once a handle or a supported node without one reaches it, unless it can't change any more.
@@ -743,8 +746,8 @@ MarkIf(n, S) == IF \E u \in S \ scoped : u \notin supd \/ u \in oneMore \/ (OneM
 Settled(m) == m \notin live \/ \A c \in OutE(m) : ~Lagging(c) /\ c \notin inflt
 \* A node a trial has claimed is the trial's: the trial carries out what reaches it.
 Helpable(m) == Lagging(m) /\ mark[m] = None /\ Visible(m)
-\* With OneMore: one it has claimed whose last emission a rise is to lift. The rise leaves a flag, and waits for the trial.
-Flaggable(m) == OneMore /\ m \in oneMore /\ Lagging(m) /\ mark[m] # None /\ Visible(m)
+\* With OneMore: one it has claimed that a rise is to bring in line. The rise leaves a flag, and waits for the trial.
+Flaggable(m) == OneMore /\ Lagging(m) /\ mark[m] # None /\ Visible(m)
 \* A rise not done and not waiting onto another, or a lease's end, and whether it has finished below.
 RiseOp(t) == (rising[t] # None /\ t \notin onto) \/ lend = t
 Finished(t) == ~\E m \in Below(rs[t]) : Helpable(m) \/ Flaggable(m)
@@ -1045,9 +1048,8 @@ TakeOwedRun(n, sp) ==
 
 \* A crossing under the node's lock: its state and support's self-reference follow its count, and
 \* what its edges reach changes by one before the lock is released (H1). A crossing up that leaves a node
-\* below it behind marks its node with a cascade in flight. With OneMore, what a node a trial has claimed is to be
-\* brought in line with is left to that trial, which counted the node's edges and settles it once its claims are gone; but
-\* an increment's own crossing up isn't, as that began before the claim.
+\* below it behind marks its node with a cascade in flight. With OneMore, bringing a node that a trial has claimed in line is
+\* left to that trial, which counted the node's edges and settles it once its claims are gone.
 CSync(t, x) ==
     /\ x \in xing[t]
     /\ tr' = IF LeftToTrial(x) THEN [tr EXCEPT ![mark[x[1]]].owed = @ \cup {x}] ELSE tr
@@ -1055,29 +1057,25 @@ CSync(t, x) ==
        CASE LeftToTrial(x) ->
               /\ xing' = [xing EXCEPT ![t] = @ \ {x}]
               /\ UNCHANGED <<supd, support, cnt, fl, cand, todo, inflt>>
-         [] SyncUp(n, x[2]) ->
+         [] SyncUp(n) ->
               /\ supd' = supd \cup {n}
               /\ support' = IF HeldAtWork(n) THEN support \cup {n} ELSE support
-              \* A settling that finds its node behind, without being a rise's, makes no rise below it: it may come once the
-              \* handle that made the count is dropped again. A rise under way finds what is behind below on its own walk.
-              /\ Gathered(t, OutE(n), 1, supd \cup {n}, {x}, IF OneMore /\ x[2] # 1 THEN 0 ELSE 1)
+              /\ Gathered(t, OutE(n), 1, supd \cup {n}, {x})
               /\ inflt' = MarkIf(n, OutE(n))
-         [] SyncDown(n, x[2]) ->
+         [] SyncDown(n) ->
               /\ supd' = supd \ {n}
               /\ support' = support \ {n}
               /\ ApplyKX(t, Delta(OutE(n), -1), supd \ {n}, {x}, BlockBelow(n, supd \ {n}) \cup NoMoreFrom({n})) /\ UNCHANGED todo
               /\ UNCHANGED inflt
          [] OneMore /\ n \in supd /\ Keep(n) ->
-              \* A rise that finds a node with one more emission goes on to the ones below it.
-              /\ \E below \in {IF x[2] = 1 /\ n \in oneMore /\ Want(n) THEN OutE(n) \cap oneMore ELSE {}} :
-                 /\ xing' = [xing EXCEPT ![t] = (@ \ {x}) \cup {<<m, 1>> : m \in {u \in below : mark[u] = None}}
-                                        \cup (IF x[2] = 1 /\ n \in oneMore /\ ~CannotChange(n) THEN NoMoreFrom({n}) ELSE {})]
-                 /\ fl' = [fl EXCEPT ![t] = @ \cup {m \in below : mark[m] # None}]
-                 /\ inflt' = IF x[2] = 1 /\ n \in oneMore /\ Want(n) THEN MarkIf(n, OutE(n)) ELSE inflt
+              \* One with a count has no last emission any more (WorkSettled); what is below it is a rise's own walk to find.
+              /\ xing' = [xing EXCEPT ![t] = (@ \ {x}) \cup (IF Lifted(n) THEN NoMoreFrom({n}) ELSE {})]
+              /\ cand' = [cand EXCEPT ![t] = @ \cup TriedAgain(n)]
+              /\ inflt' = IF n \in oneMore /\ Want(n) THEN MarkIf(n, OutE(n)) ELSE inflt
               \* What support held for a last emission it holds no more once the node is replaced, though a rise came first.
               /\ support' = IF HeldAtWork(n) THEN support \cup {n}
                             ELSE IF n \in replaced THEN support \ {n} ELSE support
-              /\ UNCHANGED <<supd, cnt, cand, todo>>
+              /\ UNCHANGED <<supd, cnt, fl, todo>>
          [] OTHER ->
               /\ xing' = [xing EXCEPT ![t] = @ \ {x}]
               /\ UNCHANGED <<supd, support, cnt, fl, cand, todo, inflt>>
@@ -1090,7 +1088,11 @@ CSync(t, x) ==
 RaiseLagging(t, m) ==
     /\ supd' = supd \cup {m}
     /\ support' = IF Holdable(m) THEN support \cup {m} ELSE support
-    /\ IF m \in supd THEN xing' = [xing EXCEPT ![t] = @ \cup NoMoreFrom({m})] /\ UNCHANGED <<cnt, fl, cand, todo>> ELSE Gathered(t, OutE(m), 1, supd \cup {m}, {}, 1)
+    /\ IF m \in supd
+       THEN /\ xing' = [xing EXCEPT ![t] = @ \cup NoMoreFrom({m})]
+            /\ cand' = [cand EXCEPT ![t] = @ \cup TriedAgain(m)]
+            /\ UNCHANGED <<cnt, fl, todo>>
+       ELSE Gathered(t, OutE(m), 1, supd \cup {m}, {})
     /\ inflt' = MarkIf(m, OutE(m))
     /\ TakeOwedRun(m, support')
     /\ UNCHANGED <<made, live, hold, leased, ended, anchors, heldBy, gen, hover, reg, scoped, bodies,
@@ -1224,7 +1226,7 @@ TrialEnd(t) ==
             /\ xing' = [xing EXCEPT ![t] = tr[t].owed]
        ELSE /\ tr' = [u \in Thread |-> IF u = t THEN [tr[t] EXCEPT !.ph = "carry"]
                                        ELSE [tr[u] EXCEPT !.old = @ \ {t}]]
-            /\ xing' = [xing EXCEPT ![t] = tr[t].owed \cup {<<m, IF OneMore THEN 1 ELSE 0>> : m \in tr[t].W}]
+            /\ xing' = [xing EXCEPT ![t] = tr[t].owed \cup {<<m, 0>> : m \in tr[t].W}]
     /\ UNCHANGED <<made, live, hold, leased, ended, anchors, support, heldBy, gen, hover, reg, scoped,
                    bodies, creating, ghost, disposing, late, budget, rising, swept, cnt, supd, wa, wb, todo,
                    cand, fl, lend, onto, rs, inflt>>
@@ -1331,8 +1333,9 @@ WorkFromBody(t, w, n) ==
     /\ UNCHANGED arriving
     /\ TakesChange(n, FALSE)
 
-\* The deliveries of a new value of n: its readers are read once, and each is told under its own lock (WorkArrives).
-DeliveriesOf(n) == {<<n, c>> : c \in {m \in AtWork \cap live : n \in PP(m)}}
+\* The deliveries of a new value of n: its readers that are not being freed are read once, and each is told under its own
+\* lock (WorkArrives).
+DeliveriesOf(n) == {<<n, c>> : c \in {m \in AtWork : n \in PP(m) /\ Visible(m)}}
 Delivers(n) == arriving' = arriving \cup DeliveriesOf(n)
 
 \* A new value of n, by its latest run or a source's write. With OneMore a source delivers a write once (SourceDelivers),
@@ -1450,8 +1453,8 @@ WorkFollows ==
 RunsFollow == IF OneMore THEN due' = (due \cup (FirstRuns \cap Runs)) \cap live' /\ UNCHANGED <<running, owing>>
               ELSE UNCHANGED rvars
 \* What settling n, read under its lock, does to work: it keeps a node at work that nothing reaches, for one more emission,
-\* lifts that from a node a rise reaches again (d = 1) if it can still change, and cancels the work of a node it lets go of.
-WorkSettled(n, d) ==
+\* lifts that from any other node that can still change, and cancels the work of a node it lets go of.
+WorkSettled(n) ==
     IF ~OneMore THEN WorkFollows
     ELSE \E kept \in {(n \in supd') /\ ~Want(n)} :
          \* A run of a replaced node that a reader or a capture holds goes on.
@@ -1463,7 +1466,7 @@ WorkSettled(n, d) ==
          /\ UNCHANGED <<arriving, closed, struck, replaced, stirred>>
          /\ oneMore' = NewlyConstant \cup
                 (IF kept \/ (n \in oneMore \cap supd' /\ CannotChange(n)) THEN oneMore \cup {n}
-                 ELSE IF d = 1 \/ n \notin supd' THEN oneMore \ {n} ELSE oneMore)
+                 ELSE oneMore \ {n})
          /\ emitted' = IF n \in oneMore \cap oneMore' THEN emitted ELSE [emitted EXCEPT ![n] = 0]
 
 -----------------------------------------------------------------------------
@@ -1544,8 +1547,8 @@ SweptNext ==
     \/ \E t \in Thread : LeaseEnd(t)
 
 \* The steps that settle a node, which also take the run it owes.
-SettlingBy(t) == \/ \E x \in xing[t] : CSync(t, x) /\ WorkSettled(x[1], x[2])
-                 \/ \E n \in Node : RiseHelp(t, n) /\ WorkSettled(n, 1)
+SettlingBy(t) == \/ \E x \in xing[t] : CSync(t, x) /\ WorkSettled(x[1])
+                 \/ \E n \in Node : RiseHelp(t, n) /\ WorkSettled(n)
 Settling == \E t \in Thread : SettlingBy(t)
 
 CountedInternalBy(t) ==
