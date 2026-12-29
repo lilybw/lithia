@@ -10,6 +10,7 @@ use std::sync::atomic::Ordering;
 use crate::NodeValue;
 use crate::api::options::Equals;
 use crate::engine::graph::ids::{AtomicBitsCell, RunId};
+use crate::engine::graph::keyed::LoadGiven;
 use crate::engine::graph::load::{DroppedLoads, LoadOwner};
 use crate::engine::graph::node::{AnyNode, BoxFut};
 use crate::engine::graph::parts::{
@@ -63,6 +64,11 @@ impl<K: NodeValue> CurrentBlock<K> {
     pub(crate) fn brought(code: BlockCode<K>, lease: Option<SharedLease>) -> CurrentBlock<K> {
         CurrentBlock { code: Some(code), left_alone: Vec::new(), lease }
     }
+
+    /// A block that ran as its node was made, and whose run hands `loads` over.
+    pub(crate) fn that_hands_over(loads: Vec<UnstartedLoad>) -> CurrentBlock<K> {
+        CurrentBlock::brought(BlockCode::HandsOver(loads), None)
+    }
 }
 
 /// No block, as a write or a disposal leaves.
@@ -90,6 +96,13 @@ impl<K: NodeValue> ReplacedCode for CurrentBlock<K> {
             None => false,
         }
     }
+
+    fn take_loads_given(&mut self) -> Vec<LoadGiven> {
+        match &mut self.code {
+            Some(BlockCode::HandsOver(loads)) => UnstartedLoad::take_what_each_is_made_of(loads),
+            Some(BlockCode::Async(_)) | None => Vec::new(),
+        }
+    }
 }
 
 impl<K: NodeValue> BlockAndComparator<K> {
@@ -101,14 +114,14 @@ impl<K: NodeValue> BlockAndComparator<K> {
         std::mem::replace(&mut self.block, next)
     }
 
-    /// Has the block in place, in `node`, start with its own the loads that `replaced`, if it never started, handed to
-    /// outputs: each is its output's latest write until another comes (spec §3.6, §3.7 rule 4).
-    pub(crate) fn take_over_loads_of_outputs(&mut self, node: &dyn AnyNode, replaced: &mut CurrentBlock<K>) {
+    /// Has the block in place start, with its own, the loads that `replaced` handed to outputs of `node` and never started,
+    /// and those for its own value where `own_goes_on` (spec §3.6, §3.7 rule 4).
+    pub(crate) fn take_over_loads(&mut self, node: &dyn AnyNode, replaced: &mut CurrentBlock<K>, own_goes_on: bool) {
         let Some(BlockCode::HandsOver(loads)) = &mut replaced.code else { return };
-        let of_an_output = |load: &mut UnstartedLoad| -> bool {
-            load.load.output.is_some() && !node.visible_state_of(load.load.output).is_ghost()
+        let goes_on = |load: &mut UnstartedLoad| -> bool {
+            (load.load.output.is_some() || own_goes_on) && !node.visible_state_of(load.load.output).is_ghost()
         };
-        let mut taken_over: Vec<UnstartedLoad> = loads.extract_if(.., of_an_output).collect();
+        let mut taken_over: Vec<UnstartedLoad> = loads.extract_if(.., goes_on).collect();
         if taken_over.is_empty() {
             return;
         }
@@ -135,6 +148,49 @@ impl<K: NodeValue> AsyncBlock<K> {
             Some(BlockCode::HandsOver(loads)) => loads,
             Some(BlockCode::Async(_)) | None => Vec::new(),
         }
+    }
+
+    /// Whether `node`, whose block this is, awaits a load that a block gave its own value, or is about to.
+    pub(crate) fn awaits_its_own_load(&self, node: &dyn AnyNode) -> bool {
+        let held: MutexGuard<'_, BlockAndComparator<K>> = self.lock();
+        node.visible_state().awaits_a_load_of_its_body() || held.block.begins_pending()
+    }
+
+    /// Puts `code` in the place of the block, whose loads for `going_on`, outputs or none for the own value, count as
+    /// handed over by `code` from then on: it gives them again (spec §4.7, §8).
+    pub(crate) fn replace_beside(
+        &self,
+        node: &dyn AnyNode,
+        code: CurrentBlock<K>,
+        going_on: &[Option<u32>],
+        dropped: &mut DroppedLoads,
+    ) -> CurrentBlock<K> {
+        let mut in_place: MutexGuard<'_, BlockAndComparator<K>> = self.lock();
+        // With the block, before the next one can start and hand over a load of its own; the node shows what it did
+        // until that block decides, and what its outputs await goes on, as does what it awaits itself where that block
+        // brings loads for others alone (spec §4.7, §7.3 item 4, §8).
+        let own_goes_on: bool = match &code.code {
+            Some(BlockCode::HandsOver(loads)) => loads.iter().all(|load: &UnstartedLoad| load.load.output.is_some()),
+            Some(BlockCode::Async(_)) | None => false,
+        };
+        if !own_goes_on {
+            dropped.append(node.visible_state().drop_every_load());
+        }
+        let mut replaced: CurrentBlock<K> = in_place.replace(&node.scheduling().current_run, code);
+        let run: RunId = node.scheduling().current_run.load(Ordering::SeqCst);
+        if own_goes_on {
+            node.visible_state().loads_go_on_for(run);
+        }
+        going_on.iter().for_each(|output: &Option<u32>| node.visible_state_of(*output).loads_go_on_for(run));
+        if let Some(BlockCode::HandsOver(loads)) = &in_place.block.code {
+            // An output awaits its load from here on, as a write to it leaves the block in place, and drops the load.
+            let owner: LoadOwner = LoadOwner::Run(run);
+            for load in loads.iter().filter(|load: &&UnstartedLoad| load.load.output.is_some()) {
+                dropped.append(node.visible_state_of(load.load.output).await_load(load.load.clone(), owner));
+            }
+        }
+        in_place.take_over_loads(node, &mut replaced, own_goes_on);
+        replaced
     }
 
     /// Whether the block in place has yet to start.
@@ -208,20 +264,7 @@ impl<K: NodeValue> BodyPart for AsyncBlock<K> {
     }
 
     fn replace_code(&self, node: &dyn AnyNode, code: CurrentBlock<K>, dropped: &mut DroppedLoads) -> CurrentBlock<K> {
-        let mut in_place: MutexGuard<'_, BlockAndComparator<K>> = self.lock();
-        // With the block, before the next one can start and hand over a load of its own; the node shows what it did
-        // until that block decides, and what its outputs await goes on (spec §7.3 item 4, §8).
-        dropped.append(node.visible_state().drop_every_load());
-        let mut replaced: CurrentBlock<K> = in_place.replace(&node.scheduling().current_run, code);
-        if let Some(BlockCode::HandsOver(loads)) = &in_place.block.code {
-            // An output awaits its load from here on, as a write to it leaves the block in place, and drops the load.
-            let owner: LoadOwner = LoadOwner::Run(node.scheduling().current_run.load(Ordering::SeqCst));
-            for load in loads.iter().filter(|load: &&UnstartedLoad| load.load.output.is_some()) {
-                dropped.append(node.visible_state_of(load.load.output).await_load(load.load.clone(), owner));
-            }
-        }
-        in_place.take_over_loads_of_outputs(node, &mut replaced);
-        replaced
+        self.replace_beside(node, code, &[], dropped)
     }
 
     #[inline]

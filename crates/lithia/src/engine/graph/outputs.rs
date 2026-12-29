@@ -177,7 +177,7 @@ pub(crate) trait AnyOutput: Send + Sync + 'static {
     /// The body that ran in the call which makes the host-node has ended: the output shows what it emitted, and is
     /// `Pending` where it emitted none or handed a load over (spec §3.7 rule 5).
     fn settle_at_creation(&self);
-    /// What its host-node's maker gives it as the host-node is made: a load, its value or nothing yet.
+    /// What its host-node's maker gives it as the host-node is made: its value, or nothing yet.
     fn first_given(&self) -> LastGiven;
     /// Wakes the output's change streams.
     fn notify(&self);
@@ -274,8 +274,8 @@ impl<T: NodeValue> AnyOutput for OutputCell<T> {
     fn first_given(&self) -> LastGiven {
         let phase: u32 = self.visible_state.phase();
         match self.value.load() {
-            _ if phase & phase::HOLDS_LOAD != 0 => LastGiven::Load,
-            Some(value) if phase & phase::PENDING == 0 => LastGiven::Value(Box::new(value)),
+            // A load is noted by what it is made of, which its cell does not hold.
+            Some(value) if phase & (phase::PENDING | phase::HOLDS_LOAD) == 0 => LastGiven::Value(Arc::new(value)),
             // Its `init`, or nothing at all.
             _ => LastGiven::Nothing,
         }

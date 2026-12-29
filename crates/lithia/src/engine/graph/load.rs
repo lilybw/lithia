@@ -246,6 +246,15 @@ impl AwaitedLoads {
         slot.as_deref().is_some_and(|awaited: &AwaitedLoads| awaited.owner_of_the_latest() != LoadOwner::Outside)
     }
 
+    /// Has the loads an earlier run brought go on as those of `run`, which hands over none.
+    pub(crate) fn go_on_for(&mut self, run: RunId) {
+        for held in self.under_way.iter_mut().chain(&mut self.waiting) {
+            if held.owner != LoadOwner::Outside {
+                held.owner = LoadOwner::Run(run);
+            }
+        }
+    }
+
     /// Takes in the task of a load handed over: `slot` keeps it while the load waits.
     pub(crate) fn takes_in(slot: &mut AwaitedLoadsSlot, task: Box<LoadTask>) -> TaskTakenIn {
         let Some(awaited) = slot else { return TaskTakenIn::Dropped(task) };

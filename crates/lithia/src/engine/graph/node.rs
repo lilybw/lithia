@@ -295,8 +295,13 @@ impl dyn AnyNode {
     pub(crate) fn is_current(&self, run: &RunControl) -> bool {
         !run.is_cancelled()
             && self.scheduling().current_run.load(Ordering::SeqCst) == run.id()
-            && !self.visible_state().last_run_has_failed()
-            && !self.visible_state().is_ghost()
+            && self.lets_items_land()
+    }
+
+    /// Whether the items of its current run land: it neither failed since, nor was disposed (spec §9.2, §10.5).
+    #[inline]
+    pub(crate) fn lets_items_land(&self) -> bool {
+        !self.visible_state().last_run_has_failed() && !self.visible_state().is_ghost()
     }
 
     /// Its parents, under their lock, for a node with inputs; `None` inside once disposal took them.

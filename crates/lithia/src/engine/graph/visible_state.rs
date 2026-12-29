@@ -184,6 +184,13 @@ impl VisibleState {
         self.awaited.lock().as_deref().is_some_and(|awaited: &AwaitedLoads| awaited.is_under_way_for(load, owner))
     }
 
+    /// Has the loads the node awaits go on as those of `run`, whose end would drop an earlier run's.
+    pub(crate) fn loads_go_on_for(&self, run: RunId) {
+        if let Some(awaited) = self.awaited.lock().as_deref_mut() {
+            awaited.go_on_for(run);
+        }
+    }
+
     /// Takes in the task of a load handed over, to start unless the load waits for another or was dropped. A task given
     /// back drops with the lock of the loads released, as it asks for them once more.
     pub(crate) fn takes_in(&self, task: Box<LoadTask>) -> TaskTakenIn {
@@ -330,6 +337,11 @@ impl VisibleState {
     /// Whether it is `Failed`; a ghost fails no more.
     pub(crate) fn has_failed(&self) -> bool {
         !self.is_ghost() && self.phase() & phase::FAILED != 0
+    }
+
+    /// Whether the node awaits a load, the latest write, that its own body handed over.
+    pub(crate) fn awaits_a_load_of_its_body(&self) -> bool {
+        AwaitedLoads::are_of_the_body(&self.awaited.lock())
     }
 
     /// Lets go of every load the node awaits; its phase is the caller's to change.

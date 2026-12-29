@@ -16,12 +16,12 @@ pub use crate::engine::graph::NODE_ALLOCATIONS;
 pub use crate::engine::graph::ids::NodeId;
 pub use crate::engine::graph::keyed::{CapturedComparisonInputs, KeyedChangeDetector};
 pub use crate::engine::graph::outputs::OutputShape;
-pub use crate::engine::run::emit::{RunOfBody, run_of_this_body};
+pub use crate::engine::run::emit::{RunOfBody, returned_value_made_of, run_of_this_body};
 pub use crate::expand::awaited::{
     AllThere, EmitAwaits, EmitsValue, EmittedCandidate, EmittedViaAwait, EmittedViaCall, EmittedViaCallAwait,
     EmittedViaSameType, EmittedViaValue, NothingMore, ReturnedCandidate, ReturnedViaAwait, ReturnedViaSameType,
     ReturnedViaValue, ReturnsAwaited, ReturnsValue, SomeAwaited, TakesInitBefore, TypeStillOpen, WrittenAsExpression,
-    WrittenAsName, chroma_of, emit_value, given_init,
+    WrittenAsName, chroma_of, emit_value, emit_value_made_of, given_init,
 };
 pub use crate::expand::capture::{Captured, Capturing, ReadOnly};
 pub use crate::expand::create::{derived, move_dep, node_handle_of, output, source};

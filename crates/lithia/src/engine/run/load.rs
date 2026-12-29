@@ -18,6 +18,7 @@ use crate::engine::diag;
 use crate::engine::exec::fast_path::{self, RuntimeKey};
 use crate::engine::exec::spawn::{RuntimeOrphan, spawn};
 use crate::engine::graph::ids::{self, Stamp, WriterId};
+use crate::engine::graph::keyed::{CapturedComparisonInputs, LoadGiven};
 use crate::engine::graph::lifetime::Lifetime;
 use crate::engine::graph::load::{Load, TaskTakenIn, ValueOnceThere};
 use crate::engine::graph::node::{NodeRef, WeakNodeRef};
@@ -85,12 +86,19 @@ pub(crate) struct UnstartedLoad {
     pub(crate) load: Arc<Load>,
     /// The run of the body, as the emits in the value's own code name it.
     pub(crate) written_in: RunOfBody,
+    /// What the expression that gave it is made of, until its keyed node keeps it; none where nothing compares it.
+    pub(crate) made_of: Option<CapturedComparisonInputs>,
 }
 
 impl UnstartedLoad {
     /// That of `value` for the own value of a node being made at `site`.
     pub(crate) fn of_a_new_node(site: &'static Site, value: ValueOnceThere) -> UnstartedLoad {
-        UnstartedLoad { value, load: Load::new(None), written_in: RunOfBody::that_makes_a_node(site) }
+        UnstartedLoad { value, load: Load::new(None), written_in: RunOfBody::that_makes_a_node(site), made_of: None }
+    }
+
+    /// What `loads` are made of, for their keyed node to keep.
+    pub(crate) fn take_what_each_is_made_of(loads: &mut [UnstartedLoad]) -> Vec<LoadGiven> {
+        loads.iter_mut().filter_map(|load: &mut UnstartedLoad| Some((load.load.output, load.made_of.take()?))).collect()
     }
 }
 
@@ -170,7 +178,7 @@ fn take_in(
 ) -> (Vec<LoadTask>, HeldWindows) {
     let mut tasks: Vec<LoadTask> = Vec::with_capacity(loads.len());
     let mut left: HeldWindows = HeldWindows::default();
-    for UnstartedLoad { value, load, written_in } in loads {
+    for UnstartedLoad { value, load, written_in, .. } in loads {
         let task: LoadTask = LoadTask {
             runtime: fast_path::runtime_key(node.identity().runtime()),
             node: Arc::downgrade(node),

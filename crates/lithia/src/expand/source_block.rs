@@ -20,7 +20,7 @@ use crate::engine::graph::parts::{BodyPart, ChromaPart, NoBody, OutputsPart, chr
 use crate::engine::graph::place::ValueLocation;
 use crate::engine::lifetime::drops;
 use crate::engine::lifetime::handles::SharedLease;
-use crate::engine::protocol::reclaim::{SameCaptures, refresh_by_block, refresh_unchanged};
+use crate::engine::protocol::reclaim::{refresh_by_block, refresh_unchanged};
 use crate::engine::run::emit::{self as run_emits, EmitCollector, PolledEmits, run_of_this_body};
 use crate::engine::run::load::UnstartedLoad;
 use crate::expand::awaited::{AllThere, SomeAwaited};
@@ -271,9 +271,8 @@ fn refreshed<K: NodeValue, Key: KeyOption>(
     let Some(KeyGiven(keyed)) = given.options.keyed.into_given() else {
         unreachable!("lithia: a node reclaimed without a key")
     };
-    let same_captures: SameCaptures = SameCaptures(keyed.unchanged);
     let (key, captures): (KeyValue, CapturedComparisonInputs) = keyed.key(given.site);
-    refresh_by_block(&node, own, loads, (captures, same_captures), given.options.equals, &given.outputs);
+    refresh_by_block(&node, own, loads, captures, given.options.equals, &given.outputs);
     settle_reclaimed(&node, key);
     SourceHandle::outside(&ValueLocation::Node(node))
 }

@@ -132,13 +132,22 @@ impl<T: PartialEq + Clone + Send + Sync + 'static> KeyedChangeDetector for EqDet
     }
 }
 
+/// An `Arc` as it is kept: the same one is equal.
+struct SharedInput<T: ?Sized>(Arc<T>);
+
+impl<T: ?Sized> PartialEq for SharedInput<T> {
+    fn eq(&self, other: &SharedInput<T>) -> bool {
+        Arc::ptr_eq(&self.0, &other.0)
+    }
+}
+
 impl<T: ?Sized + Send + Sync + 'static> KeyedChangeDetector for ArcDetector<'_, T> {
     fn matches(&self, stored: &(dyn Any + Send + Sync)) -> bool {
-        stored.downcast_ref::<Arc<T>>().is_some_and(|stored: &Arc<T>| Arc::ptr_eq(stored, self.0))
+        stored.downcast_ref::<SharedInput<T>>().is_some_and(|stored: &SharedInput<T>| Arc::ptr_eq(&stored.0, self.0))
     }
 
     fn keep(&self) -> Option<StoredInput> {
-        Some(Box::new(self.0.clone()))
+        Some(Box::new(SharedInput(self.0.clone())))
     }
 }
 

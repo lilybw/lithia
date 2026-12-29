@@ -14,9 +14,11 @@ use tokio::runtime::Handle;
 use crate::NodeValue;
 use crate::api::options::{Equals, Policies};
 use crate::engine::context;
-use crate::engine::graph::async_block::{AsyncBlock, BlockCode, CurrentBlock};
+use crate::engine::graph::async_block::{AsyncBlock, CurrentBlock};
 use crate::engine::graph::ids::{NodeId, RunId};
-use crate::engine::graph::keyed::{CapturedComparisonInputs, KeyDetector, LastGiven, LastGivenValues, has_key};
+use crate::engine::graph::keyed::{
+    CapturedComparisonInputs, KeyDetector, LastGiven, LastGivenValues, LoadGiven, has_key,
+};
 use crate::engine::graph::load::DroppedLoads;
 use crate::engine::graph::node::{AnyNode, NodeRef, Parents, TypedNodeRef};
 use crate::engine::graph::outputs::{AnyOutput, OutputShape};
@@ -153,55 +155,81 @@ pub(crate) fn refresh<Body: BodyPart>(
         keep_inputs(node, inputs);
         return;
     }
-    replace_body::<Body>(node, code, inputs);
+    replace_body::<Body>(node, inputs, |body: &Body, dropped: &mut DroppedLoads| -> Body::Code {
+        body.replace_code(node.as_node(), code, dropped)
+    });
     // The unused initial value; one whose drop can run user code drops once this thread holds no lithia lock.
     drops::drop_owned(value, node.as_node().identity().runtime());
 }
 
-/// Hands a reclaimed source node what the new creation's block left as it ran: the values it emitted, each written
-/// where it is not what the block before gave, and the loads it handed over, which end that block's run. With the
-/// `same_captures` as then, loads would load the same again, and are dropped (spec §4.7, §10.1, Keyed nodes).
+/// Hands a reclaimed source node what the new creation's block left as it ran, each compared for itself: a value with the
+/// one given last, a load by what each is made of (spec §4.7, §10.1, Keyed nodes).
 pub(crate) fn refresh_by_block<K: NodeValue>(
     node: &TypedNodeRef<K>,
     emitted: Option<K>,
     loads: Vec<UnstartedLoad>,
-    captures: (CapturedComparisonInputs, SameCaptures),
+    inputs: CapturedComparisonInputs,
     equals: Option<Equals<K>>,
     outputs: &[Arc<dyn AnyOutput>],
 ) {
-    let (inputs, SameCaptures(same_captures)): (CapturedComparisonInputs, SameCaptures) = captures;
-    let given: Vec<Option<u32>> = loads.iter().map(|load: &UnstartedLoad| load.load.output).collect();
-    let loads_the_same: bool = same_captures
-        && node.keyed().is_some_and(|keyed: &KeyAndCapturedInputs| {
-            let last_given: MutexGuard<'_, LastGivenValues> = keyed.last_given.lock();
-            given.iter().all(|output: &Option<u32>| last_given.is_a_load(*output))
+    let runtime: Option<&Handle> = node.as_node().identity().runtime();
+    let gives_its_own: bool = emitted.is_some() || loads.iter().any(|load: &UnstartedLoad| load.load.output.is_none());
+    let own_load_ends: bool = !gives_its_own && awaits_its_own_load(node);
+    let (given_already, mut starting): (Vec<UnstartedLoad>, Vec<UnstartedLoad>) =
+        loads.into_iter().partition(|load: &UnstartedLoad| was_given(node.as_node(), load));
+    let going_on: Vec<Option<u32>> = given_already.iter().map(|load: &UnstartedLoad| load.load.output).collect();
+    let hands_over: bool = own_load_ends || !starting.is_empty();
+    if hands_over {
+        // The code of the block before ends before anything is given, or what it emits yet could land over that.
+        let nothing: CurrentBlock<K> =
+            if own_load_ends { CurrentBlock::default() } else { CurrentBlock::that_hands_over(Vec::new()) };
+        replace_code(node, |body: &AsyncBlock<K>, dropped: &mut DroppedLoads| -> CurrentBlock<K> {
+            body.replace_beside(node.as_node(), nothing, &going_on, dropped)
         });
-    let starts_loads: bool = node.is_async_source() && !loads_the_same;
-    if starts_loads {
-        replace_code::<AsyncBlock<K>>(node, CurrentBlock::default());
+    }
+    if own_load_ends {
+        note_given(node.as_node(), [(None, LastGiven::Nothing)]);
     }
     adopt_comparator(node, equals);
-    let runtime: Option<&Handle> = node.as_node().identity().runtime();
-    // A value emitted before a load that is dropped stood in for what that load gave already.
-    let (own, stood_in): (Option<K>, Option<K>) =
-        if loads_the_same && given.contains(&None) { (None, emitted) } else { (emitted, None) };
+    // What the block emitted before a load given already stood in for what that load gives.
+    let mut own: Option<K> = emitted;
+    for load in &given_already {
+        match load.load.output {
+            Some(index) => outputs[index as usize].release_value(runtime),
+            None => own.take().into_iter().for_each(|stood_in: K| drops::drop_owned(stood_in, runtime)),
+        }
+    }
     if let Some(value) = own {
         ValueLocation::Node(node.clone()).give(value);
     }
-    if let Some(value) = stood_in {
-        drops::drop_owned(value, runtime);
-    }
-    if loads_the_same {
-        given.iter().flatten().for_each(|index: &u32| outputs[*index as usize].release_value(runtime));
-    }
     hand_over_outputs(node, outputs);
-    if !starts_loads {
-        drops::drop_later(loads, runtime);
+    drops::drop_later(given_already, runtime);
+    if !hands_over {
         keep_inputs(node, inputs);
         return;
     }
-    replace_body::<AsyncBlock<K>>(node, CurrentBlock::brought(BlockCode::HandsOver(loads), None), inputs);
-    note_loads(node.as_node(), &given);
+    let given: Vec<LoadGiven> = UnstartedLoad::take_what_each_is_made_of(&mut starting);
+    replace_body(node, inputs, |body: &AsyncBlock<K>, dropped: &mut DroppedLoads| -> CurrentBlock<K> {
+        body.replace_beside(node.as_node(), CurrentBlock::that_hands_over(starting), &going_on, dropped)
+    });
+    let given = given.into_iter().map(|(output, made_of): LoadGiven| (output, LastGiven::Load(made_of)));
+    note_given(node.as_node(), given);
+}
+
+/// Whether `node`, a source node whose block ran as it was made, awaits a load that a block gave its own value.
+fn awaits_its_own_load<K: NodeValue>(node: &TypedNodeRef<K>) -> bool {
+    let block: Option<&AsyncBlock<K>> = node.as_node().body_as_any().downcast_ref::<AsyncBlock<K>>();
+    block.is_some_and(|block: &AsyncBlock<K>| block.awaits_its_own_load(node.as_node()))
+}
+
+/// Whether the maker of `node` gave a load made of the same last where `load` goes; compared with no lock held.
+fn was_given(node: &dyn AnyNode, load: &UnstartedLoad) -> bool {
+    let last: Option<CapturedComparisonInputs> =
+        node.keyed().and_then(|keyed: &KeyAndCapturedInputs| keyed.last_given.lock().load(load.load.output));
+    let (Some(last), Some(made_of)) = (last, &load.made_of) else { return false };
+    let same: bool = last.same(made_of);
+    last.release(node.identity().runtime());
+    same
 }
 
 /// Leaves a reclaimed node as it is, whose creation captured what the one before it did, but for its comparator.
@@ -214,16 +242,12 @@ pub(crate) fn refresh_unchanged<K: NodeValue>(
     keep_inputs(node, inputs);
 }
 
-/// Whether a reclaiming creation captured what the creation before it did.
-#[derive(Clone, Copy)]
-pub(crate) struct SameCaptures(pub(crate) bool);
-
-/// Notes that the maker of `node` gave each of `outputs`, or its own value, a load.
-fn note_loads(node: &dyn AnyNode, outputs: &[Option<u32>]) {
+/// Notes what the maker of `node` gave its outputs and its own value.
+fn note_given(node: &dyn AnyNode, given: impl IntoIterator<Item = (Option<u32>, LastGiven)>) {
     let Some(keyed) = node.keyed() else { return };
     let replaced: Vec<LastGiven> = {
         let mut last_given: MutexGuard<'_, LastGivenValues> = keyed.last_given.lock();
-        outputs.iter().map(|output: &Option<u32>| last_given.note(*output, LastGiven::Load)).collect()
+        given.into_iter().map(|(output, given): (Option<u32>, LastGiven)| last_given.note(output, given)).collect()
     };
     drops::drop_later(replaced, node.identity().runtime());
 }
@@ -252,9 +276,14 @@ fn keep_inputs<K: NodeValue>(node: &TypedNodeRef<K>, inputs: CapturedComparisonI
     }
 }
 
-/// Puts `code`, which captured `inputs`, in the place of `node`'s body, for a run of its own; a constant keeps neither.
-fn replace_body<Body: BodyPart>(node: &TypedNodeRef<Body::Value>, code: Body::Code, inputs: CapturedComparisonInputs) {
-    replace_code::<Body>(node, code);
+/// Has `replace` put code that captured `inputs` in the place of `node`'s body, for a run of its own; a constant keeps
+/// neither.
+fn replace_body<Body: BodyPart>(
+    node: &TypedNodeRef<Body::Value>,
+    inputs: CapturedComparisonInputs,
+    replace: impl FnOnce(&Body, &mut DroppedLoads) -> Body::Code,
+) {
+    replace_code(node, replace);
     let disposed: SmallVec<[NodeId; 1]> = disposed_parents(node.as_node());
     last_item::take_along(&mut node.as_node().scheduling().lock(), &disposed);
     let erased: NodeRef = node.clone();
@@ -288,13 +317,16 @@ fn disposed_parents(node: &dyn AnyNode) -> SmallVec<[NodeId; 1]> {
     list.iter().flatten().flat_map(disposed_of).collect()
 }
 
-/// Puts `code` in the place of `node`'s body; a block's run ends with it, and what it handed over for the own value goes.
-fn replace_code<Body: BodyPart>(node: &TypedNodeRef<Body::Value>, code: Body::Code) {
+/// Has `replace` put other code in the place of `node`'s body, and return what it replaced: a block's run ends with it.
+fn replace_code<Body: BodyPart>(
+    node: &TypedNodeRef<Body::Value>,
+    replace: impl FnOnce(&Body, &mut DroppedLoads) -> Body::Code,
+) {
     let Some(body) = node.as_node().body_as_any().downcast_ref::<Body>() else {
         unreachable!("lithia: a node reclaimed at a site that makes another kind");
     };
     let mut dropped: DroppedLoads = DroppedLoads::default();
-    let old: Body::Code = body.replace_code(node.as_node(), code, &mut dropped);
+    let old: Body::Code = replace(body, &mut dropped);
     let erased: NodeRef = node.clone();
     if node.is_async_source() {
         lifecycle::kill_overtaken_run(&erased);

@@ -161,7 +161,7 @@ where
         for (index, emit) in (0_u32..).zip(emits) {
             match emit {
                 FirstEmit::Value(value) => run_emits::emit(run, Some(index), value),
-                FirstEmit::Load(value) => run_emits::hand(run, Some(index), value),
+                FirstEmit::Load(value) => run_emits::hand(run, Some(index), value, None),
             }
         }
         None

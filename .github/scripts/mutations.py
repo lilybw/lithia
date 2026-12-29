@@ -294,8 +294,8 @@ MUTATIONS: list[Mutation] = [
         "K23", "A keyed refresh of an async source whose replaced block still runs as the new block's values are written, so "
         "what it emits lands over them (spec §3.7 rule 3, §10.1)",
         "crates/lithia/src/engine/protocol/reclaim.rs",
-        "    if starts_loads {\n        replace_code::<AsyncBlock<K>>",
-        "    if starts_loads && false {\n        replace_code::<AsyncBlock<K>>",
+        "    if hands_over {\n",
+        "    if hands_over && false {\n",
         "loom", "what_a_replaced_block_emits_lands_over_nothing_the_new_one_did",
     ),
     Mutation(
@@ -2371,8 +2371,8 @@ MUTATIONS: list[Mutation] = [
     Mutation(
         "G70", "What the code of a dropped load emits landing in an output the load is not for (spec §3.6)",
         "crates/lithia/src/engine/run/emit.rs",
-        "                    node.is_current(run) && node.visible_state_of(load.output).awaits_of_run(load, run.id())\n",
-        "                    let _ = load;\n                    node.is_current(run)\n",
+        "                        && node.visible_state_of(load.output).awaits_of_run(load, current)\n",
+        "                        && std::mem::size_of_val(load) != 0\n",
         "edge", "a_dropped_loads_code_writes_to_no_output",
     ),
     Mutation(
@@ -2412,7 +2412,7 @@ MUTATIONS: list[Mutation] = [
         "G74", "A write of a node's own value dropping what a block that never started handed to its outputs, which stay "
         "`Pending` for good (spec §3.6, §3.7 rule 4)",
         "crates/lithia/src/engine/graph/landing.rs",
-        "    in_place.take_over_loads_of_outputs(node, &mut displaced.overtaken_block);\n",
+        "    in_place.take_over_loads(node, &mut displaced.overtaken_block, false);\n",
         "",
         "edge", "a_write_of_the_own_value_before_the_block_starts_leaves_what_the_outputs_await",
     ),
@@ -2420,7 +2420,7 @@ MUTATIONS: list[Mutation] = [
         "G75", "A refresh dropping what the block it replaces, which never started, handed to an output the new one emits "
         "nothing to (spec §3.7 rule 5, §10.1)",
         "crates/lithia/src/engine/graph/async_block.rs",
-        "        in_place.take_over_loads_of_outputs(node, &mut replaced);\n",
+        "        in_place.take_over_loads(node, &mut replaced, own_goes_on);\n",
         "        let _ = &mut replaced;\n",
         "loom", "a_block_refreshed_before_it_starts_leaves_its_outputs_what_they_await",
     ),
@@ -2428,7 +2428,7 @@ MUTATIONS: list[Mutation] = [
         "G76", "The code of a load whose block a later one replaced before it started emitting to the host-node's other "
         "outputs (spec §3.6)",
         "crates/lithia/src/engine/run/emit.rs",
-        "node.visible_state_of(load.output).awaits_of_run(load, run.id())",
+        "node.visible_state_of(load.output).awaits_of_run(load, current)",
         "node.visible_state_of(load.output).awaits(load)",
         "edge", "a_write_of_the_own_value_before_the_block_starts_leaves_what_the_outputs_await",
     ),
@@ -2526,8 +2526,8 @@ MUTATIONS: list[Mutation] = [
         "G81", "A run that ended before a failure of its node taken for its current one still, so what the code of an "
         "output's load emits elsewhere makes the failed node `Ready` (spec §3.6, §9.2)",
         "crates/lithia/src/engine/graph/node.rs",
-        "            && !self.visible_state().last_run_has_failed()\n",
-        "",
+        "        !self.visible_state().last_run_has_failed() && !self.visible_state().is_ghost()\n",
+        "        !self.visible_state().is_ghost()\n",
         "edge", "the_code_of_a_load_emits_elsewhere_no_more_once_its_node_has_failed",
     ),
     Mutation(
@@ -2580,9 +2580,9 @@ MUTATIONS: list[Mutation] = [
         "G88", "What the maker of a keyed source node gives compared with what the node holds, not with what it gave "
         "last, so a write from outside goes as the maker runs again (spec §4.7)",
         "crates/lithia/src/engine/protocol/write.rs",
-        "        let last: LastGiven = keyed.last_given.lock().take(self.output_index());\n",
+        "        let last: LastGiven = keyed.last_given.lock().note(self.output_index(), LastGiven::Nothing);\n",
         "        let last: LastGiven = match self.cell().load() {\n"
-        "            Some(held) => LastGiven::Value(Box::new(held)),\n"
+        "            Some(held) => LastGiven::Value(Arc::new(held)),\n"
         "            None => LastGiven::Nothing,\n"
         "        };\n",
         "edge", "a_write_from_outside_stays_until_the_maker_gives_another_value",
@@ -2594,6 +2594,38 @@ MUTATIONS: list[Mutation] = [
         "            HandleComparison::ByHeldValue => Some(self.0.__lithia_held_stamp()),\n",
         "            HandleComparison::ByHeldValue => None,\n",
         "edge", "a_load_starts_again_only_as_what_it_is_made_from_changed",
+    ),
+    Mutation(
+        "G90", "A load that the maker of a keyed source node gives again taken for another, so each run of the maker starts "
+        "it and what was written since is lost (spec §4.7)",
+        "crates/lithia/src/engine/protocol/reclaim.rs",
+        "    let same: bool = last.same(made_of);\n",
+        "    let same: bool = last.same(made_of) && false;\n",
+        "edge", "a_load_starts_again_only_as_what_it_is_made_from_changed",
+    ),
+    Mutation(
+        "G91", "A load given again beside one that starts left to the run that gave it first, so what its code emits to "
+        "another output is refused (spec §3.6, §4.7)",
+        "crates/lithia/src/engine/graph/async_block.rs",
+        "        going_on.iter().for_each(|output: &Option<u32>| node.visible_state_of(*output).loads_go_on_for(run));\n",
+        "        let _ = going_on;\n",
+        "edge", "the_code_of_a_load_that_goes_on_still_emits_elsewhere",
+    ),
+    Mutation(
+        "G92", "The own load of a keyed source node whose block starts one for an output left to the run before, whose "
+        "successor ends it (spec §4.7)",
+        "crates/lithia/src/engine/graph/async_block.rs",
+        "        if own_goes_on {\n            node.visible_state().loads_go_on_for(run);\n        }\n",
+        "",
+        "edge", "a_load_under_way_goes_on_beside_one_that_starts_again",
+    ),
+    Mutation(
+        "G93", "A load that a keyed source node's maker ended by giving nothing noted as given still, so it never starts "
+        "again (spec §4.7)",
+        "crates/lithia/src/engine/protocol/reclaim.rs",
+        "    if own_load_ends {\n        note_given(node.as_node(), [(None, LastGiven::Nothing)]);\n    }\n",
+        "",
+        "edge", "a_load_that_has_ended_starts_again_as_it_is_given_again",
     ),
     Mutation(
         "G32", "What a load's own code emits to the node it is for taken for a later write of the body, which drops the "

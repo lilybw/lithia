@@ -90,19 +90,19 @@ impl<K: NodeValue> ValueLocation<K> {
         let Some(keyed) = self.as_node().keyed() else { unreachable!("lithia: a node reclaimed by its key has one") };
         let runtime: Option<&Handle> = self.as_node().identity().runtime();
         // Compared with no lock held; only its maker's run, one at a time, gives a node anything.
-        let last: LastGiven = keyed.last_given.lock().take(self.output_index());
+        let last: LastGiven = keyed.last_given.lock().note(self.output_index(), LastGiven::Nothing);
         let is_the_same: bool = match &last {
             LastGiven::Value(last) => {
                 last.downcast_ref::<Ref<K>>().is_some_and(|last: &Ref<K>| self.finds_equal(last, &value))
             }
-            LastGiven::Nothing | LastGiven::Load => false,
+            LastGiven::Nothing | LastGiven::Load(_) => false,
         };
         let (given, let_go): (LastGiven, LastGiven) = if is_the_same {
             drops::drop_owned(value, runtime);
             (last, LastGiven::Nothing)
         } else {
             match self.write_then(false, move |_: &K| value, ValueCell::load) {
-                Ok(Some(Some(landed))) => (LastGiven::Value(Box::new(landed)), last),
+                Ok(Some(Some(landed))) => (LastGiven::Value(Arc::new(landed)), last),
                 // A cut writer's rerun gave it already.
                 Ok(None) => (last, LastGiven::Nothing),
                 // One disposed of meanwhile is left alone.

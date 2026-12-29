@@ -14,6 +14,7 @@ use crate::access::sub_nodes::SubNode;
 use crate::api::handle::NodeHandle;
 use crate::engine::graph::ids::NodeId;
 use crate::engine::graph::node::{AnyNode, NodeRef, WeakNodeRef};
+use crate::engine::graph::outputs::AnyValue;
 use crate::engine::graph::parts::Edge;
 use crate::engine::graph::scheduling::SchedulingState;
 
@@ -21,8 +22,26 @@ use crate::engine::graph::scheduling::SchedulingState;
 pub(crate) type KeyHash = u64;
 /// Keyed nodes whose keys share one hash.
 type Bucket = Vec<NodeRef>;
-/// A captured input kept for comparison with the next creation's, type-erased.
-pub(crate) type StoredInput = Box<dyn Any + Send + Sync>;
+/// A captured input kept for comparison with a later creation's, its type erased.
+#[doc(hidden)]
+pub trait ComparedInput: Send + Sync {
+    fn as_any(&self) -> &(dyn Any + Send + Sync);
+    /// Whether `other` is an equal input; runs its type's `PartialEq`.
+    fn same(&self, other: &dyn ComparedInput) -> bool;
+}
+
+impl<T: PartialEq + Send + Sync + 'static> ComparedInput for T {
+    fn as_any(&self) -> &(dyn Any + Send + Sync) {
+        self
+    }
+
+    fn same(&self, other: &dyn ComparedInput) -> bool {
+        other.as_any().downcast_ref::<T>() == Some(self)
+    }
+}
+
+/// A captured input as it is kept.
+pub(crate) type StoredInput = Box<dyn ComparedInput>;
 
 /// A key with its type erased.
 pub(crate) trait DynKey: Send + Sync {
@@ -112,7 +131,8 @@ pub trait KeyedChangeDetector {
     fn keep(&self) -> Option<StoredInput>;
 }
 
-/// The inputs a keyed node was last created with; a clone shares them, for a comparison with no lock held.
+/// The inputs a keyed node, or one of its loads, was last made of; a clone shares them, for a comparison with no lock
+/// held.
 #[doc(hidden)]
 #[derive(Clone)]
 pub struct CapturedComparisonInputs(Arc<Vec<Option<StoredInput>>>);
@@ -137,7 +157,16 @@ impl CapturedComparisonInputs {
     pub(crate) fn matches(&self, probes: &[&dyn KeyedChangeDetector]) -> bool {
         self.0.len() == probes.len()
             && self.0.iter().zip(probes).all(|(stored, probe): (&Option<StoredInput>, &&dyn KeyedChangeDetector)| {
-                stored.as_deref().is_some_and(|stored: &(dyn Any + Send + Sync)| probe.matches(stored))
+                stored.as_deref().is_some_and(|stored: &dyn ComparedInput| probe.matches(stored.as_any()))
+            })
+    }
+
+    /// Whether `later` holds equal inputs; one that cannot be compared equals none.
+    pub(crate) fn same(&self, later: &CapturedComparisonInputs) -> bool {
+        self.0.len() == later.0.len()
+            && self.0.iter().zip(&*later.0).all(|kept: (&Option<StoredInput>, &Option<StoredInput>)| match kept {
+                (Some(stored), Some(later)) => stored.same(&**later),
+                _ => false,
             })
     }
 }
@@ -150,19 +179,26 @@ pub(crate) enum LastGiven {
     #[default]
     Nothing,
     /// A `Ref` of the value.
-    Value(StoredInput),
-    /// A load, which no other can be compared with: what the maker captured decides.
-    Load,
+    Value(AnyValue),
+    /// A load, by what the expression that gave it is made of: no two loads can be compared.
+    Load(CapturedComparisonInputs),
 }
+
+/// A load that a maker gives, by the output it is for, none for the node's own value, and what it is made of.
+pub(crate) type LoadGiven = (Option<u32>, CapturedComparisonInputs);
 
 /// What a keyed source node's maker gave its own value last, then each output; empty for a node its body alone writes.
 #[derive(Default)]
 pub(crate) struct LastGivenValues(Vec<LastGiven>);
 
 impl LastGivenValues {
-    /// Takes what `output`, or the own value, was given.
-    pub(crate) fn take(&mut self, output: Option<u32>) -> LastGiven {
-        self.0.get_mut(LastGivenValues::place_of(output)).map(std::mem::take).unwrap_or_default()
+    /// What the load `output`, or the own value, was given is made of, unless that was a value; shared, for a
+    /// comparison with no lock held.
+    pub(crate) fn load(&self, output: Option<u32>) -> Option<CapturedComparisonInputs> {
+        match self.0.get(LastGivenValues::place_of(output))? {
+            LastGiven::Load(made_of) => Some(made_of.clone()),
+            LastGiven::Nothing | LastGiven::Value(_) => None,
+        }
     }
 
     /// Notes what `output`, or the own value, is given; returns what it was given before.
@@ -172,11 +208,6 @@ impl LastGivenValues {
             self.0.resize_with(place + 1, LastGiven::default);
         }
         std::mem::replace(&mut self.0[place], given)
-    }
-
-    /// Whether `output`, or the own value, was given a load.
-    pub(crate) fn is_a_load(&self, output: Option<u32>) -> bool {
-        matches!(self.0.get(LastGivenValues::place_of(output)), Some(LastGiven::Load))
     }
 
     pub(crate) fn is_empty(&self) -> bool {

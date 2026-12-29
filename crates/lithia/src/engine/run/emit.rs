@@ -12,6 +12,7 @@ use std::sync::atomic::Ordering;
 use crate::access::sub_nodes::{SubNode, SubNodeSet};
 use crate::api::options::Equals;
 use crate::engine::graph::ids::{NodeId, RunId, Stamp, next_node_id};
+use crate::engine::graph::keyed::CapturedComparisonInputs;
 use crate::engine::graph::landing::{Comparison, Displaced, DisplacedOwn, RunComparator, compare, land, stamp_version};
 use crate::engine::graph::load::{DroppedLoads, Load, LoadGave, LoadOwner, LoadStep, ValueOnceThere};
 use crate::engine::graph::node::{AnyNode, NodeRef};
@@ -69,6 +70,8 @@ struct DirectedEmits {
     run: RunOfBody,
     target: EmitTarget,
     closures: u32,
+    /// What the expression the body returns last evaluated is made of, for the load it may give (spec §4.7).
+    returned_made_of: Option<CapturedComparisonInputs>,
     polled: PolledEmits,
 }
 
@@ -129,7 +132,8 @@ impl EmitCollector {
 
     fn enter(run: RunOfBody, target: EmitTarget) -> EmitCollector {
         let closures: u32 = crate::engine::context::closure_depth();
-        let entered: DirectedEmits = DirectedEmits { run, target, closures, polled: PolledEmits::default() };
+        let entered: DirectedEmits =
+            DirectedEmits { run, target, closures, returned_made_of: None, polled: PolledEmits::default() };
         TARGETS.with(|targets: &RefCell<Vec<DirectedEmits>>| targets.borrow_mut().push(entered));
         EmitCollector(PhantomData)
     }
@@ -155,6 +159,19 @@ pub fn run_of_this_body() -> RunOfBody {
         Some(run) => run,
         None => unreachable!("lithia: a body that emits is polled with its emits directed"),
     }
+}
+
+/// Notes that what the body called here is about to return is `made_of` these inputs (spec §4.7).
+#[doc(hidden)]
+pub fn returned_value_made_of(made_of: CapturedComparisonInputs) {
+    let before: Option<CapturedComparisonInputs> =
+        with_innermost(|body: &mut DirectedEmits| body.returned_made_of.replace(made_of)).flatten();
+    drop(before);
+}
+
+/// What `returned_value_made_of` noted last for the body called here, if it did.
+pub(crate) fn take_returned_made_of() -> Option<CapturedComparisonInputs> {
+    with_innermost(|body: &mut DirectedEmits| body.returned_made_of.take()).flatten()
 }
 
 /// Where the emits of the run `written_in` go; panics unless it is polled here, outside every closure that may not write.
@@ -237,10 +254,15 @@ pub(crate) fn emit(written_in: RunOfBody, output: Option<u32>, value: AnyValue) 
     }
 }
 
-/// Hands `value` to the output at `output`, or to the node's own value, of the run `written_in`: a write the node awaits
-/// while the body goes on, which drops what it awaited before, but for the load whose code hands it over (spec §3.6).
+/// Hands `value`, `made_of` what a keyed node compares it by, to the output at `output`, or to the own value, of the run
+/// `written_in`: it drops what the node awaited there, but for the load whose code hands it over (spec §3.6, §4.7).
 #[track_caller]
-pub(crate) fn hand(written_in: RunOfBody, output: Option<u32>, value: ValueOnceThere) {
+pub(crate) fn hand(
+    written_in: RunOfBody,
+    output: Option<u32>,
+    value: ValueOnceThere,
+    made_of: Option<CapturedComparisonInputs>,
+) {
     let load: Arc<Load> = Load::new(output);
     // The loads it drops, once it is awaited.
     let mut awaited: Option<DroppedLoads> = None;
@@ -249,8 +271,9 @@ pub(crate) fn hand(written_in: RunOfBody, output: Option<u32>, value: ValueOnceT
             let write: Write<'_> = Write { by: WrittenBy::of_an_emit(&run, by.as_ref(), output), output };
             let _write: MutexGuard<'_, ()> = node.scheduling().write_lock.lock();
             node.while_run_is_current(write.run(), output, &mut || {
-                let (visible, owner): (&VisibleState, LoadOwner) =
-                    (node.visible_state_of(output), LoadOwner::Run(run.id()));
+                let visible: &VisibleState = node.visible_state_of(output);
+                // The run it lands for, or it doesn't.
+                let owner: LoadOwner = LoadOwner::Run(node.scheduling().current_run.load(Ordering::SeqCst));
                 awaited = match write.by {
                     WrittenBy::CodeOfLoad(by) => visible.await_load_beside(by, load.clone()),
                     WrittenBy::Run(_) | WrittenBy::CodeOfLoadElsewhere(..) | WrittenBy::Load(_) => {
@@ -272,7 +295,7 @@ pub(crate) fn hand(written_in: RunOfBody, output: Option<u32>, value: ValueOnceT
     if let Some(dropped) = awaited {
         dropped.wake();
         with_innermost(|body: &mut DirectedEmits| {
-            body.polled.loads.push(UnstartedLoad { load, written_in, value });
+            body.polled.loads.push(UnstartedLoad { load, written_in, value, made_of });
         });
     }
 }
@@ -292,8 +315,8 @@ pub(crate) enum WrittenBy<'a> {
     Load(&'a Arc<Load>),
     /// What a load's own code emitted to the node it is for: an item of the load, which goes on (spec §3.6).
     CodeOfLoad(&'a Arc<Load>),
-    /// What a load's own code emitted to another output: an item of the run that handed the load over, while that is its
-    /// node's current one, and while the load is awaited still (spec §3.6).
+    /// What a load's own code emitted to another output: an item of the run that handed the load over, or of one that gave
+    /// it again, while that is its node's current one and awaits the load still (spec §3.6, §4.7).
     CodeOfLoadElsewhere(&'a RunControl, &'a Arc<Load>),
 }
 
@@ -312,8 +335,8 @@ impl Write<'_> {
     /// The run it lands for, if it lands for one.
     fn run(&self) -> Option<&RunControl> {
         match self.by {
-            WrittenBy::Run(run) | WrittenBy::CodeOfLoadElsewhere(run, _) => Some(run),
-            WrittenBy::Load(_) | WrittenBy::CodeOfLoad(_) => None,
+            WrittenBy::Run(run) => Some(run),
+            WrittenBy::Load(_) | WrittenBy::CodeOfLoad(_) | WrittenBy::CodeOfLoadElsewhere(..) => None,
         }
     }
 
@@ -327,7 +350,9 @@ impl Write<'_> {
                 WrittenBy::Load(load) | WrittenBy::CodeOfLoad(load) => visible.awaits(load),
                 WrittenBy::CodeOfLoadElsewhere(run, load) => {
                     // A block that never started may have left the load to the run of the next, which didn't emit it.
-                    node.is_current(run) && node.visible_state_of(load.output).awaits_of_run(load, run.id())
+                    let current: RunId = node.scheduling().current_run.load(Ordering::SeqCst);
+                    (node.is_current(run) || (run.id() != current && node.lets_items_land()))
+                        && node.visible_state_of(load.output).awaits_of_run(load, current)
                 }
             }
     }
