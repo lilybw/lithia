@@ -13,7 +13,8 @@ use crate::engine::graph::node::{NodeRef, Parents, WeakNodeRef};
 use crate::engine::graph::scheduling::SchedulingLockGuard;
 use crate::engine::lifetime::support::OWED_FALL;
 use crate::engine::lifetime::support::counts::{
-    SelfReferenceChange, apply, count, flags_of, is_anchor, looped, match_self_reference, settle_later, settle_now,
+    SelfReferenceChange, apply, flags_of, is_anchor, looped, match_self_reference, settle_later, settle_now,
+    support_edges_of,
 };
 use crate::engine::lifetime::support::edges::counted_children;
 use crate::engine::lifetime::support::flags::{BLOCKS, BY_CREATOR, CLAIMED, LOOPED, SUPPORTED};
@@ -74,6 +75,20 @@ pub(super) struct Member {
     pub(super) edges: i64,
     /// The looped nodes its supported out-edges reach; none for an anchor, which keeps them anyway.
     pub(super) out: Vec<NodeRef>,
+    /// How many of `out`, its last ones, it reaches as nodes it may write.
+    pub(super) written: usize,
+}
+
+impl Member {
+    /// Those of `out` whose edges `support_edges_of` counts: a disposed node counts its writers' alone.
+    fn counted_out(&self) -> impl Iterator<Item = &NodeRef> {
+        let written_from: usize = self.out.len() - self.written;
+        self.out
+            .iter()
+            .enumerate()
+            .filter(move |(at, after): &(usize, &NodeRef)| *at >= written_from || !after.visible_state().is_ghost())
+            .map(|(_, after): (usize, &NodeRef)| after)
+    }
 }
 
 pub(super) enum ClaimResult {
@@ -184,7 +199,8 @@ pub(super) fn attempt(trial: &Arc<Trial>, roots: &[NodeRef]) -> TrialOutcome {
     }
     let mut internal: Vec<i64> = vec![0; members.len()];
     for member in &members {
-        for after in &member.out {
+        // A claimed node disposed of since it was claimed lost its edges then, which makes the trial walk again.
+        for after in member.counted_out() {
             if let Some(&at) = index.get(&after.identity().id) {
                 internal[at] += 1;
             }
@@ -257,19 +273,27 @@ pub(super) fn claim(node: &NodeRef, trial: &Arc<Trial>) -> ClaimResult {
                 // Before the counts are read: an increment after the read sees the claim and flags the trial.
                 node.lifetime().support_flags.fetch_or(CLAIMED, Ordering::SeqCst);
                 let anchored: bool = is_anchor(node.as_node());
-                let edges: i64 = count(&node.lifetime().support_edges);
+                let edges: i64 = support_edges_of(node.as_node());
                 let mut out: Vec<NodeRef> = Vec::new();
+                let mut written: usize = 0;
                 if !anchored {
                     out.extend(counted_children(node.as_node(), &mut sched));
                     out.extend(
                         sched.creations().filter(|m: &&NodeRef| flags_of(m.lifetime()) & BY_CREATOR != 0).cloned(),
                     );
-                    if sched.registered {
-                        out.extend(node.write_targets().iter().filter_map(WeakNodeRef::upgrade));
-                    }
                     out.retain(|after: &NodeRef| looped(after.lifetime()));
+                    let read: usize = out.len();
+                    if sched.registered {
+                        out.extend(
+                            node.write_targets()
+                                .iter()
+                                .filter_map(WeakNodeRef::upgrade)
+                                .filter(|target: &NodeRef| looped(target.lifetime())),
+                        );
+                    }
+                    written = out.len() - read;
                 }
-                return ClaimResult::Claimed(Member { node: node.clone(), anchored, edges, out });
+                return ClaimResult::Claimed(Member { node: node.clone(), anchored, edges, out, written });
             }
             Some(other) if Arc::ptr_eq(other, trial) => return ClaimResult::NotEligible,
             Some(other) if other.age < trial.age => return ClaimResult::YieldToOlder(other.clone()),

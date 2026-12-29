@@ -18,11 +18,14 @@ use crate::engine::diag;
 use crate::engine::exec::fast_path::{self, RuntimeKey};
 use crate::engine::exec::spawn::{RuntimeOrphan, spawn};
 use crate::engine::graph::ids::{self, Stamp, WriterId};
+use crate::engine::graph::lifetime::Lifetime;
 use crate::engine::graph::load::{Load, TaskTakenIn, ValueOnceThere};
 use crate::engine::graph::node::{NodeRef, WeakNodeRef};
 use crate::engine::graph::outputs::AnyValue;
-use crate::engine::graph::propagation_window::PropagationWindowTokens;
+use crate::engine::graph::propagation_window::{PropagationWindow, PropagationWindowTokens};
 use crate::engine::graph::scope::{HoldsNodesForNow, Scope};
+use crate::engine::graph::sets::WriterSet;
+use crate::engine::lifetime::last_item;
 use crate::engine::protocol::after_unlock::{AfterUnlock, drain_returning_tokens};
 use crate::engine::protocol::batch::{self, Batch};
 use crate::engine::protocol::deliver::{
@@ -135,6 +138,28 @@ pub(crate) fn hand_over(node: &NodeRef, run: &Arc<RunControl>, loads: Vec<Unstar
     HandedOver { tasks, windows, held, closes }
 }
 
+/// Starts `loads`, handed to outputs by a block of `node` that never runs as the node was disposed of first: they are the
+/// outputs' own, and what they give lands in a new window of the current scope (spec §3.6, §10.5).
+pub(crate) fn start_without_a_run(node: &NodeRef, loads: Vec<UnstartedLoad>) {
+    if loads.is_empty() {
+        return;
+    }
+    let run: Arc<RunControl> = RunControl::for_run(Arc::downgrade(node), node.identity(), None);
+    let scope: Arc<Scope> = context::current_scope();
+    run.set_scope(&scope);
+    let window: Arc<PropagationWindow> = PropagationWindow::root(&scope);
+    scope.set_last(&window);
+    let windows: ServedPropagationWindows = vec![(window.clone(), WriterSet::new())];
+    let writer: Option<WriterId> = Some(node.identity().writer);
+    let origin: Arc<LoadOrigin> = Arc::new(LoadOrigin { run: Some(run), scope, windows: windows.clone(), writer });
+    let (tasks, held): (Vec<LoadTask>, HeldWindows) = take_in(node, &origin, loads, &windows);
+    start_tasks(node, tasks);
+    batch::record_held_windows(held);
+    let mut tokens: PropagationWindowTokens = PropagationWindowTokens::new();
+    tokens.push(window);
+    tokens.close();
+}
+
 /// Has `node` take in `loads`, made at `origin`, with no lock held: the tasks of those under way, and what is left of
 /// `windows`, which the output of each load holds while it awaits a first poll, whichever that is (spec §3.6).
 fn take_in(
@@ -197,7 +222,7 @@ pub(crate) fn first_poll_from_outside(
     });
     let polled: LoadPoll = {
         let _context: Option<EnterGuard<'_>> = runtime.map(Handle::enter);
-        let _landing: diag::LoadLanding<'_> = diag::LoadLanding::new(node.diagnostics());
+        let _landing: LoadLanding<'_> = LoadLanding::new(node.lifetime());
         // Of no body, it has no emits. Its task polls it again where it is not there yet, and wakes for it from then on.
         task.poll_value(node, &mut Context::from_waker(Waker::noop())).0
     };
@@ -206,6 +231,23 @@ pub(crate) fn first_poll_from_outside(
     match polled {
         LoadPoll::Pending => Err(task),
         LoadPoll::Ended(written) => Ok(written),
+    }
+}
+
+/// Counts a load of a node as landing until dropped, once all it gave is delivered.
+struct LoadLanding<'a>(&'a Lifetime);
+
+impl LoadLanding<'_> {
+    fn new(lifetime: &Lifetime) -> LoadLanding<'_> {
+        lifetime.loads_landing.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        LoadLanding(lifetime)
+    }
+}
+
+impl Drop for LoadLanding<'_> {
+    fn drop(&mut self) {
+        self.0.loads_landing.fetch_sub(1, std::sync::atomic::Ordering::SeqCst);
+        crate::testing::progress::bump();
     }
 }
 
@@ -387,12 +429,25 @@ impl LoadTask {
         // Before the check below, so a write that drops the load after it finds a waker.
         self.load.set_waker(cx.waker());
         let _node_held: HoldsNodesForNow = HoldsNodesForNow::of(&self.origin().scope);
-        let node: Option<RunTaskReference> = RunTaskReference::upgrade(&self.node);
-        let Some(node) = node.as_deref().filter(|node: &&NodeRef| self.write().lands(node.as_node())) else {
+        // The one reference of this poll: `settled` may return once it is gone (spec §11.3).
+        let Some(node) = RunTaskReference::upgrade(&self.node) else {
             self.value = None;
             return (Poll::Ready(()), PropagationWindowTokens::new());
         };
-        let _landing: diag::LoadLanding<'_> = diag::LoadLanding::new(node.diagnostics());
+        let (polled, closes): (Poll<()>, PropagationWindowTokens) = self.poll_for(&node, cx);
+        if polled.is_ready() {
+            last_item::come_to_rest(&node);
+        }
+        (polled, closes)
+    }
+
+    /// Polls the load for `node` and delivers what it gave, or drops it where `node` awaits it no more.
+    fn poll_for(&mut self, node: &NodeRef, cx: &mut Context<'_>) -> (Poll<()>, PropagationWindowTokens) {
+        if !self.write().lands(node.as_node()) {
+            self.value = None;
+            return (Poll::Ready(()), PropagationWindowTokens::new());
+        }
+        let _landing: LoadLanding<'_> = LoadLanding::new(node.lifetime());
         let since: Stamp = ids::now();
         let (polled, emits): (LoadPoll, PolledEmits) = self.poll_value(node, cx);
         let goes_on: Poll<()> = if matches!(polled, LoadPoll::Pending) { Poll::Pending } else { Poll::Ready(()) };
@@ -416,10 +471,13 @@ impl Drop for LoadTask {
         let mut closes: PropagationWindowTokens = PropagationWindowTokens::new();
         let node: Option<RunTaskReference> = RunTaskReference::upgrade(&self.node);
         if let Some(node) = node.as_deref().filter(|node: &&NodeRef| self.write().lands(node.as_node())) {
-            let _landing: diag::LoadLanding<'_> = diag::LoadLanding::new(node.diagnostics());
-            let since: Stamp = ids::now();
-            let failed: LoadPoll = LoadPoll::Ended(self.fail(node, "runtime shut down".to_string()));
-            closes.append(self.deliver(node, failed, PolledEmits::default(), since));
+            {
+                let _landing: LoadLanding<'_> = LoadLanding::new(node.lifetime());
+                let since: Stamp = ids::now();
+                let failed: LoadPoll = LoadPoll::Ended(self.fail(node, "runtime shut down".to_string()));
+                closes.append(self.deliver(node, failed, PolledEmits::default(), since));
+            }
+            last_item::come_to_rest(node);
         }
         drop(node);
         crate::engine::lifetime::drops::drop_later(value, None);

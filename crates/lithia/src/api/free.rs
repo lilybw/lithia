@@ -65,6 +65,10 @@ pub fn try_reflow<N: Reflow>(node: &N) -> Result<(), DisposedError> {
         return if handle.visible_state().is_ghost() { Err(DisposedError) } else { Ok(()) };
     }
     let output: Option<SubNode> = handle.output_index.map(SubNode::part_at);
+    if output.is_none() && handle.node.is_constant() {
+        // It can't rerun, and its children have its value.
+        return Ok(());
+    }
     let stamp: Stamp = {
         let _write: MutexGuard<'_, ()> = handle.node.scheduling().write_lock.lock();
         if handle.visible_state().is_ghost() {
@@ -85,8 +89,8 @@ pub fn try_reflow<N: Reflow>(node: &N) -> Result<(), DisposedError> {
     Ok(())
 }
 
-/// Frees the node, or closes the output, and every descendant left with no live parent, regardless of handles.
-/// ⚠ Use-after-free hazard: remaining handles become ghosts. `lithia::dispose(&cache);`
+/// Stops the node, or the output, and its current run, regardless of handles; its children keep their values, and rerun
+/// only for a change made before. ⚠ Use-after-free hazard: remaining handles become ghosts. `lithia::dispose(&cache);`
 #[track_caller]
 pub fn dispose<N: Dispose>(node: &N) {
     let handle: NodeHandle = node.__lithia_dispose_node();

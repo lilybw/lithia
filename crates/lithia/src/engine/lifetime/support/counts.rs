@@ -12,7 +12,7 @@ use crate::engine::graph::lifetime::Lifetime;
 use crate::engine::graph::node::{AnyNode, ChangeSender, NodeRef, WeakNodeRef};
 
 use crate::engine::graph::scheduling::{RunSchedule, SchedulingLockGuard, SchedulingState};
-use crate::engine::lifetime::support::edges::counted_children;
+use crate::engine::lifetime::support::edges::{count_writer_edge, counted_children};
 use crate::engine::lifetime::support::flags::{BLOCKS, BY_CREATOR, INFLIGHT, LOOPED, SUPPORTED};
 use crate::engine::lifetime::support::rise::flag_if_claimed;
 use crate::engine::lifetime::support::trial::trials;
@@ -32,9 +32,19 @@ pub(super) fn flags_of(lifetime: &Lifetime) -> u32 {
     lifetime.support_flags.load(Ordering::SeqCst)
 }
 
-/// Whether `node` is an anchor: not a ghost, with an anchoring outside handle.
+/// Whether `node` is an anchor: not a ghost, and anchored.
 pub(crate) fn is_anchor(node: &dyn AnyNode) -> bool {
-    !node.visible_state().is_ghost() && node.lifetime().anchors.load(Ordering::SeqCst) & !RISING > 0
+    !node.visible_state().is_ghost() && is_anchored(node.lifetime())
+}
+
+/// Whether an outside handle anchors a node, or what keeps it until it comes to rest does (spec §10.5).
+fn is_anchored(lifetime: &Lifetime) -> bool {
+    has_outside_handles(lifetime) || lifetime.kept_until_rest.load(Ordering::SeqCst) > 0
+}
+
+/// Whether an outside handle, its rise done, anchors a node.
+pub(super) fn has_outside_handles(lifetime: &Lifetime) -> bool {
+    lifetime.anchors.load(Ordering::SeqCst) & !RISING > 0
 }
 
 /// Whether the node may lie on a support loop.
@@ -52,11 +62,24 @@ pub(super) fn derive_support_flags(node: &dyn AnyNode) -> (bool, bool) {
 /// `derive` for a caller that has fenced already.
 pub(super) fn derive_support_flags_fenced(node: &dyn AnyNode) -> (bool, bool) {
     let ghost: bool = node.visible_state().is_ghost();
-    let anchored: bool = !ghost && node.lifetime().anchors.load(Ordering::SeqCst) & !RISING > 0;
+    let anchored: bool = !ghost && is_anchored(node.lifetime());
     let scoped: bool = node.lifetime().scoped.load(Ordering::SeqCst);
     let blocked: bool = count(&node.lifetime().blocking_parents) > 0;
-    let live: bool = !ghost && (anchored || (!scoped && !blocked && count(&node.lifetime().support_edges) > 0));
+    if ghost {
+        return (support_edges_of(node) > 0, false);
+    }
+    let live: bool = anchored || (!scoped && !blocked && support_edges_of(node) > 0);
     (live, !anchored && (scoped || blocked))
+}
+
+/// The support edges into the node that count. A disposed node's body gives its outputs no value any more, so of
+/// its own only the nodes that may write one of them still do (spec §10.4).
+pub(super) fn support_edges_of(node: &dyn AnyNode) -> i64 {
+    if node.visible_state().is_ghost() {
+        node.lifetime().supporting_writers()
+    } else {
+        count(&node.lifetime().support_edges)
+    }
 }
 
 /// Whether the node's flags lag its counts, read after the change that asks.
@@ -219,7 +242,7 @@ pub(super) fn apply(
         }
         if sched.registered {
             for target in node.write_targets().iter().filter_map(WeakNodeRef::upgrade) {
-                add(&target.lifetime().support_edges, delta);
+                count_writer_edge(target.lifetime(), delta);
                 reached.push((target, !live));
             }
         }
@@ -261,7 +284,8 @@ pub(super) fn apply(
     true
 }
 
-/// Whether an anchor, a capture, a child or support reaches the node; under its scheduling lock.
+/// Whether an anchor, a capture, a child or support reaches the node; under its scheduling lock. What only keeps it until
+/// it comes to rest doesn't: one its creator let go of runs on no last item (spec §7.2, Creator order).
 pub(crate) fn is_reached(node: &dyn AnyNode, sched: &SchedulingState) -> bool {
     let lifetime: &Lifetime = node.lifetime();
     lifetime.anchors.load(Ordering::SeqCst) != 0
@@ -300,7 +324,7 @@ pub(crate) fn check_unread(node: &dyn AnyNode) {
 pub(super) fn unread(node: &dyn AnyNode) -> Option<&'static crate::Site> {
     if node.is_effect()
         || !node.write_targets().is_empty()
-        || node.lifetime().anchors.load(Ordering::SeqCst) & !RISING > 0
+        || is_anchored(node.lifetime())
         || node.lifetime().captured.load(Ordering::SeqCst) > 0
         || !is_held(node.lifetime())
     {

@@ -90,10 +90,10 @@ async fn a_disposed_output_drops_what_its_body_emits_and_the_body_goes_on() {
     assert!(refused.is_err(), "a write of a disposed output did not panic");
 }
 
-/// Disposing an output frees the nodes that depend on nothing else, those below them too; one that depends on
-/// another output or node as well runs again and lives on.
+/// Disposing an output reruns none of its readers and disposes of none: one that depends on nothing else is a constant, and
+/// those below it too; one that depends on another output or node as well sees the ghost at its next run.
 #[lithia::test]
-async fn disposing_an_output_frees_what_depends_on_it_alone() {
+async fn disposing_an_output_leaves_what_depends_on_it_alone() {
     let host = node!((x: u32, y: u32) {});
     let (runs, in_both): (Arc<AtomicU32>, Arc<AtomicU32>) = counter();
     let only_x: DerivedHandle<u32> = node!(|host.x| *host.x.get());
@@ -108,10 +108,13 @@ async fn disposing_an_output_frees_what_depends_on_it_alone() {
     lithia::dispose(&host.x);
     lithia::flush().await;
     lithia::testing::settled(&both).await;
-    assert_eq!((state_of(&only_x), state_of(&below)), (State::Ghost, State::Ghost));
-    assert_eq!((*both.get(), count(&runs)), (true, before + 1), "the survivor runs once, and sees the ghost");
+    assert_eq!((state_of(&only_x), state_of(&below)), (State::Ready, State::Ready));
+    assert_eq!((*both.get(), count(&runs)), (false, before), "a reader ran for the disposal");
+    assert_eq!(lithia::try_reflow(&below), Ok(()));
     host.y.set(5);
     lithia::testing::settled(&only_y).await;
+    lithia::testing::settled(&both).await;
+    assert_eq!((*both.get(), count(&runs)), (true, before + 1), "the next run sees the ghost, and is the only one");
     assert_eq!((*only_y.get(), state_of(&only_y), state_of(&both)), (5, State::Ready, State::Ready));
 }
 
@@ -142,18 +145,19 @@ async fn a_disposed_output_lets_go_of_its_load_its_streams_and_its_value() {
     assert_eq!(*host.y.get(), 1);
 }
 
-/// A node made of a disposed output alone is a ghost from the start; one that depends on another output too lives.
+/// A node made of a disposed output alone runs once, as one that depends on another output too does.
 #[lithia::test]
-async fn a_node_made_of_a_disposed_output_alone_is_a_ghost() {
+async fn a_node_made_of_a_disposed_output_alone_runs_once() {
     let host = node!((x: u32, y: u32) {});
     lithia::dispose(&host.x);
-    let alone: DerivedHandle<u32> = node!(|host.x| host.x.try_get().map_or(0, |x: lithia::Ref<u32>| *x));
+    let alone: DerivedHandle<u32> = node!(|host.x| host.x.try_get().map_or(7, |x: lithia::Ref<u32>| *x));
     let both: DerivedHandle<u32> = node!(|host.x, host.y| *host.y.get() + 1);
     lithia::testing::settled(&both).await;
-    assert_eq!((state_of(&alone), state_of(&both), *both.get()), (State::Ghost, State::Ready, 1));
+    lithia::testing::settled(&alone).await;
+    assert_eq!((*alone.get(), state_of(&alone), state_of(&both), *both.get()), (7, State::Ready, State::Ready, 1));
 }
 
-/// A handle to a disposed output keeps its host-node, and disposing the host-node after it frees the rest.
+/// A handle to a disposed output keeps its host-node, and disposing the host-node after it leaves the rest.
 #[lithia::test]
 async fn a_host_node_is_disposed_after_one_of_its_outputs() {
     let host = node!((x: u32, y: u32) {});
@@ -165,7 +169,9 @@ async fn a_host_node_is_disposed_after_one_of_its_outputs() {
     lithia::testing::settled(&reads_y).await;
     assert_eq!(state_of(&reads_y), State::Ready);
     lithia::dispose(&host);
-    assert_eq!((state_of(&host.y), state_of(&reads_y)), (State::Ghost, State::Ghost));
+    host.y.set(3);
+    lithia::testing::settled(&reads_y).await;
+    assert_eq!((state_of(&host.y), state_of(&reads_y), *reads_y.get()), (State::Ready, State::Ready, 3));
 }
 
 /// Support reaches a node through the outputs that are not disposed: an effect held by an output's edge alone stops

@@ -36,7 +36,8 @@ async fn case_cl_state_and_error() {
     });
     let mut stream: StateReader = quotient.node.state();
     let runs = || -> [u32; 3] { [&states, &errors, &values].map(|runs: &Arc<AtomicU32>| runs.load(Ordering::SeqCst)) };
-    lithia_test::until(|| *state.get() == State::Ready && *value.get() == 25).await;
+    // Each has run: `failed` shows what it starts with until then, which is what its first run gives.
+    lithia_test::until(|| *state.get() == State::Ready && *value.get() == 25 && runs()[1] == 1).await;
     let base: [u32; 3] = runs();
 
     n.set(0); // fails: the state and the error change, the value does not

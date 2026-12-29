@@ -5,6 +5,8 @@
 
 use std::sync::Arc;
 
+use smallvec::SmallVec;
+
 use crate::Site;
 use crate::engine::graph::chain::chain_root;
 use crate::engine::graph::ids::{NodeId, Stamp};
@@ -16,14 +18,16 @@ use crate::engine::graph::scheduling::run_slot::{FirstPollsDue, ServedPropagatio
 use crate::engine::graph::scheduling::waves::Wave;
 use crate::engine::graph::scheduling::{SchedulingLockGuard, SchedulingState};
 use crate::engine::graph::sets::WriterSet;
+use crate::engine::lifetime::constant::changes_no_more;
+use crate::engine::lifetime::last_item;
 use crate::engine::protocol::after_unlock::{AfterUnlock, drain};
 use crate::engine::protocol::propagate::{Carry, frame, release_children};
 use crate::testing::progress;
 
 /// Links a new node to its parents and frames again the unframed writes under way at their chain
-/// roots (spec §7.2, §11.4 step 7). Returns whether every parent had been torn down as a ghost.
-pub(crate) fn link(node: &NodeRef, parents: &[&NodeRef]) -> bool {
-    let all_closed: bool = link_entries(node, parents);
+/// roots (spec §7.2, §11.4 step 7).
+pub(crate) fn link(node: &NodeRef, parents: &[&NodeRef]) {
+    link_entries(node, parents);
     // A join or a `batches: WHOLE` node ends its roots' cut-off; a write already under way there is
     // framed again, so this node waits for its parents in it as framing would have made it (Case N).
     let joins: bool = node.edges().len() > 1 || node.identity().shape.whole_batches();
@@ -43,7 +47,6 @@ pub(crate) fn link(node: &NodeRef, parents: &[&NodeRef]) -> bool {
             reframe(&root, &readers, wave);
         }
     }
-    all_closed
 }
 
 /// Frames `wave` of `root` again, through `readers`, and releases them counted with its stamp.
@@ -98,11 +101,12 @@ fn with_readers(sched: &mut SchedulingState, waves: Vec<Wave>) -> Vec<(Wave, Rea
         .collect()
 }
 
-/// Subscribes `node`'s edges to the sub-nodes of `parents` and opens its entries; true if every parent was closed.
-fn link_entries(node: &NodeRef, parents: &[&NodeRef]) -> bool {
+/// Subscribes `node`'s edges to the sub-nodes of `parents` and opens its entries.
+fn link_entries(node: &NodeRef, parents: &[&NodeRef]) {
     let weak: crate::engine::graph::node::WeakNodeRef = Arc::downgrade(node);
-    let mut all_closed: bool = true;
     let mut guard: SchedulingLockGuard<'_> = node.scheduling().lock();
+    let mut lost_a_parent: bool = false;
+    let mut disposed: SmallVec<[NodeId; 1]> = SmallVec::new();
     for parent in parents {
         let edges: &[Edge] = node.edges();
         let first: usize = edges.partition_point(|edge: &Edge| edge.parent < parent.identity().id);
@@ -113,13 +117,15 @@ fn link_entries(node: &NodeRef, parents: &[&NodeRef]) -> bool {
             let parent_sched: &mut SchedulingState = &mut parent_guard;
             for edge in to_parent {
                 parent_sched.subscribers.insert(node.identity().id, edge.sub_node, weak.clone());
-                let output_disposed: bool = parent.is_of_a_disposed_output(edge.sub_node);
-                all_closed &= parent_sched.disposed || output_disposed;
-                if !output_disposed {
+                let output: Option<u32> = edge.sub_node.output();
+                lost_a_parent |= changes_no_more(parent, output);
+                if parent.sub_node_is_disposed(edge.sub_node) {
+                    disposed.push(parent.id_of(output));
+                } else {
                     crate::engine::lifetime::support::edges::count_parent_edge(
                         node.lifetime(),
                         parent.as_node(),
-                        edge.sub_node.output(),
+                        output,
                     );
                 }
             }
@@ -160,9 +166,13 @@ fn link_entries(node: &NodeRef, parents: &[&NodeRef]) -> bool {
             }
         }
     }
+    if lost_a_parent {
+        // It may be a constant once it has run.
+        guard.body_run_state().lost_parents.get_or_insert_default();
+    }
+    last_item::take_along(&mut guard, &disposed);
     drop(guard);
     progress::bump();
-    all_closed
 }
 
 /// How a created node stands with its creator when a run of its would start.

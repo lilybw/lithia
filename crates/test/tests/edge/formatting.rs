@@ -92,7 +92,7 @@ async fn a_ghost_that_fails_reads_displays_the_error_without_panicking() {
     assert_eq!(doubled.to_string(), disposed);
     assert_eq!(reader.to_string(), disposed);
     assert_eq!(derived.to_string(), disposed);
-    assert_eq!(derived.plus.to_string(), disposed);
+    assert_eq!(derived.plus.to_string(), "4", "an output outlives its host-node");
 }
 
 #[lithia::test]

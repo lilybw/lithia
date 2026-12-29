@@ -44,7 +44,7 @@ impl<T> OutputIndex<T> {
 impl<T: NodeValue> OutputIndex<T> {
     /// What a keyed creation compares of the output, whose options `policies` hold (spec §10.1, Keyed nodes).
     pub fn __lithia_shape(self, policies: Policies) -> OutputShape {
-        OutputShape { value_type: TypeId::of::<T>(), disposed: policies.disposed }
+        OutputShape { value_type: TypeId::of::<T>(), resilience: policies.resilience, disposed: policies.disposed }
     }
 }
 
@@ -61,20 +61,18 @@ impl<T> Copy for OutputIndex<T> {}
 pub struct OutputDecl(pub(crate) Arc<dyn AnyOutput>, pub(crate) u32);
 
 /// Declares the output `out`, whose site is `site`: its first value `init`, none where its body's creation run emits
-/// it; `always_emitted` where every run emits it; its comparator and its `disposed` option from `options` (spec §3.7).
+/// it; its comparator and its policies from `options` (spec §3.7).
 #[doc(hidden)]
 pub fn output_decl<T: NodeValue>(
     site: &'static Site,
     out: OutputIndex<T>,
     init: Option<T>,
-    always_emitted: bool,
     options: Options<T>,
     default_comparator: PickDefaultComparator<T>,
 ) -> OutputDecl {
     let Some(index) = out.index() else { unreachable!("lithia: a node's own value declared as an output") };
     let options: Options<T> = options.or_implicit(default_comparator);
-    let cell: OutputCell<T> =
-        OutputCell::new(index, site, init, always_emitted, options.equals, options.shape.disposed);
+    let cell: OutputCell<T> = OutputCell::new(index, site, init, options.equals, options.shape);
     OutputDecl(Arc::new(cell), index)
 }
 

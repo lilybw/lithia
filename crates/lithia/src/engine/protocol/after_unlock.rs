@@ -16,6 +16,7 @@ use crate::engine::graph::scheduling::run_slot::{RunSlot, ServedPropagationWindo
 use crate::engine::graph::scheduling::{LetGo, RunSchedule, SchedulingLockGuard, SchedulingState};
 use crate::engine::graph::sets::WriterSet;
 use crate::engine::graph::visible_state::VisibleState;
+use crate::engine::lifetime::last_item;
 use crate::engine::protocol::propagate::{
     Carry, ChildWindowRerun, CutRerun, release_children, rerun_cut, start_child_window_rerun,
 };
@@ -126,6 +127,8 @@ pub(crate) struct AfterUnlock {
     /// Stamp records of a node and its outputs whose state or error a stabilization may have changed, to wake their
     /// streams (spec §11.4, step 1).
     pub(super) stabilized: Vec<Arc<crate::engine::graph::sub_nodes::SubNodeStamps>>,
+    /// Nodes that lost a parent and may have come to rest, looked at before the windows close.
+    pub(super) may_rest: Vec<NodeRef>,
 }
 
 impl AfterUnlock {
@@ -180,6 +183,7 @@ impl AfterUnlock {
             cut_reruns,
             cut_rerun_windows,
             stabilized,
+            may_rest,
         }: &AfterUnlock = self;
         releases.is_empty()
             && spawns.is_empty()
@@ -188,6 +192,7 @@ impl AfterUnlock {
             && closes.is_empty()
             && diags.is_empty()
             && drop_after_unlock.is_empty()
+            && may_rest.is_empty()
             && released.is_empty()
             && resumes.is_empty()
             && child_window_reruns.is_empty()
@@ -273,6 +278,9 @@ pub(crate) fn drain_returning_tokens(work: &mut AfterUnlock) -> PropagationWindo
         run.wake();
     }
     std::mem::take(&mut work.dropped_loads).wake();
+    for node in std::mem::take(&mut work.may_rest) {
+        last_item::come_to_rest(&node);
+    }
     let closes: PropagationWindowTokens = std::mem::take(&mut work.closes);
     progress::bump();
     closes
@@ -302,8 +310,21 @@ pub(crate) fn resume(node: &NodeRef) {
     }
 }
 
+/// `node`, locked as `sched`, has moved on: what waited for that is handed to `work`.
+pub(super) fn moved_on(node: &NodeRef, sched: &mut SchedulingState, work: &mut AfterUnlock) {
+    wake_gated(sched, work);
+    look_for_rest(node, sched, work);
+}
+
+/// Has `work` see whether `node`, locked as `sched`, has come to rest, if it lost a parent (spec §10.5).
+pub(super) fn look_for_rest(node: &NodeRef, sched: &SchedulingState, work: &mut AfterUnlock) {
+    if sched.run_state().is_some_and(|runs: &RunSchedule| runs.lost_parents.is_some()) {
+        work.may_rest.push(node.clone());
+    }
+}
+
 /// Hands the nodes this creator gated to `work`, to start again; they gate again if it still decides them.
-pub(super) fn wake_gated(sched: &mut SchedulingState, work: &mut AfterUnlock) {
+fn wake_gated(sched: &mut SchedulingState, work: &mut AfterUnlock) {
     let Some(creations) = sched.creations.as_deref_mut() else {
         return;
     };

@@ -202,7 +202,7 @@ async fn a_node_that_owes_a_run_as_its_parent_fails_runs_once_it_recovers() {
         });
         let runs: Arc<Mutex<Vec<u32>>> = Arc::default();
         let noted: Arc<Mutex<Vec<u32>>> = runs.clone();
-        let host = node!(|rates, price| (a: u32) {
+        let host = node!(|rates, price| (a: u32 { resilience: NONE }) {
             let value: u32 = *rates.get() * *price.get();
             noted.lock().unwrap().push(value);
             emit { a: async move { value } };

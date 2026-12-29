@@ -19,7 +19,8 @@ use crate::engine::graph::scheduling::waves::Wave;
 use crate::engine::graph::scope::Scope;
 use crate::engine::graph::sets::WriterSet;
 use crate::engine::graph::sub_nodes::SubNodesChanged;
-use crate::engine::protocol::after_unlock::{AfterUnlock, drain};
+use crate::engine::lifetime::last_item;
+use crate::engine::protocol::after_unlock::{AfterUnlock, drain, look_for_rest};
 use crate::engine::protocol::batch::{Batch, Changed};
 use crate::engine::protocol::defer::attach_defers;
 use crate::engine::protocol::link::reframe_for_seed;
@@ -158,13 +159,14 @@ fn deliver_framed(
     if batch.is_empty() && own.is_none() {
         return PropagationWindowTokens::new();
     }
-    let Batch { writes, reflows, creations, reruns, refreshes, owed_runs, defers, held: held_windows }: Batch = batch;
+    let Batch { writes, reflows, creations, refreshes, owed_runs, lost_parents, defers, held: held_windows }: Batch =
+        batch;
     // A batch that seeds anything frames its writes, so no seed lands in a region going unframed.
     let seeds: bool = !(reflows.is_empty()
         && creations.is_empty()
-        && reruns.is_empty()
         && refreshes.is_empty()
-        && owed_runs.is_empty());
+        && owed_runs.is_empty()
+        && lost_parents.is_empty());
     let framing: Framing = if seeds && framing == Framing::CutOff { Framing::Fresh } else { framing };
     let mut writes: Written = upgrade_writes(writes);
     // A written node stabilizes a changed state or error with its release (spec §7.6, State and error stamps). A plain
@@ -199,9 +201,14 @@ fn deliver_framed(
     // Rare, so kept in a plain list; the live ones are held inline.
     let reflows: Upgraded = upgrade_sorted(reflows);
     let creations: Vec<NodeRef> = upgrade_nodes(creations);
-    let reruns: Vec<NodeRef> = upgrade_nodes(reruns);
     let refreshes: Vec<NodeRef> = upgrade_nodes(refreshes);
     let owed_runs: Upgraded = upgrade_sorted(owed_runs);
+    for (child, _, _) in &lost_parents {
+        if let Some(child) = child.upgrade() {
+            last_item::delivered(&child);
+        }
+    }
+    let lost_parents: Upgraded = upgrade_sorted(lost_parents);
     let mut work: AfterUnlock = AfterUnlock::default();
     if let Some(writer) = writer {
         for (window, _) in targets {
@@ -242,11 +249,6 @@ fn deliver_framed(
             note(node, seed(node, window, &seed_writers, Seed::First, &mut work));
             seeded(node, &mut work);
         }
-        for node in &reruns {
-            // Disposal is no write: survivors rerun unattributed, so nothing can cut them.
-            note(node, seed(node, window, &WriterSet::new(), Seed::Rerun, &mut work));
-            seeded(node, &mut work);
-        }
         for node in &refreshes {
             // A reclaimed node reruns on new captures, seeded like a creation.
             note(node, seed(node, window, &seed_writers, Seed::Rerun, &mut work));
@@ -256,6 +258,12 @@ fn deliver_framed(
             // The input of the run it declined; one started since it was reached again has seen it.
             let missed: Seed = Seed::WaitingInput(*stamp, RunReason::empty());
             note(node, seed(node, window, &seed_writers, missed, &mut work));
+            seeded(node, &mut work);
+        }
+        for (node, newest) in &lost_parents {
+            // No writer's change: one that hasn't run on the parent's last change does, and one its parents fail fails.
+            let lost: Seed = Seed::WaitingInput(*newest, RunReason::empty());
+            note(node, seed(node, window, &WriterSet::new(), lost, &mut work));
             seeded(node, &mut work);
         }
         for (node, stamp, sub_nodes) in &writes {
@@ -322,7 +330,7 @@ fn deliver_framed(
         release_children(root.as_node(), readers, window.id, carry, &WriterSet::new(), origin, &mut work);
         work.drop_after_unlock.push(root);
     }
-    for node in creations.iter().chain(reruns.iter()).chain(refreshes.iter()) {
+    for node in creations.iter().chain(refreshes.iter()) {
         evaluate_ready_entries(node, &held, &mut work);
     }
     for (node, _) in &reflows {
@@ -332,6 +340,10 @@ fn deliver_framed(
     }
     for (node, _) in &owed_runs {
         evaluate_ready_entries(node, &held, &mut work);
+    }
+    for (node, _) in &lost_parents {
+        evaluate_ready_entries(node, &held, &mut work);
+        look_for_rest(node, &node.scheduling().lock(), &mut work);
     }
     if !defers.is_empty() {
         let windows: PropagationWindows =
@@ -343,10 +355,10 @@ fn deliver_framed(
     for (node, _, _) in writes {
         work.drop_after_unlock(node);
     }
-    for (node, _) in reflows.into_iter().chain(owed_runs) {
+    for (node, _) in reflows.into_iter().chain(owed_runs).chain(lost_parents) {
         work.drop_after_unlock(node);
     }
-    for node in creations.into_iter().chain(reruns).chain(refreshes) {
+    for node in creations.into_iter().chain(refreshes) {
         work.drop_after_unlock(node);
     }
     drain(&mut work);
@@ -367,6 +379,27 @@ pub(crate) fn deliver_returning_guard_token(batch: Batch, scope: &Arc<Scope>) ->
     let window: Arc<PropagationWindow> = PropagationWindow::root(scope);
     scope.set_last(&window);
     tokens.append(deliver_framed(batch, &[(window.clone(), WriterSet::new())], None, None, Framing::CutOff));
+    tokens.push(window);
+    tokens
+}
+
+/// Delivers a poll's batch, with the node's item if it has a stamp, once the run is no longer the node's: as a new root
+/// window of `scope`, whose guard token the caller closes.
+pub(crate) fn deliver_after_the_run(
+    node: &NodeRef,
+    batch: Batch,
+    own_stamp: Stamp,
+    since: Stamp,
+    scope: &Arc<Scope>,
+) -> PropagationWindowTokens {
+    if !own_stamp.is_some() {
+        return deliver_returning_guard_token(batch, scope);
+    }
+    let window: Arc<PropagationWindow> = PropagationWindow::root(scope);
+    scope.set_last(&window);
+    let own: OwnItem<'_> = OwnItem { node, stamp: own_stamp, since };
+    let into: [(Arc<PropagationWindow>, WriterSet); 1] = [(window.clone(), WriterSet::new())];
+    let mut tokens: PropagationWindowTokens = deliver_framed(batch, &into, None, Some(own), Framing::Fresh);
     tokens.push(window);
     tokens
 }

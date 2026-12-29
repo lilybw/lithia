@@ -51,7 +51,9 @@ each still fails its own model.
   `tla_mutations.py --tier quick` counts it anew.
 - Not modelled: no model has a node's parents fail it while a cut rerun of it is seeded, so that what the rerun
   was to leave alone is then left to no run (`Decide` and `T_Start` empty it in `Scheduling.tla`) is checked
-  by no model and no rule, only by the edge test of spec §7.4 and kept mutation K16.
+  by no model and no rule, only by the edge test of spec §7.4 and kept mutation K16. No node fails in
+  `MCWaitingFramed`, the only model that checks `FlushWaitsForFirstPolls`, so that `flush` waits for the first poll a
+  parent's failure stops is checked only by an edge test and kept mutation G79.
 
 ## Loom
 
@@ -126,8 +128,6 @@ Each of these made the named test fail. Newer mutations are kept as code (next s
 | Comparing an `Arc` whose target has no `PartialEq` as opaque | Case BK |
 | Not seeding a refreshed node to rerun | Cases BD, BH |
 | Disposal leaving the holdover | the mid-run disposal edge test; the keyed disposal model reports a causality violation |
-| Not disposing a node created with only ghosts for parents | Case BO, the only-parent creation model |
-| Teardown not handing back the children linked when a node closes | the creation models |
 | Not checking failed parents again at a run start | the one-parent creation model |
 | Leaving the policies out of the reclaim conditions | Case BN |
 | Keeping the first creation's comparator | Case BN |
@@ -201,7 +201,11 @@ shows only when its test is run.
   cut reruns: a block a keyed refresh stopped, whose node stays `Pending`, one that started before its refresh was
   delivered, which block a write and a refresh replace, the block refused, which alone has a cut rerun (K14, K19, K21)
   and whose targets no later block leaves alone (K22), and none once the node's parents fail it (K16);
-  Q1–Q3, the comparator a node takes by default; D1–D4, where drops run and the runtime they run in.
+  Q1–Q3, the comparator a node takes by default; D1–D4, where drops run and the runtime they run in;
+  D5–D28, what a disposal leaves: the last item each child still runs on, what is held for it and for how long
+  (D16–D20), what that last run makes, replaces or refreshes (D22, D23, D25), the constants, with the keyed nodes they
+  made and a refresh that meets one (D12, D21, D24, D26–D28), a disposed host-node's outputs, and what its body gave
+  them or was to.
 - P1–P36, sub-nodes: the filtered releases, readers of some sub-nodes, the state and error their stamps
   tell apart, an error kept while a rerun is pending and cleared by a success, a state dependency that
   reads no value, plain nodes' stamps, readers that read what was stabilized, a stabilization's busy mark,
@@ -241,9 +245,9 @@ shows only when its test is run.
   - N96–N99, the visibility of the glob that brings named types in, the read-only view's `Accessor` for a derived
     sub-node, the handles' views that deref to their nodes without `DerefMut`, and `set_values` in one batch;
   - N100–N102, an unnamed sub-graph's `Debug`, a keyed node whose crate gave masks and `Identified` sealed;
-  - N103–N110, the bodies that are async without `async |…|`: an `.await` seen, one in a nested closure not, the
+  - N103–N108 and N110, the bodies that are async without `async |…|`: an `.await` seen, one in a nested closure not, the
     macros that await, an async block as the body, parentheses that keep a future, the probe of a body's value, and
-    which of its outputs are never pending;
+    an output's first value, compared with what the output held before;
   - N111–N114, what the captures read in macros: a `macro_rules!` expression's invisible group, a `let` in
     a macro's arguments bound inside them alone, a keyword before a call's path and `{self}` renamed in the
     strings it is captured from; N115–N116, an output's option written with `=` and a keyword-named module
@@ -260,21 +264,22 @@ shows only when its test is run.
   has released, an item whose block is replaced while it is compared, and an output's streams ending with their
   sender's lock released, and a write letting go of its comparator and its value with the write lock released; O1–O9, a node's own value as its output `node`, runs that emit nothing and an empty output
   list; O10, a wake under its sender's lock; V1–V3, the word cell's count and fences.
-- G1–G69 and G71–G73 but G29 and G64, loads and the outputs they are for, lettered apart from the L of the lifetime specs:
+- G1–G86 but G10, G29, G31 and G64, loads and the outputs they are for, lettered apart from the L of the lifetime specs:
   - G1–G5, G11, G15, G19, G28 and G30, a load beside what drops it: a write, a disposal, a parent's failure, a
     shutdown or a later run, the wake its task is owed and the locks it is dropped and awaited under;
-  - G7–G10, G34, G35 and G39, the `Pending` it leaves on its node, whose it is and who sees it;
-  - G6, G13, G16, G17, G26, G27 and G32, what a write, an emit and a run's end replace, as the block, its body, the
-    load's own code or code outside brings it;
+  - G8, G9, G34, G35 and G39, the `Pending` it leaves on its node, whose it is and who sees it;
+  - G6, G7, G13, G16, G17, G26, G27, G32, G70 and G74–G76, what a write, an emit and a run's end replace, as the block, its body,
+    the load's own code or code outside brings it;
   - G12, G14 and G33, the load that waits behind another; G20 and G21, the writers a value lands with, which end a loop;
-  - G18, G22–G25, G31, G53, G54, G58 and G59, failures: an output's own, a parent's, a body's panic and that of a run
-    already superseded;
+  - G18, G22–G25, G53, G54, G58, G59 and G77–G83, failures: an output's own, a parent's, a body's panic, that of a run
+    already superseded, an emit or a first poll beside the failure that stops its run, and two failures that meet;
   - G37, G38, G40, G41, G55–G57, G60–G63, G65–G67, G69, G71 and G72, the windows that wait for a load's first poll:
     which are held for it, what lets go of them as it is dropped or replaced, the readers and nodes that come and go
     meanwhile, and the windows of what its code writes;
   - G36, G42, G43, G52 and G68, what a load's code creates, reaches or hands out and who holds it;
-  - G44–G51, an output as a node of its own: its disposal, its support, its reflow and its scope;
-  - G73, the hold a load's task has on its node, which `settled` waits for.
+  - G44–G51, G84 and G85, an output as a node of its own: its disposal, its support, its host-node's disposal, its
+    reflow and its scope;
+  - G73 and G86, the hold a load's task has on its node, which `settled` waits for.
 - I1–I7, the standard traits and the keyed lookup: outputs' own ids and the keyed change detectors that compare them, a
   `Ref` built from a primitive, sites' equality, a stream's end, the order of an operator's operands, and what a
   lookup and a refresh compare of the sub-nodes a node reads.

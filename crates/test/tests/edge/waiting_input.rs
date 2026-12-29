@@ -449,9 +449,17 @@ async fn flush_waits_for_the_block_that_replaces_one_that_took_over() {
     }
 }
 
+/// How the run ends whose result a successor started too soon for.
+#[derive(Clone, Copy, PartialEq)]
+enum JoinedRun {
+    Changes,
+    EqualsTheLast,
+    Panics,
+}
+
 /// A successor whose predecessor had released all it took over has released only with its own first poll: until then
-/// `flush` waits for a change it came too late for, and for one it read (spec §7.2, §11.3).
-async fn flush_waits_for_a_run_that_took_over_only_released_propagation_windows(joined_changes: bool) {
+/// `flush` waits for a change it came too late for, one it read, or a failure that stops it (spec §7.2, §11.3).
+async fn flush_waits_for_a_run_that_took_over_only_released_propagation_windows(joined_run: JoinedRun) {
     const LONG: Duration = Duration::from_secs(10);
     let [awaited, polled, superseded, framed, started, flush_returned]: [Gate; 6] =
         std::array::from_fn(|_: usize| Gate::shut());
@@ -469,8 +477,9 @@ async fn flush_waits_for_a_run_that_took_over_only_released_propagation_windows(
             // The write has framed `h` again, through this node.
             framed.open();
             assert!(started.blocks_for(LONG));
+            assert!(*joined_run != JoinedRun::Panics, "panics on purpose");
         }
-        if *joined_changes { value } else { 1 }
+        if *joined_run == JoinedRun::Changes { value } else { 1 }
     });
     let h: DerivedHandle<u32> = node!(async |p, joined| {
         let read: (u32, u32) = (*p.get(), *joined.get());
@@ -489,7 +498,7 @@ async fn flush_waits_for_a_run_that_took_over_only_released_propagation_windows(
             }
         }
         read.0 * 10 + read.1
-    });
+    }, { resilience: NONE });
     flushed("its creation").await;
     awaited.open();
     polled.passed().await;
@@ -499,19 +508,28 @@ async fn flush_waits_for_a_run_that_took_over_only_released_propagation_windows(
     flush_returned.open();
     lithia::testing::settled(&h).await;
     assert_eq!(early.all(), [], "`flush` returned while a run on the write was in its first poll");
-    let last: (u32, u32) = (2, if joined_changes { 2 } else { 1 });
+    if joined_run == JoinedRun::Panics {
+        assert_eq!((runs.all(), *h.node.state().get()), (vec![(1, 1), (2, 1)], State::Failed));
+        return;
+    }
+    let last: (u32, u32) = (2, if joined_run == JoinedRun::Changes { 2 } else { 1 });
     assert_eq!((runs.all().last(), *h.get()), (Some(&last), last.0 * 10 + last.1));
-    assert_eq!(runs.all().len(), if joined_changes { 3 } else { 2 });
+    assert_eq!(runs.all().len(), if joined_run == JoinedRun::Changes { 3 } else { 2 });
 }
 
 #[lithia::test(tokio::test(flavor = "multi_thread", worker_threads = 4))]
 async fn flush_waits_for_a_successor_in_its_first_poll_that_came_too_soon_for_a_change() {
-    flush_waits_for_a_run_that_took_over_only_released_propagation_windows(true).await;
+    flush_waits_for_a_run_that_took_over_only_released_propagation_windows(JoinedRun::Changes).await;
 }
 
 #[lithia::test(tokio::test(flavor = "multi_thread", worker_threads = 4))]
 async fn flush_waits_for_a_successor_in_its_first_poll_that_read_a_change() {
-    flush_waits_for_a_run_that_took_over_only_released_propagation_windows(false).await;
+    flush_waits_for_a_run_that_took_over_only_released_propagation_windows(JoinedRun::EqualsTheLast).await;
+}
+
+#[lithia::test(tokio::test(flavor = "multi_thread", worker_threads = 4))]
+async fn flush_waits_for_a_successor_in_its_first_poll_that_a_parents_failure_stops() {
+    flush_waits_for_a_run_that_took_over_only_released_propagation_windows(JoinedRun::Panics).await;
 }
 
 /// Support lets go of a node whose run awaits: it is freed with the input that waits for that run (spec §10.1, §10.2).

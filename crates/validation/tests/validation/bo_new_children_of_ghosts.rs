@@ -1,7 +1,8 @@
 // SPDX-FileCopyrightText: 2026 lithia Authors
 // SPDX-License-Identifier: MPL-2.0
 
-//! Case BO: a new child of a ghost behaves as a surviving child; with only ghosts for parents, it is one (spec §10.5).
+//! Case BO: a new child of a ghost runs once, as it is written; with only ghosts for parents, it is a constant after
+//! that (spec §10.5).
 
 use lithia::{DerivedHandle, SourceHandle, State, node};
 
@@ -22,5 +23,6 @@ async fn case_bo_new_children_of_ghosts() {
         Some(failure) => assert_eq!(failure.causes[0].message, "parent disposed"),
         None => panic!("a failed node holds its failure"),
     }
-    assert!(orphan.node.state().get() == State::Ghost); // as disposal would have made it
+    assert_eq!((*orphan.get(), *orphan.node.state().get()), (5, State::Ready));
+    assert!(orphan.changes().next().await.is_none()); // a constant
 }

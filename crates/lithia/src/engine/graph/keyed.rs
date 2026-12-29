@@ -112,20 +112,24 @@ pub trait KeyedChangeDetector {
     fn keep(&self) -> Option<StoredInput>;
 }
 
-/// The inputs a keyed node was last created with.
+/// The inputs a keyed node was last created with; a clone shares them, for a comparison with no lock held.
 #[doc(hidden)]
-pub struct CapturedComparisonInputs(Vec<Option<StoredInput>>);
+#[derive(Clone)]
+pub struct CapturedComparisonInputs(Arc<Vec<Option<StoredInput>>>);
 
 impl CapturedComparisonInputs {
     /// Keeps a copy of each change detector's value. `CapturedComparisonInputs::of(&[&__lithia_p0])`
     pub fn of(probes: &[&dyn KeyedChangeDetector]) -> CapturedComparisonInputs {
-        CapturedComparisonInputs(probes.iter().map(|probe: &&dyn KeyedChangeDetector| probe.keep()).collect())
+        CapturedComparisonInputs(Arc::new(probes.iter().map(|probe: &&dyn KeyedChangeDetector| probe.keep()).collect()))
     }
 
-    /// Drops the kept copies off the protocol; with nothing kept, no user code can run and it drops here.
+    /// Drops the kept copies off the protocol, if no clone is left; with nothing kept, no user code can run and it drops
+    /// here.
     pub(crate) fn release(self, runtime: Option<&tokio::runtime::Handle>) {
-        if !self.0.is_empty() {
-            crate::engine::lifetime::drops::drop_later(self, runtime);
+        if let Some(kept) = Arc::into_inner(self.0)
+            && !kept.is_empty()
+        {
+            crate::engine::lifetime::drops::drop_later(kept, runtime);
         }
     }
 

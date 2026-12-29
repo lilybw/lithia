@@ -11,15 +11,6 @@ generations keep alive until they are scoped, disposed or dropped (§10.1, §10.
 
 ## Reproduced, not yet fixed
 
-- A parent's failure can let `flush` return while a run it stopped is still in its first poll. `h`, an async node with
-  `resilience: NONE`, reads `p` and `j`, and its first run is suspended. `p.set(2)` starts a successor, and in the same
-  propagation window a node that reads `p` writes to what `j` reads. If `j` panics while the successor is in its first
-  poll, `flush` returns with `h` `Failed` and its body still running, and what that poll writes lands after `flush`
-  (38 of 40 rounds of a probe with a 6 ms poll). In `decide`, a failure supersedes the run and settles the entry without
-  asking whether the run owes a release, and here it serves only propagation windows released before. The spec's rule
-  stands (§7.2, During a run: a run has released once its first poll has). The likely fix is for the entry to join the
-  superseded run when that run owes a release. In the TLA+ models only `MCWaitingFramed` checks
-  `FlushWaitsForFirstPolls`, and none of its nodes fails.
 - An emission's change can reach a child in another propagation window first. A body publishes the value at the emit, and
   its poll's batch delivers it when the poll ends. Until then, for as long as the body goes on working in that poll,
   another thread can settle the node unchanged in a propagation window `w` whose change is older than the emission. The
@@ -90,8 +81,7 @@ None.
   children of a node that `decide` settles at once, and `settle`'s fold of a release into an owed entry's frames;
   `start_run`'s tests of a creator standing over its child and of an orphaned one (creator gating), `after_poll`'s
   and `end_run`'s and `abandon`'s tests of the run a slot still holds, `end_unsuperseded`'s release count, and
-  `drain_end`'s `releasing` flag, which differ only while another thread's run ends; `dispose_unchecked`'s
-  partition of children linked while a parent is disposed, which they find the parent closed for anyway;
+  `drain_end`'s `releasing` flag, which differ only while another thread's run ends;
   `SharedKey::drop` and `CapturedComparisonInputs::release`, which hand a key's copies to the drop gather, and `Detached::release`,
   whose chain frees without recursion at any depth a test builds; `link`'s `standing` for a child whose creator is
   let go of, `AfterUnlock::resume`, `keep_lineage` above, `publish` below, and the `open` of the

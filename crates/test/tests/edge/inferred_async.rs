@@ -4,11 +4,12 @@
 //! Derived bodies that are async without `async |…|`: one that awaits, an async block, and one whose value is a
 //! future, each run as an async body is; and a future kept as the value in parentheses (spec §3.1, §8).
 
+use std::pin::pin;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU32, Ordering};
-use std::time::Duration;
+use std::task::{Context, Poll};
 
-use lithia::{Changes, DerivedHandle, Ref, SourceHandle, State, node};
+use lithia::{Changes, DerivedHandle, SourceHandle, State, node};
 use tokio::sync::Notify;
 
 /// `value` once `gate` lets it through; its future owns what it uses.
@@ -168,24 +169,54 @@ async fn an_output_of_a_body_whose_value_is_a_future_is_ready_once_emitted_even_
     assert_eq!((*split.node.get(), *split.low.get()), (1, 3));
 }
 
-/// The first value a body emits to an output on every path lands though it equals the output's `init`, but where the
-/// run awaits a value. One thread, so no body runs before the streams of changes are there.
+/// A first value compares with what the node or output held before it, its `init` or its type's default, whichever way
+/// the body gives it: equal, it ends the wait and is no change (spec §3.4, §3.7 rule 5, §6.4). One thread, so no body runs
+/// before the streams of changes are there.
 #[lithia::test(tokio::test(flavor = "current_thread"))]
-async fn the_first_emit_of_an_output_lands_equal_or_not_only_where_the_run_awaits_nothing() {
+async fn a_first_value_equal_to_the_one_there_ends_the_wait_and_is_no_change() {
     let n: SourceHandle<u32> = node!(0);
+    let derived: DerivedHandle<u32> = node!(|n| *n.get() % 10);
     let plain = node!(|n| (low) { emit { low: *n.get() % 10 }; });
     let awaiting = node!(|n| (low) {
         emit { low: *n.get() % 10 };
         std::future::ready(*n.get() / 10)
     });
-    let (mut landed, mut compared): (Changes<u32>, Changes<u32>) = (plain.low.changes(), awaiting.low.changes());
-    assert_eq!((*landed.next().await.unwrap(), *compared.next().await.unwrap()), (0, 0));
-    lithia::testing::settled(plain.node.handle()).await;
-    lithia::testing::settled(awaiting.node.handle()).await;
-    assert_eq!(*landed.next().await.unwrap(), 0, "the first emit is a change");
-    let next: Result<Option<Ref<u32>>, tokio::time::error::Elapsed> =
-        tokio::time::timeout(Duration::from_millis(30), compared.next()).await;
-    assert!(next.is_err(), "an emit equal to the value there is none");
+    let on_a_path = node!(|n| (low) {
+        if *n.get() < 100 {
+            emit { low: *n.get() % 10 };
+        }
+    });
+    let cases: [(&str, &DerivedHandle<u32>); 4] = [
+        ("a derived node's own value", &derived),
+        ("an output, on every path", &plain.low),
+        ("beside an await", &awaiting.low),
+        ("on one path", &on_a_path.low),
+    ];
+    let mut streams: [Changes<u32>; 4] = cases.map(|(_, node): (&str, &DerivedHandle<u32>)| node.changes());
+    for ((case, node), changes) in cases.iter().zip(&mut streams) {
+        assert_eq!((*changes.next().await.unwrap(), *node.node.state().get()), (0, State::Pending), "{case}");
+    }
+    lithia::flush().await;
+    for ((case, node), changes) in cases.iter().zip(&mut streams) {
+        assert_eq!((*node.get(), *node.node.state().get()), (0, State::Ready), "{case}");
+        let none: bool =
+            std::future::poll_fn(|cx: &mut Context<'_>| Poll::Ready(pin!(changes.next()).poll(cx).is_pending())).await;
+        assert!(none, "{case}: the value there is no change");
+    }
+    n.set(3);
+    for ((case, _), changes) in cases.iter().zip(&mut streams) {
+        assert_eq!(*changes.next().await.unwrap(), 3, "{case}");
+    }
+}
+
+/// An output its body emits as `node!` runs has nothing to compare with, so its first value lands whatever `equals` says
+/// (spec §3.7 rule 3, §6.4).
+#[lithia::test]
+async fn a_first_value_lands_where_there_is_none_to_compare_with() {
+    let host = node!((out: u32 { equals: |_: &u32, _: &u32| true }) { emit { out: 5 }; });
+    assert_eq!((*host.out.get(), *host.out.node.state().get()), (5, State::Ready));
+    host.out.set(6);
+    assert_eq!(*host.out.get(), 5, "equal by `equals`");
 }
 
 #[lithia::test]

@@ -8,24 +8,27 @@ use std::any::TypeId;
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
 
+use smallvec::SmallVec;
+
 use crate::NodeValue;
 use crate::api::options::{Equals, Policies};
 use crate::engine::context;
 use crate::engine::graph::async_block::{AsyncBlock, BlockCode, CurrentBlock};
-use crate::engine::graph::ids::RunId;
+use crate::engine::graph::ids::{NodeId, RunId};
 use crate::engine::graph::keyed::{CapturedComparisonInputs, KeyDetector, has_key};
 use crate::engine::graph::load::DroppedLoads;
-use crate::engine::graph::node::{AnyNode, NodeRef, TypedNodeRef};
+use crate::engine::graph::node::{AnyNode, NodeRef, Parents, TypedNodeRef};
 use crate::engine::graph::outputs::{AnyOutput, OutputShape};
 use crate::engine::graph::parts::{BodyPart, Edge, KeyAndCapturedInputs, ReplacedCode};
 use crate::engine::graph::place::ValueLocation;
 use crate::engine::graph::scheduling::{CreatorState, SchedulingLockGuard, SchedulingState};
 use crate::engine::graph::visible_state::VisibleState;
-use crate::engine::lifetime::{drops, support};
+use crate::engine::lifetime::{constant, drops, last_item, support};
 use crate::engine::protocol::first_poll::HeldWindows;
 use crate::engine::protocol::{after_unlock, batch, lifecycle};
 use crate::engine::run::control::RunControl;
 use crate::engine::run::load::UnstartedLoad;
+use crate::engine::sync::MutexGuard;
 
 /// The creator of keyed creations made here: the node whose run is being polled, unless disposed.
 pub(crate) fn creator() -> Option<NodeRef> {
@@ -208,9 +211,11 @@ fn keep_inputs<K: NodeValue>(node: &TypedNodeRef<K>, inputs: CapturedComparisonI
     }
 }
 
-/// Puts `code`, which captured `inputs`, in the place of `node`'s body, for a run of its own.
+/// Puts `code`, which captured `inputs`, in the place of `node`'s body, for a run of its own; a constant keeps neither.
 fn replace_body<Body: BodyPart>(node: &TypedNodeRef<Body::Value>, code: Body::Code, inputs: CapturedComparisonInputs) {
     replace_code::<Body>(node, code);
+    let disposed: SmallVec<[NodeId; 1]> = disposed_parents(node.as_node());
+    last_item::take_along(&mut node.as_node().scheduling().lock(), &disposed);
     let erased: NodeRef = node.clone();
     // A run that is due already, gated until now, runs the new body: no rerun is needed for it.
     let has_a_run_to_start: bool = node.as_node().is_derived()
@@ -224,9 +229,25 @@ fn replace_body<Body: BodyPart>(node: &TypedNodeRef<Body::Value>, code: Body::Co
         batch::record_refresh(&erased);
     }
     keep_inputs(node, inputs);
+    // It may have become one meanwhile, before it got these.
+    if node.as_node().is_constant() {
+        constant::let_go_of_body(node.as_node());
+    }
 }
 
-/// Puts `code` in the place of `node`'s body; a block's run ends with it, and the loads it handed over go.
+/// The nodes and outputs `node` reads that were disposed of.
+fn disposed_parents(node: &dyn AnyNode) -> SmallVec<[NodeId; 1]> {
+    let list: Option<Parents> = node.lock_parents().and_then(|list: MutexGuard<'_, Option<Parents>>| list.clone());
+    let disposed_of = |parent: &NodeRef| -> SmallVec<[NodeId; 1]> {
+        let is_disposed =
+            |edge: &&Edge| edge.parent == parent.identity().id && parent.sub_node_is_disposed(edge.sub_node);
+        let id = |edge: &Edge| parent.id_of(edge.sub_node.output());
+        node.edges().iter().filter(is_disposed).map(id).collect()
+    };
+    list.iter().flatten().flat_map(disposed_of).collect()
+}
+
+/// Puts `code` in the place of `node`'s body; a block's run ends with it, and what it handed over for the own value goes.
 fn replace_code<Body: BodyPart>(node: &TypedNodeRef<Body::Value>, code: Body::Code) {
     let Some(body) = node.as_node().body_as_any().downcast_ref::<Body>() else {
         unreachable!("lithia: a node reclaimed at a site that makes another kind");

@@ -152,6 +152,31 @@ async fn a_refresh_drops_the_loads_of_the_replaced_block_alone() {
     assert_eq!(*other.get(), 7);
 }
 
+/// What the replaced block handed an output that the new one leaves alone still comes: only a write drops a load.
+#[lithia::test]
+async fn a_load_of_the_replaced_block_lands_where_the_new_block_emits_nothing() {
+    let round: SourceHandle<u32> = node!(1);
+    let gate: Arc<Notify> = Arc::new(Notify::new());
+    let made: DerivedHandle<Option<TwoSources>> = node!(|round| {
+        let at: u32 = *round.get();
+        let pair = node!((loaded: u32, other) {
+            if at == 1 {
+                emit { loaded: once(gate.clone(), at * 10) };
+            }
+            emit { other: at };
+        }, { key: 0u8 });
+        Some((pair.loaded.clone(), pair.other.clone()))
+    });
+    lithia::flush().await;
+    let (loaded, other): TwoSources = (*made.get()).clone().expect("made");
+    round.set(2);
+    lithia::flush().await;
+    assert_eq!((*other.get(), *loaded.state().get()), (2, State::Pending));
+    gate.notify_one();
+    until(|| *loaded.state().get() == State::Ready).await;
+    assert_eq!(*loaded.get(), 10);
+}
+
 /// A block that emits an output a value, then one to await, leaves it both as it refreshes the node: the first is shown
 /// until the second is there.
 #[lithia::test]
@@ -258,6 +283,23 @@ async fn a_node_whose_outputs_differ_or_are_disposed_is_made_anew() {
         (1, 2),
         "a third node"
     );
+}
+
+/// Outputs with another `resilience` are another node's.
+#[lithia::test]
+async fn a_node_whose_output_has_another_resilience_is_made_anew() {
+    let strict: SourceHandle<bool> = node!(false);
+    let made: DerivedHandle<Option<SourceHandle<u32>>> = node!(|strict| {
+        let strict: bool = *strict.get();
+        let host = node!((a { resilience: if strict { NONE } else { COMPLETE } }) { emit { a: 1u32 } }, { key: 0u8 });
+        Some(host.a.clone())
+    });
+    lithia::flush().await;
+    let first: SourceHandle<u32> = (*made.get()).clone().expect("made");
+    first.set(3);
+    strict.set(true);
+    lithia::flush().await;
+    assert_eq!((*made.get().as_ref().as_ref().expect("made").get(), *first.get()), (1, 3), "another node");
 }
 
 /// One site in a generic function makes nodes whose outputs hold values of two types, each its own.

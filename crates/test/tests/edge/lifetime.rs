@@ -54,18 +54,17 @@ async fn children_of_a_masked_ghost_keep_working() {
     k.set(10);
     lithia::flush().await;
     assert_eq!(*child.get(), 15);
-    // A new child behaves as the surviving one does.
+    // A new child behaves as the older one does.
     let late: DerivedHandle<i32> = node!(|frozen, k| *frozen.get() * *k.get());
     lithia::flush().await;
     assert_eq!(*late.get(), 50);
     k.set(2);
     lithia::flush().await;
     assert_eq!((*child.get(), *late.get()), (7, 10));
-    // With only the ghost for a parent, it is disposed at once, as disposal would have done.
-    let orphan: DerivedHandle<i32> = node!(|frozen| *frozen.get());
-    assert!(orphan.node.state().get() == State::Ghost);
+    // With only the ghost for a parent, it runs once, and is a constant.
+    let constant: DerivedHandle<i32> = node!(|frozen| *frozen.get());
     lithia::flush().await;
-    assert!(orphan.try_get().is_err());
+    assert_eq!((*constant.node.state().get(), *constant.get()), (State::Ready, 5));
 }
 
 #[lithia::test]
@@ -111,8 +110,8 @@ async fn live_nodes_counts_disposals_and_drops() {
     assert_eq!(lithia::testing::live_nodes().await, base + 3);
     lithia::dispose(&root);
     lithia::dispose(&root);
-    assert_eq!(lithia::testing::live_nodes().await, base);
-    assert!(b.node.state().get() == State::Ghost);
+    assert_eq!(lithia::testing::live_nodes().await, base + 2);
+    assert!(b.node.state().get() == State::Ready);
     drop((a, b));
     assert_eq!(lithia::testing::live_nodes().await, base);
 }
@@ -458,9 +457,14 @@ async fn an_output_takes_the_disposed_option() {
     }, { disposed: MASK });
     lithia::dispose(&host);
     assert_eq!(host.masked.try_get().as_deref(), Ok(&1));
+    assert_eq!(host.plain.try_get().as_deref(), Ok(&3), "the host-node's disposal is none of its outputs'");
+    assert_eq!(host.node.try_get().as_deref(), Ok(&4));
+    lithia::dispose(&host.masked);
+    lithia::dispose(&host.pending);
+    lithia::dispose(&host.plain);
+    assert_eq!(host.masked.try_get().as_deref(), Ok(&1));
     assert_eq!(host.pending.try_get().as_deref(), Ok(&2));
     assert!(host.plain.try_get().is_err(), "an output without the option is read as one with `disposed: FAIL`");
-    assert_eq!(host.node.try_get().as_deref(), Ok(&4));
     let shown: [State; 3] =
         [&host.masked, &host.pending, &host.plain].map(|output: &SourceHandle<u32>| *output.node.state().get());
     assert_eq!(shown, [State::Ready, State::Pending, State::Ghost]);
@@ -552,10 +556,11 @@ async fn settled_waits_until_an_ending_run_has_let_go_of_its_node() {
     settled.await;
 }
 
-/// `settled` waits until the task of a load has let go of its node too, once the load has landed (spec §10.1, §11.3).
-// One worker, so the run that hands the load over has ended once the load is polled.
-#[lithia::test(tokio::test(flavor = "multi_thread", worker_threads = 1))]
-async fn settled_waits_until_a_load_s_task_has_let_go_of_its_node() {
+/// A node with a source it reads, once `settled` returned for it as its load landed; `then` got the source before that.
+/// The thread that landed the load is still held up, with whatever it holds, until the sender drops.
+async fn settled_as_its_load_lands(
+    then: fn(&SourceHandle<u32>),
+) -> (SourceHandle<u32>, DerivedHandle<u32>, std::sync::mpsc::Sender<()>) {
     let (polled, lands): (Arc<AtomicBool>, Arc<tokio::sync::Notify>) = Default::default();
     let id: SourceHandle<u32> = node!(1);
     let user: DerivedHandle<u32> = {
@@ -573,6 +578,8 @@ async fn settled_waits_until_a_load_s_task_has_let_go_of_its_node() {
         })
     };
     lithia_test::until(|| polled.load(Ordering::SeqCst)).await;
+    then(&id);
+    lithia::flush().await;
     let (waker, wakes, go_on) = holds_up_its_waking_thread();
     let mut context: std::task::Context<'_> = std::task::Context::from_waker(&waker);
     {
@@ -588,12 +595,30 @@ async fn settled_waits_until_a_load_s_task_has_let_go_of_its_node() {
             go_on.send(()).unwrap();
         }
     }
-    // The thread that woke it is still held up, with whatever it holds.
+    (id, user, go_on)
+}
+
+/// `settled` waits until the task of a load has let go of its node too, once the load has landed (spec §10.1, §11.3).
+// One worker, so the run that hands the load over has ended once the load is polled.
+#[lithia::test(tokio::test(flavor = "multi_thread", worker_threads = 1))]
+async fn settled_waits_until_a_load_s_task_has_let_go_of_its_node() {
+    let (id, user, go_on) = settled_as_its_load_lands(|_: &SourceHandle<u32>| {}).await;
     let mut values: Changes<u32> = user.changes();
     drop((user, id));
     let mut ended = std::pin::pin!(async { while values.next().await.is_some() {} });
     let mut noop: std::task::Context<'_> = std::task::Context::from_waker(std::task::Waker::noop());
     assert!(ended.as_mut().poll(&mut noop).is_ready(), "the load's task still holds the node");
+    drop(go_on);
+}
+
+/// `settled` returns once a node that nothing can change is a constant, which it is as its load lands (spec §10.5, §11.3).
+#[lithia::test(tokio::test(flavor = "multi_thread", worker_threads = 1))]
+async fn settled_waits_until_a_load_that_landed_has_its_node_at_rest() {
+    let (_id, user, go_on) = settled_as_its_load_lands(lithia::dispose).await;
+    let mut values: Changes<u32> = user.changes();
+    let mut ended = std::pin::pin!(async { while values.next().await.is_some() {} });
+    let mut noop: std::task::Context<'_> = std::task::Context::from_waker(std::task::Waker::noop());
+    assert!(ended.as_mut().poll(&mut noop).is_ready(), "its load's task goes on with the node");
     drop(go_on);
 }
 

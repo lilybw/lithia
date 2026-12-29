@@ -162,7 +162,7 @@ async fn a_node_reflowed_while_its_parent_is_failed_reruns_once_it_recovers() {
 }
 
 #[lithia::test]
-async fn a_node_reruns_if_its_parents_failure_prevented_the_rerun_a_disposal_asks_for() {
+async fn a_disposal_during_its_parents_failure_leaves_a_node_to_be_restored() {
     let n: SourceHandle<u32> = node!(1);
     let parent: DerivedHandle<u32> = node!(|n| {
         assert!(*n.get() != 0, "refused");
@@ -180,12 +180,12 @@ async fn a_node_reruns_if_its_parents_failure_prevented_the_rerun_a_disposal_ask
     lithia::flush().await;
     n.set(0);
     lithia::flush().await;
-    lithia::dispose(&masked); // its survivors rerun, but `parent` keeps this one from it
+    lithia::dispose(&masked); // no change to run on, and under `disposed: MASK` no failure
     lithia::flush().await;
     assert!(child.node.state().get() == State::Failed);
     n.set(2);
     lithia::flush().await;
-    assert_eq!((runs.load(Ordering::SeqCst), *child.node.state().get()), (2, State::Ready));
+    assert_eq!((runs.load(Ordering::SeqCst), *child.node.state().get()), (1, State::Ready));
 }
 
 #[lithia::test]

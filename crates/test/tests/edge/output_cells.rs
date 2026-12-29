@@ -73,18 +73,22 @@ async fn a_write_equal_to_the_output_changes_nothing() {
     assert_eq!((*reader.get(), count(&runs)), (8, before + 1));
 }
 
-/// Disposing a host-node ends its outputs' streams and drops their values, though a handle remains.
+/// An output outlives its host-node: its streams go on, and its value stays, until it is disposed of itself.
 #[lithia::test]
-async fn disposing_a_host_node_ends_its_outputs_streams_and_drops_their_values() {
+async fn an_outputs_streams_and_value_outlive_its_host_node() {
     let dropped: Arc<AtomicBool> = Arc::default();
-    let host = node!((x { init: Flags(dropped.clone()) }) {});
-    let mut stream: lithia::Changes<Flags> = host.x.changes();
+    let host = node!((x { init: Flags(dropped.clone()) }, y: u32) {});
+    let mut stream: lithia::Changes<u32> = host.y.changes();
+    assert_eq!(stream.next().await.as_deref(), Some(&0));
     lithia::dispose(&host);
-    let ended: Result<Option<lithia::Ref<Flags>>, tokio::time::error::Elapsed> =
+    host.y.set(1);
+    let changed: Result<Option<lithia::Ref<u32>>, tokio::time::error::Elapsed> =
         tokio::time::timeout(Duration::from_secs(5), stream.next()).await;
-    assert!(matches!(ended, Ok(None)), "the output's stream outlived its host-node's disposal");
+    assert_eq!(changed.ok().flatten().as_deref(), Some(&1), "the output's stream ended with its host-node");
+    assert!(!dropped.load(Ordering::SeqCst), "the output's value dropped with its host-node");
+    lithia::dispose(&host.x);
     let _ = lithia::testing::live_nodes().await;
-    assert!(dropped.load(Ordering::SeqCst), "the output's value outlived its host-node's disposal");
+    assert!(dropped.load(Ordering::SeqCst), "the output's value outlived its disposal");
 }
 
 /// An emit carried out of a creation run is refused once that has ended, also on the thread that ran it (spec §3.6).

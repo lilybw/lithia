@@ -3,8 +3,6 @@
 
 //! Source nodes: of a value, a function or a future, keyed or not, and of an async block (spec §3.1, §4.7).
 
-use std::collections::HashSet;
-
 use proc_macro2::TokenStream;
 use quote::{ToTokens, format_ident, quote};
 use syn::visit::Visit;
@@ -98,7 +96,7 @@ pub(super) fn expand_async_source(
             // What it returns is its node's value (spec §3.6).
             false => quote!(#lithia::__private::EndsWithItem),
         };
-        let decls: TokenStream = declarations(outputs.unwrap_or_default(), &HashSet::new());
+        let decls: TokenStream = declarations(outputs.unwrap_or_default());
         quote! {
             #own
             #marks

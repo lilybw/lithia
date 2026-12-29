@@ -69,9 +69,9 @@ pub mod linbo {
 /// Executor and harness for loom models; only under `--cfg lithia_loom`.
 #[cfg(lithia_loom)]
 pub mod model {
-    #[cfg(feature = "test-util")]
-    pub use crate::engine::exec::model::assert_all_freed;
     pub use crate::engine::exec::model::{
         FlickerModel, ModelScope, TaskReference, WordModel, quiet, reset, run_one, task_reference, work_until,
     };
+    #[cfg(feature = "test-util")]
+    pub use crate::engine::exec::model::{assert_all_freed, shut_down};
 }
