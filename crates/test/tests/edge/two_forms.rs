@@ -86,7 +86,7 @@ fn without_numbers_after(text: &str, mark: &str) -> String {
 
 /// `text` without where a node is written: its site's place, and its ordinal among the function's nodes.
 fn without_places(text: &str) -> String {
-    ["two_forms.rs:", "ByNobodyNode", "ExplicitOneNode"]
+    ["two_forms.rs:", "ByNobodyNode", "ExplicitOneNode", "NodeL"]
         .into_iter()
         .fold(text.to_string(), |text: String, mark: &str| without_numbers_after(&text, mark))
 }
@@ -463,6 +463,65 @@ async fn options_say_the_same_in_the_short_form_and_the_explicit_one() {
     );
     let differ: Vec<(String, String)> = told_apart(short, explicit);
     assert!(differ.is_empty(), "told apart, the short form first: {differ:#?}");
+}
+
+/// `x` and `y` with the options `$there`, and with `$awaited` where a load gives `y`, seen in the form `$written`.
+macro_rules! with_options {
+    (short, { $($there:tt)* }, { $($awaited:tt)* }) => {
+        observed!(
+            || node!(x: 1u32 { $($there)* }, y: 2u32 { $($there)* }),
+            |gate: Arc<Notify>| node!(x: 1u32 { $($there)* }, y: once(gate, 7) { $($awaited)* }),
+            |gate: Arc<Notify>| node!(x: 1u32 { $($there)* }, y: fails(gate) { $($awaited)* }),
+            |one: Arc<AtomicBool>, other: Arc<AtomicBool>| node!(x: Flags(one), y: Flags(other))
+        )
+    };
+    (explicit, { $($there:tt)* }, { $($awaited:tt)* }) => {
+        observed!(
+            || node!((x { $($there)* }, y { $($there)* }) { emit { x: 1u32, y: 2u32 } }),
+            |gate: Arc<Notify>| node!((x { $($there)* }, y { $($awaited)* }) { emit { x: 1u32, y: once(gate, 7) } }),
+            |gate: Arc<Notify>| node!((x { $($there)* }, y { $($awaited)* }) { emit { x: 1u32, y: fails(gate) } }),
+            |one: Arc<AtomicBool>, other: Arc<AtomicBool>| node!((x, y) { emit { x: Flags(one), y: Flags(other) } })
+        )
+    };
+}
+
+/// Asserts that a field takes the options in braces, those of a value that is there and those of an awaited one, as the
+/// output it is short for does.
+macro_rules! a_field_takes {
+    ($there:tt, $awaited:tt) => {{
+        let short: Seen = with_options!(short, $there, $awaited);
+        let explicit: Seen = with_options!(explicit, $there, $awaited);
+        let differ: Vec<(String, String)> = told_apart(short, explicit);
+        assert!(differ.is_empty(), "{} told apart, the short form first: {differ:#?}", stringify!($awaited));
+    }};
+}
+
+/// Whether two numbers are both even or both odd.
+fn same_parity(one: &u32, other: &u32) -> bool {
+    one % 2 == other % 2
+}
+
+/// A field is the output it is short for, so it takes each of an output's options, a plain value's too (spec §3.7).
+#[lithia::test]
+async fn a_field_takes_each_option_of_its_output() {
+    a_field_takes!({ equals: same_parity }, { equals: same_parity });
+    a_field_takes!({ no_equals }, { no_equals });
+    a_field_takes!({}, { init: 3 });
+}
+
+/// A field fails with its store only where its own `resilience` says so, as an output does with its host-node (spec §9.2).
+#[lithia::test]
+async fn a_field_takes_the_resilience_of_its_output() {
+    a_field_takes!({ resilience: NONE }, { resilience: NONE });
+    a_field_takes!({ resilience: PARTIAL }, { resilience: PARTIAL, init: 3 });
+    a_field_takes!({ resilience: COMPLETE }, { resilience: COMPLETE });
+}
+
+/// A disposed field shows what its own `disposed` says, as an output does (spec §10.5).
+#[lithia::test]
+async fn a_field_takes_the_disposed_option_of_its_output() {
+    a_field_takes!({ disposed: MASK }, { disposed: MASK });
+    a_field_takes!({ disposed: PEND }, { disposed: PEND, init: 3 });
 }
 
 /// What the two sources a maker makes hold through its reruns and a write from outside, and which of them are kept.

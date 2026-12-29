@@ -284,8 +284,11 @@ impl Fields<'_> {
                 // `z: String = "z".into()` (spec §3.7).
                 let holds: Option<TokenStream> =
                     self.value_type(field).map(|ty: Type| quote!(, __lithia_holds: ::core::marker::PhantomData::<#ty>));
-                let output: Option<TokenStream> = (role == FieldRole::Output).then(|| quote!(, __lithia_field: ()));
-                with_option(form, quote!(__lithia_name: (#joined, #field_path) #holds #output #key))
+                // A `node!` written there takes the options it takes anywhere.
+                let value: Option<TokenStream> =
+                    field_call(&field.form).is_none().then(|| quote!(, __lithia_field: ()));
+                let output: Option<TokenStream> = (role == FieldRole::Output).then(|| quote!(, __lithia_output: ()));
+                with_option(form, quote!(__lithia_name: (#joined, #field_path) #holds #value #output #key))
             }
         };
         let lithia: TokenStream = crate::krate::lithia_at(spanned_at(field));

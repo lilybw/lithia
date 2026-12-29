@@ -9,17 +9,18 @@ use proc_macro2::TokenStream;
 use quote::quote;
 use syn::{Expr, Ident};
 
-use lithia_parsing::input::{Form, HIDDEN_OPTIONS, NodeInput, OPTIONS};
+use lithia_parsing::input::{Form, HIDDEN_OPTIONS, NodeInput, OPTIONS, OptionArg};
 use lithia_parsing::site::Naming;
 use lithia_parsing::syntax::{combine, ungroup_all};
 
 use super::hosted::EmitScan;
 use super::keyed::KeyArg;
 
-/// Undocumented options: `__layer`, for crates built on lithia, and those an outer `node!` alone gives a field's node
-/// (spec §3.2, §4.3).
-const HIDDEN: &[&str] =
-    &["__layer", HIDDEN_OPTIONS[0], HIDDEN_OPTIONS[1], HIDDEN_OPTIONS[2], HIDDEN_OPTIONS[3], HIDDEN_OPTIONS[4]];
+/// Whether `name` is an option no doc shows: `__layer`, for crates built on lithia, or one an outer `node!` alone gives a
+/// field's node (spec §3.2, §4.3).
+fn is_hidden(name: &str) -> bool {
+    name == "__layer" || HIDDEN_OPTIONS.contains(&name)
+}
 
 /// Validated options, as token streams ready for the expansion.
 pub(super) struct ResolvedOptions {
@@ -39,8 +40,8 @@ pub(super) struct ResolvedOptions {
     pub(super) naming: Option<Naming>,
     /// The type a typed field writes, as `PhantomData::<T>`, which its value takes where its type is open (spec §3.7).
     pub(super) holds: Option<Expr>,
-    /// Whether the node is a field's value, which its outer node has as an output (spec §3.7).
-    pub(super) field: bool,
+    /// Whether the node is an output of its outer node, whose field it is written as (spec §3.7).
+    pub(super) output: bool,
 }
 
 /// What picks the comparator by type, for a node or an output given neither `equals` nor `no_equals` (spec §6.4).
@@ -76,12 +77,15 @@ pub(super) fn resolve_options(input: &NodeInput, form: &Form<'_>) -> syn::Result
     let mut named: Option<syn::Path> = None;
     let mut naming: Option<Naming> = None;
     let mut holds: Option<Expr> = None;
-    let mut field: bool = false;
+    let mut output: bool = false;
+    // A value written as a field takes what the output it is short for takes (spec §3.7).
+    let field_value: bool = matches!(form, Form::Source(_) | Form::AsyncSource(_))
+        && input.options.iter().any(|option: &OptionArg| option.name == "__lithia_field");
     let mut implicit: TokenStream = implicit_comparator();
     let mut errors: Option<syn::Error> = None;
     for option in &input.options {
         let name: String = option.name.to_string();
-        if !OPTIONS.contains(&name.as_str()) && !HIDDEN.contains(&name.as_str()) {
+        if !OPTIONS.contains(&name.as_str()) && !is_hidden(&name) {
             combine(
                 &mut errors,
                 syn::Error::new_spanned(
@@ -158,7 +162,12 @@ pub(super) fn resolve_options(input: &NodeInput, form: &Form<'_>) -> syn::Result
                 implicit = quote!(#lithia::__private::no_implicit);
             }
             "batches" | "resilience" | "disposed" => {
-                if name != "disposed" && !matches!(form, Form::Derived(_)) {
+                let taken: bool = match name.as_str() {
+                    "disposed" => true,
+                    "resilience" => field_value || matches!(form, Form::Derived(_)),
+                    _ => matches!(form, Form::Derived(_)),
+                };
+                if !taken {
                     combine(
                         &mut errors,
                         syn::Error::new_spanned(
@@ -175,7 +184,8 @@ pub(super) fn resolve_options(input: &NodeInput, form: &Form<'_>) -> syn::Result
                 Expr::Path(path) if path.qself.is_none() => named = Some(path.path.clone()),
                 _ => combine(&mut errors, syn::Error::new_spanned(value, "`__lithia_type` takes a type's path")),
             },
-            "__lithia_field" => field = true,
+            "__lithia_field" => {}
+            "__lithia_output" => output = true,
             "__lithia_holds" => holds = Some(value.clone()),
             "__lithia_name" => match name_and_path(value) {
                 Some(given) => naming = Some(given),
@@ -195,7 +205,7 @@ pub(super) fn resolve_options(input: &NodeInput, form: &Form<'_>) -> syn::Result
     let key: Option<KeyArg> = key.or(shared_key);
     match errors {
         Some(errors) => Err(errors),
-        None => Ok(ResolvedOptions { init, shape, equals, implicit, key, layer, named, naming, holds, field }),
+        None => Ok(ResolvedOptions { init, shape, equals, implicit, key, layer, named, naming, holds, output }),
     }
 }
 

@@ -12,10 +12,10 @@
     } , "NodeL1C1" , :: core :: concat ! (:: core :: module_path ! () , "" , "@L1C1" ) , & __LITHIA_HELD , ) ;
     let __lithia_fields = :: lithia :: __private :: FieldOutputs :: none () ;
     let (__lithia_field_0 , __lithia_fields ) = :: lithia :: node ! (2 , {
-        __lithia_name : ("NodeL1C1W" , "@L1C1.w" ) , __lithia_holds : :: core :: marker :: PhantomData :: < u64 > , __lithia_field : ()
+        __lithia_name : ("NodeL1C1W" , "@L1C1.w" ) , __lithia_holds : :: core :: marker :: PhantomData :: < u64 > , __lithia_field : () , __lithia_output : ()
     } ) . __lithia_add_to (__lithia_fields ) ;
     let (__lithia_field_1 , __lithia_fields ) = :: lithia :: node ! (3u64 , {
-        __lithia_name : ("NodeL1C1H" , "@L1C1.h" ) , __lithia_field : ()
+        __lithia_name : ("NodeL1C1H" , "@L1C1.h" ) , __lithia_field : () , __lithia_output : ()
     } ) . __lithia_add_to (__lithia_fields ) ;
     let __lithia_host = :: lithia :: __private :: source_of_fields (& __LITHIA_SITE , __lithia_fields , :: lithia :: __private :: Options :: new (:: lithia :: __private :: Policies :: new () ) , | __lithia_p : :: lithia :: __private :: DefaultComparator < _ > | {
         # [allow (unused_imports ) ] use :: lithia :: __private :: {

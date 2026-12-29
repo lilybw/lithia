@@ -205,6 +205,39 @@ fn a_field_in_parentheses_is_a_value_unless_it_lists_outputs() {
 }
 
 #[test]
+fn one_output_takes_its_options_without_parentheses() {
+    // One group in braces is the body, or a field's options where it holds nothing else; before a body, the output's.
+    for (alone, listed) in [
+        ("|x| out { init: 0 } { emit { out: 1 } }", "|x| (out { init: 0 }) { emit { out: 1 } }"),
+        ("|x| out: u32 { init: 0 } { emit { out: 1 } }", "|x| (out: u32 { init: 0 }) { emit { out: 1 } }"),
+        ("|x| pub out { no_equals } { *x.get() }", "|x| (pub out { no_equals }) { *x.get() }"),
+        ("|x|: u8 out { no_equals } { 1 }, { key: 1 }", "|x|: u8 (out { no_equals }) { 1 }, { key: 1 }"),
+        ("|x| out: u32 { emit { out: 1 } }", "|x| (out: u32) { emit { out: 1 } }"),
+        ("|x| out {}", "|x| (out) {}"),
+    ] {
+        assert_eq!(outputs_of(alone), outputs_of(listed), "`{alone}`");
+        assert_eq!(parsed(alone).options.len(), parsed(listed).options.len(), "`{alone}`");
+    }
+    let hosted: NodeInput = parsed("|x| out { init: 0, resilience: NONE } { 1 }");
+    let Some(HostForm::Derived(outputs)) = &hosted.hosted else { panic!("a derived host-node") };
+    assert!(outputs[0].init.is_some() && outputs[0].resilience.is_some());
+    let forms: Vec<(String, String, String, String)> =
+        fields_of("a: |x| out { init: 0 } { 1 } { key: 1 }, b: |x| limit { no_equals }, c: |x| low { f() } { key: 1 }");
+    let forms: Vec<&str> = forms.iter().map(|field: &(String, String, String, String)| field.3.as_str()).collect();
+    assert_eq!(
+        forms,
+        [
+            "| x | out { init : 0 } { 1 } , { key : 1 }",
+            "| x | limit , { no_equals }",
+            "| x | low { f () } , { key : 1 }"
+        ]
+    );
+    assert!(error("|x| out { inti: 0 } { 1 }").contains("`inti` is not an output's option"));
+    assert!(error("|x| out { key: 0 } { 1 }").contains("`key` is not an output's option"));
+    assert!(error("|x| Point { x: 0 }").contains("struct literal"));
+}
+
+#[test]
 fn parsing_refuses_what_no_form_can_hold() {
     let cases: &[(&str, &str)] = &[
         ("|__lithia_deps| 0", "names starting with `__lithia` are node!'s own"),

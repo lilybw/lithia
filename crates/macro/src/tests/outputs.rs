@@ -251,7 +251,7 @@ fn a_field_written_as_a_node_call_is_named_by_its_field() {
     let holds = |ty: &str| -> String { format!("__lithia_holds : :: core :: marker :: PhantomData :: < {ty} >") };
     assert!(named.contains(&format!(r#"(5u32 , {{ __lithia_name : ("PosX" , "make@pos.x") , {} }})"#, holds("u32"))));
     assert!(named.contains(&format!(
-        r#"node ! (1u8) + 1u8 , {{ __lithia_name : ("PosZ" , "make@pos.z") , {} , __lithia_field : () }}"#,
+        r#"node ! (1u8) + 1u8 , {{ __lithia_name : ("PosZ" , "make@pos.z") , {} , __lithia_field : () , __lithia_output : () }}"#,
         holds("u8")
     )));
 }
@@ -266,7 +266,9 @@ fn a_typed_fields_value_is_given_the_type_its_field_writes() {
     )
     .expect("expands");
     let field = |ty: &str| -> String {
-        format!(", __lithia_holds : :: core :: marker :: PhantomData :: < {ty} > , __lithia_field : () }}")
+        format!(
+            ", __lithia_holds : :: core :: marker :: PhantomData :: < {ty} > , __lithia_field : () , __lithia_output : () }}"
+        )
     };
     assert!(built.contains(&format!(r#"__lithia_name : ("NodeL1C1A" , "@L1C1.a") {}"#, field("String"))), "{built}");
     assert!(built.contains(&format!(r#"__lithia_name : ("NodeL1C1B" , "@L1C1.b") {}"#, field("u8"))), "{built}");

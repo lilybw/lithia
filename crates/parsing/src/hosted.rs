@@ -290,12 +290,6 @@ pub(crate) struct DerivedInput {
     pub(super) host: Option<Type>,
 }
 
-/// Whether braces after a name hold options and nothing else: `name { no_equals }`.
-fn options_after_name(input: ParseStream<'_>) -> bool {
-    let ahead: ParseBuffer<'_> = input.fork();
-    ahead.parse::<Ident>().is_ok() && options_ahead(&ahead)
-}
-
 /// Whether the input continues with braces that hold options and nothing else: `{ no_equals }`.
 fn options_ahead(input: ParseStream<'_>) -> bool {
     input.fork().parse::<Group>().is_ok_and(|group: Group| {
@@ -428,29 +422,8 @@ pub(super) fn parse_derived(input: ParseStream<'_>, in_field: bool) -> syn::Resu
         syn::parenthesized!(content in input);
         outputs = given_outputs(parse_outputs(&content, false)?);
         Expr::Block(syn::ExprBlock { attrs: Vec::new(), label: None, block: input.parse()? })
-    } else if bare && input.peek(Ident) && input.peek2(syn::token::Brace) && !(in_field && options_after_name(input)) {
-        let ahead: ParseBuffer<'_> = input.fork();
-        let name: Ident = ahead.parse()?;
-        let content: ParseBuffer<'_>;
-        syn::braced!(content in ahead);
-        if struct_like(&content) {
-            return Err(syn::Error::new_spanned(&name, diagnostics::struct_literal(host.is_some())));
-        }
-        let name: Ident = input.parse()?;
-        if let Some(error) = refuse_reserved(&name, "output") {
-            return Err(error);
-        }
-        outputs = Some(vec![OutputSpec::named(Visibility::Inherited, name, None)]);
-        Expr::Block(syn::ExprBlock { attrs: Vec::new(), label: None, block: input.parse()? })
-    } else if bare && single_output_ahead(input) {
-        // `|x| pub name: Type { … }`: a visibility or a type makes it an output, as no expression starts so.
-        let vis: Visibility = input.parse()?;
-        let name: Ident = input.parse()?;
-        if let Some(error) = refuse_reserved(&name, "output") {
-            return Err(error);
-        }
-        let ty: Option<Type> = output_type(input)?;
-        outputs = Some(vec![OutputSpec::named(vis, name, ty)]);
+    } else if bare && single_output_ahead(input, in_field) {
+        outputs = Some(vec![parse_single_output(input, host.is_some())?]);
         Expr::Block(syn::ExprBlock { attrs: Vec::new(), label: None, block: input.parse()? })
     } else if host.is_some() {
         // After the node's own type a block comes, as after `-> T`: an expression there may read
@@ -495,15 +468,57 @@ fn host_type(input: ParseStream<'_>) -> syn::Result<Option<Type>> {
     type_after_colon(input, "expected the node's own type after `:`: `|x|: T (a, b) { … }`")
 }
 
-/// Whether the input starts one output with a visibility or a type, then its body: `pub name: Type { … }`.
-fn single_output_ahead(input: ParseStream<'_>) -> bool {
+/// Whether the input starts one output without parentheses, then its body: `out { … }`, `pub out: Type { init: 0 } { … }`.
+/// Where a name and one group of options are all a field's body is, they are an expression and the field's options.
+fn single_output_ahead(input: ParseStream<'_>, in_field: bool) -> bool {
     let ahead: ParseBuffer<'_> = input.fork();
     let Ok(vis): syn::Result<Visibility> = ahead.parse() else { return false };
     if ahead.parse::<Ident>().is_err() {
         return false;
     }
-    let typed: bool = output_type_ahead(&ahead);
-    (typed || !matches!(vis, Visibility::Inherited)) && output_type(&ahead).is_ok() && ahead.peek(syn::token::Brace)
+    // No expression starts with a visibility, nor a name with a type.
+    let only_an_output: bool = !matches!(vis, Visibility::Inherited) || output_type_ahead(&ahead);
+    output_type(&ahead).is_ok()
+        && ahead.peek(syn::token::Brace)
+        && (only_an_output || !in_field || options_then_body_ahead(&ahead) || !options_ahead(&ahead))
+}
+
+/// Whether the input continues with an output's options and then its body, `{ init: 0 } { … }`.
+fn options_then_body_ahead(input: ParseStream<'_>) -> bool {
+    let ahead: ParseBuffer<'_> = input.fork();
+    let options: bool = options_ahead(&ahead) || named_group_ahead(&ahead);
+    options && ahead.parse::<Group>().is_ok() && ahead.peek(syn::token::Brace) && !options_ahead(&ahead)
+}
+
+/// Whether the input continues with braces that hold what no body does: `{ name: value }`.
+fn named_group_ahead(input: ParseStream<'_>) -> bool {
+    let ahead: ParseBuffer<'_> = input.fork();
+    let named: syn::Result<bool> = (|| {
+        let content: ParseBuffer<'_>;
+        syn::braced!(content in ahead);
+        Ok(struct_like(&content))
+    })();
+    named.unwrap_or(false)
+}
+
+/// Reads one output written without parentheses, up to its body (spec §3.7).
+fn parse_single_output(input: ParseStream<'_>, after_a_type: bool) -> syn::Result<OutputSpec> {
+    let vis: Visibility = input.parse()?;
+    let name: Ident = input.parse()?;
+    let ty: Option<Type> = output_type(input)?;
+    let has_options: bool = options_then_body_ahead(input);
+    let bare_name: bool = matches!(vis, Visibility::Inherited) && ty.is_none();
+    if bare_name && !has_options && named_group_ahead(input) {
+        return Err(syn::Error::new_spanned(&name, diagnostics::struct_literal(after_a_type)));
+    }
+    if let Some(error) = refuse_reserved(&name, "output") {
+        return Err(error);
+    }
+    let mut output: OutputSpec = OutputSpec::named(vis, name, ty);
+    if has_options {
+        output.parse_options(input)?;
+    }
+    Ok(output)
 }
 
 /// Whether an output list continues with `name: value` where a type would be, as fields given a body do.
@@ -516,6 +531,33 @@ impl OutputSpec {
     /// An output without options.
     fn named(vis: Visibility, name: Ident, ty: Option<Type>) -> OutputSpec {
         OutputSpec { vis, name, ty, init: None, equals: None, no_equals: false, resilience: None, disposed: None }
+    }
+
+    /// Reads its options, in braces after its name and type.
+    fn parse_options(&mut self, input: ParseStream<'_>) -> syn::Result<()> {
+        let options: ParseBuffer<'_>;
+        syn::braced!(options in input);
+        let parsed: Punctuated<OutputOption, Token![,]> = Punctuated::parse_terminated(&options)?;
+        let mut errors: Option<syn::Error> = None;
+        for option in parsed {
+            match (option.name.to_string().as_str(), option.value) {
+                ("init", Some(value)) if self.init.is_none() => self.init = Some(value),
+                ("equals", Some(value)) if self.equals.is_none() && !self.no_equals => self.equals = Some(value),
+                ("resilience", Some(value)) if self.resilience.is_none() => self.resilience = Some(value),
+                ("disposed", Some(value)) if self.disposed.is_none() => self.disposed = Some(value),
+                ("no_equals", None) if self.equals.is_none() && !self.no_equals => self.no_equals = true,
+                (name, _) => combine(
+                    &mut errors,
+                    syn::Error::new_spanned(
+                        &option.name,
+                        format!(
+                            "`{name}` is not an output's option here; an output takes `init: …`, `resilience: …`, `disposed: …`, and `equals: …` or `no_equals`, once each"
+                        ),
+                    ),
+                ),
+            }
+        }
+        errors.map_or(Ok(()), Err)
     }
 }
 
@@ -545,26 +587,8 @@ pub(super) fn parse_outputs(content: ParseStream<'_>, in_source: bool) -> syn::R
         let ty: Option<Type> = output_type(content)?;
         let mut spec: OutputSpec = OutputSpec::named(vis, name, ty);
         if content.peek(syn::token::Brace) {
-            let options: ParseBuffer<'_>;
-            syn::braced!(options in content);
-            let parsed: Punctuated<OutputOption, Token![,]> = Punctuated::parse_terminated(&options)?;
-            for option in parsed {
-                match (option.name.to_string().as_str(), option.value) {
-                    ("init", Some(value)) if spec.init.is_none() => spec.init = Some(value),
-                    ("equals", Some(value)) if spec.equals.is_none() && !spec.no_equals => spec.equals = Some(value),
-                    ("resilience", Some(value)) if spec.resilience.is_none() => spec.resilience = Some(value),
-                    ("disposed", Some(value)) if spec.disposed.is_none() => spec.disposed = Some(value),
-                    ("no_equals", None) if spec.equals.is_none() && !spec.no_equals => spec.no_equals = true,
-                    (name, _) => combine(
-                        &mut errors,
-                        syn::Error::new_spanned(
-                            &option.name,
-                            format!(
-                                "`{name}` is not an output's option here; an output takes `init: …`, `resilience: …`, `disposed: …`, and `equals: …` or `no_equals`, once each"
-                            ),
-                        ),
-                    ),
-                }
+            if let Err(error) = spec.parse_options(content) {
+                combine(&mut errors, error);
             }
         }
         outputs.push(spec);

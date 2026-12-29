@@ -108,7 +108,7 @@ pub(super) fn expand_async_source(
     // A plain block's future alone says the type of its value.
     let own: Option<TokenStream> = (emits.any || outputs.is_some()).then(|| own_token(None, holds));
     let marks: TokenStream = awaits_tokens(emits.awaits);
-    let made: TokenStream = match resolved.field {
+    let made: TokenStream = match resolved.output {
         true => quote!(#lithia::__private::field_value(&__LITHIA_SITE, __lithia_captured, #init, #runs, #options)),
         false => quote!(#lithia::__private::source(
             &__LITHIA_SITE, &__lithia_captured, ::core::option::Option::Some(#init), #runs, #options, #decls,
@@ -183,7 +183,7 @@ pub(super) fn expand_source(
         None => TokenStream::new(),
     };
     match key {
-        None if probe.is_none() && resolved.field => {
+        None if probe.is_none() && resolved.output => {
             let value: TokenStream = unparen_one(value).to_token_stream();
             quote! {{
                 #site
@@ -214,7 +214,7 @@ pub(super) fn expand_source(
                 Some(init) => quote!(#lithia::__private::GivenInit(|| #init)),
                 None => quote!(#lithia::__private::NoInit),
             };
-            let made: TokenStream = match resolved.field {
+            let made: TokenStream = match resolved.output {
                 true => quote!(__lithia_field_value),
                 false => quote!(__lithia_source),
             };

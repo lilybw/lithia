@@ -1492,8 +1492,8 @@ MUTATIONS: list[Mutation] = [
     Mutation(
         "N50", "A field's own node given no name by its outer `node!`, so its site falls back to its position",
         "crates/macro/src/node/fields.rs",
-        "                with_option(form, quote!(__lithia_name: (#joined, #field_path) #holds #output #key))\n",
-        "                with_option(form, quote!(__lithia_site: () #holds #output #key))\n",
+        "                with_option(form, quote!(__lithia_name: (#joined, #field_path) #holds #value #output #key))\n",
+        "                with_option(form, quote!(__lithia_site: () #holds #value #output #key))\n",
         "macro", "a_fields_sub_graph_takes_its_outers_name_and_node_path",
     ),
     Mutation(
@@ -1658,9 +1658,9 @@ MUTATIONS: list[Mutation] = [
     Mutation(
         "N74", "A host-node's one output named `node`, written without parentheses, let through",
         "crates/parsing/src/hosted.rs",
-        "        if let Some(error) = refuse_reserved(&name, \"output\") {\n            return Err(error);\n        }\n"
-        "        outputs = Some(vec![OutputSpec::named(Visibility::Inherited, name, None)]);\n",
-        "        outputs = Some(vec![OutputSpec::named(Visibility::Inherited, name, None)]);\n",
+        "    if let Some(error) = refuse_reserved(&name, \"output\") {\n        return Err(error);\n    }\n"
+        "    let mut output: OutputSpec = OutputSpec::named(vis, name, ty);\n",
+        "    let mut output: OutputSpec = OutputSpec::named(vis, name, ty);\n",
         "forms", "a_field_or_an_output_named_node_is_refused_in_every_form_that_declares_one",
     ),
     Mutation(
@@ -1725,8 +1725,8 @@ MUTATIONS: list[Mutation] = [
         "N82", "A typed field's type not given to its node, so a value of an open type, `z: String = \"z\".into()`, "
         "cannot infer it",
         "crates/macro/src/node/fields.rs",
-        "                with_option(form, quote!(__lithia_name: (#joined, #field_path) #holds #output #key))\n",
-        "                { let _ = holds; with_option(form, quote!(__lithia_name: (#joined, #field_path) #output #key)) }\n",
+        "                with_option(form, quote!(__lithia_name: (#joined, #field_path) #holds #value #output #key))\n",
+        "                { let _ = holds; with_option(form, quote!(__lithia_name: (#joined, #field_path) #value #output #key)) }\n",
         "compile", "compile_errors",
     ),
     Mutation(
@@ -2634,6 +2634,27 @@ MUTATIONS: list[Mutation] = [
         "edge", "a_comparator_that_panics_loses_nothing_the_maker_gave",
     ),
     Mutation(
+    Mutation(
+        "G95", "A store settled once its host-node is, whatever its fields still load (spec §3.7)",
+        "crates/lithia/src/api/sub_graph/mod.rs",
+        "        self.subs.__lithia_each_node(each);\n",
+        "",
+        "edge", "a_store_has_settled_once_each_of_its_fields_has",
+    ),
+    Mutation(
+        "N133", "Two dependencies let through under one name, `|a as c, b as c|`, so the body reads only the last",
+        "crates/parsing/src/hosted.rs",
+        "            if bound_twice {\n",
+        "            if false && bound_twice {\n",
+        "macro", "errors_of_outputs_carry_the_specs_messages",
+    ),
+    Mutation(
+        "N134", "The options of an output without parentheses taken for its body, `|x| out { init: 0 } { … }`",
+        "crates/parsing/src/hosted.rs",
+        "    let has_options: bool = options_then_body_ahead(input);\n",
+        "    let has_options: bool = false;\n",
+        "forms", "one_output_takes_its_options_without_parentheses",
+    ),
         "G32", "What a load's own code emits to the node it is for taken for a later write of the body, which drops the "
         "load (spec §3.6)",
         "crates/lithia/src/engine/run/emit.rs",

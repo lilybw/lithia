@@ -256,13 +256,13 @@ impl NodeInput {
 }
 
 /// The hidden options an outer `node!` gives the `node!`s it writes for its fields: a nested sub-graph's type, a
-/// field's name and node path, a typed field's type, that the field is an output of its outer node, and the key it shares
-/// with it ([spec §3.2], [§4.3]).
+/// field's name and node path, a typed field's type, that it is a field's value and whether its outer node has it as an
+/// output, and the key it shares with it ([spec §3.2], [§4.3]).
 ///
 /// [spec §3.2]: https://lilybw.com/lithia/spec/#32-options
 /// [§4.3]: https://lilybw.com/lithia/spec/#43-site
-pub const HIDDEN_OPTIONS: [&str; 5] =
-    ["__lithia_type", "__lithia_name", "__lithia_holds", "__lithia_field", "__lithia_key"];
+pub const HIDDEN_OPTIONS: [&str; 6] =
+    ["__lithia_type", "__lithia_name", "__lithia_holds", "__lithia_field", "__lithia_output", "__lithia_key"];
 
 /// Rejects the names the expansion keeps for itself, so a body cannot reach its internals; a hidden option passes
 /// only where an expansion wrote it (spec §3.2, §4.6).
