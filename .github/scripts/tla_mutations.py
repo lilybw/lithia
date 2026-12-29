@@ -442,7 +442,7 @@ MUTATIONS: list[SpecMutation] = [
     ),
     SpecMutation(
         "S55", "A node its parents no longer fail is restored", "Scheduling.tla",
-        r"s0 == IF s.bp /\ ~force THEN [s EXCEPT !.bp = FALSE] ELSE s", r"s0 == s",
+        r"s0 == IF s.bp /\ (~force \/ s.run.on) THEN [s EXCEPT !.bp = FALSE] ELSE s", r"s0 == s",
         "MCResilience", "ResilienceConsistent",
     ),
     SpecMutation(
@@ -663,6 +663,11 @@ MUTATIONS: list[SpecMutation] = [
         "S105", "A node whose last run its inputs still match recovers without another", "Scheduling.tla",
         r"force == s.bp /\ (", r"force == s.bp /\ (TRUE \/ ",
         "MCRecoverRunning", "RecoversPrecisely",
+    ),
+    SpecMutation(
+        "S106", "A node with a run in flight is failed by its parents no longer than they fail it", "Scheduling.tla",
+        r"IF s.bp /\ (~force \/ s.run.on) THEN", r"IF s.bp /\ ~force THEN",
+        "MCRecoverRunning", "RecoversWhileItRuns",
     ),
     SpecMutation(
         "S91", "A reflow or a forced rerun a parent's failure prevents is owed", "Scheduling.tla",
@@ -962,8 +967,10 @@ MUTATIONS: list[SpecMutation] = [
     ),
     SpecMutation(
         "E8", "Input that waits for a suspended, protected run holds no window open", "OutputLoads.tla",
-        r"IF waits /\ ~host.first",
-        "IF FALSE",
+        r"""IF waits /\ ~host.first
+          THEN rerun' = TRUE""",
+        """IF FALSE
+          THEN rerun' = TRUE""",
         "MCLoadsSuspend", "FlushReturns",
     ),
     SpecMutation(
@@ -1245,7 +1252,7 @@ MUTATIONS: list[SpecMutation] = [
         "E53", "What a load's code hands over holds the windows of that poll from then on", "OutputLoads.tla",
         r"serves |-> l.serves, made",
         r"serves |-> {}, made",
-        "MCLoadsNested", "SettlesWithTheChange",
+        "MCLoadsNestedAgain", "SettlesWithTheChange",
     ),
     SpecMutation(
         "E54", "The windows a dropped load hands on keep their writers", "LoadCycle.tla",
@@ -1318,8 +1325,8 @@ MUTATIONS: list[SpecMutation] = [
     ),
     SpecMutation(
         "E65", "The host-node is Pending until its body has decided, though a load of an earlier one lands", "OutputLoads.tla",
-        r"""\/ /\ n = 0 /\ InFlight /\ ~stopped""",
-        r"""\/ /\ FALSE /\ ~stopped""",
+        r'\/ n = 0 /\ h.by = "earlier"',
+        r"\/ FALSE",
         "MCLoadsOwnRuns", "HostAwaitsItsBody",
     ),
     SpecMutation(
@@ -1543,8 +1550,8 @@ MUTATIONS: list[SpecMutation] = [
     ),
     SpecMutation(
         "E107", "A landing that ends a failure leaves the node Pending where a later write is to come", "OutputLoads.tla",
-        r'IF waitsOn /\ x.phase # "ready" THEN "pending" ELSE "ready"',
-        'IF waitsOn THEN (IF x.phase = "failed" THEN "ready" ELSE x.phase) ELSE "ready"',
+        'IF x.held.waits.t # 0 THEN "pending"',
+        'IF x.held.waits.t # 0 THEN (IF x.phase = "failed" THEN "ready" ELSE x.phase)',
         "MCLoadsOwnRuns", "LatestStands",
     ),
     SpecMutation(
@@ -1552,6 +1559,18 @@ MUTATIONS: list[SpecMutation] = [
         r"OwesARun == host.input # parent.input \/ (~InFlight /\ FailedByItself)",
         r"OwesARun == host.input # parent.input \/ FailedByItself",
         "MCLoadsFailWithHost", "RecoversPrecisely",
+    ),
+    SpecMutation(
+        "E109", "A value of an earlier run's load ends no failure of the run after it", "OutputLoads.tla",
+        'ELSE IF waitsOn THEN x.phase ELSE "ready"',
+        r'ELSE IF waitsOn /\ x.phase # "failed" THEN x.phase ELSE "ready"',
+        "MCLoadsOwnRuns", "AtRest",
+    ),
+    SpecMutation(
+        "E110", "A run in flight goes on as the parents recover, and the node inherits their failure no more", "OutputLoads.tla",
+        "FailsNoMore == IF InFlight THEN Followed(0, [out EXCEPT ![0].inherits = FALSE]) ELSE out",
+        "FailsNoMore == out",
+        "MCLoadsParents", "InheritsWhileItFails",
     ),
 ]
 

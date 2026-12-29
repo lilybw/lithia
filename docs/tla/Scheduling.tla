@@ -427,8 +427,8 @@ SettleWaited(n, es, s, w) ==
 \* unchanged, starts a run or supersedes one. A failure through the parents ends no run: the one in flight goes on, and
 \* releases the failure's window with its own if it has yet to release. A node its parents no longer fail is forced to
 \* rerun if a parent changed since its last run started, that run failed, or the failure prevented one the stamps don't
-\* ask for, a reflow or a forced rerun (`prevented`); it otherwise shows what it does by itself. An unchanged entry that carries a
-\* change absorbed by a run started after it joins that run, or the handover it left; once the run has
+\* ask for, a reflow or a forced rerun (`prevented`). It otherwise shows what it does by itself, as it does until that rerun
+\* begins where a run is in flight. An unchanged entry that carries a change absorbed by a run started after it joins that run, or the handover it left; once the run has
 \* released, the entry settles with the node's version, so its children test the change. A whole node defers its run
 \* while another entry of it waits, up to the bound. A node whose creation is not delivered yet decides
 \* nothing: its seed decides its entries.
@@ -442,7 +442,7 @@ Decide(n, e, s, w) ==
     THEN LET sf == [s EXCEPT !.bp = TRUE, !.pv = @ \/ Outlasts(en), !.su = {}]
          IN IF Unreleased(sf) THEN Join(n, e, sf, w) ELSE Settle(n, e, sf, w)
     ELSE LET force == s.bp /\ (s.pv \/ (s.fd /\ ~s.run.on) \/ \E q \in Parents[n] : SeenVer(n, q) > ranAt[n])
-             s0 == IF s.bp /\ ~force THEN [s EXCEPT !.bp = FALSE] ELSE s
+             s0 == IF s.bp /\ (~force \/ s.run.on) THEN [s EXCEPT !.bp = FALSE] ELSE s
              en0 == [en EXCEPT !.fo = @ \/ force, !.co = @ /\ ~force]
              sx == [s0 EXCEPT !.ent[e] = en0]
          IN IF ~(en0.fo \/ en0.rf \/ en0.nw > ranAt[n])
@@ -1961,6 +1961,9 @@ FailuresEndNoRun == [][\A n \in Node \ ghost' : byPar'[n] /\ ~byPar[n] /\ run[n]
 \* A node its parents fail no longer reruns only for what its last run lacks: a change it reads since that run started, a
 \* run they prevented, or a failure of its own.
 RecoversPrecisely == [][\A n \in Derived : byPar[n] /\ ~byPar'[n] /\ ranAt'[n] # ranAt[n] => Justified(n)]_vars
+\* While a run is in flight it shows what it does by itself from then on, though it is to run again.
+RecoversWhileItRuns == [][\A n \in Derived \ ghost : byPar[n] /\ ~GivesWay(n) /\ run[n].on /\ ~run[n].restart /\ run'[n].restart =>
+                          ~byPar'[n]]_vars
 \* And it isn't left with that failure: a panic of its own beneath theirs is run again as they recover.
 OwnFailureRetried == [][\A n \in Derived \ ghost' : byPar[n] /\ ~byPar'[n] /\ failed[n] /\ ~run[n].on => ~failed'[n]]_vars
 
