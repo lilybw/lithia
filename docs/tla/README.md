@@ -1389,7 +1389,7 @@ runtime's shutdown, which fails what it drops as a panic does. No property looks
 | `MCLoadsEmit` | A body of two polls that emits a value or a load up to twice, under a change of a parent. | 374 344 |
 | `MCLoadsNested` | Loads whose own code emits a value or hands over another load, and may panic after it, under a change of a parent. | 625 925 |
 | `MCLoadsNestedAgain` | The same under two changes, without readers and panics: the windows alone. | 871 630 |
-| `MCLoadsSuspend` | A body that may suspend before or after it emits a load, under two changes of a parent. | 963 141 |
+| `MCLoadsSuspend` | A body that may suspend before or after it emits a load, under two changes of a parent. | 963 247 |
 | `MCLoadsOwn` | A source node's own load, which may panic as its body may, beside an output that fails with the host-node. | 257 545 |
 | `MCLoadsOwnRuns` | A derived node whose runs give its own value or a load of it, or panic, under two changes of a parent. | 117 184 |
 | `MCLoadsOwnFails` | The loads that two runs hand over for the node's own value, which may fail, with an output that fails with it. | 122 008 |
