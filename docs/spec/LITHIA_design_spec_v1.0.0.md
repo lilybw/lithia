@@ -15,8 +15,8 @@ lithia is a thread-safe, fine-grained reactive engine for Rust on tokio. It brin
 
 - One primitive for signals, memos and effects.
 - Parallel by default: node bodies run on tokio's multi-threaded runtime.
-- Explicit dependencies, listed as closure parameters.
-- Cycles are allowed, and every cycle lithia can attribute terminates.
+- All reactivity is explicit: a dependency is named, listed as a closure parameter.
+- Cycles are allowed, and every cycle lithia can attribute terminates. Consistency is an eventuality and the graph may never settle.
 - Async only: every node is a stream of values, and a synchronous body is one that resolves at once. A pending node never blocks the graph, and values are eventually consistent.
 - Lifetime without declarations: reference counting, plus run generations and support, so a node with a body lives while something outside lithia can still make it run; no owner hierarchy (10).
 - Effortless captures: bodies use outer values without manual clones.
@@ -30,7 +30,7 @@ lithia is a thread-safe, fine-grained reactive engine for Rust on tokio. It brin
 - **Loud Failures:** a mistake surfaces as a compile error, a panic or a warning, never as silent misbehaviour, wherever lithia can detect the mistake. What it cannot detect is listed below and documented where it occurs.
 - **Familiar Surface:** recognisable to Solid users, and idiomatic in Rust through ownership, RAII and traits.
 - **Explicit First, Shorthand Second:** every behaviour has an explicit, mildly verbose form, and a shorthand that reads like ordinary Rust may stand in for the common case, meaning exactly the explicit form: a value a body returns is `emit { node: value }` as its last act (3.6).
-- **Effectively Monochrome:** the public API is indifferent towards whether a provided node body is sync or async (monochrome as in function colouring, where sync and async are a function's two colours): a body that awaits, or returns a future, is async without being marked (3.1).
+- **Effectively Monochrome:** the public API is indifferent towards whether a provided node body is sync or async (monochrome as in function colouring, where sync and async are a function's two colours): a body that awaits is async without being marked, and a future a body gives is awaited by the node it is given to (3.1).
 
 lithia is the general-purpose core of a family of engines: what only a restricted domain could make stricter, such as borrowing scopes, belongs in a variant built on it, and the core states it as a rule rather than an exception.
 
@@ -47,7 +47,8 @@ What Loud Failures cannot see, since no check can tell these mistakes from inten
 
 - Devtools and hot reload.
 - Merging functionally equivalent nodes.
-- Stores, projections, transitions and lazy memos.
+- Stores: lithia has none. The store form, `node!(x: 2, y: 3)`, is a convenient way to declare nodes (3.7).
+- Projections, transitions and lazy memos.
 - Nodes whose values are not `Send + Sync`.
 - Writable derived nodes, such as Solid's writable memos (16).
 
@@ -61,7 +62,7 @@ What Loud Failures cannot see, since no check can tell these mistakes from inten
 | Owner tree disposes children | Reference counting and support, no hierarchy; a body's children are rebuilt on every run unless keyed, and `.scoped()` or `dispose` stops a node early |
 | `mapArray` keeps rows by identity | `key` on any `node!` in a body reclaims that node by key, site and parents; a keyed collection is on the roadmap (16) |
 | Reading a pending value suspends the computation | Children run optimistically on the prior value |
-| Promises cannot be cancelled | Superseded async runs are aborted |
+| Promises cannot be cancelled | Asynchronous work may go on until it is superseded, or until the time limit for culling its node is exceeded |
 
 Solid 2.0 behaviour as described in RFC 01: reactivity, batching and effects.
 
@@ -172,8 +173,8 @@ let page = node!(|id| (status) { emit { node: load(*id.get()), status: 200 } });
 1. **An emit is a write.** `emit { x: a, y: b }` writes `x`, then `y`. `node` is the node's own value, any other name an output. A body emits any number of times, or never (3.6).
 2. **What can be awaited is handed over.** Emit a future, and the node it is for awaits it: that node is `Pending` until the value arrives, and the body goes on. Write `.await`, and the body waits instead. A value in parentheses is kept as it is (3.1).
 3. **The latest write stands.** It drops what the node was still awaiting, and touches no other node. One write reaches further: written from outside, a source node's own value also stops the block that feeds it.
-4. **What happens to a node is its own.** It has its own state, error, options and lifetime. A body that waits or panics does so for the node it belongs to. Its failure reaches an output only where that output's `resilience` lets it (3.7).
-5. **A dependency is named.** It stands between the bars, `|price, count|`. Nothing follows a node only because it reads it.
+4. **What happens to a node is its own.** It has its own state, error, options and lifetime. A body that waits or panics does so for the node it belongs to. Its failure reaches an output or a field only where that one's own `resilience` lets it (3.7).
+5. **All reactivity is explicit.** A dependency is named, between the bars, `|price, count|`. Nothing follows a node only because it reads it.
 6. **A handle stands for a node.** `total.get()` reads it and `price.set(5)` writes it. With outputs or fields, each is a field of what `node!` returns, `page.status`, and the node itself is `page.node`.
 
 A shorthand means exactly what it stands for:
@@ -1524,7 +1525,7 @@ Only nodes that already wrote on the chain are skipped. A pure node inside a loo
 
 Scheduling ties are broken in `NodeId` order, which is topological; between nodes that neither depend on nor created one another, that order is unspecified (5.1). Whether a write joins, restarts or reruns a subscriber depends on timing. Concurrent runs may also observe each other's writes, from the moment they are made (8). Which writer of a cycle is cut may depend on timing, but every cut writer reruns on the settled values (7.4), so a cycle's final values do not. Outside lithia tasks, how far a top-level node's first run gets before support frees an unreachable node depends on timing; the first-run warning reports one that had not got under way (10.1, 12). All of this is accepted.
 
-Consistency is an eventuality and the graph may never settle. A graph may loop for as long as the program likes, but a loop is explicit: it comes from dependencies the body names, as nothing follows a node only because it reads it (3).
+Consistency is an eventuality and the graph may never settle. A graph may loop for as long as the program likes, but a loop is explicit: it comes from dependencies the body names, as all reactivity is explicit (3).
 
 ### 7.6 Outputs and sub-nodes
 

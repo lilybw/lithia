@@ -211,7 +211,7 @@ Other design decisions:
 3. Async first: every node body is an async iterable, which may produce any number of values at any time.
 4. Immediate visibility: a write to a node from within a node body is visible at once to the writing body itself. Other engines make the change visible only once the propagation window concludes.
 5. New nodes everywhere: a node body may create any number of new nodes at any time. It could even emit generated nodes to subtles, or to siblings keyed on itself.
-6. Effectively monochrome: the public API is indifferent towards whether a provided node body is sync or async. A body that awaits, or returns a future, is async without being marked.
+6. Effectively monochrome: the public API is indifferent towards whether a provided node body is sync or async. A body that awaits is async without being marked, and a future a body gives is awaited by the node it is given to.
 
 
 ## What it does
