@@ -1017,7 +1017,7 @@ MUTATIONS: list[SpecMutation] = [
     ),
     SpecMutation(
         "L70", "A node below a scoped one blocks what reads it only once it is let go of", "Lifetimes.tla",
-        "ELSE IF OneMore\n         THEN \\* A parent", "ELSE IF FALSE\n         THEN \\* A parent",
+        r"ELSE IF OneMore THEN {n \in Node : an[n] = 0", r"ELSE IF FALSE THEN {n \in Node : an[n] = 0",
         "MCLastPrice", "LetGoSound",
     ),
     SpecMutation(
@@ -1125,7 +1125,7 @@ MUTATIONS: list[SpecMutation] = [
     ),
     SpecMutation(
         "L90", "A handle does not lift the last emission of a node that can't change", "Lifetimes.tla",
-        r"IF kept \/ (n \in oneMore \cap supd' /\ CannotChange(n)) THEN", "IF kept THEN",
+        r"IF kept \/ (n \in oneMore \cap supd' /\ (CannotChange(n) \/ mark[n] # None)) THEN", "IF kept THEN",
         "MCLastHeldConstant", "DueOnceNothingChangesIt",
     ),
     SpecMutation(
@@ -1172,20 +1172,9 @@ MUTATIONS: list[SpecMutation] = [
         "MCLastScoped", "DueOnceNothingChangesIt",
     ),
     SpecMutation(
-        "L99", "A scoped node that is gone does not block a reader another parent has a value for", "Lifetimes.tla",
-        "PP(n) \\cap StillBlocking(an) # {}\n                               /\\ n \\in blocking \\cup oneMore \\/ ~\\E p \\in PP(n) : p \\in G \\/ GivesIn(p, n, ar)}",
-        "PP(n) \\cap StillBlocking(an) # {}}",
-        "MCLastScopedDiamond", "NothingComesOnceBlocked",
-    ),
-    SpecMutation(
-        "L100", "It does not block one whose parent waits for a last value itself", "Lifetimes.tla",
-        r"~\E p \in PP(n) : p \in G \/ GivesIn(p, n, ar)}", r"~\E p \in PP(n) : GivesIn(p, n, ar)}",
-        "MCLastScopedArms", "NothingComesOnceBlocked",
-    ),
-    SpecMutation(
         "L101", "A scoped node a handle came back to blocks nothing, though its rise is not carried out yet", "Lifetimes.tla",
         r"StillBlocking(an) == {b \in blocking : b \in closed \/ an[b] = 0}", "StillBlocking(an) == blocking",
-        "MCLastScopedArms", "LetGoSound",
+        "MCLastPriceLoop", "LetGoSound",
     ),
     SpecMutation(
         "L102", "A trial whose walk lost an edge walks again", "Lifetimes.tla",
@@ -1222,7 +1211,7 @@ MUTATIONS: list[SpecMutation] = [
     ),
     SpecMutation(
         "L108", "The last value of a parent that can't change gives a reader at rest its last emission", "Lifetimes.tla",
-        r"/\ oneMore' = oneMore \cup NewlyConstant \cup (IF last", r"/\ oneMore' = oneMore \cup (IF last",
+        "oneMore' = oneMore \\cup NewlyConstant\n       ELSE UNCHANGED ovars", "oneMore' = oneMore\n       ELSE UNCHANGED ovars",
         "MCLastScoped", "DueOnceNothingChangesIt",
     ),
     SpecMutation(
@@ -1239,6 +1228,11 @@ MUTATIONS: list[SpecMutation] = [
         "L112", "A node of a loop whose one more emission was lifted is tried again", "Lifetimes.tla",
         r"TriedAgain(n) == IF Lifted(n) /\ IsCand(n, anchors, supd) THEN {n} ELSE {}", "TriedAgain(n) == {}",
         "MCLastPriceLoop", "NotDueWhileFed",
+    ),
+    SpecMutation(
+        "L113", "A node a trial has claimed is lifted by that trial, once it has marked the rest", "Lifetimes.tla",
+        r" \/ SyncDown(x[1]) \/ Lifted(x[1]))", r" \/ SyncDown(x[1]))", "MCLastPriceLoop", "NotDueWhileFed",
+        more=((r"/\ (CannotChange(n) \/ mark[n] # None)) THEN", r"/\ CannotChange(n)) THEN"),),
     ),
     # AsyncBlock: what replaces, starts and stops one block (spec 7.3 items 4 and 5, 7.4, 8).
     SpecMutation(

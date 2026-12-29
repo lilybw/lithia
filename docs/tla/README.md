@@ -1244,6 +1244,9 @@ work in the second only, the first is let go of at once. For that
   the node is a candidate again, and the next trial gives it one more emission anew (L112). A node of a loop may emit once
   more than it had to for each time a count of the loop changes, and no change is asked whether a handle is behind it.
   `MCLastForeverMaker` says that the loop still goes when its bodies go on for ever meanwhile;
+- a node a trial has claimed is settled by that trial alone, once it has marked all it will mark, the lifting too (L113).
+  Lifted before that, it hides from a rise what the trial marks after it: the rise finds the node in line and stops
+  there, and the rest of a loop that a handle reaches again has a last emission for good;
 - a flag need not stop a trial that gives nodes one more emission: the rise that left it waits for the trial anyway.
 
 Some nodes are asked to go, and have no last emission: what a creator's next run replaced, and a scoped node with a body
@@ -1255,11 +1258,10 @@ scoped node may not block what reads it as its last handle goes:
   by step. Blocking the whole chain at once would let go of a node at rest before the last emission above it arrives;
 - a value already written to a scoped source, or emitted by a scoped node, is given to each reader before that is blocked:
   whoever delivers it holds the scoped node until the readers are told, so that nothing waits;
-- a reader is not blocked yet while another of its parents has something for it: one more emission, or a value on its way.
-  Nor is it while a parent that goes too, scoped or below a scoped node and without a handle, is still supported, as that
-  one has a last emission to give or waits for one itself. A diamond below a scoped source sees the last change on both
-  sides then. A parent that lives counts only for a value on its way to the reader itself: what it gives later, or has
-  not passed on yet, is not waited for;
+- a reader that is running as it is blocked is culled after its next emission, and does not wait for what another of its
+  parents may have for it, whether that one lives or goes too. A value that comes to it before that is taken, as ever. So
+  the last change of a scoped source may miss a side: of a diamond below `price`, the slower side can end after the node
+  that reads both, and `price`'s last value shows in one of the two only (`GoesBefore`, left out of `LastChangeSeen`);
 - a scoped node that has a handle again blocks nothing, though the rise that handle brought is not carried out yet;
 - a node that ends below a scoped one, or is one, blocks what reads it for good, or a parent that lives would keep that;
 - a node let go of below a scoped one declines what a parent that lives gives it, and such a parent does not lift its last
@@ -1304,16 +1306,21 @@ seconds begins as the last run starts, or a run that waits for a worker would be
 A change that comes while a run is due overtakes nothing: that run reads it. No count shows this, as the same
 states are reached by other ways.
 
-Left out: a node that is both scoped and disposed of, scoped nodes that make others or are keyed, sub-nodes, a load that
-hangs until the limit stops it, and an async source that holds itself until its block ends, which is to the models a
-handle that drops then.
+Each node has ten seconds of its own, one made in its maker's last run too: they begin as that node is let go of. A body
+that makes itself anew each time therefore never ends, and may. The models make each node once, so that none of them
+shows it.
+
+Left out: a node that is both scoped and disposed of, scoped nodes that make others or are keyed, a load that hangs until
+the limit stops it, and an async source that holds itself until its block ends, which is to the models a handle that
+drops then. Sub-nodes are left out as well: one has potential as long as the body that writes it runs, and goes as that
+ends, with no last emission to wait for.
 
 | Property | Says |
 | --- | --- |
 | `AtMostOneMoreEmission` | A node nothing reaches any more emits once more at most. |
 | `OneEnds` | The emission or the limit ends a node, never both, and nothing of it comes after. |
 | `LastChangeSeen` | A node that ends on an emission has emitted the last change it took, and none is on its way to it; a change on its way is taken, unless the limit struck or the child was asked to go or disposed of. A value written to a source is delivered, disposed of or not. In a loop, not the change that comes round from the node itself; below a scoped node, not what a parent that lives gives after the last emission. |
-| `NothingComesOnceBlocked` | A node below a scoped one is let go of, or has its one more emission, only once no parent has anything left for it: no value on its way, no last emission, and none that goes too still waits for one. |
+| `NothingComesOnceBlocked` | A scoped node that is gone, or a node below it, blocks what reads it only once its own last value has reached that. |
 | `DueOnceNothingChangesIt` | At rest, a node at work that nothing can change any more has one more emission, whatever holds it. |
 | `NotDueWhileFed` | At rest, no handle reaches a node with one more emission that something can still change. |
 | `WorkIsHeld`, `WorkIsNotCutShort` | A node at work is alive and supported, and stays so until its run ends or it ends itself; so does a replaced one that a reader or a capture holds. |
@@ -1335,8 +1342,6 @@ handle that drops then.
 | `MCLastChain` | A source, a node on it and a node on that, held at both ends: handles drop while any of them is at work, and a run is overtaken. | 12 150 |
 | `MCLastChainLonger` | The same with steps enough for a last emission, a handle again, a change and the handle's drop, before the emission is delivered. | 220 471 |
 | `MCLastDiamond` | A source, two nodes on it and a node on both: one side's last value arrives while the other still runs. | 147 995 |
-| `MCLastScopedDiamond` | The same with the source scoped and held alone: one side may end before the other's last value reaches the node below. | 648 439 |
-| `MCLastScopedArms` | A scoped source, a node on it, a node on that, and one on the source and the last of these: the source's last value comes round the longer way. | 2 448 079 |
 | `MCLastTriangle` | A source, a node on it and a node on both: the last one's run clones the source again after it was let go of, and writes it. | 153 522 |
 | `MCLastMaker` | A maker and two nodes it makes, one reading the other, the other a source outside: the maker ends, or runs again. | 47 917 |
 | `MCLastMakerLoop` | A source, a maker on it and a node it made that reads and writes the source: the maker lies on a loop of its own as it ends or runs again. | 2 652 984 |
@@ -1421,9 +1426,7 @@ handle that drops then.
 | Disposing of a node reruns nothing that reads it | `DisposalRerunsNobody` | `MCLastDisposed` | 3, 2 s |
 | What a run held over is looked at as it ends, though its creator was let go of | `ReplacedIsLetGo` | `MCLastKeyedMade` | 17 282, 75 s |
 | The children of a node whose run is cancelled are looked at again | `DueOnceNothingChangesIt` | `MCLastScoped` | 28 246, 3 min |
-| A scoped node that is gone does not block a reader another parent has a value for | `NothingComesOnceBlocked` | `MCLastScopedDiamond` | 280, 6 s |
-| It does not block one whose parent waits for a last value itself | `NothingComesOnceBlocked` | `MCLastScopedArms` | 139, 5 s |
-| A scoped node a handle came back to blocks nothing, though its rise is not carried out yet | `LetGoSound` | `MCLastScopedArms` | 60 887, 6 min |
+| A scoped node a handle came back to blocks nothing, though its rise is not carried out yet | `LetGoSound` | `MCLastPriceLoop` | not counted yet |
 | A trial whose walk lost an edge walks again | `Progress` | `MCLastMakerLoop` | 694 454, 17 min |
 | A replaced node a reader holds runs | `DeclineOnlyWhereAsked` | `MCLastRunReplaced` | 9 867, 63 s |
 | The hold for a disposed parent's last value does not have a replaced node run | `CancelledStartsNoRun` | `MCLastReplacedDisposed` | 4 386, 22 s |
@@ -1433,6 +1436,7 @@ handle that drops then.
 | The last value of a parent that can't change gives a reader at rest its last emission | `DueOnceNothingChangesIt` | `MCLastScoped` | 37 411, 4 min |
 | A rise waits for the trial that has claimed a node it is to bring in line | `EndsUnreached` | `MCLastMakerLoop` | 2 646 765, 74 min |
 | A node of a loop whose one more emission was lifted is tried again | `NotDueWhileFed` | `MCLastPriceLoop` | 130 568, 169 s |
+| A node a trial has claimed is lifted by that trial, once it has marked the rest | `NotDueWhileFed` | `MCLastPriceLoop` | 153 002, 3 min |
 | What support held for a last emission goes once the node is replaced, though a rise came first | `ReplacedIsLetGo` | `MCLastKeyedMade` | 49 317, 4 min |
 
 Two more fail nothing, and stay as rows no model catches. An increment of a node with one more emission need not settle it
