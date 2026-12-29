@@ -1769,10 +1769,18 @@ CountsMatch ==
 \* With Counted: once lithia has nothing left to do, some mark left can be lifted, so none is stuck and
 \* a behaviour, which ends where no step of lithia's is enabled, ends with none.
 MarksLift == Quiescent => inflt = {} \/ \E m \in inflt : Settled(m)
+\* A node the anchor of a rise not done unblocks: that rise settles it before its handle is the caller's, and until then the
+\* node counts as blocked. A rise of a node above it that returns before has nothing to wait for.
+Unblocked(c) == \E t \in Thread :
+    /\ rising[t] # None \/ lend = t
+    \* Left to the trial that has claimed c, it is what the rise flags there, and waits for.
+    /\ <<c, 0>> \in xing[t] \/ (mark[c] # None /\ PP(c) \cap rs[t] # {} /\ <<c, 0>> \in tr[mark[c]].owed)
 \* With Counted: a supported node that counts one whose state is behind its count shows it, by its mark or by a trial's
-\* claim: a rise walks on below it only then. Not so one still being created, whose thread's own rise is to come.
-BehindIsShown == Counted => \A n \in supd \cap live : (\E c \in OutE(n) \ scoped : Lagging(c)) =>
-                                InFlight(n) \/ \E t \in Thread : creating[t].node = n
+\* claim: a rise walks on below it only then. Not so one still being created, whose thread's own rise is to come, nor one
+\* on its last emission: a rise that reaches that one finds it behind, and marks it as it settles it.
+BehindIsShown ==
+    Counted => \A n \in (supd \cap live) \ {m \in oneMore : ~CannotChange(m)} :
+        (\E c \in OutE(n) \ scoped : Lagging(c) /\ ~Unblocked(c)) => InFlight(n) \/ \E t \in Thread : creating[t].node = n
 \* With Counted: once lithia has nothing left to do, the supported nodes are those an anchor reaches.
 SupportExact == Quiescent => LET TS == TrueSup IN \A n \in live \ ghost : n \in supd <=> n \in TS
 

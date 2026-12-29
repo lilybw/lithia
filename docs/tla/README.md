@@ -992,7 +992,7 @@ tests cover those.
 | `CountsMatch` | With `Counted`: once lithia has nothing left to do, every count is its anchor plus its in-edges from supported nodes, and every node's state follows its count. |
 | `SupportExact` | With `Counted`: once lithia has nothing left to do, the supported nodes are exactly those an anchor reaches. |
 | `MarksLift` | With `Counted`: once lithia has nothing left to do, some mark of a cascade in flight can be lifted, so none is stuck and every behaviour ends with none. Not of a loop: see below the table of the counted rules. |
-| `BehindIsShown` | With `Counted`: a supported node that counts one whose state is behind its count shows it, by its mark or by a trial's claim, unless it is still being created. A rise walks on below a node only then, so without it a rise returns a handle on a node about to be let go of. Unlike the others it holds between any two steps, so it fails where the fault begins. |
+| `BehindIsShown` | With `Counted`: a supported node that counts one whose state is behind its count shows it, by its mark or by a trial's claim, unless it is still being created, is on its last emission itself, or counts a node a rise under way has just unblocked. A rise walks on below a node only then, so without it a rise returns a handle on a node about to be let go of. Unlike the others it holds between any two steps, so it fails where the fault begins. |
 | `LastRefSound` | A node support's self-reference would hold loses its last strong reference only when no anchor reaches it. |
 | `LetGoStartsNoRun` | With `Runs`, without `OneMore`: a node that support or its creator let go of, and that no anchor, capture or child reaches, starts no run. |
 | `DeclineSound` | With `Runs`, without `OneMore`: a run is declined only where no anchor reaches the node. |
@@ -1166,6 +1166,15 @@ whether they do let go, and take that back before anything below has lost a coun
 | A trial shows a node let go of before it reads the flag that decides | `LetGoSound` | `MCRiseAboveTrial` | 764, 14 s |
 
 Without `BehindIsShown` among the invariants the fall's rule fails `LetGoSound` in the same model, in 6 048 states.
+A trial also takes a member's lock to mark it, so that no lift that read before takes the mark (L119): no model here
+fails without that.
+
+Three kinds of node count one behind and need no mark, as nobody can get past them unnoticed. One still being created
+has no other holder. One on its last emission is found behind itself by a rise that reaches it, which marks it as it
+settles it. And a rise that brings a scoped node back unblocks nodes below it at once, before it comes to them: that rise
+holds them and settles each before its handle is the caller's, and a rise of the same scoped node waits for it. Until
+then such a node counts as blocked, so a rise of another node above it that returns earlier has nothing to wait for.
+
 The marks of a loop may wait for each other for good, each node finding the next one's, so `MCTrialRise`,
 `MCTrialTrial` and `MCTrialWriter` leave out `MarksLift`. A mark that stays costs longer walks and lets go of nothing.
 

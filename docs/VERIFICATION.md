@@ -46,9 +46,9 @@ each still fails its own model.
 - Termination and merged steps: each model checks termination without fairness, and `Scheduling.tla` takes three
   bookkeeping steps inside the step before them; both are described in `docs/tla/README.md` (Termination without
   fairness, Merged steps).
-- Mutations: 218 rules (S1–S100 but S9 and S56, L1–L120 but L24, L25, L45, L99, L100, L109 and L119, A1–A7), each failing its own model by a named
-  property but six, kept as rows no model catches: S77 and S81, two stabilizations (README, Findings), L27, L46 and
-  L95, which other rules make redundant, and L33, which needs a larger model. 124 of the 154 models have at least one. The quick
+- Mutations: 219 rules (S1–S100 but S9 and S56, L1–L120 but L24, L25, L45, L99, L100 and L109, A1–A7), each failing its own
+  model by a named property but seven, kept as rows no model catches: S77 and S81, two stabilizations (README, Findings),
+  L27, L46 and L95, which other rules make redundant, and L33 and L119, which need a larger model. 124 of the 154 models have at least one. The quick
   tier caught 70 of the first 78, as `docs/tla/README.md` records; `tla_mutations.py --tier quick` counts it anew.
 - Not modelled: no model has a node's parents fail it while a cut rerun of it is seeded, so that what the rerun
   was to leave alone is then left to no run (`Decide` and `T_Start` empty it in `Scheduling.tla`) is checked

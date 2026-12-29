@@ -1269,6 +1269,13 @@ MUTATIONS: list[SpecMutation] = [
                      r"               /\ supd' = supd \ {n}"))),
     ),
     SpecMutation(
+        "L119", "A trial marks a node under its lock, so that no lift of what it read before takes the mark", "Lifetimes.tla",
+        r"m \in tr[t].claims /\ Unlocked(m)", r"m \in tr[t].claims",
+        "MCTrialPassedBy", "-", caught=False,
+        reason="It needs the mark of a node its trial let nothing of go from yet, set before the trial, lifted while the "
+        "trial claims, is flagged and marks: no small model comes to it. The engine takes the lock all the same.",
+    ),
+    SpecMutation(
         "L120", "A trial shows a node let go of before it reads the flag that decides", "Lifetimes.tla",
         lines(r"    /\ supd' = supd \ {n}", r"    /\ locked' = IF n \in supd"),
         lines(r"    /\ supd' = supd", r"    /\ locked' = IF n \in supd"),
