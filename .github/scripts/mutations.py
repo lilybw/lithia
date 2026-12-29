@@ -3534,6 +3534,13 @@ MUTATIONS: list[Mutation] = [
         "        if false && !typed && !body.names.contains(&name) {\n",
         "macro", "errors_of_outputs_carry_the_specs_messages",
     ),
+    Mutation(
+        "N136", "Two expressions made of the same taken for one load, so the second never starts (spec §4.7)",
+        "crates/macro/src/node/load_inputs.rs",
+        "        self.expressions += 1;\n",
+        "        self.expressions += 0;\n",
+        "edge", "a_load_of_another_expression_starts_though_it_is_made_of_the_same",
+    ),
 ]
 
 # A test function: its attribute, any others after it, and its name.

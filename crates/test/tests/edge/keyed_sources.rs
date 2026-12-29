@@ -321,6 +321,7 @@ async fn what_a_block_does_beside_an_emit_starts_no_load_again() {
 }
 
 /// A load that goes through the block's own locals starts again exactly when it does with their expressions written out.
+#[allow(clippy::needless_late_init, reason = "a local assigned after its `let` is one of the cases")]
 #[lithia::test]
 async fn a_local_counts_as_what_it_was_made_from() {
     let (x, y): (SourceHandle<u32>, SourceHandle<u32>) = read();
@@ -493,17 +494,17 @@ async fn a_key_asks_nothing_of_the_blocks_own_locals() {
         let formatted = node!(
             (c: u32) {
                 let name: String = rows[1].1.clone();
-                emit { c: length(format!("{name}")) };
+                emit { c: length(format!("{name:>2}")) };
                 drop(name);
             },
             { key: 0u8 }
         );
         let own_type = node!((c: u32) { let held = NoClone(4); emit { c: itself(held.0) }; }, { key: 0u8 });
-        let moved = node!((c: u32) { let all: Vec<u32> = vec![4]; emit { c: { let all = all; itself(all[0]) } }; }, { key: 0u8 });
+        let moved = node!((c: u32) { let all: Vec<u32> = vec![4]; emit { c: { let owned = all; itself(owned[0]) } }; }, { key: 0u8 });
         let looped = node!(
             (c: u32) {
-                let mut left = 1u32..4;
-                while let Some(id) = left.next() {
+                let mut left: Vec<u32> = vec![3, 2, 1];
+                while let Some(id) = left.pop() {
                     emit { c: itself(id) };
                 }
             },
@@ -562,6 +563,44 @@ async fn emits_in_a_loop_and_in_a_branch_are_compared_by_the_last_of_their_outpu
     x.set(2);
     lithia::flush().await;
     assert_eq!(held_by(&made).await, [20, 99]);
+}
+
+/// Two expressions give two loads, though both are made of the same.
+#[lithia::test]
+async fn a_load_of_another_expression_starts_though_it_is_made_of_the_same() {
+    let (x, y): (SourceHandle<u32>, SourceHandle<u32>) = read();
+    let loads: Arc<AtomicU32> = Arc::new(AtomicU32::new(0));
+    let maker: DerivedHandle<Vec<SourceHandle<u32>>> = node!(|x, y| {
+        let (first, _): (bool, u32) = (*x.get() == 1, *y.get());
+        let emitted = node!(
+            (out) {
+                if first {
+                    emit { out: load(loads.clone(), 7) };
+                } else {
+                    emit { out: load(loads.clone(), 8) };
+                }
+            },
+            { key: 0u8 }
+        );
+        let returned = node!(
+            (_beside: u32 { init: 0 }) {
+                if first {
+                    return load(loads.clone(), 5);
+                }
+                load(loads.clone(), 6)
+            },
+            { key: 1u8 }
+        );
+        vec![emitted.out.clone(), returned.node.handle().clone()]
+    });
+    lithia::flush().await;
+    assert_eq!(held_by(&made_by(&maker)).await, [70, 50]);
+    x.set(2);
+    lithia::flush().await;
+    assert_eq!((held_by(&made_by(&maker)).await, loads.load(Ordering::SeqCst)), (vec![80, 60], 4));
+    y.set(3);
+    lithia::flush().await;
+    assert_eq!(loads.load(Ordering::SeqCst), 4);
 }
 
 /// The node's own load goes on while an output's starts again, and lands.

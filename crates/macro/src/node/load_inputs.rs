@@ -60,6 +60,8 @@ pub(super) struct LoadInputs {
     in_move_closure: bool,
     /// What is compared as it is before the block runs.
     bound_first: Vec<Stmt>,
+    /// How many expressions that give loads were met: two are two loads, whatever they are made of.
+    expressions: u32,
 }
 
 impl LoadInputs {
@@ -82,7 +84,7 @@ impl LoadInputs {
             statements.push(PartsOfStatement { parts: first..parts.len(), is_an_emit: emit.is_some() });
         }
         let within: PartsOfStatement = PartsOfStatement { parts: 0..0, is_an_emit: false };
-        LoadInputs { whole, parts, statements, within, in_move_closure: false, bound_first: Vec::new() }
+        LoadInputs { whole, parts, statements, within, in_move_closure: false, bound_first: Vec::new(), expressions: 0 }
     }
 
     /// What follows stands in the block's outermost statement `statement`.
@@ -111,8 +113,10 @@ impl LoadInputs {
     pub(super) fn made_of(&mut self, written: &Expr, part: Option<usize>) -> TokenStream {
         let load: PartOfBlock = PartOfBlock::read(|captures: &mut CaptureAnalyzer| captures.expr(written));
         let used: &CaptureAnalyzer = &load.captures;
+        let expression: u32 = self.expressions;
+        self.expressions += 1;
         if !load.used().any(|name: String| self.whole.captures.bound.contains(&name)) {
-            return inputs_of(&used.found, used.uses_self, &used.evaluated());
+            return inputs_of(expression, &used.found, used.uses_self, &used.evaluated());
         }
         let made_from: Vec<&PartOfBlock> = self.leading_to(&load, part.unwrap_or(self.within.parts.end - 1));
         let is_reached = |name: &&Ident| made_from.iter().any(|part: &&PartOfBlock| part.uses(&name.to_string()));
@@ -125,7 +129,7 @@ impl LoadInputs {
         if self.in_move_closure || outside.iter().any(perhaps_local) {
             return quote!(#lithia::__private::CapturedComparisonInputs::equal_to_none());
         }
-        let inputs: TokenStream = inputs_of(&outside, uses_self, &evaluated);
+        let inputs: TokenStream = inputs_of(expression, &outside, uses_self, &evaluated);
         let bound: Ident = format_ident!("__lithia_made_of_{}", self.bound_first.len());
         self.bound_first.push(syn::parse_quote!(let #bound = #inputs;));
         quote!(::core::clone::Clone::clone(&#bound))

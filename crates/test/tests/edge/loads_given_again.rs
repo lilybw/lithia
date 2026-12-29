@@ -52,7 +52,7 @@ macro_rules! left_by {
             let $read: u32 = *source.get();
             let $gate: Arc<Semaphore> = gate.clone();
             let store = node!((b: u32 { init: 0 }, c: u32 { init: 0 }, d: u32 { init: 0 }) $block, { key: 1u8 });
-            keep(&kept, (store.c.clone(), store.d.clone(), store.node.id()));
+            keep(kept, (store.c.clone(), store.d.clone(), store.node.id()));
         });
         let (c, d, id): OutputsMade = made_after(&made, 1).await;
         source.set(2);
@@ -104,7 +104,7 @@ async fn the_code_of_a_load_given_again_emits_elsewhere_from_a_node_without_a_va
             },
             { key: 1u8 }
         );
-        keep(&kept, (store.c.clone(), store.d.clone(), store.node.id()));
+        keep(kept, (store.c.clone(), store.d.clone(), store.node.id()));
         read
     });
     let (c, d, id): OutputsMade = made_after(&made, 1).await;
@@ -214,7 +214,7 @@ async fn a_load_handed_over_by_the_code_of_one_given_again_emits_elsewhere() {
             },
             { key: 1u8 }
         );
-        keep(&kept, (store.d.clone(), store.e.clone()));
+        keep(kept, (store.d.clone(), store.e.clone()));
     });
     let (d, e): (SourceHandle<u32>, SourceHandle<u32>) = made_after(&made, 1).await;
     source.set(2);
@@ -234,7 +234,7 @@ macro_rules! after_a_write_from_outside {
         let _maker = node!(|source| {
             let $read: u32 = *source.get();
             let store = $made;
-            keep(&kept, (store.node.handle().clone(), store.b.clone()));
+            keep(kept, (store.node.handle().clone(), store.b.clone()));
             $read
         });
         let nodes: (SourceHandle<u32>, SourceHandle<u32>) = made_after(&made, 1).await;
@@ -386,7 +386,7 @@ async fn a_load_from_outside_beside_the_comparison_of_loads_stays() {
             },
             { key: 1u8, init: 0u32 }
         );
-        keep(&kept, store.node.handle().clone());
+        keep(kept, store.node.handle().clone());
     });
     let own: SourceHandle<u32> = made_after(&made, 1).await;
     waits.set(()).unwrap();
@@ -434,7 +434,7 @@ async fn an_output_disposed_of_beside_its_hosts_refresh_is_waited_for_by_nothing
                     }
                 };
                 let store = $made;
-                keep(&kept, (store.b.clone(), store.c.clone()));
+                keep(kept, (store.b.clone(), store.c.clone()));
             });
             let (b, c): (SourceHandle<u32>, SourceHandle<u32>) = made_after(&made, 1).await;
             lithia_test::until(|| *b.state().get() == State::Ready && *c.state().get() == State::Ready).await;

@@ -113,9 +113,24 @@ fn detector_binding(probe: &Ident, value: TokenStream, evaluated: bool) -> Token
 /// Binds a change detector for every capture of a keyed node, `self` included, into `__lithia_probes`; `evaluated` are
 /// those its maker's own code uses, where the node has no body (spec §4.7).
 pub(super) fn detectors(names: &[Ident], uses_self: bool, evaluated: &HashSet<String>) -> TokenStream {
+    detectors_beside(None, names, uses_self, evaluated)
+}
+
+/// `detectors`, after one for `first`, which counts by its value.
+fn detectors_beside(
+    first: Option<TokenStream>,
+    names: &[Ident],
+    uses_self: bool,
+    evaluated: &HashSet<String>,
+) -> TokenStream {
     let lithia: TokenStream = crate::krate::lithia();
     let mut bindings: Vec<TokenStream> = Vec::new();
     let mut refs: Vec<Ident> = Vec::new();
+    if let Some(first) = first {
+        let probe: Ident = format_ident!("__lithia_p_first");
+        bindings.push(detector_binding(&probe, first, true));
+        refs.push(probe);
+    }
     for (index, name) in names.iter().enumerate() {
         let probe: Ident = format_ident!("__lithia_p{}", index);
         bindings.push(detector_binding(&probe, quote!(#name), evaluated.contains(&name.to_string())));
@@ -133,11 +148,12 @@ pub(super) fn detectors(names: &[Ident], uses_self: bool, evaluated: &HashSet<St
     }
 }
 
-/// What a load is compared by with the one given before: `names`, as they are where this stands, a handle by the value it
-/// holds where it is `evaluated` (spec §4.7).
-pub(super) fn inputs_of(names: &[Ident], uses_self: bool, evaluated: &HashSet<String>) -> TokenStream {
+/// What the load that the block's expression numbered `written` gives is compared by with the one given before: which
+/// expression it is, and `names` as they are where this stands, a handle by the value it holds where it is `evaluated`
+/// (spec §4.7).
+pub(super) fn inputs_of(written: u32, names: &[Ident], uses_self: bool, evaluated: &HashSet<String>) -> TokenStream {
     let lithia: TokenStream = crate::krate::lithia();
-    let probed: TokenStream = detectors(names, uses_self, evaluated);
+    let probed: TokenStream = detectors_beside(Some(quote!(#written)), names, uses_self, evaluated);
     quote!({
         #probed
         #lithia::__private::CapturedComparisonInputs::of(&__lithia_probes)
