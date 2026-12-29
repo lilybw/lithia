@@ -369,6 +369,33 @@ async fn an_emit_in_a_closure_or_a_nested_async_block_is_the_bodys() {
     until(|| *nested.get() == 4).await;
 }
 
+/// A load's code that emits outlives the body that hands it over, and needs no `move` for that (spec §3.6).
+#[lithia::test]
+async fn an_async_block_that_is_a_value_emits_without_move() {
+    let store = node!((a: u32, b: u32, c) {
+        emit {
+            a: async {
+                let loaded: u32 = load().await;
+                emit { b: loaded + 1 };
+                // A load of a load's.
+                emit { c: async { emit { b: load().await + 2 }; load().await + 4 } };
+                loaded
+            }
+        }
+    });
+    until(|| (*store.a.get(), *store.b.get(), *store.c.get()) == (4, 6, 8)).await;
+    let seen: SourceHandle<u32> = node!(1);
+    let derived = node!(|seen| (double: u32) {
+        let seen: u32 = *seen.get();
+        // What its own code borrows is the block's to `move`.
+        async move {
+            emit { double: doubled(seen) };
+            load().await + seen
+        }
+    });
+    until(|| (*derived.node.get(), *derived.double.get()) == (5, 2)).await;
+}
+
 #[lithia::test]
 async fn a_later_emit_takes_the_type_an_earlier_one_fixed() {
     let node: SourceHandle<Vec<u32>> = node!({

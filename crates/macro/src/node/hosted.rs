@@ -3,7 +3,7 @@
 
 //! Host-nodes: lowering `emit`, declaring outputs, and their sub-graphs (spec §3.7).
 
-use std::collections::HashSet;
+use std::collections::{BTreeSet, HashSet};
 use std::iter;
 
 use proc_macro2::{Span, TokenStream, TokenTree};
@@ -202,6 +202,35 @@ impl<'a> LowerEmit<'a> {
         })
     }
 
+    /// Lowers the emits in `expr`, which is none itself; an async block without `move` is given what they need.
+    fn lower_within(&mut self, expr: &mut Expr) {
+        let emitted_before: usize = self.awaits.len();
+        syn::visit_mut::visit_expr_mut(self, expr);
+        if let Expr::Async(block) = expr
+            && block.capture.is_none()
+            && self.awaits.len() > emitted_before
+        {
+            *expr = self.owning_its_emits(block, emitted_before);
+        }
+    }
+
+    /// `block`, an async block without `move`, given by value what its emits, those from `first_emit` on, need: a load
+    /// outlives the body that hands it over. What the user's own code names is borrowed as written (spec §3.6).
+    fn owning_its_emits(&self, block: &syn::ExprAsync, first_emit: usize) -> Expr {
+        let lithia: TokenStream = crate::krate::lithia();
+        let written_through: BTreeSet<&Ident> = self.awaits[first_emit..].iter().collect();
+        let needed: Vec<Ident> = iter::once(run_token())
+            .chain(written_through.into_iter().cloned())
+            .chain((first_emit..self.awaits.len()).map(emit_awaits))
+            .collect();
+        let mut block: syn::ExprAsync = block.clone();
+        block.block.stmts.insert(0, syn::parse_quote!(let (#(#needed),*) = __lithia_needed.__lithia_take();));
+        syn::parse_quote!({
+            let __lithia_needed = #lithia::__private::NeededByEmits((#(#needed),*));
+            #block
+        })
+    }
+
     /// The output `name` writes, by its name without `r#`: `emit { high: … }` writes `r#high`.
     fn index(&self, name: &Ident) -> Option<usize> {
         self.outputs.iter().position(|output: &OutputSpec| output.name.unraw() == name.unraw())
@@ -259,8 +288,7 @@ impl VisitMut for LowerEmit<'_> {
 
     fn visit_expr_mut(&mut self, expr: &mut Expr) {
         let Some(lit) = as_emit(expr) else {
-            syn::visit_mut::visit_expr_mut(self, expr);
-            return;
+            return self.lower_within(expr);
         };
         let mut lit: syn::ExprStruct = lit.clone();
         if let Some(rest) = &lit.rest {
@@ -274,7 +302,7 @@ impl VisitMut for LowerEmit<'_> {
         for field in &mut lit.fields {
             // As it is written, before the emits in it are lowered.
             let inputs: Option<TokenStream> = self.compares_loads.then(|| made_of(&field.expr));
-            syn::visit_mut::visit_expr_mut(self, &mut field.expr);
+            self.lower_within(&mut field.expr);
             let syn::Member::Named(name) = &field.member else {
                 combine(&mut self.errors, syn::Error::new_spanned(&field.member, "`emit` names outputs"));
                 continue;
@@ -664,6 +692,9 @@ pub(super) fn sub_graph_of(
             fn __lithia_move_dep(&self, read_only: bool) {
                 #(#lithia::Readable::__lithia_move_dep(&self.#names, read_only);)*
             }
+            fn __lithia_each_node(&self, each: &mut dyn ::core::ops::FnMut(#lithia::__private::NodeHandle)) {
+                #(#lithia::Readable::__lithia_each_node(&self.#names, each);)*
+            }
             fn __lithia_field(&self) {
                 #(#lithia::__private::field_of(&self.#names);)*
             }
@@ -692,9 +723,6 @@ pub(super) fn sub_graph_of(
         #lithia::__private::sub_graph(__lithia_host, __lithia_subs)
     }
 }
-            fn __lithia_each_node(&self, each: &mut dyn ::core::ops::FnMut(#lithia::__private::NodeHandle)) {
-                #(#lithia::Readable::__lithia_each_node(&self.#names, each);)*
-            }
 
 /// The `SubGraphType` impl of the sub-nodes struct, beside it in the call's block, so the impl is
 /// local and `non_local_definitions` has nothing to say (spec §4.3).
