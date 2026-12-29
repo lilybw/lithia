@@ -322,9 +322,8 @@ async fn the_outputs_of_a_disposed_host_node_go_on() {
     lithia::flush().await;
     assert_eq!((count(&runs), state_of(&host.now), state_of(&host.later)), (before, State::Ready, State::Pending));
     go_on.notify_one();
-    until(|| state_of(&host.later) == State::Ready).await;
-    lithia::testing::settled(&reader).await;
-    assert_eq!(*reader.get(), 3);
+    until(|| *reader.get() == 3).await;
+    assert_eq!(state_of(&host.later), State::Ready);
     n.set(7);
     lithia::flush().await;
     assert_eq!((*reader.get(), *host.node.state().get()), (3, State::Ghost), "a disposed body ran");

@@ -1073,12 +1073,12 @@ MUTATIONS: list[Mutation] = [
         "lib", "a_stabilization_wakes_state_and_error_streams_with_no_scheduling_lock_held",
     ),
     Mutation(
-        "P20", "A node its parents keep failing failed anew at each propagation window, so its error's readers rerun though its "
-        "causes are the same (spec §9.2)",
+        "P20", "A node its parents keep failing failed anew, and logged, at each propagation window, though its causes are "
+        "the same (spec §9.2)",
         "crates/lithia/src/engine/protocol/propagate.rs",
         "    if node.visible_state().inherited_failure().as_ref().is_some_and(same) {\n",
         "    if node.visible_state().inherited_failure().as_ref().is_some_and(same) && false {\n",
-        "edge", "a_node_failed_by_a_parent_that_stays_failed_keeps_its_failure",
+        "lib", "a_failure_through_the_parents_is_kept_while_its_causes_stay_the_same",
     ),
     Mutation(
         "P21", "A disposed parent contributing a new failure at each propagation window, so a node it keeps failing is failed anew "
@@ -2130,13 +2130,13 @@ MUTATIONS: list[Mutation] = [
         "edge", "a_refreshed_async_node_stops_its_old_block",
     ),
     Mutation(
-        "G16", "A load brought to an output from outside taken for the body's, so its host-node's "
-        "failure drops it (spec §9.2)",
+        "G16", "A load brought to an output from outside taken for a run's, so that a run's load in its place holds back "
+        "the next run's (spec §9.2)",
         "crates/lithia/src/engine/protocol/write.rs",
         "visible.await_load(load.clone(), LoadOwner::Outside)",
         "visible.await_load(load.clone(), "
         "LoadOwner::Run(node.scheduling().current_run.load(std::sync::atomic::Ordering::SeqCst)))",
-        "edge", "a_load_from_outside_goes_on_as_the_host_node_fails",
+        "edge", "a_run_s_load_over_one_from_outside_gives_way_to_the_next_run_s",
     ),
     Mutation(
         "G17", "An equal write from outside leaving what feeds its node, whose value then lands over it (spec "
@@ -2902,7 +2902,7 @@ MUTATIONS: list[Mutation] = [
         "crates/lithia/src/engine/graph/visible_state.rs",
         "            self.clear_bits(phase::STABILIZED_PENDING);\n            self.inherit_no_more();\n",
         "            self.inherit_no_more();\n",
-        "edge", "a_node_that_never_ran_goes_from_failed_to_ready_as_its_parents_recover",
+        "edge", "a_node_that_never_ran_stays_failed_while_its_first_run_is_in_its_first_poll",
     ),
     Mutation(
         "P29", "A release dropping the change of a sub-node its reader's last run started after, so the reader settles "
