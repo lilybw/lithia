@@ -39,7 +39,7 @@ each still fails its own model.
 
 - Models: 162, 83 of scheduling, one of an async source's block, 40 of outputs and the values handed over to be
   awaited, and 38 of lifetimes, 14 of those of the counted support the engine follows and the rest of the sweeps it
-  replaced, each with its distinct states and depth in `docs/tla/models/counts.tsv` and a tier. The quick tier (151
+  replaced, each with its distinct states and depth in `docs/tla/models/counts.tsv` and a tier. The quick tier (152
   rows) checks the small models whole and every larger one to a depth bound; the 104 models of the ci tier hold 20.4
   million states in all; `extended.yml` runs the largest, `MCCutKeyed`.
 - Termination and merged steps: each model checks termination without fairness, and `Scheduling.tla` takes three
