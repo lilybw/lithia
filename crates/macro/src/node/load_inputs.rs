@@ -142,20 +142,19 @@ impl LoadInputs {
     }
 
     /// What the load that `written` gives is compared by, in `part` or else in the statement entered: names from outside as
-    /// they are there, or, where it is made of a local or of what the block changes, as they are before the block runs.
-    pub(super) fn made_of(&mut self, written: &Expr, part: Option<usize>) -> TokenStream {
+    /// they are there, or, where it is made of a local or of what the block changes, as they are before the block runs. None
+    /// where that isn't known, and no other load counts as the same.
+    pub(super) fn made_of(&mut self, written: &Expr, part: Option<usize>) -> Option<TokenStream> {
         let load: PartOfBlock = PartOfBlock::read(true, |captures: &mut CaptureAnalyzer| captures.expr(written));
         let used: &CaptureAnalyzer = &load.captures;
         let expression: u32 = self.expressions;
         self.expressions += 1;
-        let lithia: TokenStream = crate::krate::lithia();
-        let equal_to_none: TokenStream = quote!(#lithia::__private::CapturedComparisonInputs::equal_to_none());
         if self.defines_a_macro {
-            return equal_to_none;
+            return None;
         }
         let last: usize = part.unwrap_or(self.within.parts.end - 1);
         if !load.used().any(|name: String| self.is_made_by_the_block(&name, last)) {
-            return inputs_of(expression, &used.found, used.uses_self, &used.evaluated());
+            return Some(inputs_of(expression, &used.found, used.uses_self, &used.evaluated()));
         }
         let made_from: Vec<&PartOfBlock> = self.leading_to(&load, last);
         let is_reached = |name: &&Ident| made_from.iter().any(|part: &&PartOfBlock| part.uses(&name.to_string()));
@@ -165,12 +164,12 @@ impl LoadInputs {
             made_from.iter().flat_map(|part: &&PartOfBlock| part.captures.evaluated()).collect();
         let perhaps_local = |name: &Ident| self.whole.captures.perhaps_bound.contains(&name.to_string());
         if self.in_move_closure || outside.iter().any(perhaps_local) {
-            return equal_to_none;
+            return None;
         }
         let inputs: TokenStream = inputs_of(expression, &outside, uses_self, &evaluated);
         let bound: Ident = format_ident!("__lithia_made_of_{}", self.bound_first.len());
         self.bound_first.push(syn::parse_quote!(let #bound = #inputs;));
-        quote!(::core::clone::Clone::clone(&#bound))
+        Some(quote!(::core::clone::Clone::clone(&#bound)))
     }
 
     /// Whether a load in part `last` that names `name` is made of more than that name: a local of the block's, or one from

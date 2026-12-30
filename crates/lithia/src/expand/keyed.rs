@@ -16,7 +16,7 @@ use crate::engine::graph::keyed::{
 };
 use crate::engine::graph::node::{AnyNode, NodeRef, TypedNodeRef};
 use crate::engine::graph::outputs::{OutputShape, typed_cell};
-use crate::engine::graph::parts::{Edge, KeyAndCapturedInputs};
+use crate::engine::graph::parts::Edge;
 use crate::engine::graph::place::ValueLocation;
 use crate::engine::protocol::reclaim::{mark_decided, reclaim};
 use crate::expand::options::PickDefaultComparator;
@@ -313,8 +313,7 @@ fn reclaim_or_create<K: NodeValue>(
     };
     let node: TypedNodeRef<K> = typed(node);
     // Compared with the lock released, as that runs user code, which may dispose of the node's creator.
-    let captured: Option<CapturedComparisonInputs> =
-        node.keyed().and_then(|keyed: &KeyAndCapturedInputs| keyed.captured.lock().clone());
+    let captured: Option<CapturedComparisonInputs> = node.as_node().reclaimed_by_key().captured.lock().clone();
     let same: bool = captured.is_some_and(|captured: CapturedComparisonInputs| {
         let same: bool = captured.matches(probes);
         captured.release(node.as_node().identity().runtime());

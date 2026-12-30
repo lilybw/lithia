@@ -180,8 +180,9 @@ fn evaluated(index: usize, field: &FieldSpec, node: &TokenStream) -> TokenStream
 /// The creation call of the host-node whose block emits the fields that are outputs.
 fn host_of(chains: &OptionChains, links: bool) -> TokenStream {
     let (lithia, options): (TokenStream, &TokenStream) = (crate::krate::lithia(), &chains.creation);
-    let made: TokenStream = if links { quote!(source_of_fields_beside_nodes) } else { quote!(source_of_fields) };
-    quote!(#lithia::__private::#made(&__LITHIA_SITE, __lithia_fields, #options))
+    let declared: TokenStream =
+        if links { quote!(#lithia::__private::BesideFieldsThatFail) } else { quote!(::core::convert::identity) };
+    quote!(#lithia::__private::source_of_fields(&__LITHIA_SITE, __lithia_fields, #options, #declared))
 }
 
 /// Links the node of `field` to the host-node.

@@ -178,17 +178,16 @@ pub(crate) fn refresh_by_block<K: NodeValue>(
     let (given_already, mut starting): (Vec<UnstartedLoad>, Vec<UnstartedLoad>) =
         loads.into_iter().partition(|load: &UnstartedLoad| was_given(node.as_node(), load));
     let given_again: Vec<Option<u32>> = given_already.iter().map(|load: &UnstartedLoad| load.load.output).collect();
-    // What the next run gives these it gives them anew: each run is compared with the one before it.
-    let given_a_load = |output: Option<u32>| -> bool {
-        given_already.iter().chain(&starting).any(|load: &UnstartedLoad| load.load.output == output)
-    };
-    let outputs_given_nothing = (0..)
-        .zip(outputs)
-        .filter(|(_, cell): &(u32, &Arc<dyn AnyOutput>)| matches!(cell.first_given(), LastGiven::Nothing))
-        .map(|(index, _): (u32, &Arc<dyn AnyOutput>)| Some(index))
-        .filter(|output: &Option<u32>| !given_a_load(*output));
-    let given_nothing = (!gives_its_own).then_some(None).into_iter().chain(outputs_given_nothing);
-    note_given(node.as_node(), given_nothing.map(|output: Option<u32>| (output, LastGiven::Nothing)));
+    // Each run is compared with the one before it: what this one gives nothing, the next gives anew. A load that starts is
+    // noted once it takes its place.
+    let given_a_value = (0..).zip(outputs).map(|(index, cell): (u32, &Arc<dyn AnyOutput>)| -> (Option<u32>, bool) {
+        (Some(index), !matches!(cell.first_given(), LastGiven::Nothing))
+    });
+    let given_nothing = std::iter::once((None, emitted.is_some()))
+        .chain(given_a_value)
+        .filter(|(output, is_given): &(Option<u32>, bool)| !is_given && !given_again.contains(output))
+        .map(|(output, _): (Option<u32>, bool)| (output, LastGiven::Nothing));
+    note_given(node.as_node(), given_nothing);
     // Before anything is given, or what the code of the block before emits yet could land over that; a block that hands no
     // loads over leaves a node none.
     let block: Option<&AsyncBlock<K>> = node.as_node().body_as_any().downcast_ref::<AsyncBlock<K>>();
@@ -225,11 +224,12 @@ pub(crate) fn refresh_by_block<K: NodeValue>(
 
 /// Whether the maker of `node` gave a load made of the same last where `load` goes; compared with no lock held.
 fn was_given(node: &dyn AnyNode, load: &UnstartedLoad) -> bool {
-    let last: Option<CapturedComparisonInputs> =
-        node.keyed().and_then(|keyed: &KeyAndCapturedInputs| keyed.last_given.lock().load(load.load.output));
-    let (Some(last), Some(made_of)) = (last, &load.made_of) else { return false };
-    let same: bool = last.same(made_of);
-    last.release(node.identity().runtime());
+    let last: LastGiven = node.reclaimed_by_key().last_given.lock().of(load.load.output);
+    let same: bool = match (&last, &load.made_of) {
+        (LastGiven::Load(last), Some(made_of)) => last.same(made_of),
+        _ => false,
+    };
+    drops::drop_later(last, node.identity().runtime());
     same
 }
 
@@ -245,9 +245,8 @@ pub(crate) fn refresh_unchanged<K: NodeValue>(
 
 /// Notes what the maker of `node` gave its outputs and its own value.
 fn note_given(node: &dyn AnyNode, given: impl IntoIterator<Item = (Option<u32>, LastGiven)>) {
-    let Some(keyed) = node.keyed() else { return };
     let replaced: Vec<LastGiven> = {
-        let mut last_given: MutexGuard<'_, LastGivenValues> = keyed.last_given.lock();
+        let mut last_given: MutexGuard<'_, LastGivenValues> = node.reclaimed_by_key().last_given.lock();
         given.into_iter().map(|(output, given): (Option<u32>, LastGiven)| last_given.note(output, given)).collect()
     };
     drops::drop_later(replaced, node.identity().runtime());
@@ -268,10 +267,7 @@ fn hand_over_outputs<K: NodeValue>(node: &TypedNodeRef<K>, outputs: &[Arc<dyn An
 
 /// Keeps `inputs`, which the next creation with the key is compared with.
 fn keep_inputs<K: NodeValue>(node: &TypedNodeRef<K>, inputs: CapturedComparisonInputs) {
-    let old: Option<CapturedComparisonInputs> = match node.keyed() {
-        Some(keyed) => keyed.captured.lock().replace(inputs),
-        None => Some(inputs),
-    };
+    let old: Option<CapturedComparisonInputs> = node.as_node().reclaimed_by_key().captured.lock().replace(inputs);
     if let Some(old) = old {
         old.release(node.as_node().identity().runtime());
     }
@@ -283,8 +279,6 @@ fn replace_body<Body: BodyPart>(
     inputs: CapturedComparisonInputs,
     replace: impl FnOnce(&Body, &mut DroppedLoads) -> Body::Code,
 ) {
-    // Its creator is one that can run, which keeps a keyed node of its own from becoming one (`may_be_refreshed`).
-    debug_assert!(!node.as_node().is_constant(), "lithia: a constant refreshed");
     replace_code(node, replace);
     let disposed: SmallVec<[NodeId; 1]> = disposed_parents(node.as_node());
     last_item::take_along(&mut node.as_node().scheduling().lock(), &disposed);

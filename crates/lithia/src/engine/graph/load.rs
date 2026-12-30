@@ -396,10 +396,6 @@ impl DroppedLoads {
     pub(crate) fn append(&mut self, other: DroppedLoads) {
         // Most steps drop none.
         if !other.is_empty() {
-            debug_assert!(
-                other.unstarted.is_none(),
-                "lithia: a step that took a load out of a block dropped others apart"
-            );
             self.loads.extend(other.loads);
             self.held.append(other.held);
         }

@@ -175,17 +175,17 @@ impl<K: NodeValue> AsyncBlock<K> {
         // the code of a load that doesn't go on emits elsewhere lands no more.
         let mut in_place: MutexGuard<'_, BlockAndComparator<K>> = self.lock();
         let run: RunId = node.scheduling().current_run.load(Ordering::SeqCst);
-        for output in node.outputs() {
-            let ended: Option<DroppedLoads> = output.visible_state().block_came(run, given_again, |_: &Load| false);
-            debug_assert!(ended.is_none(), "lithia: a newer block ended an output's load");
+        // What the block gives in its place drops the own value's, but for one that the code of an output's load handed
+        // over: the block may give what it did last, which writes nothing.
+        let ends_with_it =
+            |load: &Load| -> bool { load.output.is_none() && (!gives_its_own || load.given_through.is_some()) };
+        let mut ended: DroppedLoads = DroppedLoads::default();
+        for visible in node.every_visible_state() {
+            ended.append(visible.block_came(run, given_again, ends_with_it));
         }
-        // What stands in its place drops it, but for one that the code of an output's load handed over: that block may
-        // give what it did last, which writes nothing.
-        let ends_with_it = |load: &Load| -> bool { !gives_its_own || load.given_through.is_some() };
-        let ended: Option<DroppedLoads> = node.visible_state().block_came(run, given_again, ends_with_it);
         let without_its_own: Option<&mut dyn BlockHeldInPlace> =
             if gives_its_own { None } else { Some(&mut *in_place) };
-        ended.unwrap_or_default().with_the_unstarted_of(without_its_own)
+        ended.with_the_unstarted_of(without_its_own)
     }
 
     /// Puts `code` in the place of the block. Where that hands loads over, those that the block before left its node and the

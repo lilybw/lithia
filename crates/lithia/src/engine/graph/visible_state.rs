@@ -264,16 +264,18 @@ impl VisibleState {
     }
 
     /// A newer block gave the outputs `given_again` what it gave them last: those loads count as `run`'s, the others as the
-    /// block's before, the latest ending with it if `ends_with_it`; returns what it drops, if any ended (spec §4.7).
+    /// block's before, the latest ending with it if `ends_with_it`; returns what it drops (spec §4.7).
     pub(crate) fn block_came(
         &self,
         run: RunId,
         given_again: &[Option<u32>],
         ends_with_it: impl FnOnce(&Load) -> bool,
-    ) -> Option<DroppedLoads> {
+    ) -> DroppedLoads {
         let mut awaited: MutexGuard<'_, AwaitedLoadsSlot> = self.awaited.lock();
-        let given_no_more: Arc<Load> = AwaitedLoads::block_came(&mut awaited, run, given_again)?;
-        ends_with_it(&given_no_more).then(|| self.let_go(&mut awaited))
+        match AwaitedLoads::block_came(&mut awaited, run, given_again) {
+            Some(given_no_more) if ends_with_it(&given_no_more) => self.let_go(&mut awaited),
+            _ => DroppedLoads::default(),
+        }
     }
 
     /// Takes in the task of a load handed over, to start unless the load waits for another or was dropped. A task given

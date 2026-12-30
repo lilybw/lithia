@@ -22,19 +22,19 @@
         {
             {
                 let __lithia_made_of = {
-                    let __lithia_p_first = {
+                    let __lithia_p0 = {
                         # [allow (unused_imports ) ] use :: lithia :: __private :: {
                             MethodResolutionCapture as _ , DetectViaArc as _ , DetectViaEq as _ , DetectViaHandle as _ , DetectViaOpaque as _ ,
                         } ;
                         (& & & & :: lithia :: __private :: DetectTarget ((0u32 ) . __lithia_capture_ref () , :: lithia :: __private :: HandleComparison :: ByHeldValue , ) ) . __lithia_probe ()
                     } ;
-                    let __lithia_p0 = {
+                    let __lithia_p1 = {
                         # [allow (unused_imports ) ] use :: lithia :: __private :: {
                             MethodResolutionCapture as _ , DetectViaArc as _ , DetectViaEq as _ , DetectViaHandle as _ , DetectViaOpaque as _ ,
                         } ;
                         (& & & & :: lithia :: __private :: DetectTarget ((size ) . __lithia_capture_ref () , :: lithia :: __private :: HandleComparison :: ByHeldValue , ) ) . __lithia_probe ()
                     } ;
-                    let __lithia_probes : [& dyn :: lithia :: __private :: KeyedChangeDetector ; 2usize ] = [& __lithia_p_first , & __lithia_p0 ] ;
+                    let __lithia_probes : [& dyn :: lithia :: __private :: KeyedChangeDetector ; 2usize ] = [& __lithia_p0 , & __lithia_p1 ] ;
                     :: lithia :: __private :: CapturedComparisonInputs :: of (& __lithia_probes )
                 } ;
                 let __lithia_written = size * 2 ;

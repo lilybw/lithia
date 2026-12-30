@@ -22,7 +22,7 @@
             ImplicitViaEq as _ , ImplicitViaNone as _
         } ;
         (&& __lithia_p ) . __lithia_implicit ()
-    } ) ;
+    } , :: core :: convert :: identity ) ;
     let w = :: lithia :: __private :: typed_field :: < u64 , _ > ((__lithia_field_0 ) . __lithia_handle (& __lithia_host ) ) ;
     let h = (__lithia_field_1 ) . __lithia_handle (& __lithia_host ) ;
     # [allow (non_camel_case_types ) ] struct __lithia_Subs < __lithia_T0 , __lithia_T1 > {

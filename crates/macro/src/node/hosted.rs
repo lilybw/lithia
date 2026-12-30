@@ -316,10 +316,9 @@ impl VisitMut for LowerEmit<'_> {
         let first_part: Option<usize> = self.loads.as_mut().and_then(LoadInputs::enter_emit);
         for (index, field) in lit.fields.iter_mut().enumerate() {
             // As it is written, before the emits in it are lowered.
-            let inputs: Option<TokenStream> = self
-                .loads
-                .as_mut()
-                .map(|loads: &mut LoadInputs| loads.made_of(&field.expr, first_part.map(|first: usize| first + index)));
+            let inputs: Option<TokenStream> = self.loads.as_mut().and_then(|loads: &mut LoadInputs| {
+                loads.made_of(&field.expr, first_part.map(|first: usize| first + index))
+            });
             self.lower_within(&mut field.expr);
             let syn::Member::Named(name) = &field.member else {
                 combine(&mut self.errors, syn::Error::new_spanned(&field.member, "`emit` names outputs"));
@@ -394,7 +393,8 @@ impl NotesReturned<'_> {
         if is_a_literal(ungroup_all(returned)) {
             return;
         }
-        let (lithia, inputs): (TokenStream, TokenStream) = (crate::krate::lithia(), self.0.made_of(returned, None));
+        let Some(inputs) = self.0.made_of(returned, None) else { return };
+        let lithia: TokenStream = crate::krate::lithia();
         let noted: syn::Stmt = syn::parse_quote!(#lithia::__private::returned_value_made_of(#inputs););
         // Not read again as a statement, which `match x { … } + 2` would end at its `}`.
         let value: syn::Stmt = syn::Stmt::Expr(returned.clone(), None);

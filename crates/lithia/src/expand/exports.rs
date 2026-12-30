@@ -33,7 +33,6 @@ pub use crate::expand::emitting::{
 pub use crate::expand::entry::{HasTestUtil, MethodResolutionStartPaused, entry, entry_test};
 pub use crate::expand::fields::{
     FieldAsOutput, FieldOutputs, FieldValue, field_value, link_field_to_host, source_of_fields,
-    source_of_fields_beside_nodes,
 };
 pub use crate::expand::hosts::{derived_out, source_out};
 pub use crate::expand::keyed::{

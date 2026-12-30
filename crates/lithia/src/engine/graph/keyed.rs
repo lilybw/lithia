@@ -143,12 +143,6 @@ impl CapturedComparisonInputs {
         CapturedComparisonInputs(Arc::new(probes.iter().map(|probe: &&dyn KeyedChangeDetector| probe.keep()).collect()))
     }
 
-    /// Inputs that nothing equals, for a load of which it isn't known what it is made of.
-    /// `CapturedComparisonInputs::equal_to_none()`
-    pub fn equal_to_none() -> CapturedComparisonInputs {
-        CapturedComparisonInputs(Arc::new(vec![None]))
-    }
-
     /// Drops the kept copies off the protocol, if no clone is left; with nothing kept, no user code can run and it drops
     /// here.
     pub(crate) fn release(self, runtime: Option<&tokio::runtime::Handle>) {
@@ -179,7 +173,7 @@ impl CapturedComparisonInputs {
 
 /// What the maker of a keyed source node gave one of its values last, which its next run's is compared with, so that a
 /// write from outside stays until the maker gives another (spec §4.7, §10.1, Keyed nodes).
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub(crate) enum LastGiven {
     /// Nothing yet.
     #[default]
@@ -198,21 +192,9 @@ pub(crate) type LoadGiven = (Option<u32>, CapturedComparisonInputs);
 pub(crate) struct LastGivenValues(Vec<LastGiven>);
 
 impl LastGivenValues {
-    /// The value `output`, or the own value, was given, unless that was a load; shared, for a comparison with no lock
-    /// held.
-    pub(crate) fn value(&self, output: Option<u32>) -> Option<AnyValue> {
-        match self.0.get(LastGivenValues::place_of(output))? {
-            LastGiven::Value(value) => Some(value.clone()),
-            LastGiven::Nothing | LastGiven::Load(_) => None,
-        }
-    }
-
-    /// What the load `output`, or the own value, was given is made of, unless that was a value; shared alike.
-    pub(crate) fn load(&self, output: Option<u32>) -> Option<CapturedComparisonInputs> {
-        match self.0.get(LastGivenValues::place_of(output))? {
-            LastGiven::Load(made_of) => Some(made_of.clone()),
-            LastGiven::Nothing | LastGiven::Value(_) => None,
-        }
+    /// What `output`, or the own value, was given; shared, for a comparison with no lock held.
+    pub(crate) fn of(&self, output: Option<u32>) -> LastGiven {
+        self.0.get(LastGivenValues::place_of(output)).cloned().unwrap_or_default()
     }
 
     /// Notes what `output`, or the own value, is given; returns what it was given before.

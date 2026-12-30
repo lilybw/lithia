@@ -124,23 +124,20 @@ fn detectors_beside(
     evaluated: &HashSet<String>,
 ) -> TokenStream {
     let lithia: TokenStream = crate::krate::lithia();
-    let mut bindings: Vec<TokenStream> = Vec::new();
-    let mut refs: Vec<Ident> = Vec::new();
-    if let Some(first) = first {
-        let probe: Ident = format_ident!("__lithia_p_first");
-        bindings.push(detector_binding(&probe, first, true));
-        refs.push(probe);
-    }
-    for (index, name) in names.iter().enumerate() {
-        let probe: Ident = format_ident!("__lithia_p{}", index);
-        bindings.push(detector_binding(&probe, quote!(#name), evaluated.contains(&name.to_string())));
-        refs.push(probe);
-    }
-    if uses_self {
-        let probe: Ident = format_ident!("__lithia_p_self");
-        bindings.push(detector_binding(&probe, quote!(self), evaluated.contains("self")));
-        refs.push(probe);
-    }
+    let captured = names.iter().map(|name: &Ident| (quote!(#name), evaluated.contains(&name.to_string())));
+    let own: Option<(TokenStream, bool)> = uses_self.then(|| (quote!(self), evaluated.contains("self")));
+    let (refs, bindings): (Vec<Ident>, Vec<TokenStream>) = first
+        .map(|first: TokenStream| (first, true))
+        .into_iter()
+        .chain(captured)
+        .chain(own)
+        .enumerate()
+        .map(|(index, (value, by_value)): (usize, (TokenStream, bool))| {
+            let probe: Ident = format_ident!("__lithia_p{}", index);
+            let binding: TokenStream = detector_binding(&probe, value, by_value);
+            (probe, binding)
+        })
+        .unzip();
     let count: usize = refs.len();
     quote! {
         #(#bindings)*

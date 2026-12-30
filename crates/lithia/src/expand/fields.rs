@@ -24,7 +24,7 @@ use crate::expand::create::source;
 use crate::expand::hosts::source_out;
 use crate::expand::made::ExistingNodeSource;
 use crate::expand::options::PickDefaultComparator;
-use crate::expand::outputs::{BesideFieldsThatFail, DeclaredOutputs, OutputDecl, OutputIndex, output_decl};
+use crate::expand::outputs::{DeclaredOutputs, OutputDecl, OutputIndex, output_decl};
 use crate::expand::source_block::{AwaitedValue, BlockInTheCall, SourceBlock, leased_value};
 use crate::{NodeValue, Site};
 
@@ -148,38 +148,11 @@ impl<N: Readable> ExistingNodeSource<N> {
     }
 }
 
-/// The source node of `fields`, whose block emits each in the order written (spec §3.7).
+/// The source node of `fields`, whose block emits each in the order written, and which declares them as `declared` makes of
+/// them: beside room for fields that are nodes of their own and fail with it, or not (spec §3.7, §9.2).
 #[doc(hidden)]
 #[allow(private_bounds, reason = "only `node!` calls this")]
-pub fn source_of_fields<Chroma: EmitChroma>(
-    site: &'static Site,
-    fields: FieldOutputs<Chroma>,
-    options: Options<()>,
-    default_comparator: PickDefaultComparator<()>,
-) -> SourceHandle<()>
-where
-    BlockInTheCall<Chroma, Box<dyn FnOnce() -> Option<()>>>: SourceBlock<()>,
-{
-    source_beside(site, fields, options, default_comparator, |outputs: Vec<OutputDecl>| outputs)
-}
-
-/// `source_of_fields`, for a node some of whose fields are nodes of their own that fail with it (spec §3.7, §9.2).
-#[doc(hidden)]
-#[allow(private_bounds, reason = "only `node!` calls this")]
-pub fn source_of_fields_beside_nodes<Chroma: EmitChroma>(
-    site: &'static Site,
-    fields: FieldOutputs<Chroma>,
-    options: Options<()>,
-    default_comparator: PickDefaultComparator<()>,
-) -> SourceHandle<()>
-where
-    BlockInTheCall<Chroma, Box<dyn FnOnce() -> Option<()>>>: SourceBlock<()>,
-{
-    source_beside(site, fields, options, default_comparator, BesideFieldsThatFail)
-}
-
-/// The source node of `fields`, which declares them as `declared` makes of them.
-fn source_beside<Chroma: EmitChroma, Declared: DeclaredOutputs>(
+pub fn source_of_fields<Chroma: EmitChroma, Declared: DeclaredOutputs>(
     site: &'static Site,
     fields: FieldOutputs<Chroma>,
     options: Options<()>,

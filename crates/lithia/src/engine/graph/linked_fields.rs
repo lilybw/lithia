@@ -47,7 +47,8 @@ impl dyn AnyNode {
     /// Links `field`, a node of its own that fails with this one, and fails it as this one fails now, or no more; whether
     /// that may have changed its state.
     pub(crate) fn link_field(&self, field: &NodeRef) -> bool {
-        let Some(fields): Option<&FieldsFailingWithTheHost> = self.fields_failing_with_the_host() else { return false };
+        let fields: &FieldsFailingWithTheHost =
+            self.fields_failing_with_the_host().expect("lithia: a field linked to a node made without room for it");
         fields.link(field);
         // A field found again by its key may still fail as the host-node before this one did.
         let failed: bool = field.visible_state().inherits_a_failure();

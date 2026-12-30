@@ -254,13 +254,16 @@ fn found_unchanged<'a, K: NodeValue, Key: KeyOption>(
         .and_then(|key: &mut KeyGiven| take_reclaimed(&mut key.0, given.captured));
     let Some(reclaimed) = reclaimed else { return Err(given) };
     let node: TypedNodeRef<K> = typed(reclaimed);
-    let Some(KeyGiven(keyed)) = given.options.keyed.into_given() else {
-        unreachable!("lithia: a node reclaimed without a key")
-    };
-    let (key, captures): (KeyValue, CapturedComparisonInputs) = keyed.key(given.site);
+    let (key, captures): (KeyValue, CapturedComparisonInputs) = key_found(given.options.keyed, given.site);
     refresh_unchanged(&node, captures, given.options.equals);
     settle_reclaimed(&node, key);
     Ok(node)
+}
+
+/// The key that found a node, and what its creation captured.
+fn key_found<Key: KeyOption>(keyed: Key, site: &'static Site) -> (KeyValue, CapturedComparisonInputs) {
+    let KeyGiven(keyed): KeyGiven = keyed.into_given().expect("lithia: a node reclaimed without a key");
+    keyed.key(site)
 }
 
 /// The node `reclaimed` by its key, given what its creation's block left (spec §10.1, Keyed nodes).
@@ -271,10 +274,7 @@ fn refreshed<K: NodeValue, Key: KeyOption>(
     loads: Vec<UnstartedLoad>,
 ) -> SourceHandle<K> {
     let node: TypedNodeRef<K> = typed(reclaimed);
-    let Some(KeyGiven(keyed)) = given.options.keyed.into_given() else {
-        unreachable!("lithia: a node reclaimed without a key")
-    };
-    let (key, captures): (KeyValue, CapturedComparisonInputs) = keyed.key(given.site);
+    let (key, captures): (KeyValue, CapturedComparisonInputs) = key_found(given.options.keyed, given.site);
     refresh_by_block(&node, own, loads, captures, given.options.equals, &given.outputs);
     settle_reclaimed(&node, key);
     SourceHandle::outside(&ValueLocation::Node(node))

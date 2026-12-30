@@ -349,7 +349,6 @@ mod tests {
     use crate::engine::graph::node::WeakNodeRef;
     use crate::engine::graph::scheduling::run_slot::ServedList;
     use crate::engine::graph::scope::Scope;
-
     use std::panic::AssertUnwindSafe;
     use std::sync::atomic::Ordering;
 

@@ -243,8 +243,8 @@ pub(crate) trait AnyNode: only_the_record::IsTheNodeRecord + Send + Sync + Any {
     fn has_unstarted_block(&self) -> bool;
     /// `AsyncBlock::leave_alone` of an async source's block; false for any other node.
     fn refused_block_leaves_alone(&self, refused: RunId, window: &Arc<PropagationWindow>) -> bool;
-    /// Calls `act` with an async source's block, held in place meanwhile, if `run` is its current run, or, with none given,
-    /// if what `written` names, an output or the node, was not disposed (spec §7.3 item 4, §8, §10.5).
+    /// Calls `act` if `run` is its current run, or, with none given, if what `written` names, an output or the node, was not
+    /// disposed: an async source's block is held in place, and given for a write of its own value (spec §7.3, §8, §10.5).
     fn while_run_is_current(
         &self,
         run: Option<&RunControl>,
@@ -329,6 +329,11 @@ impl dyn AnyNode {
     #[inline]
     pub(crate) fn key(&self) -> Option<&Key> {
         self.keyed().and_then(|keyed: &KeyAndCapturedInputs| keyed.key.as_ref())
+    }
+
+    /// The keyed part of a node that its key found again.
+    pub(crate) fn reclaimed_by_key(&self) -> &KeyAndCapturedInputs {
+        self.keyed().expect("lithia: a node reclaimed by its key has one")
     }
 
     /// The lineage its runs' creations descend from: its own, or one under its id for a top-level node.
@@ -511,6 +516,7 @@ impl<Chroma: ChromaPart, Inputs: InputsPart, Outputs: OutputsPart, Body: BodyPar
         if run.map_or(!node.visible_state_of(written).is_ghost(), |run: &RunControl| node.is_current(run)) {
             act(in_place
                 .as_deref_mut()
+                .filter(|_: &&mut BlockAndComparator<Body::Value>| written.is_none())
                 .map(|block: &mut BlockAndComparator<Body::Value>| -> &mut dyn BlockHeldInPlace { block }));
         }
     }

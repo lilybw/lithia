@@ -283,7 +283,6 @@ pub(crate) fn hand(
                 awaited = write.with_outputs_following(node.as_node(), || match write.by {
                     WrittenBy::CodeOfLoad(by) => visible.await_load_beside(by, load.clone()),
                     WrittenBy::Run(_) | WrittenBy::CodeOfLoadElsewhere(..) | WrittenBy::Load(_) => {
-                        let block: Option<&mut dyn BlockHeldInPlace> = write.takes_the_load_out_of(block);
                         let awaits =
                             || -> DroppedLoads { visible.await_load(load.clone(), owner).with_the_unstarted_of(block) };
                         write.lands(node.as_node()).then(awaits)
@@ -375,17 +374,8 @@ impl Write<'_> {
         });
     }
 
-    /// `block`, held in place, where it is for the node's own value: a load that the block has yet to hand that is an
-    /// earlier write (spec §3.6).
-    fn takes_the_load_out_of<'b>(
-        &self,
-        block: Option<&'b mut dyn BlockHeldInPlace>,
-    ) -> Option<&'b mut dyn BlockHeldInPlace> {
-        block.filter(|_: &&'b mut dyn BlockHeldInPlace| self.output.is_none())
-    }
-
-    /// Gives it its `effect` on the state, with the node's `block` held in place; none where its load was dropped since, as
-    /// a run's end does without the node's write lock.
+    /// Gives it its `effect` on the state; none where its load was dropped since, as a run's end does without the node's
+    /// write lock. A load for the own value that `block` has yet to hand over is an earlier write, and goes (spec §3.6).
     fn takes_effect(
         &self,
         node: &dyn AnyNode,
@@ -399,7 +389,7 @@ impl Write<'_> {
         };
         let value_is_there = || -> EffectOnState {
             let dropped: DroppedLoads = self.with_outputs_following(node, || visible.value_is_there());
-            let dropped: DroppedLoads = dropped.with_the_unstarted_of(self.takes_the_load_out_of(block));
+            let dropped: DroppedLoads = dropped.with_the_unstarted_of(block);
             EffectOnState { state, dropped, next: None }
         };
         let (load, gave): (&Arc<Load>, LoadGave) = match (self.by, &effect) {

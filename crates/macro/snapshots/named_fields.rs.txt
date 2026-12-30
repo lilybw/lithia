@@ -19,7 +19,7 @@
             ImplicitViaEq as _ , ImplicitViaNone as _
         } ;
         (&& __lithia_p ) . __lithia_implicit ()
-    } ) ;
+    } , :: core :: convert :: identity ) ;
     let x = :: lithia :: __private :: owned (:: lithia :: __private :: typed_field :: < u32 , _ > ((__lithia_field_0 ) . __lithia_handle (& __lithia_host ) ) ) ;
     let y = :: lithia :: __private :: owned (:: lithia :: __private :: typed_field :: < u32 , _ > (:: lithia :: node ! (| x | * x . get () * 2 , {
         __lithia_name : ("PosY" , "make@pos.y" ) , __lithia_holds : :: core :: marker :: PhantomData :: < u32 > , __lithia_field : ()
