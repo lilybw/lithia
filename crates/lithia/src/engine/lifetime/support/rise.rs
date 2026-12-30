@@ -1,8 +1,8 @@
 // SPDX-FileCopyrightText: 2026 lithia Authors
 // SPDX-License-Identifier: MPL-2.0
 
-//! The rise side of support: an anchor count rising from zero brings its node, and what lags below it, in line
-//! before the handle returns (spec §10.1).
+//! The rise side of support: an anchor on a node that is not in line, or has one below it that lags, brings them in
+//! line before the handle returns (spec §10.1).
 
 use std::collections::BTreeSet;
 use std::sync::atomic::Ordering;
@@ -10,66 +10,35 @@ use std::sync::atomic::Ordering;
 use crate::engine::graph::ids::NodeId;
 use crate::engine::graph::lifetime::Lifetime;
 use crate::engine::graph::node::{AnyNode, NodeRef, WeakNodeRef};
-use crate::engine::graph::scheduling::{self, SchedulingLockGuard};
-use crate::engine::lifetime::drops::{DropGatherGuard, gather_drops};
+use crate::engine::graph::scheduling::SchedulingLockGuard;
 use crate::engine::lifetime::op::Operation;
-use crate::engine::lifetime::support::RISING;
 use crate::engine::lifetime::support::counts::{
     crossing_up_pending, flags_of, has_outside_handles, note_last_anchor_fell, settle_now,
 };
 use crate::engine::lifetime::support::flags::{INFLIGHT, SUPPORTED};
 use crate::engine::lifetime::support::marks::lift;
-use crate::engine::sync::AtomicUsize;
+use crate::engine::sync::seq_cst_handshake;
 
-/// Counts `count` more anchors in `lifetime`, `node`'s, whose rise from zero brings the node and what lags below it in
-/// line (spec §10.1).
+/// Counts `count` more anchors in `lifetime`, `node`'s, and returns once the node and what lags below it are in line
+/// (spec §10.1).
 pub(crate) fn add_anchors(lifetime: &Lifetime, count: usize, node: impl FnOnce() -> NodeRef) {
-    count_handles(&lifetime.anchors, count, || rise(&[node()]));
-}
-
-/// Counts `count` more in `handles`, a node's or an output's. Leaving zero calls `rise`, and the handle is the caller's
-/// once that has returned; an add onto a rise not done waits for it (spec §10.1).
-pub(crate) fn count_handles(handles: &AtomicUsize, count: usize, rise: impl FnOnce()) {
-    let mut seen: usize = handles.load(Ordering::SeqCst);
-    loop {
-        if seen == 0 {
-            match handles.compare_exchange(0, count | RISING, Ordering::SeqCst, Ordering::SeqCst) {
-                Ok(_) => {
-                    // What the rise frees drops once the count is ready: a value's `Drop` may clone this very handle.
-                    let _drops: DropGatherGuard = gather_drops();
-                    rise();
-                    handles.fetch_and(!RISING, Ordering::SeqCst);
-                    return;
-                }
-                Err(now) => seen = now,
-            }
-            continue;
-        }
-        match handles.compare_exchange_weak(seen, seen + count, Ordering::SeqCst, Ordering::SeqCst) {
-            Ok(_) => {
-                debug_assert!(
-                    seen & RISING == 0 || !scheduling::holds_a_lock(),
-                    "lithia: a rise waited for under a lock"
-                );
-                while seen & RISING != 0 {
-                    crate::engine::sync::yield_now();
-                    seen = handles.load(Ordering::SeqCst);
-                }
-                return;
-            }
-            Err(now) => seen = now,
-        }
+    // The first settles a node in line too: kept until it comes to rest alone, it may owe a run (spec §7.2).
+    if lifetime.anchors.fetch_add(count, Ordering::SeqCst) == 0 || !is_in_line(lifetime) {
+        rise(&[node()]);
     }
 }
 
-/// Keeps `node` supported as an anchor does until `let_rest` takes that back, without reaching it (spec §10.5).
+/// Keeps `node`, which something else supports as it is called, supported until `let_rest` takes that back, without
+/// reaching it (spec §10.5).
 pub(crate) fn keep_until_rest(node: &NodeRef) {
-    let lifetime: &Lifetime = node.lifetime();
-    lifetime.kept_until_rest.fetch_add(1, Ordering::SeqCst);
-    let anchors: usize = lifetime.anchors.load(Ordering::SeqCst);
-    if anchors == 0 || anchors & RISING != 0 {
-        rise(std::slice::from_ref(node));
-    }
+    node.lifetime().kept_until_rest.fetch_add(1, Ordering::SeqCst);
+}
+
+/// Whether a node just counted on is supported, and nothing below it may lag. If not, the caller raises it itself:
+/// it never waits for another thread that does.
+fn is_in_line(lifetime: &Lifetime) -> bool {
+    seq_cst_handshake();
+    flags_of(lifetime) & (SUPPORTED | INFLIGHT) == SUPPORTED
 }
 
 /// Takes back `count` of what kept `node` until it came to rest, whose last may let go of it.
@@ -86,7 +55,6 @@ pub(crate) fn let_rest(node: &NodeRef, count: u32) {
 /// The rise side: brings each raised node in line, then walks down through supported nodes crossing each lagging one,
 /// until a walk finds none (spec §10.1).
 pub(super) fn rise(raised: &[NodeRef]) {
-    debug_assert!(!scheduling::holds_a_lock(), "lithia: a rise under a scheduling lock, which it takes");
     let _op: Operation = crate::engine::lifetime::op::enter();
     raised.iter().for_each(settle_now);
     let walked: usize = rise_walk(raised);

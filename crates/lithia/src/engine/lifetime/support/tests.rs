@@ -13,7 +13,6 @@ use crate::engine::graph::lifetime::OutputLifetime;
 use crate::engine::graph::node::{AnyNode, NodeRef};
 use crate::engine::graph::scheduling::SchedulingLockGuard;
 use crate::engine::lifetime::op::Operation;
-use crate::engine::lifetime::support::RISING;
 use crate::engine::lifetime::support::counts::{
     apply, count, crossing_up_pending, derive_support_flags, flags_lag_counts, flags_of, is_held, settle_now, unread,
 };
@@ -202,9 +201,7 @@ fn a_memo_nothing_reads_is_found_only_if_support_alone_keeps_it() {
     let n: NodeRef = node.node.erased();
     let before: Counts = memo(&n);
     assert_eq!(unread(&*n).map(|site: &crate::Site| site.line), Some(SITE.line), "kept by support alone");
-    // An anchor or a rise under way that is not one, a capture, or a hold it lacks.
-    n.lifetime().anchors.store(RISING, Ordering::SeqCst);
-    assert!(unread(&*n).is_some(), "a rise not done anchors nothing yet");
+    // An anchor, a capture, or a hold it lacks.
     n.lifetime().anchors.store(1, Ordering::SeqCst);
     assert!(unread(&*n).is_none(), "an anchor");
     n.lifetime().anchors.store(0, Ordering::SeqCst);
@@ -263,7 +260,7 @@ fn support_reaches_a_node_an_anchor_or_an_unblocked_edge_holds_and_blocks_what_i
     let scoped_before: bool = n.lifetime().scoped.load(Ordering::SeqCst);
     // Anchors, edges, blocked, scoped, and what support makes of them: (live, blocks).
     type Case = (usize, i64, i64, bool, (bool, bool));
-    let cases: [Case; 9] = [
+    let cases: [Case; 7] = [
         (0, 0, 0, false, (false, false)),
         (1, 0, 0, false, (true, false)),
         (2, 3, 0, true, (true, false)),
@@ -271,8 +268,6 @@ fn support_reaches_a_node_an_anchor_or_an_unblocked_edge_holds_and_blocks_what_i
         (0, 1, 0, true, (false, true)),
         (0, 1, 1, false, (false, true)),
         (0, 0, 1, false, (false, true)),
-        (RISING, 1, 0, false, (true, false)),
-        (RISING | 1, 0, 0, true, (true, false)),
     ];
     for (anchors, edges, blocked, scoped, expected) in cases {
         counted(n.as_node(), anchors, edges, blocked, scoped, 0);
@@ -406,27 +401,24 @@ fn a_node_that_writes_a_ghosts_living_output_supports_its_readers() {
 }
 
 #[test]
-fn a_rise_from_zero_marks_the_count_until_it_is_done() {
+fn an_anchor_raises_its_node_unless_it_is_in_line_with_all_below_it() {
     let node: SourceHandle<u32> = source();
     let n: NodeRef = node.node.erased();
     let before: Counts = Counts::of(n.as_node());
-    n.lifetime().anchors.store(0, Ordering::SeqCst);
-    let seen: std::cell::Cell<usize> = std::cell::Cell::new(0);
-    add_anchors(n.lifetime(), 2, || {
-        seen.set(n.lifetime().anchors.load(Ordering::SeqCst));
-        n.clone()
-    });
-    assert!(RISING != 0 && seen.get() & RISING != 0, "the rise is under way while the node is brought in line");
-    assert_eq!(seen.get() & !RISING, 2);
-    assert_eq!(n.lifetime().anchors.load(Ordering::SeqCst), 2, "and done once it has");
-    // Onto anchors already there, nothing rises.
-    let called: std::cell::Cell<bool> = std::cell::Cell::new(false);
-    add_anchors(n.lifetime(), 3, || {
-        called.set(true);
-        n.clone()
-    });
-    assert!(!called.get());
-    assert_eq!(n.lifetime().anchors.load(Ordering::SeqCst), 5);
+    // Anchors there already, the node's flags, and whether one more raises it.
+    let cases: [(usize, u32, bool); 5] =
+        [(0, 0, true), (0, SUPPORTED, true), (1, SUPPORTED, false), (1, SUPPORTED | INFLIGHT, true), (1, 0, true)];
+    for (anchors, flags, raises) in cases {
+        counted(n.as_node(), anchors, 0, 0, false, flags);
+        let raised: std::cell::Cell<bool> = std::cell::Cell::new(false);
+        add_anchors(n.lifetime(), 2, || {
+            raised.set(true);
+            n.clone()
+        });
+        assert_eq!(raised.get(), raises, "{anchors} anchors, flags {flags}");
+        assert_eq!(n.lifetime().anchors.load(Ordering::SeqCst), anchors + 2);
+        assert_eq!(flags_of(n.lifetime()), SUPPORTED, "in line once it has the handle");
+    }
     before.restore(n.as_node());
 }
 

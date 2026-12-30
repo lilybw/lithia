@@ -12,7 +12,6 @@ use crate::engine::graph::lifetime::Lifetime;
 use crate::engine::graph::node::{AnyNode, ChangeSender, NodeRef, WeakNodeRef};
 
 use crate::engine::graph::scheduling::{RunSchedule, SchedulingLockGuard, SchedulingState};
-use crate::engine::lifetime::support::RISING;
 use crate::engine::lifetime::support::edges::{count_writer_edge, counted_children};
 use crate::engine::lifetime::support::flags::{BLOCKS, BY_CREATOR, INFLIGHT, SUPPORTED};
 use crate::engine::sync::AtomicU64;
@@ -35,9 +34,9 @@ fn is_anchored(lifetime: &Lifetime) -> bool {
     has_outside_handles(lifetime) || lifetime.kept_until_rest.load(Ordering::SeqCst) > 0
 }
 
-/// Whether an outside handle anchors a node, its rise under way or done.
+/// Whether an outside handle anchors a node.
 pub(super) fn has_outside_handles(lifetime: &Lifetime) -> bool {
-    lifetime.anchors.load(Ordering::SeqCst) & !RISING > 0
+    lifetime.anchors.load(Ordering::SeqCst) > 0
 }
 
 /// Whether support reaches the node, and whether it blocks its children, from its counts now; the

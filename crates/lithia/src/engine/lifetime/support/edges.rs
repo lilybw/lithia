@@ -16,7 +16,6 @@ use crate::engine::graph::outputs::AnyOutput;
 use crate::engine::graph::scheduling::{SchedulingLockGuard, SchedulingState};
 use crate::engine::graph::sub_nodes::SubNodesChanged;
 use crate::engine::lifetime::op::Operation;
-use crate::engine::lifetime::support::RISING;
 use crate::engine::lifetime::support::counts::{add, flags_of, settle_later};
 use crate::engine::lifetime::support::flags::{BLOCKS, BY_CREATOR, SUPPORTED};
 use crate::engine::lifetime::support::rise::rise;
@@ -131,15 +130,15 @@ pub(crate) fn mark_scoped(handle: &NodeHandle) {
         None => mark_node_scoped(&handle.node),
         Some(index) => {
             handle.node.outputs()[index as usize].lifetime().scoped.store(true, Ordering::SeqCst);
-            // Beside `crossed_zero`'s: a handle that comes or goes meanwhile sees the flag, or its count is seen below.
+            // Beside `settle_own_count`'s: a handle that comes or goes meanwhile sees the flag, or its count is seen below.
             crate::engine::sync::fence(Ordering::SeqCst);
             settle_output(&handle.node, index);
         }
     }
 }
 
-/// Brings in line what `host`'s output at `index` counts on its readers by its own, after its count of outside handles
-/// crossed zero or it was scoped: they are up again before this returns, or settle with this thread's operation.
+/// Brings in line what `host`'s output at `index` counts on its readers by its own, after an outside handle of it
+/// came, or its last one went, or it was scoped: they are up again before this returns, or settle with this thread's operation.
 pub(crate) fn settle_output(host: &NodeRef, index: u32) {
     let _op: Operation = crate::engine::lifetime::op::enter();
     let recounted: RecountedReaders = recount_output(host, &mut host.scheduling().lock(), index);
@@ -174,12 +173,12 @@ pub(crate) fn recount_output(host: &NodeRef, sched: &mut SchedulingState, index:
     if output.visible_state().is_ghost() {
         return RecountedReaders::default();
     }
-    let held: bool = output.lifetime().anchors.load(Ordering::SeqCst) & !RISING > 0;
+    let held: bool = output.lifetime().anchors.load(Ordering::SeqCst) > 0;
     let supports: bool = held && host.visible_state().is_ghost();
     let blocks: bool = !held && output.lifetime().scoped.load(Ordering::SeqCst);
     let supported: bool = output.lifetime().supports.swap(supports, Ordering::SeqCst);
     let blocked: bool = output.lifetime().blocks.swap(blocks, Ordering::SeqCst);
-    // A thread that let them go on may still be raising them: the handle that asks waits for that as well.
+    // A thread that let them go on may still be raising them: the handle that asks does so itself, and waits for none.
     if !held && (supports, blocks) == (supported, blocked) {
         return RecountedReaders::default();
     }

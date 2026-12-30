@@ -23,6 +23,3 @@ pub(crate) mod flags {
     /// A crossing up of it left a node its edges reach behind: a cascade may be in flight below it.
     pub(crate) const INFLIGHT: u32 = 8;
 }
-
-/// Set in an anchor count while the rise from zero that set it is not done: an add onto it waits.
-pub(crate) const RISING: usize = 1 << (usize::BITS - 1);

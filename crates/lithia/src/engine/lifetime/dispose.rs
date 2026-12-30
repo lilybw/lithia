@@ -149,6 +149,7 @@ fn close(host: &NodeRef, output: Option<u32>, item: &LastItem, known: &Children)
         });
     }
     item.close();
+    // Under the lock `parent_edge_lost` was called under: who takes it next sees both or neither, or a rise counts wrong.
     visible.transition(phase::GHOST, phase::PENDING);
     let mut closed: Closed = Closed {
         lost_by,
@@ -181,7 +182,7 @@ fn close_host(host: &NodeRef, sched: &mut SchedulingState, closed: &mut Closed) 
     let _: Stamp = host.visible_state().stabilize(host.identity().shape.disposed.0);
     closed.outputs = (host.stabilize(), failed);
     support::edges::stop_writing(host.as_node(), sched, &mut closed.reached);
-    // Beside `crossed_zero`'s: a handle that comes or goes meanwhile sees the ghost, or its count is seen here. Before
+    // Beside `settle_own_count`'s: a handle that comes or goes meanwhile sees the ghost, or its count is seen here. Before
     // the node's own flags fall, so a reader of an output that is held never goes without support.
     crate::engine::sync::fence(Ordering::SeqCst);
     for index in 0..host.outputs().len() as u32 {
