@@ -62,8 +62,12 @@ pub(crate) struct CaptureAnalyzer {
     pub(crate) bound: HashSet<String>,
     /// The free names the code calls as functions, which are no captures.
     pub(crate) called: HashSet<String>,
-    /// The names whose value the code may change in place: assigned, borrowed `&mut`, or given to a method's call.
+    /// The names bound so that the code may change what they hold: `mut` and `ref mut`.
+    pub(crate) bound_mut: HashSet<String>,
+    /// The names whose value the code changes in place: assigned, borrowed `&mut`, or of a method called for what it does.
     pub(crate) changed: HashSet<String>,
+    /// The names that a method called with arguments, for what it returns, may change.
+    pub(crate) perhaps_changed: HashSet<String>,
     /// Whether what is read is a statement macro the analysis doesn't know, which may bind the names it is given.
     in_unknown_statement: bool,
     /// The captured names seen first in such a macro, so perhaps the code's own.
@@ -220,21 +224,9 @@ impl CaptureAnalyzer {
         Some(uses)
     }
 
-    /// Notes that the code may change what `place` is of: the name it starts from, through fields, indices and calls.
+    /// Notes that the code changes what `place` is of.
     fn change(&mut self, place: &Expr) {
-        match ungroup_all(place) {
-            Expr::Path(path) => {
-                self.changed.extend(single_name(path).map(ToString::to_string));
-            }
-            Expr::Field(field) => self.change(&field.base),
-            Expr::Index(index) => self.change(&index.expr),
-            Expr::MethodCall(call) => self.change(&call.receiver),
-            Expr::Paren(paren) => self.change(&paren.expr),
-            Expr::Reference(reference) => self.change(&reference.expr),
-            Expr::Unary(unary) => self.change(&unary.expr),
-            Expr::Tuple(places) => places.elems.iter().for_each(|place: &Expr| self.change(place)),
-            _ => {}
-        }
+        self.changed.extend(names_of_place(place));
     }
 
     /// A field path: a captured name, or `self`, followed by named fields only; read through parentheses and the
@@ -300,8 +292,10 @@ impl CaptureAnalyzer {
             }
             Expr::MethodCall(call) => {
                 let method: String = call.method.to_string();
-                if !call.args.is_empty() || method.ends_with("_mut") {
+                if method.ends_with("_mut") {
                     self.change(&call.receiver);
+                } else if !call.args.is_empty() {
+                    self.perhaps_changed.extend(names_of_place(&call.receiver));
                 }
                 // A method of a handle's `node` is a use of the handle: `x.node.get()` reads `x`, `x.node.set(v)`
                 // may write it, as `x.get()` and `x.set(v)` do.
@@ -512,6 +506,13 @@ impl CaptureAnalyzer {
     pub(crate) fn pat(&mut self, pat: &Pat) {
         struct Guards<'a>(&'a mut CaptureAnalyzer);
         impl<'ast> Visit<'ast> for Guards<'_> {
+            fn visit_pat_ident(&mut self, bound: &'ast syn::PatIdent) {
+                if bound.mutability.is_some() {
+                    self.0.bound_mut.insert(bound.ident.to_string());
+                }
+                syn::visit::visit_pat_ident(self, bound);
+            }
+
             fn visit_pat_guard(&mut self, guarded: &'ast syn::PatGuard) {
                 self.visit_pat(&guarded.pat);
                 self.0.expr(&guarded.guard);
@@ -720,6 +721,21 @@ impl CaptureAnalyzer {
                 _ => {}
             }
         }
+    }
+}
+
+/// What `place` is of: the name it starts from, through fields, indices and calls, or each of a tuple's.
+fn names_of_place(place: &Expr) -> Vec<String> {
+    match ungroup_all(place) {
+        Expr::Path(path) => single_name(path).map(ToString::to_string).into_iter().collect(),
+        Expr::Field(field) => names_of_place(&field.base),
+        Expr::Index(index) => names_of_place(&index.expr),
+        Expr::MethodCall(call) => names_of_place(&call.receiver),
+        Expr::Paren(paren) => names_of_place(&paren.expr),
+        Expr::Reference(reference) => names_of_place(&reference.expr),
+        Expr::Unary(unary) => names_of_place(&unary.expr),
+        Expr::Tuple(places) => places.elems.iter().flat_map(names_of_place).collect(),
+        _ => Vec::new(),
     }
 }
 

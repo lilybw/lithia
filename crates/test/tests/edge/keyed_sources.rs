@@ -442,6 +442,146 @@ async fn a_local_counts_as_what_it_was_made_from() {
     });
 }
 
+/// Where its requests go to, made outside the block that asks it.
+#[derive(Clone, Copy, PartialEq)]
+struct Client {
+    base: u32,
+}
+
+impl Client {
+    fn posts(&self, id: u32, page: u32) -> u32 {
+        self.base + id * 10 + page
+    }
+
+    fn user(&self, id: u32) -> u32 {
+        self.base + id
+    }
+}
+
+/// Adds `by` to `total` and returns it.
+fn next(total: &mut u32, by: u32) -> u32 {
+    *total += by;
+    *total
+}
+
+/// An emit only reads the locals it names, so a load beside it or after it is not made of what else it is given, in either
+/// order; one that changes a `mut` local, or a name from outside, counts for the loads after it.
+#[allow(clippy::needless_late_init, reason = "a local assigned after its `let` is one of the cases")]
+#[lithia::test]
+async fn an_emit_counts_for_another_load_only_where_it_changes_what_that_is_made_of() {
+    let (x, y): (SourceHandle<u32>, SourceHandle<u32>) = read();
+    macro_rules! started_by_page {
+        ($case:literal, $user_too:literal, |$id:ident, $page:ident, $posts:ident, $user:ident| $made:expr) => {{
+            let started: [Arc<AtomicU32>; 2] = [Arc::new(AtomicU32::new(0)), Arc::new(AtomicU32::new(0))];
+            let counted = |started: &[Arc<AtomicU32>; 2]| -> [u32; 2] {
+                [started[0].load(Ordering::SeqCst), started[1].load(Ordering::SeqCst)]
+            };
+            let (x, y): (SourceHandle<u32>, SourceHandle<u32>) = (x.clone(), y.clone());
+            x.set(2);
+            y.set(1);
+            lithia::flush().await;
+            let of_maker: [Arc<AtomicU32>; 2] = started.clone();
+            let maker: DerivedHandle<Vec<SourceHandle<u32>>> = node!(|x, y| {
+                let ($id, $page): (u32, u32) = (*x.get(), *y.get());
+                let $posts = |of: u32| load(of_maker[0].clone(), of);
+                let $user = |of: u32| load(of_maker[1].clone(), of);
+                let store = $made;
+                vec![store.posts.clone(), store.user.clone()]
+            });
+            lithia::flush().await;
+            let _first: Vec<u32> = held_by(&made_by(&maker)).await;
+            assert_eq!(counted(&started), [1, 1], "{}", $case);
+            y.set(2);
+            lithia::flush().await;
+            let _paged: Vec<u32> = held_by(&made_by(&maker)).await;
+            assert_eq!(counted(&started), [2, 1 + u32::from($user_too)], "{}: `page` changed", $case);
+            x.set(4);
+            lithia::flush().await;
+            let _other: Vec<u32> = held_by(&made_by(&maker)).await;
+            assert_eq!(counted(&started), [3, 2 + u32::from($user_too)], "{}: `id` changed", $case);
+        }};
+    }
+    started_by_page!("the page's first", false, |id, page, posts, user| node!(
+        (posts, user) { let id = id + 1; emit { posts: posts(id * 10 + page), user: user(id) }; }, { key: 0u8 }
+    ));
+    started_by_page!("the page's last", false, |id, page, posts, user| node!(
+        (posts, user) { let id = id + 1; emit { user: user(id), posts: posts(id * 10 + page) }; }, { key: 0u8 }
+    ));
+    started_by_page!("two emits", false, |id, page, posts, user| node!(
+        (posts, user) {
+            let id = id + 1;
+            emit { posts: posts(id * 10 + page) };
+            emit { user: user(id) };
+        },
+        { key: 0u8 }
+    ));
+    started_by_page!("a clone of it", false, |id, page, posts, user| node!(
+        (posts, user) {
+            let name = id.to_string();
+            emit { posts: posts(name.clone().len() as u32 * 10 + page), user: user(name.parse().unwrap_or(id)) };
+        },
+        { key: 0u8 }
+    ));
+    started_by_page!("a client from outside", false, |id, page, posts, user| {
+        let client: Client = Client { base: 100 };
+        node!(
+            (posts, user) {
+                let id = id + 1;
+                emit { posts: posts(client.posts(id, page)), user: user(client.user(id)) };
+            },
+            { key: 0u8 }
+        )
+    });
+    started_by_page!("a client of the block's own", false, |id, page, posts, user| node!(
+        (posts, user) {
+            let client = Client { base: id };
+            emit { posts: posts(client.posts(1, page)), user: user(client.user(1)) };
+        },
+        { key: 0u8 }
+    ));
+    started_by_page!("a `mut` local lent to the first", true, |id, page, posts, user| node!(
+        (posts, user) {
+            let mut total = id;
+            emit { posts: posts(next(&mut total, page)), user: user(total) };
+        },
+        { key: 0u8 }
+    ));
+    started_by_page!("one lent through another local", true, |id, page, posts, user| node!(
+        (posts, user) {
+            let mut total = id;
+            let into = &mut total;
+            emit { posts: posts(next(into, page)) };
+            emit { user: user(total) };
+        },
+        { key: 0u8 }
+    ));
+    started_by_page!("a name from outside that the first changes", true, |id, page, posts, user| {
+        let mut total: u32 = id;
+        node!(
+            (posts, user) {
+                let into = &mut total;
+                emit { posts: posts(next(into, page)), user: user(*into) };
+            },
+            { key: 0u8 }
+        )
+    });
+    started_by_page!("a local that the first assigns", true, |id, page, posts, user| node!(
+        (posts, user) {
+            let of;
+            emit { posts: posts({ of = id + page; of }), user: user(of) };
+        },
+        { key: 0u8 }
+    ));
+    started_by_page!("a cell that a statement sets", true, |id, page, posts, user| node!(
+        (posts, user) {
+            let cell = std::cell::Cell::new(id);
+            cell.set(id + page);
+            emit { posts: posts(id + page), user: user(cell.get()) };
+        },
+        { key: 0u8 }
+    ));
+}
+
 /// What the block returns is compared as its emits are, a local of its own as what it was made from.
 #[lithia::test]
 async fn a_returned_load_through_a_local_is_compared_by_what_the_local_was_made_from() {

@@ -215,7 +215,7 @@ shows only when its test is run.
   the `Pending` a phase lets be stabilized, and flicker
   suppression's loom models: a stabilization under way marked busy until its stamp is set, and the state
   and error read under the stabilization lock.
-- N1–N126 but N61, and N131–N136, `node!` and named types:
+- N1–N126 but N61, and N131–N138, `node!` and named types:
   - N1–N2, what `node!` keeps of a value and its field paths; N3–N5, the reads it leaves undereferenced;
     N6, a field's value;
   - N7–N33, how sites are named and how the names and types written at them resolve: raw names, `cfg`
@@ -259,7 +259,8 @@ shows only when its test is run.
     nothing, a let-chain that opens a macro's arguments and a pattern of both literals that does not;
   - N131 and N132, what an async block reads, which its maker does not, and a field's own key;
   - N133–N136, two dependencies of one name, the options of an output without parentheses, an output that nothing
-    gives a type and two loads made of the same.
+    gives a type and two loads made of the same;
+  - N137 and N138, what an emit gives one output beside the load of another that names the same local.
 - M1–M6, the reading of a manifest for the ecosystem's attributes.
 - A1–A3, what the public API costs: a reader counted only once it is kept, polled or not, and the trace of a
   run's writes pruned by a floor.

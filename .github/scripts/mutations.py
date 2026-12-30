@@ -3541,6 +3541,22 @@ MUTATIONS: list[Mutation] = [
         "        self.expressions += 0;\n",
         "edge", "a_load_of_another_expression_starts_though_it_is_made_of_the_same",
     ),
+    Mutation(
+        "N137", "What an emit gives one output counted for the load of another that names the same local, so which loads "
+        "start again depends on the order of its fields (spec §4.7)",
+        "crates/macro/src/node/load_inputs.rs",
+        "            (true, _) => self.captures.changed.contains(name) || changeable.contains(name) && self.uses(name),\n",
+        "            (true, _) => self.captures.changed.contains(name) || self.uses(name),\n",
+        "edge", "an_emit_counts_for_another_load_only_where_it_changes_what_that_is_made_of",
+    ),
+    Mutation(
+        "N138", "A `mut` local that an emit changes for one output taken as only read, so a load made of it afterwards never "
+        "starts (spec §4.7)",
+        "crates/macro/src/node/load_inputs.rs",
+        "let is_changeable = |name: &&String| may_borrow || part.captures.bound_mut.contains(*name);\n",
+        "let is_changeable = |_: &&String| may_borrow;\n",
+        "edge", "an_emit_counts_for_another_load_only_where_it_changes_what_that_is_made_of",
+    ),
 ]
 
 # A test function: its attribute, any others after it, and its name.
