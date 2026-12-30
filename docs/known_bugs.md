@@ -11,15 +11,6 @@ generations keep alive until they are scoped, disposed or dropped (§10.1, §10.
 
 ## Reproduced, not yet fixed
 
-- A parent's failure can let `flush` return while a run it stopped is still in its first poll. `h`, an async node with
-  `resilience: NONE`, reads `p` and `j`, and its first run is suspended. `p.set(2)` starts a successor, and in the same
-  propagation window a node that reads `p` writes to what `j` reads. If `j` panics while the successor is in its first
-  poll, `flush` returns with `h` `Failed` and its body still running, and what that poll writes lands after `flush`
-  (38 of 40 rounds of a probe with a 6 ms poll). In `decide`, a failure supersedes the run and settles the entry without
-  asking whether the run owes a release, and here it serves only propagation windows released before. The spec's rule
-  stands (§7.2, During a run: a run has released once its first poll has). The likely fix is for the entry to join the
-  superseded run when that run owes a release. In the TLA+ models only `MCWaitingFramed` checks
-  `FlushWaitsForFirstPolls`, and none of its nodes fails.
 - An emission's change can reach a child in another propagation window first. A body publishes the value at the emit, and
   its poll's batch delivers it when the poll ends. Until then, for as long as the body goes on working in that poll,
   another thread can settle the node unchanged in a propagation window `w` whose change is older than the emission. The
@@ -69,36 +60,35 @@ None.
 - The TLA+ models (`docs/tla`) check small graphs only, one feature or two per model, and leave out
   the rerun rate, a diagnostic. The loom models (`crates/test/tests/loom/`) run with at most three
   preemptions on each push and four on nightly.
-- cargo-mutants 27.1.0 makes 3 282 mutants of the engine. `.cargo/mutants.toml` leaves out 353 that are
+- cargo-mutants 27.1.0 generates 3 282 faults in the engine. `.cargo/mutants.toml` leaves out 353 that are
   compiled only for loom or cannot change what lithia does (`VERIFICATION.md` names the groups). Of
   the rest, 160 survived the tests at the review of 2026-11-27, and the rc.3 reviews below list what
   they left. Most were protocol and lifetime paths that only particular interleavings reach:
   supersession with handovers, cut reruns, creator gating and its two resume paths, children linked
   while a parent runs or is disposed, settling deferred to an operation's end, and `settled`'s quiet
   checks between steps. The TLA+ and loom models check those paths; cargo-mutants runs neither. Of 11
-  such mutants run against the loom models at two preemptions, 5 fail a model. No test tells the others
+  such faults run against the loom models at two preemptions, 5 fail a model. No test tells the others
   apart: `LITHIA_RERUN_RATE` and
   `LITHIA_TEST_TIMEOUT_MS` set to 0, a lineage's copy of a key or a keyed node's kept inputs dropped
   inline, place counts of unkeyed creations at one site, drops grouped by runtime, and parents released
   without the worklist (the 20 002-node chain frees without recursion either way).
-- The cargo-mutants review of 2026-12-21 (the extended run of a07bcef, which left 340 distinct mutants alive of about 2 960
-  tested) caught 139 of them with new tests, left out 115 as unable to change what lithia does and leaves 85 alive;
-  `refresh`'s kill, alive then, is caught by the test of a keyed block restarted while it runs.
+- The cargo-mutants review of 2026-12-21 (the extended run of a07bcef, which missed 340 distinct generated faults of about
+  2 960) caught 139 of them with new tests, left out 115 as unable to change what lithia does and leaves 85 alive;
+  `refresh`'s fault, missed then, is caught by the test of a keyed block restarted while it runs.
   The alive ones need an interleaving, a state a test cannot make, or a code path that two routes share:
   `deliver_framed` and `served_by` (an unframed write under way beside a seed, Case N, and a run another thread
   superseded, which loom's `creation` model and the TLA+ models check), the carry of `release_children` to the
   children of a node that `decide` settles at once, and `settle`'s fold of a release into an owed entry's frames;
   `start_run`'s tests of a creator standing over its child and of an orphaned one (creator gating), `after_poll`'s
   and `end_run`'s and `abandon`'s tests of the run a slot still holds, `end_unsuperseded`'s release count, and
-  `drain_end`'s `releasing` flag, which differ only while another thread's run ends; `dispose_unchecked`'s
-  partition of children linked while a parent is disposed, which they find the parent closed for anyway;
+  `drain_end`'s `releasing` flag, which differ only while another thread's run ends;
   `SharedKey::drop` and `CapturedComparisonInputs::release`, which hand a key's copies to the drop gather, and `Detached::release`,
   whose chain frees without recursion at any depth a test builds; `link`'s `standing` for a child whose creator is
   let go of, `AfterUnlock::resume`, `keep_lineage` above, `publish` below, and the `open` of the
   fast path, whose guards a second thread's run reaches. A key a run creates twice at one site was reported twice,
   by the lookup that found the first and again as the second joined its creator; it is reported once now. The groups
   of `op.rs`, `rise.rs`, `trial.rs` and `counts.rs` below are as the rc.3 reviews left them.
-- The rc.3 review of `engine/lifetime/drops.rs` and `engine/lifetime/op.rs` leaves 19 mutants alive. `release_parents`
+- The rc.3 review of `engine/lifetime/drops.rs` and `engine/lifetime/op.rs` misses 19 generated faults. `release_parents`
   replaced by dropping the list at once: a chain of nodes a body made frees on a 256 KiB stack without it,
   because the nodes' other references go first. `Operation::drop` settling when a nested operation ends,
   `note_marked` (the walks that pass a mark lift it), `keep_to_end` (6: a support's reference dropped at once
@@ -106,7 +96,7 @@ None.
   nodes, and its run-now branch is reached only outside an operation, which both callers hold) change when a
   node is freed or started, which only an interleaving or a lock held shows. `note_candidate` (6) is reached
   only when a trial hands on a fall a claimed node owes. The TLA+ and loom models check those paths.
-- The rc.3 review of `expand/create.rs`, `engine/graph/node.rs`, `engine/value_cell.rs` and `engine/sync.rs` leaves three mutants alive, all
+- The rc.3 review of `expand/create.rs`, `engine/graph/node.rs`, `engine/value_cell.rs` and `engine/sync.rs` misses three generated faults, all
   in `new_node` and `refresh`. A reclaimed keyed node keeps its lineage in its creator's record (`keep_lineage`),
   which only a third run of the creator finds, and which names no writer any test sees. The
   initial stabilized state of a node (`!=` to `==` beside `SubNodeStamps::new`) matters only to the first comparison
@@ -116,17 +106,17 @@ None.
   count of runs shows it. The first-run warning of a node made in a body (`delete !` in `held`) changes only a
   diagnostic, on paths where a creator and its child interleave. Those from `sync.rs` that only the loom shim or a
   weak-memory interleaving shows are left out in `.cargo/mutants.toml`, or checked by the loom models.
-- The rc.3 review of `engine/run/future.rs` left two mutants alive in the check that a run still current publishes
+- The rc.3 review of `engine/run/future.rs` missed two generated faults in the check that a run still current publishes
   the value its body returned. That check is now the one every item makes, an emit too (`is_current` in
-  `engine/graph/node.rs`), which the edge tests that supersede a run mid-poll cover (kept mutation E5).
+  `engine/graph/node.rs`), which the edge tests that supersede a run mid-poll cover (FI test E5).
   A third, `delete !` in `end_poll`, sends a first poll's end through `after_poll` and `finalize` instead of
   `end_first_poll`, which does both in one lock section and stands aside for any run they must treat otherwise; no
   test tells the two routes apart, and their equivalence rests on reading the code, so it stays listed here.
-- The rc.3 review of support leaves three mutants alive in `attempt` (`engine/lifetime/support/trial.rs`): the test of `BLOCKS` that gives
+- The rc.3 review of support misses three generated faults in `attempt` (`engine/lifetime/support/trial.rs`): the test of `BLOCKS` that gives
   `apply` the blocking a trial's let-go keeps (`!=` to `==`, `&` to `|` and to `^`). A wrong value there changes
   the let-go member's mark and its children's blocked counts only until `release` settles every claimed node
   from its counts, which no test reads between the two.
-- The rc.3 review of the first 250 lines of support leaves six mutants alive, now in `engine/lifetime/support/rise.rs`,
+- The rc.3 review of the first 250 lines of support misses six generated faults, now in `engine/lifetime/support/rise.rs`,
   which no test tells apart. A walk's memory of the nodes it visited (`Seen::insert`, `<` against `==`, `>` and `<=`) keeps them in an
   inline list or a set, and both find a node already visited. The count of anchors a rise from zero starts with
   (`count | RISING` against `count ^ RISING`) differs only for a count of the top bit. The two in `rise_walk`'s

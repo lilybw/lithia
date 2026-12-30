@@ -23,6 +23,7 @@ use crate::engine::graph::scheduling::run_slot::{FirstPollsDue, RunSlot, ServedL
 use crate::engine::graph::scheduling::subscribers::Subscribers;
 use crate::engine::graph::scheduling::waves::UnframedWaves;
 use crate::engine::graph::sub_nodes::SubNodesChanged;
+use crate::engine::lifetime::last_item::LostParents;
 use crate::engine::sync::{Mutex, MutexGuard};
 
 /// What a node is scheduled by: its scheduling lock and state, its current run and the lock its writers take.
@@ -95,8 +96,6 @@ pub(crate) struct SchedulingState {
     pub(crate) disposed: bool,
     /// A stopped run's generation is being released; the node is not quiet until it is.
     pub(crate) releasing: bool,
-    /// Failed through its parents rather than its own panic.
-    pub(crate) failed_by_parents: bool,
     /// On a chain root: no node below has two parents or `batches: WHOLE`, so a write may go
     /// unframed (spec §7.2, Framing).
     pub(crate) unframed_writes_allowed: bool,
@@ -124,10 +123,13 @@ pub(crate) struct RunSchedule {
     /// The first polls of loads yet to end, and the propagation windows that wait for those alone; made for the first.
     pub(crate) first_polls_due: Option<Box<FirstPollsDue>>,
     /// Clock stamp when the run behind the node's values started; none while no run stands behind them: before the
-    /// first, once it declined one, or once a parent failed as one was stopped, kept off or had panicked (spec §9.2).
+    /// first, once it declined one, or once a parent's failure kept one off that the stamps don't tell of (spec §9.2).
     pub(crate) ran_at: Stamp,
     /// It declined a run as nothing reached it, and owes that run once something does again (spec §7.2, Creator order).
     pub(crate) owes_a_run: bool,
+    /// What it keeps for the parents it lost, disposed of or constant; made for the first, and there for good, so that the
+    /// node is looked at each time it may have come to rest (spec §10.5).
+    pub(crate) lost_parents: Option<Box<LostParents>>,
     /// Propagation windows that became ready while a `batches: WHOLE` node waited, since its last run started.
     pub(crate) whole_deferred: u32,
     /// Run starts in the current window, for the rerun-rate warning (spec §12).
@@ -143,6 +145,7 @@ impl RunSchedule {
             first_polls_due: None,
             ran_at: Stamp::NONE,
             owes_a_run: false,
+            lost_parents: None,
             whole_deferred: 0,
             rate: crate::engine::diag::RateWindow::new(),
         }
@@ -221,7 +224,6 @@ impl SchedulingState {
             creations: None,
             disposed: false,
             releasing: false,
-            failed_by_parents: false,
             unframed_writes_allowed: true,
             waves: None,
             claim: None,
@@ -438,12 +440,10 @@ impl SchedulingState {
             || self.run_tasks_holding.any())
     }
 
-    /// Closes the node to new children, releasing its generation into `out`; returns what it let go of and the
-    /// children linked so far.
-    pub(crate) fn close(&mut self, out: &mut Vec<NodeRef>) -> (LetGo, Vec<NodeRef>) {
+    /// Closes the node to new children, releasing its generation into `out`; returns what it let go of.
+    pub(crate) fn close(&mut self, out: &mut Vec<NodeRef>) -> LetGo {
         self.disposed = true;
-        let linked: Vec<NodeRef> = self.subscribers.live().into_vec();
-        (self.release_all(out), linked)
+        self.release_all(out)
     }
 
     /// Records a node created by this node's run in its generation, or, keyed, in its keyed set, if it is `held` there;

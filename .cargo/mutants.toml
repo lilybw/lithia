@@ -1,7 +1,7 @@
-# cargo-mutants (https://mutants.rs) leaves out the mutants below. Each group lies outside the build
+# cargo-mutants (https://mutants.rs) leaves out the generated faults below. Each group lies outside the build
 # cargo-mutants tests or cannot change what lithia does; docs/VERIFICATION.md has the review. Patterns
-# name one mutant each, by its function and text, and a column or line where the text repeats; a
-# pattern that stops matching after an edit lets its mutant be tested, and reported, again.
+# name one generated fault each, by its function and text, and a column or line where the text repeats; a
+# pattern that stops matching after an edit lets its fault be tested, and reported, again.
 
 # Compiled only with `--cfg lithia_loom`, which the loom models run and cargo-mutants does not.
 exclude_globs = ["crates/lithia/src/engine/exec/model.rs"]

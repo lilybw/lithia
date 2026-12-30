@@ -15,7 +15,9 @@ use crate::engine::graph::node::{AnyNode, NodeRef, WeakNodeRef};
 use crate::engine::graph::scheduling::SchedulingLockGuard;
 use crate::engine::lifetime::op::Operation;
 use crate::engine::lifetime::support::RISING;
-use crate::engine::lifetime::support::counts::{crossing_up_pending, flags_of, settle_now};
+use crate::engine::lifetime::support::counts::{
+    crossing_up_pending, flags_of, has_outside_handles, note_last_anchor_fell, settle_now,
+};
 use crate::engine::lifetime::support::flags::{CLAIMED, INFLIGHT, SUPPORTED};
 use crate::engine::lifetime::support::marks::lift;
 use crate::engine::lifetime::support::trial::Trial;
@@ -52,6 +54,27 @@ pub(crate) fn add_anchors(lifetime: &Lifetime, count: usize, node: impl FnOnce()
             }
             Err(now) => seen = now,
         }
+    }
+}
+
+/// Keeps `node` supported as an anchor does until `let_rest` takes that back, without reaching it (spec §10.5).
+pub(crate) fn keep_until_rest(node: &NodeRef) {
+    let lifetime: &Lifetime = node.lifetime();
+    lifetime.kept_until_rest.fetch_add(1, Ordering::SeqCst);
+    let anchors: usize = lifetime.anchors.load(Ordering::SeqCst);
+    if anchors == 0 || anchors & RISING != 0 {
+        rise(std::slice::from_ref(node));
+    }
+}
+
+/// Takes back `count` of what kept `node` until it came to rest, whose last may let go of it.
+pub(crate) fn let_rest(node: &NodeRef, count: u32) {
+    if count == 0 {
+        return;
+    }
+    let before: u32 = node.lifetime().kept_until_rest.fetch_sub(count, Ordering::SeqCst);
+    if before == count && !has_outside_handles(node.lifetime()) {
+        note_last_anchor_fell(node.clone());
     }
 }
 

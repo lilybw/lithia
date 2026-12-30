@@ -9,6 +9,8 @@ use std::sync::{Arc, Mutex};
 use lithia::{Accessor, Changes, DerivedHandle, Setter, SourceHandle, State, Unsettable, node};
 use tokio::sync::Notify;
 
+use crate::waits_for_first_polls::{Gate, Hold, gate};
+
 fn count(runs: &AtomicU32) -> u32 {
     runs.load(Ordering::SeqCst)
 }
@@ -91,9 +93,12 @@ async fn an_async_body_publishes_each_emit_as_a_yield_would() {
     assert_eq!(*fed.last.get(), 5);
 }
 
+/// `equals` decides from the first value on, for which an output holds its `init` or its type's default, as a derived node
+/// does (spec §3.7 rule 5, §6.4).
 #[lithia::test]
 async fn an_outputs_equals_decides_whether_it_changed() {
     let n: SourceHandle<u32> = node!(1);
+    let own: DerivedHandle<u32> = node!(|n| *n.get(), { equals: |a: &u32, b: &u32| a / 10 == b / 10 });
     let b = node!(|n| (tens { equals: |a: &u32, b: &u32| a / 10 == b / 10 }) {
         emit { tens: *n.get() };
     });
@@ -103,12 +108,13 @@ async fn an_outputs_equals_decides_whether_it_changed() {
         *b.tens.get()
     });
     lithia::flush().await;
-    n.set(7); // equal by tens: nothing changes
-    lithia::flush().await;
-    assert_eq!((count(&runs), *b.tens.get()), (1, 1));
+    assert_eq!((count(&runs), *b.tens.get(), *own.get()), (1, 0, 0), "equal by tens to the default");
     n.set(12);
     lithia::flush().await;
-    assert_eq!((count(&runs), *b.tens.get()), (2, 12));
+    assert_eq!((count(&runs), *b.tens.get(), *own.get()), (2, 12, 12));
+    n.set(17);
+    lithia::flush().await;
+    assert_eq!((count(&runs), *b.tens.get(), *own.get()), (2, 12, 12));
 }
 
 #[lithia::test]
@@ -141,9 +147,9 @@ async fn an_output_keeps_its_node_alive() {
 }
 
 #[lithia::test]
-async fn outputs_share_their_nodes_state() {
+async fn an_output_fails_with_its_host_node_only_if_its_resilience_says_so() {
     let n: SourceHandle<u32> = node!(1);
-    let b = node!(|n| (a, c) {
+    let b = node!(|n| (a, c { resilience: NONE }) {
         assert!(*n.get() != 0, "zero");
         emit { a: *n.get(), c: *n.get() };
     });
@@ -151,14 +157,19 @@ async fn outputs_share_their_nodes_state() {
     assert!(b.a.node.state().get() == State::Ready);
     n.set(0);
     lithia::flush().await;
-    assert!(b.a.node.state().get() == State::Failed);
+    assert!(b.node.state().get() == State::Failed);
+    assert!(b.a.node.state().get() == State::Ready);
     assert!(b.c.node.state().get() == State::Failed);
-    n.set(2); // a later run recovers every output
+    n.set(2); // a later run recovers it
     lithia::flush().await;
     assert!(b.c.node.state().get() == State::Ready);
     lithia::dispose(&b);
-    assert!(b.a.node.state().get() == State::Ghost);
-    assert!(b.c.node.state().get() == State::Ghost);
+    assert!(b.a.node.state().get() == State::Ready);
+    assert!(b.c.node.state().get() == State::Failed);
+    assert_eq!(
+        (*b.c.node.error().get()).as_ref().map(|error: &Arc<lithia::Failure>| error.message.clone()),
+        Some("host disposed".to_string())
+    );
 }
 
 #[lithia::test]
@@ -181,10 +192,10 @@ async fn a_source_output_offers_the_views_a_source_node_does() {
 }
 
 #[lithia::test]
-async fn a_write_to_a_failed_output_clears_its_failure_and_leaves_its_host_nodes() {
+async fn a_write_to_an_output_failed_with_its_host_node_shows_once_that_recovers() {
     let (tx, mut rx): (tokio::sync::mpsc::UnboundedSender<u32>, tokio::sync::mpsc::UnboundedReceiver<u32>) =
         tokio::sync::mpsc::unbounded_channel();
-    let fed = node!((level: u32) async move {
+    let fed = node!((level: u32 { resilience: NONE }) async move {
         while let Some(v) = rx.recv().await {
             assert!(v != 0, "zero");
             emit { level: v };
@@ -196,9 +207,11 @@ async fn a_write_to_a_failed_output_clears_its_failure_and_leaves_its_host_nodes
     }
     fed.level.set(9);
     lithia::flush().await;
-    assert_eq!(*fed.level.get(), 9);
-    assert!(fed.level.node.state().get() == State::Ready);
-    assert!(fed.node.state().get() == State::Failed);
+    let both = || -> (State, State) { (*fed.node.state().get(), *fed.level.node.state().get()) };
+    assert_eq!((*fed.level.get(), both()), (9, (State::Failed, State::Failed)));
+    fed.node.set(());
+    lithia::flush().await;
+    assert_eq!((*fed.level.get(), both()), (9, (State::Ready, State::Ready)));
 }
 
 #[lithia::test]
@@ -316,7 +329,7 @@ fn nonzero(v: u32) -> Option<u32> {
 }
 
 #[lithia::test]
-async fn an_output_whose_emit_a_macro_left_before_keeps_its_default() {
+async fn an_output_whose_emit_a_macro_left_before_stays_pending() {
     let n: SourceHandle<u32> = node!(0);
     let b = node!(|n| (len) {
         let text: String = format!("{}", nonzero(*n.get())?);
@@ -326,8 +339,8 @@ async fn an_output_whose_emit_a_macro_left_before_keeps_its_default() {
     lithia::flush().await;
     assert_eq!(
         (*b.len.get(), *b.len.node.state().get()),
-        (0, State::Ready),
-        "the body left before the emit, and ended"
+        (0, State::Pending),
+        "the body left before the emit, and gave it no value"
     );
     n.set(42);
     lithia::flush().await;
@@ -343,8 +356,8 @@ macro_rules! leave_where {
     };
 }
 
-/// A macro before an emit may leave the body, as this one does: the output shows its `init` and is `Pending` until the
-/// first run has ended, which gives it no value (spec §3.7 rule 5).
+/// A macro before an emit may leave the body, as this one does: the output shows its `init` and is `Pending` until a run
+/// gives it a value (spec §3.7 rule 5).
 #[lithia::test]
 async fn an_output_whose_emit_a_macro_may_leave_before_shows_its_init_as_pending() {
     let (n, source_leaves): (SourceHandle<u32>, bool) = (node!(0), true);
@@ -356,8 +369,8 @@ async fn an_output_whose_emit_a_macro_may_leave_before_shows_its_init_as_pending
     lithia::flush().await;
     assert_eq!(
         (*b.len.get(), *b.len.node.state().get()),
-        (9, State::Ready),
-        "the body left before the emit, and ended"
+        (9, State::Pending),
+        "the body left before the emit, and gave it no value"
     );
     n.set(4);
     lithia::flush().await;
@@ -366,7 +379,7 @@ async fn an_output_whose_emit_a_macro_may_leave_before_shows_its_init_as_pending
         leave_where!(source_leaves);
         emit { len: 4 };
     });
-    assert_eq!((*source.len.get(), *source.len.node.state().get()), (9, State::Ready), "a source's block has run");
+    assert_eq!((*source.len.get(), *source.len.node.state().get()), (9, State::Pending), "nor does a source's block");
 }
 
 /// A reader and a stream of an output's state see it leave `Pending` at its first emit, though its host-node is `Ready`
@@ -380,7 +393,9 @@ async fn an_outputs_state_changes_at_its_first_emit_though_its_host_node_stays_r
         opened.notified().await;
         emit { len: 2 };
     });
-    lithia_test::until(|| *b.node.get() == 1).await;
+    // Not on the value, which shows from the emit on: the state shows once the poll has ended.
+    lithia_test::until(|| *b.node.state().get() == State::Ready).await;
+    assert_eq!(*b.node.get(), 1);
     let runs: Arc<AtomicU32> = Arc::default();
     let ready: DerivedHandle<bool> = node!(|b.len.node.state() as state| *state.get() == State::Ready);
     let _of_the_host: DerivedHandle<()> = node!(|b.node.state() as state| {
@@ -399,6 +414,29 @@ async fn an_outputs_state_changes_at_its_first_emit_though_its_host_node_stays_r
     lithia_test::until(|| *ready.get()).await;
     lithia::testing::settled(&b).await;
     assert_eq!(count(&runs), 1, "a reader of the host-node's state ran for a change of an output's");
+}
+
+/// A value shows from its emit on, and the state it changes once the emitting poll has ended: a reader of the state made
+/// between the two sees `Pending`, and reruns (spec §3.4, §7.6).
+#[lithia::test(tokio::test(flavor = "multi_thread", worker_threads = 4))]
+async fn an_emitted_value_shows_before_the_state_it_changes() {
+    let (held, first_poll): (Hold, Gate) = gate();
+    let b: SourceHandle<u32> = node!(async move {
+        emit { node: 1u32 };
+        held.hold();
+        std::future::pending::<()>().await;
+    });
+    lithia_test::until(|| *b.get() == 1).await;
+    assert_eq!(*b.node.state().get(), State::Pending);
+    let seen: Arc<Mutex<Vec<State>>> = Arc::default();
+    let _reader: DerivedHandle<()> = node!(|b.node.state() as state| seen.lock().unwrap().push(*state.get()));
+    lithia_test::until(|| *seen.lock().unwrap() == [State::Pending]).await;
+    first_poll.open();
+    lithia::flush().await;
+    assert_eq!(
+        (*b.node.state().get(), seen.lock().unwrap().as_slice()),
+        (State::Ready, [State::Pending, State::Ready].as_slice())
+    );
 }
 
 /// A write from outside ends the `Pending` of an output its feed has yet to emit, and its state's readers rerun.
@@ -482,8 +520,7 @@ async fn the_later_of_two_emits_of_an_output_in_a_run_is_kept() {
     assert_eq!((count(&runs), *reader.get()), (3, 8));
 }
 
-/// An emit equal to an output's `init` changes no value and ends its `Pending`, as any item of a node does (spec §3.4,
-/// §3.7 rule 5).
+/// An emit equal to an output's `init` is its first value, which ends its `Pending` (spec §3.4, §3.7 rule 5).
 #[lithia::test]
 async fn an_output_emitted_its_init_is_ready() {
     let n: SourceHandle<u32> = node!(0);
@@ -501,6 +538,26 @@ async fn an_output_emitted_its_init_is_ready() {
     lithia::flush().await;
     assert!(b.out.node.state().get() == State::Ready);
     assert_eq!(*b.out.get(), 3);
+}
+
+/// A first write equal to the default an output holds makes it `Ready`, which readers of its state hear, and is no change
+/// to readers of its value (spec §3.7 rule 5, §6.4).
+#[lithia::test]
+async fn a_first_write_equal_to_the_default_of_an_output_reaches_readers_of_its_state_alone() {
+    let host = node!((first: u32) {});
+    let runs: Arc<AtomicU32> = Arc::default();
+    let counted: Arc<AtomicU32> = runs.clone();
+    let reader: DerivedHandle<u32> = node!(|host.first| {
+        counted.fetch_add(1, Ordering::SeqCst);
+        *host.first.get()
+    });
+    let ready: DerivedHandle<bool> = node!(|host.first.node.state() as state| *state.get() == State::Ready);
+    lithia::testing::settled(&reader).await;
+    lithia::testing::settled(&ready).await;
+    assert_eq!((*host.first.node.state().get(), *ready.get(), count(&runs)), (State::Pending, false, 1));
+    host.first.set(0);
+    lithia::flush().await;
+    assert_eq!((*host.first.node.state().get(), *ready.get(), count(&runs)), (State::Ready, true, 1));
 }
 
 /// An emit commits when it is made, so a write made after it in the same poll replaces it (spec §3.7 rule 4, Case CB).
@@ -569,10 +626,10 @@ async fn an_emit_before_a_panic_lands_as_a_write_does() {
         assert!(v != 5, "five");
     });
     lithia::flush().await;
-    n.set(5); // the emit commits, then the body panics: the output keeps the value and fails with its node
+    n.set(5); // the emit commits, then the body panics: a failure of the node, which leaves the output its value
     lithia::flush().await;
-    assert_eq!(*g.out.get(), 5);
-    assert_eq!(g.out.node.state().get(), State::Failed);
+    assert_eq!((*g.out.get(), *g.out.node.state().get()), (5, State::Ready));
+    assert_eq!(g.node.state().get(), State::Failed);
 }
 
 #[lithia::test]

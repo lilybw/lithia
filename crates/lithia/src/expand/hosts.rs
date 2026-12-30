@@ -18,7 +18,7 @@ use crate::expand::outputs::OutputIndex;
 use crate::{NodeValue, Site};
 
 /// A source host-node whose block emits nothing itself: `value` and what `outputs` start with are where it starts.
-#[cfg(all(test, not(lithia_loom)))]
+#[cfg(test)]
 pub(crate) fn source_host<K: NodeValue>(
     site: &'static Site,
     value: K,

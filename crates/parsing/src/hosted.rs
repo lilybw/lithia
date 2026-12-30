@@ -107,6 +107,8 @@ pub struct OutputSpec {
     pub equals: Option<Expr>,
     /// Whether it is given `no_equals`.
     pub no_equals: bool,
+    /// Its `resilience: …`, if given.
+    pub resilience: Option<Expr>,
     /// Its `disposed: …`, if given.
     pub disposed: Option<Expr>,
 }
@@ -429,7 +431,7 @@ fn field_in_outputs(content: ParseStream<'_>) -> bool {
 impl OutputSpec {
     /// An output without options.
     fn named(vis: Visibility, name: Ident, ty: Option<Type>) -> OutputSpec {
-        OutputSpec { vis, name, ty, init: None, equals: None, no_equals: false, disposed: None }
+        OutputSpec { vis, name, ty, init: None, equals: None, no_equals: false, resilience: None, disposed: None }
     }
 }
 
@@ -466,6 +468,7 @@ pub(super) fn parse_outputs(content: ParseStream<'_>, in_source: bool) -> syn::R
                 match (option.name.to_string().as_str(), option.value) {
                     ("init", Some(value)) if spec.init.is_none() => spec.init = Some(value),
                     ("equals", Some(value)) if spec.equals.is_none() && !spec.no_equals => spec.equals = Some(value),
+                    ("resilience", Some(value)) if spec.resilience.is_none() => spec.resilience = Some(value),
                     ("disposed", Some(value)) if spec.disposed.is_none() => spec.disposed = Some(value),
                     ("no_equals", None) if spec.equals.is_none() && !spec.no_equals => spec.no_equals = true,
                     (name, _) => combine(
@@ -473,7 +476,7 @@ pub(super) fn parse_outputs(content: ParseStream<'_>, in_source: bool) -> syn::R
                         syn::Error::new_spanned(
                             &option.name,
                             format!(
-                                "`{name}` is not an output's option here; an output takes `init: …`, `disposed: …`, and `equals: …` or `no_equals`, once each"
+                                "`{name}` is not an output's option here; an output takes `init: …`, `resilience: …`, `disposed: …`, and `equals: …` or `no_equals`, once each"
                             ),
                         ),
                     ),

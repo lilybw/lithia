@@ -183,19 +183,21 @@ async fn a_failure_after_the_first_suspension_reaches_strict_children() {
 }
 
 #[lithia::test]
-async fn a_host_failing_after_an_emit_fails_its_strict_children() {
+async fn a_host_failing_after_an_emit_fails_the_strict_children_of_an_output_that_fails_with_it() {
     let input: SourceHandle<u32> = node!(1);
-    let items = node!(async |input| item {
+    let items = node!(async |input| (item { resilience: NONE }, lasting) {
         let value: u32 = *input.get();
-        emit { item: value };
+        emit { item: value, lasting: value };
         tokio::time::sleep(Duration::from_millis(5)).await;
         assert!(value != 0, "the poll after the emit fails");
     });
     let strict: DerivedHandle<u32> = node!(|items.item| *items.item.get() + 1, { resilience: NONE });
+    let strict_of_lasting: DerivedHandle<u32> = node!(|items.lasting| *items.lasting.get() + 1, { resilience: NONE });
     lithia::testing::settled(&items).await;
     input.set(0);
     lithia::testing::settled(&items).await;
     lithia::flush().await;
     assert!(items.node.state().get() == State::Failed);
     assert!(strict.node.state().get() == State::Failed);
+    assert_eq!((*strict_of_lasting.get(), *strict_of_lasting.node.state().get()), (1, State::Ready));
 }

@@ -38,12 +38,12 @@ pub(crate) struct Batch {
     pub(crate) reflows: Vec<(WeakNodeRef, NodeId, Stamp)>,
     /// New derived and async source nodes.
     pub(crate) creations: Vec<WeakNodeRef>,
-    /// Surviving children of a disposed node, which rerun.
-    pub(crate) reruns: Vec<WeakNodeRef>,
     /// Reclaimed keyed nodes whose captures changed, which rerun.
     pub(crate) refreshes: Vec<WeakNodeRef>,
     /// Nodes reached again that owe a run, and the stamp each took as it was.
     pub(crate) owed_runs: Vec<(WeakNodeRef, NodeId, Stamp)>,
+    /// Nodes that lost a parent, and the newest change of it that each reads: it reruns none that ran on that.
+    pub(crate) lost_parents: Vec<(WeakNodeRef, NodeId, Stamp)>,
     pub(crate) defers: Vec<Deferred>,
     /// Windows that waited for the first polls of loads it dropped, let go of once the writes above are delivered.
     pub(crate) held: HeldWindows,
@@ -54,22 +54,22 @@ impl Batch {
         self.writes.is_empty()
             && self.reflows.is_empty()
             && self.creations.is_empty()
-            && self.reruns.is_empty()
             && self.refreshes.is_empty()
             && self.owed_runs.is_empty()
+            && self.lost_parents.is_empty()
             && self.defers.is_empty()
             && self.held.is_empty()
     }
 
     /// Adds what `more` holds.
     pub(crate) fn append(&mut self, more: Batch) {
-        let Batch { writes, reflows, creations, reruns, refreshes, owed_runs, defers, held }: Batch = more;
+        let Batch { writes, reflows, creations, refreshes, owed_runs, lost_parents, defers, held }: Batch = more;
         self.writes.extend(writes);
         self.reflows.extend(reflows);
         self.creations.extend(creations);
-        self.reruns.extend(reruns);
         self.refreshes.extend(refreshes);
         self.owed_runs.extend(owed_runs);
+        self.lost_parents.extend(lost_parents);
         self.defers.extend(defers);
         self.held.append(held);
     }
@@ -169,6 +169,18 @@ pub(crate) fn record_owed_run(node: &NodeRef, stamp: Stamp) {
     record(move |batch: &mut Batch| batch.owed_runs.push(owed));
 }
 
+/// Records the disposal of a parent of each of `children`, with the newest change of it that each reads (spec §10.5).
+pub(crate) fn record_lost_parents(children: &[(NodeRef, Stamp)]) {
+    if children.is_empty() {
+        return;
+    }
+    let lost: Vec<(WeakNodeRef, NodeId, Stamp)> = children
+        .iter()
+        .map(|(child, newest): &(NodeRef, Stamp)| (Arc::downgrade(child), child.identity().id, *newest))
+        .collect();
+    record(move |batch: &mut Batch| batch.lost_parents.extend(lost));
+}
+
 /// Records a reflow in the current batch, or delivers it at once.
 pub(crate) fn record_reflow(node: &NodeRef, stamp: Stamp) {
     let detached: Option<Batch> = context::with_here(|here: ThreadContext<'_>| {
@@ -190,14 +202,6 @@ pub(crate) fn record_creation(node: &NodeRef) {
         record_in(here.frame, move |batch: &mut Batch| batch.creations.push(weak))
     });
     deliver_detached(detached);
-}
-
-/// Records surviving children of a disposed node, which rerun.
-pub(crate) fn record_reruns(nodes: Vec<WeakNodeRef>) {
-    if nodes.is_empty() {
-        return;
-    }
-    record(move |batch: &mut Batch| batch.reruns.extend(nodes));
 }
 
 /// Records a deferred function in the current batch, or attaches it to the latest propagation window.

@@ -122,9 +122,9 @@ pub(crate) enum TaskTakenIn {
 /// What a load under way gave its node.
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(crate) enum LoadGave {
-    /// A value or a failure, as its last act.
+    /// A value, as its last act.
     LastValue,
-    /// Nothing: it has ended.
+    /// None: it has ended, or failed, and what its code handed over goes on, as what a body did (spec §9.1).
     NoValue,
     /// A value its own code emitted: it goes on.
     Item,
@@ -171,16 +171,12 @@ impl AwaitedLoads {
         dropped
     }
 
-    /// `load`, which the code of `by` handed over, takes its place beside `by` in `slot`, in that of what the code handed
-    /// over before; the loads it drops. None if `by` was dropped: its code writes nothing any more (spec §3.6).
-    pub(crate) fn place_beside(
-        slot: &mut AwaitedLoadsSlot,
-        by: &Arc<Load>,
-        load: Arc<Load>,
-        owner: LoadOwner,
-    ) -> Option<DroppedLoads> {
+    /// `load`, which the code of `by` handed over, takes its place beside `by` in `slot`, brought by whom that was, in that
+    /// of what the code handed over before; the loads it drops. None if `by` was dropped (spec §3.6).
+    pub(crate) fn place_beside(slot: &mut AwaitedLoadsSlot, by: &Arc<Load>, load: Arc<Load>) -> Option<DroppedLoads> {
         let awaited: &mut AwaitedLoads = slot.as_mut()?;
         let at: usize = awaited.place_of(by)?;
+        let owner: LoadOwner = awaited.under_way[at].owner;
         let loads: Vec<AwaitedLoad> = awaited.under_way.drain(at + 1..).collect();
         awaited.under_way.push(AwaitedLoad { load, owner, task: None, first_poll_due: true });
         Some(DroppedLoads { loads, held: HeldWindows::default() })
@@ -194,6 +190,11 @@ impl AwaitedLoads {
     /// Whether `load` is under way, so that its values land.
     pub(crate) fn is_under_way(&self, load: &Arc<Load>) -> bool {
         self.place_of(load).is_some()
+    }
+
+    /// Whether `load` is under way, and `owner` brought it.
+    pub(crate) fn is_under_way_for(&self, load: &Arc<Load>, owner: LoadOwner) -> bool {
+        self.place_of(load).is_some_and(|at: usize| self.under_way[at].owner == owner)
     }
 
     /// Whether the first poll of all that is under way is yet to end.
@@ -238,11 +239,6 @@ impl AwaitedLoads {
     /// The owner of the latest write.
     pub(crate) fn owner_of_the_latest(&self) -> LoadOwner {
         self.waiting.as_ref().map_or_else(|| self.owner_under_way(), |waiting: &AwaitedLoad| waiting.owner)
-    }
-
-    /// Whether what `slot` holds, if anything, came from the body that feeds the node.
-    pub(crate) fn are_of_the_body(slot: &AwaitedLoadsSlot) -> bool {
-        slot.as_deref().is_some_and(|awaited: &AwaitedLoads| awaited.owner_of_the_latest() != LoadOwner::Outside)
     }
 
     /// Takes in the task of a load handed over: `slot` keeps it while the load waits.
@@ -407,8 +403,7 @@ mod tests {
             let _: DroppedLoads = AwaitedLoads::place(&mut slot, first.clone(), run(2));
             for (load, by) in [(second, first), (third, second)] {
                 assert!(
-                    AwaitedLoads::place_beside(&mut slot, by, load.clone(), run(2))
-                        .is_some_and(|dropped| dropped.is_empty())
+                    AwaitedLoads::place_beside(&mut slot, by, load.clone()).is_some_and(|dropped| dropped.is_empty())
                 );
             }
             if rerun {
@@ -443,7 +438,7 @@ mod tests {
         // The code of one it dropped hands nothing over, whether another is held or none.
         for mut slot in [slot, None] {
             let before: (Vec<usize>, Option<usize>) = held(&slot, &loads);
-            assert!(AwaitedLoads::place_beside(&mut slot, first, second.clone(), run(2)).is_none());
+            assert!(AwaitedLoads::place_beside(&mut slot, first, second.clone()).is_none());
             assert_eq!(held(&slot, &loads), before);
         }
     }

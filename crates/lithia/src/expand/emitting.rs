@@ -177,7 +177,7 @@ impl AwaitsReturnedFuture {
         B: Fn() -> F + Send + Sync + 'static,
         F: Future + Send + 'static,
         E: LastItem<F::Output, K>,
-        O: FnOnce(bool) -> Vec<OutputDecl>,
+        O: FnOnce() -> Vec<OutputDecl>,
     {
         // The body runs in the run's first poll, as an async body's code before its first `.await` does (spec §8).
         let body: Arc<B> = Arc::new(body);
@@ -186,7 +186,7 @@ impl AwaitsReturnedFuture {
             Box::pin(giving_last_item(async move { body().await }, end))
         };
         let code: BodyCode<K> = BodyCode::Async { future: Arc::new(future), emits: true };
-        let outputs: OutputCells = outputs_of(outputs(false));
+        let outputs: OutputCells = outputs_of(outputs());
         derived_emitting::<K, chroma::Async, Key>(
             site,
             deps,
@@ -263,10 +263,10 @@ where
     Key: KeyOption,
     F: Future + Send + 'static,
     E: LastItem<F::Output, K>,
-    O: FnOnce(bool) -> Vec<OutputDecl>,
+    O: FnOnce() -> Vec<OutputDecl>,
 {
     let code: CurrentBlock<K> = block_of(captured, giving_last_item(block, end));
-    let outputs: OutputCells = outputs_of(outputs(false));
+    let outputs: OutputCells = outputs_of(outputs());
     if outputs.is_empty() {
         source_node::<K, chroma::Async, NoOutputs, AsyncBlock<K>, Key>(
             site,

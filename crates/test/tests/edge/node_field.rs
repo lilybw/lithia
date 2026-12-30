@@ -373,8 +373,8 @@ async fn a_run_whose_item_changes_nothing_stabilizes_the_error_it_cleared() {
 async fn a_plain_nodes_state_is_a_parent_and_its_value_readers_never_rerun_for_it() {
     let (source, other): (SourceHandle<u32>, SourceHandle<u32>) = (node!(1), node!(1));
     let (sources, values): (Arc<AtomicU32>, Arc<AtomicU32>) = Default::default();
-    // A plain source is `Ready` until disposed: its writes rerun no reader of its state. A second parent keeps the
-    // reader alive through the source's disposal.
+    // A plain source is `Ready` until disposed: its writes rerun no reader of its state. A second parent can still rerun
+    // the reader after the source's disposal.
     let source_state: DerivedHandle<State> = node!(|source.node.state(), other| {
         sources.fetch_add(1, Ordering::SeqCst);
         *source.node.state().get()
@@ -392,13 +392,13 @@ async fn a_plain_nodes_state_is_a_parent_and_its_value_readers_never_rerun_for_i
     // The cell failed and recovered, its value changing once: 100 to 50 to 50 (failed) to 25.
     assert_eq!((count(&sources), count(&values)), (1, 3));
     assert_eq!(*source_state.get(), State::Ready);
-    // Its disposal reruns its survivors, which see it a ghost.
+    // Its disposal is no change: the reader sees it a ghost at its next run.
     lithia::dispose(&source);
     lithia::flush().await;
-    assert_eq!((count(&sources), *source_state.get()), (2, State::Ghost));
+    assert_eq!((count(&sources), *source_state.get()), (1, State::Ready));
     other.set(2);
     lithia::flush().await;
-    assert_eq!(count(&sources), 3);
+    assert_eq!((count(&sources), *source_state.get()), (2, State::Ghost));
 }
 
 #[lithia::test]
@@ -433,9 +433,9 @@ async fn readers_are_handles_a_body_captures_and_streams_of_what_they_read() {
 }
 
 #[lithia::test]
-async fn a_sub_graphs_and_an_outputs_state_are_their_host_nodes() {
+async fn an_output_that_fails_with_its_host_node_shows_it_in_its_own_state() {
     let n: SourceHandle<u32> = node!(1);
-    let split = node!(|n| (low, high) {
+    let split = node!(|n| (low, high { resilience: NONE }) {
         assert!(*n.get() != 0, "zero");
         emit { low: *n.get() % 10, high: *n.get() / 10 };
     });
@@ -448,7 +448,7 @@ async fn a_sub_graphs_and_an_outputs_state_are_their_host_nodes() {
     assert_eq!((*split.node.state().get(), *split.low.node.state().get()), (State::Ready, State::Ready));
     n.set(0);
     lithia::flush().await;
-    assert_eq!((*split.low.node.state().get(), *high_state.get(), count(&states)), (State::Failed, State::Failed, 2));
+    assert_eq!((*split.low.node.state().get(), *high_state.get(), count(&states)), (State::Ready, State::Failed, 2));
     assert!(split.high.node.error().get().is_some());
     n.set(12); // its outputs change and its state does: the state's reader reruns for the state alone
     lithia::flush().await;

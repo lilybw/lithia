@@ -2,17 +2,17 @@
 // SPDX-License-Identifier: MPL-2.0
 
 //! What a node's body feeds: the node's own value and its outputs, each with a state, an error and a load of its own.
-//! What happens to the body happens to each of them; a wait or a failure of one is its own (spec §3.7 rule 5).
+//! What happens to the body is the node's alone, and reaches an output only as its `resilience` says (spec §3.7 rule 5).
 
 use std::sync::Arc;
 
 use crate::access::sub_nodes::SubNode;
-use crate::engine::graph::ids::{RunId, Stamp};
+use crate::engine::graph::ids::{NodeId, Stamp};
 use crate::engine::graph::load::DroppedLoads;
 use crate::engine::graph::node::{AnyNode, NodeRef};
 use crate::engine::graph::outputs::AnyOutput;
 use crate::engine::graph::parts::Edge;
-use crate::engine::graph::visible_state::{VisibleState, phase};
+use crate::engine::graph::visible_state::VisibleState;
 use crate::{Failure, Site};
 
 impl dyn AnyNode {
@@ -24,17 +24,29 @@ impl dyn AnyNode {
             .map_or(self.visible_state(), |cell: &Arc<dyn AnyOutput>| cell.visible_state())
     }
 
-    /// Whether `sub_node` is an output's that was disposed: no edge to it supports or frees a child (spec §10.4).
-    pub(crate) fn is_of_a_disposed_output(&self, sub_node: SubNode) -> bool {
-        sub_node.output().is_some_and(|index: u32| self.visible_state_of(Some(index)).is_ghost())
+    /// The output `sub_node` is of; none for a sub-node of the node itself, a layer's among them.
+    pub(crate) fn output_of(&self, sub_node: SubNode) -> Option<u32> {
+        sub_node.output().filter(|index: &u32| (*index as usize) < self.outputs().len())
+    }
+
+    /// Whether what `sub_node` belongs to was disposed, the output it is of, or the node: no edge to it supports or
+    /// frees a child (spec §10.4).
+    pub(crate) fn sub_node_is_disposed(&self, sub_node: SubNode) -> bool {
+        self.visible_state_of(sub_node.output()).is_ghost()
     }
 
     /// Whether the node depends on something of its parent `parent` that is not disposed (spec §10.4).
     pub(crate) fn depends_on_a_live_part_of(&self, parent: &NodeRef) -> bool {
-        !parent.visible_state().is_ghost()
-            && self.edges().iter().any(|edge: &Edge| {
-                edge.parent == parent.identity().id && !parent.is_of_a_disposed_output(edge.sub_node)
-            })
+        self.edges()
+            .iter()
+            .any(|edge: &Edge| edge.parent == parent.identity().id && !parent.sub_node_is_disposed(edge.sub_node))
+    }
+
+    /// The identity of the output at `output`, or the node's (spec §5.1).
+    pub(crate) fn id_of(&self, output: Option<u32>) -> NodeId {
+        output
+            .and_then(|index: u32| self.outputs().get(index as usize))
+            .map_or(self.identity().id, |cell: &Arc<dyn AnyOutput>| cell.id())
     }
 
     /// The site of the output at `output`, or the node's (spec §4.3).
@@ -52,77 +64,90 @@ impl dyn AnyNode {
             .chain(outputs.iter().map(|cell: &Arc<dyn AnyOutput>| cell.visible_state()))
     }
 
-    /// A run of the body starts: each is `Pending` until the body emits it or ends (spec §3.4, §8).
+    /// A run of the body starts: the node is `Pending` until the body gives it a value or ends, and fails no more (spec
+    /// §3.4, §8).
     #[inline]
     pub(crate) fn body_begins(&self) {
-        self.every_visible_state().for_each(VisibleState::body_begins);
+        self.visible_state().body_begins();
+        self.outputs_follow_the_host();
     }
 
-    /// The body awaits something: the `Pending` of what it has not emitted may be stabilized (spec §7.6).
-    pub(crate) fn body_suspended(&self) {
-        self.every_visible_state().for_each(VisibleState::show_pending);
+    /// The body panicked, or its runtime shut down: the node fails by itself, until its next write (spec §9.1).
+    pub(crate) fn body_failed(&self, failure: Failure) {
+        self.visible_state().fail(failure);
+        self.outputs_follow_the_host();
     }
 
-    /// The run `run` of the body has ended: each is `Ready`, with the value it had where the run emitted none, but for
-    /// those that failed or await a load of it; what earlier runs left the others to await goes (spec §3.6, §3.7 rule 5).
-    #[inline]
-    pub(crate) fn body_ended(&self, run: RunId, dropped: &mut DroppedLoads) {
-        for visible in self.every_visible_state() {
-            dropped.append(visible.body_ended(run));
-        }
+    /// The node's parents fail it with `failure`, whatever its body gives it meanwhile (spec §9.2).
+    pub(crate) fn parents_failed(&self, failure: Arc<Failure>) {
+        self.visible_state().inherit(failure);
+        self.outputs_follow_the_host();
     }
 
-    /// The body panicked, or its runtime shut down: each fails, whatever landed before, and what the body's runs handed
-    /// over goes (spec §9.1).
-    pub(crate) fn body_failed(&self, failure: Failure, dropped: &mut DroppedLoads) {
-        dropped.append(self.drop_loads_of_the_body());
-        self.fail_all(&Arc::new(failure));
-    }
-
-    /// The node's parents fail it, and its outputs with it, and what the body's runs handed over goes; whether each has
-    /// the value its last run gave it: nothing it awaited, and neither the body nor a load had failed it (spec §9.2).
-    pub(crate) fn parents_failed(&self, failure: &Arc<Failure>, dropped: &mut DroppedLoads) -> bool {
-        // First, so that no load fails one after the look at what has failed.
-        let of_the_body: DroppedLoads = self.drop_loads_of_the_body();
-        let given: bool = of_the_body.is_empty() && !self.every_visible_state().any(VisibleState::has_failed);
-        dropped.append(of_the_body);
-        self.fail_all(failure);
-        given
-    }
-
-    /// The node's parents fail it no more, and what its last run gave still matches its inputs: it is restored as it
-    /// was, with its outputs (spec §9.2).
+    /// The node's parents fail it no more: it shows what it does by itself (spec §9.2).
     pub(crate) fn parents_recovered(&self) {
-        for visible in self.every_visible_state().filter(|visible: &&VisibleState| visible.has_failed()) {
-            visible.succeed(phase::FAILED);
+        self.visible_state().inherit_no_more();
+        self.outputs_follow_the_host();
+    }
+
+    /// Makes `change` to the node's own state, and its outputs follow (spec §9.2).
+    #[inline]
+    pub(crate) fn with_outputs_following<Changed>(&self, change: impl FnOnce() -> Changed) -> Changed {
+        let changed: Changed = change();
+        self.outputs_follow_the_host();
+        changed
+    }
+
+    /// The outputs whose `resilience` says so fail while the node does, and with what fails it (spec §9.2).
+    #[inline]
+    fn outputs_follow_the_host(&self) {
+        // A disposed host-node's go on without it.
+        if self.outputs().is_empty() || self.visible_state().is_ghost() {
+            return;
+        }
+        loop {
+            let failure: Option<Arc<Failure>> = self.failure();
+            self.outputs_inherit(failure.as_ref());
+            // A load that lands and parents that fail share no lock: the last to change the state is followed, so an output
+            // has the error its host-node ends with.
+            if is_the_same(self.failure().as_deref(), failure.as_deref()) {
+                return;
+            }
         }
     }
 
-    /// Fails each with `failure`.
-    fn fail_all(&self, failure: &Arc<Failure>) {
-        self.every_visible_state().for_each(|visible: &VisibleState| visible.fail(failure.clone()));
-    }
-
-    /// Lets go of the loads of the body that the node awaits, for itself or an output.
-    pub(crate) fn drop_loads_of_the_body(&self) -> DroppedLoads {
-        let mut dropped: DroppedLoads = DroppedLoads::default();
-        for visible in self.every_visible_state() {
-            dropped.append(visible.drop_loads_of_the_body());
-        }
-        dropped
-    }
-
-    /// The block that fed the node was replaced by a write to the node's own value: its outputs are fed no more, and
-    /// what the block handed them goes (spec §3.7 rule 4).
-    pub(crate) fn outputs_lose_their_body(&self, dropped: &mut DroppedLoads) {
-        for cell in self.outputs() {
-            dropped.append(cell.visible_state().drop_loads_of_the_body());
-            // No run is left to give it a value, so what it awaits now came from outside.
-            dropped.append(cell.visible_state().body_ended(RunId::NONE));
+    /// The outputs whose `resilience` says so fail as `failure`, or, without one, show what they do by themselves: they
+    /// follow the node, or its disposal, whose failure is for good (spec §9.2, §10.5).
+    pub(crate) fn outputs_inherit(&self, failure: Option<&Arc<Failure>>) {
+        for visible in self.outputs_failing_with_the_host() {
+            match failure {
+                Some(failure) => visible.inherit(failure.clone()),
+                None => visible.inherit_no_more(),
+            }
         }
     }
 
-    /// Lets go of every load the node awaits, for itself or an output: it was disposed or is being freed.
+    /// Whether the node failed by itself, or an output that fails with it did: what its last run gave is not all there
+    /// (spec §9.2).
+    pub(crate) fn failed_by_itself(&self) -> bool {
+        self.visible_state().failed_by_itself()
+            || self.outputs_failing_with_the_host().any(VisibleState::failed_by_itself)
+    }
+
+    /// What fails the node, while it is `Failed`.
+    fn failure(&self) -> Option<Arc<Failure>> {
+        if self.visible_state().has_failed() { self.visible_state().error() } else { None }
+    }
+
+    /// What each output shows that fails with the node, by its `resilience` (spec §9.2).
+    fn outputs_failing_with_the_host(&self) -> impl Iterator<Item = &VisibleState> {
+        self.outputs()
+            .iter()
+            .filter(|cell: &&Arc<dyn AnyOutput>| cell.fails_with_the_host() && !cell.visible_state().is_ghost())
+            .map(|cell: &Arc<dyn AnyOutput>| cell.visible_state())
+    }
+
+    /// Lets go of every load the node awaits, for itself or an output: it is being freed.
     pub(crate) fn drop_every_load(&self) -> DroppedLoads {
         let mut dropped: DroppedLoads = DroppedLoads::default();
         for visible in self.every_visible_state() {
@@ -136,7 +161,7 @@ impl dyn AnyNode {
     pub(crate) fn awaits_any_load(&self) -> bool {
         // In this order: a load counts as landing before it leaves its slot.
         self.every_visible_state().any(|visible: &VisibleState| visible.awaited.lock().is_some())
-            || self.diagnostics().loads_landing.load(std::sync::atomic::Ordering::SeqCst) > 0
+            || self.lifetime().loads_landing.load(std::sync::atomic::Ordering::SeqCst) > 0
     }
 
     /// Stabilizes each one's state and error for its readers, as its `disposed` option shows a ghost; the newest stamp
@@ -160,5 +185,13 @@ impl dyn AnyNode {
     /// Wakes the streams of each one's state and error, once no scheduling lock is held (spec §11.4 step 1).
     pub(crate) fn wake_state_streams(&self) {
         self.every_visible_state().for_each(|visible: &VisibleState| visible.stamps.wake());
+    }
+}
+
+/// Whether both are one failure, or none.
+fn is_the_same(one: Option<&Failure>, other: Option<&Failure>) -> bool {
+    match (one, other) {
+        (Some(one), Some(other)) => one.is_the_same_as(other),
+        (one, other) => one.is_none() && other.is_none(),
     }
 }

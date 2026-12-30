@@ -91,7 +91,7 @@ Cargo picks only when asked for it.
 | `docs/design` | | Design studies and reviews behind parts of the spec |
 | `docs/site` | | The docs site's styling and fonts |
 | `research` | | Concluded research rounds: protocol, hypotheses, one outline per experiment, what was adopted; and `research/profiling`, the one command that profiles an engine, which every round measures with; [index](research/README.md) |
-| `.github/scripts` | | The checks, the TLC and mutation runners, and the site, PDF, benchmark and comparison tooling |
+| `.github/scripts` | | The checks, the TLC and fault-injection runners, and the site, PDF, benchmark and comparison tooling |
 
 Inside `crates/lithia/src`:
 
@@ -126,11 +126,12 @@ LITHIA_RANDOM_SEEDS=500 cargo test -p lithia-test --test edge --release -- rando
 python3 .github/scripts/tlc.py MCReturn  # one TLA+ model, against its recorded state count; Java 11+
 python3 .github/scripts/tlc.py --tier quick --jobs 2  # every model in minutes, the larger to a depth bound
 python3 .github/scripts/check.py full    # fmt, clippy, rustdoc, tests and loom, one line per step
-.github/scripts/mutations.py    # each kept mutation must fail the test named for it (docs/VERIFICATION.md)
-.github/scripts/mutations.py --compiles  # those new, changed or in changed files still compile; --all: each
+.github/scripts/fault_injection.py    # each fault-injection (FI) test must be caught (docs/VERIFICATION.md)
+.github/scripts/fault_injection.py --compiles  # FI tests new, changed or in changed files compile; --all: each
+.github/scripts/fault_injection.py W4  # one FI test by its id, even one disabled while its part is changed
 .github/scripts/stress.sh 100 50 50  # every test binary 100 times in release, 50 in debug, 50 on one core
 python3 .github/scripts/site.py snapshot --version 0.0.0 --out target/site-snapshot  # needs pandoc and npx
-python3 .github/scripts/mutants.py crates/lithia/src/api/free.rs  # cargo-mutants in place on a few files
+python3 .github/scripts/generated_faults.py crates/lithia/src/api/free.rs  # cargo-mutants in place on a few files
 python3 .github/scripts/coverage.py  # line, region and function coverage per crate; needs cargo-llvm-cov
 python3 .github/scripts/spec_pdf.py  # reprints the spec's PDF; needs pandoc and Playwright
 python3 .github/scripts/compare_local.py --mimalloc  # this machine's set and the index in docs/comparative; Solid 2.0 needs Node

@@ -39,6 +39,7 @@ use crate::engine::graph::propagation_window::PropagationWindow;
 use crate::engine::graph::scheduling::{Scheduling, SchedulingLockGuard};
 use crate::engine::graph::visible_state::VisibleState;
 use crate::engine::run::control::RunControl;
+use crate::engine::run::load::UnstartedLoad;
 
 /// The record of any node: what every node shares, a field per domain, then one field per part of `node!`'s syntax and
 /// the one that follows from its body (spec §4.5, §5). Its `Drop`, which frees it, is `lifetime::teardown`'s.
@@ -239,9 +240,9 @@ pub(crate) trait AnyNode: only_the_record::IsTheNodeRecord + Send + Sync + Any {
     fn has_unstarted_block(&self) -> bool;
     /// `AsyncBlock::leave_alone` of an async source's block; false for any other node.
     fn refused_block_leaves_alone(&self, refused: RunId, window: &Arc<PropagationWindow>) -> bool;
-    /// Calls `act` if `run` is its current run, whose items land, or, with none given, if it was not disposed; an async
-    /// source's block is held in place meanwhile (spec §7.3 item 4, §8, §10.5).
-    fn while_run_is_current(&self, run: Option<&RunControl>, act: &mut dyn FnMut());
+    /// Calls `act` if `run` is its current run, whose items land, or, with none given, if what `written` names, an output
+    /// or the node, was not disposed; an async source's block is held in place meanwhile (spec §7.3 item 4, §8, §10.5).
+    fn while_run_is_current(&self, run: Option<&RunControl>, written: Option<u32>, act: &mut dyn FnMut());
     /// Its body, as `Any`: a `BodyAndValue<K>` or an `AsyncBlock<K>` for a node with a body, which a reclaim reaches.
     fn body_as_any(&self) -> &(dyn Any + Send + Sync);
     /// A copy of its current comparator, for a value that arrives once the body has run.
@@ -251,8 +252,12 @@ pub(crate) trait AnyNode: only_the_record::IsTheNodeRecord + Send + Sync + Any {
     /// Lands `next`, compared so, as an item, under the write lock; its stamp if it changed the value, and what it
     /// displaced, to drop after the lock.
     fn land_own(&self, next: AnyValue, comparison: Comparison) -> (Option<Stamp>, DisplacedOwn);
-    /// Drops the value where the `disposed` option says so, and stops the code: a block's lease ends.
-    fn release_payload(&self);
+    /// Drops its own value.
+    fn release_own_value(&self);
+    /// Stops the code and drops it: a block's lease ends.
+    fn release_code(&self);
+    /// The loads its outputs still await of a block whose code was released before it started (spec §3.6, §10.5).
+    fn take_unstarted_loads(&self) -> Vec<UnstartedLoad>;
     /// Puts itself, typed, into `slot` if `slot` is an `Option<TypedNodeRef<K>>` of its value type `K`; a keyed
     /// creation's reclaim recovers the value type so, whatever the node's parts.
     fn fill_typed_slot(self: Arc<Self>, slot: &mut dyn Any);
@@ -285,7 +290,7 @@ impl dyn AnyNode {
     }
 
     /// Whether `run` is its current run, whose items land: neither superseded, nor a block a write or a keyed refresh
-    /// replaced, nor a ghost's (spec §7.3 item 4, §8, §10.5).
+    /// replaced, nor a ghost's; a failure of the node ends none (spec §7.3 item 4, §8, §9.2, §10.5).
     #[inline]
     pub(crate) fn is_current(&self, run: &RunControl) -> bool {
         !run.is_cancelled()
@@ -297,12 +302,6 @@ impl dyn AnyNode {
     #[inline]
     pub(crate) fn lock_parents(&self) -> Option<MutexGuard<'_, Option<Parents>>> {
         self.inputs().map(|inputs: &InputEdges| inputs.parents.lock())
-    }
-
-    /// Its parents' ids, in order, once per edge; empty for a node without inputs.
-    #[inline]
-    pub(crate) fn parent_ids(&self) -> impl Iterator<Item = NodeId> + '_ {
-        self.edges().iter().map(|edge: &Edge| edge.parent)
     }
 
     /// Its edges to its parents, sorted; empty for a node without inputs (spec §7.6).
@@ -491,11 +490,11 @@ impl<Chroma: ChromaPart, Inputs: InputsPart, Outputs: OutputsPart, Body: BodyPar
         })
     }
 
-    fn while_run_is_current(&self, run: Option<&RunControl>, act: &mut dyn FnMut()) {
+    fn while_run_is_current(&self, run: Option<&RunControl>, written: Option<u32>, act: &mut dyn FnMut()) {
         let _in_place: Option<MutexGuard<'_, BlockAndComparator<Body::Value>>> =
             self.body.async_block().map(AsyncBlock::lock);
         let node: &dyn AnyNode = self;
-        if run.map_or(!self.visible_state.is_ghost(), |run: &RunControl| node.is_current(run)) {
+        if run.map_or(!node.visible_state_of(written).is_ghost(), |run: &RunControl| node.is_current(run)) {
             act();
         }
     }
@@ -530,22 +529,23 @@ impl<Chroma: ChromaPart, Inputs: InputsPart, Outputs: OutputsPart, Body: BodyPar
         (stamp, Box::new(move |runtime: Option<&Handle>| displaced.release(runtime)))
     }
 
-    fn release_payload(&self) {
-        let fails: bool = self.identity.shape.ghost_fails();
-        if fails && let Some(value) = self.body.value().replace(None) {
+    fn release_own_value(&self) {
+        if let Some(value) = self.body.value().replace(None) {
             crate::engine::lifetime::drops::drop_value(value, self.identity.runtime());
         }
+    }
+
+    fn release_code(&self) {
         let mut dropped: DroppedLoads = DroppedLoads::default();
         let code: Body::Code = self.body.replace_code(self, Body::Code::default(), &mut dropped);
         if let Some(code) = code.stop() {
             crate::engine::lifetime::drops::drop_later(code, self.identity.runtime());
         }
         dropped.wake();
-        if let Some(outputs) = self.outputs.get() {
-            for output in &outputs.cells {
-                output.release(false, self.identity.runtime());
-            }
-        }
+    }
+
+    fn take_unstarted_loads(&self) -> Vec<UnstartedLoad> {
+        self.body.async_block().map(AsyncBlock::take_unstarted_loads).unwrap_or_default()
     }
 
     fn fill_typed_slot(self: Arc<Self>, slot: &mut dyn Any) {

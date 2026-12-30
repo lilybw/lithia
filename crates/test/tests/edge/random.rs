@@ -4,8 +4,8 @@
 //! Random graphs under concurrent writes, checked against their definition once they settle.
 //! `LITHIA_RANDOM_SEEDS=<n>` runs more graphs; `LITHIA_RANDOM_SEED=<seed>` replays one.
 
-use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use lithia::{Accessor, DerivedHandle, SourceHandle, node};
@@ -41,6 +41,28 @@ fn mix(values: &[u64]) -> u64 {
 fn put(slot: &AtomicU64, value: u64) -> u64 {
     slot.store(value, Ordering::SeqCst);
     value
+}
+
+/// Where the child a creator's last run made records its values. Each child has a slot of its own: one let go of while
+/// it runs ends that run beside its successor's, and may record its value after it.
+#[derive(Clone)]
+struct ChildSlot(Arc<Mutex<Arc<AtomicU64>>>);
+
+impl ChildSlot {
+    fn new() -> Self {
+        ChildSlot(Arc::new(Mutex::new(Arc::new(AtomicU64::new(u64::MAX)))))
+    }
+
+    /// The slot of the child being made, in place of its predecessor's.
+    fn renew(&self) -> Arc<AtomicU64> {
+        let slot: Arc<AtomicU64> = Arc::new(AtomicU64::new(u64::MAX));
+        *self.0.lock().unwrap() = slot.clone();
+        slot
+    }
+
+    fn value(&self) -> u64 {
+        self.0.lock().unwrap().load(Ordering::SeqCst)
+    }
 }
 
 /// Counts a body alive until the body is dropped with its node.
@@ -89,8 +111,8 @@ struct Derived {
     kind: &'static str,
     /// The value its last run computed; runs of one node never overlap.
     slot: Arc<AtomicU64>,
-    /// A creator's child's last value.
-    child: Option<Arc<AtomicU64>>,
+    /// The last value of the child a creator's last run made.
+    child: Option<ChildSlot>,
     /// A writer's target, and the last value of the reader watching it.
     out: Option<(SourceHandle<u64>, Arc<AtomicU64>)>,
     handle: Option<DerivedHandle<u64>>,
@@ -152,8 +174,7 @@ impl Graph {
                 }
             }
             let slot: Arc<AtomicU64> = Arc::new(AtomicU64::new(u64::MAX));
-            let child: Option<Arc<AtomicU64>> =
-                matches!(kind, Kind::Creator { .. }).then(|| Arc::new(AtomicU64::new(u64::MAX)));
+            let child: Option<ChildSlot> = matches!(kind, Kind::Creator { .. }).then(ChildSlot::new);
             let out: Option<(SourceHandle<u64>, Arc<AtomicU64>)> = matches!(kind, Kind::Writer).then(|| {
                 let target: SourceHandle<u64> = node!(u64::MAX);
                 let seen: Arc<AtomicU64> = Arc::new(AtomicU64::new(u64::MAX));
@@ -178,7 +199,7 @@ impl Graph {
         parents: &[usize],
         kind: &Kind,
         slot: Arc<AtomicU64>,
-        child: Option<Arc<AtomicU64>>,
+        child: Option<ChildSlot>,
         target: Option<SourceHandle<u64>>,
     ) -> DerivedHandle<u64> {
         let p: Vec<Accessor<u64>> = parents.iter().map(|&at: &usize| self.accessor(at)).collect();
@@ -212,7 +233,7 @@ impl Graph {
                 let p0: Accessor<u64> = p0.clone();
                 node!(|p0| {
                     let _ = &token;
-                    let (child, mine): (Arc<AtomicU64>, Arc<Token>) = (child.clone(), Token::new(alive));
+                    let (child, mine): (Arc<AtomicU64>, Arc<Token>) = (child.renew(), Token::new(alive));
                     node!(
                         |p0| {
                             let _ = &mine;
@@ -227,7 +248,7 @@ impl Graph {
                 let p0: Accessor<u64> = p0.clone();
                 node!(|p0| {
                     let _ = &token;
-                    let (child, mine): (Arc<AtomicU64>, Arc<Token>) = (child.clone(), Token::new(alive));
+                    let (child, mine): (Arc<AtomicU64>, Arc<Token>) = (child.renew(), Token::new(alive));
                     node!(|p0| {
                         let _ = &mine;
                         put(child, mix(&[*p0.get(), 1]))
@@ -326,12 +347,7 @@ impl Graph {
             }
             if let Some(child) = &node.child {
                 let want: u64 = mix(&[inputs[0], 1]);
-                assert_eq!(
-                    child.load(Ordering::SeqCst),
-                    want,
-                    "seed {seed}, {phase}: {} {d}'s child is stale",
-                    node.kind
-                );
+                assert_eq!(child.value(), want, "seed {seed}, {phase}: {} {d}'s child is stale", node.kind);
             }
         }
     }

@@ -105,7 +105,9 @@ impl<K: NodeValue> Changes<K> {
         let subscribe = |slot: &mut Option<ChangeSender>,
                          streamed: Option<&AtomicBool>|
          -> Option<tokio::sync::watch::Receiver<ChangeSeq>> {
-            if place.visible_state().is_ghost() {
+            // The value of a constant changes no more.
+            let constant: bool = matches!(place, ValueLocation::Node(node) if node.as_node().is_constant());
+            if constant || place.visible_state().is_ghost() {
                 return None;
             }
             let sender: &ChangeSender = slot.get_or_insert_with(|| tokio::sync::watch::channel(0).0);
@@ -236,7 +238,7 @@ mod tests {
     #[test]
     fn a_stream_of_an_output_flags_only_the_output() {
         let out: OutputIndex<u32> = OutputIndex::new(0);
-        let output: OutputDecl = output_decl(&SITE, out, Some(1), false, Options::new(Policies::new()), no_implicit);
+        let output: OutputDecl = output_decl(&SITE, out, Some(1), Options::new(Policies::new()), no_implicit);
         let host: SourceHandle<u32> = source_host(&SITE, 0, Options::new(Policies::new()), vec![output]);
         let output: SourceHandle<u32> = source_out(&host, out);
         let streamed =

@@ -120,8 +120,8 @@ fn a_write_to_an_output_races_its_feeds_emits() {
     });
 }
 
-/// Two writers race a failing and a recovering input of a host-node: whichever lands last, the reader
-/// of its output's state reads the state the node ends with, stabilized through the state stamp (spec §7.6).
+/// Two writers race a failing and a recovering input of a host-node: whichever lands last, the reader of the state of an
+/// output that fails with it reads the state the node ends with, stabilized through the state stamp (spec §7.6).
 #[test]
 fn a_reader_of_an_outputs_state_reads_its_hosts_stabilized_state() {
     // The reader meets the second run between its start and its failure only at the fourth preemption.
@@ -130,7 +130,7 @@ fn a_reader_of_an_outputs_state_reads_its_hosts_stabilized_state() {
         let (n, out, stabilized): (SourceHandle<i32>, DerivedHandle<i32>, DerivedHandle<bool>) = scope.batch(|| {
             let n: SourceHandle<i32> = node!(0);
             // An odd input divides by zero: the node fails, and recovers at the next even one.
-            let b = node!(|n| (value) { emit { value: 1 / (*n.get() % 2 - 1) } });
+            let b = node!(|n| (value { resilience: NONE }) { emit { value: 1 / (*n.get() % 2 - 1) } });
             let out: DerivedHandle<i32> = b.value.clone();
             let stabilized: DerivedHandle<bool> = node!(|b.value, b.value.node.state()| {
                 let _: i32 = *b.value.get();
@@ -234,7 +234,7 @@ fn an_output_is_disposed_as_its_body_emits() {
     });
 }
 
-/// A node that depends on one output, or on two, is created as the first is disposed: with nothing else it ends a ghost;
+/// A node that depends on one output, or on two, is created as the first is disposed: with nothing else nothing keeps it;
 /// with the other it lives, supported through that edge alone, and goes with its host-node (spec §10.1, §10.4).
 #[test]
 fn a_creation_races_the_disposal_of_an_output_it_depends_on() {
@@ -330,5 +330,137 @@ fn an_output_is_scoped_as_its_last_handle_drops() {
         scope.flush();
         assert_eq!(scope.live(), 2, "the reader outlived the handles of the scoped output it depends on");
         drop(scopes);
+    });
+}
+
+/// The runtime shuts down as a body emits, which ends the run: the node fails, and with it the output that doesn't
+/// withstand that, while the other has what it was given, or waits for its first value (spec §9.2, §11.3).
+#[test]
+fn a_runtime_shuts_down_as_a_body_emits() {
+    check(|| {
+        let scope: ModelScope = ModelScope::new();
+        let host = scope.batch(|| {
+            node!((kept: u32, strict: u32 { resilience: NONE }) async {
+                SuspendOnce(false).await;
+                emit { kept: 5, strict: 6 };
+                std::future::pending::<()>().await
+            })
+        });
+        assert!(model::run_one(), "the body's first poll");
+        let emits: loom::thread::JoinHandle<()> = worker(1);
+        model::shut_down();
+        emits.join().unwrap();
+        scope.flush();
+        let kept: (State, u32) = (*host.kept.node.state().get(), *host.kept.get());
+        assert!([(State::Ready, 5), (State::Pending, 0)].contains(&kept), "{kept:?}");
+        let failure: Option<std::sync::Arc<lithia::Failure>> = (*host.strict.node.error().get()).clone();
+        assert_eq!(failure.expect("a failure").message, "runtime shut down");
+        assert_eq!([*host.strict.node.state().get(), *host.node.state().get()], [State::Failed; 2]);
+    });
+}
+
+/// A body past its first poll emits an output as a parent fails its node: the value lands, the output fails with its
+/// host-node, and its reader, which fails with it, is told (spec §3.6, §9.2).
+#[test]
+fn an_output_emitted_as_a_parent_fails_its_node_tells_its_readers_it_failed() {
+    check(|| {
+        let scope: ModelScope = ModelScope::new();
+        let gate: Gate = Gate::default();
+        let (n, host, reader) = scope.batch(|| {
+            let n: SourceHandle<u32> = node!(1);
+            let parent: DerivedHandle<u32> = node!(|n| 100 / *n.get());
+            let host = node!(async |parent| (y: u32 { resilience: NONE }) {
+                let value: u32 = *parent.get();
+                gate.passed().await;
+                emit { y: value };
+            }, { resilience: NONE });
+            let reader: DerivedHandle<u32> = node!(|host.y| *host.y.get(), { resilience: NONE });
+            (n, host, reader)
+        });
+        scope.flush();
+        gate.open();
+        let fails: loom::thread::JoinHandle<()> = {
+            let scope: ModelScope = scope.clone();
+            loom::thread::spawn(move || scope.flush_batch(|| n.set(0)))
+        };
+        // The poll that emits.
+        model::run_one();
+        fails.join().unwrap();
+        scope.settle(&reader);
+        let states: [State; 3] = [*host.node.state().get(), *host.y.node.state().get(), *reader.node.state().get()];
+        assert_eq!(states, [State::Failed; 3], "the host-node, its output and that output's reader");
+        assert_eq!(*host.y.get(), 100, "the run goes on");
+    });
+}
+
+/// A parent fails a node as its first poll suspends: whether the failure comes before the poll's release or after it, a
+/// strict child and a reader of the node's state are told (spec §7.2, §7.6, §9.2).
+#[test]
+fn a_node_failed_by_a_parent_as_its_first_poll_suspends_tells_its_children() {
+    check(|| {
+        let scope: ModelScope = ModelScope::new();
+        let (input, n, host, child, told) = scope.batch(|| {
+            let input: SourceHandle<u32> = node!(1);
+            let n: SourceHandle<u32> = node!(1);
+            let parent: DerivedHandle<u32> = node!(|n| 100 / *n.get());
+            let host: DerivedHandle<u32> = node!(async |input, parent| {
+                let value: u32 = *input.get() + *parent.get();
+                if *input.get() == 2 {
+                    std::future::pending::<()>().await;
+                }
+                value
+            }, { resilience: NONE });
+            let child: DerivedHandle<u32> = node!(|host| *host.get(), { resilience: NONE });
+            let told: DerivedHandle<bool> = node!(|host.node.state() as state| *state.get() == State::Failed);
+            (input, n, host, child, told)
+        });
+        scope.flush();
+        scope.batch(|| input.set(2));
+        let fails: loom::thread::JoinHandle<()> = {
+            let scope: ModelScope = scope.clone();
+            loom::thread::spawn(move || {
+                scope.batch(|| n.set(0));
+                model::run_one();
+            })
+        };
+        // The poll that suspends, or the parent's run.
+        model::run_one();
+        fails.join().unwrap();
+        scope.flush();
+        assert_eq!([*host.node.state().get(), *child.node.state().get()], [State::Failed; 2], "the node and its child");
+        assert!(*told.get(), "the reader of its state");
+    });
+}
+
+/// As above, with two outputs in one `emit`, each a write of its own: neither ends the failure, so a reader of the second
+/// is told too (spec §3.6, §9.2).
+#[test]
+fn two_outputs_emitted_as_a_parent_fails_their_node_both_fail() {
+    check(|| {
+        let scope: ModelScope = ModelScope::new();
+        let gate: Gate = Gate::default();
+        let (n, host, reader) = scope.batch(|| {
+            let n: SourceHandle<u32> = node!(1);
+            let parent: DerivedHandle<u32> = node!(|n| 100 / *n.get());
+            let host = node!(async |parent| (a: u32 { resilience: NONE }, b: u32 { resilience: NONE }) {
+                let value: u32 = *parent.get();
+                gate.passed().await;
+                emit { a: value, b: value };
+            }, { resilience: NONE });
+            let reader: DerivedHandle<u32> = node!(|host.b| *host.b.get(), { resilience: NONE });
+            (n, host, reader)
+        });
+        scope.flush();
+        gate.open();
+        let fails: loom::thread::JoinHandle<()> = {
+            let scope: ModelScope = scope.clone();
+            loom::thread::spawn(move || scope.flush_batch(|| n.set(0)))
+        };
+        // The poll that emits.
+        model::run_one();
+        fails.join().unwrap();
+        scope.settle(&reader);
+        let states: [State; 3] = [*host.a.node.state().get(), *host.b.node.state().get(), *reader.node.state().get()];
+        assert_eq!(states, [State::Failed; 3], "each output, and the reader of the second");
     });
 }

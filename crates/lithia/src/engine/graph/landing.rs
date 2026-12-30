@@ -148,8 +148,8 @@ pub(crate) fn land<K: NodeValue>(
     Some((stamp, parts))
 }
 
-/// Puts no block in the place of `block`, `node`'s, for a write from outside, with what it awaited, and calls `succeed` in
-/// one step beside a start; the writer stops a run under way once it has landed (spec §3.7 rule 4, §7.3 item 5, §8).
+/// Puts no block in the place of `block`, `node`'s, for a write from outside, but for the loads it has yet to start for
+/// outputs, and calls `succeed` in one step beside a start; the writer then stops a run under way (spec §3.7 rule 4, §8).
 pub(crate) fn replace_block<K: NodeValue>(
     node: &dyn AnyNode,
     block: &AsyncBlock<K>,
@@ -158,7 +158,7 @@ pub(crate) fn replace_block<K: NodeValue>(
 ) {
     let mut in_place: MutexGuard<'_, BlockAndComparator<K>> = block.lock();
     displaced.overtaken_block = in_place.replace(&node.scheduling().current_run, CurrentBlock::default());
-    node.outputs_lose_their_body(&mut displaced.dropped_loads);
+    in_place.take_over_loads_of_outputs(node, &mut displaced.overtaken_block);
     succeed(displaced);
     displaced.loads_overtaken_by =
         displaced.dropped_loads.any_of_a_run().then(|| node.scheduling().current_run.load(Ordering::SeqCst));

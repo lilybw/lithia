@@ -248,15 +248,14 @@ pub(crate) fn hand(written_in: RunOfBody, output: Option<u32>, value: ValueOnceT
         EmitTarget::Run { node, run, load: by, .. } => {
             let write: Write<'_> = Write { by: WrittenBy::of_an_emit(&run, by.as_ref(), output), output };
             let _write: MutexGuard<'_, ()> = node.scheduling().write_lock.lock();
-            node.while_run_is_current(write.run(), &mut || {
-                if write.lands(node.as_node()) {
-                    let (visible, owner): (&VisibleState, LoadOwner) =
-                        (node.visible_state_of(output), LoadOwner::Run(run.id()));
-                    awaited = match write.by {
-                        WrittenBy::CodeOfLoad(by) => visible.await_load_beside(by, load.clone(), owner),
-                        WrittenBy::Run(_) | WrittenBy::Load(_) => Some(visible.await_load(load.clone(), owner)),
-                    };
-                }
+            node.while_run_is_current(write.run(), output, &mut || {
+                let visible: &VisibleState = node.visible_state_of(output);
+                awaited = write.with_outputs_following(node.as_node(), || match write.by {
+                    WrittenBy::CodeOfLoad(by) => visible.await_load_beside(by, load.clone()),
+                    WrittenBy::Run(_) | WrittenBy::CodeOfLoadElsewhere(..) | WrittenBy::Load(_) => {
+                        write.lands(node.as_node()).then(|| visible.await_load(load.clone(), LoadOwner::Run(run.id())))
+                    }
+                });
             });
         }
         EmitTarget::Creation { outputs, own } => {
@@ -289,14 +288,17 @@ pub(crate) enum WrittenBy<'a> {
     Load(&'a Arc<Load>),
     /// What a load's own code emitted to the node it is for: an item of the load, which goes on (spec §3.6).
     CodeOfLoad(&'a Arc<Load>),
+    /// What a load's own code emitted to another output: an item of the run that handed the load over, while that is its
+    /// node's current one, and while the load is awaited still (spec §3.6).
+    CodeOfLoadElsewhere(&'a RunControl, &'a Arc<Load>),
 }
 
 impl<'a> WrittenBy<'a> {
-    /// Whose write an emit to `output` is, in the code of `load`, if any, that `run` handed over: the load's own where it is
-    /// for that output, and the run's for any other.
+    /// Whose write an emit to `output` is: that of `run`, or of the code of `load`, which `run` handed over.
     fn of_an_emit(run: &'a RunControl, load: Option<&'a Arc<Load>>, output: Option<u32>) -> WrittenBy<'a> {
-        match load.filter(|load: &&Arc<Load>| load.output == output) {
-            Some(load) => WrittenBy::CodeOfLoad(load),
+        match load {
+            Some(load) if load.output == output => WrittenBy::CodeOfLoad(load),
+            Some(load) => WrittenBy::CodeOfLoadElsewhere(run, load),
             None => WrittenBy::Run(run),
         }
     }
@@ -306,18 +308,24 @@ impl Write<'_> {
     /// The run it lands for, if it lands for one.
     fn run(&self) -> Option<&RunControl> {
         match self.by {
-            WrittenBy::Run(run) => Some(run),
+            WrittenBy::Run(run) | WrittenBy::CodeOfLoadElsewhere(run, _) => Some(run),
             WrittenBy::Load(_) | WrittenBy::CodeOfLoad(_) => None,
         }
     }
 
-    /// Whether it still lands: neither superseded, nor for an output that was disposed (spec §3.6, §10.5).
+    /// Whether it still lands: neither superseded nor by a dropped load, nor for an output that was disposed (spec §3.6,
+    /// §10.5).
     pub(crate) fn lands(&self, node: &dyn AnyNode) -> bool {
         let visible: &VisibleState = node.visible_state_of(self.output);
         !visible.is_ghost()
             && match self.by {
                 WrittenBy::Run(run) => node.is_current(run),
                 WrittenBy::Load(load) | WrittenBy::CodeOfLoad(load) => visible.awaits(load),
+                WrittenBy::CodeOfLoadElsewhere(run, load) => {
+                    // A block that never started may have left the load to the run of the next, which didn't emit it.
+                    node.is_current(run)
+                        && node.visible_state_of(load.output).awaits_from(load, LoadOwner::Run(run.id()))
+                }
             }
     }
 
@@ -325,15 +333,15 @@ impl Write<'_> {
     /// the node's write lock.
     fn while_it_lands(&self, node: &dyn AnyNode, effect: StateEffect, act: &mut dyn FnMut(EffectOnState)) {
         let mut effect: Option<StateEffect> = Some(effect);
-        node.while_run_is_current(self.run(), &mut || {
+        node.while_run_is_current(self.run(), self.output, &mut || {
             if let Some(effect) = effect.take().and_then(|effect: StateEffect| self.takes_effect(node, effect)) {
                 act(effect);
             }
         });
     }
 
-    /// Gives it its `effect` on the state; none where its load was dropped, which only the load's slot tells, as a failing
-    /// parent or a run's end drops one without the node's write lock.
+    /// Gives it its `effect` on the state; none where its load was dropped since, as a run's end does without the node's
+    /// write lock.
     fn takes_effect(&self, node: &dyn AnyNode, effect: StateEffect) -> Option<EffectOnState> {
         let visible: &VisibleState = node.visible_state_of(self.output);
         let state: EndedOrBegun = match &effect {
@@ -341,21 +349,31 @@ impl Write<'_> {
             StateEffect::Value | StateEffect::NoValue => ends_with_a_value(visible),
         };
         let (load, gave): (&Arc<Load>, LoadGave) = match (self.by, &effect) {
-            (WrittenBy::Run(_), _) => {
-                return Some(EffectOnState { state, dropped: visible.value_is_there(), next: None });
+            (WrittenBy::CodeOfLoadElsewhere(..), _) if !self.lands(node) => return None,
+            (WrittenBy::Run(_) | WrittenBy::CodeOfLoadElsewhere(..), _) => {
+                let dropped: DroppedLoads = self.with_outputs_following(node, || visible.value_is_there());
+                return Some(EffectOnState { state, dropped, next: None });
             }
             (WrittenBy::CodeOfLoad(load), _) => (load, LoadGave::Item),
-            (WrittenBy::Load(load), StateEffect::NoValue) => (load, LoadGave::NoValue),
-            // A panic drops what its code handed over, as a body's does (spec §9.1).
-            (WrittenBy::Load(load), StateEffect::Value | StateEffect::Fails(_)) => (load, LoadGave::LastValue),
+            (WrittenBy::Load(load), StateEffect::NoValue | StateEffect::Fails(_)) => (load, LoadGave::NoValue),
+            (WrittenBy::Load(load), StateEffect::Value) => (load, LoadGave::LastValue),
         };
         let failure: Option<Failure> = match effect {
             StateEffect::Fails(failure) => Some(failure),
             StateEffect::Value | StateEffect::NoValue => None,
         };
-        let run = || -> RunId { node.scheduling().current_run.load(Ordering::SeqCst) };
-        let LoadStep { dropped, next }: LoadStep = visible.load_gave(load, gave, failure, run)?;
+        // The node's own value waits for the item of a later run, where an output may be given none.
+        let overtaken = |run: RunId| -> bool {
+            self.output.is_none() && run != node.scheduling().current_run.load(Ordering::SeqCst)
+        };
+        let LoadStep { dropped, next }: LoadStep =
+            self.with_outputs_following(node, || visible.load_gave(load, gave, failure, overtaken))?;
         Some(EffectOnState { state, dropped, next })
+    }
+
+    /// Makes `change` to the state of what it is for; where that is `node` itself, its outputs follow (spec §9.2).
+    fn with_outputs_following<Changed>(&self, node: &dyn AnyNode, change: impl FnOnce() -> Changed) -> Changed {
+        if self.output.is_none() { node.with_outputs_following(change) } else { change() }
     }
 
     /// Ends the node's wait for a load that gave no value, if it still awaited it: with `failure`, or as a run that ends
@@ -408,7 +426,7 @@ pub(crate) enum EndedOrBegun {
 pub(crate) fn ends_with_a_value(visible: &VisibleState) -> EndedOrBegun {
     match visible.phase() {
         shown if shown & phase::ERRORED != 0 => EndedOrBegun::Failure,
-        shown if shown & (phase::PENDING | phase::FAILED) != 0 => EndedOrBegun::Wait,
+        shown if shown & phase::PENDING != 0 => EndedOrBegun::Wait,
         _ => EndedOrBegun::Nothing,
     }
 }

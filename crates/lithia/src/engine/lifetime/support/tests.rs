@@ -5,10 +5,12 @@ use std::collections::HashMap;
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
 
+use crate::access::sub_nodes::SubNode;
 use crate::api::handle::SourceHandle;
 use crate::api::options::{Options, Policies};
 use crate::api::site::SupportHeldCounter;
 use crate::engine::graph::ids::NodeId;
+use crate::engine::graph::lifetime::OutputLifetime;
 use crate::engine::graph::node::{AnyNode, NodeRef, WeakNodeRef};
 use crate::engine::graph::scheduling::SchedulingLockGuard;
 use crate::engine::lifetime::op::Operation;
@@ -17,7 +19,7 @@ use crate::engine::lifetime::support::counts::{
     settle_now, settle_one, unread,
 };
 use crate::engine::lifetime::support::edges::{
-    add_writer, count_creation_edge, count_parent_edge, creation_lost, lost_creator, writer_freed,
+    add_writer, count_creation_edge, count_parent_edge, creation_lost, lost_creator, settle_output, writer_freed,
 };
 use crate::engine::lifetime::support::flags::{
     BLOCKS, BY_CREATOR, CLAIMED, DOWNSTREAM_OF_TARGET, DOWNSTREAM_OF_TARGET_DONE, INFLIGHT, LOOPED, LOST_CREATOR,
@@ -27,9 +29,13 @@ use crate::engine::lifetime::support::marks::{lift, lift_marks};
 use crate::engine::lifetime::support::rise::{
     SEEN_INLINE, Seen, add_anchors, flag_if_claimed, out_edges, wait_flagged,
 };
-use crate::engine::lifetime::support::trial::{ClaimResult, Member, Trial, claim, keep_reached, needs_trial, trials};
+use crate::engine::lifetime::support::trial::{
+    ClaimResult, Member, Trial, TrialOutcome, attempt, claim, keep_reached, needs_trial, trials,
+};
 use crate::engine::lifetime::support::{OWED_FALL, OWED_SETTLE, RISING};
+use crate::expand::hosts::source_host;
 use crate::expand::options::DefaultComparator;
+use crate::expand::outputs::{OutputDecl, OutputIndex, output_decl};
 
 fn here() -> &'static str {
     "tests"
@@ -440,7 +446,7 @@ fn a_candidate_needs_a_trial_only_while_the_loops_alone_count_it() {
     assert!(needs_trial(&n));
 
     // A writer counts it from outside the loops unless it is supported on one, or is not supported.
-    n.lifetime().writing_nodes.lock().get_or_insert_with(Box::default).push(Arc::downgrade(&w));
+    n.lifetime().writing_nodes.lock().get_or_insert_with(Box::default).nodes.push(Arc::downgrade(&w));
     for (flags, needs) in [
         (SUPPORTED, false),
         (SUPPORTED | DOWNSTREAM_OF_TARGET, false),
@@ -482,6 +488,7 @@ fn what_a_kept_member_reaches_is_kept() {
             anchored: false,
             edges: 0,
             out: out.iter().map(|to: &usize| nodes[*to].clone()).collect(),
+            written: 0,
         }
     };
     // a reaches b, b reaches c and a again; d reaches nothing and nothing reaches it.
@@ -594,17 +601,129 @@ fn support_reaches_a_node_an_anchor_or_an_unblocked_edge_holds_and_blocks_what_i
     n.lifetime().scoped.store(scoped_before, Ordering::SeqCst);
 }
 
+/// Makes `node` a ghost, its outputs apart.
+fn become_ghost(node: &NodeRef) {
+    node.visible_state().transition(
+        crate::engine::graph::visible_state::phase::GHOST,
+        crate::engine::graph::visible_state::phase::PENDING,
+    );
+}
+
 #[test]
-fn a_ghost_is_no_anchor_and_reached_by_no_support() {
+fn a_ghost_is_no_anchor_and_reached_by_no_support_but_that_of_its_writers() {
     let node: SourceHandle<u32> = source();
     let n: NodeRef = node.node.erased();
     counted(n.as_node(), 1, 1, 0, false, 0);
     assert!(is_anchor(n.as_node()) && derive_support_flags(n.as_node()).0);
-    n.visible_state().transition(
-        crate::engine::graph::visible_state::phase::GHOST,
-        crate::engine::graph::visible_state::phase::PENDING,
-    );
+    become_ghost(&n);
     assert!(!is_anchor(n.as_node()) && !derive_support_flags(n.as_node()).0);
+    // Scoped, blocked and with no other edge: a node that may write it counts all the same.
+    counted(n.as_node(), 1, 0, 1, true, 0);
+    n.lifetime().writing_nodes.lock().get_or_insert_with(Box::default).supporting = 1;
+    assert_eq!(derive_support_flags(n.as_node()), (true, false));
+    *n.lifetime().writing_nodes.lock() = None;
+    assert_eq!(derive_support_flags(n.as_node()), (false, false));
+    n.lifetime().scoped.store(false, Ordering::SeqCst);
+}
+
+/// A source node that hosts one output, held by its handle alone.
+fn host_of_one_output() -> SourceHandle<()> {
+    let own: Options<u32> = Options::new(Policies::new());
+    let output: OutputDecl = output_decl(&SITE, OutputIndex::new(0), Some(0), own, |_: DefaultComparator<u32>| None);
+    source_host(&SITE, (), Options::new(Policies::new()), vec![output])
+}
+
+/// A node that reads the output of `host`, or `host`'s own value, and what it counts of its parents alone.
+fn reader_of_part(host: &NodeRef, output_index: Option<u32>) -> SourceHandle<u32> {
+    let reader: SourceHandle<u32> = source();
+    let r: NodeRef = reader.node.erased();
+    let part: SubNode = SubNode::value_of(output_index);
+    let mut sched: SchedulingLockGuard<'_> = host.scheduling().lock();
+    sched.subscribers.insert(r.identity().id, part, Arc::downgrade(&r));
+    count_parent_edge(r.lifetime(), host.as_node(), output_index);
+    drop(sched);
+    reader
+}
+
+#[test]
+fn a_ghosts_living_output_supports_its_readers_while_it_is_held_itself() {
+    let _op: Operation = crate::engine::lifetime::op::enter();
+    let host: SourceHandle<()> = host_of_one_output();
+    let h: NodeRef = host.node.erased();
+    let own: &OutputLifetime = h.outputs()[0].lifetime();
+    let (of_output, of_host): (SourceHandle<u32>, SourceHandle<u32>) =
+        (reader_of_part(&h, Some(0)), reader_of_part(&h, None));
+    let edges = |reader: &SourceHandle<u32>| -> i64 { count(&reader.node.erased().lifetime().support_edges) };
+    let blocked = |reader: &SourceHandle<u32>| -> i64 { count(&reader.node.erased().lifetime().blocking_parents) };
+    assert_eq!((edges(&of_output), edges(&of_host)), (1, 1), "the host-node supports both");
+    // Held or not, the output counts nothing of its own while its host-node lives.
+    own.anchors.store(1, Ordering::SeqCst);
+    settle_output(&h, 0);
+    assert_eq!((edges(&of_output), edges(&of_host)), (1, 1));
+
+    become_ghost(&h);
+    settle_output(&h, 0);
+    assert_eq!((edges(&of_output), edges(&of_host)), (2, 1), "it does once its host-node is a ghost");
+    settle_now(&h, false);
+    assert_eq!(edges(&of_output), 1, "and alone once that has let go of it");
+    let later: SourceHandle<u32> = reader_of_part(&h, Some(0));
+    assert_eq!(edges(&later), 1, "a reader made later counts the same");
+
+    // Its last handle goes, and one comes again.
+    own.anchors.store(0, Ordering::SeqCst);
+    settle_output(&h, 0);
+    assert_eq!((edges(&of_output), blocked(&of_output)), (0, 0));
+    own.anchors.store(1, Ordering::SeqCst);
+    settle_output(&h, 0);
+    assert_eq!(edges(&of_output), 1);
+    // Scoped, it blocks its readers once nothing holds it, whatever else does.
+    own.scoped.store(true, Ordering::SeqCst);
+    settle_output(&h, 0);
+    assert_eq!((edges(&of_output), blocked(&of_output)), (1, 0));
+    own.anchors.store(0, Ordering::SeqCst);
+    settle_output(&h, 0);
+    assert_eq!((edges(&of_output), blocked(&of_output)), (0, 1));
+}
+
+#[test]
+fn a_node_that_writes_a_ghosts_living_output_supports_its_readers() {
+    let _op: Operation = crate::engine::lifetime::op::enter();
+    let host: SourceHandle<()> = host_of_one_output();
+    let h: NodeRef = host.node.erased();
+    let reader: SourceHandle<u32> = reader_of_part(&h, Some(0));
+    let r: NodeRef = reader.node.erased();
+    let writer: SourceHandle<u32> = crate::expand::create::node_with_body_and_no_code(
+        &SITE,
+        std::slice::from_ref(&h),
+        crate::api::options::Policies::new(),
+    );
+    let w: NodeRef = writer.node.erased();
+    assert_eq!(h.lifetime().supporting_writers(), 1);
+    become_ghost(&h);
+    settle_now(&h, false);
+    assert_eq!(count(&r.lifetime().support_edges), 1, "a supported writer of the ghost counts");
+
+    // On a loop through its reader, a trial finds that nothing outside it counts any of them.
+    let before: [Counts; 2] = [Counts::of(w.as_node()), Counts::of(r.as_node())];
+    for node in [&h, &w, &r] {
+        node.lifetime().support_flags.fetch_or(LOOPED, Ordering::SeqCst);
+    }
+    w.lifetime().anchors.store(0, Ordering::SeqCst);
+    r.lifetime().anchors.store(0, Ordering::SeqCst);
+    r.scheduling().lock().subscribers.insert(w.identity().id, SubNode::NODE, Arc::downgrade(&w));
+    r.lifetime().support_flags.fetch_or(SUPPORTED, Ordering::SeqCst);
+    w.lifetime().support_edges.store(1, Ordering::SeqCst);
+    // What its parents and creator counted before it was disposed of counts no more.
+    h.lifetime().support_edges.fetch_add(3, Ordering::SeqCst);
+    assert!(matches!(
+        attempt(&Arc::new(Trial::new()), std::slice::from_ref(&w)),
+        TrialOutcome::Done { flagged: false }
+    ));
+    let live = |node: &NodeRef| -> bool { flags_of(node.lifetime()) & SUPPORTED != 0 };
+    assert!(!live(&h) && !live(&w) && !live(&r), "the loop is let go of");
+    r.scheduling().lock().subscribers.clear();
+    before[0].restore(w.as_node());
+    before[1].restore(r.as_node());
 }
 
 #[test]
