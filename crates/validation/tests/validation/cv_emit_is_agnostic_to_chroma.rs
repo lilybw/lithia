@@ -74,7 +74,7 @@ fn lasting(number: u32) -> &'static u32 {
 }
 
 /// The rows of `$program` for the chromas an async body returns too: there a returned `Request(..)` is kept as
-/// the value, and a returned boxed future, which isn't `Sync`, doesn't compile.
+/// the value (docs/known_bugs.md).
 macro_rules! every_chroma_an_async_body_returns {
     ($program:ident, $parent:ident, $given:ident) => {{
         let mut rows: Vec<_> = $program!($parent, $given, $given);
@@ -91,6 +91,7 @@ macro_rules! every_chroma_an_async_body_returns {
             $given
         }));
         rows.extend($program!($parent, $given, std::future::ready($given)));
+        rows.extend($program!($parent, $given, boxed($given)));
         rows
     }};
 }
@@ -99,7 +100,6 @@ macro_rules! every_chroma_an_async_body_returns {
 macro_rules! every_chroma {
     ($program:ident, $parent:ident, $given:ident) => {{
         let mut rows: Vec<_> = every_chroma_an_async_body_returns!($program, $parent, $given);
-        rows.extend($program!($parent, $given, boxed($given)));
         rows.extend($program!($parent, $given, Request($given)));
         rows
     }};
@@ -270,9 +270,20 @@ macro_rules! returning_async_bodies {
             let $given: u32 = *$parent.get() / 10;
             $emitted
         });
+        let early: DerivedHandle<u32> = node!(async |$parent| {
+            let $given: u32 = *$parent.get() / 10;
+            if $given > 0 {
+                return $emitted;
+            }
+            0
+        });
         named(
             stringify!($emitted),
-            [("returned by a body that awaits", awaiting), ("returned by a marked body", marked)],
+            [
+                ("returned by a body that awaits", awaiting),
+                ("returned by a marked body", marked),
+                ("returned early by a marked body", early),
+            ],
         )
     }};
 }

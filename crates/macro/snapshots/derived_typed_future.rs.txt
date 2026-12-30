@@ -29,7 +29,8 @@
                 } ;
                 let __lithia_written = load (* n . get () ) ;
                 let __lithia_out_node = :: lithia :: __private :: OutputIndex :: < String > :: node () ;
-                (&& && & :: lithia :: __private :: EmittedCandidate (& __lithia_written , :: lithia :: __private :: WrittenAsExpression , __lithia_out_node ) ) . __lithia_kind () . __lithia_handed_over (__lithia_out_node , __lithia_written )
+                let __lithia_kind = (&& && & :: lithia :: __private :: EmittedCandidate (& __lithia_written , :: lithia :: __private :: WrittenAsExpression , __lithia_out_node ) ) . __lithia_kind () ;
+                __lithia_kind . __lithia_handed_over (__lithia_out_node , __lithia_written )
             }
         } ) ;
         let __lithia_kind = {
