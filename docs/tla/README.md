@@ -1012,6 +1012,7 @@ tests cover those.
 | `SupportExact` | With `Counted`: once lithia has nothing left to do, the supported nodes are exactly those an anchor reaches. |
 | `MarksLift` | With `Counted`: once lithia has nothing left to do, some mark of a cascade in flight can be lifted, so none is stuck and every behaviour ends with none. Not of a loop: see below the table of the counted rules. |
 | `BehindIsShown` | With `Counted`: a supported node that counts one whose state is behind its count shows it, by its mark or by a trial's claim, unless it is still being created, is on its last emission itself, or counts a node a rise under way has just unblocked. A rise walks on below a node only then, so without it a rise returns a handle on a node about to be let go of. Unlike the others it holds between any two steps, so it fails where the fault begins. |
+| `HeldIsSupported` | With `Counted`: what a handle in someone's hands reaches is supported, but for a node whose lock a thread holds, and is on its last emission only if nothing can change it. This is what a rise promises as it returns its handle, and it holds between any two steps too. |
 | `LastRefSound` | A node support's self-reference would hold loses its last strong reference only when no anchor reaches it. |
 | `LetGoStartsNoRun` | With `Runs`, without `OneMore`: a node that support or its creator let go of, and that no anchor, capture or child reaches, starts no run. |
 | `DeclineSound` | With `Runs`, without `OneMore`: a run is declined only where no anchor reaches the node. |
@@ -1038,12 +1039,14 @@ tests cover those.
 | `MCTrialTrial` | With `Counted`: the same loop, `a`'s and `e`'s last handles dropped on two threads, so two trials meet. | 2 892 |
 | `MCTrialWriter` | With `Counted`: the same loop made by `e`'s registration on one thread while the other drops `a`'s last handle, each node in steps. | 8 015 |
 | `MCTrialRiseInSteps` | `MCTrialRise` with each node in steps. | not counted yet |
+| `MCCloneOntoARise` | With `Counted`: a node `a`, a scoped node `s` it may write, a reader `b` of `s` and a reader `c` of `b`. One thread drops the last handle on `s`, and two others clone it in a body of `a` while `b` and `c` fall; the second finds the first at work. | 547 |
+| `MCTakenAgain` | The same graph with `s` and the chain in steps: one thread drops the last handle on `s`, and before it settles that, another clones `s` in a body of `a`, drops the clone and clones it again. | 3 297 |
 | `MCTrialBelow` | With `Counted`: the same loop with a reader `c` of `e` and a reader `d` of `c`, each node in steps; one thread drops `a`'s last handle and runs the trial, the other clones `a` out of `e`'s body meanwhile, then drops its handle on `d`. The handles move in that order. | 5 575 |
 | `MCTrialPassedBy` | With `Counted`: the same loop with a reader `c` of `e`, each node in steps; one thread runs the trial, another raises `e` meanwhile, and a third raises `a`, then drops its handle on `c`. The handles move in that order. | 9 331 |
 | `MCRaisedInItsFall` | With `Counted`: a chain `a`, `b`, `c`, each node in steps; one thread drops `b`'s only handle, another raises `b` while it falls, and a third raises `a`, which finds `b` as it was, then drops its handle on `c`. | 12 754 |
 | `MCRiseAboveTrial` | With `Counted`: a chain `q`, `p`, the loop of `a` and `b`, and a reader `c` of `b`; one thread runs the trial of the loop, another raises `p` beside it, and a third raises `q`, which finds `p` marked and `a` claimed. The handles move in that order. | 13 697 |
 | `MCHubRise` | With `Counted`: a derived hub `h` on a source `a`, which only support holds, with two effects on it; one thread takes a handle on `h` from zero out of an effect's body, the other may drop `a`'s last handle. | 3 155 |
-| `MC…Counted` | Each graph above `MC…Fast` with `Counted`: `MCReturnCounted` 35 848, `MCWriterCounted` 69 203, `MCGenerationCounted` 40 275, `MCScopedCounted` 51 838, `MCKeyedCounted` 36 579, `MCDisposalCounted` 42 478, `MCLateChildCounted` 10 818, `MCFastRiseCounted` 1 496, `MCSkipCounted` 1 431. | 289 966 |
+| `MC…Counted` | Each graph above `MC…Fast` with `Counted`: `MCReturnCounted` 35 848, `MCWriterCounted` 69 203, `MCGenerationCounted` 40 275, `MCScopedCounted` 47 618, `MCKeyedCounted` 36 579, `MCDisposalCounted` 42 478, `MCLateChildCounted` 10 818, `MCFastRiseCounted` 1 496, `MCSkipCounted` 1 431. | 289 966 |
 | `MCRunTask` | With `Counted` and `Runs`: a source `a` and an effect `e` on it, whose last handles drop, `e` scoped or not, while tasks start and end `e`'s runs and `e`'s body may clone `a`, raising it again. | 4 139 |
 
 ### Findings
@@ -1427,7 +1430,7 @@ ends, with no last emission to wait for.
 | `MCLastPriceLoop` | A scoped source, and a body that reads it in a loop with another source. | 435 887 |
 | `MCLastDisposed` | A source, a node on it and a node on both, the first two held: either of them is disposed of while any is at work. | 40 623 |
 | `MCLastHeldConstant` | A source, a node on it and a node on that, both held: the source is disposed of, and neither can change any more, one after the other. | 48 762 |
-| `MCLastForever` | The loop of `MCLastLoop`, whose body goes on for ever or hangs. | 12 980 |
+| `MCLastForever` | The loop of `MCLastLoop`, whose body goes on for ever or hangs. | 14 841 |
 | `MCLastForeverBelow` | The same with a node below it, held at first, which that body gives changes for ever. | 232 690 |
 | `MCLastForeverMaker` | A loop of a source, a maker on it and a node it makes that reads and writes the source, whose bodies go on for ever while the maker's next run lets go of that node and makes it. | not counted yet |
 | `MCLastRun` | With `Runs`: a source and a node on it, scoped or not, whose handles drop while its run is due, taken up or started; its body may clone the source. | 14 887 |

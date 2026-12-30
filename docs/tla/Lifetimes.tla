@@ -1080,6 +1080,7 @@ CSync(t, x) ==
 
 \* The fall in steps: the node shows itself let go of, reads its count again, and shows itself supported as before where
 \* that has risen meanwhile, before anything below it has lost a count. An increment is either read or sees the node down.
+\* One shown supported again is looked at once more: a trial that met it in between took its loop for held from outside.
 CFalls(t, x) ==
     /\ x \in xing[t] /\ Unlocked(x[1]) /\ HoldsNoLock(t)
     /\ x[1] \in InSteps /\ SyncDown(x[1]) /\ ~LeftToTrial(x)
@@ -1094,7 +1095,8 @@ CFallEnds(t, x) ==
        /\ IF Keep(n)
           THEN /\ supd' = supd \cup {n}
                /\ xing' = [xing EXCEPT ![t] = @ \ {x}]
-               /\ UNCHANGED <<support, cnt, fl, cand>>
+               /\ cand' = [cand EXCEPT ![t] = @ \cup {m \in {n} : IsCand(m, anchors, supd')}]
+               /\ UNCHANGED <<support, cnt, fl>>
           ELSE /\ support' = support \ {n}
                /\ ApplyKX(t, Delta(OutE(n), -1), supd, {x}, BlockBelow(n, supd))
                /\ UNCHANGED supd

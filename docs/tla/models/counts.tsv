@@ -12,6 +12,7 @@ MCAsyncChain/25	15317	25	quick
 MCBinding	322	44	quick
 MCBlock	6433	43	ci
 MCBlock/30	3827	30	quick
+MCCloneOntoARise	547	18	ci
 MCCreate	56240	51	ci
 MCCreate/25	9542	25	quick
 MCCreateFramed	20065	45	ci
@@ -105,7 +106,7 @@ MCLastDiamond/12	22800	12	quick
 MCLastDisposed	40623	22	quick
 MCLastFigureEight	1280297	51	ci
 MCLastFigureEight/16	15527	16	quick
-MCLastForever	14555	35	quick
+MCLastForever	14841	35	quick
 MCLastForeverBelow	263620	39	ci
 MCLastForeverBelow/13	15400	13	quick
 MCLastHeldConstant	48762	20	ci
@@ -130,7 +131,7 @@ MCLastPrice	121556	30	ci
 MCLastPrice/15	33561	15	quick
 MCLastPriceBelow	40795	23	ci
 MCLastPriceBelow/10	10708	10	quick
-MCLastPriceLoop	435887	48	ci
+MCLastPriceLoop	533338	58	ci
 MCLastPriceLoop/14	33049	14	quick
 MCLastPriceRates	62781	22	ci
 MCLastPriceRates/12	27910	12	quick
@@ -255,7 +256,7 @@ MCRiseAboveTrial	13697	33	quick
 MCRunTask	4139	19	quick
 MCScoped	77166	23	ci
 MCScoped/6	4969	6	quick
-MCScopedCounted	51838	28	ci
+MCScopedCounted	47618	28	ci
 MCScopedCounted/12	30579	12	quick
 MCScopedFast	117418	24	ci
 MCScopedFast/6	3725	6	quick
@@ -287,6 +288,7 @@ MCSubNodesReachLink/22	29634	22	quick
 MCSubNodesReachRecover	1102	41	quick
 MCSubNodesReachReflow	14270	48	quick
 MCSubNodesRecover	1137	41	quick
+MCTakenAgain	3297	35	ci
 MCTrialBelow	5575	26	quick
 MCTrialPassedBy	9331	34	quick
 MCTrialRise	14657	34	quick
