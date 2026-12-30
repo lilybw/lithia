@@ -1746,11 +1746,11 @@ Devtools are out of scope and on the roadmap (16).
 
 ## 13. Validation cases
 
-Case A is the agreed acceptance case. Cases B to CU pin down the rules above, and most rules cite the cases that pin them; Cases K and O pinned down generator bodies and are retired, their letters kept; where a case and the rules disagree, the rules win and the case is corrected.
+Case A is the agreed acceptance case. Cases B to CV pin down the rules above, and most rules cite the cases that pin them; Cases K and O pinned down generator bodies and are retired, their letters kept; where a case and the rules disagree, the rules win and the case is corrected.
 
 Each case is a test in the `lithia-validation` crate (`crates/validation`), written as the rules require, in a file of its own in `tests/validation` named for its letter and subject; together they build one test binary, `tests/validation/main.rs`. `tests/compile.rs` compiles the programs of Cases AH and CI and Case CF's refused form, beside the compile errors of 4.6. Case CJ is a test binary of its own, `tests/named_types`, with its programs in `compiles` and `compile_errors/named_types`; the crate's library is the other crate whose types it names, with sites in files it includes, one its build script writes, and doctests of its own. Case CM is the crate `renamed` (`crates/validation/renamed`), which names lithia-core `reactive`.
 
-All 97 cases pass on Linux (x86-64 and ARM), macOS and Windows, repeatedly, in debug and release builds and on one core. Every test of the cases but six runs under the test timeout of 3.5, so a `flush` or `settled` that never returns fails the case instead of stalling it. The six run without it on purpose: Case AG is a plain `#[test]`, `case_ai_under_a_plain_tokio_runtime`, `case_an_an_aborted_async_block_warns` and Case CJ's `set_values_writes_outside_a_lithia_task_too` are `#[tokio::test]`s, and Case CK's two tests of `#[lithia::main]` call it from plain `#[test]`s. Test utilities such as `settled` and `live_nodes` live in `lithia::testing`, which lithia's `test-util` feature builds; the edge-case tests, the random differential test and the loom models live in the `lithia-test` crate (`docs/VERIFICATION.md`).
+All 98 cases pass on Linux (x86-64 and ARM), macOS and Windows, repeatedly, in debug and release builds and on one core. Every test of the cases but six runs under the test timeout of 3.5, so a `flush` or `settled` that never returns fails the case instead of stalling it. The six run without it on purpose: Case AG is a plain `#[test]`, `case_ai_under_a_plain_tokio_runtime`, `case_an_an_aborted_async_block_warns` and Case CJ's `set_values_writes_outside_a_lithia_task_too` are `#[tokio::test]`s, and Case CK's two tests of `#[lithia::main]` call it from plain `#[test]`s. Test utilities such as `settled` and `live_nodes` live in `lithia::testing`, which lithia's `test-util` feature builds; the edge-case tests, the random differential test and the loom models live in the `lithia-test` crate (`docs/VERIFICATION.md`).
 
 | Case | What it pins down | File |
 | --- | --- | --- |
@@ -1853,6 +1853,7 @@ All 97 cases pass on Linux (x86-64 and ARM), macOS and Windows, repeatedly, in d
 | CS | A run that emits nothing leaves its node's value and completes, so a body is a filter, and clears a failure as any success does | `cs_run_that_emits_nothing_is_a_filter.rs` |
 | CT | An async block that emits its node's own value feeds it: `Ready` from the first emit, its own emits stopping nothing, until a write from outside stops it, with outputs or without | `ct_block_feeds_its_own_node.rs` |
 | CU | An emit writes the node of the body it is written in: a closure of the body called there does, and one carried into another body panics, naming both, and changes neither node | `cu_emit_carried_out_of_its_body.rs` |
+| CV | An `emit` takes a value or a future alike | `cv_emit_is_agnostic_to_chroma.rs` |
 
 ## 14. Temporarily tolerated behavioural inconsistencies
 

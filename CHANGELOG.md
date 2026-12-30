@@ -340,6 +340,7 @@ verification details, benchmark history and this changelog kept beside it. Versi
 | 11.4 | The TLA+ spec of lifetimes models the strong reference a run's task holds and whether its run starts: a node let go of that nothing else reaches starts none, and owes it to what reaches it again (`MCRunTask`) | TLA+ |
 | 11.3 | `lithia::testing::settled` waits for the rerun a cut writer is owed (7.4). It returned before it where the propagation window the writer was cut in stayed open for a while: the node held no entry and no run then. | stress test |
 | 11.4 | The fault-injection (FI) tests, kept as code, cover the engine alone: the 158 of `node!`, its parser, the public API and the other crates are gone, their ordinary tests staying. Those of a part being changed are disabled, and no release is made while one is | maintainer |
+| 3.6, 13 | Case CV pins down that an `emit` is agnostic to chroma: a value, an `async fn`'s call, an `async` block, `std::future::ready`, a boxed future and a type that is only `IntoFuture`, given in the same program, end on the same value in the same state, follow a parent alike and give a reader nothing to rerun for on an equal value, the later of two emits standing | design |
 
 ## 0.4.0
 
