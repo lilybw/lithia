@@ -20,11 +20,12 @@ generations keep alive until they are scoped, disposed or dropped (§10.1, §10.
   child that two paths of the emission reach can run twice; neither of these two has been seen. The early run has, in 20
   of 20 rounds of a probe whose body works on for 15 ms, by either route: a change the run absorbed, as in every release
   candidate since rc.2, and input that waits for the run, new with 1.0.0-rc.4.
-- A returned `Request(id)` is kept, not awaited, in an async body or one of a written type (spec §3.6): its
-  capital letter reads as a constructor's, and so does the name `new` beside a written type, an `async fn new`
-  included. `emit { node: Request(id) }` awaits it, and so does `let request = Request(id); request`.
-- An async body whose only returned value is `Some(Arc::new([1, 2]))`, as an `Option<Arc<[u32]>>`, does not
-  compile. Type the array first: `let pair: Arc<[u32]> = Arc::new([1, 2]); Some(pair)`.
+- A returned `Request(id)` is not awaited in an async body or one of a written type (spec §3.6): its capital
+  letter reads as a constructor's, and so does the name `new` beside a written type, an `async fn new` included.
+  An async body without a written type keeps it; beside a written type it is a type error, expected `u32`, found
+  `Request`. `emit { node: Request(id) }` awaits it, and so does `let request = Request(id); request`.
+- `node!(async |n| -> Option<Arc<[u32]>> { Some(Arc::new([1, 2])) })` does not compile, though it does with
+  `|n|:` for `|n| ->`: type the array first, `let pair: Arc<[u32]> = Arc::new([1, 2]); Some(pair)`.
 - clippy's `zero_prefixed_literal` warns "this is a decimal constant" at a field given the literal `0`
   under a written type, `node!(w: u32 = 0)`, where the field's value is `0` alone. Under
   `#![deny(warnings)]` that fails the build. Written `0u32`, or as any other number, the value passes.
