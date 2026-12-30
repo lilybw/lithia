@@ -455,8 +455,7 @@ pub(super) fn refuse_untyped(outputs: &[OutputSpec], body: &EmitScan) -> syn::Re
     let mut errors: Option<syn::Error> = None;
     for output in outputs {
         let name: String = output.name.unraw().to_string();
-        let typed: bool =
-            output.ty.is_some() || [&output.init, &output.equals, &output.disposed].into_iter().any(Option::is_some);
+        let typed: bool = output.ty.is_some() || output.init.is_some() || output.equals.is_some();
         if !typed && !body.names.contains(&name) {
             combine(&mut errors, syn::Error::new_spanned(&output.name, diagnostics::untyped_output(&name)));
         }

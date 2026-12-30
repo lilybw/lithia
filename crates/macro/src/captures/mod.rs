@@ -66,8 +66,12 @@ pub(crate) struct CaptureAnalyzer {
     pub(crate) bound_mut: HashSet<String>,
     /// The names whose value the code changes in place: assigned, borrowed `&mut`, or of a method called for what it does.
     pub(crate) changed: HashSet<String>,
+    /// Those of them it changes through what they hold, as a guard's or a shared handle's, so what they were made from too.
+    changed_through: HashSet<String>,
     /// The names that a method called with arguments, for what it returns, may change.
     pub(crate) perhaps_changed: HashSet<String>,
+    /// The names each name was bound from, but for a copy of its own.
+    bound_from: HashMap<String, HashSet<String>>,
     /// Whether what is read is a statement macro the analysis doesn't know, which may bind the names it is given.
     in_unknown_statement: bool,
     /// The captured names seen first in such a macro, so perhaps the code's own.
@@ -218,6 +222,7 @@ impl CaptureAnalyzer {
         }
         if self.opaque > 0 {
             self.changed.insert(name.clone());
+            self.changed_through.insert(name.clone());
         }
         let uses: &mut Uses = self.uses.entry(name).or_default();
         uses.evaluated |= self.async_blocks == 0;
@@ -227,6 +232,42 @@ impl CaptureAnalyzer {
     /// Notes that the code changes what `place` is of.
     fn change(&mut self, place: &Expr) {
         self.changed.extend(names_of_place(place));
+        self.changed_through.extend(names_of_place(place));
+    }
+
+    /// Notes that the code assigns to `place`: a bare name holds another value then, and what it was made from is as it was.
+    fn assign(&mut self, place: &Expr) {
+        match CaptureAnalyzer::bare_name(place) {
+            Some(name) => {
+                self.changed.insert(name.to_string());
+            }
+            None => self.change(place),
+        }
+    }
+
+    /// Notes that `pat` binds its names from `value`.
+    fn bind_from(&mut self, pat: &Pat, value: &Expr) {
+        if is_a_copy_to_change(pat, value) {
+            return;
+        }
+        let from: HashSet<String> = names_in(value);
+        for name in pattern_names(pat) {
+            self.bound_from.entry(name.to_string()).or_default().extend(from.iter().cloned());
+        }
+    }
+
+    /// The names the code changes, and those that `whole`, which it is part of, bound what it changes through from.
+    pub(crate) fn changed_in(&self, whole: &CaptureAnalyzer) -> HashSet<String> {
+        let mut changed: HashSet<String> = self.changed.clone();
+        let mut left: Vec<&String> = self.changed_through.iter().collect();
+        let mut followed: HashSet<&String> = HashSet::new();
+        while let Some(name) = left.pop() {
+            if followed.insert(name) {
+                changed.insert(name.clone());
+                left.extend(whole.bound_from.get(name).into_iter().flatten());
+            }
+        }
+        changed
     }
 
     /// A field path: a captured name, or `self`, followed by named fields only; read through parentheses and the
@@ -345,6 +386,7 @@ impl CaptureAnalyzer {
             Expr::TryBlock(block) => self.block(&block.block),
             Expr::Let(binding) => {
                 self.expr(&binding.expr);
+                self.bind_from(&binding.pat, &binding.expr);
                 self.pat(&binding.pat);
             }
             Expr::If(branch) => {
@@ -365,6 +407,7 @@ impl CaptureAnalyzer {
             Expr::ForLoop(lp) => {
                 self.expr(&lp.expr);
                 self.push();
+                self.bind_from(&lp.pat, &lp.expr);
                 self.pat(&lp.pat);
                 self.block(&lp.body);
                 self.pop();
@@ -374,6 +417,7 @@ impl CaptureAnalyzer {
                 self.expr(&matched.expr);
                 for arm in &matched.arms {
                     self.push();
+                    self.bind_from(&arm.pat, &matched.expr);
                     self.pat(&arm.pat);
                     self.expr(&arm.body);
                     self.pop();
@@ -389,13 +433,13 @@ impl CaptureAnalyzer {
                 }
             }
             Expr::Assign(assign) => {
-                self.change(&assign.left);
+                self.assign(&assign.left);
                 self.expr(&assign.left);
                 self.expr(&assign.right);
             }
             Expr::Binary(binary) => {
                 if assigns(&binary.op) {
-                    self.change(&binary.left);
+                    self.assign(&binary.left);
                 }
                 self.expr(&binary.left);
                 self.expr(&binary.right);
@@ -487,14 +531,22 @@ impl CaptureAnalyzer {
                     if let Some((_, diverge)) = &init.diverge {
                         self.expr(diverge);
                     }
+                    self.bind_from(&local.pat, &init.expr);
                 }
                 self.pat(&local.pat);
             }
             Stmt::Item(_) => {}
             Stmt::Expr(expr, _) => {
-                // A method called for what it does, as `rows.clear();`.
-                if matches!(expr, Expr::MethodCall(_)) {
-                    self.change(expr);
+                match expr {
+                    // Called for what it does, as `rows.clear();`.
+                    Expr::MethodCall(_) => self.change(expr),
+                    // The same, as `clear(&rows);`.
+                    Expr::Call(call) => call
+                        .args
+                        .iter()
+                        .filter(|arg: &&Expr| matches!(arg, Expr::Reference(_)))
+                        .for_each(|arg: &Expr| self.change(arg)),
+                    _ => {}
                 }
                 self.expr(expr);
             }
@@ -737,6 +789,33 @@ fn names_of_place(place: &Expr) -> Vec<String> {
         Expr::Tuple(places) => places.elems.iter().flat_map(names_of_place).collect(),
         _ => Vec::new(),
     }
+}
+
+/// Every variable that `value` names, outside macros.
+fn names_in(value: &Expr) -> HashSet<String> {
+    struct Names(HashSet<String>);
+    impl<'ast> Visit<'ast> for Names {
+        fn visit_expr_path(&mut self, path: &'ast syn::ExprPath) {
+            self.0.extend(single_name(path).map(ToString::to_string));
+        }
+    }
+    let mut names: Names = Names(HashSet::new());
+    names.visit_expr(value);
+    names.0
+}
+
+/// Whether `pat` binds a copy of what `value` names, to change that alone, as `let mut rows = rows.clone()` does. Without
+/// `mut` it may share what it is a clone of, as one of an `Arc` does.
+fn is_a_copy_to_change(pat: &Pat, value: &Expr) -> bool {
+    let bound: &Pat = match pat {
+        Pat::Type(typed) => &typed.pat,
+        _ => pat,
+    };
+    let copies = |method: &Ident| {
+        ["clone", "collect", "to_owned", "to_string", "to_vec"].iter().any(|name: &&str| method == name)
+    };
+    matches!(bound, Pat::Ident(name) if name.mutability.is_some())
+        && matches!(ungroup_all(value), Expr::MethodCall(call) if copies(&call.method))
 }
 
 /// Whether `op` assigns to its left side, as `+=` does.

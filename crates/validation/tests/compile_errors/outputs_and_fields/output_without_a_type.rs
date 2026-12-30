@@ -14,6 +14,7 @@ fn main() {
     let _two = node!(|a| (one, two) { emit { one: *a.get() }; });
     let _options_or_a_body = node!(p: |a| out { init });
     let _the_same_in_parentheses = node!(p: (n) { init }, q: 1u32);
+    let _with_a_policy = node!((out { disposed: lithia::disposed::FAIL }) {});
     // Each of these says a type.
     let _typed = node!((out: u32) {});
     let _of_an_option = node!((out { init: 3u32 }) {});

@@ -33,3 +33,9 @@ error: `{ init }` is read as options here, and `init` needs a value: `{ init: â€
    |
 16 |     let _the_same_in_parentheses = node!(p: (n) { init }, q: 1u32);
    |                                                   ^^^^
+
+error: `out` is read as an output here, and the braces after it as the body, which never emits it, so it has no type: emit it, `emit { out: â€¦ }`, or write its type, `out: T`; options after a value are `{ name: value }`
+  --> tests/compile_errors/outputs_and_fields/output_without_a_type.rs:17:33
+   |
+17 |     let _with_a_policy = node!((out { disposed: lithia::disposed::FAIL }) {});
+   |                                 ^^^

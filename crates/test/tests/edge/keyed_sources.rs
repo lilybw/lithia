@@ -4,8 +4,8 @@
 //! Keyed source nodes and nodes of fields as their maker runs again: what it gives is compared with what it gave last,
 //! so that a write from outside stays until it gives another value (spec §4.7, §10.1, Keyed nodes).
 
-use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
+use std::sync::{Arc, Mutex};
 
 use lithia::{DerivedHandle, Ref, SourceHandle, State, node};
 
@@ -440,6 +440,136 @@ async fn a_local_counts_as_what_it_was_made_from() {
             { key: 0u8 }
         )
     });
+    // From here on no local stands between what the block changes and the load.
+    macro_rules! same_through_a_shared_handle {
+        ($case:literal, |$x:ident, $y:ident, $load:ident, $total:ident, $cell:ident| $made:expr) => {{
+            let (total, cell): (Arc<AtomicU32>, Arc<Mutex<u32>>) = Default::default();
+            same_as_written_out!($case, |$x, $y, $load| {
+                let ($total, $cell): (Arc<AtomicU32>, Arc<Mutex<u32>>) = (total.clone(), cell.clone());
+                $made
+            });
+        }};
+    }
+    same_through_a_shared_handle!("a counter that a statement stores", |x, y, load, total, _cell| node!(
+        (b, c) { emit { b: y }; total.store(x, Ordering::SeqCst); emit { c: load(total.load(Ordering::SeqCst)) }; },
+        { key: 0u8 }
+    ));
+    same_through_a_shared_handle!("one stored through a clone", |x, y, load, total, _cell| node!(
+        (b, c) {
+            emit { b: y };
+            let shared = total.clone();
+            shared.store(x, Ordering::SeqCst);
+            emit { c: load(total.load(Ordering::SeqCst)) };
+        },
+        { key: 0u8 }
+    ));
+    same_through_a_shared_handle!("one stored in the emit's own statement", |x, y, load, total, _cell| node!(
+        (b, c) {
+            emit { b: y };
+            {
+                total.store(x, Ordering::SeqCst);
+                emit { c: load(total.load(Ordering::SeqCst)) };
+            }
+        },
+        { key: 0u8 }
+    ));
+    same_through_a_shared_handle!("one lent to a function", |x, y, load, total, _cell| node!(
+        (b, c) { emit { b: y }; store(&total, x); emit { c: load(total.load(Ordering::SeqCst)) }; }, { key: 0u8 }
+    ));
+    same_through_a_shared_handle!("a mutex's value", |x, y, load, _total, cell| node!(
+        (b, c) { emit { b: y }; *cell.lock().unwrap() = x; emit { c: load(*cell.lock().unwrap()) }; }, { key: 0u8 }
+    ));
+    same_through_a_shared_handle!("a guard in a block of its own", |x, y, load, _total, cell| node!(
+        (b, c) {
+            emit { b: y };
+            {
+                let mut held = cell.lock().unwrap();
+                *held = x;
+            }
+            emit { c: load(*cell.lock().unwrap()) };
+        },
+        { key: 0u8 }
+    ));
+    same_through_a_shared_handle!("a guard let go of", |x, y, load, _total, cell| node!(
+        (b, c) {
+            emit { b: y };
+            let mut held = cell.lock().unwrap();
+            *held = x;
+            drop(held);
+            emit { c: load(*cell.lock().unwrap()) };
+        },
+        { key: 0u8 }
+    ));
+    same_through_a_shared_handle!("a guard that a pattern binds", |x, y, load, _total, cell| node!(
+        (b, c) {
+            emit { b: y };
+            if let Ok(mut held) = cell.lock() {
+                *held = x;
+            }
+            emit { c: load(*cell.lock().unwrap()) };
+        },
+        { key: 0u8 }
+    ));
+}
+
+/// Stores `value` in `total`.
+fn store(total: &AtomicU32, value: u32) {
+    total.store(value, Ordering::SeqCst);
+}
+
+/// A copy that the block changes is another value, so a load of what it was copied from is not made of what changes it.
+#[lithia::test]
+async fn a_copy_that_a_block_changes_starts_no_load_of_the_original_again() {
+    let page: SourceHandle<u32> = node!(1);
+    let loads: Arc<AtomicU32> = Arc::new(AtomicU32::new(0));
+    let started: Arc<AtomicU32> = loads.clone();
+    let maker: DerivedHandle<Vec<SourceHandle<u32>>> = node!(|page| {
+        let (base, page): (Vec<u32>, u32) = (vec![7], *page.get());
+        let store = node!(
+            (pages, first) {
+                let mut all = base.clone();
+                all.push(page);
+                emit { pages: all.len() as u32 + page, first: load(started.clone(), base[0]) };
+            },
+            { key: 0u8 }
+        );
+        vec![store.pages.clone(), store.first.clone()]
+    });
+    lithia::flush().await;
+    assert_eq!(held_by(&made_by(&maker)).await, vec![3, 70]);
+    page.set(2);
+    lithia::flush().await;
+    assert_eq!((held_by(&made_by(&maker)).await, loads.load(Ordering::SeqCst)), (vec![4, 70], 1));
+}
+
+/// A macro that the block defines may name anything, so a load beside it starts with each run of the block.
+#[lithia::test]
+async fn a_load_beside_a_macro_that_the_block_defines_always_starts_again() {
+    let x: SourceHandle<u32> = node!(1);
+    let maker: DerivedHandle<Vec<SourceHandle<u32>>> = node!(|x| {
+        let now: u32 = *x.get();
+        let through_a_local = node!(
+            (c) {
+                let then = now;
+                macro_rules! shown { () => { then } }
+                emit { c: load(Arc::default(), shown!()) };
+            },
+            { key: 0u8 }
+        );
+        let directly = node!(
+            (c) {
+                macro_rules! shown { () => { now } }
+                emit { c: load(Arc::default(), shown!()) };
+            },
+            { key: 1u8 }
+        );
+        vec![through_a_local.c.clone(), directly.c.clone()]
+    });
+    lithia::flush().await;
+    assert_eq!(held_by(&made_by(&maker)).await, vec![10, 10]);
+    x.set(2);
+    lithia::flush().await;
+    assert_eq!(held_by(&made_by(&maker)).await, vec![20, 20]);
 }
 
 /// Where its requests go to, made outside the block that asks it.
