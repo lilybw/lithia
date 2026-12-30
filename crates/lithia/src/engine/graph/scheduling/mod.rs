@@ -10,6 +10,7 @@ pub(crate) mod subscribers;
 mod tests;
 pub(crate) mod waves;
 
+use std::cell::Cell;
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
 
@@ -55,7 +56,9 @@ impl Scheduling {
 
     /// Takes the node's scheduling lock (spec §11.4, step 1).
     pub(crate) fn lock(&self) -> SchedulingLockGuard<'_> {
-        SchedulingLockGuard(self.state.lock())
+        let guard: SchedulingLockGuard<'_> = SchedulingLockGuard(self.state.lock());
+        count_lock(1);
+        guard
     }
 
     /// The live edges to the node's sub-nodes that a change of `changed` reaches, pruning freed children (spec §7.6).
@@ -185,6 +188,24 @@ impl LetGo {
     }
 }
 
+crate::engine::sync::thread_local! {
+    /// How many scheduling locks this thread holds; counted in debug builds only.
+    static LOCKS_HELD: Cell<isize> = const { Cell::new(0) };
+}
+
+/// Counts a scheduling lock this thread took or released, in debug builds.
+#[inline]
+fn count_lock(change: isize) {
+    if cfg!(debug_assertions) {
+        let _ = LOCKS_HELD.try_with(|held: &Cell<isize>| held.set(held.get() + change));
+    }
+}
+
+/// Whether this thread holds a scheduling lock, which debug builds alone know: no wait for another thread may hold one.
+pub(crate) fn holds_a_lock() -> bool {
+    LOCKS_HELD.try_with(|held: &Cell<isize>| held.get() > 0).unwrap_or(false)
+}
+
 /// A node's scheduling lock, held; debug builds check the lock's invariants (spec §11.4) as it
 /// is released. `let guard: SchedulingLockGuard<'_> = node.scheduling().lock();`
 pub(crate) struct SchedulingLockGuard<'a>(MutexGuard<'a, SchedulingState>);
@@ -205,6 +226,7 @@ impl std::ops::DerefMut for SchedulingLockGuard<'_> {
 
 impl Drop for SchedulingLockGuard<'_> {
     fn drop(&mut self) {
+        count_lock(-1);
         #[cfg(debug_assertions)]
         if !std::thread::panicking() {
             self.0.check();

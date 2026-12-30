@@ -16,6 +16,7 @@ use crate::engine::graph::outputs::AnyOutput;
 use crate::engine::graph::scheduling::{LetGo, SchedulingLockGuard, SchedulingState};
 use crate::engine::graph::sub_nodes::SubNodesChanged;
 use crate::engine::lifetime::op::Operation;
+use crate::engine::lifetime::support::RISING;
 use crate::engine::lifetime::support::counts::{add, flags_of, settle_later};
 use crate::engine::lifetime::support::flags::{
     BLOCKS, BY_CREATOR, DOWNSTREAM_OF_TARGET, DOWNSTREAM_OF_TARGET_DONE, LOST_CREATOR, SUPPORTED, UPSTREAM_OF_WRITER,
@@ -193,20 +194,21 @@ impl RecountedReaders {
     }
 }
 
-/// Recounts on its readers what `host`'s output at `index` counts by its own, from its handles and whether `host` was
-/// disposed; under `host`'s scheduling lock, so that of two threads the later leaves it as the counts say.
+/// Recounts on its readers what `host`'s output at `index` counts by its own; under `host`'s scheduling lock, so that of
+/// two threads the later leaves it as the counts say. Gives the readers to settle: all if it is held, else if that changed.
 pub(crate) fn recount_output(host: &NodeRef, sched: &mut SchedulingState, index: u32) -> RecountedReaders {
     let output: &Arc<dyn AnyOutput> = &host.outputs()[index as usize];
     // A ghost supports and blocks nothing: its disposal took back what it counted.
     if output.visible_state().is_ghost() {
         return RecountedReaders::default();
     }
-    let held: bool = output.lifetime().anchors.load(Ordering::SeqCst) > 0;
+    let held: bool = output.lifetime().anchors.load(Ordering::SeqCst) & !RISING > 0;
     let supports: bool = held && host.visible_state().is_ghost();
     let blocks: bool = !held && output.lifetime().scoped.load(Ordering::SeqCst);
     let supported: bool = output.lifetime().supports.swap(supports, Ordering::SeqCst);
     let blocked: bool = output.lifetime().blocks.swap(blocks, Ordering::SeqCst);
-    if (supports, blocks) == (supported, blocked) {
+    // A thread that let them go on may still be raising them: the handle that asks waits for that as well.
+    if !held && (supports, blocks) == (supported, blocked) {
         return RecountedReaders::default();
     }
     let readers: Vec<NodeRef> = sched.readers_where(|sub_node: SubNode| host.output_of(sub_node) == Some(index));

@@ -27,7 +27,7 @@ use crate::engine::lifetime::support::flags::{
 };
 use crate::engine::lifetime::support::marks::{lift, lift_marks};
 use crate::engine::lifetime::support::rise::{
-    SEEN_INLINE, Seen, add_anchors, flag_if_claimed, out_edges, wait_flagged,
+    SEEN_INLINE, Seen, add_anchors, flag_if_claimed, out_edges, rise_walk, wait_flagged,
 };
 use crate::engine::lifetime::support::trial::{
     ClaimResult, Member, Trial, TrialOutcome, attempt, claim, keep_reached, needs_trial, release, trials,
@@ -915,6 +915,33 @@ fn a_trial_a_node_is_flagged_by_is_waited_for_once_and_not_again() {
     assert!(!wait_flagged(), "each flag is waited for once");
     *n.lifetime().trial.lock() = None;
     before.restore(n.as_node());
+}
+
+#[test]
+fn a_rises_walk_flags_the_trial_that_claimed_a_node_below_a_mark_and_waits_for_it() {
+    let (node, child): (SourceHandle<u32>, SourceHandle<u32>) = (source(), source());
+    let (p, c): (NodeRef, NodeRef) = (node.node.erased(), child.node.erased());
+    let (before_p, before_c): (Counts, Counts) = (Counts::of(p.as_node()), Counts::of(c.as_node()));
+    p.scheduling().lock().subscribers.insert(c.identity().id, SubNode::NODE, Arc::downgrade(&c));
+    counted(p.as_node(), 0, 1, 0, false, SUPPORTED | INFLIGHT);
+    counted(c.as_node(), 0, 1, 0, false, SUPPORTED);
+    let trial: Arc<Trial> = Trial::fresh();
+    let ClaimResult::Claimed(member) = claim(&c, &trial) else { panic!("nothing else claims it") };
+    // The trial let go of the child before another rise, whose mark the parent bears, counted an edge on it.
+    c.lifetime().support_flags.fetch_and(!SUPPORTED, Ordering::SeqCst);
+    let raised: [NodeRef; 1] = [p.clone()];
+    let walk: std::thread::JoinHandle<usize> = std::thread::spawn(move || rise_walk(&raised));
+    while !trial.flagged.load(Ordering::SeqCst) && !walk.is_finished() {
+        std::thread::yield_now();
+    }
+    assert!(trial.flagged.load(Ordering::SeqCst), "the walk ended above a node that is down");
+    release(&trial, &[member]);
+    walk.join().unwrap();
+    assert_eq!(flags_of(c.lifetime()), SUPPORTED);
+    assert_eq!(flags_of(p.lifetime()), SUPPORTED, "nothing below lags, so the walk lifts the mark");
+    p.scheduling().lock().subscribers.clear();
+    before_p.restore(p.as_node());
+    before_c.restore(c.as_node());
 }
 
 #[test]

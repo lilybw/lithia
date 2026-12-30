@@ -147,7 +147,7 @@ MUTATIONS: list[Mutation] = [
     ),
     Mutation(
         "S1", "A rise from zero that never settles its node", "crates/lithia/src/engine/lifetime/support/rise.rs",
-        "                    rise(&[node()]);\n",
+        "                    rise();\n",
         "",
         "edge", "an_anchor_that_returns_holds_again_what_support_let_go_of",
     ),

@@ -931,6 +931,77 @@ fn a_rise_beside_a_fall_that_has_begun_keeps_what_is_below_it() {
     });
 }
 
+/// A scoped output `x` and, below it, `r`, held by nothing else, `q`, by its handle too, and a node on `q`: what keeps
+/// the host-node, then `x`, the state of `r`, which holds nothing, and `q`.
+type ReadersOfAnOutput =
+    ((SourceHandle<u32>, DerivedHandle<u32>), DerivedHandle<u32>, lithia::StateReader, DerivedHandle<u32>);
+
+fn readers_of_a_scoped_output(scope: &ModelScope) -> ReadersOfAnOutput {
+    let (n, x, y): (SourceHandle<u32>, DerivedHandle<u32>, DerivedHandle<u32>) = scope.batch(|| {
+        let n: SourceHandle<u32> = node!(1);
+        let host = node!(|n| (x: u32, y: u32) { emit { x: *n.get(), y: 0 } });
+        (n, host.x.clone(), host.y.clone())
+    });
+    x.node.scope();
+    let (r, q): (DerivedHandle<u32>, DerivedHandle<u32>) = scope.batch(|| {
+        let r: DerivedHandle<u32> = node!(|x| *x.get());
+        let q: DerivedHandle<u32> = node!(|r| *r.get());
+        node!(|q| _ = *q.get());
+        (r, q)
+    });
+    scope.flush();
+    ((n, y), x, r.node.state(), q)
+}
+
+/// Two threads each take a handle on a scoped output that nothing held, so whose readers had stopped: they go on before
+/// either has its handle, and what only that handle holds from then on is not lost (spec §10.1, §10.2).
+#[test]
+fn two_first_handles_of_a_scoped_output_both_wait_for_its_readers() {
+    check(|| {
+        let scope: ModelScope = ModelScope::new();
+        let (host, x, of_r, q): ReadersOfAnOutput = readers_of_a_scoped_output(&scope);
+        let (of_x, of_x_there): (lithia::StateReader, lithia::StateReader) = (x.node.state(), x.node.state());
+        drop(x);
+        scope.flush();
+        let nodes: usize = scope.live();
+        let other: loom::thread::JoinHandle<[lithia::StateReader; 2]> =
+            loom::thread::spawn(move || [of_x_there.clone(), of_x_there]);
+        let raised: [lithia::StateReader; 2] = [of_x.clone(), of_x];
+        drop(q); // from now on only `x`, by way of `r`, holds `q` and the node on it
+        let raised_there: [lithia::StateReader; 2] = other.join().unwrap();
+        scope.flush();
+        assert_eq!(scope.live(), nodes, "the handles on `x` reach `r`, `q` and the node on it");
+        drop((raised, raised_there, of_r, host));
+        scope.flush();
+        assert_eq!(scope.live(), 0);
+    });
+}
+
+/// The last handle on a scoped output goes on one thread as it comes, goes and comes again on another: the drop, late,
+/// may find the last of those and let the readers go on itself, and that handle waits for them too (spec §10.1, §10.2).
+#[test]
+fn a_handle_of_a_scoped_output_waits_for_the_readers_a_late_drop_lets_go_on() {
+    check(|| {
+        let scope: ModelScope = ModelScope::new();
+        let (host, x, of_r, q): ReadersOfAnOutput = readers_of_a_scoped_output(&scope);
+        let (first, second): (lithia::StateReader, lithia::StateReader) = (x.node.state(), x.node.state());
+        let nodes: usize = scope.live();
+        let other: loom::thread::JoinHandle<[lithia::StateReader; 2]> = loom::thread::spawn(move || {
+            drop([first.clone(), first]);
+            let raised: [lithia::StateReader; 2] = [second.clone(), second];
+            drop(q); // from now on only `x`, by way of `r`, holds `q` and the node on it
+            raised
+        });
+        drop(x);
+        let raised: [lithia::StateReader; 2] = other.join().unwrap();
+        scope.flush();
+        assert_eq!(scope.live(), nodes, "the handle on `x` reaches `r`, `q` and the node on it");
+        drop((raised, of_r, host));
+        scope.flush();
+        assert_eq!(scope.live(), 0);
+    });
+}
+
 /// Two loops lose their anchors on two threads, `x ⇄ z` writing into `a ⇄ b`: a trial from `a` keeps its loop, which
 /// `x`'s side writes, and a younger trial from `x` meeting it hands its candidates over (spec §10.1).
 #[test]

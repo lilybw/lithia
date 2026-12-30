@@ -12,7 +12,7 @@ use std::sync::atomic::Ordering;
 use crate::engine::graph::ids::NodeId;
 use crate::engine::graph::lifetime::Lifetime;
 use crate::engine::graph::node::{AnyNode, NodeRef, WeakNodeRef};
-use crate::engine::graph::scheduling::SchedulingLockGuard;
+use crate::engine::graph::scheduling::{self, SchedulingLockGuard};
 use crate::engine::lifetime::op::Operation;
 use crate::engine::lifetime::support::RISING;
 use crate::engine::lifetime::support::counts::{
@@ -21,34 +21,41 @@ use crate::engine::lifetime::support::counts::{
 use crate::engine::lifetime::support::flags::{CLAIMED, INFLIGHT, SUPPORTED};
 use crate::engine::lifetime::support::marks::lift;
 use crate::engine::lifetime::support::trial::Trial;
+use crate::engine::sync::AtomicUsize;
 
 crate::engine::sync::thread_local! {
     /// Trials this thread's increments flagged since its rise began; the rise waits for their carry-out.
     static FLAGGED: RefCell<Vec<Arc<Trial>>> = const { RefCell::new(Vec::new()) };
 }
 
-/// Counts `count` more anchors in `lifetime`, `node`'s. A rise from zero is done, and the handle the caller's, once
-/// it has brought the node and what lags below it in line; an add onto a rise not done waits for it (spec §10.1).
+/// Counts `count` more anchors in `lifetime`, `node`'s, whose rise from zero brings the node and what lags below it in
+/// line (spec §10.1).
 pub(crate) fn add_anchors(lifetime: &Lifetime, count: usize, node: impl FnOnce() -> NodeRef) {
-    let anchors: &crate::engine::sync::AtomicUsize = &lifetime.anchors;
-    let mut seen: usize = anchors.load(Ordering::SeqCst);
+    count_handles(&lifetime.anchors, count, || rise(&[node()]));
+}
+
+/// Counts `count` more in `handles`, a node's or an output's. Leaving zero calls `rise`, and the handle is the caller's
+/// once that has returned; an add onto a rise not done waits for it, so no caller holds a scheduling lock (spec §10.1).
+pub(crate) fn count_handles(handles: &AtomicUsize, count: usize, rise: impl FnOnce()) {
+    debug_assert!(!scheduling::holds_a_lock(), "lithia: a handle was made under a scheduling lock, which a rise takes");
+    let mut seen: usize = handles.load(Ordering::SeqCst);
     loop {
         if seen == 0 {
-            match anchors.compare_exchange(0, count | RISING, Ordering::SeqCst, Ordering::SeqCst) {
+            match handles.compare_exchange(0, count | RISING, Ordering::SeqCst, Ordering::SeqCst) {
                 Ok(_) => {
-                    rise(&[node()]);
-                    anchors.fetch_and(!RISING, Ordering::SeqCst);
+                    rise();
+                    handles.fetch_and(!RISING, Ordering::SeqCst);
                     return;
                 }
                 Err(now) => seen = now,
             }
             continue;
         }
-        match anchors.compare_exchange_weak(seen, seen + count, Ordering::SeqCst, Ordering::SeqCst) {
+        match handles.compare_exchange_weak(seen, seen + count, Ordering::SeqCst, Ordering::SeqCst) {
             Ok(_) => {
                 while seen & RISING != 0 {
                     crate::engine::sync::yield_now();
-                    seen = anchors.load(Ordering::SeqCst);
+                    seen = handles.load(Ordering::SeqCst);
                 }
                 return;
             }

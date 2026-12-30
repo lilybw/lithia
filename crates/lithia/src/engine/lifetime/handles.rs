@@ -80,10 +80,8 @@ impl Held for NodeHandle {
 /// Counts `count` more outside handles of `held`, which anchor its node, and for an output, hold what depends on it.
 pub(crate) fn add_outside<P: Held>(held: &P, count: usize) {
     support::rise::add_anchors(held.as_node().lifetime(), count, || held.handle().node);
-    if let Some(output) = held.output()
-        && output.anchors.fetch_add(count, Ordering::SeqCst) == 0
-    {
-        crossed_zero(held, output);
+    if let Some(output) = held.output() {
+        support::rise::count_handles(&output.anchors, count, || crossed_zero(held, output));
     }
 }
 
@@ -91,7 +89,7 @@ pub(crate) fn add_outside<P: Held>(held: &P, count: usize) {
 /// scoped output (spec §10.2).
 pub(crate) fn drop_outside<P: Held>(held: &P) {
     if let Some(output) = held.output() {
-        let before: usize = output.anchors.fetch_sub(1, Ordering::SeqCst);
+        let before: usize = output.anchors.fetch_sub(1, Ordering::SeqCst) & !support::RISING;
         debug_assert!(before > 0, "lithia: an output's handle dropped a count it did not hold");
         if before == 1 {
             crossed_zero(held, output);
