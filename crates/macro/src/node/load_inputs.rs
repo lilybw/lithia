@@ -229,8 +229,11 @@ fn defines_a_macro(block: &syn::Block) -> bool {
 fn changeable_after(parts: &[PartOfBlock]) -> HashSet<String> {
     let mut changeable: HashSet<String> = HashSet::new();
     for part in parts {
-        let may_borrow: bool =
-            part.used().any(|name: String| changeable.contains(&name) || part.captures.changed.contains(&name));
+        let (changed, perhaps): (&HashSet<String>, &HashSet<String>) =
+            (&part.captures.changed, &part.captures.perhaps_changed);
+        let may_borrow: bool = part
+            .used()
+            .any(|name: String| changeable.contains(&name) || changed.contains(&name) || perhaps.contains(&name));
         let is_changeable = |name: &&String| may_borrow || part.captures.bound_mut.contains(*name);
         let bound: Vec<String> = part.binds.iter().filter(is_changeable).cloned().collect();
         changeable.extend(bound);

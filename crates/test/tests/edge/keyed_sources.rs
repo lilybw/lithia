@@ -4,6 +4,7 @@
 //! Keyed source nodes and nodes of fields as their maker runs again: what it gives is compared with what it gave last,
 //! so that a write from outside stays until it gives another value (spec §4.7, §10.1, Keyed nodes).
 
+use std::collections::BTreeMap;
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::{Arc, Mutex};
 
@@ -436,6 +437,17 @@ async fn a_local_counts_as_what_it_was_made_from() {
                 all.push(x);
                 let last = all[0];
                 emit { c: load(last) };
+            },
+            { key: 0u8 }
+        )
+    });
+    same_as_written_out!("an entry of a map from outside that an emit changes", |x, y, load| {
+        let mut all: BTreeMap<u32, u32> = BTreeMap::new();
+        node!(
+            (b, c) {
+                emit { b: y };
+                let entry = all.entry(1).or_insert(0);
+                emit { b: next(entry, x), c: load(*entry) };
             },
             { key: 0u8 }
         )
