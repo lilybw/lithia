@@ -1219,13 +1219,12 @@ FAULT_INJECTION_TESTS: list[FaultInjectionTest] = [
         ),
     ),
     FaultInjectionTest(
-        "G2", "An emit handing a load over without its node's write lock, so a node disposed meanwhile awaits "
-        "it as a ghost (spec §3.6, §10.4)",
-        "crates/lithia/src/engine/run/emit.rs",
-        "            let _write: MutexGuard<'_, ()> = node.scheduling().write_lock.lock();\n"
-        "            node.while_run_is_current(",
-        "            node.while_run_is_current(",
-        "loom", "a_disposed_node_or_output_awaits_no_load_its_body_hands_over_meanwhile",
+        "G2", "A load handed to an output disposed of meanwhile awaited by the ghost, which nothing ends (spec §3.6, §10.5)",
+        "crates/lithia/src/engine/graph/visible_state.rs",
+        "        if self.is_ghost() {\n            return AwaitedLoads::refused(load, owner);\n        }\n"
+        "        self.transition(phase::PENDING | phase::HOLDS_LOAD, phase::FAILED);",
+        "        self.transition(phase::PENDING | phase::HOLDS_LOAD, phase::FAILED);",
+        "edge", "an_output_disposed_of_beside_its_hosts_refresh_is_waited_for_by_nothing",
     ),
     FaultInjectionTest(
         "G4", "A load asked whether it is still awaited before its waker is known, so what drops it in between "
