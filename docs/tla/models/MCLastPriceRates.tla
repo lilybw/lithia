@@ -1,7 +1,7 @@
 \* SPDX-FileCopyrightText: 2026 lithia Authors
 \* SPDX-License-Identifier: MPL-2.0
 ---- MODULE MCLastPriceRates ----
-\* With one more emission for a node at work: a scoped source and one that stays held, and a
+\* A scoped source and one that stays held, and a
 \* node on both, which goes with the first though the second lives.
 EXTENDS Lifetimes
 MCParents == <<{}, {}, {1, 2}>>

@@ -1,7 +1,7 @@
 \* SPDX-FileCopyrightText: 2026 lithia Authors
 \* SPDX-License-Identifier: MPL-2.0
 ---- MODULE MCLastDiamond ----
-\* With one more emission for a node at work: a source, two nodes on it, and a node on both, held: one side's last
+\* A source, two nodes on it, and a node on both, held: one side's last
 \* value reaches the node while the other's run is still under way.
 EXTENDS Lifetimes
 MCParents == <<{}, {1}, {1}, {2, 3}>>

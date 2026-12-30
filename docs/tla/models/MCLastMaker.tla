@@ -1,7 +1,7 @@
 \* SPDX-FileCopyrightText: 2026 lithia Authors
 \* SPDX-License-Identifier: MPL-2.0
 ---- MODULE MCLastMaker ----
-\* With one more emission for a node at work: a maker and two nodes it makes, one of which reads the other, and the
+\* A maker and two nodes it makes, one of which reads the other, and the
 \* other a source outside: the maker ends for good, or its next run releases them.
 EXTENDS Lifetimes
 MCParents == <<{}, {}, {1}, {3}>>
