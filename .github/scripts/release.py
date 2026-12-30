@@ -49,7 +49,7 @@ TOKENS: dict[str, str] = {
 API: str = "https://crates.io/api/v1"
 AGENT: str = "lithia-release (https://github.com/lilybw/lithia)"
 VERSION: re.Pattern[str] = re.compile(r"(\d+)\.(\d+)\.(\d+)(-[0-9A-Za-z]+(\.[0-9A-Za-z]+)*)?")
-MUTANT_SHARDS: int = 16
+GENERATED_FAULT_SHARDS: int = 16
 
 
 @dataclass
@@ -141,7 +141,7 @@ def full_extended(run: dict[str, object]) -> bool:
     jobs: object = gh_json(f"repos/{repo}/actions/runs/{run['id']}/jobs?per_page=100").get("jobs", [])
     listed: list[dict[str, object]] = [j for j in jobs if isinstance(j, dict)] if isinstance(jobs, list) else []
     shards: int = sum(1 for j in listed if str(j.get("name", "")).startswith("cargo-mutants (shard "))
-    return shards == MUTANT_SHARDS and all(j.get("conclusion") in ("success", "skipped") for j in listed)
+    return shards == GENERATED_FAULT_SHARDS and all(j.get("conclusion") in ("success", "skipped") for j in listed)
 
 
 def manifest() -> dict[str, object]:
