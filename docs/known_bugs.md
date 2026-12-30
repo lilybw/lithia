@@ -24,8 +24,8 @@ generations keep alive until they are scoped, disposed or dropped (§10.1, §10.
   letter reads as a constructor's, and so does the name `new` beside a written type, an `async fn new` included.
   An async body without a written type keeps it; beside a written type it is a type error, expected `u32`, found
   `Request`. `emit { node: Request(id) }` awaits it, and so does `let request = Request(id); request`.
-- `node!(async |n| -> Option<Arc<[u32]>> { Some(Arc::new([1, 2])) })` does not compile, though it does with
-  `|n|:` for `|n| ->`: type the array first, `let pair: Arc<[u32]> = Arc::new([1, 2]); Some(pair)`.
+- `node!(async |n| -> Option<Arc<[u32]>> { Some(Arc::new([1, 2])) })` does not compile: type the array first,
+  `let pair: Arc<[u32]> = Arc::new([1, 2]); Some(pair)`.
 - clippy's `zero_prefixed_literal` warns "this is a decimal constant" at a field given the literal `0`
   under a written type, `node!(w: u32 = 0)`, where the field's value is `0` alone. Under
   `#![deny(warnings)]` that fails the build. Written `0u32`, or as any other number, the value passes.
