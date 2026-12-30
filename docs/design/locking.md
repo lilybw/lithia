@@ -125,7 +125,7 @@ Fixes `last-handle` and every temporary handle on a supported node: a helper's `
 clone handed to a task. Costs: on x86 the rise's add is already a full fence, so the extra cost is one
 load of a line that changes only when a sweep starts or ends; under many sweeps that line moves
 between cores, and a non-zero indicator [6] would spread it if it ever shows in a profile. No change
-to the API or to when anything is freed. Needs a TLA+ model, loom models and mutations, since the
+to the API or to when anything is freed. Needs a TLA+ model, loom models and fault-injection (FI) tests, since the
 ordering is the whole point.
 
 ### 2. Make each remaining acquisition cheap
@@ -196,8 +196,8 @@ sweeping, done on one core at a time.
    length of lock holds per row.
 2. Approach 1 (1a, 1b). Model each in `Lifetimes.tla` behind constants, so every old model keeps its
    state count; check that undoing the ordering fails a property; then loom models of a rise racing
-   a sweep without the lock, and of a parent's fall racing a child's skipped sweep; then kept
-   mutations.
+   a sweep without the lock, and of a parent's fall racing a child's skipped sweep; then FI
+   tests.
 3. Approach 2a: `python3 .github/scripts/lock_bench.py` compares five locks, each chosen by
    `--cfg lithia_sweep_lock` (docs/BENCHMARKS.md, Comparing sweep locks); keep the best.
 4. If `sweeps` or many creators rebuilding still degrade, approach 2b, modelled first.

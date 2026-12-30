@@ -8,14 +8,14 @@
 
 `quick` (the default): fmt, clippy, rustdoc, the workspace tests, the compile errors of lithia without its
 features, the harness tools, the profiling suite's tests, the spec citations, the access modules' names
-(access.py), the kept mutations and the TLA+ spec mutations.
+(access.py), the fault-injection (FI) tests' targets and those of the TLA+ specs.
 `full`: also clippy under `--cfg lithia_loom`, the loom models with and without the fast path, and that each
-kept mutation that is new, changed or in a changed file compiles.
+FI test that is new, changed or in a changed file compiles.
 Steps: fmt, clippy, clippy-scaling, clippy-runner, clippy-loom, doc, test, features-off (the compile errors
-of lithia without its features), loom, loom-slow, tools, profiling, spec-refs, access, mutations (each kept
-mutation still finds its code), mutations-compile (each kept mutation that changed since
-`origin/research-and-development`, or whose file did, compiles), tla-mutations (each TLA+ spec mutation still finds its
-text). `tools` adds mypy where it is installed, and `solid`, tsc on the Solid runner, and `solid-cases`, the runner
+of lithia without its features), loom, loom-slow, tools, profiling, spec-refs, access, fi-tests (each FI test
+still finds its code), fi-tests-compile (each FI test that changed since `origin/research-and-development`, or
+whose file did, compiles), tla-fi-tests (each FI test of the TLA+ specs still finds its text).
+`tools` adds mypy where it is installed, and `solid`, tsc on the Solid runner, and `solid-cases`, the runner
 reading lithia-bench's cases.json, where `npm ci --prefix crates/compare/solid` has installed its packages. Exits 1 if
 any fails.
 """
@@ -77,12 +77,12 @@ STEPS: list[Step] = [
     # The sections the code cites, and the links to the site of the citations rustdoc shows (spec_links.py).
     Step("spec-refs", [sys.executable, ".github/scripts/spec_refs.py", "--check"]),
     Step("access", [sys.executable, ".github/scripts/access.py", "--check"]),
-    Step("mutations", [sys.executable, ".github/scripts/mutations.py", "--check"]),
-    Step("mutations-compile", [sys.executable, ".github/scripts/mutations.py", "--compiles"]),
-    Step("tla-mutations", [sys.executable, ".github/scripts/tla_mutations.py", "--check"]),
+    Step("fi-tests", [sys.executable, ".github/scripts/fault_injection.py", "--check"]),
+    Step("fi-tests-compile", [sys.executable, ".github/scripts/fault_injection.py", "--compiles"]),
+    Step("tla-fi-tests", [sys.executable, ".github/scripts/tla_fault_injection.py", "--check"]),
 ]
 QUICK: list[str] = ["fmt", "clippy", "clippy-scaling", "clippy-runner", "doc", "test", "features-off", "tools",
-                     "profiling", "spec-refs", "access", "mutations", "tla-mutations"]
+                     "profiling", "spec-refs", "access", "fi-tests", "tla-fi-tests"]
 
 
 def summary(step: Step, output: str) -> str:

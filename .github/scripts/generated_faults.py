@@ -4,14 +4,14 @@
 
 """Runs cargo-mutants in place on a few files, as `extended.yml` does, and summarises what it found.
 
-  mutants.py FILE... [--re REGEX] [--list] [-- CARGO_TEST_ARGS...]
+  generated_faults.py FILE... [--re REGEX] [--list] [-- CARGO_TEST_ARGS...]
 
-In place means the warm `target/` is reused, so a handful of mutants takes minutes, not hours. The
+In place means the warm `target/` is reused, so a handful of generated faults takes minutes, not hours. The
 files are saved first and put back afterwards even if cargo-mutants is interrupted. Without test
 arguments it runs the tests `extended.yml` runs: `--skip compile_errors` over lithia,
-lithia-validation and lithia-test. Results stay in target/mutants.out. Each mutant's outcome is
-printed as it lands. On Linux every process it starts may map at most LITHIA_MUTANTS_MEMORY_GB
-(default 10) of memory, so a mutant that leaks without bound fails its tests instead of exhausting the
+lithia-validation and lithia-test. Results stay in target/mutants.out. Each generated fault's outcome is
+printed as it lands. On Linux every process it starts may map at most LITHIA_GENERATED_FAULTS_MEMORY_GB
+(default 10) of memory, so a fault that leaks without bound fails its tests instead of exhausting the
 machine.
 """
 
@@ -74,7 +74,7 @@ def main(argv: list[str]) -> int:
         for f in restored:
             (ROOT / f).write_bytes(saved[f])
         if restored:
-            print(f"put back mutated files: {', '.join(restored)}", file=sys.stderr)
+            print(f"put back files still holding a fault: {', '.join(restored)}", file=sys.stderr)
     return report()
 
 
@@ -83,7 +83,7 @@ def memory_cap() -> Callable[[], None] | None:
     if not sys.platform.startswith("linux"):
         return None
     import resource
-    limit: int = int(float(os.environ.get("LITHIA_MUTANTS_MEMORY_GB", "10")) * 1024 ** 3)
+    limit: int = int(float(os.environ.get("LITHIA_GENERATED_FAULTS_MEMORY_GB", "10")) * 1024 ** 3)
 
     def cap() -> None:
         resource.setrlimit(resource.RLIMIT_AS, (limit, limit))
@@ -97,7 +97,7 @@ def report() -> int:
         print("cargo-mutants wrote no outcomes; see target/mutants.out/debug.log", file=sys.stderr)
         return 1
     counts: list[str] = [f"{key} {outcomes[key]}" for key in ("caught", "missed", "timeout", "unviable") if key in outcomes]
-    print(f"{outcomes.get('total_mutants', '?')} mutants: {', '.join(counts)}")
+    print(f"{outcomes.get('total_mutants', '?')} generated faults: {', '.join(counts)}")
     missed: Path = OUT / "missed.txt"
     for line in (missed.read_text(encoding="utf-8").splitlines() if missed.is_file() else []):
         print(f"  missed: {line}")
@@ -109,7 +109,7 @@ def report() -> int:
     if isinstance(baseline, list) and baseline and isinstance(baseline[0], dict):
         summary: object = baseline[0].get("summary")
         if summary not in (None, "Success"):
-            print(f"  the unmutated tests did not pass ({summary}): fix them first", file=sys.stderr)
+            print(f"  the tests did not pass without a fault ({summary}): fix them first", file=sys.stderr)
             return 1
     return 0 if not missed.is_file() or not missed.read_text(encoding="utf-8").strip() else 1
 

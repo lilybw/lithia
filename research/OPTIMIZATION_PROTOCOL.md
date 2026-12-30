@@ -197,7 +197,7 @@ as every merge into `research-and-development` does: CI on every platform and `e
 | concurrency holds | loom, with and without the fast path | bound 3, `check.py full` | bound 4, `extended.yml` |
 | unsafe code is sound | `#![deny(unsafe_code)]`; each exception allowed by name, with its reason; Miri | the lint | Miri, `extended.yml` |
 | the TLA+ models hold, each at its recorded state count unless the change means it to move | `tlc.py` | quick tier | every model in full |
-| every kept mutation is still caught; one is dropped only with a reason | `mutations.py`, `tla_mutations.py` | those the change touches | all, `extended.yml` |
+| every fault-injection (FI) test is still caught; one is dropped only with a reason | `fault_injection.py`, `tla_fault_injection.py` | those the change touches | all, `extended.yml` |
 | it builds and passes everywhere | the CI matrix: Linux x86-64 and ARM, Windows, macOS | Linux x86-64 | every platform |
 | stable Rust only: the pinned toolchain, and no older than the minimum version | `rust-toolchain.toml`, `rust-version` | the build | CI |
 | clean lints, formatting and docs | clippy with warnings denied, rustfmt, rustdoc | `check.py` | CI |
