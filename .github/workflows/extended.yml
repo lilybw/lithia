@@ -2,11 +2,11 @@
 # SPDX-License-Identifier: MPL-2.0
 
 # Slower checks: Miri, the loom models at bound 4 with and without the fast path, TLC on the largest
-# TLA+ models and the TLA+ spec mutations, the kept mutations, stress runs of every test binary on
-# Linux (x86-64 and ARM) and macOS (ARM), and the tests' coverage. They run on every push to `nightly`,
-# weekly, on pull requests, and by hand (`gh workflow run extended.yml --ref BRANCH`), not on pushes of
-# work branches, which `ci.yml` checks. A nightly commit is a release candidate for crates.io only once
-# a full run, cargo-mutants included, passes on it.
+# TLA+ models, the fault-injection (FI) tests of the engine and of the TLA+ specs, stress runs of every
+# test binary on Linux (x86-64 and ARM) and macOS (ARM), and the tests' coverage. They run on every push
+# to `nightly`, weekly, on pull requests, and by hand (`gh workflow run extended.yml --ref BRANCH`), not
+# on pushes of work branches, which `ci.yml` checks. A nightly commit is a release candidate for crates.io
+# only once a full run, cargo-mutants included, passes on it.
 name: extended
 
 on:
@@ -21,16 +21,16 @@ on:
       tlc:
         description: "Only these TLC models, space-separated (MCCreate MCBlock); empty runs every job"
         default: ""
-      mutants:
+      generated_faults:
         description: "Only cargo-mutants on these files, space-separated (crates/lithia/src/api/free.rs); empty runs every job"
         default: ""
-      mutants_re:
-        description: "With mutants: only the mutants matching this regex"
+      generated_faults_re:
+        description: "With generated_faults: only the generated faults matching this regex"
         default: ""
       only:
-        description: "Only the loom models at bound 4 (loom), the stress runs (stress) or the kept mutations (mutations); empty runs every job"
+        description: "Only the loom models at bound 4 (loom), the stress runs (stress) or the FI tests (fi-tests); empty runs every job"
         default: ""
-      mutant_shards:
+      generated_fault_shards:
         description: "Run the 16 cargo-mutants shards with every other job"
         type: boolean
         default: true
@@ -50,7 +50,7 @@ env:
 jobs:
   miri-shards:
     name: miri shards
-    if: ${{ !inputs.tlc && !inputs.mutants && !inputs.only }}
+    if: ${{ !inputs.tlc && !inputs.generated_faults && !inputs.only }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
     outputs:
@@ -107,7 +107,7 @@ jobs:
 
   loom-deep:
     name: loom bound 4 (fast path ${{ matrix.fast_path }}, part ${{ matrix.part }} of 4)
-    if: ${{ !inputs.tlc && !inputs.mutants && (!inputs.only || inputs.only == 'loom') }}
+    if: ${{ !inputs.tlc && !inputs.generated_faults && (!inputs.only || inputs.only == 'loom') }}
     strategy:
       fail-fast: false
       matrix:
@@ -144,7 +144,7 @@ jobs:
 
   stress:
     name: stress (${{ matrix.os }})
-    if: ${{ !inputs.tlc && !inputs.mutants && (!inputs.only || inputs.only == 'stress') }}
+    if: ${{ !inputs.tlc && !inputs.generated_faults && (!inputs.only || inputs.only == 'stress') }}
     strategy:
       fail-fast: false
       matrix:
@@ -179,7 +179,7 @@ jobs:
   # summary; compare.yml measures the README's badge the same way. Neither loom nor Miri runs here.
   coverage:
     name: coverage
-    if: ${{ !inputs.tlc && !inputs.mutants && !inputs.only }}
+    if: ${{ !inputs.tlc && !inputs.generated_faults && !inputs.only }}
     runs-on: ubuntu-latest
     timeout-minutes: 90
     env:
@@ -215,7 +215,7 @@ jobs:
   # them to the pull request, whose run checks them before nightly takes the work.
   tla-models:
     name: tlc models
-    if: ${{ !inputs.tlc && !inputs.mutants && !inputs.only && (github.event_name != 'push' || github.ref == 'refs/heads/nightly') }}
+    if: ${{ !inputs.tlc && !inputs.generated_faults && !inputs.only && (github.event_name != 'push' || github.ref == 'refs/heads/nightly') }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
     outputs:
@@ -248,11 +248,11 @@ jobs:
       - name: TLC, against the model's recorded state count
         run: python3 .github/scripts/tlc.py ${{ matrix.model }}
 
-  # Each TLA+ spec mutation in tla_mutations.py, a rule the README's tables record, must still fail its
-  # own model: a spec change that silently weakens a property shows up here.
-  tla-mutations:
-    name: tla mutations
-    if: ${{ !inputs.tlc && !inputs.mutants && !inputs.only && (github.event_name != 'push' || github.ref == 'refs/heads/nightly') }}
+  # Each FI test of the TLA+ specs in tla_fault_injection.py, a rule the README's tables record, must still
+  # fail its own model: a spec change that silently weakens a property shows up here.
+  tla-fi-tests:
+    name: TLA+ FI tests
+    if: ${{ !inputs.tlc && !inputs.generated_faults && !inputs.only && (github.event_name != 'push' || github.ref == 'refs/heads/nightly') }}
     runs-on: ubuntu-latest
     timeout-minutes: 120
     steps:
@@ -263,12 +263,12 @@ jobs:
           distribution: temurin
           java-version: "21"
 
-      - name: Each spec mutation fails its own model
-        run: python3 .github/scripts/tla_mutations.py --jobs 4
+      - name: Each FI test of the TLA+ specs fails its own model
+        run: python3 .github/scripts/tla_fault_injection.py --jobs 4
 
-  mutations:
-    name: mutations (part ${{ matrix.part }} of 3)
-    if: ${{ !inputs.tlc && !inputs.mutants && (!inputs.only || inputs.only == 'mutations') }}
+  fi-tests:
+    name: FI tests (part ${{ matrix.part }} of 3)
+    if: ${{ !inputs.tlc && !inputs.generated_faults && (!inputs.only || inputs.only == 'fi-tests') }}
     strategy:
       fail-fast: false
       matrix:
@@ -284,21 +284,21 @@ jobs:
 
       - uses: Swatinem/rust-cache@v2
         with:
-          key: mutations
+          key: fi-tests
 
-      - name: Each kept mutation compiles
+      - name: Each FI test's fault compiles
         if: ${{ matrix.part == 1 }}
-        run: python3 .github/scripts/mutations.py --compiles --all
+        run: python3 .github/scripts/fault_injection.py --compiles --all
 
-      - name: Each kept mutation fails the test named for it
+      - name: Each FI test's fault fails the test it names
         if: ${{ !cancelled() }}
-        run: python3 .github/scripts/mutations.py --part ${{ matrix.part }}/3
+        run: python3 .github/scripts/fault_injection.py --part ${{ matrix.part }}/3
 
-  # Every mutant cargo-mutants can make of the engine, in 16 shards, on manual runs only while the engine is
-  # still changing. Surviving mutants are listed for review, not failed on: many are equivalent.
+  # Every fault cargo-mutants can generate in the engine, in 16 shards, on manual runs only while the engine is
+  # still changing. Missed ones are listed for review, not failed on: many are equivalent.
   cargo-mutants:
     name: cargo-mutants (shard ${{ matrix.shard }}/16)
-    if: ${{ inputs.mutant_shards && !inputs.tlc && !inputs.mutants && !inputs.only }}
+    if: ${{ inputs.generated_fault_shards && !inputs.tlc && !inputs.generated_faults && !inputs.only }}
     strategy:
       fail-fast: false
       matrix:
@@ -314,25 +314,25 @@ jobs:
 
       - uses: Swatinem/rust-cache@v2
         with:
-          key: mutants
+          key: generated-faults
 
       - name: Install cargo-mutants
         run: cargo install cargo-mutants --locked --version 27.1.0
 
-      - name: Mutants of crates/lithia
-        # Each process may map at most 10 GB, as mutants.py caps it, so a mutant that leaks without bound
-        # fails its tests instead of exhausting the runner. Shards take every 16th mutant, not a run of
-        # neighbours, so the mutants of one file that hang until the timeout share out over all of them.
+      - name: Generated faults of the engine
+        # Each process may map at most 10 GB, as generated_faults.py caps it, so a fault that leaks without bound
+        # fails its tests instead of exhausting the runner. Shards take every 16th generated fault, not a run of
+        # neighbours, so those of one file that hang until the timeout share out over all of them.
         run: |
           ulimit -v $((10 * 1024 * 1024))
-          cargo mutants --no-shuffle --sharding round-robin --shard ${{ matrix.shard }}/16 --file 'crates/lithia/src/**' \
+          cargo mutants --no-shuffle --sharding round-robin --shard ${{ matrix.shard }}/16 --file 'crates/lithia/src/engine/**' \
             --timeout 600 --test-package lithia-core,lithia-validation,lithia-test -- -- --skip compile_errors || true
           cat mutants.out/missed.txt 2>/dev/null || true
 
       - uses: actions/upload-artifact@v7
         if: always()
         with:
-          name: mutants-${{ matrix.shard }}
+          name: generated-faults-${{ matrix.shard }}
           path: mutants.out
           if-no-files-found: ignore
 
@@ -356,9 +356,9 @@ jobs:
           set -f
           python3 .github/scripts/tlc.py $MODELS
 
-  mutants-only:
-    name: cargo-mutants (${{ inputs.mutants }})
-    if: ${{ inputs.mutants }}
+  generated-faults-only:
+    name: cargo-mutants (${{ inputs.generated_faults }})
+    if: ${{ inputs.generated_faults }}
     runs-on: ubuntu-latest
     timeout-minutes: 340
     steps:
@@ -369,20 +369,20 @@ jobs:
 
       - uses: Swatinem/rust-cache@v2
         with:
-          key: mutants
+          key: generated-faults
 
       - name: Install cargo-mutants
         run: cargo install cargo-mutants --locked --version 27.1.0
 
-      - name: Mutants of the files asked for
+      - name: Generated faults of the files asked for
         env:
-          FILES: ${{ inputs.mutants }}
-          RE: ${{ inputs.mutants_re }}
-        run: python3 .github/scripts/mutants.py $FILES ${RE:+--re "$RE"}
+          FILES: ${{ inputs.generated_faults }}
+          RE: ${{ inputs.generated_faults_re }}
+        run: python3 .github/scripts/generated_faults.py $FILES ${RE:+--re "$RE"}
 
       - uses: actions/upload-artifact@v7
         if: always()
         with:
-          name: mutants-only
+          name: generated-faults-only
           path: target/mutants.out
           if-no-files-found: ignore

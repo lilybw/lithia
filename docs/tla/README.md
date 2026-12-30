@@ -487,7 +487,7 @@ node, but told none of its children, which had been released already, at the run
 finalized: one under `resilience: NONE` or `PARTIAL` stayed `Ready` beside its failed parent.
 `ResilienceConsistent` fails on `MCShutdown` in 46 seconds. The node now tells the children of the
 propagation windows the dropped run served through child windows, as a run failing after its release does. Edge
-test: `a_runtime_shutting_down_fails_the_strict_children_of_its_runs`; kept mutation W8.
+test: `a_runtime_shutting_down_fails_the_strict_children_of_its_runs`; fault-injection (FI) test W8.
 
 Undoing each new rule fails the model:
 
@@ -530,7 +530,7 @@ so it checks no glitch), and removing the link's for single-parent nodes fails n
 seeded in the wave's propagation window with no link before, needs the seed's alone.
 
 Every rule undone in the tables above still fails a model with both constants on. In this table and
-those after it, the states and time are those of `tla_mutations.py` on the rule's own model, on one
+those after it, the states and time are those of `tla_fault_injection.py` on the rule's own model, on one
 worker, on 2026-12-03, with the [merged steps](#merged-steps) and [termination without
 fairness](#termination-without-fairness): the states TLC had explored when it met the violation,
 fewer than before the merged steps for most rules. The rules that failed only `Terminates` fail
@@ -573,7 +573,7 @@ found two faults in rc.2's engine, each fixed in both with a loom model that fai
    `AbsorbedReleased` fails on `MCCutChain` (2 018 states, 3 s). Such a release opens the child's
    entry while the child's version is newer than the change, and `Decide` settles it with that
    version, as it does a framed one; a child whose value is older than the change still stops it.
-   Loom model `a_change_absorbed_by_a_released_run_reaches_the_end_of_the_chain`, kept mutation W19.
+   Loom model `a_change_absorbed_by_a_released_run_reaches_the_end_of_the_chain`, FI test W19.
 2. A body reads its parents after its run starts, so a run can read a change stamped after its
    start. The change's own entry then reruns the node, whose equal value released nothing, while the
    value that includes the change had gone out only in the first run's propagation window: framed or not, `flush`
@@ -581,7 +581,7 @@ found two faults in rc.2's engine, each fixed in both with a loom model that fai
    started, `AbsorbedReleased` fails on `MCCutChain` (26 013 states, depth 27, 56 s). An entry a run
    takes or joins releases with at least the node's version when that version is newer than the
    entry's change (`entry_carry`, `EntCa`). Loom model
-   `a_change_read_after_its_run_started_reaches_the_end_of_the_chain`, kept mutation W20.
+   `a_change_read_after_its_run_started_reaches_the_end_of_the_chain`, FI test W20.
 3. Found by loom in the same review, not by TLC, as `Scheduling.tla` committed in one step: a commit
    put a value in the cell before it took its stamp, so a run could read the value first and publish
    under an older stamp than the change's. Then no stamp showed that the run had absorbed the change,
@@ -590,9 +590,9 @@ found two faults in rc.2's engine, each fixed in both with a loom model that fai
    step that lands the value and the step that stamps it; with the value readable from where it
    lands (`ReadsStamped` false), `AbsorbedReleased` fails on `MCLanding` (58 732 states, depth 30, 92 s), on loom's trace.
    A commit takes its stamp and stores its version before it releases the value cell's lock;
-   kept mutation W21.
+   FI test W21.
 
-The edge test of W6 no longer caught its mutation at rc.2: its `flush` runs the successor itself
+The edge test of W6 no longer caught its fault at rc.2: its `flush` runs the successor itself
 on the fast path before it returns, so settling beside the handover went unseen. The loom model
 `a_change_absorbed_by_a_superseded_run_waits_for_its_successor` catches it, framed; `MCCutAbsorb`
 checks the handover under the cut-off.
@@ -641,7 +641,7 @@ break nothing; the derived models check that they reach their readers and no one
 
 Two rules fail no property here. Handing none for a seen, older change (instead of that change)
 spares a writer's scope from waiting on an unrelated sub-node reader's run: the edge test
-`a_write_to_one_sub_node_does_not_wait_for_a_reader_of_another` and kept mutation P4 check it, and it
+`a_write_to_one_sub_node_does_not_wait_for_a_reader_of_another` and FI test P4 check it, and it
 shrinks `MCSubNodesCut` from 530 977 states to 479 857 and `MCSubNodesAsync` from 90 217 to 85 321.
 Capping the change a release hands a sub-node reader at the release's carry: without it (and before the
 first rule) `MCSubNodesCut` explores 546 247 states and `MCSubNodesAsync` 90 609, and every property
@@ -683,16 +683,16 @@ still owes is a glitch if a run of one of its children took that propagation win
 side on the models before the constants (both off, with the propagation windows each slot took recorded in every
 model, 2026-12-01):
 
-- Unmutated, the value form flags nothing in `MCAbsorb` (347 149 states) or `MCCreate` (202 032).
+- With no fault, the value form flags nothing in `MCAbsorb` (347 149 states) or `MCCreate` (202 032).
 - The obligation form fails under none of the rules above tried against it (finding 2's and 4's
   undone on `MCAbsorb`, linking's and seeding's on `MCCreate`), nor under three of four glitch
-  mutations written for this check (a run starts on an entry that is not ready; a link waits on no
+  faults written for this check (a run starts on an entry that is not ready; a link waits on no
   parent; a frame stops at the first node) on `MCAbsorb` or `MCCreate`. The fourth, a frame that
   meets an entry already open adds no wait, fails it on `MCDiamond` (19 595 states).
 - That one the value form does not flag in `MCDiamond` (6 083 421 states in 30 minutes): its other
   side never changes, so the join that started before that side released computed the right value.
   With both sides changing (`MCDiamond` with `Changing = {2, 3}`) it flags it at 110 821 states, in
-  25 seconds, and on the final `MCDiamond` the mutation fails `ScopeConsistent` (131 383 states):
+  25 seconds, and on the final `MCDiamond` that fault fails `ScopeConsistent` (131 383 states):
   the side's release, arriving after the join ran, finds no wait and is dropped.
 
 So the value form catches every glitch the obligation form catches that publishes a wrong value, and
@@ -819,7 +819,7 @@ release that finds no entry. Nothing in the engine kept another step's `evaluate
 a `flush` could hang. Cut reruns are one way in: two outside writers reflowing one derived node do the
 same in 16 steps (`MCReflowTwice` without the fix, 1 418 states), as does any delivery that seeds a node
 another step evaluates, and the loom model `concurrent_reflows_of_one_node_settle` hangs the engine so
-(kept mutation W23).
+(FI test W23).
 
 The engine now holds such an entry (`RunReason::FRAMING`): a seed that frames its node's children marks it,
 `decide`'s callers (`evaluate_ready_entries`, `release_children`) leave it alone (`OpenEntry::is_undecided`), and the
@@ -862,7 +862,7 @@ opens the child windows that carry it, so `FailUndelivered` takes that window in
 states as `MCShutdown`, its stabilized state following from the rest, and is kept for the properties and
 the rule (S79) it checks. The loom models written beside them (`crates/test/tests/loom/flicker.rs`)
 found two engine bugs, both in how a stabilized change reaches a child that read the state before it,
-and both fixed with a kept mutation:
+and both fixed with an FI test:
 
 1. A write to an async source stabilizes its state before its release, which carries the change it
    stabilized. A run of the source ending on another thread, with nothing left to release, could
@@ -871,13 +871,13 @@ and both fixed with a kept mutation:
    took nothing from the release. The delivery now carries the newest stabilized stamp, and a
    stabilization stays busy until its stamp is set, so a stabilization that finds the state stabilized
    already finds the stamp too. Loom model
-   `a_block_failing_while_written_ends_stabilized_as_it_holds`, kept mutations W24 and P27 (with
+   `a_block_failing_while_written_ends_stabilized_as_it_holds`, FI tests W24 and P27 (with
    `a_stabilization_that_finds_the_state_stabilized_already_sees_its_stamp`).
 2. An async source's run start entered `Pending` under its node's scheduling lock alone, so a write that
    stopped the block could land between its check of the write count and that step: the write's
    success cleared a `Pending` that the start then set again, and the stopped run's end stabilized
    `Ready` with nothing left to release, for no child. The run now enters `Pending` as it takes its block, under
-   the lock of the block, which a write replaces as it lands. Same loom model, kept mutation W25.
+   the lock of the block, which a write replaces as it lands. Same loom model, FI test W25.
 
 The model does not represent either: it leaves out `Pending` where it shows, and the stabilized stamps a stabilization carries, which `Stabilizes` models apart. That a passing `Pending`
 stabilizes nothing (2026-12-25) moved no count of the four models before `MCFlickerPassing`, whose two
@@ -898,14 +898,14 @@ Two stabilizations fail nothing when undone, on any of the four models: a run st
 records, since the failure that fails the start reaches the node again as a release whose settle
 stabilizes it, and a run end's with no successor, since its last poll stabilized the same state and, at a
 shutdown, abandon stabilizes the failure before its child windows reach the children. Each still carries
-its stabilized stamp to the releases it makes, which `Stabilizes` models; `tla_mutations.py` keeps both as rows not caught (S77, S81).
+its stabilized stamp to the releases it makes, which `Stabilizes` models; `tla_fault_injection.py` keeps both as tests that are missed (S77, S81).
 
 Emitters (2026-12-24) model what yield's generators did for protection: a derived host-node's poll that
 emits and suspends ends a replacement run's protection, so a body that never ends is superseded by
 later input, and does so even when every value it emitted equals its output's, which publishes nothing.
 The engine missed the second (found in review): its sink leaves such an emit out, so the poll published
 nothing and the run stayed protected. Edge test
-`an_emit_of_its_outputs_own_value_ends_the_protection_of_a_run_that_took_over`, kept mutation E8.
+`an_emit_of_its_outputs_own_value_ends_the_protection_of_a_run_that_took_over`, FI test E8.
 
 With emits as writes, the engine first ended the protection as an emit committed, in the middle of the
 poll: input that waited superseded the run there, it released nothing, and its successor did the same, so
@@ -913,7 +913,7 @@ input that never paused starved the readers. `EmitEndsProtection` held, as it as
 protection ends; `EmittedPollReleases` asks for the release. A second fault was hidden while a poll emitted
 once, with one stamp: a release dropped a poll's first emit for a child whose run in flight had read it, so
 the child settled beside that run, and the propagation window closed before it had released. Edge tests in
-`crates/test/tests/edge/emits.rs`, kept mutations E10 and P29. Undoing each
+`crates/test/tests/edge/emits.rs`, FI tests E10 and P29. Undoing each
 rule:
 
 | Undone | Fails | Model | States, time |
@@ -1210,7 +1210,7 @@ the block's lock and stores its value after that, under the write lock alone: a 
 | --- | --- | --- |
 | `MCAsyncBlock` | Two refreshes and two writes, each block emitting once at most before it returns its value. | 29 015 |
 
-Undoing each rule (`tla_mutations.py`):
+Undoing each rule (`tla_fault_injection.py`):
 
 | Undone | Fails |
 | --- | --- |
@@ -1432,7 +1432,7 @@ runtime's shutdown, which fails what it drops as a panic does. No property looks
 | `MCFirstPolls` | Three changes in two windows, two loads and runs of two polls, over a child linked before and one that links meanwhile. | 39 240 |
 | `MCFirstPollsFreed` | The same without children, over a node that may be freed at any moment. | 13 468 |
 
-Undoing each rule (`tla_mutations.py`):
+Undoing each rule (`tla_fault_injection.py`):
 
 | Undone | Model | Fails |
 | --- | --- | --- |
@@ -1585,15 +1585,15 @@ with several workers (2024).
 ### Quick tier
 
 TLC searches breadth-first, so a safety violation shows at the depth of its shortest trace, and most of
-the recorded mutations fail within the first few thousand states. `tlc.py --tier quick` therefore runs
+the recorded FI tests are caught within the first few thousand states. `tlc.py --tier quick` therefore runs
 the small models whole and every larger one as `MODEL/D`: searched to depth D with its invariants,
 `Progress` among them, and without `Acyclic`. It searches on one worker, so the bound cuts the same
 states each time. Most of these searches reach 5 to 40 thousand states in under a minute.
 
-The tables' rules are kept as code in [`.github/scripts/tla_mutations.py`](../../.github/scripts/tla_mutations.py)
+The tables' rules are kept as FI tests in [`.github/scripts/tla_fault_injection.py`](../../.github/scripts/tla_fault_injection.py)
 (S1–S107 but S9, whose yield is gone, S56, which went into S42 with `MCPortsTold`, and S90, L1–L38 but L24 and L25,
 A1–A7 and E1–E113 but E76, E77, E85, E89, E90, E92 and E93, whose rules are gone: 136 of the 162 models have at least
-one), which `extended.yml` runs against their own models; `tla_mutations.py --tier quick` runs each against the quick
+one), which `extended.yml` runs against their own models; `tla_fault_injection.py --tier quick` runs each against the quick
 tier. On 2026-12-03 every one of the first 78 failed its own model by the property its row names, and the quick tier
 caught 70. Those include all it caught before the merged steps, and, through `Progress`, the four that failed only
 `Terminates`. It misses S5 and S35, an absorbed change that joins a handover, which `MCWhole` and `MCCutAbsorb` reach
