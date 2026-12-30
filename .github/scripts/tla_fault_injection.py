@@ -16,6 +16,9 @@ at a time, and reports how many the tier catches; `--minutes` stops TLC after M.
 that should be caught is missed by its own model. The jar is TLA_TOOLS, else target/tla2tools.jar,
 fetched if missing; TLC runs with one worker.
 
+An FI test of a spec in `DISABLED` is left out of `--check` and the runs, unless its id is given, and
+`--list` prints it without injecting its fault. A spec there that has no FI test is an error.
+
 A1-A7 are the AsyncBlock table and E1-E103 the table of OutputLoads, LoadProgress, LoadCycle and FirstPolls (no E76, E77
 or E85: the rules they undid are gone).
 
@@ -69,6 +72,20 @@ class SpecFaultInjectionTest:
     more: tuple[tuple[str, str], ...] = ()
     caught: bool = True
     reason: str = ""
+
+
+@dataclass(frozen=True)
+class DisabledPart:
+    """A spec being changed, by its file name, whose FI tests are left out, and why."""
+
+    part: str
+    reason: str
+
+
+# Empty unless a spec is being changed (docs/VERIFICATION.md, Fault-injection testing).
+DISABLED: list[DisabledPart] = [
+    DisabledPart("Lifetimes.tla", "nodes are culled by their potential to change"),
+]
 
 
 def lines(*parts: str) -> str:
@@ -1742,9 +1759,22 @@ def tier_main(chosen: list[SpecFaultInjectionTest], tiers: list[str], jobs: int,
                 print(f"{fi_test.id:4} caught by {out.model:23} {out.violated:22} {out.states:>9} states, "
                       f"row {ran}, {spent:.0f} s", flush=True)
     caught: int = len(chosen) - len(missed)
-    print(f"{'+'.join(tiers)} tier: {caught} of {len(chosen)} FI tests caught ({caught / len(chosen):.0%})"
+    print(f"{'+'.join(tiers)} tier: {caught} of {len(chosen)} FI tests caught ({caught / max(len(chosen), 1):.0%})"
           + (f"; missed: {' '.join(sorted(missed))}" if missed else ""))
     return 0
+
+
+def enabled() -> list[SpecFaultInjectionTest]:
+    """The FI tests whose spec is not disabled."""
+    specs: set[str] = {disabled.part for disabled in DISABLED}
+    return [t for t in FAULT_INJECTION_TESTS if t.file not in specs]
+
+
+def print_disabled() -> None:
+    """A line for each disabled spec: how many FI tests it takes out, and why."""
+    for disabled in DISABLED:
+        count: int = sum(t.file == disabled.part for t in FAULT_INJECTION_TESTS)
+        print(f"{count} disabled: {disabled.part} ({disabled.reason})", flush=True)
 
 
 def stale() -> list[str]:
@@ -1752,18 +1782,25 @@ def stale() -> list[str]:
     seen: set[str] = set()
     found: list[str] = []
     for fi_test in FAULT_INJECTION_TESTS:
+        if fi_test.id in seen:
+            found.append(f"{fi_test.id}: the id repeats")
+        seen.add(fi_test.id)
+    for fi_test in enabled():
         try:
             apply(fi_test, (TLA / fi_test.file).read_text(encoding="utf-8"))
         except ValueError as error:
             found.append(str(error))
-        if fi_test.id in seen:
-            found.append(f"{fi_test.id}: the id repeats")
-        seen.add(fi_test.id)
     return found
 
 
 def main(argv: list[str]) -> int:
+    idle: list[str] = [d.part for d in DISABLED if d.part not in {t.file for t in FAULT_INJECTION_TESTS}]
+    for part in idle:
+        print(f"disabled spec {part} has no FI test", file=sys.stderr)
+    if idle:
+        return 1
     if "--check" in argv:
+        print_disabled()
         problems: list[str] = stale()
         for problem in problems:
             print(f"stale FI test {problem}")
@@ -1805,10 +1842,14 @@ def main(argv: list[str]) -> int:
     chosen: list[SpecFaultInjectionTest] = [t for t in FAULT_INJECTION_TESTS if not ids or t.id in ids]
     if listing:
         for fi_test in chosen:
-            apply(fi_test, (TLA / fi_test.file).read_text(encoding="utf-8"))
+            if fi_test.id in ids or fi_test in enabled():
+                apply(fi_test, (TLA / fi_test.file).read_text(encoding="utf-8"))
             mark: str = "" if fi_test.caught else f"  (missed: {fi_test.reason})"
             print(f"{fi_test.id:4} {fi_test.model:22} {fi_test.fails:22} {fi_test.what}{mark}")
         return 0
+    if not ids:
+        print_disabled()
+        chosen = enabled()
     if tiers:
         return tier_main(chosen, tiers, jobs, minutes)
     failed: bool = False

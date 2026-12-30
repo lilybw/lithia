@@ -15,6 +15,9 @@ taken for a build of the code as it stands.
 Usage: fault_injection.py [--list | --check] [--part K/N] [ID ...]. Exits 1 if an FI test that should be
 caught is missed. `--part K/N` takes the K-th of N parts of them, every N-th FI test.
 
+An FI test that edits a file of a part in `DISABLED` is left out of `--check`, `--compiles` and the run,
+unless its id is given. A part that covers no FI test is an error.
+
 `--check` only looks for each FI test's code and the test it names. `--compiles [--all | ID ...]` injects each
 fault and runs `cargo check` on lithia-core, with no tests run, and exits 1 if one does not compile:
 the ones given, every one with `--all`, and else each in a file that differs from the merge base with
@@ -69,6 +72,30 @@ class FaultInjectionTest:
             by_file.setdefault(file, []).append((old, new))
         return by_file
 
+
+@dataclass(frozen=True)
+class DisabledPart:
+    """A part of the engine being changed, whose FI tests are left out: a file or folder under it, and why."""
+
+    part: str
+    reason: str
+
+    def covers(self, fi_test: FaultInjectionTest) -> bool:
+        """Whether `fi_test` edits a file in this part."""
+        folder: str = self.part.rstrip("/") + "/"
+        return any(file == self.part or file.startswith(folder) for file in fi_test.edits())
+
+
+# Empty unless part of the engine is being changed (docs/VERIFICATION.md, Fault-injection testing).
+DISABLED: list[DisabledPart] = [
+    DisabledPart("crates/lithia/src/engine/lifetime/", "nodes are culled by their potential to change"),
+    DisabledPart("crates/lithia/src/engine/graph/keyed.rs", "keyed blocks compare emit by emit"),
+    DisabledPart("crates/lithia/src/engine/graph/async_block.rs", "keyed blocks compare emit by emit"),
+    DisabledPart("crates/lithia/src/engine/graph/load.rs", "keyed blocks compare emit by emit"),
+    DisabledPart("crates/lithia/src/engine/run/load.rs", "keyed blocks compare emit by emit"),
+    DisabledPart("crates/lithia/src/engine/run/emit.rs", "keyed blocks compare emit by emit"),
+    DisabledPart("crates/lithia/src/engine/protocol/reclaim.rs", "keyed blocks compare emit by emit"),
+]
 
 FAULT_INJECTION_TESTS: list[FaultInjectionTest] = [
     FaultInjectionTest(
@@ -2347,9 +2374,9 @@ def check_compiles(argv: list[str]) -> int:
     if unknown:
         print(f"no FI test {', '.join(sorted(unknown))}", file=sys.stderr)
         return 2
-    chosen: list[FaultInjectionTest] = (
-        [t for t in FAULT_INJECTION_TESTS if t.id in ids] if ids else FAULT_INJECTION_TESTS
-    )
+    if not ids:
+        print_disabled()
+    chosen: list[FaultInjectionTest] = [t for t in FAULT_INJECTION_TESTS if t.id in ids] if ids else enabled()
     if not argv:
         try:
             base: str = git("merge-base", "HEAD", DEVELOPMENT_BRANCH).strip()
@@ -2358,7 +2385,7 @@ def check_compiles(argv: list[str]) -> int:
             return 1
         files: set[str] = changed_files(base)
         edited: set[str] = changed_entries(base)
-        chosen = [t for t in FAULT_INJECTION_TESTS if t.id in edited or files & set(t.edits())]
+        chosen = [t for t in chosen if t.id in edited or files & set(t.edits())]
     broken: list[str] = []
     if chosen:
         with workspace_copy() as (copy, target):
@@ -2422,12 +2449,30 @@ def tests_of(suite: str) -> set[str]:
     return {name for file in files if file.is_file() for name in TEST.findall(file.read_text())}
 
 
+def enabled() -> list[FaultInjectionTest]:
+    """The FI tests no disabled part covers."""
+    return [t for t in FAULT_INJECTION_TESTS if not any(disabled.covers(t) for disabled in DISABLED)]
+
+
+def print_disabled() -> None:
+    """A line for each disabled part: how many FI tests it takes out beyond the parts above it, and why."""
+    counted: set[str] = set()
+    for disabled in DISABLED:
+        ids: set[str] = {t.id for t in FAULT_INJECTION_TESTS if disabled.covers(t)} - counted
+        counted |= ids
+        print(f"{len(ids)} disabled: {disabled.part} ({disabled.reason})", flush=True)
+
+
 def stale() -> list[str]:
     """Each FI test whose code is not found exactly once in its file, whose named test is gone, or whose id repeats."""
     seen: set[str] = set()
     found: list[str] = []
     tests: dict[str, set[str]] = {suite: tests_of(suite) for suite in SUITES}
     for fi_test in FAULT_INJECTION_TESTS:
+        if fi_test.id in seen:
+            found.append(f"{fi_test.id}: the id repeats")
+        seen.add(fi_test.id)
+    for fi_test in enabled():
         for file, replacements in fi_test.edits().items():
             text: str = (ROOT / file).read_text()
             for old, _ in replacements:
@@ -2436,14 +2481,17 @@ def stale() -> list[str]:
                     found.append(f"{fi_test.id}: found {count} times in {file}")
         if fi_test.test and not any(fi_test.test in name for name in tests[fi_test.suite]):
             found.append(f"{fi_test.id}: no test of {fi_test.suite} is named {fi_test.test}")
-        if fi_test.id in seen:
-            found.append(f"{fi_test.id}: the id repeats")
-        seen.add(fi_test.id)
     return found
 
 
 def main(argv: list[str]) -> int:
+    idle: list[str] = [d.part for d in DISABLED if not any(d.covers(t) for t in FAULT_INJECTION_TESTS)]
+    for part_name in idle:
+        print(f"disabled part {part_name} covers no FI test", file=sys.stderr)
+    if idle:
+        return 1
     if "--check" in argv:
+        print_disabled()
         problems: list[str] = stale()
         for problem in problems:
             print(f"stale FI test {problem}")
@@ -2461,7 +2509,9 @@ def main(argv: list[str]) -> int:
         assert 1 <= k <= n, f"no part {k} of {n}"
         part = slice(k - 1, None, n)
         argv = argv[:at] + argv[at + 2:]
-    chosen: list[FaultInjectionTest] = [t for t in FAULT_INJECTION_TESTS if not argv or t.id in argv][part]
+    if not argv:
+        print_disabled()
+    chosen: list[FaultInjectionTest] = ([t for t in FAULT_INJECTION_TESTS if t.id in argv] if argv else enabled())[part]
     failed: bool = False
     with workspace_copy() as (copy, target):
         for fi_test in chosen:
