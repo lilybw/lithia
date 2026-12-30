@@ -50,14 +50,16 @@ fn awaited_or_kept(value: &Expr, own: &TokenStream, typed: bool, is_async: bool)
         use #lithia::__private::{EmittedViaAwait as _, EmittedViaSameType as _, EmittedViaValue as _};
         let __lithia_written = #value;
         #own
-        (&&&&&#lithia::__private::EmittedCandidate(
+        // Bound here, so that no reference to the value is held across the await.
+        let __lithia_kind = (&&&&&#lithia::__private::EmittedCandidate(
             &__lithia_written, #lithia::__private::WrittenAsExpression, #held
-        )).__lithia_kind().#returned
+        )).__lithia_kind();
+        __lithia_kind.#returned
     }}
 }
 
-/// Whether `value` is written as a future may be: a call, a name, a field, an async or a labelled block or a macro not
-/// known, no constructor, as `Some(x)`. Beside a written type, `T::new(x)` counts as one: the type still says what `x` is.
+/// Whether `value` is written as a future may be: a call, name, field, async or labelled block or unknown macro. A
+/// constructor, as `Some(x)`, is told by its case, as a probe loses its coercions; a typed `T::new(x)` counts as one.
 fn may_be_a_future(value: &Expr, typed: bool) -> bool {
     match value {
         Expr::Call(call) => match ungroup_all(&call.func) {

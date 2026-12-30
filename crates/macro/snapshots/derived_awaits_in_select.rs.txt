@@ -36,7 +36,8 @@
                     v = rx . recv () => v . unwrap_or (* n . get () ) , _ = tick . tick () => 0
                 } ;
                 let __lithia_out_node = :: lithia :: __private :: OutputIndex :: node () ;
-                (&& && & :: lithia :: __private :: EmittedCandidate (& __lithia_written , :: lithia :: __private :: WrittenAsExpression , :: lithia :: __private :: TypeStillOpen ) ) . __lithia_kind () . __lithia_awaited (__lithia_out_node , __lithia_written ) . await
+                let __lithia_kind = (&& && & :: lithia :: __private :: EmittedCandidate (& __lithia_written , :: lithia :: __private :: WrittenAsExpression , :: lithia :: __private :: TypeStillOpen ) ) . __lithia_kind () ;
+                __lithia_kind . __lithia_awaited (__lithia_out_node , __lithia_written ) . await
             }
         }
     } ) ;
