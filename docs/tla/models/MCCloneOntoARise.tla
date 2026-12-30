@@ -1,7 +1,7 @@
 \* SPDX-FileCopyrightText: 2026 lithia Authors
 \* SPDX-License-Identifier: MPL-2.0
 ---- MODULE MCCloneOntoARise ----
-\* A node a, a scoped node s it may write, a reader b of s and a reader c of b, with counted support: one thread drops the
+\* A node a, a scoped node s it may write, a reader b of s and a reader c of b: one thread drops the
 \* last handle on s, and two others clone it in a body of a while b and c fall. The second finds the first at work.
 EXTENDS Lifetimes
 MCParents == <<{}, {}, {2}, {3}>>
