@@ -5,7 +5,7 @@
 
 use std::collections::BTreeMap;
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use tokio::sync::futures::Notified;
 
@@ -45,19 +45,19 @@ pub async fn settled<N: Readable>(node: &N) {
 }
 
 /// Number of live nodes created in the caller's scope, once pending payload drops have run and no poll or stopped body
-/// holds one for a moment. Exact once the scope has settled. `assert_eq!(lithia::testing::live_nodes().await, before);`
+/// holds one for a moment; panics if that takes ten seconds. `assert_eq!(lithia::testing::live_nodes().await, before);`
 pub async fn live_nodes() -> usize {
     let scope: Arc<Scope> = context::current_scope();
+    let limit: Duration = Duration::from_secs(if cfg!(miri) { 1_800 } else { 10 });
+    let began: Instant = Instant::now();
     let mut quiet: u32 = 0;
-    for _ in 0..10_000 {
-        if crate::engine::lifetime::drops::queued() == 0 && !scope.is_held_for_now() {
-            quiet += 1;
-            if quiet >= 3 {
-                break;
-            }
-        } else {
-            quiet = 0;
-        }
+    while quiet < 3 {
+        let (drops, holds): (usize, usize) = (crate::engine::lifetime::drops::queued(), scope.holds_for_now());
+        quiet = if (drops, holds) == (0, 0) { quiet + 1 } else { 0 };
+        assert!(
+            quiet > 0 || began.elapsed() < limit,
+            "lithia: live_nodes waited {limit:?}: {drops} drops are queued, and polls or stopped bodies hold nodes {holds} times"
+        );
         tokio::time::sleep(Duration::from_millis(1)).await;
     }
     scope.live()

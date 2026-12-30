@@ -95,10 +95,10 @@ impl Scope {
         self.live.load(Ordering::SeqCst)
     }
 
-    /// Whether the engine holds nodes of this scope for a moment, which `live` counts until it lets go of them.
+    /// How often the engine holds nodes of this scope for a moment, which `live` counts until it lets go of them.
     #[cfg(feature = "test-util")]
-    pub(crate) fn is_held_for_now(&self) -> bool {
-        self.holds_for_now.load(Ordering::SeqCst) > 0
+    pub(crate) fn holds_for_now(&self) -> usize {
+        self.holds_for_now.load(Ordering::SeqCst)
     }
 
     pub(crate) fn set_last(&self, window: &Arc<PropagationWindow>) {
