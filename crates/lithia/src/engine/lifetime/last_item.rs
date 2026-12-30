@@ -327,6 +327,8 @@ fn lost_parents_mut(sched: &mut SchedulingState) -> Option<&mut LostParents> {
     sched.run_state_mut().and_then(|runs: &mut RunSchedule| runs.lost_parents.as_deref_mut())
 }
 
+/// Whether the node is supported; under its scheduling lock, as a fall taken back clears the flag for a moment.
 fn is_supported(node: &dyn AnyNode) -> bool {
+    let _sched: SchedulingLockGuard<'_> = node.scheduling().lock();
     node.lifetime().support_flags.load(Ordering::SeqCst) & flags::SUPPORTED != 0
 }

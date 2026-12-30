@@ -87,15 +87,14 @@ None.
   let go of, `AfterUnlock::resume`, `keep_lineage` above, `publish` below, and the `open` of the
   fast path, whose guards a second thread's run reaches. A key a run creates twice at one site was reported twice,
   by the lookup that found the first and again as the second joined its creator; it is reported once now. The groups
-  of `op.rs`, `rise.rs`, `trial.rs` and `counts.rs` below are as the rc.3 reviews left them.
-- The rc.3 review of `engine/lifetime/drops.rs` and `engine/lifetime/op.rs` misses 19 generated faults. `release_parents`
+  of `op.rs` and `rise.rs` below are as the rc.3 reviews left them.
+- The rc.3 review of `engine/lifetime/drops.rs` and `engine/lifetime/op.rs` misses 13 generated faults. `release_parents`
   replaced by dropping the list at once: a chain of nodes a body made frees on a 256 KiB stack without it,
   because the nodes' other references go first. `Operation::drop` settling when a nested operation ends,
   `note_marked` (the walks that pass a mark lift it), `keep_to_end` (6: a support's reference dropped at once
   instead of at the operation's end) and `defer_resume` (4: the creator's start and its end resume the same
   nodes, and its run-now branch is reached only outside an operation, which both callers hold) change when a
-  node is freed or started, which only an interleaving or a lock held shows. `note_candidate` (6) is reached
-  only when a trial hands on a fall a claimed node owes. The TLA+ and loom models check those paths.
+  node is freed or started, which only an interleaving or a lock held shows. The TLA+ and loom models check those paths.
 - The rc.3 review of `expand/create.rs`, `engine/graph/node.rs`, `engine/value_cell.rs` and `engine/sync.rs` misses three generated faults, all
   in `new_node` and `refresh`. A reclaimed keyed node keeps its lineage in its creator's record (`keep_lineage`),
   which only a third run of the creator finds, and which names no writer any test sees. The
@@ -112,17 +111,7 @@ None.
   A third, `delete !` in `end_poll`, sends a first poll's end through `after_poll` and `finalize` instead of
   `end_first_poll`, which does both in one lock section and stands aside for any run they must treat otherwise; no
   test tells the two routes apart, and their equivalence rests on reading the code, so it stays listed here.
-- The rc.3 review of support misses three generated faults in `attempt` (`engine/lifetime/support/trial.rs`): the test of `BLOCKS` that gives
-  `apply` the blocking a trial's let-go keeps (`!=` to `==`, `&` to `|` and to `^`). A wrong value there changes
-  the let-go member's mark and its children's blocked counts only until `release` settles every claimed node
-  from its counts, which no test reads between the two.
-- The rc.3 review of the first 250 lines of support misses six generated faults, now in `engine/lifetime/support/rise.rs`,
+- The rc.3 review of the first 250 lines of support misses four generated faults, now in `engine/lifetime/support/rise.rs`,
   which no test tells apart. A walk's memory of the nodes it visited (`Seen::insert`, `<` against `==`, `>` and `<=`) keeps them in an
   inline list or a set, and both find a node already visited. The count of anchors a rise from zero starts with
-  (`count | RISING` against `count ^ RISING`) differs only for a count of the top bit. The two in `rise_walk`'s
-  test of a node's flags (`&&` to `||`, and `|` to `&` in the mask `LIVE | CLAIMED`) differ only for a node a
-  trial has claimed that lags its counts, which exists only while another thread's trial runs.
-- `engine/lifetime/support/counts.rs`, `settle_later`: `delete !` in `if !candidates.is_empty()` survives. The branch is the
-  one for a thread whose operation state has already been destroyed (a thread shutting down), where the settling runs
-  inline instead of in the operation. With the `!` gone, it asks `trials` for nothing and leaves the candidates of a
-  fall untried. No test runs code at that point of a thread's teardown.
+  (`count | RISING` against `count ^ RISING`) differs only for a count of the top bit.

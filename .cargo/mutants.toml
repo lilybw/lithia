@@ -127,23 +127,13 @@ exclude_re = [
     # The test helpers that name the tests' site; their modules are `cfg(all(test, not(lithia_loom)))`, which cargo-mutants
     # does not read as test modules.
     "\\d+:\\d+: replace\\ tests::here\\ ",
-    # `SUPPORTED` and `LOOPED` are distinct bits, so `SUPPORTED | LOOPED` and `SUPPORTED ^ LOOPED` are one mask; trial ages are unique
-    # (`fetch_add`) and a trial that holds a node is told apart from its own before they are compared.
-    "lifetime/support/trial\\.rs:\\d+:(22|40): replace\\ \\|\\ with\\ \\^\\ in\\ needs_trial$",
-    "lifetime/support/trial\\.rs:\\d+:(80|98): replace\\ \\|\\ with\\ \\^\\ in\\ needs_trial$",
-    "lifetime/support/trial\\.rs:\\d+:38: replace\\ <\\ with\\ <=\\ in\\ claim$",
     # `FIRST`, `REFLOW` and `FORCE` are distinct bits, so `|` and `^` build one mask; a list with room for `count` nodes
     # is not grown by a `reserve_exact(count)`, so reserving only past the inline size or from it changes nothing.
     "graph/scheduling/subscribers\\.rs:\\d+:18: replace\\ >\\ with\\ >=\\ in\\ Subscribers::live$",
-    # The flag constants name distinct bits, so `|` and `^` build one mask in `LOOPED` and in the tests of a node's
-    # flags against `LIVE | CLAIMED` and `LIVE | INFLIGHT`.
-    "lifetime/support/mod\\.rs:\\d+:42: replace\\ \\|\\ with\\ \\^$",
+    # The flags are distinct bits, so `|` and `^` build one mask in the test against `SUPPORTED | INFLIGHT`.
     "lifetime/support/rise\\.rs:\\d+:(41|61): replace\\ \\|\\ with\\ \\^\\ in\\ rise_walk$",
     # A node pushed after a lift that was not marked is lifted to nothing: `lift` answers false for a node with no mark.
     "lifetime/support/marks\\.rs:\\d+:86: replace\\ \\&\\ with\\ \\|\\ in\\ lift_marks$",
-    # `settle_one`'s owed-settling bits `OWED_SETTLE | OWED_FALL` and its flags `LIVE | LOOPED` are distinct bits:
-    # `|` and `^` agree.
-    "lifetime/support/counts\\.rs:\\d+:(38|39|56): replace\\ \\|\\ with\\ \\^\\ in\\ settle_one$",
     # Loom builds only (`#[cfg(lithia_loom)]`): the fast path's loom configuration, which the loom models run and
     # cargo-mutants does not.
     "exec/fast_path\\.rs:286:17: replace\\ >=\\ with\\ <\\ in\\ Budget::read$",

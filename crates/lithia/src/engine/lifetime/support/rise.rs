@@ -2,31 +2,24 @@
 // SPDX-License-Identifier: MPL-2.0
 
 //! The rise side of support: an anchor count rising from zero brings its node, and what lags below it, in line
-//! before the handle returns, and waits for the trials its increments flagged (spec §10.1).
+//! before the handle returns (spec §10.1).
 
-use std::cell::RefCell;
 use std::collections::BTreeSet;
-use std::sync::Arc;
 use std::sync::atomic::Ordering;
 
 use crate::engine::graph::ids::NodeId;
 use crate::engine::graph::lifetime::Lifetime;
 use crate::engine::graph::node::{AnyNode, NodeRef, WeakNodeRef};
 use crate::engine::graph::scheduling::{self, SchedulingLockGuard};
+use crate::engine::lifetime::drops::{DropGatherGuard, gather_drops};
 use crate::engine::lifetime::op::Operation;
 use crate::engine::lifetime::support::RISING;
 use crate::engine::lifetime::support::counts::{
     crossing_up_pending, flags_of, has_outside_handles, note_last_anchor_fell, settle_now,
 };
-use crate::engine::lifetime::support::flags::{CLAIMED, INFLIGHT, SUPPORTED};
+use crate::engine::lifetime::support::flags::{INFLIGHT, SUPPORTED};
 use crate::engine::lifetime::support::marks::lift;
-use crate::engine::lifetime::support::trial::Trial;
 use crate::engine::sync::AtomicUsize;
-
-crate::engine::sync::thread_local! {
-    /// Trials this thread's increments flagged since its rise began; the rise waits for their carry-out.
-    static FLAGGED: RefCell<Vec<Arc<Trial>>> = const { RefCell::new(Vec::new()) };
-}
 
 /// Counts `count` more anchors in `lifetime`, `node`'s, whose rise from zero brings the node and what lags below it in
 /// line (spec §10.1).
@@ -35,14 +28,15 @@ pub(crate) fn add_anchors(lifetime: &Lifetime, count: usize, node: impl FnOnce()
 }
 
 /// Counts `count` more in `handles`, a node's or an output's. Leaving zero calls `rise`, and the handle is the caller's
-/// once that has returned; an add onto a rise not done waits for it, so no caller holds a scheduling lock (spec §10.1).
+/// once that has returned; an add onto a rise not done waits for it (spec §10.1).
 pub(crate) fn count_handles(handles: &AtomicUsize, count: usize, rise: impl FnOnce()) {
-    debug_assert!(!scheduling::holds_a_lock(), "lithia: a handle was made under a scheduling lock, which a rise takes");
     let mut seen: usize = handles.load(Ordering::SeqCst);
     loop {
         if seen == 0 {
             match handles.compare_exchange(0, count | RISING, Ordering::SeqCst, Ordering::SeqCst) {
                 Ok(_) => {
+                    // What the rise frees drops once the count is ready: a value's `Drop` may clone this very handle.
+                    let _drops: DropGatherGuard = gather_drops();
                     rise();
                     handles.fetch_and(!RISING, Ordering::SeqCst);
                     return;
@@ -53,6 +47,10 @@ pub(crate) fn count_handles(handles: &AtomicUsize, count: usize, rise: impl FnOn
         }
         match handles.compare_exchange_weak(seen, seen + count, Ordering::SeqCst, Ordering::SeqCst) {
             Ok(_) => {
+                debug_assert!(
+                    seen & RISING == 0 || !scheduling::holds_a_lock(),
+                    "lithia: a rise waited for under a lock"
+                );
                 while seen & RISING != 0 {
                     crate::engine::sync::yield_now();
                     seen = handles.load(Ordering::SeqCst);
@@ -85,18 +83,12 @@ pub(crate) fn let_rest(node: &NodeRef, count: u32) {
     }
 }
 
-/// The rise side: brings each raised node in line, waits for the trials its increments flagged, then
-/// walks down through supported nodes crossing each lagging one, until a walk finds none (spec §10.1).
+/// The rise side: brings each raised node in line, then walks down through supported nodes crossing each lagging one,
+/// until a walk finds none (spec §10.1).
 pub(super) fn rise(raised: &[NodeRef]) {
+    debug_assert!(!scheduling::holds_a_lock(), "lithia: a rise under a scheduling lock, which it takes");
     let _op: Operation = crate::engine::lifetime::op::enter();
-    let _ = FLAGGED.try_with(|flagged: &RefCell<Vec<Arc<Trial>>>| flagged.borrow_mut().clear());
-    // Pairs the increments with the claims a trial reads counts after.
-    crate::engine::sync::fence(Ordering::SeqCst);
-    for node in raised {
-        flag_if_claimed(node.lifetime());
-        settle_now(node, false);
-    }
-    wait_flagged();
+    raised.iter().for_each(settle_now);
     let walked: usize = rise_walk(raised);
     crate::engine::lifetime::op::count_rise(walked);
 }
@@ -131,8 +123,8 @@ impl Seen {
     }
 }
 
-/// Walks from `raised`, crossing each lagging node it meets, or flagging the trial that claimed it, and below a node only
-/// while it is supported and marked or claimed; again until a pass crosses nothing and flags no trial (spec §10.1).
+/// Walks from `raised`, crossing each lagging node it meets, and below a node only while it is supported and marked, as
+/// another thread's cascade may not have come there yet; again until a pass crosses nothing (spec §10.1).
 pub(super) fn rise_walk(raised: &[NodeRef]) -> usize {
     let mut walked: usize = 0;
     let mut next: Vec<NodeRef> = Vec::new();
@@ -147,14 +139,11 @@ pub(super) fn rise_walk(raised: &[NodeRef]) -> usize {
             }
             walked += 1;
             if crossing_up_pending(node.as_node()) {
-                if !flag_if_claimed(node.lifetime()) {
-                    settle_now(&node, false);
-                }
+                settle_now(&node);
                 crossed = true;
             }
-            // A supported node with one below it that lags is marked, or a trial has claimed one of the two.
-            let flags: u32 = flags_of(node.lifetime());
-            if flags & SUPPORTED == 0 || flags & (INFLIGHT | CLAIMED) == 0 {
+            // A supported node with one below it that lags is marked.
+            if flags_of(node.lifetime()) & (SUPPORTED | INFLIGHT) != SUPPORTED | INFLIGHT {
                 continue;
             }
             {
@@ -164,8 +153,7 @@ pub(super) fn rise_walk(raised: &[NodeRef]) -> usize {
             stack.append(&mut next);
             marked.push(node);
         }
-        let flagged: bool = wait_flagged();
-        if !crossed && !flagged {
+        if !crossed {
             // Any thread may lift a mark once nothing below it lags or is marked: the lowest first.
             for node in marked.iter().rev() {
                 lift(node);
@@ -192,32 +180,4 @@ pub(super) fn out_edges(node: &dyn AnyNode, sched: &mut SchedulingLockGuard<'_>,
             at += 1;
         }
     }
-}
-
-/// After an increment and a fence: if a trial has claimed the node, flags the trial, which then lets go of
-/// nothing more and carries the increment out; a rise waits for that. True if it flagged one.
-pub(super) fn flag_if_claimed(lifetime: &Lifetime) -> bool {
-    if flags_of(lifetime) & CLAIMED == 0 {
-        return false;
-    }
-    let trial: Option<Arc<Trial>> = lifetime.trial.lock().clone();
-    let Some(trial) = trial else {
-        return false;
-    };
-    trial.flagged.store(true, Ordering::SeqCst);
-    let _ = FLAGGED.try_with(|flagged: &RefCell<Vec<Arc<Trial>>>| flagged.borrow_mut().push(trial));
-    true
-}
-
-/// Waits until every trial this thread flagged has carried out its increments; true if there was one.
-pub(super) fn wait_flagged() -> bool {
-    let flagged: Vec<Arc<Trial>> = FLAGGED
-        .try_with(|flagged: &RefCell<Vec<Arc<Trial>>>| std::mem::take(&mut *flagged.borrow_mut()))
-        .unwrap_or_default();
-    for trial in &flagged {
-        while !trial.carried_out.load(Ordering::SeqCst) {
-            crate::engine::sync::yield_now();
-        }
-    }
-    !flagged.is_empty()
 }

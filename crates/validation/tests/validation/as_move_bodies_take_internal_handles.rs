@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 lithia Authors
 // SPDX-License-Identifier: MPL-2.0
 
-//! Case AS: a two-way binding of `move` bodies lives while an anchor reaches it (spec §10.1).
+//! Case AS: a two-way binding of `move` bodies holds itself, until one of its nodes is disposed of (spec §10.1, §10.4).
 
 use lithia::{SourceHandle, node};
 
@@ -22,8 +22,11 @@ async fn case_as_move_bodies_take_internal_handles() {
     b.set(4);
     lithia::flush().await;
     assert_eq!(*a.get(), 4);
-    drop((a, b));
-    assert_eq!(lithia::testing::live_nodes().await, base); // the cycle supports nothing
+    drop(b);
+    assert_eq!(lithia::testing::live_nodes().await, base + 4); // each node of the cycle holds the next
+    lithia::dispose(&a);
+    drop(a);
+    assert_eq!(lithia::testing::live_nodes().await, base);
 
     // A `move` body that takes the only handle to `b` keeps `b`'s watcher alive.
     let a: SourceHandle<i32> = node!(1);

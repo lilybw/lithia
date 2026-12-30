@@ -6,7 +6,7 @@
 #![allow(clippy::type_complexity, clippy::get_first)]
 
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Duration;
 
 use lithia::{DerivedHandle, Readable, Setter, SourceHandle, node};
@@ -426,22 +426,156 @@ async fn a_new_writer_holds_again_what_support_let_go_of() {
     assert_eq!(lithia::testing::live_nodes().await, base + 1);
 }
 
-#[lithia::test]
-async fn a_writer_cycle_is_let_go_once_its_source_loses_its_last_handle() {
-    let base: usize = lithia::testing::live_nodes().await;
-    let x: SourceHandle<u32> = node!(0);
-    let d: DerivedHandle<u32> = node!(|x| *x.get() + 1);
-    // Writes `x`: support flows round `x`, `d`, `w`, so the check at `x` meets `w`, which `x` supports.
+/// `x`, `d` that reads it and `w` that reads `d` and may write `x`: each holds the next.
+fn write_cycle(
+    x: SourceHandle<u32>,
+    runs: &Arc<AtomicU32>,
+) -> (SourceHandle<u32>, DerivedHandle<u32>, DerivedHandle<()>) {
+    let runs: Arc<AtomicU32> = runs.clone();
+    let d: DerivedHandle<u32> = node!(|x| {
+        runs.fetch_add(1, Ordering::SeqCst);
+        *x.get() + 1
+    });
     let w: DerivedHandle<()> = node!(|d| {
         if *d.get() > 5 {
             x.set(0);
         }
     });
+    (x, d, w)
+}
+
+#[lithia::test]
+async fn a_write_cycle_lives_on_after_its_last_handle() {
+    let base: usize = lithia::testing::live_nodes().await;
+    let runs: Arc<AtomicU32> = Arc::new(AtomicU32::new(0));
+    let (x, d, w): (SourceHandle<u32>, DerivedHandle<u32>, DerivedHandle<()>) = write_cycle(node!(0), &runs);
+    let trigger: SourceHandle<u32> = node!(0);
+    node!(|trigger| x.set(*trigger.get()));
     lithia::flush().await;
-    drop((d, w));
-    assert_eq!(lithia::testing::live_nodes().await, base + 3, "support let go of what the source reaches");
-    drop(x); // nothing anchors the cycle: support lets go of `d` and `w`, which frees them all (spec §10.1)
-    assert_eq!(lithia::testing::live_nodes().await, base);
+    drop((x, d, w));
+    assert_eq!(lithia::testing::live_nodes().await, base + 5);
+    let before: u32 = runs.load(Ordering::SeqCst);
+    trigger.set(9);
+    lithia::flush().await;
+    assert_eq!(runs.load(Ordering::SeqCst), before + 2, "on 9, and on the 0 written back");
+    drop(trigger);
+    assert_eq!(lithia::testing::live_nodes().await, base + 3, "the cycle holds itself");
+}
+
+#[lithia::test]
+async fn a_write_cycle_ends_with_one_of_its_nodes_disposed_or_its_source_scoped() {
+    let base: usize = lithia::testing::live_nodes().await;
+    let runs: Arc<AtomicU32> = Arc::new(AtomicU32::new(0));
+    let ends: [fn(&SourceHandle<u32>, &DerivedHandle<u32>, &DerivedHandle<()>); 3] =
+        [|x, _, _| lithia::dispose(x), |_, d, _| lithia::dispose(d), |_, _, w| lithia::dispose(w)];
+    for (disposed, end) in ends.into_iter().enumerate() {
+        let (x, d, w): (SourceHandle<u32>, DerivedHandle<u32>, DerivedHandle<()>) = write_cycle(node!(0), &runs);
+        lithia::flush().await;
+        end(&x, &d, &w);
+        drop((x, d, w));
+        assert_eq!(lithia::testing::live_nodes().await, base, "node {disposed} disposed");
+    }
+    let cycle: (SourceHandle<u32>, DerivedHandle<u32>, DerivedHandle<()>) = write_cycle(node!(0).scoped(), &runs);
+    lithia::flush().await;
+    drop(cycle);
+    assert_eq!(lithia::testing::live_nodes().await, base, "its source is scoped");
+}
+
+#[lithia::test]
+async fn a_write_cycle_a_rerun_replaces_ends_unless_something_outside_reads_it() {
+    for (read_outside, left) in [(false, 0), (true, 4)] {
+        let base: usize = lithia::testing::live_nodes().await;
+        let runs: Arc<AtomicU32> = Arc::new(AtomicU32::new(0));
+        let page: SourceHandle<u32> = node!(0);
+        let writer: Arc<Mutex<Option<DerivedHandle<()>>>> = Arc::new(Mutex::new(None));
+        let (made_runs, made): (Arc<AtomicU32>, Arc<Mutex<Option<DerivedHandle<()>>>>) = (runs.clone(), writer.clone());
+        let maker: DerivedHandle<()> = node!(|page| {
+            let _ = page.get();
+            let (_, _, w): (SourceHandle<u32>, DerivedHandle<u32>, DerivedHandle<()>) =
+                write_cycle(node!(0), &made_runs);
+            if *read_outside {
+                made.lock().unwrap().get_or_insert(w);
+            }
+        });
+        lithia::flush().await;
+        if let Some(w) = writer.lock().unwrap().as_ref() {
+            node!(|w| {
+                w.get();
+            });
+        }
+        for turned in 1..=2 {
+            page.set(turned);
+            lithia::flush().await;
+        }
+        drop((maker, page, writer));
+        assert_eq!(lithia::testing::live_nodes().await, base + left, "read outside: {read_outside}");
+    }
+}
+
+/// Clones the handle in its slot as it drops.
+#[derive(Default)]
+struct ClonesAsItDrops(Arc<OnceLock<DerivedHandle<u32>>>);
+
+impl Drop for ClonesAsItDrops {
+    fn drop(&mut self) {
+        drop(self.0.get().cloned());
+    }
+}
+
+/// Disposes of the node in its slot as a rise is reported, before what the rise frees drops.
+struct DisposesInARise(Arc<Mutex<Option<DerivedHandle<Arc<ClonesAsItDrops>>>>>);
+
+impl<S: tracing::Subscriber> tracing_subscriber::Layer<S> for DisposesInARise {
+    fn on_event(&self, _event: &tracing::Event<'_>, _ctx: tracing_subscriber::layer::Context<'_, S>) {
+        if let Some(node) = self.0.lock().unwrap().take() {
+            lithia::dispose(&node);
+        }
+    }
+}
+
+async fn free_a_value_in_a_rise_that_clones_the_rising_handle(output: bool) {
+    use tracing_subscriber::layer::SubscriberExt;
+    let s: SourceHandle<u32> = node!(1);
+    let (x, _host_node): (DerivedHandle<u32>, Option<DerivedHandle<u32>>) = if output {
+        let host = node!(|s| (x: u32, y: u32) { emit { x: *s.get(), y: 0 } });
+        (host.x.clone().scoped(), Some(host.y.clone()))
+    } else {
+        (node!(|s| *s.get()).scoped(), None)
+    };
+    // A handle an async block holds, and lends, anchors nothing: its clone does.
+    let lent: Arc<OnceLock<DerivedHandle<u32>>> = Arc::new(OnceLock::new());
+    let (slot, held): (Arc<OnceLock<DerivedHandle<u32>>>, DerivedHandle<u32>) = (lent.clone(), x.clone());
+    let _lender: SourceHandle<u32> = node!(async move {
+        let _ = slot.set(held);
+        std::future::pending::<u32>().await
+    });
+    until(|| lent.get().is_some()).await;
+    let clones: Arc<OnceLock<DerivedHandle<u32>>> = lent.clone();
+    let freed: DerivedHandle<Arc<ClonesAsItDrops>> = node!(|s| {
+        let _ = s.get();
+        Arc::new(ClonesAsItDrops(clones.clone()))
+    });
+    lithia::flush().await;
+    drop(x);
+    let layer: DisposesInARise = DisposesInARise(Arc::new(Mutex::new(Some(freed))));
+    let _default: tracing::subscriber::DefaultGuard =
+        tracing::subscriber::set_default(tracing_subscriber::registry().with(layer));
+    let _raised: Option<DerivedHandle<u32>> = lent.get().cloned();
+}
+
+#[test]
+fn a_value_a_rise_frees_may_clone_the_handle_that_rises_as_it_drops() {
+    for output in [false, true] {
+        let (done, ended): (std::sync::mpsc::Sender<()>, std::sync::mpsc::Receiver<()>) = std::sync::mpsc::channel();
+        // A rise that waits for itself keeps its thread: the test then fails and leaves that thread behind.
+        std::thread::spawn(move || {
+            let runtime: tokio::runtime::Runtime =
+                tokio::runtime::Builder::new_multi_thread().worker_threads(1).enable_all().build().unwrap();
+            runtime.block_on(free_a_value_in_a_rise_that_clones_the_rising_handle(output));
+            let _ = done.send(());
+        });
+        assert!(ended.recv_timeout(Duration::from_secs(20)).is_ok(), "the rise doesn't end, output: {output}");
+    }
 }
 
 #[lithia::test]
@@ -542,9 +676,9 @@ async fn a_temporary_anchor_on_a_supported_node_walks_little() {
     }
     let walked: usize = events().lock().unwrap()[before..]
         .iter()
-        .filter(|event: &&Captured| event.level == Level::TRACE && event.text.contains("lithia: falls"))
+        .filter(|event: &&Captured| event.level == Level::TRACE && event.text.contains("lithia: rises"))
         .map(|event: &Captured| {
-            let at: usize = event.text.find("rise_walked=").unwrap() + "rise_walked=".len();
+            let at: usize = event.text.find("walked=").unwrap() + "walked=".len();
             event.text[at..].split(' ').next().unwrap().parse::<usize>().unwrap()
         })
         .sum();

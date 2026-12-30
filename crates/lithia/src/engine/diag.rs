@@ -252,14 +252,8 @@ pub(crate) fn defer_panicked(message: &str) {
     emit(|| tracing::warn!(message, "lithia: a deferred function panicked"));
 }
 
-/// Counts of one trial deletion: the candidates it started from, the nodes it claimed and let go of,
-/// and whether an older trial stopped it (spec §10.1).
-pub(crate) fn trial(candidates: usize, walked: usize, released: usize, stopped: bool) {
-    emit(|| tracing::trace!(candidates, walked, released, stopped, "lithia: trial"));
-}
-
-/// Support counts that fell on this thread since the last report and the candidates they made; rises from
-/// zero, the nodes their walks visited, and the most one visited (spec §10.1).
-pub(crate) fn falls(falls: u64, candidates: u64, rises: u64, rise_walked: u64, rise_most: u64) {
-    emit(|| tracing::trace!(falls, candidates, rises, rise_walked, rise_most, "lithia: falls"));
+/// Rises from zero on this thread since the last report, the nodes their walks visited, and the most one visited
+/// (spec §10.1).
+pub(crate) fn rises(rises: u64, walked: u64, most: u64) {
+    emit(|| tracing::trace!(rises, walked, most, "lithia: rises"));
 }
