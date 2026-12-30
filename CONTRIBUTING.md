@@ -128,6 +128,7 @@ python3 .github/scripts/tlc.py --tier quick --jobs 2  # every model in minutes, 
 python3 .github/scripts/check.py full    # fmt, clippy, rustdoc, tests and loom, one line per step
 .github/scripts/fault_injection.py    # each fault-injection (FI) test must be caught (docs/VERIFICATION.md)
 .github/scripts/fault_injection.py --compiles  # FI tests new, changed or in changed files compile; --all: each
+.github/scripts/fault_injection.py W4  # one FI test by its id, even one disabled while its part is changed
 .github/scripts/stress.sh 100 50 50  # every test binary 100 times in release, 50 in debug, 50 on one core
 python3 .github/scripts/site.py snapshot --version 0.0.0 --out target/site-snapshot  # needs pandoc and npx
 python3 .github/scripts/generated_faults.py crates/lithia/src/api/free.rs  # cargo-mutants in place on a few files
