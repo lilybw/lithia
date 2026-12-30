@@ -1273,19 +1273,25 @@ TrialFallEnds(t, n) ==
                    creating, ghost, disposing, late, budget, rising, swept, wa, wb, todo, mark, lend, onto, rs, inflt>>
 
 \* With OneMore, a node counted only inside the walk that work reaches there, one at rest too, is given one more emission,
-\* under its lock. The first of them to end opens the loop. A flag need not stop it: a rise that left one is not done until
-\* the trial has carried it out, which lifts what the trial gave. Work the trial saw at n that has left n before n had its
-\* one more emission ends nothing, and may have left the loop: the roots are candidates again.
+\* under its lock. The first of them to end opens the loop. Once a flag is up the trial gives nothing more: the thread that
+\* left it need not be the rise that relies on it, which finds nothing behind here and returns. Work the trial saw at n that
+\* has left n before n had its one more emission ends nothing, and may have left the loop: the roots are candidates again.
 TrialKeeps(t, n) ==
     /\ tr[t].ph = "go" /\ n \in tr[t].K /\ Unlocked(n)
-    /\ oneMore' = IF n \in supd THEN oneMore \cup {n} ELSE oneMore
-    /\ emitted' = IF n \in oneMore THEN emitted ELSE [emitted EXCEPT ![n] = 0]
-    /\ cand' = IF n \in stirred \ atwork THEN [cand EXCEPT ![t] = @ \cup tr[t].roots] ELSE cand
-    /\ tr' = [tr EXCEPT ![t].K = @ \ {n}]
+    /\ IF Flagged(tr[t].W) = {}
+       THEN /\ oneMore' = IF n \in supd THEN oneMore \cup {n} ELSE oneMore
+            /\ emitted' = IF n \in oneMore THEN emitted ELSE [emitted EXCEPT ![n] = 0]
+            /\ cand' = IF n \in stirred \ atwork THEN [cand EXCEPT ![t] = @ \cup tr[t].roots] ELSE cand
+            /\ tr' = [tr EXCEPT ![t].K = @ \ {n}]
+       ELSE /\ tr' = [tr EXCEPT ![t].K = {}]
+            /\ UNCHANGED <<oneMore, emitted, cand>>
     /\ UNCHANGED <<made, live, hold, leased, ended, anchors, support, heldBy, gen, hover, reg, scoped, bodies, creating,
                    ghost, disposing, late, budget, rising, swept, cnt, supd, wa, wb, todo, xing, mark, fl, lend,
                    onto, rs, inflt, locked>>
     /\ UNCHANGED <<atwork, arriving, unheard, overtaken, closed, struck, replaced, blocking, stirred, rvars>>
+
+\* Whether a flagged trial has brought no node behind: it let go of none, and gave none that can change one more emission.
+NoneBehind(W) == W \subseteq supd \ {n \in oneMore : ~CannotChange(n)}
 
 \* Once its decrements are made, the trial clears its marks. If an increment left a flag, it carries
 \* the increments out: it brings every node it walked in line with its count, holding them until that
@@ -1300,7 +1306,7 @@ TrialEnd(t) ==
        ELSE /\ tr' = [u \in Thread |-> IF u = t THEN [tr[t] EXCEPT !.ph = "carry"]
                                        ELSE [tr[u] EXCEPT !.old = @ \ {t}]]
             /\ xing' = [xing EXCEPT ![t] = @ \cup tr[t].owed \cup {<<m, 0>> : m \in tr[t].W}]
-    /\ inflt' = IF Flagged(tr[t].W) = {} \/ tr[t].W \subseteq supd THEN inflt ELSE inflt \cup (tr[t].W \cap supd)
+    /\ inflt' = IF Flagged(tr[t].W) = {} \/ NoneBehind(tr[t].W) THEN inflt ELSE inflt \cup (tr[t].W \cap supd)
     /\ UNCHANGED <<made, live, hold, leased, ended, anchors, support, heldBy, gen, hover, reg, scoped,
                    bodies, creating, ghost, disposing, late, budget, rising, swept, cnt, supd, wa, wb, todo,
                    cand, fl, lend, onto, rs, locked>>
@@ -1309,7 +1315,7 @@ TrialEnd(t) ==
 TrialReleases(t) ==
     /\ tr[t].ph = "go" /\ tr[t].L = {} /\ tr[t].K = {} /\ todo[t] = NoTodo /\ tr[t].W \cap InSteps # {}
     /\ tr' = [tr EXCEPT ![t].ph = "release", ![t].claims = tr[t].W,
-                        ![t].marks = Flagged(tr[t].W) # {} /\ ~(tr[t].W \subseteq supd)]
+                        ![t].marks = Flagged(tr[t].W) # {} /\ ~NoneBehind(tr[t].W)]
     /\ UNCHANGED <<made, live, hold, leased, ended, anchors, support, heldBy, gen, hover, reg, scoped, bodies,
                    creating, ghost, disposing, late, budget, rising, swept, cnt, supd, wa, wb, todo, xing, cand, mark, fl,
                    lend, onto, rs, inflt, locked>>
