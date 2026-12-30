@@ -14,8 +14,8 @@ commands to run them, and [`known_bugs.md`](known_bugs.md) lists what they have 
 | Edge-case tests, one module per area, and the random differential test | `crates/test/tests/edge` | `ci.yml` |
 | Loom models of the real engine, one module per area | `crates/test/tests/loom` | `ci.yml` at bound 3, `extended.yml` at bound 4 |
 | TLA+ models of scheduling and lifetimes, each against its recorded state count | `docs/tla` | `ci.yml`: the quick tier on every push, the larger models to a depth bound; every model whole on pull requests but the largest, `MCCutKeyed`, which runs in `extended.yml` |
-| Kept mutations, cargo-mutants | `.github/scripts/mutations.py`, `.github/scripts/mutants.py` | `extended.yml`; cargo-mutants by a manual run, in full or on given files; that each kept mutation still finds its code, `ci.yml` and `check.py`, that each new, changed or in a changed file compiles, `ci.yml` and `check.py full`, and that every one does, `extended.yml` |
-| TLA+ spec mutations, each failing its own model | `.github/scripts/tla_mutations.py` | `extended.yml`, on pull requests, nightly and weekly; that each still finds its text, `ci.yml` and `check.py` |
+| Fault-injection (FI) tests, cargo-mutants | `.github/scripts/fault_injection.py`, `.github/scripts/generated_faults.py` | `extended.yml`; cargo-mutants by a manual run, in full or on given files; that each FI test still finds its code, `ci.yml` and `check.py`, that each new, changed or in a changed file compiles, `ci.yml` and `check.py full`, and that every one does, `extended.yml` |
+| FI tests of the TLA+ specs, each caught by its own model | `.github/scripts/tla_fault_injection.py` | `extended.yml`, on pull requests, nightly and weekly; that each still finds its text, `ci.yml` and `check.py` |
 | Stress runs of every test binary | `.github/scripts/stress.sh` | `extended.yml`, on Linux x86-64 and ARM and macOS |
 | Miri | `extended.yml` | unit tests, validation cases and edge-case tests |
 | Line, region and function coverage of the workspace's tests, with no threshold | `.github/scripts/coverage.py` | `extended.yml`; `compare.yml` at each release, for the README's badge |
@@ -33,8 +33,8 @@ replays one.
 ## TLA+
 
 [`docs/tla/README.md`](tla/README.md) describes the seven specifications, their properties and models, what
-TLC found and how to run it. Each rule its mutation tables record is kept as code in
-`.github/scripts/tla_mutations.py`, which applies it to a copy of `docs/tla`; `extended.yml` checks that
+TLC found and how to run it. Each rule its tables record is kept as an FI test in
+`.github/scripts/tla_fault_injection.py`, which applies it to a copy of `docs/tla`; `extended.yml` checks that
 each still fails its own model.
 
 - Models: 162, 83 of scheduling, one of an async source's block, 40 of outputs and the values handed over to be
@@ -45,15 +45,15 @@ each still fails its own model.
 - Termination and merged steps: each model checks termination without fairness, and `Scheduling.tla` takes three
   bookkeeping steps inside the step before them; both are described in `docs/tla/README.md` (Termination without
   fairness, Merged steps).
-- Mutations: 253 rules (S1–S107 but S9, S56 and S90, L1–L38 but L24 and L25, A1–A7, E1–E113 but E76, E77, E85, E89, E90,
+- FI tests: 253 rules (S1–S107 but S9, S56 and S90, L1–L38 but L24 and L25, A1–A7, E1–E113 but E76, E77, E85, E89, E90,
   E92 and E93), each failing its own model by a named property but S77, S81, S102, L27 and L33, kept as rows no model
-  catches, with the reason in `tla_mutations.py`; 136 of the 162 models have at least one. The quick tier caught 70 of the first 78, as
-  `docs/tla/README.md` records; `tla_mutations.py --tier quick` counts it anew.
+  catches, with the reason in `tla_fault_injection.py`; 136 of the 162 models have at least one. The quick tier caught 70 of the first 78, as
+  `docs/tla/README.md` records; `tla_fault_injection.py --tier quick` counts it anew.
 - Not modelled: no model has a node's parents fail it while a cut rerun of it is seeded, so that what the rerun
   was to leave alone is then left to no run (`Decide` and `T_Start` empty it in `Scheduling.tla`) is checked
-  by no model and no rule, only by the edge test of spec §7.4 and kept mutation K16. No node fails in
+  by no model and no rule, only by the edge test of spec §7.4 and FI test K16. No node fails in
   `MCWaitingFramed`, the only model that checks `FlushWaitsForFirstPolls`, so that `flush` waits for the first poll of a
-  node its parent fails is checked only by an edge test and kept mutation G79.
+  node its parent fails is checked only by an edge test and FI test G79.
 
 ## Loom
 
