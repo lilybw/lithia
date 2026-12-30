@@ -20,6 +20,10 @@ generations keep alive until they are scoped, disposed or dropped (§10.1, §10.
   child that two paths of the emission reach can run twice; neither of these two has been seen. The early run has, in 20
   of 20 rounds of a probe whose body works on for 15 ms, by either route: a change the run absorbed, as in every release
   candidate since rc.2, and input that waits for the run, new with 1.0.0-rc.4.
+- A node that reads one output of a host-node and may write another holds the two of them after the last handle is
+  gone, as in `let s = node!((x: u32, y: u32) {}); node!(|s.x| s.y.set(*s.x.get()))`. The outputs share a record, on
+  which what may write them is counted, so to the engine this is a cycle. Two nodes of their own, or
+  `node!(x: 1, y: 2)`, are let go of. Until it is fixed, `.scoped()` on the output it reads, or `dispose`, ends it.
 - clippy's `zero_prefixed_literal` warns "this is a decimal constant" at a field given the literal `0`
   under a written type, `node!(w: u32 = 0)`, where the field's value is `0` alone. Under
   `#![deny(warnings)]` that fails the build. Written `0u32`, or as any other number, the value passes.

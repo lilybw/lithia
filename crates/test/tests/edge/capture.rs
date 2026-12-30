@@ -354,3 +354,43 @@ async fn a_macro_that_formats_nothing_keeps_its_strings() {
     lithia::testing::settled(&header).await;
     assert_eq!(*header.get(), "{unit}{self}:6");
 }
+
+/// A body that only reads its parents by their paths holds none of them, `move` or not (spec §4.2, §7.4).
+#[lithia::test]
+async fn a_body_that_only_reads_by_field_paths_is_let_go_with_its_parents() {
+    type Make = fn() -> Box<dyn std::any::Any>;
+    let forms: [(&str, Make); 5] = [
+        ("move |s.x|", || {
+            let s = node!((x: u32 { init: 1 }, y: u32 { init: 2 }) {});
+            let sum: DerivedHandle<u32> = node!(move |s.x| *s.x.get());
+            Box::new(sum)
+        }),
+        ("move |s|, fields", || {
+            let s = node!(x: 1u32, y: 2u32);
+            let sum: DerivedHandle<u32> = node!(move |s| *s.x.get() + *s.y.get());
+            Box::new(sum)
+        }),
+        ("move |s.x|, writes y", || {
+            let s = node!(x: 1u32, y: 2u32);
+            let sum: DerivedHandle<()> = node!(move |s.x| s.y.set(*s.x.get()));
+            Box::new(sum)
+        }),
+        ("|host|, its value and an output", || {
+            let host = node!((y: u32 { init: 1 }) { 10u32 });
+            let sum: DerivedHandle<u32> = node!(|host| *host.node.get() + *host.y.get());
+            Box::new((host, sum))
+        }),
+        ("move |host|, its value and an output", || {
+            let host = node!((y: u32 { init: 1 }) { 10u32 });
+            let sum: DerivedHandle<u32> = node!(move |host| *host.node.get() + *host.y.get());
+            Box::new(sum)
+        }),
+    ];
+    for (form, make) in forms {
+        let base: usize = lithia::testing::live_nodes().await;
+        let held: Box<dyn std::any::Any> = make();
+        lithia::flush().await;
+        drop(held);
+        assert_eq!(lithia::testing::live_nodes().await, base, "{form}");
+    }
+}
