@@ -28,6 +28,9 @@ pub(crate) struct Scope {
     /// `HoldsNodesForNow` guards of this scope, which only `lithia::testing` reads.
     #[cfg(feature = "test-util")]
     holds_for_now: AtomicUsize,
+    /// How often the last of those guards was let go of.
+    #[cfg(feature = "test-util")]
+    times_none_held: AtomicUsize,
     /// Most recent root window, which `defer` attaches to outside lithia tasks.
     last: Mutex<Weak<PropagationWindow>>,
 }
@@ -42,6 +45,8 @@ impl Scope {
             live: AtomicUsize::new(0),
             #[cfg(feature = "test-util")]
             holds_for_now: AtomicUsize::new(0),
+            #[cfg(feature = "test-util")]
+            times_none_held: AtomicUsize::new(0),
             last: Mutex::new(Weak::new()),
         })
     }
@@ -95,10 +100,11 @@ impl Scope {
         self.live.load(Ordering::SeqCst)
     }
 
-    /// How often the engine holds nodes of this scope for a moment, which `live` counts until it lets go of them.
+    /// How often the engine holds nodes of this scope for a moment, which `live` counts until it lets go of them, and
+    /// how many times it has let go of the last.
     #[cfg(feature = "test-util")]
-    pub(crate) fn holds_for_now(&self) -> usize {
-        self.holds_for_now.load(Ordering::SeqCst)
+    pub(crate) fn holds_for_now(&self) -> (usize, usize) {
+        (self.holds_for_now.load(Ordering::SeqCst), self.times_none_held.load(Ordering::SeqCst))
     }
 
     pub(crate) fn set_last(&self, window: &Arc<PropagationWindow>) {
@@ -153,6 +159,9 @@ impl Drop for HoldsNodesForNow {
     fn drop(&mut self) {
         let before: usize = self.0.holds_for_now.fetch_sub(1, Ordering::SeqCst);
         debug_assert!(before > 0, "lithia: scope {} let go of more holds than it took", self.0.id);
+        if before == 1 {
+            self.0.times_none_held.fetch_add(1, Ordering::SeqCst);
+        }
     }
 }
 

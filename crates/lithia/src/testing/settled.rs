@@ -44,19 +44,27 @@ pub async fn settled<N: Readable>(node: &N) {
     }
 }
 
-/// Number of live nodes created in the caller's scope, once pending payload drops have run and no poll or stopped body
-/// holds one for a moment; panics if that takes ten seconds. `assert_eq!(lithia::testing::live_nodes().await, before);`
+/// Number of live nodes created in the caller's scope, once pending payload drops have run and each poll and stopped body
+/// that held one has ended; panics if that takes ten seconds. `assert_eq!(lithia::testing::live_nodes().await, before);`
 pub async fn live_nodes() -> usize {
     let scope: Arc<Scope> = context::current_scope();
     let limit: Duration = Duration::from_secs(if cfg!(miri) { 1_800 } else { 10 });
     let began: Instant = Instant::now();
-    let mut quiet: u32 = 0;
+    let (mut quiet, mut looks, mut looks_with_holds): (u32, u32, u32) = (0, 0, 0);
+    let (_, mut last_times_none_held): (usize, usize) = scope.holds_for_now();
     while quiet < 3 {
-        let (drops, holds): (usize, usize) = (crate::engine::lifetime::drops::queued(), scope.holds_for_now());
-        quiet = if (drops, holds) == (0, 0) { quiet + 1 } else { 0 };
+        let drops: usize = crate::engine::lifetime::drops::queued();
+        let (holds, times_none_held): (usize, usize) = scope.holds_for_now();
+        // A loop may be polled at every look: a moment without a hold since the last one ended all seen there.
+        let earlier_holds_ended: bool = holds == 0 || times_none_held != last_times_none_held;
+        last_times_none_held = times_none_held;
+        quiet = if drops > 0 { 0 } else { quiet + u32::from(earlier_holds_ended) };
+        looks += 1;
+        looks_with_holds += u32::from(holds > 0);
         assert!(
-            quiet > 0 || began.elapsed() < limit,
-            "lithia: live_nodes waited {limit:?}: {drops} drops are queued, and polls or stopped bodies hold nodes {holds} times"
+            began.elapsed() < limit,
+            "lithia: live_nodes waited {limit:?}: {drops} drops are queued, polls or stopped bodies hold nodes {holds} \
+             times, and did at {looks_with_holds} of {looks} looks"
         );
         tokio::time::sleep(Duration::from_millis(1)).await;
     }
