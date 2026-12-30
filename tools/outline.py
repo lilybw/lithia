@@ -538,7 +538,7 @@ def outline_file(path: Path, public: bool) -> list[str]:
 # What folders without a module doc of their own are for.
 NOTES: dict[str, str] = {
     "tools": "The outline tool and its tests.",
-    ".github/scripts": "Scripts for CI and development: checks, TLC, kept and cargo-mutants mutations, stress, site.",
+    ".github/scripts": "Scripts for CI and development: checks, TLC, fault injection, stress, site.",
     "crates/validation/tests": "The validation cases as one binary, `validation.rs`, and the compile cases (trybuild).",
     "crates/validation/tests/compiles": "Programs that must compile (trybuild, Case AH).",
     "crates/validation/tests/validation_cases":

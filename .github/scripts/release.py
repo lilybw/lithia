@@ -33,6 +33,10 @@ import urllib.request
 from dataclasses import dataclass, field
 from pathlib import Path
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import fault_injection  # noqa: E402  (beside this script)
+import tla_fault_injection  # noqa: E402
+
 ROOT: Path = Path(__file__).resolve().parents[2]
 # In the order they are published; `lithia-core` is the library `lithia`.
 # In the order they depend on each other: lithia-parsing reads lithia-ecosystem's views.
@@ -49,7 +53,7 @@ TOKENS: dict[str, str] = {
 API: str = "https://crates.io/api/v1"
 AGENT: str = "lithia-release (https://github.com/lilybw/lithia)"
 VERSION: re.Pattern[str] = re.compile(r"(\d+)\.(\d+)\.(\d+)(-[0-9A-Za-z]+(\.[0-9A-Za-z]+)*)?")
-MUTANT_SHARDS: int = 16
+GENERATED_FAULT_SHARDS: int = 16
 
 
 @dataclass
@@ -141,7 +145,7 @@ def full_extended(run: dict[str, object]) -> bool:
     jobs: object = gh_json(f"repos/{repo}/actions/runs/{run['id']}/jobs?per_page=100").get("jobs", [])
     listed: list[dict[str, object]] = [j for j in jobs if isinstance(j, dict)] if isinstance(jobs, list) else []
     shards: int = sum(1 for j in listed if str(j.get("name", "")).startswith("cargo-mutants (shard "))
-    return shards == MUTANT_SHARDS and all(j.get("conclusion") in ("success", "skipped") for j in listed)
+    return shards == GENERATED_FAULT_SHARDS and all(j.get("conclusion") in ("success", "skipped") for j in listed)
 
 
 def manifest() -> dict[str, object]:
@@ -252,6 +256,11 @@ def check(version: str, dry_run: bool, waive_runs: bool) -> int:
                     f"no {spec.relative_to(ROOT).as_posix()} with its PDF", dry_run)
     readme: str = (ROOT / "README.md").read_text(encoding="utf-8")
     findings.strict("not on crates.io" not in readme, "README.md still says lithia is not on crates.io", dry_run)
+    disabled: list[fault_injection.DisabledPart | tla_fault_injection.DisabledPart] = [
+        *fault_injection.DISABLED, *tla_fault_injection.DISABLED,
+    ]
+    for entry in disabled:
+        findings.strict(False, f"the FI tests of {entry.part} are disabled: {entry.reason}", dry_run)
 
     runs: list[dict[str, object]] = runs_on(sha)
     nightly_ok: bool = any(r.get("name") == "nightly" and r.get("event") == "push" and r.get("conclusion") == "success"
