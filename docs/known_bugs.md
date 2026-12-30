@@ -120,7 +120,3 @@ None.
   A third, `delete !` in `end_poll`, sends a first poll's end through `after_poll` and `finalize` instead of
   `end_first_poll`, which does both in one lock section and stands aside for any run they must treat otherwise; no
   test tells the two routes apart, and their equivalence rests on reading the code, so it stays listed here.
-- The rc.3 review of the first 250 lines of support misses four generated faults, now in `engine/lifetime/support/rise.rs`,
-  which no test tells apart. A walk's memory of the nodes it visited (`Seen::insert`, `<` against `==`, `>` and `<=`) keeps them in an
-  inline list or a set, and both find a node already visited. The count of anchors a rise from zero starts with
-  (`count | RISING` against `count ^ RISING`) differs only for a count of the top bit.
