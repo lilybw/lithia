@@ -31,12 +31,7 @@ pub(super) fn flags_of(lifetime: &Lifetime) -> u32 {
 
 /// Whether an outside handle anchors a node, or what keeps it until it comes to rest does (spec §10.5).
 fn is_anchored(lifetime: &Lifetime) -> bool {
-    has_outside_handles(lifetime) || lifetime.kept_until_rest.load(Ordering::SeqCst) > 0
-}
-
-/// Whether an outside handle anchors a node.
-pub(super) fn has_outside_handles(lifetime: &Lifetime) -> bool {
-    lifetime.anchors.load(Ordering::SeqCst) > 0
+    lifetime.anchors.load(Ordering::SeqCst) > 0 || lifetime.kept_until_rest.load(Ordering::SeqCst) > 0
 }
 
 /// Whether support reaches the node, and whether it blocks its children, from its counts now; the
@@ -181,16 +176,13 @@ pub(super) fn apply(
             reached.push(child);
         }
         for member in sched.creations() {
-            let had: bool = flags_of(member.lifetime()) & BY_CREATOR != 0;
-            if had != live {
-                if live {
-                    member.lifetime().support_flags.fetch_or(BY_CREATOR, Ordering::SeqCst);
-                } else {
-                    member.lifetime().support_flags.fetch_and(!BY_CREATOR, Ordering::SeqCst);
-                }
-                add(&member.lifetime().support_edges, delta);
-                reached.push(member.clone());
+            if live {
+                member.lifetime().support_flags.fetch_or(BY_CREATOR, Ordering::SeqCst);
+            } else {
+                member.lifetime().support_flags.fetch_and(!BY_CREATOR, Ordering::SeqCst);
             }
+            add(&member.lifetime().support_edges, delta);
+            reached.push(member.clone());
         }
         if sched.registered {
             for target in node.write_targets().iter().filter_map(WeakNodeRef::upgrade) {

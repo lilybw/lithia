@@ -12,9 +12,7 @@ use crate::engine::graph::lifetime::Lifetime;
 use crate::engine::graph::node::{AnyNode, NodeRef, WeakNodeRef};
 use crate::engine::graph::scheduling::SchedulingLockGuard;
 use crate::engine::lifetime::op::Operation;
-use crate::engine::lifetime::support::counts::{
-    crossing_up_pending, flags_of, has_outside_handles, note_last_anchor_fell, settle_now,
-};
+use crate::engine::lifetime::support::counts::{crossing_up_pending, flags_of, note_last_anchor_fell, settle_now};
 use crate::engine::lifetime::support::flags::{INFLIGHT, SUPPORTED};
 use crate::engine::lifetime::support::marks::lift;
 use crate::engine::sync::seq_cst_handshake;
@@ -28,8 +26,10 @@ pub(crate) fn add_anchors(lifetime: &Lifetime, count: usize, node: impl FnOnce()
     }
 }
 
-/// Keeps `node`, which something else supports as it is called, supported until `let_rest` takes that back, without
-/// reaching it (spec §10.5).
+/// Keeps `node`, which something else supported just now, supported until `let_rest` takes that back, without reaching it
+/// (spec §10.5).
+// Where a fall of it ends in between, the count stands and the node is unsupported, until the disposal that lost its parent,
+// whatever reaches it next, or `let_rest` settles it.
 pub(crate) fn keep_until_rest(node: &NodeRef) {
     node.lifetime().kept_until_rest.fetch_add(1, Ordering::SeqCst);
 }
@@ -47,48 +47,18 @@ pub(crate) fn let_rest(node: &NodeRef, count: u32) {
         return;
     }
     let before: u32 = node.lifetime().kept_until_rest.fetch_sub(count, Ordering::SeqCst);
-    if before == count && !has_outside_handles(node.lifetime()) {
+    if before == count {
         note_last_anchor_fell(node.clone());
     }
 }
 
 /// The rise side: brings each raised node in line, then walks down through supported nodes crossing each lagging one,
 /// until a walk finds none (spec §10.1).
-pub(super) fn rise(raised: &[NodeRef]) {
+pub(crate) fn rise(raised: &[NodeRef]) {
     let _op: Operation = crate::engine::lifetime::op::enter();
     raised.iter().for_each(settle_now);
     let walked: usize = rise_walk(raised);
     crate::engine::lifetime::op::count_rise(walked);
-}
-
-/// Nodes a rise's walk keeps inline before it spills into an ordered set.
-pub(super) const SEEN_INLINE: usize = 32;
-
-/// The nodes a walk has visited: a list it scans while short, an ordered set past `SEEN_INLINE`.
-#[derive(Default)]
-pub(super) struct Seen {
-    few: smallvec::SmallVec<[NodeId; SEEN_INLINE]>,
-    many: Option<BTreeSet<NodeId>>,
-}
-
-impl Seen {
-    /// Records `id`; false if the walk visited it already.
-    pub(super) fn insert(&mut self, id: NodeId) -> bool {
-        if let Some(many) = self.many.as_mut() {
-            return many.insert(id);
-        }
-        if self.few.contains(&id) {
-            return false;
-        }
-        if self.few.len() < SEEN_INLINE {
-            self.few.push(id);
-        } else {
-            let mut many: BTreeSet<NodeId> = self.few.drain(..).collect();
-            many.insert(id);
-            self.many = Some(many);
-        }
-        true
-    }
 }
 
 /// Walks from `raised`, crossing each lagging node it meets, and below a node only while it is supported and marked, as
@@ -97,7 +67,7 @@ pub(super) fn rise_walk(raised: &[NodeRef]) -> usize {
     let mut walked: usize = 0;
     let mut next: Vec<NodeRef> = Vec::new();
     loop {
-        let mut seen: Seen = Seen::default();
+        let mut seen: BTreeSet<NodeId> = BTreeSet::new();
         let mut stack: Vec<NodeRef> = raised.to_vec();
         let mut marked: Vec<NodeRef> = Vec::new();
         let mut crossed: bool = false;

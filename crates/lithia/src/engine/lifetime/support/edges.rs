@@ -141,37 +141,17 @@ pub(crate) fn mark_scoped(handle: &NodeHandle) {
 /// came, or its last one went, or it was scoped: they are up again before this returns, or settle with this thread's operation.
 pub(crate) fn settle_output(host: &NodeRef, index: u32) {
     let _op: Operation = crate::engine::lifetime::op::enter();
-    let recounted: RecountedReaders = recount_output(host, &mut host.scheduling().lock(), index);
-    recounted.settle();
-}
-
-/// The readers of an output whose own count of support or blocking changed on them, to settle once the lock is released.
-#[derive(Default)]
-#[must_use]
-pub(crate) struct RecountedReaders {
-    readers: Vec<NodeRef>,
-    /// Whether they lost support or were blocked, rather than won it or were freed.
-    lost: bool,
-}
-
-impl RecountedReaders {
-    /// Brings the readers in line with their counts, in this thread's operation.
-    pub(crate) fn settle(self) {
-        if self.lost {
-            self.readers.into_iter().for_each(settle_later);
-        } else {
-            rise(&self.readers);
-        }
-    }
+    let readers: Vec<NodeRef> = recount_output(host, &mut host.scheduling().lock(), index);
+    rise(&readers);
 }
 
 /// Recounts on its readers what `host`'s output at `index` counts by its own; under `host`'s scheduling lock, so that of
 /// two threads the later leaves it as the counts say. Gives the readers to settle: all if it is held, else if that changed.
-pub(crate) fn recount_output(host: &NodeRef, sched: &mut SchedulingState, index: u32) -> RecountedReaders {
+pub(crate) fn recount_output(host: &NodeRef, sched: &mut SchedulingState, index: u32) -> Vec<NodeRef> {
     let output: &Arc<dyn AnyOutput> = &host.outputs()[index as usize];
     // A ghost supports and blocks nothing: its disposal took back what it counted.
     if output.visible_state().is_ghost() {
-        return RecountedReaders::default();
+        return Vec::new();
     }
     let held: bool = output.lifetime().anchors.load(Ordering::SeqCst) > 0;
     let supports: bool = held && host.visible_state().is_ghost();
@@ -180,14 +160,14 @@ pub(crate) fn recount_output(host: &NodeRef, sched: &mut SchedulingState, index:
     let blocked: bool = output.lifetime().blocks.swap(blocks, Ordering::SeqCst);
     // A thread that let them go on may still be raising them: the handle that asks does so itself, and waits for none.
     if !held && (supports, blocks) == (supported, blocked) {
-        return RecountedReaders::default();
+        return Vec::new();
     }
     let readers: Vec<NodeRef> = sched.readers_where(|sub_node: SubNode| host.output_of(sub_node) == Some(index));
     for reader in &readers {
         add(&reader.lifetime().support_edges, i64::from(supports) - i64::from(supported));
         add(&reader.lifetime().blocking_parents, i64::from(blocks) - i64::from(blocked));
     }
-    RecountedReaders { readers, lost: !held }
+    readers
 }
 
 /// Marks `node` scoped: support and its run's generation let go of it, and only its own
@@ -196,17 +176,13 @@ fn mark_node_scoped(node: &NodeRef) {
     let _op: Operation = crate::engine::lifetime::op::enter();
     node.lifetime().scoped.store(true, Ordering::SeqCst);
     let creator: Option<NodeRef> = node.lifetime().hold_in(None).and_then(|weak: WeakNodeRef| weak.upgrade());
-    let released: Option<NodeRef> = creator.as_ref().and_then(|creator: &NodeRef| {
+    let _released: Option<NodeRef> = creator.as_ref().and_then(|creator: &NodeRef| {
         let mut sched: SchedulingLockGuard<'_> = creator.scheduling().lock();
         sched.remove_creation(node.identity().id)
     });
-    if released.is_some() {
-        creation_lost(node.lifetime());
-    }
+    creation_lost(node.lifetime());
     crate::engine::lifetime::op::defer_resume(node);
     settle_later(node.clone());
-    drop(released);
-    drop(creator);
 }
 
 /// Takes back the creation edge of a node its creator holds no more, so that no crossing of the creator's counts on it;
@@ -221,9 +197,6 @@ pub(super) fn creation_lost(lifetime: &Lifetime) -> bool {
 
 /// Releases a run's generation: each member settles the creation edge it lost.
 pub(crate) fn release_generation(members: Vec<NodeRef>) {
-    if members.is_empty() {
-        return;
-    }
     let _op: Operation = crate::engine::lifetime::op::enter();
     for member in members {
         let _: Option<WeakNodeRef> = member.lifetime().hold_in(None);

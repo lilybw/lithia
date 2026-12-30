@@ -21,7 +21,7 @@ use crate::engine::lifetime::support::edges::{
 };
 use crate::engine::lifetime::support::flags::{BLOCKS, BY_CREATOR, INFLIGHT, SUPPORTED};
 use crate::engine::lifetime::support::marks::{lift, lift_marks};
-use crate::engine::lifetime::support::rise::{SEEN_INLINE, Seen, add_anchors, out_edges, rise_walk};
+use crate::engine::lifetime::support::rise::{add_anchors, out_edges, rise_walk};
 use crate::expand::hosts::source_host;
 use crate::expand::options::DefaultComparator;
 use crate::expand::outputs::{OutputDecl, OutputIndex, output_decl};
@@ -420,17 +420,6 @@ fn an_anchor_raises_its_node_unless_it_is_in_line_with_all_below_it() {
         assert_eq!(flags_of(n.lifetime()), SUPPORTED, "in line once it has the handle");
     }
     before.restore(n.as_node());
-}
-
-#[test]
-fn a_walk_remembers_every_node_it_visited_however_many() {
-    let mut seen: Seen = Seen::default();
-    let ids: Vec<NodeId> = (0..SEEN_INLINE * 2).map(|_: usize| crate::engine::graph::ids::next_node_id()).collect();
-    for (at, id) in ids.iter().enumerate() {
-        assert!(seen.insert(*id), "{at} is new");
-        assert!(!seen.insert(*id), "{at} again");
-        assert!(ids[..at].iter().all(|before: &NodeId| !seen.insert(*before)), "those before {at} are known");
-    }
 }
 
 #[test]

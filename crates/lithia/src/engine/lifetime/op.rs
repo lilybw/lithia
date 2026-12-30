@@ -133,20 +133,7 @@ enum NextLoopStep {
 
 /// Settles and resumes until nothing is left; references are dropped outside any lock.
 fn run() {
-    let entered: bool = OP
-        .try_with(|op: &RefCell<OperationState>| {
-            let mut op: std::cell::RefMut<'_, OperationState> = op.borrow_mut();
-            if op.running {
-                false
-            } else {
-                op.running = true;
-                true
-            }
-        })
-        .unwrap_or(false);
-    if !entered {
-        return;
-    }
+    let _ = OP.try_with(|op: &RefCell<OperationState>| op.borrow_mut().running = true);
     struct Reset;
     impl Drop for Reset {
         fn drop(&mut self) {

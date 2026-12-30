@@ -20,19 +20,15 @@ pub(super) fn lift(node: &NodeRef) -> bool {
         return false;
     }
     let mut out: Vec<NodeRef> = Vec::new();
-    let settled: bool = {
-        let mut sched: SchedulingLockGuard<'_> = node.scheduling().lock();
-        out_edges(node.as_node(), &mut sched, &mut out);
-        let settled: bool = out
-            .iter()
-            .all(|after: &NodeRef| !crossing_up_pending(after.as_node()) && flags_of(after.lifetime()) & INFLIGHT == 0);
-        if settled {
-            node.lifetime().support_flags.fetch_and(!INFLIGHT, Ordering::SeqCst);
-        }
-        settled
-    };
-    // Dropped once the lock is released.
-    drop(out);
+    // Released before what it reached is dropped.
+    let mut sched: SchedulingLockGuard<'_> = node.scheduling().lock();
+    out_edges(node.as_node(), &mut sched, &mut out);
+    let settled: bool = out
+        .iter()
+        .all(|after: &NodeRef| !crossing_up_pending(after.as_node()) && flags_of(after.lifetime()) & INFLIGHT == 0);
+    if settled {
+        node.lifetime().support_flags.fetch_and(!INFLIGHT, Ordering::SeqCst);
+    }
     settled
 }
 

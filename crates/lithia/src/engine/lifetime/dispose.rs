@@ -20,7 +20,6 @@ use crate::engine::graph::visible_state::{VisibleState, phase};
 use crate::engine::lifetime::last_item::{self, LastItem, LostParents};
 use crate::engine::lifetime::op::{self, Operation};
 use crate::engine::lifetime::support;
-use crate::engine::lifetime::support::edges::RecountedReaders;
 use crate::engine::lifetime::teardown::detach;
 use crate::engine::protocol;
 use crate::engine::protocol::batch;
@@ -57,7 +56,7 @@ pub(crate) fn dispose(host: &NodeRef, output: Option<u32>) {
     };
     let Closed { lost_by, reached, recounted, outputs, kept } = closed;
     for readers in recounted {
-        readers.settle();
+        support::rise::rise(&readers);
     }
     reached.into_iter().for_each(support::counts::settle_later);
     let mut lost: Vec<(NodeRef, Stamp)> = Vec::new();
@@ -117,7 +116,7 @@ struct Closed {
     /// Nodes it wrote, which it supports no more.
     reached: Vec<NodeRef>,
     /// The readers of its living outputs.
-    recounted: Vec<RecountedReaders>,
+    recounted: Vec<Vec<NodeRef>>,
     /// The stamp and the states of its outputs that failed or recovered with it.
     outputs: (Stamp, SubNodesChanged),
     /// What it kept for the parents it lost itself.
