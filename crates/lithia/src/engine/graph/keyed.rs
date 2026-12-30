@@ -13,6 +13,7 @@ use crate::Site;
 use crate::access::sub_nodes::SubNode;
 use crate::api::handle::NodeHandle;
 use crate::engine::graph::ids::NodeId;
+use crate::engine::graph::load::GivenLoad;
 use crate::engine::graph::node::{AnyNode, NodeRef, WeakNodeRef};
 use crate::engine::graph::outputs::AnyValue;
 use crate::engine::graph::parts::Edge;
@@ -186,12 +187,15 @@ pub(crate) enum LastGiven {
     Nothing,
     /// A `Ref` of the value.
     Value(AnyValue),
-    /// A load, by what the expression that gave it is made of: no two loads can be compared.
-    Load(CapturedComparisonInputs),
+    Load(LoadGiven),
 }
 
-/// A load that a maker gives, by the output it is for, none for the node's own value, and what it is made of.
-pub(crate) type LoadGiven = (Option<u32>, CapturedComparisonInputs);
+/// A load that a maker gives, and what the expression that gave it is made of: no two loads can be compared.
+#[derive(Clone)]
+pub(crate) struct LoadGiven {
+    pub(crate) made_of: CapturedComparisonInputs,
+    pub(crate) load: Arc<GivenLoad>,
+}
 
 /// What a keyed source node's maker gave its own value last, then each output; empty for a node its body alone writes.
 #[derive(Default)]
@@ -207,10 +211,10 @@ impl LastGivenValues {
         }
     }
 
-    /// What the load `output`, or the own value, was given is made of, unless that was a value; shared alike.
-    pub(crate) fn load(&self, output: Option<u32>) -> Option<CapturedComparisonInputs> {
+    /// The load `output`, or the own value, was given, unless that was a value; shared alike.
+    pub(crate) fn load(&self, output: Option<u32>) -> Option<LoadGiven> {
         match self.0.get(LastGivenValues::place_of(output))? {
-            LastGiven::Load(made_of) => Some(made_of.clone()),
+            LastGiven::Load(given) => Some(given.clone()),
             LastGiven::Nothing | LastGiven::Value(_) => None,
         }
     }

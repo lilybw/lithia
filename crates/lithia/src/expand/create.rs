@@ -229,8 +229,8 @@ fn note_first_given<K: NodeValue>(node: &TypedNodeRef<K>, pending: bool, loads: 
         let index: u32 = index;
         last_given.note(Some(index), cell.first_given());
     }
-    for (output, made_of) in loads {
-        last_given.note(output, LastGiven::Load(made_of));
+    for given in loads {
+        last_given.note(given.load.output, LastGiven::Load(given));
     }
 }
 

@@ -21,7 +21,7 @@ use crate::access::sub_nodes::{SubNode, SubNodeSet};
 use crate::api::options::Equals;
 use crate::engine::diag::Diagnostics;
 use crate::engine::exec::fast_path::BackToBackRuns;
-use crate::engine::graph::async_block::{AsyncBlock, BlockAndComparator};
+use crate::engine::graph::async_block::{AsyncBlock, BlockAndComparator, BlockHeldInPlace};
 use crate::engine::graph::chain::Chain;
 use crate::engine::graph::identity::Identity;
 use crate::engine::graph::ids::{NodeId, RunId, Stamp};
@@ -243,9 +243,14 @@ pub(crate) trait AnyNode: only_the_record::IsTheNodeRecord + Send + Sync + Any {
     fn has_unstarted_block(&self) -> bool;
     /// `AsyncBlock::leave_alone` of an async source's block; false for any other node.
     fn refused_block_leaves_alone(&self, refused: RunId, window: &Arc<PropagationWindow>) -> bool;
-    /// Calls `act` if `run` is its current run, whose items land, or, with none given, if what `written` names, an output
-    /// or the node, was not disposed; an async source's block is held in place meanwhile (spec §7.3 item 4, §8, §10.5).
-    fn while_run_is_current(&self, run: Option<&RunControl>, written: Option<u32>, act: &mut dyn FnMut());
+    /// Calls `act` with an async source's block, held in place meanwhile, if `run` is its current run, or, with none given,
+    /// if what `written` names, an output or the node, was not disposed (spec §7.3 item 4, §8, §10.5).
+    fn while_run_is_current(
+        &self,
+        run: Option<&RunControl>,
+        written: Option<u32>,
+        act: &mut dyn FnMut(Option<&mut dyn BlockHeldInPlace>),
+    );
     /// Its body, as `Any`: a `BodyAndValue<K>` or an `AsyncBlock<K>` for a node with a body, which a reclaim reaches.
     fn body_as_any(&self) -> &(dyn Any + Send + Sync);
     /// A copy of its current comparator, for a value that arrives once the body has run.
@@ -494,12 +499,19 @@ impl<Chroma: ChromaPart, Inputs: InputsPart, Outputs: OutputsPart, Body: BodyPar
         })
     }
 
-    fn while_run_is_current(&self, run: Option<&RunControl>, written: Option<u32>, act: &mut dyn FnMut()) {
-        let _in_place: Option<MutexGuard<'_, BlockAndComparator<Body::Value>>> =
+    fn while_run_is_current(
+        &self,
+        run: Option<&RunControl>,
+        written: Option<u32>,
+        act: &mut dyn FnMut(Option<&mut dyn BlockHeldInPlace>),
+    ) {
+        let mut in_place: Option<MutexGuard<'_, BlockAndComparator<Body::Value>>> =
             self.body.async_block().map(AsyncBlock::lock);
         let node: &dyn AnyNode = self;
         if run.map_or(!node.visible_state_of(written).is_ghost(), |run: &RunControl| node.is_current(run)) {
-            act();
+            act(in_place
+                .as_deref_mut()
+                .map(|block: &mut BlockAndComparator<Body::Value>| -> &mut dyn BlockHeldInPlace { block }));
         }
     }
 

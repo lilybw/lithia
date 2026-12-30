@@ -8,6 +8,7 @@ use std::sync::atomic::Ordering;
 
 use crate::Failure;
 use crate::engine::diag;
+use crate::engine::graph::async_block::BlockHeldInPlace;
 use crate::engine::graph::ids;
 use crate::engine::graph::ids::{NodeId, PropagationWindowId, RunId, Stamp};
 use crate::engine::graph::lineage::{Lineage, LineagesByCreationPlace};
@@ -235,7 +236,7 @@ pub(crate) fn end_by_panic(node: &NodeRef, control: &RunControl, message: &str) 
         let _write: MutexGuard<'_, ()> = node.scheduling().write_lock.lock();
         let guard: SchedulingLockGuard<'_> = node.scheduling().lock();
         if guard.run_slot().is_some_and(|slot: &RunSlot| slot.id == control.id()) {
-            node.while_run_is_current(Some(control), None, &mut || {
+            node.while_run_is_current(Some(control), None, &mut |_: Option<&mut dyn BlockHeldInPlace>| {
                 node.body_failed(Failure::new(message, *node.identity().site));
                 outcome = PollOutcome::Failed;
             });

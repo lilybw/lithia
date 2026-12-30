@@ -8,19 +8,22 @@
 use std::future::Future;
 use std::pin::Pin;
 use std::sync::Arc;
+use std::sync::atomic::Ordering;
 use std::task::Waker;
 
 use smallvec::SmallVec;
 
 use crate::NodeValue;
+use crate::engine::graph::async_block::BlockHeldInPlace;
 use crate::engine::graph::ids::RunId;
 use crate::engine::graph::outputs::AnyValue;
 #[cfg(feature = "test-util")]
 use crate::engine::graph::scope::{HoldsNodesForNow, Scope};
+use crate::engine::lifetime::drops;
 use crate::engine::protocol::batch;
 use crate::engine::protocol::first_poll::HeldWindows;
-use crate::engine::run::load::LoadTask;
-use crate::engine::sync::{Mutex, MutexGuard};
+use crate::engine::run::load::{LoadTask, UnstartedLoad};
+use crate::engine::sync::{AtomicBool, Mutex, MutexGuard};
 
 /// A value a node awaits, once it is there; none where it turns out to be no value, as `()` is for a node that emits.
 pub(crate) type ValueOnceThere = Pin<Box<dyn Future<Output = Option<AnyValue>> + Send>>;
@@ -30,13 +33,38 @@ pub(crate) fn once_there<T: NodeValue>(future: impl Future<Output = T> + Send + 
     Box::pin(async move { Some(Arc::new(future.await) as AnyValue) })
 }
 
+/// What a load that a body gave shares with those its code hands over, itself or through others, and what its keyed node
+/// keeps of it.
+pub(crate) struct GivenLoad {
+    /// The output it is for, by its index; none for the node's own value.
+    pub(crate) output: Option<u32>,
+    /// Whether an emit in that code was refused, so that a block that gives the load again starts it anew; written and read
+    /// while the node's block is held in place (spec §4.7).
+    had_an_emit_refused: AtomicBool,
+}
+
+impl GivenLoad {
+    fn new(output: Option<u32>) -> Arc<GivenLoad> {
+        Arc::new(GivenLoad { output, had_an_emit_refused: AtomicBool::new(false) })
+    }
+
+    /// Notes that an emit in its code was refused, with the block held in place.
+    pub(crate) fn note_a_refused_emit(&self) {
+        self.had_an_emit_refused.store(true, Ordering::Relaxed);
+    }
+
+    /// Whether an emit in its code was refused, with the block held in place.
+    pub(crate) fn had_an_emit_refused(&self) -> bool {
+        self.had_an_emit_refused.load(Ordering::Relaxed)
+    }
+}
+
 /// A load, shared by the node that awaits it and the task that polls it.
 pub(crate) struct Load {
     /// The output it is for, by its index; none for the node's own value.
     pub(crate) output: Option<u32>,
-    /// The output whose load a body gave, whose code handed this one over, itself or through others; where a body gave this
-    /// one, the output it is for.
-    pub(crate) given_through: Option<u32>,
+    /// The load that a body gave whose code handed this one over, or this one itself.
+    pub(crate) given: Arc<GivenLoad>,
     waker: Mutex<Option<Waker>>,
     /// The scope it was made in, and what holds nodes of it from when the load is dropped until its last reference goes,
     /// which its task holds beside its future; `lithia::testing::live_nodes` alone reads it.
@@ -47,18 +75,18 @@ pub(crate) struct Load {
 impl Load {
     /// One for `output` that a body gives, or that `load` brings.
     pub(crate) fn new(output: Option<u32>) -> Arc<Load> {
-        Load::given_through(output, output)
+        Load::given_with(output, GivenLoad::new(output))
     }
 
     /// One for `output` that the code of `by` hands over.
     pub(crate) fn handed_over_by(by: &Load, output: Option<u32>) -> Arc<Load> {
-        Load::given_through(output, by.given_through)
+        Load::given_with(output, by.given.clone())
     }
 
-    fn given_through(output: Option<u32>, given_through: Option<u32>) -> Arc<Load> {
+    fn given_with(output: Option<u32>, given: Arc<GivenLoad>) -> Arc<Load> {
         Arc::new(Load {
             output,
-            given_through,
+            given,
             waker: Mutex::new(None),
             #[cfg(feature = "test-util")]
             stopped: (crate::engine::context::current_scope(), Mutex::new(None)),
@@ -199,7 +227,7 @@ impl AwaitedLoads {
         let owner: LoadOwner = awaited.under_way[at].owner;
         let loads: Vec<AwaitedLoad> = awaited.under_way.drain(at + 1..).collect();
         awaited.under_way.push(AwaitedLoad { load, owner, task: None, first_poll_due: true });
-        Some(DroppedLoads { loads, held: HeldWindows::default() })
+        Some(DroppedLoads { loads, ..DroppedLoads::default() })
     }
 
     /// Where `load` stands among those under way.
@@ -266,9 +294,8 @@ impl AwaitedLoads {
         slot.as_deref().is_some_and(|awaited: &AwaitedLoads| awaited.owner_of_the_latest() != LoadOwner::Outside)
     }
 
-    /// A newer block of the body, whose run is the current one, `run`, gave the outputs `given_again` what it gave them last,
-    /// which makes those loads its own; the latest write that `slot` holds, if a body brought it and it is not among them
-    /// (spec §4.7).
+    /// A newer block, of the current run `run`, gave the outputs `given_again` what it gave them last, so those loads are its
+    /// own; returns the latest write that `slot` holds, if a body brought it and it is not among them (spec §4.7).
     pub(crate) fn block_came(
         slot: &mut AwaitedLoadsSlot,
         run: RunId,
@@ -301,9 +328,9 @@ impl AwaitedLoads {
     /// was given again itself, or its run is the current one, `run`, and that of the load whose code handed it over was.
     fn goes_on(&self, run: RunId, given_again: &[Option<u32>]) -> bool {
         let latest: &AwaitedLoad = self.the_latest();
-        let Load { output, given_through, .. }: &Load = &latest.load;
-        given_again.contains(output) && output == given_through
-            || latest.owner == LoadOwner::Run(run) && given_again.contains(given_through)
+        let Load { output, given, .. }: &Load = &latest.load;
+        given_again.contains(output) && *output == given.output
+            || latest.owner == LoadOwner::Run(run) && given_again.contains(&given.output)
     }
 
     /// Has the latest write, a body's, count as brought by `run` from now on where it `goes_on`, or else as by the block
@@ -366,10 +393,19 @@ impl AwaitedLoads {
 #[derive(Default)]
 pub(crate) struct DroppedLoads {
     loads: Vec<AwaitedLoad>,
+    /// The one of its node's own value that a block was yet to hand over, where a later write took it out of that.
+    unstarted: Option<Box<UnstartedLoad>>,
     held: HeldWindows,
 }
 
 impl DroppedLoads {
+    /// These, and what `block`, held in place, was yet to hand its node's own value, which was written now (spec §3.6).
+    pub(crate) fn with_the_unstarted_of(self, block: Option<&mut dyn BlockHeldInPlace>) -> DroppedLoads {
+        let unstarted: Option<UnstartedLoad> =
+            block.and_then(|block: &mut dyn BlockHeldInPlace| block.take_its_own_load());
+        DroppedLoads { unstarted: unstarted.map(Box::new), ..self }
+    }
+
     /// Those of `slot`, if it held any.
     pub(crate) fn of(slot: Option<Box<AwaitedLoads>>) -> DroppedLoads {
         let mut dropped: DroppedLoads = DroppedLoads::default();
@@ -386,13 +422,17 @@ impl DroppedLoads {
     pub(crate) fn append(&mut self, other: DroppedLoads) {
         // Most steps drop none.
         if !other.is_empty() {
+            debug_assert!(
+                other.unstarted.is_none(),
+                "lithia: a step that took a load out of a block dropped others apart"
+            );
             self.loads.extend(other.loads);
             self.held.append(other.held);
         }
     }
 
     pub(crate) fn is_empty(&self) -> bool {
-        self.loads.is_empty() && self.held.is_empty()
+        self.loads.is_empty() && self.unstarted.is_none() && self.held.is_empty()
     }
 
     /// Takes the windows out, for a step that brings nothing in the loads' place.
@@ -411,6 +451,10 @@ impl DroppedLoads {
     pub(crate) fn wake(self) {
         for AwaitedLoad { load, .. } in self.loads {
             load.wake();
+        }
+        if let Some(unstarted) = self.unstarted {
+            // In the runtime of the emit that took its place.
+            drops::drop_later(unstarted, None);
         }
         batch::record_held_windows(self.held);
     }

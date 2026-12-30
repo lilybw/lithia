@@ -148,9 +148,8 @@ fn detectors_beside(
     }
 }
 
-/// What the load that the block's expression numbered `written` gives is compared by with the one given before: which
-/// expression it is, and `names` as they are where this stands, a handle by the value it holds where it is `evaluated`
-/// (spec §4.7).
+/// What the load that the block's expression numbered `written` gives is compared by: which expression it is, and `names`
+/// as they are where this stands, a handle by the value it holds where it is `evaluated` (spec §4.7).
 pub(super) fn inputs_of(written: u32, names: &[Ident], uses_self: bool, evaluated: &HashSet<String>) -> TokenStream {
     let lithia: TokenStream = crate::krate::lithia();
     let probed: TokenStream = detectors_beside(Some(quote!(#written)), names, uses_self, evaluated);

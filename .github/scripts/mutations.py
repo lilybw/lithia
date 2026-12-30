@@ -1979,25 +1979,6 @@ MUTATIONS: list[Mutation] = [
         "macro", "a_block_awaits_only_where_its_own_code_does",
     ),
     Mutation(
-        "G1", "A load's value landing though a write came while it was polled: asked whether its node still "
-        "awaits it only before its poll (spec §3.6)",
-        "crates/lithia/src/engine/run/emit.rs",
-        "    if !write.lands(node) {\n"
-        "        return None;\n",
-        "    if matches!(write.by, WrittenBy::Run(_)) && !write.lands(node) {\n"
-        "        return None;\n",
-        "loom", "a_write_stands_over_a_load_that_arrives_meanwhile",
-        elsewhere=(
-            (
-                "crates/lithia/src/engine/graph/visible_state.rs",
-                "map(AwaitedLoads::owner_under_way)?;\n"
-                "        let step: LoadStep = AwaitedLoads::gave(&mut awaited, load, gave)?;\n",
-                "map(AwaitedLoads::owner_under_way).unwrap_or(LoadOwner::Outside);\n"
-                "        let step: LoadStep = AwaitedLoads::gave(&mut awaited, load, gave).unwrap_or_default();\n",
-            ),
-        ),
-    ),
-    Mutation(
         "G2", "An emit handing a load over without its node's write lock, so a node disposed meanwhile awaits "
         "it as a ghost (spec §3.6, §10.4)",
         "crates/lithia/src/engine/run/emit.rs",
@@ -2532,28 +2513,12 @@ MUTATIONS: list[Mutation] = [
         "edge", "a_load_starts_again_only_as_what_it_is_made_from_changed",
     ),
     Mutation(
-        "G90", "A load that the maker of a keyed source node gives again taken for another, so each run of the maker starts "
-        "it and what was written since is lost (spec §4.7)",
-        "crates/lithia/src/engine/protocol/reclaim.rs",
-        "    let same: bool = last.same(made_of);\n",
-        "    let same: bool = last.same(made_of) && false;\n",
-        "edge", "a_load_starts_again_only_as_what_it_is_made_from_changed",
-    ),
-    Mutation(
         "G91", "A load given again beside one that starts left to the run that gave it first, so what its code emits to "
         "another output is refused (spec §3.6, §4.7)",
         "crates/lithia/src/engine/graph/async_block.rs",
         "            node.loads_go_on_for(before, run);\n",
         "            let _ = before;\n",
         "edge", "the_code_of_a_load_that_goes_on_still_emits_elsewhere",
-    ),
-    Mutation(
-        "G92", "What the code of another load handed to a keyed source node itself left to the run before, so a block that "
-        "starts a load for an output ends it (spec §3.6, §4.7)",
-        "crates/lithia/src/engine/graph/load.rs",
-        "            || latest.owner == LoadOwner::Run(run) && given_again.contains(given_through)\n",
-        "            || latest.owner == LoadOwner::Run(run) && given_again.contains(given_through) && false\n",
-        "edge", "a_load_that_another_loads_code_gave_the_node_goes_on",
     ),
     Mutation(
         "G93", "A load that a keyed source node's maker ended by giving nothing noted as given still, so it never starts "
@@ -2594,19 +2559,6 @@ MUTATIONS: list[Mutation] = [
         "        node.block_begins();\n",
         "        node.body_begins();\n",
         "edge", "an_awaited_field_made_beside_a_failed_host_node_stays_failed_as_its_block_starts",
-    ),
-    Mutation(
-        "G98", "What the code of an output's load gives the node itself landed as the next run starts, whose wait it ends, "
-        "as it was decided before the scheduling lock was held (spec §3.4, §8)",
-        "crates/lithia/src/engine/run/emit.rs",
-        "                let _no_run_starts: Option<SchedulingLockGuard<'_>> =\n"
-        "                    (self.output.is_none() && node.is_derived()).then(|| node.scheduling().lock());\n"
-        "                return self.lands(node).then(value_is_there);\n",
-        "                let lands: bool = self.lands(node);\n"
-        "                let _no_run_starts: Option<SchedulingLockGuard<'_>> =\n"
-        "                    (self.output.is_none() && node.is_derived()).then(|| node.scheduling().lock());\n"
-        "                return lands.then(value_is_there);\n",
-        "loom", "a_load_that_gives_the_own_value_as_the_next_run_starts_leaves_its_wait",
     ),
     Mutation(
         "G99", "A load given again left to the run that gave it first as the block writes its node, so what its code emits to "

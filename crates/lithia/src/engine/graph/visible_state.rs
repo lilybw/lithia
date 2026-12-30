@@ -263,9 +263,8 @@ impl VisibleState {
         }
     }
 
-    /// A newer block of the body gave the outputs `given_again` what it gave them last: the loads the node awaits count as
-    /// brought by `run`, or as by the block before, whose latest one ends with that where `ends_with_it` says so; the ones
-    /// it drops, if any ended (spec §4.7).
+    /// A newer block gave the outputs `given_again` what it gave them last: those loads count as `run`'s, the others as the
+    /// block's before, the latest ending with it if `ends_with_it`; returns what it drops, if any ended (spec §4.7).
     pub(crate) fn block_came(
         &self,
         run: RunId,
