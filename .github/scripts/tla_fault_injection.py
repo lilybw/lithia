@@ -19,18 +19,8 @@ fetched if missing; TLC runs with one worker.
 An FI test of a spec in `DISABLED` is left out of `--check` and the runs, unless its id is given, and
 `--list` prints it without injecting its fault. A spec there that has no FI test is an error.
 
-A1-A7 are the AsyncBlock table and E1-E103 the table of OutputLoads, LoadProgress, LoadCycle and FirstPolls (no E76, E77
-or E85: the rules they undid are gone).
-
-IDs follow the tables: S1-S22 the 2026-12-01 table of Scheduling (which supersedes the two before
-it; no S9: the yield it undid is gone), S23-S31 the OneEnd and CutOff table, S32-S36 the absorbed-change table, S37-S45 the sub-node
-tables, L1-L9 the three tables of Lifetimes, S46-S59 and L10-L20 the tables of rules for the models
-none of those names (no S56: it duplicated S42), S60-S63 the outputs table, S64-S70 the ParentFilter
-table, S71 the self-reflow table, S72 the seed-hold table, S73 the stamped-apart table, S74-S81 the
-flicker-suppression table, L21-L22 the TrustStarts table, L23-L31 the counted-support table (no L24 or
-L25: the fall's help they undid is gone), L32-L35 the cascade mark's, L36-L38 the run tasks', S82-S86 the
-emitters table, S91-S92 the prevented-runs table (no S90: a parent's
-failure stops no run any more), S93-S100 the waiting-input table and S101-S105 the table of a parent's failure as a state.
+The IDs follow the tables, and a gap in them is a rule that is gone: S for Scheduling, L for Lifetimes, A for AsyncBlock,
+and E for OutputLoads, LoadProgress, LoadCycle and FirstPolls.
 """
 
 from __future__ import annotations
@@ -83,9 +73,7 @@ class DisabledPart:
 
 
 # Empty unless a spec is being changed (docs/VERIFICATION.md, Fault-injection testing).
-DISABLED: list[DisabledPart] = [
-    DisabledPart("Lifetimes.tla", "nodes are culled by their potential to change"),
-]
+DISABLED: list[DisabledPart] = []
 
 
 def lines(*parts: str) -> str:
@@ -276,7 +264,6 @@ FAULT_INJECTION_TESTS: list[SpecFaultInjectionTest] = [
         r"[Mod(@) EXCEPT !.rn = FALSE, !.hd = hold]", r"[Mod(@) EXCEPT !.hd = hold]",
         "MCCutReflow", "NoStuckWait",
     ),
-    # Lifetimes: keyed nodes, holdovers and disposal.
     # The table of 2026-12-01's absorbed-change review (rc.2), on the spec with ChangesSeen.
     SpecFaultInjectionTest(
         "S32", "An uncounted release opens an entry while the child's version is newer than its change (1)",
@@ -356,55 +343,6 @@ FAULT_INJECTION_TESTS: list[SpecFaultInjectionTest] = [
         "S45", "The same", "Scheduling.tla",
         r"THEN LET nw == Newest(q, EffReads(c, q))", r"THEN LET nw == Newest(q, ReadsOf(c, q))",
         "MCSubNodesFlickerSource", "AbsorbedReleased",
-    ),
-    SpecFaultInjectionTest(
-        "L1", "Creation holds no ghost", "Lifetimes.tla",
-        r"IF Supportable(n) /\ n \notin ghost THEN", r"IF Supportable(n) THEN",
-        "MCDisposal", "GhostsReleased",
-    ),
-    SpecFaultInjectionTest(
-        "L2", "A ghost is never an anchor", "Lifetimes.tla",
-        r"AnchorsIn(V) == {n \in V \ ghost : anchors[n] # 0}", r"AnchorsIn(V) == {n \in V : anchors[n] # 0}",
-        "MCDisposal", "NoLeak",
-    ),
-    SpecFaultInjectionTest(
-        "L3", "Teardown sweeps the survivors", "Lifetimes.tla",
-        r"TearDown(t, F \cup G, (UNION {Desc(f) : f \in F \cup G}) \ (ghost \cup G))", r"TearDown(t, F \cup G, {})",
-        "MCDisposal", "NoLeak",
-    ),
-    SpecFaultInjectionTest(
-        "L4", "A run's end sweeps the holdover it releases", "Lifetimes.tla",
-        lines(r"       /\ hover' = [hover EXCEPT ![c] = {}]",
-              r"       /\ queue' = [queue EXCEPT ![t] = @ \cup {m \in rel : NeedsSweep(m, live)}]"),
-        lines(r"       /\ hover' = [hover EXCEPT ![c] = {}]", r"       /\ queue' = queue"),
-        "MCKeyed", "NoLeak",
-    ),
-    # Lifetimes: children linked during a teardown.
-    SpecFaultInjectionTest(
-        "L5", "A teardown disposes of a late child whose parents are all ghosts", "Lifetimes.tla",
-        r"O == {c \in late[t] \cap live : c \notin ghost /\ Parents[c] \subseteq ghost}", r"O == {}",
-        "MCLateChild", "OrphansDisposed",
-    ),
-    # Lifetimes: rises and falls without the sweep lock.
-    SpecFaultInjectionTest(
-        "L6", "A rise without the lock waits for a sweep under way", "Lifetimes.tla",
-        r"IF lock = None /\ letGo = {}", r"IF letGo = {}",
-        "MCFastRise", "LetGoSound",
-    ),
-    SpecFaultInjectionTest(
-        "L7", "A handle added onto a rise not done takes the lock", "Lifetimes.tla",
-        r"CASE anchors[n] # 0 /\ ~(FastRise /\ RisingOf(n)) ->", r"CASE anchors[n] # 0 ->",
-        "MCFastRise", "LetGoSound",
-    ),
-    SpecFaultInjectionTest(
-        "L8", "Only a parent that anchors lets a fall skip its sweep, not one support holds", "Lifetimes.tla",
-        r"p \notin ghost /\ anchors[p] # 0", r"p \notin ghost /\ (anchors[p] # 0 \/ p \in support)",
-        "MCSkip", "NoLeak",
-    ),
-    SpecFaultInjectionTest(
-        "L9", "No fall skips its sweep once a node has been scoped", "Lifetimes.tla",
-        r"PlainlySupported(n) == scoped = {} /\ ", r"PlainlySupported(n) == ",
-        "MCScopedFast", "NoLeak",
     ),
     # Rules for the models no row above names: a rule each
     # model exists to check, or an earlier row's rule on a model its table names beside the coded one.
@@ -745,157 +683,149 @@ FAULT_INJECTION_TESTS: list[SpecFaultInjectionTest] = [
         r"IF s.run.on THEN s.run.fp \/", r"IF s.run.on THEN",
         "MCWaitingFramed", "FlushWaitsForFirstPolls",
     ),
+    # Lifetimes: support counted per node, one more emission for a node at work, and runs.
     SpecFaultInjectionTest(
-        "L10", "A rise walks from its node when support has let go of a node alive", "Lifetimes.tla",
-        r"\E re \in {IF letGo # {} THEN UNION {Rehold(n, A) : n \in R} ELSE {}}", r"\E re \in {{}}",
-        "MCReturn", "SupportHolds",
-    ),
-    SpecFaultInjectionTest(
-        "L11", "A sweep trusts no node support holds inside the region it searches", "Lifetimes.tla",
-        r"sup == FixIn(A \cup ((support \cap V) \ R), Elig, V)", r"sup == FixIn(A \cup (support \cap V), Elig, V)",
-        "MCReturn", "NoLeak",
-    ),
-    SpecFaultInjectionTest(
-        "L12", "A walk continues past the node it starts from", "Lifetimes.tla",
-        r"IN {m \in DownIn({c \in SuccIn(n, V) : c \notin Stop}, Stop, V) \cup ({n} \ Stop) : Supportable(m)}",
-        r"IN {m \in DownIn({n} \ Stop, Stop, V) : Supportable(m)}",
-        "MCScoped", "SupportHolds",
-    ),
-    SpecFaultInjectionTest(
-        "L13", "A new writer holds again what support let go of downstream", "Lifetimes.tla",
-        r"\E re \in {IF letGo # {} /\ n \in SupportedBy(Anchors, {}) THEN Rehold(n, Anchors) ELSE {}}", r"\E re \in {{}}",
-        "MCWriter", "SupportHolds",
-    ),
-    SpecFaultInjectionTest(
-        "L14", "A generation holds its members", "Lifetimes.tla",
-        r"    + Cardinality({c \in live : n \in gen[c]})" + "\n", "",
-        "MCGeneration", "RefsHeld",
-    ),
-    SpecFaultInjectionTest(
-        "L15", "A rise walks from its node when support has let go of a node alive (L10)", "Lifetimes.tla",
-        r"\E re \in {IF letGo # {} THEN UNION {Rehold(n, A) : n \in R} ELSE {}}", r"\E re \in {{}}",
-        "MCReturnFast", "SupportHolds",
-    ),
-    SpecFaultInjectionTest(
-        "L16", "A new writer holds again what support let go of downstream (L13)", "Lifetimes.tla",
-        r"\E re \in {IF letGo # {} /\ n \in SupportedBy(Anchors, {}) THEN Rehold(n, Anchors) ELSE {}}", r"\E re \in {{}}",
-        "MCWriterFast", "SupportHolds",
-    ),
-    SpecFaultInjectionTest(
-        "L17", "A generation holds its members (L14)", "Lifetimes.tla",
-        r"    + Cardinality({c \in live : n \in gen[c]})" + "\n", "",
-        "MCGenerationFast", "RefsHeld",
-    ),
-    SpecFaultInjectionTest(
-        "L18", "A run's end sweeps the holdover it releases (L4)", "Lifetimes.tla",
-        lines(r"       /\ hover' = [hover EXCEPT ![c] = {}]",
-              r"       /\ queue' = [queue EXCEPT ![t] = @ \cup {m \in rel : NeedsSweep(m, live)}]"),
-        lines(r"       /\ hover' = [hover EXCEPT ![c] = {}]", r"       /\ queue' = queue"),
-        "MCKeyedFast", "NoLeak",
-    ),
-    SpecFaultInjectionTest(
-        "L19", "Creation holds no ghost (L1)", "Lifetimes.tla",
-        r"IF Supportable(n) /\ n \notin ghost THEN", r"IF Supportable(n) THEN",
-        "MCDisposalFast", "GhostsReleased",
-    ),
-    SpecFaultInjectionTest(
-        "L20", "A teardown disposes of a late child whose parents are all ghosts (L5)", "Lifetimes.tla",
-        r"O == {c \in late[t] \cap live : c \notin ghost /\ Parents[c] \subseteq ghost}", r"O == {}",
-        "MCLateChildFast", "OrphansDisposed",
-    ),
-    # Lifetimes: the TrustStarts table (research/rc3-optimizations/creation-sweeps).
-    SpecFaultInjectionTest(
-        "L21", "A starting point's check trusts what support holds, but not itself", "Lifetimes.tla",
-        r"s \in FixIn(A \cup ((support \cap V) \ {s}), Elig, V)", r"s \in FixIn(A \cup (support \cap V), Elig, V)",
-        "MCReturnTrust", "NoLeak",
-    ),
-    SpecFaultInjectionTest(
-        "L22", "A starting point's check trusts nothing while a writer is registered", "Lifetimes.tla",
-        r"still == IF TrustStarts /\ reg = {}", r"still == IF TrustStarts",
-        "MCTrustWriter", "NoLeak",
-    ),
-    # Lifetimes: counted support (Counted) with helping.
-    SpecFaultInjectionTest(
-        "L23", "A crossing makes its +-1s before it releases its node's lock (H1)", "Lifetimes.tla",
-        r"Gathered(t, S, d, sp, xr) == ApplyK(t, Delta(S, d), sp, xr) /\ UNCHANGED todo",
-        r"Gathered(t, S, d, sp, xr) == /\ todo' = [todo EXCEPT ![t] = Push(@, S, d > 0)]"
-        "\n" r"                              /\ xing' = [xing EXCEPT ![t] = @ \ xr] /\ UNCHANGED <<cnt, fl, cand>>",
-        "MCFastRiseCounted", "LetGoSound",
-    ),
-    SpecFaultInjectionTest(
-        "L26", "A rise finishes the lagging cascades below it before its handle is the caller's",
-        "Lifetimes.tla",
-        r"Below(S) == BelowF(S, S)", r"Below(S) == {}",
-        "MCReturnCounted", "LetGoSound",
-    ),
-    SpecFaultInjectionTest(
-        "L27", "A trial reads the counts again before letting go", "Lifetimes.tla",
-        r"\E D \in {{n \in W : cnt[n] # tr[t].rd[n]}} :", r"\E D \in {{}} :",
-        "MCTrialRise", "-",
-        caught=False, reason="redundant: the first read follows the claim, so an increment after it finds the mark and leaves a flag, which stops the let-go",
-    ),
-    SpecFaultInjectionTest(
-        "L28", "A decrement that leaves a looped node above zero makes it a candidate", "Lifetimes.tla",
-        r"IsCand(n, an, sp) == n \in Looped /\ an[n] = 0 /\ ~\E p \in InE(n) : p \in sp /\ p \notin Looped",
-        r"IsCand(n, an, sp) == FALSE",
-        "MCTrialRise", "NoLeak",
-    ),
-    SpecFaultInjectionTest(
-        "L29", "A writer's registration spreads the marks", "Lifetimes.tla",
-        lines(r"       /\ wb' = wb \cup AncF[n]",
-              r"       /\ wa' = wa \cup ((UNION {DescF[x] : x \in Targets[n]}) \cap made)"),
-        lines(r"       /\ wb' = wb \cup {n}", r"       /\ wa' = wa \cup Targets[n]"),
-        "MCTrialWriter", "NoLeak",
+        "L4", "A keyed node a maker's run releases gives back the maker's edge", "Lifetimes.tla",
+        lines(r"       /\ IF c \in supd THEN ChangeCounts(t, Delta(rel, -1), {}, {})",
+              r"          ELSE xing' = [xing EXCEPT ![t] = @ \cup SettleLeft(rel)] /\ UNCHANGED cnt"),
+        r"       /\ xing' = [xing EXCEPT ![t] = @ \cup SettleLeft(rel)] /\ UNCHANGED cnt",
+        "MCKeyed", "CountsMatch",
     ),
     SpecFaultInjectionTest(
         "L30", "A crossing reads the count under the node's lock", "Lifetimes.tla",
-        lines(r"SyncUp(n, d) == Want(n) /\ n \notin supd", r"SyncDown(n, d) == ~Want(n) /\ n \in supd"),
-        lines(r"SyncUp(n, d) == d = 1 /\ n \notin supd", r"SyncDown(n, d) == d = -1 /\ n \in supd"),
-        "MCFastRiseCounted", "LetGoSound",
+        lines(r"         [] SyncDown(n) ->", r"              /\ supd' = supd \ {n}"),
+        lines(r"         [] x[2] = -1 /\ n \in supd ->", r"              /\ supd' = supd \ {n}"),
+        "MCFastRise", "HeldIsSupported",
     ),
-    SpecFaultInjectionTest(
-        "L31", "A trial cut short by a flag makes its candidates candidates again", "Lifetimes.tla",
-        r"    /\ cand' = [cand EXCEPT ![t] = @ \cup tr[t].roots]", r"    /\ cand' = cand",
-        "MCTrialWriter", "NoLeak",
-    ),
-    # Lifetimes: the mark of a cascade in flight, which bounds a rise's walk.
     SpecFaultInjectionTest(
         "L32", "A rise walks below a node marked with a cascade in flight", "Lifetimes.tla",
-        r"Below(S) == BelowF(S, S)", r"Below(S) == S",
-        "MCReturnCounted", "LetGoSound",
-    ),
-    SpecFaultInjectionTest(
-        "L33", "A mark stays while a node below it is marked", "Lifetimes.tla",
-        r"Settled(m) == m \notin live \/ \A c \in OutE(m) : ~Lagging(c) /\ c \notin inflt",
-        r"Settled(m) == m \notin live \/ \A c \in OutE(m) : ~Lagging(c)",
-        "MCReturnCounted", "-",
-        caught=False, reason="conservative: needs two cascades in flight on other threads below a third rise, past these models' size",
+        r"Below(S) == BelowF(S, S)",
+        r"Below(S) == S",
+        "MCReturn", "HeldIsSupported",
     ),
     SpecFaultInjectionTest(
         "L34", "A mark stays while a node below it lags", "Lifetimes.tla",
         r"Settled(m) == m \notin live \/ \A c \in OutE(m) : ~Lagging(c) /\ c \notin inflt",
         r"Settled(m) == m \notin live \/ \A c \in OutE(m) : c \notin inflt",
-        "MCReturnCounted", "LetGoSound",
+        "MCReturn", "BehindIsShown",
     ),
     SpecFaultInjectionTest(
         "L35", "A crossing up that leaves a node behind marks its node", "Lifetimes.tla",
-        r"              /\ inflt' = MarkIf(n, OutE(n))", r"              /\ inflt' = inflt",
-        "MCReturnCounted", "LetGoSound",
+        lines(r"              /\ inflt' = MarkIf(n, OutE(n))", r"         [] SyncDown(n) ->"),
+        lines(r"              /\ inflt' = inflt", r"         [] SyncDown(n) ->"),
+        "MCReturn", "BehindIsShown",
     ),
     SpecFaultInjectionTest(
-        "L36", "A node support let go of, with nothing left that can reach it, starts no run", "Lifetimes.tla",
-        r"IF LetGoOf(n, support) THEN owing \cup {n} ELSE owing \ {n}", r"owing \ {n}",
-        "MCRunTask", "LetGoStartsNoRun",
+        "L39", "A rise stops at no node marked with a cascade in flight", "Lifetimes.tla",
+        r"n \in supd /\ n \notin inflt /\ n \notin oneMore",
+        r"n \in supd /\ n \notin oneMore",
+        "MCCloneOntoARise", "HeldIsSupported",
     ),
     SpecFaultInjectionTest(
-        "L37", "Settling a node that something reaches again takes the run it owes", "Lifetimes.tla",
-        r"IF n \in owing /\ ~LetGoOf(n, sp) THEN", r"IF FALSE THEN",
-        "MCRunTask", "OwedRunComes",
+        "L40", "A rise stops at no node on its last emission", "Lifetimes.tla",
+        r"n \in supd /\ n \notin inflt /\ n \notin oneMore",
+        r"n \in supd /\ n \notin inflt",
+        "MCLastChain", "HeldIsSupported",
     ),
     SpecFaultInjectionTest(
-        "L38", "A scoped node with an outside handle declines no run", "Lifetimes.tla",
-        r"/\ anchors[n] = 0 /\ heldBy[n] = None /\ n \notin sp", r"/\ heldBy[n] = None /\ n \notin sp",
-        "MCRunTask", "DeclineSound",
+        "L41", "A fall reads the count that decides only once its node shows itself let go of", "Lifetimes.tla",
+        r"    /\ supd' = supd \ {x[1]}", r"    /\ supd' = supd",
+        "MCRaisedInItsFall", "SupportHolds",
+        more=((r"       /\ IF Keep(n)", r"       /\ IF FALSE"),
+              (lines(r"{x}, BlockBelow(n, supd))", r"               /\ UNCHANGED supd"),
+               lines(r"{x}, BlockBelow(n, supd \ {n}))", r"               /\ supd' = supd \ {n}"))),
+    ),
+    SpecFaultInjectionTest(
+        "L42", "A maker's edge counts only while the maker is supported", "Lifetimes.tla",
+        r"IF held /\ c \in supd THEN",
+        r"IF held THEN",
+        "MCGeneration", "CountsMatch",
+    ),
+    SpecFaultInjectionTest(
+        "L43", "Nothing supports a disposed node again", "Lifetimes.tla",
+        r"Want(n) == /\ n \notin ghost",
+        r"Want(n) == /\ TRUE",
+        "MCDisposal", "GhostsReleased",
+    ),
+    SpecFaultInjectionTest(
+        "L44", "What a maker that is gone leaves behind is settled", "Lifetimes.tla",
+        r"SettleLeft(S) == {<<m, 0>> : m \in S}",
+        r"SettleLeft(S) == {}",
+        "MCLastMaker", "LeftBehindIsOrdinary",
+    ),
+    SpecFaultInjectionTest(
+        "L45", "A node at work is kept for its last emission", "Lifetimes.tla",
+        r"Keep(n) == Want(n) \/ KeptAtWork(n)",
+        r"Keep(n) == Want(n)",
+        "MCLastChain", "WorkIsNotCutShort",
+    ),
+    SpecFaultInjectionTest(
+        "L46", "Settling a node that something reaches again lifts its last emission", "Lifetimes.tla",
+        r"                 ELSE oneMore \ {n})",
+        r"                 ELSE oneMore)",
+        "MCLastChain", "Progress",
+    ),
+    SpecFaultInjectionTest(
+        "L47", "The emission of an overtaken run is not the last", "Lifetimes.tla",
+        lines(r"    /\ overtaken' = overtaken \ {n}", r"    /\ UNCHANGED <<atwork, oneMore, emitted, unheard, closed, struck, replaced, blocking, rvars>>"),
+        lines(r"    /\ overtaken' = overtaken \ {n}",
+              r"    /\ emitted' = IF n \in oneMore THEN [emitted EXCEPT ![n] = 1] ELSE emitted",
+              r"    /\ UNCHANGED <<atwork, oneMore, unheard, closed, struck, replaced, blocking, rvars>>"),
+        "MCLastChain", "LastChangeSeen",
+    ),
+    SpecFaultInjectionTest(
+        "L48", "The run of a held node that nothing can change any more is its last", "Lifetimes.tla",
+        r"NewlyConstant == {c \in (atwork' \cap supd') ",
+        r"NewlyConstant == {c \in {} ",
+        "MCLastHeldConstant", "DueOnceNothingChangesIt",
+    ),
+    SpecFaultInjectionTest(
+        "L49", "A node is a constant only once its parents' last values have come", "Lifetimes.tla",
+        r"(C[p] /\ p \notin atwork /\ \A a \in arriving : a[1] # p)",
+        r"C[p]",
+        "MCLastHeldConstant", "LastChangeSeen",
+    ),
+    SpecFaultInjectionTest(
+        "L50", "A run that hangs is ended by the limit", "Lifetimes.tla",
+        r"    /\ n \in oneMore \cap atwork \cap Body /\ emitted[n] = 0",
+        r"    /\ FALSE /\ n \in oneMore \cap atwork \cap Body /\ emitted[n] = 0",
+        "MCLastForeverBelow", "UnreachedIsCulled",
+    ),
+    SpecFaultInjectionTest(
+        "L51", "A scoped node's readers are settled as it blocks them", "Lifetimes.tla",
+        r"BlockBelow(n, sp) == IF Blocks(n, sp) # (n \in blocking)",
+        r"BlockBelow(n, sp) == IF FALSE",
+        "MCLastPriceRates", "GoneInTheEnd",
+    ),
+    SpecFaultInjectionTest(
+        "L52", "A scoped node's run stops as its last handle goes", "Lifetimes.tla",
+        r"AskedToGo == replaced \cup (scoped \cap Body)",
+        r"AskedToGo == replaced",
+        "MCLastScoped", "ScopedRunIsCancelled",
+    ),
+    SpecFaultInjectionTest(
+        "L53", "Support lets go of a replaced node, though a rise came first", "Lifetimes.tla",
+        r"ELSE IF n \in replaced THEN support \ {n} ELSE support",
+        r"ELSE support",
+        "MCLastKeyedMade", "ReplacedIsLetGo",
+    ),
+    SpecFaultInjectionTest(
+        "L54", "A replaced node that nothing holds starts no run", "Lifetimes.tla",
+        r"DeclinesRun(n) == n \in ghost \cup Cancelled \/ (n \in replaced /\ LetGoOf(n, support))",
+        r"DeclinesRun(n) == n \in ghost \cup Cancelled",
+        "MCLastRunMaker", "CancelledStartsNoRun",
+    ),
+    SpecFaultInjectionTest(
+        "L55", "A replaced node that a reader holds starts its run", "Lifetimes.tla",
+        r"DeclinesRun(n) == n \in ghost \cup Cancelled \/ (n \in replaced /\ LetGoOf(n, support))",
+        r"DeclinesRun(n) == n \in ghost \cup Cancelled \cup replaced",
+        "MCLastRunReplaced", "DeclineOnlyWhereAsked",
+    ),
+    SpecFaultInjectionTest(
+        "L56", "What was written to a source comes before its disposal", "Lifetimes.tla",
+        r"    /\ ~Delivering(n) /\ (n \in unheard => n \in Body)",
+        r"    /\ TRUE",
+        "MCLastDisposed", "LastChangeSeen",
     ),
     # AsyncBlock: what replaces, starts and stops one block (spec 7.3 items 4 and 5, 7.4, 8).
     SpecFaultInjectionTest(
