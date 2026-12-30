@@ -616,7 +616,8 @@ macro_rules! observed_failures {
             lithia::flush().await;
             seen.note("y awaited, whole failed, y", condition(&whole.y).replace(char::is_numeric, "_"));
             of_y_gate.notify_one();
-            lithia_test::until(|| *whole.y.get() == 7).await;
+            // Its value may be read a moment before its state tells of it.
+            lithia_test::until(|| *whole.y.get() == 7 && *whole.y.state().get() != State::Pending).await;
             lithia::flush().await;
             seen.note("y landed, whole failed, y", condition(&whole.y).replace(char::is_numeric, "_"));
             whole.node.set(());
