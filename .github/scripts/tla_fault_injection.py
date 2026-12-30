@@ -730,7 +730,7 @@ FAULT_INJECTION_TESTS: list[SpecFaultInjectionTest] = [
     SpecFaultInjectionTest(
         "L41", "A fall reads the count that decides only once its node shows itself let go of", "Lifetimes.tla",
         r"    /\ supd' = supd \ {x[1]}", r"    /\ supd' = supd",
-        "MCRaisedInItsFall", "SupportHolds",
+        "MCRaisedInItsFall", "BehindIsShown",
         more=((r"       /\ IF Keep(n)", r"       /\ IF FALSE"),
               (lines(r"{x}, BlockBelow(n, supd))", r"               /\ UNCHANGED supd"),
                lines(r"{x}, BlockBelow(n, supd \ {n}))", r"               /\ supd' = supd \ {n}"))),
@@ -826,6 +826,12 @@ FAULT_INJECTION_TESTS: list[SpecFaultInjectionTest] = [
         r"    /\ ~Delivering(n) /\ (n \in unheard => n \in Body)",
         r"    /\ TRUE",
         "MCLastDisposed", "LastChangeSeen",
+    ),
+    SpecFaultInjectionTest(
+        "L57", "The first handle on a node settles it, in line or not", "Lifetimes.tla",
+        r"       /\ rs' = [rs EXCEPT ![t] = first]", r"       /\ rs' = rs",
+        "MCOwedRun", "OwedRunComes",
+        more=((r"![t] = @ \cup {<<n, 1>> : n \in first}]", r"![t] = @]"),),
     ),
     # AsyncBlock: what replaces, starts and stops one block (spec 7.3 items 4 and 5, 7.4, 8).
     SpecFaultInjectionTest(

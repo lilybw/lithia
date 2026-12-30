@@ -955,8 +955,9 @@ step below is one lock section or one atomic operation of the engine.
 - Support: each node counts its anchor and its supported parents, maker and writers. A crossing, under the node's lock,
   brings its state in line with its count and adds or takes one below. A node whose crossing leaves another behind it
   is marked, with a cascade in flight, until nothing below it lags. A rise returns its handle only once what it reaches
-  is supported: it adds its anchor, then looks at the node once, and if that is supported, unmarked and not on its last
-  emission it is done; else it settles the node and walks on below it, as far as nodes are marked or were not in line.
+  is supported. It adds its anchor. The first on a node always settles it; any other looks at the node once, and if that
+  is supported, unmarked and not on its last emission it is done, else it settles the node too. One that settled walks
+  on below, as far as nodes are marked or were not in line.
   A fall settles the node it left, and what it lets go of is freed in a step of its own. `InSteps` splits a fall in
   two, its lock held between.
 - `dispose`: one node, in one hold of its lock, once its last value has reached every child. It gives back each edge it
@@ -966,6 +967,8 @@ step below is one lock section or one atomic operation of the engine.
   ends. A node at work that loses its support stays until that emission or its run's end, or until its limit (10
   seconds) strikes. So does a node that nothing can change any more. `Runs` adds the task between a due run and its
   start, which declines the run of a node that was asked to go.
+- The engine has no last emission yet: for that, `AtWork` is ahead of it, in `MCLast*` and `MCWorkWriter`. Until then a
+  node of `Runs` alone declines a run while nothing reaches it, and owes it until something does (`MCOwedRun`).
 
 Values and the order of runs are `Scheduling.tla`'s.
 
@@ -978,6 +981,7 @@ Values and the order of runs are `Scheduling.tla`'s.
 | `LetGoSound`, `LastRefSound` | Support lets go of no node an anchor reaches, and none such is freed, but a scoped or disposed one. |
 | `HeldIsSupported` | What a handle in someone's hands reaches is supported, and on its last emission only if nothing can change it. |
 | `SupportHolds`, `SupportExact`, `NoLeak` | At rest support holds what an anchor reaches, and nothing else that is on no cycle and below none. |
+| `OwedRunComes` | At rest a node owes a run only while nothing reaches it. |
 | `BehindIsShown`, `MarksLift` | A supported node with one behind its count below it is marked; no mark stays for good. |
 | `GhostsReleased`, `DisposalRerunsNobody` | A disposed node holds nothing and is supported by nothing again; disposing of one puts nobody to work. |
 | `Progress`, `Acyclic` | lithia comes to rest ([Termination without fairness](#termination-without-fairness)). |
@@ -1011,6 +1015,7 @@ Their states and depths are in [`counts.tsv`](models/counts.tsv).
 | `MCRaisedInItsFall` | A chain of three, each fall in steps: one node is raised while it falls, and another thread's rise finds it as it was. |
 | `MCCloneOntoARise` | A scoped node loses its last handle, and two threads clone it while its two readers fall. |
 | `MCTakenAgain` | The same graph: before the drop is settled, another thread clones the node, drops that and clones it again. |
+| `MCOwedRun` | A held source, and a node on it that a maker's rerun replaced: a run of that comes due, and a state reader takes the first handle on it. |
 | `MCLastRun` | A source and an effect on it, scoped or not, whose last handles drop while the effect's run is due, taken up, started, declined or overtaken. |
 | `MCLastChain`, `MCLastChainLonger` | A chain of three held at both ends, whose handles drop and are cloned while any of it is at work; with steps for a last emission, a new handle, a change and the drop. |
 | `MCLastDiamond`, `MCLastTriangle` | A node on two paths from one source: one side's last value comes while the other still runs; the last node writes the source it brought back. |
@@ -1038,7 +1043,11 @@ What the models showed a rule of the engine needs:
   lock, if one below it now lags, and a rise walks on below a marked node. Three nodes behind their count need no mark:
   one still being made, one on its last emission, and one below a scoped node that a rise is bringing back.
 - The look. After adding its anchor, a rise may stop only at a node that is supported, has no mark and is not on its
-  last emission, all three read at once. That holds from a count of zero as from any other.
+  last emission, all three read at once. The first handle settles its node even so: a node that its maker's rerun
+  replaced and a held source still supports is in line, though nothing reaches it, and may owe a run.
+- What keeps a node until it rests, as a parent is disposed of, needs no look: something supports the node as it is
+  counted, and a fall that began before reads it together with the count that decides (L41). A model of a disposal
+  beside a maker's rerun bore this out; it is not kept, as the last emission takes the place of that count.
 - A fall shows its node unsupported, then reads the count that decides: an anchor added in between is either read there,
   or finds the node down and raises it.
 - A maker's edge may be taken back after its lock was released, if the edge itself says whether it was counted: that is
@@ -1071,7 +1080,7 @@ Undoing each rule (`tla_fault_injection.py`):
 | A crossing up that leaves a node behind marks its node (L35) | `MCReturn` | `BehindIsShown` |
 | A rise stops at no node marked with a cascade in flight (L39) | `MCCloneOntoARise` | `HeldIsSupported` |
 | A rise stops at no node on its last emission (L40) | `MCLastChain` | `HeldIsSupported` |
-| A fall reads the count that decides only once its node shows itself let go of (L41) | `MCRaisedInItsFall` | `SupportHolds` |
+| A fall reads the count that decides only once its node shows itself let go of (L41) | `MCRaisedInItsFall` | `BehindIsShown` |
 | A maker's edge counts only while the maker is supported (L42) | `MCGeneration` | `CountsMatch` |
 | Nothing supports a disposed node again (L43) | `MCDisposal` | `GhostsReleased` |
 | What a maker that is gone leaves behind is settled (L44) | `MCLastMaker` | `LeftBehindIsOrdinary` |
@@ -1087,8 +1096,9 @@ Undoing each rule (`tla_fault_injection.py`):
 | A replaced node that nothing holds starts no run (L54) | `MCLastRunMaker` | `CancelledStartsNoRun` |
 | A replaced node that a reader holds starts its run (L55) | `MCLastRunReplaced` | `DeclineOnlyWhereAsked` |
 | What was written to a source comes before its disposal (L56) | `MCLastDisposed` | `LastChangeSeen` |
+| The first handle on a node settles it, in line or not (L57) | `MCOwedRun` | `OwedRunComes` |
 
-Not modelled: a node both scoped and disposed of; scoped nodes that make others or have a key; a load that hangs until
+Not modelled: what keeps a node until it rests; a node both scoped and disposed of; scoped nodes that make others or have a key; a load that hangs until
 the limit; the source that an async block holds until it ends; the handles outputs count for themselves, which a loom
 model checks. Bodies emit a bounded number of times but in `MCLastForeverBelow`. A rise adds to a node's children and
 marks the node in one step, since that node's lock covers both.
