@@ -149,24 +149,26 @@ pub(super) fn needs_trial(node: &NodeRef) -> bool {
     if flags & (SUPPORTED | LOOPED) != SUPPORTED | LOOPED || is_anchor(node.as_node()) {
         return false;
     }
-    let outside = |other: &NodeRef| -> bool { flags_of(other.lifetime()) & (SUPPORTED | LOOPED) != SUPPORTED | LOOPED };
-    let supported = |other: &NodeRef| -> bool { flags_of(other.lifetime()) & SUPPORTED != 0 };
+    let supports_from_outside = |other: &NodeRef| -> bool {
+        let flags: u32 = flags_of(other.lifetime());
+        flags & SUPPORTED != 0 && flags & LOOPED != LOOPED
+    };
     if node.lock_parents().is_some_and(|parents: MutexGuard<'_, Option<Parents>>| {
         parents.as_ref().is_some_and(|parents: &Parents| {
-            parents.iter().any(|p: &NodeRef| supported(p) && outside(p) && node.depends_on_a_live_part_of(p))
+            parents.iter().any(|p: &NodeRef| supports_from_outside(p) && node.depends_on_a_live_part_of(p))
         })
     }) {
         return false;
     }
     if flags & BY_CREATOR != 0
         && let Some(creator) = node.lifetime().holder()
-        && outside(&creator)
+        && supports_from_outside(&creator)
     {
         return false;
     }
     let mut writers: Vec<NodeRef> = Vec::new();
     node.lifetime().live_writers_into(&mut writers);
-    !writers.iter().any(|w: &NodeRef| supported(w) && outside(w))
+    !writers.iter().any(supports_from_outside)
 }
 
 /// One trial from `roots`: claims the supported looped nodes they reach, subtracts the edges between

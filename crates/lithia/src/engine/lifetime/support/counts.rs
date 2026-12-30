@@ -138,7 +138,7 @@ pub(crate) fn settle_later(node: NodeRef, fell: bool) {
 
 /// Brings `node`'s flags in line with its counts, appending the nodes whose counts that changed;
 /// true if a fall left it supported on a possible loop with nothing outside every loop counting it.
-pub(crate) fn settle_one(node: &NodeRef, fell: bool, reached: &mut Vec<(NodeRef, bool)>) -> bool {
+pub(crate) fn settle_one(node: &NodeRef, mut fell: bool, reached: &mut Vec<(NodeRef, bool)>) -> bool {
     let mut change: SelfReferenceChange = SelfReferenceChange::default();
     let (claimed, owed): (bool, Option<Stamp>) = {
         let mut sched: SchedulingLockGuard<'_> = node.scheduling().lock();
@@ -152,6 +152,8 @@ pub(crate) fn settle_one(node: &NodeRef, fell: bool, reached: &mut Vec<(NodeRef,
                 if !apply(node, &mut sched, live, blocks, reached) {
                     break;
                 }
+                // A fall taken back counts as one: what stopped it may be gone by now.
+                fell |= !live;
             }
             match_self_reference(node, &mut change);
         }

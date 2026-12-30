@@ -464,7 +464,7 @@ fn a_candidate_needs_a_trial_only_while_the_loops_alone_count_it() {
     for (own, creator_flags, needs) in [
         (SUPPORTED | LOOPED | BY_CREATOR, SUPPORTED, false),
         (SUPPORTED | LOOPED | BY_CREATOR, SUPPORTED | LOOPED, true),
-        (SUPPORTED | LOOPED | BY_CREATOR, 0, false),
+        (SUPPORTED | LOOPED | BY_CREATOR, 0, true),
         (SUPPORTED | LOOPED, SUPPORTED, true),
     ] {
         reset(n.as_node(), own);
