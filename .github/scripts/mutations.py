@@ -786,17 +786,6 @@ MUTATIONS: list[Mutation] = [
         "loom", "a_block_failing_while_written_ends_stabilized_as_it_holds",
     ),
     Mutation(
-        "W25", "An async source's run entering `Pending` once it has let go of its block, so after the success "
-        "of the write that stops it, and its end stabilizes `Ready` for no child",
-        "crates/lithia/src/engine/graph/async_block.rs",
-        "        node.block_begins();\n"
-        "        if let StartedCode::Block(",
-        "        drop(held);\n"
-        "        node.block_begins();\n"
-        "        if let StartedCode::Block(",
-        "loom", "a_block_failing_while_written_ends_stabilized_as_it_holds",
-    ),
-    Mutation(
         "W26", "Input that waits for a run which has released holding its propagation window open, so `flush` waits for what "
         "the body awaits (spec §7.2, §11.3)",
         "crates/lithia/src/engine/protocol/propagate.rs",
@@ -2021,17 +2010,6 @@ MUTATIONS: list[Mutation] = [
         "edge", "a_disposed_node_drops_the_futures_it_awaits",
     ),
     Mutation(
-        "G6", "The own load of a block that ran in the call awaited once its run has let go of the block, so "
-        "after a write that took its place, which leaves its node `Pending` for good (spec §7.3 item 5)",
-        "crates/lithia/src/engine/graph/async_block.rs",
-        "        node.block_begins();\n"
-        "        if let StartedCode::Block(",
-        "        node.block_begins();\n"
-        "        drop(held);\n"
-        "        if let StartedCode::Block(",
-        "loom", "a_write_to_the_own_value_of_a_block_that_ran_stands_as_its_run_starts",
-    ),
-    Mutation(
         "G7", "A body's end dropping the node's own value that the code of a load hands over meanwhile (spec §3.7 rule 5)",
         "crates/lithia/src/engine/graph/visible_state.rs",
         "        let mut awaited: MutexGuard<'_, AwaitedLoadsSlot> = self.awaited.lock();\n"
@@ -2519,14 +2497,6 @@ MUTATIONS: list[Mutation] = [
         "            node.loads_go_on_for(before, run);\n",
         "            let _ = before;\n",
         "edge", "the_code_of_a_load_that_goes_on_still_emits_elsewhere",
-    ),
-    Mutation(
-        "G93", "A load that a keyed source node's maker ended by giving nothing noted as given still, so it never starts "
-        "again (spec §4.7)",
-        "crates/lithia/src/engine/protocol/reclaim.rs",
-        "        if was_given {\n",
-        "        if was_given && false {\n",
-        "edge", "a_load_that_has_ended_starts_again_as_it_is_given_again",
     ),
     Mutation(
         "G94", "What the maker of a keyed source node gave last taken out while it is compared, so a comparator that panics "

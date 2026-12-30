@@ -286,7 +286,7 @@ pub(crate) fn hand(
                         let block: Option<&mut dyn BlockHeldInPlace> = write.takes_the_load_out_of(block);
                         let awaits =
                             || -> DroppedLoads { visible.await_load(load.clone(), owner).with_the_unstarted_of(block) };
-                        write.lands_or_is_noted(node.as_node()).then(awaits)
+                        write.lands(node.as_node()).then(awaits)
                     }
                 });
             });
@@ -364,34 +364,6 @@ impl Write<'_> {
             }
     }
 
-    /// Whether it still lands, with the block of its node held in place. An emit refused of the code of a load under way is
-    /// noted on the load that a body gave, which starts anew once a block gives it again (spec §4.7).
-    fn lands_or_is_noted(&self, node: &dyn AnyNode) -> bool {
-        let lands: bool = self.lands(node);
-        if let WrittenBy::CodeOfLoadElsewhere(_, load) = self.by
-            && !lands
-            && node.visible_state_of(load.output).awaits(load)
-        {
-            load.given.note_a_refused_emit();
-        }
-        lands
-    }
-
-    /// Whether it still lands, asked before its value is compared: that of the code of a load beside whatever replaces the
-    /// block of its node, which has the load go on for the next run.
-    fn lands_before_it_is_compared(&self, node: &dyn AnyNode) -> bool {
-        match self.by {
-            WrittenBy::Run(_) | WrittenBy::Load(_) | WrittenBy::CodeOfLoad(_) => self.lands(node),
-            WrittenBy::CodeOfLoadElsewhere(..) => {
-                let mut lands: bool = false;
-                node.while_run_is_current(None, self.output, &mut |_: Option<&mut dyn BlockHeldInPlace>| {
-                    lands = self.lands_or_is_noted(node);
-                });
-                lands
-            }
-        }
-    }
-
     /// Gives it its effect on the state, if it still lands, then calls `act` with that before anything takes its place; under
     /// the node's write lock.
     fn while_it_lands(&self, node: &dyn AnyNode, effect: StateEffect, act: &mut dyn FnMut(EffectOnState)) {
@@ -436,7 +408,7 @@ impl Write<'_> {
                 // ends no wait of that run. A block's is held in place already.
                 let _no_run_starts: Option<SchedulingLockGuard<'_>> =
                     (self.output.is_none() && node.is_derived()).then(|| node.scheduling().lock());
-                return self.lands_or_is_noted(node).then(value_is_there);
+                return self.lands(node).then(value_is_there);
             }
             (WrittenBy::Run(_), _) => return Some(value_is_there()),
             (WrittenBy::CodeOfLoad(load), _) => (load, LoadGave::Item),
@@ -557,7 +529,7 @@ fn write_item<Item, Compared, Landed>(
     land: impl FnOnce(Item, Compared, EffectOnState) -> Landed,
 ) -> Option<Landed> {
     let _write: MutexGuard<'_, ()> = node.scheduling().write_lock.lock();
-    if !write.lands_before_it_is_compared(node) {
+    if !write.lands(node) {
         return None;
     }
     // Comparators are the user's code: they run with the write lock alone held.

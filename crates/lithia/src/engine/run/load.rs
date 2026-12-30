@@ -96,12 +96,9 @@ impl UnstartedLoad {
         UnstartedLoad { value, load: Load::new(None), written_in: RunOfBody::that_makes_a_node(site), made_of: None }
     }
 
-    /// `loads`, each with what it is made of, for their keyed node to keep.
+    /// What `loads` are made of, for their keyed node to keep.
     pub(crate) fn take_what_each_is_made_of(loads: &mut [UnstartedLoad]) -> Vec<LoadGiven> {
-        let given = |load: &mut UnstartedLoad| -> Option<LoadGiven> {
-            Some(LoadGiven { made_of: load.made_of.take()?, load: load.load.given.clone() })
-        };
-        loads.iter_mut().filter_map(given).collect()
+        loads.iter_mut().filter_map(|load: &mut UnstartedLoad| Some((load.load.output, load.made_of.take()?))).collect()
     }
 }
 

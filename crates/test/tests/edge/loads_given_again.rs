@@ -6,9 +6,12 @@
 
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
+use std::time::{Duration, Instant};
 
 use lithia::{Metadata, SourceHandle, State, node};
+use lithia_test::events::{events, reported};
 use tokio::sync::{AcquireError, Semaphore, SemaphorePermit};
+use tracing::Level;
 
 /// `value`, once `gate` lets it.
 async fn gated<T>(gate: Arc<Semaphore>, value: T) -> T {
@@ -520,146 +523,183 @@ async fn a_returned_match_or_block_goes_on_as_an_expression() {
     assert_eq!((*matched.get(), *block.get()), (2, 22));
 }
 
-/// What a keyed node made by a maker of `$source` leaves in `c` and `d`, and how often its load for `c` started, where that
-/// also emits to `d` and `$between` comes before its gate, `$opened`, opens; the maker reads 1 once more after that.
-macro_rules! left_after_a_load_away {
-    (|$source:ident, $opened:ident, $made:ident| $between:block) => {{
-        let $source: SourceHandle<u32> = node!(1);
-        let $opened: Arc<Semaphore> = Arc::new(Semaphore::new(0));
-        let gate: Arc<Semaphore> = $opened.clone();
-        let started: Arc<AtomicU32> = Arc::new(AtomicU32::new(0));
-        let starts: Arc<AtomicU32> = started.clone();
-        let $made: Made<OutputsMade> = Made::default();
-        let kept: Made<OutputsMade> = $made.clone();
-        let _maker = node!(|$source| {
-            let read: u32 = *$source.get();
-            let (gate, starts): (Arc<Semaphore>, Arc<AtomicU32>) = (gate.clone(), starts.clone());
-            let store = node!(
-                (c: u32 { init: 0 }, d: u32 { init: 0 }) {
-                    if read != 2 {
-                        emit {
-                            c: async move {
-                                starts.fetch_add(1, Ordering::SeqCst);
-                                let loaded: u32 = gated(gate, 70).await;
-                                emit { d: loaded + 1 };
-                                loaded
-                            }
-                        };
+/// What a run of a keyed node's block gives, or what comes from elsewhere between two of them.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Step {
+    GivesALoad,
+    /// As much as the `init` of what it is given to.
+    GivesZero,
+    GivesNothing,
+    /// The gate that the block's loads wait for opens, for good.
+    GateOpens,
+    /// The node at this place is set to 9 from outside.
+    IsSet(usize),
+    /// The node at this place is given a load from outside, of 9, which lands at the end.
+    IsGivenALoad(usize),
+}
+
+/// The places of a keyed node's outputs and of the node itself among what `given_run_by_run` checks.
+const B: usize = 0;
+const C: usize = 1;
+const D: usize = 2;
+const OWN: usize = 3;
+
+/// For each row, what `$block`, of a node with the outputs `b`, `c` and `d` and `$options`, leaves in these and in the node,
+/// and how often its loads started, which they count in `$starts` before they wait for `$gate`; `$gives` is what the run gives.
+macro_rules! given_run_by_run {
+    (|$gives:ident, $gate:ident, $starts:ident| $block:block, $options:tt, $($steps:expr => $left:expr),+ $(,)?) => {{
+        let rows: Vec<(Vec<Step>, ([u32; 4], u32))> = vec![$(($steps.to_vec(), $left)),+];
+        for (steps, left) in rows {
+            let source: SourceHandle<usize> = node!(0usize);
+            let (opened, opened_outside): (Arc<Semaphore>, Arc<Semaphore>) =
+                (Arc::new(Semaphore::new(0)), Arc::new(Semaphore::new(0)));
+            let started: Arc<AtomicU32> = Arc::default();
+            let made: Made<[SourceHandle<u32>; 4]> = Made::default();
+            let (kept, gate, starts, given): (Made<[SourceHandle<u32>; 4]>, Arc<Semaphore>, Arc<AtomicU32>, Vec<Step>) =
+                (made.clone(), opened.clone(), started.clone(), steps.clone());
+            let _maker = node!(|source| {
+                let $gives: Step = given[*source.get()];
+                let ($gate, $starts): (Arc<Semaphore>, Arc<AtomicU32>) = (gate.clone(), starts.clone());
+                let store = node!(
+                    (b: u32 { init: 0 }, c: u32 { init: 0 }, d: u32 { init: 0 }) $block,
+                    $options
+                );
+                keep(kept, [store.b.clone(), store.c.clone(), store.d.clone(), store.node.handle().clone()]);
+            });
+            let nodes: [SourceHandle<u32>; 4] = made_after(&made, 1).await;
+            let mut runs: u32 = 1;
+            for (at, step) in steps.iter().enumerate().skip(1) {
+                match step {
+                    Step::GivesALoad | Step::GivesZero | Step::GivesNothing => {
+                        source.set(at);
+                        runs += 1;
+                        assert_eq!(made_after(&made, runs).await[C].id(), nodes[C].id(), "the maker made another node");
                     }
-                },
-                { key: 1u8 }
-            );
-            keep(kept, (store.c.clone(), store.d.clone(), store.node.id()));
-        });
-        let (c, d, id): OutputsMade = made_after(&$made, 1).await;
-        $source.set(2);
-        assert_eq!(made_after(&$made, 2).await.2, id, "the maker made another node");
-        $between;
-        $source.set(1);
-        assert_eq!(made_after(&$made, 3).await.2, id, "the maker made another node");
-        $opened.add_permits(2);
-        lithia_test::until(|| *c.get() == 70 && *d.get() == 71).await;
-        started.load(Ordering::SeqCst)
+                    Step::GateOpens => {
+                        opened.add_permits(1);
+                        all_settled(&nodes).await;
+                    }
+                    Step::IsSet(place) => nodes[*place].set(9),
+                    Step::IsGivenALoad(place) => nodes[*place].load(gated(opened_outside.clone(), 9)),
+                }
+            }
+            opened.add_permits(1);
+            opened_outside.add_permits(1);
+            all_settled(&nodes).await;
+            let shown: [u32; 4] = std::array::from_fn(|place: usize| *nodes[place].get());
+            assert_eq!((shown, started.load(Ordering::SeqCst)), left, "{steps:?}");
+        }
     }};
 }
 
-/// A load that ended while its block gave it no more had what it emits elsewhere refused: given again, it starts anew.
-#[lithia::test]
-async fn a_load_that_ended_while_given_no_more_starts_anew_where_an_emit_was_refused() {
-    let starts: u32 = left_after_a_load_away!(|source, opened, made| {
-        opened.add_permits(1);
-        let c: SourceHandle<u32> = made_after(&made, 2).await.0;
-        lithia_test::until(|| *c.get() == 70).await;
-    });
-    assert_eq!(starts, 2);
+/// Waits until none of `nodes` awaits anything, what one's load gave another included.
+async fn all_settled(nodes: &[SourceHandle<u32>; 4]) {
+    for _ in 0..2 {
+        for node in nodes {
+            lithia::testing::settled(node).await;
+        }
+        lithia::flush().await;
+    }
 }
 
-/// One given again before it ends had none refused, so it goes on, and what it emits elsewhere lands.
+/// What a run of the block gives a node is compared with what the run just before it gave that node: the same changes
+/// nothing, and what comes from outside stays; after a run that gave it nothing, it is given anew (spec §4.7).
 #[lithia::test]
-async fn a_load_given_again_before_it_ends_goes_on() {
-    let starts: u32 = left_after_a_load_away!(|source, opened, made| {});
-    assert_eq!(starts, 1);
-}
-
-/// One that ended after a write from outside to its node had what it emits elsewhere refused as well, though its block gives
-/// it again at each run.
-#[lithia::test]
-async fn a_load_that_ended_after_a_write_from_outside_starts_anew_where_an_emit_was_refused() {
-    let source: SourceHandle<u32> = node!(1);
-    let opened: Arc<Semaphore> = Arc::new(Semaphore::new(0));
-    let gate: Arc<Semaphore> = opened.clone();
-    let made: Made<[SourceHandle<u32>; 3]> = Made::default();
-    let kept: Made<[SourceHandle<u32>; 3]> = made.clone();
-    let _maker = node!(|source| {
-        let _read: u32 = *source.get();
-        let gate: Arc<Semaphore> = gate.clone();
-        let store = node!(
-            (c: u32 { init: 0 }, d: u32 { init: 0 }) {
+async fn a_block_gives_a_node_anew_what_the_run_before_did_not() {
+    use Step::{GateOpens, GivesALoad, GivesNothing, GivesZero, IsGivenALoad, IsSet};
+    // An output, by a load whose code emits to another.
+    given_run_by_run!(
+        |gives, gate, starts| {
+            if gives == GivesALoad {
                 emit {
                     c: async move {
+                        starts.fetch_add(1, Ordering::SeqCst);
                         let loaded: u32 = gated(gate, 70).await;
                         emit { d: loaded + 1 };
                         loaded
                     }
                 };
-                5u32
-            },
-            { key: 1u8 }
-        );
-        keep(kept, [store.c.clone(), store.d.clone(), store.node.handle().clone()]);
-    });
-    let [c, d, own]: [SourceHandle<u32>; 3] = made_after(&made, 1).await;
-    own.set(9);
-    lithia::flush().await;
-    opened.add_permits(2);
-    lithia_test::until(|| *c.get() == 70).await;
-    lithia::flush().await;
-    assert_eq!(*d.get(), 0, "the emit of a run before the write from outside landed");
-    source.set(2);
-    made_after(&made, 2).await;
-    lithia_test::until(|| *d.get() == 71).await;
-}
-
-/// An emit refused of a load that another's code handed over counts for the one that the block gave.
-#[lithia::test]
-async fn a_load_starts_anew_where_an_emit_of_one_its_code_handed_over_was_refused() {
-    let source: SourceHandle<u32> = node!(1);
-    let opened: Arc<Semaphore> = Arc::new(Semaphore::new(0));
-    let gate: Arc<Semaphore> = opened.clone();
-    let made: Made<(SourceHandle<u32>, SourceHandle<u32>)> = Made::default();
-    let kept: Made<(SourceHandle<u32>, SourceHandle<u32>)> = made.clone();
-    let _maker = node!(|source| {
-        let read: u32 = *source.get();
-        let gate: Arc<Semaphore> = gate.clone();
-        let store = node!(
-            (c: u32 { init: 0 }, d: u32 { init: 0 }, e: u32 { init: 0 }) {
-                if read != 2 {
-                    emit {
-                        c: async move {
-                            emit {
-                                d: async move {
-                                    let loaded: u32 = gated(gate, 70).await;
-                                    emit { e: loaded + 1 };
-                                    loaded
-                                }
-                            };
-                            1
-                        }
-                    };
-                }
-            },
-            { key: 1u8 }
-        );
-        keep(kept, (store.d.clone(), store.e.clone()));
-    });
-    let (d, e): (SourceHandle<u32>, SourceHandle<u32>) = made_after(&made, 1).await;
-    source.set(2);
-    made_after(&made, 2).await;
-    opened.add_permits(2);
-    lithia_test::until(|| *d.get() == 70).await;
-    source.set(1);
-    made_after(&made, 3).await;
-    lithia_test::until(|| *e.get() == 71).await;
+            }
+            if gives == GivesZero {
+                emit { c: 0 };
+            }
+            0u32
+        },
+        { key: 1u8 },
+        [GivesALoad, GivesALoad, GateOpens, GivesALoad] => ([0, 70, 71, 0], 1),
+        [GivesALoad, GivesNothing, GateOpens] => ([0, 70, 0, 0], 1),
+        [GivesALoad, GivesNothing, GivesALoad] => ([0, 70, 71, 0], 2),
+        [GivesALoad, GivesNothing, GateOpens, GivesALoad] => ([0, 70, 71, 0], 2),
+        [GivesALoad, GateOpens, GivesNothing, GivesALoad] => ([0, 70, 71, 0], 2),
+        [GivesALoad, GateOpens, IsSet(C), GivesALoad] => ([0, 9, 71, 0], 1),
+        [GivesALoad, GateOpens, IsGivenALoad(C), GivesALoad] => ([0, 9, 71, 0], 1),
+        [GivesALoad, GateOpens, GivesNothing, IsSet(C), GivesNothing] => ([0, 9, 71, 0], 1),
+        [GivesALoad, GateOpens, GivesNothing, IsSet(C), GivesALoad] => ([0, 70, 71, 0], 2),
+        [GivesALoad, GateOpens, GivesNothing, IsGivenALoad(C), GivesALoad] => ([0, 70, 71, 0], 2),
+        [GivesALoad, GateOpens, GivesNothing, IsSet(D), GivesALoad] => ([0, 70, 71, 0], 2),
+        [GivesALoad, GateOpens, GivesNothing, IsGivenALoad(D), GivesALoad] => ([0, 70, 71, 0], 2),
+        [GivesZero, IsSet(C), GivesZero] => ([0, 9, 0, 0], 0),
+        [GivesZero, GivesNothing, IsSet(C), GivesZero] => ([0; 4], 0),
+        [GivesNothing, IsSet(C), GivesZero] => ([0; 4], 0),
+    );
+    // The node itself is no other, but that its load ends with a run that gives it nothing.
+    given_run_by_run!(
+        |gives, gate, starts| {
+            if gives == GivesALoad {
+                emit {
+                    node: async move {
+                        starts.fetch_add(1, Ordering::SeqCst);
+                        let loaded: u32 = gated(gate, 70).await;
+                        emit { d: loaded + 1 };
+                        loaded
+                    }
+                };
+            }
+            if gives == GivesZero {
+                emit { node: 0 };
+            }
+        },
+        { key: 1u8, init: 0u32 },
+        [GivesALoad, GivesALoad, GateOpens, GivesALoad] => ([0, 0, 71, 70], 1),
+        [GivesALoad, GivesNothing, GateOpens] => ([0; 4], 1),
+        [GivesALoad, GivesNothing, GivesALoad] => ([0, 0, 71, 70], 2),
+        [GivesALoad, GivesNothing, GateOpens, GivesALoad] => ([0, 0, 71, 70], 2),
+        [GivesALoad, GateOpens, GivesNothing, GivesALoad] => ([0, 0, 71, 70], 2),
+        [GivesALoad, GateOpens, IsSet(OWN), GivesALoad] => ([0, 0, 71, 9], 1),
+        [GivesALoad, GateOpens, GivesNothing, IsSet(OWN), GivesALoad] => ([0, 0, 71, 70], 2),
+        [GivesALoad, GateOpens, GivesNothing, IsGivenALoad(OWN), GivesALoad] => ([0, 0, 71, 70], 2),
+        [GivesZero, IsSet(OWN), GivesZero] => ([0, 0, 0, 9], 0),
+        [GivesZero, GivesNothing, IsSet(OWN), GivesZero] => ([0; 4], 0),
+        [GivesNothing, IsSet(OWN), GivesZero] => ([0; 4], 0),
+    );
+    // Nor is what the code of a load gives by loads of its own: to another output, and to the node itself.
+    given_run_by_run!(
+        |gives, gate, starts| {
+            if gives == GivesALoad {
+                emit {
+                    c: async move {
+                        starts.fetch_add(1, Ordering::SeqCst);
+                        let own: Arc<Semaphore> = gate.clone();
+                        emit {
+                            b: async move {
+                                let loaded: u32 = gated(gate, 70).await;
+                                emit { d: loaded + 1 };
+                                loaded
+                            }
+                        };
+                        emit { node: gated(own, 50) };
+                        1
+                    }
+                };
+            }
+        },
+        { key: 1u8, init: 0u32 },
+        [GivesALoad, GivesALoad, GateOpens, GivesALoad] => ([70, 1, 71, 50], 1),
+        [GivesALoad, GivesNothing, GateOpens] => ([70, 1, 0, 0], 1),
+        [GivesALoad, GivesNothing, GivesALoad] => ([70, 1, 71, 50], 2),
+        [GivesALoad, GivesNothing, GateOpens, GivesALoad] => ([70, 1, 71, 50], 2),
+        [GivesALoad, GateOpens, GivesNothing, IsSet(B), GivesALoad] => ([70, 1, 71, 50], 2),
+    );
 }
 
 /// What a keyed node shows by itself where its maker gives it the load `own(read)` again, and the code of the load for `c`,
@@ -712,4 +752,50 @@ async fn a_value_of_a_loads_code_stands_over_the_own_load_a_block_has_yet_to_sta
 #[lithia::test(tokio::test(flavor = "current_thread"))]
 async fn a_load_of_a_loads_code_stands_over_the_own_load_a_block_has_yet_to_start() {
     assert_eq!(own_value_written_before_its_load_starts!(there(50)), (50, State::Ready));
+}
+
+/// So does one that failed before the block starts: the node shows that failure, rather than the value from before it.
+#[lithia::test(tokio::test(flavor = "multi_thread", worker_threads = 3))]
+async fn a_failed_load_of_a_loads_code_stands_over_the_own_load_a_block_has_yet_to_start() {
+    events();
+    let source: SourceHandle<u32> = node!(1);
+    let opened: Arc<Semaphore> = Arc::new(Semaphore::new(0));
+    let made: Made<SourceHandle<u32>> = Made::default();
+    let kept: Made<SourceHandle<u32>> = made.clone();
+    let _maker = node!(|source| {
+        let read: u32 = *source.get();
+        let gate: Arc<Semaphore> = opened.clone();
+        let store = node!(
+            (c: u32 { init: 0 }) {
+                emit { node: there(read) };
+                emit {
+                    c: async move {
+                        let loaded: u32 = gated(gate, 7).await;
+                        emit { node: async { panic!("the later load") } };
+                        loaded
+                    }
+                };
+            },
+            { key: 1u8, init: 0u32 }
+        );
+        let own: SourceHandle<u32> = store.node.handle().clone();
+        if read == 2 {
+            // The block that the refresh leaves starts once this body has ended: after the failure, which is reported then.
+            // Opened by a thread of its own: what this one wakes waits for this one.
+            std::thread::scope(|threads: &std::thread::Scope<'_, '_>| {
+                threads.spawn(|| opened.add_permits(1));
+            });
+            let since: Instant = Instant::now();
+            while !reported(Level::WARN, &["the later load"]) && since.elapsed() < Duration::from_secs(5) {
+                std::thread::yield_now();
+            }
+        }
+        keep(kept, own);
+    });
+    let own: SourceHandle<u32> = made_after(&made, 1).await;
+    lithia_test::until(|| *own.get() == 1).await;
+    source.set(2);
+    made_after(&made, 2).await;
+    lithia::testing::settled(&own).await;
+    assert_eq!(*own.state().get(), State::Failed);
 }

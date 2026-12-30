@@ -267,6 +267,8 @@ pub(crate) struct GivenKey {
     pub(crate) reclaimed: Option<NodeRef>,
     /// Whether the creation captures what the one that made the node reclaimed did.
     pub(crate) unchanged: bool,
+    /// Whether a block that ran in the creation gave the node nothing itself, which starts with its `init`.
+    pub(crate) starts_with_init: bool,
     value: Arc<dyn DynKey>,
     pub(crate) inputs: CapturedComparisonInputs,
 }
@@ -282,7 +284,7 @@ impl GivenKey {
             KeyedLookupOutcome::ReclaimChanged(Reclaimed(node)) => (Some(node), false),
             KeyedLookupOutcome::CreateFresh => (None, false),
         };
-        GivenKey { reclaimed, unchanged, value: key.into_shared(), inputs }
+        GivenKey { reclaimed, unchanged, starts_with_init: false, value: key.into_shared(), inputs }
     }
 
     pub(crate) fn key(self, site: &'static Site) -> (Key, CapturedComparisonInputs) {

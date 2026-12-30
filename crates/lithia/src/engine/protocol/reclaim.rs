@@ -14,12 +14,12 @@ use tokio::runtime::Handle;
 use crate::NodeValue;
 use crate::api::options::{Equals, Policies};
 use crate::engine::context;
-use crate::engine::graph::async_block::{AsyncBlock, CurrentBlock, EndedLoad, NewerBlockCame};
+use crate::engine::graph::async_block::{AsyncBlock, CurrentBlock};
 use crate::engine::graph::ids::{NodeId, RunId};
 use crate::engine::graph::keyed::{
     CapturedComparisonInputs, KeyDetector, LastGiven, LastGivenValues, LoadGiven, has_key,
 };
-use crate::engine::graph::load::{DroppedLoads, GivenLoad};
+use crate::engine::graph::load::DroppedLoads;
 use crate::engine::graph::node::{AnyNode, NodeRef, Parents, TypedNodeRef};
 use crate::engine::graph::outputs::{AnyOutput, OutputShape};
 use crate::engine::graph::parts::{BodyPart, Edge, KeyAndCapturedInputs, ReplacedCode};
@@ -175,24 +175,27 @@ pub(crate) fn refresh_by_block<K: NodeValue>(
     let runtime: Option<&Handle> = node.as_node().identity().runtime();
     let gives_its_own: bool = emitted.is_some() || loads.iter().any(|load: &UnstartedLoad| load.load.output.is_none());
     // Compared first, as that runs user code: whatever comes from outside meanwhile is the later write.
-    let made_of_the_same: Vec<Arc<GivenLoad>> =
-        loads.iter().filter_map(|load: &UnstartedLoad| last_made_of_the_same(node.as_node(), load)).collect();
+    let (given_already, mut starting): (Vec<UnstartedLoad>, Vec<UnstartedLoad>) =
+        loads.into_iter().partition(|load: &UnstartedLoad| was_given(node.as_node(), load));
+    let given_again: Vec<Option<u32>> = given_already.iter().map(|load: &UnstartedLoad| load.load.output).collect();
+    // What the next run gives these it gives them anew: each run is compared with the one before it.
+    let given_a_load = |output: Option<u32>| -> bool {
+        given_already.iter().chain(&starting).any(|load: &UnstartedLoad| load.load.output == output)
+    };
+    let outputs_given_nothing = (0..)
+        .zip(outputs)
+        .filter(|(_, cell): &(u32, &Arc<dyn AnyOutput>)| matches!(cell.first_given(), LastGiven::Nothing))
+        .map(|(index, _): (u32, &Arc<dyn AnyOutput>)| Some(index))
+        .filter(|output: &Option<u32>| !given_a_load(*output));
+    let given_nothing = (!gives_its_own).then_some(None).into_iter().chain(outputs_given_nothing);
+    note_given(node.as_node(), given_nothing.map(|output: Option<u32>| (output, LastGiven::Nothing)));
     // Before anything is given, or what the code of the block before emits yet could land over that; a block that hands no
     // loads over leaves a node none.
     let block: Option<&AsyncBlock<K>> = node.as_node().body_as_any().downcast_ref::<AsyncBlock<K>>();
-    let came = |block: &AsyncBlock<K>| block.a_newer_block_came(node.as_node(), &made_of_the_same, gives_its_own);
-    let NewerBlockCame { given_again, own_load_ended }: NewerBlockCame = block.map(came).unwrap_or_default();
-    let (given_already, mut starting): (Vec<UnstartedLoad>, Vec<UnstartedLoad>) =
-        loads.into_iter().partition(|load: &UnstartedLoad| given_again.contains(&load.load.output));
-    let own_load_has_ended: bool = own_load_ended.is_some();
-    if let Some(EndedLoad { awaited, unstarted, was_given }) = own_load_ended {
-        let_go_of(awaited);
-        drops::drop_later(unstarted, runtime);
-        if was_given {
-            // The same load starts anew once a block gives it again.
-            note_given(node.as_node(), [(None, LastGiven::Nothing)]);
-        }
-    }
+    let came = |block: &AsyncBlock<K>| block.a_newer_block_came(node.as_node(), &given_again, gives_its_own);
+    let ended: DroppedLoads = block.map(came).unwrap_or_default();
+    let own_load_ended: bool = !ended.is_empty();
+    let_go_of(ended);
     adopt_comparator(node, equals);
     // What the block emitted before a load given already stood in for what that load gives.
     let mut own: Option<K> = emitted;
@@ -208,7 +211,7 @@ pub(crate) fn refresh_by_block<K: NodeValue>(
     hand_over_outputs(node, outputs);
     drops::drop_later(given_already, runtime);
     // A load that ended leaves its wait for the block's run to end.
-    if starting.is_empty() && !own_load_has_ended {
+    if starting.is_empty() && !own_load_ended {
         keep_inputs(node, inputs);
         return;
     }
@@ -216,17 +219,18 @@ pub(crate) fn refresh_by_block<K: NodeValue>(
     replace_body(node, inputs, |body: &AsyncBlock<K>, dropped: &mut DroppedLoads| -> CurrentBlock<K> {
         body.replace_beside(node.as_node(), CurrentBlock::that_hands_over(starting), dropped)
     });
-    let given = given.into_iter().map(|given: LoadGiven| (given.load.output, LastGiven::Load(given)));
+    let given = given.into_iter().map(|(output, made_of): LoadGiven| (output, LastGiven::Load(made_of)));
     note_given(node.as_node(), given);
 }
 
-/// The load that the maker of `node` gave last where `load` goes, if it is made of the same; compared with no lock held.
-fn last_made_of_the_same(node: &dyn AnyNode, load: &UnstartedLoad) -> Option<Arc<GivenLoad>> {
-    let made_of: &CapturedComparisonInputs = load.made_of.as_ref()?;
-    let last: LoadGiven = node.keyed()?.last_given.lock().load(load.load.output)?;
-    let same: bool = last.made_of.same(made_of);
-    last.made_of.release(node.identity().runtime());
-    same.then_some(last.load)
+/// Whether the maker of `node` gave a load made of the same last where `load` goes; compared with no lock held.
+fn was_given(node: &dyn AnyNode, load: &UnstartedLoad) -> bool {
+    let last: Option<CapturedComparisonInputs> =
+        node.keyed().and_then(|keyed: &KeyAndCapturedInputs| keyed.last_given.lock().load(load.load.output));
+    let (Some(last), Some(made_of)) = (last, &load.made_of) else { return false };
+    let same: bool = last.same(made_of);
+    last.release(node.identity().runtime());
+    same
 }
 
 /// Leaves a reclaimed node as it is, whose creation captured what the one before it did, but for its comparator.

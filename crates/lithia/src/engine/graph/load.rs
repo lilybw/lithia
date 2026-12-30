@@ -8,7 +8,6 @@
 use std::future::Future;
 use std::pin::Pin;
 use std::sync::Arc;
-use std::sync::atomic::Ordering;
 use std::task::Waker;
 
 use smallvec::SmallVec;
@@ -23,7 +22,7 @@ use crate::engine::lifetime::drops;
 use crate::engine::protocol::batch;
 use crate::engine::protocol::first_poll::HeldWindows;
 use crate::engine::run::load::{LoadTask, UnstartedLoad};
-use crate::engine::sync::{AtomicBool, Mutex, MutexGuard};
+use crate::engine::sync::{Mutex, MutexGuard};
 
 /// A value a node awaits, once it is there; none where it turns out to be no value, as `()` is for a node that emits.
 pub(crate) type ValueOnceThere = Pin<Box<dyn Future<Output = Option<AnyValue>> + Send>>;
@@ -33,38 +32,13 @@ pub(crate) fn once_there<T: NodeValue>(future: impl Future<Output = T> + Send + 
     Box::pin(async move { Some(Arc::new(future.await) as AnyValue) })
 }
 
-/// What a load that a body gave shares with those its code hands over, itself or through others, and what its keyed node
-/// keeps of it.
-pub(crate) struct GivenLoad {
-    /// The output it is for, by its index; none for the node's own value.
-    pub(crate) output: Option<u32>,
-    /// Whether an emit in that code was refused, so that a block that gives the load again starts it anew; written and read
-    /// while the node's block is held in place (spec §4.7).
-    had_an_emit_refused: AtomicBool,
-}
-
-impl GivenLoad {
-    fn new(output: Option<u32>) -> Arc<GivenLoad> {
-        Arc::new(GivenLoad { output, had_an_emit_refused: AtomicBool::new(false) })
-    }
-
-    /// Notes that an emit in its code was refused, with the block held in place.
-    pub(crate) fn note_a_refused_emit(&self) {
-        self.had_an_emit_refused.store(true, Ordering::Relaxed);
-    }
-
-    /// Whether an emit in its code was refused, with the block held in place.
-    pub(crate) fn had_an_emit_refused(&self) -> bool {
-        self.had_an_emit_refused.load(Ordering::Relaxed)
-    }
-}
-
 /// A load, shared by the node that awaits it and the task that polls it.
 pub(crate) struct Load {
     /// The output it is for, by its index; none for the node's own value.
     pub(crate) output: Option<u32>,
-    /// The load that a body gave whose code handed this one over, or this one itself.
-    pub(crate) given: Arc<GivenLoad>,
+    /// The output whose load a body gave, whose code handed this one over, itself or through others; where a body gave this
+    /// one, the output it is for.
+    pub(crate) given_through: Option<u32>,
     waker: Mutex<Option<Waker>>,
     /// The scope it was made in, and what holds nodes of it from when the load is dropped until its last reference goes,
     /// which its task holds beside its future; `lithia::testing::live_nodes` alone reads it.
@@ -75,18 +49,18 @@ pub(crate) struct Load {
 impl Load {
     /// One for `output` that a body gives, or that `load` brings.
     pub(crate) fn new(output: Option<u32>) -> Arc<Load> {
-        Load::given_with(output, GivenLoad::new(output))
+        Load::given_through(output, output)
     }
 
     /// One for `output` that the code of `by` hands over.
     pub(crate) fn handed_over_by(by: &Load, output: Option<u32>) -> Arc<Load> {
-        Load::given_with(output, by.given.clone())
+        Load::given_through(output, by.given_through)
     }
 
-    fn given_with(output: Option<u32>, given: Arc<GivenLoad>) -> Arc<Load> {
+    fn given_through(output: Option<u32>, given_through: Option<u32>) -> Arc<Load> {
         Arc::new(Load {
             output,
-            given,
+            given_through,
             waker: Mutex::new(None),
             #[cfg(feature = "test-util")]
             stopped: (crate::engine::context::current_scope(), Mutex::new(None)),
@@ -328,9 +302,9 @@ impl AwaitedLoads {
     /// was given again itself, or its run is the current one, `run`, and that of the load whose code handed it over was.
     fn goes_on(&self, run: RunId, given_again: &[Option<u32>]) -> bool {
         let latest: &AwaitedLoad = self.the_latest();
-        let Load { output, given, .. }: &Load = &latest.load;
-        given_again.contains(output) && *output == given.output
-            || latest.owner == LoadOwner::Run(run) && given_again.contains(&given.output)
+        let Load { output, given_through, .. }: &Load = &latest.load;
+        given_again.contains(output) && output == given_through
+            || latest.owner == LoadOwner::Run(run) && given_again.contains(given_through)
     }
 
     /// Has the latest write, a body's, count as brought by `run` from now on where it `goes_on`, or else as by the block
@@ -453,7 +427,7 @@ impl DroppedLoads {
             load.wake();
         }
         if let Some(unstarted) = self.unstarted {
-            // In the runtime of the emit that took its place.
+            // In the runtime of whoever took its place.
             drops::drop_later(unstarted, None);
         }
         batch::record_held_windows(self.held);

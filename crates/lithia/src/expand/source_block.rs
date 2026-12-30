@@ -10,7 +10,7 @@ use std::sync::Arc;
 use crate::api::handle::SourceHandle;
 use crate::api::options::{KeyGiven, KeyOption, Options};
 use crate::engine::graph::async_block::{AsyncBlock, BlockCode, CurrentBlock};
-use crate::engine::graph::keyed::{CapturedComparisonInputs, Key as KeyValue};
+use crate::engine::graph::keyed::{CapturedComparisonInputs, Key as KeyValue, LastGiven};
 use crate::engine::graph::load::ValueOnceThere;
 use crate::engine::graph::node::{BoxFut, NodeRef, TypedNodeRef};
 use crate::engine::graph::outputs::{
@@ -233,6 +233,9 @@ fn run_block<'a, K: NodeValue, Key: KeyOption>(
     match reclaimed {
         None => {
             settle_at_creation(outputs);
+            if let Some(KeyGiven(key)) = given.options.keyed.given() {
+                key.starts_with_init = matches!(own.first_given(), LastGiven::Nothing);
+            }
             Ok((GivenSource { start: own.take_value(), ..given }, loads))
         }
         Some(reclaimed) => Err(refreshed(given, reclaimed, own.take_value(), loads)),
