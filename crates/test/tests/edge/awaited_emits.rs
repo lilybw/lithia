@@ -853,7 +853,8 @@ async fn a_load_that_took_over_from_a_dropped_one_lands_and_the_newest_waits_for
     loads.gate(6).notify_one();
     settled(&host).await;
     assert_eq!((shown(&host.slow), *host.slow.get()), (State::Ready, 6));
-    assert_eq!(loads.dropped(), [1, 3, 4, 2, 5, 6]);
+    // The task of a load that was dropped ends in its own time, at times after the next has landed.
+    until(|| loads.have_dropped(&[1, 2, 3, 4, 5, 6])).await;
 }
 
 /// What a run does with the output in place of a load.
