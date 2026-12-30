@@ -2,7 +2,8 @@
 \* SPDX-License-Identifier: MPL-2.0
 ---- MODULE MCCloneOntoARise ----
 \* A node a, a scoped node s it may write, a reader b of s and a reader c of b: one thread drops the
-\* last handle on s, and two others clone it in a body of a while b and c fall. The second finds the first at work.
+\* last handle on s, and two others clone it in a body of a while b and c fall. Each looks for itself: the second
+\* never waits for the first, nor takes a node the first hasn't brought in line yet for one that is.
 EXTENDS Lifetimes
 MCParents == <<{}, {}, {2}, {3}>>
 MCTargets == <<{2}, {}, {}, {}>>

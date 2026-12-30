@@ -68,13 +68,12 @@ VARIABLES
     creating,   \* the node a thread is creating, and the step it is at
     ghost,      \* disposed nodes still alive
     budget,
-    rising,     \* the node whose count a thread raised from zero without the lock, its rise not done yet
+    rising,     \* the node a thread takes a handle on, or creates, until the handle is the caller's
     cnt,        \* each node's atomic support count: 1 for an anchor, plus 1 per edge from a supported node
-    supd,        \* nodes whose state, under their own lock, is supported
+    supd,       \* nodes whose state, under their own lock, is supported
     xing,       \* crossings a thread is to bring in line under the node's lock, as <<node, direction>>
     lend,       \* the thread whose lease end is still raising counts, or None
-    onto,       \* threads whose rising handle was added onto another thread's rise not done yet
-    rs,         \* the nodes whose counts a thread's rise, creation or lease's end raised
+    rs,         \* the nodes a thread's handle, creation or lease's end settles first, having found them behind
     inflt,      \* nodes marked with a cascade in flight: a crossing of theirs left a node below them behind
     locked,     \* the thread between two steps under a node's lock, Unmarking, or None
     \* With Runs:
@@ -92,14 +91,14 @@ VARIABLES
     replaced,   \* nodes their creator's next run let go of
     blocking    \* scoped nodes that support has let go of, and what it let go of, or what ended, below one
 
-cvars == <<cnt, supd, xing, lend, onto, rs, inflt, locked>>
-vars == <<made, live, hold, leased, ended, anchors, support, heldBy, gen, hover, reg, scoped, bodies, creating,
-          ghost, budget, rising, cvars, running, due, atwork, arriving,
-          oneMore, emitted, unheard, overtaken, closed, struck, replaced, blocking>>
+nvars == <<made, live, hold, leased, ended, anchors, support, heldBy, gen, hover, reg, scoped, bodies, creating,
+           ghost, rising>>
+cvars == <<cnt, supd, xing, lend, rs, inflt, locked>>
 \* What the steps of runs alone change.
 rvars == <<running, due>>
 \* What the steps of work alone change.
 wvars == <<atwork, arriving, oneMore, emitted, unheard, overtaken, closed, struck, replaced, blocking>>
+vars == <<nvars, budget, cvars, rvars, wvars>>
 
 \* Threads whose crossings hold a strong reference to n.
 CrossingsHold(n) == Cardinality({t \in Thread : \E x \in xing[t] : x[1] = n})
@@ -220,8 +219,8 @@ OutE(n) == ({c \in live : n \in PP(c)} \cup gen[n] \cup (IF n \in reg THEN Targe
 InE(n) == IF n \in scoped THEN {}
           ELSE (PP(n) \cup {w \in reg : n \in Targets[w]} \cup {heldBy[n]}) \cap live
 AnchorBit(n) == IF anchors[n] # 0 THEN 1 ELSE 0
-\* A node nothing can change any more, though a handle holds it. Each parent was disposed of, or has ended, or
-\* is such a node itself, at rest, its last value delivered. Not one being created, whose first run is to come, nor one its
+\* A node nothing can change any more, though a handle holds it. Each parent was disposed of, or has ended, or is such a
+\* node itself, at rest, its last value delivered. Not one being created, whose first run is to come, nor one its
 \* creator holds under its key: that creator's next run may refresh it.
 CannotChange(n) ==
     LET C[m \in Node] == /\ m \in Body /\ Parents[m] # {}
@@ -230,9 +229,9 @@ CannotChange(n) ==
                          /\ \A p \in Parents[m] : p \in ghost \/ (C[p] /\ p \notin atwork /\ \A a \in arriving : a[1] # p)
     IN ghost # {} /\ C[n]
 
-\* The nodes a scoped one keeps from what reaches them otherwise, with the anchor counts an: a parent of theirs blocks. A node
-\* starts to block as it is settled without support, scoped or blocked itself, and stops as it is settled again, never
-\* before: a handle that comes back to it changes what reads it only once its rise has come there.
+\* The nodes a scoped one keeps from what reaches them otherwise, with the anchor counts an: a parent of theirs blocks.
+\* A node starts to block as it is settled without support, scoped or blocked itself, and stops as it is settled again,
+\* never before: a handle that comes back to it changes what reads it only once its rise has come there.
 BlockedOf(an) == IF blocking = {} THEN {} ELSE {n \in Node : an[n] = 0 /\ PP(n) \cap blocking # {}}
 
 \* A value of n is under way to its readers.
@@ -249,10 +248,11 @@ AskedToGo == replaced \cup (scoped \cap Body)
 Cancelled == {n \in scoped \cap Body : anchors[n] = 0}
 \* A node at work that nothing reaches is kept, unless it was asked to go.
 KeptAtWork(n) == n \in atwork /\ n \notin ghost \cup AskedToGo
-\* The nodes at work that a step leaves with nothing that can change them: each has one more emission, whatever holds it.
+\* The nodes at work that a step leaves with nothing that can change them: each has one more emission, whatever holds
+\* it.
 NewlyConstant == {c \in (atwork' \cap supd') \ (replaced' \cup Cancelled') : CannotChange(c)' /\ (c \notin atwork \/ ~CannotChange(c))}
-\* Whether n, settled as support holds sp, blocks what reads it, and the crossings of those that this changes something for.
-\* One that ended blocks for good.
+\* Whether n, settled as support holds sp, blocks what reads it, and the crossings of those that this changes something
+\* for. One that ended blocks for good.
 Blocks(n, sp) == IF n \in closed THEN n \in blocking
                  ELSE /\ n \notin sp \cup ghost
                       /\ n \in scoped \/ (anchors[n] = 0 /\ PP(n) \cap blocking # {})
@@ -271,22 +271,22 @@ Unmarking == -1
 Unlocked(n) == locked[n] = None
 HoldsNoLock(t) == \A n \in InSteps : locked[n] # t
 
-\* An increment brings the node in line itself when its count was zero, or when its state is behind its count: a crossing up
-\* that another thread has counted and not made yet, or a last emission that it lifts.
+\* An increment brings the node in line itself when its count was zero, or when its state is behind its count: a
+\* crossing up that another thread has counted and not made yet, or a last emission that it lifts.
 Behind(n) == cnt[n] = 0 \/ n \notin supd \/ n \in oneMore
 
 Delta(S, d) == [m \in Node |-> IF m \in S THEN d ELSE 0]
 
-\* An atomic change of each count m by k[m] on thread t, and what it leaves: a crossing for a count that falls to zero or an
-\* increment that finds its node behind. xr and xa: crossings the step takes off t's list and adds to it. A scoped node's
-\* count is its anchor alone. A crossing makes the changes it gathers before it releases its node's lock.
+\* An atomic change of each count m by k[m] on thread t, and what it leaves: a crossing for a count that falls to zero
+\* or an increment that finds its node behind. xr and xa: crossings the step takes off t's list and adds to it. A scoped
+\* node's count is its anchor alone. A crossing makes the changes it gathers before it releases its node's lock.
 ChangeCounts(t, k, xr, xa) ==
     /\ cnt' = [m \in Node |-> IF m \in scoped THEN cnt[m] ELSE cnt[m] + k[m]]
     /\ xing' = [xing EXCEPT ![t] = (@ \ xr) \cup xa \cup {<<m, 1>> : m \in {u \in Node \ scoped : k[u] > 0 /\ Behind(u)}}
                                         \cup {<<m, -1>> : m \in {u \in Node \ scoped : k[u] < 0 /\ cnt[u] + k[u] = 0}}]
 
-\* A node whose state is behind its count: a crossing up counted and not made yet. A node that still has
-\* its one more emission lags too, once a handle or a supported node without one reaches it, unless it can't change any more.
+\* A node whose state is behind its count: a crossing up counted and not made yet. A node that still has its one more
+\* emission lags too, once a handle or a supported node without one reaches it, unless it can't change any more.
 Lagging(m) == \/ m \notin supd /\ Want(m)
               \/ /\ m \in oneMore /\ ~CannotChange(m)
                  /\ \/ anchors[m] > 0
@@ -305,8 +305,8 @@ MarkIf(n, S) == IF \E u \in S \ scoped : u \notin supd \/ u \in oneMore \/ u \in
 \* A mark is lifted once nothing its edges reach lags or is marked.
 Settled(m) == m \notin live \/ \A c \in OutE(m) : ~Lagging(c) /\ c \notin inflt
 Helpable(m) == Lagging(m) /\ Visible(m)
-\* A rise not done and not waiting onto another, or a lease's end, and whether it has finished below.
-RiseOp(t) == (rising[t] # None /\ t \notin onto) \/ lend = t
+\* A handle taken, a creation or a lease's end not done, and whether it has finished below.
+RiseOp(t) == rising[t] # None \/ lend = t
 Finished(t) == ~\E m \in Below(rs[t]) : Helpable(m)
 
 \* An atomic decrement of n's count on thread t; ex: crossings the same step adds.
@@ -323,10 +323,6 @@ SettleLeft(S) == {<<m, 0>> : m \in S}
 
 \* A rise, or a creation, is done once the changes it gathered are made: only then is the handle the caller's.
 RiseDone(t) == xing[t] = {}
-\* A rise of n's count from zero by a body's clone or a creation, or by a lease's end, not done.
-CloneRiseUnder(n) == \E u \in Thread : rising[u] = n /\ u \notin onto
-RiseUnder(n) == CloneRiseUnder(n) \/ (lend # None /\ Total(leased, n) > 0)
-
 \* The last anchoring handle's drop takes one from the node's count.
 Drop(t, n) ==
     /\ Outside(t)
@@ -336,67 +332,65 @@ Drop(t, n) ==
     /\ IF anchors[n] = 1 THEN Dec(t, n, IF n \in BlockedOf(anchors') THEN {<<n, 0>>} ELSE {})
        ELSE UNCHANGED <<cnt, xing>>
     /\ UNCHANGED <<made, live, leased, ended, support, heldBy, gen, hover, reg, scoped, bodies, creating, ghost,
-                   rising, supd, lend, onto, rs, inflt, locked>>
+                   rising, supd, lend, rs, inflt, locked>>
 
-\* A body clones a handle it captured. From zero the count rises, and the rise brings the node in line itself. The handle is
-\* the caller's once the rise is done (RiseEnd).
+\* A body clones a handle it captured: the handle counts, and from zero the node counts it. It is the caller's once the
+\* thread has looked at the node's state (RiseEnd).
 BodyClone(t, w, n) ==
     /\ Outside(t)
     /\ n \in Captures(w) /\ hold[t][n] < MaxHandles /\ w \notin ghost /\ Visible(w)
     /\ BodyRuns(w)
     /\ anchors' = [anchors EXCEPT ![n] = @ + 1]
-    /\ CASE anchors[n] # 0 /\ ~RiseUnder(n) ->
-              hold' = [hold EXCEPT ![t][n] = @ + 1] /\ UNCHANGED <<cnt, rising, xing, onto, rs>>
-         \* Onto a rise not done: the handle is the caller's once that rise is done.
-         [] anchors[n] # 0 ->
-              /\ rising' = [rising EXCEPT ![t] = n]
-              /\ onto' = onto \cup {t}
-              /\ UNCHANGED <<cnt, hold, xing, rs>>
-         [] OTHER ->
-            /\ cnt' = [cnt EXCEPT ![n] = @ + 1]
-            /\ rising' = [rising EXCEPT ![t] = n]
-            /\ rs' = [rs EXCEPT ![t] = {n}]
-            /\ xing' = [xing EXCEPT ![t] = @ \cup {<<n, 1>>}]
-            /\ UNCHANGED <<hold, onto>>
-    /\ UNCHANGED <<made, live, leased, ended, support, heldBy, gen, hover, reg, scoped, bodies, creating, ghost, supd,
-                   lend, inflt, locked>>
+    /\ cnt' = IF anchors[n] = 0 THEN [cnt EXCEPT ![n] = @ + 1] ELSE cnt
+    /\ rising' = [rising EXCEPT ![t] = n]
+    /\ UNCHANGED <<made, live, hold, leased, ended, support, heldBy, gen, hover, reg, scoped, bodies, creating, ghost,
+                   supd, xing, lend, rs, inflt, locked>>
+
+\* The look: one read of the node's flags after the count. A node that is supported, with no cascade in flight below it
+\* and on no last emission, needs nothing more, whoever else is at it; any other is settled first, and what is behind
+\* below it.
+InLine(n) == n \in supd /\ n \notin inflt /\ n \notin oneMore
+Taken(t) == IF lend = t THEN {n \in Node : Total(leased, n) > 0} ELSE {rising[t]} \ {None}
+FindsBehind(t) ==
+    /\ RiseOp(t) /\ creating[t].node = None /\ rs[t] = {}
+    /\ \E late \in {{n \in Taken(t) : ~InLine(n)}} :
+       /\ late # {}
+       /\ rs' = [rs EXCEPT ![t] = late]
+       /\ xing' = [xing EXCEPT ![t] = @ \cup {<<n, 1>> : n \in late}]
+    /\ UNCHANGED <<nvars, budget, cnt, supd, lend, inflt, locked>>
+MayReturn(t) == /\ CreationDone(t) /\ RiseDone(t) /\ Finished(t)
+                /\ creating[t].node = None /\ rs[t] = {} => \A n \in Taken(t) : InLine(n)
 
 RiseEnd(t) ==
-    /\ rising[t] # None /\ CreationDone(t) /\ RiseDone(t) /\ Finished(t)
-    /\ t \in onto => ~RiseUnder(rising[t])
+    /\ rising[t] # None /\ MayReturn(t)
     /\ hold' = [hold EXCEPT ![t][rising[t]] = @ + 1]
     /\ rs' = [rs EXCEPT ![t] = {}]
     /\ creating' = [creating EXCEPT ![t] = NoCreation]
     /\ rising' = [rising EXCEPT ![t] = None]
-    /\ onto' = onto \ {t}
     /\ UNCHANGED <<made, live, leased, ended, anchors, support, heldBy, gen, hover, reg, scoped, bodies, ghost,
                    budget, cnt, supd, xing, lend, inflt, locked>>
 
-\* The block ends: its handles count as anchors, and counts that rise from zero read marks as a
-\* body's clone does. They are outside handles once those rises are done (LeaseDone).
+\* The block ends: its handles count as anchors, and are outside handles once the thread has looked at their nodes, as a
+\* body's clone does (LeaseDone).
 LeaseEnd(t) ==
     /\ Outside(t)
     /\ ~ended
     /\ \E add \in {[n \in Node |-> Total(leased, n)]} :
-       \E rises \in {{n \in Node : add[n] > 0 /\ anchors[n] = 0}} :
        /\ anchors' = [n \in Node |-> anchors[n] + add[n]]
-       /\ cnt' = [n \in Node |-> IF n \in rises THEN cnt[n] + 1 ELSE cnt[n]]
-       /\ rs' = [rs EXCEPT ![t] = rises]
-       /\ xing' = [xing EXCEPT ![t] = @ \cup {<<n, 1>> : n \in {m \in rises : Behind(m)}}]
+       /\ cnt' = [n \in Node |-> IF add[n] > 0 /\ anchors[n] = 0 THEN cnt[n] + 1 ELSE cnt[n]]
     /\ ended' = TRUE
     /\ lend' = t
     /\ UNCHANGED <<made, live, hold, leased, support, heldBy, gen, hover, reg, scoped, bodies, creating, ghost,
-                   rising, supd, onto, inflt, locked>>
+                   rising, supd, xing, rs, inflt, locked>>
 
 LeaseDone(t) ==
-    /\ lend = t /\ RiseDone(t) /\ Finished(t)
+    /\ lend = t /\ MayReturn(t)
     /\ rs' = [rs EXCEPT ![t] = {}]
-    /\ \A n \in Node : Total(leased, n) > 0 => ~CloneRiseUnder(n)
     /\ hold' = [u \in Thread |-> [n \in Node |-> hold[u][n] + leased[u][n]]]
     /\ leased' = [u \in Thread |-> [n \in Node |-> 0]]
     /\ lend' = None
     /\ UNCHANGED <<made, live, ended, anchors, support, heldBy, gen, hover, reg, scoped, bodies, creating, ghost,
-                   budget, rising, cnt, supd, xing, onto, inflt, locked>>
+                   budget, rising, cnt, supd, xing, inflt, locked>>
 
 \* Scoping: the node's in-edges stop counting, so its count is its anchor alone; its creator lets go
 \* of it. Scoping a node that has ended changes nothing.
@@ -411,11 +405,12 @@ Scope(t, n) ==
     /\ hover' = IF heldBy[n] # None THEN [hover EXCEPT ![heldBy[n]] = @ \ {n}] ELSE hover
     /\ cnt' = [cnt EXCEPT ![n] = 1]
     /\ xing' = [xing EXCEPT ![t] = @ \cup {<<n, 0>>}]
-    /\ UNCHANGED <<made, live, hold, leased, ended, anchors, reg, bodies, creating, ghost, rising, supd, lend, onto,
-                   rs, inflt, locked>>
+    /\ UNCHANGED <<made, live, hold, leased, ended, anchors, reg, bodies, creating, ghost, rising, supd, lend, rs,
+                   inflt, locked>>
 
 \* A creator's next run releases its generation: one from each unkeyed member if the creator is
-\* supported, read under its lock.
+\* supported, read under its lock. The engine takes it from the count after that lock, by a mark on the member that the
+\* creator's crossings set: the count is one too high meanwhile, and the member settles as it is taken.
 CreatorRun(t, c) ==
     /\ Outside(t)
     /\ gen[c] \ hover[c] # {} /\ c \notin ghost /\ Visible(c) /\ BodyRuns(c) /\ Unlocked(c)
@@ -425,7 +420,7 @@ CreatorRun(t, c) ==
        /\ hover' = [hover EXCEPT ![c] = gen[c] \cap Keyed]
        /\ IF c \in supd THEN ChangeCounts(t, Delta(rel, -1), {}, {}) ELSE UNCHANGED <<cnt, xing>>
     /\ UNCHANGED <<made, live, hold, leased, ended, anchors, support, reg, scoped, bodies, creating, ghost, rising,
-                   supd, lend, onto, rs, inflt, locked>>
+                   supd, lend, rs, inflt, locked>>
 
 \* The run ended without a successor: the holdover it did not reclaim is released.
 RunEnd(t, c) ==
@@ -438,7 +433,7 @@ RunEnd(t, c) ==
        /\ IF c \in supd THEN ChangeCounts(t, Delta(rel, -1), {}, {})
           ELSE xing' = [xing EXCEPT ![t] = @ \cup SettleLeft(rel)] /\ UNCHANGED cnt
     /\ UNCHANGED <<made, live, hold, leased, ended, anchors, support, reg, scoped, bodies, creating, ghost, rising,
-                   supd, lend, onto, rs, inflt, locked>>
+                   supd, lend, rs, inflt, locked>>
 
 \* The node counts its handle and each supported parent, read under that parent's lock as it
 \* subscribes, and inherits written above from its parents. The handle is the caller's once the
@@ -455,7 +450,7 @@ CreateAlloc(t, n) ==
     /\ creating' = [creating EXCEPT ![t] = [node |-> n, step |-> "hold"]]
     /\ cnt' = [cnt EXCEPT ![n] = 1 + Cardinality(Parents[n] \cap supd)]
     /\ supd' = supd \cup {n}
-    /\ UNCHANGED <<hold, leased, ended, support, heldBy, gen, hover, reg, scoped, bodies, ghost, xing, lend, onto, rs,
+    /\ UNCHANGED <<hold, leased, ended, support, heldBy, gen, hover, reg, scoped, bodies, ghost, xing, lend, rs,
                    inflt, locked>>
 
 \* The creator's generation, counted if the creator is supported; then support's
@@ -469,11 +464,11 @@ CreateHold(t) ==
           /\ heldBy' = IF held THEN [heldBy EXCEPT ![n] = c] ELSE heldBy
           /\ gen' = IF held THEN [gen EXCEPT ![c] = @ \cup {n}] ELSE gen
           /\ cnt' = IF held /\ c \in supd THEN [cnt EXCEPT ![n] = @ + 1] ELSE cnt
-          /\ support' = IF n \notin ghost /\ (Supportable(n) \/ (~held /\ c # None)) THEN support \cup {n} ELSE support
+          /\ support' = IF Supportable(n) \/ (~held /\ c # None) THEN support \cup {n} ELSE support
           /\ creating' = [creating EXCEPT ![t] =
                             IF Targets[n] = {} THEN AfterHold(creating[t]) ELSE [@ EXCEPT !.step = "register"]]
     /\ UNCHANGED <<made, live, hold, leased, ended, anchors, hover, reg, scoped, bodies, ghost, budget, rising, supd,
-                   xing, lend, onto, rs, inflt, locked>>
+                   xing, lend, rs, inflt, locked>>
 
 \* The writer joins each target's writer list under the target's lock, adding one to its count.
 CreateRegister(t) ==
@@ -486,7 +481,7 @@ CreateRegister(t) ==
        /\ xing' = [xing EXCEPT ![t] = @ \cup {<<m, 1>> : m \in {x \in X : Behind(x)}}]
     /\ creating' = [creating EXCEPT ![t] = AfterHold(creating[t])]
     /\ UNCHANGED <<made, live, hold, leased, ended, anchors, support, heldBy, gen, hover, scoped, bodies, ghost,
-                   budget, rising, supd, lend, onto, inflt, locked>>
+                   budget, rising, supd, lend, inflt, locked>>
 
 \* Tearing a ghost down: it drops its support and its body, leaves its parents, releases its generation, keyed nodes and
 \* holdover, and, if it was supported, lets go of what its edges reach.
@@ -499,16 +494,16 @@ TearDown(t, n, blocked) ==
     /\ supd' = supd \ {n}
     /\ ChangeCounts(t, Delta(IF n \in supd THEN OutE(n) ELSE {}, -1), {}, SettleLeft(gen[n]) \cup blocked)
 
-\* lifetime/dispose.rs: the node stops alone, in one hold of its scheduling lock, so that nothing settles it halfway and each
-\* edge out of it is taken back once. A child keeps that edge until the node's last value has come to it: here the node is
-\* disposed of once it has.
+\* lifetime/dispose.rs: the node stops alone, in one hold of its scheduling lock, so that nothing settles it halfway and
+\* each edge out of it is taken back once. A child keeps that edge until the node's last value has come to it: here the
+\* node is disposed of once it has.
 Dispose(t, n) ==
     /\ Outside(t) /\ Unlocked(n)
     /\ n \in Disposable \ ghost /\ hold[t][n] > 0 /\ Visible(n)
     /\ ~Delivering(n) /\ (n \in unheard => n \in Body)
     /\ ghost' = ghost \cup {n}
     /\ TearDown(t, n, {})
-    /\ UNCHANGED <<made, live, hold, leased, ended, anchors, reg, scoped, creating, rising, lend, onto, rs, inflt, locked>>
+    /\ UNCHANGED <<made, live, hold, leased, ended, anchors, reg, scoped, creating, rising, lend, rs, inflt, locked>>
 
 \* graph/node.rs Drop: a supported node freed takes one from each node its edges reach.
 Free(t, n) ==
@@ -523,8 +518,8 @@ Free(t, n) ==
           ELSE xing' = [xing EXCEPT ![t] = @ \cup SettleLeft(gen[n])] /\ UNCHANGED cnt
     /\ reg' = reg \ {n}
     /\ bodies' = IF Captures(n) # {} /\ n \notin ghost THEN bodies \cup {n} ELSE bodies
-    /\ UNCHANGED <<made, hold, leased, ended, anchors, support, scoped, creating, ghost, budget, rising, lend, onto,
-                   rs, inflt, locked>>
+    /\ UNCHANGED <<made, hold, leased, ended, anchors, support, scoped, creating, ghost, budget, rising, lend, rs,
+                   inflt, locked>>
 
 \* A node whose creator is gone, not replaced by its next run, is a node like any other.
 LeftBehind(n) == Creator[n] # None /\ heldBy[n] = None /\ n \notin replaced
@@ -558,10 +553,12 @@ SettleCrossing(t, x) ==
               /\ ChangeCounts(t, Delta(OutE(n), -1), {x}, BlockBelow(n, supd \ {n}))
               /\ UNCHANGED inflt
          [] n \in supd /\ Keep(n) ->
-              \* One with a count has no last emission any more (WorkSettled); what is below it is a rise's own walk to find.
+              \* One with a count has no last emission any more (WorkSettled); what is below it is a rise's own walk to
+              \* find.
               /\ xing' = [xing EXCEPT ![t] = @ \ {x}]
               /\ inflt' = IF n \in oneMore /\ Want(n) THEN MarkIf(n, OutE(n)) ELSE inflt
-              \* What support held for a last emission it holds no more once the node is replaced, though a rise came first.
+              \* What support held for a last emission it holds no more once the node is replaced, though a rise came
+              \* first.
               /\ support' = IF HeldAtWork(n) THEN support \cup {n}
                             ELSE IF n \in replaced THEN support \ {n} ELSE support
               /\ UNCHANGED <<supd, cnt>>
@@ -569,17 +566,17 @@ SettleCrossing(t, x) ==
               /\ xing' = [xing EXCEPT ![t] = (@ \ {x}) \cup BlockBelow(n, supd)]
               /\ UNCHANGED <<supd, support, cnt, inflt, locked>>
     /\ UNCHANGED <<made, live, hold, leased, ended, anchors, heldBy, gen, hover, reg, scoped, bodies, creating, ghost,
-                   budget, rising, lend, onto, rs, locked>>
+                   budget, rising, lend, rs, locked>>
 
 \* The fall in steps: the node shows itself let go of, reads its count again, and shows itself supported as before where
-\* that has risen meanwhile, before anything below it has lost a count. An increment is either read or sees the node down.
+\* that has risen meanwhile, before anything below it has lost a count. An increment is either read or sees the node
+\* down.
 ShowsFallen(t, x) ==
     /\ x \in xing[t] /\ Unlocked(x[1]) /\ HoldsNoLock(t)
     /\ x[1] \in InSteps /\ SyncDown(x[1])
     /\ supd' = supd \ {x[1]}
     /\ locked' = [locked EXCEPT ![x[1]] = t]
-    /\ UNCHANGED <<made, live, hold, leased, ended, anchors, support, heldBy, gen, hover, reg, scoped, bodies,
-                   creating, ghost, budget, rising, cnt, xing, lend, onto, rs, inflt, due>>
+    /\ UNCHANGED <<nvars, budget, cnt, xing, lend, rs, inflt, due>>
 FallEnds(t, x) ==
     /\ x \in xing[t] /\ locked[x[1]] = t
     /\ \E n \in {x[1]} :
@@ -592,10 +589,10 @@ FallEnds(t, x) ==
                /\ UNCHANGED supd
        /\ locked' = [locked EXCEPT ![n] = None]
     /\ UNCHANGED <<made, live, hold, leased, ended, anchors, heldBy, gen, hover, reg, scoped, bodies, creating, ghost,
-                   budget, rising, lend, onto, rs, inflt>>
+                   budget, rising, lend, rs, inflt>>
 
-\* The crossing up of a lagging node m, made by thread t. One that is supported and has one more emission only loses that
-\* (WorkSettled): what it reaches counts it already.
+\* The crossing up of a lagging node m, made by thread t. One that is supported and has one more emission only loses
+\* that (WorkSettled): what it reaches counts it already.
 RaiseLagging(t, m) ==
     /\ Unlocked(m) /\ HoldsNoLock(t)
     /\ supd' = supd \cup {m}
@@ -605,7 +602,7 @@ RaiseLagging(t, m) ==
        ELSE ChangeCounts(t, Delta(OutE(m), 1), {}, {})
     /\ inflt' = MarkIf(m, OutE(m))
     /\ UNCHANGED <<made, live, hold, leased, ended, anchors, heldBy, gen, hover, reg, scoped, bodies, creating, ghost,
-                   budget, rising, lend, onto, rs, locked>>
+                   budget, rising, lend, rs, locked>>
 
 \* The rise side: before its handle is the caller's, a rise, creation or lease's end walks down from the
 \* nodes it raised through supported nodes and crosses each lagging node it meets, a cascade another
@@ -619,21 +616,18 @@ RiseHelp(t, m) ==
 ReadsBelow(m) ==
     /\ m \in inflt \cap InSteps /\ Unlocked(m) /\ Settled(m)
     /\ locked' = [locked EXCEPT ![m] = Unmarking]
-    /\ UNCHANGED <<made, live, hold, leased, ended, anchors, support, heldBy, gen, hover, reg, scoped, bodies,
-                   creating, ghost, budget, rising, cnt, supd, xing, lend, onto, rs, inflt>>
+    /\ UNCHANGED <<nvars, budget, cnt, supd, xing, lend, rs, inflt>>
 Unmarks(m) ==
     /\ locked[m] = Unmarking
     /\ inflt' = inflt \ {m}
     /\ locked' = [locked EXCEPT ![m] = None]
-    /\ UNCHANGED <<made, live, hold, leased, ended, anchors, support, heldBy, gen, hover, reg, scoped, bodies,
-                   creating, ghost, budget, rising, cnt, supd, xing, lend, onto, rs>>
+    /\ UNCHANGED <<nvars, budget, cnt, supd, xing, lend, rs>>
 \* Any thread may lift a mark once nothing below it lags or is marked: the crossing that set it, at the
 \* end of its cascade, or a thread that lifted a mark on a node it reaches.
 LiftsMark(m) ==
     /\ m \in inflt \ InSteps /\ Settled(m)
     /\ inflt' = inflt \ {m}
-    /\ UNCHANGED <<made, live, hold, leased, ended, anchors, support, heldBy, gen, hover, reg, scoped, bodies,
-                   creating, ghost, budget, rising, cnt, supd, xing, lend, onto, rs, locked>>
+    /\ UNCHANGED <<nvars, budget, cnt, supd, xing, lend, rs, locked>>
 
 -----------------------------------------------------------------------------
 (* Runs. A run's task holds a strong reference to its node while it starts, polls or ends the run, and *)
@@ -643,18 +637,17 @@ LiftsMark(m) ==
 RunTaskEnd(t) ==
     /\ running[t] # None /\ running[t] \notin due
     /\ running' = [running EXCEPT ![t] = None]
-    /\ UNCHANGED <<made, live, hold, leased, ended, anchors, support, heldBy, gen, hover, reg, scoped, bodies,
-                   creating, ghost, budget, rising, cvars, due>>
+    /\ UNCHANGED <<nvars, budget, cvars, due>>
 
-\* engine/protocol/lifecycle.rs start_run. A task takes a reference to a node with a run due, off its lock; then, under it, the
-\* run starts, unless the node is a ghost, is scoped with no handle left, or was replaced and nothing but the task keeps it:
-\* its work is cancelled. The edge from a node disposed of, there until the last value of that is delivered, doesn't count.
-\* That nothing reaches a node is not enough: what a creator that ended leaves behind is held by nothing until it is settled.
+\* engine/protocol/lifecycle.rs start_run. A task takes a reference to a node with a run due, off its lock; then, under
+\* it, the run starts, unless the node is a ghost, is scoped with no handle left, or was replaced and nothing but the
+\* task keeps it: its work is cancelled. The edge from a node disposed of, there until the last value of that is
+\* delivered, doesn't count. That nothing reaches a node is not enough: what a creator that ended leaves behind is held
+\* by nothing until it is settled.
 RunTaken(t, n) ==
     /\ n \in due /\ running[t] = None /\ Visible(n)
     /\ running' = [running EXCEPT ![t] = n]
-    /\ UNCHANGED <<made, live, hold, leased, ended, anchors, support, heldBy, gen, hover, reg, scoped, bodies,
-                   creating, ghost, budget, rising, cvars, due, wvars>>
+    /\ UNCHANGED <<nvars, budget, cvars, due, wvars>>
 DeclinesRun(n) == n \in ghost \cup Cancelled \/ (n \in replaced /\ LetGoOf(n, support))
 RunStarts(t) ==
     /\ running[t] \in due /\ Unlocked(running[t])
@@ -663,9 +656,7 @@ RunStarts(t) ==
        /\ IF DeclinesRun(n)
           THEN atwork' = atwork \ {n} /\ unheard' = unheard \ {n} /\ overtaken' = overtaken \ {n}
           ELSE atwork' = atwork \cup {n} /\ unheard' = unheard \cup {n} /\ UNCHANGED overtaken
-    /\ UNCHANGED <<made, live, hold, leased, ended, anchors, support, heldBy, gen, hover, reg, scoped, bodies,
-                   creating, ghost, budget, rising, cvars, running, arriving, emitted, closed, struck, replaced,
-                   blocking>>
+    /\ UNCHANGED <<nvars, budget, cvars, running, arriving, emitted, closed, struck, replaced, blocking>>
     /\ oneMore' = oneMore \cup NewlyConstant
 
 -----------------------------------------------------------------------------
@@ -677,18 +668,11 @@ RunStarts(t) ==
 \* Budget bounds bodies' steps as it does every outside action. A model of bodies that go on for ever overrides this by
 \* FALSE: Budget then bounds the rest.
 WorkIsBounded == TRUE
-StepOfWork(t) == (IF WorkIsBounded THEN Outside(t) ELSE Idle(t) /\ UNCHANGED budget) /\ UNCHANGED <<made, live, hold,
-                                                                                                    leased, ended,
-                                                                                                    anchors, support,
-                                                                                                    heldBy, gen,
-                                                                                                    hover, reg,
-                                                                                                    scoped, bodies,
-                                                                                                    creating, ghost,
-                                                                                                    rising, cvars>>
+StepOfWork(t) == /\ IF WorkIsBounded THEN Outside(t) ELSE Idle(t) /\ UNCHANGED budget
+                 /\ UNCHANGED <<nvars, cvars>>
 
 \* What the lifetimes' variables keep in a step of work.
-LifetimesStay == UNCHANGED <<made, live, hold, leased, ended, anchors, support, heldBy, gen, hover, reg, scoped,
-                             bodies, creating, ghost, budget, rising, cvars>>
+LifetimesStay == UNCHANGED <<nvars, budget, cvars>>
 
 \* A change that n takes, under its lock: a run of it, or a source's value, is due. One that finds a run under way
 \* overtakes that run.
@@ -717,8 +701,8 @@ WorkFromBody(t, w, n) ==
     /\ UNCHANGED arriving
     /\ TakesChange(n)
 
-\* The deliveries of a new value of n: its readers that are not being freed are read once, and each is told under its own
-\* lock (WorkArrives).
+\* The deliveries of a new value of n: its readers that are not being freed are read once, and each is told under its
+\* own lock (WorkArrives).
 DeliveriesOf(n) == {<<n, c>> : c \in {m \in AtWork : n \in PP(m) /\ Visible(m)}}
 Delivers(n) == arriving' = arriving \cup DeliveriesOf(n)
 
@@ -754,17 +738,17 @@ SourceDelivers(n) ==
 \* What declines a change: a disposed or ended node, one asked to go that nothing reaches, and one that was let go of
 \* below a scoped node though a parent of it lives.
 Declines(c) == c \in ghost \/ c \in Cancelled \/ (c \in replaced \cup blocking /\ ~Want(c))
-\* protocol/propagate.rs release_children: the child's entry becomes ready under its lock. Whichever thread tells the last
-\* reader of a scoped node gives back the hold it had on that node.
+\* protocol/propagate.rs release_children: the child's entry becomes ready under its lock. Whichever thread tells the
+\* last reader of a scoped node gives back the hold it had on that node.
 WorkArrives(a) ==
     /\ a \in arriving /\ Unlocked(a[2])
     /\ arriving' = arriving \ {a}
     /\ IF a[1] \in scoped \ ghost /\ anchors[a[1]] = 0 /\ ~Delivering(a[1])'
        THEN /\ \E t \in Thread : xing' = [xing EXCEPT ![t] = @ \cup {<<a[1], -1>>}]
-            /\ UNCHANGED <<made, live, hold, leased, ended, anchors, support, heldBy, gen, hover, reg, scoped, bodies,
-                           creating, ghost, budget, rising, cnt, supd, lend, onto, rs, inflt, locked>>
+            /\ UNCHANGED <<nvars, budget, cnt, supd, lend, rs, inflt, locked>>
        ELSE LifetimesStay
-    /\ IF Declines(a[2]) THEN UNCHANGED <<atwork, oneMore, emitted, unheard, overtaken, closed, struck, replaced, blocking, rvars>>
+    /\ IF Declines(a[2]) THEN UNCHANGED <<atwork, oneMore, emitted, unheard, overtaken, closed, struck, replaced,
+                                          blocking, rvars>>
        ELSE TakesChange(a[2])
 
 \* The run, its last load or the batch is done, its last value delivered.
@@ -780,7 +764,8 @@ WorkEnds(n) ==
     /\ oneMore' = oneMore \cup NewlyConstant
 
 \* A node on its last chance ends: its body is dropped, and it lets go of what it reaches, as a ghost does. What it made
-\* is left behind; what it held over for its run is replaced. A node at work that can't change without it is on its last run.
+\* is left behind; what it held over for its run is replaced. A node at work that can't change without it is on its last
+\* run.
 EndForGood(t, n) ==
     /\ Unlocked(n)
     /\ ghost' = ghost \cup {n}
@@ -791,8 +776,8 @@ EndForGood(t, n) ==
     /\ replaced' = replaced \cup hover[n]
     /\ blocking' = IF Blocks(n, supd \ {n}) THEN blocking \cup {n} ELSE blocking
     /\ TearDown(t, n, BlockBelow(n, supd \ {n}))
-    /\ UNCHANGED <<made, live, hold, leased, ended, anchors, reg, scoped, creating, budget, rising, lend, onto, rs,
-                   inflt, rvars, arriving, emitted, locked>>
+    /\ UNCHANGED <<made, live, hold, leased, ended, anchors, reg, scoped, creating, budget, rising, lend, rs, inflt,
+                   rvars, arriving, emitted, locked>>
     /\ oneMore' = (oneMore \ {n}) \cup NewlyConstant
 
 \* The last emission is delivered: the node ends, under its lock. A rise that reached it would have lifted oneMore
@@ -815,8 +800,8 @@ LimitStrikes(t, n) ==
 
 \* A node with a body has its first run due once its creation is done, registered with its targets and their rises done.
 FirstRuns == {n \in AtWork \cap Body : \E t \in Thread : creating[t].node = n /\ creating'[t].node = None}
-\* What a step of the lifetimes does to work: it makes a first run due, and cancels a freed or disposed node's work. A creator that lives replaces what it lets go
-\* of; one that is gone, what it held over and nothing else.
+\* What a step of the lifetimes does to work: it makes a first run due, and cancels a freed or disposed node's work. A
+\* creator that lives replaces what it lets go of; one that is gone, what it held over and nothing else.
 WorkGoesOn ==
     /\ atwork' = ((atwork \cup FirstRuns) \cap live') \ ghost'
     /\ UNCHANGED <<arriving, emitted, closed, struck>>
@@ -828,8 +813,8 @@ WorkGoesOn ==
 WorkFollows == blocking' = blocking \cap live' /\ WorkGoesOn
 \* What such a step does to runs. A run stays due as its node ends or is let go of: a task finds that as it takes it up.
 RunsFollow == due' = (due \cup (FirstRuns \cap Runs)) \cap live' /\ UNCHANGED running
-\* What settling n, read under its lock, does to work: it keeps a node at work that nothing reaches, for one more emission,
-\* lifts that from any other node that can still change, and cancels the work of a node it lets go of.
+\* What settling n, read under its lock, does to work: it keeps a node at work that nothing reaches, for one more
+\* emission, lifts that from any other node that can still change, and cancels the work of a node it lets go of.
 WorkSettled(n) ==
     /\ blocking' = IF Blocks(n, supd') THEN blocking \cup {n} ELSE blocking \ {n}
     /\ \E kept \in {(n \in supd') /\ ~Want(n)} :
@@ -865,7 +850,6 @@ Init ==
     /\ rising = [t \in Thread |-> None]
     /\ xing = [t \in Thread |-> {}]
     /\ lend = None
-    /\ onto = {}
     /\ rs = [t \in Thread |-> {}]
     /\ inflt = {}
     /\ locked = [n \in Node |-> None]
@@ -881,8 +865,7 @@ Init ==
     /\ struck = {}
     /\ replaced = {}
     /\ blocking = {}
-    \* Support and counts as the anchors and edges of Born give them, and the marks of its registered writers
-    \* (the conjuncts above are assigned first).
+    \* Support and counts as the anchors and edges of Born give them (the conjuncts above are assigned first).
     /\ supd = TrueSup
     /\ cnt = [n \in Node |-> IF n \in Born THEN AnchorBit(n) + Cardinality({p \in supd \cap live : n \in OutE(p)}) ELSE 0]
 
@@ -893,8 +876,7 @@ SettlingBy(t) == \/ \E x \in xing[t] : \/ (SettleCrossing(t, x) \/ FallEnds(t, x
 Settling == \E t \in Thread : SettlingBy(t)
 
 LifetimeStepBy(t) ==
-    \/ CreateHold(t) \/ CreateRegister(t) \/ RiseEnd(t)
-    \/ LeaseDone(t)
+    \/ CreateHold(t) \/ CreateRegister(t) \/ RiseEnd(t) \/ LeaseDone(t) \/ FindsBehind(t)
     \/ \E n \in Node : Free(t, n)
 LifetimeStep ==
     \/ \E t \in Thread : LifetimeStepBy(t)
@@ -979,15 +961,15 @@ RefsHeld == /\ \A n \in live \ ghost : Parents[n] \cup gen[n] \subseteq live
 LetGoSound == [][LET TS == HeldForSure IN \A n \in support \ support' : n \in scoped' \/ n \in ghost' \/ n \notin TS]_vars
 
 \* Nodes that hold each other stay after the last handle, and hold what is below them: until one of them is disposed of,
-\* their source is scoped, or the node whose body made them runs again. HeldByACycle: the supported nodes on such a cycle or
-\* below one, which the properties that let go of what no handle reaches leave out.
+\* their source is scoped, or the node whose body made them runs again and nothing made outside it reads them. HeldByACycle:
+\* the supported nodes on such a cycle or below one, which the properties that let go of what no handle reaches leave out.
 RECURSIVE ReachIn(_, _)
 ReachIn(S, V) == LET nx == (UNION {OutE(n) : n \in S}) \cap V IN IF nx \subseteq S THEN S ELSE ReachIn(S \cup nx, V)
 HeldByACycle == IF reg = {} THEN {}
                 ELSE LET V == supd \cap live IN ReachIn({n \in V : n \in ReachIn(OutE(n) \cap V, V)}, V)
 
-\* Once lithia has nothing left to do, support holds the supportable nodes an anchor reaches, and of the others none that is on
-\* no cycle and below none.
+\* Once lithia has nothing left to do, support holds the supportable nodes an anchor reaches, and of the others none
+\* that is on no cycle and below none.
 NoLeak == Quiescent => support \subseteq TrueSup \cup HeldByACycle
 SupportHolds ==
     Quiescent => LET TS == TrueSup IN \A n \in Vis \ ghost : (Holdable(n) /\ n \in TS) => n \in support
@@ -998,15 +980,17 @@ GenerationsExact ==
     /\ \A c, m \in Node : m \in gen[c] <=> heldBy[m] = c
     /\ \A c \in Node : hover[c] \subseteq gen[c] \cap Keyed
 
-\* A ghost holds nothing and support never holds it.
-GhostsReleased == \A g \in ghost : g \notin support /\ gen[g] = {} /\ hover[g] = {}
+\* A ghost holds nothing, and nothing supports it again: with CountsMatch, each of its edges is given back once.
+GhostsReleased == \A g \in ghost : g \notin support \cup supd /\ gen[g] = {} /\ hover[g] = {}
 
-\* Once lithia has nothing left to do, every count is its anchor plus its in-edges from
-\* supported nodes, and every node's state follows its count.
+\* While no thread is between two steps under a node's lock, every count is its anchor plus its in-edges from supported
+\* nodes.
 CountsMatch ==
-    Quiescent => \A n \in live \ ghost :
-        /\ cnt[n] = AnchorBit(n) + Cardinality({p \in supd \cap live : n \in OutE(p)})
-        /\ (n \in supd <=> Want(n) \/ n \in oneMore)
+    (\A m \in Node : Unlocked(m)) =>
+        \A n \in live \ (ghost \cup {creating[t].node : t \in Thread}) :
+            cnt[n] = AnchorBit(n) + Cardinality({p \in supd \cap live : n \in OutE(p)})
+\* Once lithia has nothing left to do, every node's state follows its count.
+StateFollows == Quiescent => \A n \in live \ ghost : (n \in supd <=> Want(n) \/ n \in oneMore)
 \* Once lithia has nothing left to do, some mark left can be lifted, so none is stuck and
 \* a behaviour, which ends where no step of lithia's is enabled, ends with none.
 MarksLift == Quiescent => inflt = {} \/ \E m \in inflt : Settled(m)
@@ -1028,7 +1012,7 @@ HeldIsSupported ==
         /\ n \in supd \/ locked[n] # None
         /\ n \in oneMore => CannotChange(n) \/ locked[n] # None
 \* Once lithia has nothing left to do, the supported nodes are those an anchor reaches, and what a cycle holds.
-SupportExact == Quiescent => LET TS == TrueSup \ ghost IN TS \cap live \subseteq supd /\ supd \ ghost \subseteq TS \cup HeldByACycle
+SupportExact == Quiescent => LET TS == TrueSup \ ghost IN TS \cap live \subseteq supd /\ supd \subseteq TS \cup HeldByACycle
 
 \* A node support's self-reference would hold loses its last strong reference only when no anchor
 \* reaches it: a node let go of that an anchor reaches again lives until it is held again.
@@ -1045,8 +1029,8 @@ DeclineOnlyWhereAsked ==
     [][Declined # {} => LET TS == TrueSup IN
          \A n \in Declined \ ghost : /\ Total(hold, n) = 0 /\ n \in replaced \cup ((scoped \cup blocking) \ TS)
                                      /\ n \in (due \ due') \cap replaced => LetGoOf(n, support)]_vars
-\* No run starts once its work was cancelled: at a scoped node without a handle, at a replaced one that no handle, reader
-\* or capture holds, or at a node let go of with its run due.
+\* No run starts once its work was cancelled: at a scoped node without a handle, at a replaced one that no handle,
+\* reader or capture holds, or at a node let go of with its run due.
 CancelledStartsNoRun ==
     [][\A n \in (due \ due') \cap atwork' :
          /\ n \in atwork \/ Want(n) \/ n \in replaced
@@ -1059,9 +1043,9 @@ DueIsAtWork == \A n \in due \ ghost : n \in atwork \cap unheard \/ n \in AskedTo
 \* A node ends with its last run not started only if a change came after its last emission.
 LastRunStarts == [][\A n \in (closed' \ closed) \cap due : emitted[n] > 0]_vars
 
-\* With AtWork: work starts only at a node support reaches, by its count, unless it is scoped, below a scoped node, or let
-\* go of by its creator; or unless it comes from a node that was let go of while it was at work. So a node at work never
-\* has to gain support by it: keeping one at work as support falls is enough.
+\* With AtWork: work starts only at a node support reaches, by its count, unless it is scoped, below a scoped node, or
+\* let go of by its creator; or unless it comes from a node that was let go of while it was at work. So a node at work
+\* never has to gain support by it: keeping one at work as support falls is enough.
 ReachedByCount(n) == \/ n \notin scoped /\ cnt'[n] > 0 /\ n \notin BlockedOf(anchors')
                      \/ n \in scoped' \cup BlockedOf(anchors')
                      \/ Creator[n] # None /\ heldBy'[n] = None
@@ -1085,10 +1069,10 @@ ScopedRunIsCancelled == oneMore \cap Cancelled = {}
 OneEnds ==
     /\ closed \subseteq ghost /\ struck \subseteq closed /\ \A n \in struck : emitted[n] = 0
     /\ closed \cap (atwork \cup oneMore) = {} /\ \A a \in arriving : a[1] \notin closed
-\* No change is lost: a node that ends on an emission has emitted the last change it took, and has none on its way; and a
-\* change on its way is taken, unless the limit ended the node or it was asked to go or disposed of. What was written to a
-\* source is delivered, whether it ends then or is disposed of first.
-\* Not so a node below a scoped one, which goes with it, wait for what a parent p that has nothing to do with that one gives it.
+\* No change is lost: a node that ends on an emission has emitted the last change it took, and has none on its way; and
+\* a change on its way is taken, unless the limit ended the node or it was asked to go or disposed of. What was written
+\* to a source is delivered, whether it ends then or is disposed of first. Not so a node below a scoped one, which goes
+\* with it, wait for what a parent p that has nothing to do with that one gives it.
 GoesWithAScoped[n \in Node] == \E p \in Parents[n] : p \in scoped \/ GoesWithAScoped[p]
 GoesBefore(n, p) == \E q \in Parents[n] \ {p} : q \in scoped \/ GoesWithAScoped[q]
 LastChangeSeen ==
@@ -1108,16 +1092,16 @@ NotDueWhileFed == Quiescent => {n \in oneMore : ~CannotChange(n)} \cap FedFromOu
 DueOnceNothingChangesIt == Quiescent => \A n \in atwork \ (ghost \cup replaced \cup Cancelled) : CannotChange(n) => n \in oneMore
 \* A node at work is supported, or about to be, and lives; unless it was asked to go.
 WorkIsHeld == \A n \in atwork : n \in live /\ (n \in supd \/ cnt[n] > 0 \/ n \in AskedToGo)
-\* Work is not cut short by support: a node stops being at work supported and alive, as its run ends, unless it ended for
-\* good, was disposed of or was asked to go.
+\* Work is not cut short by support: a node stops being at work supported and alive, as its run ends, unless it ended
+\* for good, was disposed of or was asked to go.
 WorkIsNotCutShort ==
     [][/\ \A n \in atwork \ (atwork' \cup ghost' \cup AskedToGo \cup AskedToGo') :
              n \in live' /\ ((n \in supd /\ n \in supd') \/ OnItsWayUp(n))
        \* A replaced one that a reader or a capture holds stops as its work ends, in a step that moves nothing else.
        /\ \A n \in (atwork \cap replaced') \ (atwork' \cup ghost' \cup Cancelled') :
              ~LetGoOf(n, support') => supd' = supd /\ xing' = xing]_vars
-\* Nothing ends that a handle in someone's hands reaches as it ends and that can still change, as a keyed node its creator
-\* holds can.
+\* Nothing ends that a handle in someone's hands reaches as it ends and that can still change, as a keyed node its
+\* creator holds can.
 EndsUnreached == [][\A n \in closed' \ closed : n \notin FedFromOutside \/ (CannotChange(n) /\ (n \in Keyed => heldBy[n] = None))]_vars
 \* What was asked to go and nothing keeps is not at work.
 CancelledRunStops ==
@@ -1138,7 +1122,8 @@ LeftBehindIsOrdinary ==
             /\ n \in supd <=> anchors[n] # 0 \/ n \in oneMore \/ PP(n) \cap supd # {} \/ \E w \in reg \cap supd : n \in Targets[w]
             /\ n \in supd => n \in support
 \* Whatever bodies do, a node that no handle reaches is let go of in the end, if it is on no cycle and below none: once
-\* nothing is left but bodies' runs, support holds nothing else. Progress says a node on its last chance never stays there.
+\* nothing is left but bodies' runs, support holds nothing else. Progress says a node on its last chance never stays
+\* there.
 OnlyHeldOrOnACycle == supd \subseteq FedFromOutside \cup HeldByACycle
 GoneInTheEnd == Quiescent /\ oneMore = {} => OnlyHeldOrOnACycle
 
