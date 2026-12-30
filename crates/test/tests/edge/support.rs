@@ -492,7 +492,7 @@ async fn a_write_cycle_a_rerun_replaces_ends_unless_something_outside_reads_it()
         let maker: DerivedHandle<()> = node!(|page| {
             let _ = page.get();
             let (_, _, w): (SourceHandle<u32>, DerivedHandle<u32>, DerivedHandle<()>) =
-                write_cycle(node!(0), &made_runs);
+                write_cycle(node!(0), made_runs);
             if *read_outside {
                 made.lock().unwrap().get_or_insert(w);
             }
