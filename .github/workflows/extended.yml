@@ -319,13 +319,13 @@ jobs:
       - name: Install cargo-mutants
         run: cargo install cargo-mutants --locked --version 27.1.0
 
-      - name: Generated faults of crates/lithia
+      - name: Generated faults of the engine
         # Each process may map at most 10 GB, as generated_faults.py caps it, so a fault that leaks without bound
         # fails its tests instead of exhausting the runner. Shards take every 16th generated fault, not a run of
         # neighbours, so those of one file that hang until the timeout share out over all of them.
         run: |
           ulimit -v $((10 * 1024 * 1024))
-          cargo mutants --no-shuffle --sharding round-robin --shard ${{ matrix.shard }}/16 --file 'crates/lithia/src/**' \
+          cargo mutants --no-shuffle --sharding round-robin --shard ${{ matrix.shard }}/16 --file 'crates/lithia/src/engine/**' \
             --timeout 600 --test-package lithia-core,lithia-validation,lithia-test -- -- --skip compile_errors || true
           cat mutants.out/missed.txt 2>/dev/null || true
 

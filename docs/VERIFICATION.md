@@ -296,7 +296,7 @@ such a mark; the TLA+ model catches it (L34).
 
 ### cargo-mutants
 
-`extended.yml` runs cargo-mutants on a manual run, over `crates/lithia` in 16 shards, each taking every
+`extended.yml` runs cargo-mutants on a manual run, over `crates/lithia/src/engine` in 16 shards, each taking every
 16th mutant; the weekly run leaves it out while the engine is still changing. It runs the tests of `lithia-core`, `lithia-validation` and `lithia-test`, but
 not the compile-fail cases, and lists the mutants they leave alive. `.cargo/mutants.toml` leaves out the
 mutants reviewed as unable to change what lithia does, one pattern each, under its reason:

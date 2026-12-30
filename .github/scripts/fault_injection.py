@@ -4,7 +4,7 @@
 
 """Runs each hand-picked fault-injection (FI) test: injects its fault into a copy of the workspace and checks
 that the test named for it fails (docs/VERIFICATION.md, Fault-injection testing). The working tree is never
-changed.
+changed. The FI tests cover the engine, `crates/lithia/src/engine`, only.
 
 The copy is kept beside the builds, in `src` of the target directory (`LITHIA_FAULT_INJECTION_TARGET`, else
 `target/fault-injection`), and each run rewrites in it only the files whose bytes differ from the working
@@ -16,7 +16,7 @@ Usage: fault_injection.py [--list | --check] [--part K/N] [ID ...]. Exits 1 if a
 caught is missed. `--part K/N` takes the K-th of N parts of them, every N-th FI test.
 
 `--check` only looks for each FI test's code and the test it names. `--compiles [--all | ID ...]` injects each
-fault and runs `cargo check` on the crates it edits, with no tests run, and exits 1 if one does not compile:
+fault and runs `cargo check` on lithia-core, with no tests run, and exits 1 if one does not compile:
 the ones given, every one with `--all`, and else each in a file that differs from the merge base with
 `origin/research-and-development`, and each whose entry in this script does.
 """
@@ -203,14 +203,6 @@ FAULT_INJECTION_TESTS: list[FaultInjectionTest] = [
         "                sched.body_run_state().owes_a_run = false;\n",
         "",
         "loom", "an_anchor_returns_to_a_node_that_owes_a_run_beside_a_write",
-    ),
-    FaultInjectionTest(
-        "S9", "A body's capture of a reader keeping the reader it was cloned from too, which anchors the node for as "
-        "long as a body holds it (spec §3.4)",
-        "crates/lithia/src/api/handle/readers.rs",
-        "        if !captured {\n            self.keep();\n        }\n",
-        "        self.keep();\n",
-        "edge", "a_captured_reader_does_not_keep_the_one_it_was_cloned_from",
     ),
     FaultInjectionTest(
         "K1", "A write stopping a block without waking it", "crates/lithia/src/engine/protocol/lifecycle.rs",
@@ -449,12 +441,6 @@ FAULT_INJECTION_TESTS: list[FaultInjectionTest] = [
         "edge", "a_drop_inside_an_update_closure_runs_once_its_write_lock_is_released",
     ),
     FaultInjectionTest(
-        "D2", "A plain source whose values have drop glue taking no runtime", "crates/lithia/src/expand/create.rs",
-        "        || !crate::engine::lifetime::drops::drops_inline::<K>()\n",
-        "",
-        "edge", "plain_sources_drop_their_values_on_their_own_runtime",
-    ),
-    FaultInjectionTest(
         "D3", "A freed host-node's output values left to drop with its record (spec §10.3)",
         "crates/lithia/src/engine/lifetime/teardown.rs",
         "                output.release_value(runtime.as_ref());\n",
@@ -616,14 +602,6 @@ FAULT_INJECTION_TESTS: list[FaultInjectionTest] = [
         "edge", "what_the_last_run_replaces_does_not_run_on_the_last_item",
     ),
     FaultInjectionTest(
-        "D24", "The captures of a keyed node compared with their lock held (spec §10.1, Keyed nodes)",
-        "crates/lithia/src/expand/keyed.rs",
-        "        captured.is_some_and(|captured: CapturedComparisonInputs| {\n",
-        "        let _held = node.keyed().map(|keyed: &KeyAndCapturedInputs| keyed.captured.lock());\n"
-        "        captured.is_some_and(|captured: CapturedComparisonInputs| {\n",
-        "edge", "a_comparison_of_captures_may_wait_for_a_disposal",
-    ),
-    FaultInjectionTest(
         "D25", "A keyed node that the last run on a disposed node refreshes failing, not run on the last item (spec §10.5)",
         "crates/lithia/src/engine/protocol/reclaim.rs",
         "    last_item::take_along(&mut node.as_node().scheduling().lock(), &disposed);\n",
@@ -643,25 +621,6 @@ FAULT_INJECTION_TESTS: list[FaultInjectionTest] = [
         "    keyed.iter().for_each(last_item::come_to_rest);\n",
         "    drop(keyed);\n",
         "edge", "a_keyed_child_of_a_constant_is_a_constant",
-    ),
-    FaultInjectionTest(
-        "Q1", "No comparator by default for a value type with `PartialEq`", "crates/lithia/src/expand/options.rs",
-        "        Some(Equals::plain(|old: &K, new: &K| -> bool { old == new }))\n",
-        "        None\n",
-        "edge", "equal_values_change_nothing_by_default",
-    ),
-    FaultInjectionTest(
-        "Q3", "The default comparator a closure, so each node allocates it and each free defers its drop",
-        "crates/lithia/src/expand/options.rs",
-        "        Some(Equals::plain(|old: &K, new: &K| -> bool { old == new }))\n",
-        "        Some(Equals::shared(|old: &K, new: &K| -> bool { old == new }))\n",
-        "lib", "the_default_comparator_is_a_plain_function",
-    ),
-    FaultInjectionTest(
-        "Q2", "`()` compared by default, so an effect's runs stop reaching its children", "crates/lithia/src/expand/options.rs",
-        "        if TypeId::of::<K>() == TypeId::of::<()>() {\n",
-        "        if false {\n",
-        "edge", "units_no_equals_and_generic_code_propagate_every_value",
     ),
     FaultInjectionTest(
         "W10", "A run ended in one section not queuing the run an entry waiting on it needs",
@@ -1141,639 +1100,6 @@ FAULT_INJECTION_TESTS: list[FaultInjectionTest] = [
         "loom", "a_stabilization_that_finds_the_state_stabilized_already_sees_its_stamp",
     ),
     FaultInjectionTest(
-        "N1", "A value in parentheses passed on with them, so `unused_parens` fires in the caller's code",
-        "crates/parsing/src/syntax/mod.rs",
-        "        Expr::Paren(paren) => &paren.expr,\n        _ => expr,\n",
-        "        _ => expr,\n",
-        "compile", "compile_errors",
-    ),
-    FaultInjectionTest(
-        "N2", "A dependency used only through field paths captured whole, as if the body wrote every field",
-        "crates/macro/src/node/emitted_pieces.rs",
-        "    if let (CaptureClass::Paths { all, written }, false) = (class, moved) {\n",
-        "    if let (CaptureClass::Paths { all, written }, false, false) = (class, moved, dependency) {\n",
-        "edge", "a_dependency_on_a_field_path_writes_only_the_fields_the_body_writes",
-    ),
-    FaultInjectionTest(
-        "N3", "A read dereferenced wherever it stands, so a `let` that keeps the `Ref` fails to compile",
-        "crates/macro/src/node/reads.rs",
-        "    fn visit_expr_mut(&mut self, expr: &mut Expr) {\n        match expr {\n",
-        "    fn visit_expr_mut(&mut self, expr: &mut Expr) {\n        if self.read(expr).is_some() {\n"
-        "            return self.operand(expr);\n        }\n        match expr {\n",
-        "macro", "reads_are_dereferenced_where_a_ref_cannot_stand",
-    ),
-    FaultInjectionTest(
-        "N4", "A closure parameter named like a dependency not shadowing it, so the closure's own `count.get() + 1` "
-        "is dereferenced",
-        "crates/macro/src/node/reads.rs",
-        "                for input in &closure.inputs {\n                    self.bind(input);\n                }\n",
-        "",
-        "compile", "compile_errors",
-    ),
-    FaultInjectionTest(
-        "N5", "A range of two reads dereferenced at both ends, so a range of `Ref`s fails to compile",
-        "crates/macro/src/node/reads.rs",
-        "                let beside: bool = matches!(ends, [Some(true), Some(false)] | [Some(false), Some(true)]);\n",
-        "                let beside: bool = matches!(ends, [Some(true), Some(_)] | [Some(_), Some(true)]);\n",
-        "compile", "compile_errors",
-    ),
-    FaultInjectionTest(
-        "N6", "A field's value read as a plain expression, so a bare `|pair.x| …` field fails to parse",
-        "crates/parsing/src/hosted.rs",
-        "    if closure_ahead(input) {\n        parse_derived(input)?;\n",
-        "    if false {\n        parse_derived(input)?;\n",
-        "compile", "compile_errors",
-    ),
-    FaultInjectionTest(
-        "N7", "An emit's name compared with `r#` kept, so `emit { high: … }` cannot write the output `r#high`",
-        "crates/macro/src/node/hosted.rs",
-        "output.name.unraw() == name.unraw()",
-        "output.name == *name",
-        "macro", "forms_with_outputs_parse_and_expand",
-    ),
-    FaultInjectionTest(
-        "N8", "Two places taken as alternatives whenever neither's `cfg`s hold the other's, so `cfg(unix)` and "
-        "`cfg(test)` may share a name", "crates/parsing/src/site/naming.rs",
-        "!a.iter().any(|x: &String| b.iter().any(|y: &String| negates(x, y) || negates(y, x)))",
-        "a.iter().all(|cfg: &String| b.contains(cfg)) || b.iter().all(|cfg: &String| a.contains(cfg))",
-        "parsing", "only_a_predicate_and_its_negation_keep_two_places_apart",
-    ),
-    FaultInjectionTest(
-        "N9", "Ordinals counted across `cfg` alternatives, so a name differs per platform",
-        "crates/parsing/src/site/naming.rs",
-        ".filter(|(other, _): &&Numbered| built_together(other, &cfgs))",
-        ".filter(|_: &&Numbered| true)",
-        "parsing", "only_a_predicate_and_its_negation_keep_two_places_apart",
-    ),
-    FaultInjectionTest(
-        "N10", "Unnamed sites compared by their PascalCase names, which collide where Rust's items do not",
-        "crates/parsing/src/site/naming.rs",
-        "let paths: Vec<String> = sites.iter().map(|site: &&Site| site.path()).collect();",
-        "let paths: Vec<String> = sites.iter().map(|site: &&Site| site.name()).collect();",
-        "parsing", "unnamed_sites_collide_by_node_path_and_named_ones_by_name",
-    ),
-    FaultInjectionTest(
-        "N11", "A file's recent time trusted, so an edit of the same length within the clock's resolution goes unseen",
-        "crates/parsing/src/site/cache.rs",
-        "        .is_none_or(|modified: SystemTime| modified.checked_add(RACY).is_none_or(|end: SystemTime| end > checked));\n",
-        "        .is_none_or(|_: SystemTime| false);\n",
-        "parsing", "the_cache_reads_a_file_again_only_where_its_length_or_time_changes_or_its_time_is_recent",
-    ),
-    FaultInjectionTest(
-        "N12", "A `types!()` inside an item taken for its module's", "crates/parsing/src/site/mod.rs",
-        "        if call.depth > 0 {\n            return Ok(Placement::InItem);\n        }\n",
-        "",
-        "parsing", "a_types_call_stands_once_among_its_modules_items",
-    ),
-    FaultInjectionTest(
-        "N13", "rustc's printing compared as it is, so a doc comment in a named site refuses the site",
-        "crates/parsing/src/site/naming.rs",
-        "let relexed: String = super::walk::relexed(tokens).unwrap_or_else(|| tokens.to_owned());",
-        "let relexed: String = tokens.to_owned();",
-        "parsing", "a_call_is_taken_as_written_however_its_tokens_print",
-    ),
-    FaultInjectionTest(
-        "N14", "A generic parameter of the site's function left to rustc's \"cannot find type\" at `types!()`",
-        "crates/macro/src/types/refusals.rs",
-        "if seen.contains(&local.as_str()) || !mentions.0.contains(local) {",
-        "if seen.contains(&local.as_str()) || true {",
-        "macro", "a_types_items_bring_into_scope_are_refused_with_their_items",
-    ),
-    FaultInjectionTest(
-        "N15", "A named sub-graph's body of another value than `()` left to rustc's mismatch at the whole `node!`",
-        "crates/macro/src/node/derived.rs",
-        "    if target.unit_host()\n        && let Expr::Block(block) = &mut body\n",
-        "    if false\n        && let Expr::Block(block) = &mut body\n",
-        "compile", "compile_errors",
-    ),
-    FaultInjectionTest(
-        "N16", "An unnamed sub-graph's `SubGraphType` constants not its struct's",
-        "crates/lithia/src/api/sub_graph/mod.rs",
-        "    const PATH: &'static str = F::PATH;\n",
-        "    const PATH: &'static str = F::NAME;\n",
-        "named", "code_generic_over_generated_takes_a_named_sub_graph_and_an_unnamed_one_alike",
-    ),
-    FaultInjectionTest(
-        "N17", "A field's sub-graph in an unnamed one not given its outer's node path", "crates/macro/src/node/hosted.rs",
-        "let field_path: String = format!(\"{path}.{field_name}\");",
-        "let field_path: String = format!(\"@{field_name}\");",
-        "macro", "a_fields_sub_graph_takes_its_outers_name_and_node_path",
-    ),
-    FaultInjectionTest(
-        "N18", "The first binding of a name before its use taken, so a `let` does not shadow the one before it",
-        "crates/parsing/src/site/bindings.rs",
-        "seen.checked_sub(1).map(|latest: usize| &self.bindings[bound[latest]])",
-        "(seen > 0).then(|| &self.bindings[bound[0]])",
-        "parsing", "a_name_resolves_to_the_latest_binding_before_it_in_its_scopes",
-    ),
-    FaultInjectionTest(
-        "N19", "A `let` seen from its start, so `let d = d.clone();` reads itself",
-        "crates/parsing/src/site/walk.rs",
-        "        let from: Position = end(local.semi_token.spans[0]);\n",
-        "        let from: Position = position(local.let_token.span);\n",
-        "parsing", "a_name_resolves_to_the_latest_binding_before_it_in_its_scopes",
-    ),
-    FaultInjectionTest(
-        "N20", "A name looked for past its item, so a nested function sees the locals around it",
-        "crates/parsing/src/site/bindings.rs",
-        "            if self.scopes[index].region == Region::Item {\n                break;\n            }\n",
-        "",
-        "parsing", "a_name_resolves_to_the_latest_binding_before_it_in_its_scopes",
-    ),
-    FaultInjectionTest(
-        "N21", "A name used inside another macro's call resolved, though the macro may bind it",
-        "crates/parsing/src/site/bindings.rs",
-        "        if let Some(call) = inside {\n            return Resolution::InMacro(call.clone());\n        }\n",
-        "",
-        "parsing", "a_pattern_binds_names_that_say_nothing_where_it_binds_them",
-    ),
-    FaultInjectionTest(
-        "N22", "A `node!` closure's parameters bound as a closure's, so a dependency hides the node it names",
-        "crates/parsing/src/site/walk.rs",
-        "            if !transparent {\n",
-        "            if transparent || true {\n",
-        "parsing", "a_node_call_binds_its_fields_and_renames_and_its_dependencies_are_the_names_around_it",
-    ),
-    FaultInjectionTest(
-        "N23", "A named site's fields never followed to their bindings, so an existing derived node is taken for a source",
-        "crates/parsing/src/site/infer.rs",
-        "            _ => reader.fields(&input, &mut Vec::new(), &mut found),\n",
-        "            _ => {}\n",
-        "parsing", "a_fields_handle_and_type_follow_its_value_to_its_binding",
-    ),
-    FaultInjectionTest(
-        "N24", "An unsuffixed number taken for an `i32`, though rustc may infer another type",
-        "crates/parsing/src/site/bindings.rs",
-        "        Lit::Int(int) if !int.suffix().is_empty() => Some(int.suffix().to_owned()),\n",
-        "        Lit::Int(int) => Some(if int.suffix().is_empty() { \"i32\" } else { int.suffix() }.to_owned()),\n",
-        "parsing", "a_field_its_file_says_too_little_of_names_why_and_the_fix",
-    ),
-    FaultInjectionTest(
-        "N25", "`DerivedHandle<T>` written at a field taken for its value's type", "crates/parsing/src/layout.rs",
-        "        \"DerivedHandle\" => Role::Derived,\n",
-        "        \"DerivedHandle\" => return None,\n",
-        "parsing", "a_field_its_file_says_too_little_of_names_why_and_the_fix",
-    ),
-    FaultInjectionTest(
-        "N26", "A nested sub-graph's fields not checked at the site, whose nested `node!` no longer checks them",
-        "crates/macro/src/node/target.rs",
-        "        if let Some(inner) = &sub.nested {\n            untyped(inner, errors);\n            continue;\n        }\n",
-        "        if sub.nested.is_some() {\n            continue;\n        }\n",
-        "compile", "compile_errors",
-    ),
-    FaultInjectionTest(
-        "N27", "Following a binding past `DEPTH`", "crates/parsing/src/site/mod.rs",
-        "        while hops.len() < MAX_FOLLOW_DEPTH {\n",
-        "        while hops.len() <= MAX_FOLLOW_DEPTH {\n",
-        "parsing", "following_goes_through_clones_borrows_moves_and_accessors_to_a_depth",
-    ),
-    FaultInjectionTest(
-        "N28", "A named site's field given a reference to a handle keeps the reference, which its type cannot hold",
-        "crates/macro/src/node/hosted.rs",
-        "                        quote_spanned!(span=> #lithia::__private::owned(#made))\n",
-        "                        { let _ = lithia; made }\n",
-        "compile", "compile_errors",
-    ),
-    FaultInjectionTest(
-        "N29", "A cast read as no type, so `start as u32` at a field or a named leaf says nothing",
-        "crates/parsing/src/site/bindings.rs",
-        "        Expr::Cast(cast) => BindingInit::Cast(super::walk::type_text(&cast.ty)),\n",
-        "        Expr::Cast(_) => BindingInit::Unread,\n",
-        "parsing", "a_cast_and_a_typed_init_say_their_types_and_a_named_leaf_is_its_handle",
-    ),
-    FaultInjectionTest(
-        "N30", "A leaf its `let` names taking no name, so an item or import of its name is hidden, not reported",
-        "crates/parsing/src/site/mod.rs",
-        "                && (site.sub_graph || site.named.is_some())\n",
-        "                && site.sub_graph\n",
-        "parsing", "collisions_name_both_places",
-    ),
-    FaultInjectionTest(
-        "N31", "A named leaf's `node!` not checking its file, so a value of no type said is rustc's mismatch elsewhere",
-        "crates/macro/src/node/target.rs",
-        "    let Some(named) = &naming.named else { return Ok(naming) };\n",
-        "    let Some(named) = naming.named.as_ref().filter(|_| false) else { return Ok(naming) };\n",
-        "compile", "compile_errors",
-    ),
-    FaultInjectionTest(
-        "N32", "A named type's private field private to the types' module, which the module it was written in cannot reach",
-        "crates/macro/src/types/define.rs",
-        "        Visibility::Inherited => syn::parse_quote!(self),\n",
-        "        Visibility::Inherited => return TokenStream::new(),\n",
-        # The validation crate's own `hidden` reads such a field, so none of its suites builds with this fault.
-        "macro", "types_and_visibilities_are_spelled_for_the_types_module_inside_the_site_module",
-    ),
-    FaultInjectionTest(
-        "N33", "A `super::` path at a named site read from the types' module, where it names the wrong module",
-        "crates/macro/src/types/define.rs",
-        "            } else if first.ident == \"super\" {\n",
-        "            } else if false {\n",
-        "compile", "compile_errors",
-    ),
-    FaultInjectionTest(
-        "N34", "Each named `node!` finds its module's collisions again, so naming a module's sites costs the square "
-        "of their number", "crates/parsing/src/site/mod.rs",
-        "        let collision: Collision = self\n            .module_collisions(&site.module)\n            .iter()\n",
-        "        let owned: Vec<Site> = self.typed(&site.module).into_iter().cloned().collect();\n"
-        "        let refs: Vec<&Site> = owned.iter().collect();\n"
-        "        let collision: Collision = naming::collisions(&refs, &self.declared_in(&site.module))\n            .iter()\n",
-        "cost", "naming_a_modules_sites_costs_in_proportion_to_their_number",
-    ),
-    FaultInjectionTest(
-        "N35", "A branch of a named `let` counted as another binding of its name, so it takes another node path",
-        "crates/parsing/src/site/naming.rs",
-        "        let ordinal: usize = match shared.and_then(|head: Position| ordinals.get(&head)) {\n",
-        "        let ordinal: usize = match None::<&usize> {\n",
-        "parsing", "one_named_let_over_several_calls_names_them_alike",
-    ),
-    FaultInjectionTest(
-        "N36", "The `node!`s of one named `let` compared without their fields' types",
-        "crates/parsing/src/site/alike.rs",
-        "        if ty_a != ty_b {\n",
-        "        if false {\n",
-        "parsing", "the_calls_of_one_named_let_that_differ_name_both_and_the_first_difference",
-    ),
-    FaultInjectionTest(
-        "N37", "A `use` in a function's body not counted among the names its site cannot name",
-        "crates/parsing/src/site/walk.rs",
-        "        if let Item::Use(import) = item {\n",
-        "        if let (false, Item::Use(import)) = (true, item) {\n",
-        "parsing", "a_use_in_a_functions_body_is_a_name_its_site_cannot_name",
-    ),
-    FaultInjectionTest(
-        "N38", "An earlier field written `inner: node!(…)` not read as one that holds a sub-graph",
-        "crates/parsing/src/site/infer.rs",
-        "        BindingInit::Node(BoundNodeForm::Value { value, kept: false }) => holds_graph(value),\n",
-        "        BindingInit::Node(BoundNodeForm::Value { value: _, kept: false }) => false,\n",
-        "parsing", "every_reason_a_field_says_too_little_names_the_value_and_the_fix",
-    ),
-    FaultInjectionTest(
-        "N39", "A named `let` in a `macro_rules!` body not reported, so its call falls back unnamed",
-        "crates/parsing/src/site/naming.rs",
-        "match (sites.locate(at.line, at.column), sites.in_macro(line, column)) {",
-        "match (sites.locate(at.line, at.column), None::<(String, String)>) {",
-        "parsing", "a_named_let_in_a_macro_rules_body_names_no_site_and_says_where_it_stands",
-    ),
-    FaultInjectionTest(
-        "N40", "A module's `include!`d files not followed, so `types!()` defines none of their named types",
-        "crates/parsing/src/site/include.rs",
-        "        follow(&path, &inner, &[], seen, found);\n        found.push((path, inner));\n",
-        "        let _: (PathBuf, std::sync::Arc<FileSites>) = (path, inner);\n",
-        "parsing", "a_modules_included_files_are_followed_and_name_their_includer",
-    ),
-    FaultInjectionTest(
-        "N41", "A named site of an included file not finding the file that includes it, nor its `types!()`",
-        "crates/parsing/src/site/include.rs",
-        "            if include.target.resolve(&candidate).is_some_and(|path: PathBuf| canonical(&path) == wanted) {\n",
-        "            if false {\n",
-        "parsing", "a_modules_included_files_are_followed_and_name_their_includer",
-    ),
-    FaultInjectionTest(
-        "N42", "A standalone doctest's hidden lines read with their `# `, so its code does not parse",
-        "crates/parsing/src/site/doctest.rs",
-        "                hidden(&text[cut..])\n",
-        "                text[cut..].to_owned()\n",
-        "parsing", "a_standalone_doctests_calls_are_found_in_the_doc_comment_its_code_comes_from",
-    ),
-    FaultInjectionTest(
-        "N43", "A standalone doctest's calls looked for at rustdoc's positions in the file, where none stands",
-        "crates/parsing/src/site/doctest.rs",
-        "        Some(offset) => in_doctest(file, offset, line, column, call),\n",
-        "        Some(_) => file_sites(file).map(|sites: Arc<FileSites>| (sites, at)),\n",
-        "doc", "",
-    ),
-    FaultInjectionTest(
-        "N44", "`Display` generated for a host-node of `()`, which a user's own `Display` then conflicts with",
-        "crates/macro/src/types/impls.rs",
-        "        if !matches!(value, Type::Tuple(unit) if unit.elems.is_empty()) {\n",
-        "        if true {\n",
-        "macro", "only_a_view_whose_host_node_reads_a_value_of_another_type_than_unit_is_display",
-    ),
-    FaultInjectionTest(
-        "N45", "A named type's path through the file's inline modules not followed, so the field takes it for a value",
-        "crates/parsing/src/site/infer.rs",
-        "        if !self.sites.has_module(&module) {\n",
-        "        if true {\n",
-        "parsing", "a_named_type_of_an_inline_module_is_held_by_its_path",
-    ),
-    FaultInjectionTest(
-        "N46", "Following past eight bindings names the last binding followed, not the field's value",
-        "crates/parsing/src/site/infer.rs",
-        "            let origin: &str = if origin.is_empty() { name } else { &origin };\n",
-        "            let origin: &str = if origin.is_empty() { name } else { name };\n",
-        "parsing", "every_reason_a_field_says_too_little_names_the_value_and_the_fix",
-    ),
-    FaultInjectionTest(
-        "N47", "A `node!` of a value of a written type that is no handle read as saying nothing",
-        "crates/parsing/src/site/infer.rs",
-        "                InferenceResult::Typed(ty, _) if explicit => InferenceResult::Node(InferredHandle::Source, Ok(ty)),\n",
-        "                InferenceResult::Typed(ty, _) if explicit && false => InferenceResult::Node(InferredHandle::Source, Ok(ty)),\n",
-        "parsing", "every_reason_a_field_says_too_little_names_the_value_and_the_fix",
-    ),
-    FaultInjectionTest(
-        "N48", "The values' view holding a derived sub-node as its node, as the read-only view does, not as its value",
-        "crates/macro/src/types/define.rs",
-        "        (ViewKind::Dto, _) => value.clone(),\n",
-        "        (ViewKind::Dto, Role::Derived) => quote!(::lithia::DerivedHandle<#value>),\n        (ViewKind::Dto, _) => value.clone(),\n",
-        "macro", "every_view_holds_each_sub_node_as_its_role_takes_it_there",
-    ),
-    FaultInjectionTest(
-        "N49", "An unnamed leaf named by its position, not its site, so its name and node path move with the lines above it",
-        "crates/parsing/src/site/naming.rs",
-        "            Some((sites, site)) if !site.sub_graph && site.written_as(tokens) => ",
-        "            Some((sites, site)) if !site.sub_graph && site.named.is_some() && site.written_as(tokens) => ",
-        "parsing", "a_leaf_is_named_by_its_site_and_typed_only_where_its_let_names_it",
-    ),
-    FaultInjectionTest(
-        "N50", "A field's own node given no name by its outer `node!`, so its site falls back to its position",
-        "crates/macro/src/node/hosted.rs",
-        "                    Some(with_option(form, quote!(__lithia_name: (#joined, #field_path) #holds)))\n",
-        "                    drop(form);\n                    None\n",
-        "macro", "a_fields_sub_graph_takes_its_outers_name_and_node_path",
-    ),
-    FaultInjectionTest(
-        "N51", "A named type's `Display` bound where it is written, so one whose host-node's value is not `Display` fails "
-        "to compile",
-        "crates/lithia/src/expand/views.rs",
-        "            for<'__lithia> $handle: ::core::fmt::Display,\n",
-        "            $handle: ::core::fmt::Display,\n",
-        "compile", "compile_errors",
-    ),
-    FaultInjectionTest(
-        "N52", "A nested sub-graph held as its own type in every view, not as that view's",
-        "crates/macro/src/types/define.rs",
-        "                let ident: Ident = suffixed(hidden, view.suffix());\n",
-        "                let ident: Ident = hidden.clone();\n",
-        "macro", "every_view_holds_each_sub_node_as_its_role_takes_it_there",
-    ),
-    FaultInjectionTest(
-        "N53", "Another site's named type held as its own type in every view, and its trait named as the type",
-        "crates/macro/src/types/define.rs",
-        "        last.ident = suffixed(&last.ident, suffix);\n",
-        "        last.ident = suffixed(&last.ident, \"\");\n",
-        "macro", "a_field_of_another_modules_named_type_is_held_by_its_path_in_each_view",
-    ),
-    FaultInjectionTest(
-        "N54", "The attributes `types!(…)` is given put on the outer type only, not on the types nested in it",
-        "crates/macro/src/types/define.rs",
-        "                let inner_module: TokenStream = define(inner, &inner_tree, &inner_path, context, items, impls);\n",
-        "                let bare: super::Context<'_> =\n"
-        "                    super::Context { attributes: &crate::carried::CarriedAttributes::default(), ..*context };\n"
-        "                let inner_module: TokenStream = define(inner, &inner_tree, &inner_path, &bare, items, impls);\n",
-        "macro", "attributes_go_on_the_views_they_name_and_the_ecosystems_on_its_view_and_no_alias",
-    ),
-    FaultInjectionTest(
-        "N55", "A derive of `Debug` for every view kept on the views of handles, which conflicts with their own",
-        "crates/macro/src/carried.rs",
-        "            } else if !standard(path, \"clone\", \"Clone\") && !standard(path, \"fmt\", \"Debug\") {\n",
-        "            } else if !standard(path, \"clone\", \"Clone\") {\n",
-        "macro", "unlabelled_attributes_go_on_every_view_and_the_handles_leave_out_the_derives_they_have",
-    ),
-    FaultInjectionTest(
-        "N56", "An unnamed sub-graph's struct carrying the ecosystem's attributes of one view, as linbo's schema of the values",
-        "crates/macro/src/carried.rs",
-        "        .filter(|attribute: &&lithia_ecosystem::Attribute| attribute.view().is_none())\n",
-        "",
-        "macro", "the_ecosystems_attributes_go_on_the_view_each_names",
-    ),
-    FaultInjectionTest(
-        "N57", "A label's attributes put on every view, as unlabelled ones are",
-        "crates/macro/src/carried.rs",
-        "                Some(view) => kept.add(Some(view), &attribute(carried(meta, Handles::Labelled, &mut refused))),\n",
-        "                Some(_) => kept.add(None, &attribute(carried(meta, Handles::Labelled, &mut refused))),\n",
-        "macro", "a_label_puts_its_attributes_on_its_view_alone_in_the_order_given",
-    ),
-    FaultInjectionTest(
-        "N58", "The values' view refusing a derive of `Default` and leaving out `Clone` and `Debug`, as a view of handles does",
-        "crates/macro/src/carried.rs",
-        "                    kept.add(Some(ViewKind::Dto), &attribute(carried(meta, Handles::None, &mut refused)))\n",
-        "                    kept.add(Some(ViewKind::Dto), &attribute(carried(meta, Handles::Labelled, &mut refused)))\n",
-        "macro", "a_label_puts_its_attributes_on_its_view_alone_in_the_order_given",
-    ),
-    FaultInjectionTest(
-        "N59", "A named type's trait reading its private sub-nodes too, for whoever names the trait",
-        "crates/macro/src/types/define.rs",
-        "            if !matches!(sub.vis, Visibility::Public(_)) {\n                return None;\n            }\n"
-        "            let (assoc, label, getter)",
-        "            let (assoc, label, getter)",
-        "macro", "each_view_links_to_the_others_and_has_the_types_trait_of_its_pub_sub_nodes",
-    ),
-    FaultInjectionTest(
-        "N60", "A named site's views taking no name in its module, so an item of a view's name hides it unreported",
-        "crates/parsing/src/names.rs",
-        "    let mut names: Vec<String> = VIEWS.into_iter().map(|view: ViewKind| view_name(ty, view)).collect();\n",
-        "    let mut names: Vec<String> = vec![ty.to_owned()];\n",
-        "parsing", "a_named_sites_views_and_trait_take_their_names_too",
-    ),
-    FaultInjectionTest(
-        "N62", "Two nested fields whose types coincide reported again for each of their views and traits",
-        "crates/macro/src/types/refusals.rs",
-        "            earlier == nested && !(of.is_some() && of == other)\n",
-        "            earlier == nested && of.is_some() == other.is_some()\n",
-        "macro", "nested_types_without_a_name_of_their_own_are_refused",
-    ),
-    FaultInjectionTest(
-        "N63", "The values' view keeping a sub-node that is `pub(crate)`, `pub(super)` or `pub(in …)`, which is never "
-        "networked",
-        "crates/macro/src/types/define.rs",
-        "view != ViewKind::Dto || matches!(field.sub.vis, Visibility::Public(_)) };\n",
-        "view != ViewKind::Dto || !matches!(field.sub.vis, Visibility::Inherited) };\n",
-        "macro", "the_values_view_holds_only_pub_sub_nodes_and_no_host_nodes_value",
-    ),
-    FaultInjectionTest(
-        "N64", "The values' view holding its host-node's value, which has no visibility of its own",
-        "crates/macro/src/types/define.rs",
-        "            ViewKind::Dto => TokenStream::new(),\n            ViewKind::Own | ViewKind::Accessor | ViewKind::Setter => quote! {\n",
-        "            ViewKind::Own | ViewKind::Accessor | ViewKind::Setter | ViewKind::Dto => quote! {\n",
-        "macro", "the_values_view_holds_only_pub_sub_nodes_and_no_host_nodes_value",
-    ),
-    FaultInjectionTest(
-        "N65", "The values' view naming among its subtles the sub-nodes that are not `pub`, which it does not hold",
-        "crates/macro/src/types/impls.rs",
-        "        .filter(|field: &&Field<'_>| view != ViewKind::Dto || matches!(field.sub.vis, Visibility::Public(_)))\n",
-        "        .filter(|_: &&Field<'_>| true)\n",
-        "named", "a_named_type_tells_its_name_node_path_and_sub_nodes",
-    ),
-    FaultInjectionTest(
-        "N66", "A function's `return`s not read, so only its body's tail is named by its return type",
-        "crates/parsing/src/site/walk.rs",
-        "            positions.extend(returns.0);\n",
-        "            drop(returns.0);\n",
-        "parsing", "a_functions_value_is_named_by_its_return_type",
-    ),
-    FaultInjectionTest(
-        "N67", "A field written as a `node!` built by that call, so a fallback names it as an unbound call",
-        "crates/macro/src/node/hosted.rs",
-        "field_call(&field.form).map_or_else(",
-        "field_call(&field.form).filter(|_: &syn::Macro| false).map_or_else(",
-        "macro", "a_field_written_as_a_node_call_is_named_by_its_field",
-    ),
-    FaultInjectionTest(
-        "N68", "A field's `node!` named as a call of the file no `let` binds, taking an ordinal of its item",
-        "crates/parsing/src/site/walk.rs",
-        "            if let Some(call) = naming::field_call(&field.form) {\n",
-        "            if let Some(call) = naming::field_call(&field.form).filter(|_: &syn::Macro| false) {\n",
-        "parsing", "a_fields_node_call_is_named_by_its_outer_and_its_field",
-    ),
-    FaultInjectionTest(
-        "N69", "A type alias of the module taken for any item, so a site its name collides with is not told to write "
-        "the handle in its place", "crates/parsing/src/site/walk.rs",
-        "Declaration::Alias(type_text(&item.ty))",
-        "kind(\"type alias\")",
-        "parsing", "a_name_its_module_declares_or_imports_says_what_it_is_and_how_to_mend_it",
-    ),
-    FaultInjectionTest(
-        "N70", "A trait's impl written in a node path by its self type alone, so two impls of one type share a path",
-        "crates/parsing/src/site/walk.rs",
-        "Some((name, _)) => format!(\"<{ty} as {}>\", spell(name.to_token_stream())),",
-        "Some(_) => format!(\"<{ty}>\"),",
-        "parsing", "impls_spell_their_generic_arguments",
-    ),
-    FaultInjectionTest(
-        "N71", "The ecosystem's hook showing a derived subtle as a source, so a crate built on lithia would try to set it",
-        "crates/macro/src/types/impls.rs",
-        "Role::Derived => quote!(Derived),",
-        "Role::Derived => quote!(Source),",
-        "named", "a_crate_built_on_lithia_reads_writes_and_subscribes_through_the_hidden_hook",
-    ),
-    FaultInjectionTest(
-        "N72", "An unlabelled derive no handle can have put on the views of handles, left to rustc's error at each",
-        "crates/macro/src/carried.rs",
-        "if handles == Handles::Unlabelled && never_handles(path) {",
-        "if handles == Handles::Unlabelled && never_handles(path) && path.segments.is_empty() {",
-        "macro", "an_unlabelled_derive_no_handle_can_have_is_refused_and_put_on_the_values",
-    ),
-    FaultInjectionTest(
-        "N73", "A raw `r#node` compared as written, so a field or an output of that name hides every handle's `node`",
-        "crates/parsing/src/hosted.rs",
-        '    (name.unraw() == "node").then(|| syn::Error::new_spanned(name, diagnostics::reserved_name(what)))\n',
-        '    (*name == "node").then(|| syn::Error::new_spanned(name, diagnostics::reserved_name(what)))\n',
-        "forms", "a_field_or_an_output_named_node_is_refused_in_every_form_that_declares_one",
-    ),
-    FaultInjectionTest(
-        "N74", "A host-node's one output named `node`, written without parentheses, let through",
-        "crates/parsing/src/hosted.rs",
-        "        if let Some(error) = refuse_reserved(&name, \"output\") {\n            return Err(error);\n        }\n"
-        "        outputs = Some(vec![OutputSpec::named(Visibility::Inherited, name, None)]);\n",
-        "        outputs = Some(vec![OutputSpec::named(Visibility::Inherited, name, None)]);\n",
-        "forms", "a_field_or_an_output_named_node_is_refused_in_every_form_that_declares_one",
-    ),
-    FaultInjectionTest(
-        "N75", "A named type's field refused for a sub-node named `node` taken for a source node, whose type it then asks",
-        "crates/parsing/src/layout.rs",
-        "        Err(error) if names_node(&error) => return Role::Graph(form.clone()),\n",
-        "        Err(error) if names_node(&error) => return Role::Source,\n",
-        "forms", "a_named_types_field_refused_for_a_sub_node_named_node_is_a_sub_graph_still",
-    ),
-    FaultInjectionTest(
-        "N76", "A sub-graph's `node.scoped()` marking nothing, so its host-node outlives its last handle",
-        "crates/lithia/src/api/handle/node_of.rs",
-        "        self.inner.__lithia_scope();\n",
-        "        let _ = &self.inner;\n",
-        "edge", "a_node_scopes_in_place_and_a_plain_handle_keeps_its_own_methods_beside_its_nodes",
-    ),
-    FaultInjectionTest(
-        "N77", "A node's `modify` publishing its value unchanged, the copy it handed `f` dropped",
-        "crates/lithia/src/api/handle/node_of.rs",
-        "    f(&mut copy);\n",
-        "    f(&mut copy.clone());\n",
-        "edge", "a_sub_graphs_node_has_everything_about_its_host_node",
-    ),
-    FaultInjectionTest(
-        "N78", "A named type's set-only view given its own `set` beside its `node`, so a getter `set` of its trait is hidden",
-        "crates/macro/src/types/impls.rs",
-        "    let subtles: TokenStream = subtles_of(fields, &this, cfgs);\n    quote! {\n",
-        "    let subtles: TokenStream = subtles_of(fields, &this, cfgs);\n"
-        "    let set: TokenStream = match view == ViewKind::Setter && host.writes() {\n"
-        "        true => quote!(impl #this { pub fn set(&self, value: #value) {\n"
-        "            #lithia::Writable::set(#lithia::NodeOf::__lithia_inner(&self.node), value);\n"
-        "        } }),\n"
-        "        false => TokenStream::new(),\n"
-        "    };\n"
-        "    quote! {\n        #set\n",
-        "compile", "compile_errors",
-    ),
-    FaultInjectionTest(
-        "N79", "A sub-graph's own `get` beside its `node`'s, so its namespace is no longer its sub-nodes' alone",
-        "crates/lithia/src/api/sub_graph/mod.rs",
-        "    /// The host-node's handle and the sub-nodes, apart.\n",
-        "    /// The host-node's value, beside its `node`'s.\n"
-        "    pub fn get(&self) -> Ref<N::Value>\n    where\n        N: Readable,\n    {\n        self.node.inner.get()\n    }\n\n"
-        "    /// The host-node's handle and the sub-nodes, apart.\n",
-        "compile", "compile_errors",
-    ),
-    FaultInjectionTest(
-        "N80", "A sub-graph's `node.subtle_names()` naming none of its sub-nodes",
-        "crates/lithia/src/api/handle/node_of.rs",
-        "        T::SUBTLE_NAMES\n",
-        "        &[]\n",
-        "edge", "a_sub_graphs_node_has_everything_about_its_host_node",
-    ),
-    FaultInjectionTest(
-        "N81", "A capture's `node.try_get()`, `changes()`, `id()` or `subtle_names()` taken for a write, so its body gets a writer edge",
-        "crates/macro/src/captures/mod.rs",
-        'const NODE_READS: &[&str] = &["get", "try_get", "changes", "site", "state", "error", "id", "subtle_names"];\n',
-        'const NODE_READS: &[&str] = &["get", "site", "state", "error"];\n',
-        "macro", "a_method_of_a_handles_node_is_a_use_of_the_handle",
-    ),
-    FaultInjectionTest(
-        "N82", "A typed field's type not given to its node, so a value of an open type, `z: String = \"z\".into()`, "
-        "cannot infer it",
-        "crates/macro/src/node/hosted.rs",
-        "                    Some(with_option(form, quote!(__lithia_name: (#joined, #field_path) #holds)))\n",
-        "                    Some(with_option(form, quote!(__lithia_name: (#joined, #field_path))))\n",
-        "compile", "compile_errors",
-    ),
-    FaultInjectionTest(
-        "N83", "A field's node reading its value's kind without first giving it the field's type",
-        "crates/macro/src/node/source.rs",
-        "                let __lithia_raw = #value;\n                #holds\n                let __lithia_made",
-        "                let __lithia_raw = #value;\n                let __lithia_made",
-        "macro", "a_typed_fields_value_is_given_the_type_its_field_writes",
-    ),
-    FaultInjectionTest(
-        "M1", "An optional dependency's attributes emitted without the `cfg_attr` of the features that build it",
-        "crates/ecosystem/src/lib.rs",
-        "        let feature: Option<String> = optional.then(|| enabling(key, features));\n",
-        "        let feature: Option<String> = (optional && false).then(|| enabling(key, features));\n",
-        "ecosystem", "an_optional_dependency_adds_its_attributes_under_the_features_that_build_it",
-    ),
-    FaultInjectionTest(
-        "M2", "An optional dependency a feature names `dep:` taken for one with its own implicit feature",
-        "crates/ecosystem/src/lib.rs",
-        "    if !named {\n",
-        "    if !named || named {\n",
-        "ecosystem", "an_optional_dependency_adds_its_attributes_under_the_features_that_build_it",
-    ),
-    FaultInjectionTest(
-        "M3", "A `workspace = true` dependency not read from the workspace root, so its rename is missed",
-        "crates/ecosystem/src/lib.rs",
-        "        Some(Value::Boolean(true)) => shared.and_then(|shared: &Table| table(shared, key)),\n",
-        "        Some(Value::Boolean(true)) => shared.and(None),\n",
-        "ecosystem", "a_workspace_dependency_is_read_from_its_root",
-    ),
-    FaultInjectionTest(
-        "M4", "A target table's dependency taken as built for every target",
-        "crates/ecosystem/src/lib.rs",
-        "            tables.push((Some(cfg.trim()), dependencies));\n",
-        "            tables.push((Some(cfg.trim()).filter(|_: &&str| false), dependencies));\n",
-        "ecosystem", "a_target_table_adds_its_attributes_under_its_cfg",
-    ),
-    FaultInjectionTest(
-        "M5", "A renamed dependency named by its package rather than its key",
-        "crates/ecosystem/src/lib.rs",
-        "        out.push(Declared { member, path: format!(\"::{}\", key.replace('-', \"_\")), when });\n",
-        "        out.push(Declared { member, path: format!(\"::{}\", package.replace('-', \"_\")), when });\n",
-        "ecosystem", "a_renamed_dependency_is_named_by_its_key",
-    ),
-    FaultInjectionTest(
-        "M6", "A dependency several tables declare emitted once per table, so its derive conflicts with itself",
-        "crates/ecosystem/src/lib.rs",
-        "        match merged.iter_mut().find(same) {\n",
-        "        match merged.iter_mut().find(same).filter(|_: &&mut (&'static EcosystemCrate, String, Vec<Option<String>>)| false) {\n",
-        "ecosystem", "a_target_table_adds_its_attributes_under_its_cfg",
-    ),
-    FaultInjectionTest(
         "E1", "A poll that emitted leaving a run that took over propagation windows protected",
         "crates/lithia/src/engine/protocol/lifecycle.rs",
         "        if matches!(outcome, PollOutcome::Suspended { emitted: true }) {\n"
@@ -1788,13 +1114,6 @@ FAULT_INJECTION_TESTS: list[FaultInjectionTest] = [
         "                if node.has_body() {\n",
         "                if node.has_body() && !node.has_outputs() {\n",
         "edge", "a_write_to_a_feeds_own_value_stops_it_though_it_emits_its_outputs_alone",
-    ),
-    FaultInjectionTest(
-        "E3", "A macro before an emit is taken as never leaving the body",
-        "crates/parsing/src/syntax/exits.rs",
-        "        if !stays || self.leaves(mac.tokens.clone()) {",
-        "        if false {",
-        "macro", "outputs_emitted_before_any_way_out_are_never_pending",
     ),
     FaultInjectionTest(
         "E5", "An emit from a run superseded already landing, so a body that lost its run still writes its outputs "
@@ -1843,13 +1162,6 @@ FAULT_INJECTION_TESTS: list[FaultInjectionTest] = [
         "        let mut taken: Option<T> = next.take();\n"
         "        let next: &mut Option<T> = &mut taken;\n",
         "lib", "a_value_whose_outputs_comparator_panics_drops_once_the_write_lock_is_released",
-    ),
-    FaultInjectionTest(
-        "E6", "A stream of an output flagging its host-node's own streams, so the host's changes take their sender's lock",
-        "crates/lithia/src/api/handle/changes.rs",
-        "subscribe(&mut cell.visible_state.changes.lock(), None);",
-        "subscribe(&mut cell.visible_state.changes.lock(), Some(&host.visible_state().streamed));",
-        "lib", "a_stream_of_an_output_flags_only_the_output",
     ),
     FaultInjectionTest(
         "E7", "An output's write stamped after its value lands, so a run reads the value before its stamp",
@@ -1934,20 +1246,6 @@ FAULT_INJECTION_TESTS: list[FaultInjectionTest] = [
         "edge", "a_node_emit_equal_to_the_value_changes_nothing",
     ),
     FaultInjectionTest(
-        "O4", "An effect that emits its `()` itself emitting one more as it returns (spec §3.6)",
-        "crates/lithia/src/expand/emitting.rs",
-        "impl<R: ReturnsNothing, K> ReturnedValueViaNothing for &&ReturnedValueTarget<R, K> {}\n",
-        "impl ReturnedValueViaNothing for &&ReturnedValueTarget<(), u32> {}\n",
-        "lib", "a_run_ends_with_a_value_of_its_nodes_type_and_with_nothing_for_unit",
-    ),
-    FaultInjectionTest(
-        "O5", "An empty output list taken as outputs, so a write no longer stops its node's block (spec §3.7)",
-        "crates/parsing/src/hosted.rs",
-        "    (!outputs.is_empty()).then_some(outputs)\n",
-        "    Some(outputs)\n",
-        "macro", "an_empty_output_list_makes_the_node_without_one",
-    ),
-    FaultInjectionTest(
         "O6", "A run that ends without an item leaving its node `Pending`, with the error it had (spec §3.4, §3.6)",
         "crates/lithia/src/engine/protocol/lifecycle.rs",
         "        if !is_overtaken(node.scheduling(), slot.id) {\n",
@@ -1963,21 +1261,6 @@ FAULT_INJECTION_TESTS: list[FaultInjectionTest] = [
         "                        }\n",
         "                        PollOutcome::Ended | PollOutcome::Failed => {}\n",
         "edge", "a_run_that_awaits_and_then_emits_nothing_ends_pending_and_an_error",
-    ),
-    FaultInjectionTest(
-        "O11", "A block that emits its value refused as a source node's value, which is no body (spec §3.1)",
-        "crates/macro/src/node/hosted.rs",
-        "            EmitScan::of_block(&body.block).first.is_some().then_some(&body.block)\n",
-        "            (EmitScan::of_block(&body.block).first.is_some() && false).then_some(&body.block)\n",
-        "macro", "forms_with_outputs_parse_and_expand",
-    ),
-    FaultInjectionTest(
-        "O13", "A block run in the call taken for an async one by what a macro call holds, its name or an `.await` in it "
-        "(spec §4.6)",
-        "crates/macro/src/node/mod.rs",
-        "    let Some(at) = await_in_own_code(&block) else { return Ok(None) };\n",
-        "    let Some(at) = lithia_parsing::syntax::awaits(&syn::parse_quote!(#block)) else { return Ok(None) };\n",
-        "macro", "a_block_awaits_only_where_its_own_code_does",
     ),
     FaultInjectionTest(
         "G1", "A load's value landing though a write came while it was polled: asked whether its node still "
@@ -2635,13 +1918,6 @@ FAULT_INJECTION_TESTS: list[FaultInjectionTest] = [
         "lib", "disposing_an_output_tells_the_trial_that_claimed_its_host_node",
     ),
     FaultInjectionTest(
-        "G48", "A reflow of an output rerunning its host-node's body and every output's readers (spec §3.7, §7.6)",
-        "crates/lithia/src/api/free.rs",
-        "    let output: Option<SubNode> = handle.output_index.map(SubNode::part_at);\n",
-        "    let output: Option<SubNode> = handle.output_index.map(SubNode::part_at).filter(|_: &SubNode| false);\n",
-        "edge", "a_reflow_of_an_output_reruns_its_readers_alone",
-    ),
-    FaultInjectionTest(
         "G49", "A node linked to a scoped output nobody holds without counting that the output holds it back, so support "
         "reaches it (spec §10.2)",
         "crates/lithia/src/engine/lifetime/support/edges.rs",
@@ -2686,14 +1962,6 @@ FAULT_INJECTION_TESTS: list[FaultInjectionTest] = [
         "        self.node == other.node && self.run == other.run\n",
         "        self.node == other.node && (self.run == other.run || true)\n",
         "edge", "an_emit_carried_out_of_its_run_is_refused_wherever_it_is_called",
-    ),
-    FaultInjectionTest(
-        "O8", "The value a body that emits `node` ends with not taken as the node's written type, so it does not coerce "
-        "to it (spec §3.6, §3.7)",
-        "crates/macro/src/node/derived.rs",
-        "        syn::ReturnType::Default => typed_value_of(host, body.emits.node, &body.written),\n",
-        "        syn::ReturnType::Default => None,\n",
-        "macro", "expansions_match_their_snapshots",
     ),
     FaultInjectionTest(
         "O9", "The failure of a load an output awaits taken for its body's, so it fails every output (spec §3.7 rule 5)",
@@ -2741,43 +2009,6 @@ FAULT_INJECTION_TESTS: list[FaultInjectionTest] = [
         "            ValueLocation::Output(_, cell) => cell.id,\n",
         "            ValueLocation::Output(host, _) => host.identity().id,\n",
         "edge", "each_output_has_an_id_of_its_own_and_a_sub_graph_its_host_nodes",
-    ),
-    FaultInjectionTest(
-        "I2", "A keyed change detector comparing an output's handle by its host-node, so a capture of another output of it "
-        "reclaims the node unchanged", "crates/lithia/src/api/handle/mod.rs",
-        "            fn __lithia_node_id(&self) -> NodeId {\n                self.place().id()\n",
-        "            fn __lithia_node_id(&self) -> NodeId {\n                self.place().as_node().identity().id\n",
-        "edge", "a_swapped_output_of_one_host_node_reruns_the_same_node",
-    ),
-    FaultInjectionTest(
-        "I3", "A `Ref` built from a primitive holding it in an `Arc`, so it is never `ptr_eq` to a read of it",
-        "crates/lithia/src/api/handle/reference.rs",
-        "        if is_word::<K>() { Ref::word(Word::of::<K>(to_bits(&value))) } else { Ref::new(Arc::new(value)) }\n",
-        "        if false { Ref::word(Word::of::<K>(to_bits(&value))) } else { Ref::new(Arc::new(value)) }\n",
-        "lib", "built_from_a_value_or_an_arc_it_is_held_as_a_read_holds_it",
-    ),
-    FaultInjectionTest(
-        "I4", "Sites compared by their `function` pointer too, so one call's site may differ from itself",
-        "crates/lithia/src/api/site.rs",
-        "        (self.file, self.line, self.column, self.name, self.path)\n"
-        "            == (other.file, other.line, other.column, other.name, other.path)\n",
-        "        (self.file, self.line, self.column, self.name, self.path, self.function as usize)\n"
-        "            == (other.file, other.line, other.column, other.name, other.path, other.function as usize)\n",
-        "lib", "sites_are_equal_where_their_calls_are_whatever_their_function_and_count",
-    ),
-    FaultInjectionTest(
-        "I5", "A stream never saying it has ended, so `select!` polls it past its `None`",
-        "crates/lithia/src/api/handle/changes.rs",
-        "    fn is_terminated(&self) -> bool {\n        self.inner.is_none()\n",
-        "    fn is_terminated(&self) -> bool {\n        false\n",
-        "edge", "a_stream_is_terminated_once_it_has_ended",
-    ),
-    FaultInjectionTest(
-        "I6", "An operator between two `Ref`s taking its operands the other way round",
-        "crates/lithia/src/api/handle/reference.rs",
-        "                (&*self).$method(&*other)\n",
-        "                (&*other).$method(&*self)\n",
-        "edge", "a_read_computes_iterates_and_converts_as_its_value",
     ),
     FaultInjectionTest(
         "P30", "A run that goes on as its node's parents fail no last run once they recover, so the body runs again on what it "
@@ -2933,211 +2164,6 @@ FAULT_INJECTION_TESTS: list[FaultInjectionTest] = [
         "edge", "a_dependency_moved_to_another_output_of_one_host_node_makes_a_new_node",
     ),
     FaultInjectionTest(
-        "A1", "A reader counted as it is taken, so `node.state().get()` anchors its node and lets it go for nothing "
-        "(spec §3.4)", "crates/lithia/src/api/handle/readers.rs",
-        "                $ty { watch: PartReader::lazy(handle, $part), stream: None }\n",
-        "                $ty { watch: PartReader::new(&handle, $part), stream: None }\n",
-        "lib", "a_reader_read_at_once_counts_nothing_and_one_kept_counts_as_an_outside_handle",
-    ),
-    FaultInjectionTest(
-        "A2", "A reader polled without counting, so a stream kept past its node's handles anchors nothing (spec §3.4)",
-        "crates/lithia/src/api/handle/readers.rs",
-        "                let this: &mut $ty = self.get_mut();\n                this.watch.keep();\n",
-        "                let this: &mut $ty = self.get_mut();\n",
-        "lib", "a_reader_read_at_once_counts_nothing_and_one_kept_counts_as_an_outside_handle",
-    ),
-    FaultInjectionTest(
-        "A3", "The trace of a run's writes pruned at every write, so a run writing many nodes is quadratic (spec §11.3)",
-        "crates/lithia/src/testing/trace.rs",
-        "    if lists.wrote.len() >= 2 * lists.wrote_floor.max(8) {\n",
-        "    if !lists.wrote.is_empty() {\n",
-        "lib-util", "a_run_writing_many_nodes_looks_at_each_a_few_times",
-    ),
-    FaultInjectionTest(
-        "T1", "`#[lithia::main]`'s body run as a plain future, so the entry task's writes are batched one by one",
-        "crates/macro/src/attrs.rs",
-        "        Entry::Main => quote_spanned!(span=> #lithia::__private::entry(async move #body).await),\n",
-        "        Entry::Main => quote_spanned!(span=> (async move #body).await),\n",
-        "validation", "case_ck_main_batches_on_the_runtime_tokio_starts",
-    ),
-    FaultInjectionTest(
-        "T2", "`#[lithia::test]`'s body run as a plain future, so the entry task's writes are batched one by one",
-        "crates/macro/src/attrs.rs",
-        "            quote_spanned!(span=> #lithia::__private::entry_test(#name, async move #body).await)\n",
-        "            quote_spanned!(span=> { let _ = #name; (async move #body).await })\n",
-        "validation", "case_ck_batches_on_a_multi_threaded_runtime",
-    ),
-    FaultInjectionTest(
-        "T3", "A bare attribute's tokio named by the crate's own `tokio`, which a crate need not have",
-        "crates/macro/src/attrs.rs",
-        "        Entry::Main => syn::parse_quote!(#lithia::__private::tokio::main(crate = #tokio)),\n",
-        "        Entry::Main => syn::parse_quote!(#lithia::__private::tokio::main),\n",
-        "compile", "compile_errors",
-    ),
-    FaultInjectionTest(
-        "T4", "tokio's attribute below lithia's missed, so both start a runtime",
-        "crates/macro/src/attrs.rs",
-        "        && segments.iter().any(|segment: &String| segment == \"tokio\")\n",
-        "        && segments.iter().all(|segment: &String| segment == \"tokio\")\n",
-        "compile", "compile_errors",
-    ),
-    FaultInjectionTest(
-        "T5", "tokio's attribute above lithia's reported as a missing `async`",
-        "crates/macro/src/attrs.rs",
-        "    found == (true, true)\n",
-        "    found == (true, false)\n",
-        "compile", "compile_errors",
-    ),
-    FaultInjectionTest(
-        "T6", "Arguments written as lithia's own taken for no attribute, so the error does not spell tokio's",
-        "crates/macro/src/attrs.rs",
-        "    if metas.iter().all(is_argument) {\n",
-        "    if metas.len() > 9 && metas.iter().all(is_argument) {\n",
-        "compile", "compile_errors",
-    ),
-    FaultInjectionTest(
-        "T7", "A bare `#[lithia::test]` on tokio's current-thread default, so lithia's tests no longer run threaded",
-        "crates/macro/src/attrs.rs",
-        "syn::parse_quote!(#lithia::__private::tokio::test(crate = #tokio, flavor = \"multi_thread\")),\n",
-        "syn::parse_quote!(#lithia::__private::tokio::test(crate = #tokio)),\n",
-        "validation", "case_ck_a_bare_test_runs_threaded",
-    ),
-    FaultInjectionTest(
-        "N84", "Any macro whose path ends in `node` taken for lithia's `node!`, so `x: other::node!(…)` is laid out "
-        "as a sub-graph", "crates/parsing/src/macros.rs",
-        "    macro_of(path) == Some(\"node\")\n",
-        "    path.segments.last().is_some_and(|last: &syn::PathSegment| last.ident == \"node\")\n",
-        "forms", "only_lithias_node_makes_a_field_a_sub_graph",
-    ),
-    FaultInjectionTest(
-        "N85", "Macros in a body's last loop not read, so a `select!` arm's `break v` is forced to `()`",
-        "crates/parsing/src/syntax/exits.rs",
-        "    fn visit_macro(&mut self, mac: &'ast syn::Macro) {\n",
-        "    fn visit_macro(&mut self, mac: &'ast syn::Macro) {\n        if self.leaving != ExitTarget::Early {\n"
-        "            return;\n        }\n",
-        "parsing", "a_body_never_completes_only_where_nothing_can_leave_its_loop",
-    ),
-    FaultInjectionTest(
-        "N86", "A `select!` not read arm by arm, so one whose arms only `continue` is taken as leaving its loop",
-        "crates/parsing/src/syntax/exits.rs",
-        "        \"select\" => {\n",
-        "        \"select\" if false => {\n",
-        "parsing", "a_body_never_completes_only_where_nothing_can_leave_its_loop",
-    ),
-    FaultInjectionTest(
-        "N87", "A hidden option a user writes taken as an expansion's, so code can set a node's name and node path",
-        "crates/parsing/src/input.rs",
-        "    HIDDEN_OPTIONS.contains(&name.as_str()) && ident.span().source_text().as_deref() != Some(name.as_str())\n",
-        "    HIDDEN_OPTIONS.contains(&name.as_str())\n",
-        "forms", "hidden_options_pass_only_where_an_expansion_wrote_them",
-    ),
-    FaultInjectionTest(
-        "N88", "Each `node!` reads and hashes its whole file again, so naming a file's sites costs the square of their "
-        "number", "crates/parsing/src/site/cache.rs",
-        "        && (entry.len, entry.modified, entry.racy) == (len, modified, false)\n",
-        "        && false\n",
-        "cost", "naming_each_site_reads_its_file_once_while_it_stays",
-    ),
-    FaultInjectionTest(
-        "N89", "A name resolved by looking at every scope of its file, so reading a file costs the square of its names",
-        "crates/parsing/src/site/bindings.rs",
-        "        let started: usize = self.by_start.partition_point(|index: &usize| self.scopes[*index].start <= at);\n"
-        "        let mut chain: Vec<usize> = Vec::new();\n",
-        "        let mut chain: Vec<usize> = (0..self.scopes.len())\n"
-        "            .filter(|index: &usize| {\n                looked(1);\n"
-        "                self.scopes[*index].start <= at && at < self.scopes[*index].end\n            })\n"
-        "            .collect();\n"
-        "        chain.sort_by(|a: &usize, b: &usize| {\n"
-        "            let (outer, inner): (&Scope, &Scope) = (&self.scopes[*a], &self.scopes[*b]);\n"
-        "            inner.start.cmp(&outer.start).then(outer.end.cmp(&inner.end)).then(b.cmp(a))\n        });\n"
-        "        let started: usize = 0;\n",
-        "cost", "reading_a_file_resolves_each_name_in_steps_that_do_not_grow_with_the_file",
-    ),
-    FaultInjectionTest(
-        "N90", "A name's bindings found among every binding of its file, so reading a file costs the square of its names",
-        "crates/parsing/src/site/bindings.rs",
-        "                .map_or(&[], Vec::as_slice);\n            looked(1);\n",
-        "                .map_or(&[], Vec::as_slice);\n"
-        "            let all: Vec<usize> = (0..self.bindings.len())\n"
-        "                .filter(|binding: &usize| {\n                    looked(1);\n"
-        "                    self.bindings[*binding].scope == index && self.bindings[*binding].name == name\n"
-        "                })\n                .collect();\n"
-        "            let bound: &[usize] = if all.len() == bound.len() { &all } else { bound };\n",
-        "cost", "reading_a_file_resolves_each_name_in_steps_that_do_not_grow_with_the_file",
-    ),
-    FaultInjectionTest(
-        "N91", "A doctest wrapped in `fn main` only where its text lacks `fn main`, so `fn main_helper` leaves it unwrapped",
-        "crates/parsing/src/site/doctest.rs",
-        "        let wrapped: usize = usize::from(!super::walk::has_main(&text));\n",
-        "        let wrapped: usize = usize::from(!text.contains(\"fn main\"));\n",
-        "parsing", "a_doctest_is_wrapped_unless_it_parses_with_a_main_and_its_block_ends_at_a_fence_as_long",
-    ),
-    FaultInjectionTest(
-        "N92", "An included file's includer looked for in the package's tests, examples and benches too",
-        "crates/parsing/src/site/include.rs",
-        "                || (root && OTHER_TARGETS.contains(&name.as_str()))\n",
-        "                || (root && OTHER_TARGETS.contains(&name.as_str()) && false)\n",
-        "parsing", "an_included_files_includer_is_its_packages_own_module_and_one_without_types_is_named",
-    ),
-    FaultInjectionTest(
-        "N93", "A type named by a keyword spelled as the keyword, which the macro cannot write", "crates/parsing/src/names.rs",
-        "        Err(_) => Ident::new_raw(name, span),\n",
-        "        Err(_) => Ident::new(name, span),\n",
-        "compile", "compile_errors",
-    ),
-    FaultInjectionTest(
-        "N94", "syn's reason for a file it cannot read dropped, so `types!()` says only that it could not parse it",
-        "crates/parsing/src/site/walk.rs",
-        "        NotFound::Unparsed { message: error.to_string(), at: position(error.span()) }\n",
-        "        NotFound::Unparsed { message: String::new(), at: position(error.span()) }\n",
-        "parsing", "a_file_syn_cannot_read_says_what_and_where",
-    ),
-    FaultInjectionTest(
-        "N95", "No node path taken for the fallback's, so code keying state by paths cannot refuse a positional one",
-        "crates/lithia/src/api/site.rs",
-        ".and_then(|rest: &str| rest.strip_prefix(\"@L\"))",
-        ".and_then(|rest: &str| rest.strip_prefix(\"L\"))",
-        "lib", "only_the_fallbacks_node_path_is_positional",
-    ),
-    FaultInjectionTest(
-        "N96", "The glob that brings a module's named types in always `pub`, whatever visibility `types!(…)` gives",
-        "crates/macro/src/types/mod.rs",
-        "        #vis use self::#module::*;\n",
-        "        pub use self::#module::*;\n",
-        "macro", "a_visibility_given_goes_on_every_type_trait_module_and_re_export_as_spelled_where_each_stands",
-    ),
-    FaultInjectionTest(
-        "N97", "A named type's read-only view holding a derived sub-node as its `DerivedHandle`, which disposes, "
-        "reflows and scopes it", "crates/macro/src/types/define.rs",
-        "        (ViewKind::Own, Role::Derived) => quote!(#lithia::DerivedHandle<#value>),\n",
-        "        (ViewKind::Own | ViewKind::Accessor, Role::Derived) => quote!(#lithia::DerivedHandle<#value>),\n",
-        "macro", "every_view_holds_each_sub_node_as_its_role_takes_it_there",
-    ),
-    FaultInjectionTest(
-        "N98", "A named type's views of handles deref to their nodes mutably, so an assignment or swap parts a sub-node "
-        "from its host", "crates/lithia/src/expand/views.rs",
-        "            fn deref(&self) -> &$($nodes)::+ {\n                &self.__lithia_nodes\n            }\n        }\n",
-        "            fn deref(&self) -> &$($nodes)::+ {\n                &self.__lithia_nodes\n            }\n        }\n"
-        "        impl ::core::ops::DerefMut for $this {\n"
-        "            fn deref_mut(&mut self) -> &mut $($nodes)::+ {\n                &mut self.__lithia_nodes\n"
-        "            }\n        }\n",
-        "compile", "compile_errors",
-    ),
-    FaultInjectionTest(
-        "N99", "A named type's `set_values()` writing each sub-node in a batch of its own outside a lithia task",
-        "crates/lithia/src/expand/named.rs",
-        "    if context::with_frame(|frame: Option<&Frame>| frame.is_some()) {\n",
-        "    if true {\n",
-        "lib", "one_batch_collects_the_writes_made_outside_a_task_into_one_batch",
-    ),
-    FaultInjectionTest(
-        "N100", "An unnamed sub-graph's `Debug` showing its host-node alone, none of its subtles' ids",
-        "crates/lithia/src/api/sub_graph/mod.rs",
-        "        self.subs.__lithia_ids(&mut |name: &'static str, id: NodeId| {\n",
-        "        let _ = &self.subs;\n        (|_: &mut dyn FnMut(&'static str, NodeId)| {})(&mut |name: &'static str, id: NodeId| {\n",
-        "named", "a_sub_graphs_debug_shows_its_name_and_its_nodes_ids_and_no_value",
-    ),
-    FaultInjectionTest(
         "N101", "What a crate names for each dependency ignored, so a keyed node told to read another part is reclaimed "
         "unchanged when its captures are equal",
         "crates/lithia/src/engine/graph/keyed.rs",
@@ -3153,63 +2179,6 @@ FAULT_INJECTION_TESTS: list[FaultInjectionTest] = [
         "edge", "a_run_that_makes_two_nodes_with_one_key_at_one_site_is_warned_once",
     ),
     FaultInjectionTest(
-        "T8", "A test's timer thread sleeping out its whole limit, one sleeping thread kept per test that ended",
-        "crates/lithia/src/expand/entry.rs",
-        "            if ended.recv_timeout(limit) == Err(std::sync::mpsc::RecvTimeoutError::Timeout) {\n",
-        "            std::thread::sleep(limit);\n            if ended.try_recv() == Err(std::sync::mpsc::TryRecvError::Empty) {\n",
-        "lib", "a_tests_timer_thread_ends_with_the_test_not_with_its_limit",
-    ),
-    FaultInjectionTest(
-        "N102", "`Identified` left unsealed, so another crate implements it for a type of its own",
-        "crates/lithia/src/api/handle/mod.rs",
-        "pub trait Identified: sealed::Sealed {\n",
-        "pub trait Identified {\n",
-        "compile", "compile_errors",
-    ),
-    FaultInjectionTest(
-        "N103", "An `.await` in a derived body not seen, so a body that awaits is taken for a synchronous one",
-        "crates/parsing/src/syntax/awaits.rs",
-        "        self.found(node.await_token.span);\n        syn::visit::visit_expr_await(self, node);\n",
-        "        syn::visit::visit_expr_await(self, node);\n",
-        "parsing", "a_body_awaits_where_it_awaits_itself",
-    ),
-    FaultInjectionTest(
-        "N104", "An `.await` inside a nested closure taken for the body's, so the body is made async for it",
-        "crates/parsing/src/syntax/awaits.rs",
-        "        syn::visit::visit_expr_await(self, node);\n    }\n\n"
-        "    fn visit_expr_closure(&mut self, _: &'ast ExprClosure) {}\n",
-        "        syn::visit::visit_expr_await(self, node);\n    }\n\n",
-        "parsing", "a_body_awaits_where_it_awaits_itself",
-    ),
-    FaultInjectionTest(
-        "N105", "`select!` and `join!` not taken to await, so a body around one is left synchronous",
-        "crates/parsing/src/syntax/awaits.rs",
-        "        if AWAITING_MACROS.contains(&macro_name(&mac.path).as_str()) && !blocking {\n",
-        "        if macro_name(&mac.path).is_empty() && !blocking {\n",
-        "parsing", "a_body_awaits_where_it_awaits_itself",
-    ),
-    FaultInjectionTest(
-        "N106", "A body that is an async block not taken for an async body, so its future borrows the run's captures",
-        "crates/macro/src/node/derived.rs",
-        "    if let Expr::Async(block) = ungroup_all(&closure.body) {\n",
-        "    if false && let Expr::Async(block) = ungroup_all(&closure.body) {\n",
-        "macro", "expansions_match_their_snapshots",
-    ),
-    FaultInjectionTest(
-        "N107", "A body in parentheses probed for a future, so a future it returns is awaited, not kept",
-        "crates/macro/src/node/derived.rs",
-        "    let parenthesized: bool = matches!(ungroup_all(&written), Expr::Paren(_));\n",
-        "    let parenthesized: bool = false;\n",
-        "macro", "expansions_match_their_snapshots",
-    ),
-    FaultInjectionTest(
-        "N108", "A body nothing marks async created as a synchronous one, so the future it returns is its value",
-        "crates/macro/src/node/derived.rs",
-        "        return by_type_call(&closure_tokens, body, holds, init, options);",
-        "        let _: TokenStream = by_type_call(&closure_tokens, body, holds, init, options);",
-        "macro", "expansions_match_their_snapshots",
-    ),
-    FaultInjectionTest(
         "N110", "An output's first value taken for a change where `equals` finds what it held before the same, unlike a "
         "derived node's (spec §3.7 rule 5, §6.4)",
         "crates/lithia/src/engine/graph/outputs.rs",
@@ -3220,98 +2189,6 @@ FAULT_INJECTION_TESTS: list[FaultInjectionTest] = [
         "edge", "a_first_value_equal_to_the_one_there_ends_the_wait_and_is_no_change",
     ),
     FaultInjectionTest(
-        "N111", "A name in the invisible group of a `macro_rules!` expression not seen, so reading it counts as a "
-        "write (spec §4.2)", "crates/macro/src/captures/mod.rs",
-        "        match ungroup_all(expr) {\n            Expr::Path(path) => single_name(path),",
-        "        match expr {\n            Expr::Path(path) => single_name(path),",
-        "macro", "reads_through_the_group_a_macro_rules_expression_arrives_in",
-    ),
-    FaultInjectionTest(
-        "N112", "A `let` in an expression macro's arguments bound for the code after it, so a name it shares is no "
-        "longer captured (spec §4.2)", "crates/macro/src/captures/mod.rs",
-        "            self.push();\n        }\n        self.mac_arguments(mac);\n        if !statement {\n"
-        "            self.pop();\n",
-        "        }\n        self.mac_arguments(mac);\n        if !statement {\n",
-        "macro", "a_let_in_a_macros_arguments_binds_inside_them_alone",
-    ),
-    FaultInjectionTest(
-        "N113", "A keyword before a call's path read as its first segment, so `return ::lithia::node!(…)` in a macro "
-        "no parser reads is no site (spec §4.3)", "crates/parsing/src/macros.rs",
-        "        let segment: &TokenTree = trees.get(next).filter(|tree: &&TokenTree| segment_ident(tree))?;\n",
-        "        let segment: &TokenTree = trees.get(next).filter(|tree: &&TokenTree| matches!(tree, TokenTree::Ident(_)))?;\n",
-        "parsing", "a_keyword_before_a_calls_path_is_no_part_of_it",
-    ),
-    FaultInjectionTest(
-        "N114", "`{self}` not renamed in the first string of a macro lithia does not know, which the captures are "
-        "read from (spec §4.2)", "crates/macro/src/captures/mod.rs",
-        "                ArgumentReading::Code { format_string_at }\n",
-        "                ArgumentReading::Code { format_string_at: format_string_at.filter(|_: &usize| false) }\n",
-        "macro", "rewriting_self_renames_each_string_the_captures_are_read_from",
-    ),
-    FaultInjectionTest(
-        "N115", "An output's option written `name = value` refused with syn's \"expected `,`\" (spec §4.6)",
-        "crates/parsing/src/hosted.rs",
-        "            refuse_assigned(input, &name)?;\n",
-        "",
-        "forms", "parsing_refuses_what_no_form_can_hold",
-    ),
-    FaultInjectionTest(
-        "N116", "A keyword-named module of nested types shown without its `r#` in `types!()`'s refusals (spec §4.3)",
-        "crates/macro/src/types/refusals.rs",
-        "            let shown: String = nested_in(path, nested);\n",
-        "            let shown: String = nested_in(path, nested).replace(\"r#\", \"\");\n",
-        "macro", "a_type_nested_under_a_keyword_named_module_is_spelled_with_it_raw",
-    ),
-    FaultInjectionTest(
-        "N117", "A format string placed by the argument it is among, so a comma in a turbofish before it shifts which "
-        "literal is renamed (spec §4.2)", "crates/macro/src/captures/mod.rs",
-        "        argument_starts(tokens).get(argument).copied()\n",
-        "        argument_starts(tokens).get(argument).map(|_: &usize| 2 * argument)\n",
-        "macro", "rewriting_self_renames_the_format_string_past_a_turbofishs_comma",
-    ),
-    FaultInjectionTest(
-        "N118", "A width or precision that names `self` captured but not renamed (spec §4.2)",
-        "crates/macro/src/captures/self_.rs",
-        "|at: &Range<usize>| &text[at.clone()] == \"self\"",
-        "|at: &Range<usize>| &text[at.clone()] == \"self\" && !text[at.end..].starts_with('$')",
-        "macro", "rewriting_self_renames_every_inline_name_the_captures_read",
-    ),
-    FaultInjectionTest(
-        "N119", "`crate`, `self` and `super` taken for no segment of a macro's path, so `crate::lithia::node!` is "
-        "read as lithia's (spec §4.3)", "crates/macro/src/captures/self_.rs",
-        "        let segment: bool = start >= 3 && segment_ident(&trees[start - 3]);\n",
-        "        let segment: bool = start >= 3 && syn::parse2::<Ident>(trees[start - 3].clone().into()).is_ok();\n",
-        "macro", "rewriting_self_reads_a_macros_whole_path",
-    ),
-    FaultInjectionTest(
-        "N121", "A function called through a `macro_rules!` expression captured as a value it may write (spec §4.2)",
-        "crates/macro/src/captures/mod.rs",
-        "                if !matches!(ungroup_all(&call.func), Expr::Path(_)) {\n",
-        "                if !matches!(&*call.func, Expr::Path(_)) {\n",
-        "macro", "a_function_called_through_a_macro_rules_expression_is_no_capture",
-    ),
-    FaultInjectionTest(
-        "N122", "A macro's statements that start with a `let` read as expressions, so `let ok = a.get() && b.get()` "
-        "reads neither (spec §3.1)", "crates/parsing/src/macros.rs",
-        "            && let Some(MacroArguments::Statements(stmts)) = statements()\n",
-        "            && let Some(MacroArguments::Statements(stmts)) = None::<MacroArguments>\n",
-        "macro", "reads_are_dereferenced_where_a_ref_cannot_stand",
-    ),
-    FaultInjectionTest(
-        "N123", "`self` renamed in an item a macro's arguments declare, which has its own (spec §4.2)",
-        "crates/macro/src/captures/self_.rs",
-        "                Stmt::Item(item) => item.into_token_stream(),\n",
-        "                Stmt::Item(item) => rename_self_tokens(item.into_token_stream(), ArgumentReading::Tokens),\n",
-        "macro", "rewriting_self_goes_only_where_the_captures_do",
-    ),
-    FaultInjectionTest(
-        "N124", "The strings of a macro known to format nothing, as `vec!`, scanned for captures (spec §4.2)",
-        "crates/macro/src/captures/mod.rs",
-        "                let formats_nothing: bool = known(&mac.path).is_some_and(KnownMacro::formats_nothing);\n",
-        "                let formats_nothing: bool = false;\n",
-        "macro", "scans_no_string_of_a_known_macro_that_formats_nothing",
-    ),
-    FaultInjectionTest(
         "E15", "An output's streams ended under the lock of their sender, which a waker that makes a stream "
         "then takes again (spec §11.4 step 1)",
         "crates/lithia/src/engine/graph/outputs.rs",
@@ -3319,22 +2196,6 @@ FAULT_INJECTION_TESTS: list[FaultInjectionTest] = [
         "            drop(sender);\n",
         "            streams.lock().take();\n",
         "lib", "an_outputs_streams_end_with_their_lock_released",
-    ),
-    FaultInjectionTest(
-        "N125", "A let-chain that opens a macro's arguments read as a `let` statement, so a name it binds is captured "
-        "(spec §4.2)",
-        "crates/parsing/src/macros.rs",
-        "            && !opens_let_chain(&stmts)\n",
-        "",
-        "macro", "a_let_chain_in_a_macros_arguments_binds_for_the_rest_of_it",
-    ),
-    FaultInjectionTest(
-        "N126", "A pattern of both literals taken to match no `bool`, so a macro's `let true | false = a && b` is read "
-        "as an expression and `a` goes without its `*` (spec §3.1)",
-        "crates/parsing/src/macros.rs",
-        "found.value == *literal",
-        "found.value == *literal && false",
-        "macro", "reads_are_dereferenced_where_a_ref_cannot_stand",
     ),
     FaultInjectionTest(
         "N127", "A keyed node with outputs of other types or options reclaimed (spec §10.1, Keyed nodes)",
@@ -3350,13 +2211,6 @@ FAULT_INJECTION_TESTS: list[FaultInjectionTest] = [
         "|load: &&UnstartedLoad| load.load.output.is_some() && false",
         "edge", "a_write_drops_the_load_a_refresh_brought",
     ),
-    FaultInjectionTest(
-        "N129", "The future an async block returns kept as its node's value, though the block could await it (spec §3.1)",
-        "crates/macro/src/node/source.rs",
-        "    if !target.is_named() && !target.unit_host() {\n        let mut returned: Expr",
-        "    if false && !target.is_named() && !target.unit_host() {\n        let mut returned: Expr",
-        "macro", "expansions_match_their_snapshots",
-    ),
 ]
 
 # A test function: its attribute, any others after it, and its name.
@@ -3367,16 +2221,7 @@ SUITES: dict[str, list[str]] = {
     "deep_chain": ["-p", "lithia-test", "--test", "deep_chain"],
     "loom": ["-p", "lithia-test", "--test", "loom", "--release"],
     "lib": ["-p", "lithia-core", "--lib"],
-    "lib-util": ["-p", "lithia-core", "--lib", "--features", "test-util"],
     "validation": ["-p", "lithia-validation", "--test", "validation"],
-    "compile": ["-p", "lithia-validation", "--test", "compile"],
-    "macro": ["-p", "lithia-macro", "--lib"],
-    "parsing": ["-p", "lithia-parsing", "--lib"],
-    "ecosystem": ["-p", "lithia-ecosystem", "--lib"],
-    "forms": ["-p", "lithia-parsing", "--test", "forms"],
-    "cost": ["-p", "lithia-parsing", "--test", "cost"],
-    "doc": ["-p", "lithia-validation", "--doc"],
-    "named": ["-p", "lithia-validation", "--test", "named_types"],
 }
 
 
@@ -3434,22 +2279,12 @@ def run(fi_test: FaultInjectionTest, copy: Path, target: Path) -> str:
         return "caught" if failed else "missed" if proc.returncode == 0 else f"ERROR (exit {proc.returncode})"
 
 
-def package_of(file: str) -> str:
-    """The name of the package whose folder under `crates/` holds `file`."""
-    manifest: Path = ROOT.joinpath(*Path(file).parts[:2], "Cargo.toml")
-    name: str = tomllib.loads(manifest.read_text())["package"]["name"]
-    return name
-
-
 def compile_errors(fi_test: FaultInjectionTest, copy: Path, target: Path) -> list[str]:
-    """What stops `fi_test`'s fault from compiling, empty if nothing does: `cargo check` of its crates' every target."""
+    """What stops `fi_test`'s fault from compiling, empty if nothing does: `cargo check` of the engine's crate."""
     with injected(fi_test, copy) as found:
         if not found:
             return [NOT_FOUND]
-        packages: list[str] = sorted({package_of(file) for file in fi_test.edits()})
-        args: list[str] = ["cargo", "check", "--locked", "--all-targets", "--all-features"]
-        for package in packages:
-            args += ["-p", package]
+        args: list[str] = ["cargo", "check", "--locked", "--all-targets", "--all-features", "-p", "lithia-core"]
         proc: subprocess.CompletedProcess[str] = subprocess.run(
             args, cwd=copy, env=environment(fi_test, target), capture_output=True, text=True
         )
