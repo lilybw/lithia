@@ -290,6 +290,13 @@ FAULT_INJECTION_TESTS: list[FaultInjectionTest] = [
         "edge", "a_scoped_output_let_go_of_with_a_change_still_reaches_its_reader",
     ),
     FaultInjectionTest(
+        "M10", "A node whose last emission is out keeping its readers once a handle holds it, which then live on (spec §10.2)",
+        "crates/lithia/src/engine/lifetime/support/counts.rs",
+        "(!anchored || is_over) && (scoped || blocked)",
+        "(!anchored || (is_over && false)) && (scoped || blocked)",
+        "loom", "a_handle_taken_beside_a_last_emission_holds_a_node_that_runs_or_keeps_no_reader",
+    ),
+    FaultInjectionTest(
         "K1", "A write stopping a block without waking it", "crates/lithia/src/engine/protocol/lifecycle.rs",
         "        diag::DiagnosticAfterUnlock::Superseded { site: node.identity().site, run: control.id() }.emit();\n"
         "        control.wake();\n",

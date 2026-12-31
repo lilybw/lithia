@@ -58,8 +58,8 @@ pub(crate) struct Batch {
 /// (spec §6.2).
 pub(crate) struct KeptForDelivery(NodeHandle);
 
-/// One is held inline, as one write is.
-type Kept = smallvec::SmallVec<[KeptForDelivery; 1]>;
+/// Two are held inline, as `SubNodesChanged` lists two inline.
+type Kept = smallvec::SmallVec<[KeptForDelivery; 2]>;
 
 impl KeptForDelivery {
     /// Holds `node`, or its output at `output_index`. Not while the batch is borrowed: a node reached again may owe a run.

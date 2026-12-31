@@ -360,15 +360,11 @@ fn deliver_framed(
             targets.iter().map(|(window, _): &(Arc<PropagationWindow>, WriterSet)| window.clone()).collect();
         attach_defers(windows, defers);
     }
-    // Each held until the drain only if it is the last reference, so a write that frees nothing
-    // allocates nothing to hold it (spec §10.1).
-    for (node, _, _) in writes {
+    // Each held until the drain only if it is the last reference; what the batch changed is kept beyond it (spec §10.1).
+    for (node, _) in owed_runs.into_iter().chain(lost_parents) {
         work.drop_after_unlock(node);
     }
-    for (node, _) in reflows.into_iter().chain(owed_runs).chain(lost_parents) {
-        work.drop_after_unlock(node);
-    }
-    for node in creations.into_iter().chain(refreshes) {
+    for node in creations {
         work.drop_after_unlock(node);
     }
     drain(&mut work);
