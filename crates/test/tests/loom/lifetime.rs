@@ -686,40 +686,6 @@ fn an_absorbed_rise_finishes_the_cascade_below_it() {
     });
 }
 
-/// A rise onto a node whose child another thread's rise has raised already finishes the cascade below that child before it
-/// returns: a handle dropped next frees no node the cascade has yet to count (spec §10.1).
-#[test]
-fn a_rise_onto_a_cascade_of_another_thread_finishes_it() {
-    check(|| {
-        let scope: ModelScope = ModelScope::new();
-        let (of_a, of_b, y): (lithia::StateReader, lithia::StateReader, SourceHandle<u32>) = scope.batch(|| {
-            let s: SourceHandle<u32> = node!(1);
-            let a: DerivedHandle<u32> = node!(|s| *s.get());
-            let b: DerivedHandle<u32> = node!(|a| *a.get());
-            let c: DerivedHandle<u32> = node!(|b| *b.get());
-            let y: SourceHandle<u32> = node!(0);
-            node!(|c, y| {
-                let _ = (c.get(), y.get());
-            });
-            (a.node.state(), b.node.state(), y)
-        });
-        scope.flush();
-        // Only `y` keeps the effect on `c`; a clone of a reader is a handle of its node.
-        let other: loom::thread::JoinHandle<[lithia::StateReader; 2]> = loom::thread::spawn(move || {
-            let raised: [lithia::StateReader; 2] = [of_a.clone(), of_a];
-            drop(y); // from now on `a` keeps the effect
-            raised
-        });
-        let kept: lithia::StateReader = of_b.clone();
-        let raised: [lithia::StateReader; 2] = other.join().unwrap();
-        scope.flush();
-        assert_eq!(scope.live(), 6, "the handles of `a` and `b` reach the effect on `c`");
-        drop((kept, of_b, raised));
-        scope.flush();
-        assert_eq!(scope.live(), 0);
-    });
-}
-
 /// Two handles of a node, taken beside another thread's work unless that was over.
 type Raising = loom::thread::JoinHandle<Option<[lithia::StateReader; 2]>>;
 
@@ -755,16 +721,19 @@ impl InTime {
 fn a_rise_beside_a_fall_that_has_begun_keeps_what_is_below_it() {
     check_with_preemptions(2, || {
         let scope: ModelScope = ModelScope::new();
-        let (of_a, of_b, c, d): (lithia::StateReader, lithia::StateReader, DerivedHandle<u32>, DerivedHandle<u32>) =
-            scope.batch(|| {
+        let (a, b, c, d): (DerivedHandle<u32>, DerivedHandle<u32>, DerivedHandle<u32>, DerivedHandle<u32>) = scope
+            .batch(|| {
                 let s: SourceHandle<u32> = node!(1);
                 let a: DerivedHandle<u32> = node!(|s| *s.get());
                 let b: DerivedHandle<u32> = node!(|a| *a.get());
                 let c: DerivedHandle<u32> = node!(|b| *b.get());
                 let d: DerivedHandle<u32> = node!(|c| *c.get());
                 node!(|d| _ = *d.get());
-                (a.node.state(), b.node.state(), c, d)
+                (a, b, c, d)
             });
+        scope.flush();
+        let (of_a, of_b): (lithia::StateReader, lithia::StateReader) = (a.node.state(), b.node.state());
+        drop((a, b)); // at rest, so that each is let go of as it is
         scope.flush();
         let fall: InTime = InTime::new();
         let above: Raising = fall.raise(of_a, || {});

@@ -153,7 +153,7 @@ fn the_load_that_waits_starts_once_the_one_let_land_has_landed() {
 fn a_load_that_lands_as_the_next_run_starts_leaves_its_output_ready() {
     check(|| {
         let scope: ModelScope = ModelScope::new();
-        let (n, a): (SourceHandle<u32>, DerivedHandle<u32>) = scope.batch(|| {
+        let (n, host) = scope.batch(|| {
             let n: SourceHandle<u32> = node!(1);
             let host = node!(async |n| (a: u32) {
                 if *n.get() == 1 {
@@ -162,7 +162,7 @@ fn a_load_that_lands_as_the_next_run_starts_leaves_its_output_ready() {
                     std::future::pending::<()>().await;
                 }
             });
-            (n, host.a.clone())
+            (n, host)
         });
         assert!(model::run_one() && model::run_one(), "the first run, and its load's first poll");
         let lands: loom::thread::JoinHandle<()> = worker(1);
@@ -171,7 +171,10 @@ fn a_load_that_lands_as_the_next_run_starts_leaves_its_output_ready() {
         let _: bool = model::run_one();
         lands.join().unwrap();
         while model::run_one() {}
-        assert_eq!((*a.get(), *a.node.state().get()), (7, State::Ready));
+        assert_eq!((*host.a.get(), *host.a.node.state().get()), (7, State::Ready));
+        // Its body waits for good.
+        lithia::dispose(&host);
+        scope.flush();
     });
 }
 
@@ -199,6 +202,8 @@ fn a_load_of_the_own_value_that_lands_as_the_next_run_starts_leaves_its_wait() {
         lands.join().unwrap();
         while model::run_one() {}
         assert_eq!((*node.get(), *node.node.state().get()), (7, State::Pending));
+        // Its body waits for good, and a model has no time to end it.
+        lithia::dispose(&node);
     });
 }
 
@@ -619,6 +624,8 @@ fn a_load_whose_code_hands_the_next_over_as_a_later_run_ends_or_fails_goes_on() 
             while model::run_one() {}
             assert_eq!((*host.a.get(), *host.a.node.state().get()), (7, State::Ready));
             assert_eq!(*host.node.state().get() == State::Failed, fails);
+            // Its first load waits for good.
+            lithia::dispose(&host);
         });
     }
 }
@@ -985,10 +992,10 @@ fn a_node_let_go_of_while_a_write_waits_for_a_first_poll_settles_it() {
     });
 }
 
-/// A node nothing reaches declines a run beside the first poll of its load, for which another scope's writes wait:
-/// every scope settles, and what reaches the node again has it run once more (spec §7.2, Creator order).
+/// A node that is to be culled is written to beside the first poll of its load, for which another scope's writes wait: it
+/// runs on that as well, every scope settles, and what looks at it afterwards has it run no more (spec §7.2, §10.1).
 #[test]
-fn a_run_declined_while_a_write_waits_for_a_first_poll_leaves_nothing_open() {
+fn a_node_to_be_culled_runs_on_a_write_beside_a_first_poll_and_ends() {
     check(|| {
         let (scope, other, third): (ModelScope, ModelScope, ModelScope) =
             (ModelScope::new(), ModelScope::new(), ModelScope::new());
@@ -1006,13 +1013,12 @@ fn a_run_declined_while_a_write_waits_for_a_first_poll_leaves_nothing_open() {
         scope.flush();
         waits_for_a_first_poll(&scope, &other, &n, &p);
         let state: StateReader = a.node.state();
-        drop((p, a)); // only the reader holds the node now, and it is not kept yet
+        drop((p, a)); // `p` is scoped, so the node ends once its work is over
         third.batch(|| n.set(4));
         let works: loom::thread::JoinHandle<()> = worker(1);
         works.join().unwrap();
         while model::run_one() {}
         assert!(other.settled() && third.settled() && scope.settled(), "nothing is left to wait for");
-        assert_eq!(*runs.lock().unwrap(), [11, 33], "nothing reaches the node");
         let kept: StateReader = scope.batch(|| state.clone());
         scope.settle(&kept);
         assert_eq!((runs.lock().unwrap().clone(), *kept.get()), (vec![11, 33, 43], State::Ready));

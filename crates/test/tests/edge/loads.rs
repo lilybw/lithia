@@ -169,14 +169,7 @@ async fn a_comparator_that_panics_as_a_loaded_value_arrives_fails_the_node() {
 }
 
 #[lithia::test]
-async fn a_load_keeps_no_node_alive_and_ends_with_it() {
-    let load: Gated = Gated::new();
-    let node: SourceHandle<u32> = node!(1);
-    node.load(load.gives(2));
-    lithia::flush().await;
-    drop(node);
-    until(|| load.has_dropped()).await;
-
+async fn a_load_ends_as_its_node_is_disposed_of() {
     let load: Gated = Gated::new();
     let node: SourceHandle<u32> = node!(1);
     node.load(load.gives(2));

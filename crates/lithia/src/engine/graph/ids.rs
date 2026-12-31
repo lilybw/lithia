@@ -80,6 +80,8 @@ impl fmt::Display for RunId {
 impl Stamp {
     /// No change: older than every stamp the clock hands out.
     pub(crate) const NONE: Stamp = Stamp(0);
+    /// A change still to come: newer than every stamp the clock hands out.
+    pub(crate) const MAX: Stamp = Stamp(u64::MAX);
 
     /// Whether this is a stamp the clock handed out.
     pub(crate) fn is_some(self) -> bool {
@@ -97,6 +99,11 @@ impl RunId {
     pub(crate) const NONE: RunId = RunId(0);
     /// The id of a node's first run.
     pub(crate) const FIRST: RunId = RunId(1);
+
+    /// The id of the run after this one.
+    pub(crate) fn next(self) -> RunId {
+        RunId(self.0 + 1)
+    }
 }
 
 impl WriterId {

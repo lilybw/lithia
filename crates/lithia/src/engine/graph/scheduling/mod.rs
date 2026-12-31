@@ -17,7 +17,8 @@ use crate::engine::exec::fast_path::SlowRunHint;
 use crate::engine::graph::ids::{AtomicBitsCell, NodeId, RunId, Stamp};
 use crate::engine::graph::keyed::{self, KeyedSet};
 use crate::engine::graph::lineage::Lineage;
-use crate::engine::graph::node::{AnyNode, Children, NodeRef, Readers, WeakNodeRef};
+use crate::engine::graph::load::Load;
+use crate::engine::graph::node::{AnyNode, NodeRef, Readers, WeakNodeRef};
 use crate::engine::graph::propagation_window::PropagationWindows;
 use crate::engine::graph::scheduling::entries::{OpenEntriesByPropagationWindow, OpenEntry, RunReason};
 use crate::engine::graph::scheduling::run_slot::{FirstPollsDue, RunSlot, ServedList, ServedPropagationWindow};
@@ -25,7 +26,8 @@ use crate::engine::graph::scheduling::subscribers::Subscribers;
 use crate::engine::graph::scheduling::waves::UnframedWaves;
 use crate::engine::graph::sub_nodes::SubNodesChanged;
 use crate::engine::graph::visible_state::VisibleState;
-use crate::engine::lifetime::last_item::LostParents;
+use crate::engine::lifetime::ending::LastEmissionDue;
+use crate::engine::lifetime::last_item::{self, LostParents};
 use crate::engine::sync::{Mutex, MutexGuard};
 
 /// What a node is scheduled by: its scheduling lock and state, its current run and the lock its writers take.
@@ -64,12 +66,6 @@ impl Scheduling {
         readers
     }
 
-    /// Strong references to the live children, once each, pruning freed ones.
-    pub(crate) fn subscribers(&self) -> Children {
-        let children: Children = self.lock().children();
-        children
-    }
-
     /// Removes a freed or disposed child from the subscriber list; whether it was the last one.
     pub(crate) fn unsubscribe(&self, child: NodeId) -> bool {
         let mut guard: SchedulingLockGuard<'_> = self.lock();
@@ -105,6 +101,8 @@ pub(crate) struct SchedulingState {
     pub(crate) waves: Option<Box<UnframedWaves>>,
     /// Its writer edges count on its targets: set once it registered as their writer.
     pub(crate) registered: bool,
+    /// What a node that is to be culled is yet to do: set while it is marked (spec §10.1).
+    pub(crate) last_emission_due: Option<Box<LastEmissionDue>>,
     /// Its run state, for a node with a body, made with the node.
     pub(crate) run_state: Option<Box<RunSchedule>>,
 }
@@ -213,6 +211,7 @@ impl SchedulingState {
             unframed_writes_allowed: true,
             waves: None,
             registered: false,
+            last_emission_due: None,
             run_state: has_body.then(|| Box::new(RunSchedule::new())),
         }
     }
@@ -346,11 +345,14 @@ impl SchedulingState {
         creations.holdover.merge(keyed);
     }
 
-    /// Releases everything the node's runs hold into `out`, all of it let go of: generation, keyed nodes and holdover.
+    /// Releases everything the node's runs hold into `out`: its generation and keyed nodes left behind, and the holdover,
+    /// which its last run did not take over, replaced.
     pub(crate) fn release_all(&mut self, out: &mut Vec<NodeRef>) {
+        let from: usize = out.len();
         if let Some(creations) = self.creations.as_deref_mut() {
             out.append(&mut creations.generation);
             creations.keyed_nodes.drain_into(out);
+            out[from..].iter().for_each(crate::engine::lifetime::support::edges::leave_behind);
             creations.holdover.drain_into(out);
         }
     }
@@ -391,18 +393,31 @@ impl SchedulingState {
     /// Whether `node`, whose state this is, is at work: a run of it is under way, queued or owed, or it awaits a load, so it
     /// may still emit (spec §10.1).
     pub(crate) fn is_at_work(&self, node: &dyn AnyNode) -> bool {
+        self.run_slot().is_some()
+            || self.next_run_is_due(node)
+            || last_item::awaits_a_loss(self)
+            || self.run_state().is_some_and(RunSchedule::first_poll_is_due)
+            || self.awaits_a_load(node, None, None)
+    }
+
+    /// Whether a run of `node`, whose state this is, after the one in flight, if any, is queued or owed.
+    pub(crate) fn next_run_is_due(&self, node: &dyn AnyNode) -> bool {
         let runs = |runs: &RunSchedule| {
-            runs.run_in_flight.is_some()
-                || !runs.handover.is_empty()
+            !runs.handover.is_empty()
                 || !runs.entries.is_empty()
-                || runs.first_poll_is_due()
                 || runs.owes_a_run
+                || runs.run_in_flight.as_ref().is_some_and(RunSlot::has_a_successor_due)
         };
         self.queued
             || self.creation_undelivered
             || self.run_state().is_some_and(runs)
-            || node.every_visible_state().any(VisibleState::holds_a_load)
-            || node.lifetime().loads_landing.load(Ordering::SeqCst) != 0
+            || last_item::owes_a_last_item(node, self)
+    }
+
+    /// Whether `node`, whose state this is, awaits a load besides `landing`, and besides those of runs after `run`, if given.
+    pub(crate) fn awaits_a_load(&self, node: &dyn AnyNode, landing: Option<&Arc<Load>>, run: Option<RunId>) -> bool {
+        node.every_visible_state().any(|visible: &VisibleState| visible.awaits_a_load(landing, run))
+            || node.lifetime().loads_landing.load(Ordering::SeqCst) > u32::from(landing.is_some())
     }
 
     /// No run work pending or in flight, no first run or cut rerun still to seed, no entry open, and no run task that

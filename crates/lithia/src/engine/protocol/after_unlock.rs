@@ -16,7 +16,7 @@ use crate::engine::graph::scheduling::run_slot::{RunSlot, ServedPropagationWindo
 use crate::engine::graph::scheduling::{RunSchedule, SchedulingLockGuard, SchedulingState};
 use crate::engine::graph::sets::WriterSet;
 use crate::engine::graph::visible_state::VisibleState;
-use crate::engine::lifetime::last_item;
+use crate::engine::lifetime::{ending, last_item};
 use crate::engine::protocol::propagate::{
     Carry, ChildWindowRerun, CutRerun, release_children, rerun_cut, start_child_window_rerun,
 };
@@ -127,7 +127,8 @@ pub(crate) struct AfterUnlock {
     /// Stamp records of a node and its outputs whose state or error a stabilization may have changed, to wake their
     /// streams (spec §11.4, step 1).
     pub(super) stabilized: Vec<Arc<crate::engine::graph::sub_nodes::SubNodeStamps>>,
-    /// Nodes that lost a parent and may have come to rest, looked at before the windows close.
+    /// Nodes that lost a parent or end with their next emission, and may have come to rest, looked at before the windows
+    /// close.
     pub(super) may_rest: Vec<NodeRef>,
 }
 
@@ -313,9 +314,12 @@ pub(super) fn moved_on(node: &NodeRef, sched: &mut SchedulingState, work: &mut A
     look_for_rest(node, sched, work);
 }
 
-/// Has `work` see whether `node`, locked as `sched`, has come to rest, if it lost a parent (spec §10.5).
+/// Has `work` see whether `node`, locked as `sched`, has come to rest, if it lost a parent or may end with its work
+/// (spec §10.1, §10.5).
 pub(super) fn look_for_rest(node: &NodeRef, sched: &SchedulingState, work: &mut AfterUnlock) {
-    if sched.run_state().is_some_and(|runs: &RunSchedule| runs.lost_parents.is_some()) {
+    if sched.run_state().is_some_and(|runs: &RunSchedule| runs.lost_parents.is_some())
+        || ending::may_end_at_rest(node.lifetime())
+    {
         work.may_rest.push(node.clone());
     }
 }
@@ -367,6 +371,12 @@ mod tests {
         crate::expand::create::node_with_body_and_no_code(&SITE, &[], Policies::new())
     }
 
+    /// The strong and the weak references to `node`.
+    fn references(node: &SourceHandle<u32>) -> [usize; 2] {
+        let node: &Arc<_> = node.node.typed().expect("a node's own handle");
+        [Arc::strong_count(node), Arc::weak_count(node)]
+    }
+
     /// A run's control for no node, whose references the tests count.
     fn control() -> Arc<RunControl> {
         let node: WeakNodeRef = crate::engine::graph::node::dangling();
@@ -376,6 +386,8 @@ mod tests {
     /// What a step holds references to: a node, two run controls and three propagation windows of one scope.
     struct Counted {
         node: SourceHandle<u32>,
+        /// How many strong and weak references its handle and support hold.
+        node_held_by: [usize; 2],
         controls: [Arc<RunControl>; 2],
         scope: Arc<Scope>,
         windows: [Arc<PropagationWindow>; 3],
@@ -385,7 +397,9 @@ mod tests {
         fn new() -> Counted {
             let scope: Arc<Scope> = Scope::new();
             let windows: [Arc<PropagationWindow>; 3] = std::array::from_fn(|_: usize| PropagationWindow::root(&scope));
-            Counted { node: node_with_body_and_no_code(), controls: [control(), control()], scope, windows }
+            let node: SourceHandle<u32> = node_with_body_and_no_code();
+            let node_held_by: [usize; 2] = references(&node);
+            Counted { node, node_held_by, controls: [control(), control()], scope, windows }
         }
 
         fn node(&self) -> NodeRef {
@@ -423,16 +437,7 @@ mod tests {
 
         /// Asserts that every reference the step held is back and every token it held closed.
         fn returned(self) {
-            assert_eq!(
-                Arc::strong_count(self.node.node.typed().expect("a node's own handle")),
-                1,
-                "the node is still referred to"
-            );
-            assert_eq!(
-                Arc::weak_count(self.node.node.typed().expect("a node's own handle")),
-                0,
-                "the node is still referred to weakly"
-            );
+            assert_eq!(references(&self.node), self.node_held_by, "the node is still referred to");
             for control in &self.controls {
                 assert_eq!(Arc::strong_count(control), 1, "a run's control is still referred to");
             }

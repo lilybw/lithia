@@ -12,7 +12,7 @@ pub(crate) mod rise;
 mod tests;
 
 /// Bits of a node's `flags` word. `SUPPORTED`, `BLOCKS` and a member's `BY_CREATOR` change only under the
-/// scheduling lock of the node whose edges they count.
+/// scheduling lock of the node whose edges they count, those of a last emission only under the node's own.
 pub(crate) mod flags {
     /// Supported: an anchor or a supported node holds it (spec §10.1).
     pub(crate) const SUPPORTED: u32 = 1;
@@ -22,4 +22,10 @@ pub(crate) mod flags {
     pub(crate) const BY_CREATOR: u32 = 4;
     /// A crossing up of it left a node its edges reach behind: a cascade may be in flight below it.
     pub(crate) const INFLIGHT: u32 = 8;
+    /// Nothing reaches it, but it is at work: support keeps it until its next emission (spec §10.1).
+    pub(crate) const ENDS_WITH_NEXT_EMISSION: u32 = 16;
+    /// Its last value, which it was marked for, is under way to its children, after which it ends (spec §10.1).
+    pub(crate) const LAST_EMISSION_OUT: u32 = 32;
+    /// Its edge count includes one of its own: an async source, made outside any body, until its block ends (spec §10.1).
+    pub(crate) const CHANGES_ITSELF: u32 = 64;
 }

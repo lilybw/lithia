@@ -430,6 +430,8 @@ fn a_node_failed_by_a_parent_as_its_first_poll_suspends_tells_its_children() {
         scope.flush();
         assert_eq!([*host.node.state().get(), *child.node.state().get()], [State::Failed; 2], "the node and its child");
         assert!(*told.get(), "the reader of its state");
+        // Its body waits for good.
+        lithia::dispose(&host);
     });
 }
 

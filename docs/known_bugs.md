@@ -110,16 +110,15 @@ None.
   instead of at the operation's end) and `defer_resume` (4: the creator's start and its end resume the same
   nodes, and its run-now branch is reached only outside an operation, which both callers hold) change when a
   node is freed or started, which only an interleaving or a lock held shows. The TLA+ and loom models check those paths.
-- The rc.3 review of `expand/create.rs`, `engine/graph/node.rs`, `engine/value_cell.rs` and `engine/sync.rs` misses three generated faults, all
+- The rc.3 review of `expand/create.rs`, `engine/graph/node.rs`, `engine/value_cell.rs` and `engine/sync.rs` misses two generated faults, both
   in `new_node` and `refresh`. A reclaimed keyed node keeps its lineage in its creator's record (`keep_lineage`),
   which only a third run of the creator finds, and which names no writer any test sees. The
   initial stabilized state of a node (`!=` to `==` beside `SubNodeStamps::new`) matters only to the first comparison
   of what the node stabilizes for its children. A derived or async node makes that comparison during its creation, before any
   reader of its state exists, so no reader sees the stamp it takes or skips. A source makes it at its disposal,
   which frees a reader that has no other parent and reruns any other for the reflow whatever the stamp says, so no
-  count of runs shows it. The first-run warning of a node made in a body (`delete !` in `held`) changes only a
-  diagnostic, on paths where a creator and its child interleave. Those from `sync.rs` that only the loom shim or a
-  weak-memory interleaving shows are left out in `.cargo/mutants.toml`, or checked by the loom models.
+  count of runs shows it. Those from `sync.rs` that only the loom shim or a weak-memory interleaving shows are left
+  out in `.cargo/mutants.toml`, or checked by the loom models.
 - The rc.3 review of `engine/run/future.rs` missed two generated faults in the check that a run still current publishes
   the value its body returned. That check is now the one every item makes, an emit too (`is_current` in
   `engine/graph/node.rs`), which the edge tests that supersede a run mid-poll cover (FI test E5).

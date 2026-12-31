@@ -656,6 +656,7 @@ async fn a_reader_kept_late_brings_its_node_s_first_run() {
                 runs.fetch_add(1, Ordering::SeqCst);
                 5u32
             })
+            .scoped()
             .node
             .state()
         }
@@ -692,7 +693,7 @@ async fn a_reader_kept_late_brings_its_node_s_first_run() {
 
 /// A body that captures a reader not kept yet reaches its node through the capture alone: the reader it was cloned from
 /// still keeps nothing, in memory or running (spec §3.4, §10.1).
-#[lithia::test]
+#[lithia::test(tokio::test(flavor = "current_thread", start_paused = true))]
 async fn a_captured_reader_does_not_keep_the_one_it_was_cloned_from() {
     let id: SourceHandle<u32> = node!(1);
     let base: usize = lithia::testing::live_nodes().await;
@@ -724,7 +725,7 @@ async fn a_captured_reader_does_not_keep_the_one_it_was_cloned_from() {
         lithia::testing::settled(&id).await;
         assert_eq!(lithia::testing::live_nodes().await, base);
 
-        // A body that never ends holds its reader for good, and so must not hold the node it reads by it.
+        // A body that never ends holds its reader until its time is over, and so must not hold the node it reads by it.
         let input: SourceHandle<u32> = node!(1);
         let memo: DerivedHandle<u32> = node!(|input| *input.get()).scoped();
         let (at_its_wait, waits): (tokio::sync::mpsc::UnboundedSender<()>, _) = tokio::sync::mpsc::unbounded_channel();
@@ -747,14 +748,8 @@ async fn a_captured_reader_does_not_keep_the_one_it_was_cloned_from() {
         });
         assert!(waits.recv().await.is_some());
         drop((input, memo, watcher));
-        let freed: Result<(), tokio::time::error::Elapsed> = tokio::time::timeout(Duration::from_secs(10), async {
-            while lithia::testing::live_nodes().await != base {
-                tokio::task::yield_now().await;
-            }
-        })
-        .await;
-        let left: usize = lithia::testing::live_nodes().await - base;
-        assert!(freed.is_ok(), "{left} nodes left, as a dependency: {as_dependency}");
+        tokio::time::sleep(Duration::from_secs(11)).await;
+        assert_eq!(lithia::testing::live_nodes().await, base, "as a dependency: {as_dependency}");
     }
 }
 

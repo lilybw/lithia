@@ -17,6 +17,7 @@ use crate::engine::graph::parts::Edge;
 use crate::engine::graph::scheduling::{RunSchedule, SchedulingLockGuard, SchedulingState};
 use crate::engine::graph::sub_nodes::SubNodesChanged;
 use crate::engine::graph::visible_state::{VisibleState, phase};
+use crate::engine::lifetime::ending;
 use crate::engine::lifetime::last_item::{self, LastItem, LostParents};
 use crate::engine::lifetime::op::{self, Operation};
 use crate::engine::lifetime::support;
@@ -42,12 +43,12 @@ pub(crate) fn dispose(host: &NodeRef, output: Option<u32>) {
             Closing::Closed(closed) => break closed,
             Closing::Read(readers) => {
                 for reader in readers {
-                    let expects: bool = last_item::expect(&reader, &item);
-                    children.insert(reader.identity().id, (reader, expects));
+                    last_item::expect(&reader, &item);
+                    children.insert(reader.identity().id, reader);
                 }
             }
             Closing::Ghost => {
-                for (reader, _) in children.values().filter(|(_, expects): &&(NodeRef, bool)| *expects) {
+                for reader in children.values() {
                     last_item::expect_no_more(reader, &item);
                 }
                 return;
@@ -60,21 +61,18 @@ pub(crate) fn dispose(host: &NodeRef, output: Option<u32>) {
     }
     reached.into_iter().for_each(support::counts::settle_later);
     let mut lost: Vec<(NodeRef, Stamp)> = Vec::new();
-    for (id, (reader, expects)) in children {
+    for (id, reader) in children {
         match lost_by.get(&id) {
             Some(newest) => {
-                last_item::lost(&reader, expects.then_some(&item), *newest);
+                last_item::lost(&reader, &item, *newest);
                 support::counts::settle_later(reader.clone());
                 lost.push((reader, *newest));
             }
             // Freed, or let go of the node, before it closed.
-            None if expects => last_item::expect_no_more(&reader, &item),
-            None => {}
+            None => last_item::expect_no_more(&reader, &item),
         }
     }
-    if let Some(kept) = kept {
-        kept.release(host);
-    }
+    drop(kept);
     match output {
         None => {
             // A ghost supports nothing: its targets, creations and the children of its own value lose its edges.
@@ -97,8 +95,8 @@ pub(crate) fn dispose(host: &NodeRef, output: Option<u32>) {
     batch::record_lost_parents(&lost);
 }
 
-/// The children of what is disposed of, and whether each keeps its last item.
-type Children = BTreeMap<NodeId, (NodeRef, bool)>;
+/// The children of what is disposed of, which expect its last item.
+type Children = BTreeMap<NodeId, NodeRef>;
 
 /// How an attempt to close a node or output went.
 enum Closing {
@@ -187,6 +185,7 @@ fn close_host(host: &NodeRef, sched: &mut SchedulingState, closed: &mut Closed) 
     for index in 0..host.outputs().len() as u32 {
         closed.recounted.push(support::edges::recount_output(host, sched, index));
     }
+    ending::set_mark(host.as_node(), sched, false);
     closed.kept = sched.run_state_mut().and_then(|runs: &mut RunSchedule| runs.lost_parents.take());
 }
 

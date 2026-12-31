@@ -19,7 +19,9 @@ use crate::engine::lifetime::support::counts::{
 use crate::engine::lifetime::support::edges::{
     add_writer, count_creation_edge, count_parent_edge, creation_lost, settle_output, writer_freed,
 };
-use crate::engine::lifetime::support::flags::{BLOCKS, BY_CREATOR, INFLIGHT, SUPPORTED};
+use crate::engine::lifetime::support::flags::{
+    BLOCKS, BY_CREATOR, ENDS_WITH_NEXT_EMISSION, INFLIGHT, LAST_EMISSION_OUT, SUPPORTED,
+};
 use crate::engine::lifetime::support::marks::{lift, lift_marks};
 use crate::engine::lifetime::support::rise::{add_anchors, out_edges, rise_walk};
 use crate::expand::hosts::source_host;
@@ -502,6 +504,10 @@ fn a_node_lags_its_counts_only_while_unflagged_and_counted_live() {
         (SUPPORTED, 1, 1, false),
         (SUPPORTED, 0, 0, false),
         (INFLIGHT, 0, 1, true),
+        // To end with its next emission: a count that came back has yet to lift that.
+        (SUPPORTED | ENDS_WITH_NEXT_EMISSION, 0, 0, false),
+        (SUPPORTED | ENDS_WITH_NEXT_EMISSION, 0, 1, true),
+        (SUPPORTED | ENDS_WITH_NEXT_EMISSION | LAST_EMISSION_OUT, 1, 0, true),
     ] {
         counted(n.as_node(), anchors, edges, 0, false, flags);
         assert_eq!(crossing_up_pending(n.as_node()), behind, "flags {flags}, {anchors} anchors, {edges} edges");
@@ -516,10 +522,12 @@ fn settling_a_node_brings_its_flags_in_line_with_its_counts() {
     let n: NodeRef = node.node.erased();
     let before: Counts = Counts::of(n.as_node());
     let _op: Operation = crate::engine::lifetime::op::enter();
-    for (edges, flags) in [(1, SUPPORTED), (0, 0)] {
-        counted(n.as_node(), 0, edges, 0, false, SUPPORTED - flags);
+    for (flags, edges, settled) in
+        [(0, 1, SUPPORTED), (SUPPORTED, 0, 0), (SUPPORTED | ENDS_WITH_NEXT_EMISSION, 1, SUPPORTED)]
+    {
+        counted(n.as_node(), 0, edges, 0, false, flags);
         settle_now(&n);
-        assert_eq!(flags_of(n.lifetime()), flags, "{edges} edges");
+        assert_eq!(flags_of(n.lifetime()), settled, "flags {flags}, {edges} edges");
     }
     before.restore(n.as_node());
 }

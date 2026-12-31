@@ -90,6 +90,10 @@ impl<K: NodeValue> ReplacedCode for CurrentBlock<K> {
             None => false,
         }
     }
+
+    fn changes_its_node_by_itself(&self) -> bool {
+        matches!(self.code, Some(BlockCode::Async(_)))
+    }
 }
 
 impl<K: NodeValue> BlockAndComparator<K> {

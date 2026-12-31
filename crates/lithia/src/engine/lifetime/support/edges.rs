@@ -185,6 +185,11 @@ fn mark_node_scoped(node: &NodeRef) {
     settle_later(node.clone());
 }
 
+/// Lets support hold `node`, whose maker is gone: it is a node like any other (spec §10.1).
+pub(crate) fn leave_behind(node: &NodeRef) {
+    node.lifetime().supportable.store(true, Ordering::SeqCst);
+}
+
 /// Takes back the creation edge of a node its creator holds no more, so that no crossing of the creator's counts on it;
 /// false if it counted none.
 pub(super) fn creation_lost(lifetime: &Lifetime) -> bool {
@@ -195,7 +200,7 @@ pub(super) fn creation_lost(lifetime: &Lifetime) -> bool {
     counted
 }
 
-/// Releases a run's generation: each member settles the creation edge it lost.
+/// Releases a run's generation: each member settles the creation edge it lost, and whether support holds it now.
 pub(crate) fn release_generation(members: Vec<NodeRef>) {
     let _op: Operation = crate::engine::lifetime::op::enter();
     for member in members {
@@ -205,7 +210,7 @@ pub(crate) fn release_generation(members: Vec<NodeRef>) {
         if member.keyed().is_some() {
             crate::engine::lifetime::last_item::come_to_rest(&member);
         }
-        if creation_lost(member.lifetime()) {
+        if creation_lost(member.lifetime()) | member.lifetime().is_supportable() {
             settle_later(member);
         }
     }

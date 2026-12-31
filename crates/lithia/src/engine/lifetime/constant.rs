@@ -34,16 +34,25 @@ pub(super) fn settle_if_constant(node: &NodeRef) {
     }
     let kept: Option<Box<LostParents>> = {
         let mut sched: SchedulingLockGuard<'_> = node.scheduling().lock();
-        if node.runs_no_more() || !last_item::is_at_rest(node.as_node(), &sched) {
+        if node.runs_no_more() || sched.is_at_work(node.as_node()) {
             return;
         }
-        node.lifetime().constant.store(true, Ordering::SeqCst);
-        sched.run_state_mut().and_then(|runs: &mut RunSchedule| runs.lost_parents.take())
+        make_constant(node.as_node(), &mut sched)
     };
+    let_go_of_what_a_run_needs(node, kept);
+}
+
+/// Makes `node`, locked as `sched`, a constant; what it kept for the parents it lost, for `let_go_of_what_a_run_needs`.
+pub(super) fn make_constant(node: &dyn AnyNode, sched: &mut SchedulingState) -> Option<Box<LostParents>> {
+    node.lifetime().constant.store(true, Ordering::SeqCst);
+    sched.run_state_mut().and_then(|runs: &mut RunSchedule| runs.lost_parents.take())
+}
+
+/// Has `node`, just made a constant, let go of what a run would need and of what it `kept`, and looks at the children that
+/// leaves unable to change. With no lock held.
+pub(super) fn let_go_of_what_a_run_needs(node: &NodeRef, kept: Option<Box<LostParents>>) {
     let _op: Operation = op::enter();
-    if let Some(kept) = kept {
-        kept.release(node);
-    }
+    drop(kept);
     node.release_code();
     if let Some(captured) = node.keyed().and_then(|keyed: &KeyAndCapturedInputs| keyed.captured.lock().take()) {
         captured.release(node.identity().runtime());

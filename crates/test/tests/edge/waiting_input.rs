@@ -8,7 +8,7 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use lithia::{DerivedHandle, SourceHandle, State, node};
-use lithia_test::{Captured, events};
+use lithia_test::{Captured, events, until};
 use tokio::sync::watch;
 
 /// Shut until it is opened, for good.
@@ -532,9 +532,10 @@ async fn flush_waits_for_a_successor_in_its_first_poll_whose_node_a_parent_fails
     flush_waits_for_a_run_that_took_over_only_released_propagation_windows(JoinedRun::Panics).await;
 }
 
-/// Support lets go of a node whose run awaits: it is freed with the input that waits for that run (spec §10.1, §10.2).
+/// A node that nothing can change any more, but whose run awaits, runs once more on the input that waits for that run, as
+/// that had reached it before its scoped parent went: the emission that ends it is one of a run that has read it.
 #[lithia::test]
-async fn a_node_let_go_of_while_its_run_awaits_drops_the_input_that_waits() {
+async fn a_node_whose_run_awaits_as_its_scoped_parent_goes_ends_on_the_input_that_waits() {
     let gate: Gate = Gate::shut();
     let starts: Notes<u32> = Notes::default();
     let p: SourceHandle<u32> = node!(1);
@@ -552,9 +553,13 @@ async fn a_node_let_go_of_while_its_run_awaits_drops_the_input_that_waits() {
     }
     assert_eq!(starts.all(), [1, 2]);
     drop(price);
-    assert_eq!(lithia::testing::live_nodes().await, base, "its run awaits, so nothing holds it");
+    assert_eq!(lithia::testing::live_nodes().await, base + 2, "it is at work, and holds what it read");
     gate.open();
+    until(|| starts.all() == [1, 2, 3]).await;
+    while lithia::testing::live_nodes().await != base {
+        tokio::task::yield_now().await;
+    }
     p.set(4);
     flushed("a write to what it read").await;
-    assert_eq!(starts.all(), [1, 2], "a node let go of ran");
+    assert_eq!(starts.all(), [1, 2, 3], "a node that has ended ran");
 }

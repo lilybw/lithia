@@ -284,7 +284,7 @@ pub fn quiet<N: Readable>(node: &N) -> bool {
         if closure.contains_key(&id) {
             continue;
         }
-        stack.extend(node.scheduling().subscribers());
+        stack.extend(node.scheduling().lock().children());
         closure.insert(id, node);
     }
     // A settled wave synchronizes with nothing a word's reader loads, so the nodes' locks come after.

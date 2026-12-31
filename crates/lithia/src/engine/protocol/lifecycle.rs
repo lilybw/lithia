@@ -21,7 +21,7 @@ use crate::engine::graph::scheduling::run_slot::{
 };
 use crate::engine::graph::scheduling::{CreatorState, RunSchedule, SchedulingLockGuard, SchedulingState};
 use crate::engine::graph::sub_nodes::SubNodesChanged;
-use crate::engine::lifetime::support;
+use crate::engine::lifetime::{ending, support};
 use crate::engine::protocol::after_unlock::{
     AfterUnlock, Release, drain, drain_returning_tokens, moved_on, release_or_fold,
 };
@@ -106,7 +106,9 @@ pub(crate) fn start_run(
                 // Every entry it was queued for has left.
             } else if node.visible_state().is_ghost() {
                 close_served(node, sched, served, work);
-            } else if standing == Standing::Free && !support::counts::is_reached(node.as_node(), sched) {
+            } else if ending::last_emission_is_out(node.lifetime())
+                || (standing == Standing::Free && !support::counts::is_reached(node.as_node(), sched))
+            {
                 // Let go of, and kept alive only by a task that runs it or ends its run, or by a reader not kept yet:
                 // it owes this run, as after a failure, to what reaches it again (spec §7.2, Creator order).
                 let runs: &mut RunSchedule = sched.body_run_state();
@@ -217,6 +219,8 @@ pub(crate) struct PolledBody {
     pub(crate) outcome: PollOutcome,
     /// The newest stamp the items of the poll took, or none.
     pub(crate) newest: Stamp,
+    /// Whether it emitted the node's own value, changed or not.
+    pub(crate) own_value: bool,
     /// The version clock as the poll began: its items changed after it.
     pub(crate) since: Stamp,
     /// The child windows opened for the first polls of the loads that a later poll of its run handed over, whose items
@@ -252,7 +256,7 @@ pub(crate) fn after_poll(
     polled: PolledBody,
     work: &mut AfterUnlock,
 ) -> PropagationWindowTokens {
-    let PolledBody { batch, outcome, newest: own_stamp, since: polled_at, opened }: PolledBody = polled;
+    let PolledBody { batch, outcome, newest: own_stamp, own_value, since: polled_at, opened }: PolledBody = polled;
     debug_assert!(work.is_drained(), "lithia: a step lent work another left undrained");
     debug_assert!(
         control.id() <= node.scheduling().current_run.load(Ordering::Relaxed),
@@ -270,9 +274,13 @@ pub(crate) fn after_poll(
                 // a load under way; a run superseded meanwhile, or a block a keyed refresh replaced, leaves its
                 // successor to show either (spec §7.6).
                 if !superseded && !is_overtaken(node.scheduling(), control.id()) {
+                    let goes_on: bool = matches!(outcome, PollOutcome::Suspended { .. });
+                    let is_last: bool = (own_value || !goes_on)
+                        && ending::note_emission(node.as_node(), &guard, Some(control.id()), None);
                     match &outcome {
-                        PollOutcome::Suspended { .. } => node.visible_state().show_pending(),
-                        PollOutcome::Ended | PollOutcome::Failed => {
+                        PollOutcome::Suspended { .. } if !is_last => node.visible_state().show_pending(),
+                        // The body of a node that ends with this emission goes no further.
+                        PollOutcome::Suspended { .. } | PollOutcome::Ended | PollOutcome::Failed => {
                             dropped = node.visible_state().body_ended(control.id());
                         }
                     }
@@ -418,6 +426,7 @@ pub(crate) fn end_first_poll(
         };
         control.set_first_release_done();
         if !is_overtaken(node.scheduling(), slot.id) {
+            ending::note_emission(node.as_node(), sched, Some(slot.id), None);
             work.dropped_loads.append(node.visible_state().body_ended(slot.id));
         }
         // As `after_poll` at a first item, each record is released with the item's stamp (spec §7.3 item 2).
@@ -475,7 +484,6 @@ fn end_unsuperseded(
         rerun_on_waiting_input(node, sched, waiting_input, work);
     }
     moved_on(node, sched, work);
-    got_under_way(node);
     let_go
 }
 
@@ -483,15 +491,6 @@ fn end_unsuperseded(
 fn fail_as_the_runtime_shut_down(node: &NodeRef) {
     if !node.visible_state().is_ghost() {
         node.body_failed(Failure::new("runtime shut down", *node.identity().site));
-    }
-}
-
-/// A run of `node` got under way: it ended, emitted, or went on after its first poll. One that handed a load over for the
-/// node's own value goes on with that load, which says it then (spec §10.1, §12).
-#[inline]
-pub(crate) fn got_under_way(node: &NodeRef) {
-    if !node.visible_state().holds_a_load() {
-        node.diagnostics().under_way.store(true, Ordering::Release);
     }
 }
 
@@ -631,7 +630,6 @@ fn end_run(
                 work.spawns.push(node.clone());
             }
             moved_on(node, sched, work);
-            got_under_way(node);
         } else {
             if end == RunEnd::Shutdown {
                 // The node fails before the release stabilizes, so nothing sees it `Ready` first (spec §9.2, §11.3).
@@ -1147,7 +1145,14 @@ mod tests {
 
     /// A poll that ended as `outcome` says and gave nothing else.
     fn polled(outcome: PollOutcome) -> PolledBody {
-        PolledBody { batch: Batch::default(), outcome, newest: Stamp::NONE, since: Stamp::NONE, opened: Vec::new() }
+        PolledBody {
+            batch: Batch::default(),
+            outcome,
+            newest: Stamp::NONE,
+            own_value: false,
+            since: Stamp::NONE,
+            opened: Vec::new(),
+        }
     }
 
     /// Takes `node`'s run out and closes the tokens it serves.

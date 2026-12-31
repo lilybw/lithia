@@ -232,6 +232,21 @@ impl VisibleState {
         self.phase() & phase::HOLDS_LOAD != 0
     }
 
+    /// Whether the node awaits a load besides `landing`, and besides those of runs after `run`, if given.
+    pub(crate) fn awaits_a_load(&self, landing: Option<&Arc<Load>>, run: Option<RunId>) -> bool {
+        self.holds_a_load()
+            && self.awaited.lock().as_deref().is_some_and(|awaited: &AwaitedLoads| awaited.any_besides(landing, run))
+    }
+
+    /// Adds the loads under way to `loads`.
+    pub(crate) fn list_loads_under_way(&self, loads: &mut Vec<Arc<Load>>) {
+        if self.holds_a_load()
+            && let Some(awaited) = self.awaited.lock().as_deref()
+        {
+            loads.extend(awaited.every_load_under_way().cloned());
+        }
+    }
+
     /// Whether what `load` gives lands: nothing that drops it was written since.
     pub(crate) fn awaits(&self, load: &Arc<Load>) -> bool {
         self.awaited.lock().as_deref().is_some_and(|awaited: &AwaitedLoads| awaited.is_under_way(load))
