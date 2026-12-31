@@ -113,15 +113,10 @@ pub(crate) fn unclaim(node: &NodeRef) {
     let creator: Option<NodeRef> = creator();
     let released: Option<NodeRef> = creator.as_ref().and_then(|creator: &NodeRef| {
         let mut guard: SchedulingLockGuard<'_> = creator.scheduling().lock();
-        guard.lose_edges();
-        let removed: Option<NodeRef> = guard
+        guard
             .creations
             .as_deref_mut()
-            .and_then(|creations: &mut CreatorState| creations.keyed_nodes.remove(node.identity().id));
-        if let Some(removed) = removed.as_ref() {
-            support::edges::creation_lost(removed.lifetime());
-        }
-        removed
+            .and_then(|creations: &mut CreatorState| creations.keyed_nodes.remove(node.identity().id))
     });
     if let Some(released) = released {
         support::edges::release_generation(vec![released]);

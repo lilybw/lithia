@@ -8,13 +8,14 @@ use std::sync::atomic::Ordering;
 
 use crate::access::sub_nodes::SubNode;
 use crate::engine::graph::ids::{NodeId, PropagationWindowId, RunId, Stamp};
+use crate::engine::graph::load::{Load, LoadOwner};
 use crate::engine::graph::node::{Children, NodeRef, Readers, WeakNodeRef};
 use crate::engine::graph::propagation_window::PropagationWindow;
+use crate::engine::graph::scheduling::SchedulingState;
 use crate::engine::graph::scheduling::entries::{OpenEntriesByPropagationWindow, OpenEntry, RunReason};
 use crate::engine::graph::scheduling::run_slot::{RunSlot, ServedList, ServedPropagationWindow, merge_served};
 use crate::engine::graph::scheduling::subscribers::{Subscribers, Subscription};
 use crate::engine::graph::scheduling::waves::Wave;
-use crate::engine::graph::scheduling::{LetGo, SchedulingState};
 use crate::engine::graph::scope::Scope;
 use crate::engine::graph::sets::WriterSet;
 use crate::engine::graph::sub_nodes::SubNodesChanged;
@@ -325,51 +326,19 @@ fn a_creator_decides_a_child_while_an_entry_is_undecided_or_a_run_is_coming() {
 }
 
 #[test]
-fn a_generation_released_takes_its_creation_edges_back_and_tells_a_trial() {
+fn a_generation_taken_is_undecided_until_its_release_lands() {
     let member: crate::api::handle::SourceHandle<u32> = source();
     let m: NodeRef = member.node.erased();
-    let before: (u32, u64, bool) = (
-        m.lifetime().support_flags.load(Ordering::SeqCst),
-        m.lifetime().support_edges.load(Ordering::SeqCst),
-        m.lifetime().is_undecided(),
-    );
-    m.lifetime().support_flags.store(crate::engine::lifetime::support::flags::BY_CREATOR, Ordering::SeqCst);
-    m.lifetime().support_edges.store(1, Ordering::SeqCst);
-    let trial: Arc<crate::engine::lifetime::support::trial::Trial> =
-        crate::engine::lifetime::support::trial::Trial::fresh();
+    let before: bool = m.lifetime().is_undecided();
     let mut sched: Box<SchedulingState> = new_sched();
-    sched.claim = Some(trial.clone());
     let mut out: Vec<NodeRef> = Vec::new();
-    // No generation, no keyed nodes: nothing to take, nobody told.
-    let let_go: LetGo = sched.take_generation(&mut out);
-    assert!(out.is_empty() && let_go.of(&out).is_empty() && !trial.is_dirty());
+    sched.take_generation(&mut out);
+    assert!(out.is_empty(), "no generation and no keyed nodes: nothing to take");
     sched.creations_mut().generation.push(m.clone());
-    let let_go: LetGo = sched.take_generation(&mut out);
-    assert_eq!(let_go.of(&out).len(), 1, "the unkeyed member is let go of");
-    crate::engine::lifetime::support::edges::creations_lost(&out, let_go);
-    assert!(sched.creations_mut().generation.is_empty());
-    assert_eq!(m.lifetime().support_edges.load(Ordering::SeqCst), 0, "its creation edge is taken back");
-    assert_eq!(
-        m.lifetime().support_flags.load(Ordering::SeqCst),
-        crate::engine::lifetime::support::flags::LOST_CREATOR
-    );
-    assert!(m.lifetime().is_undecided(), "undecided until the release lands");
-    assert!(trial.is_dirty(), "a trial that claimed the creator is told it lost creations");
-    m.lifetime().support_flags.store(before.0, Ordering::SeqCst);
-    m.lifetime().support_edges.store(before.1, Ordering::SeqCst);
-    m.lifetime().set_undecided(before.2);
-}
-
-#[test]
-fn losing_creations_tells_the_trial_that_claimed_the_node_and_no_other() {
-    let mut sched: Box<SchedulingState> = new_sched();
-    sched.lose_edges();
-    let trial: Arc<crate::engine::lifetime::support::trial::Trial> =
-        crate::engine::lifetime::support::trial::Trial::fresh();
-    sched.claim = Some(trial.clone());
-    assert!(!trial.is_dirty());
-    sched.lose_edges();
-    assert!(trial.is_dirty());
+    sched.take_generation(&mut out);
+    assert_eq!(out.len(), 1, "the unkeyed member is let go of");
+    assert!(sched.creations_mut().generation.is_empty() && m.lifetime().is_undecided());
+    m.lifetime().set_undecided(before);
 }
 
 #[test]
@@ -496,6 +465,39 @@ fn a_node_is_busy_while_a_run_is_in_flight_queued_handed_over_or_releasing() {
     assert!(sched.is_quiet());
     sched.body_run_state().entries.get_or_insert_with(ep.id, || entry);
     assert!(!sched.busy() && !sched.is_quiet(), "an open entry is no run work, but not quiet");
+}
+
+#[test]
+fn a_node_is_at_work_while_a_run_is_under_way_queued_or_owed_or_it_awaits_a_load() {
+    let scope: Arc<Scope> = Scope::new();
+    let window: Arc<PropagationWindow> = PropagationWindow::root(&scope);
+    let node: NodeRef = source().node.erased();
+    let at_work = |setup: &dyn Fn(&mut SchedulingState)| -> bool {
+        let mut sched: Box<SchedulingState> = new_sched();
+        setup(&mut sched);
+        sched.is_at_work(node.as_node())
+    };
+    assert!(!at_work(&|_: &mut SchedulingState| {}));
+    assert!(!at_work(&|s: &mut SchedulingState| s.releasing = true), "it only lets go of what a run created");
+    assert!(!SchedulingState::new(false).is_at_work(node.as_node()), "one without a body has no run");
+    assert!(
+        at_work(&|s: &mut SchedulingState| s.body_run_state().run_in_flight = Some(slot(ServedList::new(), false)))
+    );
+    assert!(at_work(&|s: &mut SchedulingState| s.body_run_state().handover.push(owed(&window, false))));
+    assert!(at_work(&|s: &mut SchedulingState| {
+        s.body_run_state().entries.get_or_insert_with(window.id, || OpenEntry::new(window.clone()));
+    }));
+    assert!(at_work(&|s: &mut SchedulingState| s.body_run_state().owes_a_run = true));
+    assert!(at_work(&|s: &mut SchedulingState| s.queued = true));
+    assert!(at_work(&|s: &mut SchedulingState| s.creation_undelivered = true));
+    let idle = |_: &mut SchedulingState| {};
+    node.lifetime().loads_landing.fetch_add(1, Ordering::SeqCst);
+    assert!(at_work(&idle), "a load lands");
+    node.lifetime().loads_landing.fetch_sub(1, Ordering::SeqCst);
+    node.visible_state().await_load(Load::new(None), LoadOwner::Outside).wake();
+    assert!(at_work(&idle), "it awaits a load");
+    node.visible_state().drop_every_load().wake();
+    assert!(!at_work(&idle));
 }
 
 #[test]

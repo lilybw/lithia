@@ -21,7 +21,7 @@ fn main() {
         std::process::exit(2);
     }
     let workers: Option<usize> = options.workers;
-    // Built with the `counters` feature, `--counters` also counts the events of letting go in each case.
+    // Built with the `counters` feature, `--counters` also counts the rises of support in each case.
     #[cfg(feature = "counters")]
     let counting: bool = args.iter().any(|a: &String| a == "--counters");
     #[cfg(feature = "counters")]

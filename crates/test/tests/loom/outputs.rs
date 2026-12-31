@@ -329,7 +329,8 @@ fn an_output_is_scoped_as_its_last_handle_drops() {
         while model::run_one() {}
         scope.flush();
         assert_eq!(scope.live(), 2, "the reader outlived the handles of the scoped output it depends on");
-        drop(scopes);
+        // It reads `y` and may write `x`, which share a record, so the two hold each other (docs/known_bugs.md).
+        lithia::dispose(&scopes);
     });
 }
 

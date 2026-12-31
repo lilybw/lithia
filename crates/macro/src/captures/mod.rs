@@ -165,11 +165,9 @@ impl CaptureAnalyzer {
         let Some(uses) = self.uses.get(name) else {
             return CaptureClass::ReadOnly;
         };
-        if uses.paths.is_empty() {
-            return if uses.written { CaptureClass::Write } else { CaptureClass::ReadOnly };
-        }
-        if uses.direct {
-            return CaptureClass::Write;
+        if uses.direct || uses.paths.is_empty() {
+            let written: bool = uses.written || uses.paths.iter().any(|(_, written): &(FieldPath, bool)| *written);
+            return if written { CaptureClass::Write } else { CaptureClass::ReadOnly };
         }
         CaptureClass::Paths {
             all: uses.paths.iter().map(|(fields, _): &(FieldPath, bool)| fields.clone()).collect(),
@@ -951,6 +949,8 @@ mod tests {
             vec![("app".into(), CaptureClass::Paths { all: fields(&[&["user", "name"]]), written: Vec::new() })]
         );
         assert_eq!(classes("{ self.theme.get(); self.notify(1) }"), vec![("self".into(), CaptureClass::Write)]);
+        assert_eq!(classes("(host.node.get(), host.y.get())"), vec![("host".into(), CaptureClass::ReadOnly)]);
+        assert_eq!(classes("(host.node.get(), host.y.set(1))"), vec![("host".into(), CaptureClass::Write)]);
         assert_eq!(
             classes("pair.items[0].get()"),
             vec![("pair".into(), CaptureClass::Paths { all: fields(&[&["items"]]), written: fields(&[&["items"]]) })]

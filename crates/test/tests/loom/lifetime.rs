@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 lithia Authors
 // SPDX-License-Identifier: MPL-2.0
 
-//! Handles, disposal, leases, falls, rises and trials racing runs (spec §10).
+//! Handles, disposal, leases, falls and rises racing runs (spec §10).
 
 use super::*;
 
@@ -596,112 +596,6 @@ fn an_anchor_returns_to_a_node_that_owes_a_run_beside_a_write() {
     });
 }
 
-/// A loop `s → d → w ⇒ s` loses its last anchor on the main thread, whose trial races a body on the worker anchoring
-/// `d` again: the trial sees the rise, or lets go and the rise holds again what it reaches, `w` included (spec §10.1).
-#[test]
-fn a_trial_races_an_anchor_s_return() {
-    // A capture keeps `w` in memory meanwhile, and `w` ends held by support.
-    check(|| {
-        with_worker(|| {
-            let scope: ModelScope = ModelScope::new();
-            let slot: Arc<loom::sync::Mutex<Option<lithia::Accessor<u32>>>> = Arc::new(loom::sync::Mutex::new(None));
-            let kept: Arc<loom::sync::Mutex<Option<lithia::Accessor<u32>>>> = slot.clone();
-            let (s, go, keeper_input): (SourceHandle<u32>, SourceHandle<bool>, SourceHandle<u32>) = scope.batch(|| {
-                let s: SourceHandle<u32> = node!(1, { equals: lithia::eq });
-                let d: DerivedHandle<u32> = node!(|s| *s.get());
-                let w: DerivedHandle<()> = node!(|d| {
-                    if *d.get() > 5 {
-                        s.set(5);
-                    }
-                });
-                let keeper_input: SourceHandle<u32> = node!(0);
-                node!(|keeper_input| {
-                    let _ = (keeper_input.get(), w.get());
-                });
-                let go: SourceHandle<bool> = node!(false);
-                node!(|go| {
-                    if *go.get() {
-                        *kept.lock().unwrap() = Some(d.accessor());
-                    }
-                });
-                (s, go, keeper_input)
-            });
-            scope.flush();
-            scope.batch(|| go.set(true));
-            drop(s); // the loop's last anchor: a trial from `s`
-            scope.flush();
-            drop(keeper_input); // only support can keep `w` now
-            scope.flush();
-            // s, d, w, the riser and its input; the keeper and its input are gone.
-            assert_eq!(scope.live(), 5);
-            drop(slot.lock().unwrap().take());
-            drop(go);
-            scope.flush();
-            assert_eq!(scope.live(), 0);
-        });
-    });
-}
-
-/// The same loop loses its last anchor while a body on the worker creates a child of `d`: the
-/// child counts `d` as it is, and its creator keeps it whatever the trial decides (spec §10.1).
-#[test]
-fn a_trial_races_a_new_child() {
-    check(|| {
-        with_worker(|| {
-            let scope: ModelScope = ModelScope::new();
-            let (s, go): (SourceHandle<u32>, SourceHandle<bool>) = scope.batch(|| {
-                let s: SourceHandle<u32> = node!(1, { equals: lithia::eq });
-                let d: DerivedHandle<u32> = node!(|s| *s.get());
-                node!(|d| {
-                    if *d.get() > 5 {
-                        s.set(5);
-                    }
-                });
-                let go: SourceHandle<bool> = node!(false);
-                node!(|go| {
-                    if *go.get() {
-                        node!(|d| *d.get());
-                    }
-                });
-                (s, go)
-            });
-            scope.flush();
-            scope.batch(|| go.set(true));
-            drop(s);
-            scope.flush();
-            // The writer is let go of; the child, held by its creator's run, holds `d`, which holds `s`.
-            assert_eq!(scope.live(), 5);
-            drop(go);
-            scope.flush();
-            assert_eq!(scope.live(), 0);
-        });
-    });
-}
-
-/// A two-way binding loses both anchors at once on two threads: two trials meet in one loop, the
-/// younger hands its candidates to the older, and the loop is let go of once (spec §10.1, Case AS).
-#[test]
-fn two_trials_meet_in_one_loop() {
-    check(|| {
-        let scope: ModelScope = ModelScope::new();
-        let (a, b): (SourceHandle<u32>, SourceHandle<u32>) = scope.batch(|| {
-            let a: SourceHandle<u32> = node!(0, { equals: lithia::eq });
-            let b: SourceHandle<u32> = node!(0, { equals: lithia::eq });
-            let (from_a, to_b): (SourceHandle<u32>, SourceHandle<u32>) = (a.clone(), b.clone());
-            node!(move |from_a| to_b.set(*from_a.get()));
-            let (from_b, to_a): (SourceHandle<u32>, SourceHandle<u32>) = (b.clone(), a.clone());
-            node!(move |from_b| to_a.set(*from_b.get()));
-            (a, b)
-        });
-        scope.flush();
-        let other: loom::thread::JoinHandle<()> = loom::thread::spawn(move || drop(b));
-        drop(a);
-        other.join().unwrap();
-        scope.flush();
-        assert_eq!(scope.live(), 0);
-    });
-}
-
 /// Drops what it holds inside the operation that frees it, then holds that operation open until
 /// `released` is set, so the crossings the drop caused wait.
 struct Gate<T> {
@@ -792,37 +686,169 @@ fn an_absorbed_rise_finishes_the_cascade_below_it() {
     });
 }
 
-/// Two loops lose their anchors on two threads, `x ⇄ z` writing into `a ⇄ b`: a trial from `a` keeps its loop, which
-/// `x`'s side writes, and a younger trial from `x` meeting it hands its candidates over (spec §10.1).
+/// A rise onto a node whose child another thread's rise has raised already finishes the cascade below that child before it
+/// returns: a handle dropped next frees no node the cascade has yet to count (spec §10.1).
 #[test]
-fn a_younger_trial_hands_over_a_loop_beyond_the_older_one() {
-    // Nothing writes back from `a ⇄ b` into `x ⇄ z`; the older trial tries the candidates handed over once it is done.
+fn a_rise_onto_a_cascade_of_another_thread_finishes_it() {
     check(|| {
         let scope: ModelScope = ModelScope::new();
-        let (a, b, x, z): (SourceHandle<u32>, SourceHandle<u32>, SourceHandle<u32>, SourceHandle<u32>) =
+        let (of_a, of_b, y): (lithia::StateReader, lithia::StateReader, SourceHandle<u32>) = scope.batch(|| {
+            let s: SourceHandle<u32> = node!(1);
+            let a: DerivedHandle<u32> = node!(|s| *s.get());
+            let b: DerivedHandle<u32> = node!(|a| *a.get());
+            let c: DerivedHandle<u32> = node!(|b| *b.get());
+            let y: SourceHandle<u32> = node!(0);
+            node!(|c, y| {
+                let _ = (c.get(), y.get());
+            });
+            (a.node.state(), b.node.state(), y)
+        });
+        scope.flush();
+        // Only `y` keeps the effect on `c`; a clone of a reader is a handle of its node.
+        let other: loom::thread::JoinHandle<[lithia::StateReader; 2]> = loom::thread::spawn(move || {
+            let raised: [lithia::StateReader; 2] = [of_a.clone(), of_a];
+            drop(y); // from now on `a` keeps the effect
+            raised
+        });
+        let kept: lithia::StateReader = of_b.clone();
+        let raised: [lithia::StateReader; 2] = other.join().unwrap();
+        scope.flush();
+        assert_eq!(scope.live(), 6, "the handles of `a` and `b` reach the effect on `c`");
+        drop((kept, of_b, raised));
+        scope.flush();
+        assert_eq!(scope.live(), 0);
+    });
+}
+
+/// Two handles of a node, taken beside another thread's work unless that was over.
+type Raising = loom::thread::JoinHandle<Option<[lithia::StateReader; 2]>>;
+
+/// Whether the main thread's work is yet to end: what would come after it all has nothing to meet, and is left out, so
+/// that three threads stay few enough interleavings.
+struct InTime(loom::sync::Arc<loom::sync::atomic::AtomicBool>);
+
+impl InTime {
+    fn new() -> InTime {
+        InTime(loom::sync::Arc::new(loom::sync::atomic::AtomicBool::new(true)))
+    }
+
+    /// Takes a handle through `reader` on a thread of its own, then does `next`, unless the work is over.
+    fn raise(&self, reader: lithia::StateReader, next: impl FnOnce() + 'static) -> Raising {
+        let in_time: loom::sync::Arc<loom::sync::atomic::AtomicBool> = self.0.clone();
+        loom::thread::spawn(move || {
+            in_time.load(loom::sync::atomic::Ordering::SeqCst).then(|| {
+                let raised: [lithia::StateReader; 2] = [reader.clone(), reader];
+                next();
+                raised
+            })
+        })
+    }
+
+    fn is_over(&self) {
+        self.0.store(false, loom::sync::atomic::Ordering::SeqCst);
+    }
+}
+
+/// The last handle on `c` goes as one on `a` comes, whose rise counts on `c` before `c`'s fall is made. A handle on `b`,
+/// between them, finds no mark to follow: the fall must take nothing from `d`, or `e` below it is lost (spec §10.1).
+#[test]
+fn a_rise_beside_a_fall_that_has_begun_keeps_what_is_below_it() {
+    check_with_preemptions(2, || {
+        let scope: ModelScope = ModelScope::new();
+        let (of_a, of_b, c, d): (lithia::StateReader, lithia::StateReader, DerivedHandle<u32>, DerivedHandle<u32>) =
             scope.batch(|| {
-                let a: SourceHandle<u32> = node!(0, { equals: lithia::eq });
-                let b: SourceHandle<u32> = node!(0, { equals: lithia::eq });
-                let x: SourceHandle<u32> = node!(0, { equals: lithia::eq });
-                let z: SourceHandle<u32> = node!(0, { equals: lithia::eq });
-                let (from_a, to_b): (SourceHandle<u32>, SourceHandle<u32>) = (a.clone(), b.clone());
-                node!(move |from_a| to_b.set(*from_a.get()));
-                let (from_b, to_a): (SourceHandle<u32>, SourceHandle<u32>) = (b.clone(), a.clone());
-                node!(move |from_b| to_a.set(*from_b.get()));
-                let (from_x, to_z, also_a): (SourceHandle<u32>, SourceHandle<u32>, SourceHandle<u32>) =
-                    (x.clone(), z.clone(), a.clone());
-                node!(move |from_x| {
-                    to_z.set(*from_x.get());
-                    also_a.set(*from_x.get());
-                });
-                let (from_z, to_x): (SourceHandle<u32>, SourceHandle<u32>) = (z.clone(), x.clone());
-                node!(move |from_z| to_x.set(*from_z.get()));
-                (a, b, x, z)
+                let s: SourceHandle<u32> = node!(1);
+                let a: DerivedHandle<u32> = node!(|s| *s.get());
+                let b: DerivedHandle<u32> = node!(|a| *a.get());
+                let c: DerivedHandle<u32> = node!(|b| *b.get());
+                let d: DerivedHandle<u32> = node!(|c| *c.get());
+                node!(|d| _ = *d.get());
+                (a.node.state(), b.node.state(), c, d)
             });
         scope.flush();
-        let other: loom::thread::JoinHandle<()> = loom::thread::spawn(move || drop((x, z)));
-        drop((a, b));
-        other.join().unwrap();
+        let fall: InTime = InTime::new();
+        let above: Raising = fall.raise(of_a, || {});
+        // From then on only `b`, by way of `c`, holds `d`.
+        let between: Raising = fall.raise(of_b, move || drop(d));
+        drop(c);
+        fall.is_over();
+        let raised: [Option<[lithia::StateReader; 2]>; 2] = [above.join().unwrap(), between.join().unwrap()];
+        scope.flush();
+        if raised.iter().all(Option::is_some) {
+            assert_eq!(scope.live(), 6, "the handle on `b` reaches `c`, `d` and `e`");
+        }
+        drop(raised);
+        scope.flush();
+        assert_eq!(scope.live(), 0);
+    });
+}
+
+/// A scoped output `x` and, below it, `r`, held by nothing else, `q`, by its handle too, and a node on `q`: what keeps
+/// the host-node, then `x`, the state of `r`, which holds nothing, and `q`.
+type ReadersOfAnOutput =
+    ((SourceHandle<u32>, DerivedHandle<u32>), DerivedHandle<u32>, lithia::StateReader, DerivedHandle<u32>);
+
+fn readers_of_a_scoped_output(scope: &ModelScope) -> ReadersOfAnOutput {
+    let (n, x, y): (SourceHandle<u32>, DerivedHandle<u32>, DerivedHandle<u32>) = scope.batch(|| {
+        let n: SourceHandle<u32> = node!(1);
+        let host = node!(|n| (x: u32, y: u32) { emit { x: *n.get(), y: 0 } });
+        (n, host.x.clone(), host.y.clone())
+    });
+    x.node.scope();
+    let (r, q): (DerivedHandle<u32>, DerivedHandle<u32>) = scope.batch(|| {
+        let r: DerivedHandle<u32> = node!(|x| *x.get());
+        let q: DerivedHandle<u32> = node!(|r| *r.get());
+        node!(|q| _ = *q.get());
+        (r, q)
+    });
+    scope.flush();
+    ((n, y), x, r.node.state(), q)
+}
+
+/// Two threads each take a handle on a scoped output that nothing held, so whose readers had stopped: they go on before
+/// either has its handle, and what only that handle holds from then on is not lost (spec §10.1, §10.2).
+#[test]
+fn two_first_handles_of_a_scoped_output_both_wait_for_its_readers() {
+    check(|| {
+        let scope: ModelScope = ModelScope::new();
+        let (host, x, of_r, q): ReadersOfAnOutput = readers_of_a_scoped_output(&scope);
+        let (of_x, of_x_there): (lithia::StateReader, lithia::StateReader) = (x.node.state(), x.node.state());
+        drop(x);
+        scope.flush();
+        let nodes: usize = scope.live();
+        let other: loom::thread::JoinHandle<[lithia::StateReader; 2]> =
+            loom::thread::spawn(move || [of_x_there.clone(), of_x_there]);
+        let raised: [lithia::StateReader; 2] = [of_x.clone(), of_x];
+        drop(q); // from now on only `x`, by way of `r`, holds `q` and the node on it
+        let raised_there: [lithia::StateReader; 2] = other.join().unwrap();
+        scope.flush();
+        assert_eq!(scope.live(), nodes, "the handles on `x` reach `r`, `q` and the node on it");
+        drop((raised, raised_there, of_r, host));
+        scope.flush();
+        assert_eq!(scope.live(), 0);
+    });
+}
+
+/// The last handle on a scoped output goes on one thread as it comes, goes and comes again on another: the drop, late,
+/// may find the last of those and let the readers go on itself, and that handle waits for them too (spec §10.1, §10.2).
+#[test]
+fn a_handle_of_a_scoped_output_waits_for_the_readers_a_late_drop_lets_go_on() {
+    check(|| {
+        let scope: ModelScope = ModelScope::new();
+        let (host, x, of_r, q): ReadersOfAnOutput = readers_of_a_scoped_output(&scope);
+        let (first, second): (lithia::StateReader, lithia::StateReader) = (x.node.state(), x.node.state());
+        let nodes: usize = scope.live();
+        let other: loom::thread::JoinHandle<[lithia::StateReader; 2]> = loom::thread::spawn(move || {
+            drop([first.clone(), first]);
+            let raised: [lithia::StateReader; 2] = [second.clone(), second];
+            drop(q); // from now on only `x`, by way of `r`, holds `q` and the node on it
+            raised
+        });
+        drop(x);
+        let raised: [lithia::StateReader; 2] = other.join().unwrap();
+        scope.flush();
+        assert_eq!(scope.live(), nodes, "the handle on `x` reaches `r`, `q` and the node on it");
+        drop((raised, of_r, host));
         scope.flush();
         assert_eq!(scope.live(), 0);
     });

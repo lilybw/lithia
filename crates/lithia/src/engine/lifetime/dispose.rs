@@ -14,13 +14,12 @@ use crate::engine::graph::ids::{NodeId, Stamp};
 use crate::engine::graph::node::{ChangeSender, NodeRef};
 use crate::engine::graph::outputs::AnyOutput;
 use crate::engine::graph::parts::Edge;
-use crate::engine::graph::scheduling::{LetGo, RunSchedule, SchedulingLockGuard, SchedulingState};
+use crate::engine::graph::scheduling::{RunSchedule, SchedulingLockGuard, SchedulingState};
 use crate::engine::graph::sub_nodes::SubNodesChanged;
 use crate::engine::graph::visible_state::{VisibleState, phase};
 use crate::engine::lifetime::last_item::{self, LastItem, LostParents};
 use crate::engine::lifetime::op::{self, Operation};
 use crate::engine::lifetime::support;
-use crate::engine::lifetime::support::edges::RecountedReaders;
 use crate::engine::lifetime::teardown::detach;
 use crate::engine::protocol;
 use crate::engine::protocol::batch;
@@ -57,17 +56,15 @@ pub(crate) fn dispose(host: &NodeRef, output: Option<u32>) {
     };
     let Closed { lost_by, reached, recounted, outputs, kept } = closed;
     for readers in recounted {
-        readers.settle();
+        support::rise::rise(&readers);
     }
-    for node in reached {
-        support::counts::settle_later(node, true);
-    }
+    reached.into_iter().for_each(support::counts::settle_later);
     let mut lost: Vec<(NodeRef, Stamp)> = Vec::new();
     for (id, (reader, expects)) in children {
         match lost_by.get(&id) {
             Some(newest) => {
                 last_item::lost(&reader, expects.then_some(&item), *newest);
-                support::counts::settle_later(reader.clone(), true);
+                support::counts::settle_later(reader.clone());
                 lost.push((reader, *newest));
             }
             // Freed, or let go of the node, before it closed.
@@ -81,7 +78,7 @@ pub(crate) fn dispose(host: &NodeRef, output: Option<u32>) {
     match output {
         None => {
             // A ghost supports nothing: its targets, creations and the children of its own value lose its edges.
-            support::counts::settle_later(host.clone(), false);
+            support::counts::settle_later(host.clone());
             host.wake_state_streams();
             teardown(host);
         }
@@ -119,7 +116,7 @@ struct Closed {
     /// Nodes it wrote, which it supports no more.
     reached: Vec<NodeRef>,
     /// The readers of its living outputs.
-    recounted: Vec<RecountedReaders>,
+    recounted: Vec<Vec<NodeRef>>,
     /// The stamp and the states of its outputs that failed or recovered with it.
     outputs: (Stamp, SubNodesChanged),
     /// What it kept for the parents it lost itself.
@@ -141,8 +138,6 @@ fn close(host: &NodeRef, output: Option<u32>, item: &LastItem, known: &Children)
     if readers.iter().any(is_new) {
         return Closing::Read(readers.into_iter().filter(is_new).collect());
     }
-    // Before the counts change: a trial that read the edges and not yet the counts walks again.
-    sched.lose_edges();
     let mut lost_by: BTreeMap<NodeId, Stamp> = BTreeMap::new();
     for reader in &readers {
         support::edges::parent_edge_lost(reader.lifetime(), host.as_node(), output);
@@ -153,6 +148,7 @@ fn close(host: &NodeRef, output: Option<u32>, item: &LastItem, known: &Children)
         });
     }
     item.close();
+    // Under the lock `parent_edge_lost` was called under: who takes it next sees both or neither, or a rise counts wrong.
     visible.transition(phase::GHOST, phase::PENDING);
     let mut closed: Closed = Closed {
         lost_by,
@@ -185,7 +181,7 @@ fn close_host(host: &NodeRef, sched: &mut SchedulingState, closed: &mut Closed) 
     let _: Stamp = host.visible_state().stabilize(host.identity().shape.disposed.0);
     closed.outputs = (host.stabilize(), failed);
     support::edges::stop_writing(host.as_node(), sched, &mut closed.reached);
-    // Beside `crossed_zero`'s: a handle that comes or goes meanwhile sees the ghost, or its count is seen here. Before
+    // Beside `settle_own_count`'s: a handle that comes or goes meanwhile sees the ghost, or its count is seen here. Before
     // the node's own flags fall, so a reader of an output that is held never goes without support.
     crate::engine::sync::fence(Ordering::SeqCst);
     for index in 0..host.outputs().len() as u32 {
@@ -199,11 +195,7 @@ fn close_host(host: &NodeRef, sched: &mut SchedulingState, closed: &mut Closed) 
 fn teardown(node: &NodeRef) {
     protocol::lifecycle::retire(node);
     let mut generation: Vec<NodeRef> = Vec::new();
-    {
-        let mut sched: SchedulingLockGuard<'_> = node.scheduling().lock();
-        let let_go: LetGo = sched.close(&mut generation);
-        support::edges::creations_lost(&generation, let_go);
-    }
+    node.scheduling().lock().close(&mut generation);
     let me: Option<NodeRef> = node.lifetime().support.lock().take();
     if me.is_some() {
         crate::engine::diag::support_released(node.identity().site);
@@ -218,29 +210,4 @@ fn teardown(node: &NodeRef) {
     node.visible_state().drop_every_load().wake();
     detach(node.as_node()).release(generation);
     drop(me);
-}
-
-#[cfg(all(test, not(lithia_loom)))]
-mod tests {
-    use super::*;
-    use crate::api::handle::SourceHandle;
-    use crate::api::options::{Options, Policies};
-    use crate::engine::fixtures::{SITE, source_host};
-    use crate::engine::lifetime::support::trial::Trial;
-    use crate::expand::options::DefaultComparator;
-    use crate::expand::outputs::{OutputDecl, OutputIndex, output_decl};
-
-    #[test]
-    fn disposing_an_output_tells_the_trial_that_claimed_its_host_node() {
-        let out: OutputIndex<u32> = OutputIndex::new(0);
-        let own: Options<u32> = Options::new(Policies::new());
-        let output: OutputDecl = output_decl(&SITE, out, Some(0), own, |_: DefaultComparator<u32>| None);
-        let host: SourceHandle<()> = source_host((), output);
-        let erased: NodeRef = host.node.erased();
-        let trial: Arc<Trial> = Trial::fresh();
-        erased.scheduling().lock().claim = Some(trial.clone());
-        dispose(&erased, Some(0));
-        erased.scheduling().lock().claim = None;
-        assert!(trial.is_dirty(), "the trial may have counted the edges of the output's readers");
-    }
 }

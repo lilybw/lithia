@@ -117,7 +117,6 @@ fn let_go_of_parents(node: &NodeRef) {
         let left_unread: bool = {
             let mut guard: SchedulingLockGuard<'_> = parent.scheduling().lock();
             let sched: &mut SchedulingState = &mut guard;
-            sched.lose_edges();
             for edge in node.edges().iter().filter(|edge: &&Edge| edge.parent == parent.identity().id) {
                 if !parent.sub_node_is_disposed(edge.sub_node) {
                     support::edges::parent_edge_lost(
@@ -134,6 +133,6 @@ fn let_go_of_parents(node: &NodeRef) {
             support::counts::check_unread(&**parent);
         }
     }
-    support::counts::settle_later(node.clone(), true);
+    support::counts::settle_later(node.clone());
     drops::release_parents(list);
 }

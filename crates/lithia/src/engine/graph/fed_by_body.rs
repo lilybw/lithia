@@ -9,9 +9,8 @@ use std::sync::Arc;
 use crate::access::sub_nodes::SubNode;
 use crate::engine::graph::ids::{NodeId, RunId, Stamp};
 use crate::engine::graph::load::DroppedLoads;
-use crate::engine::graph::node::{AnyNode, NodeRef};
+use crate::engine::graph::node::AnyNode;
 use crate::engine::graph::outputs::AnyOutput;
-use crate::engine::graph::parts::Edge;
 use crate::engine::graph::visible_state::VisibleState;
 use crate::{Failure, Site};
 
@@ -33,13 +32,6 @@ impl dyn AnyNode {
     /// frees a child (spec §10.4).
     pub(crate) fn sub_node_is_disposed(&self, sub_node: SubNode) -> bool {
         self.visible_state_of(sub_node.output()).is_ghost()
-    }
-
-    /// Whether the node depends on something of its parent `parent` that is not disposed (spec §10.4).
-    pub(crate) fn depends_on_a_live_part_of(&self, parent: &NodeRef) -> bool {
-        self.edges()
-            .iter()
-            .any(|edge: &Edge| edge.parent == parent.identity().id && !parent.sub_node_is_disposed(edge.sub_node))
     }
 
     /// The identity of the output at `output`, or the node's (spec §5.1).
