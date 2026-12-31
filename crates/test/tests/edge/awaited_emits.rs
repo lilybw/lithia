@@ -13,10 +13,10 @@ use std::rc::Rc;
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::task::{Context, Poll};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use lithia::testing::settled;
-use lithia::{DerivedHandle, Failure, Setter, SourceHandle, State, node};
+use lithia::{DerivedHandle, Failure, Setter, SourceHandle, State, StateReader, node};
 use lithia_test::until;
 use tokio::sync::Notify;
 
@@ -369,6 +369,33 @@ async fn an_emit_in_a_closure_or_a_nested_async_block_is_the_bodys() {
     until(|| *nested.get() == 4).await;
 }
 
+/// A load's code that emits outlives the body that hands it over, and needs no `move` for that (spec §3.6).
+#[lithia::test]
+async fn an_async_block_that_is_a_value_emits_without_move() {
+    let store = node!((a: u32, b: u32, c) {
+        emit {
+            a: async {
+                let loaded: u32 = load().await;
+                emit { b: loaded + 1 };
+                // A load of a load's.
+                emit { c: async { emit { b: load().await + 2 }; load().await + 4 } };
+                loaded
+            }
+        }
+    });
+    until(|| (*store.a.get(), *store.b.get(), *store.c.get()) == (4, 6, 8)).await;
+    let seen: SourceHandle<u32> = node!(1);
+    let derived = node!(|seen| (double: u32) {
+        let seen: u32 = *seen.get();
+        // What its own code borrows is the block's to `move`.
+        async move {
+            emit { double: doubled(seen) };
+            load().await + seen
+        }
+    });
+    until(|| (*derived.node.get(), *derived.double.get()) == (5, 2)).await;
+}
+
 #[lithia::test]
 async fn a_later_emit_takes_the_type_an_earlier_one_fixed() {
     let node: SourceHandle<Vec<u32>> = node!({
@@ -391,6 +418,56 @@ async fn a_block_or_a_value_that_awaits_is_async_without_a_mark() {
     });
     assert_eq!((state(&value), state(&block)), (State::Pending, State::Pending));
     until(|| *value.get() == 4 && *named.get() == "n7" && *block.get() == 11).await;
+}
+
+/// A value that starts with braces and goes on after them is one value, whatever form holds it (spec §3.1).
+#[lithia::test]
+async fn a_value_may_start_with_braces_and_go_on() {
+    let id: u32 = 7;
+    let held: SourceHandle<u32> = node!({ 1u32 } + 2);
+    let value: SourceHandle<u32> = node!(
+        match id {
+            7 => 1u32,
+            _ => 0,
+        } + 2
+    );
+    let waits: SourceHandle<u32> = node!(
+        match *id {
+            7 => 1u32,
+            _ => 0,
+        } + load().await
+    );
+    let body: DerivedHandle<u32> = node!(|held| match *held.get() {
+        3 => 5u32,
+        _ => 0,
+    } + 2);
+    let body_waits: DerivedHandle<u32> = node!(|held| { *held.get() } + load().await);
+    let store = node!(field: |held| { *held.get() } * 2 { no_equals }, value: if id > 1 { 3u32 } else { 0 } - 1);
+    lithia::flush().await;
+    assert_eq!((*held.get(), *value.get(), *body.get()), (3, 3, 7));
+    assert_eq!((*store.field.get(), *store.value.get()), (6, 2));
+    until(|| *waits.get() == 5 && *body_waits.get() == 7).await;
+}
+
+/// A `break` with a value to a label of the value's own block stays in the value (spec §3.1).
+#[lithia::test]
+async fn a_break_out_of_the_values_own_block_stays_in_it() {
+    let id: u32 = 7;
+    let held: SourceHandle<u32> = node!('found: {
+        if id > 3 {
+            break 'found 6;
+        }
+        1
+    });
+    let waits: SourceHandle<u32> = node!('found: {
+        let loaded: u32 = load().await;
+        if loaded > 3 {
+            break 'found loaded;
+        }
+        1
+    });
+    assert_eq!(*held.get(), 6);
+    until(|| *waits.get() == 4).await;
 }
 
 #[lithia::test]
@@ -776,7 +853,8 @@ async fn a_load_that_took_over_from_a_dropped_one_lands_and_the_newest_waits_for
     loads.gate(6).notify_one();
     settled(&host).await;
     assert_eq!((shown(&host.slow), *host.slow.get()), (State::Ready, 6));
-    assert_eq!(loads.dropped(), [1, 3, 4, 2, 5, 6]);
+    // The task of a load that was dropped ends in its own time, at times after the next has landed.
+    until(|| loads.have_dropped(&[1, 2, 3, 4, 5, 6])).await;
 }
 
 /// What a run does with the output in place of a load.
@@ -880,10 +958,10 @@ async fn a_body_that_never_ends_is_superseded_while_its_loads_are_under_way() {
     until(|| *host.first.get() == 3).await;
 }
 
-/// A panic of the body fails its node, and an output whose `resilience` says so, with the load the body handed that one:
-/// restored as the next run starts if it lost none, and failed until its next write if it did (spec §9.1, §9.2).
+/// A panic of the body fails its node, and an output whose `resilience` says so until the next run starts; what the body
+/// handed over still lands in each (spec §9.1, §9.2).
 #[lithia::test]
-async fn a_panic_of_the_body_fails_the_outputs_that_do_not_withstand_it_and_drops_their_loads() {
+async fn a_panic_of_the_body_fails_the_outputs_that_do_not_withstand_it_and_leaves_their_loads() {
     let gate: Arc<Notify> = Arc::new(Notify::new());
     let loads: Arc<LoadsByInput> = Arc::default();
     let n: SourceHandle<u32> = node!(1);
@@ -899,20 +977,20 @@ async fn a_panic_of_the_body_fails_the_outputs_that_do_not_withstand_it_and_drop
     until(|| *host.landed.get() == 5 && loads.started().len() == 2).await;
     until(|| (shown(&host.landed), shown(&host.plain)) == (State::Ready, State::Ready)).await;
     gate.notify_one();
-    until(|| loads.dropped() == [1]).await;
     let states = || (*host.node.state().get(), [&host.landed, &host.awaited, &host.plain, &host.lasting].map(shown));
     let (failed, ready, pending): (State, State, State) = (State::Failed, State::Ready, State::Pending);
     until(|| states() == (failed, [failed, failed, ready, pending])).await;
     assert_eq!((*host.landed.get(), *host.plain.get()), (5, 6), "with the values they had");
+    loads.gate(1).notify_one();
     loads.gate(11).notify_one();
-    until(|| *host.lasting.get() == 11).await;
-    lithia::flush().await;
+    until(|| (*host.awaited.get(), *host.lasting.get()) == (1, 11)).await;
+    settled(&host).await;
     assert_eq!(states(), (failed, [failed, failed, ready, ready]));
     gate.notify_one();
     n.set(2);
     until(|| *host.node.get() == 2).await;
     settled(&host).await;
-    assert_eq!(states(), (ready, [ready, failed, ready, ready]));
+    assert_eq!(states(), (ready, [ready, ready, ready, ready]));
     gate.notify_one();
     n.set(3);
     loads.gate(3).notify_one();
@@ -928,9 +1006,12 @@ struct HeldInItsPoll {
 }
 
 impl HeldInItsPoll {
+    /// Gives up once a failed test won't let it go any more, or its runtime would wait for this thread for ever.
     fn hold(&self) {
+        let since: Instant = Instant::now();
         self.entered.store(true, Ordering::SeqCst);
         while !self.let_go.load(Ordering::SeqCst) {
+            assert!(since.elapsed() < Duration::from_secs(120), "never let go of");
             std::thread::yield_now();
         }
     }
@@ -984,11 +1065,11 @@ async fn a_load_that_took_over_goes_on_though_its_superseded_run_panics() {
     assert_eq!(loads.started(), [1, 2, 3]);
 }
 
-/// A run that its parents' failure or a disposal stops in the poll in which it handed a load over hands nothing over,
-/// whether it panics or returns: a node that failed so loads again once the parents recover (spec §9.2, §10.1).
+/// A run that a disposal stops in the poll in which it handed a load over leaves it to its output, which fails with the
+/// host-node for good and shows what lands in it all the same, whether the run panics or returns (spec §3.7, §10.5).
 #[lithia::test(tokio::test(flavor = "multi_thread", worker_threads = 2))]
-async fn a_run_stopped_in_the_poll_that_handed_a_load_over_leaves_none_under_way() {
-    for (panics, disposed) in [(false, false), (true, false), (false, true), (true, true)] {
+async fn a_run_stopped_by_a_disposal_in_the_poll_that_handed_a_load_over_leaves_it_to_its_output() {
+    for panics in [false, true] {
         let parent: SourceHandle<u32> = node!(1);
         let loads: Arc<LoadsByInput> = Arc::default();
         let second: Arc<HeldInItsPoll> = Arc::default();
@@ -1000,28 +1081,128 @@ async fn a_run_stopped_in_the_poll_that_handed_a_load_over_leaves_none_under_way
                 assert!(!panics, "stopped");
             }
         }, { resilience: NONE });
+        until(|| loads.started() == [1]).await;
+        parent.set(2);
+        second.entered().await;
+        lithia::dispose(&host.node);
+        second.let_go();
+        loads.gate(1).notify_one();
+        until(|| loads.started() == [1, 2]).await;
+        loads.gate(2).notify_one();
+        until(|| *host.slow.get() == 2).await;
+        assert_eq!(shown(&host.slow), State::Failed, "panics: {panics}");
+    }
+}
+
+/// A run whose load waits for the one let land panics: that one gives the node a value, which ends the failure, and as
+/// the last run's is still to come the node is `Pending` for it (spec §3.6, §9.1).
+#[lithia::test]
+async fn a_failed_node_is_pending_once_a_load_gives_it_a_value_while_a_later_one_is_to_come() {
+    let n: SourceHandle<u32> = node!(1);
+    let loads: Arc<LoadsByInput> = Arc::default();
+    let page: DerivedHandle<u32> = node!(|n| {
+        let input: u32 = *n.get();
+        emit { node: loads.load(input) };
+        assert!(input != 3, "its own");
+    });
+    until(|| loads.started() == [1]).await;
+    n.set(2);
+    until(|| loads.started() == [1, 2]).await;
+    n.set(3);
+    until(|| shown(&page) == State::Failed).await;
+    loads.gate(2).notify_one();
+    until(|| *page.get() == 2).await;
+    until(|| loads.started() == [1, 2, 3]).await;
+    lithia::flush().await;
+    assert_eq!((shown(&page), page.node.error().get().is_some()), (State::Pending, false));
+    loads.gate(3).notify_one();
+    settled(&page).await;
+    assert_eq!((shown(&page), *page.get()), (State::Ready, 3));
+}
+
+/// A node without a value yet, whose parents recover before the first poll of a load handed over to it has ended, shows no
+/// `Pending`: the load may have its value at once, as after a failure of its own (spec §7.6).
+#[lithia::test(tokio::test(flavor = "multi_thread", worker_threads = 3))]
+async fn a_node_restored_before_its_loads_first_poll_has_ended_shows_no_pending() {
+    for of_an_output in [false, true] {
+        let parent: SourceHandle<u32> = node!(1);
+        let handed_over: Arc<HeldInItsPoll> = Arc::default();
+        let watched: Arc<Notify> = Arc::default();
+        let host = node!(async |parent| (slow: u32 { resilience: NONE }) {
+            let _: u32 = *parent.get();
+            watched.notified().await;
+            let at_once = async { 7 };
+            if *of_an_output {
+                emit { slow: at_once, node: 7 };
+            } else {
+                emit { node: at_once, slow: 7 };
+            }
+            // The load is polled once this poll of the body has ended.
+            handed_over.hold();
+        }, { resilience: NONE });
+        let state: StateReader = if of_an_output { host.slow.node.state() } else { host.node.state() };
+        let value = || if of_an_output { *host.slow.get() } else { *host.node.get() };
+        let states: Arc<Mutex<Vec<State>>> = Arc::default();
+        let _reader: DerivedHandle<()> = node!(|state| states.lock().unwrap().push(*state.get()));
+        let parent_is_ready = node!(|parent.node.state() as state| *state.get() == State::Ready);
+        until(|| states.lock().unwrap().last() == Some(&State::Pending)).await;
+        watched.notify_one();
+        handed_over.entered().await;
+        parent.load(failing());
+        until(|| *state.get() == State::Failed).await;
+        until(|| states.lock().unwrap().last() == Some(&State::Failed) && !*parent_is_ready.get()).await;
+        states.lock().unwrap().clear();
+        // Equal to the value the run read, so the node is restored without another.
+        parent.set(1);
+        until(|| *parent_is_ready.get()).await;
+        assert_eq!(*state.get(), State::Failed, "until the first poll says which, of an output: {of_an_output}");
+        handed_over.let_go();
+        until(|| *state.get() == State::Ready).await;
+        settled(&host).await;
+        assert_eq!((value(), &*states.lock().unwrap()), (7, &vec![State::Ready]), "of an output: {of_an_output}");
+    }
+}
+
+/// A run whose node's parents fail in the poll in which it handed a load over goes on, and so does that load, which gives
+/// the output its value; only a panic of the run brings another once the parents recover (spec §3.7, §9.2).
+#[lithia::test(tokio::test(flavor = "multi_thread", worker_threads = 2))]
+async fn a_load_handed_over_as_its_nodes_parents_failed_lands_and_stands_once_they_recover() {
+    for panics in [false, true] {
+        let parent: SourceHandle<u32> = node!(1);
+        let loads: Arc<LoadsByInput> = Arc::default();
+        let second: Arc<HeldInItsPoll> = Arc::default();
+        let runs: Arc<AtomicU32> = Arc::default();
+        let host = node!(|parent| (slow: u32 { resilience: NONE }) {
+            let input: u32 = *parent.get();
+            emit { slow: loads.load(input) };
+            if runs.fetch_add(1, Ordering::SeqCst) == 1 {
+                second.hold();
+                assert!(!panics, "its own");
+            }
+        }, { resilience: NONE });
         let told_of_the_failure = node!(|parent.node.state() as state| *state.get() == State::Failed);
         until(|| loads.started() == [1]).await;
         parent.set(2);
         second.entered().await;
-        if disposed {
-            lithia::dispose(&host.node);
-        } else {
-            // The parent's failure reaches all its children before any runs, so the held run is stopped by then; the
-            // output's readers hear of it as that run's first poll ends (spec §7.2, §7.3).
-            parent.load(failing());
-            until(|| *told_of_the_failure.get()).await;
-        }
+        // The parent's failure reaches all its children before any runs, so the node has it by then; the output's readers
+        // hear of it as that run's first poll ends (spec §7.2, §7.3).
+        parent.load(failing());
+        until(|| *told_of_the_failure.get()).await;
         second.let_go();
-        until(|| loads.have_dropped(&[1, 2])).await;
-        assert_eq!(loads.started(), [1], "panics: {panics}, disposed: {disposed}");
-        if !disposed {
-            parent.set(3);
-            until(|| loads.started() == [1, 3]).await;
-            loads.gate(3).notify_one();
-            settled(&host).await;
-            assert_eq!((shown(&host.slow), *host.slow.get()), (State::Ready, 3), "panics: {panics}");
+        loads.gate(1).notify_one();
+        until(|| loads.started() == [1, 2]).await;
+        loads.gate(2).notify_one();
+        until(|| *host.slow.get() == 2).await;
+        settled(&host).await;
+        assert_eq!(shown(&host.slow), State::Failed, "panics: {panics}");
+        parent.set(2);
+        if panics {
+            until(|| loads.started() == [1, 2, 2]).await;
+            loads.gate(2).notify_one();
         }
+        until(|| shown(&host.slow) == State::Ready).await;
+        settled(&host).await;
+        assert_eq!((*host.slow.get(), runs.load(Ordering::SeqCst)), (2, 2 + u32::from(panics)), "panics: {panics}");
     }
 }
 
@@ -1058,8 +1239,8 @@ fn a_runtime_that_shuts_down_in_the_poll_that_handed_a_load_over_fails_its_outpu
     }
 }
 
-/// A load whose code hands the next one over and panics takes that one with it, and the load of a newer run that waited
-/// for it starts (spec §3.7, §8, §9.1).
+/// A load whose code hands the next one over and panics leaves that one under way, as a body that does leaves its own, and
+/// the load of a newer run that waits starts once it has landed (spec §3.7, §8, §9.1).
 #[lithia::test]
 async fn a_load_that_panics_after_it_handed_the_next_over_leaves_the_output_to_the_newest() {
     let n: SourceHandle<u32> = node!(1);
@@ -1082,7 +1263,10 @@ async fn a_load_that_panics_after_it_handed_the_next_over_leaves_the_output_to_t
     n.set(3);
     until(|| *host.seen.get() == 3).await;
     loads.gate(2).notify_one();
-    until(|| loads.started() == [1, 2, 3] && loads.have_dropped(&[2, 20])).await;
+    until(|| loads.started() == [1, 2, 20]).await;
+    loads.gate(20).notify_one();
+    until(|| loads.started() == [1, 2, 20, 3]).await;
+    assert_eq!((shown(&host.slow), *host.slow.get()), (State::Pending, 20));
     loads.gate(3).notify_one();
     settled(&host).await;
     assert_eq!((shown(&host.slow), *host.slow.get()), (State::Ready, 3));
@@ -1153,19 +1337,20 @@ async fn an_output_whose_load_had_failed_loads_again_once_the_parents_that_faile
     }
 }
 
-/// A run that a failing parent stops leaves what it had emitted to an output, but is no last run: the node runs again
-/// once the parent recovers, for the values that run never gave (spec §9.2).
+/// A parent that fails a node leaves its run to give every output its value, which stand once the parent recovers unchanged
+/// (spec §9.2).
 #[lithia::test]
-async fn a_node_reruns_for_its_outputs_if_its_parents_failure_stopped_a_run_that_had_emitted_one() {
+async fn a_run_goes_on_for_its_outputs_as_a_parent_fails_its_node() {
     let (n, input): (SourceHandle<u32>, SourceHandle<u32>) = (node!(0), node!(1));
     // Fails at 1, and recovers to an equal value.
     let parent: DerivedHandle<u32> = node!(|n| {
         assert!(*n.get() != 1, "refused");
         0
     });
-    let gate: Arc<Notify> = Arc::new(Notify::new());
+    let (gate, runs): (Arc<Notify>, Arc<AtomicU32>) = Default::default();
     let host = node!(async |input, parent| (early: u32, late: u32 { resilience: NONE }) {
         let value: u32 = *input.get() + *parent.get();
+        runs.fetch_add(1, Ordering::SeqCst);
         emit { early: value };
         gate.notified().await;
         emit { late: value };
@@ -1177,52 +1362,45 @@ async fn a_node_reruns_for_its_outputs_if_its_parents_failure_stopped_a_run_that
     settled(&host).await;
     input.set(2);
     until(|| *host.early.get() == 2).await;
-    n.set(1); // stops the run
+    n.set(1);
     until(|| *host.node.state().get() == State::Failed).await;
-    settled(&host).await;
-    assert_eq!((shown(&host.early), shown(&host.late)), (State::Ready, State::Failed));
-    n.set(2);
     gate.notify_one();
-    until(|| *host.node.state().get() == State::Ready).await;
+    until(|| values() == (2, 2, 2)).await;
     settled(&host).await;
-    assert_eq!(values(), (2, 2, 2));
+    assert_eq!(
+        (*host.node.state().get(), shown(&host.early), shown(&host.late)),
+        (State::Failed, State::Ready, State::Failed)
+    );
+    n.set(2);
+    until(|| (*host.node.state().get(), shown(&host.late)) == (State::Ready, State::Ready)).await;
+    settled(&host).await;
+    assert_eq!((values(), runs.load(Ordering::SeqCst)), ((2, 2, 2), 2));
 }
 
-/// Parents that fail a node drop what an output that fails with it awaits, as they stop its run: it reruns once they
-/// recover, so the value comes after all (spec §9.2).
+/// Parents that fail a node leave the load it awaits, for its own value or an output's, to land, and the value stands once
+/// they recover unchanged (spec §9.2).
 #[lithia::test]
-async fn a_node_whose_parents_failed_it_loads_again_once_they_recover() {
-    let parent: SourceHandle<u32> = node!(1);
-    let loads: Arc<LoadsByInput> = Arc::default();
-    let host = node!(|parent| (slow: u32 { resilience: NONE }) { emit { slow: loads.load(*parent.get()) } }, { resilience: NONE });
-    until(|| loads.started() == [1]).await;
-    parent.load(async { if std::hint::black_box(true) { panic!("the parent") } else { 1 } });
-    until(|| loads.dropped() == [1]).await;
-    settled(&host).await;
-    assert_eq!(shown(&host.slow), State::Failed);
-    parent.set(1);
-    until(|| loads.started() == [1, 1]).await;
-    loads.gate(1).notify_one();
-    settled(&host).await;
-    assert_eq!((shown(&host.slow), *host.slow.get()), (State::Ready, 1));
-}
-
-/// As above, of a load for the node's own value.
-#[lithia::test]
-async fn a_node_whose_parents_failed_it_loads_its_own_value_again_once_they_recover() {
-    let parent: SourceHandle<u32> = node!(1);
-    let loads: Arc<LoadsByInput> = Arc::default();
-    let slow: DerivedHandle<u32> = node!(|parent| { emit { node: loads.load(*parent.get()) } }, { resilience: NONE });
-    until(|| loads.started() == [1]).await;
-    parent.load(async { if std::hint::black_box(true) { panic!("the parent") } else { 1 } });
-    until(|| loads.dropped() == [1]).await;
-    settled(&slow).await;
-    assert_eq!(shown(&slow), State::Failed);
-    parent.set(1);
-    until(|| loads.started() == [1, 1]).await;
-    loads.gate(1).notify_one();
-    settled(&slow).await;
-    assert_eq!((shown(&slow), *slow.get()), (State::Ready, 1));
+async fn a_load_goes_on_as_its_nodes_parents_fail_it() {
+    for of_an_output in [false, true] {
+        let parent: SourceHandle<u32> = node!(1);
+        let loads: Arc<LoadsByInput> = Arc::default();
+        let host = node!(|parent| (slow: u32 { resilience: NONE }) {
+            let load = loads.load(*parent.get());
+            if *of_an_output { emit { slow: load, node: 1 } } else { emit { node: load, slow: 1 } }
+        }, { resilience: NONE });
+        until(|| loads.started() == [1]).await;
+        parent.load(failing());
+        let states = || [*host.node.state().get(), shown(&host.slow)];
+        until(|| states() == [State::Failed; 2]).await;
+        loads.gate(1).notify_one();
+        until(|| (*host.node.get(), *host.slow.get()) == (1, 1)).await;
+        settled(&host).await;
+        assert_eq!(states(), [State::Failed; 2]);
+        parent.set(1);
+        until(|| states() == [State::Ready; 2]).await;
+        settled(&host).await;
+        assert_eq!(loads.started(), [1], "nothing changed, so nothing reran");
+    }
 }
 
 /// A load carries the writers of the chain it was emitted on: a loop through one is cut, as when the body waits for the
@@ -1430,17 +1608,23 @@ async fn what_a_loads_own_code_emits_to_its_node_does_not_drop_it() {
     let a: SourceHandle<u32> = node!(1);
     let gate: Arc<Notify> = Arc::new(Notify::new());
     let opens: Arc<Notify> = gate.clone();
+    let ended: Arc<AtomicU32> = Arc::default();
+    let notes: Arc<AtomicU32> = ended.clone();
     let returned: DerivedHandle<u32> = node!(|a| {
-        let (n, gate): (u32, Arc<Notify>) = (*a.get(), gate.clone());
+        let (n, gate, held): (u32, Arc<Notify>, CountsDrop) = (*a.get(), gate.clone(), CountsDrop(notes.clone()));
         async move {
+            let _held: CountsDrop = held;
             emit { node: n };
             gate.notified().await;
             n + 5
         }
     });
-    until(|| (*returned.get(), shown(&returned)) == (1, State::Ready)).await; // an item, as the load goes on
+    lithia::flush().await; // the load's first poll
+    assert_eq!((*returned.get(), shown(&returned)), (1, State::Ready), "an item, as the load goes on");
     opens.notify_one();
-    until(|| *returned.get() == 6).await;
+    until(|| ended.load(Ordering::SeqCst) == 1).await; // to its end, or dropped
+    settled(&returned).await;
+    assert_eq!((*returned.get(), shown(&returned)), (6, State::Ready));
 
     // An output's, one that ends without a value, and one that hands its node another load.
     let page = node!((x: u32, y: u32, z: u32) {
@@ -1617,15 +1801,29 @@ async fn a_value_there_at_once_lands_with_the_items_beside_it() {
 #[lithia::test]
 async fn a_value_there_at_once_shows_no_pending() {
     let n: SourceHandle<u32> = node!(1);
-    let host = node!(|n| (a: u32) { emit { a: ready(*n.get()) } });
+    let shown_then: Seen<State> = Arc::default();
+    let made: Arc<OnceLock<DerivedHandle<u32>>> = Arc::default();
+    let node: DerivedHandle<u32> = node!(|n| {
+        let (n, made, seen): (u32, Arc<OnceLock<DerivedHandle<u32>>>, Seen<State>) =
+            (*n.get(), made.clone(), shown_then.clone());
+        // It looks at its node in its first poll, as the body has ended.
+        emit {
+            node: async move {
+                seen.lock().unwrap().extend(made.get().map(|node: &DerivedHandle<u32>| shown(node)));
+                n
+            },
+        }
+    });
+    settled(&node).await;
+    assert!(made.set(node.clone()).is_ok());
     let states: Seen<State> = Arc::default();
-    let _state: DerivedHandle<()> = node!(|host.a.node.state() as state| states.lock().unwrap().push(*state.get()));
-    settled(&n).await;
+    let _state: DerivedHandle<()> = node!(|node.node.state() as state| states.lock().unwrap().push(*state.get()));
     for value in 2..=4 {
         n.set(value);
-        settled(&n).await;
+        settled(&node).await;
     }
-    assert_eq!((*host.a.get(), &states.lock().unwrap()[..]), (4, &[State::Ready][..]));
+    assert_eq!((*node.get(), &states.lock().unwrap()[..]), (4, &[State::Ready][..]));
+    assert_eq!(*shown_then.lock().unwrap(), [State::Ready; 3]);
 }
 
 /// `flush` waits for the first poll of what a node awaits, never for its value (spec §3.6).
@@ -1986,45 +2184,5 @@ async fn a_dropped_loads_code_writes_to_no_output() {
         settled(&host).await;
         let expected: (u32, u32) = if is_dropped { (99, 5) } else { (1, 7) };
         assert_eq!((*host.a.get(), *host.b.get()), expected, "dropped {is_dropped}, hands over {hands_over}");
-    }
-}
-
-/// What the code of an output's load emits elsewhere is an item of the run that handed it over, which a failure of the
-/// node ends, by its parents or by a panic: the load goes on for its output alone (spec §3.6, §9.2).
-#[lithia::test]
-async fn the_code_of_a_load_emits_elsewhere_no_more_once_its_node_has_failed() {
-    for (panics, recovers, hands_over) in
-        [(false, false, false), (false, false, true), (false, true, false), (true, false, false), (true, false, true)]
-    {
-        let (parent, opened): (SourceHandle<u32>, Arc<Notify>) = (node!(1), Arc::default());
-        let host = node!(|parent| (slow: u32, beside: u32) {
-            let (gate, hands_over): (Arc<Notify>, bool) = (opened.clone(), *hands_over);
-            emit { node: 5, beside: *parent.get(), slow: async move {
-                gate.notified().await;
-                if hands_over {
-                    emit { node: async { 50 }, beside: async { 60 } };
-                } else {
-                    emit { node: 50, beside: 60 };
-                }
-                70
-            } };
-            assert!(!*panics, "after its emits");
-        }, { resilience: NONE });
-        if !panics {
-            until(|| *host.node.state().get() == State::Ready).await;
-            parent.load(failing());
-        }
-        until(|| *host.node.state().get() == State::Failed).await;
-        if recovers {
-            parent.set(1);
-            until(|| *host.node.state().get() == State::Ready).await;
-        }
-        opened.notify_one();
-        until(|| *host.slow.get() == 70).await;
-        settled(&host).await;
-        let case: String = format!("panics {panics}, recovers {recovers}, hands over {hands_over}");
-        let state: State = if recovers { State::Ready } else { State::Failed };
-        assert_eq!((*host.node.state().get(), *host.node.get(), *host.beside.get()), (state, 5, 1), "{case}");
-        assert_eq!((shown(&host.slow), shown(&host.beside)), (State::Ready, State::Ready), "{case}");
     }
 }

@@ -20,6 +20,28 @@ generations keep alive until they are scoped, disposed or dropped (§10.1, §10.
   child that two paths of the emission reach can run twice; neither of these two has been seen. The early run has, in 20
   of 20 rounds of a probe whose body works on for 15 ms, by either route: a change the run absorbed, as in every release
   candidate since rc.2, and input that waits for the run, new with 1.0.0-rc.4.
+- A value that loads can be read a moment before its node's state says `Ready`, so a `flush` right after seeing it may
+  return before the node has settled: 1,490 of 40,000 rounds of a loop that reads without a pause.
+- Disposing one output of a keyed host-node makes all of it anew at its maker's next run with the key. After
+  `dispose(&s.b)` the maker's `node!((b, c) { emit { b: 1, c: 5 } }, { key: 0 })` gives another `c`, and what
+  `s.c.set(9)` wrote is lost.
+- A node that reads one output of a host-node and may write another holds the two of them after the last handle is
+  gone, as in `let s = node!((x: u32, y: u32) {}); node!(|s.x| s.y.set(*s.x.get()))`. The outputs share a record, on
+  which what may write them is counted, so to the engine this is a cycle. Two nodes of their own, or
+  `node!(x: 1, y: 2)`, are let go of. Until it is fixed, `.scoped()` on the output it reads, or `dispose`, ends it.
+- `node!(move |s.rate| *s.rate.get() * s.scale)`, where `s` is a struct of your own that holds a handle, does not compile:
+  "`Settings` cannot be read: it is not `Readable`". Leave out `move`, or name the handle first: `let rate = s.rate.clone();`.
+- A scoped node whose last handle drops before its first run, and which a clone of its `StateReader` reaches again later,
+  runs then on what its parents are by then: after `drop(y); x.set(5); dispose(&x);` it fails, as reading `x` does, rather
+  than run on 5. Keep `y`, or take the clone, before `x` is disposed of.
+- A returned `Request(id)` is not awaited in an async body or one of a written type (spec §3.6): its capital
+  letter reads as a constructor's, and so does the name `new` beside a written type, an `async fn new` included.
+  An async body without a written type keeps it; beside a written type it is a type error, expected `u32`, found
+  `Request`. `emit { node: Request(id) }` awaits it, and so does `let request = Request(id); request`.
+- Under a written type a body's ending that is a call, such as `shape()`, is read as a value or a future of one, and
+  two things that a closure's `-> T` takes are then refused: a value that a macro of yours returns and that has to be
+  coerced, as `Arc::new(Square)` to an `Arc<dyn Shape>`, and a `T` that is a boxed future given as `Box::pin(…)`,
+  which is awaited. In parentheses, `(shape())` or `(Box::pin(…))`, the ending is a plain value.
 - clippy's `zero_prefixed_literal` warns "this is a decimal constant" at a field given the literal `0`
   under a written type, `node!(w: u32 = 0)`, where the field's value is `0` alone. Under
   `#![deny(warnings)]` that fails the build. Written `0u32`, or as any other number, the value passes.
@@ -60,21 +82,21 @@ None.
 - The TLA+ models (`docs/tla`) check small graphs only, one feature or two per model, and leave out
   the rerun rate, a diagnostic. The loom models (`crates/test/tests/loom/`) run with at most three
   preemptions on each push and four on nightly.
-- cargo-mutants 27.1.0 makes 3 282 mutants of the engine. `.cargo/mutants.toml` leaves out 353 that are
+- cargo-mutants 27.1.0 generates 3 282 faults in the engine. `.cargo/mutants.toml` leaves out 353 that are
   compiled only for loom or cannot change what lithia does (`VERIFICATION.md` names the groups). Of
   the rest, 160 survived the tests at the review of 2026-11-27, and the rc.3 reviews below list what
   they left. Most were protocol and lifetime paths that only particular interleavings reach:
   supersession with handovers, cut reruns, creator gating and its two resume paths, children linked
   while a parent runs or is disposed, settling deferred to an operation's end, and `settled`'s quiet
   checks between steps. The TLA+ and loom models check those paths; cargo-mutants runs neither. Of 11
-  such mutants run against the loom models at two preemptions, 5 fail a model. No test tells the others
+  such faults run against the loom models at two preemptions, 5 fail a model. No test tells the others
   apart: `LITHIA_RERUN_RATE` and
   `LITHIA_TEST_TIMEOUT_MS` set to 0, a lineage's copy of a key or a keyed node's kept inputs dropped
   inline, place counts of unkeyed creations at one site, drops grouped by runtime, and parents released
   without the worklist (the 20 002-node chain frees without recursion either way).
-- The cargo-mutants review of 2026-12-21 (the extended run of a07bcef, which left 340 distinct mutants alive of about 2 960
-  tested) caught 139 of them with new tests, left out 115 as unable to change what lithia does and leaves 85 alive;
-  `refresh`'s kill, alive then, is caught by the test of a keyed block restarted while it runs.
+- The cargo-mutants review of 2026-12-21 (the extended run of a07bcef, which missed 340 distinct generated faults of about
+  2 960) caught 139 of them with new tests, left out 115 as unable to change what lithia does and leaves 85 alive;
+  `refresh`'s fault, missed then, is caught by the test of a keyed block restarted while it runs.
   The alive ones need an interleaving, a state a test cannot make, or a code path that two routes share:
   `deliver_framed` and `served_by` (an unframed write under way beside a seed, Case N, and a run another thread
   superseded, which loom's `creation` model and the TLA+ models check), the carry of `release_children` to the
@@ -87,16 +109,15 @@ None.
   let go of, `AfterUnlock::resume`, `keep_lineage` above, `publish` below, and the `open` of the
   fast path, whose guards a second thread's run reaches. A key a run creates twice at one site was reported twice,
   by the lookup that found the first and again as the second joined its creator; it is reported once now. The groups
-  of `op.rs`, `rise.rs`, `trial.rs` and `counts.rs` below are as the rc.3 reviews left them.
-- The rc.3 review of `engine/lifetime/drops.rs` and `engine/lifetime/op.rs` leaves 19 mutants alive. `release_parents`
+  of `op.rs` and `rise.rs` below are as the rc.3 reviews left them.
+- The rc.3 review of `engine/lifetime/drops.rs` and `engine/lifetime/op.rs` misses 13 generated faults. `release_parents`
   replaced by dropping the list at once: a chain of nodes a body made frees on a 256 KiB stack without it,
   because the nodes' other references go first. `Operation::drop` settling when a nested operation ends,
   `note_marked` (the walks that pass a mark lift it), `keep_to_end` (6: a support's reference dropped at once
   instead of at the operation's end) and `defer_resume` (4: the creator's start and its end resume the same
   nodes, and its run-now branch is reached only outside an operation, which both callers hold) change when a
-  node is freed or started, which only an interleaving or a lock held shows. `note_candidate` (6) is reached
-  only when a trial hands on a fall a claimed node owes. The TLA+ and loom models check those paths.
-- The rc.3 review of `expand/create.rs`, `engine/graph/node.rs`, `engine/value_cell.rs` and `engine/sync.rs` leaves three mutants alive, all
+  node is freed or started, which only an interleaving or a lock held shows. The TLA+ and loom models check those paths.
+- The rc.3 review of `expand/create.rs`, `engine/graph/node.rs`, `engine/value_cell.rs` and `engine/sync.rs` misses three generated faults, all
   in `new_node` and `refresh`. A reclaimed keyed node keeps its lineage in its creator's record (`keep_lineage`),
   which only a third run of the creator finds, and which names no writer any test sees. The
   initial stabilized state of a node (`!=` to `==` beside `SubNodeStamps::new`) matters only to the first comparison
@@ -106,23 +127,9 @@ None.
   count of runs shows it. The first-run warning of a node made in a body (`delete !` in `held`) changes only a
   diagnostic, on paths where a creator and its child interleave. Those from `sync.rs` that only the loom shim or a
   weak-memory interleaving shows are left out in `.cargo/mutants.toml`, or checked by the loom models.
-- The rc.3 review of `engine/run/future.rs` left two mutants alive in the check that a run still current publishes
+- The rc.3 review of `engine/run/future.rs` missed two generated faults in the check that a run still current publishes
   the value its body returned. That check is now the one every item makes, an emit too (`is_current` in
-  `engine/graph/node.rs`), which the edge tests that supersede a run mid-poll cover (kept mutation E5).
+  `engine/graph/node.rs`), which the edge tests that supersede a run mid-poll cover (FI test E5).
   A third, `delete !` in `end_poll`, sends a first poll's end through `after_poll` and `finalize` instead of
   `end_first_poll`, which does both in one lock section and stands aside for any run they must treat otherwise; no
   test tells the two routes apart, and their equivalence rests on reading the code, so it stays listed here.
-- The rc.3 review of support leaves three mutants alive in `attempt` (`engine/lifetime/support/trial.rs`): the test of `BLOCKS` that gives
-  `apply` the blocking a trial's let-go keeps (`!=` to `==`, `&` to `|` and to `^`). A wrong value there changes
-  the let-go member's mark and its children's blocked counts only until `release` settles every claimed node
-  from its counts, which no test reads between the two.
-- The rc.3 review of the first 250 lines of support leaves six mutants alive, now in `engine/lifetime/support/rise.rs`,
-  which no test tells apart. A walk's memory of the nodes it visited (`Seen::insert`, `<` against `==`, `>` and `<=`) keeps them in an
-  inline list or a set, and both find a node already visited. The count of anchors a rise from zero starts with
-  (`count | RISING` against `count ^ RISING`) differs only for a count of the top bit. The two in `rise_walk`'s
-  test of a node's flags (`&&` to `||`, and `|` to `&` in the mask `LIVE | CLAIMED`) differ only for a node a
-  trial has claimed that lags its counts, which exists only while another thread's trial runs.
-- `engine/lifetime/support/counts.rs`, `settle_later`: `delete !` in `if !candidates.is_empty()` survives. The branch is the
-  one for a thread whose operation state has already been destroyed (a thread shutting down), where the settling runs
-  inline instead of in the operation. With the `!` gone, it asks `trials` for nothing and leaves the candidates of a
-  fall untried. No test runs code at that point of a thread's teardown.

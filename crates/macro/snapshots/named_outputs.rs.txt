@@ -1,4 +1,4 @@
-// node!(|n|: u64 (pub coins: u32) { emit { coins: *n.get() }; u64::from(*n.get()) })
+// node!(|n| -> u64 (pub coins: u32) { emit { coins: *n.get() }; u64::from(*n.get()) })
 
 {
     fn __lithia_scope () {
@@ -6,7 +6,7 @@
         :: lithia :: __private :: fn_path (:: core :: any :: type_name_of_val (& __lithia_scope ) )
     } static __LITHIA_HELD : :: lithia :: __private :: SupportHeldCounter = :: lithia :: __private :: SupportHeldCounter :: new () ;
     static __LITHIA_SITE : :: lithia :: Site = :: lithia :: Site :: __new (:: core :: file ! () , :: core :: line ! () , :: core :: column ! () , :: core :: module_path ! () , __lithia_path , if :: core :: cfg ! (debug_assertions ) {
-        "| n |: u64 (pub coins : u32) { emit { coins : * n . get () } ; u64 :: from (* n…"
+        "| n | -> u64 (pub coins : u32) { emit { coins : * n . get () } ; u64 :: from (*…"
     } else {
         ""
     } , "Pos" , :: core :: concat ! (:: core :: module_path ! () , "::" , "make@pos" ) , & __LITHIA_HELD , ) ;
@@ -46,7 +46,8 @@
                 } ;
                 let __lithia_written = u64 :: from (* n . get () ) ;
                 let __lithia_out_node = :: lithia :: __private :: OutputIndex :: < u64 > :: node () ;
-                (&& && & :: lithia :: __private :: EmittedCandidate (& __lithia_written , :: lithia :: __private :: WrittenAsExpression , __lithia_out_node ) ) . __lithia_kind () . __lithia_handed_over (__lithia_out_node , __lithia_written )
+                let __lithia_kind = (&& && & :: lithia :: __private :: EmittedCandidate (& __lithia_written , :: lithia :: __private :: WrittenAsExpression , __lithia_out_node ) ) . __lithia_kind () ;
+                __lithia_kind . __lithia_handed_over (__lithia_out_node , __lithia_written )
             }
         } ) ;
         let __lithia_returned = {

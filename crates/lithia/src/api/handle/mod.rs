@@ -103,6 +103,11 @@ pub trait Readable: sealed::Sealed + Send + Sync {
     }
     #[doc(hidden)]
     fn __lithia_node(&self) -> NodeHandle;
+    /// Calls `each` with every node it reaches: itself, and the sub-nodes of a sub-graph, for `testing::settled`.
+    #[doc(hidden)]
+    fn __lithia_each_node(&self, each: &mut dyn FnMut(NodeHandle)) {
+        each(self.__lithia_node());
+    }
     #[doc(hidden)]
     fn __lithia_move_dep(&self, read_only: bool);
     /// Where the node was created, read without cloning a handle where the type can.
@@ -132,6 +137,9 @@ impl<T: Readable + ?Sized> Readable for &T {
     }
     fn __lithia_node(&self) -> NodeHandle {
         (**self).__lithia_node()
+    }
+    fn __lithia_each_node(&self, each: &mut dyn FnMut(NodeHandle)) {
+        (**self).__lithia_each_node(each)
     }
     /// A body that moves a reference moves no handle: the one it points to stays outside, an anchor.
     fn __lithia_move_dep(&self, _read_only: bool) {}

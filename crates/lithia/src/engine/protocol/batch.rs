@@ -255,7 +255,6 @@ mod tests {
     use crate::api::options::{Options, Policies};
     use crate::engine::context::ClosureGuard;
     use crate::engine::fixtures::{derived_running, source};
-
     use crate::expand::create::node_handle_of;
 
     #[test]

@@ -329,7 +329,8 @@ fn an_output_is_scoped_as_its_last_handle_drops() {
         while model::run_one() {}
         scope.flush();
         assert_eq!(scope.live(), 2, "the reader outlived the handles of the scoped output it depends on");
-        drop(scopes);
+        // It reads `y` and may write `x`, which share a record, so the two hold each other (docs/known_bugs.md).
+        lithia::dispose(&scopes);
     });
 }
 
@@ -359,8 +360,8 @@ fn a_runtime_shuts_down_as_a_body_emits() {
     });
 }
 
-/// A body past its first poll emits an output as a parent fails its node: the emit comes before the failure or not at
-/// all, so the output fails with its host-node, and its reader, which fails with it, is told (spec §3.6, §9.2).
+/// A body past its first poll emits an output as a parent fails its node: the value lands, the output fails with its
+/// host-node, and its reader, which fails with it, is told (spec §3.6, §9.2).
 #[test]
 fn an_output_emitted_as_a_parent_fails_its_node_tells_its_readers_it_failed() {
     check(|| {
@@ -389,6 +390,7 @@ fn an_output_emitted_as_a_parent_fails_its_node_tells_its_readers_it_failed() {
         scope.settle(&reader);
         let states: [State; 3] = [*host.node.state().get(), *host.y.node.state().get(), *reader.node.state().get()];
         assert_eq!(states, [State::Failed; 3], "the host-node, its output and that output's reader");
+        assert_eq!(*host.y.get(), 100, "the run goes on");
     });
 }
 
@@ -431,8 +433,8 @@ fn a_node_failed_by_a_parent_as_its_first_poll_suspends_tells_its_children() {
     });
 }
 
-/// As above, with two outputs in one `emit`, each a write of its own: neither lands over the failure, so a reader of the
-/// second is told too (spec §3.6, §9.2).
+/// As above, with two outputs in one `emit`, each a write of its own: neither ends the failure, so a reader of the second
+/// is told too (spec §3.6, §9.2).
 #[test]
 fn two_outputs_emitted_as_a_parent_fails_their_node_both_fail() {
     check(|| {

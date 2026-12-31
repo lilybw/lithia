@@ -1,49 +1,67 @@
 error: this node is made by its own `node!`, which takes its options: `node!(…, { … })`
- --> tests/compile_errors/options/options_after_a_field.rs:9:35
-  |
-9 |     let _a = node!(x: node!(5u32) { no_equals }, y: 1u32);
-  |                                   ^^^^^^^^^^^^^
+  --> tests/compile_errors/options/options_after_a_field.rs:10:35
+   |
+10 |     let _a = node!(x: node!(5u32) { no_equals }, y: 1u32);
+   |                                   ^^^^^^^^^^^^^
 
 error: options come last, in one group in braces
-  --> tests/compile_errors/options/options_after_a_field.rs:10:42
+  --> tests/compile_errors/options/options_after_a_field.rs:11:42
    |
-10 |     let _b = node!(x: 5u32 { no_equals } { disposed: MASK }, y: 1u32);
+11 |     let _b = node!(x: 5u32 { no_equals } { disposed: MASK }, y: 1u32);
    |                                          ^
 
 error: unknown option `no_equal`; expected one of init, equals, no_equals, key, batches, resilience, disposed
-  --> tests/compile_errors/options/options_after_a_field.rs:11:30
-   |
-11 |     let _c = node!(x: 5u32 { no_equal }, y: 1u32);
-   |                              ^^^^^^^^
-
-error: `resilience` applies to derived nodes only; a source node has no parents
   --> tests/compile_errors/options/options_after_a_field.rs:12:30
    |
-12 |     let _d = node!(x: 5u32 { resilience: NONE }, y: 1u32);
-   |                              ^^^^^^^^^^
+12 |     let _c = node!(x: 5u32 { no_equal }, y: 1u32);
+   |                              ^^^^^^^^
+
+error: `batches` applies to derived nodes only; a source node has no parents
+  --> tests/compile_errors/options/options_after_a_field.rs:13:30
+   |
+13 |     let _d = node!(x: 5u32 { batches: DISABLED }, y: node!(1u32, { resilience: NONE }));
+   |                              ^^^^^^^
+
+error: `resilience` applies to derived nodes only; a source node has no parents
+  --> tests/compile_errors/options/options_after_a_field.rs:13:68
+   |
+13 |     let _d = node!(x: 5u32 { batches: DISABLED }, y: node!(1u32, { resilience: NONE }));
+   |                                                                    ^^^^^^^^^^
 
 error: a dependency takes no options yet; the node's own go in braces after its body
-  --> tests/compile_errors/options/options_after_a_field.rs:13:24
+  --> tests/compile_errors/options/options_after_a_field.rs:14:24
    |
-13 |     let _e = node!(x: |n { disposed: MASK }| *n.get(), y: 1u32);
+14 |     let _e = node!(x: |n { disposed: MASK }| *n.get(), y: 1u32);
    |                        ^^^^^^^^^^^^^^^^^^^^
 
 error: a dependency takes no options yet; the node's own go in braces after its body
-  --> tests/compile_errors/options/options_after_a_field.rs:14:21
+  --> tests/compile_errors/options/options_after_a_field.rs:15:21
    |
-14 |     let _f = node!(|n { disposed: MASK }| *n.get());
+15 |     let _f = node!(|n { disposed: MASK }| *n.get());
    |                     ^^^^^^^^^^^^^^^^^^^^
 
 error: `init` applies to nodes and outputs that may be pending; this one has its value when it is created
-  --> tests/compile_errors/options/options_after_a_field.rs:15:30
+  --> tests/compile_errors/options/options_after_a_field.rs:16:30
    |
-15 |     let _g = node!(x: 5u32 { init: 1 }, y: 1u32);
+16 |     let _g = node!(x: 5u32 { init: 1 }, y: 1u32);
    |                              ^^^^
 
-error[E0277]: options apply to a node `node!` makes; a node given as the value is that node, with its own options
-  --> tests/compile_errors/options/options_after_a_field.rs:16:20
+error: `resilience` applies to derived nodes only; a source node has no parents
+  --> tests/compile_errors/options/options_after_a_field.rs:18:30
    |
-16 |     let _h = node!(x: n.clone() { no_equals }, y: 1u32);
+18 |     let _i = node!(x: 5u32 { resilience: NONE }, y: 1u32);
+   |                              ^^^^^^^^^^
+
+error: unknown option `no_equal`; expected one of init, equals, no_equals, key, batches, resilience, disposed
+  --> tests/compile_errors/options/options_after_a_field.rs:19:36
+   |
+19 |     let _j = node!(x: (5u32 + 1) { no_equal }, y: 1u32);
+   |                                    ^^^^^^^^
+
+error[E0277]: options apply to a node `node!` makes; a node given as the value is that node, with its own options
+  --> tests/compile_errors/options/options_after_a_field.rs:17:20
+   |
+17 |     let _h = node!(x: n.clone() { no_equals }, y: 1u32);
    |                    ^
    |                    |
    |                    this value is a node
@@ -51,9 +69,9 @@ error[E0277]: options apply to a node `node!` makes; a node given as the value i
    |
    = help: the trait `lithia::__private::HasNoNodeOptions` is not implemented for `lithia::__private::GivenOptions`
    = note: to store the node as a value, put it in parentheses: `node!((handle), …)`
-note: required by a bound in `lithia::__private::ExistingNodeSource::<N>::__lithia_field_value`
+note: required by a bound in `lithia::__private::ExistingNodeSource::<N>::__lithia_source`
   --> $WORKSPACE/crates/lithia/src/expand/made.rs
    |
-   |     pub fn __lithia_field_value<O: HasNoNodeOptions>(
-   |                                    ^^^^^^^^^^^^^^^^ required by this bound in `ExistingNodeSource::<N>::__lithia_field_value`
+   |     pub fn __lithia_source<O: HasNoNodeOptions, Key>(
+   |                               ^^^^^^^^^^^^^^^^ required by this bound in `ExistingNodeSource::<N>::__lithia_source`
    = note: this error originates in the macro `::lithia::node` (in Nightly builds, run with -Z macro-backtrace for more info)

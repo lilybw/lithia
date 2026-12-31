@@ -113,6 +113,11 @@ macro_rules! __lithia_named_view {
                 $crate::Readable::__lithia_node($crate::NodeOf::__lithia_inner(&self.node))
             }
 
+            fn __lithia_each_node(&self, each: &mut dyn ::core::ops::FnMut($crate::__private::NodeHandle)) {
+                $crate::Readable::__lithia_each_node($crate::NodeOf::__lithia_inner(&self.node), each);
+                $($crate::Readable::__lithia_each_node(&self.$field, each);)*
+            }
+
             fn __lithia_move_dep(&self, read_only: bool) {
                 $crate::Readable::__lithia_move_dep($crate::NodeOf::__lithia_inner(&self.node), read_only);
                 $($crate::Readable::__lithia_move_dep(&self.$field, read_only);)*

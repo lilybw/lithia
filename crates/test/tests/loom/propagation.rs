@@ -178,6 +178,8 @@ fn a_cut_writer_reruns_after_its_propagation_window() {
             scope.flush();
             assert_eq!((*x.get(), *over.get()), (10, false));
             assert!(model::quiet(&x));
+            // A cycle lives on until one of its nodes is disposed of (spec §10.1).
+            lithia::dispose(&x);
         });
     });
 }

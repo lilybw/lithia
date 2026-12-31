@@ -93,8 +93,10 @@ let large: DerivedHandle<u32> = node!(|count| if count.get() > 9 { emit { node: 
 - A future given to a node, returned or emitted, `emit { node: load(1) }`, is awaited by that node while the body goes
   on. It owns what it uses; to borrow a capture, `.await` it in the body. The node's latest write stands, so another
   value or another future drops one still awaited.
-- A body in parentheses keeps its value, a future too. The value's type must be known where the body ends,
-  `collect::<Vec<u32>>()`, or be written before the body, `|ids|: Vec<u32> { … }`.
+- A body in parentheses keeps its value, a future too. A body whose type is written, `|id| -> T { … }`, gives a `T`: a
+  future of a `T` that it returns is awaited. A plain body that also returns a value, or leaves by `?`, awaits that
+  future itself, `fetch(id).await`, or is written `async |id|`. The value's type must be known where the body ends:
+  `collect::<Vec<u32>>()`, not `collect()`.
 - A bare `node!(|| x)`, `node!(async || x)` or `node!(move || x)` is a compile error.
 
 # Outputs and fields
@@ -111,7 +113,7 @@ let sums = node!(|count| (double, square) {
 });
 let next = node!(|count| following { emit { following: count.get() + 1 } }); // one output
 let source = node!((out_a: u64, out_b) { emit { out_a: 3, out_b: 4 } }); // a source node's outputs
-let typed = node!(|count|: u32 (even: bool, odd: bool) { // its own type, then each output's
+let typed = node!(|count| -> u32 (even: bool, odd: bool) { // its own type, then each output's
     emit { even: count.get() % 2 == 0, odd: count.get() % 2 == 1 };
     *count.get()
 });
@@ -141,11 +143,10 @@ let twice: DerivedHandle<u32> = node!(|rect.area as area| area.get() * 2);
 - An output or a field takes a visibility before its name, which goes on its field of the sub-graph's
   struct, and a type, `name: T`. A field also takes `name: T = form`.
 - Fields are evaluated and made in the order written, and a closure among them may name the fields before it.
-- A field's own options follow its value with no comma, `offset: 0 { no_equals }`; a `node!` holds its own. So a struct
-  literal that is a field's value is written in parentheses, and takes options after them,
-  `at: (Point { x: 1, y: 2 }) { no_equals }`.
-- An output takes `init`, `equals`, `no_equals`, `resilience` and `disposed` in braces after its name and type, and
-  a field takes them after its value. Every
+- A field's own options follow its value with no comma, `offset: 0 { no_equals }`, or stand in a `node!` that is its
+  value; they are those its value takes alone in `node!`. So a struct literal that is a field's value is written in
+  parentheses, and takes options after them, `at: (Point { x: 1, y: 2 }) { no_equals }`.
+- An output takes `init`, `equals`, `no_equals`, `resilience` and `disposed` in braces after its name and type. Every
   handle reserves `node` for the node itself, so a field or output cannot be named `node`: `rect.node` is the host-node.
 - A node with outputs or fields is a `SubGraph`, which `lithia::types!` can give a name.
 
@@ -178,7 +179,7 @@ let kept: DerivedHandle<Vec<SourceHandle<u32>>> = node!(|ids| {
 | `no_equals` | none, a flag: every write propagates | off | all nodes |
 | `key` | an expression that is `Hash + Eq + Send + Sync + 'static`, or a closure `\|a, b\| expr` | none | all nodes and fields, in a body |
 | `batches` | `WHOLE` or `PARTIAL` | `PARTIAL` | derived nodes |
-| `resilience` | `COMPLETE`, `PARTIAL` or `NONE` | `COMPLETE` | derived nodes, outputs and fields |
+| `resilience` | `COMPLETE`, `PARTIAL` or `NONE` | `COMPLETE` | derived nodes and outputs |
 | `disposed` | `FAIL`, `MASK` or `PEND` | `FAIL` | all nodes |
 
 - Each option may appear once, as `name: value`, and `no_equals` as its bare name. `equals` and `no_equals`
@@ -199,11 +200,11 @@ let name: SourceHandle<String> = node!("Ada".to_string());
 
 let table = node!(|user, name| {
     let id: u32 = *user.get();
-    // Every field is kept: `size` holds what was set, until the body gives another value.
-    let kept = node!(title: name.get().clone(), size: 20u32, { key: "table" });
+    // All of it is kept: `size` holds what was set, until the body gives another value.
+    let kept = node!(title: (*name.get()).clone(), size: 20u32, { key: "table" });
     // One field is: the draft stays while `id` does, though `title` is made anew.
-    let form = node!(title: name.get().clone(), draft: String::new() { key: id });
-    // Another key than the host-node's: the page starts over with another user, the rows' size stays.
+    let form = node!(title: (*name.get()).clone(), draft: String::new() { key: id });
+    // `page` has a key of its own: it starts over with another user, the rows' size stays.
     let list = node!(rows: 20u32, page: 1u32 { key: id }, { key: "list" });
     // Loaded once for each user: the block follows `id`, which it is made from.
     let profile: SourceHandle<String> = node!(async { fetch(*id).await }, { key: id });
@@ -217,12 +218,16 @@ let table = node!(|user, name| {
   same while it is that node, whatever it holds. So name what a block should follow: read it in the body that makes the
   block, `let id = *user.get();`, and let the block use `id`.
 - A value, a field's too, and a block that emits are evaluated in each run of the maker, so what else such a block does is
-  done again. Each value, and each `emit` for itself, is compared with the one the maker gave last: the same is left out,
-  so what a `set` from outside wrote stays, and another is written.
-- A future the maker makes, `node!(fetch(*user.get()), { key: 0 })`, cannot be compared: it loads again if what its
-  expression uses changed, the values of the nodes in it included. A node only passed on, `poll(user)`, counts as read.
-- A field without a key of its own follows its host-node's. A key is evaluated once, and two nodes one run makes at the same
-  place need keys that differ.
+  done again. Each value is compared with what the maker's run just before gave: the same is left out, so what a `set`
+  from outside wrote stays, and another is written, as is one after a run that gave none.
+- A load cannot be compared: `node!(fetch(*user.get()), { key: 0 })` loads again if what its expression uses changed,
+  the values of the nodes in it included. A node only passed on, `poll(user)`, counts as read, as does `n.update(…)`,
+  which hands the value on; one only written, `saved.set(true)`, does not.
+- A field without a key of its own follows the key in the last group. A key is evaluated once, and two nodes one run
+  makes at the same place need keys that differ.
+- What a load reads through something else isn't seen: a local closure or `fn` pointer called by its name, a node behind
+  an `Arc`, which is compared by its pointer or its own `==`, and a static. Read it into a local before the `node!`,
+  `let page = *app.page.get();`, and use that.
 
 # Names and errors
 

@@ -19,9 +19,9 @@ pub use crate::engine::graph::outputs::OutputShape;
 pub use crate::engine::run::emit::{RunOfBody, run_of_this_body};
 pub use crate::expand::awaited::{
     AllThere, EmitAwaits, EmitsValue, EmittedCandidate, EmittedViaAwait, EmittedViaCall, EmittedViaCallAwait,
-    EmittedViaSameType, EmittedViaValue, NothingMore, ReturnedCandidate, ReturnedViaAwait, ReturnedViaSameType,
-    ReturnedViaValue, ReturnsAwaited, ReturnsValue, SomeAwaited, TakesInitBefore, TypeStillOpen, WrittenAsExpression,
-    WrittenAsName, chroma_of, emit_value, given_init,
+    EmittedViaSameType, EmittedViaValue, NeededByEmits, NothingMore, ReturnedCandidate, ReturnedViaAwait,
+    ReturnedViaSameType, ReturnedViaValue, ReturnsAwaited, ReturnsValue, SomeAwaited, TakesInitBefore, TypeStillOpen,
+    WrittenAsExpression, WrittenAsName, chroma_of, emit_value, given_init,
 };
 pub use crate::expand::capture::{Captured, Capturing, ReadOnly};
 pub use crate::expand::create::{derived, move_dep, node_handle_of, output, source};
@@ -31,7 +31,6 @@ pub use crate::expand::emitting::{
     ReturnedValueViaAnotherType, ReturnedValueViaItem, ReturnedValueViaNothing, ReturnsNothing, block_returned,
 };
 pub use crate::expand::entry::{HasTestUtil, MethodResolutionStartPaused, entry, entry_test};
-pub use crate::expand::fields::{FieldAsOutput, FieldOutputs, FieldValue, field_value, source_of_fields};
 pub use crate::expand::hosts::{derived_out, source_out};
 pub use crate::expand::keyed::{
     DetectTarget, DetectViaArc, DetectViaEq, DetectViaHandle, DetectViaOpaque, HandleComparison, KeyArg, KeyLookupArg,

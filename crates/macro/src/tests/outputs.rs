@@ -11,7 +11,7 @@ const FORMS: &[(&str, &str)] = &[
     ("one output", "|count| following { emit { following: *count.get() + 1 } }"),
     (
         "output options",
-        "|n| (low, high { init: 0, equals: |a: &u32, b: &u32| a == b }, mid { no_equals }) { emit { low: 1 } }",
+        "|n| (low, high { init: 0, equals: |a: &u32, b: &u32| a == b }, mid { no_equals }) { emit { low: 1, mid: 2 } }",
     ),
     ("async derived outputs", "async |n| (out { init: 0 }) { tokio::task::yield_now().await; emit { out: *n.get() } }"),
     ("node options after outputs", "|n| (low) { emit { low: *n.get() } }, { disposed: MASK }"),
@@ -29,21 +29,22 @@ const FORMS: &[(&str, &str)] = &[
     ("field of fields", "node!(b: 5)"),
     ("output dependency", "|b.c| *b.c.get() + 1"),
     ("renamed output dependency", "|rect.area as area| *area.get() * 2"),
+    ("renamed dependency", "|area as size, rect.pos.x| size.get() + rect.pos.x.get()"),
     ("output and node dependencies", "|b, b.c, n| *b.get() + *b.c.get() + *n.get()"),
     ("typed outputs", "|n| (pub low: u32 { init: 0 }, high: u32, mid) { emit { low: 1, high: 2, mid: 3 } }"),
     ("typed source outputs", "(pub(crate) x: u32, y: f32) { emit { x: 1, y: 2.0 } }"),
     ("typed async source outputs", "(pub x: u32 { init: 0 }) async { emit { x: 1 } }"),
     ("typed one output", "|n| pub next: u64 { emit { next: 1 } }"),
     ("typed fields", "pub w: u64 = 2, h: 3u64, pub(super) area: u64 = |w, h| *w.get() * *h.get()"),
-    ("own type and outputs", "|n|: u32 (low, high) { emit { low: 1, high: 2 }; 3 }"),
-    ("own type and one output", "|n|: u32 low { emit { low: 1 }; 3 }"),
-    ("own type and one typed output", "|n|: u32 pub low: u8 { emit { low: 1 }; 3 }"),
-    ("own type alone", "|n|: u32 { *n.get() }"),
-    ("own type of an async body", "async move |n|: u32 (low) { emit { low: 1 }; 3 }"),
-    ("own type in a field's form", "w: 2, h: |w|: u32 (twice) { emit { twice: *w.get() * 2 }; *w.get() }"),
+    ("own type and outputs", "|n| -> u32 (low, high) { emit { low: 1, high: 2 }; 3 }"),
+    ("own type and one output", "|n| -> u32 low { emit { low: 1 }; 3 }"),
+    ("own type and one typed output", "|n| -> u32 pub low: u8 { emit { low: 1 }; 3 }"),
+    ("own type alone", "|n| -> u32 { *n.get() }"),
+    ("own type of an async body", "async move |n| -> u32 (low) { emit { low: 1 }; 3 }"),
+    ("own type in a field's form", "w: 2, h: |w| -> u32 (twice) { emit { twice: *w.get() * 2 }; *w.get() }"),
     ("the node's own value", "|n| { emit { node: *n.get() } }"),
     ("the node's own value beside outputs", "|n| (low) { emit { node: *n.get(), low: 1 }; 2 }"),
-    ("the node's own value of a typed node", "|n|: u32 (low) { if c { emit { node: 1 } } emit { low: 1 } }"),
+    ("the node's own value of a typed node", "|n| -> u32 (low) { if c { emit { node: 1 } } emit { low: 1 } }"),
     ("the node's own value of a source host-node", "(low) { if c { emit { node: 1 } } emit { low: 1 } }, { init: 0 }"),
     ("the node's own value from a block", "async move { while let Some(x) = rx.recv().await { emit { node: x } } }"),
     ("the node's own value of a keyed node", "|n| { emit { node: *n.get() } }, { key: 1u8 }"),
@@ -63,6 +64,12 @@ const ERRORS: &[(&str, &str, &str)] = &[
         "|n| (low, high) { emit { low: 1, middle: 0 } }",
         "`middle` is not an output of this node",
     ),
+    (
+        "an output that nothing gives a type",
+        "(out) { }",
+        "`out` is read as an output here, and the braces after it as the body, which never emits it, so it has no type",
+    ),
+    ("a body read as options", "p: (out) { init }", "`{ init }` is read as options here, and `init` needs a value"),
     (
         "emit without outputs",
         "|n| { emit { low: 0 }; *n.get() }",
@@ -105,27 +112,27 @@ const ERRORS: &[(&str, &str, &str)] = &[
         "a node of fields has no body of its own; declare outputs to give it one",
     ),
     (
-        "a path of a path",
-        "|b.c.d| *b.c.d.get()",
+        "a path past a node's state",
+        "|b.node.state().c| *b.get()",
         "dependencies are named by plain identifiers, outputs' paths, and a node's ",
     ),
-    (
-        "an output dependency named twice",
-        "|b.c, b.c| *b.c.get()",
-        "dependencies are named by plain identifiers, outputs' paths, and a node's ",
-    ),
+    ("an output dependency named twice", "|b.c, b.c| *b.c.get()", "each once"),
+    ("one name for two dependencies", "|a as c, b as c| *c.get()", "two dependencies are named `c`"),
     ("a visibility on a dependency", "|pub n| *n.get()", lithia_parsing::diagnostics::NO_VISIBILITY),
     ("a visibility on an option", "0, { pub no_equals }", lithia_parsing::diagnostics::NO_VISIBILITY),
     ("a visibility on an output's option", "(a { pub init: 0 }) { }", lithia_parsing::diagnostics::NO_VISIBILITY),
-    ("a type on an output dependency", "|b.c: u32| *b.c.get()", "a dependency on an output takes no type"),
+    ("a type on an output dependency", "|b.c: u32| *b.c.get()", "only a plain name takes a type"),
     ("an output's type missing", "|n| (low: 2) { emit { low: 1 } }", "expected the output's type after `:`"),
-    ("an expression after the own type", "|n|: u32 *n.get()", "after the node's own type come its outputs and a block"),
+    (
+        "an expression after the own type",
+        "|n| -> u32 *n.get()",
+        "after the node's own type come its outputs and a block",
+    ),
     (
         "a struct literal after the own type",
-        "|n|: Point { x: 1 }",
+        "|n| -> Point { x: 1 }",
         "a struct literal returned from a body is written in its block",
     ),
-    ("the own type missing", "|n|: { 1 }", "expected the node's own type after `:`"),
 ];
 
 #[test]
@@ -167,7 +174,7 @@ fn an_empty_output_list_makes_the_node_without_one() {
         ("() async move { emit { node: 5 } }", "async move { emit { node: 5 } }"),
         ("() { 5 }", "{ 5 }"),
         ("|n| () { *n.get() }", "|n| { *n.get() }"),
-        ("|n|: u32 () { *n.get() }", "|n|: u32 { *n.get() }"),
+        ("|n| -> u32 () { *n.get() }", "|n| -> u32 { *n.get() }"),
     ] {
         let [with, without]: [String; 2] = [with, without].map(|input: &str| -> String {
             let mut parsed: crate::node::NodeInput = syn::parse_str(input).expect("the input parses");
@@ -252,10 +259,12 @@ fn a_field_written_as_a_node_call_is_named_by_its_field() {
         expanded("pub x: u32 = node!(5u32), z: u8 = node!(1u8) + 1u8", crate::tests::named_naming).expect("expands");
     let holds = |ty: &str| -> String { format!("__lithia_holds : :: core :: marker :: PhantomData :: < {ty} >") };
     assert!(named.contains(&format!(r#"(5u32 , {{ __lithia_name : ("PosX" , "make@pos.x") , {} }})"#, holds("u32"))));
-    assert!(named.contains(&format!(
-        r#"node ! (1u8) + 1u8 , {{ __lithia_name : ("PosZ" , "make@pos.z") , {} , __lithia_field : () }}"#,
-        holds("u8")
-    )));
+    assert!(
+        named.contains(&format!(
+            r#"node ! (1u8) + 1u8 , {{ __lithia_name : ("PosZ" , "make@pos.z") , {} }}"#,
+            holds("u8")
+        ))
+    );
 }
 
 #[test]
@@ -267,9 +276,7 @@ fn a_typed_fields_value_is_given_the_type_its_field_writes() {
         crate::tests::fixed_naming,
     )
     .expect("expands");
-    let field = |ty: &str| -> String {
-        format!(", __lithia_holds : :: core :: marker :: PhantomData :: < {ty} > , __lithia_field : () }}")
-    };
+    let field = |ty: &str| -> String { format!(", __lithia_holds : :: core :: marker :: PhantomData :: < {ty} > }}") };
     assert!(built.contains(&format!(r#"__lithia_name : ("NodeL1C1A" , "@L1C1.a") {}"#, field("String"))), "{built}");
     assert!(built.contains(&format!(r#"__lithia_name : ("NodeL1C1B" , "@L1C1.b") {}"#, field("u8"))), "{built}");
     assert_eq!(built.matches("__lithia_holds :").count(), 2, "{built}");

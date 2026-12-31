@@ -30,7 +30,7 @@ fn make(n: &SourceHandle<u32>) -> (Order, Level) {
         pub id: u32 = 1,
         pub total: u64 = |id| u64::from(*id.get()) * 10,
         pub seen: u32 = n.accessor(),
-        pub size: node!(pub w: u8 = 2, pub label: |w|: String (pub upper: String) {
+        pub size: node!(pub w: u8 = 2, pub label: |w| -> String (pub upper: String) {
             emit { upper: format!("W{}", w.get()) };
             format!("w{}", w.get())
         }),

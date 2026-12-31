@@ -1,4 +1,4 @@
-error: a named sub-graph's host-node holds `()` unless its type is written: write it after the parameters, as `|n|: T (…)`, to emit `node`
+error: a named sub-graph's host-node holds `()` unless its type is written: write it after the parameters, as `|n| -> T (…)`, to emit `node`
   --> tests/compile_errors/named_types/node_emit_in_a_unit_host.rs:13:33
    |
 13 |         emit { coins: *n.get(), node: *n.get() + 1 };

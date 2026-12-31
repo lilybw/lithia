@@ -10,7 +10,6 @@ pub(crate) mod derived_body;
 pub(crate) mod emitting;
 pub(crate) mod entry;
 pub(crate) mod exports;
-pub(crate) mod fields;
 pub(crate) mod hosts;
 pub(crate) mod keyed;
 pub(crate) mod made;

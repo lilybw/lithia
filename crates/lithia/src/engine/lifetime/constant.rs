@@ -44,7 +44,10 @@ pub(super) fn settle_if_constant(node: &NodeRef) {
     if let Some(kept) = kept {
         kept.release(node);
     }
-    let_go_of_body(node.as_node());
+    node.release_code();
+    if let Some(keyed) = node.keyed() {
+        keyed.let_go_of_kept(node.identity().runtime());
+    }
     // The streams of its value end once they gave the last one; its state and error can still be watched.
     let sender: Option<ChangeSender> = node.visible_state().changes.lock().take();
     drop(sender);
@@ -83,7 +86,11 @@ fn every_parent_changes_no_more(node: &NodeRef) -> bool {
             .iter()
             .filter(|edge: &&Edge| edge.parent == parent.identity().id)
             .all(|edge: &Edge| changes_no_more(parent, edge.sub_node.output()))
-            && !last_item::owes_itself(&node.scheduling().lock(), last_item::newest_change_from(node.as_node(), parent))
+            && !last_item::owes_itself(
+                node.as_node(),
+                &node.scheduling().lock(),
+                last_item::newest_change_from(node.as_node(), parent),
+            )
     };
     !parents.is_empty() && parents.iter().all(changes_no_more)
 }
@@ -100,14 +107,6 @@ fn may_be_refreshed(node: &dyn AnyNode) -> bool {
     node.keyed().is_some() && node.lifetime().holder().is_some_and(|creator: NodeRef| !creator.is_constant())
 }
 
-/// Lets go of the code of a constant, which never runs, and of what a keyed one captured and was given.
-pub(crate) fn let_go_of_body(node: &dyn AnyNode) {
-    node.release_code();
-    if let Some(keyed) = node.keyed() {
-        keyed.let_go_of_kept(node.identity().runtime());
-    }
-}
-
 /// Has a constant's parents forget it, which supports it no more.
 fn let_go_of_parents(node: &NodeRef) {
     let parents: Option<Parents> = node.inputs().and_then(|inputs: &InputEdges| inputs.parents.lock().take());
@@ -118,7 +117,6 @@ fn let_go_of_parents(node: &NodeRef) {
         let left_unread: bool = {
             let mut guard: SchedulingLockGuard<'_> = parent.scheduling().lock();
             let sched: &mut SchedulingState = &mut guard;
-            sched.lose_edges();
             for edge in node.edges().iter().filter(|edge: &&Edge| edge.parent == parent.identity().id) {
                 if !parent.sub_node_is_disposed(edge.sub_node) {
                     support::edges::parent_edge_lost(
@@ -135,6 +133,6 @@ fn let_go_of_parents(node: &NodeRef) {
             support::counts::check_unread(&**parent);
         }
     }
-    support::counts::settle_later(node.clone(), true);
+    support::counts::settle_later(node.clone());
     drops::release_parents(list);
 }

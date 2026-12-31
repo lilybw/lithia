@@ -322,9 +322,8 @@ async fn the_outputs_of_a_disposed_host_node_go_on() {
     lithia::flush().await;
     assert_eq!((count(&runs), state_of(&host.now), state_of(&host.later)), (before, State::Ready, State::Pending));
     go_on.notify_one();
-    until(|| state_of(&host.later) == State::Ready).await;
-    lithia::testing::settled(&reader).await;
-    assert_eq!(*reader.get(), 3);
+    until(|| *reader.get() == 3).await;
+    assert_eq!(state_of(&host.later), State::Ready);
     n.set(7);
     lithia::flush().await;
     assert_eq!((*reader.get(), *host.node.state().get()), (3, State::Ghost), "a disposed body ran");
@@ -376,8 +375,7 @@ async fn what_landed_in_an_output_before_the_disposal_reaches_its_readers() {
     assert_eq!((*reader.get(), state_of(&reader)), ((2, 1), State::Ready));
 }
 
-/// Under `disposed: MASK` an output that had failed with its host-node, and lost nothing, is as it was again; under `FAIL`
-/// it fails, and loses what it awaited.
+/// Under `disposed: MASK` an output that had failed with its host-node alone is as it was again; under `FAIL` it fails.
 #[lithia::test]
 async fn an_outputs_resilience_says_whether_its_hosts_disposal_fails_it() {
     let n: SourceHandle<u32> = node!(1);

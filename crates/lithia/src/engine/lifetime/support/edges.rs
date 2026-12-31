@@ -13,27 +13,20 @@ use crate::engine::graph::lifetime::{Lifetime, OutputLifetime, WritingNodes};
 use crate::engine::graph::node::{AnyNode, NodeRef, WeakNodeRef};
 use crate::engine::graph::outputs::AnyOutput;
 
-use crate::engine::graph::scheduling::{LetGo, SchedulingLockGuard, SchedulingState};
+use crate::engine::graph::scheduling::{SchedulingLockGuard, SchedulingState};
 use crate::engine::graph::sub_nodes::SubNodesChanged;
 use crate::engine::lifetime::op::Operation;
 use crate::engine::lifetime::support::counts::{add, flags_of, settle_later};
-use crate::engine::lifetime::support::flags::{
-    BLOCKS, BY_CREATOR, DOWNSTREAM_OF_TARGET, DOWNSTREAM_OF_TARGET_DONE, LOST_CREATOR, SUPPORTED, UPSTREAM_OF_WRITER,
-    UPSTREAM_OF_WRITER_DONE,
-};
-use crate::engine::lifetime::support::marks::spread;
+use crate::engine::lifetime::support::flags::{BLOCKS, BY_CREATOR, SUPPORTED};
 use crate::engine::lifetime::support::rise::rise;
 use crate::engine::sync::MutexGuard;
 
 /// Counts a new child's edge from `parent`, or from its output at `output`, read under the parent's scheduling lock as
-/// the child subscribes (spec §11.4 step 7), and passes on the parent's mark.
+/// the child subscribes (spec §11.4 step 7).
 pub(crate) fn count_parent_edge(child: &Lifetime, parent: &dyn AnyNode, output: Option<u32>) {
     let (supporting, blocking): (i64, i64) = counted_through(parent, output);
     add(&child.support_edges, supporting);
     add(&child.blocking_parents, blocking);
-    if flags_of(parent.lifetime()) & DOWNSTREAM_OF_TARGET != 0 {
-        child.support_flags.fetch_or(DOWNSTREAM_OF_TARGET | DOWNSTREAM_OF_TARGET_DONE, Ordering::SeqCst);
-    }
 }
 
 /// What an edge to the output of `parent` at `output`, or to `parent` itself, counts on its child as support and as
@@ -49,15 +42,11 @@ fn counted_through(parent: &dyn AnyNode, output: Option<u32>) -> (i64, i64) {
 }
 
 /// Counts a new node's creation edge from `creator`, read under the creator's scheduling lock as the
-/// node joins its generation, and passes on the creator's mark.
+/// node joins its generation.
 pub(crate) fn count_creation_edge(node: &Lifetime, creator: &Lifetime) {
-    let flags: u32 = flags_of(creator);
-    if flags & SUPPORTED != 0 {
+    if flags_of(creator) & SUPPORTED != 0 {
         node.support_flags.fetch_or(BY_CREATOR, Ordering::SeqCst);
         add(&node.support_edges, 1);
-    }
-    if flags & DOWNSTREAM_OF_TARGET != 0 {
-        node.support_flags.fetch_or(DOWNSTREAM_OF_TARGET | DOWNSTREAM_OF_TARGET_DONE, Ordering::SeqCst);
     }
 }
 
@@ -76,7 +65,6 @@ pub(crate) fn parent_edge_lost(reader: &Lifetime, parent: &dyn AnyNode, output: 
     let (supporting, blocking): (i64, i64) = counted_through(parent, output);
     add(&reader.support_edges, -supporting);
     add(&reader.blocking_parents, -blocking);
-    crate::engine::lifetime::op::count_falls(supporting as u64);
 }
 
 /// Counts `delta` more support edges into `target` from a node that may write it.
@@ -96,20 +84,12 @@ pub(crate) fn stop_writing(node: &dyn AnyNode, sched: &mut SchedulingState, reac
     }
     for target in node.write_targets().iter().filter_map(WeakNodeRef::upgrade) {
         count_writer_edge(target.lifetime(), -1);
-        crate::engine::lifetime::op::count_falls(1);
         reached.push(target);
     }
 }
 
-/// Registers `node` as a writer of `targets`: the marks first, so a fall on the loop the new edges may
-/// close sees them, then the edges, counted under the writer's own lock (spec §10.1, §11.4 step 1).
+/// Registers `node` as a writer of `targets`, its edges counted under its own lock (spec §10.1, §11.4 step 1).
 pub(crate) fn add_writer(node: &NodeRef, targets: &[NodeRef]) {
-    let mut seen: Vec<NodeRef> = Vec::new();
-    spread(node, UPSTREAM_OF_WRITER, UPSTREAM_OF_WRITER_DONE, &mut seen);
-    for target in targets {
-        spread(target, DOWNSTREAM_OF_TARGET, DOWNSTREAM_OF_TARGET_DONE, &mut seen);
-    }
-    drop(seen);
     let mut reached: Vec<NodeRef> = Vec::new();
     {
         let mut sched: SchedulingLockGuard<'_> = node.scheduling().lock();
@@ -139,8 +119,7 @@ pub(crate) fn writer_freed(node: &dyn AnyNode, registered: bool) {
     }
     for target in node.write_targets().iter().filter_map(WeakNodeRef::upgrade) {
         count_writer_edge(target.lifetime(), -1);
-        crate::engine::lifetime::op::count_falls(1);
-        settle_later(target, true);
+        settle_later(target);
     }
 }
 
@@ -151,70 +130,44 @@ pub(crate) fn mark_scoped(handle: &NodeHandle) {
         None => mark_node_scoped(&handle.node),
         Some(index) => {
             handle.node.outputs()[index as usize].lifetime().scoped.store(true, Ordering::SeqCst);
-            // Beside `crossed_zero`'s: a handle that comes or goes meanwhile sees the flag, or its count is seen below.
+            // Beside `settle_own_count`'s: a handle that comes or goes meanwhile sees the flag, or its count is seen below.
             crate::engine::sync::fence(Ordering::SeqCst);
             settle_output(&handle.node, index);
         }
     }
 }
 
-/// Brings in line what `host`'s output at `index` counts on its readers by its own, after its count of outside handles
-/// crossed zero or it was scoped: they are up again before this returns, or settle with this thread's operation.
+/// Brings in line what `host`'s output at `index` counts on its readers by its own, after an outside handle of it
+/// came, or its last one went, or it was scoped: they are up again before this returns, or settle with this thread's operation.
 pub(crate) fn settle_output(host: &NodeRef, index: u32) {
     let _op: Operation = crate::engine::lifetime::op::enter();
-    let recounted: RecountedReaders = recount_output(host, &mut host.scheduling().lock(), index);
-    recounted.settle();
+    let readers: Vec<NodeRef> = recount_output(host, &mut host.scheduling().lock(), index);
+    rise(&readers);
 }
 
-/// The readers of an output whose own count of support or blocking changed on them, to settle once the lock is released.
-#[derive(Default)]
-#[must_use]
-pub(crate) struct RecountedReaders {
-    readers: Vec<NodeRef>,
-    /// Whether they lost support or were blocked, rather than won it or were freed.
-    lost: bool,
-    /// Whether support fell.
-    fell: bool,
-}
-
-impl RecountedReaders {
-    /// Brings the readers in line with their counts, in this thread's operation.
-    pub(crate) fn settle(self) {
-        if !self.lost {
-            rise(&self.readers);
-            return;
-        }
-        if self.fell {
-            crate::engine::lifetime::op::count_falls(self.readers.len() as u64);
-        }
-        for reader in self.readers {
-            settle_later(reader, self.fell);
-        }
-    }
-}
-
-/// Recounts on its readers what `host`'s output at `index` counts by its own, from its handles and whether `host` was
-/// disposed; under `host`'s scheduling lock, so that of two threads the later leaves it as the counts say.
-pub(crate) fn recount_output(host: &NodeRef, sched: &mut SchedulingState, index: u32) -> RecountedReaders {
+/// Recounts on its readers what `host`'s output at `index` counts by its own; under `host`'s scheduling lock, so that of
+/// two threads the later leaves it as the counts say. Gives the readers to settle: all if it is held, else if that changed.
+pub(crate) fn recount_output(host: &NodeRef, sched: &mut SchedulingState, index: u32) -> Vec<NodeRef> {
     let output: &Arc<dyn AnyOutput> = &host.outputs()[index as usize];
     // A ghost supports and blocks nothing: its disposal took back what it counted.
     if output.visible_state().is_ghost() {
-        return RecountedReaders::default();
+        return Vec::new();
     }
     let held: bool = output.lifetime().anchors.load(Ordering::SeqCst) > 0;
     let supports: bool = held && host.visible_state().is_ghost();
     let blocks: bool = !held && output.lifetime().scoped.load(Ordering::SeqCst);
     let supported: bool = output.lifetime().supports.swap(supports, Ordering::SeqCst);
     let blocked: bool = output.lifetime().blocks.swap(blocks, Ordering::SeqCst);
-    if (supports, blocks) == (supported, blocked) {
-        return RecountedReaders::default();
+    // A thread that let them go on may still be raising them: the handle that asks does so itself, and waits for none.
+    if !held && (supports, blocks) == (supported, blocked) {
+        return Vec::new();
     }
     let readers: Vec<NodeRef> = sched.readers_where(|sub_node: SubNode| host.output_of(sub_node) == Some(index));
     for reader in &readers {
         add(&reader.lifetime().support_edges, i64::from(supports) - i64::from(supported));
         add(&reader.lifetime().blocking_parents, i64::from(blocks) - i64::from(blocked));
     }
-    RecountedReaders { readers, lost: !held, fell: supported && !supports }
+    readers
 }
 
 /// Marks `node` scoped: support and its run's generation let go of it, and only its own
@@ -223,58 +176,27 @@ fn mark_node_scoped(node: &NodeRef) {
     let _op: Operation = crate::engine::lifetime::op::enter();
     node.lifetime().scoped.store(true, Ordering::SeqCst);
     let creator: Option<NodeRef> = node.lifetime().hold_in(None).and_then(|weak: WeakNodeRef| weak.upgrade());
-    let released: Option<NodeRef> = creator.as_ref().and_then(|creator: &NodeRef| {
+    let _released: Option<NodeRef> = creator.as_ref().and_then(|creator: &NodeRef| {
         let mut sched: SchedulingLockGuard<'_> = creator.scheduling().lock();
-        let removed: Option<NodeRef> = sched.remove_creation(node.identity().id);
-        if removed.is_some() {
-            creation_lost(node.lifetime());
-        }
-        drop(sched);
-        removed
+        sched.remove_creation(node.identity().id)
     });
-    if released.is_some() {
-        lost_creator(node.lifetime());
-    }
+    creation_lost(node.lifetime());
     crate::engine::lifetime::op::defer_resume(node);
-    settle_later(node.clone(), true);
-    drop(released);
-    drop(creator);
+    settle_later(node.clone());
 }
 
-/// Takes back the creation edges of the nodes `let_go` names in `list`, under their creator's lock (H1 of `Lifetimes.tla`).
-pub(crate) fn creations_lost(list: &[NodeRef], let_go: LetGo) {
-    for node in let_go.of(list) {
-        creation_lost(node.lifetime());
-    }
-}
-
-/// Takes back the creation edge of a node its creator lets go of, under the creator's lock (H1 of `Lifetimes.tla`).
-pub(crate) fn creation_lost(lifetime: &Lifetime) {
-    if lifetime.support_flags.fetch_and(!BY_CREATOR, Ordering::SeqCst) & BY_CREATOR != 0 {
-        add(&lifetime.support_edges, -1);
-        lifetime.support_flags.fetch_or(LOST_CREATOR, Ordering::SeqCst);
-    }
-}
-
-/// Whether a node its creator let go of lost a counted edge with it; true once, for the release to settle.
-pub(super) fn lost_creator(lifetime: &Lifetime) -> bool {
-    let lost: bool = lifetime.support_flags.fetch_and(!LOST_CREATOR, Ordering::SeqCst) & LOST_CREATOR != 0;
-    // A release that took no edge back under the creator's lock takes it back here.
-    let late: bool = lifetime.support_flags.fetch_and(!BY_CREATOR, Ordering::SeqCst) & BY_CREATOR != 0;
-    if late {
+/// Takes back the creation edge of a node its creator holds no more, so that no crossing of the creator's counts on it;
+/// false if it counted none.
+pub(super) fn creation_lost(lifetime: &Lifetime) -> bool {
+    let counted: bool = lifetime.support_flags.fetch_and(!BY_CREATOR, Ordering::SeqCst) & BY_CREATOR != 0;
+    if counted {
         add(&lifetime.support_edges, -1);
     }
-    if lost || late {
-        crate::engine::lifetime::op::count_falls(1);
-    }
-    lost || late
+    counted
 }
 
 /// Releases a run's generation: each member settles the creation edge it lost.
 pub(crate) fn release_generation(members: Vec<NodeRef>) {
-    if members.is_empty() {
-        return;
-    }
     let _op: Operation = crate::engine::lifetime::op::enter();
     for member in members {
         let _: Option<WeakNodeRef> = member.lifetime().hold_in(None);
@@ -283,8 +205,8 @@ pub(crate) fn release_generation(members: Vec<NodeRef>) {
         if member.keyed().is_some() {
             crate::engine::lifetime::last_item::come_to_rest(&member);
         }
-        if lost_creator(member.lifetime()) {
-            settle_later(member, true);
+        if creation_lost(member.lifetime()) {
+            settle_later(member);
         }
     }
 }

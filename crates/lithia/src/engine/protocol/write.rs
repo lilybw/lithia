@@ -5,6 +5,7 @@
 //! honouring the `disposed` option (spec §3.7 rule 4, §6.1, §10.5).
 
 use std::sync::Arc;
+use std::sync::atomic::Ordering;
 
 use tokio::runtime::Handle;
 
@@ -16,8 +17,9 @@ use crate::engine::exec::spawn::{RuntimeOrphan, spawn};
 use crate::engine::graph::ids::{RunId, Stamp};
 use crate::engine::graph::keyed::LastGiven;
 use crate::engine::graph::landing::{self, Comparison, Displaced, compare, stamp_version};
-use crate::engine::graph::load::{Load, LoadOwner, ValueOnceThere};
+use crate::engine::graph::load::{DroppedLoads, Load, LoadOwner, ValueOnceThere};
 use crate::engine::graph::node::{AnyNode, NodeRef};
+use crate::engine::graph::parts::KeyAndCapturedInputs;
 use crate::engine::graph::place::ValueLocation;
 use crate::engine::graph::sub_nodes::SubNodesChanged;
 use crate::engine::graph::visible_state::VisibleState;
@@ -87,29 +89,34 @@ impl<K: NodeValue> ValueLocation<K> {
     /// last, which leaves whatever was written since (spec §4.7, §10.1, Keyed nodes).
     #[track_caller]
     pub(crate) fn give(&self, value: K) {
-        let Some(keyed) = self.as_node().keyed() else { unreachable!("lithia: a node reclaimed by its key has one") };
+        let keyed: &KeyAndCapturedInputs = self.as_node().reclaimed_by_key();
         let runtime: Option<&Handle> = self.as_node().identity().runtime();
-        // Compared with no lock held; only its maker's run, one at a time, gives a node anything.
-        let last: LastGiven = keyed.last_given.lock().take(self.output_index());
+        // Compared with no lock held, and kept meanwhile, as a comparator may panic; only its maker's run, one at a time,
+        // gives a node anything.
+        let last: LastGiven = keyed.last_given.lock().of(self.output_index());
         let is_the_same: bool = match &last {
             LastGiven::Value(last) => {
                 last.downcast_ref::<Ref<K>>().is_some_and(|last: &Ref<K>| self.finds_equal(last, &value))
             }
             LastGiven::Nothing | LastGiven::Load => false,
         };
-        let (given, let_go): (LastGiven, LastGiven) = if is_the_same {
+        let given: Option<LastGiven> = if is_the_same {
             drops::drop_owned(value, runtime);
-            (last, LastGiven::Nothing)
+            None
         } else {
-            match self.write_then(false, move |_: &K| value, ValueCell::load) {
-                Ok(Some(Some(landed))) => (LastGiven::Value(Box::new(landed)), last),
-                // A cut writer's rerun gave it already.
-                Ok(None) => (last, LastGiven::Nothing),
-                // One disposed of meanwhile is left alone.
-                Ok(Some(None)) | Err(DisposedError) => (LastGiven::Nothing, last),
-            }
+            // A block's write of its own value stops none of the loads that it gave again.
+            let before: RunId = self.as_node().scheduling().current_run.load(Ordering::SeqCst);
+            let landed = |cell: &ValueCell<K>| -> LastGiven {
+                let node: &dyn AnyNode = self.as_node();
+                node.loads_go_on_for(before, node.scheduling().current_run.load(Ordering::SeqCst));
+                cell.load().map_or(LastGiven::Nothing, |landed: Ref<K>| LastGiven::Value(Arc::new(landed)))
+            };
+            // None where a cut writer's rerun gave it already, and for one that was disposed.
+            self.write_then(false, move |_: &K| value, landed).ok().flatten()
         };
-        keyed.last_given.lock().note(self.output_index(), given);
+        let replaced: Option<LastGiven> =
+            given.map(|given: LastGiven| keyed.last_given.lock().note(self.output_index(), given));
+        let let_go: (Option<LastGiven>, LastGiven) = (replaced, last);
         if drops::drops_inline::<K>() {
             drop(let_go);
         } else {
@@ -200,10 +207,8 @@ impl<K: NodeValue> ValueLocation<K> {
             let state: EndedOrBegun = ends_with_a_value(self.visible_state()).max(EndedOrBegun::Wait);
             let await_it = |displaced: &mut Displaced<K>| {
                 let visible: &VisibleState = node.visible_state_of(load.output);
-                displaced.dropped_loads.append(visible.await_load(load.clone(), LoadOwner::Outside));
-                if load.output.is_none() {
-                    displaced.dropped_loads.append(node.outputs_follow_the_host().dropped);
-                }
+                let awaited = || -> DroppedLoads { visible.await_load(load.clone(), LoadOwner::Outside) };
+                displaced.dropped_loads.append(node.with_outputs_following(awaited));
             };
             match self.block() {
                 Some(block) => landing::replace_block(node, block, &mut displaced, await_it),
@@ -250,8 +255,8 @@ impl<K: NodeValue> ValueLocation<K> {
                 // The latest write, equal or not: a success, which drops what the node awaited, and stops the block that
                 // fed it (spec §3.4, §3.7 rule 4, §7.3 item 5).
                 let succeed = |displaced: &mut Displaced<K>| {
-                    displaced.dropped_loads.append(node.as_node().visible_state().value_is_there());
-                    displaced.dropped_loads.append(node.as_node().outputs_follow_the_host().dropped);
+                    let written = || -> DroppedLoads { node.as_node().visible_state().value_is_there() };
+                    displaced.dropped_loads.append(node.as_node().with_outputs_following(written));
                 };
                 match self.block() {
                     Some(block) => landing::replace_block(node.as_node(), block, displaced, succeed),

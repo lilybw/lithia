@@ -1,0 +1,13 @@
+error[E0373]: async block may outlive the current function, but it borrows `seen`, which is owned by the current function
+  --> tests/compile_errors/dependencies_and_captures/borrow_in_a_loads_code.rs:10:19
+   |
+10 |         emit { a: async { emit { b: 2 }; seen } };
+   |                   ^^^^^                  ---- `seen` is borrowed here
+   |                   |
+   |                   may outlive borrowed value `seen`
+   |
+   = note: async blocks are not executed immediately and must either take a reference or ownership of outside variables they use
+help: to force the async block to take ownership of `seen` (and any other referenced variables), use the `move` keyword
+   |
+10 |         emit { a: async move { emit { b: 2 }; seen } };
+   |                         ++++

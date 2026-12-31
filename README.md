@@ -115,7 +115,7 @@ path    = identifier, { ".", identifier }, [ ".node.", ( "state()" | "error()" )
 input   = ( path, [ "as", identifier ] | identifier, ":", type ), [ options ] ;     (* options: later *)
 inputs  = "|", input, { ",", input }, [ "," ], "|" ;
 derived = [ "async" ], [ "move" ], inputs,
-          ( expression | "->", type, block | [ ":", type ], [ outputs | output ], body ) ;
+          ( expression | [ "->", type ], [ outputs | output ], body ) ;
 ```
 </details>
 

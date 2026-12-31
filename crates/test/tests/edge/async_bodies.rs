@@ -201,3 +201,20 @@ async fn a_host_failing_after_an_emit_fails_the_strict_children_of_an_output_tha
     assert!(strict.node.state().get() == State::Failed);
     assert_eq!((*strict_of_lasting.get(), *strict_of_lasting.node.state().get()), (1, State::Ready));
 }
+
+/// A field that is a node of its own runs for itself: what settles a store settles it too, as it does a field
+/// the host-node holds (spec §4.7).
+#[lithia::test]
+async fn a_store_has_settled_once_each_of_its_fields_has() {
+    async fn ten_times(value: u32) -> u32 {
+        tokio::time::sleep(Duration::from_millis(5)).await;
+        value * 10
+    }
+    let factor: SourceHandle<u32> = node!(1);
+    let store = node!(held: ten_times(2), own: node!(ten_times(3)), follows: |factor| ten_times(*factor.get()));
+    lithia::testing::settled(&store).await;
+    assert_eq!((*store.held.get(), *store.own.get(), *store.follows.get()), (20, 30, 10));
+    factor.set(4);
+    lithia::testing::settled(&&store).await;
+    assert_eq!(*store.follows.get(), 40);
+}

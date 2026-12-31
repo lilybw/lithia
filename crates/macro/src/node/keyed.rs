@@ -110,26 +110,25 @@ fn detector_binding(probe: &Ident, value: TokenStream, evaluated: bool) -> Token
     }
 }
 
-/// Binds a change detector for every capture of a keyed node, `self` included, into `__lithia_probes`; `evaluated` are
-/// those its maker's own code uses, where the node has no body (spec §4.7).
+/// Binds what every capture of a keyed node, `self` included, is compared by, as `__lithia_inputs`; `evaluated` are
+/// those whose value its maker's own code uses, where the node has no body (spec §4.7).
 pub(super) fn detectors(names: &[Ident], uses_self: bool, evaluated: &HashSet<String>) -> TokenStream {
     let lithia: TokenStream = crate::krate::lithia();
-    let mut bindings: Vec<TokenStream> = Vec::new();
-    let mut refs: Vec<Ident> = Vec::new();
-    for (index, name) in names.iter().enumerate() {
-        let probe: Ident = format_ident!("__lithia_p{}", index);
-        bindings.push(detector_binding(&probe, quote!(#name), evaluated.contains(&name.to_string())));
-        refs.push(probe);
-    }
-    if uses_self {
-        let probe: Ident = format_ident!("__lithia_p_self");
-        bindings.push(detector_binding(&probe, quote!(self), evaluated.contains("self")));
-        refs.push(probe);
-    }
-    let count: usize = refs.len();
+    let captured = names.iter().map(|name: &Ident| (quote!(#name), evaluated.contains(&name.to_string())));
+    let own: Option<(TokenStream, bool)> = uses_self.then(|| (quote!(self), evaluated.contains("self")));
+    let (refs, bindings): (Vec<Ident>, Vec<TokenStream>) = captured
+        .chain(own)
+        .enumerate()
+        .map(|(index, (value, by_value)): (usize, (TokenStream, bool))| {
+            let probe: Ident = format_ident!("__lithia_p{}", index);
+            let binding: TokenStream = detector_binding(&probe, value, by_value);
+            (probe, binding)
+        })
+        .unzip();
     quote! {
         #(#bindings)*
-        let __lithia_probes: [&dyn #lithia::__private::KeyedChangeDetector; #count] = [#(&#refs),*];
+        let __lithia_inputs: #lithia::__private::CapturedComparisonInputs =
+            #lithia::__private::CapturedComparisonInputs::of(&[#(&#refs),*]);
     }
 }
 
@@ -148,8 +147,7 @@ pub(super) fn looked_up_first(
         #binding
         #detectors
         let __lithia_reclaim =
-            #lithia::__private::reclaim_source(#lookup, &__lithia_shape, #shapes, &__lithia_probes);
-        let __lithia_inputs = #lithia::__private::CapturedComparisonInputs::of(&__lithia_probes);
+            #lithia::__private::reclaim_source(#lookup, &__lithia_shape, #shapes, &__lithia_inputs);
     }
 }
 
@@ -172,7 +170,6 @@ pub(super) fn lookup_or_create(
         let __lithia_reclaim = #lookup;
         match __lithia_reclaim {
             __lithia_reclaim @ (#lithia::__private::KeyedLookupOutcome::ReclaimChanged(_) | #lithia::__private::KeyedLookupOutcome::CreateFresh) => {
-                let __lithia_inputs: #lithia::__private::CapturedComparisonInputs = #lithia::__private::CapturedComparisonInputs::of(&__lithia_probes);
                 #create
             }
             #lithia::__private::KeyedLookupOutcome::ReclaimUnchanged(__lithia_node) => {

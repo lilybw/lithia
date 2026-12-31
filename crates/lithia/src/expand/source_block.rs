@@ -10,7 +10,7 @@ use std::sync::Arc;
 use crate::api::handle::SourceHandle;
 use crate::api::options::{KeyGiven, KeyOption, Options};
 use crate::engine::graph::async_block::{AsyncBlock, BlockCode, CurrentBlock};
-use crate::engine::graph::keyed::{CapturedComparisonInputs, Key as KeyValue};
+use crate::engine::graph::keyed::{CapturedComparisonInputs, Key as KeyValue, LastGiven};
 use crate::engine::graph::load::ValueOnceThere;
 use crate::engine::graph::node::{BoxFut, NodeRef, TypedNodeRef};
 use crate::engine::graph::outputs::{
@@ -20,14 +20,14 @@ use crate::engine::graph::parts::{BodyPart, ChromaPart, NoBody, OutputsPart, chr
 use crate::engine::graph::place::ValueLocation;
 use crate::engine::lifetime::drops;
 use crate::engine::lifetime::handles::SharedLease;
-use crate::engine::protocol::reclaim::{SameCaptures, refresh_by_block, refresh_unchanged};
+use crate::engine::protocol::reclaim::{adopt_comparator, refresh_by_block};
 use crate::engine::run::emit::{self as run_emits, EmitCollector, PolledEmits, run_of_this_body};
 use crate::engine::run::load::UnstartedLoad;
 use crate::expand::awaited::{AllThere, SomeAwaited};
 use crate::expand::capture::Captured;
 use crate::expand::create::{settle_reclaimed, source_node, take_reclaimed};
 use crate::expand::emitting::{LastItem, giving_last_item};
-use crate::expand::keyed::typed;
+use crate::expand::keyed::{GivenKey, typed};
 use crate::expand::outputs::OutputIndex;
 use crate::{NodeValue, Site};
 
@@ -80,7 +80,7 @@ impl<F: Future<Output: NodeValue> + Send + 'static> SourceBlock<F::Output> for A
         self,
         given: GivenSource<'_, F::Output, Key>,
     ) -> SourceHandle<F::Output> {
-        let value: ValueOnceThere = leased_value(given.captured, self.0);
+        let value: ValueOnceThere = leased(given.captured, async move { Some(Arc::new(self.0.await) as AnyValue) });
         let given: GivenSource<'_, F::Output, Key> = match found_unchanged(given) {
             Ok(node) => {
                 // It would load what the future before it, of the same captures, does.
@@ -114,14 +114,6 @@ where
         let lease: Option<SharedLease> = given.captured.lease.clone();
         given.fed_by::<chroma::Async, Outputs, AsyncBlock<K>>(CurrentBlock::brought(BlockCode::Async(block), lease))
     }
-}
-
-/// What `value` gives, as its load awaits it; it ends the lease of the handles it took over once it drops (spec §4.2).
-pub(super) fn leased_value<T: NodeValue>(
-    captured: &Captured,
-    value: impl Future<Output = T> + Send + 'static,
-) -> ValueOnceThere {
-    leased(captured, async move { Some(Arc::new(value.await) as AnyValue) })
 }
 
 /// `block`, which ends the lease of the handles it took over once it drops (spec §4.2).
@@ -168,7 +160,7 @@ pub struct BlockInTheCall<Chroma, Block>(pub Chroma, pub Block);
 impl<K: NodeValue, Block: FnOnce() -> Option<K>> SourceBlock<K> for BlockInTheCall<AllThere, Block> {
     #[inline]
     fn into_node<Outputs: OutputsPart, Key: KeyOption>(self, given: GivenSource<'_, K, Key>) -> SourceHandle<K> {
-        match run_block_once(given, self.1) {
+        match run_block(given, Box::new(self.1)) {
             Ok((ran, _)) => ran.fed_by::<chroma::Sync, Outputs, NoBody<K>>(()),
             Err(reclaimed) => reclaimed,
         }
@@ -179,7 +171,7 @@ impl<K: NodeValue, Block: FnOnce() -> Option<K>> SourceBlock<K> for BlockInTheCa
 impl<K: NodeValue, Block: FnOnce() -> Option<K>> SourceBlock<K> for BlockInTheCall<SomeAwaited, Block> {
     #[inline]
     fn into_node<Outputs: OutputsPart, Key: KeyOption>(self, given: GivenSource<'_, K, Key>) -> SourceHandle<K> {
-        match run_block_once(given, self.1) {
+        match run_block(given, Box::new(self.1)) {
             Ok((ran, loads)) => {
                 let code: CurrentBlock<K> = CurrentBlock::brought(BlockCode::HandsOver(loads), None);
                 ran.fed_by::<chroma::Async, Outputs, AsyncBlock<K>>(code)
@@ -192,20 +184,11 @@ impl<K: NodeValue, Block: FnOnce() -> Option<K>> SourceBlock<K> for BlockInTheCa
 /// The node as its block left it, with the loads the block handed over; or the node its key found, refreshed.
 type BlockRan<'a, K, Key> = Result<(GivenSource<'a, K, Key>, Vec<UnstartedLoad>), SourceHandle<K>>;
 
-/// `run_block` for a block of its own type.
-fn run_block_once<'a, K: NodeValue, Key: KeyOption, Block: FnOnce() -> Option<K>>(
-    given: GivenSource<'a, K, Key>,
-    block: Block,
-) -> BlockRan<'a, K, Key> {
-    let mut block: Option<Block> = Some(block);
-    run_block(given, &mut || -> Option<K> { block.take().and_then(|block: Block| block()) })
-}
-
 /// Runs a source node's block, whose emits land in cells until the node exists (spec §3.6, §3.7 rule 4), a `dyn` so that
 /// all blocks of one value type share this.
 fn run_block<'a, K: NodeValue, Key: KeyOption>(
     mut given: GivenSource<'a, K, Key>,
-    block: &mut dyn FnMut() -> Option<K>,
+    block: Box<dyn FnOnce() -> Option<K> + '_>,
 ) -> BlockRan<'a, K, Key> {
     let reclaimed: Option<NodeRef> =
         given.options.keyed.given().and_then(|key: &mut KeyGiven| take_reclaimed(&mut key.0, given.captured));
@@ -233,6 +216,9 @@ fn run_block<'a, K: NodeValue, Key: KeyOption>(
     match reclaimed {
         None => {
             settle_at_creation(outputs);
+            if let Some(KeyGiven(key)) = given.options.keyed.given() {
+                key.starts_with_init = matches!(own.first_given(), LastGiven::Nothing);
+            }
             Ok((GivenSource { start: own.take_value(), ..given }, loads))
         }
         Some(reclaimed) => Err(refreshed(given, reclaimed, own.take_value(), loads)),
@@ -251,13 +237,17 @@ fn found_unchanged<'a, K: NodeValue, Key: KeyOption>(
         .and_then(|key: &mut KeyGiven| take_reclaimed(&mut key.0, given.captured));
     let Some(reclaimed) = reclaimed else { return Err(given) };
     let node: TypedNodeRef<K> = typed(reclaimed);
-    let Some(KeyGiven(keyed)) = given.options.keyed.into_given() else {
-        unreachable!("lithia: a node reclaimed without a key")
-    };
-    let (key, captures): (KeyValue, CapturedComparisonInputs) = keyed.key(given.site);
-    refresh_unchanged(&node, captures, given.options.equals);
+    let (key, captures): (KeyValue, CapturedComparisonInputs) = found_by_key(given.options.keyed).key(given.site);
+    captures.release(node.as_node().identity().runtime());
+    adopt_comparator(&node, given.options.equals);
     settle_reclaimed(&node, key);
     Ok(node)
+}
+
+/// The key that found a node, and what its creation captured.
+fn found_by_key<Key: KeyOption>(keyed: Key) -> GivenKey {
+    let KeyGiven(keyed): KeyGiven = keyed.into_given().expect("lithia: a node reclaimed without a key");
+    keyed
 }
 
 /// The node `reclaimed` by its key, given what its creation's block left (spec §10.1, Keyed nodes).
@@ -268,12 +258,10 @@ fn refreshed<K: NodeValue, Key: KeyOption>(
     loads: Vec<UnstartedLoad>,
 ) -> SourceHandle<K> {
     let node: TypedNodeRef<K> = typed(reclaimed);
-    let Some(KeyGiven(keyed)) = given.options.keyed.into_given() else {
-        unreachable!("lithia: a node reclaimed without a key")
-    };
-    let same_captures: SameCaptures = SameCaptures(keyed.unchanged);
+    let keyed: GivenKey = found_by_key(given.options.keyed);
+    let unchanged: bool = keyed.unchanged;
     let (key, captures): (KeyValue, CapturedComparisonInputs) = keyed.key(given.site);
-    refresh_by_block(&node, own, loads, (captures, same_captures), given.options.equals, &given.outputs);
+    refresh_by_block(&node, own, loads, captures, unchanged, given.options.equals, &given.outputs);
     settle_reclaimed(&node, key);
     SourceHandle::outside(&ValueLocation::Node(node))
 }

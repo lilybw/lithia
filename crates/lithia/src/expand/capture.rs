@@ -113,14 +113,6 @@ pub struct Captured {
     pub(crate) lease: Option<SharedLease>,
 }
 
-impl Captured {
-    /// Adds what `other` captured, whose lease stays with the block that ends it.
-    pub(super) fn join(&mut self, mut other: Captured) {
-        self.write_targets.append(&mut other.write_targets);
-        self.moved.append(&mut other.moved);
-    }
-}
-
 impl Drop for Captured {
     fn drop(&mut self) {
         // Handles moved into the body stop counting only now, after creation registered its edges.
@@ -231,6 +223,10 @@ mod tests {
     impl crate::api::sub_graph::SubNodes for Subs {
         fn __lithia_move_dep(&self, read_only: bool) {
             crate::Readable::__lithia_move_dep(&self.0, read_only);
+        }
+
+        fn __lithia_each_node(&self, each: &mut dyn FnMut(crate::api::handle::NodeHandle)) {
+            crate::Readable::__lithia_each_node(&self.0, each);
         }
 
         fn __lithia_field(&self) {

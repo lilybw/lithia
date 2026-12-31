@@ -30,17 +30,17 @@ use super::target::{SubGraphTarget, unit_tail};
 use super::{EmitTargets, LoweredEmits, lower_emits_expr, typed_future};
 use crate::captures::{CaptureClass, RewriteSelf};
 
-/// The handle a dependency path names, as the body would write it, and the span an error about it points at: `b.c`,
-/// or `b.node.state()` and `b.c.node.error()`, a reader (spec §3.4, §3.7 rule 7).
+/// The handle a dependency path names, as the body would write it, and the span an error about it points at: `b`,
+/// `b.c`, or `b.node.state()` and `b.c.node.error()`, a reader (spec §3.4, §3.7 rule 7).
 fn path_handle(path: &DepPath) -> (TokenStream, Span) {
     let base: &Ident = &path.base;
-    let node: TokenStream = match &path.field {
-        Some(field) => quote_spanned!(field.span()=> #base.#field),
-        None => quote!(#base),
-    };
+    let node: TokenStream = path
+        .fields
+        .iter()
+        .fold(quote!(#base), |node: TokenStream, field: &Ident| quote_spanned!(field.span()=> #node.#field));
     match &path.part {
         Some((_, method)) => (quote_spanned!(method.span()=> #node.node.#method()), method.span()),
-        None => (node, path.field.as_ref().map_or(base.span(), Ident::span)),
+        None => (node, path.fields.last().map_or(base.span(), Ident::span)),
     }
 }
 
@@ -55,7 +55,7 @@ struct Dependencies {
     tokens: TokenStream,
 }
 
-/// Reads a closure's dependencies: plain identifiers and outputs' paths, each once (spec §4.1, §3.7 rule 7).
+/// Reads a closure's dependencies: plain identifiers and sub-nodes' paths, each once (spec §4.1, §3.7 rule 7).
 fn dependencies(
     closure: &ExprClosure,
     paths: &[DepPath],
@@ -80,7 +80,7 @@ fn dependencies(
     if let Some(errors) = errors {
         return Err(errors);
     }
-    // A parameter that only binds outputs' paths is no dependency of its own; each path is one, and
+    // A parameter that only binds paths is no dependency of its own; each path is one, and
     // a name written plain as well is one too (spec §3.7 rule 7).
     let plain_params: HashSet<String> = match plain_params {
         Some(plain_params) => plain_params.iter().cloned().collect(),
@@ -103,14 +103,14 @@ fn dependencies(
         });
     }
     let count: usize = handles.len();
-    // A renamed output, state or error is a handle of its own, which a `move` body may take over (spec §3.4,
+    // A renamed node, state or error is a handle of its own, which a `move` body may take over (spec §3.4,
     // §3.7 rule 7). All are bound at once after the dependencies, so a new name may be any dependency's, `|b.c as b|`.
     let (names, values): (Vec<&Ident>, Vec<TokenStream>) = paths
         .iter()
         .filter_map(|path: &DepPath| -> Option<(&Ident, TokenStream)> {
             let rename: &Ident = path.rename.as_ref()?;
             let (handle, _): (TokenStream, Span) = path_handle(path);
-            // A state's or an error's reader is made anew; an output's handle is cloned.
+            // A state's or an error's reader is made anew; a node's handle is cloned.
             let value: TokenStream = match path.part {
                 Some(_) => quote_spanned!(rename.span()=> #handle),
                 None => quote_spanned!(rename.span()=> ::core::clone::Clone::clone(&#handle)),
@@ -194,8 +194,7 @@ fn body(
     let parenthesized: bool = matches!(ungroup_all(&written), Expr::Paren(_));
     // Where neither `async`, an async block nor an `.await` says, and no type is written, the value's type decides
     // whether the body is async; a body in parentheses keeps its value as it is (spec §3.1).
-    let mut by_type: bool =
-        !is_async && !parenthesized && host.is_none() && matches!(closure.output, syn::ReturnType::Default);
+    let mut by_type: bool = !is_async && !parenthesized && host.is_none();
     // A body in parentheses, as a struct literal must be (spec §3.7), is spliced without them.
     let mut body: Expr = match ungroup_all(&written) {
         Expr::Paren(paren) => (*paren.expr).clone(),
@@ -210,14 +209,10 @@ fn body(
         RewriteSelf.visit_expr_mut(&mut body);
     }
     // What the body returns is its node's value: awaited where it is a future, which a type written for it allows as
-    // well (spec §3.1). An arrow is the closure's own type.
+    // well (spec §3.1).
     let typed: Option<&Type> = typed_value_of(host, emits.node, &written);
-    let arrow: Option<&Type> = match &closure.output {
-        syn::ReturnType::Type(_, ty) => Some(ty),
-        syn::ReturnType::Default => None,
-    };
-    let by_value: bool = !target.unit_host() && !parenthesized && (is_async || (typed.is_some() && arrow.is_none()));
-    let awaits_returned: bool = by_value && await_returned_futures(&mut body, arrow.or(typed), holds, is_async);
+    let by_value: bool = !target.unit_host() && !parenthesized && (is_async || typed.is_some());
+    let awaits_returned: bool = by_value && await_returned_futures(&mut body, typed, holds, is_async);
     by_type |= awaits_returned && !is_async;
     // An async body's value is its future's output, which the closure's type cannot name: it is
     // taken as the node's own type where it stands, so a mismatch points at it (spec §3.7).
@@ -235,7 +230,8 @@ fn body(
             let stmts: &[syn::Stmt] = &block.block.stmts;
             quote!(#(#stmts)*)
         }
-        _ => body.to_token_stream(),
+        // As a statement, so that `match n { … } + 2` keeps its operator.
+        _ => syn::Stmt::Expr(body, None).to_token_stream(),
     };
     Ok(AnalysedBody { tokens, written, is_async, by_type, moved, emits, captured, classes, self_class })
 }
@@ -283,7 +279,7 @@ pub(super) fn expand_derived(
         true => quote!(let __lithia_caps = ::std::sync::Arc::new((#(#kept,)*));),
         false => TokenStream::new(),
     };
-    let call: TokenStream = creation_call(closure, &body, &kept, host, outputs, holds, init, &chains.creation);
+    let call: TokenStream = creation_call(&body, &kept, host, outputs, holds, init, &chains.creation);
     let create: TokenStream = quote! {
         #begin
         #(#takes)*
@@ -303,7 +299,6 @@ pub(super) fn expand_derived(
 /// emits or whose node has outputs, how its runs end (spec §3.1, §3.6, §3.7, §8).
 #[allow(clippy::too_many_arguments)]
 fn creation_call(
-    closure: &ExprClosure,
     body: &AnalysedBody,
     kept: &[Ident],
     host: Option<&Type>,
@@ -314,7 +309,7 @@ fn creation_call(
 ) -> TokenStream {
     let lithia: TokenStream = crate::krate::lithia();
     let stmts: Vec<syn::Stmt> = body_stmts(ungroup_all(&body.written));
-    let closure_tokens: TokenStream = runs_closure(closure, body, kept, host, &stmts);
+    let closure_tokens: TokenStream = runs_closure(body, kept, host, &stmts);
     let kind: TokenStream = match (body.is_async, body.by_type) {
         (true, _) => quote!(#lithia::__private::WrittenAsync),
         // Its value's type says, as an emit's does.
@@ -352,21 +347,11 @@ fn creation_call(
 
 /// The closure a derived node's runs call. A plain body's captures live in it, and each run sees them by reference;
 /// an async body's live in one Arc, cloned once per run.
-fn runs_closure(
-    closure: &ExprClosure,
-    body: &AnalysedBody,
-    kept: &[Ident],
-    host: Option<&Type>,
-    stmts: &[syn::Stmt],
-) -> TokenStream {
+fn runs_closure(body: &AnalysedBody, kept: &[Ident], host: Option<&Type>, stmts: &[syn::Stmt]) -> TokenStream {
     let body_tokens: &TokenStream = &body.tokens;
-    // What the body returns is of the type its arrow writes, or the node's, unless it plainly returns nothing.
-    let returned: Option<&Type> = match &closure.output {
-        syn::ReturnType::Type(_, ty) => Some(ty),
-        // Its value's type decides, beside the node's.
-        syn::ReturnType::Default if body.by_type => None,
-        syn::ReturnType::Default => typed_value_of(host, body.emits.node, &body.written),
-    };
+    // What the body returns is of the node's type, where one is written and its value's type need not decide.
+    let returned: Option<&Type> =
+        typed_value_of(host, body.emits.node, &body.written).filter(|_: &&Type| !body.by_type);
     if !body.is_async {
         let rebind: TokenStream = by_reference(kept);
         let output: Option<TokenStream> = returned.map(|ty: &Type| quote!(-> #ty));

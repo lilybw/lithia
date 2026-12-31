@@ -25,7 +25,7 @@ pub fn tree() -> Outer {
         pub mid: node!(
             pub b: u8 = 2,
             pub inner: node!(pub c: u8 = 3, pub d: u8 = |c| *c.get() + 1),
-            pub split: |b|: u8 (pub lo: u8, pub hi: u8) {
+            pub split: |b| -> u8 (pub lo: u8, pub hi: u8) {
                 emit { lo: *b.get() % 2, hi: *b.get() / 2 };
                 *b.get()
             },
@@ -44,14 +44,14 @@ fn fails(n: u32) -> u32 {
 /// and a named leaf that does too.
 pub fn failing(n: &SourceHandle<u32>) -> (Failing, Held, Leafy) {
     let n: SourceHandle<u32> = n.clone();
-    let failing: Failing = node!(|n|: u32 (pub low: u32) {
+    let failing: Failing = node!(|n| -> u32 (pub low: u32) {
         emit { low: 0 };
         fails(*n.get())
     });
-    let held: Held = node!(pub x: u32 = |n| fails(*n.get()), pub inner: |n|: u32 (pub high: u32) {
+    let held: Held = node!(pub x: u32 = |n| fails(*n.get()), pub inner: |n| -> u32 (pub high: u32) {
         emit { high: 0 };
         fails(*n.get())
     });
-    let leafy: Leafy = node!(|n|: u32 { fails(*n.get()) });
+    let leafy: Leafy = node!(|n| -> u32 { fails(*n.get()) });
     (failing, held, leafy)
 }

@@ -3,7 +3,7 @@
 
 //! Host-nodes: lowering `emit`, declaring outputs, and their sub-graphs (spec §3.7).
 
-use std::collections::HashSet;
+use std::collections::{BTreeSet, HashSet};
 use std::iter;
 
 use proc_macro2::{Span, TokenStream, TokenTree};
@@ -144,9 +144,7 @@ impl<'a> LowerEmit<'a> {
         // A literal and its like are neither a function nor a future (spec §3.1).
         let kept: Option<TokenStream> = match ungroup_all(written) {
             Expr::Paren(_) => Some(unparen_one(written).to_token_stream()),
-            Expr::Lit(_) | Expr::Tuple(_) | Expr::Array(_) | Expr::Struct(_) | Expr::Range(_) | Expr::Repeat(_) => {
-                Some(written.to_token_stream())
-            }
+            literal if is_a_literal(literal) => Some(written.to_token_stream()),
             _ => None,
         };
         let (binding, value): (TokenStream, TokenStream) = if let Some(kept) = kept {
@@ -185,6 +183,35 @@ impl<'a> LowerEmit<'a> {
             let __lithia_value = #value;
             #awaits.__lithia_said_by(&__lithia_value);
             #emit;
+        })
+    }
+
+    /// Lowers the emits in `expr`, which is none itself; an async block without `move` is given what they need.
+    fn lower_within(&mut self, expr: &mut Expr) {
+        let emitted_before: usize = self.awaits.len();
+        syn::visit_mut::visit_expr_mut(self, expr);
+        if let Expr::Async(block) = expr
+            && block.capture.is_none()
+            && self.awaits.len() > emitted_before
+        {
+            *expr = self.owning_its_emits(block, emitted_before);
+        }
+    }
+
+    /// `block`, an async block without `move`, given by value what its emits, those from `first_emit` on, need: a load
+    /// outlives the body that hands it over. What the user's own code names is borrowed as written (spec §3.6).
+    fn owning_its_emits(&self, block: &syn::ExprAsync, first_emit: usize) -> Expr {
+        let lithia: TokenStream = crate::krate::lithia();
+        let written_through: BTreeSet<&Ident> = self.awaits[first_emit..].iter().collect();
+        let needed: Vec<Ident> = iter::once(run_token())
+            .chain(written_through.into_iter().cloned())
+            .chain((first_emit..self.awaits.len()).map(emit_awaits))
+            .collect();
+        let mut block: syn::ExprAsync = block.clone();
+        block.block.stmts.insert(0, syn::parse_quote!(let (#(#needed),*) = __lithia_needed.__lithia_take();));
+        syn::parse_quote!({
+            let __lithia_needed = #lithia::__private::NeededByEmits((#(#needed),*));
+            #block
         })
     }
 
@@ -245,8 +272,7 @@ impl VisitMut for LowerEmit<'_> {
 
     fn visit_expr_mut(&mut self, expr: &mut Expr) {
         let Some(lit) = as_emit(expr) else {
-            syn::visit_mut::visit_expr_mut(self, expr);
-            return;
+            return self.lower_within(expr);
         };
         let mut lit: syn::ExprStruct = lit.clone();
         if let Some(rest) = &lit.rest {
@@ -258,7 +284,7 @@ impl VisitMut for LowerEmit<'_> {
         let mut seen: HashSet<String> = HashSet::new();
         let mut emits: Vec<TokenStream> = Vec::new();
         for field in &mut lit.fields {
-            syn::visit_mut::visit_expr_mut(self, &mut field.expr);
+            self.lower_within(&mut field.expr);
             let syn::Member::Named(name) = &field.member else {
                 combine(&mut self.errors, syn::Error::new_spanned(&field.member, "`emit` names outputs"));
                 continue;
@@ -282,11 +308,17 @@ impl VisitMut for LowerEmit<'_> {
     }
 }
 
-/// Finds the emits in a body or a value: the first one's `emit`, and whether any names `node`, the node's own value.
+/// Whether `expr` is a literal or its like, neither a function nor a future (spec §3.1).
+fn is_a_literal(expr: &Expr) -> bool {
+    matches!(expr, Expr::Lit(_) | Expr::Tuple(_) | Expr::Array(_) | Expr::Struct(_) | Expr::Range(_) | Expr::Repeat(_))
+}
+
+/// Finds the emits in a body or a value: the first one's `emit`, and what they name, outputs and `node`, the node's own
+/// value.
 #[derive(Default)]
 pub(super) struct EmitScan {
     pub(super) first: Option<syn::Path>,
-    pub(super) node: bool,
+    pub(super) names: HashSet<String>,
     pub(super) count: usize,
 }
 
@@ -304,6 +336,25 @@ impl EmitScan {
         scan.visit_block(body);
         scan
     }
+
+    /// Whether any emits `node`, the node's own value.
+    pub(super) fn node(&self) -> bool {
+        self.names.contains("node")
+    }
+}
+
+/// Refuses each of `outputs` that nothing written at the `node!` gives a type: it writes none, has no option that takes a
+/// value of it, and `body` never emits it (spec §3.7, §4.6).
+pub(super) fn refuse_untyped(outputs: &[OutputSpec], body: &EmitScan) -> syn::Result<()> {
+    let mut errors: Option<syn::Error> = None;
+    for output in outputs {
+        let name: String = output.name.unraw().to_string();
+        let typed: bool = output.ty.is_some() || output.init.is_some() || output.equals.is_some();
+        if !typed && !body.names.contains(&name) {
+            combine(&mut errors, syn::Error::new_spanned(&output.name, diagnostics::untyped_output(&name)));
+        }
+    }
+    errors.map_or(Ok(()), Err)
 }
 
 impl<'ast> Visit<'ast> for EmitScan {
@@ -321,9 +372,10 @@ impl<'ast> Visit<'ast> for EmitScan {
         if let Some(lit) = as_emit(expr) {
             self.first.get_or_insert_with(|| lit.path.clone());
             self.count += 1;
-            self.node |= lit.fields.iter().any(
-                |field: &syn::FieldValue| matches!(&field.member, syn::Member::Named(name) if name.unraw() == "node"),
-            );
+            self.names.extend(lit.fields.iter().filter_map(|field: &syn::FieldValue| match &field.member {
+                syn::Member::Named(name) => Some(name.unraw().to_string()),
+                syn::Member::Unnamed(_) => None,
+            }));
         }
         syn::visit::visit_expr(self, expr);
     }
@@ -587,6 +639,9 @@ pub(super) fn sub_graph_of(
             fn __lithia_move_dep(&self, read_only: bool) {
                 #(#lithia::Readable::__lithia_move_dep(&self.#names, read_only);)*
             }
+            fn __lithia_each_node(&self, each: &mut dyn ::core::ops::FnMut(#lithia::__private::NodeHandle)) {
+                #(#lithia::Readable::__lithia_each_node(&self.#names, each);)*
+            }
             fn __lithia_field(&self) {
                 #(#lithia::__private::field_of(&self.#names);)*
             }
@@ -671,8 +726,6 @@ pub(super) fn expand_source_host(
     let scan: EmitScan = EmitScan::of_block(block);
     let mut body: syn::Block = block.clone();
     let options: &TokenStream = &chains.creation;
-    // What it captures, as it is written, decides a keyed creation's refresh.
-    let captured: Analysis = analyse_block(&body);
     let written: Vec<syn::Stmt> = body.stmts.clone();
     let never: HashSet<String> = never_pending(&written);
     let no_node: Option<&'static str> = target.is_named().then(|| diagnostics::emit_of_a_unit_host(true));
@@ -690,12 +743,12 @@ pub(super) fn expand_source_host(
     }
     let stmts: &[syn::Stmt] = &body.stmts;
     let out: Ident = node_token();
-    let end: TokenStream = match scan.node {
+    let end: TokenStream = match scan.node() {
         true => returned_value_end(&written, &quote!(__lithia_returned.__lithia_target(&__lithia_body, #out))),
         // What it returns is its node's value (spec §3.6).
         false => quote!(#lithia::__private::EndsWithItem),
     };
-    let always_emitted: bool = never.contains("node") || !scan.node;
+    let always_emitted: bool = never.contains("node") || !scan.node();
     let returned: TokenStream = quote!(__lithia_returned);
     let start: TokenStream = {
         // The node's own value alone decides what it starts with.
@@ -745,10 +798,11 @@ pub(super) fn expand_source_host(
         );
         __lithia_made
     };
+    let Analysis { names, self_class, evaluated, .. }: Analysis = analyse_block(block);
     let creation: Creation<'_> = Creation {
         site,
         dependencies: TokenStream::new(),
-        detectors: detectors(&captured.names, captured.self_class.is_some(), &captured.evaluated),
+        detectors: detectors(&names, self_class.is_some(), &evaluated),
         body: RunsBody::InTheCall,
         outputs: has_outputs.then_some(outputs),
         create,

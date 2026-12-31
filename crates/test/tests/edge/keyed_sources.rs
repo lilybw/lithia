@@ -5,9 +5,9 @@
 //! so that a write from outside stays until it gives another value (spec §4.7, §10.1, Keyed nodes).
 
 use std::sync::Arc;
-use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 
-use lithia::{DerivedHandle, Ref, SourceHandle, node};
+use lithia::{DerivedHandle, Ref, SourceHandle, State, node};
 
 /// Two sources a maker reads: `x`, which its nodes are made from, and `y`, which only runs it again.
 fn read() -> (SourceHandle<u32>, SourceHandle<u32>) {
@@ -17,6 +17,13 @@ fn read() -> (SourceHandle<u32>, SourceHandle<u32>) {
 /// Ten times `value`, counted as it starts to load.
 async fn load(loads: Arc<AtomicU32>, value: u32) -> u32 {
     loads.fetch_add(1, Ordering::SeqCst);
+    value * 10
+}
+
+/// As `load`, once `gate` lets it.
+async fn gated(gate: Arc<tokio::sync::Semaphore>, loads: Arc<AtomicU32>, value: u32) -> u32 {
+    loads.fetch_add(1, Ordering::SeqCst);
+    let _permit: Result<tokio::sync::SemaphorePermit<'_>, tokio::sync::AcquireError> = gate.acquire().await;
     value * 10
 }
 
@@ -226,6 +233,199 @@ async fn a_value_shown_until_a_load_is_there_is_not_given_again() {
     assert_eq!((held_by(&made).await, loads.load(Ordering::SeqCst)), (vec![20], 2));
 }
 
+/// A block's loads are made of what the block uses: as any of it has changed they all start again, and else none does. A
+/// field is a node of its own, and what the block only writes counts for nothing.
+#[lithia::test]
+async fn as_what_a_block_uses_changes_each_of_its_loads_starts_again() {
+    let (x, y): (SourceHandle<u32>, SourceHandle<u32>) = read();
+    let (z, attempts): (SourceHandle<u32>, SourceHandle<u32>) = (node!(1), node!(0));
+    let [short, explicit, runs]: [Arc<AtomicU32>; 3] = Default::default();
+    let started = || (short.load(Ordering::SeqCst), explicit.load(Ordering::SeqCst));
+    let maker: DerivedHandle<Vec<SourceHandle<u32>>> = node!(|x, y, z| {
+        let _ = z.get();
+        let fields = node!(b: load(short.clone(), *x.get()), c: load(short.clone(), *y.get()), { key: 0u8 });
+        let outputs = node!(
+            (b, c) {
+                attempts.set(runs.fetch_add(1, Ordering::SeqCst) + 1);
+                let id: u32 = *x.get();
+                emit { b: load(explicit.clone(), id) };
+                emit { c: load(explicit.clone(), *y.get()) };
+                load(explicit.clone(), 5)
+            },
+            { key: 0u8 }
+        );
+        vec![fields.b.clone(), fields.c.clone(), outputs.b.clone(), outputs.c.clone(), outputs.node.handle().clone()]
+    });
+    lithia::flush().await;
+    let made: Vec<SourceHandle<u32>> = made_by(&maker);
+    assert_eq!((held_by(&made).await, started()), (vec![10, 10, 10, 10, 50], (2, 3)));
+    z.set(2);
+    lithia::flush().await;
+    assert_eq!((held_by(&made).await, started()), (vec![10, 10, 10, 10, 50], (2, 3)), "neither uses `z`");
+    for node in &made {
+        node.set(99);
+    }
+    x.set(2);
+    lithia::flush().await;
+    assert_eq!((held_by(&made).await, started()), (vec![20, 99, 20, 10, 50], (3, 6)), "both use `x`");
+    assert_eq!((ids(&made_by(&maker)), *attempts.get()), (ids(&made), 3));
+}
+
+/// `update` and `modify` hand a block the node's value, so its loads may be made of it: a read. What a `macro_rules!`
+/// names isn't seen.
+#[lithia::test]
+async fn what_a_block_updates_it_reads_and_what_a_macro_names_it_does_not() {
+    let x: SourceHandle<u32> = node!(1);
+    let (n, loads): (SourceHandle<u32>, Arc<AtomicU32>) = (x.clone(), Arc::new(AtomicU32::new(0)));
+    let maker: DerivedHandle<Vec<SourceHandle<u32>>> = node!(|x| {
+        let given: u32 = *x.get();
+        macro_rules! named_by_a_macro {
+            () => {
+                given
+            };
+        }
+        vec![
+            node!({ let mut seen: u32 = 0; n.update(|n: &u32| { seen = *n; *n });
+                emit { node: load(loads.clone(), seen) } }, { key: 0u8 }),
+            node!({ let mut seen: u32 = 0; n.node.update(|n: &u32| { seen = *n; *n });
+                emit { node: load(loads.clone(), seen) } }, { key: 0u8 }),
+            node!({ let mut seen: u32 = 0; n.modify(|n: &mut u32| seen = *n);
+                emit { node: load(loads.clone(), seen) } }, { key: 0u8 }),
+            node!({ let mut seen: u32 = 0; n.node.modify(|n: &mut u32| seen = *n);
+                emit { node: load(loads.clone(), seen) } }, { key: 0u8 }),
+            node!({ emit { node: load(loads.clone(), named_by_a_macro!()) } }, { key: 0u8 }),
+        ]
+    });
+    lithia::flush().await;
+    assert_eq!(held_by(&made_by(&maker)).await, [10; 5]);
+    x.set(2);
+    lithia::flush().await;
+    assert_eq!(held_by(&made_by(&maker)).await, [20, 20, 20, 20, 10]);
+}
+
+/// In a loop the last emit is what the output was given, and an output whose branch isn't taken is given nothing: a write
+/// from outside stays.
+#[lithia::test]
+async fn an_output_is_given_the_last_of_a_loop_and_nothing_where_its_branch_is_not_taken() {
+    let (x, y): (SourceHandle<u32>, SourceHandle<u32>) = read();
+    let loads: Arc<AtomicU32> = Arc::new(AtomicU32::new(0));
+    let maker: DerivedHandle<Vec<SourceHandle<u32>>> = node!(|x, y| {
+        let store = node!(
+            (last, first_only) {
+                for id in 0..=*x.get() {
+                    emit { last: load(loads.clone(), id) };
+                }
+                if *y.get() == 1 {
+                    emit { first_only: load(loads.clone(), 7) };
+                }
+            },
+            { key: 0u8 }
+        );
+        vec![store.last.clone(), store.first_only.clone()]
+    });
+    lithia::flush().await;
+    let made: Vec<SourceHandle<u32>> = made_by(&maker);
+    assert_eq!(held_by(&made).await, [10, 70]);
+    for node in &made {
+        node.set(99);
+    }
+    y.set(2);
+    lithia::flush().await;
+    assert_eq!(held_by(&made).await, [10, 99]);
+    x.set(2);
+    lithia::flush().await;
+    assert_eq!(held_by(&made).await, [20, 99]);
+}
+
+/// Loads under way go on as the maker runs again for what the block doesn't use, one that the code of another gave the node
+/// too, and what their code emits elsewhere lands.
+#[lithia::test]
+async fn loads_under_way_go_on_while_nothing_the_block_uses_changes() {
+    let y: SourceHandle<u32> = node!(1);
+    let gate: Arc<tokio::sync::Semaphore> = Arc::new(tokio::sync::Semaphore::new(0));
+    let loads: Arc<AtomicU32> = Arc::new(AtomicU32::new(0));
+    let maker: DerivedHandle<Vec<SourceHandle<u32>>> = node!(|y| {
+        let _ = y.get();
+        let store = node!(
+            (c, d: u32, e: u32) {
+                let (gate, loads): (Arc<tokio::sync::Semaphore>, Arc<AtomicU32>) = (gate.clone(), loads.clone());
+                emit {
+                    c: async move {
+                        emit { node: gated(gate.clone(), loads.clone(), 3) };
+                        let loaded: u32 = gated(gate, loads, 1).await;
+                        emit { d: loaded + 1 };
+                        emit { e: async move { loaded + 2 } };
+                        loaded
+                    }
+                };
+                5
+            },
+            { key: 0u8 }
+        );
+        vec![store.c.clone(), store.d.clone(), store.e.clone(), store.node.handle().clone()]
+    });
+    lithia::flush().await;
+    let made: Vec<SourceHandle<u32>> = made_by(&maker);
+    lithia_test::until(|| loads.load(Ordering::SeqCst) == 2).await;
+    y.set(2);
+    lithia::flush().await;
+    gate.add_permits(4);
+    assert_eq!((held_by(&made).await, loads.load(Ordering::SeqCst)), (vec![10, 11, 12, 30], 2));
+}
+
+/// A load ended by a block that gave the node nothing isn't one that goes on: given again, it starts again.
+#[lithia::test]
+async fn a_load_that_has_ended_starts_again_as_it_is_given_again() {
+    let x: SourceHandle<u32> = node!(1);
+    let gate: Arc<tokio::sync::Semaphore> = Arc::new(tokio::sync::Semaphore::new(0));
+    let maker: DerivedHandle<Vec<SourceHandle<u32>>> = node!(|x| {
+        let loaded = node!(
+            {
+                if *x.get() != 2 {
+                    emit { node: gated(gate.clone(), Arc::default(), 7) };
+                }
+            },
+            { key: 0u8, init: 1 }
+        );
+        vec![loaded]
+    });
+    lithia::flush().await;
+    let made: Vec<SourceHandle<u32>> = made_by(&maker);
+    let shows = || (*made[0].node.state().get(), *made[0].get());
+    for (value, state) in [(2, lithia::State::Ready), (3, lithia::State::Pending)] {
+        x.set(value);
+        lithia_test::until(|| shows() == (state, 1)).await;
+    }
+    gate.add_permits(1);
+    lithia_test::until(|| shows() == (lithia::State::Ready, 70)).await;
+}
+
+/// A load that a caller handed to the node goes on as its maker, whose block gives the node nothing, runs again.
+#[lithia::test]
+async fn a_load_from_outside_goes_on_as_the_block_gives_its_node_nothing() {
+    let (x, y): (SourceHandle<u32>, SourceHandle<u32>) = read();
+    let maker: DerivedHandle<Vec<SourceHandle<u32>>> = node!(|x| {
+        let store = node!(
+            (b) {
+                emit { b: load(Arc::default(), *x.get()) };
+                if *x.get() == 0 {
+                    emit { node: 5 };
+                }
+            },
+            { key: 0u8, init: 1 }
+        );
+        vec![store.b.clone(), store.node.handle().clone()]
+    });
+    lithia::flush().await;
+    let made: Vec<SourceHandle<u32>> = made_by(&maker);
+    let gate: Arc<tokio::sync::Semaphore> = Arc::new(tokio::sync::Semaphore::new(0));
+    made[1].load(gated(gate.clone(), Arc::default(), *y.get()));
+    x.set(2);
+    lithia_test::until(|| *made[0].get() == 20).await;
+    gate.add_permits(1);
+    assert_eq!(held_by(&made).await, [20, 10]);
+}
+
 /// Rows that load by their id load once each, however often their list changes.
 #[lithia::test]
 async fn the_rows_of_a_keyed_list_load_once_each() {
@@ -323,6 +523,46 @@ async fn a_keyed_node_of_fields_is_found_again_whatever_its_fields_are() {
     let again: Ref<Made> = maker.get();
     assert_eq!(ids(&again.0), ids(sources));
     assert_eq!(again.1.as_ref().expect("made").id(), area.id());
+}
+
+/// Whether comparing two `Fragile` panics.
+static FRAGILE_PANICS: AtomicBool = AtomicBool::new(false);
+
+/// A number that cannot always be compared.
+#[derive(Clone, Default)]
+struct Fragile(u32);
+
+impl PartialEq for Fragile {
+    fn eq(&self, other: &Fragile) -> bool {
+        assert!(!FRAGILE_PANICS.load(Ordering::SeqCst), "compared");
+        self.0 == other.0
+    }
+}
+
+/// A comparator that panics as its maker gives a value again leaves what was given last to compare the next with.
+#[lithia::test]
+async fn a_comparator_that_panics_loses_nothing_the_maker_gave() {
+    let y: SourceHandle<u32> = node!(1);
+    let maker: DerivedHandle<Option<SourceHandle<Fragile>>> = node!(
+        |y| {
+            let _ = y.get();
+            Some(node!(Fragile(1), { key: 1u32 }))
+        },
+        { no_equals },
+    );
+    lithia::flush().await;
+    let made: SourceHandle<Fragile> = (*maker.get()).clone().expect("made");
+    made.set(Fragile(50));
+    lithia::flush().await;
+    FRAGILE_PANICS.store(true, Ordering::SeqCst);
+    y.set(2);
+    lithia::flush().await;
+    assert!(maker.node.state().get() == State::Failed, "its run compared the two");
+    FRAGILE_PANICS.store(false, Ordering::SeqCst);
+    y.set(3);
+    lithia::flush().await;
+    let again: SourceHandle<Fragile> = (*maker.get()).clone().expect("made");
+    assert_eq!((again.get().0, again.id() == made.id()), (50, true));
 }
 
 /// A field with a key of its own, in a node of fields without one, stays as long as its key does.

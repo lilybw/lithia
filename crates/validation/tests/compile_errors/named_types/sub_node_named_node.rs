@@ -13,7 +13,7 @@ fn make() -> Pos {
 }
 
 fn till(n: &SourceHandle<u32>) -> Till {
-    let till: Till = node!(|n|: u64 (pub coins: u32, node: bool) { emit { coins: *n.get(), node: true }; 0 });
+    let till: Till = node!(|n| -> u64 (pub coins: u32, node: bool) { emit { coins: *n.get(), node: true }; 0 });
     till
 }
 
@@ -23,7 +23,7 @@ fn rect() -> Rect {
 }
 
 fn split() -> Split {
-    let split: Split = node!(pub w: u32 = 2, pub halves: |w|: u32 (pub low: u32, pub node: u32) {
+    let split: Split = node!(pub w: u32 = 2, pub halves: |w| -> u32 (pub low: u32, pub node: u32) {
         emit { low: *w.get() / 2, node: *w.get() / 2 };
         0
     });

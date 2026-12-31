@@ -15,7 +15,7 @@ lithia::types!();
 
 fn bytes(n: &lithia::SourceHandle<u32>) -> Bytes {
     let n: lithia::SourceHandle<u32> = n.clone();
-    let bytes: Bytes = node!(|n|: Vec<u8> (pub len: u32) { emit { len: *n.get() }; vec![0; *n.get() as usize] });
+    let bytes: Bytes = node!(|n| -> Vec<u8> (pub len: u32) { emit { len: *n.get() }; vec![0; *n.get() as usize] });
     bytes
 }
 

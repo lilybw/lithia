@@ -7,7 +7,7 @@ use crate::captures::CaptureAnalyzer;
 use derived::{expand_derived, param_ident};
 use emitted_pieces::site;
 use fields::expand_fields;
-use hosted::{EmitScan, LowerEmit, OwnValue, bind_run, emitting_block, expand_source_host};
+use hosted::{EmitScan, LowerEmit, OwnValue, bind_run, emitting_block, expand_source_host, refuse_untyped};
 use keyed::KeyArg;
 use lithia_parsing::diagnostics;
 use lithia_parsing::hosted::{DepPath, HostForm, OutputSpec};
@@ -80,6 +80,7 @@ pub(crate) fn expand(input: NodeInput, name: NameOf, ecosystem: EcosystemAttribu
     };
     let target: &SubGraphTarget = &target;
     let outputs: Option<&[OutputSpec]> = input.hosted.as_ref().and_then(HostForm::outputs);
+    let emits: Option<EmitScan> = outputs.is_some().then(|| emits_of(&form));
     let site: TokenStream = site(&input.tokens, target.naming(), outputs.unwrap_or_default());
     let chains: OptionChains = OptionChains::of(&resolved);
     let key: Option<&KeyArg> = resolved.key.as_ref();
@@ -103,7 +104,22 @@ pub(crate) fn expand(input: NodeInput, name: NameOf, ecosystem: EcosystemAttribu
             expand_derived(closure, &site, &init, &chains, key, paths, plain, own_type, outputs, holds, target)?
         }
     };
+    // Last, as an emit to a name that is no output says more of an output that nothing emits.
+    if let Some((outputs, emits)) = outputs.zip(emits) {
+        refuse_untyped(outputs, &emits)?;
+    }
     Ok(hygienic(expansion))
+}
+
+/// The emits of the body a form with outputs has.
+fn emits_of(form: &Form<'_>) -> EmitScan {
+    match form {
+        Form::SourceHost(_, block) => EmitScan::of_block(block),
+        Form::AsyncSource(block) => EmitScan::of_block(&block.block),
+        Form::Derived(closure) => EmitScan::of(&closure.body),
+        Form::Source(value) => EmitScan::of(value),
+        Form::Fields(_) => EmitScan::default(),
+    }
 }
 
 /// The async block a source node's value or block that awaits stands for; an error for a value that leaves the function
@@ -116,7 +132,7 @@ fn awaiting_block(form: &Form<'_>) -> syn::Result<Option<syn::ExprAsync>> {
             }
             match ungroup_all(value) {
                 Expr::Block(body) if body.label.is_none() && body.attrs.is_empty() => body.block.clone(),
-                _ => syn::parse_quote!({ #value }),
+                _ => block_ending_in(value),
             }
         }
         Form::SourceHost(_, block) => (*block).clone(),
@@ -125,6 +141,11 @@ fn awaiting_block(form: &Form<'_>) -> syn::Result<Option<syn::ExprAsync>> {
     // What a macro call holds is the macro's, so its name or an `.await` in it makes no block async (spec §4.6).
     let Some(at) = await_in_own_code(&block) else { return Ok(None) };
     Ok(Some(syn::parse_quote_spanned!(at=> async #block)))
+}
+
+/// A block of one expression, put in as it is: as tokens, a statement would end at the braces of `match n { … } + 2`.
+fn block_ending_in(value: &Expr) -> syn::Block {
+    syn::Block { brace_token: syn::token::Brace::default(), stmts: vec![syn::Stmt::Expr(value.clone(), None)] }
 }
 
 /// Gives the expansion's own names mixed-site hygiene where they stand: the user's code, which
@@ -198,12 +219,12 @@ fn lower_emits_expr(body: &mut Expr, targets: &EmitTargets<'_>) -> syn::Result<L
     match body {
         Expr::Block(block) if block.attrs.is_empty() && block.label.is_none() => bind_run(&mut block.block.stmts),
         body => {
-            let mut block: syn::Block = syn::parse_quote!({ #body });
+            let mut block: syn::Block = block_ending_in(body);
             bind_run(&mut block.stmts);
             *body = Expr::Block(syn::ExprBlock { attrs: Vec::new(), label: None, block });
         }
     }
-    Ok(LoweredEmits { any: true, node: scan.node, awaits })
+    Ok(LoweredEmits { any: true, node: scan.node(), awaits })
 }
 
 /// Records the identifiers a nested `node!` captures from the enclosing body (spec §4.2).

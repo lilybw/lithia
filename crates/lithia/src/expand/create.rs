@@ -117,6 +117,7 @@ where
     );
     let parents: smallvec::SmallVec<[&NodeRef; 4]> = sorted_parents(deps);
     let edges: Edges = edges_of(deps, options.reads.as_deref());
+    let mut starts_with_init: bool = false;
     let (key, captures): (Option<KeyValue>, Option<CapturedInputs>) = match options.keyed.into_given() {
         None => (None, None),
         Some(KeyGiven(mut keyed)) => {
@@ -125,6 +126,7 @@ where
                 reuse::<Body>(&node, site, keyed, value, code, options.equals, &outputs);
                 return node;
             }
+            starts_with_init = keyed.starts_with_init;
             let (key, captures): (KeyValue, CapturedInputs) = GivenKey::key(keyed, site);
             (Some(key), Some(captures))
         }
@@ -185,7 +187,7 @@ where
     }
     .behind_a_handle();
     if !<Inputs as OptionalPart<InputEdges>>::is_present() {
-        note_first_given(&node, pending);
+        note_first_given(&node, pending, starts_with_init);
     }
     let erased: NodeRef = node.clone();
     // A child of disposed parents is linked like any other, and runs once as written (spec §10.5).
@@ -216,12 +218,12 @@ where
 
 /// Notes what the maker of a keyed source node gives it as it is made, which its next run's values are compared with
 /// (spec §10.1, Keyed nodes).
-fn note_first_given<K: NodeValue>(node: &TypedNodeRef<K>, pending: bool) {
+fn note_first_given<K: NodeValue>(node: &TypedNodeRef<K>, pending: bool, starts_with_init: bool) {
     let Some(keyed) = node.keyed() else { return };
     let own: LastGiven = match node.value().load() {
         _ if pending => LastGiven::Load,
-        Some(value) => LastGiven::Value(Box::new(value)),
-        None => LastGiven::Nothing,
+        Some(value) if !starts_with_init => LastGiven::Value(Arc::new(value)),
+        _ => LastGiven::Nothing,
     };
     let mut last_given: MutexGuard<'_, LastGivenValues> = keyed.last_given.lock();
     last_given.note(None, own);

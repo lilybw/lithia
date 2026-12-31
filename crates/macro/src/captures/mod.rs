@@ -56,8 +56,9 @@ pub(crate) struct CaptureAnalyzer {
     uses: HashMap<String, Uses>,
     /// Depth of macros the analysis cannot see into; every use inside one may write.
     opaque: u32,
-    /// Depth of async blocks, each a body of its own that runs once it is polled.
-    async_blocks: u32,
+    /// Depth of what the code evaluating the expression leaves alone: async blocks, each run once it is polled, and
+    /// handles it only writes.
+    unevaluated: u32,
 }
 
 /// The uses of one captured name.
@@ -69,7 +70,7 @@ struct Uses {
     written: bool,
     /// Field paths used, each with whether a use of it may write.
     paths: Vec<(FieldPath, bool)>,
-    /// Used outside every async block, so by the code that evaluates the expression.
+    /// Used by the code that evaluates the expression, other than to write it.
     evaluated: bool,
 }
 
@@ -86,6 +87,9 @@ pub(crate) enum CaptureClass {
 
 /// Methods that only read a handle.
 const READ_METHODS: &[&str] = &["get", "try_get", "changes", "accessor"];
+
+/// Methods that only write a handle; `update` and `modify` hand its value on, which is a read.
+const WRITE_METHODS: &[&str] = &["set", "try_set"];
 
 /// Methods of a handle's `node` that only read the handle: `x.node.state()` reads `x`; `handle()` lends what may
 /// write (spec §3.3).
@@ -161,11 +165,9 @@ impl CaptureAnalyzer {
         let Some(uses) = self.uses.get(name) else {
             return CaptureClass::ReadOnly;
         };
-        if uses.paths.is_empty() {
-            return if uses.written { CaptureClass::Write } else { CaptureClass::ReadOnly };
-        }
-        if uses.direct {
-            return CaptureClass::Write;
+        if uses.direct || uses.paths.is_empty() {
+            let written: bool = uses.written || uses.paths.iter().any(|(_, written): &(FieldPath, bool)| *written);
+            return if written { CaptureClass::Write } else { CaptureClass::ReadOnly };
         }
         CaptureClass::Paths {
             all: uses.paths.iter().map(|(fields, _): &(FieldPath, bool)| fields.clone()).collect(),
@@ -178,7 +180,7 @@ impl CaptureAnalyzer {
         }
     }
 
-    /// The captured names, `self` included, that the code evaluating the expression uses itself.
+    /// The captured names, `self` included, whose value the code evaluating the expression may use.
     pub(crate) fn evaluated(&self) -> HashSet<String> {
         let used_there = self.uses.iter().filter(|(_, uses): &(&String, &Uses)| uses.evaluated);
         used_there.map(|(name, _): (&String, &Uses)| name.clone()).collect()
@@ -194,7 +196,7 @@ impl CaptureAnalyzer {
             self.found.push(ident.clone());
         }
         let uses: &mut Uses = self.uses.entry(name).or_default();
-        uses.evaluated |= self.async_blocks == 0;
+        uses.evaluated |= self.unevaluated == 0;
         Some(uses)
     }
 
@@ -259,24 +261,21 @@ impl CaptureAnalyzer {
                 let method: String = call.method.to_string();
                 // A method of a handle's `node` is a use of the handle: `x.node.get()` reads `x`, `x.node.set(v)`
                 // may write it, as `x.get()` and `x.set(v)` do.
-                if let Expr::Field(field) = ungroup_all(&call.receiver)
-                    && matches!(&field.member, syn::Member::Named(member) if member == "node")
-                {
-                    if call.args.is_empty() && NODE_READS.contains(&method.as_str()) {
-                        self.read_expr(&field.base);
-                    } else {
-                        self.expr(&field.base);
+                let (handle, read_methods): (&Expr, &[&str]) = match ungroup_all(&call.receiver) {
+                    Expr::Field(field) if matches!(&field.member, syn::Member::Named(member) if member == "node") => {
+                        (&field.base, NODE_READS)
                     }
-                    for arg in &call.args {
-                        self.expr(arg);
-                    }
-                    return;
-                }
-                let reads: bool = call.args.is_empty() && READ_METHODS.contains(&method.as_str());
-                if reads {
-                    self.read_expr(&call.receiver);
+                    _ => (&call.receiver, READ_METHODS),
+                };
+                if call.args.is_empty() && read_methods.contains(&method.as_str()) {
+                    self.read_expr(handle);
                 } else {
-                    self.expr(&call.receiver);
+                    let only_writes: bool = WRITE_METHODS.contains(&method.as_str())
+                        && (CaptureAnalyzer::bare_name(handle).is_some()
+                            || CaptureAnalyzer::field_path(handle).is_some());
+                    self.unevaluated += u32::from(only_writes);
+                    self.expr(handle);
+                    self.unevaluated -= u32::from(only_writes);
                 }
                 for arg in &call.args {
                     self.expr(arg);
@@ -296,9 +295,9 @@ impl CaptureAnalyzer {
             }
             Expr::Block(block) => self.block(&block.block),
             Expr::Async(block) => {
-                self.async_blocks += 1;
+                self.unevaluated += 1;
                 self.block(&block.block);
-                self.async_blocks -= 1;
+                self.unevaluated -= 1;
             }
             Expr::Unsafe(block) => self.block(&block.block),
             Expr::Const(block) => self.block(&block.block),
@@ -772,6 +771,16 @@ mod tests {
 
     use super::{CaptureAnalyzer, CaptureClass, FieldPath, inline_args};
 
+    #[test]
+    fn what_an_async_block_uses_and_what_is_only_written_is_not_evaluated() {
+        let mut captures: CaptureAnalyzer = CaptureAnalyzer::new();
+        let block: &str = "{ a.get(); n.set(1); s.n.node.set(f); load(async move { b.get(); a.get(); self.c.get() }) }";
+        captures.expr(&syn::parse_str(block).unwrap());
+        assert_eq!(captures.evaluated(), HashSet::from(["a".to_owned(), "f".to_owned()]));
+        captures.expr(&syn::parse_str("self.c.get()").unwrap());
+        assert_eq!(captures.evaluated(), HashSet::from(["a".to_owned(), "f".to_owned(), "self".to_owned()]));
+    }
+
     fn captured(src: &str) -> Vec<String> {
         let expr: Expr = syn::parse_str(src).expect("parses");
         let mut captures: CaptureAnalyzer = CaptureAnalyzer::new();
@@ -926,15 +935,6 @@ mod tests {
     }
 
     #[test]
-    fn an_async_block_is_a_body_of_its_own() {
-        let mut captures: CaptureAnalyzer = CaptureAnalyzer::new();
-        captures.expr(&syn::parse_str("{ a.get(); load(async move { b.get(); a.get(); self.c.get() }) }").unwrap());
-        assert_eq!(captures.evaluated(), HashSet::from(["a".to_owned()]));
-        captures.expr(&syn::parse_str("self.c.get()").unwrap());
-        assert_eq!(captures.evaluated(), HashSet::from(["a".to_owned(), "self".to_owned()]));
-    }
-
-    #[test]
     fn classifies_field_paths() {
         assert_eq!(
             classes("{ self.total.set(1); self.theme.get() }"),
@@ -948,6 +948,8 @@ mod tests {
             vec![("app".into(), CaptureClass::Paths { all: fields(&[&["user", "name"]]), written: Vec::new() })]
         );
         assert_eq!(classes("{ self.theme.get(); self.notify(1) }"), vec![("self".into(), CaptureClass::Write)]);
+        assert_eq!(classes("(host.node.get(), host.y.get())"), vec![("host".into(), CaptureClass::ReadOnly)]);
+        assert_eq!(classes("(host.node.get(), host.y.set(1))"), vec![("host".into(), CaptureClass::Write)]);
         assert_eq!(
             classes("pair.items[0].get()"),
             vec![("pair".into(), CaptureClass::Paths { all: fields(&[&["items"]]), written: fields(&[&["items"]]) })]

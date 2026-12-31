@@ -170,7 +170,7 @@ fn take_in(
 ) -> (Vec<LoadTask>, HeldWindows) {
     let mut tasks: Vec<LoadTask> = Vec::with_capacity(loads.len());
     let mut left: HeldWindows = HeldWindows::default();
-    for UnstartedLoad { value, load, written_in } in loads {
+    for UnstartedLoad { value, load, written_in, .. } in loads {
         let task: LoadTask = LoadTask {
             runtime: fast_path::runtime_key(node.identity().runtime()),
             node: Arc::downgrade(node),

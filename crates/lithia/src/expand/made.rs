@@ -12,7 +12,6 @@ use crate::api::options::{KeyOption, Options};
 use crate::expand::awaited::ValueToAwait;
 use crate::expand::capture::Captured;
 use crate::expand::create::source;
-use crate::expand::fields::{FieldValue, field_value};
 use crate::expand::options::PickDefaultComparator;
 use crate::expand::source_block::{AwaitedValue, SourceBlock};
 use crate::expand::traits::InitDefault;
@@ -216,7 +215,7 @@ impl RetrieveAsNode {
 
 /// A node given as a source node's value, which `node!` returns as it is (spec §3.1).
 #[doc(hidden)]
-pub struct ExistingNodeSource<N>(pub(super) N);
+pub struct ExistingNodeSource<N>(N);
 
 /// `node!` was given no options.
 #[doc(hidden)]
@@ -254,34 +253,9 @@ impl<K, Block> SourceStart<K, Block> {
     {
         source(site, &Captured::default(), Some(self.start), self.block, options, default_comparator, ())
     }
-
-    /// The value of a field, for the node of fields that has it as an output (spec §3.7).
-    pub fn __lithia_field_value<O>(
-        self,
-        site: &'static Site,
-        _given: O,
-        options: Options<K>,
-        default_comparator: PickDefaultComparator<K>,
-    ) -> FieldValue<K, Block>
-    where
-        K: NodeValue,
-    {
-        field_value(site, Captured::default(), self.start, self.block, options, default_comparator)
-    }
 }
 
 impl<N: Readable> ExistingNodeSource<N> {
-    /// The node given, as a field's value; a node's options are its own (spec §3.1).
-    pub fn __lithia_field_value<O: HasNoNodeOptions>(
-        self,
-        _site: &'static Site,
-        _given: O,
-        _options: Options<N::Value>,
-        _default_comparator: PickDefaultComparator<N::Value>,
-    ) -> ExistingNodeSource<N> {
-        self
-    }
-
     /// The node given, as it is; a node's options are its own (spec §3.1).
     pub fn __lithia_source<O: HasNoNodeOptions, Key>(
         self,

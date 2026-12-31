@@ -11,7 +11,7 @@ fn main() {
         emit { node: *n.get() };
         emit { node: "hi" };
     });
-    let _typed = node!(|n|: u32 {
+    let _typed = node!(|n| -> u32 {
         emit { node: "hi" };
         let _: u32 = *n.get();
     });
@@ -19,7 +19,7 @@ fn main() {
         emit { node: *n.get() };
         "hi"
     });
-    let _ends_async = node!(async |n|: u32 {
+    let _ends_async = node!(async |n| -> u32 {
         emit { node: *n.get() };
         Some(3u32)
     });

@@ -86,7 +86,7 @@ impl Clone for PartReader {
         let clone: PartReader = PartReader::new(&self.handle, self.handle.part);
         if captured && !self.counted.load(std::sync::atomic::Ordering::Relaxed) {
             // The capture may be the first to reach the node, which then runs what it declined (spec §7.2).
-            settle_later(self.handle.node.clone(), false);
+            settle_later(self.handle.node.clone());
         }
         clone
     }

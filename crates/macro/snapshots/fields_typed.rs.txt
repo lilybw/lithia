@@ -10,24 +10,23 @@
     } else {
         ""
     } , "NodeL1C1" , :: core :: concat ! (:: core :: module_path ! () , "" , "@L1C1" ) , & __LITHIA_HELD , ) ;
-    let __lithia_fields = :: lithia :: __private :: FieldOutputs :: none () ;
-    let (__lithia_field_0 , __lithia_fields ) = :: lithia :: node ! (2 , {
-        __lithia_name : ("NodeL1C1W" , "@L1C1.w" ) , __lithia_holds : :: core :: marker :: PhantomData :: < u64 > , __lithia_field : ()
-    } ) . __lithia_add_to (__lithia_fields ) ;
-    let (__lithia_field_1 , __lithia_fields ) = :: lithia :: node ! (3u64 , {
-        __lithia_name : ("NodeL1C1H" , "@L1C1.h" ) , __lithia_field : ()
-    } ) . __lithia_add_to (__lithia_fields ) ;
-    let __lithia_host = :: lithia :: __private :: source_of_fields (& __LITHIA_SITE , __lithia_fields , :: lithia :: __private :: Options :: new (:: lithia :: __private :: Policies :: new () ) , | __lithia_p : :: lithia :: __private :: DefaultComparator < _ > | {
-        # [allow (unused_imports ) ] use :: lithia :: __private :: {
-            ImplicitViaEq as _ , ImplicitViaNone as _
-        } ;
-        (&& __lithia_p ) . __lithia_implicit ()
+    let w = :: lithia :: __private :: typed_field :: < u64 , _ > (:: lithia :: node ! (2 , {
+        __lithia_name : ("NodeL1C1W" , "@L1C1.w" ) , __lithia_holds : :: core :: marker :: PhantomData :: < u64 >
+    } ) ) ;
+    let h = :: lithia :: node ! (3u64 , {
+        __lithia_name : ("NodeL1C1H" , "@L1C1.h" )
     } ) ;
-    let w = :: lithia :: __private :: typed_field :: < u64 , _ > ((__lithia_field_0 ) . __lithia_handle (& __lithia_host ) ) ;
-    let h = (__lithia_field_1 ) . __lithia_handle (& __lithia_host ) ;
     let area = :: lithia :: node ! (| w , h | * w . get () * * h . get () , {
         __lithia_name : ("NodeL1C1Area" , "@L1C1.area" )
     } ) ;
+    let __lithia_host = {
+        :: lithia :: __private :: source (& __LITHIA_SITE , & :: lithia :: __private :: Captured :: default () , :: core :: option :: Option :: Some (() ) , () , :: lithia :: __private :: Options :: new (:: lithia :: __private :: Policies :: new () ) , | __lithia_p : :: lithia :: __private :: DefaultComparator < _ > | {
+            # [allow (unused_imports ) ] use :: lithia :: __private :: {
+                ImplicitViaEq as _ , ImplicitViaNone as _
+            } ;
+            (&& __lithia_p ) . __lithia_implicit ()
+        } , () , )
+    } ;
     # [allow (non_camel_case_types ) ] struct __lithia_Subs < __lithia_T0 , __lithia_T1 , __lithia_T2 > {
         pub w : __lithia_T0 , h : __lithia_T1 , pub (crate ) area : __lithia_T2 ,
     } impl < __lithia_T0 : :: core :: clone :: Clone , __lithia_T1 : :: core :: clone :: Clone , __lithia_T2 : :: core :: clone :: Clone > :: core :: clone :: Clone for __lithia_Subs < __lithia_T0 , __lithia_T1 , __lithia_T2 > {
@@ -41,6 +40,10 @@
             :: lithia :: Readable :: __lithia_move_dep (& self . w , read_only ) ;
             :: lithia :: Readable :: __lithia_move_dep (& self . h , read_only ) ;
             :: lithia :: Readable :: __lithia_move_dep (& self . area , read_only ) ;
+        } fn __lithia_each_node (& self , each : & mut dyn :: core :: ops :: FnMut (:: lithia :: __private :: NodeHandle ) ) {
+            :: lithia :: Readable :: __lithia_each_node (& self . w , each ) ;
+            :: lithia :: Readable :: __lithia_each_node (& self . h , each ) ;
+            :: lithia :: Readable :: __lithia_each_node (& self . area , each ) ;
         } fn __lithia_field (& self ) {
             :: lithia :: __private :: field_of (& self . w ) ;
             :: lithia :: __private :: field_of (& self . h ) ;

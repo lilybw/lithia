@@ -100,6 +100,34 @@ fn a_closure_depends_on_a_nodes_state_and_error_as_written() {
 }
 
 #[test]
+fn a_dependency_is_a_path_of_any_length_under_any_name() {
+    let input: NodeInput =
+        parsed("|a as b, b as a, form.pos.x, form.pos.y as y, form.pos.node.state() as s, form.pos.x.node.error()| 1");
+    let paths: Vec<String> =
+        input.paths.iter().map(|path: &DepPath| format!("{} {}", path.key(), path.binding())).collect();
+    assert_eq!(
+        paths,
+        ["a b", "b a", "form.pos.x form", "form.pos.y y", "form.pos.node.state() s", "form.pos.x.node.error() form"]
+    );
+    assert_eq!(input.plain_params, Some(Vec::new()));
+    let refused: [(&str, &str); 9] = [
+        ("|a, a as b| 1", "each once"),
+        ("|a.b, a.b as c| 1", "each once"),
+        ("|a, b as a| 1", "two dependencies are named `a`"),
+        ("|a as c, b as c| 1", "two dependencies are named `c`"),
+        ("|a.b as c, c.d| 1", "two dependencies are named `c`"),
+        ("|a as b: u32| 1", "only a plain name takes a type"),
+        ("|a: u32 as b| 1", "only a plain name takes a type"),
+        ("|a.b.node| 1", "a handle's `node` is the node itself"),
+        ("|a.node.state().b| 1", "each once"),
+    ];
+    for (input, expected) in refused {
+        let error: String = syn::parse_str::<NodeInput>(input).err().expect(input).to_string();
+        assert!(error.contains(expected), "`{input}`: {error}");
+    }
+}
+
+#[test]
 fn a_closure_binds_its_parameters_once_more_in_order() {
     let input: NodeInput = parsed("|count: u32, b.c as color, b.d| *count.get()");
     let Form::Derived(closure) = input.form().expect("a derived node") else { panic!("not a derived node") };
@@ -137,11 +165,76 @@ fn a_fields_options_join_the_input_of_its_own_node() {
     assert_eq!(forms("y: |x| { 1 } { no_equals }"), ["| x | { 1 } , { no_equals }"]);
     assert_eq!(forms("y: |x| limit { no_equals }"), ["| x | limit , { no_equals }"]);
     assert_eq!(forms("y: |x| low { emit { low: 1 } } { key: 1 }"), ["| x | low { emit { low : 1 } } , { key : 1 }"]);
-    assert_eq!(forms("y: |x|: u32 { 1 } { key: 1 }"), ["| x |: u32 { 1 } , { key : 1 }"]);
+    assert_eq!(forms("y: |x| -> u32 { 1 } { key: 1 }"), ["| x | -> u32 { 1 } , { key : 1 }"]);
     assert_eq!(forms("y: (a, b) { } { key: 1 }"), ["(a , b) { } , { key : 1 }"]);
     assert_eq!(forms("y: unsafe { f() } { key: 1 }"), ["unsafe { f () } , { key : 1 }"]);
     assert_eq!(forms("y: if a { 1 } else { 2 } { key: 1 }"), ["if a { 1 } else { 2 } , { key : 1 }"]);
     assert_eq!(forms("y: (Point { x: 1 }), z: f(Point { x: 1 })"), ["(Point { x : 1 })", "f (Point { x : 1 })"]);
+}
+
+/// What isn't a list of outputs is a value, and so is a name before braces that hold options.
+#[test]
+fn a_field_in_parentheses_is_a_value_unless_it_lists_outputs() {
+    let values: &[(&str, &str)] = &[
+        ("(Point { x: 1 }) { no_equals }", "(Point { x : 1 }) , { no_equals }"),
+        ("(n + 1) { no_equals }", "(n + 1) , { no_equals }"),
+        ("(1u32..4) { key: 1 }", "(1u32 .. 4) , { key : 1 }"),
+        ("(shapes::LIMIT) { no_equals }", "(shapes :: LIMIT) , { no_equals }"),
+        ("(n) { no_equals }", "(n) , { no_equals }"),
+        ("(a, b) { no_equals }", "(a , b) , { no_equals }"),
+        ("() { no_equals }", "() , { no_equals }"),
+        ("|a| (*a.get()) { no_equals }", "| a | (* a . get ()) , { no_equals }"),
+        ("|a| (n) { no_equals }", "| a | (n) , { no_equals }"),
+    ];
+    let hosts: &[&str] = &[
+        "(n) { emit { n : 1 } }",
+        "(a , b) { }",
+        "(n : u8) { }",
+        "(pub n) { }",
+        "(n { no_equals }) { f () }",
+        "(n) async { }",
+        "| a | (n) { emit { n : 1 } }",
+    ];
+    let kept = |src: &str| -> String { fields_of(&format!("x: {src}")).remove(0).3 };
+    for (src, expected) in values {
+        assert_eq!(kept(src), *expected, "`{src}`");
+    }
+    for src in hosts {
+        assert_eq!(kept(src), *src, "`{src}`");
+    }
+}
+
+#[test]
+fn one_output_takes_its_options_without_parentheses() {
+    // One group in braces is the body, or a field's options where it holds nothing else; before a body, the output's.
+    for (alone, listed) in [
+        ("|x| out { init: 0 } { emit { out: 1 } }", "|x| (out { init: 0 }) { emit { out: 1 } }"),
+        ("|x| out: u32 { init: 0 } { emit { out: 1 } }", "|x| (out: u32 { init: 0 }) { emit { out: 1 } }"),
+        ("|x| pub out { no_equals } { *x.get() }", "|x| (pub out { no_equals }) { *x.get() }"),
+        ("|x| -> u8 out { no_equals } { 1 }, { key: 1 }", "|x| -> u8 (out { no_equals }) { 1 }, { key: 1 }"),
+        ("|x| out: u32 { emit { out: 1 } }", "|x| (out: u32) { emit { out: 1 } }"),
+        ("|x| out {}", "|x| (out) {}"),
+    ] {
+        assert_eq!(outputs_of(alone), outputs_of(listed), "`{alone}`");
+        assert_eq!(parsed(alone).options.len(), parsed(listed).options.len(), "`{alone}`");
+    }
+    let hosted: NodeInput = parsed("|x| out { init: 0, resilience: NONE } { 1 }");
+    let Some(HostForm::Derived(outputs)) = &hosted.hosted else { panic!("a derived host-node") };
+    assert!(outputs[0].init.is_some() && outputs[0].resilience.is_some());
+    let forms: Vec<(String, String, String, String)> =
+        fields_of("a: |x| out { init: 0 } { 1 } { key: 1 }, b: |x| limit { no_equals }, c: |x| low { f() } { key: 1 }");
+    let forms: Vec<&str> = forms.iter().map(|field: &(String, String, String, String)| field.3.as_str()).collect();
+    assert_eq!(
+        forms,
+        [
+            "| x | out { init : 0 } { 1 } , { key : 1 }",
+            "| x | limit , { no_equals }",
+            "| x | low { f () } , { key : 1 }"
+        ]
+    );
+    assert!(error("|x| out { inti: 0 } { 1 }").contains("`inti` is not an output's option"));
+    assert!(error("|x| out { key: 0 } { 1 }").contains("`key` is not an output's option"));
+    assert!(error("|x| Point { x: 0 }").contains("struct literal"));
 }
 
 #[test]
@@ -149,7 +242,7 @@ fn parsing_refuses_what_no_form_can_hold() {
     let cases: &[(&str, &str)] = &[
         ("|__lithia_deps| 0", "names starting with `__lithia` are node!'s own"),
         ("|count, count| 0", lithia_parsing::diagnostics::PARAM),
-        ("|a.b.c| 0", lithia_parsing::diagnostics::PARAM),
+        ("|a.b.c, a.b.c| 0", lithia_parsing::diagnostics::PARAM),
         ("(a, a) { }", "output `a` is named twice"),
         ("(a { init: 0, init: 1 }) { }", "`init` is not an output's option here"),
         ("x: 0, x: 1", "field `x` is named twice"),
@@ -193,8 +286,8 @@ fn a_field_or_an_output_named_node_is_refused_in_every_form_that_declares_one() 
         ("|n| node { }", &output),
         ("|n| r#node { }", &output),
         ("|n| pub node: u32 { }", &output),
-        ("|n|: u8 node { 0 }", &output),
-        ("|n|: u8 (node: u32 { init: 0 }) { 0 }", &output),
+        ("|n| -> u8 node { 0 }", &output),
+        ("|n| -> u8 (node: u32 { init: 0 }) { 0 }", &output),
         ("(low, node) { }", &output),
         ("(node) async { }", &output),
     ];
@@ -369,8 +462,8 @@ fn visibilities_and_types_are_refused_where_none_is_taken() {
         ("|n, pub(crate) m| *n.get()", lithia_parsing::diagnostics::NO_VISIBILITY),
         ("0, { pub equals: f }", lithia_parsing::diagnostics::NO_VISIBILITY),
         ("(low { pub init: 0 }) { }", lithia_parsing::diagnostics::NO_VISIBILITY),
-        ("|b.c: u32| 0", "a dependency on an output takes no type"),
-        ("|b.c as d: u32| 0", "a dependency on an output takes no type"),
+        ("|b.c: u32| 0", lithia_parsing::diagnostics::TYPED_PATH),
+        ("|b.c as d: u32| 0", lithia_parsing::diagnostics::TYPED_PATH),
         ("|n| (x: 2) { }", "expected the output's type after `:`"),
         ("(w: 2, h: 3) { }", "a node of fields has no body of its own"),
         ("(w: u32 = 2) { }", "a node of fields has no body of its own"),
@@ -392,15 +485,20 @@ fn host_of(src: &str) -> (String, Vec<String>) {
 #[test]
 fn the_nodes_own_type_follows_its_parameters() {
     let cases: &[(&str, &str, &[&str])] = &[
-        ("|a|: u32 (x, y) { emit { x: 1, y: 2 }; 3 }", "u32", &["x", "y"]),
-        ("|a|: (u32, u32) (x) { (1, 2) }", "(u32 , u32)", &["x"]),
-        ("|a|: Vec<u8> (pub x: u64 { init: 0 }) { vec![] }", "Vec < u8 >", &["x"]),
-        ("|a|: fn() -> u32 (x) { f }", "fn () -> u32", &["x"]),
-        ("async |a|: u32 (x) { 3 }", "u32", &["x"]),
-        ("async move |a|: &'static str (x) { \"hi\" }", "& 'static str", &["x"]),
-        ("|a|: u32 x { 3 }", "u32", &["x"]),
-        ("|a|: u32 pub x: u64 { 3 }", "u32", &["x"]),
-        ("|a|: u32 { 3 }", "u32", &[]),
+        ("|a| -> u32 (x, y) { emit { x: 1, y: 2 }; 3 }", "u32", &["x", "y"]),
+        ("|a| -> (u32, u32) (x) { (1, 2) }", "(u32 , u32)", &["x"]),
+        ("|a| -> Vec<u8> (pub x: u64 { init: 0 }) { vec![] }", "Vec < u8 >", &["x"]),
+        ("|a| -> fn() -> u32 (x) { f }", "fn () -> u32", &["x"]),
+        ("async |a| -> u32 (x) { 3 }", "u32", &["x"]),
+        ("async move |a| -> &'static str (x) { \"hi\" }", "& 'static str", &["x"]),
+        ("|a| -> u32 x { 3 }", "u32", &["x"]),
+        ("|a| -> u32 pub x: u64 { 3 }", "u32", &["x"]),
+        ("|a| -> std::time::Duration (x) { d }", "std :: time :: Duration", &["x"]),
+        ("|a| -> std::time::Duration x { d }", "std :: time :: Duration", &["x"]),
+        ("|a| -> (u32, u32) x { (1, 2) }", "(u32 , u32)", &["x"]),
+        ("|a| -> Vec<u8> x { vec![] }", "Vec < u8 >", &["x"]),
+        ("|a| -> &dyn Fn (u32) { f }", "& dyn Fn (u32)", &[]),
+        ("|a| -> u32 { 3 }", "u32", &[]),
         ("|a| (x) { 3 }", "", &["x"]),
         ("|a| ::core::convert::identity(1)", "", &[]),
     ];
@@ -409,22 +507,27 @@ fn the_nodes_own_type_follows_its_parameters() {
             ((*ty).to_owned(), outputs.iter().map(|o: &&str| (*o).to_owned()).collect());
         assert_eq!(host_of(src), expected, "{src}");
     }
-    assert_eq!(form("|a|: u32 { 3 }"), "derived");
-    assert_eq!(form("|a|: u32 (x) { 3 }, { disposed: MASK }"), "derived");
+    assert_eq!(form("|a| -> u32 { 3 }"), "derived");
+    assert_eq!(form("|a| -> u32 (x) { 3 }, { disposed: MASK }"), "derived");
 }
 
 #[test]
 fn the_nodes_own_type_takes_a_block_and_a_type() {
     let body: &str = "after the node's own type come its outputs and a block, or a block";
-    for src in ["|a|: u32 *a.get()", "|a|: u32 a + 1", "|a|: Vec<u8> (x)", "|a|: u32", "|a|: u32 x"] {
+    for src in [
+        "|a| -> u32 *a.get()",
+        "|a| -> u32 a + 1",
+        "|a| -> Vec<u8> (x)",
+        "|a| -> u32",
+        "|a| -> u32 x",
+        "|a| -> u32: u32 { 1 }",
+    ] {
         assert!(error(src).contains(body), "{src}: {}", error(src));
     }
-    assert!(error("|a|: Point { x: 1 }").contains("written in its block"));
-    assert!(error("|a|: u32 x { y: 1 }").contains("written in its block"));
-    assert!(error("|a|: { 1 }").contains("expected the node's own type after `:`"));
+    assert!(error("|a| -> Point { x: 1 }").contains("written in its block"));
+    assert!(error("|a| -> u32 x { y: 1 }").contains("written in its block"));
     // A type in parentheses is a type: `(x)` is `x`, followed by a block.
-    assert_eq!(host_of("|a|: (x) { 1 }"), ("(x)".to_owned(), Vec::new()));
-    assert!(error("|a| -> u32: u32 { 1 }").contains("expected"));
+    assert_eq!(host_of("|a| -> (x) { 1 }"), ("(x)".to_owned(), Vec::new()));
 }
 
 /// The role of each field of `src`, a node of fields: `S`ource, `D`erived, `A`ccessor, `G`raph or `N`amed.
@@ -447,10 +550,11 @@ fn roles(src: &str) -> String {
 fn a_named_types_fields_take_the_handle_their_form_makes() {
     let fields: &str = "a: 1, b: |a| *a.get(), c: async move |a| 1, d: async { 2 }, e: a.accessor(), \
                         f: node!(3), g: node!(|a| 4), h: node!(a.accessor()), i: node!(x: 1), \
-                        j: |a| (o) { emit { o: 1 } }, k: (o) { emit { o: 1 } }, l: lithia::node!(|a|: u8 { 5 }), \
+                        j: |a| (o) { emit { o: 1 } }, k: (o) { emit { o: 1 } }, l: lithia::node!(|a| -> u8 { 5 }), \
                         m: make(), n: (|| 6)";
     assert_eq!(roles(fields), "SDDSASDAGGGDSS");
-    let derived: lithia_parsing::layout::Layout = parsed("|n|: u64 (pub a: u32, b) { }").layout().expect("a sub-graph");
+    let derived: lithia_parsing::layout::Layout =
+        parsed("|n| -> u64 (pub a: u32, b) { }").layout().expect("a sub-graph");
     assert!(matches!(derived.host, lithia_parsing::layout::Role::Derived));
     assert_eq!(derived.host_ty.to_token_stream().to_string(), "u64");
     assert!(

@@ -173,6 +173,7 @@ pub async fn write_loop(case: &'static Case) -> Stats {
         let mut names: u64 = 0;
         for user in &stores {
             names += *user.name.get();
+            lithia::dispose(&user.id); // a loop outlives its handles
         }
         names
     })
@@ -209,7 +210,7 @@ pub async fn create_writer(case: &'static Case) -> Stats {
     });
     lithia::flush().await;
     let stats: Stats = super::creation::create(case).await;
-    drop(user);
+    lithia::dispose(&user.id);
     stats
 }
 

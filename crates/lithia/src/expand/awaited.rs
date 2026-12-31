@@ -268,6 +268,18 @@ impl<Chroma> Clone for EmitAwaits<Chroma> {
 
 impl<Chroma> Copy for EmitAwaits<Chroma> {}
 
+/// What the emits of an async block name, which the block takes by value though it is no `move` block: not `Copy`, so
+/// that taking it captures it.
+/// `let needed = NeededByEmits((run, out)); async { let (run, out) = needed.__lithia_take(); … }`
+#[doc(hidden)]
+pub struct NeededByEmits<Names>(pub Names);
+
+impl<Names> NeededByEmits<Names> {
+    pub fn __lithia_take(self) -> Names {
+        self.0
+    }
+}
+
 /// The chroma of a body with these emits, paired by halves, so any number of them nests a few types deep:
 /// `((awaits, awaits), (awaits, returned))`.
 #[doc(hidden)]
