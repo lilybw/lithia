@@ -239,14 +239,14 @@ async fn a_value_shown_until_a_load_is_there_is_not_given_again() {
 async fn as_what_a_block_uses_changes_each_of_its_loads_starts_again() {
     let (x, y): (SourceHandle<u32>, SourceHandle<u32>) = read();
     let (z, attempts): (SourceHandle<u32>, SourceHandle<u32>) = (node!(1), node!(0));
-    let [short, explicit]: [Arc<AtomicU32>; 2] = Default::default();
+    let [short, explicit, runs]: [Arc<AtomicU32>; 3] = Default::default();
     let started = || (short.load(Ordering::SeqCst), explicit.load(Ordering::SeqCst));
     let maker: DerivedHandle<Vec<SourceHandle<u32>>> = node!(|x, y, z| {
         let _ = z.get();
         let fields = node!(b: load(short.clone(), *x.get()), c: load(short.clone(), *y.get()), { key: 0u8 });
         let outputs = node!(
             (b, c) {
-                attempts.update(|attempts: &u32| attempts + 1);
+                attempts.set(runs.fetch_add(1, Ordering::SeqCst) + 1);
                 let id: u32 = *x.get();
                 emit { b: load(explicit.clone(), id) };
                 emit { c: load(explicit.clone(), *y.get()) };
@@ -269,6 +269,38 @@ async fn as_what_a_block_uses_changes_each_of_its_loads_starts_again() {
     lithia::flush().await;
     assert_eq!((held_by(&made).await, started()), (vec![20, 99, 20, 10, 50], (3, 6)), "both use `x`");
     assert_eq!((ids(&made_by(&maker)), *attempts.get()), (ids(&made), 3));
+}
+
+/// `update` and `modify` hand a block the node's value, so its loads may be made of it: a read. What a `macro_rules!`
+/// names isn't seen.
+#[lithia::test]
+async fn what_a_block_updates_it_reads_and_what_a_macro_names_it_does_not() {
+    let x: SourceHandle<u32> = node!(1);
+    let (n, loads): (SourceHandle<u32>, Arc<AtomicU32>) = (x.clone(), Arc::new(AtomicU32::new(0)));
+    let maker: DerivedHandle<Vec<SourceHandle<u32>>> = node!(|x| {
+        let given: u32 = *x.get();
+        macro_rules! named_by_a_macro {
+            () => {
+                given
+            };
+        }
+        vec![
+            node!({ let mut seen: u32 = 0; n.update(|n: &u32| { seen = *n; *n });
+                emit { node: load(loads.clone(), seen) } }, { key: 0u8 }),
+            node!({ let mut seen: u32 = 0; n.node.update(|n: &u32| { seen = *n; *n });
+                emit { node: load(loads.clone(), seen) } }, { key: 0u8 }),
+            node!({ let mut seen: u32 = 0; n.modify(|n: &mut u32| seen = *n);
+                emit { node: load(loads.clone(), seen) } }, { key: 0u8 }),
+            node!({ let mut seen: u32 = 0; n.node.modify(|n: &mut u32| seen = *n);
+                emit { node: load(loads.clone(), seen) } }, { key: 0u8 }),
+            node!({ emit { node: load(loads.clone(), named_by_a_macro!()) } }, { key: 0u8 }),
+        ]
+    });
+    lithia::flush().await;
+    assert_eq!(held_by(&made_by(&maker)).await, [10; 5]);
+    x.set(2);
+    lithia::flush().await;
+    assert_eq!(held_by(&made_by(&maker)).await, [20, 20, 20, 20, 10]);
 }
 
 /// In a loop the last emit is what the output was given, and an output whose branch isn't taken is given nothing: a write

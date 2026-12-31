@@ -13,7 +13,7 @@ commands to run them, and [`known_bugs.md`](known_bugs.md) lists what they have 
 | Compile errors of lithia without its features (spec §4.6), from a workspace of their own, where no other crate turns them on | `crates/validation/features-off` | `ci.yml` on Linux, `check.py` |
 | Edge-case tests, one module per area, and the random differential test | `crates/test/tests/edge` | `ci.yml` |
 | Loom models of the real engine, one module per area | `crates/test/tests/loom` | `ci.yml` at bound 3, `extended.yml` at bound 4 |
-| TLA+ models of scheduling and lifetimes, each against its recorded state count | `docs/tla` | `ci.yml`: the quick tier on every push, the larger models to a depth bound; every model whole on pull requests but the largest, `MCCutKeyed`, which runs in `extended.yml` |
+| TLA+ models of scheduling and lifetimes, each against its recorded state count | `docs/tla` | `ci.yml`: the quick tier on every push, the larger models to a depth bound; every model whole on pull requests but the largest, which runs in `extended.yml` |
 | Fault-injection (FI) tests, cargo-mutants | `.github/scripts/fault_injection.py`, `.github/scripts/generated_faults.py` | `extended.yml`; cargo-mutants by a manual run, in full or on given files; that each FI test still finds its code, `ci.yml` and `check.py`, that each new, changed or in a changed file compiles, `ci.yml` and `check.py full`, and that every one does, `extended.yml` |
 | FI tests of the TLA+ specs, each caught by its own model | `.github/scripts/tla_fault_injection.py` | `extended.yml`, on pull requests, nightly and weekly; that each still finds its text, `ci.yml` and `check.py` |
 | Stress runs of every test binary | `.github/scripts/stress.sh` | `extended.yml`, on Linux x86-64 and ARM and macOS |
@@ -37,18 +37,17 @@ TLC found and how to run it. Each rule its tables record is kept as an FI test i
 `.github/scripts/tla_fault_injection.py`, which applies it to a copy of `docs/tla`; `extended.yml` checks that
 each still fails its own model.
 
-- Models: 162, 83 of scheduling, one of an async source's block, 40 of outputs and the values handed over to be
-  awaited, and 38 of lifetimes, 14 of those of the counted support the engine follows and the rest of the sweeps it
-  replaced, each with its distinct states and depth in `docs/tla/models/counts.tsv` and a tier. The quick tier (152
-  rows) checks the small models whole and every larger one to a depth bound; the 104 models of the ci tier hold 20.4
-  million states in all; `extended.yml` runs the largest, `MCCutKeyed`.
+- Models: 160, 83 of scheduling, one of an async source's block, 40 of outputs and the values handed over to be
+  awaited, and 36 of lifetimes, 23 of them (`MCLast*`) of one more emission, which the engine does not have yet, each
+  with its distinct states and depth in `docs/tla/models/counts.tsv` and a tier. The quick tier (157 rows) checks the
+  small models whole and every larger one to a depth bound; the 101 models of the ci tier hold 22.0 million states in
+  all; `extended.yml` runs the largest, `MCCutKeyed`.
 - Termination and merged steps: each model checks termination without fairness, and `Scheduling.tla` takes three
   bookkeeping steps inside the step before them; both are described in `docs/tla/README.md` (Termination without
   fairness, Merged steps).
-- FI tests: 253 rules (S1–S107 but S9, S56 and S90, L1–L38 but L24 and L25, A1–A7, E1–E113 but E76, E77, E85, E89, E90,
-  E92 and E93), each failing its own model by a named property but S77, S81, S102, L27 and L33, kept as rows no model
-  catches, with the reason in `tla_fault_injection.py`; 136 of the 162 models have at least one. The quick tier caught 70 of the first 78, as
-  `docs/tla/README.md` records; `tla_fault_injection.py --tier quick` counts it anew.
+- FI tests: 245 rules, each failing its own model by a named property but S77, S81 and S102, kept as rows no model
+  catches, with the reason in `tla_fault_injection.py`; 131 of the 160 models have at least one.
+  `tla_fault_injection.py --tier quick` counts those the quick tier catches.
 - Not modelled: no model has a node's parents fail it while a cut rerun of it is seeded, so that what the rerun
   was to leave alone is then left to no run (`Decide` and `T_Start` empty it in `Scheduling.tla`) is checked
   by no model and no rule, only by the edge test of spec §7.4 and FI test K16. No node fails in
@@ -100,7 +99,7 @@ scope's live count.
 A fault-injection (FI) test injects one known error into the code and names a test that must then fail: the
 FI test is caught if that test fails, and missed if it still passes. `.github/scripts/fault_injection.py`
 keeps each as code (an id, what it breaks, the text it replaces and the test), 225 of them for the engine,
-and `tla_fault_injection.py` keeps 253 for the TLA+ specs, each caught by a model (above).
+and `tla_fault_injection.py` keeps 245 for the TLA+ specs, each caught by a model (above).
 
 - Scope: the core of the engine only, `crates/lithia/src/engine` and the TLA+ specs of scheduling and
   lifetimes. There is no natural limit to the number of FI tests, so they are kept to what stays manageable;

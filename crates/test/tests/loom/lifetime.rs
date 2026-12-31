@@ -612,7 +612,7 @@ impl<T> Drop for Gate<T> {
     }
 }
 
-/// The absorbed rise (the lifetimes model's `MCReturnCounted`): the main thread's crossing raises `a` for the worker's
+/// The absorbed rise (the lifetimes model's `MCReturn`): the main thread's crossing raises `a` for the worker's
 /// rise, which walks down first and returns only once `e`, below it, is in line (spec §10.1).
 #[test]
 fn an_absorbed_rise_finishes_the_cascade_below_it() {

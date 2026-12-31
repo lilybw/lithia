@@ -239,7 +239,8 @@ impl KeyedSet {
     }
 
     pub(crate) fn remove(&mut self, id: NodeId) -> Option<NodeRef> {
-        let hash: KeyHash = self.iter().find(|node: &&NodeRef| node.identity().id == id)?.key()?.hash;
+        let holds = |list: &Bucket| list.iter().any(|node: &NodeRef| node.identity().id == id);
+        let hash: KeyHash = *self.0.iter().find(|(_, list): &(&KeyHash, &Bucket)| holds(list))?.0;
         self.take(hash, id)
     }
 
