@@ -45,8 +45,8 @@ each still fails its own model.
 - Termination and merged steps: each model checks termination without fairness, and `Scheduling.tla` takes three
   bookkeeping steps inside the step before them; both are described in `docs/tla/README.md` (Termination without
   fairness, Merged steps).
-- FI tests: 245 rules, each failing its own model by a named property but S77, S81 and S102, kept as rows no model
-  catches, with the reason in `tla_fault_injection.py`; 131 of the 160 models have at least one.
+- FI tests: 247 rules, each failing its own model by a named property but S77, S81 and S102, kept as rows no model
+  catches, with the reason in `tla_fault_injection.py`; 130 of the 159 models have at least one.
   `tla_fault_injection.py --tier quick` counts those the quick tier catches.
 - Not modelled: no model has a node's parents fail it while a cut rerun of it is seeded, so that what the rerun
   was to leave alone is then left to no run (`Decide` and `T_Start` empty it in `Scheduling.tla`) is checked
@@ -99,7 +99,7 @@ scope's live count.
 A fault-injection (FI) test injects one known error into the code and names a test that must then fail: the
 FI test is caught if that test fails, and missed if it still passes. `.github/scripts/fault_injection.py`
 keeps each as code (an id, what it breaks, the text it replaces and the test), 259 of them for the engine,
-and `tla_fault_injection.py` keeps 245 for the TLA+ specs, each caught by a model (above).
+and `tla_fault_injection.py` keeps 247 for the TLA+ specs, each caught by a model (above).
 
 - Scope: the core of the engine only, `crates/lithia/src/engine` and the TLA+ specs of scheduling and
   lifetimes. There is no natural limit to the number of FI tests, so they are kept to what stays manageable;

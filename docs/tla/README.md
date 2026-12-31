@@ -990,7 +990,7 @@ Values and the order of runs are `Scheduling.tla`'s.
 | `Progress`, `Acyclic` | lithia comes to rest ([Termination without fairness](#termination-without-fairness)). |
 | `OneEnds` | A node ends once, its last emission delivered, and nothing of it comes after. |
 | `LastChangeSeen`, `NothingComesOnceBlocked` | No change is on its way to a node as it is over, and none is lost before; a scoped node blocks its readers only once its last value has reached them. |
-| `EndsUnreached` | No node that a handle reaches is over as it comes to be. |
+| `EndsUnreached` | No node comes to be over that a handle in someone's hands reaches, or one whose rise has settled it. |
 | `WorkNeedsPotential`, `WorkOnlyWhereSupported` | Work starts only at a supported node, but for a value that comes from a node let go of at work, or one that was asked to go. |
 | `WorkIsHeld`, `WorkIsNotCutShort` | A node at work lives and is supported, and stops only as its run ends, or as it is scoped, replaced or disposed of. |
 | `CancelledRunStops`, `ScopedRunIsCancelled` | What was asked to go, and nothing keeps, is not at work; a scoped node has no last emission. |
@@ -1054,8 +1054,8 @@ What the rules need:
   settled only by the maker's crossings, under its lock. Reading the maker's state at the later time takes back an edge
   that was never counted.
 - The last emission. Settling reads the count and the work together. A handle on such a node lifts the state before it
-  returns, and need walk no further: what is below was supported all along. An emission is the last only if it answers
-  the last change the node took; an overtaken run's does not. The time limit begins as the last run starts.
+  returns, and need walk no further: what is below was supported all along. An emission is the last only with no other run
+  due or under way and no other load awaited, older or newer. The time limit begins as the last run starts.
 - The last emission is final. Could a handle lift it while it is delivered, the node could emit another "last" one, and
   whoever delivered the first would end the node before the second had arrived. As it is, one step sets it and whoever
   took that step ends the node, once delivered.
@@ -1085,8 +1085,8 @@ Undoing each rule (`tla_fault_injection.py`):
 | Nothing supports a disposed node again (L43) | `MCDisposal` | `GhostsReleased` |
 | What a maker that is gone leaves behind is settled (L44) | `MCLastMaker` | `LeftBehindIsOrdinary` |
 | A node at work is kept for its last emission (L45) | `MCLastChain` | `WorkIsNotCutShort` |
-| Settling a node that something reaches again lifts its last emission (L46) | `MCLastChain` | `Progress` |
-| The emission of an overtaken run is not the last (L47) | `MCLastChain` | `LastChangeSeen` |
+| Settling a node that something reaches again lifts its last emission (L46) | `MCLastRun` | `EndsUnreached` |
+| An emission is not the last while another run or load may still bring one (L47) | `MCLastRun` | `LastRunStarts` |
 | A run that hangs is ended by the limit (L50) | `MCLastForeverBelow` | `UnreachedIsCulled` |
 | A scoped node's readers are settled as it blocks them (L51) | `MCLastPriceRates` | `GoneInTheEnd` |
 | A scoped node's run stops as its last handle goes (L52) | `MCLastScoped` | `ScopedRunIsCancelled` |
@@ -1102,6 +1102,7 @@ Undoing each rule (`tla_fault_injection.py`):
 | A node ends once its last emission is delivered (L62) | `MCLastChain` | `OneEnds` |
 | A maker's run takes back no node that is over (L63) | `MCLastKeyedMade` | `KeyFindsNoneThatIsOver` |
 | A node let go of below a scoped one leaves a maker that is supported (L64) | `MCLastKeyedMade` | `MadeIsSupported` |
+| A scoped node that is over blocks for good, whatever its handles say (L65) | `MCLastPriceRates` | `GoneInTheEnd` |
 
 Not modelled: what keeps a node until it rests; a node both scoped and disposed of; scoped nodes that make others or have a key; a load that hangs until
 the limit; the source that an async block holds until it ends; the handles outputs count for themselves, which a loom
@@ -1514,8 +1515,8 @@ the small models whole and every larger one as `MODEL/D`: searched to depth D wi
 states each time. Most of these searches reach 5 to 40 thousand states in under a minute.
 
 The tables' rules are kept as FI tests in
-[`.github/scripts/tla_fault_injection.py`](../../.github/scripts/tla_fault_injection.py) (`--list` names them; 131 of
-the 160 models have at least one), which `extended.yml` runs against their own models; `tla_fault_injection.py --tier
+[`.github/scripts/tla_fault_injection.py`](../../.github/scripts/tla_fault_injection.py) (`--list` names them; 130 of
+the 159 models have at least one), which `extended.yml` runs against their own models; `tla_fault_injection.py --tier
 quick` runs each against the quick tier. That tier misses S5 and S35, an absorbed change that joins a handover, which
 `MCWhole` and `MCCutAbsorb` reach only after 262 184 and 78 580 states. Each row's depth is the shallowest tried that
 catches its model's first rules; `MCCutKeyed/33` and `MCCreatorFramed/30` are the deepest. `docs/VERIFICATION.md` gives

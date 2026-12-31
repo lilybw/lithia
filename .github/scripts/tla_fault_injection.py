@@ -760,14 +760,12 @@ FAULT_INJECTION_TESTS: list[SpecFaultInjectionTest] = [
     SpecFaultInjectionTest(
         "L46", "Settling a node that something reaches again lifts its last emission", "Lifetimes.tla",
         r"THEN oneMore \cup {n} ELSE oneMore \ {n}", r"THEN oneMore \cup {n} ELSE oneMore",
-        "MCLastChain", "Progress",
+        "MCLastRun", "EndsUnreached",
     ),
     SpecFaultInjectionTest(
-        "L47", "The emission of an overtaken run is not the last", "Lifetimes.tla",
-        lines(r"    /\ overtaken' = overtaken \ {n}", r"    /\ UNCHANGED <<atwork, oneMore, over, unheard,"),
-        lines(r"    /\ overtaken' = overtaken \ {n} /\ over' = over \cup ({n} \cap oneMore) /\ oneMore' = oneMore \ {n}",
-              r"    /\ UNCHANGED <<atwork, unheard,"),
-        "MCLastChain", "LastChangeSeen",
+        "L47", "An emission is not the last while another run or load may still bring one", "Lifetimes.tla",
+        r"((oneMore \cap {n}) \ (IF older THEN unheard ELSE overtaken))", r"(oneMore \cap {n})",
+        "MCLastRun", "LastRunStarts",
     ),
     SpecFaultInjectionTest(
         "L50", "A run that hangs is ended by the limit", "Lifetimes.tla",
@@ -850,6 +848,11 @@ FAULT_INJECTION_TESTS: list[SpecFaultInjectionTest] = [
         "L64", "A node let go of below a scoped one leaves a maker that is supported", "Lifetimes.tla",
         r"LeavesCreator(n) == ~Keep(n)", r"LeavesCreator(n) == FALSE",
         "MCLastKeyedMade", "MadeIsSupported",
+    ),
+    SpecFaultInjectionTest(
+        "L65", "A scoped node that is over blocks for good, whatever its handles say", "Lifetimes.tla",
+        r"IF BlocksUnheld(n) THEN blocking", r"IF anchors[n] = 0 /\ BlocksUnheld(n) THEN blocking",
+        "MCLastPriceRates", "GoneInTheEnd",
     ),
     # AsyncBlock: what replaces, starts and stops one block (spec 7.3 items 4 and 5, 7.4, 8).
     SpecFaultInjectionTest(

@@ -185,9 +185,9 @@ LeasedDrop(t, n) ==
     /\ UNCHANGED <<made, live, hold, ended, anchors, support, heldBy, gen, hover, reg, scoped, bodies, creating,
                    ghost, rising>>
 
-\* Where work is modelled, a body does something only while its node is at work, and nothing after its last emission.
+\* Where work is modelled, a body does something only while its node is at work.
 \* With Runs too, a body whose run is due does nothing before the run starts, but for an older run still under way.
-BodyRuns(n) == /\ n \in AtWork => n \in atwork /\ (n \in due => n \in overtaken) /\ n \notin over
+BodyRuns(n) == /\ n \in AtWork => n \in atwork /\ (n \in due => n \in overtaken)
                /\ \A t \in Thread : creating[t].node # n
 \* protocol/reclaim.rs reclaim: the creator's run creates the key again and takes the node back, unless that is over: the
 \* run lets go of it then, and makes it anew.
@@ -699,25 +699,19 @@ WorkFromBody(t, w, n) ==
 DeliveriesOf(n) == {<<n, c>> : c \in {m \in AtWork : n \in PP(m) /\ Visible(m)}}
 Delivers(n) == arriving' = arriving \cup DeliveriesOf(n)
 
-\* A new value of n, by its latest run or a source's write. A source delivers a write once (SourceDelivers). That of a
-\* node that is to end with it is its last: from here on the node is over, whatever reaches it.
-Emit(t, n) ==
+\* A new value of n, by its latest run, or by one that a change overtook (older). A source delivers a write once
+\* (SourceDelivers). With no other emission of n to come, that of a node that is to end with it is its last: from here
+\* on the node is over, whatever reaches it. The latest run may go on, though that is its last.
+Emit(t, n, older) ==
     /\ StepOfWork(t)
-    /\ n \in atwork \ (due \cup over) /\ Visible(n) /\ ~Delivering(n) /\ Unlocked(n)
-    /\ n \in Body
+    /\ n \in (IF older THEN overtaken ELSE (atwork \cap Body) \ due) \ over
+    /\ Visible(n) /\ ~Delivering(n) /\ Unlocked(n)
     /\ Delivers(n)
-    /\ over' = over \cup ({n} \cap oneMore)
-    /\ oneMore' = oneMore \ {n}
-    /\ unheard' = unheard \ {n}
-    /\ UNCHANGED <<atwork, overtaken, closed, replaced, blocking, rvars>>
-
-\* A value of a run that a change overtook: it is delivered, and is not the last one of a node with one more.
-EmitOvertaken(t, n) ==
-    /\ StepOfWork(t)
-    /\ n \in overtaken \ over /\ Visible(n) /\ ~Delivering(n) /\ Unlocked(n)
-    /\ Delivers(n)
-    /\ overtaken' = overtaken \ {n}
-    /\ UNCHANGED <<atwork, oneMore, over, unheard, closed, replaced, blocking, rvars>>
+    /\ over' = over \cup ((oneMore \cap {n}) \ (IF older THEN unheard ELSE overtaken))
+    /\ oneMore' = oneMore \ over'
+    /\ unheard' = IF older THEN unheard ELSE unheard \ {n}
+    /\ overtaken' = IF older THEN overtaken \ {n} ELSE overtaken
+    /\ UNCHANGED <<atwork, closed, replaced, blocking, rvars>>
 
 \* A source's written value is delivered, once.
 SourceDelivers(n) ==
@@ -755,9 +749,10 @@ WorkEnds(n) ==
     /\ UNCHANGED <<oneMore, arriving, over, closed, replaced, blocking, rvars>>
 
 \* A node that is to end with its next emission is over without one too: once its work is over, or its ten seconds are,
-\* which may be at any moment. A write under way is not a run. The time of a run that is due begins as it starts.
+\* which may be at any moment, a delivery of an earlier value under way or not. A write under way is not a run. The time of
+\* a run that is due begins as it starts.
 IsOverWithoutOne(n) ==
-    /\ n \in oneMore \cap atwork /\ n \notin due /\ ~Delivering(n) /\ Unlocked(n)
+    /\ n \in oneMore \cap atwork /\ n \notin due /\ Unlocked(n)
     /\ n \notin Body => n \notin unheard
     /\ over' = over \cup {n}
     /\ oneMore' = oneMore \ {n}
@@ -886,7 +881,7 @@ Next ==
           \/ \E t \in Thread : LeaseEnd(t)
        /\ RunsFollow /\ WorkFollows
     \/ \E t \in Thread, n \in AtWork :
-          \/ WorkFromHandle(t, n) \/ Emit(t, n) \/ EmitOvertaken(t, n)
+          \/ WorkFromHandle(t, n) \/ \E older \in BOOLEAN : Emit(t, n, older)
           \/ \E w \in Body : WorkFromBody(t, w, n)
     \/ \E t \in Thread, n \in Runs : ChangeComes(t, n)
     \/ \E n \in atwork \cap Body : WorkEnds(n)
@@ -1066,8 +1061,9 @@ WorkIsNotCutShort ==
        \* A replaced one that a reader or a capture holds stops as its work ends, in a step that moves nothing else.
        /\ \A n \in (atwork \cap replaced') \ (atwork' \cup ghost' \cup Cancelled') :
              ~LetGoOf(n, support') => supd' = supd /\ xing' = xing]_vars
-\* No node is over that a handle in someone's hands reaches as it comes to be.
-EndsUnreached == [][(over' \ over) \cap FedFromOutside = {}]_vars
+\* No node comes to be over that a handle in someone's hands reaches, or one whose rise has settled it.
+SettledRise == {rising[t] : t \in {u \in Thread : xing[u] = {} /\ rising[u] \in rs[u]}}
+EndsUnreached == [][(over' \ over) \cap (FedFromOutside \cup SettledRise) = {}]_vars
 \* What was asked to go and nothing keeps is not at work.
 CancelledRunStops ==
     Quiescent => \A n \in (atwork \cap AskedToGo) \ ghost : Want(n) \/ (n \in replaced /\ ~LetGoOf(n, support))
