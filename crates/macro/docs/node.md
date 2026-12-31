@@ -46,7 +46,8 @@ let held: SourceHandle<SourceHandle<u32>> = node!((count.clone())); // parenthes
 
 - A value is an ordinary expression, evaluated where `node!` is written, so `node!(my_vec)` moves `my_vec`.
 - A bare name that is callable without arguments is called, and a future, or whatever else `.await` takes, is awaited
-  by the node: it stays `Pending` until the value arrives, and takes `init`.
+  by the node: it stays `Pending` until the value arrives, and takes `init`. As the last item of a block such a name
+  is a value like any other: write `compute()`.
 - An async block may emit its node's value as it goes, so a loop over a stream feeds the node,
   `node!(async move { while let Some(x) = s.next().await { emit { node: x } } })`, until a write stops it.
 - A block that emits is a body that runs as the node is made: `node!({ emit { node: 1 } })` holds what it emits, and
@@ -223,6 +224,8 @@ let table = node!(|user, name| {
   from outside wrote stays, and another is written, as is one after a run that gave none.
 - A load cannot be compared: `node!(fetch(*user.get()), { key: 0 })` loads again if what its expression uses changed,
   or what that was made from, the values of the nodes in it included. A node only passed on, `poll(user)`, counts as read.
+  A block that defines a macro of its own has no two loads count as the same, and what another `emit` changes behind a
+  shared handle is not looked at.
 - A field without a key of its own follows the key in the last group. A key is evaluated once, and two nodes one run
   makes at the same place need keys that differ.
 - What a load reads through something else isn't seen: a local closure or `fn` pointer called by its name, a node behind
