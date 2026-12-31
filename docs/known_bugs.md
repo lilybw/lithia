@@ -20,6 +20,11 @@ generations keep alive until they are scoped, disposed or dropped (§10.1, §10.
   child that two paths of the emission reach can run twice; neither of these two has been seen. The early run has, in 20
   of 20 rounds of a probe whose body works on for 15 ms, by either route: a change the run absorbed, as in every release
   candidate since rc.2, and input that waits for the run, new with 1.0.0-rc.4.
+- A value that loads can be read a moment before its node's state says `Ready`, so a `flush` right after seeing it may
+  return before the node has settled: 1,490 of 40,000 rounds of a loop that reads without a pause.
+- Disposing one output of a keyed host-node makes all of it anew at its maker's next run with the key. After
+  `dispose(&s.b)` the maker's `node!((b, c) { emit { b: 1, c: 5 } }, { key: 0 })` gives another `c`, and what
+  `s.c.set(9)` wrote is lost.
 - A returned `Request(id)` is not awaited in an async body or one of a written type (spec §3.6): its capital
   letter reads as a constructor's, and so does the name `new` beside a written type, an `async fn new` included.
   An async body without a written type keeps it; beside a written type it is a type error, expected `u32`, found

@@ -342,6 +342,14 @@ verification details, benchmark history and this changelog kept beside it. Versi
 | 11.4 | The fault-injection (FI) tests, kept as code, cover the engine alone: the 158 of `node!`, its parser, the public API and the other crates are gone, their ordinary tests staying. Those of a part being changed are disabled, and no release is made while one is | maintainer |
 | 3.6, 13 | Case CV pins down that an `emit` is agnostic to chroma: a value, an `async fn`'s call, an `async` block, `std::future::ready`, a boxed future and a type that is only `IntoFuture`, given in the same program, end on the same value in the same state, follow a parent alike and give a reader nothing to rerun for on an equal value, the later of two emits standing | design |
 | 3.6 | An async body can return a future that is not `Sync`, a boxed one included. It did not compile: a reference to the value was held across the await | Case CV |
+| 3.2, 3.7, 4.6 | A field's options follow its value with no comma, `node!(h: 5 { no_equals })`, and are those its value takes alone; the group after the last comma is the host-node's. Braces that may be options or a body are refused with both readings, so a struct literal is written `at: (Point { x: 1 })` | maintainer |
+| 3.2, 3.7, 4.7, 10.1 | `key` keeps any node a body makes: a node of fields, whole or one field, a node with outputs, a load. Its block runs again in each run of the maker, and a value is written only if it differs from what the run just before gave, so a `set` from outside stays. A load starts again if what it was made of changed | maintainer |
+| 3.7 | Fixed: fields are evaluated and made in the order written. A derived field that names an earlier one was made after every value behind it | review |
+| 3.1, 4.1 | A dependency takes another name, `\|a as e\|`, and lies at any depth, `\|form.pos.x\|`, where only `\|b.c as b\|` was read | maintainer |
+| 3.1 | Fixed: a value may start with braces and go on, `node!(match n { _ => 1 } + 2)`, where the macro panicked, and a derived node's body too, which lost what followed the braces; `'x: { break 'x 6 }` leaves its own block alone and is a value, where it was refused | review |
+| 3.5, 7.6 | `reflow` of a host-node reruns the readers of its own value alone: an output is a node of its own, whose readers it reran too | maintainer |
+| 3.7 | A body that names more than 127 outputs in its emits compiles | review |
+| 3.6, 10.5 | Fixed: a load handed to an output disposed of meanwhile is refused, where nothing would have ended it | review |
 
 ## 0.4.0
 

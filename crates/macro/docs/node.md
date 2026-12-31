@@ -113,10 +113,11 @@ let twice: DerivedHandle<u32> = node!(|rect.area as area| area.get() * 2);
   host-node's own. An output not emitted keeps its value.
 - An output or a field takes a visibility before its name, which goes on its field of the sub-graph's
   struct, and a type, `name: T`. A field also takes `name: T = form`.
-- A field's own options follow its value with no comma, `offset: 0 { no_equals }`; a `node!` holds its own. So a struct
-  literal that is a field's value is written in parentheses, `at: (Point { x: 1, y: 2 })`.
-- An output takes `init`, `equals` and `no_equals` in braces after its name and type. Every handle reserves
-  `node` for the node itself, so a field or output cannot be named `node`: `rect.node` is the host-node.
+- A field's own options follow its value with no comma, `offset: 0 { no_equals }`, or stand in a `node!` that is its
+  value; they are those its value takes alone in `node!`. So a struct literal that is a field's value is written in
+  parentheses, `at: (Point { x: 1, y: 2 })`.
+- An output takes `init`, `equals`, `no_equals`, `resilience` and `disposed` in braces after its name and type. Every
+  handle reserves `node` for the node itself, so a field or output cannot be named `node`: `rect.node` is the host-node.
 - A node with outputs or fields is a `SubGraph`, which `lithia::types!` can give a name.
 
 # Options
@@ -143,12 +144,12 @@ let kept: DerivedHandle<Vec<SourceHandle<u32>>> = node!(|ids| {
 
 | Option | Value | Default | Applies to |
 | --- | --- | --- | --- |
-| `init` | an expression of the node's type | the type's default | derived nodes and async source nodes |
+| `init` | an expression of the node's type | the type's default | derived nodes, async source nodes and outputs |
 | `equals` | a comparator `(&K, &K) -> bool`, or `lithia::eq` | `PartialEq` where `K` has it, except for `()` | all nodes |
 | `no_equals` | none, a flag: every write propagates | off | all nodes |
 | `key` | an expression that is `Hash + Eq + Send + Sync + 'static`, or a closure `\|a, b\| expr` | none | nodes created in a body |
 | `batches` | `WHOLE` or `PARTIAL` | `PARTIAL` | derived nodes |
-| `resilience` | `COMPLETE`, `PARTIAL` or `NONE` | `COMPLETE` | derived nodes |
+| `resilience` | `COMPLETE`, `PARTIAL` or `NONE` | `COMPLETE` | derived nodes and outputs |
 | `disposed` | `FAIL`, `MASK` or `PEND` | `FAIL` | all nodes |
 
 - Each option may appear once, as `name: value`, and `no_equals` as its bare name. `equals` and `no_equals`
@@ -169,11 +170,11 @@ let name: SourceHandle<String> = node!("Ada".to_string());
 
 let table = node!(|user, name| {
     let id: u32 = *user.get();
-    // The whole store is kept: `size` holds what was set, until the body gives another value.
-    let kept = node!(title: name.get().clone(), size: 20u32, { key: "table" });
+    // All of it is kept: `size` holds what was set, until the body gives another value.
+    let kept = node!(title: (*name.get()).clone(), size: 20u32, { key: "table" });
     // One field is: the draft stays while `id` does, though `title` is made anew.
-    let form = node!(title: name.get().clone(), draft: String::new() { key: id });
-    // Another key than the store's: the page starts over with another user, the rows' size stays.
+    let form = node!(title: (*name.get()).clone(), draft: String::new() { key: id });
+    // `page` has a key of its own: it starts over with another user, the rows' size stays.
     let list = node!(rows: 20u32, page: 1u32 { key: id }, { key: "list" });
     // Loaded once for each user: the block follows `id`, which it is made from.
     let profile: SourceHandle<String> = node!(async { fetch(*id).await }, { key: id });
@@ -187,12 +188,13 @@ let table = node!(|user, name| {
   same while it is that node, whatever it holds. So name what a block should follow: read it in the body that makes the
   block, `let id = *user.get();`, and let the block use `id`.
 - A value, a field's too, and a block that emits are evaluated in each run of the maker, so what else such a block does is
-  done again. Each value is compared with the one the maker gave last: the same is left out, so what a `set` from outside
-  wrote stays, and another is written.
+  done again. Each value is compared with what the maker's run just before gave: the same is left out, so what a `set`
+  from outside wrote stays, and another is written, as is one after a run that gave none.
 - A future the maker makes, `node!(fetch(*user.get()), { key: 0 })`, cannot be compared: it loads again if what its
-  expression uses changed, the values of the nodes in it included. A node only passed on, `poll(user)`, counts as read.
-- A field without a key of its own follows its store's. A key is evaluated once, and two nodes one run makes at the same
-  place need keys that differ.
+  expression uses changed, or what a local it uses was made from, the values of the nodes in it included. A node only
+  passed on, `poll(user)`, counts as read. What another `emit` changes behind a shared handle is not looked at.
+- A field without a key of its own follows the key in the last group. A key is evaluated once, and two nodes one run
+  makes at the same place need keys that differ.
 
 # Names and errors
 
