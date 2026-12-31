@@ -5,7 +5,7 @@
 
 use std::sync::{Arc, Mutex};
 
-use lithia::{SourceHandle, dispose, node};
+use lithia::{DerivedHandle, SourceHandle, State, StateReader, dispose, node};
 use lithia_test::until;
 use tokio::sync::Semaphore;
 
@@ -218,4 +218,142 @@ async fn the_effect_of_a_replaced_page_stays_unless_it_is_scoped_or_the_page_is_
         })
         .await;
     }
+}
+
+/// Notes `shown` and `tick`, then waits until `opens` lets it through.
+async fn note_until(sees: Notes, opens: Arc<Semaphore>, shown: u32, tick: u32) {
+    sees.note(shown, tick);
+    let _permit = opens.acquire().await;
+}
+
+/// A page makes an effect on a price and a clock, with a key or without, and the scoped price goes: what the effect noted as the
+/// clock ticked, the page ran again and it ticked once more. The price goes while the page is let go of, if `without_page`.
+async fn noted_once_the_price_is_gone(is_keyed: bool, is_at_work: bool, without_page: bool) -> Vec<(u32, u32)> {
+    let (notes, gate): (Notes, Arc<Semaphore>) = (Notes::default(), Arc::new(Semaphore::new(usize::from(!is_at_work))));
+    let (price, tick, route, back): (SourceHandle<u32>, SourceHandle<u32>, SourceHandle<u32>, SourceHandle<bool>) =
+        (node!(5).scoped(), node!(10), node!(1), node!(false));
+    let (sees, opens): (Notes, Arc<Semaphore>) = (notes.clone(), gate.clone());
+    let page: DerivedHandle<()> = node!(|route| {
+        let (shown, sees, opens): (u32, Notes, Arc<Semaphore>) = (*route.get(), sees.clone(), opens.clone());
+        if *is_keyed {
+            node!(async |price, tick| note_until(sees.clone(), opens.clone(), *shown, *tick.get()).await, { key: 0u8 });
+        } else {
+            node!(async |price, tick| note_until(sees.clone(), opens.clone(), *shown, *tick.get()).await);
+        }
+    })
+    .scoped();
+    let taken_up: Arc<Mutex<Option<DerivedHandle<()>>>> = Arc::new(Mutex::new(Some(page.clone())));
+    let takes_up: Arc<Mutex<Option<DerivedHandle<()>>>> = taken_up.clone();
+    node!(|back| {
+        if *back.get() {
+            *takes_up.lock().unwrap() = Some(page.clone());
+        }
+    });
+    notes.become_these(&[(1, 10)]).await;
+    drop(page);
+    let nodes: usize = lithia::testing::live_nodes().await;
+    if without_page {
+        *taken_up.lock().unwrap() = None;
+        lithia::flush().await;
+    }
+    drop(price);
+    lithia::flush().await;
+    gate.add_permits(1);
+    if is_at_work {
+        until_live(nodes - 1).await;
+    }
+    back.set(true);
+    lithia::flush().await;
+    tick.set(11);
+    lithia::flush().await;
+    route.set(2);
+    until(|| notes.0.lock().unwrap().last().is_some_and(|(shown, _): &(u32, u32)| *shown == 2)).await;
+    lithia::flush().await;
+    tick.set(12);
+    lithia::flush().await;
+    notes.0.lock().unwrap().clone()
+}
+
+/// A node at rest whose scoped parent goes is culled, though the page that made it lives on; the page's next run makes it anew,
+/// for one run.
+#[lithia::test]
+async fn an_effect_at_rest_goes_with_its_scoped_parent_though_its_maker_lives() {
+    for is_keyed in [false, true] {
+        assert_eq!(noted_once_the_price_is_gone(is_keyed, false, false).await, [(1, 10), (2, 11)], "keyed: {is_keyed}");
+    }
+}
+
+/// So is one at work, once it has ended: its key finds nothing that is over.
+#[lithia::test]
+async fn an_effect_at_work_as_its_scoped_parent_goes_is_made_anew_by_its_maker() {
+    for is_keyed in [false, true] {
+        assert_eq!(noted_once_the_price_is_gone(is_keyed, true, false).await, [(1, 10), (2, 11)], "keyed: {is_keyed}");
+    }
+}
+
+/// A page that was let go of comes back without the node whose scoped parent went meanwhile, and makes it anew as it runs.
+#[lithia::test]
+async fn an_effect_whose_scoped_parent_went_while_its_maker_was_gone_does_not_come_back() {
+    for is_keyed in [false, true] {
+        assert_eq!(noted_once_the_price_is_gone(is_keyed, false, true).await, [(1, 10), (2, 11)], "keyed: {is_keyed}");
+    }
+}
+
+/// A node that a page made and handed out goes on for its handle as its scoped parent goes; one that only a reader of its state
+/// holds is a constant.
+#[lithia::test]
+async fn a_node_a_page_handed_out_lives_for_its_handle_alone_once_its_scoped_parent_goes() {
+    let (price, tick, page): (SourceHandle<u32>, SourceHandle<u32>, SourceHandle<u32>) =
+        (node!(5).scoped(), node!(10), node!(1));
+    let handed_out: Arc<Mutex<Option<DerivedHandle<u32>>>> = Arc::default();
+    let hands_out: Arc<Mutex<Option<DerivedHandle<u32>>>> = handed_out.clone();
+    node!(|page| {
+        let _: u32 = *page.get();
+        let total: DerivedHandle<u32> = node!(|price, tick| *price.get() + *tick.get());
+        *hands_out.lock().unwrap() = Some(total);
+    });
+    until(|| handed_out.lock().unwrap().is_some()).await;
+    let total: DerivedHandle<u32> = handed_out.lock().unwrap().take().unwrap();
+    lithia::flush().await;
+    drop(price);
+    lithia::flush().await;
+    tick.set(11);
+    lithia::flush().await;
+    assert_eq!(*total.get(), 16);
+    let state: StateReader = total.node.state();
+    drop(total);
+    lithia::flush().await;
+    let (kept, before): (StateReader, usize) = (state.clone(), lithia::testing::live_nodes().await);
+    tick.set(12);
+    lithia::flush().await;
+    assert_eq!(*kept.get(), State::Ready);
+    drop((kept, state));
+    until_live(before - 1).await;
+}
+
+/// What a page made is let go of with it, and comes back with it: the page need not run again for it.
+#[lithia::test]
+async fn what_a_page_made_is_there_when_a_captured_handle_takes_the_page_up_again() {
+    let base: usize = lithia::testing::live_nodes().await;
+    let (go, input): (SourceHandle<u32>, SourceHandle<u32>) = (node!(0), node!(1));
+    let page: DerivedHandle<()> = node!(|input| {
+        let _: u32 = *input.get();
+        node!(|input| drop(input.get()));
+    });
+    let taken_up: Arc<Mutex<Option<DerivedHandle<()>>>> = Arc::default();
+    let takes_up: DerivedHandle<()> = node!(|go| {
+        if *go.get() > 0 {
+            *taken_up.lock().unwrap() = Some(page.clone());
+        }
+    })
+    .scoped();
+    lithia::flush().await;
+    drop((page, input));
+    until_live(base + 5).await;
+    go.set(1);
+    lithia::flush().await;
+    assert!(taken_up.lock().unwrap().is_some());
+    until_live(base + 5).await;
+    drop((takes_up, taken_up, go));
+    until_live(base).await;
 }

@@ -420,6 +420,45 @@ fn a_scoped_node_at_work_goes_with_its_last_handle() {
     });
 }
 
+/// A page runs again as its keyed node, whose scoped parent went, gives its last emission: the node it ends with, taken back or
+/// made anew, has run on what the page gave it.
+#[test]
+fn a_page_that_runs_beside_the_last_emission_of_its_keyed_node_has_one_that_ran_on_its_captures() {
+    check(|| {
+        let scope: ModelScope = ModelScope::new();
+        let gate: Gate = Gate::default();
+        let seen: Notes = Notes::default();
+        let (page, price) = scope.batch(|| {
+            let (page, price): (SourceHandle<u32>, SourceHandle<u32>) = (node!(1), node!(0).scoped());
+            node!(|page| {
+                let (shown, sees, opens): (u32, Notes, Gate) = (*page.get(), seen.clone(), gate.clone());
+                node!(
+                    async |price| {
+                        sees.lock().unwrap().push(*shown + *price.get());
+                        opens.passed().await;
+                    },
+                    { key: 0u8 }
+                );
+            });
+            (page, price)
+        });
+        scope.flush();
+        drop(price);
+        let emits: loom::thread::JoinHandle<()> = loom::thread::spawn(move || {
+            gate.open();
+            let _: bool = model::run_one();
+        });
+        scope.batch(|| page.set(2));
+        scope.flush();
+        emits.join().unwrap();
+        scope.flush();
+        assert_eq!(all(&seen), [1, 2]);
+        drop(page);
+        scope.flush();
+        assert_eq!(scope.live(), 0);
+    });
+}
+
 /// A handle is taken on a node as its last emission is delivered: the node goes on for it, or it holds a constant, which
 /// keeps no reader below the scoped node that went.
 #[test]

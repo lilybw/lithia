@@ -175,14 +175,19 @@ pub(crate) fn recount_output(host: &NodeRef, sched: &mut SchedulingState, index:
 fn mark_node_scoped(node: &NodeRef) {
     let _op: Operation = crate::engine::lifetime::op::enter();
     node.lifetime().scoped.store(true, Ordering::SeqCst);
+    leave_maker(node);
+    crate::engine::lifetime::op::defer_resume(node);
+    settle_later(node.clone());
+}
+
+/// Has `node`'s maker, if one holds it, let go of it. The caller settles the node.
+pub(in crate::engine::lifetime) fn leave_maker(node: &NodeRef) {
     let creator: Option<NodeRef> = node.lifetime().hold_in(None).and_then(|weak: WeakNodeRef| weak.upgrade());
     let _released: Option<NodeRef> = creator.as_ref().and_then(|creator: &NodeRef| {
         let mut sched: SchedulingLockGuard<'_> = creator.scheduling().lock();
         sched.remove_creation(node.identity().id)
     });
     creation_lost(node.lifetime());
-    crate::engine::lifetime::op::defer_resume(node);
-    settle_later(node.clone());
 }
 
 /// Lets support hold `node`, whose maker is gone: it is a node like any other (spec §10.1).

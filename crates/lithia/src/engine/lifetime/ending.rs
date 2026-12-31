@@ -23,7 +23,10 @@ use crate::engine::lifetime::constant;
 use crate::engine::lifetime::last_item::LostParents;
 use crate::engine::lifetime::op::{self, Operation};
 use crate::engine::lifetime::support::counts::{add, count, flags_of, settle_later};
-use crate::engine::lifetime::support::flags::{CHANGES_ITSELF, ENDS_WITH_NEXT_EMISSION, LAST_EMISSION_OUT, SUPPORTED};
+use crate::engine::lifetime::support::edges::leave_maker;
+use crate::engine::lifetime::support::flags::{
+    BY_CREATOR, CHANGES_ITSELF, ENDS_WITH_NEXT_EMISSION, LAST_EMISSION_OUT, SUPPORTED,
+};
 use crate::engine::protocol;
 use crate::engine::run::control::RunControl;
 use crate::engine::sync::AtomicU32;
@@ -59,13 +62,15 @@ fn mark_last_emission_out(lifetime: &Lifetime) -> bool {
 pub(super) fn is_kept_for_its_last_emission(node: &dyn AnyNode, sched: &SchedulingState) -> bool {
     let lifetime: &Lifetime = node.lifetime();
     let flags: u32 = flags_of(lifetime);
-    flags & SUPPORTED != 0
+    let is_at_work: bool = flags & SUPPORTED != 0 && (flags & LAST_EMISSION_OUT != 0 || sched.is_at_work(node));
+    // Its maker holds it up, but a scoped parent that went has let go of it: it ends though it is at rest.
+    let is_blocked: bool = flags & BY_CREATOR != 0 && count(&lifetime.blocking_parents) > 0;
+    (is_at_work || is_blocked)
         && (lifetime.is_supportable() || lifetime.is_held())
         // A scoped one goes with its last handle, but for a change that a batch has yet to deliver.
         && (!lifetime.scoped.load(Ordering::SeqCst) || lifetime.changes_to_deliver.load(Ordering::SeqCst) > 0)
         && !node.visible_state().is_ghost()
         && !node.is_constant()
-        && (flags & LAST_EMISSION_OUT != 0 || sched.is_at_work(node))
 }
 
 /// Marks `node`, locked as `sched`, to end with its next emission, or lifts that mark, as `ends` says; whether that changed
@@ -195,6 +200,7 @@ pub(crate) fn end_after_last_emission(node: &NodeRef) {
         }
         constant::make_constant(node.as_node(), &mut sched)
     };
+    leave_maker(node);
     settle_later(node.clone());
     protocol::lifecycle::retire(node);
     node.visible_state().drop_every_load().wake();

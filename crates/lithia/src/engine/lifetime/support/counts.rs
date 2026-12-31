@@ -105,7 +105,7 @@ pub(crate) fn settle_later(node: NodeRef) {
 pub(crate) fn settle_one(node: &NodeRef, reached: &mut Vec<NodeRef>) {
     let mut change: SelfReferenceChange = SelfReferenceChange::default();
     let mut told_of_the_mark: WorkUnderWay = WorkUnderWay::default();
-    let owed: Option<Stamp> = {
+    let (ends, owed): (bool, Option<Stamp>) = {
         let mut sched: SchedulingLockGuard<'_> = node.scheduling().lock();
         let ends: bool = loop {
             let (live, blocks): (bool, bool) = derive_support_flags(node.as_node());
@@ -120,13 +120,16 @@ pub(crate) fn settle_one(node: &NodeRef, reached: &mut Vec<NodeRef>) {
             told_of_the_mark = WorkUnderWay::of(node.as_node(), &sched);
         }
         match_self_reference(node, &mut change);
-        take_owed_run(node.as_node(), &mut sched)
+        (ends, take_owed_run(node.as_node(), &mut sched))
     };
     change.finish(node.as_node());
     if let Some(stamp) = owed {
         crate::engine::protocol::batch::record_owed_run(node, stamp);
     }
     told_of_the_mark.wake();
+    if ends {
+        ending::settle_at_rest(node);
+    }
 }
 
 /// What settling changed of a node's self-reference, reported once its lock is released.

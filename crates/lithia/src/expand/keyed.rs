@@ -179,15 +179,15 @@ impl<T: ?Sized> DetectViaOpaque for DetectTarget<'_, T> {
     }
 }
 
-/// A node reclaimed by key, typed.
+/// A node reclaimed by key, typed, and a new outside handle to it.
 #[doc(hidden)]
-pub struct Reclaimed<K: NodeValue>(pub(crate) TypedNodeRef<K>);
+pub struct Reclaimed<K: NodeValue>(pub(crate) TypedNodeRef<K>, DerivedHandle<K>);
 
 impl<K: NodeValue> Reclaimed<K> {
     /// A new outside handle to the reclaimed derived node, which takes the creation's comparator.
     pub fn derived(self, options: Options<K>, default_comparator: PickDefaultComparator<K>) -> DerivedHandle<K> {
         self.adopt(options.or_implicit(default_comparator));
-        DerivedHandle::outside(&ValueLocation::Node(self.0.clone()))
+        self.1
     }
 
     /// A new outside handle to the reclaimed source node, which takes the creation's comparator.
@@ -241,8 +241,8 @@ impl GivenKey {
         inputs: CapturedComparisonInputs,
     ) -> GivenKey {
         let reclaimed: Option<NodeRef> = match reclaim_or_create {
-            KeyedLookupOutcome::ReclaimUnchanged(Reclaimed(node))
-            | KeyedLookupOutcome::ReclaimChanged(Reclaimed(node)) => Some(node),
+            KeyedLookupOutcome::ReclaimUnchanged(Reclaimed(node, _))
+            | KeyedLookupOutcome::ReclaimChanged(Reclaimed(node, _)) => Some(node),
             KeyedLookupOutcome::CreateFresh => None,
         };
         GivenKey { reclaimed, value: key.into_shared(), inputs }
@@ -289,10 +289,12 @@ fn reclaim_or_create<K: NodeValue>(
             same
         })
     };
-    if same {
-        KeyedLookupOutcome::ReclaimUnchanged(Reclaimed(node))
+    // Its handle is counted in first: a node that can still run then goes on.
+    let handle: DerivedHandle<K> = DerivedHandle::outside(&ValueLocation::Node(node.clone()));
+    if same && !node.as_node().runs_no_more() {
+        KeyedLookupOutcome::ReclaimUnchanged(Reclaimed(node, handle))
     } else {
-        KeyedLookupOutcome::ReclaimChanged(Reclaimed(node))
+        KeyedLookupOutcome::ReclaimChanged(Reclaimed(node, handle))
     }
 }
 

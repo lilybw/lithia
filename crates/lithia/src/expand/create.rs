@@ -29,6 +29,7 @@ use crate::engine::graph::parts::{
     BodyAndValue, BodyPart, ChromaPart, InputEdges, InputsPart, KeyAndCapturedInputs, NamedOutputs, NoBody, NoInputs,
     NoOutputs, OptionalPart, OutputsPart, ReplacedCode, WriteTargets, chroma,
 };
+use crate::engine::graph::place::ValueLocation;
 use crate::engine::graph::scheduling::{Scheduling, SchedulingLockGuard};
 use crate::engine::graph::scope::Scope;
 use crate::engine::graph::sub_nodes::SubNodeStamps;
@@ -124,12 +125,14 @@ where
         Some(KeyGiven(mut keyed)) => {
             if let Some(reclaimed) = keyed.reclaimed.take() {
                 let node: TypedNodeRef<K> = keyed::typed(reclaimed);
+                // Its handle is counted in first: a node that can still run then goes on.
+                let _handle: DerivedHandle<K> = DerivedHandle::outside(&ValueLocation::Node(node.clone()));
                 // The lookup matched its edges, so it reads what this creation would.
-                if same_targets(node.as_node(), &captured.write_targets) {
+                if !node.as_node().runs_no_more() && same_targets(node.as_node(), &captured.write_targets) {
                     reuse::<Body>(&node, site, keyed, value, code, options.equals, &outputs);
                     return node;
                 }
-                // Its body would write other nodes now: a new node takes the key.
+                // It is over, or its body would write other nodes now: a new node takes the key.
                 let erased: NodeRef = node;
                 unclaim(&erased);
             }
