@@ -13,6 +13,7 @@ use crate::access::sub_nodes::{SubNode, SubNodeSet};
 use crate::api::options::Equals;
 use crate::engine::graph::async_block::BlockHeldInPlace;
 use crate::engine::graph::ids::{NodeId, RunId, Stamp, next_node_id};
+use crate::engine::graph::keyed::LoadExpression;
 use crate::engine::graph::landing::{Comparison, Displaced, DisplacedOwn, RunComparator, compare, land, stamp_version};
 use crate::engine::graph::load::{DroppedLoads, Load, LoadGave, LoadOwner, LoadStep, ValueOnceThere};
 use crate::engine::graph::node::{AnyNode, NodeRef};
@@ -35,17 +36,29 @@ pub struct RunOfBody {
     node: NodeId,
     run: RunId,
     pub(crate) site: &'static Site,
+    /// The expression that an emit of a keyed block gives a load by.
+    pub(crate) expression: LoadExpression,
 }
 
 impl RunOfBody {
     /// The run `run` of `node`.
     pub(crate) fn of(node: &dyn AnyNode, run: &RunControl) -> RunOfBody {
-        RunOfBody { node: node.identity().id, run: run.id(), site: node.identity().site }
+        RunOfBody {
+            node: node.identity().id,
+            run: run.id(),
+            site: node.identity().site,
+            expression: LoadExpression::default(),
+        }
     }
 
     /// The run which makes a source node at `site`, before the node exists.
     pub(crate) fn that_makes_a_node(site: &'static Site) -> RunOfBody {
-        RunOfBody { node: next_node_id(), run: RunId::NONE, site }
+        RunOfBody { node: next_node_id(), run: RunId::NONE, site, expression: LoadExpression::default() }
+    }
+
+    /// This run, for the emit of `expression`.
+    pub fn giving(self, expression: LoadExpression) -> RunOfBody {
+        RunOfBody { expression, ..self }
     }
 
     /// Whether this is the run `other` names.

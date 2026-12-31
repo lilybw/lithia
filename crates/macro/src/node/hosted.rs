@@ -25,6 +25,7 @@ use super::emitted_pieces::{Analysis, analyse_block};
 use super::emitting::{node_token, own_token, returned_value_end, start};
 use super::full_path;
 use super::keyed::{KeyArg, detectors};
+use super::loads::LoadNames;
 use super::options::{OptionChains, implicit_comparator, with_policy};
 use super::target::{SubGraphTarget, unit_tail};
 
@@ -55,6 +56,8 @@ pub(super) struct LowerEmit<'a> {
     typed: HashSet<String>,
     /// What each value that says whether it is awaited, by `emit_awaits`, is for: the token it writes through.
     pub(super) awaits: Vec<Ident>,
+    /// What the emits of a keyed block may name, by which a load goes on as the block reruns (spec §4.7).
+    load_names: Option<&'a LoadNames<'a>>,
     pub(super) errors: Option<syn::Error>,
 }
 
@@ -122,7 +125,12 @@ pub(super) fn returned_kind(held: bool) -> TokenStream {
 
 impl<'a> LowerEmit<'a> {
     /// Lowers the emits of a body, to `outputs` and the node's own value, whose type is known if `held`.
-    pub(super) fn new(outputs: &'a [OutputSpec], held: bool, no_node: Option<&'static str>) -> LowerEmit<'a> {
+    pub(super) fn new(
+        outputs: &'a [OutputSpec],
+        held: bool,
+        no_node: Option<&'static str>,
+        load_names: Option<&'a LoadNames<'a>>,
+    ) -> LowerEmit<'a> {
         let mut typed: HashSet<String> = outputs
             .iter()
             .enumerate()
@@ -132,12 +140,12 @@ impl<'a> LowerEmit<'a> {
         if held {
             typed.insert(node_token().to_string());
         }
-        LowerEmit { outputs, no_node, typed, awaits: Vec::new(), errors: None }
+        LowerEmit { outputs, no_node, typed, awaits: Vec::new(), load_names, errors: None }
     }
 
     /// The emit of `written` to what `token` writes: its type says whether it is called, handed over or written as it is,
-    /// and parentheses keep it (spec §3.1, §3.6).
-    fn emit_of(&mut self, token: &Ident, written: &Expr, at: Span) -> TokenStream {
+    /// and parentheses keep it (spec §3.1, §3.6). `as_written` is `written` before the emits in it were lowered.
+    fn emit_of(&mut self, token: &Ident, written: &Expr, as_written: &Expr, at: Span) -> TokenStream {
         let of_value: Span = syn::spanned::Spanned::span(written);
         let lithia: TokenStream = crate::krate::lithia_at(of_value);
         let known: bool = !self.typed.insert(token.to_string());
@@ -174,10 +182,15 @@ impl<'a> LowerEmit<'a> {
             };
             (quote!(let __lithia_written = #written; #probes), value)
         };
-        let awaits: Ident = emit_awaits(self.awaits.len());
+        let place: usize = self.awaits.len();
+        let awaits: Ident = emit_awaits(place);
         self.awaits.push(token.clone());
         let (lithia, run): (TokenStream, Ident) = (crate::krate::lithia_at(at), run_token());
-        let emit: TokenStream = quote_spanned!(at=> #lithia::__private::emit_value(#run, __lithia_value));
+        let giving: Option<TokenStream> = self.load_names.map(|names: &LoadNames<'_>| {
+            let expression: TokenStream = names.expression(place, Some(as_written));
+            quote!(.giving(#expression))
+        });
+        let emit: TokenStream = quote_spanned!(at=> #lithia::__private::emit_value(#run #giving, __lithia_value));
         quote!({
             #binding
             let __lithia_value = #value;
@@ -284,6 +297,7 @@ impl VisitMut for LowerEmit<'_> {
         let mut seen: HashSet<String> = HashSet::new();
         let mut emits: Vec<TokenStream> = Vec::new();
         for field in &mut lit.fields {
+            let as_written: Expr = field.expr.clone();
             self.lower_within(&mut field.expr);
             let syn::Member::Named(name) = &field.member else {
                 combine(&mut self.errors, syn::Error::new_spanned(&field.member, "`emit` names outputs"));
@@ -301,7 +315,7 @@ impl VisitMut for LowerEmit<'_> {
                 combine(&mut self.errors, syn::Error::new_spanned(name, format!("{what}`{name}` is named twice")));
                 continue;
             }
-            emits.push(self.emit_of(&token, &field.expr, name.span()));
+            emits.push(self.emit_of(&token, &field.expr, &as_written, name.span()));
         }
         // One write a name, in the order written (spec §3.6).
         *expr = syn::parse_quote!({ #(#emits)* });
@@ -729,7 +743,9 @@ pub(super) fn expand_source_host(
     let written: Vec<syn::Stmt> = body.stmts.clone();
     let never: HashSet<String> = never_pending(&written);
     let no_node: Option<&'static str> = target.is_named().then(|| diagnostics::emit_of_a_unit_host(true));
-    let mut lower: LowerEmit<'_> = LowerEmit::new(outputs, own.holds.is_some(), no_node);
+    let Analysis { names, self_class, evaluated, .. }: Analysis = analyse_block(block);
+    let load_names: Option<LoadNames<'_>> = key.map(|_: &KeyArg| LoadNames::of(block, &names));
+    let mut lower: LowerEmit<'_> = LowerEmit::new(outputs, own.holds.is_some(), no_node, load_names.as_ref());
     lower.visit_block_mut(&mut body);
     let awaits: Vec<Ident> = lower.awaits;
     if let Some(errors) = lower.errors {
@@ -774,6 +790,10 @@ pub(super) fn expand_source_host(
         listed(&declared(outputs, &FirstRun::InTheCall { on_every_path: &never, chromas: &chromas }));
     let own: TokenStream = own_token(None, own.holds);
     let has_outputs: bool = !outputs.is_empty();
+    let returned_load: TokenStream = match &load_names {
+        Some(names) => names.expression(awaits.len(), names.returned),
+        None => quote!(#lithia::__private::LoadExpression::default()),
+    };
     // A named type's source host-node holds `()`, which its body's value must be (spec §4.3).
     let unit: TokenStream = if target.is_named() { quote!(-> ()) } else { TokenStream::new() };
     let create: TokenStream = quote! {
@@ -791,14 +811,13 @@ pub(super) fn expand_source_host(
             __lithia_start,
             #lithia::__private::BlockInTheCall(
                 __lithia_chroma,
-                __lithia_returned.__lithia_ending_once(__lithia_body, __lithia_end, #out),
+                __lithia_returned.__lithia_ending_once(__lithia_body, __lithia_end, #out, #returned_load),
             ),
             #options,
             #decls,
         );
         __lithia_made
     };
-    let Analysis { names, self_class, evaluated, .. }: Analysis = analyse_block(block);
     let creation: Creation<'_> = Creation {
         site,
         dependencies: TokenStream::new(),

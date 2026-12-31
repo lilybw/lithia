@@ -282,10 +282,12 @@ macro_rules! stays {
 #[lithia::test]
 async fn a_write_from_outside_stays_as_the_block_gives_the_same() {
     stays!(true, |read| node!((b: u32) { let _read: u32 = read; emit { b: 1 }; 1u32 }, { key: 1u8 }));
-    // A load is compared by what the block uses, which `read` isn't of.
+    // A load is compared by what its own expression names, which `read` isn't of.
     stays!(true, |read| {
-        let _read: u32 = read;
-        node!((b: u32 { init: 0 }) { emit { b: there(1), node: there(1) }; }, { key: 1u8, init: 0u32 })
+        node!(
+            (b: u32 { init: 0 }) { let _read: u32 = read; emit { b: there(1), node: there(1) }; },
+            { key: 1u8, init: 0u32 }
+        )
     });
 }
 

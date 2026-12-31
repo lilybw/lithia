@@ -13,7 +13,7 @@ use crate::api::options::Equals;
 use crate::engine::graph::async_block::{AsyncBlock, BlockCode};
 use crate::engine::graph::chain::Chain;
 use crate::engine::graph::ids::{AtomicBitsCell, NodeId, RunId, Stamp};
-use crate::engine::graph::keyed::{self, Key};
+use crate::engine::graph::keyed::{self, Key, LastGiven};
 use crate::engine::graph::load::DroppedLoads;
 use crate::engine::graph::node::{AnyNode, BodyAndComparator, BodyCode, BodySlot, Parents, WeakNodeRef};
 use crate::engine::graph::outputs::OutputCells;
@@ -233,6 +233,10 @@ pub(crate) trait ReplacedCode: Default + Send + 'static {
     fn stop(self) -> Option<Self::Dropped>;
     /// Whether a node made with it is `Pending` until a run gives it a value.
     fn begins_pending(&self) -> bool;
+    /// The loads its run hands over, and to which outputs, as a keyed node notes them (spec §4.7).
+    fn loads_given(&self) -> Vec<(Option<u32>, LastGiven)> {
+        Vec::new()
+    }
 }
 
 impl<K: NodeValue> ReplacedCode for BodySlot<K> {

@@ -150,13 +150,37 @@ impl CapturedComparisonInputs {
         }
     }
 
-    /// Whether `later` holds equal inputs; one that cannot be compared equals none.
-    pub(crate) fn same(&self, later: &CapturedComparisonInputs) -> bool {
-        self.0.len() == later.0.len()
-            && self.0.iter().zip(&*later.0).all(|kept: (&Option<StoredInput>, &Option<StoredInput>)| match kept {
-                (Some(stored), Some(later)) => stored.same(&**later),
-                _ => false,
-            })
+    /// Which of its inputs `later`, of the same site, holds no equal of; one that cannot be compared equals none.
+    pub(crate) fn changed(&self, later: &CapturedComparisonInputs) -> Vec<u32> {
+        let kept = (0..).zip(self.0.iter().zip(&*later.0));
+        kept.filter(|(_, kept): &(u32, (&Option<StoredInput>, &Option<StoredInput>))| match kept {
+            (Some(stored), Some(later)) => !stored.same(&**later),
+            _ => true,
+        })
+        .map(|(index, _): (u32, (&Option<StoredInput>, &Option<StoredInput>))| index)
+        .collect()
+    }
+}
+
+/// Which expression of a keyed block gives a load, and the inputs it names; the default is that of a node made of a
+/// future, all of whose inputs it names (spec §4.7).
+#[doc(hidden)]
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
+pub struct LoadExpression {
+    place: u32,
+    /// None where what it names can't be told: any input counts.
+    named: Option<&'static [u32]>,
+}
+
+impl LoadExpression {
+    /// The expression at `place` among its block's.
+    pub fn new(place: u32, named: Option<&'static [u32]>) -> LoadExpression {
+        LoadExpression { place, named }
+    }
+
+    /// Whether it names one of the inputs that `changed`.
+    pub(crate) fn names_any(self, changed: &[u32]) -> bool {
+        self.named.unwrap_or(changed).iter().any(|index: &u32| changed.contains(index))
     }
 }
 
@@ -169,8 +193,8 @@ pub(crate) enum LastGiven {
     Nothing,
     /// A `Ref` of the value.
     Value(AnyValue),
-    /// A load: no two can be compared, so its block's captures stand for it.
-    Load,
+    /// A load: no two can be compared, so its expression, and what that names, stand for it.
+    Load(LoadExpression),
 }
 
 /// What a keyed source node's maker gave its own value last, then each output; empty for a node its body alone writes.

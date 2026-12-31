@@ -51,6 +51,8 @@ pub(crate) struct CaptureAnalyzer {
     scopes: Vec<Bindings>,
     seen: HashSet<String>,
     pub(crate) found: Vec<Ident>,
+    /// The free names called as functions, which are no captures.
+    pub(crate) called: Vec<Ident>,
     pub(crate) uses_self: bool,
     /// How each captured name, `self` included, is used.
     uses: HashMap<String, Uses>,
@@ -250,8 +252,11 @@ impl CaptureAnalyzer {
             }
             Expr::Call(call) => {
                 // A function called by its path is no capture.
-                if !matches!(ungroup_all(&call.func), Expr::Path(_)) {
-                    self.expr(&call.func);
+                match ungroup_all(&call.func) {
+                    Expr::Path(function) => self.called.extend(
+                        single_name(function).filter(|name: &&Ident| !self.is_bound(&name.to_string())).cloned(),
+                    ),
+                    _ => self.expr(&call.func),
                 }
                 for arg in &call.args {
                     self.expr(arg);

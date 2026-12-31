@@ -32,6 +32,7 @@ mod emitting;
 mod fields;
 mod hosted;
 mod keyed;
+mod loads;
 mod options;
 mod reads;
 mod returned;
@@ -210,7 +211,7 @@ fn lower_emits_expr(body: &mut Expr, targets: &EmitTargets<'_>) -> syn::Result<L
     if scan.first.is_none() {
         return Ok(LoweredEmits::default());
     }
-    let mut lower: LowerEmit<'_> = LowerEmit::new(outputs.unwrap_or_default(), held, no_node);
+    let mut lower: LowerEmit<'_> = LowerEmit::new(outputs.unwrap_or_default(), held, no_node, None);
     lower.visit_expr_mut(body);
     let awaits: usize = lower.awaits.len();
     if let Some(errors) = lower.errors {

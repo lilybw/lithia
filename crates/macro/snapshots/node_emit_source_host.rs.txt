@@ -44,7 +44,7 @@
         let __lithia_chroma = :: lithia :: __private :: chroma_of ((__lithia_awaits_0 , (__lithia_awaits_1 , __lithia_returned ) ) ) ;
         let __lithia_end = :: lithia :: __private :: EndsWithNothing ;
         let __lithia_start = :: core :: option :: Option :: Some (:: lithia :: __private :: given_init (:: lithia :: __private :: chroma_of ((__lithia_awaits_0 , __lithia_returned ) ) , __lithia_end , 7 ) ) ;
-        let __lithia_made = :: lithia :: __private :: source (& __LITHIA_SITE , & :: lithia :: __private :: Captured :: default () , __lithia_start , :: lithia :: __private :: BlockInTheCall (__lithia_chroma , __lithia_returned . __lithia_ending_once (__lithia_body , __lithia_end , __lithia_out_node ) , ) , :: lithia :: __private :: Options :: new (:: lithia :: __private :: Policies :: new () ) , | __lithia_p : :: lithia :: __private :: DefaultComparator < _ > | {
+        let __lithia_made = :: lithia :: __private :: source (& __LITHIA_SITE , & :: lithia :: __private :: Captured :: default () , __lithia_start , :: lithia :: __private :: BlockInTheCall (__lithia_chroma , __lithia_returned . __lithia_ending_once (__lithia_body , __lithia_end , __lithia_out_node , :: lithia :: __private :: LoadExpression :: default () ) , ) , :: lithia :: __private :: Options :: new (:: lithia :: __private :: Policies :: new () ) , | __lithia_p : :: lithia :: __private :: DefaultComparator < _ > | {
             # [allow (unused_imports ) ] use :: lithia :: __private :: {
                 ImplicitViaEq as _ , ImplicitViaNone as _
             } ;
