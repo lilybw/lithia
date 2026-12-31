@@ -387,12 +387,17 @@ async fn a_load_follows_what_its_block_makes_it_from() {
         let to: u32 = *x.get();
         let [mut turned, mut deeper, mut assigned, mut lent]: [Page; 4] = Default::default();
         let (zero, mut count): (u32, u32) = (0, 0);
+        let (user, mut held): (User, Held) = (User { id: to }, Held { user: User { id: 0 } });
         let mut loads: Vec<SourceHandle<u32>> = vec![
             node!((a) { turned.turn(to); emit { a: load_page(turned) } }, { key: "method" }).a.clone(),
             node!((a) { if to > 0 { { deeper.turn(to); } } emit { a: load_page(deeper) } }, { key: "deeper" })
                 .a
                 .clone(),
             node!((a) { assigned = Page(to); emit { a: load_page(assigned) } }, { key: "=" }).a.clone(),
+            node!((a) { held.user = user.clone(); emit { a: load_page(Page(held.user.id)) } }, { key: "field =" })
+                .a
+                .clone(),
+            user.loaded(),
             node!((a) { turn(&mut lent, to); emit { a: load_page(lent) } }, { key: "&mut" }).a.clone(),
             node!((a) { count += to; emit { a: load_page(Page(count)) } }, { key: "+=" }).a.clone(),
             node!(
@@ -463,10 +468,10 @@ async fn a_load_follows_what_its_block_makes_it_from() {
     });
     lithia::flush().await;
     let made: Vec<SourceHandle<u32>> = made_by(&maker);
-    assert_eq!(held_by(&made).await, [10; 16]);
+    assert_eq!(held_by(&made).await, [10; 18]);
     x.set(2);
     lithia::flush().await;
-    assert_eq!(held_by(&made).await, [20; 16]);
+    assert_eq!(held_by(&made).await, [20; 18]);
 }
 
 /// What the pieces of an app reach through one struct, which can't be compared: neither can its `client`.
@@ -481,6 +486,22 @@ struct App {
 #[derive(Clone)]
 struct User {
     id: u32,
+}
+
+impl User {
+    fn number(&self) -> u32 {
+        self.id
+    }
+
+    /// Loads by a field of a `self` that the block uses whole too.
+    fn loaded(&self) -> SourceHandle<u32> {
+        node!((a) { let _: u32 = self.number(); emit { a: load_page(Page(self.id)) } }, { key: "whole" }).a.clone()
+    }
+}
+
+/// Holds a struct that a block replaces.
+struct Held {
+    user: User,
 }
 
 #[derive(Clone)]
