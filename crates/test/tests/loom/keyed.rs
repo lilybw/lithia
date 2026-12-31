@@ -77,8 +77,8 @@ fn a_keyed_child_is_reclaimed_while_its_handle_drops() {
     });
 }
 
-/// A creator is disposed while its rerun reclaims a keyed child: the child is let go with the
-/// creator's holdover, whichever comes first.
+/// A creator is disposed while its rerun reclaims a keyed child: the child is then a node like any other, whichever comes
+/// first, and goes as its parent does.
 #[test]
 fn a_creator_is_disposed_while_its_run_reclaims() {
     check(|| {
@@ -102,14 +102,14 @@ fn a_creator_is_disposed_while_its_run_reclaims() {
             scope.batch(|| tick.set(1));
             lithia::dispose(&creator);
             scope.flush();
+            drop(k);
             // A disposed node's run no longer counts for `flush`, so a body still running on the
             // worker may hold a creation it has not dropped yet; a leak would spin here.
-            while scope.live() > 2 {
+            while scope.live() > 1 {
                 if !model::run_one() {
                     loom::thread::yield_now();
                 }
             }
-            drop(k);
         });
     });
 }

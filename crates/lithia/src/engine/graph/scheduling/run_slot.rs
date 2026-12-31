@@ -104,6 +104,11 @@ impl RunSlot {
         !self.restart && !self.control.is_cancelled() && !self.owes_a_release()
     }
 
+    /// Whether a run is due once it has ended or emitted: it was superseded, or input waits for it.
+    pub(crate) fn has_a_successor_due(&self) -> bool {
+        self.restart || !self.waiting_input.is_empty()
+    }
+
     /// Whether its first poll has yet to release, though it took over only propagation windows released before, or it
     /// still owes one of those it serves a release (spec §7.2).
     pub(crate) fn owes_a_release(&self) -> bool {

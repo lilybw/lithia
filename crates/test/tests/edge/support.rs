@@ -388,7 +388,7 @@ async fn an_anchor_that_returns_holds_again_what_support_let_go_of() {
 }
 
 #[lithia::test]
-async fn a_new_writer_holds_again_what_support_let_go_of() {
+async fn a_block_holds_what_it_may_write_until_a_writer_it_made_does() {
     let base: usize = lithia::testing::live_nodes().await;
     let go: SourceHandle<u32> = node!(2);
     let x: SourceHandle<u32> = node!(0);
@@ -396,34 +396,23 @@ async fn a_new_writer_holds_again_what_support_let_go_of() {
     let e: DerivedHandle<()> = node!(|x| seen.store(*x.get(), Ordering::SeqCst));
     let (tx, rx): (oneshot::Sender<()>, oneshot::Receiver<()>) = oneshot::channel();
     let parent: SourceHandle<u32> = go.clone();
-    // Holds `x` only inside its body; once told to, its run creates a writer of `x` on `go`.
+    // Holds `x` inside its body; once told to, it creates a writer of `x` on `go`, and ends.
     let block: SourceHandle<()> = node!(async move {
         let _ = rx.await;
         node!(|parent| x.set(*parent.get() * 10));
-        std::future::pending::<()>().await;
     });
-    // Scoped, so each lives by its handle; their bodies keep `block` and `e` alive.
-    let keep_block: DerivedHandle<()> = node!(|go| {
-        let _ = (go.get(), block.get());
-    })
-    .scoped();
-    let keep_e: DerivedHandle<()> = node!(|go| {
-        let _ = (go.get(), e.get());
-    })
-    .scoped();
     lithia::flush().await;
-    drop((e, block)); // nothing anchors `x` or its writer: support lets go of `e`
-    assert_eq!(lithia::testing::live_nodes().await, base + 6);
+    drop((e, block)); // nobody holds them, and the block may still write `x`
+    assert_eq!(lithia::testing::live_nodes().await, base + 4);
     tx.send(()).unwrap();
     until(|| seen.load(Ordering::SeqCst) == 20).await; // the block's run goes on outside any flush
-    assert_eq!(lithia::testing::live_nodes().await, base + 7);
-    drop(keep_e); // the new writer, on the anchored `go`, keeps `e`
-    assert_eq!(lithia::testing::live_nodes().await, base + 6);
+    lithia::testing::settled(&go).await;
+    assert_eq!(lithia::testing::live_nodes().await, base + 4, "its writer, on the held `go`, in place of the block");
     go.set(3);
     lithia::flush().await;
     assert_eq!(seen.load(Ordering::SeqCst), 30);
-    drop(keep_block);
-    assert_eq!(lithia::testing::live_nodes().await, base + 1);
+    drop(go);
+    assert_eq!(lithia::testing::live_nodes().await, base);
 }
 
 /// `x`, `d` that reads it and `w` that reads `d` and may write `x`: each holds the next.
@@ -483,6 +472,7 @@ async fn a_write_cycle_ends_with_one_of_its_nodes_disposed_or_its_source_scoped(
 
 #[lithia::test]
 async fn a_write_cycle_a_rerun_replaces_ends_unless_something_outside_reads_it() {
+    // The first run's cycle, with its reader outside, is the only one a rerun leaves.
     for (read_outside, left) in [(false, 0), (true, 4)] {
         let base: usize = lithia::testing::live_nodes().await;
         let runs: Arc<AtomicU32> = Arc::new(AtomicU32::new(0));
@@ -507,8 +497,11 @@ async fn a_write_cycle_a_rerun_replaces_ends_unless_something_outside_reads_it()
             page.set(turned);
             lithia::flush().await;
         }
+        let (held, cycle): (usize, usize) = (2, 3);
+        assert_eq!(lithia::testing::live_nodes().await, base + held + cycle + left, "read outside: {read_outside}");
+        // Its maker gone, the last run's cycle is one like any other (spec §10.1).
         drop((maker, page, writer));
-        assert_eq!(lithia::testing::live_nodes().await, base + left, "read outside: {read_outside}");
+        assert_eq!(lithia::testing::live_nodes().await, base + cycle + left, "read outside: {read_outside}");
     }
 }
 
@@ -686,36 +679,32 @@ async fn a_temporary_anchor_on_a_supported_node_walks_little() {
     assert!(walked < children, "rises walked {walked} nodes");
 }
 
+/// The node that `lithia::spawn_blocking` makes once the run that began it is gone runs, and stays while its parent does.
 #[lithia::test]
-async fn blocking_work_creating_after_its_node_was_freed_warns() {
-    let _ = events();
+async fn a_node_blocking_work_makes_after_its_maker_was_freed_is_one_like_any_other() {
     let (go_tx, go_rx): (std::sync::mpsc::Sender<()>, std::sync::mpsc::Receiver<()>) = std::sync::mpsc::channel();
     let go_rx: Arc<Mutex<std::sync::mpsc::Receiver<()>>> = Arc::new(Mutex::new(go_rx));
-    let created: Arc<AtomicBool> = Arc::new(AtomicBool::new(false));
-    let other: SourceHandle<u32> = node!(0);
-    let line: u32 = line!() + 12;
+    let sum: Arc<AtomicU32> = Arc::default();
+    let other: SourceHandle<u32> = node!(1);
     {
         let k: SourceHandle<u32> = node!(0);
         node!(|k| {
             let _ = k.get();
-            let (go_rx, created, other): (
-                Arc<Mutex<std::sync::mpsc::Receiver<()>>>,
-                Arc<AtomicBool>,
-                SourceHandle<u32>,
-            ) = (go_rx.clone(), created.clone(), other.clone());
+            let (go_rx, sum, other): (Arc<Mutex<std::sync::mpsc::Receiver<()>>>, Arc<AtomicU32>, SourceHandle<u32>) =
+                (go_rx.clone(), sum.clone(), other.clone());
             lithia::spawn_blocking(move || {
                 let _ = go_rx.lock().unwrap().recv();
                 node!(|other| {
-                    let _ = other.get();
+                    sum.fetch_add(*other.get(), Ordering::SeqCst);
                 });
-                created.store(true, Ordering::SeqCst);
             });
         });
         lithia::flush().await;
     } // `k` goes, and the effect with it, while its blocking work waits
     go_tx.send(()).unwrap();
-    until(|| created.load(Ordering::SeqCst)).await;
-    assert!(warned("freed before its first run", line, Duration::from_secs(2)).await);
+    until(|| sum.load(Ordering::SeqCst) == 1).await;
+    other.set(10);
+    until(|| sum.load(Ordering::SeqCst) == 11).await;
 }
 
 #[lithia::test]

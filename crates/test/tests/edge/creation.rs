@@ -35,21 +35,6 @@ async fn only_a_key_outside_a_body_is_noted() {
     drop((plain, keyed));
 }
 
-/// A node a body frees before its first run is its creator's to account for, not the freed node's.
-#[lithia::test]
-async fn a_node_freed_inside_a_body_before_its_first_run_is_not_warned_about() {
-    let _ = events();
-    let trigger: SourceHandle<u32> = node!(0);
-    let line: u32 = line!() + 3;
-    let _maker: DerivedHandle<()> = node!(|trigger| {
-        let _ = trigger.get();
-        let _: DerivedHandle<u32> = node!(|trigger| *trigger.get());
-    });
-    lithia::flush().await;
-    let at: String = format!("creation.rs:{line}:");
-    assert!(!reported(Level::WARN, &["freed before its first run", &at]), "a node made in a body was warned about");
-}
-
 /// A keyed async node its creator makes again stops the block the last run started.
 #[lithia::test]
 async fn a_refreshed_async_node_stops_its_old_block() {

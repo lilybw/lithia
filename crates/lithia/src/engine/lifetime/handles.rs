@@ -8,9 +8,9 @@ use std::sync::Arc;
 use std::sync::atomic::Ordering;
 
 use crate::NodeValue;
-use crate::api::handle::NodeHandle;
+use crate::api::handle::{HandlePart, NodeHandle};
 use crate::engine::graph::lifetime::OutputLifetime;
-use crate::engine::graph::node::AnyNode;
+use crate::engine::graph::node::{AnyNode, NodeRef};
 use crate::engine::graph::outputs::AnyOutput;
 use crate::engine::graph::place::ValueLocation;
 use crate::engine::lifetime::op::{self, Operation};
@@ -77,6 +77,29 @@ impl Held for NodeHandle {
     }
 }
 
+/// A node or an output held as by an outside handle, where no handle may be there yet, or any more.
+pub(crate) struct HeldAsByAHandle(NodeHandle);
+
+impl HeldAsByAHandle {
+    /// Holds `node`, or its output at `output_index`. Not while the batch is borrowed: a node reached again may owe a run.
+    pub(crate) fn new(node: NodeRef, output_index: Option<u32>) -> HeldAsByAHandle {
+        let handle: NodeHandle = NodeHandle { node, output_index, part: HandlePart::Value };
+        add_outside(&handle, 1);
+        HeldAsByAHandle(handle)
+    }
+
+    /// The node, or the host-node of the output.
+    pub(crate) fn node(&self) -> &NodeRef {
+        &self.0.node
+    }
+}
+
+impl Drop for HeldAsByAHandle {
+    fn drop(&mut self) {
+        drop_outside(&self.0);
+    }
+}
+
 /// Counts `count` more outside handles of `held`, which anchor its node, and for an output, hold what depends on it.
 pub(crate) fn add_outside<P: Held>(held: &P, count: usize) {
     support::rise::add_anchors(held.as_node().lifetime(), count, || held.handle().node);
@@ -96,11 +119,7 @@ pub(crate) fn drop_outside<P: Held>(held: &P) {
             settle_own_count(held, output);
         }
     }
-    let before: usize = held.as_node().lifetime().anchors.fetch_sub(1, Ordering::SeqCst);
-    debug_assert!(before > 0, "lithia: a handle dropped an anchor it did not hold");
-    if before == 1 {
-        support::counts::note_last_anchor_fell(held.handle().node);
-    }
+    support::counts::drop_anchor(held.as_node().lifetime(), || held.handle().node);
 }
 
 /// An outside handle of `held`, an `output`, came, or its last one went: if it is scoped or its host-node disposed, what

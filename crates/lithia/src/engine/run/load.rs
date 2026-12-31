@@ -8,7 +8,6 @@ use std::future::Future;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::pin::Pin;
 use std::sync::Arc;
-use std::sync::atomic::Ordering;
 use std::task::{Context, Poll, Waker};
 
 use tokio::runtime::{EnterGuard, Handle};
@@ -17,7 +16,7 @@ use crate::engine::context::{self, BatchTarget, Frame};
 use crate::engine::diag;
 use crate::engine::exec::fast_path::{self, RuntimeKey};
 use crate::engine::exec::spawn::{RuntimeOrphan, spawn};
-use crate::engine::graph::ids::{self, Stamp, WriterId};
+use crate::engine::graph::ids::{self, RunId, Stamp, WriterId};
 use crate::engine::graph::keyed::LastGiven;
 use crate::engine::graph::lifetime::Lifetime;
 use crate::engine::graph::load::{Load, TaskTakenIn, ValueOnceThere};
@@ -26,7 +25,7 @@ use crate::engine::graph::outputs::AnyValue;
 use crate::engine::graph::propagation_window::{PropagationWindow, PropagationWindowTokens};
 use crate::engine::graph::scope::{HoldsNodesForNow, Scope};
 use crate::engine::graph::sets::WriterSet;
-use crate::engine::lifetime::last_item;
+use crate::engine::lifetime::{ending, last_item};
 use crate::engine::protocol::after_unlock::{AfterUnlock, drain_returning_tokens};
 use crate::engine::protocol::batch::{self, Batch};
 use crate::engine::protocol::deliver::{
@@ -37,6 +36,7 @@ use crate::engine::protocol::first_poll::{HeldWindows, first_poll_is_due_no_more
 use crate::engine::run::control::RunControl;
 use crate::engine::run::emit::{EmitCollector, PolledEmits, RunOfBody, Write, Written, WrittenBy, write_value};
 use crate::engine::run::future::{PanicPayload, panic_message, polled_as_a_host};
+use crate::engine::run::limit::TimeForLastEmission;
 use crate::testing::run_tasks::RunTaskReference;
 use crate::{Failure, Site};
 
@@ -114,6 +114,7 @@ pub(crate) struct LoadTask {
     value: Option<ValueOnceThere>,
     /// Whether its first poll has ended, which the windows its output holds wait for (spec §3.6).
     polled_once: bool,
+    time: TimeForLastEmission,
 }
 
 /// What the loads a poll handed over came to.
@@ -185,6 +186,7 @@ fn take_in(
             written_in: Some(written_in),
             value: Some(value),
             polled_once: false,
+            time: TimeForLastEmission::default(),
         };
         left.append(hold(node, task.load.output, windows));
         match node.visible_state_of(task.load.output).takes_in(Box::new(task)) {
@@ -225,6 +227,7 @@ pub(crate) fn first_poll_from_outside(
         written_in: None,
         value: Some(value),
         polled_once: false,
+        time: TimeForLastEmission::default(),
     });
     let polled: LoadPoll = {
         let _context: Option<EnterGuard<'_>> = runtime.map(Handle::enter);
@@ -369,10 +372,6 @@ impl LoadTask {
         since: Stamp,
     ) -> PropagationWindowTokens {
         let first: bool = !std::mem::replace(&mut self.polled_once, true);
-        if !first || emits.emitted || matches!(polled, LoadPoll::Ended(_)) {
-            // The run that handed it over is under way, as one of its own polls would have it (spec §12).
-            node.diagnostics().under_way.store(true, Ordering::Release);
-        }
         // Its landing recorded the windows its output held for it, and so did each value its code emitted.
         let mut batch: Batch = self.frame.take_batch();
         let mut held: HeldWindows = batch.held.take_those_of(node, self.load.output);
@@ -386,6 +385,10 @@ impl LoadTask {
                 None
             }
         };
+        let lands: bool = written.as_ref().is_some_and(|written: &Written| written.landed.is_some());
+        let run: Option<RunId> = self.origin().run.as_ref().map(|run: &Arc<RunControl>| run.id());
+        let is_last: bool = (emits.own_value || (lands && self.load.output.is_none()))
+            && ending::note_emission(node.as_node(), &node.scheduling().lock(), run, Some(&self.load));
         let next: Option<Box<LoadTask>> = written.as_mut().and_then(|written: &mut Written| written.next.take());
         let origin: &Arc<LoadOrigin> = self.origin();
         let landed: Stamp = written.as_ref().and_then(|written: &Written| written.landed).unwrap_or_default();
@@ -427,6 +430,9 @@ impl LoadTask {
             closes.append(deliver_into(batch, &windows, origin.writer, item));
         }
         closes.append(held.let_go());
+        if is_last {
+            ending::end_after_last_emission(node);
+        }
         start_tasks(node, tasks);
         closes
     }
@@ -455,9 +461,22 @@ impl LoadTask {
         }
         let _landing: LoadLanding<'_> = LoadLanding::new(node.lifetime());
         let since: Stamp = ids::now();
-        let (polled, emits): (LoadPoll, PolledEmits) = self.poll_value(node, cx);
+        let (mut polled, emits): (LoadPoll, PolledEmits) = self.poll_value(node, cx);
+        // What it gives just as its time is over still counts.
+        let time_is_over: bool = matches!(polled, LoadPoll::Pending) && self.time.is_over(node, cx);
+        if time_is_over {
+            if !emits.own_value {
+                diag::stopped_without_last_emission(node.site_of(self.load.output));
+            }
+            self.value = None;
+            polled = LoadPoll::Ended(self.write().ends_without_value(node.as_node(), None));
+        }
         let goes_on: Poll<()> = if matches!(polled, LoadPoll::Pending) { Poll::Pending } else { Poll::Ready(()) };
-        (goes_on, self.deliver(node, polled, emits, since))
+        let closes: PropagationWindowTokens = self.deliver(node, polled, emits, since);
+        if time_is_over {
+            ending::end_after_last_emission(node);
+        }
+        (goes_on, closes)
     }
 }
 

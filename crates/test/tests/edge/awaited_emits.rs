@@ -1938,17 +1938,6 @@ async fn a_write_that_drops_a_blocks_load_releases_what_its_code_created() {
     assert_eq!((*block.get(), lithia::testing::live_nodes().await), (6, base + 1));
 }
 
-/// A block dropped while its value is first awaited had not got its first run under way, whichever way it says so.
-#[lithia::test]
-async fn a_block_dropped_while_its_value_is_first_awaited_warns() {
-    let _ = lithia_test::events(); // collect from the start
-    let line: u32 = line!() + 1;
-    let block: SourceHandle<u32> = node!({ emit { node: pending::<u32>() } });
-    lithia::flush().await;
-    drop(block);
-    assert!(lithia_test::warned(file!(), "freed before its first run", line, Duration::from_secs(2)).await);
-}
-
 /// How many tasks the test's runtime has, itself aside: runs and loads, and whatever the test spawned.
 fn tasks_alive() -> usize {
     tokio::runtime::Handle::current().metrics().num_alive_tasks()

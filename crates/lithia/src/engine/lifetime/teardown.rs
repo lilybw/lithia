@@ -3,12 +3,9 @@
 
 //! Freeing a node, and detaching one that is freed or torn down: the steps both paths share (spec §10.1, §10.4).
 
-use std::sync::atomic::Ordering;
-
 use tokio::runtime::Handle;
 
 use crate::api::options::Equals;
-use crate::engine::diag;
 use crate::engine::graph::node::{AnyNode, Node, NodeRef, Parents};
 use crate::engine::graph::parts::{BodyPart, ChromaPart, InputEdges, InputsPart, KeyedPart, OutputsPart, ReplacedCode};
 use crate::engine::graph::propagation_window::PropagationWindowTokens;
@@ -28,7 +25,7 @@ pub(crate) struct Detached {
 /// Takes the node off its scope's live count and its parents' subscriber lists.
 pub(crate) fn detach(node: &dyn AnyNode) -> Detached {
     #[cfg(feature = "test-util")]
-    if node.lifetime().counted.swap(false, Ordering::SeqCst) {
+    if node.lifetime().counted.swap(false, std::sync::atomic::Ordering::SeqCst) {
         node.identity().scope.node_freed();
     }
     let parents: Option<Parents> = node.inputs().and_then(|inputs: &InputEdges| inputs.parents.lock().take());
@@ -100,10 +97,6 @@ impl<Chroma: ChromaPart, Inputs: InputsPart, Outputs: OutputsPart, Body: BodyPar
 {
     fn drop(&mut self) {
         let _op: Operation = op::enter();
-        let ghost: bool = self.visible_state.is_ghost();
-        if self.diagnostics.warn_first_run && !ghost && !self.diagnostics.under_way.load(Ordering::Acquire) {
-            diag::freed_before_first_run(self.identity.site);
-        }
         // Woken, a load finds its node gone and drops its future.
         let erased: &dyn AnyNode = self;
         erased.drop_every_load().wake();

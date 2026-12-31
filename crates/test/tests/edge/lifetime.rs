@@ -656,6 +656,7 @@ async fn a_reader_kept_late_brings_its_node_s_first_run() {
                 runs.fetch_add(1, Ordering::SeqCst);
                 5u32
             })
+            .scoped()
             .node
             .state()
         }
@@ -692,7 +693,7 @@ async fn a_reader_kept_late_brings_its_node_s_first_run() {
 
 /// A body that captures a reader not kept yet reaches its node through the capture alone: the reader it was cloned from
 /// still keeps nothing, in memory or running (spec §3.4, §10.1).
-#[lithia::test]
+#[lithia::test(tokio::test(flavor = "current_thread", start_paused = true))]
 async fn a_captured_reader_does_not_keep_the_one_it_was_cloned_from() {
     let id: SourceHandle<u32> = node!(1);
     let base: usize = lithia::testing::live_nodes().await;
@@ -724,7 +725,7 @@ async fn a_captured_reader_does_not_keep_the_one_it_was_cloned_from() {
         lithia::testing::settled(&id).await;
         assert_eq!(lithia::testing::live_nodes().await, base);
 
-        // A body that never ends holds its reader for good, and so must not hold the node it reads by it.
+        // A body that never ends holds its reader until its time is over, and so must not hold the node it reads by it.
         let input: SourceHandle<u32> = node!(1);
         let memo: DerivedHandle<u32> = node!(|input| *input.get()).scoped();
         let (at_its_wait, waits): (tokio::sync::mpsc::UnboundedSender<()>, _) = tokio::sync::mpsc::unbounded_channel();
@@ -747,14 +748,8 @@ async fn a_captured_reader_does_not_keep_the_one_it_was_cloned_from() {
         });
         assert!(waits.recv().await.is_some());
         drop((input, memo, watcher));
-        let freed: Result<(), tokio::time::error::Elapsed> = tokio::time::timeout(Duration::from_secs(10), async {
-            while lithia::testing::live_nodes().await != base {
-                tokio::task::yield_now().await;
-            }
-        })
-        .await;
-        let left: usize = lithia::testing::live_nodes().await - base;
-        assert!(freed.is_ok(), "{left} nodes left, as a dependency: {as_dependency}");
+        tokio::time::sleep(Duration::from_secs(11)).await;
+        assert_eq!(lithia::testing::live_nodes().await, base, "as a dependency: {as_dependency}");
     }
 }
 
@@ -800,4 +795,19 @@ async fn a_node_reached_again_runs_on_the_write_it_missed() {
         lithia::flush().await;
         assert_eq!(*seen.lock().unwrap(), [1, 5, 9], "support holds it");
     }
+}
+
+/// A scoped node let go of before its first run still has the last value of a parent disposed of meanwhile to run on.
+#[lithia::test]
+async fn a_node_reached_again_runs_on_the_last_value_of_a_parent_it_lost() {
+    let x: SourceHandle<u32> = node!(1);
+    let doubled: DerivedHandle<u32> = node!(async |x| *x.get() * 2).scoped();
+    let state: StateReader = doubled.node.state();
+    drop(doubled);
+    x.set(5);
+    lithia::dispose(&x);
+    let again: StateReader = state.clone();
+    lithia::flush().await;
+    lithia_test::until(|| *again.get() != State::Pending).await;
+    assert_eq!(*again.get(), State::Ready);
 }

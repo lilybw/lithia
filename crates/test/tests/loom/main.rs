@@ -13,6 +13,7 @@ mod creation;
 mod disposal;
 mod flicker;
 mod keyed;
+mod last_emission;
 mod lifetime;
 mod loads;
 mod outputs;

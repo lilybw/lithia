@@ -233,6 +233,10 @@ pub(crate) trait ReplacedCode: Default + Send + 'static {
     fn stop(self) -> Option<Self::Dropped>;
     /// Whether a node made with it is `Pending` until a run gives it a value.
     fn begins_pending(&self) -> bool;
+    /// Whether it changes its node though nothing else can, as an async source's block does until it ends (spec §10.1).
+    fn changes_its_node_by_itself(&self) -> bool {
+        false
+    }
     /// The loads its run hands over, and to which outputs, as a keyed node notes them (spec §4.7).
     fn loads_given(&self) -> Vec<(Option<u32>, LastGiven)> {
         Vec::new()

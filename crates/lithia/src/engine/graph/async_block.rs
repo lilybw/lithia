@@ -110,6 +110,10 @@ impl<K: NodeValue> ReplacedCode for CurrentBlock<K> {
         }
     }
 
+    fn changes_its_node_by_itself(&self) -> bool {
+        matches!(self.code, Some(BlockCode::Async(_)))
+    }
+
     fn loads_given(&self) -> Vec<(Option<u32>, LastGiven)> {
         let Some(BlockCode::HandsOver(loads)) = &self.code else { return Vec::new() };
         loads.iter().map(UnstartedLoad::given).collect()

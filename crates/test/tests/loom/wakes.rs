@@ -66,8 +66,8 @@ fn disposal_wakes_a_parked_run() {
     });
 }
 
-/// A node freed with its run parked on a future that never wakes it: the node's drop wakes the
-/// run, which finds the node gone and drops its future, captures included (spec §10.1).
+/// A scoped node goes with its run parked on a future that never wakes it: its last handle wakes the run, which finds the
+/// node gone and drops its future, captures included (spec §10.2).
 #[test]
 fn freeing_a_node_wakes_its_parked_run() {
     check(|| {
@@ -79,7 +79,8 @@ fn freeing_a_node_wakes_its_parked_run() {
                     let value: u32 = *a.get();
                     Parked.await;
                     value
-                });
+                })
+                .scoped();
                 (a, waiting)
             });
             model::run_one();

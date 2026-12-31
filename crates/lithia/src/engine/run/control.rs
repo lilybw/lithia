@@ -200,10 +200,12 @@ impl RunControl {
 
     /// Wakes the run's task so it stops at its next poll boundary.
     pub(crate) fn wake(&self) {
-        let waker: Option<Waker> = self.waker.lock().clone();
-        if let Some(waker) = waker {
-            waker.wake();
-        }
+        self.waker().into_iter().for_each(Waker::wake);
+    }
+
+    /// The run's task's waker, if that was polled before.
+    pub(crate) fn waker(&self) -> Option<Waker> {
+        self.waker.lock().clone()
     }
 
     pub(super) fn set_waker(&self, waker: &Waker) {

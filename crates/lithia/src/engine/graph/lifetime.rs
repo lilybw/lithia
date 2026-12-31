@@ -18,8 +18,6 @@ pub(crate) struct Lifetime {
     pub(crate) counted: AtomicBool,
     /// Outside handles that anchor the node.
     pub(crate) anchors: AtomicUsize,
-    /// What keeps the node supported until it comes to rest, though nothing else may reach it (spec §10.5).
-    pub(crate) kept_until_rest: AtomicU32,
     /// Handles that bodies captured; readers for the unread-memo warning.
     pub(crate) captured: AtomicUsize,
     /// Self-reference while support holds the node.
@@ -32,8 +30,9 @@ pub(crate) struct Lifetime {
     pub(crate) support_flags: AtomicU32,
     /// Set by `.scoped()`: only the node's own handles support it.
     pub(crate) scoped: AtomicBool,
-    /// Whether support holds the node while an anchor reaches it: a top-level node with parents.
-    pub(crate) supportable: bool,
+    /// Whether support may hold the node: it has a body, and is no node a run made that its maker holds or replaced.
+    /// Set for good, under the maker's scheduling lock, as its maker leaves it behind (spec §10.1).
+    pub(crate) supportable: AtomicBool,
     /// Nodes whose bodies may write this node, made when the first registers: a word in every node for what few nodes
     /// have.
     pub(crate) writing_nodes: Mutex<Option<Box<WritingNodes>>>,
@@ -83,19 +82,18 @@ pub(crate) struct CreatedInRun {
 impl Lifetime {
     /// A new node's, anchored once by the handle its creation returns, with the support flags `flags`.
     #[inline]
-    pub(crate) fn new(created: CreatedInRun, flags: u32, supportable: bool) -> Lifetime {
+    pub(crate) fn new(created: CreatedInRun, flags: u32) -> Lifetime {
         Lifetime {
             #[cfg(feature = "test-util")]
             counted: AtomicBool::new(true),
             anchors: AtomicUsize::new(1),
-            kept_until_rest: AtomicU32::new(0),
             captured: AtomicUsize::new(0),
             support: Mutex::new(None),
             support_edges: AtomicU64::new(0),
             blocking_parents: AtomicU64::new(0),
             support_flags: AtomicU32::new(flags),
             scoped: AtomicBool::new(false),
-            supportable,
+            supportable: AtomicBool::new(false),
             writing_nodes: Mutex::new(None),
             created,
             undecided: AtomicBool::new(false),
@@ -126,6 +124,12 @@ impl Lifetime {
     #[inline]
     pub(crate) fn lineage(&self) -> Option<&Arc<Lineage>> {
         self.created.lineage.as_ref()
+    }
+
+    /// Whether support may hold the node.
+    #[inline]
+    pub(crate) fn is_supportable(&self) -> bool {
+        self.supportable.load(Ordering::SeqCst)
     }
 
     /// The node whose run's generation holds this node, if one does and it is alive.

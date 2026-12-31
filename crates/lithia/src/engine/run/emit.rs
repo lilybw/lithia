@@ -88,6 +88,8 @@ struct DirectedEmits {
 pub(crate) struct PolledEmits {
     /// Whether it emitted at all, whether or not a value changed (spec §7.3 item 4).
     pub(crate) emitted: bool,
+    /// Whether it emitted its node's own value, whether or not that changed.
+    pub(crate) own_value: bool,
     /// The newest stamp its emits took, or none.
     pub(crate) newest: Stamp,
     /// The values it handed over, whose tasks start once the poll has ended (spec §3.6).
@@ -226,6 +228,7 @@ fn cell_at_creation(outputs: &OutputCells, own: Option<Arc<dyn AnyOutput>>, outp
 pub(crate) fn emit(written_in: RunOfBody, output: Option<u32>, value: AnyValue) {
     match directed(written_in) {
         EmitTarget::Run { node, run, own_value, load } => {
+            with_innermost(|body: &mut DirectedEmits| body.polled.own_value |= output.is_none());
             let write: Write<'_> = Write { by: WrittenBy::of_an_emit(&run, load.as_ref(), output), output };
             if let Some(Written { landed, next, .. }) = write_value(&node, &write, value, own_value) {
                 with_innermost(|body: &mut DirectedEmits| {

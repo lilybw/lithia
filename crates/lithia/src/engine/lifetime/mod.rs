@@ -6,6 +6,7 @@
 pub(crate) mod constant;
 pub(crate) mod dispose;
 pub(crate) mod drops;
+pub(crate) mod ending;
 pub(crate) mod handles;
 pub(crate) mod last_item;
 pub(crate) mod op;

@@ -13,7 +13,6 @@ use crate::api::handle::{DerivedHandle, NodeHandle, SourceHandle};
 use crate::api::options::{Equals, KeyGiven, KeyOption, Options};
 use crate::api::site::SiteAddress;
 use crate::engine::context;
-use crate::engine::diag::Diagnostics;
 use crate::engine::graph::chain::Chain;
 use crate::engine::graph::identity::Identity;
 use crate::engine::graph::ids::{self, AtomicBitsCell, NodeId, Stamp, WriterId};
@@ -33,8 +32,8 @@ use crate::engine::graph::scheduling::{Scheduling, SchedulingLockGuard};
 use crate::engine::graph::scope::Scope;
 use crate::engine::graph::sub_nodes::SubNodeStamps;
 use crate::engine::graph::visible_state::VisibleState;
-use crate::engine::lifetime::handles::HandleAnchoring;
-use crate::engine::lifetime::support;
+use crate::engine::lifetime::handles::{HandleAnchoring, HeldAsByAHandle};
+use crate::engine::lifetime::{ending, support};
 use crate::engine::protocol::batch;
 use crate::engine::protocol::reclaim::{holds_creations, keep_lineage, mark_decided, refresh, unclaim};
 use crate::engine::run::control::RunControl;
@@ -122,7 +121,7 @@ where
         None => (None, None),
         Some(KeyGiven(mut keyed)) => {
             if let Some(reclaimed) = take_reclaimed(&mut keyed, captured) {
-                let node: TypedNodeRef<K> = keyed::typed(reclaimed);
+                let node: TypedNodeRef<K> = keyed::typed(reclaimed.node().clone());
                 reuse::<Body>(&node, site, keyed, value, code, options.equals, &outputs);
                 return node;
             }
@@ -151,13 +150,8 @@ where
     let id: NodeId = ids::next_node_id();
     let lineage: Option<Arc<Lineage>> = lineage_for(run.as_ref(), creator_node.as_ref(), site, key.as_ref());
     let writer: WriterId = lineage.as_ref().map_or(WriterId::node(id), |lineage: &Arc<Lineage>| lineage.id);
-    let closed: bool = creator_node
-        .as_ref()
-        .is_some_and(|creator: &NodeRef| !holds_creations(creator.as_node(), &creator.scheduling().lock()));
-    let held: bool = creator_node.is_some() && !closed;
     let top_level: bool = run.is_none();
-    let supportable: bool = top_level && !parents.is_empty() && has_body;
-    let warn_first_run: bool = has_body && (top_level || (!held && !closed));
+    let changes_itself: bool = top_level && code.changes_its_node_by_itself();
     scope.node_created();
     let created: CreatedInRun = CreatedInRun { creator, lineage, held_by: Mutex::new(None) };
     let node: TypedNodeRef<K> = Node::<Chroma, Inputs, Outputs, Body, Key::RecordPart> {
@@ -165,8 +159,7 @@ where
         visible_state: VisibleState::new(pending, stamps),
         scheduling: Scheduling::new(has_body, Body::RUN_AT_CREATION),
         // Its handle anchors it until `node!` returns.
-        lifetime: Lifetime::new(created, support::flags::SUPPORTED, supportable),
-        diagnostics: Diagnostics::new(warn_first_run),
+        lifetime: Lifetime::new(created, support::flags::SUPPORTED),
         body: Body::new(value, code, options.equals),
         inputs: OptionalPart::made(|| InputEdges {
             parents: Mutex::new(Some(owned)),
@@ -191,6 +184,9 @@ where
         note_first_given(&node, loads, pending || starts_with_init);
     }
     let erased: NodeRef = node.clone();
+    if changes_itself {
+        ending::support_until_its_block_ends(erased.lifetime());
+    }
     // A child of disposed parents is linked like any other, and runs once as written (spec §10.5).
     if !parents.is_empty() {
         protocol::link::link(&erased, &parents);
@@ -199,12 +195,15 @@ where
     if keyed && top_level {
         crate::engine::diag::key_outside_run(site);
     }
-    if let Some(creator) = creator_node.as_ref() {
-        join_creator(&erased, creator, keyed, site);
-    }
+    let maker_lives: bool =
+        creator_node.as_ref().is_some_and(|creator: &NodeRef| join_creator(&erased, creator, keyed, site));
     drop(creator_node);
-    if supportable {
-        hold_by_support(&erased, site);
+    if !maker_lives {
+        // Made outside any run, or left behind as it is made.
+        support::edges::leave_behind(&erased);
+        if has_body {
+            hold_by_support(&erased, site);
+        }
     }
     // Once the node is held, so that its writer edges find it supported.
     if !targets.is_empty() {
@@ -247,12 +246,12 @@ fn sorted_parents(deps: &[NodeHandle]) -> smallvec::SmallVec<[&NodeRef; 4]> {
 
 /// The node `keyed` reclaimed, which the lookup matched to what this creation reads; where its body would write other
 /// nodes now it is given back, and a new node takes the key.
-pub(super) fn take_reclaimed(keyed: &mut GivenKey, captured: &Captured) -> Option<NodeRef> {
-    let reclaimed: NodeRef = keyed.reclaimed.take()?;
-    if same_targets(reclaimed.as_node(), &captured.write_targets) {
+pub(super) fn take_reclaimed(keyed: &mut GivenKey, captured: &Captured) -> Option<HeldAsByAHandle> {
+    let reclaimed: HeldAsByAHandle = keyed.reclaimed.take()?;
+    if same_targets(reclaimed.node().as_node(), &captured.write_targets) {
         return Some(reclaimed);
     }
-    unclaim(&reclaimed);
+    unclaim(reclaimed.node());
     None
 }
 
@@ -319,8 +318,9 @@ fn lineage_for(
 }
 
 /// Joins a node its creator's run created to the run's generation, or its keyed set, under the creator's lock, with
-/// its creation edge unless the creator holds no creations of it any more; a key the run created twice is reported (spec §7.2, §10.1).
-fn join_creator(node: &NodeRef, creator: &NodeRef, keyed: bool, site: &'static Site) {
+/// its creation edge unless the creator holds no creations of it any more; a key the run created twice is reported (spec
+/// §7.2, §10.1). False if the creator has ended.
+fn join_creator(node: &NodeRef, creator: &NodeRef, keyed: bool, site: &'static Site) -> bool {
     let mut guard: SchedulingLockGuard<'_> = creator.scheduling().lock();
     let held: bool = holds_creations(creator.as_node(), &guard);
     if held {
@@ -328,15 +328,17 @@ fn join_creator(node: &NodeRef, creator: &NodeRef, keyed: bool, site: &'static S
         support::edges::count_creation_edge(node.lifetime(), creator.lifetime());
     }
     let alike: Vec<NodeRef> = guard.note_created(node, keyed, held);
+    let has_ended: bool = guard.disposed;
     drop(guard);
     if is_duplicate(node, &alike) {
         crate::engine::diag::duplicate_key(site);
     }
     drop(alike);
     progress::bump();
+    !has_ended
 }
 
-/// Lets support hold a top-level node with parents, unless it was disposed while it was created (spec §10.1).
+/// Lets support hold a node with a body that no maker holds, unless it was disposed while it was created (spec §10.1).
 fn hold_by_support(node: &NodeRef, site: &'static Site) {
     // Teardown takes support's reference under this lock once the node is a ghost, so a node
     // disposed of while it is created is let go before its creation returns (spec §10.5).
