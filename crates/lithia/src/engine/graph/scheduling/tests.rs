@@ -501,9 +501,13 @@ fn a_node_is_at_work_while_a_run_is_under_way_queued_or_owed_or_it_awaits_a_load
     assert!(at_work(&|s: &mut SchedulingState| s.queued = true));
     assert!(at_work(&|s: &mut SchedulingState| s.creation_undelivered = true));
     let idle = |_: &mut SchedulingState| {};
-    node.lifetime().loads_landing.fetch_add(1, Ordering::SeqCst);
-    assert!(at_work(&idle), "a load lands");
-    node.lifetime().loads_landing.fetch_sub(1, Ordering::SeqCst);
+    for (count, why) in
+        [(&node.lifetime().loads_landing, "a load lands"), (&node.lifetime().changes_to_deliver, "a batch changes it")]
+    {
+        count.fetch_add(1, Ordering::SeqCst);
+        assert!(at_work(&idle), "{why}");
+        count.fetch_sub(1, Ordering::SeqCst);
+    }
     node.visible_state().await_load(Load::new(None), LoadOwner::Outside).wake();
     assert!(at_work(&idle), "it awaits a load");
     node.visible_state().drop_every_load().wake();

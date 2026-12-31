@@ -43,6 +43,8 @@ pub(crate) struct Lifetime {
     pub(crate) undecided: AtomicBool,
     /// Loads of the node that are being polled: it isn't at rest before what each gave is delivered.
     pub(crate) loads_landing: AtomicU32,
+    /// Changes of the node, and reruns of it, that batches hold until they are delivered (spec §6.2).
+    pub(crate) changes_to_deliver: AtomicU32,
     /// Whether it can change no more, set for good under its scheduling lock (spec §10.5).
     pub(crate) constant: AtomicBool,
 }
@@ -98,6 +100,7 @@ impl Lifetime {
             created,
             undecided: AtomicBool::new(false),
             loads_landing: AtomicU32::new(0),
+            changes_to_deliver: AtomicU32::new(0),
             constant: AtomicBool::new(false),
         }
     }

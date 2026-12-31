@@ -310,6 +310,27 @@ fn read_source(scope: &ModelScope) -> ReadSource {
     ReadSource { price, seen }
 }
 
+/// A source's last handle drops as a batch that wrote it is delivered: the effect sees the value, and both are culled.
+#[test]
+fn a_batch_is_delivered_as_the_last_handle_drops() {
+    check(|| {
+        let scope: ModelScope = ModelScope::new();
+        let ReadSource { price, seen }: ReadSource = read_source(&scope);
+        let (writes, writer): (ModelScope, SourceHandle<usize>) = (scope.clone(), price.clone());
+        let written: loom::thread::JoinHandle<()> = loom::thread::spawn(move || {
+            writes.batch(move || {
+                writer.set(5);
+                drop(writer);
+            });
+        });
+        drop(price);
+        written.join().unwrap();
+        scope.flush();
+        assert_eq!(seen.load(Ordering::SeqCst), 5);
+        assert_eq!(scope.live(), 0);
+    });
+}
+
 /// A source's last handle drops as its load lands: the effect sees the value, and both are culled.
 #[test]
 fn a_load_lands_as_the_last_handle_drops() {

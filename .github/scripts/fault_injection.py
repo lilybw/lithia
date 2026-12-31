@@ -91,6 +91,7 @@ DISABLED: list[DisabledPart] = [
     DisabledPart("crates/lithia/src/engine/lifetime/", "nodes are culled by their potential to change"),
     DisabledPart("crates/lithia/src/engine/protocol/lifecycle.rs", "a node to be culled ends with its next emission"),
     DisabledPart("crates/lithia/src/engine/run/future.rs", "a node to be culled ends with its next emission"),
+    DisabledPart("crates/lithia/src/engine/protocol/deliver.rs", "a batch keeps what it writes until it is delivered"),
     DisabledPart("crates/lithia/src/engine/graph/keyed.rs", "keyed blocks compare emit by emit"),
     DisabledPart("crates/lithia/src/engine/graph/async_block.rs", "keyed blocks compare emit by emit"),
     DisabledPart("crates/lithia/src/engine/graph/load.rs", "keyed blocks compare emit by emit"),

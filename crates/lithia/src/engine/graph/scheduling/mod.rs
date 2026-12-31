@@ -400,7 +400,8 @@ impl SchedulingState {
             || self.awaits_a_load(node, None)
     }
 
-    /// Whether a run of `node`, whose state this is, after the one in flight, if any, is queued or owed.
+    /// Whether a run of `node`, whose state this is, after the one in flight, if any, is queued or owed, or a batch has yet
+    /// to deliver a change of it.
     pub(crate) fn next_run_is_due(&self, node: &dyn AnyNode) -> bool {
         let runs = |runs: &RunSchedule| {
             !runs.handover.is_empty()
@@ -410,6 +411,7 @@ impl SchedulingState {
         };
         self.queued
             || self.creation_undelivered
+            || node.lifetime().changes_to_deliver.load(Ordering::SeqCst) > 0
             || self.run_state().is_some_and(runs)
             || last_item::owes_a_last_item(node, self)
     }

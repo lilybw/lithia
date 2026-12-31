@@ -61,7 +61,8 @@ pub(super) fn is_kept_for_its_last_emission(node: &dyn AnyNode, sched: &Scheduli
     let flags: u32 = flags_of(lifetime);
     flags & SUPPORTED != 0
         && (lifetime.is_supportable() || lifetime.is_held())
-        && !lifetime.scoped.load(Ordering::SeqCst)
+        // A scoped one goes with its last handle, but for a change that a batch has yet to deliver.
+        && (!lifetime.scoped.load(Ordering::SeqCst) || lifetime.changes_to_deliver.load(Ordering::SeqCst) > 0)
         && !node.visible_state().is_ghost()
         && !node.is_constant()
         && (flags & LAST_EMISSION_OUT != 0 || sched.is_at_work(node))
