@@ -196,6 +196,9 @@ let table = node!(|user, name| {
   isn't seen: a load through it starts again only as what the block names itself changes.
 - A field without a key of its own follows the key in the last group. A key is evaluated once, and two nodes one run
   makes at the same place need keys that differ.
+- What a load reads through something else isn't seen: a local closure or `fn` pointer called by its name, a node behind an
+  `Arc`, which is compared by its pointer or its own `==`, and a static. Read it into a local before the `node!`,
+  `let page = *app.page.get();`, and use that.
 
 # Names and errors
 
