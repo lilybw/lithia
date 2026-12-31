@@ -2,7 +2,7 @@
 \* SPDX-License-Identifier: MPL-2.0
 ---- MODULE MCSkip ----
 \* A source a, an effect p on a and an effect m on p, both held by support: a's and m's last handles
-\* drop on two threads, so m's fall may skip its sweep while a's sweep lets go of p.
+\* drop on two threads, so m falls while a's fall lets go of p.
 EXTENDS Lifetimes
 MCParents == <<{}, {1}, {2}>>
 MCTargets == <<{}, {}, {}>>
