@@ -833,6 +833,26 @@ FAULT_INJECTION_TESTS: list[SpecFaultInjectionTest] = [
         "MCOwedRun", "OwedRunComes",
         more=((r"![t] = @ \cup {<<n, 1>> : n \in first}]", r"![t] = @]"),),
     ),
+    SpecFaultInjectionTest(
+        "L58", "A run declined where nothing reaches its node is owed", "Lifetimes.tla",
+        r"owing' = IF OwesRun(n) THEN owing \cup {n} ELSE owing \ {n}", r"owing' = owing \ {n}",
+        "MCOwedRun", "DeclinedIsOwed",
+    ),
+    SpecFaultInjectionTest(
+        "L59", "A crossing up marks its node where another's cascade is in flight below", "Lifetimes.tla",
+        r"u \in oneMore \/ u \in inflt THEN", r"u \in oneMore THEN",
+        "MCRaisedInItsFall", "HeldIsSupported",
+    ),
+    SpecFaultInjectionTest(
+        "L60", "A mark stays while a node below it is marked", "Lifetimes.tla",
+        r"~Lagging(c) /\ c \notin inflt", r"~Lagging(c)",
+        "MCRaisedInItsFall", "HeldIsSupported",
+    ),
+    SpecFaultInjectionTest(
+        "L61", "Scoping a node takes it out of its maker's generation", "Lifetimes.tla",
+        r"    /\ gen' = IF heldBy[n] # None THEN [gen EXCEPT ![heldBy[n]] = @ \ {n}] ELSE gen", r"    /\ gen' = gen",
+        "MCGeneration", "GenerationsExact",
+    ),
     # AsyncBlock: what replaces, starts and stops one block (spec 7.3 items 4 and 5, 7.4, 8).
     SpecFaultInjectionTest(
         "A1", "A refresh moves the run id with the block it brings", "AsyncBlock.tla",
