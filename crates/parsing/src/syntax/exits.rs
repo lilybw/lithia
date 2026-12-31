@@ -129,6 +129,8 @@ impl<'ast> Visit<'ast> for ExitScan {
 struct LeavingScan {
     /// The labels of the loops entered, `None` for one without.
     loops: Vec<Option<String>>,
+    /// The labels of the blocks entered, which only a `break` that names one leaves.
+    blocks: Vec<String>,
     first: Option<Span>,
 }
 
@@ -137,10 +139,12 @@ impl LeavingScan {
         self.first = self.first.or(Some(at));
     }
 
-    /// Notes a `break` or a `continue` at `at`, unless a loop entered takes it.
+    /// Notes a `break` or a `continue` at `at`, unless a loop or a labelled block entered takes it.
     fn jump(&mut self, at: Span, label: Option<&syn::Lifetime>) {
         let taken: bool = match label {
-            Some(label) => self.loops.iter().flatten().any(|entered: &String| label.ident == entered.as_str()),
+            Some(label) => {
+                self.loops.iter().flatten().chain(&self.blocks).any(|entered: &String| label.ident == entered.as_str())
+            }
             None => !self.loops.is_empty(),
         };
         if !taken {
@@ -171,6 +175,13 @@ impl<'ast> Visit<'ast> for LeavingScan {
 
     fn visit_expr_continue(&mut self, node: &'ast syn::ExprContinue) {
         self.jump(node.continue_token.span, node.label.as_ref());
+    }
+
+    fn visit_expr_block(&mut self, node: &'ast syn::ExprBlock) {
+        let entered: usize = self.blocks.len();
+        self.blocks.extend(node.label.as_ref().map(|label: &syn::Label| label.name.ident.to_string()));
+        syn::visit::visit_expr_block(self, node);
+        self.blocks.truncate(entered);
     }
 
     fn visit_expr_loop(&mut self, node: &'ast syn::ExprLoop) {

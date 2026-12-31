@@ -5,10 +5,10 @@ error: lithia reserves `node` for access to a node's state, error and value: ren
    |                                              ^^^^
 
 error: lithia reserves `node` for access to a node's state, error and value: rename this output
-  --> tests/compile_errors/named_types/sub_node_named_node.rs:16:54
+  --> tests/compile_errors/named_types/sub_node_named_node.rs:16:56
    |
-16 |     let till: Till = node!(|n|: u64 (pub coins: u32, node: bool) { emit { coins: *n.get(), node: true }; 0 });
-   |                                                      ^^^^
+16 |     let till: Till = node!(|n| -> u64 (pub coins: u32, node: bool) { emit { coins: *n.get(), node: true }; 0 });
+   |                                                        ^^^^
 
 error: lithia reserves `node` for access to a node's state, error and value: rename this field
   --> tests/compile_errors/named_types/sub_node_named_node.rs:21:64
@@ -17,7 +17,7 @@ error: lithia reserves `node` for access to a node's state, error and value: ren
    |                                                                ^^^^^^
 
 error: lithia reserves `node` for access to a node's state, error and value: rename this output
-  --> tests/compile_errors/named_types/sub_node_named_node.rs:26:86
+  --> tests/compile_errors/named_types/sub_node_named_node.rs:26:88
    |
-26 |     let split: Split = node!(pub w: u32 = 2, pub halves: |w|: u32 (pub low: u32, pub node: u32) {
-   |                                                                                      ^^^^
+26 |     let split: Split = node!(pub w: u32 = 2, pub halves: |w| -> u32 (pub low: u32, pub node: u32) {
+   |                                                                                        ^^^^

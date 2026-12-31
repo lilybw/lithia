@@ -6,7 +6,6 @@ use std::cell::Cell;
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
 
-use crate::Site;
 use crate::access::sub_nodes::SubNode;
 use crate::engine::graph::ids::{NodeId, PropagationWindowId, RunId, Stamp};
 use crate::engine::graph::load::{Load, LoadOwner};
@@ -176,18 +175,9 @@ fn subscribers_stay_in_id_order() {
     assert!(subscribers.remove(a) && subscribers.remove(c) && subscribers.is_empty());
 }
 
-fn here() -> &'static str {
-    "tests"
-}
-
-static HELD: crate::api::site::SupportHeldCounter = crate::api::site::SupportHeldCounter::new();
-static SITE: Site = Site::__new(file!(), line!(), column!(), module_path!(), here, "source", "", "", &HELD);
-
 /// A source node, which needs no runtime.
 fn source() -> crate::api::handle::SourceHandle<u32> {
-    use crate::api::options::{Options, Policies};
-    use crate::expand::options::DefaultComparator;
-    crate::expand::create::source(&SITE, 0, Options::new(Policies::new()), |_: DefaultComparator<u32>| None)
+    crate::engine::fixtures::source()
 }
 
 #[test]

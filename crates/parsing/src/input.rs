@@ -17,6 +17,9 @@ use crate::hosted::{
 };
 use crate::syntax::{combine, plain, spell, ungroup_all};
 
+/// The options `node!` takes ([spec §3.2](https://lilybw.com/lithia/spec/#32-options)).
+pub const OPTIONS: [&str; 7] = ["init", "equals", "no_equals", "key", "batches", "resilience", "disposed"];
+
 /// One option in the braces after the value: `name: value`, or a bare `name` flag
 /// ([spec §3.2](https://lilybw.com/lithia/spec/#32-options)).
 pub struct OptionArg {
@@ -139,7 +142,7 @@ pub struct NodeInput {
     pub paths: Vec<DepPath>,
     /// A closure's plain parameters, where its parameters may also bind outputs' paths.
     pub plain_params: Option<Vec<String>>,
-    /// The node's own type, `|…|: T`, if written; its body's value is of it
+    /// The node's own type, `|…| -> T`, if written; its body's value is of it
     /// ([spec §3.7](https://lilybw.com/lithia/spec/#37-outputs-and-fields)).
     pub ty: Option<Type>,
     /// The options after the value, in the order written.
@@ -151,13 +154,13 @@ pub struct NodeInput {
 impl Parse for NodeInput {
     fn parse(input: ParseStream<'_>) -> syn::Result<Self> {
         reserved(input.cursor().token_stream())?;
-        let tokens: String = input.cursor().token_stream().to_string();
+        let whole: TokenStream = input.cursor().token_stream();
         let mut plain_params: Option<Vec<String>> = None;
         let mut ty: Option<Type> = None;
         let (value, hosted, paths): (Expr, Option<HostForm>, Vec<DepPath>) = if fields_ahead(input) {
             (syn::parse_quote!(()), Some(HostForm::Fields(parse_fields(input)?)), Vec::new())
         } else if closure_ahead(input) {
-            let derived: DerivedInput = parse_derived(input)?;
+            let derived: DerivedInput = parse_derived(input, false)?;
             plain_params = Some(derived.plain_params);
             ty = derived.host;
             (Expr::Closure(derived.closure), derived.outputs.map(HostForm::Derived), derived.paths)
@@ -167,9 +170,31 @@ impl Parse for NodeInput {
         } else {
             (input.parse()?, None, Vec::new())
         };
+        let after_the_value: TokenStream = input.cursor().token_stream();
         let options: Vec<OptionArg> = parse_options(input)?;
+        let tokens: String = as_written(whole, after_the_value, &options).to_string();
         Ok(NodeInput { value, hosted, paths, plain_params, ty, options, tokens })
     }
+}
+
+/// The input `whole` without the options an outer `node!` adds to a field's; `after_the_value` is where its options
+/// start ([spec §4.3](https://lilybw.com/lithia/spec/#43-site)).
+fn as_written(whole: TokenStream, after_the_value: TokenStream, options: &[OptionArg]) -> TokenStream {
+    let added = |option: &OptionArg| -> bool { HIDDEN_OPTIONS.iter().any(|hidden: &&str| option.name == hidden) };
+    if !options.iter().any(added) {
+        return whole;
+    }
+    let of_the_value: usize = whole.clone().into_iter().count() - after_the_value.into_iter().count();
+    let value: TokenStream = whole.into_iter().take(of_the_value).collect();
+    let written: Vec<TokenStream> = options
+        .iter()
+        .filter(|option: &&OptionArg| !added(option))
+        .map(|OptionArg { name, value }: &OptionArg| match value {
+            Some(value) => quote!(#name: #value),
+            None => quote!(#name),
+        })
+        .collect();
+    if written.is_empty() { value } else { quote!(#value, { #(#written),* }) }
 }
 
 /// What `node!` creates.
@@ -231,11 +256,12 @@ impl NodeInput {
 }
 
 /// The hidden options an outer `node!` gives the `node!`s it writes for its fields: a nested sub-graph's type, a
-/// field's name and node path, and a typed field's type ([spec §3.2], [§4.3]).
+/// field's name and node path, a typed field's type, that it is a field's value and whether its outer node has it as an
+/// output, and the key it shares with it ([spec §3.2], [§4.3]).
 ///
 /// [spec §3.2]: https://lilybw.com/lithia/spec/#32-options
 /// [§4.3]: https://lilybw.com/lithia/spec/#43-site
-pub const HIDDEN_OPTIONS: [&str; 3] = ["__lithia_type", "__lithia_name", "__lithia_holds"];
+pub const HIDDEN_OPTIONS: [&str; 4] = ["__lithia_type", "__lithia_name", "__lithia_holds", "__lithia_key"];
 
 /// Rejects the names the expansion keeps for itself, so a body cannot reach its internals; a hidden option passes
 /// only where an expansion wrote it (spec §3.2, §4.6).

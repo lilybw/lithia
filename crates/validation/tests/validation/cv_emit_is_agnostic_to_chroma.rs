@@ -84,7 +84,7 @@ macro_rules! derived_bodies {
             let $given: u32 = *parent.get() / 10;
             $emitted
         });
-        let typed: DerivedHandle<u32> = node!(|parent|: u32 {
+        let typed: DerivedHandle<u32> = node!(|parent| -> u32 {
             let $given: u32 = *parent.get() / 10;
             $emitted
         });

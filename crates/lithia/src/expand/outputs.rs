@@ -11,6 +11,7 @@ use std::sync::Arc;
 use crate::access::sub_nodes::SubNode;
 use crate::api::options::{Options, Policies};
 use crate::engine::graph::outputs::{AnyOutput, AnyValue, OutputCell, OutputCells, OutputShape};
+use crate::engine::graph::parts::{NamedOutputs, NoOutputs, OutputsPart};
 use crate::expand::options::PickDefaultComparator;
 use crate::{NodeValue, Site};
 
@@ -76,15 +77,34 @@ pub fn output_decl<T: NodeValue>(
     OutputDecl(Arc::new(cell), index)
 }
 
-/// Orders declared outputs by index; each index is declared once, from zero up.
-pub(crate) fn outputs_of(decls: Vec<OutputDecl>) -> OutputCells {
-    let mut decls: Vec<OutputDecl> = decls;
-    decls.sort_by_key(|decl: &OutputDecl| decl.1);
-    debug_assert!(
-        decls.iter().enumerate().all(|(i, decl): (usize, &OutputDecl)| decl.1 as usize == i),
-        "lithia: outputs are declared once each, from zero up"
-    );
-    decls.into_iter().map(|decl: OutputDecl| decl.0).collect()
+/// The outputs `node!` declares for a new node: `()` for none, or an array of them, in the order of their indices.
+pub(crate) trait DeclaredOutputs {
+    /// What the node's record keeps of them.
+    type Part: OutputsPart;
+
+    /// Their cells, by index.
+    fn into_cells(self) -> OutputCells;
+}
+
+impl DeclaredOutputs for () {
+    type Part = NoOutputs;
+
+    #[inline]
+    fn into_cells(self) -> OutputCells {
+        Box::new([])
+    }
+}
+
+impl<const N: usize> DeclaredOutputs for [OutputDecl; N] {
+    type Part = NamedOutputs;
+
+    fn into_cells(self) -> OutputCells {
+        debug_assert!(
+            self.iter().enumerate().all(|(i, decl): (usize, &OutputDecl)| decl.1 as usize == i),
+            "lithia: outputs are declared once each, from zero up"
+        );
+        self.into_iter().map(|decl: OutputDecl| decl.0).collect()
+    }
 }
 
 /// One new value of an `emit { … }`, before it is written; no index for the node's own.

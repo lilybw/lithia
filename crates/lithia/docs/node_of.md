@@ -8,7 +8,7 @@ It holds the node itself, so it has everything about the node: its state, error,
 value. It is borrowed, never cloned or built outside lithia. What `T` holds decides which methods it has
 ([spec §3.3](https://lilybw.com/lithia/spec/#33-nodes-and-views)):
 
-| `T` | `get`, `try_get`, `with`, `changes`, `state`, `error`, `site` | `id` | `set`, `try_set` | `update`, `modify` and their `try_` forms | `scope` | `handle`, `subtle_names` | `lithia::reflow` | `lithia::dispose` |
+| `T` | `get`, `try_get`, `with`, `changes`, `state`, `error`, `site` | `id` | `set`, `load` and their `try_` forms | `update`, `modify` and their `try_` forms | `scope` | `handle`, `subtle_names` | `lithia::reflow` | `lithia::dispose` |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
 | [`SourceHandle<K>`](crate::SourceHandle) | yes | yes | yes | yes | yes | no | yes | yes |
 | [`DerivedHandle<K>`](crate::DerivedHandle) | yes | yes | no | no | yes | no | yes | yes |

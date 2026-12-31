@@ -6,7 +6,8 @@
 pub(crate) mod context;
 pub(crate) mod diag;
 pub(crate) mod exec;
-#[cfg(all(test, not(lithia_loom)))]
+#[cfg(test)]
+#[cfg_attr(lithia_loom, allow(dead_code, reason = "loom runs few of the tests that use them"))]
 pub(crate) mod fixtures;
 pub(crate) mod graph;
 pub(crate) mod lifetime;

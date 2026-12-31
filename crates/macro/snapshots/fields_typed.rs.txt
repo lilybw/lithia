@@ -19,12 +19,14 @@
     let area = :: lithia :: node ! (| w , h | * w . get () * * h . get () , {
         __lithia_name : ("NodeL1C1Area" , "@L1C1.area" )
     } ) ;
-    let __lithia_host = :: lithia :: __private :: source (& __LITHIA_SITE , () , :: lithia :: __private :: Options :: new (:: lithia :: __private :: Policies :: new () ) , | __lithia_p : :: lithia :: __private :: DefaultComparator < _ > | {
-        # [allow (unused_imports ) ] use :: lithia :: __private :: {
-            ImplicitViaEq as _ , ImplicitViaNone as _
-        } ;
-        (&& __lithia_p ) . __lithia_implicit ()
-    } ) ;
+    let __lithia_host = {
+        :: lithia :: __private :: source (& __LITHIA_SITE , & :: lithia :: __private :: Captured :: default () , :: core :: option :: Option :: Some (() ) , () , :: lithia :: __private :: Options :: new (:: lithia :: __private :: Policies :: new () ) , | __lithia_p : :: lithia :: __private :: DefaultComparator < _ > | {
+            # [allow (unused_imports ) ] use :: lithia :: __private :: {
+                ImplicitViaEq as _ , ImplicitViaNone as _
+            } ;
+            (&& __lithia_p ) . __lithia_implicit ()
+        } , () , )
+    } ;
     # [allow (non_camel_case_types ) ] struct __lithia_Subs < __lithia_T0 , __lithia_T1 , __lithia_T2 > {
         pub w : __lithia_T0 , h : __lithia_T1 , pub (crate ) area : __lithia_T2 ,
     } impl < __lithia_T0 : :: core :: clone :: Clone , __lithia_T1 : :: core :: clone :: Clone , __lithia_T2 : :: core :: clone :: Clone > :: core :: clone :: Clone for __lithia_Subs < __lithia_T0 , __lithia_T1 , __lithia_T2 > {
@@ -38,6 +40,10 @@
             :: lithia :: Readable :: __lithia_move_dep (& self . w , read_only ) ;
             :: lithia :: Readable :: __lithia_move_dep (& self . h , read_only ) ;
             :: lithia :: Readable :: __lithia_move_dep (& self . area , read_only ) ;
+        } fn __lithia_each_node (& self , each : & mut dyn :: core :: ops :: FnMut (:: lithia :: __private :: NodeHandle ) ) {
+            :: lithia :: Readable :: __lithia_each_node (& self . w , each ) ;
+            :: lithia :: Readable :: __lithia_each_node (& self . h , each ) ;
+            :: lithia :: Readable :: __lithia_each_node (& self . area , each ) ;
         } fn __lithia_field (& self ) {
             :: lithia :: __private :: field_of (& self . w ) ;
             :: lithia :: __private :: field_of (& self . h ) ;
@@ -60,6 +66,8 @@
             each ("w" , :: lithia :: __private :: Identified :: __lithia_node_id (& self . w ) ) ;
             each ("h" , :: lithia :: __private :: Identified :: __lithia_node_id (& self . h ) ) ;
             each ("area" , :: lithia :: __private :: Identified :: __lithia_node_id (& self . area ) ) ;
+        } fn __lithia_held_stamp (& self ) -> :: lithia :: __private :: HeldStamp {
+            < :: lithia :: __private :: HeldStamp as :: core :: default :: Default > :: default () . max (:: lithia :: __private :: Identified :: __lithia_held_stamp (& self . w ) ) . max (:: lithia :: __private :: Identified :: __lithia_held_stamp (& self . h ) ) . max (:: lithia :: __private :: Identified :: __lithia_held_stamp (& self . area ) )
         }
     } impl < __lithia_T0 , __lithia_T1 , __lithia_T2 > :: lithia :: SubGraphType for __lithia_Subs < __lithia_T0 , __lithia_T1 , __lithia_T2 > {
         const NAME : & 'static str = "NodeL1C1" ;

@@ -39,6 +39,26 @@ async fn a_site_records_where_the_node_was_created() {
 }
 
 #[lithia::test]
+async fn the_site_of_a_field_holds_what_was_written_and_nothing_node_adds() {
+    let n: SourceHandle<u32> = node!(1);
+    let whole = node!(
+        short: |n| -> u32 { panic!("{}", *n.get()) } { disposed: MASK },
+        explicit: node!(|n| -> u32 { panic!("{}", *n.get()) }, { disposed: MASK }),
+        plain: |n| -> u32 { panic!("{}", *n.get()) }
+    );
+    lithia::flush().await;
+    let written = |error: ErrorReader| -> String { site_of(error).expect("the body panicked").tokens.into() };
+    let short: String = written(whole.short.node.error());
+    let plain: String = written(whole.plain.node.error());
+    assert_eq!(short, written(whole.explicit.node.error()));
+    for tokens in [&short, &plain] {
+        assert!(!tokens.contains("__lithia"), "{tokens}");
+        assert_eq!(tokens.contains("panic"), cfg!(debug_assertions), "{tokens}");
+    }
+    assert_eq!(short.contains("disposed"), cfg!(debug_assertions), "{short}");
+}
+
+#[lithia::test]
 async fn a_panicking_run_warns_with_its_site_and_message() {
     let _ = events();
     let n: SourceHandle<u32> = node!(0);

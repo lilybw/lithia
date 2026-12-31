@@ -84,6 +84,11 @@ macro_rules! __lithia_named_view {
             fn __lithia_node_id(&self) -> $crate::__private::NodeId {
                 $crate::__private::Identified::__lithia_node_id($crate::NodeOf::__lithia_inner(&self.node))
             }
+
+            fn __lithia_held_stamp(&self) -> $crate::__private::HeldStamp {
+                $crate::__private::Identified::__lithia_held_stamp($crate::NodeOf::__lithia_inner(&self.node))
+                    $(.max($crate::__private::Identified::__lithia_held_stamp(&self.$field)))*
+            }
         }
     };
     // `Readable`, its host-node's value and its sub-nodes moved with it, and what a body's expansion calls.
@@ -106,6 +111,11 @@ macro_rules! __lithia_named_view {
 
             fn __lithia_node(&self) -> $crate::__private::NodeHandle {
                 $crate::Readable::__lithia_node($crate::NodeOf::__lithia_inner(&self.node))
+            }
+
+            fn __lithia_each_node(&self, each: &mut dyn ::core::ops::FnMut($crate::__private::NodeHandle)) {
+                $crate::Readable::__lithia_each_node($crate::NodeOf::__lithia_inner(&self.node), each);
+                $($crate::Readable::__lithia_each_node(&self.$field, each);)*
             }
 
             fn __lithia_move_dep(&self, read_only: bool) {

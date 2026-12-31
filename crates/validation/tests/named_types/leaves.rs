@@ -18,21 +18,20 @@ pub fn bar() -> Bar {
 /// A source leaf of a cast, and a derived leaf of the type written after its parameters.
 pub fn counted(start: u64) -> (Count, Doubled) {
     let count: Count = node!(start as u32);
-    let doubled: Doubled = node!(|count|: u64 { u64::from(*count.get()) * 2 });
+    let doubled: Doubled = node!(|count| -> u64 { u64::from(*count.get()) * 2 });
     (count, doubled)
 }
 
-/// Leaves whose types come from an arrow, an `init`, an accessor, a key's value and a binding.
-pub fn others(n: &SourceHandle<u32>) -> (Arrowed, Initial, Fetched, Seen, Keyed, Followed) {
+/// Leaves whose types come from an `init`, an accessor, a key's value and a binding.
+pub fn others(n: &SourceHandle<u32>) -> (Initial, Fetched, Seen, Keyed, Followed) {
     let n: SourceHandle<u32> = n.clone();
-    let arrowed: Arrowed = node!(|n| -> u32 { *n.get() + 1 });
     let initial: Initial = node!(|n| *n.get() + 2, { init: 0u32 });
     let fetched: Fetched = node!(async { 7u8 }, { init: 0u8 });
     let seen: Seen = node!(n.accessor());
     let keyed: Keyed = node!(3i64, { key: 1u8 });
     let tripled: DerivedHandle<u32> = node!(|n| *n.get() * 3);
     let followed: Followed = node!(tripled);
-    (arrowed, initial, fetched, seen, keyed, followed)
+    (initial, fetched, seen, keyed, followed)
 }
 
 /// Reads a source leaf through its read-only view.

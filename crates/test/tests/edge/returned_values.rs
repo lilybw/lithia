@@ -20,6 +20,10 @@ async fn load() -> u32 {
     11
 }
 
+async fn load_double(value: u32) -> Option<u32> {
+    value.checked_mul(2)
+}
+
 async fn load_named(id: u32) -> String {
     format!("user-{id}")
 }
@@ -49,18 +53,37 @@ async fn a_closure_of_a_name_calls_the_function() {
 }
 
 #[lithia::test]
+async fn a_question_mark_leaves_a_typed_body_that_returns_a_call() {
+    let text: SourceHandle<String> = node!(String::from("7"));
+    let plain: DerivedHandle<Option<u32>> = node!(|text| -> Option<u32> {
+        let digit: u32 = text.get().chars().next()?.to_digit(10)?;
+        digit.checked_mul(2)
+    });
+    let marked: DerivedHandle<Option<u32>> = node!(async |text| -> Option<u32> {
+        let digit: u32 = text.get().chars().next()?.to_digit(10)?;
+        load_double(digit)
+    });
+    lithia::testing::settled(&marked).await;
+    lithia::flush().await;
+    assert_eq!((*plain.get(), *marked.get()), (Some(14), Some(14)));
+    text.set(String::new());
+    lithia::flush().await;
+    assert_eq!((*plain.get(), *marked.get()), (None, None));
+}
+
+#[lithia::test]
 async fn a_typed_body_awaits_the_future_it_returns() {
     let gate: Arc<Notify> = Arc::new(Notify::new());
     let n: SourceHandle<u32> = node!(3);
-    let named = node!(|n|: String { load_named(*n.get()) });
-    let gated = node!(|n|: u32 {
+    let named = node!(|n| -> String { load_named(*n.get()) });
+    let gated = node!(|n| -> u32 {
         let (gate, n): (Arc<Notify>, u32) = (Arc::clone(gate), *n.get());
         async move {
             gate.notified().await;
             n
         }
     });
-    let one_of = node!(|n|: String {
+    let one_of = node!(|n| -> String {
         if *n.get() > 5 {
             return load_named(100);
         }
@@ -109,17 +132,17 @@ fn boxed(n: u32) -> Arc<Number> {
 async fn a_typed_body_keeps_what_it_returns_as_its_type() {
     let n: SourceHandle<u32> = node!(3);
     let nothing = || -> Arc<dyn Doubles> { Arc::new(Zero) };
-    let made = node!(|n|: Arc<dyn Doubles> { Arc::new(Number(*n.get())) }, { init: nothing() });
-    let called = node!(|n|: Arc<dyn Doubles> { boxed(*n.get()) }, { init: nothing() });
-    let one_of = node!(|n|: Arc<dyn Doubles> { if *n.get() > 5 { Arc::new(Zero) } else { boxed(*n.get()) } }, { init: nothing() });
+    let made = node!(|n| -> Arc<dyn Doubles> { Arc::new(Number(*n.get())) }, { init: nothing() });
+    let called = node!(|n| -> Arc<dyn Doubles> { boxed(*n.get()) }, { init: nothing() });
+    let one_of = node!(|n| -> Arc<dyn Doubles> { if *n.get() > 5 { Arc::new(Zero) } else { boxed(*n.get()) } }, { init: nothing() });
     let same: Arc<dyn Fn(u32) -> u32 + Send + Sync> = Arc::new(|x: u32| x);
-    let function = node!(|n|: Arc<dyn Fn(u32) -> u32 + Send + Sync> {
+    let function = node!(|n| -> Arc<dyn Fn(u32) -> u32 + Send + Sync> {
         let n: u32 = *n.get();
         Arc::new(move |x| x + n)
     }, { init: same });
-    let parsed = node!(|n|: u64 { n.get().to_string().parse().unwrap() });
-    let digits = node!(|n|: Vec<char> { n.get().to_string().chars().collect() });
-    let later = node!(|n|: Vec<char> {
+    let parsed = node!(|n| -> u64 { n.get().to_string().parse().unwrap() });
+    let digits = node!(|n| -> Vec<char> { n.get().to_string().chars().collect() });
+    let later = node!(|n| -> Vec<char> {
         let n: u32 = *n.get();
         async move { n.to_string().chars().collect() }
     });
@@ -135,7 +158,7 @@ async fn an_async_body_awaits_the_future_it_returns() {
     let n: SourceHandle<u32> = node!(3);
     let block: DerivedHandle<String> = node!(|n| async { load_named(*n.get()) });
     let marked: DerivedHandle<String> = node!(async |n| load_named(*n.get()));
-    let typed = node!(async |n|: String { load_named(*n.get()) });
+    let typed = node!(async |n| -> String { load_named(*n.get()) });
     let after_another: DerivedHandle<String> = node!(|n| {
         let more: u32 = load().await;
         if more == 0 {
@@ -169,13 +192,13 @@ macro_rules! loading {
 async fn a_future_is_awaited_whatever_expression_returns_it() {
     let n: SourceHandle<u32> = node!(3);
     let typed: [DerivedHandle<String>; 4] = [
-        node!(|n|: String { loading!(*n.get()) }),
-        node!(|n|: String { unsafe { load_unchecked(*n.get()) } }),
-        node!(|n|: String {
+        node!(|n| -> String { loading!(*n.get()) }),
+        node!(|n| -> String { unsafe { load_unchecked(*n.get()) } }),
+        node!(|n| -> String {
             let pair = (load_named(*n.get()), 1);
             pair.0
         }),
-        node!(|n|: String {
+        node!(|n| -> String {
             'named: {
                 if *n.get() == 3 {
                     break 'named load_named(3);
@@ -222,7 +245,7 @@ async fn a_body_that_emits_awaits_the_future_it_returns() {
     let n: SourceHandle<u32> = node!(3);
     let r = node!((a: u32) { emit { a: 1 }; load() });
     let s = node!((a: u32) async { emit { a: 2 }; load() });
-    let t = node!(|n|: String (a: u32) { emit { a: *n.get() }; load_named(*n.get()) });
+    let t = node!(|n| -> String (a: u32) { emit { a: *n.get() }; load_named(*n.get()) });
     let v = node!(async |n| (a: u32) { emit { a: *n.get() }; load_named(*n.get()) });
     lithia_test::until(|| (*r.node.get(), *s.node.get()) == (11, 11)).await;
     lithia_test::until(|| t.node.get().as_str() == "user-3" && v.node.get().as_str() == "user-3").await;
@@ -255,10 +278,10 @@ fn loads_once(value: u32) -> LoadsOnce {
 #[lithia::test]
 async fn a_value_that_could_be_awaited_is_kept_as_its_written_type() {
     let n: SourceHandle<u32> = node!(3);
-    let kept = node!(|n|: LoadsOnce { loads_once(*n.get()) }, { init: LoadsOnce(0) });
-    let awaited = node!(|n|: u32 { loads_once(*n.get()) });
+    let kept = node!(|n| -> LoadsOnce { loads_once(*n.get()) }, { init: LoadsOnce(0) });
+    let awaited = node!(|n| -> u32 { loads_once(*n.get()) });
     let parenthesized: DerivedHandle<LoadsOnce> = node!(|n| (loads_once(*n.get())), { init: LoadsOnce(0) });
-    let function = node!(|n|: Loads { loads() }, { init: loads() });
+    let function = node!(|n| -> Loads { loads() }, { init: loads() });
     lithia::testing::settled(&awaited).await;
     lithia::flush().await;
     assert_eq!((kept.get().0, *awaited.get(), parenthesized.get().0), (3, 3, 3));
@@ -287,8 +310,8 @@ async fn a_value_that_could_be_awaited_is_awaited_in_every_form() {
     let derived: [DerivedHandle<u32>; 4] = [
         node!(|n| loads_once(*n.get())),
         node!(|n| { emit { node: loads_once(*n.get()) } }),
-        node!(|n|: u32 { loads_once(*n.get()) }),
-        node!(|n|: u32 { emit { node: loads_once(*n.get()) } }),
+        node!(|n| -> u32 { loads_once(*n.get()) }),
+        node!(|n| -> u32 { emit { node: loads_once(*n.get()) } }),
     ];
     lithia_test::until(|| given.iter().all(|node: &SourceHandle<u32>| *node.get() == 7)).await;
     lithia_test::until(|| (*fields.short.get(), *fields.named.get(), *fields.typed.get()) == (7, 7, 7)).await;

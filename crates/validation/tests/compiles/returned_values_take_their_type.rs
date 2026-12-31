@@ -16,11 +16,12 @@ async fn load<T: Default>(_number: u32) -> T {
 #[lithia::main]
 async fn main() {
     let number: SourceHandle<u32> = node!(3);
-    let written = node!(|number|: Option<Arc<[u32]>> { Some(Arc::new([*number.get(), 2])) });
+    let written = node!(|number| -> Option<Arc<[u32]>> { Some(Arc::new([*number.get(), 2])) });
+    let shared = node!(async |number| -> Option<Arc<[u32]>> { Some(Arc::new([*number.get(), 2])) });
     let loaded: DerivedHandle<u32> = node!(async |number| load(*number.get()).await);
     let arms = node!(async |number| match *number.get() {
         0 => std::future::pending().await,
         other => other,
     });
-    let _ = (written, loaded, arms);
+    let _ = (written, shared, loaded, arms);
 }

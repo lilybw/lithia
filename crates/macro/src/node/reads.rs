@@ -20,7 +20,7 @@ use lithia_parsing::syntax::{pattern_names, single_name, ungroup_all};
 /// Rewrites a read of a dependency, `count.get()`, as `*count.get()` where a `Ref` cannot stand: an
 /// operator's operand, a compound assignment's right side, a condition, a range's end beside a value (spec §3.1).
 pub(super) struct DerefReads {
-    /// The names the input list brings into the body: plain dependencies and renamed sub-nodes.
+    /// The names the input list brings into the body: plain dependencies and those given with `as`.
     names: HashSet<String>,
     /// The paths read through a handle's name, keyed as written: an output's, `b.c`, or a node's state or error,
     /// `b.node.state()` and `b.c.node.error()`; each with its handle's name.
@@ -34,32 +34,25 @@ pub(super) struct DerefReads {
 /// A dependency path's handle as the body writes it, and its key as `DepPath::key` gives it: `b.c`, `b.node.state()`
 /// or `b.c.node.error()` (spec §3.4, §3.7 rule 7).
 fn path_key(expr: &Expr) -> Option<(&Ident, String)> {
-    /// A handle's name, `b`, or an output's path, `b.c`.
-    fn output(expr: &Expr) -> Option<(&Ident, Option<String>)> {
+    /// A handle's name, `b`, or a sub-node's path, `b.c`, with the name it starts from.
+    fn node_path(expr: &Expr) -> Option<(&Ident, String)> {
         match ungroup_all(expr) {
-            Expr::Path(path) => Some((single_name(path)?, None)),
-            Expr::Field(field) => {
-                let (Expr::Path(path), syn::Member::Named(member)) = (ungroup_all(&field.base), &field.member) else {
-                    return None;
-                };
-                Some((single_name(path)?, Some(member.to_string())))
+            Expr::Path(path) => single_name(path).map(|base: &Ident| (base, base.to_string())),
+            Expr::Field(syn::ExprField { base, member: syn::Member::Named(member), .. }) => {
+                node_path(base).map(|(base, path): (&Ident, String)| (base, format!("{path}.{member}")))
             }
             _ => None,
         }
     }
     match expr {
-        Expr::Field(_) => match output(expr)? {
-            (base, Some(member)) => Some((base, format!("{base}.{member}"))),
-            (_, None) => None,
-        },
+        Expr::Field(_) => node_path(expr),
         Expr::MethodCall(call) if call.args.is_empty() && (call.method == "state" || call.method == "error") => {
             let Expr::Field(node) = ungroup_all(&call.receiver) else { return None };
             if !matches!(&node.member, syn::Member::Named(member) if member == "node") {
                 return None;
             }
-            let (base, member): (&Ident, Option<String>) = output(&node.base)?;
-            let field: String = member.map(|member: String| format!(".{member}")).unwrap_or_default();
-            Some((base, format!("{base}{field}.node.{}()", call.method)))
+            let (base, path): (&Ident, String) = node_path(&node.base)?;
+            Some((base, format!("{path}.node.{}()", call.method)))
         }
         _ => None,
     }
@@ -254,7 +247,7 @@ impl DerefReads {
 }
 
 /// Whether `op` assigns, as `+=` does; its left side is a place, not an operand.
-fn assigns(op: &syn::BinOp) -> bool {
+pub(super) fn assigns(op: &syn::BinOp) -> bool {
     use syn::BinOp::*;
     matches!(
         op,
@@ -486,6 +479,12 @@ mod tests {
             "sub-nodes",
             "|b.c, r.s as t| b.c.get() + t.get() + b.get() + r.s.get()",
             "*b.c.get() + *t.get() + b.get() + r.s.get()",
+        ),
+        ("a node under another name", "|a as b, b as a| a.get() + b.get()", "*a.get() + *b.get()"),
+        (
+            "sub-nodes of sub-nodes",
+            "|b.c.d, r.s.t.node.state() as u| b.c.d.get() + b.c.get() + (u.get() == r.s.t.get())",
+            "*b.c.d.get() + b.c.get() + (*u.get() == r.s.t.get())",
         ),
         (
             "other handles and other reads",

@@ -8,14 +8,13 @@ use std::cell::RefCell;
 use std::sync::Arc;
 
 use crate::access::sub_nodes::SubNode;
-use crate::api::handle::{HandlePart, NodeHandle};
 use crate::engine::context::{self, Frame, ThreadContext};
 use crate::engine::graph::ids::{NodeId, Stamp};
 use crate::engine::graph::node::{NodeRef, WeakNodeRef};
 use crate::engine::graph::propagation_window::PropagationWindow;
 use crate::engine::graph::scope::{self, ScopeToken};
 use crate::engine::graph::sub_nodes::SubNodesChanged;
-use crate::engine::lifetime::handles::{add_outside, drop_outside};
+use crate::engine::lifetime::handles::HeldAsByAHandle;
 use crate::engine::protocol::first_poll::HeldWindows;
 #[cfg(feature = "test-util")]
 use crate::engine::run::control::RunControl;
@@ -49,32 +48,14 @@ pub(crate) struct Batch {
     pub(crate) lost_parents: Vec<(WeakNodeRef, NodeId, Stamp)>,
     pub(crate) defers: Vec<Deferred>,
     /// The nodes written, reflowed and refreshed above.
-    pub(crate) kept: Kept,
+    pub(crate) kept: KeptForDelivery,
     /// Windows that waited for the first polls of loads it dropped, let go of once the writes above are delivered.
     pub(crate) held: HeldWindows,
 }
 
-/// A node that a batch changes, held as by a handle until the batch is delivered: its last one may go before
-/// (spec §6.2).
-pub(crate) struct KeptForDelivery(NodeHandle);
-
-/// Two are held inline, as `SubNodesChanged` lists two inline.
-type Kept = smallvec::SmallVec<[KeptForDelivery; 2]>;
-
-impl KeptForDelivery {
-    /// Holds `node`, or its output at `output_index`. Not while the batch is borrowed: a node reached again may owe a run.
-    fn new(node: &NodeRef, output_index: Option<u32>) -> KeptForDelivery {
-        let handle: NodeHandle = NodeHandle { node: node.clone(), output_index, part: HandlePart::Value };
-        add_outside(&handle, 1);
-        KeptForDelivery(handle)
-    }
-}
-
-impl Drop for KeptForDelivery {
-    fn drop(&mut self) {
-        drop_outside(&self.0);
-    }
-}
+/// What a batch changes, held until the batch is delivered: its last handle may go before (spec §6.2). Two are held
+/// inline, as `SubNodesChanged` lists two inline.
+type KeptForDelivery = smallvec::SmallVec<[HeldAsByAHandle; 2]>;
 
 impl Batch {
     pub(crate) fn is_empty(&self) -> bool {
@@ -135,8 +116,8 @@ impl Drop for ClosureCreations {
 
 /// Records a change to a source node, and the sub-nodes it changed, in the current batch, or delivers it at once.
 pub(crate) fn record_write(node: &NodeRef, stamp: Stamp, sub_nodes: SubNodesChanged) {
-    let written = |sub_node: &SubNode| KeptForDelivery::new(node, node.output_of(*sub_node));
-    let kept: Kept = sub_nodes.listed().iter().map(written).collect();
+    let written = |sub_node: &SubNode| HeldAsByAHandle::new(node.clone(), node.output_of(*sub_node));
+    let kept: KeptForDelivery = sub_nodes.listed().iter().map(written).collect();
     let write: (WeakNodeRef, NodeId, Stamp, SubNodesChanged) =
         (Arc::downgrade(node), node.identity().id, stamp, sub_nodes);
     let detached: Option<Batch> = context::with_here(|here: ThreadContext<'_>| {
@@ -192,7 +173,7 @@ fn note_written(here: ThreadContext<'_>, node: &NodeRef) {
 
 /// Records a reclaimed keyed node that reruns on new captures (spec §10.1, Keyed nodes).
 pub(crate) fn record_refresh(node: &NodeRef) {
-    let (weak, kept): (WeakNodeRef, KeptForDelivery) = (Arc::downgrade(node), KeptForDelivery::new(node, None));
+    let (weak, kept): (WeakNodeRef, HeldAsByAHandle) = (Arc::downgrade(node), HeldAsByAHandle::new(node.clone(), None));
     record(move |batch: &mut Batch| {
         batch.refreshes.push(weak);
         batch.kept.push(kept);
@@ -219,7 +200,7 @@ pub(crate) fn record_lost_parents(children: &[(NodeRef, Stamp)]) {
 
 /// Records a reflow in the current batch, or delivers it at once.
 pub(crate) fn record_reflow(node: &NodeRef, stamp: Stamp) {
-    let kept: KeptForDelivery = KeptForDelivery::new(node, None);
+    let kept: HeldAsByAHandle = HeldAsByAHandle::new(node.clone(), None);
     let detached: Option<Batch> = context::with_here(|here: ThreadContext<'_>| {
         #[cfg(feature = "test-util")]
         note_written(here, node);
@@ -294,10 +275,8 @@ mod tests {
     use super::*;
     use crate::api::options::{Options, Policies};
     use crate::engine::context::ClosureGuard;
-    use crate::engine::fixtures::{SITE, source};
-    use crate::expand::capture::Captured;
-    use crate::expand::create::{derived, node_handle_of};
-    use crate::expand::options::DefaultComparator;
+    use crate::engine::fixtures::{derived_running, source};
+    use crate::expand::create::node_handle_of;
 
     #[test]
     fn a_node_made_in_a_closure_outside_every_task_gets_its_seed_once_the_closure_ends() {
@@ -307,15 +286,7 @@ mod tests {
         let input: crate::api::handle::SourceHandle<u32> = source();
         let creations: ClosureCreations = ClosureCreations::new();
         let closure: ClosureGuard = ClosureGuard::enter();
-        let reader = derived(
-            &SITE,
-            &[node_handle_of(&input)],
-            &Captured::default(),
-            0,
-            || 0,
-            Options::new(Policies::new()),
-            |_: DefaultComparator<u32>| None,
-        );
+        let reader = derived_running(&[node_handle_of(&input)], || 0, Options::new(Policies::new()));
         let node: NodeRef = reader.node.erased();
         assert!(node.scheduling().lock().creation_undelivered, "its creation waits for the closure to end");
         drop(closure);

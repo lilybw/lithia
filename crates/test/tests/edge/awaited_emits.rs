@@ -369,6 +369,33 @@ async fn an_emit_in_a_closure_or_a_nested_async_block_is_the_bodys() {
     until(|| *nested.get() == 4).await;
 }
 
+/// A load's code that emits outlives the body that hands it over, and needs no `move` for that (spec §3.6).
+#[lithia::test]
+async fn an_async_block_that_is_a_value_emits_without_move() {
+    let store = node!((a: u32, b: u32, c) {
+        emit {
+            a: async {
+                let loaded: u32 = load().await;
+                emit { b: loaded + 1 };
+                // A load of a load's.
+                emit { c: async { emit { b: load().await + 2 }; load().await + 4 } };
+                loaded
+            }
+        }
+    });
+    until(|| (*store.a.get(), *store.b.get(), *store.c.get()) == (4, 6, 8)).await;
+    let seen: SourceHandle<u32> = node!(1);
+    let derived = node!(|seen| (double: u32) {
+        let seen: u32 = *seen.get();
+        // What its own code borrows is the block's to `move`.
+        async move {
+            emit { double: doubled(seen) };
+            load().await + seen
+        }
+    });
+    until(|| (*derived.node.get(), *derived.double.get()) == (5, 2)).await;
+}
+
 #[lithia::test]
 async fn a_later_emit_takes_the_type_an_earlier_one_fixed() {
     let node: SourceHandle<Vec<u32>> = node!({
@@ -391,6 +418,56 @@ async fn a_block_or_a_value_that_awaits_is_async_without_a_mark() {
     });
     assert_eq!((state(&value), state(&block)), (State::Pending, State::Pending));
     until(|| *value.get() == 4 && *named.get() == "n7" && *block.get() == 11).await;
+}
+
+/// A value that starts with braces and goes on after them is one value, whatever form holds it (spec §3.1).
+#[lithia::test]
+async fn a_value_may_start_with_braces_and_go_on() {
+    let id: u32 = 7;
+    let held: SourceHandle<u32> = node!({ 1u32 } + 2);
+    let value: SourceHandle<u32> = node!(
+        match id {
+            7 => 1u32,
+            _ => 0,
+        } + 2
+    );
+    let waits: SourceHandle<u32> = node!(
+        match *id {
+            7 => 1u32,
+            _ => 0,
+        } + load().await
+    );
+    let body: DerivedHandle<u32> = node!(|held| match *held.get() {
+        3 => 5u32,
+        _ => 0,
+    } + 2);
+    let body_waits: DerivedHandle<u32> = node!(|held| { *held.get() } + load().await);
+    let store = node!(field: |held| { *held.get() } * 2 { no_equals }, value: if id > 1 { 3u32 } else { 0 } - 1);
+    lithia::flush().await;
+    assert_eq!((*held.get(), *value.get(), *body.get()), (3, 3, 7));
+    assert_eq!((*store.field.get(), *store.value.get()), (6, 2));
+    until(|| *waits.get() == 5 && *body_waits.get() == 7).await;
+}
+
+/// A `break` with a value to a label of the value's own block stays in the value (spec §3.1).
+#[lithia::test]
+async fn a_break_out_of_the_values_own_block_stays_in_it() {
+    let id: u32 = 7;
+    let held: SourceHandle<u32> = node!('found: {
+        if id > 3 {
+            break 'found 6;
+        }
+        1
+    });
+    let waits: SourceHandle<u32> = node!('found: {
+        let loaded: u32 = load().await;
+        if loaded > 3 {
+            break 'found loaded;
+        }
+        1
+    });
+    assert_eq!(*held.get(), 6);
+    until(|| *waits.get() == 4).await;
 }
 
 #[lithia::test]
@@ -776,7 +853,8 @@ async fn a_load_that_took_over_from_a_dropped_one_lands_and_the_newest_waits_for
     loads.gate(6).notify_one();
     settled(&host).await;
     assert_eq!((shown(&host.slow), *host.slow.get()), (State::Ready, 6));
-    assert_eq!(loads.dropped(), [1, 3, 4, 2, 5, 6]);
+    // The task of a load that was dropped ends in its own time, at times after the next has landed.
+    until(|| loads.have_dropped(&[1, 2, 3, 4, 5, 6])).await;
 }
 
 /// What a run does with the output in place of a load.

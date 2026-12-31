@@ -20,18 +20,28 @@ generations keep alive until they are scoped, disposed or dropped (§10.1, §10.
   child that two paths of the emission reach can run twice; neither of these two has been seen. The early run has, in 20
   of 20 rounds of a probe whose body works on for 15 ms, by either route: a change the run absorbed, as in every release
   candidate since rc.2, and input that waits for the run, new with 1.0.0-rc.4.
+- A value that loads can be read a moment before its node's state says `Ready`, so a `flush` right after seeing it may
+  return before the node has settled: 1,490 of 40,000 rounds of a loop that reads without a pause.
+- Disposing one output of a keyed host-node makes all of it anew at its maker's next run with the key. After
+  `dispose(&s.b)` the maker's `node!((b, c) { emit { b: 1, c: 5 } }, { key: 0 })` gives another `c`, and what
+  `s.c.set(9)` wrote is lost.
 - A node that reads one output of a host-node and may write another holds the two of them after the last handle is
   gone, as in `let s = node!((x: u32, y: u32) {}); node!(|s.x| s.y.set(*s.x.get()))`. The outputs share a record, on
   which what may write them is counted, so to the engine this is a cycle. Two nodes of their own, or
   `node!(x: 1, y: 2)`, are let go of. Until it is fixed, `.scoped()` on the output it reads, or `dispose`, ends it.
 - `node!(move |s.rate| *s.rate.get() * s.scale)`, where `s` is a struct of your own that holds a handle, does not compile:
   "`Settings` cannot be read: it is not `Readable`". Leave out `move`, or name the handle first: `let rate = s.rate.clone();`.
+- A keyed block that names a value only after a `:` among a macro's arguments that are no expressions doesn't see it
+  change: `node!((a) { emit { a: post(json!({ "id": id })) } }, { key: 0 })`, whose `id` is a number its maker read,
+  posts the first `id` alone. `let id = id;` as the block's first statement, or `post(json!(…), id)`, names it.
 - A returned `Request(id)` is not awaited in an async body or one of a written type (spec §3.6): its capital
   letter reads as a constructor's, and so does the name `new` beside a written type, an `async fn new` included.
   An async body without a written type keeps it; beside a written type it is a type error, expected `u32`, found
   `Request`. `emit { node: Request(id) }` awaits it, and so does `let request = Request(id); request`.
-- `node!(async |n| -> Option<Arc<[u32]>> { Some(Arc::new([1, 2])) })` does not compile: type the array first,
-  `let pair: Arc<[u32]> = Arc::new([1, 2]); Some(pair)`.
+- Under a written type a body's ending that is a call, such as `shape()`, is read as a value or a future of one, and
+  two things that a closure's `-> T` takes are then refused: a value that a macro of yours returns and that has to be
+  coerced, as `Arc::new(Square)` to an `Arc<dyn Shape>`, and a `T` that is a boxed future given as `Box::pin(…)`,
+  which is awaited. In parentheses, `(shape())` or `(Box::pin(…))`, the ending is a plain value.
 - clippy's `zero_prefixed_literal` warns "this is a decimal constant" at a field given the literal `0`
   under a written type, `node!(w: u32 = 0)`, where the field's value is `0` alone. Under
   `#![deny(warnings)]` that fails the build. Written `0u32`, or as any other number, the value passes.

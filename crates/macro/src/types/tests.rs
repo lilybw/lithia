@@ -238,7 +238,7 @@ fn nested_types_without_a_name_of_their_own_are_refused() {
 fn a_types_items_bring_into_scope_are_refused_with_their_items() {
     let source: &str = "lithia::types!();\n\nfn make<T: Clone>(t: T) {\n    struct Local;\n    let p: Pos = \
                         node!(x: Vec<T> = vec![t], y: Local = Local, z: u32 = 1);\n}\n\nimpl<U> Wrap<U> {\n    fn new() \
-                        { let q: Q = node!(|n|: Self (a: u8) { emit { a: 1 }; todo!() }); }\n}\n";
+                        { let q: Q = node!(|n| -> Self (a: u8) { emit { a: 1 }; todo!() }); }\n}\n";
     let tail: &str = "cannot name: lithia::types!() defines it among its module's items";
     assert_eq!(
         errors_of(source),
@@ -284,7 +284,7 @@ fn types_and_visibilities_are_spelled_for_the_types_module_inside_the_site_modul
 #[test]
 fn a_named_leaf_is_an_alias_of_its_handle_and_of_each_views() {
     let source: &str = "lithia::types!();\n\nfn a(n: SourceHandle<u32>, p: Pos) {\n    \
-                        let b: Bar = node!(5u32);\n    let d: Doubled = node!(|n|: Vec<K> { Vec::new() });\n    \
+                        let b: Bar = node!(5u32);\n    let d: Doubled = node!(|n| -> Vec<K> { Vec::new() });\n    \
                         let s: Seen = node!(n.accessor());\n    let u: Unknown = node!(5);\n    \
                         let l: Leafy = node!(p);\n}\n\nfn b() {\n    let p: Pos = node!(x: u8 = 1);\n}\n";
     let defined: String = expanded_at(source, 0).to_string().replace(' ', "");
@@ -313,8 +313,8 @@ fn a_named_leaf_is_an_alias_of_its_handle_and_of_each_views() {
 #[test]
 fn only_a_view_whose_host_node_reads_a_value_of_another_type_than_unit_is_display() {
     let source: &str = "lithia::types!();\n\nfn a(n: SourceHandle<u32>) {\n    let r: Rect = node!(w: u32 = 1);\n    \
-                        let t: Till = node!(|n|: u32 (c: u32) { emit { c: 1 }; 1 });\n    \
-                        let u: Unit = node!(|n|: () (c: u32) { emit { c: 1 }; });\n}\n";
+                        let t: Till = node!(|n| -> u32 (c: u32) { emit { c: 1 }; 1 });\n    \
+                        let u: Unit = node!(|n| -> () (c: u32) { emit { c: 1 }; });\n}\n";
     let defined: String = expanded_at(source, 0).to_string().replace(' ', "");
     // A `Display` that never applies would still conflict with a user's own (spec §4.3).
     let display =
@@ -403,7 +403,7 @@ fn every_view_holds_each_sub_node_as_its_role_takes_it_there() {
 #[test]
 fn the_values_view_holds_only_pub_sub_nodes_and_no_host_nodes_value() {
     let source: &str = "lithia::types!();\n\nfn a(n: SourceHandle<u32>) {\n    \
-                        let t: Till = node!(|n|: u64 (pub c: u32, d: u32) { emit { c: 1, d: 2 }; 1 });\n    \
+                        let t: Till = node!(|n| -> u64 (pub c: u32, d: u32) { emit { c: 1, d: 2 }; 1 });\n    \
                         let p: Pos = node!(pub x: u8 = 1, y: u8 = 2, pub(crate) z: u8 = 3, pub(super) v: u8 = 4, \
                         pub(in crate::a) w: u8 = 5, pub(self) u: u8 = 6, pub s: node!(pub h: u8 = 7, i: u8 = 8), \
                         m: node!(pub k: u8 = 9));\n}\n";

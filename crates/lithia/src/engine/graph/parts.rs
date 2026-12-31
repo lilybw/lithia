@@ -13,7 +13,7 @@ use crate::api::options::Equals;
 use crate::engine::graph::async_block::{AsyncBlock, BlockCode};
 use crate::engine::graph::chain::Chain;
 use crate::engine::graph::ids::{AtomicBitsCell, NodeId, RunId, Stamp};
-use crate::engine::graph::keyed::{self, Key};
+use crate::engine::graph::keyed::{self, Key, LastGiven};
 use crate::engine::graph::load::DroppedLoads;
 use crate::engine::graph::node::{AnyNode, BodyAndComparator, BodyCode, BodySlot, Parents, WeakNodeRef};
 use crate::engine::graph::outputs::OutputCells;
@@ -141,10 +141,10 @@ macro_rules! present_by_type {
 /// Whether a node's body is `async`, as `node!` writes it: `chroma::Sync` or `chroma::Async` (spec §3.1, §8).
 pub(crate) mod chroma {
     /// A body that is not `async`, or no body: a run of it may take the fast path (spec §11.4 step 4).
-    pub(crate) struct Sync;
+    pub struct Sync;
 
     /// An `async` body or block: each run is a task of its own (spec §8).
-    pub(crate) struct Async;
+    pub struct Async;
 }
 
 /// A node's chroma, `chroma::Sync` or `chroma::Async`. `fn runs_inline<C: ChromaPart>() -> bool { C::SYNC }`
@@ -236,6 +236,10 @@ pub(crate) trait ReplacedCode: Default + Send + 'static {
     /// Whether it changes its node though nothing else can, as an async source's block does until it ends (spec §10.1).
     fn changes_its_node_by_itself(&self) -> bool {
         false
+    }
+    /// The loads its run hands over, and to which outputs, as a keyed node notes them (spec §4.7).
+    fn loads_given(&self) -> Vec<(Option<u32>, LastGiven)> {
+        Vec::new()
     }
 }
 
@@ -425,8 +429,24 @@ pub struct KeyAndCapturedInputs {
     pub(crate) key: Option<Key>,
     /// What its body last captured, to compare a reclaiming creation against.
     pub(crate) captured: Mutex<Option<keyed::CapturedComparisonInputs>>,
+    /// What its maker gave it last, to compare a reclaiming creation's values against.
+    pub(crate) last_given: Mutex<keyed::LastGivenValues>,
     /// The value type, which a reclaiming creation's must match.
     pub(crate) value_type: TypeId,
+}
+
+impl KeyAndCapturedInputs {
+    /// Lets go of what a reclaiming creation would be compared against, off the protocol: it may carry user drop glue.
+    pub(crate) fn let_go_of_kept(&self, runtime: Option<&tokio::runtime::Handle>) {
+        let captured: Option<keyed::CapturedComparisonInputs> = self.captured.lock().take();
+        if let Some(captured) = captured {
+            captured.release(runtime);
+        }
+        let given: keyed::LastGivenValues = std::mem::take(&mut *self.last_given.lock());
+        if !given.is_empty() {
+            crate::engine::lifetime::drops::drop_later(given, runtime);
+        }
+    }
 }
 
 /// Not keyed.

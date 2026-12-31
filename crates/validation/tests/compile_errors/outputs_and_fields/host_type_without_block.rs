@@ -6,5 +6,5 @@ use lithia::{SourceHandle, node};
 
 fn main() {
     let n: SourceHandle<u32> = node!(1);
-    let _a = node!(|n|: u32 *n.get() + 1);
+    let _a = node!(|n| -> u32 *n.get() + 1);
 }

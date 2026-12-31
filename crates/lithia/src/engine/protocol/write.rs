@@ -5,6 +5,7 @@
 //! honouring the `disposed` option (spec §3.7 rule 4, §6.1, §10.5).
 
 use std::sync::Arc;
+use std::sync::atomic::Ordering;
 
 use tokio::runtime::Handle;
 
@@ -14,9 +15,11 @@ use crate::api::options::{Equals, disposed};
 use crate::engine::context::{self, ClosureGuard};
 use crate::engine::exec::spawn::{RuntimeOrphan, spawn};
 use crate::engine::graph::ids::{RunId, Stamp};
+use crate::engine::graph::keyed::LastGiven;
 use crate::engine::graph::landing::{self, Comparison, Displaced, compare, stamp_version};
 use crate::engine::graph::load::{DroppedLoads, Load, LoadOwner, ValueOnceThere};
 use crate::engine::graph::node::{AnyNode, NodeRef};
+use crate::engine::graph::parts::KeyAndCapturedInputs;
 use crate::engine::graph::place::ValueLocation;
 use crate::engine::graph::sub_nodes::SubNodesChanged;
 use crate::engine::graph::visible_state::VisibleState;
@@ -26,6 +29,7 @@ use crate::engine::protocol::first_poll::HeldWindows;
 use crate::engine::run::emit::{EndedOrBegun, Written, ends_with_a_value};
 use crate::engine::run::load::{LoadOrigin, first_poll_from_outside};
 use crate::engine::sync::MutexGuard;
+use crate::engine::value_cell::ValueCell;
 use crate::{DisposedError, NodeValue, Ref, engine::diag, engine::protocol};
 
 impl<K: NodeValue> ValueLocation<K> {
@@ -78,9 +82,75 @@ impl<K: NodeValue> ValueLocation<K> {
     /// source output, a change of that output alone, which stops nothing (spec §3.7 rule 4).
     #[track_caller]
     pub(crate) fn write(&self, guarded: bool, compute: impl FnOnce(&K) -> K) -> Result<(), DisposedError> {
+        self.write_then(guarded, compute, |_: &ValueCell<K>| ()).map(|_: Option<()>| ())
+    }
+
+    /// Gives what a reclaiming creation brings: written as `set` would write it, unless it equals what the maker gave
+    /// last, which leaves whatever was written since (spec §4.7, §10.1, Keyed nodes).
+    #[track_caller]
+    pub(crate) fn give(&self, value: K) {
+        let keyed: &KeyAndCapturedInputs = self.as_node().reclaimed_by_key();
+        let runtime: Option<&Handle> = self.as_node().identity().runtime();
+        // Compared with no lock held, and kept meanwhile, as a comparator may panic; only its maker's run, one at a time,
+        // gives a node anything.
+        let last: LastGiven = keyed.last_given.lock().of(self.output_index());
+        let is_the_same: bool = match &last {
+            LastGiven::Value(last) => {
+                last.downcast_ref::<Ref<K>>().is_some_and(|last: &Ref<K>| self.finds_equal(last, &value))
+            }
+            LastGiven::Nothing | LastGiven::Load(_) => false,
+        };
+        let given: Option<LastGiven> = if is_the_same {
+            drops::drop_owned(value, runtime);
+            None
+        } else {
+            // A block's write of its own value stops none of the loads that it gave again.
+            let before: RunId = self.as_node().scheduling().current_run.load(Ordering::SeqCst);
+            let landed = |cell: &ValueCell<K>| -> LastGiven {
+                let node: &dyn AnyNode = self.as_node();
+                node.loads_go_on_for(before, node.scheduling().current_run.load(Ordering::SeqCst));
+                cell.load().map_or(LastGiven::Nothing, |landed: Ref<K>| LastGiven::Value(Arc::new(landed)))
+            };
+            // None where a cut writer's rerun gave it already, and for one that was disposed.
+            self.write_then(false, move |_: &K| value, landed).ok().flatten()
+        };
+        let replaced: Option<LastGiven> =
+            given.map(|given: LastGiven| keyed.last_given.lock().note(self.output_index(), given));
+        let let_go: (Option<LastGiven>, LastGiven) = (replaced, last);
+        if drops::drops_inline::<K>() {
+            drop(let_go);
+        } else {
+            drops::drop_later(let_go, runtime);
+        }
+    }
+
+    /// Whether the value's comparator, if it has one, finds `next` equal to `last`.
+    fn finds_equal(&self, last: &Ref<K>, next: &K) -> bool {
+        match self {
+            ValueLocation::Node(node) => node.comparator().is_some_and(|equals: Equals<K>| {
+                let same: bool = {
+                    let _guard: ClosureGuard = ClosureGuard::enter();
+                    equals.differs(last, next).is_none()
+                };
+                equals.release(node.as_node().identity().runtime());
+                same
+            }),
+            ValueLocation::Output(_, cell) => !cell.differs(Some(last), next),
+        }
+    }
+
+    /// `write`, which calls `then` with the value's cell once the write has landed, before another write can; none for a
+    /// write made already.
+    #[track_caller]
+    fn write_then<R>(
+        &self,
+        guarded: bool,
+        compute: impl FnOnce(&K) -> K,
+        then: impl FnOnce(&ValueCell<K>) -> R,
+    ) -> Result<Option<R>, DisposedError> {
         if context::begin_write(self.as_node().identity().id, "a lithia write") {
             // A cut writer's rerun: it wrote this node already in the propagation window it was cut in.
-            return if self.visible_state().is_ghost() { Err(DisposedError) } else { Ok(()) };
+            return if self.visible_state().is_ghost() { Err(DisposedError) } else { Ok(None) };
         }
         let _creations: ClosureCreations = ClosureCreations::new();
         let mut displaced: Displaced<K> = Displaced::default();
@@ -88,7 +158,7 @@ impl<K: NodeValue> ValueLocation<K> {
         let equals: Option<Equals<K>>;
         // What the write lands, here until it does: a comparator that panics leaves it to drop with the lock released.
         let mut next: Option<K>;
-        let written: Written = {
+        let (written, after): (Written, R) = {
             let _write: MutexGuard<'_, ()> = self.as_node().scheduling().write_lock.lock();
             if self.visible_state().is_ghost() {
                 return Err(DisposedError);
@@ -104,14 +174,15 @@ impl<K: NodeValue> ValueLocation<K> {
             });
             // Copied after `compute`: an `update` closure may itself make a refresh.
             equals = self.comparator();
-            self.land(current, &mut next, equals.as_ref(), &mut displaced)
+            let written: Written = self.land(current, &mut next, equals.as_ref(), &mut displaced);
+            (written, then(self.cell()))
         };
         if let Some(equals) = equals {
             equals.release(self.as_node().identity().runtime());
         }
         self.let_go(displaced);
         self.announce(&written);
-        Ok(())
+        Ok(Some(after))
     }
 
     /// Awaits `value` from now on, brought from outside: a write at the call, which drops what the node awaited, and
@@ -297,10 +368,10 @@ mod tests {
     use super::*;
     use crate::api::handle::SourceHandle;
     use crate::api::options::{Options, Policies};
-    use crate::engine::fixtures::SITE;
+    use crate::engine::fixtures::{SITE, source_holding, source_host};
     use crate::engine::graph::node::{TypedNodeRef, WeakNodeRef, typed};
     use crate::engine::sync::{AtomicUsize, Mutex};
-    use crate::expand::hosts::{source_host, source_out};
+    use crate::expand::hosts::source_out;
     use crate::expand::options::DefaultComparator;
     use crate::expand::outputs::{OutputIndex, output_decl};
     use std::sync::Weak;
@@ -371,12 +442,8 @@ mod tests {
                 assert!(!panics, "a comparator that panics");
                 false
             };
-            let node: SourceHandle<Noted> = crate::expand::create::source(
-                &SITE,
-                Noted(0, values.another()),
-                Options::new(Policies::new()).equals(compare),
-                |_: DefaultComparator<Noted>| None,
-            );
+            let node: SourceHandle<Noted> =
+                source_holding(Noted(0, values.another()), Options::new(Policies::new()).equals(compare));
             *reached.lock() = Some(Arc::downgrade(&node.node.erased()));
             let written: std::thread::Result<()> =
                 std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| node.set(Noted(1, values.another()))));
@@ -396,16 +463,14 @@ mod tests {
         let compare = |_: &Noted, _: &Noted| -> bool { panic!("a comparator that panics") };
         let init: Noted = Noted(0, values.another());
         let host: SourceHandle<u32> = source_host(
-            &SITE,
             0,
-            Options::new(Policies::new()),
-            vec![output_decl(
+            output_decl(
                 &SITE,
                 OutputIndex::<Noted>::new(0),
                 Some(init),
                 Options::new(Policies::new()).equals(compare),
                 |_: DefaultComparator<Noted>| None,
-            )],
+            ),
         );
         *reached.lock() = Some(Arc::downgrade(&host.node.erased()));
         let output: SourceHandle<Noted> = source_out(&host, OutputIndex::<Noted>::new(0));

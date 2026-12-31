@@ -74,11 +74,11 @@ pub fn try_reflow<N: Reflow>(node: &N) -> Result<(), DisposedError> {
         if handle.visible_state().is_ghost() {
             return Err(DisposedError);
         }
-        // A reflow changes every value, so each child reruns whichever it reads; one of an output, that output's
+        // A reflow changes the node's own value, so each child that reads it reruns; one of an output, that output's
         // (spec §7.6, Reflow).
         match output {
             Some(output) => stamp_version(handle.node.as_node(), &[output]),
-            None => stamp_version(handle.node.as_node(), &handle.node.every_value()),
+            None => stamp_version(handle.node.as_node(), &handle.node.own_value()),
         }
     };
     match output {

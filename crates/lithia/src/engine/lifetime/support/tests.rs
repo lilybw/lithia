@@ -7,7 +7,7 @@ use std::sync::atomic::Ordering;
 use crate::access::sub_nodes::SubNode;
 use crate::api::handle::SourceHandle;
 use crate::api::options::{Options, Policies};
-use crate::api::site::SupportHeldCounter;
+use crate::engine::fixtures::SITE;
 use crate::engine::graph::ids::NodeId;
 use crate::engine::graph::lifetime::OutputLifetime;
 use crate::engine::graph::node::{AnyNode, NodeRef};
@@ -24,21 +24,12 @@ use crate::engine::lifetime::support::flags::{
 };
 use crate::engine::lifetime::support::marks::{lift, lift_marks};
 use crate::engine::lifetime::support::rise::{add_anchors, out_edges, rise_walk};
-use crate::expand::hosts::source_host;
 use crate::expand::options::DefaultComparator;
 use crate::expand::outputs::{OutputDecl, OutputIndex, output_decl};
 
-fn here() -> &'static str {
-    "tests"
-}
-
-static HELD: SupportHeldCounter = SupportHeldCounter::new();
-static SITE: crate::Site =
-    crate::Site::__new(file!(), line!(), column!(), module_path!(), here, "source", "", "", &HELD);
-
 /// A source node, which needs no runtime, anchored by its handle.
 fn source() -> SourceHandle<u32> {
-    crate::expand::create::source(&SITE, 0, Options::new(Policies::new()), |_: DefaultComparator<u32>| None)
+    crate::engine::fixtures::source()
 }
 
 /// A node's counts and marks as creation left them, to put back before its handle drops.
@@ -214,8 +205,7 @@ fn a_memo_nothing_reads_is_found_only_if_support_alone_keeps_it() {
     assert!(unread(&*n).is_none(), "not held");
     unmemo(&n, &before);
 
-    let unit: SourceHandle<()> =
-        crate::expand::create::source(&SITE, (), Options::new(Policies::new()), |_: DefaultComparator<()>| None);
+    let unit: SourceHandle<()> = crate::engine::fixtures::source_holding((), Options::new(Policies::new()));
     let u: NodeRef = unit.node.erased();
     let before_unit: Counts = memo(&u);
     assert!(unread(&*u).is_none(), "an effect has no value to read");
@@ -329,7 +319,7 @@ fn a_ghost_is_reached_by_no_support_but_that_of_its_writers() {
 fn host_of_one_output() -> SourceHandle<()> {
     let own: Options<u32> = Options::new(Policies::new());
     let output: OutputDecl = output_decl(&SITE, OutputIndex::new(0), Some(0), own, |_: DefaultComparator<u32>| None);
-    source_host(&SITE, (), Options::new(Policies::new()), vec![output])
+    crate::engine::fixtures::source_host((), output)
 }
 
 /// A node that reads the output of `host`, or `host`'s own value, and what it counts of its parents alone.

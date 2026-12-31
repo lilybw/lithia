@@ -13,7 +13,7 @@ use futures_core::Stream;
 use futures_core::stream::FusedStream;
 
 use crate::api::handle::changes::Changes;
-use crate::api::handle::{HandlePart, NodeHandle, Readable};
+use crate::api::handle::{HandlePart, HeldStamp, NodeHandle, Readable};
 use crate::engine::graph::ids::NodeId;
 use crate::engine::lifetime::handles::{
     HandleAnchoring, anchor_outside, count_dropped_handle, count_new_handle, record_field, take_moved,
@@ -249,6 +249,9 @@ macro_rules! reader {
             fn __lithia_node_id(&self) -> NodeId {
                 self.watch.id()
             }
+            fn __lithia_held_stamp(&self) -> HeldStamp {
+                self.watch.handle.held_stamp()
+            }
         }
     };
 }
@@ -290,19 +293,13 @@ mod tests {
 
     use crate::api::handle::{DerivedHandle, Metadata, SourceHandle};
     use crate::api::options::{Options, Policies};
-    use crate::api::site::{Site, SupportHeldCounter};
+
     use crate::engine::graph::node::AnyNode;
-    use crate::expand::capture::Captured;
-    use crate::expand::create::{derived, node_handle_of, source};
-    use crate::expand::options::DefaultComparator;
+
+    use crate::engine::fixtures::{derived_running, source};
+    use crate::expand::create::node_handle_of;
+
     use crate::{State, StateReader};
-
-    fn here() -> &'static str {
-        "tests"
-    }
-
-    static HELD: SupportHeldCounter = SupportHeldCounter::new();
-    static SITE: Site = Site::__new(file!(), line!(), column!(), module_path!(), here, "node", "", "", &HELD);
 
     fn anchors(node: &dyn AnyNode) -> usize {
         node.lifetime().anchors.load(Ordering::SeqCst)
@@ -313,17 +310,9 @@ mod tests {
         let runtime: tokio::runtime::Runtime =
             tokio::runtime::Builder::new_current_thread().enable_all().build().expect("a runtime");
         runtime.block_on(async {
-            let input: SourceHandle<u32> =
-                source(&SITE, 0, Options::new(Policies::new()), |_: DefaultComparator<u32>| None);
-            let node: DerivedHandle<u32> = derived(
-                &SITE,
-                &[node_handle_of(&input)],
-                &Captured::default(),
-                0,
-                || 1,
-                Options::new(Policies::new()),
-                |_: DefaultComparator<u32>| None,
-            );
+            let input: SourceHandle<u32> = source();
+            let node: DerivedHandle<u32> =
+                derived_running(&[node_handle_of(&input)], || 1, Options::new(Policies::new()));
             crate::api::free::flush().await;
             let before: usize = anchors(node.node.as_node());
             // `node.state().get()` takes no count, and its drop gives none back.

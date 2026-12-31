@@ -24,10 +24,12 @@ async fn main() {
 
 [`node!`] makes every node. A closure with parameters makes a derived node that reruns when a
 parameter changes; anything else makes a source node you write to. A closure that returns `()` is an
-effect, and one that `.await`s, or whose value is a future, is async, with or without `async`. A body returns its value, or emits it as it goes, `emit { node: value }`, or not at all. Options follow in braces, `node!(|a, b| a.get() + b.get(), { init: 0 })`. A node
-with outputs, `|x| (a, b) { emit { a: …, b: … } }`, or fields, `node!(w: 2, h: 3)`, is a sub-graph
-whose sub-nodes are its struct's fields, and [`types!`] gives such a sub-graph a name to write in a
-signature. Every form and option is on the page of [`node!`]. A derived node needs a tokio runtime
+effect, and one that `.await`s is async, with or without `async`. A body writes its node with
+`emit { node: value }`, as often as it likes or not at all, and a returned value is short for one at its end. A future
+given as a value is awaited by the node it is for. Options follow in braces, `node!(|a, b| a.get() + b.get(), { init: 0 })`.
+A body may feed further nodes, its outputs, `|x| (a, b) { emit { a: …, b: … } }`, and the store form declares a node for each field,
+`node!(w: 2, h: 3)`. Either comes as a sub-graph, a struct whose fields are those nodes, and [`types!`] gives it a name
+to write in a signature. Every form and option is on the page of [`node!`]. A derived node needs a tokio runtime
 to exist in, as [`tokio::spawn`](https://docs.rs/tokio/latest/tokio/fn.spawn.html) does; start with
 `#[lithia::main]` or `#[lithia::test]`, which take tokio's own attribute with any of its settings, or
 use lithia from inside any tokio runtime that has its timers enabled (`enable_time` or `enable_all`).
@@ -42,6 +44,7 @@ use lithia from inside any tokio runtime that has its timers enabled (`enable_ti
   do, and [`Identified`] and [`Metadata`] those that reach its node's identity, state, error and site;
   generic code takes them, as in `fn show(n: &impl Readable<Value = u32>)`.
 - `get()` gives a [`Ref`], which shares the value without copying it, so values need no `Clone`.
+- `set(value)` writes a source node now, and `load(future)` once the future gives the value; the latest of them stands.
 - Each handle's `node` field is the node itself: its [`State`], its [`Failure`], its [`Site`], its
   [`NodeId`] and its [`Changes`] stream, with [`StateReader`] and [`ErrorReader`] to depend on the first two.
 - [`NodeOf`] is the type of that field, whose page tabulates what each handle's `node` offers, and

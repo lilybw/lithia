@@ -40,14 +40,14 @@
         } ;
         (&& & :: lithia :: __private :: ReturnedCandidate (& __lithia_body , :: lithia :: __private :: TypeStillOpen ) ) . __lithia_returned_kind ()
     } ;
-    let __lithia_chroma = :: lithia :: __private :: chroma_of ((__lithia_awaits_0 , __lithia_returned ) ) ;
-    let __lithia_end = :: lithia :: __private :: EndsWithNothing ;
-    :: lithia :: __private :: derived_body (& __LITHIA_SITE , & __lithia_deps , & __lithia_captured , < _ as :: lithia :: __private :: InitDefault > :: __lithia_init () , __lithia_returned . __lithia_ending (__lithia_body , __lithia_end , __lithia_out_node ) , :: lithia :: __private :: Options :: new (:: lithia :: __private :: Policies :: new () ) , | __lithia_p : :: lithia :: __private :: DefaultComparator < _ > | {
+    let __lithia_runs = {
+        let __lithia_end = :: lithia :: __private :: EndsWithNothing ;
+        __lithia_returned . __lithia_emitting_body (__lithia_body , __lithia_end , __lithia_out_node )
+    } ;
+    :: lithia :: __private :: derived (& __LITHIA_SITE , & __lithia_deps , & __lithia_captured , < _ as :: lithia :: __private :: InitDefault > :: __lithia_init () , __lithia_runs , :: lithia :: __private :: Options :: new (:: lithia :: __private :: Policies :: new () ) , | __lithia_p : :: lithia :: __private :: DefaultComparator < _ > | {
         # [allow (unused_imports ) ] use :: lithia :: __private :: {
             ImplicitViaEq as _ , ImplicitViaNone as _
         } ;
         (&& __lithia_p ) . __lithia_implicit ()
-    } , || -> :: std :: vec :: Vec < :: lithia :: __private :: OutputDecl > {
-        :: std :: vec ! []
-    } , )
+    } , () , )
 }

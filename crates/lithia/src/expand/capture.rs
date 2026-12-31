@@ -225,6 +225,10 @@ mod tests {
             crate::Readable::__lithia_move_dep(&self.0, read_only);
         }
 
+        fn __lithia_each_node(&self, each: &mut dyn FnMut(crate::api::handle::NodeHandle)) {
+            crate::Readable::__lithia_each_node(&self.0, each);
+        }
+
         fn __lithia_field(&self) {
             crate::expand::sub_graph::field_of(&self.0);
         }

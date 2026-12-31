@@ -9,18 +9,18 @@ use proc_macro2::TokenStream;
 use quote::quote;
 use syn::{Expr, Ident};
 
-use lithia_parsing::input::{Form, HIDDEN_OPTIONS, NodeInput};
+use lithia_parsing::input::{Form, HIDDEN_OPTIONS, NodeInput, OPTIONS};
 use lithia_parsing::site::Naming;
 use lithia_parsing::syntax::{combine, ungroup_all};
 
 use super::hosted::EmitScan;
 use super::keyed::KeyArg;
 
-pub(super) const OPTIONS: &[&str] = &["init", "equals", "no_equals", "key", "batches", "resilience", "disposed"];
-
-/// Undocumented options: `__layer`, for crates built on lithia, and those an outer `node!` alone gives a field's node
-/// (spec §3.2, §4.3).
-const HIDDEN: &[&str] = &["__layer", HIDDEN_OPTIONS[0], HIDDEN_OPTIONS[1], HIDDEN_OPTIONS[2]];
+/// Whether `name` is an option no doc shows: `__layer`, for crates built on lithia, or one an outer `node!` alone gives a
+/// field's node (spec §3.2, §4.3).
+fn is_hidden(name: &str) -> bool {
+    name == "__layer" || HIDDEN_OPTIONS.contains(&name)
+}
 
 /// Validated options, as token streams ready for the expansion.
 pub(super) struct ResolvedOptions {
@@ -67,10 +67,10 @@ pub(super) fn resolve_options(input: &NodeInput, form: &Form<'_>) -> syn::Result
     let lithia: TokenStream = crate::krate::lithia();
     let mut seen: HashSet<String> = HashSet::new();
     let mut init: Option<Expr> = None;
-    let mut init_name: Option<Ident> = None;
     let mut shape: TokenStream = quote!(#lithia::__private::Policies::new());
     let mut equals: TokenStream = TokenStream::new();
     let mut key: Option<KeyArg> = None;
+    let mut shared_key: Option<KeyArg> = None;
     let mut layer: Option<Expr> = None;
     let mut named: Option<syn::Path> = None;
     let mut naming: Option<Naming> = None;
@@ -79,7 +79,7 @@ pub(super) fn resolve_options(input: &NodeInput, form: &Form<'_>) -> syn::Result
     let mut errors: Option<syn::Error> = None;
     for option in &input.options {
         let name: String = option.name.to_string();
-        if !OPTIONS.contains(&name.as_str()) && !HIDDEN.contains(&name.as_str()) {
+        if !OPTIONS.contains(&name.as_str()) && !is_hidden(&name) {
             combine(
                 &mut errors,
                 syn::Error::new_spanned(
@@ -144,7 +144,6 @@ pub(super) fn resolve_options(input: &NodeInput, form: &Form<'_>) -> syn::Result
                     continue;
                 }
                 init = Some(value.clone());
-                init_name = Some(option.name.clone());
             }
             "equals" => {
                 if seen.contains("no_equals") {
@@ -181,6 +180,7 @@ pub(super) fn resolve_options(input: &NodeInput, form: &Form<'_>) -> syn::Result
                     combine(&mut errors, syn::Error::new_spanned(value, "`__lithia_name` takes a name and a node path"))
                 }
             },
+            "__lithia_key" => shared_key = Some(KeyArg::Shared(value.clone())),
             "key" => match KeyArg::parse(value) {
                 Ok(parsed) => key = Some(parsed),
                 Err(error) => combine(&mut errors, error),
@@ -188,9 +188,8 @@ pub(super) fn resolve_options(input: &NodeInput, form: &Form<'_>) -> syn::Result
             _ => unreachable!(),
         }
     }
-    if let (Form::Source(_), Some(name), Some(_)) = (form, &init_name, &key) {
-        combine(&mut errors, value_there_at_creation(name));
-    }
+    // A field's own key says for that field alone; without one it follows its store's (spec §4.7).
+    let key: Option<KeyArg> = key.or(shared_key);
     match errors {
         Some(errors) => Err(errors),
         None => Ok(ResolvedOptions { init, shape, equals, implicit, key, layer, named, naming, holds }),
@@ -216,6 +215,17 @@ fn name_and_path(value: &Expr) -> Option<Naming> {
     match pair.elems.iter().collect::<Vec<&Expr>>().as_slice() {
         [name, path] => Some(Naming { name: text(name)?, path: text(path)?, named: None }),
         _ => None,
+    }
+}
+
+impl ResolvedOptions {
+    /// Without `init`, `K::default()`, or a compile error naming `init` where `K` has none (spec §4.4).
+    pub(super) fn init_or_default(&self) -> TokenStream {
+        let lithia: TokenStream = crate::krate::lithia();
+        match &self.init {
+            Some(init) => quote!(#init),
+            None => quote!(<_ as #lithia::__private::InitDefault>::__lithia_init()),
+        }
     }
 }
 

@@ -54,7 +54,7 @@ pub struct SubNodeSpec {
 pub struct Layout {
     /// The host-node's handle: `Source` or `Derived`.
     pub host: Role,
-    /// The host-node's own type, `|x|: T`; `()` where none is written.
+    /// The host-node's own type, `|x| -> T`; `()` where none is written.
     pub host_ty: Type,
     /// The sub-nodes, in the order they are declared.
     pub subs: Vec<SubNodeSpec>,

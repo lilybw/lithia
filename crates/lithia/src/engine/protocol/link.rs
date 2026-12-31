@@ -211,7 +211,7 @@ pub(super) fn standing(node: &NodeRef, creator: Option<&NodeRef>) -> Standing {
 mod tests {
     use super::*;
     use crate::api::handle::SourceHandle;
-    use crate::engine::fixtures::{reader_with, source};
+    use crate::engine::fixtures::{derived_running, reader_with, source};
     use crate::engine::graph::scope::Scope;
     use crate::engine::graph::sub_nodes::SubNodesChanged;
 
@@ -278,14 +278,10 @@ mod tests {
         let (one, _runtime): (crate::api::handle::DerivedHandle<u32>, tokio::runtime::Runtime) =
             reader_with(&a, crate::api::options::resilience::COMPLETE);
         assert!(a_node.scheduling().lock().unframed_writes_allowed, "a node of one parent leaves its root solo");
-        let two = crate::expand::create::derived(
-            &crate::engine::fixtures::SITE,
+        let two = derived_running(
             &[crate::expand::create::node_handle_of(&a), crate::expand::create::node_handle_of(&b)],
-            &crate::expand::capture::Captured::default(),
-            0,
             || 0,
             crate::api::options::Options::new(crate::api::options::Policies::new()),
-            |_: crate::expand::options::DefaultComparator<u32>| None,
         );
         assert!(
             !a_node.scheduling().lock().unframed_writes_allowed && !b_node.scheduling().lock().unframed_writes_allowed,

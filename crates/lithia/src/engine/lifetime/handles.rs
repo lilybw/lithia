@@ -8,9 +8,9 @@ use std::sync::Arc;
 use std::sync::atomic::Ordering;
 
 use crate::NodeValue;
-use crate::api::handle::NodeHandle;
+use crate::api::handle::{HandlePart, NodeHandle};
 use crate::engine::graph::lifetime::OutputLifetime;
-use crate::engine::graph::node::AnyNode;
+use crate::engine::graph::node::{AnyNode, NodeRef};
 use crate::engine::graph::outputs::AnyOutput;
 use crate::engine::graph::place::ValueLocation;
 use crate::engine::lifetime::op::{self, Operation};
@@ -74,6 +74,29 @@ impl Held for NodeHandle {
 
     fn output(&self) -> Option<&OutputLifetime> {
         self.output_index.map(|index: u32| self.node.outputs()[index as usize].lifetime())
+    }
+}
+
+/// A node or an output held as by an outside handle, where no handle may be there yet, or any more.
+pub(crate) struct HeldAsByAHandle(NodeHandle);
+
+impl HeldAsByAHandle {
+    /// Holds `node`, or its output at `output_index`. Not while the batch is borrowed: a node reached again may owe a run.
+    pub(crate) fn new(node: NodeRef, output_index: Option<u32>) -> HeldAsByAHandle {
+        let handle: NodeHandle = NodeHandle { node, output_index, part: HandlePart::Value };
+        add_outside(&handle, 1);
+        HeldAsByAHandle(handle)
+    }
+
+    /// The node, or the host-node of the output.
+    pub(crate) fn node(&self) -> &NodeRef {
+        &self.0.node
+    }
+}
+
+impl Drop for HeldAsByAHandle {
+    fn drop(&mut self) {
+        drop_outside(&self.0);
     }
 }
 

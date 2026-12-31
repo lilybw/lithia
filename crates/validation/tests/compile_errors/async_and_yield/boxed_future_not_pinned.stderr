@@ -21,11 +21,14 @@ error[E0277]: `Box<dyn Future<Output = u32> + Send>` cannot be a node value: val
    |
    = note: replace `Rc` with `Arc`, and `RefCell` or `Cell` with `Mutex`, `RwLock` or an atomic
    = note: a boxed future is awaited once it is pinned: box it with `Box::pin`, or pin the box with `Box::into_pin`
-note: required by a bound in `lithia::__private::AllThere::__lithia_source_block`
-  --> $WORKSPACE/crates/lithia/src/expand/awaited.rs
+note: required by a bound in `lithia::__private::source`
+  --> $WORKSPACE/crates/lithia/src/expand/create.rs
    |
-   |     pub fn __lithia_source_block<const HAS_OUTPUTS: bool, K: NodeValue, Key: KeyOption>(
-   |                                                              ^^^^^^^^^ required by this bound in `AllThere::__lithia_source_block`
+   | pub fn source<K, Block, Key, Outputs>(
+   |        ------ required by a bound in this function
+...
+   |     K: NodeValue,
+   |        ^^^^^^^^^ required by this bound in `source`
    = note: this error originates in the macro `node` (in Nightly builds, run with -Z macro-backtrace for more info)
 
 error[E0308]: mismatched types

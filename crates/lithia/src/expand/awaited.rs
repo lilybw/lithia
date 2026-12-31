@@ -9,27 +9,14 @@ use std::future::{Future, IntoFuture, Ready, ready};
 use std::marker::PhantomData;
 use std::sync::Arc;
 
-use crate::api::handle::{DerivedHandle, NodeHandle, SourceHandle};
-use crate::api::options::{KeyGiven, KeyOption, Options};
-use crate::engine::graph::async_block::{AsyncBlock, BlockCode, CurrentBlock};
-use crate::engine::graph::keyed::{CapturedComparisonInputs, Key as KeyValue};
+use crate::NodeValue;
+use crate::engine::graph::keyed::LoadExpression;
 use crate::engine::graph::load::once_there;
-use crate::engine::graph::node::{BodyCode, NodeRef, TypedNodeRef};
-use crate::engine::graph::outputs::{AnyOutput, AnyValue, OutputCell, OutputCells, drop_first_values};
-use crate::engine::graph::parts::{NamedOutputs, NoOutputs, chroma};
-use crate::engine::graph::place::ValueLocation;
-use crate::engine::protocol::reclaim::refresh_by_block;
-use crate::engine::run::emit::{self as run_emits, EmitCollector, PolledEmits, RunOfBody, run_of_this_body};
-use crate::engine::run::load::UnstartedLoad;
-use crate::expand::capture::Captured;
-use crate::expand::create::{settle_reclaimed, source, source_node};
-use crate::expand::emitting::{EndsWithAnotherType, EndsWithNothing, LastItem, ReturnedValueTarget, derived_emitting};
-use crate::expand::hosts::source_host_node;
-use crate::expand::keyed::typed;
-use crate::expand::options::PickDefaultComparator;
-use crate::expand::outputs::{Emitted, OutputDecl, OutputIndex, emitted, outputs_of};
+use crate::engine::graph::outputs::AnyValue;
+use crate::engine::run::emit::{self as run_emits, RunOfBody, run_of_this_body};
+use crate::expand::emitting::{EndsWithAnotherType, EndsWithNothing, LastItem, ReturnedValueTarget};
+use crate::expand::outputs::{Emitted, OutputIndex, emitted};
 use crate::expand::traits::{InitDefault, OutputDefault};
-use crate::{NodeValue, Site};
 
 /// A value awaited where it is emitted, returned or given as it is: whatever `.await` takes. This alone says which are
 /// (spec §3.1, §3.6).
@@ -282,17 +269,34 @@ impl<Chroma> Clone for EmitAwaits<Chroma> {
 
 impl<Chroma> Copy for EmitAwaits<Chroma> {}
 
-/// The chroma of a body with these emits: `(awaits, (awaits, returned))`.
+/// What the emits of an async block name, which the block takes by value though it is no `move` block: not `Copy`, so
+/// that taking it captures it.
+/// `let needed = NeededByEmits((run, out)); async { let (run, out) = needed.__lithia_take(); … }`
+#[doc(hidden)]
+pub struct NeededByEmits<Names>(pub Names);
+
+impl<Names> NeededByEmits<Names> {
+    pub fn __lithia_take(self) -> Names {
+        self.0
+    }
+}
+
+/// The chroma of a body with these emits, paired by halves, so any number of them nests a few types deep:
+/// `((awaits, awaits), (awaits, returned))`.
 #[doc(hidden)]
 pub trait ChromaOfEmits {
     type Chroma: EmitChroma;
 }
 
-impl<First: EmitChroma, More: ChromaOfEmits> ChromaOfEmits for (EmitAwaits<First>, More) {
-    type Chroma = First::Beside<More::Chroma>;
+impl<Chroma: EmitChroma> ChromaOfEmits for EmitAwaits<Chroma> {
+    type Chroma = Chroma;
 }
 
-/// Ends the emits whose chroma is asked where no returned value does. `(awaits, NothingMore)`
+impl<First: ChromaOfEmits, Second: ChromaOfEmits> ChromaOfEmits for (First, Second) {
+    type Chroma = <First::Chroma as EmitChroma>::Beside<Second::Chroma>;
+}
+
+/// Ends the emits whose chroma is asked where no returned value does: `(awaits, NothingMore)`.
 #[doc(hidden)]
 pub struct NothingMore;
 
@@ -369,26 +373,13 @@ impl ReturnsValue {
         ReturnedValueTarget::of()
     }
 
-    /// `body`, giving its run's last item as `end` says.
-    pub fn __lithia_ending<Body, R, E, K>(
-        self,
-        body: Body,
-        end: E,
-        _out: OutputIndex<K>,
-    ) -> impl Fn() -> Option<K> + use<Body, R, E, K>
-    where
-        Body: Fn() -> R,
-        E: LastItem<R, K>,
-    {
-        move || end.last_item(body())
-    }
-
-    /// The same for one that runs once.
+    /// `body`, which runs once, giving its run's last item as `end` says.
     pub fn __lithia_ending_once<Body, R, E, K>(
         self,
         body: Body,
         end: E,
         _out: OutputIndex<K>,
+        _expression: LoadExpression,
     ) -> impl FnOnce() -> Option<K> + use<Body, R, E, K>
     where
         Body: FnOnce() -> R,
@@ -399,7 +390,7 @@ impl ReturnsValue {
 }
 
 /// Hands the future a body returned over as the node's own value, or as nothing where it gives none.
-fn hand_returned<F, E, K>(returned: F, end: E) -> Option<K>
+pub(super) fn hand_returned<F, E, K>(returned: F, end: E, expression: LoadExpression) -> Option<K>
 where
     K: NodeValue,
     F: IntoFuture<IntoFuture: Send + 'static>,
@@ -407,7 +398,7 @@ where
 {
     let returned: F::IntoFuture = returned.into_future();
     let value = async move { end.last_item(returned.await).map(|last: K| Arc::new(last) as AnyValue) };
-    run_emits::hand(run_of_this_body(), None, Box::pin(value));
+    run_emits::hand(run_of_this_body().giving(expression), None, Box::pin(value));
     None
 }
 
@@ -421,28 +412,13 @@ impl ReturnsAwaited {
         ReturnedValueTarget::of()
     }
 
-    /// `body`, handing over the future it returns.
-    pub fn __lithia_ending<Body, F, E, K>(
-        self,
-        body: Body,
-        end: E,
-        _out: OutputIndex<K>,
-    ) -> impl Fn() -> Option<K> + use<Body, F, E, K>
-    where
-        K: NodeValue,
-        Body: Fn() -> F,
-        F: IntoFuture<IntoFuture: Send + 'static>,
-        E: LastItem<F::Output, K>,
-    {
-        move || hand_returned(body(), end)
-    }
-
-    /// The same for one that runs once.
+    /// `body`, which runs once, handing over the future it returns.
     pub fn __lithia_ending_once<Body, F, E, K>(
         self,
         body: Body,
         end: E,
         _out: OutputIndex<K>,
+        expression: LoadExpression,
     ) -> impl FnOnce() -> Option<K> + use<Body, F, E, K>
     where
         K: NodeValue,
@@ -450,7 +426,7 @@ impl ReturnsAwaited {
         F: IntoFuture<IntoFuture: Send + 'static>,
         E: LastItem<F::Output, K>,
     {
-        move || hand_returned(body(), end)
+        move || hand_returned(body(), end, expression)
     }
 }
 
@@ -478,119 +454,6 @@ impl SomeAwaited {
     }
 }
 
-/// The derived node of a plain body that emits, a host-node where it has outputs: what it hands over is a load of its
-/// run, each in a task of its own once the body has returned (spec §3.6, §8).
-#[doc(hidden)]
-#[allow(clippy::too_many_arguments)]
-#[inline]
-pub fn derived_body<K, Body, O, Key>(
-    site: &'static Site,
-    deps: &[NodeHandle],
-    captured: &Captured,
-    init: K,
-    body: Body,
-    options: Options<K, Key>,
-    default_comparator: PickDefaultComparator<K>,
-    outputs: O,
-) -> DerivedHandle<K>
-where
-    K: NodeValue,
-    Key: KeyOption,
-    Body: Fn() -> Option<K> + Send + Sync + 'static,
-    O: FnOnce() -> Vec<OutputDecl>,
-{
-    let code: BodyCode<K> = BodyCode::Sync { call: Arc::new(body), emits: true };
-    let outputs: OutputCells = outputs_of(outputs());
-    derived_emitting::<K, chroma::Sync, Key>(site, deps, captured, init, code, options, default_comparator, outputs)
-}
-
-/// What a source node's block left as it ran, in the call that makes the node or reclaims one by key.
-struct BlockThatRan<K: NodeValue, Key> {
-    /// The node's own value, or what it starts with; none where the block emitted none for a node reclaimed.
-    own: Option<K>,
-    outputs: OutputCells,
-    options: Options<K, Key>,
-    /// The node the key found, whose captures changed.
-    reclaimed: Option<NodeRef>,
-    /// Those of the loads it handed over that nothing was written over since.
-    loads: Vec<UnstartedLoad>,
-}
-
-/// Runs a source node's block, whose emits land in cells until the node exists (spec §3.6, §3.7 rule 4), a `dyn` so that
-/// all blocks of one value type share this. `start` is none where the block emits the node's value on every path.
-fn run_block<K: NodeValue, Key: KeyOption>(
-    site: &'static Site,
-    start: Option<K>,
-    block: &mut dyn FnMut() -> Option<K>,
-    options: Options<K, Key>,
-    default_comparator: PickDefaultComparator<K>,
-    outputs: Vec<OutputDecl>,
-) -> BlockThatRan<K, Key> {
-    let mut options: Options<K, Key> = options.or_implicit(default_comparator);
-    let reclaimed: Option<NodeRef> = options.keyed.given().and_then(|key: &mut KeyGiven| key.0.reclaimed.take());
-    // A node reclaimed has a value, which it keeps where the block emits none.
-    let start: Option<K> = start.filter(|_: &K| reclaimed.is_none());
-    let own: Arc<OutputCell<K>> = Arc::new(OutputCell::new(0, site, start, options.equals.clone(), options.shape));
-    let outputs: OutputCells = outputs_of(outputs);
-    if let Some(reclaimed) = &reclaimed {
-        drop_first_values(&outputs, reclaimed.identity().runtime());
-    }
-    let emits: PolledEmits = {
-        let sink: EmitCollector = EmitCollector::creation(site, outputs.clone(), Some(own.clone()));
-        if let Some(last) = block() {
-            run_emits::emit(run_of_this_body(), None, Arc::new(last));
-        }
-        sink.finish()
-    };
-    // A load is still awaited where the cell it is for awaits it.
-    let awaited = |load: &UnstartedLoad| -> bool {
-        let cell: &dyn AnyOutput = load.load.output.map_or(&*own, |index: u32| &*outputs[index as usize]);
-        cell.visible_state().awaits(&load.load)
-    };
-    let loads: Vec<UnstartedLoad> = emits.loads.into_iter().filter(awaited).collect();
-    BlockThatRan { own: own.take_value(), outputs, options, reclaimed, loads }
-}
-
-/// `run_block` for a block of its own type.
-fn run_block_once<K: NodeValue, Key: KeyOption, Block: FnOnce() -> Option<K>>(
-    site: &'static Site,
-    start: Option<K>,
-    block: Block,
-    options: Options<K, Key>,
-    default_comparator: PickDefaultComparator<K>,
-    outputs: Vec<OutputDecl>,
-) -> BlockThatRan<K, Key> {
-    let mut block: Option<Block> = Some(block);
-    let mut run_once = || -> Option<K> { block.take().and_then(|block: Block| block()) };
-    run_block(site, start, &mut run_once, options, default_comparator, outputs)
-}
-
-impl<K: NodeValue, Key: KeyOption> BlockThatRan<K, Key> {
-    /// Hands what the block left to the node its key found, if it found one.
-    fn into_reclaimed(self, site: &'static Site) -> Result<SourceHandle<K>, BlockThatRan<K, Key>> {
-        let BlockThatRan { own, outputs, options, reclaimed, loads }: BlockThatRan<K, Key> = self;
-        let Some(reclaimed) = reclaimed else {
-            return Err(BlockThatRan { own, outputs, options, reclaimed, loads });
-        };
-        let node: TypedNodeRef<K> = typed(reclaimed);
-        let Some(KeyGiven(keyed)) = options.keyed.into_given() else {
-            unreachable!("lithia: a node reclaimed without a key")
-        };
-        let (key, captures): (KeyValue, CapturedComparisonInputs) = keyed.key(site);
-        refresh_by_block(&node, own, loads, captures, options.equals, &outputs);
-        settle_reclaimed(&node, key);
-        Ok(SourceHandle::outside(&ValueLocation::Node(node)))
-    }
-}
-
-/// The value a new node starts with, once its block has run.
-fn first_value<K>(own: Option<K>) -> K {
-    match own {
-        Some(own) => own,
-        None => unreachable!("lithia: a source node's block emitted no value for it, and it was given none"),
-    }
-}
-
 /// Whether a source node or an output takes `init`, its value of this chroma as the block runs and ending as `End` says:
 /// not where it is surely there at once, as `init` could never be shown (spec §3.2, §3.7 rule 5).
 #[doc(hidden)]
@@ -612,86 +475,4 @@ impl TakesInitBefore<EndsWithAnotherType> for AllThere {}
 #[doc(hidden)]
 pub fn given_init<K, Chroma: TakesInitBefore<End>, End>(_emitted: Chroma, _end: End, init: K) -> K {
     init
-}
-
-impl AllThere {
-    /// Creates a source node of a block that emits and hands nothing over, running it now, a host-node where it
-    /// `HAS_OUTPUTS`: all is there as this returns (spec §3.1, §3.6).
-    #[inline]
-    pub fn __lithia_source_block<const HAS_OUTPUTS: bool, K: NodeValue, Key: KeyOption>(
-        self,
-        site: &'static Site,
-        start: Option<K>,
-        block: impl FnOnce() -> Option<K>,
-        options: Options<K, Key>,
-        default_comparator: PickDefaultComparator<K>,
-        outputs: impl FnOnce() -> Vec<OutputDecl>,
-    ) -> SourceHandle<K> {
-        let ran: BlockThatRan<K, Key> = run_block_once(site, start, block, options, default_comparator, outputs());
-        let BlockThatRan { own, outputs, options, .. }: BlockThatRan<K, Key> = match ran.into_reclaimed(site) {
-            Ok(reclaimed) => return reclaimed,
-            Err(new) => new,
-        };
-        let own: K = first_value(own);
-        // Known as the code is compiled, so only one of the two is.
-        if const { HAS_OUTPUTS } {
-            source_host_node(site, own, outputs, options, default_comparator)
-        } else {
-            source(site, own, options, default_comparator)
-        }
-    }
-}
-
-impl SomeAwaited {
-    /// Creates a source node of a block that emits, running it now, a host-node where it `HAS_OUTPUTS`: all is there as
-    /// this returns but what the block hands a load over to, `Pending` until it lands (spec §3.1, §3.6, §3.7 rule 4).
-    #[inline]
-    pub fn __lithia_source_block<const HAS_OUTPUTS: bool, K: NodeValue, Key: KeyOption>(
-        self,
-        site: &'static Site,
-        start: Option<K>,
-        block: impl FnOnce() -> Option<K>,
-        options: Options<K, Key>,
-        default_comparator: PickDefaultComparator<K>,
-        outputs: impl FnOnce() -> Vec<OutputDecl>,
-    ) -> SourceHandle<K> {
-        let ran: BlockThatRan<K, Key> = run_block_once(site, start, block, options, default_comparator, outputs());
-        match ran.into_reclaimed(site) {
-            Ok(reclaimed) => reclaimed,
-            Err(new) => source_of_block_that_awaits::<HAS_OUTPUTS, K, Key>(site, new, default_comparator),
-        }
-    }
-}
-
-/// The source node of a block that ran and may have handed values over, which its run awaits.
-fn source_of_block_that_awaits<const HAS_OUTPUTS: bool, K: NodeValue, Key: KeyOption>(
-    site: &'static Site,
-    BlockThatRan { own, outputs, options, loads, .. }: BlockThatRan<K, Key>,
-    default_comparator: PickDefaultComparator<K>,
-) -> SourceHandle<K> {
-    let own: K = first_value(own);
-    crate::engine::graph::outputs::settle_at_creation(&outputs);
-    let code: CurrentBlock<K> = CurrentBlock::brought(BlockCode::HandsOver(loads), None);
-    let captured: Captured = Captured::default();
-    if const { HAS_OUTPUTS } {
-        source_node::<K, chroma::Async, NamedOutputs, AsyncBlock<K>, _>(
-            site,
-            &captured,
-            own,
-            code,
-            options,
-            default_comparator,
-            outputs,
-        )
-    } else {
-        source_node::<K, chroma::Async, NoOutputs, AsyncBlock<K>, _>(
-            site,
-            &captured,
-            own,
-            code,
-            options,
-            default_comparator,
-            outputs,
-        )
-    }
 }

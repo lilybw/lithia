@@ -9,13 +9,16 @@ use std::sync::Arc;
 use std::sync::atomic::Ordering;
 
 use smallvec::SmallVec;
+use tokio::runtime::Handle;
 
 use crate::NodeValue;
 use crate::api::options::{Equals, Policies};
 use crate::engine::context;
-use crate::engine::graph::async_block::{AsyncBlock, BlockCode, CurrentBlock};
+use crate::engine::graph::async_block::{AsyncBlock, CurrentBlock};
 use crate::engine::graph::ids::{NodeId, RunId};
-use crate::engine::graph::keyed::{CapturedComparisonInputs, KeyDetector, has_key};
+use crate::engine::graph::keyed::{
+    CapturedComparisonInputs, KeyDetector, LastGiven, LastGivenValues, LoadExpression, has_key,
+};
 use crate::engine::graph::load::DroppedLoads;
 use crate::engine::graph::node::{AnyNode, NodeRef, Parents, TypedNodeRef};
 use crate::engine::graph::outputs::{AnyOutput, OutputShape};
@@ -143,42 +146,91 @@ pub(crate) fn refresh<Body: BodyPart>(
     adopt_comparator(node, equals);
     hand_over_outputs(node, outputs);
     if !Body::HAS_BODY {
-        write_value(node, value);
+        ValueLocation::Node(node.clone()).give(value);
         keep_inputs(node, inputs);
         return;
     }
-    replace_body::<Body>(node, code, inputs);
+    replace_body::<Body>(node, inputs, |body: &Body, dropped: &mut DroppedLoads| -> Body::Code {
+        body.replace_code(node.as_node(), code, dropped)
+    });
     // The unused initial value; one whose drop can run user code drops once this thread holds no lithia lock.
     drops::drop_owned(value, node.as_node().identity().runtime());
 }
 
-/// Hands a reclaimed source node what the new creation's block left as it ran, once the run of the block before has
-/// ended: the values it emitted, as writes, and the loads it handed over (spec §3.6, §3.7 rule 3, §10.1, Keyed nodes).
+/// Hands a reclaimed source node what the new creation's block left as it ran, each compared for itself: a value with the
+/// one given last, a load by its expression and which of what that names `changed` (spec §4.7, §10.1, Keyed nodes).
 pub(crate) fn refresh_by_block<K: NodeValue>(
     node: &TypedNodeRef<K>,
     emitted: Option<K>,
     loads: Vec<UnstartedLoad>,
     inputs: CapturedComparisonInputs,
+    changed: &[u32],
     equals: Option<Equals<K>>,
     outputs: &[Arc<dyn AnyOutput>],
 ) {
-    if node.is_async_source() {
-        replace_code::<AsyncBlock<K>>(node, CurrentBlock::default());
-    }
+    let runtime: Option<&Handle> = node.as_node().identity().runtime();
+    let gives_its_own: bool = emitted.is_some() || loads.iter().any(|load: &UnstartedLoad| load.load.output.is_none());
+    let goes_on = |load: &UnstartedLoad| -> bool {
+        let last: LastGiven = node.as_node().reclaimed_by_key().last_given.lock().of(load.load.output);
+        let expression: LoadExpression = load.written_in.expression;
+        matches!(last, LastGiven::Load(last) if last == expression) && !expression.names_any(changed)
+    };
+    let (given_already, starting): (Vec<UnstartedLoad>, Vec<UnstartedLoad>) = loads.into_iter().partition(goes_on);
+    let given_again: Vec<Option<u32>> = given_already.iter().map(|load: &UnstartedLoad| load.load.output).collect();
+    // Each run is compared with the one before it: what this one gives nothing, the next gives anew. A load that starts is
+    // noted once it takes its place.
+    let given_a_value = (0..).zip(outputs).map(|(index, cell): (u32, &Arc<dyn AnyOutput>)| -> (Option<u32>, bool) {
+        (Some(index), matches!(cell.first_given(), LastGiven::Value(_)))
+    });
+    let given_nothing = std::iter::once((None, emitted.is_some()))
+        .chain(given_a_value)
+        .filter(|(output, is_given): &(Option<u32>, bool)| !is_given && !given_again.contains(output))
+        .map(|(output, _): (Option<u32>, bool)| (output, LastGiven::Nothing));
+    note_given(node.as_node(), given_nothing);
+    // Before anything is given, or what the code of the block before emits yet could land over that; a block that hands no
+    // loads over leaves a node none.
+    let block: Option<&AsyncBlock<K>> = node.as_node().body_as_any().downcast_ref::<AsyncBlock<K>>();
+    let came = |block: &AsyncBlock<K>| block.a_newer_block_came(node.as_node(), &given_again, gives_its_own);
+    let ended: DroppedLoads = block.map(came).unwrap_or_default();
+    let own_load_ended: bool = !ended.is_empty();
+    let_go_of(ended);
     adopt_comparator(node, equals);
-    if let Some(value) = emitted {
-        write_value(node, value);
+    // What the block emitted before a load given already stood in for what that load gives.
+    let mut own: Option<K> = emitted;
+    for load in &given_already {
+        match load.load.output {
+            Some(index) => outputs[index as usize].release_value(runtime),
+            None => own.take().into_iter().for_each(|stood_in: K| drops::drop_owned(stood_in, runtime)),
+        }
+    }
+    if let Some(value) = own {
+        ValueLocation::Node(node.clone()).give(value);
     }
     hand_over_outputs(node, outputs);
-    if node.is_async_source() {
-        replace_body::<AsyncBlock<K>>(node, CurrentBlock::brought(BlockCode::HandsOver(loads), None), inputs);
-    } else {
+    drops::drop_later(given_already, runtime);
+    // A load that ended leaves its wait for the block's run to end.
+    if starting.is_empty() && !own_load_ended {
         keep_inputs(node, inputs);
+        return;
     }
+    let started: Vec<(Option<u32>, LastGiven)> = starting.iter().map(UnstartedLoad::given).collect();
+    replace_body(node, inputs, |body: &AsyncBlock<K>, dropped: &mut DroppedLoads| -> CurrentBlock<K> {
+        body.replace_beside(node.as_node(), CurrentBlock::that_hands_over(starting), dropped)
+    });
+    note_given(node.as_node(), started);
+}
+
+/// Notes what the maker of `node` gave its outputs and its own value.
+fn note_given(node: &dyn AnyNode, given: impl IntoIterator<Item = (Option<u32>, LastGiven)>) {
+    let replaced: Vec<LastGiven> = {
+        let mut last_given: MutexGuard<'_, LastGivenValues> = node.reclaimed_by_key().last_given.lock();
+        given.into_iter().map(|(output, given): (Option<u32>, LastGiven)| last_given.note(output, given)).collect()
+    };
+    drops::drop_later(replaced, node.identity().runtime());
 }
 
 /// Gives `node` a reclaiming creation's comparator, if there is one.
-fn adopt_comparator<K: NodeValue>(node: &TypedNodeRef<K>, equals: Option<Equals<K>>) {
+pub(crate) fn adopt_comparator<K: NodeValue>(node: &TypedNodeRef<K>, equals: Option<Equals<K>>) {
     if let Some(old) = node.adopt_equals(equals) {
         old.release(node.as_node().identity().runtime());
     }
@@ -190,28 +242,36 @@ fn hand_over_outputs<K: NodeValue>(node: &TypedNodeRef<K>, outputs: &[Arc<dyn An
     outputs.iter().for_each(|cell: &Arc<dyn AnyOutput>| cell.hand_over_to(&node));
 }
 
-/// Writes `value` to `node`, a write its `equals` may still find equal; a ghost is left alone.
-fn write_value<K: NodeValue>(node: &TypedNodeRef<K>, value: K) {
-    let _ = ValueLocation::Node(node.clone()).write(false, move |_: &K| value);
-}
-
 /// Keeps `inputs`, which the next creation with the key is compared with.
 fn keep_inputs<K: NodeValue>(node: &TypedNodeRef<K>, inputs: CapturedComparisonInputs) {
-    let old: Option<CapturedComparisonInputs> = match node.keyed() {
-        Some(keyed) => keyed.captured.lock().replace(inputs),
-        None => Some(inputs),
-    };
+    let old: Option<CapturedComparisonInputs> = node.as_node().reclaimed_by_key().captured.lock().replace(inputs);
     if let Some(old) = old {
         old.release(node.as_node().identity().runtime());
     }
 }
 
-/// Puts `code`, which captured `inputs`, in the place of `node`'s body, for a run of its own.
-fn replace_body<Body: BodyPart>(node: &TypedNodeRef<Body::Value>, code: Body::Code, inputs: CapturedComparisonInputs) {
-    replace_code::<Body>(node, code);
+/// Has `replace` put code that captured `inputs` in the place of `node`'s body, for a run of its own, and return what it
+/// replaced: a block's run ends with it.
+fn replace_body<Body: BodyPart>(
+    node: &TypedNodeRef<Body::Value>,
+    inputs: CapturedComparisonInputs,
+    replace: impl FnOnce(&Body, &mut DroppedLoads) -> Body::Code,
+) {
+    let Some(body) = node.as_node().body_as_any().downcast_ref::<Body>() else {
+        unreachable!("lithia: a node reclaimed at a site that makes another kind");
+    };
+    let mut dropped: DroppedLoads = DroppedLoads::default();
+    let old: Body::Code = replace(body, &mut dropped);
+    let erased: NodeRef = node.clone();
+    if node.is_async_source() {
+        lifecycle::kill_overtaken_run(&erased);
+    }
+    let_go_of(dropped);
+    if let Some(old) = old.stop() {
+        drops::drop_later(old, node.as_node().identity().runtime());
+    }
     let disposed: SmallVec<[NodeId; 1]> = disposed_parents(node.as_node());
     last_item::take_along(&mut node.as_node().scheduling().lock(), &disposed);
-    let erased: NodeRef = node.clone();
     // A run that is due already, gated until now, runs the new body: no rerun is needed for it.
     let has_a_run_to_start: bool = node.as_node().is_derived()
         && node
@@ -238,24 +298,12 @@ fn disposed_parents(node: &dyn AnyNode) -> SmallVec<[NodeId; 1]> {
     list.iter().flatten().flat_map(disposed_of).collect()
 }
 
-/// Puts `code` in the place of `node`'s body; a block's run ends with it, and what it handed over for the own value goes.
-fn replace_code<Body: BodyPart>(node: &TypedNodeRef<Body::Value>, code: Body::Code) {
-    let Some(body) = node.as_node().body_as_any().downcast_ref::<Body>() else {
-        unreachable!("lithia: a node reclaimed at a site that makes another kind");
-    };
-    let mut dropped: DroppedLoads = DroppedLoads::default();
-    let old: Body::Code = body.replace_code(node.as_node(), code, &mut dropped);
-    let erased: NodeRef = node.clone();
-    if node.is_async_source() {
-        lifecycle::kill_overtaken_run(&erased);
-    }
-    // The new code runs once the creator's poll is delivered, in that poll's windows alone, as after a stopped run.
+/// Ends the loads that a refresh `dropped`, with no lock held: what comes in their place runs once the creator's poll is
+/// delivered, in that poll's windows alone, as after a stopped run.
+fn let_go_of(mut dropped: DroppedLoads) {
     let held: HeldWindows = dropped.take_windows();
     dropped.wake();
     held.let_go().close();
-    if let Some(old) = old.stop() {
-        drops::drop_later(old, node.as_node().identity().runtime());
-    }
 }
 
 /// A reclaimed node keeps its lineage, which the creator's next run then finds too.

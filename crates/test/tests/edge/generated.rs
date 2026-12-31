@@ -70,7 +70,7 @@ impl Shop {
     /// A derived host-node of its own type `u32`, in a method.
     async fn stock(&self, n: &SourceHandle<u32>) -> Told {
         let n: SourceHandle<u32> = n.clone();
-        let shelves = node!(|n|: u32 (low, r#high) {
+        let shelves = node!(|n| -> u32(low, r#high) {
             emit { low: *n.get() % 10, r#high: *n.get() / 10 };
             *n.get() + 1
         });
@@ -128,7 +128,10 @@ async fn views_and_forms_tell_the_same() {
     let source = node!((a: u8, b) { emit { a: 1, b: 2u8 } });
     let later = node!((c: u8) async { emit { c: 3 } });
     let n: SourceHandle<u32> = node!(1);
-    let typed = node!(async |n|: u32 (d) { emit { d: *n.get() }; 7 });
+    let typed = node!(async |n| -> u32(d) {
+        emit { d: *n.get() };
+        7
+    });
     let names: [&str; 3] = [told(&source).name, told(&later).name, told(&typed).name];
     assert_eq!(
         names,
@@ -196,13 +199,13 @@ async fn every_site_carries_its_name_and_node_path() {
     let item: &str = "every_site_carries_its_name_and_node_path";
     let named = |site: &Site| -> (&'static str, &'static str) { (site.name, site.path) };
     // A sub-graph's host-node: its site's name and node path are its struct's `SubGraphType` ones.
-    let rect = node!(|n|: u32 (low) {
+    let rect = node!(|n| -> u32(low) {
         emit { low: 0u32 };
         fails(*n.get())
     });
     // A node of fields: each field's node and a nested sub-graph's take their outer's name and node path with
     // their field's, as the nested one's struct does, and so does a field written as a `node!`.
-    let parts = node!(w: 2u32, area: |w| fails(*w.get()), split: |w|: u32 (high) {
+    let parts = node!(w: 2u32, area: |w| fails(*w.get()), split: |w| -> u32 (high) {
         emit { high: 0u32 };
         fails(*w.get())
     }, leaf: node!(|w| fails(*w.get())));

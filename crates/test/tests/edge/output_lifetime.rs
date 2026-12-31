@@ -57,6 +57,46 @@ async fn a_reflow_of_an_output_reruns_its_readers_alone() {
     assert_eq!((count(&body_runs), count(&x_runs), count(&y_runs)), (before.0, before.1 + 1, before.2));
 }
 
+/// A reflow of a host-node is its own value's: its body reruns, and an output's readers rerun only for what it emits
+/// there anew (spec §7.6, Reflow).
+#[lithia::test]
+async fn a_reflow_of_a_host_node_reruns_no_reader_of_an_output_that_stays_as_it_was() {
+    let source = node!((x) { emit { x: 1u32 } });
+    let input: SourceHandle<u32> = node!(1);
+    let derived = node!(|input| (x: u32) { emit { x: *input.get() }; *input.get() });
+    let (own_runs, in_own): (Arc<AtomicU32>, Arc<AtomicU32>) = counter();
+    let (output_runs, in_output): (Arc<AtomicU32>, Arc<AtomicU32>) = counter();
+    let (source_runs, in_source): (Arc<AtomicU32>, Arc<AtomicU32>) = (own_runs.clone(), in_own.clone());
+    let (part_runs, in_part): (Arc<AtomicU32>, Arc<AtomicU32>) = (output_runs.clone(), in_output.clone());
+    let _own: DerivedHandle<u32> = node!(|derived| {
+        in_own.fetch_add(1, Ordering::SeqCst);
+        *derived.node.get()
+    });
+    let _output: DerivedHandle<u32> = node!(|derived.x| {
+        in_output.fetch_add(1, Ordering::SeqCst);
+        *derived.x.get()
+    });
+    lithia::flush().await;
+    let before: (u32, u32) = (count(&own_runs), count(&output_runs));
+    lithia::reflow(&derived);
+    lithia::flush().await;
+    assert_eq!((count(&own_runs), count(&output_runs)), (before.0 + 1, before.1));
+
+    let _own: DerivedHandle<()> = node!(|source| {
+        let _: () = *source.node.get();
+        in_source.fetch_add(1, Ordering::SeqCst);
+    });
+    let _part: DerivedHandle<u32> = node!(|source.x| {
+        in_part.fetch_add(1, Ordering::SeqCst);
+        *source.x.get()
+    });
+    lithia::flush().await;
+    let before: (u32, u32) = (count(&source_runs), count(&part_runs));
+    lithia::reflow(&source);
+    lithia::flush().await;
+    assert_eq!((count(&source_runs), count(&part_runs)), (before.0 + 1, before.1));
+}
+
 /// A disposed output is a ghost while its host-node runs on: what the body emits there is dropped, what it emits
 /// elsewhere lands, and a write to it panics or gives the error.
 #[lithia::test]

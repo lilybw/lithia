@@ -7,7 +7,7 @@
 use std::sync::Arc;
 
 use crate::access::sub_nodes::SubNode;
-use crate::engine::graph::ids::{NodeId, Stamp};
+use crate::engine::graph::ids::{NodeId, RunId, Stamp};
 use crate::engine::graph::load::DroppedLoads;
 use crate::engine::graph::node::AnyNode;
 use crate::engine::graph::outputs::AnyOutput;
@@ -54,6 +54,11 @@ impl dyn AnyNode {
         let outputs: &[Arc<dyn AnyOutput>] = self.outputs();
         std::iter::once(self.visible_state())
             .chain(outputs.iter().map(|cell: &Arc<dyn AnyOutput>| cell.visible_state()))
+    }
+
+    /// Has the loads that `run` brought the node and its outputs go on as those of `next`, its run from now on (spec §4.7).
+    pub(crate) fn loads_go_on_for(&self, run: RunId, next: RunId) {
+        self.every_visible_state().for_each(|visible: &VisibleState| visible.loads_go_on_for(run, next));
     }
 
     /// A run of the body starts: the node is `Pending` until the body gives it a value or ends, and fails no more (spec

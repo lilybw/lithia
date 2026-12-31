@@ -404,19 +404,18 @@ async fn a_named_leaf_is_its_handles_type_and_its_views_are_those_of_the_handle(
     assert_eq!((*count.get(), *doubled.get()), (300, 600));
 
     let n: SourceHandle<u32> = node!(1);
-    let (arrowed, initial, fetched, seen, keyed, followed): (
-        leaves::Arrowed,
+    let (initial, fetched, seen, keyed, followed): (
         leaves::Initial,
         leaves::Fetched,
         leaves::Seen,
         leaves::Keyed,
         leaves::Followed,
     ) = leaves::others(&n);
-    let _: (&DerivedHandle<u32>, &DerivedHandle<u32>, &SourceHandle<u8>) = (&arrowed, &initial, &fetched);
+    let _: (&DerivedHandle<u32>, &SourceHandle<u8>) = (&initial, &fetched);
     let _: (&Accessor<u32>, &SourceHandle<i64>, &DerivedHandle<u32>) = (&seen, &keyed, &followed);
     n.set(4);
     lithia::flush().await;
-    assert_eq!((*arrowed.get(), *initial.get(), *fetched.get(), *seen.get()), (5, 6, 7, 4));
+    assert_eq!((*initial.get(), *fetched.get(), *seen.get()), (6, 7, 4));
     assert_eq!((*keyed.get(), *followed.get()), (3, 12));
     // A derived leaf's set-only view cannot set it.
     let _: fn(leaves::DoubledSetter) -> Unsettable<u64> = |view: leaves::DoubledSetter| view;

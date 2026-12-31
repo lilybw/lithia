@@ -139,9 +139,7 @@ impl<Chroma: ChromaPart, Inputs: InputsPart, Outputs: OutputsPart, Body: BodyPar
             if let Some(key) = keyed.key.take() {
                 drops::drop_later(key, runtime.as_ref());
             }
-            if let Some(captured) = keyed.captured.get_mut().take() {
-                captured.release(runtime.as_ref());
-            }
+            keyed.let_go_of_kept(runtime.as_ref());
         }
         // The body last, which most nodes that need their runtime defer: it hands the handle on to its parcel. A
         // run holds a clone of it only during a poll, which holds the node too, so here it is the body's last

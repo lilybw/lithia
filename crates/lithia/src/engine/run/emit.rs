@@ -11,11 +11,14 @@ use std::sync::atomic::Ordering;
 
 use crate::access::sub_nodes::{SubNode, SubNodeSet};
 use crate::api::options::Equals;
+use crate::engine::graph::async_block::BlockHeldInPlace;
 use crate::engine::graph::ids::{NodeId, RunId, Stamp, next_node_id};
+use crate::engine::graph::keyed::LoadExpression;
 use crate::engine::graph::landing::{Comparison, Displaced, DisplacedOwn, RunComparator, compare, land, stamp_version};
 use crate::engine::graph::load::{DroppedLoads, Load, LoadGave, LoadOwner, LoadStep, ValueOnceThere};
 use crate::engine::graph::node::{AnyNode, NodeRef};
 use crate::engine::graph::outputs::{AnyOutput, AnyValue, OutputCells};
+use crate::engine::graph::scheduling::SchedulingLockGuard;
 use crate::engine::graph::sub_nodes::SubNodesChanged;
 use crate::engine::graph::visible_state::{VisibleState, phase};
 use crate::engine::run::control::RunControl;
@@ -33,17 +36,25 @@ pub struct RunOfBody {
     node: NodeId,
     run: RunId,
     pub(crate) site: &'static Site,
+    /// The expression that an emit of a keyed block gives a load by.
+    pub(crate) expression: LoadExpression,
 }
 
 impl RunOfBody {
     /// The run `run` of `node`.
     pub(crate) fn of(node: &dyn AnyNode, run: &RunControl) -> RunOfBody {
-        RunOfBody { node: node.identity().id, run: run.id(), site: node.identity().site }
+        let (node, site): (NodeId, &'static Site) = (node.identity().id, node.identity().site);
+        RunOfBody { node, run: run.id(), site, expression: LoadExpression::default() }
     }
 
     /// The run which makes a source node at `site`, before the node exists.
     pub(crate) fn that_makes_a_node(site: &'static Site) -> RunOfBody {
-        RunOfBody { node: next_node_id(), run: RunId::NONE, site }
+        RunOfBody { node: next_node_id(), run: RunId::NONE, site, expression: LoadExpression::default() }
+    }
+
+    /// This run, for the emit of `expression`.
+    pub fn giving(self, expression: LoadExpression) -> RunOfBody {
+        RunOfBody { expression, ..self }
     }
 
     /// Whether this is the run `other` names.
@@ -240,23 +251,31 @@ pub(crate) fn emit(written_in: RunOfBody, output: Option<u32>, value: AnyValue) 
     }
 }
 
-/// Hands `value` to the output at `output`, or to the node's own value, of the run `written_in`: a write the node awaits
-/// while the body goes on, which drops what it awaited before, but for the load whose code hands it over (spec §3.6).
+/// Hands `value` to the output at `output`, or to the own value, of the run `written_in`: it drops what the node
+/// awaited there, but for the load whose code hands it over (spec §3.6).
 #[track_caller]
 pub(crate) fn hand(written_in: RunOfBody, output: Option<u32>, value: ValueOnceThere) {
-    let load: Arc<Load> = Load::new(output);
+    let target: EmitTarget = directed(written_in);
+    let load: Arc<Load> = match &target {
+        EmitTarget::Run { load: Some(by), .. } => Load::handed_over_by(by, output),
+        EmitTarget::Run { load: None, .. } | EmitTarget::Creation { .. } => Load::new(output),
+    };
     // The loads it drops, once it is awaited.
     let mut awaited: Option<DroppedLoads> = None;
-    match directed(written_in) {
+    match target {
         EmitTarget::Run { node, run, load: by, .. } => {
             let write: Write<'_> = Write { by: WrittenBy::of_an_emit(&run, by.as_ref(), output), output };
             let _write: MutexGuard<'_, ()> = node.scheduling().write_lock.lock();
-            node.while_run_is_current(write.run(), output, &mut || {
+            node.while_run_is_current(write.run(), output, &mut |block: Option<&mut dyn BlockHeldInPlace>| {
                 let visible: &VisibleState = node.visible_state_of(output);
+                // The run it lands for, or it doesn't.
+                let owner: LoadOwner = LoadOwner::Run(node.scheduling().current_run.load(Ordering::SeqCst));
                 awaited = write.with_outputs_following(node.as_node(), || match write.by {
                     WrittenBy::CodeOfLoad(by) => visible.await_load_beside(by, load.clone()),
                     WrittenBy::Run(_) | WrittenBy::CodeOfLoadElsewhere(..) | WrittenBy::Load(_) => {
-                        write.lands(node.as_node()).then(|| visible.await_load(load.clone(), LoadOwner::Run(run.id())))
+                        let awaits =
+                            || -> DroppedLoads { visible.await_load(load.clone(), owner).with_the_unstarted_of(block) };
+                        write.lands(node.as_node()).then(awaits)
                     }
                 });
             });
@@ -291,8 +310,8 @@ pub(crate) enum WrittenBy<'a> {
     Load(&'a Arc<Load>),
     /// What a load's own code emitted to the node it is for: an item of the load, which goes on (spec §3.6).
     CodeOfLoad(&'a Arc<Load>),
-    /// What a load's own code emitted to another output: an item of the run that handed the load over, while that is its
-    /// node's current one, and while the load is awaited still (spec §3.6).
+    /// What a load's own code emitted to another output: an item of the run that handed the load over, or of one that gave
+    /// it again, while that is its node's current one and awaits the load still (spec §3.6, §4.7).
     CodeOfLoadElsewhere(&'a RunControl, &'a Arc<Load>),
 }
 
@@ -311,8 +330,8 @@ impl Write<'_> {
     /// The run it lands for, if it lands for one.
     fn run(&self) -> Option<&RunControl> {
         match self.by {
-            WrittenBy::Run(run) | WrittenBy::CodeOfLoadElsewhere(run, _) => Some(run),
-            WrittenBy::Load(_) | WrittenBy::CodeOfLoad(_) => None,
+            WrittenBy::Run(run) => Some(run),
+            WrittenBy::Load(_) | WrittenBy::CodeOfLoad(_) | WrittenBy::CodeOfLoadElsewhere(..) => None,
         }
     }
 
@@ -326,8 +345,10 @@ impl Write<'_> {
                 WrittenBy::Load(load) | WrittenBy::CodeOfLoad(load) => visible.awaits(load),
                 WrittenBy::CodeOfLoadElsewhere(run, load) => {
                     // A block that never started may have left the load to the run of the next, which didn't emit it.
-                    node.is_current(run)
-                        && node.visible_state_of(load.output).awaits_from(load, LoadOwner::Run(run.id()))
+                    let current: RunId = node.scheduling().current_run.load(Ordering::SeqCst);
+                    (run.id() != current || !run.is_cancelled())
+                        && !node.visible_state().is_ghost()
+                        && node.visible_state_of(load.output).awaits_from(load, LoadOwner::Run(current))
                 }
             }
     }
@@ -336,27 +357,40 @@ impl Write<'_> {
     /// the node's write lock.
     fn while_it_lands(&self, node: &dyn AnyNode, effect: StateEffect, act: &mut dyn FnMut(EffectOnState)) {
         let mut effect: Option<StateEffect> = Some(effect);
-        node.while_run_is_current(self.run(), self.output, &mut || {
-            if let Some(effect) = effect.take().and_then(|effect: StateEffect| self.takes_effect(node, effect)) {
+        node.while_run_is_current(self.run(), self.output, &mut |block: Option<&mut dyn BlockHeldInPlace>| {
+            if let Some(effect) = effect.take().and_then(|effect: StateEffect| self.takes_effect(node, block, effect)) {
                 act(effect);
             }
         });
     }
 
     /// Gives it its `effect` on the state; none where its load was dropped since, as a run's end does without the node's
-    /// write lock.
-    fn takes_effect(&self, node: &dyn AnyNode, effect: StateEffect) -> Option<EffectOnState> {
+    /// write lock. A load for the own value that `block` has yet to hand over is an earlier write, and goes (spec §3.6).
+    fn takes_effect(
+        &self,
+        node: &dyn AnyNode,
+        block: Option<&mut dyn BlockHeldInPlace>,
+        effect: StateEffect,
+    ) -> Option<EffectOnState> {
         let visible: &VisibleState = node.visible_state_of(self.output);
         let state: EndedOrBegun = match &effect {
             StateEffect::Fails(_) => EndedOrBegun::Failure,
             StateEffect::Value | StateEffect::NoValue => ends_with_a_value(visible),
         };
+        let value_is_there = || -> EffectOnState {
+            let dropped: DroppedLoads = self.with_outputs_following(node, || visible.value_is_there());
+            let dropped: DroppedLoads = dropped.with_the_unstarted_of(block);
+            EffectOnState { state, dropped, next: None }
+        };
         let (load, gave): (&Arc<Load>, LoadGave) = match (self.by, &effect) {
-            (WrittenBy::CodeOfLoadElsewhere(..), _) if !self.lands(node) => return None,
-            (WrittenBy::Run(_) | WrittenBy::CodeOfLoadElsewhere(..), _) => {
-                let dropped: DroppedLoads = self.with_outputs_following(node, || visible.value_is_there());
-                return Some(EffectOnState { state, dropped, next: None });
+            (WrittenBy::CodeOfLoadElsewhere(..), _) => {
+                // A derived node's run starts under the scheduling lock: the own value lands before it, or no more, and
+                // ends no wait of that run. A block's is held in place already.
+                let _no_run_starts: Option<SchedulingLockGuard<'_>> =
+                    (self.output.is_none() && node.is_derived()).then(|| node.scheduling().lock());
+                return self.lands(node).then(value_is_there);
             }
+            (WrittenBy::Run(_), _) => return Some(value_is_there()),
             (WrittenBy::CodeOfLoad(load), _) => (load, LoadGave::Item),
             (WrittenBy::Load(load), StateEffect::NoValue | StateEffect::Fails(_)) => (load, LoadGave::NoValue),
             (WrittenBy::Load(load), StateEffect::Value) => (load, LoadGave::LastValue),
