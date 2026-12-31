@@ -100,7 +100,7 @@ Solid 2.0 behaviour as described in RFC 01: reactivity, batching and effects.
 | Causal chain | The sequence of runs and writes that led to a run, recorded as its writer set (7.4). |
 | Site | Where a node was created: file, line, column, module, function and the macro's tokens, and the stable name and node path of that place. An output or a field has one of its own (4.3). |
 | Node path | lithia's variant of a URL, for nodes: where a node's call stands: the Rust path of its code, `@` and the site, then `.` and each field below it, `app::shop::make@pos.size.w` (4.3). A site carries it, and `SubGraphType::PATH` gives a sub-graph's. |
-| Ghost | A handle whose node was freed by `lithia::dispose` (10.4). |
+| Ghost | A handle whose node `lithia::dispose` stopped (10.4). |
 
 ### Lifetime terms
 
