@@ -29,6 +29,12 @@ generations keep alive until they are scoped, disposed or dropped (§10.1, §10.
 - A scoped node whose last handle drops before its first run, and which a clone of its `StateReader` reaches again later,
   runs then on what its parents are by then: after `drop(y); x.set(5); dispose(&x);` it fails, as reading `x` does, rather
   than run on 5. Keep `y`, or take the clone, before `x` is disposed of.
+- A returned `Request(id)` is not awaited in an async body or one of a written type (spec §3.6): its capital
+  letter reads as a constructor's, and so does the name `new` beside a written type, an `async fn new` included.
+  An async body without a written type keeps it; beside a written type it is a type error, expected `u32`, found
+  `Request`. `emit { node: Request(id) }` awaits it, and so does `let request = Request(id); request`.
+- `node!(async |n| -> Option<Arc<[u32]>> { Some(Arc::new([1, 2])) })` does not compile: type the array first,
+  `let pair: Arc<[u32]> = Arc::new([1, 2]); Some(pair)`.
 - clippy's `zero_prefixed_literal` warns "this is a decimal constant" at a field given the literal `0`
   under a written type, `node!(w: u32 = 0)`, where the field's value is `0` alone. Under
   `#![deny(warnings)]` that fails the build. Written `0u32`, or as any other number, the value passes.

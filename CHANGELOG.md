@@ -341,6 +341,8 @@ verification details, benchmark history and this changelog kept beside it. Versi
 | 11.3 | `lithia::testing::settled` waits for the rerun a cut writer is owed (7.4). It returned before it where the propagation window the writer was cut in stayed open for a while: the node held no entry and no run then. | stress test |
 | 11.4 | The fault-injection (FI) tests, kept as code, cover the engine alone: the 158 of `node!`, its parser, the public API and the other crates are gone, their ordinary tests staying. Those of a part being changed are disabled, and no release is made while one is | maintainer |
 | 7.3, 10.1, 10.2, 10.5, 11.3, 11.4 | Nodes that hold each other live on after their last handle: support is plain counting, and no search looks for a cycle that nothing else reaches, where trials let go of one. `dispose` ends one, as do `.scoped()` on the source it lies on and a rerun of the body that made it. No thread waits for another's rise: a handle taken on a node whose support another thread is still raising raises that node itself, where it waited for that thread, for good if a lock its own caller held stood in the way | design |
+| 3.6, 13 | Case CV pins down that an `emit` is agnostic to chroma: a value, an `async fn`'s call, an `async` block, `std::future::ready`, a boxed future and a type that is only `IntoFuture`, given in the same program, end on the same value in the same state, follow a parent alike and give a reader nothing to rerun for on an equal value, the later of two emits standing | design |
+| 3.6 | An async body can return a future that is not `Sync`, a boxed one included. It did not compile: a reference to the value was held across the await | Case CV |
 
 ## 0.4.0
 
