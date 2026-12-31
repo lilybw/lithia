@@ -257,9 +257,9 @@ fn a_second_reader_that_comes_before_the_last_emission_holds_a_node_that_runs() 
         let sums: Notes = Notes::default();
         let (passes, notes): (Gate, Notes) = (gate.clone(), sums.clone());
         let (price, follows, slow) = scope.batch(|| {
-            let (price, follows): (SourceHandle<usize>, SourceHandle<usize>) = (node!(0).scoped(), node!(1));
-            let slow: DerivedHandle<usize> = node!(async |price, follows| {
-                let sum: usize = *price.get() + *follows.get();
+            let (price, follows): (SourceHandle<u32>, SourceHandle<u32>) = (node!(0).scoped(), node!(1));
+            let slow: DerivedHandle<u32> = node!(async |price, follows| {
+                let sum: u32 = *price.get() + *follows.get();
                 notes.lock().unwrap().push(sum);
                 passes.passed().await;
                 sum
