@@ -243,10 +243,10 @@ async fn case_au_an_effect_on_nothing_held_sees_the_last_write() {
 type Sent = (Accessor<u32>, Accessor<u32>);
 
 /// Case AV: support returns through a handle a body sends out, and passes through a node let go of (spec §10.1).
-/// A write that arrives through the accessor sent out isn't checked: an async block outside any body may still change its
-/// node, so support would never let go of `m`. `x` is therefore a memo of `p`, which can change no more once `p` has gone.
 #[lithia::test]
 async fn case_av_support_returns_through_a_sent_handle() {
+    // A write that arrives through the accessor sent out isn't checked: an async block outside any body may still change its
+    // node, so support would never let go of `m`. `x` is therefore a memo of `p`, which can change no more once `p` has gone.
     let trigger: SourceHandle<bool> = node!(false);
     let (w1_seen, w2_seen, below_seen): (SourceHandle<u32>, SourceHandle<u32>, SourceHandle<u32>) =
         (node!(0), node!(0), node!(0));

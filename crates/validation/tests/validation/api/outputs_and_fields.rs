@@ -115,9 +115,8 @@ async fn case_bz_emit_changes_only_the_outputs_it_names() {
 /// Holds the async body of Case CA until the case has seen its outputs pending.
 static SOURCE_BODY_GATE: LazyLock<Notify> = LazyLock::new(Notify::new);
 
-/// Case CA: a source node with outputs runs its body when it is created: emitted outputs start with their values, `Ready`,
-/// and the others with `init`, `Pending` until something gives them a value; a block without outputs gives its node what it
-/// emits, as its body does (spec §3.1, §3.7).
+/// Case CA: a source node with outputs runs its body when it is created: emitted outputs start `Ready`, the others with
+/// `init`, `Pending`; a block without outputs gives its node what it emits, as its body does (spec §3.1, §3.7).
 #[lithia::test]
 async fn case_ca_a_source_body_runs_at_creation() {
     let source = node!((a: u32, b: u32, c { init: 9u32 }) {

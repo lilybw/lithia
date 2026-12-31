@@ -120,7 +120,7 @@ async fn case_bt_resilience_recovers_by_state() {
 }
 
 #[lithia::test]
-async fn a_node_under_none_goes_on_with_its_run_as_a_parent_fails_and_does_not_rerun() {
+async fn case_bt_a_node_under_none_goes_on_with_its_run_as_a_parent_fails_and_does_not_rerun() {
     let gate: Arc<watch::Sender<bool>> = Arc::new(watch::channel(true).0);
     let p: SourceHandle<u32> = node!(1);
     let n: SourceHandle<u32> = node!(0);
@@ -155,7 +155,7 @@ async fn a_node_under_none_goes_on_with_its_run_as_a_parent_fails_and_does_not_r
 }
 
 #[lithia::test]
-async fn a_node_under_partial_goes_on_with_its_run_as_its_parents_fail_and_does_not_rerun() {
+async fn case_bt_a_node_under_partial_goes_on_with_its_run_as_its_parents_fail_and_does_not_rerun() {
     let gate: Arc<watch::Sender<bool>> = Arc::new(watch::channel(true).0);
     let n: SourceHandle<u32> = node!(1);
     // Fails at 0, and is 2 from 2 on, so it recovers at 3 to the value it had.
@@ -190,7 +190,7 @@ async fn a_node_under_partial_goes_on_with_its_run_as_its_parents_fail_and_does_
 }
 
 #[lithia::test]
-async fn a_node_that_had_emitted_as_its_parent_failed_returns_its_value_and_does_not_rerun() {
+async fn case_bt_a_node_that_had_emitted_as_its_parent_failed_returns_its_value_and_does_not_rerun() {
     let gate: Arc<watch::Sender<bool>> = Arc::new(watch::channel(true).0);
     let n: SourceHandle<u32> = node!(1);
     let parent: DerivedHandle<u32> = node!(|n| {
@@ -226,7 +226,7 @@ async fn a_node_that_had_emitted_as_its_parent_failed_returns_its_value_and_does
 }
 
 #[lithia::test]
-async fn a_node_reflowed_while_its_parent_is_failed_reruns_once_it_recovers() {
+async fn case_bt_a_node_reflowed_while_its_parent_is_failed_reruns_once_it_recovers() {
     let n: SourceHandle<u32> = node!(1);
     let parent: DerivedHandle<u32> = node!(|n| {
         assert!(*n.get() != 0, "refused");
@@ -252,7 +252,7 @@ async fn a_node_reflowed_while_its_parent_is_failed_reruns_once_it_recovers() {
 }
 
 #[lithia::test]
-async fn a_disposal_during_its_parents_failure_leaves_a_node_to_be_restored() {
+async fn case_bt_a_disposal_during_its_parents_failure_leaves_a_node_to_be_restored() {
     let n: SourceHandle<u32> = node!(1);
     let parent: DerivedHandle<u32> = node!(|n| {
         assert!(*n.get() != 0, "refused");
@@ -279,7 +279,7 @@ async fn a_disposal_during_its_parents_failure_leaves_a_node_to_be_restored() {
 }
 
 #[lithia::test]
-async fn a_cut_writer_is_restored_if_its_parents_failure_prevented_its_cut_rerun_and_no_input_changed() {
+async fn case_bt_a_cut_writer_is_restored_if_its_parents_failure_prevented_its_cut_rerun_and_no_input_changed() {
     let n: SourceHandle<u32> = node!(0);
     let parent: DerivedHandle<u32> = node!(|n| {
         assert!(*n.get() != 1, "refused");
@@ -304,7 +304,7 @@ async fn a_cut_writer_is_restored_if_its_parents_failure_prevented_its_cut_rerun
 }
 
 #[lithia::test]
-async fn a_cut_writer_that_reads_what_it_wrote_reruns_once_its_parents_recover() {
+async fn case_bt_a_cut_writer_that_reads_what_it_wrote_reruns_once_its_parents_recover() {
     let n: SourceHandle<u32> = node!(0);
     let parent: DerivedHandle<u32> = node!(|n| {
         assert!(*n.get() != 1, "refused");
@@ -367,14 +367,14 @@ async fn a_cycle_that_fails_its_writers_parent(later: bool) -> (u32, u32, State)
 }
 
 #[lithia::test]
-async fn a_write_cycle_through_a_failure_ends_where_it_began() {
+async fn case_bt_a_write_cycle_through_a_failure_ends_where_it_began() {
     for later in [false, true] {
         assert_eq!(a_cycle_that_fails_its_writers_parent(later).await, (2, 0, State::Ready), "later: {later}");
     }
 }
 
 #[lithia::test]
-async fn a_cut_keyed_refresh_runs_once_its_parents_recover() {
+async fn case_bt_a_cut_keyed_refresh_runs_once_its_parents_recover() {
     let c: SourceHandle<u32> = node!(0);
     let n: SourceHandle<u32> = node!(0);
     let parent: DerivedHandle<u32> = node!(|n| {
@@ -417,7 +417,7 @@ impl Drop for OpensOnDrop {
 }
 
 #[lithia::test]
-async fn a_node_reruns_if_its_parents_failure_kept_a_cut_rerun_from_taking_over_a_run() {
+async fn case_bt_a_node_reruns_if_its_parents_failure_kept_a_cut_rerun_from_taking_over_a_run() {
     let gate = || -> Arc<watch::Sender<bool>> { Arc::new(watch::channel(false).0) };
     let writes: Arc<watch::Sender<bool>> = gate();
     let ends: Arc<watch::Sender<bool>> = gate();
@@ -491,7 +491,7 @@ async fn a_node_reruns_if_its_parents_failure_kept_a_cut_rerun_from_taking_over_
 }
 
 #[lithia::test]
-async fn a_node_under_none_reruns_if_it_had_panicked_when_its_parent_failed() {
+async fn case_bt_a_node_under_none_reruns_if_it_had_panicked_when_its_parent_failed() {
     let a: SourceHandle<u32> = node!(1);
     let n: SourceHandle<u32> = node!(0);
     let q: DerivedHandle<u32> = node!(|n| {
@@ -518,7 +518,7 @@ async fn a_node_under_none_reruns_if_it_had_panicked_when_its_parent_failed() {
 }
 
 #[lithia::test]
-async fn a_node_under_partial_reruns_if_it_had_panicked_when_its_parent_failed() {
+async fn case_bt_a_node_under_partial_reruns_if_it_had_panicked_when_its_parent_failed() {
     let n: SourceHandle<u32> = node!(1);
     // Fails at 0, and is 2 from 2 on, so it recovers at 3 to the value it had.
     let parent: DerivedHandle<u32> = node!(|n| {
