@@ -451,8 +451,8 @@ FAULT_INJECTION_TESTS: list[FaultInjectionTest] = [
         "loom", "an_absorbed_rise_finishes_the_cascade_below_it",
     ),
     # Survives: only a lift through a node below, on a third thread, meets a mark whose cascade still
-    # lags, and a rise's own walk crosses what lags below the marks it meets; the TLA+ model's L34 is
-    # caught only by the full MCReturnCounted.
+    # lags, and a rise's own walk crosses what lags below the marks it meets; the TLA+ specs hold
+    # the rule (L34, L60).
     FaultInjectionTest(
         "R6", "A mark lifted while a node below it lags", "crates/lithia/src/engine/lifetime/support/marks.rs",
         "            flags_of(after.lifetime()) & INFLIGHT == 0\n"
