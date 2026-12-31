@@ -107,15 +107,19 @@ Solid 2.0 behaviour as described in RFC 01: reactivity, batching and effects.
 | Term | Meaning |
 | --- | --- |
 | Top-level node | A node created outside any run and outside blocking work a run started: at the top of `main`, in a task, a thread, a `Drop` or a `defer` closure (10.1). |
+| Potential | What a node is not culled for: someone outside can change it, something may still change it, or it drives itself (10.1). |
+| Culled | Gone where nothing holds the node, a constant where something does (10). |
+| Last emission | What a node that lost its potential while at work ends with: the first after which nothing more is under way or due for it (10.1). |
+| Constant | A node that can't change any more: it keeps its value or failure and never runs again (10.5). |
 | Generation | The nodes a run created, held by it until its node's next run is decided (10.1). |
-| Support | What holds a top-level node with parents: an anchor, or an edge from a supported node that is its child, its creator or its writer (10.1). |
+| Support | How lithia counts potential: from anchors to their children, to what a supported node's runs hold and to what it may write (10.1). |
 | Anchor | A node that is not a ghost and has an outside handle, other than an `Accessor` to a plain source node (10.1). |
 | Outside handle, internal handle | A handle held anywhere outside a body's captures; a handle a body captured, which holds its node but anchors nothing (4.2, 10.1). |
 | Writer edge | From a node with a body to each node it captured through a handle other than an `Accessor`, unless the capture is read-only (4.2). |
 | Capture mode | The thread-local mode under which an expansion's clones become internal handles and are recorded (4.2). |
 | Read-only capture | A captured handle the body only reads; it gets no writer edge (4.2). |
 | Field path | A captured name or `self` followed by named fields only, such as `self.theme` (4.2). |
-| Scoped node | A node marked with `.scoped()`, or an output with `page.status.node.scope()`: it lives by its handles alone, and what depends on it needs it (10.2). |
+| Scoped node | A node marked with `.scoped()`, or an output with `page.status.node.scope()`: it lives by its handles alone, and what reads it is culled with it (10.2). |
 | Settling | Bringing a node's support in line with its counts, under its own scheduling lock, and counting the change on every node its edges reach (10.1). |
 | Let go | A holder dropping its reference; the node is freed only if nothing else holds it (10.1). |
 | Operation context | The thread-local context in which an operation settles the nodes whose counts it changed, and drops what it let go of (10.1). |
