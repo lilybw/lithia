@@ -76,17 +76,19 @@ impl Load {
         }
     }
 
-    /// Wakes its task, which ends once it finds the load no longer awaited; called with no lock held.
-    fn wake(&self) {
+    /// Its node awaits it no more: wakes its task, which ends as it finds so; called with no lock held.
+    fn stop(&self) {
         #[cfg(feature = "test-util")]
         {
             let (scope, held): &(Arc<Scope>, Mutex<Option<HoldsNodesForNow>>) = &self.stopped;
             *held.lock() = Some(HoldsNodesForNow::of(scope));
         }
-        let waker: Option<Waker> = self.waker.lock().clone();
-        if let Some(waker) = waker {
-            waker.wake();
-        }
+        self.waker().into_iter().for_each(Waker::wake);
+    }
+
+    /// Its task's waker, if that was polled before.
+    pub(crate) fn waker(&self) -> Option<Waker> {
+        self.waker.lock().clone()
     }
 }
 
@@ -202,6 +204,19 @@ impl AwaitedLoads {
         let loads: Vec<AwaitedLoad> = awaited.under_way.drain(at + 1..).collect();
         awaited.under_way.push(AwaitedLoad { load, owner, task: None, first_poll_due: true });
         Some(DroppedLoads { loads, ..DroppedLoads::default() })
+    }
+
+    /// Each load under way.
+    pub(crate) fn every_load_under_way(&self) -> impl Iterator<Item = &Arc<Load>> {
+        self.under_way.iter().map(|held: &AwaitedLoad| &held.load)
+    }
+
+    /// Whether a load is awaited besides `landing`.
+    pub(crate) fn any_besides(&self, landing: Option<&Arc<Load>>) -> bool {
+        self.under_way
+            .iter()
+            .chain(&self.waiting)
+            .any(|held: &AwaitedLoad| !landing.is_some_and(|landing: &Arc<Load>| Arc::ptr_eq(&held.load, landing)))
     }
 
     /// Where `load` stands among those under way.
@@ -420,7 +435,7 @@ impl DroppedLoads {
     #[inline]
     pub(crate) fn wake(self) {
         for AwaitedLoad { load, .. } in self.loads {
-            load.wake();
+            load.stop();
         }
         if let Some(unstarted) = self.unstarted {
             // In the runtime of whoever took its place.

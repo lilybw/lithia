@@ -133,8 +133,8 @@ fn a_superseded_run_keeps_its_creations_until_it_stops() {
     });
 }
 
-/// A node is disposed while its body still creates: a creation nothing holds never runs, and
-/// one stored in a held node is seeded, runs, and the scope settles (Case AR).
+/// A node is disposed while its body still creates: each creation is left behind and runs once, whether something holds it
+/// or not, and the scope settles (Case AR).
 #[test]
 fn case_ar_creations_under_a_disposed_body() {
     check(|| {
@@ -179,7 +179,7 @@ fn case_ar_creations_under_a_disposed_body() {
             }
             scope.flush();
             assert!(slot.get().is_some());
-            assert_eq!((*free_runs.get(), *held_runs.get()), (0, 1));
+            assert_eq!((*free_runs.get(), *held_runs.get()), (1, 1));
         });
     });
 }

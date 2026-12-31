@@ -12,7 +12,7 @@ use crate::engine::graph::lifetime::Lifetime;
 use crate::engine::graph::node::{AnyNode, NodeRef, WeakNodeRef};
 use crate::engine::graph::scheduling::SchedulingLockGuard;
 use crate::engine::lifetime::op::Operation;
-use crate::engine::lifetime::support::counts::{crossing_up_pending, flags_of, note_last_anchor_fell, settle_now};
+use crate::engine::lifetime::support::counts::{crossing_up_pending, flags_of, lags_once_reached, settle_now};
 use crate::engine::lifetime::support::flags::{INFLIGHT, SUPPORTED};
 use crate::engine::lifetime::support::marks::lift;
 use crate::engine::sync::seq_cst_handshake;
@@ -20,36 +20,18 @@ use crate::engine::sync::seq_cst_handshake;
 /// Counts `count` more anchors in `lifetime`, `node`'s, and returns once the node and what lags below it are in line
 /// (spec §10.1).
 pub(crate) fn add_anchors(lifetime: &Lifetime, count: usize, node: impl FnOnce() -> NodeRef) {
-    // The first settles a node in line too: kept until it comes to rest alone, it may owe a run (spec §7.2).
+    // The first settles a node in line too: it may owe a run, or be just about to be marked (spec §7.2, §10.1).
     if lifetime.anchors.fetch_add(count, Ordering::SeqCst) == 0 || !is_in_line(lifetime) {
         rise(&[node()]);
     }
 }
 
-/// Keeps `node`, which something else supported just now, supported until `let_rest` takes that back, without reaching it
-/// (spec §10.5).
-// Where a fall of it ends in between, the count stands and the node is unsupported, until the disposal that lost its parent,
-// whatever reaches it next, or `let_rest` settles it.
-pub(crate) fn keep_until_rest(node: &NodeRef) {
-    node.lifetime().kept_until_rest.fetch_add(1, Ordering::SeqCst);
-}
-
-/// Whether a node just counted on is supported, and nothing below it may lag. If not, the caller raises it itself:
-/// it never waits for another thread that does.
+/// Whether a node just counted on is supported, not only until its next emission, and nothing below it may lag. If not,
+/// the caller raises it itself: it never waits for another thread that does.
 fn is_in_line(lifetime: &Lifetime) -> bool {
     seq_cst_handshake();
-    flags_of(lifetime) & (SUPPORTED | INFLIGHT) == SUPPORTED
-}
-
-/// Takes back `count` of what kept `node` until it came to rest, whose last may let go of it.
-pub(crate) fn let_rest(node: &NodeRef, count: u32) {
-    if count == 0 {
-        return;
-    }
-    let before: u32 = node.lifetime().kept_until_rest.fetch_sub(count, Ordering::SeqCst);
-    if before == count {
-        note_last_anchor_fell(node.clone());
-    }
+    let flags: u32 = flags_of(lifetime);
+    !lags_once_reached(flags) && flags & INFLIGHT == 0
 }
 
 /// The rise side: brings each raised node in line, then walks down through supported nodes crossing each lagging one,

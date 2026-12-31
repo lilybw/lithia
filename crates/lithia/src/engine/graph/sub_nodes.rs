@@ -72,13 +72,17 @@ impl SubNodesChanged {
         }
     }
 
-    /// The values among those listed.
-    pub(crate) fn values(&self) -> impl Iterator<Item = SubNode> + '_ {
-        let listed: &[SubNode] = match self {
+    /// Those listed.
+    pub(crate) fn listed(&self) -> &[SubNode] {
+        match self {
             SubNodesChanged::Every | SubNodesChanged::EveryState => &[],
             SubNodesChanged::Listed(listed) => listed,
-        };
-        listed.iter().copied().filter(|sub_node: &SubNode| sub_node.is_a_value())
+        }
+    }
+
+    /// The values among those listed.
+    pub(crate) fn values(&self) -> impl Iterator<Item = SubNode> + '_ {
+        self.listed().iter().copied().filter(|sub_node: &SubNode| sub_node.is_a_value())
     }
 
     /// These and `other`.

@@ -8,9 +8,6 @@ use std::sync::atomic::{AtomicU32, Ordering};
 
 use lithia::DerivedHandle;
 
-/// The warning for a node freed before its first run got under way.
-pub const FIRST_RUN: &str = "freed before its first run";
-
 /// One more than `n`, for `update`.
 pub fn bump(n: &u32) -> u32 {
     n + 1

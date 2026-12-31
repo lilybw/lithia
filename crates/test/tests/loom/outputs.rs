@@ -266,7 +266,7 @@ fn a_creation_races_the_disposal_of_an_output_it_depends_on() {
 }
 
 /// The last outside handle of a scoped output drops as a body that captured it makes a memo on it: whichever came
-/// first, support doesn't reach the memo, so it holds no effect that depends on it (spec §10.2).
+/// first, the memo ends with it, so it holds no effect that depends on it (spec §10.2).
 #[test]
 fn a_scoped_output_is_let_go_of_as_a_body_makes_a_memo_on_it() {
     check(|| {
@@ -296,7 +296,11 @@ fn a_scoped_output_is_let_go_of_as_a_body_makes_a_memo_on_it() {
         drop(memo);
         while model::run_one() {}
         scope.flush();
-        assert_eq!(scope.live(), 3, "the effect outlived the handles of the scoped output its memo depends on");
+        assert_eq!(
+            scope.live(),
+            2,
+            "the memo ended with its scoped parent and left its maker, and no effect outlived it"
+        );
         drop(maker);
     });
 }
@@ -430,6 +434,8 @@ fn a_node_failed_by_a_parent_as_its_first_poll_suspends_tells_its_children() {
         scope.flush();
         assert_eq!([*host.node.state().get(), *child.node.state().get()], [State::Failed; 2], "the node and its child");
         assert!(*told.get(), "the reader of its state");
+        // Its body waits for good.
+        lithia::dispose(&host);
     });
 }
 

@@ -1,8 +1,8 @@
 // SPDX-FileCopyrightText: 2026 lithia Authors
 // SPDX-License-Identifier: MPL-2.0
 
-//! The loads of a node nothing reaches any more, which declines a run and owes it to what reaches it again (spec §3.6,
-//! §3.7, §7.2, Creator order).
+//! The loads of a node nothing reaches any more: one under way is its last emission, and one at rest declines a run and
+//! owes it to what reaches it again (spec §3.6, §3.7, §7.2, Creator order, §10.1).
 
 use std::sync::mpsc::{Receiver, Sender, channel};
 use std::sync::{Arc, Mutex};
@@ -79,41 +79,43 @@ impl LoadedOutput {
     async fn load_lands(&self) {
         self.gate.add_permits(1);
         until(|| *self.state.get() == State::Ready).await;
-        lithia::flush().await;
+        let _ = lithia::testing::live_nodes().await; // the poll that landed it is over
         assert_eq!(self.gate.available_permits(), 0);
     }
 }
 
-/// A node declines a run as the load of its last one is under way: that load goes on and lands, unless the owed run
-/// comes first, whose load then takes its place as any later run's does (spec §3.7 rule 5, §7.2, Creator order).
+/// A node let go of as the load of its last run is under way ends as that load lands. A change that comes before it still
+/// reruns the node, whose load takes the place of the one before, as any later run's does (spec §3.7 rule 5, §10.1).
 #[lithia::test]
-async fn a_load_goes_on_as_its_node_declines_a_run() {
+async fn a_node_ends_as_the_load_under_way_lands() {
     for (let_go, lands_first, expected) in [
-        (false, false, ["run 1", "run 2", "load 1 gone", "load 2 gone"]),
-        (true, false, ["run 1", "run 2", "load 1 gone", "load 2 gone"]),
-        (true, true, ["run 1", "load 1 gone", "run 2", "load 2 gone"]),
+        (false, false, &["run 1", "run 2", "load 1 gone", "load 2 gone"][..]),
+        (true, false, &["run 1", "run 2", "load 1 gone", "load 2 gone"]),
+        (true, true, &["run 1", "load 1 gone"]),
     ] {
         let mut output: LoadedOutput = LoadedOutput::gated();
         lithia::flush().await;
         if let_go {
             output.let_go();
         }
-        output.input.set(2);
-        lithia::flush().await;
-        if let_go {
-            assert_eq!((*output.state.get(), output.noted()), (State::Pending, vec!["run 1".to_owned()]));
-        }
         if lands_first {
             output.load_lands().await;
-            assert_eq!(*output.values.next().await.unwrap(), 1);
+        }
+        output.input.set(2);
+        lithia::flush().await;
+        if !lands_first {
+            assert_eq!(*output.state.get(), State::Pending, "the later run's load is awaited");
+            until(|| output.noted().contains(&"load 1 gone".to_owned())).await; // its task drops it
+            output.load_lands().await;
         }
         let _kept: StateReader = output.state.clone();
         lithia::flush().await;
-        assert_eq!(*output.state.get(), State::Pending, "the later run's load is awaited");
-        until(|| output.noted().contains(&"load 1 gone".to_owned())).await; // its task drops it
-        output.load_lands().await;
-        assert_eq!(*output.values.next().await.unwrap(), 2);
-        assert_eq!(output.noted(), expected, "let go {let_go}, lands first {lands_first}");
+        assert_eq!(*output.values.next().await.unwrap(), if lands_first { 1 } else { 2 });
+        assert_eq!(
+            (*output.state.get(), output.noted()),
+            (State::Ready, expected.iter().map(|&note: &&str| note.to_owned()).collect()),
+            "let go {let_go}, lands first {lands_first}"
+        );
     }
 }
 
@@ -148,9 +150,8 @@ async fn a_load_whose_code_reaches_its_node_starts_the_run_it_owes() {
     assert_eq!(*values.next().await.unwrap(), 6);
 }
 
-/// A node let go of, written and reached again while its load is in its first poll: the write waits for no first poll
-/// as its run is declined, and the owed run comes once, whose load takes the place of the one polled (spec §3.7 rule 5,
-/// §7.2, Creator order).
+/// A node let go of, written and reached again while its load is in its first poll runs on the write once, and that
+/// run's load takes the place of the one polled (spec §3.7 rule 5, §10.1).
 #[lithia::test(tokio::test(flavor = "multi_thread", worker_threads = 4))]
 async fn a_node_reached_again_during_its_loads_first_poll_runs_once_more() {
     let (polled, is_polled): (Sender<()>, Receiver<()>) = channel();
@@ -176,8 +177,6 @@ async fn a_node_reached_again_during_its_loads_first_poll_runs_once_more() {
         lithia::flush().await;
     };
     tokio::spawn(writes).await.unwrap();
-    assert_eq!((*output.state.get(), output.noted()), (State::Pending, vec!["run 1".to_owned()]));
-
     let kept: StateReader = output.state.clone();
     until(|| output.noted().contains(&"run 2".to_owned())).await;
     lets_on.send(()).unwrap();

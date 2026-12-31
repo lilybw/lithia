@@ -9,9 +9,9 @@ use super::*;
 use std::sync::Mutex as StdMutex;
 
 /// What bodies noted, in order.
-type Notes = std::sync::Arc<StdMutex<Vec<u32>>>;
+pub(super) type Notes = std::sync::Arc<StdMutex<Vec<u32>>>;
 
-fn all(notes: &Notes) -> Vec<u32> {
+pub(super) fn all(notes: &Notes) -> Vec<u32> {
     notes.lock().unwrap().clone()
 }
 
@@ -251,10 +251,10 @@ fn a_reflow_that_waits_meets_a_write_that_supersedes_the_run() {
     });
 }
 
-/// Support lets go of the node in the last poll of the run its input waits for, and a worker takes up the rerun as the
-/// task ending that run still holds the node: nothing starts, and the node is freed (spec §7.2, Creator order).
+/// The node is to be culled in the last poll of the run its input waits for, and a worker takes up the rerun as the task
+/// ending that run still holds the node: it runs on what had reached it, and is freed (spec §7.2, §10.1).
 #[test]
-fn a_node_support_lets_go_of_drops_input_that_waits() {
+fn a_node_to_be_culled_runs_on_input_that_waits_and_ends() {
     check(|| {
         let scope: ModelScope = ModelScope::new();
         let gate: Gate = Gate::default();
@@ -287,7 +287,7 @@ fn a_node_support_lets_go_of_drops_input_that_waits() {
         scope.flush();
         drop(task);
         assert!(scope.settled(), "a propagation window the node left never settles");
-        assert_eq!(all(&starts), [0, 1], "it ran on input that waited, let go of before");
+        assert_eq!(all(&starts), [0, 1, 2], "the input that waited had reached it");
         assert_eq!(scope.live(), 1, "only the input is left");
         drop(input);
     });

@@ -159,8 +159,18 @@ fn deliver_framed(
     if batch.is_empty() && own.is_none() {
         return PropagationWindowTokens::new();
     }
-    let Batch { writes, reflows, creations, refreshes, owed_runs, lost_parents, defers, held: held_windows }: Batch =
-        batch;
+    // Kept until this returns, with every change on its way.
+    let Batch {
+        writes,
+        reflows,
+        creations,
+        refreshes,
+        owed_runs,
+        lost_parents,
+        defers,
+        kept: _kept,
+        held: held_windows,
+    }: Batch = batch;
     // A batch that seeds anything frames its writes, so no seed lands in a region going unframed.
     let seeds: bool = !(reflows.is_empty()
         && creations.is_empty()
@@ -350,15 +360,11 @@ fn deliver_framed(
             targets.iter().map(|(window, _): &(Arc<PropagationWindow>, WriterSet)| window.clone()).collect();
         attach_defers(windows, defers);
     }
-    // Each held until the drain only if it is the last reference, so a write that frees nothing
-    // allocates nothing to hold it (spec §10.1).
-    for (node, _, _) in writes {
+    // Each held until the drain only if it is the last reference; what the batch changed is kept beyond it (spec §10.1).
+    for (node, _) in owed_runs.into_iter().chain(lost_parents) {
         work.drop_after_unlock(node);
     }
-    for (node, _) in reflows.into_iter().chain(owed_runs).chain(lost_parents) {
-        work.drop_after_unlock(node);
-    }
-    for node in creations.into_iter().chain(refreshes) {
+    for node in creations {
         work.drop_after_unlock(node);
     }
     drain(&mut work);

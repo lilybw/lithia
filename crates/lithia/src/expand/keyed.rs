@@ -18,7 +18,8 @@ use crate::engine::graph::node::{AnyNode, NodeRef, TypedNodeRef};
 use crate::engine::graph::outputs::{OutputShape, typed_cell};
 use crate::engine::graph::parts::Edge;
 use crate::engine::graph::place::ValueLocation;
-use crate::engine::protocol::reclaim::{adopt_comparator, mark_decided, reclaim};
+use crate::engine::lifetime::handles::HeldAsByAHandle;
+use crate::engine::protocol::reclaim::{adopt_comparator, mark_decided, reclaim, unclaim};
 use crate::expand::options::PickDefaultComparator;
 use crate::expand::outputs::OutputIndex;
 use crate::{NodeValue, Site};
@@ -198,9 +199,9 @@ impl<T: ?Sized> DetectViaOpaque for DetectTarget<'_, T> {
     }
 }
 
-/// A node reclaimed by key, typed.
+/// A node reclaimed by key, typed, and held until its new handle is made.
 #[doc(hidden)]
-pub struct Reclaimed<K: NodeValue>(pub(crate) TypedNodeRef<K>);
+pub struct Reclaimed<K: NodeValue>(TypedNodeRef<K>, HeldAsByAHandle);
 
 impl<K: NodeValue> Reclaimed<K> {
     /// A new outside handle to the reclaimed derived node, which takes the creation's comparator.
@@ -246,7 +247,7 @@ pub enum KeyedLookupOutcome<K: NodeValue> {
 
 /// What `Options::keyed` carries to node creation.
 pub(crate) struct GivenKey {
-    pub(crate) reclaimed: Option<NodeRef>,
+    pub(crate) reclaimed: Option<HeldAsByAHandle>,
     /// Which inputs differ from those of the creation that made the node reclaimed.
     pub(crate) changed: Vec<u32>,
     /// Whether a block that ran in the creation gave the node nothing itself, which starts with its `init`.
@@ -261,9 +262,9 @@ impl GivenKey {
         key: KeyArg<T>,
         inputs: CapturedComparisonInputs,
     ) -> GivenKey {
-        let (reclaimed, changed): (Option<NodeRef>, Vec<u32>) = match reclaim_or_create {
-            KeyedLookupOutcome::ReclaimUnchanged(Reclaimed(node)) => (Some(node), Vec::new()),
-            KeyedLookupOutcome::ReclaimChanged(Reclaimed(node), changed) => (Some(node), changed),
+        let (reclaimed, changed): (Option<HeldAsByAHandle>, Vec<u32>) = match reclaim_or_create {
+            KeyedLookupOutcome::ReclaimUnchanged(Reclaimed(_, held)) => (Some(held), Vec::new()),
+            KeyedLookupOutcome::ReclaimChanged(Reclaimed(_, held), changed) => (Some(held), changed),
             KeyedLookupOutcome::CreateFresh => (None, Vec::new()),
         };
         GivenKey { reclaimed, changed, starts_with_init: false, value: key.into_shared(), inputs }
@@ -294,17 +295,25 @@ fn reclaim_or_create<K: NodeValue>(
         return KeyedLookupOutcome::CreateFresh;
     };
     let node: TypedNodeRef<K> = typed(node);
+    // Counted in first: a node that can still run then goes on.
+    let held: HeldAsByAHandle = HeldAsByAHandle::new(node.clone(), None);
     // Compared with the lock released, as that runs user code, which may dispose of the node's creator.
     let captured: Option<CapturedComparisonInputs> = node.as_node().reclaimed_by_key().captured.lock().clone();
-    // None where the node was disposed of since: nothing reruns or loads for it.
-    let changed: Vec<u32> = captured.map_or_else(Vec::new, |captured: CapturedComparisonInputs| {
+    let changed: Option<Vec<u32>> = captured.map(|captured: CapturedComparisonInputs| {
         let changed: Vec<u32> = captured.changed(inputs);
         captured.release(node.as_node().identity().runtime());
         changed
     });
-    match changed[..] {
-        [] => KeyedLookupOutcome::ReclaimUnchanged(Reclaimed(node)),
-        _ => KeyedLookupOutcome::ReclaimChanged(Reclaimed(node), changed),
+    match changed {
+        Some(changed) if !node.as_node().runs_no_more() => match changed[..] {
+            [] => KeyedLookupOutcome::ReclaimUnchanged(Reclaimed(node, held)),
+            _ => KeyedLookupOutcome::ReclaimChanged(Reclaimed(node, held), changed),
+        },
+        // It is over, and has let go of its captures or is about to: a new node takes the key.
+        _ => {
+            unclaim(held.node());
+            KeyedLookupOutcome::CreateFresh
+        }
     }
 }
 

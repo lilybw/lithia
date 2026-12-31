@@ -80,6 +80,8 @@ impl fmt::Display for RunId {
 impl Stamp {
     /// No change: older than every stamp the clock hands out.
     pub(crate) const NONE: Stamp = Stamp(0);
+    /// A change still to come: newer than every stamp the clock hands out.
+    pub(crate) const MAX: Stamp = Stamp(u64::MAX);
 
     /// Whether this is a stamp the clock handed out.
     pub(crate) fn is_some(self) -> bool {

@@ -6,32 +6,29 @@
 
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
+use std::task::Waker;
 
 use crate::engine::graph::ids::{self, Stamp};
 use crate::engine::graph::lifetime::Lifetime;
 use crate::engine::graph::node::{AnyNode, ChangeSender, NodeRef, WeakNodeRef};
 
 use crate::engine::graph::scheduling::{RunSchedule, SchedulingLockGuard, SchedulingState};
+use crate::engine::lifetime::ending;
 use crate::engine::lifetime::support::edges::{count_writer_edge, counted_children};
-use crate::engine::lifetime::support::flags::{BLOCKS, BY_CREATOR, INFLIGHT, SUPPORTED};
+use crate::engine::lifetime::support::flags::{BLOCKS, BY_CREATOR, ENDS_WITH_NEXT_EMISSION, INFLIGHT, SUPPORTED};
 use crate::engine::sync::AtomicU64;
 
 /// A signed count kept in an atomic word; a decrement may land before the increment it undoes.
-pub(super) fn count(cell: &AtomicU64) -> i64 {
+pub(in crate::engine::lifetime) fn count(cell: &AtomicU64) -> i64 {
     cell.load(Ordering::SeqCst) as i64
 }
 
-pub(super) fn add(cell: &AtomicU64, delta: i64) {
+pub(in crate::engine::lifetime) fn add(cell: &AtomicU64, delta: i64) {
     cell.fetch_add(delta as u64, Ordering::SeqCst);
 }
 
-pub(super) fn flags_of(lifetime: &Lifetime) -> u32 {
+pub(in crate::engine::lifetime) fn flags_of(lifetime: &Lifetime) -> u32 {
     lifetime.support_flags.load(Ordering::SeqCst)
-}
-
-/// Whether an outside handle anchors a node, or what keeps it until it comes to rest does (spec §10.5).
-fn is_anchored(lifetime: &Lifetime) -> bool {
-    lifetime.anchors.load(Ordering::SeqCst) > 0 || lifetime.kept_until_rest.load(Ordering::SeqCst) > 0
 }
 
 /// Whether support reaches the node, and whether it blocks its children, from its counts now; the
@@ -41,11 +38,13 @@ pub(super) fn derive_support_flags(node: &dyn AnyNode) -> (bool, bool) {
     if node.visible_state().is_ghost() {
         return (support_edges_of(node) > 0, false);
     }
-    let anchored: bool = is_anchored(node.lifetime());
+    let anchored: bool = node.lifetime().anchors.load(Ordering::SeqCst) > 0;
     let scoped: bool = node.lifetime().scoped.load(Ordering::SeqCst);
     let blocked: bool = count(&node.lifetime().blocking_parents) > 0;
     let live: bool = anchored || (!scoped && !blocked && support_edges_of(node) > 0);
-    (live, !anchored && (scoped || blocked))
+    // Nothing reached one whose last emission went out: a handle taken since holds a constant, and none of its children.
+    let is_over: bool = node.is_constant() && ending::last_emission_is_out(node.lifetime());
+    (live, (!anchored || is_over) && (scoped || blocked))
 }
 
 /// The support edges into the node that count. A disposed node's body gives its outputs no value any more, so of
@@ -58,16 +57,24 @@ pub(super) fn support_edges_of(node: &dyn AnyNode) -> i64 {
     }
 }
 
-/// Whether the node's flags lag its counts, read after the change that asks.
+/// Whether a node of the support flags `flags` is yet to be brought in line once something reaches it: support doesn't
+/// hold it, or only until its next emission.
+pub(super) fn lags_once_reached(flags: u32) -> bool {
+    flags & (SUPPORTED | ENDS_WITH_NEXT_EMISSION) != SUPPORTED
+}
+
+/// Whether the node's flags lag its counts, read after the change that asks. One that ends with its next emission is in
+/// line while nothing reaches it.
 pub(super) fn flags_lag_counts(node: &dyn AnyNode) -> bool {
     let (live, blocks): (bool, bool) = derive_support_flags(node);
     let flags: u32 = flags_of(node.lifetime());
-    live != (flags & SUPPORTED != 0) || blocks != (flags & BLOCKS != 0)
+    let ends: bool = flags & ENDS_WITH_NEXT_EMISSION != 0;
+    live == lags_once_reached(flags) || (blocks && !ends) != (flags & BLOCKS != 0)
 }
 
-/// Whether the node's state is behind its count: a crossing up counted and not made yet.
+/// Whether the node's state is behind its count: something reaches it, and it has not been brought in line yet.
 pub(super) fn crossing_up_pending(node: &dyn AnyNode) -> bool {
-    derive_support_flags(node).0 && flags_of(node.lifetime()) & SUPPORTED == 0
+    derive_support_flags(node).0 && lags_once_reached(flags_of(node.lifetime()))
 }
 
 /// Settles `node` on this thread now; what that reaches is settled in its operation.
@@ -77,8 +84,14 @@ pub(super) fn settle_now(node: &NodeRef) {
     reached.into_iter().for_each(settle_later);
 }
 
-/// Records that `node`'s last anchor fell, which a node that stays supported needs nothing more for.
-pub(crate) fn note_last_anchor_fell(node: NodeRef) {
+/// Takes back an anchor in `lifetime`, `node`'s; the last may let go of the node (spec §10.1).
+pub(crate) fn drop_anchor(lifetime: &Lifetime, node: impl FnOnce() -> NodeRef) {
+    let before: usize = lifetime.anchors.fetch_sub(1, Ordering::SeqCst);
+    debug_assert!(before > 0, "lithia: a handle dropped an anchor it did not hold");
+    if before > 1 {
+        return;
+    }
+    let node: NodeRef = node();
     if flags_lag_counts(node.as_node()) {
         settle_later(node);
     } else {
@@ -98,27 +111,47 @@ pub(crate) fn settle_later(node: NodeRef) {
 /// Brings `node`'s flags in line with its counts, appending the nodes whose counts that changed.
 pub(crate) fn settle_one(node: &NodeRef, reached: &mut Vec<NodeRef>) {
     let mut change: SelfReferenceChange = SelfReferenceChange::default();
-    let owed: Option<Stamp> = {
+    let mut told_of_the_mark: Vec<Waker> = Vec::new();
+    let (ends, owed): (bool, Option<Stamp>) = {
         let mut sched: SchedulingLockGuard<'_> = node.scheduling().lock();
-        while apply(node, &mut sched, derive_support_flags(node.as_node()), reached) {}
+        let ends: bool = loop {
+            let (live, blocks): (bool, bool) = derive_support_flags(node.as_node());
+            let ends: bool = !live && ending::is_kept_for_its_last_emission(node.as_node(), &sched);
+            // Below a scoped node that goes, it blocks its own children once it goes too.
+            if apply(node, &mut sched, (live || ends, blocks && !ends), reached) {
+                continue;
+            }
+            // Whoever changed a count after it was derived, and met the mark as it was, relies on it: derived again. The mark
+            // changes nothing below: the node was supported, and blocked none of its children, all along.
+            if !ending::set_mark(node.as_node(), &mut sched, ends) {
+                break ends;
+            }
+            if ends {
+                told_of_the_mark = ending::wakers_of_its_work(node.as_node(), &sched);
+            }
+        };
         match_self_reference(node, &mut change);
-        take_owed_run(node.as_node(), &mut sched)
+        (ends, take_owed_run(node.as_node(), &mut sched))
     };
     change.finish(node.as_node());
     if let Some(stamp) = owed {
         crate::engine::protocol::batch::record_owed_run(node, stamp);
     }
+    told_of_the_mark.into_iter().for_each(Waker::wake);
+    if ends {
+        ending::settle_at_rest(node);
+    }
 }
 
 /// What settling changed of a node's self-reference, reported once its lock is released.
 #[derive(Default)]
-pub(super) struct SelfReferenceChange {
+struct SelfReferenceChange {
     held: bool,
     released: Option<NodeRef>,
 }
 
 impl SelfReferenceChange {
-    pub(super) fn finish(self, node: &dyn AnyNode) {
+    fn finish(self, node: &dyn AnyNode) {
         if self.held {
             crate::engine::diag::support_held(node.identity().site);
         }
@@ -130,11 +163,14 @@ impl SelfReferenceChange {
 }
 
 /// Takes or drops support's self-reference to match the node's flags; under its scheduling lock.
-pub(super) fn match_self_reference(node: &NodeRef, change: &mut SelfReferenceChange) {
-    if !node.lifetime().supportable {
+fn match_self_reference(node: &NodeRef, change: &mut SelfReferenceChange) {
+    if !node.lifetime().is_supportable() {
         return;
     }
-    let want: bool = flags_of(node.lifetime()) & SUPPORTED != 0 && !node.lifetime().scoped.load(Ordering::SeqCst);
+    // A source without a body stays while a handle or a reader has it, and for its last emission.
+    let want: bool = flags_of(node.lifetime()) & SUPPORTED != 0
+        && !node.lifetime().scoped.load(Ordering::SeqCst)
+        && (node.has_body() || ending::is_marked(node.lifetime()));
     let mut slot: crate::engine::sync::MutexGuard<'_, Option<NodeRef>> = node.lifetime().support.lock();
     if want && slot.is_none() && !node.visible_state().is_ghost() {
         *slot = Some(node.clone());
@@ -204,20 +240,24 @@ pub(super) fn apply(
         }
     }
     if live && !was_live {
-        // A crossing up that leaves a node it reaches still down, or finds it marked, leaves its node marked until that
-        // cascade is done, so a rise walks below it only then (spec §10.1).
-        crate::engine::sync::fence(Ordering::SeqCst);
-        let behind: bool = reached[first..].iter().any(|after: &NodeRef| {
-            !after.lifetime().scoped.load(Ordering::SeqCst)
-                && flags_of(after.lifetime()) & (SUPPORTED | INFLIGHT) != SUPPORTED
-        });
-        if behind {
-            crate::engine::lifetime::op::note_marked(Arc::downgrade(node));
-        } else {
-            node.lifetime().support_flags.fetch_and(!INFLIGHT, Ordering::SeqCst);
-        }
+        unmark_unless_ahead(node, &reached[first..]);
     }
     true
+}
+
+/// Leaves `node`, just brought in line, `INFLIGHT` if a node of `below`, what its edges reach, is behind it or is itself so,
+/// until that cascade is done: a rise walks below it only then (spec §10.1). Under its scheduling lock.
+fn unmark_unless_ahead(node: &NodeRef, below: &[NodeRef]) {
+    crate::engine::sync::fence(Ordering::SeqCst);
+    let behind: bool = below.iter().any(|after: &NodeRef| {
+        let flags: u32 = flags_of(after.lifetime());
+        !after.lifetime().scoped.load(Ordering::SeqCst) && (lags_once_reached(flags) || flags & INFLIGHT != 0)
+    });
+    if behind {
+        crate::engine::lifetime::op::note_marked(Arc::downgrade(node));
+    } else {
+        node.lifetime().support_flags.fetch_and(!INFLIGHT, Ordering::SeqCst);
+    }
 }
 
 /// Whether an anchor, a capture, a child or support reaches the node; under its scheduling lock. What only keeps it until
@@ -248,7 +288,7 @@ pub(crate) fn is_held(lifetime: &Lifetime) -> bool {
 /// Warns if support keeps the node running as a memo that nothing reads; for when it loses a reader.
 pub(crate) fn check_unread(node: &dyn AnyNode) {
     // A node support cannot hold is never such a memo, and is answered without a lock (spec §10.1).
-    if !node.lifetime().supportable {
+    if !node.lifetime().is_supportable() {
         return;
     }
     if let Some(site) = unread(node) {
@@ -260,9 +300,11 @@ pub(crate) fn check_unread(node: &dyn AnyNode) {
 pub(super) fn unread(node: &dyn AnyNode) -> Option<&'static crate::Site> {
     if node.is_effect()
         || !node.write_targets().is_empty()
-        || is_anchored(node.lifetime())
+        || node.lifetime().anchors.load(Ordering::SeqCst) > 0
         || node.lifetime().captured.load(Ordering::SeqCst) > 0
         || !is_held(node.lifetime())
+        // One that ends with its next emission, or as its block does, isn't kept to be read.
+        || ending::may_end_at_rest(node.lifetime())
     {
         return None;
     }

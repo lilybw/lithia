@@ -83,7 +83,7 @@ fn subtrees_quiet(roots: &[NodeRef]) -> bool {
             continue;
         }
         let reached: Vec<NodeRef> = node.scheduling().lock().trace.reached();
-        stack.extend(node.scheduling().subscribers());
+        stack.extend(node.scheduling().lock().children());
         stack.extend(reached);
         stack.extend(node.write_targets().iter().filter_map(WeakNodeRef::upgrade));
         closure.insert(node.identity().id, node);

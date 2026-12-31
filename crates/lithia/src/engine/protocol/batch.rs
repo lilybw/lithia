@@ -7,12 +7,14 @@
 use std::cell::RefCell;
 use std::sync::Arc;
 
+use crate::access::sub_nodes::SubNode;
 use crate::engine::context::{self, Frame, ThreadContext};
 use crate::engine::graph::ids::{NodeId, Stamp};
 use crate::engine::graph::node::{NodeRef, WeakNodeRef};
 use crate::engine::graph::propagation_window::PropagationWindow;
 use crate::engine::graph::scope::{self, ScopeToken};
 use crate::engine::graph::sub_nodes::SubNodesChanged;
+use crate::engine::lifetime::handles::HeldAsByAHandle;
 use crate::engine::protocol::first_poll::HeldWindows;
 #[cfg(feature = "test-util")]
 use crate::engine::run::control::RunControl;
@@ -45,9 +47,15 @@ pub(crate) struct Batch {
     /// Nodes that lost a parent, and the newest change of it that each reads: it reruns none that ran on that.
     pub(crate) lost_parents: Vec<(WeakNodeRef, NodeId, Stamp)>,
     pub(crate) defers: Vec<Deferred>,
+    /// The nodes written, reflowed and refreshed above.
+    pub(crate) kept: KeptForDelivery,
     /// Windows that waited for the first polls of loads it dropped, let go of once the writes above are delivered.
     pub(crate) held: HeldWindows,
 }
+
+/// What a batch changes, held until the batch is delivered: its last handle may go before (spec §6.2). Two are held
+/// inline, as `SubNodesChanged` lists two inline.
+type KeptForDelivery = smallvec::SmallVec<[HeldAsByAHandle; 2]>;
 
 impl Batch {
     pub(crate) fn is_empty(&self) -> bool {
@@ -63,7 +71,7 @@ impl Batch {
 
     /// Adds what `more` holds.
     pub(crate) fn append(&mut self, more: Batch) {
-        let Batch { writes, reflows, creations, refreshes, owed_runs, lost_parents, defers, held }: Batch = more;
+        let Batch { writes, reflows, creations, refreshes, owed_runs, lost_parents, defers, kept, held }: Batch = more;
         self.writes.extend(writes);
         self.reflows.extend(reflows);
         self.creations.extend(creations);
@@ -71,6 +79,7 @@ impl Batch {
         self.owed_runs.extend(owed_runs);
         self.lost_parents.extend(lost_parents);
         self.defers.extend(defers);
+        self.kept.extend(kept);
         self.held.append(held);
     }
 }
@@ -107,12 +116,17 @@ impl Drop for ClosureCreations {
 
 /// Records a change to a source node, and the sub-nodes it changed, in the current batch, or delivers it at once.
 pub(crate) fn record_write(node: &NodeRef, stamp: Stamp, sub_nodes: SubNodesChanged) {
+    let written = |sub_node: &SubNode| HeldAsByAHandle::new(node.clone(), node.output_of(*sub_node));
+    let kept: KeptForDelivery = sub_nodes.listed().iter().map(written).collect();
     let write: (WeakNodeRef, NodeId, Stamp, SubNodesChanged) =
         (Arc::downgrade(node), node.identity().id, stamp, sub_nodes);
     let detached: Option<Batch> = context::with_here(|here: ThreadContext<'_>| {
         #[cfg(feature = "test-util")]
         note_written(here, node);
-        record_in(here.frame, |batch: &mut Batch| batch.writes.push(write))
+        record_in(here.frame, |batch: &mut Batch| {
+            batch.writes.push(write);
+            batch.kept.extend(kept);
+        })
     });
     deliver_detached(detached);
 }
@@ -159,8 +173,11 @@ fn note_written(here: ThreadContext<'_>, node: &NodeRef) {
 
 /// Records a reclaimed keyed node that reruns on new captures (spec §10.1, Keyed nodes).
 pub(crate) fn record_refresh(node: &NodeRef) {
-    let weak: WeakNodeRef = Arc::downgrade(node);
-    record(move |batch: &mut Batch| batch.refreshes.push(weak));
+    let (weak, kept): (WeakNodeRef, HeldAsByAHandle) = (Arc::downgrade(node), HeldAsByAHandle::new(node.clone(), None));
+    record(move |batch: &mut Batch| {
+        batch.refreshes.push(weak);
+        batch.kept.push(kept);
+    });
 }
 
 /// Records the run a node reached again at `stamp` owes (spec §7.2, Creator order).
@@ -183,10 +200,14 @@ pub(crate) fn record_lost_parents(children: &[(NodeRef, Stamp)]) {
 
 /// Records a reflow in the current batch, or delivers it at once.
 pub(crate) fn record_reflow(node: &NodeRef, stamp: Stamp) {
+    let kept: HeldAsByAHandle = HeldAsByAHandle::new(node.clone(), None);
     let detached: Option<Batch> = context::with_here(|here: ThreadContext<'_>| {
         #[cfg(feature = "test-util")]
         note_written(here, node);
-        record_in(here.frame, |batch: &mut Batch| batch.reflows.push((Arc::downgrade(node), node.identity().id, stamp)))
+        record_in(here.frame, |batch: &mut Batch| {
+            batch.reflows.push((Arc::downgrade(node), node.identity().id, stamp));
+            batch.kept.push(kept);
+        })
     });
     deliver_detached(detached);
 }

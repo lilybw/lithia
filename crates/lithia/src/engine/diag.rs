@@ -10,7 +10,6 @@ use std::time::Instant;
 use crate::Site;
 use crate::api::site::SiteAddress;
 use crate::engine::graph::ids::RunId;
-use crate::engine::sync::AtomicBool;
 
 /// Milliseconds since the first diagnostic that needed the time.
 pub(crate) type Millis = u64;
@@ -73,20 +72,6 @@ impl RateWindow {
     }
 }
 
-/// What a node's diagnostics track.
-pub(crate) struct Diagnostics {
-    /// Warn if freed before its first run got under way.
-    pub(crate) warn_first_run: bool,
-    /// The first run finished, emitted in a poll that suspended, or was polled a second time.
-    pub(crate) under_way: AtomicBool,
-}
-
-impl Diagnostics {
-    pub(crate) fn new(warn_first_run: bool) -> Diagnostics {
-        Diagnostics { warn_first_run, under_way: AtomicBool::new(false) }
-    }
-}
-
 /// Runs one `tracing` emission; diagnostics run inside protocol steps, so a panicking subscriber is contained.
 fn emit(event: impl FnOnce()) {
     if let Err(panic) = catch_unwind(AssertUnwindSafe(event)) {
@@ -123,11 +108,12 @@ pub(crate) fn run_panicked(site: &Site, message: &str) {
     emit(|| tracing::warn!(site = %site, message, "lithia: run panicked"));
 }
 
-pub(crate) fn freed_before_first_run(site: &Site) {
+/// Warns that a node was stopped at the end of its time for a last emission.
+pub(crate) fn stopped_without_last_emission(site: &Site) {
     emit(|| {
         tracing::warn!(
             site = %site,
-            "lithia: node freed before its first run got under way; nothing outside lithia held it or its parents"
+            "lithia: stopped after ten seconds; a node that could not change any more neither emitted nor ended"
         )
     });
 }

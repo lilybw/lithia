@@ -19,7 +19,6 @@ use tokio::sync::watch;
 use crate::NodeValue;
 use crate::access::sub_nodes::{SubNode, SubNodeSet};
 use crate::api::options::Equals;
-use crate::engine::diag::Diagnostics;
 use crate::engine::exec::fast_path::BackToBackRuns;
 use crate::engine::graph::async_block::{AsyncBlock, BlockAndComparator, BlockHeldInPlace};
 use crate::engine::graph::chain::Chain;
@@ -50,7 +49,6 @@ pub(crate) struct Node<Chroma: ChromaPart, Inputs: InputsPart, Outputs: OutputsP
     pub(crate) visible_state: VisibleState,
     pub(crate) scheduling: Scheduling,
     pub(crate) lifetime: Lifetime,
-    pub(crate) diagnostics: Diagnostics,
     /// Its value and comparator, and the code or the block it runs, if it has a body.
     pub(crate) body: Body,
     pub(crate) inputs: Inputs,
@@ -197,7 +195,6 @@ shared_fields! {
     visible_state: VisibleState,
     scheduling: Scheduling,
     lifetime: Lifetime,
-    diagnostics: Diagnostics,
 }
 
 impl<Chroma: ChromaPart, Inputs: InputsPart, Outputs: OutputsPart, Body: BodyPart, Keyed: KeyedPart>
@@ -659,7 +656,6 @@ mod tests {
             erased.visible_state().phase.store(5, Ordering::SeqCst);
             erased.scheduling().current_run.store(crate::engine::graph::ids::RunId::FIRST, Ordering::SeqCst);
             erased.lifetime().captured.store(7, Ordering::SeqCst);
-            erased.diagnostics().under_way.store(true, Ordering::SeqCst);
             assert_eq!(node.value().load().as_deref(), Some(&value));
             assert_eq!(node.as_node().visible_state().phase.load(Ordering::SeqCst), 5);
             assert_eq!(node.as_node().lifetime().captured.load(Ordering::SeqCst), 7);
@@ -687,12 +683,7 @@ mod tests {
                 },
                 visible_state: VisibleState::new(false, SubNodeStamps::new(0, false)),
                 scheduling: Scheduling::new(Body::HAS_BODY, Body::RUN_AT_CREATION),
-                lifetime: Lifetime::new(
-                    CreatedInRun { creator: None, lineage: None, held_by: Mutex::new(None) },
-                    0,
-                    false,
-                ),
-                diagnostics: Diagnostics::new(false),
+                lifetime: Lifetime::new(CreatedInRun { creator: None, lineage: None, held_by: Mutex::new(None) }, 0),
                 body: Body::new(value, Body::Code::default(), None),
                 inputs: OptionalPart::made(|| InputEdges {
                     parents: Mutex::new(None),
@@ -765,7 +756,6 @@ mod tests {
         println!("VisibleState {}", size_of::<VisibleState>());
         println!("Scheduling {}", size_of::<Scheduling>());
         println!("Lifetime {}", size_of::<Lifetime>());
-        println!("Diagnostics {}", size_of::<Diagnostics>());
         println!("CreatedInRun {}", size_of::<CreatedInRun>());
         println!("Keyed {}", size_of::<KeyAndCapturedInputs>());
         println!("CreatorState {}", size_of::<CreatorState>());

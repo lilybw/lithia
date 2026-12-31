@@ -31,9 +31,6 @@ generations keep alive until they are scoped, disposed or dropped (§10.1, §10.
   `node!(x: 1, y: 2)`, are let go of. Until it is fixed, `.scoped()` on the output it reads, or `dispose`, ends it.
 - `node!(move |s.rate| *s.rate.get() * s.scale)`, where `s` is a struct of your own that holds a handle, does not compile:
   "`Settings` cannot be read: it is not `Readable`". Leave out `move`, or name the handle first: `let rate = s.rate.clone();`.
-- A scoped node whose last handle drops before its first run, and which a clone of its `StateReader` reaches again later,
-  runs then on what its parents are by then: after `drop(y); x.set(5); dispose(&x);` it fails, as reading `x` does, rather
-  than run on 5. Keep `y`, or take the clone, before `x` is disposed of.
 - A keyed block that names a value only after a `:` among a macro's arguments that are no expressions doesn't see it
   change: `node!((a) { emit { a: post(json!({ "id": id })) } }, { key: 0 })`, whose `id` is a number its maker read,
   posts the first `id` alone. `let id = id;` as the block's first statement, or `post(json!(…), id)`, names it.
@@ -56,6 +53,8 @@ None.
 ## Follows from the design, not seen
 
 - A cut writer's rerun and a host-node's outputs: design spec §14.
+- A body that is held and reflows a node to be culled, whose work hangs, again and again gives that node ten more seconds
+  each time (spec §10.1).
 - rust-analyzer expands a macro again only when its call changes or the server reloads, and `types!()` has no
   input to change. A type a new `let pos: Pos = node!(…)` names stays unresolved in the editor, and the names
   and node paths a hover shows stay as they were, until the call itself is edited or the server restarts
@@ -120,16 +119,15 @@ None.
   instead of at the operation's end) and `defer_resume` (4: the creator's start and its end resume the same
   nodes, and its run-now branch is reached only outside an operation, which both callers hold) change when a
   node is freed or started, which only an interleaving or a lock held shows. The TLA+ and loom models check those paths.
-- The rc.3 review of `expand/create.rs`, `engine/graph/node.rs`, `engine/value_cell.rs` and `engine/sync.rs` misses three generated faults, all
+- The rc.3 review of `expand/create.rs`, `engine/graph/node.rs`, `engine/value_cell.rs` and `engine/sync.rs` misses two generated faults, both
   in `new_node` and `refresh`. A reclaimed keyed node keeps its lineage in its creator's record (`keep_lineage`),
   which only a third run of the creator finds, and which names no writer any test sees. The
   initial stabilized state of a node (`!=` to `==` beside `SubNodeStamps::new`) matters only to the first comparison
   of what the node stabilizes for its children. A derived or async node makes that comparison during its creation, before any
   reader of its state exists, so no reader sees the stamp it takes or skips. A source makes it at its disposal,
   which frees a reader that has no other parent and reruns any other for the reflow whatever the stamp says, so no
-  count of runs shows it. The first-run warning of a node made in a body (`delete !` in `held`) changes only a
-  diagnostic, on paths where a creator and its child interleave. Those from `sync.rs` that only the loom shim or a
-  weak-memory interleaving shows are left out in `.cargo/mutants.toml`, or checked by the loom models.
+  count of runs shows it. Those from `sync.rs` that only the loom shim or a weak-memory interleaving shows are left
+  out in `.cargo/mutants.toml`, or checked by the loom models.
 - The rc.3 review of `engine/run/future.rs` missed two generated faults in the check that a run still current publishes
   the value its body returned. That check is now the one every item makes, an emit too (`is_current` in
   `engine/graph/node.rs`), which the edge tests that supersede a run mid-poll cover (FI test E5).

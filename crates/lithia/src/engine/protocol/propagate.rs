@@ -398,7 +398,7 @@ pub(super) fn decide(
     window: PropagationWindowId,
     work: &mut AfterUnlock,
 ) -> bool {
-    if node.visible_state().is_ghost() {
+    if node.runs_no_more() {
         settle(node, sched, window, work);
         return false;
     }

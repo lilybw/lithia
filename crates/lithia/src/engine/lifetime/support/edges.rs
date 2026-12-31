@@ -175,14 +175,24 @@ pub(crate) fn recount_output(host: &NodeRef, sched: &mut SchedulingState, index:
 fn mark_node_scoped(node: &NodeRef) {
     let _op: Operation = crate::engine::lifetime::op::enter();
     node.lifetime().scoped.store(true, Ordering::SeqCst);
+    leave_maker(node);
+    crate::engine::lifetime::op::defer_resume(node);
+    settle_later(node.clone());
+}
+
+/// Has `node`'s maker, if one holds it, let go of it. The caller settles the node.
+pub(in crate::engine::lifetime) fn leave_maker(node: &NodeRef) {
     let creator: Option<NodeRef> = node.lifetime().hold_in(None).and_then(|weak: WeakNodeRef| weak.upgrade());
     let _released: Option<NodeRef> = creator.as_ref().and_then(|creator: &NodeRef| {
         let mut sched: SchedulingLockGuard<'_> = creator.scheduling().lock();
         sched.remove_creation(node.identity().id)
     });
     creation_lost(node.lifetime());
-    crate::engine::lifetime::op::defer_resume(node);
-    settle_later(node.clone());
+}
+
+/// Lets support hold `node`, whose maker is gone: it is a node like any other (spec §10.1).
+pub(crate) fn leave_behind(node: &NodeRef) {
+    node.lifetime().supportable.store(true, Ordering::SeqCst);
 }
 
 /// Takes back the creation edge of a node its creator holds no more, so that no crossing of the creator's counts on it;
@@ -195,7 +205,7 @@ pub(super) fn creation_lost(lifetime: &Lifetime) -> bool {
     counted
 }
 
-/// Releases a run's generation: each member settles the creation edge it lost.
+/// Releases a run's generation: each member settles the creation edge it lost, and whether support holds it now.
 pub(crate) fn release_generation(members: Vec<NodeRef>) {
     let _op: Operation = crate::engine::lifetime::op::enter();
     for member in members {
@@ -205,7 +215,7 @@ pub(crate) fn release_generation(members: Vec<NodeRef>) {
         if member.keyed().is_some() {
             crate::engine::lifetime::last_item::come_to_rest(&member);
         }
-        if creation_lost(member.lifetime()) {
+        if creation_lost(member.lifetime()) | member.lifetime().is_supportable() {
             settle_later(member);
         }
     }
