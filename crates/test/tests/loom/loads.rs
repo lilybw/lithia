@@ -721,6 +721,8 @@ fn a_load_that_gives_the_own_value_as_the_next_run_starts_leaves_its_wait() {
         while model::run_one() {}
         assert_eq!(*host.node.state().get(), State::Pending);
         assert_eq!((*host.a.get(), *host.a.node.state().get()), (7, State::Ready), "its own output's load goes on");
+        // Its body waits for good, and a model has no time to end it.
+        lithia::dispose(&host);
     });
 }
 
