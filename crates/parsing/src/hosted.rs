@@ -11,12 +11,12 @@ use proc_macro2::{Group, Span, TokenStream};
 use quote::quote;
 use syn::buffer::Cursor;
 use syn::ext::IdentExt;
-use syn::parse::{Parse, ParseBuffer, ParseStream, Parser, discouraged::Speculative};
+use syn::parse::{ParseBuffer, ParseStream, Parser, discouraged::Speculative};
 use syn::punctuated::Punctuated;
 use syn::{Expr, ExprAsync, ExprClosure, Ident, Token, Type, Visibility};
 
 use crate::diagnostics;
-use crate::input::{OPTIONS, OptionArg, assign_ahead, refuse_assigned};
+use crate::input::{OPTIONS, OptionArg, assign_ahead};
 use crate::macros::is_node_macro;
 use crate::syntax::{combine, named_ahead};
 
@@ -549,7 +549,7 @@ impl OutputSpec {
     fn parse_options(&mut self, input: ParseStream<'_>) -> syn::Result<()> {
         let options: ParseBuffer<'_>;
         syn::braced!(options in input);
-        let parsed: Punctuated<OutputOption, Token![,]> = Punctuated::parse_terminated(&options)?;
+        let parsed: Punctuated<OptionArg, Token![,]> = Punctuated::parse_terminated(&options)?;
         let mut errors: Option<syn::Error> = None;
         for option in parsed {
             match (option.name.to_string().as_str(), option.value) {
@@ -612,27 +612,6 @@ pub(super) fn parse_outputs(content: ParseStream<'_>, in_source: bool) -> syn::R
     match errors {
         Some(errors) => Err(errors),
         None => Ok(outputs),
-    }
-}
-
-/// One option of an output: `name: value`, or a bare flag.
-struct OutputOption {
-    name: Ident,
-    value: Option<Expr>,
-}
-
-impl Parse for OutputOption {
-    fn parse(input: ParseStream<'_>) -> syn::Result<Self> {
-        no_visibility(input)?;
-        let name: Ident = input.parse()?;
-        let value: Option<Expr> = if input.peek(Token![:]) {
-            input.parse::<Token![:]>()?;
-            Some(input.parse()?)
-        } else {
-            refuse_assigned(input, &name)?;
-            None
-        };
-        Ok(OutputOption { name, value })
     }
 }
 

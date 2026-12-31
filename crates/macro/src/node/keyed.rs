@@ -110,7 +110,7 @@ fn detector_binding(probe: &Ident, value: TokenStream, evaluated: bool) -> Token
     }
 }
 
-/// Binds a change detector for every capture of a keyed node, `self` included, into `__lithia_probes`; `evaluated` are
+/// Binds what every capture of a keyed node, `self` included, is compared by, as `__lithia_inputs`; `evaluated` are
 /// those its maker's own code uses, where the node has no body (spec §4.7).
 pub(super) fn detectors(names: &[Ident], uses_self: bool, evaluated: &HashSet<String>) -> TokenStream {
     detectors_beside(None, names, uses_self, evaluated)
@@ -138,22 +138,18 @@ fn detectors_beside(
             (probe, binding)
         })
         .unzip();
-    let count: usize = refs.len();
     quote! {
         #(#bindings)*
-        let __lithia_probes: [&dyn #lithia::__private::KeyedChangeDetector; #count] = [#(&#refs),*];
+        let __lithia_inputs: #lithia::__private::CapturedComparisonInputs =
+            #lithia::__private::CapturedComparisonInputs::of(&[#(&#refs),*]);
     }
 }
 
 /// What the load that the block's expression numbered `written` gives is compared by: which expression it is, and `names`
 /// as they are where this stands, a handle by the value it holds where it is `evaluated` (spec §4.7).
 pub(super) fn inputs_of(written: u32, names: &[Ident], uses_self: bool, evaluated: &HashSet<String>) -> TokenStream {
-    let lithia: TokenStream = crate::krate::lithia();
-    let probed: TokenStream = detectors_beside(Some(quote!(#written)), names, uses_self, evaluated);
-    quote!({
-        #probed
-        #lithia::__private::CapturedComparisonInputs::of(&__lithia_probes)
-    })
+    let compared_by: TokenStream = detectors_beside(Some(quote!(#written)), names, uses_self, evaluated);
+    quote!({ #compared_by __lithia_inputs })
 }
 
 /// Binds what a keyed source node made by each run of its maker takes: its key, its options, what `detectors` compare
@@ -171,8 +167,7 @@ pub(super) fn looked_up_first(
         #binding
         #detectors
         let __lithia_reclaim =
-            #lithia::__private::reclaim_source(#lookup, &__lithia_shape, #shapes, &__lithia_probes);
-        let __lithia_inputs = #lithia::__private::CapturedComparisonInputs::of(&__lithia_probes);
+            #lithia::__private::reclaim_source(#lookup, &__lithia_shape, #shapes, &__lithia_inputs);
     }
 }
 
@@ -195,7 +190,6 @@ pub(super) fn lookup_or_create(
         let __lithia_reclaim = #lookup;
         match __lithia_reclaim {
             __lithia_reclaim @ (#lithia::__private::KeyedLookupOutcome::ReclaimChanged(_) | #lithia::__private::KeyedLookupOutcome::CreateFresh) => {
-                let __lithia_inputs: #lithia::__private::CapturedComparisonInputs = #lithia::__private::CapturedComparisonInputs::of(&__lithia_probes);
                 #create
             }
             #lithia::__private::KeyedLookupOutcome::ReclaimUnchanged(__lithia_node) => {

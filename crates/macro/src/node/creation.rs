@@ -59,14 +59,14 @@ impl Creation<'_> {
                 let shapes: TokenStream = output_shapes(specs);
                 let (reclaim, handle): (TokenStream, TokenStream) = match body != RunsBody::Derived {
                     true => (
-                        quote!(#lithia::__private::reclaim_source(#lookup, &__lithia_shape, #shapes, &__lithia_probes)),
+                        quote!(#lithia::__private::reclaim_source(#lookup, &__lithia_shape, #shapes, &__lithia_inputs)),
                         quote!(source),
                     ),
                     false => {
                         let reads: &TokenStream = &chains.reads;
                         let reclaim: TokenStream = quote! {
                             #lithia::__private::reclaim_derived(
-                                #lookup, &__lithia_shape, #shapes, &__lithia_deps, &__lithia_probes, #reads,
+                                #lookup, &__lithia_shape, #shapes, &__lithia_deps, &__lithia_inputs, #reads,
                             )
                         };
                         (reclaim, quote!(derived))

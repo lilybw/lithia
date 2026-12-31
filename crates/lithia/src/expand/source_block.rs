@@ -20,7 +20,7 @@ use crate::engine::graph::parts::{BodyPart, ChromaPart, NoBody, OutputsPart, chr
 use crate::engine::graph::place::ValueLocation;
 use crate::engine::lifetime::drops;
 use crate::engine::lifetime::handles::SharedLease;
-use crate::engine::protocol::reclaim::{refresh_by_block, refresh_unchanged};
+use crate::engine::protocol::reclaim::{adopt_comparator, refresh_by_block};
 use crate::engine::run::emit::{self as run_emits, EmitCollector, PolledEmits, run_of_this_body};
 use crate::engine::run::load::UnstartedLoad;
 use crate::expand::awaited::{AllThere, SomeAwaited};
@@ -168,7 +168,7 @@ pub struct BlockInTheCall<Chroma, Block>(pub Chroma, pub Block);
 impl<K: NodeValue, Block: FnOnce() -> Option<K>> SourceBlock<K> for BlockInTheCall<AllThere, Block> {
     #[inline]
     fn into_node<Outputs: OutputsPart, Key: KeyOption>(self, given: GivenSource<'_, K, Key>) -> SourceHandle<K> {
-        match run_block_once(given, self.1) {
+        match run_block(given, Box::new(self.1)) {
             Ok((ran, _)) => ran.fed_by::<chroma::Sync, Outputs, NoBody<K>>(()),
             Err(reclaimed) => reclaimed,
         }
@@ -179,7 +179,7 @@ impl<K: NodeValue, Block: FnOnce() -> Option<K>> SourceBlock<K> for BlockInTheCa
 impl<K: NodeValue, Block: FnOnce() -> Option<K>> SourceBlock<K> for BlockInTheCall<SomeAwaited, Block> {
     #[inline]
     fn into_node<Outputs: OutputsPart, Key: KeyOption>(self, given: GivenSource<'_, K, Key>) -> SourceHandle<K> {
-        match run_block_once(given, self.1) {
+        match run_block(given, Box::new(self.1)) {
             Ok((ran, loads)) => {
                 let code: CurrentBlock<K> = CurrentBlock::brought(BlockCode::HandsOver(loads), None);
                 ran.fed_by::<chroma::Async, Outputs, AsyncBlock<K>>(code)
@@ -192,20 +192,11 @@ impl<K: NodeValue, Block: FnOnce() -> Option<K>> SourceBlock<K> for BlockInTheCa
 /// The node as its block left it, with the loads the block handed over; or the node its key found, refreshed.
 type BlockRan<'a, K, Key> = Result<(GivenSource<'a, K, Key>, Vec<UnstartedLoad>), SourceHandle<K>>;
 
-/// `run_block` for a block of its own type.
-fn run_block_once<'a, K: NodeValue, Key: KeyOption, Block: FnOnce() -> Option<K>>(
-    given: GivenSource<'a, K, Key>,
-    block: Block,
-) -> BlockRan<'a, K, Key> {
-    let mut block: Option<Block> = Some(block);
-    run_block(given, &mut || -> Option<K> { block.take().and_then(|block: Block| block()) })
-}
-
 /// Runs a source node's block, whose emits land in cells until the node exists (spec §3.6, §3.7 rule 4), a `dyn` so that
 /// all blocks of one value type share this.
 fn run_block<'a, K: NodeValue, Key: KeyOption>(
     mut given: GivenSource<'a, K, Key>,
-    block: &mut dyn FnMut() -> Option<K>,
+    block: Box<dyn FnOnce() -> Option<K> + '_>,
 ) -> BlockRan<'a, K, Key> {
     let reclaimed: Option<NodeRef> =
         given.options.keyed.given().and_then(|key: &mut KeyGiven| take_reclaimed(&mut key.0, given.captured));
@@ -255,7 +246,8 @@ fn found_unchanged<'a, K: NodeValue, Key: KeyOption>(
     let Some(reclaimed) = reclaimed else { return Err(given) };
     let node: TypedNodeRef<K> = typed(reclaimed);
     let (key, captures): (KeyValue, CapturedComparisonInputs) = key_found(given.options.keyed, given.site);
-    refresh_unchanged(&node, captures, given.options.equals);
+    captures.release(node.as_node().identity().runtime());
+    adopt_comparator(&node, given.options.equals);
     settle_reclaimed(&node, key);
     Ok(node)
 }

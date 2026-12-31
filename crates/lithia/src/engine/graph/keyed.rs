@@ -122,11 +122,9 @@ impl Drop for SharedKey {
     }
 }
 
-/// One captured value, compared against what a reclaimed node stored (spec §4.7).
+/// One captured value, of which a keyed node keeps a copy (spec §4.7).
 #[doc(hidden)]
 pub trait KeyedChangeDetector {
-    /// Whether `stored` holds an equal input.
-    fn matches(&self, stored: &(dyn Any + Send + Sync)) -> bool;
     /// What to compare later runs against; `None` when the value cannot be compared.
     fn keep(&self) -> Option<StoredInput>;
 }
@@ -151,14 +149,6 @@ impl CapturedComparisonInputs {
         {
             crate::engine::lifetime::drops::drop_later(kept, runtime);
         }
-    }
-
-    /// Whether every change detector matches what was kept.
-    pub(crate) fn matches(&self, probes: &[&dyn KeyedChangeDetector]) -> bool {
-        self.0.len() == probes.len()
-            && self.0.iter().zip(probes).all(|(stored, probe): (&Option<StoredInput>, &&dyn KeyedChangeDetector)| {
-                stored.as_deref().is_some_and(|stored: &dyn ComparedInput| probe.matches(stored.as_any()))
-            })
     }
 
     /// Whether `later` holds equal inputs; one that cannot be compared equals none.
@@ -253,20 +243,8 @@ impl KeyedSet {
     }
 
     pub(crate) fn remove(&mut self, id: NodeId) -> Option<NodeRef> {
-        let mut found: Option<(KeyHash, usize)> = None;
-        for (hash, list) in &self.0 {
-            if let Some(at) = list.iter().position(|node: &NodeRef| node.identity().id == id) {
-                found = Some((*hash, at));
-                break;
-            }
-        }
-        let (hash, at): (KeyHash, usize) = found?;
-        let list: &mut Vec<NodeRef> = self.0.get_mut(&hash)?;
-        let node: NodeRef = list.remove(at);
-        if list.is_empty() {
-            self.0.remove(&hash);
-        }
-        Some(node)
+        let hash: KeyHash = self.iter().find(|node: &&NodeRef| node.identity().id == id)?.key()?.hash;
+        self.take(hash, id)
     }
 
     /// The nodes whose key hashes to `hash` and that `fits`, in creation order; compares no keys.

@@ -233,16 +233,6 @@ fn was_given(node: &dyn AnyNode, load: &UnstartedLoad) -> bool {
     same
 }
 
-/// Leaves a reclaimed node as it is, whose creation captured what the one before it did, but for its comparator.
-pub(crate) fn refresh_unchanged<K: NodeValue>(
-    node: &TypedNodeRef<K>,
-    inputs: CapturedComparisonInputs,
-    equals: Option<Equals<K>>,
-) {
-    adopt_comparator(node, equals);
-    keep_inputs(node, inputs);
-}
-
 /// Notes what the maker of `node` gave its outputs and its own value.
 fn note_given(node: &dyn AnyNode, given: impl IntoIterator<Item = (Option<u32>, LastGiven)>) {
     let replaced: Vec<LastGiven> = {
@@ -253,7 +243,7 @@ fn note_given(node: &dyn AnyNode, given: impl IntoIterator<Item = (Option<u32>, 
 }
 
 /// Gives `node` a reclaiming creation's comparator, if there is one.
-fn adopt_comparator<K: NodeValue>(node: &TypedNodeRef<K>, equals: Option<Equals<K>>) {
+pub(crate) fn adopt_comparator<K: NodeValue>(node: &TypedNodeRef<K>, equals: Option<Equals<K>>) {
     if let Some(old) = node.adopt_equals(equals) {
         old.release(node.as_node().identity().runtime());
     }
@@ -273,16 +263,28 @@ fn keep_inputs<K: NodeValue>(node: &TypedNodeRef<K>, inputs: CapturedComparisonI
     }
 }
 
-/// Has `replace` put code that captured `inputs` in the place of `node`'s body, for a run of its own.
+/// Has `replace` put code that captured `inputs` in the place of `node`'s body, for a run of its own, and return what it
+/// replaced: a block's run ends with it.
 fn replace_body<Body: BodyPart>(
     node: &TypedNodeRef<Body::Value>,
     inputs: CapturedComparisonInputs,
     replace: impl FnOnce(&Body, &mut DroppedLoads) -> Body::Code,
 ) {
-    replace_code(node, replace);
+    let Some(body) = node.as_node().body_as_any().downcast_ref::<Body>() else {
+        unreachable!("lithia: a node reclaimed at a site that makes another kind");
+    };
+    let mut dropped: DroppedLoads = DroppedLoads::default();
+    let old: Body::Code = replace(body, &mut dropped);
+    let erased: NodeRef = node.clone();
+    if node.is_async_source() {
+        lifecycle::kill_overtaken_run(&erased);
+    }
+    let_go_of(dropped);
+    if let Some(old) = old.stop() {
+        drops::drop_later(old, node.as_node().identity().runtime());
+    }
     let disposed: SmallVec<[NodeId; 1]> = disposed_parents(node.as_node());
     last_item::take_along(&mut node.as_node().scheduling().lock(), &disposed);
-    let erased: NodeRef = node.clone();
     // A run that is due already, gated until now, runs the new body: no rerun is needed for it.
     let has_a_run_to_start: bool = node.as_node().is_derived()
         && node
@@ -315,26 +317,6 @@ fn let_go_of(mut dropped: DroppedLoads) {
     let held: HeldWindows = dropped.take_windows();
     dropped.wake();
     held.let_go().close();
-}
-
-/// Has `replace` put other code in the place of `node`'s body, and return what it replaced: a block's run ends with it.
-fn replace_code<Body: BodyPart>(
-    node: &TypedNodeRef<Body::Value>,
-    replace: impl FnOnce(&Body, &mut DroppedLoads) -> Body::Code,
-) {
-    let Some(body) = node.as_node().body_as_any().downcast_ref::<Body>() else {
-        unreachable!("lithia: a node reclaimed at a site that makes another kind");
-    };
-    let mut dropped: DroppedLoads = DroppedLoads::default();
-    let old: Body::Code = replace(body, &mut dropped);
-    let erased: NodeRef = node.clone();
-    if node.is_async_source() {
-        lifecycle::kill_overtaken_run(&erased);
-    }
-    let_go_of(dropped);
-    if let Some(old) = old.stop() {
-        drops::drop_later(old, node.as_node().identity().runtime());
-    }
 }
 
 /// A reclaimed node keeps its lineage, which the creator's next run then finds too.
