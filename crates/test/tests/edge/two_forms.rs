@@ -1,19 +1,17 @@
 // SPDX-FileCopyrightText: 2026 lithia Authors
 // SPDX-License-Identifier: MPL-2.0
 
-//! `node!(x: 1, y: 2)` beside `node!((x, y) { emit { x: 1, y: 2 } })`, which it is short for: whatever is done to the
-//! whole or to one part, nobody can tell which of the two was written (spec §3.7).
+//! Fields beside outputs, `node!(x: 1, y: 2)` and `node!((x, y) { emit { x: 1, y: 2 } })`: a write, a load, a failure, a
+//! reflow and a disposal of the whole or of one part show the same in both (spec §3.7).
 
 use std::fmt::Debug;
-use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
+use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use lithia::node::Changes;
 use lithia::{DerivedHandle, Metadata, NodeValue, Ref, SourceHandle, State, node};
 use tokio::sync::Notify;
-
-use super::drops::Flags;
 
 /// Gives `value` once `gate` opens.
 async fn once(gate: Arc<Notify>, value: u32) -> u32 {
@@ -86,7 +84,7 @@ fn without_numbers_after(text: &str, mark: &str) -> String {
 
 /// `text` without where a node is written: its site's place, and its ordinal among the function's nodes.
 fn without_places(text: &str) -> String {
-    ["two_forms.rs:", "ByNobodyNode", "ExplicitOneNode", "NodeL"]
+    ["two_forms.rs:", "ShowTheSameNode", "OfOutputsNode", "NodeL"]
         .into_iter()
         .fold(text.to_string(), |text: String, mark: &str| without_numbers_after(&text, mark))
 }
@@ -123,11 +121,11 @@ macro_rules! readers {
 }
 
 /// All that is seen of the forms `$plain`, whose values are there, `$awaited`, whose `y` a load gives, `$failing`, whose
-/// `y` fails, and `$flags`, whose values say when they drop.
+/// `y` fails.
 macro_rules! observed {
-    ($plain:expr, $awaited:expr, $failing:expr, $flags:expr) => {{
+    ($plain:expr, $awaited:expr, $failing:expr) => {{
         let mut seen: Seen = Seen::default();
-        let (plain, awaited, failing, flags) = ($plain, $awaited, $failing, $flags);
+        let (plain, awaited, failing) = ($plain, $awaited, $failing);
 
         // Dispose of the whole.
         {
@@ -286,35 +284,7 @@ macro_rules! observed {
             lithia::flush().await;
             seen.note("y failed, y.set, y", condition(&whole.y));
         }
-        // What one part held keeps.
-        {
-            let dropped: [Arc<AtomicBool>; 2] = Default::default();
-            let whole = flags(dropped[0].clone(), dropped[1].clone());
-            let x: SourceHandle<Flags> = whole.x.clone();
-            drop(whole);
-            let _: usize = lithia::testing::live_nodes().await;
-            let state = || -> [bool; 2] { [dropped[0].load(Ordering::SeqCst), dropped[1].load(Ordering::SeqCst)] };
-            seen.note("x held alone, dropped", state());
-            drop(x);
-            let _: usize = lithia::testing::live_nodes().await;
-            seen.note("nothing held, dropped", state());
-        }
-        // What a body that writes one part keeps of a reader of another.
-        {
-            let other: SourceHandle<u32> = node!(0);
-            let base: usize = lithia::testing::live_nodes().await;
-            let whole = plain();
-            node!(|other| whole.y.set(*other.get() + 1));
-            node!(|whole.x as part| {
-                let _: u32 = *part.get();
-            });
-            lithia::flush().await;
-            let all: usize = lithia::testing::live_nodes().await - base;
-            drop(whole);
-            seen.note("y written by a body, x read, nodes left", all - (lithia::testing::live_nodes().await - base));
-            drop(other);
-            seen.note("nothing writes, nodes left", lithia::testing::live_nodes().await < base);
-        }
+        // A part read by a body alone, as its load lands.
         {
             let gate: Arc<Notify> = Arc::default();
             let whole = awaited(gate.clone());
@@ -326,32 +296,6 @@ macro_rules! observed {
             gate.notify_one();
             lithia_test::until(|| last.load(Ordering::SeqCst) == 7).await;
             seen.note("whole dropped, y read, landed", condition(&reader));
-        }
-        // A scope on the whole.
-        for held in [false, true] {
-            let whole = plain();
-            whole.node.scope();
-            let trigger: SourceHandle<u32> = node!(0);
-            let [of_whole, of_x]: [Arc<AtomicU32>; 2] = Default::default();
-            {
-                let (w, x): (Arc<AtomicU32>, Arc<AtomicU32>) = (of_whole.clone(), of_x.clone());
-                let _ = node!(|whole, trigger| {
-                    let _: () = *whole.node.get();
-                    w.store(*trigger.get(), Ordering::SeqCst);
-                });
-                let _ = node!(|whole.x as part, trigger| x.store(*part.get() + *trigger.get(), Ordering::SeqCst));
-            }
-            lithia::flush().await;
-            let x: Option<SourceHandle<u32>> = held.then(|| whole.x.clone());
-            drop(whole);
-            let _: usize = lithia::testing::live_nodes().await;
-            trigger.set(10);
-            lithia::flush().await;
-            seen.note(
-                &format!("whole scoped and dropped, x held {held}, readers of whole and x"),
-                (of_whole.load(Ordering::SeqCst), of_x.load(Ordering::SeqCst)),
-            );
-            drop(x);
         }
         // Streams.
         {
@@ -417,82 +361,75 @@ macro_rules! observed {
     }};
 }
 
-/// The lines of `short` and `explicit` that differ.
-fn told_apart(short: Seen, explicit: Seen) -> Vec<(String, String)> {
-    assert_eq!(short.lines.len(), explicit.lines.len());
-    short
+/// The lines of `fields` and `outputs` that differ.
+fn told_apart(fields: Seen, outputs: Seen) -> Vec<(String, String)> {
+    assert_eq!(fields.lines.len(), outputs.lines.len());
+    fields
         .lines
         .into_iter()
-        .zip(explicit.lines)
-        .filter(|(short, explicit): &(String, String)| short != explicit)
+        .zip(outputs.lines)
+        .filter(|(fields, outputs): &(String, String)| fields != outputs)
         .collect()
 }
 
 #[lithia::test]
-async fn the_short_form_and_the_explicit_one_are_told_apart_by_nobody() {
-    let short: Seen = observed!(
-        || node!(x: 1u32, y: 2u32),
-        |gate: Arc<Notify>| node!(x: 1u32, y: once(gate, 7)),
-        |gate: Arc<Notify>| node!(x: 1u32, y: fails(gate)),
-        |one: Arc<AtomicBool>, other: Arc<AtomicBool>| node!(x: Flags(one), y: Flags(other))
-    );
-    let explicit: Seen = observed!(
+async fn fields_and_outputs_show_the_same() {
+    let fields: Seen =
+        observed!(|| node!(x: 1u32, y: 2u32), |gate: Arc<Notify>| node!(x: 1u32, y: once(gate, 7)), |gate: Arc<
+            Notify,
+        >| node!(x: 1u32, y: fails(gate)));
+    let outputs: Seen = observed!(
         || node!((x, y) { emit { x: 1u32, y: 2u32 } }),
         |gate: Arc<Notify>| node!((x, y) { emit { x: 1u32, y: once(gate, 7) } }),
-        |gate: Arc<Notify>| node!((x, y) { emit { x: 1u32, y: fails(gate) } }),
-        |one: Arc<AtomicBool>, other: Arc<AtomicBool>| node!((x, y) { emit { x: Flags(one), y: Flags(other) } })
+        |gate: Arc<Notify>| node!((x, y) { emit { x: 1u32, y: fails(gate) } })
     );
-    let differ: Vec<(String, String)> = told_apart(short, explicit);
-    assert!(differ.is_empty(), "told apart, the short form first: {differ:#?}");
+    let differ: Vec<(String, String)> = told_apart(fields, outputs);
+    assert!(differ.is_empty(), "told apart, the fields first: {differ:#?}");
 }
 
-/// Options after a field's value are those after the output's name in the explicit form.
+/// Options after a field's value say what those after an output's name do.
 #[lithia::test]
-async fn options_say_the_same_in_the_short_form_and_the_explicit_one() {
-    let short: Seen = observed!(
+async fn options_say_the_same_of_fields_and_of_outputs() {
+    let fields: Seen = observed!(
         || node!(x: 1u32 { no_equals }, y: 2u32 { disposed: MASK }, { disposed: PEND }),
         |gate: Arc<Notify>| node!(x: 1u32 { disposed: PEND }, y: once(gate, 7) { init: 3 }),
-        |gate: Arc<Notify>| node!(x: 1u32 { no_equals }, y: fails(gate) { disposed: MASK }),
-        |one: Arc<AtomicBool>, other: Arc<AtomicBool>| node!(x: Flags(one) { no_equals }, y: Flags(other))
+        |gate: Arc<Notify>| node!(x: 1u32 { no_equals }, y: fails(gate) { disposed: MASK })
     );
-    let explicit: Seen = observed!(
+    let outputs: Seen = observed!(
         || node!((x { no_equals }, y { disposed: MASK }) { emit { x: 1u32, y: 2u32 } }, { disposed: PEND }),
         |gate: Arc<Notify>| node!((x { disposed: PEND }, y { init: 3 }) { emit { x: 1u32, y: once(gate, 7) } }),
-        |gate: Arc<Notify>| node!((x { no_equals }, y { disposed: MASK }) { emit { x: 1u32, y: fails(gate) } }),
-        |one: Arc<AtomicBool>, other: Arc<AtomicBool>| node!((x { no_equals }, y) { emit { x: Flags(one), y: Flags(other) } })
+        |gate: Arc<Notify>| node!((x { no_equals }, y { disposed: MASK }) { emit { x: 1u32, y: fails(gate) } })
     );
-    let differ: Vec<(String, String)> = told_apart(short, explicit);
-    assert!(differ.is_empty(), "told apart, the short form first: {differ:#?}");
+    let differ: Vec<(String, String)> = told_apart(fields, outputs);
+    assert!(differ.is_empty(), "told apart, the fields first: {differ:#?}");
 }
 
 /// `x` and `y` with the options `$there`, and with `$awaited` where a load gives `y`, seen in the form `$written`.
 macro_rules! with_options {
-    (short, { $($there:tt)* }, { $($awaited:tt)* }) => {
+    (fields, { $($there:tt)* }, { $($awaited:tt)* }) => {
         observed!(
             || node!(x: 1u32 { $($there)* }, y: 2u32 { $($there)* }),
             |gate: Arc<Notify>| node!(x: 1u32 { $($there)* }, y: once(gate, 7) { $($awaited)* }),
-            |gate: Arc<Notify>| node!(x: 1u32 { $($there)* }, y: fails(gate) { $($awaited)* }),
-            |one: Arc<AtomicBool>, other: Arc<AtomicBool>| node!(x: Flags(one), y: Flags(other))
+            |gate: Arc<Notify>| node!(x: 1u32 { $($there)* }, y: fails(gate) { $($awaited)* })
         )
     };
-    (explicit, { $($there:tt)* }, { $($awaited:tt)* }) => {
+    (outputs, { $($there:tt)* }, { $($awaited:tt)* }) => {
         observed!(
             || node!((x { $($there)* }, y { $($there)* }) { emit { x: 1u32, y: 2u32 } }),
             |gate: Arc<Notify>| node!((x { $($there)* }, y { $($awaited)* }) { emit { x: 1u32, y: once(gate, 7) } }),
-            |gate: Arc<Notify>| node!((x { $($there)* }, y { $($awaited)* }) { emit { x: 1u32, y: fails(gate) } }),
-            |one: Arc<AtomicBool>, other: Arc<AtomicBool>| node!((x, y) { emit { x: Flags(one), y: Flags(other) } })
+            |gate: Arc<Notify>| node!((x { $($there)* }, y { $($awaited)* }) { emit { x: 1u32, y: fails(gate) } })
         )
     };
 }
 
-/// Asserts that a field takes the options in braces, those of a value that is there and those of an awaited one, as the
-/// output it is short for does.
+/// Asserts that a field takes the options in braces, those of a value that is there and those of an awaited one, as an
+/// output does.
 macro_rules! a_field_takes {
     ($there:tt, $awaited:tt) => {{
-        let short: Seen = with_options!(short, $there, $awaited);
-        let explicit: Seen = with_options!(explicit, $there, $awaited);
-        let differ: Vec<(String, String)> = told_apart(short, explicit);
-        assert!(differ.is_empty(), "{} told apart, the short form first: {differ:#?}", stringify!($awaited));
+        let fields: Seen = with_options!(fields, $there, $awaited);
+        let outputs: Seen = with_options!(outputs, $there, $awaited);
+        let differ: Vec<(String, String)> = told_apart(fields, outputs);
+        assert!(differ.is_empty(), "{} told apart, the fields first: {differ:#?}", stringify!($awaited));
     }};
 }
 
@@ -501,214 +438,34 @@ fn same_parity(one: &u32, other: &u32) -> bool {
     one % 2 == other % 2
 }
 
-/// A field is the output it is short for, so it takes each of an output's options, a plain value's too (spec §3.7).
+/// A field takes `equals` as an output does (spec §3.7).
 #[lithia::test]
-async fn a_field_takes_equals_as_its_output_does() {
+async fn a_field_takes_equals_as_an_output_does() {
     a_field_takes!({ equals: same_parity }, { equals: same_parity });
 }
 
 /// `no_equals` is one of them.
 #[lithia::test]
-async fn a_field_takes_no_equals_as_its_output_does() {
+async fn a_field_takes_no_equals_as_an_output_does() {
     a_field_takes!({ no_equals }, { no_equals });
 }
 
 /// `init` is for a value that is awaited.
 #[lithia::test]
-async fn a_field_takes_init_as_its_output_does() {
+async fn a_field_takes_init_as_an_output_does() {
     a_field_takes!({}, { init: 3 });
-}
-
-/// A field fails with its store only where its own `resilience` says so, as an output with its host-node (spec §9.2).
-#[lithia::test]
-async fn a_field_without_resilience_fails_as_its_output_does() {
-    a_field_takes!({ resilience: NONE }, { resilience: NONE });
-}
-
-/// The same under `PARTIAL`.
-#[lithia::test]
-async fn a_field_of_partial_resilience_fails_as_its_output_does() {
-    a_field_takes!({ resilience: PARTIAL }, { resilience: PARTIAL, init: 3 });
-}
-
-/// The same under `COMPLETE`, the default.
-#[lithia::test]
-async fn a_field_of_complete_resilience_stays_as_its_output_does() {
-    a_field_takes!({ resilience: COMPLETE }, { resilience: COMPLETE });
 }
 
 /// A disposed field shows what its own `disposed` says, as an output does (spec §10.5).
 #[lithia::test]
-async fn a_field_disposed_under_mask_shows_what_its_output_does() {
+async fn a_field_disposed_under_mask_shows_what_an_output_does() {
     a_field_takes!({ disposed: MASK }, { disposed: MASK });
 }
 
 /// The same under `PEND`.
 #[lithia::test]
-async fn a_field_disposed_under_pend_shows_what_its_output_does() {
+async fn a_field_disposed_under_pend_shows_what_an_output_does() {
     a_field_takes!({ disposed: PEND }, { disposed: PEND, init: 3 });
-}
-
-/// All that is seen of the forms `$plain`, whose values are there, and `$awaited`, whose `y` a load gives, as the whole
-/// fails, recovers and is disposed of.
-macro_rules! observed_failures {
-    ($plain:expr, $awaited:expr) => {{
-        let mut seen: Seen = Seen::default();
-        let (plain, awaited) = ($plain, $awaited);
-
-        // Dispose of the whole.
-        {
-            let whole = plain();
-            readers!(whole, of_whole, of_x, of_y, of_both, runs);
-            let mut states: Changes<State> = lithia::Readable::changes(&whole.y.state());
-            seen.note("dispose(whole), y's states before", waiting(&mut states).await);
-            lithia::dispose(&whole.node);
-            lithia::flush().await;
-            seen.note("dispose(whole), y's states", waiting(&mut states).await);
-            seen.note("dispose(whole), runs", runs());
-            seen.note("dispose(whole), x", condition(&whole.x));
-            seen.note("dispose(whole), y", condition(&whole.y));
-            whole.y.set(5);
-            lithia::flush().await;
-            seen.note("dispose(whole), y.set, runs", runs());
-            seen.note("dispose(whole), y.set, y", condition(&whole.y));
-            seen.note("dispose(whole), values", (*whole.x.get(), *whole.y.get()));
-        }
-        // A load of the whole that fails, writes of the parts, and the write that ends the failure.
-        {
-            let gate: Arc<Notify> = Arc::default();
-            let whole = plain();
-            readers!(whole, of_whole, of_x, of_y, of_both, runs);
-            let failing: Arc<Notify> = gate.clone();
-            whole.node.load(async move {
-                let _: u32 = fails(failing).await;
-            });
-            lithia::flush().await;
-            seen.note("whole awaited, y", condition(&whole.y));
-            gate.notify_one();
-            lithia_test::until(|| *whole.node.state().get() == State::Failed).await;
-            lithia::flush().await;
-            seen.note("whole failed, runs", runs());
-            seen.note("whole failed, x", condition(&whole.x).replace(char::is_numeric, "_"));
-            seen.note("whole failed, y", condition(&whole.y).replace(char::is_numeric, "_"));
-            whole.y.set(5);
-            lithia::flush().await;
-            seen.note("whole failed, y.set, runs", runs());
-            seen.note("whole failed, y.set, y", condition(&whole.y).replace(char::is_numeric, "_"));
-            whole.node.set(());
-            lithia::flush().await;
-            seen.note("whole recovered, runs", runs());
-            seen.note("whole recovered, x", condition(&whole.x));
-            seen.note("whole recovered, y", condition(&whole.y));
-            seen.note("whole recovered, values", (*whole.x.get(), *whole.y.get()));
-        }
-        // The same beside a part that is awaited, whose load lands meanwhile.
-        {
-            let (gate, of_y_gate): (Arc<Notify>, Arc<Notify>) = Default::default();
-            let whole = awaited(of_y_gate.clone());
-            readers!(whole, of_whole, of_x, of_y, of_both, runs);
-            let failing: Arc<Notify> = gate.clone();
-            whole.node.load(async move {
-                let _: u32 = fails(failing).await;
-            });
-            gate.notify_one();
-            lithia_test::until(|| *whole.node.state().get() == State::Failed).await;
-            lithia::flush().await;
-            seen.note("y awaited, whole failed, y", condition(&whole.y).replace(char::is_numeric, "_"));
-            of_y_gate.notify_one();
-            // Its value may be read a moment before its state tells of it.
-            lithia_test::until(|| *whole.y.get() == 7 && *whole.y.state().get() != State::Pending).await;
-            lithia::flush().await;
-            seen.note("y landed, whole failed, y", condition(&whole.y).replace(char::is_numeric, "_"));
-            whole.node.set(());
-            lithia::flush().await;
-            seen.note("y landed, whole recovered, y", condition(&whole.y));
-        }
-        // A part disposed of before.
-        {
-            let whole = plain();
-            lithia::dispose(&whole.y);
-            lithia::flush().await;
-            lithia::dispose(&whole.node);
-            lithia::flush().await;
-            seen.note("dispose(y), dispose(whole), y", condition(&whole.y));
-        }
-        seen
-    }};
-}
-
-/// Asserts that fields which are nodes of their own fail and recover as the outputs they are short for do, with the
-/// `resilience` in brackets: those of a store with a key, or a field that names an earlier one.
-macro_rules! fails_as_outputs_do {
-    (keyed, [$($resilience:tt)*]) => {
-        fails_as_outputs_do!(
-            [$($resilience)*],
-            || node!(x: 1u32 { $($resilience)* }, y: 2u32 { $($resilience)* }, { key: 0u8 }),
-            |gate: Arc<Notify>| node!(
-                x: 1u32 { $($resilience)* },
-                y: once(gate, 7) { init: 0, $($resilience)* },
-                { key: 0u8 }
-            )
-        )
-    };
-    (after_another, [$($resilience:tt)*]) => {
-        fails_as_outputs_do!(
-            [$($resilience)*],
-            || node!(x: 1u32 { $($resilience)* }, y: *x.get() + 1 { $($resilience)* }),
-            |gate: Arc<Notify>| node!(
-                x: 1u32 { $($resilience)* },
-                y: once(gate, *x.get() + 6) { init: 0, $($resilience)* }
-            )
-        )
-    };
-    ([$($resilience:tt)*], $plain:expr, $awaited:expr) => {{
-        let explicit: Seen = observed_failures!(
-            || node!((x { $($resilience)* }, y { $($resilience)* }) { emit { x: 1u32, y: 2u32 } }),
-            |gate: Arc<Notify>| node!((x { $($resilience)* }, y { init: 0, $($resilience)* }) {
-                emit { x: 1u32, y: once(gate, 7) }
-            })
-        );
-        let short: Seen = observed_failures!($plain, $awaited);
-        let differ: Vec<(String, String)> = told_apart(short, explicit);
-        assert!(differ.is_empty(), "told apart, the short form first: {differ:#?}");
-    }};
-}
-
-/// The `resilience` of a field works wherever its record lies: beside its store's, as where the store has a key (spec
-/// §3.7, §9.2).
-#[lithia::test]
-async fn a_field_of_a_store_with_a_key_fails_as_its_output_does() {
-    fails_as_outputs_do!(keyed, [resilience: NONE]);
-}
-
-/// The same under `PARTIAL`.
-#[lithia::test]
-async fn a_field_of_partial_resilience_and_a_key_fails_as_its_output_does() {
-    fails_as_outputs_do!(keyed, [resilience: PARTIAL]);
-}
-
-/// The same under `COMPLETE`: it goes on.
-#[lithia::test]
-async fn a_field_of_complete_resilience_and_a_key_stays_as_its_output_does() {
-    fails_as_outputs_do!(keyed, [resilience: COMPLETE]);
-}
-
-/// And where a field names an earlier one.
-#[lithia::test]
-async fn a_field_that_names_an_earlier_one_fails_as_its_output_does() {
-    fails_as_outputs_do!(after_another, [resilience: NONE]);
-}
-
-/// The same under `PARTIAL`.
-#[lithia::test]
-async fn a_field_of_partial_resilience_that_names_an_earlier_one_fails_as_its_output_does() {
-    fails_as_outputs_do!(after_another, [resilience: PARTIAL]);
-}
-
-/// The same under `COMPLETE`: it goes on.
-#[lithia::test]
-async fn a_field_of_complete_resilience_that_names_an_earlier_one_stays_as_its_output_does() {
-    fails_as_outputs_do!(after_another, [resilience: COMPLETE]);
 }
 
 /// What the two sources a maker makes hold through its reruns and a write from outside, and which of them are kept.
@@ -740,25 +497,25 @@ macro_rules! kept_by {
 
 /// A key on the whole or on one field keeps the same nodes, with the same values, in either form (spec §10.1).
 #[lithia::test]
-async fn keys_say_the_same_in_the_short_form_and_the_explicit_one() {
-    let whole_short: Vec<(u32, u32, bool, bool)> = kept_by!(|given: u32| {
-        let store = node!(x: given, y: 2u32, { key: 0u8 });
-        vec![store.x.clone(), store.y.clone()]
+async fn keys_say_the_same_of_fields_and_of_outputs() {
+    let whole_of_fields: Vec<(u32, u32, bool, bool)> = kept_by!(|given: u32| {
+        let whole = node!(x: given, y: 2u32, { key: 0u8 });
+        vec![whole.x.clone(), whole.y.clone()]
     });
-    let whole_explicit: Vec<(u32, u32, bool, bool)> = kept_by!(|given: u32| {
-        let store = node!((x, y) { emit { x: given, y: 2u32 } }, { key: 0u8 });
-        vec![store.x.clone(), store.y.clone()]
+    let whole_of_outputs: Vec<(u32, u32, bool, bool)> = kept_by!(|given: u32| {
+        let whole = node!((x, y) { emit { x: given, y: 2u32 } }, { key: 0u8 });
+        vec![whole.x.clone(), whole.y.clone()]
     });
-    assert_eq!(whole_short, [(9, 2, true, true), (9, 2, true, true), (9, 2, true, true), (5, 2, true, true)]);
-    assert_eq!(whole_explicit, whole_short);
-    let field_short: Vec<(u32, u32, bool, bool)> = kept_by!(|given: u32| {
-        let store = node!(x: given { key: 0u8 }, y: 2u32);
-        vec![store.x.clone(), store.y.clone()]
+    assert_eq!(whole_of_fields, [(9, 2, true, true), (9, 2, true, true), (9, 2, true, true), (5, 2, true, true)]);
+    assert_eq!(whole_of_outputs, whole_of_fields);
+    let of_fields: Vec<(u32, u32, bool, bool)> = kept_by!(|given: u32| {
+        let whole = node!(x: given { key: 0u8 }, y: 2u32);
+        vec![whole.x.clone(), whole.y.clone()]
     });
-    let field_explicit: Vec<(u32, u32, bool, bool)> = kept_by!(|given: u32| {
-        let store = node!(x: node!(given, { key: 0u8 }), y: node!(2u32));
-        vec![store.x.clone(), store.y.clone()]
+    let of_nodes: Vec<(u32, u32, bool, bool)> = kept_by!(|given: u32| {
+        let whole = node!(x: node!(given, { key: 0u8 }), y: node!(2u32));
+        vec![whole.x.clone(), whole.y.clone()]
     });
-    assert_eq!(field_short, [(9, 2, true, true), (9, 2, true, false), (9, 2, true, false), (5, 2, true, false)]);
-    assert_eq!(field_explicit, field_short);
+    assert_eq!(of_fields, [(9, 2, true, true), (9, 2, true, false), (9, 2, true, false), (5, 2, true, false)]);
+    assert_eq!(of_nodes, of_fields);
 }

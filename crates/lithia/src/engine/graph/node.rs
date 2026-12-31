@@ -29,7 +29,6 @@ use crate::engine::graph::keyed::Key;
 use crate::engine::graph::landing::{Comparison, Displaced, DisplacedOwn, RunComparator, compare, land};
 use crate::engine::graph::lifetime::Lifetime;
 use crate::engine::graph::lineage::Lineage;
-use crate::engine::graph::linked_fields::FieldsFailingWithTheHost;
 use crate::engine::graph::load::DroppedLoads;
 use crate::engine::graph::outputs::AnyValue;
 use crate::engine::graph::parts::{
@@ -224,8 +223,6 @@ pub(crate) trait AnyNode: only_the_record::IsTheNodeRecord + Send + Sync + Any {
     fn has_outputs(&self) -> bool;
     /// Its outputs and the stamp of its own value, for a host-node.
     fn named_outputs(&self) -> Option<&NamedOutputs>;
-    /// The fields that are nodes of their own and fail with it, if it may have any (spec §9.2).
-    fn fields_failing_with_the_host(&self) -> Option<&FieldsFailingWithTheHost>;
     /// The nodes its body may write; none for a node without a body (spec §7.4).
     fn write_targets(&self) -> &[WeakNodeRef];
     /// Whether it has an async body and no inputs: an async source, fed by its block (spec §8).
@@ -460,10 +457,6 @@ impl<Chroma: ChromaPart, Inputs: InputsPart, Outputs: OutputsPart, Body: BodyPar
     #[inline]
     fn named_outputs(&self) -> Option<&NamedOutputs> {
         self.outputs.get()
-    }
-
-    fn fields_failing_with_the_host(&self) -> Option<&FieldsFailingWithTheHost> {
-        self.outputs.fields_failing_with_the_host()
     }
 
     #[inline]

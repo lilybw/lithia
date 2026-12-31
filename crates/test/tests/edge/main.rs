@@ -13,7 +13,7 @@ mod disposal;
 mod drops;
 mod emits;
 mod failures;
-mod fields_as_outputs;
+mod fields;
 mod formatting;
 mod generated;
 mod inferred_async;

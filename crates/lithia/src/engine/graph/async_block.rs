@@ -276,7 +276,7 @@ impl<K: NodeValue> BodyPart for AsyncBlock<K> {
         // `Pending` before a write or a refresh can replace the block: the write's success then clears it (spec §7.3
         // item 5). One that gives the node nothing leaves it what it shows, such as a later write that took its load out.
         if gives_its_own {
-            node.block_begins();
+            node.body_begins();
         }
         if let StartedCode::Block(BlockCode::HandsOver(loads)) = &started.code
             && let Some(own) = loads.iter().find(|load: &&UnstartedLoad| load.load.output.is_none())

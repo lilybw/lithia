@@ -200,12 +200,6 @@ impl VisibleState {
             self.clear_bits(phase::STABILIZED_PENDING);
             self.inherit_no_more();
         }
-        self.awaits_its_body();
-    }
-
-    /// `Pending` until the body gives it a value or ends, whatever its parents or its host-node do.
-    #[inline]
-    pub(crate) fn awaits_its_body(&self) {
         if self.phase() & (phase::PENDING | phase::HOLDS_LOAD) == 0 {
             // Nothing is awaited.
             self.begin_run();

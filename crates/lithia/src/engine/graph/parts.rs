@@ -14,7 +14,6 @@ use crate::engine::graph::async_block::{AsyncBlock, BlockCode};
 use crate::engine::graph::chain::Chain;
 use crate::engine::graph::ids::{AtomicBitsCell, NodeId, RunId, Stamp};
 use crate::engine::graph::keyed::{self, Key, LoadGiven};
-use crate::engine::graph::linked_fields::FieldsFailingWithTheHost;
 use crate::engine::graph::load::DroppedLoads;
 use crate::engine::graph::node::{AnyNode, BodyAndComparator, BodyCode, BodySlot, Parents, WeakNodeRef};
 use crate::engine::graph::outputs::OutputCells;
@@ -202,17 +201,10 @@ pub(crate) struct NoOutputs;
 
 present_by_type!(NamedOutputs, NoOutputs);
 
-/// A node's outputs, `NamedOutputs` or `NoOutputs`, alone or as `OutputsBesideLinkedFields`.
-pub(crate) trait OutputsPart: OptionalPart<NamedOutputs> + Sync {
-    /// The fields that are nodes of their own and fail with the node, where it may have any (spec §9.2).
-    #[inline]
-    fn fields_failing_with_the_host(&self) -> Option<&FieldsFailingWithTheHost> {
-        None
-    }
-}
+/// A node's outputs, `NamedOutputs` or `NoOutputs`.
+pub(crate) trait OutputsPart: OptionalPart<NamedOutputs> + Sync {}
 
-impl OutputsPart for NamedOutputs {}
-impl OutputsPart for NoOutputs {}
+impl<T: OptionalPart<NamedOutputs> + Sync> OutputsPart for T {}
 
 /// A derived node's body and the value it makes: the value, the comparator and the code, behind the lock a run start
 /// takes once (spec §6.4, §11.4 step 1).

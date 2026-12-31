@@ -234,7 +234,7 @@ async fn a_value_shown_until_a_load_is_there_is_not_given_again() {
     assert_eq!((held_by(&made).await, loads.load(Ordering::SeqCst)), (vec![20], 2));
 }
 
-/// Each emit is compared for itself, as each field of the short form is: a write to one output stays where only what
+/// Each emit is compared for itself, as each field of a whole is: a write to one output stays where only what
 /// another's load is made from changed.
 #[lithia::test]
 async fn an_emits_load_is_compared_by_what_its_own_expression_is_made_of() {
