@@ -695,7 +695,7 @@ FAULT_INJECTION_TESTS: list[SpecFaultInjectionTest] = [
         "L30", "A crossing reads the count under the node's lock", "Lifetimes.tla",
         lines(r"         [] SyncDown(n) ->", r"              /\ supd' = supd \ {n}"),
         lines(r"         [] x[2] = -1 /\ n \in supd ->", r"              /\ supd' = supd \ {n}"),
-        "MCFastRise", "HeldIsSupported",
+        "MCFastRise", "BehindIsShown",
     ),
     SpecFaultInjectionTest(
         "L32", "A rise walks below a node marked with a cascade in flight", "Lifetimes.tla",

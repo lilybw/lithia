@@ -1074,7 +1074,7 @@ Undoing each rule (`tla_fault_injection.py`):
 | Rule undone | Model | Fails |
 | --- | --- | --- |
 | A keyed node a maker's run releases gives back the maker's edge (L4) | `MCKeyed` | `CountsMatch` |
-| A crossing reads the count under the node's lock (L30) | `MCFastRise` | `HeldIsSupported` |
+| A crossing reads the count under the node's lock (L30) | `MCFastRise` | `BehindIsShown` |
 | A rise walks below a node marked with a cascade in flight (L32) | `MCReturn` | `HeldIsSupported` |
 | A mark stays while a node below it lags (L34) | `MCReturn` | `BehindIsShown` |
 | A crossing up that leaves a node behind marks its node (L35) | `MCReturn` | `BehindIsShown` |
