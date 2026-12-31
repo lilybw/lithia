@@ -541,8 +541,8 @@ NOTES: dict[str, str] = {
     ".github/scripts": "Scripts for CI and development: checks, TLC, fault injection, stress, site.",
     "crates/validation/tests": "The validation cases as one binary, `validation.rs`, and the compile cases (trybuild).",
     "crates/validation/tests/compiles": "Programs that must compile (trybuild, Case AH).",
-    "crates/validation/tests/validation_cases":
-        "The validation cases of spec §13, one file per case, named for its letter and subject.",
+    "crates/validation/tests/validation":
+        "The validation cases of spec §13, a file for each sub-domain of the validated behaviour.",
     "docs/tla": "TLA+ specs of the scheduling protocol and of node lifetimes; README.md says what each checks.",
     "docs/tla/models": "TLC models: one configuration each; counts.tsv records their state counts.",
 }

@@ -1924,112 +1924,112 @@ Devtools are out of scope and on the roadmap (16).
 
 Case A is the agreed acceptance case. Cases B to CV pin down the rules above, and most rules cite the cases that pin them; Cases K and O pinned down generator bodies and are retired, their letters kept; where a case and the rules disagree, the rules win and the case is corrected.
 
-Each case is a test in the `lithia-validation` crate (`crates/validation`), written as the rules require, in a file of its own in `tests/validation` named for its letter and subject; together they build one test binary, `tests/validation/main.rs`. `tests/compile.rs` compiles the programs of Cases AH and CI and Case CF's refused form, beside the compile errors of 4.6. Case CJ is a test binary of its own, `tests/named_types`, with its programs in `compiles` and `compile_errors/named_types`; the crate's library is the other crate whose types it names, with sites in files it includes, one its build script writes, and doctests of its own. Case CM is the crate `renamed` (`crates/validation/renamed`), which names lithia-core `reactive`.
+Each case is a test in the `lithia-validation` crate (`crates/validation`), written as the rules require, in `tests/validation`, in the file of its sub-domain below, and named for its letter and subject, `case_bv_whole_batches`; together they build one test binary, `tests/validation/main.rs`. `tests/compile.rs` compiles the programs of Cases AH and CI and Case CF's refused form, beside the compile errors of 4.6. Case CJ is a test binary of its own, `tests/named_types`, with its programs in `compiles` and `compile_errors/named_types`; the crate's library is the other crate whose types it names, with sites in files it includes, one its build script writes, and doctests of its own. Case CM is the crate `renamed` (`crates/validation/renamed`), which names lithia-core `reactive`.
 
 All 98 cases pass on Linux (x86-64 and ARM), macOS and Windows, repeatedly, in debug and release builds and on one core. Every test of the cases but six runs under the test timeout of 3.5, so a `flush` or `settled` that never returns fails the case instead of stalling it. The six run without it on purpose: Cases AG and CP are plain `#[test]`s, `case_ai_under_a_plain_tokio_runtime` and Case CJ's `set_values_writes_outside_a_lithia_task_too` are `#[tokio::test]`s, and Case CK's two tests of `#[lithia::main]` call it from plain `#[test]`s. Test utilities such as `settled` and `live_nodes` live in `lithia::testing`, which lithia's `test-util` feature builds; the edge-case tests, the random differential test and the loom models live in the `lithia-test` crate (`docs/VERIFICATION.md`).
 
 | Case | What it pins down | File |
 | --- | --- | --- |
-| A | Nested creation and a write-back stop | `a_nested_creation.rs` |
-| B | Diamond | `b_diamond.rs` |
-| C | Clamping cycle | `c_clamp_cycle.rs` |
-| D | Optimistic async | `d_optimistic_async.rs` |
-| E | Panic, recovery and resilience | `e_panic_and_resilience.rs` |
-| F | Ghosts | `f_ghosts_and_views.rs` |
-| G | Async source node | `g_async_source.rs` |
-| H | Sibling of a write cycle | `h_cycle_sibling.rs` |
-| I | Returning a derived node | `i_returned_memo.rs` |
-| J | An effect lives while its parent can change | `j_effect_lives_while_parent_can_change.rs` |
+| A | Nested creation and a write-back stop | `propagation/write_cycles.rs` |
+| B | Diamond | `propagation/joins_and_order.rs` |
+| C | Clamping cycle | `propagation/write_cycles.rs` |
+| D | Optimistic async | `propagation/async_runs.rs` |
+| E | Panic, recovery and resilience | `failure/resilience.rs` |
+| F | Ghosts | `lifetime/disposal.rs` |
+| G | Async source node | `propagation/async_runs.rs` |
+| H | Sibling of a write cycle | `propagation/write_cycles.rs` |
+| I | Returning a derived node | `lifetime/support.rs` |
+| J | An effect lives while its parent can change | `lifetime/support.rs` |
 | K | Retired: generator bodies are gone | — |
-| L | An emit before an await publishes as the poll suspends, and the output is `Ready` while its run goes on | `l_emit_before_await.rs` |
-| M | Clamping through a memo | `m_clamp_through_memo.rs` |
-| N | Node created mid-propagation | `n_created_mid_propagation.rs` |
+| L | An emit before an await publishes as the poll suspends, and the output is `Ready` while its run goes on | `api/emits.rs` |
+| M | Clamping through a memo | `propagation/write_cycles.rs` |
+| N | Node created mid-propagation | `propagation/nodes_with_creator.rs` |
 | O | Retired with generator bodies: a run that published nothing | — |
-| P | Unconditional write-back | `p_unconditional_writeback.rs` |
-| Q | A cut scoped to its item | `q_cut_scoped_to_its_item.rs` |
-| R | An equal parent stops propagation | `r_equal_parent_stops_propagation.rs` |
-| S | A loop through node creation is cut | `s_loop_through_creation.rs` |
-| T | A refused writer releases its children, and reruns once its propagation window settles | `t_cut_writer_releases_children.rs` |
-| U | A loader feeds its creator, through a source that is `.scoped()` | `u_loader_feeds_its_creator.rs` |
-| V | Reflow reruns children on an equal value | `v_reflow.rs` |
-| W | Reflow from a node's own body | `w_reflow_from_own_body.rs` |
-| X | Defer feeds a value back on purpose | `x_defer_feeds_back.rs` |
-| Y | Changes() yields the current value first and ends at disposal | `y_changes.rs` |
-| Z | Modify publishes a changed copy | `z_modify.rs` |
-| AA | Spawn\_blocking from a body | `aa_spawn_blocking.rs` |
-| AB | `resilience: PARTIAL` fails only when every parent has failed | `ab_partial_resilience.rs` |
-| AC | A ghost with a surviving child | `ac_ghost_with_surviving_child.rs` |
-| AD | A ghost under `disposed: MASK` or `PEND` fails no child, whatever its resilience | `ad_kept_ghosts_fail_no_child.rs` |
-| AE | A panicking body still propagates its writes | `ae_panic_still_propagates_writes.rs` |
-| AF | Live\_nodes catches a value cycle | `af_live_nodes_catch_value_cycle.rs` |
-| AG | A graph spanning two runtimes | `ag_graph_across_runtimes.rs` |
+| P | Unconditional write-back | `propagation/write_cycles.rs` |
+| Q | A cut scoped to its item | `propagation/write_cycles.rs` |
+| R | An equal parent stops propagation | `propagation/equality.rs` |
+| S | A loop through node creation is cut | `propagation/write_cycles.rs` |
+| T | A refused writer releases its children, and reruns once its propagation window settles | `propagation/write_cycles.rs` |
+| U | A loader feeds its creator, through a source that is `.scoped()` | `propagation/write_cycles.rs` |
+| V | Reflow reruns children on an equal value | `api/handles.rs` |
+| W | Reflow from a node's own body | `propagation/joins_and_order.rs` |
+| X | Defer feeds a value back on purpose | `propagation/defer.rs` |
+| Y | Changes() yields the current value first and ends at disposal | `api/handles.rs` |
+| Z | Modify publishes a changed copy | `api/handles.rs` |
+| AA | Spawn\_blocking from a body | `propagation/async_runs.rs` |
+| AB | `resilience: PARTIAL` fails only when every parent has failed | `failure/resilience.rs` |
+| AC | A ghost with a surviving child | `lifetime/disposal.rs` |
+| AD | A ghost under `disposed: MASK` or `PEND` fails no child, whatever its resilience | `failure/resilience.rs` |
+| AE | A panicking body still propagates its writes | `failure/resilience.rs` |
+| AF | Live\_nodes catches a value cycle | `api/entry_point_and_test_tools.rs` |
+| AG | A graph spanning two runtimes | `propagation/runtimes.rs` |
 | AH | A bare effect compiles, and a bare scoped effect warns | `bare_effect.rs`, `must_use.rs` |
-| AI | The motivating example | `ai_effect_needs_no_handle.rs` |
-| AJ | A writer keeps its target's watchers alive | `aj_writer_keeps_watchers_alive.rs` |
-| AK | A reader keeps nothing alive | `ak_reader_keeps_nothing_alive.rs` |
-| AL | A body rebuilds its children on every run | `al_body_rebuilds_children.rs` |
-| AM | A child stored in another node's value outlives its creator's rerun | `am_stored_child_outlives_rerun.rs` |
-| AN | An async source block runs to its end, whoever holds it | `an_async_block_runs_to_its_end.rs` |
-| AO | An idle child on its creator's parent runs exactly once per change | `ao_idle_old_child_never_reruns.rs` |
-| AP | Captures through a `Vec`, `self` and a generic helper are internal handles | `ap_captures_are_internal_handles.rs` |
-| AQ | A write that supersedes an async block releases what the block created | `aq_superseding_write_releases_creations.rs` |
-| AR | A node disposed while its body runs | `ar_creations_under_disposed_body.rs` |
-| AS | A two-way binding of `move` bodies holds itself until one of its nodes is disposed of | `as_move_bodies_take_internal_handles.rs` |
-| AT | Per-request memos | `at_per_request_memos.rs` |
-| AU | An effect whose parents nobody holds runs once, on their last value, and is culled | `au_effect_on_nothing_held_runs_once.rs` |
-| AV | Support returns through a handle a body sends out, and passes through a node let go of | `av_support_returns_through_sent_handle.rs` |
-| AW | Self-support | `aw_self_support.rs` |
-| AX | A creator and a child that may write the creator's parent live on together | `ax_child_writing_creators_parent.rs` |
-| AY | Field paths classify the handles of a value captured whole | `ay_field_paths.rs` |
-| AZ | An `Accessor` to a plain source node anchors nothing | `az_escaping_accessor_anchors_nothing.rs` |
-| BA | A scoped child kept by its run's value lives exactly as long as that value | `ba_scoped_child_lives_with_value.rs` |
-| BB | An effect owned by a struct field through `.scoped()` | `bb_scoped_field.rs` |
-| BC | A plain source node and an async source block behave alike | `bc_both_kinds_of_source_alike.rs` |
-| BD | Rows keep their nodes by key; only a changed or new row runs, a removed one is freed | `bd_rows_keep_their_nodes.rs` |
-| BE | A keyed source node takes the list's value when the list gives another, keeps what was written from elsewhere until then, and keeps its watchers | `be_keyed_source_takes_new_values.rs` |
-| BF | A keyed node is reclaimed only with the same parents; otherwise a new one is created | `bf_new_parents_make_new_node.rs` |
-| BG | Duplicate keys are matched in creation order and warned about | `bg_duplicate_keys.rs` |
-| BH | Keyed async nodes keep running when their captures are equal and restart when not | `bh_keyed_async_nodes.rs` |
-| BI | A superseded creator's keyed nodes wait for its follow-up run, which reclaims them | `bi_superseded_run_hands_keyed_nodes_on.rs` |
-| BJ | A key outside any body has nothing to reclaim; the node is created as usual | `bj_key_outside_a_body.rs` |
-| BK | An `Arc` capture compares by pointer; a capture without `PartialEq` always counts as changed | `bk_captures_without_partial_eq.rs` |
-| BL | Every body form sees its captures by reference; a `move` block owns what it moved in | `bl_captures_by_reference.rs` |
-| BM | An option's value may be any expression of its type | `bm_computed_option_values.rs` |
-| BN | A reclaim needs the same policies, and takes the creation's comparator | `bn_reclaim_shape_and_comparator.rs` |
-| BO | A new child of a ghost runs on what the ghost shows; with only ghosts for parents, it is a constant after that | `bo_new_children_of_ghosts.rs` |
-| BP | A handle a `move` block moves out counts once the block has ended | `bp_handle_moved_out_of_block.rs` |
-| BQ | An anchor's return holds again what support let go of | `bq_anchor_returns.rs` |
-| BR | A creator decides its children before they run | `br_creator_order.rs` |
-| BS | An async node whose input outpaces its body still publishes, and one with outputs still reaches their readers | `bs_progress_under_fast_input.rs` |
-| BT | A child failed through a parent that recovers is restored without running while its last value matches its inputs | `bt_resilience_recovers_by_state.rs` |
-| BU | A cut writer reruns once its propagation window has settled | `bu_cut_writer_reruns.rs` |
-| BV | A `batches: WHOLE` join waits for every propagation window that has reached it | `bv_batches_whole.rs` |
-| BW | `lithia::testing::settled` follows the subtree's writes | `bw_settled_follows_writes.rs` |
-| BX | A reader of one sub-node of a node reruns only when that sub-node changes, and a reader of its state stamp when its state does | `bx_sub_node_readers.rs` |
-| BY | A function named by `node!` is called and an async one awaited, a future value is awaited, and a value in parentheses or of a generic type is kept | `by_functions_and_futures_make_sources.rs` |
-| BZ | A derived node's `emit` changes only the outputs it names: readers of outputs not emitted do not run, and a reader of two outputs settles on each run whole | `bz_emit_changes_only_named_outputs.rs` |
-| CA | A source node with outputs runs its body when it is created: emitted outputs start with their values, `Ready`, and the others with `init`, `Pending` until something gives them a value; a block without outputs gives its node what it emits | `ca_source_body_runs_at_creation.rs` |
-| CB | A source output is a source node: a write to it never stops the body, the body's next emit replaces it, the later of the two is kept, and a write after creation replaces the creation run's emits | `cb_output_write_never_stops_body.rs` |
-| CC | A node of fields: each field any `node!` form, written bare or in `node!(…)`, a field naming the fields before it, and `node!(node!(b: 5))` the same as `node!(b: 5)` | `cc_fields.rs` |
-| CD | A dependency on an output, `\|b.c\|`, reruns only when that output changes, and one on `\|b\|` only when `b`'s own value does; `\|b.c as color\|` gives the body `color` alone | `cd_output_dependencies.rs` |
-| CE | A node given as the value of `node!` is that node; in parentheses it is held as a value | `ce_node_as_value.rs` |
-| CF | `\|x\| name { … }` declares an output with a body; a struct literal returned in parentheses; braces only a struct literal can hold are refused with a hint | `cf_named_output_with_body.rs`, `struct_literal_in_braces.rs` |
-| CG | An output is pending with `init`, or its type's default, until its first value, whatever its body does; then no run changes its state but by an emit, and a panic fails those whose `resilience` says so | `cg_output_pending_until_emitted.rs` |
-| CH | A node of 200 outputs: a write of one runs only that output's readers | `ch_any_number_of_outputs.rs` |
+| AI | The motivating example | `lifetime/support.rs` |
+| AJ | A writer keeps its target's watchers alive | `lifetime/support.rs` |
+| AK | A reader keeps nothing alive | `lifetime/support.rs` |
+| AL | A body rebuilds its children on every run | `lifetime/made_by_a_body.rs` |
+| AM | A child stored in another node's value outlives its creator's rerun | `lifetime/made_by_a_body.rs` |
+| AN | An async source block runs to its end, whoever holds it | `lifetime/support.rs` |
+| AO | An idle child on its creator's parent runs exactly once per change | `lifetime/made_by_a_body.rs` |
+| AP | Captures through a `Vec`, `self` and a generic helper are internal handles | `api/captures.rs` |
+| AQ | A write that supersedes an async block releases what the block created | `lifetime/made_by_a_body.rs` |
+| AR | A node disposed while its body runs | `lifetime/disposal.rs` |
+| AS | A two-way binding of `move` bodies holds itself until one of its nodes is disposed of | `lifetime/support.rs` |
+| AT | Per-request memos | `lifetime/scoped_nodes.rs` |
+| AU | An effect whose parents nobody holds runs once, on their last value, and is culled | `lifetime/support.rs` |
+| AV | Support returns through a handle a body sends out, and passes through a node let go of | `lifetime/support.rs` |
+| AW | Self-support | `lifetime/support.rs` |
+| AX | A creator and a child that may write the creator's parent live on together | `lifetime/support.rs` |
+| AY | Field paths classify the handles of a value captured whole | `api/captures.rs` |
+| AZ | An `Accessor` to a plain source node anchors nothing | `lifetime/support.rs` |
+| BA | A scoped child kept by its run's value lives exactly as long as that value | `lifetime/scoped_nodes.rs` |
+| BB | An effect owned by a struct field through `.scoped()` | `lifetime/scoped_nodes.rs` |
+| BC | A plain source node and an async source block behave alike | `lifetime/support.rs` |
+| BD | Rows keep their nodes by key; only a changed or new row runs, a removed one is freed | `lifetime/keyed_nodes.rs` |
+| BE | A keyed source node takes the list's value when the list gives another, keeps what was written from elsewhere until then, and keeps its watchers | `lifetime/keyed_nodes.rs` |
+| BF | A keyed node is reclaimed only with the same parents; otherwise a new one is created | `lifetime/keyed_nodes.rs` |
+| BG | Duplicate keys are matched in creation order and warned about | `lifetime/keyed_nodes.rs` |
+| BH | Keyed async nodes keep running when their captures are equal and restart when not | `lifetime/keyed_nodes.rs` |
+| BI | A superseded creator's keyed nodes wait for its follow-up run, which reclaims them | `lifetime/keyed_nodes.rs` |
+| BJ | A key outside any body has nothing to reclaim; the node is created as usual | `lifetime/keyed_nodes.rs` |
+| BK | An `Arc` capture compares by pointer; a capture without `PartialEq` always counts as changed | `propagation/equality.rs` |
+| BL | Every body form sees its captures by reference; a `move` block owns what it moved in | `api/captures.rs` |
+| BM | An option's value may be any expression of its type | `api/declaring_nodes.rs` |
+| BN | A reclaim needs the same policies, and takes the creation's comparator | `lifetime/keyed_nodes.rs` |
+| BO | A new child of a ghost runs on what the ghost shows; with only ghosts for parents, it is a constant after that | `lifetime/disposal.rs` |
+| BP | A handle a `move` block moves out counts once the block has ended | `lifetime/support.rs` |
+| BQ | An anchor's return holds again what support let go of | `lifetime/support.rs` |
+| BR | A creator decides its children before they run | `propagation/nodes_with_creator.rs` |
+| BS | An async node whose input outpaces its body still publishes, and one with outputs still reaches their readers | `propagation/async_runs.rs` |
+| BT | A child failed through a parent that recovers is restored without running while its last value matches its inputs | `failure/resilience.rs` |
+| BU | A cut writer reruns once its propagation window has settled | `propagation/write_cycles.rs` |
+| BV | A `batches: WHOLE` join waits for every propagation window that has reached it | `propagation/joins_and_order.rs` |
+| BW | `lithia::testing::settled` follows the subtree's writes | `api/entry_point_and_test_tools.rs` |
+| BX | A reader of one sub-node of a node reruns only when that sub-node changes, and a reader of its state stamp when its state does | `api/outputs_and_fields.rs` |
+| BY | A function named by `node!` is called and an async one awaited, a future value is awaited, and a value in parentheses or of a generic type is kept | `api/declaring_nodes.rs` |
+| BZ | A derived node's `emit` changes only the outputs it names: readers of outputs not emitted do not run, and a reader of two outputs settles on each run whole | `api/outputs_and_fields.rs` |
+| CA | A source node with outputs runs its body when it is created: emitted outputs start with their values, `Ready`, and the others with `init`, `Pending` until something gives them a value; a block without outputs gives its node what it emits | `api/outputs_and_fields.rs` |
+| CB | A source output is a source node: a write to it never stops the body, the body's next emit replaces it, the later of the two is kept, and a write after creation replaces the creation run's emits | `api/outputs_and_fields.rs` |
+| CC | A node of fields: each field any `node!` form, written bare or in `node!(…)`, a field naming the fields before it, and `node!(node!(b: 5))` the same as `node!(b: 5)` | `api/outputs_and_fields.rs` |
+| CD | A dependency on an output, `\|b.c\|`, reruns only when that output changes, and one on `\|b\|` only when `b`'s own value does; `\|b.c as color\|` gives the body `color` alone | `api/outputs_and_fields.rs` |
+| CE | A node given as the value of `node!` is that node; in parentheses it is held as a value | `api/declaring_nodes.rs` |
+| CF | `\|x\| name { … }` declares an output with a body; a struct literal returned in parentheses; braces only a struct literal can hold are refused with a hint | `api/outputs_and_fields.rs`, `struct_literal_in_braces.rs` |
+| CG | An output is pending with `init`, or its type's default, until its first value, whatever its body does; then no run changes its state but by an emit, and a panic fails those whose `resilience` says so | `api/outputs_and_fields.rs` |
+| CH | A node of 200 outputs: a write of one runs only that output's readers | `api/outputs_and_fields.rs` |
 | CI | A dependency's read is dereferenced where a `Ref` cannot stand, in every body form, and a comparison of values that are not `Copy` moves neither, and a `Ref` compares with a read on either side; elsewhere it is the `Ref`, and taking it as the value fails as outside `node!` | `dereferenced_reads.rs`, `read_is_a_ref.rs` |
 | CJ | A sub-graph named by its `let` is the type `types!()` defines: written in signatures in other modules and in another crate, which reads `SubGraphType` of it and of its nested types, with its views `PosAccessor` and `PosSetter` and its values `PosDto`, `pub` sub-nodes only, of every role, nested and named leaves' too, plain data written by a struct literal in other modules and in another crate, with no host-node's value, no field that is not `pub`, a nested sub-graph that is not `pub` left out with all it holds, and no field at all where none is `pub`, with no `Clone` of its own, all four linked by `Views` and read by the type's trait `PosFields`, `pub` sub-nodes only, nested ones by their own trait, its nodes' sites carrying its type's name and node path and a field's node its outer's with its field's, kept in collections and moved to tasks and threads, nested three deep, built by each branch of an `if` or arm of a `match` one named `let` takes, named by its function's return type where a function, method or associated function returns it by its tail or a `return`, a field written as a `node!` named by its outer and its field, named from their file in an `include!`d file and a build script's and typed by the including module, and named in merged and standalone doctests, nested sub-graphs in a module of the outer type's name, which hide no type of the module, fields private across modules, types and visibilities spelled with `self::` and `super::` as written, and every operation of an unnamed sub-graph; a leaf named by its `let` is its handle's type, `BarAccessor` and `BarSetter` taking `a.accessor()` and `a.setter()` and `BarDto` its value, named from another module, of the type a suffix, a cast, a typed closure, a typed `init` or a binding says; a field given a cast or a named leaf by name holds a source node of its type; code generic over `SubGraphType` takes a named sub-graph and an unnamed one alike; a crate built on lithia reads each `pub` subtle of each view of handles through the hidden hook, by its path, role and handle, reads them into the values, writes values back to the sources and subscribes to each; a field given by name an existing derived node, an accessor, a source node, a named sub-graph or an earlier field holds what its binding says, a named type of another module of the file held by its path in each view, of the type found there, given a reference to a handle it holds a clone of it, the same node, and a handle's type written at a field is its role; a name taken twice, taken by an item, by a type alias or an import by name, which says what it is and the handle to write in its place, in a module with `types!()` or without, a view's or trait's name taken by an item or another site's, or by no `types!()`, a name a glob import brings in too (E0659), a named leaf whose value says no type, a sub-node whose type is neither written nor found, a field given by name whose binding says too little or an unnamed sub-graph, a field given a reference to a value or to a readable value that is no handle, a handle written at a field that its node is not, a body whose value is not `()`, a generic parameter or a function's import in a type, `pub` sub-nodes alike in PascalCase, `node!`s of one named `let` or the values of one function that differ, a `let` naming the type its function's value is named by, a named site in a `macro_rules!` body, a `types!()` inside a function or twice in a module are errors, a user's `Display` beside one of a written host type conflicts while one for a host of `()` is the type's, and a typed field given a node by a name whose binding says nothing is taken for a source node; the attributes `types!(…)` is given go on the structs of the views they are labelled for, or of every view, nested ones too, and on no leaf's alias, the values deriving what their values' types have, a field of another module's values included, `Clone` and `Debug` left out of a derive on the views of handles and kept on the values, a user's `Clone`, `Debug`, `Display` and methods on the values, and `#[cfg]`, an unlabelled derive no handle can have, said to go on the values, a derive of `Default` labelled for a view of handles, a derive the fields lack and a label out of the grammar errors | `named_types/`, `compiles/named_types.rs`, `compiles/named_types_user_impls.rs`, `compiles/named_types_derives.rs`, `compiles/dto.rs`, `compile_errors/named_types/`, the library's own items and doctests (`src/lib.rs`, `src/included.rs`, `build.rs`) |
-| CK | `#[lithia::main]` and `#[lithia::test]` take tokio's attribute, arguments and all: the entry task's writes of one poll form one batch on a multi-threaded runtime, a current-thread one and one tokio names, and the bare attributes reach tokio through lithia in a crate whose `tokio` is not tokio, a bare test on a multi-threaded runtime | `ck_entry_takes_tokios_attribute.rs` |
-| CL | A node's state and error are read, depended on and streamed apart: a reader of either reruns only when it changes, a reader of the value for neither, and the error is kept while a rerun is pending | `cl_state_and_error.rs` |
+| CK | `#[lithia::main]` and `#[lithia::test]` take tokio's attribute, arguments and all: the entry task's writes of one poll form one batch on a multi-threaded runtime, a current-thread one and one tokio names, and the bare attributes reach tokio through lithia in a crate whose `tokio` is not tokio, a bare test on a multi-threaded runtime | `api/entry_point_and_test_tools.rs` |
+| CL | A node's state and error are read, depended on and streamed apart: a reader of either reruns only when it changes, a reader of the value for neither, and the error is kept while a rerun is pending | `api/handles.rs` |
 | CM | A crate that depends on lithia-core as `reactive`, with no crate named `lithia`, builds every form, named types, outputs, keyed and async nodes and the entry attributes, through `::reactive`, and its calls written `reactive::node!` are sites named by their `let`s | `crates/validation/renamed` |
-| CN | A derived body is async without being marked: one that awaits, one that is an async block and one whose value is a future run as an `async \|…\|` body does, pending while they wait and starting with `init`, and a future in parentheses is kept as the value | `cn_async_without_marking.rs` |
-| CO | A keyed creation reclaims a node only if it reads the same sub-nodes of each parent: a dependency moved to another output of one host-node makes a new node, which reruns on the output it reads | `co_keyed_reclaim_by_read_masks.rs` |
-| CP | A run its runtime drops while it waits ends as a failure, `Pending` then `Failed`, and never `Ready` first, to a reader on another runtime | `cp_runtime_shutdown_fails_its_runs.rs` |
-| CQ | An output's first emit moves its state from `Pending` to `Ready`, whatever its host-node's state, and a reader of the output's state reruns then | `cq_first_emit_moves_state.rs` |
-| CR | A node its parents keep failing keeps its failure while the causes stay the same failures: its error does not change and no reader of it reruns | `cr_failure_kept_while_causes_stay.rs` |
-| CS | A run that emits nothing leaves its node's value and completes, so a body is a filter, and clears a failure as any success does | `cs_run_that_emits_nothing_is_a_filter.rs` |
-| CT | An async block that emits its node's own value feeds it: `Ready` from the first emit, its own emits stopping nothing, until a write from outside stops it, with outputs or without | `ct_block_feeds_its_own_node.rs` |
-| CU | An emit writes the node of the body it is written in: a closure of the body called there does, and one carried into another body panics, naming both, and changes neither node | `cu_emit_carried_out_of_its_body.rs` |
-| CV | An `emit` takes a value or a future alike | `cv_emit_is_agnostic_to_chroma.rs` |
+| CN | A derived body is async without being marked: one that awaits, one that is an async block and one whose value is a future run as an `async \|…\|` body does, pending while they wait and starting with `init`, and a future in parentheses is kept as the value | `api/chroma.rs` |
+| CO | A keyed creation reclaims a node only if it reads the same sub-nodes of each parent: a dependency moved to another output of one host-node makes a new node, which reruns on the output it reads | `lifetime/keyed_nodes.rs` |
+| CP | A run its runtime drops while it waits ends as a failure, `Pending` then `Failed`, and never `Ready` first, to a reader on another runtime | `failure/node_states.rs` |
+| CQ | An output's first emit moves its state from `Pending` to `Ready`, whatever its host-node's state, and a reader of the output's state reruns then | `api/emits.rs` |
+| CR | A node its parents keep failing keeps its failure while the causes stay the same failures: its error does not change and no reader of it reruns | `failure/resilience.rs` |
+| CS | A run that emits nothing leaves its node's value and completes, so a body is a filter, and clears a failure as any success does | `api/emits.rs` |
+| CT | An async block that emits its node's own value feeds it: `Ready` from the first emit, its own emits stopping nothing, until a write from outside stops it, with outputs or without | `api/emits.rs` |
+| CU | An emit writes the node of the body it is written in: a closure of the body called there does, and one carried into another body panics, naming both, and changes neither node | `api/emits.rs` |
+| CV | An `emit` takes a value or a future alike | `api/chroma.rs` |
 
 ## 14. Temporarily tolerated behavioural inconsistencies
 

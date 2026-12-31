@@ -1725,7 +1725,7 @@ FAULT_INJECTION_TESTS: list[FaultInjectionTest] = [
         "crates/lithia/src/engine/protocol/propagate.rs",
         "                if outlasting {\n                    runs.ran_at = Stamp::NONE;\n",
         "                if false && outlasting {\n                    runs.ran_at = Stamp::NONE;\n",
-        "validation", "a_node_reflowed_while_its_parent_is_failed_reruns_once_it_recovers",
+        "validation", "case_bt_a_node_reflowed_while_its_parent_is_failed_reruns_once_it_recovers",
     ),
     FaultInjectionTest(
         "P32", "A run start a parent's failure prevents leaving the node's last run though it took a reflow or a forced "
